@@ -16,6 +16,521 @@ pub open spec fn top_nested_(t: Seq<Tok>, i: int) -> Option<int>
     items(t, i, Item::TopNested)
 }
 
+// ---- `top-nested`
+/// `top_nested_clause: "top-nested" expr? "of" assignment_or_expr
+/// top_nested_others? top_nested_by`, the `expr` the number of values to keep.
+#[verifier::opaque]
+pub open spec fn top_nested_clause(t: Seq<Tok>, i: int) -> Option<int>
+    decreases left(t, i), 25nat,
+{
+    if on(t, i, K::TOP_NESTED_KW) {
+        let count = if on(t, i + 1, K::OF_KW) {
+            Some(i + 1)
+        } else {
+            expr(t, i + 1)
+        };
+        match then(t, count, K::OF_KW) {
+            Some(o) => if ahead(t, i, o) {
+                match assignment_or_expr(t, o) {
+                    Some(e) => if ahead(t, i, e) {
+                        match top_nested_others(t, e) {
+                            Some(w) => if ahead(t, i, w) {
+                                top_nested_by(t, w)
+                            } else {
+                                None
+                            },
+                            None => None,
+                        }
+                    } else {
+                        None
+                    },
+                    None => None,
+                }
+            } else {
+                None
+            },
+            None => None,
+        }
+    } else {
+        None
+    }
+}
+
+/// `top_nested_others: ("with" "others" "=" expr)?`.
+pub open spec fn top_nested_others(t: Seq<Tok>, i: int) -> Option<int>
+    decreases left(t, i), 1nat,
+{
+    if !on(t, i, K::WITH_KW) {
+        Some(i)
+    } else if on(t, i + 1, K::OTHERS_KW) && on(t, i + 2, K::EQ) {
+        expr(t, i + 3)
+    } else {
+        None
+    }
+}
+
+/// `top_nested_by: "by" assignment_or_expr ("asc" | "desc")? nulls`.
+pub open spec fn top_nested_by(t: Seq<Tok>, i: int) -> Option<int>
+    decreases left(t, i), 0nat,
+{
+    if on(t, i, K::BY_KW) {
+        match assignment_or_expr(t, i + 1) {
+            Some(e) => nulls(
+                t,
+                if on(t, e, K::ASC_KW) || on(t, e, K::DESC_KW) {
+                    e + 1
+                } else {
+                    e
+                },
+            ),
+            None => None,
+        }
+    } else {
+        None
+    }
+}
+
+// ---- `make-series`
+/// `"make-series" mv_option* series_aggregate ("," series_aggregate)* "on" expr
+/// series_axis ("by" assignment_or_expr ("," assignment_or_expr)*)?`.
+#[verifier::opaque]
+pub open spec fn make_series_(t: Seq<Tok>, i: int) -> Option<int>
+    decreases left(t, i), 28nat,
+{
+    if on(t, i, K::MAKE_SERIES_KW) {
+        match mv_options(t, i + 1) {
+            Some(o) => if ahead(t, i, o) {
+                match then(t, items(t, o, Item::SeriesAggregate), K::ON_KW) {
+                    Some(x) => if ahead(t, i, x) {
+                        match expr(t, x) {
+                            Some(e) => if ahead(t, i, e) {
+                                match series_axis(t, e) {
+                                    Some(a) => if !on(t, a, K::BY_KW) {
+                                        Some(a)
+                                    } else if ahead(t, i, a) {
+                                        items(t, a + 1, Item::AssignmentOrExpr)
+                                    } else {
+                                        None
+                                    },
+                                    None => None,
+                                }
+                            } else {
+                                None
+                            },
+                            None => None,
+                        }
+                    } else {
+                        None
+                    },
+                    None => None,
+                }
+            } else {
+                None
+            },
+            None => None,
+        }
+    } else {
+        None
+    }
+}
+
+/// `series_axis: "in" "range" "(" arguments ")" | ("from" expr)? ("to" expr)?
+/// "step" expr`: the values of the column after `on`.
+pub open spec fn series_axis(t: Seq<Tok>, i: int) -> Option<int>
+    decreases left(t, i), 3nat,
+{
+    if on(t, i, K::IN_KW) {
+        if on(t, i + 1, K::RANGE_KW) && on(t, i + 2, K::L_PAREN) {
+            call(t, i + 1, false)
+        } else {
+            None
+        }
+    } else if on(t, i, K::FROM_KW) {
+        match expr(t, i + 1) {
+            Some(e) => if ahead(t, i, e) {
+                series_to(t, e)
+            } else {
+                None
+            },
+            None => None,
+        }
+    } else {
+        series_to(t, i)
+    }
+}
+
+/// `("to" expr)? "step" expr`.
+pub open spec fn series_to(t: Seq<Tok>, i: int) -> Option<int>
+    decreases left(t, i), 2nat,
+{
+    if on(t, i, K::TO_KW) {
+        match expr(t, i + 1) {
+            Some(e) => if ahead(t, i, e) {
+                series_step(t, e)
+            } else {
+                None
+            },
+            None => None,
+        }
+    } else {
+        series_step(t, i)
+    }
+}
+
+/// `"step" expr`.
+pub open spec fn series_step(t: Seq<Tok>, i: int) -> Option<int>
+    decreases left(t, i), 1nat,
+{
+    if on(t, i, K::STEP_KW) {
+        expr(t, i + 1)
+    } else {
+        None
+    }
+}
+
+/// `series_aggregate: assignment_or_expr ("default" "=" expr)?`, and no `from`,
+/// `in` or `on` of the operator's own where it starts.
+#[verifier::opaque]
+pub open spec fn series_aggregate(t: Seq<Tok>, i: int) -> Option<int>
+    decreases left(t, i), 25nat,
+{
+    if own_word_refused(t, i, seq![K::FROM_KW, K::IN_KW, K::ON_KW]) {
+        None
+    } else {
+        match assignment_or_expr(t, i) {
+            Some(e) => if !on(t, e, K::DEFAULT_KW) {
+                Some(e)
+            } else if ahead(t, i, e) && on(t, e + 1, K::EQ) {
+                expr(t, e + 2)
+            } else {
+                None
+            },
+            None => None,
+        }
+    }
+}
+
+// ---- `scan`
+/// `"scan" option* scan_order? scan_partition? scan_declare? scan_with`, the
+/// options of any name.
+#[verifier::opaque]
+pub open spec fn scan_(t: Seq<Tok>, i: int) -> Option<int>
+    decreases left(t, i), 28nat,
+{
+    if on(t, i, K::SCAN_KW) {
+        match options(t, i + 1) {
+            Some(o) => if ahead(t, i, o) {
+                match scan_order(t, o) {
+                    Some(a) => if ahead(t, i, a) {
+                        match scan_partition(t, a) {
+                            Some(b) => if ahead(t, i, b) {
+                                match scan_declare(t, b) {
+                                    Some(c) => if ahead(t, i, c) {
+                                        scan_with(t, c)
+                                    } else {
+                                        None
+                                    },
+                                    None => None,
+                                }
+                            } else {
+                                None
+                            },
+                            None => None,
+                        }
+                    } else {
+                        None
+                    },
+                    None => None,
+                }
+            } else {
+                None
+            },
+            None => None,
+        }
+    } else {
+        None
+    }
+}
+
+/// `scan_order: ("order" "by" sort_item ("," sort_item)*)?`.
+pub open spec fn scan_order(t: Seq<Tok>, i: int) -> Option<int>
+    decreases left(t, i), 33nat,
+{
+    if !on(t, i, K::ORDER_KW) {
+        Some(i)
+    } else if on(t, i + 1, K::BY_KW) {
+        items(t, i + 2, Item::Sort)
+    } else {
+        None
+    }
+}
+
+/// `scan_partition: ("partition" "by" expr ("," expr)*)?`.
+pub open spec fn scan_partition(t: Seq<Tok>, i: int) -> Option<int>
+    decreases left(t, i), 32nat,
+{
+    if !on(t, i, K::PARTITION_KW) {
+        Some(i)
+    } else if on(t, i + 1, K::BY_KW) {
+        items(t, i + 2, Item::Expr)
+    } else {
+        None
+    }
+}
+
+/// `scan_declare: ("declare" "(" (parameter ("," parameter)*)? ")")?`.
+pub open spec fn scan_declare(t: Seq<Tok>, i: int) -> Option<int>
+    decreases left(t, i), 31nat,
+{
+    if !on(t, i, K::DECLARE_KW) {
+        Some(i)
+    } else if !on(t, i + 1, K::L_PAREN) {
+        None
+    } else if on(t, i + 2, K::R_PAREN) {
+        Some(i + 3)
+    } else {
+        then(t, items(t, i + 2, Item::Parameter), K::R_PAREN)
+    }
+}
+
+/// `scan_with: "with" "(" scan_steps ")"`.
+pub open spec fn scan_with(t: Seq<Tok>, i: int) -> Option<int>
+    decreases left(t, i), 30nat,
+{
+    if on(t, i, K::WITH_KW) && on(t, i + 1, K::L_PAREN) {
+        then(t, scan_steps(t, i + 2), K::R_PAREN)
+    } else {
+        None
+    }
+}
+
+/// `scan_step scan_step*`: each ends with its own `;`, and no `,` between them.
+#[verifier::opaque]
+pub open spec fn scan_steps(t: Seq<Tok>, i: int) -> Option<int>
+    decreases left(t, i), 30nat,
+{
+    match scan_step(t, i) {
+        Some(e) => if ahead(t, i, e) && on(t, e, K::STEP_KW) {
+            scan_steps(t, e)
+        } else {
+            Some(e)
+        },
+        None => None,
+    }
+}
+
+/// `scan_step: "step" NAME "optional"? scan_output? scan_condition`.
+#[verifier::opaque]
+pub open spec fn scan_step(t: Seq<Tok>, i: int) -> Option<int>
+    decreases left(t, i), 29nat,
+{
+    if on(t, i, K::STEP_KW) && named(t, i + 1, Place::Declared) {
+        let name_end = past_name(t, i + 1);
+        match scan_output(
+            t,
+            if on(t, name_end, K::OPTIONAL_KW) {
+                name_end + 1
+            } else {
+                name_end
+            },
+        ) {
+            Some(c) => if ahead(t, i, c) {
+                scan_condition(t, c)
+            } else {
+                None
+            },
+            None => None,
+        }
+    } else {
+        None
+    }
+}
+
+/// `scan_output: ("output" "=" ("all" | "last" | "none"))?`.
+pub open spec fn scan_output(t: Seq<Tok>, i: int) -> Option<int> {
+    if !on(t, i, K::OUTPUT_KW) {
+        Some(i)
+    } else if on(t, i + 1, K::EQ) && (on(t, i + 2, K::ALL_KW) || on(t, i + 2, K::LAST_KW) || on(
+        t,
+        i + 2,
+        K::NONE_KW,
+    )) {
+        Some(i + 3)
+    } else {
+        None
+    }
+}
+
+/// `scan_condition: ":" expr ("=>" assignment ("," assignment)*)? ";"`.
+pub open spec fn scan_condition(t: Seq<Tok>, i: int) -> Option<int>
+    decreases left(t, i), 0nat,
+{
+    if on(t, i, K::COLON) {
+        match expr(t, i + 1) {
+            Some(e) => if !on(t, e, K::FAT_ARROW) {
+                then(t, Some(e), K::SEMICOLON)
+            } else if ahead(t, i, e) {
+                then(t, items(t, e + 1, Item::Assignment), K::SEMICOLON)
+            } else {
+                None
+            },
+            None => None,
+        }
+    } else {
+        None
+    }
+}
+
+// ---- `render`
+/// `"render" chart render_legacy render_with?`.
+#[verifier::opaque]
+pub open spec fn render_(t: Seq<Tok>, i: int) -> Option<int>
+    decreases left(t, i), 28nat,
+{
+    if on(t, i, K::RENDER_KW) && chart_name(t, i + 1) {
+        match render_legacy(t, i + 2) {
+            Some(e) => if ahead(t, i, e) {
+                render_with(t, e)
+            } else {
+                None
+            },
+            None => None,
+        }
+    } else {
+        None
+    }
+}
+
+/// Whether token `i` is a chart's name: a word that starts with no digit, or
+/// `3Dchart`, Kusto's one chart type that does.
+pub open spec fn chart_name(t: Seq<Tok>, i: int) -> bool {
+    name(t, i) && (!digit_first(text(t, i)) || text(t, i) == "3Dchart"@)
+}
+
+/// Whether `text` starts with a digit.
+pub open spec fn digit_first(text: Seq<char>) -> bool {
+    text.len() > 0 && '0' <= text[0] <= '9'
+}
+
+/// The properties that take no `with`: `kind` and `accumulate`, read as an
+/// option is.
+pub open spec fn legacy_options() -> Seq<&'static str> {
+    seq!["kind", "accumulate"]
+}
+
+/// The one whose value is a value with its members and indexes.
+pub open spec fn legacy_title() -> Seq<&'static str> {
+    seq!["title"]
+}
+
+/// `render_legacy: (("kind" | "accumulate") "=" option_value | "title" "=" value)*`.
+#[verifier::opaque]
+pub open spec fn render_legacy(t: Seq<Tok>, i: int) -> Option<int>
+    decreases left(t, i), 27nat,
+{
+    if named_option(t, i, legacy_options()) {
+        match option_after_name(t, i) {
+            Some(e) => if ahead(t, i, e) {
+                render_legacy(t, e)
+            } else {
+                None
+            },
+            None => None,
+        }
+    } else if named_option(t, i, legacy_title()) {
+        match value(t, i + 2) {
+            Some(e) => if ahead(t, i, e) {
+                render_legacy(t, e)
+            } else {
+                None
+            },
+            None => None,
+        }
+    } else {
+        Some(i)
+    }
+}
+
+/// `render_with: "with" "(" (render_property ("," render_property)*)? ")"`, or
+/// nothing.
+pub open spec fn render_with(t: Seq<Tok>, i: int) -> Option<int>
+    decreases left(t, i), 27nat,
+{
+    if !on(t, i, K::WITH_KW) {
+        Some(i)
+    } else if !on(t, i + 1, K::L_PAREN) {
+        None
+    } else if on(t, i + 2, K::R_PAREN) {
+        Some(i + 3)
+    } else {
+        then(t, render_properties(t, i + 2, false), K::R_PAREN)
+    }
+}
+
+/// The properties whose value is a column, after which more columns may come.
+pub open spec fn column_property(word: Seq<char>) -> bool {
+    word == "ycolumns"@ || word == "series"@ || word == "anomalycolumns"@
+}
+
+/// The properties of `render`: after a list of columns, one of these names is
+/// no column but a property that misses its value.
+pub open spec fn render_property_words() -> Seq<&'static str> {
+    seq![
+        "accumulate",
+        "anomalycolumns",
+        "legend",
+        "series",
+        "title",
+        "xaxis",
+        "xcolumn",
+        "xmax",
+        "xmin",
+        "xtitle",
+        "yaxis",
+        "ycolumns",
+        "ymax",
+        "ymin",
+        "ysplit",
+        "ytitle",
+    ]
+}
+
+/// `render_property ("," render_property)*`, where
+/// `render_property: NAME "=" (column | signed) | column`: the value is a column
+/// for [`column_property`], else a value or a signed one. A column alone goes on
+/// the list of the property before it, so it comes where `listing`: after such a
+/// property and its other columns.
+#[verifier::opaque]
+pub open spec fn render_properties(t: Seq<Tok>, i: int, listing: bool) -> Option<int>
+    decreases left(t, i), 26nat,
+{
+    let property = name(t, i) && on(t, i + 1, K::EQ);
+    let columns = if property {
+        column_property(text(t, i))
+    } else {
+        listing
+    };
+    let end = if property {
+        if columns {
+            declared_name(t, i + 2)
+        } else {
+            signed(t, i + 2)
+        }
+    } else if listing && any_name(t, i) && !among(render_property_words(), text(t, i)) {
+        declared_name(t, i)
+    } else {
+        None
+    };
+    match end {
+        Some(e) => if ahead(t, i, e) && on(t, e, K::COMMA) {
+            render_properties(t, e + 1, columns)
+        } else {
+            Some(e)
+        },
+        None => None,
+    }
+}
+
 // ---- `parse-kv`
 /// `"parse-kv" expr "as" "(" columns ")" ("with" "(" option_list? ")")?`, the
 /// options those of `parse-kv` alone.
@@ -420,21 +935,5 @@ pub open spec fn parse_piece(t: Seq<Tok>, i: int) -> Option<int>
         Some(past_name(t, i))
     }
 }
-
-// ---- Not stated yet (#5185)
-/// One level of `top-nested`.
-pub uninterp spec fn top_nested_clause(t: Seq<Tok>, i: int) -> Option<int>;
-
-/// `make-series`.
-pub uninterp spec fn make_series_(t: Seq<Tok>, i: int) -> Option<int>;
-
-/// An aggregate of `make-series`.
-pub uninterp spec fn series_aggregate(t: Seq<Tok>, i: int) -> Option<int>;
-
-/// `render`.
-pub uninterp spec fn render_(t: Seq<Tok>, i: int) -> Option<int>;
-
-/// `scan`.
-pub uninterp spec fn scan_(t: Seq<Tok>, i: int) -> Option<int>;
 
 } // verus!

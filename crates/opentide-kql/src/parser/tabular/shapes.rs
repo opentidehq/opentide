@@ -4,16 +4,16 @@
 use super::{
     operator,
     shared::{
-        Item, assignment_or_expr, at_named_option, declared_name, hint_options, list, mv_options,
-        named_options, nulls, option_after_name, options, paren_subquery, refuse_own_word,
-        table_call, typed_columns, with_options,
+        Item, assignment_or_expr, at_named_option, declared_name, hint_options, list, listed,
+        mv_options, named_options, nulls, option_after_name, options, paren_subquery,
+        refuse_own_word, table_call, typed_columns, with_options,
     },
     tabular_expression,
 };
 #[cfg(verus_keep_ghost)]
 use crate::grammar as g;
 use crate::parser::reserved::Place;
-use crate::parser::{P, expr, statement};
+use crate::parser::{P, expr, reserved, statement};
 #[cfg(verus_keep_ghost)]
 use crate::parser::{bad, lemma_kinds, reads, ready, within};
 use crate::syntax::SyntaxKind as K;
@@ -57,9 +57,7 @@ pub(super) fn parse_kv(p: &mut P<'_>) -> K {
     K::PARSE_KV_OPERATOR
 }
 
-/// `render` and its legacy properties.
-// unproved(pending #5185)
-#[verus_verify(external_body)]
+/// `render`: the chart, the legacy properties and `with`.
 #[verus_spec(
     requires
         ready(*old(p)),
@@ -71,11 +69,14 @@ pub(super) fn parse_kv(p: &mut P<'_>) -> K {
     decreases old(p)@.left(), 28nat,
 )]
 pub(super) fn render_operator(p: &mut P<'_>) -> K {
+    proof! {
+        lemma_render(old(p)@.toks, old(p)@.pos);
+        p.0.lemma_length();
+    }
     p.bump();
-    // `3Dchart` is Kusto's one chart type that starts with a digit (#3440):
-    // it rejects `3dchart` as it does any other name of the kind.
+    // `3Dchart` is Kusto's one chart type that starts with a digit (#3440).
     let chart = p.nth_text(0);
-    if chart.starts_with(|c: char| c.is_ascii_digit()) && chart != "3Dchart" {
+    if starts_with_digit(chart) && !reserved::same(chart, "3Dchart") {
         p.expected("a name");
         if p.name_at(0) {
             p.bump_as(K::IDENT);
@@ -86,10 +87,38 @@ pub(super) fn render_operator(p: &mut P<'_>) -> K {
     // The legacy properties before `with`: `render barchart kind=stacked`.
     // Kusto reads `kind` and `accumulate` as an option value,
     // `title` as a primary expression with no operator after it.
+    let legacy = ["kind", "accumulate"];
+    let title = ["title"];
+    proof! {
+        assert(legacy@ =~= g::legacy_options());
+        assert(title@ =~= g::legacy_title());
+    }
+    proof_decl! {
+        let ghost begun = p@;
+        let ghost whole = g::render_legacy(begun.toks, begun.pos);
+    }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            begun.toks == p@.toks,
+            begun.left() < old(p)@.left(),
+            legacy@ == g::legacy_options(),
+            title@ == g::legacy_title(),
+        invariant_except_break
+            ready(*p),
+            within(p@, begun, whole, g::render_legacy(p@.toks, p@.pos)),
+        ensures
+            ready(*p),
+            within(p@, begun, whole, Some(p@.pos)),
+        decreases p@.left(),
+    ))]
     loop {
-        if at_named_option(p, &["kind", "accumulate"]) {
+        proof! {
+            lemma_render_legacy(p@.toks, p@.pos);
+            p.0.lemma_length();
+        }
+        if at_named_option(p, &legacy) {
             option_after_name(p, K::OPERATOR_OPTION);
-        } else if at_named_option(p, &["title"]) {
+        } else if at_named_option(p, &title) {
             let property = p.start();
             p.bump_as(K::IDENT);
             p.bump();
@@ -103,6 +132,12 @@ pub(super) fn render_operator(p: &mut P<'_>) -> K {
         render_with(p);
     }
     K::RENDER_OPERATOR
+}
+
+/// Whether `text` starts with a digit.
+#[verus_spec(r => ensures r == g::digit_first(text@))]
+fn starts_with_digit(text: &str) -> bool {
+    text.unicode_len() > 0 && text.get_char(0).is_ascii_digit()
 }
 
 /// `fork` and its branches.
@@ -409,8 +444,8 @@ pub(super) fn mv_apply(p: &mut P<'_>) -> K {
     K::MV_APPLY_OPERATOR
 }
 
-// unproved(pending #5185)
-#[verus_verify(external_body)]
+/// `make-series`: its options and aggregates, the column after `on` with its
+/// values, and the columns after `by`.
 #[verus_spec(
     requires
         ready(*old(p)),
@@ -422,13 +457,22 @@ pub(super) fn mv_apply(p: &mut P<'_>) -> K {
     decreases old(p)@.left(), 28nat,
 )]
 pub(super) fn make_series(p: &mut P<'_>) -> K {
+    proof! {
+        lemma_make_series(old(p)@.toks, old(p)@.pos);
+        p.0.lemma_length();
+    }
     p.bump();
     mv_options(p);
     list(p, Item::SeriesAggregate);
     p.expect(K::ON_KW);
     expr::expr(p);
+    proof! {
+        lemma_series_axis(p@.toks, p@.pos);
+        lemma_series_to(p@.toks, p@.pos);
+        lemma_series_step(p@.toks, p@.pos);
+    }
     if p.eat(K::IN_KW) {
-        if p.current() == K::RANGE_KW && p.nth(1) == K::L_PAREN {
+        if matches!(p.current(), K::RANGE_KW) && matches!(p.nth(1), K::L_PAREN) {
             expr::function_call(p);
         } else {
             p.expected("`range(start, stop, step)`");
@@ -437,9 +481,14 @@ pub(super) fn make_series(p: &mut P<'_>) -> K {
         if p.eat(K::FROM_KW) {
             expr::expr(p);
         }
+        proof! {
+            lemma_series_to(p@.toks, p@.pos);
+            lemma_series_step(p@.toks, p@.pos);
+        }
         if p.eat(K::TO_KW) {
             expr::expr(p);
         }
+        proof! { lemma_series_step(p@.toks, p@.pos); }
         if p.expect(K::STEP_KW) {
             expr::expr(p);
         }
@@ -451,8 +500,6 @@ pub(super) fn make_series(p: &mut P<'_>) -> K {
 }
 
 /// `x = avg(y) default = 0`
-// unproved(pending #5185)
-#[verus_verify(external_body)]
 #[verus_spec(
     requires
         ready(*old(p)),
@@ -462,7 +509,14 @@ pub(super) fn make_series(p: &mut P<'_>) -> K {
     decreases old(p)@.left(), 26nat,
 )]
 pub(super) fn series_aggregate(p: &mut P<'_>) {
-    refuse_own_word(p, &[K::FROM_KW, K::IN_KW, K::ON_KW]);
+    proof! {
+        reveal(g::series_aggregate);
+        reveal(g::assignment_or_expr);
+        reveal(g::expr);
+    }
+    let own = [K::FROM_KW, K::IN_KW, K::ON_KW];
+    proof! { assert(own@ =~= seq![K::FROM_KW, K::IN_KW, K::ON_KW]); }
+    refuse_own_word(p, &own);
     let m = p.start();
     assignment_or_expr(p);
     if p.at(K::DEFAULT_KW) {
@@ -476,8 +530,6 @@ pub(super) fn series_aggregate(p: &mut P<'_>) {
 }
 
 /// `top-nested 3 of x with others = "o" by count() desc nulls last`
-// unproved(pending #5185)
-#[verus_verify(external_body)]
 #[verus_spec(
     requires
         ready(*old(p)),
@@ -487,6 +539,7 @@ pub(super) fn series_aggregate(p: &mut P<'_>) {
     decreases old(p)@.left(), 26nat,
 )]
 pub(super) fn top_nested_clause(p: &mut P<'_>) {
+    proof! { lemma_top_nested(old(p)@.toks, old(p)@.pos); }
     let m = p.start();
     p.expect(K::TOP_NESTED_KW);
     if !p.at(K::OF_KW) {
@@ -496,6 +549,22 @@ pub(super) fn top_nested_clause(p: &mut P<'_>) {
     p.expect(K::OF_KW);
     assignment_or_expr(p);
     p.done(of, K::TOP_NESTED_OF);
+    top_nested_others(p);
+    top_nested_by(p);
+    p.done(m, K::TOP_NESTED_CLAUSE);
+}
+
+/// `with others = "o"`, where a level of `top-nested` has it.
+#[verus_spec(
+    requires
+        ready(*old(p)),
+    ensures
+        ready(*final(p)),
+        within(final(p)@, old(p)@, g::top_nested_others(old(p)@.toks, old(p)@.pos), Some(final(p)@.pos)),
+    decreases old(p)@.left(), 25nat,
+)]
+fn top_nested_others(p: &mut P<'_>) {
+    proof! { lemma_top_nested_others(old(p)@.toks, old(p)@.pos); }
     if p.at(K::WITH_KW) {
         let others = p.start();
         p.bump();
@@ -504,6 +573,19 @@ pub(super) fn top_nested_clause(p: &mut P<'_>) {
         expr::expr(p);
         p.done(others, K::TOP_NESTED_OTHERS);
     }
+}
+
+/// `by count() desc nulls last`, which ends a level of `top-nested`.
+#[verus_spec(
+    requires
+        ready(*old(p)),
+    ensures
+        ready(*final(p)),
+        reads(final(p)@, old(p)@, g::top_nested_by(old(p)@.toks, old(p)@.pos)),
+    decreases old(p)@.left(), 25nat,
+)]
+fn top_nested_by(p: &mut P<'_>) {
+    proof! { lemma_top_nested_by(old(p)@.toks, old(p)@.pos); }
     let by = p.start();
     p.expect(K::BY_KW);
     assignment_or_expr(p);
@@ -512,7 +594,6 @@ pub(super) fn top_nested_clause(p: &mut P<'_>) {
     }
     nulls(p);
     p.done(by, K::TOP_NESTED_BY);
-    p.done(m, K::TOP_NESTED_CLAUSE);
 }
 
 /// `name = (subquery)` or `(subquery)`, `named` as [`at_branch_name`] says.
@@ -677,8 +758,7 @@ fn partition_keys(p: &mut P<'_>) {
     }
 }
 
-// unproved(pending #5185)
-#[verus_verify(external_body)]
+/// `scan`: its options, order, partition and declared columns, then its steps.
 #[verus_spec(
     requires
         ready(*old(p)),
@@ -690,17 +770,74 @@ fn partition_keys(p: &mut P<'_>) {
     decreases old(p)@.left(), 28nat,
 )]
 pub(super) fn scan(p: &mut P<'_>) -> K {
+    proof! {
+        lemma_scan(old(p)@.toks, old(p)@.pos);
+        p.0.lemma_length();
+    }
     p.bump();
     options(p);
+    scan_order(p);
+    scan_partition(p);
+    scan_declare(p);
+    scan_with(p);
+    K::SCAN_OPERATOR
+}
+
+/// `order by` and its sort keys, where `scan` has them.
+#[verus_spec(
+    requires
+        ready(*old(p)),
+    ensures
+        ready(*final(p)),
+        within(final(p)@, old(p)@, g::scan_order(old(p)@.toks, old(p)@.pos), Some(final(p)@.pos)),
+    decreases old(p)@.left(), 28nat,
+)]
+fn scan_order(p: &mut P<'_>) {
+    proof! {
+        lemma_scan_order(old(p)@.toks, old(p)@.pos);
+        p.0.lemma_length();
+    }
     if p.at(K::ORDER_KW) {
         p.bump();
         p.expect(K::BY_KW);
         list(p, Item::Sort);
     }
+}
+
+/// `partition by` and its expressions, where `scan` has them.
+#[verus_spec(
+    requires
+        ready(*old(p)),
+    ensures
+        ready(*final(p)),
+        within(final(p)@, old(p)@, g::scan_partition(old(p)@.toks, old(p)@.pos), Some(final(p)@.pos)),
+    decreases old(p)@.left(), 28nat,
+)]
+fn scan_partition(p: &mut P<'_>) {
+    proof! {
+        lemma_scan_partition(old(p)@.toks, old(p)@.pos);
+        p.0.lemma_length();
+    }
     if p.at(K::PARTITION_KW) {
         p.bump();
         p.expect(K::BY_KW);
         list(p, Item::Expr);
+    }
+}
+
+/// `declare (name: type = literal, ...)`, where `scan` has it.
+#[verus_spec(
+    requires
+        ready(*old(p)),
+    ensures
+        ready(*final(p)),
+        within(final(p)@, old(p)@, g::scan_declare(old(p)@.toks, old(p)@.pos), Some(final(p)@.pos)),
+    decreases old(p)@.left(), 28nat,
+)]
+fn scan_declare(p: &mut P<'_>) {
+    proof! {
+        lemma_scan_declare(old(p)@.toks, old(p)@.pos);
+        p.0.lemma_length();
     }
     if p.eat(K::DECLARE_KW) {
         p.expect(K::L_PAREN);
@@ -709,18 +846,73 @@ pub(super) fn scan(p: &mut P<'_>) -> K {
         }
         p.expect(K::R_PAREN);
     }
+}
+
+/// `with ( step ... )`, the steps of `scan`.
+#[verus_spec(
+    requires
+        ready(*old(p)),
+    ensures
+        ready(*final(p)),
+        reads(final(p)@, old(p)@, g::scan_with(old(p)@.toks, old(p)@.pos)),
+    decreases old(p)@.left(), 30nat,
+)]
+fn scan_with(p: &mut P<'_>) {
+    proof! {
+        lemma_scan_with(old(p)@.toks, old(p)@.pos);
+        p.0.lemma_length();
+    }
     p.expect(K::WITH_KW);
     p.expect(K::L_PAREN);
+    proof_decl! {
+        let ghost begun = p@;
+        let ghost whole = g::scan_steps(begun.toks, begun.pos);
+    }
+    proof! { lemma_scan_steps(p@.toks, p@.pos); }
     scan_step(p);
-    while p.at(K::STEP_KW) {
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            begun.toks == p@.toks,
+            begun.left() <= old(p)@.left(),
+        invariant_except_break
+            ready(*p),
+            p@.left() <= begun.left(),
+            within(p@, begun, whole, if g::on(p@.toks, p@.pos, K::STEP_KW) {
+                g::scan_steps(p@.toks, p@.pos)
+            } else {
+                Some(p@.pos)
+            }),
+        ensures
+            ready(*p),
+            within(p@, begun, whole, Some(p@.pos)),
+        decreases p@.left(),
+    ))]
+    loop {
+        proof! { lemma_scan_steps(p@.toks, p@.pos); }
+        if !p.at(K::STEP_KW) {
+            break;
+        }
         scan_step(p);
     }
     p.expect(K::R_PAREN);
-    K::SCAN_OPERATOR
 }
 
 /// `step s optional output = last: predicate => n = s.n + 1;`
+#[verus_spec(
+    requires
+        ready(*old(p)),
+    ensures
+        ready(*final(p)),
+        reads(final(p)@, old(p)@, g::scan_step(old(p)@.toks, old(p)@.pos)),
+        old(p)@.live() && g::on(old(p)@.toks, old(p)@.pos, K::STEP_KW) ==> final(p)@.left()
+            < old(p)@.left(),
+    decreases old(p)@.left(), 29nat,
+)]
 fn scan_step(p: &mut P<'_>) {
+    proof! {
+        lemma_scan_step(old(p)@.toks, old(p)@.pos);
+        p.0.lemma_length();
+    }
     let m = p.start();
     if !p.expect(K::STEP_KW) {
         p.done(m, K::SCAN_STEP);
@@ -728,6 +920,21 @@ fn scan_step(p: &mut P<'_>) {
     }
     p.expect_name_at(Place::Declared);
     p.eat(K::OPTIONAL_KW);
+    scan_output(p);
+    scan_condition(p);
+    p.done(m, K::SCAN_STEP);
+}
+
+/// `output = last`, where a step of `scan` has it.
+#[verus_spec(
+    requires
+        ready(*old(p)),
+    ensures
+        ready(*final(p)),
+        within(final(p)@, old(p)@, g::scan_output(old(p)@.toks, old(p)@.pos), Some(final(p)@.pos)),
+)]
+fn scan_output(p: &mut P<'_>) {
+    proof! { p.0.lemma_length(); }
     if p.eat(K::OUTPUT_KW) {
         p.expect(K::EQ);
         if matches!(p.current(), K::ALL_KW | K::LAST_KW | K::NONE_KW) {
@@ -736,49 +943,99 @@ fn scan_step(p: &mut P<'_>) {
             p.expected("`all`, `last` or `none`");
         }
     }
+}
+
+/// `: predicate => n = s.n + 1;`, what a step of `scan` ends with.
+#[verus_spec(
+    requires
+        ready(*old(p)),
+    ensures
+        ready(*final(p)),
+        reads(final(p)@, old(p)@, g::scan_condition(old(p)@.toks, old(p)@.pos)),
+    decreases old(p)@.left(), 28nat,
+)]
+fn scan_condition(p: &mut P<'_>) {
+    proof! {
+        lemma_scan_condition(old(p)@.toks, old(p)@.pos);
+        p.0.lemma_length();
+    }
     p.expect(K::COLON);
     expr::expr(p);
     if p.eat(K::FAT_ARROW) {
         list(p, Item::Assignment);
     }
     p.expect(K::SEMICOLON);
-    p.done(m, K::SCAN_STEP);
 }
-
-/// The properties of `render`: after a list of columns, one of these names is
-/// no column but a property that misses its value.
-const RENDER_PROPERTIES: &[&str] = &[
-    "accumulate",
-    "anomalycolumns",
-    "legend",
-    "series",
-    "title",
-    "xaxis",
-    "xcolumn",
-    "xmax",
-    "xmin",
-    "xtitle",
-    "yaxis",
-    "ycolumns",
-    "ymax",
-    "ymin",
-    "ysplit",
-    "ytitle",
-];
 
 /// `with (title = "x", ycolumns = a, b)`: a property's value is a primary
 /// expression with no operator after it, or a list of columns' names.
+#[verus_spec(
+    requires
+        ready(*old(p)),
+        old(p)@.live(),
+        bad(old(p)@) || g::on(old(p)@.toks, old(p)@.pos, K::WITH_KW),
+    ensures
+        ready(*final(p)),
+        reads(final(p)@, old(p)@, g::render_with(old(p)@.toks, old(p)@.pos)),
+    decreases old(p)@.left(), 27nat,
+)]
 fn render_with(p: &mut P<'_>) {
+    proof! {
+        lemma_render_with(old(p)@.toks, old(p)@.pos);
+        p.0.lemma_length();
+    }
     let m = p.start();
     p.bump();
     p.expect(K::L_PAREN);
     if !p.at(K::R_PAREN) {
+        // The properties of `render`: after a list of columns, one of these
+        // names is no column but a property that misses its value.
+        let properties = [
+            "accumulate",
+            "anomalycolumns",
+            "legend",
+            "series",
+            "title",
+            "xaxis",
+            "xcolumn",
+            "xmax",
+            "xmin",
+            "xtitle",
+            "yaxis",
+            "ycolumns",
+            "ymax",
+            "ymin",
+            "ysplit",
+            "ytitle",
+        ];
+        proof! { assert(properties@ =~= g::render_property_words()); }
         // Whether a bare name may come: only after a property whose value is
         // a list of columns, as Kusto reads them.
         let mut in_list = false;
+        proof_decl! {
+            let ghost begun = p@;
+            let ghost whole = g::render_properties(begun.toks, begun.pos, false);
+        }
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                begun.toks == p@.toks,
+                begun.left() <= old(p)@.left(),
+                properties@ == g::render_property_words(),
+            invariant_except_break
+                ready(*p),
+                within(p@, begun, whole, g::render_properties(p@.toks, p@.pos, in_list)),
+            ensures
+                ready(*p),
+                reads(p@, begun, whole),
+            decreases p@.left(),
+        ))]
         loop {
-            if p.name_at(0) && p.nth(1) == K::EQ {
-                in_list = matches!(p.nth_text(0), "ycolumns" | "series" | "anomalycolumns");
+            proof! {
+                lemma_render_properties(p@.toks, p@.pos, in_list);
+                p.0.lemma_length();
+            }
+            if p.name_at(0) && matches!(p.nth(1), K::EQ) {
+                in_list = is_column_property(p.nth_text(0));
                 let property = p.start();
                 p.bump_as(K::IDENT);
                 p.bump();
@@ -788,7 +1045,7 @@ fn render_with(p: &mut P<'_>) {
                     expr::signed(p);
                 }
                 p.done(property, K::NAMED_ARGUMENT);
-            } else if in_list && p.any_name_at(0) && !RENDER_PROPERTIES.contains(&p.nth_text(0)) {
+            } else if in_list && p.any_name_at(0) && !listed(&properties, p.nth_text(0)) {
                 declared_name(p);
             } else {
                 p.expected("`name = value`");
@@ -801,6 +1058,14 @@ fn render_with(p: &mut P<'_>) {
     }
     p.expect(K::R_PAREN);
     p.done(m, K::RENDER_WITH);
+}
+
+/// Whether the value of the property `word` is a list of columns.
+#[verus_spec(r => ensures r == g::column_property(word@))]
+fn is_column_property(word: &str) -> bool {
+    reserved::same(word, "ycolumns")
+        || reserved::same(word, "series")
+        || reserved::same(word, "anomalycolumns")
 }
 
 /// `reduce kind=source by x with threshold=0.1, characters="ab"`
@@ -877,6 +1142,191 @@ broadcast use group_follows;
 // where that rule is revealed too, which the function that reads it would pay
 // for at every step.
 
+proof fn lemma_make_series(t: Seq<Tok>, i: int)
+    ensures
+        g::make_series_(t, i) == (if g::on(t, i, K::MAKE_SERIES_KW) {
+            match g::mv_options(t, i + 1) {
+                Some(o) => if g::ahead(t, i, o) {
+                    match g::then(t, g::items(t, o, Item::SeriesAggregate), K::ON_KW) {
+                        Some(x) => if g::ahead(t, i, x) {
+                            match g::expr(t, x) {
+                                Some(e) => if g::ahead(t, i, e) {
+                                    match g::series_axis(t, e) {
+                                        Some(a) => if !g::on(t, a, K::BY_KW) {
+                                            Some(a)
+                                        } else if g::ahead(t, i, a) {
+                                            g::items(t, a + 1, Item::AssignmentOrExpr)
+                                        } else {
+                                            None
+                                        },
+                                        None => None,
+                                    }
+                                } else {
+                                    None
+                                },
+                                None => None,
+                            }
+                        } else {
+                            None
+                        },
+                        None => None,
+                    }
+                } else {
+                    None
+                },
+                None => None,
+            }
+        } else {
+            None
+        }),
+{
+    reveal(g::make_series_);
+    reveal(g::items);
+    reveal(g::expr);
+    reveal(g::call);
+}
+
+proof fn lemma_scan(t: Seq<Tok>, i: int)
+    ensures
+        g::scan_(t, i) == (if g::on(t, i, K::SCAN_KW) {
+            match g::options(t, i + 1) {
+                Some(o) => if g::ahead(t, i, o) {
+                    match g::scan_order(t, o) {
+                        Some(a) => if g::ahead(t, i, a) {
+                            match g::scan_partition(t, a) {
+                                Some(b) => if g::ahead(t, i, b) {
+                                    match g::scan_declare(t, b) {
+                                        Some(c) => if g::ahead(t, i, c) {
+                                            g::scan_with(t, c)
+                                        } else {
+                                            None
+                                        },
+                                        None => None,
+                                    }
+                                } else {
+                                    None
+                                },
+                                None => None,
+                            }
+                        } else {
+                            None
+                        },
+                        None => None,
+                    }
+                } else {
+                    None
+                },
+                None => None,
+            }
+        } else {
+            None
+        }),
+{
+    reveal(g::scan_);
+    reveal(g::items);
+    reveal(g::scan_steps);
+}
+
+proof fn lemma_scan_steps(t: Seq<Tok>, i: int)
+    ensures
+        g::scan_steps(t, i) == (match g::scan_step(t, i) {
+            Some(e) => if g::ahead(t, i, e) && g::on(t, e, K::STEP_KW) {
+                g::scan_steps(t, e)
+            } else {
+                Some(e)
+            },
+            None => None,
+        }),
+{
+    reveal(g::scan_steps);
+    reveal(g::scan_step);
+}
+
+proof fn lemma_render(t: Seq<Tok>, i: int)
+    ensures
+        g::render_(t, i) == (if g::on(t, i, K::RENDER_KW) && g::chart_name(t, i + 1) {
+            match g::render_legacy(t, i + 2) {
+                Some(e) => if g::ahead(t, i, e) {
+                    g::render_with(t, e)
+                } else {
+                    None
+                },
+                None => None,
+            }
+        } else {
+            None
+        }),
+{
+    reveal(g::render_);
+    reveal(g::render_legacy);
+    reveal(g::render_properties);
+}
+
+proof fn lemma_render_legacy(t: Seq<Tok>, i: int)
+    ensures
+        g::render_legacy(t, i) == (if g::named_option(t, i, g::legacy_options()) {
+            match g::option_after_name(t, i) {
+                Some(e) => if g::ahead(t, i, e) {
+                    g::render_legacy(t, e)
+                } else {
+                    None
+                },
+                None => None,
+            }
+        } else if g::named_option(t, i, g::legacy_title()) {
+            match g::value(t, i + 2) {
+                Some(e) => if g::ahead(t, i, e) {
+                    g::render_legacy(t, e)
+                } else {
+                    None
+                },
+                None => None,
+            }
+        } else {
+            Some(i)
+        }),
+{
+    reveal(g::render_legacy);
+    reveal(g::value);
+}
+
+proof fn lemma_render_properties(t: Seq<Tok>, i: int, listing: bool)
+    ensures
+        g::render_properties(t, i, listing) == ({
+            let property = g::name(t, i) && g::on(t, i + 1, K::EQ);
+            let columns = if property {
+                g::column_property(g::text(t, i))
+            } else {
+                listing
+            };
+            let end = if property {
+                if columns {
+                    g::declared_name(t, i + 2)
+                } else {
+                    g::signed(t, i + 2)
+                }
+            } else if listing && g::any_name(t, i) && !g::among(
+                g::render_property_words(),
+                g::text(t, i),
+            ) {
+                g::declared_name(t, i)
+            } else {
+                None
+            };
+            match end {
+                Some(e) => if g::ahead(t, i, e) && g::on(t, e, K::COMMA) {
+                    g::render_properties(t, e + 1, columns)
+                } else {
+                    Some(e)
+                },
+                None => None,
+            }
+        }),
+{
+    reveal(g::render_properties);
+    reveal(g::signed);
+}
+
 proof fn lemma_facet(t: Seq<Tok>, i: int)
     ensures
         g::facet_(t, i) == (if g::on(t, i, K::FACET_KW) && g::on(t, i + 1, K::BY_KW) {
@@ -920,6 +1370,249 @@ proof fn lemma_partition(t: Seq<Tok>, i: int)
     reveal(g::partition_);
     reveal(g::hint_options);
     reveal(g::partition_rest);
+}
+
+proof fn lemma_series_axis(t: Seq<Tok>, i: int)
+    ensures
+        g::series_axis(t, i) == (if g::on(t, i, K::IN_KW) {
+            if g::on(t, i + 1, K::RANGE_KW) && g::on(t, i + 2, K::L_PAREN) {
+                g::call(t, i + 1, false)
+            } else {
+                None
+            }
+        } else if g::on(t, i, K::FROM_KW) {
+            match g::expr(t, i + 1) {
+                Some(e) => if g::ahead(t, i, e) {
+                    g::series_to(t, e)
+                } else {
+                    None
+                },
+                None => None,
+            }
+        } else {
+            g::series_to(t, i)
+        }),
+{
+    reveal(g::expr);
+    reveal(g::call);
+}
+
+proof fn lemma_series_to(t: Seq<Tok>, i: int)
+    ensures
+        g::series_to(t, i) == (if g::on(t, i, K::TO_KW) {
+            match g::expr(t, i + 1) {
+                Some(e) => if g::ahead(t, i, e) {
+                    g::series_step(t, e)
+                } else {
+                    None
+                },
+                None => None,
+            }
+        } else {
+            g::series_step(t, i)
+        }),
+{
+    reveal(g::expr);
+}
+
+proof fn lemma_series_step(t: Seq<Tok>, i: int)
+    ensures
+        g::series_step(t, i) == (if g::on(t, i, K::STEP_KW) {
+            g::expr(t, i + 1)
+        } else {
+            None
+        }),
+{
+    reveal(g::expr);
+}
+
+proof fn lemma_scan_order(t: Seq<Tok>, i: int)
+    ensures
+        g::scan_order(t, i) == (if !g::on(t, i, K::ORDER_KW) {
+            Some(i)
+        } else if g::on(t, i + 1, K::BY_KW) {
+            g::items(t, i + 2, Item::Sort)
+        } else {
+            None
+        }),
+{
+    reveal(g::items);
+}
+
+proof fn lemma_scan_partition(t: Seq<Tok>, i: int)
+    ensures
+        g::scan_partition(t, i) == (if !g::on(t, i, K::PARTITION_KW) {
+            Some(i)
+        } else if g::on(t, i + 1, K::BY_KW) {
+            g::items(t, i + 2, Item::Expr)
+        } else {
+            None
+        }),
+{
+    reveal(g::items);
+}
+
+proof fn lemma_scan_declare(t: Seq<Tok>, i: int)
+    ensures
+        g::scan_declare(t, i) == (if !g::on(t, i, K::DECLARE_KW) {
+            Some(i)
+        } else if !g::on(t, i + 1, K::L_PAREN) {
+            None
+        } else if g::on(t, i + 2, K::R_PAREN) {
+            Some(i + 3)
+        } else {
+            g::then(t, g::items(t, i + 2, Item::Parameter), K::R_PAREN)
+        }),
+{
+    reveal(g::items);
+}
+
+proof fn lemma_scan_with(t: Seq<Tok>, i: int)
+    ensures
+        g::scan_with(t, i) == (if g::on(t, i, K::WITH_KW) && g::on(t, i + 1, K::L_PAREN) {
+            g::then(t, g::scan_steps(t, i + 2), K::R_PAREN)
+        } else {
+            None
+        }),
+{
+    reveal(g::scan_steps);
+}
+
+proof fn lemma_scan_condition(t: Seq<Tok>, i: int)
+    ensures
+        g::scan_condition(t, i) == (if g::on(t, i, K::COLON) {
+            match g::expr(t, i + 1) {
+                Some(e) => if !g::on(t, e, K::FAT_ARROW) {
+                    g::then(t, Some(e), K::SEMICOLON)
+                } else if g::ahead(t, i, e) {
+                    g::then(t, g::items(t, e + 1, Item::Assignment), K::SEMICOLON)
+                } else {
+                    None
+                },
+                None => None,
+            }
+        } else {
+            None
+        }),
+{
+    reveal(g::expr);
+    reveal(g::items);
+}
+
+proof fn lemma_scan_step(t: Seq<Tok>, i: int)
+    ensures
+        g::scan_step(t, i) == (if g::on(t, i, K::STEP_KW) && g::named(t, i + 1, Place::Declared) {
+            let name_end = g::past_name(t, i + 1);
+            match g::scan_output(
+                t,
+                if g::on(t, name_end, K::OPTIONAL_KW) {
+                    name_end + 1
+                } else {
+                    name_end
+                },
+            ) {
+                Some(c) => if g::ahead(t, i, c) {
+                    g::scan_condition(t, c)
+                } else {
+                    None
+                },
+                None => None,
+            }
+        } else {
+            None
+        }),
+{
+    reveal(g::scan_step);
+    reveal(g::expr);
+    reveal(g::items);
+}
+
+proof fn lemma_render_with(t: Seq<Tok>, i: int)
+    ensures
+        g::render_with(t, i) == (if !g::on(t, i, K::WITH_KW) {
+            Some(i)
+        } else if !g::on(t, i + 1, K::L_PAREN) {
+            None
+        } else if g::on(t, i + 2, K::R_PAREN) {
+            Some(i + 3)
+        } else {
+            g::then(t, g::render_properties(t, i + 2, false), K::R_PAREN)
+        }),
+{
+    reveal(g::render_properties);
+}
+
+proof fn lemma_top_nested(t: Seq<Tok>, i: int)
+    ensures
+        g::top_nested_clause(t, i) == (if g::on(t, i, K::TOP_NESTED_KW) {
+            let count = if g::on(t, i + 1, K::OF_KW) {
+                Some(i + 1)
+            } else {
+                g::expr(t, i + 1)
+            };
+            match g::then(t, count, K::OF_KW) {
+                Some(o) => if g::ahead(t, i, o) {
+                    match g::assignment_or_expr(t, o) {
+                        Some(e) => if g::ahead(t, i, e) {
+                            match g::top_nested_others(t, e) {
+                                Some(w) => if g::ahead(t, i, w) {
+                                    g::top_nested_by(t, w)
+                                } else {
+                                    None
+                                },
+                                None => None,
+                            }
+                        } else {
+                            None
+                        },
+                        None => None,
+                    }
+                } else {
+                    None
+                },
+                None => None,
+            }
+        } else {
+            None
+        }),
+{
+    reveal(g::top_nested_clause);
+    reveal(g::expr);
+    reveal(g::assignment_or_expr);
+}
+
+proof fn lemma_top_nested_others(t: Seq<Tok>, i: int)
+    ensures
+        g::top_nested_others(t, i) == (if !g::on(t, i, K::WITH_KW) {
+            Some(i)
+        } else if g::on(t, i + 1, K::OTHERS_KW) && g::on(t, i + 2, K::EQ) {
+            g::expr(t, i + 3)
+        } else {
+            None
+        }),
+{
+    reveal(g::expr);
+}
+
+proof fn lemma_top_nested_by(t: Seq<Tok>, i: int)
+    ensures
+        g::top_nested_by(t, i) == (if g::on(t, i, K::BY_KW) {
+            match g::assignment_or_expr(t, i + 1) {
+                Some(e) => g::nulls(
+                    t,
+                    if g::on(t, e, K::ASC_KW) || g::on(t, e, K::DESC_KW) {
+                        e + 1
+                    } else {
+                        e
+                    },
+                ),
+                None => None,
+            }
+        } else {
+            None
+        }),
+{
+    reveal(g::assignment_or_expr);
 }
 
 } // verus!
