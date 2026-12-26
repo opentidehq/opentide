@@ -184,7 +184,8 @@ impl Kind {
             }
             Self::Esql => (
                 any_stage(&blank, &["limit"], false),
-                format!("\n| LIMIT {n}"),
+                // The largest `LIMIT` Elasticsearch takes is a 32-bit integer (#5359).
+                format!("\n| LIMIT {}", n.min(i32::MAX as usize)),
             ),
             Self::PowerQuery => (
                 any_stage(&blank, &["limit"], false),

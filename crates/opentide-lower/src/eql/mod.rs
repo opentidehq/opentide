@@ -396,6 +396,21 @@ impl Query<'_, '_> {
         plan
     }
 
+    /// The keys of a step: those of its sequence, then its own.
+    fn keys_of(&self, term: &SyntaxNode, shared: Option<&SyntaxNode>) -> By {
+        let own = inside(term).into_iter().find(|n| n.kind() == K::JOIN_KEYS);
+        self.keys(&[shared.cloned(), own])
+    }
+
+    /// A sequence that is not lowered, whole: one that only both ends rule out, or
+    /// one whose steps have keys that do not pair up, which Elasticsearch refuses.
+    fn unread_sequence(&mut self, node: &SyntaxNode) -> Plan {
+        let of = Argument::Of(Term::text(self.lower.text(node)));
+        let of = Boxed::new("sequence", Why::Unsupported, vec![of]);
+        let plan = Plan::boxed(of, vec![self.source()], BoxRows::Any);
+        self.placed(plan, node)
+    }
+
     fn sequence(&mut self, node: &SyntaxNode) -> Plan {
         let parts = inside(node);
         let shared = parts.iter().find(|n| n.kind() == K::JOIN_KEYS).cloned();
@@ -413,18 +428,18 @@ impl Query<'_, '_> {
         {
             // Only both events together rule such a sequence out, which no
             // forbidden step says.
-            let of = Argument::Of(Term::text(self.lower.text(node)));
-            let of = Boxed::new("sequence", Why::Unsupported, vec![of]);
-            let plan = Plan::boxed(of, vec![self.source()], BoxRows::Any);
-            return self.placed(plan, node);
+            return self.unread_sequence(node);
         }
         let keys: Vec<By> = terms
             .iter()
-            .map(|term| {
-                let own = inside(term).into_iter().find(|n| n.kind() == K::JOIN_KEYS);
-                self.keys(&[shared.clone(), own])
-            })
+            .map(|term| self.keys_of(term, shared.as_ref()))
             .collect();
+        let last = until
+            .as_ref()
+            .map(|term| self.keys_of(term, shared.as_ref()));
+        if !pair_up(keys.iter().chain(&last)) {
+            return self.unread_sequence(node);
+        }
         let of_keys = self.of_keys(&terms, &keys);
         let mut steps = Vec::new();
         let mut keyed = false;
@@ -586,9 +601,9 @@ impl Query<'_, '_> {
     /// events whichever it is.
     fn pipes(&mut self, mut plan: Plan, of: Rows, pipes: &[SyntaxNode]) -> Plan {
         let events = of != Rows::Sequences;
-        let boxed = |plan: Plan, name: &str, parts: &[SyntaxNode]| {
+        let boxed = |query: &Self, plan: Plan, name: &str, parts: &[SyntaxNode]| {
             let args = parts.iter().skip(1);
-            let args = args.map(|n| Argument::Of(Term::text(self.lower.text(n))));
+            let args = args.map(|n| Argument::Of(Term::text(query.lower.text(n))));
             let of = Boxed::new(name, Why::Unsupported, args.collect());
             Plan::boxed(of, vec![plan], BoxRows::Any)
         };
@@ -602,7 +617,7 @@ impl Query<'_, '_> {
             let count = part(K::NUMBER).and_then(|n| self.lower.text(n).parse::<u32>().ok());
             let same = *kind.get_or_insert(name) == name;
             let next = match (name, count, first) {
-                (_, _, None) if of == Rows::Unsure => boxed(plan, name, &parts),
+                (_, _, None) if of == Rows::Unsure => boxed(self, plan, name, &parts),
                 ("head" | "tail", Some(count), Some((latest, most)))
                     if events && !same && count < most =>
                 {
@@ -624,9 +639,10 @@ impl Query<'_, '_> {
                     };
                     plan.keep(Limit::stated(count), Keys::None, order)
                 }
-                _ => boxed(plan, name, &parts),
+                _ => boxed(self, plan, name, &parts),
             };
             plan = self.placed(next, pipe);
+            plan = self.lower.s.eased(plan);
         }
         plan
     }
@@ -651,6 +667,12 @@ impl Query<'_, '_> {
         let after = Predicate::test(of, Op::Gt, vec![skip], Truth::False);
         place.filter(after).without(vec![PLACE.to_owned()])
     }
+}
+
+/// Whether every step has as many keys as every other.
+fn pair_up<'a>(mut steps: impl Iterator<Item = &'a By>) -> bool {
+    let count = steps.next().map(|by| by.terms.len());
+    steps.all(|by| Some(by.terms.len()) == count)
 }
 
 const fn towards(latest: bool) -> Dir {

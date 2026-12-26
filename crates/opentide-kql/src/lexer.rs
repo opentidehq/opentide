@@ -1714,6 +1714,8 @@ mod driver;
 
 #[cfg(test)]
 use driver::fix_up;
+#[cfg(verus_keep_ghost)]
+pub use driver::lexemes_of;
 pub(crate) use driver::{input, lex_kql};
 #[cfg(test)]
 use opentide_parse::lex;

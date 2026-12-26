@@ -1803,7 +1803,7 @@ fn comparisons_have_three_levels() {
 /// question answers as its contract says.
 #[test]
 fn the_trusted_reads_of_a_text_are_as_stated() {
-    use super::{expr, plain, reserved};
+    use super::{expr, plain, reserved, tabular};
 
     for text in ["", "a", "_", "A9_z", "has"] {
         assert!(plain(text), "{text}");
@@ -1826,6 +1826,24 @@ fn the_trusted_reads_of_a_text_are_as_stated() {
         "",
     ] {
         assert!(!expr::literal_of(other, "long"), "{other}");
+    }
+    let scopes = ["cluster", "database", "workspace", "app", "arg", "adx"];
+    assert_eq!(tabular::SCOPES, scopes);
+    for scope in scopes {
+        for name in [
+            scope.to_owned(),
+            format!("['{scope}']"),
+            format!("[\"{scope}\"]"),
+        ] {
+            assert!(tabular::is_scope(&name), "{name}");
+            assert_eq!(tabular::is_cluster(&name), scope == "cluster", "{name}");
+        }
+    }
+    for other in ["Cluster", "clusters", "table", "'cluster'x", ""] {
+        assert!(
+            !tabular::is_scope(other) && !tabular::is_cluster(other),
+            "{other}"
+        );
     }
     // `g::scalar_type`: no list holds the empty text.
     assert!(!reserved::is_type("", false) && !reserved::is_type("", true));

@@ -1512,6 +1512,34 @@ async fn a_create_unconfirmed_and_listed_once_records_that_rule() {
     assert_eq!(outcome.calls, ["POST validation", "POST", "GET rules"]);
 }
 
+/// A block may be tagged as another rule (`opentide_uuid:` in its own `tags`,
+/// before the one compile adds): an unconfirmed create is not settled by that
+/// other rule, whose id would be recorded as this one's and updated next.
+#[tokio::test]
+async fn a_create_unconfirmed_is_not_another_rule_the_block_is_tagged_as() {
+    const OTHER: &str = "opentide_uuid:00000000-0000-4000-8000-000000000001";
+    let stand = Stand::start().await;
+    stand.validation(204, 1).await;
+    stand.creates(&[502], ID).await;
+    Mock::given(method("GET"))
+        .and(path(RULES))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "data": [listed("other-id", &[OTHER])],
+            "meta": {"page": {"total_count": 1}},
+        })))
+        .mount(&stand.server)
+        .await;
+    let mut rule = rule(Action::Create);
+    let tags = rule.body.as_object_mut().unwrap().get_mut("tags").unwrap();
+    let Json::Array(tags) = tags else {
+        panic!("the body has tags");
+    };
+    tags.insert(0, OTHER.into());
+    let outcome = deploy_rule(&stand.session(), &rule).await.unwrap();
+    assert_eq!(outcome.state, IdChange::Keep, "{outcome:?}");
+    assert_eq!(failure_code(&outcome), Some("datadog_create_unconfirmed"));
+}
+
 /// #3433: two rules of the org hold the uuid tag: the rule fails naming
 /// both, and records neither.
 #[tokio::test]

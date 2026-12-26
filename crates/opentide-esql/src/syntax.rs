@@ -58,7 +58,7 @@ kinds! {
         "user_agent" => USER_AGENT_KW, "ip_location" => IP_LOCATION_KW,
         "metrics_info" => METRICS_INFO_KW, "ts_info" => TS_INFO_KW, "ts_collapse" => TS_COLLAPSE_KW,
         "dedup" => DEDUP_KW, "mmr" => MMR_KW, "highlight" => HIGHLIGHT_KW,
-        "dense_vector" => DENSE_VECTOR_KW, "fillnull" => FILLNULL_KW, "and" => AND_KW,
+        "dense_vector" => DENSE_VECTOR_KW, "fillnull" => FILLNULL_KW, "default" => DEFAULT_KW, "and" => AND_KW,
         "or" => OR_KW, "not" => NOT_KW, "in" => IN_KW, "is" => IS_KW, "like" => LIKE_KW,
         "rlike" => RLIKE_KW, "null" => NULL_KW, "true" => TRUE_KW, "false" => FALSE_KW,
     ],
@@ -192,6 +192,7 @@ macro_rules! T {
     [highlight] => { $crate::SyntaxKind::HIGHLIGHT_KW };
     [dense_vector] => { $crate::SyntaxKind::DENSE_VECTOR_KW };
     [fillnull] => { $crate::SyntaxKind::FILLNULL_KW };
+    [default] => { $crate::SyntaxKind::DEFAULT_KW };
     [and] => { $crate::SyntaxKind::AND_KW };
     [or] => { $crate::SyntaxKind::OR_KW };
     [not] => { $crate::SyntaxKind::NOT_KW };

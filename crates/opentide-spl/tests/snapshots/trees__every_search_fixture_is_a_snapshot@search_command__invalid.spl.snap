@@ -27,4 +27,4 @@ SOURCE_FILE@0..22
               IDENT@20..21 "a"
           EQ@21..22 "="
 --
-22..22: missing the value of the comparison (expected L_PAREN)
+22..22: missing the value of the comparison

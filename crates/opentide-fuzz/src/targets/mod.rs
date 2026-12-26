@@ -6,6 +6,7 @@ pub mod cli;
 pub mod connectors;
 pub mod core;
 pub mod lang;
+pub mod lower;
 pub mod lsp;
 pub mod parse;
 pub mod tide;

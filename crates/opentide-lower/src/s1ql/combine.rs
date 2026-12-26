@@ -666,7 +666,8 @@ fn lookup_keys(of: &ast::LookupStage) -> Option<Vec<(String, Match, Option<ast::
         .iter()
         .filter(|(_, how, _)| *how == Match::Cidr)
         .count();
-    (!keys.is_empty() && ranges <= 1).then_some(keys)
+    let unnamed = keys.iter().any(|(column, ..)| column.is_empty());
+    (!unnamed && !keys.is_empty() && ranges <= 1).then_some(keys)
 }
 
 /// The name of the plan a `ref` reads.

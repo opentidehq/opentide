@@ -85,6 +85,20 @@ fn every_query_lowers() {
     }
 }
 
+/// Elastic's public rules: see `elastic_rules`.
+#[test]
+#[ignore = "needs an elastic/detection-rules checkout (OPENTIDE_DETECTION_RULES)"]
+fn every_public_rule_lowers() {
+    crate::elastic_rules("lucene", profile(Dialect::Elastic), |rule| {
+        let indices: Vec<&str> = rule.indices.iter().map(String::as_str).collect();
+        let context = Context {
+            indices: &indices,
+            ..Context::default()
+        };
+        lower(&rule.query, context)
+    });
+}
+
 /// However deep a query nests, it keeps its connectives.
 #[test]
 fn a_deep_query_lowers() {
