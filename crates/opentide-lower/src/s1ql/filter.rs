@@ -233,7 +233,7 @@ impl Lower<'_, '_> {
                 }
                 r
             }
-            Says::Call(f, name, args) => self.made_call(*f, name, args, of),
+            Says::Call(f, name, args) => self.made_call(*f, name, args.as_slice(), of),
             Says::Path(m, keys) => {
                 let x = self.value(m);
                 proof_decl! { let ghost given = x; }
@@ -304,25 +304,25 @@ impl Lower<'_, '_> {
     /// A call of an expression, from the values of its arguments.
     #[verus_spec(r =>
         requires
-            of.says matches Says::Call(g, n, xs) && g == f && n == *name && xs == *args,
+            of.says matches Says::Call(g, n, xs) && g == f && n@ == name@ && xs@ == args@,
         ensures
             self.gives(r, |q: Asked| meaning::made(q, *of)),
         decreases *of, 1nat,
     )]
-    fn made_call(&self, f: Function, name: &String, args: &Vec<Part>, of: &Part) -> Term {
+    fn made_call(&self, f: Function, name: &str, args: &[Part], of: &Part) -> Term {
         proof_with! { Ghost(*of) }
-        let terms = self.values(args.as_slice());
+        let terms = self.values(args);
         let time = if args.len() == 2 {
             self.kept(&args[0])
         } else {
             self.read("timestamp", of.at)
         };
         proof_decl! { let ghost (given, clock) = (terms@, time); }
-        let r = self.call(f, name, args.as_slice(), terms, time, of.at);
+        let r = self.call(f, name, args, terms, time, of.at);
         proof! {
             assert forall|q: Asked, w: World, here: Scope| #[trigger] self.fits(q, w, here) implies worth(w, r, here, meaning::made(q, *of)) by {
                 let vs = meaning::arguments(q, *of);
-                lemma_arguments(q, *of, f, *name, *args);
+                lemma_arguments(q, *of, args@);
                 let t = if args.len() == 2 { meaning::kept(q, args[0]) } else { meaning::read(q, "timestamp"@) };
                 assert forall|i: int| 0 <= i < given.len() implies worth(w, #[trigger] given[i], here, vs[i]) by {
                     assert(self.gives(given[i], |q: Asked| meaning::value(q, args@[i])));
@@ -454,6 +454,10 @@ impl Lower<'_, '_> {
 
     /// Whether an event meets an expression. `alone` says whether a field or a literal
     /// by itself is a search.
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        expect(clippy::too_many_lines, reason = "most of them are its proof")
+    )]
     #[verus_spec(r =>
         ensures
             self.finds(r, |q: Asked| meaning::holds(q, *of, alone)),
@@ -534,7 +538,7 @@ impl Lower<'_, '_> {
                     return self.word(of);
                 }
                 // A function that is a test is true where its test is.
-                if let Says::Call(f, name, args) = &of.says {
+                if let Says::Call(f, _, args) = &of.says {
                     proof_with! { Ghost(*of) }
                     let terms = self.values(args.as_slice());
                     let found = self.tested(*f, args, &terms, at);
@@ -542,7 +546,7 @@ impl Lower<'_, '_> {
                         proof! {
                             assert forall|q: Asked, w: World, here: Scope| #[trigger] self.fits(q, w, here) implies true_when(w, is, here, meaning::holds(q, *of, alone)) by {
                                 let vs = meaning::arguments(q, *of);
-                                lemma_arguments(q, *of, *f, *name, *args);
+                                lemma_arguments(q, *of, args@);
                                 let t = if args.len() == 2 { meaning::kept(q, args[0]) } else { meaning::read(q, "timestamp"@) };
                                 assert forall|i: int| 0 <= i < terms@.len() implies worth(w, #[trigger] terms@[i], here, vs[i]) by {
                                     assert(self.gives(terms@[i], |q: Asked| meaning::value(q, args@[i])));
@@ -552,8 +556,13 @@ impl Lower<'_, '_> {
                                 let so = meaning::tested(q, *f, args@, vs);
                                 assert(so is Some);
                                 assert(true_when(w, is, here, so->0));
-                                assert(meaning::made(q, *of) == meaning::called(q, *f, name@, args@, vs, t, at));
-                                lemma_tested(q, *of, alone, *f, *name, *args, vs, t);
+                                match of.says {
+                                    Says::Call(_, name, _) => {
+                                        assert(meaning::made(q, *of) == meaning::called(q, *f, name@, args@, vs, t, at));
+                                        lemma_tested(q, *of, alone, *f, name@, args@, vs, t);
+                                    }
+                                    _ => {}
+                                }
                             }
                         }
                         return is;
@@ -577,6 +586,10 @@ impl Lower<'_, '_> {
     }
 
     /// A comparison.
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        expect(clippy::too_many_lines, reason = "most of them are its proof")
+    )]
     #[verus_spec(r =>
         requires
             of.says matches Says::Compare(a, s, b) && *a == *left && s == sign && b == *with,
@@ -893,15 +906,15 @@ proof fn lemma_some(
 }
 
 /// The values of the arguments of a call are those of the arguments.
-proof fn lemma_arguments(q: Asked, of: Part, f: Function, name: String, args: Vec<Part>)
+proof fn lemma_arguments(q: Asked, of: Part, args: Seq<Part>)
     requires
-        of.says == Says::Call(f, name, args),
+        of.says matches Says::Call(_, _, xs) && xs@ == args,
     ensures
-        meaning::arguments(q, of).len() == args@.len(),
+        meaning::arguments(q, of).len() == args.len(),
         forall|i: int|
-            0 <= i < args@.len() ==> #[trigger] meaning::arguments(q, of)[i] == meaning::value(
+            0 <= i < args.len() ==> #[trigger] meaning::arguments(q, of)[i] == meaning::value(
                 q,
-                args@[i],
+                args[i],
             ),
 {
 }
@@ -912,19 +925,19 @@ proof fn lemma_tested(
     of: Part,
     alone: bool,
     f: Function,
-    name: String,
-    args: Vec<Part>,
+    name: Seq<char>,
+    args: Seq<Part>,
     vs: Seq<Value>,
     t: Value,
 )
     requires
-        of.says == Says::Call(f, name, args),
-        meaning::tested(q, f, args@, vs) is Some,
-        meaning::made(q, of) == meaning::called(q, f, name@, args@, vs, t, of.at),
+        of.says matches Says::Call(g, n, xs) && g == f && n@ == name && xs@ == args,
+        meaning::tested(q, f, args, vs) is Some,
+        meaning::made(q, of) == meaning::called(q, f, name, args, vs, t, of.at),
     ensures
-        meaning::holds(q, of, alone) == meaning::tested(q, f, args@, vs)->0,
+        meaning::holds(q, of, alone) == meaning::tested(q, f, args, vs)->0,
 {
-    let so = meaning::tested(q, f, args@, vs)->0;
+    let so = meaning::tested(q, f, args, vs)->0;
     assert(meaning::made(q, of) == Value::Bool(so));
     assert(meaning::kind_of(of) == Some(Kind::Bool));
     lemma_truth(meaning::maybe_nan(of), so);
