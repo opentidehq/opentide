@@ -4,7 +4,8 @@
 //! What is proved: a `union` with no tag gives the rows of its inputs, one input
 //! after the other. A `window` with no keys whose one aggregate is `row_number`
 //! gives the rows of its input in the order of its keys, each with its place from
-//! 1. Each stops only where an input does.
+//! 1. An `expand` of one column gives a row for each element of each row's list.
+//! Each stops only where an input does.
 //!
 //! Only ghost code: a normal build has none of it.
 #[cfg(verus_keep_ghost)]
@@ -12,7 +13,7 @@ use opentide_semantics::aggregate::AggregateOf;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::{Table, is_order};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::equation::{union_is, window_is};
+use opentide_semantics::equation::{expand_is, union_is, window_is};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::function::placed;
 #[cfg(verus_keep_ghost)]
@@ -23,10 +24,10 @@ use opentide_semantics::meaning::{says, tables};
 use opentide_semantics::stood::lemma_keys;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{
-    Key, Order, Record, key_lists, key_maps, keys, over, texts, turned, with,
+    Key, Order, Record, column, key_lists, key_maps, keys, listed, one, over, texts, turned, with,
 };
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::words::{Dir, Place};
+use opentide_semantics::words::{Dir, DropKeep, Maps, Place};
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
@@ -194,6 +195,137 @@ proof fn lemma_first_stop<T>(n: nat, f: spec_fn(int) -> Fate<T>, i: int)
         lemma_each(k, f);
         assert forall|j: int| 0 <= j < k implies (#[trigger] f(j)) is Ok by {}
     }
+}
+
+// ---- `expand`
+/// The elements that the value of a column gives rows for: none where the row
+/// lacks the column; a list's elements, in order, and for a list with no element
+/// one that is missing where such a row stays; any other value by itself, a map
+/// too.
+pub open spec fn elements(v: Value, stays: bool) -> Seq<Value> {
+    match v {
+        Value::Missing => Seq::empty(),
+        Value::List(items) => if items.len() == 0 && stays {
+            seq![Value::Missing]
+        } else {
+            items
+        },
+        _ => seq![v],
+    }
+}
+
+/// The rows one row gives: for each element of its column `from`, the row with
+/// that element under `to`. An element that is a list of one is its value.
+pub open spec fn opened(t: Tuple, from: Text, to: Text, stays: bool) -> Table {
+    elements(column(Value::Map(t.row), from), stays).map_values(
+        |x: Value| Tuple { row: with(t.row, to, one(x)), ..t },
+    )
+}
+
+/// "One row per element of a list column": an `expand` of one column into one
+/// name, where a row that lacks the column goes and a map is one element, gives
+/// the rows that each row of its input gives, one row's after another's. `empty`
+/// says whether a row whose list has no element gives one row.
+pub proof fn lemma_expand_tells(w: World, p: means::Plan, at: Scope)
+    requires
+        p matches means::Plan::Expand { columns, index, missing, maps, .. } && {
+            &&& columns.len() == 1
+            &&& index is None
+            &&& taken(w.env, missing) is Drop
+            &&& taken(w.env, maps) is One
+        },
+    ensures
+        p matches means::Plan::Expand { input, columns, empty, .. } && table(w, p, at) == match table(
+            w,
+            *input,
+            at.part(0),
+        ) {
+            Err(stop) => Err(stop),
+            Ok(rows) => Ok::<Table, Stop>(
+                rows.map_values(
+                    |t: Tuple|
+                        opened(t, columns[0].0, columns[0].1, taken(w.env, empty) is Keep),
+                ).flatten(),
+            ),
+        },
+{
+    expand_is(w, p, at);
+    if let means::Plan::Expand { input, columns, index, missing, empty, maps } = p {
+        if let Ok(rows) = table(w, *input, at.part(0)) {
+            let (from, to) = columns[0];
+            let (gone, bare) = (taken(w.env, missing), taken(w.env, empty));
+            let one_each = taken(w.env, maps);
+            let made = rows.map_values(
+                |t: Tuple| nodes::expanded(t, columns, index, gone, bare, one_each),
+            );
+            let want = rows.map_values(|t: Tuple| opened(t, from, to, bare is Keep));
+            assert forall|i: int| 0 <= i < rows.len() implies #[trigger] made[i] == want[i] by {
+                lemma_opened(rows[i], columns, gone, bare, one_each);
+            }
+            assert(made =~= want);
+        }
+    }
+}
+
+/// The same of one row.
+proof fn lemma_opened(
+    t: Tuple,
+    columns: Seq<(Text, Text)>,
+    missing: DropKeep,
+    empty: DropKeep,
+    maps: Maps,
+)
+    requires
+        columns.len() == 1,
+        missing is Drop,
+        maps is One,
+    ensures
+        nodes::expanded(t, columns, None, missing, empty, maps) == opened(
+            t,
+            columns[0].0,
+            columns[0].1,
+            empty is Keep,
+        ),
+{
+    reveal_with_fuel(nodes::longest, 2);
+    reveal_with_fuel(over, 2);
+    let (from, to) = columns[0];
+    let v = column(Value::Map(t.row), from);
+    let values = columns.map_values(|c: (Text, Text)| column(Value::Map(t.row), c.0));
+    let lists = values.map_values(
+        |v: Value|
+            match v {
+                Value::Missing => Seq::empty(),
+                Value::Map(r) => if maps is Entries {
+                    r.map_values(|x: (Text, Value)| Value::Map(seq![x]))
+                } else {
+                    seq![v]
+                },
+                _ => listed(v),
+            },
+    );
+    assert(values[0] == v);
+    assert(lists.drop_last() =~= Seq::empty());
+    assert(nodes::longest(lists) == lists[0].len());
+    let want = opened(t, from, to, empty is Keep);
+    let got = nodes::expanded(t, columns, None, missing, empty, maps);
+    assert(got.len() == want.len());
+    assert forall|i: int| 0 <= i < got.len() implies #[trigger] got[i] == want[i] by {
+        let new = Seq::new(
+            columns.len(),
+            |c: int|
+                (
+                    columns[c].1,
+                    if i < lists[c].len() {
+                        one(lists[c][i])
+                    } else {
+                        Value::Missing
+                    },
+                ),
+        );
+        assert(new.drop_last() =~= Seq::empty());
+    }
+    assert(got =~= want);
 }
 
 // ---- `window`
@@ -1330,8 +1462,9 @@ mod sane {
     use super::*;
     use opentide_semantics::env::is_order;
     use opentide_semantics::keys::as_keys;
-    use opentide_semantics::value::Record;
-    use opentide_semantics::words::{Dir, Place};
+    use opentide_semantics::records::lemma_texts;
+    use opentide_semantics::value::{Key, Record, below, column, place, with};
+    use opentide_semantics::words::{Dir, DropKeep, Maps, Place};
 
     verus! {
 
@@ -1392,6 +1525,38 @@ spec fn first_value(row: Record) -> Value {
     row[0].1
 }
 
+/// The one order of the two rows that goes by their times.
+proof fn later_first(
+    rows: Table,
+    turn: Seq<int>,
+    ways: Seq<(Dir, Place)>,
+    values: spec_fn(Record) -> Seq<Value>,
+)
+    requires
+        rows == seq![stamped(2), stamped(1)],
+        ways.len() == 1 && ways[0] == (Dir::Asc, Place::Last),
+        forall|row: Record| #[trigger] values(row) == seq![first_value(row)],
+        is_order(turn, 2),
+        is_sorted(rows, turn, ways, values),
+    ensures
+        turn[0] == 1 && turn[1] == 0,
+{
+    assert(turn[0] != turn[1]);
+    if turn[0] == 0 {
+        reveal_with_fuel(stands, 2);
+        assert(values(rows[0].row) == seq![Value::Time(2)]);
+        assert(values(rows[1].row) == seq![Value::Time(1)]);
+        assert(as_keys(seq![Value::Time(2)]) =~= seq![Key::Time(2)]);
+        assert(as_keys(seq![Value::Time(1)]) =~= seq![Key::Time(1)]);
+        assert(stands(
+            ways,
+            as_keys(values(rows[turn[0]].row)),
+            as_keys(values(rows[turn[1]].row)),
+            ways.len(),
+        ) is After);
+    }
+}
+
 /// Two rows numbered by their time: the earlier one is first, and not the other.
 proof fn numbered_by_time(w: World, p: means::Plan, at: Scope)
     requires
@@ -1422,23 +1587,13 @@ proof fn numbered_by_time(w: World, p: means::Plan, at: Scope)
         let name = aggs[0].name;
         let out = table(w, p, at)->Ok_0;
         let ways = directions(w.env, order->Set_0);
+        assert(ways[0] == (Dir::Asc, Place::Last));
         let turn = choose|turn: Seq<int>| #[trigger]
             is_order(turn, rows.len()) && is_sorted(rows, turn, ways, values) && out == Seq::new(
                 rows.len(),
                 |i: int| numbered(rows[turn[i]], name, i),
             );
-        assert(ways[0] == (Dir::Asc, Place::Last));
-        assert(turn[0] != turn[1]);
-        if turn[0] == 0 {
-            reveal_with_fuel(stands, 2);
-            assert(stands(
-                ways,
-                as_keys(values(rows[turn[0]].row)),
-                as_keys(values(rows[turn[1]].row)),
-                ways.len(),
-            ) is After);
-        }
-        assert(turn[0] == 1 && turn[1] == 0);
+        later_first(rows, turn, ways, values);
         assert(out =~= seq![numbered(stamped(1), name, 0), numbered(stamped(2), name, 1)]);
         let early: Text = Seq::new(1, |i: int| 'e');
         assert(stamped(1).behind.contains(early));
@@ -1447,6 +1602,77 @@ proof fn numbered_by_time(w: World, p: means::Plan, at: Scope)
         }
         assert(out[0] != numbered(stamped(2), name, 0));
     }
+}
+
+/// A row whose one column holds this value.
+spec fn holding(v: Value) -> Tuple {
+    Tuple { row: seq![("a"@, v)], behind: Set::empty() }
+}
+
+/// A list of two, a list of none and a row without the column: two rows for the
+/// first, one with nothing in it for the second where it stays, none for the last.
+proof fn expand_of_lists(w: World, p: means::Plan, at: Scope)
+    requires
+        p matches means::Plan::Expand { input, columns, index, missing, empty, maps } && {
+            &&& columns == seq![("a"@, "a"@)]
+            &&& index is None
+            &&& missing == means::Choice::Set(DropKeep::Drop)
+            &&& empty == means::Choice::Set(DropKeep::Keep)
+            &&& maps == means::Choice::Set(Maps::One)
+            &&& table(w, *input, at.part(0)) == Ok::<Table, Stop>(
+                seq![
+                    holding(Value::List(seq![Value::Int(1), Value::Int(2)])),
+                    holding(Value::List(Seq::empty())),
+                    Tuple { row: Seq::empty(), behind: Set::empty() },
+                ],
+            )
+        },
+    ensures
+        table(w, p, at) == Ok::<Table, Stop>(
+            seq![holding(Value::Int(1)), holding(Value::Int(2)), holding(Value::Missing)],
+        ),
+        table(w, p, at) != Ok::<Table, Stop>(
+            seq![holding(Value::Int(1)), holding(Value::Int(2))],
+        ),
+{
+    lemma_expand_tells(w, p, at);
+    reveal(column);
+    reveal_with_fuel(place, 2);
+    reveal_with_fuel(below, 2);
+    reveal_with_fuel(with, 2);
+    lemma_texts("a"@, "a"@);
+    reveal_strlit("a");
+    let two = holding(Value::List(seq![Value::Int(1), Value::Int(2)]));
+    let none = holding(Value::List(Seq::empty()));
+    let bare = Tuple { row: Seq::<(Text, Value)>::empty(), behind: Set::<Text>::empty() };
+    let a = opened(two, "a"@, "a"@, true);
+    let b = opened(none, "a"@, "a"@, true);
+    let c = opened(bare, "a"@, "a"@, true);
+    assert(two.row.drop_last() =~= Seq::empty());
+    assert(none.row.drop_last() =~= Seq::empty());
+    assert(column(Value::Map(two.row), "a"@) == two.row[0].1);
+    assert(column(Value::Map(none.row), "a"@) == none.row[0].1);
+    assert(column(Value::Map(bare.row), "a"@) == Value::Missing);
+    assert(a =~= seq![holding(Value::Int(1)), holding(Value::Int(2))]) by {
+        assert(a[0].row =~= holding(Value::Int(1)).row);
+        assert(a[1].row =~= holding(Value::Int(2)).row);
+    }
+    assert(b =~= seq![holding(Value::Missing)]) by {
+        assert(b[0].row =~= holding(Value::Missing).row);
+    }
+    assert(c =~= Seq::empty());
+    let all = Seq::<Table>::empty().push(a).push(b).push(c);
+    Seq::<Table>::empty().lemma_flatten_push(a);
+    Seq::<Table>::empty().push(a).lemma_flatten_push(b);
+    Seq::<Table>::empty().push(a).push(b).lemma_flatten_push(c);
+    assert(Seq::<Table>::empty().flatten() =~= Seq::<Tuple>::empty());
+    let rows = seq![two, none, bare];
+    assert(rows.map_values(|t: Tuple| opened(t, "a"@, "a"@, true)) =~= all);
+    assert(all.flatten() =~= seq![
+        holding(Value::Int(1)),
+        holding(Value::Int(2)),
+        holding(Value::Missing),
+    ]);
 }
 
     } // verus!
