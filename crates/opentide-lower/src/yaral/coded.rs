@@ -30,6 +30,7 @@ use opentide_yaral::reading::{Kind, Part};
 use vstd::prelude::*;
 
 use super::funcs::string_of;
+use super::kinds::unknown;
 #[cfg(verus_keep_ghost)]
 use super::meaning;
 #[cfg(verus_keep_ghost)]
@@ -38,15 +39,21 @@ use crate::called::{
     lemma_option, made_call,
 };
 use crate::form::Term;
+use crate::form::Unknown;
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
+#[cfg(verus_keep_ghost)]
+use crate::made::term_opens;
 #[cfg(verus_keep_ghost)]
 use crate::made::{Reads as _, call_json, each, says_term};
 #[cfg(verus_keep_ghost)]
 use crate::made::{dressed, lemma_dressed_term};
 #[cfg(verus_keep_ghost)]
-use crate::told::{lemma_text_worth, worth};
+use crate::told::fields::lemma_open_term_taken;
+#[cfg(verus_keep_ghost)]
+use crate::told::{lemma_text_worth, second, worth};
 use crate::words::{Case, Dialect};
+use opentide_semantics::words::TextSide;
 
 /// The names that [`meaning::coded`] compares, letter by letter.
 #[cfg(verus_keep_ghost)]
@@ -716,4 +723,247 @@ pub(super) fn concat(parts: Vec<Term>, place: ByteSpan) -> Term {
         }
     }
     r
+}
+
+// ---- An option that is open ---------------------------------------------------
+verus! {
+
+/// One of two terms is worth what the one that is taken is worth.
+proof fn lemma_either(w: World, r: Term, why: Unknown, one: Term, other: Term, at: Scope, v: Value)
+    requires
+        forall|x: means::Term| #[trigger]
+            says_term(r.formal(), x) ==> (x matches means::Term::Open(of) && term_opens(
+                of,
+                why,
+                one.formal(),
+                other.formal(),
+            )),
+        second(w.env, why.name()) ==> worth(w, other, at, v),
+        !second(w.env, why.name()) ==> worth(w, one, at, v),
+    ensures
+        worth(w, r, at, v),
+{
+    assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies opentide_lower_gives(
+        w,
+        x,
+        at,
+        v,
+    ) by {
+        let open = x->Open_0;
+        let of = open.candidates->0;
+        assert(says_term(one.formal(), of[0]));
+        assert(says_term(other.formal(), of[1]));
+        lemma_open_term_taken(w, open, at, v);
+    }
+}
+
+} // verus!
+
+// ---- `strings.trim`, `strings.ltrim`, `strings.rtrim` -------------------------
+verus! {
+
+/// The side of a text that a function trims.
+pub open spec fn side_of(name: Text) -> said::TextSide {
+    if name == "strings.trim"@ {
+        said::TextSide::Both
+    } else if name == "strings.ltrim"@ {
+        said::TextSide::Start
+    } else {
+        said::TextSide::End
+    }
+}
+
+/// What a text is worth trimmed of these characters, none of which may be none.
+pub open spec fn trimmed_of(e: Env, chars: Text, side: said::TextSide, v: Value) -> Value {
+    if chars.len() == 0 {
+        v
+    } else {
+        meaning::applied(
+            e,
+            means::Function::Trim { chars: Some(chars), side: means::Choice::Set(side) },
+            seq![v],
+        )
+    }
+}
+
+} // verus!
+/// Whether a text has a character.
+#[verus_spec(r =>
+    ensures
+        r == of@.contains(wanted),
+)]
+fn has(of: &str, wanted: char) -> bool {
+    let mut found = false;
+    #[cfg_attr(verus_keep_ghost, verus_spec(iter =>
+        invariant
+            iter.seq() == of@,
+            found == of@.take(iter.index() as int).contains(wanted),
+    ))]
+    for c in of.chars() {
+        proof! {
+            let n = iter.index() as int;
+            let (before, after) = (of@.take(n), of@.take(n + 1));
+            assert(after =~= before.push(c));
+            assert(after.contains(wanted) <==> before.contains(wanted) || c == wanted) by {
+                if before.contains(wanted) {
+                    let i = choose|i: int| 0 <= i < before.len() && before[i] == wanted;
+                    assert(after[i] == wanted);
+                }
+                if c == wanted {
+                    assert(after[n] == wanted);
+                }
+                if after.contains(wanted) {
+                    let i = choose|i: int| 0 <= i < after.len() && after[i] == wanted;
+                    if i < n {
+                        assert(before[i] == wanted);
+                    }
+                }
+            }
+        }
+        if c == wanted {
+            found = true;
+        }
+    }
+    proof! { assert(of@.take(of@.len() as int) =~= of@); }
+    found
+}
+
+/// A text trimmed of some characters; itself where there are none.
+#[verus_spec(r =>
+    ensures
+        forall|w: World, at: Scope, v: Value| #[trigger] worth(w, *of, at, v) ==> worth(
+            w,
+            r,
+            at,
+            trimmed_of(w.env, chars@, side, v),
+        ),
+)]
+fn cut_by(of: &Term, chars: &str, side: TextSide, place: ByteSpan) -> Term {
+    let same = of.again();
+    if chars.is_empty() {
+        return same;
+    }
+    proof_decl! { let ghost first = same; }
+    let args = vec![same];
+    proof_decl! { let ghost given = args@; }
+    let called = call_of("trim", args, place);
+    proof_decl! { let ghost t0 = called.formal(); }
+    let called = called.with("chars", chars);
+    proof_decl! { let ghost t1 = called.formal(); }
+    let word = match side {
+        TextSide::Both => "both",
+        TextSide::Start => "start",
+        TextSide::End => "end",
+    };
+    let r = called.with("side", word);
+    proof! {
+        names!();
+        reveal_strlit("trim");
+        reveal_strlit("chars");
+        reveal_strlit("side");
+        reveal_strlit("both");
+        reveal_strlit("start");
+        reveal_strlit("end");
+        let f = means::Function::Trim { chars: Some(chars@), side: means::Choice::Set(side) };
+        let json = each(given);
+        assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies (x matches means::Term::Call(g, xs, false) && g == f && opentide_lower_terms(json, xs)) by {
+            lemma_option(t0, "trim"@, json, "chars"@, formal::Json::Str(chars@), t1);
+            lemma_option(t1, "trim"@, json, "side"@, formal::Json::Str(word@), r.formal());
+            let deep = lemma_called(r.formal(), "trim"@, json, x);
+            reveal(form::function_form);
+            reveal(form::trim_form);
+            opentide_semantics::alike::lemma_word(side, formal::Json::Str(word@));
+        }
+        assert forall|w: World, at: Scope, v: Value| #[trigger] worth(w, *of, at, v) implies worth(
+            w,
+            r,
+            at,
+            trimmed_of(w.env, chars@, side, v),
+        ) by {
+            assert(given =~= seq![first]);
+            assert(worth(w, first, at, v));
+            lemma_made(w, r, f, f, given, at, seq![v]);
+        }
+    }
+    r
+}
+
+/// `strings.trim` and the like: "Trims leading and trailing white spaces from a
+/// given string. Also, remove unwanted characters (specified by the cutset
+/// argument)". Whether white space goes too where the cutset does not name it is
+/// open.
+#[verus_spec(r =>
+    ensures
+        forall|q: meaning::Asked, here: Scope, c: Call, span: ByteSpan, given: Seq<Value>, otherwise: Value|
+            #![trigger worth(q.world, *of, here, given[0]), meaning::coded(q, c, span, given, otherwise)]
+            (c.name@ == "strings.trim"@ || c.name@ == "strings.ltrim"@ || c.name@ == "strings.rtrim"@)
+                && side == side_of(c.name@) && c.args@.len() == 2
+                && meaning::literal_text(c.args@[1].value->Some_0) == Some(cut@)
+                && given.len() == c.args@.len() && worth(q.world, *of, here, given[0])
+                ==> worth(q.world, r, here, meaning::coded(q, c, span, given, otherwise)),
+)]
+pub(super) fn trimmed(of: &Term, cut: &str, side: TextSide, place: ByteSpan) -> Term {
+    let all_named = has(cut, ' ') && has(cut, '\t') && has(cut, '\r') && has(cut, '\n');
+    proof_decl! {
+        let ghost spaces = " \t\r\n"@;
+        let ghost named = forall|i: int| 0 <= i < spaces.len() ==> cut@.contains(#[trigger] spaces[i]);
+    }
+    proof! {
+        reveal_strlit(" \t\r\n");
+        assert(spaces =~= seq![' ', '\t', '\r', '\n']);
+        if all_named {
+            assert forall|i: int| 0 <= i < spaces.len() implies cut@.contains(#[trigger] spaces[i]) by {}
+        }
+        if named {
+            assert(cut@.contains(spaces[0]));
+            assert(cut@.contains(spaces[1]));
+            assert(cut@.contains(spaces[2]));
+            assert(cut@.contains(spaces[3]));
+        }
+        assert(named == all_named);
+    }
+    if all_named {
+        let r = cut_by(of, cut, side, place);
+        proof! {
+            assert forall|q: meaning::Asked, here: Scope, c: Call, span: ByteSpan, given: Seq<Value>, otherwise: Value|
+                #![trigger worth(q.world, *of, here, given[0]), meaning::coded(q, c, span, given, otherwise)]
+                (c.name@ == "strings.trim"@ || c.name@ == "strings.ltrim"@ || c.name@ == "strings.rtrim"@)
+                    && side == side_of(c.name@) && c.args@.len() == 2
+                    && meaning::literal_text(c.args@[1].value->Some_0) == Some(cut@)
+                    && given.len() == c.args@.len() && worth(q.world, *of, here, given[0])
+                    implies worth(q.world, r, here, meaning::coded(q, c, span, given, otherwise)) by {
+                names!();
+                assert(meaning::coded(q, c, span, given, otherwise) == trimmed_of(q.world.env, cut@, side, given[0]));
+            }
+        }
+        r
+    } else {
+        let mut both = cut.to_owned();
+        both.push_str(" \t\r\n");
+        let one = cut_by(of, cut, side, place);
+        let other = cut_by(of, both.as_str(), side, place);
+        proof_decl! { let ghost (first, last) = (one, other); }
+        let why = unknown("trimmed_space");
+        let r = Term::open(&why, one, other);
+        proof! {
+            assert forall|q: meaning::Asked, here: Scope, c: Call, span: ByteSpan, given: Seq<Value>, otherwise: Value|
+                #![trigger worth(q.world, *of, here, given[0]), meaning::coded(q, c, span, given, otherwise)]
+                (c.name@ == "strings.trim"@ || c.name@ == "strings.ltrim"@ || c.name@ == "strings.rtrim"@)
+                    && side == side_of(c.name@) && c.args@.len() == 2
+                    && meaning::literal_text(c.args@[1].value->Some_0) == Some(cut@)
+                    && given.len() == c.args@.len() && worth(q.world, *of, here, given[0])
+                    implies worth(q.world, r, here, meaning::coded(q, c, span, given, otherwise)) by {
+                names!();
+                reveal_strlit("trimmed_space");
+                reveal_strlit("yaral:");
+                reveal_strlit("yaral:trimmed_space");
+                assert(why.name() =~= "yaral:trimmed_space"@);
+                assert(both@ =~= cut@ + spaces);
+                let taken = if second(q.world.env, why.name()) { cut@ + spaces } else { cut@ };
+                assert(meaning::coded(q, c, span, given, otherwise) == trimmed_of(q.world.env, taken, side, given[0]));
+                lemma_either(q.world, r, why, first, last, here, meaning::coded(q, c, span, given, otherwise));
+            }
+        }
+        r
+    }
 }

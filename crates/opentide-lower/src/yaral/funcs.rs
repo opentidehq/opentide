@@ -17,6 +17,7 @@ use super::{Ctx, Lowering, NEST};
 use crate::form::{Argument, Boxed, Choice, Constant, Duration, Predicate, Term, Value, Why};
 use crate::profile::{Given, Lowers, asks};
 use crate::words::Truth;
+use opentide_semantics::words::TextSide;
 
 /// The most arguments of a call that is lowered. One with more is a box as a
 /// whole, with its text: never a call of the first of them.
@@ -479,28 +480,11 @@ impl Lowering<'_, '_> {
                 let cut = string_of(cut)?;
                 let of = self.value(of, ctx, depth + 1);
                 let side = match name {
-                    "strings.trim" => "both",
-                    "strings.ltrim" => "start",
-                    _ => "end",
+                    "strings.trim" => TextSide::Both,
+                    "strings.ltrim" => TextSide::Start,
+                    _ => TextSide::End,
                 };
-                let without = |chars: &str| {
-                    if chars.is_empty() {
-                        return of.again();
-                    }
-                    call_of("trim", vec![of.again()])
-                        .with("chars", chars)
-                        .with("side", side)
-                };
-                let spaces = " \t\r\n";
-                if spaces.chars().all(|c| cut.contains(c)) {
-                    without(&cut)
-                } else {
-                    Term::open(
-                        &self.profile.unknown("trimmed_space"),
-                        without(&cut),
-                        without(&format!("{cut}{spaces}")),
-                    )
-                }
+                coded::trimmed(&of, &cut, side, place)
             }
             "strings.concat" => {
                 let parts = args
