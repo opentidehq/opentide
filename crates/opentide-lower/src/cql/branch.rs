@@ -9,8 +9,6 @@
 //!
 //! Verus: pending #5245
 
-use std::collections::BTreeSet;
-
 use opentide_core::ByteSpan;
 use opentide_cql::catalog::Function;
 use opentide_cql::reading::{Arg, Call, Called, Guard, Matched, Pipeline, Sign, Stage, Step};
@@ -19,6 +17,7 @@ use crate::form::{Agg, Aggregate, Constant, Frame, Keys, Op, Order, Plan, Predic
 use crate::words::{JoinKind, MissingKey, Truth};
 
 use super::filter::{Cond, literal_regexp};
+use super::names::Names;
 use super::{Columns, DEPTH, Flow, Lowerer};
 
 /// The most branches that are lowered.
@@ -386,18 +385,25 @@ fn number_of(branch: usize) -> Constant {
 /// The columns after the branches: a name is a number only if every branch
 /// that writes it makes one.
 fn merge(into: &mut Columns, arms: &[Columns]) {
-    let made: BTreeSet<String> = arms.iter().flat_map(|a| a.made.iter().cloned()).collect();
-    into.numbers = made
-        .iter()
-        .filter(|name| {
-            arms.iter()
-                .all(|a| !a.made.contains(*name) || a.numbers.contains(*name))
-        })
-        .cloned()
-        .collect();
-    into.made = made;
-    into.lists = arms.iter().flat_map(|a| a.lists.iter().cloned()).collect();
-    into.changed |= arms.iter().any(|a| a.changed);
-    into.no_time |= arms.iter().any(|a| a.no_time);
+    into.made = Names::new();
+    into.lists = Names::new();
+    let mut numbers = Names::new();
+    let mut others = Names::new();
+    for arm in arms {
+        into.made.extend(arm.made.list());
+        into.lists.extend(arm.lists.list());
+        numbers.extend(arm.numbers.list());
+        for name in arm.made.list() {
+            if !arm.numbers.contains(name) {
+                others.insert(name.clone());
+            }
+        }
+        into.changed |= arm.changed;
+        into.no_time |= arm.no_time;
+    }
+    for name in others.list() {
+        numbers.remove(name);
+    }
+    into.numbers = numbers;
     into.sorted.clear();
 }

@@ -6,8 +6,7 @@
 //! each call has a text and a tree of its own. The writing reads the parser's
 //! tree; what is lowered of the written text is its plain tree.
 //!
-//! Verus: pending #5245 for `saved_step`, which lowers the plain tree; the
-//! writing is driven from `rowan` trees
+//! Verus: pending #5245
 
 use std::collections::BTreeMap;
 
@@ -19,6 +18,8 @@ use opentide_parse::ast::AstNode;
 
 use crate::form::{Predicate, Why};
 use crate::words::Truth;
+
+use vstd::prelude::*;
 
 use super::{Flow, Lowerer};
 
@@ -55,6 +56,8 @@ pub(super) struct Expansion {
 }
 
 /// Every call of a query, written out.
+#[verus_verify(external_body)]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 #[derive(Default)]
 pub(super) struct Saved {
     pub all: Vec<Expansion>,

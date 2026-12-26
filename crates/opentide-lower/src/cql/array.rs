@@ -164,7 +164,7 @@ impl Lowerer<'_> {
     ) -> Option<Predicate> {
         let var = call.literal("var")?;
         let mut cols = cols.clone();
-        cols.elements.insert(var, element.to_owned());
+        cols.stands(var, element.to_owned());
         // Free text would search the element, or the event: it is not said.
         cols.event = super::Event::Lost;
         self.passes(of, &cols)

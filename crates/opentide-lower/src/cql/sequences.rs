@@ -295,8 +295,8 @@ impl Lowerer<'_> {
         for (name, number) in &folds.columns {
             flow.cols.set(name, *number);
         }
-        flow.cols.lists.extend(folds.lists);
-        flow.cols.present.extend(folds.always);
+        flow.cols.lists.extend(&folds.lists);
+        flow.cols.present.extend(&folds.always);
         // The groups come one after another, in an order no page says.
         if !keys.is_empty() {
             flow.cols.sorted.clear();

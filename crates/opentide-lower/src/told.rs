@@ -82,11 +82,19 @@ pub mod fields;
 #[cfg(verus_keep_ghost)]
 pub mod groups;
 #[cfg(verus_keep_ghost)]
+pub mod joined;
+#[cfg(verus_keep_ghost)]
 pub mod lookup;
 #[cfg(verus_keep_ghost)]
 pub mod many;
 #[cfg(verus_keep_ghost)]
+pub mod parts;
+#[cfg(verus_keep_ghost)]
+pub mod plans;
+#[cfg(verus_keep_ghost)]
 pub mod rows;
+#[cfg(verus_keep_ghost)]
+pub mod windows;
 
 /// The names of functions, letter by letter.
 #[cfg(verus_keep_ghost)]

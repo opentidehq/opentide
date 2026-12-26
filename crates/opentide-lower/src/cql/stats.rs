@@ -15,6 +15,7 @@ use crate::words::{
     Clash, Dir, JoinKind, Method, MissingKey, OfOne, OnEmpty, Over, PastGroups, Place,
 };
 
+use super::names::Names;
 use super::{Columns, DEPTH, Event, Flow, Lowerer};
 
 /// The groups `groupBy()` keeps unless told, and the most it keeps.
@@ -198,11 +199,10 @@ impl Lowerer<'_> {
             let keys = Keys::by(Vec::new(), MissingKey::Same);
             Plan::join(JoinKind::Left, plan, several, keys).clash(Clash::Right)
         });
-        let own = |name: &&String| one.cols.numbers.contains(*name);
-        for name in &one.cols.made {
-            flow.cols.set(name, own(&name));
+        for name in one.cols.made.list() {
+            flow.cols.set(name, one.cols.numbers.contains(name));
         }
-        flow.cols.lists.extend(one.cols.lists);
+        flow.cols.lists.extend(one.cols.lists.list());
         true
     }
 
@@ -816,7 +816,7 @@ impl Lowerer<'_> {
         for (name, number) in &folds.columns {
             flow.cols.set(name, *number);
         }
-        flow.cols.lists.extend(folds.lists);
+        flow.cols.lists.extend(&folds.lists);
         if spans {
             // The spans come in the order of time.
             flow.cols.sorted = vec![super::transform::SortKey {
@@ -825,7 +825,7 @@ impl Lowerer<'_> {
                 number: true,
             }];
         }
-        flow.cols.present = folds.always.into_iter().collect();
+        flow.cols.present = Names::of_all(&folds.always);
         flow.aggregated = true;
         for step in folds.then {
             self.step(&step, flow);
