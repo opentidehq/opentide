@@ -22,12 +22,13 @@
 //! `{"bare": n}`, the value of an argument that must be a constant, such as the
 //! width of a `bin`.
 //!
-//! What is proved: a row's expression comes out with each argument where the row
-//! asks for it ([`Row::fill`], in [`crate::fill`]). What the rows say of vendors
-//! is data: a test holds each to the specification's checker. That the row a
-//! lowering looks up is the one its text writes is not proved yet
-//! ([#5358](https://github.com/opentidehq/opentide/issues/5358)), and the proofs
-//! of the languages that use rows (#5237) need it.
+//! What is proved: [`Profile::read`] reads what its texts write together
+//! (`profile_of`) and refuses only texts that write no profile; [`Profile::row`]
+//! finds the row written under a kind and a name (`lemma_written_row`); and a
+//! row's expression comes out with each argument where the row asks for it
+//! ([`Row::fill`], in [`crate::fill`]). Trusted: what the TOML library reads in
+//! a text (`written_in`). What the rows say of vendors is data: a test holds
+//! each to the specification's checker.
 
 use std::fmt;
 
@@ -210,8 +211,9 @@ impl std::error::Error for Wrong {}
 #[verus_verify]
 impl Wrong {
     /// The parts, one after another.
-    #[verus_spec()]
-    fn says(parts: &[&str]) -> Self {
+    // unproved(no-promise): the wording of an error stays free
+    #[verus_spec]
+    fn joined(parts: &[&str]) -> Self {
         let mut all = String::new();
         let mut i = 0;
         #[cfg_attr(verus_keep_ghost, verus_spec(
@@ -349,6 +351,7 @@ pub struct ProfileSays {
 /// What the TOML library reads in a text; `None` where it is no profile's.
 pub uninterp spec fn written_in(text: Text) -> Option<WrittenSays>;
 
+/// The text of one that may be written.
 pub open spec fn text_of(of: Option<String>) -> Option<Text> {
     match of {
         Some(of) => Some(of@),
@@ -356,6 +359,7 @@ pub open spec fn text_of(of: Option<String>) -> Option<Text> {
     }
 }
 
+/// The texts of several.
 pub open spec fn texts_of(of: Seq<String>) -> Seq<Text> {
     of.map_values(|of: String| of@)
 }
@@ -514,9 +518,8 @@ proof fn lemma_added_step<A, B>(to: B, of: Seq<A>, add: spec_fn(B, A) -> Option<
 proof fn lemma_added_none<A, B>(to: B, of: Seq<A>, add: spec_fn(B, A) -> Option<B>, i: int)
     requires
         0 <= i <= of.len(),
-        added(to, of.take(i), add) is None,
     ensures
-        added(to, of, add) is None,
+        added(to, of.take(i), add) is None ==> added(to, of, add) is None,
     decreases of.len() - i,
 {
     if i < of.len() {
@@ -525,6 +528,110 @@ proof fn lemma_added_none<A, B>(to: B, of: Seq<A>, add: spec_fn(B, A) -> Option<
     } else {
         assert(of.take(i) =~= of);
     }
+}
+
+/// What holds before adding and is kept by each thing added holds after.
+proof fn lemma_added_keeps<A, B>(
+    to: B,
+    of: Seq<A>,
+    add: spec_fn(B, A) -> Option<B>,
+    holds: spec_fn(B) -> bool,
+)
+    requires
+        added(to, of, add) is Some,
+        holds(to),
+        forall|to: B, one: A|
+            holds(to) && (#[trigger] add(to, one)) is Some ==> holds(add(to, one)->0),
+    ensures
+        holds(added(to, of, add)->0),
+    decreases of.len(),
+{
+    if of.len() > 0 {
+        lemma_added_keeps(to, of.drop_last(), add, holds);
+    }
+}
+
+/// What one of the things brings, and each later one keeps, holds after all.
+proof fn lemma_added_brings<A, B>(
+    to: B,
+    of: Seq<A>,
+    add: spec_fn(B, A) -> Option<B>,
+    holds: spec_fn(B) -> bool,
+    i: int,
+)
+    requires
+        added(to, of, add) is Some,
+        0 <= i < of.len(),
+        forall|to: B| (#[trigger] add(to, of[i])) is Some ==> holds(add(to, of[i])->0),
+        forall|to: B, one: A|
+            holds(to) && (#[trigger] add(to, one)) is Some ==> holds(add(to, one)->0),
+    ensures
+        holds(added(to, of, add)->0),
+    decreases of.len(),
+{
+    if i < of.len() - 1 {
+        assert(of.drop_last()[i] == of[i]);
+        lemma_added_brings(to, of.drop_last(), add, holds, i);
+    }
+}
+
+/// A row that a text writes is in the profile under each of its names, as it is
+/// written: what `Profile::row` finds there is what the text says.
+pub proof fn lemma_written_row(texts: Seq<Text>, i: int, k: int, n: int)
+    requires
+        profile_of(texts) is Some,
+        0 <= i < texts.len(),
+        written_in(texts[i]) matches Some(written) && 0 <= k < written.rows.len() && 0 <= n
+            < written.rows[k].names.len(),
+    ensures
+        ({
+            let row = written_in(texts[i])->0.rows[k];
+            let key = (row.of, row.names[n]);
+            let rows = profile_of(texts)->0.rows;
+            &&& lowers_of(row) is Some
+            &&& rows.contains_key(key)
+            &&& rows[key] == entry_of(row, lowers_of(row)->0)
+        }),
+{
+    let written = written_in(texts[i])->0;
+    let row = written.rows[k];
+    let key = (row.of, row.names[n]);
+    let in_rows = |rows: RowsSay|
+        lowers_of(row) is Some && rows.contains_key(key) && rows[key] == entry_of(
+            row,
+            lowers_of(row)->0,
+        );
+    let in_profile = |of: ProfileSays| in_rows(of.rows);
+    assert forall|rows: RowsSay, one: RowSays|
+        in_rows(rows) && (#[trigger] adds_row()(rows, one)) is Some implies in_rows(
+        adds_row()(rows, one)->0,
+    ) by {
+        lemma_added_keeps(rows, one.names, adds_name(one), in_rows);
+    }
+    assert forall|rows: RowsSay| (#[trigger] adds_row()(rows, row)) is Some implies in_rows(
+        adds_row()(rows, row)->0,
+    ) by {
+        lemma_added_brings(rows, row.names, adds_name(row), in_rows, n);
+    }
+    assert forall|to: ProfileSays| (#[trigger] adds_text()(to, texts[i])) is Some implies in_profile(
+        adds_text()(to, texts[i])->0,
+    ) by {
+        lemma_added_brings(to.rows, written.rows, adds_row(), in_rows, k);
+    }
+    assert forall|to: ProfileSays, text: Text|
+        in_profile(to) && (#[trigger] adds_text()(to, text)) is Some implies in_profile(
+        adds_text()(to, text)->0,
+    ) by {
+        lemma_added_keeps(to.rows, written_in(text)->0.rows, adds_row(), in_rows);
+    }
+    let head = written_in(texts[0])->0;
+    lemma_added_brings(
+        empty_profile(head.profile, head.language),
+        texts,
+        adds_text(),
+        in_profile,
+        i,
+    );
 }
 
 /// What the entries say together.
@@ -732,7 +839,7 @@ closed spec fn says(self) -> RowSays {
             Ok(template) => Ok(template),
             Err(at) => {
                 let at = at.to_string();
-                let what = Wrong::says(&["no JSON at character ", at.as_str(), " of `", of, "`"]);
+                let what = Wrong::joined(&["no JSON at character ", at.as_str(), " of `", of, "`"]);
                 Err(Wrong::of_row(&self.names, &what.0))
             }
         }
@@ -1039,13 +1146,19 @@ closed spec fn reasons(self) -> Map<Text, Text> {
             decreases open@.len() - i,
         ))]
         while i < open.len() {
-            proof! { lemma_added_step(start, all, adds_open(), i as int); }
+            proof! {
+                lemma_added_step(start, all, adds_open(), i as int);
+                lemma_added_none(start, all, adds_open(), i + 1);
+            }
             let one = &open[i];
             proof! { assert(all[i as int] == (one.name@, one.reason@)); }
             proof_decl! { let ghost before = self.open@; }
             if self.open.contains_key(one.name.as_str()) {
-                proof! { lemma_added_none(start, all, adds_open(), i + 1); }
-                return Err(Wrong::says(&["two open values are `", one.name.as_str(), "`"]));
+                return Err(Wrong::joined(&[
+                    "two open values are `",
+                    one.name.as_str(),
+                    "`",
+                ]));
             }
             self.open.insert(one.name.clone(), one.reason.clone());
             self.open_names.push(one.name.clone());
@@ -1090,12 +1203,10 @@ closed spec fn reasons(self) -> Map<Text, Text> {
         while i < rows.len() {
             proof! {
                 lemma_added_step(start, all, adds_row(), i as int);
+                lemma_added_none(start, all, adds_row(), i + 1);
                 assert(all[i as int] == rows@[i as int].says());
             }
-            if let Err(wrong) = self.add_row(&rows[i]) {
-                proof! { lemma_added_none(start, all, adds_row(), i + 1); }
-                return Err(wrong);
-            }
+            self.add_row(&rows[i])?;
             i += 1;
         }
         proof! { assert(all.take(i as int) =~= all); }
@@ -1115,7 +1226,7 @@ closed spec fn reasons(self) -> Map<Text, Text> {
     )]
     fn add_row(&mut self, row: &WrittenRow) -> Result<(), Wrong> {
         // A row without a name lowers too.
-        if row.names.len() == 0 {
+        if row.names.is_empty() {
             row.lowers()?;
         }
         proof_decl! {
@@ -1138,19 +1249,19 @@ closed spec fn reasons(self) -> Map<Text, Text> {
         while i < row.names.len() {
             proof! {
                 lemma_added_step(start, said.names, adds_name(said), i as int);
+                lemma_added_none(start, said.names, adds_name(said), i + 1);
                 assert(said.names[i as int] == row.names@[i as int]@);
             }
-            let made = match row.entry() {
-                Ok(made) => made,
-                Err(wrong) => {
-                    proof! { lemma_added_none(start, said.names, adds_name(said), i + 1); }
-                    return Err(wrong);
-                }
-            };
+            let made = row.entry()?;
             let name = row.names[i].as_str();
             if !self.rows.add(row.of.as_str(), name, made) {
-                proof! { lemma_added_none(start, said.names, adds_name(said), i + 1); }
-                return Err(Wrong::says(&["two rows are of `", name, "` (", row.of.as_str(), ")"]));
+                return Err(Wrong::joined(&[
+                    "two rows are of `",
+                    name,
+                    "` (",
+                    row.of.as_str(),
+                    ")",
+                ]));
             }
             i += 1;
         }
@@ -1185,7 +1296,7 @@ closed spec fn says(self) -> ProfileSays {
     )]
     fn add(&mut self, written: Written) -> Result<(), Wrong> {
         if self.name != written.profile || self.language != written.language {
-            return Err(Wrong::says(&[
+            return Err(Wrong::joined(&[
                 "`",
                 self.name.as_str(),
                 "` and `",
@@ -1253,7 +1364,7 @@ pub closed spec fn says(self) -> ProfileSays {
     )]
     pub fn read(texts: &[&str]) -> Result<Self, Wrong> {
         proof_decl! { let ghost all = texts@.map_values(|t: &str| t@); }
-        if texts.len() == 0 {
+        if texts.is_empty() {
             return Err(Wrong("no text".to_owned()));
         }
         let head = written(texts[0])?;
@@ -1267,11 +1378,9 @@ pub closed spec fn says(self) -> ProfileSays {
         proof! {
             assert(all.take(0) =~= Seq::empty());
             lemma_added_step(start, all, adds_text(), 0);
+            lemma_added_none(start, all, adds_text(), 1);
         }
-        if let Err(wrong) = reading.add(head) {
-            proof! { lemma_added_none(start, all, adds_text(), 1); }
-            return Err(wrong);
-        }
+        reading.add(head)?;
         let mut i = 1;
         #[cfg_attr(verus_keep_ghost, verus_spec(
             invariant
@@ -1284,18 +1393,11 @@ pub closed spec fn says(self) -> ProfileSays {
             decreases texts@.len() - i,
         ))]
         while i < texts.len() {
-            proof! { lemma_added_step(start, all, adds_text(), i as int); }
-            let next = match written(texts[i]) {
-                Ok(next) => next,
-                Err(wrong) => {
-                    proof! { lemma_added_none(start, all, adds_text(), i + 1); }
-                    return Err(wrong);
-                }
-            };
-            if let Err(wrong) = reading.add(next) {
-                proof! { lemma_added_none(start, all, adds_text(), i + 1); }
-                return Err(wrong);
+            proof! {
+                lemma_added_step(start, all, adds_text(), i as int);
+                lemma_added_none(start, all, adds_text(), i + 1);
             }
+            reading.add(written(texts[i])?)?;
             i += 1;
         }
         proof! { assert(all.take(i as int) =~= all); }
@@ -1543,5 +1645,208 @@ pub fn unnamed_open(profile: &Profile, of: &Json) -> Option<String> {
             .iter()
             .find_map(|(_, item)| unnamed_open(profile, item)),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const HEAD: &str = "profile = \"toy/1\"\nlanguage = \"toy\"\n";
+
+    /// A row of some names, with what else it writes.
+    fn row(of: &str, names: &str, more: &str) -> String {
+        format!(
+            "[[row]]\nof = \"{of}\"\nnames = [{names}]\nstatus = \"open\"\nsource = \"s\"\n{more}\n"
+        )
+    }
+
+    fn open(name: &str, reason: &str) -> String {
+        format!("[[open]]\nname = \"{name}\"\nreason = \"{reason}\"\n")
+    }
+
+    /// The profile of one text after the head.
+    fn one(body: &str) -> Result<Profile, Wrong> {
+        Profile::read(&[&format!("{HEAD}{body}")])
+    }
+
+    fn wrong(texts: &[&str]) -> String {
+        Profile::read(texts).err().map(|w| w.0).unwrap_or_default()
+    }
+
+    /// What the row `f` of one text lowers to, or what is wrong.
+    fn lowers(more: &str) -> String {
+        match one(&row("function", "\"f\"", more)) {
+            Ok(profile) => match profile.row("function", "f").map(|r| &r.lowers) {
+                Some(Lowers::Term(_)) => "term".to_owned(),
+                Some(Lowers::Test(_)) => "test".to_owned(),
+                Some(Lowers::Code(code)) => format!("code {code}"),
+                Some(Lowers::Box(of)) => format!(
+                    "box {} {:?} {:?} {:?}",
+                    of.why, of.reads, of.same_answer, of.on_failure
+                ),
+                Some(Lowers::Nothing(why)) => format!("nothing {why}"),
+                None => "no row".to_owned(),
+            },
+            Err(wrong) => wrong.0,
+        }
+    }
+
+    #[test]
+    fn a_row_lowers_to_the_one_it_writes() {
+        let one_of = "[\"f\"]: a row has one of `term`, `test`, `code`, `box` and `nothing`";
+        let test_absent = "[\"f\"]: `absent` is what a term gives, and this is a test";
+        let cases = [
+            ("term = '1'", "term"),
+            ("test = '1'", "test"),
+            ("code = 'c'", "code c"),
+            ("box = { why = \"w\" }", "box w None None None"),
+            (
+                "box = { why = \"w\", reads = \"r\", same_answer = \"s\", on_failure = \"o\" }",
+                "box w Some(\"r\") Some(\"s\") Some(\"o\")",
+            ),
+            ("nothing = 'n'", "nothing n"),
+            ("term = '1'\nabsent = \"empty\"", "term"),
+            ("code = 'c'\nabsent = \"empty\"", "code c"),
+            ("test = '1'\nabsent = \"missing\"", test_absent),
+            ("", one_of),
+            ("term = '1'\ntest = '1'", one_of),
+            ("term = '1'\ncode = 'c'", one_of),
+            ("test = '1'\nnothing = 'n'", one_of),
+            ("code = 'c'\nbox = { why = \"w\" }", one_of),
+            ("box = { why = \"w\" }\nnothing = 'n'", one_of),
+            ("term = '['", "[\"f\"]: no JSON at character 1 of `[`"),
+            ("test = '1 1'", "[\"f\"]: no JSON at character 2 of `1 1`"),
+        ];
+        for (more, expected) in cases {
+            assert_eq!(lowers(more), expected, "{more}");
+        }
+    }
+
+    #[test]
+    fn a_text_is_read_as_deep_as_json_is() {
+        let nested = |levels: usize| {
+            let text = format!("{}{}", "[".repeat(levels), "]".repeat(levels));
+            lowers(&format!("term = '{text}'"))
+        };
+        assert_eq!(nested(opentide_mir::DEEPEST), "term");
+        assert!(nested(opentide_mir::DEEPEST + 2).contains("no JSON"));
+    }
+
+    #[test]
+    fn a_row_without_a_name_lowers_too() {
+        assert!(one(&row("function", "", "code = 'c'")).is_ok());
+        assert!(one(&row("function", "", "")).is_err());
+        assert!(one(&row("function", "", "term = '['")).is_err());
+    }
+
+    #[test]
+    fn a_row_is_found_by_its_kind_and_each_of_its_names() {
+        let body = [
+            row("function", "\"a\", \"b\"", "code = '1'"),
+            row("command", "\"a\"", "code = '2'"),
+            row("option", "\"a\"", "code = '3'"),
+            row("command", "\"b\"", "code = '4'"),
+        ]
+        .concat();
+        let Ok(profile) = one(&body) else {
+            unreachable!("a profile")
+        };
+        assert_eq!((profile.name(), profile.language()), ("toy/1", "toy"));
+        let found = |of: &str, name: &str| match profile.row(of, name).map(|r| &r.lowers) {
+            Some(Lowers::Code(code)) => code.clone(),
+            _ => String::new(),
+        };
+        assert_eq!(found("function", "a"), "1");
+        assert_eq!(found("function", "b"), "1");
+        assert_eq!(found("command", "a"), "2");
+        assert_eq!(found("option", "a"), "3");
+        assert_eq!(found("command", "b"), "4");
+        assert_eq!(found("option", "b"), "");
+        assert_eq!(found("function", "c"), "");
+        assert_eq!(found("a", "function"), "");
+        let all: Vec<_> = profile.rows().map(|(of, name, _)| (of, name)).collect();
+        assert_eq!(
+            all,
+            [
+                ("function", "a"),
+                ("function", "b"),
+                ("command", "a"),
+                ("option", "a"),
+                ("command", "b"),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_row_keeps_what_it_writes() {
+        let body = row(
+            "function",
+            "\"f\"",
+            "code = 'c'\ntakes = [\"a\", \"b\"]\ngives = \"g\"\nabsent = \"missing\"",
+        );
+        let profile = one(&body).ok();
+        let Some(row) = profile.as_ref().and_then(|p| p.row("function", "f")) else {
+            unreachable!("a row")
+        };
+        assert_eq!(row.takes, ["a", "b"]);
+        assert_eq!(row.gives.as_deref(), Some("g"));
+        assert_eq!(row.absent, Some(Absent::Missing));
+        assert_eq!(row.status, Status::Open);
+        assert_eq!(row.source, "s");
+    }
+
+    #[test]
+    fn no_entry_has_two_rows() {
+        let first = row("function", "\"f\"", "code = 'c'");
+        let two = "two rows are of `f` (function)";
+        assert_eq!(wrong(&[&format!("{HEAD}{first}{first}")]), two);
+        assert_eq!(
+            wrong(&[&format!("{HEAD}{first}"), &format!("{HEAD}{first}")]),
+            two
+        );
+        let twice = row("function", "\"f\", \"f\"", "code = 'c'");
+        assert_eq!(wrong(&[&format!("{HEAD}{twice}")]), two);
+        let other = row("command", "\"f\"", "code = 'c'");
+        assert!(one(&format!("{first}{other}")).is_ok());
+    }
+
+    #[test]
+    fn no_open_value_has_two_reasons() {
+        let two = "two open values are `x`";
+        let x = open("x", "r");
+        assert_eq!(wrong(&[&format!("{HEAD}{x}{x}")]), two);
+        assert_eq!(wrong(&[&format!("{HEAD}{x}"), &format!("{HEAD}{x}")]), two);
+        let Ok(profile) = one(&format!("{}{x}", open("y", "s"))) else {
+            unreachable!("a profile")
+        };
+        assert_eq!(profile.open_values().collect::<Vec<_>>(), ["y", "x"]);
+        let unknown = profile.unknown("y");
+        assert_eq!(
+            (unknown.id.as_str(), unknown.reason.as_str()),
+            ("toy:y", "s")
+        );
+        let unknown = profile.unknown("z");
+        assert_eq!(unknown.id, "toy:z");
+        assert_eq!(unknown.reason, "The profile toy/1 has no open value `z`.");
+    }
+
+    #[test]
+    fn texts_write_one_profile() {
+        let named = |name: &str, language: &str| {
+            format!("profile = \"{name}\"\nlanguage = \"{language}\"\n")
+        };
+        assert_eq!(
+            wrong(&[HEAD, &named("toy/2", "toy")]),
+            "`toy/1` and `toy/2` are two profiles"
+        );
+        assert_eq!(
+            wrong(&[HEAD, HEAD, &named("toy/1", "other")]),
+            "`toy/1` and `toy/1` are two profiles"
+        );
+        assert!(Profile::read(&[HEAD, HEAD]).is_ok());
+        assert_eq!(wrong(&[]), "no text");
+        assert!(wrong(&[""]).contains("profile"));
+        assert!(wrong(&[HEAD, "x"]).contains("expected"));
     }
 }

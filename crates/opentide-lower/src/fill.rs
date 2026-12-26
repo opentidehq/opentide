@@ -6,9 +6,9 @@
 //! What is proved: a row that is filled is the row with each argument where it
 //! asks for it, and everything else as it is written (`filling`).
 
-use opentide_mir::{Kind as Is, read_text};
 #[cfg(verus_keep_ghost)]
 use opentide_mir::{DEEPEST, json, sized};
+use opentide_mir::{Kind as Is, read_text};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::canonical::get;
 #[cfg(verus_keep_ghost)]
