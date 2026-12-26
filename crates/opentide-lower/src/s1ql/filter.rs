@@ -1,11 +1,18 @@
 //! A whole filter: the connectives, and the value of each expression.
 //!
-//! What is proved: a filter is true of an event exactly when `meaning` says so.
-use opentide_s1ql::reading::{Against, Form, Literal, Math, Part, Says, Sign};
+//! What is proved: a filter is true of an event exactly when `meaning` says so, and each
+//! of its expressions has the value that `meaning` gives it.
+#[cfg(verus_keep_ghost)]
+use opentide_core::ByteSpan;
+use opentide_s1ql::reading::{Against, Form, Function, Literal, Math, Part, Says, Sign};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::Scope;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::meaning::World;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::value::{Value, key, two_to};
+#[cfg(verus_keep_ghost)]
+use vstd::float::FloatBitsProperties;
 use vstd::prelude::*;
 
 use super::compared::Subject;
@@ -13,22 +20,48 @@ use super::kind::{Kind, is_condition, kind_of, maybe_nan, number, plain, side, w
 #[cfg(verus_keep_ghost)]
 use super::meaning::{self, Asked};
 #[cfg(verus_keep_ghost)]
-use super::numbers::numbered;
+use super::numbers::{first_there, numbered, same_number};
 use super::place::Lower;
+#[cfg(verus_keep_ghost)]
+use crate::called::all_worth;
 use crate::form::{Constant, Predicate, Term, Why};
+#[cfg(verus_keep_ghost)]
+use crate::placed::each_when;
 use crate::placed::{all, any, not, term};
+#[cfg(verus_keep_ghost)]
+use crate::told::{lemma_row_gives, true_when, worth};
 
 /// Whether a divisor is a number other than 0, as written.
-#[verus_verify(external_body)]
 #[verus_spec(r =>
     ensures
-        r ==> forall|q: Asked| !meaning::is_zero(#[trigger] meaning::made(q, *of)),
+        r ==> forall|q: Asked| !meaning::is_zero(#[trigger] meaning::value(q, *of)),
 )]
 fn is_nonzero(of: &Part) -> bool {
     match &of.says {
         Says::Literal(Literal::Number(digits)) => match number(digits) {
-            Some(Constant::Int(n)) => n != 0,
-            Some(Constant::Real(x)) => x != 0.0,
+            Some(Constant::Int(n)) => {
+                proof! {
+                    assert forall|q: Asked| n != 0 implies !meaning::is_zero(#[trigger] meaning::value(q, *of)) by {
+                        let v = Value::Int(n as int);
+                        assert(meaning::value(q, *of) == v);
+                        lemma_int_not_zero(n as int);
+                    }
+                }
+                n != 0
+            }
+            Some(Constant::Real(x)) => {
+                // Neither 0 nor -0.
+                let bits = x.to_bits();
+                proof! {
+                    assert(bits << 1u64 != 0u64 ==> bits != 0u64 && bits != 0x8000_0000_0000_0000u64) by (bit_vector);
+                    assert forall|q: Asked| bits != 0 && bits != 0x8000_0000_0000_0000u64 implies !meaning::is_zero(#[trigger] meaning::value(q, *of)) by {
+                        let v = Value::Real(bits);
+                        assert(meaning::value(q, *of) == v);
+                        lemma_real_not_zero(bits);
+                    }
+                }
+                bits << 1 != 0
+            }
             _ => false,
         },
         _ => false,
@@ -52,17 +85,23 @@ const fn form_name(of: Form) -> &'static str {
 #[verus_verify]
 impl Lower<'_, '_> {
     /// The value of an expression, a time being one.
-    #[verus_verify(external_body)]
     #[verus_spec(r =>
         ensures
             self.gives(r, |q: Asked| meaning::kept(q, *of)),
-        decreases *of, 3nat, 0nat,
+        decreases *of, 4nat,
     )]
     fn kept(&self, of: &Part) -> Term {
         let condition = match &of.says {
             Says::Any(parts) => {
                 let mut every = true;
                 let mut i = 0;
+                #[cfg_attr(verus_keep_ghost, verus_spec(
+                    invariant
+                        i <= parts@.len(),
+                        every ==> forall|k: int| 0 <= k < i ==> meaning::is_condition(#[trigger] parts@[k]),
+                        !every ==> !meaning::all_conditions(parts@),
+                    decreases parts@.len() - i,
+                ))]
                 while every && i < parts.len() {
                     every = is_condition(&parts[i]);
                     i += 1;
@@ -72,91 +111,143 @@ impl Lower<'_, '_> {
             _ => is_condition(of),
         };
         if condition {
-            self.bool(self.holds(of, false), of.at)
+            let so = self.holds(of, false);
+            let r = self.bool(so, of.at);
+            proof! {
+                assert forall|q: Asked, w: World, here: Scope| #[trigger] self.fits(q, w, here) implies worth(w, r, here, meaning::kept(q, *of)) by {
+                    assert(true_when(w, so, here, meaning::holds(q, *of, false)));
+                }
+            }
+            r
         } else {
-            self.made(of)
+            let r = self.made(of);
+            proof! {
+                assert forall|q: Asked, w: World, here: Scope| #[trigger] self.fits(q, w, here) implies worth(w, r, here, meaning::kept(q, *of)) by {
+                    assert(worth(w, r, here, meaning::made(q, *of)));
+                }
+            }
+            r
         }
     }
 
     /// The value of an expression that is computed with.
-    #[verus_verify(external_body)]
     #[verus_spec(r =>
         ensures
             self.gives(r, |q: Asked| meaning::value(q, *of)),
-        decreases *of, 4nat, 0nat,
+        decreases *of, 5nat,
     )]
     fn value(&self, of: &Part) -> Term {
         let kept = self.kept(of);
-        self.computed(kind_of(of), kept, of.at)
+        let kind = kind_of(of);
+        proof_decl! { let ghost given = kept; }
+        let r = self.computed(kind, kept, of.at);
+        proof! {
+            assert forall|q: Asked, w: World, here: Scope| #[trigger] self.fits(q, w, here) implies worth(w, r, here, meaning::value(q, *of)) by {
+                assert(worth(w, given, here, meaning::kept(q, *of)));
+            }
+        }
+        r
     }
 
     /// An operand of arithmetic: one that is arithmetic itself is missing where it is no
     /// number, since that is what a number is made of here.
-    #[verus_verify(external_body)]
     #[verus_spec(r =>
         ensures
             forall|q: Asked, w: World, here: Scope| #[trigger] self.fits(q, w, here) ==> numbered(w, r, here, meaning::value(q, *of)),
-        decreases *of, 5nat, 0nat,
+        decreases *of, 6nat,
     )]
     fn number(&self, of: &Part) -> Term {
         match &of.says {
             Says::Math(a, op, b) if matches!(kind_of(of), Some(Kind::Number)) => {
                 let (ka, kb) = (side(a), side(b));
-                let (a, b) = (self.number(a), self.number(b));
-                self.computed_by(ka, a, *op, kb, b, of.at)
+                let (x, y) = (self.number(a), self.number(b));
+                proof_decl! { let ghost (left, right) = (x, y); }
+                let r = self.computed_by(ka, x, *op, kb, y, of.at);
+                proof! {
+                    assert forall|q: Asked, w: World, here: Scope| #[trigger] self.fits(q, w, here) implies numbered(w, r, here, meaning::value(q, *of)) by {
+                        let (u, v) = (meaning::value(q, **a), meaning::value(q, **b));
+                        assert(numbered(w, left, here, u));
+                        assert(numbered(w, right, here, v));
+                        assert(meaning::value(q, *of) == meaning::math(q, ka, u, *op, kb, v));
+                    }
+                }
+                r
             }
-            _ => self.value(of),
+            _ => {
+                let r = self.value(of);
+                proof! {
+                    assert forall|q: Asked, w: World, here: Scope| #[trigger] self.fits(q, w, here) implies numbered(w, r, here, meaning::value(q, *of)) by {
+                        assert(worth(w, r, here, meaning::value(q, *of)));
+                        assert(same_number(meaning::value(q, *of), meaning::value(q, *of)));
+                    }
+                }
+                r
+            }
         }
     }
 
     /// The value of an expression that is no condition by itself.
-    #[verus_verify(external_body)]
     #[verus_spec(r =>
         ensures
             self.gives(r, |q: Asked| meaning::made(q, *of)),
-        decreases *of, 1nat, 0nat,
+        decreases *of, 2nat,
     )]
     fn made(&self, of: &Part) -> Term {
         let at = of.at;
         match &of.says {
-            Says::Any(parts) => self.first_true(parts.as_slice(), of),
-            Says::Minus(of) => {
-                let made = self.number(of);
-                self.negative(plain(kind_of(of)), made, at)
+            Says::Any(parts) => {
+                let r = self.first_true(parts.as_slice(), of);
+                proof! {
+                    assert forall|q: Asked, w: World, here: Scope| #[trigger] self.fits(q, w, here) implies worth(w, r, here, meaning::made(q, *of)) by {
+                        assert(worth(w, r, here, meaning::first_true(q, *of, 0)));
+                    }
+                }
+                r
             }
-            Says::Math(a, op, b) => {
-                let (ka, kb) = (side(a), side(b));
-                // `+` reads a text too.
-                let sum = matches!(op, Math::Plus) && !matches!(kind_of(of), Some(Kind::Number));
-                let nonzero = is_nonzero(b);
-                let (a, b) = if sum {
-                    (self.value(a), self.value(b))
-                } else {
-                    (self.number(a), self.number(b))
-                };
-                self.math(ka, a, *op, kb, b, nonzero, at)
+            Says::Minus(m) => {
+                let x = self.number(m);
+                proof_decl! { let ghost given = x; }
+                let kind = plain(kind_of(m));
+                let r = self.negative(kind, x, at);
+                proof! {
+                    assert forall|q: Asked, w: World, here: Scope| #[trigger] self.fits(q, w, here) implies worth(w, r, here, meaning::made(q, *of)) by {
+                        let v = meaning::value(q, **m);
+                        assert(numbered(w, given, here, v));
+                        assert(meaning::negative(q, kind, v) == meaning::negative(q, meaning::kind_of(**m), v));
+                    }
+                }
+                r
             }
+            Says::Math(a, op, b) => self.arithmetic(a, *op, b, of),
             Says::Choose(when, a, b) => {
-                let when = self.holds(when, false);
-                let (a, b) = (self.value(a), self.value(b));
-                self.choose(when, a, b, at)
+                let so = self.holds(when, false);
+                let (x, y) = (self.value(a), self.value(b));
+                proof_decl! { let ghost (test, left, right) = (so, x, y); }
+                let r = self.choose(so, x, y, at);
+                proof! {
+                    assert forall|q: Asked, w: World, here: Scope| #[trigger] self.fits(q, w, here) implies worth(w, r, here, meaning::made(q, *of)) by {
+                        assert(true_when(w, test, here, meaning::holds(q, **when, false)));
+                        assert(worth(w, left, here, meaning::value(q, **a)));
+                        assert(worth(w, right, here, meaning::value(q, **b)));
+                    }
+                }
+                r
             }
-            Says::Call(f, name, args) => {
-                let terms = self.values(args.as_slice());
-                let time = if args.len() == 2 {
-                    self.kept(&args[0])
-                } else {
-                    self.read("timestamp", at)
-                };
-                self.call(*f, name, args.as_slice(), terms, time, at)
-            }
-            Says::Path(of, keys) => {
-                let made = self.value(of);
-                self.under(made, keys.as_slice(), at)
+            Says::Call(f, name, args) => self.made_call(*f, name, args, of),
+            Says::Path(m, keys) => {
+                let x = self.value(m);
+                proof_decl! { let ghost given = x; }
+                let r = self.under(x, keys.as_slice(), at);
+                proof! {
+                    assert forall|q: Asked, w: World, here: Scope| #[trigger] self.fits(q, w, here) implies worth(w, r, here, meaning::made(q, *of)) by {
+                        assert(worth(w, given, here, meaning::value(q, **m)));
+                    }
+                }
+                r
             }
             Says::Field(name) => self.read(name, at),
-            Says::Literal(of) => match written(of) {
-                Some(of) => self.constant(of, at),
+            Says::Literal(literal) => match written(literal) {
+                Some(constant) => self.constant(constant, at),
                 None => self.boxed("number", Why::Unsupported, at),
             },
             Says::Star => self.boxed("*", Why::Closed, at),
@@ -172,41 +263,158 @@ impl Lower<'_, '_> {
         }
     }
 
+    /// `a op b` of an expression.
+    #[verus_spec(r =>
+        requires
+            of.says matches Says::Math(x, o, y) && *x == *a && o == op && *y == *b,
+        ensures
+            self.gives(r, |q: Asked| meaning::made(q, *of)),
+        decreases *of, 1nat,
+    )]
+    fn arithmetic(&self, a: &Part, op: Math, b: &Part, of: &Part) -> Term {
+        let (ka, kb) = (side(a), side(b));
+        // `+` reads a text too.
+        let sum = matches!(op, Math::Plus) && !matches!(kind_of(of), Some(Kind::Number));
+        let nonzero = is_nonzero(b);
+        let (x, y) = if sum {
+            (self.value(a), self.value(b))
+        } else {
+            (self.number(a), self.number(b))
+        };
+        proof_decl! { let ghost (left, right) = (x, y); }
+        let r = self.math(ka, x, op, kb, y, nonzero, of.at);
+        proof! {
+            assert forall|q: Asked, w: World, here: Scope| #[trigger] self.fits(q, w, here) implies worth(w, r, here, meaning::made(q, *of)) by {
+                let (u, v) = (meaning::value(q, *a), meaning::value(q, *b));
+                assert(nonzero ==> !meaning::is_zero(v));
+                assert(meaning::made(q, *of) == meaning::math(q, ka, u, op, kb, v));
+                if sum {
+                    assert(worth(w, left, here, u));
+                    assert(worth(w, right, here, v));
+                } else {
+                    assert(numbered(w, left, here, u));
+                    assert(numbered(w, right, here, v));
+                    assert(op is Plus ==> ka.kind == Some(Kind::Number) && kb.kind == Some(Kind::Number));
+                }
+            }
+        }
+        r
+    }
+
+    /// A call of an expression, from the values of its arguments.
+    #[verus_spec(r =>
+        requires
+            of.says matches Says::Call(g, n, xs) && g == f && n == *name && xs == *args,
+        ensures
+            self.gives(r, |q: Asked| meaning::made(q, *of)),
+        decreases *of, 1nat,
+    )]
+    fn made_call(&self, f: Function, name: &String, args: &Vec<Part>, of: &Part) -> Term {
+        proof_with! { Ghost(*of) }
+        let terms = self.values(args.as_slice());
+        let time = if args.len() == 2 {
+            self.kept(&args[0])
+        } else {
+            self.read("timestamp", of.at)
+        };
+        proof_decl! { let ghost (given, clock) = (terms@, time); }
+        let r = self.call(f, name, args.as_slice(), terms, time, of.at);
+        proof! {
+            assert forall|q: Asked, w: World, here: Scope| #[trigger] self.fits(q, w, here) implies worth(w, r, here, meaning::made(q, *of)) by {
+                let vs = meaning::arguments(q, *of);
+                lemma_arguments(q, *of, f, *name, *args);
+                let t = if args.len() == 2 { meaning::kept(q, args[0]) } else { meaning::read(q, "timestamp"@) };
+                assert forall|i: int| 0 <= i < given.len() implies worth(w, #[trigger] given[i], here, vs[i]) by {
+                    assert(self.gives(given[i], |q: Asked| meaning::value(q, args@[i])));
+                    assert(vs[i] == meaning::value(q, args@[i]));
+                }
+                assert(all_worth(w, given, here, vs));
+                assert(worth(w, clock, here, t));
+                assert(meaning::made(q, *of) == meaning::called(q, f, name@, args@, vs, t, of.at));
+            }
+        }
+        r
+    }
+
     /// `a || b` as a value: the first that is true, else the last.
-    #[verus_verify(external_body)]
     #[verus_spec(r =>
         requires
             of.says matches Says::Any(them) && them@ == parts@,
         ensures
             self.gives(r, |q: Asked| meaning::first_true(q, *of, 0)),
-        decreases *of, 0nat, 0nat,
+        decreases *of, 0nat,
     )]
     fn first_true(&self, parts: &[Part], of: &Part) -> Term {
-        let mut values = Vec::new();
+        let mut values: Vec<Term> = Vec::new();
         let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                of.says matches Says::Any(them) && them@ == parts@,
+                i <= parts@.len(),
+                values@.len() == i,
+                forall|q: Asked, w: World, here: Scope, k: int| #![trigger self.fits(q, w, here), values@[k]]
+                    self.fits(q, w, here) && 0 <= k < i ==> worth(w, values@[k], here, option(q, parts@, k)),
+            decreases parts@.len() - i,
+        ))]
         while i < parts.len() {
             let part = &parts[i];
             let value = self.value(part);
-            values.push(if i + 1 == parts.len() {
+            proof_decl! { let ghost (before, made) = (values@, value); }
+            let one = if i + 1 == parts.len() {
                 value
             } else {
                 self.if_true(maybe_nan(part), value, part.at)
-            });
+            };
+            proof! {
+                assert forall|q: Asked, w: World, here: Scope| #[trigger] self.fits(q, w, here) implies worth(w, one, here, option(q, parts@, i as int)) by {
+                    assert(worth(w, made, here, meaning::value(q, parts@[i as int])));
+                }
+            }
+            values.push(one);
+            proof! {
+                assert forall|q: Asked, w: World, here: Scope, k: int| #![trigger self.fits(q, w, here), values@[k]]
+                    self.fits(q, w, here) && 0 <= k < i + 1 implies worth(w, values@[k], here, option(q, parts@, k)) by {
+                    if k < i {
+                        assert(values@[k] == before[k]);
+                    }
+                }
+            }
             i += 1;
         }
-        self.first(values, of.at)
+        proof_decl! { let ghost given = values@; }
+        let r = self.first(values, of.at);
+        proof! {
+            assert forall|q: Asked, w: World, here: Scope| #[trigger] self.fits(q, w, here) implies worth(w, r, here, meaning::first_true(q, *of, 0)) by {
+                let vs = Seq::new(parts@.len(), |k: int| option(q, parts@, k));
+                assert(all_worth(w, given, here, vs));
+                lemma_first_true(q, *of, parts@, 0);
+                assert(vs.skip(0) =~= vs);
+            }
+        }
+        r
     }
 
     /// The values of some expressions.
-    #[verus_verify(external_body)]
     #[verus_spec(r =>
+        with Ghost(whole): Ghost<Part>
+        requires
+            whole.says matches Says::Call(_, _, args) && args@ == of@,
         ensures
             r.len() == of.len(),
             forall|i: int| 0 <= i < of.len() ==> self.gives(#[trigger] r[i], |q: Asked| meaning::value(q, of[i])),
+        decreases whole, 0nat,
     )]
     fn values(&self, of: &[Part]) -> Vec<Term> {
-        let mut made = Vec::new();
+        let mut made: Vec<Term> = Vec::new();
         let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                whole.says matches Says::Call(_, _, args) && args@ == of@,
+                i <= of@.len(),
+                made@.len() == i,
+                forall|k: int| 0 <= k < i ==> self.gives(#[trigger] made@[k], |q: Asked| meaning::value(q, of@[k])),
+            decreases of@.len() - i,
+        ))]
         while i < of.len() {
             made.push(self.value(&of[i]));
             i += 1;
@@ -215,15 +423,28 @@ impl Lower<'_, '_> {
     }
 
     /// Whether an event meets each of some parts.
-    #[verus_verify(external_body)]
     #[verus_spec(r =>
+        with Ghost(whole): Ghost<Part>
+        requires
+            (whole.says matches Says::All(them) && them@ == parts@)
+                || (whole.says matches Says::Any(them) && them@ == parts@),
         ensures
             r.len() == parts.len(),
             forall|i: int| 0 <= i < parts.len() ==> self.finds(#[trigger] r[i], |q: Asked| meaning::holds(q, parts[i], alone)),
+        decreases whole, 0nat,
     )]
     fn each(&self, parts: &[Part], alone: bool) -> Vec<Predicate> {
-        let mut made = Vec::new();
+        let mut made: Vec<Predicate> = Vec::new();
         let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                (whole.says matches Says::All(them) && them@ == parts@)
+                    || (whole.says matches Says::Any(them) && them@ == parts@),
+                i <= parts@.len(),
+                made@.len() == i,
+                forall|k: int| 0 <= k < i ==> self.finds(#[trigger] made@[k], |q: Asked| meaning::holds(q, parts@[k], alone)),
+            decreases parts@.len() - i,
+        ))]
         while i < parts.len() {
             made.push(self.holds(&parts[i], alone));
             i += 1;
@@ -233,98 +454,272 @@ impl Lower<'_, '_> {
 
     /// Whether an event meets an expression. `alone` says whether a field or a literal
     /// by itself is a search.
-    #[verus_verify(external_body)]
     #[verus_spec(r =>
         ensures
             self.finds(r, |q: Asked| meaning::holds(q, *of, alone)),
-        decreases *of, 2nat, 0nat,
+        decreases *of, 3nat,
     )]
     pub fn holds(&self, of: &Part, alone: bool) -> Predicate {
         let at = of.at;
         match &of.says {
-            Says::All(parts) => all(self.s, self.each(parts.as_slice(), alone), at),
-            Says::Any(parts) => any(self.s, self.each(parts.as_slice(), alone), at),
-            Says::Not(of) => not(self.s, self.holds(of, alone), at),
-            Says::Compare(left, sign, with) => self.compared(left, *sign, with, of),
+            Says::All(parts) => {
+                proof_with! { Ghost(*of) }
+                let each = self.each(parts.as_slice(), alone);
+                proof_decl! { let ghost given = each@; }
+                let r = all(self.s, each, at);
+                proof! {
+                    assert forall|q: Asked, w: World, here: Scope| #[trigger] self.fits(q, w, here) implies true_when(w, r, here, meaning::holds(q, *of, alone)) by {
+                        let hold = Seq::new(parts@.len(), |k: int| meaning::holds(q, parts@[k], alone));
+                        assert forall|k: int| 0 <= k < given.len() implies true_when(w, #[trigger] given[k], here, hold[k]) by {
+                            assert(self.finds(given[k], |q: Asked| meaning::holds(q, parts@[k], alone)));
+                        }
+                        assert(each_when(w, given, here, hold));
+                        lemma_all_of(q, *of, *parts, alone, hold);
+                    }
+                }
+                r
+            }
+            Says::Any(parts) => {
+                proof_with! { Ghost(*of) }
+                let each = self.each(parts.as_slice(), alone);
+                proof_decl! { let ghost given = each@; }
+                let r = any(self.s, each, at);
+                proof! {
+                    assert forall|q: Asked, w: World, here: Scope| #[trigger] self.fits(q, w, here) implies true_when(w, r, here, meaning::holds(q, *of, alone)) by {
+                        let hold = Seq::new(parts@.len(), |k: int| meaning::holds(q, parts@[k], alone));
+                        assert forall|k: int| 0 <= k < given.len() implies true_when(w, #[trigger] given[k], here, hold[k]) by {
+                            assert(self.finds(given[k], |q: Asked| meaning::holds(q, parts@[k], alone)));
+                        }
+                        assert(each_when(w, given, here, hold));
+                        lemma_any_of(q, *of, *parts, alone, hold);
+                    }
+                }
+                r
+            }
+            Says::Not(m) => {
+                let so = self.holds(m, alone);
+                proof_decl! { let ghost given = so; }
+                let r = not(self.s, so, at);
+                proof! {
+                    assert forall|q: Asked, w: World, here: Scope| #[trigger] self.fits(q, w, here) implies true_when(w, r, here, meaning::holds(q, *of, alone)) by {
+                        assert(true_when(w, given, here, meaning::holds(q, **m, alone)));
+                    }
+                }
+                r
+            }
+            Says::Compare(left, sign, with) => {
+                let r = self.compared(left, *sign, with, of);
+                proof! {
+                    assert forall|q: Asked, w: World, here: Scope| #[trigger] self.fits(q, w, here) implies true_when(w, r, here, meaning::holds(q, *of, alone)) by {
+                        assert(true_when(w, r, here, meaning::holds(q, *of, false)));
+                        assert(meaning::holds(q, *of, alone) == meaning::holds(q, *of, false));
+                    }
+                }
+                r
+            }
             Says::Pattern(pattern) => self.pattern(pattern, at),
             Says::Star | Says::Each(..) | Says::Shortcut | Says::Other(_) => {
                 let made = self.made(of);
-                self.so(made, at)
+                proof_decl! { let ghost given = made; }
+                let r = self.so(made, at);
+                proof! {
+                    assert forall|q: Asked, w: World, here: Scope| #[trigger] self.fits(q, w, here) implies true_when(w, r, here, meaning::holds(q, *of, alone)) by {
+                        assert(worth(w, given, here, meaning::made(q, *of)));
+                    }
+                }
+                r
             }
             _ => {
                 if alone && matches!(of.says, Says::Field(_) | Says::Literal(_) | Says::Refused) {
                     return self.word(of);
                 }
                 // A function that is a test is true where its test is.
-                if let Says::Call(f, _, args) = &of.says
-                    && let Some(is) = self.tested(*f, args, &self.values(args.as_slice()), at)
-                {
-                    return is;
+                if let Says::Call(f, name, args) = &of.says {
+                    proof_with! { Ghost(*of) }
+                    let terms = self.values(args.as_slice());
+                    let found = self.tested(*f, args, &terms, at);
+                    if let Some(is) = found {
+                        proof! {
+                            assert forall|q: Asked, w: World, here: Scope| #[trigger] self.fits(q, w, here) implies true_when(w, is, here, meaning::holds(q, *of, alone)) by {
+                                let vs = meaning::arguments(q, *of);
+                                lemma_arguments(q, *of, *f, *name, *args);
+                                let t = if args.len() == 2 { meaning::kept(q, args[0]) } else { meaning::read(q, "timestamp"@) };
+                                assert forall|i: int| 0 <= i < terms@.len() implies worth(w, #[trigger] terms@[i], here, vs[i]) by {
+                                    assert(self.gives(terms@[i], |q: Asked| meaning::value(q, args@[i])));
+                                    assert(vs[i] == meaning::value(q, args@[i]));
+                                }
+                                assert(all_worth(w, terms@, here, vs));
+                                let so = meaning::tested(q, *f, args@, vs);
+                                assert(so is Some);
+                                assert(true_when(w, is, here, so->0));
+                                assert(meaning::made(q, *of) == meaning::called(q, *f, name@, args@, vs, t, at));
+                                lemma_tested(q, *of, alone, *f, *name, *args, vs, t);
+                            }
+                        }
+                        return is;
+                    }
                 }
                 let made = self.made(of);
-                let value = self.computed(kind_of(of), made, at);
-                self.truthy(maybe_nan(of), value, at)
+                proof_decl! { let ghost first = made; }
+                let kind = kind_of(of);
+                let value = self.computed(kind, made, at);
+                proof_decl! { let ghost second = value; }
+                let r = self.truthy(maybe_nan(of), value, at);
+                proof! {
+                    assert forall|q: Asked, w: World, here: Scope| #[trigger] self.fits(q, w, here) implies true_when(w, r, here, meaning::holds(q, *of, alone)) by {
+                        assert(worth(w, first, here, meaning::made(q, *of)));
+                        assert(worth(w, second, here, meaning::computed(q.env, kind, meaning::made(q, *of))));
+                    }
+                }
+                r
             }
         }
     }
 
     /// A comparison.
-    #[verus_verify(external_body)]
     #[verus_spec(r =>
         requires
             of.says matches Says::Compare(a, s, b) && *a == *left && s == sign && b == *with,
         ensures
             self.finds(r, |q: Asked| meaning::holds(q, *of, false)),
+        decreases *of, 0nat,
     )]
     fn compared(&self, left: &Part, sign: Sign, with: &Against, of: &Part) -> Predicate {
         let at = of.at;
         if let Some(found) = self.refused(sign, at) {
+            proof! {
+                assert forall|q: Asked, w: World, here: Scope| #[trigger] self.fits(q, w, here) implies true_when(w, found, here, meaning::holds(q, *of, false)) by {
+                    assert(meaning::refused(q, sign, at) is Some);
+                }
+            }
             return found;
         }
         let value = match with {
             Against::Part(with) => self.kept(with),
             Against::List(_) => self.constant(Constant::Missing, at),
         };
+        proof! {
+            assert forall|q: Asked, w: World, here: Scope| #[trigger] self.fits(q, w, here) implies worth(w, value, here, held(q, *with)) by {}
+            assert forall|q: Asked, w: World, here: Scope| #[trigger] self.fits(q, w, here) implies meaning::refused(q, sign, at) is None by {}
+        }
         match &left.says {
             Says::Each(every, fields) => {
-                let mut made = Vec::new();
+                let mut made: Vec<Predicate> = Vec::new();
                 let mut i = 0;
+                #[cfg_attr(verus_keep_ghost, verus_spec(
+                    invariant
+                        of.says matches Says::Compare(a, s, b) && *a == *left && s == sign && b == *with,
+                        left.says matches Says::Each(e, them) && e == *every && them == *fields,
+                        at == of.at,
+                        i <= fields@.len(),
+                        made@.len() == i,
+                        forall|q: Asked, w: World, here: Scope| #[trigger] self.fits(q, w, here) ==> worth(w, value, here, held(q, *with)),
+                        forall|q: Asked, w: World, here: Scope, k: int| #![trigger self.fits(q, w, here), made@[k]]
+                            self.fits(q, w, here) && 0 <= k < i ==> true_when(w, made@[k], here, one_of(q, fields@[k], sign, *with, at)),
+                    decreases fields@.len() - i,
+                ))]
                 while i < fields.len() {
-                    let of = self.subject(&fields[i]);
-                    made.push(self.meets(&of, sign, with, &value, at));
+                    let subject = self.subject(&fields[i]);
+                    let one = self.meets(&subject, sign, with, &value, at);
+                    proof_decl! { let ghost before = made@; }
+                    proof! {
+                        assert forall|q: Asked, w: World, here: Scope| #[trigger] self.fits(q, w, here) implies true_when(w, one, here, one_of(q, fields@[i as int], sign, *with, at)) by {
+                            let v = meaning::kept(q, fields@[i as int]);
+                            assert(worth(w, subject.term, here, v));
+                            assert(worth(w, value, here, held(q, *with)));
+                            assert(subject.of(v) == meaning::subject(fields@[i as int], v));
+                        }
+                    }
+                    made.push(one);
+                    proof! {
+                        assert forall|q: Asked, w: World, here: Scope, k: int| #![trigger self.fits(q, w, here), made@[k]]
+                            self.fits(q, w, here) && 0 <= k < i + 1 implies true_when(w, made@[k], here, one_of(q, fields@[k], sign, *with, at)) by {
+                            if k < i {
+                                assert(made@[k] == before[k]);
+                            }
+                        }
+                    }
                     i += 1;
                 }
+                proof_decl! { let ghost given = made@; }
                 if *every {
-                    all(self.s, made, at)
+                    let r = all(self.s, made, at);
+                    proof! {
+                        assert forall|q: Asked, w: World, here: Scope| #[trigger] self.fits(q, w, here) implies true_when(w, r, here, meaning::holds(q, *of, false)) by {
+                            let hold = Seq::new(fields@.len(), |k: int| one_of(q, fields@[k], sign, *with, at));
+                            assert(each_when(w, given, here, hold));
+                            lemma_every(q, *of, *left, fields@, sign, *with, hold);
+                        }
+                    }
+                    r
                 } else {
-                    any(self.s, made, at)
+                    let r = any(self.s, made, at);
+                    proof! {
+                        assert forall|q: Asked, w: World, here: Scope| #[trigger] self.fits(q, w, here) implies true_when(w, r, here, meaning::holds(q, *of, false)) by {
+                            let hold = Seq::new(fields@.len(), |k: int| one_of(q, fields@[k], sign, *with, at));
+                            assert(each_when(w, given, here, hold));
+                            lemma_some(q, *of, *left, fields@, sign, *with, hold);
+                        }
+                    }
+                    r
                 }
             }
             Says::Shortcut => {
-                self.boxed_so(super::place::source(self.query, left.at), Why::Closed, at)
+                let r = self.boxed_so(super::place::source(self.query, left.at), Why::Closed, at);
+                proof! {
+                    assert forall|q: Asked, w: World, here: Scope| #[trigger] self.fits(q, w, here) implies true_when(w, r, here, meaning::holds(q, *of, false)) by {}
+                }
+                r
             }
             Says::Star => {
                 if !matches!(sign, Sign::Contains(_) | Sign::Matches(_)) {
-                    return self.boxed_so("*", Why::Closed, at);
+                    let r = self.boxed_so("*", Why::Closed, at);
+                    proof! {
+                        assert forall|q: Asked, w: World, here: Scope| #[trigger] self.fits(q, w, here) implies true_when(w, r, here, meaning::holds(q, *of, false)) by {}
+                    }
+                    return r;
                 }
-                let of = Subject {
-                    term: term(self.s, Term::row(), left.at),
+                let row = term(self.s, Term::row(), left.at);
+                let subject = Subject {
+                    term: row,
                     kind: None,
                     own: false,
                 };
-                self.meets(&of, sign, with, &value, at)
+                let r = self.meets(&subject, sign, with, &value, at);
+                proof! {
+                    assert forall|q: Asked, w: World, here: Scope| #[trigger] self.fits(q, w, here) implies true_when(w, r, here, meaning::holds(q, *of, false)) by {
+                        let v = meaning::everything(q);
+                        lemma_row_gives(w, here);
+                        assert(worth(w, subject.term, here, v));
+                        assert(worth(w, value, here, held(q, *with)));
+                        assert(subject.of(v) == meaning::Subject { v, kind: None, own: false });
+                    }
+                }
+                r
             }
-            _ => self.meets(&self.subject(left), sign, with, &value, at),
+            _ => {
+                let subject = self.subject(left);
+                let r = self.meets(&subject, sign, with, &value, at);
+                proof! {
+                    assert forall|q: Asked, w: World, here: Scope| #[trigger] self.fits(q, w, here) implies true_when(w, r, here, meaning::holds(q, *of, false)) by {
+                        let v = meaning::kept(q, *left);
+                        assert(worth(w, subject.term, here, v));
+                        assert(worth(w, value, here, held(q, *with)));
+                        assert(subject.of(v) == meaning::subject(*left, v));
+                    }
+                }
+                r
+            }
         }
     }
 
     /// What a comparison is of.
-    #[verus_verify(external_body)]
     #[verus_spec(r =>
         ensures
             self.gives(r.term, |q: Asked| meaning::kept(q, *of)),
             r.kind == meaning::kind_of(*of),
             r.own == (of.says is Field),
+        decreases *of, 5nat,
     )]
     fn subject(&self, of: &Part) -> Subject {
         Subject {
@@ -334,3 +729,290 @@ impl Lower<'_, '_> {
         }
     }
 }
+
+verus! {
+
+/// The value that a comparison with an expression is with.
+spec fn held(q: Asked, with: Against) -> Value {
+    match with {
+        Against::Part(with) => meaning::kept(q, *with),
+        Against::List(_) => Value::Missing,
+    }
+}
+
+/// The comparison of one of several fields.
+spec fn one_of(q: Asked, field: Part, sign: Sign, with: Against, at: ByteSpan) -> bool {
+    meaning::meets(
+        q,
+        meaning::subject(field, meaning::kept(q, field)),
+        sign,
+        with,
+        held(q, with),
+        at,
+    )
+}
+
+/// A part of an `or` as a value: itself where it is true or the last, else nothing.
+spec fn option(q: Asked, parts: Seq<Part>, i: int) -> Value {
+    let v = meaning::value(q, parts[i]);
+    if i + 1 == parts.len() || meaning::truthy(meaning::maybe_nan(parts[i]), v) {
+        v
+    } else {
+        Value::Missing
+    }
+}
+
+/// The first of those that is there is the first part that is true, else the last.
+proof fn lemma_first_true(q: Asked, of: Part, parts: Seq<Part>, from: nat)
+    requires
+        of.says matches Says::Any(them) && them@ == parts,
+        from <= parts.len(),
+    ensures
+        first_there(Seq::new(parts.len(), |k: int| option(q, parts, k)).skip(from as int))
+            == meaning::first_true(q, of, from),
+    decreases parts.len() - from,
+{
+    let vs = Seq::new(parts.len(), |k: int| option(q, parts, k));
+    let rest = vs.skip(from as int);
+    if from < parts.len() {
+        assert(rest[0] == option(q, parts, from as int));
+        assert(rest.skip(1) =~= vs.skip(from + 1 as int));
+        lemma_first_true(q, of, parts, from + 1);
+        if from + 1 == parts.len() {
+            assert(vs.skip(from + 1 as int).len() == 0);
+        }
+    }
+}
+
+/// `and` finds what all of its parts do.
+proof fn lemma_all_of(q: Asked, of: Part, parts: Vec<Part>, alone: bool, hold: Seq<bool>)
+    requires
+        of.says == Says::All(parts),
+        hold.len() == parts@.len(),
+        forall|k: int| 0 <= k < hold.len() ==> #[trigger] hold[k] == meaning::holds(q, parts@[k], alone),
+    ensures
+        meaning::holds(q, of, alone) == (forall|i: int| 0 <= i < hold.len() ==> hold[i]),
+{
+    if meaning::holds(q, of, alone) {
+        assert forall|i: int| 0 <= i < hold.len() implies hold[i] by {
+            // The quantifier of `meaning` is of the parts as the match names them.
+            match of.says {
+                Says::All(them) => assert(meaning::holds(q, them@[i], alone)),
+                _ => {}
+            }
+        }
+    }
+    if forall|i: int| 0 <= i < hold.len() ==> hold[i] {
+        assert forall|i: int| 0 <= i < parts@.len() implies meaning::holds(q, #[trigger] parts@[i], alone) by {
+            assert(hold[i]);
+        }
+    }
+}
+
+/// `or` finds what one of its parts does.
+proof fn lemma_any_of(q: Asked, of: Part, parts: Vec<Part>, alone: bool, hold: Seq<bool>)
+    requires
+        of.says == Says::Any(parts),
+        hold.len() == parts@.len(),
+        forall|k: int| 0 <= k < hold.len() ==> #[trigger] hold[k] == meaning::holds(q, parts@[k], alone),
+    ensures
+        meaning::holds(q, of, alone) == (exists|i: int| 0 <= i < hold.len() && hold[i]),
+{
+    if meaning::holds(q, of, alone) {
+        let i = choose|i: int| 0 <= i < parts@.len() && meaning::holds(q, #[trigger] parts@[i], alone);
+        assert(hold[i]);
+    }
+    if exists|i: int| 0 <= i < hold.len() && hold[i] {
+        let i = choose|i: int| 0 <= i < hold.len() && hold[i];
+        match of.says {
+            Says::Any(them) => assert(meaning::holds(q, them@[i], alone)),
+            _ => {}
+        }
+    }
+}
+
+/// A comparison of all of several fields.
+proof fn lemma_every(
+    q: Asked,
+    of: Part,
+    left: Part,
+    fields: Seq<Part>,
+    sign: Sign,
+    with: Against,
+    hold: Seq<bool>,
+)
+    requires
+        of.says matches Says::Compare(a, s, b) && *a == left && s == sign && b == with,
+        left.says matches Says::Each(true, them) && them@ == fields,
+        meaning::refused(q, sign, of.at) is None,
+        hold.len() == fields.len(),
+        forall|k: int| 0 <= k < hold.len() ==> #[trigger] hold[k] == one_of(q, fields[k], sign, with, of.at),
+    ensures
+        meaning::holds(q, of, false) == (forall|i: int| 0 <= i < hold.len() ==> hold[i]),
+{
+    if meaning::holds(q, of, false) {
+        assert forall|i: int| 0 <= i < hold.len() implies hold[i] by {
+            let field = fields[i];
+            assert(one_of(q, field, sign, with, of.at));
+        }
+    }
+    if forall|i: int| 0 <= i < hold.len() ==> hold[i] {
+        assert forall|i: int| 0 <= i < fields.len() implies one_of(q, #[trigger] fields[i], sign, with, of.at) by {
+            assert(hold[i]);
+        }
+    }
+}
+
+/// A comparison of one of several fields.
+proof fn lemma_some(
+    q: Asked,
+    of: Part,
+    left: Part,
+    fields: Seq<Part>,
+    sign: Sign,
+    with: Against,
+    hold: Seq<bool>,
+)
+    requires
+        of.says matches Says::Compare(a, s, b) && *a == left && s == sign && b == with,
+        left.says matches Says::Each(false, them) && them@ == fields,
+        meaning::refused(q, sign, of.at) is None,
+        hold.len() == fields.len(),
+        forall|k: int| 0 <= k < hold.len() ==> #[trigger] hold[k] == one_of(q, fields[k], sign, with, of.at),
+    ensures
+        meaning::holds(q, of, false) == (exists|i: int| 0 <= i < hold.len() && hold[i]),
+{
+    if meaning::holds(q, of, false) {
+        let i = choose|i: int| 0 <= i < fields.len() && one_of(q, #[trigger] fields[i], sign, with, of.at);
+        assert(hold[i]);
+    }
+    if exists|i: int| 0 <= i < hold.len() && hold[i] {
+        let i = choose|i: int| 0 <= i < hold.len() && hold[i];
+        assert(one_of(q, fields[i], sign, with, of.at));
+    }
+}
+
+/// The values of the arguments of a call are those of the arguments.
+proof fn lemma_arguments(q: Asked, of: Part, f: Function, name: String, args: Vec<Part>)
+    requires
+        of.says == Says::Call(f, name, args),
+    ensures
+        meaning::arguments(q, of).len() == args@.len(),
+        forall|i: int|
+            0 <= i < args@.len() ==> #[trigger] meaning::arguments(q, of)[i] == meaning::value(
+                q,
+                args@[i],
+            ),
+{
+}
+
+/// A function that is a test is true where its test is.
+proof fn lemma_tested(
+    q: Asked,
+    of: Part,
+    alone: bool,
+    f: Function,
+    name: String,
+    args: Vec<Part>,
+    vs: Seq<Value>,
+    t: Value,
+)
+    requires
+        of.says == Says::Call(f, name, args),
+        meaning::tested(q, f, args@, vs) is Some,
+        meaning::made(q, of) == meaning::called(q, f, name@, args@, vs, t, of.at),
+    ensures
+        meaning::holds(q, of, alone) == meaning::tested(q, f, args@, vs)->0,
+{
+    let so = meaning::tested(q, f, args@, vs)->0;
+    assert(meaning::made(q, of) == Value::Bool(so));
+    assert(meaning::kind_of(of) == Some(Kind::Bool));
+    lemma_truth(meaning::maybe_nan(of), so);
+}
+
+/// A `true` or `false` is as true as it says.
+proof fn lemma_truth(nan: bool, so: bool)
+    ensures
+        meaning::truthy(nan, Value::Bool(so)) == so,
+{
+    reveal_with_fuel(key, 2);
+}
+
+/// A whole number other than 0 is none.
+proof fn lemma_int_not_zero(n: int)
+    requires
+        n != 0,
+    ensures
+        !meaning::is_zero(Value::Int(n)),
+{
+    reveal_with_fuel(key, 2);
+    lemma_two_to(1074);
+    let unit = two_to(1074) as int;
+    assert(n * unit != 0) by (nonlinear_arith)
+        requires
+            n != 0,
+            unit > 0,
+    ;
+}
+
+/// A double that is neither 0 nor -0 is no 0.
+proof fn lemma_real_not_zero(bits: u64)
+    requires
+        bits != 0,
+        bits != 0x8000_0000_0000_0000u64,
+    ensures
+        !meaning::is_zero(Value::Real(bits)),
+{
+    reveal_with_fuel(key, 2);
+    let size: u64 = bits & 0x7fff_ffff_ffff_ffffu64;
+    assert(size != 0) by (bit_vector)
+        requires
+            bits != 0,
+            bits != 0x8000_0000_0000_0000u64,
+            size == bits & 0x7fff_ffff_ffff_ffffu64,
+    ;
+    assert(bits & 0x7fff_ffff_ffff_ffffu64 == bits % 0x8000_0000_0000_0000u64) by (bit_vector);
+    lemma_powers();
+    let power = bits as nat / two_to(52) % 2048;
+    let digits = bits as nat % two_to(52);
+    if power == 0 {
+        assert(digits != 0) by (nonlinear_arith)
+            requires
+                bits as nat % 0x8000_0000_0000_0000 != 0,
+                power == bits as nat / 0x10_0000_0000_0000 % 2048,
+                power == 0,
+                digits == bits as nat % 0x10_0000_0000_0000,
+        ;
+    } else {
+        lemma_two_to((power - 1) as nat);
+        let low = two_to(52) + digits;
+        let high = two_to((power - 1) as nat);
+        assert(low * high != 0) by (nonlinear_arith)
+            requires
+                low > 0,
+                high > 0,
+        ;
+    }
+}
+
+/// A power of 2 is above 0.
+proof fn lemma_two_to(n: nat)
+    ensures
+        two_to(n) > 0,
+    decreases n,
+{
+    if n > 0 {
+        lemma_two_to((n - 1) as nat);
+    }
+}
+
+/// The powers of 2 at which a double is cut.
+proof fn lemma_powers()
+    ensures
+        two_to(52) == 0x10_0000_0000_0000,
+        two_to(63) == 0x8000_0000_0000_0000,
+{
+    assert(two_to(52) == 0x10_0000_0000_0000 && two_to(63) == 0x8000_0000_0000_0000) by (compute_only);
+}
+
+} // verus!
