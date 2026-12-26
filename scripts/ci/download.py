@@ -6,6 +6,7 @@ raw.githubusercontent.com (#5464). The caller checks the file's hash.
 
 from __future__ import annotations
 
+import http.client
 import sys
 import time
 import urllib.error
@@ -18,7 +19,8 @@ def download(url: str) -> bytes:
         try:
             with urllib.request.urlopen(url, timeout=120) as response:
                 return response.read()
-        except OSError as err:  # a refusal (URLError), a time-out or a cut connection
+        # A refusal (URLError), a time-out or a cut connection; or one cut within the answer.
+        except (OSError, http.client.IncompleteRead) as err:
             refused = isinstance(err, urllib.error.HTTPError) and err.code < 500
             if refused or wait is None:
                 raise

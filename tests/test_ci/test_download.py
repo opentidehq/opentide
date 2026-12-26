@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import http.client
 import importlib.util
 import io
 import sys
@@ -29,7 +30,7 @@ def load() -> ModuleType:
 dl = load()
 
 
-def http(code: int) -> urllib.error.HTTPError:
+def status(code: int) -> urllib.error.HTTPError:
     return urllib.error.HTTPError(URL, code, "no", Message(), None)
 
 
@@ -55,7 +56,16 @@ def answers(monkeypatch: pytest.MonkeyPatch, *given: bytes | Exception) -> list[
     return asked
 
 
-@pytest.mark.parametrize("busy", [http(503), http(500), TimeoutError(), ConnectionResetError()])
+@pytest.mark.parametrize(
+    "busy",
+    [
+        status(503),
+        status(500),
+        TimeoutError(),
+        ConnectionResetError(),
+        http.client.IncompleteRead(b"te"),
+    ],
+)
 def test_a_busy_server_is_asked_again(
     monkeypatch: pytest.MonkeyPatch, waits: list[int], busy: Exception
 ) -> None:
@@ -67,7 +77,7 @@ def test_a_busy_server_is_asked_again(
 def test_a_server_that_stays_busy_fails_the_check(
     monkeypatch: pytest.MonkeyPatch, waits: list[int]
 ) -> None:
-    asked = answers(monkeypatch, http(503), http(503), http(503))
+    asked = answers(monkeypatch, status(503), status(503), status(503))
     with pytest.raises(urllib.error.HTTPError, match="503"):
         dl.download(URL)
     assert len(asked) == 3 and waits == [5, 30]
@@ -76,7 +86,7 @@ def test_a_server_that_stays_busy_fails_the_check(
 def test_a_file_that_is_not_there_is_not_asked_for_again(
     monkeypatch: pytest.MonkeyPatch, waits: list[int]
 ) -> None:
-    asked = answers(monkeypatch, http(404))
+    asked = answers(monkeypatch, status(404))
     with pytest.raises(urllib.error.HTTPError, match="404"):
         dl.download(URL)
     assert len(asked) == 1 and waits == []
