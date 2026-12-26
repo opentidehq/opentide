@@ -9,8 +9,11 @@ use opentide_lucene::reading::{Clause, Name, Part, Query, Role, Says};
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
-use super::meaning::{Asked, clause, gone, list_shown, product_says, said, some_are, unstated};
-use super::{has_no_word, prefix};
+use super::meaning::{
+    Asked, clause, crowded, gone, lacking, list_shown, product_says, said, some_are, some_lack,
+    unstated,
+};
+use super::{has_no_word, prefix, same};
 #[cfg(verus_keep_ghost)]
 use crate::kuery::meaning::event;
 use crate::seal::Connective;
@@ -385,16 +388,25 @@ proof fn lemma_list(q: Asked, part: Part, top: bool)
         forall|q: Asked| q.dialect == dialect ==> #[trigger] node_said(q, r) == said(q, *part, true),
 )]
 pub fn read<'p>(part: &'p Part, dialect: Dialect, idle: &mut Vec<ByteSpan>) -> Node<'p> {
-    clauses(part, dialect, true, idle)
+    let lacks = weigh(part, dialect);
+    clauses(part, &lacks, dialect, true, idle)
 }
 
 #[verus_spec(r =>
+    requires
+        weighed(*lacks, dialect, *part),
     ensures
         forall|q: Asked| q.dialect == dialect ==> #[trigger] node_said(q, r) == said(q, *part, top),
     decreases *part
 )]
 #[expect(clippy::too_many_lines, reason = "most of them are its proof")]
-fn clauses<'p>(part: &'p Part, dialect: Dialect, top: bool, idle: &mut Vec<ByteSpan>) -> Node<'p> {
+fn clauses<'p>(
+    part: &'p Part,
+    lacks: &Lacks<'p>,
+    dialect: Dialect,
+    top: bool,
+    idle: &mut Vec<ByteSpan>,
+) -> Node<'p> {
     let (of, mixed) = match &part.says {
         Says::Asks(name, query) => {
             let name = match name {
@@ -408,7 +420,8 @@ fn clauses<'p>(part: &'p Part, dialect: Dialect, top: bool, idle: &mut Vec<ByteS
         }
         Says::List { of, mixed } => (of, *mixed),
     };
-    if nobody_states(of, mixed, dialect, top) {
+    proof! { lemma_crowded(*lacks, dialect, *part); }
+    if nobody_states(of, lacks, mixed, dialect, top) {
         return Node {
             at: part.at,
             is: Is::Unstated(part),
@@ -421,6 +434,7 @@ fn clauses<'p>(part: &'p Part, dialect: Dialect, top: bool, idle: &mut Vec<ByteS
         invariant
             i <= of.len(),
             part.says matches Says::List { of: all, .. } && all == *of,
+            weighed(*lacks, dialect, *part),
             required == some_are(of@, Role::Must),
             forall|q: Asked| q.dialect == dialect && !required ==> joined(false, #[trigger] saids(q, any@)) == wanted(q, of@, i as nat),
             forall|q: Asked| q.dialect == dialect ==> joined(true, #[trigger] saids(q, others@)) == counted(q, of@, i as nat),
@@ -428,26 +442,27 @@ fn clauses<'p>(part: &'p Part, dialect: Dialect, top: bool, idle: &mut Vec<ByteS
     ))]
     while i < of.len() {
         let clause = &of[i];
+        proof! { assert(weighed(lacks.of@[i as int], dialect, of@[i as int].part)); }
         proof_decl! { let ghost (some, rest) = (any@, others@); }
         match clause.role {
             Role::Should => {
                 if required {
                     idle.push(clause.whole);
                 } else {
-                    let one = clauses(&clause.part, dialect, false, idle);
+                    let one = clauses(&clause.part, &lacks.of[i], dialect, false, idle);
                     proof_decl! { let ghost last = one; }
                     any.push(one);
                     proof! { lemma_more(false, some, last); }
                 }
             }
             Role::Must => {
-                let one = clauses(&clause.part, dialect, false, idle);
+                let one = clauses(&clause.part, &lacks.of[i], dialect, false, idle);
                 proof_decl! { let ghost last = one; }
                 others.push(one);
                 proof! { lemma_more(true, rest, last); }
             }
             Role::Not => {
-                let of = clauses(&clause.part, dialect, false, idle);
+                let of = clauses(&clause.part, &lacks.of[i], dialect, false, idle);
                 proof_decl! { let ghost inner = of; }
                 let one = Node {
                     at: clause.whole,
@@ -551,20 +566,355 @@ fn across(of: &[Node<'_>]) -> ByteSpan {
     }
 }
 
+/// What a part may lack, worked out once, bottom up: whether it may be no clause,
+/// the fields whose clause in it may be none, up to nine, and the same of the
+/// clauses of a list.
+#[verus_verify]
+struct Lacks<'p> {
+    gone: bool,
+    fields: Vec<&'p str>,
+    of: Vec<Lacks<'p>>,
+}
+
+verus! {
+
+/// The names of some fields.
+spec fn names(of: Seq<&str>) -> Seq<Seq<char>> {
+    of.map_values(|name: &str| name@)
+}
+
+/// Whether this is what a part may lack.
+spec fn weighed(it: Lacks<'_>, dialect: Dialect, part: Part) -> bool
+    decreases part,
+{
+    &&& it.gone == gone(dialect, part)
+    &&& names(it.fields@).no_duplicates()
+    &&& it.fields@.len() <= 9
+    &&& forall|k: int|
+        0 <= k < it.fields@.len() ==> lacking(dialect, part, #[trigger] names(it.fields@)[k])
+    &&& it.fields@.len() < 9 ==> forall|field: Seq<char>| #[trigger]
+        lacking(dialect, part, field) ==> names(it.fields@).contains(field)
+    &&& part.says matches Says::List { of, .. } ==> it.of@.len() == of@.len() && forall|i: int|
+        0 <= i < of@.len() ==> weighed(#[trigger] it.of@[i], dialect, of@[i].part)
+}
+
+/// The same of each clause of a list.
+spec fn each_weighed(it: Seq<Lacks<'_>>, dialect: Dialect, of: Seq<Clause>) -> bool {
+    it.len() == of.len() && forall|i: int|
+        0 <= i < of.len() ==> weighed(#[trigger] it[i], dialect, of[i].part)
+}
+
+/// Whether this is what a list may lack, for what `unstated` asks of it.
+spec fn part_of(it: Lacks<'_>, dialect: Dialect, of: Seq<Clause>) -> bool {
+    &&& each_weighed(it.of@, dialect, of)
+    &&& crowded(dialect, of) == (it.fields@.len() > 8)
+}
+
+/// Different ones among others are no more than those.
+proof fn lemma_fewer(a: Seq<Seq<char>>, b: Seq<Seq<char>>)
+    requires
+        a.no_duplicates(),
+        forall|i: int| 0 <= i < a.len() ==> b.contains(#[trigger] a[i]),
+    ensures
+        a.len() <= b.len(),
+    decreases a.len(),
+{
+    if a.len() > 0 {
+        assert(b.contains(a[a.len() - 1]));
+        let j = choose|j: int| 0 <= j < b.len() && b[j] == a.last();
+        let (rest, others) = (a.drop_last(), b.remove(j));
+        assert forall|i: int| 0 <= i < rest.len() implies others.contains(#[trigger] rest[i]) by {
+            assert(b.contains(a[i]));
+            let k = choose|k: int| 0 <= k < b.len() && b[k] == a[i];
+            assert(a[i] != a[a.len() - 1]);
+            if k < j {
+                assert(others[k] == a[i]);
+            } else {
+                assert(others[k - 1] == a[i]);
+            }
+        }
+        lemma_fewer(rest, others);
+    }
+}
+
+/// A list is crowded where nine of its fields are.
+proof fn lemma_crowded(it: Lacks<'_>, dialect: Dialect, part: Part)
+    requires
+        weighed(it, dialect, part),
+        part.says is List,
+    ensures
+        part.says matches Says::List { of, .. } ==> crowded(dialect, of@) == (it.fields@.len() > 8),
+{
+    if let Says::List { of, .. } = part.says {
+        let all = names(it.fields@);
+        assert forall|field: Seq<char>| #[trigger]
+            lacking(dialect, part, field) == some_lack(dialect, of@, field) by {}
+        if it.fields@.len() > 8 {
+            assert forall|k: int| 0 <= k < all.len() implies some_lack(
+                dialect,
+                of@,
+                #[trigger] all[k],
+            ) by {
+                assert(lacking(dialect, part, all[k]));
+            }
+            assert(all.no_duplicates());
+        } else if crowded(dialect, of@) {
+            let fields = choose|fields: Seq<Seq<char>>|
+                fields.len() > 8 && #[trigger] fields.no_duplicates() && forall|k: int|
+                    0 <= k < fields.len() ==> some_lack(dialect, of@, #[trigger] fields[k]);
+            assert forall|i: int| 0 <= i < fields.len() implies all.contains(
+                #[trigger] fields[i],
+            ) by {
+                assert(lacking(dialect, part, fields[i]));
+            }
+            lemma_fewer(fields, all);
+        }
+    }
+}
+
+} // verus!
+
+/// One more field, where there is room for it and it is not there.
+#[verus_spec(
+    requires
+        names(old(of)@).no_duplicates(),
+        old(of)@.len() <= 9,
+    ensures
+        names(final(of)@).no_duplicates(),
+        old(of)@.len() <= final(of)@.len() <= 9,
+        forall|k: int| 0 <= k < old(of)@.len() ==> #[trigger] final(of)@[k] == old(of)@[k],
+        forall|k: int| old(of)@.len() <= k < final(of)@.len() ==> (#[trigger] final(of)@[k])@ == name@,
+        final(of)@.len() < 9 ==> names(final(of)@).contains(name@),
+)]
+fn add<'p>(of: &mut Vec<&'p str>, name: &'p str) {
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= of.len(),
+            of@ == old(of)@,
+            names(of@).no_duplicates(),
+            of@.len() <= 9,
+            forall|k: int| 0 <= k < i ==> (#[trigger] of@[k])@ != name@,
+        decreases of.len() - i
+    ))]
+    while i < of.len() {
+        if same(of[i], name) {
+            proof! { assert(names(of@)[i as int] == name@); }
+            return;
+        }
+        i += 1;
+    }
+    if of.len() < 9 {
+        proof_decl! { let ghost before = of@; }
+        of.push(name);
+        proof! {
+            assert(names(of@) =~= names(before).push(name@));
+            assert(names(of@)[before.len() as int] == name@);
+        }
+    }
+}
+
+/// What a part may lack.
+#[verus_spec(r =>
+    ensures
+        weighed(r, dialect, *part),
+    decreases *part
+)]
+#[expect(clippy::too_many_lines, reason = "most of them are its proof")]
+#[expect(clippy::collapsible_if, reason = "Verus takes no `let` in a condition")]
+fn weigh<'p>(part: &'p Part, dialect: Dialect) -> Lacks<'p> {
+    let mut fields: Vec<&'p str> = Vec::new();
+    proof! { assert(names(fields@) =~= Seq::empty()); }
+    let (of, name) = match &part.says {
+        Says::Asks(name, _) => (None, name),
+        Says::List { of, .. } => (Some(of), &None),
+    };
+    let Some(of) = of else {
+        let gone = may_be_none(part, dialect);
+        if gone {
+            if let Some(name) = name {
+                add(&mut fields, &name.text);
+                proof! {
+                    // All there is to it is the name, once.
+                    let all = names(fields@);
+                    if all.len() > 1 {
+                        assert(fields@[0]@ == name.text@ && fields@[1]@ == name.text@);
+                        assert(all[0] == all[1]);
+                    }
+                    assert(all.contains(name.text@));
+                    assert(all[0] == fields@[0]@);
+                }
+            }
+        }
+        return Lacks {
+            gone,
+            fields,
+            of: Vec::new(),
+        };
+    };
+    let (mut parts, mut gone): (Vec<Lacks<'p>>, bool) = (Vec::new(), true);
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= of.len(),
+            part.says matches Says::List { of: all, .. } && all == *of,
+            parts@.len() == i,
+            forall|k: int| 0 <= k < i ==> weighed(#[trigger] parts@[k], dialect, of@[k].part),
+            gone == forall|k: int| 0 <= k < i ==> gone_is(dialect, #[trigger] of@[k]),
+            names(fields@).no_duplicates(),
+            fields@.len() <= 9,
+            forall|k: int| 0 <= k < fields@.len() ==> some_lack(dialect, of@, #[trigger] names(fields@)[k]),
+            fields@.len() < 9 ==> forall|k: int, field: Seq<char>| 0 <= k < i && #[trigger] lacking(dialect, of@[k].part, field) ==> names(fields@).contains(field),
+        decreases of.len() - i
+    ))]
+    while i < of.len() {
+        proof! { lemma_clause_within(*part, i as int); }
+        let one = weigh(&of[i].part, dialect);
+        proof_decl! { let ghost (before, was) = (names(fields@), gone); }
+        let mut j = 0;
+        proof! { assert(weighed(one, dialect, of@[i as int].part)); }
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i < of.len(),
+                j <= one.fields.len(),
+                weighed(one, dialect, of@[i as int].part),
+                names(fields@).no_duplicates(),
+                before.len() <= fields@.len() <= 9,
+                forall|k: int| 0 <= k < before.len() ==> #[trigger] names(fields@)[k] == before[k],
+                forall|k: int| 0 <= k < fields@.len() ==> some_lack(dialect, of@, #[trigger] names(fields@)[k]),
+                fields@.len() < 9 ==> forall|k: int| 0 <= k < j ==> names(fields@).contains(#[trigger] names(one.fields@)[k]),
+            decreases one.fields.len() - j
+        ))]
+        while j < one.fields.len() {
+            proof_decl! { let ghost earlier = fields@; }
+            add(&mut fields, one.fields[j]);
+            proof! {
+                let now = names(fields@);
+                assert forall|k: int| 0 <= k < earlier.len() implies #[trigger] now[k] == names(earlier)[k] by {
+                    assert(fields@[k] == earlier[k]);
+                }
+                assert forall|k: int| 0 <= k < fields@.len() implies some_lack(dialect, of@, #[trigger] now[k]) by {
+                    if k < earlier.len() {
+                        assert(now[k] == names(earlier)[k]);
+                    } else {
+                        assert(now[k] == names(one.fields@)[j as int]);
+                        assert(lacking(dialect, of@[i as int].part, names(one.fields@)[j as int]));
+                    }
+                }
+                if fields@.len() < 9 {
+                    assert forall|k: int| 0 <= k < j + 1 implies now.contains(#[trigger] names(one.fields@)[k]) by {
+                        if k < j {
+                            let field = names(one.fields@)[k];
+                            assert(names(earlier).contains(field));
+                            let n = choose|n: int| 0 <= n < names(earlier).len() && names(earlier)[n] == field;
+                            assert(now[n] == field);
+                        }
+                    }
+                }
+            }
+            j += 1;
+        }
+        gone = gone && one.gone;
+        proof! {
+            assert(gone == forall|k: int| 0 <= k < i + 1 ==> gone_is(dialect, #[trigger] of@[k])) by {
+                assert(one.gone == gone_is(dialect, of@[i as int]));
+            }
+            if fields@.len() < 9 {
+                let now = names(fields@);
+                assert forall|k: int, field: Seq<char>| 0 <= k < i + 1 && #[trigger] lacking(dialect, of@[k].part, field) implies now.contains(field) by {
+                    if k < i {
+                        assert(before.contains(field));
+                        let n = choose|n: int| 0 <= n < before.len() && before[n] == field;
+                        assert(now[n] == field);
+                    } else {
+                        let own = names(one.fields@);
+                        assert forall|n: int| 0 <= n < own.len() implies now.contains(#[trigger] own[n]) by {}
+                        lemma_fewer(own, now);
+                        assert(own.contains(field));
+                        let n = choose|n: int| 0 <= n < own.len() && own[n] == field;
+                        assert(now.contains(own[n]));
+                    }
+                }
+            }
+        }
+        parts.push(one);
+        i += 1;
+    }
+    let r = Lacks {
+        gone,
+        fields,
+        of: parts,
+    };
+    proof! {
+        assert(gone == crate::lucene::meaning::gone(dialect, *part)) by {
+            if gone {
+                assert forall|k: int| 0 <= k < of@.len() implies crate::lucene::meaning::gone(dialect, (#[trigger] of@[k]).part) by {
+                    assert(gone_is(dialect, of@[k]));
+                }
+            } else {
+                let k = choose|k: int| 0 <= k < of@.len() && !gone_is(dialect, #[trigger] of@[k]);
+                assert(!crate::lucene::meaning::gone(dialect, of@[k].part));
+            }
+        }
+        assert forall|field: Seq<char>| #[trigger] lacking(dialect, *part, field) == some_lack(dialect, of@, field) by {}
+        assert forall|k: int| 0 <= k < r.fields@.len() implies lacking(dialect, *part, #[trigger] names(r.fields@)[k]) by {
+            assert(some_lack(dialect, of@, names(r.fields@)[k]));
+        }
+    }
+    r
+}
+
+verus! {
+
+/// Whether what a clause asks may be none.
+spec fn gone_is(dialect: Dialect, clause: Clause) -> bool {
+    gone(dialect, clause.part)
+}
+
+/// What a clause of a list asks is within the list's part.
+proof fn lemma_clause_within(part: Part, i: int)
+    requires
+        part.says matches Says::List { of, .. } && 0 <= i < of@.len(),
+    ensures
+        part.says matches Says::List { of, .. } && is_smaller_than_lexicographic(
+            (of@[i].part,),
+            (part,),
+        ),
+{
+}
+
+} // verus!
+
 /// Whether a list is one whose reading nobody states.
 #[verus_spec(r =>
+    requires
+        part_of(*lacks, dialect, of@),
     ensures
         r == unstated(dialect, of@, mixed, top),
 )]
-fn nobody_states(of: &[Clause], mixed: bool, dialect: Dialect, top: bool) -> bool {
+fn nobody_states(
+    of: &[Clause],
+    lacks: &Lacks<'_>,
+    mixed: bool,
+    dialect: Dialect,
+    top: bool,
+) -> bool {
     let solr = matches!(dialect, Dialect::CarbonBlack);
     if solr && (mixed || !top && negative(of)) {
         return true;
     }
-    if has(of, Role::Must) && has(of, Role::Should) && !lasting(of, dialect) {
+    if lacks.fields.len() > 8 {
         return true;
     }
-    shifting(of, dialect)
+    if has(of, Role::Must) && has(of, Role::Should) {
+        proof_with! {Ghost(dialect)}
+        let lasts = lasting(of, &lacks.of);
+        if !lasts {
+            return true;
+        }
+    }
+    proof_with! {Ghost(dialect)}
+    shifting(of, &lacks.of)
 }
 
 /// Whether a list has a clause of a role.
@@ -621,19 +971,24 @@ fn negative(of: &[Clause]) -> bool {
 /// Whether a required clause is there whatever the field: one that may be none
 /// leaves the others to count.
 #[verus_spec(r =>
+    with Ghost(dialect): Ghost<Dialect>
+    requires
+        each_weighed(lacks@, dialect, of@),
     ensures
         r == exists|i: int| 0 <= i < of@.len() && (#[trigger] of@[i]).role is Must && !gone(dialect, of@[i].part),
 )]
-fn lasting(of: &[Clause], dialect: Dialect) -> bool {
+fn lasting(of: &[Clause], lacks: &[Lacks<'_>]) -> bool {
     let mut i = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             i <= of.len(),
+            each_weighed(lacks@, dialect, of@),
             forall|k: int| 0 <= k < i && (#[trigger] of@[k]).role is Must ==> gone(dialect, of@[k].part),
         decreases of.len() - i
     ))]
     while i < of.len() {
-        if matches!(of[i].role, Role::Must) && !may_be_none(&of[i].part, dialect) {
+        proof! { assert(weighed(lacks@[i as int], dialect, of@[i as int].part)); }
+        if matches!(of[i].role, Role::Must) && !lacks[i].gone {
             proof! { assert(of@[i as int].role is Must); }
             return true;
         }
@@ -646,15 +1001,19 @@ fn lasting(of: &[Clause], dialect: Dialect) -> bool {
 /// none, and another that is not optional after that: an `AND` may then require the
 /// optional one.
 #[verus_spec(r =>
+    with Ghost(dialect): Ghost<Dialect>
+    requires
+        each_weighed(lacks@, dialect, of@),
     ensures
         r == exists|i: int, j: int, k: int| 0 <= i < j < k < of@.len() && (#[trigger] of@[i]).role is Should && !((#[trigger] of@[j]).role is Should) && gone(dialect, of@[j].part) && !((#[trigger] of@[k]).role is Should),
 )]
-fn shifting(of: &[Clause], dialect: Dialect) -> bool {
+fn shifting(of: &[Clause], lacks: &[Lacks<'_>]) -> bool {
     let (mut i, mut optional, mut dropped) = (0, false, false);
     proof_decl! { let ghost (mut first, mut then) = (0int, 0int); }
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             i <= of.len(),
+            each_weighed(lacks@, dialect, of@),
             optional ==> 0 <= first < i && of@[first].role is Should,
             !optional ==> forall|k: int| 0 <= k < i ==> !((#[trigger] of@[k]).role is Should),
             dropped ==> 0 <= first < then < i && of@[first].role is Should && !(of@[then].role is Should) && gone(dialect, of@[then].part),
@@ -675,7 +1034,8 @@ fn shifting(of: &[Clause], dialect: Dialect) -> bool {
                 proof! { assert(of@[first].role is Should && !(of@[then].role is Should) && !(of@[i as int].role is Should)); }
                 return true;
             }
-            if optional && may_be_none(&of[i].part, dialect) {
+            proof! { assert(weighed(lacks@[i as int], dialect, of@[i as int].part)); }
+            if optional && lacks[i].gone {
                 proof! { then = i as int; }
                 dropped = true;
             }
@@ -685,11 +1045,12 @@ fn shifting(of: &[Clause], dialect: Dialect) -> bool {
     false
 }
 
-/// Whether a part may be none.
+/// Whether what is asked may be none.
 #[verus_spec(r =>
+    requires
+        part.says is Asks,
     ensures
         r == gone(dialect, *part),
-    decreases *part
 )]
 fn may_be_none(part: &Part, dialect: Dialect) -> bool {
     match &part.says {
@@ -707,25 +1068,7 @@ fn may_be_none(part: &Part, dialect: Dialect) -> bool {
                 None => false,
             }
         }
-        Says::Asks(..) => false,
-        Says::List { of, .. } => {
-            let mut i = 0;
-            #[cfg_attr(verus_keep_ghost, verus_spec(
-                invariant
-                    i <= of.len(),
-                    part.says matches Says::List { of: all, .. } && all == *of,
-                    forall|k: int| 0 <= k < i ==> gone(dialect, (#[trigger] of@[k]).part),
-                decreases of.len() - i
-            ))]
-            while i < of.len() {
-                if !may_be_none(&of[i].part, dialect) {
-                    proof! { assert(!gone(dialect, of@[i as int].part)); }
-                    return false;
-                }
-                i += 1;
-            }
-            true
-        }
+        Says::Asks(..) | Says::List { .. } => false,
     }
 }
 

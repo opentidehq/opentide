@@ -101,7 +101,8 @@ fn every_public_rule_lowers() {
     });
 }
 
-/// However deep a query nests, it keeps its connectives.
+/// A query that nests deeply keeps its connectives, as deep as a module can be
+/// (see `a_query_nested_past_a_module_is_one_box`).
 #[test]
 fn a_deep_query_lowers() {
     for deep in [
@@ -123,6 +124,99 @@ fn a_deep_query_lowers() {
             assert_eq!(lowered.gave_up, None, "{deep}");
         }
     }
+}
+
+/// Past the depth a module can have, the whole query is one box, and the lowering
+/// says so: then it is not as drafted.
+#[test]
+fn a_query_nested_past_a_module_is_one_box() {
+    let deep = format!("{}a:1{}", "NOT (".repeat(40), ")".repeat(40));
+    let lowered = lower(&deep, Context::default()).unwrap();
+    assert!(!lowered.as_drafted);
+    assert!(lowered.gave_up.is_some());
+}
+
+/// Groups of clauses of a text without a word, each within the one before: under
+/// an open mapping each may be no clause, which what stands around it goes by.
+fn wordless_groups(groups: usize) -> String {
+    let mut query = String::from("b:\"-\"");
+    for n in 0..groups {
+        let (field, operator) = if n % 2 == 0 {
+            ("c", "AND")
+        } else {
+            ("b", "OR")
+        };
+        query = format!("{field}:\"-\" {operator} ({query})");
+    }
+    query
+}
+
+/// Whether a group is a clause is worked out once, so ten times the groups take
+/// about ten times as long, not a hundred.
+#[test]
+fn nesting_is_linear() {
+    let takes = |groups: usize| {
+        let query = wordless_groups(groups);
+        (0..3)
+            .map(|_| {
+                let start = std::time::Instant::now();
+                lower(&query, Context::default()).unwrap();
+                start.elapsed()
+            })
+            .min()
+            .unwrap()
+    };
+    // Both past what a module holds, and on a stack that holds the longer one.
+    std::thread::scope(|scope| {
+        std::thread::Builder::new()
+            .stack_size(16 << 20)
+            .spawn_scoped(scope, || {
+                let (short, long) = (takes(40), takes(400));
+                assert!(long < short * 40, "40: {short:?}, 400: {long:?}");
+            })
+            .unwrap()
+            .join()
+            .unwrap();
+    });
+}
+
+/// And it is not written out again for each group around it, so a module grows as
+/// its query does.
+#[test]
+fn a_module_of_nested_groups_is_linear() {
+    let size = |groups: usize| {
+        let lowered = lower(&wordless_groups(groups), Context::default()).unwrap();
+        assert!(lowered.as_drafted, "{groups}");
+        lowered.module.write().len()
+    };
+    let (short, long) = (size(6), size(24));
+    assert!(long < short * 5, "6: {short}, 24: {long}");
+}
+
+/// A list in which more than eight fields have a clause that may be none is one
+/// box. It is the fields that count, not the clauses.
+#[test]
+fn a_list_of_more_than_eight_fields_without_a_word_is_a_box() {
+    let of = |fields: usize, clauses: usize| {
+        let all: Vec<String> = (0..clauses)
+            .map(|n| format!("f{}:\"-\"", n % fields))
+            .collect();
+        lower(&all.join(" OR "), Context::default())
+            .unwrap()
+            .module
+            .write()
+    };
+    for (fields, clauses) in [(1, 20), (8, 8), (8, 20)] {
+        let module = of(fields, clauses);
+        assert!(!module.contains("\"AND, OR\""), "{fields}: {module}");
+    }
+    let module = of(9, 9);
+    assert!(module.contains("\"AND, OR\""), "{module}");
+    // Also where the ninth is in a group within the list.
+    let within = "f0:\"-\" OR f1:\"-\" OR f2:\"-\" OR f3:\"-\" OR f4:\"-\" \
+         OR f5:\"-\" OR f6:\"-\" OR f7:\"-\" OR (f8:\"-\" AND x:1)";
+    let module = lower(within, Context::default()).unwrap().module.write();
+    assert!(module.contains("\"AND, OR\""), "{module}");
 }
 
 /// A clause that changes only the score is named, with its place and why, also
