@@ -539,7 +539,7 @@ pub open spec fn call_type(name: Text, types: Seq<Ty>, first: Ty) -> Ty {
 /// What the engine knows of the type of an expression; `Unknown` where only the
 /// mapping does.
 pub open spec fn type_of(cols: Columns, of: Expr) -> Ty
-    decreases of, 1nat, 0nat,
+    decreases of, 2nat, 0nat,
 {
     match of.says {
         Says::Null => Ty::Null,
@@ -567,43 +567,7 @@ pub open spec fn type_of(cols: Columns, of: Expr) -> Ty
         Says::Minus(x) => type_of(cols, *x),
         Says::Chain(first, rest) => chain_type(cols, of, rest@.len()),
         Says::Cast(x, t) => cast_type(t@, type_of(cols, *x)),
-        Says::Call(c) => {
-            let types = Seq::new(
-                c.args@.len(),
-                |i: int|
-                    if 0 <= i < c.args@.len() {
-                        type_of(cols, c.args@[i])
-                    } else {
-                        Ty::Unknown
-                    },
-            );
-            // CASE gives the type of its values, which stand second, fourth and
-            // so on, and last.
-            let values = if c.name@ == "case"@ {
-                Seq::new(
-                    types.len(),
-                    |i: int|
-                        if i % 2 == 1 || i == types.len() - 1 {
-                            types[i]
-                        } else {
-                            Ty::Null
-                        },
-                )
-            } else {
-                types
-            };
-            let known = values.filter(|t: Ty| !(t is Null));
-            let first = if known.len() > 0 {
-                known[0]
-            } else {
-                Ty::Null
-            };
-            if c.name@ == "case"@ {
-                first
-            } else {
-                call_type(c.name@, types, first)
-            }
-        },
+        Says::Call(c) => call_of(c.name@, types_to(cols, of, c.args@.len())),
         Says::All(_)
         | Says::Any(_)
         | Says::Not(_)
@@ -618,9 +582,63 @@ pub open spec fn type_of(cols: Columns, of: Expr) -> Ty
     }
 }
 
+/// The type a call gives for the types of its arguments. `CASE` gives the type of
+/// its values, which stand second, fourth and so on, and last.
+pub open spec fn call_of(name: Text, types: Seq<Ty>) -> Ty {
+    let values = if name == "case"@ {
+        Seq::new(
+            types.len(),
+            |i: int|
+                if i % 2 == 1 || i == types.len() - 1 {
+                    types[i]
+                } else {
+                    Ty::Null
+                },
+        )
+    } else {
+        types
+    };
+    let known = values.filter(|t: Ty| !(t is Null));
+    let first = if known.len() > 0 {
+        known[0]
+    } else {
+        Ty::Null
+    };
+    if name == "case"@ {
+        first
+    } else {
+        call_type(name, types, first)
+    }
+}
+
+/// The type of the argument of a call at `i`.
+pub open spec fn type_at(cols: Columns, of: Expr, i: int) -> Ty
+    decreases of, 0nat, 0nat,
+{
+    match of.says {
+        Says::Call(c) => if 0 <= i < c.args@.len() {
+            type_of(cols, c.args@[i])
+        } else {
+            Ty::Unknown
+        },
+        _ => Ty::Unknown,
+    }
+}
+
+/// The types of the first `n` arguments of a call.
+pub open spec fn types_to(cols: Columns, of: Expr, n: nat) -> Seq<Ty>
+    decreases of, 1nat, n,
+{
+    if n == 0 {
+        Seq::empty()
+    } else {
+        types_to(cols, of, (n - 1) as nat).push(type_at(cols, of, n - 1))
+    }
+}
+
 /// The type of a chain's first `n` steps.
 pub open spec fn chain_type(cols: Columns, of: Expr, n: nat) -> Ty
-    decreases of, 0nat, n,
+    decreases of, 1nat, n,
 {
     match of.says {
         Says::Chain(first, rest) => if n == 0 || n > rest@.len() {
@@ -634,7 +652,7 @@ pub open spec fn chain_type(cols: Columns, of: Expr, n: nat) -> Ty
 
 /// Whether an expression never gives a list, for certain.
 pub open spec fn single(cols: Columns, of: Expr) -> bool
-    decreases of,
+    decreases of, 2nat, 0nat,
 {
     match of.says {
         Says::List(items) => items@.len() == 1,
@@ -645,42 +663,61 @@ pub open spec fn single(cols: Columns, of: Expr) -> bool
         },
         // "The conversions take it whole."
         Says::Cast(x, _) => single(cols, *x),
-        Says::Call(c) => {
-            let each = forall|i: int|
-                0 <= i < c.args@.len() ==> single(cols, #[trigger] c.args@[i]);
-            let name = c.name@;
-            if name == "coalesce"@ || name == "case"@ {
-                // Every value that can be given, the conditions aside.
-                forall|i: int|
-                    0 <= i < c.args@.len() && (name == "coalesce"@ || i % 2 == 1 || i
-                        == c.args@.len() - 1) ==> single(cols, #[trigger] c.args@[i])
-            } else if name == "to_string"@ || name == "to_text"@ || name == "to_version"@ || name
-                == "to_long"@ || name == "to_integer"@ || name == "to_unsigned_long"@ || name
-                == "to_double"@ || name == "to_boolean"@ || name == "to_ip"@ || name
-                == "to_datetime"@ || name == "to_date_nanos"@ || name == "to_lower"@ || name
-                == "to_upper"@ {
-                each
-            } else if name == "ceil"@ || name == "floor"@ || name == "round"@ {
-                // Of a whole list each gives the list itself; of doubles, null.
-                each || type_of(cols, of) is Double
-            } else if name == "split"@ || name == "mv_append"@ || name == "mv_dedupe"@ || name
-                == "mv_intersection"@ || name == "mv_difference"@ || name == "mv_union"@ || name
-                == "mv_sort"@ || name == "mv_slice"@ || name == "field_extract"@ {
-                false
-            } else {
-                // A function of one value, or one value of a list. What a box
-                // gives may be a list.
-                has_row(name) || name == "log"@ || name == "greatest"@ || name == "least"@ || name
-                    == "substring"@ || name == "locate"@ || name == "replace"@ || name == "hash"@
-                    || name == "date_diff"@ || name == "date_extract"@ || name == "date_format"@
-                    || name == "date_parse"@ || name == "date_trunc"@ || name == "bucket"@ || name
-                    == "tbucket"@ || name == "day_name"@ || name == "month_name"@ || name
-                    == "to_dateperiod"@ || name == "to_timeduration"@ || name == "match"@ || name
-                    == "match_phrase"@ || name == "kql"@ || name == "qstr"@
-            }
-        },
+        Says::Call(c) => call_single(
+            c.name@,
+            singles_to(cols, of, c.args@.len()),
+            type_of(cols, of),
+        ),
         _ => true,
     }
+}
+
+/// Whether a call never gives a list: `each` says that no argument it can give
+/// does, and `gives` is its type.
+pub open spec fn call_single(name: Text, each: bool, gives: Ty) -> bool {
+    if name == "coalesce"@ || name == "case"@ || name == "to_string"@ || name == "to_text"@ || name
+        == "to_version"@ || name == "to_long"@ || name == "to_integer"@ || name
+        == "to_unsigned_long"@ || name == "to_double"@ || name == "to_boolean"@ || name == "to_ip"@
+        || name == "to_datetime"@ || name == "to_date_nanos"@ || name == "to_lower"@ || name
+        == "to_upper"@ {
+        each
+    } else if name == "ceil"@ || name == "floor"@ || name == "round"@ {
+        // Of a whole list each gives the list itself; of doubles, null.
+        each || gives is Double
+    } else if name == "split"@ || name == "mv_append"@ || name == "mv_dedupe"@ || name
+        == "mv_intersection"@ || name == "mv_difference"@ || name == "mv_union"@ || name
+        == "mv_sort"@ || name == "mv_slice"@ || name == "field_extract"@ {
+        false
+    } else {
+        // A function of one value, or one value of a list. What a box gives may
+        // be a list.
+        has_row(name) || name == "log"@ || name == "greatest"@ || name == "least"@ || name
+            == "substring"@ || name == "locate"@ || name == "replace"@ || name == "hash"@ || name
+            == "date_diff"@ || name == "date_extract"@ || name == "date_format"@ || name
+            == "date_parse"@ || name == "date_trunc"@ || name == "bucket"@ || name == "tbucket"@
+            || name == "day_name"@ || name == "month_name"@ || name == "to_dateperiod"@ || name
+            == "to_timeduration"@ || name == "match"@ || name == "match_phrase"@ || name == "kql"@
+            || name == "qstr"@
+    }
+}
+
+/// Whether the argument of a call at `i` gives no list, or is never what the call
+/// gives: a condition of `CASE`.
+pub open spec fn single_at(cols: Columns, of: Expr, i: int) -> bool
+    decreases of, 0nat, 0nat,
+{
+    match of.says {
+        Says::Call(c) => 0 <= i < c.args@.len() && (c.name@ != "case"@ || i % 2 == 1 || i
+            == c.args@.len() - 1) ==> single(cols, c.args@[i]),
+        _ => true,
+    }
+}
+
+/// [`single_at`] of each of the first `n` arguments.
+pub open spec fn singles_to(cols: Columns, of: Expr, n: nat) -> bool
+    decreases of, 1nat, n,
+{
+    n == 0 || (singles_to(cols, of, (n - 1) as nat) && single_at(cols, of, n - 1))
 }
 
 // Dates, addresses and texts beside them -------------------------------------------
@@ -861,7 +898,7 @@ pub open spec fn version_like(s: Text) -> bool {
     &&& s.contains('.')
     &&& s.len() > 0 && s[0] != '.' && s.last() != '.'
     &&& forall|i: int| 0 <= i < s.len() ==> (#[trigger] s[i]) == '.' || ('0' <= s[i] && s[i] <= '9')
-    &&& forall|i: int| 0 <= i < s.len() - 1 ==> (#[trigger] s[i]) != '.' || s[i + 1] != '.'
+    &&& !exists|i: int| 0 <= i && i + 2 <= s.len() && #[trigger] s.subrange(i, i + 2) == ".."@
 }
 
 /// Whether only the mapping says in which order two sides are compared: both have
@@ -990,6 +1027,7 @@ pub open spec fn cased_test(of: Expr) -> Option<((Seq<Text>, Text), Seq<Text>)> 
 /// for another. The engine makes one `IN` of the two before it looks at the
 /// letter case, so `TO_LOWER` is then computed: in the case `TO_LOWER(s) == "k"
 /// OR TO_LOWER(s) == "foo"` the Kelvin sign is `k`.
+#[verifier::opaque]
 pub open spec fn one_of_several(parts: Seq<Expr>, i: int) -> bool {
     &&& cased_test(parts[i]) matches Some((of, texts))
     &&& texts.len() == 1
@@ -1074,18 +1112,21 @@ pub open spec fn matches_all(pattern: Text, regex: bool) -> bool {
     }
 }
 
+/// Whether a pattern matches `w` and no other text.
+pub open spec fn spells(pattern: Text, regex: bool, w: Text) -> bool {
+    if regex {
+        pattern_read(pattern, Case::Exact) && forall|s: Text| #[trigger]
+            lucene_matches(pattern, Case::Exact, s) <==> s == w
+    } else {
+        forall|s: Text| #[trigger] glob_matches(pattern, Case::Exact, s) <==> s == w
+    }
+}
+
 /// The one text a pattern matches, where it matches only one: such a `LIKE` or
 /// `RLIKE` is `==`.
 pub open spec fn only_text(pattern: Text, regex: bool) -> Option<Text> {
-    let holds = |w: Text|
-        if regex {
-            pattern_read(pattern, Case::Exact) && forall|s: Text| #[trigger]
-                lucene_matches(pattern, Case::Exact, s) <==> s == w
-        } else {
-            forall|s: Text| #[trigger] glob_matches(pattern, Case::Exact, s) <==> s == w
-        };
-    if exists|w: Text| #[trigger] holds(w) {
-        Some(choose|w: Text| #[trigger] holds(w))
+    if exists|w: Text| #[trigger] spells(pattern, regex, w) {
+        Some(choose|w: Text| #[trigger] spells(pattern, regex, w))
     } else {
         None
     }
@@ -1241,6 +1282,7 @@ pub open spec fn among(each: Seq<Truth>) -> Truth {
 /// `x IN (…)` of two values or more, `v` the value of `x` and `each` those of the
 /// values. Where `==` with one of them is the engine's to say, it is asked once,
 /// for the operand and every value.
+#[verifier::opaque]
 pub open spec fn in_list(
     q: Asked,
     x: Expr,
@@ -2076,9 +2118,47 @@ pub open spec fn mv_slice(q: Asked, c: Call, args: Seq<Value>) -> Value {
     }
 }
 
-/// A call of a function that is not about full text, for the values of its
-/// arguments. `types` are theirs, and `ids` the open values of the columns among
-/// them.
+/// The open value of the first argument of unknown type, from `i` on.
+pub open spec fn first_unknown(types: Seq<Ty>, ids: Seq<Text>, i: nat) -> Option<Text>
+    decreases types.len() - i,
+{
+    if i >= types.len() {
+        None
+    } else if types[i as int] is Unknown {
+        Some(ids[i as int])
+    } else {
+        first_unknown(types, ids, i + 1)
+    }
+}
+
+/// `GREATEST` and `LEAST` for the types of their arguments.
+pub open spec fn greatest_or_least(
+    q: Asked,
+    c: Call,
+    args: Seq<Value>,
+    types: Seq<Ty>,
+    ids: Seq<Text>,
+) -> Value {
+    let boxes = exists|i: int|
+        0 <= i < types.len() && ((#[trigger] types[i]) is Ip || types[i] is Version);
+    furthest(q, c, args, boxes, first_unknown(types, ids, 0), c.name@ == "greatest"@)
+}
+
+/// `TO_DATEPERIOD` and `TO_TIMEDURATION`: "the span the query writes; else a box."
+pub open spec fn span_made(q: Asked, c: Call, args: Seq<Value>) -> Value {
+    match written(c, 0) {
+        Some(x) => match span_of(x) {
+            Some(span) => span_value(span, written_words(x)),
+            None => call_box(q, c, args),
+        },
+        None => call_box(q, c, args),
+    }
+}
+
+/// A call of a function that is not about full text. It reads the values of the
+/// arguments, their types and what the query writes, and of the row only the
+/// columns that `TBUCKET` and `FIELD_EXTRACT` name by themselves. `types` are the
+/// arguments', and `ids` the open values of the columns among them.
 #[verifier::opaque]
 pub open spec fn called(
     q: Asked,
@@ -2103,15 +2183,7 @@ pub open spec fn called(
     } else if name == "round"@ {
         rounded(q, c, t, args)
     } else if name == "greatest"@ || name == "least"@ {
-        let boxes = exists|i: int|
-            0 <= i < types.len() && ((#[trigger] types[i]) is Ip || types[i] is Version);
-        let unsaid = Seq::new(types.len(), |i: int| i).filter(|i: int| types[i] is Unknown);
-        let unknown = if unsaid.len() > 0 {
-            Some(ids[unsaid[0]])
-        } else {
-            None
-        };
-        furthest(q, c, args, boxes, unknown, name == "greatest"@)
+        greatest_or_least(q, c, args, types, ids)
     } else if name == "substring"@ {
         substring(q, c, args)
     } else if name == "locate"@ {
@@ -2147,14 +2219,7 @@ pub open spec fn called(
     } else if name == "mv_slice"@ {
         mv_slice(q, c, args)
     } else if name == "to_dateperiod"@ || name == "to_timeduration"@ {
-        // "The span the query writes; else a box."
-        match written(c, 0) {
-            Some(x) => match span_of(x) {
-                Some(span) => span_value(span, written_words(x)),
-                None => call_box(q, c, args),
-            },
-            None => call_box(q, c, args),
-        }
+        span_made(q, c, args)
     } else {
         call_box(q, c, args)
     }
@@ -2314,35 +2379,149 @@ pub open spec fn is_full_text(name: Text) -> bool {
 }
 
 // The expressions ----------------------------------------------------------------------
-/// Whether an expression is a condition by its form.
-pub open spec fn is_condition(of: Expr) -> bool {
-    of.says is All || of.says is Any || of.says is Not || of.says is Compare || of.says is In
-        || of.says is InQuery || of.says is InTuples || of.says is IsNull || of.says is Like
-        || of.says is Match
-}
-
+// `value` matches on what an expression says once, and each arm calls a function
+// of its own with the values of the parts. The lists of those values are made by
+// recursion on a count, as a loop makes them.
 /// What an expression gives; `Missing` for null. A condition's value is its
 /// truth.
 pub open spec fn value(q: Asked, of: Expr) -> Value
     decreases of, 3nat, 0nat,
 {
-    if is_condition(of) {
-        as_value(connective(q, of))
-    } else {
-        term_value(q, of)
+    match of.says {
+        Says::Null | Says::Broken => Value::Missing,
+        Says::Bool(b) => Value::Bool(b),
+        Says::Number(s) => written_number(s@, false),
+        Says::Text(Some(s)) => Value::Str(s@),
+        Says::Text(None) | Says::Name(None) | Says::Parameter | Says::Deep => opaque(q, of),
+        // `*` and a map of options are given to a box as they are written.
+        Says::Star | Says::Options => Value::Str(source_at(q.text, of.at)),
+        Says::Interval(..) => interval_value(of),
+        Says::List(items) => list_value(items@, values_to(q, of, items@.len())),
+        Says::Name(Some(n)) => read(q, n@),
+        Says::Minus(x) => minus_value(q, *x, value(q, *x)),
+        Says::Chain(_, rest) => chain_value(q, of, rest@.len()),
+        Says::Cast(x, _) => cast_value(q, of, value(q, *x)),
+        Says::Call(c) => if c.name@ == "case"@ {
+            case_from(q, of, 0)
+        } else {
+            call_value(q, of, values_to(q, of, c.args@.len()))
+        },
+        Says::All(parts) => as_value(all_truth(q, facts(q, of), values_to(q, of, parts@.len()))),
+        Says::Any(parts) => as_value(any(any_parts(q, of, parts@.len()))),
+        Says::Not(x) => as_value(negation_truth(q, *x)),
+        Says::Compare(op, left, right) => as_value(
+            comparison(
+                q,
+                op,
+                *left,
+                *right,
+                value(q, *left),
+                value(q, *right),
+                uncased(q, *left),
+                uncased(q, *right),
+            ),
+        ),
+        Says::In(x, is_not, values) => if values@.len() == 1 {
+            // One value is `==`, and `NOT IN` of it `!=`.
+            as_value(
+                comparison(
+                    q,
+                    if is_not {
+                        Compare::Ne
+                    } else {
+                        Compare::Eq
+                    },
+                    *x,
+                    values@[0],
+                    value(q, *x),
+                    value(q, values@[0]),
+                    uncased(q, *x),
+                    uncased(q, values@[0]),
+                ),
+            )
+        } else {
+            as_value(
+                negate_if(
+                    is_not,
+                    in_list(q, *x, values@, value(q, *x), values_to(q, of, values@.len())),
+                ),
+            )
+        },
+        Says::InQuery(x, is_not, pipeline) => as_value(
+            negate_if(is_not, in_column(q, value(q, *x), one_column(q.env, q.now, *pipeline))),
+        ),
+        Says::InTuples(operands, is_not) => as_value(
+            tuples_truth(q, is_not, values_to(q, of, operands@.len())),
+        ),
+        // "`present`": a list of several has a value.
+        Says::IsNull(x, is_not) => Value::Bool(there(value(q, *x)) == is_not),
+        Says::Like(like) => as_value(
+            if patterns_read(like) {
+                like_truth(q, like, value(q, *like.of), uncased(q, *like.of), like.is_not)
+            } else {
+                as_truth(opaque(q, of))
+            },
+        ),
+        Says::Match(field, asked) => Value::Bool(matched(q, *field, value(q, *asked), false)),
     }
 }
 
-/// Whether a condition holds, fails or is unknown.
-pub open spec fn holds(q: Asked, of: Expr) -> Truth
-    decreases of, 3nat, 0nat,
+/// The value of the part at `i` of the parts that an expression lists: the items
+/// of a list, the parts of `AND` and `OR`, the arguments of a call, the values of
+/// `IN`, and what stands before an `IN` of tuples.
+pub open spec fn value_at(q: Asked, of: Expr, i: int) -> Value
+    decreases of, 0nat, 0nat,
 {
-    if is_condition(of) {
-        connective(q, of)
-    } else {
-        // "A condition that is null or a list is not" true.
-        as_truth(term_value(q, of))
+    match of.says {
+        Says::List(items) => if 0 <= i < items@.len() {
+            value(q, items@[i].1)
+        } else {
+            Value::Missing
+        },
+        Says::All(parts) => if 0 <= i < parts@.len() {
+            value(q, parts@[i])
+        } else {
+            Value::Missing
+        },
+        Says::Any(parts) => if 0 <= i < parts@.len() {
+            value(q, parts@[i])
+        } else {
+            Value::Missing
+        },
+        Says::Call(c) => if 0 <= i < c.args@.len() {
+            value(q, c.args@[i])
+        } else {
+            Value::Missing
+        },
+        Says::In(_, _, values) => if 0 <= i < values@.len() {
+            value(q, values@[i])
+        } else {
+            Value::Missing
+        },
+        Says::InTuples(operands, _) => if 0 <= i < operands@.len() {
+            value(q, operands@[i])
+        } else {
+            Value::Missing
+        },
+        _ => Value::Missing,
     }
+}
+
+/// The values of the first `n` parts.
+pub open spec fn values_to(q: Asked, of: Expr, n: nat) -> Seq<Value>
+    decreases of, 1nat, n,
+{
+    if n == 0 {
+        Seq::empty()
+    } else {
+        values_to(q, of, (n - 1) as nat).push(value_at(q, of, n - 1))
+    }
+}
+
+/// Whether a condition holds, fails or is unknown: "a condition that is null or a
+/// list is not" true.
+pub open spec fn holds(q: Asked, of: Expr) -> Truth {
+    as_truth(value(q, of))
 }
 
 /// The value of what `TO_LOWER` and `TO_UPPER` are of, however many of them
@@ -2360,49 +2539,44 @@ pub open spec fn uncased(q: Asked, of: Expr) -> Value
     }
 }
 
-/// The value of an expression that is no condition.
-pub open spec fn term_value(q: Asked, of: Expr) -> Value
-    decreases of, 2nat, 0nat,
-{
-    match of.says {
-        Says::Null => Value::Missing,
-        Says::Bool(b) => Value::Bool(b),
-        Says::Number(s) => written_number(s@, false),
-        Says::Text(Some(s)) => Value::Str(s@),
-        Says::Interval(..) => match span_literal(of) {
-            Some(span) => span_value(span, written_words(of)),
-            None => Value::Missing,
-        },
-        Says::Text(None) | Says::Name(None) | Says::Parameter | Says::Deep => opaque(q, of),
-        // `*` and a map of options are given to a box as they are written.
-        Says::Star | Says::Options => Value::Str(source_at(q.text, of.at)),
-        Says::List(items) => Value::List(
-            Seq::new(
-                items@.len(),
-                |i: int|
-                    if 0 <= i < items@.len() {
-                        if items@[i].0 {
-                            match items@[i].1.says {
-                                Says::Number(s) => written_number(s@, true),
-                                _ => Value::Missing,
-                            }
-                        } else {
-                            value(q, items@[i].1)
-                        }
-                    } else {
-                        Value::Missing
-                    },
-            ),
+/// A span literal.
+pub open spec fn interval_value(of: Expr) -> Value {
+    match span_literal(of) {
+        Some(span) => span_value(span, written_words(of)),
+        None => Value::Missing,
+    }
+}
+
+/// `[a, -b]`: `each` are the values of the items without their signs.
+pub open spec fn list_value(items: Seq<(bool, Expr)>, each: Seq<Value>) -> Value {
+    Value::List(
+        Seq::new(
+            items.len(),
+            |i: int|
+                if items[i].0 {
+                    match items[i].1.says {
+                        Says::Number(s) => written_number(s@, true),
+                        _ => Value::Missing,
+                    }
+                } else {
+                    each[i]
+                },
         ),
-        Says::Name(Some(n)) => read(q, n@),
-        Says::Minus(x) => match x.says {
-            Says::Number(s) => written_number(s@, true),
-            _ => negated(q, type_of(q.cols, *x), value(q, *x)),
-        },
-        Says::Chain(first, rest) => chain_value(q, of, rest@.len()),
-        // "The conversion function of the type."
+    )
+}
+
+/// `-x`, `v` the value of `x`: a number with its sign, or the negation.
+pub open spec fn minus_value(q: Asked, x: Expr, v: Value) -> Value {
+    match x.says {
+        Says::Number(s) => written_number(s@, true),
+        _ => negated(q, type_of(q.cols, x), v),
+    }
+}
+
+/// `x::type`, `v` the value of `x`: "the conversion function of the type".
+pub open spec fn cast_value(q: Asked, of: Expr, v: Value) -> Value {
+    match of.says {
         Says::Cast(x, t) => {
-            let v = value(q, *x);
             let function = cast_function(t@);
             if has_row(function) {
                 of_row(q, "function"@, function, seq![v])
@@ -2415,45 +2589,47 @@ pub open spec fn term_value(q: Asked, of: Expr) -> Value
                 boxed(q, upper(function), seq![v])
             }
         },
-        Says::Call(c) => {
-            let args = Seq::new(
-                c.args@.len(),
-                |i: int|
-                    if 0 <= i < c.args@.len() {
-                        value(q, c.args@[i])
-                    } else {
-                        Value::Missing
-                    },
-            );
-            let types = Seq::new(
-                c.args@.len(),
-                |i: int|
-                    match written(c, i) {
-                        Some(x) => type_of(q.cols, x),
-                        None => Ty::Other,
-                    },
-            );
-            let ids = Seq::new(
-                c.args@.len(),
-                |i: int|
-                    match written(c, i) {
-                        Some(x) => mapping_id(q, x),
-                        None => "esql:mapping"@,
-                    },
-            );
-            if c.name@ == "case"@ {
-                case_from(q, of, 0)
-            } else if c.name@.len() > 0 && c.name@[0] == '?' {
-                // The name of the function is a parameter.
-                opaque(q, of)
-            } else if is_full_text(c.name@) {
-                full_text(q, c, args)
-            } else {
-                called(q, c, args, types, ids)
-            }
+        _ => Value::Missing,
+    }
+}
+
+/// A call that is not `CASE`, for the values of its arguments.
+pub open spec fn call_value(q: Asked, of: Expr, args: Seq<Value>) -> Value {
+    match of.says {
+        Says::Call(c) => if c.name@.len() > 0 && c.name@[0] == '?' {
+            // The name of the function is a parameter.
+            opaque(q, of)
+        } else if is_full_text(c.name@) {
+            full_text(q, c, args)
+        } else {
+            called(q, c, args, argument_types(q, c), argument_ids(q, c))
         },
         _ => Value::Missing,
     }
+}
+
+/// The types of a call's arguments.
+pub open spec fn argument_types(q: Asked, c: Call) -> Seq<Ty> {
+    Seq::new(
+        c.args@.len(),
+        |i: int|
+            match written(c, i) {
+                Some(x) => type_of(q.cols, x),
+                None => Ty::Other,
+            },
+    )
+}
+
+/// The open value of the mapping for each argument of a call.
+pub open spec fn argument_ids(q: Asked, c: Call) -> Seq<Text> {
+    Seq::new(
+        c.args@.len(),
+        |i: int|
+            match written(c, i) {
+                Some(x) => mapping_id(q, x),
+                None => "esql:mapping"@,
+            },
+    )
 }
 
 /// A chain's value after its first `n` steps, from the left.
@@ -2501,7 +2677,7 @@ pub open spec fn case_from(q: Asked, of: Expr, i: nat) -> Value
             Value::Missing
         } else if i == c.args@.len() - 1 {
             value(q, c.args@[i as int])
-        } else if holds(q, c.args@[i as int]) is True {
+        } else if as_truth(value(q, c.args@[i as int])) is True {
             value(q, c.args@[i as int + 1])
         } else {
             case_from(q, of, i + 2)
@@ -2510,95 +2686,56 @@ pub open spec fn case_from(q: Asked, of: Expr, i: nat) -> Value
     }
 }
 
-/// The truth of a condition by its form. "AND, OR and NOT are three-valued."
-pub open spec fn connective(q: Asked, of: Expr) -> Truth
-    decreases of, 2nat, 0nat,
+/// `AND`: `said` is what its parts say of its columns, and `each` their values.
+pub open spec fn all_truth(q: Asked, said: Seq<Fact>, each: Seq<Value>) -> Truth {
+    if contradicted(q, said) {
+        // "What the engine works out before it reads a row is not unknown:
+        // `n == 1 AND n == 2` is false where n is missing."
+        Truth::False
+    } else {
+        all(each.map_values(|v: Value| as_truth(v)))
+    }
+}
+
+/// What the part at `i` of an `OR` is to it.
+pub open spec fn any_part(q: Asked, of: Expr, i: int) -> Truth
+    decreases of, 0nat, 0nat,
 {
     match of.says {
-        Says::All(parts) => if contradicted(q, facts(q, of)) {
-            // "What the engine works out before it reads a row is not unknown:
-            // `n == 1 AND n == 2` is false where n is missing."
-            Truth::False
+        Says::Any(parts) => if 0 <= i < parts@.len() {
+            if one_of_several(parts@, i) {
+                computed_equals(q, parts@[i])
+            } else {
+                as_truth(value(q, parts@[i]))
+            }
         } else {
-            all(
-                Seq::new(
-                    parts@.len(),
-                    |i: int|
-                        if 0 <= i < parts@.len() {
-                            holds(q, parts@[i])
-                        } else {
-                            Truth::Unknown
-                        },
-                ),
-            )
+            Truth::Unknown
         },
-        Says::Any(parts) => any(
-            Seq::new(
-                parts@.len(),
-                |i: int|
-                    if 0 <= i < parts@.len() {
-                        if one_of_several(parts@, i) {
-                            computed_equals(q, parts@[i])
-                        } else {
-                            holds(q, parts@[i])
-                        }
-                    } else {
-                        Truth::Unknown
-                    },
-            ),
-        ),
-        // `NOT` of `==` is `!=` and the other way round, which is more than the
-        // `not` of its truth beside `TO_LOWER` and `TO_UPPER`.
-        Says::Not(x) => match x.says {
-            Says::Not(y) => holds(q, *y),
-            Says::Compare(Compare::Eq, left, right) => comparison(
-                q,
-                Compare::Ne,
-                *left,
-                *right,
-                value(q, *left),
-                value(q, *right),
-                uncased(q, *left),
-                uncased(q, *right),
-            ),
-            Says::Compare(Compare::Ne, left, right) => comparison(
-                q,
-                Compare::Eq,
-                *left,
-                *right,
-                value(q, *left),
-                value(q, *right),
-                uncased(q, *left),
-                uncased(q, *right),
-            ),
-            Says::In(y, is_not, values) => if values@.len() == 1 {
-                comparison(
-                    q,
-                    if is_not {
-                        Compare::Eq
-                    } else {
-                        Compare::Ne
-                    },
-                    *y,
-                    values@[0],
-                    value(q, *y),
-                    value(q, values@[0]),
-                    uncased(q, *y),
-                    uncased(q, values@[0]),
-                )
-            } else {
-                not(holds(q, *x))
-            },
-            Says::Like(like) => if patterns_read(like) {
-                like_truth(q, like, value(q, *like.of), uncased(q, *like.of), !like.is_not)
-            } else {
-                not(holds(q, *x))
-            },
-            _ => not(holds(q, *x)),
-        },
-        Says::Compare(op, left, right) => comparison(
+        _ => Truth::Unknown,
+    }
+}
+
+/// What the first `n` parts of an `OR` are to it.
+pub open spec fn any_parts(q: Asked, of: Expr, n: nat) -> Seq<Truth>
+    decreases of, 1nat, n,
+{
+    if n == 0 {
+        Seq::empty()
+    } else {
+        any_parts(q, of, (n - 1) as nat).push(any_part(q, of, n - 1))
+    }
+}
+
+/// `NOT x`. `NOT` of `==` is `!=` and the other way round, which is more than the
+/// `not` of its truth beside `TO_LOWER` and `TO_UPPER`.
+pub open spec fn negation_truth(q: Asked, x: Expr) -> Truth
+    decreases x, 4nat, 0nat,
+{
+    match x.says {
+        Says::Not(y) => as_truth(value(q, *y)),
+        Says::Compare(Compare::Eq, left, right) => comparison(
             q,
-            op,
+            Compare::Ne,
             *left,
             *right,
             value(q, *left),
@@ -2606,82 +2743,54 @@ pub open spec fn connective(q: Asked, of: Expr) -> Truth
             uncased(q, *left),
             uncased(q, *right),
         ),
-        Says::In(x, is_not, values) => if values@.len() == 1 {
-            // One value is `==`, and `NOT IN` of it `!=`.
+        Says::Compare(Compare::Ne, left, right) => comparison(
+            q,
+            Compare::Eq,
+            *left,
+            *right,
+            value(q, *left),
+            value(q, *right),
+            uncased(q, *left),
+            uncased(q, *right),
+        ),
+        Says::In(y, is_not, values) => if values@.len() == 1 {
             comparison(
                 q,
                 if is_not {
-                    Compare::Ne
-                } else {
                     Compare::Eq
+                } else {
+                    Compare::Ne
                 },
-                *x,
+                *y,
                 values@[0],
-                value(q, *x),
+                value(q, *y),
                 value(q, values@[0]),
-                uncased(q, *x),
+                uncased(q, *y),
                 uncased(q, values@[0]),
             )
         } else {
-            negate_if(
-                is_not,
-                in_list(
-                    q,
-                    *x,
-                    values@,
-                    value(q, *x),
-                    Seq::new(
-                        values@.len(),
-                        |i: int|
-                            if 0 <= i < values@.len() {
-                                value(q, values@[i])
-                            } else {
-                                Value::Missing
-                            },
-                    ),
-                ),
-            )
+            not(as_truth(value(q, x)))
         },
-        Says::InQuery(x, is_not, pipeline) => negate_if(
-            is_not,
-            in_column(q, value(q, *x), one_column(q.env, q.now, *pipeline)),
-        ),
-        // "`present`": a list of several has a value.
-        Says::IsNull(x, is_not) => said(there(value(q, *x)) == is_not),
         Says::Like(like) => if patterns_read(like) {
-            like_truth(q, like, value(q, *like.of), uncased(q, *like.of), like.is_not)
+            like_truth(q, like, value(q, *like.of), uncased(q, *like.of), !like.is_not)
         } else {
-            as_truth(opaque(q, of))
+            not(as_truth(value(q, x)))
         },
-        Says::Match(field, asked) => said(matched(q, *field, value(q, *asked), false)),
-        // The plain tree has what stands before the `IN` only: the engine is
-        // asked.
-        Says::InTuples(operands, is_not) => negate_if(
-            is_not,
-            as_truth(
-                boxed(
-                    q,
-                    "IN"@,
-                    Seq::new(
-                        operands@.len(),
-                        |i: int|
-                            if 0 <= i < operands@.len() {
-                                value(q, operands@[i])
-                            } else {
-                                Value::Missing
-                            },
-                    ),
-                ),
-            ),
-        ),
-        _ => Truth::Unknown,
+        _ => not(as_truth(value(q, x))),
     }
+}
+
+/// `IN` of tuples: the plain tree has what stands before the `IN` only, and the
+/// engine is asked of it.
+pub open spec fn tuples_truth(q: Asked, is_not: bool, operands: Seq<Value>) -> Truth {
+    negate_if(is_not, as_truth(boxed(q, "IN"@, operands)))
 }
 
 /// A part of an `OR` that is one value of an `IN`: the two are compared as they
 /// are, the casing computed.
+#[verifier::opaque]
 pub open spec fn computed_equals(q: Asked, of: Expr) -> Truth
-    decreases of, 2nat, 1nat,
+    decreases of, 2nat, 0nat,
 {
     match of.says {
         Says::Compare(_, left, right) => compared(
@@ -2727,18 +2836,10 @@ pub open spec fn computed_equals(q: Asked, of: Expr) -> Truth
 
 /// What the conjuncts of a chain of `AND` say of its columns.
 pub open spec fn facts(q: Asked, of: Expr) -> Seq<Fact>
-    decreases of, 1nat, 0nat,
+    decreases of, 2nat, 0nat,
 {
     match of.says {
-        Says::All(parts) => Seq::new(
-            parts@.len(),
-            |i: int|
-                if 0 <= i < parts@.len() {
-                    facts(q, parts@[i])
-                } else {
-                    Seq::empty()
-                },
-        ).flatten(),
+        Says::All(parts) => facts_to(q, of, parts@.len()),
         Says::Compare(op, left, right) => if subject(*left) is Some && row_free(*right) {
             fact(q, *left, op, value(q, *right))
         } else if subject(*right) is Some && row_free(*left) {
@@ -2753,9 +2854,11 @@ pub open spec fn facts(q: Asked, of: Expr) -> Seq<Fact>
         } else {
             Seq::empty()
         },
-        Says::Like(like) => if !like.is_not && like.patterns@.len() == 1 && subject(
-            *like.of,
-        ) is Some && only_text(pattern_texts(like)[0], like.is_regex) is Some {
+        Says::Like(like) => if !like.is_not && like.patterns@.len() == 1 && patterns_read(like)
+            && subject(*like.of) is Some && only_text(
+            pattern_texts(like)[0],
+            like.is_regex,
+        ) is Some {
             fact(
                 q,
                 *like.of,
@@ -2764,6 +2867,20 @@ pub open spec fn facts(q: Asked, of: Expr) -> Seq<Fact>
             )
         } else {
             Seq::empty()
+        },
+        _ => Seq::empty(),
+    }
+}
+
+/// What the first `n` parts of an `AND` say.
+pub open spec fn facts_to(q: Asked, of: Expr, n: nat) -> Seq<Fact>
+    decreases of, 1nat, n,
+{
+    match of.says {
+        Says::All(parts) => if n == 0 || n > parts@.len() {
+            Seq::empty()
+        } else {
+            facts_to(q, of, (n - 1) as nat) + facts(q, parts@[n - 1])
         },
         _ => Seq::empty(),
     }
@@ -2864,6 +2981,7 @@ pub open spec fn fact(q: Asked, column: Expr, op: Compare, constant: Value) -> S
 
 /// Whether two facts cannot both hold: `x == c` beside `x op d` where `c op d`
 /// is false.
+#[verifier::opaque]
 pub open spec fn contradicted(q: Asked, facts: Seq<Fact>) -> bool {
     exists|i: int, j: int|
         0 <= i < facts.len() && 0 <= j < facts.len() && (#[trigger] facts[i]).op is Eq
@@ -2903,7 +3021,7 @@ pub open spec fn null_for_all(q: Asked, of: Expr) -> bool
 /// that is null for all becomes null, and an `OR` with one becomes its other
 /// part: "in WHERE `null AND x` is null whatever x is".
 pub open spec fn filtered(q: Asked, of: Expr) -> Truth
-    decreases of, 1nat, 0nat,
+    decreases of, 2nat, 0nat,
 {
     match of.says {
         Says::All(parts) => if contradicted(q, facts(q, of)) {
@@ -2911,12 +3029,12 @@ pub open spec fn filtered(q: Asked, of: Expr) -> Truth
         } else if null_for_all(q, of) {
             Truth::Unknown
         } else {
-            all(filtered_parts(q, of, parts@.len()))
+            all(filtered_all(q, of, parts@.len()))
         },
         Says::Any(parts) => if null_for_all(q, of) {
             Truth::Unknown
         } else {
-            any(filtered_parts(q, of, parts@.len()))
+            any(filtered_any(q, of, parts@.len()))
         },
         Says::Not(x) => if x.says is All || x.says is Any {
             not(filtered(q, *x))
@@ -2927,39 +3045,230 @@ pub open spec fn filtered(q: Asked, of: Expr) -> Truth
     }
 }
 
-/// What the first `n` parts of an `AND` or an `OR` give in a `WHERE`. A part of an
-/// `OR` that is null for all is gone, which `False` is to an `OR`.
-pub open spec fn filtered_parts(q: Asked, of: Expr, n: nat) -> Seq<Truth>
-    decreases of, 0nat, n,
+/// What the part at `i` of an `AND` is to it in a `WHERE`.
+pub open spec fn filtered_all_part(q: Asked, of: Expr, i: int) -> Truth
+    decreases of, 0nat, 0nat,
+{
+    match of.says {
+        Says::All(parts) => if 0 <= i < parts@.len() {
+            filtered(q, parts@[i])
+        } else {
+            Truth::Unknown
+        },
+        _ => Truth::Unknown,
+    }
+}
+
+/// What the part at `i` of an `OR` is to it in a `WHERE`. A part that is null for
+/// all is gone, which `False` is to an `OR`.
+pub open spec fn filtered_any_part(q: Asked, of: Expr, i: int) -> Truth
+    decreases of, 0nat, 0nat,
+{
+    match of.says {
+        Says::Any(parts) => if 0 <= i < parts@.len() && !null_for_all(q, parts@[i]) {
+            if one_of_several(parts@, i) {
+                computed_equals(q, parts@[i])
+            } else {
+                filtered(q, parts@[i])
+            }
+        } else {
+            Truth::False
+        },
+        _ => Truth::Unknown,
+    }
+}
+
+/// What the first `n` parts of an `AND` are to it in a `WHERE`.
+pub open spec fn filtered_all(q: Asked, of: Expr, n: nat) -> Seq<Truth>
+    decreases of, 1nat, n,
 {
     if n == 0 {
         Seq::empty()
     } else {
-        filtered_parts(q, of, (n - 1) as nat).push(
-            match of.says {
-                Says::All(parts) => if n <= parts@.len() {
-                    filtered(q, parts@[n - 1])
-                } else {
-                    Truth::Unknown
-                },
-                Says::Any(parts) => if n <= parts@.len() && !null_for_all(q, parts@[n - 1]) {
-                    if one_of_several(parts@, n - 1) {
-                        computed_equals(q, parts@[n - 1])
-                    } else {
-                        filtered(q, parts@[n - 1])
-                    }
-                } else {
-                    Truth::False
-                },
-                _ => Truth::Unknown,
-            },
-        )
+        filtered_all(q, of, (n - 1) as nat).push(filtered_all_part(q, of, n - 1))
+    }
+}
+
+/// What the first `n` parts of an `OR` are to it in a `WHERE`.
+pub open spec fn filtered_any(q: Asked, of: Expr, n: nat) -> Seq<Truth>
+    decreases of, 1nat, n,
+{
+    if n == 0 {
+        Seq::empty()
+    } else {
+        filtered_any(q, of, (n - 1) as nat).push(filtered_any_part(q, of, n - 1))
     }
 }
 
 /// "WHERE keeps what is true."
 pub open spec fn kept(q: Asked, of: Expr) -> bool {
     filtered(q, of) is True
+}
+
+// Unfolding ------------------------------------------------------------------------------
+// One application unfolds `value` once. These say what its lists hold, and what
+// the next step of a count is.
+/// A pattern that spells a text has it as its one text.
+pub proof fn lemma_only_text(pattern: Text, regex: bool, w: Text)
+    requires
+        spells(pattern, regex, w),
+    ensures
+        only_text(pattern, regex) == Some(w),
+{
+    let other = choose|v: Text| #[trigger] spells(pattern, regex, v);
+    if regex {
+        assert(lucene_matches(pattern, Case::Exact, other));
+    } else {
+        assert(glob_matches(pattern, Case::Exact, other));
+    }
+}
+
+/// The values of parts are those of each part.
+pub proof fn lemma_values_to(q: Asked, of: Expr, n: nat)
+    ensures
+        values_to(q, of, n).len() == n,
+        forall|i: int| 0 <= i < n ==> #[trigger] values_to(q, of, n)[i] == value_at(q, of, i),
+    decreases n,
+{
+    if n > 0 {
+        lemma_values_to(q, of, (n - 1) as nat);
+    }
+}
+
+/// The types of arguments are those of each argument.
+pub proof fn lemma_types_to(cols: Columns, of: Expr, n: nat)
+    ensures
+        types_to(cols, of, n).len() == n,
+        forall|i: int| 0 <= i < n ==> #[trigger] types_to(cols, of, n)[i] == type_at(cols, of, i),
+    decreases n,
+{
+    if n > 0 {
+        lemma_types_to(cols, of, (n - 1) as nat);
+    }
+}
+
+/// Arguments give no list where each of them gives none.
+pub proof fn lemma_singles_to(cols: Columns, of: Expr, n: nat)
+    ensures
+        singles_to(cols, of, n) <==> forall|i: int|
+            0 <= i < n ==> #[trigger] single_at(cols, of, i),
+    decreases n,
+{
+    if n > 0 {
+        let before = (n - 1) as nat;
+        lemma_singles_to(cols, of, before);
+        assert(singles_to(cols, of, n) == (singles_to(cols, of, before) && single_at(
+            cols,
+            of,
+            n - 1,
+        )));
+        if singles_to(cols, of, n) {
+            assert forall|i: int| 0 <= i < n implies #[trigger] single_at(cols, of, i) by {
+                if i < before {
+                }
+            }
+        }
+    }
+}
+
+/// What the parts of an `OR` are to it, part by part.
+pub proof fn lemma_any_parts(q: Asked, of: Expr, n: nat)
+    ensures
+        any_parts(q, of, n).len() == n,
+        forall|i: int| 0 <= i < n ==> #[trigger] any_parts(q, of, n)[i] == any_part(q, of, i),
+    decreases n,
+{
+    if n > 0 {
+        lemma_any_parts(q, of, (n - 1) as nat);
+    }
+}
+
+/// What the parts of an `AND` are to it in a `WHERE`, part by part.
+pub proof fn lemma_filtered_all(q: Asked, of: Expr, n: nat)
+    ensures
+        filtered_all(q, of, n).len() == n,
+        forall|i: int|
+            0 <= i < n ==> #[trigger] filtered_all(q, of, n)[i] == filtered_all_part(q, of, i),
+    decreases n,
+{
+    if n > 0 {
+        lemma_filtered_all(q, of, (n - 1) as nat);
+    }
+}
+
+/// What the parts of an `OR` are to it in a `WHERE`, part by part.
+pub proof fn lemma_filtered_any(q: Asked, of: Expr, n: nat)
+    ensures
+        filtered_any(q, of, n).len() == n,
+        forall|i: int|
+            0 <= i < n ==> #[trigger] filtered_any(q, of, n)[i] == filtered_any_part(q, of, i),
+    decreases n,
+{
+    if n > 0 {
+        lemma_filtered_any(q, of, (n - 1) as nat);
+    }
+}
+
+/// One more part of an `AND` adds what it says.
+pub proof fn lemma_facts_to(q: Asked, of: Expr, parts: Seq<Expr>, n: nat)
+    requires
+        of.says matches Says::All(of_parts) && of_parts@ == parts,
+        n < parts.len(),
+    ensures
+        facts_to(q, of, 0) == Seq::<Fact>::empty(),
+        facts_to(q, of, n + 1) == facts_to(q, of, n) + facts(q, parts[n as int]),
+{
+}
+
+/// One more step of a chain applies its operator, to the values and the types.
+pub proof fn lemma_chain_step(q: Asked, of: Expr, first: Expr, rest: Seq<(Sign, Expr)>, n: nat)
+    requires
+        of.says matches Says::Chain(f, r) && *f == first && r@ == rest,
+        n < rest.len(),
+    ensures
+        chain_value(q, of, 0) == value(q, first),
+        chain_type(q.cols, of, 0) == type_of(q.cols, first),
+        chain_value(q, of, n + 1) == operate(
+            q,
+            rest[n as int].0,
+            chain_value(q, of, n),
+            chain_type(q.cols, of, n),
+            if n == 0 {
+                operand_name(q.cols, first)
+            } else {
+                "?"@
+            },
+            value(q, rest[n as int].1),
+            type_of(q.cols, rest[n as int].1),
+            operand_name(q.cols, rest[n as int].1),
+        ),
+        chain_type(q.cols, of, n + 1) == joined_type(
+            chain_type(q.cols, of, n),
+            type_of(q.cols, rest[n as int].1),
+        ),
+{
+}
+
+/// One branch of `CASE`: a condition and its value, or the `else`.
+pub proof fn lemma_case_step(q: Asked, of: Expr, args: Seq<Expr>, i: nat)
+    requires
+        of.says matches Says::Call(c) && c.args@ == args,
+    ensures
+        i >= args.len() ==> case_from(q, of, i) is Missing,
+        i + 1 == args.len() ==> case_from(q, of, i) == value(q, args[i as int]),
+        i + 1 < args.len() ==> case_from(q, of, i) == if holds(q, args[i as int]) is True {
+            value(q, args[i as int + 1])
+        } else {
+            case_from(q, of, i + 2)
+        },
+{
+}
+
+/// A condition's value gives its truth back.
+pub proof fn lemma_truth_of_value(t: Truth)
+    ensures
+        as_truth(as_value(t)) == t,
+{
 }
 
 // Telling ones -------------------------------------------------------------------------
@@ -2969,9 +3278,10 @@ proof fn not_null(q: Asked, null: Expr, no: Expr)
         null.says is Null,
         no.says matches Says::Not(x) && *x == null,
     ensures
-        connective(q, no) is Unknown,
+        holds(q, no) is Unknown,
 {
     assert(holds(q, null) is Unknown);
+    lemma_truth_of_value(negation_truth(q, null));
 }
 
 /// `WHERE null AND x` is null whatever `x` is, unless `x` is folded to false.
@@ -3023,6 +3333,7 @@ proof fn two_values_of_one_column(q: Asked, x: Value, y: Value)
     assert(key(x) != key(y)) by {
         power_is_positive(1074);
     }
+    reveal(contradicted);
     assert(meet(q, Compare::Eq, x, y) is False);
     assert(facts[0].op is Eq && facts[0].name == facts[1].name);
 }
