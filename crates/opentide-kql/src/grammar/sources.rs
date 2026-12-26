@@ -225,7 +225,7 @@ pub open spec fn search_rest(t: Seq<Tok>, i: int) -> Option<int>
     decreases left(t, i), 25nat,
 {
     match search_tables(t, i) {
-        Some(e) => if i <= e <= t.len() {
+        Some(e) => if 0 <= i <= e <= t.len() {
             search_predicate(t, e)
         } else {
             None
@@ -300,7 +300,7 @@ pub open spec fn find_body(t: Seq<Tok>, i: int, required: bool) -> Option<int>
     decreases left(t, i), 25nat,
 {
     match search_tables(t, i) {
-        Some(e) => if !(i <= e <= t.len()) {
+        Some(e) => if !(0 <= i <= e <= t.len()) {
             None
         } else if on(t, e, K::WHERE_KW) {
             expr(t, e + 1)
