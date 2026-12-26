@@ -6,9 +6,12 @@
 //!
 //! What it all means is the profile, `data/catalogs/kuery/mir/`.
 //!
-//! What is proved: the module of a query (`alerting`) gives an event of the indices
+//! What is proved: the module of a query (`lower`) gives an event of the indices
 //! exactly when the query holds for it, as `meaning` defines that, for every query,
-//! event and answer of the index. `docs/internal/proofs.md` lists what it trusts.
+//! event and answer of the index, where the module is as drafted
+//! (`Lowered::as_drafted`): a query nested deeper than a module can be is one box.
+//! A query within another language's (`held`) is true or false exactly as it
+//! holds. `docs/internal/proofs.md` lists what they trust.
 
 use std::sync::LazyLock;
 
@@ -37,9 +40,10 @@ use crate::esql::value::{Ty, stored};
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
 use crate::form::{Constant, Plan, Predicate, Term, Unknown};
-use crate::index::{Order, Val, any_of, equal, negated, ordered, pure};
+use crate::index::{Order, Val, any_of, equal, negated, ordered, pure, pure_of_event};
 #[cfg(verus_keep_ghost)]
 use crate::indexed::{Stands, all_stand, itself, sign_of, stands};
+use crate::lucene::{empty, is_wildcard, many_digits};
 #[cfg(verus_keep_ghost)]
 use crate::made::{
     call_json, dressed, each, each_says, lemma_dressed, module_says, opens, plainly, says,
@@ -52,12 +56,17 @@ use crate::profile::Profile;
 use crate::seal::Connective;
 use crate::session::{Lowered, Refused, Session};
 #[cfg(verus_keep_ghost)]
+use crate::told::exact::{
+    as_known, comes_to, lemma_literal_comes, lemma_only_tells, lemma_settle_exact, may_be, only,
+};
+#[cfg(verus_keep_ghost)]
 use crate::told::{
-    alike, answer, asks, box_of, gives, kept, lemma_all_tells, lemma_any_tells, lemma_asks_worth,
-    lemma_box_of, lemma_filter_tells, lemma_get_gives, lemma_get_named, lemma_literal_tells,
-    lemma_not_tells, lemma_one_of_tells, lemma_open_tells, lemma_plain_gives, lemma_present_tells,
-    lemma_row_gives, lemma_settle_tells, lemma_settled_gives, lemma_some_tells, lemma_text_worth,
-    lemma_truth_tells, one_of, second, tells, there, true_when, worth,
+    alike, answer, asks, box_of, each_worth, gives, kept, lemma_all_tells, lemma_any_tells,
+    lemma_asks_worth, lemma_box_of, lemma_box_of_event, lemma_filter_tells, lemma_get_gives,
+    lemma_get_named, lemma_literal_tells, lemma_not_tells, lemma_one_of_tells, lemma_open_tells,
+    lemma_plain_gives, lemma_present_tells, lemma_settle_tells, lemma_settled_gives,
+    lemma_some_tells, lemma_text_worth, lemma_truth_tells, of_event, one_of, says_so, second,
+    tells, there, true_when, worth,
 };
 use crate::words::Truth;
 #[cfg(verus_keep_ghost)]
@@ -68,9 +77,10 @@ pub mod meaning;
 pub(crate) mod words;
 #[cfg(verus_keep_ghost)]
 use meaning::{
-    Asked, Hold, answered_nested, anything, elements, every_value, flat, found, full, has, holds,
-    index_says, is_read, keys, kind, lemma_flat_all, lemma_flat_any, linked, literal_of, one_field,
-    stands_for, starred, undecided, under_keys, upto, value_of, worded,
+    Asked, Hold, answered_nested, anything, element, elements, event, event_says, flat, found,
+    full, has, holds, index_says, is_read, keys, kind, lemma_and, lemma_flat_all, lemma_flat_any,
+    linked, literal_of, one_field, shown as shows, stands_for, undecided, under_keys, upto,
+    value_of, worded,
 };
 
 pub use opentide_kuery::reading::Reader;
@@ -83,7 +93,9 @@ static PROFILE: LazyLock<Profile> = LazyLock::new(|| {
 });
 
 /// What the language means.
+// unproved(library): std reads a profile when it is first asked for
 #[must_use]
+#[verus_verify(external_body)]
 pub fn profile() -> &'static Profile {
     &PROFILE
 }
@@ -99,16 +111,29 @@ pub struct Context<'c> {
     pub reader: Reader,
 }
 
-/// A query as a module.
+/// A query as a module: the events of its indices that it holds for.
 ///
 /// # Errors
 ///
 /// When it does not parse.
-// unproved(library): it hands the tree of a text to `alerting`, and tells the
-// session what the tree has
+#[verus_spec(r =>
+    ensures
+        // It refuses only a text that does not parse or is too long.
+        r matches Err(why) ==> tree_of(source@, context.reader) is None || why is Long,
+        tree_of(source@, context.reader) is None ==> r is Err,
+        tree_of(source@, context.reader) matches Some(part) ==> {
+            &&& source.len() > i32::MAX ==> r == Err::<Lowered, Refused>(Refused::Long)
+            &&& r matches Ok(it) ==> it.as_drafted ==> {
+                &&& it.module@.plans.dom().contains("main"@)
+                &&& keeps(it.module@.plans["main"@], context, match part {
+                    Some(part) => Some(&part),
+                    None => None,
+                })
+            }
+        },
+)]
 pub fn lower(source: &str, context: Context<'_>) -> Result<Lowered, Refused> {
-    let part = reading::read(source, context.reader)
-        .map_err(|unread| Refused::Syntax(Some(unread.at), unread.says))?;
+    let part = parsed(source, context.reader)?;
     if source.len() > i32::MAX as usize {
         return Err(Refused::Long);
     }
@@ -122,10 +147,25 @@ pub fn lower(source: &str, context: Context<'_>) -> Result<Lowered, Refused> {
     alerting(s, context, part.as_ref())
 }
 
+/// The tree of a text: `None` where it has no clause.
+// unproved(library): `opentide_kuery::reading` reads a `rowan` tree
+#[verus_verify(external_body)]
+#[verus_spec(r =>
+    ensures
+        match r {
+            Ok(part) => tree_of(source@, reader) == Some(part),
+            Err(_) => tree_of(source@, reader) is None,
+        },
+)]
+fn parsed(source: &str, reader: Reader) -> Result<Option<Part>, Refused> {
+    reading::read(source, reader).map_err(|unread| Refused::Syntax(Some(unread.at), unread.says))
+}
+
 /// The module of a query that is read: the events of its indices that it holds
 /// for.
 #[verus_spec(r =>
     ensures
+        r matches Err(why) ==> why is Long,
         r matches Ok(it) ==> it.as_drafted && s.named().len() == 0 ==> {
             &&& it.module@.plans.dom().contains("main"@)
             &&& keeps(it.module@.plans["main"@], context, part)
@@ -161,7 +201,7 @@ fn alerting(s: Session<'_>, context: Context<'_>, part: Option<&Part>) -> Result
     ensures
         views(r@) == meaning::sources(indices@),
 )]
-fn sources(indices: &[&str]) -> Vec<String> {
+pub(crate) fn sources(indices: &[&str]) -> Vec<String> {
     if indices.is_empty() {
         let all = vec!["events".to_owned()];
         proof! { assert(views(all@) =~= seq!["events"@]); }
@@ -198,7 +238,7 @@ fn sources(indices: &[&str]) -> Vec<String> {
     ensures
         r == meaning::hold_ecs(indices@),
 )]
-fn indices_are_ecs(indices: &[&str]) -> bool {
+pub(crate) fn indices_are_ecs(indices: &[&str]) -> bool {
     opentide_ecs::indices_are_ecs(indices)
 }
 
@@ -207,8 +247,14 @@ fn indices_are_ecs(indices: &[&str]) -> bool {
 ///
 /// `call` is the place of what holds it, and `body` where its text begins, where
 /// the other query writes that as it is.
-// unproved(library): it hands the tree of a text to `met`, and tells the session
-// what the tree has
+#[verus_spec(r =>
+    ensures
+        final(s).named() == old(s).named(),
+        r is None <==> tree_of(source@, Reader::Elasticsearch) is None,
+        r matches Some(of) ==> forall|w: World, at: Scope|
+            #![trigger may_be(w, of, at, only(as_known(found_by(asked_of(w, Reader::Elasticsearch, ecs, at.row), tree_of(source@, Reader::Elasticsearch)->0))))]
+            admits(w.module, w.env) ==> may_be(w, of, at, only(as_known(found_by(asked_of(w, Reader::Elasticsearch, ecs, at.row), tree_of(source@, Reader::Elasticsearch)->0)))),
+)]
 pub fn held(
     s: &mut Session<'_>,
     source: &str,
@@ -216,20 +262,48 @@ pub fn held(
     body: Option<usize>,
     ecs: bool,
 ) -> Option<Predicate> {
-    let Some(mut part) = reading::read(source, Reader::Elasticsearch).ok()? else {
-        return Some(Predicate::literal(Truth::True));
+    let Ok(part) = parsed(source, Reader::Elasticsearch) else {
+        return None;
     };
+    proof_decl! { let ghost read = part; }
+    let Some(mut part) = part else {
+        let r = Predicate::literal(Truth::True);
+        proof! {
+            assert forall|w: World, at: Scope| #![trigger may_be(w, r, at, only(as_known(found_by(asked_of(w, Reader::Elasticsearch, ecs, at.row), read))))]
+                admits(w.module, w.env) implies may_be(w, r, at, only(as_known(found_by(asked_of(w, Reader::Elasticsearch, ecs, at.row), read)))) by {
+                assert forall|p: means::Predicate| #[trigger] says(r.formal(), p) implies comes_to(w, p, at, only(as_known(true))) by {
+                    lemma_literal_comes(w, Truth::True, at);
+                }
+            }
+        }
+        return Some(r);
+    };
+    proof_decl! { let ghost first = part; }
+    proof! { lemma_same_itself(part); }
     if let Some(body) = body {
-        moved(&mut part, body);
+        part = moved(part, body);
         connectives(s, &part);
     }
-    Some(met(s, &part, call, body.is_some(), ecs))
+    let r = met(s, &part, call, body.is_some(), ecs);
+    proof! {
+        lemma_same_holds(first, part);
+        assert forall|w: World, at: Scope| #![trigger may_be(w, r, at, only(as_known(found_by(asked_of(w, Reader::Elasticsearch, ecs, at.row), read))))]
+            admits(w.module, w.env) implies may_be(w, r, at, only(as_known(found_by(asked_of(w, Reader::Elasticsearch, ecs, at.row), read)))) by {
+            let q = asked_of(w, Reader::Elasticsearch, ecs, at.row);
+            assert(holds(q, first) == holds(q, part));
+            assert(may_be(w, r, at, only(as_known(holds(q, part)))));
+        }
+    }
+    Some(r)
 }
 
 /// Whether an event meets a query that Elasticsearch reads. `placed` says whether
 /// its parts have places of their own.
 #[verus_spec(r =>
     ensures
+        forall|w: World, at: Scope|
+            #![trigger may_be(w, r, at, only(as_known(holds(asked_of(w, Reader::Elasticsearch, ecs, at.row), *part))))]
+            admits(w.module, w.env) ==> may_be(w, r, at, only(as_known(holds(asked_of(w, Reader::Elasticsearch, ecs, at.row), *part)))),
         forall|w: World, at: Scope, p: means::Predicate|
             #![trigger says(r.formal(), p), tells(w, p, at, holds(asked_of(w, Reader::Elasticsearch, ecs, at.row), *part))]
             admits(w.module, w.env) && says(r.formal(), p) ==> tells(w, p, at, holds(asked_of(w, Reader::Elasticsearch, ecs, at.row), *part)),
@@ -246,15 +320,23 @@ fn met(s: &Session<'_>, part: &Part, call: ByteSpan, placed: bool, ecs: bool) ->
     // The call and what it holds are two parts, each at its own place.
     let r = settled.at(s.place(call), s.via());
     proof! {
+        assert forall|w: World, at: Scope| #![trigger may_be(w, r, at, only(as_known(holds(asked_of(w, Reader::Elasticsearch, ecs, at.row), *part))))]
+            admits(w.module, w.env) implies may_be(w, r, at, only(as_known(holds(asked_of(w, Reader::Elasticsearch, ecs, at.row), *part)))) by {
+            let q = asked_of(w, Reader::Elasticsearch, ecs, at.row);
+            assert(lower.fits(None, q, w, at));
+            assert forall|p: means::Predicate| #[trigger] says(r.formal(), p) implies comes_to(w, p, at, only(as_known(holds(q, *part)))) by {
+                lemma_dressed(r.formal(), settled.formal(), p);
+                let own = *p->Settle_0;
+                assert(says(of.formal(), own));
+                lemma_settle_exact(w, own, at, holds(q, *part));
+            }
+        }
         assert forall|w: World, at: Scope, p: means::Predicate|
             #![trigger says(r.formal(), p), tells(w, p, at, holds(asked_of(w, Reader::Elasticsearch, ecs, at.row), *part))]
             admits(w.module, w.env) && says(r.formal(), p) implies tells(w, p, at, holds(asked_of(w, Reader::Elasticsearch, ecs, at.row), *part)) by {
             let q = asked_of(w, Reader::Elasticsearch, ecs, at.row);
-            lemma_dressed(r.formal(), settled.formal(), p);
-            let own = *p->Settle_0;
-            assert(lower.fits(None, q, w, at));
-            assert(says(of.formal(), own));
-            lemma_settle_tells(w, own, at, holds(q, *part));
+            assert(may_be(w, r, at, only(as_known(holds(q, *part)))));
+            lemma_only_tells(w, p, at, as_known(holds(q, *part)));
         }
     }
     r
@@ -262,8 +344,152 @@ fn met(s: &Session<'_>, part: &Part, call: ByteSpan, placed: bool, ecs: bool) ->
 
 verus! {
 
+/// What `opentide_kuery::reading` reads a text as: `None` where it does not parse,
+/// and `Some(None)` where it has no clause.
+pub uninterp spec fn tree_of(source: Seq<char>, reader: Reader) -> Option<Option<Part>>;
+
+/// Whether an event meets a query within another: every one meets one without a
+/// clause.
+pub closed spec fn found_by(q: Asked, of: Option<Part>) -> bool {
+    match of {
+        Some(part) => holds(q, part),
+        None => true,
+    }
+}
+
+/// Whether two trees differ in the places of their parts alone.
+pub closed spec fn same_says(a: Part, b: Part) -> bool
+    decreases a,
+{
+    match (a.says, b.says) {
+        (Says::Or(x), Says::Or(y)) => x@.len() == y@.len() && forall|i: int|
+            0 <= i < x@.len() ==> same_says(#[trigger] x@[i], y@[i]),
+        (Says::And(x), Says::And(y)) => x@.len() == y@.len() && forall|i: int|
+            0 <= i < x@.len() ==> same_says(#[trigger] x@[i], y@[i]),
+        (Says::Not(x), Says::Not(y)) => same_says(*x, *y),
+        (Says::Nested(p, x), Says::Nested(q, y)) => p == q && same_says(*x, *y),
+        (Says::Range(..), _) | (Says::Value(..), _) => a.says == b.says,
+        _ => false,
+    }
+}
+
+/// A tree says what it says.
+proof fn lemma_same_itself(a: Part)
+    ensures
+        same_says(a, a),
+    decreases a,
+{
+    match a.says {
+        Says::Or(x) | Says::And(x) => {
+            assert forall|i: int| 0 <= i < x@.len() implies same_says(#[trigger] x@[i], x@[i]) by {
+                lemma_same_itself(x@[i]);
+            }
+        },
+        Says::Not(x) | Says::Nested(_, x) => {
+            lemma_same_itself(*x);
+        },
+        Says::Range(..) | Says::Value(..) => {},
+    }
+}
+
+/// The places of a query's parts change nothing of what holds.
+proof fn lemma_same_holds(a: Part, b: Part)
+    requires
+        same_says(a, b),
+    ensures
+        forall|q: Asked| #[trigger] holds(q, a) == holds(q, b),
+    decreases a,
+{
+    assert forall|q: Asked| #[trigger] holds(q, a) == holds(q, b) by {
+        match (a.says, b.says) {
+            (Says::Or(x), Says::Or(y)) => {
+                assert forall|i: int| 0 <= i < x@.len() implies holds(q, #[trigger] x@[i]) == holds(
+                    q,
+                    y@[i],
+                ) by {
+                    lemma_same_holds(x@[i], y@[i]);
+                }
+                if holds(q, a) {
+                    let i = choose|i: int| 0 <= i < x@.len() && holds(q, #[trigger] x@[i]);
+                    assert(holds(q, y@[i]));
+                }
+                if holds(q, b) {
+                    let i = choose|i: int| 0 <= i < y@.len() && holds(q, #[trigger] y@[i]);
+                    assert(holds(q, x@[i]));
+                }
+            },
+            (Says::And(x), Says::And(y)) => {
+                lemma_and(q, a);
+                lemma_and(q, b);
+                assert forall|i: int| 0 <= i < x@.len() implies holds(q, #[trigger] x@[i]) == holds(
+                    q,
+                    y@[i],
+                ) by {
+                    lemma_same_holds(x@[i], y@[i]);
+                }
+                if forall|i: int| 0 <= i < x@.len() ==> holds(q, #[trigger] x@[i]) {
+                    assert forall|i: int| 0 <= i < y@.len() implies holds(q, #[trigger] y@[i]) by {
+                        assert(holds(q, x@[i]));
+                    }
+                }
+                if forall|i: int| 0 <= i < y@.len() ==> holds(q, #[trigger] y@[i]) {
+                    assert forall|i: int| 0 <= i < x@.len() implies holds(q, #[trigger] x@[i]) by {
+                        assert(holds(q, y@[i]));
+                    }
+                }
+            },
+            (Says::Not(x), Says::Not(y)) => {
+                lemma_same_holds(*x, *y);
+                assert(holds(q, *x) == holds(q, *y));
+            },
+            (Says::Nested(path, x), Says::Nested(_, y)) => {
+                lemma_same_holds(*x, *y);
+                assert(holds(q, *x) == holds(q, *y));
+                if let Some(name) = one_field(q.reader, path) {
+                    let all = elements(value_of(q, name));
+                    if holds(q, a) {
+                        let i = choose|i: int|
+                            0 <= i < all.len() && holds(
+                                Asked { of: #[trigger] all[i], path: Some(full(q, name)), ..q },
+                                *x,
+                            );
+                        let one = Asked { of: all[i], path: Some(full(q, name)), ..q };
+                        assert(holds(one, *x));
+                        assert(holds(one, *y));
+                    }
+                    if holds(q, b) {
+                        let i = choose|i: int|
+                            0 <= i < all.len() && holds(
+                                Asked { of: #[trigger] all[i], path: Some(full(q, name)), ..q },
+                                *y,
+                            );
+                        let one = Asked { of: all[i], path: Some(full(q, name)), ..q };
+                        assert(holds(one, *x) == holds(one, *y));
+                        assert(holds(one, *x));
+                    }
+                }
+            },
+            _ => {},
+        }
+    }
+}
+
+/// Whether a part is within another, so that a walk that goes to it ends.
+spec fn inside(whole: Part, part: Part) -> bool {
+    is_smaller_than_lexicographic((part,), (whole,))
+}
+
+/// An element of a list is within it.
+proof fn lemma_element(of: Vec<Part>, i: int)
+    requires
+        0 <= i < of@.len(),
+    ensures
+        is_smaller_than_lexicographic((of@[i],), (of,)),
+{
+}
+
 /// What a query is asked of where a module reads a row of its indices.
-spec fn asked_of(w: World, reader: Reader, ecs: bool, row: Record) -> Asked {
+pub closed spec fn asked_of(w: World, reader: Reader, ecs: bool, row: Record) -> Asked {
     Asked {
         env: w.env,
         own: w.module.tokenizers,
@@ -279,7 +505,7 @@ spec fn asked_of(w: World, reader: Reader, ecs: bool, row: Record) -> Asked {
 /// Whether a plan gives, in every run, the events of a query's indices that the
 /// query holds for, in their order: all of them where it is empty. It stops only
 /// where the reading of the indices does.
-spec fn keeps(p: means::Plan, context: Context<'_>, part: Option<&Part>) -> bool {
+pub closed spec fn keeps(p: means::Plan, context: Context<'_>, part: Option<&Part>) -> bool {
     let ecs = context.indices@.len() > 0 && meaning::hold_ecs(context.indices@);
     match part {
         None => reads_all(p, meaning::sources(context.indices@)),
@@ -301,7 +527,7 @@ spec fn keeps(p: means::Plan, context: Context<'_>, part: Option<&Part>) -> bool
 }
 
 /// One plan is found by its name.
-proof fn lemma_member_of_one(name: Seq<char>, of: formal::Json)
+pub(crate) proof fn lemma_member_of_one(name: Seq<char>, of: formal::Json)
     ensures
         member(seq![(name, of)], name) == Some(of),
 {
@@ -310,24 +536,93 @@ proof fn lemma_member_of_one(name: Seq<char>, of: formal::Json)
 
 } // verus!
 /// Moves every place of a query to where its text begins in another.
-fn moved(part: &mut Part, by: usize) {
-    part.at = ByteSpan::new(part.at.start + by, part.at.end + by);
-    match &mut part.says {
-        Says::Or(of) | Says::And(of) => of.iter_mut().for_each(|p| moved(p, by)),
-        Says::Not(of) | Says::Nested(_, of) => moved(of, by),
-        Says::Range(..) | Says::Value(..) => {}
-    }
+#[verus_spec(r =>
+    ensures
+        same_says(part, r),
+    decreases part,
+)]
+fn moved(part: Part, by: usize) -> Part {
+    let at = ByteSpan {
+        start: part.at.start.saturating_add(by),
+        end: part.at.end.saturating_add(by),
+    };
+    let says = match part.says {
+        Says::Or(of) => Says::Or(all_moved(of, by)),
+        Says::And(of) => Says::And(all_moved(of, by)),
+        Says::Not(of) => Says::Not(Box::new(moved(*of, by))),
+        Says::Nested(path, of) => Says::Nested(path, Box::new(moved(*of, by))),
+        Says::Range(name, order, value) => Says::Range(name, order, value),
+        Says::Value(name, value) => Says::Value(name, value),
+    };
+    Part { at, says }
 }
 
-/// The parts of a chain of one connective, whatever its parentheses.
+/// The same of each of some.
+#[verus_spec(r =>
+    ensures
+        r@.len() == of@.len(),
+        forall|i: int| 0 <= i < of@.len() ==> same_says(#[trigger] of@[i], r@[i]),
+    decreases of,
+)]
+fn all_moved(of: Vec<Part>, by: usize) -> Vec<Part> {
+    let mut all = Vec::with_capacity(of.len());
+    #[cfg_attr(verus_keep_ghost, verus_spec(iter =>
+        invariant
+            iter.seq() == of@,
+            all@.len() == iter.index(),
+            forall|i: int| 0 <= i < all@.len() ==> same_says(#[trigger] of@[i], all@[i]),
+    ))]
+    for part in of {
+        proof! { lemma_element(of, iter.index() as int); }
+        all.push(moved(part, by));
+    }
+    all
+}
+
+/// The parts of a chain of one connective, whatever its parentheses: each is
+/// within the part, or is the part where that is no such chain.
+#[verus_spec(
+    ensures
+        old(out)@.len() <= final(out)@.len(),
+        forall|i: int| 0 <= i < old(out)@.len() ==> #[trigger] final(out)@[i] == old(out)@[i],
+        forall|i: int| old(out)@.len() <= i < final(out)@.len() ==> if linked(*part, all) is Some {
+            inside(*part, *(#[trigger] final(out)@[i]))
+        } else {
+            *final(out)@[i] == *part
+        },
+    decreases *part,
+)]
 fn chain<'p>(part: &'p Part, all: bool, out: &mut Vec<&'p Part>) {
-    match &part.says {
-        Says::And(of) if all => of.iter().for_each(|p| chain(p, all, out)),
-        Says::Or(of) if !all => of.iter().for_each(|p| chain(p, all, out)),
-        _ => out.push(part),
+    let of = match &part.says {
+        Says::And(of) if all => of,
+        Says::Or(of) if !all => of,
+        _ => {
+            out.push(part);
+            return;
+        }
+    };
+    proof_decl! { let ghost first = out@; }
+    #[cfg_attr(verus_keep_ghost, verus_spec(iter =>
+        invariant
+            iter.seq() == of@.map_values(|p: Part| &p),
+            linked(*part, all) == Some(*of),
+            first.len() <= out@.len(),
+            forall|i: int| 0 <= i < first.len() ==> #[trigger] out@[i] == first[i],
+            forall|i: int| first.len() <= i < out@.len() ==> inside(*part, *(#[trigger] out@[i])),
+    ))]
+    for below in of {
+        proof! {
+            lemma_element(*of, iter.index() as int);
+            assert(*below == of@[iter.index() as int]);
+        }
+        chain(below, all, out);
     }
 }
 
+#[verus_spec(r =>
+    ensures
+        linked(*part, all) is Some ==> forall|i: int| 0 <= i < r@.len() ==> inside(*part, *(#[trigger] r@[i])),
+)]
 fn parts(part: &Part, all: bool) -> Vec<&Part> {
     let mut out = Vec::new();
     chain(part, all, &mut out);
@@ -335,6 +630,11 @@ fn parts(part: &Part, all: bool) -> Vec<&Part> {
 }
 
 /// Tells the session of every connective in a query.
+#[verus_spec(
+    ensures
+        final(s).named() == old(s).named(),
+    decreases *part,
+)]
 fn connectives(s: &mut Session<'_>, part: &Part) {
     let (what, of) = match &part.says {
         Says::And(_) => (Connective::All, parts(part, true)),
@@ -343,10 +643,23 @@ fn connectives(s: &mut Session<'_>, part: &Part) {
         Says::Nested(_, of) => return connectives(s, of),
         Says::Range(..) | Says::Value(..) => return,
     };
-    let places: Vec<ByteSpan> = of.iter().map(|p| p.at).collect();
+    proof! {
+        assert forall|i: int| 0 <= i < of@.len() implies inside(*part, *(#[trigger] of@[i])) by {}
+    }
+    let mut places: Vec<ByteSpan> = Vec::with_capacity(of.len());
+    #[cfg_attr(verus_keep_ghost, verus_spec())]
+    for one in &of {
+        places.push(one.at);
+    }
     s.connective(part.at, what, &places);
-    for part in of {
-        connectives(s, part);
+    proof_decl! { let ghost named = s.named(); }
+    #[cfg_attr(verus_keep_ghost, verus_spec(iter =>
+        invariant
+            s.named() == named,
+            forall|i: int| 0 <= i < iter.seq().len() ==> inside(*part, *(#[trigger] iter.seq()[i])),
+    ))]
+    for below in of {
+        connectives(s, below);
     }
 }
 
@@ -514,32 +827,12 @@ fn split(name: &str) -> Vec<String> {
     out
 }
 
-verus! {
-
-/// Every value of the row.
-proof fn lemma_row_worth(w: World, of: Term, at: Scope)
-    requires
-        forall|x: means::Term| #[trigger] says_term(of.formal(), x) ==> x == means::Term::Row,
-    ensures
-        worth(w, of, at, every_value(at.row)),
-{
-    assert forall|x: means::Term| #[trigger] says_term(of.formal(), x) implies gives(
-        w,
-        x,
-        at,
-        every_value(at.row),
-    ) by {
-        lemma_row_gives(w, at);
-    }
-}
-
-} // verus!
 /// Whether a term has a value.
 #[verus_spec(r =>
     ensures
         forall|w: World, at: Scope, v: Value| #[trigger] worth(w, *of, at, v) ==> true_when(w, r, at, there(v)),
 )]
-fn is_there(of: &Term) -> Predicate {
+pub(crate) fn is_there(of: &Term) -> Predicate {
     let r = Predicate::present(of.again());
     proof! {
         assert forall|w: World, at: Scope, v: Value| #[trigger] worth(w, *of, at, v) implies true_when(w, r, at, there(v)) by {
@@ -647,39 +940,111 @@ fn wild_only(of: &Written) -> bool {
     of.pieces.len() > 1
 }
 
-/// A text with its wildcards.
+/// Whether a character of a literal is written after a `\\`.
 #[verus_spec(r =>
     ensures
-        r@ == starred(of@),
+        r == meaning::marked_off(c, quoted, escaped),
 )]
-fn joined(of: &[String]) -> String {
+const fn marked_off(c: char, quoted: bool, escaped: bool) -> bool {
+    c == '\\'
+        || c == '"'
+        || !quoted
+            && (c == '*'
+                || c == '('
+                || c == ')'
+                || c == ':'
+                || c == '<'
+                || c == '>'
+                || c == '{'
+                || c == '}'
+                || c == '?' && escaped)
+}
+
+/// A text of a literal, as the query writes it, after what there is.
+#[verus_spec(
+    ensures
+        final(out)@ == old(out)@ + meaning::written(text@, quoted, escaped),
+)]
+fn write(out: &mut String, text: &str, quoted: bool, escaped: bool) {
+    proof_decl! { let ghost before = out@; }
+    proof! {
+        assert(text@.take(0) =~= Seq::empty());
+        assert(before + Seq::<char>::empty() =~= before);
+    }
+    #[cfg_attr(verus_keep_ghost, verus_spec(iter =>
+        invariant
+            iter.seq() == text@,
+            out@ == before + meaning::written(text@.take(iter.index() as int), quoted, escaped),
+    ))]
+    for c in text.chars() {
+        proof_decl! { let ghost (n, done) = (iter.index() as int, out@); }
+        if marked_off(c, quoted, escaped) {
+            out.push('\\');
+        }
+        out.push(c);
+        proof! {
+            let now = text@.take(n + 1);
+            assert(now.drop_last() =~= text@.take(n));
+            assert(now.last() == c);
+            assert(out@ =~= before + meaning::written(now, quoted, escaped));
+        }
+    }
+    proof! { assert(text@.take(text@.len() as int) =~= text@); }
+}
+
+/// A literal as a box has it: as the query would write it.
+#[verus_spec(r =>
+    ensures
+        r@ == shows(*of),
+)]
+fn shown(of: &Written) -> String {
     let mut out = String::new();
+    if of.quoted {
+        out.push('"');
+    }
+    proof_decl! {
+        let ghost head = out@;
+        let ghost (all, quoted, escaped) = (of.pieces@, of.quoted, of.escaped);
+    }
     let mut i = 0;
+    proof! {
+        assert(all.take(0) =~= Seq::empty());
+        assert(head + Seq::<char>::empty() =~= head);
+    }
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
-            i <= of.len(),
-            out@ == starred(of@.take(i as int)),
-        decreases of.len() - i
+            i <= of.pieces.len(),
+            all == of.pieces@,
+            quoted == of.quoted,
+            escaped == of.escaped,
+            out@ == head + meaning::starred(all.take(i as int), quoted, escaped),
+        decreases of.pieces.len() - i
     ))]
-    while i < of.len() {
+    while i < of.pieces.len() {
         proof_decl! { let ghost before = out@; }
         if i > 0 {
             out.push('*');
         }
-        out.push_str(&of[i]);
+        write(&mut out, &of.pieces[i], of.quoted, of.escaped);
         proof! {
-            let now = of@.take(i + 1);
-            assert(now.drop_last() =~= of@.take(i as int));
-            assert(now.last() == of@[i as int]);
+            let now = all.take(i + 1);
+            let one = meaning::written(all[i as int]@, quoted, escaped);
+            assert(now.drop_last() =~= all.take(i as int));
+            assert(now.last() == all[i as int]);
             if i == 0 {
-                assert(out@ =~= now[0]@);
+                assert(out@ =~= head + one);
             } else {
-                assert(out@ =~= before + seq!['*'] + now.last()@);
+                assert(out@ =~= before + seq!['*'] + one);
+                assert(out@ =~= head + meaning::starred(now, quoted, escaped));
             }
         }
         i += 1;
     }
-    proof! { assert(of@.take(of@.len() as int) =~= of@); }
+    proof! { assert(all.take(all.len() as int) =~= all); }
+    if of.quoted {
+        out.push('"');
+    }
+    proof! { assert(out@ =~= shows(*of)); }
     out
 }
 
@@ -688,7 +1053,7 @@ fn joined(of: &[String]) -> String {
     ensures
         r == (a@ == b@),
 )]
-fn same(a: &str, b: &str) -> bool {
+pub(crate) fn same(a: &str, b: &str) -> bool {
     a == b
 }
 
@@ -741,14 +1106,42 @@ fn element_of(depth: usize) -> String {
     ensures
         forall|p: means::Predicate| #[trigger] says(r.formal(), p) ==> box_of(p, name@, args@),
 )]
-fn boxed(name: &str, args: Vec<Term>) -> Predicate {
+pub(crate) fn boxed(name: &str, args: Vec<Term>) -> Predicate {
     Predicate::settle(Predicate::truth(pure(name, args)))
+}
+
+/// A box of a whole clause that the event and these terms decide: it holds where
+/// the vendor says so of the event, each column by its name, and their values.
+#[verus_spec(r =>
+    ensures
+        forall|w: World, at: Scope, values: Seq<Value>|
+            #![trigger each_worth(w, args@, at, values)]
+            admits(w.module, w.env) && each_worth(w, args@, at, values) ==> true_when(
+                w,
+                r,
+                at,
+                says_so(w.env, name@, of_event(at.row, values)),
+            ),
+)]
+pub(crate) fn boxed_of_event(name: &str, args: Vec<Term>) -> Predicate {
+    proof_decl! { let ghost given = args@; }
+    let r = Predicate::settle(Predicate::truth(pure_of_event(name, args)));
+    proof! {
+        assert forall|w: World, at: Scope, values: Seq<Value>|
+            #![trigger each_worth(w, given, at, values)]
+            admits(w.module, w.env) && each_worth(w, given, at, values) implies true_when(w, r, at, says_so(w.env, name@, of_event(at.row, values))) by {
+            assert forall|p: means::Predicate| #[trigger] says(r.formal(), p) implies tells(w, p, at, says_so(w.env, name@, of_event(at.row, values))) by {
+                lemma_box_of_event(w, at, p, name@, given, values);
+            }
+        }
+    }
+    r
 }
 
 verus! {
 
 /// Whether a plan is every event of some indices.
-spec fn reads_all(p: means::Plan, names: Seq<Seq<char>>) -> bool {
+pub(crate) open(crate) spec fn reads_all(p: means::Plan, names: Seq<Seq<char>>) -> bool {
     p matches means::Plan::Source { names: of, clock, window } && of == names && clock
         == means::Choice::Set(Clock::Time) && window is Run
 }
@@ -1164,8 +1557,8 @@ impl Lower<'_, '_> {
         let Some(name) = self.named(path) else {
             // The connectives in it have to be kept.
             let of = self.clause(of, within);
-            proof_with! {Ghost(part), Ghost(within)}
-            let r = self.unnamed(path, of);
+            proof_with! {Ghost(part)}
+            let r = self.unnamed(path, of, within);
             return r;
         };
         let field = self.field(name, within);
@@ -1292,28 +1685,25 @@ impl Lower<'_, '_> {
 
     /// The clauses of a path that has a wildcard.
     #[verus_spec(r =>
-        with Ghost(part): Ghost<Part>, Ghost(within): Ghost<Option<Within<'_>>>
+        with Ghost(part): Ghost<Part>
         requires
             part.says matches Says::Nested(name, inner) && name == *path && self.right_one(within, of, *inner),
             one_field(self.reader, *path) is None,
         ensures
             self.right_one(within, r, part),
     )]
-    fn unnamed(&self, path: &Written, of: Predicate) -> Predicate {
+    fn unnamed(&self, path: &Written, of: Predicate, within: Option<Within<'_>>) -> Predicate {
         // The connectives in it have to be kept.
-        let (name, meets) = (
-            Term::text(&joined(&path.pieces)),
-            Term::bool(Predicate::settle(of)),
-        );
+        let (name, meets) = (Term::text(&shown(path)), Term::bool(Predicate::settle(of)));
         proof_decl! { let ghost args = seq![name, meets]; }
-        let r = boxed("nested", vec![name, meets]);
+        let r = self.asked_of_event("nested", vec![name, meets], within);
         proof! {
             assert forall|q: Asked, w: World, at: Scope, p: means::Predicate|
                 #![trigger self.fits(within, q, w, at), says(r.formal(), p)]
                 self.fits(within, q, w, at) && says(r.formal(), p) implies tells(w, p, at, holds(q, part)) by {
                 let inner = *choose|inner: Box<Part>| part.says == Says::Nested(*path, inner);
                 assert(self.right_one(within, of, inner));
-                let (written, holds) = (Value::Str(starred(path.pieces@)), holds(q, inner));
+                let (written, holds) = (Value::Str(shows(*path)), holds(q, inner));
                 assert(worth(w, name, at, written)) by {
                     assert forall|x: means::Term| #[trigger] says_term(name.formal(), x) implies gives(w, x, at, written) by {
                         lemma_plain_gives(w, x, at, written);
@@ -1327,8 +1717,7 @@ impl Lower<'_, '_> {
                         lemma_settled_gives(w, own, at, holds);
                     }
                 }
-                assert(args.len() == 2);
-                lemma_box_of(w, at, p, "nested"@, args, seq![written, Value::Bool(holds)]);
+                assert(each_worth(w, args, at, seq![written, Value::Bool(holds)]));
             }
         }
         r
@@ -1356,25 +1745,35 @@ impl Lower<'_, '_> {
             None
         };
         let Some(field) = field else {
-            let (of, written) = (
-                Term::text(&joined(&name.pieces)),
-                Term::text(&joined(&value.pieces)),
-            );
+            let (of, written) = (Term::text(&shown(name)), Term::text(&shown(value)));
             proof_decl! { let ghost args = seq![of, written]; }
-            let r = boxed(sign.sign(), vec![of, written]);
+            let r = self.asked_of_event(sign.sign(), vec![of, written], within);
             proof! {
                 assert forall|q: Asked, w: World, at: Scope, p: means::Predicate|
                     #![trigger self.fits(within, q, w, at), says(r.formal(), p)]
                     self.fits(within, q, w, at) && says(r.formal(), p) implies tells(w, p, at, holds(q, part)) by {
-                    let (a, b) = (starred(name.pieces@), starred(value.pieces@));
+                    let (a, b) = (shows(*name), shows(*value));
                     lemma_text_worth(w, of, at, a);
                     lemma_text_worth(w, written, at, b);
-                    lemma_box_of(w, at, p, sign_of(sign), args, seq![Value::Str(a), Value::Str(b)]);
+                    assert(each_worth(w, args, at, seq![Value::Str(a), Value::Str(b)]));
                 }
             }
             return r;
         };
         let of = self.field(field, within);
+        if matches!(of.mapped, Mapped::Other) {
+            let r = self.asked_by_name(sign.sign(), &of, value, within);
+            proof! {
+                assert forall|q: Asked, w: World, at: Scope, p: means::Predicate|
+                    #![trigger self.fits(within, q, w, at), says(r.formal(), p)]
+                    self.fits(within, q, w, at) && says(r.formal(), p) implies tells(w, p, at, holds(q, part)) by {
+                    assert(whole_name(within, field@) == full(q, field@));
+                    assert(self.reads(q, w));
+                    assert(true_when(w, r, at, event_says(q, sign_of(sign), seq![Value::Str(of.name@), Value::Str(shows(*value))])));
+                }
+            }
+            return r;
+        }
         let r = self.ranges(&of, sign, value);
         proof! {
             assert forall|q: Asked, w: World, at: Scope, p: means::Predicate|
@@ -1390,11 +1789,82 @@ impl Lower<'_, '_> {
         r
     }
 
+    /// What only the index can say of the document: it is asked of the event, then
+    /// of these terms, and of the element where the clause is in one.
+    #[verus_spec(r =>
+        ensures
+            forall|q: Asked, w: World, at: Scope, values: Seq<Value>|
+                #![trigger self.fits(within, q, w, at), each_worth(w, args@, at, values)]
+                self.fits(within, q, w, at) && each_worth(w, args@, at, values) ==> true_when(w, r, at, event_says(q, name@, values)),
+    )]
+    fn asked_of_event(&self, name: &str, args: Vec<Term>, within: Option<Within<'_>>) -> Predicate {
+        proof_decl! { let ghost given = args@; }
+        let mut args = args;
+        if let Some(one) = within {
+            args.push(Term::element(one.element));
+        }
+        proof_decl! { let ghost all = args@; }
+        let r = boxed_of_event(name, args);
+        proof! {
+            assert forall|q: Asked, w: World, at: Scope, values: Seq<Value>|
+                #![trigger self.fits(within, q, w, at), each_worth(w, given, at, values)]
+                self.fits(within, q, w, at) && each_worth(w, given, at, values) implies true_when(w, r, at, event_says(q, name@, values)) by {
+                let more = values + element(q);
+                assert(each_worth(w, all, at, more)) by {
+                    assert forall|i: int| 0 <= i < all.len() implies plainly((#[trigger] all[i]).formal()) && worth(w, all[i], at, more[i]) by {
+                        if i < given.len() {
+                            assert(all[i] == given[i]);
+                            assert(more[i] == values[i]);
+                        } else {
+                            let one = within->0;
+                            assert forall|x: means::Term| #[trigger] says_term(all[i].formal(), x) implies gives(w, x, at, q.of) by {
+                                lemma_plain_gives(w, means::Term::Element(one.element@), at, q.of);
+                            }
+                        }
+                    }
+                }
+                assert(of_event(at.row, more) == seq![event(q.row)] + (values + element(q)));
+            }
+        }
+        r
+    }
+
+    /// A clause of a field that the event has no column for: the index is told its
+    /// name.
+    #[verus_spec(r =>
+        ensures
+            forall|q: Asked, w: World, at: Scope|
+                #![trigger self.fits(within, q, w, at)]
+                self.fits(within, q, w, at) ==> true_when(w, r, at, event_says(q, op@, seq![Value::Str(field.name@), Value::Str(shows(*value))])),
+    )]
+    fn asked_by_name(
+        &self,
+        op: &str,
+        field: &Field,
+        value: &Written,
+        within: Option<Within<'_>>,
+    ) -> Predicate {
+        let (name, written) = (Term::text(&field.name), Term::text(&shown(value)));
+        proof_decl! { let ghost args = seq![name, written]; }
+        let r = self.asked_of_event(op, vec![name, written], within);
+        proof! {
+            assert forall|q: Asked, w: World, at: Scope|
+                #![trigger self.fits(within, q, w, at)]
+                self.fits(within, q, w, at) implies true_when(w, r, at, event_says(q, op@, seq![Value::Str(field.name@), Value::Str(shows(*value))])) by {
+                lemma_text_worth(w, name, at, field.name@);
+                lemma_text_worth(w, written, at, shows(*value));
+                assert(each_worth(w, args, at, seq![Value::Str(field.name@), Value::Str(shows(*value))]));
+            }
+        }
+        r
+    }
+
     /// Whether a field has a value before or after a text.
     #[verus_spec(r =>
         requires
             plainly(field.of.formal()),
             value.pieces@.len() == 1,
+            !(field.mapped is Other),
         ensures
             forall|q: Asked, w: World, at: Scope, v: Value|
                 #![trigger self.reads(q, w), worth(w, field.of, at, v)]
@@ -1404,25 +1874,31 @@ impl Lower<'_, '_> {
         let text = &value.pieces[0];
         if same(text, "null") && !value.quoted && matches!(self.reader, Reader::Kibana) {
             // A range without an end, which every value is in.
-            return self.bound(field, order, text);
+            return self.bound(field, order, value);
         }
         match field.mapped {
-            // A `wildcard` field leaves out the bound itself.
             Mapped::Value(ty, words) => {
-                if matches!(ty, Ty::Text) && words && !ascii(text)
+                // A `wildcard` field mistakes a bound that is not ASCII, or has no
+                // end above it; a number past those of its type fails the search,
+                // and a `float` keeps 24 bits of one.
+                if matches!(ty, Ty::Text)
+                    && words
+                    && (!ascii(text)
+                        || matches!(order, Order::Gt | Order::Ge) && is_wildcard(&field.name))
                     || matches!(ty, Ty::Int | Ty::Long) && beyond(text)
+                    || matches!(ty, Ty::Double) && many_digits(text)
                 {
-                    // One past the numbers of its type fails the search.
-                    self.bound(field, order, text)
+                    self.bound(field, order, value)
                 } else {
                     self.compared(field, ty, order, text, value.quoted)
                 }
             }
+            Mapped::Unknown if beyond(text) || odd_address(text) => self.bound(field, order, value),
             Mapped::Unknown => {
                 let why = unknown("mapping", &field.name);
                 let (one, other) = (
                     self.compared(field, Ty::Unknown, order, text, value.quoted),
-                    self.bound(field, order, text),
+                    self.bound(field, order, value),
                 );
                 let r = Predicate::open(&why, one, other);
                 proof! {
@@ -1431,12 +1907,12 @@ impl Lower<'_, '_> {
                         self.reads(q, w) && worth(w, field.of, at, v) implies true_when(w, r, at, meaning::ranges(q, field.name@, v, field.mapped, order, *value)) by {
                         lemma_either(w, r, at, why, one, other,
                             meaning::ordered(q, field.name@, v, Ty::Unknown, order, text@, value.quoted),
-                            index_says(q, sign_of(order), seq![v, Value::Str(text@)]));
+                            index_says(q, sign_of(order), seq![v, Value::Str(shows(*value))]));
                     }
                 }
                 r
             }
-            Mapped::Words | Mapped::Rounded | Mapped::Other => self.bound(field, order, text),
+            Mapped::Words | Mapped::Rounded | Mapped::Other => self.bound(field, order, value),
         }
     }
 
@@ -1447,20 +1923,21 @@ impl Lower<'_, '_> {
         ensures
             forall|q: Asked, w: World, at: Scope, v: Value|
                 #![trigger self.reads(q, w), worth(w, field.of, at, v)]
-                self.reads(q, w) && worth(w, field.of, at, v) ==> true_when(w, r, at, index_says(q, sign_of(order), seq![v, Value::Str(text@)])),
+                self.reads(q, w) && worth(w, field.of, at, v) ==> true_when(w, r, at, index_says(q, sign_of(order), seq![v, Value::Str(shows(*value))])),
     )]
-    fn bound(&self, field: &Field, order: Order, text: &str) -> Predicate {
-        let (of, written) = (field.of.again(), Term::text(text));
+    fn bound(&self, field: &Field, order: Order, value: &Written) -> Predicate {
+        let (of, written) = (field.of.again(), Term::text(&shown(value)));
         proof_decl! { let ghost args = seq![of, written]; }
         let r = boxed(order.sign(), vec![of, written]);
         proof! {
             assert forall|q: Asked, w: World, at: Scope, v: Value|
                 #![trigger self.reads(q, w), worth(w, field.of, at, v)]
-                self.reads(q, w) && worth(w, field.of, at, v) implies true_when(w, r, at, index_says(q, sign_of(order), seq![v, Value::Str(text@)])) by {
+                self.reads(q, w) && worth(w, field.of, at, v) implies true_when(w, r, at, index_says(q, sign_of(order), seq![v, Value::Str(shows(*value))])) by {
+                let text = shows(*value);
                 assert(worth(w, of, at, v));
-                lemma_text_worth(w, written, at, text@);
-                assert forall|p: means::Predicate| #[trigger] says(r.formal(), p) implies tells(w, p, at, index_says(q, sign_of(order), seq![v, Value::Str(text@)])) by {
-                    lemma_box_of(w, at, p, sign_of(order), args, seq![v, Value::Str(text@)]);
+                lemma_text_worth(w, written, at, text);
+                assert forall|p: means::Predicate| #[trigger] says(r.formal(), p) implies tells(w, p, at, index_says(q, sign_of(order), seq![v, Value::Str(text)])) by {
+                    lemma_box_of(w, at, p, sign_of(order), args, seq![v, Value::Str(text)]);
                 }
             }
         }
@@ -1478,7 +1955,22 @@ impl Lower<'_, '_> {
     )]
     fn compared(&self, field: &Field, ty: Ty, order: Order, text: &str, quoted: bool) -> Predicate {
         let version = unknown("version", &field.name);
-        let (is, readings) = literal(text, quoted, ty);
+        let (is, mut readings) = literal(text, quoted, ty);
+        // A field of unknown mapping may be a version, also beside one part.
+        if matches!(ty, Ty::Unknown) && one_part(text) {
+            proof_decl! { let ghost made = readings@; }
+            readings.push(Reading::Version);
+            proof! {
+                let of = stands_for(literal_of(text@, quoted, ty), ty);
+                reveal(stands);
+                assert(all_stand(made, of));
+                assert forall|i: int| 0 <= i < readings@.len() implies stands(#[trigger] readings@[i], of.push(Stands::Version)[i]) by {
+                    if i < made.len() {
+                        assert(readings@[i] == made[i]);
+                    }
+                }
+            }
+        }
         proof_decl! { let ghost given = readings@; }
         let of = field.val(ty);
         let r = ordered(&of, order, &is, readings, &version);
@@ -1486,7 +1978,7 @@ impl Lower<'_, '_> {
             assert forall|q: Asked, w: World, at: Scope, v: Value|
                 #![trigger self.reads(q, w), worth(w, field.of, at, v)]
                 self.reads(q, w) && worth(w, field.of, at, v) implies true_when(w, r, at, meaning::ordered(q, field.name@, v, ty, order, text@, quoted)) by {
-                assert(all_stand(given, stands_for(literal_of(text@, quoted, ty), ty)));
+                assert(all_stand(given, meaning::bound_of(literal_of(text@, quoted, ty), ty, text@)));
                 assert(worth(w, of.term, at, v));
             }
         }
@@ -1529,42 +2021,52 @@ impl Lower<'_, '_> {
                     }
                     return r;
                 }
-                let (row, written) = (Term::row(), Term::text(&joined(&value.pieces)));
-                proof_decl! { let ghost args = seq![row, written]; }
-                let r = boxed("multi_match", vec![row, written]);
+                let written = Term::text(&shown(value));
+                let args = vec![written];
+                proof_decl! { let ghost given = args@; }
+                let r = self.asked_of_event("multi_match", args, within);
                 proof! {
                     assert forall|q: Asked, w: World, at: Scope, p: means::Predicate|
                         #![trigger self.fits(within, q, w, at), says(r.formal(), p)]
                         self.fits(within, q, w, at) && says(r.formal(), p) implies tells(w, p, at, holds(q, part)) by {
-                        let text = Value::Str(starred(value.pieces@));
-                        lemma_row_worth(w, row, at);
-                        lemma_text_worth(w, written, at, starred(value.pieces@));
-                        lemma_box_of(w, at, p, "multi_match"@, args, seq![every_value(at.row), text]);
+                        lemma_text_worth(w, written, at, shows(*value));
+                        assert(each_worth(w, given, at, seq![Value::Str(shows(*value))]));
+                        assert(holds(q, part) == event_says(q, "multi_match"@, seq![Value::Str(shows(*value))]));
                     }
                 }
                 return r;
             }
         };
         let Some(field) = self.named(named) else {
-            let (of, written) = (
-                Term::text(&joined(&named.pieces)),
-                Term::text(&joined(&value.pieces)),
-            );
+            let (of, written) = (Term::text(&shown(named)), Term::text(&shown(value)));
             proof_decl! { let ghost args = seq![of, written]; }
-            let r = boxed("fields", vec![of, written]);
+            let r = self.asked_of_event("fields", vec![of, written], within);
             proof! {
                 assert forall|q: Asked, w: World, at: Scope, p: means::Predicate|
                     #![trigger self.fits(within, q, w, at), says(r.formal(), p)]
                     self.fits(within, q, w, at) && says(r.formal(), p) implies tells(w, p, at, holds(q, part)) by {
-                    let (a, b) = (starred(named.pieces@), starred(value.pieces@));
+                    let (a, b) = (shows(*named), shows(*value));
                     lemma_text_worth(w, of, at, a);
                     lemma_text_worth(w, written, at, b);
-                    lemma_box_of(w, at, p, "fields"@, args, seq![Value::Str(a), Value::Str(b)]);
+                    assert(each_worth(w, args, at, seq![Value::Str(a), Value::Str(b)]));
                 }
             }
             return r;
         };
         let of = self.field(field, within);
+        if matches!(of.mapped, Mapped::Other) {
+            let r = self.asked_by_name(":", &of, value, within);
+            proof! {
+                assert forall|q: Asked, w: World, at: Scope, p: means::Predicate|
+                    #![trigger self.fits(within, q, w, at), says(r.formal(), p)]
+                    self.fits(within, q, w, at) && says(r.formal(), p) implies tells(w, p, at, holds(q, part)) by {
+                    assert(whole_name(within, field@) == full(q, field@));
+                    assert(self.reads(q, w));
+                    assert(true_when(w, r, at, event_says(q, ":"@, seq![Value::Str(of.name@), Value::Str(shows(*value))])));
+                }
+            }
+            return r;
+        }
         let r = self.has(&of, value);
         proof! {
             assert forall|q: Asked, w: World, at: Scope, p: means::Predicate|
@@ -1584,6 +2086,7 @@ impl Lower<'_, '_> {
     #[verus_spec(r =>
         requires
             plainly(field.of.formal()),
+            !(field.mapped is Other),
         ensures
             forall|q: Asked, w: World, at: Scope, v: Value|
                 #![trigger self.reads(q, w), worth(w, field.of, at, v)]
@@ -1591,8 +2094,7 @@ impl Lower<'_, '_> {
     )]
     fn has(&self, field: &Field, value: &Written) -> Predicate {
         let any = !value.quoted && wild_only(value);
-        if matches!(field.mapped, Mapped::Other) || matches!(field.mapped, Mapped::Rounded) && !any
-        {
+        if matches!(field.mapped, Mapped::Rounded) && !any {
             return self.asked(field, value);
         }
         if any {
@@ -1655,17 +2157,17 @@ impl Lower<'_, '_> {
         ensures
             forall|q: Asked, w: World, at: Scope, v: Value|
                 #![trigger self.reads(q, w), worth(w, field.of, at, v)]
-                self.reads(q, w) && worth(w, field.of, at, v) ==> true_when(w, r, at, index_says(q, ":"@, seq![v, Value::Str(starred(value.pieces@))])),
+                self.reads(q, w) && worth(w, field.of, at, v) ==> true_when(w, r, at, meaning::asked(q, v, *value)),
     )]
     fn asked(&self, field: &Field, value: &Written) -> Predicate {
-        let (of, written) = (field.of.again(), Term::text(&joined(&value.pieces)));
+        let (of, written) = (field.of.again(), Term::text(&shown(value)));
         proof_decl! { let ghost args = seq![of, written]; }
         let r = boxed(":", vec![of, written]);
         proof! {
             assert forall|q: Asked, w: World, at: Scope, v: Value|
                 #![trigger self.reads(q, w), worth(w, field.of, at, v)]
-                self.reads(q, w) && worth(w, field.of, at, v) implies true_when(w, r, at, index_says(q, ":"@, seq![v, Value::Str(starred(value.pieces@))])) by {
-                let text = starred(value.pieces@);
+                self.reads(q, w) && worth(w, field.of, at, v) implies true_when(w, r, at, meaning::asked(q, v, *value)) by {
+                let text = shows(*value);
                 assert(worth(w, of, at, v));
                 lemma_text_worth(w, written, at, text);
                 assert forall|p: means::Predicate| #[trigger] says(r.formal(), p) implies tells(w, p, at, index_says(q, ":"@, seq![v, Value::Str(text)])) by {
@@ -1693,9 +2195,14 @@ impl Lower<'_, '_> {
             // is escaped as itself.
             return self.asked(field, value);
         }
+        // Kibana asks for the whole pattern; only `KQL()` cuts it at its spaces.
+        let cut = matches!(self.reader, Reader::Elasticsearch) && spaced(&value.pieces);
         match field.mapped {
             Mapped::Value(Ty::Text, words) => {
-                if words && spaced(&value.pieces) {
+                if words && !is_wildcard(&field.name) && starred_within(&value.pieces) {
+                    // A `constant_keyword` field takes an escaped `*` as a wildcard.
+                    self.asked(field, value)
+                } else if words && cut {
                     self.like_each(field, value)
                 } else {
                     pattern::like(&field.of, &value.pieces)
@@ -1704,7 +2211,7 @@ impl Lower<'_, '_> {
             Mapped::Words => self.like_words(field, value),
             Mapped::Unknown => {
                 let whole = pattern::like(&field.of, &value.pieces);
-                let kept = if spaced(&value.pieces) {
+                let kept = if cut {
                     let (why, each) = (
                         unknown("patterns", &field.name),
                         self.like_each(field, value),
@@ -1730,7 +2237,7 @@ impl Lower<'_, '_> {
                     assert forall|q: Asked, w: World, at: Scope, v: Value|
                         #![trigger self.reads(q, w), worth(w, field.of, at, v)]
                         self.reads(q, w) && worth(w, field.of, at, v) implies true_when(w, r, at, meaning::like(q, field.name@, v, field.mapped, *value)) by {
-                        let one = if meaning::spaced(views(value.pieces@)) && second(w.env, undecided("patterns"@, field.name@)) { meaning::like_each(q, v, *value) } else { is_like(v, views(value.pieces@)) };
+                        let one = if q.reader is Elasticsearch && meaning::spaced(views(value.pieces@)) && second(w.env, undecided("patterns"@, field.name@)) { meaning::like_each(q, v, *value) } else { is_like(v, views(value.pieces@)) };
                         lemma_either(w, r, at, why, kept, words, one, meaning::like_words(q, v, *value));
                     }
                 }
@@ -1740,7 +2247,8 @@ impl Lower<'_, '_> {
         }
     }
 
-    /// Whether a value is like a word of a pattern, each a pattern of its own.
+    /// Whether a value is like a word of a pattern, each a pattern of its own, as
+    /// `KQL()` reads it.
     #[verus_spec(r =>
         requires
             plainly(field.of.formal()),
@@ -1754,6 +2262,7 @@ impl Lower<'_, '_> {
         if operators(&words) {
             return self.asked(field, value);
         }
+        let words = grouped(words);
         let mut all: Vec<Predicate> = Vec::new();
         let mut i = 0;
         #[cfg_attr(verus_keep_ghost, verus_spec(
@@ -1821,6 +2330,9 @@ impl Lower<'_, '_> {
             }
             let one = if word.len() == 1 {
                 words::found(&field.of, &word[0], false)
+            } else if word.len() == 2 && empty(&word[0]) && empty(&word[1]) {
+                // A part that is one `*` asks for a value.
+                is_there(&field.of)
             } else {
                 match words::like(&field.of, word) {
                     Some(one) => one,
@@ -1859,7 +2371,7 @@ impl Lower<'_, '_> {
         let text = &value.pieces[0];
         match field.mapped {
             Mapped::Words => words::found(&field.of, text, value.quoted),
-            Mapped::Value(ty, _) => {
+            Mapped::Value(ty, words) => {
                 if matches!(ty, Ty::Int | Ty::Long) && beyond(text) {
                     // No whole number is.
                     let r = Predicate::literal(Truth::False);
@@ -1870,6 +2382,19 @@ impl Lower<'_, '_> {
                     }
                     return r;
                 }
+                // A `constant_keyword` field takes a `*` as a wildcard, also between
+                // quotes.
+                if matches!(ty, Ty::Text)
+                    && words
+                    && !is_wildcard(&field.name)
+                    && has_char(text, '*')
+                {
+                    return self.asked(field, value);
+                }
+                // A `float` keeps 24 bits of a number.
+                if matches!(ty, Ty::Double) && many_digits(text) && !no_number(text) {
+                    return self.asked(field, value);
+                }
                 let drops = matches!(self.reader, Reader::Elasticsearch)
                     && !value.quoted
                     && never(text, ty);
@@ -1877,16 +2402,19 @@ impl Lower<'_, '_> {
             }
             _ => {
                 let why = unknown("mapping", &field.name);
-                let exact = self.equals(field, Ty::Unknown, text, value.quoted, false);
+                let exact = if odd_address(text) {
+                    self.asked(field, value)
+                } else {
+                    self.equals(field, Ty::Unknown, text, value.quoted, false)
+                };
                 let words = words::found(&field.of, text, value.quoted);
                 let r = Predicate::open(&why, exact, words);
                 proof! {
                     assert forall|q: Asked, w: World, at: Scope, v: Value|
                         #![trigger self.reads(q, w), worth(w, field.of, at, v)]
                         self.reads(q, w) && worth(w, field.of, at, v) implies true_when(w, r, at, meaning::same(q, field.name@, v, field.mapped, *value)) by {
-                        lemma_either(w, r, at, why, exact, words,
-                            meaning::equals(q, v, Ty::Unknown, text@, value.quoted, false),
-                            worded(q.env, q.own, v, text@, value.quoted));
+                        let one = if meaning::odd_address(text@) { meaning::asked(q, v, *value) } else { meaning::equals(q, v, Ty::Unknown, text@, value.quoted, false) };
+                        lemma_either(w, r, at, why, exact, words, one, worded(q.env, q.own, v, text@, value.quoted));
                     }
                 }
                 r
@@ -1985,7 +2513,7 @@ const fn order_of(order: reading::Order) -> Order {
     ensures
         r == meaning::ascii(text@),
 )]
-fn ascii(text: &str) -> bool {
+pub(crate) fn ascii(text: &str) -> bool {
     #[cfg_attr(verus_keep_ghost, verus_spec(iter =>
         invariant
             iter.seq() == text@,
@@ -2005,7 +2533,7 @@ fn ascii(text: &str) -> bool {
     ensures
         r == text@.contains(of),
 )]
-fn has_char(text: &str, of: char) -> bool {
+pub(crate) fn has_char(text: &str, of: char) -> bool {
     #[cfg_attr(verus_keep_ghost, verus_spec(iter =>
         invariant
             iter.seq() == text@,
@@ -2172,6 +2700,118 @@ pub(crate) fn beyond(text: &str) -> bool {
     let of = text.parse::<f64>().ok().filter(|_| digits);
     of.is_some_and(|of| !(-PAST..PAST).contains(&of))
         || text.parse::<i64>().is_err() && of == Some(-PAST)
+}
+
+/// Whether a text is digits alone: a version of one part.
+#[verus_spec(r =>
+    ensures
+        r == meaning::one_part(text@),
+)]
+pub(crate) fn one_part(text: &str) -> bool {
+    #[cfg_attr(verus_keep_ghost, verus_spec(iter =>
+        invariant
+            iter.seq() == text@,
+            forall|i: int| 0 <= i < iter.index() ==> crate::lucene::meaning::digit(#[trigger] text@[i]),
+    ))]
+    for c in text.chars() {
+        if !c.is_ascii_digit() {
+            proof! { assert(!crate::lucene::meaning::digit(text@[iter.index() as int])); }
+            return false;
+        }
+    }
+    text.chars().next().is_some()
+}
+
+/// Whether a text is an odd network that begins with an address. A path has a
+/// `/` too.
+// unproved(library): an address as std reads it
+#[verus_verify(external_body)]
+#[verus_spec(r =>
+    ensures
+        r == meaning::odd_address(text@),
+)]
+pub(crate) fn odd_address(text: &str) -> bool {
+    odd_network(text)
+        && text
+            .split_once('/')
+            .is_some_and(|(at, _)| at.parse::<std::net::IpAddr>().is_ok())
+}
+
+/// The words of a pattern as `KQL()` asks for them: those without a `*` that
+/// follow each other are one.
+#[verus_spec(r =>
+    ensures
+        deep(r@) == meaning::grouped(deep(words@)),
+)]
+fn grouped(words: Vec<Vec<String>>) -> Vec<Vec<String>> {
+    let mut out: Vec<Vec<String>> = Vec::new();
+    let mut run: Option<String> = None;
+    proof_decl! { let ghost all = deep(words@); }
+    proof! {
+        assert(all.take(0) =~= Seq::empty());
+        assert(deep(out@) =~= Seq::empty());
+    }
+    #[cfg_attr(verus_keep_ghost, verus_spec(iter =>
+        invariant
+            all == deep(iter.seq()),
+            run is Some <==> (iter.index() > 0 && all[iter.index() - 1].len() == 1),
+            meaning::grouped(all.take(iter.index() as int)) == with_run(deep(out@), run),
+    ))]
+    for word in words {
+        proof_decl! { let ghost (n, done, held) = (iter.index() as int, deep(out@), run); }
+        proof! {
+            assert(all.take(n + 1).drop_last() =~= all.take(n));
+            assert(all[n] == views(word@));
+            assert(all.take(n + 1).last() == all[n]);
+        }
+        if word.len() == 1 {
+            run = match run.take() {
+                Some(mut text) => {
+                    text.push(' ');
+                    text.push_str(&word[0]);
+                    Some(text)
+                }
+                None => Some(word[0].clone()),
+            };
+            proof! {
+                let text = run->Some_0;
+                assert(all[n][0] == word@[0]@);
+                if held is Some {
+                    let before = held->Some_0;
+                    assert(text@ =~= before@ + seq![' '] + word@[0]@);
+                    assert(with_run(done, held).drop_last() =~= done);
+                    assert(with_run(done, held).last() =~= seq![before@]);
+                } else {
+                    assert(text@ == word@[0]@);
+                    assert(views(word@) =~= seq![text@]);
+                }
+                assert(with_run(done, run) =~= done.push(seq![text@]));
+            }
+        } else {
+            if let Some(text) = run.take() {
+                proof_decl! { let ghost one = text@; }
+                let held = vec![text];
+                proof! { assert(views(held@) =~= seq![one]); }
+                out.push(held);
+                proof! { assert(deep(out@) =~= done.push(seq![one])); }
+            }
+            proof_decl! { let ghost (before, one) = (deep(out@), views(word@)); }
+            out.push(word);
+            proof! {
+                assert(deep(out@) =~= before.push(one));
+                assert(before =~= with_run(done, held));
+            }
+        }
+    }
+    proof! { assert(all.take(all.len() as int) =~= all); }
+    if let Some(text) = run {
+        proof_decl! { let ghost (before, one) = (deep(out@), text@); }
+        let held = vec![text];
+        proof! { assert(views(held@) =~= seq![one]); }
+        out.push(held);
+        proof! { assert(deep(out@) =~= before.push(seq![one])); }
+    }
+    out
 }
 
 /// Whether a network is of IPv4 addresses as IPv6 ones, or has a length that is
@@ -2360,6 +3000,38 @@ fn marked(pieces: &[String]) -> bool {
     false
 }
 
+/// Whether some text of a pattern has a `*`.
+#[verus_spec(r =>
+    ensures
+        r == meaning::has_star(views(pieces@)),
+)]
+fn starred_within(pieces: &[String]) -> bool {
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= pieces.len(),
+            forall|k: int, j: int| 0 <= k < i && 0 <= j < views(pieces@)[k].len() ==> #[trigger] views(pieces@)[k][j] != '*',
+        decreases pieces.len() - i
+    ))]
+    while i < pieces.len() {
+        if has_char(&pieces[i], '*') {
+            proof! {
+                let text = views(pieces@)[i as int];
+                let j = choose|j: int| 0 <= j < text.len() && text[j] == '*';
+                assert(views(pieces@)[i as int][j] == '*');
+            }
+            return true;
+        }
+        proof! {
+            assert forall|j: int| 0 <= j < views(pieces@)[i as int].len() implies #[trigger] views(pieces@)[i as int][j] != '*' by {
+                assert(pieces@[i as int]@[j] != '*');
+            }
+        }
+        i += 1;
+    }
+    false
+}
+
 /// Whether some text of a pattern has a blank.
 #[verus_spec(r =>
     ensures
@@ -2540,10 +3212,71 @@ spec fn deep(of: Seq<Vec<String>>) -> Seq<Seq<Seq<char>>> {
     of.map_values(|word: Vec<String>| views(word@))
 }
 
+/// Words and, after them, the plain ones that are not yet one of them.
+spec fn with_run(words: Seq<Seq<Seq<char>>>, run: Option<String>) -> Seq<Seq<Seq<char>>> {
+    match run {
+        Some(text) => words.push(seq![text@]),
+        None => words,
+    }
+}
+
 } // verus!
 #[cfg(test)]
 mod tests {
-    use super::{Mapped, Ty, beyond, chunks, mapped, milliseconds, no_number, odd_network, whole};
+    use crate::seal::{Connective, Place};
+
+    #[test]
+    fn the_session_is_told_of_every_connective() {
+        let query = "a:1 or (b:2 and not c:3)";
+        let part = opentide_kuery::reading::read(query, super::Reader::Kibana)
+            .unwrap()
+            .unwrap();
+        let mut s = crate::session::Session::new(super::profile(), query);
+        super::connectives(&mut s, &part);
+        assert_eq!(
+            told(&s),
+            [
+                ((0, 24), Connective::Any, vec![(0, 3), (8, 23)]),
+                ((8, 23), Connective::All, vec![(8, 11), (16, 23)]),
+                ((16, 23), Connective::Not, vec![(20, 23)]),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_query_within_another_tells_its_connectives_where_they_are() {
+        let inner = "a:1 and b:2";
+        let outer = format!("0123456789{inner}");
+        let call = opentide_core::ByteSpan::new(0, outer.len());
+        let mut s = crate::session::Session::new(super::profile(), &outer);
+        assert!(super::held(&mut s, inner, call, Some(10), false).is_some());
+        let of = vec![(10, 13), (18, 21)];
+        assert_eq!(told(&s), [((10, 21), Connective::All, of)]);
+    }
+
+    #[test]
+    fn a_text_has_a_tree_none_or_no_clause() {
+        let of = |text| super::parsed(text, super::Reader::Kibana);
+        assert!(matches!(of("a:1"), Ok(Some(_))));
+        assert!(matches!(of(""), Ok(None)));
+        assert!(matches!(
+            of("a:("),
+            Err(crate::session::Refused::Syntax(Some(_), _))
+        ));
+    }
+
+    /// What a session was told of a query's connectives.
+    fn told(s: &crate::session::Session<'_>) -> Vec<(Place, Connective, Vec<Place>)> {
+        let shapes = s.outline().shapes.iter();
+        shapes
+            .map(|one| (one.at, one.what, one.of.clone()))
+            .collect()
+    }
+
+    use super::{
+        Mapped, Ty, beyond, chunks, mapped, milliseconds, no_number, odd_address, odd_network,
+        whole,
+    };
 
     #[test]
     fn a_pattern_is_cut_at_its_spaces() {
@@ -2623,6 +3356,16 @@ mod tests {
         }
         for not in ["10.0.0.0/8", "::/0", "::1/128", "10.0.0.1"] {
             assert!(!odd_network(not), "{not}");
+        }
+    }
+
+    #[test]
+    fn an_odd_network_begins_with_an_address() {
+        for odd in ["10.0.0.0/33", "::/129", "::ffff:10.0.0.0/104"] {
+            assert!(odd_address(odd), "{odd}");
+        }
+        for not in ["a/b", "/usr/bin", "10.0.0.0/8", "10.0.0.1"] {
+            assert!(!odd_address(not), "{not}");
         }
     }
 

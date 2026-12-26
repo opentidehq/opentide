@@ -336,6 +336,12 @@ impl Session<'_> {
     pub fn alert(&mut self, alert: Alert) {
         self.alert = Some(alert);
     }
+
+    /// What the query's tree was said to have.
+    #[cfg(test)]
+    pub(crate) fn outline(&self) -> &Outline {
+        &self.outline
+    }
 }
 
 #[verus_verify]
@@ -553,6 +559,7 @@ pub open spec fn keeps(self, of: Self) -> bool {
     /// When the text is too long to say places in.
     #[verus_spec(r =>
         ensures
+            r matches Err(why) ==> why is Long,
             r matches Ok(it) ==> it.as_drafted ==> module_says(
                 it.module@,
                 boxed_all(self.named().push(("main"@, main.formal()))),
@@ -612,6 +619,7 @@ pub open spec fn keeps(self, of: Self) -> bool {
     /// When the text is too long to say places in.
     #[verus_spec(r =>
         ensures
+            r matches Err(why) ==> why is Long,
             r matches Ok(it) ==> it.as_drafted ==> module_says(
                 it.module@,
                 self.named().push(("main"@, main.formal())),
@@ -949,6 +957,7 @@ fn inputs(plan: &Json) -> usize {
 /// When the text is too long to say places in.
 #[verus_spec(r =>
     ensures
+        r matches Err(why) ==> why is Long,
         r matches Ok(it) ==> it.gave_up is Some && !it.as_drafted,
 )]
 pub fn whole(profile: &'static Profile, query: &str, because: String) -> Result<Lowered, Refused> {
