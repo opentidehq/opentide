@@ -22,7 +22,9 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use super::correlated::{fields_of, has_meaning, looks_near, seconds, span};
 use super::detection::joined;
-use super::{Rules, boxed, everything, unknown};
+use super::rules::Rules;
+use super::names::Names;
+use super::{boxed, everything, unknown};
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
 use crate::form::{Boxed, Choice, Duration, Plan, Term, Why};
@@ -319,7 +321,7 @@ fn within(of: &Correlation) -> Read<Duration> {
         r matches Ok(whole) ==> is_whole(whole, rules.said()) && whole.of == of && whole.inner
             == inner,
 )]
-fn read<'c>(rules: &Rules<'_>, of: &'c Correlation, inner: bool) -> Read<Whole<'c>> {
+fn read<'c>(rules: &Names<'_>, of: &'c Correlation, inner: bool) -> Read<Whole<'c>> {
     let Some(kind) = &of.kind else {
         return Err(Not("correlation", Why::Unresolved));
     };

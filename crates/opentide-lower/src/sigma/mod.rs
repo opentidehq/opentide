@@ -35,8 +35,10 @@ mod like;
 #[cfg(verus_keep_ghost)]
 pub mod meaning;
 pub mod modifier;
+mod names;
 mod notes;
 mod other;
+mod rules;
 mod search;
 mod size;
 mod sort;
@@ -44,12 +46,11 @@ mod test;
 mod value;
 mod what;
 
-use std::collections::{HashMap, HashSet};
 use std::sync::OnceLock;
 
 use opentide_core::ByteSpan;
 use opentide_sigma::Dialect;
-use opentide_sigma::rule::{self, Document, File, What, Word};
+use opentide_sigma::rule::{self, File};
 
 use vstd::prelude::*;
 
@@ -63,13 +64,9 @@ use crate::session::{Lowered, Refused, Session};
 #[cfg(verus_keep_ghost)]
 use crate::words::Clock;
 use crate::words::Dialect as Regex;
-use detection::Added;
-use notes::{tell_document, tell_left_out};
+use notes::tell_document;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::module as means;
-
-/// How many correlations may name one another in a chain. Past it, the next is a box.
-const DEEP: usize = 16;
 
 /// Sigma's profile.
 #[must_use]
@@ -102,7 +99,7 @@ pub struct Context<'c> {
 /// # Errors
 ///
 /// When it does not parse, or has no rule to run.
-// unproved(pending #5248): correlations, whose plans have no contract yet
+// unproved(rule 4): reads the files; `rules::file` is proved of what `opentide-sigma` made of them
 pub fn lower(source: &str, context: &Context<'_>) -> Result<Lowered, Refused> {
     let own = rule::read(source, context.dialect)
         .map_err(|(at, says)| Refused::Syntax(Some(at), says))?;
@@ -120,58 +117,7 @@ pub fn lower(source: &str, context: &Context<'_>) -> Result<Lowered, Refused> {
     for document in &own.documents {
         tell_document(&mut session, document);
     }
-    let filters = filters(&own, &others);
-    if detection::alone(&own.documents) {
-        let all: Vec<&Document> = own.documents.iter().collect();
-        tell_left_out(&mut session, &own.documents, &all, &filters);
-        return detection::rules(session, regexes(context.dialect), &own.documents, &filters);
-    }
-    let mut rules = Rules::new(&own, &others, &filters, context.dialect);
-    let mains = rules.mains();
-    if mains.is_empty() {
-        return Err(Refused::Empty);
-    }
-    let mut plans: Vec<Plan> = mains
-        .into_iter()
-        .map(|n| rules.alerts(&mut session, n))
-        .collect();
-    rules.leave_out_unused(&mut session, &own.documents);
-    let main = match (plans.pop(), plans.is_empty()) {
-        (Some(one), true) => one,
-        (last, _) => {
-            plans.extend(last);
-            Plan::union(plans)
-        }
-    };
-    session.finish_boxing(main)
-}
-
-/// The filters of the file and of its context, in their order.
-// unproved(pending #5248): correlations, whose plans have no contract yet
-fn filters<'r>(own: &'r File, others: &'r [(&'r str, File)]) -> Vec<Added<'r>> {
-    let own = own.documents.iter().map(|d| (d, None));
-    let others = others
-        .iter()
-        .flat_map(|(name, file)| file.documents.iter().map(|d| (d, Some(*name))));
-    own.chain(others)
-        // One with `action` is a part of a collection of Sigma 1, which is one box.
-        .filter_map(|(document, file)| match &document.what {
-            What::Filter(of) if document.action.is_none() => Some(Added {
-                of,
-                at: document.at,
-                name: format!("filter::{}", titled(document)),
-                file,
-            }),
-            _ => None,
-        })
-        .collect()
-}
-
-/// What a person calls a document.
-// unproved(no-promise): what a person calls a document
-fn titled(document: &Document) -> &str {
-    let title = document.title.as_ref().or(document.id.as_ref());
-    title.map_or("", |t| t.text.as_str())
+    rules::file(session, regexes(context.dialect), &own, &others)
 }
 
 /// Whose regular expressions a dialect has: "The supported flavor is PCRE", and HarfangLab's
@@ -181,284 +127,6 @@ fn regexes(of: Dialect) -> Regex {
     match of {
         Dialect::Standard => Regex::Pcre,
         Dialect::HarfangLab => Regex::Rust,
-    }
-}
-
-/// What a rule is looked up by, when a correlation names it: the UUID that a text writes, else the
-/// text. An id and a name are looked up alike.
-#[verus_spec(r =>
-    ensures
-        r@ == match meaning::uuid_of(text@) {
-            Some(digits) => digits,
-            None => text@,
-        },
-)]
-fn key(text: &str) -> String {
-    match detection::uuid(text) {
-        Some(digits) => digits,
-        None => text.to_owned(),
-    }
-}
-
-/// A rule that a document gives, by its place among all.
-type Id = usize;
-
-/// The documents of the file and its context.
-#[verus_verify(external_body)]
-struct Rules<'r> {
-    dialect: Regex,
-    filters: &'r [Added<'r>],
-    /// Each document, and for one of the context the name of its file.
-    all: Vec<(&'r Document, Option<&'r str>)>,
-    /// By the [`key`] of its id and of its name: the file's own first.
-    by_name: HashMap<String, Id>,
-    /// The plan that has the rows of a rule.
-    plans: HashMap<Id, String>,
-    /// The correlations being lowered, outermost first.
-    open: Vec<Id>,
-    /// The rules of the file that were lowered.
-    used: HashSet<Id>,
-}
-
-verus! {
-
-impl Rules<'_> {
-    /// The rules that a correlation may name, as its meaning has them.
-    pub uninterp spec fn said(self) -> correlated::Rules;
-}
-
-} // verus!
-
-impl<'r> Rules<'r> {
-    // unproved(pending #5248): correlations, whose plans have no contract yet
-    fn new(
-        own: &'r File,
-        others: &'r [(&'r str, File)],
-        filters: &'r [Added<'r>],
-        dialect: Dialect,
-    ) -> Self {
-        let mut all: Vec<_> = own.documents.iter().map(|d| (d, None)).collect();
-        for (name, file) in others {
-            all.extend(file.documents.iter().map(|d| (d, Some(*name))));
-        }
-        let mut by_name = HashMap::new();
-        for (n, (document, _)) in all.iter().enumerate() {
-            if matches!(document.what, What::Filter(_)) {
-                continue;
-            }
-            for word in [&document.id, &document.name].into_iter().flatten() {
-                by_name.entry(key(&word.text)).or_insert(n);
-            }
-        }
-        Self {
-            dialect: regexes(dialect),
-            filters,
-            all,
-            by_name,
-            plans: HashMap::new(),
-            open: Vec::new(),
-            used: HashSet::new(),
-        }
-    }
-
-    fn document(&self, n: Id) -> Option<(&'r Document, Option<&'r str>)> {
-        self.all.get(n).copied()
-    }
-
-    /// The file's rules that no correlation of it names. Of those that only name each other, the
-    /// first is one too, so that every rule of the file is reached.
-    fn mains(&self) -> Vec<Id> {
-        let own: Vec<Id> = self
-            .all
-            .iter()
-            .enumerate()
-            .filter(|(_, (d, file))| {
-                // A filter is of the rules it is for, but where it is a part of a collection of
-                // Sigma 1 nobody says what it is.
-                file.is_none() && (d.action.is_some() || !matches!(d.what, What::Filter(_)))
-            })
-            .map(|(n, _)| n)
-            .collect();
-        let named: HashSet<Id> = own.iter().flat_map(|n| self.names(*n)).collect();
-        let mut mains: Vec<Id> = own.iter().copied().filter(|n| !named.contains(n)).collect();
-        let mut reached = HashSet::new();
-        let mut next = mains.clone();
-        let mut rest = own.into_iter();
-        loop {
-            while let Some(n) = next.pop() {
-                if reached.insert(n) {
-                    next.extend(self.names(n));
-                }
-            }
-            let Some(n) = rest.find(|n| !reached.contains(n)) else {
-                break;
-            };
-            mains.push(n);
-            next.push(n);
-        }
-        mains.sort_unstable();
-        mains
-    }
-
-    /// The rules that one names, where it is a correlation.
-    // unproved(pending #5248): correlations, whose plans have no contract yet
-    fn names(&self, n: Id) -> impl Iterator<Item = Id> + '_ {
-        let of = self
-            .document(n)
-            .and_then(|(document, _)| match &document.what {
-                What::Correlation(of) if document.action.is_none() => Some(&of.rules),
-                _ => None,
-            });
-        of.into_iter()
-            .flatten()
-            .filter_map(|word| self.find(&word.text))
-    }
-
-    /// The rule that a text names.
-    fn find(&self, name: &str) -> Option<Id> {
-        self.by_name.get(&key(name)).copied()
-    }
-
-    /// The rows a rule of the file raises, with those of the rules it says raise theirs too.
-    fn alerts(&mut self, session: &mut Session<'_>, n: Id) -> Plan {
-        let plan = self.rows(session, n);
-        let Some((
-            Document {
-                what: What::Correlation(of),
-                ..
-            },
-            _,
-        )) = self.document(n)
-        else {
-            return plan;
-        };
-        if !of.generate {
-            return plan;
-        }
-        let mut all = vec![plan];
-        for word in &of.rules {
-            all.push(self.reference(session, word));
-        }
-        Plan::union(all)
-    }
-
-    /// The rows of a rule.
-    // unproved(pending #5248): correlations, whose plans have no contract yet
-    fn rows(&mut self, session: &mut Session<'_>, n: Id) -> Plan {
-        let Some((document, _)) = self.document(n) else {
-            return everything();
-        };
-        self.used.insert(n);
-        if let Some(action) = &document.action {
-            // A collection of Sigma 1: what its documents have in common is not in each.
-            let name = format!("action: {}", action.text);
-            return boxed(session, &name, Why::Unsupported, everything(), document.at);
-        }
-        match &document.what {
-            What::Detection(of) => {
-                detection::detection(session, self.dialect, document, of, self.filters)
-            }
-            What::Correlation(of) => {
-                self.open.push(n);
-                let plan = correlation::lower(self, session, of);
-                self.open.pop();
-                plan
-            }
-            What::Filter(_) => everything(),
-        }
-    }
-
-    /// The rows of a rule that another one names.
-    // unproved(pending #5248): correlations, whose plans have no contract yet
-    fn reference(&mut self, session: &mut Session<'_>, word: &Word) -> Plan {
-        let name = format!("rule::{}", word.text);
-        let found = self.find(&word.text);
-        let Some(n) = found.filter(|n| !self.open.contains(n) && self.open.len() <= DEEP) else {
-            let why = if found.is_some() {
-                Why::Unsupported
-            } else {
-                Why::Unresolved
-            };
-            return boxed(session, &name, why, everything(), word.at);
-        };
-        if let Some(plan) = self.plans.get(&n) {
-            return Plan::named(plan);
-        }
-        // Several places may read the plan, so it is in no expansion but that of its own file.
-        let call = session.place(word.at);
-        let around = session.step_out(0);
-        let file = self.document(n).and_then(|(_, file)| file);
-        if let Some(file) = file {
-            session.enter(&name, call, file);
-            session.used(name.clone());
-        }
-        let plan = self.rows(session, n);
-        if file.is_some() {
-            session.leave();
-        }
-        session.step_in(around);
-        self.plans.insert(n, name.clone());
-        session.plan(&name, plan, false)
-    }
-
-    /// Whether what a correlation names is a rule that has rows of single events.
-    #[verus_verify(external_body)]
-    #[verus_spec(r =>
-        ensures
-            r == ((self.said().find)(word.text@) matches Some(n) && (self.said().correlation)(n)
-                is Some),
-    )]
-    fn is_correlation(&self, word: &Word) -> bool {
-        self.find(&word.text)
-            .and_then(|n| self.document(n))
-            .is_some_and(|(d, _)| matches!(d.what, What::Correlation(_)))
-    }
-
-    /// The correlation that a name is of.
-    #[verus_verify(external_body)]
-    #[verus_spec(r =>
-        ensures
-            match r {
-                Some(of) => (self.said().find)(word.text@) matches Some(n) && (
-                self.said().correlation)(n) == Some(*of),
-                None => (self.said().find)(word.text@) matches Some(n) ==> (
-                self.said().correlation)(n) is None,
-            },
-    )]
-    fn correlation(&self, word: &Word) -> Option<&'r rule::Correlation> {
-        let (document, _) = self.document(self.find(&word.text)?)?;
-        match &document.what {
-            What::Correlation(of) => Some(of),
-            _ => None,
-        }
-    }
-
-    /// Whether two names are of one rule.
-    #[verus_verify(external_body)]
-    #[verus_spec(r =>
-        ensures
-            r == correlated::one_rule(self.said(), one@, other@),
-    )]
-    fn same(&self, one: &str, other: &str) -> bool {
-        one == other || self.find(one).is_some_and(|n| Some(n) == self.find(other))
-    }
-
-    /// Says of each rule of the file that is not in the module why.
-    // unproved(pending #5454)
-    fn leave_out_unused(&self, session: &mut Session<'_>, own: &[Document]) {
-        let used: Vec<&Document> = (self.all.iter().enumerate())
-            .filter(|(n, _)| self.used.contains(n))
-            .map(|(_, (document, _))| *document)
-            .collect();
-        tell_left_out(session, own, &used, self.filters);
-        for (n, (document, file)) in self.all.iter().enumerate() {
-            if file.is_none()
-                && !self.used.contains(&n)
-                && !matches!(document.what, What::Filter(_))
-            {
-                session.leave_out(document.at, "only a rule that is a box names this rule");
-            }
-        }
     }
 }
 

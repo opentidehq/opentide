@@ -21,7 +21,8 @@ use vstd::layout::{layout_of_primitives, layout_of_slices, size_of, spec_size_of
 use super::super::correlated::{
     self, alias_from, are_fields, entry_from, fields_of, inner, near, resolved, under,
 };
-use super::super::{Rules, unknown};
+use super::super::names::Names;
+use super::super::unknown;
 #[cfg(verus_keep_ghost)]
 use super::are_once;
 #[cfg(verus_keep_ghost)]
@@ -61,7 +62,7 @@ impl Whole<'_> {
                 None => r is Err,
             },
     )]
-    fn field<'n>(&'n self, rules: &Rules<'_>, name: &'n Word, rule: &Word) -> Read<&'n str> {
+    fn field<'n>(&'n self, rules: &Names<'_>, name: &'n Word, rule: &Word) -> Read<&'n str> {
         let aliases = &self.of.aliases;
         let mut i = 0;
         #[cfg_attr(verus_keep_ghost, verus_spec(
@@ -98,7 +99,7 @@ impl Whole<'_> {
             r matches Ok(x) ==> forall|w: World|
                 #[trigger] reads_term(w, x, under_row(rules.said(), *self.of, *name, n)),
     )]
-    fn column(&self, rules: &Rules<'_>, name: &Word, rule: &Word) -> Read<Term> {
+    fn column(&self, rules: &Names<'_>, name: &Word, rule: &Word) -> Read<Term> {
         proof_with!(Ghost(n));
         let field = self.field(rules, name, rule)?;
         proof_decl! { let ghost said = rules.said(); }
@@ -134,7 +135,7 @@ impl Whole<'_> {
             forall|w: World|
                 #[trigger] reads_term(w, r, time_read(w.env, rules.said(), *self.of, n)),
     )]
-    fn when_of(&self, rules: &Rules<'_>, rule: &Word) -> Term {
+    fn when_of(&self, rules: &Names<'_>, rule: &Word) -> Term {
         proof_decl! { let ghost (said, of) = (rules.said(), *self.of); }
         if rules.is_correlation(rule) {
             let why = unknown("nested_time");
@@ -194,7 +195,7 @@ impl Whole<'_> {
     #[expect(clippy::too_many_lines, reason = "most of them are its proof")]
     fn columns(
         &self,
-        rules: &Rules<'_>,
+        rules: &Names<'_>,
         keys: &[&Word],
         fields: &[&Word],
         rule: &Word,
@@ -364,7 +365,7 @@ impl Whole<'_> {
                 fields_of(*self.of),
             ),
     )]
-    pub(super) fn inputs(&self, rules: &Rules<'_>, inputs: Vec<Plan>) -> Read<Vec<Plan>> {
+    pub(super) fn inputs(&self, rules: &Names<'_>, inputs: Vec<Plan>) -> Read<Vec<Plan>> {
         let of = self.of;
         let keys = self.keys();
         let fields = match &of.condition {
@@ -450,7 +451,7 @@ impl Whole<'_> {
             None => r is None,
         },
 )]
-fn entry<'a>(rules: &Rules<'_>, fields: &'a [(Word, Word)], rule: &str) -> Option<&'a str> {
+fn entry<'a>(rules: &Names<'_>, fields: &'a [(Word, Word)], rule: &str) -> Option<&'a str> {
     let mut i = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
