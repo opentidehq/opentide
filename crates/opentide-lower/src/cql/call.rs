@@ -1,20 +1,18 @@
 //! Calls: which stage a function is, the functions that are filters, and the
 //! box of one that is not lowered.
 //!
-//! Verus: out of scope (rule 4): it is driven from `rowan` trees
+//! Verus: pending #5245
 
 use opentide_core::ByteSpan;
 use opentide_cql::catalog::Function;
-use opentide_cql::{SyntaxKind, ast};
-use opentide_mir::Kind;
-use opentide_parse::ast::AstNode;
+use opentide_cql::reading::{Arg, Call, Called, Given, Kind};
+use opentide_mir::Kind as Is;
 
 use crate::form::{Argument, Boxed, Choice, Constant, From, Op, Plan, Predicate, Term, Why, under};
 use crate::profile::{Lowers, Signature};
 use crate::words::{BoxRows, Case, Truth, Wildcards};
 
-use super::args::{Arg, Call};
-use super::filter::{Cond, RAW, number, parameter_default, regexp, text_test};
+use super::filter::{Cond, RAW, number, regexp, text_test};
 use super::text::{self, Pattern};
 use super::{Columns, Flow, Lowerer};
 
@@ -27,36 +25,32 @@ impl Lowerer<'_> {
     /// A function as a stage.
     pub(super) fn call_step(
         &mut self,
-        call: &ast::FunctionCall,
-        field: Option<Arg>,
+        call: &Call,
+        field: Option<&Arg>,
         flow: &mut Flow,
         at: ByteSpan,
     ) {
-        let mut call = Call::read(self.query, call);
+        let mut call = call.clone();
         if let Some(field) = field {
-            bind_field(&mut call, field);
+            bind_field(&mut call, field.clone(), self.query);
         }
         self.run(&call, flow, at);
     }
 
-    /// `!f(...)`.
+    /// `!f(...)`, the call saying that it is negated. `!f()` is where the `!`
+    /// is, `written`, also after `field =~`.
     pub(super) fn negated_step(
         &mut self,
-        negated: &ast::NegatedFunctionCall,
-        field: Option<Arg>,
+        call: &Call,
+        written: ByteSpan,
+        field: Option<&Arg>,
         flow: &mut Flow,
         at: ByteSpan,
     ) {
-        let Some(call) = negated.function() else {
-            return self.opaque(flow, at, "!", Why::Unsupported);
-        };
-        let mut call = Call::read(self.query, &call);
+        let mut call = call.clone();
         if let Some(field) = field {
-            bind_field(&mut call, field);
+            bind_field(&mut call, field.clone(), self.query);
         }
-        call.negated = true;
-        // `!f()` is where the `!` is, also after `field =~`.
-        let written = super::text::span(negated.syntax());
         match call.name.as_str() {
             "match" => return self.match_table(&call, flow, at, Some(written)),
             "matchAsArray" => return self.match_array(&call, flow, at, Some(written)),
@@ -80,25 +74,23 @@ impl Lowerer<'_> {
     /// `field =~ f(...)`.
     pub(super) fn shorthand_step(
         &mut self,
-        shorthand: &ast::FieldShorthand,
+        field: &Arg,
+        called: &Called,
         flow: &mut Flow,
         at: ByteSpan,
     ) {
-        let field = shorthand.field().map(|f| Arg::new(f.syntax().clone()));
-        match (field, shorthand.function()) {
-            (Some(field), Some(ast::CallStep::FunctionCall(call))) => {
-                self.call_step(&call, Some(field), flow, at);
+        match called {
+            Called::Plain(call) => self.call_step(call, Some(field), flow, at),
+            Called::Not(written, call) => {
+                self.negated_step(call, *written, Some(field), flow, at);
             }
-            (Some(field), Some(ast::CallStep::NegatedFunctionCall(call))) => {
-                self.negated_step(&call, Some(field), flow, at);
-            }
-            _ => self.opaque(flow, at, "=~", Why::Unsupported),
+            Called::Broken => self.opaque(flow, at, "=~", Why::Unsupported),
         }
     }
 
     /// A call, its arguments bound.
     pub(super) fn run(&mut self, call: &Call, flow: &mut Flow, at: ByteSpan) {
-        if call.function.is_none() {
+        if !call.known {
             let of = self.signature_box(call, Why::Unresolved, &flow.cols);
             return self.boxed_step(flow, at, of, BoxRows::Any);
         }
@@ -177,16 +169,16 @@ impl Lowerer<'_> {
             "default" | "lowercase" => &["field"],
             _ if call.get("as").is_some() => &["as"],
             // Without `as` and a default for it, they write to what they read.
-            _ if call.output(self.query).is_none()
+            _ if call.output().is_none()
                 && call
-                    .function
+                    .function()
                     .is_some_and(|f| f.parameters.iter().any(|p| p.name == "as")) =>
             {
                 &["field"]
             }
             _ => return false,
         };
-        let named = |arg: &Arg| arg.literal(self.query).is_some_and(|n| cols.in_list(&n));
+        let named = |arg: &Arg| arg.literal().is_some_and(|n| cols.in_list(&n));
         !cols.lists.is_empty()
             && parameters
                 .iter()
@@ -200,19 +192,19 @@ impl Lowerer<'_> {
         // The column the function reads, which it writes to without `as`.
         let input = if call.name == "replace" {
             match call.get("field") {
-                Some(field) => field.literal(self.query),
+                Some(field) => field.literal(),
                 None => Some(RAW.to_owned()),
             }
         } else {
-            call.function
+            call.function()
                 .and_then(opentide_cql::catalog::Function::unnamed_parameter)
                 .filter(|p| p.ty != "string")
-                .and_then(|p| call.literal(self.query, &p.name))
+                .and_then(|p| call.literal(&p.name))
         };
         let Some((value, ty)) = self.function_value(call, &flow.cols) else {
             return false;
         };
-        let Some(column) = call.output(self.query).or_else(|| input.clone()) else {
+        let Some(column) = call.output().or_else(|| input.clone()) else {
             return false;
         };
         // A text that is no time makes no field, so the one there was stays:
@@ -238,18 +230,17 @@ impl Lowerer<'_> {
     pub(super) fn signature_box(&mut self, call: &Call, why: Why, cols: &Columns) -> Boxed {
         let mut args = Vec::new();
         for (name, value) in &call.args {
-            let at = value.at();
-            let is_field = call.function.is_some_and(|f| {
+            let at = value.at;
+            let is_field = call.function().is_some_and(|f| {
                 f.parameters
                     .iter()
                     .any(|p| &p.name == name && p.ty == "field")
             });
             let elements = value.elements();
-            let literals: Option<Vec<String>> =
-                elements.iter().map(|e| e.literal(self.query)).collect();
-            let term = match (literals.as_deref(), &value.expr) {
+            let literals: Option<Vec<String>> = elements.iter().map(|e| e.literal()).collect();
+            let term = match (literals.as_deref(), value.expr()) {
                 (Some([one]), _) if is_field => self.read(one, cols, at).0,
-                (Some([one]), Some(e)) if !matches!(e, ast::Expr::Array(_)) => {
+                (Some([one]), Some(e)) if !matches!(e.is, Kind::Array(_)) => {
                     self.at(number(one), at)
                 }
                 (Some(all), _) => {
@@ -266,7 +257,7 @@ impl Lowerer<'_> {
                     self.at(Term::call("list", all), at)
                 }
                 (None, _) => {
-                    let source = text::text(self.query, &value.node);
+                    let source = self.query.get(at.start..at.end).unwrap_or_default();
                     self.at(Term::text(source), at)
                 }
             };
@@ -292,7 +283,7 @@ impl Lowerer<'_> {
     /// `ipLocation()`. Its answer hangs on it as on an argument.
     fn implied(&self, call: &Call, cols: &Columns, args: &mut Vec<Argument>) {
         let parameter = call
-            .function
+            .function()
             .and_then(Function::unnamed_parameter)
             .filter(|p| p.ty == "field" && call.get(&p.name).is_none());
         if let Some((name, field)) = parameter.and_then(|p| Some((&p.name, p.default.as_ref()?))) {
@@ -300,20 +291,20 @@ impl Lowerer<'_> {
             args.push(Argument::Named(name.clone(), read));
         }
         // A key the event has already keeps its value, unless told.
-        if call.name == "kvParse" && call.flag(self.query, "override", false) != Some(true) {
+        if call.name == "kvParse" && call.flag("override", false) != Some(true) {
             args.push(Argument::Row);
         }
     }
 
     /// What is known of the rows a call gives, and the columns it sets.
     fn shape(&self, call: &Call) -> (BoxRows, Option<Vec<String>>) {
-        let Some(function) = call.function else {
+        let Some(function) = call.function() else {
             return (BoxRows::Any, None);
         };
         let kind = |of: &str| function.kind.iter().any(|k| k == of);
         let under = |names: &[&str]| {
             let prefix = match call.get("as").or_else(|| call.get("field")) {
-                Some(prefix) => prefix.literal(self.query)?,
+                Some(prefix) => prefix.literal()?,
                 None => "ip".to_owned(),
             };
             Some(names.iter().map(|n| format!("{prefix}.{n}")).collect())
@@ -326,8 +317,8 @@ impl Lowerer<'_> {
             "asn" => (BoxRows::Each, under(&["asn", "org"])),
             // Their pages say that they give no event or one for each.
             "parseUrl" => {
-                let prefix = call.literal(self.query, "as");
-                let prefix = prefix.or_else(|| call.literal(self.query, "field"));
+                let prefix = call.literal("as");
+                let prefix = prefix.or_else(|| call.literal("field"));
                 let written = call.get("as").is_some() || call.get("field").is_some();
                 let prefix = prefix.or_else(|| (!written).then(|| "url".to_owned()));
                 let parts = prefix.map(|prefix| {
@@ -340,14 +331,14 @@ impl Lowerer<'_> {
             }
             "parseCsv" => {
                 let columns = call.all("columns");
-                let names = columns.iter().map(|c| c.literal(self.query)).collect();
+                let names = columns.iter().map(|c| c.literal()).collect();
                 (BoxRows::Some, names)
             }
             "findTimestamp" | "kvParse" | "parseCEF" | "parseFixedWidth" | "parseJson"
             | "parseLEEF" | "parseTimestamp" | "parseUri" | "parseXml" => (BoxRows::Some, None),
             // The rows of the main query pass.
             "defineTable" => (BoxRows::Each, Some(Vec::new())),
-            "ioc:lookup" => match call.flag(self.query, "strict", false) {
+            "ioc:lookup" => match call.flag("strict", false) {
                 Some(false) => (BoxRows::Each, None),
                 _ => (BoxRows::Some, None),
             },
@@ -359,10 +350,9 @@ impl Lowerer<'_> {
             _ if kind("filter") => (BoxRows::Some, Some(Vec::new())),
             // Both write more than one field.
             "eventInternals" | "math:spherical2cartesian" => (BoxRows::Each, None),
-            _ if kind("field-computation") => (
-                BoxRows::Each,
-                call.output(self.query).map(|column| vec![column]),
-            ),
+            _ if kind("field-computation") => {
+                (BoxRows::Each, call.output().map(|column| vec![column]))
+            }
             _ if kind("transformation") => (BoxRows::Each, None),
             _ => (BoxRows::Any, None),
         }
@@ -386,7 +376,7 @@ impl Lowerer<'_> {
                 }
             });
         }
-        flow.aggregated |= call.function.is_some_and(|f| f.aggregate);
+        flow.aggregated |= call.function().is_some_and(|f| f.aggregate);
     }
 
     /// A call as a value, or its box.
@@ -405,10 +395,10 @@ impl Lowerer<'_> {
             let test = self.at(cond.test, call.at);
             return (Term::bool(test), super::expr::Ty::Bool);
         }
-        let why = if call.function.is_none() {
-            Why::Unresolved
-        } else {
+        let why = if call.known {
             Why::Unsupported
+        } else {
+            Why::Unresolved
         };
         let of = self.signature_box(call, why, cols);
         let term = self.at(Term::boxed(of), call.at);
@@ -423,7 +413,7 @@ impl Lowerer<'_> {
                 if !call.only(&["expression"]) {
                     return None;
                 }
-                let expression = call.get("expression")?.expr.clone()?;
+                let expression = call.get("expression")?.expr()?.clone();
                 // A filter passes only what is true, and the call has a
                 // place of its own.
                 let inner = self.predicate(&expression, cols);
@@ -452,7 +442,7 @@ impl Lowerer<'_> {
         if !call.only(&["field", "values", "ignoreCase"]) {
             return None;
         }
-        let field = call.literal(self.query, "field")?;
+        let field = call.literal("field")?;
         let mut parameter = false;
         let values: Vec<(String, ByteSpan)> = call
             .all("values")
@@ -460,13 +450,13 @@ impl Lowerer<'_> {
             .map(|v| {
                 let (value, from) = self.written(v)?;
                 parameter |= from;
-                Some((value, v.at()))
+                Some((value, v.at))
             })
             .collect::<Option<_>>()?;
         if values.is_empty() {
             return None;
         }
-        let ignore = call.flag(self.query, "ignoreCase", false)?;
+        let ignore = call.flag("ignoreCase", false)?;
         let case: Option<Choice<Case>> = ignore.then(|| self.case(true, "ignore_case"));
         let glob = parameter || values.iter().any(|(v, _)| v.contains('*'));
         let terms = values
@@ -493,13 +483,14 @@ impl Lowerer<'_> {
     /// A pattern as it is written, or what a parameter stands for in a saved
     /// search nobody gives a value: `*`. The flag says it is the latter.
     fn written(&self, arg: &Arg) -> Option<(String, bool)> {
-        if let Some(ast::Expr::QueryParameter(parameter)) = &arg.expr {
-            let default = parameter_default(self.query, parameter);
-            return default
+        if let Some(Kind::Parameter(parameter)) = arg.expr().map(|e| &e.is) {
+            return parameter
+                .default
+                .as_deref()
                 .is_none_or(|d| d == "*")
                 .then(|| ("*".to_owned(), true));
         }
-        Some((arg.literal(self.query)?, false))
+        Some((arg.literal()?, false))
     }
 
     fn wildcard(&mut self, call: &Call, cols: &Columns) -> Option<Predicate> {
@@ -512,12 +503,12 @@ impl Lowerer<'_> {
             return None;
         }
         let (pattern, parameter) = self.written(call.get("pattern")?)?;
-        let ignore = call.flag(self.query, "ignoreCase", false)?;
-        let everything = call.flag(self.query, "includeEverythingOnAsterisk", false)?;
+        let ignore = call.flag("ignoreCase", false)?;
+        let everything = call.flag("includeEverythingOnAsterisk", false)?;
         let fields: Vec<String> = call
             .all("field")
             .iter()
-            .map(|f| f.literal(self.query))
+            .map(|f| f.literal())
             .collect::<Option<_>>()?;
         if everything && text::pattern(&pattern) == Pattern::Any {
             return Some(Predicate::literal(Truth::True));
@@ -574,11 +565,11 @@ impl Lowerer<'_> {
         if !call.only(&["field", "subnet"]) {
             return None;
         }
-        let field = call.literal(self.query, "field")?;
+        let field = call.literal("field")?;
         let subnets: Vec<Term> = call
             .all("subnet")
             .iter()
-            .map(|v| Some(self.at(Term::text(&v.literal(self.query)?), v.at())))
+            .map(|v| Some(self.at(Term::text(&v.literal()?), v.at)))
             .collect::<Option<_>>()?;
         if subnets.is_empty() {
             return None;
@@ -611,22 +602,22 @@ impl Lowerer<'_> {
         }
         // The limit changes nothing that is lowered, but a query in it would
         // be read by nobody.
-        if call.get("limit").is_some() && call.literal(self.query, "limit").is_none() {
+        if call.get("limit").is_some() && call.literal("limit").is_none() {
             return None;
         }
-        let pattern = call.literal(self.query, "regex")?;
+        let pattern = call.literal("regex")?;
         let flags = match call.get("flags") {
-            Some(flags) => flags.literal(self.query)?,
+            Some(flags) => flags.literal()?,
             None => "m".to_owned(),
         };
         let re = regexp(&pattern, &flags)?;
-        let strict = call.flag(self.query, "strict", true)?;
-        let repeat = call.flag(self.query, "repeat", false)?;
+        let strict = call.flag("strict", true)?;
+        let repeat = call.flag("repeat", false)?;
         if repeat && !re.groups.is_empty() {
             return None;
         }
         let field = match call.get("field") {
-            Some(field) => field.literal(self.query)?,
+            Some(field) => field.literal()?,
             None => RAW.to_owned(),
         };
         let read = self.read(&field, cols, call.at).0;
@@ -646,7 +637,7 @@ impl Lowerer<'_> {
             .all("rawstring")
             .iter()
             .map(|v| {
-                let of = self.at(Term::text(&v.literal(self.query)?), v.at());
+                let of = self.at(Term::text(&v.literal()?), v.at);
                 Some(vec![of])
             })
             .collect();
@@ -671,16 +662,15 @@ impl Lowerer<'_> {
         // `eval(x = e)` or `eval(x := e)`, one assignment or several.
         let lowered = !call.args.is_empty()
             && call.args.iter().all(|(name, arg)| {
-                arg.node.kind() == SyntaxKind::ASSIGNMENT
-                    || (!name.is_empty() && arg.expr.is_some())
+                matches!(arg.is, Given::Assign(_)) || (!name.is_empty() && arg.expr().is_some())
             });
         if !lowered {
             return self.box_call(call, flow, at);
         }
         for (name, arg) in &call.args {
-            match ast::Assignment::cast(arg.node.clone()) {
-                Some(assignment) => self.assignment_step(&assignment, flow, at),
-                None => {
+            match &arg.is {
+                Given::Assign(assignment) => self.assignment_step(assignment, flow, at),
+                _ => {
                     let (value, ty) = self.arg_value(arg, &flow.cols);
                     self.set(flow, at, name, value, ty);
                 }
@@ -692,7 +682,7 @@ impl Lowerer<'_> {
     pub(super) fn only_source(&self, flow: &Flow) -> bool {
         matches!(
             under(flow.plan.draft(), "node").map(|n| &n.kind),
-            Some(Kind::Str(node)) if node == "source"
+            Some(Is::Str(node)) if node == "source"
         )
     }
 
@@ -707,8 +697,8 @@ impl Lowerer<'_> {
 }
 
 /// The field of `field =~ f()` as the function's argument.
-pub(super) fn bind_field(call: &mut Call, field: Arg) {
-    let parameter = call.function.and_then(|f| {
+pub(super) fn bind_field(call: &mut Call, field: Arg, query: &str) {
+    let parameter = call.function().and_then(|f| {
         ["field", "string"]
             .iter()
             .find(|name| f.parameters.iter().any(|p| p.name == **name))
@@ -716,10 +706,11 @@ pub(super) fn bind_field(call: &mut Call, field: Arg) {
     call.stray |= parameter.is_none();
     let name = parameter.copied().unwrap_or("field").to_owned();
     // `aid =~ join(..., field=aid)` says the field twice.
+    let written = |of: &Arg| query.get(of.at.start..of.at.end);
     let said = call
         .args
         .iter()
-        .any(|(n, a)| *n == name && a.node.text() == field.node.text());
+        .any(|(n, a)| *n == name && written(a) == written(&field));
     if !said {
         call.args.insert(0, (name, field));
     }

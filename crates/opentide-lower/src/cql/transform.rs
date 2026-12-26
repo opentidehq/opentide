@@ -1,20 +1,17 @@
 //! Stages that set, rename, drop and order columns and rows.
 //!
-//! Verus: out of scope (rule 4): it is driven from `rowan` trees
+//! Verus: pending #5245
 
 use opentide_core::ByteSpan;
-use opentide_cql::ast;
-use opentide_parse::ast::AstNode;
 
 use crate::form::{Choice, From, Keys, Limit, Order, Term, Why};
 use crate::words::{Dir, Place};
 
-use super::args::{Arg, Call};
 use super::expr::Ty;
 use super::filter::RAW;
-use super::text;
 use super::values::plain_pattern;
 use super::{Event, Flow, KEPT, Lowerer};
+use opentide_cql::reading::{Arg, Assignment, Call, Kind};
 
 /// The columns a module keeps through a `project`: the event's own.
 pub(super) const EVENT: [&str; 4] = ["$time", "$arrived", "$id", "$source"];
@@ -41,26 +38,26 @@ impl Lowerer<'_> {
     /// `field := expression`.
     pub(super) fn assignment_step(
         &mut self,
-        assignment: &ast::Assignment,
+        assignment: &Assignment,
         flow: &mut Flow,
         at: ByteSpan,
     ) {
-        let (Some(field), Some(expr)) = (assignment.field(), assignment.value()) else {
+        let Some(name) = assignment
+            .field
+            .literal()
+            .filter(|name| !flow.cols.in_list(name))
+        else {
             return self.opaque(flow, at, ":=", Why::Unsupported);
         };
-        let name = text::field_name(self.query, field.syntax());
-        if flow.cols.in_list(&name) {
-            return self.opaque(flow, at, ":=", Why::Unsupported);
-        }
         // A function that is a stage writes the column itself.
-        if let ast::Expr::FunctionCall(call) = &expr {
-            let mut call = Call::read(self.query, call);
+        if let Kind::Call(call) = &assignment.value.is {
+            let mut call = call.clone();
             let value = self.function_value(&call, &flow.cols).is_some()
                 || self.call_test(&call, &flow.cols).is_some();
             if !value && call.get("as").is_none() {
-                let to = Arg::new(field.syntax().clone());
+                let to = (*assignment.field).clone();
                 call.stray |= call
-                    .function
+                    .function()
                     .is_none_or(|f| !f.parameters.iter().any(|p| p.name == "as"));
                 // Its page assigns it to a name, and shows the result under
                 // the function's own.
@@ -69,7 +66,7 @@ impl Lowerer<'_> {
                 return self.run(&call, flow, at);
             }
         }
-        let (value, ty) = self.value(&expr, &flow.cols);
+        let (value, ty) = self.value(&assignment.value, &flow.cols);
         self.set(flow, at, &name, value, ty);
     }
 
@@ -116,19 +113,19 @@ impl Lowerer<'_> {
         }
         if call.get("as").is_some() {
             let old = match call.all("field").as_slice() {
-                [one] => one.literal(self.query)?,
+                [one] => one.literal()?,
                 _ => return None,
             };
-            let new = call.literal(self.query, "as")?;
+            let new = call.literal("as")?;
             return Some(vec![(old, new)]);
         }
         let field = call.get("field")?;
         let elements = field.elements();
         let pair = |of: &[Arg]| match of {
-            [old, new] => Some((old.literal(self.query)?, new.literal(self.query)?)),
+            [old, new] => Some((old.literal()?, new.literal()?)),
             _ => None,
         };
-        if elements.iter().all(|e| e.literal(self.query).is_some()) {
+        if elements.iter().all(|e| e.literal().is_some()) {
             return pair(&elements).map(|p| vec![p]);
         }
         elements.iter().map(|e| pair(&e.elements())).collect()
@@ -138,7 +135,7 @@ impl Lowerer<'_> {
     fn names(&self, call: &Call, parameter: &str) -> Option<Vec<String>> {
         call.all(parameter)
             .iter()
-            .map(|a| a.literal(self.query).filter(|n| !n.contains('*')))
+            .map(|a| a.literal().filter(|n| !n.contains('*')))
             .collect()
     }
 
@@ -203,7 +200,7 @@ impl Lowerer<'_> {
     /// `default()`: a value for each field that has none.
     pub(super) fn default_value(&mut self, call: &Call, flow: &mut Flow, at: ByteSpan) {
         let names = self.names(call, "field");
-        let empty = call.flag(self.query, "replaceEmpty", false);
+        let empty = call.flag("replaceEmpty", false);
         let value = call.get("value").cloned();
         let (Some(names), Some(empty), Some(value), true) = (
             names,
@@ -233,14 +230,12 @@ impl Lowerer<'_> {
 
     /// `splitString()` without `index`: a list, which `split()` may take apart.
     pub(super) fn split_list(&mut self, call: &Call, flow: &mut Flow, at: ByteSpan) {
-        let by = call
-            .literal(self.query, "by")
-            .and_then(|by| plain_pattern(&by));
+        let by = call.literal("by").and_then(|by| plain_pattern(&by));
         let field = match call.get("field") {
-            Some(field) => field.literal(self.query),
+            Some(field) => field.literal(),
             None => Some(RAW.to_owned()),
         };
-        let column = call.output(self.query);
+        let column = call.output();
         let (Some(by), Some(field), Some(column), true) =
             (by, field, column, call.only(&["field", "by", "as"]))
         else {
@@ -313,7 +308,7 @@ impl Lowerer<'_> {
     pub(super) fn rows(&self, call: &Call) -> Option<Limit<u32>> {
         match call.get("limit") {
             None => Some(Limit::by(From::Default, ROWS)),
-            Some(limit) => match limit.literal(self.query)?.as_str() {
+            Some(limit) => match limit.literal()?.as_str() {
                 "max" => Some(Limit::stated(MOST_ROWS)),
                 n => n.parse().ok().map(Limit::stated),
             },
@@ -349,7 +344,7 @@ impl Lowerer<'_> {
         let words: Vec<String> = call
             .all(parameter)
             .iter()
-            .map(|a| a.literal(self.query).map(|w| w.to_ascii_lowercase()))
+            .map(|a| a.literal().map(|w| w.to_ascii_lowercase()))
             .collect::<Option<_>>()?;
         Some(if words.is_empty() {
             vec![default.to_owned()]
@@ -363,14 +358,14 @@ impl Lowerer<'_> {
         let mut fields: Vec<String> = call
             .all(parameter)
             .iter()
-            .map(|a| a.literal(self.query))
+            .map(|a| a.literal())
             .collect::<Option<_>>()?;
         if fields.is_empty() {
             fields.push(default.to_owned());
         }
         let orders = self.words(call, "order", "desc")?;
         let types = self.words(call, "type", "number")?;
-        let reverse = call.flag(self.query, "reverse", false)?;
+        let reverse = call.flag("reverse", false)?;
         fields
             .into_iter()
             .enumerate()

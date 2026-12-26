@@ -4,16 +4,14 @@
 //! An aggregation query is an `apply` over the matches: for each, the events
 //! that its links and its window keep, folded into one row.
 //!
-//! Verus: out of scope (rule 4): it is driven from `rowan` trees
+//! Verus: pending #5245
 
 use opentide_core::ByteSpan;
-use opentide_cql::ast;
-use opentide_parse::ast::AstNode;
+use opentide_cql::reading::{self, Arg, Call, Expr, Given, Kind, Stage};
 
 use crate::form::{Agg, Aggregate, Constant, Duration, Frame, Keys, Op, Plan, Predicate, Term};
 use crate::words::{MissingKey, Truth};
 
-use super::super::args::{Arg, Call};
 use super::super::stats::Folds;
 use super::super::{Columns, Flow, Lowerer, text};
 use super::{Link, Pattern, Query};
@@ -63,7 +61,7 @@ struct Bound {
 pub(super) struct Aggregation {
     name: String,
     /// The stages before the aggregate.
-    steps: Vec<ast::Step>,
+    steps: Vec<reading::Step>,
     pub(super) links: Vec<Link>,
     /// The query and the field each of those links to.
     pub(super) ends: Vec<(usize, String)>,
@@ -94,6 +92,14 @@ fn named<'t>(queries: &[Query], of: &'t str) -> Option<(usize, &'t str)> {
         .min_by_key(|(_, rest)| rest.len())
 }
 
+/// A stage that is a call, as a value.
+fn called(call: &Call) -> Arg {
+    Arg::of(Expr {
+        at: call.at,
+        is: Kind::Call(call.clone()),
+    })
+}
+
 impl Lowerer<'_> {
     /// What a call asks beside its sequence; `None` where it is not lowered.
     pub(super) fn more(
@@ -106,7 +112,7 @@ impl Lowerer<'_> {
         let jitter = match call.get("jitterTolerance") {
             None => None,
             Some(jitter) => {
-                let jitter = text::seconds(&jitter.literal(self.query)?)?;
+                let jitter = text::seconds(&jitter.literal()?)?;
                 // The vendor takes it only for a sequence, and no longer
                 // than `within`.
                 if !ordered || seconds.is_some_and(|w| jitter > w) {
@@ -118,10 +124,10 @@ impl Lowerer<'_> {
         let ingest = call
             .all("sequenceBy")
             .first()
-            .and_then(|a| a.literal(self.query))
+            .and_then(|a| a.literal())
             .is_some_and(|first| first == "@ingesttimestamp");
         Some(More {
-            once: call.flag(self.query, "includeMatchesOnceOnly", false)?,
+            once: call.flag("includeMatchesOnceOnly", false)?,
             jitter,
             aggregations: self.aggregations(call, queries, seconds)?,
             seconds,
@@ -166,14 +172,12 @@ impl Lowerer<'_> {
         within: Option<i64>,
     ) -> Option<Aggregation> {
         let (mut after, mut before) = (None, None);
-        let expr = match ast::AttributedExpr::cast(of.node.clone())? {
-            ast::AttributedExpr::Expr(expr) => expr,
-            ast::AttributedExpr::AttributedExpression(with) => {
-                for attribute in with.expression_attributes() {
-                    let name = text::text(self.query, attribute.name()?.syntax());
+        let expr = match &of.is {
+            Given::Expr(expr) => expr,
+            Given::With(expr, attributes) => {
+                for (name, value) in attributes {
                     let name = name.to_ascii_lowercase();
-                    let value = Arg::new(attribute.value()?.syntax().clone());
-                    let bound = bound(queries, &value.literal(self.query)?)?;
+                    let bound = bound(queries, &value.literal()?)?;
                     let slot = match name.as_str() {
                         "after" => &mut after,
                         "before" => &mut before,
@@ -183,10 +187,11 @@ impl Lowerer<'_> {
                         return None;
                     }
                 }
-                with.expression()?
+                expr
             }
+            Given::Word(..) | Given::Assign(_) => return None,
         };
-        let ast::Expr::NamedSubquery(subquery) = expr else {
+        let Kind::Named(name, subquery) = &expr.is else {
             return None;
         };
         // The vendor refuses an offset from an open end that leaves no time.
@@ -201,58 +206,52 @@ impl Lowerer<'_> {
         let mut links = Vec::new();
         let mut ends = Vec::new();
         let mut aggregate = None;
-        for step in subquery.query()?.pipeline()?.steps() {
+        for step in &subquery.as_ref()?.steps {
             // Nothing follows the aggregate here.
             if aggregate.is_some() {
                 return None;
             }
-            let at = text::span(step.syntax());
-            match step {
-                ast::Step::LinkConstraint(link) => {
-                    let other = text::field_name(self.query, link.right()?.syntax());
-                    let (query, field) = named(queries, &other)?;
+            let at = step.at;
+            match &step.is {
+                Stage::Link(left, other) => {
+                    let (query, field) = named(queries, other)?;
                     let field = field.strip_prefix('.').filter(|f| !f.is_empty())?;
                     ends.push((query, field.to_owned()));
                     links.push(Link {
-                        field: text::field_name(self.query, link.left()?.syntax()),
-                        other,
+                        field: left.clone(),
+                        other: other.clone(),
                         at,
                     });
                 }
-                ast::Step::FunctionCall(ref call) => {
-                    let read = Call::read(self.query, call);
-                    if read.function.is_some_and(|f| !f.aggregate) {
-                        steps.push(step);
-                    } else if ONE_ROW.contains(&read.name.as_str()) {
-                        aggregate = Some((vec![Arg::new(call.syntax().clone())], at));
+                Stage::Call(call) => {
+                    if call.function().is_some_and(|f| !f.aggregate) {
+                        steps.push(step.clone());
+                    } else if ONE_ROW.contains(&call.name.as_str()) {
+                        aggregate = Some((vec![called(call)], at));
                     } else {
                         return None;
                     }
                 }
-                ast::Step::StatsShorthand(list) => {
+                Stage::Stats(elements) => {
                     let mut functions = Vec::new();
-                    for element in list.array_elements() {
-                        let ast::ArrayElement::AttributedExpr(of) = element else {
+                    for function in elements {
+                        let Some(Kind::Call(call)) = function.expr().map(|e| &e.is) else {
                             return None;
                         };
-                        let function = Arg::new(of.syntax().clone());
-                        let Some(ast::Expr::FunctionCall(call)) = &function.expr else {
-                            return None;
-                        };
-                        if !ONE_ROW.contains(&Call::read(self.query, call).name.as_str()) {
+                        if !ONE_ROW.contains(&call.name.as_str()) {
                             return None;
                         }
-                        functions.push(function);
+                        functions.push(function.clone());
                     }
                     aggregate = Some((functions, at));
                 }
-                ast::Step::SavedQuery(_) => return None,
-                step => steps.push(step),
+                Stage::Saved => return None,
+                _ => steps.push(step.clone()),
             }
         }
         let (functions, aggregate) = aggregate?;
         Some(Aggregation {
-            name: text::text(self.query, subquery.name()?.syntax()).to_owned(),
+            name: name.clone(),
             steps,
             links,
             ends,
@@ -260,7 +259,7 @@ impl Lowerer<'_> {
             aggregate,
             after,
             before,
-            at: text::span(subquery.syntax()),
+            at: expr.at,
         })
     }
 

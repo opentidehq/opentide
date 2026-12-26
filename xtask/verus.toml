@@ -291,6 +291,7 @@ enforce = false
 [functions.no]
 opentide-cli = 1
 opentide-connectors = 1
+opentide-cql = 37
 opentide-esql = 20
 opentide-falco = 20
 opentide-kql = 9
