@@ -137,6 +137,20 @@ fn quotes_change_neither_a_wildcard_nor_a_type() {
     assert_eq!(boxed("ROW a = 1::`keyword`"), boxed("ROW a = 1::keyword"));
 }
 
+/// A `+` before parentheses is no operator, so the chain around it is one list.
+#[test]
+fn a_plus_before_a_condition_changes_nothing() {
+    for query in [
+        "FROM t | WHERE a == 1 OR (b == 2 OR c == 3)",
+        "FROM t | WHERE a == 1 OR +(b == 2 OR c == 3)",
+    ] {
+        let lowered = lower(query, Context::default()).unwrap();
+        assert_eq!(lowered.gave_up, None, "{query}");
+        let module = lowered.module.write();
+        assert_eq!(module.matches("\"any\"").count(), 1, "{module}");
+    }
+}
+
 /// The stack of the browser's WASM module. A Windows or coverage build has
 /// larger frames, as `opentide-cql`'s depth tests say.
 #[cfg(not(any(coverage, windows)))]

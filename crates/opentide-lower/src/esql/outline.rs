@@ -33,14 +33,19 @@ fn at(node: &SyntaxNode) -> ByteSpan {
     ByteSpan::new(usize::from(of.start()), usize::from(of.end()))
 }
 
-/// What parentheses hold. A `+` before a value is that value.
+/// Whether a node is the same as what it holds: parentheses, or a `+` before a value.
+// unproved(library): it reads a `rowan` node
+fn is_around(node: &SyntaxNode) -> bool {
+    node.kind() == K::PARENTHESIZED_EXPRESSION
+        || node.kind() == K::UNARY_EXPRESSION
+            && !node.children_with_tokens().any(|c| c.kind() == K::MINUS)
+}
+
+/// What parentheses and each `+` hold.
 // unproved(library): it walks `rowan` nodes
 fn bare(node: &SyntaxNode) -> SyntaxNode {
     let mut node = node.clone();
-    while node.kind() == K::PARENTHESIZED_EXPRESSION
-        || node.kind() == K::UNARY_EXPRESSION
-            && !node.children_with_tokens().any(|c| c.kind() == K::MINUS)
-    {
+    while is_around(&node) {
         match node.children().next() {
             Some(inner) => node = inner,
             None => break,
@@ -86,7 +91,7 @@ fn connectives(s: &mut Session<'_>, root: &SyntaxNode) {
         };
         let mut above = node.parent();
         while let Some(parent) = &above {
-            if parent.kind() != K::PARENTHESIZED_EXPRESSION {
+            if !is_around(parent) {
                 break;
             }
             above = parent.parent();

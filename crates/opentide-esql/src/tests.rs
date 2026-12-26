@@ -1465,7 +1465,7 @@ fn the_reader_says_what_the_text_says() {
 /// without one is as the query writes it, a space in a `HIGHLIGHT` pattern too.
 #[test]
 fn a_patterns_name_reads_its_backquoted_pieces() {
-    use crate::reading::name;
+    use crate::columns::qualified_of;
 
     for (source, expected) in [
         ("ROW x = 1 | RENAME x AS `a``b`c", "a`bc"),
@@ -1475,7 +1475,7 @@ fn a_patterns_name_reads_its_backquoted_pieces() {
         let names: Vec<Option<String>> = syntax_tree(source)
             .descendants()
             .filter(|n| n.kind() == SyntaxKind::NAME_PATTERN)
-            .map(|n| name(&n, source))
+            .map(|n| qualified_of(&n, source))
             .collect();
         assert_eq!(names.last(), Some(&Some(expected.to_string())), "{source}");
     }
