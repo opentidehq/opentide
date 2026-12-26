@@ -8241,5 +8241,86 @@
    "a",
    "b"
   ]
+ },
+ {
+  "name": "not a pattern holds of an entity without a type",
+  "query": "rule r {\n  events:\n    $e.metadata.event_type = \"A\"\n    $ip = $e.principal.ip\n    $g.graph.metadata.entity_type != /USER/\n    $g.graph.entity.hostname = \"ftp01\"\n    $g.graph.entity.ip = $ip\n  match:\n    $ip by 1h\n  condition:\n    $e and $g\n}",
+  "covers": [
+   "operator::/regex/",
+   "operator::!="
+  ],
+  "says": "hand",
+  "source": "`!=` with a pattern is `not =`, so it holds where the value is missing: https://docs.cloud.google.com/chronicle/docs/yara-l/expressions",
+  "events": [
+   {
+    "fields": {
+     "metadata.event_type": "A",
+     "principal.ip": [
+      "10.0.0.1"
+     ]
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "A",
+     "principal.ip": [
+      "10.0.0.2"
+     ]
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "A",
+     "principal.ip": [
+      "10.0.0.3"
+     ]
+    }
+   }
+  ],
+  "environment": {
+   "references": {
+    "graph": [
+     {
+      "metadata.entity_type": "ASSET",
+      "metadata.interval.start_time": "2025-12-31T00:00:00Z",
+      "metadata.interval.end_time": "2026-01-02T00:00:00Z",
+      "entity.hostname": "ftp01",
+      "entity.ip": [
+       "10.0.0.1"
+      ]
+     },
+     {
+      "metadata.interval.start_time": "2025-12-31T00:00:00Z",
+      "metadata.interval.end_time": "2026-01-02T00:00:00Z",
+      "entity.hostname": "ftp01",
+      "entity.ip": [
+       "10.0.0.2"
+      ]
+     },
+     {
+      "metadata.entity_type": "USER",
+      "metadata.interval.start_time": "2025-12-31T00:00:00Z",
+      "metadata.interval.end_time": "2026-01-02T00:00:00Z",
+      "entity.hostname": "ftp01",
+      "entity.ip": [
+       "10.0.0.3"
+      ]
+     }
+    ]
+   }
+  },
+  "rows": [
+   {
+    "ip": "10.0.0.1",
+    "window_start": "2026-01-01T00:00:00Z",
+    "window_end": "2026-01-01T01:00:00Z"
+   },
+   {
+    "ip": "10.0.0.2",
+    "window_start": "2026-01-01T00:00:00Z",
+    "window_end": "2026-01-01T01:00:00Z"
+   }
+  ],
+  "quiet": true
  }
 ]

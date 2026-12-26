@@ -104,11 +104,12 @@ impl Lowering<'_, '_> {
                 return self.boxed_truth(expr, ctx);
             }
             let other = self.value(other, ctx, depth + 1);
-            let test = self.pattern(other, slice::from_ref(pattern), nocase, at);
+            // `!=` is `not =`: it holds where the value is missing.
             return if op == Compare::Ne {
-                test.negated()
+                self.pattern(other, slice::from_ref(pattern), nocase, at, Truth::True)
+                    .negated()
             } else {
-                test
+                self.pattern(other, slice::from_ref(pattern), nocase, at, Truth::False)
             };
         }
         if let Some(found) = self.grouped(left, right, op, nocase, ctx, at) {
@@ -151,13 +152,15 @@ impl Lowering<'_, '_> {
         if negated { made.negated() } else { made }
     }
 
-    /// A regular expression test. A leading `(?i)` is its case.
+    /// A regular expression test. A leading `(?i)` is its case. `missing` is
+    /// what it gives of a missing value, negated or not.
     pub(super) fn pattern(
         &mut self,
         of: Term,
         readings: &[String],
         nocase: bool,
         at: ByteSpan,
+        missing: Truth,
     ) -> Predicate {
         // The readings of a text have the same letters.
         let first = readings.first().map_or("", String::as_str);
@@ -171,7 +174,7 @@ impl Lowering<'_, '_> {
             of,
             Op::Regex(case, Dialect::Re2, "", Span::Part),
             vec![pattern],
-            Truth::False,
+            missing,
         )
     }
 

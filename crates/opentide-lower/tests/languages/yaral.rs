@@ -491,3 +491,22 @@ fn a_grouped_field_is_lowered_beside_a_text_alone() {
         assert_eq!(args[0]["const"], "ip", "{query}");
     }
 }
+
+/// `!=` with a pattern is `not =`: it holds of a missing value.
+#[test]
+fn not_a_pattern_holds_of_a_missing_value() {
+    for (query, holds) in [
+        ("$e.graph.metadata.entity_type != /USER/", true),
+        ("/USER/ != $e.graph.metadata.entity_type", true),
+        ("$e.graph.metadata.entity_type = /USER/", false),
+        ("not $e.graph.metadata.entity_type = /USER/", false),
+    ] {
+        let module = module_of(query);
+        let tests = having(&module, "test");
+        assert_eq!(tests.len(), 1, "{query}");
+        assert_eq!(tests[0]["op"], "regex", "{query}");
+        assert_eq!(tests[0]["missing"], holds, "{query}");
+        let negated = tests[0].get("negated").is_some_and(|n| n == true);
+        assert_eq!(negated, holds, "{query}");
+    }
+}

@@ -107,7 +107,7 @@ rule r {
   condition:
     $e
 }
-{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,52],"input":{"at":[0,74],"input":{"at":[0,74],"name":"events","node":"source"},"node":"map","set":[["principal.hostname",{"args":[{"at":[23,44],"field":"principal.hostname"},{"const":""}],"at":[23,44],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,52],"case":"exact","dialect":"re2","missing":false,"negated":true,"op":"regex","span":"part","test":{"at":[23,44],"field":"principal.hostname"},"values":[{"at":[23,52],"const":"eb"}]}}},"profile":"yaral/1"}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,52],"input":{"at":[0,74],"input":{"at":[0,74],"name":"events","node":"source"},"node":"map","set":[["principal.hostname",{"args":[{"at":[23,44],"field":"principal.hostname"},{"const":""}],"at":[23,44],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,52],"case":"exact","dialect":"re2","missing":true,"negated":true,"op":"regex","span":"part","test":{"at":[23,44],"field":"principal.hostname"},"values":[{"at":[23,52],"const":"eb"}]}}},"profile":"yaral/1"}
 
 ## or inside one line, and between lines
 rule r {

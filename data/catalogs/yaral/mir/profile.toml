@@ -205,7 +205,7 @@ source = "https://docs.cloud.google.com/chronicle/docs/yara-l/expressions"
 [[row]]
 of = "operator"
 names = ["/regex/"]
-code = "An RE2 test that matches anywhere in the value."
+code = "An RE2 test that matches anywhere in the value. `!=` is `not =`, so it holds where the value is missing."
 status = "documented"
 source = "https://docs.cloud.google.com/chronicle/docs/yara-l/expressions"
 

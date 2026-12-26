@@ -210,7 +210,7 @@ impl Lowering<'_, '_> {
             && let Some(patterns) = patterns_of(pattern)
         {
             let of = self.value(of, ctx, depth + 1);
-            let made = self.pattern(of, &patterns, nocase, at);
+            let made = self.pattern(of, &patterns, nocase, at, Truth::False);
             return Some(made.at(self.session.place(at), self.session.via()));
         }
         let given = self.givens(call, name, &asks(template).tests, ctx, depth);
