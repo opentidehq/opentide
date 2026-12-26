@@ -4,6 +4,7 @@
 
 use opentide_core::ByteSpan;
 
+use crate::esql::value::stored;
 use crate::form::{Choice, From, Keys, Limit, Order, Term, Why};
 use crate::words::{Dir, Place};
 use vstd::prelude::*;
@@ -18,8 +19,12 @@ use opentide_cql::reading::{Arg, Assignment, Call, Kind};
 /// The columns a module keeps through a `project`: the event's own.
 pub(super) const EVENT: [&str; 4] = ["$time", "$arrived", "$id", "$source"];
 
-/// The column that orders events.
+/// The field that stands in for it where an event has none.
+const INGESTED: &str = "@ingesttimestamp";
+
+/// The field that orders events, and the column that holds it.
 const TIMESTAMP: &str = "@timestamp";
+const TIME: &str = "$time";
 
 /// How many rows `sort()`, `head()`, `tail()` and `table()` keep unless told.
 const ROWS: u32 = 200;
@@ -27,23 +32,60 @@ const ROWS: u32 = 200;
 /// The most they keep, which `limit=max` asks for.
 const MOST_ROWS: u32 = 200_000;
 
-/// A column that rows are ordered by.
-#[verus_verify]
-#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
-#[derive(Debug)]
-pub(super) struct SortKey {
-    pub column: String,
+/// The functions that read which order the rows stand in, in lower case.
+pub(super) const READ_ORDER: [&str; 6] = [
+    "head",
+    "tail",
+    "accumulate",
+    "neighbor",
+    "partition",
+    "sliding",
+];
+
+/// A field that a query orders rows by.
+#[derive(Debug, Clone)]
+pub(super) struct By {
+    pub field: String,
     pub descending: bool,
     /// Whether the values are compared as numbers.
     pub number: bool,
 }
 
+/// How the values of a column are compared.
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Compared {
+    /// As texts.
+    Texts,
+    /// As numbers, and those that are none as texts.
+    Mixed,
+    /// As the numbers or the times that all of them are.
+    AsTheyAre,
+}
+
+/// What rows are ordered by: a column of the module's own, which nothing that a
+/// query writes or drops can change.
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
+#[derive(Debug)]
+pub(super) struct SortKey {
+    /// The field it was read from.
+    pub field: String,
+    pub column: String,
+    pub descending: bool,
+    pub compared: Compared,
+    /// Whether every row has it.
+    pub present: bool,
+}
+
 verus! {
 
 impl SortKey {
-    /// The column, whether descending, and whether as numbers.
-    pub closed spec fn says(self) -> (Seq<char>, bool, bool) {
-        (self.column@, self.descending, self.number)
+    /// The column, whether descending, how it is compared, and whether every row has
+    /// it.
+    pub closed spec fn says(self) -> (Seq<char>, bool, Compared, bool) {
+        (self.column@, self.descending, self.compared, self.present)
     }
 }
 
@@ -57,9 +99,11 @@ impl Clone for SortKey {
     )]
     fn clone(&self) -> Self {
         Self {
+            field: self.field.clone(),
             column: self.column.clone(),
             descending: self.descending,
-            number: self.number,
+            compared: self.compared,
+            present: self.present,
         }
     }
 }
@@ -75,7 +119,7 @@ impl Lowerer<'_> {
         let Some(name) = assignment
             .field
             .literal()
-            .filter(|name| !flow.cols.in_list(name))
+            .filter(|name| flow.cols.free(name))
         else {
             return self.opaque(flow, at, ":=", Why::Unsupported);
         };
@@ -115,11 +159,11 @@ impl Lowerer<'_> {
             let kept = self.read(&new, &flow.cols, at).0;
             let value = self.at(Term::call("coalesce", vec![value, kept]), at);
             flow.cols.set(&new, numeric);
-            let dropped = old.clone();
+            let dropped = stored(&old);
+            let new = stored(&new);
             self.node(flow, at, |plan| plan.map(vec![(new, value)]));
             self.node(flow, at, |plan| plan.without(vec![dropped]));
-            flow.cols.made.remove(&old);
-            flow.cols.no_time |= old == TIMESTAMP;
+            flow.cols.drop(&old);
         }
     }
 
@@ -162,12 +206,19 @@ impl Lowerer<'_> {
         let Some(names) = names else {
             return self.box_call(call, flow, at);
         };
+        let mut dropped = Vec::new();
         for name in &names {
-            flow.cols.made.remove(name);
-            flow.cols.lists.remove(name);
-            flow.cols.no_time |= name == TIMESTAMP;
+            if flow.cols.lists.contains(name) {
+                self.s
+                    .leave_out(at, "an array has no field of its own name to drop");
+            } else {
+                flow.cols.drop(name);
+                dropped.push(stored(name));
+            }
         }
-        self.node(flow, at, |plan| plan.without(names));
+        if !dropped.is_empty() {
+            self.node(flow, at, |plan| plan.without(dropped));
+        }
     }
 
     /// Only these columns, and the event's own.
@@ -177,29 +228,43 @@ impl Lowerer<'_> {
         }
         self.closes(&flow.cols);
         flow.cols.open.clear();
-        flow.cols.made.keep(&Names::of_all(&names));
-        // An element of an array that is one column becomes a column. The
-        // array has no field of its own name.
-        let set: Vec<(String, Term)> = names
+        // An element of an array that is one column becomes a column, and so does
+        // what is of the event itself. The array has no field of its own name.
+        let anew = |n: &String| {
+            let of_the_event = matches!(n.as_str(), "@id" | "@ingesttimestamp");
+            flow.cols.in_list(n)
+                || of_the_event && !flow.cols.changed && !flow.cols.made.contains(n)
+        };
+        let set: Vec<(String, (Term, bool))> = names
             .iter()
-            .filter(|n| flow.cols.in_list(n))
-            .map(|n| (n.clone(), self.read(n, &flow.cols, at).0))
+            .filter(|n| anew(n))
+            .map(|n| (n.clone(), self.read(n, &flow.cols, at)))
             .collect();
         let names: Vec<String> = names
-            .into_iter()
-            .filter(|n| !flow.cols.lists.contains(n) && !flow.cols.in_list(n))
+            .iter()
+            .filter(|n| !flow.cols.lists.contains(n) && !anew(n))
+            .cloned()
             .collect();
+        let kept = Names::of_all(&names);
+        flow.cols.made.keep(&kept);
+        flow.cols.numbers.keep(&kept);
+        flow.cols.present.keep(&kept);
         flow.cols.lists = Names::new();
-        for (name, _) in &set {
-            flow.cols.set(name, false);
+        for (name, (_, numeric)) in &set {
+            flow.cols.set(name, *numeric);
         }
+        let set = set
+            .into_iter()
+            .map(|(name, (term, _))| (stored(&name), term))
+            .collect();
         flow.cols.no_time |= !names.iter().any(|n| n == TIMESTAMP);
         flow.cols.changed = true;
         let kept = (flow.cols.event == Event::Kept).then_some(KEPT);
-        let keep = names
-            .into_iter()
-            .chain(EVENT.iter().copied().chain(kept).map(str::to_owned))
-            .collect();
+        let sorted = flow.cols.sorted.iter().map(|key| key.column.as_str());
+        let own = EVENT.iter().copied().chain(kept);
+        let own = own.chain(sorted.filter(|column| *column != TIME));
+        let keep = names.iter().map(|name| stored(name));
+        let keep = keep.chain(own.map(str::to_owned)).collect();
         self.node(flow, at, |plan| plan.project(set, keep));
     }
 
@@ -240,7 +305,7 @@ impl Lowerer<'_> {
             };
             let term = self.at(term, at);
             flow.cols.set(&name, numeric && ty == Ty::Num);
-            self.node(flow, at, |plan| plan.map(vec![(name, term)]));
+            self.node(flow, at, |plan| plan.map(vec![(stored(&name), term)]));
         }
     }
 
@@ -262,49 +327,112 @@ impl Lowerer<'_> {
         let parts = self.at(Term::call("split", vec![read, by]), at);
         flow.cols.set(&column, false);
         flow.cols.lists.insert(column.clone());
-        self.node(flow, at, |plan| plan.map(vec![(column, parts)]));
+        self.node(flow, at, |plan| plan.map(vec![(stored(&column), parts)]));
     }
 
-    /// The order an earlier stage left, or the events' own by time.
-    pub(super) fn order_of(&mut self, flow: &Flow, at: ByteSpan, reverse: bool) -> Order {
-        let keys = flow.cols.sorted.clone();
-        let mut order = Vec::new();
-        for key in keys {
-            self.sort_key(flow, at, &key, reverse, &mut order);
+    /// The order an earlier stage left, or its reverse. `None` where the rows no
+    /// longer have what they were ordered by.
+    pub(super) fn order_of(&self, flow: &Flow, at: ByteSpan, reverse: bool) -> Option<Order> {
+        if flow.cols.lost {
+            return None;
         }
+        let mut order = Vec::new();
+        for key in &flow.cols.sorted {
+            let read = self.at(Term::field(&key.column, None), at);
+            self.sort_key(key, read, at, reverse, &mut order);
+        }
+        Some(Order(order))
+    }
+
+    /// Orders the rows by some fields from here on, and says that order. Where a
+    /// later stage reads it, the rows keep what the fields hold now in columns of the
+    /// module's own.
+    pub(super) fn order_by(
+        &mut self,
+        flow: &mut Flow,
+        at: ByteSpan,
+        by: Vec<By>,
+        reverse: bool,
+    ) -> Order {
+        let mut order = Vec::new();
+        let mut keys = Vec::new();
+        let mut set = Vec::new();
+        let mut lost = false;
+        for by in by {
+            let time =
+                by.field == TIMESTAMP && !flow.cols.made.contains(TIMESTAMP) && !flow.cols.no_time;
+            let (column, read, numeric) = if time {
+                let read = self.at(Term::field(TIME, None), at);
+                (TIME.to_owned(), read, true)
+            } else {
+                self.orders += 1;
+                let (read, numeric) = self.read(&by.field, &flow.cols, at);
+                (format!("$order{}", self.orders), read, numeric)
+            };
+            let kept = time || self.ahead;
+            let key = SortKey {
+                column,
+                descending: by.descending,
+                compared: match (by.number, numeric) {
+                    _ if time => Compared::AsTheyAre,
+                    (true, true) => Compared::AsTheyAre,
+                    (true, false) => Compared::Mixed,
+                    (false, _) => Compared::Texts,
+                },
+                present: time || flow.cols.present.contains(&by.field),
+                field: by.field,
+            };
+            let term = if time || !kept {
+                read.again()
+            } else {
+                self.at(Term::field(&key.column, None), at)
+            };
+            self.sort_key(&key, term, at, reverse, &mut order);
+            if kept && !time {
+                set.push((key.column.clone(), read));
+            }
+            lost |= !kept;
+            keys.push(key);
+        }
+        if lost {
+            keys.clear();
+        }
+        if !set.is_empty() {
+            self.node(flow, at, |plan| plan.map(set));
+        }
+        flow.cols.sorted = keys;
+        flow.cols.lost = lost;
         Order(order)
     }
 
+    /// One key of an order, whose column `read` reads.
     fn sort_key(
-        &mut self,
-        flow: &Flow,
-        at: ByteSpan,
+        &self,
         key: &SortKey,
+        read: Term,
+        at: ByteSpan,
         reverse: bool,
         order: &mut Vec<(Term, Choice<Dir>, Choice<Place>)>,
     ) {
-        let timestamp =
-            key.column == TIMESTAMP && !flow.cols.made.contains(TIMESTAMP) && !flow.cols.no_time;
-        let descending = key.descending != reverse;
-        let direction = || if descending { Dir::Desc } else { Dir::Asc };
+        let direction = || {
+            if key.descending == reverse {
+                Dir::Asc
+            } else {
+                Dir::Desc
+            }
+        };
         let either =
             |name: &str| Choice::open(&self.profile.unknown(name), Place::First, Place::Last);
-        let missing = if timestamp || flow.cols.present.contains(&key.column) {
+        let missing = if key.present {
             Place::Last.into()
         } else {
             either("sort_missing")
         };
-        if timestamp {
-            let time = self.at(Term::field("$time", None), at);
-            order.push((time, direction().into(), missing));
-            return;
-        }
-        let (read, numeric) = self.read(&key.column, &flow.cols, at);
-        if key.number && numeric {
+        if key.compared == Compared::AsTheyAre {
             order.push((read, direction().into(), missing));
             return;
         }
-        if key.number {
+        if key.compared == Compared::Mixed {
             // Values that are no numbers are put in the order of their text.
             let number = Term::call("cast", vec![read.again()]).with("to", "real");
             let number = self.at(number, at);
@@ -336,23 +464,41 @@ impl Lowerer<'_> {
         let Some(rows) = self.rows(call).filter(|_| call.only(&["limit"])) else {
             return self.box_call(call, flow, at);
         };
-        let order = self.ends_order(flow, at, call.name == "tail");
+        let Some(order) = self.ends_order(flow, at, call.name == "tail") else {
+            return self.box_call(call, flow, at);
+        };
         self.node(flow, at, |plan| plan.keep(rows, Keys::None, order));
         flow.aggregated = true;
     }
 
-    /// The order `head()` takes the first rows of, and `tail()` the last. With
-    /// no sort before it, it is that of `@timestamp`, while the rows are
-    /// events still.
-    pub(super) fn ends_order(&mut self, flow: &mut Flow, at: ByteSpan, tail: bool) -> Order {
-        if flow.cols.sorted.is_empty() && !flow.cols.changed && !flow.cols.no_time {
-            flow.cols.sorted = vec![SortKey {
-                column: TIMESTAMP.to_owned(),
-                descending: false,
-                number: false,
-            }];
-        }
-        self.order_of(flow, at, tail)
+    /// The order `head()` takes the first rows of, and `tail()` the last: that of
+    /// the time of the events, whatever order a `sort()` left. Rows that have no time
+    /// are an error of the vendor's; those are taken in the order they stand in.
+    pub(super) fn ends_order(
+        &mut self,
+        flow: &mut Flow,
+        at: ByteSpan,
+        tail: bool,
+    ) -> Option<Order> {
+        let cols = &flow.cols;
+        let ingested = cols.made.contains(INGESTED) || !cols.changed;
+        let field = if !cols.no_time || cols.made.contains(TIMESTAMP) {
+            // Which of the two a row goes by is then its own.
+            if cols.no_time && ingested {
+                return None;
+            }
+            TIMESTAMP
+        } else if ingested {
+            INGESTED
+        } else {
+            return self.order_of(flow, at, tail);
+        };
+        let by = By {
+            field: field.to_owned(),
+            descending: false,
+            number: true,
+        };
+        Some(self.order_by(flow, at, vec![by], tail))
     }
 
     /// The words of a parameter that takes one, or one for each field.
@@ -370,7 +516,7 @@ impl Lowerer<'_> {
     }
 
     /// The keys `sort()` and `table()` order by.
-    fn sort_keys(&self, call: &Call, parameter: &str, default: &str) -> Option<Vec<SortKey>> {
+    fn sort_keys(&self, call: &Call, parameter: &str, default: &str) -> Option<Vec<By>> {
         let mut fields: Vec<String> = call
             .all(parameter)
             .iter()
@@ -396,8 +542,8 @@ impl Lowerer<'_> {
                     "string" => false,
                     _ => return None,
                 };
-                Some(SortKey {
-                    column,
+                Some(By {
+                    field: column,
                     descending: descending != reverse,
                     number,
                 })
@@ -415,8 +561,7 @@ impl Lowerer<'_> {
         ) else {
             return self.box_call(call, flow, at);
         };
-        flow.cols.sorted = keys;
-        let order = self.order_of(flow, at, false);
+        let order = self.order_by(flow, at, keys, false);
         self.node(flow, at, |plan| plan.keep(rows, Keys::None, order));
         flow.aggregated = true;
     }
@@ -435,8 +580,7 @@ impl Lowerer<'_> {
         ) else {
             return self.box_call(call, flow, at);
         };
-        flow.cols.sorted = keys;
-        let order = self.order_of(flow, at, false);
+        let order = self.order_by(flow, at, keys, false);
         self.node(flow, at, |plan| plan.keep(rows, Keys::None, order));
         self.only(flow, at, names);
         flow.aggregated = true;

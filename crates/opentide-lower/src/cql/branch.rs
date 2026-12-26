@@ -405,5 +405,5 @@ fn merge(into: &mut Columns, arms: &[Columns]) {
         numbers.remove(name);
     }
     into.numbers = numbers;
-    into.sorted.clear();
+    into.unsorted();
 }

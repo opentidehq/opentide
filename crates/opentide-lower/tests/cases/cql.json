@@ -8173,7 +8173,7 @@
  },
  {
   "name": "array:filter keeps the order",
-  "query": "array:filter(array=\"x[]\", function={v=/^b/}, var=v, asArray=\"z[]\") | concatArray(\"z\", separator=\"-\", as=w) | w=*  | n := z[1] | drop(z)",
+  "query": "array:filter(array=\"x[]\", function={v=/^b/}, var=v, asArray=\"z[]\") | concatArray(\"z\", separator=\"-\", as=w) | w=*  | n := z[1] | select([w, n])",
   "covers": [
    "function::array:filter"
   ],
@@ -8195,9 +8195,6 @@
   ],
   "rows": [
    {
-    "x[0]": "b1",
-    "x[1]": "a",
-    "x[2]": "b0",
     "w": "b1-b0",
     "n": "b0"
    }
@@ -8230,7 +8227,7 @@
  },
  {
   "name": "array:append makes an array",
-  "query": "array:append(\"a[]\", values=[\"x\", none, \"y\"]) | concatArray(a, separator=\",\", as=w) | drop(a)",
+  "query": "array:append(\"a[]\", values=[\"x\", none, \"y\"]) | concatArray(a, separator=\",\", as=w) | select([b, w])",
   "covers": [
    "function::array:append"
   ],
@@ -16206,6 +16203,288 @@
    },
    {
     "z": 6.0
+   }
+  ]
+ },
+ {
+  "name": "head after a sort takes the oldest all the same",
+  "query": "sort(n) | head(1)",
+  "covers": [
+   "function::head",
+   "function::sort"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-head.html",
+  "events": [
+   {
+    "time": "2026-01-01T00:00:03Z",
+    "fields": {
+     "n": "9"
+    }
+   },
+   {
+    "time": "2026-01-01T00:00:01Z",
+    "fields": {
+     "n": "1"
+    }
+   }
+  ],
+  "ids": [
+   "b"
+  ]
+ },
+ {
+  "name": "tail goes by a time the query set",
+  "query": "@timestamp := n | tail(1) | select([n])",
+  "covers": [
+   "function::tail"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-tail.html",
+  "events": [
+   {
+    "time": "2026-01-01T00:00:03Z",
+    "fields": {
+     "n": "9"
+    }
+   },
+   {
+    "time": "2026-01-01T00:00:01Z",
+    "fields": {
+     "n": "10"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "n": "10"
+   }
+  ]
+ },
+ {
+  "name": "head goes by the time of arrival where there is no other",
+  "query": "drop([@timestamp]) | head(1) | select([n])",
+  "covers": [
+   "function::head"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-head.html",
+  "events": [
+   {
+    "time": "2026-01-01T00:00:01Z",
+    "arrived": "2026-01-01T00:00:09Z",
+    "fields": {
+     "n": "late"
+    }
+   },
+   {
+    "time": "2026-01-01T00:00:03Z",
+    "arrived": "2026-01-01T00:00:04Z",
+    "fields": {
+     "n": "early"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "n": "early"
+   }
+  ]
+ },
+ {
+  "name": "rows keep the order of a field that is then written over",
+  "query": "sort(n, order=asc) | n := 0 | accumulate(sum(a))",
+  "covers": [
+   "function::sort",
+   "function::accumulate"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-accumulate.html",
+  "events": [
+   {
+    "fields": {
+     "n": "3",
+     "a": "100"
+    }
+   },
+   {
+    "fields": {
+     "n": "1",
+     "a": "1"
+    }
+   },
+   {
+    "fields": {
+     "n": "2",
+     "a": "10"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "n": 0,
+    "a": "1",
+    "_sum": 1.0
+   },
+   {
+    "n": 0,
+    "a": "10",
+    "_sum": 11.0
+   },
+   {
+    "n": 0,
+    "a": "100",
+    "_sum": 111.0
+   }
+  ]
+ },
+ {
+  "name": "rows of a table keep the order of a field it leaves out",
+  "query": "table([a], sortby=n, order=asc) | accumulate(sum(a))",
+  "covers": [
+   "function::table",
+   "function::accumulate"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-table.html",
+  "events": [
+   {
+    "fields": {
+     "n": "3",
+     "a": "100"
+    }
+   },
+   {
+    "fields": {
+     "n": "1",
+     "a": "1"
+    }
+   },
+   {
+    "fields": {
+     "n": "2",
+     "a": "10"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "a": "1",
+    "_sum": 1.0
+   },
+   {
+    "a": "10",
+    "_sum": 11.0
+   },
+   {
+    "a": "100",
+    "_sum": 111.0
+   }
+  ]
+ },
+ {
+  "name": "select keeps the id of an event",
+  "query": "select([@id]) | x := @id | select([x])",
+  "covers": [
+   "function::select"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-select.html",
+  "events": [
+   {
+    "fields": {
+     "n": "1"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "x": "a"
+   }
+  ]
+ },
+ {
+  "name": "a dropped id is gone",
+  "query": "drop([@id]) | x := @id | select([n, x])",
+  "covers": [
+   "function::drop"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-drop.html",
+  "events": [
+   {
+    "fields": {
+     "n": "1"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "n": "1"
+   }
+  ]
+ },
+ {
+  "name": "a renamed id is gone",
+  "query": "rename(field=@id, as=x) | y := @id | select([x, y])",
+  "covers": [
+   "function::rename"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-rename.html",
+  "events": [
+   {
+    "fields": {
+     "n": "1"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "x": "a"
+   }
+  ]
+ },
+ {
+  "name": "drop of the name of an array leaves its elements",
+  "query": "splitString(field=m, by=\",\", as=p) | drop([p]) | x := p[1] | select([x])",
+  "covers": [
+   "function::drop",
+   "function::splitString"
+  ],
+  "says": "hand",
+  "source": "an array is several fields named p[0], p[1] and so on, and none named p; https://library.humio.com/crowdstrike-query-language/syntax-array.html",
+  "events": [
+   {
+    "fields": {
+     "m": "a,b"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "x": "b"
+   }
+  ]
+ },
+ {
+  "name": "a field named $id is dropped, and the id of the event stays",
+  "query": "\"$id\" := 5 | drop([\"$id\"]) | x := @id | select([x])",
+  "covers": [
+   "function::drop"
+  ],
+  "says": "hand",
+  "source": "no page keeps a name for the engine: `$id` is a field like any other; https://library.humio.com/crowdstrike-query-language/syntax-fields.html",
+  "events": [
+   {
+    "fields": {
+     "n": "1"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "x": "a"
    }
   ]
  }

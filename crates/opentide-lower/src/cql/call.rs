@@ -94,7 +94,7 @@ impl Lowerer<'_> {
             let of = self.signature_box(call, Why::Unresolved, &flow.cols);
             return self.boxed_step(flow, at, of, BoxRows::Any);
         }
-        if self.writes_element(call, &flow.cols) {
+        if self.writes_list(call, &flow.cols) {
             let of = self.signature_box(call, Why::Unsupported, &flow.cols);
             return self.boxed_step(flow, at, of, BoxRows::Any);
         }
@@ -159,9 +159,9 @@ impl Lowerer<'_> {
         }
     }
 
-    /// Whether a call writes or takes away one element of an array that is one
-    /// column, which leaves a gap in it or puts something past its end.
-    fn writes_element(&self, call: &Call, cols: &Columns) -> bool {
+    /// Whether a call writes or takes away an array that is one column, or one element
+    /// of it, which leaves a gap in it or puts something past its end.
+    fn writes_list(&self, call: &Call, cols: &Columns) -> bool {
         let parameters: &[&str] = match call.name.as_str() {
             "drop" => &["fields"],
             "rename" => &["field", "as"],
@@ -178,7 +178,9 @@ impl Lowerer<'_> {
             }
             _ => return false,
         };
-        let named = |arg: &Arg| arg.literal().is_some_and(|n| cols.in_list(&n));
+        // An array has no field of its own name, so there is none to drop.
+        let none = |n: &str| call.name == "drop" && cols.lists.contains(n);
+        let named = |arg: &Arg| arg.literal().is_some_and(|n| !none(&n) && !cols.free(&n));
         !cols.lists.is_empty()
             && parameters
                 .iter()
@@ -365,6 +367,9 @@ impl Lowerer<'_> {
         if matches!(rows, BoxRows::Any) {
             self.boxed_step(flow, at, of, rows);
         } else {
+            if sets.is_none() {
+                flow.cols.unknown();
+            }
             for column in sets.iter().flatten() {
                 flow.cols.set(column, false);
             }
@@ -662,7 +667,7 @@ impl Lowerer<'_> {
         // `eval(x = e)` or `eval(x := e)`, one assignment or several.
         let lowered = !call.args.is_empty()
             && call.args.iter().all(|(name, arg)| {
-                matches!(arg.is, Given::Assign(_)) || (!name.is_empty() && arg.expr().is_some())
+                matches!(arg.is, Given::Assign(_)) || (flow.cols.free(name) && arg.expr().is_some())
             });
         if !lowered {
             return self.box_call(call, flow, at);

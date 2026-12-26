@@ -16,6 +16,7 @@ use crate::words::{
 };
 
 use super::names::Names;
+use super::transform::By;
 use super::{Columns, DEPTH, Event, Flow, Lowerer};
 
 /// The groups `groupBy()` keeps unless told, and the most it keeps.
@@ -817,19 +818,25 @@ impl Lowerer<'_> {
             flow.cols.set(name, *number);
         }
         flow.cols.lists.extend(&folds.lists);
+        flow.cols.present = Names::of_all(&folds.always);
+        let ahead = self.ahead;
+        let written = self.as_written();
+        self.ahead |= folds
+            .then
+            .iter()
+            .any(|s| written.reads_order(self.query, s));
         if spans {
             // The spans come in the order of time.
-            flow.cols.sorted = vec![super::transform::SortKey {
-                column: "_bucket".to_owned(),
+            let by = By {
+                field: "_bucket".to_owned(),
                 descending: false,
                 number: true,
-            }];
+            };
+            self.order_by(flow, at, vec![by], false);
         }
-        flow.cols.present = Names::of_all(&folds.always);
         flow.aggregated = true;
-        for step in folds.then {
-            self.step(&step, flow);
-        }
+        self.stages(&folds.then, flow);
+        self.ahead = ahead;
     }
 
     /// `top()`: the values that occur most.
@@ -916,21 +923,24 @@ impl Lowerer<'_> {
             changed: true,
             no_time: true,
             event: Event::Lost,
-            sorted: vec![super::transform::SortKey {
-                column: column.clone(),
-                descending: true,
-                number: true,
-            }],
             ..Columns::default()
         };
-        // No page says where the row of the rest stands.
-        if rest.is_some() {
-            flow.cols.sorted.clear();
-        }
         for name in &keys {
             flow.cols.set(name, false);
         }
         flow.cols.set(&column, true);
+        if folded.is_none() {
+            flow.cols.present.insert(column.clone());
+        }
+        // No page says where the row of the rest stands.
+        if rest.is_none() {
+            let by = By {
+                field: column,
+                descending: true,
+                number: true,
+            };
+            self.order_by(flow, at, vec![by], false);
+        }
         flow.aggregated = true;
     }
 }

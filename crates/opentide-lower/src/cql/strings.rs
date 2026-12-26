@@ -361,7 +361,10 @@ impl Lowerer<'_> {
                 (column.clone(), self.at(Term::call("coalesce", both), at))
             })
             .collect::<Vec<_>>();
-        if !set.is_empty() {
+        if set.is_empty() {
+            self.s
+                .leave_out(at, "no later stage reads a field that it writes");
+        } else {
             self.node(flow, at, |plan| plan.map(set));
         }
         for (column, _) in &keys {

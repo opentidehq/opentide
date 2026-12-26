@@ -83,8 +83,8 @@ impl Lowerer<'_> {
     pub(super) fn correlate(&mut self, call: &Call, flow: &mut Flow, at: ByteSpan) {
         let deep = self.depth >= DEPTH / 4 || flow.aggregated;
         match self.pattern(call, &flow.cols, at).filter(|_| !deep) {
-            Some(pattern) => self.correlated(pattern, flow, at),
-            None => self.box_call(call, flow, at),
+            Some(pattern) if self.aggregates(&pattern) => self.correlated(pattern, flow, at),
+            _ => self.box_call(call, flow, at),
         }
     }
 
@@ -342,7 +342,7 @@ impl Lowerer<'_> {
         let added = if of.more.aggregations.is_empty() {
             Vec::new()
         } else {
-            // What is not lowered of them was found when the call was read.
+            // `aggregates` found that all of them are lowered.
             self.aggregated(&of, &source, flow, at).unwrap_or_default()
         };
         let everything = of.everything;

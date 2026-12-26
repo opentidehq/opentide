@@ -303,6 +303,26 @@ fn what_would_be_ignored_is_a_box() {
         (after(r#"replace("2", with="x", field=b[0])"#), "replace"),
         (after(r#"lower(c, as="b[0]")"#), "lower"),
         (after("round(b[0])"), "round"),
+        // The elements of the array would be lost.
+        (after("b := 5"), ":="),
+        (after("eval(b=5)"), "eval"),
+        (after("default(field=b, value=1)"), "default"),
+        (
+            after(r#"splitString(field=m, by=",", as=b)"#),
+            "splitString",
+        ),
+        (after("rename(b, as=c)"), "rename"),
+        // An event may go by either of two times.
+        (
+            "drop([@timestamp]) | @timestamp := x | head(1)".to_owned(),
+            "head",
+        ),
+        (
+            "correlate(a: {x=1}, b: {x=2 | u <=> a.u}, within=1h, \
+             aggregation=[v: {x=3 | u <=> a.u | count(foo=1)}])"
+                .to_owned(),
+            "correlate",
+        ),
     ];
     let mut definitions = Definitions::default();
     let search = ("s".to_owned(), "x=?n".to_owned());
@@ -330,6 +350,34 @@ fn boxes(name: &str, queries: &[(&str, bool)]) {
     let boxed = format!("\"box\":\"{name}\"");
     for (query, expected) in queries {
         assert_eq!(module(query).contains(&boxed), *expected, "{query}");
+    }
+}
+
+/// An argument that changes nothing the query reads is said to be left out.
+#[test]
+fn a_prefix_that_nothing_reads_is_left_out() {
+    let lowered = lower("kvParse(as=x) | count()", &Definitions::default()).unwrap();
+    assert_eq!(lowered.gave_up, None);
+    let lines: Vec<&str> = lowered.left_out.iter().map(|one| one.because).collect();
+    assert_eq!(lines, ["no later stage reads a field that it writes"]);
+}
+
+/// Rows keep a column of what they were ordered by only where a later stage reads
+/// their order.
+#[test]
+fn an_order_is_kept_where_it_is_read() {
+    for (query, kept) in [
+        ("sort(n)", false),
+        ("sort(n) | select([a])", false),
+        ("sort(n) | accumulate(count())", true),
+        ("sort(n) | ACCUMULATE(count())", true),
+        ("sort(@timestamp) | accumulate(count())", false),
+        (
+            "groupBy(a, function={count() | sort(_count) | head(1)})",
+            true,
+        ),
+    ] {
+        assert_eq!(module(query).contains("$order"), kept, "{query}");
     }
 }
 

@@ -194,6 +194,19 @@ impl<'a> Written<'a> {
             })
     }
 
+    /// Whether a stage, or a saved search it calls, may read which order the rows
+    /// stand in. A name of such a function in its text says that it may.
+    fn reads_order(self, text: &str, step: &Step) -> bool {
+        let written = text.get(step.at.start..step.at.end).unwrap_or_default();
+        let written = written.to_ascii_lowercase();
+        transform::READ_ORDER.iter().any(|f| written.contains(f))
+            || step.calls.iter().any(|&at| {
+                self.called(at).is_some_and(|(one, inner)| {
+                    one.steps.iter().any(|s| inner.reads_order(&one.text, s))
+                })
+            })
+    }
+
     /// Whether a stage changes the rows, so that free text no longer searches
     /// them as they are.
     fn changes(self, step: &Step) -> bool {
@@ -294,6 +307,10 @@ struct Lowerer<'q> {
     tables: BTreeMap<String, join::Table>,
     /// How many names were made up.
     names: usize,
+    /// How many columns that rows are ordered by.
+    orders: usize,
+    /// Whether a later stage reads which order the rows stand in.
+    ahead: bool,
     /// Whether the module says how many elements of an array it reads.
     arrays: bool,
     /// What is read after each stage that adds all columns of a file.
@@ -369,6 +386,8 @@ struct Columns {
     elements: Vec<Element>,
     /// What the rows are ordered by.
     sorted: Vec<transform::SortKey>,
+    /// Whether they stand in an order that no column of theirs has.
+    lost: bool,
     /// The stages that added all columns of a file.
     open: Vec<wide::Since>,
 }
@@ -453,9 +472,18 @@ proof fn lemma_same_elements(a: Seq<Element>, b: Seq<Element>)
 }
 
 impl Columns {
-    /// What the meaning does not say: the names that every row has, and the order.
-    pub closed spec fn kept(self) -> (Set<Text>, Seq<(Text, bool, bool)>) {
-        (self.present.of(), self.sorted@.map_values(|key: transform::SortKey| key.says()))
+    /// What the meaning does not say: the names that every row has, the order, and
+    /// whether that is lost.
+    pub closed spec fn kept(self) -> (
+        Set<Text>,
+        Seq<(Text, bool, transform::Compared, bool)>,
+        bool,
+    ) {
+        (
+            self.present.of(),
+            self.sorted@.map_values(|key: transform::SortKey| key.says()),
+            self.lost,
+        )
     }
 
     /// What the meaning calls the layout of the columns.
@@ -501,6 +529,7 @@ impl Clone for Columns {
             present: self.present.clone(),
             elements,
             sorted,
+            lost: self.lost,
             open: self.open.clone(),
         }
     }
@@ -564,7 +593,7 @@ impl Columns {
     #[verus_spec(
         ensures
             final(self).layout() == flow::columns::set_in(old(self).layout(), name@, numeric),
-            final(self).kept() == (old(self).kept().0.remove(name@), old(self).kept().1),
+            final(self).kept() == (old(self).kept().0.remove(name@), old(self).kept().1, old(self).kept().2),
     )]
     fn set(&mut self, name: &str, numeric: bool) {
         proof! {
@@ -585,6 +614,43 @@ impl Columns {
 }
 
 impl Columns {
+    /// The rows stand in no order from here on.
+    fn unsorted(&mut self) {
+        self.sorted.clear();
+        self.lost = false;
+    }
+
+    /// Any column may hold anything from here on.
+    fn unknown(&mut self) {
+        self.numbers = Names::new();
+        self.lists = Names::new();
+        self.present = Names::new();
+    }
+
+    /// Whether a name can be written: it is no element of an array that is one
+    /// column, and not that array, whose elements would then be lost.
+    fn free(&self, name: &str) -> bool {
+        let within = |list: &String| {
+            name.strip_prefix(list.as_str())
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with('['))
+        };
+        !name.is_empty() && !self.lists.list().iter().any(within)
+    }
+
+    /// A column the query takes away. What is of the event itself is then read as a
+    /// column that is not there.
+    fn drop(&mut self, name: &str) {
+        let of_the_event = matches!(name, "@id" | "@ingesttimestamp") && !self.changed;
+        if of_the_event {
+            self.made.insert(name.to_owned());
+        } else {
+            self.made.remove(name);
+        }
+        self.numbers.remove(name);
+        self.present.remove(name);
+        self.no_time |= name == "@timestamp";
+    }
+
     /// Whether a name is that of one element of an array that is one column.
     fn in_list(&self, name: &str) -> bool {
         name.ends_with(']')
@@ -696,6 +762,8 @@ impl<'q> Lowerer<'q> {
             depth: 0,
             tables: BTreeMap::new(),
             names: 0,
+            orders: 0,
+            ahead: false,
             arrays: false,
             reads: wide::Kept::default(),
             files,
@@ -757,17 +825,18 @@ impl<'q> Lowerer<'q> {
     /// The stages of a pipeline, one after another.
     fn stages(&mut self, steps: &[Step], flow: &mut Flow) {
         let written = self.as_written();
+        let ahead = self.ahead;
         for (i, step) in steps.iter().enumerate() {
+            let after = steps.get(i + 1..).unwrap_or_default();
+            self.ahead = ahead || after.iter().any(|s| written.reads_order(self.query, s));
             let changes = written.changes(step);
-            if changes && flow.cols.event == Event::Row {
-                let after = steps.get(i + 1..).unwrap_or_default();
-                if after.iter().any(|s| written.searches(s)) {
-                    let at = step.at;
-                    self.everything(&flow.cols);
-                    let row = self.at(Term::row(), at);
-                    self.node(flow, at, |plan| plan.map(vec![(KEPT.to_owned(), row)]));
-                    flow.cols.event = Event::Kept;
-                }
+            if changes && flow.cols.event == Event::Row && after.iter().any(|s| written.searches(s))
+            {
+                let at = step.at;
+                self.everything(&flow.cols);
+                let row = self.at(Term::row(), at);
+                self.node(flow, at, |plan| plan.map(vec![(KEPT.to_owned(), row)]));
+                flow.cols.event = Event::Kept;
             }
             self.step(step, flow);
             if changes && flow.cols.event == Event::Row {
@@ -775,6 +844,7 @@ impl<'q> Lowerer<'q> {
             }
             self.eased(flow);
         }
+        self.ahead = ahead;
     }
 
     /// Gives a deep plan a name, after each stage. The session does this too,
@@ -819,6 +889,8 @@ impl<'q> Lowerer<'q> {
             self.everything(&flow.cols);
         }
         self.node(flow, at, |plan| Plan::boxed(of, vec![plan], rows));
+        flow.cols.unknown();
+        flow.cols.unsorted();
         flow.cols.changed = true;
         if flow.cols.event == Event::Row {
             flow.cols.event = Event::Lost;
