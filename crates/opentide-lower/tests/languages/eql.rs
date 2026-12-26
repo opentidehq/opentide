@@ -10,6 +10,7 @@ use crate::common::{cases, census, corpus};
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 struct With {
+    indices: Vec<String>,
     category: Option<String>,
     timestamp: Option<String>,
     tiebreaker: Option<String>,
@@ -32,8 +33,9 @@ fn a_query_gives_what_elasticsearch_gives() {
     cases(profile(), |case| {
         let with: Option<With> = serde_json::from_value(case.with.clone()).unwrap();
         let with = with.unwrap_or_default();
+        let indices: Vec<&str> = with.indices.iter().map(String::as_str).collect();
         let context = Context {
-            indices: &[],
+            indices: &indices,
             category: with.category.as_deref(),
             timestamp: with.timestamp.as_deref(),
             tiebreaker: with.tiebreaker.as_deref(),
@@ -78,4 +80,32 @@ fn a_part_that_is_not_read_reads_the_event() {
     assert!(module.contains(r#""box":"x == 1""#), "{module}");
     assert!(module.contains(r#"[{"row":true}]"#), "{module}");
     assert!(!module.contains(r#""reads":"args""#), "{module}");
+}
+
+/// Elasticsearch 9.5.6 gives `[any where a == 1 or b == 2]` every event where
+/// nothing else is asked of the step, and a sample an event twice where its key
+/// fields differ. Where neither is modelled the query is a box.
+#[test]
+fn a_query_that_is_not_modelled_is_a_box() {
+    for (query, named) in [
+        (
+            "sequence [any where a == 1 or b == 2] [b where true]",
+            "sequence",
+        ),
+        (
+            "sequence [a where true] [b where true] until [any where a == 1 or b == 2]",
+            "sequence",
+        ),
+        (
+            "sample by k [a where true] by j [b where true] by j [c where true] by s",
+            "sample",
+        ),
+    ] {
+        let module = lower(query, Context::default()).unwrap().module.write();
+        let boxed = format!(r#""box":"{named}""#);
+        assert!(module.contains(&boxed), "{query}: {module}");
+    }
+    let kept = "sequence [a where a == 1 or b == 2] [b where true]";
+    let module = lower(kept, Context::default()).unwrap().module.write();
+    assert!(!module.contains(r#""box""#), "{module}");
 }

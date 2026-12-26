@@ -531,3 +531,69 @@ fn a_cql_value_with_a_name_for_a_column_is_a_box() {
         assert!(module.contains(r#"["zzq","#), "{query}: {module}");
     }
 }
+
+/// Elasticsearch refuses `null` beside a condition. The query is no box as a
+/// whole: the part is in a box, or said to be left out.
+#[test]
+fn an_eql_condition_beside_null_is_in_a_box_or_left_out() {
+    for (query, said) in [
+        ("any where (b == 1 and c == 2) : null", r#""box":":""#),
+        ("any where (b == 1 and c == 2) like null", r#""box":"like""#),
+        ("any where (b == 1 and c == 2) in (null)", ""),
+    ] {
+        let lowered = lower("eql", query);
+        assert_eq!(lowered.gave_up, None, "{query}");
+        assert!(lowered.mended.is_empty(), "{query}: {:?}", lowered.mended);
+        let module = lowered.module.write();
+        if said.is_empty() {
+            assert!(!lowered.left_out.is_empty(), "{query}: {module}");
+        } else {
+            assert!(module.contains(said), "{query}: {module}");
+            assert!(module.contains("b == 1 and c == 2"), "{query}: {module}");
+        }
+    }
+}
+
+/// Elasticsearch takes each of these, so none is one box as a whole.
+#[test]
+fn an_eql_condition_that_is_not_read_whole_is_still_lowered() {
+    for query in [
+        "any where (not true) <= null",
+        "any where (((true) and true)) >= null",
+        "any where string(a == 1 or b == 2) <= null",
+    ] {
+        let lowered = lower("eql", query);
+        assert_eq!(lowered.gave_up, None, "{query}");
+        assert!(lowered.mended.is_empty(), "{query}: {:?}", lowered.mended);
+    }
+}
+
+/// A forbidden step reads the last row of a step of several, so a module can't
+/// tell a missing event at the time of the first apart: the sequence is a box.
+#[test]
+fn an_eql_missing_event_before_runs_beside_a_tiebreaker_is_a_box() {
+    let query =
+        "sequence with maxspan=5s [a where true] ![c where true] [d where true] with runs=2";
+    let context = opentide_lower::eql::Context {
+        tiebreaker: Some("n"),
+        ..Default::default()
+    };
+    let lowered = opentide_lower::eql::lower(query, context).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(lowered.gave_up, None);
+    let module = lowered.module.write();
+    assert!(module.contains(r#""box":"sequence""#), "{module}");
+}
+
+/// A box is given the event and what the query writes, so that two questions
+/// of the same values don't share an answer.
+#[test]
+fn an_eql_box_shows_all_that_is_asked() {
+    for (query, written) in [
+        ("any where cidrMatch(a, b)", "cidrMatch(a, b)"),
+        ("any where cidrMatch(c, b)", "cidrMatch(c, b)"),
+    ] {
+        let module = lower("eql", query).module.write();
+        assert!(module.contains(r#"{"row":true}"#), "{query}: {module}");
+        assert!(module.contains(written), "{query}: {module}");
+    }
+}
