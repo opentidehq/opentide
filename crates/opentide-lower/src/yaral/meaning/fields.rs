@@ -4,7 +4,7 @@
 //!
 //! Only ghost code: a normal build has none of it.
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::text::{joined, read_time, second};
+use opentide_semantics::text::{joined, read_time, second, split};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Record, Text, Value, column, listed, value_at};
 #[cfg(verus_keep_ghost)]
@@ -524,23 +524,165 @@ pub open spec fn field_value(q: Asked, path: Path) -> Value {
     }
 }
 
+/// The list that the steps of a source's path have in the original event. Where
+/// an element lacks a field below it, the list has that field's zero value.
+pub open spec fn list_at(q: Asked, of: Seen, root: Root, under: Seq<Step>) -> Seq<Value> {
+    let typed = typed_after(start(root), under);
+    let found = reached(start(root), record(of), Seq::empty(), under);
+    Seq::new(found.len(), |i: int| listed(or_zero(q, typed, found[i]))).flatten()
+}
+
 /// The list that a path has in the original event, which `any`, `all` and the
 /// functions of arrays take: "They also operate on the repeated field list in
 /// the original event, not the repeated field list" of a copy (repeated
-/// fields). Where an element lacks a field below it, the list has that field's
-/// zero value.
+/// fields).
 pub open spec fn whole(q: Asked, path: Path) -> Seq<Value> {
     let of = seen(q, path.of@);
     let steps = steps_of(path);
     if of.from is Stage {
         elements(looked(record(of), named(steps)))
     } else {
-        let root = root_of(of.from, steps);
-        let under = rootless(steps);
-        let typed = typed_after(start(root), under);
-        let found = reached(start(root), record(of), Seq::empty(), under);
-        Seq::new(found.len(), |i: int| listed(or_zero(q, typed, found[i]))).flatten()
+        list_at(q, of, root_of(of.from, steps), rootless(steps))
     }
+}
+
+/// Whether a path goes through a repeated field, so that a function of arrays
+/// takes its whole list.
+pub open spec fn is_list(q: Asked, path: Path) -> bool {
+    let steps = steps_of(path);
+    repeats(start(root_of(seen(q, path.of@).from, steps)), rootless(steps))
+}
+
+/// The fields that a grouped field of a search stands for, as the search syntax
+/// reference lists them ("Search grouped fields"); `None` for another name.
+pub open spec fn grouped_names(name: Text) -> Option<Seq<Text>> {
+    if name == "domain"@ {
+        Some(
+            seq![
+                "about.administrative_domain"@,
+                "about.asset.network_domain"@,
+                "network.dns.questions.name"@,
+                "network.dns_domain"@,
+                "principal.administrative_domain"@,
+                "principal.asset.network_domain"@,
+                "target.administrative_domain"@,
+                "target.asset.hostname"@,
+                "target.asset.network_domain"@,
+                "target.hostname"@,
+            ],
+        )
+    } else if name == "email"@ {
+        Some(
+            seq![
+                "intermediary.user.email_addresses"@,
+                "network.email.from"@,
+                "network.email.to"@,
+                "principal.user.email_addresses"@,
+                "security_result.about.user.email_addresses"@,
+                "target.user.email_addresses"@,
+            ],
+        )
+    } else if name == "file_path"@ {
+        Some(
+            seq![
+                "principal.file.full_path"@,
+                "principal.process.file.full_path"@,
+                "principal.process.parent_process.file.full_path"@,
+                "target.file.full_path"@,
+                "target.process.file.full_path"@,
+                "target.process.parent_process.file.full_path"@,
+            ],
+        )
+    } else if name == "hash"@ {
+        Some(
+            seq![
+                "about.file.md5"@,
+                "about.file.sha1"@,
+                "about.file.sha256"@,
+                "principal.process.file.md5"@,
+                "principal.process.file.sha1"@,
+                "principal.process.file.sha256"@,
+                "security_result.about.file.sha256"@,
+                "target.file.md5"@,
+                "target.file.sha1"@,
+                "target.file.sha256"@,
+                "target.process.file.md5"@,
+                "target.process.file.sha1"@,
+                "target.process.file.sha256"@,
+            ],
+        )
+    } else if name == "hostname"@ {
+        Some(
+            seq![
+                "intermediary.hostname"@,
+                "observer.hostname"@,
+                "principal.asset.hostname"@,
+                "principal.hostname"@,
+                "src.asset.hostname"@,
+                "src.hostname"@,
+                "target.asset.hostname"@,
+                "target.hostname"@,
+            ],
+        )
+    } else if name == "ip"@ {
+        Some(
+            seq![
+                "intermediary.ip"@,
+                "observer.ip"@,
+                "principal.artifact.ip"@,
+                "principal.asset.ip"@,
+                "principal.ip"@,
+                "src.artifact.ip"@,
+                "src.asset.ip"@,
+                "src.ip"@,
+                "target.artifact.ip"@,
+                "target.asset.ip"@,
+                "target.ip"@,
+            ],
+        )
+    } else if name == "namespace"@ {
+        Some(seq!["principal.namespace"@, "src.namespace"@, "target.namespace"@])
+    } else if name == "process_id"@ {
+        Some(
+            seq![
+                "principal.process.parent_process.pid"@,
+                "principal.process.parent_process.product_specific_process_id"@,
+                "principal.process.pid"@,
+                "principal.process.product_specific_process_id"@,
+                "target.process.parent_process.pid"@,
+                "target.process.parent_process.product_specific_process_id"@,
+                "target.process.pid"@,
+                "target.process.product_specific_process_id"@,
+            ],
+        )
+    } else if name == "user"@ {
+        Some(
+            seq![
+                "about.user.userid"@,
+                "observer.user.userid"@,
+                "principal.user.user_display_name"@,
+                "principal.user.userid"@,
+                "principal.user.windows_sid"@,
+                "src.user.userid"@,
+                "target.user.user_display_name"@,
+                "target.user.userid"@,
+                "target.user.windows_sid"@,
+            ],
+        )
+    } else {
+        None
+    }
+}
+
+/// A dotted name as steps.
+pub open spec fn name_steps(name: Text) -> Seq<Step> {
+    split(name, seq!['.']).map_values(|part: Text| Step::Name(part))
+}
+
+/// The list of one field of a grouped field of a search, whose fields stand
+/// without a variable.
+pub open spec fn grouped_list(q: Asked, name: Text) -> Seq<Value> {
+    list_at(q, seen(q, Seq::empty()), Root::Udm, name_steps(name))
 }
 
 /// What a data table's column is in the row that is looked at.
