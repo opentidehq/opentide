@@ -59,12 +59,13 @@ fn written_at(source: &str, range: TextRange) -> &str {
         .unwrap_or_default()
 }
 
-/// Whether a call's text is a call of `eval`.
+/// Whether a call's text is a call of `eval`, which an aggregate has in lower case alone: `EVAL(` is
+/// a name to Splunk, and counts nothing.
 // unproved(pending #5394)
 fn is_eval(call: &str) -> bool {
     let word = call.get(..4);
     let after = call.as_bytes().get(4);
-    word.is_some_and(|w| w.eq_ignore_ascii_case("eval"))
+    word == Some("eval")
         // A blank, a comment or the parenthesis: `eval:x(` and `evaluate(` are other names.
         && after.is_some_and(|&b| b == b'(' || b == b'`' || b.is_ascii_whitespace())
 }
@@ -194,7 +195,20 @@ fn joined_to(last: &SyntaxToken) -> Option<String> {
         K::MACRO_TOKEN => None,
         K::L_PAREN => Some("(...)".to_owned()),
         _ if call => Some(format!("{}(...)", quoted(next.text()))),
+        // Splunk refuses this name after the join too, but in quotes.
+        K::IDENT if holds_a_suspect(next.text()) => Some(in_quotes(next.text())),
         _ => Some(quoted(next.text())),
+    }
+}
+
+/// How to write the field `name` in an expression: whole, since it is there to be copied, unless it is
+/// longer than any field's.
+// unproved(no-promise): a message's wording
+fn in_quotes(name: &str) -> String {
+    if name.len() <= 200 {
+        format!("'{name}'")
+    } else {
+        format!("'{}'", quoted(name))
     }
 }
 
@@ -314,7 +328,8 @@ fn name(source: &str, node: &SyntaxNode) -> Option<(String, TextRange)> {
     if text.contains(':') {
         let written = quoted(text);
         let message = format!(
-            "`{written}`: a `:` is no part of a name in an expression, and Splunk refuses the search; write `'{written}'` for the field, or `\"{written}\"` for the text"
+            "`{written}`: a `:` is no part of a name in an expression, and Splunk refuses the search; write `{}` for the field, or `\"{written}\"` for the text",
+            in_quotes(text)
         );
         return Some((message, range));
     }
@@ -328,7 +343,7 @@ fn name(source: &str, node: &SyntaxNode) -> Option<(String, TextRange)> {
     let end = usize::from(range.end());
     let (read, formed) = number_end(source, at);
     let number = source.get(at..read).unwrap_or_default();
-    let field = || format!("write `'{}'` for the field", quoted(text));
+    let field = || format!("write `{}` for the field", in_quotes(text));
     if !formed || !number.parse::<f64>().is_ok_and(f64::is_finite) {
         let message = format!("`{}`: {}; {}", quoted(text), no_number(number), field());
         return Some((message, range));

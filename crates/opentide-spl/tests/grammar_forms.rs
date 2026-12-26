@@ -1318,11 +1318,23 @@ fn a_join_right_after_a_number_says_how_to_write_it() {
 /// In an expression a name takes no `:`, and after a point only a whole number (#5291).
 #[test]
 fn a_name_splunk_refuses_in_an_expression() {
+    // The name after a join is told how to be written too.
+    let joined = analyze("| where a=5.b.0.c");
+    let joined: Vec<_> = joined.diagnostics.iter().map(|d| &d.message).collect();
+    assert!(
+        joined.iter().any(|m| m.contains("write `5 . 'b.0.c'`")),
+        "{joined:?}"
+    );
     assert_one_error(&[
         ("| where a:b=1", "a:b", "write `'a:b'` for the field"),
         ("| eval a=b:c", "b:c", "write `'b:c'` for the field"),
         ("| where b.5.c=1", "b.5.c", "write `'b.5.c'` for the field"),
         ("| where b.1e=1", "b.1e", "`1e` is no number"),
+        (
+            "| where properties.targetResources.0.displayName.longer=1",
+            "properties.targetResources.0.displayName.longer",
+            "write `'properties.targetResources.0.displayName.longer'`",
+        ),
         ("| stats count(eval(a:b=1))", "a:b", "write `'a:b'`"),
         (
             "| transaction a startswith=eval(a:b=1)",
@@ -1335,6 +1347,9 @@ fn a_name_splunk_refuses_in_an_expression() {
         "| where 'a:b'=1 OR a=\"b:c\"",
         "| eval a:b=1",
         "| stats sum(a:b) count(len(a:b)) max(abs(a:b)) by c",
+        // `eval` is one in lower case alone.
+        "| stats count(EVAL(a:b=1)) sum(Eval(1.2.3))",
+        "| transaction a startswith=EVAL(a:b=1)",
         "| rename count(a:b) AS c",
         "| transaction a startswith=(a:b=1)",
         "| head a.b.5.6>1",
