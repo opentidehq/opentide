@@ -341,8 +341,13 @@ proof fn lemma_outside_gives(w: World, asked: means::Opaque, at: Scope, args: Se
 /// What the profile says of an open value.
 // unproved(no-promise): a sentence of the profile, for a person
 #[verus_verify(external_body)]
-fn because(name: &str) -> String {
-    super::profile().map_or_else(|wrong| wrong.0.clone(), |of| of.unknown(name).reason)
+fn because(language: &str, name: &str) -> String {
+    let profile = if language == "powerquery" {
+        super::search_profile()
+    } else {
+        super::profile()
+    };
+    profile.map_or_else(|wrong| wrong.0.clone(), |of| of.unknown(name).reason)
 }
 
 /// The text of a place of a query.
@@ -369,7 +374,7 @@ impl Lower<'_, '_> {
             assert(":"@ =~= seq![':']);
             assert(id@ =~= self.language@ + ":"@ + name@);
         }
-        Unknown::new(&id, &because(name))
+        Unknown::new(&id, &because(self.language, name))
     }
 
     /// Letter case as written, or ignored by a folding no page names.
@@ -818,10 +823,13 @@ mod tests {
     }
     #[test]
     fn an_open_value_has_the_reason_of_the_profile() {
-        let known = because("number-against-text");
-        assert!(
-            known.len() > 20 && known != because("no-such-value"),
-            "{known}"
-        );
+        for (language, name) in [
+            ("s1ql", "number-against-text"),
+            ("powerquery", "number-against-text"),
+            ("powerquery", "same-command-name"),
+        ] {
+            let known = because(language, name);
+            assert!(known.starts_with("No page"), "{language} {name}: {known}");
+        }
     }
 }

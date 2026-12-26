@@ -49,7 +49,8 @@ pub(super) fn outline(root: &SyntaxNode, session: &mut Session<'_>) {
 }
 
 /// Whether an expression stands where its value is asked, and not whether it holds:
-/// in a comparison, in arithmetic, as an argument, as a branch of a ternary.
+/// in a comparison, in arithmetic, as an argument, as a branch of a ternary, as what a
+/// command names or orders by.
 // unproved(library): it reads a `rowan` tree
 fn is_a_value(node: &SyntaxNode) -> bool {
     let mut of = node.clone();
@@ -72,6 +73,12 @@ fn is_a_value(node: &SyntaxNode) -> bool {
                         | SyntaxKind::MUL_EXPR
                         | SyntaxKind::ARG_LIST
                         | SyntaxKind::METHOD_CALL
+                        | SyntaxKind::ASSIGNMENT
+                        | SyntaxKind::SORT_KEY
+                        | SyntaxKind::LAMBDA
+                        | SyntaxKind::FROM_CLAUSE
+                        | SyntaxKind::LOOKUP_KEY
+                        | SyntaxKind::ON_CLAUSE
                 );
             }
         }
