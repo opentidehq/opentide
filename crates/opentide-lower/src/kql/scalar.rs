@@ -143,10 +143,9 @@ fn negated_argument(call: &Call) -> Option<&Expr> {
     }
 }
 
-/// The operator of texts that a list operator is, and how many of its values
-/// have to match.
+/// What a list operator asks.
 enum Membership {
-    /// An operator of texts.
+    /// An operator of texts, and how many of the values have to match.
     Texts(TextOp, Quantor),
     /// One that no module says.
     Unsaid,

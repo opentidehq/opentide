@@ -2,6 +2,9 @@
 //! is, and what each makes of arguments that are terms with types already. Those
 //! of texts and JSON are in `texts`.
 //!
+//! The rules of the units of time were asked of Kusto on 2026-12-24
+//! (`tests/cases/kql.json`).
+//!
 //! Verus: pending #5243
 
 use opentide_mir::Kind as Is;
@@ -488,7 +491,8 @@ fn narrowed(number: i64) -> Option<u32> {
     u32::try_from(number).ok()
 }
 
-/// Adds a column that reads the rows up to its own, and gives it.
+/// Adds a column that is computed over the rows in their order, and gives it.
+/// `running` says that it reads the rows up to its own and no later one.
 pub(super) fn window(
     windows: &mut Vec<(String, Aggregate, bool)>,
     agg: Agg,
