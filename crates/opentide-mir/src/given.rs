@@ -96,14 +96,6 @@ pub struct Given<'a> {
     pub module: Option<&'a Module>,
 }
 
-/// A function of this spec that has no proved kernel yet.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[verus_verify]
-pub enum Kernel {
-    /// Roots, logarithms and trigonometry.
-    RealFunction,
-}
-
 /// "It names what it lacks." An open value, a box or a table that it names is
 /// one that the module asks for. Of the others only what the environment or the
 /// data of this crate leaves out is proved, not that the module needs it.
@@ -128,8 +120,6 @@ pub enum Lacks {
     Order(String),
     /// A time zone of this name: the database has none.
     Zone(String),
-    /// A function.
-    Function(Kernel),
     /// How to read this regular expression: it is none that is read, or engines
     /// don't agree on what it matches.
     Pattern(String),
@@ -139,7 +129,8 @@ pub enum Lacks {
     /// nests as deep as the rows that one occurrence takes: each step's `times`
     /// together.
     Depth,
-    /// Steps: it takes more than the budget allows.
+    /// Steps: it takes more than the budget allows. So does a root, a logarithm
+    /// or an angle whose nearest double no 4,608 bits settle.
     Budget,
     /// A time or a number that 64 bits hold: this one is past them.
     Range,
@@ -318,7 +309,7 @@ pub open spec fn has_no(of: Environment, what: Lacks) -> bool {
         Lacks::Estimate => !of.exact,
         Lacks::Zone(zone) => !crate::zone::is_known(zone@),
         Lacks::Pattern(p) => is_unread(p@),
-        Lacks::Order(_) | Lacks::Function(_) | Lacks::Depth | Lacks::Budget | Lacks::Range => true,
+        Lacks::Order(_) | Lacks::Depth | Lacks::Budget | Lacks::Range => true,
         Lacks::Module => false,
     }
 }
@@ -840,7 +831,6 @@ impl Ended {
                 Lacks::Pattern(p) => Lacks::Pattern(p.clone()),
                 Lacks::Order(id) => Lacks::Order(id.clone()),
                 Lacks::Zone(zone) => Lacks::Zone(zone.clone()),
-                Lacks::Function(kernel) => Lacks::Function(*kernel),
                 Lacks::Depth => Lacks::Depth,
                 Lacks::Budget => Lacks::Budget,
                 Lacks::Range => Lacks::Range,

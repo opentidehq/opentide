@@ -256,7 +256,7 @@ pub use budget::{DEFAULT_BUDGET, MOST_NESTED};
 pub use called::call;
 pub use captures::{Sought, Spans, find_matches};
 pub use evaluate::{AlertRow, RaisedAlert, evaluate};
-pub use given::{Answer, Answers, Ended, Environment, Kernel, Lacks, Picks, Row};
+pub use given::{Answer, Answers, Ended, Environment, Lacks, Picks, Row};
 pub use going::Read;
 // For the crates that prove what they make of a value (opentide-lower's `seal`).
 pub use json::{Json, Kind};
