@@ -603,6 +603,7 @@ fn an_eql_box_shows_all_that_is_asked() {
 #[test]
 fn an_eql_part_no_module_says_is_a_box() {
     let either = "(a == 1 or b == 2)";
+    let deep = format!("a == 1 or {}b == 2", "not ".repeat(150));
     let mut boxes = Vec::new();
     for condition in [
         format!("{either} == true"),
@@ -615,14 +616,42 @@ fn an_eql_part_no_module_says_is_a_box() {
         format!("{either} and (a == 1 or n == 4)"),
         format!("1 < 2 and {either}"),
         format!("{either} and true"),
+        format!("{either} and ?z != 1"),
+        format!("{either} and (?z != 1 or n == 4)"),
+        format!("{either} and (1 == a or n == 4)"),
+        format!("{either} and (a == 0 + 1 or n == 4)"),
+        format!("(a == 1 or a == 2) and {either}"),
+        format!("{either} and (a == 1 or a == 2)"),
+        format!("not (not {either} or false)"),
+        format!("not (true and not {either})"),
+        "not ((a == 1 and b == 2) or (a == 1 and n == 4))".to_owned(),
+        "not (j not in~ (\"x\", \"y\"))".to_owned(),
+        "j like (\"x*\", \"y\")".to_owned(),
+        "a == 1 or a == null".to_owned(),
+        "a == 1 or ?a == 1".to_owned(),
+        "a == 1 or a not in (2)".to_owned(),
+        deep.clone(),
     ] {
         let query = format!("sequence [any where {condition}] [b where true]");
         boxes.push((query, "sequence"));
     }
+    for steps in [
+        "[a where k == \"x\"] ![any where a == 1 or b == 2] [b where true]",
+        "[any where a == 1 or b == 2] ![any where k == \"x\"] [b where true]",
+        "[a where true] [b where true] until [any where a == 1 or b == 2]",
+    ] {
+        let query = format!("sequence by ?k with maxspan=9s {steps}");
+        boxes.push((query, "sequence"));
+    }
+    boxes.push((
+        format!("sample by k [any where {deep}] [b where true]"),
+        "sample",
+    ));
     for sample in [
         "sample by ?event.category [a where true] [any where true]",
         "sample by ?k [any where k == 1] [any where true]",
         "sample by ?n [any where true] by ?j [any where true] by ?k",
+        "sample [a where true] by k [b where true] by ?j",
     ] {
         boxes.push((sample.to_owned(), "sample"));
     }
@@ -633,9 +662,52 @@ fn an_eql_part_no_module_says_is_a_box() {
         let whole = format!(r#""box":"{name}""#);
         assert!(module.contains(&whole), "{query}: {module}");
     }
-    // Nobody says what type the field has.
-    let module = lower("eql", "any where string(s) < null").module.write();
-    assert!(module.contains(r#""box":"<""#), "{module}");
+    // Nobody says what type the field has, and `null` in a call has no pattern here.
+    for (condition, name) in [("string(s) < null", "<"), ("null == length(null)", "==")] {
+        let module = lower("eql", &format!("any where {condition}"))
+            .module
+            .write();
+        let part = format!(r#""box":"{name}""#);
+        assert!(module.contains(&part), "{condition}: {module}");
+    }
+    let regex = lower("eql", "any where s regex~ \"é[a-z0-9]\"")
+        .module
+        .write();
+    assert!(regex.contains(r#""box""#), "{regex}");
+}
+
+/// What is asked of a step, and what is not, where a wrong answer to that question would
+/// only make a box: each of these has its answer.
+#[test]
+fn an_eql_step_that_keeps_its_or_is_no_box() {
+    let either = "(a == 1 or b == 2)";
+    let mut queries = Vec::new();
+    for condition in [
+        format!("{either} and n == 4"),
+        format!("n == 4 and {either}"),
+        format!("{either} and (n == 1 or m == 2)"),
+        format!("{either} and (a == 3 or b == 4)"),
+        format!("{either} and ?z == 1"),
+        format!("{either} and 1 == ?z"),
+        format!("{either} and ?z in (1, 2)"),
+        format!("{either} == false"),
+        format!("{either} and false"),
+        format!("not {either}"),
+        "not (true and a == 1)".to_owned(),
+        "a == 1 or false".to_owned(),
+        "a == 1 or a in (2, 3)".to_owned(),
+        "a == 1 or 2 == a".to_owned(),
+    ] {
+        queries.push(format!("sequence [any where {condition}] [b where true]"));
+    }
+    queries.push(format!("sequence by k [any where {either}] [b where true]"));
+    // One key that every step needs is enough.
+    let sample = "sample by k, ?j [a where j == \"y\"] [b where true]";
+    queries.push(sample.to_owned());
+    for query in queries {
+        let module = lower("eql", &query).module.write();
+        assert!(!module.contains(r#""box""#), "{query}: {module}");
+    }
 }
 
 /// Of a `double` that a negative number takes a factor of, Elasticsearch asks for
