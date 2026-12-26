@@ -75,7 +75,7 @@ macro_rules! spelled {
     ensures
         meaning::written_int(*of) == match r { Some(n) => Some(n as int), None => None },
 )]
-fn written_int(of: &Part) -> Option<i64> {
+pub(super) fn written_int(of: &Part) -> Option<i64> {
     match &of.says {
         Says::Literal(Literal::Number(digits)) => match number(digits) {
             Some(Constant::Int(n)) => Some(n),
@@ -90,7 +90,7 @@ fn written_int(of: &Part) -> Option<i64> {
     ensures
         meaning::written_text(*of) == match r { Some(text) => Some(text@), None => None },
 )]
-fn written_text(of: &Part) -> Option<&str> {
+pub(super) fn written_text(of: &Part) -> Option<&str> {
     match &of.says {
         Says::Literal(Literal::Text(text)) => Some(text),
         _ => None,
@@ -99,7 +99,7 @@ fn written_text(of: &Part) -> Option<&str> {
 
 /// The characters of a text.
 #[verus_spec(r => ensures r@ == text@)]
-fn characters(text: &str) -> Vec<char> {
+pub(super) fn characters(text: &str) -> Vec<char> {
     let mut out = Vec::new();
     #[cfg_attr(verus_keep_ghost, verus_spec(it =>
         invariant
@@ -196,7 +196,7 @@ fn replacement(of: &str) -> Option<String> {
         forall|w: World, here: Scope, vs: Seq<Value>|
             #[trigger] all_worth(w, terms@, here, vs) ==> all_worth(w, r@, here, vs),
 )]
-fn copies(terms: &[Term]) -> Vec<Term> {
+pub(super) fn copies(terms: &[Term]) -> Vec<Term> {
     let mut out: Vec<Term> = Vec::new();
     let mut i = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
@@ -230,7 +230,7 @@ fn copies(terms: &[Term]) -> Vec<Term> {
         r matches Some(made) ==> forall|w: World, here: Scope, vs: Seq<Value>|
             #[trigger] all_worth(w, terms@, here, vs) ==> worth(w, made, here, meaning::core(w.env, named(name@)->0, vs)),
 )]
-fn of_count(name: &str, count: usize, args: &[Part], terms: &[Term]) -> Option<Term> {
+pub(super) fn of_count(name: &str, count: usize, args: &[Part], terms: &[Term]) -> Option<Term> {
     if args.len() != count {
         return None;
     }
@@ -623,7 +623,36 @@ impl Lower<'_, '_> {
                 worth(w, held, here, v) && worth(w, network, here, of_these)
                 implies true_when(w, r, here, one_meets(w.env, w.module.tokenizers, means::Op::Cidr, meaning_case(), v, listed(one(of_these)))) by {
                 assert(written[0] == network);
-                lemma_in_subnet(w, r, made, held, written, here, v, of_these);
+                lemma_in_value(w, r, made, held, written, here, v, of_these, Op::Cidr);
+            }
+        }
+        r
+    }
+
+    /// `contains(list, x)`: whether an element is equal, letter case as written.
+    #[verus_spec(r =>
+        ensures
+            forall|w: World, here: Scope, v: Value, of_these: Value|
+                #![trigger worth(w, of, here, v), worth(w, values, here, of_these)]
+                worth(w, of, here, v) && worth(w, values, here, of_these)
+                    ==> true_when(w, r, here, one_meets(w.env, w.module.tokenizers, means::Op::Eq, meaning_case(), v, listed(one(of_these)))),
+    )]
+    fn among(&self, of: Term, values: Term, at: ByteSpan) -> Predicate {
+        let items = vec![values];
+        proof_decl! {
+            let ghost held = of;
+            let ghost written = items@;
+        }
+        let test = Predicate::test(of, Op::Eq(None), items, Truth::False);
+        proof_decl! { let ghost made = test; }
+        let r = put(self.s, test, at);
+        proof! {
+            assert forall|w: World, here: Scope, v: Value, of_these: Value|
+                #![trigger worth(w, held, here, v), worth(w, values, here, of_these)]
+                worth(w, held, here, v) && worth(w, values, here, of_these)
+                implies true_when(w, r, here, one_meets(w.env, w.module.tokenizers, means::Op::Eq, meaning_case(), v, listed(one(of_these)))) by {
+                assert(written[0] == values);
+                lemma_in_value(w, r, made, held, written, here, v, of_these, Op::Eq(None));
             }
         }
         r
@@ -648,7 +677,7 @@ impl Lower<'_, '_> {
         terms: &[Term],
         at: ByteSpan,
     ) -> Option<Predicate> {
-        let count = if matches!(f, Function::InSubnet) {
+        let count = if matches!(f, Function::InSubnet | Function::Has) {
             2
         } else {
             1
@@ -695,6 +724,16 @@ impl Lower<'_, '_> {
                     }
                 }
                 self.in_subnet(of, network, at)
+            }
+            Function::Has => {
+                let value = terms[1].again();
+                proof! {
+                    assert forall|w: World, here: Scope, vs: Seq<Value>| #[trigger] all_worth(w, terms@, here, vs)
+                        implies worth(w, value, here, vs[1]) by {
+                        assert(worth(w, terms@[1], here, vs[1]));
+                    }
+                }
+                self.among(of, value, at)
             }
             Function::IsRfc1918 => {
                 let networks = [
@@ -1132,6 +1171,7 @@ impl Lower<'_, '_> {
                 lemma_comes(w, read, given, within, vals, u);
                 assert(true_when(w, when, within, there(v)));
                 assert(worth(w, or_not, within, meaning::or_nan(u)));
+                reveal_strlit("$value");
                 assert(self.fits(q, w, within));
                 assert(worth(w, none, within, Value::Int(0)));
                 assert(worth(w, picked, within, if there(v) { meaning::or_nan(u) } else { Value::Int(0) }));
@@ -1246,7 +1286,7 @@ impl Lower<'_, '_> {
                 let width = bucketed(args, first)?;
                 Some(bin(time, width))
             }
-            _ => None,
+            _ => self.of_array(f, args, terms, at),
         }
     }
 }
@@ -1286,7 +1326,7 @@ spec fn pattern_of_blank() -> means::Op {
 }
 
 /// The function that a call with no option is read as.
-spec fn named(name: Text) -> Option<means::Function> {
+pub(super) open spec fn named(name: Text) -> Option<means::Function> {
     if name == "abs"@ {
         Some(means::Function::Abs)
     } else if name == "ceil"@ {
@@ -1305,6 +1345,34 @@ spec fn named(name: Text) -> Option<means::Function> {
         Some(means::Function::Least)
     } else if name == "greatest"@ {
         Some(means::Function::Greatest)
+    } else if name == "subtract"@ {
+        Some(means::Function::Subtract)
+    } else if name == "multiply"@ {
+        Some(means::Function::Multiply)
+    } else if name == "list"@ {
+        Some(means::Function::List)
+    } else if name == "size"@ {
+        Some(means::Function::Size)
+    } else if name == "list_distinct"@ {
+        Some(means::Function::ListDistinct)
+    } else if name == "list_sort"@ {
+        Some(means::Function::ListSort)
+    } else if name == "list_sum"@ {
+        Some(means::Function::ListSum)
+    } else if name == "list_concat"@ {
+        Some(means::Function::ListConcat)
+    } else if name == "get"@ {
+        Some(means::Function::Get)
+    } else if name == "to_json"@ {
+        Some(means::Function::ToJson)
+    } else if name == "parse_json"@ {
+        Some(means::Function::ParseJson { on_fail: means::Choice::Set(OnFail::Missing) })
+    } else if name == "join"@ {
+        Some(means::Function::Join)
+    } else if name == "split"@ {
+        Some(means::Function::Split)
+    } else if name == "slice"@ {
+        Some(means::Function::Slice)
     } else {
         None
     }
@@ -1362,7 +1430,7 @@ spec fn side_word(side: TextSide) -> Text {
 }
 
 /// Whether a function has no part of its own, and stops no run.
-spec fn closed_off(f: means::Function) -> bool {
+pub(super) open spec fn closed_off(f: means::Function) -> bool {
     match f {
         means::Function::Abs
         | means::Function::Ceil
@@ -1378,7 +1446,22 @@ spec fn closed_off(f: means::Function) -> bool {
         | means::Function::Upper { .. }
         | means::Function::Trim { .. }
         | means::Function::Substring { .. }
-        | means::Function::Replace { .. } => true,
+        | means::Function::Replace { .. }
+        | means::Function::Subtract
+        | means::Function::Multiply
+        | means::Function::Divide { .. }
+        | means::Function::List
+        | means::Function::Size
+        | means::Function::ListDistinct
+        | means::Function::ListSort
+        | means::Function::ListSum
+        | means::Function::ListConcat
+        | means::Function::Get
+        | means::Function::ToJson
+        | means::Function::Join
+        | means::Function::Split
+        | means::Function::Slice => true,
+        means::Function::ParseJson { on_fail } => on_fail == means::Choice::Set(OnFail::Missing),
         means::Function::Cast { on_fail, .. } => on_fail == means::Choice::Set(OnFail::Missing),
         means::Function::Bin { origin, .. } => origin is None,
         _ => false,
@@ -1387,7 +1470,7 @@ spec fn closed_off(f: means::Function) -> bool {
 
 /// Whether two functions do the same here: they differ in how an option is open, and the
 /// environment takes the same.
-spec fn same(e: Env, f: means::Function, g: means::Function) -> bool {
+pub(super) open spec fn same(e: Env, f: means::Function, g: means::Function) -> bool {
     match (f, g) {
         (means::Function::Length { unit: a }, means::Function::Length { unit: b }) => taken(e, a)
             == taken(e, b),
@@ -1408,13 +1491,13 @@ spec fn same(e: Env, f: means::Function, g: means::Function) -> bool {
 }
 
 /// Whether a function gives this for these, whatever a part of its own gives.
-spec fn comes(e: Env, f: means::Function, values: Seq<Value>, v: Value) -> bool {
+pub(super) open spec fn comes(e: Env, f: means::Function, values: Seq<Value>, v: Value) -> bool {
     forall|inner: spec_fn(int, Value) -> Fate<Value>| #[trigger]
         runs(e, f, values, false, inner) == Ok::<Value, Stop>(v)
 }
 
 /// A function with no part of its own gives what `core` says of one that does the same.
-proof fn lemma_core(e: Env, f: means::Function, g: means::Function, values: Seq<Value>)
+pub(super) proof fn lemma_core(e: Env, f: means::Function, g: means::Function, values: Seq<Value>)
     requires
         closed_off(g),
         same(e, f, g),
@@ -1432,7 +1515,7 @@ proof fn lemma_core(e: Env, f: means::Function, g: means::Function, values: Seq<
 }
 
 /// A call of terms with values is worth what its function gives.
-proof fn lemma_comes(w: World, r: Term, args: Seq<Term>, at: Scope, values: Seq<Value>, v: Value)
+pub(super) proof fn lemma_comes(w: World, r: Term, args: Seq<Term>, at: Scope, values: Seq<Value>, v: Value)
     requires
         args.len() == values.len(),
         forall|i: int| 0 <= i < args.len() ==> worth(w, #[trigger] args[i], at, values[i]),
@@ -1455,19 +1538,49 @@ proof fn lemma_comes(w: World, r: Term, args: Seq<Term>, at: Scope, values: Seq<
     }
 }
 
+/// The names of the calls with no option, which are all different.
+pub(super) proof fn lemma_names()
+    ensures
+        named("abs"@) == Some(means::Function::Abs),
+        named("least"@) == Some(means::Function::Least),
+        named("greatest"@) == Some(means::Function::Greatest),
+        named("subtract"@) == Some(means::Function::Subtract),
+        named("multiply"@) == Some(means::Function::Multiply),
+        named("list"@) == Some(means::Function::List),
+        named("size"@) == Some(means::Function::Size),
+        named("list_distinct"@) == Some(means::Function::ListDistinct),
+        named("list_sort"@) == Some(means::Function::ListSort),
+        named("list_sum"@) == Some(means::Function::ListSum),
+        named("list_concat"@) == Some(means::Function::ListConcat),
+        named("get"@) == Some(means::Function::Get),
+        named("to_json"@) == Some(means::Function::ToJson),
+        named("parse_json"@) == Some(
+            means::Function::ParseJson { on_fail: means::Choice::Set(OnFail::Missing) },
+        ),
+        named("join"@) == Some(means::Function::Join),
+        named("split"@) == Some(means::Function::Split),
+        named("slice"@) == Some(means::Function::Slice),
+{
+    spelled!["abs" "floor" "ceil" "sqrt" "exp" "log" "pow" "least" "greatest" "subtract" "multiply" "list" "size" "list_distinct" "list_sort" "list_sum" "list_concat" "get" "to_json" "parse_json" "join" "split" "slice"];
+    assert("list"@.len() == 4 && "size"@[0] == 's' && "sqrt"@[0] == 's' && "join"@[0] == 'j');
+    assert("list_sort"@[5] != "list_sum"@[6] || "list_sort"@.len() != "list_sum"@.len());
+}
+
 /// A call with no option is read as the function of its name.
-proof fn lemma_named(name: Text, args: formal::Json, f: means::Function)
+pub(super) proof fn lemma_named(name: Text, args: formal::Json, f: means::Function)
     requires
         named(name) is Some,
         says_function(call_json(name, args), f),
     ensures
         Some(f) == named(name),
 {
-    spelled!["lower" "upper" "length" "substring" "concat" "trim" "replace" "capture" "split" "join" "truncate" "cast" "add" "subtract" "multiply" "divide" "modulo" "abs" "floor" "ceil" "sqrt" "log" "pow" "round" "least" "greatest" "base"];
+    lemma_names();
+    spelled!["lower" "upper" "length" "substring" "concat" "trim" "replace" "capture" "split" "join" "truncate" "cast" "add" "subtract" "multiply" "divide" "modulo" "abs" "floor" "ceil" "sqrt" "log" "pow" "round" "least" "greatest" "base" "exp" "coalesce" "list" "size" "list_distinct" "list_sort" "list_sum" "list_concat" "get" "to_json" "parse_json" "slice"];
     lemma_calls(name, args);
     reveal(says_function);
     reveal(form::function_form);
     reveal(form::log_form);
+    reveal(form::parse_json_form);
 }
 
 /// `length` and `substring` with their unit.
@@ -1891,15 +2004,15 @@ proof fn lemma_in_networks(
         v,
         vals,
     ) is True) == so by {
-        lemma_met(w.env, own, t, v, vals);
+        lemma_met(w.env, own, t, Op::Cidr, v, vals);
         lemma_same_compare(w.env, own, t, means::Op::Cidr, Case::Exact);
         lemma_same_exists(w.env, own, t, plain(means::Op::Cidr, Case::Exact), listed(one(v)), vals);
     }
     lemma_test_value(w, r, made, of, Op::Cidr, values, Truth::False, at, v, vals, so);
 }
 
-/// The same of the networks that a value has.
-proof fn lemma_in_subnet(
+/// The same of what another value has: its elements, or itself.
+proof fn lemma_in_value(
     w: World,
     r: Predicate,
     made: Predicate,
@@ -1908,9 +2021,11 @@ proof fn lemma_in_subnet(
     at: Scope,
     v: Value,
     networks: Value,
+    op: Op,
 )
     requires
-        compares(made.formal(), of.formal(), Op::Cidr, each(values), Truth::False.formal()),
+        op == Op::Cidr || op == Op::Eq(None),
+        compares(made.formal(), of.formal(), op, each(values), Truth::False.formal()),
         forall|p: means::Predicate| #[trigger] says(r.formal(), p) ==> says(made.formal(), p),
         worth(w, of, at, v),
         values.len() == 1,
@@ -1923,7 +2038,7 @@ proof fn lemma_in_subnet(
             one_meets(
                 w.env,
                 w.module.tokenizers,
-                means::Op::Cidr,
+                asked(op),
                 Case::Exact,
                 v,
                 listed(one(networks)),
@@ -1934,28 +2049,28 @@ proof fn lemma_in_subnet(
     hide(tests_as);
     let own = w.module.tokenizers;
     let vals = seq![networks];
-    let so = one_meets(w.env, own, means::Op::Cidr, Case::Exact, v, listed(one(networks)));
-    assert forall|t: means::Test| #[trigger] read_as(t, Op::Cidr, Truth::False) implies (tests_as(
+    let so = one_meets(w.env, own, asked(op), Case::Exact, v, listed(one(networks)));
+    assert forall|t: means::Test| #[trigger] read_as(t, op, Truth::False) implies (tests_as(
         w.env,
         own,
         t,
         v,
         vals,
     ) is True) == so by {
-        lemma_met(w.env, own, t, v, vals);
-        lemma_same_compare(w.env, own, t, means::Op::Cidr, Case::Exact);
+        lemma_met(w.env, own, t, op, v, vals);
+        lemma_same_compare(w.env, own, t, asked(op), Case::Exact);
         lemma_one_list(w.env, own, t, listed(one(v)), networks);
         lemma_same_exists(
             w.env,
             own,
             t,
-            plain(means::Op::Cidr, Case::Exact),
+            plain(asked(op), Case::Exact),
             listed(one(v)),
             listed(one(networks)),
         );
     }
     assert(all_worth(w, values, at, vals));
-    lemma_test_value(w, r, made, of, Op::Cidr, values, Truth::False, at, v, vals, so);
+    lemma_test_value(w, r, made, of, op, values, Truth::False, at, v, vals, so);
 }
 
 /// Two tests that compare alike meet alike.
@@ -2027,9 +2142,16 @@ proof fn lemma_same_exists(
 
 /// A test that is false of nothing holds when an element of the value meets one of the
 /// others.
-proof fn lemma_met(e: Env, own: Map<Text, Text>, t: means::Test, v: Value, vals: Seq<Value>)
+proof fn lemma_met(
+    e: Env,
+    own: Map<Text, Text>,
+    t: means::Test,
+    op: Op,
+    v: Value,
+    vals: Seq<Value>,
+)
     requires
-        read_as(t, Op::Cidr, Truth::False),
+        read_as(t, op, Truth::False),
     ensures
         (tests_as(e, own, t, v, vals) is True) == (exists|i: int, j: int|
             0 <= i < listed(one(v)).len() && 0 <= j < compared_with(vals, Elements::Any).len()

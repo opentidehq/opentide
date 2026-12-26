@@ -51,6 +51,8 @@ use super::kind::{Kind, Side};
 use super::meaning::{self, Asked, open_name, other};
 use super::place::Lower;
 #[cfg(verus_keep_ghost)]
+use super::place::{hidden, lemma_same_named, same_named};
+#[cfg(verus_keep_ghost)]
 use super::shared::Shared;
 #[cfg(verus_keep_ghost)]
 use super::shared::inner;
@@ -132,7 +134,8 @@ pub open spec fn first_there(of: Seq<Value>) -> Value
 /// Whether a term has this value wherever this row is read, also where more values have
 /// a name than here.
 pub open spec fn throughout(w: World, of: Term, here: Scope, v: Value) -> bool {
-    forall|s: Scope| s.row == here.row ==> #[trigger] worth(w, of, s, v)
+    forall|s: Scope|
+        s.row == here.row && same_named(here.elements, s.elements) ==> #[trigger] worth(w, of, s, v)
 }
 
 /// Whether a term has, wherever this row is read, some value that arithmetic reads as
@@ -240,7 +243,8 @@ pub proof fn lemma_gives_throughout(
         throughout(w, r, here, v(q)),
         numbered(w, r, here, v(q)),
 {
-    assert forall|s: Scope| s.row == here.row implies #[trigger] worth(w, r, s, v(q)) by {
+    assert forall|s: Scope| s.row == here.row && same_named(here.elements, s.elements) implies #[trigger] worth(w, r, s, v(q)) by {
+        lemma_same_named(q.elements, here.elements, s.elements);
         assert(lower.fits(q, w, s));
     }
     assert(throughout(w, r, here, v(q)) && same_number(v(q), v(q)));
@@ -1892,6 +1896,8 @@ proof fn lemma_two_shared(
 )
     requires
         left.name@ != right.name@,
+        hidden(left.name@),
+        hidden(right.name@),
         shares(w, left, a),
         shares(w, right, b),
         throughout(w, a, here, u),
@@ -1911,6 +1917,8 @@ proof fn lemma_two_shared(
     let inside = inner(right, outer, v);
     let other = inner(right, here, v);
     assert(outer.row == here.row && other.row == here.row);
+    assert(same_named(here.elements, outer.elements));
+    assert(same_named(here.elements, other.elements));
     assert(worth(w, a, here, u));
     assert(worth(w, b, outer, v));
     assert(worth(w, a, other, u));
@@ -2410,7 +2418,8 @@ impl Lower<'_, '_> {
                 lemma_operand_alike(kb.kind, vb, v);
                 lemma_applied_alike(q, j, op, k, m, n);
                 let made = applied(q, m, op, n);
-                assert forall|s: Scope| s.row == here.row implies #[trigger] worth(w, r, s, made) by {
+                assert forall|s: Scope| s.row == here.row && same_named(here.elements, s.elements) implies #[trigger] worth(w, r, s, made) by {
+                    lemma_same_named(q.elements, here.elements, s.elements);
                     assert(self.fits(q, w, s));
                     assert(worth(w, x, s, ua));
                     assert(worth(w, y, s, vb));
@@ -2879,10 +2888,10 @@ impl Lower<'_, '_> {
                 self.fits(q, w, here) && throughout(w, x, here, u) && throughout(w, y, here, v)
                     implies worth(w, r, here, meaning::math(q, ka, u, Math::Over, kb, v)) by {
                 let (m, n) = (meaning::operand(ka.kind, u), meaning::operand(kb.kind, v));
-                assert forall|s: Scope| s.row == here.row implies #[trigger] worth(w, c, s, m) by {
+                assert forall|s: Scope| s.row == here.row && same_named(here.elements, s.elements) implies #[trigger] worth(w, c, s, m) by {
                     assert(worth(w, x, s, u));
                 }
-                assert forall|s: Scope| s.row == here.row implies #[trigger] worth(w, d, s, n) by {
+                assert forall|s: Scope| s.row == here.row && same_named(here.elements, s.elements) implies #[trigger] worth(w, d, s, n) by {
                     assert(worth(w, y, s, v));
                 }
                 assert(throughout(w, c, here, m));

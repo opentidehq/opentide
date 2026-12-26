@@ -22,6 +22,7 @@ mod expr;
 mod filter;
 mod group;
 mod kind;
+mod lists;
 mod literal;
 #[cfg(verus_keep_ghost)]
 pub mod meaning;

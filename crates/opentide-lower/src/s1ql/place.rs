@@ -32,6 +32,7 @@ use opentide_semantics::value::{Value, column, one};
 use opentide_semantics::words::{Fraction, OnFail};
 use vstd::prelude::*;
 
+use super::calls::characters;
 use super::kind::Kind;
 #[cfg(verus_keep_ghost)]
 use super::meaning::{self, Asked, open_name, other, source_at, steady, unsaid, unsaid_so};
@@ -79,6 +80,52 @@ pub struct Lower<'l, 'q> {
 
 verus! {
 
+/// Whether a name is one the lowering gives a value it reads twice: a query writes no
+/// name that begins with `$`.
+pub open spec fn hidden(name: Seq<char>) -> bool {
+    name.len() > 0 && name[0] == '$'
+}
+
+/// Whether what is asked has the elements of a scope that a query can name, and no others.
+pub open spec fn asked_of(of: Map<Seq<char>, Value>, here: Map<Seq<char>, Value>) -> bool {
+    &&& forall|k: Seq<char>| #[trigger]
+        of.contains_key(k) <==> here.contains_key(k) && !hidden(k)
+    &&& forall|k: Seq<char>| #[trigger] of.contains_key(k) ==> of[k] == here[k]
+}
+
+/// Whether two scopes have the same elements that a query can name.
+pub open spec fn same_named(a: Map<Seq<char>, Value>, b: Map<Seq<char>, Value>) -> bool {
+    forall|k: Seq<char>|
+        #![trigger a.contains_key(k)]
+        #![trigger b.contains_key(k)]
+        !hidden(k) ==> (a.contains_key(k) <==> b.contains_key(k)) && (a.contains_key(k) ==> a[k]
+            == b[k])
+}
+
+/// What is asked of a scope is asked of one with the same elements that a query can name.
+pub proof fn lemma_same_named(
+    of: Map<Seq<char>, Value>,
+    a: Map<Seq<char>, Value>,
+    b: Map<Seq<char>, Value>,
+)
+    requires
+        asked_of(of, a),
+        same_named(a, b),
+    ensures
+        asked_of(of, b),
+{
+    assert forall|k: Seq<char>| #[trigger] of.contains_key(k) <==> b.contains_key(k) && !hidden(
+        k,
+    ) by {
+        if !hidden(k) {
+            assert(a.contains_key(k) <==> b.contains_key(k));
+        }
+    }
+    assert forall|k: Seq<char>| #[trigger] of.contains_key(k) implies of[k] == b[k] by {
+        assert(a.contains_key(k) && !hidden(k));
+    }
+}
+
 impl Lower<'_, '_> {
     /// Whether a filter is asked of the row that a module reads there.
     pub open spec fn fits(self, q: Asked, w: World, here: Scope) -> bool {
@@ -90,7 +137,7 @@ impl Lower<'_, '_> {
         &&& q.language == self.language@
         &&& q.row == here.row
         &&& q.run == w.run
-        &&& q.elements == here.elements
+        &&& asked_of(q.elements, here.elements)
         &&& q.found.len() == self.found@.len()
         &&& forall|i: int, there: Scope|
             0 <= i < q.found.len() ==> #[trigger] worth(w, self.found@[i], there, q.found[i])
@@ -434,6 +481,10 @@ impl Lower<'_, '_> {
     /// What the function of one element has at hand under a name.
     #[verus_spec(r => ensures self.gives(r, |q: Asked| meaning::element(q, name@)))]
     pub fn element(&self, name: &str, at: ByteSpan) -> Term {
+        let letters = characters(name);
+        if !letters.is_empty() && letters[0] == '$' {
+            return self.constant(Constant::Missing, at);
+        }
         let written = Term::element(name);
         proof_decl! { let ghost made = written; }
         let r = term(self.s, written, at);
