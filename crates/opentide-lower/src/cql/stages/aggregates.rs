@@ -2986,6 +2986,7 @@ mod sane {
     }
 
     /// Events at 1, 2 and 11 are two spans of 10 ("bucket counts by span of time").
+    #[verifier::spinoff_prover]
     proof fn example_bucket(q: Asked, c: Text)
         requires
             read(),

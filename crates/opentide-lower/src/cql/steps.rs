@@ -34,12 +34,12 @@ use super::meaning::{Asked, column_of, field};
 use super::stages::Event;
 use super::{Flow, Lowerer};
 
+mod assigns;
 mod boxes;
 mod chain;
-mod filters;
-mod assigns;
 mod defaults;
 mod drops;
+mod filters;
 mod keeps;
 mod renames;
 mod written;

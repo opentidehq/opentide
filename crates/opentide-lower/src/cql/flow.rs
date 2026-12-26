@@ -57,9 +57,9 @@ pub mod drops;
 #[cfg(verus_keep_ghost)]
 pub mod fields;
 #[cfg(verus_keep_ghost)]
-pub mod filters;
-#[cfg(verus_keep_ghost)]
 pub mod fills;
+#[cfg(verus_keep_ghost)]
+pub mod filters;
 #[cfg(verus_keep_ghost)]
 pub mod keeps;
 #[cfg(verus_keep_ghost)]
@@ -72,6 +72,26 @@ pub mod orders;
 pub mod puts;
 #[cfg(verus_keep_ghost)]
 pub mod sets;
+#[cfg(verus_keep_ghost)]
+pub mod sort_keep;
+#[cfg(verus_keep_ghost)]
+pub mod sort_keys;
+#[cfg(verus_keep_ghost)]
+pub mod sort_made;
+#[cfg(verus_keep_ghost)]
+pub mod sort_names;
+#[cfg(verus_keep_ghost)]
+pub mod sort_nodes;
+#[cfg(verus_keep_ghost)]
+pub mod sort_reads;
+#[cfg(verus_keep_ghost)]
+pub mod sort_ready;
+#[cfg(verus_keep_ghost)]
+pub mod sort_terms;
+#[cfg(verus_keep_ghost)]
+pub mod sort_texts;
+#[cfg(verus_keep_ghost)]
+pub mod sorts;
 #[cfg(verus_keep_ghost)]
 pub mod ways;
 #[cfg(verus_keep_ghost)]

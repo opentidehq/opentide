@@ -15,6 +15,8 @@ use opentide_semantics::env::is_order;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::text::{digits_value, fold, joined, leading, unsigned};
 #[cfg(verus_keep_ghost)]
+use opentide_semantics::unicode::unicode_lower;
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Order, Text, Value, key, keys, then, turned, two_to};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::words::Case;
@@ -300,17 +302,15 @@ pub open spec fn not_newer(a: Event, b: Event) -> bool {
 }
 
 /// "Retrieves the oldest events first and returns a specified maximum number of
-/// events" (functions-head). Without times there is no answer.
+/// events" (functions-head). Of events without a time the page says nothing.
 pub open spec fn head(q: Asked, before: Events, limit: nat, after: Events) -> bool {
-    &&& all_timed(before)
-    &&& first_of(before, |a: Event, b: Event| not_newer(a, b), limit, after)
+    all_timed(before) ==> first_of(before, |a: Event, b: Event| not_newer(a, b), limit, after)
 }
 
 /// "Retrieves the most recent events and returns a specified maximum number"
 /// (functions-tail). It "sorts events by" time, and says not which way they come out.
 pub open spec fn tail(q: Asked, before: Events, limit: nat, after: Events) -> bool {
-    &&& all_timed(before)
-    &&& exists|newest: Events|
+    all_timed(before) ==> exists|newest: Events|
         {
             &&& #[trigger] newest_of(before, limit, newest)
             &&& after == newest || after == newest.reverse()
@@ -415,16 +415,14 @@ pub open spec fn read_as(read: ReadAs, v: Value) -> Value {
 }
 
 /// A text as a sort sees it: "sorting as strings is case insensitive"
-/// (functions-array-sort). Which letters fold is the open `sort_case`.
+/// (functions-array-sort). Which letters fold is the open `sort_case`: all of them,
+/// as `lower` writes them small, or, second, only A to Z.
 pub open spec fn folded(q: Asked, v: Value) -> Text {
-    fold(
-        if crate::told::second(q.env, "cql:sort_case"@) {
-            Case::Simple
-        } else {
-            Case::Ascii
-        },
-        text_of(v),
-    )
+    if crate::told::second(q.env, "cql:sort_case"@) {
+        fold(Case::Ascii, text_of(v))
+    } else {
+        unicode_lower(text_of(v), false)
+    }
 }
 
 /// The group a value falls in: without a value at one end, and numbers and the
@@ -2047,7 +2045,7 @@ mod sane {
     #[verifier::spinoff_prover]
     proof fn an_array_of_texts_sorts_without_case(q: Asked)
         requires
-            !crate::told::second(q.env, "cql:sort_case"@),
+            crate::told::second(q.env, "cql:sort_case"@),
             text_of(txt('b')) == seq!['b'],
             text_of(txt('A')) == seq!['A'],
     {
