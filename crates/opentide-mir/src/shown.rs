@@ -3,11 +3,15 @@
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
+use crate::held::{all_held, lemma_each_column};
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::alert::{alert_scope, carried, carried_of, each_carried};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::meaning::World;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::module as means;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::part::{one_term, set_terms};
 
 use crate::alike::alone;
 #[cfg(verus_keep_ghost)]
@@ -33,10 +37,12 @@ use crate::value::Value;
 #[cfg(verus_keep_ghost)]
 use crate::value::{record_of, value_of, values_of};
 #[cfg(verus_keep_ghost)]
-use crate::view::{columns_of, term_of};
+use crate::view::{columns_of, module_of, term_of};
 
 /// What a term gives for a row of an alert.
 #[verus_spec(r =>
+    requires
+        all_held(*w, one_term(term_of(*x))),
     ensures
         match r {
             Ok(r) => forall|f: World, i: nat| #![trigger carried_of(f, term_of(*x), i, record_of(*row))]
@@ -74,6 +80,8 @@ fn of_row(w: &Here<'_>, x: &Term, row: &Row) -> Result<Value, Ended> {
 
 /// What a term gives for each row of an alert.
 #[verus_spec(r =>
+    requires
+        all_held(*w, one_term(term_of(*x))),
     ensures
         match r {
             Ok(r) => forall|f: World| #[trigger] suits(*w, f) ==> each_carried(
@@ -100,6 +108,7 @@ fn of_rows(w: &Here<'_>, x: &Term, rows: &Vec<Line>) -> Result<Vec<Value>, Ended
     let mut i: usize = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
+            all_held(*w, one_term(term_of(*x))),
             i <= rows@.len(),
             out@.len() == i,
             forall|f: World, k: int| #[trigger] suits(*w, f) && 0 <= k < i ==> value_of(#[trigger] out@[k])
@@ -126,6 +135,8 @@ fn of_rows(w: &Here<'_>, x: &Term, rows: &Vec<Line>) -> Result<Vec<Value>, Ended
 
 /// "Terms over an alert's rows, each giving their different values."
 #[verus_spec(r =>
+    requires
+        all_held(*w, one_term(term_of(*x))),
     ensures
         match r {
             Ok(r) => forall|f: World| #[trigger] suits(*w, f) ==> carried(
@@ -149,6 +160,7 @@ fn of_alert(w: &Here<'_>, x: &Term, rows: &Vec<Line>) -> Result<Value, Ended> {
     with
         Ghost(rule): Ghost<means::Alert>,
     requires
+        all_held(*w, set_terms(columns_of(*of))),
         rule.payload == columns_of(*of),
     ensures
         match r {
@@ -166,6 +178,7 @@ pub(crate) fn payload(
     let mut i: usize = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
+            all_held(*w, set_terms(columns_of(*of))),
             i <= of@.len(),
             out@.len() == i,
             rule.payload == columns_of(*of),
@@ -174,6 +187,7 @@ pub(crate) fn payload(
         decreases of@.len() - i,
     ))]
     while i < of.len() {
+        proof! { lemma_each_column(module_of(*w.module), *of, i as int); }
         let v = of_alert(w, &of[i].1, rows)?;
         proof_decl! { let ghost was = record_of(out); }
         let name = of[i].0.clone();
