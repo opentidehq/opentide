@@ -20,6 +20,8 @@ mod correlate;
 mod expr;
 mod fields;
 mod filter;
+#[cfg(verus_keep_ghost)]
+pub mod flow;
 mod format;
 mod groups;
 #[cfg(verus_keep_ghost)]
