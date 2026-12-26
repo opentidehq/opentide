@@ -21,6 +21,7 @@ pub mod grammar;
 mod hidden;
 mod highlight;
 mod lexer;
+mod operands;
 mod parser;
 mod perf;
 mod scan;

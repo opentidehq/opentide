@@ -1,6 +1,10 @@
 //! Some rows of a table in order, each with its place (specs/mir.md, "Keys,
 //! order and frames"), in every world and scope that these are.
 
+#[cfg(verus_keep_ghost)]
+use crate::held::all_held;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::part::order_terms;
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
@@ -138,6 +142,7 @@ proof fn lemma_ordered(
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
     requires
+        all_held(*w, order_terms(ordering_of(*order))),
         all_run(*w, ordering_of(*order), ways@),
         are_rows(rows@, table@.len() as int),
     ensures
@@ -170,6 +175,7 @@ fn stood(
     }
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
+            all_held(*w, order_terms(ordering_of(*order))),
             i <= rows@.len(),
             all_run(*w, ordering_of(*order), ways@),
             are_rows(rows@, table@.len() as int),
@@ -300,6 +306,7 @@ pub(crate) fn sorted_rows(ways: &Vec<Way>, of: &Vec<Stood>) -> Vec<Stood> {
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
     requires
+        all_held(*w, order_terms(ordering_of(*order))),
         all_run(*w, ordering_of(*order), ways@),
         are_rows(rows@, table@.len() as int),
     ensures

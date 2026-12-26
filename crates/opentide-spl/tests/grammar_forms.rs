@@ -1231,3 +1231,128 @@ fn a_prefix_that_is_a_value_is_no_directive() {
     let (root, _) = parse("| tstats count x=PREFIX(a b)");
     assert!(!root.descendants().any(|n| n.kind() == K::TERM_TEXT));
 }
+
+/// Each of `faults` is one syntax error, at the text it names, which says what it should.
+fn assert_one_error(faults: &[(&str, &str, &str)]) {
+    for (query, at, says) in faults {
+        let found: Vec<_> = analyze(query)
+            .diagnostics
+            .into_iter()
+            .filter(|d| d.code == codes::SPL_PARSE_ERROR)
+            .collect();
+        let [error] = found.as_slice() else {
+            panic!("{query}: {found:?}");
+        };
+        let (start, end) = (error.range.start, error.range.end);
+        assert_eq!((start.line, end.line), (0, 0), "{query}");
+        let span = query.get(start.character as usize..end.character as usize);
+        assert_eq!(span, Some(*at), "{query}: {}", error.message);
+        assert!(error.message.contains(says), "{query}: {}", error.message);
+    }
+}
+
+/// Where an operand starts, Splunk reads one number as far as it goes (#5291).
+#[test]
+fn a_number_is_read_as_splunk_reads_it() {
+    assert_parses(&[
+        "| where a=1e5 OR b=1E+5 OR c=1.5e-3",
+        "| where a=1. OR b=1.e5 OR c=.5 OR d=.5e3",
+        "| where a=1e-400 AND b=1.7976931348623157e308",
+        "| eval x=5.*2, y=5./2, z=5.+2, w=if(b=1.,1.,2.)",
+        "| where a=5 .b OR a=5 . b OR a=5. .b OR a=1.5 .b OR a=(5).b",
+        "| eval x=b.5, y=\"x\".5.5, z=\"x\"..5, w=b.5e3",
+        "| where 5.=a",
+        "| head 1. > 0",
+        // No expression to Splunk, so it takes any of them.
+        "| stats sum(abs(1.2.3)) count(len(5.b)) by host",
+        "| stats count by host | rename count AS 1e",
+    ]);
+}
+
+/// A number that is none is one token and one error, which names it (#5291).
+#[test]
+fn a_malformed_number_is_one_error() {
+    let faults: Vec<(String, &str)> = [
+        "1.2.3", "1..2", "5..", "1e", "1e+", "1ex", "1e5.5", "1e5e5", "5.e", "5.eb", ".5.5",
+    ]
+    .iter()
+    .map(|number| (format!("| where a={number}"), *number))
+    .collect();
+    for (query, number) in &faults {
+        let says = format!("`{number}` is no number: Splunk refuses the search");
+        assert_one_error(&[(query, number, &says)]);
+    }
+    assert_one_error(&[
+        (
+            "| where a=1e309",
+            "1e309",
+            "`1e309` is too large for a number",
+        ),
+        ("| where a=1.8e308", "1.8e308", "is too large for a number"),
+        (
+            "| eval x=len(1.2.3)",
+            "1.2.3",
+            "The number 1.2.3 is invalid",
+        ),
+    ]);
+}
+
+/// Right after a number a point joins only what an operator may come before (#5291).
+#[test]
+fn a_join_right_after_a_number_says_how_to_write_it() {
+    assert_one_error(&[
+        ("| where a=5.b", "5", "write `5 . b` to join them"),
+        ("| where a=5.\"x\"", "5", "write `5 . \"x\"` to join them"),
+        ("| where a=5. b", "5", "write `5 . b` to join them"),
+        ("| where a=5.(b)", "5", "write `5 . (...)` to join them"),
+        (
+            "| where a=5.len(b)",
+            "5",
+            "write `5 . len(...)` to join them",
+        ),
+        ("| where a=1.5.b", "1.5", "write `1.5 . b` to join them"),
+        ("| where a=1e5.b", "1e5", "write `1e5 . b` to join them"),
+    ]);
+}
+
+/// In an expression a name takes no `:`, and after a point only a whole number (#5291).
+#[test]
+fn a_name_splunk_refuses_in_an_expression() {
+    // The name after a join is told how to be written too.
+    let joined = analyze("| where a=5.b.0.c");
+    let joined: Vec<_> = joined.diagnostics.iter().map(|d| &d.message).collect();
+    assert!(
+        joined.iter().any(|m| m.contains("write `5 . 'b.0.c'`")),
+        "{joined:?}"
+    );
+    assert_one_error(&[
+        ("| where a:b=1", "a:b", "write `'a:b'` for the field"),
+        ("| eval a=b:c", "b:c", "write `'b:c'` for the field"),
+        ("| where b.5.c=1", "b.5.c", "write `'b.5.c'` for the field"),
+        ("| where b.1e=1", "b.1e", "`1e` is no number"),
+        (
+            "| where properties.targetResources.0.displayName.longer=1",
+            "properties.targetResources.0.displayName.longer",
+            "write `'properties.targetResources.0.displayName.longer'`",
+        ),
+        ("| stats count(eval(a:b=1))", "a:b", "write `'a:b'`"),
+        (
+            "| transaction a startswith=eval(a:b=1)",
+            "a:b",
+            "write `'a:b'`",
+        ),
+        ("| fieldformat a=tostring(a:b)", "a:b", "write `'a:b'`"),
+    ]);
+    assert_parses(&[
+        "| where 'a:b'=1 OR a=\"b:c\"",
+        "| eval a:b=1",
+        "| stats sum(a:b) count(len(a:b)) max(abs(a:b)) by c",
+        // `eval` is one in lower case alone.
+        "| stats count(EVAL(a:b=1)) sum(Eval(1.2.3))",
+        "| transaction a startswith=EVAL(a:b=1)",
+        "| rename count(a:b) AS c",
+        "| transaction a startswith=(a:b=1)",
+        "| head a.b.5.6>1",
+        "| where a.5 .c=1 OR a._5.c=1 OR a.00.5=1",
+    ]);
+}

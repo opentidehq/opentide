@@ -685,7 +685,8 @@ impl Expander {
                 .iter()
                 .map(|(name, _)| name.clone())
                 .collect(),
-            // `compile_list_infos`: an item naming an earlier block list is its items.
+            // `compile_list_infos`: an item that names an earlier block list is that
+            // list's items as written.
             lists: flatten_lists(&definitions.lists),
         }
     }

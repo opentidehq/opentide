@@ -104,12 +104,11 @@ fn word_operator(word: &str) -> Option<(u8, K)> {
     }
 }
 
-/// `.25`: a number with no digit before its point, the dot glued to the digits
+/// `.25`, `.5e3`: a number with no digit before its point, the dot glued to the digits
 /// (ESCU's `where ... AND .25 > (success/failure)`, #4030). Splunk reads it as
 /// the number 0.25 wherever an operand is wanted, and `a.25` as `a` joined
 /// to `25`, which the grammar's binary `.` still reads: this is only asked
-/// where an operand starts. `.25.5` is no number there (Splunk: "The number
-/// 0.25.5 is invalid"), so the digits after the point are digits alone.
+/// where an operand starts.
 #[verus_spec(r =>
     requires
         ready(*p),
@@ -118,14 +117,54 @@ fn word_operator(word: &str) -> Option<(u8, K)> {
         p@.cut() || r == g::dotted_number(p@.toks, p@.pos),
 )]
 fn dotted_number(p: &Parser<'_>) -> bool {
-    on(p, 0, K::DOT) && on(p, 1, K::NUMBER_TOKEN) && p.touches(0) && digits(p.nth_text(1))
+    on(p, 0, K::DOT) && on(p, 1, K::NUMBER_TOKEN) && p.touches(0)
 }
 
-/// Whether `text` is made of digits. Trusted: Verus has no contract for the iterator.
-#[verus_verify(external_body)]
-#[verus_spec(r => ensures r == g::digits(text@))]
-fn digits(text: &str) -> bool {
-    text.bytes().all(|b| b.is_ascii_digit())
+/// Whether an operand that a point before it would join starts `n` tokens ahead.
+#[verus_spec(r =>
+    requires
+        ready(*p),
+        n <= 2,
+    ensures
+        p@.cut() || r == g::joined_operand(p@.toks, p@.pos + n),
+)]
+fn joined_operand(p: &Parser<'_>, n: usize) -> bool {
+    let kind = kind(p, n);
+    match kind {
+        K::L_PAREN
+        | K::L_BRACKET
+        | K::MACRO_TOKEN
+        | K::NUMBER_TOKEN
+        | K::STRING_TOKEN
+        | K::TOKEN_NAME
+        | K::TEMPLATE_NAME => true,
+        K::IDENT => {
+            let word = p.nth_text(n);
+            let reserved = word == "AND" || word == "OR" || word == "NOT";
+            word_operator(word).is_none()
+                && (!reserved || word == "NOT" && on(p, n + 1, K::L_PAREN) && p.touches(n))
+        }
+        _ => false,
+    }
+}
+
+/// The number at the current token, its digits (`g::number_end`): with the point that touches it
+/// where no operand follows.
+#[verus_spec(
+    requires
+        ready(*old(p)),
+        old(p)@.cut() || g::on(old(p)@.toks, old(p)@.pos, K::NUMBER_TOKEN),
+    ensures
+        ready(*final(p)),
+        eats(final(p)@, old(p)@, Some(g::number_end(old(p)@.toks, old(p)@.pos))),
+        old(p)@.live() ==> final(p)@.left() < old(p)@.left(),
+)]
+fn digits(p: &mut Parser<'_>) {
+    let point = on(p, 1, K::DOT) && p.touches(0) && !joined_operand(p, 2);
+    p.bump();
+    if point {
+        p.bump();
+    }
 }
 
 /// An expression; `None` (and nothing consumed) when none starts here.
@@ -557,14 +596,18 @@ fn primary(p: &mut Parser<'_>) -> Option<CompletedMarker> {
         }
         K::L_BRACKET => search::subsearch(p),
         K::MACRO_TOKEN => Some(leaf(p, K::MACRO_CALL, K::MACRO_TOKEN)),
-        K::NUMBER_TOKEN => Some(leaf(p, K::NUMBER, K::NUMBER_TOKEN)),
+        K::NUMBER_TOKEN => {
+            let m = p.start();
+            digits(p);
+            Some(m.complete(p, K::NUMBER.raw()))
+        }
         K::STRING_TOKEN => Some(leaf(p, K::STR, K::STRING_TOKEN)),
         K::TOKEN_NAME => Some(leaf(p, K::IDENTIFIER, K::TOKEN_NAME)),
         K::TEMPLATE_NAME => Some(leaf(p, K::IDENTIFIER, K::TEMPLATE_NAME)),
         K::DOT if dotted_number(p) => {
             let m = p.start();
             p.bump();
-            p.bump_as(K::NUMBER_TOKEN.raw());
+            digits(p);
             Some(m.complete(p, K::NUMBER.raw()))
         }
         K::IDENT if named(p) => Some(name_or_call(p)),

@@ -5100,5 +5100,84 @@
       {"fields": {"index": "main", "id": "3"}}
     ],
     "ids": ["a"]
+  },
+  {
+    "name": "number: an exponent in a comparison",
+    "query": "index=main | where n=1e2",
+    "covers": ["command::search", "command::where"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events, made with `makeresults`",
+    "events": [
+      {"fields": {"index": "main", "n": "100"}},
+      {"fields": {"index": "main", "n": "1e2"}},
+      {"fields": {"index": "main", "n": "101"}},
+      {"fields": {"index": "main", "n": "100.0"}},
+      {"fields": {"index": "main"}}
+    ],
+    "ids": ["a", "b", "d"]
+  },
+  {
+    "name": "number: a signed exponent",
+    "query": "index=main | where n<1.5e-3 OR n>=2E+3",
+    "covers": ["command::search", "command::where"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events, made with `makeresults`",
+    "events": [
+      {"fields": {"index": "main", "n": "0.001"}},
+      {"fields": {"index": "main", "n": "0.002"}},
+      {"fields": {"index": "main", "n": "2000"}},
+      {"fields": {"index": "main", "n": "1999"}}
+    ],
+    "ids": ["a", "c"]
+  },
+  {
+    "name": "number: a final point",
+    "query": "index=main | where n=5. OR n=.5e3",
+    "covers": ["command::search", "command::where"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events, made with `makeresults`",
+    "events": [
+      {"fields": {"index": "main", "n": "5"}},
+      {"fields": {"index": "main", "n": "500"}},
+      {"fields": {"index": "main", "n": "5.0"}},
+      {"fields": {"index": "main", "n": "50"}}
+    ],
+    "ids": ["a", "b", "c"]
+  },
+  {
+    "name": "number: a final point before an operator",
+    "query": "index=main | where n==5.*2+1.",
+    "covers": ["command::search", "command::where"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events, made with `makeresults`",
+    "events": [
+      {"fields": {"index": "main", "n": "11"}},
+      {"fields": {"index": "main", "n": "10"}},
+      {"fields": {"index": "main", "n": "111"}}
+    ],
+    "ids": ["a"]
+  },
+  {
+    "name": "number: an exponent as a text",
+    "query": "index=main | eval x=\"v\" . 1e5 . \"|\" . 1. . \"|\" . .5e3 . \"|\" . 1.5e-3 | where x=\"v100000|1|500|0.0015\"",
+    "covers": ["command::search", "command::where", "command::eval", "option::eval:assignment"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events, made with `makeresults`",
+    "events": [
+      {"fields": {"index": "main", "n": "1"}}
+    ],
+    "ids": ["a"]
+  },
+  {
+    "name": "number: a join with a number",
+    "query": "index=main | eval x=n . 5 . 5. .\"-\" . n . 1.e2 | where x=\"755-7100\"",
+    "covers": ["command::search", "command::where", "command::eval", "option::eval:assignment"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events, made with `makeresults`",
+    "events": [
+      {"fields": {"index": "main", "n": "7"}},
+      {"fields": {"index": "main", "n": "8"}}
+    ],
+    "ids": ["a"]
   }
 ]

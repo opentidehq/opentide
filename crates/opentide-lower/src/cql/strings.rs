@@ -441,11 +441,13 @@ impl Lowerer<'_> {
     }
 }
 
-/// A text as an expression that matches it and nothing else.
+/// A text as an expression that matches it and nothing else, also in a class.
+/// `<` and `>` have no meaning of their own where a text stands here, and a
+/// module reads no `\` before them.
 fn literal(of: &str) -> String {
     let mut out = String::with_capacity(of.len());
     for c in of.chars() {
-        if c.is_ascii_punctuation() {
+        if c.is_ascii_punctuation() && c != '<' && c != '>' {
             out.push('\\');
         }
         out.push(c);
