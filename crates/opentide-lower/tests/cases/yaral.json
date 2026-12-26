@@ -9548,8 +9548,8 @@
   "covers": [
    "section::dedup"
   ],
-  "says": "documented",
-  "source": "https://docs.cloud.google.com/chronicle/docs/investigation/deduplication-yaral",
+  "says": "hand",
+  "source": "By hand: the page has no search that is deduplicated by a repeated field; each address is kept once, and each event is there once.",
   "events": [
    {
     "fields": {
@@ -9616,8 +9616,8 @@
    "section::order",
    "section::limit"
   ],
-  "says": "documented",
-  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/repeated-fields",
+  "says": "hand",
+  "source": "By hand: no page says where an event with several elements sorts; its first copy in the order is taken.",
   "events": [
    {
     "fields": {
@@ -9649,8 +9649,8 @@
    "section::order",
    "section::limit"
   ],
-  "says": "documented",
-  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/repeated-fields",
+  "says": "hand",
+  "source": "By hand: as above, and the event is counted once.",
   "events": [
    {
     "fields": {
@@ -9991,6 +9991,148 @@
    {
     "sum": 12
    }
+  ],
+  "quiet": true
+ },
+ {
+  "name": "an event sorts by the second of two keys",
+  "query": "principal.ip != \"9\"\norder:\n  principal.hostname, principal.ip\nlimit:\n  1",
+  "covers": [
+   "section::order",
+   "section::limit"
+  ],
+  "says": "hand",
+  "source": "By hand: as above, over both keys.",
+  "events": [
+   {
+    "fields": {
+     "principal.ip": [
+      "5",
+      "1"
+     ],
+     "principal.hostname": "h"
+    }
+   },
+   {
+    "fields": {
+     "principal.ip": [
+      "3"
+     ],
+     "principal.hostname": "h"
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ],
+  "quiet": true
+ },
+ {
+  "name": "a variable of a repeated field that select shows has a row for each value",
+  "query": "$ip = principal.ip\n$user = principal.user.employee_id\nselect:\n  $ip, $user",
+  "covers": [
+   "section::select"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/investigation/data-tables",
+  "events": [
+   {
+    "fields": {
+     "principal.ip": [
+      "1",
+      "2"
+     ],
+     "principal.user.employee_id": "Dana",
+     "about": [
+      {
+       "ip": [
+        "7",
+        "8"
+       ]
+      }
+     ]
+    }
+   }
+  ],
+  "rows": [
+   {
+    "ip": "1",
+    "user": "Dana"
+   },
+   {
+    "ip": "2",
+    "user": "Dana"
+   }
+  ],
+  "quiet": true
+ },
+ {
+  "name": "an outcome of a repeated field in a stage has a row for each value",
+  "query": "stage s {\n  $ip = principal.ip\n  about.ip != \"9\"\n  outcome:\n    $o = $ip\n}\n$x = $s.o\nmatch:\n  $x\noutcome:\n  $n = count($s.o)",
+  "covers": [
+   "section::stage"
+  ],
+  "says": "hand",
+  "source": "By hand: the outcome page wants an aggregate here; no value is dropped, as in the search of the data table page.",
+  "events": [
+   {
+    "fields": {
+     "principal.ip": [
+      "1",
+      "2"
+     ],
+     "about": [
+      {
+       "ip": [
+        "7",
+        "8"
+       ]
+      }
+     ]
+    }
+   }
+  ],
+  "rows": [
+   {
+    "x": "1",
+    "n": 1
+   },
+   {
+    "x": "2",
+    "n": 1
+   }
+  ],
+  "quiet": true
+ },
+ {
+  "name": "a write of a variable of a repeated field is made for each value",
+  "query": "$ip = principal.ip\nabout.ip != \"9\"\nexport:\n  %t.write_row(ip: $ip)",
+  "covers": [
+   "section::export"
+  ],
+  "says": "hand",
+  "source": "By hand: the data table page has one write for each result, and a search that captures the unique combinations of such variables.",
+  "events": [
+   {
+    "fields": {
+     "principal.ip": [
+      "1",
+      "2"
+     ],
+     "about": [
+      {
+       "ip": [
+        "7",
+        "8"
+       ]
+      }
+     ]
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "a"
   ],
   "quiet": true
  }
