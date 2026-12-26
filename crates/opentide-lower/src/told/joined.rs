@@ -1,5 +1,5 @@
 //! What a node gives that puts the rows of one table with rows of another: a
-//! `join` on equal keys.
+//! `join` on equal keys, and an `apply` of a plan to each row.
 //!
 //! What is proved: of two rows with a pair of key terms each, they are a pair when
 //! the values are equal as keys, and what a missing value does is as the node says;
@@ -7,20 +7,23 @@
 //! have none, each as it was; an `inner` join gives each left row with each of its
 //! pairs and a `left` join those and the left rows that have none; a column of a
 //! pair has the value of the side that `clash` names, or the other's where that one
-//! is missing.
+//! is missing; an `apply` with no `max` runs its plan once for each row, with what is
+//! passed in, and lays the rows of each run over that row.
 //!
 //! Only ghost code: a normal build has none of it.
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::env::{Table, as_map, each, each_row};
+use opentide_semantics::env::{Table, as_map, each, each_row, taken_if};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::equation::{join_is, reading, side_of};
+use opentide_semantics::equation::{apply_is, giving, join_is, reading, side_of};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::keys::{
-    KeyedBy, RowKey, Says, all_rows, as_keys, choices, different_keys, keys_of, lacks, product,
-    read_all, row_keys, those,
+    KeyedBy, Reads, RowKey, Says, all_rows, as_keys, choices, different_keys, keys_of, lacks, product,
+    read_all, row_keys, set, those,
 };
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::nodes::{self, paired, renamed, share, side_keys};
+use opentide_semantics::meaning::sets;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::nodes::{self, merged, paired, renamed, share, side_keys};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Record, holds, key, one, over, value_at};
 #[cfg(verus_keep_ghost)]
@@ -28,7 +31,9 @@ use opentide_semantics::words::{Clash, JoinKind, ListKey, MissingKey};
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
-use super::applied::{lemma_keys, lemma_less_map, lemma_with_map, less};
+use super::applied::{
+    beside, is_run_of, lemma_keys, lemma_less_map, lemma_with_map, less, passed_in,
+};
 #[cfg(verus_keep_ghost)]
 use super::rows::within;
 #[cfg(verus_keep_ghost)]
@@ -1177,6 +1182,311 @@ pub proof fn lemma_join_pairs(
                 }
                 assert(one =~= two);
             }
+        }
+    }
+}
+
+// ---- `apply`
+/// Where an `apply` at `at` reads its plan for row number `i` of its input: with no
+/// row at hand, and what it passes in as parameters more.
+pub open spec fn run_place(at: Scope, i: int, row: Record, given: Record) -> Scope {
+    Scope { row: Record::empty(), ..at.part(9).on(i as nat, row).part(1).given(given) }
+}
+
+/// What an `apply` gives for one row of its input, where its plan gives `found` for
+/// it: each row of `found` laid over the row, with the events behind both. A column
+/// of both has the plan's value, or the row's where the plan's is missing
+/// (`lemma_pair_columns` with `clash` `right`). Where `found` is empty the row gives
+/// nothing, or under `optional` itself, as it was.
+pub open spec fn laid(one: Tuple, found: Table, optional: bool) -> Table {
+    if found.len() == 0 && optional {
+        seq![one]
+    } else {
+        beside(one, found)
+    }
+}
+
+/// What the run for row number `i` gives, or how it stops.
+pub open spec fn run_gives(
+    w: World,
+    plan: means::Plan,
+    at: Scope,
+    i: int,
+    one: Tuple,
+    given: Record,
+    optional: bool,
+) -> Fate<Table> {
+    match table(w, plan, run_place(at, i, one.row, given)) {
+        Ok(found) => Ok(laid(one, found, optional)),
+        Err(stop) => Err(stop),
+    }
+}
+
+/// What two give alike for each number gives the same rows.
+proof fn lemma_each_row_same<T>(
+    n: nat,
+    f: spec_fn(int) -> Fate<Seq<T>>,
+    g: spec_fn(int) -> Fate<Seq<T>>,
+)
+    requires
+        forall|k: int| 0 <= k < n ==> #[trigger] f(k) == g(k),
+    ensures
+        each_row(n, f) == each_row(n, g),
+    decreases n,
+{
+    if n > 0 {
+        lemma_each_row_same((n - 1) as nat, f, g);
+        assert(f(n - 1) == g(n - 1));
+    }
+}
+
+/// Where no number stops, what each gives comes one after the other.
+proof fn lemma_each_gives<T>(n: nat, f: spec_fn(int) -> Fate<Seq<T>>, of: Seq<Seq<T>>)
+    requires
+        n <= of.len(),
+        forall|k: int| 0 <= k < n ==> #[trigger] f(k) == Ok::<Seq<T>, Stop>(of[k]),
+    ensures
+        each_row(n, f) == Ok::<Seq<T>, Stop>(of.take(n as int).flatten()),
+    decreases n,
+{
+    if n == 0 {
+        assert(of.take(0).flatten() =~= Seq::<T>::empty());
+    } else {
+        let k = (n - 1) as nat;
+        lemma_each_gives(k, f, of);
+        assert(f(k as int) == Ok::<Seq<T>, Stop>(of[k as int]));
+        of.take(k as int).lemma_flatten_push(of[k as int]);
+        assert(of.take(k as int).push(of[k as int]) =~= of.take(n as int));
+    }
+}
+
+/// What the terms of an `apply` pass in, where they give these values.
+proof fn lemma_given(
+    w: World,
+    params: Seq<(Text, means::Term)>,
+    at: Scope,
+    here: Scope,
+    of: Seq<Value>,
+)
+    requires
+        of.len() == params.len(),
+        forall|k: int|
+            0 <= k < params.len() ==> #[trigger] gives(w, params[k].1, here.part(k as nat), of[k]),
+    ensures
+        set(Record::empty(), sets(w, params), here) == Ok::<Record, Stop>(passed_in(params, of)),
+{
+    reveal(sets);
+    let made = sets(w, params);
+    let terms = made.map_values(|s: (Text, Reads)| s.1);
+    let f = |i: int| (terms[i])(here.part(i as nat));
+    assert forall|i: int| 0 <= i < terms.len() implies #[trigger] f(i) == Ok::<Value, Stop>(
+        of[i],
+    ) by {
+        let x = here.part(i as nat);
+        assert(gives(w, params[i].1, x, of[i]));
+        reveal(gives);
+        assert(alike(x, x));
+    }
+    lemma_each(terms.len(), f);
+    assert forall|i: int| 0 <= i < terms.len() implies (#[trigger] f(i)) is Ok by {}
+    let got = each(terms.len(), f)->Ok_0;
+    assert forall|i: int| 0 <= i < terms.len() implies #[trigger] got[i] == of[i] by {
+        assert(f(i) == Ok::<Value, Stop>(got[i]));
+    }
+    assert(got =~= of);
+    assert(read_all(terms, here) == each(terms.len(), f));
+    assert(Seq::new(made.len(), |i: int| (made[i].0, of[i])) =~= Seq::new(
+        params.len(),
+        |k: int| (params[k].0, of[k]),
+    ));
+}
+
+/// "The plan's rows for each input row", with no `max`: `values` says what the
+/// terms that are passed in give on a row. The input is read at `at.part(0)`, the
+/// plan for row `i` at `run_place`. `each_row` puts what the runs give one after the
+/// other, leaves out a row whose run stops that row only, and else stops where the
+/// first run stops.
+pub proof fn lemma_apply_runs(
+    w: World,
+    p: means::Plan,
+    at: Scope,
+    values: spec_fn(Record) -> Seq<Value>,
+    good: spec_fn(Record) -> bool,
+)
+    requires
+        p matches means::Plan::Apply { params, max, .. } && {
+            &&& max is None
+            &&& forall|here: Scope, k: int|
+                within(here, at) && good(here.row) && 0 <= k < params.len() ==> #[trigger] gives(
+                    w,
+                    params[k].1,
+                    here,
+                    values(here.row)[k],
+                )
+            &&& forall|row: Record| (#[trigger] values(row)).len() == params.len()
+        },
+        table(w, *p->Apply_input, at.part(0)) matches Ok(rows) ==> forall|i: int|
+            0 <= i < rows.len() ==> good(#[trigger] rows[i].row),
+    ensures
+        p matches means::Plan::Apply { input, params, plan, left, .. } && match table(
+            w,
+            *input,
+            at.part(0),
+        ) {
+            Err(stop) => table(w, p, at) == Err::<Table, Stop>(stop),
+            Ok(rows) => table(w, p, at) == each_row(
+                rows.len(),
+                |i: int|
+                    run_gives(
+                        w,
+                        *plan,
+                        at,
+                        i,
+                        rows[i],
+                        passed_in(params, values(rows[i].row)),
+                        left,
+                    ),
+            ),
+        },
+{
+    apply_is(w, p, at);
+    if let means::Plan::Apply { input, params, plan, left, max, past } = p {
+        if let Ok(rows) = table(w, *input, at.part(0)) {
+            reveal(nodes::apply);
+            let (of, inner, own) = (sets(w, params), giving(w, *plan), at.part(9));
+            let all = all_rows(rows);
+            let f = |k: int|
+                {
+                    let t = rows[all[k]];
+                    let here = own.on(all[k] as nat, t.row);
+                    match set(Seq::empty(), of, here.part(0)) {
+                        Err(stop) => Err(stop),
+                        Ok(given) => match inner(
+                            Scope { row: Seq::empty(), ..here.part(1).given(given) },
+                        ) {
+                            Err(stop) => Err(stop),
+                            Ok(found) => Ok(
+                                if found.len() == 0 && left {
+                                    seq![t]
+                                } else {
+                                    found.map_values(
+                                        |r: Tuple|
+                                            Tuple {
+                                                row: merged(t.row, r.row),
+                                                behind: t.behind.union(r.behind),
+                                            },
+                                    )
+                                },
+                            ),
+                        },
+                    }
+                };
+            let g = |i: int|
+                run_gives(w, *plan, at, i, rows[i], passed_in(params, values(rows[i].row)), left);
+            assert forall|k: int| 0 <= k < rows.len() implies #[trigger] f(k) == g(k) by {
+                let t = rows[k];
+                let here = own.on(k as nat, t.row);
+                let first = here.part(0);
+                let given = passed_in(params, values(t.row));
+                assert(good(t.row));
+                assert forall|j: int| 0 <= j < params.len() implies #[trigger] gives(
+                    w,
+                    params[j].1,
+                    first.part(j as nat),
+                    values(t.row)[j],
+                ) by {
+                    let x = first.part(j as nat);
+                    assert(within(x, at));
+                    assert(gives(w, params[j].1, x, values(x.row)[j]));
+                }
+                lemma_given(w, params, at, first, values(t.row));
+                assert(set(Seq::empty(), of, first) == Ok::<Record, Stop>(given));
+                let there = run_place(at, k, t.row, given);
+                assert(there == Scope { row: Seq::empty(), ..here.part(1).given(given) });
+                assert(inner(there) == table(w, *plan, there));
+                if let Ok(found) = table(w, *plan, there) {
+                    assert(f(k)->Ok_0 =~= laid(t, found, left));
+                }
+            }
+            lemma_each_row_same(rows.len(), f, g);
+            assert(nodes::apply(
+                w.env,
+                rows,
+                of,
+                inner,
+                left,
+                None,
+                taken_if(w.env, past),
+                own,
+            ) == each_row(rows.len(), f));
+        }
+    }
+}
+
+/// The same for a plan whose table is known as a function of what is passed in:
+/// `inner`. Each row of the input then gives its run's rows, one row after the
+/// other.
+pub proof fn lemma_apply_known(
+    w: World,
+    p: means::Plan,
+    at: Scope,
+    values: spec_fn(Record) -> Seq<Value>,
+    good: spec_fn(Record) -> bool,
+    inner: spec_fn(Record) -> Table,
+)
+    requires
+        p matches means::Plan::Apply { params, plan, max, .. } && {
+            &&& max is None
+            &&& forall|here: Scope, k: int|
+                within(here, at) && good(here.row) && 0 <= k < params.len() ==> #[trigger] gives(
+                    w,
+                    params[k].1,
+                    here,
+                    values(here.row)[k],
+                )
+            &&& forall|row: Record| (#[trigger] values(row)).len() == params.len()
+            &&& forall|here: Scope, row: Record|
+                good(row) && #[trigger] is_run_of(here, at, passed_in(params, values(row)))
+                    ==> table(w, *plan, here) == Ok::<Table, Stop>(
+                    inner(passed_in(params, values(row))),
+                )
+        },
+        table(w, *p->Apply_input, at.part(0)) matches Ok(rows) ==> forall|i: int|
+            0 <= i < rows.len() ==> good(#[trigger] rows[i].row),
+    ensures
+        p matches means::Plan::Apply { input, params, left, .. } && table(w, p, at) == match table(
+            w,
+            *input,
+            at.part(0),
+        ) {
+            Err(stop) => Err(stop),
+            Ok(rows) => Ok::<Table, Stop>(
+                Seq::new(
+                    rows.len(),
+                    |i: int| laid(rows[i], inner(passed_in(params, values(rows[i].row))), left),
+                ).flatten(),
+            ),
+        },
+{
+    lemma_apply_runs(w, p, at, values, good);
+    if let means::Plan::Apply { input, params, plan, left, .. } = p {
+        if let Ok(rows) = table(w, *input, at.part(0)) {
+            let g = |i: int|
+                run_gives(w, *plan, at, i, rows[i], passed_in(params, values(rows[i].row)), left);
+            let want = Seq::new(
+                rows.len(),
+                |i: int| laid(rows[i], inner(passed_in(params, values(rows[i].row))), left),
+            );
+            assert forall|i: int| 0 <= i < rows.len() implies #[trigger] g(i) == Ok::<Table, Stop>(
+                want[i],
+            ) by {
+                let given = passed_in(params, values(rows[i].row));
+                let there = run_place(at, i, rows[i].row, given);
+                assert(good(rows[i].row));
+                assert(is_run_of(there, at, given));
+            }
+            lemma_each_gives(rows.len(), g, want);
+            assert(want.take(rows.len() as int) =~= want);
         }
     }
 }
