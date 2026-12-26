@@ -636,7 +636,7 @@ fn find_options(p: &mut P<'_>) -> bool {
     ))]
     loop {
         proof! { reveal(g::find_options); }
-        if !(at_named_option(p, &names) || at_known_hint(p)) {
+        if !(at_named_option(p, &names) || p.at(K::HINT_NAME) && at_known_hint(p)) {
             break;
         }
         option_after_name(p, K::OPERATOR_OPTION);
