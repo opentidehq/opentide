@@ -104,9 +104,23 @@ pub(super) open spec fn is_own_rule(all: Seq<Document>, own: nat, n: int) -> boo
     0 <= n < own && (all[n].action is Some || !(all[n].what is Filter))
 }
 
+/// Whether a rule of the file names a document.
+pub(super) open spec fn is_named(all: Seq<Document>, own: nat, n: int) -> bool {
+    exists|m: int| #[trigger] is_own_rule(all, own, m) && names(all, m, n)
+}
+
+/// Whether each main that a rule of the file names is one only because nothing else leads to it: no
+/// path to it starts at a main that nobody names, or at one that stands before it.
+pub(super) open spec fn are_needed(all: Seq<Document>, own: nat, mains: Seq<int>) -> bool {
+    forall|i: int, j: int, path: Seq<int>|
+        0 <= i < mains.len() && 0 <= j < mains.len() && is_named(all, own, mains[i])
+            && #[trigger] is_path(all, path) && path.len() > 0 && path[0] == #[trigger] mains[j]
+            && path.last() == #[trigger] mains[i] ==> is_named(all, own, mains[j]) && i <= j
+}
+
 /// Whether some rules are those that the file finds: each once and in their order, every one that
 /// no rule of the file names, and so many that each rule of the file is one or is named by way of
-/// one.
+/// one. One that a rule of the file names is among them only where it has to be.
 pub(super) open spec fn are_mains(all: Seq<Document>, own: nat, mains: Seq<int>) -> bool {
     &&& forall|i: int, j: int|
         0 <= i < j < mains.len() ==> #[trigger] mains[i] < #[trigger] mains[j]
@@ -117,6 +131,7 @@ pub(super) open spec fn are_mains(all: Seq<Document>, own: nat, mains: Seq<int>)
     &&& forall|n: int| #[trigger]
         is_own_rule(all, own, n) ==> exists|path: Seq<int>| #[trigger]
             is_path(all, path) && path.len() > 0 && mains.contains(path[0]) && path.last() == n
+    &&& are_needed(all, own, mains)
 }
 
 /// Whether a plan reads every event there is.

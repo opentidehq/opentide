@@ -8,8 +8,9 @@ use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
 use super::book::{
-    all_documents, are_mains, are_raised, correlation_at, filters_among, find_from, generates,
-    has_no_rule, is_own_rule, is_path, key_of, names, rules_of, without_a_rule,
+    all_documents, are_mains, are_needed, are_raised, correlation_at, filters_among, find_from,
+    generates, has_no_rule, is_named, is_own_rule, is_path, key_of, names, rules_of,
+    without_a_rule,
 };
 #[cfg(verus_keep_ghost)]
 use super::correlated;
@@ -780,7 +781,6 @@ impl<'r> Names<'r> {
     #[verus_spec(r =>
         ensures
             are_mains(self.documents(), self.count(), r@.map_values(|n: usize| n as int)),
-            are_needed(self.documents(), self.count(), r@.map_values(|n: usize| n as int)),
     )]
     pub(super) fn mains(&self) -> Vec<usize> {
         proof! { use_type_invariant(self); }
@@ -790,8 +790,8 @@ impl<'r> Names<'r> {
         let walked = self.walk_knots(main, reached);
         let mains = set_flags(&walked.0);
         proof! {
-            lemma_are_mains(self.documents(), self.count(), walked.0@, walked.1@, mains@);
             lemma_are_needed(self.documents(), self.count(), walked.0@, walked.1@, mains@);
+            lemma_are_mains(self.documents(), self.count(), walked.0@, walked.1@, mains@);
         }
         mains
     }
@@ -1475,20 +1475,6 @@ pub(super) open spec fn bodies(all: Seq<(&Document, Option<&str>)>) -> Seq<Docum
     all.map_values(|d: (&Document, Option<&str>)| *d.0)
 }
 
-/// Whether a rule of the file names a document.
-pub(super) open spec fn is_named(all: Seq<Document>, own: nat, n: int) -> bool {
-    exists|m: int| #[trigger] is_own_rule(all, own, m) && names(all, m, n)
-}
-
-/// Whether each main that a rule of the file names is one only because nothing else leads to it: no
-/// path to it starts at a main that nobody names, or at one that stands before it.
-pub(super) open spec fn are_needed(all: Seq<Document>, own: nat, mains: Seq<int>) -> bool {
-    forall|i: int, j: int, path: Seq<int>|
-        0 <= i < mains.len() && 0 <= j < mains.len() && is_named(all, own, mains[i])
-            && #[trigger] is_path(all, path) && path.len() > 0 && path[0] == #[trigger] mains[j]
-            && path.last() == #[trigger] mains[i] ==> is_named(all, own, mains[j]) && i <= j
-}
-
 /// One rule more of the file adds what it names.
 proof fn lemma_named_step(all: Seq<Document>, n: nat, other: int)
     ensures
@@ -2009,6 +1995,7 @@ proof fn lemma_are_mains(
                 ==> #[trigger] main[i],
         forall|i: int| 0 <= i < own && is_own_rule(all, own, i) ==> #[trigger] reached[i],
         are_listed(list, main, main.len() as int),
+        are_needed(all, own, list.map_values(|n: usize| n as int)),
     ensures
         are_mains(all, own, list.map_values(|n: usize| n as int)),
 {
