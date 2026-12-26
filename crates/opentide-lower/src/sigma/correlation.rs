@@ -22,13 +22,18 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use super::correlated::{fields_of, has_meaning, looks_near, seconds, span};
 use super::detection::joined;
-use super::rules::Rules;
+use super::rules::{Rules, question};
 #[cfg(verus_keep_ghost)]
-use super::rules::{goes_on, named_of};
+use super::rules::read::{
+    lemma_boxed_is_of, lemma_found_is_of, lemma_named_here, lemma_none_is_of,
+    lemma_one_more_input, stand_for_first,
+};
 #[cfg(verus_keep_ghost)]
-use super::book::{correlation_at, is_of};
+use super::rules::{goes_on, may_name, named_of};
+#[cfg(verus_keep_ghost)]
+use super::book::{correlation_at, deep, is_of};
 use super::names::Names;
-use super::{boxed, everything, unknown};
+use super::unknown;
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
 use crate::form::{Boxed, Choice, Duration, Plan, Term, Why};
@@ -192,7 +197,6 @@ spec fn are_once(once: Seq<&Word>, of: Seq<Word>) -> bool {
 } // verus!
 
 /// The rows of a correlation; `inner` where another one names it.
-#[verus_verify(external_body)]
 #[verus_spec(r =>
     requires
         old(rules).knows(old(session).named()),
@@ -210,6 +214,7 @@ spec fn are_once(once: Seq<&Word>, of: Seq<Word>) -> bool {
                 inner,
                 p,
             ),
+    decreases deep() + 2 - old(rules).path().len(), 2int,
 )]
 pub(super) fn lower(
     rules: &mut Rules<'_>,
@@ -217,20 +222,87 @@ pub(super) fn lower(
     of: &Correlation,
     inner: bool,
 ) -> Plan {
+    proof_decl! { let ghost (was, had) = (*rules, session.named()); }
+    proof! { lemma_named_here(*rules, had, *of); }
     let mut inputs: Vec<Plan> = Vec::with_capacity(of.rules.len());
-    for word in &of.rules {
-        inputs.push(rules.reference(session, word));
+    let mut kept: Vec<Plan> = Vec::with_capacity(of.rules.len());
+    let mut n = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            n <= of.rules@.len(),
+            was == *old(rules),
+            goes_on(was, had, *rules, session.named()),
+            forall|i: int|
+                0 <= i < of.rules@.len() ==> may_name(
+                    was.documents(),
+                    was.path(),
+                    (#[trigger] of.rules@[i]).text@,
+                ),
+            inputs@.len() == n,
+            kept@.len() == n,
+            forall|i: int| 0 <= i < n ==> (#[trigger] kept@[i]).formal() == inputs@[i].formal(),
+            stand_for_first(
+                rules.documents(),
+                named_of(rules.documents(), session.named()),
+                rules.path(),
+                of.rules@,
+                inputs@,
+            ),
+        decreases of.rules@.len() - n,
+    ))]
+    while n < of.rules.len() {
+        proof_decl! { let ghost (here, so_far, parts) = (*rules, session.named(), inputs@); }
+        let one = rules.reference(session, &of.rules[n]);
+        proof_decl! { let ghost draft = one.formal(); }
+        kept.push(one.again());
+        inputs.push(one);
+        proof! {
+            lemma_one_more_input(
+                rules.documents(),
+                so_far,
+                session.named(),
+                rules.path(),
+                of.rules@,
+                parts,
+                inputs@.last(),
+            );
+        }
+        n += 1;
     }
-    let kept: Vec<Plan> = inputs.iter().map(Plan::again).collect();
+    proof_decl! {
+        let ghost (given, others) = (inputs@, kept@);
+        let ghost docs = rules.documents();
+        let ghost named = named_of(docs, session.named());
+        let ghost path = rules.path();
+    }
     let made = plan(rules.names(), session, of, inner, inputs);
     let (at, via) = (session.place(of.at), session.via());
     match made {
-        Ok(plan) => plan.at(at, via),
+        Ok(plan) => {
+            proof_decl! { let ghost bare = plan; }
+            let r = plan.at(at, via);
+            proof! {
+                lemma_found_is_of(docs, named, path, *of, inner, given, bare, r.formal());
+            }
+            r
+        }
         Err(_) if kept.is_empty() => {
-            boxed(session, "correlation", Why::Unresolved, everything(), of.at)
+            let r = question(session, "correlation", Why::Unresolved, of.at);
+            proof! {
+                lemma_none_is_of(docs, named, path, *of, inner, r.formal());
+            }
+            r
         }
         Err(Not(name, why)) => {
-            Plan::boxed(Boxed::new(name, why, Vec::new()), kept, BoxRows::Any).at(at, via)
+            let what = Boxed::new(name, why, Vec::new());
+            proof_decl! { let ghost call = what; }
+            let boxed = Plan::boxed(what, kept, BoxRows::Any);
+            proof_decl! { let ghost bare = boxed.formal(); }
+            let r = boxed.at(at, via);
+            proof! {
+                lemma_boxed_is_of(docs, named, path, *of, inner, given, others, call, bare, r.formal());
+            }
+            r
         }
     }
 }

@@ -10,16 +10,19 @@ use opentide_semantics::value::Text;
 use vstd::prelude::*;
 
 use super::super::book::{
-    Named, find_from, is_called, is_lowered, is_of, raises, stand_for, stands_for,
+    Named, asks_over, correlation_at, find_from, is_a_question, is_called, is_lowered, is_of,
+    raises, rules_of, stand_for, stands_for,
 };
-use super::{all_lowered, named_of};
+use super::super::correlated::has_meaning;
+use super::super::correlation::says::{correlates, finds};
+use super::{Rules, all_lowered, may_name, named_of};
 use crate::form::{Boxed, Plan, Value as _};
 use crate::made::nodes::{
     is_node, lemma_box_says, lemma_ref_says, lemma_union_says,
 };
-use crate::made::{each, lemma_under, says_plan};
+use crate::made::{dressed, each, lemma_dressed_plan, lemma_under, says_plan};
 use crate::words::{BoxRows, Dialect};
-use opentide_sigma::rule::Document;
+use opentide_sigma::rule::{Correlation, Document, Word};
 
 verus! {
 
@@ -283,7 +286,7 @@ pub(super) proof fn lemma_union_read(j: formal::Json, parts: Seq<Plan>, p: means
 }
 
 /// A box over some plans, with nothing else said of it, is read as its call over them.
-pub(in crate::sigma) proof fn lemma_box_over(
+proof fn lemma_box_over(
     of: Boxed,
     parts: Seq<Plan>,
     j: formal::Json,
@@ -325,6 +328,261 @@ pub(in crate::sigma) proof fn lemma_box_over(
         #[trigger] inputs[i],
     ) by {
         assert(written[i] == parts[i].formal());
+    }
+}
+
+// ---- the plan of a correlation: `correlation::lower` ----
+
+/// The words of the correlation being lowered are ones that its rule names.
+pub(in crate::sigma) proof fn lemma_named_here(
+    rules: Rules<'_>,
+    plans: Seq<(Text, formal::Json)>,
+    of: Correlation,
+)
+    requires
+        rules.knows(plans),
+        rules.path().len() > 0,
+        correlation_at(rules.documents(), rules.path().last()) == Some(of),
+        rules.documents()[rules.path().last()].action is None,
+    ensures
+        forall|i: int|
+            0 <= i < of.rules@.len() ==> may_name(
+                rules.documents(),
+                rules.path(),
+                (#[trigger] of.rules@[i]).text@,
+            ),
+{
+    let all = rules.documents();
+    assert forall|i: int| 0 <= i < of.rules@.len() implies may_name(
+        all,
+        rules.path(),
+        (#[trigger] of.rules@[i]).text@,
+    ) by {
+        if let Some(n) = find_from(all, of.rules@[i].text@, 0) {
+            assert(super::super::book::names(all, rules.path().last(), n));
+        }
+    }
+}
+
+/// Whether the first drafts are of plans that stand for the first words.
+pub(in crate::sigma) open spec fn stand_for_first(
+    all: Seq<Document>,
+    named: Named,
+    path: Seq<int>,
+    words: Seq<Word>,
+    drafts: Seq<Plan>,
+) -> bool {
+    &&& drafts.len() <= words.len()
+    &&& forall|i: int, q: means::Plan|
+        0 <= i < drafts.len() && #[trigger] says_plan(drafts[i].formal(), q) ==> stands_for(
+            all,
+            named,
+            path,
+            words[i].text@,
+            q,
+        )
+}
+
+/// One input more, made when more plans are named.
+pub(in crate::sigma) proof fn lemma_one_more_input(
+    all: Seq<Document>,
+    had: Seq<(Text, formal::Json)>,
+    has: Seq<(Text, formal::Json)>,
+    path: Seq<int>,
+    words: Seq<Word>,
+    drafts: Seq<Plan>,
+    one: Plan,
+)
+    requires
+        had.is_prefix_of(has),
+        stand_for_first(all, named_of(all, had), path, words, drafts),
+        drafts.len() < words.len(),
+        forall|q: means::Plan| #[trigger]
+            says_plan(one.formal(), q) ==> stands_for(
+                all,
+                named_of(all, has),
+                path,
+                words[drafts.len() as int].text@,
+                q,
+            ),
+    ensures
+        stand_for_first(all, named_of(all, has), path, words, drafts.push(one)),
+{
+    let now = drafts.push(one);
+    let (less, more) = (named_of(all, had), named_of(all, has));
+    lemma_named_grows(all, had, has);
+    assert forall|i: int, q: means::Plan|
+        0 <= i < now.len() && #[trigger] says_plan(now[i].formal(), q) implies stands_for(
+        all,
+        more,
+        path,
+        words[i].text@,
+        q,
+    ) by {
+        if i < drafts.len() {
+            assert(now[i] == drafts[i]);
+            lemma_stands_wider(all, less, more, path, words[i].text@, q);
+        }
+    }
+}
+
+/// The readings of the drafts of all the words are the plans that stand for them.
+proof fn lemma_read_stand(
+    all: Seq<Document>,
+    named: Named,
+    path: Seq<int>,
+    of: Correlation,
+    drafts: Seq<Plan>,
+    qs: Seq<means::Plan>,
+)
+    requires
+        stand_for_first(all, named, path, of.rules@, drafts),
+        drafts.len() == of.rules@.len(),
+        qs.len() == drafts.len(),
+        forall|i: int| 0 <= i < qs.len() ==> says_plan(drafts[i].formal(), #[trigger] qs[i]),
+    ensures
+        stand_for(all, named, path, of, qs),
+{
+    assert forall|i: int| 0 <= i < qs.len() implies stands_for(
+        all,
+        named,
+        path,
+        of.rules@[i].text@,
+        #[trigger] qs[i],
+    ) by {
+        assert(says_plan(drafts[i].formal(), qs[i]));
+    }
+}
+
+/// Where the correlation has a plan, that is what it is of.
+pub(in crate::sigma) proof fn lemma_found_is_of(
+    all: Seq<Document>,
+    named: Named,
+    path: Seq<int>,
+    of: Correlation,
+    inner: bool,
+    drafts: Seq<Plan>,
+    made: Plan,
+    r: formal::Json,
+)
+    requires
+        stand_for_first(all, named, path, of.rules@, drafts),
+        drafts.len() == of.rules@.len(),
+        has_meaning(rules_of(all), of),
+        finds(rules_of(all), of, inner, drafts, made),
+        dressed(r, made.formal()),
+    ensures
+        forall|p: means::Plan| #[trigger]
+            says_plan(r, p) ==> is_of(all, named, path, of, inner, p),
+{
+    let said = rules_of(all);
+    assert forall|p: means::Plan| #[trigger] says_plan(r, p) implies is_of(
+        all,
+        named,
+        path,
+        of,
+        inner,
+        p,
+    ) by {
+        lemma_dressed_plan(r, made.formal(), p);
+        let qs = choose|qs: Seq<means::Plan>| #[trigger]
+            super::super::correlation::says::are_plans(drafts, qs) && correlates(
+                said,
+                of,
+                inner,
+                qs,
+                p,
+            );
+        lemma_read_stand(all, named, path, of, drafts, qs);
+        assert(stand_for(all, named, path, of, qs));
+    }
+}
+
+/// A correlation that names no rule is a question about every event.
+pub(in crate::sigma) proof fn lemma_none_is_of(
+    all: Seq<Document>,
+    named: Named,
+    path: Seq<int>,
+    of: Correlation,
+    inner: bool,
+    r: formal::Json,
+)
+    requires
+        of.rules@.len() == 0,
+        !has_meaning(rules_of(all), of),
+        forall|p: means::Plan| #[trigger] says_plan(r, p) ==> is_a_question(p),
+    ensures
+        forall|p: means::Plan| #[trigger]
+            says_plan(r, p) ==> is_of(all, named, path, of, inner, p),
+{
+    assert forall|p: means::Plan| #[trigger] says_plan(r, p) implies is_of(
+        all,
+        named,
+        path,
+        of,
+        inner,
+        p,
+    ) by {
+        let qs = Seq::<means::Plan>::empty();
+        assert(stand_for(all, named, path, of, qs));
+        assert(asks_over(p, qs));
+    }
+}
+
+/// A correlation without a meaning is a box over the rows of the rules it names.
+pub(in crate::sigma) proof fn lemma_boxed_is_of(
+    all: Seq<Document>,
+    named: Named,
+    path: Seq<int>,
+    of: Correlation,
+    inner: bool,
+    drafts: Seq<Plan>,
+    others: Seq<Plan>,
+    call: Boxed,
+    boxed: formal::Json,
+    r: formal::Json,
+)
+    requires
+        stand_for_first(all, named, path, of.rules@, drafts),
+        drafts.len() == of.rules@.len(),
+        others.len() == drafts.len(),
+        others.len() > 0,
+        forall|i: int| 0 <= i < others.len() ==> (#[trigger] others[i]).formal()
+            == drafts[i].formal(),
+        !has_meaning(rules_of(all), of),
+        call.reads is None,
+        call.same_answer is None,
+        call.on_failure is None,
+        is_node(
+            boxed,
+            "box"@,
+            call.says().insert(1, ("inputs"@, each(others))).push(("rows"@, BoxRows::Any.formal())),
+        ),
+        dressed(r, boxed),
+    ensures
+        forall|p: means::Plan| #[trigger]
+            says_plan(r, p) ==> is_of(all, named, path, of, inner, p),
+{
+    assert forall|p: means::Plan| #[trigger] says_plan(r, p) implies is_of(
+        all,
+        named,
+        path,
+        of,
+        inner,
+        p,
+    ) by {
+        lemma_dressed_plan(r, boxed, p);
+        lemma_box_over(call, others, boxed, p);
+        let qs = p->Opaque_inputs;
+        assert forall|i: int| 0 <= i < qs.len() implies says_plan(
+            drafts[i].formal(),
+            #[trigger] qs[i],
+        ) by {
+            assert(says_plan(others[i].formal(), qs[i]));
+        }
+        lemma_read_stand(all, named, path, of, drafts, qs);
+        assert(asks_over(p, qs));
+        assert(stand_for(all, named, path, of, qs));
     }
 }
 
