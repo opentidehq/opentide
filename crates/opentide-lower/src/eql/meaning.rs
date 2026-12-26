@@ -26,6 +26,9 @@ use opentide_semantics::value::{Record, Text, Value, column, one};
 use opentide_semantics::words::Case;
 use vstd::prelude::*;
 
+pub mod conditions;
+pub mod values;
+
 verus! {
 
 /// What a condition is asked of.
@@ -135,7 +138,9 @@ pub open spec fn selects(q: Asked, condition: Expr) -> bool {
 }
 
 /// Whether a condition holds, and `None` where it "has no answer".
-pub uninterp spec fn answer(q: Asked, condition: Expr) -> Option<bool>;
+pub open spec fn answer(q: Asked, condition: Expr) -> Option<bool> {
+    conditions::answer(q, condition)
+}
 
 /// Whether the event is of a category, by the field that holds it: "exact".
 pub open spec fn is_of(q: Asked, field: Text, category: Text) -> bool {
