@@ -5,18 +5,18 @@
 //!
 //! Only ghost code: a normal build has none of it.
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::function::{
-    extreme, group_text, rewritten, trimmed_end, trimmed_start,
-};
+use opentide_semantics::function::{extreme, group_text, rewritten, trimmed_end, trimmed_start};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::json::as_text;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::number::{as_real, real_value, round, ten_to, towards_zero, fraction, number};
+use opentide_semantics::number::{
+    as_real, fraction, number, real_value, round, ten_to, towards_zero,
+};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::test::test;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::text::{
-    Asks, Civil, Match, contains, date, day_number, digits_at, digits_value, fixed_offset, fits,
+    Asks, Civil, Match, contains, date, day_number, digits_at, digits_value, fits, fixed_offset,
     fold, int_text, joined, last_digits, leading, month_days, number_at, regex_matches, second,
     split,
 };

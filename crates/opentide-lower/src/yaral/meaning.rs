@@ -35,7 +35,7 @@ use fields::{
     zero,
 };
 #[cfg(verus_keep_ghost)]
-use functions::{call_value, found_in, search_ignores, text_of, folding};
+use functions::{call_value, folding, found_in, search_ignores, text_of};
 
 pub mod asked;
 pub mod facts;

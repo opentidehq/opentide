@@ -26,9 +26,7 @@ use opentide_semantics::text::starts;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Key, Order, Record, Text, Value, keys, with};
 #[cfg(verus_keep_ghost)]
-use opentide_yaral::reading::{
-    Does, Kind, Part, Path, Query, Says, WindowKind, Write,
-};
+use opentide_yaral::reading::{Does, Kind, Part, Path, Query, Says, WindowKind, Write};
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
@@ -36,9 +34,7 @@ use super::conditions::{condition_met, countable, counts_of};
 #[cfg(verus_keep_ghost)]
 use super::data::{Data, Source, dotted, whole, zero_of};
 #[cfg(verus_keep_ghost)]
-use super::events::{
-    Ctx, Held, Member, events_of, rows_of, source_of, typing_of,
-};
+use super::events::{Ctx, Held, Member, events_of, rows_of, source_of, typing_of};
 #[cfg(verus_keep_ghost)]
 use super::given::value;
 #[cfg(verus_keep_ghost)]
@@ -50,7 +46,7 @@ use super::reads::{
     behind_root, is_plain, is_table, match_by, names_of, parts_of, steps_of, variables,
 };
 #[cfg(verus_keep_ghost)]
-use crate::yaral::meaning::asked::{Asked, From, Step, Typing, schema_field, root_message};
+use crate::yaral::meaning::asked::{Asked, From, Step, Typing, root_message, schema_field};
 
 verus! {
 

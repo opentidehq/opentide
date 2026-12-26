@@ -6,6 +6,7 @@
 use opentide_core::ByteSpan;
 use opentide_mir::Kind;
 use opentide_yaral::reading::{self, Call, Gives, Part};
+use vstd::prelude::*;
 
 use super::Lowering;
 use super::aggs::AGGREGATES;
@@ -16,6 +17,8 @@ use crate::form::{Choice, Json, Term, copy, under};
 use crate::words::Case;
 
 /// A value's type, as far as the query and the catalogue say it.
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Typed {
     /// Text, or something nobody says is not.
