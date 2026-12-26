@@ -74,12 +74,6 @@ const fn slot(word: &[u8]) -> usize {
     ((first & 31) << 6 ^ (last & 31) << 1 ^ word.len() << 3 ^ first >> 5) & 2047
 }
 
-/// What a `find … project` column refuses beyond [`IN_EXPRESSIONS`]: the
-/// operator's own option names and the booleans (`project kind`, `project
-/// true`).
-#[rustfmt::skip]
-const IN_FIND_PROJECT: &[&str] = &["false", "kind", "pack", "true", "with_source", "withsource"];
-
 /// The scalar types a column or parameter declares (`datatable(a: long)`,
 /// `(x: string) { … }`, `parse … with a: int`, `parse-kv … as (a: guid)`).
 #[rustfmt::skip]
@@ -181,13 +175,23 @@ pub(super) fn in_calls(word: &str) -> bool {
 
 /// Whether Kusto refuses `word` as the name of a function that returns a
 /// table: `where(1) | take 1`, `T | union toscalar()`.
+#[verus_spec(r => ensures r == g::table_uncallable(word@))]
 pub(super) fn in_table_calls(word: &str) -> bool {
-    in_calls(word) || matches!(word, "dynamic" | "materialize" | "toscalar")
+    in_calls(word) || same(word, "dynamic") || same(word, "materialize") || same(word, "toscalar")
 }
 
-/// Whether Kusto refuses `word` as a `find … project` column.
+/// Whether Kusto refuses `word` as a `find … project` column: beyond
+/// [`IN_EXPRESSIONS`], the operator's own option names and the booleans
+/// (`project kind`, `project true`).
+#[verus_spec(r => ensures r == g::find_refused(word@))]
 pub(super) fn in_find_project(word: &str) -> bool {
-    in_expressions(word) || IN_FIND_PROJECT.binary_search(&word).is_ok()
+    in_expressions(word)
+        || same(word, "false")
+        || same(word, "kind")
+        || same(word, "pack")
+        || same(word, "true")
+        || same(word, "with_source")
+        || same(word, "withsource")
 }
 
 /// Whether `word` names a scalar type where a column or parameter declares
@@ -216,14 +220,7 @@ mod tests {
 
     #[test]
     fn the_lists_are_sorted_for_the_binary_search() {
-        for list in [
-            IN_EXPRESSIONS,
-            CALLED,
-            DECLARED,
-            IN_FIND_PROJECT,
-            TYPES,
-            FIND_TYPES,
-        ] {
+        for list in [IN_EXPRESSIONS, CALLED, DECLARED, TYPES, FIND_TYPES] {
             assert!(list.windows(2).all(|w| w[0] < w[1]), "{list:?}");
         }
     }

@@ -117,6 +117,84 @@ spec fn before_year(y: int) -> int {
     365 * y + y / 4 - y / 100
 }
 
+/// The day of 400 years without the leap days before it, so that each year is
+/// 365 of them.
+spec fn evened(doe: int) -> int {
+    doe - doe / 1460 + doe / 36524 - doe / 146096
+}
+
+/// The last day of a year of 400.
+spec fn last_of(y: int) -> int {
+    if y == 399 {
+        146096
+    } else {
+        before_year(y + 1) - 1
+    }
+}
+
+/// Whether the first and the last day of a year are both found in it.
+spec fn year_holds(y: int) -> bool {
+    365 * y <= evened(before_year(y)) && evened(last_of(y)) < 365 * (y + 1)
+}
+
+spec fn years_hold(many: nat) -> bool
+    decreases many,
+{
+    many == 0 || (year_holds(many - 1) && years_hold((many - 1) as nat))
+}
+
+proof fn lemma_years_hold(many: nat, y: int)
+    requires
+        years_hold(many),
+        0 <= y < many,
+    ensures
+        year_holds(y),
+    decreases many,
+{
+    if y < many - 1 {
+        lemma_years_hold((many - 1) as nat, y);
+    }
+}
+
+/// A later day is never a smaller one once evened.
+proof fn lemma_evened_rises(a: int, b: int)
+    requires
+        0 <= a <= b < 146097,
+    ensures
+        evened(a) <= evened(b),
+    decreases b - a,
+{
+    if a < b {
+        lemma_evened_rises(a, b - 1);
+        assert(evened(b - 1) <= evened(b));
+    }
+}
+
+/// A day from the start of a year on is in that year or in a later one.
+proof fn lemma_year_from(doe: int, y: int)
+    requires
+        0 <= y < 400,
+        before_year(y) <= doe < 146097,
+    ensures
+        ({
+            let yoe = evened(doe) / 365;
+            &&& 0 <= yoe < 400
+            &&& before_year(yoe) <= doe
+            &&& doe < before_year(yoe + 1) || (yoe == 399 && doe == 146096)
+        }),
+    decreases 400 - y,
+{
+    if doe <= last_of(y) {
+        assert(years_hold(400)) by (compute_only);
+        lemma_years_hold(400, y);
+        lemma_evened_rises(before_year(y), doe);
+        lemma_evened_rises(doe, last_of(y));
+        assert(evened(doe) / 365 == y);
+    } else {
+        lemma_year_from(doe, y + 1);
+    }
+}
+
 /// The year a day of 400 years is in.
 proof fn lemma_year(doe: int)
     requires
@@ -129,9 +207,7 @@ proof fn lemma_year(doe: int)
             &&& doe < before_year(yoe + 1) || (yoe == 399 && doe == 146096)
         }),
 {
-    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
-    let c = doe / 36524;
-    assert(0 <= c <= 4);
+    lemma_year_from(doe, 0);
 }
 
 /// The day of the year its month and day are.
@@ -202,6 +278,31 @@ spec fn sound(c: Civil) -> bool {
     &&& 0 <= c.nano < 1_000_000_000
 }
 
+/// The hours, minutes and seconds of a second of a day are, together, that second.
+proof fn lemma_of_day(second: int)
+    requires
+        0 <= second < 86400,
+    ensures
+        (second / 3600) * 3600 + (second / 60 % 60) * 60 + second % 60 == second,
+{
+}
+
+/// A time that 64 bits of nanoseconds hold is its day, the second of that day and
+/// the nanosecond, and the day is one that has a date.
+proof fn lemma_split(at: int)
+    requires
+        fits(at),
+    ensures
+        ({
+            let wall = at / second();
+            &&& -719468 <= wall / 86400 <= 2_000_000
+            &&& 0 <= wall % 86400 < 86400
+            &&& 0 <= at % second() < 1_000_000_000
+            &&& (wall / 86400 * 86400 + wall % 86400) * second() + at % second() == at
+        }),
+{
+}
+
 /// The parts of a time are, together, the time.
 proof fn lemma_civil(at: int)
     requires
@@ -214,7 +315,14 @@ proof fn lemma_civil(at: int)
                 / 60 % 60) * 60 + c.second % 60) * second() + c.nano == at
         }),
 {
-    lemma_date(at / second() / 86400);
+    // The calendar is `lemma_date`'s alone: here the date is only passed on.
+    hide(date);
+    hide(day_number);
+    hide(month_days);
+    let wall = at / second();
+    lemma_split(at);
+    lemma_date(wall / 86400);
+    lemma_of_day(wall % 86400);
 }
 
 /// The digits before the fraction, and what stands between them.

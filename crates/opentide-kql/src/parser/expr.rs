@@ -76,7 +76,7 @@ pub(super) fn expr_value(p: &mut P<'_>) -> Option<CompletedMarker> {
     requires
         ready(*p),
     ensures
-        p@.cut() || r == starts(p@.toks, p@.pos),
+        p@.cut() || r == g::starts_expr(p@.toks, p@.pos),
 )]
 pub(super) fn at_expr_start(p: &P<'_>) -> bool {
     matches!(
@@ -164,6 +164,7 @@ fn not_a_literal(place: &str) -> String {
     ensures
         ready(*final(p)),
         reads(final(p)@, old(p)@, g::literal(old(p)@.toks, old(p)@.pos)),
+    decreases old(p)@.left(), 24nat,
 )]
 pub(super) fn literal(p: &mut P<'_>, place: &str) {
     proof! { reveal(g::call); }
@@ -185,7 +186,7 @@ pub(super) fn literal(p: &mut P<'_>, place: &str) {
             if g::literal(p@.toks, p@.pos) is Some {
                 lemma_constant(p@.toks, p@.pos);
             }
-            if !starts(p@.toks, p@.pos) && !g::on(p@.toks, p@.pos, K::STAR) {
+            if !g::starts_expr(p@.toks, p@.pos) && !g::on(p@.toks, p@.pos, K::STAR) {
                 lemma_nothing(p@.toks, p@.pos);
             }
         }
@@ -506,6 +507,7 @@ fn is_string_operator(op: &str) -> bool {
         tries(final(p)@, old(p)@, r is Some, g::matched(old(p)@.toks, old(p)@.pos)),
     decreases old(p)@.left(), 10nat,
 )]
+#[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
 fn matched(p: &mut P<'_>) -> Option<CompletedMarker> {
     proof! { reveal(g::matched); reveal(g::signed); }
     let lhs = unary(p)?;
@@ -561,6 +563,7 @@ fn unary(p: &mut P<'_>) -> Option<CompletedMarker> {
     ensures
         ready(*final(p)),
         reads(final(p)@, old(p)@, g::signed(old(p)@.toks, old(p)@.pos)),
+    decreases old(p)@.left(), 10nat,
 )]
 pub(super) fn signed(p: &mut P<'_>) {
     if unary(p).is_none() {
@@ -576,6 +579,7 @@ pub(super) fn signed(p: &mut P<'_>) {
     ensures
         ready(*final(p)),
         reads(final(p)@, old(p)@, g::value(old(p)@.toks, old(p)@.pos)),
+    decreases old(p)@.left(), 9nat,
 )]
 pub(super) fn postfix(p: &mut P<'_>) {
     if primary(p).is_none() {
@@ -715,7 +719,7 @@ fn at_star(p: &P<'_>) -> bool {
         reads(final(p)@, old(p)@, Some(g::strings(old(p)@.toks, old(p)@.pos))),
         old(p)@.live() ==> final(p)@.left() < old(p)@.left(),
 )]
-fn string_run(p: &mut P<'_>) {
+pub(super) fn string_run(p: &mut P<'_>) {
     p.bump();
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
@@ -846,6 +850,7 @@ fn quoted_index(p: &mut P<'_>, lhs: CompletedMarker) -> CompletedMarker {
         reads(final(p)@, old(p)@, g::postfix(old(p)@.toks, old(p)@.pos)),
     decreases old(p)@.left(), 5nat,
 )]
+#[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
 fn member(p: &mut P<'_>, lhs: CompletedMarker) -> CompletedMarker {
     proof! { reveal(g::postfix); reveal(g::call_rest); }
     let m = p.precede(lhs);
@@ -884,6 +889,13 @@ fn member_call(p: &mut P<'_>, member: CompletedMarker) -> CompletedMarker {
 }
 
 /// A name token of a graph edge, as a bare token (the edge's own `name`).
+#[verus_spec(
+    requires
+        ready(*old(p)),
+    ensures
+        ready(*final(p)),
+        passed(final(p)@, old(p)@),
+)]
 pub(super) fn name_ref_token(p: &mut P<'_>) {
     p.bump_any_name();
 }
@@ -1138,8 +1150,9 @@ fn argument_value(p: &mut P<'_>) {
         r == (g::on(old(p)@.toks, old(p)@.pos, K::L_PAREN) && g::query_group(old(p)@.toks, old(p)@.pos)) || bad(final(p)@),
         r ==> reads(final(p)@, old(p)@, g::argument_value(old(p)@.toks, old(p)@.pos)),
         !r ==> final(p)@ == old(p)@,
-    decreases old(p)@.left(), 0nat,
+    decreases old(p)@.left(), 23nat,
 )]
+#[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
 fn table_argument(p: &mut P<'_>) -> bool {
     proof! { reveal(g::argument_value); reveal(g::expr); }
     let table = matches!(p.current(), K::L_PAREN) && p.paren_is_query(0);
@@ -1231,6 +1244,7 @@ fn range(p: &mut P<'_>) {
     ensures
         ready(*final(p)),
         reads(final(p)@, old(p)@, g::primary(old(p)@.toks, old(p)@.pos)),
+    decreases old(p)@.left(), 0nat,
 )]
 fn toscalar(p: &mut P<'_>) -> CompletedMarker {
     proof! { reveal(g::primary); }
@@ -1485,22 +1499,6 @@ spec fn items(t: Seq<Tok>, i: int, object: bool) -> Option<int> {
     }
 }
 
-/// Whether an expression can start at `i`, but for a `*`.
-pub(super) open spec fn starts(t: Seq<Tok>, i: int) -> bool {
-    g::on(t, i, K::BOOLEAN) || g::on(t, i, K::NULL_KW) || g::on(t, i, K::DYNAMIC_KW) || g::on(
-        t,
-        i,
-        K::TOSCALAR_KW,
-    ) || g::on(t, i, K::STRING) || g::on(t, i, K::NUMBER) || g::on(t, i, K::TIMESPAN) || g::on(
-        t,
-        i,
-        K::TYPED_LITERAL,
-    ) || g::on(t, i, K::L_PAREN) || g::on(t, i, K::MINUS) || g::on(t, i, K::PLUS) || g::any_name(
-        t,
-        i,
-    )
-}
-
 /// An item of an array is a value.
 proof fn lemma_json_item(t: Seq<Tok>, i: int)
     ensures
@@ -1583,7 +1581,7 @@ proof fn lemma_constant(t: Seq<Tok>, i: int)
 /// Nothing starts at `i`: no expression is there.
 proof fn lemma_nothing(t: Seq<Tok>, i: int)
     requires
-        !starts(t, i),
+        !g::starts_expr(t, i),
         !g::on(t, i, K::STAR),
     ensures
         g::expr(t, i) is None,
