@@ -917,6 +917,7 @@ proof fn lemma_one_of(of: Val, again: Val, r: Seq<Val>, held: Seq<(String, Term)
         forall|w: World, at: Scope, kept: Seq<Value>, v: Value|
             #[trigger] premises(w, body, held@, at, kept, v) ==> stays_worth(w, r, at, v),
 )]
+#[expect(clippy::too_many_lines, reason = "one loop and what its proof takes")]
 pub(super) fn bound(body: Term, held: Held) -> Term {
     proof_decl! {
         let ghost all = held@;
@@ -939,75 +940,72 @@ pub(super) fn bound(body: Term, held: Held) -> Term {
             decreases held@.len(),
         )
     )]
-    while held.len() > 0 {
+    while !held.is_empty() {
         proof_decl! { let ghost before = held@; }
-        match held.pop() {
-            Some((name, of)) => {
-                proof_decl! {
-                    let ghost inside = body;
-                    let ghost argument = of;
-                }
-                let one = vec![of];
-                proof! { assert(one@ =~= seq![argument]); }
-                let holds = Term::call("list", one);
-                proof_decl! { let ghost held_list = holds; }
-                let one = vec![holds];
-                proof! { assert(one@ =~= seq![held_list]); }
-                let listed = Term::call("list", one);
-                proof_decl! { let ghost outer_list = listed; }
-                let one = vec![listed];
-                proof! { assert(one@ =~= seq![outer_list]); }
-                let plain = Term::call("list_map", one);
-                proof_decl! { let ghost mapped_first = plain; }
-                let named = plain.with("as", name.as_str());
-                proof_decl! { let ghost mapped_named = named; }
-                let mapped = named.with("do", body);
-                let zero = first();
-                proof_decl! {
-                    let ghost wrapping = mapped;
-                    let ghost index = zero;
-                }
-                let two = vec![mapped, zero];
-                proof! { assert(two@ =~= seq![wrapping, index]); }
-                body = Term::call("get", two);
-                proof! {
-                    lemma_two(wrapping, index);
-                    let two_of = formal::Json::List(seq![wrapping.formal(), index.formal()]);
-                    lemma_one_of_them(argument);
-                    lemma_one_of_them(held_list);
-                    lemma_one_of_them(outer_list);
-                    assert(mapped_first.formal() == call_json(
+        if let Some((name, of)) = held.pop() {
+            proof_decl! {
+                let ghost inside = body;
+                let ghost argument = of;
+            }
+            let one = vec![of];
+            proof! { assert(one@ =~= seq![argument]); }
+            let holds = Term::call("list", one);
+            proof_decl! { let ghost held_list = holds; }
+            let one = vec![holds];
+            proof! { assert(one@ =~= seq![held_list]); }
+            let listed = Term::call("list", one);
+            proof_decl! { let ghost outer_list = listed; }
+            let one = vec![listed];
+            proof! { assert(one@ =~= seq![outer_list]); }
+            let plain = Term::call("list_map", one);
+            proof_decl! { let ghost mapped_first = plain; }
+            let named = plain.with("as", name.as_str());
+            proof_decl! { let ghost mapped_named = named; }
+            let mapped = named.with("do", body);
+            let zero = first();
+            proof_decl! {
+                let ghost wrapping = mapped;
+                let ghost index = zero;
+            }
+            let two = vec![mapped, zero];
+            proof! { assert(two@ =~= seq![wrapping, index]); }
+            body = Term::call("get", two);
+            proof! {
+                lemma_two(wrapping, index);
+                let two_of = formal::Json::List(seq![wrapping.formal(), index.formal()]);
+                lemma_one_of_them(argument);
+                lemma_one_of_them(held_list);
+                lemma_one_of_them(outer_list);
+                assert(mapped_first.formal() == call_json(
+                    "list_map"@,
+                    formal::Json::List(seq![mapped_json(argument.formal())]),
+                ));
+                assert(put_in(
+                    call_json(
                         "list_map"@,
                         formal::Json::List(seq![mapped_json(argument.formal())]),
-                    ));
-                    assert(put_in(
-                        call_json(
-                            "list_map"@,
-                            formal::Json::List(seq![mapped_json(argument.formal())]),
-                        ),
-                        "as"@,
-                        formal::Json::Str(name@),
-                        mapped_named.formal(),
-                    ));
-                    assert(before.len() == held@.len() + 1);
-                    assert(all[held@.len() as int] == (name, argument)) by {
-                        assert(all.take(before.len() as int)[held@.len() as int] == (name, argument));
-                    }
-                    lemma_wraps(
-                        first_body,
-                        inside,
-                        body,
-                        all,
-                        held@.len() as int,
-                        wrapping.formal(),
-                        index,
-                        mapped_named.formal(),
-                    );
-                    assert(held@ =~= all.take(held@.len() as int));
-                    lemma_call_plain(body, "get"@, two_of);
+                    ),
+                    "as"@,
+                    formal::Json::Str(name@),
+                    mapped_named.formal(),
+                ));
+                assert(before.len() == held@.len() + 1);
+                assert(all[held@.len() as int] == (name, argument)) by {
+                    assert(all.take(before.len() as int)[held@.len() as int] == (name, argument));
                 }
+                lemma_wraps(
+                    first_body,
+                    inside,
+                    body,
+                    all,
+                    held@.len() as int,
+                    wrapping.formal(),
+                    index,
+                    mapped_named.formal(),
+                );
+                assert(held@ =~= all.take(held@.len() as int));
+                lemma_call_plain(body, "get"@, two_of);
             }
-            None => {}
         }
     }
     proof! {
