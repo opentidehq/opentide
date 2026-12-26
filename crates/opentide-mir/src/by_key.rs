@@ -4,7 +4,7 @@
 #[cfg(verus_keep_ghost)]
 use crate::held::all_held;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::part::some_terms;
+use opentide_semantics::part::{key_opens, open_if, open_in, some_terms};
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
@@ -27,7 +27,7 @@ use opentide_semantics::words::{ListKey, MissingKey};
 use crate::family::{agrees, is_here};
 use crate::given::Ended;
 #[cfg(verus_keep_ghost)]
-use crate::given::{given_of, is_taken, lacking};
+use crate::given::{are_open, given_by, is_taken, lacking, lemma_open_both};
 use crate::grouping::{Grouping, add_row, no_groups};
 #[cfg(verus_keep_ghost)]
 use crate::grouping::{findable, grouping_of, within};
@@ -84,7 +84,7 @@ proof fn lemma_missing(w: Here, c: Choice<MissingKey>, r: Result<MissingKey, End
     if let Ok(v) = r {
         assert forall|f: World| #[trigger] suits(w, f) implies missing_key(f, missing_if(Some(c)))
             == v by {
-            assert(extends(f.env, given_of(*w.env)));
+            assert(extends(f.env, given_by(*w.env)));
         }
     }
 }
@@ -175,6 +175,8 @@ proof fn lemma_groups_stop(by: KeyedBy, rows: Table, s: Sees, k: nat, n: nat)
 
 /// What a missing key does, as written.
 #[verus_spec(r =>
+    requires
+        are_open(*w.env, open_in(chosen(*c))),
     ensures
         is_taken(*w.env, chosen(*c), r),
 )]
@@ -184,6 +186,8 @@ fn missing_word(w: &Here<'_>, c: &Choice<MissingKey>) -> Result<MissingKey, Ende
 
 /// What a missing key does.
 #[verus_spec(r =>
+    requires
+        are_open(*w.env, open_if(missing_if(*c))),
     ensures
         match r {
             Ok(v) => forall|f: World| #[trigger] suits(*w, f) ==> missing_key(f, missing_if(*c)) == v,
@@ -210,6 +214,8 @@ pub(crate) fn how_missing(
 
 /// What a key of several values does.
 #[verus_spec(r =>
+    requires
+        are_open(*w.env, key_opens(keyed_of(*by))),
     ensures
         match r {
             Ok(v) => forall|f: World| #[trigger] suits(*w, f) ==> taken(
@@ -221,11 +227,14 @@ pub(crate) fn how_missing(
         },
 )]
 fn how_listed(w: &Here<'_>, by: &Keyed) -> Result<ListKey, Ended> {
+    proof! { broadcast use lemma_open_both; }
     word(w.env, &by.list)
 }
 
 /// The key options of a node.
 #[verus_spec(r =>
+    requires
+        are_open(*w.env, key_opens(keyed_of(*by))),
     ensures
         match r {
             Ok(how) => is_how(*w, keyed_of(*by), how),
@@ -234,6 +243,7 @@ fn how_listed(w: &Here<'_>, by: &Keyed) -> Result<ListKey, Ended> {
         },
 )]
 pub(crate) fn how_keyed(w: &Here<'_>, by: &Keyed) -> Result<(MissingKey, ListKey), Ended> {
+    proof! { broadcast use lemma_open_both; }
     match (how_missing(w, &by.missing), how_listed(w, by)) {
         (Ok(missing), Ok(list)) => Ok((missing, list)),
         (Err(why), _) | (_, Err(why)) => Err(why),

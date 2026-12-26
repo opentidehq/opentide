@@ -291,10 +291,13 @@ fn directive(of: &Node) -> Directive {
     }
 }
 
-/// A macro's call: its name between the backticks, and what it is given.
-// unproved(library): it walks the parser's tree
 fn called(of: &Node) -> Called {
-    let written = text(of);
+    call(&text(of))
+}
+
+/// A macro's call: its name between the backticks, and what it is given.
+// unproved(pending #5244)
+fn call(written: &str) -> Called {
     let inside = written.trim_matches('`');
     let name = inside.split('(').next().unwrap_or(inside).trim();
     let given = inside.split_once('(').map(|(_, given)| {
@@ -479,7 +482,7 @@ fn compared(of: &Node, sign: K, sides: &[Node], places: &Places<'_>) -> Says {
 
 /// The parts of an `AND`, or of an `OR`, with those of the same connective in
 /// parentheses among them. One part alone is itself.
-// unproved(library): it walks the parser's tree
+// unproved(pending #5244)
 fn chain(parts: Vec<(Expr, Range)>, and: bool) -> (Says, Range) {
     let from = parts.first().map_or(0, |(_, r)| r.0);
     let to = parts.last().map_or(0, |(_, r)| r.1);
@@ -515,7 +518,7 @@ fn each(sides: &[Node], places: &Places<'_>) -> Vec<(Expr, Range)> {
 }
 
 /// `a or b xor c`: each `XOR` takes all that stands before it.
-// unproved(library): it walks the parser's tree
+// unproved(pending #5244)
 fn either(joins: &[K], parts: Vec<(Expr, Range)>, places: &Places<'_>) -> (Says, Range) {
     let mut parts = parts.into_iter();
     let mut held: Vec<(Expr, Range)> = parts.next().into_iter().collect();
@@ -534,7 +537,7 @@ fn either(joins: &[K], parts: Vec<(Expr, Range)>, places: &Places<'_>) -> (Says,
 }
 
 /// Parts with `OR` between them as one expression.
-// unproved(library): it walks the parser's tree
+// unproved(pending #5244)
 fn any_of(mut parts: Vec<(Expr, Range)>, places: &Places<'_>) -> (Expr, Range) {
     if parts.len() == 1
         && let Some(one) = parts.pop()
@@ -555,7 +558,7 @@ fn made(says: Says, range: Range, places: &Places<'_>) -> Expr {
     }
 }
 
-// unproved(library): it walks the parser's tree
+// unproved(pending #5244)
 fn join(of: K) -> Join {
     match of {
         K::PLUS => Join::Plus,
@@ -1092,10 +1095,14 @@ fn options(of: &Node) -> Vec<(String, Node)> {
         .collect()
 }
 
-/// The value of an option, without its quotes.
-// unproved(library): it walks the parser's tree
+/// The value of an option, without its double quotes.
 fn value(option: &Node) -> String {
-    let written = text(option);
+    after_sign(&text(option))
+}
+
+/// What stands after the `=` of an option.
+// unproved(pending #5244)
+fn after_sign(written: &str) -> String {
     let value = written.split_once('=').map_or("", |(_, v)| v).trim();
     match quoted(value) {
         Some((inside, '"')) => unescaped(inside),
@@ -1132,8 +1139,19 @@ enum Cond {
 fn range(of: &Node) -> (usize, usize) {
     // A node may end in white space, which is no part of what it says.
     let start = usize::from(of.text_range().start());
-    let whole = of.text().to_string();
-    (start, start + whole.trim_end().len())
+    let mut last = of.last_token();
+    while let Some(token) = last {
+        let from = usize::from(token.text_range().start());
+        let said = token.text().trim_end().len();
+        if from < start {
+            break;
+        }
+        if said > 0 {
+            return (start, from + said);
+        }
+        last = token.prev_token();
+    }
+    (start, start)
 }
 
 impl Cond {
@@ -1222,17 +1240,17 @@ fn condition(of: &Node) -> Cond {
     }
 }
 
-// unproved(library): it walks the parser's tree
+// unproved(pending #5244)
 fn is_not(k: K) -> bool {
     matches!(k, K::NOT_KW | K::NOT_LOWER_KW | K::BANG)
 }
 
-// unproved(library): it walks the parser's tree
+// unproved(pending #5244)
 fn is_and(k: K) -> bool {
     matches!(k, K::AND_KW | K::AND_LOWER_KW)
 }
 
-// unproved(library): it walks the parser's tree
+// unproved(pending #5244)
 fn is_or(k: K) -> bool {
     matches!(k, K::OR_KW | K::OR_LOWER_KW | K::XOR_KW)
 }
@@ -1247,15 +1265,22 @@ const WHEN: [&str; 6] = [
     "endtimeu",
 ];
 
-/// `earliest=-1h`: the word and its value.
 // unproved(library): it walks the parser's tree
 fn when(of: &Node) -> Option<(String, String)> {
-    let written = text(of);
+    (of.kind() == K::FIELD_VALUE)
+        .then(|| text(of))
+        .and_then(|written| timed(&written))
+}
+
+/// `earliest=-1h`: the word and its value.
+// unproved(pending #5244)
+fn timed(written: &str) -> Option<(String, String)> {
     let (name, value) = written.split_once('=')?;
     let name = name.trim().to_lowercase();
     let value = value.trim();
     let value = quoted(value).map_or(value, |(inside, _)| inside);
-    (of.kind() == K::FIELD_VALUE && WHEN.contains(&name.as_str())).then(|| (name, value.to_owned()))
+    WHEN.contains(&name.as_str())
+        .then(|| (name, value.to_owned()))
 }
 
 /// The terms of a search as a condition, `NOT` before `OR` before `AND`, and

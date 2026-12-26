@@ -99,6 +99,14 @@ impl<'u, 'a> Draw<'u, 'a> {
         self.u.len()
     }
 
+    /// The bytes not read yet, the last first. They stay unread: a choice
+    /// added to what a generator writes draws from them when the choices made
+    /// after it have to read what they read before.
+    pub fn unread_from_the_end(&self) -> Vec<u8> {
+        let unread = self.u.peek_bytes(self.u.len()).unwrap_or_default();
+        unread.iter().rev().copied().collect()
+    }
+
     /// A number in `0..n` (`0` when `n` is `0`).
     pub fn below(&mut self, n: usize) -> usize {
         if n <= 1 {
@@ -393,5 +401,15 @@ mod tests {
         }
         assert_eq!(line_counts, [1, 2, 3].into());
         assert_eq!(ends, (true, true));
+    }
+
+    #[test]
+    fn the_unread_bytes_are_given_last_first_and_stay_unread() {
+        let data = [1, 2, 3, 4];
+        let mut u = Unstructured::new(&data);
+        let mut draw = Draw::new(&mut u);
+        draw.flip();
+        assert_eq!(draw.unread_from_the_end(), [4, 3, 2]);
+        assert_eq!(draw.remaining(), 3);
     }
 }
