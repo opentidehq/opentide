@@ -6,7 +6,9 @@
 //! values. [`matched`] and [`regexed`] are a `/regex/` test, [`text_term`] a
 //! text with the reading that is taken, and [`listed_in`] an `in` of a list or of
 //! a data table's column, as [`meaning::contained`](super::meaning::contained)
-//! says it.
+//! says it. [`grouped_fields`] names the fields of Search's groups as the meaning
+//! does, [`field_has`] looks for a text under a field's repeated levels and
+//! [`any_field`] joins the fields of a group.
 //!
 //! Left out of the theorems:
 //! - `<`, `<=`, `>` and `>=` between texts where the case is folded (`nocase`,
