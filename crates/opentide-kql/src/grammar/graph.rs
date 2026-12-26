@@ -2,7 +2,6 @@
 //! `graph_to_table_item` takes 25, `make_graph_node_table` 39, over a source.
 
 use super::*;
-use crate::syntax::SyntaxKind as K;
 
 verus! {
 
