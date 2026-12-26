@@ -292,9 +292,16 @@ fn graph_to_table_repeats_and_mark_components_takes_no_comma() {
         ],
         false,
     );
-    // Open differences: Kusto takes a bracketed `kind`, and refuses a keyword
-    // as `graph-mark-components`' option value.
-    all("T | ", &["graph-mark-components kind=['weak']"], false);
+    all(
+        "T | ",
+        &[
+            "graph-mark-components kind=['weak']",
+            "graph-mark-components with_component_id=['x']",
+        ],
+        true,
+    );
+    // Open differences (#5513): Kusto refuses a keyword as
+    // `graph-mark-components`' option value.
     all(
         "T | ",
         &[
