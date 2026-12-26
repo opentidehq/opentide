@@ -1,173 +1,184 @@
 //! Values and tests of an expression, over one variable's input, over a join,
 //! or over the groups.
 //!
-//! Verus: out of scope (rule 4): it is driven from `rowan` trees; what comes out
-//! of it is what `crate::seal` lets through
+//! Verus: pending #5246
+
+use std::slice;
 
 use opentide_core::ByteSpan;
-use opentide_parse::ast::AstNode;
-use opentide_yaral::ast::{self, Expr};
-use opentide_yaral::{SyntaxKind as K, SyntaxNode};
+use opentide_yaral::reading::{Call, Kind, Operator, Part, Path, Sign, Write};
 
 use super::compare::one_of_reference;
-use super::exists::denied;
 use super::fields::{self, Raw, Source, Zero};
 use super::shape::{HIGH, height};
-use super::{Ctx, Lowering, NEST, decode, readings, span};
+use super::{Ctx, Lowering, NEST, walk};
 use crate::form::{Argument, Boxed, Constant, Duration, Op, Predicate, Term, Why};
 use crate::seal::Connective;
 use crate::words::Truth;
 
-/// The expression without the parentheses around it.
-pub(super) fn unparen(mut expr: Expr) -> Expr {
-    while let Expr::ParenExpr(paren) = &expr {
-        match paren.expr() {
-            Some(inner) => expr = inner,
-            None => break,
-        }
+/// The parts of a chain of `and`, or the part itself where it is none.
+// unproved(pending #5246)
+pub(super) fn conjuncts_of(part: &Part) -> &[Part] {
+    match &part.is {
+        Kind::And(parts) => parts,
+        _ => slice::from_ref(part),
     }
-    expr
 }
 
-/// The parts of a chain of `and` or of `or`, whatever its parentheses, in
-/// their order.
-pub(super) fn chain(expr: &Expr, what: Connective) -> Vec<Expr> {
-    let mut out = Vec::new();
-    let mut todo = vec![expr.clone()];
-    while let Some(one) = todo.pop() {
-        let one = unparen(one);
-        let parts: Option<Vec<Expr>> = match &one {
-            Expr::AndExpr(and) if what == Connective::All => Some(and.exprs().collect()),
-            Expr::OrExpr(or) if what == Connective::Any => Some(or.exprs().collect()),
-            _ => None,
-        };
-        match parts {
-            Some(parts) => todo.extend(parts.into_iter().rev()),
-            None => out.push(one),
-        }
+/// A field or a variable as itself, where the reader gives it as
+/// [`Kind::Deep`] for being in [`opentide_yaral::reading::DEEPEST`] others: that has it alone,
+/// where the query writes it. The path of an `any` can be so deep where the
+/// `any` is not.
+// unproved(pending #5246)
+pub(super) fn itself(part: &Part) -> &Part {
+    match &part.is {
+        Kind::Deep(parts, _) => parts
+            .first()
+            .filter(|p| p.at == part.at && matches!(p.is, Kind::Field(_) | Kind::Variable(_)))
+            .unwrap_or(part),
+        _ => part,
     }
-    out
 }
 
-pub(super) fn regex_literal(expr: &Expr) -> Option<String> {
-    let Expr::Literal(literal) = unparen(expr.clone()) else {
-        return None;
-    };
-    let token = literal.regex_lit_token()?;
-    let raw = token.text();
-    let inner = raw.get(1..raw.len().checked_sub(1)?)?;
-    Some(inner.replace("\\/", "/"))
+// unproved(pending #5246)
+pub(super) fn regex_literal(part: &Part) -> Option<&String> {
+    match &part.is {
+        Kind::Regex(pattern) => Some(pattern),
+        _ => None,
+    }
 }
 
-/// Whether the text of `expr` is a constant.
-pub(super) fn is_literal(expr: &Expr) -> bool {
-    matches!(unparen(expr.clone()), Expr::Literal(_))
+/// Whether the text of `part` is a constant.
+// unproved(pending #5246)
+pub(super) fn is_literal(part: &Part) -> bool {
+    match &part.is {
+        Kind::Text(_)
+        | Kind::Regex(_)
+        | Kind::Int(_)
+        | Kind::Real(_)
+        | Kind::Duration(_)
+        | Kind::Bool(_) => true,
+        // A number past what the pages have, which has no parts.
+        Kind::Broken(parts) => parts.is_empty(),
+        _ => false,
+    }
 }
 
 impl Lowering<'_, '_> {
     /// Says of every `and`, `or` and `not` in an expression where it is and
     /// where its parts are, before anything is made of it.
-    pub(super) fn tell(&mut self, expr: &Expr, depth: u32) {
+    // unproved(pending #5246)
+    pub(super) fn tell(&mut self, expr: &Part, depth: u32) {
         if depth >= NEST {
             return;
         }
-        let expr = unparen(expr.clone());
-        let at = span(expr.syntax());
-        match &expr {
-            Expr::AndExpr(_) | Expr::OrExpr(_) => {
-                let what = match expr {
-                    Expr::AndExpr(_) => Connective::All,
+        let at = expr.at;
+        match &expr.is {
+            Kind::And(parts) | Kind::Or(parts) => {
+                let what = match expr.is {
+                    Kind::And(_) => Connective::All,
                     _ => Connective::Any,
                 };
-                let parts = chain(&expr, what);
-                let places: Vec<ByteSpan> = parts.iter().map(|p| span(p.syntax())).collect();
+                let places: Vec<ByteSpan> = parts.iter().map(|p| p.at).collect();
                 self.session.connective(at, what, &places);
-                for part in &parts {
+                for part in parts {
                     self.tell(part, depth + 1);
                 }
             }
-            Expr::NotExpr(_) | Expr::UnaryExpr(_) if denied(&expr).is_some() => {
-                if let Some(of) = denied(&expr) {
-                    let of = unparen(of);
-                    self.session
-                        .connective(at, Connective::Not, &[span(of.syntax())]);
-                    self.tell(&of, depth + 1);
+            Kind::Not(of) => {
+                self.session.connective(at, Connective::Not, &[of.at]);
+                self.tell(of, depth + 1);
+            }
+            // Parts of a call or of an `if` may hold connectives too. An
+            // argument is a level below the list of arguments, and a named one
+            // a level below its name and value.
+            Kind::Call(Call { args, .. }) | Kind::Write(Write { args, .. }) => {
+                for argument in args {
+                    if let Some(value) = &argument.value {
+                        let below = if argument.name.is_some() { 3 } else { 2 };
+                        self.tell(value, depth + below);
+                    }
                 }
             }
-            _ => {
-                // Parts of a call or of an `if` may hold connectives too.
-                for child in expr.syntax().children() {
-                    self.tell_within(&child, depth + 1);
+            // The list of `any of [..]` is a level of its own.
+            Kind::Of(_, parts) => {
+                for part in parts {
+                    self.tell(part, depth + 2);
                 }
             }
-        }
-    }
-
-    pub(super) fn tell_within(&mut self, node: &SyntaxNode, depth: u32) {
-        if depth >= NEST {
-            return;
-        }
-        if let Some(expr) = Expr::cast(node.clone()) {
-            self.tell(&expr, depth);
-        } else {
-            for child in node.children() {
-                self.tell_within(&child, depth + 1);
+            Kind::If(parts) | Kind::Array(parts) | Kind::Broken(parts) | Kind::Deep(parts, _) => {
+                for part in parts {
+                    self.tell(part, depth + 1);
+                }
             }
+            Kind::Compare(left, _, right, _) | Kind::In(left, _, right, _) => {
+                self.tell(left, depth + 1);
+                self.tell(right, depth + 1);
+            }
+            Kind::Math(first, rest) => {
+                self.tell(first, depth + 1);
+                for (_, part) in rest {
+                    self.tell(part, depth + 1);
+                }
+            }
+            Kind::Minus(of) | Kind::Each(_, of) => self.tell(of, depth + 1),
+            Kind::Field(_)
+            | Kind::Column(..)
+            | Kind::Variable(_)
+            | Kind::Count(_)
+            | Kind::Bound(_)
+            | Kind::Word(_)
+            | Kind::List(_)
+            | Kind::Text(_)
+            | Kind::Regex(_)
+            | Kind::Int(_)
+            | Kind::Real(_)
+            | Kind::Duration(_)
+            | Kind::Bool(_) => {}
         }
     }
 
     /// A predicate.
-    pub(super) fn truth(&mut self, expr: &Expr, ctx: Ctx, depth: u32) -> Predicate {
-        let expr = unparen(expr.clone());
-        let at = span(expr.syntax());
+    // unproved(pending #5246)
+    pub(super) fn truth(&mut self, expr: &Part, ctx: Ctx, depth: u32) -> Predicate {
+        let at = expr.at;
         if depth >= NEST {
-            return self.boxed_truth(&expr, ctx);
+            return self.boxed_truth(expr, ctx);
         }
         if !matches!(ctx, Ctx::Below(_) | Ctx::Where { .. })
-            && let Some(made) = self.existence(&expr, ctx)
+            && let Some(made) = self.existence(expr, ctx)
         {
             return made;
         }
-        let made = match &expr {
-            Expr::AndExpr(_) => {
-                let parts = chain(&expr, Connective::All);
+        let made = match &expr.is {
+            Kind::And(parts) => {
                 let parts = parts
                     .iter()
                     .map(|p| self.truth(p, ctx, depth + 1))
                     .collect();
                 Predicate::all(parts)
             }
-            Expr::OrExpr(_) => {
-                let parts = chain(&expr, Connective::Any);
+            Kind::Or(parts) => {
                 let parts = parts
                     .iter()
                     .map(|p| self.truth(p, ctx, depth + 1))
                     .collect();
                 Predicate::some_of(parts)
             }
-            Expr::NotExpr(_) | Expr::UnaryExpr(_) if denied(&expr).is_some() => match denied(&expr)
-            {
-                Some(of) => {
-                    // Every value has a zero, so `not` is two-valued.
-                    let of = self.truth(&of, ctx, depth + 1);
-                    let settled =
-                        Predicate::settle(of).at(self.session.place(at), self.session.via());
-                    Predicate::not(settled)
-                }
-                None => return self.boxed_truth(&expr, ctx),
-            },
-            Expr::Comparison(comparison) => self.comparison(&expr, comparison, ctx, depth),
-            Expr::InExpr(within) => self.within_list(&expr, within, ctx, depth),
-            Expr::FunctionCall(call) => self.call_truth(&expr, call, ctx, depth),
-            Expr::Literal(literal) if literal.true_token().is_some() => {
-                Predicate::literal(Truth::True)
+            Kind::Not(of) => {
+                // Every value has a zero, so `not` is two-valued.
+                let of = self.truth(of, ctx, depth + 1);
+                let settled = Predicate::settle(of).at(self.session.place(at), self.session.via());
+                Predicate::not(settled)
             }
-            Expr::Literal(literal) if literal.false_token().is_some() => {
-                Predicate::literal(Truth::False)
-            }
-            Expr::OfExpr(of) => self.of_truth(&expr, of, ctx, depth),
+            Kind::Compare(..) => self.comparison(expr, ctx, depth),
+            Kind::In(..) => self.within_list(expr, ctx, depth),
+            Kind::Call(call) => self.call_truth(expr, call, ctx, depth),
+            Kind::Bool(true) => Predicate::literal(Truth::True),
+            Kind::Bool(false) => Predicate::literal(Truth::False),
+            Kind::Of(..) => self.of_truth(expr, ctx, depth),
             _ => {
-                let value = self.value(&expr, ctx, depth + 1);
+                let value = self.value(expr, ctx, depth + 1);
                 Predicate::truth(value)
             }
         };
@@ -175,39 +186,39 @@ impl Lowering<'_, '_> {
     }
 
     /// A test nobody here lowers.
-    pub(super) fn boxed_truth(&mut self, expr: &Expr, ctx: Ctx) -> Predicate {
+    pub(super) fn boxed_truth(&mut self, expr: &Part, ctx: Ctx) -> Predicate {
         self.boxed_as(expr, "yaral", ctx)
     }
 
     /// A test nobody here lowers, whose reason has a name.
-    pub(super) fn boxed_as(&mut self, expr: &Expr, name: &str, ctx: Ctx) -> Predicate {
-        let at = span(expr.syntax());
+    // unproved(pending #5246)
+    pub(super) fn boxed_as(&mut self, expr: &Part, name: &str, ctx: Ctx) -> Predicate {
+        let at = expr.at;
         let term = self.boxed_term(expr, name, Why::Unsupported, ctx);
         Predicate::truth(term).at(self.session.place(at), self.session.via())
     }
 
     /// A part nobody here lowers, with the fields it reads as its arguments.
-    pub(super) fn boxed_term(&mut self, expr: &Expr, name: &str, why: Why, ctx: Ctx) -> Term {
-        let at = span(expr.syntax());
+    // unproved(pending #5246)
+    pub(super) fn boxed_term(&mut self, expr: &Part, name: &str, why: Why, ctx: Ctx) -> Term {
+        let at = expr.at;
         let mut args = Vec::new();
-        let paths: Vec<Expr> = expr
-            .syntax()
-            .descendants()
-            .filter(|n| matches!(n.kind(), K::UDM_FIELD | K::VARIABLE) && n != expr.syntax())
-            .filter(|n| {
-                // A variable of a field is read with the field.
-                n.kind() != K::VARIABLE || n.parent().is_none_or(|p| p.kind() != K::UDM_FIELD)
+        // What is in the part, without itself: the fields with a variable, which
+        // is read with them, and the variables.
+        let paths = walk(expr)
+            .skip(1)
+            .filter(|p| match &p.is {
+                Kind::Field(path) => !path.of.is_empty(),
+                Kind::Variable(_) => true,
+                _ => false,
             })
-            .filter_map(Expr::cast)
-            .take(8)
-            .collect();
+            .take(8);
         for path in paths {
-            let term = self.value(&path, ctx, NEST - 1);
+            let term = self.value(path, ctx, NEST - 1);
             args.push(Argument::Of(term));
         }
         args.push(Argument::Of(
-            Term::text(&expr.syntax().text().to_string())
-                .at(self.session.place(at), self.session.via()),
+            Term::text(self.session.written(at)).at(self.session.place(at), self.session.via()),
         ));
         let mut of = Boxed::new(name, why, args);
         of.reads = None;
@@ -215,71 +226,64 @@ impl Lowering<'_, '_> {
     }
 
     /// A value.
-    pub(super) fn value(&mut self, expr: &Expr, ctx: Ctx, depth: u32) -> Term {
-        let expr = unparen(expr.clone());
-        let at = span(expr.syntax());
+    // unproved(pending #5246)
+    pub(super) fn value(&mut self, expr: &Part, ctx: Ctx, depth: u32) -> Term {
+        let at = expr.at;
         if depth >= NEST {
             let place = self.session.place(at);
             let of = Boxed::new(
                 "yaral",
                 Why::Unsupported,
-                vec![Argument::Of(Term::text(&expr.syntax().text().to_string()))],
+                vec![Argument::Of(Term::text(self.session.written(at)))],
             );
             return Term::boxed(of).at(place, self.session.via());
         }
-        if let Some((node, element)) = &self.quantified
-            && node == expr.syntax()
+        if let Some((found, element)) = &self.quantified
+            && *found == at
         {
             return element.again();
         }
-        let made = match &expr {
-            Expr::Literal(literal) => return self.literal(&expr, literal, ctx),
-            Expr::UdmField(_) | Expr::BareField(_) | Expr::DataTableColumn(_) => {
-                return self.field(&expr, ctx, false);
+        let made = match &expr.is {
+            Kind::Text(_)
+            | Kind::Regex(_)
+            | Kind::Int(_)
+            | Kind::Real(_)
+            | Kind::Duration(_)
+            | Kind::Bool(_) => return self.literal(expr, ctx),
+            Kind::Field(_) | Kind::Column(..) => {
+                return self.field(expr, ctx, false);
             }
-            Expr::Variable(variable) => return self.variable(&expr, variable, ctx),
-            Expr::CountRef(count) => {
-                let name = count
-                    .count_ref_token()
-                    .map(|t| t.text().trim_start_matches('#').to_owned())
-                    .unwrap_or_default();
-                return self.count_of(&name, at, ctx);
+            Kind::Variable(name) => return self.variable(expr, name, ctx),
+            Kind::Count(name) => {
+                return self.count_of(name, at, ctx);
             }
-            Expr::FunctionCall(call) => return self.call_value(&expr, call, ctx, depth),
-            Expr::BinaryExpr(binary) => return self.arithmetic(&expr, binary, ctx, depth),
-            Expr::UnaryExpr(unary) => {
-                let minus = unary.op().is_some_and(|t| t.text() == "-");
-                match unary.operand() {
-                    Some(of) if minus => {
-                        let of = self.value(&of, ctx, depth + 1);
-                        Term::call(
-                            "subtract",
-                            vec![
-                                Term::constant(Constant::Int(0))
-                                    .at(self.session.place(at), self.session.via()),
-                                of,
-                            ],
-                        )
-                    }
-                    _ => return self.boxed_term(&expr, "yaral", Why::Unsupported, ctx),
-                }
+            Kind::Call(call) => return self.call_value(expr, call, ctx, depth),
+            Kind::Math(first, rest) => return self.arithmetic(expr, first, rest, ctx, depth),
+            Kind::Minus(of) => {
+                let of = self.value(of, ctx, depth + 1);
+                Term::call(
+                    "subtract",
+                    vec![
+                        Term::constant(Constant::Int(0))
+                            .at(self.session.place(at), self.session.via()),
+                        of,
+                    ],
+                )
             }
-            Expr::IfExpr(choice) => return self.conditional(&expr, choice, ctx, depth),
-            Expr::AndExpr(_)
-            | Expr::OrExpr(_)
-            | Expr::NotExpr(_)
-            | Expr::Comparison(_)
-            | Expr::InExpr(_) => {
-                let of = self.truth(&expr, ctx, depth + 1);
+            // `!a` is no value, as `not a` is.
+            Kind::Not(_) if self.session.written(at).starts_with('!') => {
+                return self.boxed_term(expr, "yaral", Why::Unsupported, ctx);
+            }
+            Kind::If(parts) => return self.conditional(expr, parts, ctx, depth),
+            Kind::And(_) | Kind::Or(_) | Kind::Not(_) | Kind::Compare(..) | Kind::In(..) => {
+                let of = self.truth(expr, ctx, depth + 1);
                 Term::bool(of)
             }
-            Expr::WindowBound(bound) => {
-                let start = bound.window_start_token().is_some();
-                let name = if start { "window_start" } else { "window_end" };
+            Kind::Bound(start) => {
+                let name = if *start { "window_start" } else { "window_end" };
                 Term::field(name, None)
             }
-            Expr::ArrayExpr(array) => {
-                let items: Vec<Expr> = array.exprs().collect();
+            Kind::Array(items) => {
                 let items = items
                     .iter()
                     .take(1000)
@@ -287,38 +291,22 @@ impl Lowering<'_, '_> {
                     .collect();
                 Term::call("list", items)
             }
-            _ => return self.boxed_term(&expr, "yaral", Why::Unsupported, ctx),
+            _ => return self.boxed_term(expr, "yaral", Why::Unsupported, ctx),
         };
         made.at(self.session.place(at), self.session.via())
     }
 
-    pub(super) fn literal(&mut self, expr: &Expr, literal: &ast::Literal, ctx: Ctx) -> Term {
-        let at = span(expr.syntax());
-        let written = literal
-            .string_token()
-            .or_else(|| literal.raw_string_token())
-            .map(|t| readings(t.kind(), t.text()));
-        if let Some(texts) = written {
-            return self.text_of(&texts, at);
-        }
-        let constant = if let Some(t) = literal.integer_token() {
-            t.text().parse().ok().map(Constant::Int)
-        } else if let Some(t) = literal.float_token() {
-            t.text()
-                .parse()
-                .ok()
-                .filter(|x: &f64| x.is_finite())
-                .map(Constant::Real)
-        } else if let Some(pattern) = regex_literal(expr) {
-            Some(Constant::Text(pattern))
-        } else if let Some(t) = literal.duration_token() {
-            seconds_of(t.text()).map(|s| Constant::Duration(Duration::seconds(s)))
-        } else if literal.true_token().is_some() {
-            Some(Constant::Bool(true))
-        } else if literal.false_token().is_some() {
-            Some(Constant::Bool(false))
-        } else {
-            None
+    // unproved(pending #5246)
+    pub(super) fn literal(&mut self, expr: &Part, ctx: Ctx) -> Term {
+        let at = expr.at;
+        let constant = match &expr.is {
+            Kind::Text(texts) => return self.text_of(texts, at),
+            Kind::Int(n) => Some(Constant::Int(*n)),
+            Kind::Real(x) => Some(Constant::Real(*x)),
+            Kind::Regex(pattern) => Some(Constant::Text(pattern.clone())),
+            Kind::Duration(s) => Some(Constant::Duration(Duration::seconds(*s))),
+            Kind::Bool(b) => Some(Constant::Bool(*b)),
+            _ => None,
         };
         match constant {
             Some(constant) => {
@@ -329,8 +317,9 @@ impl Lowering<'_, '_> {
     }
 
     /// A field read, or a data table's column.
-    pub(super) fn field(&mut self, expr: &Expr, ctx: Ctx, whole: bool) -> Term {
-        let at = span(expr.syntax());
+    // unproved(pending #5246)
+    pub(super) fn field(&mut self, expr: &Part, ctx: Ctx, whole: bool) -> Term {
+        let at = expr.at;
         match self.locate(expr) {
             Some((input, path)) => self.column(input, &path, whole, at, ctx),
             None => self.boxed_term(expr, "yaral", Why::Unsupported, ctx),
@@ -338,39 +327,34 @@ impl Lowering<'_, '_> {
     }
 
     /// The input and the typed path a field expression reads.
-    pub(super) fn locate(&mut self, expr: &Expr) -> Option<(usize, fields::Path)> {
-        match expr {
-            Expr::UdmField(field) => {
-                keys_are_known(field.accessors())?;
-                let variable = field.variable()?.variable_token()?.text().to_owned();
-                let name = variable.trim_start_matches('$').to_owned();
-                let input = self.input_named(&name)?;
-                let raw = accessors(field.accessors());
-                let (root, raw) = fields::root_of(&raw);
-                let raw = self.strip_graph(input, raw);
-                let path = fields::walk(root, &raw);
-                Some((input, path))
+    // unproved(pending #5246)
+    pub(super) fn locate(&mut self, expr: &Part) -> Option<(usize, fields::Path)> {
+        match &expr.is {
+            Kind::Field(Path { of, steps, known }) => {
+                // A key with an escape that no page has names no field.
+                if !known {
+                    return None;
+                }
+                if of.is_empty() {
+                    let (root, raw) = fields::root_of(steps);
+                    let input = self.input_named("")?;
+                    let path = fields::walk(root, raw);
+                    Some((input, path))
+                } else {
+                    let input = self.input_named(of)?;
+                    let (root, raw) = fields::root_of(steps);
+                    let raw = self.strip_graph(input, raw);
+                    let path = fields::walk(root, &raw);
+                    Some((input, path))
+                }
             }
-            Expr::BareField(field) => {
-                keys_are_known(field.accessors())?;
-                let first = field.root()?.text().to_owned();
-                let mut raw = vec![Raw::Name(first)];
-                raw.extend(accessors(field.accessors()));
-                let (root, raw) = fields::root_of(&raw);
-                let input = self.input_named("")?;
-                let path = fields::walk(root, raw);
-                Some((input, path))
-            }
-            Expr::DataTableColumn(column) => {
-                let table = column.table()?.reference_list_token()?.text().to_owned();
-                let table = table.trim_start_matches('%').to_owned();
-                let name = column.column()?.text().to_owned();
+            Kind::Column(table, column) => {
                 let input = self.input_named(&format!("%{table}"))?;
                 Some((
                     input,
                     fields::Path {
                         steps: vec![fields::Step::Field {
-                            name,
+                            name: column.clone(),
                             repeated: false,
                         }],
                         zero: Zero::Open,
@@ -481,22 +465,19 @@ impl Lowering<'_, '_> {
         Term::field(&prefixed, side)
     }
 
-    pub(super) fn variable(&mut self, expr: &Expr, variable: &ast::Variable, ctx: Ctx) -> Term {
-        let at = span(expr.syntax());
+    // unproved(pending #5246)
+    pub(super) fn variable(&mut self, expr: &Part, name: &str, ctx: Ctx) -> Term {
+        let at = expr.at;
         let place = self.session.place(at);
-        let name = variable
-            .variable_token()
-            .map(|t| t.text().trim_start_matches('$').to_owned())
-            .unwrap_or_default();
-        if self.outcomes.contains(&name)
-            && (matches!(ctx, Ctx::Grouped) || (self.rows && self.defined.contains_key(&name)))
+        if self.outcomes.contains(name)
+            && (matches!(ctx, Ctx::Grouped) || (self.rows && self.defined.contains_key(name)))
         {
-            return Term::field(&name, None).at(place, self.session.via());
+            return Term::field(name, None).at(place, self.session.via());
         }
-        if let Some(found) = self.placeholders.get(&name) {
+        if let Some(found) = self.placeholders.get(name) {
             if matches!(ctx, Ctx::Grouped) {
-                if self.keys.contains(&name) {
-                    return Term::field(&name, None).at(place, self.session.via());
+                if self.keys.contains(name) {
+                    return Term::field(name, None).at(place, self.session.via());
                 }
             } else {
                 let input = match ctx {
@@ -518,16 +499,16 @@ impl Lowering<'_, '_> {
         self.boxed_term(expr, "yaral", Why::Unresolved, ctx)
     }
 
+    // unproved(pending #5246)
     pub(super) fn conditional(
         &mut self,
-        expr: &Expr,
-        of: &ast::IfExpr,
+        expr: &Part,
+        parts: &[Part],
         ctx: Ctx,
         depth: u32,
     ) -> Term {
-        let at = span(expr.syntax());
-        let parts: Vec<Expr> = of.exprs().collect();
-        let [when, then, rest @ ..] = parts.as_slice() else {
+        let at = expr.at;
+        let [when, then, rest @ ..] = parts else {
             return self.boxed_term(expr, "yaral", Why::Unsupported, ctx);
         };
         if rest.len() > 1 {
@@ -544,32 +525,29 @@ impl Lowering<'_, '_> {
             .at(self.session.place(at), self.session.via())
     }
 
+    // unproved(pending #5246)
     pub(super) fn arithmetic(
         &mut self,
-        expr: &Expr,
-        of: &ast::BinaryExpr,
+        expr: &Part,
+        first: &Part,
+        rest: &[(Operator, Part)],
         ctx: Ctx,
         depth: u32,
     ) -> Term {
-        let at = span(expr.syntax());
-        let parts: Vec<Expr> = of.exprs().collect();
-        let operators = of.op();
-        if parts.len() > 40 || parts.len() != operators.len() + 1 {
+        let at = expr.at;
+        // Forty operands: the first and what follows each operator.
+        if rest.len() >= 40 {
             return self.boxed_term(expr, "yaral", Why::Unsupported, ctx);
         }
-        let mut parts = parts.iter();
-        let Some(first) = parts.next() else {
-            return self.boxed_term(expr, "yaral", Why::Unsupported, ctx);
-        };
         let mut all = self.value(first, ctx, depth + 1);
-        for (operator, part) in operators.iter().zip(parts) {
+        for (operator, part) in rest {
             let part = self.value(part, ctx, depth + 1);
-            let name = match operator.text() {
-                "+" => "add",
-                "-" => "subtract",
-                "*" => "multiply",
-                "/" => "divide",
-                _ => "modulo",
+            let name = match operator {
+                Operator::Add => "add",
+                Operator::Subtract => "subtract",
+                Operator::Multiply => "multiply",
+                Operator::Divide => "divide",
+                Operator::Modulo => "modulo",
             };
             all = Term::call(name, vec![all, part]);
             all = match name {
@@ -588,30 +566,25 @@ impl Lowering<'_, '_> {
 
     /// `any` or `all` of a path around the test that reads it, over every
     /// repeated level.
-    pub(super) fn quantify(&mut self, expr: &Expr, ctx: Ctx, depth: u32) -> Option<Predicate> {
-        let found = expr
-            .syntax()
-            .descendants()
-            .find(|n| n.kind() == K::QUANTIFIED_FIELD)?;
-        let quantified = ast::QuantifiedField::cast(found.clone())?;
-        let all = quantified
-            .quantifier()
-            .is_some_and(|t| t.text().eq_ignore_ascii_case("all"));
-        let path = match quantified.field()? {
-            ast::FieldRef::UdmField(f) => Expr::UdmField(f),
-            ast::FieldRef::BareField(f) => Expr::BareField(f),
-            ast::FieldRef::Variable(_) => return None,
-        };
-        let (input, path) = self.locate(&path)?;
-        let at = span(&found);
+    // unproved(pending #5246)
+    pub(super) fn quantify(&mut self, expr: &Part, ctx: Ctx, depth: u32) -> Option<Predicate> {
+        let (at, all, path) = walk(expr).find_map(|p| match &p.is {
+            Kind::Each(all, path) => Some((p.at, *all, path)),
+            _ => None,
+        })?;
+        let path = itself(path);
+        if !matches!(path.is, Kind::Field(_)) {
+            return None;
+        }
+        let (input, path) = self.locate(path)?;
         let place = self.session.place(at);
         let made = self.levels(input, &path, place, ctx)?;
         let levels = made.levels;
-        let saved = self.quantified.replace((found.clone(), made.leaf));
+        let saved = self.quantified.replace((at, made.leaf));
         let body = self.test_of(expr, ctx, depth);
         self.quantified = saved;
         // The outermost level is the test as the query writes it.
-        let whole = self.session.place(span(expr.syntax()));
+        let whole = self.session.place(expr.at);
         let over = |levels: &[(Term, String)], body: Predicate, padded: bool| {
             let mut body = body;
             for (level, (list_term, element)) in levels.iter().enumerate().rev() {
@@ -686,19 +659,19 @@ impl Lowering<'_, '_> {
 
     /// The test a comparison, a list test or a call makes, with the quantified
     /// path standing for one element.
-    pub(super) fn test_of(&mut self, expr: &Expr, ctx: Ctx, depth: u32) -> Predicate {
-        match expr {
-            Expr::Comparison(c) => self.comparison_of(expr, c, ctx, depth),
-            Expr::InExpr(within) => self.within_of(expr, within, ctx, depth),
-            Expr::FunctionCall(call) => self.call_truth_of(expr, call, ctx, depth),
+    // unproved(pending #5246)
+    pub(super) fn test_of(&mut self, expr: &Part, ctx: Ctx, depth: u32) -> Predicate {
+        match &expr.is {
+            Kind::Compare(..) => self.comparison_of(expr, ctx, depth),
+            Kind::In(..) => self.within_of(expr, ctx, depth),
+            Kind::Call(call) => self.call_truth_of(expr, call, ctx, depth),
             _ => self.boxed_truth(expr, ctx),
         }
     }
 
-    pub(super) fn has_quantifier(expr: &Expr) -> bool {
-        expr.syntax()
-            .descendants()
-            .any(|n| n.kind() == K::QUANTIFIED_FIELD)
+    // unproved(pending #5246)
+    pub(super) fn has_quantifier(expr: &Part) -> bool {
+        walk(expr).any(|p| matches!(p.is, Kind::Each(..)))
     }
 }
 
@@ -711,67 +684,15 @@ fn epoch_seconds(time: Term) -> Term {
 
 /// Whether a quantified test is `any … = "text"` or `all … != "text"`, of a
 /// text that is not empty.
-fn asks_for_a_text(expr: &Expr, all: bool) -> bool {
-    let Expr::Comparison(c) = unparen(expr.clone()) else {
+// unproved(pending #5246)
+fn asks_for_a_text(expr: &Part, all: bool) -> bool {
+    let Kind::Compare(left, sign, right, _) = &expr.is else {
         return false;
     };
-    let wanted = if all { "!=" } else { "=" };
-    c.op().is_some_and(|op| op.text() == wanted)
-        && [c.left(), c.right()]
+    let wanted = if all { Sign::Ne } else { Sign::Eq };
+    *sign == wanted
+        && [left, right]
             .into_iter()
-            .flatten()
-            .filter_map(|side| super::funcs::string_of(&side))
+            .filter_map(|side| super::funcs::string_of(side))
             .any(|text| !text.is_empty())
-}
-
-/// Nothing where a key of a path has an escape no page has.
-fn keys_are_known(mut of: impl Iterator<Item = ast::Accessor>) -> Option<()> {
-    let known = of.all(|one| match one {
-        ast::Accessor::Index(index) => index
-            .key()
-            .is_none_or(|key| key.kind() != K::STRING || decode(K::STRING, key.text()).is_some()),
-        ast::Accessor::Member(_) => true,
-    });
-    known.then_some(())
-}
-
-/// The raw steps of the accessors of a path.
-pub(super) fn accessors(of: impl Iterator<Item = ast::Accessor>) -> Vec<Raw> {
-    let mut out = Vec::new();
-    for one in of {
-        match one {
-            ast::Accessor::Member(member) => {
-                if let Some(name) = member.field_name_token() {
-                    out.push(Raw::Name(name.text().to_owned()));
-                }
-            }
-            ast::Accessor::Index(index) => {
-                let Some(key) = index.key() else { continue };
-                match key.kind() {
-                    K::INTEGER => out.push(Raw::Number(key.text().parse().unwrap_or(i64::MAX))),
-                    kind => {
-                        let text = readings(kind, key.text()).pop();
-                        out.push(Raw::Text(text.unwrap_or_default()));
-                    }
-                }
-            }
-        }
-    }
-    out
-}
-
-/// The seconds of a duration literal (`5m`).
-pub(super) fn seconds_of(text: &str) -> Option<i64> {
-    let split = text.find(|c: char| !c.is_ascii_digit())?;
-    let (number, unit) = text.split_at(split);
-    let number: i64 = number.parse().ok()?;
-    let unit: i64 = match unit.to_ascii_lowercase().as_str() {
-        "s" => 1,
-        "m" => 60,
-        "h" => 3_600,
-        "d" => 86_400,
-        "w" => 604_800,
-        _ => return None,
-    };
-    number.checked_mul(unit).filter(|s| *s <= 3_153_600_000)
 }
