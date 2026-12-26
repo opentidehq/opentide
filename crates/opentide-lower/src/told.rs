@@ -82,6 +82,8 @@ pub mod exact;
 #[cfg(verus_keep_ghost)]
 pub mod fields;
 #[cfg(verus_keep_ghost)]
+pub mod folded;
+#[cfg(verus_keep_ghost)]
 pub mod groups;
 #[cfg(verus_keep_ghost)]
 pub mod joined;

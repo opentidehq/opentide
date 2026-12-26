@@ -1,0 +1,298 @@
+//! An aggregate function that stands as a stage of its own: a `group` of all rows.
+use opentide_core::ByteSpan;
+use opentide_cql::reading::Call;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::env::Env;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::json as formal;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::value::Text;
+use vstd::prelude::*;
+
+use crate::esql::value::stored;
+#[cfg(verus_keep_ghost)]
+use crate::form::Term;
+#[cfg(verus_keep_ghost)]
+use crate::form::Value as _;
+use crate::form::{Agg, Aggregate, Choice, Keys, Plan};
+#[cfg(verus_keep_ghost)]
+use crate::made::Reads as _;
+#[cfg(verus_keep_ghost)]
+use crate::made::says_plan;
+use crate::words::OnEmpty;
+
+#[cfg(verus_keep_ghost)]
+#[cfg(verus_keep_ghost)]
+use super::super::columns_of;
+#[cfg(verus_keep_ghost)]
+use super::super::flow;
+#[cfg(verus_keep_ghost)]
+use super::super::flow::chain::lemma_behind_closed;
+#[cfg(verus_keep_ghost)]
+use super::super::flow::columns::set_in;
+#[cfg(verus_keep_ghost)]
+use super::super::flow::folds::{Said, grouped_row, lemma_group_folds, on_none};
+#[cfg(verus_keep_ghost)]
+use super::super::flow::folds_count::{
+    a_row_of_none, count_said, lemma_count_flows, lemma_says_all, lemma_says_values,
+};
+#[cfg(verus_keep_ghost)]
+use super::super::flow::sets::lemma_as_flows;
+#[cfg(verus_keep_ghost)]
+use super::super::flow::sort_terms::{either_json, lemma_picks_open, picks, taken_of};
+#[cfg(verus_keep_ghost)]
+use super::super::meaning::column_of;
+#[cfg(verus_keep_ghost)]
+use super::super::meaning::field;
+use super::super::names::{Names, bare};
+#[cfg(verus_keep_ghost)]
+use super::super::stages::read::aggregates::{alone, count_reading, gathered};
+use super::super::{Columns, Event, Flow, Lowerer};
+#[cfg(verus_keep_ghost)]
+use super::chain::staged;
+use super::written::{each_once, field_written, given, switched, text_written};
+use crate::placed;
+
+#[verus_verify]
+impl Lowerer<'_> {
+    /// `count()` as a stage: a `group` of all rows with one aggregate. Where the
+    /// call is not one that is read, the flow is as it was.
+    #[verus_spec(r =>
+        requires
+            old(flow).told(self.query@, self.plans()),
+        ensures
+            r ==> final(flow).told(self.query@, self.plans()) && staged(*final(flow)) && (
+            count_reading(*call) matches Some(reading) && final(flow).may() == flow::behind(
+                old(flow).may(),
+                alone(reading),
+            ) && final(flow).cols.layout() == flow::layouts::sets_in(gathered(), reading.columns)),
+            !r ==> *final(flow) == *old(flow),
+    )]
+    #[expect(clippy::too_many_lines, reason = "most of its lines are its proof")]
+    pub(in crate::cql) fn count_step(&self, call: &Call, flow: &mut Flow, at: ByteSpan) -> bool {
+        proof! {
+            reveal_strlit("field");
+            reveal_strlit("distinct");
+            reveal_strlit("as");
+        }
+        let parameters = ["field", "distinct", "as"];
+        if call.stray || !each_once(call, &parameters) {
+            return false;
+        }
+        proof! {
+            assert(parameters@.map_values(|one: &str| one@) =~= seq!["field"@, "distinct"@, "as"@]);
+        }
+        if switched(call, "distinct", false) != Some(false) {
+            return false;
+        }
+        let name = match given(call, "as") {
+            Some(arg) => {
+                let Some(text) = text_written(arg) else {
+                    return false;
+                };
+                bare(text.as_str())
+            }
+            None => {
+                proof! { reveal_strlit("_count"); }
+                "_count".to_owned()
+            }
+        };
+        let of = match given(call, "field") {
+            Some(arg) => match field_written(arg) {
+                Some(of) if !of.is_empty() => Some(of),
+                _ => return false,
+            },
+            None => None,
+        };
+        if name.is_empty() {
+            return false;
+        }
+        let column = stored(name.as_str());
+        proof_decl! {
+            let ghost was = *flow;
+            let ghost (query, names) = (self.query@, self.plans());
+            let ghost s = was.shape(query);
+            let ghost asked: Option<Text> = match &of {
+                Some(of) => Some(of@),
+                None => None,
+            };
+        }
+        let aggregate = match &of {
+            Some(of) => {
+                let (read, _) = self.field(of.as_str(), &flow.cols, call.at);
+                proof_decl! { let ghost term = read; }
+                proof! {
+                    assert(flow::worth_there(
+                        names,
+                        query,
+                        s.cols,
+                        term,
+                        |q: super::super::meaning::Asked| field(q, of@),
+                    ));
+                }
+                Aggregate::new(&column, Agg::Count(read))
+            }
+            None => Aggregate::new(&column, Agg::Rows),
+        };
+        proof_decl! { let ghost made = aggregate.formal(); }
+        let aggregate = aggregate.at(self.s.place(call.at), self.s.via());
+        proof_decl! {
+            let ghost counted = aggregate.formal();
+            let ghost said: Said = count_said(asked);
+        }
+        proof! {
+            assert(column@ == column_of(name@));
+            match &of {
+                Some(of) => {
+                    let term = choose|term: Term| made == crate::made::nodes::aggregate_json(
+                        column@,
+                        Agg::Count(term),
+                    ) && flow::worth_there(
+                        names,
+                        query,
+                        s.cols,
+                        term,
+                        |q: super::super::meaning::Asked| field(q, of@),
+                    );
+                    lemma_says_values(names, s, counted, column@, of@, term);
+                }
+                None => {
+                    lemma_says_all(names, s, counted, column@);
+                }
+            }
+        }
+        let why = self.open_value("empty_aggregate");
+        let empty = Choice::open(&why, OnEmpty::Row, OnEmpty::None);
+        let aggs = vec![aggregate];
+        proof_decl! {
+            let ghost listed = aggs@.map_values(|one: Aggregate| crate::form::Value::formal(one));
+            let ghost on = empty.formal();
+        }
+        let input = std::mem::replace(&mut flow.plan, Plan::named(""));
+        proof_decl! { let ghost under = input.formal(); }
+        let group = input.group(Keys::None, aggs, empty);
+        proof_decl! { let ghost node = group.formal(); }
+        proof! {
+            assert(Keys::<(String, Term)>::None.of() =~= Seq::empty());
+            assert(crate::made::each_pair(Seq::<(String, Term)>::empty())->List_0 =~= Seq::empty());
+            assert(listed =~= seq![counted]);
+            assert(crate::made::nodes::is_node(
+                node,
+                "group"@,
+                seq![
+                    ("input"@, under),
+                    ("keys"@, formal::Json::List(Seq::empty())),
+                    ("aggs"@, formal::Json::List(seq![counted])),
+                    ("on_empty"@, on),
+                ],
+            )) by {
+                let pairs = crate::made::each_pair(Seq::<(String, Term)>::empty());
+                assert(seq![("input"@, under), ("keys"@, pairs)] + Seq::empty() + seq![
+                    ("aggs"@, formal::Json::List(listed)),
+                ] + seq![("on_empty"@, on)] =~= seq![
+                    ("input"@, under),
+                    ("keys"@, formal::Json::List(Seq::empty())),
+                    ("aggs"@, formal::Json::List(seq![counted])),
+                    ("on_empty"@, on),
+                ]);
+            }
+        }
+        flow.plan = placed::plan(&self.s, group, at);
+        let mut cols = Columns {
+            made: Names::new(),
+            numbers: Names::new(),
+            lists: Names::new(),
+            changed: true,
+            no_time: true,
+            event: Event::Lost,
+            present: Names::new(),
+            elements: Vec::new(),
+            sorted: Vec::new(),
+            lost: false,
+            open: Vec::new(),
+        };
+        proof! {
+            let layout = cols.layout();
+            assert(columns_of(Set::<Text>::empty()) =~= Set::empty());
+            assert(layout.made =~= Set::empty() && layout.numbers =~= Set::empty());
+            assert(layout.lists =~= Set::empty());
+            assert(layout.elements =~= Map::empty()) by {
+                reveal_with_fuel(super::super::elements_of, 1);
+            }
+            assert(layout.around =~= Seq::empty());
+            assert(layout == gathered());
+        }
+        cols.set(name.as_str(), true);
+        proof_decl! { let ghost name_of = name@; }
+        let present = vec![name];
+        cols.present = Names::of_all(&present);
+        flow.cols = cols;
+        flow.aggregated = true;
+        proof! {
+            let reading = count_reading(*call)->Some_0;
+            let of_call = count_reading(*call);
+            assert(of_call is Some);
+            let columns = seq![column@];
+            let each_said = seq![said];
+            let of_all = seq![counted];
+            reveal_strlit("cql:");
+            reveal_strlit("empty_aggregate");
+            reveal_strlit("cql:empty_aggregate");
+            assert("cql:"@ + "empty_aggregate"@ =~= "cql:empty_aggregate"@);
+            OnEmpty::Row.lemma_reads();
+            OnEmpty::None.lemma_reads();
+            lemma_picks_open::<OnEmpty>(why, OnEmpty::Row, OnEmpty::None);
+            assert forall|e: Env| #[trigger]
+                picks::<OnEmpty>(on, e, on_none(a_row_of_none()(e))) by {
+                assert(picks::<OnEmpty>(
+                    either_json(why, OnEmpty::Row.formal(), OnEmpty::None.formal()),
+                    e,
+                    taken_of(e, why.name(), OnEmpty::Row, OnEmpty::None),
+                ));
+            }
+            lemma_group_folds(
+                node,
+                under,
+                names,
+                s,
+                was.said@,
+                of_all,
+                on,
+                a_row_of_none(),
+                columns,
+                each_said,
+            );
+            let t = flow.shape(query);
+            assert(t.cols == set_in(gathered(), name_of, true));
+            assert(flow.cols.kept().1 =~= Seq::empty());
+            assert(flow.cols.kept().0 =~= Set::empty().insert(name_of)) by {
+                assert(crate::cql::names::texts_of(present@) =~= seq![name_of]);
+                assert(seq![name_of].to_set() =~= Set::empty().insert(name_of)) by {
+                    assert(seq![name_of][0] == name_of);
+                }
+            }
+            assert forall|g: crate::told::plans::Ground, row: opentide_semantics::value::Record|
+                #[trigger] (t.also)(g, row) == !(opentide_semantics::value::value_at(
+                    row,
+                    column_of(name_of),
+                ) is Missing) by {
+                assert(flow.cols.kept().0.contains(name_of));
+            }
+            let behind = flow::behind(was.said@, alone(reading));
+            lemma_count_flows(node, names, s, was.said@, t, reading, asked, name_of);
+            lemma_as_flows(flow.plan.formal(), node, names, t, behind);
+            flow.said@ = behind;
+            lemma_behind_closed(was.said@, alone(reading));
+            assert(flow.told(query, names));
+            assert(staged(*flow));
+            assert(of_call == Some(reading));
+            assert(flow.may() == behind);
+            assert(flow.cols.layout() == flow::layouts::sets_in(gathered(), reading.columns)) by {
+                assert(reading.columns =~= seq![(name_of, true)]);
+                assert(reading.columns.drop_last() =~= Seq::empty());
+                reveal_with_fuel(flow::layouts::sets_in, 2);
+            }
+        }
+        true
+    }
+}

@@ -1200,7 +1200,7 @@ pub(super) proof fn lemma_picked_rows(e: Env, table: Table, members: Seq<int>, a
 
 // ---- Aggregates of a group
 /// What an aggregate reads of some rows: the value of each, in turn.
-proof fn lemma_items(
+pub(super) proof fn lemma_items(
     w: World,
     a: means::Aggregate,
     table: Table,
@@ -1210,7 +1210,8 @@ proof fn lemma_items(
     good: spec_fn(Record) -> bool,
 )
     requires
-        is_plain(a),
+        !a.each,
+        a.order is None,
         a.of matches Some(x) && forall|there: Scope|
             #![trigger within(there, here)]
             within(there, here) && good(there.row) ==> gives(w, x, there, value(there.row)),
@@ -1745,7 +1746,7 @@ proof fn lemma_group_node(
 }
 
 /// What a `group` makes of its `k`th group, when none may lack rows.
-spec fn group_step(
+pub(super) open spec fn group_step(
     e: Env,
     rows: Table,
     names: Seq<Text>,
@@ -1778,12 +1779,12 @@ spec fn group_step(
 }
 
 /// The values of a key under their names.
-spec fn key_columns(names: Seq<Text>, values: Seq<Value>) -> Record {
+pub(super) open spec fn key_columns(names: Seq<Text>, values: Seq<Value>) -> Record {
     Seq::new(names.len(), |c: int| (names[c], values[c]))
 }
 
 /// The node takes its groups one by one.
-proof fn lemma_group_steps(
+pub(super) proof fn lemma_group_steps(
     e: Env,
     rows: Table,
     names: Seq<Text>,

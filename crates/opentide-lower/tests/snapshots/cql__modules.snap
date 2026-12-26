@@ -1544,3 +1544,7 @@ splitString(field=m, by=",", as=p) | "p[0]x"=v
 ## splitString of a name in backticks
 splitString(field="`m`", by=",", as=p) | p[1]=b
 {"alert":null,"bounds":[{"max":{"from":"default","value":200},"name":"events of a search","reason":"A search without an aggregate function gives its newest 200 events, as if tail(200) ended it. A filter alert takes every event."}],"language":"cql","mir":"1.0","plans":{"main":{"at":[41,47],"input":{"at":[0,38],"input":{"name":"events","node":"source"},"node":"map","set":[["p",{"args":[{"at":[0,38],"field":"m"},{"at":[0,38],"const":","}],"at":[0,38],"call":"split"}]]},"node":"filter","where":{"as":"string","at":[41,47],"missing":false,"op":"eq","test":{"args":[{"at":[41,45],"field":"p"},{"at":[41,45],"const":1}],"at":[41,45],"call":"get"},"values":[{"at":[46,47],"const":"b"}],"written":"="}}},"profile":"cql/1"}
+
+## a count under a name with a dollar is read by it
+count(as="$x") | "$x">1
+{"alert":null,"language":"cql","mir":"1.0","plans":{"main":{"at":[17,23],"input":{"aggs":[{"agg":"count","at":[0,14],"name":"$$x"}],"at":[0,14],"input":{"name":"events","node":"source"},"keys":[],"node":"group","on_empty":{"id":"cql:empty_aggregate","open":["row","none"],"reason":"No page says whether an aggregate of no events gives a row or none."}},"node":"filter","where":{"as":"number","at":[17,23],"missing":false,"op":"gt","test":{"at":[17,21],"field":"$$x"},"values":[{"at":[22,23],"const":1}],"written":">"}}},"profile":"cql/1"}

@@ -121,20 +121,32 @@ pub open spec fn none_given(after: Events) -> bool {
 
 /// The one row of a function that gives `x`. For no event at all, "Whether a count
 /// of no events gives a row with 0 or no row is not stated" (profile,
-/// `empty_aggregate`: a row, or none).
+/// `empty_aggregate`: a row, or none). A function that has no value gives none,
+/// also of no events: "if no events have the field, the function returns nothing"
+/// (functions-min).
 pub open spec fn gives_one(q: Asked, before: Events, name: Text, x: Value, after: Events) -> bool {
     if before.len() == 0 && second(q.env, "cql:empty_aggregate"@) {
         after.len() == 0
-    } else if x is Missing && before.len() > 0 {
+    } else if x is Missing {
         none_given(after)
     } else {
         after.len() == 1 && shows(after[0], name, x)
     }
 }
 
+/// What each event has in a field.
+pub open spec fn held_by(field: Text) -> spec_fn(Event) -> Value {
+    |e: Event| e(field)
+}
+
+/// Whether there is a value.
+pub open spec fn given_values() -> spec_fn(Value) -> bool {
+    |v: Value| there(v)
+}
+
 /// The values of a field, of the events that have it.
 pub open spec fn values(before: Events, field: Text) -> Seq<Value> {
-    before.map_values(|e: Event| e(field)).filter(|v: Value| there(v))
+    before.map_values(held_by(field)).filter(given_values())
 }
 
 /// "When a field doesn't exist on an event, or if the field on an event isn't a
@@ -162,8 +174,7 @@ pub open spec fn listing(d: Seq<Text>, holds: spec_fn(Text) -> bool) -> bool {
 }
 
 /// "Counts the number of events" (functions-count): of all, or of those with the
-/// field. "For distinct values, estimates may be given": no page bounds the error,
-/// so for more than one value any count above 0 is allowed.
+/// field. "For distinct values, estimates may be given": no page bounds the error.
 pub open spec fn count(
     q: Asked,
     before: Events,
@@ -172,31 +183,33 @@ pub open spec fn count(
     name: Text,
     after: Events,
 ) -> bool {
-    exists|n: nat| #[trigger]
-        counted(before, field, distinct, n) && gives_one(
-            q,
-            before,
-            name,
-            Value::Int(n as int),
-            after,
-        )
+    exists|x: Value| #[trigger]
+        counted(q, before, field, distinct, x) && gives_one(q, before, name, x, after)
 }
 
 /// What a count may say.
-pub open spec fn counted(before: Events, field: Option<Text>, distinct: bool, n: nat) -> bool {
+pub open spec fn counted(
+    q: Asked,
+    before: Events,
+    field: Option<Text>,
+    distinct: bool,
+    x: Value,
+) -> bool {
     match field {
-        None => n == before.len(),
+        None => x == Value::Int(before.len() as int),
         Some(f) => if !distinct {
-            n == values(before, f).len()
+            x == Value::Int(values(before, f).len() as int)
         } else {
             exists|d: Seq<Text>| #[trigger]
-                listing(d, held_in(before, f)) && if d.len() <= 1 {
-                    n == d.len()
-                } else {
-                    n > 0
-                }
+                listing(d, held_in(before, f)) && estimated(q, d.len(), x)
         },
     }
+}
+
+/// The number, or what the search's estimate may make of it.
+pub open spec fn estimated(q: Asked, n: nat, x: Value) -> bool {
+    x == Value::Int(n as int) || exists|site: opentide_semantics::env::Site| #[trigger]
+        (q.env.estimates)(site, Value::Int(n as int)) == x
 }
 
 /// "Calculates the sum for a field" (functions-sum). "The page
@@ -1867,15 +1880,15 @@ mod sane {
         assert(values(before, n) =~= seq![Value::Int(1), Value::Int(3)]);
         let after = seq![int(c, 2)];
         assert(shows(after[0], c, Value::Int(2)));
-        assert(counted(before, Some(n), false, 2));
+        assert(counted(q, before, Some(n), false, Value::Int(2)));
         assert(count(q, before, Some(n), false, c, after));
         let wrong = seq![int(c, 3)];
         int_keys(3, 2);
-        assert forall|m: nat| #[trigger] counted(before, Some(n), false, m) implies !gives_one(
+        assert forall|x: Value| #[trigger] counted(q, before, Some(n), false, x) implies !gives_one(
             q,
             before,
             c,
-            Value::Int(m as int),
+            x,
             wrong,
         ) by {
             assert(wrong[0](c) == Value::Int(3));
