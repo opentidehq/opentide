@@ -710,6 +710,21 @@ pub(super) fn eval_command(p: &mut Parser<'_>) {
     m.complete(p, K::EVAL_COMMAND.raw());
 }
 
+/// Whether the current token names a field `eval` can set.
+#[verus_spec(r =>
+    requires
+        ready(*p),
+    ensures
+        r ==> p@.live(),
+        p@.cut() || r == g::assignable(p@.toks, p@.pos),
+)]
+pub(super) fn at_assignable(p: &Parser<'_>) -> bool {
+    on(p, 0, K::IDENT)
+        || on(p, 0, K::DYNAMIC_NAME)
+        || on(p, 0, K::TEMPLATE_NAME)
+        || on(p, 0, K::STRING_TOKEN)
+}
+
 /// One assignment of `eval`, or `fieldformat`'s.
 #[verus_spec(
     requires

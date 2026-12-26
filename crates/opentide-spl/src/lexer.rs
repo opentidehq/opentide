@@ -1595,10 +1595,7 @@ impl Frame {
                     Paren::Search
                 }
                 Class::Search => Paren::Search,
-                _ if f.spelling.field_calls
-                    && !f.name_after_operator
-                    && f.prev_word != "eval" =>
-                {
+                _ if f.spelling.field_calls && !f.name_after_operator && f.prev_word != "eval" => {
                     Paren::Search
                 }
                 _ => Paren::Expr,

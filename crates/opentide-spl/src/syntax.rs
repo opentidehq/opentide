@@ -285,6 +285,8 @@ opentide_parse::kinds! {
         INPUTLOOKUP_COMMAND,
         OUTPUTLOOKUP_COMMAND,
         CATALOG_COMMAND,
+        FORMAT_ASSIGNMENT,
+        FORMAT_NAME,
         CATALOG_COMMAND_NAME,
         UNKNOWN_COMMAND,
         ARGUMENT_LIST,

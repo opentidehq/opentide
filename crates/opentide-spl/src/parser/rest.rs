@@ -808,8 +808,9 @@ fn typed_field(p: &mut Parser<'_>) {
         leaf(p, K::GLOB, K::GLOB_TOKEN);
     } else if on(p, 0, K::MACRO_TOKEN) {
         search::macro_call(p);
-    } else if !column(p) {
-        p.error("expected a field");
+    } else {
+        // `auto()` is a type for no field: Splunk takes it.
+        column(p);
     }
     close(p, K::R_PAREN, "missing `)`");
     m.complete(p, K::FUNCTION_CALL.raw());
@@ -950,7 +951,12 @@ fn argument(p: &mut Parser<'_>, filters: bool, fields: bool) {
             let call = p.start();
             leaf(p, K::IDENTIFIER, K::IDENT);
             p.bump();
-            glued_rest(p);
+            if on(p, 0, K::MACRO_TOKEN) {
+                search::macro_call(p);
+                close(p, K::R_PAREN, "missing `)`");
+            } else {
+                glued_rest(p);
+            }
             call.complete(p, K::FUNCTION_CALL.raw());
         } else {
             expr::name_or_call(p);
@@ -1082,7 +1088,7 @@ pub(super) fn catalog_or_unknown(p: &mut Parser<'_>, name: &str) {
         }
     } else if is(name, "fieldformat") {
         let list = p.start();
-        expr::item(p);
+        formatted(p);
         list.complete(p, K::ARGUMENT_LIST.raw());
     } else {
         argument_list(p, name);
@@ -1095,6 +1101,72 @@ pub(super) fn catalog_or_unknown(p: &mut Parser<'_>, name: &str) {
         K::UNKNOWN_COMMAND
     };
     m.complete(p, node.raw());
+}
+
+/// The assignment of `fieldformat`. What `eval` takes is read as `eval`'s; else the name is all
+/// that is before the `=`.
+#[verus_spec(
+    requires
+        ready(*old(p)),
+    ensures
+        ready(*final(p)),
+        eats(final(p)@, old(p)@, gr::formatted(old(p)@.toks, old(p)@.pos)),
+    decreases old(p)@.left(), 35nat,
+)]
+fn formatted(p: &mut Parser<'_>) {
+    if on(p, 0, K::MACRO_TOKEN) || expr::at_assignable(p) && on(p, 1, K::EQ) {
+        expr::item(p);
+        return;
+    }
+    proof_decl! {
+        let ghost t = p@.toks;
+        let ghost at = p@.pos;
+    }
+    let m = p.start();
+    if ends_format_name(p) {
+        p.error("expected a field name");
+    } else {
+        let name = p.start();
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                ready(*p),
+                t == old(p)@.toks,
+                at == old(p)@.pos,
+                p@.follows(old(p)@),
+                p@.level(old(p)@),
+                p@.cut() || p@.errors == old(p)@.errors && at <= p@.pos && gr::format_name_end(t, at)
+                    == gr::format_name_end(t, p@.pos),
+            ensures
+                p@.cut() || gr::ends_format_name(t, p@.pos),
+            decreases p@.left(),
+        ))]
+        while !ends_format_name(p) {
+            p.bump_as(K::IDENT.raw());
+        }
+        name.complete(p, K::FORMAT_NAME.raw());
+    }
+    if !eat(p, K::EQ) {
+        p.error("expected `=`");
+    } else if expr::expression(p).is_none() {
+        p.error("expected an expression");
+    }
+    m.complete(p, K::FORMAT_ASSIGNMENT.raw());
+}
+
+/// Whether the name of a `fieldformat` ends here.
+#[verus_spec(r =>
+    requires
+        ready(*p),
+    ensures
+        !r ==> p@.live(),
+        p@.cut() || r == gr::ends_format_name(p@.toks, p@.pos),
+)]
+fn ends_format_name(p: &Parser<'_>) -> bool {
+    p.at_eof()
+        || on(p, 0, K::EQ)
+        || on(p, 0, K::PIPE)
+        || on(p, 0, K::L_BRACKET)
+        || on(p, 0, K::R_BRACKET)
 }
 
 /// The arguments of the command `name`, as one node when there are any.

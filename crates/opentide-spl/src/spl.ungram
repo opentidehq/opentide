@@ -248,9 +248,13 @@ UnknownCommand = name:Identifier ArgumentList?
 // Of `fieldformat`, an assignment; of `metasearch`, a search; of `inputcsv`, arguments and a
 // `where` with a search.
 ArgumentList =
-  (Assignment | Expr | 'where' | SearchExpression
-  | MacroCall | Subsearch | SearchBoolean | CommandOption | Comparison | FunctionCall | Str
-  | Identifier | Number | Glob | SearchWord | ',')*
+  (Assignment | FormatAssignment | Expr | 'where' | SearchExpression
+  | SearchBoolean | CommandOption | Comparison | Glob | SearchWord | ',')*
+
+// `fieldformat sum(bytes)=...`: all that is before the `=` is one name.
+FormatAssignment = FormatName? '=' value:Expr
+
+FormatName = 'ident'*
 
 // `limit=0`, `span=1h`, `timeformat="%Y"`.
 CommandOption = name:NameOrString '=' value:OptionValue

@@ -11,9 +11,10 @@ use super::words::{
     quoted_name, stage_end,
 };
 use super::{
-    ahead, filter, filters, item, left, name_or_call, on, search, spells, starts_search,
-    subsearch, then, word,
+    ahead, expr, filter, filters, left, name_or_call, on, search, spells, starts_search, subsearch,
+    then, word,
 };
+use crate::parser::expr::OR;
 use crate::syntax::SyntaxKind as K;
 use opentide_parse::{Tok, touching};
 use vstd::prelude::*;
@@ -503,14 +504,16 @@ pub open spec fn paths(t: Seq<Tok>, i: int) -> Option<int>
     }
 }
 
-/// `TYPE "(" (column | GLOB | MACRO) ")"`, at the type: `auto(user*)`, `num(count)`.
+/// `TYPE "(" (column | GLOB | MACRO)? ")"`, at the type: `auto(user*)`, `num(count)`.
 pub open spec fn typed(t: Seq<Tok>, i: int) -> Option<int>
     decreases left(t, i), 25nat,
 {
     if on(t, i + 2, K::GLOB_TOKEN) || on(t, i + 2, K::MACRO_TOKEN) {
         then(t, Some(i + 3), K::R_PAREN)
-    } else {
+    } else if column_at(t, i + 2) {
         then(t, column(t, i + 2), K::R_PAREN)
+    } else {
+        then(t, Some(i + 2), K::R_PAREN)
     }
 }
 
@@ -589,6 +592,18 @@ pub open spec fn filter_option(t: Seq<Tok>, i: int) -> Option<int>
     }
 }
 
+/// What is in the parentheses of a command `of_fields`, and the `)`: a macro, or what a
+/// parenthesis that touches a field's name holds.
+pub open spec fn key(t: Seq<Tok>, i: int) -> Option<int>
+    decreases left(t, i), 20nat,
+{
+    if on(t, i, K::MACRO_TOKEN) {
+        then(t, Some(i + 1), K::R_PAREN)
+    } else {
+        glued_rest(t, i)
+    }
+}
+
 /// Where an argument that is one word, a macro or a comma ends.
 pub open spec fn word_argument_end(t: Seq<Tok>, i: int) -> int {
     if name(t, i) && !on(t, i, K::SEARCH_WORD_TOKEN) {
@@ -614,7 +629,7 @@ pub open spec fn argument(t: Seq<Tok>, i: int, filters: bool, fields: bool) -> O
         command_option(t, i)
     } else if call(t, i) {
         if fields {
-            glued_rest(t, i + 2)
+            key(t, i + 2)
         } else {
             name_or_call(t, i)
         }
@@ -647,6 +662,41 @@ pub open spec fn arguments(
     }
 }
 
+/// Whether the name of the field that `fieldformat` sets ends at token `i`.
+pub open spec fn ends_format_name(t: Seq<Tok>, i: int) -> bool {
+    i >= t.len() || on(t, i, K::EQ) || on(t, i, K::PIPE) || on(t, i, K::L_BRACKET) || on(
+        t,
+        i,
+        K::R_BRACKET,
+    )
+}
+
+/// Where that name ends: all that is before the `=` is one name, `sum(bytes)`, `a-b`, `my field`.
+pub open spec fn format_name_end(t: Seq<Tok>, i: int) -> int
+    decreases t.len() - i,
+{
+    if ends_format_name(t, i) {
+        i
+    } else {
+        format_name_end(t, i + 1)
+    }
+}
+
+/// `NAME "=" expr`, after `fieldformat`, or an expression where a macro leads it: the macro may
+/// stand for the assignment, its name or its start.
+pub open spec fn formatted(t: Seq<Tok>, i: int) -> Option<int>
+    decreases left(t, i), 35nat,
+{
+    let e = format_name_end(t, i);
+    if on(t, i, K::MACRO_TOKEN) {
+        expr(t, i, OR as int)
+    } else if i < e && on(t, e, K::EQ) {
+        expr(t, e + 1, OR as int)
+    } else {
+        None
+    }
+}
+
 /// `argument+` of the command `name`, or none for one that needs none, and for `inputcsv` a
 /// `where` with the terms of a search after them.
 pub open spec fn argument_list(t: Seq<Tok>, i: int, name: Seq<char>) -> Option<int>
@@ -674,7 +724,7 @@ pub open spec fn argument_list(t: Seq<Tok>, i: int, name: Seq<char>) -> Option<i
 /// A command with no rule of its own, or a word that is no command, at its name:
 ///
 /// - `metasearch`: `search`;
-/// - `fieldformat`: `item`, one assignment of `eval`;
+/// - `fieldformat`: `formatted`, one assignment;
 /// - any other: `argument_list`.
 pub open spec fn catalog(t: Seq<Tok>, i: int) -> Option<int>
     decreases left(t, i), 40nat,
@@ -682,7 +732,7 @@ pub open spec fn catalog(t: Seq<Tok>, i: int) -> Option<int>
     if word(t, i, "metasearch"@) {
         search(t, i + 1, false, false)
     } else if word(t, i, "fieldformat"@) {
-        item(t, i + 1)
+        formatted(t, i + 1)
     } else {
         argument_list(t, i + 1, t[i].text)
     }
