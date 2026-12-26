@@ -13,6 +13,8 @@ use opentide_semantics::meaning::World;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
+use opentide_semantics::text::leading;
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Text, Value, column, one};
 use vstd::prelude::*;
 
@@ -20,8 +22,8 @@ use super::arithmetic::negated_number;
 #[cfg(verus_keep_ghost)]
 use super::fits::{
     calendar, casts, cols_of, column_of, fits, gives_column, gives_constant, gives_each,
-    gives_expr, gives_opaque, gives_some, keeps, known_of, lemma_absent, lemma_first, named_type,
-    representable, said_single, spans,
+    gives_expr, gives_opaque, gives_some, keeps, known_of, lemma_absent, lemma_first,
+    lemma_leading, named_type, representable, said_single, spans,
 };
 #[cfg(verus_keep_ghost)]
 use super::meaning::{self, Asked};
@@ -346,6 +348,12 @@ fn literal(expr: &Expr) -> Option<Val> {
         Says::Bool(of) => Some(constant(Constant::Bool(*of), Ty::Bool)),
         Says::Number(written) => {
             let (of, ty) = number(written)?;
+            proof! {
+                let s = written@;
+                if of is Real && leading(s) == s.len() {
+                    lemma_leading(s);
+                }
+            }
             Some(constant(of, ty))
         }
         Says::Text(Some(of)) => Some(constant(Constant::Text(of.clone()), Ty::Text)),
