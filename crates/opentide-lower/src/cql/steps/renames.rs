@@ -25,6 +25,8 @@ use super::super::flow::drops::*;
 #[cfg(verus_keep_ghost)]
 use super::super::flow::fields::{fields_of, lemma_assigned, may_put, put_says};
 #[cfg(verus_keep_ghost)]
+use super::super::flow::filters::lemma_sets_elements;
+#[cfg(verus_keep_ghost)]
 use super::super::flow::layouts::{array_of, sets_in};
 #[cfg(verus_keep_ghost)]
 use super::super::flow::sets::{lemma_as_worth, lemma_either, lemma_or_else, or_else};
@@ -47,6 +49,8 @@ use super::super::stages::{Event, Events, rows};
 use super::super::{Flow, Lowerer};
 use super::Field;
 #[cfg(verus_keep_ghost)]
+use super::chain::{between, lemma_drops_keep};
+#[cfg(verus_keep_ghost)]
 use super::drops::{in_array, lemma_columns_of_list, lemma_no_field, no_field};
 #[cfg(verus_keep_ghost)]
 use super::written::pairs_of;
@@ -62,7 +66,9 @@ impl Lowerer<'_> {
         ensures
             final(self).query == old(self).query,
             final(self).plans() == old(self).plans(),
+            final(self).depth == old(self).depth,
             !r ==> *final(flow) == *old(flow),
+            between(*old(flow), *final(flow)),
             r ==> rename_stage(*call) is Some
                 && final(flow).told(final(self).query@, final(self).plans())
                 && final(flow).may() == flow::behind(old(flow).may(), rename_stage(*call)->0),
@@ -122,6 +128,7 @@ impl Lowerer<'_> {
                 flow.told(self.query@, self.plans()),
                 flow.may() == flow::behind(start, each_by(to_each(renaming_of(all.take(next as int))))),
                 flow.cols.layout().lists == layout.lists,
+                between(*old(flow), *flow),
                 forall|i: int| 0 <= i < pairs@.len() ==> can_move(layout, #[trigger] all[i]),
             decreases pairs@.len() - next,
         ))]
@@ -299,6 +306,7 @@ impl Lowerer<'_> {
                 each_by(|g: Ground, x: Event, y: Event| y == without(x, seq![from@])),
             ),
             final(flow).cols.layout().lists == old(flow).cols.layout().lists,
+            between(*old(flow), *final(flow)),
     )]
     #[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
     fn move_field(&self, flow: &mut Flow, at: ByteSpan, from: &str, to: &str) {
@@ -330,7 +338,11 @@ impl Lowerer<'_> {
         }
         proof_with! { Ghost(takes_it) }
         self.forget(flow, at, gone, Vec::new());
-        proof! { lemma_drop_all(sets_in(cols, seq![(to@, number)]), seq![from@]); }
+        proof! {
+            lemma_drop_all(sets_in(cols, seq![(to@, number)]), seq![from@]);
+            lemma_sets_elements(cols, seq![(to@, number)]);
+            lemma_drops_keep(sets_in(cols, seq![(to@, number)]), seq![from@]);
+        }
     }
 }
 

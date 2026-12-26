@@ -1,0 +1,491 @@
+//! The rows that a `keep` of `tail()` has stand newest first. Every order of them
+//! that has the oldest first gives what `tail()` gives too.
+//!
+//! Only ghost code: a normal build has none of it.
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::env::{Env, Table, is_order};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::json as formal;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::keys::as_keys;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::number::cast;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::value::{Key, Order, Record, Text, Value, key, keys, then, turned};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::words::{Dir, Place};
+use vstd::prelude::*;
+
+#[cfg(verus_keep_ghost)]
+use super::super::held::numeral;
+#[cfg(verus_keep_ghost)]
+use super::super::stages::read::columns::rows_asked;
+#[cfg(verus_keep_ghost)]
+use super::super::stages::read::orders::{all_dated, dated, headed, tailed};
+#[cfg(verus_keep_ghost)]
+use super::super::stages::rows::{self, sorted_before, stand};
+#[cfg(verus_keep_ghost)]
+use super::super::stages::{Event, Events, there};
+#[cfg(verus_keep_ghost)]
+use super::sort_page::{
+    keyed, keyed_by_time, lemma_numbers, missing_first, page_order, profiled, texts_first,
+};
+#[cfg(verus_keep_ghost)]
+use super::sort_rows::sorts_said;
+#[cfg(verus_keep_ghost)]
+use super::sorts::{by_sources, seen};
+#[cfg(verus_keep_ghost)]
+use super::ways::{
+    Way, all_of, all_parts, all_values, by_keys, in_columns, in_letters, number_key, parts,
+    values_of,
+};
+#[cfg(verus_keep_ghost)]
+use super::{
+    By, May, Says, Shape, all_alike, arranged, asked, behind, event_of, events, firsts, fit, flows,
+    in_turn, sits,
+};
+#[cfg(verus_keep_ghost)]
+use crate::told::plans::{Ground, Names, table_of};
+#[cfg(verus_keep_ghost)]
+use crate::told::rows::{lemma_sorted_order, lemma_stands_order, stands};
+
+#[cfg(verus_keep_ghost)]
+use super::sort_ends::{lemma_newest, lemma_one_way, other_way, time_key};
+verus! {
+
+/// Keys that are all there, and tie where the two orders agree on a direction,
+/// stand two rows one way round as the other way round stands them swapped.
+proof fn lemma_swapped(p: Seq<(Dir, Place)>, r: Seq<(Dir, Place)>, a: Seq<Key>, b: Seq<Key>, n: nat)
+    requires
+        r.len() == p.len(),
+        a.len() == p.len(),
+        b.len() == p.len(),
+        n <= p.len(),
+        forall|i: int|
+            0 <= i < p.len() ==> !((#[trigger] a[i]) is Missing) && !(b[i] is Missing) && (((
+            p[i].0 is Desc) != (r[i].0 is Desc)) || keys(a[i], b[i]) is Tied),
+    ensures
+        stands(p, a, b, n) == stands(r, b, a, n),
+    decreases n,
+{
+    if n > 0 {
+        lemma_swapped(p, r, a, b, (n - 1) as nat);
+        let i = n - 1;
+        assert(!(a[i] is Missing));
+        let one = seq![(Dir::Asc, Place::Last)];
+        lemma_stands_order(one, seq![a[i]], seq![b[i]], seq![b[i]]);
+        reveal_with_fuel(stands, 2);
+        assert(keys(b[i], a[i]) == turned(keys(a[i], b[i])));
+    }
+}
+
+/// A row whose event is dated and has a time has every part of its key, and ties
+/// with any other such row in the parts that do not turn.
+proof fn lemma_keys_there(
+    g: Ground,
+    s: Shape,
+    field: Text,
+    ways: Seq<Way>,
+    sources: Seq<Says>,
+    timed: bool,
+    a: Record,
+    b: Record,
+)
+    requires
+        field == "@timestamp"@ || field == "@ingesttimestamp"@,
+        ways.len() == 1,
+        sources.len() == 1,
+        sorts_said(s, time_key(field, true), ways, sources, timed),
+        fit(g, s, a),
+        fit(g, s, b),
+        in_columns(ways, a) == seen(sources, asked(g, s.query, s.cols, a)),
+        in_columns(ways, b) == seen(sources, asked(g, s.query, s.cols, b)),
+        dated(field, event_of(g, s.query, s.cols, a)),
+        dated(field, event_of(g, s.query, s.cols, b)),
+        there(rows::time_of(event_of(g, s.query, s.cols, a))),
+        there(rows::time_of(event_of(g, s.query, s.cols, b))),
+    ensures
+        by_keys(ways, false)(g, a, b) == by_keys(ways, true)(g, b, a),
+{
+    hide(fit);
+    hide(event_of);
+    hide(asked);
+    hide(values_of);
+    hide(parts);
+    hide(sorts_said);
+    let e = g.env;
+    let (x, y) = (in_columns(ways, a), in_columns(ways, b));
+    let (p, r) = (all_parts(e, ways, false), all_parts(e, ways, true));
+    let (left, right) = (all_values(e, ways, a), all_values(e, ways, b));
+    lemma_one_way(e, ways, x, false);
+    lemma_one_way(e, ways, y, true);
+    lemma_has_key(g, s, field, ways, sources, timed, a);
+    lemma_has_key(g, s, field, ways, sources, timed, b);
+    let (ka, kb) = (as_keys(left), as_keys(right));
+    lemma_parts_turn(e, ways[0]);
+    assert(x.last() == x[0] && y.last() == y[0]);
+    assert(ka.len() == p.len() && kb.len() == p.len());
+    assert forall|i: int| 0 <= i < p.len() implies !((#[trigger] ka[i]) is Missing) && !(
+    kb[i] is Missing) && (((p[i].0 is Desc) != (r[i].0 is Desc)) || keys(ka[i], kb[i]) is Tied) by {
+        assert(x.last() == x[0] && y.last() == y[0]);
+        if ways[0].2 is Mixed && i == 0 {
+            lemma_stands_order(
+                seq![(Dir::Asc, Place::Last)],
+                seq![ka[0]],
+                seq![ka[0]],
+                seq![ka[0]],
+            );
+            assert(ka[0] == kb[0]);
+            reveal_with_fuel(stands, 2);
+        }
+    }
+    lemma_swapped(p, r, ka, kb, p.len());
+}
+
+/// Turned round, every part of a key goes the other way, but whether it is there.
+proof fn lemma_parts_turn(e: Env, way: Way)
+    ensures
+        parts(e, way, false).len() == parts(e, way, true).len(),
+        forall|i: int|
+            0 <= i < parts(e, way, false).len() && !(way.2 is Mixed && i == 0) ==> ((
+            #[trigger] parts(e, way, false)[i]).0 is Desc) != (parts(e, way, true)[i].0 is Desc),
+{
+}
+
+/// Every value of the key of such a row is there; the first of a mixed one says
+/// only that.
+proof fn lemma_has_key(
+    g: Ground,
+    s: Shape,
+    field: Text,
+    ways: Seq<Way>,
+    sources: Seq<Says>,
+    timed: bool,
+    a: Record,
+)
+    requires
+        field == "@timestamp"@ || field == "@ingesttimestamp"@,
+        ways.len() == 1,
+        sources.len() == 1,
+        sorts_said(s, time_key(field, true), ways, sources, timed),
+        fit(g, s, a),
+        in_columns(ways, a) == seen(sources, asked(g, s.query, s.cols, a)),
+        dated(field, event_of(g, s.query, s.cols, a)),
+        there(rows::time_of(event_of(g, s.query, s.cols, a))),
+    ensures
+        ({
+            let v = values_of(g.env, ways[0], in_columns(ways, a)[0]);
+            &&& v.len() == parts(g.env, ways[0], false).len()
+            &&& forall|i: int| 0 <= i < v.len() ==> !(key(#[trigger] v[i]) is Missing)
+            &&& forall|i: int| 0 <= i < v.len() ==> !(as_keys(v)[i] is Missing)
+            &&& ways[0].2 is Mixed ==> v[0] == Value::Int(1)
+        }),
+{
+    hide(fit);
+    hide(event_of);
+    hide(asked);
+    hide(number_key);
+    hide(in_letters);
+    hide(cast);
+    reveal_strlit("@timestamp");
+    reveal_strlit("@ingesttimestamp");
+    let by = time_key(field, true);
+    let e = event_of(g, s.query, s.cols, a);
+    let x = e(field);
+    assert(rows::time_of(e) == super::super::stages::number_of(x));
+    assert(super::super::stages::read::orders::sortable(by, e));
+    let q = asked(g, s.query, s.cols, a);
+    let has = sources[0](q);
+    assert(in_columns(ways, a)[0] == has);
+    assert(by[0].field == field);
+    if timed {
+        assert(keyed_by_time(by[0], ways[0], has, x));
+        reveal(cast);
+        assert(there(has));
+    } else {
+        assert(keyed(by[0], ways[0], has, x));
+        lemma_numbers(x);
+    }
+}
+
+/// Rows stand in some order of any keys.
+proof fn lemma_some_order(g: Ground, ways: Seq<Way>, rows_of: Table)
+    ensures
+        exists|order: Seq<int>| #[trigger] in_turn(g, by_keys(ways, false), rows_of, order),
+{
+    let n = rows_of.len();
+    let p = all_parts(g.env, ways, false);
+    let key = |i: int| as_keys(all_values(g.env, ways, rows_of[i].row));
+    let cmp = |i: int, j: int| stands(p, key(i), key(j), p.len());
+    let items = Seq::new(n, |i: int| i);
+    let of = |i: int| i;
+    assert forall|a: int, b: int| #[trigger] cmp(b, a) == turned(cmp(a, b)) by {
+        lemma_stands_order(p, key(a), key(b), key(b));
+    }
+    assert forall|a: int, b: int, c: int|
+        !(#[trigger] cmp(a, b) is After) && !(#[trigger] cmp(b, c) is After) implies !(cmp(
+        a,
+        c,
+    ) is After) by {
+        lemma_stands_order(p, key(a), key(b), key(c));
+    }
+    lemma_sorted_order(items, cmp, of);
+    let order = opentide_semantics::function::sorted(items, cmp);
+    assert(is_order(order, n)) by {
+        assert forall|i: int| 0 <= i < n implies 0 <= #[trigger] order[i] < n by {
+            assert(items.contains(order[i]));
+        }
+        assert forall|i: int, j: int| 0 <= i < j < n implies #[trigger] order[i]
+            != #[trigger] order[j] by {
+            assert(of(order[i]) != of(order[j]));
+        }
+    }
+    assert(in_turn(g, by_keys(ways, false), rows_of, order)) by {
+        assert forall|i: int, j: int| 0 <= i < j < order.len() implies by_keys(ways, false)(
+            g,
+            rows_of[#[trigger] order[i]].row,
+            rows_of[#[trigger] order[j]].row,
+        ) by {
+            assert(!(cmp(order[i], order[j]) is After));
+        }
+    }
+}
+
+/// The rows that a `keep` of the newest has, which stand newest first, give what
+/// `tail()` gives in every order that has the oldest first.
+pub(in crate::cql) proof fn lemma_either_way(
+    j: formal::Json,
+    names: Names,
+    s: Shape,
+    field: Text,
+    ways: Seq<Way>,
+    sources: Seq<Says>,
+    timed: bool,
+    may: May,
+    limit: nat,
+)
+    requires
+        field == "@timestamp"@ || field == "@ingesttimestamp"@,
+        ways.len() == 1,
+        sources.len() == 1,
+        sorts_said(s, time_key(field, true), ways, sources, timed),
+        s.by == by_keys(ways, true),
+        forall|g: Ground, row: Record| #[trigger]
+            (s.also)(g, row) ==> in_columns(ways, row) == seen(
+                sources,
+                asked(g, s.query, s.cols, row),
+            ),
+        flows(
+            j,
+            names,
+            s,
+            behind(may, firsts(page_order(time_key(field, false), other_way(ways)), limit)),
+        ),
+    ensures
+        flows(j, names, Shape { by: by_keys(ways, false), ..s }, behind(may, tailed(field, limit))),
+{
+    let kept = behind(may, firsts(page_order(time_key(field, false), other_way(ways)), limit));
+    let t = Shape { by: by_keys(ways, false), ..s };
+    let out = behind(may, tailed(field, limit));
+    assert forall|g: Ground, rows_of: Table| #[trigger] sits(g, s, kept, rows_of) implies sits(
+        g,
+        t,
+        out,
+        rows_of,
+    ) by {
+        assert forall|i: int| 0 <= i < rows_of.len() implies fit(
+            g,
+            t,
+            (#[trigger] rows_of[i]).row,
+        ) by {
+            assert(fit(g, s, rows_of[i].row));
+        }
+        lemma_some_order(g, ways, rows_of);
+        assert forall|order: Seq<int>| #[trigger] in_turn(g, t.by, rows_of, order) implies out(
+            g,
+            arranged(events(g, t, rows_of), order),
+        ) by {
+            lemma_one_order(g, s, field, ways, sources, timed, may, limit, rows_of, order);
+            assert(events(g, t, rows_of) =~= events(g, s, rows_of));
+        }
+        let first = choose|d: Seq<int>| #[trigger] in_turn(g, by_keys(ways, false), rows_of, d);
+        assert(in_turn(g, t.by, rows_of, first));
+        assert(sits(g, t, out, rows_of));
+    }
+    reveal(table_of);
+}
+
+/// The same of one table and one order.
+proof fn lemma_one_order(
+    g: Ground,
+    s: Shape,
+    field: Text,
+    ways: Seq<Way>,
+    sources: Seq<Says>,
+    timed: bool,
+    may: May,
+    limit: nat,
+    rows_of: Table,
+    order: Seq<int>,
+)
+    requires
+        field == "@timestamp"@ || field == "@ingesttimestamp"@,
+        ways.len() == 1,
+        sources.len() == 1,
+        sorts_said(s, time_key(field, true), ways, sources, timed),
+        s.by == by_keys(ways, true),
+        forall|g: Ground, row: Record| #[trigger]
+            (s.also)(g, row) ==> in_columns(ways, row) == seen(
+                sources,
+                asked(g, s.query, s.cols, row),
+            ),
+        sits(
+            g,
+            s,
+            behind(may, firsts(page_order(time_key(field, false), other_way(ways)), limit)),
+            rows_of,
+        ),
+        in_turn(g, by_keys(ways, false), rows_of, order),
+    ensures
+        behind(may, tailed(field, limit))(g, arranged(events(g, s, rows_of), order)),
+{
+    let turn = other_way(ways);
+    let first = firsts(page_order(time_key(field, false), turn), limit);
+    let kept = behind(may, first);
+    let stage = tailed(field, limit);
+    let all = events(g, s, rows_of);
+    let after = arranged(all, order);
+    let found = choose|d: Seq<int>| #[trigger] in_turn(g, s.by, rows_of, d);
+    let shown = arranged(all, found);
+    assert(kept(g, shown));
+    let (before, made) = choose|before: Events, made: Events| #[trigger]
+        may(g, before) && #[trigger] first(g, before, made) && all_alike(made, shown);
+    assert(all_alike(after, after));
+    if !(all_dated(field, before) && rows::all_timed(before)) {
+        assert(stage(g, before, after));
+        assert(behind(may, stage)(g, after));
+        return;
+    }
+    lemma_rows_dated(g, s, field, turn, limit, before, made, rows_of, found);
+    let n = rows_of.len();
+    let back = order.reverse();
+    assert(order.len() == n);
+    assert(in_turn(g, s.by, rows_of, back)) by {
+        assert(is_order(back, n)) by {
+            assert forall|i: int| 0 <= i < n implies 0 <= #[trigger] back[i] < n by {
+                assert(back[i] == order[n - 1 - i]);
+            }
+            assert forall|i: int, k: int| 0 <= i < k < n implies #[trigger] back[i]
+                != #[trigger] back[k] by {
+                assert(back[i] == order[n - 1 - i] && back[k] == order[n - 1 - k]);
+                assert(order[n - 1 - k] != order[n - 1 - i]);
+            }
+        }
+        assert forall|i: int, k: int| 0 <= i < k < back.len() implies (s.by)(
+            g,
+            rows_of[#[trigger] back[i]].row,
+            rows_of[#[trigger] back[k]].row,
+        ) by {
+            let (x, y) = (order[n - 1 - k], order[n - 1 - i]);
+            assert(back[i] == y && back[k] == x);
+            assert(0 <= x < n && 0 <= y < n);
+            let (a, b) = (rows_of[x].row, rows_of[y].row);
+            assert(by_keys(ways, false)(g, a, b));
+            assert(fit(g, s, a) && fit(g, s, b));
+            assert((s.also)(g, a) && (s.also)(g, b));
+            assert(dated(field, all[x]) && there(rows::time_of(all[x])));
+            assert(dated(field, all[y]) && there(rows::time_of(all[y])));
+            lemma_keys_there(g, s, field, ways, sources, timed, a, b);
+        }
+    }
+    let other = arranged(all, back);
+    assert(kept(g, other));
+    let (earlier, newest) = choose|earlier: Events, newest: Events| #[trigger]
+        may(g, earlier) && #[trigger] first(g, earlier, newest) && all_alike(newest, other);
+    if !(all_dated(field, earlier) && rows::all_timed(earlier)) {
+        assert(stage(g, earlier, after));
+        assert(behind(may, stage)(g, after));
+        return;
+    }
+    lemma_newest(g, field, turn, limit, earlier, newest);
+    let oldest = newest.reverse();
+    assert(stage(g, earlier, oldest)) by {
+        assert(rows::newest_of(earlier, limit, newest));
+        assert(rows::tail(rows_asked(g), earlier, limit, oldest));
+    }
+    assert(all_alike(oldest, after)) by {
+        assert(newest.len() == n);
+        assert forall|i: int| 0 <= i < n implies super::alike(#[trigger] oldest[i], after[i]) by {
+            let k = n - 1 - i;
+            assert(super::alike(newest[k], other[k]));
+            assert(oldest[i] == newest[k]);
+            assert(other[k] == all[back[k]]);
+            assert(back[k] == order[i]);
+        }
+    }
+    assert(behind(may, stage)(g, after));
+}
+
+/// Where what a `keep` chose from is dated and timed, so is the event of each row.
+proof fn lemma_rows_dated(
+    g: Ground,
+    s: Shape,
+    field: Text,
+    ways: Seq<Way>,
+    limit: nat,
+    before: Events,
+    made: Events,
+    rows_of: Table,
+    found: Seq<int>,
+)
+    requires
+        field == "@timestamp"@ || field == "@ingesttimestamp"@,
+        firsts(page_order(time_key(field, false), ways), limit)(g, before, made),
+        all_dated(field, before),
+        rows::all_timed(before),
+        all_alike(made, arranged(events(g, s, rows_of), found)),
+        is_order(found, rows_of.len()),
+    ensures
+        forall|x: int|
+            0 <= x < rows_of.len() ==> dated(field, #[trigger] events(g, s, rows_of)[x]) && there(
+                rows::time_of(events(g, s, rows_of)[x]),
+            ),
+{
+    reveal_strlit("@timestamp");
+    reveal_strlit("@ingesttimestamp");
+    let all = events(g, s, rows_of);
+    let shown = arranged(all, found);
+    let n = rows_of.len();
+    let is = page_order(time_key(field, false), ways);
+    let one = |a: Event, b: Event| is(g, a, b);
+    assert(rows::first_of(before, one, limit, made));
+    let order = choose|order: Seq<int>|
+        #![trigger is_order(order, before.len())]
+        {
+            &&& is_order(order, before.len())
+            &&& forall|i: int, j: int|
+                0 <= i < j < order.len() ==> one(
+                    before[#[trigger] order[i]],
+                    before[#[trigger] order[j]],
+                )
+            &&& made =~= Seq::new(rows::fewer(limit, before.len()), |i: int| before[order[i]])
+        };
+    assert forall|x: int| 0 <= x < n implies dated(field, #[trigger] all[x]) && there(
+        rows::time_of(all[x]),
+    ) by {
+        super::orders::lemma_order_has(found, n, x);
+        let k = choose|k: int| 0 <= k < found.len() && found[k] == x;
+        assert(made.len() == shown.len());
+        assert(super::alike(made[k], shown[k]));
+        assert(shown[k] == all[x]);
+        let from = order[k];
+        assert(0 <= from < before.len());
+        assert(made[k] == before[from]);
+        assert(dated(field, before[from]));
+        assert(there(rows::time_of(before[from])));
+        assert(before[from]("@timestamp"@) == all[x]("@timestamp"@));
+        assert(before[from]("@ingesttimestamp"@) == all[x]("@ingesttimestamp"@));
+    }
+}
+
+} // verus!

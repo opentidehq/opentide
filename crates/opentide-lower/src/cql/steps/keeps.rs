@@ -38,6 +38,8 @@ use super::super::names::texts_of;
 use super::super::stages::read::columns::*;
 use super::super::{Columns, Event, Flow, Lowerer};
 #[cfg(verus_keep_ghost)]
+use super::chain::between;
+#[cfg(verus_keep_ghost)]
 use super::drops::lemma_columns_of_list;
 use super::written::{all_of, names_written};
 
@@ -63,6 +65,7 @@ impl Lowerer<'_> {
             final(flow).told(self.query@, self.plans()),
             final(flow).may() == flow::behind(old(flow).may(), selects(texts_of(names@))),
             final(flow).cols.layout().lists == Set::<Text>::empty(),
+            final(flow).cols.layout().elements == old(flow).cols.layout().elements,
             final(flow).cols.kept().1 == old(flow).cols.kept().1,
             final(flow).cols.kept().2 == old(flow).cols.kept().2,
     )]
@@ -328,7 +331,9 @@ impl Lowerer<'_> {
         ensures
             final(self).query == old(self).query,
             final(self).plans() == old(self).plans(),
+            final(self).depth == old(self).depth,
             !r ==> *final(flow) == *old(flow),
+            between(*old(flow), *final(flow)),
             r ==> select_stage(*call) is Some
                 && final(flow).told(final(self).query@, final(self).plans())
                 && final(flow).may() == flow::behind(old(flow).may(), select_stage(*call)->0),

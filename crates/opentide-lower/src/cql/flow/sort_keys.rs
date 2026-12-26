@@ -44,12 +44,19 @@ pub(in crate::cql) open spec fn timed(cols: Layout, field: Text) -> bool {
     field == "@timestamp"@ && !cols.made.contains(column_of("@timestamp"@)) && !cols.no_time
 }
 
+/// Whether a key is ordered by that column: the last one, of a field read as a
+/// number. The column is finer than the field, which is in milliseconds, so it may
+/// not tie where a later key would decide.
+pub(in crate::cql) open spec fn timed_key(cols: Layout, by: Named, last: bool) -> bool {
+    last && by.number && timed(cols, by.field@)
+}
+
 /// What a key is ordered by: the time of the event, or what the field holds.
-pub(in crate::cql) open spec fn source_of(cols: Layout, name: Text) -> Says {
-    if timed(cols, name) {
+pub(in crate::cql) open spec fn source_of(cols: Layout, by: Named, last: bool) -> Says {
+    if timed_key(cols, by, last) {
         |q: Asked| read(q, "$time"@)
     } else {
-        |q: Asked| field(q, name)
+        |q: Asked| field(q, by.field@)
     }
 }
 
@@ -68,17 +75,18 @@ pub(in crate::cql) open spec fn key_of(
     by: Named,
     way: Way,
     source: Says,
+    last: bool,
 ) -> bool {
-    &&& way.0 == "$time"@ <==> timed(cols, by.field@)
+    &&& way.0 == "$time"@ <==> timed_key(cols, by, last)
     &&& plain_column(way.0)
     &&& way.1 == by.descending
-    &&& way.3 == (timed(cols, by.field@) || present.contains(by.field@))
-    &&& timed(cols, by.field@) ==> way.2 is AsTheyAre
-    &&& way.2 is AsTheyAre && !timed(cols, by.field@) ==> by.number && forall|q: Asked|
+    &&& way.3 == (timed_key(cols, by, last) || present.contains(by.field@))
+    &&& timed_key(cols, by, last) ==> way.2 is AsTheyAre
+    &&& way.2 is AsTheyAre && !timed_key(cols, by, last) ==> by.number && forall|q: Asked|
         q.cols == cols ==> #[trigger] is_number(q, by.field@)
     &&& way.2 is Mixed ==> by.number
     &&& way.2 is Texts ==> !by.number
-    &&& source == source_of(cols, by.field@)
+    &&& source == source_of(cols, by, last)
 }
 
 /// The same of all keys, one by one.
@@ -92,7 +100,14 @@ pub(in crate::cql) open spec fn keys_of(
     &&& ways.len() == by.len()
     &&& sources.len() == by.len()
     &&& forall|k: int|
-        0 <= k < by.len() ==> key_of(cols, present, by[k], #[trigger] ways[k], sources[k])
+        0 <= k < by.len() ==> key_of(
+            cols,
+            present,
+            by[k],
+            #[trigger] ways[k],
+            sources[k],
+            k == by.len() - 1,
+        )
 }
 
 /// What holds of the columns of the keys made so far: those that are set, and that of
@@ -204,15 +219,16 @@ pub(in crate::cql) proof fn lemma_reads_field(
     query: Text,
     cols: Layout,
     term: Term,
-    name: Text,
+    by: Named,
+    last: bool,
 )
     requires
-        !timed(cols, name),
-        worth_there(names, query, cols, term, |q: Asked| field(q, name)),
+        !timed_key(cols, by, last),
+        worth_there(names, query, cols, term, |q: Asked| field(q, by.field@)),
     ensures
-        worth_there(names, query, cols, term, source_of(cols, name)),
+        worth_there(names, query, cols, term, source_of(cols, by, last)),
 {
-    assert(source_of(cols, name) =~= (|q: Asked| field(q, name)));
+    assert(source_of(cols, by, last) =~= (|q: Asked| field(q, by.field@)));
 }
 
 /// The term of the column of the time has what a field ordered by it is ordered by.
@@ -221,17 +237,18 @@ pub(in crate::cql) proof fn lemma_reads_time(
     query: Text,
     cols: Layout,
     term: Term,
-    name: Text,
+    by: Named,
+    last: bool,
 )
     requires
-        timed(cols, name),
+        timed_key(cols, by, last),
         forall|x: means::Term| #[trigger]
             says_term(term.formal(), x) ==> x == means::Term::Field("$time"@, None),
     ensures
-        worth_there(names, query, cols, term, source_of(cols, name)),
+        worth_there(names, query, cols, term, source_of(cols, by, last)),
 {
     lemma_column_worth(names, query, cols, term, "$time"@);
-    let source = source_of(cols, name);
+    let source = source_of(cols, by, last);
     assert forall|w: World, here: Scope|
         has_plans(w, names) && #[trigger] sound(
             ground(w),

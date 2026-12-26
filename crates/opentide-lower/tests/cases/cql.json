@@ -7808,6 +7808,150 @@
   ]
  },
  {
+  "name": "a sort by number tells the largest whole number from the one past it",
+  "query": "sort(n, order=asc, limit=1)",
+  "covers": [
+   "function::sort"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-sort.html",
+  "events": [
+   {
+    "fields": {
+     "n": "9223372036854775808"
+    }
+   },
+   {
+    "fields": {
+     "n": "9223372036854775807"
+    }
+   }
+  ],
+  "ids": [
+   "b"
+  ]
+ },
+ {
+  "name": "reverse=true sorts the greatest first",
+  "query": "sort(n, reverse=true, limit=1)",
+  "covers": [
+   "function::sort"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-sort.html",
+  "events": [
+   {
+    "fields": {
+     "n": "1"
+    }
+   },
+   {
+    "fields": {
+     "n": "2"
+    }
+   }
+  ],
+  "ids": [
+   "b"
+  ]
+ },
+ {
+  "name": "reverse=false sorts the least first",
+  "query": "sort(n, reverse=false, limit=1)",
+  "covers": [
+   "function::sort"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-sort.html",
+  "events": [
+   {
+    "fields": {
+     "n": "2"
+    }
+   },
+   {
+    "fields": {
+     "n": "1"
+    }
+   }
+  ],
+  "ids": [
+   "b"
+  ]
+ },
+ {
+  "name": "a sort field quoted in backticks is the field",
+  "query": "sort(\"`n`\", order=asc, limit=1)",
+  "covers": [
+   "function::sort"
+  ],
+  "says": "hand",
+  "source": "backticks quote the name of a field, and are no part of it; https://library.humio.com/crowdstrike-query-language/syntax-fields.html",
+  "events": [
+   {
+    "fields": {
+     "n": "2"
+    }
+   },
+   {
+    "fields": {
+     "n": "1"
+    }
+   }
+  ],
+  "ids": [
+   "b"
+  ]
+ },
+ {
+  "name": "a table column quoted in backticks is the field",
+  "query": "table([\"`n`\"], limit=1)",
+  "covers": [
+   "function::table"
+  ],
+  "says": "hand",
+  "source": "backticks quote the name of a field, and are no part of it; https://library.humio.com/crowdstrike-query-language/syntax-fields.html",
+  "events": [
+   {
+    "fields": {
+     "n": "1",
+     "m": "2"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "n": "1"
+   }
+  ]
+ },
+ {
+  "name": "a sort by time and then another field takes events of one millisecond as one time",
+  "query": "sort([@timestamp, n], order=asc, limit=1)",
+  "covers": [
+   "function::sort"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/syntax-fields.html",
+  "events": [
+   {
+    "time": "2026-01-01T00:00:01.000000002Z",
+    "fields": {
+     "n": "1"
+    }
+   },
+   {
+    "time": "2026-01-01T00:00:01.000000001Z",
+    "fields": {
+     "n": "2"
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
   "name": "a sort by number takes the next field where two numbers are equal",
   "query": "sort([n, m], order=asc, limit=1)",
   "covers": [
@@ -16822,5 +16966,190 @@
   "ids": [
    "a"
   ]
+ },
+ {
+  "name": "a function without a value leaves the field its name has",
+  "query": "math:abs(x) | _abs=keep",
+  "covers": [
+   "function::math:abs"
+  ],
+  "says": "hand",
+  "source": "an assignment with no value leaves the field unchanged; https://library.humio.com/crowdstrike-query-language/functions-eval.html",
+  "events": [
+   {
+    "fields": {
+     "x": "abc",
+     "_abs": "keep"
+    }
+   },
+   {
+    "fields": {
+     "x": "-3",
+     "_abs": "keep"
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "a count under a name with a dollar is read by it",
+  "query": "count(as=\"$x\") | \"$x\">1",
+  "covers": [
+   "function::count"
+  ],
+  "says": "hand",
+  "source": "`as` names the field of the result, whatever it starts with; a module writes a `$` that starts a field twice; https://library.humio.com/crowdstrike-query-language/functions-count.html",
+  "events": [
+   {
+    "fields": {
+     "u": "a"
+    }
+   },
+   {
+    "fields": {
+     "u": "b"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "$$x": 2
+   }
+  ]
+ },
+ {
+  "name": "the flags of a field named in backticks",
+  "query": "bitfield:extractFlags(field=\"`f`\", output=[[0,a]]) | table([f, a])",
+  "covers": [
+   "function::bitfield:extractFlags"
+  ],
+  "says": "hand",
+  "source": "backticks quote a name and are no part of it; https://library.humio.com/crowdstrike-query-language/syntax-array.html. The flags are not read by that name, so it is a box",
+  "events": [
+   {
+    "fields": {
+     "f": "1"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "f": "1",
+    "a": "?"
+   }
+  ],
+  "environment": {
+   "boxes": {
+    "bitfield:extractFlags": {
+     "else": {
+      "a": "?"
+     }
+    }
+   }
+  }
+ },
+ {
+  "name": "parseFixedWidth() writes a column whose name begins with a dollar",
+  "query": "parseFixedWidth(field=x, columns=[\"$a\", b], widths=[1,1]) | table([\"$a\", b])",
+  "covers": [
+   "function::parseFixedWidth"
+  ],
+  "says": "hand",
+  "source": "a column is a field of that name, and a module writes the name `$a` as `$$a`; https://library.humio.com/crowdstrike-query-language/functions-parsefixedwidth.html",
+  "events": [
+   {
+    "fields": {
+     "x": "12"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "$$a": "1",
+    "b": "2"
+   }
+  ]
+ },
+ {
+  "name": "a parameter as a field whose name is in backticks",
+  "query": "beta:param(parameter=p, as=\"`x`\") | table([x])",
+  "covers": [
+   "function::beta:param"
+  ],
+  "says": "hand",
+  "source": "backticks quote a name and are no part of it; https://library.humio.com/crowdstrike-query-language/functions-beta-param.html",
+  "events": [
+   {
+    "fields": {}
+   }
+  ],
+  "rows": [
+   {
+    "x": "v"
+   }
+  ],
+  "environment": {
+   "open": {
+    "cql:parameter_value": {
+     "value": "v"
+    }
+   }
+  }
+ },
+ {
+  "name": "a parameter as a field whose name begins with a dollar",
+  "query": "beta:param(parameter=p, as=\"$x\") | table([\"$x\"])",
+  "covers": [
+   "function::beta:param"
+  ],
+  "says": "hand",
+  "source": "a module writes the name `$x` as `$$x`; https://library.humio.com/crowdstrike-query-language/functions-beta-param.html",
+  "events": [
+   {
+    "fields": {}
+   }
+  ],
+  "rows": [
+   {
+    "$$x": "v"
+   }
+  ],
+  "environment": {
+   "open": {
+    "cql:parameter_value": {
+     "value": "v"
+    }
+   }
+  }
+ },
+ {
+  "name": "a parameter without a value leaves the field",
+  "query": "beta:param(parameter=p, as=x) | table([x])",
+  "covers": [
+   "function::beta:param"
+  ],
+  "says": "hand",
+  "source": "an assignment of no value leaves the field; https://library.humio.com/crowdstrike-query-language/functions-beta-param.html",
+  "events": [
+   {
+    "fields": {
+     "x": "old"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "x": "old"
+   }
+  ],
+  "environment": {
+   "open": {
+    "cql:parameter_value": {
+     "value": null
+    }
+   }
+  }
  }
 ]

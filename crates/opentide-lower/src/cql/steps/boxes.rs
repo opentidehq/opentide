@@ -28,12 +28,16 @@ use super::super::flow::ways::{columns, lemma_by_keys};
 #[cfg(verus_keep_ghost)]
 use super::super::flow::{self, Shape, a_row, answers_rows, fit};
 #[cfg(verus_keep_ghost)]
-use super::super::meaning::{Layout, column_of};
+use super::super::meaning::{Layout, column_of, last_open};
 #[cfg(verus_keep_ghost)]
 use super::super::stages::read::boxes::{any_events, left_open};
+#[cfg(verus_keep_ghost)]
+use super::super::stages::read::calls::writable;
 use super::super::{Columns, Event, Flow, Lowerer};
 #[cfg(verus_keep_ghost)]
 use super::super::{all_there, shape_of};
+#[cfg(verus_keep_ghost)]
+use super::chain::between;
 
 verus! {
 
@@ -51,8 +55,32 @@ pub open spec fn after_any(cols: Layout) -> Layout {
     }
 }
 
-/// The names that a column can be written under: what `settable` answers.
-pub uninterp spec fn writable(cols: Layout, name: Text) -> bool;
+/// The last `[` of a name is one of its characters.
+proof fn lemma_last_open(name: Text)
+    ensures
+        last_open(name) >= 0 ==> last_open(name) < name.len() && name[last_open(name)] == '[',
+    decreases name.len(),
+{
+    if name.len() > 0 && name.last() != '[' {
+        lemma_last_open(name.drop_last());
+    }
+}
+
+/// A name that can be written is one that a field can be set under.
+pub proof fn lemma_writable_set(cols: Layout, name: Text)
+    requires
+        writable(cols, name),
+    ensures
+        can_set(cols, name),
+{
+    lemma_last_open(name);
+    assert(name.take(name.len() as int) =~= name);
+    assert(!cols.lists.contains(column_of(name.take(name.len() as int))));
+    let at = last_open(name);
+    if at >= 0 {
+        assert(!cols.lists.contains(column_of(name.take(at))));
+    }
+}
 
 /// Some names as the meaning writes them.
 pub open spec fn names_in(of: Seq<String>) -> Seq<Text> {
@@ -246,6 +274,7 @@ impl<'q> Lowerer<'q> {
             exists|rows: BoxRows, fields: Option<Set<Text>>|
                 final(flow).may() == flow::behind(old(flow).may(), #[trigger] left_open(rows, fields)),
             final(flow).cols.layout().elements == Map::<Seq<char>, Seq<char>>::empty(),
+            between(*old(flow), *final(flow)),
     )]
     pub(in crate::cql) fn box_call(&mut self, call: &Call, flow: &mut Flow, at: ByteSpan) {
         let of = self.signed(call, &flow.cols);
@@ -282,6 +311,7 @@ impl<'q> Lowerer<'q> {
             final(flow).may() == flow::behind(old(flow).may(), left_open(rows, fields_in(sets))),
             final(flow).cols.layout().elements == Map::<Seq<char>, Seq<char>>::empty(),
             final(flow).aggregated == old(flow).aggregated,
+            between(*old(flow), *final(flow)),
     )]
     fn row_box(
         &self,
@@ -482,15 +512,19 @@ fn aggregate_call(call: &Call) -> bool {
 }
 
 /// Whether a field can be written: it is no part of an array that is one column.
-/// Another proof is to say which names those are.
-#[verus_verify(external_body)]
 #[verus_spec(r =>
     ensures
         r == writable(cols.layout(), name@),
         r ==> can_set(cols.layout(), name@),
 )]
 pub(super) fn settable(cols: &Columns, name: &str) -> bool {
-    cols.free(name)
+    let r = cols.free(name);
+    proof! {
+        if r {
+            lemma_writable_set(cols.layout(), name@);
+        }
+    }
+    r
 }
 
 #[verus_verify]

@@ -36,13 +36,29 @@ use super::{Flow, Lowerer};
 
 mod assigns;
 mod boxes;
+#[cfg(verus_keep_ghost)]
+pub(super) use boxes::lemma_writable_set;
+mod calls;
+pub(in crate::cql) use calls::bind_field;
+#[cfg(verus_keep_ghost)]
+pub(super) use filters::named_groups;
 mod chain;
 mod defaults;
 mod drops;
+mod fields;
 mod filters;
+mod folds;
 mod keeps;
 mod renames;
-mod written;
+pub(super) mod sorts;
+pub(super) mod written;
+
+#[cfg(verus_keep_ghost)]
+pub(super) use chain::staged;
+pub(super) use fields::{all_free, by_bit, flags_given, own_names_all, widths_given};
+#[cfg(verus_keep_ghost)]
+pub(super) use fields::{as_flags, as_widths, flag_open};
+pub(super) use written::{each_once, given, names_written, switched, text_written};
 
 /// A field that a stage sets.
 #[verus_verify]
@@ -174,6 +190,8 @@ impl Lowerer<'_> {
         ensures
             final(flow).told(self.query@, self.plans()),
             final(flow).may() == flow::behind(old(flow).may(), each_by(assigns(name@, says))),
+            final(flow).cols.kept().1 == old(flow).cols.kept().1,
+            final(flow).cols.layout().elements == old(flow).cols.layout().elements,
     )]
     pub(super) fn set(&self, flow: &mut Flow, at: ByteSpan, name: &str, value: Term, number: bool) {
         let mut number = number;
@@ -226,5 +244,6 @@ impl Lowerer<'_> {
         }
         proof_with! { Ghost(flow::fields::alone(is)), Ghost(assigns(name@, says)) }
         self.put(flow, at, fields, own);
+        proof! { flow::filters::lemma_sets_elements(cols, fields_of(seq![one])); }
     }
 }

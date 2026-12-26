@@ -109,6 +109,9 @@ impl Lowerer<'_> {
                     (cond, filter)
                 }
                 Stage::Not(call) => {
+                    if keeps_all(call) {
+                        return None;
+                    }
                     let cond = self.call_test(call, cols)?;
                     let inner = self.at(cond.test, call.at);
                     let settled = self.at(Predicate::settle(inner), call.at);
@@ -148,7 +151,7 @@ impl Lowerer<'_> {
             Stage::Call(call) => Some(call.clone()),
             Stage::Into(field, Called::Plain(call)) => {
                 let mut call = call.clone();
-                super::call::bind_field(&mut call, field.clone(), self.query);
+                super::steps::bind_field(&mut call, field.clone(), self.query);
                 Some(call)
             }
             _ => None,
@@ -246,12 +249,15 @@ impl Lowerer<'_> {
             }
             Guard::Call(Called::Plain(call)) => {
                 let mut call = call.clone();
-                super::call::bind_field(&mut call, field.clone(), self.query);
+                super::steps::bind_field(&mut call, field.clone(), self.query);
                 self.call_test(&call, cols)?
             }
             Guard::Call(Called::Not(_, call)) => {
                 let mut call = call.clone();
-                super::call::bind_field(&mut call, field.clone(), self.query);
+                super::steps::bind_field(&mut call, field.clone(), self.query);
+                if keeps_all(&call) {
+                    return None;
+                }
                 let cond = self.call_test(&call, cols)?;
                 let inner = self.at(cond.test, call.at);
                 let settled = self.at(Predicate::settle(inner), call.at);
@@ -337,7 +343,15 @@ impl Lowerer<'_> {
         }
         self.depth -= 1;
         flow.plan = self.at(Plan::union(arms), at);
-        merge(&mut flow.cols, &columns);
+        self.merged(flow, &columns, at);
+    }
+
+    /// The columns after the branches. Where a name is an array in one and not in
+    /// another, what is behind them is not lowered.
+    fn merged(&mut self, flow: &mut Flow, columns: &[Columns], at: ByteSpan) {
+        if !merge(&mut flow.cols, columns) {
+            self.opaque(flow, at, "case", Why::Unsupported);
+        }
     }
 
     /// The plan of branches with a stage that leaves rows out: each reads the
@@ -373,8 +387,17 @@ impl Lowerer<'_> {
         }
         self.depth -= 1;
         flow.plan = self.at(Plan::union(arms), at);
-        merge(&mut flow.cols, &columns);
+        self.merged(flow, &columns, at);
     }
+}
+
+/// Whether a call is a `regex()` that may keep every event: "No page says what `!`
+/// makes of" one, so no branch turns it.
+fn keeps_all(call: &Call) -> bool {
+    call.name == "regex"
+        && call
+            .get("strict")
+            .is_some_and(|strict| strict.literal().as_deref() != Some("true"))
 }
 
 /// The number of a branch.
@@ -382,28 +405,26 @@ fn number_of(branch: usize) -> Constant {
     Constant::Int(i64::try_from(branch).unwrap_or(i64::MAX))
 }
 
-/// The columns after the branches: a name is a number only if every branch
-/// that writes it makes one.
-fn merge(into: &mut Columns, arms: &[Columns]) {
+/// The columns after the branches: a name is a number, and every row has it, only
+/// where that is so of every branch. Whether each name that is an array in one
+/// branch is one in all of them: a column cannot be both.
+fn merge(into: &mut Columns, arms: &[Columns]) -> bool {
     into.made = Names::new();
     into.lists = Names::new();
-    let mut numbers = Names::new();
-    let mut others = Names::new();
     for arm in arms {
         into.made.extend(arm.made.list());
         into.lists.extend(arm.lists.list());
-        numbers.extend(arm.numbers.list());
-        for name in arm.made.list() {
-            if !arm.numbers.contains(name) {
-                others.insert(name.clone());
-            }
-        }
         into.changed |= arm.changed;
         into.no_time |= arm.no_time;
     }
-    for name in others.list() {
-        numbers.remove(name);
+    if let Some((first, rest)) = arms.split_first() {
+        into.numbers = first.numbers.clone();
+        into.present = first.present.clone();
+        for arm in rest {
+            into.numbers.keep(&arm.numbers);
+            into.present.keep(&arm.present);
+        }
     }
-    into.numbers = numbers;
     into.unsorted();
+    arms.iter().all(|arm| into.lists.all_in(&arm.lists))
 }

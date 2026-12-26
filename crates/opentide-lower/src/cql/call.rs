@@ -5,10 +5,9 @@
 
 use opentide_core::ByteSpan;
 use opentide_cql::catalog::Function;
-use opentide_cql::reading::{Arg, Call, Called, Given, Kind};
+use opentide_cql::reading::{Arg, Call, Kind};
 use opentide_mir::Kind as Is;
 
-use crate::esql::value::stored;
 use crate::form::{Argument, Boxed, Choice, Constant, From, Op, Plan, Predicate, Term, Why, under};
 use crate::profile::{Lowers, Signature};
 use crate::words::{BoxRows, Case, Truth, Wildcards};
@@ -23,212 +22,6 @@ const URL_PARTS: [&str; 8] = [
 ];
 
 impl Lowerer<'_> {
-    /// A function as a stage.
-    pub(super) fn call_step(
-        &mut self,
-        call: &Call,
-        field: Option<&Arg>,
-        flow: &mut Flow,
-        at: ByteSpan,
-    ) {
-        let mut call = call.clone();
-        if let Some(field) = field {
-            bind_field(&mut call, field.clone(), self.query);
-        }
-        self.run(&call, flow, at);
-    }
-
-    /// `!f(...)`, the call saying that it is negated. `!f()` is where the `!`
-    /// is, `written`, also after `field =~`.
-    pub(super) fn negated_step(
-        &mut self,
-        call: &Call,
-        written: ByteSpan,
-        field: Option<&Arg>,
-        flow: &mut Flow,
-        at: ByteSpan,
-    ) {
-        let mut call = call.clone();
-        if let Some(field) = field {
-            bind_field(&mut call, field.clone(), self.query);
-        }
-        match call.name.as_str() {
-            "match" => return self.match_table(&call, flow, at, Some(written)),
-            "matchAsArray" => return self.match_array(&call, flow, at, Some(written)),
-            "selfJoinFilter" => {
-                return self.self_join_filter(&call, flow, at, Some(written));
-            }
-            "join" if self.joined(&call, flow, at, Some(written)) => return,
-            _ => {}
-        }
-        match self.call_test(&call, &flow.cols) {
-            Some(cond) => {
-                let inner = self.at(cond.test, call.at);
-                let settled = self.at(Predicate::settle(inner), call.at);
-                let not = self.at(Predicate::not(settled), written);
-                self.node(flow, at, |plan| plan.filter(not));
-            }
-            None => self.box_call(&call, flow, at),
-        }
-    }
-
-    /// `field =~ f(...)`.
-    pub(super) fn shorthand_step(
-        &mut self,
-        field: &Arg,
-        called: &Called,
-        flow: &mut Flow,
-        at: ByteSpan,
-    ) {
-        match called {
-            Called::Plain(call) => self.call_step(call, Some(field), flow, at),
-            Called::Not(written, call) => {
-                self.negated_step(call, *written, Some(field), flow, at);
-            }
-            Called::Broken => self.opaque(flow, at, "=~", Why::Unsupported),
-        }
-    }
-
-    /// A call, its arguments bound.
-    pub(super) fn run(&mut self, call: &Call, flow: &mut Flow, at: ByteSpan) {
-        if !call.known {
-            let of = self.signature_box(call, Why::Unresolved, &flow.cols);
-            return self.boxed_step(flow, at, of, BoxRows::Any);
-        }
-        if self.writes_list(call, &flow.cols) {
-            let of = self.signature_box(call, Why::Unsupported, &flow.cols);
-            return self.boxed_step(flow, at, of, BoxRows::Any);
-        }
-        match call.name.as_str() {
-            "count" | "sum" | "avg" | "min" | "max" | "range" | "stdDev" | "percentile"
-            | "collect" | "selectLast" | "selectFromMax" | "selectFromMin" | "stats"
-            | "percentage" | "array:union" => {
-                self.stats_step(call, flow, at);
-            }
-            "groupBy" => self.group_by(call, flow, at),
-            "top" => self.top(call, flow, at),
-            "sankey" => self.sankey(call, flow, at),
-            "parseCsv" => {
-                if !self.parse_csv(call, flow, at) {
-                    self.box_call(call, flow, at);
-                }
-            }
-            "kvParse" => {
-                if !self.kv_parse(call, flow, at) {
-                    self.box_call(call, flow, at);
-                }
-            }
-            "bucket" | "timeChart" => self.bucket(call, flow, at),
-            "head" | "tail" => self.ends(call, flow, at),
-            "accumulate" | "neighbor" | "partition" | "session" | "slidingTimeWindow"
-            | "slidingWindow" => self.sequence_step(call, flow, at),
-            "sort" => self.sort(call, flow, at),
-            "table" => self.table(call, flow, at),
-            "rename" => self.rename(call, flow, at),
-            "drop" => self.drop_columns(call, flow, at),
-            "select" => self.select(call, flow, at),
-            "default" => self.default_value(call, flow, at),
-            "split" => self.split(call, flow, at),
-            "splitString" if call.get("index").is_none() => self.split_list(call, flow, at),
-            "array:filter" | "array:eval" | "array:append" => self.array_step(call, flow, at),
-            "array:sort" => self.sort_array(call, flow, at),
-            "array:reduceColumn" => self.reduce_column(call, flow, at),
-            "array:reduceAll" => self.reduce_all(call, flow, at),
-            "array:intersection" => self.array_intersection(call, flow, at),
-            "appendAggregation" => self.append_aggregation(call, flow, at),
-            "correlate" => self.correlate(call, flow, at),
-            "createEvents" => self.create_events(call, flow, at),
-            "dropEvent" => self.drop_event(call, flow, at),
-            "parseJson" => self.parse_json(call, flow, at),
-            "readFile" => self.read_file(call, flow, at),
-            "eval" => self.eval(call, flow, at),
-            "join" => self.join(call, flow, at),
-            "selfJoin" => self.self_join(call, flow, at),
-            "selfJoinFilter" => self.self_join_filter(call, flow, at, None),
-            "match" => self.match_table(call, flow, at, None),
-            "matchAsArray" => self.match_array(call, flow, at, None),
-            "defineTable" => self.define_table(call, flow, at),
-            _ if self.field_step(call, flow, at) => {}
-            _ => {
-                if let Some(cond) = self.call_test(call, &flow.cols) {
-                    self.node(flow, at, |plan| plan.filter(cond.test));
-                    self.extract(flow, cond.extracts, at);
-                } else if !self.value_step(call, flow, at) {
-                    self.box_call(call, flow, at);
-                }
-            }
-        }
-    }
-
-    /// Whether a call writes or takes away an array that is one column, or one element
-    /// of it, which leaves a gap in it or puts something past its end.
-    fn writes_list(&self, call: &Call, cols: &Columns) -> bool {
-        let parameters: &[&str] = match call.name.as_str() {
-            "drop" => &["fields"],
-            "rename" => &["field", "as"],
-            "parseCsv" => &["columns"],
-            "default" | "lowercase" => &["field"],
-            _ if call.get("as").is_some() => &["as"],
-            // Without `as` and a default for it, they write to what they read.
-            _ if call.output().is_none()
-                && call
-                    .function()
-                    .is_some_and(|f| f.parameters.iter().any(|p| p.name == "as")) =>
-            {
-                &["field"]
-            }
-            _ => return false,
-        };
-        // An array has no field of its own name, so there is none to drop.
-        let none = |n: &str| call.name == "drop" && cols.lists.contains(n);
-        let named = |arg: &Arg| arg.literal().is_some_and(|n| !none(&n) && !cols.free(&n));
-        !cols.lists.is_empty()
-            && parameters
-                .iter()
-                .flat_map(|p| call.all(p))
-                .any(|a| named(&a) || a.elements().iter().any(named))
-    }
-
-    /// A function that adds a column to each row. Whether it is one that is
-    /// lowered.
-    fn value_step(&mut self, call: &Call, flow: &mut Flow, at: ByteSpan) -> bool {
-        // The column the function reads, which it writes to without `as`.
-        let input = if call.name == "replace" {
-            match call.get("field") {
-                Some(field) => field.literal(),
-                None => Some(RAW.to_owned()),
-            }
-        } else {
-            call.function()
-                .and_then(opentide_cql::catalog::Function::unnamed_parameter)
-                .filter(|p| p.ty != "string")
-                .and_then(|p| call.literal(&p.name))
-        };
-        let Some((value, ty)) = self.function_value(call, &flow.cols) else {
-            return false;
-        };
-        let Some(column) = call.output().or_else(|| input.clone()) else {
-            return false;
-        };
-        // A text that is no time makes no field, so the one there was stays:
-        // the event's `@timestamp`, also where that is the field it reads.
-        let time = call.name == "parseTimestamp";
-        let written = call.get("as").is_some() || time;
-        let keeps = (written || flow.cols.made.contains(&column))
-            && (input.as_ref() != Some(&column) || time)
-            && value.as_constant().is_none();
-        let value = if keeps {
-            let old = self.read(&column, &flow.cols, at).0;
-            Term::call("coalesce", vec![value, old])
-        } else {
-            value
-        };
-        let value = self.at(value, at);
-        flow.cols.set(&column, ty == super::expr::Ty::Num);
-        self.node(flow, at, |plan| plan.map(vec![(stored(&column), value)]));
-        true
-    }
-
     /// What is known of a call that is not lowered.
     pub(super) fn signature_box(&mut self, call: &Call, why: Why, cols: &Columns) -> Boxed {
         let mut args = Vec::new();
@@ -614,7 +407,7 @@ impl Lowerer<'_> {
     }
 
     /// `createEvents()` with nothing before it makes the events itself.
-    fn create_events(&mut self, call: &Call, flow: &mut Flow, at: ByteSpan) {
+    pub(super) fn create_events(&mut self, call: &Call, flow: &mut Flow, at: ByteSpan) {
         let rows: Option<Vec<Vec<Term>>> = call
             .all("rawstring")
             .iter()
@@ -629,34 +422,6 @@ impl Lowerer<'_> {
                 flow.plan = self.at(Plan::values(vec![RAW.to_owned()], rows), at);
             }
             _ => self.box_call(call, flow, at),
-        }
-    }
-
-    fn drop_event(&mut self, call: &Call, flow: &mut Flow, at: ByteSpan) {
-        if !call.only(&[]) {
-            return self.box_call(call, flow, at);
-        }
-        let never = self.at(Predicate::literal(Truth::False), at);
-        self.node(flow, at, |plan| plan.filter(never));
-    }
-
-    fn eval(&mut self, call: &Call, flow: &mut Flow, at: ByteSpan) {
-        // `eval(x = e)` or `eval(x := e)`, one assignment or several.
-        let lowered = !call.args.is_empty()
-            && call.args.iter().all(|(name, arg)| {
-                matches!(arg.is, Given::Assign(_)) || (flow.cols.free(name) && arg.expr().is_some())
-            });
-        if !lowered {
-            return self.box_call(call, flow, at);
-        }
-        for (name, arg) in &call.args {
-            match &arg.is {
-                Given::Assign(assignment) => self.assignment_step(assignment, flow, at),
-                _ => {
-                    let (value, ty) = self.arg_value(arg, &flow.cols);
-                    self.set(flow, at, name, value, ty == super::expr::Ty::Num);
-                }
-            }
         }
     }
 
@@ -675,25 +440,5 @@ impl Lowerer<'_> {
             None => text::seconds(of)?.checked_mul(1000)?,
         };
         Some(self.at(Term::constant(Constant::Int(millis)), at))
-    }
-}
-
-/// The field of `field =~ f()` as the function's argument.
-pub(super) fn bind_field(call: &mut Call, field: Arg, query: &str) {
-    let parameter = call.function().and_then(|f| {
-        ["field", "string"]
-            .iter()
-            .find(|name| f.parameters.iter().any(|p| p.name == **name))
-    });
-    call.stray |= parameter.is_none();
-    let name = parameter.copied().unwrap_or("field").to_owned();
-    // `aid =~ join(..., field=aid)` says the field twice.
-    let written = |of: &Arg| query.get(of.at.start..of.at.end);
-    let said = call
-        .args
-        .iter()
-        .any(|(n, a)| *n == name && written(a) == written(&field));
-    if !said {
-        call.args.insert(0, (name, field));
     }
 }

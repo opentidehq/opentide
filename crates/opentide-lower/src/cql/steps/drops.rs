@@ -41,6 +41,8 @@ use super::super::stages::read::columns::*;
 #[cfg(verus_keep_ghost)]
 use super::super::stages::{Event, rows};
 use super::super::{Flow, Lowerer};
+#[cfg(verus_keep_ghost)]
+use super::chain::{between, lemma_drops_keep};
 use super::written::{all_of, names_written};
 
 #[verus_verify]
@@ -191,7 +193,9 @@ impl Lowerer<'_> {
         ensures
             final(self).query == old(self).query,
             final(self).plans() == old(self).plans(),
+            final(self).depth == old(self).depth,
             !r ==> *final(flow) == *old(flow),
+            between(*old(flow), *final(flow)),
             r ==> drop_stage(*call) is Some
                 && final(flow).told(final(self).query@, final(self).plans())
                 && final(flow).may() == flow::behind(old(flow).may(), drop_stage(*call)->0),
@@ -271,8 +275,10 @@ impl Lowerer<'_> {
             lemma_takes_dropped(self.plans(), flow.shape(self.query@), all, texts_of(dropped@), does);
             assert forall|i: int| 0 <= i < dropped@.len() implies droppable(cols, #[trigger] dropped@[i]@) by {}
         }
+        proof_decl! { let ghost gone_fields = texts_of(dropped@); }
         proof_with! { Ghost(does) }
         self.forget(flow, at, dropped, Vec::new());
+        proof! { lemma_drops_keep(cols, gone_fields); }
         true
     }
 }

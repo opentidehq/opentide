@@ -334,6 +334,32 @@ fn what_would_be_ignored_is_a_box() {
     }
 }
 
+/// A limit past the most that `sort()` keeps, and an `order` or a `type` that is
+/// neither one word for every field nor one for each, are refused by LogScale: a box.
+#[test]
+fn what_a_sort_cannot_be_asked_for_is_a_box() {
+    boxes(
+        "sort",
+        &[
+            ("sort(n, limit=200001)", true),
+            ("sort(n, limit=200000)", false),
+            ("sort(n, limit=max)", false),
+            ("sort([a, b, c], order=[asc, desc])", true),
+            ("sort([a, b, c], order=[asc, desc, asc])", false),
+            ("sort([a, b], type=[number, string, string])", true),
+            ("sort([a, b], type=string)", false),
+        ],
+    );
+    boxes(
+        "table",
+        &[
+            ("table([n], limit=200001)", true),
+            ("table([n], limit=max)", false),
+        ],
+    );
+    boxes("head", &[("head(200001)", true), ("head(200000)", false)]);
+}
+
 /// The module of a query as text, which is lowered without giving up.
 #[expect(
     clippy::unwrap_used,
@@ -351,6 +377,67 @@ fn boxes(name: &str, queries: &[(&str, bool)]) {
     for (query, expected) in queries {
         assert_eq!(module(query).contains(&boxed), *expected, "{query}");
     }
+}
+
+/// Where a stage would not be what the query says, it is a box: a turned `regex()`
+/// that keeps every event, a column or a named group written over an array that is one
+/// column, and an array given to `eval()`.
+#[test]
+fn a_stage_that_would_be_wrong_is_a_box() {
+    boxes(
+        "!regex",
+        &[
+            (r#"!regex("a", strict=false)"#, true),
+            (r#"!regex("a")"#, false),
+        ],
+    );
+    boxes(
+        "regex",
+        &[
+            (
+                r#"splitString(x, by=",", as=l) | regex("(?<l>.)", field=y)"#,
+                true,
+            ),
+            (r#"regex("(?<l>.)", field=y)"#, false),
+        ],
+    );
+    boxes(
+        "concat",
+        &[
+            (
+                r#"splitString(x, by=",", as=_concat) | concat([a, b])"#,
+                true,
+            ),
+            ("concat([a, b])", false),
+        ],
+    );
+    boxes("eval", &[("eval(x=[1,2])", true), ("eval(x=1)", false)]);
+}
+
+/// After the branches of `case`, a column is one thing: where one branch makes an
+/// array of a name and another does not, the stage is a box, and a name is a number
+/// only where every branch makes it one.
+#[test]
+fn what_the_branches_of_case_leave_is_what_each_of_them_leaves() {
+    let split = r#"splitString(field=m, by=",", as=x)"#;
+    boxes(
+        "case",
+        &[
+            (&format!("case {{ k=y | {split} ; * }} | x=a"), true),
+            (&format!("case {{ k=y | {split} ; * | {split} }}"), false),
+        ],
+    );
+    boxes(
+        "case",
+        &[
+            (r#"case { !regex("a", strict=false) | x := 1 ; * }"#, true),
+            (r#"case { !regex("a") | x := 1 ; * }"#, false),
+        ],
+    );
+    let one = module("case { k=y | x := 1 ; * } | x=1");
+    assert!(one.contains("cql:number_equality"), "{one}");
+    let both = module("case { k=y | x := 1 ; * | x := 2 } | x=1");
+    assert!(!both.contains("cql:number_equality"), "{both}");
 }
 
 /// A box writes the column of its field: `$time` as the query writes it is not the

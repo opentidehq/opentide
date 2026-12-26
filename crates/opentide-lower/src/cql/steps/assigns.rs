@@ -14,6 +14,8 @@ use super::super::names::bare;
 use super::super::stages::read::columns::*;
 use super::super::{Flow, Lowerer};
 #[cfg(verus_keep_ghost)]
+use super::chain::between;
+#[cfg(verus_keep_ghost)]
 use super::drops::lemma_columns_of_list;
 use super::written::text_written;
 
@@ -28,7 +30,9 @@ impl Lowerer<'_> {
         ensures
             final(self).query == old(self).query,
             final(self).plans() == old(self).plans(),
+            final(self).depth == old(self).depth,
             !r ==> *final(flow) == *old(flow),
+            between(*old(flow), *final(flow)),
             r ==> assign_stage(*assignment, old(self).depth as nat) is Some
                 && final(flow).told(final(self).query@, final(self).plans())
                 && final(flow).may() == flow::behind(

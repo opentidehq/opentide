@@ -2,7 +2,7 @@
 //!
 //! Only ghost code: a normal build has none of it.
 #[cfg(verus_keep_ghost)]
-use opentide_cql::reading::Step;
+use opentide_cql::reading::{Filter, Step};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::{Table, Tuple, is_order};
 #[cfg(verus_keep_ghost)]
@@ -21,9 +21,24 @@ use crate::told::plans::Ground;
 #[cfg(verus_keep_ghost)]
 use super::super::super::flow::{May, Stage, all_alike, arranged, behind, event_of};
 #[cfg(verus_keep_ghost)]
-use super::super::super::meaning::Layout;
+use super::super::super::meaning::{Layout, room};
+#[cfg(verus_keep_ghost)]
+use super::super::super::steps::named_groups;
 #[cfg(verus_keep_ghost)]
 use super::super::Events;
+#[cfg(verus_keep_ghost)]
+use super::boxes::any_events;
+#[cfg(verus_keep_ghost)]
+use super::branches::{case_means, match_means};
+#[cfg(verus_keep_ghost)]
+use super::calls::{
+    assign_means, call_means, captured, is_box, negated_means, shorthand_means, stats_means,
+    writable,
+};
+#[cfg(verus_keep_ghost)]
+use super::filters::filtered;
+#[cfg(verus_keep_ghost)]
+use super::saved::saved_means;
 
 verus! {
 
@@ -82,10 +97,120 @@ pub open spec fn means_at(
     means(before, step, stage, after)
 }
 
-/// What the stages of the queries of a text mean. Each family of stages is to say its
-/// part; a stage that is a box leaves open what the box does
-/// ([`left_open`](super::boxes::left_open)).
-pub uninterp spec fn step_means(query: Text) -> Means;
+/// What the stages of the queries of a text mean, read `depth` filters, expressions and
+/// branches deep.
+pub open spec fn step_means(query: Text, depth: nat) -> Means
+    decreases room(depth), 4nat,
+{
+    |before: Layout, step: Step, stage: Stage, after: Layout|
+        step_says(query, depth, before, step, stage, after)
+}
+
+/// What one stage means, by its kind. A stage that is a box leaves open what the box
+/// does ([`left_open`](super::boxes::left_open)).
+pub open spec fn step_says(
+    query: Text,
+    depth: nat,
+    before: Layout,
+    step: Step,
+    stage: Stage,
+    after: Layout,
+) -> bool
+    decreases room(depth), 3nat,
+{
+    match step.is {
+        opentide_cql::reading::Stage::Filter(f) => filter_means(query, before, f, depth, stage),
+        opentide_cql::reading::Stage::Call(call) => call_means(
+            query,
+            before,
+            call,
+            None,
+            depth,
+            stage,
+            after,
+        ),
+        opentide_cql::reading::Stage::Not(call) => negated_means(
+            query,
+            before,
+            call,
+            None,
+            depth,
+            stage,
+            after,
+        ),
+        opentide_cql::reading::Stage::Into(field, called) => shorthand_means(
+            query,
+            before,
+            field,
+            called,
+            depth,
+            stage,
+            after,
+        ),
+        opentide_cql::reading::Stage::Stats(functions) => stats_means(
+            query,
+            before,
+            functions@,
+            depth,
+            stage,
+            after,
+        ) || is_box(stage),
+        opentide_cql::reading::Stage::Case(branches) => case_means(
+            query,
+            before,
+            branches@,
+            depth,
+            stage,
+            after,
+        ) || is_box(stage),
+        opentide_cql::reading::Stage::Match(field, branches) => match_means(
+            query,
+            before,
+            field,
+            branches@,
+            depth,
+            stage,
+            after,
+        ) || is_box(stage),
+        opentide_cql::reading::Stage::Assign(a) => assign_means(
+            query,
+            before,
+            a,
+            depth,
+            stage,
+            after,
+        ),
+        opentide_cql::reading::Stage::Saved => saved_means(
+            query,
+            before,
+            step.at,
+            depth,
+            stage,
+            after,
+        ) || is_box(stage),
+        // `field <=> other` belongs to `correlate()`; elsewhere it is nothing this reads.
+        opentide_cql::reading::Stage::Link(..) => stage == any_events(),
+        opentide_cql::reading::Stage::Deep | opentide_cql::reading::Stage::Broken => stage
+            == any_events(),
+    }
+}
+
+/// A stage that is a filter: the events its condition holds of, with the fields of its
+/// named groups. Where a group names a part of an array, any events at all.
+pub open spec fn filter_means(
+    query: Text,
+    before: Layout,
+    filter: Filter,
+    depth: nat,
+    stage: Stage,
+) -> bool {
+    let of = named_groups(filter, depth);
+    if forall|i: int| 0 <= i < of.len() ==> writable(before, (#[trigger] of[i]).0) {
+        stage == captured(filtered(query, before, filter, depth), query, before, of)
+    } else {
+        stage == any_events()
+    }
+}
 
 /// Whether two layouts differ at most in where the event is kept for free text.
 pub open spec fn same_columns(a: Layout, b: Layout) -> bool {

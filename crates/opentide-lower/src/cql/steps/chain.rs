@@ -17,6 +17,8 @@ use super::super::flow::boxes::lemma_no_keys;
 #[cfg(verus_keep_ghost)]
 use super::super::flow::chain::*;
 #[cfg(verus_keep_ghost)]
+use super::super::flow::drops::drop_all;
+#[cfg(verus_keep_ghost)]
 use super::super::flow::fields::{fields_of, may_put, nth, put_says};
 #[cfg(verus_keep_ghost)]
 use super::super::flow::layouts::{columns_of, sets_in, with_all};
@@ -31,10 +33,27 @@ use super::super::flow::{self, Does, Each, alike, behind, changes, event_of, fit
 #[cfg(verus_keep_ghost)]
 use super::super::meaning::{self, Asked, Layout};
 #[cfg(verus_keep_ghost)]
+use super::super::stages::read::boxes::any_events;
+#[cfg(verus_keep_ghost)]
+use super::super::stages::read::branches::{case_means, match_means};
+#[cfg(verus_keep_ghost)]
+use super::super::stages::read::calls::{
+    assign_means, call_means, captured, is_box, negated_means, shorthand_means, stats_means,
+    writable,
+};
+#[cfg(verus_keep_ghost)]
 use super::super::stages::read::chain::*;
+#[cfg(verus_keep_ghost)]
+use super::super::stages::read::filters::{filtered, takes};
+#[cfg(verus_keep_ghost)]
+use super::super::stages::read::saved::saved_means;
 use super::super::{Event, Flow, KEPT, Lowerer, SOURCE, deep};
 #[cfg(verus_keep_ghost)]
 use super::Field;
+#[cfg(verus_keep_ghost)]
+use super::calls::lemma_behind_then;
+#[cfg(verus_keep_ghost)]
+use super::named_groups;
 
 verus! {
 
@@ -45,6 +64,24 @@ pub(in crate::cql) open spec fn staged(flow: Flow) -> bool {
     &&& flow.cols.layout().elements == Map::<Text, Text>::empty()
     &&& !columns(flow.cols.kept().1).contains("$event"@)
     &&& closed(flow.may())
+}
+
+/// What a stage leaves as it was, or takes away: the names that stand for elements, and
+/// the columns that the rows are ordered by.
+pub(in crate::cql) open spec fn between(was: Flow, is: Flow) -> bool {
+    &&& is.cols.layout().elements == was.cols.layout().elements
+    &&& (is.cols.kept().1 == was.cols.kept().1 || is.cols.kept().1.len() == 0)
+}
+
+/// Dropping columns leaves the names that stand for elements.
+pub(super) proof fn lemma_drops_keep(cols: Layout, names: Seq<Text>)
+    ensures
+        drop_all(cols, names).elements == cols.elements,
+    decreases names.len(),
+{
+    if names.len() > 0 {
+        lemma_drops_keep(cols, names.drop_last());
+    }
 }
 
 } // verus!
@@ -241,8 +278,7 @@ impl Lowerer<'_> {
         after.iter().any(|s| written.searches(s))
     }
 
-    /// One stage. TEMPORARY contract: it is proved once each family of stages is.
-    #[verus_verify(external_body)]
+    /// One stage: what it may make of the events is what its kind means.
     #[verus_spec(
         requires
             old(flow).told(old(self).query@, old(self).plans()),
@@ -254,25 +290,120 @@ impl Lowerer<'_> {
             final(flow).told(final(self).query@, final(self).plans()),
             staged(*final(flow)),
             exists|s: flow::Stage| {
-                &&& #[trigger] means_at(step_means(old(self).query@), old(flow).cols.layout(), *step, s, final(flow).cols.layout())
+                &&& #[trigger] means_at(step_means(old(self).query@, old(self).depth as nat), old(flow).cols.layout(), *step, s, final(flow).cols.layout())
                 &&& final(flow).may() == behind(old(flow).may(), s)
             },
     )]
+    #[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
+    #[expect(clippy::too_many_lines, reason = "most of its lines are its proof")]
     pub(in crate::cql) fn step(&mut self, step: &Step, flow: &mut Flow) {
+        proof_decl! {
+            let ghost (query, depth, was, before) = (self.query@, self.depth as nat, flow.may(), flow.cols.layout());
+        }
         let at = step.at;
         match &step.is {
-            reading::Stage::Filter(f) => self.filter_step(f, flow),
-            reading::Stage::Call(c) => self.call_step(c, None, flow, at),
-            reading::Stage::Not(c) => self.negated_step(c, at, None, flow, at),
-            reading::Stage::Into(field, called) => self.shorthand_step(field, called, flow, at),
-            reading::Stage::Stats(elements) => self.shorthand_stats(elements, flow, at),
-            reading::Stage::Case(branches) => self.case_step(branches, flow, at),
-            reading::Stage::Match(field, branches) => self.match_step(field, branches, flow, at),
-            reading::Stage::Assign(a) => self.assignment_step(a, flow, at),
-            reading::Stage::Saved => self.saved_step(at, flow),
-            reading::Stage::Link(..) => self.opaque(flow, at, "link", Why::Unsupported),
+            reading::Stage::Filter(f) => {
+                self.filter_step(f, flow);
+                proof! {
+                    let of = named_groups(*f, depth);
+                    let kept = filtered(query, before, *f, depth);
+                    let s = if forall|i: int| 0 <= i < of.len() ==> writable(before, (#[trigger] of[i]).0) {
+                        captured(kept, query, before, of)
+                    } else {
+                        any_events()
+                    };
+                    if of.len() > 0 {
+                        lemma_behind_then(was, kept, flow::each_by(takes(query, before, of)));
+                    }
+                    lemma_behind_closed(was, s);
+                    assert(means_at(step_means(query, depth), before, *step, s, flow.cols.layout()));
+                }
+            }
+            reading::Stage::Call(c) => {
+                self.call_step(c, None, flow, at);
+                proof! {
+                    let s = choose|s: flow::Stage|
+                        call_means(query, before, *c, None, depth, s, flow.cols.layout())
+                            && flow.may() == #[trigger] behind(was, s);
+                    assert(means_at(step_means(query, depth), before, *step, s, flow.cols.layout()));
+                }
+            }
+            reading::Stage::Not(c) => {
+                self.negated_step(c, at, None, flow, at);
+                proof! {
+                    let s = choose|s: flow::Stage|
+                        negated_means(query, before, *c, None, depth, s, flow.cols.layout())
+                            && flow.may() == #[trigger] behind(was, s);
+                    assert(means_at(step_means(query, depth), before, *step, s, flow.cols.layout()));
+                }
+            }
+            reading::Stage::Into(field, called) => {
+                self.shorthand_step(field, called, flow, at);
+                proof! {
+                    let s = choose|s: flow::Stage|
+                        shorthand_means(query, before, *field, *called, depth, s, flow.cols.layout())
+                            && flow.may() == #[trigger] behind(was, s);
+                    assert(means_at(step_means(query, depth), before, *step, s, flow.cols.layout()));
+                }
+            }
+            reading::Stage::Stats(elements) => {
+                self.stats_entry(elements, flow, at);
+                proof! {
+                    let s = choose|s: flow::Stage|
+                        (stats_means(query, before, elements@, depth, s, flow.cols.layout()) || is_box(s))
+                            && flow.may() == #[trigger] behind(was, s);
+                    assert(means_at(step_means(query, depth), before, *step, s, flow.cols.layout()));
+                }
+            }
+            reading::Stage::Case(branches) => {
+                self.case_entry(branches, flow, at);
+                proof! {
+                    let s = choose|s: flow::Stage|
+                        (case_means(query, before, branches@, depth, s, flow.cols.layout()) || is_box(s))
+                            && flow.may() == #[trigger] behind(was, s);
+                    assert(means_at(step_means(query, depth), before, *step, s, flow.cols.layout()));
+                }
+            }
+            reading::Stage::Match(field, branches) => {
+                self.match_entry(field, branches, flow, at);
+                proof! {
+                    let s = choose|s: flow::Stage|
+                        (match_means(query, before, *field, branches@, depth, s, flow.cols.layout()) || is_box(s))
+                            && flow.may() == #[trigger] behind(was, s);
+                    assert(means_at(step_means(query, depth), before, *step, s, flow.cols.layout()));
+                }
+            }
+            reading::Stage::Assign(a) => {
+                self.assignment_step(a, flow, at);
+                proof! {
+                    let s = choose|s: flow::Stage|
+                        assign_means(query, before, *a, depth, s, flow.cols.layout())
+                            && flow.may() == #[trigger] behind(was, s);
+                    assert(means_at(step_means(query, depth), before, *step, s, flow.cols.layout()));
+                }
+            }
+            reading::Stage::Saved => {
+                self.saved_entry(at, flow);
+                proof! {
+                    let s = choose|s: flow::Stage|
+                        (saved_means(query, before, step.at, depth, s, flow.cols.layout()) || is_box(s))
+                            && flow.may() == #[trigger] behind(was, s);
+                    assert(means_at(step_means(query, depth), before, *step, s, flow.cols.layout()));
+                }
+            }
+            reading::Stage::Link(..) => {
+                self.opaque(flow, at, "link", Why::Unsupported);
+                proof! {
+                    lemma_behind_closed(was, any_events());
+                    assert(means_at(step_means(query, depth), before, *step, any_events(), flow.cols.layout()));
+                }
+            }
             reading::Stage::Deep | reading::Stage::Broken => {
                 self.opaque(flow, at, "stage", Why::Unsupported);
+                proof! {
+                    lemma_behind_closed(was, any_events());
+                    assert(means_at(step_means(query, depth), before, *step, any_events(), flow.cols.layout()));
+                }
             }
         }
     }
@@ -290,14 +421,14 @@ impl Lowerer<'_> {
             final(flow).told(final(self).query@, final(self).plans()),
             staged(*final(flow)),
             exists|said: Seq<flow::Stage>| {
-                &&& #[trigger] reads_chain(step_means(old(self).query@), old(flow).cols.layout(), steps@, said, final(flow).cols.layout())
+                &&& #[trigger] reads_chain(step_means(old(self).query@, old(self).depth as nat), old(flow).cols.layout(), steps@, said, final(flow).cols.layout())
                 &&& final(flow).may() == one_after_another(old(flow).may(), said)
             },
     )]
     pub(in crate::cql) fn stages(&mut self, steps: &[Step], flow: &mut Flow) {
         proof_decl! {
             let ghost query = self.query@;
-            let ghost means = step_means(query);
+            let ghost means = step_means(query, self.depth as nat);
             let ghost depth = self.depth;
             let ghost first = self.plans();
             let ghost start = flow.cols.layout();
@@ -313,7 +444,7 @@ impl Lowerer<'_> {
                 self.query@ == query,
                 self.query == old(self).query,
                 self.depth == depth,
-                means == step_means(query),
+                means == step_means(query, depth as nat),
                 has_all(self.plans(), first),
                 flow.told(query, self.plans()),
                 staged(*flow),
@@ -389,7 +520,7 @@ impl Lowerer<'_> {
             final(flow).told(final(self).query@, final(self).plans()),
             staged(*final(flow)),
             exists|said: Seq<flow::Stage>| {
-                &&& #[trigger] reads_chain(step_means(old(self).query@), old(flow).cols.layout(), of.steps@, said, final(flow).cols.layout())
+                &&& #[trigger] reads_chain(step_means(old(self).query@, old(self).depth as nat), old(flow).cols.layout(), of.steps@, said, final(flow).cols.layout())
                 &&& final(flow).may() == one_after_another(old(flow).may(), said)
             },
     )]

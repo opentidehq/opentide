@@ -347,6 +347,48 @@ proof fn lemma_pushed(was: Seq<Seq<char>>, one: Seq<char>)
 
 } // verus!
 
+verus! {
+
+/// Whether one name is another, or an array that it is a part of.
+pub(super) open spec fn is_part(name: Seq<char>, list: Seq<char>) -> bool {
+    &&& list.len() <= name.len()
+    &&& name.take(list.len() as int) == list
+    &&& list.len() == name.len() || name[list.len() as int] == '['
+}
+
+} // verus!
+
+/// Whether a name is that of an array, or of a part of it.
+#[verus_spec(r =>
+    ensures
+        r == is_part(name@, list@),
+)]
+pub(super) fn part_of(name: &[char], list: &str) -> bool {
+    let of = chars_of(list);
+    let n = of.len();
+    if n > name.len() {
+        return false;
+    }
+    let mut at = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            at <= n <= name@.len(),
+            n == of@.len(),
+            of@ == list@,
+            forall|i: int| 0 <= i < at ==> name@[i] == #[trigger] of@[i],
+        decreases n - at,
+    ))]
+    while at < n {
+        if name[at] != of[at] {
+            proof! { assert(name@.take(n as int)[at as int] != of@[at as int]); }
+            return false;
+        }
+        at += 1;
+    }
+    proof! { assert(name@.take(n as int) =~= list@); }
+    n == name.len() || name[n] == '['
+}
+
 /// The characters of a text.
 #[verus_spec(r =>
     ensures
