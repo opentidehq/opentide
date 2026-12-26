@@ -301,11 +301,10 @@ pub fn lower(text: &str, header: &str, counts: &BTreeMap<String, usize>) -> Stri
             if count == 0 {
                 continue;
             }
-            if count < allowed
-                && let Some((key, value)) = line.split_once('=')
-            {
+            if let Some((key, value)) = line.split_once('=') {
                 // Past the `=`: a crate's name may hold a digit.
-                let value = value.replacen(&allowed.to_string(), &count.to_string(), 1);
+                let lowered = count.min(allowed).to_string();
+                let value = value.replacen(&allowed.to_string(), &lowered, 1);
                 out.push_str(&format!("{key}={value}"));
                 continue;
             }
@@ -436,6 +435,14 @@ mod tests {
             assert_eq!(wrong.line, 1);
             assert!(wrong.message.contains(says), "{text}: {}", wrong.message);
         }
+    }
+
+    #[test]
+    fn three_words_are_a_reason() {
+        assert_eq!(
+            read("// unproved(vendor): vendor alone knows", &FORM, &NONE),
+            [Ok(named(1, 1, "vendor", "vendor alone knows"))]
+        );
     }
 
     #[test]

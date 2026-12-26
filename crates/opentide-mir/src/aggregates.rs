@@ -2,9 +2,12 @@
 //! world and scope that these are.
 
 #[cfg(verus_keep_ghost)]
-use crate::held::{all_held, lemma_aggregate, lemma_aggregate_well, lemma_each_aggregate};
+use crate::held::{
+    all_held, lemma_aggregate, lemma_aggregate_opens, lemma_aggregate_well, lemma_each_aggregate,
+    own_opens,
+};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::part::{aggregate_own, aggregate_parts};
+use opentide_semantics::part::{aggregate_opens, aggregate_own, aggregate_parts};
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
@@ -37,9 +40,9 @@ use crate::chosen::{as_picked, passing};
 use crate::family::{
     Family, agrees, all_give, gives, is_here, lemma_next, lemma_none, lemma_stops,
 };
-use crate::given::{Ended, Environment};
+use crate::given::{Ended, Given};
 #[cfg(verus_keep_ghost)]
-use crate::given::{given_of, lacking};
+use crate::given::{are_open, given_by, lacking, lemma_open_both};
 #[cfg(verus_keep_ghost)]
 use crate::grouping::{are_rows, ints_of};
 use crate::items::{Taken, items};
@@ -258,7 +261,7 @@ fn reads_elements(a: &Aggregate) -> bool {
         match r {
             Ok(r) => {
                 &&& forall|e: Env, site: Site|
-                    extends(e, given_of(*g)) ==> #[trigger] shuffled(e, site, all_items(of@))
+                    extends(e, given_by(*g)) ==> #[trigger] shuffled(e, site, all_items(of@))
                         == all_items(r@)
                 &&& forall|k: int|
                     0 <= k < r@.len() ==> exists|j: int|
@@ -269,7 +272,7 @@ fn reads_elements(a: &Aggregate) -> bool {
             Err(_) => false,
         },
 )]
-fn dealt(g: &Environment, of: &Vec<Taken>) -> Result<Vec<Taken>, Ended> {
+fn dealt(g: &Given<'_>, of: &Vec<Taken>) -> Result<Vec<Taken>, Ended> {
     let picks = order(g, of.len())?;
     let mut out: Vec<Taken> = Vec::with_capacity(picks.len());
     let mut i: usize = 0;
@@ -296,7 +299,7 @@ fn dealt(g: &Environment, of: &Vec<Taken>) -> Result<Vec<Taken>, Ended> {
         i += 1;
     }
     proof! {
-        assert forall|e: Env, site: Site| extends(e, given_of(*g)) implies
+        assert forall|e: Env, site: Site| extends(e, given_by(*g)) implies
             #[trigger] shuffled(e, site, all_items(of@)) == all_items(out@) by {
             assert(all_items(of@).len() == of@.len());
             assert(picked(e, site, of@.len()) == numbers_of(picks@));
@@ -315,6 +318,7 @@ fn dealt(g: &Environment, of: &Vec<Taken>) -> Result<Vec<Taken>, Ended> {
 #[verus_spec(r =>
     requires
         all_held(*w, aggregate_own(aggregate_of(*a))),
+        are_open(*w.env, own_opens(aggregate_of(*a))),
         ways_are(*w, a.order, ways@),
         a.of is Some,
         are_rows(rows@, table@.len() as int),
@@ -403,6 +407,7 @@ fn in_turn(
 #[verus_spec(r =>
     requires
         all_held(*w, aggregate_own(aggregate_of(*a))),
+        are_open(*w.env, own_opens(aggregate_of(*a))),
         a.of is Some,
         are_rows(rows@, table@.len() as int),
     ensures
@@ -436,6 +441,7 @@ fn values_taken(
     rows: &Vec<usize>,
     at: Scope<'_>,
 ) -> Result<Vec<Value>, Ended> {
+    proof! { broadcast use lemma_open_both; }
     let how = match &a.order {
         Some(order) => ways(w, order)?,
         None => Vec::new(),
@@ -497,6 +503,7 @@ fn values_taken(
 #[verus_spec(r =>
     requires
         all_held(*w, aggregate_own(aggregate_of(*a))),
+        are_open(*w.env, own_opens(aggregate_of(*a))),
         aggregate_well(aggregate_of(*a), true),
         are_rows(rows@, table@.len() as int),
     ensures
@@ -574,6 +581,7 @@ fn read_exactly(
 #[verus_spec(r =>
     requires
         all_held(*w, aggregate_own(aggregate_of(*a))),
+        are_open(*w.env, own_opens(aggregate_of(*a))),
         aggregate_well(aggregate_of(*a), true),
         are_rows(rows@, table@.len() as int),
     ensures
@@ -715,6 +723,7 @@ pub(crate) fn columns_of_aggs(of: &Vec<Aggregate>) -> Vec<String> {
 #[verus_spec(r =>
     requires
         all_held(*w, aggregate_parts(aggregates_of(*of))),
+        are_open(*w.env, aggregate_opens(aggregates_of(*of))),
         aggregates_well(aggregates_of(*of), false),
         are_rows(rows@, table@.len() as int),
     ensures
@@ -749,6 +758,7 @@ pub(crate) fn all_over_rows(
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             all_held(*w, aggregate_parts(aggregates_of(*of))),
+            are_open(*w.env, aggregate_opens(aggregates_of(*of))),
             aggregates_well(aggregates_of(*of), false),
             i <= of@.len(),
             out@.len() == i,
@@ -761,6 +771,7 @@ pub(crate) fn all_over_rows(
         proof! {
             broadcast use lemma_each_aggregate;
             lemma_aggregate_well(*of, false, i as int);
+            lemma_aggregate_opens(*w.env, *of, i as int);
         }
         let made = over_rows(w, &of[i], table, rows, at);
         proof! { assert(gives(*w, at, each_one, i as int, to_value(made))); }

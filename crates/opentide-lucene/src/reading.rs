@@ -7,12 +7,15 @@
 //! Verus: out of scope (rule 4): it reads `rowan` trees
 
 use opentide_core::ByteSpan;
+use vstd::prelude::*;
 
 use crate::Dialect;
 use crate::parser;
 use crate::syntax::{SyntaxKind as K, SyntaxNode};
 
 /// What a clause is to its list.
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Role {
     /// Required.
@@ -24,6 +27,8 @@ pub enum Role {
 }
 
 /// A clause of a list.
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Clause {
     /// What it is to the list.
@@ -35,6 +40,8 @@ pub struct Clause {
 }
 
 /// A part of a query, and where it is: without the parentheses around it.
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Part {
     /// Where the query writes it.
@@ -44,6 +51,8 @@ pub struct Part {
 }
 
 /// What a part says.
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Says {
     /// Clauses, in the order of the query.
@@ -58,6 +67,8 @@ pub enum Says {
 }
 
 /// The name of a field.
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Name {
     /// It, with its escapes read.
@@ -67,6 +78,8 @@ pub struct Name {
 }
 
 /// What is asked of a field.
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Query {
     /// A text.
@@ -87,6 +100,8 @@ pub enum Query {
 }
 
 /// A part of a term with wildcards.
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Bit {
     /// A text.
@@ -98,6 +113,8 @@ pub enum Bit {
 }
 
 /// An end of a range.
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Bound {
     /// The value, where there is one.

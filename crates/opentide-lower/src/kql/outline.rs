@@ -8,7 +8,7 @@ use opentide_kql::SyntaxNode;
 use opentide_kql::ast::{Argument, Expr, FunctionCall, SourceFile, TabularOperator};
 use opentide_parse::ast::AstNode as _;
 
-use super::{bare, span};
+use super::read::{bare, span};
 use crate::seal::Connective;
 use crate::session::Session;
 
