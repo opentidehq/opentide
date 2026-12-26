@@ -1,6 +1,6 @@
 //! Times in the texts of a query, and moves of the time of the run.
 
-use opentide_mir::spelled::{characters, day_of, days_of, digits, whole};
+use opentide_mir::spelled::{characters, day_of, days_of, digits, part, whole};
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
@@ -864,4 +864,28 @@ pub(crate) fn moves(text: &str) -> Moves {
         Some(by) => Moves::By(by),
         None => Moves::Unread,
     }
+}
+
+/// The time in ISO 8601 that a text is in the one format of Graylog's own field.
+#[verus_spec(r =>
+    ensures
+        iso_in(text@) == match r {
+            Some(iso) => Some(iso@),
+            None => None,
+        },
+)]
+pub(crate) fn iso(text: &str) -> Option<String> {
+    let mut s = characters(text);
+    if s.len() != 23 || s[10] != ' ' || s[19] != '.' {
+        return None;
+    }
+    number(s.as_slice(), 20, 3)?;
+    s[10] = 'T';
+    let at = from_epoch(s.as_slice())?;
+    i64::try_from(at).ok()?;
+    proof! {
+        assert(s@ =~= text@.update(10, 'T'));
+        assert(s@.subrange(0, s@.len() as int) =~= s@);
+    }
+    Some(part(s.as_slice(), 0, s.len()))
 }
