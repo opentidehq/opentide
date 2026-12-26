@@ -1,16 +1,13 @@
 //! The terms of `search`: tests of fields, words of the event, subsearches.
-//!
-//! Verus: out of scope (rule 4): it reads a `rowan` tree; `crate::seal` checks what it
-//! makes
-
-use opentide_spl::SyntaxKind as K;
-use opentide_spl::SyntaxNode as Node;
 
 use super::Lowering;
-use super::expression::{Grammar, is, macro_box};
+use super::expression::{is, macro_box};
+use super::plain::{
+    Among, Asked, Asks, At, Compare, Directive, Given, Pipeline, Search, Sign, When,
+};
+use super::read::quoted;
 use super::stages::MOST_OF_A_SUBSEARCH;
 use super::table::{Kind, Table, own, whole};
-use super::tree::{self, child, quoted, text};
 use crate::form::{
     Agg, Aggregate, Argument, Boxed, Choice, From as Who, Keys, Limit, Op, Order, Plan, Predicate,
     Reach, Term, Why,
@@ -28,16 +25,6 @@ fn breaks(c: char) -> bool {
     c.is_whitespace() || r#"[]<>(){}|!;,'"&+"#.contains(c)
 }
 
-/// Whether a word is a string and what is glued to it, `"f"()`: Splunk takes it, and what it finds is
-/// not known here.
-// unproved(pending #5237)
-fn joined(word: &Node) -> bool {
-    word.kind() == K::SEARCH_WORD
-        && word
-            .children_with_tokens()
-            .any(|e| e.kind() == K::STRING_TOKEN)
-}
-
 /// A value of a search, as Splunk reads it.
 enum Value {
     /// A number without quotes: compared as one with what reads as one.
@@ -53,6 +40,7 @@ enum Value {
 
 /// A word of a search: a backslash takes itself, a quote and nothing else, and
 /// no `*` can be escaped.
+// unproved(pending #5244)
 fn value(written: &str) -> Value {
     let (inside, bare) = match quoted(written) {
         Some((inside, '"')) => (inside, false),
@@ -98,6 +86,7 @@ fn value(written: &str) -> Value {
 }
 
 /// `10.0.0.0/8`, `fe80::/10`.
+// unproved(pending #5244)
 fn is_network(of: &str) -> bool {
     of.split_once('/').is_some_and(|(address, length)| {
         address.parse::<std::net::IpAddr>().is_ok_and(|a| {
@@ -118,6 +107,7 @@ fn glob(of: Term, value: Term) -> Predicate {
 }
 
 /// A field that equals a value of a search.
+// unproved(pending #5244)
 fn equal(of: Term, value: &Value) -> Predicate {
     match value {
         Value::Number(n) => is(of, Op::Eq(Some(any_case())), n.again()).converted(As::Auto),
@@ -132,6 +122,7 @@ fn equal(of: Term, value: &Value) -> Predicate {
 }
 
 /// A field no value of which equals one of a search, and which has one.
+// unproved(pending #5244)
 fn unequal(of: Term, value: &Value) -> Predicate {
     match value {
         Value::Glob(g) if g == "*" => glob(of, Term::text(g)).negated(),
@@ -144,38 +135,23 @@ fn unequal(of: Term, value: &Value) -> Predicate {
 }
 
 impl Lowering<'_> {
-    /// What a search keeps, or nothing where it asks for nothing. The terms
-    /// that set its window are given apart.
-    pub(super) fn searched(
-        &mut self,
-        of: &Node,
-        table: &Table,
-        generates: bool,
-    ) -> (Option<Predicate>, Vec<Node>) {
-        let (cond, times) = tree::search(of, generates);
-        let made = cond.map(|c| self.cond(&c, table, Grammar::Search));
-        (made, times)
-    }
-
     /// The source, with the window that `earliest=` and `latest=` set.
-    pub(super) fn window(&mut self, plan: Plan, times: &[Node]) -> Plan {
+    // unproved(pending #5244)
+    pub(super) fn window(&mut self, plan: Plan, times: &[When]) -> Plan {
         let mut from = None;
         let mut to = None;
         let mut arrived = false;
         for time in times {
-            let Some((name, value)) = tree::when(time) else {
-                continue;
-            };
+            let name = time.word.as_str();
             arrived |= name.starts_with("_index");
-            let at = self.moment(&value).unwrap_or_else(|| {
-                let args = vec![Argument::Of(Term::text(&value))];
-                let mut of = Boxed::new(&name, Why::Unsupported, args);
+            let at = self.moment(&time.value).unwrap_or_else(|| {
+                let args = vec![Argument::Of(Term::text(&time.value))];
+                let mut of = Boxed::new(name, Why::Unsupported, args);
                 of.same_answer = Some(crate::words::Repeats::Run);
                 Term::boxed(of)
             });
-            let (span, via) = self.place(time);
-            let at = at.at(span, &via);
-            if matches!(name.as_str(), "latest" | "_index_latest" | "endtimeu") {
+            let at = at.at(time.at.span, &time.at.via);
+            if matches!(name, "latest" | "_index_latest" | "endtimeu") {
                 to = Some(at);
             } else {
                 from = Some(at);
@@ -193,32 +169,47 @@ impl Lowering<'_> {
         }
     }
 
+    /// A condition of `search`, at its place. What a search keeps is one.
     // unproved(pending #5237)
-    pub(super) fn search_test(&mut self, of: &Node, table: &Table) -> Predicate {
-        match of.kind() {
-            K::FIELD_VALUE => self.compared(of, table),
-            K::IN_CLAUSE => self.among(of, table),
-            K::MACRO_CALL => self.unsure(macro_box(of, vec![Argument::Row])),
-            K::SUBSEARCH => self.subsearch(of, table),
-            K::TERM_CLAUSE | K::CASE_CLAUSE => self.directive(of, table),
-            _ if joined(of) => self.unread(of),
-            _ => {
-                let written = text(of);
-                if matches!(written.as_str(), "TERM()" | "CASE()") {
-                    // As `TERM( )` and `""`, it asks nothing (measured).
-                    return Predicate::literal(Truth::True);
-                }
-                let word = quoted(&written).map_or(written.as_str(), |(inside, _)| inside);
+    pub(super) fn search_test(&mut self, of: &Asked, table: &Table) -> Predicate {
+        let made = match &of.asks {
+            Asks::All(all) => {
+                Predicate::all(all.iter().map(|c| self.search_test(c, table)).collect())
+            }
+            Asks::Any(any) => {
+                Predicate::some_of(any.iter().map(|c| self.search_test(c, table)).collect())
+            }
+            Asks::Not(one) => {
+                self.negated = !self.negated;
+                let one = self.search_test(one, table);
+                self.negated = !self.negated;
+                Predicate::not(Predicate::settle(one))
+            }
+            Asks::Compare(compare) => self.compared(compare, &of.at, table),
+            Asks::Among(among) => self.among(among, table),
+            Asks::Macro(called) => self.unsure(macro_box(called, vec![Argument::Row])),
+            Asks::Rows(pipeline, written) => {
+                self.subsearch(pipeline.as_ref(), written, &of.at, table)
+            }
+            Asks::Directive(directive) => self.directive(directive, &of.at, table),
+            Asks::Unread(written) => self.unread(written, &of.at),
+            // As `TERM( )` and `""`, it asks nothing (measured).
+            Asks::Word(written) if matches!(written.as_str(), "TERM()" | "CASE()") => {
+                Predicate::literal(Truth::True)
+            }
+            Asks::Word(written) => {
+                let word = quoted(written).map_or(written.as_str(), |(inside, _)| inside);
                 let word = word.replace("\\\"", "\"").replace("\\\\", "\\");
                 self.words(&word, table, false, Case::Ascii)
             }
-        }
+        };
+        made.at(of.at.span, &of.at.via)
     }
 
     /// `TERM(x)` and `CASE(x)`.
     // unproved(pending #5237)
-    fn directive(&mut self, of: &Node, table: &Table) -> Predicate {
-        let whole = of.kind() == K::TERM_CLAUSE;
+    fn directive(&mut self, of: &Directive, at: &At, table: &Table) -> Predicate {
+        let whole = of.is_term;
         match Self::inside(of) {
             // No word of an event has a major breaker in it, so Splunk finds nothing; `NOT TERM(a b)`
             // drops what has the phrase all the same (measured). Neither is a test of a word.
@@ -227,40 +218,32 @@ impl Lowering<'_> {
                 let case = if whole { Case::Ascii } else { Case::Exact };
                 self.words(&inside, table, small, case)
             }
-            _ => self.unread(of),
+            _ => self.unread(&of.text, at),
         }
     }
 
     /// A test this lowering does not know, with every search nested in it.
     // unproved(pending #5237)
-    fn unread(&mut self, of: &Node) -> Predicate {
-        let args = vec![Argument::Of(Term::text(&text(of))), Argument::Row];
-        let (span, via) = self.place(of);
+    fn unread(&mut self, written: &str, at: &At) -> Predicate {
+        let args = vec![Argument::Of(Term::text(written)), Argument::Row];
         let boxed = Term::boxed(Boxed::new("search", Why::Unsupported, args));
-        Predicate::truth(boxed.at(span, &via))
+        Predicate::truth(boxed.at(at.span, &at.via))
     }
 
     /// The text of a directive, without the quotes around it; `None` where a macro, a search, a
     /// quoted part or a backslash, which Splunk drops, makes it one that is not known here.
     // unproved(pending #5237)
-    fn inside(of: &Node) -> Option<String> {
-        let mut parts = of.children();
-        let Some(first) = parts.next() else {
-            return Some(String::new());
-        };
-        let comment = first.children_with_tokens().any(|e| e.kind() == K::COMMENT);
-        if parts.next().is_some() || first.kind() != K::TERM_TEXT || comment {
-            return None;
-        }
-        let written = text(&first);
+    fn inside(of: &Directive) -> Option<String> {
+        let written = of.inside.as_deref()?;
         let bare = written
             .strip_prefix('"')
             .and_then(|rest| rest.strip_suffix('"'))
-            .unwrap_or(&written);
+            .unwrap_or(written);
         (!bare.contains(['"', '\\', '`'])).then(|| bare.to_owned())
     }
 
     /// Words of the event's text.
+    // unproved(pending #5244)
     fn words(&mut self, of: &str, table: &Table, large: bool, case: Case) -> Predicate {
         if of.chars().all(|c| c == '*') {
             return Predicate::literal(Truth::True);
@@ -313,41 +296,39 @@ impl Lowering<'_> {
 
     /// The field of a comparison, as a term that a search compares. `None` for a name with a
     /// wildcard, which is any field it matches.
-    fn compared_field(&self, of: &Node, table: &Table) -> Option<Term> {
-        let name = tree::name(&child(of, K::FIELD_REF)?);
+    // unproved(pending #5244)
+    fn compared_field(&self, name: &str, table: &Table) -> Option<Term> {
         if name.contains('*') {
             return None;
         }
-        Some(self.field(&name, table).plain())
+        Some(self.field(name, table).plain())
     }
 
     // unproved(pending #5237)
-    fn compared(&mut self, of: &Node, table: &Table) -> Predicate {
+    fn compared(&mut self, of: &Compare, at: &At, table: &Table) -> Predicate {
         let refused = |this: &Self| {
             this.unsure(Boxed::new(
                 "search",
                 Why::Unsupported,
-                vec![Argument::Of(Term::text(&text(of))), Argument::Row],
+                vec![Argument::Of(Term::text(&of.text)), Argument::Row],
             ))
         };
+        let field = of.field.as_deref();
         let (Some(field), Some(written)) = (
-            self.compared_field(of, table),
-            child(of, K::FIELD_VALUE_RHS),
+            field.and_then(|name| self.compared_field(name, table)),
+            &of.value,
         ) else {
             return refused(self);
         };
-        if tree::when(of).is_some() {
+        if of.is_time {
             return refused(self);
         }
-        let inner = written.children().next();
-        match inner.as_ref().map(Node::kind) {
-            Some(K::TERM_CLAUSE | K::CASE_CLAUSE | K::SUBSEARCH) => return self.unread(of),
-            Some(K::MACRO_CALL | K::VALUE_LIST) | None => return refused(self),
-            Some(_) if inner.as_ref().is_some_and(joined) => return self.unread(of),
-            _ => {}
-        }
-        let value = value(&text(&written));
-        let op = tree::tokens(of).first().copied();
+        let written = match written {
+            Given::Written(written) => written,
+            Given::Unread(_) => return self.unread(&of.text, at),
+            Given::Macro(_) | Given::List => return refused(self),
+        };
+        let value = value(written);
         let negated = self.negated;
         let order = |op: Op| {
             let (of, to) = match &value {
@@ -368,39 +349,50 @@ impl Lowering<'_> {
                 test
             }
         };
-        match op {
-            Some(K::EQ) => equal(field, &value).written("="),
-            Some(K::NE) => unequal(field, &value).written("!="),
-            Some(K::LT) => order(Op::Lt),
-            Some(K::LE) => order(Op::Le),
-            Some(K::GT) => order(Op::Gt),
-            Some(K::GE) => order(Op::Ge),
-            _ => refused(self),
+        match of.sign {
+            Some(Sign::Eq) => equal(field, &value).written("="),
+            Some(Sign::Ne) => unequal(field, &value).written("!="),
+            Some(Sign::Lt) => order(Op::Lt),
+            Some(Sign::Le) => order(Op::Le),
+            Some(Sign::Gt) => order(Op::Gt),
+            Some(Sign::Ge) => order(Op::Ge),
+            None => refused(self),
         }
     }
 
     /// `field IN (a, b*)`.
     // unproved(pending #5237)
-    fn among(&mut self, of: &Node, table: &Table) -> Predicate {
-        let list = child(of, K::VALUE_LIST);
-        let (Some(field), Some(list)) = (self.compared_field(of, table), list) else {
+    fn among(&mut self, of: &Among, table: &Table) -> Predicate {
+        let field = of.field.as_deref();
+        let (Some(field), Some(list)) = (
+            field.and_then(|name| self.compared_field(name, table)),
+            &of.values,
+        ) else {
             return self.unsure(Boxed::new("IN", Why::Unresolved, vec![Argument::Row]));
         };
         let mut texts = Vec::new();
         let mut numbers = Vec::new();
         let mut globs = Vec::new();
         let mut rest = Vec::new();
-        for one in list.children() {
-            if one.kind() == K::MACRO_CALL {
-                rest.push(self.unsure(macro_box(&one, vec![Argument::Row])));
-                continue;
-            }
-            if matches!(one.kind(), K::TERM_CLAUSE | K::CASE_CLAUSE | K::SUBSEARCH) || joined(&one)
-            {
-                rest.push(self.unread(&one));
-                continue;
-            }
-            match value(&text(&one)) {
+        for (one, at) in list {
+            let written = match one {
+                Given::Written(written) => written,
+                Given::Macro(called) => {
+                    rest.push(self.unsure(macro_box(called, vec![Argument::Row])));
+                    continue;
+                }
+                Given::Unread(written) => {
+                    rest.push(self.unread(written, at));
+                    continue;
+                }
+                // A list holds no list.
+                Given::List => {
+                    let args = vec![Argument::Row];
+                    rest.push(self.unsure(Boxed::new("IN", Why::Unresolved, args)));
+                    continue;
+                }
+            };
+            match value(written) {
                 Value::Number(n) => numbers.push(n),
                 Value::Text(t) => texts.push(Term::text(&t)),
                 Value::Glob(g) if g != "*" => globs.push(Term::text(&g)),
@@ -433,11 +425,18 @@ impl Lowering<'_> {
 
     /// `[ … | fields a, b ]`: the rows a subsearch gives are the condition, one
     /// `or` the other, each with all its fields.
-    fn subsearch(&mut self, of: &Node, table: &Table) -> Predicate {
-        let Some(pipeline) = child(of, K::PIPELINE) else {
+    // unproved(pending #5244)
+    fn subsearch(
+        &mut self,
+        pipeline: Option<&Pipeline>,
+        written: &str,
+        at: &At,
+        table: &Table,
+    ) -> Predicate {
+        let Some(pipeline) = pipeline else {
             return Predicate::literal(Truth::False);
         };
-        let inner = self.pipeline(&pipeline);
+        let inner = self.pipeline(pipeline);
         let names: Vec<String> = inner
             .columns
             .keys()
@@ -453,11 +452,10 @@ impl Lowering<'_> {
             let mut unknown = Boxed::new(
                 "subsearch",
                 Why::Dynamic,
-                vec![Argument::Of(Term::text(&tree::text(of))), Argument::Row],
+                vec![Argument::Of(Term::text(written)), Argument::Row],
             );
             unknown.same_answer = Some(crate::words::Repeats::Run);
-            let (span, via) = self.place(of);
-            return Predicate::truth(Term::boxed(unknown).at(span, &via));
+            return Predicate::truth(Term::boxed(unknown).at(at.span, &at.via));
         }
         let limit = Limit::by(Who::Default, MOST_OF_A_SUBSEARCH);
         let order = inner.running(self.session.profile);
@@ -534,12 +532,13 @@ impl Lowering<'_> {
     }
 
     /// The rows of a `where` that a generating command takes, over a table.
-    pub(super) fn kept(&mut self, table: Table, terms: Option<Node>) -> Table {
-        let Some(terms) = terms else { return table };
-        match self.searched(&terms, &table, false).0 {
-            Some(test) => table.with(|plan| plan.filter(test)),
-            None => table,
-        }
+    // unproved(pending #5244)
+    pub(super) fn kept(&mut self, table: Table, terms: Option<&Search>) -> Table {
+        let Some(terms) = terms.and_then(|t| t.terms.as_ref()) else {
+            return table;
+        };
+        let test = self.search_test(terms, &table);
+        table.with(|plan| plan.filter(test))
     }
 }
 

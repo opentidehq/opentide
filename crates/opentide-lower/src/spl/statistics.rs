@@ -1,18 +1,13 @@
 //! The commands that count: `stats`, `eventstats`, `streamstats`, `top`,
 //! `tstats` and `bin`.
-//!
-//! Verus: out of scope (rule 4): it reads a `rowan` tree; `crate::seal` checks what it
-//! makes
 
 use std::collections::BTreeMap;
 
-use opentide_spl::SyntaxKind as K;
-use opentide_spl::SyntaxNode as Node;
-
 use super::aggregates::Aggregates;
-use super::stages::{arguments, put};
+use super::plain::{Does, Source, Stage, WordKind};
+use super::read::flag;
+use super::stages::{put, says};
 use super::table::{Column, Kind, Running, Table, number, own, whole};
-use super::tree::{self, child, flag, nodes, options, text, value};
 use super::{Lowering, plan, time};
 use crate::form::{
     Agg, Aggregate, Boxed, Choice, Constant, Frame, From as Who, Keys, Limit, Plan, Predicate,
@@ -20,32 +15,16 @@ use crate::form::{
 };
 use crate::words::{ListKey, MissingKey, OnEmpty, Repeats};
 
-/// The items of a stats command, in order.
-fn items(of: &Node) -> Vec<Node> {
-    of.children()
-        .filter(|n| matches!(n.kind(), K::AGGREGATE_ITEM | K::MACRO_CALL))
-        .collect()
-}
-
-/// The names after `by`, `None` where one is no name.
-fn by(of: &Node) -> Option<Vec<String>> {
-    let Some(clause) = child(of, K::BY_CLAUSE) else {
-        return Some(Vec::new());
-    };
+/// The names after `by`, each once, `None` where one is no name.
+// unproved(pending #5244)
+fn by(of: Option<&[String]>) -> Option<Vec<String>> {
     let mut names: Vec<String> = Vec::new();
-    for part in clause.children() {
-        match part.kind() {
-            K::IDENTIFIER | K::STR => {
-                let name = tree::name(&part);
-                if name.is_empty() {
-                    return None;
-                }
-                if !names.contains(&name) {
-                    names.push(name);
-                }
-            }
-            K::COMMAND_OPTION => {}
-            _ => return None,
+    for name in of? {
+        if name.is_empty() {
+            return None;
+        }
+        if !names.contains(name) {
+            names.push(name.clone());
         }
     }
     Some(names)
@@ -58,6 +37,7 @@ fn key(of: &super::expression::Val) -> Term {
 }
 
 /// The rows of a stats command by its keys, as texts.
+// unproved(pending #5244)
 fn sorted(keys: &[String], columns: &BTreeMap<String, Column>) -> Running {
     Running::By(
         keys.iter()
@@ -76,6 +56,7 @@ fn sorted(keys: &[String], columns: &BTreeMap<String, Column>) -> Running {
 }
 
 /// The rows with what the aggregates are computed into.
+// unproved(pending #5244)
 fn finished(plan: Plan, made: Aggregates) -> Plan {
     if made.hidden().is_empty() {
         return plan;
@@ -92,6 +73,7 @@ fn finished(plan: Plan, made: Aggregates) -> Plan {
 impl Lowering<'_> {
     /// The keys of a group: each value of a field that has several is one, and a
     /// row counts once more for each time a value is repeated.
+    // unproved(pending #5244)
     fn keys(&self, names: &[String], table: &Table) -> Keys<(String, Term)> {
         let mut lists = false;
         let all: Vec<(String, Term)> = names
@@ -112,6 +94,7 @@ impl Lowering<'_> {
         )
     }
 
+    // unproved(pending #5244)
     fn grouped(&mut self, names: &[String], made: Aggregates, table: Table) -> Table {
         let mut columns = BTreeMap::new();
         for name in names {
@@ -137,31 +120,33 @@ impl Lowering<'_> {
         Table::of(plan, columns, order)
     }
 
-    pub(super) fn stats(&mut self, of: &Node, table: Table) -> Result<Table, Table> {
-        let name = tree::command(of);
-        let (Some(mut names), None) = (by(of), child(of, K::CHART_WHERE)) else {
+    // unproved(pending #5244)
+    pub(super) fn stats(&mut self, of: &Stage, table: Table) -> Result<Table, Table> {
+        let name = of.name.as_str();
+        let Does::Counts(counts) = &of.does else {
+            return Err(table);
+        };
+        let (Some(mut names), false) = (by(counts.by.as_deref()), counts.has_where) else {
             return Err(table);
         };
         if name == "chart" {
             // One field makes the rows; a second one makes columns.
-            let over: Vec<Node> = child(of, K::OVER_CLAUSE)
-                .map(|o| nodes(&o))
-                .unwrap_or_default();
-            match over.as_slice() {
+            match counts.over.as_slice() {
                 [] => {}
-                [one] if one.kind() == K::IDENTIFIER => names.insert(0, tree::name(one)),
+                [Some(one)] => names.insert(0, one.clone()),
                 _ => return Err(table),
             }
             if names.len() != 1 {
                 return Err(table);
             }
         }
-        if options(of).iter().any(|(name, option)| {
-            matches!(name.as_str(), "allnum" | "dedup_splitvals") && flag(option) != Some(false)
+        if of.options.iter().any(|option| {
+            matches!(option.name.as_str(), "allnum" | "dedup_splitvals")
+                && flag(&option.value) != Some(false)
         }) {
             return Err(table);
         }
-        let Some(made) = self.aggregates(&items(of), &table) else {
+        let Some(made) = self.aggregates(&counts.items, &table) else {
             return Err(table);
         };
         let mut after = self.grouped(&names, made, table);
@@ -171,20 +156,25 @@ impl Lowering<'_> {
         Ok(after)
     }
 
-    pub(super) fn eventstats(&mut self, of: &Node, table: Table) -> Result<Table, Table> {
-        let Some(names) = by(of) else {
+    // unproved(pending #5244)
+    pub(super) fn eventstats(&mut self, of: &Stage, table: Table) -> Result<Table, Table> {
+        let Does::Counts(counts) = &of.does else {
             return Err(table);
         };
-        if options(of).iter().any(|(_, o)| flag(o) != Some(false)) {
+        let Some(names) = by(counts.by.as_deref()) else {
+            return Err(table);
+        };
+        if of.options.iter().any(|o| flag(&o.value) != Some(false)) {
             return Err(table);
         }
-        let Some(made) = self.aggregates(&items(of), &table) else {
+        let Some(made) = self.aggregates(&counts.items, &table) else {
             return Err(table);
         };
         Ok(self.windowed(&names, Frame::All, made, table))
     }
 
     /// Aggregates beside each row. A row without a key has none.
+    // unproved(pending #5244)
     fn windowed(
         &mut self,
         names: &[String],
@@ -217,19 +207,23 @@ impl Lowering<'_> {
         })
     }
 
-    pub(super) fn streamstats(&mut self, of: &Node, table: Table) -> Result<Table, Table> {
-        let Some(names) = by(of) else {
+    // unproved(pending #5244)
+    pub(super) fn streamstats(&mut self, of: &Stage, table: Table) -> Result<Table, Table> {
+        let Does::Counts(counts) = &of.does else {
+            return Err(table);
+        };
+        let Some(names) = by(counts.by.as_deref()) else {
             return Err(table);
         };
         let mut current = true;
         let mut global = true;
         let mut rows = 0_i64;
-        for (name, option) in options(of) {
-            match (name.as_str(), flag(&option)) {
+        for option in &of.options {
+            match (option.name.as_str(), flag(&option.value)) {
                 ("current", Some(says)) => current = says,
                 ("global", Some(says)) => global = says,
                 ("allnum", Some(false)) => {}
-                ("window", _) => match value(&option).parse::<i64>() {
+                ("window", _) => match option.value.parse::<i64>() {
                     Ok(n @ 0..=1_000_000) => rows = n,
                     _ => return Err(table),
                 },
@@ -241,7 +235,7 @@ impl Lowering<'_> {
             // frames in one.
             return Err(table);
         }
-        let Some(made) = self.aggregates(&items(of), &table) else {
+        let Some(made) = self.aggregates(&counts.items, &table) else {
             return Err(table);
         };
         let last = if current { 0 } else { -1 };
@@ -252,40 +246,44 @@ impl Lowering<'_> {
     /// `top` and `rare`: the values that are there most, or least.
     #[expect(
         clippy::too_many_lines,
+    // unproved(pending #5244)
         reason = "the options, the counts and their columns"
     )]
-    pub(super) fn top(&mut self, top: bool, of: &Node, table: Table) -> Result<Table, Table> {
+    pub(super) fn top(&mut self, top: bool, of: &Stage, table: Table) -> Result<Table, Table> {
         let mut limit = Some(Limit::by(Who::Default, 10));
         let mut count = "count".to_owned();
         let mut percent = "percent".to_owned();
         let mut show = (true, true);
-        for (name, option) in options(of) {
-            match (name.as_str(), flag(&option)) {
-                ("limit", _) => match value(&option).parse::<u32>() {
+        for option in &of.options {
+            match (option.name.as_str(), flag(&option.value)) {
+                ("limit", _) => match option.value.parse::<u32>() {
                     Ok(0) => limit = None,
                     Ok(n) => limit = Some(Limit::stated(n)),
                     Err(_) => return Err(table),
                 },
-                ("countfield", _) => count = value(&option),
-                ("percentfield", _) => percent = value(&option),
+                ("countfield", _) => count.clone_from(&option.value),
+                ("percentfield", _) => percent.clone_from(&option.value),
                 ("showcount", Some(says)) => show.0 = says,
                 ("showperc", Some(says)) => show.1 = says,
                 ("useother", Some(false)) => {}
                 _ => return Err(table),
             }
         }
+        let Does::Top(words) = &of.does else {
+            return Err(table);
+        };
         let mut names = Vec::new();
         let mut split = None;
-        for part in arguments(of) {
-            match part.kind() {
-                K::NUMBER if names.is_empty() => match text(&part).parse::<u32>() {
+        for part in words {
+            match part.kind {
+                WordKind::Number if names.is_empty() => match part.text.parse::<u32>() {
                     Ok(n @ 1..) => limit = Some(Limit::stated(n)),
                     _ => return Err(table),
                 },
-                K::IDENTIFIER if tree::word(&part) == "by" && split.is_none() => {
+                WordKind::Name if says(part, "by") && split.is_none() => {
                     split = Some(names.len());
                 }
-                K::IDENTIFIER | K::STR => names.push(tree::name(&part)),
+                WordKind::Name | WordKind::Quoted => names.push(part.name.clone()),
                 _ => return Err(table),
             }
         }
@@ -369,48 +367,44 @@ impl Lowering<'_> {
 
     /// `tstats`: a `stats` over a data model, or over what the index holds of
     /// each event.
-    pub(super) fn tstats(&mut self, of: &Node, table: Table) -> Result<Table, Table> {
-        let Some(names) = by(of).filter(|names| !names.iter().any(String::is_empty)) else {
+    // unproved(pending #5244)
+    pub(super) fn tstats(&mut self, of: &Stage, table: Table) -> Result<Table, Table> {
+        let Does::Tstats(tstats) = &of.does else {
+            return Err(table);
+        };
+        let Some(names) = by(tstats.by.as_deref()) else {
             return Err(table);
         };
         // A macro among the options may be any of them.
-        if of.children().any(|n| n.kind() == K::MACRO_CALL) {
+        if tstats.has_macro {
             return Err(table);
         }
         let mut summaries = false;
         let mut fill = None;
         let mut span = None;
-        for (name, option) in options(of) {
-            match (name.as_str(), flag(&option)) {
+        for option in &of.options {
+            match (option.name.as_str(), flag(&option.value)) {
                 ("summariesonly", Some(says)) => summaries = says,
-                ("fillnull_value", _) => fill = Some(value(&option)),
-                ("span", _) => span = Some(value(&option)),
+                ("fillnull_value", _) => fill = Some(option.value.as_str()),
+                ("span", _) => span = Some(option.value.as_str()),
                 ("prestats" | "append", Some(false))
                 | ("allow_old_summaries" | "local" | "include_reduced_buckets", Some(_))
                 | ("chunk_size", _) => {}
                 _ => return Err(table),
             }
         }
-        let model = of
-            .children_with_tokens()
-            .skip_while(|e| e.kind() != K::FROM_KW)
-            .find_map(|e| e.into_node())
-            .filter(|n| matches!(n.kind(), K::IDENTIFIER | K::STR))
-            .map(|n| tree::name(&n));
-        if model.is_some() != tree::has(of, K::DATAMODEL_KW)
-            || model.is_none() && tree::has(of, K::FROM_KW)
-        {
+        let source = match &tstats.source {
+            Source::Events => "events".to_owned(),
+            Source::Model(model) => model.clone(),
             // `from sid=` and namespaces.
-            return Err(table);
-        }
-        let source = model.unwrap_or_else(|| "events".to_owned());
-        let mut events = Table::events(plan(&[source]));
-        let terms = child(of, K::SEARCH_EXPRESSION);
-        let (test, times) = match &terms {
-            Some(terms) => self.searched(terms, &events, true),
-            None => (None, Vec::new()),
+            Source::Other => return Err(table),
         };
-        events.plan = self.window(events.plan, &times);
+        let mut events = Table::events(plan(&[source]));
+        let terms = tstats.terms.as_ref();
+        let test = terms.and_then(|t| t.terms.as_ref());
+        let test = test.map(|t| self.search_test(t, &events));
+        let times = terms.map(|t| t.times.as_slice()).unwrap_or_default();
+        events.plan = self.window(events.plan, times);
         if summaries {
             // What is summarised lags behind what is indexed, by nobody's rule.
             let args = vec![crate::form::Argument::Row];
@@ -426,20 +420,17 @@ impl Lowering<'_> {
             for name in &names {
                 if name != "_time" {
                     let of = self.field(name, &events).plain();
-                    let of = Term::call("coalesce", vec![of, Term::text(&fill)]);
+                    let of = Term::call("coalesce", vec![of, Term::text(fill)]);
                     events = put(events, name, of, Column::TEXT);
                 }
             }
         }
         // An aggregate of `_time` reads the time itself, not the span it is in.
-        let Some(made) = self.aggregates(&items(of), &events) else {
+        let Some(made) = self.aggregates(&tstats.items, &events) else {
             return Err(table);
         };
         if names.iter().any(|n| n == "_time") {
-            let Some(cut) = span
-                .as_deref()
-                .and_then(|s| self.cut(Term::field("$time", None), s))
-            else {
+            let Some(cut) = span.and_then(|s| self.cut(Term::field("$time", None), s)) else {
                 // Without a span Splunk takes one from the window's length.
                 return Err(table);
             };
@@ -451,6 +442,7 @@ impl Lowering<'_> {
     }
 
     /// The start of the span a time is in.
+    // unproved(pending #5244)
     fn cut(&self, of: Term, span: &str) -> Option<Term> {
         let (width, days) = time::span(span)?;
         if !days {
@@ -460,25 +452,27 @@ impl Lowering<'_> {
         (width == crate::form::Duration::seconds(86_400)).then(|| self.day(of, "%Y-%m-%d"))
     }
 
-    pub(super) fn bin(&mut self, of: &Node, table: Table) -> Result<Table, Table> {
-        let options = options(of);
-        let [(name, span)] = options.as_slice() else {
+    // unproved(pending #5244)
+    pub(super) fn bin(&mut self, of: &Stage, table: Table) -> Result<Table, Table> {
+        let [option] = of.options.as_slice() else {
             return Err(table);
         };
-        let parts = arguments(of);
-        let (field, into) = match parts.as_slice() {
+        let Does::Bin(words) = &of.does else {
+            return Err(table);
+        };
+        let (field, into) = match words.as_slice() {
             [field] => (field, field),
-            [field, word, into] if tree::word(word) == "as" => (field, into),
+            [field, word, into] if says(word, "as") => (field, into),
             _ => return Err(table),
         };
-        if name != "span" {
+        if option.name != "span" {
             return Err(table);
         }
-        let (field, into) = (tree::name(field), tree::name(into));
-        let span = value(span);
+        let (field, into) = (field.name.clone(), into.name.clone());
+        let span = option.value.as_str();
         let read = self.field(&field, &table);
         if read.kind == Kind::Time {
-            let Some(cut) = self.cut(read.term, &span) else {
+            let Some(cut) = self.cut(read.term, span) else {
                 return Err(table);
             };
             return Ok(put(table, &into, cut, Column::one(Kind::Time)));
@@ -508,6 +502,7 @@ impl Lowering<'_> {
 }
 
 /// An aggregate's name as the module writes it.
+// unproved(pending #5244)
 fn named(of: Aggregate) -> Aggregate {
     let name = match crate::form::under(of.draft(), "name").map(|j| &j.kind) {
         Some(opentide_mir::Kind::Str(name)) if name.starts_with("$a") => return of,
@@ -518,6 +513,7 @@ fn named(of: Aggregate) -> Aggregate {
 }
 
 /// Whether a name matches one with `*`.
+// unproved(pending #5244)
 pub(super) fn glob(name: &str, pattern: &str) -> bool {
     let mut parts = pattern.split('*');
     let Some(mut rest) = parts.next().and_then(|first| name.strip_prefix(first)) else {
