@@ -162,10 +162,8 @@ proof fn lemma_as_texts(w: World, a: Value, b: Value)
 /// One value is compared with its elements.
 proof fn lemma_compared_alone(own: Value)
     ensures
-        opentide_semantics::test::compared_with(
-            seq![own],
-            opentide_semantics::words::Elements::Any,
-        ) == spread(own),
+        opentide_semantics::test::compared_with(seq![own], opentide_semantics::words::Elements::Any)
+            == spread(own),
 {
     lemma_one_is_settled(own);
     let given = opentide_semantics::test::compared_with(
