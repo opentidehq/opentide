@@ -86,7 +86,6 @@ impl Columns {
     }
 
     /// Whether a name is one of them.
-    // unproved(pending #5242)
     pub fn has(&self, name: &str) -> bool {
         self.find(name).is_some()
     }
@@ -254,13 +253,11 @@ pub fn terms(of: Vec<Val>) -> Vec<Term> {
 }
 
 /// A text with its ASCII letters in lower case.
-// unproved(pending #5242)
 pub fn lowercase(of: &str) -> String {
     of.to_ascii_lowercase()
 }
 
 /// A text with its ASCII letters in upper case, as a box is called.
-// unproved(pending #5242)
 pub fn uppercase(of: &str) -> String {
     of.to_ascii_uppercase()
 }
@@ -518,7 +515,6 @@ fn cast_function(to: &str) -> Option<String> {
 }
 
 /// One expression as a call's arguments.
-// unproved(pending #5242)
 fn alone(of: &Expr) -> &[Expr] {
     std::slice::from_ref(of)
 }
@@ -573,7 +569,6 @@ pub fn joined(of: &str, by: char, more: &str) -> String {
 }
 
 /// A column as a value.
-// unproved(pending #5242)
 fn column_value(of: &Column) -> Val {
     Val {
         term: Term::field(&of.stored, None),

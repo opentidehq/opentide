@@ -293,13 +293,11 @@ fn number_of(literal: &Expr) -> Option<f64> {
 }
 
 /// The number a text writes.
-// unproved(pending #5242)
 fn number_written(text: &str) -> Option<f64> {
     text.parse().ok()
 }
 
 /// How one literal stands to another.
-// unproved(pending #5242)
 fn order_of(value: &Written, limit: &Written) -> Option<Ordering> {
     value.partial_cmp(limit)
 }

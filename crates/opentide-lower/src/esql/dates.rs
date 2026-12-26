@@ -245,7 +245,6 @@ fn first_instant(months: i64, of: Val) -> Option<Term> {
 }
 
 /// Whether a format has the year.
-// unproved(pending #5242)
 fn has_year(format: &str) -> bool {
     format.contains("%Y")
 }
@@ -307,7 +306,6 @@ fn date_part(written: &str) -> Option<&'static str> {
 }
 
 /// Whole units passed between two times.
-// unproved(pending #5242)
 fn passed(unit: &str, from: Term, to: Term) -> Term {
     Term::call("date_diff", vec![from, to])
         .with("unit", unit)

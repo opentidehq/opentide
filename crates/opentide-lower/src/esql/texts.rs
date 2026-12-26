@@ -128,7 +128,6 @@ impl Lower<'_> {
 }
 
 /// A call that counts in code points.
-// unproved(pending #5242)
 fn by_chars(name: &str, args: Vec<Term>) -> Term {
     Term::call(name, args).with("unit", "char")
 }
@@ -173,7 +172,6 @@ fn flagged(pattern: &str) -> (&str, Case) {
 }
 
 /// The name of an algorithm as a module has it, whatever its case and `-`.
-// unproved(pending #5242)
 fn algorithm_named(written: &str) -> String {
     lowercase(written).replace('-', "")
 }

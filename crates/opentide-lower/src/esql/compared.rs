@@ -132,7 +132,6 @@ fn is_ipv4_constant(of: &Val) -> bool {
 }
 
 /// Whether a text is an IPv4 address.
-// unproved(pending #5242)
 fn is_ipv4(text: &str) -> bool {
     text.parse::<Ipv4Addr>().is_ok()
 }
@@ -311,19 +310,16 @@ fn typed(says: &str, to: Ty) -> Option<Constant> {
 
 /// An instant as a `date` holds it: it has milliseconds, and the engine drops
 /// what is past them.
-// unproved(pending #5242)
 fn to_milliseconds(at: i64) -> i64 {
     at.div_euclid(1_000_000).saturating_mul(1_000_000)
 }
 
 /// Whether a text is `true`, in any letter case.
-// unproved(pending #5242)
 fn says_true(says: &str) -> bool {
     says.eq_ignore_ascii_case("true")
 }
 
 /// The boolean a text writes, in any letter case.
-// unproved(pending #5242)
 fn boolean_written(says: &str) -> Option<bool> {
     says.to_ascii_lowercase().parse::<bool>().ok()
 }

@@ -170,7 +170,6 @@ pub fn negated_number(written: &str) -> String {
 }
 
 /// One side by the other.
-// unproved(pending #5242)
 fn divided(left: &Val, right: &Val, result: &str) -> Term {
     Term::call("divide", vec![left.term.again(), right.term.again()]).with("result", result)
 }
@@ -199,13 +198,11 @@ fn is_base(n: f64) -> bool {
 }
 
 /// Ten to the power of `digits`, which is 15 at most.
-// unproved(pending #5242)
 fn power_of_ten(digits: u32) -> i64 {
     10_i64.pow(digits)
 }
 
 /// The nearest whole number, halves away from zero.
-// unproved(pending #5242)
 fn to_nearest(of: Term) -> Term {
     Term::call("round", vec![of]).with("half", "away")
 }

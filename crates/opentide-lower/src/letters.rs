@@ -80,7 +80,6 @@ fn spelled(pattern: &str) -> (String, bool) {
 }
 
 /// The same where no range differs, for a pattern beside one where some does.
-// unproved(pending #5242)
 pub fn in_both_cases(pattern: &str) -> String {
     spelled(pattern).0
 }

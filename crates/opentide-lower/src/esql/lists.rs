@@ -112,7 +112,6 @@ impl Lower<'_> {
 }
 
 /// A value, with what was held written around it.
-// unproved(pending #5242)
 fn rebound(of: Val, held: Held) -> Val {
     Val {
         term: bound(of.term, held),
@@ -122,7 +121,6 @@ fn rebound(of: Val, held: Held) -> Val {
 }
 
 /// Whether an order is `ASC`.
-// unproved(pending #5242)
 fn is_ascending(order: &str) -> bool {
     order.eq_ignore_ascii_case("asc")
 }

@@ -108,7 +108,6 @@ impl Lower<'_> {
 }
 
 /// Whether any value of a field passes a test: false where it has none.
-// unproved(pending #5242)
 fn any(of: &Val, op: Op, values: Vec<Term>) -> Predicate {
     Predicate::test(of.term.again(), op, values, Truth::False)
 }
@@ -164,13 +163,11 @@ fn is_plain_words(says: &str) -> bool {
 }
 
 /// The words of a text, between its spaces.
-// unproved(pending #5242)
 fn words_of(says: &str) -> Vec<String> {
     says.split_ascii_whitespace().map(str::to_owned).collect()
 }
 
 /// Whether a text writes a part of a second.
-// unproved(pending #5242)
 fn has_fraction(says: &str) -> bool {
     says.contains(['.', ','])
 }

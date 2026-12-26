@@ -268,7 +268,6 @@ impl Lower<'_> {
 }
 
 /// A box as a value.
-// unproved(pending #5242)
 fn boxed_value(of: Boxed) -> Val {
     Val {
         term: Term::boxed(of),
@@ -297,19 +296,16 @@ fn reads_the_event(function: &str) -> bool {
 }
 
 /// What a row says it gives, or nothing.
-// unproved(pending #5242)
 fn gives_of(row: &Row) -> &str {
     row.gives.as_deref().unwrap_or_default()
 }
 
 /// The word of the type, without the marks of a list.
-// unproved(pending #5242)
 fn type_word(gives: &str) -> &str {
     gives.trim_end_matches(['*', '[', ']'])
 }
 
 /// Whether it is a list: `[]`.
-// unproved(pending #5242)
 fn is_list(gives: &str) -> bool {
     gives.ends_with("[]")
 }
@@ -415,13 +411,11 @@ fn takes_all(template: &Template, given: usize) -> bool {
 }
 
 /// The box of a call of these arguments.
-// unproved(pending #5242)
 fn boxed_call(called: &str, args: Vec<Val>) -> Term {
     Term::boxed(pure(&uppercase(called), terms(args)))
 }
 
 /// Whether a network is every IPv4 address.
-// unproved(pending #5242)
 fn is_every_ipv4(block: &Val) -> bool {
     block.text().is_some_and(has_every_ipv4)
 }

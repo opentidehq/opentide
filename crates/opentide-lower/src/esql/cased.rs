@@ -287,7 +287,6 @@ fn every_text(patterns: &[String], regex: bool) -> Option<bool> {
 }
 
 /// Whether a regular expression matches every text, where that is read.
-// unproved(pending #5242)
 fn every_of_regex(pattern: &str) -> Option<bool> {
     opentide_lucene::regexp::matches_everything(pattern)
 }

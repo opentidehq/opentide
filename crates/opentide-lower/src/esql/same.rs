@@ -92,7 +92,6 @@ fn same_chain(a: &[(Sign, Expr)], b: &[(Sign, Expr)]) -> bool {
 }
 
 /// Whether two texts differ in the case of ASCII letters at most.
-// unproved(pending #5242)
 fn any_case(a: &str, b: &str) -> bool {
     a.eq_ignore_ascii_case(b)
 }
