@@ -18,6 +18,8 @@
 //! the names of rules and correlations: it reads what `opentide-sigma` made of a `rowan` tree; that
 //! a module keeps its rule is `seal`'s, proved
 mod absent;
+#[cfg(verus_keep_ghost)]
+mod book;
 mod column;
 mod comes;
 #[cfg(verus_keep_ghost)]

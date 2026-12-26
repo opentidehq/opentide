@@ -1,0 +1,293 @@
+//! What a file of Sigma rules, correlations and filters is lowered to: which rule a name is of, the
+//! rules that nobody names, and that the module has a plan for each rule that says what the rule
+//! means (`detection`, `correlation`), where a correlation reads the plans of the rules it names.
+//!
+//! Only ghost code: a normal build has none of it.
+use opentide_semantics::module as means;
+use opentide_semantics::value::Text;
+use opentide_sigma::rule::{Correlation, Document, File, Filter, What, Word};
+use vstd::prelude::*;
+
+use super::correlated::{Rules, has_meaning};
+use super::correlation::says::correlates;
+use super::detection::{is_rule, joins};
+use super::meaning::uuid_of;
+use crate::words::{Clock, Dialect};
+
+verus! {
+
+/// The documents of a file and of those beside it, the file's own first.
+pub(super) open spec fn all_documents(own: File, others: Seq<File>) -> Seq<Document> {
+    own.documents@ + others.map_values(|file: File| file.documents@).flatten()
+}
+
+/// The filters among some documents. One with `action` is a part of a collection of Sigma 1, which
+/// is a question of its own.
+pub(super) open spec fn filters_among(all: Seq<Document>) -> Seq<Filter> {
+    all.filter(|d: Document| d.what is Filter && d.action is None).map_values(
+        |d: Document|
+            match d.what {
+                What::Filter(of) => of,
+                _ => arbitrary(),
+            },
+    )
+}
+
+/// What a name is looked up by: a UUID however it is written, any other text as it is.
+pub(super) open spec fn key_of(name: Text) -> Text {
+    match uuid_of(name) {
+        Some(digits) => digits,
+        None => name,
+    }
+}
+
+/// Whether a word is one that a name is of.
+pub(super) open spec fn is_word(word: Option<Word>, name: Text) -> bool {
+    word matches Some(word) && key_of(word.text@) == key_of(name)
+}
+
+/// Whether a document is a rule of this name: "by id or name"; a filter is none.
+pub(super) open spec fn is_called(d: Document, name: Text) -> bool {
+    !(d.what is Filter) && (is_word(d.id, name) || is_word(d.name, name))
+}
+
+/// The first of some documents, from one on, that is a rule of this name.
+pub(super) open spec fn find_from(all: Seq<Document>, name: Text, from: nat) -> Option<int>
+    decreases all.len() - from,
+{
+    if from >= all.len() {
+        None
+    } else if is_called(all[from as int], name) {
+        Some(from as int)
+    } else {
+        find_from(all, name, from + 1)
+    }
+}
+
+/// The rules that a correlation may name.
+pub(super) open spec fn rules_of(all: Seq<Document>) -> Rules {
+    Rules {
+        find: |name: Text| find_from(all, name, 0),
+        correlation: |n: int| correlation_at(all, n),
+    }
+}
+
+/// The correlation that a document is, where it is one.
+pub(super) open spec fn correlation_at(all: Seq<Document>, n: int) -> Option<Correlation> {
+    match all[n].what {
+        What::Correlation(of) => Some(of),
+        _ => None,
+    }
+}
+
+/// Whether one rule names another: a correlation the rules it is of.
+pub(super) open spec fn names(all: Seq<Document>, n: int, other: int) -> bool {
+    &&& all[n].action is None
+    &&& correlation_at(all, n) matches Some(of) && exists|k: int|
+        0 <= k < of.rules@.len() && find_from(all, (#[trigger] of.rules@[k]).text@, 0) == Some(
+            other,
+        )
+}
+
+/// Whether each of some rules names the next.
+pub(super) open spec fn is_path(all: Seq<Document>, path: Seq<int>) -> bool {
+    &&& forall|i: int| 0 <= i < path.len() ==> 0 <= #[trigger] path[i] < all.len()
+    &&& forall|i: int|
+        #![trigger path[i]]
+        0 <= i && i + 1 < path.len() ==> names(all, path[i], path[i + 1])
+}
+
+/// Whether a rule is one of the first `own` that is lowered by itself where nobody names it: not a
+/// filter, but where that is a part of a collection of Sigma 1.
+pub(super) open spec fn is_own_rule(all: Seq<Document>, own: nat, n: int) -> bool {
+    0 <= n < own && (all[n].action is Some || !(all[n].what is Filter))
+}
+
+/// Whether some rules are those that the file finds: each once and in their order, every one that
+/// no rule of the file names, and so many that each rule of the file is one or is named by way of
+/// one.
+pub(super) open spec fn are_mains(all: Seq<Document>, own: nat, mains: Seq<int>) -> bool {
+    &&& forall|i: int, j: int| 0 <= i < j < mains.len() ==> #[trigger] mains[i] < #[trigger] mains[j]
+    &&& forall|i: int| 0 <= i < mains.len() ==> is_own_rule(all, own, #[trigger] mains[i])
+    &&& forall|n: int| #[trigger]
+        is_own_rule(all, own, n) && !(exists|m: int| #[trigger]
+            is_own_rule(all, own, m) && names(all, m, n)) ==> mains.contains(n)
+    &&& forall|n: int| #[trigger]
+        is_own_rule(all, own, n) ==> exists|path: Seq<int>| #[trigger]
+            is_path(all, path) && path.len() > 0 && mains.contains(path[0]) && path.last() == n
+}
+
+/// Whether a plan reads every event there is.
+pub(super) open spec fn reads_all(p: means::Plan) -> bool {
+    p matches means::Plan::Source { names, clock, window } && names == seq!["*"@] && clock
+        == means::Choice::Set(Clock::Time) && window is Run
+}
+
+/// Whether a plan is a question to the product: which events something finds of which nobody says
+/// what it means, or which rule it is.
+pub(super) open spec fn is_a_question(p: means::Plan) -> bool {
+    p matches means::Plan::Filter { input, condition } && reads_all(*input) && (condition
+        matches means::Predicate::Truth(of) && of is Opaque)
+}
+
+/// How many correlations may name one another in a chain.
+pub(super) open spec fn deep() -> int {
+    16
+}
+
+/// The plans with names, in the order they were made: the name of each and the rule it is of.
+pub(super) type Named = Seq<(Text, int)>;
+
+/// Whether a plan is what a word stands for in a rule that is reached by `path`: the plan with the
+/// rows of the rule it names. It is a question where no rule has that name, or where the rule names
+/// itself by way of others or is too deep.
+pub(super) open spec fn stands_for(
+    all: Seq<Document>,
+    named: Named,
+    path: Seq<int>,
+    word: Text,
+    q: means::Plan,
+) -> bool {
+    match find_from(all, word, 0) {
+        None => is_a_question(q),
+        Some(n) => {
+            ||| exists|k: int|
+                0 <= k < named.len() && (#[trigger] named[k]).1 == n && q == (means::Plan::Ref {
+                    plan: named[k].0,
+                })
+            ||| is_a_question(q) && (path.contains(n) || path.len() > deep())
+        },
+    }
+}
+
+/// Whether some plans are those of the rules that a correlation names.
+pub(super) open spec fn stand_for(
+    all: Seq<Document>,
+    named: Named,
+    path: Seq<int>,
+    of: Correlation,
+    qs: Seq<means::Plan>,
+) -> bool {
+    &&& qs.len() == of.rules@.len()
+    &&& forall|k: int|
+        0 <= k < qs.len() ==> stands_for(all, named, path, of.rules@[k].text@, #[trigger] qs[k])
+}
+
+/// Whether a plan is a question over the plans of the rules that a correlation names, or, where it
+/// names none, over every event.
+pub(super) open spec fn asks_over(p: means::Plan, qs: Seq<means::Plan>) -> bool {
+    if qs.len() == 0 {
+        is_a_question(p)
+    } else {
+        p matches means::Plan::Opaque { inputs, .. } && inputs == qs
+    }
+}
+
+/// Whether a plan is what the rule `n` finds, which was reached by `path`; `inner` where a
+/// correlation names it.
+pub(super) open spec fn is_lowered(
+    all: Seq<Document>,
+    dialect: Dialect,
+    named: Named,
+    path: Seq<int>,
+    n: int,
+    inner: bool,
+    p: means::Plan,
+) -> bool {
+    &&& is_path(all, path)
+    &&& path.len() > 0
+    &&& path.last() == n
+    &&& if all[n].action is Some {
+        is_a_question(p)
+    } else {
+        match all[n].what {
+            What::Detection(of) => is_rule(p, dialect, all[n], of, filters_among(all)),
+            What::Correlation(of) => exists|qs: Seq<means::Plan>| #[trigger]
+                stand_for(all, named, path, of, qs) && if has_meaning(rules_of(all), of) {
+                    correlates(rules_of(all), of, inner, qs, p)
+                } else {
+                    asks_over(p, qs)
+                },
+            What::Filter(_) => false,
+        }
+    }
+}
+
+/// Whether a plan has what a rule of the file finds, and what the rules find that it names, where
+/// it says that those raise alerts of their own (`generate`).
+pub(super) open spec fn raises(
+    all: Seq<Document>,
+    dialect: Dialect,
+    named: Named,
+    n: int,
+    p: means::Plan,
+) -> bool {
+    match correlation_at(all, n) {
+        Some(of) if all[n].action is None && of.generate => {
+            p matches means::Plan::Union { inputs, tag } && tag is None && {
+                &&& inputs.len() == of.rules@.len() + 1
+                &&& is_lowered(all, dialect, named, seq![n], n, false, inputs[0])
+                &&& forall|k: int|
+                    0 <= k < of.rules@.len() ==> stands_for(
+                        all,
+                        named,
+                        Seq::empty(),
+                        (#[trigger] of.rules@[k]).text@,
+                        inputs[k + 1],
+                    )
+            }
+        },
+        _ => is_lowered(all, dialect, named, seq![n], n, false, p),
+    }
+}
+
+/// Whether the plans with names are what their rules find, each made of those before it.
+pub(super) open spec fn are_lowered(
+    all: Seq<Document>,
+    dialect: Dialect,
+    named: Named,
+    plans: Map<Text, means::Plan>,
+) -> bool {
+    &&& forall|i: int, j: int|
+        0 <= i < j < named.len() ==> (#[trigger] named[i]).0 != (#[trigger] named[j]).0
+            && named[i].1 != named[j].1
+    &&& forall|k: int|
+        0 <= k < named.len() ==> {
+            &&& plans.contains_key((#[trigger] named[k]).0)
+            &&& named[k].0 != "main"@
+            &&& exists|path: Seq<int>| #[trigger]
+                is_lowered(
+                    all,
+                    dialect,
+                    named.take(k),
+                    path,
+                    named[k].1,
+                    true,
+                    plans[named[k].0],
+                )
+        }
+}
+
+/// Whether a module is what a file finds, with the files beside it.
+pub(super) open spec fn is_book(
+    m: means::Module,
+    dialect: Dialect,
+    own: File,
+    others: Seq<File>,
+) -> bool {
+    let all = all_documents(own, others);
+    exists|named: Named, mains: Seq<int>|
+        {
+            &&& #[trigger] are_lowered(all, dialect, named, m.plans)
+            &&& #[trigger] are_mains(all, own.documents@.len(), mains)
+            &&& mains.len() > 0
+            &&& m.plans.contains_key("main"@)
+            &&& joins(
+                m.plans["main"@],
+                mains.len(),
+                |i: int, one: means::Plan| raises(all, dialect, named, mains[i], one),
+            )
+        }
+}
+
+} // verus!
