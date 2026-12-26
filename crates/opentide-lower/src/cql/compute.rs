@@ -57,6 +57,10 @@ pub(super) type Flags = Vec<(u32, String)>;
 /// The mean radius of the Earth, in metres.
 const EARTH: f64 = 6_371_009.0;
 
+/// The builders of the functions of numbers, in `numeric.rs` beside this file.
+#[path = "numeric.rs"]
+pub(super) mod numeric;
+
 impl Lowerer<'_> {
     /// The functions of this module that give one value.
     pub(super) fn computed(&mut self, call: &Call, cols: &Columns) -> Option<(Term, Ty)> {

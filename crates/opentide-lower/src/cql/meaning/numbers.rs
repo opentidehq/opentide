@@ -23,7 +23,7 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use super::values::{all_items, field_value, literal_or, named_value, written_int};
 #[cfg(verus_keep_ghost)]
-use super::{Asked, is_array, items_of, literal, literal_of, open_name, written_number};
+use super::{Asked, is_array, items_of, literal, literal_of, open_name, other, written_number};
 
 verus! {
 
@@ -106,9 +106,10 @@ pub open spec fn math_of(name: Text, v: Value) -> Value {
 }
 
 /// `math:mod` (functions-math-mod): "floor modulus", and "Both the field or
-/// divisor are floor rounded before the calculation".
+/// divisor are floor rounded before the calculation", as the doubles that
+/// `math:` functions read.
 pub open spec fn mod_of(v: Value, by: Value) -> Value {
-    modulo(floor_of(v), floor_of(by), Whole::Floor)
+    modulo(floor_of(double(v)), floor_of(double(by)), Whole::Floor)
 }
 
 /// The second number of `math:mod` and `math:pow`: a number that the query
@@ -139,7 +140,7 @@ pub open spec fn math_given(q: Asked, name: Text, args: Seq<(Text, Arg)>) -> Opt
                 }
             } else if name == "math:pow"@ {
                 match number_or_field(q, args, "exponent"@) {
-                    Some(by) => Some(power(v, by)),
+                    Some(by) => Some(power(double(v), double(by))),
                     None => None,
                 }
             } else {
@@ -151,27 +152,25 @@ pub open spec fn math_given(q: Asked, name: Text, args: Seq<(Text, Arg)>) -> Opt
 }
 
 /// Which way a half goes: "No page says which way round() takes a number
-/// exactly half way" (profile, `round_half`). The candidates are taken in the
-/// order of the module language's `half`: away from zero, to even, up.
+/// exactly half way" (profile, `round_half`): up, or away from zero.
 pub open spec fn half_of(q: Asked) -> Half {
-    let nth = (q.env.opened)(open_name("round_half"@)).nth;
-    if nth == 1 {
-        Half::Even
-    } else if nth == 2 {
-        Half::Up
-    } else {
+    if other(q, "round_half"@) {
         Half::Away
+    } else {
+        Half::Up
     }
 }
 
-/// `round()` (functions-round): `how` is `round`, `floor` or `ceil`.
+/// `round()` (functions-round): `how` is `round`, `floor` or `ceil`, of the
+/// value as a double.
 pub open spec fn round_of(q: Asked, how: Text, v: Value) -> Option<Value> {
+    let c = double(v);
     if how == "round"@ {
-        Some(round(v, half_of(q), 0))
+        Some(round(c, half_of(q), 0))
     } else if how == "floor"@ {
-        Some(floor_of(v))
+        Some(floor_of(c))
     } else if how == "ceil"@ {
-        Some(ceil_of(v))
+        Some(ceil_of(c))
     } else {
         None
     }
@@ -947,8 +946,8 @@ proof fn fact_the_bits_of_1234()
 /// number is below it: `-7` by `2` is 1.
 proof fn fact_a_floored_remainder_is_not_negative()
     ensures
-        mod_of(Value::Int(-7), Value::Int(2)) == Value::Int(1),
-        mod_of(Value::Int(7), Value::Int(2)) == Value::Int(1),
+        modulo(floor_of(Value::Int(-7)), floor_of(Value::Int(2)), Whole::Floor) == Value::Int(1),
+        modulo(floor_of(Value::Int(7)), floor_of(Value::Int(2)), Whole::Floor) == Value::Int(1),
         mod_of(Value::Int(7), Value::Missing) == Value::Missing,
 {
     reveal_with_fuel(opentide_semantics::value::one, 2);

@@ -12,6 +12,7 @@ use crate::form::{Choice, Constant, Json, Op, Predicate, Term};
 use crate::profile::{Given, Lowers};
 use crate::words::{Case, Dialect, Span, Truth};
 
+use super::compute::numeric;
 use super::expr::Ty;
 use super::filter::{regexp, text_test};
 use super::{Columns, Lowerer};
@@ -50,19 +51,22 @@ impl Lowerer<'_> {
             "replace" => self.replace(call, cols)?,
             "round" => self.round(call, cols)?,
             // Both are rounded down first.
-            "math:mod" => (
-                self.two_numbers(call, cols, "modulo", "field", "divisor", true)?
-                    .with("result", "floor"),
-                Ty::Num,
-            ),
-            "math:pow" => (
-                self.two_numbers(call, cols, "pow", "field", "exponent", false)?,
-                Ty::Num,
-            ),
-            "math:arctan2" => (
-                self.two_numbers(call, cols, "atan2", "y", "x", false)?,
-                Ty::Num,
-            ),
+            "math:mod" => {
+                let (value, divisor) = self.two_inputs(call, cols, "field", "divisor")?;
+                (
+                    numeric::floor_mod(&self.s, value, divisor, call.at),
+                    Ty::Num,
+                )
+            }
+            "math:pow" => {
+                let (value, exponent) = self.two_inputs(call, cols, "field", "exponent")?;
+                let term = numeric::of_doubles(&self.s, value, exponent, false, call.at);
+                (term, Ty::Num)
+            }
+            "math:arctan2" => {
+                let (y, x) = self.two_inputs(call, cols, "y", "x")?;
+                (numeric::of_doubles(&self.s, y, x, true, call.at), Ty::Num)
+            }
             "base64Decode" => self.decode(call, cols, "base64_decode")?,
             "parseHexString" => self.decode(call, cols, "hex_decode")?,
             "parseInt" => self.parse_int(call, cols)?,
@@ -123,14 +127,23 @@ impl Lowerer<'_> {
                 given.push(Given { term, test: None });
             }
         }
-        let filled: Json = row.fill(&given)?;
+        // What a `math:` row gives is proved of its one expression.
+        let filled = if call.name.starts_with("math:") {
+            let [only] = given.as_slice() else {
+                return None;
+            };
+            numeric::math(&call.name, &only.term)?
+        } else {
+            let filled: Json = row.fill(&given)?;
+            Term::from_json(filled)
+        };
         let ty = match call.name.as_str() {
             "lower" | "upper" | "urlDecode" | "crypto:md5" | "crypto:sha1" | "crypto:sha256" => {
                 Ty::Str
             }
             _ => Ty::Num,
         };
-        Some((self.at(Term::from_json(filled), call.at), ty))
+        Some((self.at(filled, call.at), ty))
     }
 
     /// An argument that names a field, or is an expression.
@@ -254,46 +267,29 @@ impl Lowerer<'_> {
             return None;
         }
         let value = self.input(call, cols, "field")?;
-        let value = self.numeric(value, Ty::Any, call.at);
         let how = match call.get("how") {
             Some(how) => how.literal()?.to_ascii_lowercase(),
             None => "round".to_owned(),
         };
-        let term = match how.as_str() {
-            "round" => Term::call("round", vec![value]).with(
-                "half",
-                Choice::open(&self.profile.unknown("round_half"), "up", "away"),
-            ),
-            "floor" => Term::call("floor", vec![value]),
-            "ceil" => Term::call("ceil", vec![value]),
-            _ => return None,
-        };
+        let half = self.profile.unknown("round_half");
+        let term = numeric::rounded(&self.s, value, &how, &half, call.at)?;
         Some((term, Ty::Num))
     }
 
-    fn two_numbers(
+    /// The two arguments of a function of two numbers, read.
+    fn two_inputs(
         &mut self,
         call: &Call,
         cols: &Columns,
-        function: &str,
         first: &str,
         second: &str,
-        down: bool,
-    ) -> Option<Term> {
+    ) -> Option<(Term, Term)> {
         if !call.only(&[first, second, "as"]) {
             return None;
         }
-        let mut terms = Vec::new();
-        for parameter in [first, second] {
-            let value = self.input(call, cols, parameter)?;
-            let value = self.numeric(value, Ty::Any, call.at);
-            terms.push(if down {
-                self.at(Term::call("floor", vec![value]), call.at)
-            } else {
-                value
-            });
-        }
-        Some(Term::call(function, terms))
+        let one = self.input(call, cols, first)?;
+        let other = self.input(call, cols, second)?;
+        Some((one, other))
     }
 
     fn decode(&mut self, call: &Call, cols: &Columns, function: &str) -> Option<(Term, Ty)> {
