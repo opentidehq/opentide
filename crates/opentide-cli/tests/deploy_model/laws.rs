@@ -641,10 +641,14 @@ fn the_report_says_what_changed(world: &World, ran: &Ran) -> Verdict {
                 owner(copy).is_none() && find(&ran.after[tenant.host], &copy.id).is_none()
             });
             // Two names of one tenant each retire the rule: the second finds
-            // gone what the first says it deleted.
+            // gone what the first says it deleted, or never got to ask (#5464).
             let mut told_of_it = rows.clone();
             let one_did = told_of_it.any(|row| row.action == "delete" && row.status == "deployed");
-            let found_gone = |row: &Row| row.status == "skipped" && one_did && after.is_empty();
+            let found_gone = |row: &Row| {
+                matches!(row.status.as_str(), "skipped" | "not_attempted")
+                    && one_did
+                    && after.is_empty()
+            };
             // A delete whose first answer was lost, sent again, finds the rule
             // gone. Nobody can tell then whether the first removed it or it was
             // gone before (#5153).
