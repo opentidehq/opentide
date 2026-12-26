@@ -39,6 +39,8 @@ use opentide_semantics::meaning::{World, pred, term};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
+use opentide_semantics::nodes::stored;
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::test::{compare, compared_with, test};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::text::{Asks, fold, read_pattern};
@@ -1052,7 +1054,7 @@ pub open spec fn contained(
             nocase,
             case,
             v,
-            column(Value::Map(#[trigger] rows[i]), col),
+            column(Value::Map(stored(#[trigger] rows[i])), col),
         )
 }
 
