@@ -1,0 +1,9 @@
+name: Account created (looks for adduser only)
+uuid: 00000000-0000-4000-8000-0000000000c2
+type: query
+tenant: elastic::lab
+query: process.name:adduser AND event.action:executed
+judges: event
+schedule: {every: 1m, lookback: 2m}
+entities: {Host: [host.name], IP: [host.ip]}
+implements: [00000000-0000-4000-8000-0000000000b2]

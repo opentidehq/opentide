@@ -1,0 +1,10 @@
+name: Accounts created, counted without a host
+uuid: 00000000-0000-4000-8000-0000000000c3
+type: esql
+tenant: elastic::lab
+query: FROM auditbeat-* | WHERE process.name == "useradd" AND event.action == "executed" | STATS accounts = COUNT(*) BY user.name | WHERE accounts >= 1
+judges: group
+wide: true
+schedule: {every: 1m, lookback: 2m}
+entities: {}
+implements: [00000000-0000-4000-8000-0000000000b2]

@@ -1,0 +1,10 @@
+name: Service enabled, with an exclusion that is too wide
+uuid: 00000000-0000-4000-8000-0000000000c4
+type: query
+tenant: elastic::lab
+query: process.name:systemctl AND process.args:enable AND event.action:executed
+judges: event
+schedule: {every: 1m, lookback: 2m}
+entities: {Host: [host.name], IP: [host.ip]}
+exclusions: ["user.name:root"]
+implements: [00000000-0000-4000-8000-0000000000b3]

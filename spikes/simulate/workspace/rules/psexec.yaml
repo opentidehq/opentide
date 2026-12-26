@@ -1,0 +1,9 @@
+name: Impacket's psexec
+uuid: 00000000-0000-4000-8000-0000000000c8
+type: query
+tenant: elastic::lab
+query: process.args:*psexec*
+judges: event
+schedule: {every: 1m, lookback: 2m}
+entities: {Host: [host.name], IP: [host.ip]}
+implements: [00000000-0000-4000-8000-0000000000b8, 00000000-0000-4000-8000-0000000000b9]
