@@ -230,7 +230,7 @@ spec fn items_in(a: AggregateOf, row: int, here: Scope) -> Fate<Seq<Item>> {
             Err(stop) => Err(stop),
             Ok(v) => {
                 let values = if a.agg.each {
-                    listed(v)
+                    listed(one(v)).map_values(|v: Value| one(v))
                 } else {
                     seq![one(v)]
                 };

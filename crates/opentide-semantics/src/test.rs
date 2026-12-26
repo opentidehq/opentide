@@ -224,29 +224,42 @@ pub open spec fn on_texts(
 
 /// What a test compares with: "a list among `values` stands for its elements,
 /// except that it too is `missing` under `single` and one value under
-/// `whole`".
+/// `whole`". An empty list has no elements to stand for: it stays one, with
+/// which no comparison is decided, and "is not" `missing`.
 pub open spec fn compared_with(values: Seq<Value>, how: Elements) -> Seq<Value> {
     match how {
-        Elements::Whole => values,
+        Elements::Whole => values.map_values(|v: Value| one(v)),
         Elements::Single => values.map_values(
             |v: Value|
-                if one(v) is List {
-                    Value::Missing
-                } else {
-                    v
+                match one(v) {
+                    Value::List(items) => if items.len() == 0 {
+                        Value::List(items)
+                    } else {
+                        Value::Missing
+                    },
+                    v => v,
                 },
         ),
         _ => values.map_values(
             |v: Value|
                 match one(v) {
                     Value::List(items) => if items.len() == 0 {
-                        seq![Value::Missing]
+                        seq![Value::List(items)]
                     } else {
-                        items
+                        items.map_values(|v: Value| one(v))
                     },
                     v => seq![v],
                 },
         ).flatten(),
+    }
+}
+
+/// What is tested: "a list of several that counts as `missing` under `single`
+/// is".
+pub open spec fn tested_as(tested: Value, how: Elements) -> Value {
+    match (one(tested), how) {
+        (Value::List(items), Elements::Single) if items.len() > 0 => Value::Missing,
+        (v, _) => v,
     }
 }
 
@@ -261,12 +274,11 @@ pub open spec fn test(
     values: Seq<Value>,
 ) -> Truth {
     let how = taken(e, p.elements);
-    let tested = one(tested);
+    let tested = tested_as(tested, how);
     let against = compared_with(values, how);
     let matching = |t: Value|
         {
             let each = against.map_values(|v: Value| compare(e, own, p, t, v));
-            // "With none, `any` is false and `all` true."
             if taken(e, p.matches) is Any {
                 any(each)
             } else {
@@ -280,6 +292,9 @@ pub open spec fn test(
         missing
     } else {
         let out = match (tested, how) {
+            // "With none, there is nothing to compare: `any` is false and `all`
+            // true, whatever the tested value is."
+            _ if against.len() == 0 => matching(tested),
             (Value::List(items), Elements::Any) if items.len() > 0 => any(
                 items.map_values(matching),
             ),
@@ -287,7 +302,6 @@ pub open spec fn test(
                 items.map_values(matching),
             ),
             (Value::List(items), Elements::Any | Elements::All) => Truth::Unknown,
-            (Value::List(_), Elements::Single) => matching(Value::Missing),
             _ => matching(tested),
         };
         if out is Unknown {

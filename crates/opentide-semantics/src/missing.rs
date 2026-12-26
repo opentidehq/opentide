@@ -364,9 +364,9 @@ proof fn lemma_compared(values: Seq<Value>, how: Elements)
             |v: Value|
                 match one(v) {
                     Value::List(items) => if items.len() == 0 {
-                        seq![Value::Missing]
+                        seq![Value::List(items)]
                     } else {
-                        items
+                        items.map_values(|v: Value| one(v))
                     },
                     v => seq![v],
                 },

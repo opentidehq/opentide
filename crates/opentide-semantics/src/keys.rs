@@ -11,7 +11,7 @@ use crate::env::*;
 #[cfg(verus_keep_ghost)]
 use crate::function::sorted;
 #[cfg(verus_keep_ghost)]
-use crate::number::fraction;
+use crate::number::{fraction, whole};
 use crate::truth::Truth;
 use crate::value::*;
 use crate::words::*;
@@ -57,6 +57,42 @@ pub open spec fn product(columns: Seq<Seq<Value>>) -> Seq<Seq<Value>>
         product(columns.drop_last()).map_values(
             |front: Seq<Value>| last.map_values(|v: Value| front.push(v)),
         ).flatten()
+    }
+}
+
+/// A value as a `group` or a `payload` shows it: "a whole number that fits an
+/// `int` as that `int`, also inside a list or a map".
+pub open spec fn with_ints(v: Value) -> Value
+    decreases v,
+{
+    match v {
+        Value::Real(_) => match whole(v) {
+            Some(n) => Value::Int(n),
+            None => v,
+        },
+        Value::List(items) => Value::List(
+            Seq::new(
+                items.len(),
+                |i: int|
+                    if 0 <= i < items.len() {
+                        with_ints(items[i])
+                    } else {
+                        Value::Missing
+                    },
+            ),
+        ),
+        Value::Map(items) => Value::Map(
+            Seq::new(
+                items.len(),
+                |i: int|
+                    if 0 <= i < items.len() {
+                        (items[i].0, with_ints(items[i].1))
+                    } else {
+                        (Seq::empty(), Value::Missing)
+                    },
+            ),
+        ),
+        _ => v,
     }
 }
 

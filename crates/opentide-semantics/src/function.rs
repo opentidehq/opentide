@@ -557,9 +557,10 @@ pub open spec fn bits(a: Value, b: Value, f: spec_fn(i64, i64) -> i64) -> Value 
     }
 }
 
-/// "The name of the value's type."
+/// "The name of the value's type." A list that a function made is a `list`, one
+/// of a single value too.
 pub open spec fn type_name(v: Value) -> Text {
-    match one(v) {
+    match v {
         Value::Missing => "missing"@,
         Value::Bool(_) => "bool"@,
         Value::Int(_) => "int"@,
@@ -599,14 +600,13 @@ pub open spec fn slice(items: Seq<Value>, start: int, count: Option<int>) -> Seq
     items.subrange(from, to)
 }
 
-/// "A number is a list's index, from 0, negative from the end; a text on a
-/// list gives that key of each element."
+/// "A whole number is a place in a list, from 0, negative from the end, also
+/// where a map stands for the list of it; `1.0` is one too. A text is a key of
+/// a map, and on a list gives that key of each element. A key of another type
+/// finds nothing."
 pub open spec fn get(v: Value, at: Value) -> Value {
     match (v, one(at)) {
-        (Value::Map(r), at) => match as_text(at) {
-            Some(name) => value_at(r, name),
-            None => Value::Missing,
-        },
+        (Value::Map(r), Value::Str(name)) => value_at(r, name),
         (_, Value::Str(name)) => gathered(
             listed(v).map_values(
                 |x: Value|
@@ -617,18 +617,21 @@ pub open spec fn get(v: Value, at: Value) -> Value {
                     },
             ),
         ),
-        (_, Value::Int(n)) => {
-            let items = listed(v);
-            let n = if n < 0 {
-                n + items.len()
-            } else {
-                n
-            };
-            if 0 <= n < items.len() {
-                items[n]
-            } else {
-                Value::Missing
-            }
+        (_, Value::Int(_) | Value::Real(_)) => match whole(at) {
+            Some(n) => {
+                let items = listed(v);
+                let n = if n < 0 {
+                    n + items.len()
+                } else {
+                    n
+                };
+                if 0 <= n < items.len() {
+                    items[n]
+                } else {
+                    Value::Missing
+                }
+            },
+            None => Value::Missing,
         },
         _ => Value::Missing,
     }
@@ -734,7 +737,7 @@ pub open spec fn call(
         Function::Coalesce { empty } => {
             let left = args.filter(
                 |v: Value|
-                    !(v is Missing) && !(taken(e, empty) && one(v) == Value::Str(Seq::empty())),
+                    !(v is Missing) && !(taken(e, empty) && v == Value::Str(Seq::empty())),
             );
             Ok(
                 if left.len() == 0 {
@@ -1092,9 +1095,10 @@ pub open spec fn function(
                 ),
             ),
         ),
-        // "From 0; `missing` when the value is not there."
+        // "From 0; `missing` when the value is not there"; "`index_of(list("abc"),
+        // "b")` looks for an element".
         Function::IndexOf => Ok(
-            match one(v) {
+            match v {
                 Value::Str(s) => match as_text(args[1]) {
                     Some(what) => match find(s, what, 0) {
                         Some(at) => int_value(at as int),
@@ -1121,7 +1125,7 @@ pub open spec fn function(
         Function::TypeOf => Ok(Value::Str(type_name(v))),
         // "Gives a map's keys as maps of one key."
         Function::Entries => Ok(
-            match one(v) {
+            match v {
                 Value::Map(r) => Value::List(r.map_values(|x: (Text, Value)| Value::Map(seq![x]))),
                 _ => Value::Missing,
             },
