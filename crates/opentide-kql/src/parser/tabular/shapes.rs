@@ -220,8 +220,7 @@ fn parse_piece(p: &mut P<'_>) {
     }
 }
 
-// unproved(pending #5185)
-#[verus_verify(external_body)]
+/// `mv-expand kind=array a, b = c to typeof(string) limit 10`
 #[verus_spec(
     requires
         ready(*old(p)),
@@ -233,6 +232,12 @@ fn parse_piece(p: &mut P<'_>) {
     decreases old(p)@.left(), 28nat,
 )]
 pub(super) fn mv_expand(p: &mut P<'_>) -> K {
+    proof! {
+        reveal(g::mv_expand_);
+        reveal(g::items);
+        reveal(g::expr);
+        p.0.lemma_length();
+    }
     p.bump();
     mv_options(p);
     list(p, Item::MvExpand);
@@ -243,8 +248,6 @@ pub(super) fn mv_expand(p: &mut P<'_>) -> K {
 }
 
 /// `col`, `x = col`, `col to typeof(int)`.
-// unproved(pending #5185)
-#[verus_verify(external_body)]
 #[verus_spec(
     requires
         ready(*old(p)),
@@ -254,13 +257,14 @@ pub(super) fn mv_expand(p: &mut P<'_>) -> K {
     decreases old(p)@.left(), 26nat,
 )]
 pub(super) fn mv_expand_item(p: &mut P<'_>) {
-    refuse_own_word(p, &[K::LIMIT_KW, K::TO_KW]);
+    proof! { reveal(g::mv_expand_item); }
+    let own = [K::LIMIT_KW, K::TO_KW];
+    proof! { assert(own@ =~= seq![K::LIMIT_KW, K::TO_KW]); }
+    refuse_own_word(p, &own);
     mv_item(p);
 }
 
 /// The same after `mv-apply`, which takes `limit = col` too.
-// unproved(pending #5185)
-#[verus_verify(external_body)]
 #[verus_spec(
     requires
         ready(*old(p)),
@@ -270,13 +274,34 @@ pub(super) fn mv_expand_item(p: &mut P<'_>) {
     decreases old(p)@.left(), 26nat,
 )]
 pub(super) fn mv_apply_item(p: &mut P<'_>) {
-    if p.nth(1) != K::EQ || p.current() != K::LIMIT_KW {
-        refuse_own_word(p, &[K::LIMIT_KW, K::TO_KW]);
+    proof! {
+        reveal(g::mv_apply_item);
+        p.0.lemma_length();
+    }
+    if !(matches!(p.nth(1), K::EQ) && matches!(p.current(), K::LIMIT_KW)) {
+        let own = [K::LIMIT_KW, K::TO_KW];
+        proof! { assert(own@ =~= seq![K::LIMIT_KW, K::TO_KW]); }
+        refuse_own_word(p, &own);
     }
     mv_item(p);
 }
 
+/// One column of `mv-expand` or `mv-apply`, and the type it is read as.
+#[verus_spec(
+    requires
+        ready(*old(p)),
+    ensures
+        ready(*final(p)),
+        reads(final(p)@, old(p)@, g::mv_item(old(p)@.toks, old(p)@.pos)),
+    decreases old(p)@.left(), 25nat, 1nat,
+)]
 fn mv_item(p: &mut P<'_>) {
+    proof! {
+        reveal(g::assignment_or_expr);
+        reveal(g::assignment);
+        reveal(g::expr);
+        p.0.lemma_length();
+    }
     let m = p.start();
     assignment_or_expr(p);
     if p.eat(K::TO_KW) {
@@ -288,8 +313,7 @@ fn mv_item(p: &mut P<'_>) {
     p.done(m, K::MV_EXPAND_ITEM);
 }
 
-// unproved(pending #5185)
-#[verus_verify(external_body)]
+/// `mv-apply x = col to typeof(int) limit 3 on (take 1)`
 #[verus_spec(
     requires
         ready(*old(p)),
@@ -301,10 +325,19 @@ fn mv_item(p: &mut P<'_>) {
     decreases old(p)@.left(), 28nat,
 )]
 pub(super) fn mv_apply(p: &mut P<'_>) -> K {
+    proof! {
+        reveal(g::mv_apply_);
+        reveal(g::items);
+        reveal(g::expr);
+        reveal(g::paren_subquery);
+        p.0.lemma_length();
+    }
     p.bump();
     mv_options(p);
-    if p.current() == K::ON_KW && p.nth(1) != K::EQ {
-        refuse_own_word(p, &[K::ON_KW]);
+    if matches!(p.current(), K::ON_KW) && !matches!(p.nth(1), K::EQ) {
+        let own = [K::ON_KW];
+        proof! { assert(own@ =~= seq![K::ON_KW]); }
+        refuse_own_word(p, &own);
     }
     list(p, Item::MvApply);
     if p.eat(K::LIMIT_KW) {

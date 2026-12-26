@@ -170,24 +170,132 @@ pub open spec fn reduce_options() -> Seq<&'static str> {
     seq!["kind", "threshold", "characters"]
 }
 
+// ---- `mv-expand` and `mv-apply`
+/// `("mv-expand" | "mvexpand") mv_option* mv_expand_item ("," mv_expand_item)* ("limit" expr)?`
+#[verifier::opaque]
+pub open spec fn mv_expand_(t: Seq<Tok>, i: int) -> Option<int>
+    decreases left(t, i), 28nat,
+{
+    if on(t, i, K::MV_EXPAND_KW) || on(t, i, K::MVEXPAND_KW) {
+        match mv_options(t, i + 1) {
+            Some(o) => if ahead(t, i, o) {
+                match items(t, o, Item::MvExpand) {
+                    Some(e) => if ahead(t, i, e) {
+                        mv_limit(t, e)
+                    } else {
+                        None
+                    },
+                    None => None,
+                }
+            } else {
+                None
+            },
+            None => None,
+        }
+    } else {
+        None
+    }
+}
+
+/// `"mv-apply" mv_option* mv_apply_item ("," mv_apply_item)* ("limit" expr)?
+/// "on" "(" subquery ")"`. A first item `on` is the clause, its items missing.
+#[verifier::opaque]
+pub open spec fn mv_apply_(t: Seq<Tok>, i: int) -> Option<int>
+    decreases left(t, i), 28nat,
+{
+    if on(t, i, K::MV_APPLY_KW) {
+        match mv_options(t, i + 1) {
+            Some(o) => if !ahead(t, i, o) || !on(t, o + 1, K::EQ) && own_word_refused(
+                t,
+                o,
+                seq![K::ON_KW],
+            ) {
+                None
+            } else {
+                match items(t, o, Item::MvApply) {
+                    Some(e) => if ahead(t, i, e) {
+                        match then(t, mv_limit(t, e), K::ON_KW) {
+                            Some(s) => if ahead(t, i, s) {
+                                paren_subquery(t, s)
+                            } else {
+                                None
+                            },
+                            None => None,
+                        }
+                    } else {
+                        None
+                    },
+                    None => None,
+                }
+            },
+            None => None,
+        }
+    } else {
+        None
+    }
+}
+
+/// `("limit" expr)?`.
+pub open spec fn mv_limit(t: Seq<Tok>, i: int) -> Option<int>
+    decreases left(t, i), 0nat,
+{
+    if on(t, i, K::LIMIT_KW) {
+        expr(t, i + 1)
+    } else {
+        Some(i)
+    }
+}
+
+/// `mv_expand_item: mv_item`, its first word neither `limit` nor `to`.
+#[verifier::opaque]
+pub open spec fn mv_expand_item(t: Seq<Tok>, i: int) -> Option<int>
+    decreases left(t, i), 25nat,
+{
+    if own_word_refused(t, i, seq![K::LIMIT_KW, K::TO_KW]) {
+        None
+    } else {
+        mv_item(t, i)
+    }
+}
+
+/// The same after `mv-apply`, where `limit = ...` names a column too.
+#[verifier::opaque]
+pub open spec fn mv_apply_item(t: Seq<Tok>, i: int) -> Option<int>
+    decreases left(t, i), 25nat,
+{
+    if !(on(t, i, K::LIMIT_KW) && on(t, i + 1, K::EQ)) && own_word_refused(
+        t,
+        i,
+        seq![K::LIMIT_KW, K::TO_KW],
+    ) {
+        None
+    } else {
+        mv_item(t, i)
+    }
+}
+
+/// `mv_item: (assignment | expr) ("to" "typeof" "(" typeof_name ")")?`.
+pub open spec fn mv_item(t: Seq<Tok>, i: int) -> Option<int>
+    decreases left(t, i), 24nat, 1nat,
+{
+    match assignment_or_expr(t, i) {
+        Some(e) => if !on(t, e, K::TO_KW) {
+            Some(e)
+        } else if on(t, e + 1, K::TYPEOF_KW) && on(t, e + 2, K::L_PAREN) {
+            then(t, typeof_name(t, e + 3), K::R_PAREN)
+        } else {
+            None
+        },
+        None => None,
+    }
+}
+
 // ---- Not stated yet (#5185)
 /// One level of `top-nested`.
 pub uninterp spec fn top_nested_clause(t: Seq<Tok>, i: int) -> Option<int>;
 
 /// `parse`, `parse-where`.
 pub uninterp spec fn parse_(t: Seq<Tok>, i: int) -> Option<int>;
-
-/// `mv-expand`.
-pub uninterp spec fn mv_expand_(t: Seq<Tok>, i: int) -> Option<int>;
-
-/// What `mv-expand` expands.
-pub uninterp spec fn mv_expand_item(t: Seq<Tok>, i: int) -> Option<int>;
-
-/// `mv-apply`.
-pub uninterp spec fn mv_apply_(t: Seq<Tok>, i: int) -> Option<int>;
-
-/// What `mv-apply` expands.
-pub uninterp spec fn mv_apply_item(t: Seq<Tok>, i: int) -> Option<int>;
 
 /// `make-series`.
 pub uninterp spec fn make_series_(t: Seq<Tok>, i: int) -> Option<int>;

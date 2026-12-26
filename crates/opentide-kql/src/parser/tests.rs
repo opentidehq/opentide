@@ -1544,6 +1544,47 @@ fn reduce_takes_what_its_rule_says() {
     );
 }
 
+/// The edges of `mv-expand` and `mv-apply`, with the verdicts of Kusto's
+/// parser: `limit` is no column, but `mv-apply` takes `limit =`; `to` takes a
+/// `typeof(...)`; and `mv-apply` needs its `on (...)`.
+#[test]
+fn mv_expand_and_mv_apply_take_what_their_rules_say() {
+    verdicts(
+        &[
+            "T | mvexpand a, x = b limit 1 + 2",
+            "T | mv-expand kind",
+            "T | mv-expand a to typeof(foo)",
+            "T | mv-expand (a, b) = c",
+            "T | mv-apply a limit 2 on (take 1)",
+            "T | mv-apply x = a to typeof(int), b on (take 1 | count) | count",
+            "T | mv-apply on = a on (take 1)",
+            "T | mv-apply limit = a on (take 1)",
+        ],
+        &[
+            "T | mv-expand",
+            "T | mv-expand a,",
+            "T | mv-expand a b",
+            "T | mv-expand a limit",
+            "T | mv-expand a limit 1, b",
+            "T | mv-expand limit = a",
+            "T | mv-expand to = a",
+            "T | mv-expand a to int",
+            "T | mv-expand a to typeof int",
+            "T | mv-expand a to typeof(int, int)",
+            "T | mv-expand bagexpansion a",
+            "T | mv-expand with_itemindex = kind a",
+            "T | mv-apply a",
+            "T | mv-apply a, on (take 1)",
+            "T | mv-apply on (take 1)",
+            "T | mv-apply limit on (take 1)",
+            "T | mv-apply to = a on (take 1)",
+            "T | mv-apply a limit 2 (take 1)",
+            "T | mv-apply a on take 1",
+            "T | mv-apply a on ()",
+        ],
+    );
+}
+
 #[test]
 fn a_name_in_parentheses_starts_a_value() {
     verdicts(
