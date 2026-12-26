@@ -137,7 +137,7 @@ fn oracle() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
-/// A list ten times as long takes some ten times as long. The bound
+/// A list of 3,000 parts takes some ten times what one of 300 does. The bound
 /// is far from both that and the hundred times of a quadratic one.
 #[test]
 fn a_long_list_is_linear() {
@@ -170,7 +170,7 @@ fn a_long_list_is_linear() {
         (bounds(100), bounds(1000)),
     ] {
         let (short, long) = (takes(short), takes(long));
-        assert!(long < short * 40, "a list: {short:?}, ten times as long: {long:?}");
+        assert!(long < short * 40, "300: {short:?}, 3000: {long:?}");
     }
 }
 
