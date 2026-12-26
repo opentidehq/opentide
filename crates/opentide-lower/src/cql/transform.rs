@@ -10,6 +10,7 @@ use crate::words::{Dir, Place};
 use vstd::prelude::*;
 
 use super::filter::RAW;
+use super::names::bare;
 use super::values::plain_pattern;
 use super::{Flow, Lowerer};
 use opentide_cql::reading::{Assignment, Call, Kind};
@@ -193,13 +194,16 @@ impl Lowerer<'_> {
     }
 
     /// `splitString()` without `index`: a list, which `split()` may take apart.
+    // unproved(pending #5245): the list's column hides what the event had under
+    // the array's name, which `rows::split_string` keeps
     pub(super) fn split_list(&mut self, call: &Call, flow: &mut Flow, at: ByteSpan) {
         let by = call.literal("by").and_then(|by| plain_pattern(&by));
         let field = match call.get("field") {
-            Some(field) => field.literal(),
+            // Backticks quote a name and are no part of it.
+            Some(field) => field.literal().map(|name| bare(&name)),
             None => Some(RAW.to_owned()),
         };
-        let column = call.output();
+        let column = call.output().map(|name| bare(&name));
         let (Some(by), Some(field), Some(column), true) =
             (by, field, column, call.only(&["field", "by", "as"]))
         else {

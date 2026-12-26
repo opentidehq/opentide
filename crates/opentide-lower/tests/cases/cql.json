@@ -16729,5 +16729,24 @@
   "ids": [
    "a"
   ]
+ },
+ {
+  "name": "splitString of a name in backticks",
+  "query": "splitString(field=\"`m`\", by=\",\", as=p) | p[1]=b",
+  "covers": [
+   "function::splitString"
+  ],
+  "says": "hand",
+  "source": "backticks quote a name and are no part of it; https://library.humio.com/crowdstrike-query-language/syntax-array.html",
+  "events": [
+   {
+    "fields": {
+     "m": "a,b"
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ]
  }
 ]
