@@ -613,6 +613,29 @@ impl Columns {
             self.numbers.remove(name);
         }
     }
+
+    /// A column the query takes away. What is of the event itself is then read as a
+    /// column that is not there.
+    #[verus_spec(
+        ensures
+            final(self).layout() == flow::layouts::drop_in(old(self).layout(), name@),
+            final(self).kept() == (old(self).kept().0.remove(name@), old(self).kept().1, old(self).kept().2),
+    )]
+    fn drop(&mut self, name: &str) {
+        proof! {
+            lemma_columns_of(self.made.of(), name@);
+            lemma_columns_of(self.numbers.of(), name@);
+        }
+        let of_the_event = (name == "@id" || name == "@ingesttimestamp") && !self.changed;
+        if of_the_event {
+            self.made.insert(name.to_owned());
+        } else {
+            self.made.remove(name);
+        }
+        self.numbers.remove(name);
+        self.present.remove(name);
+        self.no_time = self.no_time || name == "@timestamp";
+    }
 }
 
 impl Columns {
@@ -637,20 +660,6 @@ impl Columns {
                 .is_some_and(|rest| rest.is_empty() || rest.starts_with('['))
         };
         !name.is_empty() && !self.lists.list().iter().any(within)
-    }
-
-    /// A column the query takes away. What is of the event itself is then read as a
-    /// column that is not there.
-    fn drop(&mut self, name: &str) {
-        let of_the_event = matches!(name, "@id" | "@ingesttimestamp") && !self.changed;
-        if of_the_event {
-            self.made.insert(name.to_owned());
-        } else {
-            self.made.remove(name);
-        }
-        self.numbers.remove(name);
-        self.present.remove(name);
-        self.no_time |= name == "@timestamp";
     }
 
     /// Whether a name is that of one element of an array that is one column.

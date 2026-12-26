@@ -34,6 +34,8 @@ use super::meaning::{Asked, column_of, field};
 use super::stages::Event;
 use super::{Flow, Lowerer};
 
+mod drops;
+
 /// A field that a stage sets.
 #[verus_verify]
 pub(super) struct Field {
