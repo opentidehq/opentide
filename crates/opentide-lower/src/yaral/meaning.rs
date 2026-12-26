@@ -5,4 +5,5 @@
 //! Only ghost code: a normal build has none of it.
 
 pub mod asked;
+pub mod fields;
 pub mod stages;
