@@ -118,18 +118,53 @@ fn groups(pattern: &str) -> usize {
 }
 
 /// Whether GoogleSQL and `strftime` read each element of a format alike.
-fn plain_format(format: &str) -> bool {
-    let mut chars = format.chars();
-    while let Some(c) = chars.next() {
-        if c == '%'
-            && !chars
-                .next()
-                .is_some_and(|c| "aAbBdeFHIjmMpRSTuUwWyY%".contains(c))
-        {
+#[verus_spec(r =>
+    ensures
+        r == meaning::plain_format(format@),
+)]
+pub(super) fn plain_format(format: &str) -> bool {
+    let of = coded::characters(format);
+    let mut i = 0;
+    proof! { assert(of@.skip(0) =~= of@); }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= of@.len(),
+            of@ == format@,
+            meaning::plain_format(format@) == meaning::plain_format(of@.skip(i as int)),
+        decreases of@.len() - i,
+    ))]
+    while i < of.len() {
+        proof! {
+            let rest = of@.skip(i as int);
+            assert(rest[0] == of@[i as int]);
+            assert(rest.drop_first() =~= of@.skip(i + 1));
+            if i + 1 < of@.len() {
+                assert(rest[1] == of@[i + 1]);
+                assert(rest.skip(2) =~= of@.skip(i + 2));
+            }
+        }
+        if of[i] != '%' {
+            i += 1;
+        } else if i + 1 < of.len() && coded::has("aAbBdeFHIjmMpRSTuUwWyY%", of[i + 1]) {
+            i += 2;
+        } else {
             return false;
         }
     }
     true
+}
+
+/// Whether the weeks of a zone can be reckoned on its own calendar: whether its
+/// clocks never change.
+// unproved(no-promise): which zones have such clocks is the database's; a test
+// holds it
+#[verus_verify(external_body)]
+#[verus_spec(r =>
+    ensures
+        r == meaning::weeks_in(zone@),
+)]
+pub(super) fn weeks(zone: &str) -> bool {
+    crate::zone::ahead(zone).is_some()
 }
 
 /// A YARA-L replacement as the core's: `\1` is `${1}`, and `$` is itself.
@@ -578,20 +613,9 @@ impl Lowering<'_, '_> {
             | "timestamp.get_week"
             | "timestamp.get_timestamp" => return self.of_time(name, &args, ctx, depth, place),
             "timestamp.as_unix_seconds" => {
-                let (of, zone) = match args.as_slice() {
-                    [(_, of)] => (of, "UTC".to_owned()),
-                    [(_, of), (_, z)] => (of, zone_of(&string_of(z)?)?),
-                    _ => return None,
-                };
+                let (of, zone) = coded::seconds_form(&args)?;
                 let of = self.value(of, ctx, depth + 1);
-                let time = call_of("parse_time", vec![of])
-                    .with("format", "%Y-%m-%d %H:%M:%S")
-                    .with("zone", zone.as_str());
-                let seconds = call_of("cast", vec![time])
-                    .with("to", "int")
-                    .with("unit", "1s");
-                let bad = Term::any(&self.profile.unknown("bad_time")).at(place, &[]);
-                call_of("coalesce", vec![seconds, bad])
+                coded::parsed(of, &zone, place)
             }
             _ => return None,
         })
@@ -607,75 +631,9 @@ impl Lowering<'_, '_> {
         depth: u32,
         place: ByteSpan,
     ) -> Option<Term> {
-        let call_of = |name: &str, args: Vec<Term>| Term::call(name, args).at(place, &[]);
-        let int_of = |n: i64| Term::constant(Constant::Int(n)).at(place, &[]);
-        let (of, rest) = args.split_first()?;
-        let mut rest = rest.iter().map(|(_, a)| string_of(a));
-        let format = if name == "timestamp.get_timestamp" {
-            match rest.next() {
-                Some(format) => Some(format?),
-                None => Some("%F %T".to_owned()),
-            }
-        } else {
-            None
-        };
-        let zone = match rest.next() {
-            Some(zone) => zone_of(&zone?)?,
-            None => "UTC".to_owned(),
-        };
-        let of = self.value(of.1, ctx, depth + 1);
-        let time = call_of("cast", vec![of])
-            .with("to", "time")
-            .with("unit", "1s");
-        let part = |part: &str| {
-            call_of("date_part", vec![time.again()])
-                .with("part", part)
-                .with("zone", zone.as_str())
-        };
-        let written = |format: &str| {
-            call_of("format_time", vec![time.again()])
-                .with("format", format)
-                .with("zone", zone.as_str())
-        };
-        Some(match name {
-            "timestamp.get_date" => written("%Y-%m-%d"),
-            "timestamp.get_hour" => part("hour"),
-            "timestamp.get_minute" => part("minute"),
-            // Sunday is 1; the core's Monday is 1.
-            "timestamp.get_day_of_week" => call_of(
-                "add",
-                vec![
-                    call_of("modulo", vec![part("weekday"), int_of(7)]).with("result", "truncate"),
-                    int_of(1),
-                ],
-            ),
-            // Weeks begin on Sunday, and days before the first are in week 0.
-            "timestamp.get_week" => call_of("cast", vec![written("%U")]).with("to", "int"),
-            _ => match format?.as_str() {
-                "DATE" => written("%F"),
-                "YEAR" => written("%Y"),
-                "SECOND" => written("%F %T"),
-                "MINUTE" => written("%F %H:%M"),
-                "HOUR" => written("%F %H"),
-                "MONTH" => written("%Y-%m"),
-                // The Sunday its week starts on, by the zone's own calendar.
-                "WEEK" => {
-                    crate::zone::ahead(&zone)?;
-                    let day = Term::constant(Constant::Duration(Duration::seconds(86_400)));
-                    let days = call_of("modulo", vec![part("weekday"), int_of(7)])
-                        .with("result", "truncate");
-                    let whole_days = call_of("multiply", vec![days, day.at(place, &[])]);
-                    call_of(
-                        "format_time",
-                        vec![call_of("subtract", vec![time, whole_days])],
-                    )
-                    .with("format", "%F")
-                    .with("zone", zone.as_str())
-                }
-                other if plain_format(other) => written(other),
-                _ => return None,
-            },
-        })
+        let (of, format, zone) = coded::time_form(name, args)?;
+        let of = self.value(of, ctx, depth + 1);
+        coded::timed(name, of, format.as_deref(), &zone, place)
     }
 }
 
@@ -698,7 +656,17 @@ impl crate::form::Value for Half {
 /// A time zone as the MIR writes it: a name of the IANA database, or an offset
 /// from UTC, `(+|-)H[H][:M[M]]`. Google says that `EST` and `PST` are none
 /// (<https://cloud.google.com/chronicle/docs/yara-l/functions>).
-fn zone_of(written: &str) -> Option<String> {
+// unproved(no-promise): which names the database has is not this crate's; a
+// test holds the ones told apart here
+#[verus_verify(external_body)]
+#[verus_spec(r =>
+    ensures
+        match r {
+            Some(zone) => meaning::zone(written@) == Some(zone@) && zone@.len() > 0,
+            None => meaning::zone(written@) is None,
+        },
+)]
+pub(super) fn zone_of(written: &str) -> Option<String> {
     let named = crate::zone::is_name(written) && written != "EST";
     crate::zone::offset(written).or_else(|| named.then(|| written.to_owned()))
 }
@@ -710,7 +678,15 @@ pub(super) fn duration(seconds: i64) -> Duration {
 
 #[cfg(test)]
 mod tests {
-    use super::zone_of;
+    use super::{weeks, zone_of};
+
+    #[test]
+    fn weeks_are_reckoned_where_clocks_never_change() {
+        for zone in ["UTC", "GMT", "-08:00", "+05:30"] {
+            assert!(weeks(zone), "{zone}");
+        }
+        assert!(!weeks("Europe/London"));
+    }
 
     #[test]
     fn a_zone_is_written_as_the_mir_has_it() {

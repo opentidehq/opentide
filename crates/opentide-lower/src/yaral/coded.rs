@@ -9,6 +9,8 @@
 //! Verus: pending #5246
 use opentide_core::ByteSpan;
 #[cfg(verus_keep_ghost)]
+use opentide_semantics::dated;
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::env::each as each_of_these;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::{Env, Fate, Scope, Stop};
@@ -19,13 +21,15 @@ use opentide_semantics::function::{call, function, reads_lists};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::json as formal;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::meaning::{World, term};
+use opentide_semantics::meaning::World;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::meaning::{first_case, pred};
+use opentide_semantics::meaning::{first_case, pred, term};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::spelled::{lemma_case, lemma_choose, lemma_pred, nth_term};
+use opentide_semantics::spelled::{
+    lemma_case, lemma_choose, lemma_open_term as lemma_open_value, lemma_pred, nth_term,
+};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::test::{compare, test};
 #[cfg(verus_keep_ghost)]
@@ -41,7 +45,7 @@ use opentide_yaral::reading::Kind;
 use opentide_yaral::reading::Part;
 use vstd::prelude::*;
 
-use super::funcs::string_of;
+use super::funcs::{plain_format, string_of, weeks, zone_of};
 use super::kinds::unknown;
 #[cfg(verus_keep_ghost)]
 use super::meaning;
@@ -51,10 +55,12 @@ use crate::called::{
     lemma_option, made_call,
 };
 #[cfg(verus_keep_ghost)]
+use crate::clock::lemma_length;
+#[cfg(verus_keep_ghost)]
 use crate::form::Unknown;
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
-use crate::form::{Op, Predicate, Term};
+use crate::form::{Constant, Duration, Op, Predicate, Term};
 #[cfg(verus_keep_ghost)]
 use crate::made::{Reads as _, call_json, each, each as each_of, says_term};
 #[cfg(verus_keep_ghost)]
@@ -66,12 +72,14 @@ use crate::made::{dressed, lemma_dressed_term};
 #[cfg(verus_keep_ghost)]
 use crate::told::fields::lemma_open_term_taken;
 #[cfg(verus_keep_ghost)]
+use crate::told::lemma_constant_worth;
+#[cfg(verus_keep_ghost)]
 use crate::told::{alike, gives, lemma_compared, lemma_each, tells, true_when};
 #[cfg(verus_keep_ghost)]
 use crate::told::{lemma_text_worth, second, worth};
-use crate::words::Truth;
 #[cfg(verus_keep_ghost)]
 use crate::words::{Case, Dialect};
+use crate::words::{DatePart, Kind as To, Truth};
 use opentide_semantics::words::TextSide;
 
 /// The names that [`meaning::coded`] compares, letter by letter.
@@ -101,6 +109,7 @@ macro_rules! names {
             reveal_strlit("timestamp.get_week");
             reveal_strlit("timestamp.get_timestamp");
             reveal_strlit("group");
+            reveal_strlit("timestamp.get_date");
         }}
     };
 }
@@ -553,30 +562,52 @@ fn plain_of(name: &str, args: Vec<Term>, place: ByteSpan) -> Term {
     r
 }
 
-/// `cast` to text, which gives nothing where it fails.
+/// `cast`, which gives nothing where it fails; in seconds, where `seconds`
+/// says so.
 #[verus_spec(r =>
     ensures
-        gives_applied(r, meaning::converted(said::Kind::Str, None), seq![of]),
+        gives_applied(r, meaning::converted(to, in_units(seconds)), seq![of]),
 )]
-fn cast_string(of: Term, place: ByteSpan) -> Term {
+fn cast_to(of: Term, to: To, seconds: bool, place: ByteSpan) -> Term {
     proof_decl! { let ghost first = of; }
     let args = vec![of];
     proof_decl! { let ghost given = args@; }
     let called = call_of("cast", args, place);
     proof_decl! { let ghost t0 = called.formal(); }
-    let r = called.with("to", "string");
+    let called = called.with("to", to);
+    proof_decl! { let ghost t1 = called.formal(); }
+    let r = if seconds {
+        called.with("unit", "1s")
+    } else {
+        called
+    };
     proof! {
-        let f = meaning::converted(said::Kind::Str, None);
+        let f = meaning::converted(to, in_units(seconds));
         let json = each(given);
         assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies (x matches means::Term::Call(g, xs, false) && g == f && opentide_lower_terms(json, xs)) by {
             names!();
-            lemma_option(t0, "cast"@, json, "to"@, formal::Json::Str("string"@), r.formal());
+            reveal_strlit("unit");
+            reveal_strlit("1s");
+            lemma_option(t0, "cast"@, json, "to"@, to.formal(), t1);
+            if seconds {
+                lemma_option(t1, "cast"@, json, "unit"@, formal::Json::Str("1s"@), r.formal());
+                lemma_one_s();
+            }
             let deep = lemma_called(r.formal(), "cast"@, json, x);
             reveal(form::function_form);
             reveal(form::cast_form);
-            crate::words::Kind::Str.lemma_reads();
+            reveal(form::a_duration);
+            to.lemma_reads();
+            assert(to.formal() is Str) by {
+                match to {
+                    To::Str => {},
+                    To::Time => {},
+                    To::Int => {},
+                    _ => {},
+                }
+            }
             assert(opentide_semantics::canonical::get(r.formal(), "on_fail"@) is None);
-            assert(opentide_semantics::canonical::get(r.formal(), "unit"@) is None);
+            assert(!seconds ==> opentide_semantics::canonical::get(r.formal(), "unit"@) is None);
             assert(opentide_semantics::canonical::get(r.formal(), "fraction"@) is None);
         }
         lemma_gives_applied(r, f, given);
@@ -584,6 +615,198 @@ fn cast_string(of: Term, place: ByteSpan) -> Term {
     }
     r
 }
+
+verus! {
+
+/// The unit of a time or a number written in seconds.
+pub open spec fn in_units(seconds: bool) -> Option<int> {
+    if seconds {
+        Some(1_000_000_000int)
+    } else {
+        None
+    }
+}
+
+/// `1s` is a second.
+proof fn lemma_one_s()
+    ensures
+        opentide_semantics::text::read_duration("1s"@) == Some(1_000_000_000int),
+{
+    lemma_length(1_000_000_000);
+    reveal_strlit("1s");
+    reveal_strlit("d");
+    reveal_strlit("h");
+    reveal_strlit("m");
+    reveal_strlit("s");
+    reveal_strlit("ms");
+    reveal_strlit("us");
+    reveal_strlit("ns");
+    let n = 1_000_000_000int;
+    let units = opentide_semantics::text::units();
+    let parts = |i: nat| opentide_semantics::text::in_units(n, i);
+    assert(opentide_semantics::text::int_text(1) =~= "1"@) by {
+        reveal_strlit("1");
+        reveal_with_fuel(opentide_semantics::text::decimal, 2);
+    }
+    assert(parts(3) =~= "1s"@) by {
+        reveal_strlit("1");
+        assert(units[3] == ("s"@, 1_000_000_000int));
+        assert(n / 1_000_000_000 == 1 && n % 1_000_000_000 == 0);
+        assert(opentide_semantics::text::in_units(0, 4) =~= Seq::empty()) by {
+            reveal_with_fuel(opentide_semantics::text::in_units, 5);
+        }
+    }
+    assert(parts(2) == parts(3)) by {
+        assert(units[2] == ("m"@, 60_000_000_000int));
+        assert(n / 60_000_000_000 == 0 && n % 60_000_000_000 == n);
+    }
+    assert(parts(1) == parts(2)) by {
+        assert(units[1] == ("h"@, 3_600_000_000_000int));
+        assert(n / 3_600_000_000_000 == 0 && n % 3_600_000_000_000 == n);
+    }
+    assert(parts(0) == parts(1)) by {
+        assert(units[0] == ("d"@, 86_400_000_000_000int));
+        assert(n / 86_400_000_000_000 == 0 && n % 86_400_000_000_000 == n);
+    }
+    assert(opentide_semantics::text::duration_text(n) == parts(0));
+}
+
+/// A format of letters that `strftime` and GoogleSQL read alike is one
+/// `format_time` takes.
+proof fn lemma_plain_is_format(format: Text)
+    requires
+        meaning::plain_format(format),
+    ensures
+        dated::pieces(format) is Some,
+    decreases format.len(),
+{
+    reveal_strlit("aAbBdeFHIjmMpRSTuUwWyY%");
+    reveal_with_fuel(dated::pieces, 2);
+    if format.len() == 0 {
+    } else if format[0] != '%' {
+        assert(format.drop_first() =~= format.skip(1));
+        lemma_plain_is_format(format.skip(1));
+    } else {
+        let letters = "aAbBdeFHIjmMpRSTuUwWyY%"@;
+        let c = format[1];
+        let i = choose|i: int| 0 <= i < letters.len() && letters[i] == c;
+        assert(letters.len() == 23);
+        assert(c == 'a' || c == 'A' || c == 'b' || c == 'B' || c == 'd' || c == 'e' || c == 'F' || c
+            == 'H' || c == 'I' || c == 'j' || c == 'm' || c == 'M' || c == 'p' || c == 'R' || c
+            == 'S' || c == 'T' || c == 'u' || c == 'U' || c == 'w' || c == 'W' || c == 'y' || c
+            == 'Y' || c == '%');
+        assert(format.skip(1)[0] == c);
+        assert(dated::lettered(format.skip(1)) matches Some((_, many)) && many == 1);
+        lemma_plain_is_format(format.skip(2));
+    }
+}
+
+/// The formats this module writes.
+proof fn lemma_formats()
+    ensures
+        dated::is_format("%Y-%m-%d"@),
+        dated::is_format("%U"@),
+        dated::is_format("%F"@),
+        dated::is_format("%Y"@),
+        dated::is_format("%F %T"@),
+        dated::is_format("%F %H:%M"@),
+        dated::is_format("%F %H"@),
+        dated::is_format("%Y-%m"@),
+        "%Y-%m-%d"@.len() > 0,
+        "%U"@.len() > 0,
+        "%F"@.len() > 0,
+        "%Y"@.len() > 0,
+        "%F %T"@.len() > 0,
+        "%F %H:%M"@.len() > 0,
+        "%F %H"@.len() > 0,
+        "%Y-%m"@.len() > 0,
+{
+    reveal(dated::is_format);
+    reveal_strlit("aAbBdeFHIjmMpRSTuUwWyY%");
+    reveal_strlit("%Y-%m-%d");
+    reveal_strlit("%U");
+    reveal_strlit("%F");
+    reveal_strlit("%Y");
+    reveal_strlit("%F %T");
+    reveal_strlit("%F %H:%M");
+    reveal_strlit("%F %H");
+    reveal_strlit("%Y-%m");
+    lemma_plain("%Y-%m-%d"@);
+    lemma_plain("%U"@);
+    lemma_plain("%F"@);
+    lemma_plain("%Y"@);
+    lemma_plain("%F %T"@);
+    lemma_plain("%F %H:%M"@);
+    lemma_plain("%F %H"@);
+    lemma_plain("%Y-%m"@);
+}
+
+/// A format whose every `%` stands before `F`, `H`, `M`, `T`, `U`, `Y`, `d` or
+/// `m` is one that both read alike.
+proof fn lemma_plain(format: Text)
+    requires
+        forall|i: int|
+            0 <= i < format.len() && #[trigger] format[i] == '%' ==> i + 1 < format.len() && ({
+                let c = format[i + 1];
+                c == 'F' || c == 'H' || c == 'M' || c == 'T' || c == 'U' || c == 'Y' || c == 'd'
+                    || c == 'm'
+            }),
+    ensures
+        meaning::plain_format(format),
+        dated::pieces(format) is Some,
+    decreases format.len(),
+{
+    lemma_plain_shown(format);
+    lemma_plain_is_format(format);
+}
+
+proof fn lemma_plain_shown(format: Text)
+    requires
+        forall|i: int|
+            0 <= i < format.len() && #[trigger] format[i] == '%' ==> i + 1 < format.len() && ({
+                let c = format[i + 1];
+                c == 'F' || c == 'H' || c == 'M' || c == 'T' || c == 'U' || c == 'Y' || c == 'd'
+                    || c == 'm'
+            }),
+    ensures
+        meaning::plain_format(format),
+    decreases format.len(),
+{
+    let letters = "aAbBdeFHIjmMpRSTuUwWyY%"@;
+    reveal_strlit("aAbBdeFHIjmMpRSTuUwWyY%");
+    if format.len() == 0 {
+    } else if format[0] != '%' {
+        let rest = format.drop_first();
+        assert forall|i: int| 0 <= i < rest.len() && #[trigger] rest[i] == '%' implies i + 1
+            < rest.len() && ({
+            let c = rest[i + 1];
+            c == 'F' || c == 'H' || c == 'M' || c == 'T' || c == 'U' || c == 'Y' || c == 'd' || c
+                == 'm'
+        }) by {
+            assert(format[i + 1] == rest[i]);
+        }
+        lemma_plain_shown(rest);
+    } else {
+        let c = format[1];
+        assert(letters.contains(c)) by {
+            assert(letters[6] == 'F' && letters[7] == 'H' && letters[11] == 'M' && letters[15]
+                == 'T' && letters[17] == 'U' && letters[21] == 'Y' && letters[4] == 'd'
+                && letters[10] == 'm');
+        }
+        let rest = format.skip(2);
+        assert forall|i: int| 0 <= i < rest.len() && #[trigger] rest[i] == '%' implies i + 1
+            < rest.len() && ({
+            let c = rest[i + 1];
+            c == 'F' || c == 'H' || c == 'M' || c == 'T' || c == 'U' || c == 'Y' || c == 'd' || c
+                == 'm'
+        }) by {
+            assert(format[i + 2] == rest[i]);
+        }
+        lemma_plain_shown(rest);
+    }
+}
+
+} // verus!
 
 // ---- `cast.as_string`, `arrays.join_string`, `strings.concat` -----------------
 /// `cast.as_string`: "If you omit the default_string argument … the function
@@ -601,7 +824,7 @@ fn cast_string(of: Term, place: ByteSpan) -> Term {
 )]
 pub(super) fn cast_as_string(of: Term, default: Option<Term>, place: ByteSpan) -> Term {
     proof_decl! { let ghost (first, second_term) = (of, default); }
-    let cast = cast_string(of, place);
+    let cast = cast_to(of, To::Str, false, place);
     proof_decl! { let ghost cast_term = cast; }
     let default = match default {
         Some(of) => of,
@@ -702,7 +925,7 @@ pub(super) fn made_text(value: Term, literal: bool, place: ByteSpan) -> Term {
     let r = if literal {
         value
     } else {
-        cast_string(value, place)
+        cast_to(value, To::Str, false, place)
     };
     proof! {
         assert forall|w: World, at: Scope, v: Value| #[trigger] worth(w, first, at, v) implies worth(
@@ -806,12 +1029,31 @@ pub open spec fn trimmed_of(e: Env, chars: Text, side: said::TextSide, v: Value)
 }
 
 } // verus!
+/// The characters of a text.
+#[verus_spec(r =>
+    ensures
+        r@ == of@,
+)]
+pub(super) fn characters(of: &str) -> Vec<char> {
+    let mut out: Vec<char> = Vec::new();
+    #[cfg_attr(verus_keep_ghost, verus_spec(iter =>
+        invariant
+            iter.seq() == of@,
+            out@ =~= of@.take(iter.index() as int),
+    ))]
+    for c in of.chars() {
+        out.push(c);
+    }
+    proof! { assert(of@.take(of@.len() as int) =~= of@); }
+    out
+}
+
 /// Whether a text has a character.
 #[verus_spec(r =>
     ensures
         r == of@.contains(wanted),
 )]
-fn has(of: &str, wanted: char) -> bool {
+pub(super) fn has(of: &str, wanted: char) -> bool {
     let mut found = false;
     #[cfg_attr(verus_keep_ghost, verus_spec(iter =>
         invariant
@@ -1367,6 +1609,947 @@ proof fn lemma_choice(
         lemma_coalesced_from(q, ps, given, here, 0);
         assert(alike(here.part(ps.len()), at));
     }
+}
+
+} // verus!
+
+// ---- Times --------------------------------------------------------------------
+/// A whole number, at its place.
+#[verus_spec(r =>
+    ensures
+        forall|w: World, at: Scope| #[trigger] worth(w, r, at, Value::Int(of as int)),
+)]
+fn int_at(of: i64, place: ByteSpan) -> Term {
+    let first = Term::constant(Constant::Int(of));
+    proof_decl! { let ghost bare = first; }
+    let r = first.at(place, &[]);
+    proof! {
+        assert forall|w: World, at: Scope| #[trigger] worth(w, r, at, Value::Int(of as int)) by {
+            lemma_constant_worth(w, Constant::Int(of), bare, at);
+            assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies opentide_lower_gives(w, x, at, Value::Int(of as int)) by {
+                lemma_dressed_term(r.formal(), bare.formal(), x);
+            }
+        }
+    }
+    r
+}
+
+/// A length of one day, at its place.
+#[verus_spec(r =>
+    ensures
+        forall|w: World, at: Scope| #[trigger] worth(w, r, at, Value::Duration(86_400_000_000_000int)),
+)]
+fn day_at(place: ByteSpan) -> Term {
+    let day = Duration::seconds(86_400);
+    let first = Term::constant(Constant::Duration(day));
+    proof_decl! { let ghost bare = first; }
+    let r = first.at(place, &[]);
+    proof! {
+        let v = Value::Duration(86_400_000_000_000int);
+        assert forall|w: World, at: Scope| #[trigger] worth(w, r, at, v) by {
+            lemma_constant_worth(w, Constant::Duration(day), bare, at);
+            assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies opentide_lower_gives(w, x, at, v) by {
+                lemma_dressed_term(r.formal(), bare.formal(), x);
+            }
+        }
+    }
+    r
+}
+
+/// What is left of a division, rounded towards zero.
+#[verus_spec(r =>
+    ensures
+        gives_applied(r, remainder(), seq![of, by]),
+)]
+fn modulo(of: Term, by: Term, place: ByteSpan) -> Term {
+    proof_decl! { let ghost (first, second_term) = (of, by); }
+    let args = vec![of, by];
+    proof_decl! { let ghost given = args@; }
+    let called = call_of("modulo", args, place);
+    proof_decl! { let ghost t0 = called.formal(); }
+    let r = called.with("result", "truncate");
+    proof! {
+        let f = remainder();
+        let json = each(given);
+        assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies (x matches means::Term::Call(g, xs, false) && g == f && opentide_lower_terms(json, xs)) by {
+            names!();
+            reveal_strlit("modulo");
+            reveal_strlit("result");
+            reveal_strlit("truncate");
+            reveal_strlit("floor");
+            lemma_option(t0, "modulo"@, json, "result"@, formal::Json::Str("truncate"@), r.formal());
+            let deep = lemma_called(r.formal(), "modulo"@, json, x);
+            reveal(form::function_form);
+            reveal(form::modulo_form);
+            opentide_semantics::alike::lemma_word(said::Whole::Truncate, formal::Json::Str("truncate"@));
+        }
+        lemma_gives_applied(r, f, given);
+        assert(given =~= seq![first, second_term]);
+    }
+    r
+}
+
+/// A part of a time.
+#[verus_spec(r =>
+    ensures
+        zone@.len() > 0 ==> gives_applied(
+            r,
+            means::Function::DatePart { part, zone: means::Choice::Set(zone@) },
+            seq![of],
+        ),
+)]
+fn date_part(of: Term, part: DatePart, zone: &str, place: ByteSpan) -> Term {
+    proof_decl! { let ghost first = of; }
+    let args = vec![of];
+    proof_decl! { let ghost given = args@; }
+    let called = call_of("date_part", args, place);
+    proof_decl! { let ghost t0 = called.formal(); }
+    let called = called.with("part", part);
+    proof_decl! { let ghost t1 = called.formal(); }
+    let r = called.with("zone", zone);
+    proof! {
+        if zone@.len() > 0 {
+            let f = means::Function::DatePart { part, zone: means::Choice::Set(zone@) };
+            let json = each(given);
+            assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies (x matches means::Term::Call(g, xs, false) && g == f && opentide_lower_terms(json, xs)) by {
+                names!();
+                reveal_strlit("date_part");
+                reveal_strlit("part");
+                reveal_strlit("zone");
+                lemma_option(t0, "date_part"@, json, "part"@, part.formal(), t1);
+                lemma_option(t1, "date_part"@, json, "zone"@, formal::Json::Str(zone@), r.formal());
+                let deep = lemma_called(r.formal(), "date_part"@, json, x);
+                reveal(form::function_form);
+                reveal(form::date_part_form);
+                part.lemma_reads();
+            }
+            lemma_gives_applied(r, f, given);
+            assert(given =~= seq![first]);
+        }
+    }
+    r
+}
+
+/// A time as text.
+#[verus_spec(r =>
+    ensures
+        zone@.len() > 0 && format@.len() > 0 && dated::is_format(format@) ==> gives_applied(
+            r,
+            means::Function::FormatTime { format: format@, zone: means::Choice::Set(zone@) },
+            seq![of],
+        ),
+)]
+fn format_time(of: Term, format: &str, zone: &str, place: ByteSpan) -> Term {
+    proof_decl! { let ghost first = of; }
+    let args = vec![of];
+    proof_decl! { let ghost given = args@; }
+    let called = call_of("format_time", args, place);
+    proof_decl! { let ghost t0 = called.formal(); }
+    let called = called.with("format", format);
+    proof_decl! { let ghost t1 = called.formal(); }
+    let r = called.with("zone", zone);
+    proof! {
+        if zone@.len() > 0 && format@.len() > 0 && dated::is_format(format@) {
+            let f = means::Function::FormatTime { format: format@, zone: means::Choice::Set(zone@) };
+            let json = each(given);
+            assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies (x matches means::Term::Call(g, xs, false) && g == f && opentide_lower_terms(json, xs)) by {
+                names!();
+                reveal_strlit("format_time");
+                reveal_strlit("format");
+                reveal_strlit("zone");
+                lemma_option(t0, "format_time"@, json, "format"@, formal::Json::Str(format@), t1);
+                lemma_option(t1, "format_time"@, json, "zone"@, formal::Json::Str(zone@), r.formal());
+                let deep = lemma_called(r.formal(), "format_time"@, json, x);
+                reveal(form::function_form);
+                reveal(form::format_time_form);
+            }
+            lemma_gives_applied(r, f, given);
+            assert(given =~= seq![first]);
+        }
+    }
+    r
+}
+
+verus! {
+
+/// `%`, as YARA-L and GoogleSQL have it.
+pub open spec fn remainder() -> means::Function {
+    means::Function::Modulo { result: means::Choice::Set(said::Whole::Truncate) }
+}
+
+/// Where the zone of a time is written among the arguments.
+pub open spec fn zone_at(name: Text) -> int {
+    if name == "timestamp.get_timestamp"@ {
+        2
+    } else {
+        1
+    }
+}
+
+/// Whether a name is one of those [`meaning::of_time`] speaks of.
+pub open spec fn of_times(name: Text) -> bool {
+    ||| name == "timestamp.get_date"@
+    ||| name == "timestamp.get_day_of_week"@
+    ||| name == "timestamp.get_hour"@
+    ||| name == "timestamp.get_minute"@
+    ||| name == "timestamp.get_week"@
+    ||| name == "timestamp.get_timestamp"@
+}
+
+/// Whether the zone of a call, written behind `at` arguments, is `zone` to the
+/// module.
+pub open spec fn in_zone(c: Call, at: int, zone: Text) -> bool {
+    if c.args@.len() > at {
+        &&& c.args@[at].value is Some
+        &&& meaning::literal_text(c.args@[at].value->Some_0) matches Some(written) && meaning::zone(
+            written,
+        ) == Some(zone)
+    } else {
+        zone == "UTC"@
+    }
+}
+
+/// Whether the format of `timestamp.get_timestamp` is `format`.
+pub open spec fn in_format(c: Call, format: Text) -> bool {
+    if c.args@.len() > 1 {
+        c.args@[1].value is Some && meaning::literal_text(c.args@[1].value->Some_0) == Some(format)
+    } else {
+        format == "%F %T"@
+    }
+}
+
+} // verus!
+/// The seconds of a time function, its format where it has one, and its zone.
+#[verus_spec(r =>
+    ensures
+        forall|c: Call| #[trigger] stand(c, args@) && of_times(name@) && c.name@ == name@ ==> match r {
+            Some((of, format, zone)) => c.args@.len() <= zone_at(name@) + 1 ==> {
+                &&& c.args@.len() >= 1 && c.args@[0].value == Some(*of)
+                &&& in_zone(c, zone_at(name@), zone@) && zone@.len() > 0
+                &&& name@ == "timestamp.get_timestamp"@ ==> (format matches Some(f) && in_format(c, f@))
+            },
+            None => forall|q: meaning::Asked, given: Seq<Value>, otherwise: Value|
+                #[trigger] meaning::of_time(q, name@, c.args@, given, otherwise) == otherwise,
+        },
+)]
+pub(super) fn time_form<'a>(
+    name: &str,
+    args: &Arguments<'a>,
+) -> Option<(&'a Part, Option<String>, String)> {
+    let stamped = name == "timestamp.get_timestamp";
+    let at = if stamped { 2 } else { 1 };
+    let r = if args.len() == 0 {
+        None
+    } else {
+        let format = if !stamped {
+            Some(None)
+        } else if args.len() > 1 {
+            match string_of(args[1].1) {
+                Some(format) => Some(Some(format)),
+                None => None,
+            }
+        } else {
+            Some(Some("%F %T".to_owned()))
+        };
+        let zone = if args.len() > at {
+            match string_of(args[at].1) {
+                Some(written) => zone_of(&written),
+                None => None,
+            }
+        } else {
+            Some("UTC".to_owned())
+        };
+        match (format, zone) {
+            (Some(format), Some(zone)) => Some((args[0].1, format, zone)),
+            _ => None,
+        }
+    };
+    proof! {
+        assert forall|c: Call| #[trigger] stand(c, args@) && of_times(name@) && c.name@ == name@ implies match r {
+            Some((of, format, zone)) => c.args@.len() <= zone_at(name@) + 1 ==> {
+                &&& c.args@.len() >= 1 && c.args@[0].value == Some(*of)
+                &&& in_zone(c, zone_at(name@), zone@) && zone@.len() > 0
+                &&& name@ == "timestamp.get_timestamp"@ ==> (format matches Some(f) && in_format(c, f@))
+            },
+            None => forall|q: meaning::Asked, given: Seq<Value>, otherwise: Value|
+                #[trigger] meaning::of_time(q, name@, c.args@, given, otherwise) == otherwise,
+        } by {
+            reveal_strlit("UTC");
+            if args@.len() >= 1 {
+                assert(c.args@[0].value == Some(*args@[0].1));
+            }
+            if args@.len() > 1 {
+                assert(c.args@[1].value == Some(*args@[1].1));
+            }
+            if args@.len() > 2 {
+                assert(c.args@[2].value == Some(*args@[2].1));
+            }
+        }
+    }
+    r
+}
+
+verus! {
+
+/// A part of a time.
+pub open spec fn part_of(e: Env, part: said::DatePart, zone: Text, time: Value) -> Value {
+    meaning::applied(
+        e,
+        means::Function::DatePart { part, zone: means::Choice::Set(zone) },
+        seq![time],
+    )
+}
+
+/// A time as text.
+pub open spec fn written_of(e: Env, format: Text, zone: Text, time: Value) -> Value {
+    meaning::applied(
+        e,
+        means::Function::FormatTime { format, zone: means::Choice::Set(zone) },
+        seq![time],
+    )
+}
+
+/// How many days after a Sunday a time is.
+pub open spec fn after_sunday(e: Env, zone: Text, time: Value) -> Value {
+    meaning::applied(
+        e,
+        remainder(),
+        seq![part_of(e, said::DatePart::Weekday, zone, time), Value::Int(7)],
+    )
+}
+
+/// The text of the day that the week of a time starts on.
+pub open spec fn week_start(e: Env, zone: Text, time: Value) -> Value {
+    let day = Value::Duration(86_400int * 1_000_000_000int);
+    let back = meaning::applied(
+        e,
+        means::Function::Multiply,
+        seq![after_sunday(e, zone, time), day],
+    );
+    written_of(e, "%F"@, zone, meaning::applied(e, means::Function::Subtract, seq![time, back]))
+}
+
+/// What a time function gives for a time, as [`meaning::of_time`] has it; none
+/// where it says nothing.
+pub open spec fn shown_of(
+    e: Env,
+    name: Text,
+    format: Option<Text>,
+    zone: Text,
+    time: Value,
+) -> Option<Value> {
+    if name == "timestamp.get_date"@ {
+        Some(written_of(e, "%Y-%m-%d"@, zone, time))
+    } else if name == "timestamp.get_hour"@ {
+        Some(part_of(e, said::DatePart::Hour, zone, time))
+    } else if name == "timestamp.get_minute"@ {
+        Some(part_of(e, said::DatePart::Minute, zone, time))
+    } else if name == "timestamp.get_day_of_week"@ {
+        Some(
+            meaning::applied(
+                e,
+                means::Function::Add,
+                seq![after_sunday(e, zone, time), Value::Int(1)],
+            ),
+        )
+    } else if name == "timestamp.get_week"@ {
+        Some(
+            meaning::applied(
+                e,
+                meaning::converted(said::Kind::Int, None),
+                seq![written_of(e, "%U"@, zone, time)],
+            ),
+        )
+    } else if format is None {
+        None
+    } else {
+        let f = format->Some_0;
+        if f == "DATE"@ {
+            Some(written_of(e, "%F"@, zone, time))
+        } else if f == "YEAR"@ {
+            Some(written_of(e, "%Y"@, zone, time))
+        } else if f == "SECOND"@ {
+            Some(written_of(e, "%F %T"@, zone, time))
+        } else if f == "MINUTE"@ {
+            Some(written_of(e, "%F %H:%M"@, zone, time))
+        } else if f == "HOUR"@ {
+            Some(written_of(e, "%F %H"@, zone, time))
+        } else if f == "MONTH"@ {
+            Some(written_of(e, "%Y-%m"@, zone, time))
+        } else if f == "WEEK"@ && meaning::weeks_in(zone) {
+            Some(week_start(e, zone, time))
+        } else if f != "WEEK"@ && meaning::plain_format(f) {
+            Some(written_of(e, f, zone, time))
+        } else {
+            None
+        }
+    }
+}
+
+} // verus!
+/// How many days after a Sunday a time is: Sunday is 1 to YARA-L, and Monday is
+/// 1 to the core.
+#[verus_spec(r =>
+    ensures
+        forall|w: World, at: Scope, t: Value|
+            zone@.len() > 0 && #[trigger] worth(w, time, at, t) ==> worth(w, r, at, after_sunday(w.env, zone@, t)),
+)]
+fn days_after_sunday(time: Term, zone: &str, place: ByteSpan) -> Term {
+    proof_decl! { let ghost first = time; }
+    let day = date_part(time, DatePart::Weekday, zone, place);
+    proof_decl! { let ghost day_term = day; }
+    let seven = int_at(7, place);
+    proof_decl! { let ghost seven_term = seven; }
+    let r = modulo(day, seven, place);
+    proof! {
+        assert forall|w: World, at: Scope, t: Value|
+            zone@.len() > 0 && #[trigger] worth(w, first, at, t) implies worth(w, r, at, after_sunday(w.env, zone@, t)) by {
+            assert(all_worth(w, seq![first], at, seq![t]));
+            let part = part_of(w.env, said::DatePart::Weekday, zone@, t);
+            assert(worth(w, day_term, at, part));
+            assert(worth(w, seven_term, at, Value::Int(7)));
+            assert(all_worth(w, seq![day_term, seven_term], at, seq![part, Value::Int(7)]));
+        }
+    }
+    r
+}
+
+/// The day of the week, from 1 for Sunday.
+#[verus_spec(r =>
+    ensures
+        forall|w: World, at: Scope, t: Value|
+            zone@.len() > 0 && #[trigger] worth(w, time, at, t) ==> worth(
+                w,
+                r,
+                at,
+                meaning::applied(w.env, means::Function::Add, seq![after_sunday(w.env, zone@, t), Value::Int(1)]),
+            ),
+)]
+fn day_of_week(time: Term, zone: &str, place: ByteSpan) -> Term {
+    proof_decl! { let ghost first = time; }
+    let after = days_after_sunday(time, zone, place);
+    proof_decl! { let ghost after_term = after; }
+    let one = int_at(1, place);
+    proof_decl! { let ghost one_term = one; }
+    let args = vec![after, one];
+    proof_decl! { let ghost added = args@; }
+    let r = plain_of("add", args, place);
+    proof! {
+        assert forall|w: World, at: Scope, t: Value|
+            zone@.len() > 0 && #[trigger] worth(w, first, at, t) implies worth(
+                w,
+                r,
+                at,
+                meaning::applied(w.env, means::Function::Add, seq![after_sunday(w.env, zone@, t), Value::Int(1)]),
+            ) by {
+            reveal_strlit("add");
+            let back = after_sunday(w.env, zone@, t);
+            assert(worth(w, after_term, at, back));
+            assert(worth(w, one_term, at, Value::Int(1)));
+            assert(added =~= seq![after_term, one_term]);
+            assert(all_worth(w, added, at, seq![back, Value::Int(1)]));
+            assert(plain_call("add"@, means::Function::Add));
+        }
+    }
+    r
+}
+
+/// The Sunday that the week of a time starts on, by the zone's own calendar.
+#[verus_spec(r =>
+    ensures
+        forall|w: World, at: Scope, t: Value|
+            zone@.len() > 0 && #[trigger] worth(w, time, at, t) ==> worth(w, r, at, week_start(w.env, zone@, t)),
+)]
+fn week_of(time: Term, zone: &str, place: ByteSpan) -> Term {
+    proof_decl! { let ghost first = time; }
+    let same = time.again();
+    proof_decl! { let ghost second_term = same; }
+    let days = days_after_sunday(same, zone, place);
+    proof_decl! { let ghost days_term = days; }
+    let day = day_at(place);
+    proof_decl! { let ghost day_term = day; }
+    let args = vec![days, day];
+    proof_decl! { let ghost multiplied = args@; }
+    let whole_days = plain_of("multiply", args, place);
+    proof_decl! { let ghost whole_term = whole_days; }
+    let args = vec![time, whole_days];
+    proof_decl! { let ghost subtracted = args@; }
+    let start = plain_of("subtract", args, place);
+    proof_decl! { let ghost start_term = start; }
+    let r = format_time(start, "%F", zone, place);
+    proof! {
+        assert forall|w: World, at: Scope, t: Value|
+            zone@.len() > 0 && #[trigger] worth(w, first, at, t) implies worth(w, r, at, week_start(w.env, zone@, t)) by {
+            reveal_strlit("multiply");
+            reveal_strlit("subtract");
+            lemma_formats();
+            assert(worth(w, second_term, at, t));
+            let after = after_sunday(w.env, zone@, t);
+            assert(worth(w, days_term, at, after));
+            let length = Value::Duration(86_400int * 1_000_000_000int);
+            assert(worth(w, day_term, at, length));
+            assert(multiplied =~= seq![days_term, day_term]);
+            assert(all_worth(w, multiplied, at, seq![after, length]));
+            assert(plain_call("multiply"@, means::Function::Multiply));
+            let back = meaning::applied(w.env, means::Function::Multiply, seq![after, length]);
+            assert(worth(w, whole_term, at, back));
+            assert(subtracted =~= seq![first, whole_term]);
+            assert(all_worth(w, subtracted, at, seq![t, back]));
+            assert(plain_call("subtract"@, means::Function::Subtract));
+            let from = meaning::applied(w.env, means::Function::Subtract, seq![t, back]);
+            assert(worth(w, start_term, at, from));
+            assert(all_worth(w, seq![start_term], at, seq![from]));
+        }
+    }
+    r
+}
+
+/// The week of the year: weeks begin on Sunday, and days before the first are in
+/// week 0.
+#[verus_spec(r =>
+    ensures
+        forall|w: World, at: Scope, t: Value|
+            zone@.len() > 0 && #[trigger] worth(w, time, at, t) ==> worth(
+                w,
+                r,
+                at,
+                meaning::applied(w.env, meaning::converted(said::Kind::Int, None), seq![written_of(w.env, "%U"@, zone@, t)]),
+            ),
+)]
+fn week_number(time: Term, zone: &str, place: ByteSpan) -> Term {
+    proof_decl! { let ghost first = time; }
+    let written = format_time(time, "%U", zone, place);
+    proof_decl! { let ghost written_term = written; }
+    let r = cast_to(written, To::Int, false, place);
+    proof! {
+        assert forall|w: World, at: Scope, t: Value|
+            zone@.len() > 0 && #[trigger] worth(w, first, at, t) implies worth(
+                w,
+                r,
+                at,
+                meaning::applied(w.env, meaning::converted(said::Kind::Int, None), seq![written_of(w.env, "%U"@, zone@, t)]),
+            ) by {
+            lemma_formats();
+            assert(all_worth(w, seq![first], at, seq![t]));
+            let text = written_of(w.env, "%U"@, zone@, t);
+            assert(worth(w, written_term, at, text));
+            assert(all_worth(w, seq![written_term], at, seq![text]));
+        }
+    }
+    r
+}
+
+/// What a time function makes of a time.
+#[verus_spec(r =>
+    ensures
+        zone@.len() > 0 && (format matches Some(f) ==> f@.len() > 0) ==> match r {
+            Some(made) => forall|w: World, at: Scope, t: Value|
+                #[trigger] worth(w, time, at, t) ==> (shown_of(w.env, name@, format_text(format), zone@, t) matches Some(v) && worth(w, made, at, v)),
+            None => forall|e: Env, t: Value| #[trigger] shown_of(e, name@, format_text(format), zone@, t) is None,
+        },
+)]
+fn shown(
+    name: &str,
+    time: Term,
+    format: Option<&str>,
+    zone: &str,
+    place: ByteSpan,
+) -> Option<Term> {
+    proof_decl! { let ghost first = time; }
+    proof! { lemma_formats(); }
+    if name == "timestamp.get_date" {
+        let r = format_time(time, "%Y-%m-%d", zone, place);
+        proof! {
+            assert forall|w: World, at: Scope, t: Value| zone@.len() > 0 && #[trigger] worth(w, first, at, t) implies (shown_of(w.env, name@, format_text(format), zone@, t) matches Some(v) && worth(w, r, at, v)) by {
+                names!();
+                assert(all_worth(w, seq![first], at, seq![t]));
+            }
+        }
+        Some(r)
+    } else if name == "timestamp.get_hour" {
+        let r = date_part(time, DatePart::Hour, zone, place);
+        proof! {
+            assert forall|w: World, at: Scope, t: Value| zone@.len() > 0 && #[trigger] worth(w, first, at, t) implies (shown_of(w.env, name@, format_text(format), zone@, t) matches Some(v) && worth(w, r, at, v)) by {
+                names!();
+                assert(all_worth(w, seq![first], at, seq![t]));
+            }
+        }
+        Some(r)
+    } else if name == "timestamp.get_minute" {
+        let r = date_part(time, DatePart::Minute, zone, place);
+        proof! {
+            assert forall|w: World, at: Scope, t: Value| zone@.len() > 0 && #[trigger] worth(w, first, at, t) implies (shown_of(w.env, name@, format_text(format), zone@, t) matches Some(v) && worth(w, r, at, v)) by {
+                names!();
+                assert(all_worth(w, seq![first], at, seq![t]));
+            }
+        }
+        Some(r)
+    } else if name == "timestamp.get_day_of_week" {
+        let r = day_of_week(time, zone, place);
+        proof! {
+            assert forall|w: World, at: Scope, t: Value| zone@.len() > 0 && #[trigger] worth(w, first, at, t) implies (shown_of(w.env, name@, format_text(format), zone@, t) matches Some(v) && worth(w, r, at, v)) by {
+                names!();
+            }
+        }
+        Some(r)
+    } else if name == "timestamp.get_week" {
+        let r = week_number(time, zone, place);
+        proof! {
+            assert forall|w: World, at: Scope, t: Value| zone@.len() > 0 && #[trigger] worth(w, first, at, t) implies (shown_of(w.env, name@, format_text(format), zone@, t) matches Some(v) && worth(w, r, at, v)) by {
+                names!();
+            }
+        }
+        Some(r)
+    } else {
+        proof! {
+            names!();
+            reveal_strlit("DATE");
+            reveal_strlit("YEAR");
+            reveal_strlit("SECOND");
+            reveal_strlit("MINUTE");
+            reveal_strlit("HOUR");
+            reveal_strlit("MONTH");
+            reveal_strlit("WEEK");
+        }
+        let Some(format_name) = format else {
+            return None;
+        };
+        let fixed = if format_name == "DATE" {
+            Some("%F")
+        } else if format_name == "YEAR" {
+            Some("%Y")
+        } else if format_name == "SECOND" {
+            Some("%F %T")
+        } else if format_name == "MINUTE" {
+            Some("%F %H:%M")
+        } else if format_name == "HOUR" {
+            Some("%F %H")
+        } else if format_name == "MONTH" {
+            Some("%Y-%m")
+        } else {
+            None
+        };
+        if let Some(written) = fixed {
+            let r = format_time(time, written, zone, place);
+            proof! {
+                assert forall|w: World, at: Scope, t: Value| zone@.len() > 0 && #[trigger] worth(w, first, at, t) implies (shown_of(w.env, name@, format_text(format), zone@, t) matches Some(v) && worth(w, r, at, v)) by {
+                    assert(all_worth(w, seq![first], at, seq![t]));
+                }
+            }
+            Some(r)
+        } else if format_name == "WEEK" {
+            // The Sunday its week starts on, by the zone's own calendar.
+            if weeks(zone) {
+                let r = week_of(time, zone, place);
+                proof! {
+                    assert forall|w: World, at: Scope, t: Value| zone@.len() > 0 && #[trigger] worth(w, first, at, t) implies (shown_of(w.env, name@, format_text(format), zone@, t) matches Some(v) && worth(w, r, at, v)) by {
+                        names!();
+                        reveal_strlit("DATE");
+                        reveal_strlit("YEAR");
+                        reveal_strlit("SECOND");
+                        reveal_strlit("MINUTE");
+                        reveal_strlit("HOUR");
+                        reveal_strlit("MONTH");
+                        reveal_strlit("WEEK");
+                        assert(shown_of(w.env, name@, format_text(format), zone@, t) == Some(week_start(w.env, zone@, t)));
+                        assert(worth(w, r, at, week_start(w.env, zone@, t)));
+                    }
+                }
+                Some(r)
+            } else {
+                None
+            }
+        } else if plain_format(format_name) {
+            let r = format_time(time, format_name, zone, place);
+            proof! {
+                lemma_plain_is_format(format_name@);
+                reveal(dated::is_format);
+                assert forall|w: World, at: Scope, t: Value| zone@.len() > 0 && format_name@.len() > 0 && #[trigger] worth(w, first, at, t) implies (shown_of(w.env, name@, format_text(format), zone@, t) matches Some(v) && worth(w, r, at, v)) by {
+                    names!();
+                    reveal_strlit("DATE");
+                    reveal_strlit("YEAR");
+                    reveal_strlit("SECOND");
+                    reveal_strlit("MINUTE");
+                    reveal_strlit("HOUR");
+                    reveal_strlit("MONTH");
+                    reveal_strlit("WEEK");
+                    assert(all_worth(w, seq![first], at, seq![t]));
+                    assert(shown_of(w.env, name@, format_text(format), zone@, t) == Some(written_of(w.env, format_name@, zone@, t)));
+                    assert(worth(w, r, at, written_of(w.env, format_name@, zone@, t)));
+                }
+            }
+            Some(r)
+        } else {
+            None
+        }
+    }
+}
+
+verus! {
+
+/// The text of a format, where there is one.
+pub open spec fn format_text(format: Option<&str>) -> Option<Text> {
+    match format {
+        Some(f) => Some(f@),
+        None => None,
+    }
+}
+
+/// [`meaning::of_time`] gives what [`shown_of`] says of the time its seconds
+/// are.
+proof fn lemma_of_time(
+    q: meaning::Asked,
+    c: Call,
+    format: Option<Text>,
+    zone: Text,
+    given: Seq<Value>,
+    otherwise: Value,
+)
+    requires
+        of_times(c.name@),
+        1 <= c.args@.len() <= zone_at(c.name@) + 1,
+        given.len() == c.args@.len(),
+        in_zone(c, zone_at(c.name@), zone),
+        c.name@ == "timestamp.get_timestamp"@ ==> (format matches Some(f) && in_format(c, f)),
+    ensures
+        meaning::of_time(q, c.name@, c.args@, given, otherwise) == ({
+            let time = meaning::applied(
+                q.world.env,
+                meaning::converted(said::Kind::Time, Some(1_000_000_000int)),
+                seq![given[0]],
+            );
+            match shown_of(q.world.env, c.name@, format, zone, time) {
+                Some(v) => v,
+                None => otherwise,
+            }
+        }),
+{
+    names!();
+    reveal_strlit("%F %T");
+    reveal_strlit("UTC");
+    reveal_strlit("DATE");
+    reveal_strlit("YEAR");
+    reveal_strlit("SECOND");
+    reveal_strlit("MINUTE");
+    reveal_strlit("HOUR");
+    reveal_strlit("MONTH");
+    reveal_strlit("WEEK");
+}
+
+} // verus!
+/// The part, or the text, of a time given in seconds; none for a format that
+/// GoogleSQL and `strftime` do not read alike, and for the week of a zone whose
+/// calendar is not reckoned.
+#[verus_spec(r =>
+    ensures
+        forall|q: meaning::Asked, here: Scope, c: Call, given: Seq<Value>, otherwise: Value|
+            #![trigger worth(q.world, of, here, given[0]), meaning::of_time(q, c.name@, c.args@, given, otherwise)]
+            of_times(name@) && c.name@ == name@ && 1 <= c.args@.len() <= zone_at(name@) + 1
+                && given.len() == c.args@.len() && in_zone(c, zone_at(name@), zone@) && zone@.len() > 0
+                && (name@ == "timestamp.get_timestamp"@ ==> (format matches Some(f) && in_format(c, f@) && f@.len() > 0))
+                && (name@ != "timestamp.get_timestamp"@ ==> format is None)
+                && worth(q.world, of, here, given[0])
+                ==> match r {
+                    Some(made) => worth(q.world, made, here, meaning::of_time(q, c.name@, c.args@, given, otherwise)),
+                    None => meaning::of_time(q, c.name@, c.args@, given, otherwise) == otherwise,
+                },
+)]
+pub(super) fn timed(
+    name: &str,
+    of: Term,
+    format: Option<&str>,
+    zone: &str,
+    place: ByteSpan,
+) -> Option<Term> {
+    proof_decl! { let ghost first = of; }
+    let time = cast_to(of, To::Time, true, place);
+    proof_decl! { let ghost time_term = time; }
+    let r = shown(name, time, format, zone, place);
+    proof! {
+        assert forall|q: meaning::Asked, here: Scope, c: Call, given: Seq<Value>, otherwise: Value|
+            #![trigger worth(q.world, first, here, given[0]), meaning::of_time(q, c.name@, c.args@, given, otherwise)]
+            of_times(name@) && c.name@ == name@ && 1 <= c.args@.len() <= zone_at(name@) + 1
+                && given.len() == c.args@.len() && in_zone(c, zone_at(name@), zone@) && zone@.len() > 0
+                && (name@ == "timestamp.get_timestamp"@ ==> (format matches Some(f) && in_format(c, f@) && f@.len() > 0))
+                && (name@ != "timestamp.get_timestamp"@ ==> format is None)
+                && worth(q.world, first, here, given[0])
+                implies match r {
+                    Some(made) => worth(q.world, made, here, meaning::of_time(q, c.name@, c.args@, given, otherwise)),
+                    None => meaning::of_time(q, c.name@, c.args@, given, otherwise) == otherwise,
+                } by {
+            let t = meaning::applied(q.world.env, meaning::converted(said::Kind::Time, Some(1_000_000_000int)), seq![given[0]]);
+            assert(all_worth(q.world, seq![first], here, seq![given[0]]));
+            assert(worth(q.world, time_term, here, t));
+            lemma_of_time(q, c, format_text(format), zone@, given, otherwise);
+        }
+    }
+    r
+}
+
+/// The argument that `timestamp.as_unix_seconds` reads, and its zone.
+#[verus_spec(r =>
+    ensures
+        forall|c: Call| #[trigger] stand(c, args@) ==> match r {
+            Some((of, zone)) => 1 <= c.args@.len() <= 2 && c.args@[0].value == Some(*of)
+                && in_zone(c, 1, zone@) && zone@.len() > 0,
+            None => forall|q: meaning::Asked, span: ByteSpan, given: Seq<Value>, otherwise: Value|
+                c.name@ == "timestamp.as_unix_seconds"@ ==> #[trigger] meaning::coded(q, c, span, given, otherwise) == otherwise,
+        },
+)]
+pub(super) fn seconds_form<'a>(args: &Arguments<'a>) -> Option<(&'a Part, String)> {
+    let r = if args.len() == 1 {
+        Some((args[0].1, "UTC".to_owned()))
+    } else if args.len() == 2 {
+        let zone = match string_of(args[1].1) {
+            Some(written) => zone_of(&written),
+            None => None,
+        };
+        match zone {
+            Some(zone) => Some((args[0].1, zone)),
+            None => None,
+        }
+    } else {
+        None
+    };
+    proof! {
+        assert forall|c: Call| #[trigger] stand(c, args@) implies match r {
+            Some((of, zone)) => 1 <= c.args@.len() <= 2 && c.args@[0].value == Some(*of)
+                && in_zone(c, 1, zone@) && zone@.len() > 0,
+            None => forall|q: meaning::Asked, span: ByteSpan, given: Seq<Value>, otherwise: Value|
+                c.name@ == "timestamp.as_unix_seconds"@ ==> #[trigger] meaning::coded(q, c, span, given, otherwise) == otherwise,
+        } by {
+            names!();
+            reveal_strlit("UTC");
+            if args@.len() >= 1 {
+                assert(c.args@[0].value == Some(*args@[0].1));
+            }
+            if args@.len() == 2 {
+                assert(c.args@[1].value == Some(*args@[1].1));
+            }
+        }
+    }
+    r
+}
+
+/// `timestamp.as_unix_seconds`: "timestamp is a string … The format needs to be
+/// %F %T." What another text gives is open.
+#[verus_spec(r =>
+    ensures
+        forall|q: meaning::Asked, here: Scope, c: Call, span: ByteSpan, given: Seq<Value>, otherwise: Value|
+            #![trigger worth(q.world, of, here, given[0]), meaning::coded(q, c, span, given, otherwise)]
+            c.name@ == "timestamp.as_unix_seconds"@ && 1 <= c.args@.len() <= 2 && given.len() == c.args@.len()
+                && in_zone(c, 1, zone@) && zone@.len() > 0 && worth(q.world, of, here, given[0])
+                ==> worth(q.world, r, here, meaning::coded(q, c, span, given, otherwise)),
+)]
+pub(super) fn parsed(of: Term, zone: &str, place: ByteSpan) -> Term {
+    proof_decl! { let ghost first = of; }
+    let args = vec![of];
+    proof_decl! { let ghost given_terms = args@; }
+    let called = call_of("parse_time", args, place);
+    proof_decl! { let ghost t0 = called.formal(); }
+    let called = called.with("format", "%Y-%m-%d %H:%M:%S");
+    proof_decl! { let ghost t1 = called.formal(); }
+    let time = called.with("zone", zone);
+    proof_decl! { let ghost time_term = time; }
+    let seconds = cast_to(time, To::Int, true, place);
+    proof_decl! { let ghost seconds_term = seconds; }
+    let why = unknown("bad_time");
+    let bad = Term::any(&why);
+    proof_decl! { let ghost bare = bad.formal(); }
+    let bad = bad.at(place, &[]);
+    proof_decl! { let ghost bad_term = bad; }
+    let args = vec![seconds, bad];
+    proof_decl! { let ghost last = args@; }
+    let r = plain_of("coalesce", args, place);
+    proof! {
+        if zone@.len() > 0 {
+            names!();
+            reveal_strlit("parse_time");
+            reveal_strlit("format");
+            reveal_strlit("zone");
+            reveal_strlit("coalesce");
+            reveal_strlit("bad_time");
+            reveal_strlit("yaral:");
+            reveal_strlit("yaral:bad_time");
+            assert(why.name() =~= "yaral:bad_time"@);
+            let f = means::Function::ParseTime {
+                format: "%Y-%m-%d %H:%M:%S"@,
+                zone: means::Choice::Set(zone@),
+                on_fail: means::Choice::Set(said::OnFail::Missing),
+            };
+            lemma_parse_format();
+            let json = each(given_terms);
+            assert forall|x: means::Term| #[trigger] says_term(time_term.formal(), x) implies (x matches means::Term::Call(g, xs, false) && g == f && opentide_lower_terms(json, xs)) by {
+                lemma_option(t0, "parse_time"@, json, "format"@, formal::Json::Str("%Y-%m-%d %H:%M:%S"@), t1);
+                lemma_option(t1, "parse_time"@, json, "zone"@, formal::Json::Str(zone@), time_term.formal());
+                let deep = lemma_called(time_term.formal(), "parse_time"@, json, x);
+                reveal(form::function_form);
+                reveal(form::parse_time_form);
+                assert(opentide_semantics::canonical::get(time_term.formal(), "on_fail"@) is None);
+            }
+            lemma_gives_applied(time_term, f, given_terms);
+            assert forall|q: meaning::Asked, here: Scope, c: Call, span: ByteSpan, given: Seq<Value>, otherwise: Value|
+                #![trigger worth(q.world, first, here, given[0]), meaning::coded(q, c, span, given, otherwise)]
+                c.name@ == "timestamp.as_unix_seconds"@ && 1 <= c.args@.len() <= 2 && given.len() == c.args@.len()
+                    && in_zone(c, 1, zone@) && worth(q.world, first, here, given[0])
+                    implies worth(q.world, r, here, meaning::coded(q, c, span, given, otherwise)) by {
+                let e = q.world.env;
+                assert(given_terms =~= seq![first]);
+                assert(all_worth(q.world, given_terms, here, seq![given[0]]));
+                let read = meaning::applied(e, f, seq![given[0]]);
+                assert(worth(q.world, time_term, here, read));
+                assert(all_worth(q.world, seq![time_term], here, seq![read]));
+                let count = meaning::seconds_of(e, read);
+                assert(worth(q.world, seconds_term, here, count));
+                let open = (e.opened)(why.name()).value;
+                assert(worth(q.world, bad_term, here, open)) by {
+                    assert forall|x: means::Term| #[trigger] says_term(bad_term.formal(), x) implies opentide_lower_gives(q.world, x, here, open) by {
+                        lemma_dressed_term(bad_term.formal(), bare, x);
+                        lemma_opened(q.world, x->Open_0, here);
+                    }
+                }
+                assert(last =~= seq![seconds_term, bad_term]);
+                assert(all_worth(q.world, last, here, seq![count, open]));
+                let coalesce = means::Function::Coalesce { empty: means::Choice::Set(false) };
+                assert(plain_call("coalesce"@, coalesce));
+                assert(meaning::coded(q, c, span, given, otherwise) == meaning::applied(e, coalesce, seq![count, open]));
+            }
+        }
+    }
+    r
+}
+
+verus! {
+
+/// An open value of any kind is what the environment gives it.
+proof fn lemma_opened(w: World, open: means::Open<means::Term>, at: Scope)
+    requires
+        open.candidates is None,
+    ensures
+        opentide_lower_gives(w, means::Term::Open(open), at, (w.env.opened)(open.id).value),
+{
+    reveal(gives);
+    assert forall|here: Scope| #[trigger] alike(here, at) implies (term(
+        w,
+        means::Term::Open(open),
+        here,
+    ) matches Ok(u) && u == (w.env.opened)(open.id).value) by {
+        lemma_open_value(w, open, here);
+    }
+}
+
+/// The format that `timestamp.as_unix_seconds` reads is one `parse_time` takes.
+proof fn lemma_parse_format()
+    ensures
+        dated::is_read_format("%Y-%m-%d %H:%M:%S"@),
+        "%Y-%m-%d %H:%M:%S"@.len() > 0,
+{
+    reveal(dated::is_read_format);
+    reveal_strlit("%Y-%m-%d %H:%M:%S");
+    let f = "%Y-%m-%d %H:%M:%S"@;
+    reveal_with_fuel(dated::pieces, 12);
+    assert(dated::pieces(f) matches Some(ps) && forall|i: int|
+        0 <= i < ps.len() ==> dated::is_read(#[trigger] ps[i]));
 }
 
 } // verus!
