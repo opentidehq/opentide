@@ -496,8 +496,8 @@ fn names_column(word: &str) -> bool {
         || reserved::same(word, "withsource")
 }
 
-/// `name = value`: the value is a word, a boolean, a number or a run of
-/// strings.
+/// `name = value`: the value is a name, bracketed or not, a boolean, a number
+/// or a run of strings.
 #[verus_spec(
     requires
         ready(*old(p)),
@@ -522,7 +522,7 @@ fn option_value(p: &mut P<'_>) {
         }
         K::BOOLEAN | K::NUMBER | K::TIMESPAN => p.bump(),
         K::STRING => expr::string_run(p),
-        _ if p.name_at(0) => p.bump_as(K::IDENT),
+        _ if p.any_name_at(0) => p.bump_any_name(),
         _ => p.expected("an option value"),
     }
     p.done(v, K::OPTION_VALUE);
@@ -549,27 +549,8 @@ pub(super) fn option_after_name(p: &mut P<'_>, kind: K) {
     if naming && !matches!(p.current(), K::BOOLEAN) {
         p.refuse_reserved(Place::Listed);
     }
-    named_option_value(p, naming);
+    option_value(p);
     p.done(m, kind);
-}
-
-/// An option's value, which may be bracketed when it names a column
-/// (`naming`), as `kind=['inner']` does not.
-#[verus_spec(
-    requires
-        ready(*old(p)),
-    ensures
-        ready(*final(p)),
-        reads(final(p)@, old(p)@, g::named_option_value(old(p)@.toks, old(p)@.pos, naming)),
-)]
-fn named_option_value(p: &mut P<'_>, naming: bool) {
-    if naming && (matches!(p.current(), K::QUOTED_IDENT) || p.open_name_at(0)) {
-        let v = p.start();
-        p.bump_any_name();
-        p.done(v, K::OPTION_VALUE);
-    } else {
-        option_value(p);
-    }
 }
 
 /// The message for a `hint.*` name Kusto does not know.
@@ -650,7 +631,7 @@ pub(super) fn mv_options(p: &mut P<'_>) {
         if naming && !matches!(p.current(), K::BOOLEAN) {
             p.refuse_reserved(Place::Listed);
         }
-        named_option_value(p, naming);
+        option_value(p);
         p.done(m, K::MV_OPTION);
     }
 }
