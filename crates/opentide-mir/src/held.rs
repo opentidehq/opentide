@@ -85,24 +85,6 @@ pub(crate) proof fn lemma_opens(w: Here, of: Part, roles: Seq<Role>)
     }
 }
 
-/// So are those of the alert level.
-pub(crate) proof fn lemma_alert_opens(w: Here, rule: Alert)
-    requires
-        is_home(w),
-        module_of(*w.module).alert == Some(alert_of(rule)),
-    ensures
-        are_open(*w.env, alert_opens(alert_of(rule))),
-{
-    reveal(are_open);
-    let all = alert_opens(alert_of(rule));
-    assert forall|i: int| 0 <= i < all.len() implies holds_open(
-        module_of(*w.module),
-        #[trigger] all[i],
-    ) by {
-        assert(all.contains(all[i]));
-    }
-}
-
 /// The table that a held `reference` reads is one the module asks for.
 pub(crate) proof fn lemma_table(w: Here, p: Plan)
     requires

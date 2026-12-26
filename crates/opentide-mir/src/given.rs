@@ -104,9 +104,9 @@ pub enum Kernel {
     RealFunction,
 }
 
-/// "It names what it lacks." What it names is not in the environment. An open
-/// value, a box or a table is also one that the module asks for: this is
-/// proved. The others name no part of the module.
+/// "It names what it lacks." An open value, a box or a table that it names is
+/// one that the module asks for. Of the others only what the environment or the
+/// data of this crate leaves out is proved, not that the module needs it.
 #[verus_verify]
 pub enum Lacks {
     /// The answer for the open value with this `id`.
@@ -271,7 +271,8 @@ pub open spec fn opens_one(m: means::Module, id: Text) -> bool {
     exists|n: Option<nat>| #[trigger] holds_open(m, (id, n))
 }
 
-/// Whether an open order with this `id` and no candidates is.
+/// Whether an open value with this `id` and no candidates is, as an open order
+/// has to be for its rows to have no place.
 #[verifier::opaque]
 pub open spec fn opens_order(m: means::Module, id: Text) -> bool {
     holds_open(m, (id, None::<nat>))
@@ -292,9 +293,9 @@ pub open spec fn reads_table(m: means::Module, name: Text) -> bool {
             == name)
 }
 
-/// Whether what has no answer is something that the module asks for. The
-/// others name no part of one: a limit of the evaluator, what an engine
-/// decides, or what the module makes of its data (a zone, a pattern).
+/// Whether what has no answer is something that the module asks for. Nothing is
+/// said of the others: a limit of the evaluator, what an engine decides, or a
+/// zone or a pattern, which the module may make of its data.
 pub open spec fn is_part_of(m: means::Module, what: Lacks) -> bool {
     match what {
         Lacks::Open(id) | Lacks::Fit(id) => opens_one(m, id@),
