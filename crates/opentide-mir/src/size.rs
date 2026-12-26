@@ -528,7 +528,7 @@ pub(crate) fn hold_test(
     let copied = if looks_up { 16 } else { 128 };
     let mut compared: u64 = 0;
     let mut reads: u64 = if once { whole } else { 0 };
-    let mut tries: u64 = 0;
+    let mut all_tried: u64 = 0;
     let mut i: usize = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
@@ -557,7 +557,7 @@ pub(crate) fn hold_test(
         };
         compared = compared.saturating_add(pairs);
         reads = reads.saturating_add(read);
-        tries = tries.saturating_add(tried);
+        all_tried = all_tried.saturating_add(tried);
         i += 1;
     }
     let each = if converts {
@@ -570,7 +570,7 @@ pub(crate) fn hold_test(
     budget.spend(
         (compared / each)
             .saturating_add(reads / copied)
-            .saturating_add(tries / 2048),
+            .saturating_add(all_tried / 2048),
     )
 }
 
