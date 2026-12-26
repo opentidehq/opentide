@@ -611,7 +611,7 @@ proof fn lemma_added(v: Value, names: Option<Seq<Text>>, c: Text)
 }
 
 /// Where a record has a name, it is at its place.
-proof fn lemma_place_of(r: Record, name: Text)
+pub proof fn lemma_place_of(r: Record, name: Text)
     requires
         holds(r, name),
     ensures

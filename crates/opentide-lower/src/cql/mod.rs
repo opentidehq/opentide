@@ -79,6 +79,7 @@ const DEPTH: usize = 16;
 const PLANS: usize = 20;
 
 /// The events a search reads.
+#[verus_verify]
 const SOURCE: &str = "events";
 
 /// How many events a search without an aggregate function shows.
@@ -616,6 +617,37 @@ impl Columns {
 
 #[verus_verify]
 impl Columns {
+    /// Those of a search: nothing written, and the rows are the events, in no order.
+    #[verus_spec(r =>
+        ensures
+            r.layout() == flow::chain::first_layout(),
+            r.kept() == (Set::<Seq<char>>::empty(), Seq::<flow::ways::Way>::empty(), false),
+    )]
+    fn first() -> Self {
+        let r = Self {
+            made: Names::new(),
+            numbers: Names::new(),
+            lists: Names::new(),
+            changed: false,
+            no_time: false,
+            event: Event::Row,
+            present: Names::new(),
+            elements: Vec::new(),
+            sorted: Vec::new(),
+            lost: false,
+            open: Vec::new(),
+        };
+        proof! {
+            assert(columns_of(Set::<Seq<char>>::empty()) =~= Set::empty());
+            assert(r.elements@.map_values(|one: Element| one.name@) =~= Seq::empty());
+            assert(r.kept().1 =~= Seq::empty());
+        }
+        r
+    }
+}
+
+#[verus_verify]
+impl Columns {
     /// The rows stand in no order from here on.
     #[verus_spec(
         ensures
@@ -745,12 +777,15 @@ impl Flow {
         ensures
             r.plan == plan,
             r.said@ == said,
+            r.cols.layout() == flow::chain::first_layout(),
+            r.cols.kept() == (Set::<Seq<char>>::empty(), Seq::<flow::ways::Way>::empty(), false),
+            !r.aggregated,
     )]
     fn new(plan: Plan) -> Self {
         proof_with! { said: Ghost(said) }
         Self {
             plan,
-            cols: Columns::default(),
+            cols: Columns::first(),
             aggregated: false,
         }
     }
@@ -810,7 +845,7 @@ impl<'q> Lowerer<'q> {
     /// The whole query, once.
     fn read_query(&mut self, tree: &SyntaxNode, pipeline: &Pipeline) -> Result<Lowered, Refused> {
         outline(&mut self.s, tree);
-        let mut flow = Flow::new(Plan::source(&[SOURCE.to_owned()]));
+        let mut flow = self.first_flow();
         self.pipeline(pipeline, &mut flow);
         for table in std::mem::take(&mut self.tables).into_values() {
             self.unread(&table);

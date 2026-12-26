@@ -2,4 +2,5 @@
 //!
 //! Only ghost code: a normal build has none of it.
 pub mod boxes;
+pub mod chain;
 pub mod filters;

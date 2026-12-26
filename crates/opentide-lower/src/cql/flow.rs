@@ -216,6 +216,12 @@ pub open spec fn answers_rows(v: Value) -> bool {
         ))
 }
 
+/// What is taken for granted of the events of a run: a field holds what a field may
+/// hold, and none is under a name of the module's own.
+pub open spec fn logged_fields(g: Ground) -> bool {
+    forall|i: int| 0 <= i < g.run.events.len() ==> a_row((#[trigger] g.run.events[i]).fields)
+}
+
 /// What is taken for granted of LogScale's answers: a field holds one value, and an
 /// array is several fields. So no answer about an event is a map or a list in a list.
 ///
@@ -235,7 +241,7 @@ pub open spec fn vendors(g: Ground) -> bool {
 
 /// The plans a session has names for, in a run of a query of LogScale's.
 pub open spec fn names_of(plans: Seq<(Text, formal::Json)>, once: Seq<Text>) -> Names {
-    Names { plans, once, given: |g: Ground| vendors(g) }
+    Names { plans, once, given: |g: Ground| vendors(g) && logged_fields(g) }
 }
 
 // ---- What a value is asked of
