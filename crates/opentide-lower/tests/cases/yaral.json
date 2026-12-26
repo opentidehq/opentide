@@ -822,6 +822,114 @@
   ]
  },
  {
+  "name": "two keys that would be written as one",
+  "query": "rule r {\n  events:\n    $e.additional.fields[\"x\"][\"y\"] = \"1\"\n    $e.additional.fields[\"x\\\"][\\\"y\"] = \"2\"\n  condition:\n    $e\n}",
+  "covers": [
+   "operator::[\"key\"]"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/expressions",
+  "events": [
+   {
+    "fields": {
+     "additional": {
+      "fields": {
+       "x": {
+        "y": "1"
+       },
+       "x\"][\"y": "2"
+      }
+     }
+    }
+   },
+   {
+    "fields": {
+     "additional": {
+      "fields": {
+       "x": {
+        "y": "1"
+       }
+      }
+     }
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "a key under a repeated field gives the first value",
+  "query": "rule r {\n  events:\n    $e.about.file.last_http_response_headers[\"Server\"] = \"x\"\n  condition:\n    $e\n}",
+  "covers": [
+   "operator::[\"key\"]"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/expressions",
+  "events": [
+   {
+    "fields": {
+     "about": [
+      {
+       "file": {
+        "last_http_response_headers": {
+         "Server": "a"
+        }
+       }
+      },
+      {
+       "file": {
+        "last_http_response_headers": {
+         "Server": "x"
+        }
+       }
+      }
+     ]
+    }
+   },
+   {
+    "fields": {
+     "about": [
+      {
+       "file": {
+        "last_http_response_headers": {
+         "Server": "x"
+        }
+       }
+      },
+      {
+       "file": {
+        "last_http_response_headers": {
+         "Server": "a"
+        }
+       }
+      }
+     ]
+    }
+   },
+   {
+    "fields": {
+     "about": [
+      {
+       "file": {}
+      },
+      {
+       "file": {
+        "last_http_response_headers": {
+         "Server": "x"
+        }
+       }
+      }
+     ]
+    }
+   }
+  ],
+  "ids": [
+   "b",
+   "c"
+  ]
+ },
+ {
   "name": "an address in a network",
   "query": "rule r {\n  events:\n    net.ip_in_range_cidr($e.principal.ip, \"192.0.0.0/8\")\n  condition:\n    $e\n}",
   "covers": [
