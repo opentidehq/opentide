@@ -12,10 +12,9 @@
 //! terminate. They refuse nothing: no rule guarded so is ever empty.
 //!
 //! Not stated yet ([#5185](https://github.com/opentidehq/opentide/issues/5185)):
-//! a table's source (`source`), an operator (`stage`), a literal table
-//! (`table_literal`) and the look-ahead that tells a table in parentheses from a
-//! value (`table_group`, `query_group`). They are names without a definition
-//! here, which `parser::tabular` and `parser::P` are trusted to read.
+//! a table's source (`source`), an operator (`stage`) and a literal table
+//! (`table_literal`). They are names without a definition here, which
+//! `parser::tabular` is trusted to read.
 
 use crate::parser::expr::{ADDITIVE, AND, MULTIPLICATIVE, OR};
 use crate::parser::reserved::Place;
@@ -214,12 +213,6 @@ pub open spec fn stages(t: Seq<Tok>, i: int) -> Option<int>
 
 /// `table_literal: datatable | externaldata`.
 pub uninterp spec fn table_literal(t: Seq<Tok>, i: int) -> Option<int>;
-
-/// Whether the group at `i` is a table where a value may stand too.
-pub uninterp spec fn table_group(t: Seq<Tok>, i: int) -> bool;
-
-/// Whether the group at `i` is a table and can be no value.
-pub uninterp spec fn query_group(t: Seq<Tok>, i: int) -> bool;
 
 /// `table: source stages`, a pipeline.
 pub open spec fn table(t: Seq<Tok>, i: int) -> Option<int> {
@@ -1015,6 +1008,160 @@ pub open spec fn within_text(t: Seq<Tok>, i: int) -> int {
     } else {
         i
     }
+}
+
+// ---- A table in parentheses, or a value
+/// The first `kind` that stands directly in a group that has `depth` brackets
+/// open at `i`, if one does. The group is walked as [`group_end`] walks it, and
+/// what an inner group holds is that group's own.
+pub open spec fn first_inside(t: Seq<Tok>, i: int, depth: int, kind: K) -> Option<int>
+    decreases left(t, i),
+{
+    if !(0 <= i < t.len()) {
+        None
+    } else if opens(t, i) {
+        first_inside(t, i + 1, depth + 1, kind)
+    } else if closes(t, i) {
+        if depth <= 1 {
+            None
+        } else {
+            first_inside(t, i + 1, depth - 1, kind)
+        }
+    } else if depth == 1 && on(t, i, kind) {
+        Some(i)
+    } else {
+        first_inside(t, i + 1, depth, kind)
+    }
+}
+
+/// The first `kind` directly in the group that opens at `i`.
+pub open spec fn first_in_group(t: Seq<Tok>, i: int, kind: K) -> Option<int> {
+    first_inside(t, i + 1, 1, kind)
+}
+
+/// Whether a bracket, and not the end of the text, ends the group that has
+/// `depth` brackets open at `i`.
+pub open spec fn closed_inside(t: Seq<Tok>, i: int, depth: int) -> bool
+    decreases left(t, i),
+{
+    if !(0 <= i < t.len()) {
+        false
+    } else if opens(t, i) {
+        closed_inside(t, i + 1, depth + 1)
+    } else if closes(t, i) {
+        depth <= 1 || closed_inside(t, i + 1, depth - 1)
+    } else {
+        closed_inside(t, i + 1, depth)
+    }
+}
+
+/// Whether the group that opens at `i` ever closes.
+pub open spec fn closed_group(t: Seq<Tok>, i: int) -> bool {
+    closed_inside(t, i + 1, 1)
+}
+
+/// Whether a `,` stands directly in the group at `i`, before `end`.
+pub open spec fn comma_before(t: Seq<Tok>, i: int, end: int) -> bool {
+    match first_in_group(t, i, K::COMMA) {
+        Some(c) => c < end,
+        None => false,
+    }
+}
+
+/// Whether a group's content that starts at `from` reads as a list of values:
+/// it starts with a literal or a `-`, or it has a `,` of its own (`comma`) and
+/// starts with no source operator and no other group.
+pub open spec fn value_list(t: Seq<Tok>, from: int, comma: bool) -> bool {
+    on(t, from, K::STRING) || on(t, from, K::NUMBER) || on(t, from, K::TIMESPAN) || on(
+        t,
+        from,
+        K::TYPED_LITERAL,
+    ) || on(t, from, K::BOOLEAN) || on(t, from, K::NULL_KW) || on(t, from, K::MINUS) || on(
+        t,
+        from,
+        K::DYNAMIC_KW,
+    ) || comma && !(table_word(t, from) || on(t, from, K::RANGE_KW) || on(t, from, K::L_PAREN))
+}
+
+/// Whether the tokens from `from` to `close` are one tabular source: a source
+/// operator, whatever follows it, or a lone name or call that ends at `close`.
+pub open spec fn tabular_item(t: Seq<Tok>, from: int, close: int) -> bool {
+    if on(t, from, K::MATERIALIZE_KW) {
+        on(t, from + 1, K::L_PAREN)
+    } else if table_word(t, from) || on(t, from, K::RANGE_KW) && any_name(t, from + 1) && on(
+        t,
+        past_name(t, from + 1),
+        K::FROM_KW,
+    ) {
+        true
+    } else if (on(t, from, K::DYNAMIC_KW) || on(t, from, K::TOSCALAR_KW)) && on(
+        t,
+        from + 1,
+        K::L_PAREN,
+    ) || on(t, from, K::BOOLEAN) || on(t, from, K::NULL_KW) {
+        false
+    } else {
+        any_name(t, from) && {
+            let e = past_name(t, from);
+            e == close || on(t, e, K::L_PAREN) && after_group(t, e) == close
+        }
+    }
+}
+
+/// Whether the group at `i` is a table where a value may stand too.
+///
+/// A group with a `|` of its own is one. When it never closes it reaches the
+/// end of the text, so the `|` may be the pipeline's around it: then what
+/// stands before the first `|` must not read as a list of values that misses
+/// its `)`. Without a `|`, a group that starts with a group is a table when
+/// that inner group is all of it and is one itself; any other holds one tabular
+/// source.
+#[verifier::opaque]
+pub open spec fn table_group(t: Seq<Tok>, i: int) -> bool
+    decreases left(t, i),
+{
+    if !on(t, i, K::L_PAREN) {
+        false
+    } else {
+        // Where the group's `)` is; the last token, when it never closes.
+        let close = after_group(t, i) - 1;
+        match first_in_group(t, i, K::PIPE) {
+            Some(pipe) => closed_group(t, i) || !value_list(t, i + 1, comma_before(t, i, pipe)),
+            None => if on(t, i + 1, K::L_PAREN) {
+                after_group(t, i + 1) == close && table_group(t, i + 1)
+            } else {
+                tabular_item(t, i + 1, close)
+            },
+        }
+    }
+}
+
+/// Whether the `count` tokens from `i` on each close a group.
+pub open spec fn all_close(t: Seq<Tok>, i: int, count: int) -> bool {
+    forall|k: int| 0 <= k < count ==> #[trigger] closes(t, i + k)
+}
+
+/// Whether the group at `i` holds one name or call and nothing else, inside any
+/// number of parentheses: `(b)`, `((f(1)))`.
+pub open spec fn lone_item(t: Seq<Tok>, i: int) -> bool {
+    let from = past_parens(t, i);
+    any_name(t, from) && {
+        let e = past_name(t, from);
+        let after = if on(t, e, K::L_PAREN) {
+            after_group(t, e)
+        } else {
+            e
+        };
+        // As many brackets close after it as `(` stand before it.
+        all_close(t, after, from - i)
+    }
+}
+
+/// Whether the group at `i` is a table and can be no value: a table that is
+/// more than a name or a call in parentheses.
+#[verifier::opaque]
+pub open spec fn query_group(t: Seq<Tok>, i: int) -> bool {
+    table_group(t, i) && !lone_item(t, i)
 }
 
 /// The functions that name another scope's table: `tabular::SCOPES`.
