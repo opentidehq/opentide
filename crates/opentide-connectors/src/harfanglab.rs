@@ -1640,8 +1640,8 @@ fn left_live(operation: Operation, old: &str, new: &str) -> String {
         }
     };
     format!(
-        "the rule is {ended}, and a change of kind left the old {old} live, where it still \
-         detects. Delete it on the tenant too; deploy never deletes it"
+        "the rule is {ended}, and a change of kind left the old {old} live, where it may \
+         still detect. Delete it on the tenant too; deploy never deletes it"
     )
 }
 

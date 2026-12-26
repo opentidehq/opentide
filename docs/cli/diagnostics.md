@@ -8217,7 +8217,7 @@ harfanglab_rule_leftover: HarfangLab tenant soc still holds the Sigma rule 00000
 
 ### How to fix
 
-If the rule is retired or disabled, the warning came with its delete or its disable: delete what the warning names too, or it goes on detecting. If the YARA rule replaces the Sigma rule, delete the Sigma rule of that uuid in the HarfangLab console (Threat Intelligence, Sigma rules). If the Sigma rule replaces the YARA rule, delete the YARA file the warning names (Threat Intelligence, YARA files). If both should run, give them separate Tide rules: one uuid deploys one kind.
+If the rule is retired or disabled, the warning came with its delete or its disable: delete what the warning names too, or it goes on detecting unless it is already off. If the YARA rule replaces the Sigma rule, delete the Sigma rule of that uuid in the HarfangLab console (Threat Intelligence, Sigma rules). If the Sigma rule replaces the YARA rule, delete the YARA file the warning names (Threat Intelligence, YARA files). If both should run, give them separate Tide rules: one uuid deploys one kind.
 
 ## harfanglab_rule_lookup_failed
 
