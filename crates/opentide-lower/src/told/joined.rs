@@ -1,5 +1,6 @@
 //! What a node gives that puts the rows of one table with rows of another: a
-//! `join` on equal keys, and an `apply` of a plan to each row.
+//! `join` on equal keys, an `apply` of a plan to each row, and a `fill` of the
+//! points that have no row.
 //!
 //! What is proved: of two rows with a pair of key terms each, they are a pair when
 //! the values are equal as keys, and what a missing value does is as the node says;
@@ -8,26 +9,34 @@
 //! pairs and a `left` join those and the left rows that have none; a column of a
 //! pair has the value of the side that `clash` names, or the other's where that one
 //! is missing; an `apply` with no `max` runs its plan once for each row, with what is
-//! passed in, and lays the rows of each run over that row.
+//! passed in, and lays the rows of each run over that row; a `fill` keeps its input
+//! and adds a row for each combination of its keys and each point of its grid that no
+//! row has.
 //!
 //! Only ghost code: a normal build has none of it.
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::{Table, as_map, each, each_row, taken_if};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::equation::{apply_is, giving, join_is, reading, side_of};
+use opentide_semantics::equation::{apply_is, fill_is, giving, join_is, reading, side_of};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::keys::{
-    KeyedBy, Reads, RowKey, Says, all_rows, as_keys, choices, different_keys, keys_of, lacks, product,
+    KeyedBy, Reads, RowKey, Says, Sets, all_rows, as_keys, choices, different_keys, keys_of, lacks, product,
     read_all, row_keys, set, those,
 };
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::nodes::points;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::reading::each_row_same;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::text::fits;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::meaning::sets;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::nodes::{self, merged, paired, renamed, share, side_keys};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::value::{Record, holds, key, one, over, value_at};
+use opentide_semantics::value::{Record, holds, key, one, over, value_at, with};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::words::{Clash, JoinKind, ListKey, MissingKey};
+use opentide_semantics::words::{Clash, JoinKind, ListKey, MissingKey, OnEmpty};
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
@@ -1222,24 +1231,6 @@ pub open spec fn run_gives(
     }
 }
 
-/// What two give alike for each number gives the same rows.
-proof fn lemma_each_row_same<T>(
-    n: nat,
-    f: spec_fn(int) -> Fate<Seq<T>>,
-    g: spec_fn(int) -> Fate<Seq<T>>,
-)
-    requires
-        forall|k: int| 0 <= k < n ==> #[trigger] f(k) == g(k),
-    ensures
-        each_row(n, f) == each_row(n, g),
-    decreases n,
-{
-    if n > 0 {
-        lemma_each_row_same((n - 1) as nat, f, g);
-        assert(f(n - 1) == g(n - 1));
-    }
-}
-
 /// Where no number stops, what each gives comes one after the other.
 proof fn lemma_each_gives<T>(n: nat, f: spec_fn(int) -> Fate<Seq<T>>, of: Seq<Seq<T>>)
     requires
@@ -1260,11 +1251,11 @@ proof fn lemma_each_gives<T>(n: nat, f: spec_fn(int) -> Fate<Seq<T>>, of: Seq<Se
     }
 }
 
-/// What the terms of an `apply` pass in, where they give these values.
+/// The columns that terms set on a row, where they give these values.
 proof fn lemma_given(
     w: World,
     params: Seq<(Text, means::Term)>,
-    at: Scope,
+    row: Record,
     here: Scope,
     of: Seq<Value>,
 )
@@ -1273,7 +1264,9 @@ proof fn lemma_given(
         forall|k: int|
             0 <= k < params.len() ==> #[trigger] gives(w, params[k].1, here.part(k as nat), of[k]),
     ensures
-        set(Record::empty(), sets(w, params), here) == Ok::<Record, Stop>(passed_in(params, of)),
+        set(row, sets(w, params), here) == Ok::<Record, Stop>(
+            over(row, Seq::new(params.len(), |k: int| (params[k].0, of[k]))),
+        ),
 {
     reveal(sets);
     let made = sets(w, params);
@@ -1399,7 +1392,7 @@ pub proof fn lemma_apply_runs(
                     assert(within(x, at));
                     assert(gives(w, params[j].1, x, values(x.row)[j]));
                 }
-                lemma_given(w, params, at, first, values(t.row));
+                lemma_given(w, params, Seq::empty(), first, values(t.row));
                 assert(set(Seq::empty(), of, first) == Ok::<Record, Stop>(given));
                 let there = run_place(at, k, t.row, given);
                 assert(there == Scope { row: Seq::empty(), ..here.part(1).given(given) });
@@ -1408,7 +1401,7 @@ pub proof fn lemma_apply_runs(
                     assert(f(k)->Ok_0 =~= laid(t, found, left));
                 }
             }
-            lemma_each_row_same(rows.len(), f, g);
+            each_row_same(rows.len(), f, g);
             assert(nodes::apply(
                 w.env,
                 rows,
@@ -1488,6 +1481,597 @@ pub proof fn lemma_apply_known(
             lemma_each_gives(rows.len(), g, want);
             assert(want.take(rows.len() as int) =~= want);
         }
+    }
+}
+
+// ---- `fill`
+/// The values that a row has in these columns.
+pub open spec fn combination(row: Record, names: Seq<Text>) -> Seq<Value> {
+    names.map_values(|n: Text| value_at(row, n))
+}
+
+/// The combinations of key values that a `fill` fills. With keys, those of its
+/// input's rows, each once (`lemma_filled_for`). With no keys there is one, the
+/// empty one, which an empty input has only where `on_empty` is `row`.
+pub open spec fn filled_for(rows: Table, names: Seq<Text>, on_empty: Option<OnEmpty>) -> Seq<
+    Seq<Value>,
+> {
+    if names.len() > 0 {
+        different_keys(rows.map_values(|t: Tuple| combination(t.row, names)))
+    } else if rows.len() > 0 || on_empty == Some(OnEmpty::Row) {
+        seq![Seq::empty()]
+    } else {
+        Seq::empty()
+    }
+}
+
+/// Whether some row has these key values and this point, both as keys.
+pub open spec fn has_point(
+    rows: Table,
+    names: Seq<Text>,
+    of: Seq<Value>,
+    axis: Text,
+    point: Value,
+) -> bool {
+    exists|i: int|
+        0 <= i < rows.len() && as_keys(combination(#[trigger] rows[i].row, names)) == as_keys(of)
+            && key(value_at(rows[i].row, axis)) == key(point)
+}
+
+/// The key columns with these values, and the point under `axis`.
+pub open spec fn point_row(names: Seq<Text>, of: Seq<Value>, axis: Text, point: Value) -> Record {
+    with(over(Record::empty(), Seq::new(names.len(), |n: int| (names[n], of[n]))), axis, point)
+}
+
+/// The row that is added for a point: its `point_row`, then the columns that are
+/// set, with what `values` says their terms give on it. No event is behind it.
+pub open spec fn added_row(
+    names: Seq<Text>,
+    of: Seq<Value>,
+    axis: Text,
+    point: Value,
+    columns: Seq<Text>,
+    values: spec_fn(Record) -> Seq<Value>,
+) -> Tuple {
+    let row = point_row(names, of, axis, point);
+    Tuple {
+        row: over(row, Seq::new(columns.len(), |j: int| (columns[j], values(row)[j]))),
+        behind: Set::empty(),
+    }
+}
+
+/// The rows added for one combination: one for each point of the grid that no row of
+/// the input has it at, in the order of the grid.
+pub open spec fn added_for(
+    rows: Table,
+    names: Seq<Text>,
+    of: Seq<Value>,
+    axis: Text,
+    grid: Seq<Value>,
+    columns: Seq<Text>,
+    values: spec_fn(Record) -> Seq<Value>,
+) -> Table {
+    grid.filter(|point: Value| !has_point(rows, names, of, axis, point)).map_values(
+        |point: Value| added_row(names, of, axis, point, columns, values),
+    )
+}
+
+/// All the rows that are added, combination by combination.
+pub open spec fn added_rows(
+    rows: Table,
+    names: Seq<Text>,
+    axis: Text,
+    grid: Seq<Value>,
+    on_empty: Option<OnEmpty>,
+    columns: Seq<Text>,
+    values: spec_fn(Record) -> Seq<Value>,
+) -> Table {
+    let all = filled_for(rows, names, on_empty);
+    Seq::new(
+        all.len(),
+        |c: int| added_for(rows, names, all[c], axis, grid, columns, values),
+    ).flatten()
+}
+
+/// Whether these key values are one of some, as keys.
+pub open spec fn is_among(all: Seq<Seq<Value>>, of: Seq<Value>) -> bool {
+    exists|c: int| 0 <= c < all.len() && as_keys(#[trigger] all[c]) == as_keys(of)
+}
+
+/// Whether some row has just these values in these columns.
+pub open spec fn is_of_a_row(rows: Table, names: Seq<Text>, of: Seq<Value>) -> bool {
+    exists|i: int| 0 <= i < rows.len() && of == combination(#[trigger] rows[i].row, names)
+}
+
+/// The combinations of a `fill` with keys: each row's is one of them, each of them
+/// is some row's, and no two are equal as keys.
+pub proof fn lemma_filled_for(rows: Table, names: Seq<Text>, on_empty: Option<OnEmpty>)
+    requires
+        names.len() > 0,
+    ensures
+        ({
+            let all = filled_for(rows, names, on_empty);
+            &&& forall|i: int|
+                0 <= i < rows.len() ==> is_among(all, combination(#[trigger] rows[i].row, names))
+            &&& forall|c: int|
+                0 <= c < all.len() ==> is_of_a_row(rows, names, #[trigger] all[c])
+            &&& forall|c: int, d: int|
+                0 <= c < d < all.len() ==> as_keys(#[trigger] all[c]) != as_keys(
+                    #[trigger] all[d],
+                )
+        }),
+{
+    let every = rows.map_values(|t: Tuple| combination(t.row, names));
+    let all = different_keys(every);
+    lemma_once_each(every);
+    lemma_all_among(every);
+    assert forall|i: int| 0 <= i < rows.len() implies is_among(
+        all,
+        combination(#[trigger] rows[i].row, names),
+    ) by {
+        assert(every[i] == combination(rows[i].row, names));
+    }
+    assert forall|c: int| 0 <= c < all.len() implies is_of_a_row(rows, names, #[trigger] all[c]) by {
+        assert(every.contains(all[c]));
+        let i = choose|i: int| 0 <= i < every.len() && every[i] == all[c];
+        assert(all[c] == combination(rows[i].row, names));
+    }
+}
+
+/// Keys that are taken once each are of those there were, and no two are one.
+proof fn lemma_once_each(every: Seq<Seq<Value>>)
+    ensures
+        forall|c: int|
+            0 <= c < different_keys(every).len() ==> every.contains(
+                #[trigger] different_keys(every)[c],
+            ),
+        forall|c: int, d: int|
+            0 <= c < d < different_keys(every).len() ==> as_keys(
+                #[trigger] different_keys(every)[c],
+            ) != as_keys(#[trigger] different_keys(every)[d]),
+    decreases every.len(),
+{
+    if every.len() > 0 {
+        let rest = every.drop_last();
+        lemma_once_each(rest);
+        let before = different_keys(rest);
+        let now = different_keys(every);
+        assert forall|c: int| 0 <= c < now.len() implies every.contains(#[trigger] now[c]) by {
+            if c < before.len() {
+                assert(now[c] == before[c]);
+                assert(rest.contains(before[c]));
+                let k = choose|k: int| 0 <= k < rest.len() && rest[k] == before[c];
+                assert(every[k] == now[c]);
+            } else {
+                assert(every[every.len() - 1] == now[c]);
+            }
+        }
+    }
+}
+
+/// And they stand for all of them.
+proof fn lemma_all_among(every: Seq<Seq<Value>>)
+    ensures
+        forall|i: int|
+            0 <= i < every.len() ==> is_among(different_keys(every), #[trigger] every[i]),
+    decreases every.len(),
+{
+    if every.len() > 0 {
+        let rest = every.drop_last();
+        let last = every.last();
+        lemma_all_among(rest);
+        let before = different_keys(rest);
+        let now = different_keys(every);
+        assert forall|i: int| 0 <= i < every.len() implies is_among(now, #[trigger] every[i]) by {
+            if i < rest.len() {
+                assert(every[i] == rest[i]);
+                assert(is_among(before, rest[i]));
+                let c = choose|c: int|
+                    0 <= c < before.len() && as_keys(#[trigger] before[c]) == as_keys(rest[i]);
+                assert(now[c] == before[c]);
+            } else if is_among(before, last) {
+                let c = choose|c: int|
+                    0 <= c < before.len() && as_keys(#[trigger] before[c]) == as_keys(last);
+                assert(now == before);
+                assert(as_keys(now[c]) == as_keys(every[i]));
+            } else {
+                assert(now == before.push(last));
+                assert(now[before.len() as int] == last);
+            }
+        }
+    }
+}
+
+/// With no keys every row has the one combination.
+proof fn lemma_no_keys(rows: Table, names: Seq<Text>, every: Seq<Seq<Value>>)
+    requires
+        names.len() == 0,
+        every.len() == rows.len(),
+        forall|i: int| 0 <= i < every.len() ==> #[trigger] every[i] == Seq::<Value>::empty(),
+    ensures
+        different_keys(every) == if rows.len() > 0 {
+            seq![Seq::<Value>::empty()]
+        } else {
+            Seq::empty()
+        },
+{
+    lemma_once_each(every);
+    let all = different_keys(every);
+    if rows.len() > 0 {
+        lemma_all_among(every);
+        assert(is_among(all, every[0]));
+        let c = choose|c: int| 0 <= c < all.len() && as_keys(#[trigger] all[c]) == as_keys(every[0]);
+        assert forall|d: int| 0 <= d < all.len() implies #[trigger] all[d] == Seq::<
+            Value,
+        >::empty() by {
+            assert(every.contains(all[d]));
+        }
+        if all.len() > 1 {
+            assert(as_keys(all[0]) != as_keys(all[1]));
+        }
+        assert(all =~= seq![Seq::<Value>::empty()]);
+    } else {
+        assert(every.len() == 0);
+    }
+}
+
+/// The points that pass give their rows, in the order of the points.
+proof fn lemma_points_given(
+    grid: Seq<Value>,
+    stays: spec_fn(Value) -> bool,
+    made: spec_fn(Value) -> Tuple,
+    f: spec_fn(int) -> Fate<Table>,
+    n: nat,
+)
+    requires
+        n <= grid.len(),
+        forall|k: int|
+            0 <= k < n ==> #[trigger] f(k) == Ok::<Table, Stop>(
+                if stays(grid[k]) {
+                    seq![made(grid[k])]
+                } else {
+                    Seq::empty()
+                },
+            ),
+    ensures
+        each_row(n, f) == Ok::<Table, Stop>(grid.take(n as int).filter(stays).map_values(made)),
+    decreases n,
+{
+    reveal(Seq::filter);
+    if n == 0 {
+        assert(grid.take(0).filter(stays).map_values(made) =~= Seq::<Tuple>::empty());
+    } else {
+        let k = (n - 1) as nat;
+        lemma_points_given(grid, stays, made, f, k);
+        let point = grid[k as int];
+        assert(f(k as int) == Ok::<Table, Stop>(
+            if stays(point) {
+                seq![made(point)]
+            } else {
+                Seq::empty()
+            },
+        ));
+        assert(grid.take(n as int).drop_last() =~= grid.take(k as int));
+        assert(grid.take(n as int).last() == point);
+        let before = grid.take(k as int).filter(stays);
+        if stays(point) {
+            assert(before.push(point).map_values(made) =~= before.map_values(made) + seq![
+                made(point),
+            ]);
+        } else {
+            assert(before.map_values(made) + Seq::<Tuple>::empty() =~= before.map_values(made));
+        }
+    }
+}
+
+/// The rows that `nodes::fill` adds are `added_rows`.
+proof fn lemma_fill_node(
+    table: Table,
+    names: Seq<Text>,
+    axis: Text,
+    from: Value,
+    to: Value,
+    step: Value,
+    of: Sets,
+    on_empty: Option<OnEmpty>,
+    at: Scope,
+    columns: Seq<Text>,
+    values: spec_fn(Record) -> Seq<Value>,
+)
+    requires
+        forall|row: Record, c: nat, k: nat|
+            #![trigger set(row, of, at.part(c).on(k, row))]
+            set(row, of, at.part(c).on(k, row)) == Ok::<Record, Stop>(
+                over(row, Seq::new(columns.len(), |j: int| (columns[j], values(row)[j]))),
+            ),
+    ensures
+        nodes::fill(table, names, axis, from, to, step, of, on_empty, at) == Ok::<Table, Stop>(
+            table + added_rows(
+                table,
+                names,
+                axis,
+                points(one(from), one(to), one(step)),
+                on_empty,
+                columns,
+                values,
+            ),
+        ),
+{
+    reveal(nodes::fill);
+    broadcast use each_row_same;
+
+    let combo = |t: Tuple| names.map_values(|n: Text| value_at(t.row, n));
+    let every = table.map_values(combo);
+    let all = if table.len() == 0 && names.len() == 0 && on_empty == Some(OnEmpty::Row) {
+        seq![Seq::empty()]
+    } else {
+        different_keys(every)
+    };
+    assert(all =~= filled_for(table, names, on_empty)) by {
+        if names.len() == 0 {
+            assert forall|i: int| 0 <= i < every.len() implies #[trigger] every[i] == Seq::<
+                Value,
+            >::empty() by {
+                assert(every[i] =~= Seq::<Value>::empty());
+            }
+            lemma_no_keys(table, names, every);
+        } else {
+            assert(every =~= table.map_values(|t: Tuple| combination(t.row, names)));
+        }
+    }
+    let grid = points(one(from), one(to), one(step));
+    let theirs = |c: int|
+        each_row(
+            grid.len(),
+            |k: int|
+                if exists|i: int|
+                    0 <= i < table.len() && as_keys(combo(#[trigger] table[i])) == as_keys(all[c])
+                        && key(value_at(table[i].row, axis)) == key(grid[k]) {
+                    Ok(Seq::empty())
+                } else {
+                    let row = with(
+                        over(Seq::empty(), Seq::new(names.len(), |n: int| (names[n], all[c][n]))),
+                        axis,
+                        grid[k],
+                    );
+                    match set(row, of, at.part(c as nat).on(k as nat, row)) {
+                        Err(stop) => Err(stop),
+                        Ok(row) => Ok(seq![Tuple { row, behind: Set::empty() }]),
+                    }
+                },
+        );
+    let want = Seq::new(
+        all.len(),
+        |c: int| added_for(table, names, all[c], axis, grid, columns, values),
+    );
+    assert forall|c: int| 0 <= c < all.len() implies #[trigger] theirs(c) == Ok::<Table, Stop>(
+        want[c],
+    ) by {
+        let inner = |k: int|
+            if exists|i: int|
+                0 <= i < table.len() && as_keys(combo(#[trigger] table[i])) == as_keys(all[c])
+                    && key(value_at(table[i].row, axis)) == key(grid[k]) {
+                Ok(Seq::empty())
+            } else {
+                let row = with(
+                    over(Seq::empty(), Seq::new(names.len(), |n: int| (names[n], all[c][n]))),
+                    axis,
+                    grid[k],
+                );
+                match set(row, of, at.part(c as nat).on(k as nat, row)) {
+                    Err(stop) => Err(stop),
+                    Ok(row) => Ok(seq![Tuple { row, behind: Set::empty() }]),
+                }
+            };
+        let stays = |point: Value| !has_point(table, names, all[c], axis, point);
+        let made = |point: Value| added_row(names, all[c], axis, point, columns, values);
+        assert forall|k: int| 0 <= k < grid.len() implies #[trigger] inner(k) == Ok::<Table, Stop>(
+            if stays(grid[k]) {
+                seq![made(grid[k])]
+            } else {
+                Seq::empty()
+            },
+        ) by {
+            assert forall|i: int| 0 <= i < table.len() implies combo(#[trigger] table[i])
+                == combination(table[i].row, names) by {}
+            let found = exists|i: int|
+                0 <= i < table.len() && as_keys(combo(#[trigger] table[i])) == as_keys(all[c])
+                    && key(value_at(table[i].row, axis)) == key(grid[k]);
+            assert(found == has_point(table, names, all[c], axis, grid[k])) by {
+                if found {
+                    let i = choose|i: int|
+                        0 <= i < table.len() && as_keys(combo(#[trigger] table[i])) == as_keys(
+                            all[c],
+                        ) && key(value_at(table[i].row, axis)) == key(grid[k]);
+                    assert(as_keys(combination(table[i].row, names)) == as_keys(all[c]));
+                }
+                if has_point(table, names, all[c], axis, grid[k]) {
+                    let i = choose|i: int|
+                        0 <= i < table.len() && as_keys(
+                            combination(#[trigger] table[i].row, names),
+                        ) == as_keys(all[c]) && key(value_at(table[i].row, axis)) == key(grid[k]);
+                    assert(as_keys(combo(table[i])) == as_keys(all[c]));
+                }
+            }
+            let row = point_row(names, all[c], axis, grid[k]);
+            assert(set(row, of, at.part(c as nat).on(k as nat, row)) == Ok::<Record, Stop>(
+                made(grid[k]).row,
+            ));
+        }
+        lemma_points_given(grid, stays, made, inner, grid.len());
+        assert(grid.take(grid.len() as int) =~= grid);
+        assert(theirs(c) == each_row(grid.len(), inner));
+    }
+    lemma_each_gives(all.len(), theirs, want);
+    assert(want.take(all.len() as int) =~= want);
+}
+
+/// "The input, and one row for every point […] that a combination of `keys` in the
+/// input has no row for": after the input's rows come `added_rows`. `first` and
+/// `last` are what `from` and `to` give, and `values` what the terms of `set` give on
+/// an added row. The grid is every point from `first` in steps of `step` below `last`
+/// (`points`; `lemma_time_points` for times). The input is read at `at.part(0)`.
+pub proof fn lemma_fill_adds(
+    w: World,
+    p: means::Plan,
+    at: Scope,
+    first: Value,
+    last: Value,
+    values: spec_fn(Record) -> Seq<Value>,
+)
+    requires
+        p matches means::Plan::Fill { from, to, set, .. } && {
+            &&& forall|here: Scope| within(here, at) ==> #[trigger] gives(w, from, here, first)
+            &&& forall|here: Scope| within(here, at) ==> #[trigger] gives(w, to, here, last)
+            &&& forall|here: Scope, j: int|
+                within(here, at) && 0 <= j < set.len() ==> #[trigger] gives(
+                    w,
+                    set[j].1,
+                    here,
+                    values(here.row)[j],
+                )
+            &&& forall|row: Record| (#[trigger] values(row)).len() == set.len()
+        },
+    ensures
+        p matches means::Plan::Fill { input, keys, axis, step, set, on_empty, .. } && table(
+            w,
+            p,
+            at,
+        ) == match table(w, *input, at.part(0)) {
+            Err(stop) => Err(stop),
+            Ok(rows) => Ok::<Table, Stop>(
+                rows + added_rows(
+                    rows,
+                    keys,
+                    axis,
+                    points(one(first), one(last), one(taken(w.env, step))),
+                    taken_if(w.env, on_empty),
+                    set.map_values(|s: (Text, means::Term)| s.0),
+                    values,
+                ),
+            ),
+        },
+{
+    fill_is(w, p, at);
+    if let means::Plan::Fill { input, keys, axis, from, to, step, set: sets_of, on_empty } = p {
+        let one_at = at.part(9).part(0);
+        let two_at = at.part(9).part(1);
+        assert(term(w, from, one_at) == Ok::<Value, Stop>(first)) by {
+            assert(within(one_at, at));
+            assert(gives(w, from, one_at, first));
+            reveal(gives);
+            assert(alike(one_at, one_at));
+        }
+        assert(term(w, to, two_at) == Ok::<Value, Stop>(last)) by {
+            assert(within(two_at, at));
+            assert(gives(w, to, two_at, last));
+            reveal(gives);
+            assert(alike(two_at, two_at));
+        }
+        if let Ok(rows) = table(w, *input, at.part(0)) {
+            let own = at.part(9).part(2);
+            let of = sets(w, sets_of);
+            let columns = sets_of.map_values(|s: (Text, means::Term)| s.0);
+            assert forall|row: Record, c: nat, k: nat|
+                #![trigger set(row, of, own.part(c).on(k, row))]
+                set(row, of, own.part(c).on(k, row)) == Ok::<Record, Stop>(
+                    over(row, Seq::new(columns.len(), |j: int| (columns[j], values(row)[j]))),
+                ) by {
+                let here = own.part(c).on(k, row);
+                assert forall|j: int| 0 <= j < sets_of.len() implies #[trigger] gives(
+                    w,
+                    sets_of[j].1,
+                    here.part(j as nat),
+                    values(row)[j],
+                ) by {
+                    let x = here.part(j as nat);
+                    assert(within(x, at));
+                    assert(gives(w, sets_of[j].1, x, values(x.row)[j]));
+                }
+                lemma_given(w, sets_of, row, here, values(row));
+                assert(Seq::new(sets_of.len(), |j: int| (sets_of[j].0, values(row)[j]))
+                    =~= Seq::new(columns.len(), |j: int| (columns[j], values(row)[j])));
+            }
+            lemma_fill_node(
+                rows,
+                keys,
+                axis,
+                first,
+                last,
+                taken(w.env, step),
+                of,
+                taken_if(w.env, on_empty),
+                own,
+                columns,
+                values,
+            );
+        }
+    }
+}
+
+/// The grid of a `fill` over times: `first + k·step` for each `k` while that is
+/// below `last`.
+pub proof fn lemma_time_points(first: int, last: int, step: int)
+    requires
+        fits(first),
+        fits(last),
+        step > 0,
+    ensures
+        ({
+            let grid = points(Value::Time(first), Value::Time(last), Value::Duration(step));
+            &&& forall|k: int| 0 <= k ==> (k < grid.len() <==> #[trigger] (first + k * step) < last)
+            &&& forall|k: int|
+                0 <= k < grid.len() ==> #[trigger] grid[k] == Value::Time(first + k * step)
+        }),
+{
+    let grid = points(Value::Time(first), Value::Time(last), Value::Duration(step));
+    let away = last - first;
+    let many: int = if away > 0 {
+        -((-away) / step)
+    } else {
+        0
+    };
+    // How far the grid goes, and no further.
+    assert(away > 0 ==> many * step >= away && (many - 1) * step < away && many > 0)
+        by (nonlinear_arith)
+        requires
+            step > 0,
+            many == if away > 0 {
+                -((-away) / step)
+            } else {
+                0
+            },
+    ;
+    assert(grid.len() == many);
+    assert forall|k: int| 0 <= k implies (k < grid.len() <==> #[trigger] (first + k * step)
+        < last) by {
+        if k < many {
+            assert(k * step <= (many - 1) * step) by (nonlinear_arith)
+                requires
+                    k <= many - 1,
+                    step > 0,
+            ;
+        } else {
+            assert(k * step >= many * step) by (nonlinear_arith)
+                requires
+                    k >= many,
+                    step > 0,
+            ;
+            assert(away <= 0 ==> k * step >= 0) by (nonlinear_arith)
+                requires
+                    k >= 0,
+                    step > 0,
+            ;
+        }
+    }
+    assert forall|k: int| 0 <= k < grid.len() implies #[trigger] grid[k] == Value::Time(
+        first + k * step,
+    ) by {
+        assert(k * step <= (many - 1) * step && k * step >= 0) by (nonlinear_arith)
+            requires
+                0 <= k <= many - 1,
+                step > 0,
+        ;
     }
 }
 
