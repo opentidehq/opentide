@@ -1,6 +1,11 @@
 //! The reader of a hunt (`opentide_s1ql::hunt`) over every query of the hunts' corpus
 //! and of the lowering's cases.
 
+#![expect(
+    clippy::unwrap_used,
+    reason = "a panic in a test's helper is a failed test"
+)]
+
 use opentide_parse::ast::AstNode;
 use opentide_s1ql::ast;
 use opentide_s1ql::hunt::read;
