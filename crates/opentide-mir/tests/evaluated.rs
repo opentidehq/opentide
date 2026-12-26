@@ -14,8 +14,8 @@ use std::fs;
 use std::path::Path;
 
 use opentide_mir::{
-    Answer, Answers, Environment, Event, Kernel, Lacks, Picks, RaisedAlert, Row, Trace, Value,
-    as_text, duration, evaluate, network, read, time,
+    Answer, Answers, Environment, Event, Lacks, Picks, RaisedAlert, Row, Trace, Value, as_text,
+    duration, evaluate, network, read, time,
 };
 use serde_json::{Value as Json, json};
 
@@ -229,7 +229,6 @@ fn lacks(of: &Lacks) -> String {
         Lacks::Estimate => "estimate".to_owned(),
         Lacks::Order(id) => format!("order {id}"),
         Lacks::Zone(zone) => format!("zone {zone}"),
-        Lacks::Function(Kernel::RealFunction) => "RealFunction".to_owned(),
         Lacks::Pattern(p) => format!("pattern {p}"),
         Lacks::Depth => "depth".to_owned(),
         Lacks::Budget => "budget".to_owned(),

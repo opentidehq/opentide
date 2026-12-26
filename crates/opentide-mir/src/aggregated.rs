@@ -20,6 +20,7 @@ use opentide_semantics::value::Value as Means;
 use opentide_semantics::words::Method;
 
 use crate::arithmetic::operand;
+use crate::bounds::Unsettled;
 use crate::deviation::{deviation, percentile, variance};
 use crate::given::{Ended, Given, Lacks};
 #[cfg(verus_keep_ghost)]
@@ -328,8 +329,8 @@ pub(crate) fn aggregated(g: &Given<'_>, a: &Aggregate, every: &Vec<Value>) -> Re
                 return Ok(Value::Missing);
             }
             match deviation(&sums, word(g, over)?, word(g, of_one)?) {
-                Some(v) => Ok(v),
-                None => Err(Ended::Lacks(Lacks::Budget)),
+                Ok(v) => Ok(v),
+                Err(Unsettled) => Err(Ended::Lacks(Lacks::Budget)),
             }
         }
         Agg::Percentile(p, method) => {

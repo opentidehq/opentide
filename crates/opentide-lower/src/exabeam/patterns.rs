@@ -3,7 +3,7 @@
 //! What is proved: each test is true of a row exactly when `meaning` says that the
 //! field has a match. What RE2 refuses is the crate `opentide_exabeam`'s to say.
 use opentide_core::ByteSpan;
-use opentide_exabeam::check::re2_refusal;
+use opentide_exabeam::check::{re2_groups, re2_refusal};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::canonical::{get, has_key};
 #[cfg(verus_keep_ghost)]
@@ -222,6 +222,35 @@ fn readings(written: &str) -> (Option<String>, Option<String>) {
         None
     };
     (first, second)
+}
+
+/// The patterns that RE2 may be given for one that the query writes: `readings` of what
+/// is between its quotes.
+#[verus_spec(r =>
+    ensures
+        text_in(r.0) == (if meaning::refused(meaning::unescaped(meaning::body(written@))) {
+            None
+        } else {
+            Some(meaning::unescaped(meaning::body(written@)))
+        }),
+        text_in(r.1) == (if opentide_semantics::text::contains(meaning::body(written@), r"\\"@)
+            && !meaning::refused(meaning::body(written@)) {
+            Some(meaning::body(written@))
+        } else {
+            None
+        }),
+)]
+pub fn takes(written: &str) -> (Option<String>, Option<String>) {
+    let body = Scalar::read(written).body;
+    readings(&body)
+}
+
+/// How many groups a pattern captures.
+// unproved(library): the crate `regex_syntax` reads it
+#[verus_verify(external_body)]
+#[verus_spec(r => ensures r == super::results::group_count(pattern@))]
+pub fn captures(pattern: &str) -> usize {
+    re2_groups(pattern)
 }
 
 #[verus_verify]
@@ -609,7 +638,19 @@ impl Lower<'_, '_> {
 
 #[cfg(test)]
 mod tests {
-    use super::readings;
+    use super::{captures, readings};
+
+    #[test]
+    fn the_groups_of_a_pattern_are_counted() {
+        for (pattern, groups) in [
+            ("a.c", 0),
+            ("(?:a)b", 0),
+            ("a(b)", 1),
+            ("(a)(?P<n>b(c))", 3),
+        ] {
+            assert_eq!(captures(pattern), groups, "{pattern}");
+        }
+    }
 
     #[test]
     fn a_reading_that_re2_refuses_is_none() {

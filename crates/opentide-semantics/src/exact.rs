@@ -315,6 +315,7 @@ pub ghost enum RealFunction {
 
 /// Their values at one or two fractions; `None` where one is undefined or past
 /// the greatest double. "An argument counts with its exact value."
+#[verifier::opaque_outside_module]
 pub open spec fn real_function(f: RealFunction, x: (int, int), y: (int, int)) -> Option<u64> {
     let (a, b) = (over(x.0, x.1), over(y.0, y.1));
     match f {

@@ -434,7 +434,6 @@ fn lacks(of: &Lacks) -> String {
         Lacks::Reference(name) => format!("reference {name}"),
         Lacks::Pick => "pick".to_owned(),
         Lacks::Estimate => "estimate".to_owned(),
-        Lacks::Function(kernel) => format!("function {kernel:?}"),
         Lacks::Depth => "depth".to_owned(),
         Lacks::Budget => "budget".to_owned(),
         Lacks::Range => "range".to_owned(),

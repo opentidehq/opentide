@@ -24,6 +24,7 @@ use opentide_semantics::words::{Half, Method, OfOne, Over};
 
 use crate::arithmetic::{duration, time};
 use crate::big::Big;
+use crate::bounds::Unsettled;
 use crate::keyed::again;
 use crate::ratio::{Ratio, Signed, fraction, lowered, real_value, rounded, signed};
 #[cfg(verus_keep_ghost)]
@@ -296,30 +297,31 @@ pub(crate) fn variance(of: &Vec<Value>, over: Over, of_one: OfOne) -> Value {
     }
 }
 
-/// The standard deviation of some values; nothing when `MOST_BITS`
+/// The standard deviation of some values; `Unsettled` when `MOST_BITS`
 /// (`crate::bounds`) do not settle it.
 #[verus_spec(r =>
     requires
         of@.len() > 0,
         forall|i: int| 0 <= i < of@.len() ==> adds(#[trigger] of@[i]),
     ensures
-        r matches Some(r) ==> value_of(r) == formal_deviation(values_of(*of), over, of_one),
+        r matches Ok(r) ==> value_of(r) == formal_deviation(values_of(*of), over, of_one),
 )]
-pub(crate) fn deviation(of: &Vec<Value>, over: Over, of_one: OfOne) -> Option<Value> {
+pub(crate) fn deviation(of: &Vec<Value>, over: Over, of_one: OfOne) -> Result<Value, Unsettled> {
     match spread_of(of, over, of_one) {
         Ok(by) => {
             let r = root(&by)?;
             proof! {
+                reveal(real_function);
                 let (n, d) = exact_variance(values_of(*of), over);
                 lemma_over(n, d, signed_of(by.top), by.under.is() as int);
                 assert(r == real_function(RealFunction::Sqrt, ratio_of(by), (n, d)));
             }
-            Some(match r {
+            Ok(match r {
                 Some(bits) => Value::Real(bits),
                 None => Value::Missing,
             })
         }
-        Err(v) => Some(v),
+        Err(v) => Ok(v),
     }
 }
 
