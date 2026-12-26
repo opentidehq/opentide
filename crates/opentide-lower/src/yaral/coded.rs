@@ -43,6 +43,8 @@ use opentide_yaral::reading::Call;
 #[cfg(verus_keep_ghost)]
 use opentide_yaral::reading::Kind;
 use opentide_yaral::reading::Part;
+#[cfg(verus_keep_ghost)]
+use vstd::float::FloatBitsProperties;
 use vstd::prelude::*;
 
 use super::funcs::{plain_format, string_of, weeks, zone_of};
@@ -60,7 +62,7 @@ use crate::clock::lemma_length;
 use crate::form::Unknown;
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
-use crate::form::{Constant, Duration, Op, Predicate, Term};
+use crate::form::{Choice, Constant, Duration, Op, Predicate, Term};
 #[cfg(verus_keep_ghost)]
 use crate::made::{Reads as _, call_json, each, each as each_of, says_term};
 #[cfg(verus_keep_ghost)]
@@ -70,7 +72,7 @@ use crate::made::{
 #[cfg(verus_keep_ghost)]
 use crate::made::{dressed, lemma_dressed_term};
 #[cfg(verus_keep_ghost)]
-use crate::told::fields::lemma_open_term_taken;
+use crate::told::fields::{lemma_open_option, lemma_open_term_taken};
 #[cfg(verus_keep_ghost)]
 use crate::told::lemma_constant_worth;
 #[cfg(verus_keep_ghost)]
@@ -80,7 +82,9 @@ use crate::told::{lemma_text_worth, second, worth};
 #[cfg(verus_keep_ghost)]
 use crate::words::{Case, Dialect};
 use crate::words::{DatePart, Kind as To, Truth};
-use opentide_semantics::words::TextSide;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::env::taken;
+use opentide_semantics::words::{Half, TextSide};
 
 /// The names that [`meaning::coded`] compares, letter by letter.
 #[cfg(verus_keep_ghost)]
@@ -2550,6 +2554,408 @@ proof fn lemma_parse_format()
     reveal_with_fuel(dated::pieces, 12);
     assert(dated::pieces(f) matches Some(ps) && forall|i: int|
         0 <= i < ps.len() ==> dated::is_read(#[trigger] ps[i]));
+}
+
+} // verus!
+
+// ---- `arrays.length` ----------------------------------------------------------
+/// `arrays.length` of a list that stands on no repeated path: "Returns the
+/// number of repeated field elements"; of nothing, zero.
+#[verus_spec(r =>
+    ensures
+        forall|q: meaning::Asked, here: Scope, c: Call, span: ByteSpan, given: Seq<Value>, otherwise: Value|
+            #![trigger worth(q.world, of, here, given[0]), meaning::coded(q, c, span, given, otherwise)]
+            c.name@ == "arrays.length"@ && c.args@.len() == 1 && given.len() == 1
+                && !along(q, c) && worth(q.world, of, here, given[0])
+                ==> worth(q.world, r, here, meaning::coded(q, c, span, given, otherwise)),
+)]
+pub(super) fn length(of: Term, place: ByteSpan) -> Term {
+    proof_decl! { let ghost first = of; }
+    let args = vec![of];
+    proof_decl! { let ghost given_terms = args@; }
+    let size = plain_of("size", args, place);
+    proof_decl! { let ghost size_term = size; }
+    let zero = int_at(0, place);
+    proof_decl! { let ghost zero_term = zero; }
+    let args = vec![size, zero];
+    proof_decl! { let ghost last = args@; }
+    let r = plain_of("coalesce", args, place);
+    proof! {
+        assert forall|q: meaning::Asked, here: Scope, c: Call, span: ByteSpan, given: Seq<Value>, otherwise: Value|
+            #![trigger worth(q.world, first, here, given[0]), meaning::coded(q, c, span, given, otherwise)]
+            c.name@ == "arrays.length"@ && c.args@.len() == 1 && given.len() == 1
+                && !along(q, c) && worth(q.world, first, here, given[0])
+                implies worth(q.world, r, here, meaning::coded(q, c, span, given, otherwise)) by {
+            names!();
+            reveal_strlit("size");
+            reveal_strlit("coalesce");
+            let e = q.world.env;
+            assert(given_terms =~= seq![first]);
+            assert(all_worth(q.world, given_terms, here, seq![given[0]]));
+            assert(plain_call("size"@, means::Function::Size));
+            let count = meaning::applied(e, means::Function::Size, seq![given[0]]);
+            assert(worth(q.world, size_term, here, count));
+            assert(worth(q.world, zero_term, here, Value::Int(0)));
+            assert(last =~= seq![size_term, zero_term]);
+            assert(all_worth(q.world, last, here, seq![count, Value::Int(0)]));
+            let coalesce = means::Function::Coalesce { empty: means::Choice::Set(false) };
+            assert(plain_call("coalesce"@, coalesce));
+            assert(meaning::coded(q, c, span, given, otherwise) == meaning::applied(e, coalesce, seq![count, Value::Int(0)]));
+        }
+    }
+    r
+}
+
+verus! {
+
+/// Whether the argument of `arrays.length` is a field with a repeated field on
+/// its path, whose elements are counted by themselves.
+pub open spec fn along(q: meaning::Asked, c: Call) -> bool {
+    let of = c.args@[0].value->Some_0.is;
+    meaning::as_field(of) is Some && !meaning::unnamed(q, meaning::as_field(of)->Some_0) && exists|
+        i: int,
+    | #[trigger]
+        meaning::repeats_at(meaning::path_of(meaning::as_field(of)->Some_0).steps, i)
+}
+
+} // verus!
+
+// ---- `math.round` -------------------------------------------------------------
+/// A term at its place is worth what it was before.
+#[verus_spec(r =>
+    ensures
+        forall|w: World, at: Scope, v: Value| #[trigger] worth(w, of, at, v) ==> worth(w, r, at, v),
+)]
+fn put_at(of: Term, place: ByteSpan) -> Term {
+    proof_decl! { let ghost first = of; }
+    let r = of.at(place, &[]);
+    proof! {
+        assert forall|w: World, at: Scope, v: Value| #[trigger] worth(w, first, at, v) implies worth(w, r, at, v) by {
+            assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies opentide_lower_gives(w, x, at, v) by {
+                lemma_dressed_term(r.formal(), first.formal(), x);
+            }
+        }
+    }
+    r
+}
+
+/// A float, at its place.
+#[verus_spec(r =>
+    ensures
+        forall|w: World, at: Scope| #[trigger] worth(w, r, at, Value::Real(of.to_bits_spec())),
+)]
+fn real_at(of: f64, place: ByteSpan) -> Term {
+    let first = Term::constant(Constant::Real(of));
+    proof_decl! { let ghost bare = first; }
+    let r = put_at(first, place);
+    proof! {
+        assert forall|w: World, at: Scope| #[trigger] worth(w, r, at, Value::Real(of.to_bits_spec())) by {
+            lemma_constant_worth(w, Constant::Real(of), bare, at);
+        }
+    }
+    r
+}
+
+/// A whole number of what a number is, cut towards zero.
+#[verus_spec(r =>
+    ensures
+        gives_applied(r, meaning::converted(said::Kind::Int, None), seq![of]),
+)]
+fn cut_to_int(of: Term, place: ByteSpan) -> Term {
+    proof_decl! { let ghost first = of; }
+    let args = vec![of];
+    proof_decl! { let ghost given = args@; }
+    let called = call_of("cast", args, place);
+    proof_decl! { let ghost t0 = called.formal(); }
+    let called = called.with("to", "int");
+    proof_decl! { let ghost t1 = called.formal(); }
+    let r = called.with("fraction", "cut");
+    proof! {
+        let f = meaning::converted(said::Kind::Int, None);
+        let json = each(given);
+        assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies (x matches means::Term::Call(g, xs, false) && g == f && opentide_lower_terms(json, xs)) by {
+            names!();
+            reveal_strlit("cut");
+            reveal_strlit("floor");
+            reveal_strlit("round");
+            reveal_strlit("missing");
+            lemma_option(t0, "cast"@, json, "to"@, formal::Json::Str("int"@), t1);
+            lemma_option(t1, "cast"@, json, "fraction"@, formal::Json::Str("cut"@), r.formal());
+            let deep = lemma_called(r.formal(), "cast"@, json, x);
+            reveal(form::function_form);
+            reveal(form::cast_form);
+            To::Int.lemma_reads();
+            opentide_semantics::alike::lemma_word(said::Fraction::Cut, formal::Json::Str("cut"@));
+            assert(opentide_semantics::canonical::get(r.formal(), "on_fail"@) is None);
+            assert(opentide_semantics::canonical::get(r.formal(), "unit"@) is None);
+        }
+        lemma_gives_applied(r, f, given);
+        assert(given =~= seq![first]);
+    }
+    r
+}
+
+/// `/`, which gives a float.
+#[verus_spec(r =>
+    ensures
+        gives_applied(r, quotient(), seq![of, by]),
+)]
+fn divided(of: Term, by: Term, place: ByteSpan) -> Term {
+    proof_decl! { let ghost (first, second_term) = (of, by); }
+    let args = vec![of, by];
+    proof_decl! { let ghost given = args@; }
+    let called = call_of("divide", args, place);
+    proof_decl! { let ghost t0 = called.formal(); }
+    let r = called.with("result", "real");
+    proof! {
+        let f = quotient();
+        let json = each(given);
+        assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies (x matches means::Term::Call(g, xs, false) && g == f && opentide_lower_terms(json, xs)) by {
+            names!();
+            reveal_strlit("divide");
+            reveal_strlit("result");
+            reveal_strlit("real");
+            reveal_strlit("truncate");
+            reveal_strlit("floor");
+            lemma_option(t0, "divide"@, json, "result"@, formal::Json::Str("real"@), r.formal());
+            let deep = lemma_called(r.formal(), "divide"@, json, x);
+            reveal(form::function_form);
+            reveal(form::divide_form);
+            opentide_semantics::alike::lemma_word(said::Quotient::Real, formal::Json::Str("real"@));
+        }
+        lemma_gives_applied(r, f, given);
+        assert(given =~= seq![first, second_term]);
+    }
+    r
+}
+
+verus! {
+
+/// `/`.
+pub open spec fn quotient() -> means::Function {
+    means::Function::Divide { result: means::Choice::Set(said::Quotient::Real) }
+}
+
+/// How a half is rounded, as the environment takes it.
+pub open spec fn half_taken(e: Env) -> said::Half {
+    if second(e, "yaral:round_half"@) {
+        said::Half::Even
+    } else {
+        said::Half::Away
+    }
+}
+
+/// Rounding to some digits after the point.
+pub open spec fn rounding(half: said::Half, digits: int) -> means::Function {
+    means::Function::Round { half: means::Choice::Set(half), digits }
+}
+
+} // verus!
+/// `round` to some digits, with the half open.
+#[verus_spec(r =>
+    ensures
+        forall|w: World, at: Scope, v: Value| #[trigger] worth(w, of, at, v) ==> worth(
+            w,
+            r,
+            at,
+            meaning::applied(w.env, rounding(half_taken(w.env), match digits { Some(d) => d as int, None => 0 }), seq![v]),
+        ),
+)]
+fn round_open(of: Term, digits: Option<u32>, place: ByteSpan) -> Term {
+    proof_decl! { let ghost first = of; }
+    let args = vec![of];
+    proof_decl! { let ghost given = args@; }
+    let called = call_of("round", args, place);
+    proof_decl! { let ghost t0 = called.formal(); }
+    let why = unknown("round_half");
+    let half = Choice::open(&why, Half::Away, Half::Even);
+    proof_decl! { let ghost written = half.formal(); }
+    let called = called.with("half", half);
+    proof_decl! { let ghost t1 = called.formal(); }
+    let r = match digits {
+        Some(digits) => called.with("digits", digits),
+        None => called,
+    };
+    proof! {
+        let json = each(given);
+        let places: int = match digits { Some(d) => d as int, None => 0 };
+        let chosen = form::option::<said::Half>(written)->Some_0;
+        let f = means::Function::Round { half: chosen, digits: places };
+        names!();
+        reveal_strlit("round");
+        reveal_strlit("half");
+        reveal_strlit("digits");
+        assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies (x matches means::Term::Call(g, xs, false) && g == f && opentide_lower_terms(json, xs) && form::option::<said::Half>(written) == Some(chosen)) by {
+            lemma_option(t0, "round"@, json, "half"@, written, t1);
+            if digits is Some {
+                lemma_option(t1, "round"@, json, "digits"@, digits->Some_0.formal(), r.formal());
+            }
+            let deep = lemma_called(r.formal(), "round"@, json, x);
+            reveal(form::function_form);
+            reveal(form::round_form);
+        }
+        assert forall|w: World, at: Scope, v: Value| #[trigger] worth(w, first, at, v) implies worth(
+            w,
+            r,
+            at,
+            meaning::applied(w.env, rounding(half_taken(w.env), places), seq![v]),
+        ) by {
+            let value = meaning::applied(w.env, rounding(half_taken(w.env), places), seq![v]);
+            assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies opentide_lower_gives(w, x, at, value) by {
+                assert(given =~= seq![first]);
+                lemma_open_option(why, Half::Away, Half::Even, chosen);
+                assert(taken(w.env, chosen) == half_taken(w.env)) by {
+                    reveal_strlit("yaral:");
+                    reveal_strlit("yaral:round_half");
+                    reveal_strlit("round_half");
+                    assert(why.name() =~= "yaral:round_half"@);
+                }
+                assert(made_call(r, f, given));
+                lemma_made(w, r, f, rounding(half_taken(w.env), places), given, at, seq![v]);
+            }
+        }
+    }
+    r
+}
+
+verus! {
+
+/// Whether a call of `math.round` writes these digits, and ten to their power
+/// is `tens` as a float.
+pub open spec fn writes_digits(c: Call, digits: Option<u32>, tens: f64) -> bool {
+    match digits {
+        None => c.args@.len() == 1,
+        Some(d) => {
+            &&& c.args@.len() == 2 && d <= 15 && c.args@[1].value is Some
+            &&& c.args@[1].value->Some_0.is matches Kind::Int(written) && written as int == d as int
+            &&& forall|e: Env| #[trigger]
+                meaning::applied(
+                    e,
+                    meaning::converted(said::Kind::Real, None),
+                    seq![Value::Int(meaning::pow10(d as int))],
+                ) == Value::Real(tens.to_bits_spec())
+        },
+    }
+}
+
+} // verus!
+/// `math.round(x, places)`. Where a half goes is open, and so is what the digits
+/// cut: the page gives 1.25 for two places of 1.2567.
+#[verus_spec(r =>
+    ensures
+        forall|q: meaning::Asked, here: Scope, c: Call, span: ByteSpan, given: Seq<Value>, otherwise: Value|
+            #![trigger worth(q.world, of, here, given[0]), meaning::coded(q, c, span, given, otherwise)]
+            c.name@ == "math.round"@ && writes_digits(c, digits, tens) && given.len() == c.args@.len()
+                && worth(q.world, of, here, given[0])
+                ==> worth(q.world, r, here, meaning::coded(q, c, span, given, otherwise)),
+)]
+pub(super) fn rounded(of: Term, digits: Option<u32>, tens: f64, place: ByteSpan) -> Term {
+    proof_decl! { let ghost first = of; }
+    let same = of.again();
+    proof_decl! { let ghost same_term = same; }
+    let made = round_open(same, digits, place);
+    proof_decl! { let ghost made_term = made; }
+    let made = if digits.is_some() {
+        let multiplier = real_at(tens, place);
+        proof_decl! { let ghost multiplier_term = multiplier; }
+        let args = vec![of, multiplier];
+        proof_decl! { let ghost multiplied = args@; }
+        let whole = plain_of("multiply", args, place);
+        proof_decl! { let ghost whole_term = whole; }
+        let cut = cut_to_int(whole, place);
+        proof_decl! { let ghost cut_term = cut; }
+        let divisor = real_at(tens, place);
+        proof_decl! { let ghost divisor_term = divisor; }
+        let cut = divided(cut, divisor, place);
+        proof_decl! { let ghost second_way = cut; }
+        let why = unknown("round_digits");
+        let either = Term::open(&why, made, cut);
+        proof_decl! { let ghost either_term = either; }
+        let either = put_at(either, place);
+        proof! {
+            assert forall|w: World, at: Scope, v: Value| #[trigger] worth(w, first, at, v) && digits is Some implies worth(
+                w,
+                either,
+                at,
+                if second(w.env, "yaral:round_digits"@) {
+                    cut_of(w.env, v, tens)
+                } else {
+                    meaning::applied(w.env, rounding(half_taken(w.env), digits->Some_0 as int), seq![v])
+                },
+            ) by {
+                reveal_strlit("multiply");
+                reveal_strlit("yaral:");
+                reveal_strlit("yaral:round_digits");
+                reveal_strlit("round_digits");
+                assert(why.name() =~= "yaral:round_digits"@);
+                let times = Value::Real(tens.to_bits_spec());
+                let shifted = meaning::applied(w.env, means::Function::Multiply, seq![v, times]);
+                assert(worth(w, multiplier_term, at, times));
+                assert(multiplied =~= seq![first, multiplier_term]);
+                assert(all_worth(w, multiplied, at, seq![v, times]));
+                assert(plain_call("multiply"@, means::Function::Multiply));
+                assert(worth(w, whole_term, at, shifted));
+                assert(all_worth(w, seq![whole_term], at, seq![shifted]));
+                let whole = meaning::applied(w.env, meaning::converted(said::Kind::Int, None), seq![shifted]);
+                assert(worth(w, cut_term, at, whole));
+                assert(worth(w, divisor_term, at, times));
+                assert(all_worth(w, seq![cut_term, divisor_term], at, seq![whole, times]));
+                let value = cut_of(w.env, v, tens);
+                assert(worth(w, second_way, at, value));
+                assert(worth(w, same_term, at, v));
+                let rounded = meaning::applied(w.env, rounding(half_taken(w.env), digits->Some_0 as int), seq![v]);
+                assert(worth(w, made_term, at, rounded));
+                lemma_either(w, either_term, why, made_term, second_way, at, if second(w.env, why.name()) { value } else { rounded });
+            }
+        }
+        either
+    } else {
+        made
+    };
+    proof_decl! { let ghost rounded_term = made; }
+    let zero = int_at(0, place);
+    proof_decl! { let ghost zero_term = zero; }
+    let args = vec![made, zero];
+    proof_decl! { let ghost last = args@; }
+    let r = plain_of("coalesce", args, place);
+    proof! {
+        assert forall|q: meaning::Asked, here: Scope, c: Call, span: ByteSpan, given: Seq<Value>, otherwise: Value|
+            #![trigger worth(q.world, first, here, given[0]), meaning::coded(q, c, span, given, otherwise)]
+            c.name@ == "math.round"@ && writes_digits(c, digits, tens) && given.len() == c.args@.len()
+                && worth(q.world, first, here, given[0])
+                implies worth(q.world, r, here, meaning::coded(q, c, span, given, otherwise)) by {
+            names!();
+            reveal_strlit("coalesce");
+            reveal_strlit("yaral:round_half");
+            reveal_strlit("yaral:round_digits");
+            let e = q.world.env;
+            let v = given[0];
+            let inner = if digits is Some && second(e, "yaral:round_digits"@) {
+                cut_of(e, v, tens)
+            } else {
+                meaning::applied(e, rounding(half_taken(e), match digits { Some(d) => d as int, None => 0 }), seq![v])
+            };
+            assert(worth(q.world, same_term, here, v));
+            assert(worth(q.world, rounded_term, here, inner));
+            assert(worth(q.world, zero_term, here, Value::Int(0)));
+            assert(last =~= seq![rounded_term, zero_term]);
+            assert(all_worth(q.world, last, here, seq![inner, Value::Int(0)]));
+            let coalesce = means::Function::Coalesce { empty: means::Choice::Set(false) };
+            assert(plain_call("coalesce"@, coalesce));
+            assert(meaning::coded(q, c, span, given, otherwise) == meaning::applied(e, coalesce, seq![inner, Value::Int(0)]));
+        }
+    }
+    r
+}
+
+verus! {
+
+/// What the digits past those asked for, cut off, leave.
+pub open spec fn cut_of(e: Env, v: Value, tens: f64) -> Value {
+    let times = Value::Real(tens.to_bits_spec());
+    let shifted = meaning::applied(e, means::Function::Multiply, seq![v, times]);
+    let whole = meaning::applied(e, meaning::converted(said::Kind::Int, None), seq![shifted]);
+    meaning::applied(e, quotient(), seq![whole, times])
 }
 
 } // verus!

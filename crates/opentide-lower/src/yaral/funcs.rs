@@ -14,7 +14,7 @@ use super::kinds::put_case;
 #[cfg(verus_keep_ghost)]
 use super::meaning;
 use super::{Ctx, Lowering, NEST};
-use crate::form::{Argument, Boxed, Choice, Constant, Duration, Predicate, Term, Value, Why};
+use crate::form::{Argument, Boxed, Constant, Duration, Predicate, Term, Value, Why};
 use crate::profile::{Given, Lowers, asks};
 use crate::words::Truth;
 use opentide_semantics::words::TextSide;
@@ -489,10 +489,7 @@ impl Lowering<'_, '_> {
                     .map(|made| made.levels);
                 let Some(mut levels) = levels else {
                     let of = self.listed(of, ctx, depth);
-                    return Some(call_of(
-                        "coalesce",
-                        vec![call_of("size", vec![of]), int_of(0)],
-                    ));
+                    return Some(coded::length(of, place));
                 };
                 let mut count = call_of("size", vec![levels.pop()?.0]);
                 while let Some((list, element)) = levels.pop() {
@@ -582,29 +579,17 @@ impl Lowering<'_, '_> {
             "math.round" => {
                 let mut all = values(self).into_iter();
                 let of = all.next()?;
-                let digits = all.next();
-                let mut made = call_of("round", vec![of.again()]).with(
-                    "half",
-                    Choice::open(&self.profile.unknown("round_half"), Half::Away, Half::Even),
-                );
-                if let Some(digits) = digits {
-                    let (value, _) = digits.as_constant()?;
+                let (mut digits, mut tens) = (None, 1.0);
+                if let Some(written) = all.next() {
+                    let (value, _) = written.as_constant()?;
                     let opentide_mir::Kind::Int(places @ 0..=15) = value.kind else {
                         return None;
                     };
-                    made = made.with("digits", crate::form::copy(value));
+                    digits = u32::try_from(places).ok();
                     // The page's example gives 1.25 for two digits of 1.2567.
-                    let tens = (0..places).fold(1.0, |tens, _| tens * 10.0);
-                    let tens = || Term::constant(Constant::Real(tens)).at(place, &[]);
-                    let whole = call_of("multiply", vec![of, tens()]);
-                    let whole = call_of("cast", vec![whole])
-                        .with("to", "int")
-                        .with("fraction", "cut");
-                    let cut = call_of("divide", vec![whole, tens()]).with("result", "real");
-                    made =
-                        Term::open(&self.profile.unknown("round_digits"), made, cut).at(place, &[]);
+                    tens = (0..places).fold(1.0, |tens, _| tens * 10.0);
                 }
-                call_of("coalesce", vec![made, int_of(0)])
+                coded::rounded(of, digits, tens, place)
             }
             "timestamp.get_date"
             | "timestamp.get_day_of_week"
@@ -634,22 +619,6 @@ impl Lowering<'_, '_> {
         let (of, format, zone) = coded::time_form(name, args)?;
         let of = self.value(of, ctx, depth + 1);
         coded::timed(name, of, format.as_deref(), &zone, place)
-    }
-}
-
-/// How a half is rounded.
-#[derive(Clone, Copy)]
-enum Half {
-    Away,
-    Even,
-}
-
-impl crate::form::Value for Half {
-    fn json(self) -> crate::form::Json {
-        crate::form::text(match self {
-            Self::Away => "away",
-            Self::Even => "even",
-        })
     }
 }
 
