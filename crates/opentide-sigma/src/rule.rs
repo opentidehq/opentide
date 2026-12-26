@@ -291,7 +291,8 @@ pub struct Correlation {
     pub at: ByteSpan,
     /// `type`.
     pub kind: Option<Word>,
-    /// `rules`, by id or name. Without any, those that a `condition` written as a text names.
+    /// `rules`, by id or name. Where a `condition` written as a text can be read, the rules it
+    /// names, each once and in its order.
     pub rules: Vec<Word>,
     /// `group-by`.
     pub group_by: Vec<Word>,
@@ -912,8 +913,9 @@ fn in_words(of: &mut Correlation, whole: ByteSpan, text: &model::Scalar) -> bool
     }
 }
 
-/// The expression of such a text and each name in it: ASCII letters, digits and `_`, parentheses, and `and`, `or` and `not` in lower case. Read with the grammar of a rule's
-/// condition, which has the same operators in the same order, and more besides.
+/// The expression of such a text and each name in it: ASCII letters, digits and `_`, parentheses,
+/// and `and`, `or` and `not` in lower case. Read with the grammar of a rule's condition, which has
+/// the same operators in the same order, and more besides.
 fn over_rules(text: &model::Scalar) -> Option<(Expr, Vec<Word>)> {
     const BEFORE: &str = "detection:\n  condition: ";
     if text.ty != Type::Str {
@@ -980,7 +982,8 @@ fn in_digits(value: Value, read: impl Fn(&str) -> Option<Scalar>) -> Value {
     }
 }
 
-/// A number's text without what pySigma leaves out of it: blanks around it, and a `_` between two digits.
+/// A number's text without what pySigma leaves out of it: blanks around it, and a `_` between two
+/// digits.
 fn digits(text: &str) -> Option<String> {
     let text = text.trim();
     let digit = |c: Option<char>| c.is_some_and(|c| c.is_ascii_digit());
