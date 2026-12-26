@@ -29,6 +29,9 @@ use opentide_sigma::rule::{Alias, Correlation, Scalar, Threshold, Word};
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
+use super::book::key_of;
+
+#[cfg(verus_keep_ghost)]
 use super::meaning::number_of;
 
 verus! {
@@ -106,9 +109,24 @@ pub open spec fn span(of: Correlation) -> Option<int> {
     }
 }
 
-/// Whether two words name one rule: the same word, or the id and the name of it.
+/// Whether two words name one rule: the id and the name of it, or, of a rule that nobody supplied,
+/// the same word. A UUID is one word however it is written.
 pub open spec fn one_rule(rules: Rules, a: Text, b: Text) -> bool {
-    a == b || (rules.find)(a) is Some && (rules.find)(a) == (rules.find)(b)
+    match ((rules.find)(a), (rules.find)(b)) {
+        (Some(one), Some(other)) => one == other,
+        (None, None) => key_of(a) == key_of(b),
+        _ => false,
+    }
+}
+
+/// Whether some words name a rule twice.
+pub open spec fn names_one_twice(rules: Rules, words: Seq<Word>) -> bool {
+    exists|i: int, j: int|
+        0 <= i < j < words.len() && one_rule(
+            rules,
+            (#[trigger] words[i]).text@,
+            (#[trigger] words[j]).text@,
+        )
 }
 
 /// The first of some aliases, from one on, that has a name.
@@ -142,13 +160,37 @@ pub open spec fn entry_from(
     }
 }
 
+/// Whether one of the entries of an alias is for a rule that nobody supplied.
+#[verifier::opaque]
+pub open spec fn has_unknown(rules: Rules, fields: Seq<(Word, Word)>) -> bool {
+    exists|i: int| 0 <= i < fields.len() && (rules.find)((#[trigger] fields[i]).0.text@) is None
+}
+
 /// The field in the events of a rule that a name of the correlation is: "the alias field names […]
-/// are resolved to their respective field names"; a name that is no alias is a field's own. None
-/// where the alias leaves the rule out.
+/// are resolved to their respective field names"; a name that is no alias is a field's own. For a
+/// rule that the alias leaves out it is that too, as in pySigma, which renames a field of the rules
+/// that the alias has and groups by the name in every one. Of a rule that nobody supplied nobody
+/// knows that it is left out where an entry is for such a rule too, for that can be its other name.
+/// No field has the empty name.
 pub open spec fn resolved(rules: Rules, of: Correlation, name: Text, rule: int) -> Option<Text> {
-    match alias_from(of.aliases@, name, 0) {
-        Some(alias) => entry_from(rules, alias.fields@, of.rules@[rule].text@, 0),
-        None => Some(name),
+    let field = match alias_from(of.aliases@, name, 0) {
+        Some(alias) => match entry_from(rules, alias.fields@, of.rules@[rule].text@, 0) {
+            Some(field) => field,
+            None => if (rules.find)(of.rules@[rule].text@) is Some || !has_unknown(
+                rules,
+                alias.fields@,
+            ) {
+                name
+            } else {
+                Seq::empty()
+            },
+        },
+        None => name,
+    };
+    if field.len() == 0 {
+        None
+    } else {
+        Some(field)
     }
 }
 
@@ -375,11 +417,14 @@ pub open spec fn percent(of: Correlation) -> Option<int> {
     }
 }
 
-/// The fields that a condition is about.
+/// The fields that a condition is about. Only a `value_count` and the types that compute something
+/// of values have one: `field` says nothing to a type that counts events or rules. pySigma's
+/// backends have no place for it there, but for EQL's `temporal_ordered`, which ends its last step
+/// with `by` and the field.
 pub open spec fn fields_of(of: Correlation) -> Seq<Word> {
-    match of.condition {
-        Some(c) => c.fields@,
-        None => Seq::empty(),
+    match (of.kind, of.condition) {
+        (Some(kind), Some(c)) if kind.text@ != "event_count"@ && !near(kind.text@) => c.fields@,
+        _ => Seq::empty(),
     }
 }
 
@@ -621,12 +666,36 @@ pub open spec fn wants_all(condition: Threshold, n: int) -> bool {
     &&& forall|k: int| 1 <= k < n ==> !#[trigger] meets_all(Value::Int(k), condition)
 }
 
+/// Whether a condition on how many of `n` rules match holds for all of them.
+pub open spec fn takes_all(condition: Threshold, n: int) -> bool {
+    is_compared(condition) && meets_all(Value::Int(n), condition)
+}
+
+/// Whether the condition of a `temporal_ordered` of `n` rules asks for all of them, one after the
+/// other: where it holds for all, also where fewer would do. pySigma's matcher and its backends for
+/// Splunk and EQL ask for each rule's event before the next one's. Where one rule by itself would
+/// do there is no order to ask for: `a or b` says the same, and the matcher finds either.
+pub open spec fn asks_in_order(condition: Threshold, n: int) -> bool {
+    &&& takes_all(condition, n)
+    &&& n > 1 ==> !meets_all(Value::Int(1), condition)
+}
+
 /// Whether a correlation looks for events near each other, rather than counts.
 pub open spec fn looks_near(of: Correlation) -> bool {
-    near(of.kind->0.text@) && (of.condition matches Some(c) ==> wants_all(
-        c,
-        of.rules@.len() as int,
-    ))
+    near(of.kind->0.text@) && (of.condition matches Some(c) ==> if of.kind->0.text@
+        == "temporal_ordered"@ {
+        asks_in_order(c, of.rules@.len() as int)
+    } else {
+        wants_all(c, of.rules@.len() as int)
+    })
+}
+
+/// Whether nobody says what the condition of a `temporal_ordered` counts, for it names a rule twice:
+/// its rules, of which the order asks for one again, or the places of the order.
+pub open spec fn is_unsure(rules: Rules, of: Correlation) -> bool {
+    &&& of.kind matches Some(kind) && kind.text@ == "temporal_ordered"@
+    &&& of.condition is Some
+    &&& names_one_twice(rules, of.rules@)
 }
 
 /// Whether the comparisons of a condition are ones with a number.
@@ -638,10 +707,10 @@ pub open spec fn is_compared(condition: Threshold) -> bool {
 }
 
 /// Whether a correlation has a meaning. What nobody says anything of is a question to the product:
-/// a type that Sigma does not have, no rules, no `timespan`, an alias that leaves out a rule, a
-/// field that what another correlation finds does not have, how many events a correlation is
-/// (`event_count` of one), in what order fewer than all rules of a `temporal_ordered` match, and a
-/// condition without what its type needs.
+/// a type that Sigma does not have, no rules, no `timespan`, a field without a name or that what
+/// another correlation finds does not have, how many events a correlation is (`event_count` of
+/// one), a `temporal_ordered` whose condition does not hold where all rules match, holds where one
+/// does, or is there while `rules` names a rule twice, and a condition without what its type needs.
 pub open spec fn has_meaning(rules: Rules, of: Correlation) -> bool {
     &&& of.unread is None
     &&& of.rules@.len() > 0
@@ -652,11 +721,12 @@ pub open spec fn has_meaning(rules: Rules, of: Correlation) -> bool {
         let kind = kind.text@;
         let fields = fields_of(of).len();
         if near(kind) {
-            fields == 0 && (looks_near(of) || kind == "temporal"@ && is_compared(of.condition->0))
+            &&& looks_near(of) || kind == "temporal"@ && is_compared(of.condition->0)
+            &&& !is_unsure(rules, of)
         } else {
             &&& of.condition matches Some(c) && is_compared(c)
             &&& if kind == "event_count"@ {
-                fields == 0 && forall|rule: int|
+                forall|rule: int|
                     0 <= rule < of.rules@.len() ==> #[trigger] inner(rules, of, rule) is None
             } else if kind == "value_count"@ {
                 fields > 0

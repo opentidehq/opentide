@@ -53,9 +53,9 @@ pub(super) open spec fn can_count(of: Correlation, nested: bool) -> bool {
     let kind = of.kind->0.text@;
     let fields = fields_of(of).len();
     if kind == "temporal"@ {
-        fields == 0
+        true
     } else if kind == "event_count"@ {
-        fields == 0 && !nested
+        !nested
     } else if kind == "value_count"@ {
         fields > 0
     } else {
@@ -71,7 +71,8 @@ impl Whole<'_> {
     /// The rows of all rules with the numbers that the condition compares.
     #[verus_spec(r =>
         ensures
-            r matches Ok(rows) ==> rows.counts@.len() == readings(*self.of),
+            r matches Ok(rows) ==> forall|rules: Rules| #[trigger]
+                is_whole(*self, rules) ==> rows.counts@.len() == readings(*self.of),
             r matches Ok(rows) ==> forall|rules: Rules, p: means::Plan|
                 #[trigger] is_whole(*self, rules) && #[trigger] says_plan(rows.plan.formal(), p)
                     ==> exists|q: means::Plan| #[trigger] says_plan(input.formal(), q)
@@ -80,32 +81,15 @@ impl Whole<'_> {
                 ==> (r is Ok <==> can_count(*self.of, self.nested)),
     )]
     pub(super) fn numbers(&self, input: Plan) -> Read<Rows> {
-        let none: &[Word] = &[];
-        let fields: &[Word] = match &self.of.condition {
-            Some(c) => c.fields.as_slice(),
-            None => none,
-        };
-        proof! {
-            assert(fields@ =~= fields_of(*self.of));
-            rows::lemma_kinds();
-        }
+        let fields = self.fields();
+        proof! { rows::lemma_kinds(); }
         let counts = if self.kind == "temporal" {
-            if !fields.is_empty() {
-                return Err(Not("correlation.condition.field", Why::Unsupported));
-            }
             let of = Term::field(RULE, None);
             proof! { rows::lemma_field_reads(of.formal(), "sigma::rule"@); }
             single(Agg::Distinct(of))
         } else if self.kind == "temporal_ordered" {
-            // As for `temporal`: a field that the condition has is the fault.
-            if !fields.is_empty() {
-                return Err(Not("correlation.condition.field", Why::Unsupported));
-            }
             return Err(Not("temporal_ordered", Why::Unsupported));
         } else if self.kind == "event_count" {
-            if !fields.is_empty() {
-                return Err(Not("correlation.condition.field", Why::Unsupported));
-            }
             if self.nested {
                 return Err(Not("event_count", Why::Unsupported));
             }
