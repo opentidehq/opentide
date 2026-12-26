@@ -16,6 +16,21 @@ use rowan::{GreenNodeData, NodeOrToken, TextRange, TextSize};
 /// `__` names (`__isFuzzy`) Kusto takes too.
 const NAMED: &[&str] = &["join", "lookup", "union", "parse", "parse-where", "scan"];
 
+/// The options whose value names a column, which brackets may hold.
+const COLUMNS: &[&str] = &[
+    "hint.pass_filters_column",
+    "hint.shufflekey",
+    "with_component_id",
+    "with_itemindex",
+    "with_match_id",
+    "with_node_id",
+    "with_source",
+    "with_source_id",
+    "with_step_name",
+    "with_target_id",
+    "withsource",
+];
+
 /// The operator an option's node belongs to, as the catalog names it.
 fn operator_name(kind: K) -> Option<&'static str> {
     Some(match kind {
@@ -147,8 +162,19 @@ pub(super) fn check(
             render_property(green, start, name, &query, out);
         } else if let Some(op) = operator_name(parent.kind()) {
             option(green, start, name, op, &query, out);
+        } else if !unchecked(node, &parent) {
+            word_in_brackets(green, start, name.1, &query, out);
         }
     }
+}
+
+/// Whether `node` is an option of `parent` whose value Kusto takes whatever it
+/// is: one of `partition`'s, or of `externaldata`'s `with` list.
+fn unchecked(node: &SyntaxNode, parent: &SyntaxNode) -> bool {
+    parent.kind() == K::PARTITION_OPERATOR
+        || parent.kind() == K::EXTERNALDATA_EXPRESSION
+            && (parent.green().children().take(node.index()))
+                .any(|c| <Lang as rowan::Language>::kind_from_raw(c.kind()) == K::WITH_KW)
 }
 
 /// An error when the options just before `node`, in the same list of
@@ -222,8 +248,39 @@ fn option(
         out.push(named(what, text, names, query.range(range)));
         return;
     }
+    let found = out.len();
     if let (Some(row), Some(value)) = (row, child_node(green, start, |k| k == K::OPTION_VALUE)) {
         check_value(row, op, value, query, out);
+    }
+    if out.len() == found {
+        word_in_brackets(green, start, text, query, out);
+    }
+}
+
+/// An error for a value in brackets where the option `name` does not name a
+/// column (`getschema kind=['csl']`): Kusto reads a column there, and finds
+/// none of that name (KS142).
+fn word_in_brackets(
+    green: &GreenNodeData,
+    start: TextSize,
+    name: &str,
+    query: &Query<'_>,
+    out: &mut Vec<Diagnostic>,
+) {
+    let Some((value, range)) = child_node(green, start, |k| k == K::OPTION_VALUE) else {
+        return;
+    };
+    let bracketed = first_token(value, range.start())
+        .is_some_and(|(kind, ..)| matches!(kind, K::QUOTED_IDENT | K::L_BRACKET));
+    if bracketed && !COLUMNS.contains(&name) {
+        out.push(Diagnostic::error(
+            codes::KQL_PARSE_ERROR,
+            format!(
+                "`{}` is a column, and `{name}` takes none: write the value without brackets",
+                query.text(range)
+            ),
+            query.range(range),
+        ));
     }
 }
 

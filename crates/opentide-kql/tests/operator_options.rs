@@ -167,6 +167,52 @@ const CASES: &[(&str, &str)] = &[
     ),
     ("T | render 3D chart", "KQL syntax error: expected a name"),
     ("T | summarize hint.shufflekey=A count() by A", ""),
+    // A value in brackets is a column, and few options take one (#5512).
+    ("T | summarize hint.shufflekey=['A'] count() by A", ""),
+    ("T | join hint.shufflekey=['A'] (T) on A", ""),
+    ("T | join hint.pass_filters_column=['A'] (T) on A", ""),
+    (
+        "T | scan with_match_id=['m n'] with (step s: true;) | project ['m n']",
+        "",
+    ),
+    (
+        "T | make-graph A --> A | graph-mark-components with_component_id=['c d'] | graph-to-table nodes | project ['c d']",
+        "",
+    ),
+    ("T | partition hint.strategy=['native'] by A (take 1)", ""),
+    ("externaldata (a:int)['x'] with (format=['csv'])", ""),
+    (
+        "T | join kind=['inner'] (T) on A",
+        "`['inner']` is not a value of `join kind`",
+    ),
+    (
+        "T | join isfuzzy=['true'] (T) on A",
+        "`isfuzzy` is not an option of `join`",
+    ),
+    (
+        "T | getschema kind=['csl']",
+        "`['csl']` is a column, and `kind` takes none",
+    ),
+    (
+        "T | make-graph A --> A | graph-mark-components kind=['weak']",
+        "`['weak']` is a column, and `kind` takes none",
+    ),
+    (
+        "T | take hint.remote=[\"auto\"] 1",
+        "`[\"auto\"]` is a column, and `hint.remote` takes none",
+    ),
+    (
+        "T | summarize hint.remote=['auto'] count() by A",
+        "`['auto']` is a column, and `hint.remote` takes none",
+    ),
+    (
+        "T | extend x = d['k'] | take hint.strategy=['auto'] 1",
+        "`['auto']` is a column, and `hint.strategy` takes none",
+    ),
+    (
+        "externaldata kind=['csv'] (a:int)['x']",
+        "`['csv']` is a column, and `kind` takes none",
+    ),
     ("T | summarize hint.remote=auto count() by A", ""),
     ("T | distinct hint.strategy=broadcast A", ""),
     (
