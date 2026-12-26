@@ -817,6 +817,8 @@ fn spelled(pattern: &str) -> (String, bool) {
     while let Some(c) = chars.next() {
         match (c, &mut class) {
             ('"', None) => within_quotes = !within_quotes,
+            // The index reads a bare `<1-9>` as the numbers between.
+            (c @ ('<' | '>'), None) if within_quotes => out.extend(['\\', c]),
             (c, None) if within_quotes && !c.is_ascii_alphabetic() => quoted(&mut out, c),
             ('\\', _) => {
                 out.push(c);
@@ -873,9 +875,9 @@ pub fn in_both_cases(pattern: &str) -> String {
     spelled(pattern).0
 }
 
-/// A character of a text, as a regular expression says it. `\<` and `\>` are the
-/// edges of a word to some dialects and nothing to a module's, and neither mark
-/// means anything by itself.
+/// A character of a text, as a script's regular expression says it. There `<` and
+/// `>` mean nothing by themselves, and a module reads no `\<`, the edge of a word
+/// to some dialects.
 fn quoted(out: &mut String, c: char) {
     if c.is_ascii_punctuation() && c != '<' && c != '>' {
         out.push('\\');
@@ -923,6 +925,7 @@ mod tests {
         assert_eq!(glob(r"a\*"), r"a\\*");
         assert_eq!(literally("a.b*"), r"a\.b\*");
         assert_eq!(literally("<a>/b"), r"<a>\/b");
+        assert_eq!(in_both_cases(r#""<1"-"9>"[a-c]"#), r"\<1-9\>[a-c]");
         assert!(expression("a?.").starts_with("a[^"));
         assert!(expression("a?.").ends_with(r"]\."));
     }
