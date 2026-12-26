@@ -100,6 +100,21 @@ pub struct Signature {
     on_failure: Option<String>,
 }
 
+#[verus_verify]
+impl Signature {
+    #[rustfmt::skip]
+    verus! {
+
+/// Whether the row says that its arguments alone decide the answer, the same
+/// way each time.
+pub closed spec fn of_arguments(self) -> bool {
+    &&& self.reads is Some && self.reads->Some_0@ == "args"@
+    &&& self.same_answer is Some && self.same_answer->Some_0@ == "always"@
+}
+
+    } // verus!
+}
+
 /// One row.
 #[verus_verify]
 pub struct Row {

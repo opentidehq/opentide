@@ -8,7 +8,9 @@
 //! [`copy_read`] is that function for one event variable. Nothing here speaks of
 //! a module. What the pages leave open is an open value of the environment, by
 //! the profile's name. What nobody lowers is a box: the vendor's answer for its
-//! name and arguments ([`boxed`]).
+//! name and arguments ([`boxed`]). A box that would not have all it reads as
+//! arguments ([`steady`]) is one nothing is said of, and nor of a condition that
+//! has one ([`spoken`]).
 //!
 //! A function whose row has `term =` or `test =` means that expression with the
 //! call's arguments in its holes. To say so without building a filled
@@ -51,6 +53,8 @@ use opentide_semantics::value::{Text, Value, column, listed, one};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::words;
 #[cfg(verus_keep_ghost)]
+use opentide_spec::std_specs::is_alphabetic;
+#[cfg(verus_keep_ghost)]
 use opentide_yaral::reading::{
     Argument, Call, Gives, Kind, Least, Operator, Part, Path as Raw, Sign, Step as RawStep, Within,
 };
@@ -58,6 +62,8 @@ use opentide_yaral::reading::{
 use vstd::float::FloatBitsProperties;
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+use vstd::std_specs::char::{is_ascii, is_ascii_alphabetic};
 
 verus! {
 
@@ -543,8 +549,9 @@ pub ghost enum Row {
     Test(formal::Json),
     /// `code = …`, which [`coded`] writes down from the page.
     Code,
-    /// A box.
-    Box,
+    /// A box, and whether it says that nothing but its arguments decides it,
+    /// the same way each time.
+    Box(bool),
 }
 
 /// The row an entry of the profile is.
@@ -553,7 +560,8 @@ pub open spec fn row_of(lowers: Lowers) -> Row {
         Lowers::Term(t) => Row::Term(t.formal()),
         Lowers::Test(t) => Row::Test(t.formal()),
         Lowers::Code(_) => Row::Code,
-        _ => Row::Box,
+        Lowers::Box(signature) => Row::Box(signature.of_arguments()),
+        Lowers::Nothing(_) => Row::Box(false),
     }
 }
 
@@ -593,9 +601,6 @@ pub ghost struct Asked {
 /// The text the query writes at a place.
 pub uninterp spec fn source_at(text: Text, at: ByteSpan) -> Text;
 
-/// The same without the white space around it.
-pub uninterp spec fn word_at(text: Text, at: ByteSpan) -> Text;
-
 /// What the module's semantics calls the time zone a query writes: a name of the
 /// IANA database, or an offset `(+|-)H[H][:M[M]]`; none where it is neither.
 /// "`EST` is not supported".
@@ -624,6 +629,11 @@ pub open spec fn path_of(raw: Raw) -> Path {
 /// in a rule, a field without an event variable.
 pub open spec fn unnamed(q: Asked, raw: Raw) -> bool {
     !raw.known || (raw.of@.len() == 0 && !q.search)
+}
+
+/// Whether a path has a repeated field.
+pub open spec fn repeated(p: Path) -> bool {
+    exists|i: int| #[trigger] repeats_at(p.steps, i)
 }
 
 /// A part and all that is in it, in the order the query writes them.
@@ -854,13 +864,41 @@ pub open spec fn folds_alike(t: Text) -> bool {
         }
 }
 
+/// A letter, which has another case.
+pub open spec fn lettered(c: char) -> bool {
+    is_alphabetic(c) && (!is_ascii(c) || is_ascii_alphabetic(c))
+}
+
+/// Whether a text has a letter: one without has no case.
+pub open spec fn cased(t: Text) -> bool {
+    exists|i: int| 0 <= i < t.len() && lettered(#[trigger] t[i])
+}
+
+/// The same of a pattern, in which a class of digits or of white space, and an
+/// escaped sign, are no letters.
+pub open spec fn pattern_cased(p: Text) -> bool
+    decreases p.len(),
+{
+    if p.len() == 0 {
+        false
+    } else if p[0] != '\\' {
+        is_alphabetic(p[0]) || pattern_cased(p.drop_first())
+    } else if p.len() == 1 {
+        false
+    } else {
+        (!"dDsSbBAznrtfv"@.contains(p[1]) && is_alphabetic(p[1])) || pattern_cased(p.skip(2))
+    }
+}
+
 /// The case a comparison or a pattern of text is made in: "A rule compares text
 /// with its letter case. `nocase` ignores case … Which case folding `nocase`
 /// uses is open, except beside a text that both fold alike. Search ignores case
 /// by default, and a setting of the screen changes it, so its comparisons of
-/// text … are open".
+/// text … are open". A text without letters has no case.
 pub open spec fn case_of(q: Asked, nocase: bool, beside: Option<Text>) -> words::Case {
-    if nocase {
+    if beside is Some && !cased(beside->Some_0) {
+        words::Case::Exact
+    } else if nocase {
         if beside is Some && folds_alike(beside->Some_0) {
             words::Case::Ascii
         } else if second(q.world.env, "yaral:case_folding"@) {
@@ -962,10 +1000,12 @@ pub open spec fn compared(
 }
 
 /// A pattern without a leading `(?i)`, and the case it is asked in: the flag
-/// says its own.
+/// says its own, and a pattern without letters has none.
 pub open spec fn cased_pattern(q: Asked, pattern: Text, nocase: bool) -> (Text, words::Case) {
     if pattern.len() >= 4 && pattern.take(4) == "(?i)"@ {
         (pattern.skip(4), words::Case::Simple)
+    } else if !pattern_cased(pattern) {
+        (pattern, words::Case::Exact)
     } else {
         (pattern, case_of(q, nocase, None))
     }
@@ -1206,13 +1246,13 @@ pub open spec fn group_named(q: Asked, part: Part) -> Option<Seq<Text>> {
     }
 }
 
-/// The values of all the fields of a group. Each is a field as any other: "an
-/// event with no element keeps one copy, in which the field has its zero value".
+/// The values of all the fields of a group. A field that is not there has its
+/// zero value, and an empty list has none.
 pub open spec fn group_values(q: Asked, fields: Seq<Text>) -> Seq<Value> {
     fields.map_values(
         |f: Text|
             listed(
-                (q.read)(Read::Elements(typed_path(Seq::empty(), names(f, Seq::empty())), true)),
+                (q.read)(Read::Elements(typed_path(Seq::empty(), names(f, Seq::empty())), false)),
             ),
     ).flatten()
 }
@@ -1223,37 +1263,32 @@ pub open spec fn boxed(q: Asked, name: Text, args: Seq<Value>) -> Value {
     answer(q.world.env, name, args)
 }
 
-/// A field's value, or a box where the path names no field.
-pub open spec fn field_worth(q: Asked, raw: Raw, at: ByteSpan) -> Value {
+/// A field's value, or, `whole`, a repeated field's as one list; a box where the
+/// path names no field.
+pub open spec fn field_worth(q: Asked, raw: Raw, at: ByteSpan, whole: bool) -> Value {
     if unnamed(q, raw) {
         boxed(q, "yaral"@, seq![Value::Str(source_at(q.text, at))])
+    } else if whole {
+        (q.read)(Read::Whole(path_of(raw)))
     } else {
         (q.read)(Read::Field(path_of(raw)))
     }
 }
 
-/// A repeated field as one list, the same way.
-pub open spec fn whole_worth(q: Asked, raw: Raw, at: ByteSpan) -> Value {
-    if unnamed(q, raw) {
-        boxed(q, "yaral"@, seq![Value::Str(source_at(q.text, at))])
-    } else {
-        (q.read)(Read::Whole(path_of(raw)))
-    }
-}
-
-/// The arguments of the box of a part: the event's fields and the variables in
-/// it, in the order written, and then its text, which says what is asked of
-/// them.
+/// The arguments of the box of a part: every field, data table column, variable
+/// and count in it, in the order the query writes them, and then its text, which
+/// says what is asked of them.
 pub open spec fn box_args(q: Asked, part: Part) -> Seq<Value> {
-    let reads = pre_order(part).drop_first().filter(
-        |p: Part|
-            p.is is Variable || (as_field(p.is) is Some && as_field(p.is)->Some_0.of@.len() > 0),
+    let reads = pre_order(part).filter(
+        |p: Part| p.is is Field || p.is is Column || p.is is Variable || p.is is Count,
     );
     reads.map_values(
         |p: Part|
             match p.is {
-                Kind::Field(f) => field_worth(q, f, p.at),
+                Kind::Field(f) => field_worth(q, f, p.at, false),
+                Kind::Column(t, c) => (q.read)(Read::Column(t@, c@)),
                 Kind::Variable(n) => (q.read)(Read::Variable(n@)),
+                Kind::Count(n) => (q.read)(Read::Count(n@)),
                 _ => Value::Missing,
             },
     ).push(Value::Str(source_at(q.text, part.at)))
@@ -1264,13 +1299,51 @@ pub open spec fn part_box(q: Asked, part: Part, name: Text) -> Value {
     boxed(q, name, box_args(q, part))
 }
 
-/// The words of the language among a metric's arguments, which are no values.
-pub open spec fn metric_word(name: Text) -> bool {
-    ||| name == "period"@
-    ||| name == "window"@
-    ||| name == "metric"@
-    ||| name == "agg"@
-    ||| name == "filter"@
+/// A function of arrays, which reads a repeated field as its list.
+pub open spec fn of_lists(name: Text) -> bool {
+    name.len() > 7 && name.take(7) == "arrays."@
+}
+
+/// Whether a call reads its arguments' values alone, and gives the same for the
+/// same: it is no aggregate and no `group`, does not read the time of the run,
+/// has a row that does not say otherwise, names no argument and leaves none
+/// out, and takes no repeated field as a list.
+pub open spec fn plain_call(q: Asked, c: Call) -> bool {
+    let name = c.name@;
+    &&& !aggregate(name) && name != "group"@
+    &&& name != "timestamp.current_seconds"@ && name != "timestamp.now"@
+    &&& (q.row)(name) is Some && (q.row)(name) != Some(Row::Box(false))
+    &&& forall|i: int|
+        0 <= i < c.args@.len() ==> {
+            let a = #[trigger] c.args@[i];
+            &&& a.name is None && a.value is Some
+            &&& !(of_lists(name) && as_field(a.value->Some_0.is) is Some && repeated(
+                path_of(as_field(a.value->Some_0.is)->Some_0),
+            ))
+        }
+}
+
+/// Whether a part, apart from what is in it, reads no more than a box of it has.
+/// A bare word, a list, each element of a list, the window and what the reader
+/// does not follow are read another way.
+pub open spec fn reads_its_own(q: Asked, part: Part) -> bool {
+    match part.is {
+        Kind::Word(_) | Kind::List(_) | Kind::In(..) | Kind::Each(..) => false,
+        Kind::Deep(..) | Kind::Write(_) | Kind::Bound(_) => false,
+        Kind::Broken(of) => of@.len() == 0,
+        Kind::Field(p) => !unnamed(q, p),
+        Kind::Call(c) => plain_call(q, c),
+        _ => true,
+    }
+}
+
+/// Whether a box of a part is asked all that the part reads: its fields, data
+/// table columns, variables and counts, and its text. Where something in it
+/// reads the event another way, the box declares nothing, and nothing is said of
+/// a query that has it.
+pub open spec fn steady(q: Asked, part: Part) -> bool {
+    forall|i: int|
+        0 <= i < pre_order(part).len() ==> reads_its_own(q, #[trigger] pre_order(part)[i])
 }
 
 // ---- Functions that a row writes --------------------------------------------
@@ -1661,12 +1734,18 @@ pub open spec fn coded(
             }
         }
     } else if name == "strings.concat"@ {
-        // "each of which can be a string, integer, or float."
-        applied(
-            env,
-            means::Function::Concat { missing: means::Choice::Set("spread"@) },
-            given.map_values(|v: Value| applied(env, converted(words::Kind::Str, None), seq![v])),
-        )
+        // "each of which can be a string, integer, or float." A string literal
+        // is a text already.
+        let texts = Seq::new(
+            n,
+            |i: int|
+                if args[i].value is Some && arg(i).is is Text {
+                    given[i]
+                } else {
+                    applied(env, converted(words::Kind::Str, None), seq![given[i]])
+                },
+        );
+        applied(env, means::Function::Concat { missing: means::Choice::Set("spread"@) }, texts)
     } else if name == "strings.coalesce"@ {
         coalesced(q, given, 0)
     } else if name == "strings.split"@ {
@@ -1932,7 +2011,9 @@ pub open spec fn holds(q: Asked, part: Part, depth: nat) -> bool
             Kind::Bool(b) => b,
             // "evaluated to true if at least N expressions from the list are
             // true."
-            Kind::Of(least, of) => {
+            Kind::Of(least, of) => if of@.len() > 100 {
+                is_true(part_box(q, part, "yaral"@))
+            } else {
                 let many = Seq::new(
                     of@.len(),
                     |i: int|
@@ -1973,15 +2054,10 @@ pub open spec fn hides_each(part: Part) -> bool {
         }
 }
 
-/// A test with `any` or `all` in it: it is asked of each element of the path
-/// behind the first of them. "`any` and `all` test the list of the original
-/// event." "What `any` or `all` give on an empty list is open": nothing to test,
-/// or one absent element.
-pub open spec fn quantified(q: Asked, part: Part, depth: nat) -> bool
-    decreases part, 3nat,
-{
-    let each = eaches(part)[0];
-    let (all, field) = match each.is {
+/// The `any` or `all` that a test is quantified by, the first in it: whether it
+/// is `all`, and its path.
+pub open spec fn quantifier(part: Part) -> (bool, Option<Raw>) {
+    match eaches(part)[0].is {
         // Past the reader's depth, a path is the one part of a `Deep`.
         Kind::Each(all, of) => (
             all,
@@ -1995,10 +2071,28 @@ pub open spec fn quantified(q: Asked, part: Part, depth: nat) -> bool
             },
         ),
         _ => (false, None),
-    };
-    if hides_each(part) || field is None || unnamed(q, field->Some_0) || !(exists|i: int|
-     #[trigger]
-        repeats_at(path_of(field->Some_0).steps, i)) {
+    }
+}
+
+/// Whether a test with `any` or `all` can be asked of each element: the
+/// quantifier is the test's own, and of a field with a list.
+pub open spec fn quantifiable(q: Asked, part: Part) -> bool {
+    let field = quantifier(part).1;
+    !hides_each(part) && field is Some && !unnamed(q, field->Some_0) && repeated(
+        path_of(field->Some_0),
+    )
+}
+
+/// A test with `any` or `all` in it: it is asked of each element of the path
+/// behind the first of them. "`any` and `all` test the list of the original
+/// event." "What `any` or `all` give on an empty list is open": nothing to test,
+/// or one absent element.
+pub open spec fn quantified(q: Asked, part: Part, depth: nat) -> bool
+    decreases part, 3nat,
+{
+    let each = eaches(part)[0];
+    let (all, field) = quantifier(part);
+    if !quantifiable(q, part) {
         is_true(part_box(q, part, "yaral"@))
     } else {
         let padded = second(q.world.env, "yaral:empty_list"@);
@@ -2021,47 +2115,83 @@ pub open spec fn quantified(q: Asked, part: Part, depth: nat) -> bool
     }
 }
 
+/// The name of the box that a comparison or a list test is by its form, where it
+/// is one.
+pub open spec fn boxed_atom(q: Asked, part: Part) -> Option<Text> {
+    let other = Some("yaral"@);
+    match part.is {
+        Kind::Compare(left, sign, right, _) => {
+            let (l, r) = (*left, *right);
+            let equality = sign is Eq || sign is Ne;
+            if group_named(q, l) is Some || group_named(q, r) is Some {
+                // A grouped field is read for `=` and `!=` with a text that is
+                // not empty, the group on the left.
+                if group_named(q, l) is Some && equality && literal_text(r) is Some && literal_text(
+                    r,
+                )->Some_0.len() > 0 {
+                    None
+                } else {
+                    other
+                }
+            } else if as_regex(r.is) is Some || as_regex(l.is) is Some {
+                if equality {
+                    None
+                } else {
+                    other
+                }
+            } else if (sort_of(q, l) is Enum || sort_of(q, r) is Enum) && !equality {
+                // "what is before or after one goes by numbers the catalogue
+                // does not have, and is a box."
+                Some("yaral.enum_order"@)
+            } else {
+                None
+            }
+        },
+        Kind::In(left, _, right, _) => if (right.is is List || right.is is Column) && group_named(
+            q,
+            *left,
+        ) is None {
+            None
+        } else {
+            other
+        },
+        _ => None,
+    }
+}
+
 /// A comparison, a list test or a call, as a condition.
 pub open spec fn atom(q: Asked, part: Part, depth: nat) -> bool
     decreases part, 2nat,
 {
+    if boxed_atom(q, part) is Some {
+        is_true(part_box(q, part, boxed_atom(q, part)->Some_0))
+    } else {
+        atom_read(q, part, depth)
+    }
+}
+
+/// The same where the form is one that is read.
+pub open spec fn atom_read(q: Asked, part: Part, depth: nat) -> bool
+    decreases part, 1nat,
+{
     match part.is {
         Kind::Compare(left, sign, right, nocase) => {
             let (l, r) = (*left, *right);
-            let group = if group_named(q, l) is Some {
-                group_named(q, l)
-            } else {
-                group_named(q, r)
-            };
-            if group is Some {
-                // "You can match a grouped field using a regular expression and
-                // using the nocase operator." Some field of the group matches.
-                let values = group_values(q, group->Some_0);
-                let other = if group_named(q, l) is Some {
-                    r
-                } else {
-                    l
-                };
-                let against = if group_named(q, l) is Some {
-                    worth(q, r, depth + 1)
-                } else {
-                    worth(q, l, depth + 1)
-                };
+            if group_named(q, l) is Some {
+                // Some field of the group equals the text.
+                let values = group_values(q, group_named(q, l)->Some_0);
+                let text = literal_text(r)->Some_0;
                 let some = exists|i: int|
-                    0 <= i < values.len() && if as_regex(other.is) is Some {
-                        matches_pattern(q, #[trigger] values[i], as_regex(other.is)->Some_0, nocase)
-                    } else {
-                        equals(
-                            q,
-                            case_of(q, nocase, literal_text(other)),
-                            #[trigger] values[i],
-                            against,
-                        )
-                    };
-                match sign {
-                    Sign::Eq => some,
-                    Sign::Ne => !some,
-                    _ => is_true(part_box(q, part, "yaral"@)),
+                    0 <= i < values.len() && equals(
+                        q,
+                        case_of(q, nocase, Some(text)),
+                        #[trigger] values[i],
+                        Value::Str(text),
+                    );
+                if sign is Eq {
+                    some
+                } else {
+                    !some
                 }
             } else if as_regex(r.is) is Some || as_regex(l.is) is Some {
                 // "`=` compares the whole value and a `/regex/` matches anywhere
@@ -2071,55 +2201,31 @@ pub open spec fn atom(q: Asked, part: Part, depth: nat) -> bool
                 } else {
                     matches_pattern(q, worth(q, r, depth + 1), as_regex(l.is)->Some_0, nocase)
                 };
-                match sign {
-                    Sign::Eq => found,
-                    Sign::Ne => !found,
-                    _ => is_true(part_box(q, part, "yaral"@)),
+                if sign is Eq {
+                    found
+                } else {
+                    !found
                 }
             } else {
-                let (a, b) = (sort_of(q, l), sort_of(q, r));
-                if (a is Enum || b is Enum) && !(sign is Eq || sign is Ne) {
-                    // "what is before or after one goes by numbers the catalogue
-                    // does not have, and is a box."
-                    is_true(part_box(q, part, "yaral.enum_order"@))
-                } else {
-                    compared(
-                        q,
-                        sign,
-                        case_between(q, nocase, l, r),
-                        worth(q, l, depth + 1),
-                        worth(q, r, depth + 1),
-                        a is Enum && b is Enum,
-                        (l.is is Bound && r.is is Text) || (r.is is Bound && l.is is Text),
-                    )
-                }
+                compared(
+                    q,
+                    sign,
+                    case_between(q, nocase, l, r),
+                    worth(q, l, depth + 1),
+                    worth(q, r, depth + 1),
+                    sort_of(q, l) is Enum && sort_of(q, r) is Enum,
+                    (l.is is Bound && r.is is Text) || (r.is is Bound && l.is is Text),
+                )
             }
         },
         Kind::In(left, within, right, nocase) => {
             let l = *left;
-            if !(right.is is List || right.is is Column) {
-                is_true(part_box(q, part, "yaral"@))
-            } else if group_named(q, l) is Some {
-                // "Reference lists are also supported."
-                let values = group_values(q, group_named(q, l)->Some_0);
-                let case = case_of(q, nocase, None);
-                exists|i: int|
-                    0 <= i < values.len() && contained(
-                        q,
-                        within,
-                        nocase,
-                        case,
-                        #[trigger] values[i],
-                        right.is,
-                    )
+            let case = if sort_of(q, l) is Text {
+                case_of(q, nocase, None)
             } else {
-                let case = if sort_of(q, l) is Text {
-                    case_of(q, nocase, None)
-                } else {
-                    words::Case::Exact
-                };
-                contained(q, within, nocase, case, worth(q, l, depth + 1), right.is)
-            }
+                words::Case::Exact
+            };
+            contained(q, within, nocase, case, worth(q, l, depth + 1), right.is)
         },
         Kind::Call(_) => is_true(call_worth(q, part, depth)),
         _ => is_true(part_box(q, part, "yaral"@)),
@@ -2131,7 +2237,7 @@ pub open spec fn worth(q: Asked, part: Part, depth: nat) -> Value
     decreases part, connective(part),
 {
     if depth >= nest() {
-        boxed(q, "yaral"@, seq![Value::Str(source_at(q.text, part.at))])
+        part_box(q, part, "yaral"@)
     } else if q.bound is Some && q.bound->Some_0.0 == part.at {
         q.bound->Some_0.1
     } else {
@@ -2141,7 +2247,7 @@ pub open spec fn worth(q: Asked, part: Part, depth: nat) -> Value
                 part.is,
             ),
             Kind::Duration(_) | Kind::Bool(_) => literal(q.world.env, part.is),
-            Kind::Field(p) => field_worth(q, p, part.at),
+            Kind::Field(p) => field_worth(q, p, part.at, false),
             Kind::Column(t, c) => (q.read)(Read::Column(t@, c@)),
             Kind::Variable(n) => (q.read)(Read::Variable(n@)),
             Kind::Count(n) => (q.read)(Read::Count(n@)),
@@ -2194,25 +2300,39 @@ pub open spec fn worth(q: Asked, part: Part, depth: nat) -> Value
             } else {
                 part_box(q, part, "yaral"@)
             },
-            Kind::Array(of) => Value::List(
-                Seq::new(
-                    of@.len(),
-                    |i: int|
-                        if 0 <= i < of@.len() {
-                            worth(q, of@[i], depth + 1)
-                        } else {
-                            Value::Missing
-                        },
-                ),
-            ),
+            Kind::Array(of) => if of@.len() > 1000 {
+                part_box(q, part, "yaral"@)
+            } else {
+                Value::List(
+                    Seq::new(
+                        of@.len(),
+                        |i: int|
+                            if 0 <= i < of@.len() {
+                                worth(q, of@[i], depth + 1)
+                            } else {
+                                Value::Missing
+                            },
+                    ),
+                )
+            },
             _ => part_box(q, part, "yaral"@),
         }
     }
 }
 
+/// The depth at which the arguments of a box are read, where nearly nothing
+/// more is.
+pub open spec fn low(depth: nat) -> nat {
+    (if depth > nest() - 2 {
+        depth
+    } else {
+        (nest() - 2) as nat
+    }) + 1
+}
+
 /// What a call is worth.
 pub open spec fn call_worth(q: Asked, part: Part, depth: nat) -> Value
-    decreases part, 1nat,
+    decreases part, 0nat,
 {
     match part.is {
         Kind::Call(c) => {
@@ -2221,12 +2341,7 @@ pub open spec fn call_worth(q: Asked, part: Part, depth: nat) -> Value
             let n = args.len();
             let named = exists|i: int| 0 <= i < n && (#[trigger] args[i]).name is Some;
             let valued = forall|i: int| 0 <= i < n ==> (#[trigger] args[i]).value is Some;
-            // A box's arguments are read where nearly nothing more is.
-            let low = (if depth > nest() - 2 {
-                depth
-            } else {
-                (nest() - 2) as nat
-            }) + 1;
+            let low = low(depth);
             let otherwise = boxed(
                 q,
                 name,
@@ -2234,11 +2349,7 @@ pub open spec fn call_worth(q: Asked, part: Part, depth: nat) -> Value
                     n,
                     |i: int|
                         if 0 <= i < n && args[i].value is Some {
-                            if args[i].name is Some && metric_word(args[i].name->Some_0@) {
-                                Value::Str(word_at(q.text, args[i].value_at->Some_0))
-                            } else {
-                                worth(q, args[i].value->Some_0, low)
-                            }
+                            worth(q, args[i].value->Some_0, low)
                         } else {
                             Value::Str("*"@)
                         },
@@ -2251,10 +2362,9 @@ pub open spec fn call_worth(q: Asked, part: Part, depth: nat) -> Value
                 |i: int|
                     if 0 <= i < n && args[i].value is Some {
                         let a = args[i].value->Some_0;
-                        let list = name.len() > 7 && name.take(7) == "arrays."@ && (i == 0 || name
-                            == "arrays.concat"@);
+                        let list = of_lists(name) && (i == 0 || name == "arrays.concat"@);
                         if list && as_field(a.is) is Some {
-                            whole_worth(q, as_field(a.is)->Some_0, a.at)
+                            field_worth(q, as_field(a.is)->Some_0, a.at, true)
                         } else {
                             worth(q, a, depth + 1)
                         }
@@ -2263,7 +2373,9 @@ pub open spec fn call_worth(q: Asked, part: Part, depth: nat) -> Value
                     },
             );
             let row = (q.row)(name);
-            if aggregate(name) && !named {
+            if n > 32 {
+                part_box(q, part, "yaral"@)
+            } else if aggregate(name) && !named {
                 (q.read)(Read::Aggregate(part.at))
             } else if row is None || named || !valued {
                 otherwise
@@ -2293,11 +2405,136 @@ pub open spec fn call_worth(q: Asked, part: Part, depth: nat) -> Value
                         otherwise
                     },
                     Row::Code => coded(q, c, part.at, given, otherwise),
-                    Row::Box => otherwise,
+                    Row::Box(_) => otherwise,
                 }
             }
         },
         _ => Value::Missing,
+    }
+}
+
+// ---- What is spoken of ------------------------------------------------------
+/// Whether the theorem speaks of a condition, or, not `test`, of a value: each
+/// box that [`holds`] or [`worth`] makes of it, or of what is in it, is of a
+/// part that is [`steady`].
+pub open spec fn spoken(q: Asked, part: Part, depth: nat, test: bool) -> bool
+    decreases
+            part,
+            if test == (connective(part) == 5) {
+                1nat
+            } else {
+                2nat
+            },
+{
+    let a_test = part.is is And || part.is is Or || part.is is Not || part.is is Compare
+        || part.is is In || part.is is Of || part.is is Call || part.is is Bool;
+    if depth >= nest() {
+        steady(q, part)
+    } else if !test && q.bound is Some && q.bound->Some_0.0 == part.at {
+        true
+    } else if test && !a_test {
+        spoken(q, part, depth + 1, false)
+    } else if test && (part.is is Compare || part.is is In || part.is is Call) && q.bound is None
+        && eaches(part).len() > 0 {
+        quantifiable(q, part) && spoken_atom(
+            Asked { bound: Some((eaches(part)[0].at, Value::Missing)), ..q },
+            part,
+            depth,
+        )
+    } else {
+        match part.is {
+            Kind::And(of) | Kind::Or(of) => if test {
+                forall|i: int| 0 <= i < of@.len() ==> spoken(q, #[trigger] of@[i], depth + 1, true)
+            } else {
+                spoken(q, part, depth + 1, true)
+            },
+            Kind::Not(of) => if test {
+                spoken(q, *of, depth + 1, true)
+            } else if source_at(q.text, part.at).len() > 0 && source_at(q.text, part.at)[0] == '!' {
+                steady(q, part)
+            } else {
+                spoken(q, part, depth + 1, true)
+            },
+            Kind::Compare(..) | Kind::In(..) => if test {
+                spoken_atom(q, part, depth)
+            } else {
+                spoken(q, part, depth + 1, true)
+            },
+            Kind::Call(_) => spoken_atom(q, part, depth),
+            Kind::Of(_, of) => if test && of@.len() <= 100 {
+                forall|i: int| 0 <= i < of@.len() ==> spoken(q, #[trigger] of@[i], depth + 1, true)
+            } else {
+                steady(q, part)
+            },
+            Kind::Math(first, rest) => if rest@.len() >= 40 || height(q, part) > 22 {
+                steady(q, part)
+            } else {
+                &&& spoken(q, *first, depth + 1, false)
+                &&& forall|i: int|
+                    0 <= i < rest@.len() ==> spoken(q, (#[trigger] rest@[i]).1, depth + 1, false)
+            },
+            Kind::Minus(of) => spoken(q, *of, depth + 1, false),
+            Kind::If(of) => if 2 <= of@.len() <= 3 {
+                &&& spoken(q, of@[0], depth + 1, true)
+                &&& forall|i: int|
+                    1 <= i < of@.len() ==> spoken(q, #[trigger] of@[i], depth + 1, false)
+            } else {
+                steady(q, part)
+            },
+            Kind::Array(of) => if of@.len() <= 1000 {
+                forall|i: int| 0 <= i < of@.len() ==> spoken(q, #[trigger] of@[i], depth + 1, false)
+            } else {
+                steady(q, part)
+            },
+            Kind::Field(p) => !unnamed(q, p),
+            Kind::Text(_) | Kind::Regex(_) | Kind::Int(_) | Kind::Real(_) => true,
+            Kind::Duration(_) | Kind::Bool(_) | Kind::Bound(_) => true,
+            Kind::Column(..) | Kind::Variable(_) | Kind::Count(_) => true,
+            _ => steady(q, part),
+        }
+    }
+}
+
+/// The same of a comparison, a list test or a call: what [`atom`] and
+/// [`call_worth`] read of it.
+pub open spec fn spoken_atom(q: Asked, part: Part, depth: nat) -> bool
+    decreases part, 0nat,
+{
+    match part.is {
+        _ if boxed_atom(q, part) is Some => steady(q, part),
+        Kind::Compare(left, _, right, _) => group_named(q, *left) is Some || (spoken(
+            q,
+            *left,
+            depth + 1,
+            false,
+        ) && spoken(q, *right, depth + 1, false)),
+        Kind::In(left, _, _, _) => spoken(q, *left, depth + 1, false),
+        Kind::Call(c) => {
+            let name = c.name@;
+            let args = c.args@;
+            let named = exists|i: int| 0 <= i < args.len() && (#[trigger] args[i]).name is Some;
+            let valued = forall|i: int| 0 <= i < args.len() ==> (#[trigger] args[i]).value is Some;
+            if args.len() > 32 {
+                steady(q, part)
+            } else if aggregate(name) && !named {
+                true
+            } else if name == "group"@ && q.search && !named && valued {
+                true
+            } else if (q.row)(name) is None || (q.row)(name) == Some(Row::Box(false)) || named
+                || !valued {
+                steady(q, part)
+            } else {
+                // An argument may be read for a box, further in than for a term.
+                forall|i: int|
+                    0 <= i < args.len() && (#[trigger] args[i]).value is Some ==> spoken(
+                        q,
+                        args[i].value->Some_0,
+                        low(depth),
+                        false,
+                    )
+            }
+        },
+        _ => steady(q, part),
     }
 }
 

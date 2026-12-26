@@ -55,6 +55,17 @@ pub assume_specification[ char::from_u32 ](v: u32) -> (r: Option<char>)
 pub assume_specification[ char::is_alphanumeric ](c: char) -> bool
 ;
 
+/// Whether a character is one of Unicode's Alphabetic. The table is the standard
+/// library's: a proof knows only that `char::is_alphabetic` answers this.
+pub uninterp spec fn is_alphabetic(c: char) -> bool;
+
+/// `char::is_alphabetic` answers [`is_alphabetic`].
+#[verifier::allow_in_spec]
+pub assume_specification[ char::is_alphabetic ](c: char) -> bool
+    returns
+        is_alphabetic(c),
+;
+
 // ---- Text ----
 /// `s` without its leading white space (Unicode's `White_Space`).
 pub open spec fn trim_start(s: Seq<char>) -> Seq<char>
