@@ -3,7 +3,7 @@
 use opentide_lower::kuery::{Context, Reader, lower, profile};
 use serde::Deserialize;
 
-use crate::common::{cases, census, corpus};
+use crate::common::{blind_boxes, boxes_of, cases, census, corpus};
 
 /// What a case gives beside its query.
 #[derive(Debug, Default, Deserialize)]
@@ -99,6 +99,50 @@ fn module(query: &str, indices: &[&str]) -> String {
         .unwrap_or_else(|e| panic!("{query}: {e:?}"))
         .module
         .write()
+}
+
+/// Two clauses that ask different things never have the same box, and each box is
+/// given the event or a column of it.
+#[test]
+fn a_box_shows_the_event_and_what_is_asked() {
+    let pairs = [
+        ("x", "y"),
+        ("a*:x", "b*:x"),
+        ("a* > x", "b* > x"),
+        // A field that the event has no column for: its name.
+        ("_id:x", "_index:x"),
+        ("_id:x*", "_index:x*"),
+        ("_id > x", "_index > x"),
+        ("process:x", "user:x"),
+        (
+            "threat.enrichments:{ indicator:x }",
+            "threat.enrichments:{ matched:x }",
+        ),
+        ("a*:{ b:1 }", "c*:{ b:1 }"),
+    ];
+    for (one, other) in pairs {
+        let (a, b) = (module(one, &["logs-*"]), module(other, &["logs-*"]));
+        assert!(!boxes_of(&a).is_empty(), "no box: {one}");
+        assert_ne!(boxes_of(&a), boxes_of(&b), "{one} / {other}");
+        for of in [a, b] {
+            assert_eq!(blind_boxes(&of), Vec::<String>::new(), "{one} / {other}");
+        }
+    }
+    // Within a nested field a box is given the element too: the event alone does
+    // not tell its elements apart.
+    for query in [
+        "n:{ x }",
+        "n:{ a*:x }",
+        "n:{ a* > x }",
+        "threat.enrichments:{ indicator:x }",
+    ] {
+        let of = boxes_of(&module(query, &["logs-*"]));
+        assert_eq!(of.len(), 1, "{query}: {of:?}");
+        assert!(
+            of[0].contains(r#"{"row":true}"#) && of[0].contains(r#"{"element":"e1"}"#),
+            "{query}: {of:?}"
+        );
+    }
 }
 
 /// Every index is read, and one that is not Elastic's own has no known mapping.

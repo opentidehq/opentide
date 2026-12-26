@@ -61,7 +61,7 @@ source = "Elasticsearch 9.5.6"
 
 [[answer]]
 to = "fields"
-says = "`@timestamp` is $time. Where every index named holds ECS documents (`logs-*` and the like), a field of ECS has the type ECS gives it. `_index` and `_id` are of the index and not of the event, and are boxes, as are a field of ECS that holds others and a name with a `*`. Any other name is taken to be of a field with values of its own, and not of an object, a nested field or a `flattened` one. A multi-field (`name.keyword`) is a column of its own, which the log has to have."
+says = "`@timestamp` is $time. Where every index named holds ECS documents (`logs-*` and the like), a field of ECS has the type ECS gives it. `_index` and `_id` are of the index and not of the event, and are boxes, as are a field of ECS that holds others and a name with a `*`. The event has no column for these, so such a box is given the event, each column by its name, the field's name as the query writes it, and the query of the clause: whatever the clause asks of a field with no column, it is asked whole. So are the other boxes that are not of one field's value given the event: a query without a field, `_exists_` of a pattern, and a list that nobody states. Any other name is taken to be of a field with values of its own, and not of an object, a nested field or a `flattened` one. A multi-field (`name.keyword`) is a column of its own, which the log has to have."
 status = "measured"
 source = "https://www.elastic.co/docs/reference/ecs/ecs-field-reference and Elasticsearch 9.5.6"
 

@@ -2841,7 +2841,7 @@ message:< AND process.pid:7
 
 ## AND after NOT of no word requires the one before
 process.pid:1 OR process.pid:7 OR NOT message:"-" AND NOT process.pid:8
-{"alert":null,"context":["index"],"language":"lucene","mir":"1.0","plans":{"main":{"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[0,71],"settle":{"truth":{"args":[{"row":"values"},{"const":["mixed(","should","field","process.pid","1","term","should","field","process.pid","7","term","not","field","message","-","phrase","not","field","process.pid","8","term",")"]}],"box":"AND, OR","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}}},"profile":"lucene/1"}
+{"alert":null,"context":["index"],"language":"lucene","mir":"1.0","plans":{"main":{"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[0,71],"settle":{"truth":{"args":[{"row":true},{"const":["mixed(","should","field","process.pid","1","term","should","field","process.pid","7","term","not","field","message","-","phrase","not","field","process.pid","8","term",")"]}],"box":"AND, OR","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}}},"profile":"lucene/1"}
 
 ## message:\-* is no clause
 message:\-* AND process.pid:7
@@ -2881,8 +2881,16 @@ s:abcdef~2 AND NOT s:abcdef~1
 
 ## AND after a prefix that is none requires the one before
 process.pid:1 OR message:\-* AND process.pid:7
-{"alert":null,"context":["index"],"language":"lucene","mir":"1.0","plans":{"main":{"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[0,46],"settle":{"truth":{"args":[{"row":"values"},{"const":["mixed(","should","field","process.pid","1","term","must","field","message","-*","wildcard","must","field","process.pid","7","term",")"]}],"box":"AND, OR","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}}},"profile":"lucene/1"}
+{"alert":null,"context":["index"],"language":"lucene","mir":"1.0","plans":{"main":{"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[0,46],"settle":{"truth":{"args":[{"row":true},{"const":["mixed(","should","field","process.pid","1","term","must","field","message","-*","wildcard","must","field","process.pid","7","term",")"]}],"box":"AND, OR","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}}},"profile":"lucene/1"}
 
 ## AND after a fuzzy query requires it, which is a clause
 process.pid:1 OR message:\-~0 AND process.pid:7
 {"alert":null,"context":["index"],"language":"lucene","mir":"1.0","plans":{"main":{"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"all":[{"at":[17,29],"lit":false},{"at":[34,47],"missing":false,"op":"eq","test":{"field":"process.pid"},"values":[{"const":7}]}],"at":[0,47]}}},"profile":"lucene/1"}
+
+## a phrase within five words and not within one
+message:"alpha beta"~5 AND NOT message:"alpha beta"~1
+{"alert":null,"context":["index"],"language":"lucene","mir":"1.0","plans":{"main":{"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"all":[{"at":[0,22],"settle":{"truth":{"args":[{"field":"message"},{"const":"alpha beta"},{"const":"5"}],"box":"match_phrase","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}},{"at":[27,53],"not":{"settle":{"at":[31,53],"settle":{"truth":{"args":[{"field":"message"},{"const":"alpha beta"},{"const":"1"}],"box":"match_phrase","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}}}],"at":[0,53]}}},"profile":"lucene/1"}
+
+## a name with a * is asked of the event
+mess\*:alpha AND NOT message:beta
+{"alert":null,"context":["index"],"language":"lucene","mir":"1.0","plans":{"main":{"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"all":[{"at":[0,12],"settle":{"truth":{"args":[{"row":true},{"const":"mess*"},{"const":"alpha"},{"const":"term"}],"box":"fields","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}},{"at":[17,33],"not":{"settle":{"at":[21,33],"case":"simple","missing":false,"op":"word","part":"whole","test":{"field":"message"},"tokenizer":"uax29","values":[{"const":"beta"}]}}}],"at":[0,33]}}},"profile":"lucene/1"}

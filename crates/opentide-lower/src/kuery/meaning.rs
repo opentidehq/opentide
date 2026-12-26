@@ -24,11 +24,13 @@ use opentide_kuery::reading::{Literal, Order, Part, Reader, Says};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::Env;
 #[cfg(verus_keep_ghost)]
+use opentide_semantics::meaning::visible;
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::module::{Choice, Op};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::text::fold;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::value::{Record, Text, Value, column, leaves, listed, one, own};
+use opentide_semantics::value::{Record, Text, Value, column, listed, one};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::words::{Case, Dialect, Span, WordPart};
 use vstd::prelude::*;
@@ -223,10 +225,31 @@ pub open spec fn index_says(q: Asked, name: Text, args: Seq<Value>) -> bool {
     says_so(q.env, name, args)
 }
 
+/// The event as a box is given it: each column by its name.
+pub open spec fn event(row: Record) -> Value {
+    Value::Map(visible(row))
+}
+
+/// The element that a clause of a nested field is asked of; nothing for the
+/// document.
+pub open spec fn element(q: Asked) -> Seq<Value> {
+    if q.path is None {
+        Seq::empty()
+    } else {
+        seq![q.of]
+    }
+}
+
+/// What only the index can say of the document: it is asked of the event, then
+/// of what the query writes, and of the element where the clause is in one.
+pub open spec fn event_says(q: Asked, name: Text, args: Seq<Value>) -> bool {
+    index_says(q, name, seq![event(q.row)] + (args + element(q)))
+}
+
 /// "A path with a wildcard": the index finds the fields in the document, and is
 /// told whether the clauses hold.
 pub open spec fn answered_nested(q: Asked, path: Literal, of: bool) -> bool {
-    index_says(q, "nested"@, seq![every_value(q.row), Value::Str(shown(path)), Value::Bool(of)])
+    event_says(q, "nested"@, seq![Value::Str(shown(path)), Value::Bool(of)])
 }
 
 /// How the index is asked for an order.
@@ -251,10 +274,10 @@ pub open spec fn in_range(q: Asked, name: Literal, order: Order, value: Literal)
             value,
         ),
         // A name or a value with a wildcard.
-        _ => index_says(
+        _ => event_says(
             q,
             sign_of(order_of(order)),
-            seq![every_value(q.row), Value::Str(shown(name)), Value::Str(shown(value))],
+            seq![Value::Str(shown(name)), Value::Str(shown(value))],
         ),
     }
 }
@@ -270,7 +293,11 @@ pub open spec fn ranges(
 ) -> bool {
     let text = value.pieces@[0]@;
     let asked = index_says(q, sign_of(order), seq![v, Value::Str(shown(value))]);
-    if text == "null"@ && !value.quoted && q.reader is Kibana {
+    if kind is Other {
+        // "A field that holds others", and one of the index, which the event has
+        // no column for.
+        event_says(q, sign_of(order), seq![Value::Str(name), Value::Str(shown(value))])
+    } else if text == "null"@ && !value.quoted && q.reader is Kibana {
         // "A range without an end", which every value is in.
         asked
     } else {
@@ -444,15 +471,15 @@ pub open spec fn found(q: Asked, name: Option<Literal>, value: Literal) -> bool 
         if any && value.pieces@.len() == 2 && (q.path is None || !(q.reader is Kibana)) {
             true
         } else {
-            index_says(q, "multi_match"@, seq![every_value(q.row), Value::Str(shown(value))])
+            event_says(q, "multi_match"@, seq![Value::Str(shown(value))])
         }
     } else {
         match one_field(q.reader, name->0) {
             // "A name with a wildcard goes by the fields of the data view."
-            None => index_says(
+            None => event_says(
                 q,
                 "fields"@,
-                seq![every_value(q.row), Value::Str(shown(name->0)), Value::Str(shown(value))],
+                seq![Value::Str(shown(name->0)), Value::Str(shown(value))],
             ),
             Some(name) => has(
                 q,
@@ -463,11 +490,6 @@ pub open spec fn found(q: Asked, name: Option<Literal>, value: Literal) -> bool 
             ),
         }
     }
-}
-
-/// Every value of the document, a module's own columns left out.
-pub open spec fn every_value(row: Record) -> Value {
-    Value::List(leaves(Value::Map(row.filter(|c: (Text, Value)| !own(c.0)))))
 }
 
 /// How ECS maps a field of this name, where the indices hold its documents:
@@ -483,8 +505,12 @@ pub open spec fn undecided(name: Text, field: Text) -> Text {
 pub open spec fn has(q: Asked, name: Text, v: Value, kind: Mapped, value: Literal) -> bool {
     let any = !value.quoted && anything(value);
     let asked = asked(q, v, value);
-    if kind is Other || kind is Rounded && !any {
-        // "A field that holds others", and one "which the index rounds".
+    if kind is Other {
+        // "A field that holds others", and one of the index: the event has no
+        // column for it, so the index is told its name.
+        event_says(q, ":"@, seq![Value::Str(name), Value::Str(shown(value))])
+    } else if kind is Rounded && !any {
+        // One "which the index rounds".
         asked
     } else if any {
         // "`present` for `*` alone". More than one asks a field cut into words

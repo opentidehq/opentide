@@ -6,9 +6,8 @@ use opentide_lower::lucene::{Context, lower, profile};
 use opentide_lower::session::LeftOut;
 use opentide_lucene::Dialect;
 use serde::Deserialize;
-use serde_json::Value;
 
-use crate::common::{cases, census, corpus};
+use crate::common::{blind_boxes, boxes_of, cases, census, corpus};
 
 /// What a case gives beside its query.
 #[derive(Debug, Default, Deserialize)]
@@ -170,46 +169,54 @@ fn a_query_within_esql_knows_the_fields_of_ecs() {
     assert!(open.contains("lucene:mapping:process.pid"), "{open}");
 }
 
-/// A module's boxes, each as its name and arguments, without their places.
-fn boxes(query: &str, platform: &str) -> Vec<String> {
-    fn plain(of: &Value) -> Value {
-        match of {
-            Value::Object(members) => members
-                .iter()
-                .filter(|(name, _)| !["at", "via"].contains(&name.as_str()))
-                .map(|(name, v)| (name.clone(), plain(v)))
-                .collect(),
-            Value::Array(items) => items.iter().map(plain).collect(),
-            other => other.clone(),
-        }
-    }
-    fn found(of: &Value, into: &mut Vec<String>) {
-        match of {
-            Value::Object(members) => {
-                if let (Some(name), Some(args)) = (members.get("box"), members.get("args")) {
-                    into.push(format!("{name} {}", plain(args)));
-                }
-                members.values().for_each(|v| found(v, into));
-            }
-            Value::Array(items) => items.iter().for_each(|v| found(v, into)),
-            _ => {}
-        }
-    }
+/// A module of Lucene, of ECS documents, so that a field has the type ECS gives
+/// it.
+fn written(query: &str, platform: &str) -> String {
     // With ECS documents, so that a field has the type ECS gives it.
     let context = Context {
         indices: &["logs-*"],
         dialect: Dialect::for_platform(platform),
     };
-    let lowered = lower(query, context).unwrap();
+    let lowered = lower(query, context).unwrap_or_else(|e| panic!("{query}: {e:?}"));
     assert_eq!(lowered.gave_up, None, "{query}");
-    let mut all = Vec::new();
-    found(&serde_json::from_str(&lowered.module.write()).unwrap(), &mut all);
-    all.sort();
-    all.dedup();
-    all
+    lowered.module.write()
 }
 
 /// Two queries that ask different things never have the same box: a box of one
+/// A box that one name with the same arguments answers alike is given the event
+/// or a column of it: without either, one answer would do for every event.
+#[test]
+fn a_box_is_given_the_event() {
+    // Each a query with a box, without a column where there is none to give.
+    let queries = [
+        ("", "x"),
+        ("", r#""a b""#),
+        ("", "a*:x"),
+        ("", "_exists_:a*"),
+        ("", "_id:x"),
+        ("", "_id:x*"),
+        ("", "_id:*"),
+        ("", "_id:/x/"),
+        ("", "_id:x~1"),
+        ("", r#"_id:"a b""#),
+        ("", "_id:[a TO b]"),
+        ("", "_exists_:_id"),
+        ("", "process:x"),
+        ("", r#"message:"-" AND message:"+" OR a:1"#),
+        ("graylog", "streams:x"),
+        ("graylog", "x"),
+        ("carbon_black_cloud", "x"),
+        ("carbon_black_cloud", "a*:x"),
+        ("carbon_black_cloud", "a:1 AND b:2 OR c:3"),
+        ("carbon_black_cloud", "process_name:a*"),
+    ];
+    for (platform, query) in queries {
+        let module = written(query, platform);
+        assert!(!boxes_of(&module).is_empty(), "no box: {query}");
+        assert_eq!(blind_boxes(&module), Vec::<String>::new(), "{query}");
+    }
+}
+
 /// name and one set of arguments has one answer.
 #[test]
 fn a_box_shows_all_that_is_asked() {
@@ -224,7 +231,11 @@ fn a_box_shows_all_that_is_asked() {
         ("", r#"_id:"a b"~3"#, r#"_id:"a b"~4"#),
         // A text and a pattern.
         ("graylog", r#"source:"µ*""#, "source:µ*"),
-        ("", r#"data_stream.dataset:"a*""#, r"data_stream.dataset:a\**"),
+        (
+            "",
+            r#"data_stream.dataset:"a*""#,
+            r"data_stream.dataset:a\**",
+        ),
         ("", r#"_id:"a*""#, "_id:a*"),
         // Without a field, by the kind of query.
         ("", r#""a""#, "a"),
@@ -246,6 +257,15 @@ fn a_box_shows_all_that_is_asked() {
         ("", "a*:x", "b*:x"),
         ("", "_exists_:a*", r"_exists_:a\*"),
         ("", "_exists_:[a TO b]", "_exists_:{a TO b}"),
+        // A field that the event has no column for: its name.
+        ("", "_id:x", "_index:x"),
+        ("", "process:x", "user:x"),
+        ("", "_id:x*", "_index:x*"),
+        ("", "_id:x~1", "_index:x~1"),
+        ("", "_id:/x/", "_index:/x/"),
+        ("", "_id:[a TO b]", "_index:[a TO b]"),
+        ("", "_exists_:_id", "_exists_:_index"),
+        ("graylog", "streams:x", "gl2_source_input:x"),
         // A range in a field: its ends and its brackets.
         ("", "_id:[a TO b]", "_id:{a TO b}"),
         ("", "_id:[a TO b]", "_id:[a TO b}"),
@@ -262,18 +282,45 @@ fn a_box_shows_all_that_is_asked() {
             r#"message:"-" AND message:"+" OR a:1"#,
             r#"message:"-" AND message:"+" OR b:1"#,
         ),
-        ("carbon_black_cloud", "a:1 AND b:2 OR c:3", "d:4 AND e:5 OR f:6"),
-        ("carbon_black_cloud", "a:1 AND b:2 OR c:3", "a:1 OR b:2 AND c:3"),
+        (
+            "carbon_black_cloud",
+            "a:1 AND b:2 OR c:3",
+            "d:4 AND e:5 OR f:6",
+        ),
+        (
+            "carbon_black_cloud",
+            "a:1 AND b:2 OR c:3",
+            "a:1 OR b:2 AND c:3",
+        ),
         // Carbon Black's own fields.
-        ("carbon_black_cloud", r#"process_name:"a""#, "process_name:a"),
-        ("carbon_black_cloud", r#"process_name:"a b"~5"#, r#"process_name:"a b"~1"#),
+        (
+            "carbon_black_cloud",
+            r#"process_name:"a""#,
+            "process_name:a",
+        ),
+        (
+            "carbon_black_cloud",
+            r#"process_name:"a b"~5"#,
+            r#"process_name:"a b"~1"#,
+        ),
         ("carbon_black_cloud", "process_name:a*", r"process_name:a\*"),
-        ("carbon_black_cloud", "process_start_time:[a TO b]", "process_start_time:{a TO b}"),
-        ("carbon_black_cloud", r#"process_hash:"a""#, "process_hash:a*"),
+        (
+            "carbon_black_cloud",
+            "process_start_time:[a TO b]",
+            "process_start_time:{a TO b}",
+        ),
+        (
+            "carbon_black_cloud",
+            r#"process_hash:"a""#,
+            "process_hash:a*",
+        ),
     ];
     let mut wrong = Vec::new();
     for (platform, one, other) in pairs {
-        let (a, b) = (boxes(one, platform), boxes(other, platform));
+        let (a, b) = (
+            boxes_of(&written(one, platform)),
+            boxes_of(&written(other, platform)),
+        );
         if a.is_empty() || b.is_empty() {
             wrong.push(format!("no box: {one} {a:?} / {other} {b:?}"));
         } else if a == b {

@@ -402,6 +402,67 @@ pub fn census<'a>(
     assert!(wrong.is_empty(), "{}:\n{}", profile.name, wrong.join("\n"));
 }
 
+/// A module's boxes, each as its name and arguments, without their places.
+pub fn boxes_of(module: &str) -> Vec<String> {
+    fn plain(of: &Value) -> Value {
+        match of {
+            Value::Object(members) => members
+                .iter()
+                .filter(|(name, _)| !["at", "via"].contains(&name.as_str()))
+                .map(|(name, v)| (name.clone(), plain(v)))
+                .collect(),
+            Value::Array(items) => items.iter().map(plain).collect(),
+            other => other.clone(),
+        }
+    }
+    let mut all: Vec<String> = each_box(&serde_json::from_str(module).unwrap())
+        .into_iter()
+        .map(|b| format!("{} {}", b["box"], plain(&b["args"])))
+        .collect();
+    all.sort();
+    all.dedup();
+    all
+}
+
+/// The boxes of a module that answer alike for the same arguments and are given
+/// neither the event, each column by its name, nor a column or an element: one
+/// answer would do for every event.
+pub fn blind_boxes(module: &str) -> Vec<String> {
+    fn told(of: &Value) -> bool {
+        match of {
+            Value::Object(members) => {
+                members.get("row") == Some(&Value::Bool(true))
+                    || members.contains_key("field")
+                    || members.contains_key("element")
+                    || members.values().any(told)
+            }
+            Value::Array(items) => items.iter().any(told),
+            _ => false,
+        }
+    }
+    each_box(&serde_json::from_str(module).unwrap())
+        .into_iter()
+        .filter(|b| b["same_answer"] == "always" && !told(&b["args"]))
+        .map(|b| b.to_string())
+        .collect()
+}
+
+/// Every box of a module.
+fn each_box(of: &Value) -> Vec<&Value> {
+    let mut all = Vec::new();
+    match of {
+        Value::Object(members) => {
+            if members.contains_key("box") && members.contains_key("args") {
+                all.push(of);
+            }
+            all.extend(members.values().flat_map(each_box));
+        }
+        Value::Array(items) => all.extend(items.iter().flat_map(each_box)),
+        _ => {}
+    }
+    all
+}
+
 /// Whether a row's expression is a well-formed part of a module, with a column
 /// or else a constant for each argument.
 fn holds(profile: &Profile, lowers: &Lowers) -> Result<(), String> {

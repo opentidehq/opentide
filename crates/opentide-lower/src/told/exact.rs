@@ -17,7 +17,7 @@ use opentide_semantics::keys::{all_rows, passing, those};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::lineage::each_same;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::meaning::{World, pred, reply, table, term, visible};
+use opentide_semantics::meaning::{World, pred, reply, table, term};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
@@ -35,7 +35,7 @@ use opentide_semantics::words::OnFailure;
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
-use super::{alike, gives, lemma_each, tells, there};
+use super::{alike, argument_gives, gives, lemma_each, tells, there};
 #[cfg(verus_keep_ghost)]
 use crate::form::{Predicate, Value as _};
 #[cfg(verus_keep_ghost)]
@@ -524,14 +524,6 @@ pub open spec fn some_answer(e: Env, call: means::Opaque, args: Seq<Value>) -> M
 /// Whether a box is asked this of its arguments, and has no inputs.
 pub open spec fn asked(ask: Ask, call: means::Opaque, args: Seq<Value>) -> bool {
     ask.call == call && ask.args == args && ask.inputs == Seq::<Table>::empty()
-}
-
-/// Whether an argument has this value: the row's visible part, or a term's.
-pub open spec fn argument_gives(w: World, of: means::Argument, at: Scope, v: Value) -> bool {
-    match of {
-        means::Argument::Row => v == Value::Map(visible(at.row)),
-        means::Argument::Term(_, x) => gives(w, x, at, v),
-    }
 }
 
 /// The truth of a box is one of the answers the environment has for it.

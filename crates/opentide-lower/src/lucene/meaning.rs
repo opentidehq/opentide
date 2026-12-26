@@ -25,8 +25,8 @@ use crate::indexed::{
 use crate::kuery::Mapped;
 #[cfg(verus_keep_ghost)]
 use crate::kuery::meaning::{
-    a_word, ascii, every_value, folds_apart, kind, like_word, literal_of, never_in_a_word, odd,
-    past_all, stands_for, unsure, whole_word, worded, words_of,
+    a_word, ascii, event, folds_apart, kind, like_word, literal_of, never_in_a_word, odd, past_all,
+    stands_for, unsure, whole_word, worded, words_of,
 };
 #[cfg(verus_keep_ghost)]
 use crate::told::{one_meets, says_so, second, there};
@@ -85,7 +85,7 @@ pub open spec fn said(q: Asked, part: Part, top: bool) -> Option<bool>
     match part.says {
         Says::Asks(name, query) => clause(q, name, query),
         Says::List { of, mixed } => if unstated(q.dialect, of@, mixed, top) {
-            Some(product_says(q, "AND, OR"@, seq![every_value(q.row), list_shown(part)]))
+            Some(product_says(q, "AND, OR"@, seq![event(q.row), list_shown(part)]))
         } else if forall|i: int|
             0 <= i < of@.len() ==> said(q, (#[trigger] of@[i]).part, false) is None {
             None
@@ -247,7 +247,8 @@ pub open spec fn kept(q: Asked, name: Text) -> Kept {
                 Kept::Constant
             },
             Mapped::Words => Kept::Words,
-            Mapped::Rounded | Mapped::Other => Kept::Other,
+            Mapped::Rounded => Kept::Rounded,
+            Mapped::Other => Kept::Other,
             // "Where a field's type is not known": which of the two is open.
             Mapped::Unknown => if second(q.env, undecided("mapping"@, name)) {
                 Kept::Words
@@ -334,7 +335,11 @@ pub open spec fn asks(q: Asked, name: Option<Name>, query: Query) -> bool {
     match name {
         Some(name) if name.text@ != "*"@ => if name.pattern || name.text@.len() == 0 {
             // "A name with a `*`": a box.
-            product_says(q, "fields"@, with_query(seq![Value::Str(name.text@)], query))
+            product_says(
+                q,
+                "fields"@,
+                with_query(seq![event(q.row), Value::Str(name.text@)], query),
+            )
         } else if q.dialect is CarbonBlack {
             process(q, name.text@, query)
         } else if name.text@ == "_exists_"@ {
@@ -347,18 +352,25 @@ pub open spec fn asks(q: Asked, name: Option<Name>, query: Query) -> bool {
         _ => anything(query) || product_says(
             q,
             "multi_match"@,
-            with_query(seq![every_value(q.row)], query),
+            with_query(seq![event(q.row)], query),
         ),
     }
 }
 
 /// Whether a field has a value that a query asks for.
 pub open spec fn has(q: Asked, name: Text, v: Value, how: Kept, query: Query) -> bool {
-    match query {
-        Query::Text { text, quoted, near } => texted(q, name, v, how, text@, quoted, near),
-        Query::Like(bits) => like(q, v, how, bits@),
-        Query::Regexp(body) => expressed(q, v, how, body@),
-        Query::Range(low, high) => in_range(q, name, v, how, end_of(low), end_of(high)),
+    if how is Other {
+        // "A field that holds others", and one of the index or the server, which
+        // the event has no column for: the product is asked the clause whole, of
+        // the event and the field's name.
+        product_says(q, ":"@, with_query(seq![event(q.row), Value::Str(name)], query))
+    } else {
+        match query {
+            Query::Text { text, quoted, near } => texted(q, name, v, how, text@, quoted, near),
+            Query::Like(bits) => like(q, v, how, bits@),
+            Query::Regexp(body) => expressed(q, v, how, body@),
+            Query::Range(low, high) => in_range(q, name, v, how, end_of(low), end_of(high)),
+        }
     }
 }
 
@@ -368,12 +380,14 @@ pub open spec fn exists_for(q: Asked, query: Query) -> bool {
         Query::Text { text, near: None, .. } if text@.len() > 0 && !text@.contains('*') => {
             let v = value_of(q, text@);
             if kept(q, text@) is Other {
+                product_says(q, "_exists_"@, seq![event(q.row), Value::Str(text@)])
+            } else if kept(q, text@) is Rounded {
                 product_says(q, "_exists_"@, seq![v])
             } else {
                 there(v)
             }
         },
-        _ => product_says(q, "_exists_"@, with_query(Seq::empty(), query)),
+        _ => product_says(q, "_exists_"@, with_query(seq![event(q.row)], query)),
     }
 }
 
@@ -448,8 +462,8 @@ pub open spec fn fuzzy(q: Asked, v: Value, how: Kept, text: Text, distance: Text
         // "A field that is not of a text finds nothing, whatever the distance."
         Kept::Stamp
         | Kept::Whole(Ty::Int | Ty::Long | Ty::Double | Ty::Bool | Ty::Ip | Ty::Time) => false,
-        // "A field of versions, and one that holds others, are boxes."
-        Kept::Whole(Ty::Version) | Kept::Other => in_distance(q, v, text, distance),
+        // "A field of versions, and one that the index rounds, are boxes."
+        Kept::Whole(Ty::Version) | Kept::Rounded => in_distance(q, v, text, distance),
         _ if distance != "0"@ => in_distance(q, v, text, distance),
         // "The word that is the text, which is lowered and not cut, so a text of two
         // words finds nothing."
@@ -465,7 +479,7 @@ pub open spec fn fuzzy(q: Asked, v: Value, how: Kept, text: Text, distance: Text
         },
         // "The value that is the text exactly, as a text only, also for a `*` in a
         // `constant_keyword` field."
-        Kept::Whole(_) | Kept::Wildcard | Kept::Constant => glob::is_like(
+        Kept::Whole(_) | Kept::Wildcard | Kept::Constant | Kept::Other => glob::is_like(
             v,
             seq![Shape::Is(text)],
             Case::Exact,
@@ -538,7 +552,7 @@ pub open spec fn equals(
         Kept::Wildcard | Kept::Constant => is_read(q, v, Ty::Text, read(text, quoted, Ty::Text)),
         Kept::Stamp => is_read(q, v, Ty::Time, stamped(text)),
         Kept::Whole(ty) => is_read(q, v, ty, read(text, quoted, ty)),
-        Kept::Other => if quoted {
+        Kept::Rounded | Kept::Other => if quoted {
             phrased(q, v, text, near)
         } else {
             boxed(q, ":"@, v, text)
@@ -873,7 +887,7 @@ pub open spec fn between_runs(bits: Seq<Bit>) -> Option<Seq<Text>>
 /// `field:te*xt`.
 pub open spec fn like(q: Asked, v: Value, how: Kept, bits: Seq<Bit>) -> bool {
     let asked = boxed(q, "wildcard"@, v, pattern_of(bits));
-    if lone(bits) && !(how is Other) {
+    if lone(bits) && !(how is Rounded) {
         // "`present` for `*` alone."
         there(v)
     } else {
@@ -909,7 +923,7 @@ pub open spec fn like(q: Asked, v: Value, how: Kept, bits: Seq<Bit>) -> bool {
             Kept::Whole(Ty::Text) if runs(bits) => there(v),
             Kept::Whole(Ty::Text | Ty::Unknown) => is_like(v, bits, Case::Exact),
             // "A field of versions has patterns of its own."
-            Kept::Whole(Ty::Version) | Kept::Other => asked,
+            Kept::Whole(Ty::Version) | Kept::Rounded | Kept::Other => asked,
             // "No other type than a text has patterns, and one finds nothing there."
             Kept::Whole(_) | Kept::Stamp => false,
         }
@@ -995,7 +1009,7 @@ pub open spec fn expressed(q: Asked, v: Value, how: Kept, body: Text) -> bool {
             // "One of another type than a text finds nothing."
             Kept::Stamp => false,
             // "A box for a field cut into words, whose words it is asked of."
-            Kept::Whole(Ty::Version) | Kept::Words | Kept::Other => asked,
+            Kept::Whole(Ty::Version) | Kept::Words | Kept::Rounded | Kept::Other => asked,
             Kept::Whole(ty) if !(ty is Text || ty is Unknown) => false,
             Kept::Wildcard if own.len() == 0 => asked,
             Kept::Folded if folds_some(own) => asked,
@@ -1063,7 +1077,7 @@ pub open spec fn order_type(how: Kept) -> Option<Ty> {
         Kept::Wildcard | Kept::Constant => Some(Ty::Text),
         Kept::Whole(ty) => Some(ty),
         Kept::Stamp => Some(Ty::Time),
-        Kept::Folded | Kept::Words | Kept::Other => None,
+        Kept::Folded | Kept::Words | Kept::Rounded | Kept::Other => None,
     }
 }
 
@@ -1087,7 +1101,7 @@ pub open spec fn in_range(q: Asked, name: Text, v: Value, how: Kept, low: End, h
     } else if every && how is Words {
         // "For a field cut into words, `f:[* TO *]` asks for a word."
         a_word(q.env, q.own, v)
-    } else if every && !(how is Other) {
+    } else if every && !(how is Rounded) {
         there(v)
     } else {
         match order_type(how) {

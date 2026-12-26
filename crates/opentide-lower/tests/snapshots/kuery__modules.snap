@@ -2147,19 +2147,19 @@ w:f* quick brown qu*ck dog
 
 ## "foo bar" in quotes
 "foo bar"
-{"alert":null,"language":"kuery","mir":"1.0","plans":{"main":{"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,9],"settle":{"truth":{"args":[{"row":"values"},{"const":"\"foo bar\""}],"box":"multi_match","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}}},"profile":"kuery/1"}
+{"alert":null,"language":"kuery","mir":"1.0","plans":{"main":{"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,9],"settle":{"truth":{"args":[{"row":true},{"const":"\"foo bar\""}],"box":"multi_match","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}}},"profile":"kuery/1"}
 
 ## foo bar without quotes
 foo bar
-{"alert":null,"language":"kuery","mir":"1.0","plans":{"main":{"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,7],"settle":{"truth":{"args":[{"row":"values"},{"const":"foo bar"}],"box":"multi_match","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}}},"profile":"kuery/1"}
+{"alert":null,"language":"kuery","mir":"1.0","plans":{"main":{"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,7],"settle":{"truth":{"args":[{"row":true},{"const":"foo bar"}],"box":"multi_match","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}}},"profile":"kuery/1"}
 
 ## a name with a wildcard is asked of the event
 w*:foo\*
-{"alert":null,"language":"kuery","mir":"1.0","plans":{"main":{"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,8],"settle":{"truth":{"args":[{"row":"values"},{"const":"w*"},{"const":"foo\\*"}],"box":"fields","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}}},"profile":"kuery/1"}
+{"alert":null,"language":"kuery","mir":"1.0","plans":{"main":{"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,8],"settle":{"truth":{"args":[{"row":true},{"const":"w*"},{"const":"foo\\*"}],"box":"fields","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}}},"profile":"kuery/1"}
 
 ## a range of a name with a wildcard
 w* > m
-{"alert":null,"language":"kuery","mir":"1.0","plans":{"main":{"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,6],"settle":{"truth":{"args":[{"row":"values"},{"const":"w*"},{"const":"m"}],"box":">","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}}},"profile":"kuery/1"}
+{"alert":null,"language":"kuery","mir":"1.0","plans":{"main":{"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,6],"settle":{"truth":{"args":[{"row":true},{"const":"w*"},{"const":"m"}],"box":">","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}}},"profile":"kuery/1"}
 
 ## v >= 2 of a version
 v >= 2

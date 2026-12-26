@@ -39,7 +39,7 @@ use crate::esql::value::{Ty, stored};
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
 use crate::form::{Constant, Plan, Predicate, Term, Unknown};
-use crate::index::{Order, Val, any_of, equal, negated, ordered, pure};
+use crate::index::{Order, Val, any_of, equal, negated, ordered, pure, pure_of_event};
 #[cfg(verus_keep_ghost)]
 use crate::indexed::{Stands, all_stand, itself, sign_of, stands};
 use crate::lucene::many_digits;
@@ -60,11 +60,12 @@ use crate::told::exact::{
 };
 #[cfg(verus_keep_ghost)]
 use crate::told::{
-    alike, answer, asks, box_of, gives, kept, lemma_all_tells, lemma_any_tells, lemma_asks_worth,
-    lemma_box_of, lemma_filter_tells, lemma_get_gives, lemma_get_named, lemma_literal_tells,
-    lemma_not_tells, lemma_one_of_tells, lemma_open_tells, lemma_plain_gives, lemma_present_tells,
-    lemma_row_gives, lemma_settle_tells, lemma_settled_gives, lemma_some_tells, lemma_text_worth,
-    lemma_truth_tells, one_of, second, tells, there, true_when, worth,
+    alike, answer, asks, box_of, each_worth, gives, kept, lemma_all_tells, lemma_any_tells,
+    lemma_asks_worth, lemma_box_of, lemma_box_of_event, lemma_filter_tells, lemma_get_gives,
+    lemma_get_named, lemma_literal_tells, lemma_not_tells, lemma_one_of_tells, lemma_open_tells,
+    lemma_plain_gives, lemma_present_tells, lemma_settle_tells, lemma_settled_gives,
+    lemma_some_tells, lemma_text_worth, lemma_truth_tells, of_event, one_of, says_so, second,
+    tells, there, true_when, worth,
 };
 use crate::words::Truth;
 #[cfg(verus_keep_ghost)]
@@ -75,9 +76,10 @@ pub mod meaning;
 pub(crate) mod words;
 #[cfg(verus_keep_ghost)]
 use meaning::{
-    Asked, Hold, answered_nested, anything, elements, every_value, flat, found, full, has, holds,
-    index_says, is_read, keys, kind, lemma_and, lemma_flat_all, lemma_flat_any, linked, literal_of,
-    one_field, shown as shows, stands_for, undecided, under_keys, upto, value_of, worded,
+    Asked, Hold, answered_nested, anything, element, elements, event, event_says, flat, found,
+    full, has, holds, index_says, is_read, keys, kind, lemma_and, lemma_flat_all, lemma_flat_any,
+    linked, literal_of, one_field, shown as shows, stands_for, undecided, under_keys, upto,
+    value_of, worded,
 };
 
 pub use opentide_kuery::reading::Reader;
@@ -821,26 +823,6 @@ fn split(name: &str) -> Vec<String> {
     out
 }
 
-verus! {
-
-/// Every value of the row.
-pub(crate) proof fn lemma_row_worth(w: World, of: Term, at: Scope)
-    requires
-        forall|x: means::Term| #[trigger] says_term(of.formal(), x) ==> x == means::Term::Row,
-    ensures
-        worth(w, of, at, every_value(at.row)),
-{
-    assert forall|x: means::Term| #[trigger] says_term(of.formal(), x) implies gives(
-        w,
-        x,
-        at,
-        every_value(at.row),
-    ) by {
-        lemma_row_gives(w, at);
-    }
-}
-
-} // verus!
 /// Whether a term has a value.
 #[verus_spec(r =>
     ensures
@@ -1122,6 +1104,34 @@ fn element_of(depth: usize) -> String {
 )]
 pub(crate) fn boxed(name: &str, args: Vec<Term>) -> Predicate {
     Predicate::settle(Predicate::truth(pure(name, args)))
+}
+
+/// A box of a whole clause that the event and these terms decide: it holds where
+/// the vendor says so of the event, each column by its name, and their values.
+#[verus_spec(r =>
+    ensures
+        forall|w: World, at: Scope, values: Seq<Value>|
+            #![trigger each_worth(w, args@, at, values)]
+            admits(w.module, w.env) && each_worth(w, args@, at, values) ==> true_when(
+                w,
+                r,
+                at,
+                says_so(w.env, name@, of_event(at.row, values)),
+            ),
+)]
+pub(crate) fn boxed_of_event(name: &str, args: Vec<Term>) -> Predicate {
+    proof_decl! { let ghost given = args@; }
+    let r = Predicate::settle(Predicate::truth(pure_of_event(name, args)));
+    proof! {
+        assert forall|w: World, at: Scope, values: Seq<Value>|
+            #![trigger each_worth(w, given, at, values)]
+            admits(w.module, w.env) && each_worth(w, given, at, values) implies true_when(w, r, at, says_so(w.env, name@, of_event(at.row, values))) by {
+            assert forall|p: means::Predicate| #[trigger] says(r.formal(), p) implies tells(w, p, at, says_so(w.env, name@, of_event(at.row, values))) by {
+                lemma_box_of_event(w, at, p, name@, given, values);
+            }
+        }
+    }
+    r
 }
 
 verus! {
@@ -1543,8 +1553,8 @@ impl Lower<'_, '_> {
         let Some(name) = self.named(path) else {
             // The connectives in it have to be kept.
             let of = self.clause(of, within);
-            proof_with! {Ghost(part), Ghost(within)}
-            let r = self.unnamed(path, of);
+            proof_with! {Ghost(part)}
+            let r = self.unnamed(path, of, within);
             return r;
         };
         let field = self.field(name, within);
@@ -1671,22 +1681,18 @@ impl Lower<'_, '_> {
 
     /// The clauses of a path that has a wildcard.
     #[verus_spec(r =>
-        with Ghost(part): Ghost<Part>, Ghost(within): Ghost<Option<Within<'_>>>
+        with Ghost(part): Ghost<Part>
         requires
             part.says matches Says::Nested(name, inner) && name == *path && self.right_one(within, of, *inner),
             one_field(self.reader, *path) is None,
         ensures
             self.right_one(within, r, part),
     )]
-    fn unnamed(&self, path: &Written, of: Predicate) -> Predicate {
+    fn unnamed(&self, path: &Written, of: Predicate, within: Option<Within<'_>>) -> Predicate {
         // The connectives in it have to be kept.
-        let (row, name, meets) = (
-            Term::row(),
-            Term::text(&shown(path)),
-            Term::bool(Predicate::settle(of)),
-        );
-        proof_decl! { let ghost args = seq![row, name, meets]; }
-        let r = boxed("nested", vec![row, name, meets]);
+        let (name, meets) = (Term::text(&shown(path)), Term::bool(Predicate::settle(of)));
+        proof_decl! { let ghost args = seq![name, meets]; }
+        let r = self.asked_of_event("nested", vec![name, meets], within);
         proof! {
             assert forall|q: Asked, w: World, at: Scope, p: means::Predicate|
                 #![trigger self.fits(within, q, w, at), says(r.formal(), p)]
@@ -1694,7 +1700,6 @@ impl Lower<'_, '_> {
                 let inner = *choose|inner: Box<Part>| part.says == Says::Nested(*path, inner);
                 assert(self.right_one(within, of, inner));
                 let (written, holds) = (Value::Str(shows(*path)), holds(q, inner));
-                lemma_row_worth(w, row, at);
                 assert(worth(w, name, at, written)) by {
                     assert forall|x: means::Term| #[trigger] says_term(name.formal(), x) implies gives(w, x, at, written) by {
                         lemma_plain_gives(w, x, at, written);
@@ -1708,8 +1713,7 @@ impl Lower<'_, '_> {
                         lemma_settled_gives(w, own, at, holds);
                     }
                 }
-                assert(args.len() == 3);
-                lemma_box_of(w, at, p, "nested"@, args, seq![every_value(at.row), written, Value::Bool(holds)]);
+                assert(each_worth(w, args, at, seq![written, Value::Bool(holds)]));
             }
         }
         r
@@ -1737,27 +1741,35 @@ impl Lower<'_, '_> {
             None
         };
         let Some(field) = field else {
-            let (row, of, written) = (
-                Term::row(),
-                Term::text(&shown(name)),
-                Term::text(&shown(value)),
-            );
-            proof_decl! { let ghost args = seq![row, of, written]; }
-            let r = boxed(sign.sign(), vec![row, of, written]);
+            let (of, written) = (Term::text(&shown(name)), Term::text(&shown(value)));
+            proof_decl! { let ghost args = seq![of, written]; }
+            let r = self.asked_of_event(sign.sign(), vec![of, written], within);
             proof! {
                 assert forall|q: Asked, w: World, at: Scope, p: means::Predicate|
                     #![trigger self.fits(within, q, w, at), says(r.formal(), p)]
                     self.fits(within, q, w, at) && says(r.formal(), p) implies tells(w, p, at, holds(q, part)) by {
                     let (a, b) = (shows(*name), shows(*value));
-                    lemma_row_worth(w, row, at);
                     lemma_text_worth(w, of, at, a);
                     lemma_text_worth(w, written, at, b);
-                    lemma_box_of(w, at, p, sign_of(sign), args, seq![every_value(at.row), Value::Str(a), Value::Str(b)]);
+                    assert(each_worth(w, args, at, seq![Value::Str(a), Value::Str(b)]));
                 }
             }
             return r;
         };
         let of = self.field(field, within);
+        if matches!(of.mapped, Mapped::Other) {
+            let r = self.asked_by_name(sign.sign(), &of, value, within);
+            proof! {
+                assert forall|q: Asked, w: World, at: Scope, p: means::Predicate|
+                    #![trigger self.fits(within, q, w, at), says(r.formal(), p)]
+                    self.fits(within, q, w, at) && says(r.formal(), p) implies tells(w, p, at, holds(q, part)) by {
+                    assert(whole_name(within, field@) == full(q, field@));
+                    assert(self.reads(q, w));
+                    assert(true_when(w, r, at, event_says(q, sign_of(sign), seq![Value::Str(of.name@), Value::Str(shows(*value))])));
+                }
+            }
+            return r;
+        }
         let r = self.ranges(&of, sign, value);
         proof! {
             assert forall|q: Asked, w: World, at: Scope, p: means::Predicate|
@@ -1773,11 +1785,82 @@ impl Lower<'_, '_> {
         r
     }
 
+    /// What only the index can say of the document: it is asked of the event, then
+    /// of these terms, and of the element where the clause is in one.
+    #[verus_spec(r =>
+        ensures
+            forall|q: Asked, w: World, at: Scope, values: Seq<Value>|
+                #![trigger self.fits(within, q, w, at), each_worth(w, args@, at, values)]
+                self.fits(within, q, w, at) && each_worth(w, args@, at, values) ==> true_when(w, r, at, event_says(q, name@, values)),
+    )]
+    fn asked_of_event(&self, name: &str, args: Vec<Term>, within: Option<Within<'_>>) -> Predicate {
+        proof_decl! { let ghost given = args@; }
+        let mut args = args;
+        if let Some(one) = within {
+            args.push(Term::element(one.element));
+        }
+        proof_decl! { let ghost all = args@; }
+        let r = boxed_of_event(name, args);
+        proof! {
+            assert forall|q: Asked, w: World, at: Scope, values: Seq<Value>|
+                #![trigger self.fits(within, q, w, at), each_worth(w, given, at, values)]
+                self.fits(within, q, w, at) && each_worth(w, given, at, values) implies true_when(w, r, at, event_says(q, name@, values)) by {
+                let more = values + element(q);
+                assert(each_worth(w, all, at, more)) by {
+                    assert forall|i: int| 0 <= i < all.len() implies plainly((#[trigger] all[i]).formal()) && worth(w, all[i], at, more[i]) by {
+                        if i < given.len() {
+                            assert(all[i] == given[i]);
+                            assert(more[i] == values[i]);
+                        } else {
+                            let one = within->0;
+                            assert forall|x: means::Term| #[trigger] says_term(all[i].formal(), x) implies gives(w, x, at, q.of) by {
+                                lemma_plain_gives(w, means::Term::Element(one.element@), at, q.of);
+                            }
+                        }
+                    }
+                }
+                assert(of_event(at.row, more) == seq![event(q.row)] + (values + element(q)));
+            }
+        }
+        r
+    }
+
+    /// A clause of a field that the event has no column for: the index is told its
+    /// name.
+    #[verus_spec(r =>
+        ensures
+            forall|q: Asked, w: World, at: Scope|
+                #![trigger self.fits(within, q, w, at)]
+                self.fits(within, q, w, at) ==> true_when(w, r, at, event_says(q, op@, seq![Value::Str(field.name@), Value::Str(shows(*value))])),
+    )]
+    fn asked_by_name(
+        &self,
+        op: &str,
+        field: &Field,
+        value: &Written,
+        within: Option<Within<'_>>,
+    ) -> Predicate {
+        let (name, written) = (Term::text(&field.name), Term::text(&shown(value)));
+        proof_decl! { let ghost args = seq![name, written]; }
+        let r = self.asked_of_event(op, vec![name, written], within);
+        proof! {
+            assert forall|q: Asked, w: World, at: Scope|
+                #![trigger self.fits(within, q, w, at)]
+                self.fits(within, q, w, at) implies true_when(w, r, at, event_says(q, op@, seq![Value::Str(field.name@), Value::Str(shows(*value))])) by {
+                lemma_text_worth(w, name, at, field.name@);
+                lemma_text_worth(w, written, at, shows(*value));
+                assert(each_worth(w, args, at, seq![Value::Str(field.name@), Value::Str(shows(*value))]));
+            }
+        }
+        r
+    }
+
     /// Whether a field has a value before or after a text.
     #[verus_spec(r =>
         requires
             plainly(field.of.formal()),
             value.pieces@.len() == 1,
+            !(field.mapped is Other),
         ensures
             forall|q: Asked, w: World, at: Scope, v: Value|
                 #![trigger self.reads(q, w), worth(w, field.of, at, v)]
@@ -1931,44 +2014,52 @@ impl Lower<'_, '_> {
                     }
                     return r;
                 }
-                let (row, written) = (Term::row(), Term::text(&shown(value)));
-                proof_decl! { let ghost args = seq![row, written]; }
-                let r = boxed("multi_match", vec![row, written]);
+                let written = Term::text(&shown(value));
+                let args = vec![written];
+                proof_decl! { let ghost given = args@; }
+                let r = self.asked_of_event("multi_match", args, within);
                 proof! {
                     assert forall|q: Asked, w: World, at: Scope, p: means::Predicate|
                         #![trigger self.fits(within, q, w, at), says(r.formal(), p)]
                         self.fits(within, q, w, at) && says(r.formal(), p) implies tells(w, p, at, holds(q, part)) by {
-                        let text = Value::Str(shows(*value));
-                        lemma_row_worth(w, row, at);
                         lemma_text_worth(w, written, at, shows(*value));
-                        lemma_box_of(w, at, p, "multi_match"@, args, seq![every_value(at.row), text]);
+                        assert(each_worth(w, given, at, seq![Value::Str(shows(*value))]));
+                        assert(holds(q, part) == event_says(q, "multi_match"@, seq![Value::Str(shows(*value))]));
                     }
                 }
                 return r;
             }
         };
         let Some(field) = self.named(named) else {
-            let (row, of, written) = (
-                Term::row(),
-                Term::text(&shown(named)),
-                Term::text(&shown(value)),
-            );
-            proof_decl! { let ghost args = seq![row, of, written]; }
-            let r = boxed("fields", vec![row, of, written]);
+            let (of, written) = (Term::text(&shown(named)), Term::text(&shown(value)));
+            proof_decl! { let ghost args = seq![of, written]; }
+            let r = self.asked_of_event("fields", vec![of, written], within);
             proof! {
                 assert forall|q: Asked, w: World, at: Scope, p: means::Predicate|
                     #![trigger self.fits(within, q, w, at), says(r.formal(), p)]
                     self.fits(within, q, w, at) && says(r.formal(), p) implies tells(w, p, at, holds(q, part)) by {
                     let (a, b) = (shows(*named), shows(*value));
-                    lemma_row_worth(w, row, at);
                     lemma_text_worth(w, of, at, a);
                     lemma_text_worth(w, written, at, b);
-                    lemma_box_of(w, at, p, "fields"@, args, seq![every_value(at.row), Value::Str(a), Value::Str(b)]);
+                    assert(each_worth(w, args, at, seq![Value::Str(a), Value::Str(b)]));
                 }
             }
             return r;
         };
         let of = self.field(field, within);
+        if matches!(of.mapped, Mapped::Other) {
+            let r = self.asked_by_name(":", &of, value, within);
+            proof! {
+                assert forall|q: Asked, w: World, at: Scope, p: means::Predicate|
+                    #![trigger self.fits(within, q, w, at), says(r.formal(), p)]
+                    self.fits(within, q, w, at) && says(r.formal(), p) implies tells(w, p, at, holds(q, part)) by {
+                    assert(whole_name(within, field@) == full(q, field@));
+                    assert(self.reads(q, w));
+                    assert(true_when(w, r, at, event_says(q, ":"@, seq![Value::Str(of.name@), Value::Str(shows(*value))])));
+                }
+            }
+            return r;
+        }
         let r = self.has(&of, value);
         proof! {
             assert forall|q: Asked, w: World, at: Scope, p: means::Predicate|
@@ -1988,6 +2079,7 @@ impl Lower<'_, '_> {
     #[verus_spec(r =>
         requires
             plainly(field.of.formal()),
+            !(field.mapped is Other),
         ensures
             forall|q: Asked, w: World, at: Scope, v: Value|
                 #![trigger self.reads(q, w), worth(w, field.of, at, v)]
@@ -1995,8 +2087,7 @@ impl Lower<'_, '_> {
     )]
     fn has(&self, field: &Field, value: &Written) -> Predicate {
         let any = !value.quoted && wild_only(value);
-        if matches!(field.mapped, Mapped::Other) || matches!(field.mapped, Mapped::Rounded) && !any
-        {
+        if matches!(field.mapped, Mapped::Rounded) && !any {
             return self.asked(field, value);
         }
         if any {

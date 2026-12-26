@@ -12,7 +12,7 @@ use vstd::prelude::*;
 use super::meaning::{Asked, clause, gone, list_shown, product_says, said, some_are, unstated};
 use super::{has_no_word, prefix};
 #[cfg(verus_keep_ghost)]
-use crate::kuery::meaning::every_value;
+use crate::kuery::meaning::event;
 use crate::seal::Connective;
 use crate::session::Session;
 
@@ -65,7 +65,7 @@ pub open spec fn node_said(q: Asked, node: Node<'_>) -> Option<bool>
         Is::Not(of) => not(node_said(q, *of)),
         Is::Asks(name, query) => clause(q, named(name), *query),
         Is::Unstated(part) => Some(
-            product_says(q, "AND, OR"@, seq![every_value(q.row), list_shown(*part)]),
+            product_says(q, "AND, OR"@, seq![event(q.row), list_shown(*part)]),
         ),
     }
 }

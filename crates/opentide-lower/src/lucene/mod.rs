@@ -51,11 +51,11 @@ use crate::index::{Order, Val, equal, negated, ordered, test};
 #[cfg(verus_keep_ghost)]
 use crate::indexed::{Stands, all_stand, is_ranged, itself, stands};
 use crate::kuery::{
-    Mapped, ascii, beyond, boxed, has_char, indices_are_ecs, is_there, literal, mapped,
-    odd_network, same, sources, words,
+    Mapped, ascii, beyond, boxed, boxed_of_event, has_char, indices_are_ecs, is_there, literal,
+    mapped, odd_network, same, sources, words,
 };
 #[cfg(verus_keep_ghost)]
-use crate::kuery::{lemma_member_of_one, lemma_row_worth, meaning as kibana, reads_all};
+use crate::kuery::{lemma_member_of_one, meaning as kibana, reads_all};
 #[cfg(verus_keep_ghost)]
 use crate::made::{
     Reads as _, dressed, each_says, lemma_dressed, module_says, opens, plainly, says, says_plan,
@@ -71,10 +71,10 @@ use crate::told::exact::{
 };
 #[cfg(verus_keep_ghost)]
 use crate::told::{
-    alike, gives, kept as rows_kept, lemma_all_tells, lemma_any_tells, lemma_box_of,
+    alike, each_worth, gives, kept as rows_kept, lemma_all_tells, lemma_any_tells, lemma_box_of,
     lemma_filter_tells, lemma_literal_tells, lemma_not_tells, lemma_plain_gives, lemma_regex_op,
-    lemma_settle_tells, lemma_some_tells, lemma_tests_tell, lemma_text_worth, one_meets, second,
-    tells, there, true_when, worth,
+    lemma_settle_tells, lemma_some_tells, lemma_tests_tell, lemma_text_worth, of_event, one_meets,
+    second, tells, there, true_when, worth,
 };
 use crate::words::{Case, Dialect as Grammar, Span, Truth};
 
@@ -85,8 +85,8 @@ mod tree;
 
 #[cfg(verus_keep_ghost)]
 use meaning::{
-    Asked, Edge, End, Reads, brackets, clause, end_of, field_of, gone, holds, list_shown, no_clause,
-    said, shown, some_are, undecided, unstated, value_of, words_in, words_of_clauses,
+    Asked, Edge, End, Reads, brackets, clause, end_of, field_of, gone, holds, list_shown,
+    no_clause, said, shown, some_are, undecided, unstated, value_of, words_in, words_of_clauses,
 };
 use tree::{Is, Node};
 #[cfg(verus_keep_ghost)]
@@ -621,7 +621,10 @@ pub enum Kept {
     Words,
     /// As a time asked in the one format of Graylog's own.
     Stamp,
-    /// Of the index and not of the event, or a field that holds others.
+    /// A number that the index rounds, which is asked whole with its value.
+    Rounded,
+    /// Of the index and not of the event, or a field that holds others: the event
+    /// has no column for it, so a clause is asked whole of the event.
     Other,
 }
 
@@ -1005,16 +1008,15 @@ impl Lower<'_, '_> {
     fn stands(&self, node: &Node<'_>, instead: Predicate, flat: Option<bool>) -> Predicate {
         let made = match &node.is {
             Is::Unstated(part) => {
-                let (row, shows) = (Term::row(), shown_list(part));
-                proof_decl! { let ghost args = seq![row, shows]; }
-                let r = boxed("AND, OR", vec![row, shows]);
+                let shows = shown_list(part);
+                let args = vec![shows];
+                proof_decl! { let ghost given = args@; }
+                let r = boxed_of_event("AND, OR", args);
                 proof! {
                     assert forall|q: Asked, w: World, at: Scope| #[trigger] self.fits(q, w, at) implies true_when(w, r, at, or(node_said(q, *node), is(q))) by {
-                        lemma_row_worth(w, row, at);
                         assert(worth(w, shows, at, list_shown(**part)));
-                        assert forall|p: means::Predicate| #[trigger] says(r.formal(), p) implies tells(w, p, at, or(node_said(q, *node), is(q))) by {
-                            lemma_box_of(w, at, p, "AND, OR"@, args, seq![kibana::every_value(at.row), list_shown(**part)]);
-                        }
+                        assert(each_worth(w, given, at, seq![list_shown(**part)]));
+                        assert(of_event(at.row, seq![list_shown(**part)]) =~= seq![kibana::event(at.row), list_shown(**part)]);
                     }
                 }
                 r
@@ -1424,14 +1426,16 @@ impl Lower<'_, '_> {
                 let ghost given = before@;
                 let ghost values = |q: Asked| seq![Value::Str(name.text@)];
             }
-            let r = self.asked_whole("fields", before, query);
+            let r = self.asked_of_event("fields", before, query);
             proof! {
                 assert(self.shows(given, values)) by {
                     assert forall|q: Asked, w: World, at: Scope| #[trigger] self.fits(q, w, at) implies worth(w, of, at, Value::Str(name.text@)) by {
                         lemma_text_worth(w, of, at, name.text@);
                     }
                 }
-                assert forall|q: Asked, w: World, at: Scope| #[trigger] self.fits(q, w, at) implies true_when(w, r, at, meaning::product_says(q, "fields"@, meaning::with_query(seq![Value::Str(name.text@)], *query))) by {}
+                assert forall|q: Asked, w: World, at: Scope| #[trigger] self.fits(q, w, at) implies true_when(w, r, at, meaning::product_says(q, "fields"@, meaning::with_query(seq![kibana::event(q.row), Value::Str(name.text@)], *query))) by {
+                    assert(seq![kibana::event(q.row)] + values(q) == seq![kibana::event(q.row), Value::Str(name.text@)]);
+                }
             }
             return r;
         }
@@ -1469,7 +1473,7 @@ impl Lower<'_, '_> {
     /// A query without a field.
     #[verus_spec(r =>
         ensures
-            self.right(r, |q: Asked| meaning::anything(*query) || meaning::product_says(q, "multi_match"@, meaning::with_query(seq![kibana::every_value(q.row)], *query))),
+            self.right(r, |q: Asked| meaning::anything(*query) || meaning::product_says(q, "multi_match"@, meaning::with_query(seq![kibana::event(q.row)], *query))),
     )]
     fn anywhere(&self, query: &Query) -> Predicate {
         if anything(query) {
@@ -1477,20 +1481,17 @@ impl Lower<'_, '_> {
             proof! { self.lemma_literal(r, true); }
             return r;
         }
-        let row = Term::row();
-        let before = vec![row];
+        let before = Vec::new();
         proof_decl! {
             let ghost given = before@;
-            let ghost values = |q: Asked| seq![kibana::every_value(q.row)];
+            let ghost values = |q: Asked| Seq::<Value>::empty();
         }
-        let r = self.asked_whole("multi_match", before, query);
+        let r = self.asked_of_event("multi_match", before, query);
         proof! {
-            assert(self.shows(given, values)) by {
-                assert forall|q: Asked, w: World, at: Scope| #[trigger] self.fits(q, w, at) implies worth(w, row, at, kibana::every_value(q.row)) by {
-                    lemma_row_worth(w, row, at);
-                }
+            assert(self.shows(given, values));
+            assert forall|q: Asked, w: World, at: Scope| #[trigger] self.fits(q, w, at) implies true_when(w, r, at, meaning::product_says(q, "multi_match"@, meaning::with_query(seq![kibana::event(q.row)], *query))) by {
+                assert(seq![kibana::event(q.row)] + values(q) == seq![kibana::event(q.row)]);
             }
-            assert forall|q: Asked, w: World, at: Scope| #[trigger] self.fits(q, w, at) implies true_when(w, r, at, meaning::product_says(q, "multi_match"@, meaning::with_query(seq![kibana::every_value(q.row)], *query))) by {}
         }
         r
     }
@@ -1508,12 +1509,27 @@ impl Lower<'_, '_> {
                 text, near: None, ..
             } if !empty(text) && !has_char(text, '*') => {
                 let field = self.field(text);
-                if !matches!(field.kept, Kept::Other) {
+                if !matches!(field.kept, Kept::Other | Kept::Rounded) {
                     let r = is_there(&field.of);
                     proof! {
                         assert forall|q: Asked, w: World, at: Scope| #[trigger] self.fits(q, w, at) implies true_when(w, r, at, meaning::exists_for(q, *query)) by {
                             assert(self.reads(q, w));
                             assert(worth(w, field.of, at, value_of(q, text@)));
+                        }
+                    }
+                    return r;
+                }
+                if matches!(field.kept, Kept::Other) {
+                    let name = Term::text(text);
+                    let args = vec![name];
+                    proof_decl! { let ghost given = args@; }
+                    let r = boxed_of_event("_exists_", args);
+                    proof! {
+                        assert forall|q: Asked, w: World, at: Scope| #[trigger] self.fits(q, w, at) implies true_when(w, r, at, meaning::exists_for(q, *query)) by {
+                            assert(self.reads(q, w));
+                            lemma_text_worth(w, name, at, text@);
+                            assert(each_worth(w, given, at, seq![Value::Str(text@)]));
+                            assert(of_event(at.row, seq![Value::Str(text@)]) =~= seq![kibana::event(q.row), Value::Str(text@)]);
                         }
                     }
                     return r;
@@ -1535,12 +1551,51 @@ impl Lower<'_, '_> {
             }
             _ => {}
         }
-        let r = self.asked_whole("_exists_", Vec::new(), query);
+        let before = Vec::new();
+        proof_decl! {
+            let ghost given = before@;
+            let ghost values = |q: Asked| Seq::<Value>::empty();
+        }
+        let r = self.asked_of_event("_exists_", before, query);
         proof! {
-            let values = |q: Asked| Seq::<Value>::empty();
-            assert(self.shows(Seq::empty(), values));
+            assert(self.shows(given, values));
             assert forall|q: Asked, w: World, at: Scope| #[trigger] self.fits(q, w, at) implies true_when(w, r, at, meaning::exists_for(q, *query)) by {
-                assert(meaning::exists_for(q, *query) == meaning::product_says(q, "_exists_"@, meaning::with_query(Seq::empty(), *query)));
+                assert(seq![kibana::event(q.row)] + values(q) == seq![kibana::event(q.row)]);
+                assert(meaning::exists_for(q, *query) == meaning::product_says(q, "_exists_"@, meaning::with_query(seq![kibana::event(q.row)], *query)));
+            }
+        }
+        r
+    }
+
+    /// The product is asked a query whole, of the event: what stands before it, its
+    /// text and what kind of query it is.
+    #[verus_spec(r =>
+        ensures
+            forall|values: spec_fn(Asked) -> Seq<Value>| #[trigger] self.shows(before@, values) ==> self.right(r, |q: Asked| meaning::product_says(q, what@, meaning::with_query(seq![kibana::event(q.row)] + values(q), *query))),
+    )]
+    fn asked_of_event(&self, what: &str, before: Vec<Term>, query: &Query) -> Predicate {
+        let (text, kind) = (Term::text(&written(query)), Term::text(&manner(query)));
+        proof_decl! { let ghost (given, shown, sort) = (before@, text, kind); }
+        let mut args = before;
+        args.push(text);
+        args.push(kind);
+        proof_decl! { let ghost all = args@; }
+        let r = boxed_of_event(what, args);
+        proof! {
+            assert forall|values: spec_fn(Asked) -> Seq<Value>| #[trigger] self.shows(given, values) implies self.right(r, |q: Asked| meaning::product_says(q, what@, meaning::with_query(seq![kibana::event(q.row)] + values(q), *query))) by {
+                assert forall|q: Asked, w: World, at: Scope| #[trigger] self.fits(q, w, at) implies true_when(w, r, at, meaning::product_says(q, what@, meaning::with_query(seq![kibana::event(q.row)] + values(q), *query))) by {
+                    let v = meaning::with_query(values(q), *query);
+                    lemma_text_worth(w, shown, at, meaning::written(*query));
+                    lemma_text_worth(w, sort, at, meaning::manner(*query));
+                    assert(each_worth(w, all, at, v)) by {
+                        assert forall|i: int| 0 <= i < all.len() implies plainly((#[trigger] all[i]).formal()) && worth(w, all[i], at, v[i]) by {
+                            if i < given.len() {
+                                assert(all[i] == given[i]);
+                            }
+                        }
+                    }
+                    assert(of_event(at.row, v) =~= meaning::with_query(seq![kibana::event(q.row)] + values(q), *query));
+                }
             }
         }
         r
@@ -1630,7 +1685,8 @@ impl Lower<'_, '_> {
                 }
             }
             Mapped::Words => (Kept::Words, None),
-            Mapped::Rounded | Mapped::Other => (Kept::Other, None),
+            Mapped::Rounded => (Kept::Rounded, None),
+            Mapped::Other => (Kept::Other, None),
             Mapped::Unknown => {
                 let why = unknown(self.dialect, "mapping", name);
                 (Kept::Whole(Ty::Unknown), Some((Kept::Words, why)))
@@ -1646,6 +1702,26 @@ impl Lower<'_, '_> {
             self.right(r, |q: Asked| meaning::has(q, field.name@, value_of(q, field.name@), *how, *query)),
     )]
     fn has(&self, field: &Field, how: &Kept, query: &Query) -> Predicate {
+        if matches!(how, Kept::Other) {
+            let name = Term::text(&field.name);
+            let before = vec![name];
+            proof_decl! {
+                let ghost given = before@;
+                let ghost values = |q: Asked| seq![Value::Str(field.name@)];
+            }
+            let r = self.asked_of_event(":", before, query);
+            proof! {
+                assert(self.shows(given, values)) by {
+                    assert forall|q: Asked, w: World, at: Scope| #[trigger] self.fits(q, w, at) implies worth(w, name, at, Value::Str(field.name@)) by {
+                        lemma_text_worth(w, name, at, field.name@);
+                    }
+                }
+                assert forall|q: Asked, w: World, at: Scope| #[trigger] self.fits(q, w, at) implies true_when(w, r, at, meaning::has(q, field.name@, value_of(q, field.name@), *how, *query)) by {
+                    assert(seq![kibana::event(q.row)] + values(q) == seq![kibana::event(q.row), Value::Str(field.name@)]);
+                }
+            }
+            return r;
+        }
         match query {
             Query::Text { text, quoted, near } => self.text(field, how, text, *quoted, near),
             Query::Like(bits) => self.like(field, how, bits),
@@ -1823,7 +1899,7 @@ impl Lower<'_, '_> {
             | Kept::Whole(Ty::Int | Ty::Long | Ty::Double | Ty::Bool | Ty::Ip | Ty::Time) => {
                 return self.never();
             }
-            Kept::Whole(Ty::Version) | Kept::Other => {
+            Kept::Whole(Ty::Version) | Kept::Rounded => {
                 return self.asked_near(field, text, distance);
             }
             _ => {}
@@ -2011,7 +2087,7 @@ impl Lower<'_, '_> {
                 let read = reads(text, quoted, *ty);
                 self.is_read(field, *ty, read)
             }
-            Kept::Other => {
+            Kept::Rounded | Kept::Other => {
                 if quoted {
                     return self.phrased(field, text, near);
                 }
@@ -2028,7 +2104,7 @@ impl Lower<'_, '_> {
             self.right(r, |q: Asked| meaning::like(q, value_of(q, field.name@), *how, bits@)),
     )]
     fn like(&self, field: &Field, how: &Kept, bits: &[Bit]) -> Predicate {
-        if lone(bits) && !matches!(how, Kept::Other) {
+        if lone(bits) && !matches!(how, Kept::Rounded) {
             return self.present(field);
         }
         let any = runs(bits);
@@ -2070,7 +2146,9 @@ impl Lower<'_, '_> {
             }
             Kept::Whole(Ty::Text) if any => self.present(field),
             Kept::Whole(Ty::Text | Ty::Unknown) => self.is_like(field, bits, Case::Exact),
-            Kept::Whole(Ty::Version) | Kept::Other => self.asked("wildcard", field, &pattern(bits)),
+            Kept::Whole(Ty::Version) | Kept::Rounded | Kept::Other => {
+                self.asked("wildcard", field, &pattern(bits))
+            }
             // No other type has patterns.
             Kept::Whole(_) | Kept::Stamp => self.never(),
         }
@@ -2132,7 +2210,7 @@ impl Lower<'_, '_> {
         };
         match how {
             Kept::Stamp => return self.never(),
-            Kept::Whole(Ty::Version) | Kept::Words | Kept::Other => {
+            Kept::Whole(Ty::Version) | Kept::Words | Kept::Rounded | Kept::Other => {
                 return self.asked("regexp", field, body);
             }
             Kept::Whole(ty) => {
@@ -2214,14 +2292,14 @@ impl Lower<'_, '_> {
         if every && matches!(how, Kept::Words) {
             return self.a_word(field);
         }
-        if every && !matches!(how, Kept::Other) {
+        if every && !matches!(how, Kept::Rounded) {
             return self.present(field);
         }
         let ty = match how {
             Kept::Wildcard | Kept::Constant => Ty::Text,
             Kept::Whole(ty) => *ty,
             Kept::Stamp => Ty::Time,
-            Kept::Folded | Kept::Words | Kept::Other => {
+            Kept::Folded | Kept::Words | Kept::Rounded | Kept::Other => {
                 return self.asked_range(field, low, high);
             }
         };
@@ -3304,7 +3382,10 @@ fn say(part: &Part, out: &mut Vec<String>) {
         Says::Asks(name, query) => {
             match name {
                 Some(name) => {
-                    add(out, if name.pattern { "fields" } else { "field" }.to_owned());
+                    add(
+                        out,
+                        if name.pattern { "fields" } else { "field" }.to_owned(),
+                    );
                     add(out, name.text.as_str().to_owned());
                 }
                 None => add(out, "alone".to_owned()),

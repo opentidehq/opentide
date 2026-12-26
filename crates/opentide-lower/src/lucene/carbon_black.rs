@@ -23,11 +23,11 @@ use crate::index::Order;
 use crate::kuery::{has_char, odd_network, same};
 #[cfg(verus_keep_ghost)]
 use crate::told::{second, true_when, worth};
+use crate::words::Case;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::Scope;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::meaning::World;
-use crate::words::Case;
 
 /// The type the vendor gives a field.
 #[verus_verify]

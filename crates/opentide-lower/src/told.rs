@@ -26,7 +26,7 @@ use opentide_semantics::json as formal;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::keys::{all_rows, passing, those};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::meaning::{World, over_elements, pred, reply, table, term};
+use opentide_semantics::meaning::{World, over_elements, pred, reply, table, term, visible};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
@@ -444,6 +444,14 @@ pub open spec fn answer(e: Env, name: Text, args: Seq<Value>) -> Value {
     }
 }
 
+/// Whether an argument has this value: the row's visible part, or a term's.
+pub open spec fn argument_gives(w: World, of: means::Argument, at: Scope, v: Value) -> bool {
+    match of {
+        means::Argument::Row => v == Value::Map(visible(at.row)),
+        means::Argument::Term(_, x) => gives(w, x, at, v),
+    }
+}
+
 /// A box that only its arguments decide has the vendor's answer for them.
 pub proof fn lemma_box_gives(w: World, call: means::Opaque, at: Scope, args: Seq<Value>)
     requires
@@ -454,8 +462,7 @@ pub proof fn lemma_box_gives(w: World, call: means::Opaque, at: Scope, args: Seq
         call.holds is None,
         call.args.len() == args.len(),
         forall|i: int|
-            0 <= i < args.len() ==> ((#[trigger] call.args[i]) matches means::Argument::Term(_, x)
-                && gives(w, x, at, args[i])),
+            0 <= i < args.len() ==> argument_gives(w, #[trigger] call.args[i], at, args[i]),
     ensures
         gives(w, means::Term::Opaque(call), at, answer(w.env, call.name, args)),
 {
@@ -469,15 +476,15 @@ pub proof fn lemma_box_gives(w: World, call: means::Opaque, at: Scope, args: Seq
         reveal(term);
         reveal(reply);
         lemma_arguments(w, call.args, here);
-        assert forall|i: int| 0 <= i < args.len() implies (#[trigger] f(i)) is Ok by {
-            assert(call.args[i] is Term);
+        assert forall|i: int| 0 <= i < args.len() implies #[trigger] f(i) == Ok::<Value, Stop>(
+            args[i],
+        ) by {
+            assert(argument_gives(w, call.args[i], at, args[i]));
             assert(alike(here.part(i as nat), at));
         }
         if let Ok(of) = each(args.len(), f) {
             assert forall|i: int| 0 <= i < of.len() implies of[i] == args[i] by {
                 assert(f(i) == Ok::<Value, Stop>(of[i]));
-                assert(call.args[i] is Term);
-                assert(alike(here.part(i as nat), at));
             }
             assert(of =~= args);
             let plain = means::Opaque { args: Seq::empty(), ..call };
@@ -1136,6 +1143,84 @@ pub proof fn lemma_box_of(
     lemma_asks_worth(w, x, name, args, at, values);
     lemma_truth_tells(w, x, at, answer(w.env, name, values));
     lemma_settle_tells(w, of, at, says_so(w.env, name, values));
+}
+
+/// Whether a term asks a call of the event, each column by its name, and then of
+/// these terms, which nothing but its arguments decides.
+pub open spec fn asks_of_event(x: means::Term, name: Seq<char>, args: Seq<Term>) -> bool {
+    &&& x matches means::Term::Opaque(call)
+    &&& call.name == name
+    &&& call.reads is Args
+    &&& call.repeats is Always
+    &&& call.on_failure == Some(OnFailure::Missing)
+    &&& call.holds is None
+    &&& call.args.len() == args.len() + 1
+    &&& call.args[0] is Row
+    &&& forall|i: int|
+        0 <= i < args.len() && plainly((#[trigger] args[i]).formal()) ==> (call.args[i
+            + 1] matches means::Argument::Term(None, t) && says_term(args[i].formal(), t))
+}
+
+/// Whether a predicate is a settled box of the event and these terms.
+pub open spec fn box_of_event(p: means::Predicate, name: Text, args: Seq<Term>) -> bool {
+    p matches means::Predicate::Settle(of) && (*of matches means::Predicate::Truth(x)
+        && asks_of_event(x, name, args))
+}
+
+/// Whether each term has its value.
+pub open spec fn each_worth(w: World, terms: Seq<Term>, at: Scope, values: Seq<Value>) -> bool {
+    &&& terms.len() == values.len()
+    &&& forall|i: int|
+        0 <= i < terms.len() ==> plainly((#[trigger] terms[i]).formal()) && worth(
+            w,
+            terms[i],
+            at,
+            values[i],
+        )
+}
+
+/// What a box of the event is given: the row's columns by their names, and then
+/// the values.
+pub open spec fn of_event(row: Record, values: Seq<Value>) -> Seq<Value> {
+    seq![Value::Map(visible(row))] + values
+}
+
+/// Such a box holds where the vendor says so of the event and the values.
+pub proof fn lemma_box_of_event(
+    w: World,
+    at: Scope,
+    p: means::Predicate,
+    name: Text,
+    args: Seq<Term>,
+    values: Seq<Value>,
+)
+    requires
+        admits(w.module, w.env),
+        box_of_event(p, name, args),
+        each_worth(w, args, at, values),
+    ensures
+        tells(w, p, at, says_so(w.env, name, of_event(at.row, values))),
+{
+    let of = *p->Settle_0;
+    let x = of->Truth_0;
+    let call = x->Opaque_0;
+    let all = of_event(at.row, values);
+    assert forall|i: int| 0 <= i < all.len() implies argument_gives(
+        w,
+        #[trigger] call.args[i],
+        at,
+        all[i],
+    ) by {
+        if i > 0 {
+            let k = i - 1;
+            assert(plainly(args[k].formal()));
+            assert(worth(w, args[k], at, values[k]));
+            assert(call.args[k + 1] == call.args[i]);
+        }
+    }
+    lemma_box_gives(w, call, at, all);
+    lemma_truth_tells(w, x, at, answer(w.env, name, all));
+    lemma_settle_tells(w, of, at, says_so(w.env, name, all));
 }
 
 /// A text the query writes is worth itself.
