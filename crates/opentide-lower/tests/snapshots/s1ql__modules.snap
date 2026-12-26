@@ -484,3 +484,7 @@ geo_ip_country(src.ip.address) = 'RU'
 ## a-literal-before-a-field
 '443' = dst.port.number and 80 < dst.port.number
 {"alert":null,"language":"s1ql","mir":"1.0","plans":{"main":{"at":[0,48],"input":{"name":"events","node":"source"},"node":"filter","where":{"all":[{"at":[0,23],"missing":false,"op":"eq","test":{"at":[8,23],"field":"dst.port.number"},"values":[{"at":[0,5],"const":443}]},{"at":[28,48],"missing":false,"op":"gt","test":{"at":[33,48],"field":"dst.port.number"},"values":[{"at":[28,30],"const":80}]}],"at":[0,48]}}},"profile":"s1ql/1"}
+
+## the host fails on a regular expression that is not read
+b matches '\\p{Greek}+' or a = 'k'
+{"alert":null,"language":"s1ql","mir":"1.0","plans":{"main":{"at":[0,34],"input":{"name":"events","node":"source"},"node":"filter","where":{"any":[{"at":[0,23],"missing":false,"op":"eq","test":{"args":[{"at":[0,1],"field":"b"},{"at":[10,23],"const":"\\p{Greek}+"},["case",{"id":"s1ql:fold","open":[{"const":"ascii"},{"const":"simple"}],"reason":"The documentation says the operator ignores letter case and does not say which case folding: of ASCII letters, or of Unicode."}],["dialect",{"const":"java"}],["span",{"const":"part"}]],"box":"regex","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"},"values":[{"const":true}]},{"at":[27,34],"missing":false,"op":"eq","test":{"at":[27,28],"field":"a"},"values":[{"at":[31,34],"const":"k"}]}],"at":[0,34]}}},"profile":"s1ql/1"}
