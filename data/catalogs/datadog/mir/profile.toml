@@ -60,7 +60,7 @@ source = 'https://docs.datadoghq.com/logs/explorer/search_syntax/'
 
 [[answer]]
 to = 'fields'
-says = "`@a.b` is an attribute, read into maps at the dots. A bare key is a reserved attribute or a tag. `tags` is the list of an event's tags. `#name` is a calculated field. Free text reads `message`, `@title`, `@error.message` and `@error.stack`; `*:` reads every value: the page says every attribute and the message. Whether tags are among them is open: they are read, or what the message has is found and Datadog is asked of the rest. A template variable (`$x`, `{{x}}`) is not expanded: opentide sends the query as written."
+says = "`@a.b` is an attribute, read into maps at the dots. A bare key is a reserved attribute or a tag. `tags` is the list of an event's tags, each as `key:value`, also when the tag is a column of its own, so a search for `env\\:prod` finds it there. `#name` is a calculated field. Free text reads `message`, `@title`, `@error.message` and `@error.stack`; `*:` reads every value: the page says every attribute and the message. Whether tags are among them is open: they are read, or what the message has is found and Datadog is asked of the rest. A template variable (`$x`, `{{x}}`) is not expanded: opentide sends the query as written."
 status = 'documented'
 source = 'https://docs.datadoghq.com/logs/explorer/search_syntax/'
 

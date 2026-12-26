@@ -4413,5 +4413,44 @@
     }
    }
   }
+ },
+ {
+  "name": "star_field_reads_a_tag_in_the_list_of_tags",
+  "query": "*:env\\:prod",
+  "covers": [
+   "syntax::all_attributes",
+   "text::all_attributes"
+  ],
+  "says": "hand",
+  "source": "the profile's answer to fields: the list of tags holds each tag as key:value",
+  "with": {
+   "surface": "search"
+  },
+  "events": [
+   {
+    "fields": {
+     "env": "prod",
+     "tags": [
+      "env:prod"
+     ]
+    }
+   },
+   {
+    "fields": {
+     "env": "test",
+     "tags": [
+      "env:test"
+     ]
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ],
+  "environment": {
+   "open": {
+    "datadog:full_text_tags": 0
+   }
+  }
  }
 ]
