@@ -11,9 +11,7 @@
 
 use std::fmt::Write as _;
 
-use opentide_kql::ast::ParsePart;
-
-use super::name_of;
+use super::tree::Piece;
 use super::types::Type;
 use crate::form::{Choice, Op, Predicate, Term, int};
 use crate::words::{Case, Dialect, Span, Truth};
@@ -26,13 +24,7 @@ pub(super) struct Written {
 }
 
 /// The pattern of some parts; `None` for one nobody can write.
-pub(super) fn pattern(
-    parts: &[ParsePart],
-    raw: bool,
-    flags: Option<&str>,
-    named: impl Fn(&str) -> Type,
-) -> Option<Written> {
-    let flags = flags.unwrap_or_default();
+pub(super) fn pattern(parts: &[Piece], raw: bool, flags: &str) -> Option<Written> {
     if flags.contains('U') || flags.contains('m') {
         return None;
     }
@@ -41,17 +33,15 @@ pub(super) fn pattern(
     let mut skips = false;
     for (n, part) in parts.iter().enumerate() {
         match part {
-            ParsePart::ParsePiece(of) => {
-                let token = of.piece()?;
-                if token.text() == "*" {
-                    text.push_str(".*?");
-                    skips = true;
-                    continue;
-                }
+            Piece::Skip => {
+                text.push_str(".*?");
+                skips = true;
+                continue;
+            }
+            Piece::Text(piece) => {
                 if n == 0 {
                     text.push_str(".*?");
                 }
-                let piece = opentide_kql::string_token_value(token.text());
                 if raw {
                     // A group of its own would move the numbers of the others.
                     if piece.replace("(?:", "").replace("\\(", "").contains('(') {
@@ -59,12 +49,10 @@ pub(super) fn pattern(
                     }
                     let _ = write!(text, "(?:{piece})");
                 } else {
-                    escape(&piece, &mut text);
+                    escape(piece, &mut text);
                 }
             }
-            ParsePart::ParseColumn(of) => {
-                let ty = of.r#type().and_then(|t| t.name());
-                let ty = ty.map_or(Type::Str, |t| named(t.text()));
+            Piece::Column(name, ty, _) => {
                 text.push_str(match ty {
                     Type::Str => "(.*?)",
                     Type::Int | Type::Long => r"\s*([-+]?[0-9]+)",
@@ -74,8 +62,9 @@ pub(super) fn pattern(
                     Type::Guid => r"\s*([-0-9A-Fa-f]{32,36})",
                     Type::Span | Type::Dyn | Type::Unknown => return None,
                 });
-                columns.push((name_of(&of.name()?), ty));
+                columns.push((name.clone(), *ty));
             }
+            Piece::Unread => return None,
         }
         skips = false;
     }
@@ -93,9 +82,11 @@ pub(super) fn pattern(
     })
 }
 
+/// A text as a pattern of itself. `<` and `>` stand as they are: `\<` is the start
+/// of a word to some, so a module's pattern has none.
 fn escape(of: &str, out: &mut String) {
     for c in of.chars() {
-        if c.is_ascii_punctuation() && c != '_' {
+        if c.is_ascii_punctuation() && !matches!(c, '_' | '<' | '>') {
             out.push('\\');
         }
         out.push(c);

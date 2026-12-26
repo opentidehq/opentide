@@ -1,0 +1,1 @@
+- **`opentide validate` refuses an empty text in a Falco exception** ([#5458](https://github.com/opentidehq/opentide/issues/5458)). Falco does not load a rule with one ("Value must be non-empty"). An empty value under `in`, `pmatch` or `intersects` passed before.

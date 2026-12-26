@@ -312,6 +312,17 @@ version = "0.0.0-1"
     }
 
     #[test]
+    fn a_crate_with_no_proof_is_shipped_unless_it_says_not() {
+        let entries = "unverified = [\n\
+                       { crate = \"c\", rule = 1, reason = \"x\" },\n\
+                       { crate = \"d\", rule = 1, reason = \"x\", shipped = false },\n\
+                       ]\n\n[verusfmt]";
+        let pin = Pin::parse(&PIN.replace("\n[verusfmt]", entries)).unwrap();
+        let shipped: Vec<_> = pin.crates.unverified.iter().map(|e| e.shipped).collect();
+        assert_eq!(shipped, [true, false]);
+    }
+
+    #[test]
     fn agreeing_pin_manifest_and_crates_pass() {
         let pin = Pin::parse(PIN).unwrap();
         assert_eq!(
