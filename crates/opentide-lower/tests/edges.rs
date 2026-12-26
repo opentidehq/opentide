@@ -4,14 +4,17 @@
 #![expect(clippy::unwrap_used, reason = "a test")]
 
 use std::sync::LazyLock;
+use std::time::Duration;
 
 use opentide_core::ByteSpan;
 use opentide_exabeam::Profile as Surface;
+use opentide_lower::alert::{Alert, Schedule, Setting, Unit, When};
 use opentide_lower::exabeam;
-use opentide_lower::form::Plan;
+use opentide_lower::form::{Plan, Why};
 use opentide_lower::language::{self, Given};
 use opentide_lower::profile::{Lowers, Profile, unnamed_open};
 use opentide_lower::session::{LeftOut, Lowered, Refused, Session};
+use opentide_lower::words::{Depends, OnFailure, Repeats};
 use opentide_mir::read_text;
 
 static PROFILE: LazyLock<Profile> = LazyLock::new(|| {
@@ -269,4 +272,69 @@ fn an_exabeam_stage_that_is_not_lowered_is_a_box_with_its_text() {
         written.contains(r#"{"const":"SELECT DISTINCT *"}"#),
         "{written}"
     );
+}
+
+#[test]
+fn a_box_row_gives_its_box_what_it_says() {
+    let boxed = |signature: &str| {
+        let text = format!(
+            "profile = \"toy/1\"\nlanguage = \"toy\"\n\n[[row]]\nof = \"function\"\n\
+             names = [\"f\"]\nbox = {{ {signature} }}\nstatus = \"open\"\nsource = \"a page\"\n"
+        );
+        let profile = Profile::read(&[&text]).unwrap();
+        let Lowers::Box(of) = &profile.row("function", "f").unwrap().lowers else {
+            panic!("no box: {signature}");
+        };
+        let of = of.of("f", Vec::new());
+        (of.why, of.reads, of.same_answer, of.on_failure)
+    };
+    let (why, reads, same, fails) =
+        boxed(r#"why = "dynamic", reads = "group", same_answer = "run", on_failure = "drop""#);
+    assert_eq!(why, Why::Dynamic);
+    assert!(matches!(reads, Some(Depends::Group)));
+    assert!(matches!(same, Some(Repeats::Run)));
+    assert!(matches!(fails, Some(OnFailure::Drop)));
+    let (why, reads, same, fails) =
+        boxed(r#"why = "closed", reads = "table", on_failure = "fail""#);
+    assert_eq!(why, Why::Closed);
+    assert!(matches!(reads, Some(Depends::Table)));
+    assert!(same.is_none());
+    assert!(matches!(fails, Some(OnFailure::Fail)));
+}
+
+#[test]
+fn an_alert_level_of_the_session_is_written_into_its_module() {
+    let written = |alert: Option<Alert>| {
+        let mut session = Session::new(&PROFILE, "q");
+        if let Some(alert) = alert {
+            session.alert(alert);
+        }
+        session.finish(source()).unwrap().module.write()
+    };
+    let every = When::Every(Setting::rule(Duration::from_secs(300)));
+    let alert = Alert {
+        schedule: Schedule::new(every, Some(Setting::rule(Duration::from_secs(600)))),
+        active: Vec::new(),
+        unit: Unit::Row,
+        trigger: None,
+        cap: None,
+        dedup: None,
+        consumes: None,
+        suppression: None,
+        guardrails: Vec::new(),
+        payload: Vec::new(),
+    };
+    assert!(!written(None).contains(r#""alert":{"#));
+    let module = written(Some(alert));
+    assert!(module.contains(r#""alert":{"#), "{module}");
+}
+
+/// A filter in a statement matches words, so the module says how text is cut.
+#[test]
+fn an_exabeam_search_with_a_pipe_declares_how_its_filter_cuts_text() {
+    let lowered = exabeam::lower(r#"user:WLD("a*") | SELECT DISTINCT *"#, Surface::Search).unwrap();
+    assert_eq!(lowered.gave_up, None);
+    let written = lowered.module.write();
+    assert!(written.contains(r#""tokenizers":"#), "{written}");
+    assert!(written.contains("exabeam_joined"), "{written}");
 }
