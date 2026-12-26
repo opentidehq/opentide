@@ -848,6 +848,9 @@ impl Lower<'_, '_> {
         if scan::has(term, '~') || scan::has(term, '^') {
             return self.boxed("~", Why::Closed, at);
         }
+        if scan::crossed(term) {
+            return self.boxed("&&", Why::Closed, at);
+        }
         if !scan::has(term, '!') {
             return self.term(term, phrase, at);
         }
@@ -907,6 +910,8 @@ pub open spec fn by_words(q: Asked, of: Searched, term: Seq<Letter>, case: Case)
 pub open spec fn free_of(q: Asked, term: Seq<Letter>, phrase: bool, at: ByteSpan) -> bool {
     if meaning::has(term, '~') || meaning::has(term, '^') {
         meaning::unsaid(q, "~"@, at)
+    } else if meaning::crossed(term) {
+        meaning::unsaid(q, "&&"@, at)
     } else if !meaning::has(term, '!') {
         meaning::has_term(q, term, phrase)
     } else if meaning::one_bang(term) {

@@ -189,6 +189,15 @@ pub fn twice(of: &[Letter], c: char) -> bool {
     false
 }
 
+/// Whether it has `&&` and also `**` or `?`.
+#[verus_spec(r =>
+    ensures
+        r == meaning::crossed(of@),
+)]
+pub fn crossed(of: &[Letter]) -> bool {
+    twice(of, '&') && (twice(of, '*') || has(of, '?'))
+}
+
 /// Whether it has a wildcard.
 #[verus_spec(r =>
     ensures

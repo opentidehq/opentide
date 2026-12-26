@@ -500,3 +500,15 @@ foo\-bar*
 ## wildcard_without_a_word_beside_its_separator
 *\-*
 {"alert":null,"language":"datadog","mir":"1.0","plans":{"main":{"at":[0,4],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,4],"id":"datadog:wildcard_separators","open":[{"as":"string","at":[0,4],"case":"simple","missing":false,"op":"glob","test":{"all":true,"args":[{"at":[0,4],"field":"message"}],"at":[0,4],"call":"capture","case":"exact","dialect":"pcre","lists":"each","pattern":"(?:[\\p{L}\\p{M}\\p{N}_]|(?<=[\\p{L}\\p{M}])[.:'’·](?=[\\p{L}\\p{M}])|(?<=\\p{Nd})[.,;'’](?=\\p{Nd}))+"},"values":[{"at":[0,4],"const":"*-*"}],"wildcards":"*?"},{"as":"string","at":[0,4],"case":"simple","missing":false,"op":"glob","test":{"all":true,"args":[{"at":[0,4],"field":"message"}],"at":[0,4],"call":"capture","case":"exact","dialect":"pcre","lists":"each","pattern":"(?:[\\p{L}\\p{M}\\p{N}_]|(?<=[\\p{L}\\p{M}])[.:'’·](?=[\\p{L}\\p{M}])|(?<=\\p{Nd})[.,;'’](?=\\p{Nd}))+"},"values":[{"at":[0,4],"const":"*-*"}],"wildcards":"*?"},{"as":"string","at":[0,4],"case":"simple","missing":false,"op":"glob","test":{"at":[0,4],"field":"message"},"values":[{"at":[0,4],"const":"**-**"}],"wildcards":"*?"},{"as":"string","at":[0,4],"case":"simple","missing":false,"op":"glob","test":{"all":true,"args":[{"at":[0,4],"field":"message"}],"at":[0,4],"call":"capture","case":"exact","dialect":"pcre","lists":"each","pattern":"(?:[\\p{L}\\p{M}\\p{N}_]|(?<=[\\p{L}\\p{M}])[.:'’·](?=[\\p{L}\\p{M}])|(?<=\\p{Nd})[.,;'’](?=\\p{Nd}))+"},"values":[{"at":[0,4],"const":"*-*"}],"wildcards":"*?"}],"reason":"A wildcard term that holds a separator of words may be a pattern of one word, which then finds nothing, or be cut into words that follow each other, as the page says of a query, or ask for those words wherever they are, or match across the message."}}},"profile":"datadog/1"}
+
+## both_words_beside_two_stars_is_a_box
+a**b&&c
+{"alert":null,"language":"datadog","mir":"1.0","plans":{"main":{"at":[0,7],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,7],"settle":{"truth":{"args":[{"row":true},{"at":[0,7],"const":"a**b&&c"}],"at":[0,7],"box":"&&","on_failure":"missing","reads":"args","same_answer":"always","why":"closed"}}}}},"profile":"datadog/1"}
+
+## both_words_beside_a_question_mark_is_a_box
+te?t&&x
+{"alert":null,"language":"datadog","mir":"1.0","plans":{"main":{"at":[0,7],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,7],"settle":{"truth":{"args":[{"row":true},{"at":[0,7],"const":"te?t&&x"}],"at":[0,7],"box":"&&","on_failure":"missing","reads":"args","same_answer":"always","why":"closed"}}}}},"profile":"datadog/1"}
+
+## both_words_beside_two_stars_in_a_value_is_a_box
+*:a**b&&c
+{"alert":null,"language":"datadog","mir":"1.0","plans":{"main":{"at":[0,9],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,9],"settle":{"truth":{"args":[{"row":true},{"at":[0,9],"const":"*:a**b&&c"},{"at":[0,9],"const":"$*"}],"at":[0,9],"box":"value","on_failure":"missing","reads":"args","same_answer":"always","why":"closed"}}}}},"profile":"datadog/1"}

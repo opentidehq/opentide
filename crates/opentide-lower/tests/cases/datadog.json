@@ -4202,5 +4202,108 @@
     "datadog:wildcard_separators": 3
    }
   }
+ },
+ {
+  "name": "both_words_beside_two_stars_is_a_box",
+  "query": "a**b&&c",
+  "covers": [
+   "text::wildcard",
+   "operator::&&",
+   "operator::**"
+  ],
+  "says": "hand",
+  "source": "the profile's rows",
+  "events": [
+   {
+    "fields": {
+     "message": "c a b"
+    }
+   },
+   {
+    "fields": {
+     "message": "nothing"
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "b"
+  ],
+  "environment": {
+   "boxes": {
+    "&&": {
+     "else": true
+    }
+   }
+  }
+ },
+ {
+  "name": "both_words_beside_a_question_mark_is_a_box",
+  "query": "te?t&&x",
+  "covers": [
+   "text::wildcard",
+   "operator::&&",
+   "operator::?"
+  ],
+  "says": "hand",
+  "source": "the profile's rows",
+  "events": [
+   {
+    "fields": {
+     "message": "x test"
+    }
+   },
+   {
+    "fields": {
+     "message": "nothing"
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "b"
+  ],
+  "environment": {
+   "boxes": {
+    "&&": {
+     "else": true
+    }
+   }
+  }
+ },
+ {
+  "name": "both_words_beside_two_stars_in_a_value_is_a_box",
+  "query": "*:a**b&&c",
+  "covers": [
+   "text::wildcard",
+   "operator::&&",
+   "operator::**",
+   "syntax::all_attributes"
+  ],
+  "says": "hand",
+  "source": "the profile's rows",
+  "events": [
+   {
+    "fields": {
+     "@x": "c a b"
+    }
+   },
+   {
+    "fields": {
+     "@x": "nothing"
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "b"
+  ],
+  "environment": {
+   "boxes": {
+    "value": {
+     "else": true
+    }
+   }
+  }
  }
 ]

@@ -187,6 +187,12 @@ pub open spec fn twice(of: Seq<Letter>, c: char) -> bool {
         0 < i < of.len() && of[i - 1] == Letter::Plain(c) && #[trigger] of[i] == Letter::Plain(c)
 }
 
+/// Whether a term asks for both words with `&&` and has `**` or `?` as well. No
+/// page says what the two find together.
+pub open spec fn crossed(of: Seq<Letter>) -> bool {
+    twice(of, '&') && (twice(of, '*') || has(of, '?'))
+}
+
 /// Whether it has a wildcard.
 pub open spec fn wild(of: Seq<Letter>) -> bool {
     has(of, '*') || has(of, '?')
@@ -825,6 +831,8 @@ pub open spec fn free_letters(q: Asked, term: Seq<Letter>, at: ByteSpan) -> bool
     let term = unglued(q, term);
     if has(term, '~') || has(term, '^') {
         unsaid(q, "~"@, at)
+    } else if crossed(term) {
+        unsaid(q, "&&"@, at)
     } else if !self::has(term, '!') {
         has_term(q, term, phrase)
     } else if one_bang(term) {
@@ -889,7 +897,10 @@ pub open spec fn leaf(field: Option<Text>, term: Seq<Letter>) -> Leaf {
     if starred(term) {
         Leaf::Presence
     } else if has(term, '~') || has(term, '^') || (has(term, ':') && field != Some("tags"@)) || (
-    term.len() > 0 && (term[0] == Letter::Plain('-') || term[0] == Letter::Plain('!'))) {
+    term.len() > 0 && (term[0] == Letter::Plain('-') || term[0] == Letter::Plain('!'))) || (crossed(
+        term,
+    ) && (field is None || field == Some("message"@))) {
+        // The last is what searches words: `*:` and `message:`.
         Leaf::Odd
     } else if has(term, '!') {
         Leaf::Bang

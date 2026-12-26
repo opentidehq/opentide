@@ -555,8 +555,18 @@ pub fn leaf(name: Option<&str>, term: &[Letter]) -> Leaf {
         Some(name) => same(name, "tags"),
         None => false,
     };
+    // `*:` and `message:` may search words.
+    let words = match name {
+        Some(name) => same(name, "message"),
+        None => true,
+    };
     let first = !term.is_empty() && matches!(term[0], Letter::Plain('-' | '!'));
-    if scan::has(term, '~') || scan::has(term, '^') || (scan::has(term, ':') && !tags) || first {
+    if scan::has(term, '~')
+        || scan::has(term, '^')
+        || (scan::has(term, ':') && !tags)
+        || first
+        || (words && scan::crossed(term))
+    {
         Leaf::Odd
     } else if scan::has(term, '!') {
         Leaf::Bang
