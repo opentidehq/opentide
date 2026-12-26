@@ -253,12 +253,12 @@ pub open spec fn tangent(x: real) -> Told {
 pub open spec fn angle_of(x: real, y: real) -> Told {
     Told {
         below: |a: real|
-            a <= 0real || (a <= 4real && at_angle(
+            a <= 0real || (a <= 3.5real && at_angle(
                 a,
                 |p: Point| p.up >= 0real && y * p.across >= x * p.up,
             )),
         above: |b: real|
-            b >= 4real || (b > 0real && at_angle(
+            b >= 3.5real || (b > 0real && at_angle(
                 b,
                 |p: Point| p.up <= 0real || y * p.across <= x * p.up,
             )),
@@ -266,19 +266,19 @@ pub open spec fn angle_of(x: real, y: real) -> Told {
 }
 
 /// `by` times the angle from 0 to pi/2 whose tangent has the square `u / v`,
-/// for `u` and `v` from 0 on that are not both 0; `by` is above 0. Up to 2,
+/// for `u` and `v` from 0 on that are not both 0; `by` is above 0. Up to 7/4,
 /// which is between pi/2 and pi, `a` is at most the angle when its cosine is
 /// not below 0 and the square of its tangent at most `u / v`.
 pub open spec fn steep(by: real, u: real, v: real) -> Told {
     Told {
         below: |a: real|
-            a <= 0real || (a <= 2real * by && at_angle(
+            a <= 0real || (a <= 1.75real * by && at_angle(
                 a / by,
                 |p: Point|
                     p.across >= 0real && p.up * p.up * v <= p.across * p.across * u,
             )),
         above: |b: real|
-            b >= 2real * by || (b > 0real && at_angle(
+            b >= 1.75real * by || (b > 0real && at_angle(
                 b / by,
                 |p: Point|
                     p.across <= 0real || p.up * p.up * v >= p.across * p.across * u,
