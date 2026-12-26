@@ -628,7 +628,9 @@ mod tests {
         // A receiver is shared only when neither it nor its type lets it change.
         for receiver in ["&mut self", "mut self", "self: &mut Self"] {
             assert_eq!(
-                beside(&format!("impl Held {{ fn f({receiver}) {{ self.at = 3; }} }}")),
+                beside(&format!(
+                    "impl Held {{ fn f({receiver}) {{ self.at = 3; }} }}"
+                )),
                 ["`Held::f` may change `at` of `Held`"],
                 "{receiver}"
             );
@@ -750,10 +752,7 @@ mod tests {
                  which builds it with no proof: write the impl under `#[verus_verify]`"
             )
         };
-        assert_eq!(
-            found(&[("x.rs", text)]),
-            [said(4, "End"), said(2, "Held")]
-        );
+        assert_eq!(found(&[("x.rs", text)]), [said(4, "End"), said(2, "Held")]);
     }
 
     #[test]

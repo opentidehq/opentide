@@ -1120,8 +1120,10 @@ esac
         assert_eq!(outcome.problems, Vec::<String>::new());
         assert_eq!(
             outcome.report,
-            ["whether each pending issue is open is not known: ask GitHub for #6: gh: Server \
-              Error (HTTP 502)"]
+            [
+                "whether each pending issue is open is not known: ask GitHub for #6: gh: Server \
+              Error (HTTP 502)"
+            ]
         );
     }
 
