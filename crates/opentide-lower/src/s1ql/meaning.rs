@@ -1203,15 +1203,7 @@ pub open spec fn made(q: Asked, of: Part) -> Value
             f,
             name@,
             args@,
-            Seq::new(
-                args@.len(),
-                |i: int|
-                    if 0 <= i < args.len() {
-                        computed(q.env, kind_of(args[i]), kept(q, args[i]))
-                    } else {
-                        Value::Missing
-                    },
-            ),
+            arguments(q, of),
             if args.len() == 2 {
                 kept(q, args[0])
             } else {
@@ -1235,6 +1227,24 @@ pub open spec fn made(q: Asked, of: Part) -> Value
         Says::Other(form) => unsaid(q, form_name(form), at),
         // A condition.
         _ => Value::Missing,
+    }
+}
+
+/// The values that the arguments of a call are computed with.
+pub open spec fn arguments(q: Asked, of: Part) -> Seq<Value>
+    decreases of, 0nat, 0nat,
+{
+    match of.says {
+        Says::Call(_, _, args) => Seq::new(
+            args@.len(),
+            |i: int|
+                if 0 <= i < args.len() {
+                    computed(q.env, kind_of(args[i]), kept(q, args[i]))
+                } else {
+                    Value::Missing
+                },
+        ),
+        _ => Seq::empty(),
     }
 }
 
@@ -1283,9 +1293,9 @@ pub open spec fn holds(q: Asked, of: Part, alone: bool) -> bool
     let at = of.at;
     match of.says {
         Says::All(parts) => forall|i: int|
-            0 <= i < parts.len() ==> #[trigger] holds(q, parts[i], alone),
+            0 <= i < parts@.len() ==> holds(q, #[trigger] parts@[i], alone),
         Says::Any(parts) => exists|i: int|
-            0 <= i < parts.len() && #[trigger] holds(q, parts[i], alone),
+            0 <= i < parts@.len() && holds(q, #[trigger] parts@[i], alone),
         Says::Not(of) => !holds(q, *of, alone),
         Says::Compare(of, sign, with) => {
             let v = match with {

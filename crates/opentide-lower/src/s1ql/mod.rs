@@ -6,8 +6,10 @@
 //! tree and share the filter's expressions (`expr`), and each has a profile of
 //! its own, which `data/catalogs/s1ql/mir/` writes.
 //!
-//! Verus: out of scope (rule 4): the lowering is driven from `rowan` trees, and
-//! what it gives is what `crate::seal`, which is proved, lets through
+//! What is proved: the module of a rule body's filter (`alerting`) gives an event
+//! exactly when the filter holds for it, as `meaning` defines that, where the module
+//! is the draft as it was made. The rest is driven from `rowan` trees, and what it
+//! gives is what `crate::seal`, which is proved, lets through.
 
 mod arithmetic;
 mod arrays;
@@ -36,9 +38,13 @@ use opentide_parse::ast::AstNode;
 use opentide_s1ql::reading::{self, Against, Literal, Part, Says, Sign};
 use opentide_s1ql::{SyntaxKind, SyntaxNode, ast};
 #[cfg(verus_keep_ghost)]
+use opentide_semantics::canonical::member;
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::env::{Scope, Stop, Table};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::formed::admits;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::json as formal;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::meaning::{World, table};
 #[cfg(verus_keep_ghost)]
@@ -48,11 +54,15 @@ use opentide_semantics::value::Record;
 use vstd::prelude::*;
 
 use crate::form::Plan;
+#[cfg(verus_keep_ghost)]
+use crate::form::Value as _;
+#[cfg(verus_keep_ghost)]
+use crate::made::{lemma_dressed_plan, module_says, says_plan};
 use crate::profile::{Profile, Wrong};
 use crate::seal::Connective;
 use crate::session::{Lowered, Refused, Session};
 #[cfg(verus_keep_ghost)]
-use crate::told::kept;
+use crate::told::{kept, lemma_filter_tells, tells, true_when};
 #[cfg(verus_keep_ghost)]
 use crate::words::Clock;
 
@@ -62,6 +72,7 @@ use kind::Kind;
 use meaning::{Asked, holds, steady};
 
 /// The source of a rule or a hunt that names none.
+#[verus_verify]
 const SOURCE: &str = "events";
 
 /// A profile's own text and the texts it shares, each with the header that
@@ -199,13 +210,20 @@ spec fn reads_all(p: means::Plan) -> bool {
         == means::Choice::Set(Clock::Time) && window is Run
 }
 
+/// One plan is found by its name.
+proof fn lemma_one_plan(name: Seq<char>, of: formal::Json)
+    ensures
+        member(seq![(name, of)], name) == Some(of),
+{
+    reveal_with_fuel(member, 2);
+}
+
 } // verus!
 
 /// The module of a filter that is read: the events that meet it.
-#[verus_verify(external_body)]
 #[verus_spec(r =>
     ensures
-        r matches Ok(it) ==> it.as_drafted && s.named().len() == 0 ==> {
+        r matches Ok(it) ==> it.as_drafted && it.unread@.len() == 0 && s.named().len() == 0 ==> {
             &&& it.module@.plans.dom().contains("main"@)
             &&& keeps(it.module@.plans["main"@], query, *part)
         },
@@ -218,10 +236,43 @@ fn alerting(s: Session<'_>, query: &str, part: &Part) -> Result<Lowered, Refused
     };
     let meets = lower.holds(part, true);
     let at = s.place(part.at);
-    let main = Plan::source(&[SOURCE.to_owned()])
-        .filter(meets)
-        .at(at, s.via());
-    s.finish_boxing(main)
+    let names = [SOURCE.to_owned()];
+    let source = Plan::source(&names);
+    proof_decl! { let ghost (given, read, condition) = (names@, source.formal(), meets); }
+    let filtered = source.filter(meets);
+    proof_decl! { let ghost node = filtered.formal(); }
+    let main = filtered.at(at, s.via());
+    proof_decl! { let ghost (named, written) = (s.named(), main.formal()); }
+    let r = s.finish_boxing(main);
+    proof! {
+        if r is Ok && r->Ok_0.as_drafted && r->Ok_0.unread@.len() == 0 && named.len() == 0 {
+            let module = r->Ok_0.module@;
+            assert(named.push(("main"@, written)) =~= seq![("main"@, written)]);
+            lemma_one_plan("main"@, written);
+            assert(module_says(module, seq![("main"@, written)]));
+            assert(module.plans.dom().contains("main"@));
+            let p = module.plans["main"@];
+            assert(says_plan(written, p));
+            lemma_dressed_plan(written, node, p);
+            let input = *p->Filter_input;
+            assert(says_plan(read, input));
+            assert(given.map_values(|n: String| n@) =~= seq!["events"@]);
+            assert(reads_all(input));
+            assert forall|w: World, here: Scope| admits(w.module, w.env) && steady(w.env) implies #[trigger] table(w, p, here) == match table(w, input, here.part(0)) {
+                Err(stop) => Err(stop),
+                Ok(rows) => Ok::<Table, Stop>(kept(rows, |row: Record| holds(asked_of(w, query, row), *part, true))),
+            } by {
+                let hold = |row: Record| holds(asked_of(w, query, row), *part, true);
+                assert forall|scope: Scope| #[trigger] tells(w, p->Filter_condition, scope, hold(scope.row)) by {
+                    let q = asked_of(w, query, scope.row);
+                    assert(lower.fits(q, w, scope));
+                    assert(true_when(w, condition, scope, holds(q, *part, true)));
+                }
+                lemma_filter_tells(w, p, here, hold);
+            }
+        }
+    }
+    r
 }
 
 /// Tells the session the parts of a filter that match nothing whatever the event has,
