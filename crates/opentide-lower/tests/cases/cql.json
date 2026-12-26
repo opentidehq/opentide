@@ -16874,5 +16874,138 @@
     "$$x": 2
    }
   ]
+ },
+ {
+  "name": "the flags of a field named in backticks",
+  "query": "bitfield:extractFlags(field=\"`f`\", output=[[0,a]]) | table([f, a])",
+  "covers": [
+   "function::bitfield:extractFlags"
+  ],
+  "says": "hand",
+  "source": "backticks quote a name and are no part of it; https://library.humio.com/crowdstrike-query-language/syntax-array.html. The flags are not read by that name, so it is a box",
+  "events": [
+   {
+    "fields": {
+     "f": "1"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "f": "1",
+    "a": "?"
+   }
+  ],
+  "environment": {
+   "boxes": {
+    "bitfield:extractFlags": {
+     "else": {
+      "a": "?"
+     }
+    }
+   }
+  }
+ },
+ {
+  "name": "parseFixedWidth() writes a column whose name begins with a dollar",
+  "query": "parseFixedWidth(field=x, columns=[\"$a\", b], widths=[1,1]) | table([\"$a\", b])",
+  "covers": [
+   "function::parseFixedWidth"
+  ],
+  "says": "hand",
+  "source": "a column is a field of that name, and a module writes the name `$a` as `$$a`; https://library.humio.com/crowdstrike-query-language/functions-parsefixedwidth.html",
+  "events": [
+   {
+    "fields": {
+     "x": "12"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "$$a": "1",
+    "b": "2"
+   }
+  ]
+ },
+ {
+  "name": "a parameter as a field whose name is in backticks",
+  "query": "beta:param(parameter=p, as=\"`x`\") | table([x])",
+  "covers": [
+   "function::beta:param"
+  ],
+  "says": "hand",
+  "source": "backticks quote a name and are no part of it; https://library.humio.com/crowdstrike-query-language/functions-beta-param.html",
+  "events": [
+   {
+    "fields": {}
+   }
+  ],
+  "rows": [
+   {
+    "x": "v"
+   }
+  ],
+  "environment": {
+   "open": {
+    "cql:parameter_value": {
+     "value": "v"
+    }
+   }
+  }
+ },
+ {
+  "name": "a parameter as a field whose name begins with a dollar",
+  "query": "beta:param(parameter=p, as=\"$x\") | table([\"$x\"])",
+  "covers": [
+   "function::beta:param"
+  ],
+  "says": "hand",
+  "source": "a module writes the name `$x` as `$$x`; https://library.humio.com/crowdstrike-query-language/functions-beta-param.html",
+  "events": [
+   {
+    "fields": {}
+   }
+  ],
+  "rows": [
+   {
+    "$$x": "v"
+   }
+  ],
+  "environment": {
+   "open": {
+    "cql:parameter_value": {
+     "value": "v"
+    }
+   }
+  }
+ },
+ {
+  "name": "a parameter without a value leaves the field",
+  "query": "beta:param(parameter=p, as=x) | table([x])",
+  "covers": [
+   "function::beta:param"
+  ],
+  "says": "hand",
+  "source": "an assignment of no value leaves the field; https://library.humio.com/crowdstrike-query-language/functions-beta-param.html",
+  "events": [
+   {
+    "fields": {
+     "x": "old"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "x": "old"
+   }
+  ],
+  "environment": {
+   "open": {
+    "cql:parameter_value": {
+     "value": null
+    }
+   }
+  }
  }
 ]

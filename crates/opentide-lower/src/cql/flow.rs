@@ -57,6 +57,8 @@ pub mod drops;
 #[cfg(verus_keep_ghost)]
 pub mod fields;
 #[cfg(verus_keep_ghost)]
+pub mod fields_set;
+#[cfg(verus_keep_ghost)]
 pub mod fills;
 #[cfg(verus_keep_ghost)]
 pub mod filters;
@@ -66,6 +68,8 @@ pub mod folds;
 pub mod folds_count;
 #[cfg(verus_keep_ghost)]
 pub mod folds_row;
+#[cfg(verus_keep_ghost)]
+pub mod flags;
 #[cfg(verus_keep_ghost)]
 pub mod keeps;
 #[cfg(verus_keep_ghost)]
@@ -100,6 +104,8 @@ pub mod sort_texts;
 pub mod sorts;
 #[cfg(verus_keep_ghost)]
 pub mod ways;
+#[cfg(verus_keep_ghost)]
+pub mod widths;
 #[cfg(verus_keep_ghost)]
 use columns::settled;
 #[cfg(verus_keep_ghost)]

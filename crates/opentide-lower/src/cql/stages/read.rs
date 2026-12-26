@@ -7,5 +7,6 @@ pub mod branches;
 pub mod calls;
 pub mod chain;
 pub mod columns;
+pub mod fields;
 pub mod filters;
 pub mod saved;
