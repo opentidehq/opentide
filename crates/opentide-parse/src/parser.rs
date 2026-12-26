@@ -142,13 +142,13 @@ const ROOMY: usize = 4096;
 /// parse of about half of Datadog's published queries, and one doubling the
 /// others: each token, the nodes around it, and the markers abandoned where a
 /// grammar tried a node.
-#[verus_verify]
+#[verus_spec(r =>
+    ensures
+        tokens <= ROOMY ==> r == 4 * tokens,
+        tokens >= ROOMY ==> r == 4 * ROOMY,
+)]
 fn usual_events(tokens: usize) -> usize {
-    if tokens < ROOMY {
-        4 * tokens
-    } else {
-        4 * ROOMY
-    }
+    4 * tokens.min(ROOMY)
 }
 
 /// "expected *what*", in one allocation of its size.

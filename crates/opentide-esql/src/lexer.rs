@@ -3348,6 +3348,8 @@ mod tests {
             kinds("FROM a | WHERE x IN (from_a)")[7],
             (K::WORD, "from_a")
         );
+        // Without `IN`, a parenthesis opens an expression, whatever word follows.
+        assert_eq!(kinds("FROM a | WHERE (from > 1)")[6], (K::GT, ">"));
         // ENRICH reads a policy name, then name patterns.
         let k = kinds("FROM a | ENRICH ctx:on_policy ON a* WITH n = f*");
         assert_eq!(

@@ -293,6 +293,11 @@ impl Session<'_> {
         false
     }
 
+    /// The plans that have a name, as they are drafted.
+    pub(crate) fn drafts(&self) -> impl Iterator<Item = &Json> {
+        self.plans.iter().map(|(_, plan)| plan)
+    }
+
     /// The same plan, or, when it nests too deep for more, a reference to it as
     /// one with a name. Called after each stage.
     #[verus_spec(r =>
@@ -330,6 +335,12 @@ impl Session<'_> {
     )]
     pub fn alert(&mut self, alert: Alert) {
         self.alert = Some(alert);
+    }
+
+    /// What the query's tree was said to have.
+    #[cfg(test)]
+    pub(crate) fn outline(&self) -> &Outline {
+        &self.outline
     }
 }
 
@@ -548,6 +559,7 @@ pub open spec fn keeps(self, of: Self) -> bool {
     /// When the text is too long to say places in.
     #[verus_spec(r =>
         ensures
+            r matches Err(why) ==> why is Long,
             r matches Ok(it) ==> it.as_drafted ==> module_says(
                 it.module@,
                 boxed_all(self.named().push(("main"@, main.formal()))),
@@ -607,6 +619,7 @@ pub open spec fn keeps(self, of: Self) -> bool {
     /// When the text is too long to say places in.
     #[verus_spec(r =>
         ensures
+            r matches Err(why) ==> why is Long,
             r matches Ok(it) ==> it.as_drafted ==> module_says(
                 it.module@,
                 self.named().push(("main"@, main.formal())),
@@ -944,6 +957,7 @@ fn inputs(plan: &Json) -> usize {
 /// When the text is too long to say places in.
 #[verus_spec(r =>
     ensures
+        r matches Err(why) ==> why is Long,
         r matches Ok(it) ==> it.gave_up is Some && !it.as_drafted,
 )]
 pub fn whole(profile: &'static Profile, query: &str, because: String) -> Result<Lowered, Refused> {
