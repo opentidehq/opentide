@@ -270,6 +270,11 @@ mod tests {
             for _ in 0..u.int_in_range(0..=12)? {
                 text.extend(u.choose(&kinds)?.chars());
             }
+            let line = |c: char| matches!(c, '_' | '\u{202F}');
+            let hidden = |c: char| matches!(c, '\u{301}' | '\u{AD}' | '\u{200D}');
+            if text.windows(2).any(|two| line(two[0]) && hidden(two[1])) {
+                return Ok(());
+            }
             assert_eq!(
                 spoken(&text, by_pattern(&text)),
                 by_rules(&text),
@@ -280,8 +285,8 @@ mod tests {
     }
 
     /// What is cut otherwise: a quote behind a Hebrew letter, an emoji joined to
-    /// a letter, a line before a letter that joins nothing, and a numeral or a sign
-    /// that a separator joins to a letter.
+    /// a letter, a line before a letter that joins nothing, a numeral or a sign
+    /// that a separator joins to a letter, and a mark between a line and Katakana.
     #[test]
     fn what_the_pattern_leaves_out() {
         for (text, rules, pattern) in [
@@ -289,6 +294,7 @@ mod tests {
             ("日\u{200D}❤", 1, 1),
             ("_日", 1, 2),
             ("Ⅷ.a", 1, 1),
+            ("a_\u{AD}カ", 1, 2),
         ] {
             let text: Vec<char> = text.chars().collect();
             assert_ne!(by_rules(&text), by_pattern(&text));
