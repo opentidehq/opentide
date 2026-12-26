@@ -101,8 +101,7 @@ pub open spec fn mapped_in(q: Asked, of: Expr) -> bool {
 pub open spec fn unmapped_in(q: Asked, of: Expr) -> bool {
     anywhere(
         of,
-        |x: Expr|
-            x.says matches Says::Field { name, optional } && optional && !is_mapped(q, name@),
+        |x: Expr| x.says matches Says::Field { name, optional } && optional && !is_mapped(q, name@),
     )
 }
 
@@ -1024,13 +1023,11 @@ pub open spec fn exact(pattern: Text) -> bool {
 /// where Elasticsearch makes of it `== "text"` or "whether there is a value".
 pub open spec fn false_of_null(how: How, among: Seq<Written>) -> bool {
     let all = |is: spec_fn(Text) -> bool|
-        forall|i: int| 0 <= i < among.len() ==> (#[trigger] among[i] matches Written::Text(p) && is(
-            p,
-        ));
+        forall|i: int|
+            0 <= i < among.len() ==> (#[trigger] among[i] matches Written::Text(p) && is(p));
     let some = |is: spec_fn(Text) -> bool|
-        exists|i: int| 0 <= i < among.len() && (#[trigger] among[i] matches Written::Text(p) && is(
-            p,
-        ));
+        exists|i: int|
+            0 <= i < among.len() && (#[trigger] among[i] matches Written::Text(p) && is(p));
     match how {
         How::In | How::InFold => false,
         How::Is | How::LikeFold => all(|p: Text| stars(p)),
@@ -1167,9 +1164,7 @@ pub open spec fn call(q: Asked, c: Expr) -> Option<bool> {
                 Says::Field { name: field, optional } => if optional && !is_mapped(q, field@) {
                     None
                 } else {
-                    Some(
-                        index_holds(q, name@, folded, value_of(q, field@), texts_after(args@)),
-                    )
+                    Some(index_holds(q, name@, folded, value_of(q, field@), texts_after(args@)))
                 },
                 Says::Unnamed(_) => Some(asked(q, text_of_call(name@, folded), c.at)),
                 _ => if !mapped_in(q, c) {
@@ -1241,8 +1236,7 @@ pub open spec fn answer(q: Asked, c: Expr) -> Option<bool>
             0 <= i < parts@.len() && settled(q, #[trigger] parts@[i]) && answer(q, parts@[i])
                 == Some(false) {
             Some(false)
-        } else if exists|i: int|
-            0 <= i < parts@.len() && answer(q, #[trigger] parts@[i]) is None {
+        } else if exists|i: int| 0 <= i < parts@.len() && answer(q, #[trigger] parts@[i]) is None {
             None
         } else {
             Some(
@@ -1254,8 +1248,8 @@ pub open spec fn answer(q: Asked, c: Expr) -> Option<bool>
         Says::Or(parts) => if exists|i: int|
             0 <= i < parts@.len() && answer(q, #[trigger] parts@[i]) == Some(true) {
             Some(true)
-        } else if (exists|i: int|
-            0 <= i < parts@.len() && answer(q, #[trigger] parts@[i]) is None) && forall|i: int|
+        } else if (exists|i: int| 0 <= i < parts@.len() && answer(q, #[trigger] parts@[i]) is None)
+            && forall|i: int|
             0 <= i < parts@.len() ==> answer(q, #[trigger] parts@[i]) is None || settled(
                 q,
                 parts@[i],
@@ -1323,8 +1317,8 @@ pub open spec fn regex_of_a_star(c: Expr) -> bool {
         |x: Expr|
             x.says matches Says::Among { how, values, .. } && (how is Regex || how is RegexFold)
                 && exists|i: int|
-                0 <= i < values@.len() && (
-                (#[trigger] values@[i]).says matches Says::Text(p) && has_a_star_over_nothing(p@)),
+                0 <= i < values@.len() && ((#[trigger] values@[i]).says matches Says::Text(p)
+                    && has_a_star_over_nothing(p@)),
     )
 }
 
