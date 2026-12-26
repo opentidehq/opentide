@@ -26,9 +26,9 @@ use super::unknown;
 use super::what::Made;
 #[cfg(verus_keep_ghost)]
 use super::what::{are, what};
+use crate::form::{Op, Predicate, Term};
 #[cfg(verus_keep_ghost)]
 use crate::form::{Unknown, Value as _};
-use crate::form::{Op, Predicate, Term};
 #[cfg(verus_keep_ghost)]
 use crate::made::{case_says, op_says, opens, says, says_term};
 #[cfg(verus_keep_ghost)]

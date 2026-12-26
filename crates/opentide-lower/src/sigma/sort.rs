@@ -12,8 +12,8 @@ use super::like::{lemma_shape, shape_holds};
 #[cfg(verus_keep_ghost)]
 use super::meaning::{
     self, Asked, Says, Several, Sort, What, answer, any_case, any_case_of_one, as_syms, asks,
-    case_of, compared, flags_of, has_case, is_like, itself, like, matching, number_of, of_sort, one_says,
-    some, sort_of, tested, within,
+    case_of, compared, flags_of, has_case, is_like, itself, like, matching, number_of, of_sort,
+    one_says, some, sort_of, tested, within,
 };
 use super::test::ask;
 #[cfg(verus_keep_ghost)]
