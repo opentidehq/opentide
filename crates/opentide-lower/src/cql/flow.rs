@@ -32,10 +32,10 @@ use crate::told::first_in;
 use crate::told::plans::{Ground, Names, ground, has_plans, lemma_table_of, table_of};
 #[cfg(verus_keep_ghost)]
 use crate::told::rows::{
-    directions, is_sorted, lemma_keep_sorted_on, lemma_map_on, set_on, stands, within,
+    directions, is_sorted, lemma_filter_on, lemma_keep_sorted_on, lemma_map_on, set_on, stands, within,
 };
 #[cfg(verus_keep_ghost)]
-use crate::told::{gives, tells};
+use crate::told::{gives, kept, tells};
 
 #[cfg(verus_keep_ghost)]
 use super::held::laid_out;
@@ -43,6 +43,11 @@ use super::held::laid_out;
 use super::meaning::{Asked, Layout, field};
 #[cfg(verus_keep_ghost)]
 use super::stages::{Event, Events};
+
+#[cfg(verus_keep_ghost)]
+pub mod orders;
+#[cfg(verus_keep_ghost)]
+use orders::*;
 
 verus! {
 
@@ -173,125 +178,6 @@ pub open spec fn firsts(by: By, n: nat) -> Stage {
 pub open spec fn each_by(does: spec_fn(Ground, Event, Event) -> bool) -> Stage {
     |g: Ground, before: Events, after: Events|
         super::stages::rows::each(before, |x: Event, y: Event| does(g, x, y), after)
-}
-
-/// An order has each number once, so it has each number.
-proof fn lemma_order_has(order: Seq<int>, n: nat, x: int)
-    requires
-        is_order(order, n),
-        0 <= x < n,
-    ensures
-        exists|i: int| 0 <= i < n && #[trigger] order[i] == x,
-{
-    let all = vstd::set_lib::set_int_range(0, n as int);
-    vstd::set_lib::lemma_int_range(0, n as int);
-    assert(order.no_duplicates());
-    order.unique_seq_to_set();
-    assert(order.to_set().subset_of(all)) by {
-        assert forall|v: int| order.to_set().contains(v) implies all.contains(v) by {
-            let i = choose|i: int| 0 <= i < order.len() && order[i] == v;
-            assert(0 <= order[i] < n);
-        }
-    }
-    vstd::set_lib::lemma_subset_equality(order.to_set(), all);
-    assert(order.to_set().contains(x));
-}
-
-/// Where each number stands in an order.
-pub open spec fn place_in(order: Seq<int>, x: int) -> int {
-    choose|i: int| 0 <= i < order.len() && #[trigger] order[i] == x
-}
-
-proof fn lemma_place_in(order: Seq<int>, n: nat, x: int)
-    requires
-        is_order(order, n),
-        0 <= x < n,
-    ensures
-        0 <= place_in(order, x) < n,
-        order[place_in(order, x)] == x,
-{
-    lemma_order_has(order, n, x);
-}
-
-/// One order seen from another: the places in `of` of what `order` puts in turn.
-pub open spec fn seen_from(of: Seq<int>, order: Seq<int>) -> Seq<int> {
-    order.map_values(|x: int| place_in(of, x))
-}
-
-proof fn lemma_seen_from(of: Seq<int>, order: Seq<int>, n: nat)
-    requires
-        is_order(of, n),
-        is_order(order, n),
-    ensures
-        is_order(seen_from(of, order), n),
-        forall|i: int| 0 <= i < n ==> of[#[trigger] seen_from(of, order)[i]] == order[i],
-{
-    let seen = seen_from(of, order);
-    assert forall|i: int| 0 <= i < n implies 0 <= #[trigger] seen[i] < n && of[seen[i]]
-        == order[i] by {
-        lemma_place_in(of, n, order[i]);
-    }
-    assert forall|i: int, j: int| 0 <= i < j < n implies #[trigger] seen[i]
-        != #[trigger] seen[j] by {
-        assert(of[seen[i]] == order[i] && of[seen[j]] == order[j]);
-        assert(order[i] != order[j]);
-    }
-}
-
-/// The first of an order, moved among themselves, and the rest as it is.
-pub open spec fn moved(found: Seq<int>, first: Seq<int>) -> Seq<int> {
-    Seq::new(
-        found.len(),
-        |i: int|
-            if i < first.len() {
-                found[first[i]]
-            } else {
-                found[i]
-            },
-    )
-}
-
-proof fn lemma_moved(found: Seq<int>, first: Seq<int>, n: nat, m: nat)
-    requires
-        is_order(found, n),
-        is_order(first, m),
-        m <= n,
-    ensures
-        is_order(moved(found, first), n),
-{
-    let all = moved(found, first);
-    assert forall|i: int| 0 <= i < n implies 0 <= #[trigger] all[i] < n by {
-        if i < m {
-            assert(0 <= first[i] < m);
-        }
-    }
-    assert forall|i: int, j: int| 0 <= i < j < n implies #[trigger] all[i] != #[trigger] all[j] by {
-        let a = if i < m {
-            first[i]
-        } else {
-            i
-        };
-        let b = if j < m {
-            first[j]
-        } else {
-            j
-        };
-        if i < m {
-            assert(0 <= first[i] < m);
-        }
-        if j < m {
-            assert(0 <= first[j] < m);
-            assert(first[i] != first[j]);
-        }
-        assert(a != b);
-        assert(found[a] != found[b]) by {
-            if a < b {
-                assert(found[a] != found[b]);
-            } else {
-                assert(found[b] != found[a]);
-            }
-        }
-    }
 }
 
 // ---- What each node does
@@ -511,6 +397,242 @@ pub open spec fn keeps_by(
                 )
         }
     }
+}
+
+/// Of any two events one may stand before the other, and so on from one to the next.
+pub open spec fn an_order(by: By) -> bool {
+    &&& forall|g: Ground, a: Event, b: Event| #[trigger] by(g, a, b) || by(g, b, a)
+    &&& forall|g: Ground, a: Event, b: Event, c: Event| #[trigger]
+        by(g, a, b) && #[trigger] by(g, b, c) ==> by(g, a, c)
+}
+
+/// The events that a condition holds of.
+pub open spec fn only(holds: spec_fn(Ground, Event) -> bool) -> Stage {
+    |g: Ground, before: Events, after: Events| after == before.filter(|e: Event| holds(g, e))
+}
+
+/// The rows a condition holds of, as a table of a flow. An order they may stand in is
+/// what is left of one that all may stand in.
+proof fn lemma_kept_sits(
+    g: Ground,
+    s: Shape,
+    may: May,
+    rows: Table,
+    holds: spec_fn(Ground, Event) -> bool,
+)
+    requires
+        sits(g, s, may, rows),
+        an_order(s.by),
+    ensures
+        sits(
+            g,
+            s,
+            behind(may, only(holds)),
+            kept(rows, |row: Record| holds(g, event_of(g, s.query, s.cols, row))),
+        ),
+{
+    let passes = |row: Record| holds(g, event_of(g, s.query, s.cols, row));
+    let out = kept(rows, passes);
+    let n = rows.len();
+    let (all, few) = (events(g, s, rows), events(g, s, out));
+    let is = |e: Event| holds(g, e);
+    let p = |i: int| 0 <= i < n && is(all[i]);
+    let not = |i: int| !p(i);
+    let le = |i: int, j: int| (s.by)(g, all[i], all[j]);
+    assert(a_line(le));
+    // Where each row that is kept stood.
+    let numbers = Seq::new(n, |i: int| i);
+    let places = numbers.filter(p);
+    lemma_filter_in_line(numbers, |i: int, j: int| true, p);
+    lemma_filter_made(numbers, |i: int| rows[i], |one: Tuple| passes(one.row), p);
+    assert(numbers.map_values(|i: int| rows[i]) =~= rows);
+    assert(out == places.map_values(|i: int| rows[i]));
+    assert forall|x: int| #[trigger] numbers.contains(x) <==> 0 <= x < n by {
+        if 0 <= x < n {
+            assert(numbers[x] == x);
+        }
+    }
+    let m = out.len();
+    assert forall|k: int| 0 <= k < m implies p(#[trigger] places[k]) && few[k]
+        == all[places[k]] by {
+        assert(places.contains(places[k]));
+    }
+    assert forall|i: int| 0 <= i < m implies sound(
+        g,
+        s.query,
+        s.cols,
+        (#[trigger] out[i]).row,
+    ) by {
+        assert(out[i] == rows[places[i]]);
+    }
+    let was = choose|order: Seq<int>| #[trigger] in_turn(g, s.by, all, order);
+    assert(in_line(was, le));
+    assert(was.no_duplicates());
+    assert forall|x: int| #[trigger] was.contains(x) <==> 0 <= x < n by {
+        if 0 <= x < n {
+            lemma_order_has(was, n, x);
+        }
+    }
+    lemma_filter_in_line(was, le, p);
+    lemma_filter_in_line(was, le, not);
+    let lost = was.filter(not);
+    // There is an order.
+    let stay = was.filter(p);
+    let at = |x: int| choose|k: int| 0 <= k < m && #[trigger] places[k] == x;
+    let first = stay.map_values(at);
+    assert forall|i: int| 0 <= i < stay.len() implies 0 <= #[trigger] first[i] < m
+        && places[first[i]] == stay[i] by {
+        assert(stay.contains(stay[i]));
+        assert(places.contains(stay[i]));
+    }
+    assert forall|x: int| #[trigger] first.contains(x) <==> 0 <= x < m by {
+        if 0 <= x < m {
+            assert(places.contains(places[x]));
+            assert(stay.contains(places[x]));
+            let i = choose|i: int| 0 <= i < stay.len() && stay[i] == places[x];
+            assert(places[first[i]] == places[x]);
+            assert(first[i] == x);
+        }
+    }
+    assert(first.no_duplicates()) by {
+        assert forall|i: int, j: int| 0 <= i < j < first.len() implies first[i] != first[j] by {
+            assert(stay[i] != stay[j]);
+            assert(places[first[i]] == stay[i] && places[first[j]] == stay[j]);
+        }
+    }
+    lemma_is_order(first, m);
+    assert(in_turn(g, s.by, few, first)) by {
+        assert forall|i: int, j: int| 0 <= i < j < first.len() implies (s.by)(
+            g,
+            few[#[trigger] first[i]],
+            few[#[trigger] first[j]],
+        ) by {
+            assert(le(stay[i], stay[j]));
+        }
+    }
+    // And each is what is left of one that all may stand in.
+    assert forall|order: Seq<int>| #[trigger] in_turn(g, s.by, few, order) implies behind(
+        may,
+        only(holds),
+    )(g, arranged(few, order)) by {
+        let a = order.map_values(|k: int| places[k]);
+        assert forall|i: int| 0 <= i < a.len() implies p(#[trigger] a[i]) && 0 <= order[i] < m by {}
+        assert(a.no_duplicates()) by {
+            assert forall|i: int, j: int| 0 <= i < j < a.len() implies a[i] != a[j] by {
+                assert(order[i] != order[j]);
+                assert(places[order[i]] != places[order[j]]);
+            }
+        }
+        assert(in_line(a, le)) by {
+            assert forall|i: int, j: int| 0 <= i < j < a.len() implies le(
+                #[trigger] a[i],
+                #[trigger] a[j],
+            ) by {
+                assert((s.by)(g, few[order[i]], few[order[j]]));
+            }
+        }
+        assert forall|i: int| 0 <= i < lost.len() implies !p(#[trigger] lost[i]) by {
+            assert(lost.contains(lost[i]));
+        }
+        lemma_merged(a, lost, le, p);
+        let whole = merged(a, lost, le);
+        assert forall|x: int| #[trigger] whole.contains(x) <==> 0 <= x < n by {
+            if a.contains(x) {
+                let i = choose|i: int| 0 <= i < a.len() && a[i] == x;
+                assert(p(a[i]));
+            }
+            if 0 <= x < n {
+                assert(was.contains(x));
+                if p(x) {
+                    assert(places.contains(x));
+                    let k = choose|k: int| 0 <= k < m && places[k] == x;
+                    lemma_order_has(order, m, k);
+                    let i = choose|i: int| 0 <= i < m && order[i] == k;
+                    assert(a[i] == x);
+                } else {
+                    assert(lost.contains(x));
+                }
+            }
+            if lost.contains(x) {
+                assert(was.contains(x));
+            }
+        }
+        lemma_is_order(whole, n);
+        assert(in_turn(g, s.by, events(g, s, rows), whole));
+        let before = arranged(all, whole);
+        assert(may(g, before));
+        assert forall|i: int| 0 <= i < whole.len() implies p(#[trigger] whole[i]) == is(
+            all[whole[i]],
+        ) by {
+            assert(whole.contains(whole[i]));
+        }
+        lemma_filter_made(whole, |i: int| all[i], is, p);
+        let after = arranged(few, order);
+        assert(after =~= a.map_values(|i: int| all[i]));
+        assert(only(holds)(g, before, after));
+        assert(all_alike(after, after));
+    }
+}
+
+/// Whether a plan is a filter over `input` whose condition says of a sound row what the
+/// stage's does.
+pub open spec fn filters_by(
+    w: World,
+    p: means::Plan,
+    input: formal::Json,
+    s: Shape,
+    holds: spec_fn(Ground, Event) -> bool,
+) -> bool {
+    let g = ground(w);
+    p matches means::Plan::Filter { input: q, condition } && {
+        &&& says_plan(input, *q)
+        &&& forall|here: Scope|
+            sound(g, s.query, s.cols, here.row) ==> #[trigger] tells(
+                w,
+                condition,
+                here,
+                holds(g, event_of(g, s.query, s.cols, here.row)),
+            )
+    }
+}
+
+/// A filter keeps the events its condition holds of, and the order they stand in.
+pub proof fn lemma_filter_flows(
+    j: formal::Json,
+    input: formal::Json,
+    names: Names,
+    s: Shape,
+    may: May,
+    holds: spec_fn(Ground, Event) -> bool,
+)
+    requires
+        flows(input, names, s, may),
+        an_order(s.by),
+        forall|w: World, p: means::Plan| #[trigger]
+            says_plan(j, p) && #[trigger] has_plans(w, names) ==> filters_by(w, p, input, s, holds),
+    ensures
+        flows(j, names, s, behind(may, only(holds))),
+{
+    let last = |g: Ground, rows: Table| sits(g, s, behind(may, only(holds)), rows);
+    let first = |g: Ground, rows: Table| sits(g, s, may, rows);
+    assert forall|w: World, p: means::Plan, at: Scope|
+        has_plans(w, names) && #[trigger] says_plan(j, p) implies (#[trigger] table(
+        w,
+        p,
+        at,
+    ) matches Ok(rows) && last(ground(w), rows)) by {
+        let g = ground(w);
+        assert(filters_by(w, p, input, s, holds));
+        if let means::Plan::Filter { input: q, condition } = p {
+            lemma_table_of(w, input, *q, at.part(0), names, first);
+            let rows = table(w, *q, at.part(0))->Ok_0;
+            let passes = |row: Record| holds(g, event_of(g, s.query, s.cols, row));
+            let good = |row: Record| sound(g, s.query, s.cols, row);
+            lemma_filter_on(w, p, at, passes, good);
+            lemma_kept_sits(g, s, may, rows, holds);
+        }
+    }
+    reveal(table_of);
 }
 
 /// A `map` changes each event as the stage says, and no order: `does` is what the
