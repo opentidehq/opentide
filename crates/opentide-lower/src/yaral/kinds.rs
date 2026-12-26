@@ -597,7 +597,7 @@ fn case_of_sides(
                 r.0@ == said.0 && reads_case(Some(r.1.formal()), q.world.env, said.1)
             },
 )]
-fn pattern_case(search: bool, pattern: &str, nocase: bool) -> (&str, Choice<Case>) {
+pub(super) fn pattern_case(search: bool, pattern: &str, nocase: bool) -> (&str, Choice<Case>) {
     proof! {
         reveal_strlit("(?i)");
         Case::Simple.lemma_reads();

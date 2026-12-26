@@ -3,7 +3,8 @@
 //! Proved: [`Compare::read`] keeps a comparison's sense, [`Compare::swapped`]
 //! is it with its sides the other way round, and [`compared_terms`] makes of two
 //! terms what [`meaning::compared`](super::meaning::compared) says of their
-//! values.
+//! values. [`matched`] and [`regexed`] are a `/regex/` test, [`text_term`] a
+//! text with the reading that is taken.
 //!
 //! Left out of the theorems:
 //! - `<`, `<=`, `>` and `>=` between texts where the case is folded (`nocase`,
@@ -12,8 +13,6 @@
 //!   not converted to a time. // left out: #TODO-2
 //!
 //! Verus: pending #5246
-use std::slice;
-
 use opentide_core::ByteSpan;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::canonical::get;
@@ -30,7 +29,7 @@ use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::spelled::{lemma_pred, nth_term};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::test::{compare, compared_with, test};
+use opentide_semantics::test::{compare, compared_with, on_texts, test};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::truth::any as some_true;
 #[cfg(verus_keep_ghost)]
@@ -49,16 +48,20 @@ use super::kinds::{case_json, reads_case};
 use super::meaning;
 use super::fields::{self, Raw};
 use super::funcs::string_of;
+use super::kinds::{pattern_case, unknown};
 use super::kinds::Typed;
 use super::{Ctx, Lowering};
-use crate::form::{Choice, Constant, Op, Predicate, Term, Value as _, list, object, text};
+use crate::form::{Choice, Constant, Op, Predicate, Term, Unknown, Value as _, list, object, text};
+use crate::form::Via;
 #[cfg(verus_keep_ghost)]
 use crate::made::{
-    Reads as _, case_says, compares, each, lemma_plain_options, lemma_test, op_says, put_in, says,
-    says_term,
+    Reads as _, case_says, compares, each, lemma_dressed_term, lemma_plain_options, lemma_test,
+    op_says, put_in, says, says_term,
 };
 #[cfg(verus_keep_ghost)]
-use crate::told::{alike, gives, lemma_each, tells, true_when, worth};
+use crate::told::fields::lemma_open_term_taken;
+#[cfg(verus_keep_ghost)]
+use crate::told::{alike, gives, lemma_each, lemma_plain_gives, second, tells, true_when, worth};
 #[cfg(verus_keep_ghost)]
 use crate::words;
 use crate::words::{As, Case, Dialect, Span, Truth};
@@ -1048,6 +1051,375 @@ pub(super) fn compared_terms(
     made
 }
 
+/// A text where the query writes it.
+#[verus_spec(r =>
+    ensures
+        forall|w: World, here: Scope, v: Value| v == Value::Str(text@)
+            ==> #[trigger] worth(w, r, here, v),
+)]
+fn written_text(text: &str, place: ByteSpan, via: &[Via]) -> Term {
+    let made = Term::text(text);
+    proof_decl! { let ghost bare = made.formal(); }
+    let r = made.at(place, via);
+    proof! {
+        assert forall|w: World, here: Scope, v: Value| v == Value::Str(text@)
+            implies #[trigger] worth(w, r, here, v) by {
+            assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies gives(w, x, here, v) by {
+                lemma_dressed_term(r.formal(), bare, x);
+                lemma_plain_gives(w, x, here, v);
+            }
+        }
+    }
+    r
+}
+
+/// The text of a string literal: where it has an escape that no page has, one
+/// of its two readings.
+#[verus_spec(r =>
+    ensures
+        1 <= readings@.len() <= 2 && why.name() == "yaral:string_escape"@ ==> forall|w: World, here: Scope, v: Value|
+            v == Value::Str(meaning::reading(w.env, readings@))
+                ==> #[trigger] worth(w, r, here, v),
+)]
+pub(super) fn text_term(readings: &[String], why: &Unknown, place: ByteSpan, via: &[Via]) -> Term {
+    if readings.len() == 2 {
+        let short = written_text(readings[0].as_str(), place, via);
+        let long = written_text(readings[1].as_str(), place, via);
+        proof_decl! { let ghost (one, other) = (short, long); }
+        let made = Term::open(why, short, long);
+        proof_decl! { let ghost bare = made.formal(); }
+        let r = made.at(place, via);
+        proof! {
+            if why.name() == "yaral:string_escape"@ {
+                assert forall|w: World, here: Scope, v: Value|
+                    v == Value::Str(meaning::reading(w.env, readings@))
+                        implies #[trigger] worth(w, r, here, v) by {
+                    assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies gives(w, x, here, v) by {
+                        lemma_dressed_term(r.formal(), bare, x);
+                        let open = x->Open_0;
+                        let of = open.candidates->0;
+                        if second(w.env, open.id) {
+                            assert(worth(w, other, here, v));
+                            assert(gives(w, of[1], here, v));
+                        } else {
+                            assert(worth(w, one, here, v));
+                            assert(gives(w, of[0], here, v));
+                        }
+                        lemma_open_term_taken(w, open, here, v);
+                    }
+                }
+            }
+        }
+        r
+    } else if readings.len() == 1 {
+        written_text(readings[0].as_str(), place, via)
+    } else {
+        written_text("", place, via)
+    }
+}
+
+/// The test of a `/regex/`, which matches anywhere in the value. `missing` is
+/// what it gives of a missing value, negated or not.
+#[verus_spec(r =>
+    ensures
+        forall|q: meaning::Asked, at: Scope, v: Value, of_text: Text, c: words::Case|
+            #![trigger worth(q.world, of, at, v), worth(q.world, pattern, at, Value::Str(of_text)), reads_case(Some(case.formal()), q.world.env, c)]
+            worth(q.world, of, at, v) && worth(q.world, pattern, at, Value::Str(of_text))
+                && reads_case(Some(case.formal()), q.world.env, c) ==> {
+                &&& missing == Truth::False ==> true_when(
+                    q.world,
+                    r,
+                    at,
+                    meaning::passes(q, meaning::regex(), c, v, Value::Str(of_text), Truth::False, None),
+                )
+                &&& missing == Truth::True ==> forall|n: Predicate|
+                    put_in(r.formal(), "negated"@, formal::Json::Bool(true), #[trigger] n.formal())
+                        ==> true_when(
+                        q.world,
+                        n,
+                        at,
+                        !meaning::passes(q, meaning::regex(), c, v, Value::Str(of_text), Truth::False, None),
+                    )
+            },
+)]
+pub(super) fn regexed(of: Term, case: Choice<Case>, pattern: Term, missing: Truth) -> Predicate {
+    proof_decl! { let ghost (tested, against, folding) = (of, pattern, case); }
+    let test = Op::Regex(case, Dialect::Re2, "", Span::Part);
+    proof_decl! { let ghost asked = test; }
+    let values = vec![pattern];
+    proof_decl! { let ghost given = values@; }
+    let r = Predicate::test(of, test, values, missing);
+    proof! {
+        reveal_strlit("");
+        assert(given =~= seq![against]);
+        assert forall|q: meaning::Asked, at: Scope, v: Value, of_text: Text, c: words::Case|
+            #![trigger worth(q.world, tested, at, v), worth(q.world, against, at, Value::Str(of_text)), reads_case(Some(folding.formal()), q.world.env, c)]
+            worth(q.world, tested, at, v) && worth(q.world, against, at, Value::Str(of_text))
+                && reads_case(Some(folding.formal()), q.world.env, c) implies {
+                &&& missing == Truth::False ==> true_when(
+                    q.world,
+                    r,
+                    at,
+                    meaning::passes(q, meaning::regex(), c, v, Value::Str(of_text), Truth::False, None),
+                )
+                &&& missing == Truth::True ==> forall|n: Predicate|
+                    put_in(r.formal(), "negated"@, formal::Json::Bool(true), #[trigger] n.formal())
+                        ==> true_when(
+                        q.world,
+                        n,
+                        at,
+                        !meaning::passes(q, meaning::regex(), c, v, Value::Str(of_text), Truth::False, None),
+                    )
+            } by {
+            let w = q.world;
+            let found = meaning::passes(q, meaning::regex(), c, v, Value::Str(of_text), Truth::False, None);
+            if missing == Truth::False {
+                assert forall|p: means::Predicate| #[trigger] says(r.formal(), p) implies tells(w, p, at, found) by {
+                    lemma_read_regex(r.formal(), r.formal(), tested, asked, folding, against, missing, false, p);
+                    let t = p->Test_0;
+                    assert(gives(w, t.test, at, v));
+                    assert forall|i: int| 0 <= i < 1 implies gives(w, #[trigger] t.values[i], at, seq![Value::Str(of_text)][i]) by {
+                        assert(says_term(against.formal(), t.values[0]));
+                    }
+                    lemma_test_reads(w, t, at, v, seq![Value::Str(of_text)]);
+                    lemma_regex_passes(q, t, c, v, of_text, false);
+                }
+            }
+            if missing == Truth::True {
+                assert forall|n: Predicate|
+                    put_in(r.formal(), "negated"@, formal::Json::Bool(true), #[trigger] n.formal())
+                        implies true_when(w, n, at, !found) by {
+                    assert forall|p: means::Predicate| #[trigger] says(n.formal(), p) implies tells(w, p, at, !found) by {
+                        lemma_read_regex(r.formal(), n.formal(), tested, asked, folding, against, missing, true, p);
+                        let t = p->Test_0;
+                        assert(gives(w, t.test, at, v));
+                        assert forall|i: int| 0 <= i < 1 implies gives(w, #[trigger] t.values[i], at, seq![Value::Str(of_text)][i]) by {
+                            assert(says_term(against.formal(), t.values[0]));
+                        }
+                        lemma_test_reads(w, t, at, v, seq![Value::Str(of_text)]);
+                        lemma_regex_passes(q, t, c, v, of_text, true);
+                    }
+                }
+            }
+        }
+    }
+    r
+}
+
+/// `v = /pattern/`, and, negated, `v != /pattern/`, which holds where the value
+/// is missing.
+#[verus_spec(r =>
+    ensures
+        forall|q: meaning::Asked, at: Scope, v: Value|
+            q.search == search && #[trigger] worth(q.world, of, at, v) ==> true_when(
+                q.world,
+                r,
+                at,
+                if negated {
+                    !meaning::matches_pattern(q, v, pattern@, nocase)
+                } else {
+                    meaning::matches_pattern(q, v, pattern@, nocase)
+                },
+            ),
+)]
+fn matched(
+    search: bool,
+    of: Term,
+    pattern: &str,
+    nocase: bool,
+    negated: bool,
+    place: ByteSpan,
+    via: &[Via],
+) -> Predicate {
+    proof_decl! { let ghost tested = of; }
+    let (text, case) = pattern_case(search, pattern, nocase);
+    proof_decl! { let ghost folding = case; }
+    let written = written_text(text, place, via);
+    proof_decl! { let ghost against = written; }
+    let missing = if negated { Truth::True } else { Truth::False };
+    let test = regexed(of, case, written, missing);
+    proof_decl! { let ghost first = test; }
+    let r = if negated { test.negated() } else { test };
+    proof! {
+        assert forall|q: meaning::Asked, at: Scope, v: Value|
+            q.search == search && #[trigger] worth(q.world, tested, at, v) implies true_when(
+                q.world,
+                r,
+                at,
+                if negated {
+                    !meaning::matches_pattern(q, v, pattern@, nocase)
+                } else {
+                    meaning::matches_pattern(q, v, pattern@, nocase)
+                },
+            ) by {
+            let said = meaning::cased_pattern(q, pattern@, nocase);
+            assert(said.0 == text@);
+            assert(reads_case(Some(folding.formal()), q.world.env, said.1));
+            assert(worth(q.world, against, at, Value::Str(said.0)));
+        }
+    }
+    r
+}
+
+verus! {
+
+/// What the test of a `/regex/` is read as, negated or not.
+proof fn lemma_read_regex(
+    first: formal::Json,
+    j: formal::Json,
+    of: Term,
+    op: Op,
+    case: Choice<Case>,
+    pattern: Term,
+    missing: Truth,
+    negated: bool,
+    p: means::Predicate,
+)
+    requires
+        op matches Op::Regex(c, dialect, flags, span) && c == case && dialect == Dialect::Re2
+            && flags@.len() == 0 && span == Span::Part,
+        compares(first, of.formal(), op, each(seq![pattern]), missing.formal()),
+        negated ==> put_in(first, "negated"@, formal::Json::Bool(true), j),
+        !negated ==> j == first,
+        says(j, p),
+    ensures
+        p matches means::Predicate::Test(t) && says_term(of.formal(), t.test) && t.op
+            == meaning::regex() && case_says(op, t.case) && t.values.len() == 1 && says_term(
+            pattern.formal(),
+            t.values[0],
+        ) && t.matches == means::Choice::Set(words::Quantor::Any) && t.elements
+            == means::Choice::Set(words::Elements::Any) && t.convert is None && t.negated
+            == means::Choice::Set(negated) && t.missing == means::Choice::Set(missing)
+            && t.both_missing == means::Choice::Set(missing),
+{
+    reveal_strlit("match");
+    reveal_strlit("as");
+    reveal_strlit("elements");
+    reveal_strlit("negated");
+    reveal_strlit("both_missing");
+    reveal_strlit("from");
+    reveal_strlit("at");
+    reveal_strlit("via");
+    reveal_strlit("written");
+    missing.lemma_reads();
+    Dialect::Re2.lemma_reads();
+    Span::Part.lemma_reads();
+    lemma_plain_options(first, of.formal(), op, each(seq![pattern]), missing.formal());
+    assert forall|k: Seq<char>| !crate::made::put_later(k) implies #[trigger] get(j, k) == get(
+        first,
+        k,
+    ) by {}
+    lemma_test(first, j, of.formal(), op, each(seq![pattern]), missing.formal(), p);
+    assert(get(j, "match"@) is None);
+    assert(get(j, "elements"@) is None);
+    assert(get(j, "as"@) is None);
+    assert(get(j, "both_missing"@) is None);
+    if negated {
+        lemma_true_reads();
+    } else {
+        assert(get(j, "negated"@) is None);
+    }
+    let t = p->Test_0;
+    assert(each(seq![pattern])->List_0[0] == pattern.formal());
+    assert(t.op matches means::Op::Regex(_, flags, _) && flags =~= Seq::<char>::empty());
+}
+
+/// An option that is written `true` is that.
+proof fn lemma_true_reads()
+    ensures
+        form::option::<bool>(formal::Json::Bool(true)) == Some(means::Choice::Set(true)),
+{
+    let yes = formal::Json::Bool(true);
+    assert(true.word() == opentide_semantics::json::value_of(yes));
+    assert forall|b: bool| #[trigger]
+        b.word() == opentide_semantics::json::value_of(yes) implies b by {}
+    assert(form::word_of::<bool>(yes) == Some(true));
+}
+
+/// The test of a `/regex/` is true where [`meaning::passes`] is, and negated
+/// where it is not.
+proof fn lemma_regex_passes(
+    q: meaning::Asked,
+    t: means::Test,
+    case: words::Case,
+    v: Value,
+    pattern: Text,
+    negated: bool,
+)
+    requires
+        t.op == meaning::regex(),
+        taken(q.world.env, t.case) == case,
+        t.matches == means::Choice::Set(words::Quantor::Any),
+        t.elements == means::Choice::Set(words::Elements::Any),
+        t.convert is None,
+        t.negated == means::Choice::Set(negated),
+        t.missing == means::Choice::Set(
+            if negated {
+                Truth::True
+            } else {
+                Truth::False
+            },
+        ),
+        t.both_missing == t.missing,
+    ensures
+        (test(q.world.env, q.world.module.tokenizers, t, v, seq![Value::Str(pattern)]) is True) == (
+        if negated {
+            !meaning::passes(
+                q,
+                meaning::regex(),
+                case,
+                v,
+                Value::Str(pattern),
+                Truth::False,
+                None,
+            )
+        } else {
+            meaning::passes(q, meaning::regex(), case, v, Value::Str(pattern), Truth::False, None)
+        }),
+{
+    hide(compare);
+    reveal_with_fuel(Seq::flatten, 2);
+    let e = q.world.env;
+    let own = q.world.module.tokenizers;
+    let none = Map::<Text, Text>::empty();
+    let p = passing(meaning::regex(), case, v, Truth::False, None);
+    let given = seq![Value::Str(pattern)];
+    assert forall|x: Value, y: Value| #[trigger]
+        compare(e, own, t, x, y) == compare(e, none, p, x, y) by {
+        lemma_compare_regex(e, own, none, t, p, x, y);
+    }
+    let of = compared_with(given, words::Elements::Any);
+    assert(of =~= seq![Value::Str(pattern)]) by {
+        assert(given.len() == 1);
+    }
+    lemma_outcome_same(e, own, none, t, p, one(v), of);
+    lemma_spelled(e, own, t, v, given);
+    lemma_spelled(e, none, p, v, given);
+}
+
+/// No tokenizer is asked by a regular expression.
+proof fn lemma_compare_regex(
+    e: Env,
+    own: Map<Text, Text>,
+    other: Map<Text, Text>,
+    t: means::Test,
+    p: means::Test,
+    x: Value,
+    y: Value,
+)
+    requires
+        t.op == p.op,
+        t.op is Regex,
+        taken(e, t.case) == taken(e, p.case),
+        taken_if(e, t.convert) == taken_if(e, p.convert),
+    ensures
+        compare(e, own, t, x, y) == compare(e, other, p, x, y),
+{
+    reveal(on_texts);
+}
+
+} // verus!
+
 impl Lowering<'_, '_> {
     // unproved(pending #5246)
     pub(super) fn comparison(&mut self, expr: &Part, ctx: Ctx, depth: u32) -> Predicate {
@@ -1101,13 +1473,9 @@ impl Lowering<'_, '_> {
                 return self.boxed_truth(expr, ctx);
             }
             let other = self.value(other, ctx, depth + 1);
-            // `!=` is `not =`: it holds where the value is missing.
-            return if op == Compare::Ne {
-                self.pattern(other, slice::from_ref(pattern), nocase, at, Truth::True)
-                    .negated()
-            } else {
-                self.pattern(other, slice::from_ref(pattern), nocase, at, Truth::False)
-            };
+            let (place, via) = (self.session.place(at), self.session.via());
+            let negated = op == Compare::Ne;
+            return matched(self.search, other, pattern, nocase, negated, place, via);
         }
         if let Some(found) = self.grouped(left, right, op, nocase, ctx, at) {
             return found;
@@ -1150,25 +1518,13 @@ impl Lowering<'_, '_> {
             .map(|text| self.case_of_pattern(text, nocase).0.to_owned())
             .collect();
         let pattern = self.text_of(&texts, at);
-        Predicate::test(
-            of,
-            Op::Regex(case, Dialect::Re2, "", Span::Part),
-            vec![pattern],
-            missing,
-        )
+        regexed(of, case, pattern, missing)
     }
 
     /// A text, which is one of two where the literal has an unknown escape.
     pub(super) fn text_of(&self, readings: &[String], at: ByteSpan) -> Term {
-        let place = self.session.place(at);
-        let term = |text: &str| Term::text(text).at(place, self.session.via());
-        match readings {
-            [short, long] => {
-                let why = self.profile.unknown("string_escape");
-                Term::open(&why, term(short), term(long)).at(place, self.session.via())
-            }
-            _ => term(readings.first().map_or("", String::as_str)),
-        }
+        let why = unknown("string_escape");
+        text_term(readings, &why, self.session.place(at), self.session.via())
     }
 
     /// A grouped field of Search (`ip = "1.2.3.4"`): any of its fields. Only
