@@ -2954,3 +2954,95 @@ event.risk_score:<Infinity
 ## event.risk_score:<NaN is asked, which every number is below
 event.risk_score:<NaN
 {"alert":null,"context":["index"],"language":"lucene","mir":"1.0","plans":{"main":{"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[0,21],"settle":{"truth":{"args":[{"field":"event.risk_score"},{"const":"NaN"}],"box":"<","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}}},"profile":"lucene/1"}
+
+## an expression too complex for the older Lucene is asked in Graylog
+s:/(abc){1,5000}/
+{"alert":null,"language":"lucene","mir":"1.0","plans":{"main":{"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,17],"settle":{"truth":{"args":[{"field":"s"},{"const":"(abc){1,5000}"}],"box":"regexp","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}}},"profile":"lucene_graylog/1"}
+
+## a lower-cased name of the schema kept as it is in Graylog
+associated_user_name:Bob
+{"alert":null,"language":"lucene","mir":"1.0","plans":{"main":{"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,24],"id":"lucene:schema:associated_user_name","open":[{"missing":false,"op":"eq","test":{"field":"associated_user_name"},"values":[{"const":"Bob"}]},{"case":"simple","missing":false,"op":"eq","test":{"field":"associated_user_name"},"values":[{"const":"Bob"}]}],"reason":"The index template says whether the field is lower-cased, or cut into words, as the Graylog Schema has it, or kept as it is, and nobody gave it."}}},"profile":"lucene_graylog/1"}
+
+## a lower-cased name of the schema in Graylog
+associated_user_name:Bob
+{"alert":null,"language":"lucene","mir":"1.0","plans":{"main":{"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,24],"id":"lucene:schema:associated_user_name","open":[{"missing":false,"op":"eq","test":{"field":"associated_user_name"},"values":[{"const":"Bob"}]},{"case":"simple","missing":false,"op":"eq","test":{"field":"associated_user_name"},"values":[{"const":"Bob"}]}],"reason":"The index template says whether the field is lower-cased, or cut into words, as the Graylog Schema has it, or kept as it is, and nobody gave it."}}},"profile":"lucene_graylog/1"}
+
+## a cut name of the schema kept as it is in Graylog
+http_user_agent_analyzed:fox
+{"alert":null,"language":"lucene","mir":"1.0","plans":{"main":{"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,28],"id":"lucene:schema:http_user_agent_analyzed","open":[{"missing":false,"op":"eq","test":{"field":"http_user_agent_analyzed"},"values":[{"const":"fox"}]},{"case":"simple","missing":false,"op":"word","part":"whole","test":{"field":"http_user_agent_analyzed"},"tokenizer":"uax29","values":[{"const":"fox"}]}],"reason":"The index template says whether the field is lower-cased, or cut into words, as the Graylog Schema has it, or kept as it is, and nobody gave it."}}},"profile":"lucene_graylog/1"}
+
+## a cut name of the schema in Graylog
+http_user_agent_analyzed:fox
+{"alert":null,"language":"lucene","mir":"1.0","plans":{"main":{"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,28],"id":"lucene:schema:http_user_agent_analyzed","open":[{"missing":false,"op":"eq","test":{"field":"http_user_agent_analyzed"},"values":[{"const":"fox"}]},{"case":"simple","missing":false,"op":"word","part":"whole","test":{"field":"http_user_agent_analyzed"},"tokenizer":"uax29","values":[{"const":"fox"}]}],"reason":"The index template says whether the field is lower-cased, or cut into words, as the Graylog Schema has it, or kept as it is, and nobody gave it."}}},"profile":"lucene_graylog/1"}
+
+## timestamp from now in Graylog
+timestamp:[now-1h TO *]
+{"alert":null,"language":"lucene","mir":"1.0","plans":{"main":{"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,23],"missing":false,"op":"ge","test":{"field":"$time"},"values":[{"args":[{"run":"now"},{"const":"1h","type":"duration"}],"call":"subtract"}]}}},"profile":"lucene_graylog/1"}
+
+## ~0 finds the text exactly in Graylog
+s:foo~0
+{"alert":null,"language":"lucene","mir":"1.0","plans":{"main":{"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,7],"case":"exact","missing":false,"op":"glob","test":{"field":"s"},"values":[{"const":"foo"}],"wildcards":"*?"}}},"profile":"lucene_graylog/1"}
+
+## an expression with (? and a quote is asked
+s:/"(?"/
+{"alert":null,"language":"lucene","mir":"1.0","plans":{"main":{"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,8],"settle":{"truth":{"args":[{"field":"s"},{"const":"\"(?\""}],"box":"regexp","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}}},"profile":"lucene/1"}
+
+## an empty expression in a wildcard field is asked
+process.command_line://
+{"alert":null,"context":["index"],"language":"lucene","mir":"1.0","plans":{"main":{"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[0,23],"settle":{"truth":{"args":[{"field":"process.command_line"},{"const":""}],"box":"regexp","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}}},"profile":"lucene/1"}
+
+## ?* in a wildcard field finds an empty text too
+process.command_line:?*
+{"alert":null,"context":["index"],"language":"lucene","mir":"1.0","plans":{"main":{"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[0,23],"settle":{"truth":{"args":[{"field":"process.command_line"},{"const":"?*"}],"box":"wildcard","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}}},"profile":"lucene/1"}
+
+## a hexadecimal number beside a float is asked
+event.risk_score:0X1p3
+{"alert":null,"context":["index"],"language":"lucene","mir":"1.0","plans":{"main":{"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[0,22],"settle":{"truth":{"args":[{"field":"event.risk_score"},{"const":"0X1p3"}],"box":"==","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}}},"profile":"lucene/1"}
+
+## an address with a zone is asked
+source.ip:"fe80::1%1"
+{"alert":null,"context":["index"],"language":"lucene","mir":"1.0","plans":{"main":{"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[0,21],"settle":{"truth":{"args":[{"field":"source.ip"},{"const":"fe80::1%1"}],"box":"==","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}}},"profile":"lucene/1"}
+
+## _id:* is asked of the event
+_id:*
+{"alert":null,"language":"lucene","mir":"1.0","plans":{"main":{"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,5],"settle":{"truth":{"args":[{"row":true},{"const":"_id"},{"const":"*"},{"const":"wildcard"}],"box":":","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}}},"profile":"lucene/1"}
+
+## an empty upper end is asked
+s:[* TO ""]
+{"alert":null,"language":"lucene","mir":"1.0","plans":{"main":{"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,11],"id":"lucene:mapping:s","open":[{"settle":{"truth":{"args":[{"field":"s"},{"const":"*"},{"const":""},{"const":"[]"}],"box":"range","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}},{"settle":{"truth":{"args":[{"field":"s"},{"const":"*"},{"const":""},{"const":"[]"}],"box":"range","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}],"reason":"The index says whether the field keeps its values whole or is cut into words, and nobody gave its mapping."}}},"profile":"lucene/1"}
+
+## a range of a constant_keyword field is of texts
+data_stream.dataset:<9
+{"alert":null,"context":["index"],"language":"lucene","mir":"1.0","plans":{"main":{"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[0,22],"missing":false,"op":"lt","test":{"field":"data_stream.dataset"},"values":[{"const":"9"}]}}},"profile":"lucene/1"}
+
+## a field named as one of ECS where the index is not of ECS
+event.original:foo
+{"alert":null,"language":"lucene","mir":"1.0","plans":{"main":{"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,18],"id":"lucene:mapping:event.original","open":[{"missing":false,"op":"eq","test":{"field":"event.original"},"values":[{"const":"foo"}]},{"case":"simple","missing":false,"op":"word","part":"whole","test":{"field":"event.original"},"tokenizer":"uax29","values":[{"const":"foo"}]}],"reason":"The index says whether the field keeps its values whole or is cut into words, and nobody gave its mapping."}}},"profile":"lucene/1"}
+
+## a path in a text is asked in Carbon Black
+process_guid:a\/b
+{"alert":null,"language":"lucene","mir":"1.0","plans":{"main":{"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,17],"settle":{"truth":{"args":[{"field":"process_guid"},{"const":"a/b"},{"const":"term"}],"box":":","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}}},"profile":"lucene_carbon_black/1"}
+
+## a path in a pattern is asked in Carbon Black
+process_guid:a\/b*
+{"alert":null,"language":"lucene","mir":"1.0","plans":{"main":{"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,18],"settle":{"truth":{"args":[{"field":"process_guid"},{"const":"a/b*"},{"const":"wildcard"}],"box":":","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}}},"profile":"lucene_carbon_black/1"}
+
+## a text for a number is asked in Carbon Black
+process_pid:abc
+{"alert":null,"language":"lucene","mir":"1.0","plans":{"main":{"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,15],"settle":{"truth":{"args":[{"field":"process_pid"},{"const":"abc"},{"const":"term"}],"box":":","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}}},"profile":"lucene_carbon_black/1"}
+
+## process_terminated:false in Carbon Black
+process_terminated:false
+{"alert":null,"language":"lucene","mir":"1.0","plans":{"main":{"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,24],"missing":false,"op":"eq","test":{"field":"process_terminated"},"values":[{"const":false}]}}},"profile":"lucene_carbon_black/1"}
+
+## a range to a text is asked in Carbon Black
+netconn_count:[3 TO abc]
+{"alert":null,"language":"lucene","mir":"1.0","plans":{"main":{"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,24],"settle":{"truth":{"args":[{"field":"netconn_count"},{"const":"3 TO abc"},{"const":"[]"}],"box":":","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}}},"profile":"lucene_carbon_black/1"}
+
+## an empty text is asked in Carbon Black
+process_guid:""
+{"alert":null,"language":"lucene","mir":"1.0","plans":{"main":{"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,15],"settle":{"truth":{"args":[{"field":"process_guid"},{"const":""},{"const":"phrase"}],"box":":","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}}},"profile":"lucene_carbon_black/1"}
+
+## a network the index reads its own way is asked where the field may be of addresses
+f:"10.0.0.0/08"
+{"alert":null,"language":"lucene","mir":"1.0","plans":{"main":{"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,15],"id":"lucene:mapping:f","open":[{"settle":{"truth":{"args":[{"field":"f"},{"const":"10.0.0.0/08"}],"box":":","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}},{"case":"simple","missing":false,"op":"word","part":"phrase","test":{"field":"f"},"tokenizer":"uax29","values":[{"const":"10.0.0.0 08"}]}],"reason":"The index says whether the field keeps its values whole or is cut into words, and nobody gave its mapping."}}},"profile":"lucene/1"}
