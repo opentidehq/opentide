@@ -454,8 +454,12 @@ fn opens_name(
     let Some(taken) = bracketed_name(lexemes) else {
         return 0;
     };
-    let broken = taken == 3
-        && lexemes.get(1).is_some_and(|string| {
+    // The one string of the name, whatever blanks stand around it.
+    let broken = lexemes
+        .iter()
+        .take(taken)
+        .find(|l| l.kind == K::STRING.raw())
+        .is_some_and(|string| {
             let text = slice(source, string.range);
             text.starts_with(['"', '\'']) && text.contains(['\r', '\n'])
         });

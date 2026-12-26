@@ -1,6 +1,10 @@
 //! The values an aggregate reads, row by row, and its value (specs/mir.md,
 //! "Aggregates"), in every world and scope that these are.
 
+#[cfg(verus_keep_ghost)]
+use crate::held::{all_held, lemma_aggregate};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::part::aggregate_own;
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
@@ -46,7 +50,7 @@ use crate::value::Value;
 #[cfg(verus_keep_ghost)]
 use crate::value::{record_of, value_of, values_of};
 #[cfg(verus_keep_ghost)]
-use crate::view::{aggregate_of, ordering_of, term_of};
+use crate::view::{aggregate_of, module_of, ordering_of, term_of};
 
 /// A value an aggregate reads.
 #[verus_verify]
@@ -163,6 +167,7 @@ pub open(crate) spec fn ways_are(
 /// The place of a value among those an aggregate reads.
 #[verus_spec(r =>
     requires
+        all_held(*w, aggregate_own(aggregate_of(*a))),
         ways_are(*w, a.order, ways@),
     ensures
         forall|f: World, s: Sees, j: int|
@@ -188,6 +193,7 @@ fn place_here(
     v: &Value,
     at: Scope<'_>,
 ) -> Result<Vec<Value>, Ended> {
+    proof! { lemma_aggregate(module_of(*w.module), *a); }
     let Some(order) = &a.order else {
         let none: Vec<Value> = Vec::new();
         proof! { assert(as_keys(values_of(none)) =~= Seq::empty()); }
@@ -219,6 +225,7 @@ fn place_here(
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
     requires
+        all_held(*w, aggregate_own(aggregate_of(*a))),
         ways_are(*w, a.order, ways@),
     ensures
         rows_give(
@@ -250,6 +257,7 @@ fn placed_items(
     }
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
+            all_held(*w, aggregate_own(aggregate_of(*a))),
             i <= values@.len(),
             ways_are(*w, a.order, ways@),
             each_one == of_values(order_if(a.order), values_of(*values), row as int),
@@ -302,6 +310,7 @@ fn placed_items(
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
     requires
+        all_held(*w, aggregate_own(aggregate_of(*a))),
         ways_are(*w, a.order, ways@),
         a.of is Some,
     ensures
@@ -323,6 +332,7 @@ fn row_items(
     let Some(of) = &a.of else {
         return Err(Ended::Lacks(Lacks::Module));
     };
+    proof! { lemma_aggregate(module_of(*w.module), *a); }
     let found = term(w, of, at);
     proof_decl! { let ghost given = to_value(found); }
     proof! {
@@ -488,6 +498,7 @@ proof fn lemma_all_items(
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
     requires
+        all_held(*w, aggregate_own(aggregate_of(*a))),
         ways_are(*w, a.order, ways@),
         a.of is Some,
         are_rows(rows@, table@.len() as int),
@@ -530,6 +541,7 @@ pub(crate) fn items(
     }
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
+            all_held(*w, aggregate_own(aggregate_of(*a))),
             i <= rows@.len(),
             a.of is Some,
             ways_are(*w, a.order, ways@),

@@ -49,10 +49,11 @@ fn lexemes(source: &str, index_at: &[TextSize]) -> Vec<Lexeme> {
 }
 
 /// [`lex_kql`], reading the brackets that open at `index_at` (sorted) the
-/// other way: as an index (`[`, a string, `]`) where it reads a quoted name
-/// and the parser found that right after an expression, which the old grammar
-/// read as `step['x']`; as a quoted name after a value, where the parser
-/// wants a name (`parse a with "x" ['b']`, #4879).
+/// other way: as an index (`[`, a string, `]`) where it reads a quoted name,
+/// and as a quoted name where it reads an index. The parser reads either cut
+/// the same (#5430), and asks for the other only to give a tree its usual
+/// shape: a name after a value as one token (`parse a with "x" ['b']`), an
+/// index after a keyword used as a column as three (`step['x']`).
 #[verus_spec(r => ensures tiled(r@, source.spec_bytes()))]
 pub(crate) fn lex_kql_indexing(source: &str, index_at: &[TextSize]) -> Vec<Lexeme> {
     proof_decl! { let tracked mut reads: Ghost<int> = Ghost(0); }

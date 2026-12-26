@@ -1,0 +1,41 @@
+---
+source: crates/opentide-kql/src/parser/tests.rs
+expression: "show(\"let f = () { T | search * };\\nf()\")"
+---
+SOURCE_FILE@0..32
+  LET_STATEMENT@0..28
+    LET_KW@0..3 "let"
+    WHITESPACE@3..4 " "
+    IDENT@4..5 "f"
+    WHITESPACE@5..6 " "
+    EQ@6..7 "="
+    WHITESPACE@7..8 " "
+    FUNCTION_DEFINITION@8..27
+      L_PAREN@8..9 "("
+      R_PAREN@9..10 ")"
+      WHITESPACE@10..11 " "
+      L_BRACE@11..12 "{"
+      WHITESPACE@12..13 " "
+      TABULAR_EXPRESSION@13..25
+        TABULAR_SOURCE@13..14
+          TABLE_REF@13..14
+            IDENT@13..14 "T"
+        WHITESPACE@14..15 " "
+        PIPE@15..16 "|"
+        WHITESPACE@16..17 " "
+        SEARCH_OPERATOR@17..25
+          SEARCH_KW@17..23 "search"
+          WHITESPACE@23..24 " "
+          STAR_EXPR@24..25
+            STAR@24..25 "*"
+      WHITESPACE@25..26 " "
+      R_BRACE@26..27 "}"
+    SEMICOLON@27..28 ";"
+  WHITESPACE@28..29 "\n"
+  QUERY@29..32
+    TABULAR_EXPRESSION@29..32
+      TABULAR_SOURCE@29..32
+        FUNCTION_CALL@29..32
+          IDENT@29..30 "f"
+          L_PAREN@30..31 "("
+          R_PAREN@31..32 ")"

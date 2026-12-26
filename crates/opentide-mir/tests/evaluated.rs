@@ -327,3 +327,41 @@ fn every_fixture_gives_what_the_specification_says() {
     let said: Vec<String> = said.into_iter().collect();
     insta::assert_snapshot!(said.join("\n"));
 }
+
+/// A tokenizer may be open with no candidate known, and then any name is an
+/// answer that can be given. One of no tokenizer is an answer that does not
+/// fit, and no fault of the module.
+#[test]
+fn an_answer_that_names_no_tokenizer_does_not_fit() {
+    let module = json!({
+        "mir": "1.0", "language": "test", "profile": "test/1", "alert": null,
+        "tokenizers": {"own": "[a-z#]+"},
+        "plans": {"main": {
+            "node": "filter",
+            "input": {"node": "source", "name": "events"},
+            "where": {
+                "test": {"field": "u"}, "op": "word", "values": [{"const": "bob"}],
+                "tokenizer": {"open": "any", "id": "cut", "reason": "nobody measured it"},
+                "case": "simple", "part": "whole", "missing": false,
+            },
+        }},
+    });
+    let module = read(&module.to_string()).unwrap();
+    let of = trace(&json!({
+        "now": "2026-01-01T12:00:00Z",
+        "events": [{
+            "id": "a", "source": "events", "time": "2026-01-01T11:00:00Z",
+            "fields": {"u": "bob#x"},
+        }],
+    }));
+    let rows = |answer: &Json| {
+        let env = environment(&json!({}), &json!({ "cut": answer }), Picks::First);
+        evaluate(&module, &of, &env)
+            .map(|alerts| alerts.iter().map(|a| a.rows.len()).sum::<usize>())
+            .map_err(|what| lacks(&what))
+    };
+    assert_eq!(rows(&json!({"value": "letters_digits"})), Ok(1));
+    assert_eq!(rows(&json!({"value": "own"})), Ok(0));
+    assert_eq!(rows(&json!({"value": "words"})), Err("fit cut".to_owned()));
+    assert_eq!(rows(&json!({"value": 3})), Err("fit cut".to_owned()));
+}

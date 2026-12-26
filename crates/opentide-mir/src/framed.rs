@@ -1,6 +1,10 @@
 //! "Which rows of the partition a `window` aggregate reads" (specs/mir.md,
 //! "Keys, order and frames"), in every world and scope that these are.
 
+#[cfg(verus_keep_ghost)]
+use crate::held::all_held;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::part::{frame_terms, one_term};
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
@@ -242,6 +246,7 @@ fn around(from: Option<i64>, to: Option<i64>, part: &Vec<Stood>, i: usize) -> Ve
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
     requires
+        all_held(*w, frame_terms(frame_of(*p))),
         p is Span,
         are_rows(near@, table@.len() as int),
     ensures
@@ -299,6 +304,7 @@ fn near_enough(
     }
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
+            all_held(*w, frame_terms(frame_of(*p))),
             i <= near@.len(),
             *p matches Frame::Span { from: a, to: b, of: own, edges: e, .. } && a == *from && b
                 == *to && own == *of && e == *open,
@@ -356,6 +362,7 @@ fn near_enough(
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
     requires
+        all_held(*w, one_term(term_of(*of))),
         n < table@.len(),
     ensures
         forall|f: World, s: Sees| #[trigger] is_here(*w, at, f, s) ==> agrees(
@@ -413,6 +420,7 @@ fn apart_from(
     with
         Ghost(many): Ghost<nat>,
     requires
+        all_held(*w, frame_terms(frame_of(*p))),
         i < part@.len(),
         all_stand(part@, table@.len() as int, many),
     ensures

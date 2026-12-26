@@ -100,6 +100,14 @@ pub open(crate) spec fn is_as<T: Word, X>(
     }
 }
 
+/// Whether an open option has a candidate, or an answer.
+pub open(crate) spec fn is_answered<T>(of: Environment, c: Choice<T>) -> bool {
+    c matches Choice::Open(open) ==> match open.candidates {
+        Some(all) => all@.len() > 0,
+        None => given_of(of).opened.contains_key(open.id@),
+    }
+}
+
 /// Only one word is written this way.
 proof fn lemma_only<T: Word>(v: T, x: Means)
     requires
@@ -131,6 +139,7 @@ macro_rules! valued {
         #[verus_spec(r =>
             ensures
                 is_as(*of, $view(*c), r, |v: $of| $is(v)),
+                match r { Ok(_) => is_answered(*of, *c), Err(_) => true },
         )]
         pub(crate) fn $name(of: &Environment, c: &Choice<$of>) -> Result<$of, Ended> {
             let open = match c {

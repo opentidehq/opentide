@@ -1,0 +1,1 @@
+- **`search *` may end a KQL function's body** ([#5432](https://github.com/opentidehq/opentide/issues/5432)). `let f = () { search * }; f()` and `let f = () { T | search * }; f()` were reported as parse errors.

@@ -6,7 +6,7 @@
 use super::reserved::{self, Place};
 use super::{P, statement, tabular};
 #[cfg(verus_keep_ghost)]
-use super::{bad, read, reads, ready, tries, within};
+use super::{bad, passed, read, reads, ready, tries, within};
 #[cfg(verus_keep_ghost)]
 use crate::grammar as g;
 use crate::syntax::SyntaxKind as K;
@@ -94,7 +94,7 @@ pub(super) fn at_expr_start(p: &P<'_>) -> bool {
             | K::MINUS
             | K::PLUS
     ) || p.name_at(0)
-        || p.at_open_name()
+        || p.open_name_at(0)
 }
 
 /// The number of tokens of the literal that starts here, if one does: a run
@@ -363,7 +363,7 @@ fn operand_after_not(p: &P<'_>) -> bool {
             | K::DYNAMIC_KW
             | K::TOSCALAR_KW
             | K::NOT_KW
-    )
+    ) || p.open_name_at(1)
 }
 
 /// `a == b`, `a in (..)`, `a between (x .. y)`, between two of [`ordered`]. Kusto
@@ -633,12 +633,13 @@ fn head(p: &mut P<'_>) -> Option<CompletedMarker> {
         // `['strlen'](a)`: a function called by its bracketed name (#4879).
         K::QUOTED_IDENT if matches!(p.nth(1), K::L_PAREN) => function_call(p),
         K::QUOTED_IDENT => name_ref(p),
-        // `mv-expand kind=array ['x']`: read again as a name.
-        K::L_BRACKET if p.at_open_name() => {
-            p.reread_name();
-            let m = p.start();
-            p.eat_open_name();
-            p.done(m, K::NAME_REF)
+        // `mv-expand kind=array ['x']`: the same name in three tokens.
+        K::L_BRACKET if p.open_name_at(0) => {
+            if matches!(p.nth(3), K::L_PAREN) {
+                function_call(p)
+            } else {
+                name_ref(p)
+            }
         }
         // `* has "x"`: every column, as Kusto's term search takes it, on the
         // left of a string operator (`has`, `contains`, `startswith`, `=~`,
@@ -759,9 +760,11 @@ fn postfixes(p: &mut P<'_>, lhs: CompletedMarker) -> CompletedMarker {
     ))]
     loop {
         proof! { reveal(g::postfixes); reveal(g::postfix); }
-        p.quoted_name_after_value();
         lhs = match p.current() {
             K::L_BRACKET => index(p, lhs),
+            // `step ['a']`: the lexer cuts a quoted name after a keyword, which
+            // is a column here.
+            K::QUOTED_IDENT => quoted_index(p, lhs),
             K::DOT => {
                 if matches!(p.nth(1), K::L_BRACKET) {
                     index(p, lhs)
@@ -794,7 +797,7 @@ fn index(p: &mut P<'_>, lhs: CompletedMarker) -> CompletedMarker {
     proof! { reveal(g::postfix); reveal(g::expr); reveal(g::call_rest); }
     let m = p.precede(lhs);
     // `a.['f'](1)` is `a.f(1)`; `a['f'](1)` is an error.
-    let member = p.eat(K::DOT) && p.at_open_name();
+    let member = p.eat(K::DOT) && p.open_name_at(0);
     p.bump();
     expr(p);
     p.expect(K::R_BRACKET);
@@ -804,6 +807,31 @@ fn index(p: &mut P<'_>, lhs: CompletedMarker) -> CompletedMarker {
     } else {
         indexed
     }
+}
+
+/// `lhs['name']`, the index the lexer cut as one `QUOTED_IDENT`. The second
+/// pass gives it its three tokens ([`super::parse`]).
+#[verus_spec(
+    requires
+        ready(*old(p)),
+        old(p)@.live(),
+        bad(old(p)@) || g::on(old(p)@.toks, old(p)@.pos, K::QUOTED_IDENT),
+    ensures
+        ready(*final(p)),
+        final(p)@.left() < old(p)@.left(),
+        reads(final(p)@, old(p)@, g::postfix(old(p)@.toks, old(p)@.pos)),
+)]
+fn quoted_index(p: &mut P<'_>, lhs: CompletedMarker) -> CompletedMarker {
+    proof! { reveal(g::postfix); }
+    let m = p.precede(lhs);
+    p.note();
+    // One level, as the index's expression takes when it is cut in three: both
+    // passes reach the nesting limit at the same place.
+    if p.enter() {
+        p.bump();
+        p.exit();
+    }
+    p.done(m, K::INDEX_EXPR)
 }
 
 /// `lhs.name`, and the call on it.
@@ -857,11 +885,7 @@ fn member_call(p: &mut P<'_>, member: CompletedMarker) -> CompletedMarker {
 
 /// A name token of a graph edge, as a bare token (the edge's own `name`).
 pub(super) fn name_ref_token(p: &mut P<'_>) {
-    if p.at(K::QUOTED_IDENT) {
-        p.bump();
-    } else {
-        p.bump_as(K::IDENT);
-    }
+    p.bump_any_name();
 }
 
 #[verus_spec(
@@ -869,7 +893,7 @@ pub(super) fn name_ref_token(p: &mut P<'_>) {
         ready(*old(p)),
     ensures
         ready(*final(p)),
-        final(p)@.steps(old(p)@),
+        passed(final(p)@, old(p)@),
 )]
 pub(super) fn name_ref(p: &mut P<'_>) -> CompletedMarker {
     let m = p.start();
@@ -881,7 +905,7 @@ pub(super) fn name_ref(p: &mut P<'_>) -> CompletedMarker {
 #[verus_spec(
     requires
         ready(*old(p)),
-        bad(old(p)@) || g::on(old(p)@.toks, old(p)@.pos + 1, K::L_PAREN),
+        bad(old(p)@) || g::on(old(p)@.toks, g::past_name(old(p)@.toks, old(p)@.pos), K::L_PAREN),
     ensures
         ready(*final(p)),
         reads(final(p)@, old(p)@, g::call(old(p)@.toks, old(p)@.pos, false)),
@@ -900,7 +924,7 @@ pub(super) fn function_call(p: &mut P<'_>) -> CompletedMarker {
 #[verus_spec(
     requires
         ready(*old(p)),
-        bad(old(p)@) || g::on(old(p)@.toks, old(p)@.pos + 1, K::L_PAREN),
+        bad(old(p)@) || g::on(old(p)@.toks, g::past_name(old(p)@.toks, old(p)@.pos), K::L_PAREN),
     ensures
         ready(*final(p)),
         reads(final(p)@, old(p)@, g::call(old(p)@.toks, old(p)@.pos, typeof_)),
@@ -987,7 +1011,7 @@ fn at_type(p: &P<'_>) -> bool {
 fn typeof_arguments(p: &mut P<'_>) {
     if matches!(p.current(), K::R_PAREN) {
         // `typeof()`
-    } else if at_type(p) || (p.any_name_at(0) && matches!(p.nth(1), K::R_PAREN)) {
+    } else if at_type(p) || (p.any_name_at(0) && matches!(p.nth(p.name_width(0)), K::R_PAREN)) {
         name_ref(p);
     } else if p.any_name_at(0) || matches!(p.current(), K::STAR) {
         proof_decl! {
@@ -1046,7 +1070,7 @@ fn argument(p: &mut P<'_>) {
         let m = p.start();
         p.bump();
         p.done(m, K::STAR_ARG);
-    } else if matches!(p.nth(1), K::EQ) && p.any_name_at(0) {
+    } else if matches!(p.nth(p.name_width(0)), K::EQ) && p.any_name_at(0) {
         named_argument(p);
     } else if matches!(
         p.current(),
@@ -1069,13 +1093,13 @@ fn argument(p: &mut P<'_>) {
     requires
         ready(*old(p)),
         old(p)@.live(),
-        bad(old(p)@) || g::any_name(old(p)@.toks, old(p)@.pos) && g::on(old(p)@.toks, old(p)@.pos + 1, K::EQ),
+        bad(old(p)@) || g::any_name(old(p)@.toks, old(p)@.pos) && g::on(old(p)@.toks, g::past_name(old(p)@.toks, old(p)@.pos), K::EQ),
     ensures
         ready(*final(p)),
         reads(final(p)@, old(p)@, if g::reserved(old(p)@.toks, old(p)@.pos, Place::Declared) {
             None
         } else {
-            g::argument_value(old(p)@.toks, old(p)@.pos + 2)
+            g::argument_value(old(p)@.toks, g::past_name(old(p)@.toks, old(p)@.pos) + 1)
         }),
     decreases old(p)@.left(), 24nat,
 )]
@@ -1474,7 +1498,7 @@ pub(super) open spec fn starts(t: Seq<Tok>, i: int) -> bool {
     ) || g::on(t, i, K::L_PAREN) || g::on(t, i, K::MINUS) || g::on(t, i, K::PLUS) || g::any_name(
         t,
         i,
-    ) || g::open_name(t, i)
+    )
 }
 
 /// An item of an array is a value.

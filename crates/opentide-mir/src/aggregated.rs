@@ -8,7 +8,7 @@ use opentide_semantics::aggregate as formal;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::{Env, Site, taken, taken_if};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::formed::extends;
+use opentide_semantics::formed::{aggregate_well, extends, is_percent};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::function::{different, placed, present as formal_present, sorted};
 #[cfg(verus_keep_ghost)]
@@ -266,6 +266,8 @@ fn root(v: Value) -> Result<Value, Ended> {
 /// of `every`, with it.
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
+    requires
+        aggregate_well(aggregate_of(*a), true),
     ensures
         is_given(
             *g,
@@ -377,6 +379,7 @@ pub(crate) fn aggregated(
     requires
         of@.len() > 0,
         forall|i: int| 0 <= i < of@.len() ==> adds(#[trigger] of@[i]),
+        is_percent(value_of(*p)),
     ensures
         is_given(
             *g,

@@ -1,6 +1,10 @@
 //! `box`: "a part whose answer nobody can compute from the query"
 //! (specs/mir.md, "Boxes").
 
+#[cfg(verus_keep_ghost)]
+use crate::held::{all_held, lemma_both, lemma_plan};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::part::{call_parts, each_argument, one_predicate, plan};
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
@@ -50,7 +54,7 @@ use crate::value::Value;
 #[cfg(verus_keep_ghost)]
 use crate::value::{record_of, value_of, values_of};
 #[cfg(verus_keep_ghost)]
-use crate::view::{arguments_of, opaque_of, plan_of, plans_of};
+use crate::view::{arguments_of, module_of, opaque_of, plan_of, plans_of};
 
 verus! {
 
@@ -395,6 +399,7 @@ fn answer_to(v: &Value, may_drop: bool, names: &Option<Vec<String>>, line: &Line
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
     requires
+        all_held(*w, call_parts(opaque_of(*call))),
         inputs@.len() > 0,
         i < inputs@[0]@.len(),
     ensures
@@ -421,6 +426,16 @@ fn answer_nth(
         row: &line.row,
         ..at
     };
+    proof! {
+        lemma_both(
+            module_of(*w.module),
+            each_argument(arguments_of(call.args)).flatten(),
+            match opaque_of(*call).holds {
+                Some(p) => one_predicate(*p),
+                None => Seq::empty(),
+            },
+        );
+    }
     let args = arguments(w, &call.args, on);
     proof_decl! { let ghost given = to_values(args); }
     let said = match args {
@@ -471,6 +486,8 @@ fn answer_nth(
 /// The answer to all inputs together.
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
+    requires
+        all_held(*w, call_parts(opaque_of(*call))),
     ensures
         forall|f: World, s: Sees| #[trigger] is_here(*w, at, f, s) ==> agrees(
             *w,
@@ -499,6 +516,16 @@ fn answer_all(
     inputs: &Vec<Vec<Line>>,
     at: Scope<'_>,
 ) -> Result<Vec<Line>, Ended> {
+    proof! {
+        lemma_both(
+            module_of(*w.module),
+            each_argument(arguments_of(call.args)).flatten(),
+            match opaque_of(*call).holds {
+                Some(p) => one_predicate(*p),
+                None => Seq::empty(),
+            },
+        );
+    }
     let args = arguments(w, &call.args, at);
     proof_decl! { let ghost given = to_values(args); }
     let said = match args {
@@ -559,6 +586,8 @@ fn answer_all(
 /// The table of a box, given its inputs'.
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
+    requires
+        all_held(*w, call_parts(opaque_of(*call))),
     ensures
         forall|f: World, s: Sees| is_here(*w, at, f, s) ==> agrees(
             *w,
@@ -615,6 +644,7 @@ fn answers(
     }
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
+            all_held(*w, call_parts(opaque_of(*call))),
             i <= many,
             inputs@.len() > 0,
             many == inputs@[0]@.len(),
@@ -649,6 +679,7 @@ fn answers(
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
     requires
+        all_held(*w, plan(plan_of(*p))),
         p is Opaque,
     ensures
         is_table(*w, at, plan_of(*p), r),
@@ -664,6 +695,7 @@ pub(crate) fn boxed(w: &Here<'_>, p: &Plan, at: Scope<'_>) -> Result<Vec<Line>, 
     else {
         return Err(Ended::Lacks(Lacks::Module));
     };
+    proof! { lemma_plan(module_of(*w.module), *p); }
     let found = tables(w, inputs, at);
     proof_decl! { let ghost given = to_tables(found); }
     let r = match found {

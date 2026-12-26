@@ -3,6 +3,10 @@
 
 use std::cmp::Ordering;
 
+#[cfg(verus_keep_ghost)]
+use crate::held::{all_held, lemma_plan};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::part::plan;
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
@@ -61,7 +65,7 @@ use crate::table::{Line, same_line};
 #[cfg(verus_keep_ghost)]
 use crate::table::{line_of, lines_of};
 #[cfg(verus_keep_ghost)]
-use crate::view::{chosen, keyed_of, limit_of, ordering_of, plan_of};
+use crate::view::{chosen, keyed_of, limit_of, module_of, ordering_of, plan_of};
 use crate::window::last_first;
 
 /// How a `keep` cuts, as every environment takes it.
@@ -385,6 +389,7 @@ fn first_rows(ways: &Vec<Way>, rows: Vec<Stood>, of: Cut) -> Result<Vec<Stood>, 
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
     requires
+        all_held(*w, plan(plan_of(*p))),
         p matches Plan::Keep { order, .. } && all_run(*w, ordering_of(*order), ways@),
         are_rows(rows@, table@.len() as int),
     ensures
@@ -407,6 +412,7 @@ fn of_group(
     let Plan::Keep { order, .. } = p else {
         return Err(Ended::Lacks(Lacks::Module));
     };
+    proof! { lemma_plan(module_of(*w.module), *p); }
     let found = rows_ordered(w, order, ways, table, rows, at);
     proof_decl! { let ghost given = to_stood(found); }
     proof! {
@@ -433,6 +439,7 @@ fn of_group(
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
     requires
+        all_held(*w, plan(plan_of(*p))),
         p matches Plan::Keep { order, .. } && all_run(*w, ordering_of(*order), how.0@),
         all_within(groups@, table@.len() as int),
     ensures
@@ -466,6 +473,7 @@ fn of_groups(
     }
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
+            all_held(*w, plan(plan_of(*p))),
             i <= groups@.len(),
             *p matches Plan::Keep { order, .. } && all_run(*w, ordering_of(order), how.0@),
             all_within(groups@, table@.len() as int),
@@ -558,6 +566,8 @@ fn both(table: &Vec<Line>, alone: &Vec<usize>, rows: &Vec<Stood>) -> Vec<Line> {
 /// How a `keep` cuts.
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
+    requires
+        p is Keep,
     ensures
         match r {
             Ok(r) => cuts_by(*w, *p, r),
@@ -585,6 +595,7 @@ fn cut(w: &Here<'_>, p: &Plan) -> Result<Cut, Ended> {
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
     requires
+        all_held(*w, plan(plan_of(*p))),
         p is Keep,
     ensures
         makes(*w, at, keep_node(*p), lines_of(rows@), r),
@@ -594,6 +605,7 @@ fn keep_made(w: &Here<'_>, p: &Plan, rows: &Vec<Line>, at: Scope<'_>) -> Result<
     let Plan::Keep { per, order, .. } = p else {
         return Err(Ended::Lacks(Lacks::Module));
     };
+    proof! { lemma_plan(module_of(*w.module), *p); }
     let how = how_keyed(w, per)?;
     let ways = ways(w, order)?;
     let of = cut(w, p)?;
@@ -665,6 +677,7 @@ fn keep_made(w: &Here<'_>, p: &Plan, rows: &Vec<Line>, at: Scope<'_>) -> Result<
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
     requires
+        all_held(*w, plan(plan_of(*p))),
         p is Keep,
     ensures
         is_table(*w, at, plan_of(*p), r),
@@ -674,6 +687,7 @@ pub(crate) fn keep(w: &Here<'_>, p: &Plan, at: Scope<'_>) -> Result<Vec<Line>, E
     let Plan::Keep { input, .. } = p else {
         return Err(Ended::Lacks(Lacks::Module));
     };
+    proof! { lemma_plan(module_of(*w.module), *p); }
     proof! { lemma_keep_node(*w, at, *p); }
     let rows = match table(w, input, at) {
         Ok(rows) => rows,

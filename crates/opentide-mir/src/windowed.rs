@@ -2,6 +2,12 @@
 //! in every world and scope that these are.
 use std::cmp::Ordering;
 
+#[cfg(verus_keep_ghost)]
+use crate::held::{
+    all_held, lemma_aggregate, lemma_aggregate_well, lemma_each_aggregate, lemma_plan,
+};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::part::{aggregate_own, plan};
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
@@ -53,7 +59,9 @@ use crate::value::Value;
 #[cfg(verus_keep_ghost)]
 use crate::value::{record_of, value_of, values_of};
 #[cfg(verus_keep_ghost)]
-use crate::view::{agg_of, aggregate_of, aggregates_of, frame_of, ordering_of, term_of};
+use crate::view::{
+    agg_of, aggregate_of, aggregates_of, frame_of, module_of, ordering_of, plan_of, term_of,
+};
 use crate::work::compare_key;
 
 verus! {
@@ -190,6 +198,7 @@ fn before(ways: &Vec<Way>, part: &Vec<Stood>, i: usize) -> usize {
     with
         Ghost(many): Ghost<nat>,
     requires
+        all_held(*w, aggregate_own(aggregate_of(*a))),
         all_stand(part@, table@.len() as int, many),
     ensures
         forall|f: World, s: Sees| #[trigger] is_here(*w, at, f, s) ==> agrees(
@@ -214,6 +223,7 @@ fn read_there(
     if j < 0 || j >= part.len() as i128 {
         return Ok(Value::Missing);
     }
+    proof! { lemma_aggregate(module_of(*w.module), *a); }
     let row = part[j as usize].row;
     let on = Scope {
         row: &table[row].row,
@@ -307,6 +317,7 @@ proof fn lemma_over_frame(
     with
         Ghost(many): Ghost<nat>,
     requires
+        all_held(*w, plan(plan_of(*p))),
         p matches Plan::Window { aggs, .. } && nth < aggs@.len() && reads_frame(
             aggs@[nth as int].agg,
         ),
@@ -343,6 +354,12 @@ fn over_frame(
     else {
         return Err(Ended::Lacks(Lacks::Module));
     };
+    proof! {
+        let m = module_of(*w.module);
+        lemma_plan(m, *p);
+        lemma_each_aggregate(m, *aggs, nth as int);
+        lemma_aggregate_well(*aggs, true, nth as int);
+    }
     let one = &aggs[nth];
     proof_decl! {
         let ghost lines = lines_of(table@);
@@ -393,6 +410,7 @@ fn over_frame(
 #[verus_verify(spinoff_prover, rlimit(40))]
 #[verus_spec(r =>
     requires
+        all_held(*w, plan(plan_of(*p))),
         p matches Plan::Window { order, aggs, .. } && all_run(*w, ordering_of(*order), ways@) && nth
             < aggs@.len(),
         i < part@.len(),
@@ -426,6 +444,11 @@ pub(crate) fn nth_value(
     let Plan::Window { aggs, .. } = p else {
         return Err(Ended::Lacks(Lacks::Module));
     };
+    proof! {
+        let m = module_of(*w.module);
+        lemma_plan(m, *p);
+        lemma_each_aggregate(m, *aggs, nth as int);
+    }
     let one = &aggs[nth];
     proof_decl! {
         let ghost (of, order) = read_by(*p);

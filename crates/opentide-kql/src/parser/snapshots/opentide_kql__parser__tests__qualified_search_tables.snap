@@ -64,9 +64,7 @@ SOURCE_FILE@0..103
             R_PAREN@87..88 ")"
           DOT@88..89 "."
           TABLE_REF@89..94
-            L_BRACKET@89..90 "["
-            STRING@90..93 "'V'"
-            R_BRACKET@93..94 "]"
+            QUOTED_IDENT@89..94 "['V']"
         R_PAREN@94..95 ")"
         WHITESPACE@95..96 " "
         WHERE_KW@96..101 "where"

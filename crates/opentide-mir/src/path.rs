@@ -1,6 +1,10 @@
 //! `path`: "one row per chain of min to max link rows" (specs/mir.md,
 //! "Plans").
 
+#[cfg(verus_keep_ghost)]
+use crate::held::{all_held, lemma_maybe_predicate, lemma_plan, lemma_well_formed};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::part::plan;
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
@@ -66,7 +70,7 @@ use crate::terms::to_value;
 #[cfg(verus_keep_ghost)]
 use crate::value::{record_of, value_of};
 #[cfg(verus_keep_ghost)]
-use crate::view::{limit_of, plan_of, term_of};
+use crate::view::{limit_of, module_of, plan_of, term_of};
 use crate::work::{lay_columns, widths};
 
 verus! {
@@ -454,6 +458,7 @@ pub(crate) fn row_under(prefix: &str, row: &Row) -> Row {
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
     requires
+        all_held(*w, plan(plan_of(*p))),
         p is Path,
         i < rows@.len(),
     ensures
@@ -478,6 +483,13 @@ fn link(
     else {
         return Err(Ended::Lacks(Lacks::Module));
     };
+    proof! {
+        let m = module_of(*w.module);
+        lemma_plan(m, *p);
+        lemma_well_formed(m, plan(plan_of(*p)));
+        lemma_maybe_predicate(m, *start);
+        lemma_maybe_predicate(m, *end);
+    }
     let on = Scope {
         row: &rows[i].row,
         ..at
@@ -515,6 +527,7 @@ fn link(
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
     requires
+        all_held(*w, plan(plan_of(*p))),
         p is Path,
     ensures
         all_give(*w, at, of_links(*p, lines_of(rows@)), rows@.len(), to_links(r)),
@@ -536,6 +549,7 @@ fn all_links(
     }
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
+            all_held(*w, plan(plan_of(*p))),
             i <= rows@.len(),
             out@.len() == i,
             p is Path,
@@ -571,8 +585,7 @@ fn all_links(
     ensures
         match r {
             Ok(r) => line_of(r) == chain_row(lines_of(rows@), names_in(*p), ints_of(chain@)),
-            Err(why) => why == Ended::Lacks(Lacks::Range) || why == Ended::Lacks(Lacks::Module) || why
-                == Ended::Lacks(Lacks::Budget),
+            Err(why) => why == Ended::Lacks(Lacks::Range) || why == Ended::Lacks(Lacks::Budget),
         },
 )]
 fn row_of(p: &Plan, rows: &Vec<Line>, chain: &Vec<usize>, budget: &Budget) -> Result<Line, Ended> {
@@ -615,8 +628,7 @@ fn row_of(p: &Plan, rows: &Vec<Line>, chain: &Vec<usize>, budget: &Budget) -> Re
                 min as nat,
                 all_matches(all@),
             ),
-            Err(why) => why == Ended::Lacks(Lacks::Range) || why == Ended::Lacks(Lacks::Module) || why
-                == Ended::Lacks(Lacks::Budget) || why == Ended::Lacks(Lacks::Depth),
+            Err(why) => why == Ended::Lacks(Lacks::Range) || why == Ended::Lacks(Lacks::Budget) || why == Ended::Lacks(Lacks::Depth),
         },
 )]
 fn told(
@@ -692,6 +704,7 @@ fn told(
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
     requires
+        all_held(*w, plan(plan_of(*p))),
         p is Path,
     ensures
         makes(*w, at, path_node(*p), lines_of(rows@), r),
@@ -740,6 +753,7 @@ fn path_made(w: &Here<'_>, p: &Plan, rows: &Vec<Line>, at: Scope<'_>) -> Result<
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
     requires
+        all_held(*w, plan(plan_of(*p))),
         p is Path,
     ensures
         is_table(*w, at, plan_of(*p), r),
@@ -749,6 +763,7 @@ pub(crate) fn path(w: &Here<'_>, p: &Plan, at: Scope<'_>) -> Result<Vec<Line>, E
     let Plan::Path { link, .. } = p else {
         return Err(Ended::Lacks(Lacks::Module));
     };
+    proof! { lemma_plan(module_of(*w.module), *p); }
     proof! { lemma_path_node(*w, at, *p); }
     let rows = match table(w, link, at) {
         Ok(rows) => rows,

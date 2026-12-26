@@ -2,6 +2,10 @@
 //! and whether anything rules a whole occurrence out (specs/mir.md,
 //! "Sequences").
 
+#[cfg(verus_keep_ghost)]
+use crate::held::{all_held, lemma_plan, lemma_step_opened};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::part::{one_predicate, plan};
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
@@ -48,7 +52,7 @@ use crate::terms::pred;
 #[cfg(verus_keep_ghost)]
 use crate::value::record_of;
 #[cfg(verus_keep_ghost)]
-use crate::view::{chosen, ordering_of, plan_of, predicate_of, step_of, terms_of};
+use crate::view::{chosen, module_of, ordering_of, plan_of, predicate_of, step_of, terms_of};
 
 verus! {
 
@@ -236,6 +240,8 @@ spec fn is_beside(
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
     requires
+        all_held(*w, one_predicate(predicate_of(*says))),
+        all_held(*w, plan(plan_of(*p))),
         is_ready(*w, *h, *p),
         i <= found@.len() <= h.wanted@.len(),
         sides_of(*sides) == besides(*h, *p, sides_of(*at.of), found_of(found@), i as nat),
@@ -293,6 +299,7 @@ fn said_beside(
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
     requires
+        all_held(*w, plan(plan_of(*p))),
         is_ready(*w, *h, *p),
         step < h.limits@.len(),
         found@.len() <= h.wanted@.len(),
@@ -322,7 +329,11 @@ pub(crate) fn fits(
     let Plan::Sequence { steps, .. } = p else {
         return Err(Ended::Lacks(Lacks::Module));
     };
-    proof! { reveal(says); }
+    proof! {
+        reveal(says);
+        lemma_plan(module_of(*w.module), *p);
+        lemma_step_opened(module_of(*w.module), *steps, step as int);
+    }
     let Some(condition) = &steps[step].condition else {
         proof! {
             assert forall|f: World, s: Sees| is_here(*w, at, f, s) implies agrees(
@@ -489,6 +500,7 @@ proof fn lemma_blocking(h: Hunt, p: Plan, found: Found, slot: int, f: World, s: 
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
     requires
+        all_held(*w, plan(plan_of(*p))),
         is_ready(*w, *h, *p),
         slot < h.slots@.len(),
         0 < found@.len() <= h.wanted@.len(),
@@ -531,6 +543,7 @@ fn none_blocking(
     proof! { lemma_no_rows(*w, at, each_one); }
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
+            all_held(*w, plan(plan_of(*p))),
             i <= rows@.len(),
             is_ready(*w, *h, *p),
             slot < h.slots@.len(),
@@ -591,6 +604,7 @@ fn none_blocking(
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
     requires
+        all_held(*w, plan(plan_of(*p))),
         is_ready(*w, *h, *p),
         0 < found@.len() <= h.wanted@.len(),
         all_met(*h, found@),
@@ -617,6 +631,7 @@ fn none_forbidden(
     proof_decl! { let ghost all = found_of(found@); }
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
+            all_held(*w, plan(plan_of(*p))),
             i <= h.slots@.len(),
             is_ready(*w, *h, *p),
             0 < found@.len() <= h.wanted@.len(),
@@ -681,6 +696,7 @@ fn none_forbidden(
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
     requires
+        all_held(*w, plan(plan_of(*p))),
         is_ready(*w, *h, *p),
         0 < found@.len() <= h.wanted@.len(),
         all_met(*h, found@),

@@ -36,7 +36,7 @@ use crate::past::{
 use crate::plans::tables_of;
 use crate::scope::Here;
 #[cfg(verus_keep_ghost)]
-use crate::scope::suits;
+use crate::scope::{lemma_some_world, suits};
 use crate::value::Value;
 #[cfg(verus_keep_ghost)]
 use crate::value::values_of;
@@ -245,7 +245,7 @@ fn joined(
                     f, d, h.open, waiting(h), all_rows_in(all@).skip(waited as int)) == Ok::<_, opentide_semantics::env::Stop>(
                     (all_opened(open@), chosen_of(all_rows_in(all@), kept@)))
             },
-            Err(why) => why == Ended::Lacks(Lacks::Module),
+            Err(_) => false,
         },
 )]
 pub(crate) fn opening(
@@ -303,6 +303,11 @@ pub(crate) fn opening(
     ))]
     while i < all.len() {
         let Some(key) = &all[i].keys.dedup else {
+            proof! {
+                let f = lemma_some_world(*w);
+                assert(suits(*w, f));
+                assert(is_known(all@[i as int], f, rule));
+            }
             return Err(Ended::Lacks(Lacks::Module));
         };
         proof_decl! { let ghost (before, some) = (all_opened(open@), chosen_of(tables, kept@)); }

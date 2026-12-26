@@ -155,6 +155,27 @@ pub open(crate) spec fn suits(w: Here, f: World) -> bool {
     &&& f.left == w.left
 }
 
+/// Some run's world is this one.
+pub(crate) proof fn lemma_some_world(w: Here) -> (f: World)
+    ensures
+        suits(w, f),
+{
+    World {
+        module: module_of(*w.module),
+        env: crate::given::lemma_some_env(*w.env),
+        run: formal::Run {
+            id: arbitrary(),
+            now: w.times.now as int,
+            start: time_of(w.times.start),
+            end: time_of(w.times.end),
+            edges: w.edges,
+            events: seen_of(w.events@),
+            started_by: None,
+        },
+        left: w.left as nat,
+    }
+}
+
 /// A record as a map has the names of the record.
 pub(crate) proof fn lemma_as_map(r: Record, name: Text)
     ensures

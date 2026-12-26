@@ -5,11 +5,15 @@
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
+use crate::held::lemma_alert;
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::alert::{
     self as formal, History, all_keyed, deduplicated, found_in, has_keys, let_through, waiting,
 };
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::{Fate, Stop, Table, each, taken};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::formed::well_formed;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::meaning::World;
 #[cfg(verus_keep_ghost)]
@@ -189,6 +193,9 @@ pub open(crate) spec fn together(past: Past, now: Seq<Vec<Line>>) -> Seq<Table> 
 
 /// An alert with what it is known by.
 #[verus_spec(r =>
+    requires
+        well_formed(module_of(*w.module)),
+        module_of(*w.module).alert == Some(alert_of(*rule)),
     ensures
         forall|f: World| #[trigger] suits(*w, f) ==> ({
             let keyed = has_keys(f, alert_of(*rule), lines_of(rows@));
@@ -223,6 +230,9 @@ fn one_known(w: &Here<'_>, rule: &Alert, rows: &Vec<Line>) -> Result<Found, Ende
 /// The alerts that waited and those a run finds, with what each is known by.
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
+    requires
+        well_formed(module_of(*w.module)),
+        module_of(*w.module).alert == Some(alert_of(*rule)),
     ensures
         forall|f: World| #[trigger] suits(*w, f) ==> ({
             let keyed = all_keyed(f, alert_of(*rule), together(*past, now@));
@@ -252,6 +262,8 @@ fn all_known(
     proof! { assert(all_rows_in(out@) =~= all.take(0)); }
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
+            well_formed(module_of(*w.module)),
+            module_of(*w.module).alert == Some(alert_of(*rule)),
             waited == past.waiting@.len(),
             all == together(*past, now@),
             all.len() == waited + now@.len(),
@@ -581,6 +593,8 @@ fn after_both(
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
     requires
+        well_formed(module_of(*w.module)),
+        module_of(*w.module).alert == Some(alert_of(*rule)),
         all_below(of@, all@.len() as int),
     ensures
         forall|f: World, h: History| #[trigger] is_now(*w, *past, f, h, alert_of(*rule)) ==> agrees(
@@ -599,6 +613,7 @@ fn after_cap(
 ) -> Result<Capped, Ended> {
     proof! { reveal(capping); }
     if let Some(cap) = &rule.cap {
+        proof! { lemma_alert(module_of(*w.module), *rule); }
         proof_with! { Ghost(alert_of(*rule)) }
         let out = capped(w, cap, past, all, &of);
         return out;
@@ -616,6 +631,9 @@ fn after_cap(
 /// What the parts make of the alerts a run finds.
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
+    requires
+        well_formed(module_of(*w.module)),
+        module_of(*w.module).alert == Some(alert_of(*rule)),
     ensures
         forall|f: World, h: History| #[trigger] is_now(*w, *past, f, h, alert_of(*rule)) ==> sorts(
             *w, r, f, alert_of(*rule), h, tables_of(now@)),

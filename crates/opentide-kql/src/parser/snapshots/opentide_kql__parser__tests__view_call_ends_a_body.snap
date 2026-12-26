@@ -1,0 +1,35 @@
+---
+source: crates/opentide-kql/src/parser/tests.rs
+expression: "show(\"let f = () { view() };\\nf()\")"
+---
+SOURCE_FILE@0..26
+  LET_STATEMENT@0..22
+    LET_KW@0..3 "let"
+    WHITESPACE@3..4 " "
+    IDENT@4..5 "f"
+    WHITESPACE@5..6 " "
+    EQ@6..7 "="
+    WHITESPACE@7..8 " "
+    FUNCTION_DEFINITION@8..21
+      L_PAREN@8..9 "("
+      R_PAREN@9..10 ")"
+      WHITESPACE@10..11 " "
+      L_BRACE@11..12 "{"
+      WHITESPACE@12..13 " "
+      TABULAR_EXPRESSION@13..19
+        TABULAR_SOURCE@13..19
+          FUNCTION_CALL@13..19
+            IDENT@13..17 "view"
+            L_PAREN@17..18 "("
+            R_PAREN@18..19 ")"
+      WHITESPACE@19..20 " "
+      R_BRACE@20..21 "}"
+    SEMICOLON@21..22 ";"
+  WHITESPACE@22..23 "\n"
+  QUERY@23..26
+    TABULAR_EXPRESSION@23..26
+      TABULAR_SOURCE@23..26
+        FUNCTION_CALL@23..26
+          IDENT@23..24 "f"
+          L_PAREN@24..25 "("
+          R_PAREN@25..26 ")"

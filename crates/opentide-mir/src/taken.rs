@@ -7,7 +7,7 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::{Env, Fate, each};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::formed::extends;
+use opentide_semantics::formed::{always_known, extends, known_tokenizer};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::function as formal;
 #[cfg(verus_keep_ghost)]
@@ -18,15 +18,17 @@ use opentide_semantics::truth::Truth;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::truth::{all, any};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::value::{Value as Means, listed};
+use opentide_semantics::value::{Text, Value as Means, listed};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::words::OnFailure;
 
 use crate::compared::{Comparison, Operator};
 use crate::given::{Ended, Environment, Lacks};
 #[cfg(verus_keep_ghost)]
-use crate::given::{given_of, lacking};
-use crate::module::{Op, Test};
+use crate::given::{given_of, lacking, lemma_some_env};
+use crate::module::{Choice, Op, Test};
+#[cfg(verus_keep_ghost)]
+use crate::option::{as_name, is_answered, is_as};
 use crate::option::{name, word};
 #[cfg(verus_keep_ghost)]
 use crate::rules::lemma_has_not;
@@ -34,7 +36,7 @@ use crate::tested::Testing;
 #[cfg(verus_keep_ghost)]
 use crate::tested::is_test;
 #[cfg(verus_keep_ghost)]
-use crate::view::{first_at, lemma_first_at, named, op_of, renames_of, test_of};
+use crate::view::{first_at, lemma_first_at, named, op_of, option_of, renames_of, test_of};
 use crate::worded::{Cut, Tokenizer};
 #[cfg(verus_keep_ghost)]
 use crate::worded::{is_cut, is_tokenizer};
@@ -42,7 +44,10 @@ use crate::worded::{is_cut, is_tokenizer};
 /// How the tokenizer of a name cuts a text; `None` when nothing defines it.
 #[verus_spec(r =>
     ensures
-        r matches Some(r) ==> is_cut(r, named(renames_of(*own)), name@),
+        match r {
+            Some(r) => is_cut(r, named(renames_of(*own)), name@),
+            None => !known_tokenizer(named(renames_of(*own)), name@),
+        },
 )]
 fn tokenizer<'a>(own: &'a Vec<(String, String)>, name: &str) -> Option<Cut<'a>> {
     let mut i: usize = 0;
@@ -68,7 +73,10 @@ fn tokenizer<'a>(own: &'a Vec<(String, String)>, name: &str) -> Option<Cut<'a>> 
         }
         i += 1;
     }
-    proof! { lemma_has_not(renames_of(*own), name@); }
+    proof! {
+        lemma_has_not(renames_of(*own), name@);
+        reveal(known_tokenizer);
+    }
     let by = if name == "letters_digits" {
         Tokenizer::LettersDigits
     } else if name == "ascii" {
@@ -85,8 +93,36 @@ fn tokenizer<'a>(own: &'a Vec<(String, String)>, name: &str) -> Option<Cut<'a>> 
     Some(Cut::By(by))
 }
 
+verus! {
+
+/// Whether a test for a word cuts by a tokenizer that is known.
+pub open(crate) spec fn cuts_well(own: Map<Text, Text>, op: means::Op) -> bool {
+    op matches means::Op::Word(tokenizer, _) ==> always_known(own, tokenizer)
+}
+
+/// A name of no tokenizer is the answer for an open one, of which no candidate
+/// is known.
+proof fn lemma_unknown(g: Environment, own: Map<Text, Text>, of: Choice<String>, taken: String)
+    requires
+        always_known(own, option_of(of)),
+        is_as(g, option_of(of), Ok::<String, Ended>(taken), |v: String| as_name(v)),
+        is_answered(g, of),
+        !known_tokenizer(own, taken@),
+    ensures
+        of matches Choice::Open(open) && open.candidates is None && given_of(g).opened.contains_key(
+            open.id@,
+        ),
+{
+    reveal(always_known);
+    let e = lemma_some_env(g);
+    assert(opentide_semantics::env::taken(e, option_of(of)) == taken@);
+}
+
+} // verus!
 /// How a test compares.
 #[verus_spec(r =>
+    requires
+        cuts_well(named(renames_of(*own)), op_of(*op)),
     ensures
         match r {
             Ok(r) => forall|e: Env| #[trigger] extends(e, given_of(*g)) ==> crate::compared::is_op(
@@ -118,10 +154,18 @@ fn operator<'a>(
             Operator::Regex(word(g, dialect)?, flags.as_str(), word(g, span)?)
         }
         Op::Word(of, part) => {
-            let of = name(g, of)?;
-            match tokenizer(own, of.as_str()) {
-                Some(of) => Operator::Word(of, word(g, part)?),
-                None => return Err(Ended::Lacks(Lacks::Module)),
+            let taken = name(g, of)?;
+            match tokenizer(own, taken.as_str()) {
+                Some(by) => Operator::Word(by, word(g, part)?),
+                None => {
+                    proof! { lemma_unknown(*g, named(renames_of(*own)), *of, taken); }
+                    return Err(Ended::Lacks(match of {
+                        // The answer names no tokenizer that there is.
+                        Choice::Open(open) => Lacks::Fit(open.id.clone()),
+                        // Those that a module writes are known.
+                        Choice::Set(_) => Lacks::Module,
+                    }));
+                }
             }
         }
         Op::Cidr => Operator::Cidr,
@@ -130,6 +174,8 @@ fn operator<'a>(
 
 /// A test's options, taken.
 #[verus_spec(r =>
+    requires
+        cuts_well(named(renames_of(*own)), op_of(p.op)),
     ensures
         match r {
             Ok(r) => forall|e: Env| #[trigger] extends(e, given_of(*g)) ==> is_test(

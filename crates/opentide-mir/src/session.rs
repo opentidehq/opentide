@@ -1,6 +1,10 @@
 //! `session`: "every input row with the number of its session, and in `first`
 //! the `time` of the session's first row" (specs/mir.md, "Plans").
 
+#[cfg(verus_keep_ghost)]
+use crate::held::{all_held, lemma_plan};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::part::plan;
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
@@ -65,7 +69,7 @@ use crate::table::{line_of, lines_of, tag_of};
 #[cfg(verus_keep_ghost)]
 use crate::value::value_of;
 #[cfg(verus_keep_ghost)]
-use crate::view::{keyed_of, ordering_of, plan_of};
+use crate::view::{keyed_of, module_of, ordering_of, plan_of};
 
 verus! {
 
@@ -247,6 +251,7 @@ proof fn lemma_session(f: World, p: Plan, table: Table, s: Sees)
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
     requires
+        all_held(*w, plan(plan_of(*p))),
         p matches Plan::Session { order, .. } && all_run(*w, ordering_of(*order), how.0@),
         breaks_by(*w, *p, *how.1),
         crate::grouping::are_rows(rows@, table@.len() as int),
@@ -287,6 +292,7 @@ fn one_partition(
     let Plan::Session { order, .. } = p else {
         return Err(Ended::Lacks(Lacks::Module));
     };
+    proof! { lemma_plan(module_of(*w.module), *p); }
     let found = rows_ordered(w, order, how.0, table, rows, at);
     proof_decl! {
         let ghost given = to_stood(found);
@@ -326,6 +332,7 @@ fn one_partition(
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
     requires
+        all_held(*w, plan(plan_of(*p))),
         p matches Plan::Session { order, .. } && all_run(*w, ordering_of(*order), how.0@),
         breaks_by(*w, *p, *how.1),
         all_within(groups@, table@.len() as int),
@@ -363,6 +370,7 @@ fn every_partition(
     proof! { assert(seats_of(out@) =~= Seq::empty()); }
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
+            all_held(*w, plan(plan_of(*p))),
             i <= groups@.len(),
             *p matches Plan::Session { order, .. } && all_run(*w, ordering_of(order), how.0@),
             breaks_by(*w, *p, *how.1),
@@ -419,7 +427,7 @@ fn every_partition(
     ensures
         match r {
             Ok(r) => lines_of(r@) == told_rows(*p, lines_of(table@), seats_of(seats@)),
-            Err(why) => why == Ended::Lacks(Lacks::Range) || why == Ended::Lacks(Lacks::Module),
+            Err(why) => why == Ended::Lacks(Lacks::Range),
         },
 )]
 fn tell(p: &Plan, table: &Vec<Line>, seats: &Vec<Seated>) -> Result<Vec<Line>, Ended> {
@@ -498,6 +506,7 @@ fn breaks(w: &Here<'_>, p: &Plan) -> Result<Breaks, Ended> {
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
     requires
+        all_held(*w, plan(plan_of(*p))),
         p is Session,
     ensures
         makes(*w, at, session_node(*p), lines_of(rows@), r),
@@ -515,6 +524,7 @@ fn session_made(
     else {
         return Err(Ended::Lacks(Lacks::Module));
     };
+    proof! { lemma_plan(module_of(*w.module), *p); }
     let how = how_keyed(w, partition)?;
     let ways = ways(w, order)?;
     let breaks = breaks(w, p)?;
@@ -593,6 +603,7 @@ fn session_made(
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
     requires
+        all_held(*w, plan(plan_of(*p))),
         p is Session,
     ensures
         is_table(*w, at, plan_of(*p), r),
@@ -602,6 +613,7 @@ pub(crate) fn session(w: &Here<'_>, p: &Plan, at: Scope<'_>) -> Result<Vec<Line>
     let Plan::Session { input, .. } = p else {
         return Err(Ended::Lacks(Lacks::Module));
     };
+    proof! { lemma_plan(module_of(*w.module), *p); }
     proof! { lemma_session_node(*w, at, *p); }
     let rows = match table(w, input, at) {
         Ok(rows) => rows,

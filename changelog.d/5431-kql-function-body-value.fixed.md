@@ -1,0 +1,1 @@
+- **A KQL function whose value is another function is now an error** ([#5431](https://github.com/opentidehq/opentide/issues/5431)). `opentide validate` accepted `let f = () { () { 1 } }; f()`, which Sentinel and Defender refuse at deployment. Name the inner function first, as in `let g = () { 1 };`, then call it. A `view()` that ends a body now reads as a call.

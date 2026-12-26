@@ -4,6 +4,8 @@
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
+use crate::held::all_held;
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::alert::{self as formal, History, alert_key, event_key, found_in};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::{Event as Means, Fate, Run, Stop, Tuple, behind, each};
@@ -13,6 +15,8 @@ use opentide_semantics::meaning::World;
 use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::nodes::event_row;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::part::some_terms;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::Key;
 
@@ -124,6 +128,8 @@ pub open(crate) spec fn keys_for(
 
 /// What an event gives for the terms of `consumes`.
 #[verus_spec(r =>
+    requires
+        all_held(*w, some_terms(terms_of(*per))),
     ensures
         forall|f: World| #[trigger] suits(*w, f) ==> agrees(
             *w, to_place(r), event_key(f, terms_of(*per), v.means())),
@@ -148,6 +154,7 @@ fn key_for(w: &Here<'_>, per: &Vec<Term>, v: &Seen<'_>) -> Result<Vec<Value>, En
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
     requires
+        all_held(*w, some_terms(terms_of(*per))),
         reads_for(*w.module, readers@),
     ensures
         forall|f: World| #[trigger] suits(*w, f) ==> ({
@@ -180,6 +187,7 @@ fn event_keys(
     }
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
+            all_held(*w, some_terms(terms_of(*per))),
             i <= w.events@.len(),
             out@.len() == i,
             reads_for(*w.module, readers@),
@@ -536,6 +544,7 @@ fn is_consumed(
     with
         Ghost(rule): Ghost<means::Alert>,
     requires
+        all_held(*w, some_terms(terms_of(*per))),
         rule.consumes == Some(terms_of(*per)),
         reads_for(*w.module, readers@),
     ensures

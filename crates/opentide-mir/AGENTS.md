@@ -61,6 +61,7 @@ dependency: a crate that is not proved would be a hole in this one.
 | `evaluate` | what a module means over a trace, in an environment: `evaluate`, `RaisedAlert` (M9) |
 | `given`, `option`, `picks` | the environment as it is given: `Environment`, and `Lacks`, what a module asks of it that it does not say; options taken; the order the engine picks |
 | `scope`, `family`, `rows` | what a term can read; and the statement every part below is proved by: what is computed here agrees with the definition in every world and scope that these are |
+| `held` | that what a function reads is a part of the module, which is well formed: `all_held`, and a lemma for each kind of part that opens it. This is why `Lacks::Module` is never the answer |
 | `terms`, `columns`, `taken`, `called`, `converted` | terms and predicates; what a term reads of a row; the options of a test; calls, those of digests, decodings and dates in a format in `converted` |
 | `boxed` | what the environment answers for a box |
 | `table`, `source`, `grouping`, `by_key`, `by_order`, `ordered`, `standing`, `chosen` | tables, and their rows by key, in order, or picked |
@@ -70,7 +71,7 @@ dependency: a crate that is not proved would be a hole in this one.
 | `group`, `some_groups` · `keep` · `fill`, `grid` · `apply` · `path`, `chained` | the node each is named for |
 | `join`, `sides`, `merging` | `join` |
 | `window`, `windowed`, `parted`, `framed`, `apart` · `session`, `sessions` · `scan`, `stirred` | the nodes that read a partition in order |
-| `sequence`, `told`, `entered`, `turns`, `hunt`, `fits`, `every`, `waiting`, `occurred` | `sequence`: what it is told, the rows of its steps, all occurrences, and the state machine of `pending` |
+| `sequence`, `told`, `entered`, `turns`, `among`, `hunt`, `fits`, `every`, `waiting`, `occurred` | `sequence`: what it is told, the rows of its steps, that each row is among those with a turn, all occurrences, and the state machine of `pending` |
 | `schedule`, `readers`, `units` | when a rule runs and what each run reads; the rows of a run as alerts |
 | `alike`, `consumed`, `fresh`, `opening`, `suppressed`, `cap`, `ranked`, `guard`, `hours`, `shown` | the parts of the alert level, one each |
 | `past`, `raising`, `history` | what a rule remembers between runs, what one run raises, and all runs |

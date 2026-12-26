@@ -2,6 +2,10 @@
 //! and those the engine picks, in its order (specs/mir.md, "Keys, order and
 //! frames").
 
+#[cfg(verus_keep_ghost)]
+use crate::held::all_held;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::part::one_predicate;
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
@@ -85,6 +89,7 @@ proof fn lemma_passing(f: World, p: means::Predicate, table: Table, rows: Seq<in
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
     requires
+        all_held(*w, one_predicate(predicate_of(*p))),
         are_rows(rows@, table@.len() as int),
     ensures
         forall|f: World, s: Sees| is_here(*w, at, f, s) ==> agrees(
@@ -113,6 +118,7 @@ pub(crate) fn passing(
     }
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
+            all_held(*w, one_predicate(predicate_of(*p))),
             i <= rows@.len(),
             are_rows(rows@, table@.len() as int),
             are_rows(out@, table@.len() as int),

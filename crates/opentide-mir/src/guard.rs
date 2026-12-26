@@ -7,6 +7,8 @@ use opentide_semantics::alert::{self as formal, History, rows_of};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::taken;
 #[cfg(verus_keep_ghost)]
+use opentide_semantics::formed::well_formed;
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::meaning::World;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::module as means;
@@ -32,6 +34,7 @@ use crate::view::{guardrails_of, limit_of, module_of, span_of};
     with
         Ghost(rule): Ghost<means::Alert>,
     requires
+        well_formed(module_of(*w.module)),
         w.left == module_of(*w.module).plans.dom().len(),
         rule.guardrails == guardrails_of(*rails),
     ensures
@@ -51,6 +54,7 @@ pub(crate) fn guarded(
     let mut i: usize = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
+            well_formed(module_of(*w.module)),
             i <= rails@.len(),
             out@.len() == i,
             w.left == module_of(*w.module).plans.dom().len(),

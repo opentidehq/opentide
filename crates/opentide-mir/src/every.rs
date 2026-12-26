@@ -1,5 +1,9 @@
 //! All occurrences of a `sequence` (specs/mir.md, "Sequences").
 
+#[cfg(verus_keep_ghost)]
+use crate::held::all_held;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::part::plan;
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
@@ -25,6 +29,8 @@ use crate::module::Plan;
 #[cfg(verus_keep_ghost)]
 use crate::rows::{lemma_more_rows, lemma_no_rows, rows_give};
 use crate::scope::{Here, Scope};
+#[cfg(verus_keep_ghost)]
+use crate::view::plan_of;
 use crate::work::compare_with;
 
 verus! {
@@ -218,6 +224,7 @@ fn put_together<'a>(
 /// "`every`: all occurrences" that begin with these rows.
 #[verus_spec(r =>
     requires
+        all_held(*w, plan(plan_of(*p))),
         is_ready(*w, *h, *p),
         found@.len() <= h.wanted@.len(),
         all_met(*h, found@),
@@ -253,6 +260,7 @@ pub(crate) fn every<'a>(
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
     requires
+        all_held(*w, plan(plan_of(*p))),
         is_ready(*w, *h, *p),
         found@.len() <= h.wanted@.len(),
         all_met(*h, found@),
@@ -297,6 +305,7 @@ fn every_here<'a>(
     proof! { lemma_no_rows(*w, at, each_one); }
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
+            all_held(*w, plan(plan_of(*p))),
             i <= rows@.len(),
             is_ready(*w, *h, *p),
             found@.len() < h.wanted@.len(),
@@ -444,6 +453,7 @@ proof fn lemma_rows_here(h: Hunt, p: Plan, found: Found, step: int, f: World, s:
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
     requires
+        all_held(*w, plan(plan_of(*p))),
         is_ready(*w, *h, *p),
         found@.len() < h.wanted@.len(),
         all_met(*h, found@),
