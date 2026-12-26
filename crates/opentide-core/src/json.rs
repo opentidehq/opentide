@@ -1900,4 +1900,10 @@ a = 2
             through_toml_value(toml::Value::Table(table)).to_compact()
         );
     }
+
+    #[test]
+    fn a_copy_holds_every_member_and_element() {
+        let value = Json::parse(r#"{"a":[1,{"b":"c"}],"d":true}"#).unwrap();
+        assert_eq!(value.copied(), value);
+    }
 }
