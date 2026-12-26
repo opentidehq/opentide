@@ -30,7 +30,7 @@ use opentide_semantics::words::Word as _;
 use opentide_semantics::words::{Elements, Fraction, OnFail, Quantor, TextSide};
 use vstd::prelude::*;
 
-use super::kind::{bucketed, kind_of, maybe_nan, number};
+use super::kind::{bucketed, kind_of, number};
 #[cfg(verus_keep_ghost)]
 use super::meaning::{self, Asked, open_name};
 use super::place::Lower;
@@ -665,7 +665,7 @@ impl Lower<'_, '_> {
             }
         }
         Some(match f {
-            Function::Bool => self.truthy_bool(maybe_nan(&args[0]), of, at),
+            Function::Bool => self.truthy_bool(of, at),
             Function::IsEmpty => self.empty(of, at),
             Function::IsBlank => self.blank(of, at),
             Function::IsIp => {
@@ -850,6 +850,20 @@ impl Lower<'_, '_> {
             }
         }
         r
+    }
+
+    /// `string(x)`: what it gives of a null is open.
+    #[verus_spec(r =>
+        ensures
+            forall|q: Asked, w: World, here: Scope, vs: Seq<Value>|
+                #![trigger self.fits(q, w, here), all_worth(w, terms@, here, vs)]
+                self.fits(q, w, here) && all_worth(w, terms@, here, vs)
+                    ==> worth(w, r, here, meaning::printed(q, meaning::core(w.env, casting(Type::Str), vs))),
+    )]
+    fn printed(&self, terms: &[Term], at: ByteSpan) -> Term {
+        let value = as_text(terms);
+        let worded = self.or_word(as_text(terms), "null", at);
+        self.either_term("text-of-null", value, worded, at)
     }
 
     /// `trim`, of white space or of these characters.
@@ -1212,7 +1226,7 @@ impl Lower<'_, '_> {
                 }
                 Some(r)
             }
-            Function::Text if args.len() == 1 => Some(as_text(terms)),
+            Function::Text if args.len() == 1 => Some(self.printed(terms, at)),
             Function::Number if args.len() == 1 => {
                 let r = self.as_number(&terms[0], at);
                 proof! {

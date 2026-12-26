@@ -8,6 +8,8 @@
 //!
 //! It is of a query that SentinelOne's own checks accept (`opentide_s1ql::check`). Of
 //! one that they refuse it says what the lowering makes, which nobody runs.
+//! Nor is it of a filter with a regular expression that a module does not read
+//! (`Lowered::unread`): here such a one matches nothing, and the module has a box.
 //!
 //! Only ghost code: a normal build has none of it.
 #[cfg(verus_keep_ghost)]
@@ -344,9 +346,10 @@ pub open spec fn truthy(nan: bool, v: Value) -> bool {
     &&& !(nan && key(v) == key(Value::Str("NaN"@)))
 }
 
-/// The same for `bool`: "false of null, 0, false and, open, an empty text".
-pub open spec fn truthy_bool(q: Asked, nan: bool, v: Value) -> bool {
-    truthy(nan, v) || (other(q, "empty-text-truth"@) && key(v) == key(Value::Str(Seq::empty())))
+/// The same for `bool`: "false of null, 0, false and, open, an empty text; true of every
+/// other value", of `NaN` too.
+pub open spec fn truthy_bool(q: Asked, v: Value) -> bool {
+    truthy(false, v) || (other(q, "empty-text-truth"@) && key(v) == key(Value::Str(Seq::empty())))
 }
 
 // ---- Literals and arithmetic
@@ -413,12 +416,12 @@ pub open spec fn is_text(of: Side, v: Value) -> bool {
 }
 
 /// "The two texts put together", a number as it is printed. What a null prints is
-/// open: nothing is there, or the word.
+/// open: nothing, or the word.
 pub open spec fn joined(q: Asked, a: Value, b: Value) -> Value {
     let missing = if other(q, "null-in-text"@) {
         "null"@
     } else {
-        "spread"@
+        ""@
     };
     core(q.env, means::Function::Concat { missing: means::Choice::Set(missing) }, seq![a, b])
 }
@@ -603,7 +606,7 @@ pub open spec fn tested(q: Asked, f: Function, args: Seq<Part>, vs: Seq<Value>) 
         None
     } else {
         match f {
-            Function::Bool => Some(truthy_bool(q, maybe_nan(args[0]), v)),
+            Function::Bool => Some(truthy_bool(q, v)),
             Function::IsEmpty => Some(
                 passes(q, means::Op::Eq, Case::Exact, v, Value::Str(Seq::empty())),
             ),
@@ -665,6 +668,15 @@ pub open spec fn extreme(q: Asked, f: means::Function, vs: Seq<Value>) -> Value 
         Value::Missing
     } else {
         core(q.env, f, vs)
+    }
+}
+
+/// `string(x)`. "Missing values will be rendered as null": the value or, open, the word.
+pub open spec fn printed(q: Asked, v: Value) -> Value {
+    if v is Missing && other(q, "text-of-null"@) {
+        Value::Str("null"@)
+    } else {
+        v
     }
 }
 
@@ -764,7 +776,11 @@ pub open spec fn given(
         } else {
             None
         },
-        Function::Text => of_one(cast(Type::Str)),
+        Function::Text => if args.len() == 1 {
+            Some(printed(q, core(e, cast(Type::Str), vs)))
+        } else {
+            None
+        },
         // "number of a text that is none" is NaN too, and of null 0.
         Function::Number => if args.len() == 1 {
             Some(

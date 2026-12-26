@@ -85,3 +85,19 @@ fn deep_queries_survive_a_small_stack() {
         .join()
         .unwrap();
 }
+
+/// A pattern that a module does not read is a box of its part, never a test that
+/// matches nothing: what `alerting` says holds where there is none.
+#[test]
+fn a_pattern_that_is_not_read_is_a_box_of_its_part() {
+    for query in [
+        r"a = 1 and b matches '\\p{Alpha}[a-z&&[^m]]'",
+        r"a = 1 and !(b matches '(x{1001})')",
+        r"a = 1 and replace(b, '\\pZ{1001}', 'x') = 'y'",
+    ] {
+        let lowered = s1ql::lower(query).unwrap();
+        assert_eq!(lowered.gave_up, None, "{query}");
+        assert_eq!(lowered.unread.len(), 1, "{query}");
+        assert!(lowered.module.write().contains(r#""box":""#), "{query}");
+    }
+}

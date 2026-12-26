@@ -72,8 +72,6 @@ use crate::made::{
 use crate::placed::each_when;
 use crate::placed::{any, both, literal, put, term};
 #[cfg(verus_keep_ghost)]
-use crate::told::fields::lemma_open_name;
-#[cfg(verus_keep_ghost)]
 use crate::told::{
     alike, child, gives, lemma_constant_worth, lemma_each, lemma_get_gives, lemma_get_named,
     lemma_settled_gives, lemma_tests_tell, lemma_text_worth, lemma_type_gives, one_meets, second,
@@ -724,8 +722,6 @@ proof fn lemma_concat_called(
     b: Value,
     inner: spec_fn(int, Value) -> Fate<Value>,
 )
-    requires
-        taken(e, missing).len() > 0,
     ensures
         call(e, means::Function::Concat { missing }, seq![a, b], false, inner) == Ok::<Value, Stop>(
             put_together(taken(e, missing), a, b),
@@ -775,8 +771,6 @@ proof fn lemma_concat_called(
 }
 
 proof fn lemma_concat_two(e: Env, missing: means::Choice<Text>, a: Value, b: Value)
-    requires
-        taken(e, missing).len() > 0,
     ensures
         comes_out(
             e,
@@ -798,8 +792,6 @@ proof fn lemma_concat_two(e: Env, missing: means::Choice<Text>, a: Value, b: Val
 /// An option that is one of two texts is read as that.
 proof fn lemma_open_text(why: Unknown, a: Text, b: Text, c: means::Choice<Text>)
     requires
-        a.len() > 0,
-        b.len() > 0,
         form::text_option(
             open_json(why, formal::Json::List(seq![formal::Json::Str(a), formal::Json::Str(b)])),
         ) == Some(c),
@@ -821,10 +813,6 @@ proof fn lemma_open_text(why: Unknown, a: Text, b: Text, c: means::Choice<Text>)
     assert(has_key(j, "open"@));
     let read = form::all_of(of, |v: formal::Json| form::a_text(v));
     assert(read matches Some(s) && s =~= seq![a, b]);
-    let names = form::all_of(of, |v: formal::Json| form::a_name(v));
-    assert(names matches Some(s) && s =~= seq![a, b]);
-    assert(form::name_option(j) == Some(c));
-    lemma_open_name(why, a, b, c);
 }
 
 /// The same of the two whole divisions.
@@ -2156,27 +2144,39 @@ impl Lower<'_, '_> {
             forall|w: World, here: Scope, v: Value| #[trigger] worth(w, of, here, v) ==> worth(w, r, here, meaning::or_nan(v)),
     )]
     pub fn or_nan(&self, of: Term, at: ByteSpan) -> Term {
+        self.or_word(of, NAN, at)
+    }
+
+    /// A word where there is nothing.
+    #[verus_spec(r =>
+        ensures
+            forall|w: World, here: Scope, v: Value| #[trigger] worth(w, of, here, v)
+                ==> worth(w, r, here, if v is Missing { Value::Str(word@) } else { v }),
+    )]
+    pub fn or_word(&self, of: Term, word: &str, at: ByteSpan) -> Term {
         proof_decl! { let ghost given = of; }
-        let nan = self.plain_text(NAN, at);
-        let args = vec![of, nan];
+        let text = self.plain_text(word, at);
+        let args = vec![of, text];
         proof_decl! { let ghost asked = args@; }
         let made = Term::call("coalesce", args);
         proof_decl! { let ghost first = made; }
         let r = term(self.s, made, at);
         proof! {
-            letters!["coalesce" "add" "subtract" "multiply" "type_of" "NaN"];
+            letters!["coalesce" "add" "subtract" "multiply" "type_of"];
             assert(by_name(r, "coalesce"@, asked)) by {
                 assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies says_term(first.formal(), x) by {}
             }
             lemma_named(r, "coalesce"@, asked);
-            assert forall|w: World, here: Scope, v: Value| #[trigger] worth(w, given, here, v) implies worth(w, r, here, meaning::or_nan(v)) by {
-                let values = seq![v, Value::Str("NaN"@)];
+            assert forall|w: World, here: Scope, v: Value| #[trigger] worth(w, given, here, v)
+                implies worth(w, r, here, if v is Missing { Value::Str(word@) } else { v }) by {
+                let values = seq![v, Value::Str(word@)];
+                let gets = if v is Missing { Value::Str(word@) } else { v };
                 lemma_coalesce(w.env, values);
                 reveal_with_fuel(first_there, 3);
-                assert(values.skip(1) =~= seq![Value::Str("NaN"@)]);
-                assert(first_there(values) == meaning::or_nan(v));
-                assert(asked =~= seq![given, nan]);
-                lemma_call_worth(w, r, means::Function::Coalesce { empty: means::Choice::Set(false) }, asked, here, values, meaning::or_nan(v));
+                assert(values.skip(1) =~= seq![Value::Str(word@)]);
+                assert(first_there(values) == gets);
+                assert(asked =~= seq![given, text]);
+                lemma_call_worth(w, r, means::Function::Coalesce { empty: means::Choice::Set(false) }, asked, here, values, gets);
             }
         }
         r
@@ -2312,7 +2312,7 @@ impl Lower<'_, '_> {
         proof_decl! { let ghost (x, y) = (a, b); }
         let why = self.unknown("null-in-text");
         proof_decl! { let ghost named_as = why; }
-        let missing = Choice::open(&why, "spread", "null");
+        let missing = Choice::open(&why, "", "null");
         proof_decl! { let ghost either = missing; }
         let args = vec![a, b];
         proof_decl! { let ghost asked = args@; }
@@ -2323,12 +2323,12 @@ impl Lower<'_, '_> {
         let r = term(self.s, made, at);
         proof! {
             names!();
-            letters!["missing" "spread" "null"];
+            letters!["missing" "spread" "null" ""];
             assert forall|q: Asked, w: World, here: Scope, u: Value, v: Value|
                 #![trigger self.fits(q, w, here), worth(w, x, here, u), worth(w, y, here, v)]
                 self.fits(q, w, here) && worth(w, x, here, u) && worth(w, y, here, v) implies worth(w, r, here, meaning::joined(q, u, v)) by {
                 let answer = meaning::joined(q, u, v);
-                let printed = if other(q, "null-in-text"@) { "null"@ } else { "spread"@ };
+                let printed = if other(q, "null-in-text"@) { "null"@ } else { ""@ };
                 assert forall|t: means::Term| #[trigger] says_term(r.formal(), t) implies gives(w, t, here, answer) by {
                     assert(says_term(second.formal(), t));
                     let deep = lemma_with_option(first, second, "concat"@, asked, "missing"@, either.formal(), t);
@@ -2337,8 +2337,8 @@ impl Lower<'_, '_> {
                     let f = t->Call_0;
                     let chosen = f->Concat_missing;
                     assert(form::text_option(either.formal()) == Some(chosen));
-                    assert(either.formal() == open_json(named_as, formal::Json::List(seq![formal::Json::Str("spread"@), formal::Json::Str("null"@)])));
-                    lemma_open_text(named_as, "spread"@, "null"@, chosen);
+                    assert(either.formal() == open_json(named_as, formal::Json::List(seq![formal::Json::Str(""@), formal::Json::Str("null"@)])));
+                    lemma_open_text(named_as, ""@, "null"@, chosen);
                     assert(named_as.name() == open_name(q, "null-in-text"@));
                     assert(taken(w.env, chosen) == printed);
                     lemma_concat_two(w.env, chosen, u, v);
@@ -3035,25 +3035,25 @@ impl Lower<'_, '_> {
         ensures
             forall|q: Asked, w: World, here: Scope, v: Value|
                 #![trigger self.fits(q, w, here), worth(w, of, here, v)]
-                self.fits(q, w, here) && worth(w, of, here, v) ==> true_when(w, r, here, meaning::truthy_bool(q, nan, v)),
+                self.fits(q, w, here) && worth(w, of, here, v) ==> true_when(w, r, here, meaning::truthy_bool(q, v)),
     )]
-    pub fn truthy_bool(&self, nan: bool, of: Term, at: ByteSpan) -> Predicate {
+    pub fn truthy_bool(&self, of: Term, at: ByteSpan) -> Predicate {
         proof_decl! { let ghost tested = of; }
         let again = of.again();
         proof_decl! { let ghost tested_again = again; }
-        let strict = self.none_of(true, nan, again, at);
-        let loose = self.none_of(false, nan, of, at);
+        let strict = self.none_of(true, false, again, at);
+        let loose = self.none_of(false, false, of, at);
         proof_decl! { let ghost (one_is, other_is) = (strict, loose); }
         let r = self.either("empty-text-truth", strict, loose, at);
         proof! {
             assert forall|q: Asked, w: World, here: Scope, v: Value|
                 #![trigger self.fits(q, w, here), worth(w, tested, here, v)]
-                self.fits(q, w, here) && worth(w, tested, here, v) implies true_when(w, r, here, meaning::truthy_bool(q, nan, v)) by {
+                self.fits(q, w, here) && worth(w, tested, here, v) implies true_when(w, r, here, meaning::truthy_bool(q, v)) by {
                 assert(worth(w, tested_again, here, v));
-                assert(true_when(w, one_is, here, none_of_these(true, nan, v)));
-                assert(true_when(w, other_is, here, none_of_these(false, nan, v)));
-                lemma_empty_truth(nan, v);
-                assert(none_of_these(true, nan, v) == meaning::truthy(nan, v));
+                assert(true_when(w, one_is, here, none_of_these(true, false, v)));
+                assert(true_when(w, other_is, here, none_of_these(false, false, v)));
+                lemma_empty_truth(false, v);
+                assert(none_of_these(true, false, v) == meaning::truthy(false, v));
             }
         }
         r
