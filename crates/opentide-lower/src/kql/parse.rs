@@ -82,9 +82,11 @@ pub(super) fn pattern(parts: &[Piece], raw: bool, flags: &str) -> Option<Written
     })
 }
 
+/// A text as a pattern of itself. `<` and `>` stand as they are: `\<` is the start
+/// of a word to some, so a module's pattern has none.
 fn escape(of: &str, out: &mut String) {
     for c in of.chars() {
-        if c.is_ascii_punctuation() && c != '_' {
+        if c.is_ascii_punctuation() && !matches!(c, '_' | '<' | '>') {
             out.push('\\');
         }
         out.push(c);
