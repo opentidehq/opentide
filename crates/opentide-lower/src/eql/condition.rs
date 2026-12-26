@@ -807,6 +807,12 @@ impl<'q> Lower<'q> {
 
     // unproved(pending #5241)
     fn predicate(&mut self, left: &Expr, negate: bool, how: How, values: &[Expr]) -> Cond {
+        // Elasticsearch drops a `+` before a field.
+        if let Says::Signed { minus: false, of } = &left.says
+            && reads_a_field(of)
+        {
+            return self.predicate(of, negate, how, values);
+        }
         let script = !is_field(left);
         let literals = literals_of(values);
         let texts = literals.as_deref().and_then(texts_but_null);
@@ -844,8 +850,11 @@ impl<'q> Lower<'q> {
             if regex {
                 opentide_lucene::regexp::matches_everything(&texts.join("|")) == Some(true)
             } else {
-                // The index is asked for each pattern of a list.
-                pattern && (script || texts.len() == 1) && texts.iter().any(|t| any_text(t))
+                // The index is asked for each pattern of a list, and so is a constant
+                // but by `like`.
+                let joined = script && (reads_a_field(left) || how == How::Like);
+                let any = joined || texts.len() == 1;
+                pattern && any && texts.iter().any(|t| any_text(t))
             }
         });
         if every {

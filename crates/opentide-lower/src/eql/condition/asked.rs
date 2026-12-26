@@ -81,7 +81,7 @@ fn as_indexed(kind: Kind, literal: Literal) -> Literal {
             Ok(x) if x.is_finite() => real_of(f64::from(x)),
             _ => literal,
         },
-        (Kind::Float, _) => converted(kind, literal),
+        (Kind::Float | Kind::Double, _) => converted(kind, literal),
         _ => literal,
     }
 }
@@ -100,6 +100,8 @@ fn converted(kind: Kind, literal: Literal) -> Literal {
         Kind::Float if nearest(x).is_finite() && nearest(x).total_cmp(&x).is_ne() => {
             real_of(nearest(x))
         }
+        // One past 2^53 may be none of the doubles.
+        Kind::Double if x.abs() >= 9_007_199_254_740_992.0 => real_of(x),
         _ => literal,
     }
 }
