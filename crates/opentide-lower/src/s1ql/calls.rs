@@ -699,24 +699,6 @@ impl Lower<'_, '_> {
             Function::Bool => self.truthy_bool(of, at),
             Function::IsEmpty => self.empty(of, at),
             Function::IsBlank => self.blank(of, at),
-            Function::IsIp => {
-                let networks = ["0.0.0.0/0", "::/0"];
-                let r = self.in_one(of, &networks, at);
-                proof! { assert(networks@.map_values(|n: &str| n@) =~= seq!["0.0.0.0/0"@, "::/0"@]); }
-                r
-            }
-            Function::IsIpv4 => {
-                let networks = ["0.0.0.0/0"];
-                let r = self.in_one(of, &networks, at);
-                proof! { assert(networks@.map_values(|n: &str| n@) =~= seq!["0.0.0.0/0"@]); }
-                r
-            }
-            Function::IsIpv6 => {
-                let networks = ["::/0"];
-                let r = self.in_one(of, &networks, at);
-                proof! { assert(networks@.map_values(|n: &str| n@) =~= seq!["::/0"@]); }
-                r
-            }
             Function::InSubnet => {
                 let network = terms[1].again();
                 proof! {
@@ -737,27 +719,38 @@ impl Lower<'_, '_> {
                 }
                 self.among(of, value, at)
             }
-            Function::IsRfc1918 => {
-                let networks = [
-                    "10.0.0.0/8",
-                    "172.16.0.0/12",
-                    "192.168.0.0/16",
-                    "127.0.0.0/8",
-                ];
-                let r = self.in_one(of, &networks, at);
-                proof! {
-                    assert(networks@.map_values(|n: &str| n@) =~= seq!["10.0.0.0/8"@, "172.16.0.0/12"@, "192.168.0.0/16"@, "127.0.0.0/8"@]);
-                }
-                r
-            }
-            Function::IsRfc4193 => {
-                let networks = ["fc00::/7"];
-                let r = self.in_one(of, &networks, at);
-                proof! { assert(networks@.map_values(|n: &str| n@) =~= seq!["fc00::/7"@]); }
-                r
-            }
-            _ => return None,
+            _ => return self.in_networks(f, of, at),
         })
+    }
+
+    /// Whether an address is in the networks that a function is of.
+    #[verus_spec(r =>
+        ensures
+            forall|q: Asked, w: World, here: Scope, v: Value|
+                #![trigger self.fits(q, w, here), worth(w, of, here, v)]
+                self.fits(q, w, here) && worth(w, of, here, v)
+                    ==> match (r, networks_of(f)) {
+                        (Some(is), Some(networks)) => true_when(w, is, here, meaning::in_one(q, v, networks)),
+                        (None, None) => true,
+                        _ => false,
+                    },
+    )]
+    fn in_networks(&self, f: Function, of: Term, at: ByteSpan) -> Option<Predicate> {
+        let networks: &[&str] = match f {
+            Function::IsIp => &["0.0.0.0/0", "::/0"],
+            Function::IsIpv4 => &["0.0.0.0/0"],
+            Function::IsIpv6 => &["::/0"],
+            Function::IsRfc1918 => &[
+                "10.0.0.0/8",
+                "172.16.0.0/12",
+                "192.168.0.0/16",
+                "127.0.0.0/8",
+            ],
+            Function::IsRfc4193 => &["fc00::/7"],
+            _ => return None,
+        };
+        proof! { assert(networks@.map_values(|n: &str| n@) =~= networks_of(f)->0); }
+        Some(self.in_one(of, networks, at))
     }
 
     /// A test that a value passes too that is not there.
@@ -1206,9 +1199,7 @@ impl Lower<'_, '_> {
             return None;
         }
         proof! {
-            spelled!["abs" "ceil" "floor" "sqrt" "exp" "log" "pow" "least" "greatest" "length" "substring" "lower" "upper" "both" "start" "end"];
-            assert(side_word(TextSide::Both) == "both"@ && side_word(TextSide::Start) == "start"@
-                && side_word(TextSide::End) == "end"@);
+            spelled!["abs" "ceil" "floor" "sqrt" "exp" "log" "pow" "least" "greatest" "length" "lower" "upper"];
         }
         match f {
             Function::Abs => of_count("abs", 1, args, terms),
@@ -1244,6 +1235,48 @@ impl Lower<'_, '_> {
             Function::Len if args.len() == 1 => Some(self.counted("length", terms)),
             Function::Lower if args.len() == 1 => Some(self.mapped("lower", terms)),
             Function::Upper if args.len() == 1 => Some(self.mapped("upper", terms)),
+            Function::Trim
+            | Function::TrimStart
+            | Function::TrimEnd
+            | Function::Substr
+            | Function::Replace
+            | Function::Text
+            | Function::Number => self.of_text(f, args, terms, at),
+            Function::Bucket => {
+                let first = if args.is_empty() {
+                    None
+                } else {
+                    kind_of(&args[0])
+                };
+                let width = bucketed(args, first)?;
+                Some(bin(time, width))
+            }
+            _ => self.of_array(f, args, terms, at),
+        }
+    }
+
+    /// A function that reads a text, or a value as the text or the number it is.
+    #[verus_spec(r =>
+        requires
+            terms.len() == args.len(),
+            f is Trim || f is TrimStart || f is TrimEnd || f is Substr || f is Replace || f is Text || f is Number,
+        ensures
+            forall|q: Asked, w: World, here: Scope, vs: Seq<Value>, t: Value|
+                #![trigger self.fits(q, w, here), all_worth(w, terms@, here, vs), meaning::given(q, f, args@, vs, t)]
+                self.fits(q, w, here) && all_worth(w, terms@, here, vs)
+                    ==> match (r, meaning::given(q, f, args@, vs, t)) {
+                        (Some(made), Some(v)) => worth(w, made, here, v),
+                        (None, None) => true,
+                        _ => false,
+                    },
+    )]
+    fn of_text(&self, f: Function, args: &[Part], terms: &[Term], at: ByteSpan) -> Option<Term> {
+        proof! {
+            spelled!["substring" "both" "start" "end"];
+            assert(side_word(TextSide::Both) == "both"@ && side_word(TextSide::Start) == "start"@
+                && side_word(TextSide::End) == "end"@);
+        }
+        match f {
             Function::Trim => self.trimmed("both", args, terms),
             Function::TrimStart => self.trimmed("start", args, terms),
             Function::TrimEnd => self.trimmed("end", args, terms),
@@ -1279,16 +1312,7 @@ impl Lower<'_, '_> {
                 }
                 Some(r)
             }
-            Function::Bucket => {
-                let first = if args.is_empty() {
-                    None
-                } else {
-                    kind_of(&args[0])
-                };
-                let width = bucketed(args, first)?;
-                Some(bin(time, width))
-            }
-            _ => self.of_array(f, args, terms, at),
+            _ => None,
         }
     }
 }
@@ -1316,6 +1340,20 @@ proof fn lemma_after(done: Text, next: Text, rest: Option<Text>)
 /// Letter case as it is written.
 pub(super) open spec fn meaning_case() -> Case {
     Case::Exact
+}
+
+/// The networks that a function asks whether an address is in.
+spec fn networks_of(f: Function) -> Option<Seq<Text>> {
+    match f {
+        Function::IsIp => Some(seq!["0.0.0.0/0"@, "::/0"@]),
+        Function::IsIpv4 => Some(seq!["0.0.0.0/0"@]),
+        Function::IsIpv6 => Some(seq!["::/0"@]),
+        Function::IsRfc1918 => Some(
+            seq!["10.0.0.0/8"@, "172.16.0.0/12"@, "192.168.0.0/16"@, "127.0.0.0/8"@],
+        ),
+        Function::IsRfc4193 => Some(seq!["fc00::/7"@]),
+        _ => None,
+    }
 }
 
 /// The operator of a pattern of Java that the whole text is read by.

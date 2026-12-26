@@ -467,6 +467,55 @@ proof fn lemma_modulo_of(
     reveal(function);
 }
 
+/// It gives that, of two values that are there and no list.
+proof fn lemma_two_of(
+    e: Env,
+    f: means::Function,
+    of: Seq<Value>,
+    inner: spec_fn(int, Value) -> Fate<Value>,
+)
+    requires
+        of_two(f),
+        of.len() == 2,
+    ensures
+        function(e, f, of, inner) == Ok::<Value, Stop>(two_of(e, f, of[0], of[1])),
+{
+    if f is Add {
+        lemma_add_of(e, f, of, inner);
+    } else if f is Subtract {
+        lemma_subtract_of(e, f, of, inner);
+    } else if f is Multiply {
+        lemma_multiply_of(e, f, of, inner);
+    } else if f is Divide {
+        lemma_divide_of(e, f, of, inner);
+    } else {
+        lemma_modulo_of(e, f, of, inner);
+    }
+}
+
+/// A call of it gives nothing where a value is not there or is a list, and else what the
+/// function does.
+proof fn lemma_two_strict(
+    e: Env,
+    f: means::Function,
+    values: Seq<Value>,
+    inner: spec_fn(int, Value) -> Fate<Value>,
+)
+    requires
+        of_two(f),
+    ensures
+        call(e, f, values, false, inner) == {
+            let own = values.map_values(|v: Value| one(v));
+            if some_missing(own) || some_list(own, 0) {
+                Ok::<Value, Stop>(Value::Missing)
+            } else {
+                function(e, f, own, inner)
+            }
+        },
+{
+    reveal(call);
+}
+
 /// A call of it gives that, of any two values.
 proof fn lemma_two_called(
     e: Env,
@@ -485,29 +534,17 @@ proof fn lemma_two_called(
     lemma_one_is_settled(a);
     lemma_one_is_settled(b);
     lemma_two_alike(e, f, a, b, one(a), one(b));
-    assert(!reads_lists(f));
     assert(values.map_values(|v: Value| one(v)) =~= own);
     assert(own[0] == one(a) && own[1] == one(b));
+    lemma_two_strict(e, f, values, inner);
+    lemma_two_of(e, f, own, inner);
     if some_missing(own) {
         assert(one(a) is Missing || one(b) is Missing);
         assert(operand(one(a)) is None || operand(one(b)) is None);
     } else if some_list(own, 0) {
         assert(one(a) is List || one(b) is List);
         assert(operand(one(a)) is None || operand(one(b)) is None);
-    } else {
-        if f is Add {
-            lemma_add_of(e, f, own, inner);
-        } else if f is Subtract {
-            lemma_subtract_of(e, f, own, inner);
-        } else if f is Multiply {
-            lemma_multiply_of(e, f, own, inner);
-        } else if f is Divide {
-            lemma_divide_of(e, f, own, inner);
-        } else {
-            lemma_modulo_of(e, f, own, inner);
-        }
     }
-    reveal(call);
 }
 
 proof fn lemma_two(e: Env, f: means::Function, a: Value, b: Value)
@@ -1174,6 +1211,23 @@ proof fn lemma_nought_real(d: int)
     vstd::arithmetic::div_mod::lemma_small_mod(0, two_to(52));
 }
 
+/// 0 times a number that is no whole one is 0.
+proof fn lemma_times_zero_real(bits: u64)
+    ensures
+        key(arithmetic(Operation::Multiply, Value::Real(bits), Value::Int(0))) == key(
+            Value::Int(0),
+        ),
+{
+    let (a, zero) = (Value::Real(bits), Value::Int(0));
+    assert(one(a) == a && one(zero) == zero);
+    lemma_two_to_positive(1074);
+    let t = two_to(1074) as int;
+    let (n, d) = opentide_semantics::number::fraction(a);
+    assert(n * 0 == 0);
+    assert(d == t && d * 1 == d);
+    lemma_nought_real(d);
+}
+
 /// 0 times a value has the key of 0 just where the value is a number.
 proof fn lemma_times_zero(v: Value)
     ensures
@@ -1183,41 +1237,33 @@ proof fn lemma_times_zero(v: Value)
         ) is Some),
 {
     let zero = Value::Int(0);
+    let made = arithmetic(Operation::Multiply, v, zero);
     assert(one(zero) == zero);
     assert(operand(zero) == Some(zero));
     lemma_one_is_settled(v);
-    lemma_two_to_positive(1074);
-    let t = two_to(1074) as int;
-    assert(1 * 1 == 1);
     if let Value::Str(s) = one(v) {
         assert(number(v) == opentide_semantics::text::read_number(s));
     }
     match operand(v) {
-        Some(a) => {
-            let (n, d) = opentide_semantics::number::fraction(a);
-            assert(n * 0 == 0);
-            match a {
-                Value::Int(x) => {
-                    assert(x * 0 == 0);
-                },
-                Value::Real(bits) => {
-                    assert(d == t);
-                    assert(d * 1 == d);
-                    lemma_nought_real(d);
-                },
-                Value::Duration(x) => {
-                    assert(opentide_semantics::number::rounded(
-                        x * 0,
-                        1,
-                        opentide_semantics::words::Half::Even,
-                    ) == 0) by {
-                        assert(x * 0 == 0);
-                    }
-                },
-                _ => {},
-            }
+        Some(Value::Int(x)) => {
+            assert(x * 0 == 0);
+            assert(made == zero);
         },
-        None => {},
+        Some(Value::Real(bits)) => {
+            let a = Value::Real(bits);
+            assert(one(a) == a && operand(a) == Some(a));
+            assert(made == arithmetic(Operation::Multiply, a, zero));
+            lemma_times_zero_real(bits);
+        },
+        Some(Value::Duration(x)) => {
+            assert(x * 0 == 0);
+            assert(opentide_semantics::number::rounded(
+                0,
+                1,
+                opentide_semantics::words::Half::Even,
+            ) == 0);
+        },
+        _ => {},
     }
 }
 
