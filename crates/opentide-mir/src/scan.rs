@@ -2,9 +2,9 @@
 //! `state`" (specs/mir.md, "Plans").
 
 #[cfg(verus_keep_ghost)]
-use crate::held::{all_held, lemma_plan};
+use crate::held::{all_held, lemma_opens, lemma_plan};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::part::plan;
+use opentide_semantics::part::{Part, plan};
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
@@ -30,6 +30,8 @@ use crate::by_order::all_run;
 use crate::by_order::ways;
 #[cfg(verus_keep_ghost)]
 use crate::family::{Family, agrees, gives, is_here};
+#[cfg(verus_keep_ghost)]
+use crate::given::lemma_open_both;
 use crate::given::{Ended, Lacks, Row};
 use crate::grouping::Gathered;
 #[cfg(verus_keep_ghost)]
@@ -230,6 +232,10 @@ fn of_partition(
         return Err(Ended::Lacks(Lacks::Module));
     };
     proof! { lemma_plan(module_of(*w.module), *p); }
+    proof! {
+        lemma_opens(*w, Part::Plan(plan_of(*p)), Seq::empty());
+        broadcast use lemma_open_both;
+    }
     let found = rows_ordered(w, order, ways, table, rows, at);
     proof_decl! {
         let ghost given = to_stood(found);
@@ -352,6 +358,10 @@ fn scan_made(w: &Here<'_>, p: &Plan, rows: &Vec<Line>, at: Scope<'_>) -> Result<
         return Err(Ended::Lacks(Lacks::Module));
     };
     proof! { lemma_plan(module_of(*w.module), *p); }
+    proof! {
+        lemma_opens(*w, Part::Plan(plan_of(*p)), Seq::empty());
+        broadcast use lemma_open_both;
+    }
     let how = how_keyed(w, partition)?;
     let ways = ways(w, order)?;
     let found = grouped(w, partition, how, rows, at);

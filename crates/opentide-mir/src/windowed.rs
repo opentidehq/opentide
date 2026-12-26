@@ -4,7 +4,8 @@ use std::cmp::Ordering;
 
 #[cfg(verus_keep_ghost)]
 use crate::held::{
-    all_held, lemma_aggregate, lemma_aggregate_well, lemma_each_aggregate, lemma_plan,
+    all_held, lemma_aggregate, lemma_aggregate_opens, lemma_aggregate_well, lemma_each_aggregate,
+    lemma_plan, lemma_window_opens,
 };
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::part::{aggregate_own, plan};
@@ -246,14 +247,6 @@ fn read_there(
 
 verus! {
 
-/// The frame of a `window`, and its order.
-pub open(crate) spec fn read_by(p: Plan) -> (means::Frame, means::Choice<Seq<means::OrderKey>>) {
-    match p {
-        Plan::Window { frame: of, order, .. } => (frame_of(of), ordering_of(order)),
-        _ => arbitrary(),
-    }
-}
-
 /// What an aggregate of a `window` gives its row `i`.
 pub open(crate) spec fn window_value(
     f: World,
@@ -359,6 +352,8 @@ fn over_frame(
         lemma_plan(m, *p);
         lemma_each_aggregate(m, *aggs, nth as int);
         lemma_aggregate_well(*aggs, true, nth as int);
+        lemma_window_opens(*w, *p);
+        lemma_aggregate_opens(*w.env, *aggs, nth as int);
     }
     let one = &aggs[nth];
     proof_decl! {
@@ -406,8 +401,86 @@ fn over_frame(
     r
 }
 
+verus! {
+
+/// What an aggregate that reads no frame gives row `i` of a part.
+pub open(crate) spec fn plain_value(
+    f: World,
+    a: Aggregate,
+    ways: Seq<Way>,
+    table: Table,
+    part: Seq<Placed>,
+    i: int,
+    s: Sees,
+) -> Fate<Means> {
+    match a.agg {
+        Agg::RowNumber => Ok(Means::Int(i + 1)),
+        Agg::Rank => Ok(
+            Means::Int(1 + part.filter(comes_before(ways, part[i].place)).len() as int),
+        ),
+        Agg::Lag(n) => there(f, aggregate_of(a), table, part, i - n, s),
+        Agg::Lead(n) => there(f, aggregate_of(a), table, part, i + n, s),
+        _ => arbitrary(),
+    }
+}
+
+/// That is what the definition gives it.
+#[verifier::spinoff_prover]
+proof fn lemma_plain(
+    w: Here,
+    at: Scope,
+    a: Aggregate,
+    p: Plan,
+    ways: Seq<Way>,
+    table: Table,
+    part: Seq<Placed>,
+    i: int,
+    r: Result<Means, Ended>,
+)
+    requires
+        p matches Plan::Window { order, .. } && all_run(w, ordering_of(order), ways),
+        0 <= i < part.len(),
+        !reads_frame(a.agg),
+        forall|f: World, s: Sees|
+            is_here(w, at, f, s) ==> agrees(
+                w,
+                r,
+                #[trigger] plain_value(f, a, ways, table, part, i, s),
+            ),
+    ensures
+        forall|f: World, s: Sees|
+            is_here(w, at, f, s) ==> agrees(
+                w,
+                r,
+                #[trigger] window_value(f, a, p, table, part, i, s),
+            ),
+{
+    if let Plan::Window { frame: of, order, .. } = p {
+        assert forall|f: World, s: Sees| is_here(w, at, f, s) implies agrees(
+            w,
+            r,
+            #[trigger] window_value(f, a, p, table, part, i, s),
+        ) by {
+            assert(suits(w, f));
+            lemma_windowed(
+                f,
+                aggregate_of(a),
+                frame_of(of),
+                ordering_of(order),
+                ways,
+                table,
+                part,
+                i,
+                s,
+            );
+            assert(agrees(w, r, plain_value(f, a, ways, table, part, i, s)));
+        }
+    }
+}
+
+} // verus!
 /// What an aggregate of a `window` gives a row of a part.
-#[verus_verify(spinoff_prover, rlimit(40))]
+#[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
     requires
         all_held(*w, plan(plan_of(*p))),
@@ -451,7 +524,6 @@ pub(crate) fn nth_value(
     }
     let one = &aggs[nth];
     proof_decl! {
-        let ghost (of, order) = read_by(*p);
         let ghost lines = lines_of(table@);
         let ghost stand = all_stood(part@);
     }
@@ -491,21 +563,9 @@ pub(crate) fn nth_value(
         assert forall|f: World, s: Sees| is_here(*w, at, f, s) implies agrees(
             *w,
             to_value(r),
-            #[trigger] window_value(f, *one, *p, lines, stand, i as int, s),
-        ) by {
-            assert(suits(*w, f));
-            lemma_windowed(
-                f,
-                aggregate_of(*one),
-                of,
-                order,
-                ways@,
-                lines,
-                stand,
-                i as int,
-                s,
-            );
-        }
+            #[trigger] plain_value(f, *one, ways@, lines, stand, i as int, s),
+        ) by {}
+        lemma_plain(*w, at, *one, *p, ways@, lines, stand, i as int, to_value(r));
     }
     r
 }

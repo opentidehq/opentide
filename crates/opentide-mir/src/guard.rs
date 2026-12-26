@@ -7,15 +7,15 @@ use opentide_semantics::alert::{self as formal, History, rows_of};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::taken;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::formed::well_formed;
-#[cfg(verus_keep_ghost)]
 use opentide_semantics::meaning::World;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::module as means;
 
 use crate::given::Ended;
 #[cfg(verus_keep_ghost)]
-use crate::given::lacking;
+use crate::given::{are_open, lacking, lemma_open_both, lemma_open_flat};
+#[cfg(verus_keep_ghost)]
+use crate::held::is_home;
 use crate::module::Choice;
 use crate::option::{limit, span};
 use crate::past::Past;
@@ -27,6 +27,10 @@ use crate::units::rows_given;
 use crate::units::starts;
 #[cfg(verus_keep_ghost)]
 use crate::view::{guardrails_of, limit_of, module_of, span_of};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::formed::each_guardrail;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::part::open_in;
 
 /// How many rows each guardrail's plan gives in this run.
 #[verus_verify(spinoff_prover)]
@@ -34,7 +38,7 @@ use crate::view::{guardrails_of, limit_of, module_of, span_of};
     with
         Ghost(rule): Ghost<means::Alert>,
     requires
-        well_formed(module_of(*w.module)),
+        is_home(*w),
         w.left == module_of(*w.module).plans.dom().len(),
         rule.guardrails == guardrails_of(*rails),
     ensures
@@ -54,7 +58,7 @@ pub(crate) fn guarded(
     let mut i: usize = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
-            well_formed(module_of(*w.module)),
+            is_home(*w),
             i <= rails@.len(),
             out@.len() == i,
             w.left == module_of(*w.module).plans.dom().len(),
@@ -224,6 +228,7 @@ fn rows_since(counts: &Vec<(i64, Vec<usize>)>, nth: usize, from: i128) -> u128 {
     with
         Ghost(rule): Ghost<means::Alert>,
     requires
+        are_open(*w.env, each_guardrail(guardrails_of(*rails)).flatten()),
         rule.guardrails == guardrails_of(*rails),
         forall|k: int| 0 <= k < past.counts@.len() ==> (#[trigger] past.counts@[k]).1@.len()
             == rails@.len(),
@@ -243,6 +248,7 @@ pub(crate) fn broken(
     let mut i: usize = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
+            are_open(*w.env, each_guardrail(guardrails_of(*rails)).flatten()),
             i <= rails@.len(),
             rule.guardrails == guardrails_of(*rails),
             forall|k: int| 0 <= k < past.counts@.len() ==> (#[trigger] past.counts@[k]).1@.len()
@@ -253,6 +259,12 @@ pub(crate) fn broken(
     ))]
     while i < rails.len() {
         let rail = &rails[i];
+        proof! {
+            let all = each_guardrail(guardrails_of(*rails));
+            assert(all[i as int] == open_in(limit_of(rail.0)) + open_in(span_of(rail.1)));
+            lemma_open_flat(*w.env, all, i as int);
+            lemma_open_both(*w.env, open_in(limit_of(rail.0)), open_in(span_of(rail.1)));
+        }
         let (n, per) = (limit(w.env, &rail.0)?, span(w.env, &rail.1)?);
         let from = i128::from(w.times.now) - i128::from(per);
         let many = match rail.2 {
