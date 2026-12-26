@@ -245,6 +245,57 @@ pub proof fn lemma_field_box_gives(w: World, call: means::Opaque, at: Scope, v: 
     }
 }
 
+/// The same of a box that reads the event and any number of terms.
+pub proof fn lemma_form_box_gives(w: World, call: means::Opaque, at: Scope, args: Seq<Value>)
+    requires
+        admits(w.module, w.env),
+        call.reads is Args,
+        call.repeats is Always,
+        call.on_failure == Some(OnFailure::Missing),
+        call.holds is None,
+        call.args.len() == args.len(),
+        args.len() > 0,
+        call.args[0] is Row,
+        args[0] == Value::Map(visible(at.row)),
+        forall|i: int|
+            1 <= i < args.len() ==> ((#[trigger] call.args[i]) matches means::Argument::Term(_, x)
+                && gives(w, x, at, args[i])),
+    ensures
+        gives(w, means::Term::Opaque(call), at, answer(w.env, call.name, args)),
+{
+    reveal(gives);
+    let x = means::Term::Opaque(call);
+    assert forall|here: Scope| #[trigger] alike(here, at) implies (term(w, x, here) matches Ok(u)
+        && u == answer(w.env, call.name, args)) by {
+        let f = nth_argument(w, call.args, here);
+        lemma_box(w, call, here);
+        lemma_each(args.len(), f);
+        reveal(term);
+        reveal(reply);
+        lemma_arguments(w, call.args, here);
+        assert forall|i: int| 0 <= i < args.len() implies (#[trigger] f(i)) == Ok::<Value, Stop>(
+            args[i],
+        ) by {
+            if i > 0 {
+                assert(call.args[i] is Term);
+                assert(alike(here.part(i as nat), at));
+            }
+        }
+        if let Ok(of) = each(args.len(), f) {
+            assert forall|i: int| 0 <= i < of.len() implies of[i] == args[i] by {
+                assert(f(i) == Ok::<Value, Stop>(of[i]));
+            }
+            assert(of =~= args);
+            let plain = means::Opaque { args: Seq::empty(), ..call };
+            let site = Site { run: RunId::Nth(0), way: Seq::empty() };
+            let a = Ask { call, args, inputs: Seq::empty(), site: here.site };
+            let b = Ask { call: plain, args, inputs: Seq::empty(), site };
+            assert(must_agree(a, b));
+            assert((w.env.boxes)(a) == (w.env.boxes)(b));
+        }
+    }
+}
+
 // ---- Calls
 /// Whether a value is a call: of a name, on these arguments, and on each element
 /// of the first where `lists`.

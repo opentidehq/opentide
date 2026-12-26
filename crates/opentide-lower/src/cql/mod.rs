@@ -33,8 +33,11 @@ mod matches;
 #[cfg(verus_keep_ghost)]
 pub mod meaning;
 mod names;
+mod place;
 mod reshape;
 mod saved;
+#[cfg(verus_keep_ghost)]
+pub mod seen;
 mod sequences;
 #[cfg(verus_keep_ghost)]
 pub mod stages;
@@ -487,6 +490,43 @@ spec fn elements_of(all: Seq<Element>) -> Map<Text, Text>
         Map::empty()
     } else {
         elements_of(all.drop_last()).insert(all.last().name@, all.last().element@)
+    }
+}
+
+/// The names that stand for elements are those that are gone through.
+proof fn lemma_around(cols: Columns, at: int)
+    requires
+        0 <= at < cols.elements@.len(),
+    ensures
+        cols.layout().around[at] == cols.elements@[at].name@,
+        cols.layout().elements.contains_key(cols.elements@[at].name@),
+{
+    lemma_named_element(cols.elements@, at);
+}
+
+/// Each of some names stands for an element.
+proof fn lemma_named_element(all: Seq<Element>, at: int)
+    requires
+        0 <= at < all.len(),
+    ensures
+        elements_of(all).contains_key(all[at].name@),
+    decreases all.len(),
+{
+    if at < all.len() - 1 {
+        lemma_named_element(all.drop_last(), at);
+        assert(all.drop_last()[at] == all[at]);
+    }
+}
+
+/// Where no name stands for an element, none is gone through.
+proof fn lemma_none_around(cols: Columns)
+    requires
+        cols.layout().elements == Map::<Text, Text>::empty(),
+    ensures
+        cols.layout().around.len() == 0,
+{
+    if cols.elements@.len() > 0 {
+        lemma_named_element(cols.elements@, 0);
     }
 }
 

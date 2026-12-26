@@ -265,11 +265,11 @@ pub open spec fn vendors(g: Ground) -> bool {
     &&& forall|ask: Ask| #[trigger] (g.env.boxes)(ask) is Gives
     &&& forall|ask: Ask| #[trigger]
         (g.env.boxes)(ask) matches Reply::Gives(v) ==> if ask.inputs.len() == 0 {
-            flat(v)
+            settled(v)
         } else {
             answers_rows(v)
         }
-    &&& forall|id: Text| flat((#[trigger] (g.env.opened)(id)).value)
+    &&& forall|id: Text| settled((#[trigger] (g.env.opened)(id)).value)
 }
 
 /// The plans a session has names for, in a run of a query of LogScale's.

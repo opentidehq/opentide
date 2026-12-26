@@ -154,7 +154,7 @@ impl<'q> Lowerer<'q> {
 
     /// Notes that all columns of a row are read.
     #[verus_verify(external_body)]
-    pub(super) fn all_read(&self, cols: &Columns) {
+    pub(in crate::cql) fn all_read(&self, cols: &Columns) {
         self.everything(cols);
     }
 

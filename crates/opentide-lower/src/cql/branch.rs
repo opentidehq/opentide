@@ -91,7 +91,7 @@ impl Lowerer<'_> {
                         // A filter that is not lowered still picks its rows.
                         let filter = call.function().is_some_and(is_filter);
                         filter.then(|| {
-                            Cond::of(self.boxed_test(call.at, &call.name, Why::Unsupported))
+                            Cond::of(self.boxed_test(call.at, &call.name, Why::Unsupported, cols))
                         })
                     });
                     // `field =~ f()` is a stage wider than its call.
