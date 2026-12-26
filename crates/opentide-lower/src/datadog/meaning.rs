@@ -1133,7 +1133,7 @@ pub open spec fn within(q: Asked, name: Text, bound: (Sign, Text), how: Reading,
 
 /// How many ways a facet may have a field. "To search on a numerical attribute,
 /// first add it as a facet": in a log search a number may not compare as one. In a
-/// rule it does, as was measured on attributes without a facet.
+/// rule it does, as the recorded probes show.
 pub open spec fn facet_answers(q: Asked) -> int {
     if q.surface is Search {
         5
@@ -1170,7 +1170,7 @@ pub open spec fn readings(q: Asked, name: Text, bounds: Seq<(Sign, Text)>) -> Se
         } else if nth == 2 {
             seq![Reading::AsItIs, Reading::Text]
         } else if nth == 3 {
-            // A facet of texts compares texts.
+            // That a facet of texts compares texts is assumed: no page says it.
             seq![Reading::AsText]
         } else {
             // Without a facet nothing is found.
