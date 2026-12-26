@@ -1175,8 +1175,6 @@ impl Memory {
 #[cfg(test)]
 mod tests {
     use std::cell::Cell;
-    use std::fs;
-    use std::path::Path;
 
     use opentide_semantics::text::Asks;
     use opentide_semantics::words::{Case, Dialect};
@@ -1252,9 +1250,10 @@ mod tests {
 
     #[test]
     fn the_specifications_cases_are_the_same_with_a_memory_from_the_start() {
-        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../testdata/conformance/specifications-mir/regular-expressions.json");
-        let cases: Json = serde_json::from_str(&fs::read_to_string(path).unwrap()).unwrap();
+        let cases: Json = serde_json::from_str(include_str!(
+            "../../../testdata/conformance/specifications-mir/regular-expressions.json"
+        ))
+        .unwrap();
         let cases = cases["matches"].as_array().unwrap();
         for case in cases {
             let of = Sought {
