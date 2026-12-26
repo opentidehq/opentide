@@ -634,14 +634,14 @@ fn in_word(of: Letter) -> bool {
     }
 }
 
-/// Whether it is a letter or a mark, or a wildcard.
+/// Whether it is a letter or a mark for certain: a wildcard is none.
 #[verus_spec(r =>
     ensures
         r == meaning::is_letter(of),
 )]
 fn is_letter(of: Letter) -> bool {
     if is(of, '*') || is(of, '?') {
-        return true;
+        return false;
     }
     match shown(of) {
         None => false,
@@ -652,14 +652,14 @@ fn is_letter(of: Letter) -> bool {
     }
 }
 
-/// Whether it is a decimal digit, or a wildcard.
+/// Whether it is a decimal digit for certain: a wildcard is none.
 #[verus_spec(r =>
     ensures
         r == meaning::is_digit(of),
 )]
 fn is_digit(of: Letter) -> bool {
     if is(of, '*') || is(of, '?') {
-        return true;
+        return false;
     }
     match shown(of) {
         None => false,

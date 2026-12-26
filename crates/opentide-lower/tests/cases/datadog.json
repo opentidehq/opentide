@@ -4329,7 +4329,12 @@
   ],
   "ids": [
    "a"
-  ]
+  ],
+  "environment": {
+   "open": {
+    "datadog:wildcard_separators": 0
+   }
+  }
  },
  {
   "name": "a_star_may_stand_for_digits_before_a_dot",
@@ -4354,7 +4359,12 @@
   ],
   "ids": [
    "a"
-  ]
+  ],
+  "environment": {
+   "open": {
+    "datadog:wildcard_separators": 0
+   }
+  }
  },
  {
   "name": "a_question_mark_may_stand_for_a_digit_after_a_dot",
@@ -4382,7 +4392,158 @@
   ],
   "environment": {
    "open": {
-    "datadog:question_mark": 0
+    "datadog:question_mark": 0,
+    "datadog:wildcard_separators": 0
+   }
+  }
+ },
+ {
+  "name": "stars_beside_a_comma_cut_the_term",
+  "query": "foo*,*bar",
+  "covers": [
+   "text::wildcard",
+   "operator::*"
+  ],
+  "says": "hand",
+  "source": "the profile's rows",
+  "events": [
+   {
+    "fields": {
+     "message": "foo, bar"
+    }
+   },
+   {
+    "fields": {
+     "message": "bar, foo"
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ],
+  "environment": {
+   "open": {
+    "datadog:wildcard_separators": 1
+   }
+  }
+ },
+ {
+  "name": "a_star_before_a_dot_and_a_digit_may_end_a_word",
+  "query": "foo*.5",
+  "covers": [
+   "text::wildcard",
+   "operator::*"
+  ],
+  "says": "hand",
+  "source": "the profile's rows",
+  "events": [
+   {
+    "fields": {
+     "message": "food.5"
+    }
+   },
+   {
+    "fields": {
+     "message": "food 6"
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ],
+  "environment": {
+   "open": {
+    "datadog:wildcard_separators": 1
+   }
+  }
+ },
+ {
+  "name": "a_star_beside_a_dot_may_be_cut_from_an_extension",
+  "query": "web*.exe",
+  "covers": [
+   "text::wildcard",
+   "operator::*"
+  ],
+  "says": "hand",
+  "source": "the profile's rows",
+  "events": [
+   {
+    "fields": {
+     "message": "web1.exe"
+    }
+   },
+   {
+    "fields": {
+     "message": "web1.dll"
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ],
+  "environment": {
+   "open": {
+    "datadog:wildcard_separators": 1
+   }
+  }
+ },
+ {
+  "name": "a_star_beside_a_dot_may_stay_in_one_word",
+  "query": "web*.exe",
+  "covers": [
+   "text::wildcard",
+   "operator::*"
+  ],
+  "says": "hand",
+  "source": "the profile's rows",
+  "events": [
+   {
+    "fields": {
+     "message": "webapp.exe"
+    }
+   },
+   {
+    "fields": {
+     "message": "web1.exe"
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ],
+  "environment": {
+   "open": {
+    "datadog:wildcard_separators": 0
+   }
+  }
+ },
+ {
+  "name": "a_star_after_a_dot_may_be_dropped_at_the_end",
+  "query": "version.*",
+  "covers": [
+   "text::wildcard",
+   "operator::*"
+  ],
+  "says": "hand",
+  "source": "the profile's rows",
+  "events": [
+   {
+    "fields": {
+     "message": "version.2"
+    }
+   },
+   {
+    "fields": {
+     "message": "release.2"
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ],
+  "environment": {
+   "open": {
+    "datadog:wildcard_separators": 1
    }
   }
  },
