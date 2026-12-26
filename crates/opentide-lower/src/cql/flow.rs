@@ -73,11 +73,11 @@ pub mod puts;
 #[cfg(verus_keep_ghost)]
 pub mod sets;
 #[cfg(verus_keep_ghost)]
+pub mod sort_ends;
+#[cfg(verus_keep_ghost)]
 pub mod sort_keep;
 #[cfg(verus_keep_ghost)]
-pub mod sort_ends;
 pub mod sort_keyed;
-pub mod sort_turned;
 pub mod sort_keys;
 #[cfg(verus_keep_ghost)]
 pub mod sort_made;
@@ -99,6 +99,8 @@ pub mod sort_rows;
 pub mod sort_stages;
 #[cfg(verus_keep_ghost)]
 pub mod sort_terms;
+#[cfg(verus_keep_ghost)]
+pub mod sort_turned;
 #[cfg(verus_keep_ghost)]
 pub mod sorts;
 #[cfg(verus_keep_ghost)]

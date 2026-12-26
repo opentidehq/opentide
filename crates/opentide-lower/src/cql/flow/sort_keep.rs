@@ -101,8 +101,24 @@ pub(in crate::cql) proof fn lemma_kept(
             kept_may(may, is, n, lost),
         ),
 {
-    lemma_kept_ready(j, input, names, query, cols, present, may, order, n_of, n, found, sources,
-        kept, lost, is, back);
+    lemma_kept_ready(
+        j,
+        input,
+        names,
+        query,
+        cols,
+        present,
+        may,
+        order,
+        n_of,
+        n,
+        found,
+        sources,
+        kept,
+        lost,
+        is,
+        back,
+    );
     let s = Shape {
         query,
         cols,

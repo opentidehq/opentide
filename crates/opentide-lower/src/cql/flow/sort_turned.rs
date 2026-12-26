@@ -23,7 +23,7 @@ use super::super::stages::read::columns::rows_asked;
 #[cfg(verus_keep_ghost)]
 use super::super::stages::read::orders::{all_dated, dated, headed, tailed};
 #[cfg(verus_keep_ghost)]
-use super::super::stages::rows::{self, stand, sorted_before};
+use super::super::stages::rows::{self, sorted_before, stand};
 #[cfg(verus_keep_ghost)]
 use super::super::stages::{Event, Events, there};
 #[cfg(verus_keep_ghost)]
@@ -50,18 +50,12 @@ use crate::told::plans::{Ground, Names, table_of};
 use crate::told::rows::{lemma_sorted_order, lemma_stands_order, stands};
 
 #[cfg(verus_keep_ghost)]
-use super::sort_ends::{lemma_newest, lemma_one_way, time_key, other_way};
+use super::sort_ends::{lemma_newest, lemma_one_way, other_way, time_key};
 verus! {
 
 /// Keys that are all there, and tie where the two orders agree on a direction,
 /// stand two rows one way round as the other way round stands them swapped.
-proof fn lemma_swapped(
-    p: Seq<(Dir, Place)>,
-    r: Seq<(Dir, Place)>,
-    a: Seq<Key>,
-    b: Seq<Key>,
-    n: nat,
-)
+proof fn lemma_swapped(p: Seq<(Dir, Place)>, r: Seq<(Dir, Place)>, a: Seq<Key>, b: Seq<Key>, n: nat)
     requires
         r.len() == p.len(),
         a.len() == p.len(),
@@ -135,7 +129,12 @@ proof fn lemma_keys_there(
     kb[i] is Missing) && (((p[i].0 is Desc) != (r[i].0 is Desc)) || keys(ka[i], kb[i]) is Tied) by {
         assert(x.last() == x[0] && y.last() == y[0]);
         if ways[0].2 is Mixed && i == 0 {
-            lemma_stands_order(seq![(Dir::Asc, Place::Last)], seq![ka[0]], seq![ka[0]], seq![ka[0]]);
+            lemma_stands_order(
+                seq![(Dir::Asc, Place::Last)],
+                seq![ka[0]],
+                seq![ka[0]],
+                seq![ka[0]],
+            );
             assert(ka[0] == kb[0]);
             reveal_with_fuel(stands, 2);
         }
@@ -148,8 +147,8 @@ proof fn lemma_parts_turn(e: Env, way: Way)
     ensures
         parts(e, way, false).len() == parts(e, way, true).len(),
         forall|i: int|
-            0 <= i < parts(e, way, false).len() && !(way.2 is Mixed && i == 0) ==> (
-            (#[trigger] parts(e, way, false)[i]).0 is Desc) != (parts(e, way, true)[i].0 is Desc),
+            0 <= i < parts(e, way, false).len() && !(way.2 is Mixed && i == 0) ==> ((
+            #[trigger] parts(e, way, false)[i]).0 is Desc) != (parts(e, way, true)[i].0 is Desc),
 {
 }
 
@@ -252,13 +251,6 @@ proof fn lemma_some_order(g: Ground, ways: Seq<Way>, rows_of: Table)
     }
 }
 
-/// Events are alike to themselves.
-proof fn lemma_itself(made: Events)
-    ensures
-        all_alike(made, made),
-{
-}
-
 /// The rows that a `keep` of the newest has, which stand newest first, give what
 /// `tail()` gives in every order that has the oldest first.
 pub(in crate::cql) proof fn lemma_either_way(
@@ -290,12 +282,7 @@ pub(in crate::cql) proof fn lemma_either_way(
             behind(may, firsts(page_order(time_key(field, false), other_way(ways)), limit)),
         ),
     ensures
-        flows(
-            j,
-            names,
-            Shape { by: by_keys(ways, false), ..s },
-            behind(may, tailed(field, limit)),
-        ),
+        flows(j, names, Shape { by: by_keys(ways, false), ..s }, behind(may, tailed(field, limit))),
 {
     let kept = behind(may, firsts(page_order(time_key(field, false), other_way(ways)), limit));
     let t = Shape { by: by_keys(ways, false), ..s };
@@ -373,7 +360,7 @@ proof fn lemma_one_order(
     assert(kept(g, shown));
     let (before, made) = choose|before: Events, made: Events| #[trigger]
         may(g, before) && #[trigger] first(g, before, made) && all_alike(made, shown);
-    lemma_itself(after);
+    assert(all_alike(after, after));
     if !(all_dated(field, before) && rows::all_timed(before)) {
         assert(stage(g, before, after));
         assert(behind(may, stage)(g, after));

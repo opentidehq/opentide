@@ -10,6 +10,14 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use super::super::flow;
 #[cfg(verus_keep_ghost)]
+use super::super::flow::sort_ends::{
+    lemma_back_is_turned, lemma_headed, lemma_said_other_way, lemma_tailed, other_way, time_key,
+};
+#[cfg(verus_keep_ghost)]
+use super::super::flow::sort_keep;
+#[cfg(verus_keep_ghost)]
+use super::super::flow::sort_keyed::lemma_keyed;
+#[cfg(verus_keep_ghost)]
 use super::super::flow::sort_keys;
 #[cfg(verus_keep_ghost)]
 use super::super::flow::sort_nodes::{self, lemma_weaker};
@@ -18,15 +26,21 @@ use super::super::flow::sort_page::page_order;
 #[cfg(verus_keep_ghost)]
 use super::super::flow::sort_ready;
 #[cfg(verus_keep_ghost)]
-use super::super::flow::sort_keyed::lemma_keyed;
-#[cfg(verus_keep_ghost)]
 use super::super::flow::sort_rows::lemma_keys_stand_as;
 #[cfg(verus_keep_ghost)]
+use super::super::flow::sort_rows::sorts_said;
+#[cfg(verus_keep_ghost)]
+use super::super::flow::sort_stages::lemma_first_behind;
+#[cfg(verus_keep_ghost)]
 use super::super::flow::sort_stages::{lemma_by_fields, lemma_sorted_behind, lemma_table_behind};
+#[cfg(verus_keep_ghost)]
+use super::super::flow::sort_turned::lemma_either_way;
 #[cfg(verus_keep_ghost)]
 use super::super::flow::sorts;
 #[cfg(verus_keep_ghost)]
 use super::super::flow::ways;
+#[cfg(verus_keep_ghost)]
+use super::super::lemma_columns_of;
 #[cfg(verus_keep_ghost)]
 use super::super::meaning::{args_of, items_of};
 use super::super::names::chars_of;
@@ -43,32 +57,18 @@ use super::super::stages::rows;
 use super::super::transform::By;
 use super::super::{Columns, Flow, Lowerer};
 #[cfg(verus_keep_ghost)]
-use super::super::flow::sort_ends::{
-    lemma_back_is_turned, lemma_headed, lemma_said_other_way, lemma_tailed, other_way, time_key,
-};
-#[cfg(verus_keep_ghost)]
-use super::super::flow::sort_turned::lemma_either_way;
-#[cfg(verus_keep_ghost)]
-use super::super::flow::sort_keep;
-#[cfg(verus_keep_ghost)]
-use super::super::flow::sort_rows::sorts_said;
-#[cfg(verus_keep_ghost)]
-use super::super::flow::sort_stages::lemma_first_behind;
-#[cfg(verus_keep_ghost)]
-use super::super::lemma_columns_of;
-#[cfg(verus_keep_ghost)]
 use crate::form::Term;
+#[cfg(verus_keep_ghost)]
+use crate::form::Value as _;
 use crate::form::{Keys, Limit, Order, Plan};
 #[cfg(verus_keep_ghost)]
 use crate::made::each;
 use crate::placed;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::json as formal;
-#[cfg(verus_keep_ghost)]
-use crate::form::Value as _;
-#[cfg(verus_keep_ghost)]
 use crate::told::plans::Ground;
 use opentide_core::ByteSpan;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::json as formal;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Record, Text};
 
@@ -784,7 +784,7 @@ impl Lowerer<'_> {
         }
         if tail {
             proof_with! { Ghost(was.may()), Ghost(found), Ghost(sources), Ghost(field@), Ghost(timed),
-                Ghost(limit) }
+            Ghost(limit) }
             self.keep_newest(flow, at, rows, order);
         } else {
             proof_decl! { let ghost is = page_order(up, found); }

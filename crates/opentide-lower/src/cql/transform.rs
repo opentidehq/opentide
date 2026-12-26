@@ -1194,6 +1194,7 @@ impl Lowerer<'_> {
     }
 
     /// `head()` and `tail()`.
+    // unproved(pending #5245): where no one column has the time of the events, and the box
     pub(super) fn ends(&mut self, call: &Call, flow: &mut Flow, at: ByteSpan) {
         if self.lower_ends(call, flow, at) {
             flow.aggregated = true;

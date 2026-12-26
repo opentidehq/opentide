@@ -23,7 +23,7 @@ use super::super::stages::read::columns::rows_asked;
 #[cfg(verus_keep_ghost)]
 use super::super::stages::read::orders::{all_dated, dated, headed, tailed};
 #[cfg(verus_keep_ghost)]
-use super::super::stages::rows::{self, stand, sorted_before};
+use super::super::stages::rows::{self, sorted_before, stand};
 #[cfg(verus_keep_ghost)]
 use super::super::stages::{Event, Events, there};
 #[cfg(verus_keep_ghost)]
@@ -259,8 +259,9 @@ pub(in crate::cql) proof fn lemma_said_other_way(
         }
     }) by {
         let e = event_of(g, s.query, s.cols, row);
-        assert forall|i: int| 0 <= i < up.len() implies
-            super::super::stages::read::orders::plain(e((#[trigger] up[i]).field)) by {
+        assert forall|i: int| 0 <= i < up.len() implies super::super::stages::read::orders::plain(
+            e((#[trigger] up[i]).field),
+        ) by {
             assert(down[i].field == up[i].field);
         }
         assert(super::super::stages::read::orders::sortable(up, e));
@@ -269,11 +270,7 @@ pub(in crate::cql) proof fn lemma_said_other_way(
 }
 
 /// The order of the keys the other way round is that of the ways turned.
-pub(in crate::cql) proof fn lemma_back_is_turned(
-    s: Shape,
-    ways: Seq<Way>,
-    sources: Seq<Says>,
-)
+pub(in crate::cql) proof fn lemma_back_is_turned(s: Shape, ways: Seq<Way>, sources: Seq<Says>)
     requires
         ways.len() == 1,
     ensures
