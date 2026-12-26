@@ -777,7 +777,12 @@ pub open spec fn walks_values(of: Seq<Argument>) -> Seq<Part>
 
 /// Every `any` and `all` in a part.
 pub open spec fn eaches(part: Part) -> Seq<Part> {
-    pre_order(part).filter(|p: Part| p.is is Each)
+    pre_order(part).filter(an_each())
+}
+
+/// Whether a part is an `any` or an `all`.
+pub open spec fn an_each() -> spec_fn(Part) -> bool {
+    |p: Part| p.is is Each
 }
 
 /// The sort of a field's type.

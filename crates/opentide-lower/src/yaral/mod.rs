@@ -75,6 +75,8 @@ pub(super) enum Ctx {
 }
 
 /// A placeholder variable of `events`.
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 #[derive(Debug, Clone, Default)]
 pub(super) struct Placeholder {
     /// The inputs that bind it, in the order the query does.
@@ -88,6 +90,7 @@ pub(super) struct Placeholder {
 }
 
 /// One query at work: a rule, a search, or a stage of one.
+#[verus_verify]
 pub(super) struct Lowering<'a, 'q> {
     session: &'a mut Session<'q>,
     profile: &'static Profile,

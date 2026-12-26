@@ -2319,6 +2319,8 @@ proof fn lemma_reached_unrepeated(v: Value, steps: Seq<meaning::Step>)
 
 } // verus!
 /// Where an input's rows come from.
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Source {
     Events,
@@ -2333,9 +2335,11 @@ pub(super) enum Source {
 
 /// The columns set before the unnesting at one depth, and the list columns
 /// unnested after them.
+#[verus_verify]
 type Level = (Vec<(String, Term)>, Vec<(String, String)>);
 
 /// The columns of one event variable, and how its source gets them.
+#[verus_verify]
 pub(super) struct Input {
     pub var: String,
     /// What its columns are named by above a join. A bare field has no variable.
@@ -2353,6 +2357,7 @@ pub(super) struct Input {
 }
 
 /// The repeated levels of a path read under `any` or `all`.
+#[verus_verify]
 pub(super) struct Quantified {
     /// Each level's list, and the name of its element.
     pub levels: Vec<(Term, String)>,

@@ -7,10 +7,13 @@ use std::slice;
 
 use opentide_core::ByteSpan;
 use opentide_yaral::reading::{Call, Kind, Operator, Part, Path, Sign, Write};
+use vstd::prelude::*;
 
-use super::aggs::AGGREGATES;
 use super::compare::one_of_reference;
 use super::fields::{self, Raw, Source, Zero};
+use super::kinds::is_aggregate;
+#[cfg(verus_keep_ghost)]
+use super::meaning;
 use super::shape::{HIGH, height};
 use super::{Ctx, Lowering, NEST, walk};
 use crate::form::{Constant, Duration, Op, Predicate, Term, Why};
@@ -21,7 +24,7 @@ use crate::words::Truth;
 const ITEMS: usize = 1000;
 
 /// The parts of a chain of `and`, or the part itself where it is none.
-// unproved(pending #5246)
+// unproved(library): vstd has no specification of `slice::from_ref`
 pub(super) fn conjuncts_of(part: &Part) -> &[Part] {
     match &part.is {
         Kind::And(parts) => parts,
@@ -33,18 +36,32 @@ pub(super) fn conjuncts_of(part: &Part) -> &[Part] {
 /// [`Kind::Deep`] for being in [`opentide_yaral::reading::DEEPEST`] others: that has it alone,
 /// where the query writes it. The path of an `any` can be so deep where the
 /// `any` is not.
-// unproved(pending #5246)
+#[verus_spec(r =>
+    ensures
+        *r == itself_of(*part),
+)]
 pub(super) fn itself(part: &Part) -> &Part {
-    match &part.is {
-        Kind::Deep(parts, _) => parts
-            .first()
-            .filter(|p| p.at == part.at && matches!(p.is, Kind::Field(_) | Kind::Variable(_)))
-            .unwrap_or(part),
-        _ => part,
+    if let Kind::Deep(parts, _) = &part.is {
+        if !parts.is_empty() {
+            let one = &parts[0];
+            if one.at.start == part.at.start
+                && one.at.end == part.at.end
+                && matches!(one.is, Kind::Field(_) | Kind::Variable(_))
+            {
+                return one;
+            }
+        }
     }
+    part
 }
 
-// unproved(pending #5246)
+#[verus_spec(r =>
+    ensures
+        match r {
+            Some(pattern) => meaning::as_regex(part.is) == Some(pattern@),
+            None => meaning::as_regex(part.is) is None,
+        },
+)]
 pub(super) fn regex_literal(part: &Part) -> Option<&String> {
     match &part.is {
         Kind::Regex(pattern) => Some(pattern),
@@ -53,7 +70,10 @@ pub(super) fn regex_literal(part: &Part) -> Option<&String> {
 }
 
 /// Whether the text of `part` is a constant.
-// unproved(pending #5246)
+#[verus_spec(r =>
+    ensures
+        r == constant(*part),
+)]
 pub(super) fn is_literal(part: &Part) -> bool {
     match &part.is {
         Kind::Text(_)
@@ -67,6 +87,49 @@ pub(super) fn is_literal(part: &Part) -> bool {
         _ => false,
     }
 }
+
+verus! {
+
+/// What [`itself`] gives.
+pub(super) open spec fn itself_of(part: Part) -> Part {
+    match part.is {
+        Kind::Deep(parts, _) => if parts@.len() > 0 && parts@[0].at == part.at && (parts@[0].is is Field
+            || parts@[0].is is Variable) {
+            parts@[0]
+        } else {
+            part
+        },
+        _ => part,
+    }
+}
+
+/// Whether a part is a constant.
+pub(super) open spec fn constant(part: Part) -> bool {
+    match part.is {
+        Kind::Text(_) | Kind::Regex(_) | Kind::Int(_) | Kind::Real(_) => true,
+        Kind::Duration(_) | Kind::Bool(_) => true,
+        Kind::Broken(parts) => parts@.len() == 0,
+        _ => false,
+    }
+}
+
+/// The path that the meaning quantifies is that of the field as itself.
+pub(super) proof fn lemma_quantifier(part: Part)
+    requires
+        meaning::eaches(part).len() > 0,
+        meaning::eaches(part)[0].is is Each,
+    ensures
+        match meaning::eaches(part)[0].is {
+            Kind::Each(all, of) => meaning::quantifier(part) == (
+                all,
+                meaning::as_field(itself_of(*of).is),
+            ),
+            _ => true,
+        },
+{
+}
+
+} // verus!
 
 impl Lowering<'_, '_> {
     /// Says of every `and`, `or` and `not` in an expression where it is and
@@ -645,27 +708,78 @@ impl Lowering<'_, '_> {
             _ => self.boxed_truth(expr, ctx),
         }
     }
+}
 
-    // unproved(pending #5246)
+#[verus_verify]
+impl Lowering<'_, '_> {
+    #[verus_spec(r =>
+        ensures
+            r == (meaning::eaches(*expr).len() > 0),
+    )]
     pub(super) fn has_quantifier(expr: &Part) -> bool {
-        walk(expr)
-            .into_iter()
-            .any(|p| matches!(p.is, Kind::Each(..)))
+        let parts = walk(expr);
+        proof_decl! { let ghost all = meaning::pre_order(*expr); }
+        let mut n = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                n <= parts@.len(),
+                parts@.map_values(|p: &Part| *p) == all,
+                all == meaning::pre_order(*expr),
+                forall|i: int| 0 <= i < n ==> !(#[trigger] all[i].is is Each),
+            decreases parts@.len() - n,
+        ))]
+        while n < parts.len() {
+            proof! { assert(all[n as int] == *parts@[n as int]); }
+            if matches!(parts[n].is, Kind::Each(..)) {
+                proof! {
+                    let each = meaning::an_each();
+                    assert(all.len() == parts@.len());
+                    all.lemma_filter_contains(each, n as int);
+                    assert(meaning::eaches(*expr).contains(all[n as int]));
+                }
+                return true;
+            }
+            n += 1;
+        }
+        proof! {
+            if meaning::eaches(*expr).len() > 0 {
+                let each = meaning::an_each();
+                let found = all.filter(each)[0];
+                all.lemma_filter_pred(each, 0);
+                assert(all.filter(each).contains(found));
+                all.lemma_filter_contains_rev(each, found);
+                let i = choose|i: int| 0 <= i < all.len() && all[i] == found;
+                assert(all[i].is is Each);
+            }
+        }
+        false
     }
 
     /// Whether an `any` or `all` in a test is not one the test itself reads: it
     /// is of a test inside it, which what is around can turn round, or of what
     /// an aggregate reads, over the rows of a group where no element stands.
     /// A quantifier around this test would then say something else.
-    // unproved(pending #5246)
+    #[verus_spec(r =>
+        ensures
+            r == meaning::hides_each(*expr),
+    )]
     fn quantified_inside(expr: &Part) -> bool {
-        walk(expr)
-            .into_iter()
-            .enumerate()
-            .any(|(n, part)| match &part.is {
-                Kind::Call(call) if AGGREGATES.contains(&call.name.as_str()) => {
-                    Self::has_quantifier(part)
-                }
+        let parts = walk(expr);
+        proof_decl! { let ghost all = meaning::pre_order(*expr); }
+        let mut n = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                n <= parts@.len(),
+                parts@.map_values(|p: &Part| *p) == all,
+                all == meaning::pre_order(*expr),
+                forall|i: int| 0 <= i < n ==> !#[trigger] hides_at(all, i),
+            decreases parts@.len() - n,
+        ))]
+        while n < parts.len() {
+            proof! { assert(all[n as int] == *parts@[n as int]); }
+            let part = parts[n];
+            let hides = match &part.is {
+                Kind::Call(call) if is_aggregate(&call.name) => Self::has_quantifier(part),
                 // The first part is the test itself.
                 Kind::And(_)
                 | Kind::Or(_)
@@ -673,11 +787,88 @@ impl Lowering<'_, '_> {
                 | Kind::Compare(..)
                 | Kind::In(..)
                 | Kind::Of(..) => n > 0 && Self::has_quantifier(part),
-                Kind::If(of) => of.first().is_some_and(Self::has_quantifier),
+                Kind::If(of) => !of.is_empty() && Self::has_quantifier(&of[0]),
                 _ => false,
-            })
+            };
+            proof! { assert(hides == hides_at(all, n as int)); }
+            if hides {
+                proof! { lemma_hides(*expr, n as int); }
+                return true;
+            }
+            n += 1;
+        }
+        proof! { lemma_hides_none(*expr); }
+        false
     }
 }
+
+verus! {
+
+/// Whether the part at `i` of a walk hides an `any` or `all` from the test.
+spec fn hides_at(all: Seq<Part>, i: int) -> bool {
+    match all[i].is {
+        Kind::And(_)
+        | Kind::Or(_)
+        | Kind::Not(_)
+        | Kind::Compare(..)
+        | Kind::In(..)
+        | Kind::Of(..) => i > 0 && meaning::eaches(all[i]).len() > 0,
+        Kind::Call(c) => meaning::aggregate(c.name@) && meaning::eaches(all[i]).len() > 0,
+        Kind::If(of) => of@.len() > 0 && meaning::eaches(of@[0]).len() > 0,
+        _ => false,
+    }
+}
+
+proof fn lemma_hides(part: Part, n: int)
+    requires
+        0 <= n < meaning::pre_order(part).len(),
+        hides_at(meaning::pre_order(part), n),
+    ensures
+        meaning::hides_each(part),
+{
+    let all = meaning::pre_order(part);
+    assert(match (#[trigger] all[n]).is {
+        Kind::And(_)
+        | Kind::Or(_)
+        | Kind::Not(_)
+        | Kind::Compare(..)
+        | Kind::In(..)
+        | Kind::Of(..) => n > 0 && meaning::eaches(all[n]).len() > 0,
+        Kind::Call(c) => meaning::aggregate(c.name@) && meaning::eaches(all[n]).len() > 0,
+        Kind::If(of) => of@.len() > 0 && meaning::eaches(of@[0]).len() > 0,
+        _ => false,
+    });
+}
+
+proof fn lemma_hides_none(part: Part)
+    requires
+        forall|i: int|
+            0 <= i < meaning::pre_order(part).len() ==> !#[trigger] hides_at(
+                meaning::pre_order(part),
+                i,
+            ),
+    ensures
+        !meaning::hides_each(part),
+{
+    let all = meaning::pre_order(part);
+    if meaning::hides_each(part) {
+        let i = choose|i: int|
+            0 <= i < all.len() && match (#[trigger] all[i]).is {
+                Kind::And(_)
+                | Kind::Or(_)
+                | Kind::Not(_)
+                | Kind::Compare(..)
+                | Kind::In(..)
+                | Kind::Of(..) => i > 0 && meaning::eaches(all[i]).len() > 0,
+                Kind::Call(c) => meaning::aggregate(c.name@) && meaning::eaches(all[i]).len() > 0,
+                Kind::If(of) => of@.len() > 0 && meaning::eaches(of@[0]).len() > 0,
+                _ => false,
+            };
+        assert(hides_at(all, i));
+    }
+}
+
+} // verus!
 
 /// A time as whole seconds since the epoch.
 fn epoch_seconds(time: Term) -> Term {

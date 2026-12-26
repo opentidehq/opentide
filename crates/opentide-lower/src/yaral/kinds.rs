@@ -648,7 +648,7 @@ impl Lowering<'_, '_> {
     ensures
         r == meaning::aggregate(name@),
 )]
-fn is_aggregate(name: &str) -> bool {
+pub(super) fn is_aggregate(name: &str) -> bool {
     let mut i = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant

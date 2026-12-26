@@ -8,6 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use opentide_core::ByteSpan;
 use opentide_yaral::reading::{Kind, Line, Part, Path, Query, Says, Sign};
+use vstd::prelude::*;
 
 use super::clauses::written_of;
 use super::compare::Compare;
@@ -266,6 +267,7 @@ pub(super) fn bare_variable(part: &Part) -> Option<String> {
 }
 
 /// What later stages have to know of a stage.
+#[verus_verify]
 pub(super) struct Stage {
     /// Its columns' types, by name.
     pub(super) columns: BTreeMap<String, Typed>,
@@ -274,6 +276,8 @@ pub(super) struct Stage {
 }
 
 /// What a stage's window leaves of time.
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Blocks {
     /// The seconds of a tumbling window, whose rows are each inside one block
