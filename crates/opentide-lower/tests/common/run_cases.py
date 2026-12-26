@@ -64,7 +64,7 @@ def alike(gives, says, close):
     if isinstance(gives, float) and isinstance(says, int) and says == number(says):
         return False
     gives, says = number(gives), number(says)
-    if close and isinstance(gives, (int, float)) and isinstance(says, (int, float)):
+    if close and {type(gives), type(says)} <= {int, float}:
         return math.isclose(gives, says, rel_tol=1e-15)
     return key(gives) == key(says)
 
