@@ -31,7 +31,7 @@ use vstd::prelude::*;
 use super::calls::{
     closed_off, comes, lemma_comes, lemma_core, lemma_named, lemma_names, named,
 };
-use super::calls::{characters, copies, of_count, written_int, written_text};
+use super::calls::{characters, of_count, written_int, written_text};
 use super::kind::{width, written};
 #[cfg(verus_keep_ghost)]
 use super::meaning::{self, Asked, open_name};
@@ -46,7 +46,9 @@ use crate::clock::lemma_length;
 use crate::form::Value as _;
 #[cfg(verus_keep_ghost)]
 use crate::made::Reads as _;
-use crate::form::{Choice, Constant, Duration, Term, Unknown, int};
+#[cfg(verus_keep_ghost)]
+use crate::form::Unknown;
+use crate::form::{Choice, Constant, Duration, Term, int};
 #[cfg(verus_keep_ghost)]
 use crate::told::second;
 #[cfg(verus_keep_ghost)]
@@ -1031,6 +1033,7 @@ impl Lower<'_, '_> {
             }
             Some(u32::try_from(most).ok()?)
         };
+        #[expect(clippy::bool_to_int_with_if, reason = "Verus specifies no From<bool>")]
         let group: i64 = if has_group(pattern) { 1 } else { 0 };
         let why = self.unknown("no-match");
         let none = Choice::open(&why, "missing", "empty");
