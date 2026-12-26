@@ -2496,6 +2496,70 @@ pub(super) open spec fn a_path(steps: Seq<meaning::Step>) -> bool {
     &&& plain_names(as_written(steps))
 }
 
+/// Typing a path changes nothing of what is written: a step for each, by the
+/// same name, number or key.
+pub(super) proof fn lemma_typed_written(
+    at: meaning::Type,
+    raw: Seq<meaning::Written>,
+    done: Seq<meaning::Step>,
+    keyed: bool,
+)
+    ensures
+        as_written(meaning::typed_from(at, raw, done, keyed).0) == as_written(done) + raw,
+    decreases raw.len(),
+{
+    if raw.len() == 0 {
+        assert(as_written(done) + raw =~= as_written(done));
+    } else {
+        let rest = raw.drop_first();
+        let once = meaning::unrepeated(done);
+        let last = meaning::last_unrepeated(done);
+        assert(as_written(once) =~= as_written(done));
+        assert(as_written(last) =~= as_written(done));
+        let (next, step, again) = match raw[0] {
+            meaning::Written::Name(n) => match meaning::under(at, n) {
+                Some((ty, repeated)) => (ty, meaning::Step::Field(n, repeated), false),
+                None => (meaning::Type::Unknown, meaning::Step::Field(n, false), false),
+            },
+            meaning::Written::Number(n) => (at, meaning::Step::Index(n), keyed),
+            meaning::Written::Key(k) => if meaning::labels(at, done) {
+                (meaning::under(at, "value"@)->Some_0.0, meaning::Step::Label(k), true)
+            } else {
+                (meaning::Type::Unknown, meaning::Step::Key(k), true)
+            },
+        };
+        let base = match raw[0] {
+            meaning::Written::Name(_) => done,
+            meaning::Written::Number(_) => last,
+            meaning::Written::Key(_) => once,
+        };
+        lemma_typed_written(next, rest, base.push(step), again);
+        assert(as_written(base.push(step)) =~= as_written(base).push(raw[0]));
+        assert(as_written(done).push(raw[0]) + rest =~= as_written(done) + raw);
+    }
+}
+
+/// A path's name is that of its steps as they are written.
+pub(super) proof fn lemma_spelled_steps(steps: Seq<Step>)
+    ensures
+        spelled_path(shapes(steps)) == column_name(steps_of(steps), true),
+{
+    assert(as_written(steps_of(steps)) =~= shapes(steps));
+}
+
+/// The column of a path of one field that does not repeat is its name.
+pub(super) proof fn lemma_one_field(name: Seq<char>, whole: bool)
+    ensures
+        column_name(seq![meaning::Step::Field(name, false)], whole) == name,
+{
+    let steps = seq![meaning::Step::Field(name, false)];
+    assert(as_written(steps) =~= seq![meaning::Written::Name(name)]);
+    let written = as_written(steps);
+    assert(written.drop_last() =~= Seq::<meaning::Written>::empty());
+    assert(spelled_path(written.drop_last()) =~= Seq::<char>::empty());
+    assert(spelled_path(written) =~= name);
+}
+
 /// Two reads that give one name are of one path as the query writes it, and
 /// unnest its end alike: no two columns that hold different values share a name.
 pub(super) proof fn lemma_one_column(
@@ -2729,6 +2793,7 @@ impl Input {
             r@ == column_name(steps_of(path.steps@), whole),
             has(*final(self), r@),
     )]
+    #[expect(clippy::too_many_lines, reason = "much of it is its proof")]
     pub(super) fn read(
         &mut self,
         profile: &Profile,
@@ -2880,7 +2945,7 @@ impl Input {
     ensures
         r@ == prefix@ + name@,
 )]
-fn joined(prefix: &str, name: &str) -> String {
+pub(super) fn joined(prefix: &str, name: &str) -> String {
     let mut out = prefix.to_owned();
     out.push_str(name);
     out

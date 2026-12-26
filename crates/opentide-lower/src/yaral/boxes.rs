@@ -219,7 +219,7 @@ impl Lowering<'_, '_> {
             | Kind::Deep(..)
             | Kind::Broken(_) => true,
             // In a rule, a field without an event variable is of no event.
-            Kind::Field(path) => !path.known || (path.of.as_str().is_empty() && !self.search),
+            Kind::Field(path) => !path.known || (path.of.is_empty() && !self.search),
             Kind::Count(name) => self.counts_rows(name),
             Kind::Call(call) => call_reads_more(self.profile, call),
             _ => false,

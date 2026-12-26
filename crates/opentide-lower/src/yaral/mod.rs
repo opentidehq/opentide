@@ -206,6 +206,7 @@ impl<'a, 'q> Lowering<'a, 'q> {
     ensures
         r@.map_values(|p: &Part| *p) == meaning::pre_order(*part),
 )]
+#[expect(clippy::while_let_loop, reason = "the prover takes no while let")]
 pub(super) fn walk(part: &Part) -> Vec<&Part> {
     let mut todo = vec![part];
     let mut out: Vec<&Part> = Vec::new();

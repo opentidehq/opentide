@@ -538,8 +538,6 @@ pub fn unnamed_open(profile: &Profile, of: &Json) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-
     #[test]
     fn a_row_is_found_by_its_catalogue_and_name() {
         let yaral = crate::yaral::profile().unwrap();

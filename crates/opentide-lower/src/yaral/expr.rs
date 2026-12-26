@@ -6,18 +6,38 @@
 use std::slice;
 
 use opentide_core::ByteSpan;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::env::Scope;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::meaning::World;
 use opentide_yaral::reading::{Call, Kind, Operator, Part, Path, Sign, Write};
 use vstd::prelude::*;
 
 use super::compare::one_of_reference;
 use super::fields::{self, Raw, Source, Zero};
-use super::kinds::is_aggregate;
 #[cfg(verus_keep_ghost)]
-use super::meaning;
+use super::fields::{column_name, has, input_extends, lemma_placed};
+use super::kinds::{behind, is_aggregate};
+#[cfg(verus_keep_ghost)]
+use super::meaning::{self, Asked};
 use super::shape::{HIGH, height};
+#[cfg(verus_keep_ghost)]
+use super::stands::{
+    among_inputs, cell, column_told, entity_again, extends, field_told, graph_input,
+    lemma_extends_itself, lemma_extends_twice, lemma_field_told, lemma_field_worth, lemma_kept,
+    lemma_nowhere_told, lemma_own_told, lemma_read_told, lemma_stage_told, located, nowhere,
+    one_step, shown_name, side_of, stands, windowed,
+};
 use super::{Ctx, Lowering, NEST, walk};
+#[cfg(verus_keep_ghost)]
+use crate::form::Value as _;
 use crate::form::{Constant, Duration, Op, Predicate, Term, Why};
+#[cfg(verus_keep_ghost)]
+#[cfg(verus_keep_ghost)]
+use crate::made::plainly;
 use crate::seal::Connective;
+#[cfg(verus_keep_ghost)]
+use crate::told::worth;
 use crate::words::Truth;
 
 /// The most items of an array that is lowered.
@@ -40,6 +60,7 @@ pub(super) fn conjuncts_of(part: &Part) -> &[Part] {
     ensures
         *r == itself_of(*part),
 )]
+#[expect(clippy::collapsible_if, reason = "the prover takes no let chain")]
 pub(super) fn itself(part: &Part) -> &Part {
     if let Kind::Deep(parts, _) = &part.is {
         if !parts.is_empty() {
@@ -353,46 +374,107 @@ impl Lowering<'_, '_> {
     }
 
     /// A field read, or a data table's column.
-    // unproved(pending #5246)
+    #[verus_spec(r =>
+        requires
+            expr.is is Field || expr.is is Column,
+        ensures
+            extends(*old(self), *final(self)),
+            forall|at_: Scope, q: Asked| #[trigger]
+                stands(*final(self), ctx, at_, q) ==> field_told(
+                    *final(self),
+                    ctx,
+                    q,
+                    at_,
+                    r,
+                    *expr,
+                    whole,
+                ),
+    )]
     pub(super) fn field(&mut self, expr: &Part, ctx: Ctx, whole: bool) -> Term {
         let at = expr.at;
         match self.locate(expr) {
-            Some((input, path)) => self.column(input, &path, whole, at, ctx),
-            None => self.boxed_term(expr, "yaral", Why::Unsupported, ctx),
+            Some((input, path)) => {
+                proof_decl! {
+                    let ghost before = *self;
+                    let ghost steps = fields::steps_of(path.steps@);
+                }
+                let r = self.column(input, &path, whole, at, ctx);
+                proof! {
+                    assert forall|at_: Scope, q: Asked| #[trigger]
+                        stands(*self, ctx, at_, q) implies field_told(
+                        *self,
+                        ctx,
+                        q,
+                        at_,
+                        r,
+                        *expr,
+                        whole,
+                    ) by {
+                        lemma_field_told(before, *self, ctx, q, at_, r, *expr, whole, input, steps);
+                    }
+                }
+                r
+            }
+            None => {
+                let r = self.lone_box(expr, "yaral", Why::Unsupported, !self.reads_more(expr));
+                proof! {
+                    lemma_extends_itself(*self);
+                    assert forall|at_: Scope, q: Asked| #[trigger]
+                        stands(*self, ctx, at_, q) implies field_told(
+                        *self,
+                        ctx,
+                        q,
+                        at_,
+                        r,
+                        *expr,
+                        whole,
+                    ) by {
+                        lemma_nowhere_told(*self, ctx, q, at_, r, *expr, whole);
+                    }
+                }
+                r
+            }
         }
     }
 
     /// The input and the typed path a field expression reads.
-    // unproved(pending #5246)
-    pub(super) fn locate(&mut self, expr: &Part) -> Option<(usize, fields::Path)> {
+    #[verus_spec(r =>
+        ensures
+            match r {
+                Some(found) => located(*self, *expr, found.0, fields::steps_of(found.1.steps@)),
+                None => nowhere(*self, *expr),
+            },
+    )]
+    pub(super) fn locate(&self, expr: &Part) -> Option<(usize, fields::Path)> {
         match &expr.is {
             Kind::Field(Path { of, steps, known }) => {
                 // A key with an escape that no page has names no field.
-                if !known {
+                if !*known {
                     return None;
                 }
-                if of.is_empty() {
-                    let (root, raw) = fields::root_of(steps);
-                    let input = self.input_named("")?;
-                    let path = fields::walk(root, raw);
-                    Some((input, path))
+                let of_one = !of.as_str().is_empty();
+                let input = self.input_named(of)?;
+                let (root, raw) = fields::root_of(steps);
+                let raw = if of_one {
+                    self.strip_graph(input, raw)
                 } else {
-                    let input = self.input_named(of)?;
-                    let (root, raw) = fields::root_of(steps);
-                    let raw = self.strip_graph(input, raw);
-                    let path = fields::walk(root, &raw);
-                    Some((input, path))
-                }
+                    raw
+                };
+                let path = fields::walk(root, raw);
+                Some((input, path))
             }
             Kind::Column(table, column) => {
-                let input = self.input_named(&format!("%{table}"))?;
+                proof! { reveal_strlit("%"); }
+                let input = self.input_named(&fields::joined("%", table))?;
+                let steps = vec![fields::Step::Field {
+                    name: column.clone(),
+                    repeated: false,
+                }];
+                proof! { assert(fields::steps_of(steps@) =~= one_step(column@)); }
                 Some((
                     input,
                     fields::Path {
-                        steps: vec![fields::Step::Field {
-                            name: column.clone(),
-                            repeated: false,
-                        }],
+                        steps,
                         zero: Zero::Open,
                         list: false,
                     },
@@ -403,20 +485,71 @@ impl Lowering<'_, '_> {
     }
 
     /// `graph.` is the source, not a field of the entity.
-    pub(super) fn strip_graph(&self, input: usize, raw: &[Raw]) -> Vec<Raw> {
-        let graph = self
-            .inputs
-            .get(input)
-            .is_some_and(|i| i.source == Source::Graph);
-        match raw.first() {
-            Some(Raw::Name(n)) if graph && n == "graph" && raw.len() > 1 => {
-                raw.get(1..).unwrap_or_default().to_vec()
+    #[verus_spec(r =>
+        ensures
+            fields::raw_of(r@) == if graph_input(*self, input) && entity_again(
+                fields::raw_of(raw@),
+            ) {
+                fields::raw_of(raw@).drop_first()
+            } else {
+                fields::raw_of(raw@)
+            },
+    )]
+    pub(super) fn strip_graph<'r>(&self, input: usize, raw: &'r [Raw]) -> &'r [Raw] {
+        let graph = input < self.inputs.len() && matches!(self.inputs[input].source, Source::Graph);
+        proof! { reveal_strlit("graph"); }
+        if raw.len() > 1 {
+            match &raw[0] {
+                Raw::Name(n) if graph && n.as_str() == "graph" => {
+                    let r = &raw[1..];
+                    proof! { assert(fields::raw_of(r@) =~= fields::raw_of(raw@).drop_first()); }
+                    return r;
+                }
+                _ => {}
             }
-            _ => raw.to_vec(),
         }
+        raw
+    }
+
+    /// Whether the event of an input may not be there.
+    // unproved(library): vstd says nothing of the order of `usize` in a set
+    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            r == among_inputs(self.optional, input),
+    )]
+    fn is_optional(&self, input: usize) -> bool {
+        self.optional.contains(&input)
+    }
+
+    /// Whether an input reads a stage that has a window.
+    // unproved(library): the stages are in a `BTreeMap` of `String`
+    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            r == windowed(*self.stages, one.source),
+    )]
+    fn has_window(&self, one: &fields::Input) -> bool {
+        self.stage_window(one).is_some()
     }
 
     /// The column of a path of an input.
+    #[verus_spec(r =>
+        ensures
+            extends(*old(self), *final(self)),
+            forall|at_: Scope, q: Asked| #[trigger]
+                stands(*final(self), ctx, at_, q) ==> column_told(
+                    *final(self),
+                    ctx,
+                    q,
+                    at_,
+                    r,
+                    input,
+                    fields::steps_of(path.steps@),
+                    whole,
+                ),
+    )]
+    #[expect(clippy::too_many_lines, reason = "much of it is its proof")]
     pub(super) fn column(
         &mut self,
         input: usize,
@@ -425,80 +558,235 @@ impl Lowering<'_, '_> {
         at: ByteSpan,
         ctx: Ctx,
     ) -> Term {
+        proof_decl! { let ghost steps = fields::steps_of(path.steps@); }
+        proof! {
+            lemma_extends_itself(*self);
+            fields::lemma_spelled_steps(path.steps@);
+        }
         let place = self.session.place(at);
-        let Some(one) = self.inputs.get(input) else {
+        if input >= self.inputs.len() {
             return Term::constant(Constant::Missing).at(place, self.session.via());
-        };
+        }
         // The event's own id and time are module columns.
-        let own = one.source == Source::Events || one.source == Source::Detections;
+        let own = matches!(
+            self.inputs[input].source,
+            Source::Events | Source::Detections
+        );
         let written = fields::written(&path.steps);
         if own {
-            let special = match written.as_str() {
-                "metadata.id" => Some(("$id", false)),
-                "metadata.event_timestamp" => Some(("$time", false)),
-                "metadata.event_timestamp.seconds" => Some(("$time", true)),
-                _ => None,
+            proof! {
+                reveal_strlit("metadata.id");
+                reveal_strlit("metadata.event_timestamp");
+                reveal_strlit("metadata.event_timestamp.seconds");
+            }
+            let special = if written.as_str() == "metadata.id" {
+                Some(("$id", false))
+            } else if written.as_str() == "metadata.event_timestamp" {
+                Some(("$time", false))
+            } else if written.as_str() == "metadata.event_timestamp.seconds" {
+                Some(("$time", true))
+            } else {
+                None
             };
             if let Some((name, seconds)) = special {
-                let mut column = self.named(input, name, ctx).at(place, self.session.via());
+                let column = self.named(input, name, ctx);
+                proof_decl! { let ghost unplaced = column; }
+                let mut column = column.at(place, self.session.via());
+                proof! { lemma_placed(column, unplaced); }
                 if seconds {
                     column = epoch_seconds(column).at(place, self.session.via());
                 }
                 // A field of an event that is not there reads as its zero.
-                let zero = match (seconds, name) {
-                    _ if !self.optional.contains(&input) || !matches!(ctx, Ctx::Above) => None,
-                    (true, _) => Some(Term::constant(Constant::Int(0))),
-                    (false, "$id") => Some(Term::text("")),
-                    _ => None,
+                let above = matches!(ctx, Ctx::Above);
+                let zero = if !self.is_optional(input) || !above {
+                    None
+                } else if seconds {
+                    Some(Term::constant(Constant::Int(0)))
+                } else if name == "$id" {
+                    Some(Term::text(""))
+                } else {
+                    None
                 };
                 return match zero {
                     Some(zero) => Term::call("coalesce", vec![column, zero.at(place, &[])])
                         .at(place, self.session.via()),
-                    None => column,
+                    None => {
+                        proof! {
+                            assert forall|at_: Scope, q: Asked| #[trigger]
+                                stands(*self, ctx, at_, q) implies column_told(
+                                *self,
+                                ctx,
+                                q,
+                                at_,
+                                column,
+                                input,
+                                steps,
+                                whole,
+                            ) by {
+                                if !seconds {
+                                    assert(worth(
+                                        q.world,
+                                        unplaced,
+                                        at_,
+                                        cell(*self, ctx, at_, input, name@),
+                                    ));
+                                }
+                                lemma_own_told(*self, ctx, q, at_, column, input, steps, whole);
+                            }
+                        }
+                        column
+                    }
                 };
             }
         }
-        if let Source::Stage(_) = one.source {
-            let bound = matches!(written.as_str(), "window_start" | "window_end");
-            let windowed = self.stage_window(one).is_some();
-            self.inputs[input].table.insert(written.clone());
-            let column = self
-                .named(input, &written, ctx)
-                .at(place, self.session.via());
-            return if bound && windowed {
+        let stage = matches!(self.inputs[input].source, Source::Stage(_));
+        if stage {
+            proof! {
+                reveal_strlit("window_start");
+                reveal_strlit("window_end");
+            }
+            let bound = written.as_str() == "window_start" || written.as_str() == "window_end";
+            let windowed_ = self.has_window(&self.inputs[input]);
+            self.carry(input, written.clone());
+            let column = self.named(input, &written, ctx);
+            proof_decl! { let ghost unplaced = column; }
+            let column = column.at(place, self.session.via());
+            proof! { lemma_placed(column, unplaced); }
+            return if bound && windowed_ {
                 // The page: whole seconds since the epoch.
                 epoch_seconds(column).at(place, self.session.via())
             } else {
+                proof! {
+                    assert forall|at_: Scope, q: Asked| #[trigger]
+                        stands(*self, ctx, at_, q) implies column_told(
+                        *self,
+                        ctx,
+                        q,
+                        at_,
+                        column,
+                        input,
+                        steps,
+                        whole,
+                    ) by {
+                        assert(worth(q.world, unplaced, at_, cell(*self, ctx, at_, input, written@)));
+                        lemma_stage_told(*self, ctx, q, at_, column, input, steps, whole);
+                    }
+                }
                 column
             };
         }
-        let name = match one.source {
-            // A reference has the columns the query reads.
-            Source::Graph | Source::Table(_) => {
-                let column = one_of_reference(path);
-                let one = &mut self.inputs[input];
-                one.table.insert(column);
-                one.read(self.profile, path, whole, place)
+        let reference = matches!(self.inputs[input].source, Source::Graph | Source::Table(_));
+        if reference {
+            self.carry(input, reference_column(path));
+        }
+        proof_decl! { let ghost middle = *self; }
+        let name = self.read_into(input, path, whole, place);
+        let column = self.named(input, &name, ctx);
+        proof_decl! { let ghost unplaced = column; }
+        let column = column.at(place, self.session.via());
+        proof! {
+            lemma_placed(column, unplaced);
+            lemma_extends_twice(*old(self), middle, *self);
+            assert forall|at_: Scope, q: Asked| #[trigger]
+                stands(*self, ctx, at_, q) implies column_told(
+                *self,
+                ctx,
+                q,
+                at_,
+                column,
+                input,
+                steps,
+                whole,
+            ) by {
+                assert(worth(q.world, unplaced, at_, cell(*self, ctx, at_, input, name@)));
+                lemma_read_told(*self, ctx, q, at_, column, input, steps, whole);
             }
-            _ => self.inputs[input].read(self.profile, path, whole, place),
-        };
-        self.named(input, &name, ctx).at(place, self.session.via())
+        }
+        column
+    }
+
+    /// Keeps a column for the reference to carry.
+    #[verus_spec(
+        requires
+            input < old(self).inputs@.len(),
+        ensures
+            extends(*old(self), *final(self)),
+            final(self).inputs@[input as int].source == old(self).inputs@[input as int].source,
+            final(self).inputs@[input as int].var == old(self).inputs@[input as int].var,
+    )]
+    fn carry(&mut self, input: usize, column: String) {
+        proof! { lemma_extends_itself(*self); }
+        self.inputs[input].table.insert(column);
+        proof! { lemma_kept(*old(self), *self, input); }
+    }
+
+    /// [`fields::Input::read`] of one input.
+    #[verus_spec(r =>
+        requires
+            input < old(self).inputs@.len(),
+        ensures
+            extends(*old(self), *final(self)),
+            final(self).inputs@[input as int].source == old(self).inputs@[input as int].source,
+            r@ == column_name(fields::steps_of(path.steps@), whole),
+            has(final(self).inputs@[input as int], r@),
+    )]
+    fn read_into(
+        &mut self,
+        input: usize,
+        path: &fields::Path,
+        whole: bool,
+        place: ByteSpan,
+    ) -> String {
+        let name = self.inputs[input].read(self.profile, path, whole, place);
+        proof! {
+            assert forall|i: int| 0 <= i < old(self).inputs@.len() implies input_extends(
+                #[trigger] old(self).inputs@[i],
+                self.inputs@[i],
+            ) by {
+                if i != input {
+                    fields::lemma_extends_refl(old(self).inputs@[i]);
+                }
+            }
+        }
+        name
     }
 
     /// The column `name` of an input, where `ctx` reads it from.
+    #[verus_spec(r =>
+        ensures
+            plainly(r.formal()),
+            forall|w: World, at_: Scope| #[trigger]
+                worth(w, r, at_, cell(*self, ctx, at_, input, name@)),
+    )]
     pub(super) fn named(&self, input: usize, name: &str, ctx: Ctx) -> Term {
         let multi = self.inputs.len() > 1;
-        let prefixed = match self.inputs.get(input) {
-            Some(one) if multi && !matches!(ctx, Ctx::Below(_)) && !name.starts_with("$ph.") => {
-                format!("{}.{name}", one.shown)
-            }
-            _ => name.to_owned(),
-        };
+        let below = matches!(ctx, Ctx::Below(_));
+        proof! { reveal_strlit("$ph."); }
+        let prefixed =
+            if multi && !below && input < self.inputs.len() && behind(name, "$ph.").is_none() {
+                proof! { reveal_strlit("."); }
+                let dotted = fields::joined(&self.inputs[input].shown, ".");
+                fields::joined(&dotted, name)
+            } else {
+                name.to_owned()
+            };
+        proof! { assert(prefixed@ == shown_name(*self, ctx, input, name@)); }
         let side = match ctx {
             Ctx::Where { right } => Some(if input == right { "right" } else { "left" }),
             _ => None,
         };
-        Term::field(&prefixed, side)
+        proof! {
+            reveal_strlit("right");
+            reveal_strlit("left");
+        }
+        let r = Term::field(&prefixed, side);
+        proof! {
+            assert forall|w: World, at_: Scope| #[trigger]
+                worth(w, r, at_, cell(*self, ctx, at_, input, name@)) by {
+                lemma_field_worth(w, r, prefixed@, side_of(ctx, input), at_);
+            }
+        }
+        r
     }
 
     // unproved(pending #5246)
@@ -870,7 +1158,16 @@ proof fn lemma_hides_none(part: Part)
 
 } // verus!
 
+/// [`super::compare::one_of_reference`], which claims nothing here.
+// unproved(pending #5246)
+#[verus_verify(external_body)]
+fn reference_column(path: &fields::Path) -> String {
+    one_of_reference(path)
+}
+
 /// A time as whole seconds since the epoch.
+// unproved(no-promise): no theorem speaks of a time's whole seconds yet
+#[verus_verify(external_body)]
 fn epoch_seconds(time: Term) -> Term {
     Term::call("cast", vec![time])
         .with("to", "int")
