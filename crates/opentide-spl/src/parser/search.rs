@@ -1,403 +1,856 @@
-//! Search terms: what the base search, `search`, a subsearch and (later)
+//! Search terms: what the base search, `search`, a subsearch and
 //! `tstats ... where` share. Adjacent terms are ANDed; `AND` and `OR` sit
 //! between two terms and `NOT` before one; the parse is flat, because it only
-//! has to accept what Splunk accepts (`grammar.js`: `search_expression`).
+//! has to accept what Splunk accepts.
+//!
+//! Proved (docs/internal/proofs.md): each function reads the rule of [`crate::grammar`] its
+//! contract names, but for a parse that hits a limit and says so.
 
-use super::{Context, SUBSEARCH_WEIGHT_LEVELS, at, at_name, close, leaf, pipeline};
+use super::{Context, SUBSEARCH_WEIGHT_LEVELS, close, eat, is, kind, leaf, on, pipeline, reserved};
 #[cfg(verus_keep_ghost)]
-use super::{ready, tried};
+use super::{eats, lemma_kinds, ready, tried};
 #[cfg(verus_keep_ghost)]
 use crate::grammar as g;
 use crate::syntax::SyntaxKind as K;
-use opentide_parse::{CompletedMarker, Parser, TokenSet};
+use opentide_parse::{CompletedMarker, Marker, Parser};
+#[cfg(verus_keep_ghost)]
+use opentide_parse::{group_follows, touching};
 use vstd::prelude::*;
 
-/// A word that can name a field in a search comparison.
-const FIELD_WORDS: TokenSet = K::set(&[
-    K::IDENT,
-    K::NUMBER_TOKEN,
-    K::STRING_TOKEN,
-    K::GLOB_TOKEN,
-    K::FIELD_WORD,
-    K::SEARCH_WORD_TOKEN,
-    K::CALL_WORD,
-]);
-/// What can be compared (`=`, `<`, ...) with a field and a value.
-const COMPARISONS: TokenSet = K::set(&[K::EQ, K::NE, K::LT, K::GT, K::LE, K::GE]);
-/// Splunk parses these too, with or without a term on either side.
-const LOOSE: TokenSet = K::set(&[K::EQ2, K::LT_GT, K::EQ_GT, K::EQ_LT, K::BANG_TILDE]);
-/// What starts a term.
-const TERM_START: TokenSet = K::set(&[
-    K::IDENT,
-    K::NUMBER_TOKEN,
-    K::STRING_TOKEN,
-    K::GLOB_TOKEN,
-    K::FIELD_WORD,
-    K::SEARCH_WORD_TOKEN,
-    K::CALL_WORD,
-    K::MACRO_TOKEN,
-    K::L_PAREN,
-    K::L_BRACKET,
-]);
-/// What a comparison's value can be.
-const VALUE: TokenSet = K::set(&[
-    K::IDENT,
-    K::NUMBER_TOKEN,
-    K::STRING_TOKEN,
-    K::GLOB_TOKEN,
-    K::FIELD_WORD,
-    K::SEARCH_WORD_TOKEN,
-    K::CALL_WORD,
-    K::MACRO_TOKEN,
-]);
+verus! {
 
-/// The upper-case boolean operators, reserved in search: `a AND OR b` is an
+broadcast use group_follows;
+
+} // verus!
+
+/// Whether a kind is a word that can name a field in a comparison, or be its value.
+#[verus_spec(r => ensures r == g::word_kind(kind))]
+fn is_word(kind: K) -> bool {
+    matches!(
+        kind,
+        K::IDENT
+            | K::NUMBER_TOKEN
+            | K::STRING_TOKEN
+            | K::GLOB_TOKEN
+            | K::FIELD_WORD
+            | K::SEARCH_WORD_TOKEN
+            | K::CALL_WORD
+    )
+}
+
+/// Whether a kind is an operator Splunk parses too, with or without a term on either side.
+#[verus_spec(r => ensures r == g::loose_kind(kind))]
+fn loose(kind: K) -> bool {
+    matches!(
+        kind,
+        K::EQ2 | K::LT_GT | K::EQ_GT | K::EQ_LT | K::BANG_TILDE
+    )
+}
+
+/// Whether the current token is a word of a search ([`g::search_word`]).
+#[verus_spec(r =>
+    requires
+        ready(*p),
+    ensures
+        r ==> p@.live() && g::search_word(p@.toks, p@.pos),
+        p@.cut() || r == g::search_word(p@.toks, p@.pos),
+)]
+fn at_search_word(p: &Parser<'_>) -> bool {
+    is_word(kind(p, 0))
+}
+
+/// Whether the current token is a loose operator: Splunk parses one with or without a term on
+/// either side.
+#[verus_spec(r =>
+    requires
+        ready(*p),
+    ensures
+        r ==> p@.live() && g::loose(p@.toks, p@.pos),
+        p@.cut() || r == g::loose(p@.toks, p@.pos),
+)]
+fn at_loose(p: &Parser<'_>) -> bool {
+    matches!(
+        kind(p, 0),
+        K::EQ2 | K::LT_GT | K::EQ_GT | K::EQ_LT | K::BANG_TILDE
+    )
+}
+
+/// Whether the `n`th token ahead compares a field with a value.
+#[verus_spec(r =>
+    requires
+        ready(*p),
+        n < 0xffff,
+    ensures
+        r ==> p@.live() && g::compares(p@.toks, p@.pos + n),
+        p@.cut() || r == g::compares(p@.toks, p@.pos + n),
+)]
+fn compares(p: &Parser<'_>, n: usize) -> bool {
+    matches!(kind(p, n), K::EQ | K::NE | K::LT | K::GT | K::LE | K::GE)
+}
+
+/// The upper-case boolean operator at the current token, reserved in search: `a AND OR b` is an
 /// error, and lower-case `and`, `or` and `not` are plain terms.
+#[verus_spec(r =>
+    requires
+        ready(*p),
+    ensures
+        r matches Some(op) ==> p@.live() && (op is AND_KW || op is OR_KW || op is NOT_KW),
+        p@.cut() || match r {
+            Some(op) => if op is NOT_KW {
+                g::exactly(p@.toks, p@.pos, "NOT"@)
+            } else {
+                g::connects(p@.toks, p@.pos) && !g::exactly(p@.toks, p@.pos, "NOT"@)
+            },
+            None => !g::reserved(p@.toks, p@.pos),
+        },
+)]
 fn boolean(p: &Parser<'_>) -> Option<K> {
-    if p.current() != K::IDENT.raw() {
+    if !on(p, 0, K::IDENT) {
         return None;
     }
-    match p.current_text() {
-        "AND" => Some(K::AND_KW),
-        "OR" => Some(K::OR_KW),
-        "NOT" => Some(K::NOT_KW),
-        _ => None,
+    proof! {
+        reveal_strlit("AND");
+        reveal_strlit("OR");
+        reveal_strlit("NOT");
+        assert("AND"@[0] == 'A' && "OR"@[0] == 'O' && "NOT"@[0] == 'N');
+    }
+    let word = p.current_text();
+    if word == "AND" {
+        Some(K::AND_KW)
+    } else if word == "OR" {
+        Some(K::OR_KW)
+    } else if word == "NOT" {
+        Some(K::NOT_KW)
+    } else {
+        None
     }
 }
 
-/// A `TERM(`, `CASE(` or `PREFIX(`.
+/// Whether the current token is `IN`, a keyword after a word that can be a field.
+#[verus_spec(r =>
+    requires
+        ready(*p),
+    ensures
+        r ==> p@.live(),
+        p@.cut() || r == g::exactly(p@.toks, p@.pos, "IN"@),
+)]
+fn at_in(p: &Parser<'_>) -> bool {
+    on(p, 0, K::IDENT) && p.current_text() == "IN"
+}
+
+/// Whether the token after the current one makes the word at it a field ([`g::compared`]).
+#[verus_spec(r =>
+    requires
+        ready(*p),
+        n < 0xffff,
+    ensures
+        r ==> p@.live(),
+        p@.cut() || r == g::compared(p@.toks, p@.pos + n),
+)]
+fn compared_at(p: &Parser<'_>, n: usize) -> bool {
+    compares(p, n) || loose(kind(p, n)) || (on(p, n, K::IDENT) && p.nth_text(n) == "IN")
+}
+
+/// `by`, which ends the `where` of a `tstats` (any case), and is no field: `by=1` is a term.
+#[verus_spec(r =>
+    requires
+        ready(*p),
+    ensures
+        r ==> p@.live(),
+        p@.cut() || r == g::by(p@.toks, p@.pos),
+)]
+fn at_by(p: &Parser<'_>) -> bool {
+    on(p, 0, K::IDENT) && is(p.current_text(), "by") && !compared_at(p, 1)
+}
+
+/// That `by` where a term or a value should be: `a OR by b`, `a= by b`.
+#[verus_spec(r =>
+    requires
+        ready(*p),
+    ensures
+        r ==> p@.live(),
+        p@.cut() || r == g::early_by(p@.toks, p@.pos),
+)]
+fn at_early_by(p: &Parser<'_>) -> bool {
+    at_by(p) && !p.touches_previous()
+}
+
+/// The node and the keyword of the `TERM(` or `CASE(` at the current token.
+#[verus_spec(r =>
+    requires
+        ready(*p),
+    ensures
+        r is Some ==> p@.live(),
+        p@.cut() || (r is Some) == g::directive(p@.toks, p@.pos),
+)]
 fn directive(p: &Parser<'_>) -> Option<(K, K)> {
-    if p.current() != K::IDENT.raw() {
+    // The parenthesis first: most words have none, and need no look at their text.
+    if !on(p, 1, K::L_PAREN) || !on(p, 0, K::IDENT) || !p.touches(0) {
         return None;
     }
-    match p.current_text() {
-        "TERM" => Some((K::TERM_CLAUSE, K::TERM_KW)),
-        "CASE" => Some((K::CASE_CLAUSE, K::CASE_KW)),
-        _ => None,
+    let word = p.current_text();
+    if word == "TERM" {
+        Some((K::TERM_CLAUSE, K::TERM_KW))
+    } else if word == "CASE" {
+        Some((K::CASE_CLAUSE, K::CASE_KW))
+    } else {
+        None
     }
 }
 
 /// Whether the current token starts a search term (a reserved boolean does
 /// not).
+#[verus_spec(r =>
+    requires
+        ready(*p),
+    ensures
+        r ==> p@.live(),
+        p@.cut() || r == g::starts_term(p@.toks, p@.pos),
+)]
 fn starts_term(p: &Parser<'_>) -> bool {
-    let kind = p.current();
-    (TERM_START.contains(kind) || LOOSE.contains(kind)) && boolean(p).is_none()
+    let kind = kind(p, 0);
+    starts_term_kind(kind) && !(matches!(kind, K::IDENT) && reserved(p))
+}
+
+/// Whether a `kind` starts a term, when it is not a reserved boolean.
+#[verus_spec(r =>
+    ensures
+        r == (g::word_kind(kind) || g::loose_kind(kind) || kind == K::MACRO_TOKEN || kind
+            == K::L_PAREN || kind == K::L_BRACKET),
+)]
+fn starts_term_kind(kind: K) -> bool {
+    is_word(kind)
+        || matches!(
+            kind,
+            K::MACRO_TOKEN
+                | K::L_PAREN
+                | K::L_BRACKET
+                | K::EQ2
+                | K::LT_GT
+                | K::EQ_GT
+                | K::EQ_LT
+                | K::BANG_TILDE
+        )
 }
 
 /// Whether a macro at the current token is followed by more terms (then the
 /// stage is a search that starts with the macro; alone, it is the stage).
 pub(super) fn more_terms_after_macro(p: &Parser<'_>) -> bool {
-    let next = p.nth(1);
-    TERM_START.contains(next) || LOOSE.contains(next) || {
-        next == K::IDENT.raw() && matches!(p.nth_text(1), "AND" | "OR" | "NOT")
-    }
+    starts_term_kind(kind(p, 1))
 }
 
 /// Whether a subsearch body that starts here is search terms, not a command:
 /// anything but a bare name or a macro (`[ foo ... ]` runs `foo`; `[ a=1 ]`
 /// searches).
+// unproved(pending #5186)
 pub(super) fn starts_bare_head(p: &Parser<'_>) -> bool {
-    let kind = p.current();
-    if boolean(p) == Some(K::NOT_KW) || directive(p).is_some() {
-        return true;
-    }
-    // A macro followed by more terms starts a search; alone it is a command.
-    if kind == K::MACRO_TOKEN.raw() && more_terms_after_macro(p) {
-        return true;
-    }
-    if kind == K::IDENT.raw() {
-        if super::rest::is_known_command(super::folded(p.current_text()).as_ref()) {
-            return false;
+    match kind(p, 0) {
+        // A macro followed by more terms starts a search; alone it is a command.
+        K::MACRO_TOKEN => more_terms_after_macro(p),
+        K::IDENT => {
+            if matches!(boolean(p), Some(K::NOT_KW)) || directive(p).is_some() {
+                return true;
+            }
+            if super::rest::is_known_command(super::folded(p.current_text()).as_ref()) {
+                return false;
+            }
+            compares(p, 1)
+                || loose(kind(p, 1))
+                || (on(p, 1, K::IDENT) && p.nth_text(1) == "IN" && on(p, 2, K::L_PAREN))
         }
-        let next = p.nth(1);
-        return COMPARISONS.contains(next)
-            || LOOSE.contains(next)
-            || (next == K::IDENT.raw() && p.nth_text(1) == "IN" && p.nth(2) == K::L_PAREN.raw());
+        kind => starts_term_kind(kind),
     }
-    kind != K::MACRO_TOKEN.raw() && starts_term(p) && boolean(p).is_none()
 }
 
 /// `search [expression]`.
+// unproved(pending #5186)
 pub(super) fn search_command(p: &mut Parser<'_>) {
     let m = p.start();
     p.bump_as(K::SEARCH_KW.raw());
-    if starts_term(p) || boolean(p).is_some() {
-        search_expression(p, K::SEARCH_EXPRESSION, false, false);
+    if starts_expression(p) {
+        search_expression_plain(p);
     }
     m.complete(p, K::SEARCH_COMMAND.raw());
 }
 
 /// Terms with no `search` keyword. A query's first stage may start with a
 /// bare word (`error`, `tstats count`); a subsearch's may not.
+#[verus_spec(
+    requires
+        ready(*old(p)),
+    ensures
+        ready(*final(p)),
+        final(p)@.reads(old(p)@, g::search(old(p)@.toks, old(p)@.pos, false, false)),
+    decreases old(p)@.left(), 8nat,
+)]
 pub(super) fn bare_search(p: &mut Parser<'_>) {
     search_expression(p, K::BARE_SEARCH, false, false);
 }
 
-/// `NOT`s and terms, `AND` and `OR` between them, as the children of one
-/// node of `kind`.
-///
-/// A comma after a term is a separator that Splunk skips: ESCU's
-/// `(a="x" b="y", c="z")` (#4030), `index=a, b=c` (#5106). Outside a group
-/// (`commas` is false), one that glues a word to a comparison's value is an error ([`in_a_word`]).
-fn search_expression(p: &mut Parser<'_>, kind: K, stop_by: bool, commas: bool) {
-    let m = p.start();
-    let mut first = true;
-    let mut after_operator = false;
-    loop {
-        // `by` is a term when nothing precedes it (`where by x` searches for
-        // the word), and ends the terms otherwise.
-        if stop_by && !first && !after_operator && at_by(p) {
-            break;
-        }
-        let operator = boolean(p);
-        match operator {
-            Some(K::NOT_KW) => {
-                boolean_node(p, K::NOT_KW);
-                while boolean(p) == Some(K::NOT_KW) {
-                    boolean_node(p, K::NOT_KW);
-                }
-                if !starts_term(p) {
-                    p.error("expected a search term after `NOT`");
-                    break;
-                }
-            }
-            Some(op) => {
-                if first {
-                    p.err_and_bump("expected a search term before the operator");
-                } else {
-                    boolean_node(p, op);
-                }
-                if !starts_term(p) && boolean(p) != Some(K::NOT_KW) {
-                    p.error("expected a search term");
-                    break;
-                }
-                after_operator = true;
-                continue;
-            }
-            None => {}
-        }
-        let Some(term) = term(p, stop_by) else {
-            if !first || boolean(p).is_some() {
-                p.error("expected a search term");
-            }
-            break;
-        };
-        first = false;
-        after_operator = false;
-        while p.current() == K::COMMA.raw() {
-            let glued = !commas && term == Term::Comparison && in_a_word(p);
-            p.bump();
-            if glued {
-                p.error_with_advice(
-                    "a comma makes no list (write `field IN (a, b)`): expected a space",
-                );
-            }
-        }
-        if !(starts_term(p) || boolean(p).is_some()) || (stop_by && at_by(p)) {
-            break;
-        }
-    }
-    m.complete(p, kind.raw());
-}
-
-/// Whether the comma at the current token glues a word to the token before it. After a comparison
-/// that is an error: Splunk refuses `a=x,b=y`, and reads `a=x,b` as `a=x` and the word `b`, or, when
-/// it is the whole search, as `a="x,b"`. Its author meant a list. Between two words (`error,fatal`)
-/// the comma is a separator like any other (#5116).
-fn in_a_word(p: &Parser<'_>) -> bool {
-    p.touches_previous()
-        && p.touches(0)
-        && [
-            K::IDENT,
-            K::NUMBER_TOKEN,
-            K::GLOB_TOKEN,
-            K::FIELD_WORD,
-            K::SEARCH_WORD_TOKEN,
-            K::CALL_WORD,
-        ]
-        .iter()
-        .any(|k| k.raw() == p.nth(1))
-        && !matches!(p.nth_text(1), "AND" | "OR" | "NOT")
-}
-
-/// `by`, which ends the `where` of a `tstats` (any case).
-fn at_by(p: &Parser<'_>) -> bool {
-    p.current() == K::IDENT.raw() && p.current_text().eq_ignore_ascii_case("by")
-}
-
 /// Whether a search expression can start at the current token.
+#[verus_spec(r =>
+    requires
+        ready(*p),
+    ensures
+        r ==> p@.live(),
+        p@.cut() || r == g::starts_search(p@.toks, p@.pos),
+)]
 pub(super) fn starts_expression(p: &Parser<'_>) -> bool {
-    starts_term(p) || boolean(p).is_some()
+    starts_term_kind(kind(p, 0))
 }
 
 /// A search expression: terms to the end of the stage.
+#[verus_spec(
+    requires
+        ready(*old(p)),
+    ensures
+        ready(*final(p)),
+        final(p)@.reads(old(p)@, g::search(old(p)@.toks, old(p)@.pos, false, false)),
+    decreases old(p)@.left(), 8nat,
+)]
 pub(super) fn search_expression_plain(p: &mut Parser<'_>) {
     search_expression(p, K::SEARCH_EXPRESSION, false, false);
 }
 
-/// A search expression that stops at `by` (tstats's `where`).
-pub(super) fn search_expression_before_by(p: &mut Parser<'_>) {
-    search_expression(p, K::SEARCH_EXPRESSION, true, false);
+/// The `where` of an `inputlookup`, where a comma ends a value. In a subsearch it does not, and
+/// `check` says so.
+#[verus_spec(
+    requires
+        ready(*old(p)),
+    ensures
+        ready(*final(p)),
+        final(p)@.reads(old(p)@, g::search(old(p)@.toks, old(p)@.pos, false, true)),
+    decreases old(p)@.left(), 8nat,
+)]
+pub(super) fn search_expression_of_lookup(p: &mut Parser<'_>) {
+    search_expression(p, K::SEARCH_EXPRESSION, false, true);
 }
 
+/// The `where` of a `tstats`, which stops at `by`; its commas are an `inputlookup`'s.
+#[verus_spec(
+    requires
+        ready(*old(p)),
+    ensures
+        ready(*final(p)),
+        final(p)@.reads(old(p)@, g::search(old(p)@.toks, old(p)@.pos, true, true)),
+    decreases old(p)@.left(), 8nat,
+)]
+pub(super) fn search_expression_before_by(p: &mut Parser<'_>) {
+    search_expression(p, K::SEARCH_EXPRESSION, true, true);
+}
+
+/// `NOT`s and terms, `AND` and `OR` between them, as the children of one
+/// node of `node`; an empty one when no term starts here.
+///
+/// A comma after a term is a separator that Splunk skips: ESCU's
+/// `(a="x" b="y", c="z")` (#4030), `index=a, b=c` (#5106). Outside a group
+/// (`free` is false), one that glues a word to a comparison's value is an error ([`glues`]).
+#[verus_spec(
+    requires
+        ready(*old(p)),
+    ensures
+        ready(*final(p)),
+        final(p)@.reads(old(p)@, g::search(old(p)@.toks, old(p)@.pos, stop_by, free)),
+    decreases old(p)@.left(), 7nat,
+)]
+fn search_expression(p: &mut Parser<'_>, node: K, stop_by: bool, free: bool) {
+    proof_decl! { let ghost begun = p@; }
+    let m = p.start();
+    if starts_expression(p) {
+        let complete = match boolean(p) {
+            Some(K::AND_KW | K::OR_KW) => {
+                p.err_and_bump("expected a search term before the operator");
+                starts_negated(p)
+            }
+            _ => true,
+        };
+        if complete {
+            terms(p, stop_by, free);
+        }
+    }
+    m.complete(p, node.raw());
+}
+
+/// Whether a term starts here, or the `NOT` before one; else that is an error.
+#[verus_spec(r =>
+    requires
+        ready(*old(p)),
+    ensures
+        ready(*final(p)),
+        final(p)@.follows(old(p)@),
+        final(p)@.level(old(p)@),
+        r ==> final(p)@.quiet(old(p)@) && final(p)@.live(),
+        !r ==> final(p)@.fails(old(p)@),
+        final(p)@.cut() || r == (g::starts_term(old(p)@.toks, old(p)@.pos) || g::exactly(
+            old(p)@.toks,
+            old(p)@.pos,
+            "NOT"@,
+        )),
+)]
+fn starts_negated(p: &mut Parser<'_>) -> bool {
+    let found = starts_term(p) || matches!(boolean(p), Some(K::NOT_KW));
+    if !found {
+        p.error("expected a search term");
+    }
+    found
+}
+
+/// The terms from a first one, or from the `NOT`s before it.
+#[verus_spec(
+    requires
+        ready(*old(p)),
+    ensures
+        ready(*final(p)),
+        final(p)@.reads(old(p)@, g::negated(old(p)@.toks, old(p)@.pos, stop_by, free)),
+    decreases old(p)@.left(), 6nat,
+)]
+fn terms(p: &mut Parser<'_>, stop_by: bool, free: bool) {
+    proof_decl! {
+        let ghost begun = p@;
+        let ghost t = p@.toks;
+        let ghost whole = g::negated(t, p@.pos, stop_by, free);
+    }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            ready(*p),
+            begun == old(p)@,
+            t == begun.toks,
+            p@.follows(begun),
+            p@.level(begun),
+        invariant_except_break
+            p@.cut() || if p@.errors == begun.errors {
+                whole == g::negated(t, p@.pos, stop_by, free)
+            } else {
+                p@.errors.len() > begun.errors.len() && whole is None
+            },
+        ensures
+            ready(*p),
+            p@.reads(begun, whole),
+        decreases p@.left(),
+    ))]
+    loop {
+        proof_with! { Ghost(stop_by), Ghost(free) }
+        let found = negations(p);
+        if !found {
+            break;
+        }
+        let Some(term) = term(p, stop_by) else {
+            p.error("expected a search term");
+            break;
+        };
+        commas(
+            p,
+            free || matches!(term, Term::Other),
+            matches!(term, Term::Quoted | Term::Called),
+        );
+        proof! {
+            assert(p@.cut() || p@.errors != begun.errors || whole == g::more_terms(t, p@.pos, stop_by, free));
+            assert(p@.cut() || p@.errors == begun.errors || whole is None);
+        }
+        if !starts_expression(p) || (stop_by && at_by(p)) {
+            break;
+        }
+        if let Some(op @ (K::AND_KW | K::OR_KW)) = boolean(p) {
+            boolean_node(p, op);
+            if !starts_negated(p) {
+                break;
+            }
+        }
+    }
+}
+
+/// `NOT`s, and whether a term starts after them, or no `NOT` was there.
+#[verus_spec(r =>
+    with
+        Ghost(stop): Ghost<bool>,
+        Ghost(free): Ghost<bool>
+    requires
+        ready(*old(p)),
+    ensures
+        ready(*final(p)),
+        final(p)@.follows(old(p)@),
+        final(p)@.level(old(p)@),
+        !r ==> final(p)@.fails(old(p)@),
+        final(p)@.cut() || if r {
+            &&& final(p)@.errors == old(p)@.errors
+            &&& !g::exactly(final(p)@.toks, final(p)@.pos, "NOT"@)
+            &&& g::negated(old(p)@.toks, old(p)@.pos, stop, free) == g::negated(
+                old(p)@.toks,
+                final(p)@.pos,
+                stop,
+                free,
+            )
+        } else {
+            g::negated(old(p)@.toks, old(p)@.pos, stop, free) is None
+        },
+)]
+fn negations(p: &mut Parser<'_>) -> bool {
+    proof_decl! {
+        let ghost begun = p@;
+        let ghost t = p@.toks;
+        let ghost whole = g::negated(t, p@.pos, stop, free);
+    }
+    let mut any = false;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            ready(*p),
+            begun == old(p)@,
+            t == begun.toks,
+            whole == g::negated(t, begun.pos, stop, free),
+            p@.follows(begun),
+            p@.level(begun),
+            p@.cut() || p@.errors == begun.errors,
+            p@.cut() || if !any || g::starts_term(t, p@.pos) || g::exactly(t, p@.pos, "NOT"@) {
+                whole == g::negated(t, p@.pos, stop, free)
+            } else {
+                whole is None
+            },
+        ensures
+            p@.cut() || !g::exactly(t, p@.pos, "NOT"@),
+        decreases p@.left(),
+    ))]
+    while matches!(boolean(p), Some(K::NOT_KW)) {
+        boolean_node(p, K::NOT_KW);
+        any = true;
+    }
+    if any && !starts_term(p) {
+        p.error("expected a search term after `NOT`");
+        return false;
+    }
+    true
+}
+
+/// The commas after a term.
+#[verus_spec(
+    requires
+        ready(*old(p)),
+    ensures
+        ready(*final(p)),
+        final(p)@.reads(old(p)@, g::commas(old(p)@.toks, old(p)@.pos, free, apart)),
+)]
+fn commas(p: &mut Parser<'_>, free: bool, apart: bool) {
+    proof_decl! {
+        let ghost begun = p@;
+        let ghost t = p@.toks;
+        let ghost whole = g::commas(t, p@.pos, free, apart);
+    }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            ready(*p),
+            begun == old(p)@,
+            t == begun.toks,
+            whole == g::commas(t, begun.pos, free, apart),
+            p@.follows(begun),
+            p@.level(begun),
+            p@.cut() || if p@.errors == begun.errors {
+                whole == g::commas(t, p@.pos, free, apart)
+            } else {
+                p@.errors.len() > begun.errors.len() && whole is None
+            },
+        ensures
+            p@.cut() || !g::on(t, p@.pos, K::COMMA),
+        decreases p@.left(),
+    ))]
+    while on(p, 0, K::COMMA) {
+        let glued = !free && glues(p) && !(apart && compared_at(p, 2));
+        p.bump();
+        if glued {
+            p.error_with_advice(
+                "a comma makes no list (write `field IN (a, b)`): expected a space",
+            );
+        }
+    }
+}
+
+/// Whether the comma at the current token glues a word to the token before it. After a comparison
+/// that is an error: Splunk refuses `a=x,b=y`, and reads `a=x,b` as `a=x` and the word `b`, or, when
+/// it is the whole search, as `a="x,b"`. Its author meant a list, also in `a="x",b`; `a="x",b=y` is
+/// two comparisons (`apart`). Between two words (`error,fatal`)
+/// the comma is a separator like any other (#5116).
+#[verus_spec(r =>
+    requires
+        ready(*p),
+    ensures
+        p@.cut() || r == g::glues(p@.toks, p@.pos),
+)]
+fn glues(p: &Parser<'_>) -> bool {
+    if !p.touches_previous() || !p.touches(0) {
+        return false;
+    }
+    match kind(p, 1) {
+        K::IDENT => {
+            let word = p.nth_text(1);
+            !(word == "AND" || word == "OR" || word == "NOT")
+        }
+        K::NUMBER_TOKEN | K::GLOB_TOKEN | K::FIELD_WORD | K::SEARCH_WORD_TOKEN | K::CALL_WORD => {
+            true
+        }
+        _ => false,
+    }
+}
+
+#[verus_spec(requires ready(*old(p)), ensures ready(*final(p)), final(p)@.steps(old(p)@))]
 fn boolean_node(p: &mut Parser<'_>, kind: K) {
     leaf(p, K::SEARCH_BOOLEAN, kind);
 }
 
 /// What [`term`] read.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[verus_verify]
+#[derive(Clone, Copy)]
 enum Term {
-    /// `field=value`, or another operator and one value.
+    /// `field=value`, or another operator and one value: a comma that touches it makes a list.
     Comparison,
+    /// The same with a string as the value, which ends before a comma.
+    Quoted,
+    /// The same with a value that ends in empty parentheses, `f()`, and so does too.
+    Called,
+    /// Anything else, `field=TERM(a)` and `field=[search b]` too.
     Other,
 }
 
-/// One search term; `false` when the current token starts none.
+verus! {
+
+/// Whether `term` says of the term from `i` to `e` what a comma at `e` depends on.
+spec fn told(term: Term, t: Seq<super::Tok>, i: int, e: int) -> bool {
+    g::on(t, e, K::COMMA) ==> {
+        &&& (term is Other) == !g::listing(t, i)
+        &&& !(term is Other) ==> (term is Comparison) == !g::apart(t, i)
+    }
+}
+
+} // verus!
+/// One search term; `None` when the current token starts none.
+#[verus_spec(r =>
+    requires
+        ready(*old(p)),
+    ensures
+        ready(*final(p)),
+        tried(final(p)@, old(p)@, r is Some, g::term(old(p)@.toks, old(p)@.pos, stop_by)),
+        r is Some ==> final(p)@.left() < old(p)@.left(),
+        final(p)@.cut() || final(p)@.errors != old(p)@.errors || (r matches Some(term) ==> told(
+            term,
+            old(p)@.toks,
+            old(p)@.pos,
+            final(p)@.pos,
+        )),
+    decreases old(p)@.left(), 5nat,
+)]
 fn term(p: &mut Parser<'_>, stop_by: bool) -> Option<Term> {
-    if let Some((node, keyword)) = directive(p) {
-        let m = p.start();
-        p.bump_as(keyword.raw());
-        raw_arguments(p);
-        m.complete(p, node.raw());
-        return Some(Term::Other);
+    if stop_by && at_early_by(p) {
+        return None;
     }
-    if at_name(p, "IN") {
-        p.error_with_advice("expected a field");
-        value_atom(p);
-        return Some(Term::Other);
-    }
-    match p.current() {
-        k if k == K::L_PAREN.raw() => group(p),
-        k if k == K::L_BRACKET.raw() => {
+    match kind(p, 0) {
+        K::L_PAREN => group(p, stop_by),
+        K::L_BRACKET => {
             subsearch(p);
         }
-        k if k == K::MACRO_TOKEN.raw() => macro_call(p),
-        k if LOOSE.contains(k) => {
+        K::MACRO_TOKEN => macro_call(p),
+        kind if is_word(kind) => return Some(word_term(p, stop_by)),
+        _ => {
+            if !at_loose(p) {
+                return None;
+            }
             // A comparison with no field: `==1`.
             let m = p.start();
             p.bump();
             optional_value(p, stop_by);
             m.complete(p, K::FIELD_VALUE.raw());
         }
-        k if TERM_START.contains(k) => {
-            let atom = atom(p);
-            if FIELD_WORDS.contains(atom.kind_token) && after_field(p, atom.node, stop_by) {
-                return Some(Term::Comparison);
-            }
-        }
-        _ => return None,
     }
     Some(Term::Other)
 }
 
-/// What a search term's first token became.
-struct Atom {
-    node: CompletedMarker,
-    kind_token: rowan::SyntaxKind,
-}
-
-/// A name, number, string, wildcard or other word, as its node. The kind
-/// returned is the lexed one, which says whether it can name a field.
-fn atom(p: &mut Parser<'_>) -> Atom {
-    let lexed = p.current();
-    let node = value_atom(p);
-    Atom {
-        node,
-        kind_token: lexed,
+/// The term a word starts: a directive, a comparison, an `IN`, or the word.
+#[verus_spec(r =>
+    requires
+        ready(*old(p)),
+        old(p)@.live(),
+        g::search_word(old(p)@.toks, old(p)@.pos),
+        old(p)@.cut() || !(stop_by && g::early_by(old(p)@.toks, old(p)@.pos)),
+    ensures
+        ready(*final(p)),
+        eats(final(p)@, old(p)@, g::term(old(p)@.toks, old(p)@.pos, stop_by)),
+        final(p)@.left() < old(p)@.left(),
+        final(p)@.cut() || final(p)@.errors != old(p)@.errors || told(
+            r,
+            old(p)@.toks,
+            old(p)@.pos,
+            final(p)@.pos,
+        ),
+    decreases old(p)@.left(), 4nat,
+)]
+fn word_term(p: &mut Parser<'_>, stop_by: bool) -> Term {
+    if let Some((node, keyword)) = directive(p) {
+        directive_clause(p, node, keyword);
+        return Term::Other;
     }
+    if at_in(p) {
+        p.error_with_advice("expected a field");
+        word(p);
+        return Term::Other;
+    }
+    let (field, called) = word(p);
+    after_field(p, field, stop_by, called)
 }
 
-/// A leaf node for the current token, which must be one of [`VALUE`] or
-/// [`FIELD_WORDS`].
-fn value_atom(p: &mut Parser<'_>) -> CompletedMarker {
-    let kind = p.current();
-    let node = if kind == K::IDENT.raw() {
-        K::IDENTIFIER
-    } else if kind == K::NUMBER_TOKEN.raw() {
-        K::NUMBER
-    } else if kind == K::STRING_TOKEN.raw() {
-        K::STR
-    } else if kind == K::GLOB_TOKEN.raw() {
-        K::GLOB
-    } else if kind == K::MACRO_TOKEN.raw() {
-        K::MACRO_CALL
-    } else {
-        K::SEARCH_WORD
+/// A name, number, string, wildcard, macro or other word, as its node, and whether it ends in empty
+/// parentheses.
+///
+/// `*GetCurrent()*`: Splunk reads the empty parentheses glued to a word as part of it, and the word
+/// glued after them (ESCU's `Processes.process=*GetCurrent()*`, #4030). The lexer cuts the word at
+/// the `(`, but for a plain `x()`, a call word; a `(` that holds something (`*x(y*`) is still a
+/// group, and still unbalanced.
+#[verus_spec(r =>
+    requires
+        ready(*old(p)),
+    ensures
+        ready(*final(p)),
+        final(p)@.follows(old(p)@),
+        final(p)@.level(old(p)@),
+        old(p)@.live() ==> final(p)@.left() < old(p)@.left() && eats(
+            final(p)@,
+            old(p)@,
+            Some(
+                if g::on(old(p)@.toks, old(p)@.pos, K::MACRO_TOKEN) {
+                    old(p)@.pos + 1
+                } else {
+                    g::word_end(old(p)@.toks, old(p)@.pos)
+                },
+            ),
+        ),
+        final(p)@.cut() || !(g::search_word(old(p)@.toks, old(p)@.pos) || g::on(
+            old(p)@.toks,
+            old(p)@.pos,
+            K::MACRO_TOKEN,
+        )) || r.1 == g::called(old(p)@.toks, old(p)@.pos),
+)]
+fn word(p: &mut Parser<'_>) -> (CompletedMarker, bool) {
+    let kind = kind(p, 0);
+    let empty = on(p, 1, K::L_PAREN) && on(p, 2, K::R_PAREN) && p.touches(0) && p.touches(1);
+    let node = match kind {
+        K::MACRO_TOKEN => K::MACRO_CALL,
+        K::GLOB_TOKEN => K::GLOB,
+        _ if empty => K::SEARCH_WORD,
+        K::IDENT => K::IDENTIFIER,
+        K::NUMBER_TOKEN => K::NUMBER,
+        K::STRING_TOKEN => K::STR,
+        _ => K::SEARCH_WORD,
     };
     let m = p.start();
-    let mut end = p.current_range().map(|range| range.end());
-    p.bump();
-    if kind == K::GLOB_TOKEN.raw() {
-        // `*GetCurrent()*`: Splunk reads the empty parentheses glued to a
-        // wildcard as part of the term, and the word glued after them (ESCU's
-        // `Processes.process=*GetCurrent()*`, #4030). The lexer cuts the word
-        // at the `(`, and `a=x()` reads as a call word; a `(` that holds
-        // something (`*x(y*`) is still a group, and still unbalanced.
-        while p.current() == K::L_PAREN.raw()
-            && p.nth(1) == K::R_PAREN.raw()
-            && end.is_some()
-            && p.current_range().map(|range| range.start()) == end
-            && p.touches(0)
-        {
-            p.bump();
-            end = p.current_range().map(|range| range.end());
-            p.bump();
-            let tail = p.current();
-            if p.current_range().map(|range| range.start()) == end
-                && [
-                    K::GLOB_TOKEN,
-                    K::IDENT,
-                    K::FIELD_WORD,
-                    K::SEARCH_WORD_TOKEN,
-                    K::NUMBER_TOKEN,
-                ]
-                .iter()
-                .any(|k| k.raw() == tail)
-            {
-                end = p.current_range().map(|range| range.end());
-                p.bump();
-            }
-        }
-    }
-    m.complete(p, node.raw())
+    let called = if empty && !matches!(kind, K::MACRO_TOKEN) {
+        glued(p)
+    } else {
+        p.bump();
+        matches!(kind, K::CALL_WORD)
+    };
+    (m.complete(p, node.raw()), called)
 }
 
-/// After a word that can be a field: a comparison, `IN (...)`, or nothing
-/// (the word is a term). Returns whether it was a comparison.
-fn after_field(p: &mut Parser<'_>, field: CompletedMarker, stop_by: bool) -> bool {
-    let next = p.current();
-    if COMPARISONS.contains(next) {
-        let field = wrap_field(p, field);
-        let m = field.precede(p);
+/// A word's token and what is glued to it; whether that ends in empty parentheses.
+#[verus_spec(r =>
+    requires
+        ready(*old(p)),
+    ensures
+        ready(*final(p)),
+        final(p)@.follows(old(p)@),
+        final(p)@.level(old(p)@),
+        old(p)@.live() ==> final(p)@.left() < old(p)@.left(),
+        old(p)@.live() ==> final(p)@.reads(
+            old(p)@,
+            Some(g::word_end(old(p)@.toks, old(p)@.pos)),
+        ),
+        final(p)@.cut() || !g::search_word(old(p)@.toks, old(p)@.pos) || r == g::called(
+            old(p)@.toks,
+            old(p)@.pos,
+        ),
+)]
+fn glued(p: &mut Parser<'_>) -> bool {
+    proof_decl! {
+        let ghost begun = p@;
+        let ghost t = p@.toks;
+    }
+    let mut glued = p.touches(0);
+    let mut called = on(p, 0, K::CALL_WORD);
+    p.bump();
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            ready(*p),
+            begun == old(p)@,
+            t == begun.toks,
+            p@.follows(begun),
+            p@.level(begun),
+            begun.live() ==> p@.left() < begun.left(),
+            p@.cut() || p@.errors == begun.errors,
+            p@.cut() || !begun.live() || begun.pos < p@.pos && glued == touching(t, p@.pos - 1)
+                && g::word_end(t, begun.pos) == g::glued_end(t, p@.pos),
+            p@.cut() || !g::search_word(t, begun.pos) || called == (g::on(t, p@.pos - 1, K::CALL_WORD)
+                || g::on(t, p@.pos - 1, K::R_PAREN)),
+        ensures
+            p@.cut() || !begun.live() || g::glued_end(t, p@.pos) == p@.pos,
+        decreases p@.left(),
+    ))]
+    while glued && on(p, 0, K::L_PAREN) && on(p, 1, K::R_PAREN) && p.touches(0) {
+        glued = p.touches(1);
+        called = true;
         p.bump();
-        if VALUE.contains(p.current()) && boolean(p).is_none() && !at_name(p, "IN") {
-            let rhs = p.start();
-            value_atom(p);
-            rhs.complete(p, K::FIELD_VALUE_RHS.raw());
-        } else if at(p, K::L_PAREN) {
-            let rhs = p.start();
-            value_list(p);
-            rhs.complete(p, K::FIELD_VALUE_RHS.raw());
-        } else {
-            p.error("missing the value of the comparison");
+        p.bump();
+        if glued
+            && matches!(
+                kind(p, 0),
+                K::GLOB_TOKEN | K::IDENT | K::FIELD_WORD | K::SEARCH_WORD_TOKEN | K::NUMBER_TOKEN
+            )
+        {
+            glued = p.touches(0);
+            called = false;
+            p.bump();
         }
-        m.complete(p, K::FIELD_VALUE.raw());
-        return true;
-    } else if LOOSE.contains(next) {
-        let field = wrap_field(p, field);
-        let m = field.precede(p);
+    }
+    called
+}
+
+/// After a word that can be a field: a comparison, `IN (...)`, or nothing (the word is a term).
+/// Splunk takes no word that is `called`, `f()=1`, but before a loose operator.
+#[verus_spec(r =>
+    requires
+        ready(*old(p)),
+    ensures
+        ready(*final(p)),
+        final(p)@.reads(old(p)@, g::after_field(old(p)@.toks, old(p)@.pos, stop_by, called)),
+        final(p)@.cut() || final(p)@.errors != old(p)@.errors || !g::on(
+            old(p)@.toks,
+            final(p)@.pos,
+            K::COMMA,
+        ) || if compares_here(old(p)@) {
+            valued(r, old(p)@.toks, old(p)@.pos + 1)
+        } else {
+            r is Other
+        },
+)]
+fn after_field(p: &mut Parser<'_>, field: CompletedMarker, stop_by: bool, called: bool) -> Term {
+    if called && !at_loose(p) && compared_at(p, 0) {
+        p.error("a word that ends in `()` is no field: expected a name");
+    }
+    if compares(p, 0) {
+        let m = compared(p, field);
         p.bump();
-        optional_value(p, stop_by);
+        let read = comparison_value(p, stop_by);
         m.complete(p, K::FIELD_VALUE.raw());
-        return true;
-    } else if at_name(p, "IN") {
+        return read;
+    }
+    if at_loose(p) {
+        let m = compared(p, field);
+        p.bump();
+        let read = optional_value(p, stop_by);
+        m.complete(p, K::FIELD_VALUE.raw());
+        return read;
+    }
+    if at_in(p) {
         // After a word that can be a field, `IN` is a keyword: it wants its list.
-        let field = wrap_field(p, field);
-        let m = field.precede(p);
+        let m = compared(p, field);
         p.bump_as(K::IN_KW.raw());
-        if at(p, K::L_PAREN) {
-            search_value_list(p);
-        } else if at(p, K::MACRO_TOKEN) {
+        if on(p, 0, K::L_PAREN) {
+            value_list_with(p, true);
+        } else if on(p, 0, K::MACRO_TOKEN) {
             // A macro that expands to the list: ESCU's
             // `dest_ip IN `non_public_ip_blocks``.
             macro_call(p);
@@ -406,56 +859,310 @@ fn after_field(p: &mut Parser<'_>, field: CompletedMarker, stop_by: bool) -> boo
         }
         m.complete(p, K::IN_CLAUSE.raw());
     }
-    false
+    Term::Other
 }
 
-/// The word that is compared, as a `FIELD_REF`.
-fn wrap_field(p: &mut Parser<'_>, field: CompletedMarker) -> CompletedMarker {
-    field.precede(p).complete(p, K::FIELD_REF.raw())
+/// The word that is compared, as a `FIELD_REF`, and the node of the comparison opened before it.
+#[verus_spec(
+    requires
+        ready(*old(p)),
+    ensures
+        ready(*final(p)),
+        final(p)@.opened(old(p)@),
+)]
+fn compared(p: &mut Parser<'_>, field: CompletedMarker) -> Marker {
+    let field = field.precede(p);
+    field.complete(p, K::FIELD_REF.raw()).precede(p)
 }
 
-/// A loose comparison's value, if there is one.
-fn optional_value(p: &mut Parser<'_>, stop_by: bool) {
-    // A directive after a loose operator is a term of its own, and so is the
-    // `by` that ends a tstats where.
-    if VALUE.contains(p.current())
-        && boolean(p).is_none()
-        && directive(p).is_none()
-        && !(stop_by && at_by(p))
-    {
-        let rhs = p.start();
-        value_atom(p);
-        rhs.complete(p, K::FIELD_VALUE_RHS.raw());
+verus! {
+
+/// Whether the value at `i` ends by itself, whatever touches it.
+spec fn closes(t: Seq<super::Tok>, i: int) -> bool {
+    g::directive(t, i) || g::on(t, i, K::L_BRACKET)
+}
+
+/// Whether what a value was read as is what the tokens at `i` say.
+spec fn valued(read: Term, t: Seq<super::Tok>, i: int) -> bool {
+    &&& (read is Other) == closes(t, i)
+    &&& !(read is Other) ==> (read is Called) == g::called(t, i)
+    &&& read is Quoted ==> g::on(t, i, K::STRING_TOKEN)
+    &&& read is Comparison ==> !g::on(t, i, K::STRING_TOKEN)
+}
+
+/// Whether a comparison starts where the parser is.
+spec fn compares_here(at: super::Cursor) -> bool {
+    g::compares(at.toks, at.pos) || g::loose(at.toks, at.pos)
+}
+
+} // verus!
+/// The value of a comparison. Splunk takes one, and refuses `a=(b)` and `a=("b", "c")`.
+#[verus_spec(r =>
+    requires
+        ready(*old(p)),
+    ensures
+        ready(*final(p)),
+        final(p)@.reads(
+            old(p)@,
+            if g::starts_value(old(p)@.toks, old(p)@.pos) && !(stop_by && g::early_by(
+                old(p)@.toks,
+                old(p)@.pos,
+            )) {
+                g::value(old(p)@.toks, old(p)@.pos)
+            } else {
+                None
+            },
+        ),
+        final(p)@.cut() || final(p)@.errors != old(p)@.errors || !g::on(
+            old(p)@.toks,
+            final(p)@.pos,
+            K::COMMA,
+        ) || valued(r, old(p)@.toks, old(p)@.pos),
+)]
+fn comparison_value(p: &mut Parser<'_>, stop_by: bool) -> Term {
+    if starts_value(p) && !(stop_by && at_early_by(p)) {
+        return value_node(p);
+    }
+    if on(p, 0, K::L_PAREN) {
+        p.error_with_advice("a comparison takes one value, not a list: write `field IN (a, b)`");
+        let m = p.start();
+        skipped(p);
+        m.complete(p, K::FIELD_VALUE_RHS.raw());
+    } else {
+        p.error("missing the value of the comparison");
+    }
+    Term::Comparison
+}
+
+/// What stands in parentheses where nothing may, to its `)` or the end of the stage: the error is
+/// said already.
+#[verus_spec(
+    requires
+        ready(*old(p)),
+    ensures
+        ready(*final(p)),
+        final(p)@.follows(old(p)@),
+        final(p)@.level(old(p)@),
+)]
+fn skipped(p: &mut Parser<'_>) {
+    proof_decl! { let ghost begun = p@; }
+    let m = p.start();
+    let mut open = 0u32;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            ready(*p),
+            begun == old(p)@,
+            p@.follows(begun),
+            p@.level(begun),
+        decreases p@.left(),
+    ))]
+    while !p.at_eof() {
+        match kind(p, 0) {
+            K::PIPE | K::R_BRACKET => break,
+            K::L_BRACKET => {
+                subsearch(p);
+                continue;
+            }
+            K::L_PAREN => open = open.saturating_add(1),
+            K::R_PAREN => open = open.saturating_sub(1),
+            _ => {}
+        }
+        p.bump();
+        if open == 0 {
+            break;
+        }
+    }
+    m.complete(p, K::VALUE_LIST.raw());
+}
+
+/// A loose comparison's value, if there is one: the `by` that ends a tstats where is none.
+#[verus_spec(r =>
+    requires
+        ready(*old(p)),
+    ensures
+        ready(*final(p)),
+        final(p)@.reads(old(p)@, g::optional_value(old(p)@.toks, old(p)@.pos, stop_by)),
+        final(p)@.cut() || final(p)@.errors != old(p)@.errors || !g::on(
+            old(p)@.toks,
+            final(p)@.pos,
+            K::COMMA,
+        ) || valued(r, old(p)@.toks, old(p)@.pos),
+)]
+fn optional_value(p: &mut Parser<'_>, stop_by: bool) -> Term {
+    if starts_value(p) && !(stop_by && at_early_by(p)) {
+        value_node(p)
+    } else {
+        Term::Comparison
     }
 }
 
-/// `( a, "b" c )`: one or more values, one comma at most between two.
+/// Whether a value starts at the current token.
+#[verus_spec(r =>
+    requires
+        ready(*p),
+    ensures
+        r ==> p@.live(),
+        p@.cut() || r == g::starts_value(p@.toks, p@.pos),
+)]
+fn starts_value(p: &Parser<'_>) -> bool {
+    match kind(p, 0) {
+        K::IDENT => !reserved(p) && !at_in(p),
+        K::MACRO_TOKEN | K::L_BRACKET => true,
+        kind => is_word(kind),
+    }
+}
+
+/// The value of a comparison, in the node that tells it from the field.
+#[verus_spec(r =>
+    requires
+        ready(*old(p)),
+        old(p)@.live(),
+        old(p)@.cut() || g::starts_value(old(p)@.toks, old(p)@.pos),
+    ensures
+        ready(*final(p)),
+        eats(final(p)@, old(p)@, g::value(old(p)@.toks, old(p)@.pos)),
+        final(p)@.cut() || valued(r, old(p)@.toks, old(p)@.pos),
+)]
+fn value_node(p: &mut Parser<'_>) -> Term {
+    let found = directive(p);
+    let m = p.start();
+    let read = value(p, found);
+    m.complete(p, K::FIELD_VALUE_RHS.raw());
+    read
+}
+
+/// A value: the directive `found` at the current token, a subsearch, a macro or a word.
+#[verus_spec(r =>
+    requires
+        ready(*old(p)),
+        old(p)@.cut() || old(p)@.live() && g::starts_value(old(p)@.toks, old(p)@.pos) && (found is Some)
+            == g::directive(old(p)@.toks, old(p)@.pos),
+    ensures
+        ready(*final(p)),
+        final(p)@.follows(old(p)@),
+        final(p)@.level(old(p)@),
+        old(p)@.live() ==> final(p)@.left() < old(p)@.left(),
+        final(p)@.cut() || eats(final(p)@, old(p)@, g::value(old(p)@.toks, old(p)@.pos)),
+        final(p)@.cut() || valued(r, old(p)@.toks, old(p)@.pos),
+)]
+fn value(p: &mut Parser<'_>, found: Option<(K, K)>) -> Term {
+    if let Some((node, keyword)) = found {
+        directive_clause(p, node, keyword);
+        return Term::Other;
+    }
+    if on(p, 0, K::L_BRACKET) {
+        subsearch(p);
+        return Term::Other;
+    }
+    let string = on(p, 0, K::STRING_TOKEN);
+    let (_, called) = word(p);
+    if called {
+        Term::Called
+    } else if string {
+        Term::Quoted
+    } else {
+        Term::Comparison
+    }
+}
+
+/// An option's list of values: `( a, "b" c )`, one comma at most between two.
+#[verus_spec(
+    requires
+        ready(*old(p)),
+    ensures
+        ready(*final(p)),
+        final(p)@.follows(old(p)@),
+        final(p)@.level(old(p)@),
+        old(p)@.live() && g::on(old(p)@.toks, old(p)@.pos, K::L_PAREN) ==> eats(
+            final(p)@,
+            old(p)@,
+            g::value_list(old(p)@.toks, old(p)@.pos, false),
+        ),
+)]
 pub(super) fn value_list(p: &mut Parser<'_>) {
     value_list_with(p, false);
 }
 
-/// A search's `IN` list, which may start with a comma and end in one: Splunk's
-/// search reads `x IN ("a*", "b*", )` and `x IN (, "a*", "b*")` (ESCU's osquery
-/// and certify searches, #4030). `where` and `eval` read neither.
-fn search_value_list(p: &mut Parser<'_>) {
-    value_list_with(p, true);
-}
-
+/// `( a, "b" c )`: one or more values, one comma at most between two. A search's `IN` list
+/// (`search`) may start with a comma and end in one: Splunk's search reads `x IN ("a*", "b*", )` and
+/// `x IN (, "a*", "b*")` (ESCU's osquery and certify searches, #4030). `where` and `eval` read
+/// neither.
+#[verus_spec(
+    requires
+        ready(*old(p)),
+    ensures
+        ready(*final(p)),
+        final(p)@.follows(old(p)@),
+        final(p)@.level(old(p)@),
+        old(p)@.live() && g::on(old(p)@.toks, old(p)@.pos, K::L_PAREN) ==> eats(
+            final(p)@,
+            old(p)@,
+            g::value_list(old(p)@.toks, old(p)@.pos, search),
+        ),
+)]
 fn value_list_with(p: &mut Parser<'_>, search: bool) {
     let m = p.start();
     p.bump();
     // `IN (, "a")`: the one comma before the first value.
     if search {
-        p.eat(K::COMMA.raw());
+        eat(p, K::COMMA);
+    }
+    listed(p, search);
+    m.complete(p, K::VALUE_LIST.raw());
+}
+
+/// The values of a list, and its `)`.
+#[verus_spec(
+    requires
+        ready(*old(p)),
+    ensures
+        ready(*final(p)),
+        final(p)@.reads(old(p)@, g::listed(old(p)@.toks, old(p)@.pos, search)),
+)]
+fn listed(p: &mut Parser<'_>, search: bool) {
+    proof_decl! {
+        let ghost begun = p@;
+        let ghost t = p@.toks;
+        let ghost whole = g::listed(t, p@.pos, search);
     }
     let mut any = false;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            ready(*p),
+            begun == old(p)@,
+            t == begun.toks,
+            whole == g::listed(t, begun.pos, search),
+            p@.follows(begun),
+            p@.level(begun),
+        invariant_except_break
+            p@.cut() || if p@.errors != begun.errors {
+                p@.errors.len() > begun.errors.len() && whole is None
+            } else if any {
+                whole == g::more_listed(t, p@.pos, search)
+            } else {
+                whole == g::listed(t, p@.pos, search)
+            },
+        ensures
+            p@.cut() || if p@.errors != begun.errors {
+                p@.errors.len() > begun.errors.len() && whole is None
+            } else if any {
+                whole == g::then(t, Some(p@.pos), K::R_PAREN)
+            } else {
+                whole is None
+            },
+        decreases p@.left(),
+    ))]
     loop {
-        let comma = any && p.eat(K::COMMA.raw());
-        if VALUE.contains(p.current()) && boolean(p).is_none() {
-            value_atom(p);
+        let comma = any && eat(p, K::COMMA);
+        let found = directive(p);
+        if starts_value(p) && (search || found.is_none() && !on(p, 0, K::L_BRACKET)) {
+            let read = value(p, found);
+            if search && matches!(read, Term::Called) {
+                p.error("a list takes no word that ends in `()`: quote it");
+            }
             any = true;
         } else {
-            if comma && !(search && at(p, K::R_PAREN)) {
+            if comma && !(search && on(p, 0, K::R_PAREN)) {
                 p.error("expected a value after the comma");
             }
             break;
@@ -465,22 +1172,26 @@ fn value_list_with(p: &mut Parser<'_>, search: bool) {
         p.error("expected a value");
     }
     close(p, K::R_PAREN, "missing `)`");
-    m.complete(p, K::VALUE_LIST.raw());
 }
 
 /// The value of `transaction`'s `startswith=` or `endswith=`, a search
 /// filter: `(EventCode=4781)`, `event="post_request"`. `false` when it is
 /// neither, and the value is an option's (`"text"`, `eval(...)`).
+#[verus_spec(r =>
+    requires
+        ready(*old(p)),
+    ensures
+        ready(*final(p)),
+        tried(final(p)@, old(p)@, r, g::filter(old(p)@.toks, old(p)@.pos)),
+    decreases old(p)@.left(), 5nat,
+)]
 pub(super) fn filter_value(p: &mut Parser<'_>) -> bool {
-    if at(p, K::L_PAREN) {
-        group(p);
+    if on(p, 0, K::L_PAREN) {
+        group(p, false);
         true
-    } else if FIELD_WORDS.contains(p.current())
-        && p.current() != K::STRING_TOKEN.raw()
-        && COMPARISONS.contains(p.nth(1))
-    {
-        let field = atom(p);
-        after_field(p, field.node, false);
+    } else if at_search_word(p) && !on(p, 0, K::STRING_TOKEN) && compares(p, 1) {
+        let (field, called) = word(p);
+        after_field(p, field, false, called);
         true
     } else {
         false
@@ -488,14 +1199,25 @@ pub(super) fn filter_value(p: &mut Parser<'_>) -> bool {
 }
 
 /// `( terms )`.
-fn group(p: &mut Parser<'_>) {
+#[verus_spec(
+    requires
+        ready(*old(p)),
+        old(p)@.live(),
+        g::on(old(p)@.toks, old(p)@.pos, K::L_PAREN),
+    ensures
+        ready(*final(p)),
+        eats(final(p)@, old(p)@, g::group(old(p)@.toks, old(p)@.pos, stop_by)),
+        final(p)@.left() < old(p)@.left(),
+    decreases old(p)@.left(), 4nat,
+)]
+fn group(p: &mut Parser<'_>, stop_by: bool) {
     if !p.enter() {
         return;
     }
     let m = p.start();
     p.bump();
-    if starts_term(p) || boolean(p).is_some() {
-        search_expression(p, K::SEARCH_EXPRESSION, false, true);
+    if starts_expression(p) {
+        search_expression(p, K::SEARCH_EXPRESSION, stop_by, true);
     } else {
         p.error("expected a search term");
     }
@@ -520,6 +1242,7 @@ const SUBSEARCH_WEIGHT: u32 = SUBSEARCH_WEIGHT_LEVELS;
     ensures
         ready(*final(p)),
         tried(final(p)@, old(p)@, r is Some, g::subsearch(old(p)@.toks, old(p)@.pos)),
+        final(p)@.left() < old(p)@.left(),
         r is None ==> final(p)@.cut(),
 )]
 pub(super) fn subsearch(p: &mut Parser<'_>) -> Option<CompletedMarker> {
@@ -542,24 +1265,122 @@ pub(super) fn subsearch(p: &mut Parser<'_>) -> Option<CompletedMarker> {
     Some(done)
 }
 
-pub(super) fn macro_call(p: &mut Parser<'_>) {
-    leaf(p, K::MACRO_CALL, K::MACRO_TOKEN);
+/// `TERM(` or `CASE(`, what is in it, and its `)`.
+#[verus_spec(
+    requires
+        ready(*old(p)),
+        old(p)@.cut() || old(p)@.live() && g::directive(old(p)@.toks, old(p)@.pos),
+    ensures
+        ready(*final(p)),
+        final(p)@.follows(old(p)@),
+        final(p)@.level(old(p)@),
+        old(p)@.live() ==> final(p)@.left() < old(p)@.left(),
+        final(p)@.cut() || eats(final(p)@, old(p)@, g::text(old(p)@.toks, old(p)@.pos + 2)),
+)]
+fn directive_clause(p: &mut Parser<'_>, node: K, keyword: K) {
+    let m = p.start();
+    p.bump_as(keyword.raw());
+    p.bump();
+    directive_text(p);
+    m.complete(p, node.raw());
 }
 
-/// The `(` and the raw text of a directive, and its `)` when it has one
-/// (`TERM(EventID=4688` before a pipe is accepted, as Splunk does).
-fn raw_arguments(p: &mut Parser<'_>) {
-    if !p.eat(K::L_PAREN.raw()) {
-        p.error("expected `(` after the directive");
-        return;
+/// What is in a directive, to its first `)`, and the `)`. Splunk accepts one that is left open
+/// (`TERM(EventID=4688` before a pipe), and expands a macro before it reads the directive.
+#[verus_spec(
+    requires
+        ready(*old(p)),
+    ensures
+        ready(*final(p)),
+        final(p)@.reads(old(p)@, g::text(old(p)@.toks, old(p)@.pos)),
+)]
+pub(super) fn directive_text(p: &mut Parser<'_>) {
+    proof_decl! {
+        let ghost begun = p@;
+        let ghost t = p@.toks;
+        let ghost whole = g::text(t, p@.pos);
     }
-    if at(p, K::TERM_TEXT_TOKEN) {
-        leaf(p, K::TERM_TEXT, K::TERM_TEXT_TOKEN);
-    } else if at(p, K::MACRO_TOKEN) {
-        // Splunk expands the macro before it reads the directive.
-        macro_call(p);
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            ready(*p),
+            begun == old(p)@,
+            t == begun.toks,
+            whole == g::text(t, begun.pos),
+            p@.follows(begun),
+            p@.level(begun),
+            p@.cut() || if p@.errors == begun.errors {
+                whole == g::text(t, p@.pos)
+            } else {
+                p@.errors.len() > begun.errors.len() && whole is None
+            },
+        ensures
+            p@.cut() || p@.errors != begun.errors || whole == if g::on(t, p@.pos, K::R_PAREN) {
+                Some(p@.pos + 1)
+            } else {
+                Some(p@.pos)
+            },
+        decreases p@.left(),
+    ))]
+    loop {
+        match kind(p, 0) {
+            K::TERM_TEXT_TOKEN | K::L_PAREN => text_run(p),
+            K::MACRO_TOKEN => macro_call(p),
+            K::L_BRACKET => {
+                subsearch(p);
+            }
+            _ => break,
+        }
     }
-    p.eat(K::R_PAREN.raw());
+    eat(p, K::R_PAREN);
+}
+
+/// The texts of a directive up to a macro or a subsearch, as one node.
+#[verus_spec(
+    requires
+        ready(*old(p)),
+        old(p)@.live(),
+        g::on(old(p)@.toks, old(p)@.pos, K::TERM_TEXT_TOKEN) || g::on(
+            old(p)@.toks,
+            old(p)@.pos,
+            K::L_PAREN,
+        ),
+    ensures
+        ready(*final(p)),
+        final(p)@.follows(old(p)@),
+        final(p)@.level(old(p)@),
+        final(p)@.left() < old(p)@.left(),
+        final(p)@.cut() || final(p)@.errors == old(p)@.errors && g::text(
+            old(p)@.toks,
+            old(p)@.pos,
+        ) == g::text(old(p)@.toks, final(p)@.pos),
+)]
+fn text_run(p: &mut Parser<'_>) {
+    proof_decl! {
+        let ghost begun = p@;
+        let ghost t = p@.toks;
+    }
+    let m = p.start();
+    p.bump();
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            ready(*p),
+            begun == old(p)@,
+            t == begun.toks,
+            p@.follows(begun),
+            p@.level(begun),
+            p@.left() < begun.left(),
+            p@.cut() || p@.errors == begun.errors && g::text(t, begun.pos) == g::text(t, p@.pos),
+        decreases p@.left(),
+    ))]
+    while matches!(kind(p, 0), K::TERM_TEXT_TOKEN | K::L_PAREN) {
+        p.bump();
+    }
+    m.complete(p, K::TERM_TEXT.raw());
+}
+
+#[verus_spec(requires ready(*old(p)), ensures ready(*final(p)), final(p)@.steps(old(p)@))]
+pub(super) fn macro_call(p: &mut Parser<'_>) {
+    leaf(p, K::MACRO_CALL, K::MACRO_TOKEN);
 }
 
 #[cfg(test)]

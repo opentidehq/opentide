@@ -196,8 +196,8 @@ def test_the_week_turns_over_on_thursday_and_minutes_replace_both_times() -> Non
     assert nf.week_of(datetime(1970, 1, 8, tzinfo=UTC)) == 1
     assert nf.week_of(datetime(1970, 1, 7, 23, tzinfo=UTC)) == 0
     _, class_of = nf.read_classes(CONFIG)
-    shards = nf.plan_weekly(nf.read_weekly(CONFIG), class_of, 1, minutes=2.0, only=["kql", "mcp"])
-    assert [(s["targets"], s["minutes"]) for s in shards] == [(["kql"], 2.0), (["mcp"], 2.0)]
+    shards = nf.plan_weekly(nf.read_weekly(CONFIG), class_of, 1, minutes=2.0, only=["eql", "mcp"])
+    assert [(s["targets"], s["minutes"]) for s in shards] == [(["eql"], 2.0), (["mcp"], 2.0)]
 
 
 def test_a_weekly_target_without_a_class_fails_and_names_it() -> None:
@@ -222,7 +222,8 @@ def test_the_weekly_plan_writes_the_matrix_and_names_the_rotation(
     assert values["shard-count"] == "9" and values["target-count"] == "9"
     assert all(m["timeout"] == 63 for m in matrix)
     printed = capsys.readouterr().out
-    assert "week 2 of 3" in printed and "- **2: eql, kuery, lucene, cql, datadog, kql**" in printed
+    assert "week 2 of 3" in printed
+    assert "- **2: eql, kuery, lucene, cql, datadog, lower**" in printed
 
 
 def test_the_first_night_has_no_corpus_run(

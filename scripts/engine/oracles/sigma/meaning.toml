@@ -1,0 +1,29 @@
+# What a query of a pySigma backend finds that its Sigma rule does not, or the other way round, by
+# cause (meaning.py). Each `id` is a repair in repairs.py: a difference is explained only where the
+# repaired query or events give what our module of the rule gives. An entry that explains nothing
+# fails the check.
+
+[[difference]]
+id = "empty-like"
+backend = "eql"
+reason = "pySigma writes an empty text in a list of values as `like~ (\"-\", \"\")`, and Elasticsearch `like` finds no empty text in the index, where `: \"\"` does (measured on 9.5.6, the EQL cases of opentide-lower)."
+
+[[difference]]
+id = "cased-fields"
+backend = "esql"
+reason = "pySigma writes a comparison of two fields (`fieldref`) as ES|QL's `==` or `CONTAINS` on the fields as they are, which regard letter case. Sigma compares without it."
+
+[[difference]]
+id = "typed"
+backend = "eql"
+reason = "pySigma writes a number or boolean of a rule as a literal of that type, and Elasticsearch compares by the type the field is mapped with. Sigma reads both sides as texts. An index holds a field with one type, so the query reads the events with that type."
+
+[[difference]]
+id = "typed"
+backend = "esql"
+reason = "The same as for EQL."
+
+[[difference]]
+id = "one-type"
+backend = "esql"
+reason = "pySigma writes one field's values as numbers in one comparison and as texts in another (`a1 == 777 or to_lower(a1) == \"u+s\"`). ES|QL takes a field of one type, so no mapping serves both."

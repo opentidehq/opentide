@@ -53,7 +53,7 @@ Stage =
 // ---- Search terms --------------------------------------------------------
 
 // Terms with no `search` keyword: `index=main sourcetype=foo`.
-BareSearch = SearchItem*
+BareSearch = (SearchItem | ',')*
 
 SearchCommand = 'search' SearchExpression?
 
@@ -85,17 +85,18 @@ InClause = field:FieldRef 'IN' (ValueList | MacroCall)
 
 ValueList = '(' (Value | ',')* ')'
 
-Value = Str | Glob | Identifier | Number | MacroCall | SearchWord
+Value = Str | Glob | Identifier | Number | MacroCall | SearchWord | TermClause | CaseClause | Subsearch
 
-// `TERM(EventID=4688)`, `CASE(Ab)`: the `)` may be missing.
-TermClause = 'TERM' '(' (TermText | MacroCall)? ')'?
+// `TERM(EventID=4688)`, `CASE(Ab Cd)`: the `)` may be missing.
+TermClause = 'TERM' '(' (TermText | MacroCall | Subsearch)* ')'?
 
-CaseClause = 'CASE' '(' (TermText | MacroCall)? ')'?
+CaseClause = 'CASE' '(' (TermText | MacroCall | Subsearch)* ')'?
 
 // tstats `PREFIX(src=)`, in a `by` clause or an aggregate.
-PrefixClause = 'PREFIX' '(' (TermText | MacroCall)? ')'?
+PrefixClause = 'PREFIX' '(' (TermText | MacroCall | Subsearch)* ')'?
 
-TermText = 'term_text'
+// Every text of a directive, blanks between them included.
+TermText = ('term_text' | '(')*
 
 // `field=value`, and Splunk's loose comparisons (`x==1`), which may lack a
 // field or a value.
@@ -280,6 +281,7 @@ Boolean = 'bool'
 // A `convert` key is one too: `ctime(*ttime)`, its pieces glued.
 Glob = ('glob' | '*' | '.' | 'ident' | 'number' | 'field_word' | 'search_word' | '(' | ')')*
 
-SearchWord = 'search_word' | 'call_word' | 'field_word'
+// `f()`, `a.b()`, `"a"()`: a word and the empty parentheses glued to it.
+SearchWord = ('search_word' | 'call_word' | 'field_word' | 'ident' | 'number' | 'string' | 'glob' | '(' | ')')*
 
 MacroCall = 'macro'

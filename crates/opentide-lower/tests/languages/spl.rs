@@ -176,6 +176,32 @@ fn a_field_named_by_a_value_is_a_box() {
     }
 }
 
+/// A test the lowering does not know is a box, never a test of something else: Splunk drops a backslash
+/// in a directive, and what it makes of the rest was not measured.
+#[test]
+fn a_word_that_is_not_known_is_a_box() {
+    let boxed = |query: &str| {
+        let lowered = lower(query, &Context::default()).unwrap();
+        lowered.module.write().contains("\"unsupported\"")
+    };
+    for query in [
+        "index=a TERM(b\\)c)",
+        "index=a CASE(b\\.c)",
+        "index=a TERM(b```c```)",
+        "index=a TERM(\"b\"c)",
+        "index=a \"f\"()",
+        "index=a x=\"f\"()",
+        "index=a x=\"f\"()g",
+        "index=a x=TERM(b)",
+        "index=a x IN (TERM(b))",
+    ] {
+        assert!(boxed(query), "{query}");
+    }
+    for query in ["index=a TERM(b)", "index=a \"f\"", "index=a x=\"f\""] {
+        assert!(!boxed(query), "{query}");
+    }
+}
+
 fn levels(of: &serde_json::Value) -> usize {
     match of {
         serde_json::Value::Array(all) => 1 + all.iter().map(levels).max().unwrap_or(0),
@@ -248,6 +274,36 @@ fn places(search: &str, of: &serde_json::Value, found: &mut Vec<String>) {
         serde_json::Value::Object(all) => all.values().for_each(|one| places(search, one, found)),
         _ => {}
     }
+}
+
+/// A part of a macro's definition is at the call. What the answer does not read
+/// there is not said to be left out: the call has parts that are not.
+#[test]
+fn a_call_of_a_macro_is_not_left_out_for_an_argument_that_is() {
+    let workspace = MacroWorkspace {
+        macros: vec![defined(
+            "m",
+            &["x"],
+            r#"if(cidrmatch("10",$x$) OR (a=1 AND c=2),1,2)"#,
+        )]
+        .into(),
+        ..MacroWorkspace::default()
+    };
+    let tenant = Tenant {
+        name: "one".to_owned(),
+        app: "search".to_owned(),
+    };
+    let macros = Some(Macros {
+        workspace: &workspace,
+        tenant: &tenant,
+        catalogue: &|_| Vec::new(),
+    });
+    let search = "index=a | eval y=`m(ip)`";
+    let lowered = lower(search, &Context { macros, zone: None }).unwrap();
+    assert_eq!(lowered.gave_up, None);
+    assert_eq!(lowered.left_out, []);
+    let module = lowered.module.write();
+    assert!(module.contains(r#""field":"c""#), "{module}");
 }
 
 /// A part of the search as written is at its own bytes, and a part of a macro's

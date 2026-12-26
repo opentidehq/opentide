@@ -4,15 +4,19 @@
 //! Verus: out of scope (rule 4): it is driven from `rowan` trees; what comes out
 //! of it is what `crate::seal` lets through
 
+use std::collections::HashSet;
+
 use opentide_core::ByteSpan;
-use opentide_yaral::ast;
+use opentide_yaral::ast::{self, Expr};
 
 use super::exists::ROW;
 use super::fields::{self, Source};
 use super::funcs::duration;
-use super::query::{Blocks, Conditions, Events, Outcomes, Parts, Rest, Window, WindowKind};
-use super::shape::{INPUTS, TALL, filtered, height, mapped, too_tall};
-use super::tail::is_true;
+use super::query::{
+    Blocks, Conditions, Events, Outcomes, Parts, Rest, Window, WindowKind, bare_variable,
+};
+use super::shape::{INPUTS, TALL, filtered, height, mapped, stages, too_tall};
+use super::tail::{column_name, is_true};
 use super::{Ctx, Lowering, Placeholder};
 use crate::form::{
     Aggregate, Argument, Boxed, Choice, Constant, Duration, From, Keys, Limit, Op, Order, Plan,
@@ -654,11 +658,31 @@ impl Lowering<'_, '_> {
             ("yaral.bare_field", "fields with and without a variable")
         } else if parts.matched.len() > 1 {
             ("yaral.match", "several `match` sections")
+        } else if parts
+            .select
+            .iter()
+            .any(|(_, of)| twice(of.iter().map(column_name)))
+        {
+            ("yaral.select", "a column selected twice")
+        } else if twice(parts.outcome.iter().filter_map(assigned)) {
+            ("yaral.outcome", "an outcome variable assigned twice")
         } else {
             return None;
         };
         let of = Boxed::new(name, Why::Unsupported, vec![Argument::Of(Term::text(what))]);
         Some(Plan::boxed(of, Vec::new(), BoxRows::Any))
+    }
+
+    /// The filters of `condition` where the query has them, each a stage of it.
+    fn above(&mut self, filters: Vec<(Predicate, ByteSpan)>) -> Vec<(Predicate, ByteSpan)> {
+        let written: Vec<ByteSpan> = filters.iter().map(|(_, at)| *at).collect();
+        for at in stages(&written) {
+            self.session.stage(at);
+        }
+        let placed = filters.into_iter();
+        placed
+            .map(|(filter, at)| (filter, self.session.place(at)))
+            .collect()
     }
 
     /// Puts the whole query together.
@@ -740,14 +764,7 @@ impl Lowering<'_, '_> {
             .map(|(name, term, span)| (name, term, self.session.place(span)))
             .collect();
         plan = mapped(plan, after);
-        let conditions = condition
-            .filters
-            .into_iter()
-            .map(|(filter, span)| {
-                self.session.stage(span);
-                (filter, self.session.place(span))
-            })
-            .collect();
+        let conditions = self.above(condition.filters);
         plan = filtered(plan, conditions);
         // What only `condition` counted is not a column of the result.
         if grouped && !counted.is_empty() {
@@ -842,4 +859,19 @@ pub(super) fn places(of: &crate::form::Json) -> Option<ByteSpan> {
         },
         _ => None,
     }
+}
+
+/// Whether a name stands twice.
+fn twice(mut names: impl Iterator<Item = String>) -> bool {
+    let mut seen = HashSet::new();
+    !names.all(|name| seen.insert(name))
+}
+
+/// The variable an outcome statement assigns.
+fn assigned(statement: &ast::Statement) -> Option<String> {
+    let ast::Statement::Expr(Expr::Comparison(c)) = statement else {
+        return None;
+    };
+    c.op().filter(|op| op.text() == "=")?;
+    c.left().as_ref().and_then(bare_variable)
 }

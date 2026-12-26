@@ -55,7 +55,9 @@ specification is silent.
 5. What changes no alert (a `render`, a sort nothing reads) is left out with `Session::leave_out`,
    which says why.
 6. `Session::finish` seals it. `Lowered::gave_up` is a bug here, never the query's: a test over a
-   corpus of real queries holds it to none.
+   corpus of real queries holds it to none. A stage that no module says, such as one that sets a
+   column twice, becomes a box there (`Lowered::mended`), if its nodes have a place. No real query
+   has one either.
 
 ## How a language is tested
 
@@ -64,8 +66,12 @@ specification is silent.
 - `census`: the profile answers the ten questions, and every entry of the catalogue has a row or is
   excused with a reason; every row is a well-formed part of a module.
 - `cases`: `tests/cases/<language>.json` has queries, a log for each and the rows it gives, which the
-  specification's reference evaluator finds too. An open value that a case does not answer has to
-  give the same rows for each candidate. Write a case where a wrong lowering would give other rows:
+  specification's reference evaluator and `opentide_mir::evaluate` find too. An open value that a case
+  does not answer has to give the same rows for each candidate. `<language>__evaluated.snap` counts
+  the cases that `evaluate` can't answer yet, by what it lacks: those run on the reference only, and a
+  change that raises a count needs a reason. No module says what order its engine picks, so a case
+  whose rows depend on a pick is wrong: use `any_order` for a list, and a query that leaves one row to
+  keep for a limit without a sort. Write a case where a wrong lowering would give other rows:
   a missing field, the other letter case, a second value, a tie, an edge. `says` is what the rows
   rest on: `measured`, `documented` or `hand`.
 - `corpus`: every query of the corpora lowers, also cut short. The snapshot counts the boxes and open
@@ -87,8 +93,9 @@ read the modules in them.
   are the names of keys, so the proof that calls it takes them letter by letter (`letters!`).
 - A lowering writes a query's regular expression as it is and ends with `Session::finish_boxing`, which
   makes a box of the part where the pattern is not read (`specs/mir.md`, "Regular expressions") and
-  names the pattern in `Lowered::unread`. A theorem about the whole module holds as it stands where
-  that is empty, and else of the plans with those parts as boxes (`unread::boxed_all`).
+  names the pattern in `Lowered::unread`. A theorem about the whole module holds where the module is
+  as drafted (`Lowered::as_drafted`), and as it stands where `unread` is empty; else it is of the
+  plans with those parts as boxes (`unread::boxed_all`).
 - A row's lowering has the contract of `Row::fill`: its expression with the arguments in its holes, or
   one large argument written once, as the element of a list of one (`fill::once`). A language's proof
   that uses a row states what the row means of any argument, and so covers both.

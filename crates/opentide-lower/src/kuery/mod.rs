@@ -118,7 +118,7 @@ pub struct Context<'c> {
         tree_of(source@, context.reader) is None ==> r is Err,
         tree_of(source@, context.reader) matches Some(part) ==> {
             &&& source.len() > i32::MAX ==> r == Err::<Lowered, Refused>(Refused::Long)
-            &&& r matches Ok(it) ==> it.gave_up is None ==> {
+            &&& r matches Ok(it) ==> it.as_drafted ==> {
                 &&& it.module@.plans.dom().contains("main"@)
                 &&& keeps(it.module@.plans["main"@], context, match part {
                     Some(part) => Some(&part),
@@ -160,7 +160,7 @@ fn parsed(source: &str, reader: Reader) -> Result<Option<Part>, Refused> {
 /// for.
 #[verus_spec(r =>
     ensures
-        r matches Ok(it) ==> it.gave_up is None && s.named().len() == 0 ==> {
+        r matches Ok(it) ==> it.as_drafted && s.named().len() == 0 ==> {
             &&& it.module@.plans.dom().contains("main"@)
             &&& keeps(it.module@.plans["main"@], context, part)
         },
@@ -178,7 +178,7 @@ fn alerting(s: Session<'_>, context: Context<'_>, part: Option<&Part>) -> Result
     let r = s.finish(plan);
     proof! {
         assert(lower.within(context, names@));
-        if r is Ok && r->Ok_0.gave_up is None && named.len() == 0 {
+        if r is Ok && r->Ok_0.as_drafted && named.len() == 0 {
             let it = r->Ok_0;
             assert(named.push(("main"@, main)) =~= seq![("main"@, main)]);
             lemma_member_of_one("main"@, main);

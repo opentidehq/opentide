@@ -1995,15 +1995,20 @@ async fn post(session: &Session<'_>, rule: &RuleDeploy, quoted: &str) -> Result<
 }
 
 /// The rule's `opentide_uuid:<uuid>` tag, lower case, as the body carries
-/// it.
+/// it. None when its tags name two rules by it: a block may hold another
+/// rule's beside the one compile adds, and what is found by it is not known
+/// to be this rule (#5435).
 fn uuid_tag(body: &Json) -> Option<String> {
     let Some(Json::Array(tags)) = body.get("tags") else {
         return None;
     };
     let head = format!("{}:", opentide_compile::datadog::UUID_TAG);
-    tags.iter()
+    let mut named = tags
+        .iter()
         .map(|tag| tag.to_text().trim().to_lowercase())
-        .find(|tag| tag.len() > head.len() && tag.starts_with(&head))
+        .filter(|tag| tag.len() > head.len() && tag.starts_with(&head));
+    let tag = named.next()?;
+    named.all(|other| other == tag).then_some(tag)
 }
 
 /// The ids of the *listed* rules that hold the tag *tag* (`opentide_uuid:<uuid>`),
@@ -3415,6 +3420,12 @@ mod tests {
             .as_deref(),
             Some("opentide_uuid:ab-1")
         );
+        let named = |tags: &str| uuid_tag(&json(&format!(r#"{{"tags": [{tags}]}}"#)));
+        assert_eq!(
+            named(r#""opentide_uuid:a", "x:1", "OPENTIDE_UUID:A""#).as_deref(),
+            Some("opentide_uuid:a")
+        );
+        assert_eq!(named(r#""opentide_uuid:b", "opentide_uuid:a""#), None);
         assert_eq!(uuid_tag(&json(r#"{"tags": ["opentide_uuid:"]}"#)), None);
         assert_eq!(uuid_tag(&json(r#"{"tags": ["source:okta"]}"#)), None);
         assert_eq!(uuid_tag(&json(r#"{"tags": "opentide_uuid:a"}"#)), None);

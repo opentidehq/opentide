@@ -153,7 +153,7 @@ const IDLE: &str = "beside a required clause it changes only the score";
             &&& source.len() <= i32::MAX && part is None ==> r == Err::<Lowered, Refused>(
                 Refused::Empty,
             )
-            &&& r matches Ok(it) ==> part matches Some(part) && (it.gave_up is None
+            &&& r matches Ok(it) ==> part matches Some(part) && (it.as_drafted
                 && it.unread@.len() == 0 ==> {
                 &&& it.module@.plans.dom().contains("main"@)
                 &&& keeps(it.module@.plans["main"@], context, part)
@@ -213,7 +213,7 @@ fn tell(s: &mut Session<'_>, part: &Part, dialect: Dialect) {
 /// for.
 #[verus_spec(r =>
     ensures
-        r matches Ok(it) ==> it.gave_up is None && it.unread@.len() == 0 && s.named().len() == 0 ==> {
+        r matches Ok(it) ==> it.as_drafted && it.unread@.len() == 0 && s.named().len() == 0 ==> {
             &&& it.module@.plans.dom().contains("main"@)
             &&& keeps(it.module@.plans["main"@], context, *part)
         },
@@ -231,7 +231,7 @@ fn alerting(s: Session<'_>, context: Context<'_>, part: &Part) -> Result<Lowered
     let r = s.finish_boxing(plan);
     proof! {
         assert(lower.within(context, names@));
-        if r is Ok && r->Ok_0.gave_up is None && r->Ok_0.unread@.len() == 0 && named.len() == 0 {
+        if r is Ok && r->Ok_0.as_drafted && r->Ok_0.unread@.len() == 0 && named.len() == 0 {
             let it = r->Ok_0;
             assert(named.push(("main"@, main)) =~= seq![("main"@, main)]);
             lemma_member_of_one("main"@, main);
@@ -453,28 +453,47 @@ proof fn lemma_same_itself(a: Part)
     }
 }
 
+/// Nor of whether it may be no clause.
+proof fn lemma_same_gone(dialect: Dialect, a: Part, b: Part)
+    requires
+        same_says(a, b),
+    ensures
+        gone(dialect, a) == gone(dialect, b),
+    decreases a,
+{
+    if let (Says::List { of: x, .. }, Says::List { of: y, .. }) = (a.says, b.says) {
+        assert forall|i: int| #![trigger x@[i]] #![trigger y@[i]] 0 <= i < x@.len() implies gone(
+            dialect,
+            x@[i].part,
+        ) == gone(dialect, y@[i].part) by {
+            lemma_same_gone(dialect, x@[i].part, y@[i].part);
+        }
+    }
+}
+
 /// The places of a query's parts change nothing of what it means.
 proof fn lemma_same_said(a: Part, b: Part)
     requires
         same_says(a, b),
     ensures
         forall|q: Asked, top: bool| #[trigger] said(q, a, top) == said(q, b, top),
-        gone(a) == gone(b),
+        forall|dialect: Dialect| #[trigger] gone(dialect, a) == gone(dialect, b),
     decreases a,
 {
+    assert forall|dialect: Dialect| #[trigger] gone(dialect, a) == gone(dialect, b) by {
+        lemma_same_gone(dialect, a, b);
+    }
     if let (Says::List { of: x, mixed }, Says::List { of: y, .. }) = (a.says, b.says) {
         assert forall|i: int|
             #![trigger x@[i]]
             #![trigger y@[i]]
-            0 <= i < x@.len() implies x@[i].role == y@[i].role && gone(x@[i].part) == gone(
-            y@[i].part,
-        ) && (forall|q: Asked, top: bool| #[trigger]
+            0 <= i < x@.len() implies x@[i].role == y@[i].role && (forall|q: Asked, top: bool|
+         #[trigger]
             said(q, x@[i].part, top) == said(q, y@[i].part, top)) by {
             lemma_same_said(x@[i].part, y@[i].part);
         }
-        assert(gone(a) == gone(b));
         assert forall|q: Asked, top: bool| #[trigger] said(q, a, top) == said(q, b, top) by {
-            let solr = q.dialect is CarbonBlack;
+            lemma_same_list(q, x@, y@, mixed, top);
             assert forall|i: int|
                 #![trigger x@[i]]
                 #![trigger y@[i]]
@@ -483,10 +502,28 @@ proof fn lemma_same_said(a: Part, b: Part)
                 y@[i].part,
                 false,
             ) by {}
-            assert(some_are(x@, Role::Must) == some_are(y@, Role::Must));
-            assert(some_are(x@, Role::Should) == some_are(y@, Role::Should));
-            assert(unstated(solr, x@, mixed, top) == unstated(solr, y@, mixed, top));
         }
+    }
+}
+
+/// The same of a list, whose clauses each say the same.
+proof fn lemma_same_list(q: Asked, x: Seq<Clause>, y: Seq<Clause>, mixed: bool, top: bool)
+    requires
+        x.len() == y.len(),
+        forall|i: int|
+            #![trigger x[i]]
+            #![trigger y[i]]
+            0 <= i < x.len() ==> x[i].role == y[i].role && same_says(x[i].part, y[i].part),
+    ensures
+        some_are(x, Role::Must) == some_are(y, Role::Must),
+        some_are(x, Role::Should) == some_are(y, Role::Should),
+        unstated(q.dialect, x, mixed, top) == unstated(q.dialect, y, mixed, top),
+{
+    assert forall|i: int| #![trigger x[i]] #![trigger y[i]] 0 <= i < x.len() implies gone(
+        q.dialect,
+        x[i].part,
+    ) == gone(q.dialect, y[i].part) by {
+        lemma_same_gone(q.dialect, x[i].part, y[i].part);
     }
 }
 

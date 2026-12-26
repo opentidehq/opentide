@@ -155,7 +155,7 @@ rule r {
   condition:
     $e
 }
-{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,42],"input":{"at":[0,77],"input":{"at":[0,77],"name":"events","node":"source"},"node":"map","set":[["principal.ip",{"args":[{"at":[23,42],"field":"principal.ip"},{"args":[],"call":"list"}],"at":[23,42],"call":"coalesce"}]]},"node":"filter","where":{"as":"$m1","at":[23,42],"every":{"at":[23,42],"field":"principal.ip"},"where":{"missing":true,"negated":true,"op":"eq","test":{"at":[23,42],"element":"$m1"},"values":[{"at":[46,55],"const":"1.1.1.1"}]}}}},"profile":"yaral/1"}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,55],"input":{"at":[0,77],"input":{"at":[0,77],"name":"events","node":"source"},"node":"map","set":[["principal.ip",{"args":[{"at":[23,42],"field":"principal.ip"},{"args":[],"call":"list"}],"at":[23,42],"call":"coalesce"}]]},"node":"filter","where":{"as":"$m1","at":[23,55],"every":{"at":[23,42],"field":"principal.ip"},"where":{"missing":true,"negated":true,"op":"eq","test":{"at":[23,42],"element":"$m1"},"values":[{"at":[46,55],"const":"1.1.1.1"}]}}}},"profile":"yaral/1"}
 
 ## any looks for one element
 rule r {
@@ -164,7 +164,7 @@ rule r {
   condition:
     $e
 }
-{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,42],"input":{"at":[0,76],"input":{"at":[0,76],"name":"events","node":"source"},"node":"map","set":[["principal.ip",{"args":[{"at":[23,42],"field":"principal.ip"},{"args":[],"call":"list"}],"at":[23,42],"call":"coalesce"}]]},"node":"filter","where":{"as":"$m1","at":[23,42],"some":{"at":[23,42],"field":"principal.ip"},"where":{"missing":false,"op":"eq","test":{"at":[23,42],"element":"$m1"},"values":[{"at":[45,54],"const":"1.1.1.1"}]}}}},"profile":"yaral/1"}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,54],"input":{"at":[0,76],"input":{"at":[0,76],"name":"events","node":"source"},"node":"map","set":[["principal.ip",{"args":[{"at":[23,42],"field":"principal.ip"},{"args":[],"call":"list"}],"at":[23,42],"call":"coalesce"}]]},"node":"filter","where":{"as":"$m1","at":[23,54],"some":{"at":[23,42],"field":"principal.ip"},"where":{"missing":false,"op":"eq","test":{"at":[23,42],"element":"$m1"},"values":[{"at":[45,54],"const":"1.1.1.1"}]}}}},"profile":"yaral/1"}
 
 ## not all is not the negated test
 rule r {
@@ -173,7 +173,7 @@ rule r {
   condition:
     $e
 }
-{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,58],"input":{"at":[0,80],"input":{"at":[0,80],"name":"events","node":"source"},"node":"map","set":[["principal.ip",{"args":[{"at":[27,46],"field":"principal.ip"},{"args":[],"call":"list"}],"at":[27,46],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,58],"not":{"at":[23,58],"settle":{"at":[27,58],"id":"yaral:empty_list","open":[{"as":"$m1","at":[27,46],"every":{"at":[27,46],"field":"principal.ip"},"where":{"missing":false,"op":"eq","test":{"at":[27,46],"element":"$m1"},"values":[{"at":[49,58],"const":"1.1.1.1"}]}},{"as":"$m1","at":[27,46],"every":{"at":[27,46],"choose":[[{"at":[27,46],"missing":false,"op":"eq","test":{"args":[{"at":[27,46],"field":"principal.ip"}],"at":[27,46],"call":"size"},"values":[{"at":[27,46],"const":0}]},{"args":[{"at":[27,46],"const":""}],"at":[27,46],"call":"list"}]],"else":{"at":[27,46],"field":"principal.ip"}},"where":{"missing":false,"op":"eq","test":{"at":[27,46],"element":"$m1"},"values":[{"at":[49,58],"const":"1.1.1.1"}]}}],"reason":"No page says what `any` and `all` give on a repeated field with no element."}}}}},"profile":"yaral/1"}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,58],"input":{"at":[0,80],"input":{"at":[0,80],"name":"events","node":"source"},"node":"map","set":[["principal.ip",{"args":[{"at":[27,46],"field":"principal.ip"},{"args":[],"call":"list"}],"at":[27,46],"call":"coalesce"}]]},"node":"filter","where":{"at":[23,58],"not":{"at":[23,58],"settle":{"at":[27,58],"id":"yaral:empty_list","open":[{"as":"$m1","at":[27,58],"every":{"at":[27,46],"field":"principal.ip"},"where":{"missing":false,"op":"eq","test":{"at":[27,46],"element":"$m1"},"values":[{"at":[49,58],"const":"1.1.1.1"}]}},{"as":"$m1","at":[27,58],"every":{"at":[27,46],"choose":[[{"at":[27,46],"missing":false,"op":"eq","test":{"args":[{"at":[27,46],"field":"principal.ip"}],"at":[27,46],"call":"size"},"values":[{"at":[27,46],"const":0}]},{"args":[{"at":[27,46],"const":""}],"at":[27,46],"call":"list"}]],"else":{"at":[27,46],"field":"principal.ip"}},"where":{"missing":false,"op":"eq","test":{"at":[27,46],"element":"$m1"},"values":[{"at":[49,58],"const":"1.1.1.1"}]}}],"reason":"No page says what `any` and `all` give on a repeated field with no element."}}}}},"profile":"yaral/1"}
 
 ## any is of the whole list, beside a plain test
 rule r {
@@ -183,7 +183,7 @@ rule r {
   condition:
     $e
 }
-{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[0,112],"input":{"at":[61,90],"input":{"at":[23,42],"input":{"at":[0,112],"input":{"at":[0,112],"columns":[["principal.ip","$element.principal.ip"]],"empty":"keep","input":{"at":[0,112],"input":{"at":[0,112],"name":"events","node":"source"},"node":"map","set":[["principal.ip",{"args":[{"at":[23,42],"field":"principal.ip"},{"args":[],"call":"list"}],"at":[23,42],"call":"coalesce"}]]},"maps":"one","missing":"keep","node":"expand"},"node":"map","set":[["$element.principal.ip",{"args":[{"at":[61,76],"field":"$element.principal.ip"},{"const":""}],"at":[61,76],"call":"coalesce"}]]},"node":"filter","where":{"as":"$m1","at":[23,42],"some":{"at":[23,42],"field":"principal.ip"},"where":{"missing":false,"op":"eq","test":{"at":[23,42],"element":"$m1"},"values":[{"at":[45,56],"const":"192.0.2.1"}]}}},"node":"filter","where":{"at":[61,90],"missing":false,"op":"eq","test":{"at":[61,76],"field":"$element.principal.ip"},"values":[{"at":[79,90],"const":"192.0.2.3"}]}},"missing_key":"same","n":1,"node":"keep","order":[],"per":[{"at":[0,112],"field":"$id"}]}},"profile":"yaral/1"}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[0,112],"input":{"at":[61,90],"input":{"at":[23,56],"input":{"at":[0,112],"input":{"at":[0,112],"columns":[["principal.ip","$element.principal.ip"]],"empty":"keep","input":{"at":[0,112],"input":{"at":[0,112],"name":"events","node":"source"},"node":"map","set":[["principal.ip",{"args":[{"at":[23,42],"field":"principal.ip"},{"args":[],"call":"list"}],"at":[23,42],"call":"coalesce"}]]},"maps":"one","missing":"keep","node":"expand"},"node":"map","set":[["$element.principal.ip",{"args":[{"at":[61,76],"field":"$element.principal.ip"},{"const":""}],"at":[61,76],"call":"coalesce"}]]},"node":"filter","where":{"as":"$m1","at":[23,56],"some":{"at":[23,42],"field":"principal.ip"},"where":{"missing":false,"op":"eq","test":{"at":[23,42],"element":"$m1"},"values":[{"at":[45,56],"const":"192.0.2.1"}]}}},"node":"filter","where":{"at":[61,90],"missing":false,"op":"eq","test":{"at":[61,76],"field":"$element.principal.ip"},"values":[{"at":[79,90],"const":"192.0.2.3"}]}},"missing_key":"same","n":1,"node":"keep","order":[],"per":[{"at":[0,112],"field":"$id"}]}},"profile":"yaral/1"}
 
 ## an element out of bounds is empty
 rule r {
@@ -2037,7 +2037,7 @@ rule r {
   condition:
     $e
 }
-{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,42],"input":{"at":[0,76],"input":{"at":[0,76],"name":"events","node":"source"},"node":"map","set":[["principal.ip",{"args":[{"at":[23,42],"field":"principal.ip"},{"args":[],"call":"list"}],"at":[23,42],"call":"coalesce"}]]},"node":"filter","where":{"as":"$m1","at":[23,42],"some":{"at":[23,42],"field":"principal.ip"},"where":{"missing":false,"op":"eq","test":{"at":[23,42],"element":"$m1"},"values":[{"at":[45,54],"const":"1.1.1.1"}]}}}},"profile":"yaral/1"}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,54],"input":{"at":[0,76],"input":{"at":[0,76],"name":"events","node":"source"},"node":"map","set":[["principal.ip",{"args":[{"at":[23,42],"field":"principal.ip"},{"args":[],"call":"list"}],"at":[23,42],"call":"coalesce"}]]},"node":"filter","where":{"as":"$m1","at":[23,54],"some":{"at":[23,42],"field":"principal.ip"},"where":{"missing":false,"op":"eq","test":{"at":[23,42],"element":"$m1"},"values":[{"at":[45,54],"const":"1.1.1.1"}]}}}},"profile":"yaral/1"}
 
 ## all of a list with no element are other than a text
 rule r {
@@ -2046,7 +2046,7 @@ rule r {
   condition:
     $e
 }
-{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,42],"input":{"at":[0,77],"input":{"at":[0,77],"name":"events","node":"source"},"node":"map","set":[["principal.ip",{"args":[{"at":[23,42],"field":"principal.ip"},{"args":[],"call":"list"}],"at":[23,42],"call":"coalesce"}]]},"node":"filter","where":{"as":"$m1","at":[23,42],"every":{"at":[23,42],"field":"principal.ip"},"where":{"missing":true,"negated":true,"op":"eq","test":{"at":[23,42],"element":"$m1"},"values":[{"at":[46,55],"const":"2.2.2.2"}]}}}},"profile":"yaral/1"}
+{"alert":null,"language":"yaral","mir":"1.0","plans":{"main":{"at":[23,55],"input":{"at":[0,77],"input":{"at":[0,77],"name":"events","node":"source"},"node":"map","set":[["principal.ip",{"args":[{"at":[23,42],"field":"principal.ip"},{"args":[],"call":"list"}],"at":[23,42],"call":"coalesce"}]]},"node":"filter","where":{"as":"$m1","at":[23,55],"every":{"at":[23,42],"field":"principal.ip"},"where":{"missing":true,"negated":true,"op":"eq","test":{"at":[23,42],"element":"$m1"},"values":[{"at":[46,55],"const":"2.2.2.2"}]}}}},"profile":"yaral/1"}
 
 ## bare fields beside a stage
 stage top {
