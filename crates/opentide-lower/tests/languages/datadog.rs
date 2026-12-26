@@ -160,7 +160,15 @@ fn a_long_list_is_linear() {
             .min()
             .unwrap()
     };
-    for (short, long) in [(clauses(300), clauses(3000)), (values(300), values(3000))] {
+    let bounds = |parts: usize| {
+        let of: Vec<String> = (0..parts).map(|n| format!(">{n}")).collect();
+        format!("@a:({})", of.join(" OR "))
+    };
+    for (short, long) in [
+        (clauses(300), clauses(3000)),
+        (values(300), values(3000)),
+        (bounds(100), bounds(1000)),
+    ] {
         let (short, long) = (takes(short), takes(long));
         assert!(long < short * 40, "300: {short:?}, 3000: {long:?}");
     }
@@ -274,6 +282,40 @@ fn a_field_that_no_page_describes_is_a_box() {
         boxes(&module(query), &mut of);
         let names: Vec<&str> = of.iter().map(|(name, _)| name.as_str()).collect();
         assert_eq!(names, [name], "{query}");
+    }
+}
+
+/// A bound with a `!`, or with letters behind a number that are no unit of time
+/// that is read, is a box. Between quotes, or escaped, they are a text.
+#[test]
+fn a_bound_that_no_page_describes_is_a_box() {
+    for (query, name) in [
+        ("@bytes:>20MB", "comparison"),
+        ("-@duration:>5seconds", "comparison"),
+        ("@a:<=1EB", "comparison"),
+        ("@a:>5!x", "comparison"),
+        ("@a:>=!5", "comparison"),
+        ("@a:[1 TO 5!x]", "range"),
+        ("@a:{10GB TO *]", "range"),
+    ] {
+        let mut of = Vec::new();
+        boxes(&module(query), &mut of);
+        let names: Vec<&str> = of.iter().map(|(name, _)| name.as_str()).collect();
+        assert_eq!(names, [name], "{query}");
+    }
+    for query in [
+        r#"@a:>"20MB""#,
+        r#"@a:>"5!x""#,
+        r"@a:>20\M\B",
+        r"@a:>5\!",
+        "@a:>5ms",
+        "@a:>MB",
+        "@a:>v20MB",
+        "@a:[* TO *]",
+    ] {
+        let mut of = Vec::new();
+        boxes(&module(query), &mut of);
+        assert!(of.is_empty(), "{query}: {of:?}");
     }
 }
 

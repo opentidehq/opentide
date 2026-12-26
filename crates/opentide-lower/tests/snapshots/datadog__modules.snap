@@ -472,3 +472,31 @@ foo"bar baz"
 ## a_number_compares_as_a_number_in_a_rule
 @port:>400
 {"alert":null,"language":"datadog","mir":"1.0","plans":{"main":{"at":[0,10],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,10],"id":"datadog:facet_type:@port","open":[{"as":"number","at":[0,10],"missing":false,"op":"gt","test":{"at":[0,10],"field":"@port"},"values":[{"at":[7,10],"const":400}]},{"at":[0,10],"missing":false,"op":"gt","test":{"at":[0,10],"field":"@port"},"values":[{"at":[7,10],"const":400}]},{"any":[{"at":[0,10],"missing":false,"op":"gt","test":{"at":[0,10],"field":"@port"},"values":[{"at":[7,10],"const":400}]},{"at":[0,10],"missing":false,"op":"gt","test":{"at":[0,10],"field":"@port"},"values":[{"at":[7,10],"const":"400"}]}],"at":[0,10]}],"reason":"In a detection rule a number compares as a number. A value that is a text may be read as a number, match nothing, or compare as a text, as in the open source of Datadog for Observability Pipelines (vectordotdev/vrl, src/stdlib/match_datadog_query.rs). A log search compares numbers on a numerical facet, so there a number may also compare as a text, or the field have no facet and nothing be found. The facet decides, which the query does not say."}}},"profile":"datadog/1"}
+
+## a_size_behind_a_number_is_a_box_that_finds
+@bytes:>20MB
+{"alert":null,"language":"datadog","mir":"1.0","plans":{"main":{"at":[0,12],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,12],"settle":{"truth":{"args":[{"row":true},{"at":[0,12],"const":"@bytes:>20MB"},{"at":[0,12],"const":"@bytes"}],"at":[0,12],"box":"comparison","on_failure":"missing","reads":"args","same_answer":"always","why":"closed"}}}}},"profile":"datadog/1"}
+
+## a_size_behind_a_number_is_a_box_that_finds_nothing
+@bytes:>20MB
+{"alert":null,"language":"datadog","mir":"1.0","plans":{"main":{"at":[0,12],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,12],"settle":{"truth":{"args":[{"row":true},{"at":[0,12],"const":"@bytes:>20MB"},{"at":[0,12],"const":"@bytes"}],"at":[0,12],"box":"comparison","on_failure":"missing","reads":"args","same_answer":"always","why":"closed"}}}}},"profile":"datadog/1"}
+
+## a_bang_in_a_bound_is_a_box_that_finds
+@a:>5!x
+{"alert":null,"language":"datadog","mir":"1.0","plans":{"main":{"at":[0,7],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,7],"settle":{"truth":{"args":[{"row":true},{"at":[0,7],"const":"@a:>5!x"},{"at":[0,7],"const":"@a"}],"at":[0,7],"box":"comparison","on_failure":"missing","reads":"args","same_answer":"always","why":"closed"}}}}},"profile":"datadog/1"}
+
+## a_bang_in_a_bound_is_a_box_that_finds_nothing
+@a:>5!x
+{"alert":null,"language":"datadog","mir":"1.0","plans":{"main":{"at":[0,7],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,7],"settle":{"truth":{"args":[{"row":true},{"at":[0,7],"const":"@a:>5!x"},{"at":[0,7],"const":"@a"}],"at":[0,7],"box":"comparison","on_failure":"missing","reads":"args","same_answer":"always","why":"closed"}}}}},"profile":"datadog/1"}
+
+## a_bang_in_an_end_of_a_range_is_a_box_that_finds
+@a:[1 TO 5!x]
+{"alert":null,"language":"datadog","mir":"1.0","plans":{"main":{"at":[0,13],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,13],"settle":{"truth":{"args":[{"row":true},{"at":[0,13],"const":"@a:[1 TO 5!x]"},{"at":[0,13],"const":"@a"}],"at":[0,13],"box":"range","on_failure":"missing","reads":"args","same_answer":"always","why":"closed"}}}}},"profile":"datadog/1"}
+
+## a_bang_in_an_end_of_a_range_is_a_box_that_finds_nothing
+@a:[1 TO 5!x]
+{"alert":null,"language":"datadog","mir":"1.0","plans":{"main":{"at":[0,13],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,13],"settle":{"truth":{"args":[{"row":true},{"at":[0,13],"const":"@a:[1 TO 5!x]"},{"at":[0,13],"const":"@a"}],"at":[0,13],"box":"range","on_failure":"missing","reads":"args","same_answer":"always","why":"closed"}}}}},"profile":"datadog/1"}
+
+## a_size_between_quotes_is_a_text
+@a:>"20MB"
+{"alert":null,"language":"datadog","mir":"1.0","plans":{"main":{"at":[0,10],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,10],"id":"datadog:range_of_text","open":[{"at":[0,10],"missing":false,"op":"gt","test":{"at":[0,10],"field":"@a"},"values":[{"at":[4,10],"const":"20MB"}]},{"as":"number","at":[0,10],"missing":false,"op":"gt","test":{"at":[0,10],"field":"@a"},"values":[{"at":[4,10],"const":"20MB"}]},{"as":"string","at":[0,10],"missing":false,"op":"gt","test":{"at":[0,10],"field":"@a"},"values":[{"at":[4,10],"const":"20MB"}]}],"reason":"A comparison or a range with a bound that is not a number: nothing says how it compares. A value that is a text may compare as a text, the bound may be read as a number, which mostly it cannot be, or the text of every value, that of a number too, may compare with it, as in the open source of Datadog for Observability Pipelines (vectordotdev/vrl, src/stdlib/match_datadog_query.rs)."}}},"profile":"datadog/1"}

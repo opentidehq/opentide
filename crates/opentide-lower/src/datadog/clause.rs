@@ -24,6 +24,7 @@ use super::bounds::views;
 use super::fields::{other_key, same};
 #[cfg(verus_keep_ghost)]
 use super::meaning::{self, Asked, field_of, key_of, other, text_in, value_of};
+use super::number::odd_bound;
 use super::place::Lower;
 #[cfg(verus_keep_ghost)]
 use super::place::each_when;
@@ -365,16 +366,22 @@ impl Lower<'_, '_> {
             }
             Asks::Comparison(sign, than) => match name {
                 None => self.boxed_in(name, "comparison", Why::Closed, at),
-                Some(name) => {
+                Some(column) => {
+                    if odd_bound(&than.text) {
+                        return self.boxed_in(name, "comparison", Why::Closed, at);
+                    }
                     let bounds = vec![bound(*sign, than)];
                     proof! { assert(views(bounds@) =~= seq![(*sign, meaning::text_of(meaning::read(than.text@)))]); }
-                    self.bounded(name, &bounds, at)
+                    self.bounded(column, &bounds, at)
                 }
             },
             Asks::Range(low, from, high, to) => {
                 let Some(column) = name else {
                     return self.boxed_in(name, "range", Why::Closed, at);
                 };
+                if odd_bound(&from.text) || odd_bound(&to.text) {
+                    return self.boxed_in(name, "range", Why::Closed, at);
+                }
                 let bounds = ends(*low, from, *high, to);
                 proof! { assert(views(bounds@).len() == bounds@.len()); }
                 if bounds.is_empty() {

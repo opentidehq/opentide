@@ -271,14 +271,14 @@ source = 'https://docs.datadoghq.com/logs/explorer/search_syntax/'
 [[row]]
 of = 'syntax'
 names = ['comparison']
-code = 'A test as numbers. A bound that is a text leaves open how it compares, and so does the facet of the field, above all in a log search.'
+code = 'A test as numbers. A bound that is a text leaves open how it compares, and so does the facet of the field, above all in a log search. A `!` in the bound, or letters behind its number that are no unit of time read here, such as `20MB`, make the comparison a box.'
 status = 'documented'
 source = 'https://docs.datadoghq.com/logs/explorer/search_syntax/'
 
 [[row]]
 of = 'syntax'
 names = ['range']
-code = 'A test of both bounds on one element; `[ ]` includes a bound, `{ }` excludes it, `*` leaves a side open. What it compares is that of a comparison.'
+code = 'A test of both bounds on one element; `[ ]` includes a bound, `{ }` excludes it, `*` leaves a side open. What it compares, and which bounds make it a box, is as of a comparison.'
 status = 'documented'
 source = 'https://docs.datadoghq.com/logs/explorer/search_syntax/'
 
@@ -320,7 +320,7 @@ source = 'https://docs.datadoghq.com/logs/explorer/search_syntax/'
 [[row]]
 of = 'value'
 names = ['duration']
-code = "A number with a time unit: in a rule it matches nothing; in a search it is converted to the unit of the measure, which is open."
+code = "A number with a time unit: in a rule it matches nothing; in a search it is converted to the unit of the measure, which is open. Other letters behind a number, a size or the whole name of a unit, make the comparison a box."
 status = 'measured'
 source = 'crates/testdata/oracles/datadog/expected.tsv'
 

@@ -1,5 +1,5 @@
 //! What a comparison or an end of a range compares with: a number, a number with
-//! a unit of time, or a text.
+//! a unit of time, or a text. And whether it writes what no page gives a meaning.
 //!
 //! What is proved: each function gives what `meaning` calls by the same name, for
 //! every text. Dividing one double by another is the standard library's.
@@ -10,7 +10,9 @@ use opentide_semantics::json::value_of;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::number::is_finite;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::value::{Value, two_to};
+use opentide_semantics::text::{is_exponent, is_number, leading, unsigned};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::value::{Text, Value, two_to};
 #[cfg(verus_keep_ghost)]
 use vstd::arithmetic::div_mod::{lemma_fundamental_div_mod, lemma_fundamental_div_mod_converse};
 #[cfg(verus_keep_ghost)]
@@ -19,6 +21,7 @@ use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
 use super::meaning;
+use super::scan::{self, Letter};
 use crate::form::Constant;
 #[cfg(verus_keep_ghost)]
 use crate::told::value_in;
@@ -324,6 +327,159 @@ pub fn operand(text: &str) -> Operand {
         i += 1;
     }
     Operand::Other
+}
+
+verus! {
+
+/// The digits that a text begins with are digits.
+proof fn lemma_leading(s: Text)
+    ensures
+        leading(s) <= s.len(),
+        forall|i: int| 0 <= i < leading(s) ==> '0' <= #[trigger] s[i] <= '9',
+    decreases s.len(),
+{
+    if s.len() > 0 && '0' <= s[0] <= '9' {
+        let rest = s.skip(1);
+        lemma_leading(rest);
+        assert forall|i: int| 0 <= i < leading(s) implies '0' <= #[trigger] s[i] <= '9' by {
+            if i > 0 {
+                assert(s[i] == rest[i - 1]);
+            }
+        }
+    }
+}
+
+/// An exponent ends in a digit.
+proof fn lemma_exponent(s: Text)
+    requires
+        s.len() > 0,
+        is_exponent(s),
+    ensures
+        '0' <= s.last() <= '9',
+{
+    let digits = unsigned(s.skip(1));
+    lemma_leading(digits);
+    assert(digits[digits.len() - 1] == s.last());
+}
+
+/// No number ends in a letter.
+proof fn lemma_no_number_ends_in_a_letter(t: Text)
+    requires
+        t.len() > 0,
+        'a' <= t.last() <= 'z' || 'A' <= t.last() <= 'Z',
+    ensures
+        meaning::number_of(t) is None,
+{
+    if is_number(t) {
+        let body = unsigned(t);
+        lemma_leading(body);
+        let whole = leading(body) as int;
+        let rest = body.skip(whole);
+        if rest.len() > 0 && rest[0] == '.' {
+            let after = rest.skip(1);
+            lemma_leading(after);
+            let tail = after.skip(leading(after) as int);
+            assert(body.last() == t.last());
+            if tail.len() > 0 {
+                lemma_exponent(tail);
+                assert(tail.last() == body.last());
+            } else if after.len() > 0 {
+                assert(after[after.len() - 1] == body.last());
+            } else {
+                assert(rest[0] == body.last());
+            }
+        } else {
+            assert(body.len() > 0);
+            assert(body.last() == t.last());
+            if rest.len() > 0 {
+                lemma_exponent(rest);
+                assert(rest.last() == body.last());
+            } else {
+                assert(body[whole - 1] == body.last());
+            }
+        }
+    }
+}
+
+} // verus!
+/// Whether it is an ASCII letter, written by itself.
+#[verus_spec(r =>
+    ensures
+        r == meaning::latin(of),
+)]
+const fn latin(of: Letter) -> bool {
+    match of {
+        Letter::Plain(c) => c.is_ascii_alphabetic(),
+        _ => false,
+    }
+}
+
+/// Whether a term is a number with letters behind it that are no unit of time
+/// that is read here.
+#[verus_spec(r =>
+    ensures
+        r == meaning::odd_unit(of@),
+)]
+fn odd_unit(of: &[Letter]) -> bool {
+    // Where the letters at its end begin: what is before them in a number ends in
+    // none, so no other split of the term has one.
+    let mut from = of.len();
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            from <= of.len(),
+            meaning::lettered(of@, from as int),
+        ensures
+            from == 0 || !meaning::latin(of@[from - 1]),
+        decreases from
+    ))]
+    while from > 0 {
+        if !latin(of[from - 1]) {
+            break;
+        }
+        from -= 1;
+    }
+    let mut before: Vec<Letter> = Vec::new();
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= from <= of.len(),
+            before@ =~= of@.take(i as int),
+        decreases from - i
+    ))]
+    while i < from {
+        before.push(of[i]);
+        i += 1;
+    }
+    let odd = from < of.len()
+        && number(&scan::text(&before)).is_some()
+        && matches!(operand(&scan::text(of)), Operand::Other);
+    proof! {
+        assert forall|at: int| 0 <= at < of@.len() && #[trigger] meaning::lettered(of@, at) && meaning::number_of(meaning::text_of(of@.take(at))) is Some implies at == from by {
+            if at < from {
+                assert(meaning::latin(of@[from - 1]));
+            }
+            if at > from {
+                assert(meaning::latin(of@[at - 1]));
+                assert(of@.take(at).drop_last() =~= of@.take(at - 1));
+                let text = meaning::text_of(of@.take(at));
+                assert(of@.take(at).last() == of@[at - 1]);
+                assert(text =~= meaning::text_of(of@.take(at - 1)) + meaning::shown(of@[at - 1]));
+                lemma_no_number_ends_in_a_letter(text);
+            }
+        }
+    }
+    odd
+}
+
+/// Whether a comparison or an end of a range writes what no page gives a
+/// meaning.
+#[verus_spec(r =>
+    ensures
+        r == meaning::odd_bound(text@),
+)]
+pub fn odd_bound(text: &str) -> bool {
+    let of = scan::read(text);
+    scan::has(&of, '!') || odd_unit(&of)
 }
 
 /// A number of one unit in another, as a double.

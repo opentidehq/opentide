@@ -1004,6 +1004,32 @@ pub open spec fn operand(text: Text) -> Operand {
     }
 }
 
+/// Whether it is an ASCII letter, written by itself.
+pub open spec fn latin(of: Letter) -> bool {
+    of matches Letter::Plain(c) && ('a' <= c <= 'z' || 'A' <= c <= 'Z')
+}
+
+/// Whether there is nothing but such letters from `from` on.
+pub open spec fn lettered(of: Seq<Letter>, from: int) -> bool {
+    forall|i: int| from <= i < of.len() ==> latin(#[trigger] of[i])
+}
+
+/// Whether it is a number with letters behind it that are no unit of time that
+/// is read here. "Measures support units in time or size": no page says how a
+/// size is written, nor a unit's whole name.
+pub open spec fn odd_unit(of: Seq<Letter>) -> bool {
+    operand(text_of(of)) is Other && exists|from: int|
+        0 <= from < of.len() && #[trigger] lettered(of, from) && number_of(
+            text_of(of.take(from)),
+        ) is Some
+}
+
+/// Whether a comparison or an end of a range writes what no page gives a
+/// meaning: a `!`, or such a unit.
+pub open spec fn odd_bound(text: Text) -> bool {
+    has(read(text), '!') || odd_unit(read(text))
+}
+
 /// A number of one unit in another, as a double.
 pub uninterp spec fn quotient(n: Value, unit: int, measure: int) -> Value;
 
@@ -1199,13 +1225,20 @@ pub open spec fn value_holds(q: Asked, field: Option<Text>, of: Written, depth: 
         },
         Asks::Comparison(sign, than) => match field {
             None => unsaid_in(q, field, "comparison"@, of.at),
-            Some(name) => bounded(q, name, seq![(sign, text_of(read(than.text@)))]),
+            Some(name) => if odd_bound(than.text@) {
+                unsaid_in(q, field, "comparison"@, of.at)
+            } else {
+                bounded(q, name, seq![(sign, text_of(read(than.text@)))])
+            },
         },
         Asks::Range(low, from, high, to) => match field {
             None => unsaid_in(q, field, "range"@, of.at),
             Some(name) => {
                 let bounds = bound(low, from) + bound(high, to);
-                if bounds.len() == 0 {
+                // `*`, which is no bound, writes nothing odd.
+                if odd_bound(from.text@) || odd_bound(to.text@) {
+                    unsaid_in(q, field, "range"@, of.at)
+                } else if bounds.len() == 0 {
                     is_there(q, field)
                 } else {
                     bounded(q, name, bounds)

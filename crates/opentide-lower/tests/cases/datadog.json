@@ -4022,5 +4022,279 @@
   "ids": [
    "b"
   ]
+ },
+ {
+  "name": "a_size_behind_a_number_is_a_box_that_finds",
+  "query": "@bytes:>20MB",
+  "covers": [
+   "syntax::comparison"
+  ],
+  "says": "hand",
+  "source": "https://docs.datadoghq.com/logs/explorer/facets/: measures support units in time or size, and no page gives the syntax of a size",
+  "events": [
+   {
+    "fields": {
+     "@bytes": 100
+    }
+   },
+   {
+    "fields": {
+     "@bytes": 30000000
+    }
+   },
+   {
+    "fields": {
+     "@bytes": "zzz"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a",
+   "b",
+   "c",
+   "d"
+  ],
+  "environment": {
+   "boxes": {
+    "comparison": {
+     "else": true
+    }
+   }
+  }
+ },
+ {
+  "name": "a_size_behind_a_number_is_a_box_that_finds_nothing",
+  "query": "@bytes:>20MB",
+  "covers": [
+   "syntax::comparison"
+  ],
+  "says": "hand",
+  "source": "https://docs.datadoghq.com/logs/explorer/facets/: measures support units in time or size, and no page gives the syntax of a size",
+  "events": [
+   {
+    "fields": {
+     "@bytes": 100
+    }
+   },
+   {
+    "fields": {
+     "@bytes": 30000000
+    }
+   },
+   {
+    "fields": {
+     "@bytes": "zzz"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [],
+  "environment": {
+   "boxes": {
+    "comparison": {
+     "else": false
+    }
+   }
+  }
+ },
+ {
+  "name": "a_bang_in_a_bound_is_a_box_that_finds",
+  "query": "@a:>5!x",
+  "covers": [
+   "syntax::comparison"
+  ],
+  "says": "hand",
+  "source": "no page says what a ! does in a bound",
+  "events": [
+   {
+    "fields": {
+     "@a": 1
+    }
+   },
+   {
+    "fields": {
+     "@a": 9
+    }
+   },
+   {
+    "fields": {
+     "@a": "zzz"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a",
+   "b",
+   "c",
+   "d"
+  ],
+  "environment": {
+   "boxes": {
+    "comparison": {
+     "else": true
+    }
+   }
+  }
+ },
+ {
+  "name": "a_bang_in_a_bound_is_a_box_that_finds_nothing",
+  "query": "@a:>5!x",
+  "covers": [
+   "syntax::comparison"
+  ],
+  "says": "hand",
+  "source": "no page says what a ! does in a bound",
+  "events": [
+   {
+    "fields": {
+     "@a": 1
+    }
+   },
+   {
+    "fields": {
+     "@a": 9
+    }
+   },
+   {
+    "fields": {
+     "@a": "zzz"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [],
+  "environment": {
+   "boxes": {
+    "comparison": {
+     "else": false
+    }
+   }
+  }
+ },
+ {
+  "name": "a_bang_in_an_end_of_a_range_is_a_box_that_finds",
+  "query": "@a:[1 TO 5!x]",
+  "covers": [
+   "syntax::range"
+  ],
+  "says": "hand",
+  "source": "no page says what a ! does in a bound",
+  "events": [
+   {
+    "fields": {
+     "@a": 1
+    }
+   },
+   {
+    "fields": {
+     "@a": 9
+    }
+   },
+   {
+    "fields": {
+     "@a": "zzz"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a",
+   "b",
+   "c",
+   "d"
+  ],
+  "environment": {
+   "boxes": {
+    "range": {
+     "else": true
+    }
+   }
+  }
+ },
+ {
+  "name": "a_bang_in_an_end_of_a_range_is_a_box_that_finds_nothing",
+  "query": "@a:[1 TO 5!x]",
+  "covers": [
+   "syntax::range"
+  ],
+  "says": "hand",
+  "source": "no page says what a ! does in a bound",
+  "events": [
+   {
+    "fields": {
+     "@a": 1
+    }
+   },
+   {
+    "fields": {
+     "@a": 9
+    }
+   },
+   {
+    "fields": {
+     "@a": "zzz"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [],
+  "environment": {
+   "boxes": {
+    "range": {
+     "else": false
+    }
+   }
+  }
+ },
+ {
+  "name": "a_size_between_quotes_is_a_text",
+  "query": "@a:>\"20MB\"",
+  "covers": [
+   "syntax::comparison"
+  ],
+  "says": "hand",
+  "source": "the profile's rows: quotes make a bound a text",
+  "events": [
+   {
+    "fields": {
+     "@a": "30"
+    }
+   },
+   {
+    "fields": {
+     "@a": "10"
+    }
+   },
+   {
+    "fields": {
+     "@a": 30
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a"
+  ],
+  "environment": {
+   "open": {
+    "datadog:range_of_text": 0
+   }
+  }
  }
 ]
