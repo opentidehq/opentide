@@ -68,6 +68,8 @@ mod aggregated;
 mod aggregates;
 mod alert;
 mod alike;
+#[cfg(verus_keep_ghost)]
+mod among;
 mod apart;
 mod apply;
 mod arithmetic;
@@ -124,6 +126,8 @@ mod grouping;
 mod groups;
 mod guard;
 mod heights;
+#[cfg(verus_keep_ghost)]
+mod held;
 mod history;
 mod hours;
 mod hunt;

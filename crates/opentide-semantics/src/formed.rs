@@ -12,7 +12,7 @@ use crate::module::*;
 use crate::number::fraction;
 use crate::part::*;
 #[cfg(verus_keep_ghost)]
-use crate::text::fits;
+use crate::text::{fits, two_digits};
 use crate::truth::Truth;
 use crate::value::*;
 use crate::words::*;
@@ -319,6 +319,11 @@ pub open spec fn predicate_well(m: Module, p: Predicate) -> bool {
     }
 }
 
+/// Whether numbers are written in this base.
+pub open spec fn is_base(base: nat) -> bool {
+    base == 2 || base == 8 || base == 10 || base == 16
+}
+
 /// Of a term.
 pub open spec fn term_well(x: Term) -> bool {
     match x {
@@ -326,7 +331,10 @@ pub open spec fn term_well(x: Term) -> bool {
         Term::Call(f, args, _) => {
             &&& arity(f).0 <= args.len()
             &&& arity(f).1 matches Some(most) ==> args.len() <= most
-            &&& f matches Function::Cast { unit: Some(unit), .. } ==> unit > 0
+            &&& f matches Function::Cast { unit: Some(unit), .. } ==> unit
+                > 0
+            // "`base`: 2, 8, 10, 16."
+            &&& f matches Function::FormatNumber { base, .. } ==> is_base(base)
         },
         Term::Scalar(_, _, params) => each_once(set_names(params)),
         _ => true,
@@ -523,11 +531,27 @@ pub open spec fn is_height(m: Module, height: Map<Text, nat>) -> bool {
             < height[place.plan]
 }
 
+/// "`from` and `to` are times of day, `HH:MM` from `00:00` to `23:59`."
+pub open spec fn is_time_of_day(s: Text) -> bool {
+    &&& s.len() == 5
+    &&& s[2] == ':'
+    &&& two_digits(s[0], s[1]) matches Some(hour) && hour < 24
+    &&& two_digits(s[3], s[4]) matches Some(minute) && minute < 60
+}
+
+/// Whether all hours start and end at one.
+#[verifier::opaque]
+pub open spec fn hours_well(of: Seq<Hours>) -> bool {
+    forall|i: int|
+        0 <= i < of.len() ==> is_time_of_day((#[trigger] of[i]).from) && is_time_of_day(of[i].to)
+}
+
 /// The rules of the alert level.
 pub open spec fn alert_well(m: Module, rule: Alert) -> bool {
     &&& rule.unit is Group <==> rule.group_by.len() > 0
     &&& positive(rule.schedule.snap)
     &&& !(rule.schedule.timing is Stream) ==> rule.schedule.lookback is Some
+    &&& rule.active matches Some(hours) ==> hours_well(hours)
     &&& forall|i: int|
         0 <= i < rule.guardrails.len() ==> ((#[trigger] rule.guardrails[i]).2 matches Some(plan)
             ==> m.plans.contains_key(plan))
