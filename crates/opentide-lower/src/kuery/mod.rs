@@ -8,9 +8,10 @@
 //!
 //! What is proved: the module of a query (`lower`) gives an event of the indices
 //! exactly when the query holds for it, as `meaning` defines that, for every query,
-//! event and answer of the index. A query within another language's (`held`) is
-//! true or false exactly as it holds. `docs/internal/proofs.md` lists what they
-//! trust.
+//! event and answer of the index, where the module is as drafted
+//! (`Lowered::as_drafted`): a query nested deeper than a module can be is one box.
+//! A query within another language's (`held`) is true or false exactly as it
+//! holds. `docs/internal/proofs.md` lists what they trust.
 
 use std::sync::LazyLock;
 
@@ -92,7 +93,7 @@ static PROFILE: LazyLock<Profile> = LazyLock::new(|| {
 });
 
 /// What the language means.
-// Verus cannot read this: std reads the profile when it is first asked for.
+// unproved(library): std reads a profile when it is first asked for
 #[must_use]
 #[verus_verify(external_body)]
 pub fn profile() -> &'static Profile {
@@ -117,6 +118,8 @@ pub struct Context<'c> {
 /// When it does not parse.
 #[verus_spec(r =>
     ensures
+        // It refuses only a text that does not parse or is too long.
+        r matches Err(why) ==> tree_of(source@, context.reader) is None || why is Long,
         tree_of(source@, context.reader) is None ==> r is Err,
         tree_of(source@, context.reader) matches Some(part) ==> {
             &&& source.len() > i32::MAX ==> r == Err::<Lowered, Refused>(Refused::Long)
@@ -162,6 +165,7 @@ fn parsed(source: &str, reader: Reader) -> Result<Option<Part>, Refused> {
 /// for.
 #[verus_spec(r =>
     ensures
+        r matches Err(why) ==> why is Long,
         r matches Ok(it) ==> it.as_drafted && s.named().len() == 0 ==> {
             &&& it.module@.plans.dom().contains("main"@)
             &&& keeps(it.module@.plans["main"@], context, part)

@@ -13,9 +13,11 @@
 //!
 //! What is proved: the module of a query (`lower`) gives an event of the indices
 //! exactly when the query holds for it, as `meaning` defines that, for each product
-//! and for every query, event and answer of the index. A query within one of
-//! ES|QL's (`held`) is true or false exactly as it holds. `docs/internal/proofs.md`
-//! lists what they trust.
+//! and for every query, event and answer of the index, where the module is as
+//! drafted (`Lowered::as_drafted`) and no pattern of it had to be boxed
+//! (`Lowered::unread`): a query nested deeper than a module can be is one box. A
+//! query within one of ES|QL's (`held`) is true or false exactly as it holds.
+//! `docs/internal/proofs.md` lists what they trust.
 
 use std::sync::LazyLock;
 
@@ -150,6 +152,9 @@ const IDLE: &str = "beside a required clause it changes only the score";
 /// When it does not parse, or has no clause.
 #[verus_spec(r =>
     ensures
+        // It refuses only a text that does not parse, has no clause or is too long.
+        r matches Err(why) ==> tree_of(source@, context.dialect) is None || why is Long || why
+            is Empty && tree_of(source@, context.dialect) == Some(None::<Part>),
         tree_of(source@, context.dialect) is None ==> r is Err,
         tree_of(source@, context.dialect) matches Some(part) ==> {
             &&& source.len() > i32::MAX ==> r == Err::<Lowered, Refused>(Refused::Long)
@@ -216,6 +221,7 @@ fn tell(s: &mut Session<'_>, part: &Part, dialect: Dialect) {
 /// for.
 #[verus_spec(r =>
     ensures
+        r matches Err(why) ==> why is Long,
         r matches Ok(it) ==> it.as_drafted && it.unread@.len() == 0 && s.named().len() == 0 ==> {
             &&& it.module@.plans.dom().contains("main"@)
             &&& keeps(it.module@.plans["main"@], context, *part)

@@ -1222,10 +1222,28 @@ pub fn connectives(s: &mut Session<'_>, node: &Node<'_>) {
 
 #[cfg(test)]
 mod tests {
+    use opentide_core::ByteSpan;
     use opentide_lucene::Dialect;
     use opentide_lucene::reading::{Query, read as parse};
 
-    use super::{Is, Node, read};
+    use super::{Is, Node, across, read};
+
+    /// The optional clauses of a list beside a `NOT` are a part of their own, which
+    /// stands from the first of them to the last.
+    #[test]
+    fn some_parts_stand_from_the_first_to_the_last() {
+        let text = "a:1 OR b:2 NOT c:3";
+        let part = parse(text, Dialect::Elastic).unwrap().unwrap();
+        let mut idle = Vec::new();
+        let Is::All(parts) = read(&part, Dialect::Elastic, &mut idle).is else {
+            panic!("{text}: not every one of its parts");
+        };
+        assert_eq!(parts[0].at, ByteSpan::new(0, 10), "{text}");
+        let all = ByteSpan::new(0, parts[1].at.end);
+        assert_eq!(across(&parts), all);
+        assert_eq!(across(&parts[1..]), parts[1].at);
+        assert_eq!(across(&[]), ByteSpan::new(0, 0));
+    }
 
     /// What a list finds, from what each of its clauses does: `None` where none of
     /// them is kept. Lucene's `QueryParserBase.addClause`: `AND` requires the
