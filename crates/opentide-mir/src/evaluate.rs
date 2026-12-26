@@ -47,6 +47,7 @@ use crate::schedule::{Trace, Turn, all_runs, arrived};
 use crate::schedule::{all_started, run_of, runs_of, trace_of};
 use crate::scope::Here;
 use crate::size::check_given;
+use crate::size::hold_lines;
 use crate::source::identities;
 use crate::table::Line;
 #[cfg(verus_keep_ghost)]
@@ -282,6 +283,8 @@ fn of_query(
         Err(_) => return Ok(out),
     };
     look_behind(w.budget, &rows)?;
+    // The rows are copied for the caller while the evaluation still has them.
+    hold_lines(w.budget, &rows)?;
     let one = RaisedAlert {
         at: turn.times.now,
         rows: shown(&rows),

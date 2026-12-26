@@ -456,14 +456,14 @@ pub(crate) fn compare_events(budget: &Budget, of: &Vec<Line>) -> Result<(), Ende
     budget.spend(all_events(of).saturating_mul(others) / 32)
 }
 
-/// What comparing an alert with another costs, 256 of them a step: by its keys,
-/// or by the events of its rows, where `by_events` says so.
+/// What comparing an alert with another reads: its keys, or the events of its
+/// rows, where `by_events` says so.
 #[verus_spec(r =>
     ensures
         r matches Err(why) ==> why == Ended::Lacks(Lacks::Budget) || why == Ended::Lacks(Lacks::Depth),
 )]
 fn alert_weight(of: &Found, by_events: bool) -> Result<u64, Ended> {
-    let mut sum: u64 = if by_events { 128 } else { 0 };
+    let mut sum: u64 = if by_events { 16 } else { 0 };
     if let (true, Some(events)) = (by_events, &of.events) {
         sum = sum.saturating_add(events.many().saturating_mul(8));
     }
@@ -522,7 +522,10 @@ pub(crate) fn compare_alerts(
 ) -> Result<(), Ended> {
     let by_events = matches!(rule.dedup, Some(Dedup::SameEvents(_)));
     let others = (of.len() as u64).saturating_add(past.open.len() as u64);
-    budget.spend(alert_weights(of, by_events)?.saturating_mul(others) / 256)
+    // Comparing two that have one event each takes some 5 ns, and two by their
+    // keys some 40 ns.
+    let each = if by_events { 2048 } else { 192 };
+    budget.spend(alert_weights(of, by_events)?.saturating_mul(others) / each)
 }
 
 /// Takes the steps of comparing the alerts of a run with those that earlier
@@ -562,11 +565,11 @@ pub(crate) fn compare_raised(
         i += 1;
     }
     let many = of.len() as u64;
-    let times = many.saturating_mul(past.known.len() as u64) / 512;
+    let times = many.saturating_mul(past.known.len() as u64) / 256;
     let read = alert_weights(of, by_events)?
         .saturating_mul(lasting)
         .saturating_add(events.saturating_mul(many));
-    budget.spend(times.saturating_add(read / if by_events { 256 } else { 1024 }))
+    budget.spend(times.saturating_add(read / if by_events { 2048 } else { 512 }))
 }
 
 /// Takes the steps of a consumer that reads every event behind these rows: rows
