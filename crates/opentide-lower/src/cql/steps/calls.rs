@@ -1822,3 +1822,51 @@ proof fn lemma_turned(call: Call, depth: nat)
 }
 
 } // verus!
+
+#[cfg(test)]
+mod tests {
+    use opentide_cql::reading::{self, Call, Stage};
+
+    use super::{
+        catalogue_input, catalogue_output, cloned_arg, cloned_call, has_as, parameter_for_field,
+        same_text,
+    };
+
+    fn call(query: &str) -> Call {
+        let (tree, _) = opentide_cql::parser::parse(query);
+        let pipeline = reading::pipeline(query, &tree).expect("a pipeline");
+        match pipeline.steps.into_iter().next().map(|step| step.is) {
+            Some(Stage::Call(call)) => call,
+            other => panic!("no call: {other:?}"),
+        }
+    }
+
+    /// The questions to the catalogue answer of the function what it says of it.
+    #[test]
+    fn the_catalogue_is_asked_of_the_function() {
+        let abs = call("math:abs(x)");
+        assert_eq!(catalogue_output(&abs).as_deref(), Some("_abs"));
+        assert_eq!(catalogue_input(&abs).as_deref(), Some("field"));
+        assert!(has_as(&abs));
+        assert_eq!(
+            parameter_for_field(&call("regex(\"a\")")).as_deref(),
+            Some("field")
+        );
+        let none = call("createEvents(a)");
+        assert_eq!(catalogue_output(&none), None);
+        assert_eq!(parameter_for_field(&none), None);
+        assert!(!has_as(&none));
+    }
+
+    /// Two places read the same when their text is, and a copy is what it copies.
+    #[test]
+    fn places_and_copies() {
+        let query = "join({x}, field=aid, key=aid)";
+        let join = call(query);
+        let at = |name: &str| join.get(name).expect(name).at;
+        assert!(same_text(query, at("field"), at("key")));
+        assert!(!same_text(query, at("field"), join.at));
+        assert_eq!(cloned_call(&join), join);
+        assert_eq!(&cloned_arg(&join.args[0].1), &join.args[0].1);
+    }
+}
