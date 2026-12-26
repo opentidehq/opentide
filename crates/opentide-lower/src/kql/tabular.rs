@@ -325,7 +325,8 @@ impl Kql<'_> {
                     let term = term.again();
                     Self::not_a_table(name, term)
                 }
-                // An `as` in a stage that is a box: nobody made its rows.
+                // An `as` whose rows are not made: its stage is a box, or an
+                // argument written after this one is made first.
                 None => self.no_table(name, at),
             },
             Stands::Let(one) => match &one.of {

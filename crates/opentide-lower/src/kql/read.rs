@@ -1,9 +1,8 @@
 //! The parser's tree read as a [`tree::Query`]: parentheses dropped, the chains
 //! of one connective in one list, options read, and each name bound. A `let` sees
 //! the names before it, a function's body its parameters and its own `let`s, and
-//! `as X` is seen by the later stages of its pipeline and by what is inside them.
-//! Kusto binds `as X` in the whole statement: a later leg of a `union` around the
-//! pipeline reads it too, and here it does not (#5243).
+//! `as X` is seen to the end of its statement, also by other pipelines, wherever
+//! a table may stand.
 //!
 //! Verus: out of scope (rule 4): it reads `rowan` trees
 
@@ -617,9 +616,11 @@ impl Reader<'_> {
     fn call(&mut self, of: &ast::FunctionCall) -> Option<tree::Call> {
         let name = name_of(&of.name()?);
         let stands = self.reach.find(&name).clone();
-        let of_table = stands
-            .function()
-            .is_some_and(|(_, of)| of.takes.iter().any(|one| one.is_table));
+        // Nobody knows what a function of the workspace takes.
+        let of_table = match stands.function() {
+            Some((_, of)) => of.takes.iter().any(|one| one.is_table),
+            None => self.catalog.function(&name).is_none(),
+        };
         let args = of
             .arguments()
             .map(|a| self.argument(&a, of_table))
@@ -638,7 +639,7 @@ impl Reader<'_> {
         })
     }
 
-    /// An argument, of a function that takes a table or none.
+    /// An argument, of a function that may take a table or takes none.
     fn argument(&mut self, of: &ast::Argument, of_table: bool) -> tree::Argument {
         match of {
             ast::Argument::Expr(value) if of_table => tree::Argument::Of(self.expr_or_rows(value)),
@@ -720,7 +721,7 @@ impl Reader<'_> {
             },
             P::SearchSource(of) => Primary::Search(self.search(of)),
             P::ScalarSource(of) => match of.expr() {
-                Some(value) => Primary::Value(self.expr_or_rows(&value)),
+                Some(value) => Primary::Value(self.expr(&value)),
                 None => no_table("a value"),
             },
         }
@@ -1038,8 +1039,10 @@ impl Reader<'_> {
         let (aggs, keys): (Vec<ast::ColumnItem>, Vec<ast::ColumnItem>) = of
             .column_items()
             .partition(|i| by.is_none_or(|by| i.syntax().text_range().start() < by));
-        let aggs = self.items(aggs.into_iter());
+        // Kusto reads the keys first: what an `as` in an aggregate names is not
+        // known in them, and what one in a key names is known in the aggregates.
         let keys = self.items(keys.into_iter());
+        let aggs = self.items(aggs.into_iter());
         if several_columns(&aggs) || several_columns(&keys) {
             unlowered("summarize", Keeps::Any)
         } else {
