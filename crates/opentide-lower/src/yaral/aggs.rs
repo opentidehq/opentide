@@ -337,6 +337,8 @@ impl Lowering<'_, '_> {
     /// Whether an expression calls a function of many rows.
     // unproved(pending #5246)
     pub(super) fn aggregates_in(expr: &Part) -> bool {
-        walk(expr).into_iter().any(|p| matches!(&p.is, Kind::Call(c) if AGGREGATES.contains(&c.name.as_str())))
+        walk(expr)
+            .into_iter()
+            .any(|p| matches!(&p.is, Kind::Call(c) if AGGREGATES.contains(&c.name.as_str())))
     }
 }

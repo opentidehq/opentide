@@ -648,7 +648,9 @@ impl Lowering<'_, '_> {
 
     // unproved(pending #5246)
     pub(super) fn has_quantifier(expr: &Part) -> bool {
-        walk(expr).into_iter().any(|p| matches!(p.is, Kind::Each(..)))
+        walk(expr)
+            .into_iter()
+            .any(|p| matches!(p.is, Kind::Each(..)))
     }
 
     /// Whether an `any` or `all` in a test is not one the test itself reads: it
@@ -657,20 +659,23 @@ impl Lowering<'_, '_> {
     /// A quantifier around this test would then say something else.
     // unproved(pending #5246)
     fn quantified_inside(expr: &Part) -> bool {
-        walk(expr).into_iter().enumerate().any(|(n, part)| match &part.is {
-            Kind::Call(call) if AGGREGATES.contains(&call.name.as_str()) => {
-                Self::has_quantifier(part)
-            }
-            // The first part is the test itself.
-            Kind::And(_)
-            | Kind::Or(_)
-            | Kind::Not(_)
-            | Kind::Compare(..)
-            | Kind::In(..)
-            | Kind::Of(..) => n > 0 && Self::has_quantifier(part),
-            Kind::If(of) => of.first().is_some_and(Self::has_quantifier),
-            _ => false,
-        })
+        walk(expr)
+            .into_iter()
+            .enumerate()
+            .any(|(n, part)| match &part.is {
+                Kind::Call(call) if AGGREGATES.contains(&call.name.as_str()) => {
+                    Self::has_quantifier(part)
+                }
+                // The first part is the test itself.
+                Kind::And(_)
+                | Kind::Or(_)
+                | Kind::Not(_)
+                | Kind::Compare(..)
+                | Kind::In(..)
+                | Kind::Of(..) => n > 0 && Self::has_quantifier(part),
+                Kind::If(of) => of.first().is_some_and(Self::has_quantifier),
+                _ => false,
+            })
     }
 }
 
