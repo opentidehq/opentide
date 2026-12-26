@@ -4,7 +4,9 @@
 //! is it with its sides the other way round, and [`compared_terms`] makes of two
 //! terms what [`meaning::compared`](super::meaning::compared) says of their
 //! values. [`matched`] and [`regexed`] are a `/regex/` test, [`text_term`] a
-//! text with the reading that is taken.
+//! text with the reading that is taken, and [`listed_in`] an `in` of a list or of
+//! a data table's column, as [`meaning::contained`](super::meaning::contained)
+//! says it.
 //!
 //! Left out of the theorems:
 //! - `<`, `<=`, `>` and `>=` between texts where the case is folded (`nocase`,
@@ -15,7 +17,9 @@
 //! Verus: pending #5246
 use opentide_core::ByteSpan;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::canonical::get;
+use opentide_mir::json;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::canonical::{get, member};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::{Env, Fate, Scope, Stop, each as each_fate, taken, taken_if};
 #[cfg(verus_keep_ghost)]
@@ -23,18 +27,23 @@ use opentide_semantics::form;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::json as formal;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::meaning::World;
+use opentide_semantics::keys as keyed;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::meaning::{World, sets};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::spelled::{lemma_pred, nth_term};
+use opentide_semantics::nodes::stored;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::spelled::{lemma_open_pred, lemma_pred, nth_term};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::test::{compare, compared_with, on_texts, test};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::truth::any as some_true;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{
-    Key, Order, Text, Value, key_lists, key_maps, keys, one, texts, turned,
+    Key, Order, Record, Text, Value, column as column_of_value, key_lists, key_maps, keys, one,
+    texts, turned, two_to,
 };
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::words::Word as _;
@@ -51,20 +60,31 @@ use super::funcs::string_of;
 use super::kinds::{pattern_case, unknown};
 use super::kinds::Typed;
 use super::{Ctx, Lowering};
-use crate::form::{Choice, Constant, Op, Predicate, Term, Unknown, Value as _, list, object, text};
+use crate::form::{
+    Agg, Aggregate, Choice, Constant, Keys, Op, Plan, Predicate, Term, Unknown, Value as _, list,
+    object, text,
+};
 use crate::form::Via;
 #[cfg(verus_keep_ghost)]
 use crate::made::{
-    Reads as _, case_says, compares, each, lemma_dressed_term, lemma_plain_options, lemma_test,
-    op_says, put_in, says, says_term,
+    Reads as _, case_says, compares, dressed, each, each_pair, lemma_absent, lemma_dressed,
+    lemma_dressed_plan, lemma_dressed_term, lemma_plain_options, lemma_test, lemma_there,
+    lemma_usual, nodes::{aggregate_json, is_node, lemma_reference_says, says_aggregate}, op_says,
+    put_in, says, says_plan, says_term, written,
 };
 #[cfg(verus_keep_ghost)]
 use crate::told::fields::lemma_open_term_taken;
 #[cfg(verus_keep_ghost)]
+use crate::told::lookup::{
+    counts, counts_rows, lemma_count_aggregate, lemma_group_of_all, lemma_one_set,
+    lemma_passing_rows, lemma_scalar_count, lemma_scalar_with, lemma_some_passed, passed, rows_are,
+    rows_of,
+};
+#[cfg(verus_keep_ghost)]
 use crate::told::{alike, gives, lemma_each, lemma_plain_gives, second, tells, true_when, worth};
 #[cfg(verus_keep_ghost)]
 use crate::words;
-use crate::words::{As, Case, Dialect, Span, Truth};
+use crate::words::{As, Case, Dialect, OnEmpty, Span, Truth};
 
 /// What a comparison's operator is, with its sense.
 #[verus_verify]
@@ -1420,6 +1440,830 @@ proof fn lemma_compare_regex(
 
 } // verus!
 
+verus! {
+
+/// Whether a part is the list, or the data table's column, that these name.
+pub open spec fn refers(right: Kind, table: Text, column: Text, listed_only: bool) -> bool {
+    match right {
+        Kind::List(name) => name@ == table && column == "value"@ && listed_only,
+        Kind::Column(name, col) => name@ == table && col@ == column && !listed_only,
+        _ => false,
+    }
+}
+
+/// The operator of the meaning that an operator of `in` is.
+spec fn item_operator(op: Op) -> means::Op {
+    match op {
+        Op::Eq(_) => means::Op::Eq,
+        Op::Cidr => means::Op::Cidr,
+        _ => meaning::regex(),
+    }
+}
+
+/// An operator that `in` asks: `=`, a network or a `/regex/`.
+spec fn of_in(op: Op) -> bool {
+    ||| op is Eq
+    ||| op is Cidr
+    ||| op matches Op::Regex(_, dialect, flags, span) && dialect == Dialect::Re2 && flags@.len() == 0
+        && span == Span::Part
+}
+
+/// The case that an operator reads as.
+spec fn operator_case(op: Op, e: Env, case: words::Case) -> bool {
+    forall|c: means::Choice<words::Case>| #[trigger] case_says(op, c) ==> taken(e, c) == case
+}
+
+/// One of several predicates tells what the one that is taken tells.
+proof fn lemma_open_among(
+    w: World,
+    open: means::Open<means::Predicate>,
+    at: Scope,
+    hold: Seq<bool>,
+)
+    requires
+        open.candidates matches Some(of) && of.len() == hold.len() && of.len() > 0 && forall|i: int|
+            0 <= i < of.len() ==> tells(w, #[trigger] of[i], at, hold[i]),
+    ensures
+        tells(
+            w,
+            means::Predicate::Open(open),
+            at,
+            hold[if (w.env.opened)(open.id).nth < hold.len() {
+                (w.env.opened)(open.id).nth as int
+            } else {
+                0
+            }],
+        ),
+{
+    reveal(tells);
+    broadcast use lemma_open_pred;
+
+    let of = open.candidates->0;
+    let n = if (w.env.opened)(open.id).nth < of.len() {
+        (w.env.opened)(open.id).nth as int
+    } else {
+        0
+    };
+    assert(tells(w, of[n], at, hold[n]));
+    assert forall|here: Scope| #[trigger] alike(here, at) implies (opentide_semantics::meaning::pred(
+        w,
+        means::Predicate::Open(open),
+        here,
+    ) matches Ok(t) && (t is True <==> hold[n])) by {
+        assert(opentide_semantics::meaning::pred(w, means::Predicate::Open(open), here)
+            == opentide_semantics::meaning::pred(w, of[n], here));
+    }
+}
+
+/// A test with nothing put on it is [`meaning::passes`].
+proof fn lemma_item_test(
+    q: meaning::Asked,
+    t: means::Test,
+    op: means::Op,
+    case: words::Case,
+    v: Value,
+    item: Value,
+)
+    requires
+        t.op == op,
+        op is Eq || op is Cidr || op == meaning::regex(),
+        taken(q.world.env, t.case) == case,
+        t.matches == means::Choice::Set(words::Quantor::Any),
+        t.elements == means::Choice::Set(words::Elements::Any),
+        t.convert is None,
+        t.negated == means::Choice::Set(false),
+        t.missing == means::Choice::Set(Truth::False),
+        t.both_missing == means::Choice::Set(Truth::False),
+    ensures
+        (test(q.world.env, q.world.module.tokenizers, t, v, seq![item]) is True) == meaning::passes(
+            q,
+            op,
+            case,
+            v,
+            item,
+            Truth::False,
+            None,
+        ),
+{
+    hide(compare);
+    let e = q.world.env;
+    let own = q.world.module.tokenizers;
+    let none = Map::<Text, Text>::empty();
+    let p = passing(op, case, v, Truth::False, None);
+    let given = seq![item];
+    assert forall|x: Value, y: Value| #[trigger]
+        compare(e, own, t, x, y) == compare(e, none, p, x, y) by {
+        if op is Eq {
+            lemma_compare_same(e, own, none, t, p, x, y);
+        } else if op is Cidr {
+            lemma_compare_network(e, own, none, t, p, x, y);
+        } else {
+            lemma_compare_regex(e, own, none, t, p, x, y);
+        }
+    }
+    let of = compared_with(given, words::Elements::Any);
+    lemma_outcome_same(e, own, none, t, p, one(v), of);
+    lemma_spelled(e, own, t, v, given);
+    lemma_spelled(e, none, p, v, given);
+}
+
+/// Nor a network.
+proof fn lemma_compare_network(
+    e: Env,
+    own: Map<Text, Text>,
+    other: Map<Text, Text>,
+    t: means::Test,
+    p: means::Test,
+    x: Value,
+    y: Value,
+)
+    requires
+        t.op is Cidr,
+        p.op is Cidr,
+    ensures
+        compare(e, own, t, x, y) == compare(e, other, p, x, y),
+{
+}
+
+/// A value and the one it stands for meet the same.
+proof fn lemma_meets_one(
+    q: meaning::Asked,
+    within: Within,
+    listed_only: bool,
+    nocase: bool,
+    case: words::Case,
+    v: Value,
+    item: Value,
+)
+    ensures
+        meaning::meets(q, within, listed_only, nocase, case, v, one(item)) == meaning::meets(
+            q,
+            within,
+            listed_only,
+            nocase,
+            case,
+            v,
+            item,
+        ),
+{
+    opentide_semantics::value::lemma_one_is_settled(item);
+    assert forall|op: means::Op, c: words::Case| #[trigger]
+        meaning::passes(q, op, c, v, one(item), Truth::False, None) == meaning::passes(
+            q,
+            op,
+            c,
+            v,
+            item,
+            Truth::False,
+            None,
+        ) by {
+        lemma_passes_one(q, op, c, v, item);
+    }
+}
+
+proof fn lemma_passes_one(q: meaning::Asked, op: means::Op, case: words::Case, v: Value, item: Value)
+    ensures
+        meaning::passes(q, op, case, v, one(item), Truth::False, None) == meaning::passes(
+            q,
+            op,
+            case,
+            v,
+            item,
+            Truth::False,
+            None,
+        ),
+{
+    hide(compare);
+    opentide_semantics::value::lemma_one_is_settled(item);
+    let e = q.world.env;
+    let none = Map::<Text, Text>::empty();
+    let p = passing(op, case, v, Truth::False, None);
+    let each = |u: Value|
+        match one(u) {
+            Value::List(items) => if items.len() == 0 {
+                seq![Value::Missing]
+            } else {
+                items
+            },
+            u => seq![u],
+        };
+    assert(seq![one(item)].map_values(each) =~= seq![item].map_values(each));
+    assert(compared_with(seq![one(item)], words::Elements::Any) =~= compared_with(
+        seq![item],
+        words::Elements::Any,
+    ));
+    lemma_spelled(e, none, p, v, seq![item]);
+    lemma_spelled(e, none, p, v, seq![one(item)]);
+}
+
+} // verus!
+
+/// A test of one value with another, with nothing put on it.
+#[verus_spec(r =>
+    ensures
+        of_in(op) ==> forall|q: meaning::Asked, at: Scope, v: Value, item: Value, c: words::Case|
+            #![trigger worth(q.world, of, at, v), worth(q.world, value, at, item), operator_case(op, q.world.env, c)]
+            worth(q.world, of, at, v) && worth(q.world, value, at, item) && operator_case(op, q.world.env, c)
+                ==> true_when(q.world, r, at, meaning::passes(q, item_operator(op), c, v, item, Truth::False, None)),
+)]
+fn item_test(of: Term, op: Op, value: Term) -> Predicate {
+    proof_decl! { let ghost (tested, asked, against) = (of, op, value); }
+    let values = vec![value];
+    proof_decl! { let ghost given = values@; }
+    let r = Predicate::test(of, op, values, Truth::False);
+    proof! {
+        reveal_strlit("");
+        assert(given =~= seq![against]);
+        if of_in(asked) {
+            assert forall|q: meaning::Asked, at: Scope, v: Value, item: Value, c: words::Case|
+                #![trigger worth(q.world, tested, at, v), worth(q.world, against, at, item), operator_case(asked, q.world.env, c)]
+                worth(q.world, tested, at, v) && worth(q.world, against, at, item) && operator_case(asked, q.world.env, c)
+                    implies true_when(q.world, r, at, meaning::passes(q, item_operator(asked), c, v, item, Truth::False, None)) by {
+                let w = q.world;
+                let holds = meaning::passes(q, item_operator(asked), c, v, item, Truth::False, None);
+                assert forall|p: means::Predicate| #[trigger] says(r.formal(), p) implies tells(w, p, at, holds) by {
+                    Truth::False.lemma_reads();
+                    lemma_usual(r.formal(), tested.formal(), asked, each(seq![against]), Truth::False.formal(), p);
+                    let t = p->Test_0;
+                    assert(each(seq![against])->List_0[0] == against.formal());
+                    assert(says_term(against.formal(), t.values[0]));
+                    assert(t.values.len() == 1);
+                    assert(gives(w, t.test, at, v));
+                    assert forall|i: int| 0 <= i < 1 implies gives(w, #[trigger] t.values[i], at, seq![item][i]) by {}
+                    lemma_test_reads(w, t, at, v, seq![item]);
+                    assert(t.op == item_operator(asked)) by {
+                        if let Op::Regex(_, dialect, flags, span) = asked {
+                            Dialect::Re2.lemma_reads();
+                            Span::Part.lemma_reads();
+                            assert(t.op matches means::Op::Regex(_, f, _) && f =~= Seq::<char>::empty());
+                        }
+                    }
+                    assert(case_says(asked, t.case));
+                    lemma_item_test(q, t, item_operator(asked), c, v, item);
+                }
+            }
+        }
+    }
+    r
+}
+
+/// Whether a value meets a row's: `=`, a network or a `/regex/`, and, of a data
+/// table's column with neither word, one of the three, which is open.
+#[verus_spec(r =>
+    ensures
+        why.name() == "yaral:column_type"@ ==> forall|q: meaning::Asked, at: Scope, v: Value, it: Value, nocase: bool, c: words::Case|
+            #![trigger worth(q.world, given, at, v), worth(q.world, item, at, it), meaning::meets(q, within, listed_only, nocase, c, v, it)]
+            worth(q.world, given, at, v) && worth(q.world, item, at, it)
+                && reads_case(case_json(case), q.world.env, c)
+                && reads_case(Some(loose.formal()), q.world.env, meaning::case_of(q, nocase, None))
+                ==> true_when(q.world, r, at, meaning::meets(q, within, listed_only, nocase, c, v, it)),
+)]
+#[expect(clippy::too_many_arguments, reason = "the terms, the cases and the place")]
+fn met_by(
+    within: Within,
+    listed_only: bool,
+    case: Option<Choice<Case>>,
+    loose: Choice<Case>,
+    given: Term,
+    item: Term,
+    why: &Unknown,
+    place: ByteSpan,
+    via: &[Via],
+) -> Predicate {
+    proof_decl! { let ghost (of, against, folding, lax) = (given, item, case, loose); }
+    match within {
+        Within::Cidr => {
+            let r = item_test(given, Op::Cidr, item);
+            proof! {
+                assert forall|q: meaning::Asked, at: Scope, v: Value, it: Value, nocase: bool, c: words::Case|
+                    #![trigger worth(q.world, of, at, v), worth(q.world, against, at, it), meaning::meets(q, within, listed_only, nocase, c, v, it)]
+                    worth(q.world, of, at, v) && worth(q.world, against, at, it)
+                        implies true_when(q.world, r, at, meaning::meets(q, within, listed_only, nocase, c, v, it)) by {
+                    assert(operator_case(Op::Cidr, q.world.env, words::Case::Exact));
+                }
+            }
+            r
+        }
+        Within::Regex => {
+            let test = Op::Regex(loose, Dialect::Re2, "", Span::Part);
+            proof_decl! { let ghost asked = test; }
+            let r = item_test(given, test, item);
+            proof! {
+                reveal_strlit("");
+                assert forall|q: meaning::Asked, at: Scope, v: Value, it: Value, nocase: bool, c: words::Case|
+                    #![trigger worth(q.world, of, at, v), worth(q.world, against, at, it), meaning::meets(q, within, listed_only, nocase, c, v, it)]
+                    worth(q.world, of, at, v) && worth(q.world, against, at, it)
+                        && reads_case(Some(lax.formal()), q.world.env, meaning::case_of(q, nocase, None))
+                        implies true_when(q.world, r, at, meaning::meets(q, within, listed_only, nocase, c, v, it)) by {
+                    assert(operator_case(asked, q.world.env, meaning::case_of(q, nocase, None)));
+                }
+            }
+            r
+        }
+        Within::Plain => {
+            if listed_only {
+                let equality = Op::Eq(case);
+                proof_decl! { let ghost equal_op = equality; }
+                let r = item_test(given, equality, item);
+                proof! {
+                    assert forall|q: meaning::Asked, at: Scope, v: Value, it: Value, nocase: bool, c: words::Case|
+                        #![trigger worth(q.world, of, at, v), worth(q.world, against, at, it), meaning::meets(q, within, listed_only, nocase, c, v, it)]
+                        worth(q.world, of, at, v) && worth(q.world, against, at, it)
+                            && reads_case(case_json(folding), q.world.env, c)
+                            implies true_when(q.world, r, at, meaning::meets(q, within, listed_only, nocase, c, v, it)) by {
+                        assert(operator_case(equal_op, q.world.env, c));
+                    }
+                }
+                r
+            } else {
+                any_of_three(case, loose, given, item, why, place, via)
+            }
+        }
+    }
+}
+
+/// A data table's column with neither `cidr` nor `regex`: which of `=`, a
+/// network and a `/regex/` it is asked with is open.
+#[verus_spec(r =>
+    ensures
+        why.name() == "yaral:column_type"@ ==> forall|q: meaning::Asked, at: Scope, v: Value, it: Value, nocase: bool, c: words::Case|
+            #![trigger worth(q.world, given, at, v), worth(q.world, item, at, it), meaning::meets(q, Within::Plain, false, nocase, c, v, it)]
+            worth(q.world, given, at, v) && worth(q.world, item, at, it)
+                && reads_case(case_json(case), q.world.env, c)
+                && reads_case(Some(loose.formal()), q.world.env, meaning::case_of(q, nocase, None))
+                ==> true_when(q.world, r, at, meaning::meets(q, Within::Plain, false, nocase, c, v, it)),
+)]
+fn any_of_three(
+    case: Option<Choice<Case>>,
+    loose: Choice<Case>,
+    given: Term,
+    item: Term,
+    why: &Unknown,
+    place: ByteSpan,
+    via: &[Via],
+) -> Predicate {
+    proof_decl! { let ghost (of, against, folding, lax) = (given, item, case, loose); }
+    let equality = Op::Eq(case);
+    proof_decl! { let ghost equal_op = equality; }
+    let (first_given, first_item) = (given.again(), item.again());
+    let (second_given, second_item) = (given.again(), item.again());
+    proof_decl! {
+        let ghost copies = (first_given, first_item, second_given, second_item);
+    }
+    let equal = item_test(first_given, equality, first_item);
+    let network = item_test(second_given, Op::Cidr, second_item);
+    let regex = Op::Regex(loose, Dialect::Re2, "", Span::Part);
+    proof_decl! { let ghost regex_op = regex; }
+    let pattern = item_test(given, regex, item);
+    proof_decl! { let ghost bare = seq![equal, network, pattern]; }
+    let tests = vec![
+        equal.at(place, via),
+        network.at(place, via),
+        pattern.at(place, via),
+    ];
+    proof_decl! { let ghost placed = tests@; }
+    let r = Predicate::one_of(why, tests);
+    proof! {
+        reveal_strlit("");
+        if why.name() == "yaral:column_type"@ {
+            assert forall|q: meaning::Asked, at: Scope, v: Value, it: Value, nocase: bool, c: words::Case|
+                #![trigger worth(q.world, of, at, v), worth(q.world, against, at, it), meaning::meets(q, Within::Plain, false, nocase, c, v, it)]
+                worth(q.world, of, at, v) && worth(q.world, against, at, it)
+                    && reads_case(case_json(folding), q.world.env, c)
+                    && reads_case(Some(lax.formal()), q.world.env, meaning::case_of(q, nocase, None))
+                    implies true_when(q.world, r, at, meaning::meets(q, Within::Plain, false, nocase, c, v, it)) by {
+                let w = q.world;
+                let looser = meaning::case_of(q, nocase, None);
+                assert(operator_case(equal_op, w.env, c));
+                assert(operator_case(Op::Cidr, w.env, words::Case::Exact));
+                assert(operator_case(regex_op, w.env, looser));
+                let hold = seq![
+                    meaning::equals(q, c, v, it),
+                    meaning::passes(q, means::Op::Cidr, words::Case::Exact, v, it, Truth::False, None),
+                    meaning::passes(q, meaning::regex(), looser, v, it, Truth::False, None),
+                ];
+                assert(worth(w, copies.0, at, v) && worth(w, copies.1, at, it));
+                assert(worth(w, copies.2, at, v) && worth(w, copies.3, at, it));
+                assert(true_when(w, bare[0], at, hold[0]));
+                assert(true_when(w, bare[1], at, hold[1]));
+                assert(true_when(w, bare[2], at, hold[2]));
+                assert forall|p: means::Predicate| #[trigger] says(r.formal(), p) implies tells(
+                    w,
+                    p,
+                    at,
+                    meaning::meets(q, Within::Plain, false, nocase, c, v, it),
+                ) by {
+                    let open = p->Open_0;
+                    let parts = open.candidates->0;
+                    assert forall|i: int| 0 <= i < parts.len() implies tells(w, #[trigger] parts[i], at, hold[i]) by {
+                        assert(says(placed[i].formal(), parts[i]));
+                        lemma_dressed(placed[i].formal(), bare[i].formal(), parts[i]);
+                    }
+                    lemma_open_among(w, open, at, hold);
+                }
+            }
+        }
+    }
+    r
+}
+
+/// The count of the rows of a plan, in the column `n`, which is 0 of none.
+#[verus_spec(r =>
+    ensures
+        forall|p: means::Plan| #[trigger] says_plan(r.formal(), p) ==> counts(p) && says_plan(rows.formal(), *p->Group_input),
+)]
+fn counting(rows: Plan, place: ByteSpan, via: &[Via]) -> Plan {
+    proof_decl! { let ghost input = rows.formal(); }
+    let count = Aggregate::new("n", Agg::Rows);
+    proof_decl! { let ghost made = count.formal(); }
+    let count = count.at(place, via);
+    proof_decl! { let ghost placed = count.formal(); }
+    let aggs = vec![count];
+    proof_decl! { let ghost listed_aggs = aggs@; }
+    let grouped = rows.group(Keys::None, aggs, OnEmpty::Row);
+    proof_decl! { let ghost node = grouped.formal(); }
+    let r = grouped.at(place, via);
+    proof! {
+        let on = OnEmpty::Row;
+        on.lemma_reads();
+        let members = seq![
+            ("input"@, input),
+            ("keys"@, formal::Json::List(Seq::empty())),
+            ("aggs"@, formal::Json::List(seq![placed])),
+            ("on_empty"@, on.formal()),
+        ];
+        let none = Seq::<(String, Term)>::empty();
+        assert(each_pair(none)->List_0 =~= Seq::<formal::Json>::empty());
+        assert(each(listed_aggs)->List_0 =~= seq![placed]);
+        assert(seq![("input"@, input), ("keys"@, each_pair(none))] + Seq::<(Seq<char>, formal::Json)>::empty()
+            + seq![("aggs"@, each(listed_aggs))] + seq![("on_empty"@, on.formal())] =~= members);
+        assert(is_node(node, "group"@, members));
+        assert forall|p: means::Plan| #[trigger] says_plan(r.formal(), p) implies counts(p) && says_plan(input, *p->Group_input) by {
+            lemma_dressed_plan(r.formal(), node, p);
+            lemma_group_of_all(node, input, placed, on.formal(), p);
+            lemma_rows_aggregate(made, placed, p->Group_aggs[0]);
+        }
+    }
+    r
+}
+
+verus! {
+
+/// What counts the rows is read as that, wherever it is written.
+proof fn lemma_rows_aggregate(made: formal::Json, placed: formal::Json, a: means::Aggregate)
+    requires
+        made == aggregate_json("n"@, Agg::Rows),
+        dressed(placed, made),
+        says_aggregate(placed, a),
+    ensures
+        counts_rows(a),
+{
+    reveal_strlit("name");
+    reveal_strlit("agg");
+    reveal_strlit("of");
+    reveal_strlit("where");
+    reveal_strlit("estimate");
+    reveal_strlit("at");
+    reveal_strlit("via");
+    reveal_strlit("written");
+    let of = seq![("name"@, formal::Json::Str("n"@)), ("agg"@, formal::Json::Str("count"@))];
+    assert(made->Object_0 =~= of);
+    lemma_absent(of);
+    lemma_there(of, 0);
+    lemma_there(of, 1);
+    assert(get(made, "of"@) is None);
+    assert(get(made, "where"@) is None);
+    assert(get(made, "estimate"@) is None);
+    lemma_count_aggregate(placed, a);
+}
+
+/// A `reference` is read as the table it names.
+proof fn lemma_reference(j: formal::Json, name: Text, columns: formal::Json, p: means::Plan)
+    requires
+        is_node(j, "reference"@, seq![("name"@, formal::Json::Str(name)), ("columns"@, columns)]),
+        says_plan(j, p),
+    ensures
+        p matches means::Plan::Reference { name: of, .. } && of == name,
+{
+    reveal_strlit("node");
+    reveal_strlit("name");
+    reveal_strlit("columns");
+    reveal_strlit("reference");
+    let of = seq![
+        ("node"@, formal::Json::Str("reference"@)),
+        ("name"@, formal::Json::Str(name)),
+        ("columns"@, columns),
+    ];
+    assert(seq![("node"@, formal::Json::Str("reference"@))] + seq![
+        ("name"@, formal::Json::Str(name)),
+        ("columns"@, columns),
+    ] =~= of);
+    lemma_there(of, 0);
+    lemma_there(of, 1);
+    assert(get(j, "node"@) == member(of, "node"@));
+    assert(get(j, "name"@) == member(of, "name"@));
+    lemma_reference_says(j, p);
+}
+
+/// Some row of the table that `in` names meets the value exactly when
+/// [`meaning::contained`] holds.
+proof fn lemma_contained(
+    q: meaning::Asked,
+    within: Within,
+    listed_only: bool,
+    nocase: bool,
+    case: words::Case,
+    v: Value,
+    right: Kind,
+    table: Text,
+    col: Text,
+)
+    requires
+        refers(right, table, col, listed_only),
+    ensures
+        meaning::contained(q, within, nocase, case, v, right) == meaning::some_row_meets(
+            q,
+            within,
+            listed_only,
+            nocase,
+            case,
+            v,
+            table,
+            col,
+        ),
+{
+}
+
+/// A power of two is above nothing.
+proof fn lemma_two_to(n: nat)
+    ensures
+        two_to(n) > 0,
+    decreases n,
+{
+    if n > 0 {
+        lemma_two_to((n - 1) as nat);
+    }
+}
+
+/// A count is above 0 where it is not 0.
+proof fn lemma_above_zero(w: World, t: means::Test, n: nat)
+    requires
+        t.op == means::Op::Gt,
+        t.case == means::Choice::Set(words::Case::Exact),
+        t.matches == means::Choice::Set(words::Quantor::Any),
+        t.elements == means::Choice::Set(words::Elements::Any),
+        t.convert is None,
+        t.negated == means::Choice::Set(false),
+        t.missing == means::Choice::Set(Truth::False),
+        t.both_missing == means::Choice::Set(Truth::False),
+    ensures
+        (test(w.env, w.module.tokenizers, t, Value::Int(n as int), seq![Value::Int(0)]) is True) == (
+        n > 0),
+{
+    let e = w.env;
+    let own = w.module.tokenizers;
+    let given = seq![Value::Int(0)];
+    let of = compared_with(given, words::Elements::Any);
+    reveal_with_fuel(Seq::flatten, 2);
+    reveal_with_fuel(one, 2);
+    assert(of =~= seq![Value::Int(0)]) by {
+        assert(given.len() == 1);
+    }
+    let big = two_to(1074);
+    lemma_two_to(1074);
+    assert(n * big > 0 <==> n > 0) by (nonlinear_arith)
+        requires
+            big > 0,
+            n >= 0,
+    ;
+    assert(0int * big == 0);
+    let said = compare(e, own, t, Value::Int(n as int), Value::Int(0));
+    assert(said is True <==> n > 0);
+    let each = of.map_values(|v: Value| compare(e, own, t, Value::Int(n as int), v));
+    assert(each =~= seq![said]);
+    assert(each.contains(each[0]));
+    assert(beside(e, own, t, of)(Value::Int(n as int)) == some_true(each));
+    lemma_spelled(e, own, t, Value::Int(n as int), given);
+}
+
+/// What a term has in one place it has wherever the same can be read.
+proof fn lemma_gives_alike(w: World, x: means::Term, a: Scope, b: Scope, v: Value)
+    requires
+        gives(w, x, a, v),
+        alike(b, a),
+    ensures
+        gives(w, x, b, v),
+{
+    reveal(gives);
+    assert forall|here: Scope| #[trigger] alike(here, b) implies (opentide_semantics::meaning::term(
+        w,
+        x,
+        here,
+    ) matches Ok(u) && u == v) by {
+        assert(alike(here, a));
+    }
+}
+
+/// A parameter has what is passed in under its name.
+proof fn lemma_param_passed(w: World, x: means::Term, at: Scope, name: Text, own: Value)
+    requires
+        x == means::Term::Param(name),
+        at.params.contains_pair(name, own),
+    ensures
+        gives(w, x, at, own),
+{
+    reveal(opentide_semantics::meaning::term);
+    reveal(gives);
+}
+
+} // verus!
+
+/// `v in %list` and `v in %table.column`: whether some row of the table meets
+/// the value, which the rows are counted for.
+#[verus_spec(r =>
+    ensures
+        why.name() == "yaral:column_type"@ ==> forall|q: meaning::Asked, at: Scope, v: Value, nocase: bool, c: words::Case, right: Kind|
+            #![trigger worth(q.world, tested, at, v), meaning::contained(q, within, nocase, c, v, right)]
+            worth(q.world, tested, at, v) && reads_case(case_json(case), q.world.env, c)
+                && reads_case(Some(loose.formal()), q.world.env, meaning::case_of(q, nocase, None))
+                && refers(right, table@, column@, listed_only)
+                ==> true_when(q.world, r, at, meaning::contained(q, within, nocase, c, v, right)),
+)]
+#[expect(clippy::too_many_arguments, reason = "the table, the terms, the cases and the place")]
+fn listed_in(
+    table: &str,
+    column: &str,
+    listed_only: bool,
+    within: Within,
+    case: Option<Choice<Case>>,
+    loose: Choice<Case>,
+    tested: Term,
+    why: &Unknown,
+    place: ByteSpan,
+    via: &[Via],
+) -> Predicate {
+    proof_decl! { let ghost (passed_in, folding, lax) = (tested, case, loose); }
+    let item = Term::field(column, None);
+    proof_decl! { let ghost field = item; }
+    let item = item.at(place, via);
+    proof_decl! { let ghost placed_item = item; }
+    let given = Term::param("v");
+    proof_decl! { let ghost param = given; }
+    let given = given.at(place, via);
+    proof_decl! { let ghost placed_given = given; }
+    let same = met_by(within, listed_only, case, loose, given, item, why, place, via);
+    proof_decl! { let ghost met = same; }
+    let meets = same.at(place, via);
+    proof_decl! { let ghost condition_of = meets; }
+    let columns = vec![column.to_owned()];
+    proof_decl! { let ghost named_columns = columns@; }
+    let rows = Plan::reference(table, columns);
+    proof_decl! { let ghost bare = rows.formal(); }
+    let rows = rows.at(place, via);
+    proof_decl! { let ghost reference = rows.formal(); }
+    let rows = rows.filter(meets);
+    proof_decl! { let ghost filter = rows.formal(); }
+    let rows = rows.at(place, via);
+    proof_decl! { let ghost filtered = rows.formal(); }
+    let counted = counting(rows, place, via);
+    proof_decl! { let ghost plan = counted.formal(); }
+    let members = vec![
+        ("scalar", counted.json()),
+        ("column", text("n")),
+        ("params", list(vec![list(vec![text("v"), tested.json()])])),
+    ];
+    proof_decl! { let ghost asked = members@; }
+    let found = Term::from_json(object(members));
+    proof_decl! { let ghost unplaced = found; }
+    let found = found.at(place, via);
+    proof_decl! { let ghost count = found; }
+    let zero = Term::constant(Constant::Int(0));
+    proof_decl! { let ghost nought = zero; }
+    let zero = zero.at(place, via);
+    proof_decl! { let ghost placed_zero = zero; }
+    let values = vec![zero];
+    proof_decl! { let ghost given_zero = values@; }
+    let r = Predicate::test(found, Op::Gt, values, Truth::False);
+    proof! {
+        let passing_in = passed_in.formal();
+        let two = formal::Json::List(seq![formal::Json::Str("v"@), passing_in]);
+        let scalar = seq![
+            ("scalar"@, plan),
+            ("column"@, formal::Json::Str("n"@)),
+            ("params"@, formal::Json::List(seq![two])),
+        ];
+        assert(written(asked) =~= scalar) by {
+            let params = json(asked[2].1);
+            assert(params->List_0.len() == 1);
+            assert(params->List_0[0]->List_0 =~= two->List_0);
+            assert(params->List_0 =~= seq![two]);
+        }
+        assert(unplaced.formal() == formal::Json::Object(scalar));
+        assert(given_zero =~= seq![placed_zero]);
+        if why.name() == "yaral:column_type"@ {
+            assert forall|q: meaning::Asked, at: Scope, v: Value, nocase: bool, c: words::Case, right: Kind|
+                #![trigger worth(q.world, passed_in, at, v), meaning::contained(q, within, nocase, c, v, right)]
+                worth(q.world, passed_in, at, v) && reads_case(case_json(folding), q.world.env, c)
+                    && reads_case(Some(lax.formal()), q.world.env, meaning::case_of(q, nocase, None))
+                    && refers(right, table@, column@, listed_only)
+                    implies true_when(q.world, r, at, meaning::contained(q, within, nocase, c, v, right)) by {
+                let w = q.world;
+                let holds = meaning::contained(q, within, nocase, c, v, right);
+                let passes = |row: Record|
+                    meaning::meets(q, within, listed_only, nocase, c, v, one(column_of_value(Value::Map(row), column@)));
+                let stored_rows = rows_of(w, table@);
+                let n = passed(stored_rows, passes, stored_rows.len());
+                assert forall|x: means::Term| #[trigger] says_term(count.formal(), x) implies gives(w, x, at, Value::Int(n as int)) by {
+                    lemma_dressed_term(count.formal(), unplaced.formal(), x);
+                    lemma_scalar_with(plan, "n"@, "v"@, passing_in, x);
+                    let p = *x->Scalar_0;
+                    let params = x->Scalar_2;
+                    let input = *p->Group_input;
+                    assert(gives(w, params[0].1, at, v));
+                    assert(says_plan(filtered, input));
+                    lemma_dressed_plan(filtered, filter, input);
+                    let inner = *input->Filter_input;
+                    let condition = input->Filter_condition;
+                    assert(says(condition_of.formal(), condition));
+                    lemma_dressed_plan(reference, bare, inner);
+                    lemma_reference(bare, table@, each(named_columns), inner);
+                    assert forall|here: Scope| here.params.contains_pair("v"@, v) implies #[trigger] tells(w, condition, here, passes(here.row)) by {
+                        let it = one(column_of_value(Value::Map(here.row), column@));
+                        assert(worth(w, placed_given, here, v)) by {
+                            assert forall|y: means::Term| #[trigger] says_term(placed_given.formal(), y) implies gives(w, y, here, v) by {
+                                lemma_dressed_term(placed_given.formal(), param.formal(), y);
+                                lemma_param_passed(w, y, here, "v"@, v);
+                            }
+                        }
+                        assert(worth(w, placed_item, here, it)) by {
+                            assert forall|y: means::Term| #[trigger] says_term(placed_item.formal(), y) implies gives(w, y, here, it) by {
+                                lemma_dressed_term(placed_item.formal(), field.formal(), y);
+                                lemma_plain_gives(w, y, here, it);
+                            }
+                        }
+                        assert(true_when(w, met, here, passes(here.row)));
+                        lemma_dressed(condition_of.formal(), met.formal(), condition);
+                    }
+                    let given = seq![("v"@, v)];
+                    assert forall|sc: Scope| (given.len() == 1 ==> sc.params.contains_pair(given[0].0, given[0].1)) implies #[trigger] rows_are(w, input, sc, n) by {
+                        lemma_passing_rows(w, input, sc, table@, v, passes);
+                    }
+                    assert forall|there: Scope| #[trigger] alike(there, at) implies keyed::set(Seq::empty(), sets(w, params), there.part(0)) == Ok::<Record, Stop>(given) by {
+                        assert(alike(there.part(0), at));
+                        lemma_gives_alike(w, params[0].1, at, there.part(0), v);
+                        lemma_one_set(w, params, there.part(0), v);
+                    }
+                    lemma_scalar_count(w, x, at, given, n);
+                }
+                lemma_some_passed(stored_rows, passes, stored_rows.len());
+                let table_rows = (w.env.references)(table@);
+                assert(stored_rows.len() == table_rows.len());
+                assert forall|i: int| 0 <= i < table_rows.len() implies #[trigger] passes(stored_rows[i])
+                    == meaning::meets(q, within, listed_only, nocase, c, v, column_of_value(Value::Map(stored(table_rows[i])), column@)) by {
+                    assert(stored_rows[i] == stored(table_rows[i]));
+                    lemma_meets_one(q, within, listed_only, nocase, c, v, column_of_value(Value::Map(stored_rows[i]), column@));
+                }
+                lemma_contained(q, within, listed_only, nocase, c, v, right, table@, column@);
+                assert((n > 0) == holds) by {
+                    if n > 0 {
+                        let i = choose|i: int| 0 <= i < stored_rows.len() && #[trigger] passes(stored_rows[i]);
+                        assert(meaning::meets(q, within, listed_only, nocase, c, v, column_of_value(Value::Map(stored(table_rows[i])), column@)));
+                    }
+                    if holds {
+                        let i = choose|i: int| 0 <= i < table_rows.len() && meaning::meets(
+                            q,
+                            within,
+                            listed_only,
+                            nocase,
+                            c,
+                            v,
+                            column_of_value(Value::Map(stored(#[trigger] table_rows[i])), column@),
+                        );
+                        assert(passes(stored_rows[i]));
+                    }
+                }
+                assert forall|p: means::Predicate| #[trigger] says(r.formal(), p) implies tells(w, p, at, holds) by {
+                    Truth::False.lemma_reads();
+                    lemma_usual(r.formal(), count.formal(), Op::Gt, each(given_zero), Truth::False.formal(), p);
+                    let t = p->Test_0;
+                    assert(each(given_zero)->List_0[0] == placed_zero.formal());
+                    assert(says_term(placed_zero.formal(), t.values[0]));
+                    assert(gives(w, t.values[0], at, Value::Int(0))) by {
+                        lemma_dressed_term(placed_zero.formal(), nought.formal(), t.values[0]);
+                        lemma_plain_gives(w, t.values[0], at, Value::Int(0));
+                    }
+                    assert(t.values.len() == 1);
+                    assert(gives(w, t.test, at, Value::Int(n as int)));
+                    assert forall|i: int| 0 <= i < 1 implies gives(w, #[trigger] t.values[i], at, seq![Value::Int(0)][i]) by {}
+                    lemma_test_reads(w, t, at, Value::Int(n as int), seq![Value::Int(0)]);
+                    lemma_above_zero(w, t, n);
+                }
+            }
+        }
+    }
+    r
+}
+
 impl Lowering<'_, '_> {
     // unproved(pending #5246)
     pub(super) fn comparison(&mut self, expr: &Part, ctx: Ctx, depth: u32) -> Predicate {
@@ -1617,72 +2461,16 @@ impl Lowering<'_, '_> {
             Typed::Text => self.case_of(nocase, None),
             Typed::Plain | Typed::Enum(_) => None,
         };
+        let loose = self
+            .case_of(nocase, None)
+            .unwrap_or_else(|| Choice::of(Case::Exact));
+        let why = unknown("column_type");
         let tested = self.value(left, ctx, depth + 1);
         let place = self.session.place(at);
-        let via = self.session.via().to_vec();
-        let item = Term::field(&column, None).at(place, &via);
-        let given = Term::param("v").at(place, &via);
-        let meets = match within {
-            Within::Cidr => Predicate::test(given, Op::Cidr, vec![item], Truth::False),
-            Within::Regex => {
-                let case = self
-                    .case_of(nocase, None)
-                    .unwrap_or_else(|| Choice::of(Case::Exact));
-                Predicate::test(
-                    given,
-                    Op::Regex(case, Dialect::Re2, "", Span::Part),
-                    vec![item],
-                    Truth::False,
-                )
-            }
-            Within::Plain => {
-                let equal = Predicate::test(
-                    given.again(),
-                    Op::Eq(case),
-                    vec![item.again()],
-                    Truth::False,
-                );
-                if settled {
-                    equal
-                } else {
-                    let regex = Op::Regex(
-                        self.case_of(nocase, None)
-                            .unwrap_or_else(|| Choice::of(Case::Exact)),
-                        Dialect::Re2,
-                        "",
-                        Span::Part,
-                    );
-                    let network =
-                        Predicate::test(given.again(), Op::Cidr, vec![item.again()], Truth::False);
-                    let pattern = Predicate::test(given, regex, vec![item], Truth::False);
-                    let tests = [equal, network, pattern].map(|t| t.at(place, &via));
-                    Predicate::one_of(&self.profile.unknown("column_type"), tests.into())
-                }
-            }
-        }
-        .at(place, &via);
-        let count = crate::form::Aggregate::new("n", crate::form::Agg::Rows).at(place, &via);
-        let plan = crate::form::Plan::reference(&name, vec![column])
-            .at(place, &via)
-            .filter(meets)
-            .at(place, &via)
-            .group(
-                crate::form::Keys::None,
-                vec![count],
-                crate::words::OnEmpty::Row,
-            )
-            .at(place, &via);
-        let found = Term::scalar(plan, "n")
-            .with(
-                "params",
-                list(vec![list(vec![
-                    text("v"),
-                    tested.json(),
-                ])]),
-            )
-            .at(place, &via);
-        let zero = Term::constant(Constant::Int(0)).at(place, &via);
-        Predicate::test(found, Op::Gt, vec![zero], Truth::False)
+        let via = self.session.via();
+        listed_in(
+            &name, &column, settled, *within, case, loose, tested, &why, place, via,
+        )
     }
 }
 

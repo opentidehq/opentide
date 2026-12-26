@@ -1155,6 +1155,33 @@ pub open spec fn meets(
     }
 }
 
+/// Some row of `table` has in `col` a value that `v` meets.
+///
+/// The names are parameters: a quantifier over the rows of a name picked inside
+/// it has no trigger the prover can match.
+pub open spec fn some_row_meets(
+    q: Asked,
+    within: Within,
+    listed_only: bool,
+    nocase: bool,
+    case: words::Case,
+    v: Value,
+    table: Text,
+    col: Text,
+) -> bool {
+    let rows = (q.world.env.references)(table);
+    exists|i: int|
+        0 <= i < rows.len() && meets(
+            q,
+            within,
+            listed_only,
+            nocase,
+            case,
+            v,
+            column(Value::Map(stored(#[trigger] rows[i])), col),
+        )
+}
+
 /// `v in %list`, `v in cidr %table.column`: some row of the list, or of the
 /// table, meets it. A list is a table of one column, `value`.
 pub open spec fn contained(
@@ -1165,22 +1192,20 @@ pub open spec fn contained(
     v: Value,
     right: Kind,
 ) -> bool {
-    let (table, col) = match right {
-        Kind::List(name) => (name@, "value"@),
-        Kind::Column(table, col) => (table@, col@),
-        _ => (Seq::empty(), Seq::empty()),
-    };
-    let rows = (q.world.env.references)(table);
-    exists|i: int|
-        0 <= i < rows.len() && meets(
+    match right {
+        Kind::List(name) => some_row_meets(q, within, true, nocase, case, v, name@, "value"@),
+        Kind::Column(table, col) => some_row_meets(
             q,
             within,
-            right is List,
+            false,
             nocase,
             case,
             v,
-            column(Value::Map(stored(#[trigger] rows[i])), col),
-        )
+            table@,
+            col@,
+        ),
+        _ => some_row_meets(q, within, false, nocase, case, v, Seq::empty(), Seq::empty()),
+    }
 }
 
 // ---- Grouped fields of Search -----------------------------------------------
