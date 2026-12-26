@@ -43,6 +43,13 @@ for them, with the rules of other files from its `Context`. It reads the plain
 engine, so what its specification leaves to a product is an open value, and pySigma answers where the
 specification is silent.
 
+`s1ql` lowers a rule body and a hunt (PowerQuery) from plain data alone: `opentide_s1ql::reading`'s
+tree of an expression and `opentide_s1ql::hunt::Hunt` of a hunt's source and commands. A name arrives
+there as what it stands for where it is written, a field of the event or a column a command made.
+Expressions go through one proved lowering (`s1ql/filter.rs` and its neighbours, against
+`s1ql/meaning.rs`). `s1ql/powerquery/` makes a hunt's commands into plans and is not proved. Only
+`s1ql/outline.rs` reads the parser's tree, to tell the session what a query has.
+
 ## How to lower a language
 
 1. Write the profile before the code: the ten answers, then a row for every entry of the language's
