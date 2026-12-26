@@ -1,9 +1,20 @@
 //! S1QL as a rule reads it: `src/s1ql/`.
 
-use opentide_lower::s1ql::{lower, profile};
+use opentide_lower::s1ql::{self, profile};
+use opentide_lower::session::{Lowered, Refused};
 use opentide_s1ql::catalog::{Catalog, FunctionKind};
 
 use crate::common;
+
+/// The module of a query, which is just what the lowering drafted: the proof is of
+/// that.
+fn lower(query: &str) -> Result<Lowered, Refused> {
+    let lowered = s1ql::lower(query)?;
+    assert!(lowered.as_drafted, "{query}: {:?}", lowered.gave_up);
+    assert!(lowered.mended.is_empty(), "{query}: {:?}", lowered.mended);
+    assert!(lowered.unread.is_empty(), "{query}: {:?}", lowered.unread);
+    Ok(lowered)
+}
 
 #[test]
 fn census() {

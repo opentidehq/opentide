@@ -1,7 +1,7 @@
 ---
 source: crates/opentide-lower/tests/languages/../common/mod.rs
 ---
-33 queries: 11 with neither, 12 with a box, 12 with an open value
+33 queries: 11 with neither, 13 with a box, 12 with an open value
      5  open powerquery:fold
      3  open powerquery:case-mapping
      2  box datasource (closed)
@@ -14,6 +14,7 @@ source: crates/opentide-lower/tests/languages/../common/mod.rs
      1  box array_map (unsupported)
      1  box command (closed)
      1  box compare (unsupported)
+     1  box expression (unsupported)
      1  box join (closed)
      1  box reduce (unsupported)
      1  box savelookup (closed)

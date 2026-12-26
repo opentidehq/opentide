@@ -18,6 +18,9 @@ use crate::syntax::{SyntaxKind as K, SyntaxNode, SyntaxToken};
 /// with some 30 kB of stack for each, and a thread may have 1 MB.
 const MOST_LEVELS: u32 = 20;
 
+/// How many tests a comparison of several fields may become: each field with each value.
+const MOST_TESTS: usize = 10_000;
+
 /// A part of an expression, and where it is: without the parentheses around it.
 #[verus_verify]
 #[cfg_attr(verus_keep_ghost, verifier::external_derive)]
@@ -344,6 +347,8 @@ fn says(of: &ast::Expr, at: ByteSpan, levels: u32) -> Option<Says> {
                     let Some(levels) = below(5) else { return deep };
                     Says::Minus(boxed(&operand, levels))
                 }
+                // `+a` is `a`.
+                K::PLUS => return Some(part(&operand, levels).says),
                 _ => return None,
             }
         }
@@ -463,6 +468,20 @@ fn compare(of: &ast::Comparison, levels: u32) -> Option<Says> {
         }
         ast::Operand::Expr(of) => Against::Part(Box::new(part(&of, levels))),
     };
+    if let Says::Each(_, fields) = &left.says {
+        // Each field is compared by itself, so what it is compared with is written once
+        // for each.
+        let values = match &against {
+            Against::List(values) => values.len().max(1),
+            Against::Part(with) => match with.says {
+                Says::Literal(_) | Says::Field(_) | Says::Star => 1,
+                _ => MOST_TESTS,
+            },
+        };
+        if fields.len() > 1 && fields.len().saturating_mul(values) > MOST_TESTS {
+            return Some(Says::Other(Form::Each));
+        }
+    }
     let token = of.operator()?;
     let sign = match (token.kind(), of.not_token().is_some()) {
         (K::LEGACY_OPERATOR, _) => Sign::Legacy,
@@ -740,4 +759,133 @@ fn unescape(of: &str) -> String {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// What a filter says, without its places: `(and a b)`.
+    fn say(of: &Part) -> String {
+        let all = |of: &[Part]| {
+            of.iter()
+                .map(|p| format!(" {}", say(p)))
+                .collect::<String>()
+        };
+        match &of.says {
+            Says::All(of) => format!("(and{})", all(of)),
+            Says::Any(of) => format!("(or{})", all(of)),
+            Says::Not(of) => format!("(not {})", say(of)),
+            Says::Minus(of) => format!("(- {})", say(of)),
+            Says::Math(a, op, b) => format!("({op:?} {} {})", say(a), say(b)),
+            Says::Compare(of, sign, Against::Part(with)) => {
+                format!("({sign:?} {} {})", say(of), say(with))
+            }
+            Says::Compare(of, sign, Against::List(with)) => {
+                let with: Vec<_> = with.iter().map(|(of, _)| of).collect();
+                format!("({sign:?} {} {with:?})", say(of))
+            }
+            Says::Choose(a, b, c) => format!("(? {} {} {})", say(a), say(b), say(c)),
+            Says::Each(every, of) => format!("({}{})", if *every { "all" } else { "any" }, all(of)),
+            Says::Call(f, name, of) => format!("({f:?}:{name}{})", all(of)),
+            Says::Path(of, keys) => format!("(path {} {})", say(of), keys.join("/")),
+            Says::Field(name) => name.clone(),
+            Says::Literal(of) => format!("{of:?}"),
+            Says::Pattern(of) => format!("(pattern {of})"),
+            says => format!("{says:?}"),
+        }
+    }
+
+    fn part_of(query: &str) -> Part {
+        let (root, error) = crate::tree(query, true);
+        assert!(error.is_none(), "{query}: {error:?}");
+        read(&ast::Query::cast(root).unwrap().expr().unwrap())
+    }
+
+    #[test]
+    fn a_filter_is_read_as_what_it_says() {
+        for (query, says) in [
+            // A chain is one part, whatever its parentheses, and two are two.
+            ("(a and b) and ((c)) and (d or e)", "(and a b c (or d e))"),
+            ("a or (b or c)", "(or a b c)"),
+            ("not (a = 1)", r#"(not (Eq a Number("1")))"#),
+            ("!a", "(not a)"),
+            // Arithmetic is from the left.
+            ("a - b + c * d", "(Plus (Minus a b) (Times c d))"),
+            ("a / b % c", "(Rest (Over a b) c)"),
+            // A sign is the number's, and of anything else it is counted with.
+            ("a = -5", r#"(Eq a Number("-5"))"#),
+            ("-a = 1", r#"(Eq (- a) Number("1"))"#),
+            ("+a = 1_000", r#"(Eq a Number("1000"))"#),
+            ("a ? 'x' : null", r#"(? a Text("x") Null)"#),
+            // Whether an operator reads letter case as written.
+            ("a contains 'x'", r#"(Contains(false) a Text("x"))"#),
+            (
+                "a contains:matchcase ('x', 'y')",
+                r#"(Contains(true) a [Text("x"), Text("y")])"#,
+            ),
+            ("a in ('x')", r#"(In(true) a [Text("x")])"#),
+            ("a in:anycase ('x')", r#"(In(false) a [Text("x")])"#),
+            ("a matches 'x'", r#"(Matches(false) a Text("x"))"#),
+            ("a = *", "(Eq a Star)"),
+            ("* contains 'x'", r#"(Contains(false) Star Text("x"))"#),
+            ("any(a, b) = 1", r#"(Eq (any a b) Number("1"))"#),
+            ("all(a, b) = 1", r#"(Eq (all a b) Number("1"))"#),
+            // What a method is called on is its first argument.
+            ("len(a) > 2", r#"(Gt (Len:len a) Number("2"))"#),
+            ("a.b.len() > 2", r#"(Gt (Len:len a.b) Number("2"))"#),
+            ("LOWER(a) = 'x'", r#"(Eq (Lower:lower a) Text("x"))"#),
+            ("zzq(a) = 1", r#"(Eq (Unlisted:zzq a) Number("1"))"#),
+            (
+                "geo_ip_city(a) = 'x'",
+                r#"(Eq (Located:geo_ip_city a) Text("x"))"#,
+            ),
+            // `[*]` is no part of a name.
+            ("a[*].b = 1", r#"(Eq a.b Number("1"))"#),
+            ("a[0].b = 1", r#"(Eq Refused Number("1"))"#),
+            (r#"$"a.*b""#, "(pattern a.*b)"),
+            // A backslash stands for what is after it, but not in a raw string.
+            (r"a = 'x\'\\y'", r#"(Eq a Text("x'\\y"))"#),
+        ] {
+            assert_eq!(say(&part_of(query)), says, "{query}");
+        }
+    }
+
+    #[test]
+    fn a_part_is_where_the_query_writes_it() {
+        let query = "(a = 1) or b + c = 2";
+        let of = part_of(query);
+        let text = |of: &Part| query[of.at.start..of.at.end].to_owned();
+        assert_eq!(text(&of), query);
+        let Says::Any(parts) = &of.says else {
+            panic!("{of:?}");
+        };
+        assert_eq!(text(&parts[0]), "a = 1");
+        let Says::Compare(sum, ..) = &parts[1].says else {
+            panic!("{of:?}");
+        };
+        assert_eq!(text(sum), "b + c");
+    }
+
+    /// The levels around a part are counted, so that no module is too deep.
+    #[test]
+    fn what_is_too_deep_or_too_large_is_a_box() {
+        let deep = |levels: usize| {
+            let query = format!("{}a{}", "abs(".repeat(levels), ")".repeat(levels));
+            format!("{:?}", part_of(&query)).contains("Other(Deep)")
+        };
+        assert!(!deep(20));
+        assert!(deep(21));
+
+        let fields = |of: usize| {
+            let names: Vec<String> = (0..of).map(|n| format!("f{n}")).collect();
+            let values = vec!["1"; 100].join(", ");
+            part_of(&format!("any({}) in ({values})", names.join(", "))).says
+        };
+        assert!(matches!(fields(100), Says::Compare(..)));
+        assert_eq!(fields(101), Says::Other(Form::Each));
+        // An expression is written once.
+        assert_eq!(say(&part_of("any(a, b) = c + 1")), "Other(Each)");
+        assert_ne!(say(&part_of("any(a) = c + 1")), "Other(Each)");
+    }
 }

@@ -65,6 +65,18 @@ fn what_a_call_or_a_stage_does_not_read_is_in_its_box() {
             "index=a | rename f(b or c) AS d",
             vec!["f(b or c) AS d"],
         ),
+        // What is divided by zero: the quotient depends on it.
+        (
+            "powerquery",
+            "a = 1 | let x = (!b) / 0",
+            vec![r#""field":"b""#],
+        ),
+        (
+            "powerquery",
+            "a = 1 | let x = zzq / 0",
+            vec![r#""field":"zzq""#],
+        ),
+        ("s1ql", "zzq / 0 = 'x'", vec![r#""field":"zzq""#]),
         ("spl", "index=a | `m(1, b)` | stats count", vec!["1, b"]),
         ("spl", "index=a `m(1, b)`", vec!["1, b"]),
         (

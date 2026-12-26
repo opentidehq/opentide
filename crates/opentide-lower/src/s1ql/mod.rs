@@ -35,7 +35,7 @@ use std::sync::LazyLock;
 
 use opentide_core::ByteSpan;
 use opentide_parse::ast::AstNode;
-use opentide_s1ql::reading::{self, Against, Literal, Part, Says, Sign};
+use opentide_s1ql::reading::{self, Against, Form, Literal, Part, Says, Sign};
 use opentide_s1ql::{SyntaxKind, SyntaxNode, ast};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::canonical::member;
@@ -280,36 +280,56 @@ fn alerting(s: Session<'_>, query: &str, part: &Part) -> Result<Lowered, Refused
 fn aside(of: &Part, session: &mut Session<'_>) {
     let mut open = vec![of];
     while let Some(next) = open.pop() {
-        match &next.says {
-            Says::All(parts)
-            | Says::Any(parts)
-            | Says::Each(_, parts)
-            | Says::Call(_, _, parts) => {
-                open.extend(parts);
+        if let Says::Compare(of, sign, with) = &next.says {
+            if let Some(because) = nothing(of, *sign, with) {
+                session.leave_out(next.at, because);
+                continue;
             }
-            Says::Not(of) | Says::Minus(of) | Says::Path(of, _) => open.push(of),
-            Says::Math(a, _, b) => open.extend([&**a, &**b]),
-            Says::Choose(when, a, b) => open.extend([&**when, &**a, &**b]),
-            Says::Compare(of, sign, with) => {
-                if let Some(because) = nothing(of, *sign, with) {
-                    session.leave_out(next.at, because);
-                    continue;
-                }
-                open.push(of);
-                match with {
-                    Against::Part(with) => open.push(with),
-                    Against::List(values) => {
-                        for (value, at) in values {
-                            if matches!(value, Literal::Null) {
-                                session.leave_out(*at, NO_NULL);
-                            }
-                        }
+            if let Against::List(values) = with {
+                for (value, at) in values {
+                    if matches!(value, Literal::Null) {
+                        session.leave_out(*at, NO_NULL);
                     }
                 }
             }
-            _ => {}
         }
+        open.extend(inside(next));
     }
+}
+
+/// The parts right inside a part.
+fn inside(of: &Part) -> Vec<&Part> {
+    match &of.says {
+        Says::All(parts) | Says::Any(parts) | Says::Each(_, parts) | Says::Call(_, _, parts) => {
+            parts.iter().collect()
+        }
+        Says::Not(of) | Says::Minus(of) | Says::Path(of, _) => vec![of],
+        Says::Math(a, _, b) => vec![a, b],
+        Says::Choose(when, a, b) => vec![when, a, b],
+        Says::Compare(of, _, Against::Part(with)) => vec![of, with],
+        Says::Compare(of, _, Against::List(_)) => vec![of],
+        _ => Vec::new(),
+    }
+}
+
+/// Whether a hunt's filter means what a rule body does. A hunt has more: the fields of a
+/// shortcut, a table of values in parentheses, and `== null`.
+fn as_a_rule(of: &Part) -> bool {
+    let mut open = vec![of];
+    while let Some(next) = open.pop() {
+        let more = match &next.says {
+            Says::Shortcut | Says::Other(Form::Subquery) => true,
+            Says::Compare(_, Sign::Eq, Against::Part(with)) => {
+                matches!(with.says, Says::Literal(Literal::Null))
+            }
+            _ => false,
+        };
+        if more {
+            return false;
+        }
+        open.extend(inside(next));
+    }
+    true
 }
 
 /// Why a null in a list is not in the module.

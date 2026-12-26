@@ -7,17 +7,17 @@ use std::mem::take;
 
 use opentide_core::ByteSpan;
 use opentide_parse::ast::AstNode;
-use opentide_s1ql::{SyntaxKind, ast};
+use opentide_s1ql::{SyntaxKind, ast, reading};
 
 use crate::form::{
     Argument, Boxed, Constant, Frame, From, Keys, Limit, Plan, Predicate, Term, Why,
 };
 use crate::words::{BoxRows, Dir, DropKeep, Maps};
 
-use super::SOURCE;
 use super::call::{Receiver, Windows, called};
 use super::expr::{Ctx, Kind, Lower, Scope, field_name, spanned, strip};
 use super::literal::{unescape, unquote};
+use super::{SOURCE, as_a_rule, aside, place};
 
 /// The pipelines inside one another that are lowered: a join's queries, a
 /// union's and a subquery's.
@@ -101,7 +101,18 @@ impl Lower<'_> {
         if let Some(filter) = initial {
             let filter = strip(filter);
             let below = spanned(filter.syntax());
-            let meets = self.pred(&filter, Ctx::Filter);
+            let part = reading::read(&filter);
+            let meets = if as_a_rule(&part) {
+                aside(&part, &mut self.session);
+                let rule = place::Lower {
+                    s: &self.session,
+                    query: self.query,
+                    language: "powerquery",
+                };
+                rule.holds(&part, true)
+            } else {
+                self.pred(&filter, Ctx::Filter)
+            };
             table.plan = table
                 .plan
                 .filter(meets)
