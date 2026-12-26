@@ -488,6 +488,11 @@ impl Columns {
         )
     }
 
+    /// The names of those that hold a list.
+    spec fn lists_named(self) -> Set<Text> {
+        self.lists.of()
+    }
+
     /// What the meaning calls the layout of the columns.
     pub closed spec fn layout(self) -> meaning::Layout {
         meaning::Layout {
@@ -614,6 +619,31 @@ impl Columns {
         }
     }
 
+    /// Whether what a name has before its last `[` is an array that is one column.
+    #[verus_spec(r =>
+        ensures
+            r == flow::layouts::array_of(self.layout(), name@) is Some,
+    )]
+    fn within(&self, name: &str) -> bool {
+        match names::before_open(name) {
+            Some(before) => {
+                proof! { lemma_columns_of(self.lists.of(), before@); }
+                self.lists.contains(&before)
+            }
+            None => false,
+        }
+    }
+
+    /// Whether a name is that of one element of an array that is one column.
+    #[verus_spec(r =>
+        ensures
+            r == (name@.len() > 0 && name@.last() == ']'
+                && flow::layouts::array_of(self.layout(), name@) is Some),
+    )]
+    fn in_list(&self, name: &str) -> bool {
+        names::ends_in(name, ']') && self.within(name)
+    }
+
     /// A column the query takes away. What is of the event itself is then read as a
     /// column that is not there.
     #[verus_spec(
@@ -660,14 +690,6 @@ impl Columns {
                 .is_some_and(|rest| rest.is_empty() || rest.starts_with('['))
         };
         !name.is_empty() && !self.lists.list().iter().any(within)
-    }
-
-    /// Whether a name is that of one element of an array that is one column.
-    fn in_list(&self, name: &str) -> bool {
-        name.ends_with(']')
-            && name
-                .split_once('[')
-                .is_some_and(|(base, _)| self.lists.contains(base))
     }
 }
 

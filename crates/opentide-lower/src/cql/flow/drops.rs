@@ -2,9 +2,11 @@
 //!
 //! Only ghost code: a normal build has none of it.
 #[cfg(verus_keep_ghost)]
+use opentide_semantics::env::{Scope, Table};
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::json as formal;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::meaning::World;
+use opentide_semantics::meaning::{World, table};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
@@ -16,7 +18,7 @@ use crate::form::Term;
 #[cfg(verus_keep_ghost)]
 use crate::made::says_plan;
 #[cfg(verus_keep_ghost)]
-use crate::told::plans::{Ground, Names, ground, has_plans, table_of};
+use crate::told::plans::{Ground, Names, ground, has_plans, lemma_table_of, table_of};
 
 #[cfg(verus_keep_ghost)]
 use super::super::held::numeral;
@@ -47,9 +49,19 @@ pub open spec fn without(e: Event, names: Seq<Text>) -> Event {
         }
 }
 
-/// The stage that takes these fields out of each event.
-pub open spec fn drops(names: Seq<Text>) -> spec_fn(Ground, Event, Event) -> bool {
-    |g: Ground, x: Event, y: Event| y == without(x, names)
+/// Whether a stage may make of each event of a flow that event without these fields.
+pub open spec fn takes(
+    names: Names,
+    s: Shape,
+    fields: Seq<Text>,
+    does: spec_fn(Ground, Event, Event) -> bool,
+) -> bool {
+    forall|w: World, row: Record|
+        #![trigger has_plans(w, names), fit(ground(w), s, row)]
+        has_plans(w, names) && fit(ground(w), s, row) ==> {
+            let was = event_of(ground(w), s.query, s.cols, row);
+            changes(ground(w), does, was, without(was, fields))
+        }
 }
 
 /// The columns of some fields.
@@ -218,32 +230,58 @@ pub proof fn lemma_fields_dropped(
     }
 }
 
-/// Where nothing goes, what was so is so behind the stage.
+/// Where no column goes, what was so is so behind a stage that changes no field.
 pub proof fn lemma_drops_nothing(
     j: formal::Json,
     names: Names,
     s: Shape,
     may: May,
-    fields: Seq<Text>,
+    does: spec_fn(Ground, Event, Event) -> bool,
 )
     requires
         flows(j, names, s, may),
-        fields.len() == 0,
+        takes(names, s, Seq::empty(), does),
     ensures
-        flows(j, names, s, behind(may, each_by(drops(fields)))),
+        flows(j, names, s, behind(may, each_by(does))),
 {
-    let later = behind(may, each_by(drops(fields)));
-    assert forall|g: Ground, x: Events| #[trigger] may(g, x) implies later(g, x) by {
-        let same = |a: Event, b: Event| drops(fields)(g, a, b);
-        assert forall|i: int| 0 <= i < x.len() implies same(x[i], #[trigger] x[i]) by {
-            assert(without(x[i], fields) =~= x[i]);
-        }
-        assert(each_by(drops(fields))(g, x, x));
-        assert(all_alike(x, x));
-    }
+    let later = behind(may, each_by(does));
     let first = |g: Ground, rows: Table| sits(g, s, may, rows);
     let last = |g: Ground, rows: Table| sits(g, s, later, rows);
-    assert forall|g: Ground, rows: Table| #[trigger] first(g, rows) implies last(g, rows) by {}
+    assert forall|w: World, p: means::Plan, at: Scope|
+        has_plans(w, names) && #[trigger] says_plan(j, p) implies (#[trigger] table(
+        w,
+        p,
+        at,
+    ) matches Ok(rows) && last(ground(w), rows)) by {
+        let g = ground(w);
+        lemma_table_of(w, j, p, at, names, first);
+        let rows = table(w, p, at)->Ok_0;
+        assert forall|order: Seq<int>| #[trigger] in_turn(g, s.by, rows, order) implies later(
+            g,
+            arranged(events(g, s, rows), order),
+        ) by {
+            let before = arranged(events(g, s, rows), order);
+            assert(may(g, before));
+            let made = Seq::new(
+                before.len(),
+                |i: int| choose|e: Event| #[trigger] does(g, before[i], e) && alike(e, before[i]),
+            );
+            assert forall|i: int| 0 <= i < before.len() implies does(
+                g,
+                before[i],
+                #[trigger] made[i],
+            ) && alike(made[i], before[i]) by {
+                let row = rows[order[i]].row;
+                assert(0 <= order[i] < rows.len());
+                assert(fit(g, s, row));
+                let was = event_of(g, s.query, s.cols, row);
+                assert(before[i] == was);
+                assert(without(was, Seq::empty()) =~= was);
+            }
+            assert(each_by(does)(g, before, made));
+            assert(all_alike(made, before));
+        }
+    }
     reveal(table_of);
 }
 
@@ -260,9 +298,11 @@ pub proof fn lemma_forget_flows(
     keys: Seq<Text>,
     fields: Seq<Text>,
     mine: Seq<Text>,
+    does: spec_fn(Ground, Event, Event) -> bool,
 )
     requires
         flows(input, names, s, may),
+        takes(names, s, fields, does),
         forall|p: means::Plan| #[trigger]
             says_plan(j, p) ==> says_map(p, input, Seq::<(String, Term)>::empty(), None, drop),
         forall|c: Text| #[trigger]
@@ -287,13 +327,12 @@ pub proof fn lemma_forget_flows(
             j,
             names,
             Shape { cols: drop_all(s.cols, fields), also, ..s },
-            behind(may, each_by(drops(fields))),
+            behind(may, each_by(does)),
         ),
 {
     let t = Shape { cols: drop_all(s.cols, fields), also, ..s };
     let of = Seq::<(String, Term)>::empty();
     let values = |q: Asked| Seq::<Value>::empty();
-    let does = drops(fields);
     let gone = dropped_columns(fields);
     assert forall|row: Record, new: Record, c: Text| #[trigger]
         is_behind(row, new, of, Seq::empty(), None, drop) implies #[trigger] value_at(new, c)
@@ -337,8 +376,16 @@ pub proof fn lemma_forget_flows(
         }
         lemma_fields_dropped(g, s.query, s.cols, row, new, fields);
         let was = event_of(g, s.query, s.cols, row);
-        assert(does(g, was, without(was, fields)));
-        assert(alike(without(was, fields), event_of(g, t.query, t.cols, new)));
+        assert(changes(g, does, was, without(was, fields)));
+        let made = choose|made: Event| #[trigger]
+            does(g, was, made) && alike(made, without(was, fields));
+        let is = event_of(g, t.query, t.cols, new);
+        assert forall|name: Text| name.len() > 0 implies #[trigger] made(name) == #[trigger] is(
+            name,
+        ) by {
+            assert(made(name) == without(was, fields)(name));
+        }
+        assert(does(g, was, made) && alike(made, is));
         assert(also(g, new));
     }
     assert forall|w: World, a: Record, b: Record, x: Record, y: Record|

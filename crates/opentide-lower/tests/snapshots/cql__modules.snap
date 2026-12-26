@@ -1488,3 +1488,15 @@ splitString(field=m, by=",", as=p) | drop([p]) | x := p[1] | select([x])
 ## a field named $id is dropped, and the id of the event stays
 "$id" := 5 | drop(["$id"]) | x := @id | select([x])
 {"alert":null,"bounds":[{"max":{"from":"default","value":200},"name":"events of a search","reason":"A search without an aggregate function gives its newest 200 events, as if tail(200) ended it. A filter alert takes every event."}],"language":"cql","mir":"1.0","plans":{"main":{"at":[40,51],"input":{"at":[29,37],"input":{"at":[13,26],"drop":["$$id"],"input":{"at":[0,10],"input":{"name":"events","node":"source"},"node":"map","set":[["$$id",{"at":[9,10],"const":5}]]},"node":"map","set":[]},"node":"map","set":[["x",{"args":[{"at":[34,37],"field":"$id"},{"at":[29,37],"field":"x"}],"at":[29,37],"call":"coalesce","written":":="}]]},"keep":["x","$time","$arrived","$id","$source"],"node":"map","set":[]}},"profile":"cql/1"}
+
+## an element of an array whose name has a bracket
+splitString(field=m, by=",", as="p[0]") | "p[0][1]"=b
+{"alert":null,"bounds":[{"max":{"from":"default","value":200},"name":"events of a search","reason":"A search without an aggregate function gives its newest 200 events, as if tail(200) ended it. A filter alert takes every event."}],"language":"cql","mir":"1.0","plans":{"main":{"at":[42,53],"input":{"at":[0,39],"input":{"name":"events","node":"source"},"node":"map","set":[["p[0]",{"args":[{"at":[0,39],"field":"m"},{"at":[0,39],"const":","}],"at":[0,39],"call":"split"}]]},"node":"filter","where":{"as":"string","at":[42,53],"missing":false,"op":"eq","test":{"args":[{"at":[42,51],"field":"p[0]"},{"at":[42,51],"const":1}],"at":[42,51],"call":"get"},"values":[{"at":[52,53],"const":"b"}],"written":"="}}},"profile":"cql/1"}
+
+## a signed number is no place in an array
+splitString(field=m, by=",", as=p) | "p[+1]"=b
+{"alert":null,"bounds":[{"max":{"from":"default","value":200},"name":"events of a search","reason":"A search without an aggregate function gives its newest 200 events, as if tail(200) ended it. A filter alert takes every event."}],"language":"cql","mir":"1.0","plans":{"main":{"at":[37,46],"input":{"at":[0,34],"input":{"name":"events","node":"source"},"node":"map","set":[["p",{"args":[{"at":[0,34],"field":"m"},{"at":[0,34],"const":","}],"at":[0,34],"call":"split"}]]},"node":"filter","where":{"as":"string","at":[37,46],"missing":false,"op":"eq","test":{"at":[37,44],"const":null},"values":[{"at":[45,46],"const":"b"}],"written":"="}}},"profile":"cql/1"}
+
+## drop of a name in backticks
+drop(["`x`"]) | x!=*
+{"alert":null,"bounds":[{"max":{"from":"default","value":200},"name":"events of a search","reason":"A search without an aggregate function gives its newest 200 events, as if tail(200) ended it. A filter alert takes every event."}],"language":"cql","mir":"1.0","plans":{"main":{"at":[16,20],"input":{"at":[0,13],"drop":["x"],"input":{"name":"events","node":"source"},"node":"map","set":[]},"node":"filter","where":{"at":[16,20],"not":{"at":[16,20],"present":{"at":[16,17],"field":"x"}},"written":"!="}}},"profile":"cql/1"}

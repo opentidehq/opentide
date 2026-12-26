@@ -198,25 +198,10 @@ impl Lowerer<'_> {
             .collect()
     }
 
+    // unproved(pending #5245): the box of a call is not proved yet
     pub(super) fn drop_columns(&mut self, call: &Call, flow: &mut Flow, at: ByteSpan) {
-        let names = self
-            .names(call, "fields")
-            .filter(|n| !n.is_empty() && call.args.iter().all(|(p, _)| p == "fields"));
-        let Some(names) = names else {
-            return self.box_call(call, flow, at);
-        };
-        let mut dropped = Vec::new();
-        for name in &names {
-            if flow.cols.lists.contains(name) {
-                self.s
-                    .leave_out(at, "an array has no field of its own name to drop");
-            } else {
-                flow.cols.drop(name);
-                dropped.push(stored(name));
-            }
-        }
-        if !dropped.is_empty() {
-            self.node(flow, at, |plan| plan.without(dropped));
+        if !self.dropping(call, flow, at) {
+            self.box_call(call, flow, at);
         }
     }
 

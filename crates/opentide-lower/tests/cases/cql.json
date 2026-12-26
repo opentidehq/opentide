@@ -16522,5 +16522,60 @@
     "x": "a"
    }
   ]
+ },
+ {
+  "name": "an element of an array whose name has a bracket",
+  "query": "splitString(field=m, by=\",\", as=\"p[0]\") | \"p[0][1]\"=b",
+  "covers": [
+   "function::splitString"
+  ],
+  "says": "hand",
+  "source": "the index is between the last brackets of a name; https://library.humio.com/crowdstrike-query-language/syntax-array.html",
+  "events": [
+   {
+    "fields": {
+     "m": "a,b"
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "a signed number is no place in an array",
+  "query": "splitString(field=m, by=\",\", as=p) | \"p[+1]\"=b",
+  "covers": [
+   "function::splitString"
+  ],
+  "says": "hand",
+  "source": "an index is a number of digits; https://library.humio.com/crowdstrike-query-language/syntax-array.html",
+  "events": [
+   {
+    "fields": {
+     "m": "a,b"
+    }
+   }
+  ],
+  "ids": []
+ },
+ {
+  "name": "drop of a name in backticks",
+  "query": "drop([\"`x`\"]) | x!=*",
+  "covers": [
+   "function::drop"
+  ],
+  "says": "hand",
+  "source": "backticks quote a name and are no part of it; https://library.humio.com/crowdstrike-query-language/syntax-array.html",
+  "events": [
+   {
+    "fields": {
+     "x": "abc"
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ]
  }
 ]

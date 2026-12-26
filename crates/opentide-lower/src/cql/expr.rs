@@ -39,18 +39,21 @@ impl Lowerer<'_> {
             return (self.at(Term::element(element), at), false);
         }
         let made = cols.made.contains(name);
+        // The last `[` is the one that counts: the array may have one in its name.
         let element = name
             .strip_suffix(']')
-            .and_then(|n| n.split_once('['))
+            .and_then(|n| n.rsplit_once('['))
             .filter(|(base, _)| cols.lists.contains(base));
         let (term, numeric) = if let Some((base, index)) = element {
+            // A number of digits alone: `a[-1]` is no element.
+            let digits = index.bytes().all(|b| b.is_ascii_digit());
             match index.parse::<i64>() {
-                Ok(index) => {
+                Ok(index) if digits => {
                     let list = self.at(Term::field(&stored(base), None), at);
                     let index = self.at(Term::constant(Constant::Int(index)), at);
                     (Term::call("get", vec![list, index]), false)
                 }
-                Err(_) => (Term::constant(Constant::Missing), false),
+                _ => (Term::constant(Constant::Missing), false),
             }
         } else if cols.lists.contains(name) {
             // The vendor has no field of the name, only its elements.
