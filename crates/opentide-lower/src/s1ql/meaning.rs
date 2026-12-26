@@ -25,6 +25,8 @@ use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::number::{is_finite, number};
 #[cfg(verus_keep_ghost)]
+use opentide_semantics::test::compare;
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::text::read_number;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Record, Text, Value, column, key, leaves, listed, one, own};
@@ -38,7 +40,7 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use super::kind::{Kind, Side};
 #[cfg(verus_keep_ghost)]
-use crate::told::{answer, one_meets, says_so, there};
+use crate::told::{answer, one_meets, plain as usual_test, says_so, there};
 
 verus! {
 
@@ -583,6 +585,19 @@ pub open spec fn meets_one(q: Asked, op: means::Op, case: Case, v: Value, of: Se
     one_meets(q.env, q.own, op, case, v, of)
 }
 
+/// Whether a value passes a test that is true of what is not there (`"missing": true`):
+/// it fails only where each element of the value is told not to meet it.
+pub open spec fn passes(q: Asked, op: means::Op, case: Case, v: Value, of: Value) -> bool {
+    listed(one(v)).len() == 0 || exists|i: int|
+        0 <= i < listed(one(v)).len() && !(compare(
+            q.env,
+            q.own,
+            usual_test(op, case),
+            #[trigger] listed(one(v))[i],
+            of,
+        ) is False)
+}
+
 /// Whether an address is in one of these networks.
 pub open spec fn in_one(q: Asked, v: Value, networks: Seq<Text>) -> bool {
     meets_one(q, means::Op::Cidr, Case::Exact, v, networks.map_values(|n: Text| Value::Str(n)))
@@ -602,16 +617,10 @@ pub open spec fn tested(q: Asked, f: Function, args: Seq<Part>, vs: Seq<Value>) 
         match f {
             Function::Bool => Some(truthy_bool(q, maybe_nan(args[0]), v)),
             Function::IsEmpty => Some(
-                !there(v) || meets_one(
-                    q,
-                    means::Op::Eq,
-                    Case::Exact,
-                    v,
-                    seq![Value::Str(Seq::empty())],
-                ),
+                passes(q, means::Op::Eq, Case::Exact, v, Value::Str(Seq::empty())),
             ),
             Function::IsBlank => Some(
-                !there(v) || meets_one(
+                passes(
                     q,
                     means::Op::Regex(
                         means::Choice::Set(Dialect::Java),
@@ -620,7 +629,7 @@ pub open spec fn tested(q: Asked, f: Function, args: Seq<Part>, vs: Seq<Value>) 
                     ),
                     Case::Exact,
                     v,
-                    seq![Value::Str(blank(q))],
+                    Value::Str(blank(q)),
                 ),
             ),
             Function::IsIp => Some(in_one(q, v, seq!["0.0.0.0/0"@, "::/0"@])),
@@ -655,8 +664,9 @@ pub open spec fn trimmed(
         Some(of(None))
     } else if args.len() == 2 {
         match written_text(args[1]) {
-            Some(chars) => Some(of(Some(chars))),
-            None => None,
+            // A module names no empty set of characters: a box.
+            Some(chars) if chars.len() > 0 => Some(of(Some(chars))),
+            _ => None,
         }
     } else {
         None
