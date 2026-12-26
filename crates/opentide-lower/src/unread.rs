@@ -233,7 +233,9 @@ fn instead(of: &Json) -> Option<(String, Json)> {
 /// The box of a part with these members, or the test that asks whether it is
 /// true. An environment answers a box by its name and arguments, so every
 /// option is an argument with its name: two parts that differ in one, such as
-/// the group they capture, have to be two questions.
+/// the group they capture, have to be two questions. Nothing but the arguments
+/// decides the answer, and where the host has none it is `missing`, as in the
+/// boxes that the lowerings make: the rest of the query goes on.
 fn box_for(name: &str, mut args: Vec<Json>, at: usize, members: &[(String, Json)]) -> Json {
     const AROUND: [&str; 6] = ["missing", "negated", "written", "from", "at", "via"];
     let is_test = name == "regex";
@@ -248,6 +250,9 @@ fn box_for(name: &str, mut args: Vec<Json>, at: usize, members: &[(String, Json)
         ("box", text(name)),
         ("args", list(args)),
         ("why", text("unsupported")),
+        ("reads", text("args")),
+        ("same_answer", text("always")),
+        ("on_failure", text("missing")),
     ];
     if is_test {
         made = vec![
@@ -408,7 +413,7 @@ mod tests {
     #[test]
     fn what_a_test_says_beside_its_pattern_stays() {
         let of = r#"{"test":{"field":"a"},"op":"regex","values":[{"const":"b"},{"const":"\\p{Greek}"}],"case":"exact","dialect":"re2","span":"part","missing":true,"negated":true,"written":"!~","at":[1,2]}"#;
-        let to = r#"{"test":{"box":"regex","args":[{"field":"a"},{"const":"b"},{"const":"\\p{Greek}"},["case",{"const":"exact"}],["dialect",{"const":"re2"}],["span",{"const":"part"}]],"why":"unsupported"},"op":"eq","values":[{"const":true}],"missing":true,"negated":true,"written":"!~","at":[1,2]}"#;
+        let to = r#"{"test":{"box":"regex","args":[{"field":"a"},{"const":"b"},{"const":"\\p{Greek}"},["case",{"const":"exact"}],["dialect",{"const":"re2"}],["span",{"const":"part"}]],"why":"unsupported","reads":"args","same_answer":"always","on_failure":"missing"},"op":"eq","values":[{"const":true}],"missing":true,"negated":true,"written":"!~","at":[1,2]}"#;
         becomes(of, to, 1);
         // The same inside another part, whose own members stay.
         let around = |part: &str| format!(r#"{{"any":[{part},{part}],"at":[0,2]}}"#);
@@ -419,12 +424,12 @@ mod tests {
     fn a_call_keeps_its_arguments() {
         becomes(
             r#"{"call":"capture","args":[{"field":"a"}],"pattern":"\\p{Greek}","dialect":"java","case":"exact","at":[1,2]}"#,
-            r#"{"box":"capture","args":[{"field":"a"},{"const":"\\p{Greek}"},["dialect",{"const":"java"}],["case",{"const":"exact"}]],"why":"unsupported","at":[1,2]}"#,
+            r#"{"box":"capture","args":[{"field":"a"},{"const":"\\p{Greek}"},["dialect",{"const":"java"}],["case",{"const":"exact"}]],"why":"unsupported","reads":"args","same_answer":"always","on_failure":"missing","at":[1,2]}"#,
             1,
         );
         becomes(
             r#"{"call":"replace","args":[{"field":"a"},{"const":"\\p{Greek}"},{"const":""}],"dialect":"java","case":"exact"}"#,
-            r#"{"box":"replace","args":[{"field":"a"},{"const":"\\p{Greek}"},{"const":""},["dialect",{"const":"java"}],["case",{"const":"exact"}]],"why":"unsupported"}"#,
+            r#"{"box":"replace","args":[{"field":"a"},{"const":"\\p{Greek}"},{"const":""},["dialect",{"const":"java"}],["case",{"const":"exact"}]],"why":"unsupported","reads":"args","same_answer":"always","on_failure":"missing"}"#,
             1,
         );
         // Without a dialect the text is no pattern.
@@ -503,7 +508,7 @@ mod tests {
         // An open one is open in the box too.
         becomes(
             r#"{"call":"capture","args":[],"pattern":"\\p{Greek}","dialect":"re2","case":{"open":["exact","simple"],"id":"x","reason":"y"}}"#,
-            r#"{"box":"capture","args":[{"const":"\\p{Greek}"},["dialect",{"const":"re2"}],["case",{"open":[{"const":"exact"},{"const":"simple"}],"id":"x","reason":"y"}]],"why":"unsupported"}"#,
+            r#"{"box":"capture","args":[{"const":"\\p{Greek}"},["dialect",{"const":"re2"}],["case",{"open":[{"const":"exact"},{"const":"simple"}],"id":"x","reason":"y"}]],"why":"unsupported","reads":"args","same_answer":"always","on_failure":"missing"}"#,
             1,
         );
     }
