@@ -873,8 +873,11 @@ pub fn in_both_cases(pattern: &str) -> String {
     spelled(pattern).0
 }
 
+/// A character of a text, as a regular expression says it. `\<` and `\>` are the
+/// edges of a word to some dialects and nothing to a module's, and neither mark
+/// means anything by itself.
 fn quoted(out: &mut String, c: char) {
-    if c.is_ascii_punctuation() {
+    if c.is_ascii_punctuation() && c != '<' && c != '>' {
         out.push('\\');
     }
     out.push(c);
@@ -919,6 +922,7 @@ mod tests {
     fn a_pattern_is_quoted_but_for_its_wildcards() {
         assert_eq!(glob(r"a\*"), r"a\\*");
         assert_eq!(literally("a.b*"), r"a\.b\*");
+        assert_eq!(literally("<a>/b"), r"<a>\/b");
         assert!(expression("a?.").starts_with("a[^"));
         assert!(expression("a?.").ends_with(r"]\."));
     }

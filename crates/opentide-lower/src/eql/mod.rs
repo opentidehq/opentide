@@ -443,7 +443,6 @@ impl Query<'_, '_> {
         let of_keys = self.of_keys(&terms, &keys);
         let mut steps = Vec::new();
         let mut keyed = false;
-        let steps_in_all = terms.len();
         for (n, (term, by)) in terms.iter().zip(keys).enumerate() {
             keyed |= !by.terms.is_empty();
             let events = self.step(term, &by, optional, true);
@@ -459,7 +458,11 @@ impl Query<'_, '_> {
                 // of an event beside it is not between them.
                 let step = step.forbidden().with("ties", StepTies::Apart);
                 // The field that breaks ties does not put it between them either.
-                let beside = [n.checked_sub(1), Some(n + 1).filter(|n| *n < steps_in_all)];
+                // A step that finds nothing has no time, so these are the nearest
+                // that find an event.
+                let before = terms[..n].iter().rposition(|t| !missing(t));
+                let after = terms[n..].iter().position(|t| !missing(t)).map(|k| n + k);
+                let beside = [before, after];
                 match self.context.tiebreaker {
                     Some(_) => step.only(self.at_other_times(&beside)),
                     None => step,
