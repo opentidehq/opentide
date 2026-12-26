@@ -649,6 +649,108 @@ fn long_histories_lack_budget() {
     }
 }
 
+/// Alerts that several events stand behind take longer to compare than those of
+/// one, and 28,000 of them took 18 s.
+#[test]
+fn alerts_of_several_events_lack_budget() {
+    let group = json!({"node": "group", "input": source(), "keys": [["u", field("n")]],
+        "aggs": [{"name": "c", "agg": "count"}], "missing_key": "drop"});
+    let alert = json!({"schedule": {"every": "5m", "lookback": "10000h"}, "unit": "row",
+        "dedup": {"by": "events", "for": "24h"}});
+    let of = |events_each: usize| {
+        events(2_000 * events_each, move |i| {
+            let n = i64::try_from(i / events_each).unwrap();
+            vec![("n".to_owned(), Value::Int(n))]
+        })
+    };
+    let plans = json!({"main": group});
+    let got = |each: usize, budget: u64| raised(&plans, &alert, &of(each), Some(budget));
+    assert!(got(1, 150_000).is_ok_and(|all| all.len() == 2_000));
+    assert!(matches!(got(3, 200_000), Err(Lacks::Budget)));
+    assert!(got(3, 400_000).is_ok_and(|all| all.len() == 2_000));
+}
+
+/// Two rows without an event are the same when all their columns are, so wide
+/// ones take longer to find in a sequence.
+#[test]
+fn wide_rows_without_events_lack_budget() {
+    let input = json!({"node": "map", "input": {"node": "reference", "name": "t",
+        "columns": ["z"]}, "set": [["$time", {"const": "2026-01-01T00:00:00Z", "type": "time"}]]});
+    let step = |name: &str| json!({"name": name, "input": input, "by": [field("z")]});
+    let text = module(
+        &json!({"main": sequence(&json!([step("a"), step("b")]), "one")}),
+        &Json::Null,
+    );
+    let module = read(&text).unwrap_or_else(|why| panic!("{why:?}"));
+    let given = |wide: usize| {
+        let row = |i: i64| {
+            let mut row: Row = (0..wide)
+                .map(|k| (format!("c{k:03}"), Value::Str("x".repeat(40))))
+                .collect();
+            row.push(("z".to_owned(), Value::Int(i)));
+            row
+        };
+        let env = Environment {
+            references: vec![("t".to_owned(), (0..300).map(row).collect())],
+            boxes: Vec::new(),
+            open: Vec::new(),
+            pick: Some(Picks::First),
+            exact: true,
+            budget: Some(FEW),
+        };
+        evaluate(&module, &events(0, user), &env)
+    };
+    assert!(given(1).is_ok());
+    assert!(matches!(given(60), Err(Lacks::Budget)));
+}
+
+/// A long constant is copied for each row that reads it.
+#[test]
+fn long_constants_lack_budget() {
+    let test = |long: usize| {
+        let values: Vec<Json> = (0..20)
+            .map(|i| json!({"const": format!("{}{i}", "x".repeat(long))}))
+            .collect();
+        json!({"main": {"node": "filter", "input": source(), "where": {"test": field("u"),
+            "op": "eq", "values": values, "case": "exact", "missing": false}}})
+    };
+    let trace = events(300, user);
+    assert!(given(&test(100), &trace, Some(100_000)).is_ok());
+    assert!(matches!(
+        given(&test(200_000), &trace, Some(100_000)),
+        Err(Lacks::Budget)
+    ));
+}
+
+/// Alerts of a rule by key are compared with each other, at the price of a
+/// short key, and one that joins those that are open at a higher one.
+#[test]
+fn alerts_by_key_take_the_steps_of_comparing_them() {
+    let trace = events(3_000, scattered);
+    let got = |dedup: Json, budget: u64| {
+        let alert = json!({"schedule": {"every": "5m", "lookback": "10000h"}, "unit": "row",
+            "dedup": dedup});
+        raised(&json!({"main": source()}), &alert, &trace, Some(budget))
+    };
+    let same = || json!({"by": [field("n")], "for": "24h"});
+    assert!(got(same(), 400_000).is_ok_and(|all| all.len() == 3_000));
+    assert!(matches!(got(same(), 140_000), Err(Lacks::Budget)));
+    let joins = || json!({"by": [field("n")], "open_for": "24h", "at_most": "24h"});
+    assert!(got(joins(), 2_000_000).is_ok_and(|all| all.len() == 3_000));
+    assert!(matches!(got(joins(), 600_000), Err(Lacks::Budget)));
+}
+
+/// A frame that grows reads each long text again for every row.
+#[test]
+fn a_running_aggregate_of_long_texts_lacks_budget() {
+    let main = json!({"main": running("max")});
+    let trace = events(200, text(20_000));
+    assert!(matches!(
+        given(&main, &trace, Some(700_000)),
+        Err(Lacks::Budget)
+    ));
+}
+
 /// Alerts are compared with each other only where the rule asks, and a text
 /// that holds back later ones is a short comparison.
 #[test]
@@ -1195,8 +1297,8 @@ fn events_behind_rows_take_steps() {
             &trace,
             44_537,
         ),
-        ("dedup", &both, &same, &trace, 194_230),
-        ("dedup of two runs", &both, &same, &twice, 684_872),
+        ("dedup", &both, &same, &trace, 212_980),
+        ("dedup of two runs", &both, &same, &twice, 759_872),
         (
             "consumes",
             &grouped(&source()),

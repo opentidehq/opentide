@@ -453,8 +453,8 @@ fn answer(w: &Here<'_>, ask: &Opaque, at: Scope<'_>) -> Result<Value, Ended> {
     r
 }
 
-/// The value of one of some terms. A constant is only copied: what they take is
-/// spent for all of them together.
+/// The value of one of some terms. A constant is only copied: only a long one
+/// takes steps here, and the others some for all of them together.
 #[verus_spec(r =>
     requires
         all_held(*w, one_term(term_of(*x))),
@@ -471,6 +471,8 @@ fn one_of_some(w: &Here<'_>, x: &Term, at: Scope<'_>) -> Result<Value, Ended> {
         let before = w.budget.held();
         let made = term_here(w, x, at)?;
         keep(w.budget, before, &made)?;
+        w.budget
+            .spend(w.budget.held().saturating_sub(before) / 4096)?;
         return Ok(made);
     }
     term(w, x, at)

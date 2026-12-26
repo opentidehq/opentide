@@ -55,11 +55,11 @@ pub struct Event {
     pub fields: Row,
 }
 
-/// The bytes of the rows that all runs may share, an eighth of what an
-/// evaluation may hold: a long trace of which a module reads little is not
-/// refused for them.
+/// The bytes of the rows that all runs may share. They come on top of what an
+/// evaluation may hold: each run counts those that it reads, and a trace that
+/// one run can read is not refused because there are two.
 #[verus_verify]
-const MOST_SHARED: u64 = 1 << 27;
+const MOST_SHARED: u64 = 1 << 26;
 
 /// What every run that sees an event has of it, made once.
 #[verus_verify]
@@ -432,7 +432,7 @@ pub(crate) fn shared(t: &Trace, runs: usize, budget: &Budget) -> Result<Vec<Shar
             let one = made_row(event);
             let bytes = row_bytes(&one)?;
             if bytes <= room {
-                budget.hold_to_the_end(bytes)?;
+                budget.spend(bytes / 1024)?;
                 room -= bytes;
                 row = Some(Arc::new(one));
             } else {
