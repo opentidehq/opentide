@@ -270,13 +270,13 @@ impl Lowerer<'_> {
             folds.counted("_count", count);
             return Some(limit);
         };
-        if let Some(Kind::Call(inner)) = function.expr().map(|e| &e.is) {
-            if inner.name == "groupBy" {
-                self.depth += 1;
-                let inner = self.grouping(inner, cols, keys, folds);
-                self.depth -= 1;
-                return inner.map(|_| limit);
-            }
+        if let Some(Kind::Call(inner)) = function.expr().map(|e| &e.is)
+            && inner.name == "groupBy"
+        {
+            self.depth += 1;
+            let inner = self.grouping(inner, cols, keys, folds);
+            self.depth -= 1;
+            return inner.map(|_| limit);
         }
         self.items(function, &from, folds, true)?;
         Some(limit)

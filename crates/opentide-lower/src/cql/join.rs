@@ -147,7 +147,7 @@ impl Lowerer<'_> {
             _ => return false,
         };
 
-        let mut sub = self.inner(&pipeline, source);
+        let mut sub = self.inner(pipeline, source);
         self.node(&mut sub, at, |plan| {
             plan.keep(rows, Keys::None, Order::default())
         });
@@ -438,7 +438,7 @@ impl Lowerer<'_> {
             }
             return self.box_call(call, flow, at);
         };
-        let mut sub = self.inner(&pipeline, source);
+        let mut sub = self.inner(pipeline, source);
         let set: Vec<(String, Term)> = include
             .iter()
             .map(|column| (column.clone(), self.read(column, &sub.cols, at).0))

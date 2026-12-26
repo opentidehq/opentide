@@ -97,7 +97,7 @@ impl Lowerer<'_> {
         let (Some(of), Some(keys)) = (of, keys.filter(|k| !k.is_empty())) else {
             return false;
         };
-        let done = self.in_sequence(&of, keys, flow, at);
+        let done = self.in_sequence(of, keys, flow, at);
         if done {
             // The groups are not the rows here, so no node can count them.
             self.s.bound(
@@ -195,7 +195,7 @@ impl Lowerer<'_> {
                 return None;
             }
             self.depth += 1;
-            let done = self.sequenced(&inner, keys, flow, at);
+            let done = self.sequenced(inner, keys, flow, at);
             self.depth -= 1;
             return done;
         }

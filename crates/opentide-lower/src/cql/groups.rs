@@ -96,7 +96,7 @@ impl Lowerer<'_> {
         let mut both = keys.clone();
         let mut within = Folds::default();
         self.depth += 1;
-        let each = self.grouping(&inner, &flow.cols, &mut both, &mut within);
+        let each = self.grouping(inner, &flow.cols, &mut both, &mut within);
         self.depth -= 1;
         let Some(each) = each else {
             return false;

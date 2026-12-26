@@ -395,10 +395,10 @@ impl Lowerer<'_> {
             let test = self.at(cond.test, call.at);
             return (Term::bool(test), super::expr::Ty::Bool);
         }
-        let why = if !call.known {
-            Why::Unresolved
-        } else {
+        let why = if call.known {
             Why::Unsupported
+        } else {
+            Why::Unresolved
         };
         let of = self.signature_box(call, why, cols);
         let term = self.at(Term::boxed(of), call.at);
