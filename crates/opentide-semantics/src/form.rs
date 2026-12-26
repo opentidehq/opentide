@@ -10,10 +10,12 @@ use vstd::prelude::*;
 use crate::address::read_network;
 #[cfg(verus_keep_ghost)]
 use crate::canonical::{get, has_key};
+#[cfg(verus_keep_ghost)]
+use crate::formed::is_percent;
 use crate::json::*;
 use crate::module::*;
 #[cfg(verus_keep_ghost)]
-use crate::number::nearest;
+use crate::number::{fraction, nearest};
 #[cfg(verus_keep_ghost)]
 use crate::text::{fits, read_duration, read_time};
 use crate::truth::Truth;
@@ -350,6 +352,27 @@ pub open spec fn number_or_duration(j: Json) -> Option<Value> {
     }
 }
 
+/// "A length is never negative": a duration with no sign before it.
+#[verifier::opaque]
+pub open spec fn a_length(j: Json) -> Option<int> {
+    match j {
+        Json::Str(s) if s.len() > 0 && s[0] == '-' => None,
+        _ => a_duration(j),
+    }
+}
+
+/// "The key takes a number or a duration", and neither is negative.
+#[verifier::opaque]
+pub open spec fn number_or_length(j: Json) -> Option<Value> {
+    match a_length(j) {
+        Some(n) => Some(Value::Duration(n)),
+        None => match a_number(j) {
+            Some(v) if fraction(v).0 >= 0 => Some(v),
+            _ => None,
+        },
+    }
+}
+
 /// The flags of a pattern: `s`, `m` and `x`.
 pub open spec fn flags(j: Json) -> Option<Text> {
     match j {
@@ -454,13 +477,21 @@ pub open spec fn count(j: Json) -> Option<Choice<nat>> {
     limit(j, |v: Json| natural(v))
 }
 
-/// A limit that is a duration.
+/// A limit that is a duration. "A negative count or duration is refused in
+/// every key that takes a limit, among the candidates of an open value too."
 #[verifier::opaque]
 pub open spec fn lasting(j: Json) -> Option<Choice<int>> {
-    limit(j, |v: Json| a_duration(v))
+    limit(j, |v: Json| a_length(v))
 }
 
-/// A limit that is a number or a duration.
+/// A limit that is a number or a duration, and not negative either.
+#[verifier::opaque]
+pub open spec fn extent(j: Json) -> Option<Choice<Value>> {
+    limit(j, |v: Json| number_or_length(v))
+}
+
+/// The same for the two keys that say otherwise: "the `width` of a `bin`, which
+/// a query computes", and the `step` of a `fill`, which is above 0.
 #[verifier::opaque]
 pub open spec fn amount(j: Json) -> Option<Choice<Value>> {
     limit(j, |v: Json| number_or_duration(v))
@@ -839,9 +870,32 @@ pub open spec fn agg(j: Json) -> Option<Agg> {
 pub open spec fn agg_options(j: Json) -> bool {
     &&& maybe(j, "over"@, |v: Json| option::<Over>(v)) is Some
     &&& maybe(j, "one"@, |v: Json| option::<OfOne>(v)) is Some
-    &&& maybe(j, "p"@, |v: Json| a_number(v)) is Some
+    &&& maybe(j, "p"@, |v: Json| a_number(v)) matches Some(p) && (p matches Some(v)
+        ==> is_percent(v))
     &&& maybe(j, "method"@, |v: Json| option::<Method>(v)) is Some
     &&& maybe(j, "offset"@, |v: Json| natural(v)) matches Some(n) && n != Some(0nat)
+}
+
+/// Whether an aggregate may have this `empty`: "a number, a text, a boolean or
+/// the word `\"missing\"` on `sum`, `avg`, `min` and `max`, and `\"list\"` or
+/// `\"missing\"` on `list` and `set`. No other aggregate has it."
+pub open spec fn empty_fits(v: Json, agg: Agg) -> bool {
+    match agg {
+        Agg::Sum | Agg::Avg | Agg::Min | Agg::Max => v is Str || v is Int || v is Real || v is Bool,
+        Agg::List | Agg::Distincts => v == Json::Str("list"@) || v == Json::Str("missing"@),
+        _ => false,
+    }
+}
+
+/// Whether the options that only some aggregates take stand on one of those:
+/// `skip_missing`, "which no other aggregate takes" than `first` and `last`,
+/// `empty`, and the `rank_within` of an estimate, which stands on a
+/// `percentile`.
+pub open spec fn options_fit(j: Json, agg: Agg) -> bool {
+    &&& has_key(j, "skip_missing"@) ==> agg is First || agg is Last
+    &&& get(j, "empty"@) matches Some(v) ==> empty_fits(v, agg)
+    &&& get(j, "estimate"@) matches Some(v) ==> has_key(v, "rank_within"@)
+        ==> agg is Percentile
 }
 
 /// The value of an aggregate "with no value to read"; `None` for an empty
@@ -937,7 +991,7 @@ pub open spec fn aggregate(r: Readers, j: Json) -> Option<Aggregate> {
                 Some(order),
                 Some(max),
                 Some(estimate),
-            ) => Some(
+            ) if options_fit(j, agg) => Some(
                 Aggregate {
                     name,
                     agg,
@@ -1760,7 +1814,7 @@ pub open spec fn bound(j: Json) -> Option<(Text, Choice<Value>)> {
         exactly(j, seq!["name"@, "max"@, "reason"@, "at"@]) && (get(j, "at"@) matches Some(at)
             ==> is_span(at)),
         need(j, "name"@, |v: Json| a_name(v)),
-        need(j, "max"@, |v: Json| amount(v)),
+        need(j, "max"@, |v: Json| extent(v)),
     ) {
         (true, Some(name), Some(max)) => Some((name, max)),
         _ => None,
@@ -2184,7 +2238,7 @@ pub open spec fn session_form(r: Readers, j: Json) -> Option<Plan> {
             maybe(j, "first"@, |j: Json| a_name(j)),
             maybe(j, "starts"@, r.predicate),
             maybe(j, "ends"@, r.predicate),
-            maybe(j, "max_gap"@, |j: Json| amount(j)),
+            maybe(j, "max_gap"@, |j: Json| extent(j)),
         ) {
             (
                 Some(input),
@@ -2196,7 +2250,7 @@ pub open spec fn session_form(r: Readers, j: Json) -> Option<Plan> {
                 Some(ends),
                 Some(max_gap),
             ) => match (
-                maybe(j, "max_span"@, |j: Json| amount(j)),
+                maybe(j, "max_span"@, |j: Json| extent(j)),
                 maybe(j, "max_rows"@, |j: Json| count(j)),
                 maybe(j, "edge"@, |j: Json| option::<Edge>(j)),
                 need(j, "as"@, |j: Json| a_name(j)),

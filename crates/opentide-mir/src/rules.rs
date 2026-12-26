@@ -731,6 +731,7 @@ pub(crate) proof fn lemma_cuts()
 proof fn lemma_doubles(bits: u64)
     ensures
         scaled(bits) > 0 <==> 0 < bits < 0x8000_0000_0000_0000,
+        scaled(bits) >= 0 <==> bits <= 0x8000_0000_0000_0000,
         0 <= scaled(bits) <= 100 * two_to(1074) <==> bits <= 0x4059_0000_0000_0000 || bits
             == 0x8000_0000_0000_0000,
 {
@@ -811,12 +812,30 @@ fn leads_on(of: &Value) -> bool {
     }
 }
 
+/// Whether a number is 0 at least.
+#[verus_spec(r =>
+    requires
+        *of is Int || *of is Real,
+    ensures
+        r == (fraction(value_of(*of)).0 >= 0),
+)]
+pub(crate) fn from_nothing(of: &Value) -> bool {
+    match of {
+        Value::Int(n) => *n >= 0,
+        Value::Real(bits) => {
+            proof! { lemma_doubles(*bits); }
+            *bits <= 0x8000_0000_0000_0000
+        }
+        _ => false,
+    }
+}
+
 /// Whether a percentile is one: from 0 to 100.
 #[verus_spec(r =>
     ensures
         r == formed::is_percent(value_of(*of)),
 )]
-fn is_percent(of: &Value) -> bool {
+pub(crate) fn is_percent(of: &Value) -> bool {
     proof! { reveal(formed::is_percent); }
     match of {
         Value::Int(n) => 0 <= *n && *n <= 100,
@@ -903,8 +922,10 @@ pub(crate) proof fn lemma_has_not<T>(of: Seq<(Seq<char>, T)>, name: Seq<char>)
 fn aggregate_well(of: &Aggregate, in_window: bool) -> bool {
     match &of.agg {
         Agg::Count => true,
-        Agg::RowNumber | Agg::Rank => in_window,
-        Agg::Lag(n) | Agg::Lead(n) => in_window && *n > 0 && of.of.is_some(),
+        Agg::RowNumber | Agg::Rank => in_window && of.condition.is_none(),
+        Agg::Lag(n) | Agg::Lead(n) => {
+            in_window && *n > 0 && of.of.is_some() && of.condition.is_none()
+        }
         Agg::First | Agg::Last => of.of.is_some() && of.order.is_some(),
         Agg::Percentile(p, _) => of.of.is_some() && is_percent(p),
         _ => of.of.is_some(),
@@ -927,7 +948,19 @@ pub(crate) fn aggregates_well(of: &Vec<Aggregate>, in_window: bool) -> bool {
         r == formed::keyed_well(keyed_of(*of)),
 )]
 pub(crate) fn keyed_well(of: &Keyed) -> bool {
-    of.terms.is_empty() || of.missing.is_some()
+    (of.terms.is_empty() || of.missing.is_some()) && is_listed(&of.list)
+}
+
+/// Whether the candidates of an open `list_key` are listed.
+#[verus_spec(r =>
+    ensures
+        r == formed::is_listed(chosen(*of)),
+)]
+pub(crate) fn is_listed(of: &Choice<ListKey>) -> bool {
+    match of {
+        Choice::Set(_) => true,
+        Choice::Open(open) => open.candidates.is_some(),
+    }
 }
 
 /// "`each`, on `group`, `join` and `sequence` only."
