@@ -8164,5 +8164,82 @@
    "a"
   ],
   "quiet": true
+ },
+ {
+  "name": "an empty text beside a grouped field is asked of a box",
+  "query": "ip = \"\"",
+  "covers": [
+   "operator::="
+  ],
+  "says": "hand",
+  "source": "No page says what an empty text finds in a grouped field, so it is a box: https://docs.cloud.google.com/chronicle/docs/investigation/udm-search",
+  "events": [
+   {
+    "fields": {}
+   },
+   {
+    "fields": {
+     "principal.ip": [
+      "10.0.0.1"
+     ]
+    }
+   }
+  ],
+  "environment": {
+   "boxes": {
+    "yaral": {
+     "cases": [
+      {
+       "args": [
+        "ip"
+       ],
+       "gives": "y"
+      }
+     ]
+    }
+   }
+  },
+  "quiet": true,
+  "ids": []
+ },
+ {
+  "name": "another than an empty text beside a grouped field is asked of a box",
+  "query": "ip != \"\"",
+  "covers": [
+   "operator::!="
+  ],
+  "says": "hand",
+  "source": "No page says what an empty text finds in a grouped field, so it is a box: https://docs.cloud.google.com/chronicle/docs/investigation/udm-search",
+  "events": [
+   {
+    "fields": {}
+   },
+   {
+    "fields": {
+     "principal.ip": [
+      "10.0.0.1"
+     ]
+    }
+   }
+  ],
+  "environment": {
+   "boxes": {
+    "yaral": {
+     "cases": [
+      {
+       "args": [
+        "ip"
+       ],
+       "gives": "y"
+      }
+     ]
+    }
+   }
+  },
+  "quiet": true,
+  "ids": [
+   "a",
+   "b"
+  ]
  }
 ]

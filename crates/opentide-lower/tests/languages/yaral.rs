@@ -468,3 +468,26 @@ fn a_part_too_long_to_lower_is_a_box_with_all_its_text() {
         assert_eq!(boxes(&module_of(&query)), [""; 0], "{query}");
     }
 }
+
+/// A grouped field of Search is lowered for `=` and `!=` with a text that is
+/// not empty, the group on the left. Any other test of one asks a box.
+#[test]
+fn a_grouped_field_is_lowered_beside_a_text_alone() {
+    for query in [r#"ip = "a""#, r#"ip != "a""#] {
+        assert_eq!(boxes(&module_of(query)), [""; 0], "{query}");
+    }
+    for query in [
+        r#"ip = """#,
+        r#"ip != """#,
+        r#""" = ip"#,
+        "ip = /a/",
+        "ip != /a/",
+        "ip in %l",
+        r#""a" = ip"#,
+    ] {
+        let module = module_of(query);
+        assert_eq!(boxes(&module), ["yaral"], "{query}");
+        let args = &having(&module, "box")[0]["args"];
+        assert_eq!(args[0]["const"], "ip", "{query}");
+    }
+}

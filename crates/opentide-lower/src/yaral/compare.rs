@@ -188,7 +188,8 @@ impl Lowering<'_, '_> {
         }
     }
 
-    /// A grouped field of Search (`ip = "1.2.3.4"`): any of its fields.
+    /// A grouped field of Search (`ip = "1.2.3.4"`): any of its fields. Only
+    /// `=` and `!=` with a text that is not empty, the group on the left.
     // unproved(pending #5246)
     pub(super) fn grouped(
         &mut self,
@@ -206,7 +207,9 @@ impl Lowering<'_, '_> {
             return None;
         };
         let fields = grouped_fields(name)?;
-        let value = string_of(right)?;
+        // What an empty text finds in a group is on no page, so it is compared
+        // as any word that stands alone is: with a box.
+        let value = string_of(right).filter(|text| !text.is_empty())?;
         let negated = match op {
             Compare::Eq => false,
             Compare::Ne => true,
