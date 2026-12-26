@@ -4,18 +4,17 @@
 
 use opentide_core::ByteSpan;
 use opentide_esql::Catalog;
-use opentide_esql::reading::{Call, Expr, Kind, Says, Sign};
+use opentide_esql::reading::{Expr, Says};
 use opentide_mir::Kind as Is;
 
-use super::compared::converted;
-use super::value::{Length, Ty, Val, has_every_ipv4, length, length_of, number, stored};
+use super::arithmetic::negated_number;
+use super::value::{Length, Ty, Val, length, length_of, number, stored};
 use crate::form::{
     Aggregate, Argument, Boxed, Constant, Duration, Json, Op, Predicate, Term, Unknown, Why, copy,
-    list, under,
+    list,
 };
-use crate::profile::{Given, Lowers, Signature, asks};
 use crate::session::Session;
-use crate::words::{Case, Depends, Dialect, OnFailure, Repeats, Span, Truth};
+use crate::words::{Depends, OnFailure, Repeats, Truth};
 
 /// A column of the query: the module's name for it, and what is known of it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -213,21 +212,24 @@ pub struct Stands {
     pub under_not: bool,
 }
 
+/// A literal as a value.
 pub fn constant(of: Constant, ty: Ty) -> Val {
     Val::one(Term::constant(of), ty)
 }
 
+/// A whole number as a term.
 pub fn whole(n: i64) -> Term {
     Term::constant(Constant::Int(n))
 }
 
 /// A box of a call that nothing but its arguments decides.
+// unproved(pending #5242)
 pub fn pure(name: &str, args: Vec<Term>) -> Boxed {
-    let mut of = Boxed::new(
-        name,
-        Why::Unsupported,
-        args.into_iter().map(Argument::Of).collect(),
-    );
+    let mut given = Vec::with_capacity(args.len());
+    for arg in args {
+        given.push(Argument::Of(arg));
+    }
+    let mut of = Boxed::new(name, Why::Unsupported, given);
     of.reads = Some(Depends::Args);
     of.same_answer = Some(Repeats::Always);
     of.on_failure = Some(OnFailure::Missing);
@@ -276,9 +278,11 @@ pub fn is_bare(expr: &Expr) -> bool {
 
 /// The range that two whole numbers of 32 bits are the ends of.
 pub fn in_32_bits(of: &Term) -> Predicate {
-    let than =
-        |op: Op, n: i32| Predicate::test(of.again(), op, vec![whole(i64::from(n))], Truth::False);
-    Predicate::all(vec![than(Op::Ge, i32::MIN), than(Op::Le, i32::MAX)])
+    let least = vec![whole(i64::from(i32::MIN))];
+    let least = Predicate::test(of.again(), Op::Ge, least, Truth::False);
+    let most = vec![whole(i64::from(i32::MAX))];
+    let most = Predicate::test(of.again(), Op::Le, most, Truth::False);
+    Predicate::all(vec![least, most])
 }
 
 impl Lower<'_> {
@@ -295,7 +299,7 @@ impl Lower<'_> {
     pub fn unknown(&self, name: &str, field: Option<&str>) -> Unknown {
         let mut of = self.s.profile.unknown(name);
         if let Some(field) = field {
-            of.id = format!("{}:{field}", of.id);
+            of.id = joined(&of.id, ':', field);
         }
         of
     }
@@ -342,12 +346,15 @@ impl Lower<'_> {
             return None;
         }
         let says = plainly(&self.of(expr.at));
-        let (_, key) = aggs.keys.iter().find(|(text, _)| *text == says)?;
-        Some(Val {
-            term: Term::field(&key.stored, None),
-            ty: key.ty,
-            one: key.one,
-        })
+        let mut i = 0;
+        while i < aggs.keys.len() {
+            let (text, key) = &aggs.keys[i];
+            if *text == says {
+                return Some(column_value(key));
+            }
+            i += 1;
+        }
+        None
     }
 
     // unproved(pending #5242)
@@ -360,28 +367,23 @@ impl Lower<'_> {
                 None => self.opaque(expr),
             },
             Says::Text(Some(of)) => constant(Constant::Text(of.clone()), Ty::Text),
-            Says::Interval(..) => match self.span(expr).and_then(Length::fixed) {
+            Says::Interval(..) => match self.fixed_span(expr) {
                 Some(of) => constant(Constant::Duration(Duration(of)), Ty::Span),
-                _ => self.opaque(expr),
+                None => self.opaque(expr),
             },
             Says::List(items) => self.array(expr, items, stands),
             // Beside aggregates only the keys are columns.
             Says::Name(Some(name)) if self.aggs.is_some() && !self.env.columns.has(name) => {
                 self.opaque(expr)
             }
-            Says::Name(Some(name)) => {
-                let of = self.env.column(name);
-                Val {
-                    term: Term::field(&of.stored, None),
-                    ty: of.ty,
-                    one: of.one,
-                }
-            }
+            Says::Name(Some(name)) => column_value(&self.env.column(name)),
             Says::Minus(of) => self.negative(of, stands),
             Says::Chain(first, rest) => {
                 let mut left = self.value(first, stands);
-                for (sign, right) in rest {
-                    left = self.computed(left, *sign, right, stands);
+                let mut i = 0;
+                while i < rest.len() {
+                    left = self.computed(left, rest[i].0, &rest[i].1, stands);
+                    i += 1;
                 }
                 left
             }
@@ -407,9 +409,18 @@ impl Lower<'_> {
         }
     }
 
+    /// `::` and the conversions it stands for.
+    // unproved(pending #5242)
+    pub(super) fn cast(&mut self, expr: &Expr, of: &Expr, to: &str, stands: Stands) -> Val {
+        let Some(function) = cast_function(to) else {
+            return self.opaque(expr);
+        };
+        self.function(&function, alone(of), expr.at, stands)
+    }
+
     /// Something whose value the query's text does not give: a parameter.
     // unproved(pending #5242)
-    fn opaque(&self, expr: &Expr) -> Val {
+    pub(super) fn opaque(&self, expr: &Expr) -> Val {
         let why = if expr.has_parameter {
             Why::Unresolved
         } else {
@@ -426,9 +437,11 @@ impl Lower<'_> {
     // unproved(pending #5242)
     fn array(&mut self, expr: &Expr, parts: &[(bool, Expr)], stands: Stands) -> Val {
         let (mut items, mut ty) = (Vec::new(), Ty::Unknown);
-        for (minus, part) in parts {
+        let mut i = 0;
+        while i < parts.len() {
+            let (minus, part) = &parts[i];
             let of = match &part.says {
-                Says::Number(written) if *minus => number(&format!("-{written}")),
+                Says::Number(written) if *minus => number(&negated_number(written)),
                 Says::Number(written) => number(written),
                 _ => {
                     let of = self.value(part, stands);
@@ -446,21 +459,27 @@ impl Lower<'_> {
                 return self.opaque(expr);
             };
             items.push(copy(json));
-            ty = if ty == Ty::Unknown {
+            ty = if matches!(ty, Ty::Unknown) {
                 of_ty
             } else {
                 ty.with(of_ty)
             };
+            i += 1;
         }
-        let ty = match items.first().map(|j| &j.kind) {
-            Some(Is::Str(_)) => Ty::Text,
-            Some(Is::Bool(_)) => Ty::Bool,
-            _ => ty,
-        };
+        let ty = type_of_items(&items, ty);
         Val {
             term: Term::constant(Constant::Json(list(items))),
             ty,
             one: false,
+        }
+    }
+
+    /// The nanoseconds of a span a query writes, where it always has as many.
+    // unproved(pending #5242)
+    pub(super) fn fixed_span(&self, expr: &Expr) -> Option<i64> {
+        match self.span(expr) {
+            Some(of) => of.fixed(),
+            None => None,
         }
     }
 
@@ -474,285 +493,6 @@ impl Lower<'_> {
         }
     }
 
-    /// `-a`.
-    // unproved(pending #5242)
-    fn negative(&mut self, operand: &Expr, stands: Stands) -> Val {
-        if let Says::Number(written) = &operand.says
-            && let Some((of, ty)) = number(&format!("-{written}"))
-        {
-            return constant(of, ty);
-        }
-        if let Some(of) = self.span(operand).and_then(Length::fixed)
-            && let Some(of) = of.checked_neg()
-        {
-            return constant(Constant::Duration(Duration(of)), Ty::Span);
-        }
-        let of = self.value(operand, stands);
-        self.narrow |= matches!(of.ty, Ty::Int | Ty::Unknown);
-        let (ty, one) = (of.ty, of.one);
-        Val {
-            ty,
-            one,
-            ..self.filled("operator", "neg", "-", vec![of])
-        }
-    }
-
-    // unproved(pending #5242)
-    fn computed(&mut self, left: Val, operator: Sign, right: &Expr, stands: Stands) -> Val {
-        // A month has no fixed length, and neither has a date plus one.
-        let months = matches!(self.span(right), Some(Length::Months(_)));
-        if months
-            || matches!(
-                left.ty,
-                Ty::Other | Ty::Ip | Ty::Version | Ty::Vector | Ty::Summary
-            )
-        {
-            let sign = if operator == Sign::Plus { "+" } else { "-" };
-            // A text that names a column would say that every row has one answer.
-            let right = if months {
-                Term::text(&self.of(right.outer))
-            } else {
-                self.value(right, stands).term
-            };
-            let args = vec![left.term, right];
-            let of = pure(sign, args);
-            return Val::one(Term::boxed(of), if months { Ty::Time } else { Ty::Unknown });
-        }
-        let right = self.value(right, stands);
-        let ty = if right.ty == Ty::Span && left.ty == Ty::Unknown {
-            Ty::Time
-        } else {
-            left.ty.with(right.ty)
-        };
-        self.narrow |= matches!(ty, Ty::Int | Ty::Unknown) && !(left.literal() && right.literal());
-        let args = |left: Val, right: Val| vec![left.term, right.term];
-        let term = match operator {
-            Sign::Minus => Term::call("subtract", args(left, right)),
-            Sign::Times => Term::call("multiply", args(left, right)),
-            Sign::Modulo => {
-                return Val::one(
-                    self.filled("operator", "mod", "%", vec![left, right]).term,
-                    ty,
-                );
-            }
-            Sign::Over => {
-                let divided = |result: &str| {
-                    Term::call("divide", vec![left.term.again(), right.term.again()])
-                        .with("result", result)
-                };
-                match ty {
-                    Ty::Int | Ty::Long => divided("truncate"),
-                    Ty::Double => divided("real"),
-                    _ => {
-                        // One answer for each pair of fields that decide it.
-                        let of: Vec<&str> = [&left, &right]
-                            .into_iter()
-                            .filter(|side| side.ty == Ty::Unknown)
-                            .map(|side| side.column().unwrap_or("?"))
-                            .collect();
-                        let whole = self.unknown("whole_numbers", Some(&of.join("/")));
-                        Term::open(&whole, divided("truncate"), divided("real"))
-                    }
-                }
-            }
-            Sign::Plus => Term::call("add", args(left, right)),
-        };
-        Val::one(term, ty)
-    }
-
-    // unproved(pending #5242)
-    fn cast(&mut self, expr: &Expr, of: &Expr, to: &str, stands: Stands) -> Val {
-        let row = Catalog::cached().cast_type(to);
-        let Some(function) = row.map(|row| row.function.clone()) else {
-            return self.opaque(expr);
-        };
-        self.function(&function, std::slice::from_ref(of), expr.at, stands)
-    }
-
-    /// A call of a function by its row.
-    // unproved(pending #5242)
-    fn call(&mut self, call: &Call, at: ByteSpan, stands: Stands) -> Val {
-        if call.kind == Kind::Unknown {
-            let args = call.args.iter().map(|n| self.argument(n, stands)).collect();
-            let of = Boxed::new(&call.name.to_ascii_uppercase(), Why::Unresolved, args);
-            return Val {
-                term: Term::boxed(of),
-                ty: Ty::Unknown,
-                one: false,
-            };
-        }
-        if call.kind == Kind::Aggregate && self.aggs.is_some() {
-            return self.aggregated(&call.name, &call.args, at, stands);
-        }
-        self.function(&call.name, &call.args, at, stands)
-    }
-
-    /// An argument of a box.
-    // unproved(pending #5242)
-    fn argument(&mut self, expr: &Expr, stands: Stands) -> Argument {
-        match expr.says {
-            Says::Star | Says::Options => Argument::Of(Term::text(&self.of(expr.at))),
-            _ => Argument::Of(self.value(expr, stands).term),
-        }
-    }
-
-    /// A box of a call, with what its row says of it.
-    // unproved(pending #5242)
-    pub fn boxed(
-        &mut self,
-        function: &str,
-        args: &[Expr],
-        says: Option<&Signature>,
-        stands: Stands,
-    ) -> Val {
-        let name = function.to_ascii_uppercase();
-        let args = args.iter().map(|n| self.argument(n, stands)).collect();
-        let of = match says {
-            Some(says) => says.of(&name, args),
-            None => Boxed::new(&name, Why::Unsupported, args),
-        };
-        Val {
-            term: Term::boxed(of),
-            ty: Ty::Unknown,
-            one: false,
-        }
-    }
-
-    // unproved(pending #5242)
-    fn function(&mut self, function: &str, args: &[Expr], at: ByteSpan, stands: Stands) -> Val {
-        let profile = self.s.profile;
-        let Some(row) = profile.row("function", function) else {
-            return self.boxed(function, args, None, stands);
-        };
-        let options = args.iter().any(|n| n.says == Says::Options);
-        let gives = row.gives.as_deref().unwrap_or_default();
-        match &row.lowers {
-            Lowers::Box(says) => {
-                let of = self.boxed(function, args, Some(says), stands);
-                Val {
-                    ty: Ty::read(gives.trim_end_matches(['*', '[', ']'])),
-                    one: !gives.is_empty() && !gives.ends_with(['*', ']']),
-                    ..of
-                }
-            }
-            Lowers::Code(_) if !options => {
-                self.coded(function, args, at, stands).unwrap_or_else(|| {
-                    let of = self.boxed(function, args, None, stands);
-                    // What is not read here is still a function of its arguments.
-                    let term = of
-                        .term
-                        .with("reads", "args")
-                        .with("same_answer", "always")
-                        .with("on_failure", "missing");
-                    Val { term, ..of }
-                })
-            }
-            Lowers::Test(_) if function == "cidr_match" => self
-                .in_networks(args, stands)
-                .unwrap_or_else(|| self.boxed(function, args, None, stands)),
-            Lowers::Term(_) if function == "exp" => self
-                .power_of_e(args, stands)
-                .unwrap_or_else(|| self.boxed(function, args, None, stands)),
-            // A call of nothing is no term.
-            Lowers::Term(_) | Lowers::Test(_)
-                if !(options || args.is_empty() && function == "coalesce") =>
-            {
-                let values = args.iter().map(|n| self.value(n, stands)).collect();
-                self.filled("function", function, function, values)
-            }
-            _ => self.boxed(function, args, None, stands),
-        }
-    }
-
-    /// A row's expression over these arguments, or a box where they do not fit.
-    // unproved(pending #5242)
-    fn filled(&mut self, of: &str, name: &str, called: &str, mut args: Vec<Val>) -> Val {
-        let profile = self.s.profile;
-        let Some(row) = profile.row(of, name) else {
-            return Val::one(Term::any(&self.unknown("mapping", None)), Ty::Unknown);
-        };
-        for (n, arg) in args.iter_mut().enumerate() {
-            let takes = row.takes.get(n).or(row.takes.last());
-            if let Some(takes) = takes {
-                *arg = converted(arg, Ty::read(takes));
-            }
-        }
-        let gives = row.gives.as_deref().unwrap_or_default();
-        let boxed = |args: Vec<Val>| {
-            let args = args.into_iter().map(|a| a.term).collect();
-            Term::boxed(pure(&called.to_ascii_uppercase(), args))
-        };
-        if let ("ceil" | "floor", [of]) = (name, args.as_slice())
-            && let Some(as_it_is) = self.already_whole(of)
-        {
-            return as_it_is;
-        }
-        if matches!(name, "mv_min" | "mv_max")
-            && let [of] = args.as_slice()
-            && let Some(plain) = row.fill(&[Given {
-                term: of.term.again(),
-                test: None,
-            }])
-        {
-            let (rank, ty) = (self.rank(of), of.ty);
-            return Val::one(rank.choose(Term::from_json(plain), boxed(args)), ty);
-        }
-        let ty = match gives.trim_end_matches(['*', '[', ']']) {
-            "same" => args
-                .iter()
-                .map(|arg| arg.ty)
-                .find(|ty| *ty != Ty::Null)
-                .unwrap_or(Ty::Null),
-            word => Ty::read(word),
-        };
-        let one = !gives.ends_with("[]") && (!gives.ends_with('*') || args.iter().all(|a| a.one));
-        let holes: Vec<Given> = args
-            .iter()
-            .map(|arg| Given {
-                term: arg.term.again(),
-                test: None,
-            })
-            .collect();
-        if let ("to_long" | "to_double", [of]) = (name, args.as_slice())
-            && of.ty == Ty::Time
-        {
-            return since_1970(of, name == "to_long");
-        }
-        // A template that leaves an argument out does not stand for the call.
-        let takes_all = |template| {
-            let asks = asks(template);
-            asks.rest || asks.least == holes.len()
-        };
-        let term = match (&row.lowers, row.fill(&holes)) {
-            (Lowers::Test(template), Some(of)) if takes_all(template) => {
-                Term::bool(Predicate::from_json(of))
-            }
-            (Lowers::Term(template), Some(of)) if takes_all(template) => Term::from_json(of),
-            _ => boxed(args),
-        };
-        // A conversion that fails gives no element, and an empty list is null.
-        let term = match &row.lowers {
-            Lowers::Term(_) if one && maps(&term) => Term::call("get", vec![term, whole(0)]),
-            Lowers::Term(_) if maps(&term) => some_of_it(term, ty).term,
-            _ => term,
-        };
-        let ty = if matches!(row.lowers, Lowers::Test(_)) {
-            Ty::Bool
-        } else {
-            ty
-        };
-        Val { term, ty, one }
-    }
-
-    /// A value that `CEIL`, `FLOOR` and `ROUND` leave as it is: a whole number,
-    /// or a list of them.
-    pub(super) fn already_whole(&self, of: &Val) -> Option<Val> {
-        match of.ty {
-            Ty::Int | Ty::Long => Some(of.again()),
-            _ => None,
-        }
-    }
-
     /// How the values of a column are ranked.
     // unproved(pending #5242)
     pub fn rank(&self, of: &Val) -> Rank {
@@ -762,52 +502,20 @@ impl Lower<'_> {
             _ => Rank::Own,
         }
     }
+}
 
-    /// `CIDR_MATCH`. An IPv4 address is the IPv6 one it maps to, and a null
-    /// network leaves the answer unknown.
-    // unproved(pending #5242)
-    fn in_networks(&mut self, args: &[Expr], stands: Stands) -> Option<Val> {
-        let (of, blocks) = args.split_first()?;
-        let of = self.value(of, stands);
-        let mut networks = Vec::new();
-        for block in blocks {
-            let block = self.value(block, stands);
-            if block.ty == Ty::Null {
-                for unread in args {
-                    self.s
-                        .leave_out(unread.outer, "the answer is null whatever it says");
-                }
-                return Some(constant(Constant::Missing, Ty::Null));
-            }
-            if block.text().is_some_and(has_every_ipv4) {
-                networks.push(constant(Constant::Text("0.0.0.0/0".to_owned()), Ty::Text));
-            }
-            networks.push(block);
-        }
-        let mut given = vec![of];
-        given.extend(networks);
-        Some(self.filled("function", "cidr_match", "cidr_match", given))
-    }
+/// The function that a conversion's type stands for.
+// unproved(pending #5242)
+fn cast_function(to: &str) -> Option<String> {
+    Catalog::cached()
+        .cast_type(to)
+        .map(|row| row.function.clone())
+}
 
-    /// `EXP`.
-    // unproved(pending #5242)
-    fn power_of_e(&mut self, args: &[Expr], stands: Stands) -> Option<Val> {
-        let [of] = args else { return None };
-        let of = self.value(of, stands);
-        // Past this it is infinite, which no number of a module is.
-        let most = vec![Term::constant(Constant::Real(709.0))];
-        let fits = Predicate::test(of.term.again(), Op::Le, most, Truth::False);
-        let large = Term::boxed(pure("EXP", vec![of.term.again()]));
-        let there = Predicate::present(of.term.again());
-        let single = Term::call("size", vec![of.term.again()]);
-        let single = Predicate::test(single, Op::Gt, vec![whole(1)], Truth::False);
-        let is_large = Predicate::all(vec![there, Predicate::not(single)]);
-        let term = Term::call("exp", vec![of.term]);
-        Some(Val::one(
-            Term::choose(vec![(fits, term), (is_large, large)], None),
-            Ty::Double,
-        ))
-    }
+/// One expression as a call's arguments.
+// unproved(pending #5242)
+fn alone(of: &Expr) -> &[Expr] {
+    std::slice::from_ref(of)
 }
 
 /// A list, or nothing where it is empty.
@@ -821,67 +529,64 @@ pub fn some_of_it(of: Term, ty: Ty) -> Val {
     }
 }
 
-/// Whether a term converts each element of a list.
-fn maps(of: &Term) -> bool {
-    matches!(under(of.draft(), "call").map(|c| &c.kind), Some(Is::Str(call)) if call == "list_map")
+/// The names of the columns something reads.
+// unproved(pending #5242)
+pub fn read_by(of: &Json, out: &mut Vec<String>) {
+    match &of.kind {
+        Is::List(items) => {
+            let mut i = 0;
+            while i < items.len() {
+                read_by(&items[i], out);
+                i += 1;
+            }
+        }
+        Is::Object(members) => {
+            let mut i = 0;
+            while i < members.len() {
+                let (key, value) = &members[i];
+                if key == "field"
+                    && let Is::Str(name) = &value.kind
+                {
+                    out.push(name.clone());
+                } else if key != "const" {
+                    read_by(value, out);
+                }
+                i += 1;
+            }
+        }
+        _ => {}
+    }
 }
 
-/// A date as its milliseconds. A time with more than those is a `date_nanos`,
-/// which counts in nanoseconds.
-fn since_1970(of: &Val, whole: bool) -> Val {
-    let (to, name, ty) = if whole {
-        ("int", "TO_LONG", Ty::Long)
-    } else {
-        ("real", "TO_DOUBLE", Ty::Double)
-    };
-    let v = || Term::element("v");
-    let says = Term::call("cast", vec![v()]).with("to", "string");
-    let date = Op::Regex(Case::Exact.into(), Dialect::Re2, "", Span::Whole);
-    let date = Predicate::test(
-        says,
-        date,
-        vec![Term::text("[^.]*([.][0-9]{1,3})?Z")],
-        Truth::False,
-    );
-    let count = Term::call("cast", vec![v()])
-        .with("to", to)
-        .with("unit", "1ms");
-    let count = if whole {
-        count.with("fraction", "floor")
-    } else {
-        count
-    };
-    let each = Term::choose(
-        vec![(date, count)],
-        Some(Term::boxed(pure(name, vec![v()]))),
-    );
-    let all = Term::call("list_map", vec![of.term.again()])
-        .with("as", "v")
-        .with("do", each);
+/// Two texts with a mark between them.
+// unproved(pending #5242)
+pub fn joined(of: &str, by: char, more: &str) -> String {
+    let mut joined = String::from(of);
+    joined.push(by);
+    joined.push_str(more);
+    joined
+}
+
+/// A column as a value.
+// unproved(pending #5242)
+fn column_value(of: &Column) -> Val {
     Val {
-        term: if of.one {
-            Term::call("get", vec![all, Term::constant(Constant::Int(0))])
-        } else {
-            some_of_it(all, ty).term
-        },
-        ty,
+        term: Term::field(&of.stored, None),
+        ty: of.ty,
         one: of.one,
     }
 }
 
-/// The names of the columns something reads.
-pub fn read_by(of: &Json, out: &mut Vec<String>) {
-    match &of.kind {
-        Is::List(items) => items.iter().for_each(|item| read_by(item, out)),
-        Is::Object(members) => {
-            for (key, value) in members {
-                match (key.as_str(), &value.kind) {
-                    ("const", _) => {}
-                    ("field", Is::Str(name)) => out.push(name.clone()),
-                    _ => read_by(value, out),
-                }
-            }
-        }
-        _ => {}
+/// The type of a list's elements: that of a text or a truth value where the
+/// first is one.
+// unproved(pending #5242)
+fn type_of_items(items: &[Json], ty: Ty) -> Ty {
+    if items.is_empty() {
+        return ty;
+    }
+    match &items[0].kind {
+        Is::Str(_) => Ty::Text,
+        Is::Bool(_) => Ty::Bool,
+        _ => ty,
     }
 }

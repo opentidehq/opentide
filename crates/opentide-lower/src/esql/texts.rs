@@ -5,7 +5,7 @@
 
 use opentide_esql::reading::Expr;
 
-use super::expr::{Lower, Stands, lowercase, some_of_it, whole};
+use super::expr::{Lower, Stands, joined, lowercase, some_of_it, whole};
 use super::value::{Ty, Val};
 use crate::form::{Argument, Boxed, Op, Predicate, Term, Why};
 use crate::words::{Case, Dialect, Truth};
@@ -100,7 +100,7 @@ impl Lower<'_> {
         if field.one {
             return None;
         }
-        let column = Term::field(&dotted(field.column()?, &key), None);
+        let column = Term::field(&joined(field.column()?, '.', &key), None);
         let values = Term::call("list_filter", vec![column])
             .with("as", "v")
             .with("where", Predicate::not(element_is("map")));
@@ -139,15 +139,6 @@ fn single(of: &Val) -> Predicate {
 fn element_is(ty: &str) -> Predicate {
     let of = Term::call("type_of", vec![Term::element("v")]);
     Predicate::test(of, Op::Eq(None), vec![Term::text(ty)], Truth::False)
-}
-
-/// The name of the column of a key of a field.
-// unproved(pending #5242)
-fn dotted(column: &str, key: &str) -> String {
-    let mut of = String::from(column);
-    of.push('.');
-    of.push_str(key);
-    of
 }
 
 /// Whether a new text says its groups and nothing else: `$1` is a group, and any

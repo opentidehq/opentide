@@ -1,0 +1,453 @@
+//! A call of a function, by what its row says it lowers to.
+//!
+//! Verus: pending #5242
+
+use opentide_core::ByteSpan;
+use opentide_esql::reading::{Call, Expr, Kind, Says};
+use opentide_mir::Kind as Is;
+
+use super::compared::converted;
+use super::expr::{Lower, Stands, constant, pure, some_of_it, terms, uppercase, whole};
+use super::value::{Ty, Val, has_every_ipv4};
+use crate::form::{Argument, Boxed, Choice, Constant, Op, Predicate, Term, Why, under};
+use crate::profile::{Given, Lowers, Row, Signature, Template, asks};
+use crate::words::{Case, Dialect, Span, Truth};
+
+impl Lower<'_> {
+    /// A call of a function or an aggregate.
+    // unproved(pending #5242)
+    pub(super) fn call(&mut self, call: &Call, at: ByteSpan, stands: Stands) -> Val {
+        if matches!(call.kind, Kind::Unknown) {
+            let args = self.arguments(&call.args, stands);
+            let of = Boxed::new(&uppercase(&call.name), Why::Unresolved, args);
+            return boxed_value(of);
+        }
+        if matches!(call.kind, Kind::Aggregate) && self.aggs.is_some() {
+            return self.aggregated(&call.name, &call.args, at, stands);
+        }
+        self.function(&call.name, &call.args, at, stands)
+    }
+
+    /// The arguments of a box, in order.
+    // unproved(pending #5242)
+    fn arguments(&mut self, of: &[Expr], stands: Stands) -> Vec<Argument> {
+        let mut arguments = Vec::with_capacity(of.len());
+        let mut i = 0;
+        while i < of.len() {
+            arguments.push(self.argument(&of[i], stands));
+            i += 1;
+        }
+        arguments
+    }
+
+    /// An argument of a box.
+    // unproved(pending #5242)
+    fn argument(&mut self, expr: &Expr, stands: Stands) -> Argument {
+        match expr.says {
+            Says::Star | Says::Options => Argument::Of(Term::text(&self.of(expr.at))),
+            _ => Argument::Of(self.value(expr, stands).term),
+        }
+    }
+
+    /// A box of a call, with what its row says of it.
+    // unproved(pending #5242)
+    pub(super) fn boxed(
+        &mut self,
+        function: &str,
+        args: &[Expr],
+        says: Option<&Signature>,
+        stands: Stands,
+    ) -> Val {
+        let name = uppercase(function);
+        let args = self.arguments(args, stands);
+        let of = match says {
+            Some(says) => says.of(&name, args),
+            None => Boxed::new(&name, Why::Unsupported, args),
+        };
+        boxed_value(of)
+    }
+
+    // unproved(pending #5242)
+    pub(super) fn function(
+        &mut self,
+        function: &str,
+        args: &[Expr],
+        at: ByteSpan,
+        stands: Stands,
+    ) -> Val {
+        let profile = self.s.profile;
+        let Some(row) = profile.row("function", function) else {
+            return self.boxed(function, args, None, stands);
+        };
+        let options = has_options(args);
+        match &row.lowers {
+            Lowers::Box(says) => {
+                let of = self.boxed(function, args, Some(says), stands);
+                as_given(of, gives_of(row))
+            }
+            Lowers::Code(_) if !options => match self.coded(function, args, at, stands) {
+                Some(of) => of,
+                None => unwritten(self.boxed(function, args, None, stands)),
+            },
+            Lowers::Test(_) if function == "cidr_match" => match self.in_networks(args, stands) {
+                Some(of) => of,
+                None => self.boxed(function, args, None, stands),
+            },
+            Lowers::Term(_) if function == "exp" => match self.power_of_e(args, stands) {
+                Some(of) => of,
+                None => self.boxed(function, args, None, stands),
+            },
+            // A call of nothing is no term.
+            Lowers::Term(_) | Lowers::Test(_)
+                if !(options || args.is_empty() && function == "coalesce") =>
+            {
+                let values = self.values(args, stands);
+                self.filled("function", function, function, values)
+            }
+            _ => self.boxed(function, args, None, stands),
+        }
+    }
+
+    /// A row's expression over these arguments, or a box where they do not fit.
+    // unproved(pending #5242)
+    pub(super) fn filled(&mut self, of: &str, name: &str, called: &str, args: Vec<Val>) -> Val {
+        let profile = self.s.profile;
+        let Some(row) = profile.row(of, name) else {
+            return Val::one(Term::any(&self.unknown("mapping", None)), Ty::Unknown);
+        };
+        let args = as_taken(&row.takes, &args);
+        let gives = gives_of(row);
+        if (name == "ceil" || name == "floor")
+            && args.len() == 1
+            && let Some(as_it_is) = self.already_whole(&args[0])
+        {
+            return as_it_is;
+        }
+        if (name == "mv_min" || name == "mv_max")
+            && args.len() == 1
+            && let Some(plain) = filled_with(row, &args[0])
+        {
+            let rank = self.rank(&args[0]);
+            let ty = args[0].ty;
+            return Val::one(rank.choose(plain, boxed_call(called, args)), ty);
+        }
+        let ty = type_given(gives, &args);
+        let one = !is_list(gives) && (!may_be_list(gives) || all_one(&args));
+        if (name == "to_long" || name == "to_double")
+            && args.len() == 1
+            && matches!(args[0].ty, Ty::Time)
+        {
+            return since_1970(&args[0], name == "to_long");
+        }
+        let holes = holes_of(&args);
+        let term = match (&row.lowers, row.fill(&holes)) {
+            (Lowers::Test(template), Some(of)) if takes_all(template, holes.len()) => {
+                Term::bool(Predicate::from_json(of))
+            }
+            (Lowers::Term(template), Some(of)) if takes_all(template, holes.len()) => {
+                Term::from_json(of)
+            }
+            _ => boxed_call(called, args),
+        };
+        // A conversion that fails gives no element, and an empty list is null.
+        let term = if matches!(row.lowers, Lowers::Term(_)) && maps(&term) {
+            if one {
+                Term::call("get", vec![term, whole(0)])
+            } else {
+                some_of_it(term, ty).term
+            }
+        } else {
+            term
+        };
+        let ty = if matches!(row.lowers, Lowers::Test(_)) {
+            Ty::Bool
+        } else {
+            ty
+        };
+        Val { term, ty, one }
+    }
+
+    /// A value that `CEIL`, `FLOOR` and `ROUND` leave as it is: a whole number,
+    /// or a list of them.
+    // unproved(pending #5242)
+    pub(super) fn already_whole(&self, of: &Val) -> Option<Val> {
+        match of.ty {
+            Ty::Int | Ty::Long => Some(of.again()),
+            _ => None,
+        }
+    }
+
+    /// `CIDR_MATCH`. An IPv4 address is the IPv6 one it maps to, and a null
+    /// network leaves the answer unknown.
+    // unproved(pending #5242)
+    fn in_networks(&mut self, args: &[Expr], stands: Stands) -> Option<Val> {
+        if args.is_empty() {
+            return None;
+        }
+        let mut given = vec![self.value(&args[0], stands)];
+        let mut i = 1;
+        while i < args.len() {
+            let block = self.value(&args[i], stands);
+            if matches!(block.ty, Ty::Null) {
+                self.leave_all_out(args);
+                return Some(constant(Constant::Missing, Ty::Null));
+            }
+            if is_every_ipv4(&block) {
+                given.push(constant(Constant::Text("0.0.0.0/0".to_owned()), Ty::Text));
+            }
+            given.push(block);
+            i += 1;
+        }
+        Some(self.filled("function", "cidr_match", "cidr_match", given))
+    }
+
+    /// Leaves arguments out of the answer, which is null whatever they say.
+    // unproved(pending #5242)
+    fn leave_all_out(&mut self, args: &[Expr]) {
+        let mut i = 0;
+        while i < args.len() {
+            self.s
+                .leave_out(args[i].outer, "the answer is null whatever it says");
+            i += 1;
+        }
+    }
+
+    /// `EXP`.
+    // unproved(pending #5242)
+    fn power_of_e(&mut self, args: &[Expr], stands: Stands) -> Option<Val> {
+        if args.len() != 1 {
+            return None;
+        }
+        let of = self.value(&args[0], stands);
+        // Past this it is infinite, which no number of a module is.
+        let most = vec![Term::constant(Constant::Real(709.0))];
+        let fits = Predicate::test(of.term.again(), Op::Le, most, Truth::False);
+        let large = Term::boxed(pure("EXP", vec![of.term.again()]));
+        let there = Predicate::present(of.term.again());
+        let single = Term::call("size", vec![of.term.again()]);
+        let single = Predicate::test(single, Op::Gt, vec![whole(1)], Truth::False);
+        let is_large = Predicate::all(vec![there, Predicate::not(single)]);
+        let term = Term::call("exp", vec![of.term]);
+        Some(Val::one(
+            Term::choose(vec![(fits, term), (is_large, large)], None),
+            Ty::Double,
+        ))
+    }
+}
+
+/// A box as a value.
+// unproved(pending #5242)
+fn boxed_value(of: Boxed) -> Val {
+    Val {
+        term: Term::boxed(of),
+        ty: Ty::Unknown,
+        one: false,
+    }
+}
+
+/// Whether a call names an option.
+// unproved(pending #5242)
+fn has_options(args: &[Expr]) -> bool {
+    let mut i = 0;
+    while i < args.len() {
+        if matches!(args[i].says, Says::Options) {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+/// What a row says it gives, or nothing.
+// unproved(pending #5242)
+fn gives_of(row: &Row) -> &str {
+    row.gives.as_deref().unwrap_or_default()
+}
+
+/// The word of the type, without the marks of a list.
+// unproved(pending #5242)
+fn type_word(gives: &str) -> &str {
+    gives.trim_end_matches(['*', '[', ']'])
+}
+
+/// Whether it is a list: `[]`.
+// unproved(pending #5242)
+fn is_list(gives: &str) -> bool {
+    gives.ends_with("[]")
+}
+
+/// Whether it may be a list: `*`, or `[]`.
+// unproved(pending #5242)
+fn may_be_list(gives: &str) -> bool {
+    gives.ends_with('*') || gives.ends_with(']')
+}
+
+/// The box of a row, with the type and the number of values it gives.
+// unproved(pending #5242)
+fn as_given(of: Val, gives: &str) -> Val {
+    Val {
+        term: of.term,
+        ty: Ty::read(type_word(gives)),
+        one: !gives.is_empty() && !may_be_list(gives),
+    }
+}
+
+/// The box of a call that the code does not read: still a function of its
+/// arguments.
+// unproved(pending #5242)
+fn unwritten(of: Val) -> Val {
+    let term = of
+        .term
+        .with("reads", "args")
+        .with("same_answer", "always")
+        .with("on_failure", "missing");
+    Val {
+        term,
+        ty: of.ty,
+        one: of.one,
+    }
+}
+
+/// Arguments, each as the type its row takes it as. The last type is that of
+/// every argument after it.
+// unproved(pending #5242)
+fn as_taken(takes: &[String], args: &[Val]) -> Vec<Val> {
+    let mut converted_to = Vec::with_capacity(args.len());
+    let mut i = 0;
+    while i < args.len() {
+        let of = if takes.is_empty() {
+            args[i].again()
+        } else {
+            let n = if i < takes.len() { i } else { takes.len() - 1 };
+            converted(&args[i], Ty::read(&takes[n]))
+        };
+        converted_to.push(of);
+        i += 1;
+    }
+    converted_to
+}
+
+/// The type of what a row gives over these arguments.
+// unproved(pending #5242)
+fn type_given(gives: &str, args: &[Val]) -> Ty {
+    let word = type_word(gives);
+    if word != "same" {
+        return Ty::read(word);
+    }
+    // That of the first argument that has one.
+    let mut i = 0;
+    while i < args.len() {
+        if !matches!(args[i].ty, Ty::Null) {
+            return args[i].ty;
+        }
+        i += 1;
+    }
+    Ty::Null
+}
+
+/// Whether no argument holds a list.
+// unproved(pending #5242)
+fn all_one(args: &[Val]) -> bool {
+    let mut i = 0;
+    while i < args.len() {
+        if !args[i].one {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+/// The arguments, for the holes of a row's template.
+// unproved(pending #5242)
+fn holes_of(args: &[Val]) -> Vec<Given> {
+    let mut holes = Vec::with_capacity(args.len());
+    let mut i = 0;
+    while i < args.len() {
+        holes.push(Given {
+            term: args[i].term.again(),
+            test: None,
+        });
+        i += 1;
+    }
+    holes
+}
+
+/// A row's template over one argument, where it fits.
+// unproved(pending #5242)
+fn filled_with(row: &Row, of: &Val) -> Option<Term> {
+    let holes = vec![Given {
+        term: of.term.again(),
+        test: None,
+    }];
+    row.fill(&holes).map(Term::from_json)
+}
+
+/// Whether a template has a hole for each of so many arguments. One that leaves
+/// an argument out does not stand for the call.
+// unproved(pending #5242)
+fn takes_all(template: &Template, given: usize) -> bool {
+    let asks = asks(template);
+    asks.rest || asks.least == given
+}
+
+/// The box of a call of these arguments.
+// unproved(pending #5242)
+fn boxed_call(called: &str, args: Vec<Val>) -> Term {
+    Term::boxed(pure(&uppercase(called), terms(args)))
+}
+
+/// Whether a network is every IPv4 address.
+// unproved(pending #5242)
+fn is_every_ipv4(block: &Val) -> bool {
+    block.text().is_some_and(has_every_ipv4)
+}
+
+/// Whether a term converts each element of a list.
+// unproved(pending #5242)
+fn maps(of: &Term) -> bool {
+    matches!(under(of.draft(), "call").map(|c| &c.kind), Some(Is::Str(call)) if call == "list_map")
+}
+
+/// A date as its milliseconds. A time with more than those is a `date_nanos`,
+/// which counts in nanoseconds.
+// unproved(pending #5242)
+fn since_1970(of: &Val, whole: bool) -> Val {
+    let (to, name, ty) = if whole {
+        ("int", "TO_LONG", Ty::Long)
+    } else {
+        ("real", "TO_DOUBLE", Ty::Double)
+    };
+    let says = Term::call("cast", vec![Term::element("v")]).with("to", "string");
+    let date = Op::Regex(Choice::of(Case::Exact), Dialect::Re2, "", Span::Whole);
+    let date = Predicate::test(
+        says,
+        date,
+        vec![Term::text("[^.]*([.][0-9]{1,3})?Z")],
+        Truth::False,
+    );
+    let count = Term::call("cast", vec![Term::element("v")])
+        .with("to", to)
+        .with("unit", "1ms");
+    let count = if whole {
+        count.with("fraction", "floor")
+    } else {
+        count
+    };
+    let each = Term::choose(
+        vec![(date, count)],
+        Some(Term::boxed(pure(name, vec![Term::element("v")]))),
+    );
+    let all = Term::call("list_map", vec![of.term.again()])
+        .with("as", "v")
+        .with("do", each);
+    Val {
+        term: if of.one {
+            Term::call("get", vec![all, Term::constant(Constant::Int(0))])
+        } else {
+            some_of_it(all, ty).term
+        },
+        ty,
+        one: of.one,
+    }
+}
