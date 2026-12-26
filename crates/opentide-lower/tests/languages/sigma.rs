@@ -356,10 +356,14 @@ fn a_field_in_a_temporal_condition_is_not_read() {
         let lowered = alone(&format!("{correlation}---\n{rule}")).unwrap();
         assert_eq!(lowered.gave_up, None, "{kind}");
         let module: serde_json::Value = serde_json::from_str(&lowered.module.write()).unwrap();
-        assert_eq!(
-            module["plans"]["main"]["node"], "sequence",
-            "{kind}: {module}"
-        );
+        let main = &module["plans"]["main"];
+        // What `temporal` finds may stand under a node that keeps some of it.
+        let looks = if main["node"] == "keep" {
+            &main["input"]
+        } else {
+            main
+        };
+        assert_eq!(looks["node"], "sequence", "{kind}: {module}");
         assert!(!module.to_string().contains("user"), "{kind}: {module}");
     }
 }
