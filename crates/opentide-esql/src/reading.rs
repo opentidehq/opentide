@@ -13,10 +13,24 @@ use vstd::prelude::*;
 use crate::syntax::SyntaxKind as K;
 use crate::{Catalog, SyntaxNode, parser};
 
-/// How many expressions and pipelines may be in each other. What is deeper is
+/// How deep expressions and pipelines may be in each other. What is deeper is
 /// [`Says::Deep`] or [`Does::Deep`], so that a reader of the parts may call itself for
-/// each one.
-pub const DEEPEST: usize = 200;
+/// each one on a small stack. An expression counts as one level, but for those whose
+/// reading takes more stack: a call, a cast, `LIKE`, `:`, a subquery and a branch, and a
+/// chain of signs, which counts one for each sign.
+pub const DEEPEST: usize = 256;
+
+/// What the arguments of a call and the value of a cast are deeper by.
+const CALL: usize = 6;
+
+/// What the operands of `LIKE` and `:` are deeper by.
+const MATCH: usize = 3;
+
+/// What the query of an `IN` is deeper by.
+const IN_QUERY: usize = 6;
+
+/// What a branch and a subquery of `FROM` are deeper by.
+const BRANCH: usize = 2;
 
 /// A query that does not parse.
 #[verus_verify]
@@ -708,7 +722,7 @@ impl Reader<'_> {
             K::FORK_COMMAND => Does::Fork(
                 command
                     .children()
-                    .map(|branch| self.pipeline(&branch, depth + 1))
+                    .map(|branch| self.pipeline(&branch, depth + BRANCH))
                     .collect(),
             ),
             K::JOIN_COMMAND => Does::Join(self.join(command, depth)),
@@ -735,7 +749,7 @@ impl Reader<'_> {
                 K::METADATA => {
                     metadata.extend(node.children().map(|n| self.text(&n).to_owned()));
                 }
-                K::SOURCE_SUBQUERY => subqueries.push(self.pipeline(&node, depth + 1)),
+                K::SOURCE_SUBQUERY => subqueries.push(self.pipeline(&node, depth + BRANCH)),
                 _ => {}
             }
         }
@@ -1106,8 +1120,14 @@ impl Reader<'_> {
         Says::List(items)
     }
 
+    /// A chain of signs. What is made of it nests once for each sign, so a long chain is
+    /// deep by as much.
     // unproved(library): it walks a `rowan` node
     fn run(&self, node: &SyntaxNode, depth: usize) -> Says {
+        let depth = depth + node.children().count().saturating_sub(1);
+        if depth > DEEPEST {
+            return Says::Deep;
+        }
         let mut first = None;
         let mut rest = Vec::new();
         let mut sign = Sign::Plus;
@@ -1124,9 +1144,9 @@ impl Reader<'_> {
                 continue;
             };
             if first.is_none() {
-                first = Some(self.boxed(part, depth));
+                first = Some(Box::new(self.expr(part, depth)));
             } else {
-                rest.push((sign, self.expr(part, depth + 1)));
+                rest.push((sign, self.expr(part, depth)));
             }
         }
         first.map_or(Says::Broken, |first| Says::Chain(first, rest))
@@ -1138,7 +1158,7 @@ impl Reader<'_> {
         match (parts.next(), parts.next(), parts.next()) {
             (Some(value), Some(to), None) => {
                 let to = self.text(&to).trim_matches('`').to_ascii_lowercase();
-                Says::Cast(self.boxed(&value, depth), to)
+                Says::Cast(self.boxed(&value, depth + CALL - 1), to)
             }
             _ => Says::Broken,
         }
@@ -1160,7 +1180,7 @@ impl Reader<'_> {
             name,
             kind,
             is_quoted: written.starts_with('`'),
-            args: self.each(parts, depth),
+            args: self.each(parts, depth + CALL - 1),
         })
     }
 
@@ -1190,9 +1210,9 @@ impl Reader<'_> {
         }
         match rest.first().filter(|n| n.kind() == K::SOURCE_SUBQUERY) {
             Some(sub) => Says::InQuery(
-                self.boxed(&left, depth),
+                self.boxed(&left, depth + IN_QUERY - 1),
                 is_not,
-                Box::new(self.pipeline(sub, depth + 1)),
+                Box::new(self.pipeline(sub, depth + IN_QUERY)),
             ),
             None => Says::In(
                 self.boxed(&left, depth),
@@ -1209,7 +1229,7 @@ impl Reader<'_> {
             return Says::Broken;
         };
         Says::Like(Like {
-            of: self.boxed(&of, depth),
+            of: self.boxed(&of, depth + MATCH - 1),
             is_not: has(node, K::NOT_KW),
             is_regex: has(node, K::RLIKE_KW),
             patterns: self.each(parts, depth),
@@ -1221,6 +1241,7 @@ impl Reader<'_> {
         let mut parts = node.children();
         match (parts.next(), parts.next(), parts.next()) {
             (Some(field), Some(query), None) => {
+                let depth = depth + MATCH - 1;
                 Says::Match(self.boxed(&field, depth), self.boxed(&query, depth))
             }
             _ => Says::Broken,

@@ -136,3 +136,108 @@ fn quotes_change_neither_a_wildcard_nor_a_type() {
     let boxed = |query: &str| lowered(query).to_lowercase().matches("unresolved").count();
     assert_eq!(boxed("ROW a = 1::`keyword`"), boxed("ROW a = 1::keyword"));
 }
+
+/// The stack of the browser's WASM module. A Windows or coverage build has
+/// larger frames, as `opentide-cql`'s depth tests say.
+#[cfg(not(any(coverage, windows)))]
+const SMALL_STACK: usize = 1 << 20;
+#[cfg(any(coverage, windows))]
+const SMALL_STACK: usize = 8 << 20;
+
+/// Each shape nests about as deep as the parser reads. What is deeper than the reader
+/// follows is a box in the module, and never the whole query.
+#[test]
+fn deep_and_long_queries_lower_on_a_small_stack() {
+    let nested = |open: &str, inner: &str, close: &str, n: usize| {
+        format!("{}{inner}{}", open.repeat(n), close.repeat(n))
+    };
+    let filter = |open: &str, inner: &str, close: &str, n: usize| {
+        format!("FROM t | WHERE {}", nested(open, inner, close, n))
+    };
+    let eval = |open: &str, inner: &str, close: &str, n: usize| {
+        format!("FROM t | EVAL x = {}", nested(open, inner, close, n))
+    };
+    let casts = format!("a{}", "::keyword".repeat(400));
+    let forks = |inner: &str, n: usize| {
+        let branch = nested("| FORK (WHERE b == 1 ", inner, ") (WHERE c == 1)", n);
+        format!("FROM t {branch}")
+    };
+    let subqueries = |first: &str, inner: &str, last: &str, n: usize| filter(first, inner, last, n);
+    let queries = [
+        filter("NOT ", "a == 1", "", 1090),
+        filter("NOT (b == 1 OR ", "a == 1", ")", 360),
+        filter("b == 1 AND (c == 2 OR ", "a == 1", ")", 360),
+        filter("NOT (x : \"a\" OR ", "a == 1", ")", 360),
+        filter("NOT (TO_LOWER(a) == \"A\" OR ", "a == 1", ")", 360),
+        filter("CASE(", "a == 1", ", true, false)", 540),
+        filter("COALESCE(a == ", "b", ", true)", 360),
+        filter("CIDR_MATCH(", "a", ", \"10.0.0.0/8\")", 540),
+        filter("a LIKE CONCAT(", "a", ")", 540),
+        filter("(", "a", " LIKE \"x*\")", 1090),
+        filter("(", "a", " : \"x\")", 1090),
+        filter("(", "a", " == true)", 1090),
+        filter("TO_LOWER(", "a", ")", 540) + " == \"a\"",
+        eval("- ", "a", "", 1090),
+        eval("1 + (", "a", ")", 540),
+        eval("(", "a", ")", 1090),
+        format!("FROM t | EVAL x = a{}", "::keyword".repeat(1090)),
+        format!("FROM t | EVAL x = a{}", "::datetime".repeat(1090)),
+        eval("ABS(", "a", ")", 540),
+        eval("NOPE(", "a", ")", 540),
+        eval("ROUND(", "a", ", 2)", 540),
+        eval("SUBSTRING(", "a", ", 1, 2)", 540),
+        eval("DATE_TRUNC(1 day, ", "a", ")", 540),
+        eval("DATE_DIFF(\"day\", ", "a", ", b)", 540),
+        eval("CASE(a == 1, ", "b", ", c)", 540),
+        eval("ABS(b == ", "a", ")", 360),
+        format!("FROM t | STATS x = {}", nested("ABS(", "MAX(a)", ")", 540)),
+        subqueries("a IN (FROM u | WHERE ", "a == 1", " | KEEP a)", 540),
+        subqueries(
+            "a IN (FROM u | STATS x = COUNT(*) WHERE ",
+            "a == 1",
+            " | KEEP x)",
+            540,
+        ),
+        subqueries(
+            "a IN (FROM u | INLINE STATS x = COUNT(*) WHERE ",
+            "a == 1",
+            " BY a | KEEP x)",
+            540,
+        ),
+        subqueries("(", "a", " IN (FROM u | KEEP a))", 1090),
+        subqueries(
+            "a IN (FROM u | WHERE ",
+            &format!("{casts} == \"a\""),
+            " | KEEP a)",
+            540,
+        ),
+        forks("| WHERE a == 1", 1090),
+        forks(&format!("| EVAL x = {casts}"), 500),
+        forks(
+            &format!(
+                "| WHERE {}",
+                nested("CASE(", "a == 1", ", true, false)", 200)
+            ),
+            290,
+        ),
+        nested("FROM (", "FROM t", ")", 1090),
+        nested("FROM x, (", "FROM t", ")", 1090),
+        nested("FROM x, (", &format!("FROM t | EVAL x = {casts}"), ")", 500),
+        // Long, and not deep as it is written.
+        format!("FROM t{}", " | WHERE a == 1".repeat(2000)),
+        format!("FROM t | WHERE {}a == 1", "a == 1 AND ".repeat(2000)),
+        format!("FROM t | EVAL x = {}a", "a + ".repeat(5000)),
+        format!("FROM t | EVAL x = {}a", "a + b * c - ".repeat(2000)),
+    ];
+    for query in queries {
+        let start: String = query.chars().take(60).collect();
+        let run = move || lower(&query, Context::default());
+        let thread = std::thread::Builder::new().stack_size(SMALL_STACK);
+        let lowered = thread.spawn(run).unwrap().join().unwrap();
+        assert!(
+            lowered.as_ref().is_ok_and(|l| l.gave_up.is_none()),
+            "{start}: {:?}",
+            lowered.map(|l| l.gave_up)
+        );
+    }
+}
