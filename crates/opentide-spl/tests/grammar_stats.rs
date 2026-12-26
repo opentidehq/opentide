@@ -1,0 +1,466 @@
+//! The stats family and `tstats`: the verdict, the message and the place, each as Splunk 10.6.1
+//! gives the verdict, and the nodes that the grammar's proof does not speak of.
+
+#![expect(clippy::expect_used, reason = "a test: a query is small")]
+
+use opentide_spl::analyze;
+use opentide_spl::syntax::parse;
+
+/// The errors of `query`: each code, its message, and the text it marks.
+fn errors(query: &str) -> Vec<(String, String, String)> {
+    analyze(query)
+        .diagnostics
+        .into_iter()
+        .filter(|d| d.severity == opentide_core::Severity::Error)
+        .map(|d| {
+            let at = |c: u32| usize::try_from(c).expect("a small query");
+            let marked = query
+                .get(at(d.range.start.character)..at(d.range.end.character))
+                .expect("a range of the query");
+            (d.code.clone(), d.message.clone(), marked.to_owned())
+        })
+        .collect()
+}
+
+fn assert_clean(queries: &[&str]) {
+    for query in queries {
+        assert_eq!(errors(query), [], "{query}");
+    }
+}
+
+/// One error each: its code, a part of its message, and what it marks.
+fn assert_refused(cases: &[(&str, &str, &str, &str)]) {
+    for (query, code, message, marked) in cases {
+        let found = errors(query);
+        let first = found.first();
+        assert!(
+            first.is_some_and(|(c, m, at)| c == code && m.contains(message) && at == marked),
+            "{query}: {found:#?}"
+        );
+    }
+}
+
+const PARSE: &str = "spl_parse_error";
+const ARGUMENTS: &str = "spl_command_arguments";
+
+/// The kinds of the nodes of `query`, which parses clean.
+fn nodes(query: &str) -> Vec<String> {
+    let (root, parsed) = parse(query);
+    assert!(parsed.errors.is_empty(), "{query}: {:?}", parsed.errors);
+    root.descendants()
+        .map(|n| format!("{:?}", n.kind()))
+        .collect()
+}
+
+fn count(query: &str, kind: &str) -> usize {
+    nodes(query).iter().filter(|n| *n == kind).count()
+}
+
+#[test]
+fn a_reset_takes_a_condition_of_eval_to_the_next_blank() {
+    assert_clean(&[
+        "index=a | streamstats count reset_after=true()",
+        "index=a | streamstats count reset_before=false() by x",
+        "index=a | streamstats count reset_after=a>1",
+        "index=a | streamstats count reset_after=a*2>1 by x",
+        "index=a | streamstats count reset_after=a-b>1",
+        "index=a | streamstats count reset_after=a%2=0 by x-y",
+        "index=a | streamstats count reset_after=a.b=\"x\"",
+        "index=a | streamstats count reset_after=(a.b=\"x\")",
+        "index=a | streamstats count reset_after=(\"x\".y=\"xy\")",
+        "index=a | streamstats count reset_after=(a=1)AND(b=1) by c-d",
+        "index=a | streamstats count reset_after=(NOT (a=1))",
+        "index=a | streamstats reset_after=match(c, \"x\") count",
+        "index=a | streamstats count reset_after=\"a=1\" by src",
+        "index=a | streamstats count by src reset_after=\"(\"action==\\\"success\\\"\")\"",
+        "index=a | streamstats count RESET_AFTER=(a==1)",
+        "index=a | streamstats count reset_after=a!=1 window=5 by a-b",
+    ]);
+    // What follows the condition is lexed as before.
+    assert_eq!(
+        count(
+            "index=a | streamstats count reset_after=a=1 by x-y",
+            "BIN_EXPR"
+        ),
+        1
+    );
+    assert_eq!(
+        count("index=a | streamstats count reset_after=a-b>1", "BIN_EXPR"),
+        2
+    );
+}
+
+#[test]
+fn a_reset_that_a_blank_cuts_or_that_is_no_condition_is_refused() {
+    let form = "write the condition of `reset_after` in parentheses";
+    assert_refused(&[
+        (
+            "| streamstats count reset_after=(a=1) AND b=1",
+            ARGUMENTS,
+            form,
+            "reset_after=(a=1) AND b=1",
+        ),
+        (
+            "| streamstats count reset_after=a=0 AND b=1",
+            ARGUMENTS,
+            form,
+            "reset_after=a=0 AND b=1",
+        ),
+        (
+            "| streamstats count reset_after = (a=1)",
+            ARGUMENTS,
+            form,
+            "reset_after = (a=1)",
+        ),
+        (
+            "| streamstats count reset_after=a",
+            ARGUMENTS,
+            "`reset_after` needs a condition, and `a` is none",
+            "reset_after=a",
+        ),
+        (
+            "| streamstats count reset_after=(1)",
+            "spl_type_mismatch",
+            "a reset needs a condition",
+            "(1)",
+        ),
+        (
+            "| streamstats count reset_after=NOT(a=1) by x",
+            "spl_unknown_function",
+            "put a space after `NOT`",
+            "NOT",
+        ),
+        (
+            "| streamstats count reset_after=",
+            PARSE,
+            "expected a condition",
+            "",
+        ),
+    ]);
+}
+
+#[test]
+fn an_option_is_one_of_the_command_and_written_once() {
+    assert_clean(&[
+        "| stats partitions=2 count allnum=t",
+        "| chart limit=5 count span=1 over x span=2",
+        "| geostats latfield=a longfield=b count",
+        "| tstats summariesonly=t chunk_size=10 count",
+        "| mstats chunk_size=10 avg(x) where index=a span=1h",
+    ]);
+    assert_refused(&[
+        (
+            "| stats count span=1h",
+            ARGUMENTS,
+            "`stats` takes no option `span`",
+            "span=1h",
+        ),
+        (
+            "| stats count, allnum=t allnum=f",
+            ARGUMENTS,
+            "write the option `allnum` once",
+            "allnum=f",
+        ),
+        (
+            "| timechart limit=1 count by x where count in top5 limit=3",
+            ARGUMENTS,
+            "write the option `limit` once",
+            "limit=3",
+        ),
+        (
+            "| geostats foo=1 count",
+            ARGUMENTS,
+            "`geostats` takes no option `foo`",
+            "foo=1",
+        ),
+        (
+            "| tstats x=1 count",
+            ARGUMENTS,
+            "`tstats` takes no option `x`",
+            "x=1",
+        ),
+        (
+            "| mstats foo=1 avg(x)",
+            ARGUMENTS,
+            "`mstats` takes no option `foo`",
+            "foo=1",
+        ),
+    ]);
+}
+
+#[test]
+fn mstats_has_aggregates_of_its_own() {
+    assert_clean(&[
+        "| mstats avg(x) max(y) as m where index=a",
+        "| mstats count p95(x) rate_sum(y) where index=a",
+    ]);
+    assert_refused(&[
+        (
+            "| mstats foo(a) where index=b",
+            ARGUMENTS,
+            "`mstats` cannot compute `foo`",
+            "foo(a)",
+        ),
+        (
+            "| mstats dc(a) where index=b",
+            ARGUMENTS,
+            "`mstats` cannot compute `dc`",
+            "dc(a)",
+        ),
+    ]);
+}
+
+#[test]
+fn a_charts_where_picks_series_by_an_aggregate() {
+    assert_clean(&[
+        "| timechart span=1h count by host where count in top5",
+        "| timechart count by host where sum notin bottom3 useother=f",
+        "| chart sum(x) by a b where sum < 10",
+        "| chart count over a by b where useother=f count > 5",
+        "| timechart count by a where limit=5",
+        "| chart count by a where limit=5 useother=f | sort a",
+    ]);
+    assert_refused(&[
+        (
+            "| timechart count by a where count >= 5",
+            PARSE,
+            "unexpected '>='",
+            ">=",
+        ),
+        (
+            "| timechart count where count in top5",
+            ARGUMENTS,
+            "has no `by` before it",
+            "where count in top5",
+        ),
+        (
+            "| timechart count by a where count in x",
+            ARGUMENTS,
+            "write `top<n>` or `bottom<n>`",
+            "x",
+        ),
+        (
+            "| timechart count by a where count",
+            PARSE,
+            "expected `in`, `notin`, `<` or `>`",
+            "",
+        ),
+        (
+            "| chart count by a where",
+            PARSE,
+            "expected an aggregate after `where`",
+            "",
+        ),
+    ]);
+    assert_eq!(count("| chart count by a where limit=5", "CHART_WHERE"), 1);
+}
+
+#[test]
+fn by_a_is_a_clause_to_stats_and_no_aggregate() {
+    assert_clean(&[
+        "| stats by host",
+        "| stats by host, user",
+        "| eventstats by a",
+    ]);
+    assert_eq!(count("| stats by host", "BY_CLAUSE"), 1);
+    assert_eq!(count("| stats by host", "AGGREGATE_ITEM"), 0);
+    assert_refused(&[(
+        "| chart by host",
+        ARGUMENTS,
+        "`chart` needs an aggregate before `by`",
+        "by",
+    )]);
+}
+
+#[test]
+fn geostats_splits_by_one_field_unless_it_draws_no_pie() {
+    assert_clean(&[
+        "| geostats count by a",
+        "| geostats count by a b translatetoxy=f",
+        "| geostats translatetoxy=false count by a, b",
+    ]);
+    assert_refused(&[
+        (
+            "| geostats count by a b",
+            ARGUMENTS,
+            "`geostats` groups by one field",
+            "b",
+        ),
+        (
+            "| geostats count by a b translatetoxy=t",
+            ARGUMENTS,
+            "`geostats` groups by one field",
+            "b",
+        ),
+    ]);
+}
+
+#[test]
+fn a_span_of_tstats_cuts_time() {
+    assert_clean(&[
+        "| tstats count where index=a by _time span=1h",
+        "| tstats count where index=a by span=1h _time, host",
+        "| tstats count by PREFIX(c)span=1h",
+    ]);
+    assert_refused(&[(
+        "| tstats count where index=a by host span=1h",
+        ARGUMENTS,
+        "`span` cuts `_time` into buckets",
+        "span=1h",
+    )]);
+}
+
+#[test]
+fn what_is_no_aggregate_is_a_syntax_error_where_it_stands() {
+    assert_refused(&[
+        ("| stats limit=5", PARSE, "expected an aggregate", ""),
+        ("| geostats", PARSE, "expected an aggregate", ""),
+        (
+            "| stats count as ,a",
+            PARSE,
+            "expected a name after `as`",
+            ",",
+        ),
+        ("| stats dc(a,)", PARSE, "expected an argument", ")"),
+        ("| stats dc(a b)", PARSE, "missing `)`", "b"),
+        ("| stats count by", PARSE, "expected a field after `by`", ""),
+        (
+            "| chart count over by",
+            PARSE,
+            "expected a field after `over`",
+            "by",
+        ),
+        (
+            "| tstats count,",
+            PARSE,
+            "expected an aggregate after the comma",
+            "",
+        ),
+        ("| tstats count,, sum(a)", PARSE, "unexpected ','", ","),
+        ("| tstats by host", PARSE, "expected an aggregate", "by"),
+        ("| tstats count from", PARSE, "expected a data model", ""),
+        (
+            "| tstats count from datamodel A",
+            PARSE,
+            "expected `=`",
+            "A",
+        ),
+        ("| tstats count where", PARSE, "expected a search term", ""),
+        ("| tstats prestats count", PARSE, "expected `=`", "count"),
+    ]);
+}
+
+#[test]
+fn the_nodes_of_a_stats_command() {
+    // A parenthesis glued to an alias is part of its name; one after a blank is not.
+    assert_eq!(
+        count("| stats values(a) as b(c, d) by e", "FUNCTION_CALL"),
+        2
+    );
+    assert_eq!(count("| stats count(eval(a=1)) as b", "FUNCTION_CALL"), 2);
+    assert_eq!(count("| stats values(PREFIX(c=))", "PREFIX_CLAUSE"), 1);
+    assert_eq!(
+        count("| tstats count by PREFIX(c=), prefix(d=)", "PREFIX_CLAUSE"),
+        2
+    );
+    assert_eq!(count("| stats count by prefix", "PREFIX_CLAUSE"), 0);
+    assert_eq!(
+        count("| tstats summariesonly=t prestats=t count", "TSTATS_OPTION"),
+        2
+    );
+    assert_eq!(count("| tstats SUMMARIESONLY=t count", "TSTATS_OPTION"), 1);
+    // Upper case alone, with no `=`, is a field.
+    assert_eq!(count("| tstats count by Prestats", "TSTATS_OPTION"), 0);
+    assert_eq!(count("| chart count over a by b", "OVER_CLAUSE"), 1);
+    assert_eq!(
+        count("| chart count by a, where count in top5", "CHART_WHERE"),
+        1
+    );
+    assert_eq!(count("| stats count by where", "CHART_WHERE"), 0);
+    assert_eq!(count("| stats count by a `m` [search b]", "SUBSEARCH"), 1);
+}
+
+/// A parenthesis glued to a field of `by` or `over` is part of its name, as Splunk reads it: the
+/// field an earlier `stats` made.
+#[test]
+fn a_field_of_by_keeps_the_parentheses_glued_to_it() {
+    assert_clean(&[
+        "| stats sum(b) | stats count by sum(b)",
+        "| stats count by a sum(b), c",
+        "| chart count over sum(b) by count(c)",
+        "| stats by sum(b)",
+    ]);
+    assert_eq!(count("| stats count by a sum(b)", "FUNCTION_CALL"), 1);
+    // Such a field is one the command groups by.
+    assert_refused(&[
+        (
+            "| stats sum(a) by sum(a)",
+            ARGUMENTS,
+            "has the name of the field",
+            "sum(a)",
+        ),
+        (
+            "| stats count by sum(a) sum(a)",
+            ARGUMENTS,
+            "sum(a)",
+            "sum(a)",
+        ),
+    ]);
+    assert_refused(&[
+        ("| stats count by sum (b)", PARSE, "unexpected '('", "("),
+        ("| stats count by prefix(c)", PARSE, "unexpected '('", "("),
+        ("| stats count by sum(b", PARSE, "is never closed", "("),
+    ]);
+}
+
+#[test]
+fn what_runs_into_the_next_word_is_refused() {
+    assert_refused(&[
+        (
+            r#"index=a | stats count by"host""#,
+            ARGUMENTS,
+            "leave a blank after `by`",
+            "by",
+        ),
+        (
+            r#"index=a | stats count as"x""#,
+            ARGUMENTS,
+            "leave a blank after `as`",
+            "as",
+        ),
+        (
+            "index=a | stats count by PREFIX(",
+            ARGUMENTS,
+            "close `PREFIX(`",
+            "PREFIX(",
+        ),
+        (
+            "index=a | streamstats reset_before=(a=1)count(a)",
+            ARGUMENTS,
+            "leave a blank after the condition",
+            "reset_before=(a=1)",
+        ),
+        (
+            "index=a | chart count by a where limit=5a",
+            ARGUMENTS,
+            "`limit` must be a whole number",
+            "limit=5a",
+        ),
+        (
+            "index=a | timechart limit=top count by a",
+            ARGUMENTS,
+            "`limit` must be a whole number",
+            "limit=top",
+        ),
+    ]);
+    assert_clean(&[
+        r#"index=a | stats count by "host""#,
+        "index=a | stats count by PREFIX(a) host",
+        "| tstats count by PREFIX(",
+        "index=a | streamstats reset_before=(a=1),count(a)",
+        r#"index=a | chart limit="top5" count by a"#,
+        "index=a | chart count by a where limit=+5",
+        // A term of a `tstats`' `where`, no condition of a reset.
+        "| tstats count where index=a reset_after=a*",
+    ]);
+}

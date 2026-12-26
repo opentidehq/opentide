@@ -1,0 +1,1 @@
+index=main | streamstats count reset_after=a=0 and b=1

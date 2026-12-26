@@ -141,14 +141,15 @@ StatsCommand =
 // so that `stats_items()` keeps their order.
 StatsItem = AggregateItem | MacroCall
 
-OverClause = 'over' (Identifier | Glob | Str | PrefixClause | MacroCall | Subsearch) CommandOption*
+OverClause = 'over' ','* (Identifier | FunctionCall | Glob | Str | PrefixClause | MacroCall | Subsearch) (CommandOption | ',')*
 
-// where count in top5, where count > 10: a name or call, the operator, a name or number.
-ChartWhere = 'where' (FunctionCall | Identifier | Number | 'in' | 'notin' | '=' | '!=' | '<' | '>' | '<=' | '>=')*
+// where count in top5, where count > 10: a name or call, the operator, a name or number, with the
+// chart's options anywhere among them.
+ChartWhere = 'where' (FunctionCall | Identifier | Number | Str | SearchWord | CommandOption | 'in' | 'notin' | '<' | '>' | ',')*
 
 ChartValue = Identifier | Number
 
-ByClause = 'by' (Identifier | Glob | Str | PrefixClause | MacroCall | Subsearch | CommandOption | ',')*
+ByClause = 'by' (Identifier | FunctionCall | Glob | Str | PrefixClause | MacroCall | Subsearch | CommandOption | ',')*
 
 // `count`, `dc(src) as c`, `values(*) as *`: the function or name, then the
 // alias after `as`.
@@ -245,7 +246,7 @@ CommandOption = name:NameOrString '=' value:OptionValue
 
 // `transaction`'s `startswith=` and `endswith=` also take a search filter:
 // `(EventCode=4781)`, `event="post_request"`.
-OptionValue = FunctionCall | Str | Number | Boolean | Identifier | Glob | SearchWord | MacroCall | ValueList | SearchGroup | FieldValue
+OptionValue = FunctionCall | Str | Number | Boolean | Identifier | Glob | SearchWord | MacroCall | ValueList | SearchGroup | FieldValue | BinExpr | UnaryExpr | ParenExpr
 
 // `x!=y`, `x>5` in a command with no rule of its own.
 Comparison = field:NameOrString operator:('!=' | '<' | '>' | '<=' | '>=') value:OptionValue

@@ -295,7 +295,7 @@ opentide-esql = 20
 opentide-falco = 17
 opentide-kql = 9
 opentide-lower = 18
-opentide-spl = 1
+opentide-spl = 2
 
 # Source files of the verified crates that hold no proof and carry no
 # `//! Verus:` line, as of the day `cargo xtask verify-scope` landed (#4115):
@@ -916,7 +916,6 @@ baseline = [
   "crates/opentide-spl/src/lib.rs",
   "crates/opentide-spl/src/parens.rs",
   "crates/opentide-spl/src/parser/rest.rs",
-  "crates/opentide-spl/src/parser/stats.rs",
   "crates/opentide-spl/src/parser/table.rs",
   "crates/opentide-spl/src/perf.rs",
   "crates/opentide-spl/src/search_operators.rs",

@@ -89,8 +89,15 @@ pub(super) fn at(p: &mut Parser<'_>, kind: K) -> bool {
 }
 
 /// Whether the current token is the name `text` (no expected-set update).
+#[verus_spec(r =>
+    requires
+        ready(*p),
+    ensures
+        r ==> p@.live(),
+        p@.cut() || r == g::exactly(p@.toks, p@.pos, text@),
+)]
 pub(super) fn at_name(p: &Parser<'_>, text: &str) -> bool {
-    p.current() == K::IDENT.raw() && p.current_text() == text
+    on(p, 0, K::IDENT) && p.current_text() == text
 }
 
 /// The longest word [`folded`] folds: past every keyword's and command's
@@ -135,8 +142,15 @@ pub(crate) fn folded(word: &str) -> Folded<'_> {
 }
 
 /// Whether the current token is the name `text` in any case.
+#[verus_spec(r =>
+    requires
+        ready(*p),
+    ensures
+        r ==> p@.live(),
+        p@.cut() || r == g::word(p@.toks, p@.pos, text@),
+)]
 pub(super) fn at_word(p: &Parser<'_>, text: &str) -> bool {
-    p.current() == K::IDENT.raw() && p.current_text().eq_ignore_ascii_case(text)
+    on(p, 0, K::IDENT) && is(p.current_text(), text)
 }
 
 /// Consumes the current token as `kind`, in a node of `node`.

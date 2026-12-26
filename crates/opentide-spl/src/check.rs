@@ -517,6 +517,7 @@ pub(crate) fn with_ast<N: AstNode<Language = Lang>, T>(
 
 /// What an argumentless command does, or `None` when it has arguments or
 /// none are needed.
+// unproved(pending #5394)
 fn empty_command(node: &SyntaxNode) -> Option<(String, &'static str, bool)> {
     // The command's keyword, and whether it has no arguments.
     let (token, empty) = match node.kind() {
@@ -540,6 +541,7 @@ fn empty_command(node: &SyntaxNode) -> Option<(String, &'static str, bool)> {
         K::STATS_COMMAND => with_ast(node, |c: ast::StatsCommand| {
             let token = c.stats_token();
             let empty = c.stats_items().next().is_none()
+                && c.by_clause().is_none()
                 && matches!(
                     folded(token_text(token.as_ref())).as_ref(),
                     "stats" | "eventstats" | "streamstats" | "sistats"
