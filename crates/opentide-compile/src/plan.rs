@@ -5098,6 +5098,64 @@ mod tests {
         assert_eq!(scope.files, [rules.join("a.yaml")]);
         assert!(scope.nested.is_empty());
     }
+
+    /// A link to nothing is listed, so that reading it refuses the run;
+    /// `.#name` is an editor's lock.
+    #[cfg(unix)]
+    #[test]
+    fn a_link_to_nothing_is_a_rule_file_and_an_editors_lock_is_not() {
+        let dir = tempfile::tempdir().unwrap();
+        let rules = dir.path().join("rules");
+        std::fs::create_dir_all(&rules).unwrap();
+        std::os::unix::fs::symlink("nowhere", rules.join("gone.yaml")).unwrap();
+        std::os::unix::fs::symlink("user@host.42", rules.join(".#open.yaml")).unwrap();
+        let scope = local_scope(&opentide_workspace::OsFs, &rules, "objects/rules");
+        assert_eq!(scope.files, [rules.join("gone.yaml")]);
+    }
+
+    #[test]
+    fn a_skipped_block_is_listed_with_its_rule_platform_status_and_strategy() {
+        let skipped = Skipped {
+            rule: "A rule".to_owned(),
+            uuid: "u-1".to_owned(),
+            platform: "sentinel".to_owned(),
+            status: "DRAFT".to_owned(),
+            strategy: "INERT".to_owned(),
+        };
+        assert_eq!(
+            skipped.to_json(),
+            json("{rule: A rule, uuid: u-1, platform: sentinel, status: DRAFT, strategy: INERT}")
+        );
+    }
+
+    /// harfanglab-1.0 1.18: a Sigma rule is addressed by its uuid, a YARA
+    /// file's id is the tenant's, and the `sigma` key decides first.
+    #[test]
+    fn only_a_harfanglab_sigma_block_keeps_no_id() {
+        let keeps = |platform: &str, block: &str| keeps_no_id(platform, Some(&json(block)));
+        assert!(keeps("harfanglab", "{sigma: x}"));
+        assert!(keeps("harfanglab", "{sigma: x, yara: y}"));
+        assert!(keeps("harfanglab", "{status: STAGING}"));
+        assert!(keeps_no_id("harfanglab", None));
+        assert!(!keeps("harfanglab", "{yara: y}"));
+        assert!(!keeps("harfanglab", "{sigma: null, yara: y}"));
+        assert!(!keeps("sentinel", "{sigma: x}"));
+    }
+
+    #[test]
+    fn a_rule_addressed_by_its_uuid_is_upserted_disabled_or_deleted() {
+        let statuses = Statuses(
+            vec![
+                ("STAGING".to_owned(), Preview),
+                ("OFF".to_owned(), StatusStrategy::Disablement),
+                ("RETIRED".to_owned(), Deletion),
+            ],
+            None,
+        );
+        assert_eq!(action_by_uuid(&statuses, true, "STAGING"), "upsert");
+        assert_eq!(action_by_uuid(&statuses, true, "OFF"), "disable");
+        assert_eq!(action_by_uuid(&statuses, true, "RETIRED"), "delete");
+    }
 }
 
 #[cfg(test)]
