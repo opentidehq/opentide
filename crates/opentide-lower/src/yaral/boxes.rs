@@ -10,18 +10,39 @@
 
 use std::collections::BTreeSet;
 
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::env::{Env, Scope};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::formed::admits;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::meaning::World;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::module as means;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::value::Value;
 use opentide_yaral::reading::{Call, Kind, Part};
+use vstd::prelude::*;
 
-use super::aggs::AGGREGATES;
 use super::expr::itself;
-use super::funcs::{names_arguments, takes_list};
+#[cfg(verus_keep_ghost)]
+use super::fields::lemma_placed;
+use super::kinds::{behind, is_aggregate};
+#[cfg(verus_keep_ghost)]
+use super::meaning;
+#[cfg(verus_keep_ghost)]
+use super::stands::function_row;
 use super::{Ctx, Lowering, NEST, walk};
+#[cfg(verus_keep_ghost)]
+use crate::form::Value as _;
 use crate::form::{Argument, Boxed, Term, Why};
+#[cfg(verus_keep_ghost)]
+use crate::made::{argument_says, box_says, says_term};
 use crate::profile::{Lowers, Profile};
+#[cfg(verus_keep_ghost)]
+use crate::session::written_at;
+#[cfg(verus_keep_ghost)]
+use crate::told::{answer, asks, gives, lemma_asks_worth, lemma_text_worth, worth};
 use crate::words::{Depends, OnFailure, Repeats};
-
-/// The functions whose value is the time of the run, which no argument holds.
-const OF_THE_RUN: &[&str] = &["timestamp.current_seconds", "timestamp.now"];
 
 impl Lowering<'_, '_> {
     /// A part nobody here lowers. A part that is itself a field or a variable
@@ -65,7 +86,7 @@ impl Lowering<'_, '_> {
                         }
                     }
                 }
-                Kind::Call(call) => lists.extend(list_fields(call).map(|p| p.at.start)),
+                Kind::Call(call) => lists.extend(list_fields(call).into_iter().map(|p| p.at.start)),
                 _ => {}
             }
             let read = matches!(
@@ -98,14 +119,96 @@ impl Lowering<'_, '_> {
         }
         Term::boxed(of).at(self.session.place(at), self.session.via())
     }
+}
+
+#[verus_verify]
+impl Lowering<'_, '_> {
+    /// The box of a part that has nothing to be asked of but its text: what
+    /// [`Self::part_box`] makes of a field or a variable that names no value.
+    #[verus_spec(r =>
+        ensures
+            told ==> forall|w: World, at: Scope|
+                admits(w.module, w.env) ==> #[trigger] worth(
+                    w,
+                    r,
+                    at,
+                    answer(
+                        w.env,
+                        name@,
+                        seq![Value::Str(written_at(self.text_read(), expr.at))],
+                    ),
+                ),
+    )]
+    pub(super) fn lone_box(&self, expr: &Part, name: &str, why: Why, told: bool) -> Term {
+        let at = expr.at;
+        let written = self.session.written(at);
+        let text = Term::text(written);
+        proof_decl! { let ghost unplaced = text; }
+        let text = text.at(self.session.place(at), self.session.via());
+        proof_decl! { let ghost said = text; }
+        let args = vec![Argument::Of(text)];
+        let mut of = Boxed::new(name, why, args);
+        if told {
+            of.reads = Some(Depends::Args);
+            of.same_answer = Some(Repeats::Always);
+            of.on_failure = Some(OnFailure::Missing);
+        }
+        proof_decl! { let ghost asked = of; }
+        let made = Term::boxed(of);
+        proof_decl! { let ghost first = made; }
+        let r = made.at(self.session.place(at), self.session.via());
+        proof! {
+            if told {
+                assert forall|w: World, here: Scope| admits(w.module, w.env) implies #[trigger] worth(
+                    w,
+                    r,
+                    here,
+                    answer(w.env, name@, seq![Value::Str(written@)]),
+                ) by {
+                    let values = seq![Value::Str(written@)];
+                    let given = seq![said];
+                    lemma_text_worth(w, unplaced, here, written@);
+                    lemma_placed(said, unplaced);
+                    assert forall|x: means::Term| #[trigger] says_term(first.formal(), x) implies gives(
+                        w,
+                        x,
+                        here,
+                        answer(w.env, name@, values),
+                    ) by {
+                        let call = x->Opaque_0;
+                        assert(box_says(asked, call));
+                        assert(asked.args@[0] == Argument::Of(said));
+                        assert(argument_says(asked.args@[0], call.args[0]));
+                        assert(asks(x, name@, given));
+                        lemma_asks_worth(w, x, name@, given, here, values);
+                    }
+                    assert(worth(w, first, here, answer(w.env, name@, values)));
+                    lemma_placed(r, first);
+                }
+                assert(written@ == written_at(self.text_read(), expr.at));
+            }
+        }
+        r
+    }
 
     /// Whether what a part itself says depends on more than the fields, the
     /// columns, the variables and the counts in it: a word that stands alone, a
     /// list, `any` and `all`, a window's bounds, the count of a table's rows, a
     /// part that the reader does not know, and a call that reads more than its
     /// arguments.
-    // unproved(pending #5246)
-    fn reads_more(&self, part: &Part) -> bool {
+    #[verus_spec(r =>
+        ensures
+            part.is matches Kind::Field(path) ==> r == (!path.known || (path.of@.len() == 0
+                && !self.search)),
+            part.is is Column || part.is is Variable ==> !r,
+            // Where it says so, the meaning asks no box of a part that has it.
+            r && !(part.is is Count) ==> forall|q: meaning::Asked|
+                #![trigger meaning::reads_its_own(q, *part)]
+                q.search == self.search && (forall|name: Seq<char>| #[trigger]
+                    (q.row)(name) == function_row(*self.profile, name))
+                    ==> !meaning::reads_its_own(q, *part),
+    )]
+    pub(super) fn reads_more(&self, part: &Part) -> bool {
         match &part.is {
             Kind::Word(_)
             | Kind::List(_)
@@ -116,54 +219,139 @@ impl Lowering<'_, '_> {
             | Kind::Deep(..)
             | Kind::Broken(_) => true,
             // In a rule, a field without an event variable is of no event.
-            Kind::Field(path) => !path.known || (path.of.is_empty() && !self.search),
-            // How many rows a table has is not in its count: rows without an
-            // id are only known as none or some.
-            Kind::Count(name) => self
-                .input_counted(name)
-                .is_some_and(|input| self.has_no_id(input)),
+            Kind::Field(path) => !path.known || (path.of.as_str().is_empty() && !self.search),
+            Kind::Count(name) => self.counts_rows(name),
             Kind::Call(call) => call_reads_more(self.profile, call),
             _ => false,
         }
     }
+
+    /// Whether a count is of a table's rows without an id. How many rows a
+    /// table has is not in its count: those are only known as none or some.
+    // unproved(pending #5246)
+    #[verus_verify(external_body)]
+    fn counts_rows(&self, name: &str) -> bool {
+        self.input_counted(name)
+            .is_some_and(|input| self.has_no_id(input))
+    }
+}
+
+/// Whether a function is one of arrays, whose first argument is a whole list:
+/// [`super::funcs::takes_list`].
+#[verus_spec(r =>
+    ensures
+        r == meaning::of_lists(name@),
+)]
+fn of_lists(name: &str) -> bool {
+    proof! { reveal_strlit("arrays."); }
+    behind(name, "arrays.").is_some()
 }
 
 /// The fields a call reads as whole lists.
-// unproved(pending #5246)
-fn list_fields(call: &Call) -> impl Iterator<Item = &Part> {
+#[verus_spec]
+fn list_fields(call: &Call) -> Vec<&Part> {
     let name = call.name.as_str();
-    call.args
-        .iter()
-        .filter_map(|a| a.value.as_ref())
-        .enumerate()
-        .filter(move |(n, _)| takes_list(name) && (*n == 0 || name == "arrays.concat"))
-        .map(|(_, value)| itself(value))
-        .filter(|value| matches!(value.is, Kind::Field(_)))
+    let lists = of_lists(name);
+    let mut fields = Vec::new();
+    let (mut i, mut n) = (0, 0_usize);
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= call.args@.len(),
+            n <= i,
+        decreases call.args@.len() - i,
+    ))]
+    while i < call.args.len() {
+        if let Some(value) = &call.args[i].value {
+            let value = itself(value);
+            if lists && (n == 0 || name == "arrays.concat") && matches!(value.is, Kind::Field(_)) {
+                fields.push(value);
+            }
+            n += 1;
+        }
+        i += 1;
+    }
+    fields
 }
 
 /// Whether the answer of a call may depend on more than the values of its
 /// arguments.
-// unproved(pending #5246)
+#[verus_spec(r =>
+    ensures
+        r ==> forall|q: meaning::Asked|
+            #![trigger meaning::plain_call(q, *call)]
+            (forall|name: Seq<char>| #[trigger] (q.row)(name) == function_row(*profile, name))
+                ==> !meaning::plain_call(q, *call),
+)]
 fn call_reads_more(profile: &Profile, call: &Call) -> bool {
     let name = call.name.as_str();
-    if AGGREGATES.contains(&name)
-        || OF_THE_RUN.contains(&name)
+    // The time of the run is no argument.
+    if is_aggregate(name)
+        || name == "timestamp.current_seconds"
+        || name == "timestamp.now"
         || name == "group"
-        || names_arguments(call)
-        || list_fields(call).next().is_some()
     {
         return true;
     }
-    match profile.row("function", name).map(|row| &row.lowers) {
-        None | Some(Lowers::Nothing(_)) => true,
-        // A box says it of itself.
-        Some(Lowers::Box(signature)) => {
-            let of = signature.of(name, Vec::new());
-            !matches!(
-                (of.reads, of.same_answer),
-                (Some(Depends::Args), Some(Repeats::Always))
-            )
+    // A named argument is a metric's, and a repeated field is read as its list.
+    let lists = of_lists(name);
+    let (mut i, mut n) = (0, 0_usize);
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= call.args@.len(),
+            name@ == call.name@,
+            lists == meaning::of_lists(name@),
+            n <= i,
+            forall|k: int| 0 <= k < i ==> (#[trigger] call.args@[k]).value is Some ==> n > 0,
+            (forall|k: int| 0 <= k < i ==> (#[trigger] call.args@[k]).value is Some) ==> n == i,
+        decreases call.args@.len() - i,
+    ))]
+    while i < call.args.len() {
+        let argument = &call.args[i];
+        if argument.name.is_some() {
+            proof! {
+                assert forall|q: meaning::Asked| !#[trigger] meaning::plain_call(q, *call) by {
+                    assert(call.args@[i as int].name is Some);
+                }
+            }
+            return true;
         }
-        Some(_) => false,
+        if let Some(value) = &argument.value {
+            if lists
+                && (n == 0 || name == "arrays.concat")
+                && matches!(itself(value).is, Kind::Field(_))
+            {
+                proof! {
+                    assert forall|q: meaning::Asked| !#[trigger] meaning::plain_call(q, *call) by {
+                        let a = call.args@[i as int];
+                        if meaning::plain_call(q, *call) {
+                            assert forall|k: int| 0 <= k < i implies (
+                            #[trigger] call.args@[k]).value is Some by {
+                                assert(call.args@[k].value is Some);
+                            }
+                            assert(n == i);
+                        }
+                    }
+                }
+                return true;
+            }
+            n += 1;
+        }
+        i += 1;
+    }
+    proof! { assert(name@ == call.name@); }
+    match profile.row("function", name) {
+        None => true,
+        Some(row) => match &row.lowers {
+            Lowers::Nothing(_) => true,
+            // A box says it of itself.
+            Lowers::Box(signature) => {
+                let of = signature.of(name, Vec::new());
+                !matches!(
+                    (of.reads, of.same_answer),
+                    (Some(Depends::Args), Some(Repeats::Always))
+                )
+            }
+            _ => false,
+        },
     }
 }

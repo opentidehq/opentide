@@ -1312,7 +1312,7 @@ proof fn lemma_as_list(r: Term, of: Term)
 }
 
 /// Saying where a term is changes none of its worth.
-proof fn lemma_placed(r: Term, of: Term)
+pub(super) proof fn lemma_placed(r: Term, of: Term)
     requires
         dressed(r.formal(), of.formal()),
     ensures

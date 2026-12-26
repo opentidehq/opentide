@@ -239,7 +239,7 @@ const fn is_class(c: char) -> bool {
             None => !(head@.len() <= text@.len() && text@.take(head@.len() as int) == head@),
         },
 )]
-fn behind<'t>(text: &'t str, head: &str) -> Option<&'t str> {
+pub(super) fn behind<'t>(text: &'t str, head: &str) -> Option<&'t str> {
     let mut rest = text.chars();
     proof! { assert(text@.skip(0) =~= text@); }
     #[cfg_attr(verus_keep_ghost, verus_spec(it =>

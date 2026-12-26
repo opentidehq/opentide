@@ -91,10 +91,10 @@ pub(super) fn is_literal(part: &Part) -> bool {
 verus! {
 
 /// What [`itself`] gives.
-pub(super) open spec fn itself_of(part: Part) -> Part {
+pub open spec fn itself_of(part: Part) -> Part {
     match part.is {
-        Kind::Deep(parts, _) => if parts@.len() > 0 && parts@[0].at == part.at && (parts@[0].is is Field
-            || parts@[0].is is Variable) {
+        Kind::Deep(parts, _) => if parts@.len() > 0 && parts@[0].at == part.at && (
+        parts@[0].is is Field || parts@[0].is is Variable) {
             parts@[0]
         } else {
             part

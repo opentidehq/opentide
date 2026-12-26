@@ -127,6 +127,18 @@ pub(super) struct Lowering<'a, 'q> {
     quantified: Option<(ByteSpan, Term)>,
 }
 
+#[cfg(verus_keep_ghost)]
+verus! {
+
+impl Lowering<'_, '_> {
+    /// The text the reading is of.
+    pub(super) closed spec fn text_read(self) -> Seq<char> {
+        self.session.read_text()
+    }
+}
+
+} // verus!
+
 #[verus_verify]
 impl Lowering<'_, '_> {
     /// The input of an event variable, a table (`%name`) or `""`, the bare

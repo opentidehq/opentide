@@ -371,6 +371,9 @@ impl Signature {
         ensures
             r.name@ == name@,
             r.args == args,
+            self.of_arguments() <==> r.reads == Some(Depends::Args) && r.same_answer == Some(
+                Repeats::Always,
+            ),
     )]
     pub fn of(&self, name: &str, args: Vec<Argument>) -> Boxed {
         // The prover takes no `match` on string literals.
@@ -384,16 +387,32 @@ impl Signature {
             Why::Unsupported
         };
         let mut of = Boxed::new(name, why, args);
+        // The prover reads no guard that compares a `&String` with a text.
         of.reads = match &self.reads {
-            Some(reads) if reads == "args" => Some(Depends::Args),
-            Some(reads) if reads == "group" => Some(Depends::Group),
-            Some(reads) if reads == "table" => Some(Depends::Table),
-            _ => None,
+            Some(reads) => {
+                if reads.as_str() == "args" {
+                    Some(Depends::Args)
+                } else if reads.as_str() == "group" {
+                    Some(Depends::Group)
+                } else if reads.as_str() == "table" {
+                    Some(Depends::Table)
+                } else {
+                    None
+                }
+            }
+            None => None,
         };
         of.same_answer = match &self.same_answer {
-            Some(same) if same == "always" => Some(Repeats::Always),
-            Some(same) if same == "run" => Some(Repeats::Run),
-            _ => None,
+            Some(same) => {
+                if same.as_str() == "always" {
+                    Some(Repeats::Always)
+                } else if same.as_str() == "run" {
+                    Some(Repeats::Run)
+                } else {
+                    None
+                }
+            }
+            None => None,
         };
         of.on_failure = match &self.on_failure {
             Some(failure) if failure == "missing" => Some(OnFailure::Missing),

@@ -718,11 +718,9 @@ pub open spec fn pre_order(part: Part) -> Seq<Part>
     decreases part,
 {
     seq![part] + match part.is {
-        Kind::And(of)
-        | Kind::Or(of)
-        | Kind::If(of)
-        | Kind::Array(of)
-        | Kind::Broken(of) => walks(of@),
+        Kind::And(of) | Kind::Or(of) | Kind::If(of) | Kind::Array(of) | Kind::Broken(of) => walks(
+            of@,
+        ),
         Kind::Of(_, of) | Kind::Deep(of, _) => walks(of@),
         Kind::Not(of) | Kind::Minus(of) => pre_order(*of),
         Kind::Each(_, of) => pre_order(*of),
@@ -1412,13 +1410,13 @@ pub open spec fn part_box(q: Asked, part: Part, name: Text) -> Value {
 
 /// A function of arrays, which reads a repeated field as its list.
 pub open spec fn of_lists(name: Text) -> bool {
-    name.len() > 7 && name.take(7) == "arrays."@
+    name.len() >= 7 && name.take(7) == "arrays."@
 }
 
 /// Whether a call reads its arguments' values alone, and gives the same for the
 /// same: it is no aggregate and no `group`, does not read the time of the run,
 /// has a row that does not say otherwise, names no argument and leaves none
-/// out, and takes no repeated field as a list.
+/// out, and takes no field as a list.
 pub open spec fn plain_call(q: Asked, c: Call) -> bool {
     let name = c.name@;
     &&& !aggregate(name) && name != "group"@
@@ -1428,9 +1426,9 @@ pub open spec fn plain_call(q: Asked, c: Call) -> bool {
         0 <= i < c.args@.len() ==> {
             let a = #[trigger] c.args@[i];
             &&& a.name is None && a.value is Some
-            &&& !(of_lists(name) && as_field(a.value->Some_0.is) is Some && repeated(
-                path_of(as_field(a.value->Some_0.is)->Some_0),
-            ))
+            &&& !(of_lists(name) && (i == 0 || name == "arrays.concat"@) && as_field(
+                crate::yaral::expr::itself_of(a.value->Some_0).is,
+            ) is Some)
         }
 }
 

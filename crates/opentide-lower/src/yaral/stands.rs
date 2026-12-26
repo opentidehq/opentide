@@ -17,6 +17,8 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::Scope;
 #[cfg(verus_keep_ghost)]
+use opentide_semantics::formed::admits;
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Text, Value, column, one};
 
 use super::fields::Input;
@@ -43,10 +45,9 @@ pub(super) uninterp spec fn among(of: BTreeSet<String>, name: Seq<char>) -> bool
 pub(super) uninterp spec fn typed_here(of: BTreeMap<String, Typed>, name: Seq<char>) -> bool;
 
 /// The inputs that bind a placeholder, where it is one.
-pub(super) uninterp spec fn binding(
-    of: BTreeMap<String, Placeholder>,
-    name: Seq<char>,
-) -> Option<Seq<usize>>;
+pub(super) uninterp spec fn binding(of: BTreeMap<String, Placeholder>, name: Seq<char>) -> Option<
+    Seq<usize>,
+>;
 
 /// Whether the stage an input reads has a window.
 pub(super) uninterp spec fn windowed(of: BTreeMap<String, Stage>, source: Source) -> bool;
@@ -188,6 +189,7 @@ pub(super) open spec fn function_row(profile: Profile, name: Seq<char>) -> Optio
 /// The query that is asked is the one being lowered, and each variable is one
 /// input.
 pub(super) open spec fn stands_query(l: Lowering<'_, '_>, q: Asked) -> bool {
+    &&& admits(q.world.module, q.world.env)
     &&& q.search == l.search
     &&& q.text == l.session.read_text()
     &&& forall|name: Seq<char>| #[trigger] (q.row)(name) == function_row(*l.profile, name)
@@ -197,41 +199,43 @@ pub(super) open spec fn stands_query(l: Lowering<'_, '_>, q: Asked) -> bool {
 }
 
 /// The fields of the inputs.
-pub(super) open spec fn stands_fields(
-    l: Lowering<'_, '_>,
-    ctx: Ctx,
-    at: Scope,
-    q: Asked,
-) -> bool {
+pub(super) open spec fn stands_fields(l: Lowering<'_, '_>, ctx: Ctx, at: Scope, q: Asked) -> bool {
     // A field of a UDM event or an entity is the column that a read names.
     &&& forall|i: usize, p: meaning::Path, whole: bool|
         #![trigger path_in(l.inputs@[i as int], p), column_name(p.steps, whole)]
-        i < l.inputs@.len() && path_in(l.inputs@[i as int], p) && !(l.inputs@[i as int].source
-            is Stage) && !event_column(l.inputs@[i as int], spelled(p.steps)) && has(
-            l.inputs@[i as int],
-            column_name(p.steps, whole),
-        ) ==> (q.read)(
+        i < l.inputs@.len() && path_in(l.inputs@[i as int], p) && !(
+        l.inputs@[i as int].source is Stage) && !event_column(l.inputs@[i as int], spelled(p.steps))
+            && has(l.inputs@[i as int], column_name(p.steps, whole)) ==> (q.read)(
             if whole {
                 Read::Whole(p)
             } else {
                 Read::Field(p)
             },
-        ) == cell(l, ctx, at, i, column_name(p.steps, whole))
-    // A stage has its columns by their names.
+        ) == cell(
+            l,
+            ctx,
+            at,
+            i,
+            column_name(p.steps, whole),
+        )
+        // A stage has its columns by their names.
     &&& forall|i: usize, p: meaning::Path|
         #![trigger path_in(l.inputs@[i as int], p), spelled(p.steps)]
-        i < l.inputs@.len() && path_in(l.inputs@[i as int], p) && l.inputs@[i as int].source
-            is Stage && !(windowed(*l.stages, l.inputs@[i as int].source) && (spelled(p.steps)
-            == "window_start"@ || spelled(p.steps) == "window_end"@)) ==> (q.read)(Read::Field(p))
-            == cell(l, ctx, at, i, spelled(p.steps)) && (q.read)(Read::Whole(p)) == cell(
+        i < l.inputs@.len() && path_in(l.inputs@[i as int], p)
+            && l.inputs@[i as int].source is Stage && !(windowed(
+            *l.stages,
+            l.inputs@[i as int].source,
+        ) && (spelled(p.steps) == "window_start"@ || spelled(p.steps) == "window_end"@)) ==> (
+        q.read)(Read::Field(p)) == cell(l, ctx, at, i, spelled(p.steps)) && (q.read)(Read::Whole(p))
+            == cell(
             l,
             ctx,
             at,
             i,
             spelled(p.steps),
         )
-    // "`metadata.id` is the event's id and `metadata.event_timestamp` its time":
-    // of an event that may not be there, the id reads as "".
+        // "`metadata.id` is the event's id and `metadata.event_timestamp` its time":
+        // of an event that may not be there, the id reads as "".
     &&& forall|i: usize, p: meaning::Path|
         #![trigger path_in(l.inputs@[i as int], p), spelled(p.steps)]
         i < l.inputs@.len() && path_in(l.inputs@[i as int], p) && own(l.inputs@[i as int].source)
@@ -256,12 +260,7 @@ pub(super) open spec fn stands_fields(
 pub(super) uninterp spec fn among_inputs(of: BTreeSet<usize>, input: usize) -> bool;
 
 /// The columns of the data tables.
-pub(super) open spec fn stands_tables(
-    l: Lowering<'_, '_>,
-    ctx: Ctx,
-    at: Scope,
-    q: Asked,
-) -> bool {
+pub(super) open spec fn stands_tables(l: Lowering<'_, '_>, ctx: Ctx, at: Scope, q: Asked) -> bool {
     forall|i: usize, table: Seq<char>, name: Seq<char>|
         #![trigger l.inputs@[i as int].var@, (q.read)(Read::Column(table, name))]
         i < l.inputs@.len() && l.inputs@[i as int].source is Table && l.inputs@[i as int].var@
@@ -304,15 +303,14 @@ pub(super) open spec fn stands_unread(l: Lowering<'_, '_>, ctx: Ctx, q: Asked) -
     &&& forall|p: meaning::Path|
         (ctx is Grouped || forall|i: int|
             0 <= i < l.inputs@.len() ==> !path_in(#[trigger] l.inputs@[i], p)) ==> #[trigger] (
-        q.unread)(Read::Field(p)) && (q.unread)(Read::Whole(p))
-    // `graph.` once more is not a field of the entity.
-    &&& forall|p: meaning::Path|
-        p.root == meaning::Root::Entity && p.steps.len() > 1 && (p.steps[0] matches meaning::Step::Field(
-            name,
-            _,
-        ) && name == "graph"@) ==> #[trigger] (q.unread)(Read::Field(p)) && (q.unread)(
+        q.unread)(Read::Field(p)) && (q.unread)(
             Read::Whole(p),
         )
+    // `graph.` once more is not a field of the entity.
+    &&& forall|p: meaning::Path|
+        p.root == meaning::Root::Entity && p.steps.len() > 1 && (
+        p.steps[0] matches meaning::Step::Field(name, _) && name == "graph"@) ==> #[trigger] (
+        q.unread)(Read::Field(p)) && (q.unread)(Read::Whole(p))
     &&& forall|table: Seq<char>, name: Seq<char>|
         (ctx is Grouped || forall|i: int|
             0 <= i < l.inputs@.len() ==> (#[trigger] l.inputs@[i]).var@ != "%"@ + table)
@@ -339,7 +337,11 @@ pub(super) open spec fn stands(l: Lowering<'_, '_>, ctx: Ctx, at: Scope, q: Aske
     &&& stands_tables(l, ctx, at, q)
     &&& forall|name: Seq<char>| #[trigger] variable_stands(l, ctx, at, q, name)
     &&& stands_unread(l, ctx, q)
-    &&& stands_bound(l, at, q)
+    &&& stands_bound(
+        l,
+        at,
+        q,
+    )
     // The window of a query with a group is a column of the row.
     &&& forall|start: bool| #[trigger]
         (q.read)(Read::Bound(start)) == row_cell(
@@ -411,6 +413,7 @@ pub(super) proof fn lemma_stood(
     ensures
         stands(a, ctx, at, q),
 {
+    hide(admits);
     assert forall|i: int| 0 <= i < a.inputs@.len() implies {
         let (x, y) = (#[trigger] a.inputs@[i], b.inputs@[i]);
         x.var == y.var && x.shown == y.shown && x.source == y.source
@@ -443,11 +446,11 @@ pub(super) proof fn lemma_stood(
     assert(stands_fields(a, ctx, at, q)) by {
         assert forall|i: usize, p: meaning::Path, whole: bool|
             #![trigger path_in(a.inputs@[i as int], p), column_name(p.steps, whole)]
-            i < a.inputs@.len() && path_in(a.inputs@[i as int], p) && !(a.inputs@[i as int].source
-                is Stage) && !event_column(a.inputs@[i as int], spelled(p.steps)) && has(
+            i < a.inputs@.len() && path_in(a.inputs@[i as int], p) && !(
+            a.inputs@[i as int].source is Stage) && !event_column(
                 a.inputs@[i as int],
-                column_name(p.steps, whole),
-            ) implies (q.read)(
+                spelled(p.steps),
+            ) && has(a.inputs@[i as int], column_name(p.steps, whole)) implies (q.read)(
             if whole {
                 Read::Whole(p)
             } else {
@@ -497,8 +500,10 @@ pub(super) proof fn lemma_stood(
     assert(stands_unread(a, ctx, q)) by {
         assert forall|p: meaning::Path|
             (ctx is Grouped || forall|i: int|
-                0 <= i < a.inputs@.len() ==> !path_in(#[trigger] a.inputs@[i], p)) implies #[trigger] (
-        q.unread)(Read::Field(p)) && (q.unread)(Read::Whole(p)) by {
+                0 <= i < a.inputs@.len() ==> !path_in(
+                    #[trigger] a.inputs@[i],
+                    p,
+                )) implies #[trigger] (q.unread)(Read::Field(p)) && (q.unread)(Read::Whole(p)) by {
             if !(ctx is Grouped) {
                 assert forall|i: int| 0 <= i < b.inputs@.len() implies !path_in(
                     #[trigger] b.inputs@[i],
@@ -509,10 +514,16 @@ pub(super) proof fn lemma_stood(
                 }
             }
         }
+        assert forall|p: meaning::Path|
+            p.root == meaning::Root::Entity && p.steps.len() > 1 && (
+            p.steps[0] matches meaning::Step::Field(name, _) && name
+                == "graph"@) implies #[trigger] (q.unread)(Read::Field(p)) && (q.unread)(
+            Read::Whole(p),
+        ) by {}
         assert forall|table: Seq<char>, name: Seq<char>|
             (ctx is Grouped || forall|i: int|
-                0 <= i < a.inputs@.len() ==> (#[trigger] a.inputs@[i]).var@ != "%"@ + table) implies #[trigger] (
-        q.unread)(Read::Column(table, name)) by {
+                0 <= i < a.inputs@.len() ==> (#[trigger] a.inputs@[i]).var@ != "%"@
+                    + table) implies #[trigger] (q.unread)(Read::Column(table, name)) by {
             if !(ctx is Grouped) {
                 assert forall|i: int| 0 <= i < b.inputs@.len() implies (
                 #[trigger] b.inputs@[i]).var@ != "%"@ + table by {
