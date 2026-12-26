@@ -86,6 +86,8 @@ pub mod lookup;
 #[cfg(verus_keep_ghost)]
 pub mod many;
 #[cfg(verus_keep_ghost)]
+pub mod parts;
+#[cfg(verus_keep_ghost)]
 pub mod plans;
 #[cfg(verus_keep_ghost)]
 pub mod rows;

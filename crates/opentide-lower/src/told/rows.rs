@@ -49,7 +49,12 @@ pub proof fn lemma_filter_on(
 )
     requires
         p matches means::Plan::Filter { condition, .. } && forall|here: Scope|
-            within(here, at) && good(here.row) ==> #[trigger] tells(w, condition, here, holds(here.row)),
+            within(here, at) && good(here.row) ==> #[trigger] tells(
+                w,
+                condition,
+                here,
+                holds(here.row),
+            ),
         table(w, *p->Filter_input, at.part(0)) matches Ok(rows) ==> forall|i: int|
             0 <= i < rows.len() ==> good(#[trigger] rows[i].row),
     ensures
@@ -132,7 +137,7 @@ pub open spec fn set_on(
 }
 
 /// Terms that are read in turn give their values.
-proof fn lemma_read_values(terms: Seq<Reads>, here: Scope, of: Seq<Value>)
+pub(super) proof fn lemma_read_values(terms: Seq<Reads>, here: Scope, of: Seq<Value>)
     requires
         terms.len() == of.len(),
         forall|k: int|
@@ -340,7 +345,7 @@ pub open spec fn directions(e: Env, of: Seq<means::OrderKey>) -> Seq<(Dir, Place
 
 /// Whether `ac` is how a stands to c, when `ab` and `bc` are how a stands to b and
 /// b to c.
-spec fn chained(ab: Order, bc: Order, ac: Order) -> bool {
+pub(super) open spec fn chained(ab: Order, bc: Order, ac: Order) -> bool {
     &&& ab is Tied ==> ac == bc
     &&& bc is Tied ==> ac == ab
     &&& ab == bc ==> ac == ab
@@ -468,7 +473,13 @@ proof fn lemma_maps_chain(a: Key, b: Key, c: Key, i: nat)
 }
 
 /// How the places of rows stand is an order, which a sort can go by.
-proof fn lemma_places_order(order: Seq<By>, a: Seq<Key>, b: Seq<Key>, c: Seq<Key>, n: nat)
+pub(super) proof fn lemma_places_order(
+    order: Seq<By>,
+    a: Seq<Key>,
+    b: Seq<Key>,
+    c: Seq<Key>,
+    n: nat,
+)
     ensures
         chained(places(order, a, b, n), places(order, b, c, n), places(order, a, c, n)),
         places(order, b, a, n) == turned(places(order, a, b, n)),
@@ -487,7 +498,13 @@ proof fn lemma_places_order(order: Seq<By>, a: Seq<Key>, b: Seq<Key>, c: Seq<Key
 }
 
 /// The places of an order stand as its directions say.
-proof fn lemma_places_stand(order: Seq<By>, by: Seq<(Dir, Place)>, a: Seq<Key>, b: Seq<Key>, n: nat)
+pub(super) proof fn lemma_places_stand(
+    order: Seq<By>,
+    by: Seq<(Dir, Place)>,
+    a: Seq<Key>,
+    b: Seq<Key>,
+    n: nat,
+)
     requires
         order.len() == by.len(),
         forall|k: int|
@@ -541,7 +558,11 @@ proof fn lemma_placed_slot<T>(items: Seq<T>, x: T, by: spec_fn(T, T) -> Order)
 
 /// Sorting by an order gives the same items, each once by what `of` tells them
 /// apart by, and none after a later one.
-proof fn lemma_sorted_order<T>(items: Seq<T>, by: spec_fn(T, T) -> Order, of: spec_fn(T) -> int)
+pub(super) proof fn lemma_sorted_order<T>(
+    items: Seq<T>,
+    by: spec_fn(T, T) -> Order,
+    of: spec_fn(T) -> int,
+)
     requires
         forall|a: T, b: T| #[trigger] by(b, a) == turned(by(a, b)),
         forall|a: T, b: T, c: T|
@@ -649,7 +670,7 @@ spec fn all_good(rows: Table, good: spec_fn(Record) -> bool) -> bool {
 }
 
 /// What `ordered` sorts by.
-spec fn by_places(order: Seq<By>) -> spec_fn(Placed, Placed) -> Order {
+pub(super) open spec fn by_places(order: Seq<By>) -> spec_fn(Placed, Placed) -> Order {
     |a: Placed, b: Placed| places(order, a.place, b.place, order.len())
 }
 
@@ -782,7 +803,7 @@ proof fn lemma_keep_takes(
 }
 
 /// Places in their order are rows in the order that the directions say.
-proof fn lemma_places_sorted(
+pub(super) proof fn lemma_places_sorted(
     w: World,
     of: Seq<means::OrderKey>,
     rows: Table,

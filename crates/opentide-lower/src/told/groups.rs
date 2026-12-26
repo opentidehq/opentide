@@ -252,13 +252,13 @@ pub open spec fn is_row_where(
 
 // ---- Each key of a row once
 /// Whether no two of some keys are one.
-spec fn distinct_keys(of: Seq<Seq<Value>>) -> bool {
+pub(super) open spec fn distinct_keys(of: Seq<Seq<Value>>) -> bool {
     forall|i: int, j: int|
         0 <= i < j < of.len() ==> as_keys(#[trigger] of[i]) != as_keys(#[trigger] of[j])
 }
 
 /// Whether each of some keys has so many values.
-spec fn all_wide(of: Seq<Seq<Value>>, width: nat) -> bool {
+pub(super) open spec fn all_wide(of: Seq<Seq<Value>>, width: nat) -> bool {
     forall|i: int| 0 <= i < of.len() ==> (#[trigger] of[i]).len() == width
 }
 
@@ -402,7 +402,7 @@ proof fn lemma_keys_in(missing: MissingKey, list: ListKey, values: Seq<Value>)
 }
 
 /// The keys of each row of a table, which none of them stops at.
-proof fn lemma_rows_keys(
+pub(super) proof fn lemma_rows_keys(
     w: World,
     by: means::Keyed,
     at: Scope,
@@ -998,7 +998,7 @@ proof fn lemma_whole_row(of: spec_fn(int) -> Seq<Seq<Value>>, n: int, groups: Se
 }
 
 /// All rows by key, as [`is_grouped`] says it.
-proof fn lemma_all_grouped(
+pub(super) proof fn lemma_all_grouped(
     by: KeyedBy,
     rows: Table,
     at: Scope,
@@ -1040,7 +1040,7 @@ proof fn lemma_all_grouped(
 }
 
 /// The rows of a group are rows of the table, each once.
-proof fn lemma_members(
+pub(super) proof fn lemma_members(
     rows: Table,
     keys: spec_fn(Record) -> Seq<Seq<Value>>,
     groups: Seq<Group>,
@@ -1063,7 +1063,7 @@ proof fn lemma_members(
 
 // ---- Some rows in the picked order
 /// Whether these are numbers of rows of a table of this length, each once.
-spec fn are_rows(members: Seq<int>, len: nat) -> bool {
+pub(super) open spec fn are_rows(members: Seq<int>, len: nat) -> bool {
     &&& members.no_duplicates()
     &&& forall|i: int| 0 <= i < members.len() ==> 0 <= #[trigger] members[i] < len
 }
@@ -1163,7 +1163,7 @@ proof fn lemma_in_order_of(order: Seq<int>, members: Seq<int>)
 }
 
 /// Some rows in the order the engine picks are those rows, each once.
-proof fn lemma_picked_rows(e: Env, table: Table, members: Seq<int>, at: Scope)
+pub(super) proof fn lemma_picked_rows(e: Env, table: Table, members: Seq<int>, at: Scope)
     requires
         are_rows(members, table.len()),
     ensures
@@ -1627,7 +1627,7 @@ proof fn lemma_aggregates(
 // ---- A `group` as a whole
 /// Two that agree on each number give the same rows. A node's own step has no
 /// name, so this is how one that has a name takes its place.
-broadcast proof fn lemma_same_rows<T>(
+pub(super) broadcast proof fn lemma_same_rows<T>(
     n: nat,
     f: spec_fn(int) -> Fate<Seq<T>>,
     g: spec_fn(int) -> Fate<Seq<T>>,
@@ -2182,7 +2182,7 @@ pub proof fn lemma_group_on(
 }
 
 /// The keys by some key options are distinct, and each has a value of each term.
-proof fn lemma_wide_keys(e: Env, of: means::Keyed, values: spec_fn(Record) -> Seq<Value>)
+pub(super) proof fn lemma_wide_keys(e: Env, of: means::Keyed, values: spec_fn(Record) -> Seq<Value>)
     requires
         forall|row: Record| (#[trigger] values(row)).len() == of.terms.len(),
     ensures
