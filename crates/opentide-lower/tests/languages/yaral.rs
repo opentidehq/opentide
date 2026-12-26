@@ -734,6 +734,7 @@ fn a_list_of_an_event_is_a_box_above_the_groups() {
     for (rest, name) in [
         ("condition:\n any principal.ip = \"1\"", "yaral"),
         ("condition:\n ip = \"1\"", "yaral"),
+        ("condition:\n namespace = \"1\"", "yaral"),
         (
             "condition:\n group(principal.ip, target.ip) = \"1\"",
             "group",
@@ -748,21 +749,61 @@ fn a_list_of_an_event_is_a_box_above_the_groups() {
     }
 }
 
-/// A stage that groups by one path of two events has a column for each, and
-/// the path alone names neither.
+/// A stage has its match and outcome variables and its window. One that groups
+/// by one path of two events has a column for each, and the path alone names
+/// neither.
 #[test]
-fn a_stage_field_that_two_columns_could_be_is_a_box() {
+fn a_field_that_a_stage_does_not_have_is_a_box() {
     let of = |by: &str, read: &str| {
-        format!(
-            "stage s {{\n $h = $e.principal.hostname\n $h = $f.principal.hostname\n match:\n {by} by 5m\n outcome:\n $n = count($e.metadata.id)\n}}\n$x = $s.{read}\nmatch:\n $x\n"
-        )
+        module_of(&format!(
+            "stage s {{\n $h = $e.principal.hostname\n $h = $f.principal.hostname\n match:\n {by}\n outcome:\n $n = count($e.metadata.id)\n}}\n$x = $s.{read}\nmatch:\n $x\n"
+        ))
     };
-    let two = "$e.principal.port, $f.principal.port";
-    let module = module_of(&of(two, "principal.port"));
-    assert_eq!(boxes(&module), ["yaral.stage_field"]);
-    assert_eq!(boxes(&module_of(&of(two, "n"))), [""; 0]);
-    let one = "$e.principal.port, $f.target.port";
-    assert_eq!(boxes(&module_of(&of(one, "principal.port"))), [""; 0]);
+    let two = "$e.principal.port, $f.principal.port by 5m";
+    let one = "$e.principal.port, $f.target.port by 5m";
+    for (by, read, there) in [
+        (two, "principal.port", false),
+        (two, "n", true),
+        (two, "window_start", true),
+        (one, "principal.port", true),
+        (one, "port", false),
+        ("$h", "h", true),
+        ("$h", "window_start", false),
+    ] {
+        let module = of(by, read);
+        let boxed: &[&str] = if there { &[] } else { &["yaral.stage_field"] };
+        assert_eq!(boxes(&module), boxed, "{by}: {read}");
+    }
+}
+
+/// How many reads of the column `name` a module has.
+fn reads_of(of: &Value, name: &str) -> usize {
+    let fields = having(of, "field");
+    fields.iter().filter(|o| o["field"] == name).count()
+}
+
+/// Each condition on several events is in one join: the first that has them all.
+#[test]
+fn a_condition_on_two_of_three_events_is_tested_once() {
+    let module = module_of(
+        "rule r { events: $a.principal.port < $b.principal.port $b.target.port < $c.target.port condition: $a and $b and $c }",
+    );
+    for field in ["a.principal.port", "b.principal.port", "b.target.port"] {
+        assert_eq!(reads_of(&module, field), 1, "{field}");
+    }
+}
+
+/// `select` asks the entity graph for the column it shows, and reads a
+/// detection's field with the types of a detection.
+#[test]
+fn select_reads_an_entity_and_a_detection() {
+    let module = module_of("graph.entity.hostname = \"h\"\nselect:\n graph.entity.ip\n");
+    let graph = having(&module, "columns");
+    let columns = graph[0]["columns"].as_array().unwrap();
+    assert!(columns.iter().any(|c| c == "entity.ip"), "{module}");
+    // A detection's `detection` is repeated, and an event has none.
+    let module = module_of("detection.id = \"d\"\nselect:\n detection.detection.rule_name\n");
+    assert_eq!(reads_of(&module, "$whole.detection.rule_name"), 1);
 }
 
 /// A sort that is left out reads nothing: a repeated field read for it would
@@ -777,6 +818,11 @@ fn a_sort_that_nothing_cuts_reads_no_field() {
             .filter(|o| o["node"] == "expand")
             .count()
     };
+    // What a `limit` without a number keeps is not known, so nothing says that
+    // the sort changes no row.
+    let left_out = |query: &str| lower(query).unwrap().left_out.len();
+    assert_eq!(left_out(query), 1);
+    assert_eq!(left_out(&format!("{query}limit:\n")), 0);
     assert_eq!(expands(query), 0);
     assert_eq!(expands(&format!("{query}limit:\n 1\n")), 1);
 }

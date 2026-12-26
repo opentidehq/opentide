@@ -361,15 +361,14 @@ impl Lowering<'_, '_> {
     /// those it reads: for each input of `order`, those of the join that adds it.
     // unproved(pending #5246)
     fn wheres(&mut self, events: &Events, order: &[usize]) -> Vec<Vec<Predicate>> {
-        let mut done = vec![false; events.wheres.len()];
         let mut out = Vec::new();
         for (n, &input) in order.iter().enumerate() {
             let there = order.get(..=n).unwrap_or_default();
             let mut wheres = Vec::new();
-            for (conjunct, done) in events.wheres.iter().zip(&mut done) {
-                if !*done && conjunct.reads.iter().all(|i| there.contains(i)) {
+            for conjunct in &events.wheres {
+                let reads = &conjunct.reads;
+                if reads.contains(&input) && reads.iter().all(|i| there.contains(i)) {
                     wheres.push(self.truth(conjunct.part, Ctx::Where { right: input }, 0));
-                    *done = true;
                 }
             }
             out.push(wheres);
@@ -795,7 +794,7 @@ impl Lowering<'_, '_> {
             plan = step.over(plan, at);
         }
         // A count that is no outcome is not a column of the result.
-        if grouped && !counted.is_empty() && parts.select.is_empty() {
+        if grouped && !counted.is_empty() {
             plan = plan.without(counted).at(at, &[]);
         }
         if height(plan.draft()) > TALL {

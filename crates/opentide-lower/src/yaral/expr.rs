@@ -406,22 +406,18 @@ impl Lowering<'_, '_> {
             }
         }
         if let Source::Stage(stage) = &one.source {
-            // A stage that groups by one path of two events has two columns of
-            // it, and no page says which of them this is.
-            let columns = self.stages.get(stage).map(|s| &s.columns);
-            let end = format!(".{written}");
-            if columns.is_some_and(|c| {
-                !c.contains_key(&written) && c.keys().filter(|c| c.ends_with(&end)).count() > 1
-            }) {
-                let of = Boxed::new(
-                    "yaral.stage_field",
-                    Why::Unresolved,
-                    vec![Argument::Of(Term::text(&written))],
-                );
-                return Term::boxed(of).at(place, self.session.via());
-            }
             let bound = matches!(written.as_str(), "window_start" | "window_end");
             let windowed = self.stage_window(one).is_some();
+            // The page: a stage has its match and outcome variables, and its
+            // window. One that groups by a path of two events has a column of
+            // each, and the path alone names neither.
+            let columns = self.stages.get(stage).map(|s| &s.columns);
+            let there = columns.is_some_and(|c| c.contains_key(&written));
+            if !(there || bound && windowed) {
+                let what = vec![Argument::Of(Term::text(&written))];
+                let of = Boxed::new("yaral.stage_field", Why::Unresolved, what);
+                return Term::boxed(of).at(place, self.session.via());
+            }
             self.inputs[input].table.insert(written.clone());
             let column = self
                 .named(input, &written, ctx)

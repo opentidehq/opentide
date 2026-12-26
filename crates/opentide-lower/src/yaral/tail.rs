@@ -8,7 +8,7 @@ use opentide_yaral::reading::{Kind, Line, Part, Query, Says};
 
 use super::clauses::written_of;
 use super::compare::one_of_reference;
-use super::fields::{self, Raw, Source, Step, Zero};
+use super::fields::{self, Raw, Source, Step};
 use super::{Ctx, Lowering};
 use crate::form::{Argument, Boxed, Choice, Constant, Keys, Limit, Order, Plan, Term, Why};
 use crate::session::Session;
@@ -214,7 +214,7 @@ impl Lowering<'_, '_> {
                 if one.source == Source::Graph {
                     one.table.insert(one_of_reference(&path));
                 }
-                let column = one.whole(self.profile, &path, place);
+                let column = one.whole(&path, place);
                 self.named(input, &column, ctx)
             }
             None => Term::constant(Constant::Missing),
@@ -228,8 +228,8 @@ impl Lowering<'_, '_> {
     fn container(&mut self, e: &Part) -> Option<(usize, fields::Path)> {
         let (input, path) = self.locate(e)?;
         let source = &self.inputs.get(input)?.source;
-        if !matches!(e.is, Kind::Field(_)) || matches!(source, Source::Stage(_) | Source::Table(_))
-        {
+        // A stage's column is no list, whatever an event has by that name.
+        if matches!(source, Source::Stage(_)) {
             return None;
         }
         let names: Vec<Raw> = path
@@ -246,11 +246,7 @@ impl Lowering<'_, '_> {
             Source::Detections => fields::Root::Detection,
             _ => fields::Root::Event,
         };
-        let mut whole = fields::walk(root, &names);
-        if !whole.repeats() {
-            // A map that is not there is left as it is.
-            whole.zero = Zero::Message;
-        }
+        let whole = fields::walk(root, &names);
         let part = whole.steps.len() != path.steps.len() || whole.repeats();
         part.then_some((input, whole))
     }
@@ -300,7 +296,6 @@ impl Lowering<'_, '_> {
 }
 
 /// The text of what is no field, as a column's name.
-// unproved(pending #5246)
 fn written_alone(session: &Session<'_>, e: &Part) -> String {
     session.written(e.at).trim_start_matches('$').to_owned()
 }

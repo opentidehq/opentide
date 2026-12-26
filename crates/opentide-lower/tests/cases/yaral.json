@@ -8895,5 +8895,72 @@
    "a"
   ],
   "quiet": true
+ },
+ {
+  "name": "unselect of the one of two repeated fields of one path",
+  "query": "$e.metadata.event_type = \"A\"\n$f.metadata.event_type = \"B\"\n$h = $e.principal.hostname\n$h = $f.principal.hostname\nmatch:\n  $e.principal.ip, $f.principal.ip by 5m\nunselect:\n  $e.principal.ip",
+  "covers": [
+   "section::unselect"
+  ],
+  "says": "hand",
+  "source": "No page names the two columns; each has its event variable before its path: https://docs.cloud.google.com/chronicle/docs/investigation/select-unselect",
+  "events": [
+   {
+    "fields": {
+     "metadata.event_type": "A",
+     "principal.hostname": "h",
+     "principal.ip": [
+      "1"
+     ]
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "B",
+     "principal.hostname": "h",
+     "principal.ip": [
+      "2"
+     ]
+    }
+   }
+  ],
+  "rows": [
+   {
+    "f.principal.ip": "2",
+    "window_start": "2026-01-01T00:00:00Z",
+    "window_end": "2026-01-01T00:05:00Z"
+   }
+  ],
+  "quiet": true
+ },
+ {
+  "name": "select of a stage's column that an event has as a list",
+  "query": "stage s {\n  principal.hostname = \"h\"\n  match:\n    principal.ip\n}\n$s.principal.ip != \"\"\nselect:\n  $s.principal.ip",
+  "covers": [
+   "section::select",
+   "section::stage"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/investigation/multi-stage-yaral",
+  "events": [
+   {
+    "fields": {
+     "principal.hostname": "h",
+     "principal.ip": [
+      "1",
+      "2"
+     ]
+    }
+   }
+  ],
+  "rows": [
+   {
+    "principal.ip": "1"
+   },
+   {
+    "principal.ip": "2"
+   }
+  ],
+  "quiet": true
  }
 ]

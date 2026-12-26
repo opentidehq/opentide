@@ -436,23 +436,15 @@ impl Input {
         name
     }
 
-    /// The column of a path's value in the event itself, before a repeated field
-    /// is unnested: of one below a repeated field, the list of all its values.
-    pub(super) fn whole(&mut self, profile: &Profile, path: &Path, at: ByteSpan) -> String {
+    /// The column of a map or a repeated field in the event itself, before
+    /// anything is unnested: of a field below a repeated one, all its values.
+    /// A map that is not there is left as it is.
+    pub(super) fn whole(&mut self, path: &Path, at: ByteSpan) -> String {
         let name = format!("$whole.{}", written(&path.steps));
-        let value = value_of(None, &path.steps, at);
-        let zero = if path.repeats() {
-            Some(empty_list())
-        } else {
-            path.zero.term(profile)
-        };
-        let value = match zero {
-            Some(zero) => {
-                self.zeros.push((name.clone(), zero.again()));
-                call("coalesce", vec![value, zero]).at(at, &[])
-            }
-            None => value,
-        };
+        let mut value = value_of(None, &path.steps, at);
+        if path.repeats() {
+            value = call("coalesce", vec![value, empty_list()]).at(at, &[]);
+        }
         self.set(0, &name, value);
         name
     }
