@@ -89,6 +89,8 @@ pub mod many;
 pub mod plans;
 #[cfg(verus_keep_ghost)]
 pub mod rows;
+#[cfg(verus_keep_ghost)]
+pub mod windows;
 
 /// The names of functions, letter by letter.
 #[cfg(verus_keep_ghost)]
