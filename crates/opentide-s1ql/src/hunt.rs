@@ -140,6 +140,8 @@ pub struct Set {
 pub struct Window {
     /// The column that the command reads it by.
     pub column: String,
+    /// The function as it is named, for the box of one that is not said.
+    pub name: String,
     /// What it gives.
     pub gives: Whole,
     /// Of what; `None` for a count of the rows.
@@ -239,6 +241,9 @@ pub enum Gives {
     MinBy(Part, Part),
     /// `max_by(x, y)`: of the row with the greatest.
     MaxBy(Part, Part),
+    /// One that is not given what it takes, or is called on a value (`x.sum()`): its
+    /// name, which no module says.
+    Unread(String),
 }
 
 /// `top 10 count() by a`.

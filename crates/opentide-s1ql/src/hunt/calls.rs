@@ -138,11 +138,11 @@ impl Cx {
         let mut when: Vec<Part> = wheres.iter().map(|of| part(of, levels, self)).collect();
         self.strict = strict;
         let gives = if method { None } else { gives(&name, &args) };
-        let Some(gives) = gives else {
-            self.group = Some(group);
-            return Says::Call(function(&name), name, args);
-        };
-        if name == "count" {
+        let gives = gives.unwrap_or_else(|| {
+            when.clear();
+            Gives::Unread(name.clone())
+        });
+        if matches!(gives, Gives::Count) {
             when.splice(0..0, args.first().cloned());
         }
         let kind = self.aggregate_kind(&name, &args);
@@ -190,14 +190,14 @@ impl Cx {
                 let part_of = if name == "running_percent" {
                     Part {
                         at,
-                        says: column_of(windows, Whole::Sum, Some(value.clone()), true),
+                        says: column_of(windows, name, Whole::Sum, Some(value.clone()), true),
                     }
                 } else {
                     value.clone()
                 };
                 let whole = Part {
                     at,
-                    says: column_of(windows, Whole::Sum, Some(value.clone()), false),
+                    says: column_of(windows, name, Whole::Sum, Some(value.clone()), false),
                 };
                 return Some(Says::Call(
                     Function::Percent,
@@ -207,7 +207,8 @@ impl Cx {
             }
             _ => return None,
         };
-        Some(column_of(windows, gives, args.first().cloned(), so_far))
+        let of = args.first().cloned();
+        Some(column_of(windows, name, gives, of, so_far))
     }
 
     /// `x.expand()` and `expand(x)` in a `let`: the array, where the value is one.
@@ -243,10 +244,17 @@ impl Cx {
 }
 
 /// The column of an aggregate over the table that is put with the others.
-fn column_of(windows: &mut Vec<Window>, gives: Whole, of: Option<Part>, so_far: bool) -> Says {
+fn column_of(
+    windows: &mut Vec<Window>,
+    name: &str,
+    gives: Whole,
+    of: Option<Part>,
+    so_far: bool,
+) -> Says {
     let column = format!("$table{}", windows.len());
     windows.push(Window {
         column: column.clone(),
+        name: name.to_owned(),
         gives,
         of,
         so_far,

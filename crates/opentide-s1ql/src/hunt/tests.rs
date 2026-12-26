@@ -685,3 +685,30 @@ fn a_function_of_an_array_that_no_module_computes_keeps_its_name() {
         assert!(said.contains(&call), "{query}: {said}");
     }
 }
+
+#[test]
+fn an_aggregate_that_is_not_given_what_it_takes_is_unread_under_its_name() {
+    for (query, name) in [
+        ("| group a = x.sum() by y", "sum"),
+        ("| group a = x.min() by y", "min"),
+        ("| group a = count(x, z) by y", "count"),
+        ("| group a = sum() by y", "sum"),
+        ("| group a = pct(200, x) by y", "pct"),
+        ("| group a = array_agg(x, 0) by y", "array_agg"),
+        ("| group a = hacklist(x) by y", "hacklist"),
+    ] {
+        let Does::Group(group) = stage_of(query, 0).does else {
+            panic!("{query}");
+        };
+        let [agg] = group.aggs.as_slice() else {
+            panic!("{query}: {:?}", group.aggs);
+        };
+        assert_eq!(agg.gives, Gives::Unread(name.to_owned()), "{query}");
+        assert_eq!((agg.column.as_str(), agg.when.len()), ("a", 0), "{query}");
+        assert_eq!(group.after, [], "{query}");
+    }
+    assert!(matches!(
+        stage_of("| top 5 sum(x, z) by y", 0).does,
+        Does::Unread(Unread { name: "top", .. })
+    ));
+}

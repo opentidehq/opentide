@@ -66,6 +66,13 @@ fn percentage(digits: &str) -> Option<Json> {
     })
 }
 
+/// The name that the text of a call writes before its arguments.
+// unproved(library): it cuts a text with the library
+fn called(text: &str) -> String {
+    let name = text.split_once('(').map_or(text, |(name, _)| name);
+    name.trim().to_ascii_lowercase()
+}
+
 /// Whether an aggregate of numbers surely reads a number or null on every row:
 /// there is then no text to tell of.
 // unproved(pending #5247): a hunt's stages come next
@@ -244,6 +251,7 @@ impl Making<'_, '_> {
         let mut numbers = None;
         let gives = match &of.gives {
             Gives::Count => Agg::Rows,
+            Gives::Unread(name) => return Some(self.box_term(name, Why::Unsupported, at)),
             Gives::Sum(x) => {
                 let value = self.computed(x, found);
                 // The sum of nothing is 0.
@@ -341,7 +349,8 @@ impl Making<'_, '_> {
         self.push(aggs, agg, of);
         let numbers = numbers?;
         if size(numbers.of.draft()) > MOST_COPIED {
-            return Some(self.box_term("aggregate", Why::Unsupported, at));
+            let name = called(self.text_of(at));
+            return Some(self.box_term(&name, Why::Unsupported, at));
         }
         self.numeric(of, numbers, n, kept, aggs)
     }

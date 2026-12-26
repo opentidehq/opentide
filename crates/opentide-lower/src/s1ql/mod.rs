@@ -29,8 +29,8 @@ mod shared;
 use std::sync::LazyLock;
 
 use opentide_parse::ast::AstNode;
-use opentide_s1ql::reading::{self, Against, Literal, Part, Says};
 use opentide_s1ql::ast;
+use opentide_s1ql::reading::{self, Against, Literal, Part, Says};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::canonical::member;
 #[cfg(verus_keep_ghost)]

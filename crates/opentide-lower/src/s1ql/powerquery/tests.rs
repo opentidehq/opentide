@@ -429,12 +429,14 @@ fn a_window_is_below_the_command_that_reads_it() {
     let_stage.windows = vec![
         Window {
             column: "$table0".to_owned(),
+            name: "running_sum".to_owned(),
             gives: Whole::Sum,
             of: Some(field(q, "x")),
             so_far: true,
         },
         Window {
             column: "$table1".to_owned(),
+            name: "overall_count".to_owned(),
             gives: Whole::Count,
             of: None,
             so_far: false,
@@ -487,4 +489,44 @@ fn a_subquery_gives_the_values_of_a_column() {
     let mut filter = stage(q, text, Does::Filter(part(q, text, found)));
     filter.within = vec![within];
     made(q, &events(q, vec![filter]));
+}
+
+/// The plans of a query that is lowered as it was drafted, as text.
+fn lowered(query: &str) -> String {
+    let lowered = lower_search(query).unwrap();
+    assert_eq!(lowered.gave_up, None, "{query}");
+    assert!(lowered.mended.is_empty(), "{query}: {:?}", lowered.mended);
+    assert!(lowered.as_drafted, "{query}");
+    plans(&lowered).to_string()
+}
+
+#[test]
+fn what_is_unread_or_too_large_is_a_box_under_its_name() {
+    let large = "a + b + c";
+    for (query, name) in [
+        ("| group n = x.sum() by y".to_owned(), "sum"),
+        ("| group n = count(x, z) by y".to_owned(), "count"),
+        (format!("| group n = average({large}) by y"), "average"),
+        (format!("| let n = overall_mean({large})"), "overall_mean"),
+        (format!("| sort {large}"), "sort"),
+    ] {
+        let said = lowered(&query);
+        let boxed = format!("\"box\":\"{name}\"");
+        assert!(said.contains(&boxed), "{query}: {said}");
+    }
+}
+
+/// A `sort` that is a box gives any rows, and no order is claimed of them.
+#[test]
+fn what_follows_a_sort_that_is_too_large_reads_a_new_table() {
+    let large = "a + b + c";
+    for query in [
+        format!("| sort {large} | filter timestamp > 0 | limit 5"),
+        format!("| sort {large} | group n = first(x) by y"),
+        format!("| union (| sort {large}), (x = 1)"),
+    ] {
+        let said = lowered(&query);
+        assert!(said.contains("\"box\":\"sort\""), "{query}: {said}");
+        assert!(!said.contains("$sort"), "{query}: {said}");
+    }
 }

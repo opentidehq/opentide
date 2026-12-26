@@ -10,7 +10,7 @@ use opentide_parse::ast::AstNode;
 
 use super::combine::{join, lookup, named, read_columns, source_text, union};
 use super::context::{Collected, Cx, Kind};
-use super::{Does, Flag, Group, Hunt, Piece, Set, Stage, Start, Top, Unread};
+use super::{Does, Flag, Gives, Group, Hunt, Piece, Set, Stage, Start, Top, Unread};
 use crate::ast;
 use crate::reading::{Literal, MOST_LEVELS, Part, Says, field_name, literal, part, spanned, strip};
 use crate::syntax::SyntaxKind as K;
@@ -350,7 +350,7 @@ fn group(
         };
         names.push(name.clone());
         if let Some(group) = &mut cx.group {
-            let whole = matches!(value, ast::Expr::Call(_));
+            let whole = matches!(value, ast::Expr::Call(_) | ast::Expr::MethodCall(_));
             group.direct = whole.then(|| (spanned(value.syntax()), name.clone()));
         }
         let value = part(&value, MOST_LEVELS, cx);
@@ -409,7 +409,10 @@ fn top(cx: &mut Cx, of: &ast::TopStage, columns: &mut Option<Vec<String>>) -> Re
     let value = part(&scoring, MOST_LEVELS, cx);
     let holds = cx.kind(&value);
     let mut collected = cx.group.take().unwrap_or_default();
-    let score = collected.aggs.pop().filter(|agg| agg.column == column);
+    let score = collected
+        .aggs
+        .pop()
+        .filter(|agg| agg.column == column && !matches!(agg.gives, Gives::Unread(_)));
     let Some(score) = score else {
         return Err(unsupported("top"));
     };

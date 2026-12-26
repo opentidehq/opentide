@@ -30,10 +30,7 @@ pub(super) fn outline(root: &SyntaxNode, session: &mut Session<'_>) {
                     Connective::Any
                 };
                 let parts = operands(&expr);
-                if what == Connective::Any
-                    && is_a_value(&node)
-                    && !parts.iter().all(is_predicate)
-                {
+                if what == Connective::Any && is_a_value(&node) && !parts.iter().all(is_predicate) {
                     continue;
                 }
                 let parts: Vec<ByteSpan> =

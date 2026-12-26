@@ -194,7 +194,7 @@ impl Making<'_, '_> {
                     }
                 }
                 None => {
-                    let of = self.box_term("window", Why::Unsupported, at);
+                    let of = self.box_term(&window.name, Why::Unsupported, at);
                     unread.push((window.column.clone(), of));
                 }
             }
