@@ -3827,6 +3827,342 @@
   }
  },
  {
+  "name": "ideographs_and_a_wildcard_in_any_order",
+  "query": "日本*",
+  "covers": [
+   "text::wildcard"
+  ],
+  "says": "hand",
+  "source": "the profile's rows",
+  "events": [
+   {
+    "fields": {
+     "message": "日本語"
+    }
+   },
+   {
+    "fields": {
+     "message": "日 本x"
+    }
+   },
+   {
+    "fields": {
+     "message": "本日"
+    }
+   },
+   {
+    "fields": {
+     "message": "日x本"
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "b",
+   "c",
+   "d"
+  ],
+  "environment": {
+   "open": {
+    "datadog:wildcard_separators": 3
+   }
+  }
+ },
+ {
+  "name": "a_question_mark_beside_an_ideograph_in_one_word",
+  "query": "日?語",
+  "covers": [
+   "text::wildcard"
+  ],
+  "says": "hand",
+  "source": "the profile's rows",
+  "events": [
+   {
+    "fields": {
+     "message": "日本語"
+    }
+   },
+   {
+    "fields": {
+     "message": "日x語"
+    }
+   },
+   {
+    "fields": {
+     "message": "日語"
+    }
+   }
+  ],
+  "ids": [],
+  "environment": {
+   "open": {
+    "datadog:wildcard_separators": 0
+   }
+  }
+ },
+ {
+  "name": "a_question_mark_beside_an_ideograph_across_the_message",
+  "query": "日?語",
+  "covers": [
+   "text::wildcard"
+  ],
+  "says": "hand",
+  "source": "the profile's rows",
+  "events": [
+   {
+    "fields": {
+     "message": "日本語"
+    }
+   },
+   {
+    "fields": {
+     "message": "日x語"
+    }
+   },
+   {
+    "fields": {
+     "message": "日語"
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "b"
+  ],
+  "environment": {
+   "open": {
+    "datadog:question_mark": 0,
+    "datadog:wildcard_separators": 2
+   }
+  }
+ },
+ {
+  "name": "a_wildcard_reads_hebrew_with_a_quote_as_one_word",
+  "query": "צה\\\"ל*",
+  "covers": [
+   "text::wildcard"
+  ],
+  "says": "documented",
+  "source": "https://docs.datadoghq.com/logs/explorer/search_syntax/",
+  "events": [
+   {
+    "fields": {
+     "message": "דובר צה\"ל"
+    }
+   },
+   {
+    "fields": {
+     "message": "צה\"לי"
+    }
+   },
+   {
+    "fields": {
+     "message": "צה ל"
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "b"
+  ]
+ },
+ {
+  "name": "a_wildcard_behind_a_line_beside_an_ideograph",
+  "query": "失*",
+  "covers": [
+   "text::wildcard"
+  ],
+  "says": "documented",
+  "source": "https://docs.datadoghq.com/logs/explorer/search_syntax/",
+  "events": [
+   {
+    "fields": {
+     "message": "登录_失败"
+    }
+   },
+   {
+    "fields": {
+     "message": "登录_败"
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "a_wildcard_before_a_name_with_a_dot",
+  "query": "*.exe",
+  "covers": [
+   "text::wildcard"
+  ],
+  "says": "documented",
+  "source": "https://docs.datadoghq.com/logs/explorer/search_syntax/",
+  "events": [
+   {
+    "fields": {
+     "message": "run cmd.exe now"
+    }
+   },
+   {
+    "fields": {
+     "message": "cmd.dll"
+    }
+   },
+   {
+    "fields": {
+     "message": "cmd exe"
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "a_star_may_stand_for_the_last_number",
+  "query": "192.168.1.*",
+  "covers": [
+   "text::wildcard"
+  ],
+  "says": "documented",
+  "source": "https://docs.datadoghq.com/logs/explorer/search_syntax/",
+  "events": [
+   {
+    "fields": {
+     "message": "from 192.168.1.77"
+    }
+   },
+   {
+    "fields": {
+     "message": "192.168.2.1"
+    }
+   },
+   {
+    "fields": {
+     "message": "192.168.1"
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "a_wildcard_behind_a_slash_in_one_word",
+  "query": "/tmp*",
+  "covers": [
+   "text::wildcard"
+  ],
+  "says": "hand",
+  "source": "the profile's rows",
+  "events": [
+   {
+    "fields": {
+     "message": "/tmp"
+    }
+   },
+   {
+    "fields": {
+     "message": "tmp1 x"
+    }
+   },
+   {
+    "fields": {
+     "message": "/ tmp"
+    }
+   }
+  ],
+  "ids": [],
+  "environment": {
+   "open": {
+    "datadog:wildcard_separators": 0
+   }
+  }
+ },
+ {
+  "name": "a_wildcard_behind_a_slash_word_by_word",
+  "query": "/tmp*",
+  "covers": [
+   "text::wildcard"
+  ],
+  "says": "hand",
+  "source": "the profile's rows",
+  "events": [
+   {
+    "fields": {
+     "message": "/tmp"
+    }
+   },
+   {
+    "fields": {
+     "message": "tmp1 x"
+    }
+   },
+   {
+    "fields": {
+     "message": "/ tmp"
+    }
+   },
+   {
+    "fields": {
+     "message": "xtmp"
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "b",
+   "c"
+  ],
+  "environment": {
+   "open": {
+    "datadog:wildcard_separators": 1
+   }
+  }
+ },
+ {
+  "name": "a_wildcard_behind_a_hyphen_word_by_word",
+  "query": "foo\\-*",
+  "covers": [
+   "text::wildcard"
+  ],
+  "says": "hand",
+  "source": "the profile's rows",
+  "events": [
+   {
+    "fields": {
+     "message": "foo-bar"
+    }
+   },
+   {
+    "fields": {
+     "message": "foo bar"
+    }
+   },
+   {
+    "fields": {
+     "message": "foo"
+    }
+   },
+   {
+    "fields": {
+     "message": "barfoo x"
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "b",
+   "c"
+  ],
+  "environment": {
+   "open": {
+    "datadog:wildcard_separators": 1
+   }
+  }
+ },
+ {
   "name": "free_text_with_glued_quotes_as_a_group",
   "query": "foo\"bar baz\"",
   "covers": [
@@ -3918,5 +4254,710 @@
   "ids": [
    "a"
   ]
+ },
+ {
+  "name": "star_field_words_side_by_side",
+  "query": "*:hello-world",
+  "covers": [
+   "syntax::all_attributes",
+   "text::all_attributes"
+  ],
+  "says": "hand",
+  "source": "the profile's rows",
+  "events": [
+   {
+    "fields": {
+     "message": "world hello"
+    }
+   },
+   {
+    "fields": {
+     "@x": "world, hello"
+    }
+   },
+   {
+    "fields": {
+     "@x": "hello world"
+    }
+   },
+   {
+    "fields": {
+     "@x": "hello",
+     "@y": "world"
+    }
+   }
+  ],
+  "ids": [
+   "c"
+  ],
+  "environment": {
+   "open": {
+    "datadog:term_words": 0
+   }
+  }
+ },
+ {
+  "name": "star_field_words_anywhere",
+  "query": "*:hello-world",
+  "covers": [
+   "syntax::all_attributes",
+   "text::all_attributes"
+  ],
+  "says": "hand",
+  "source": "the profile's rows",
+  "events": [
+   {
+    "fields": {
+     "message": "world hello"
+    }
+   },
+   {
+    "fields": {
+     "@x": "world, hello"
+    }
+   },
+   {
+    "fields": {
+     "@x": "hello world"
+    }
+   },
+   {
+    "fields": {
+     "@x": "hello",
+     "@y": "world"
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "b",
+   "c"
+  ],
+  "environment": {
+   "open": {
+    "datadog:term_words": 1
+   }
+  }
+ },
+ {
+  "name": "star_field_quoted_words_are_side_by_side",
+  "query": "*:\"hello-world\"",
+  "covers": [
+   "syntax::all_attributes",
+   "text::all_attributes"
+  ],
+  "says": "documented",
+  "source": "https://docs.datadoghq.com/logs/explorer/search_syntax/",
+  "events": [
+   {
+    "fields": {
+     "message": "world hello"
+    }
+   },
+   {
+    "fields": {
+     "message": "hello world"
+    }
+   }
+  ],
+  "ids": [
+   "b"
+  ]
+ },
+ {
+  "name": "star_field_glued_and_asks_for_both_words",
+  "query": "*:alpha&&beta",
+  "covers": [
+   "syntax::all_attributes",
+   "text::all_attributes",
+   "operator::&&"
+  ],
+  "says": "hand",
+  "source": "the profile's rows",
+  "events": [
+   {
+    "fields": {
+     "message": "beta alpha"
+    }
+   },
+   {
+    "fields": {
+     "@x": "beta, alpha"
+    }
+   },
+   {
+    "fields": {
+     "message": "alpha"
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "b"
+  ]
+ },
+ {
+  "name": "star_field_phrase_beside_a_term_stays_a_phrase",
+  "query": "*:(\"world-hello\" OR alpha-beta)",
+  "covers": [
+   "syntax::all_attributes",
+   "text::all_attributes"
+  ],
+  "says": "hand",
+  "source": "the profile's rows",
+  "events": [
+   {
+    "fields": {
+     "message": "hello world"
+    }
+   },
+   {
+    "fields": {
+     "message": "beta alpha"
+    }
+   }
+  ],
+  "ids": [
+   "b"
+  ],
+  "environment": {
+   "open": {
+    "datadog:term_words": 1
+   }
+  }
+ },
+ {
+  "name": "message_words_side_by_side",
+  "query": "message:hello-world",
+  "covers": [
+   "attribute::message"
+  ],
+  "says": "hand",
+  "source": "the profile's rows",
+  "events": [
+   {
+    "fields": {
+     "message": "world hello"
+    }
+   },
+   {
+    "fields": {
+     "message": "hello world"
+    }
+   }
+  ],
+  "ids": [
+   "b"
+  ],
+  "environment": {
+   "open": {
+    "datadog:message_search": 0,
+    "datadog:term_words": 0
+   }
+  }
+ },
+ {
+  "name": "message_words_anywhere",
+  "query": "message:hello-world",
+  "covers": [
+   "attribute::message"
+  ],
+  "says": "hand",
+  "source": "the profile's rows",
+  "events": [
+   {
+    "fields": {
+     "message": "world hello"
+    }
+   },
+   {
+    "fields": {
+     "message": "hello world"
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "b"
+  ],
+  "environment": {
+   "open": {
+    "datadog:message_search": 0,
+    "datadog:term_words": 1
+   }
+  }
+ },
+ {
+  "name": "an_escaped_space_between_words_keeps_them_in_order",
+  "query": "waiting\\ until",
+  "covers": [
+   "syntax::term",
+   "text::words"
+  ],
+  "says": "documented",
+  "source": "https://docs.datadoghq.com/logs/explorer/search_syntax/",
+  "events": [
+   {
+    "fields": {
+     "message": "until waiting"
+    }
+   },
+   {
+    "fields": {
+     "message": "waiting until next"
+    }
+   },
+   {
+    "fields": {
+     "message": "waiting all day until"
+    }
+   }
+  ],
+  "ids": [
+   "b"
+  ]
+ },
+ {
+  "name": "an_escaped_space_keeps_order_under_star_field",
+  "query": "*:waiting\\ until",
+  "covers": [
+   "syntax::all_attributes",
+   "text::all_attributes"
+  ],
+  "says": "documented",
+  "source": "https://docs.datadoghq.com/logs/explorer/search_syntax/",
+  "events": [
+   {
+    "fields": {
+     "@x": "until waiting"
+    }
+   },
+   {
+    "fields": {
+     "@x": "waiting until next"
+    }
+   }
+  ],
+  "ids": [
+   "b"
+  ]
+ },
+ {
+  "name": "an_escaped_space_beside_a_dash_in_order",
+  "query": "a\\ b-c",
+  "covers": [
+   "syntax::term",
+   "text::words"
+  ],
+  "says": "hand",
+  "source": "the profile's rows",
+  "events": [
+   {
+    "fields": {
+     "message": "a b c"
+    }
+   },
+   {
+    "fields": {
+     "message": "c b a"
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ],
+  "environment": {
+   "open": {
+    "datadog:term_words": 0
+   }
+  }
+ },
+ {
+  "name": "an_escaped_space_beside_a_dash_anywhere",
+  "query": "a\\ b-c",
+  "covers": [
+   "syntax::term",
+   "text::words"
+  ],
+  "says": "hand",
+  "source": "the profile's rows",
+  "events": [
+   {
+    "fields": {
+     "message": "a b c"
+    }
+   },
+   {
+    "fields": {
+     "message": "c b a"
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "b"
+  ],
+  "environment": {
+   "open": {
+    "datadog:term_words": 1
+   }
+  }
+ },
+ {
+  "name": "wildcard_words_after_glued_and_anywhere",
+  "query": "alpha&&bet*",
+  "covers": [
+   "text::wildcard",
+   "operator::*",
+   "operator::&&"
+  ],
+  "says": "hand",
+  "source": "the profile's rows",
+  "events": [
+   {
+    "fields": {
+     "message": "beta alpha"
+    }
+   },
+   {
+    "fields": {
+     "message": "alpha beta"
+    }
+   },
+   {
+    "fields": {
+     "message": "alpha"
+    }
+   },
+   {
+    "fields": {
+     "message": "xbet alpha"
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "b"
+  ],
+  "environment": {
+   "open": {
+    "datadog:wildcard_separators": 3
+   }
+  }
+ },
+ {
+  "name": "wildcard_words_anywhere_in_a_message",
+  "query": "foo\\-bar*",
+  "covers": [
+   "text::wildcard",
+   "operator::*"
+  ],
+  "says": "hand",
+  "source": "the profile's rows",
+  "events": [
+   {
+    "fields": {
+     "message": "bar1 foo"
+    }
+   },
+   {
+    "fields": {
+     "message": "foo bar1"
+    }
+   },
+   {
+    "fields": {
+     "message": "bar1 only"
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "b"
+  ],
+  "environment": {
+   "open": {
+    "datadog:wildcard_separators": 3
+   }
+  }
+ },
+ {
+  "name": "wildcard_words_anywhere_in_one_value",
+  "query": "*:foo\\-bar*",
+  "covers": [
+   "text::wildcard",
+   "operator::*",
+   "syntax::all_attributes"
+  ],
+  "says": "hand",
+  "source": "the profile's rows",
+  "events": [
+   {
+    "fields": {
+     "message": "bar1 foo"
+    }
+   },
+   {
+    "fields": {
+     "message": "bar1",
+     "@x": "foo"
+    }
+   },
+   {
+    "fields": {
+     "@x": "bar2, foo"
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "c"
+  ],
+  "environment": {
+   "open": {
+    "datadog:wildcard_separators": 3
+   }
+  }
+ },
+ {
+  "name": "wildcard_without_a_word_beside_its_separator",
+  "query": "*\\-*",
+  "covers": [
+   "text::wildcard",
+   "operator::*"
+  ],
+  "says": "hand",
+  "source": "the profile's rows",
+  "events": [
+   {
+    "fields": {
+     "message": "a-b"
+    }
+   },
+   {
+    "fields": {
+     "message": "a b"
+    }
+   }
+  ],
+  "ids": [],
+  "environment": {
+   "open": {
+    "datadog:wildcard_separators": 3
+   }
+  }
+ },
+ {
+  "name": "both_words_beside_two_stars_is_a_box",
+  "query": "a**b&&c",
+  "covers": [
+   "text::wildcard",
+   "operator::&&",
+   "operator::**"
+  ],
+  "says": "hand",
+  "source": "the profile's rows",
+  "events": [
+   {
+    "fields": {
+     "message": "c a b"
+    }
+   },
+   {
+    "fields": {
+     "message": "nothing"
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "b"
+  ],
+  "environment": {
+   "boxes": {
+    "&&": {
+     "else": true
+    }
+   }
+  }
+ },
+ {
+  "name": "both_words_beside_a_question_mark_is_a_box",
+  "query": "te?t&&x",
+  "covers": [
+   "text::wildcard",
+   "operator::&&",
+   "operator::?"
+  ],
+  "says": "hand",
+  "source": "the profile's rows",
+  "events": [
+   {
+    "fields": {
+     "message": "x test"
+    }
+   },
+   {
+    "fields": {
+     "message": "nothing"
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "b"
+  ],
+  "environment": {
+   "boxes": {
+    "&&": {
+     "else": true
+    }
+   }
+  }
+ },
+ {
+  "name": "both_words_beside_two_stars_in_a_value_is_a_box",
+  "query": "*:a**b&&c",
+  "covers": [
+   "text::wildcard",
+   "operator::&&",
+   "operator::**",
+   "syntax::all_attributes"
+  ],
+  "says": "hand",
+  "source": "the profile's rows",
+  "events": [
+   {
+    "fields": {
+     "@x": "c a b"
+    }
+   },
+   {
+    "fields": {
+     "@x": "nothing"
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "b"
+  ],
+  "environment": {
+   "boxes": {
+    "value": {
+     "else": true
+    }
+   }
+  }
+ },
+ {
+  "name": "a_star_may_stand_for_digits_after_a_dot",
+  "query": "192.168.*",
+  "covers": [
+   "text::wildcard",
+   "operator::*"
+  ],
+  "says": "hand",
+  "source": "the profile's rows",
+  "events": [
+   {
+    "fields": {
+     "message": "from 192.168.1.1"
+    }
+   },
+   {
+    "fields": {
+     "message": "192.168"
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "a_star_may_stand_for_digits_before_a_dot",
+  "query": "*.168.1.1",
+  "covers": [
+   "text::wildcard",
+   "operator::*"
+  ],
+  "says": "hand",
+  "source": "the profile's rows",
+  "events": [
+   {
+    "fields": {
+     "message": "from 192.168.1.1"
+    }
+   },
+   {
+    "fields": {
+     "message": "168.1.1"
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "a_question_mark_may_stand_for_a_digit_after_a_dot",
+  "query": "10.0.0.?",
+  "covers": [
+   "text::wildcard",
+   "operator::?"
+  ],
+  "says": "hand",
+  "source": "the profile's rows",
+  "events": [
+   {
+    "fields": {
+     "message": "from 10.0.0.5"
+    }
+   },
+   {
+    "fields": {
+     "message": "10.0.0 5"
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ],
+  "environment": {
+   "open": {
+    "datadog:question_mark": 0
+   }
+  }
+ },
+ {
+  "name": "grouping_quotes_keep_their_words_in_order",
+  "query": "foo\"bar baz\"",
+  "covers": [
+   "syntax::term",
+   "text::words"
+  ],
+  "says": "hand",
+  "source": "the profile's rows",
+  "events": [
+   {
+    "fields": {
+     "message": "foobar baz"
+    }
+   },
+   {
+    "fields": {
+     "message": "baz foobar"
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ],
+  "environment": {
+   "open": {
+    "datadog:glued_quotes": 0
+   }
+  }
  }
 ]

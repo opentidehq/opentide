@@ -277,6 +277,31 @@ fn a_field_that_no_page_describes_is_a_box() {
     }
 }
 
+/// No page says what `&&` finds beside `**` or `?`, so such a term is a box
+/// wherever words are searched.
+#[test]
+fn both_words_beside_a_wildcard_that_crosses_words_is_a_box() {
+    for (query, name) in [
+        ("a**b&&c", "&&"),
+        ("-te?t&&x", "&&"),
+        ("x!a**b&&c", "&&"),
+        ("*:a**b&&c", "value"),
+        ("*:te?t&&x", "value"),
+        ("-message:a**b&&c", "value"),
+    ] {
+        let mut of = Vec::new();
+        boxes(&module(query), &mut of);
+        let names: Vec<&str> = of.iter().map(|(name, _)| name.as_str()).collect();
+        assert_eq!(names, [name], "{query}");
+    }
+    // One `*` stays within a word, and an attribute is compared whole.
+    for query in ["alpha&&bet*", "*:alpha&&bet*", "@a:te?t&&x", "a**b", "a&&b"] {
+        let mut of = Vec::new();
+        boxes(&module(query), &mut of);
+        assert!(of.is_empty(), "{query}: {of:?}");
+    }
+}
+
 /// A wildcard word long enough makes a pattern that a module does not read:
 /// its part is a box, and the rest of the query stays.
 #[test]

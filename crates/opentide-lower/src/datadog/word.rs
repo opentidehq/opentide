@@ -19,22 +19,38 @@ macro_rules! marks {
     };
 }
 
-/// A letter that joins letters and digits (`ALetter`, `Hebrew_Letter`): a letter
-/// outside some ranges, which hold no other that does; a numeral that is a
-/// letter; or a sign that counts as one. The ranges have the letters of Thai,
-/// Lao, Burmese, Khmer, Chinese and Japanese, each of which is a word by itself,
-/// and Katakana.
+/// A letter that joins letters and digits: one outside some ranges, which hold no
+/// other that does. They have the letters of Thai, Lao, Burmese, Khmer, Chinese
+/// and Japanese, each of which is a word by itself, and Katakana.
+macro_rules! plain_letter {
+    () => {
+        concat!(
+            r"[^\P{L}\x{E01}-\x{EDF}\x{1000}-\x{108E}\x{1780}-\x{17DC}\x{1950}-\x{19C9}\x{1A20}-\x{1AA7}",
+            r"\x{3006}-\x{303A}\x{3041}-\x{30FF}\x{31F0}-\x{9FFF}\x{A9E0}-\x{A9FE}\x{AA60}-\x{AADD}",
+            r"\x{F900}-\x{FAD9}\x{FF66}-\x{FF9F}\x{11700}-\x{11746}\x{16FF2}-\x{1B2FB}\x{20000}-\x{33479}]"
+        )
+    };
+}
+
+/// The same, or a numeral or a sign that counts as a letter (`ALetter`,
+/// `Hebrew_Letter`).
 macro_rules! letter {
     () => {
         concat!(
-            r"(?:[^\P{L}\x{E01}-\x{EDF}\x{1000}-\x{108E}\x{1780}-\x{17DC}\x{1950}-\x{19C9}\x{1A20}-\x{1AA7}",
-            r"\x{3006}-\x{303A}\x{3041}-\x{30FF}\x{31F0}-\x{9FFF}\x{A9E0}-\x{A9FE}\x{AA60}-\x{AADD}",
-            r"\x{F900}-\x{FAD9}\x{FF66}-\x{FF9F}\x{11700}-\x{11746}\x{16FF2}-\x{1B2FB}\x{20000}-\x{33479}]",
+            "(?:",
+            plain_letter!(),
             r"|[^\P{Nl}\x{3007}-\x{303A}\x{16FF4}-\x{16FF6}]",
             r"|[\x{B8}\x{2C2}-\x{2C5}\x{2D2}-\x{2D7}\x{2DE}\x{2DF}\x{2E5}-\x{2EB}\x{2ED}\x{2EF}-\x{2FF}",
             r"\x{55A}-\x{55C}\x{55E}\x{58A}\x{5F3}\x{70F}\x{24B6}-\x{24E9}\x{A708}-\x{A716}\x{A720}\x{A721}",
             r"\x{A789}\x{A78A}\x{AB5B}\x{1F130}-\x{1F149}\x{1F150}-\x{1F169}\x{1F170}-\x{1F189}])"
         )
+    };
+}
+
+/// A Hebrew letter, which joins a quote as well (`Hebrew_Letter`): `צה"ל`.
+macro_rules! hebrew {
+    () => {
+        r"[\x{5D0}-\x{5F2}\x{FB1D}-\x{FB4F}]"
     };
 }
 
@@ -89,13 +105,40 @@ macro_rules! between_digits {
     };
 }
 
-/// Not where lines or signs stand without a letter or a digit behind them, which
-/// is no word.
+/// A line, a numeral or a sign, which can begin a word and is none alone.
+macro_rules! sign {
+    () => {
+        concat!(
+            r"\p{Pc}\p{Nl}\x{202F}\x{24B6}-\x{24E9}\x{309B}\x{309C}\x{30A0}\x{32D0}-\x{32FE}",
+            r"\x{3300}-\x{3357}\x{1F130}-\x{1F189}"
+        )
+    };
+}
+
+/// Not where signs stand without a letter or a digit that they join. Behind a
+/// sign there is nothing to look for: if a word began here, it would have begun
+/// there. So a long row of `_` is read once, and not from each of them.
 macro_rules! no_sign_alone {
     () => {
         concat!(
-            r"(?![\p{Pc}\p{Nl}\p{So}\p{M}\p{Cf}\x{202F}]+",
-            r"(?![\p{L}\p{Nd}\p{Pc}\p{Nl}\p{So}\p{M}\p{Cf}\x{202F}]))"
+            "(?![",
+            sign!(),
+            "](?:(?<=[",
+            sign!(),
+            "][",
+            sign!(),
+            "])|[",
+            sign!(),
+            r"\p{M}\p{Cf}]*",
+            "(?![",
+            sign!(),
+            r"\p{M}\p{Cf}]|",
+            digit!(),
+            "|",
+            katakana!(),
+            "|",
+            plain_letter!(),
+            ")))"
         )
     };
 }
@@ -112,11 +155,13 @@ pub const WORD: &str =
     no_sign_alone!(),
     "(?:",
     katakana_to_a_line!(),
-    "(?:", letter!(), marks!(), "(?:", between_letters!(), marks!(), "(?=", letter!(), "))?",
+    "(?:", letter!(), marks!(), "(?:", between_letters!(), marks!(), "(?=", letter!(), ")",
+    "|\"(?<=", hebrew!(), "\")", marks!(), "(?=", hebrew!(), "))?",
     "|", digit!(), marks!(), "(?:", between_digits!(), marks!(), "(?=", digit!(), "))?",
     "|", line!(), marks!(), katakana_to_a_line!(),
     ")+",
-    "(?:", katakana!(), "(?<=", line!(), ".)", marks!(), "(?:", katakana!(), marks!(), ")*)?",
+    "(?:", katakana!(), "(?<=", line!(), ".)", marks!(), "(?:", katakana!(), marks!(), ")*",
+    "|'(?<=", hebrew!(), "')", marks!(), ")?",
     "|(?:", katakana!(), marks!(), ")+",
     r"|\p{L}", marks!(), ")",
 );
@@ -187,7 +232,10 @@ mod tests {
             ("e\u{301}.e\u{301}", "e\u{301}.e\u{301}"),
             ("foo\u{200B}bar", "foo|bar"),
             ("foo\u{AD}bar", "foo\u{AD}bar"),
-            ("_ __ _a ½ Ⅷ aⅧ", "_a|aⅧ"),
+            ("_ __ _a ½ Ⅷ aⅧ ㌔ _㌔", "_a|aⅧ"),
+            ("登录_失败 _カ", "登|录|失|败|_カ"),
+            ("a.\u{301}b 1.\u{301}1", "a.\u{301}b|1.\u{301}1"),
+            ("צה\"ל מח' 5", "צה\"ל|מח'|5"),
         ] {
             let text: Vec<char> = text.chars().collect();
             let of = |places: Places| {
@@ -262,17 +310,19 @@ mod tests {
     #[test]
     fn any_text_is_cut_as_by_the_rules() {
         let kinds = [
-            "a", "é", "日", "本", "ถ", "カ", "ー", "ｶﾞ", "1", "٣", "_", "\u{202F}", ".", ":", ",",
-            ";", "'", "’", "·", "-", " ", "\n", "½", "\u{301}", "\u{AD}", "\u{200D}", "\u{200B}",
+            "a", "é", "ב", "\"", "日", "本", "ถ", "カ", "ー", "ｶﾞ", "1", "٣", "_", "\u{202F}", ".",
+            ":", ",", ";", "'", "’", "·", "-", " ", "\n", "½", "\u{301}", "\u{AD}", "\u{200D}",
+            "\u{200B}",
         ];
         arbtest::arbtest(|u| {
             let mut text: Vec<char> = Vec::new();
             for _ in 0..u.int_in_range(0..=12)? {
                 text.extend(u.choose(&kinds)?.chars());
             }
-            let line = |c: char| matches!(c, '_' | '\u{202F}');
+            // What the pattern looks back at, where a mark would stand between.
+            let seen = |c: char| matches!(c, '_' | '\u{202F}' | 'ב');
             let hidden = |c: char| matches!(c, '\u{301}' | '\u{AD}' | '\u{200D}');
-            if text.windows(2).any(|two| line(two[0]) && hidden(two[1])) {
+            if text.windows(2).any(|two| seen(two[0]) && hidden(two[1])) {
                 return Ok(());
             }
             assert_eq!(
@@ -284,17 +334,34 @@ mod tests {
         });
     }
 
-    /// What is cut otherwise: a quote behind a Hebrew letter, an emoji joined to
-    /// a letter, a line before a letter that joins nothing, a numeral or a sign
-    /// that a separator joins to a letter, and a mark between a line and Katakana.
+    /// A long row of a sign is read once, and a long text within the budget.
+    #[test]
+    fn a_long_text_has_an_answer() {
+        for part in [
+            "_",
+            "─",
+            "\u{FFFD}",
+            "㌔",
+            "_-",
+            "日",
+            "ab ",
+            "192.168.1.1 ",
+        ] {
+            let text: Vec<char> = part.chars().cycle().take(20_000).collect();
+            assert_eq!(by_pattern(&text).len(), by_rules(&text).len(), "{part}");
+        }
+    }
+
+    /// What is cut otherwise: an emoji joined to a letter, a numeral or a sign
+    /// that a separator joins to a letter, and a mark between a line and Katakana
+    /// or between a Hebrew letter and its quote.
     #[test]
     fn what_the_pattern_leaves_out() {
         for (text, rules, pattern) in [
-            ("צה\"ל", 1, 2),
             ("日\u{200D}❤", 1, 1),
-            ("_日", 1, 2),
             ("Ⅷ.a", 1, 1),
             ("a_\u{AD}カ", 1, 2),
+            ("ב\u{5B8}\"ב", 1, 2),
         ] {
             let text: Vec<char> = text.chars().collect();
             assert_ne!(by_rules(&text), by_pattern(&text));
