@@ -1,0 +1,384 @@
+//! The steps of a `sequence` and a `sample`: what makes an event one of a step, and
+//! which keys it has.
+//!
+//! Written from Elastic's pages and from what Elasticsearch 9.5.6 answered to small
+//! cases, not from any lowering.
+//!
+//! Only ghost code: a normal build has none of it.
+#[cfg(verus_keep_ghost)]
+use crate::eql::meaning::{Asked, is_of, matches, selects, value_of};
+#[cfg(verus_keep_ghost)]
+use crate::told::there;
+#[cfg(verus_keep_ghost)]
+use opentide_eql::reading::{Expr, How, Key, Says, Sign, Term};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::env::{Env, Table};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::keys::as_keys;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::value::{Key as Joined, Record, Text, Value, listed, one};
+use vstd::prelude::*;
+
+verus! {
+
+/// What a sequence or a sample is asked of.
+pub ghost struct Log {
+    /// What Elasticsearch answers where nobody else can say.
+    pub env: Env,
+    /// The tokenizers a module declares by itself.
+    pub own: Map<Text, Text>,
+    /// The time of the run.
+    pub now: int,
+    /// Whether every index holds documents of ECS.
+    pub ecs: bool,
+    /// The text of the query.
+    pub query: Text,
+    /// The events the run sees, of the indices it names. Their order here says nothing.
+    pub events: Table,
+    /// The field of an event's category (`event_category_field`).
+    pub category: Text,
+    /// The field of an event's time (`timestamp_field`).
+    pub timestamp: Text,
+    /// The request's `tiebreaker_field`, where it names one.
+    pub tiebreaker: Option<Text>,
+}
+
+/// What a condition is asked of, for one event; `renamed` as in `Asked`.
+pub open spec fn asked_at(log: Log, renamed: Seq<(Text, Text)>, row: Record) -> Asked {
+    Asked {
+        env: log.env,
+        own: log.own,
+        now: log.now,
+        ecs: log.ecs,
+        query: log.query,
+        renamed,
+        row,
+    }
+}
+
+/// What a field of an event holds, by the name a query or a request gives it.
+pub open spec fn field_of(log: Log, name: Text, row: Record) -> Value {
+    value_of(asked_at(log, Seq::empty(), row), name)
+}
+
+/// An event's time. "By default, EQL uses the `@timestamp` field". An event without
+/// one is in no sequence; a sample does not ask. A time that is several values, or no
+/// time at all, fails the query in Elasticsearch.
+pub open spec fn time_of(log: Log, row: Record) -> Option<int> {
+    match field_of(log, log.timestamp, row) {
+        Value::Time(at) => Some(at),
+        _ => None,
+    }
+}
+
+// Keys.
+
+/// The value(s) of one key for an event. A key that is no field has none:
+/// Elasticsearch refuses it ("Unsupported join key").
+pub open spec fn key_value(log: Log, key: Key, row: Record) -> Value {
+    match key.field {
+        Some(field) => field_of(log, field.name@, row),
+        None => Value::Missing,
+    }
+}
+
+/// The values an event can join by under one key. Measured: each value of a list is a
+/// key, once; an empty list and a `null` in a list are no value. "By default, a join
+/// key must be a non-`null` field value. To allow `null` join keys, use the `?`
+/// operator": then an event without a value has the one key "none".
+pub open spec fn key_values(log: Log, key: Key, row: Record) -> Seq<Value> {
+    let value = key_value(log, key, row);
+    let held = if there(value) {
+        listed(one(value)).filter(|v: Value| there(v))
+    } else {
+        Seq::empty()
+    };
+    if held.len() == 0 && (key.field matches Some(field) && field.optional) {
+        seq![Value::Missing]
+    } else {
+        held
+    }
+}
+
+/// Whether an event holds these values, one of each key.
+pub open spec fn has_values(log: Log, by: Seq<Key>, row: Record, values: Seq<Value>) -> bool {
+    &&& values.len() == by.len()
+    &&& forall|i: int|
+        0 <= i < by.len() ==> key_values(log, by[i], row).contains(#[trigger] values[i])
+}
+
+/// The join keys an event has under the keys `by`: every tuple of one value of each
+/// key, as the MIR compares keys. A sample joins by these (a `long` 1 and a `double`
+/// 1.0 are one key there); a sequence does not (see `sequences`).
+pub open spec fn has_key(log: Log, by: Seq<Key>, row: Record, key: Seq<Joined>) -> bool {
+    exists|values: Seq<Value>|
+        #[trigger] has_values(log, by, row, values) && as_keys(values) == key
+}
+
+/// The keys of a step: "`sequence by`" before the step's own.
+pub open spec fn keys_at(by: Seq<Key>, term: Term) -> Seq<Key> {
+    by + term.by@
+}
+
+/// The fields some keys are.
+pub open spec fn names_of(keys: Seq<Key>) -> Seq<Text> {
+    keys.map_values(
+        |key: Key|
+            match key.field {
+                Some(field) => field.name@,
+                None => Seq::empty(),
+            },
+    )
+}
+
+/// Whether an event is what a step's own brackets and keys ask for: its category and
+/// condition as they are written, and a value of every key. This is all that `until`
+/// and a missing event ask.
+pub open spec fn is_event_of(log: Log, by: Seq<Key>, term: Term, row: Record) -> bool {
+    &&& term.events matches Some(events) && matches(
+        asked_at(log, Seq::empty(), row),
+        log.category,
+        events,
+    )
+    &&& forall|i: int|
+        0 <= i < keys_at(by, term).len() ==> key_values(
+            log,
+            #[trigger] keys_at(by, term)[i],
+            row,
+        ).len() > 0
+}
+
+// What one step asks of the others. The profile: "a condition that reads nothing but
+// keys is asked of every step but `until` and a missing event: the first key it names
+// is then the other step's own, and any other keeps its name". Measured: the event
+// category is such a condition where its field is a key, and samples do the same.
+/// The parts a condition is an `and` of, through `not not`.
+pub open spec fn conjuncts(e: Expr) -> Seq<Expr>
+    decreases e, 0nat,
+{
+    match e.says {
+        Says::And(of) => conjuncts_in(of, of@.len()),
+        Says::Not(inner) => match inner.says {
+            Says::Not(twice) => conjuncts(*twice),
+            _ => seq![e],
+        },
+        _ => seq![e],
+    }
+}
+
+/// The conjuncts of the first `n` of some parts.
+pub open spec fn conjuncts_in(of: Vec<Expr>, n: nat) -> Seq<Expr>
+    decreases of, n,
+{
+    if n == 0 || n > of@.len() {
+        Seq::empty()
+    } else {
+        conjuncts_in(of, (n - 1) as nat) + conjuncts(of@[n - 1])
+    }
+}
+
+/// The fields an expression names, in the order of the query.
+pub open spec fn fields_of(e: Expr) -> Seq<Text>
+    decreases e, 0nat,
+{
+    match e.says {
+        Says::And(of) => fields_in(of, of@.len()),
+        Says::Or(of) => fields_in(of, of@.len()),
+        Says::Not(of) => fields_of(*of),
+        Says::Compare(left, _, right) => fields_of(*left) + fields_of(*right),
+        Says::Among { of, values, .. } => fields_of(*of) + fields_in(values, values@.len()),
+        Says::Field { name, .. } => seq![name@],
+        Says::Signed { of, .. } => fields_of(*of),
+        Says::Math(first, rest) => fields_of(*first) + fields_after(rest, rest@.len()),
+        Says::Call { args, .. } => fields_in(args, args@.len()),
+        _ => Seq::empty(),
+    }
+}
+
+/// The fields of the first `n` of some parts.
+pub open spec fn fields_in(of: Vec<Expr>, n: nat) -> Seq<Text>
+    decreases of, n,
+{
+    if n == 0 || n > of@.len() {
+        Seq::empty()
+    } else {
+        fields_in(of, (n - 1) as nat) + fields_of(of@[n - 1])
+    }
+}
+
+/// The fields of the first `n` operands after the first of some arithmetic.
+pub open spec fn fields_after(of: Vec<(opentide_eql::reading::Calc, Expr)>, n: nat) -> Seq<Text>
+    decreases of, n,
+{
+    if n == 0 || n > of@.len() {
+        Seq::empty()
+    } else {
+        fields_after(of, (n - 1) as nat) + fields_of(of@[n - 1].1)
+    }
+}
+
+/// Whether a part names a field, and keys alone.
+pub open spec fn reads_only(part: Expr, keys: Seq<Text>) -> bool {
+    &&& fields_of(part).len() > 0
+    &&& forall|i: int|
+        0 <= i < fields_of(part).len() ==> keys.contains(#[trigger] fields_of(part)[i])
+}
+
+/// A text, a number or a truth value.
+pub open spec fn is_literal(e: Expr) -> bool {
+    e.says is Text || e.says is Number || e.says is Bool
+}
+
+/// Whether an expression is the field `name`.
+pub open spec fn is_field(e: Expr, name: Text) -> bool {
+    e.says matches Says::Field { name: of, .. } && of@ == name
+}
+
+/// `field == literal` or `field in (literals)`.
+pub open spec fn equates(e: Expr, field: Text) -> bool {
+    match e.says {
+        Says::Compare(left, Sign::Eq, right) => (is_field(*left, field) && is_literal(*right)) || (
+        is_literal(*left) && is_field(*right, field)),
+        Says::Among { of, negated, how: How::In, values } => !negated && is_field(*of, field)
+            && forall|i: int| 0 <= i < values@.len() ==> is_literal(#[trigger] values@[i]),
+        _ => false,
+    }
+}
+
+/// An `or` that says which values one field may have: Elasticsearch makes an `in` of
+/// it, and asks that as one condition.
+pub open spec fn is_one_in(part: Expr) -> bool {
+    part.says matches Says::Or(of) && exists|field: Text| #[trigger] all_equate(of@, field)
+}
+
+/// Whether each of some equates the one field.
+pub open spec fn all_equate(of: Seq<Expr>, field: Text) -> bool {
+    forall|i: int| 0 <= i < of.len() ==> equates(#[trigger] of[i], field)
+}
+
+/// Whether a conjunct of a step with these keys is asked of the other steps. Measured:
+/// any other `or` stays with its step (`k == "x" or n == 1`, `length(k) == 1 or
+/// length(k) == 2`, `k : "x" or k : "z"`).
+pub open spec fn is_asked(part: Expr, keys: Seq<Text>) -> bool {
+    &&& reads_only(part, keys)
+    &&& part.says is Or ==> is_one_in(part)
+}
+
+/// The first place of a name among some.
+pub open spec fn place(names: Seq<Text>, name: Text) -> int
+    decreases names.len(),
+{
+    if names.len() == 0 || names[0] == name {
+        0
+    } else {
+        1 + place(names.drop_first(), name)
+    }
+}
+
+/// Whether an event meets what a step with the keys `from` asks, where it is read for
+/// a step with the keys `to`. Measured: `concat(k2, k) == "qx"` asked by `k, k2` of
+/// `s, w` reads `w` and `k`.
+pub open spec fn meets_part(
+    log: Log,
+    part: Expr,
+    from: Seq<Text>,
+    to: Seq<Text>,
+    row: Record,
+) -> bool {
+    let first = fields_of(part)[0];
+    selects(asked_at(log, seq![(first, to[place(from, first)])], row), part)
+}
+
+/// Whether an event of the step `to` meets all that the step `from` asks of its keys.
+pub open spec fn asks_of(log: Log, by: Seq<Key>, from: Term, to: Term, row: Record) -> bool {
+    let theirs = names_of(keys_at(by, from));
+    let mine = names_of(keys_at(by, to));
+    from.events matches Some(events) && {
+        &&& events.category matches Some(category) ==> theirs.contains(log.category) ==> is_of(
+            asked_at(log, Seq::empty(), row),
+            mine[place(theirs, log.category)],
+            category.name@,
+        )
+        &&& events.condition matches Some(condition) ==> forall|i: int|
+            0 <= i < conjuncts(condition).len() && is_asked(
+                #[trigger] conjuncts(condition)[i],
+                theirs,
+            ) ==> meets_part(log, conjuncts(condition)[i], theirs, mine, row)
+    }
+}
+
+/// Whether an event is one of step `n` of `terms`, the steps that are no `until`:
+/// its own brackets and keys, and, for a step that must be there, what every other
+/// such step asks of its keys. A sequence asks for a time beside this.
+pub open spec fn is_of_step(
+    log: Log,
+    by: Seq<Key>,
+    terms: Seq<Term>,
+    n: int,
+    row: Record,
+) -> bool {
+    &&& is_event_of(log, by, terms[n], row)
+    &&& !terms[n].missing ==> forall|j: int|
+        0 <= j < terms.len() && j != n && !terms[j].missing ==> asks_of(
+            log,
+            by,
+            #[trigger] terms[j],
+            terms[n],
+            row,
+        )
+}
+
+// What is left out, by name.
+/// A step that names no category and whose whole condition is alternatives, such as
+/// `[any where a == 1 or b == 2]`. Elasticsearch may add what it asks beside the `or`
+/// and then lose the `or`: with `sequence [any where n == 5 or s == "q"]
+/// [b where true]`, an event that meets neither is taken. Not modelled.
+pub open spec fn is_lost_or(term: Term) -> bool {
+    term.events matches Some(events) && events.category is None && (
+    events.condition matches Some(condition) && condition.says is Or)
+}
+
+/// A branch of an `or` that Elasticsearch may simplify away, or out of the `or`: an
+/// `and` (a part every branch has is taken out of it), a branch that reads no field,
+/// or one that reads an optional field that is no key (which may be no field at all).
+pub open spec fn is_folded(branch: Expr, keys: Seq<Text>) -> bool {
+    ||| branch.says is And
+    ||| fields_of(branch).len() == 0
+    ||| reads_unmapped(branch, keys)
+}
+
+/// Whether a branch is a comparison of an optional field that is no key.
+pub open spec fn reads_unmapped(branch: Expr, keys: Seq<Text>) -> bool {
+    branch.says matches Says::Compare(left, _, right) && (is_other_optional(*left, keys)
+        || is_other_optional(*right, keys))
+}
+
+/// An optional field that is no key.
+pub open spec fn is_other_optional(e: Expr, keys: Seq<Text>) -> bool {
+    e.says matches Says::Field { name, optional } && optional && !keys.contains(name@)
+}
+
+/// A step with an `or` that names a key, is no `in`, and that Elasticsearch may
+/// rewrite into something it does ask of the other steps: one over keys alone (it
+/// joins patterns and ranges), or one with a branch it folds. Not modelled: what
+/// Elasticsearch's optimizer makes of it is written nowhere.
+pub open spec fn is_rewritten(by: Seq<Key>, term: Term) -> bool {
+    let keys = names_of(keys_at(by, term));
+    term.events matches Some(events) && (events.condition matches Some(condition) && exists|
+        i: int,
+    |
+        0 <= i < conjuncts(condition).len() && is_rewritten_part(
+            #[trigger] conjuncts(condition)[i],
+            keys,
+        ))
+}
+
+/// Such a part.
+pub open spec fn is_rewritten_part(part: Expr, keys: Seq<Text>) -> bool {
+    part.says matches Says::Or(of) && !is_one_in(part) && (exists|i: int|
+        0 <= i < fields_of(part).len() && keys.contains(#[trigger] fields_of(part)[i])) && (
+    reads_only(part, keys) || exists|i: int|
+        0 <= i < of@.len() && is_folded(#[trigger] of@[i], keys))
+}
+
+} // verus!
