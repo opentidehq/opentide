@@ -8,7 +8,7 @@ use opentide_exabeam::statements::{Selected, Shows};
 use opentide_semantics::env::{Env, Fate, Scope, Stop, Table, Tuple, as_map};
 use opentide_semantics::form;
 use opentide_semantics::formed::admits;
-use opentide_semantics::function::{call, captured, group_of, numbered_group, present};
+use opentide_semantics::function::{call, group_of, numbered_group, present};
 use opentide_semantics::json::{self as formal, as_text};
 use opentide_semantics::meaning::{World, visible};
 use opentide_semantics::module as means;
@@ -131,26 +131,6 @@ pub open spec fn field_takes(e: Env, written: Text, v: Value) -> Value {
 /// What Exabeam answers for an extraction from the raw log.
 pub open spec fn raw_log_takes(e: Env, row: Record, written: Text) -> Value {
     answer(e, "RGX_EXTRACT"@, seq![Value::Map(visible(row)), Value::Str(body(written))])
-}
-
-/// Whether the first match in a text captures the group where any match does.
-pub open spec fn first_has_group(pattern: Text, case: Case, s: Text) -> bool {
-    regex_matches(Dialect::Re2, pattern, Seq::empty(), case, Matches::First, s) matches Some(found)
-        ==> captured(found, CaptureGroup::Number(1)).len() > 0 ==> numbered_group(found[0], 1)
-        is Some
-}
-
-/// What the lemmas on a whole search still ask of an extraction. Nothing in this module
-/// needs it: each row gets what `results` says, whatever holds here.
-pub open spec fn takes_plainly(q: Asked, of: Selected) -> bool {
-    match of.shows {
-        Shows::Extract(None, written) => one(raw_log_takes(q.env, q.row, written@))
-            == raw_log_takes(q.env, q.row, written@),
-        Shows::Extract(Some(_), written) => picks_second(q.env, "extract_group"@) ==> (
-        results::extracting(q, written@) matches Some((pattern, case)) ==> forall|s: Text| #[trigger]
-            first_has_group(pattern, case, s)),
-        _ => true,
-    }
 }
 
 /// What the extractions make of the rows.

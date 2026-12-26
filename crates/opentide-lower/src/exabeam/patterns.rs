@@ -638,7 +638,19 @@ impl Lower<'_, '_> {
 
 #[cfg(test)]
 mod tests {
-    use super::readings;
+    use super::{captures, readings};
+
+    #[test]
+    fn the_groups_of_a_pattern_are_counted() {
+        for (pattern, groups) in [
+            ("a.c", 0),
+            ("(?:a)b", 0),
+            ("a(b)", 1),
+            ("(a)(?P<n>b(c))", 3),
+        ] {
+            assert_eq!(captures(pattern), groups, "{pattern}");
+        }
+    }
 
     #[test]
     fn a_reading_that_re2_refuses_is_none() {
