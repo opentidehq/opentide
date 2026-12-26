@@ -19,7 +19,7 @@ use opentide_semantics::meaning::{World, table};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::value::{Record, Text, Value};
+use opentide_semantics::value::{Record, Text, Value, own, value_at};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::words::{Dir, KeepTies, PastKeep, Place};
 use vstd::prelude::*;
@@ -44,6 +44,8 @@ use super::meaning::{Asked, Layout, field};
 #[cfg(verus_keep_ghost)]
 use super::stages::{Event, Events};
 
+#[cfg(verus_keep_ghost)]
+pub mod columns;
 #[cfg(verus_keep_ghost)]
 pub mod orders;
 #[cfg(verus_keep_ghost)]
@@ -95,16 +97,13 @@ pub open spec fn flat(v: Value) -> bool {
         0 <= i < items.len() ==> !(#[trigger] items[i] is Map) && !(items[i] is List))
 }
 
-/// Whether a column is the module's own: one `$` begins it.
-pub open spec fn its_own(name: Text) -> bool {
-    name.len() > 0 && name[0] == '$' && !(name.len() > 1 && name[1] == '$')
-}
-
 /// What holds of each row of a flow: its columns hold what the layout says, and no
 /// field holds a map, which would hide another field behind a dot in its name.
 pub open spec fn sound(g: Ground, query: Text, cols: Layout, row: Record) -> bool {
+    &&& cols.elements == Map::<Text, Text>::empty()
     &&& laid_out(asked(g, query, cols, row))
-    &&& forall|i: int| 0 <= i < row.len() ==> its_own((#[trigger] row[i]).0) || flat(row[i].1)
+    &&& forall|name: Text| #[trigger] cols.numbers.contains(name) ==> !own(name)
+    &&& forall|name: Text| !own(name) ==> flat(#[trigger] value_at(row, name))
 }
 
 // ---- Flows
