@@ -23,6 +23,8 @@ mod groups;
 mod join;
 mod json;
 mod matches;
+#[cfg(verus_keep_ghost)]
+pub mod meaning;
 mod reshape;
 mod saved;
 mod sequences;
