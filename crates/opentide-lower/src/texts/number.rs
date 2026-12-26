@@ -85,7 +85,7 @@ pub(crate) fn int(text: &str) -> Option<i64> {
 )]
 pub(crate) fn is_whole(text: &str) -> bool {
     let s = characters(text);
-    int(text).is_some() && !(s.len() > 0 && s[0] == '+')
+    int(text).is_some() && (s.is_empty() || s[0] != '+')
 }
 
 /// The milliseconds a text is.
@@ -98,7 +98,7 @@ pub(crate) fn is_whole(text: &str) -> bool {
 )]
 pub(crate) fn milliseconds(text: &str) -> Option<i64> {
     let s = characters(text);
-    if s.len() == 0 || s[0] == '0' || s[0] == '+' {
+    if s.is_empty() || s[0] == '0' || s[0] == '+' {
         return None;
     }
     let many = if s[0] == '-' { s.len() - 1 } else { s.len() };
@@ -111,6 +111,7 @@ pub(crate) fn milliseconds(text: &str) -> Option<i64> {
         r == place(s@, c),
         r <= s@.len(),
         r < s@.len() ==> s@[r as int] == c,
+        forall|i: int| 0 <= i < r ==> #[trigger] s@[i] != c,
 )]
 pub(crate) fn place_of(s: &[char], c: char) -> usize {
     let mut at: usize = 0;
@@ -119,6 +120,7 @@ pub(crate) fn place_of(s: &[char], c: char) -> usize {
         invariant
             at <= s@.len(),
             place(s@, c) == at + place(s@.skip(at as int), c),
+            forall|i: int| 0 <= i < at ==> #[trigger] s@[i] != c,
         decreases s@.len() - at,
     ))]
     while at < s.len() && s[at] != c {
@@ -222,7 +224,7 @@ pub(crate) fn is_past(text: &str) -> bool {
         decimal_parts(s@).2 == power_of(s@.skip(r.2 as int)),
 )]
 fn mantissa(s: &[char]) -> (Vec<char>, usize, usize) {
-    let from: usize = if s.len() > 0 && (s[0] == '+' || s[0] == '-') {
+    let from: usize = if !s.is_empty() && (s[0] == '+' || s[0] == '-') {
         1
     } else {
         0
@@ -270,8 +272,8 @@ fn exponent(s: &[char], at: usize) -> i128 {
     proof! { assert(unsigned(s@.skip(sign as int)) =~= s@.skip(start as int)); }
     let last = digits(s, start);
     let size: i128 = match opentide_mir::spelled::whole(s, start, last) {
-        Some(n) => n as i128,
-        None => u64::MAX as i128 + 1,
+        Some(n) => i128::from(n),
+        None => i128::from(u64::MAX) + 1,
     };
     proof! {
         let written = s@.subrange(start as int, last as int);
@@ -339,7 +341,8 @@ fn passes(all: &[char], point: i128, most: u64) -> bool {
         proof! {
             let shift = point - all@.len();
             if shift >= 0 {
-                assert(0 * ten_to(shift as nat) == 0);
+                let p = ten_to(shift as nat);
+                assert(0 * p == 0) by (nonlinear_arith);
             }
         }
         return false;
@@ -398,7 +401,7 @@ fn first_nineteen(all: &[char], at: usize) -> u64 {
     ))]
     while k < 19 {
         let digit: u64 = if k < all.len() - at {
-            (all[at + k] as u32 - 48) as u64
+            u64::from(all[at + k] as u32 - 48)
         } else {
             0
         };
@@ -422,7 +425,7 @@ fn first_nineteen(all: &[char], at: usize) -> u64 {
 )]
 pub(crate) fn is_no_number(text: &str) -> bool {
     let s = characters(text);
-    s.len() > 0 && is_letter(s[0]) && text != "NaN" && text != "Infinity"
+    !s.is_empty() && is_letter(s[0]) && text != "NaN" && text != "Infinity"
 }
 
 /// Whether a text could be a version with more than one part.
