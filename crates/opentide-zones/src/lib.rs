@@ -40,6 +40,16 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_version_is_the_compiled_databases() {
+        assert_eq!(version(), jiff_tzdb::VERSION);
+        // A year and the letter of its release, such as `2026f`.
+        let (year, release) = version().split_at(4);
+        assert!(year.parse::<u16>().is_ok_and(|y| y >= 2024), "{year}");
+        assert!(release.bytes().all(|b| b.is_ascii_lowercase()), "{release}");
+        assert!(!release.is_empty());
+    }
+
+    #[test]
     fn a_name_is_the_databases_own() {
         assert!(file("Europe/Paris").is_some_and(|f| f.starts_with(b"TZif")));
         assert!(file("europe/paris").is_none());
