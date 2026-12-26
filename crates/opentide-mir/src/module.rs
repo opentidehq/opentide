@@ -20,6 +20,7 @@ use crate::value::Value;
 /// "`{\"open\": [a, b], …}` stands for one of its candidates"; `None` for
 /// `any`, "every value the key takes is one".
 #[verus_verify]
+#[derive(Debug)]
 pub struct Open<T> {
     /// "Open values with the same `id` share one answer."
     pub id: String,
@@ -30,6 +31,7 @@ pub struct Open<T> {
 /// An option, a limit or an order: set, or open. Who set a limit (`from`) is
 /// not its meaning.
 #[verus_verify]
+#[derive(Debug)]
 pub enum Choice<T> {
     /// The value written.
     Set(T),
@@ -38,7 +40,14 @@ pub enum Choice<T> {
 }
 
 /// A module.
+///
+/// One that is read nests at most [`DEEPEST`](crate::DEEPEST) levels. One made
+/// in Rust must not nest deeper either: [`check`](crate::check()),
+/// [`all_parts`](crate::all_parts) and dropping it call themselves once a level
+/// and have no limit of their own, so a deeper one can use up the stack.
+/// [`Checked::of`](crate::Checked::of) does check it.
 #[verus_verify]
+#[derive(Debug)]
 pub struct Module {
     /// The query's language.
     pub language: String,
@@ -62,6 +71,8 @@ pub struct Module {
 /// A key, of a group or a partition, and what it does with no value and with
 /// several ("Keys, order and frames").
 #[verus_verify]
+#[derive(Debug)]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 pub struct Keyed {
     /// The key's terms.
     pub terms: Vec<Term>,
@@ -73,6 +84,8 @@ pub struct Keyed {
 
 /// "An **order** is a list of `{by, dir, missing}`."
 #[verus_verify]
+#[derive(Debug)]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 pub struct OrderKey {
     /// The term.
     pub by: Term,
@@ -84,6 +97,8 @@ pub struct OrderKey {
 
 /// The window a source reads.
 #[verus_verify]
+#[derive(Debug)]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 pub enum Reach {
     /// The run's.
     Run,
@@ -95,6 +110,8 @@ pub enum Reach {
 
 /// "Every plan node takes tables and gives a table."
 #[verus_verify]
+#[derive(Debug)]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 pub enum Plan {
     /// "One row per event of the named sources whose clock is in the window."
     Source {
@@ -413,6 +430,8 @@ pub enum Plan {
 
 /// A step of a sequence.
 #[verus_verify]
+#[derive(Debug)]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 pub struct Step {
     /// Its name.
     pub name: String,
@@ -437,6 +456,8 @@ pub struct Step {
 /// "No such row with the same key may fall between the first row and the
 /// last."
 #[verus_verify]
+#[derive(Debug)]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 pub struct Until {
     /// The rows.
     pub input: Box<Plan>,
@@ -448,6 +469,8 @@ pub struct Until {
 
 /// "Which rows of the partition a `window` aggregate reads."
 #[verus_verify]
+#[derive(Debug)]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 pub enum Frame {
     /// "The whole partition."
     All,
@@ -471,6 +494,8 @@ pub enum Frame {
 
 /// An aggregate.
 #[verus_verify]
+#[derive(Debug)]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 pub struct Aggregate {
     /// The column it gives.
     pub name: String,
@@ -496,6 +521,7 @@ pub struct Aggregate {
 
 /// Which aggregate, with the options that are its own.
 #[verus_verify]
+#[derive(Debug)]
 pub enum Agg {
     /// "How many rows; with `of`, how many values."
     Count,
@@ -537,6 +563,8 @@ pub enum Agg {
 
 /// "A box is the smallest call that cannot be computed", with its signature.
 #[verus_verify]
+#[derive(Debug)]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 pub struct Opaque {
     /// "The vendor's name for the call."
     pub name: String,
@@ -554,6 +582,8 @@ pub struct Opaque {
 
 /// An argument of a box.
 #[verus_verify]
+#[derive(Debug)]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 pub enum Argument {
     /// "The whole row."
     Row,
@@ -563,6 +593,8 @@ pub enum Argument {
 
 /// "A term is an object with exactly one of these keys."
 #[verus_verify]
+#[derive(Debug)]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 pub enum Term {
     /// "The row's value", of another side where `of` names one.
     Field(String, Option<String>),
@@ -597,6 +629,8 @@ pub enum Term {
 
 /// "A predicate is `true`, `false` or `unknown`."
 #[verus_verify]
+#[derive(Debug)]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 pub enum Predicate {
     /// "False if one is false, else unknown if one is unknown, else true."
     All(Vec<Predicate>),
@@ -624,6 +658,8 @@ pub enum Predicate {
 
 /// "One value compared with others."
 #[verus_verify]
+#[derive(Debug)]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 pub struct Test {
     /// The value tested.
     pub test: Term,
@@ -649,6 +685,7 @@ pub struct Test {
 
 /// How a test compares, with the options that are its own.
 #[verus_verify]
+#[derive(Debug)]
 pub enum Op {
     /// Equal.
     Eq,
@@ -679,6 +716,7 @@ pub enum Op {
 
 /// When rows become alerts.
 #[verus_verify]
+#[derive(Debug)]
 pub struct Alert {
     /// When the plan runs, and on what.
     pub schedule: Schedule,
@@ -707,6 +745,7 @@ pub struct Alert {
 
 /// Input columns that a `map` names one by one, and by pattern.
 #[verus_verify]
+#[derive(Debug)]
 pub struct Naming {
     /// Their names.
     pub names: Vec<String>,
@@ -716,6 +755,7 @@ pub struct Naming {
 
 /// A day of a month: "1 to 31 or `\"last\"`, for the last one".
 #[verus_verify]
+#[derive(Debug)]
 pub enum MonthDay {
     /// The one with this number.
     Nth(u64),
@@ -725,6 +765,7 @@ pub enum MonthDay {
 
 /// The days on which hours start.
 #[verus_verify]
+#[derive(Debug)]
 pub enum Days {
     /// "Days of the week, 1 for Monday to 7 for Sunday."
     OfWeek(Vec<u64>),
@@ -734,6 +775,7 @@ pub enum Days {
 
 /// Hours in which runs alert.
 #[verus_verify]
+#[derive(Debug)]
 pub struct Hours {
     /// The days they start on.
     pub days: Days,
@@ -749,6 +791,7 @@ pub struct Hours {
 /// here reads its text: "a well-formed module may hold an expression that its
 /// platform refuses".
 #[verus_verify]
+#[derive(Debug)]
 pub struct Calendar {
     /// The grammar of the expression.
     pub grammar: Grammar,
@@ -763,6 +806,7 @@ pub struct Calendar {
 
 /// What a rule runs at: "exactly one of `every`, `times` and `stream`".
 #[verus_verify]
+#[derive(Debug)]
 pub enum Timing {
     /// Times that are so far apart.
     Every(Choice<i64>),
@@ -774,6 +818,7 @@ pub enum Timing {
 
 /// When the plan runs.
 #[verus_verify]
+#[derive(Debug)]
 pub struct Schedule {
     /// At which times.
     pub timing: Timing,
@@ -795,6 +840,7 @@ pub struct Schedule {
 
 /// A cap on alerts.
 #[verus_verify]
+#[derive(Debug)]
 pub struct Cap {
     /// How many.
     pub n: Choice<u64>,
@@ -808,6 +854,7 @@ pub struct Cap {
 
 /// Which alert is not raised again.
 #[verus_verify]
+#[derive(Debug)]
 pub enum Dedup {
     /// "With the same events […] as an earlier one", for so long.
     SameEvents(Option<Choice<i64>>),
@@ -822,6 +869,7 @@ pub enum Dedup {
 /// that a guarantee allows, and any at all without one". `close_up_to`,
 /// `rank_within` and `typical` guarantee nothing that can be used.
 #[verus_verify]
+#[derive(Debug)]
 pub struct Estimate {
     /// "`exact_up_to`": up to so many values.
     pub exact_up_to: Option<u64>,
@@ -831,6 +879,7 @@ pub struct Estimate {
 
 /// Which group of a pattern is captured.
 #[verus_verify]
+#[derive(Debug)]
 pub enum CaptureGroup {
     /// By its number.
     Number(u64),
@@ -843,6 +892,8 @@ pub enum CaptureGroup {
 /// The core functions: "A call names a function of this table and gives its
 /// options."
 #[verus_verify]
+#[derive(Debug)]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 pub enum Function {
     /// The text in lower case.
     Lower {

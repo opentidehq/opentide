@@ -72,7 +72,8 @@ fn only(of: &Value) -> Option<&Value> {
 }
 
 /// Which of two values comes first: numbers by size, exactly, texts by code
-/// point, lists and maps part by part, and two types in a fixed order.
+/// point, lists and maps part by part, and two types in a fixed order. It has
+/// no limit of its own on how deep they nest: see [`Value`].
 #[verus_spec(r =>
     ensures
         r == ordering(keys(key_of(*a), key_of(*b))),

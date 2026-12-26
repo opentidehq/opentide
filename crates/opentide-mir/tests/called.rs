@@ -2,8 +2,9 @@
 //!
 //! Verus: out of scope (rule 1): tests.
 
-use opentide_mir::{Choice, Ended, Environment, Function, Kernel, Lacks, Value, call, to_json};
-use opentide_semantics::words::OnFail;
+use opentide_mir::{
+    Choice, Ended, Environment, Function, Kernel, Lacks, OnFail, Value, call, to_json,
+};
 
 fn nothing() -> Environment {
     Environment {

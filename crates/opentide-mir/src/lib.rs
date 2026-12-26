@@ -289,3 +289,19 @@ pub use wording::{
 };
 pub use words::Worded;
 pub use zone::{Clocks, clock_of};
+
+// The words that the options of a module take, and what a predicate gives: the
+// formal definition's own types.
+pub use opentide_semantics::part::Role;
+pub use opentide_semantics::text::Asks;
+pub use opentide_semantics::truth::Truth;
+/// The types a value is cast to; [`Kind`] is what a JSON value is.
+pub use opentide_semantics::words::Kind as Type;
+pub use opentide_semantics::words::{
+    Algorithm, As, BoxRows, Case, Charset, Clash, Clock, DateCount, DatePart, DateUnit, Depends,
+    Dialect, Dir, DropKeep, Edge, Edges, Elements, Fraction, Grammar, Half, JoinKind, KeepTies,
+    ListKey, Maps, Method, MissingKey, Negative, NoMatch, OfOne, OnEmpty, OnFail, OnFailure,
+    OnUrlFail, Over, PastApply, PastCap, PastGroups, PastKeep, PastLength, PickKind, Place, Plus,
+    Quantor, Quotient, Repeats, Span, StepTies, TextSide, TextUnit, TriggerOp, Unit, Whole,
+    Wildcards, WordPart,
+};

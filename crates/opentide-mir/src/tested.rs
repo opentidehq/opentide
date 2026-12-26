@@ -18,7 +18,7 @@ use opentide_semantics::words::{Elements, Quantor};
 use crate::budget::{Budget, DEFAULT_BUDGET};
 use crate::compared::{Comparison, compare_ready, ready};
 #[cfg(verus_keep_ghost)]
-use crate::compared::{is_of, is_ready};
+use crate::compared::{is_of, is_ready, searches};
 use crate::given::Ended;
 #[cfg(verus_keep_ghost)]
 use crate::given::is_unanswered;
@@ -181,7 +181,7 @@ proof fn lemma_one_more(
             Ok(r) => forall|e: Env, own: Map<Text, Text>, p: means::Test|
                 #[trigger] is_of(by, e, own, p) ==> r == together(how, #[trigger] each(
                     e, own, p, value_of(*tested), values_of(*against))),
-            Err(why) => is_unanswered(why),
+            Err(why) => searches(by.op) && is_unanswered(why),
         },
 )]
 fn matching(
@@ -417,7 +417,7 @@ pub open spec fn by_element(
             Ok(r) => forall|e: Env, own: Map<Text, Text>, p: means::Test|
                 #[trigger] is_of(by, e, own, p) ==> r == together(over, #[trigger] by_element(
                     e, own, p, how, values_of(*items), values_of(*against))),
-            Err(why) => is_unanswered(why),
+            Err(why) => searches(by.op) && is_unanswered(why),
         },
 )]
 fn elements(
@@ -555,7 +555,7 @@ proof fn lemma_test(e: Env, own: Map<Text, Text>, p: means::Test, tested: Means,
             Ok(r) => forall|e: Env, own: Map<Text, Text>, p: means::Test|
                 #[trigger] is_test(of, e, own, p) ==> r == #[trigger] compared(
                     e, own, p, value_of(*tested), values_of(*against)),
-            Err(why) => is_unanswered(why),
+            Err(why) => searches(of.by.op) && is_unanswered(why),
         },
 )]
 fn outcome(
@@ -592,7 +592,7 @@ fn outcome(
             Ok(r) => forall|e: Env, own: Map<Text, Text>, p: means::Test|
                 #[trigger] is_test(of, e, own, p) ==> r == #[trigger] formal::test(
                     e, own, p, value_of(*tested), values_of(*values)),
-            Err(why) => is_unanswered(why),
+            Err(why) => searches(of.by.op) && is_unanswered(why),
         },
 )]
 pub(crate) fn test_within(
@@ -634,15 +634,18 @@ pub(crate) fn test_within(
     })
 }
 
-/// The same, with the steps of one evaluation. It fails for a regular
-/// expression that is not read, or that takes more steps.
+/// The same, with the steps of one evaluation.
+///
+/// # Errors
+///
+/// Those of [`compare`](crate::compare).
 #[verus_spec(r =>
     ensures
         match r {
             Ok(r) => forall|e: Env, own: Map<Text, Text>, p: means::Test|
                 #[trigger] is_test(of, e, own, p) ==> r == #[trigger] formal::test(
                     e, own, p, value_of(*tested), values_of(*values)),
-            Err(why) => is_unanswered(why),
+            Err(why) => searches(of.by.op) && is_unanswered(why),
         },
 )]
 pub fn test(of: Testing<'_>, tested: &Value, values: &Vec<Value>) -> Result<Truth, Ended> {

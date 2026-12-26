@@ -99,6 +99,12 @@ pub struct Comparison<'a> {
 
 verus! {
 
+/// Whether it searches for a regular expression: one that is written, or that
+/// of a word, in a tokenizer the module defines.
+pub open spec fn searches(op: Operator<'_>) -> bool {
+    op is Regex || (op matches Operator::Word(cut, _) && cut is Own)
+}
+
 /// Whether it is the operator of a test in an environment.
 pub open spec fn is_op(of: Operator<'_>, e: Env, own: Map<Text, Text>, op: means::Op) -> bool {
     match (of, op) {
@@ -529,7 +535,7 @@ fn on_pattern(
             Ok(r) => forall|e: Env, own: Map<Text, Text>, asked: means::Op, s: Text|
                 #[trigger] is_op(op, e, own, asked) && f@ == fold(case, s) ==> r
                     == #[trigger] formal::on_texts(e, own, asked, case, s, v@),
-            Err(why) => is_unanswered(why),
+            Err(why) => searches(op) && is_unanswered(why),
         },
 )]
 fn on_folded(
@@ -567,7 +573,7 @@ fn on_folded(
             Ok(r) => forall|e: Env, own: Map<Text, Text>, asked: means::Op|
                 #[trigger] is_op(op, e, own, asked) ==> r == #[trigger] formal::on_texts(
                     e, own, asked, case, s@, v@),
-            Err(why) => is_unanswered(why),
+            Err(why) => searches(op) && is_unanswered(why),
         },
 )]
 fn on_texts(
@@ -710,7 +716,7 @@ pub open(crate) spec fn of_converted(
             Ok(r) => forall|e: Env, own: Map<Text, Text>, p: means::Test|
                 #[trigger] is_of(by, e, own, p) ==> r == of_converted(
                     e, own, p, value_of(*a), value_of(*b)),
-            Err(why) => is_unanswered(why),
+            Err(why) => searches(by.op) && is_unanswered(why),
         },
 )]
 fn compare_converted(
@@ -746,7 +752,7 @@ fn compare_converted(
             Ok(r) => forall|e: Env, own: Map<Text, Text>, p: means::Test|
                 #[trigger] is_of(by, e, own, p) ==> r == #[trigger] formal::compare(
                     e, own, p, value_of(*a), value_of(*b)),
-            Err(why) => is_unanswered(why),
+            Err(why) => searches(by.op) && is_unanswered(why),
         },
 )]
 fn compare_copies(
@@ -775,7 +781,7 @@ fn compare_copies(
             Ok(r) => forall|e: Env, own: Map<Text, Text>, p: means::Test|
                 #[trigger] is_of(by, e, own, p) ==> r == #[trigger] formal::compare(
                     e, own, p, value_of(*a), value_of(*b)),
-            Err(why) => is_unanswered(why),
+            Err(why) => searches(by.op) && is_unanswered(why),
         },
 )]
 pub(crate) fn compare_within(
@@ -790,15 +796,20 @@ pub(crate) fn compare_within(
     compare_copies(by, a, b, budget)
 }
 
-/// The same, with the steps of one evaluation. It fails for a regular
-/// expression that is not read, or that takes more steps.
+/// The same, with the steps of one evaluation.
+///
+/// # Errors
+///
+/// Only an operator that searches for a regular expression fails, `regex` or
+/// `word` with a pattern of the module's: for an expression that is not read,
+/// that takes more steps, or that nests too deep.
 #[verus_spec(r =>
     ensures
         match r {
             Ok(r) => forall|e: Env, own: Map<Text, Text>, p: means::Test|
                 #[trigger] is_of(by, e, own, p) ==> r == #[trigger] formal::compare(
                     e, own, p, value_of(*a), value_of(*b)),
-            Err(why) => is_unanswered(why),
+            Err(why) => searches(by.op) && is_unanswered(why),
         },
 )]
 pub fn compare(by: Comparison<'_>, a: &Value, b: &Value) -> Result<Truth, Ended> {
@@ -842,7 +853,7 @@ pub(crate) fn ready(by: Comparison<'_>, tested: &Value) -> Option<Vec<char>> {
             Ok(r) => forall|e: Env, own: Map<Text, Text>, p: means::Test|
                 #[trigger] is_of(by, e, own, p) ==> r == #[trigger] formal::compare(
                     e, own, p, value_of(*a), value_of(*b)),
-            Err(why) => is_unanswered(why),
+            Err(why) => searches(by.op) && is_unanswered(why),
         },
 )]
 pub(crate) fn compare_ready(

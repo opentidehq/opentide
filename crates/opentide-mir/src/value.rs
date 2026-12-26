@@ -6,7 +6,15 @@ use vstd::prelude::*;
 use opentide_semantics::value as formal;
 
 /// A value.
+///
+/// One that an evaluation makes nests at most
+/// [`MOST_NESTED`](crate::MOST_NESTED) levels. One made in Rust must not nest
+/// deeper either: [`stand`](crate::stand()), [`same_key`](crate::same_key), the
+/// functions on values and dropping it call themselves once a level and have no
+/// limit of their own, so a deeper one can use up the stack.
 #[verus_verify]
+#[derive(Debug)]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 pub enum Value {
     /// No value.
     Missing,

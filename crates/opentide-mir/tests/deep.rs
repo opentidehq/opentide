@@ -6,8 +6,8 @@
 )]
 
 use opentide_mir::{
-    Checked, DEEPEST, Part, all_parts, check, decides, lineage, missing_in_place, position,
-    provenance, read, read_text, reads,
+    Checked, DEEPEST, MOST_NESTED, Part, Value, all_parts, check, decides, lineage,
+    missing_in_place, position, provenance, read, read_text, reads, same_key, stand,
 };
 
 /// The smallest stack a host gives. The frames of an unoptimised build are
@@ -155,4 +155,33 @@ fn whatever_nests_to_the_limit_fits_a_small_stack() {
             .join()
             .unwrap();
     }
+}
+
+/// The limit that `Value` states, which nothing checks: at it, what goes down a
+/// value fits the stack.
+#[test]
+fn a_value_of_the_stated_depth_fits_a_small_stack() {
+    let nested =
+        || (0..MOST_NESTED).fold(Value::Int(1), |of, _| Value::List(vec![of, Value::Missing]));
+    let run = move || {
+        let (a, b) = (nested(), nested());
+        assert!(stand(&a, &b).is_eq() && same_key(&a, &b));
+        assert!(format!("{a:?}").contains("Int(1)"));
+    };
+    let small = std::thread::Builder::new().stack_size(STACK);
+    small.spawn(run).unwrap().join().unwrap();
+}
+
+/// What is read can be printed, down to the bottom, for a test that fails.
+#[test]
+fn a_module_and_its_json_can_be_printed() {
+    let of = read(&module((r#"{"not":"#, "}", TRUE, Holder::Where), 2)).unwrap();
+    for printed in [
+        format!("{of:?}"),
+        format!("{:?}", of.module()),
+        format!("{:?}", of.json()),
+    ] {
+        assert!(printed.contains("main"), "{printed}");
+    }
+    assert!(format!("{:?}", of.module()).contains("Not(Not(Lit(True)))"));
 }

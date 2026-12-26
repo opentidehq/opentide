@@ -2,12 +2,11 @@
 //!
 //! Verus: out of scope (rule 1): tests
 
-use opentide_mir::{Value, as_text, cast};
-use opentide_semantics::words::{Fraction, Kind};
+use opentide_mir::{Fraction, Type, Value, as_text, cast};
 
 const SECOND: i64 = 1_000_000_000;
 
-fn to(of: &Value, kind: Kind, unit: Option<i64>, how: Fraction) -> String {
+fn to(of: &Value, kind: Type, unit: Option<i64>, how: Fraction) -> String {
     let made = cast(of, kind, unit, how);
     let sort = match &made {
         Value::Missing => return "missing".to_owned(),
@@ -34,7 +33,7 @@ fn text(of: &str) -> Value {
 
 #[test]
 fn numbers_from_other_values() {
-    let int = |of: &Value, how| to(of, Kind::Int, None, how);
+    let int = |of: &Value, how| to(of, Type::Int, None, how);
     assert_eq!(int(&real(-1.5), Fraction::Cut), "int -1");
     assert_eq!(int(&real(-1.5), Fraction::Floor), "int -2");
     assert_eq!(int(&real(-1.5), Fraction::Round), "int -2");
@@ -49,7 +48,7 @@ fn numbers_from_other_values() {
         "int 3"
     );
     assert_eq!(int(&Value::List(vec![]), Fraction::Cut), "missing");
-    let as_real = |of: &Value| to(of, Kind::Real, None, Fraction::Cut);
+    let as_real = |of: &Value| to(of, Type::Real, None, Fraction::Cut);
     assert_eq!(as_real(&Value::Int(3)), "real 3");
     assert_eq!(as_real(&text("0.1")), "real 0.1");
     assert_eq!(as_real(&Value::Bool(false)), "real 0");
@@ -58,40 +57,40 @@ fn numbers_from_other_values() {
 #[test]
 fn times_and_durations_in_units() {
     let late = Value::Time(1_766_570_000 * SECOND + 1);
-    let (int, how) = (Kind::Int, Fraction::Cut);
+    let (int, how) = (Type::Int, Fraction::Cut);
     assert_eq!(to(&late, int, Some(SECOND), how), "int 1766570000");
     assert_eq!(to(&late, int, Some(1), how), "int 1766570000000000001");
     assert_eq!(to(&late, int, Some(SECOND), Fraction::Missing), "missing");
     assert_eq!(to(&late, int, None, how), "missing");
     let short = Value::Duration(-1_500_000_000);
-    assert_eq!(to(&short, Kind::Real, Some(SECOND), how), "real -1.5");
+    assert_eq!(to(&short, Type::Real, Some(SECOND), how), "real -1.5");
     assert_eq!(to(&short, int, Some(SECOND), Fraction::Floor), "int -2");
     assert_eq!(
-        to(&Value::Int(90), Kind::Duration, Some(SECOND), how),
+        to(&Value::Int(90), Type::Duration, Some(SECOND), how),
         "duration 1m30s"
     );
     assert_eq!(
-        to(&Value::Int(i64::MAX), Kind::Duration, Some(2), how),
+        to(&Value::Int(i64::MAX), Type::Duration, Some(2), how),
         "missing"
     );
     assert_eq!(
-        to(&text("1m30s"), Kind::Duration, None, how),
+        to(&text("1m30s"), Type::Duration, None, how),
         "duration 1m30s"
     );
     assert_eq!(
-        to(&text("90"), Kind::Duration, Some(SECOND), how),
+        to(&text("90"), Type::Duration, Some(SECOND), how),
         "duration 1m30s"
     );
-    assert_eq!(to(&short, Kind::Time, Some(SECOND), how), "missing");
+    assert_eq!(to(&short, Type::Time, Some(SECOND), how), "missing");
     assert_eq!(
-        to(&text("2026-01-01T00:00:00Z"), Kind::Time, None, how),
+        to(&text("2026-01-01T00:00:00Z"), Type::Time, None, how),
         "time 2026-01-01T00:00:00Z"
     );
 }
 
 #[test]
 fn a_real_becomes_a_time_through_its_shortest_form() {
-    let made = |of: f64, unit| match cast(&real(of), Kind::Time, Some(unit), Fraction::Cut) {
+    let made = |of: f64, unit| match cast(&real(of), Type::Time, Some(unit), Fraction::Cut) {
         Value::Time(n) => Some(n),
         _ => None,
     };
@@ -119,10 +118,10 @@ fn a_real_becomes_a_time_through_its_shortest_form() {
 #[test]
 fn other_types() {
     let how = Fraction::Cut;
-    assert_eq!(to(&Value::Missing, Kind::List, None, how), "missing");
-    assert_eq!(to(&Value::Int(1), Kind::List, None, how), "list of 1");
-    assert_eq!(to(&text("TRUE"), Kind::Bool, None, how), "bool true");
-    assert_eq!(to(&text("10.0.0.1"), Kind::Ip, None, how), "ip 10.0.0.1");
-    assert_eq!(to(&Value::Int(5), Kind::Str, None, how), "string 5");
-    assert_eq!(to(&Value::Int(5), Kind::Map, None, how), "missing");
+    assert_eq!(to(&Value::Missing, Type::List, None, how), "missing");
+    assert_eq!(to(&Value::Int(1), Type::List, None, how), "list of 1");
+    assert_eq!(to(&text("TRUE"), Type::Bool, None, how), "bool true");
+    assert_eq!(to(&text("10.0.0.1"), Type::Ip, None, how), "ip 10.0.0.1");
+    assert_eq!(to(&Value::Int(5), Type::Str, None, how), "string 5");
+    assert_eq!(to(&Value::Int(5), Type::Map, None, how), "missing");
 }

@@ -1,7 +1,6 @@
 //! Verus: out of scope (rule 1): tests.
 
-use opentide_mir::{Layout, Value, format_number};
-use opentide_semantics::words::Negative;
+use opentide_mir::{Layout, Negative, Value, format_number};
 
 const PLAIN: Layout<'static> = Layout {
     base: 10,

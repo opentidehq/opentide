@@ -4,11 +4,10 @@
 //! Verus: out of scope (rule 1): tests
 
 use opentide_mir::{
-    Comparison, Cut, Operator, Tokenizer, Value, all_words, change_case, compare, trim,
+    Case, Comparison, Cut, Operator, TextSide, Tokenizer, Truth, Value, WordPart, all_words,
+    change_case, compare, trim,
 };
-use opentide_semantics::truth::Truth;
 use opentide_semantics::unicode::{Mapping, Property};
-use opentide_semantics::words::{Case, TextSide, WordPart};
 use proptest::prelude::*;
 
 const TOKENIZERS: [Tokenizer; 5] = [

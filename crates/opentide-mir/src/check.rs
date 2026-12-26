@@ -979,7 +979,7 @@ fn not_there(m: &Module) -> Option<&String> {
 
 /// Checks a module against every rule of "Validity" that its form alone does
 /// not hold it to: `Ok` exactly when the formal definition calls it well
-/// formed.
+/// formed. How deep the module nests is not checked: see [`Module`].
 ///
 /// # Errors
 ///

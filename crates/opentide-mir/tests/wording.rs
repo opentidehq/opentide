@@ -3,10 +3,9 @@
 //! Verus: out of scope (rule 1): tests
 
 use opentide_mir::{
-    Value, as_text, join_texts, position_in_text, replace_text, reverse, split_text, substring,
-    text_length, trim,
+    Case, TextSide, TextUnit, Value, as_text, join_texts, position_in_text, replace_text, reverse,
+    split_text, substring, text_length, trim,
 };
-use opentide_semantics::words::{Case, TextSide, TextUnit};
 
 fn text(of: &str) -> Value {
     Value::Str(of.to_owned())

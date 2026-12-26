@@ -8,7 +8,13 @@ use opentide_semantics::json as formal;
 use opentide_semantics::text::{digits_value, fits};
 
 /// A JSON value, and where its text starts.
+///
+/// One that is read nests at most [`DEEPEST`](crate::DEEPEST) levels, and
+/// [`Checked::of`](crate::Checked::of) refuses a deeper one made in Rust without
+/// going further down. Dropping it goes all the way, and can use up the stack.
 #[verus_verify]
+#[derive(Debug)]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 pub struct Json {
     /// The number of its first character in the text it was read from.
     pub at: usize,
@@ -18,6 +24,8 @@ pub struct Json {
 
 /// What a JSON value is.
 #[verus_verify]
+#[derive(Debug)]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 pub enum Kind {
     /// `null`.
     Null,

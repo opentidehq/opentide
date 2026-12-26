@@ -46,6 +46,7 @@ use crate::write::writable;
 
 /// A well-formed module, with the JSON that writes it.
 #[verus_verify]
+#[derive(Debug)]
 pub struct Checked {
     form: Json,
     module: Module,

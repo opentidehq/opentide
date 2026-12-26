@@ -12,10 +12,9 @@ use std::fs;
 use std::path::Path;
 
 use opentide_mir::{
-    Choice, Ended, Environment, Function, Lacks, Sought, Spans, Value, call, find_matches, to_json,
+    Asks, Case, Choice, Dialect, Ended, Environment, Function, Lacks, NoMatch, Sought, Spans,
+    Value, call, find_matches, to_json,
 };
-use opentide_semantics::text::Asks;
-use opentide_semantics::words::{Case, Dialect, NoMatch};
 use serde_json::Value as Json;
 
 fn cases() -> Json {

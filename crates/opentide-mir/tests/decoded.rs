@@ -10,8 +10,7 @@ use base64::Engine as _;
 use base64::alphabet;
 use base64::engine::DecodePaddingMode;
 use base64::engine::general_purpose::{GeneralPurpose, GeneralPurposeConfig, STANDARD};
-use opentide_mir::{base64_decoded, hash, hex_decoded, url_decoded};
-use opentide_semantics::words::{Algorithm, Charset};
+use opentide_mir::{Algorithm, Charset, base64_decoded, hash, hex_decoded, url_decoded};
 use proptest::prelude::*;
 use sha2::{Digest as _, Sha256, Sha512};
 

@@ -5,8 +5,9 @@
     reason = "a zone that does not load fails the test"
 )]
 
-use opentide_mir::{Clocks, clock_of, date_diff, date_part, fixed_zone};
-use opentide_semantics::words::{DateCount, DatePart, DateUnit};
+use opentide_mir::{
+    Clocks, DateCount, DatePart, DateUnit, clock_of, date_diff, date_part, fixed_zone,
+};
 
 /// The clocks of a zone.
 fn clocks(zone: &str) -> Clocks {

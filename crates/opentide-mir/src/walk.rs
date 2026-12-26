@@ -189,7 +189,8 @@ fn walk<'a>(of: Part<'a>, way: &mut Vec<usize>, all: &mut Vec<Found<'a>>) {
     }
 }
 
-/// A part and every part in it.
+/// A part and every part in it. It has no limit of its own on how deep they
+/// nest: see [`Module`](crate::Module).
 #[verus_spec(r =>
     ensures
         all_there(part_of(of), r@),
