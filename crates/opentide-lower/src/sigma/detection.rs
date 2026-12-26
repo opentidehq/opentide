@@ -299,7 +299,7 @@ pub(super) fn rules(
         r matches Some(it) ==> forall|p: means::Plan| #[trigger] says_plan(it.formal(), p)
             ==> together(p, plans@),
 )]
-fn joined(plans: Vec<Plan>) -> Option<Plan> {
+pub(super) fn joined(plans: Vec<Plan>) -> Option<Plan> {
     proof_decl! { let ghost all = plans@; }
     let mut plans = plans;
     if plans.len() > 1 {
@@ -1252,7 +1252,7 @@ spec fn expression_place(of: Expr) -> ByteSpan {
 }
 
 /// Whether a plan is some plans together: the one, or all their rows.
-spec fn together(p: means::Plan, parts: Seq<Plan>) -> bool {
+pub(super) open spec fn together(p: means::Plan, parts: Seq<Plan>) -> bool {
     if parts.len() == 1 {
         says_plan(parts[0].formal(), p)
     } else {
@@ -1263,7 +1263,7 @@ spec fn together(p: means::Plan, parts: Seq<Plan>) -> bool {
 }
 
 /// A `union` of some plans is read as their rows together.
-proof fn lemma_union_of(j: formal::Json, parts: Seq<Plan>, p: means::Plan)
+pub(super) proof fn lemma_union_of(j: formal::Json, parts: Seq<Plan>, p: means::Plan)
     requires
         parts.len() > 1,
         says_plan(j, p),

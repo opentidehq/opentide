@@ -593,21 +593,25 @@ pub open spec fn is_found(
     tabs: Seq<Table>,
     out: Table,
 ) -> bool {
-    let (rows, hits) = (tabs.flatten(), hits(rules, of, tabs));
+    let rows = tabs.flatten();
+    let all = hits(rules, of, tabs);
     if looks_near(of) {
         exists|found: Seq<Seq<int>>| #[trigger]
-            is_near_each_other(e, rules, of, inner, rows, hits, out, found)
+            is_near_each_other(e, rules, of, inner, rows, all, out, found)
     } else {
-        exists|found: Seq<int>| #[trigger] is_counted(e, rules, of, inner, rows, hits, out, found)
+        exists|found: Seq<int>| #[trigger] is_counted(e, rules, of, inner, rows, all, out, found)
     }
 }
 
 /// Whether some tables are what some plans have, wherever they stand.
 pub open spec fn are_tables(w: World, qs: Seq<means::Plan>, tabs: Seq<Table>) -> bool {
     &&& tabs.len() == qs.len()
-    &&& forall|n: int|
-        0 <= n < qs.len() ==> exists|below: Scope| #[trigger]
-            table(w, qs[n], below) == Ok::<Table, Stop>(#[trigger] tabs[n])
+    &&& forall|n: int| 0 <= n < qs.len() ==> has_table(w, #[trigger] qs[n], tabs[n])
+}
+
+/// Whether a plan has a table somewhere.
+pub open spec fn has_table(w: World, q: means::Plan, tab: Table) -> bool {
+    exists|below: Scope| #[trigger] table(w, q, below) == Ok::<Table, Stop>(tab)
 }
 
 /// Whether one of some plans stops so.
@@ -616,9 +620,24 @@ pub open spec fn one_stops(w: World, qs: Seq<means::Plan>, stop: Stop) -> bool {
         0 <= n < qs.len() && #[trigger] table(w, qs[n], below) == Err::<Table, Stop>(stop)
 }
 
-/// Whether a plan finds what a correlation does in the rows of its rules' plans `qs`: it stops only
-/// where one of them does, and else, where all rows are of something that happened, its table is
-/// what the correlation finds.
+/// Whether a table is what a correlation finds in the rows of its rules' plans `qs`. Where all rows
+/// are of something that happened, it stops only where one of them does, and else it has what the
+/// correlation finds.
+pub open spec fn has_found(
+    rules: Rules,
+    of: Correlation,
+    inner: bool,
+    w: World,
+    qs: Seq<means::Plan>,
+    made: Fate<Table>,
+) -> bool {
+    ||| made matches Err(stop) && one_stops(w, qs, stop)
+    ||| exists|tabs: Seq<Table>| #[trigger]
+        are_tables(w, qs, tabs) && (all_happened(rules, of, tabs) ==> (made matches Ok(out)
+            && is_found(w.env, rules, of, inner, tabs, out)))
+}
+
+/// Whether a plan has such a table, wherever it stands.
 pub open spec fn correlates(
     rules: Rules,
     of: Correlation,
@@ -626,19 +645,7 @@ pub open spec fn correlates(
     qs: Seq<means::Plan>,
     p: means::Plan,
 ) -> bool {
-    forall|w: World, at: Scope|
-        match #[trigger] table(w, p, at) {
-            Err(stop) => one_stops(w, qs, stop),
-            Ok(out) => exists|tabs: Seq<Table>| #[trigger]
-                are_tables(w, qs, tabs) && (all_happened(rules, of, tabs) ==> is_found(
-                    w.env,
-                    rules,
-                    of,
-                    inner,
-                    tabs,
-                    out,
-                )),
-        }
+    forall|w: World, at: Scope| has_found(rules, of, inner, w, qs, #[trigger] table(w, p, at))
 }
 
 /// Whether the definition reads some drafts as these plans.

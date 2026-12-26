@@ -149,7 +149,7 @@ pub open spec fn plan_of(of: Correlation) -> Seq<Seq<Count>> {
 }
 
 /// The words of the types, letter by letter.
-pub proof fn lemma_kinds()
+pub(in super::super) proof fn lemma_kinds()
     ensures
         "temporal"@ != "temporal_ordered"@,
         "temporal"@ != "event_count"@,

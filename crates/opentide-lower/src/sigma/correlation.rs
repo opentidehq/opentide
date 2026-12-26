@@ -13,24 +13,21 @@ mod meets;
 pub mod says;
 mod sequence;
 #[cfg(verus_keep_ghost)]
-mod sequence_node;
-#[cfg(verus_keep_ghost)]
-mod sequence_plan;
-#[cfg(verus_keep_ghost)]
-mod sequence_rows;
+mod whole;
 mod windows;
 
 use opentide_sigma::rule::{Correlation, Word};
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
-use super::correlated::{has_meaning, span};
+use super::correlated::{fields_of, has_meaning, looks_near, seconds, span};
+use super::detection::joined;
 use super::{Rules, boxed, everything, unknown};
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
 use crate::form::{Boxed, Choice, Duration, Plan, Term, Why};
 #[cfg(verus_keep_ghost)]
-use crate::made::says_term;
+use crate::made::{says_plan, says_term};
 use crate::session::Session;
 use crate::words::{BoxRows, MissingKey};
 use meets::only_all;
@@ -40,25 +37,33 @@ use opentide_semantics::form;
 use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::Text;
+#[cfg(verus_keep_ghost)]
+use sequence::node::lemma_reads_open;
+#[cfg(verus_keep_ghost)]
+use whole::{lemma_below, lemma_counting, lemma_near};
+#[cfg(verus_keep_ghost)]
+use windows::lemma_kinds;
 
 /// The column of a key.
-#[verus_verify(external_body)]
 #[verus_spec(r =>
     ensures
         r@ == says::by_column(field@),
 )]
 fn by(field: &str) -> String {
-    format!("sigma::by::{field}")
+    let mut name = "sigma::by::".to_owned();
+    name.push_str(field);
+    name
 }
 
 /// The column of a counted value.
-#[verus_verify(external_body)]
 #[verus_spec(r =>
     ensures
         r@ == says::value_column(field@),
 )]
 fn counted(field: &str) -> String {
-    format!("sigma::value::{field}")
+    let mut name = "sigma::value::".to_owned();
+    name.push_str(field);
+    name
 }
 
 /// When a row happened, where it may be a correlation's.
@@ -115,6 +120,59 @@ spec fn names_of(counts: Seq<Vec<String>>) -> Seq<Seq<Text>> {
     counts.map_values(|names: Vec<String>| names@.map_values(|name: String| name@))
 }
 
+/// The correlation that the rule at place `n` is, where it is one.
+spec fn inner_of(rules: super::correlated::Rules, of: Correlation, n: int) -> Option<Correlation> {
+    super::correlated::inner(rules, of, n)
+}
+
+/// One word more, which is put to the others where its text is not there yet.
+proof fn lemma_one_more(once: Seq<&Word>, of: Seq<Word>, word: &Word, there: bool)
+    requires
+        are_once(once, of),
+        there == exists|i: int|
+            0 <= i < once.len() && (#[trigger] once[i]).text@ == word.text@,
+    ensures
+        are_once(
+            if there {
+                once
+            } else {
+                once.push(word)
+            },
+            of.push(*word),
+        ),
+{
+    let now = if there {
+        once
+    } else {
+        once.push(word)
+    };
+    let all = of.push(*word);
+    assert forall|i: int| 0 <= i < now.len() implies all.contains(*#[trigger] now[i]) by {
+        if i < once.len() {
+            assert(now[i] == once[i]);
+            let j = choose|j: int| 0 <= j < of.len() && of[j] == *once[i];
+            assert(all[j] == *once[i]);
+        } else {
+            assert(all[of.len() as int] == *word);
+        }
+    }
+    assert forall|i: int| 0 <= i < all.len() implies exists|j: int|
+        0 <= j < now.len() && (#[trigger] now[j]).text@ == (#[trigger] all[i]).text@ by {
+        if i < of.len() {
+            assert(all[i] == of[i]);
+            let j = choose|j: int|
+                0 <= j < once.len() && (#[trigger] once[j]).text@ == of[i].text@;
+            assert(now[j] == once[j]);
+        } else if there {
+            let j = choose|j: int|
+                0 <= j < once.len() && (#[trigger] once[j]).text@ == word.text@;
+            assert(now[j] == once[j]);
+        } else {
+            assert(now[once.len() as int] == word);
+        }
+    }
+}
+
 /// Whether some words are those of a list, each once by its text.
 spec fn are_once(once: Seq<&Word>, of: Seq<Word>) -> bool {
     &&& forall|i: int| 0 <= i < once.len() ==> of.contains(*#[trigger] once[i])
@@ -149,7 +207,6 @@ pub(super) fn lower(rules: &mut Rules<'_>, session: &mut Session<'_>, of: &Corre
 }
 
 /// The plan of a correlation over those of its rules, where it has a meaning.
-#[verus_verify(external_body)]
 #[verus_spec(r =>
     requires
         inputs@.len() == of.rules@.len(),
@@ -164,50 +221,61 @@ fn plan(
     inner: bool,
     inputs: Vec<Plan>,
 ) -> Read<Plan> {
-    let whole = read(rules, of, inner)?;
-    let near = matches!(whole.kind, "temporal" | "temporal_ordered");
-    let plain = of.condition.as_ref().is_none_or(|c| c.fields.is_empty());
-    if near
-        && plain
-        && of
-            .condition
-            .as_ref()
-            .is_none_or(|c| only_all(c, of.rules.len()))
-    {
-        return Ok(whole.sequence(whole.inputs(rules, inputs)?));
+    proof_decl! {
+        let ghost said = rules.said();
+        let ghost given = inputs@;
     }
-    let mut inputs = whole.inputs(rules, inputs)?;
-    let input = match (inputs.pop(), inputs.is_empty()) {
-        (Some(one), true) => one,
-        (last, _) => {
-            inputs.extend(last);
-            Plan::union(inputs)
+    proof! { lemma_kinds(); }
+    let whole = read(rules, of, inner)?;
+    let steps = whole.inputs(rules, inputs)?;
+    proof_decl! { let ghost all = steps@; }
+    if whole.looks_near() {
+        let r = whole.sequence(steps);
+        proof! {
+            assert forall|p: means::Plan| #[trigger] says_plan(r.formal(), p) implies exists|
+                qs: Seq<means::Plan>,
+            | #[trigger] says::are_plans(given, qs) && says::correlates(said, *of, inner, qs, p) by {
+                assert(is_whole(whole, said));
+                let ps = choose|ps: Seq<means::Plan>| #[trigger] says::are_plans(all, ps)
+                    && says::gives_occurrences(said, *of, inner, ps, p);
+                let qs = lemma_below(said, *of, given, all, ps);
+                lemma_near(said, *of, inner, qs, ps, p);
+            }
         }
+        return Ok(r);
+    }
+    let Some(input) = joined(steps) else {
+        proof! { assert(false); }
+        return Err(Not("correlation", Why::Unresolved));
     };
-    whole.meets(session, whole.numbers(input)?)
+    let rows = whole.numbers(input)?;
+    proof_decl! { let ghost (with, names) = (rows.plan, names_of(rows.counts@)); }
+    let r = whole.meets(session, rows)?;
+    proof! {
+        assert forall|p: means::Plan| #[trigger] says_plan(r.formal(), p) implies exists|
+            qs: Seq<means::Plan>,
+        | #[trigger] says::are_plans(given, qs) && says::correlates(said, *of, inner, qs, p) by {
+            assert(is_whole(whole, said));
+            let q = choose|q: means::Plan| #[trigger] says_plan(with.formal(), q)
+                && says::gives_what_passes(*of, q, p, names);
+            let all_rows = choose|one: means::Plan| #[trigger] says_plan(input.formal(), one)
+                && says::gives_numbers(said, *of, inner, one, q, names);
+            let qs = lemma_counting(said, *of, inner, given, all, all_rows, q, p, names);
+        }
+    }
+    Ok(r)
 }
 
-#[verus_verify(external_body)]
+/// How many seconds a unit of a `timespan` is.
 #[verus_spec(r =>
     ensures
-        r is Ok <==> of.kind is Some && of.unread is None && of.rules@.len() > 0 && span(*of)
-            is Some,
-        r matches Ok(whole) ==> is_whole(whole, rules.said()) && whole.of == of && whole.inner
-            == inner,
+        match r {
+            Some(n) => seconds(unit) == Some(n as int) && 0 < n <= 31_556_952,
+            None => seconds(unit) is None,
+        },
 )]
-fn read<'c>(rules: &Rules<'_>, of: &'c Correlation, inner: bool) -> Read<Whole<'c>> {
-    let kind = of
-        .kind
-        .as_ref()
-        .ok_or(Not("correlation", Why::Unresolved))?;
-    if of.unread.is_some() || of.rules.is_empty() {
-        return Err(Not("correlation", Why::Unresolved));
-    }
-    let span = of
-        .timespan
-        .as_ref()
-        .ok_or(Not("correlation.timespan", Why::Unresolved))?;
-    let seconds = match span.unit {
+const fn seconds_in(unit: char) -> Option<i64> {
+    Some(match unit {
         's' => 1,
         'm' => 60,
         'h' => 3_600,
@@ -216,18 +284,82 @@ fn read<'c>(rules: &Rules<'_>, of: &'c Correlation, inner: bool) -> Read<Whole<'
         // A twelfth of a mean year of the Gregorian calendar, and the year, as pySigma has them.
         'M' => 2_629_746,
         'y' => 31_556_952,
-        _ => return Err(Not("correlation.timespan", Why::Unsupported)),
+        _ => return None,
+    })
+}
+
+/// The `timespan` of a correlation, where it has one that is a time.
+#[verus_spec(r =>
+    ensures
+        match r {
+            Ok(within) => span(*of) == Some(within.0 as int),
+            Err(_) => span(*of) is None,
+        },
+)]
+fn within(of: &Correlation) -> Read<Duration> {
+    let Some(span) = &of.timespan else {
+        return Err(Not("correlation.timespan", Why::Unresolved));
     };
-    let within = span
-        .count
-        .checked_mul(seconds)
-        .filter(|s| *s > 0 && s.checked_mul(1_000_000_000).is_some())
-        .ok_or(Not("correlation.timespan", Why::Unsupported))?;
+    let Some(seconds) = seconds_in(span.unit) else {
+        return Err(Not("correlation.timespan", Why::Unsupported));
+    };
+    let count = span.count;
+    // The most seconds that are a time, in nanoseconds.
+    if count <= 0 || count > 9_223_372_036 / seconds {
+        return Err(Not("correlation.timespan", Why::Unsupported));
+    }
+    Ok(Duration::seconds(count * seconds))
+}
+
+/// What the parts of the lowering of a correlation start from.
+#[verus_spec(r =>
+    ensures
+        r is Ok <==> of.kind is Some && of.unread is None && of.rules@.len() > 0 && span(*of)
+            is Some,
+        r matches Ok(whole) ==> is_whole(whole, rules.said()) && whole.of == of && whole.inner
+            == inner,
+)]
+fn read<'c>(rules: &Rules<'_>, of: &'c Correlation, inner: bool) -> Read<Whole<'c>> {
+    let Some(kind) = &of.kind else {
+        return Err(Not("correlation", Why::Unresolved));
+    };
+    if of.unread.is_some() || of.rules.is_empty() {
+        return Err(Not("correlation", Why::Unresolved));
+    }
+    let within = within(of)?;
+    let mut nested = false;
+    let mut n = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            n <= of.rules@.len(),
+            nested == exists|i: int| 0 <= i < n && #[trigger] inner_of(rules.said(), *of, i)
+                is Some,
+        decreases of.rules@.len() - n,
+    ))]
+    while n < of.rules.len() {
+        let one = rules.is_correlation(&of.rules[n]);
+        proof! {
+            assert(one == (inner_of(rules.said(), *of, n as int) is Some));
+        }
+        nested = nested || one;
+        n += 1;
+    }
+    proof! {
+        let said = rules.said();
+        if nested {
+            let i = choose|i: int| 0 <= i < n && #[trigger] inner_of(said, *of, i) is Some;
+            assert(super::correlated::inner(said, *of, i) is Some);
+        }
+        if says::nests(said, *of) {
+            let i = choose|i: int| 0 <= i < n && #[trigger] super::correlated::inner(said, *of, i) is Some;
+            assert(inner_of(said, *of, i) is Some);
+        }
+    }
     Ok(Whole {
         of,
-        kind: &kind.text,
-        within: Duration::seconds(within),
-        nested: of.rules.iter().any(|word| rules.is_correlation(word)),
+        kind: kind.text.as_str(),
+        within,
+        nested,
         inner,
     })
 }
@@ -242,8 +374,23 @@ impl Whole<'_> {
         once_each(&self.of.group_by)
     }
 
+    /// Whether it looks for events near each other rather than counts.
+    #[verus_spec(r =>
+        ensures
+            forall|rules: super::correlated::Rules| #[trigger] is_whole(*self, rules) ==> r == (
+                looks_near(*self.of) && fields_of(*self.of).len() == 0),
+    )]
+    fn looks_near(&self) -> bool {
+        if self.kind != "temporal" && self.kind != "temporal_ordered" {
+            return false;
+        }
+        match &self.of.condition {
+            None => true,
+            Some(of) => of.fields.is_empty() && only_all(of, self.of.rules.len()),
+        }
+    }
+
     /// The column with the time of a row.
-    #[verus_verify(external_body)]
     #[verus_spec(r =>
         ensures
             r@ == if self.nested { "sigma::time"@ } else { "$time"@ },
@@ -253,8 +400,6 @@ impl Whole<'_> {
     }
 
     /// The time of a row.
-    // unproved(pending #5248)
-    #[verus_verify(external_body)]
     #[verus_spec(r =>
         ensures
             forall|x: means::Term| #[trigger] says_term(r.formal(), x) ==> x == means::Term::Field(
@@ -268,23 +413,56 @@ impl Whole<'_> {
 }
 
 /// Some names without repeats.
-#[verus_verify(external_body)]
 #[verus_spec(r =>
     ensures
         are_once(r@, of@),
 )]
 fn once_each(of: &[Word]) -> Vec<&Word> {
     let mut all: Vec<&Word> = Vec::with_capacity(of.len());
-    for word in of {
-        if !all.iter().any(|w| w.text == word.text) {
+    let mut n = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            n <= of@.len(),
+            are_once(all@, of@.take(n as int)),
+        decreases of@.len() - n,
+    ))]
+    while n < of.len() {
+        let word = &of[n];
+        proof_decl! { let ghost (was, so_far) = (all@, of@.take(n as int)); }
+        let there = has(&all, &word.text);
+        if !there {
             all.push(word);
         }
+        proof! { lemma_one_more(was, so_far, word, there); assert(of@.take(n + 1) =~= so_far.push(*word)); }
+        n += 1;
     }
+    proof! { assert(of@.take(n as int) =~= of@); }
     all
 }
 
+/// Whether a text is one of some words.
+#[verus_spec(r =>
+    ensures
+        r == exists|i: int| 0 <= i < all@.len() && (#[trigger] all@[i]).text@ == text@,
+)]
+fn has(all: &[&Word], text: &str) -> bool {
+    let mut n = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            n <= all@.len(),
+            forall|i: int| 0 <= i < n ==> (#[trigger] all@[i]).text@ != text@,
+        decreases all@.len() - n,
+    ))]
+    while n < all.len() {
+        if all[n].text.as_str() == text {
+            return true;
+        }
+        n += 1;
+    }
+    false
+}
+
 /// What a row without a key does.
-#[verus_verify(external_body)]
 #[verus_spec(r =>
     ensures
         exists|why: crate::form::Unknown| #[trigger]
@@ -302,5 +480,7 @@ fn once_each(of: &[Word]) -> Vec<&Word> {
         ),
 )]
 fn missing_key() -> Choice<MissingKey> {
-    Choice::open(&unknown("missing_key"), MissingKey::Drop, MissingKey::Same)
+    let why = unknown("missing_key");
+    proof! { lemma_reads_open(why, "missing_key"@, MissingKey::Drop, MissingKey::Same); }
+    Choice::open(&why, MissingKey::Drop, MissingKey::Same)
 }

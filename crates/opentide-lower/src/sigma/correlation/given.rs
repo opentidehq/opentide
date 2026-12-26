@@ -45,7 +45,6 @@ use rows::{
 
 // The proof: what the columns read, and what the plan with them has.
 #[cfg(verus_keep_ghost)]
-#[path = "given_rows.rs"]
 mod rows;
 
 impl Whole<'_> {

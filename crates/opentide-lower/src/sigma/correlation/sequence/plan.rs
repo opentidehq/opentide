@@ -16,14 +16,14 @@ use opentide_semantics::value::{Record, Text, Value, column, holds, one, place};
 use opentide_sigma::rule::Word as Named;
 use vstd::prelude::*;
 
-use super::super::correlated::{Hit, Rules, alike, in_order, near, under, within};
-use super::says::{
-    all_lined_up, are_plans, are_tables, by_column, gives_occurrences, is_near_each_other,
-    one_stops, rows_of, seen, time_column, times_of,
+use super::super::super::correlated::{Hit, Rules, alike, in_order, near, under, within};
+use super::super::says::{
+    all_lined_up, are_plans, are_tables, by_column, gives_occurrences, has_table,
+    is_near_each_other, one_stops, rows_of, seen, time_column, times_of,
 };
-use super::sequence_node::{field, is_looked_for, is_mark, is_step, source, target, texts_of};
-use super::sequence_rows::{column_reading, is_lined, is_taken, lemma_found, readings, shows};
-use super::{Whole, are_once, is_whole};
+use super::super::{Whole, are_once, is_whole};
+use super::node::{field, is_looked_for, is_mark, is_step, source, target, texts_of};
+use super::rows::{column_reading, is_lined, is_taken, lemma_found, readings, shows};
 use crate::form::{Choice, Plan, Step, Term, Value as _};
 use crate::made::nodes::{is_node, lemma_map_says, says_step};
 use crate::made::{Reads as _, each_pair, lemma_under, pair, says_plan, says_term};
@@ -366,24 +366,6 @@ spec fn is_right(
     }
 }
 
-/// Whether a plan has a table somewhere.
-spec fn has_table(w: World, q: means::Plan, tab: Table) -> bool {
-    exists|below: Scope| #[trigger] table(w, q, below) == Ok::<Table, Stop>(tab)
-}
-
-/// What `are_tables` says, from a table for each plan. This is trusted: the solver cannot show it.
-/// The `exists` of `are_tables` stands right under its `forall`, so no term names the number that is
-/// to be shown. With a named predicate there, as `has_table`, nothing would be trusted.
-#[verifier::external_body]
-proof fn lemma_are_tables(w: World, qs: Seq<means::Plan>, tabs: Seq<Table>)
-    requires
-        tabs.len() == qs.len(),
-        forall|n: int| 0 <= n < qs.len() ==> has_table(w, #[trigger] qs[n], tabs[n]),
-    ensures
-        are_tables(w, qs, tabs),
-{
-}
-
 /// The table of the sequence, wherever it stands.
 proof fn lemma_node(
     of: Whole<'_>,
@@ -456,7 +438,7 @@ proof fn lemma_node(
                         found[n].table,
                     ));
                 }
-                lemma_are_tables(w, qs, tabs);
+                assert(are_tables(w, qs, tabs));
                 assert forall|hits: Seq<Seq<Hit>>| #[trigger]
                     all_lined_up(w.env, rules, *of.of, hits, tabs) implies exists|
                     places: Seq<Seq<int>>,

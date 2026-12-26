@@ -2,8 +2,15 @@
 //!
 //! A `sequence` has a step for each rule, so that its rows are the occurrences: one row of each
 //! step, of one key and near each other. That they are those of the correlation is proved in
-//! `sequence_node`, `sequence_rows` and `sequence_plan`.
+//! `node`, `rows` and `plan`.
 use vstd::prelude::*;
+
+#[cfg(verus_keep_ghost)]
+pub(super) mod node;
+#[cfg(verus_keep_ghost)]
+mod plan;
+#[cfg(verus_keep_ghost)]
+pub(super) mod rows;
 
 #[cfg(verus_keep_ghost)]
 use super::super::correlated::{Rules, near};
@@ -12,14 +19,6 @@ use super::super::unknown;
 use super::is_whole;
 #[cfg(verus_keep_ghost)]
 use super::says::{are_plans, gives_occurrences};
-#[cfg(verus_keep_ghost)]
-use super::sequence_node::{
-    is_looked_for, is_mark, is_step, lemma_first_members, lemma_looked_for, lemma_put_in_order,
-    lemma_put_reuse, lemma_reads_bool, lemma_reads_either, lemma_reads_open, lemma_reads_set,
-    lemma_step, texts_of,
-};
-#[cfg(verus_keep_ghost)]
-use super::sequence_plan::{lemma_correlation, lemma_mapped};
 use super::{FIRST, LAST, Whole, by, missing_key};
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
@@ -28,10 +27,18 @@ use crate::form::{Choice, Limit, Order, Plan, Sequence, Step, Term};
 use crate::made::{says_plan, says_term};
 use crate::words::{Dir, Edge, PickKind, Place, StepTies};
 #[cfg(verus_keep_ghost)]
+use node::{
+    is_looked_for, is_mark, is_step, lemma_first_members, lemma_looked_for, lemma_put_in_order,
+    lemma_put_reuse, lemma_reads_bool, lemma_reads_either, lemma_reads_open, lemma_reads_set,
+    lemma_step, texts_of,
+};
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::text::decimal;
 use opentide_sigma::rule::Word;
+#[cfg(verus_keep_ghost)]
+use plan::{lemma_correlation, lemma_mapped};
 
 /// The name of a step: the number of its rule, from 1.
 #[verus_spec(r =>

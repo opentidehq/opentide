@@ -12,9 +12,9 @@ use opentide_semantics::words::{Dir, Edge, ListKey, MissingKey, PickKind, StepTi
 use opentide_sigma::rule::Word as Named;
 use vstd::prelude::*;
 
-use super::super::correlated::{choice, in_order, span, within};
-use super::Whole;
-use super::says::by_column;
+use super::super::super::correlated::{choice, in_order, span, within};
+use super::super::Whole;
+use super::super::says::by_column;
 use crate::form::{Choice, Duration, Order, Plan, Step, Term, Value as _};
 use crate::made::nodes::{
     is_node, lemma_lasting, lemma_order, lemma_order_key, lemma_sequence_says, lemma_step_says,

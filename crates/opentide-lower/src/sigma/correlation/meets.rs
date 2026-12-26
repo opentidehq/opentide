@@ -43,7 +43,6 @@ use rows::{
 
 /// The proof that these rows are right.
 #[cfg(verus_keep_ghost)]
-#[path = "meets_rows.rs"]
 mod rows;
 
 impl Whole<'_> {

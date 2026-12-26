@@ -29,19 +29,17 @@ use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::text::duration_text;
 #[cfg(verus_keep_ghost)]
+pub(super) use rows::lemma_kinds;
+#[cfg(verus_keep_ghost)]
 use rows::{Says, distinct_plan, drafts_are, plan_of, says_reading};
 
 #[cfg(verus_keep_ghost)]
-#[path = "windows_plan.rs"]
 mod drafted;
 #[cfg(verus_keep_ghost)]
-#[path = "windows_frames.rs"]
 mod frames;
 #[cfg(verus_keep_ghost)]
-#[path = "windows_rows.rs"]
 mod rows;
 #[cfg(verus_keep_ghost)]
-#[path = "windows_numbers.rs"]
 mod totals;
 
 /// The time of the first event in the time frame of a grid.

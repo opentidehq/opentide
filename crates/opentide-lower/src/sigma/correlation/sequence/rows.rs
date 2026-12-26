@@ -13,16 +13,16 @@ use opentide_semantics::words::{Edge, MissingKey, PickKind, StepTies};
 use opentide_sigma::rule::Word as Named;
 use vstd::prelude::*;
 
-use super::super::correlated::{
+use super::super::super::correlated::{
     Hit, Rules, alike, choice, finds_near, holds_both_ends, in_order, is_grouped, near, occurs,
     span, together, under, when, within,
 };
-use super::are_once;
-use super::says::{
+use super::super::are_once;
+use super::super::says::{
     all_lined_up, all_prepared, by_column, is_near_each_other, is_time, rows_of, seen, time_column,
     times_of,
 };
-use super::sequence_node::texts_of;
+use super::node::texts_of;
 use crate::form::{Duration, Value as _};
 use crate::made::Reads as _;
 use crate::told::sequences::{
@@ -35,17 +35,17 @@ verus! {
 
 // ---- what the node does ----
 /// What a step's key term reads of a row.
-pub(super) open spec fn key_reading(name: Text) -> spec_fn(Record) -> Value {
+pub(in super::super) open spec fn key_reading(name: Text) -> spec_fn(Record) -> Value {
     |row: Record| seen(row, by_column(name))
 }
 
 /// What a term that names a column reads of one.
-pub(super) open spec fn column_reading(name: Text) -> spec_fn(Record) -> Value {
+pub(in super::super) open spec fn column_reading(name: Text) -> spec_fn(Record) -> Value {
     |row: Record| seen(row, name)
 }
 
 /// What the terms of the node read of the rows of `n` rules.
-pub(super) open spec fn readings(n: nat, names: Seq<Text>, time: Text) -> Reading {
+pub(in super::super) open spec fn readings(n: nat, names: Seq<Text>, time: Text) -> Reading {
     Reading {
         keys: Seq::new(n, |i: int| names.map_values(|f: Text| key_reading(f))),
         time: column_reading(time),
@@ -53,7 +53,7 @@ pub(super) open spec fn readings(n: nat, names: Seq<Text>, time: Text) -> Readin
 }
 
 /// Whether a sequence is that of the node, its options taken as the product takes them.
-pub(super) open spec fn is_taken(
+pub(in super::super) open spec fn is_taken(
     e: Env,
     s: SequenceOf,
     r: Reading,
@@ -98,7 +98,7 @@ pub(super) open spec fn is_taken(
 
 // ---- where the rows of the rules stand among all of them ----
 /// Where the rows of the rule at place `n` begin among those of all rules.
-pub(super) open spec fn off<T>(of: Seq<Seq<T>>, n: int) -> int {
+pub(in super::super) open spec fn off<T>(of: Seq<Seq<T>>, n: int) -> int {
     of.take(n).flatten().len() as int
 }
 
@@ -116,7 +116,7 @@ proof fn lemma_off_step<T>(of: Seq<Seq<T>>, n: int)
 }
 
 /// The row `i` of the rule at place `n` among all.
-proof fn lemma_at<T>(of: Seq<Seq<T>>, n: int, i: int)
+pub(in super::super) proof fn lemma_at<T>(of: Seq<Seq<T>>, n: int, i: int)
     requires
         0 <= n < of.len(),
         0 <= i < of[n].len(),
@@ -132,7 +132,7 @@ proof fn lemma_at<T>(of: Seq<Seq<T>>, n: int, i: int)
 }
 
 /// And each place among all is one of these.
-proof fn lemma_find<T>(of: Seq<Seq<T>>, p: int) -> (found: (int, int))
+pub(in super::super) proof fn lemma_find<T>(of: Seq<Seq<T>>, p: int) -> (found: (int, int))
     requires
         0 <= p < of.flatten().len(),
     ensures
@@ -195,14 +195,14 @@ proof fn lemma_off_alike<S, T>(a: Seq<Seq<S>>, b: Seq<Seq<T>>, n: int)
 }
 
 /// The places among all of the rows of an occurrence.
-pub(super) open spec fn placed(tabs: Seq<Table>, at: Seq<int>) -> Seq<int> {
+pub(in super::super) open spec fn placed(tabs: Seq<Table>, at: Seq<int>) -> Seq<int> {
     Seq::new(at.len(), |n: int| off(tabs, n) + at[n])
 }
 
 // ---- the rows that fit together are the hits that occur ----
 /// What is known of the rows of the rules and of their hits, and of the sequence over them.
 #[verifier::opaque]
-pub(super) open spec fn is_lined(
+pub(in super::super) open spec fn is_lined(
     e: Env,
     rules: Rules,
     of: opentide_sigma::rule::Correlation,
@@ -306,7 +306,7 @@ proof fn lemma_key_values(
         has_group(e, rules, of, hit, row),
     ensures
         key_of(keys, row).len() == keys.len(),
-        super::super::correlated::group_of(e, rules, of, hit).len() == of.group_by@.len(),
+        super::super::super::correlated::group_of(e, rules, of, hit).len() == of.group_by@.len(),
         forall|j: int|
             0 <= j < keys.len() ==> (#[trigger] key_of(keys, row)[j] is Str || key_of(
                 keys,
@@ -314,9 +314,9 @@ proof fn lemma_key_values(
             )[j] is Missing) && one(key_of(keys, row)[j]) == key_of(keys, row)[j],
         forall|j: int|
             0 <= j < keys.len() ==> #[trigger] key_of(keys, row)[j]
-                == super::super::correlated::group_of(e, rules, of, hit)[at_group(of, keys, j)],
+                == super::super::super::correlated::group_of(e, rules, of, hit)[at_group(of, keys, j)],
         forall|g: int|
-            0 <= g < of.group_by@.len() ==> #[trigger] super::super::correlated::group_of(
+            0 <= g < of.group_by@.len() ==> #[trigger] super::super::super::correlated::group_of(
                 e,
                 rules,
                 of,
@@ -326,7 +326,7 @@ proof fn lemma_key_values(
     hide(alike);
     hide(under);
     lemma_indexes(of, keys);
-    let group = super::super::correlated::group_of(e, rules, of, hit);
+    let group = super::super::super::correlated::group_of(e, rules, of, hit);
     let values = key_of(keys, row);
     assert forall|j: int| 0 <= j < keys.len() implies (#[trigger] values[j] is Str
         || values[j] is Missing) && one(values[j]) == values[j] && values[j] == group[at_group(
@@ -461,7 +461,7 @@ proof fn lemma_prepared(
     assert(all_prepared(e, rules, of, hits[n], tabs[n]));
     let hit = hits[n][i];
     let t = tabs[n][i];
-    assert(super::says::prepared(e, rules, of, hit, t.row));
+    assert(super::super::says::prepared(e, rules, of, hit, t.row));
     assert(is_time(of, hit.first) && is_time(of, hit.last));
     assert(when(e, hit) is Time);
     assert((r.time)(t.row) == seen(t.row, time_column(rules, of)));
@@ -528,7 +528,7 @@ proof fn lemma_grouped(
         ),
         keys.len() == 0 ==> is_grouped(e, rules, of, hit),
 {
-    let group = super::super::correlated::group_of(e, rules, of, hit);
+    let group = super::super::super::correlated::group_of(e, rules, of, hit);
     let values = key_of(keys, row);
     lemma_indexes(of, keys);
     lemma_key_values(e, rules, of, keys, hit, row);
@@ -585,11 +585,11 @@ proof fn lemma_same_group(
         has_group(e, rules, of, b, y),
     ensures
         as_keys(key_of(keys, x)) == as_keys(key_of(keys, y))
-            <==> super::super::correlated::group_of(e, rules, of, a)
-            == super::super::correlated::group_of(e, rules, of, b),
+            <==> super::super::super::correlated::group_of(e, rules, of, a)
+            == super::super::super::correlated::group_of(e, rules, of, b),
 {
-    let ga = super::super::correlated::group_of(e, rules, of, a);
-    let gb = super::super::correlated::group_of(e, rules, of, b);
+    let ga = super::super::super::correlated::group_of(e, rules, of, a);
+    let gb = super::super::super::correlated::group_of(e, rules, of, b);
     let va = key_of(keys, x);
     let vb = key_of(keys, y);
     lemma_indexes(of, keys);
@@ -959,12 +959,12 @@ proof fn lemma_in_block(
 }
 
 /// The places of the occurrences that the sequence keeps.
-pub(super) open spec fn places_of(tabs: Seq<Table>, at: Seq<Seq<int>>) -> Seq<Seq<int>> {
+pub(in super::super) open spec fn places_of(tabs: Seq<Table>, at: Seq<Seq<int>>) -> Seq<Seq<int>> {
     at.map_values(|one: Seq<int>| placed(tabs, one))
 }
 
 /// What the sequence keeps, as `lemma_plain_sequence` says it.
-pub(super) open spec fn is_picked(s: SequenceOf, r: Reading, at: Seq<Seq<int>>) -> bool {
+pub(in super::super) open spec fn is_picked(s: SequenceOf, r: Reading, at: Seq<Seq<int>>) -> bool {
     &&& at.no_duplicates()
     &&& forall|i: int|
         0 <= i < at.len() ==> (#[trigger] at[i]).len() == s.steps.len() && fit(s, r, at[i])
@@ -1218,7 +1218,7 @@ proof fn lemma_finds(
 }
 
 /// What the rows of the sequence show beside what is found: what a map over it reads.
-pub(super) open spec fn shows(
+pub(in super::super) open spec fn shows(
     e: Env,
     rules: Rules,
     of: opentide_sigma::rule::Correlation,
@@ -1378,7 +1378,7 @@ proof fn lemma_first_step(
 }
 
 /// The sequence over the tables of the rules finds what the correlation does.
-pub(super) proof fn lemma_found(
+pub(in super::super) proof fn lemma_found(
     e: Env,
     rules: Rules,
     of: opentide_sigma::rule::Correlation,
