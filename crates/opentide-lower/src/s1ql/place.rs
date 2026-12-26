@@ -86,6 +86,11 @@ pub open spec fn hidden(name: Seq<char>) -> bool {
     name.len() > 0 && name[0] == '$'
 }
 
+/// The elements of a scope that a query can name.
+pub open spec fn nameable(here: Map<Seq<char>, Value>) -> Map<Seq<char>, Value> {
+    here.restrict(here.dom().filter(|k: Seq<char>| !hidden(k)))
+}
+
 /// Whether what is asked has the elements of a scope that a query can name, and no others.
 pub open spec fn asked_of(of: Map<Seq<char>, Value>, here: Map<Seq<char>, Value>) -> bool {
     &&& forall|k: Seq<char>| #[trigger] of.contains_key(k) <==> here.contains_key(k) && !hidden(k)

@@ -181,7 +181,7 @@ spec fn asked_of(w: World, query: &str, here: Scope, row: Record) -> Asked {
         query: query@,
         row,
         run: w.run,
-        elements: here.elements,
+        elements: place::nameable(here.elements),
         found: Seq::empty(),
     }
 }

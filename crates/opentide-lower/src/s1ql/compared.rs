@@ -1566,6 +1566,16 @@ proof fn lemma_one_value(w: World, p: means::Test, a: Value, b: Value)
     }
 }
 
+/// A test compares two values as the plain one of its operator and case does.
+proof fn lemma_plainly_compared(w: World, t: means::Test, x: Value, y: Value)
+    requires
+        t.convert is None,
+    ensures
+        compare(w.env, w.module.tokenizers, crate::told::plain(t.op, taken(w.env, t.case)), x, y)
+            == compare(w.env, w.module.tokenizers, t, x, y),
+{
+}
+
 /// Such a test of one value against another, which may be a list.
 proof fn lemma_one_value_tells(
     w: World,
@@ -1597,6 +1607,7 @@ proof fn lemma_one_value_tells(
             ),
         ),
 {
+    hide(compare);
     reveal(tells);
     reveal(crate::told::gives);
     let t = p->Test_0;
@@ -1620,7 +1631,9 @@ proof fn lemma_one_value_tells(
             t,
             x,
             y,
-        ) by {}
+        ) by {
+        lemma_plainly_compared(w, t, x, y);
+    }
     assert((test(w.env, w.module.tokenizers, t, a, seq![b]) is True) == found) by {
         lemma_one_value(w, t, a, b);
         if exists|i: int, j: int|
