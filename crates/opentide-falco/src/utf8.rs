@@ -3,9 +3,9 @@
 //! boundaries, the bytes around one, and where a text's encoding occurs in
 //! another's. Proof only: a normal build erases all of it.
 
-use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use opentide_core::falco::chars_at;
+use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use vstd::utf8::{
     char_is_scalar, char_u32_cast, decode_first_codepoint, decode_first_scalar, encode_scalar,

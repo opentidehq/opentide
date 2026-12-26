@@ -787,8 +787,10 @@ pub fn condition(source: &str) -> Result<(expr::Expr, usize), expr::ParseError> 
 ///
 /// # Errors
 ///
-/// When libsinsp would not read the expanded text, or the lists make it longer
-/// than 1 MiB.
+/// When libsinsp would not read the expanded text. And where the lists take it
+/// past what opentide expands, which Falco does not limit: a text longer than
+/// 8 MiB, more than 256 MiB of text written over all the lists replaced in it,
+/// or a list whose items come to more than 8 MiB.
 // unproved(no-decision): `condition_reading` without the names
 pub fn condition_with(
     source: &str,
@@ -802,7 +804,8 @@ pub fn condition_with(
 ///
 /// # Errors
 ///
-/// As [`condition_with`].
+/// As [`condition_with`], with its limits: 8 MiB of expanded text, 256 MiB
+/// written over the lists replaced, 8 MiB of items in one list.
 pub fn condition_and_lists(
     source: &str,
     lists: &Lists,

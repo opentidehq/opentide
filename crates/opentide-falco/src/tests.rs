@@ -394,7 +394,30 @@ fn a_condition_its_lists_make_too_long_is_an_error() {
         .collect();
     assert_eq!(found.len(), 1, "{found:?}");
     assert_eq!(found[0].0, codes::FALCO_EXCEPTION);
-    assert!(found[0].1.contains("too long"), "{found:?}");
+    assert!(found[0].1.contains(crate::loader::TOO_LONG), "{found:?}");
+}
+
+/// Falco 0.45.2 loads 1200 exception rows that each name a list of 27 items.
+#[test]
+fn many_exception_rows_that_name_a_list_are_checked() {
+    let mut ctx = Context::default();
+    let items: Vec<String> = (0..27).map(|i| format!("binary{i:02}")).collect();
+    ctx.lists.insert("mine".to_owned(), items);
+    let row = crate::exceptions::Item::List(vec![
+        crate::exceptions::Item::Scalar("mine".into()),
+        crate::exceptions::Item::Scalar("/etc/x".into()),
+    ]);
+    let exception = crate::exceptions::Exception {
+        name: "e".into(),
+        fields: Some(crate::exceptions::Strs::Many(vec![
+            "proc.name".into(),
+            "fd.name".into(),
+        ])),
+        comps: Some(crate::exceptions::Strs::Many(vec!["in".into(), "=".into()])),
+        values: vec![row; 1200],
+    };
+    let found = crate::exceptions::check(&[exception], &ctx);
+    assert!(found.is_empty(), "{found:?}");
 }
 
 #[test]
@@ -982,6 +1005,47 @@ mod event_code_tests {
     }
 }
 
+/// The whole expansion is core's `flatten_lists`, then its `resolve_list` for
+/// every list in order, as the Sysdig compiler writes a condition.
+#[test]
+fn lists_that_name_lists_expand_as_core_expands_them() {
+    type Block<'b> = &'b [(&'b str, &'b [&'b str])];
+    let blocks: &[Block<'_>] = &[
+        &[("l1", &["a"]), ("l2", &["l1", "b"]), ("l3", &["l2", "c"])],
+        &[
+            ("l1", &["", "a b"]),
+            ("l2", &["", "l1", ""]),
+            ("l3", &["l2", "", "l1"]),
+        ],
+        &[("l1", &[""]), ("l2", &["l1", "l1"]), ("l3", &["l2", "l3"])],
+        &[("l1", &["l2", "x"]), ("l2", &["l3"]), ("l3", &["y", "l1"])],
+    ];
+    for block in blocks {
+        let lists: Vec<(String, Vec<String>)> = block
+            .iter()
+            .map(|(name, items)| {
+                let items = items.iter().map(|&i| i.to_owned()).collect();
+                ((*name).to_owned(), items)
+            })
+            .collect();
+        let mut ctx = Context::default();
+        ctx.lists.extend(lists.iter().cloned());
+        ctx.list_order = lists.iter().map(|(name, _)| name.clone()).collect();
+        for text in [
+            "x in (l1)",
+            "x in (l2, z)",
+            "x in (a, l3)",
+            "x in (l3,l2,l1)",
+        ] {
+            let mut core = text.to_owned();
+            for (name, items) in opentide_core::falco::flatten_lists(&lists) {
+                core = opentide_core::falco::resolve_list(&core, &name, &items);
+            }
+            assert_eq!(expand_lists(text, &ctx).text(), core, "{text} {block:?}");
+        }
+    }
+}
+
 /// Found proving the expansion's offsets (#2644): a list among another
 /// list's items expands after it, and the space Falco puts before its items
 /// took the start of the outer list's name as its end, behind the end of the
@@ -1012,6 +1076,10 @@ fn list_expansion_is_cores_resolve_list() {
         &["a", "b c"],
         &["\"q r\"", "'s t'", "é ü"],
         &["l"],
+        &["", "a"],
+        &["", "", "a b"],
+        &["a", "", "b"],
+        &["", ""],
     ];
     let cases = [
         ("x in (l)", "l"),

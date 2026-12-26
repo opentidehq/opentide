@@ -579,7 +579,11 @@ pub fn resolve_list(condition: &str, name: &str, items: &[String]) -> String {
             copied = stop;
             // Falco's `find(name, start + 1)`: with no blank written before the
             // items, one character of the rest is passed over.
-            next = if lead || stop >= text.len() { stop } else { stop + 1 };
+            next = if lead || stop >= text.len() {
+                stop
+            } else {
+                stop + 1
+            };
             proof! {
                 let u = out@ + t.skip(stop as int);
                 if !lead && stop >= t.len() {
@@ -1912,6 +1916,23 @@ mod tests {
             resolve_list("x in (shells)", "shells", &items(&["\"a b\"", "'c d'"])),
             "x in ( \"a b\", 'c d' )"
         );
+        // `, ` comes before an item only once something is written, so the
+        // empty items at the start leave nothing (Falco 0.45.2 compiles
+        // `['', 'bash']` to `bash` and refuses `['a', '', 'b']`).
+        for (list, written) in [
+            (&["", "bash"][..], "x in ( bash )"),
+            (&["", "", "bash"], "x in ( bash )"),
+            (&["a", "", "b"], "x in ( a, , b )"),
+            (&["", "a b"], "x in ( \"a b\" )"),
+            (&["", ""], "x in (  )"),
+            (&[], "x in (  )"),
+        ] {
+            assert_eq!(
+                resolve_list("x in (shells)", "shells", &items(list)),
+                written,
+                "{list:?}"
+            );
+        }
         assert!(occurs("run shells", "shells"));
         assert!(!occurs("run_shells", "shells"));
         assert!(!occurs("", "shells"));
@@ -1940,6 +1961,34 @@ mod tests {
             list_inside(&flat, "l0"),
             None,
             "all of it is a list, not inside one"
+        );
+    }
+
+    /// Falco 0.45.2 inlines one level: in a chain of three lists the last one
+    /// keeps the innermost name. A list defined again keeps its place and sees
+    /// the lists before its last definition.
+    #[test]
+    fn lists_flatten_one_level() {
+        let list = |name: &str, values: &[&str]| (name.to_owned(), items(values));
+        assert_eq!(
+            flatten_lists(&[
+                list("l1", &["a"]),
+                list("l2", &["l1", "b"]),
+                list("l3", &["l2", "c"]),
+            ]),
+            [
+                list("l1", &["a"]),
+                list("l2", &["a", "b"]),
+                list("l3", &["l1", "b", "c"]),
+            ]
+        );
+        assert_eq!(
+            flatten_lists(&[list("a", &["x"]), list("b", &["y"]), list("a", &["b", "z"])]),
+            [list("a", &["y", "z"]), list("b", &["y"])]
+        );
+        assert_eq!(
+            value_passes(&[list("l", &["", "a"])], vec![Some("l".to_owned())]),
+            [Some("a".to_owned())]
         );
     }
 

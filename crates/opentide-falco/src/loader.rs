@@ -12,10 +12,10 @@ pub(crate) use opentide_core::falco::quote_item;
 use opentide_core::falco::substitute;
 #[cfg(verus_keep_ghost)]
 use opentide_core::falco::{
-    behind, bounds, chars_at, delimiter_char, blank_char, find_spec, kept_before, left_to_search,
-    lemma_bounds, lemma_copied, lemma_find, lemma_find_behind, lemma_resolve_none, lemma_skip_right,
-    lemma_step, replaced, resolve, resolve_from, skip_left, skip_right, stands_alone,
-    substitute_spec, texts, trimmed, written_at,
+    behind, blank_char, bounds, chars_at, delimiter_char, find_spec, kept_before, left_to_search,
+    lemma_bounds, lemma_copied, lemma_find, lemma_find_behind, lemma_resolve_none,
+    lemma_skip_right, lemma_step, replaced, resolve, resolve_from, skip_left, skip_right,
+    stands_alone, substitute_spec, texts, trimmed, written_at,
 };
 use std::collections::BTreeMap;
 use vstd::prelude::*;
@@ -30,16 +30,19 @@ use vstd::utf8::{
 /// The placeholder for the tuned rule's condition a tuning is appended to.
 pub(crate) const TUNED: &str = crate::TUNED_RULE;
 
-/// How long a condition may be once its lists are expanded, in bytes. A list
-/// that names a later list twice doubles the text at each such list.
-pub(crate) const MAX_EXPANDED: usize = 1 << 20;
+// Falco sets no limit on what its lists expand to. These are opentide's: a
+// list that names a later list twice doubles the text at each such list.
 
-/// How many bytes the texts of one expansion may add up to: each name that is
-/// replaced writes the whole text anew.
-const MAX_WRITTEN: usize = 1 << 26;
+/// How long opentide makes a condition by expanding its lists, and how many
+/// bytes of items it takes into one list (`inline`): 8 MiB.
+pub(crate) const MAX_EXPANDED: usize = 1 << 23;
 
-/// What is said of a condition that its lists make longer than these.
-pub(crate) const TOO_LONG: &str = "its lists make the condition too long";
+/// How many bytes the texts of one expansion may add up to, 256 MiB: each
+/// list replaced in the text writes the whole text anew.
+const MAX_WRITTEN: usize = 1 << 28;
+
+/// What is said of a condition that its lists take past these limits.
+pub(crate) const TOO_LONG: &str = "its lists make the condition longer than opentide expands";
 
 /// Text after Falco's list expansion, with every byte's offset in the text
 /// before it and the end of the source a byte stands for (`Offsets`).
@@ -618,7 +621,7 @@ pub(crate) fn expand_lists(text: &str, ctx: &Context) -> Expanded {
 
 /// Falco's `parse_condition` as far as the lists go: each list's name is
 /// replaced once, in load order, in quoted text too. It stops, `too_long`,
-/// where the text would grow past [`MAX_EXPANDED`].
+/// where a list takes it past [`MAX_EXPANDED`] or [`MAX_WRITTEN`].
 // unproved(library): the lists are kept behind `OnceLock`; each name is
 // replaced by `resolve`, which is proved
 fn expand_with(text: &str, lists: &Lists) -> Expanded {
@@ -1717,7 +1720,13 @@ impl Written {
             r.1 == (kept_before(old(self).text@, sub@.len() == 0).len() > 0),
             final(self).below(from, r.0 as int),
     )]
-    fn substitute_name(&mut self, from: &Offsets, found: usize, e: usize, sub: &str) -> (usize, bool) {
+    fn substitute_name(
+        &mut self,
+        from: &Offsets,
+        found: usize,
+        e: usize,
+        sub: &str,
+    ) -> (usize, bool) {
         proof_decl! { let ghost t = from.text@; }
         proof_decl! { let ghost source = from.source(); }
         proof_decl! { let ghost written = self.text@; }
@@ -1820,7 +1829,11 @@ fn last_byte(s: &str) -> Option<u8> {
             assert(s@ =~= Seq::<char>::empty());
         }
     }
-    if b.is_empty() { None } else { Some(b[b.len() - 1]) }
+    if b.is_empty() {
+        None
+    } else {
+        Some(b[b.len() - 1])
+    }
 }
 
 /// Whether `s` ends in a blank.
@@ -2422,6 +2435,38 @@ mod tests {
                 "proc.name in (A)",
                 Some("proc.name in (a, a, A)"),
             ),
+            // Falco writes `, ` before an item only once it has written
+            // something, so the empty items at the start leave nothing.
+            (
+                &[("L", &["", "bash"])],
+                "proc.name in (L)",
+                Some("proc.name in (bash)"),
+            ),
+            (
+                &[("L", &["", "", "bash"])],
+                "proc.name in (x, L, y)",
+                Some("proc.name in (x, bash, y)"),
+            ),
+            (&[("L", &["a", "", "b"])], "proc.name in (L)", None),
+            (&[("L", &["a", ""])], "proc.name in (L)", None),
+            (
+                &[("L", &["", "a b"])],
+                "proc.name in (L)",
+                Some("proc.name in (\"a b\")"),
+            ),
+            (
+                &[("L", &["", ""])],
+                "proc.name in (x, L, y)",
+                Some("proc.name in (x, y)"),
+            ),
+            (&[("L", &[])], "proc.name in (L)", Some("proc.name in ()")),
+            (
+                &[("L", &["", ""])],
+                "proc.name in (L)",
+                Some("proc.name in ()"),
+            ),
+            // `=` ends a name, as a blank does.
+            (&[("L", &["sh"])], "proc.name=L", Some("proc.name = sh")),
             // A list defined later is resolved in the text, after this one.
             (
                 &[("P", &["Q", "z"]), ("Q", &["q"])],
@@ -2521,21 +2566,21 @@ mod tests {
         assert_eq!(at, "evt.num = 1 and proc.name in (".len());
     }
 
-    /// Each list here doubles the text: the expansion stops at its limits.
+    /// Each list names the next twice, so the text doubles at each: the
+    /// expansion stops at opentide's limits and says so.
     #[test]
     fn an_expansion_that_doubles_stops() {
-        let names: Vec<String> = (0..60).map(|i| format!("l{i}")).collect();
         let lists: Vec<(String, Vec<String>)> = (0..60)
             .map(|i| {
                 let next = format!("l{}", i + 1);
-                (names[i].clone(), vec![next.clone(), next])
+                (format!("l{i}"), vec![next.clone(), next])
             })
             .collect();
         let lists = Lists::new(false, &lists);
         let error = crate::condition_with("proc.name in (l0)", &lists).unwrap_err();
         assert_eq!(error.message, TOO_LONG);
         // One list, too long by itself, and by what it takes from another.
-        let long = vec!["x".repeat(1000); 2000];
+        let long = vec!["x".repeat(1000); 9000];
         let lists = Lists::new(false, &[("long".to_owned(), long.clone())]);
         assert!(crate::condition_with("proc.name in (long)", &lists).is_err());
         let lists = Lists::new(
@@ -2547,6 +2592,37 @@ mod tests {
         );
         assert!(crate::condition_with("proc.name in (all)", &lists).is_err());
         assert!(crate::condition_with("proc.name in (other)", &lists).is_ok());
+    }
+
+    /// Falco 0.45.2 loads these: the limits are past them.
+    #[test]
+    fn long_expansions_falco_loads_are_read() {
+        // A default list, 1200 times in one condition.
+        let condition = vec!["proc.name in (shell_binaries)"; 1200].join(" or ");
+        assert!(crate::condition_with(&condition, &Lists::new(true, &[])).is_ok());
+        // One list of 100,000 items.
+        let items: Vec<String> = (0..100_000).map(|i| format!("binary{i:05}")).collect();
+        let lists = Lists::new(false, &[("big".to_owned(), items)]);
+        let (ast, _) = crate::condition_with("proc.name in (big)", &lists).unwrap();
+        let expr::Expr::Binary { right, .. } = ast else {
+            panic!("a comparison")
+        };
+        let expr::Expr::List(values, _) = *right else {
+            panic!("a list")
+        };
+        assert_eq!(values.len(), 100_000);
+    }
+
+    /// A rule's list sees the default lists: it is defined after them.
+    #[test]
+    fn a_rules_list_names_a_default_list() {
+        let lists = Lists::new(
+            true,
+            &[("mine".to_owned(), vec!["shell_binaries".to_owned()])],
+        );
+        let text = compiled("proc.name in (mine)", &lists).unwrap();
+        assert!(text.contains("bash"), "{text}");
+        assert!(!text.contains("shell_binaries"), "{text}");
     }
 
     /// The lists read are those replaced in the text and those whose items they

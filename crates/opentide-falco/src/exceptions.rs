@@ -399,7 +399,7 @@ pub fn check(exceptions: &[Exception], ctx: &Context) -> Vec<ExceptionFinding> {
                 "values",
                 codes::FALCO_EXCEPTION,
                 Level::Error,
-                format!("the exception writes a condition that is too long: {TOO_LONG}"),
+                format!("the exception's condition is not checked: {TOO_LONG}"),
             );
             continue;
         }

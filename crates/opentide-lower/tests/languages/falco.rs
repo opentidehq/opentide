@@ -713,3 +713,13 @@ fn bytes_of_another_field_are_a_box() {
         assert_eq!(args[2]["const"], query, "{query}");
     }
 }
+
+/// Falco writes a list's items from the first that is not empty, so the empty
+/// items at the start leave the condition whole.
+#[test]
+fn a_list_that_starts_with_empty_items_is_read() {
+    let with = definitions(&json!({"lists": {"shells": ["", "", "bash"]}}));
+    for query in ["proc.name in (shells)", "proc.name = shells"] {
+        assert!(lower(query, &with).is_ok(), "{query}");
+    }
+}
