@@ -301,6 +301,8 @@ pub enum Kind {
 /// type of its first value, `min` and `max` that of their first argument, and
 /// `window.first` and `window.last` that of their second: these are followed
 /// as far as they go, and this is what is reached.
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 #[derive(Clone, Debug, PartialEq)]
 pub enum Gives {
     /// A field, column, variable, count, `any`, `all` or call, a call without
