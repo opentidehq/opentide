@@ -26,6 +26,8 @@ use crate::made::{
     module_says, nodes::is_node, written,
 };
 use crate::mend::mended;
+#[cfg(verus_keep_ghost)]
+use crate::pattern::views;
 use crate::profile::Profile;
 use crate::seal::{Broken, Connective, Guide, Outline, Shape, seal};
 use crate::unread::boxing;
@@ -149,30 +151,6 @@ pub struct Expansions {
 
 #[verus_verify]
 impl<'q> Session<'q> {
-    /// One for a query.
-    #[must_use]
-    #[verus_spec(r =>
-        ensures
-            r.cuts() == Map::<Seq<char>, Seq<char>>::empty(),
-    )]
-    pub fn new(profile: &'static Profile, text: &'q str) -> Self {
-        Self {
-            profile,
-            text,
-            plans: Vec::new(),
-            once: Vec::new(),
-            context: Vec::new(),
-            bounds: Vec::new(),
-            tokenizers: Vec::new(),
-            left_out: Vec::new(),
-            alert: None,
-            outline: Outline::default(),
-            via: Vec::new(),
-            outside: Vec::new(),
-            parts: 0,
-        }
-    }
-
     /// What this language calls a word, by a name of its own. The first pattern
     /// of a name stays.
     #[verus_spec(
@@ -202,28 +180,6 @@ impl<'q> Session<'q> {
 }
 
 impl Session<'_> {
-    /// What is made from here to [`Self::leave`] is what a name stands for.
-    /// `definition` is `query`, or the name the context gives where the
-    /// definition is from.
-    pub fn enter(&mut self, name: &str, call: ByteSpan, definition: &str) {
-        self.via.push(Via {
-            name: name.to_owned(),
-            at: Some(self.place(call)),
-            definition: definition.to_owned(),
-        });
-        self.outside.push(match self.outside() {
-            Some(at) => Some(at),
-            None if definition == "query" => None,
-            None => Some(call),
-        });
-    }
-
-    /// The end of what the last [`Self::enter`] began.
-    pub fn leave(&mut self) {
-        self.via.pop();
-        self.outside.pop();
-    }
-
     /// What is made from here to [`Self::step_in`] is in the first `depth` of
     /// these expansions only: a definition that several places read is made at
     /// the first of them, and is not that place's.
@@ -245,16 +201,6 @@ impl Session<'_> {
     #[must_use]
     pub fn expansions(&self) -> usize {
         self.via.len()
-    }
-
-    /// The query has a connective, over these parts. Said from the tree, before
-    /// anything is made of it.
-    pub fn connective(&mut self, at: ByteSpan, what: Connective, of: &[ByteSpan]) {
-        self.outline.shapes.push(Shape {
-            at: (at.start, at.end),
-            what,
-            of: of.iter().map(|at| (at.start, at.end)).collect(),
-        });
     }
 
     /// The query has a stage. Said from the tree too.
@@ -282,19 +228,6 @@ impl Session<'_> {
             &mut self.outline,
             LeftOut { at, because },
         );
-    }
-
-    /// The lowering read something of the context: `column_type::T.Account`.
-    #[verus_spec(
-        ensures
-            final(self).named() == old(self).named(),
-            final(self).alone() == old(self).alone(),
-            final(self).cuts() == old(self).cuts(),
-            final(self).set_aside() == old(self).set_aside(),
-            final(self).call() == old(self).call(),
-    )]
-    pub fn used(&mut self, name: String) {
-        add_once(&mut self.context, name);
     }
 
     /// A limit that no node can state.
@@ -401,6 +334,127 @@ impl Session<'_> {
 }
 
 #[verus_verify]
+impl<'q> Session<'q> {
+    /// One for a query.
+    #[must_use]
+    #[verus_spec(r =>
+        ensures
+            r.named().len() == 0,
+            r.alone().len() == 0,
+            r.set_aside().len() == 0,
+            r.cuts() == Map::<Seq<char>, Seq<char>>::empty(),
+    )]
+    pub fn new(profile: &'static Profile, text: &'q str) -> Self {
+        Self {
+            profile,
+            text,
+            plans: Vec::new(),
+            once: Vec::new(),
+            context: Vec::new(),
+            bounds: Vec::new(),
+            tokenizers: Vec::new(),
+            left_out: Vec::new(),
+            alert: None,
+            outline: Outline {
+                shapes: Vec::new(),
+                stages: Vec::new(),
+                aside: Vec::new(),
+            },
+            via: Vec::new(),
+            outside: Vec::new(),
+            parts: 0,
+        }
+    }
+
+    /// What is made from here to [`Self::leave`] is what a name stands for.
+    /// `definition` is `query`, or the name the context gives where the
+    /// definition is from.
+    #[verus_spec(
+        ensures
+            final(self).keeps(*old(self)),
+    )]
+    pub fn enter(&mut self, name: &str, call: ByteSpan, definition: &str) {
+        self.via.push(Via {
+            name: name.to_owned(),
+            at: Some(self.place(call)),
+            definition: definition.to_owned(),
+        });
+        self.outside.push(match self.outside() {
+            Some(at) => Some(at),
+            None if definition == "query" => None,
+            None => Some(call),
+        });
+    }
+
+    /// The end of what the last [`Self::enter`] began.
+    #[verus_spec(
+        ensures
+            final(self).keeps(*old(self)),
+    )]
+    pub fn leave(&mut self) {
+        self.via.pop();
+        self.outside.pop();
+    }
+
+    /// The query has a connective, over these parts. Said from the tree, before
+    /// anything is made of it.
+    #[verus_spec(
+        ensures
+            final(self).keeps(*old(self)),
+    )]
+    pub fn connective(&mut self, at: ByteSpan, what: Connective, of: &[ByteSpan]) {
+        let mut parts = Vec::with_capacity(of.len());
+        #[cfg_attr(verus_keep_ghost, verus_spec(iter =>
+            invariant
+                self.keeps(*old(self)),
+        ))]
+        for part in of {
+            parts.push((part.start, part.end));
+        }
+        self.outline.shapes.push(Shape {
+            at: (at.start, at.end),
+            what,
+            of: parts,
+        });
+    }
+
+    /// The lowering read something of the context: `column_type::T.Account`.
+    #[verus_spec(
+        ensures
+            final(self).keeps(*old(self)),
+            final(self).call() == old(self).call(),
+    )]
+    pub fn used(&mut self, name: String) {
+        if !is_among(&self.context, &name) {
+            self.context.push(name);
+        }
+    }
+}
+
+/// Whether a name is one of these.
+#[verus_spec(r =>
+    ensures
+        r == views(all@).contains(name@),
+)]
+pub(crate) fn is_among(all: &[String], name: &str) -> bool {
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= all@.len(),
+            forall|k: int| 0 <= k < i ==> (#[trigger] all@[k])@ != name@,
+        decreases all@.len() - i
+    ))]
+    while i < all.len() {
+        if all[i].as_str() == name {
+            proof! { assert(views(all@)[i as int] == name@); }
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+#[verus_verify]
 impl Session<'_> {
     /// Where a part is, for its `at`: where the query writes it, or, inside a
     /// definition that the query's text does not hold, where the query calls it.
@@ -473,6 +527,15 @@ pub closed spec fn named(self) -> Seq<(Seq<char>, formal::Json)> {
 /// The names of those that are evaluated once, however many refer to them.
 pub closed spec fn alone(self) -> Seq<Seq<char>> {
     self.once@.map_values(|one: String| one@)
+}
+
+/// Whether it has the plans of another, and says the rest that a module has of its
+/// query as that did.
+pub open spec fn keeps(self, of: Self) -> bool {
+    &&& self.named() == of.named()
+    &&& self.alone() == of.alone()
+    &&& self.cuts() == of.cuts()
+    &&& self.set_aside() == of.set_aside()
 }
 
 } // verus!
@@ -785,15 +848,6 @@ fn set_one_aside(all: &mut Vec<LeftOut>, outline: &mut Outline, one: LeftOut) {
     if !all.contains(&one) {
         outline.aside.push((one.at.start, one.at.end));
         all.push(one);
-    }
-}
-
-/// Lists a name, where it is not listed yet.
-// unproved(no-promise): what a module says it read of the context
-#[verus_verify(external_body)]
-fn add_once(all: &mut Vec<String>, name: String) {
-    if !all.contains(&name) {
-        all.push(name);
     }
 }
 

@@ -92,7 +92,6 @@ import subprocess
 import sys
 import tempfile
 import tomllib
-import urllib.request
 from collections.abc import Iterable, Mapping, Sequence
 from typing import Any, NamedTuple
 
@@ -100,6 +99,7 @@ HERE = pathlib.Path(__file__).resolve().parent
 ROOT = HERE.parents[3]
 sys.path.insert(0, str(ROOT / "scripts" / "ci"))
 from compared import compared  # noqa: E402
+from download import download  # noqa: E402
 
 CORPUS = ROOT / "crates/testdata/corpus/s1ql"
 SEARCH_CORPUS = ROOT / "crates/testdata/corpus/s1ql-search"
@@ -277,8 +277,7 @@ def fetch(
         except OracleError:
             pass  # a stale or tampered cache: fetch again
     cache.mkdir(exist_ok=True)
-    with urllib.request.urlopen(reference.url, timeout=60) as response:
-        data = response.read()
+    data = download(reference.url)
     verify(data, reference)
     target.write_bytes(data)
     return target

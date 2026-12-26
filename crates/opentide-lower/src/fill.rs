@@ -709,6 +709,7 @@ fn filled(template: &Json, given: &[Given], room: &mut usize) -> Option<Json> {
                     assert(t->Object_0[i as int].1 == json(members@[i as int].1));
                     assert(sized(members@[i as int].1));
                     lemma_has_one_more(t, i as nat);
+                    assert(part(t, i as int) == json(members@[i as int].1));
                 }
                 let next = filled(&members[i].1, given, room)?;
                 all.push((members[i].0.clone(), next));

@@ -18,11 +18,14 @@
 //!   item the text breaks on, refuses the rule.
 
 use crate::compile::{Compiler, Level};
-use crate::loader::{collect_listed_names, expand_lists};
+use crate::loader::{TOO_LONG, collect_listed_names, expand_lists};
 use crate::{Catalog, Context, expr};
 use opentide_core::codes;
+use vstd::prelude::*;
 
 /// A YAML string or list of strings (`fields`, `comps`).
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 #[derive(Debug, Clone, PartialEq)]
 pub enum Strs {
     One(String),
@@ -31,6 +34,8 @@ pub enum Strs {
 
 /// One item of `values`: a scalar, or a list (a tuple row, or the list an
 /// `in` item takes).
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 #[derive(Debug, Clone, PartialEq)]
 pub enum Item {
     Scalar(String),
@@ -38,6 +43,8 @@ pub enum Item {
 }
 
 /// One `exceptions[]` entry.
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 #[derive(Debug, Clone, PartialEq)]
 pub struct Exception {
     pub name: String,
@@ -155,6 +162,8 @@ fn valid_lhs(field: &str, source: &str) -> Result<(), LhsError> {
 
 /// Check the block's exceptions; *ctx* gives the source and the lists Falco
 /// expands in the text.
+// unproved(vendor): which exceptions Falco refuses, and at which part, is its
+// loader's; tests replay the answers recorded from Falco
 #[expect(
     clippy::too_many_lines,
     reason = "Falco's checks of one exception in its order: a refused part stops the ones after it"
@@ -385,6 +394,15 @@ pub fn check(exceptions: &[Exception], ctx: &Context) -> Vec<ExceptionFinding> {
         };
         // Compile the exception's text as Falco does, inside the rule.
         let expanded = expand_lists(&icond, ctx);
+        if expanded.too_long {
+            push(
+                "values",
+                codes::FALCO_EXCEPTION,
+                Level::Error,
+                format!("the exception's condition is not checked: {TOO_LONG}"),
+            );
+            continue;
+        }
         match crate::lower::parse_plain(expanded.text()) {
             Err(e) => push(
                 "values",
