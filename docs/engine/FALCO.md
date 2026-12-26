@@ -189,6 +189,7 @@ Counts agree with all 15 warnings of `compiler.json`.
 | macros | the macro in its place, the rule's own before the default rules'. A macro that nobody defines, or that calls itself, is a box |
 | a tuning (`and …`, `or …`) | the tuned rule's condition and the fragment as one condition. An appended `and` is a box after a condition that has an `or` of its own, that is itself a fragment or that is not given |
 | exceptions | for each, the condition Falco writes for it, negated |
+| parts that Falco joins | Falco builds one text of the condition and the exceptions and expands the lists in that. A rule is one box where a list of its own has a name that is empty, holds a blank or a parenthesis, or is `and`, `or` or `not` (box `lists`), or where an exception leaves the parentheses around it, as the value `a))or((b` does (box `exceptions`) |
 
 A box is a predicate that only the host answers. Its `why` says what it is: `closed` where Falco refuses the rule, `unresolved` where a definition is not given, `unsupported` where the module has no exact form. The host answers, among others, for DNS names and the events around one, `b64`, `getopt`, `evt.rawarg`, the bytes of another field, `in` and `intersects` after `tolower`, `toupper` or `basename` of a list, or with such a text on the right, `= anyof` and `!= allof` on `fd.cnet`, `fd.snet`, `fd.lnet` and `fd.rnet`, `join` with a separator that a transformer made, `pmatch` with two globs, and a glob that is not rewritten. Past 20 levels of predicates or 2,000 macro expansions, the rest is a box too.
 

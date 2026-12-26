@@ -7,12 +7,23 @@
 //! the module is a filter over the event source. [`Definitions`] holds what the
 //! rule gives beside its condition.
 //!
-//! What is proved: the module of a rule (`alerting`) gives an event of its source
-//! exactly when the rule may alert on it, as `meaning` defines that, for every
-//! condition, event and answer of the host, and each exception that deploy adds
-//! (`each_excepted`) holds as Falco reads it. Both speak of a rule within the
-//! limits of this lowering (`limit`), of `list.rs` and, for a module, of its
-//! regular expressions. `docs/internal/proofs.md` lists what it trusts.
+//! What is proved: `alerting` makes a module that gives an event of the rule's
+//! source exactly when the rule may alert on it, as `meaning` defines that, for
+//! every condition, event and answer of the host. That holds for every rule
+//! within the limits of `limit.rs` whose module is as drafted
+//! (`Lowered::as_drafted`) and has no regular expression left unread.
+//! `excepted` says the same of each exception that deploy adds, where those are
+//! within the limits.
+//!
+//! The text of the lists has a limit too: `opentide-falco` does not read a
+//! condition that they make too long, and `meaning` has none there either
+//! (`condition_in`).
+//!
+//! The theorem says nothing of a condition that `lower` refuses, of a module
+//! that was mended or given up, and of a rule past a limit. What is past a
+//! limit is a box, named `condition` where the rule is too deep, else after the
+//! macro or the transformer.
+//! `docs/internal/proofs.md` lists what it trusts.
 
 mod asked;
 mod compare;
@@ -92,9 +103,9 @@ use limit::{
 };
 #[cfg(verus_keep_ghost)]
 use meaning::{
-    Asked, Room, by_anything, comparison, condition_in, event, exception_text, existence,
-    host_says, macro_text, may, may_alert, may_except, may_meet, may_pass, may_say, source_of,
-    stays_whole,
+    Asked, Room, all_stay_apart, by_anything, comparison, condition_in, event, exception_text,
+    existence, host_says, macro_text, may, may_added, may_alert, may_except, may_meet, may_pass,
+    may_say, plain_lists, source_of, stays_whole,
 };
 use number::letters;
 use part::Written;
@@ -210,6 +221,7 @@ pub fn lower(query: &str, definitions: &Definitions) -> Result<Lowered, Refused>
             &&& gives(it.module@.plans["main"@], *definitions, query@)
         },
 )]
+#[expect(clippy::too_many_lines, reason = "much of it is the proof")]
 fn alerting(
     session: Session<'_>,
     definitions: &Definitions,
@@ -217,6 +229,7 @@ fn alerting(
     query: &str,
     (ast, shift, read): (&Expr, usize, Vec<String>),
 ) -> Result<(Lowered, bool), Refused> {
+    let joined = read_apart(definitions, &lists);
     let whole = shift == 0 || stands_alone(definitions, &lists, query);
     let mut work = Work::new(session, definitions, lists);
     proof_decl! { let ghost (new, d) = (work, *definitions); }
@@ -225,7 +238,12 @@ fn alerting(
         start: 0,
         end: query.len(),
     };
-    let condition = if whole {
+    let condition = if let Some(name) = joined {
+        work.read_lists(read);
+        let r = work.of_row(name, Why::Unsupported, all);
+        proof! { assert(comes_so(r, d, 0, of_host(name@))); }
+        r
+    } else if whole {
         let whole = Written::of(ast, text, 0);
         work.outline(&whole, text);
         proof_decl! { let ghost within = views(work.expanding@); }
@@ -280,7 +298,10 @@ fn alerting(
             lemma_dressed_plan(from_at.formal(), from.formal(), input);
         }
     }
-    let but = work.no_exception(all);
+    let but = match joined {
+        Some(_) => None,
+        None => work.no_exception(all),
+    };
     proof_decl! { let ghost second = but; }
     proof! { assert(within_limits(d, query@) ==> !work.cut); }
     let main = match but {
@@ -308,7 +329,10 @@ fn alerting(
                     assert(of.module@.plans.dom().contains("main"@));
                     let p = of.module@.plans["main"@];
                     assert(says_plan(it, p));
-                    lemma_gives(p, first, second, d, query@);
+                    match joined {
+                        Some(name) => lemma_gives_box(p, first, name@, d, query@),
+                        None => lemma_gives(p, first, second, d, query@),
+                    }
                 }
             }
             Ok((of, cut))
@@ -323,14 +347,26 @@ fn alerting(
 /// # Errors
 ///
 /// The profile's.
-// unproved(library): it reads the profile, and hands it to `each_excepted`
+#[verus_spec(r =>
+    ensures
+        r matches Ok(made) ==> each_of(made@, exceptions@, *definitions),
+)]
 pub(crate) fn excepted(
     exceptions: &[&Exception],
     definitions: &Definitions,
 ) -> Result<Vec<Option<Predicate>>, String> {
+    match of_no_text() {
+        Ok(session) => Ok(each_excepted(session, exceptions, definitions).0),
+        Err(why) => Err(why),
+    }
+}
+
+/// A session of no text, for what has a place in none.
+// unproved(library): it reads the profile
+#[verus_verify(external_body)]
+fn of_no_text() -> Result<Session<'static>, String> {
     let profile = profile().map_err(|wrong| wrong.0.clone())?;
-    let session = Session::new(profile, "");
-    Ok(each_excepted(session, exceptions, definitions).0)
+    Ok(Session::new(profile, ""))
 }
 
 /// Each of some exceptions as a predicate, `None` for one that says nothing,
@@ -342,7 +378,7 @@ pub(crate) fn excepted(
         forall|i: int| 0 <= i < r.0@.len() && (#[trigger] r.0@[i]) is None ==>
             exception_text(*exceptions@[i]) is Nothing,
         !r.1 ==> forall|i: int| 0 <= i < r.0@.len() && (#[trigger] r.0@[i]) is Some ==>
-            comes_so(r.0@[i]->0, *definitions, 0, of_exception(*exceptions@[i], false)),
+            comes_so(r.0@[i]->0, *definitions, 0, of_added(*exceptions@[i])),
 )]
 fn each_excepted(
     session: Session<'_>,
@@ -350,6 +386,7 @@ fn each_excepted(
     definitions: &Definitions,
 ) -> (Vec<Option<Predicate>>, bool) {
     let mut work = Work::new(session, definitions, listed(definitions));
+    let plain = lists_are_plain(definitions);
     let nowhere = ByteSpan { start: 0, end: 0 };
     let mut made: Vec<Option<Predicate>> = Vec::with_capacity(exceptions.len());
     let mut i = 0;
@@ -358,23 +395,55 @@ fn each_excepted(
             i <= exceptions@.len(),
             made@.len() == i,
             *work.definitions == *definitions,
+            plain == plain_lists(*definitions),
             views(work.expanding@).len() == 0,
             work.cut ==> !exceptions_within(*definitions, all_of_them(exceptions@), 0),
             !work.cut ==> work.expansions <= all_expand(*definitions, all_of_them(exceptions@).take(i as int)),
             forall|k: int| 0 <= k < i && (#[trigger] made@[k]) is None ==>
                 exception_text(*exceptions@[k]) is Nothing,
             !work.cut ==> forall|k: int| 0 <= k < i && (#[trigger] made@[k]) is Some ==>
-                comes_so(made@[k]->0, *definitions, 0, of_exception(*exceptions@[k], false)),
+                comes_so(made@[k]->0, *definitions, 0, of_added(*exceptions@[k])),
         decreases exceptions@.len() - i
     ))]
     while i < exceptions.len() {
-        let one = match work.exception(exceptions[i], nowhere) {
+        proof! { use_type_invariant(&work); }
+        let joined = if !plain {
+            Some("lists")
+        } else if !stays_apart(&work.lists, exceptions[i]) {
+            Some("exceptions")
+        } else {
+            None
+        };
+        let made_of = match joined {
+            Some(name) => {
+                if matches!(written(exceptions[i]), Ok(None)) {
+                    None
+                } else {
+                    let r = work.of_row(name, Why::Unsupported, nowhere);
+                    proof! {
+                        assert(comes_so(r, *definitions, 0, of_host(name@)));
+                        lemma_more(r, *definitions, 0, of_host(name@), 0, of_added(*exceptions@[i as int]));
+                    }
+                    Some(r)
+                }
+            }
+            None => {
+                let r = work.exception(exceptions[i], nowhere);
+                proof! {
+                    if !work.cut && r is Some {
+                        lemma_more(r->0, *definitions, 0, of_exception(*exceptions@[i as int], false), 0, of_added(*exceptions@[i as int]));
+                    }
+                }
+                r
+            }
+        };
+        let one = match made_of {
             Some(of) => {
                 proof_decl! { let ghost inner = of; }
                 let settled = Predicate::settle(of);
                 proof! {
                     if !work.cut {
-                        lemma_settled_so(settled, inner, *definitions, of_exception(*exceptions@[i as int], false));
+                        lemma_settled_so(settled, inner, *definitions, of_added(*exceptions@[i as int]));
                     }
                 }
                 Some(settled)
@@ -437,7 +506,7 @@ impl<'t> Text<'t> {
     }
 }
 
-/// Whether a text writes `not` twice with no letter between.
+/// Whether a text writes `not not`.
 #[verus_spec(r =>
     ensures
         r == writes_not_twice(text@),
@@ -445,30 +514,54 @@ impl<'t> Text<'t> {
 fn writes_twice(text: &str) -> bool {
     let all = letters(text);
     let mut i = 0;
+    let mut quote: Option<char> = None;
     let mut pending = false;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             i <= all@.len(),
             all@ == text@,
-            writes_not_twice(text@) == limit::twice_from(all@, i as int, pending),
+            quote is Some ==> i > 0,
+            writes_not_twice(text@) == limit::twice_from(all@, i as int, quote, pending),
         decreases all@.len() - i
     ))]
     while i < all.len() {
-        if all.len() - i >= 3 && all[i] == 'n' && all[i + 1] == 'o' && all[i + 2] == 't' {
+        let c = all[i];
+        if let Some(mark) = quote {
+            if c == mark && all[i - 1] != '\\' {
+                quote = None;
+            }
+            pending = false;
+            i += 1;
+        } else if c == '"' || c == '\'' {
+            quote = Some(c);
+            pending = false;
+            i += 1;
+        } else if all.len() - i > 3
+            && c == 'n'
+            && all[i + 1] == 'o'
+            && all[i + 2] == 't'
+            && (is_blank(all[i + 3]) || all[i + 3] == '(')
+        {
             if pending {
                 return true;
             }
-            pending = true;
+            pending = is_blank(all[i + 3]);
             i += 3;
         } else {
-            let c = all[i];
-            if c.is_ascii_alphabetic() {
-                pending = false;
-            }
+            pending = pending && is_blank(c);
             i += 1;
         }
     }
     false
+}
+
+/// Whether a character is a blank as C counts them.
+#[verus_spec(r =>
+    ensures
+        r == meaning::is_blank(c),
+)]
+fn is_blank(c: char) -> bool {
+    matches!(c, ' ' | '\t' | '\n' | '\r' | '\u{b}' | '\u{c}')
 }
 
 impl<'t> Text<'t> {
@@ -496,6 +589,25 @@ impl<'t> Text<'t> {
 }
 
 verus! {
+
+/// Whether these are each of some exceptions of a rule as Falco reads it, `None`
+/// for one that says nothing.
+pub(crate) closed spec fn each_of(
+    made: Seq<Option<Predicate>>,
+    exceptions: Seq<&Exception>,
+    d: Definitions,
+) -> bool {
+    &&& made.len() == exceptions.len()
+    &&& forall|i: int|
+        0 <= i < made.len() && (#[trigger] made[i]) is None ==> exception_text(*exceptions[i]) is Nothing
+    &&& exceptions_within(d, all_of_them(exceptions), 0) ==> forall|i: int|
+        0 <= i < made.len() && (#[trigger] made[i]) is Some ==> comes_so(
+            made[i]->0,
+            d,
+            0,
+            of_added(*exceptions[i]),
+        )
+}
 
 /// The exceptions of some references to them.
 spec fn all_of_them(of: Seq<&Exception>) -> Seq<Exception> {
@@ -673,6 +785,11 @@ spec fn of_no_exception(n: nat) -> Part {
 /// An exception, or that it does not hold.
 spec fn of_exception(of: Exception, not: bool) -> Part {
     |q: Asked, room: Room, b: bool| may_except(q, of, b != not, room)
+}
+
+/// An exception that deploy adds.
+spec fn of_added(of: Exception) -> Part {
+    |q: Asked, room: Room, b: bool| may_added(q, of, b, room)
 }
 
 /// What only the host can answer of an event.
@@ -1176,6 +1293,37 @@ spec fn gives_in(w: World, p: means::Plan, at: Scope, d: Definitions, text: Word
     )
 }
 
+/// The filter of the box that a whole rule is gives what it alerts on.
+proof fn lemma_gives_box(
+    main: means::Plan,
+    condition: Predicate,
+    name: Word,
+    d: Definitions,
+    text: Word,
+)
+    requires
+        comes_so(condition, d, 0, of_host(name)),
+        is_first(main, condition, d),
+        ({
+            ||| name == "lists"@ && !plain_lists(d)
+            ||| name == "exceptions"@ && plain_lists(d) && !all_stay_apart(d)
+        }),
+    ensures
+        gives(main, d, text),
+{
+    assert forall|w: World, at: Scope| #[trigger] gives_in(w, main, at, d, text) by {
+        let source = *main->Filter_input;
+        reveal_with_fuel(source_in, 4);
+        let meets = of_row(w, d, of_host(name));
+        lemma_heard(w, condition, main->Filter_condition, d, of_host(name));
+        lemma_one_filter(w, main, at, meets);
+        let of = table(w, source, at.part(0));
+        let whole = alerts(w, d, text);
+        assert forall|row: Record, b: bool| #[trigger] meets(row)(b) implies whole(row)(b) by {}
+        lemma_sifts_wider(table(w, main, at), of, meets, whole);
+    }
+}
+
 /// The filter of a condition, and one of its exceptions on top where there are
 /// any, give what the rule alerts on.
 proof fn lemma_gives(
@@ -1186,6 +1334,8 @@ proof fn lemma_gives(
     text: Word,
 )
     requires
+        plain_lists(d),
+        all_stay_apart(d),
         comes_so(condition, d, 0, of_condition(text)),
         match but {
             Some(but) => {
@@ -2008,6 +2158,108 @@ fn stands_alone(d: &Definitions, lists: &Listed, fragment: &str) -> bool {
     }
 }
 
+/// Why the parts that Falco joins cannot be read apart, as the name of the box
+/// that the whole rule then is.
+#[verus_spec(r =>
+    requires
+        lists_of(*lists) == *d,
+    ensures
+        match r {
+            Some(name) => {
+                ||| name@ == "lists"@ && !plain_lists(*d)
+                ||| name@ == "exceptions"@ && plain_lists(*d) && !all_stay_apart(*d)
+            },
+            None => plain_lists(*d) && all_stay_apart(*d),
+        },
+)]
+fn read_apart(d: &Definitions, lists: &Listed) -> Option<&'static str> {
+    if !lists_are_plain(d) {
+        return Some("lists");
+    }
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= d.exceptions@.len(),
+            lists_of(*lists) == *d,
+            plain_lists(*d),
+            forall|k: int| 0 <= k < i ==> meaning::stays_apart(*d, #[trigger] d.exceptions@[k]),
+        decreases d.exceptions@.len() - i
+    ))]
+    while i < d.exceptions.len() {
+        if !stays_apart(lists, &d.exceptions[i]) {
+            return Some("exceptions");
+        }
+        i += 1;
+    }
+    None
+}
+
+/// Whether the text of an exception, where it has one, stays one part of what
+/// it is joined into.
+#[verus_spec(r =>
+    ensures
+        r == meaning::stays_apart(lists_of(*lists), *of),
+)]
+fn stays_apart(lists: &Listed, of: &Exception) -> bool {
+    match written(of) {
+        Ok(Some(text)) => {
+            let mut negated = "not ".to_owned();
+            negated.push_str(&text);
+            matches!(alone(lists, &negated), Some((Expr::Not(..), _)))
+        }
+        _ => true,
+    }
+}
+
+/// Whether each of the rule's own lists has a plain name.
+#[verus_spec(r =>
+    ensures
+        r == plain_lists(*d),
+)]
+fn lists_are_plain(d: &Definitions) -> bool {
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= d.lists@.len(),
+            forall|k: int| 0 <= k < i ==> meaning::plain_name((#[trigger] d.lists@[k]).0@),
+        decreases d.lists@.len() - i
+    ))]
+    while i < d.lists.len() {
+        if !is_plain(d.lists[i].0.as_str()) {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+/// Whether a list's name is plain.
+#[verus_spec(r =>
+    ensures
+        r == meaning::plain_name(name@),
+)]
+fn is_plain(name: &str) -> bool {
+    if name.is_empty() || name == "and" || name == "or" || name == "not" {
+        return false;
+    }
+    let all = letters(name);
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= all@.len(),
+            all@ == name@,
+            forall|k: int| 0 <= k < i ==> !meaning::parts_words(#[trigger] all@[k]),
+        decreases all@.len() - i
+    ))]
+    while i < all.len() {
+        if matches!(all[i], ' ' | '\t' | '\n' | '\r' | '\u{8}' | '(' | ')') {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
 /// Whether a fragment joins its condition with `or`.
 #[verus_spec(r =>
     ensures
@@ -2183,6 +2435,58 @@ mod tests {
     }
 
     #[test]
+    fn the_default_rules_lists_have_plain_names() {
+        let names = &Catalog::cached().list_order;
+        assert!(!names.is_empty());
+        for name in names {
+            assert!(is_plain(name), "{name}");
+        }
+    }
+
+    #[test]
+    fn a_plain_name_stands_only_inside_a_text() {
+        for name in ["shell_binaries", "my-list.v2", "a,b", "a=b", "andx", "nots"] {
+            assert!(is_plain(name), "{name}");
+        }
+        for name in [
+            "", "and", "or", "not", "a b", "a\tb", "a\nb", "a\rb", "a\u{8}b", "a(", ")a",
+        ] {
+            assert!(!is_plain(name), "{name:?}");
+        }
+    }
+
+    #[test]
+    fn two_nots_with_only_blanks_between_are_written_twice() {
+        for text in [
+            "not not a",
+            "not  \t\nnot(a)",
+            "x and not not (a)",
+            "not not not a",
+            "a = \"b\" and not not c",
+            "a = \"\\\"\" and not not c",
+        ] {
+            assert!(writes_twice(text), "{text:?}");
+        }
+        for text in [
+            "not a and not b",
+            "not (not a)",
+            "not(not a)",
+            "not (a) or not not",
+            "not nothing",
+            "a = \"not not \"",
+            "a = 'x\\' not not '",
+            "a = \"not\" and b",
+        ] {
+            assert!(!writes_twice(text), "{text:?}");
+        }
+    }
+
+    #[test]
+    fn a_session_of_no_text_is_made() {
+        assert!(of_no_text().is_ok());
+    }
+
+    #[test]
     fn a_place_gives_the_text_written_there() {
         let text = Text::new(" proc.name = \u{e9} ", 0);
         let all = Span {
@@ -2195,6 +2499,37 @@ mod tests {
         let shifted = Text::new("and a", 5);
         assert_eq!(shifted.of(Span { start: 5, end: 8 }), "and");
         assert_eq!(shifted.of(Span { start: 9, end: 40 }), "a");
+    }
+
+    #[test]
+    fn a_part_is_worded_without_the_blanks_around_it() {
+        // Every blank that libsinsp skips, and none that it does not.
+        let text = Text::new("a and \t\r\n\u{8} b \u{c}\n and \u{a0}c", 0);
+        assert_eq!(text.of(Span { start: 5, end: 16 }), "b");
+        let last = Span {
+            start: 15,
+            end: text.text.len(),
+        };
+        assert_eq!(text.of(last), "and \u{a0}c");
+        // The places of a fragment are shifted, the blanks of its part too.
+        let shifted = Text::new("and  b ", 100);
+        assert_eq!(
+            shifted.of(Span {
+                start: 103,
+                end: 107
+            }),
+            "b"
+        );
+        // A place in the middle of a character is the character's start.
+        let wide = Text::new("\u{e9}\u{65e5}\u{1f600} = \u{fc}", 0);
+        assert_eq!(wide.of(Span { start: 1, end: 6 }), "\u{e9}\u{65e5}");
+        assert_eq!(
+            wide.of(Span {
+                start: 2,
+                end: wide.text.len()
+            }),
+            "\u{65e5}\u{1f600} = \u{fc}"
+        );
     }
 
     #[test]

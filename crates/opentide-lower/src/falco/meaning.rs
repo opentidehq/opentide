@@ -118,9 +118,10 @@ pub open spec fn macro_text(d: Definitions, name: Text) -> Option<Text> {
 
 /// The condition a text is once Falco has put the items of the rule's lists in
 /// the places of their names, as libsinsp's parser reads it; `None` where Falco
-/// refuses it. Places are in the text as written. The number is how far on they
-/// are: more than 0 for a text that starts with `and` or `or`. The loader and
-/// the parser are `opentide_falco::condition_with`.
+/// refuses it, and where the lists make the text longer than `opentide-falco`
+/// takes. Places are in the text as written. The number is how far on they are:
+/// more than 0 for a text that starts with `and` or `or`. The loader and the
+/// parser are `opentide_falco::condition_with`.
 pub uninterp spec fn condition_in(d: Definitions, text: Text) -> Option<(Expr, nat)>;
 
 /// What a page has at a place, without the blanks around it.
@@ -2076,6 +2077,71 @@ pub open spec fn stays_whole(d: Definitions, fragment: Text) -> bool {
     }
 }
 
+// What Falco joins. It builds one text of a rule, the condition, what is
+// appended to it and `(condition) and not (exception)` for each exception, and
+// only then puts the items of each list in the places of its name
+// (`build_rule_exception_infos` and `resolve_list` in
+// `rule_loader_compiler.cpp`). Here each of the texts is read apart, which is
+// the same where no name stands across or in what joins them, and no exception
+// ends the parentheses around it. A condition that does not read by itself has
+// no value here and `lower` refuses it, also where the parentheses that Falco
+// writes around a condition with exceptions let Falco load it, as they do
+// `evt.num > 0) or (evt.num = 0`.
+/// A character that parts two words of a condition, or groups them.
+pub open spec fn parts_words(c: char) -> bool {
+    c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\u{8}' || c == '(' || c == ')'
+}
+
+/// Whether a list's name can stand only inside one of those texts, and is none
+/// of the words that join them.
+pub open spec fn plain_name(name: Text) -> bool {
+    &&& name.len() > 0
+    &&& forall|i: int| 0 <= i < name.len() ==> !parts_words(#[trigger] name[i])
+    &&& name != "and"@
+    &&& name != "or"@
+    &&& name != "not"@
+}
+
+/// The same of each of the rule's own lists. Those of Falco's default rules
+/// have such names.
+pub open spec fn plain_lists(d: Definitions) -> bool {
+    forall|i: int| 0 <= i < d.lists@.len() ==> plain_name((#[trigger] d.lists@[i]).0@)
+}
+
+/// Whether a `not` before a text negates all of it. A value such as `a)or(b`
+/// ends the parentheses that Falco writes around an exception, and `and not`
+/// then takes only what stands before that.
+pub open spec fn one_part(d: Definitions, text: Text) -> bool {
+    match condition_in(d, "not "@ + text) {
+        Some((of, shift)) => shift == 0 && of is Not,
+        None => false,
+    }
+}
+
+/// The same of the text of an exception, where it has one.
+pub open spec fn stays_apart(d: Definitions, of: Exception) -> bool {
+    exception_text(of) matches Wrote::Text(text) ==> one_part(d, text)
+}
+
+/// The same of each of the rule's exceptions.
+pub open spec fn all_stay_apart(d: Definitions) -> bool {
+    forall|i: int| 0 <= i < d.exceptions@.len() ==> stays_apart(d, #[trigger] d.exceptions@[i])
+}
+
+/// Whether an exception that deploy adds to a rule may hold of an event. Where
+/// its parts cannot be read apart, only the host says.
+pub open spec fn may_added(q: Asked, of: Exception, b: bool, room: Room) -> bool {
+    if exception_text(of) is Nothing {
+        !b
+    } else if !plain_lists(q.rule) {
+        host_says(q, by_anything("lists"@), seq![event(q)], b)
+    } else if !stays_apart(q.rule, of) {
+        host_says(q, by_anything("exceptions"@), seq![event(q)], b)
+    } else {
+        may_except(q, of, b, room)
+    }
+}
+
 /// What the condition of a rule may come to, a text of its own or one that is
 /// appended to the condition of another.
 pub open spec fn may_meet(q: Asked, text: Text, b: bool, room: Room) -> bool {
@@ -2102,10 +2168,15 @@ pub open spec fn may_pass(q: Asked, n: nat, b: bool, room: Room) -> bool {
 }
 
 /// Whether a rule may alert on an event, or may not: the condition and not (the
-/// exception as Falco writes it), one for each exception.
+/// exception as Falco writes it), one for each exception. Where those parts
+/// cannot be read apart, only the host says.
 pub open spec fn may_alert(q: Asked, text: Text, b: bool, room: Room) -> bool {
     let all = q.rule.exceptions@.len();
-    if b {
+    if !plain_lists(q.rule) {
+        host_says(q, by_anything("lists"@), seq![event(q)], b)
+    } else if !all_stay_apart(q.rule) {
+        host_says(q, by_anything("exceptions"@), seq![event(q)], b)
+    } else if b {
         may_meet(q, text, true, room) && may_pass(q, all, true, room)
     } else {
         may_meet(q, text, false, room) || may_pass(q, all, false, room)
