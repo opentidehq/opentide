@@ -18,7 +18,7 @@ use super::super::stages::read::columns::*;
     ensures
         r matches Some(name) ==> name_in(*arg) == Some(name@),
 )]
-pub(super) fn field_written(arg: &Arg) -> Option<String> {
+pub(in crate::cql) fn field_written(arg: &Arg) -> Option<String> {
     let text = match &arg.is {
         Given::Expr(x) => match &x.is {
             Kind::Text(of) | Kind::Number(of) | Kind::Signed(of) | Kind::Name(of) => of,
@@ -40,7 +40,7 @@ pub(super) fn field_written(arg: &Arg) -> Option<String> {
         r matches Some(items) ==> items_of(*arg) == items@ && spelled(*arg) is None,
         r is None ==> items_of(*arg) == seq![*arg],
 )]
-pub(super) fn items_in(arg: &Arg) -> Option<&Vec<Arg>> {
+pub(in crate::cql) fn items_in(arg: &Arg) -> Option<&Vec<Arg>> {
     match &arg.is {
         Given::Expr(x) => match &x.is {
             Kind::Array(items) => Some(items),
@@ -56,7 +56,7 @@ pub(super) fn items_in(arg: &Arg) -> Option<&Vec<Arg>> {
         r matches Some(text) ==> spelled(*arg) == Some(text@),
         r is None ==> spelled(*arg) is None,
 )]
-pub(super) fn text_written(arg: &Arg) -> Option<&String> {
+pub(in crate::cql) fn text_written(arg: &Arg) -> Option<&String> {
     match &arg.is {
         Given::Expr(x) => match &x.is {
             Kind::Text(of) | Kind::Number(of) | Kind::Signed(of) | Kind::Name(of) => Some(of),
@@ -74,7 +74,7 @@ pub(super) fn text_written(arg: &Arg) -> Option<&String> {
         r matches Some(arg) ==> argument(args_of(*call), parameter@) == Some(*arg),
         r is None ==> argument(args_of(*call), parameter@) is None,
 )]
-pub(super) fn given<'a>(call: &'a Call, parameter: &str) -> Option<&'a Arg> {
+pub(in crate::cql) fn given<'a>(call: &'a Call, parameter: &str) -> Option<&'a Arg> {
     proof_decl! { let ghost args = args_of(*call); }
     let mut next = 0;
     proof! { assert(args.skip(0) =~= args); }
@@ -104,7 +104,7 @@ pub(super) fn given<'a>(call: &'a Call, parameter: &str) -> Option<&'a Arg> {
         r ==> of_parameters(args_of(*call), parameters@.map_values(|one: &str| one@))
             && once_each(args_of(*call)),
 )]
-pub(super) fn each_once(call: &Call, parameters: &[&str]) -> bool {
+pub(in crate::cql) fn each_once(call: &Call, parameters: &[&str]) -> bool {
     proof_decl! {
         let ghost args = args_of(*call);
         let ghost of = parameters@.map_values(|one: &str| one@);
@@ -297,7 +297,7 @@ pub(super) fn pairs_written(call: &Call) -> Option<Vec<(String, String)>> {
     ensures
         r matches Some(names) ==> names_given(args_of(*call), parameter@) == Some(texts_of(names@)),
 )]
-pub(super) fn names_written(call: &Call, parameter: &str) -> Option<Vec<String>> {
+pub(in crate::cql) fn names_written(call: &Call, parameter: &str) -> Option<Vec<String>> {
     proof_decl! { let ghost args = args_of(*call); }
     let mut names = Vec::new();
     let mut next = 0;

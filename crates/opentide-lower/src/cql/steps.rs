@@ -39,10 +39,16 @@ mod boxes;
 mod chain;
 mod defaults;
 mod drops;
+mod fields;
 mod filters;
 mod keeps;
 mod renames;
 mod written;
+
+#[cfg(verus_keep_ghost)]
+pub(super) use chain::staged;
+pub(super) use fields::{all_free, own_names_all};
+pub(super) use written::{each_once, given, names_written, text_written};
 
 /// A field that a stage sets.
 #[verus_verify]

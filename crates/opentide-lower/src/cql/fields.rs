@@ -4,12 +4,174 @@
 //! Verus: pending #5245
 
 use opentide_core::ByteSpan;
+use vstd::prelude::*;
 
+#[cfg(verus_keep_ghost)]
+use crate::form::Value as _;
 use crate::form::{Choice, Op, Predicate, Term};
+use crate::placed;
+
+#[cfg(verus_keep_ghost)]
+use super::flow::boxes::unnumbered;
+#[cfg(verus_keep_ghost)]
+use super::flow::columns::can_set;
+#[cfg(verus_keep_ghost)]
+use super::flow::fields::fields_of;
+#[cfg(verus_keep_ghost)]
+use super::flow::fields_set::*;
+#[cfg(verus_keep_ghost)]
+use super::flow::fills::made_by;
+#[cfg(verus_keep_ghost)]
+use super::flow::{self, holds_field, worth_there};
+#[cfg(verus_keep_ghost)]
+use super::meaning::{args_of, argument};
+#[cfg(verus_keep_ghost)]
+use super::names::texts_of;
+#[cfg(verus_keep_ghost)]
+use super::stages::read::columns::spelled;
+#[cfg(verus_keep_ghost)]
+use super::stages::read::fields::*;
+#[cfg(verus_keep_ghost)]
+use super::steps::staged;
+use super::steps::{Field, all_free, each_once, given, names_written, own_names_all, text_written};
 
 use super::filter::RAW;
 use super::{Columns, Flow, Lowerer};
 use opentide_cql::reading::Call;
+
+#[verus_verify]
+impl Lowerer<'_> {
+    /// `lowercase()` of values, which is `lower()` in place. Of the names of
+    /// fields, or in a named locale, it is a box. `None` where it is not lowered,
+    /// and the flow is as it was.
+    #[verus_spec(r =>
+        requires
+            old(flow).told(old(self).query@, old(self).plans()),
+            staged(*old(flow)),
+        ensures
+            final(self).query == old(self).query,
+            final(self).depth == old(self).depth,
+            final(self).plans() == old(self).plans(),
+            r is None ==> *final(flow) == *old(flow),
+            r is Some ==> final(flow).told(final(self).query@, final(self).plans())
+                && staged(*final(flow))
+                && exists|stage: flow::Stage| {
+                    &&& #[trigger] lowercase_means(old(self).query@, old(flow).cols.layout(), *call,
+                        old(self).depth as nat, stage, final(flow).cols.layout())
+                    &&& final(flow).may() == flow::behind(old(flow).may(), stage)
+                },
+    )]
+    #[expect(clippy::too_many_lines, reason = "much of it is the proof")]
+    fn lowercase(&mut self, call: &Call, flow: &mut Flow, at: ByteSpan) -> Option<()> {
+        proof! {
+            reveal_strlit("field");
+            reveal_strlit("include");
+            reveal_strlit("values");
+        }
+        let parameters = ["field", "include"];
+        if call.stray || !each_once(call, &parameters) {
+            return None;
+        }
+        proof! { assert(parameters@.map_values(|one: &str| one@) =~= seq!["field"@, "include"@]); }
+        if let Some(include) = given(call, "include") {
+            match text_written(include) {
+                Some(text) if text.as_str() == "values" => {}
+                _ => return None,
+            }
+        }
+        let names = names_written(call, "field")?;
+        if !own_names_all(&names) || !all_free(&flow.cols, &names) {
+            return None;
+        }
+        proof_decl! {
+            let ghost (query, cols, plans) = (self.query@, flow.cols.layout(), self.plans());
+            let ghost depth = self.depth as nat;
+            let ghost named = texts_of(names@);
+        }
+        let mut set: Vec<Field> = Vec::with_capacity(names.len());
+        let mut next = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                next <= names@.len(),
+                *flow == *old(flow),
+                self.query == old(self).query,
+                self.depth == old(self).depth,
+                self.query@ == query,
+                self.plans() == plans,
+                cols == flow.cols.layout(),
+                named == texts_of(names@),
+                set@.len() == next,
+                forall|i: int| 0 <= i < names@.len() ==> can_set(cols, (#[trigger] names@[i])@),
+                forall|k: int| 0 <= k < next ==> {
+                    &&& (#[trigger] set@[k]).name@ == named[k]
+                    &&& !set@[k].number
+                    &&& worth_there(plans, query, cols, set@[k].value, lowered_field(named[k]))
+                    &&& holds_field(plans, query, cols, lowered_field(named[k]), false)
+                },
+            decreases names@.len() - next,
+        ))]
+        while next < names.len() {
+            let name = &names[next];
+            proof! {
+                assert(named[next as int] == name@);
+                assert(can_set(cols, names@[next as int]@));
+            }
+            let (read, _) = self.field(name, &flow.cols, at);
+            proof_decl! { let ghost given_read = read; }
+            let why = self.open_value("unicode_case");
+            let case = Choice::open(&why, "simple", "ascii");
+            proof_decl! { let ghost taken_case = case; }
+            let one = vec![read];
+            proof! { assert(one@ =~= seq![given_read]); }
+            let first = Term::call("lower", one);
+            proof_decl! { let ghost made_first = first; }
+            let lower = first.with("case", case);
+            proof_decl! { let ghost made_lower = lower; }
+            let value = placed::term(&self.s, lower, at);
+            proof! {
+                reveal_strlit("cql:");
+                reveal_strlit("unicode_case");
+                reveal_strlit("cql:unicode_case");
+                assert("cql:"@ + "unicode_case"@ =~= "cql:unicode_case"@);
+                lemma_lowered_field(plans, query, cols, name@, given_read, made_first, made_lower, value,
+                    why, taken_case.formal());
+            }
+            set.push(Field {
+                name: name.clone(),
+                value,
+                number: false,
+            });
+            next += 1;
+        }
+        proof_decl! {
+            let ghost says: spec_fn(int) -> flow::Says = |k: int| lowered_field(named[k]);
+            let ghost to = lowercased(named);
+            let ghost fields = set@;
+        }
+        proof! {
+            assert(fields_of(fields) =~= unnumbered(named));
+            assert forall|k: int| 0 <= k < set@.len() implies {
+                &&& can_set(cols, (#[trigger] set@[k]).name@)
+                &&& worth_there(plans, query, cols, set@[k].value, says(k))
+                &&& holds_field(plans, query, cols, says(k), set@[k].number)
+            } by {
+                assert(set@[k].name@ == named[k]);
+                assert(named[k] == names@[k]@);
+            }
+            lemma_lowercase_writes(plans, flow.shape(query), named);
+            assert(named == texts_of(names@));
+        }
+        proof_with! { Ghost(says), Ghost(to) }
+        self.put_each(flow, at, set);
+        proof! {
+            assert(argument(args_of(*call), "include"@) matches Some(a) ==> spelled(a) == Some("values"@));
+            assert(lowercase_names(*call) == Some(named));
+            let stage = flow::each_by(made_by(to));
+            assert(lowercase_means(query, cols, *call, depth, stage, flow.cols.layout()));
+        }
+        Some(())
+    }
+}
 
 /// Whether a name is one the query may write a column of: not one of the
 /// event's own.
@@ -56,31 +218,6 @@ impl Lowerer<'_> {
             .enumerate()
             .any(|(i, n)| names[..i].contains(n));
         (!names.is_empty() && !twice).then_some(names)
-    }
-
-    /// `lowercase()` of values, which is `lower()` in place. Of the names of
-    /// fields, or in a named locale, it is a box.
-    fn lowercase(&mut self, call: &Call, flow: &mut Flow, at: ByteSpan) -> Option<()> {
-        if !call.only(&["field", "include"]) {
-            return None;
-        }
-        if let Some(include) = call.get("include")
-            && include.literal()? != "values"
-        {
-            return None;
-        }
-        let set = self
-            .own_names(call, "field")?
-            .into_iter()
-            .map(|name| {
-                let read = self.read(&name, &flow.cols, at).0;
-                let case = Choice::open(&self.profile.unknown("unicode_case"), "simple", "ascii");
-                let lower = Term::call("lower", vec![read]).with("case", case);
-                (name, self.at(lower, at))
-            })
-            .collect();
-        self.columns(flow, at, set);
-        Some(())
     }
 
     /// `parseFixedWidth()`: each column is so many characters, one after the
