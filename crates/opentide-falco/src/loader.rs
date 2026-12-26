@@ -1782,7 +1782,7 @@ impl Written {
             assert(kept == kept_before(written, sub@.len() == 0));
             assert(stop == off(t, end_at));
         }
-        let lead = !self.text.as_str().is_empty();
+        let lead = !self.text.is_empty();
         proof! { reveal_strlit(" "); }
         if let Some(before) = last_place(&self.map_end) {
             let end = if origin0 > before { origin0 } else { before };
@@ -1955,10 +1955,15 @@ fn right_edge(b: &[u8], end: usize) -> usize {
 verus! {
 
 /* The converse: where a pass stops. */
-
 /// Whether Falco's loop from `from` on writes a text longer than `room`
 /// bytes: after a replacement the text up to what it wrote, or the result.
-pub(crate) open spec fn grew_past(t: Seq<char>, n: Seq<char>, sub: Seq<char>, from: int, room: int) -> bool
+pub(crate) open spec fn grew_past(
+    t: Seq<char>,
+    n: Seq<char>,
+    sub: Seq<char>,
+    from: int,
+    room: int,
+) -> bool
     decreases left_to_search(t, from),
     via grew_past_decreases
 {
@@ -1988,7 +1993,11 @@ proof fn grew_past_decreases(t: Seq<char>, n: Seq<char>, sub: Seq<char>, from: i
             let (start, end) = bounds(t, found, n.len() as int, sub.len() == 0);
             lemma_bounds(t, found, n.len() as int, sub.len() == 0);
             let r = replaced(t, start, end, sub);
-            assert(r.len() == (if start > 0 { start + 1 } else { 0 }) + sub.len() + 1 + t.len() - end);
+            assert(r.len() == (if start > 0 {
+                start + 1
+            } else {
+                0
+            }) + sub.len() + 1 + t.len() - end);
         }
     }
 }
@@ -2002,7 +2011,11 @@ proof fn lemma_find_some(t: Seq<char>, n: Seq<char>, from: int, k: int)
         0 <= from <= k <= t.len(),
         bytes_at(encode_utf8(t), encode_utf8(n), off(t, k)),
         forall|p: int|
-            off(t, from) <= p < off(t, k) ==> !#[trigger] bytes_at(encode_utf8(t), encode_utf8(n), p),
+            off(t, from) <= p < off(t, k) ==> !#[trigger] bytes_at(
+                encode_utf8(t),
+                encode_utf8(n),
+                p,
+            ),
     ensures
         find_spec(t, n, from) == Some(k),
     decreases k - from,
@@ -2021,7 +2034,8 @@ proof fn lemma_find_none(t: Seq<char>, n: Seq<char>, from: int)
     requires
         n.len() > 0,
         0 <= from <= t.len(),
-        forall|p: int| off(t, from) <= p ==> !#[trigger] bytes_at(encode_utf8(t), encode_utf8(n), p),
+        forall|p: int|
+            off(t, from) <= p ==> !#[trigger] bytes_at(encode_utf8(t), encode_utf8(n), p),
     ensures
         find_spec(t, n, from) is None,
     decreases t.len() - from,
@@ -2038,7 +2052,8 @@ pub(crate) open spec fn ceiled(b: Seq<u8>, raw: int, q: int) -> bool {
     &&& q <= b.len()
     &&& is_char_boundary(b, q)
     &&& raw >= b.len() ==> q == b.len()
-    &&& raw < b.len() ==> raw <= q && forall|p: int| raw <= p < q ==> !#[trigger] is_char_boundary(b, p)
+    &&& raw < b.len() ==> raw <= q && forall|p: int|
+        raw <= p < q ==> !#[trigger] is_char_boundary(b, p)
 }
 
 /// A byte past a character's offset rounds up to the next character's.
@@ -2070,8 +2085,6 @@ proof fn lemma_ceil_at(t: Seq<char>, j: int, q: int)
     lemma_split(t, j);
 }
 
-
-
 /* The maps. */
 
 /// Non-decreasing.
@@ -2081,7 +2094,12 @@ pub(crate) open spec fn sorted(m: Seq<usize>) -> bool {
 
 /// `map` and `map_end` as long as the text, non-decreasing, and inside the
 /// original: each byte starts before the original's end and ends no later.
-pub(crate) open spec fn mapped(map: Seq<usize>, map_end: Seq<usize>, len: int, source: int) -> bool {
+pub(crate) open spec fn mapped(
+    map: Seq<usize>,
+    map_end: Seq<usize>,
+    len: int,
+    source: int,
+) -> bool {
     &&& map.len() == len
     &&& map_end.len() == len
     &&& sorted(map)
@@ -2101,7 +2119,8 @@ proof fn lemma_sorted_concat(a: Seq<usize>, b: Seq<usize>)
         sorted(a + b),
 {
     let c = a + b;
-    assert forall|i: int, j: int| 0 <= i <= j < c.len() implies #[trigger] c[i] <= #[trigger] c[j] by {
+    assert forall|i: int, j: int| 0 <= i <= j < c.len() implies #[trigger] c[i]
+        <= #[trigger] c[j] by {
         if j < a.len() {
         } else if i >= a.len() {
             assert(c[i] == b[i - a.len()] && c[j] == b[j - a.len()]);
@@ -2266,7 +2285,12 @@ spec fn inlined(held: Seq<Held>, visibility: usize, items: Seq<String>) -> Seq<S
 impl Offsets {
     #[verifier::type_invariant]
     spec fn wf(self) -> bool {
-        &&& mapped(self.map@, self.map_end@, encode_utf8(self.text@).len() as int, self.source@ as int)
+        &&& mapped(
+            self.map@,
+            self.map_end@,
+            encode_utf8(self.text@).len() as int,
+            self.source@ as int,
+        )
         &&& self.source@ <= usize::MAX
         &&& encode_utf8(self.text@).len() <= usize::MAX
     }
@@ -2408,33 +2432,22 @@ mod tests {
     /// Lists, a condition on them, and what Falco compiles.
     type Case<'c> = (&'c [(&'c str, &'c [&'c str])], &'c str, Option<&'c str>);
 
-    /// What Falco 0.45.2 gives as `condition_compiled` (`falco -L`) for these
-    /// lists and conditions; `None` where it refuses the rule.
+    fn holds(cases: &[Case<'_>]) {
+        for (lists, condition, expected) in cases {
+            assert_eq!(
+                compiled(condition, &own(lists)).as_deref(),
+                *expected,
+                "{condition} with {lists:?}"
+            );
+        }
+    }
+
+    /// Falco writes `, ` before an item only once it has written something,
+    /// so the empty items at the start of a list leave nothing. What Falco
+    /// 0.45.2 compiles.
     #[test]
-    fn a_condition_is_the_text_falco_compiles() {
-        let nested: &[(&str, &[&str])] =
-            &[("L1", &["a"]), ("L2", &["L1", "b"]), ("L3", &["L2", "c"])];
-        let cases: &[Case<'_>] = &[
-            (nested, "proc.name in (L3)", Some("proc.name in (L1, b, c)")),
-            (nested, "proc.name in (L2)", Some("proc.name in (a, b)")),
-            // Defined again: the list keeps its place, and may name a list
-            // defined before its last definition.
-            (
-                &[("A", &["x"]), ("B", &["y"]), ("A", &["B", "z"])],
-                "proc.name in (A)",
-                Some("proc.name in (y, z)"),
-            ),
-            // Appended to, given once more with all its items.
-            (
-                &[("A", &["x"]), ("B", &["y"]), ("A", &["x", "B"])],
-                "proc.name in (A)",
-                Some("proc.name in (x, y)"),
-            ),
-            (
-                &[("A", &["a"]), ("A", &["a", "A"])],
-                "proc.name in (A)",
-                Some("proc.name in (a, a, A)"),
-            ),
+    fn the_empty_items_at_the_start_of_a_list_leave_nothing() {
+        holds(&[
             // Falco writes `, ` before an item only once it has written
             // something, so the empty items at the start leave nothing.
             (
@@ -2467,6 +2480,36 @@ mod tests {
             ),
             // `=` ends a name, as a blank does.
             (&[("L", &["sh"])], "proc.name=L", Some("proc.name = sh")),
+        ]);
+    }
+
+    /// What Falco 0.45.2 gives as `condition_compiled` (`falco -L`) for these
+    /// lists and conditions; `None` where it refuses the rule.
+    #[test]
+    fn a_condition_is_the_text_falco_compiles() {
+        let nested: &[(&str, &[&str])] =
+            &[("L1", &["a"]), ("L2", &["L1", "b"]), ("L3", &["L2", "c"])];
+        let cases: &[Case<'_>] = &[
+            (nested, "proc.name in (L3)", Some("proc.name in (L1, b, c)")),
+            (nested, "proc.name in (L2)", Some("proc.name in (a, b)")),
+            // Defined again: the list keeps its place, and may name a list
+            // defined before its last definition.
+            (
+                &[("A", &["x"]), ("B", &["y"]), ("A", &["B", "z"])],
+                "proc.name in (A)",
+                Some("proc.name in (y, z)"),
+            ),
+            // Appended to, given once more with all its items.
+            (
+                &[("A", &["x"]), ("B", &["y"]), ("A", &["x", "B"])],
+                "proc.name in (A)",
+                Some("proc.name in (x, y)"),
+            ),
+            (
+                &[("A", &["a"]), ("A", &["a", "A"])],
+                "proc.name in (A)",
+                Some("proc.name in (a, a, A)"),
+            ),
             // A list defined later is resolved in the text, after this one.
             (
                 &[("P", &["Q", "z"]), ("Q", &["q"])],
@@ -2512,13 +2555,7 @@ mod tests {
                 Some("proc.name = val(proc.pname)"),
             ),
         ];
-        for (lists, condition, expected) in cases {
-            assert_eq!(
-                compiled(condition, &own(lists)).as_deref(),
-                *expected,
-                "{condition} with {lists:?}"
-            );
-        }
+        holds(cases);
         // A list is replaced before a macro of its name is looked for.
         assert_eq!(
             compiled("m", &own(&[("m", &["sh"])])).as_deref(),

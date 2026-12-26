@@ -25,7 +25,7 @@ Pinned revisions: libs `f13bc241815d463be433e947b90f42713df1abf9`, falco `b3c37f
 | **real Falco 0.45.2** (`falco --validate`, libs 0.26.1, the three default rules files loaded) | 364 cases: the 172 of `crates/testdata/oracles/falco/cases.yaml` (every row of this page) and the 192 default-rule conditions and broken twins; Falco loads 208, refuses 156 | 364 / 364: 361 identical, 3 documented differences (names a Sysdig tenant may define: an undefined macro, two tunings of a rule the defaults lack), 0 disagreements | `scripts/engine/oracles/falco/oracle.py`, `oracle.yml` → Falco |
 | Falco default rules (`falcosecurity/rules`, plugin rules) | 241 conditions across six sources, unmodified | 241 / 241 clean (no finding), every broken twin a parse error | `crates/opentide-analysis/tests/external_falco.rs` |
 | Public rules converted to opentide (`crates/testdata/workspaces/falco/`) | 9 rules (syscall, k8s_audit, Sysdig's awscloudtrail, a tuning) | clean end to end, every injected fault reported where it is written | `crates/opentide-analysis/tests/falco_rules.rs` |
-| the tree (highlighting, `src/cst.rs`) | the 376 accepted libs inputs | 375 / 376 (`test.op existsand macro`, below) | `tests/tree_agreement.rs` |
+| the tree (highlighting, `src/cst.rs`) | the 376 accepted libs inputs | 376 / 376 | `tests/tree_agreement.rs` |
 | libsinsp's verdict and message from the tree (`src/cst.rs`'s `Refusal`, #1612) | libs' parser and compiler inputs, the corpus and the default rules, each with every prefix and every one-character deletion and insertion (a backspace, a vertical tab and a form feed among the characters inserted: 820,000 texts), tunings' fragments and blank texts included; nesting around libsinsp's depth limit | the tree records libsinsp's refusal exactly where `parser::parse` refuses, its message and cursor byte for byte; the tree has an error of its own there but for what it reads as trivia (a blank text, a fragment, a vertical tab or form feed) | `tests/tree_verdicts.rs` |
 | libsinsp's AST read off the tree (`src/lower.rs`, #1612) | libs' parser and compiler inputs, the corpus and the default rules, each with every prefix and every one-character deletion and insertion | the parser's AST, spans and values included, or its message and cursor, for every text, read as a rule's condition (a tuning's fragment after the tuned rule's) and alone; every default rule read off the tree | `tests/lowering.rs` |
 | Falco's list expansion read off the tree (`loader::expand_in_ast`, #1612) | the same texts, each under the default rules' lists and under block lists named after its own lists' items, with items of every kind (none, bare, with a space, quoted, escaped, unclosed, naming another list) | where the expansion only puts items in a list, the AST read off the text before it is the parse of the expanded text, spans mapped back; elsewhere the expanded text is parsed | `tests/list_expansion.rs` |
@@ -162,7 +162,7 @@ Counts agree with all 15 warnings of `compiler.json`.
 
 | Rule | Status | Proven by |
 |------|--------|-----------|
-| lists expand as text before the parse (`resolve_list`: between delimiters, items quoted when they hold a space, an empty list drops a comma), the block's lists over the default rules'; a condition that they make longer than 1 MiB is an error | yes | `lists_expand_as_falco_expands_them` |
+| lists expand as text before the parse (`resolve_list`: between delimiters, items quoted when they hold a space, an empty list drops a comma), the block's lists over the default rules'; the empty items at the start of a list leave nothing; Falco limits none of this, opentide expands a condition to 8 MiB (256 MiB written over all its lists, 8 MiB of items in one list) and says so past that | yes | `lists_expand_as_falco_expands_them`, `a_condition_is_the_text_falco_compiles`, `long_expansions_falco_loads_are_read` |
 | a list where its expansion breaks the condition (a macro, a single value, `in name` with several items) | error `falco_misplaced_list` | same |
 | macros resolve by name: the block's, then the default rules'; an unknown name is a warning (Sysdig manages macros; Falco OSS refuses it, a documented difference) | yes | `macros_and_lists_resolve_through_the_block`; oracle `def-unknown-macro` |
 | default macros, lists, and rules come from the first file that defines them: `falco_rules.yaml`, then `falco-incubating_rules.yaml`, then `falco-sandbox_rules.yaml` (what a deployment loads by default); a differing later definition is kept as `also` and shown on hover | yes | `default_definitions_follow_the_stable_rules_file`; `falco_hover_over_stdio` |
@@ -185,7 +185,7 @@ Counts agree with all 15 warnings of `compiler.json`.
 
 | Part of a rule | What the module holds |
 |----------------|-----------------------|
-| lists | the condition Falco compiles: each list's items stand in place of its name before the parse, quoted text included, in a macro and an exception as in the condition. A condition that its lists break, or make longer than 1 MiB, is refused. A name that may be a list nobody gave (a bare word after `in`, or a name that a field of numbers or addresses cannot read) is a box unless the definitions are complete |
+| lists | the condition Falco compiles: each list's items stand in place of its name before the parse, quoted text included, in a macro and an exception as in the condition. A condition that its lists break, or take past the limits of list expansion above, is refused. A name that may be a list nobody gave (a bare word after `in`, or a name that a field of numbers or addresses cannot read) is a box unless the definitions are complete |
 | macros | the macro in its place, the rule's own before the default rules'. A macro that nobody defines, or that calls itself, is a box |
 | a tuning (`and …`, `or …`) | the tuned rule's condition and the fragment as one condition. An appended `and` is a box after a condition that has an `or` of its own, that is itself a fragment or that is not given |
 | exceptions | for each, the condition Falco writes for it, negated |
@@ -224,7 +224,6 @@ What the lowering to the MIR takes from Falco itself, where the source and the g
 
 ## Known differences
 
-- The tree lexes `existsand` as one word, as the tree-sitter grammar it replaced did; libsinsp reads `exists` then `and`. Only highlighting differs; the verdict comes from the port.
 - Plugin READMEs do not list `EPF_NO_RHS` or `EPF_NO_TRANSFORMER`, so plugin fields accept both. The plugin's own field definitions would.
 - `regex` patterns compile with Rust's `regex`, close to RE2 but not identical in every corner (RE2's POSIX mode and some Unicode classes).
 - A port given as a service name is a warning: whether it resolves depends on the agent host's `/etc/services`.

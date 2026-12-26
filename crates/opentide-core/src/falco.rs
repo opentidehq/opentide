@@ -322,7 +322,7 @@ pub fn written_items(items: &[String]) -> &[String] {
             written(texts(items@)) == written(texts(items@).skip(first as int)),
         decreases items@.len() - first,
     ))]
-    while first < items.len() && items[first].as_str().is_empty() {
+    while first < items.len() && items[first].is_empty() {
         proof! {
             assert(texts(items@).skip(first as int).drop_first() =~= texts(items@).skip(first + 1));
         }
@@ -515,6 +515,10 @@ fn substitute_at(out: &mut Vec<char>, text: &[char], end: usize, sub: &[char]) -
 /// and it becomes `" " + items + " "` (no leading blank at the start of the
 /// text); with nothing to write, one comma beside it goes, the left one first.
 /// The search goes on behind what was written, so one pass writes the result.
+#[expect(
+    clippy::while_let_loop,
+    reason = "the loop carries its invariant, and Verus has no `while let`"
+)]
 #[verus_spec(r =>
     ensures
         r@ == resolve(condition@, name@, substitute_spec(texts(items@))),
@@ -640,7 +644,7 @@ pub fn occurs(text: &str, name: &str) -> bool {
 
 /// How many items a list or a value list may expand to, and (times 16) how
 /// many bytes a macro's condition may grow to with the lists resolved: a
-/// block whose lists name earlier lists over and over grows exponentially.
+/// block whose lists name later lists over and over grows exponentially.
 /// Far above any rule; a bound so a crafted file cannot exhaust memory.
 #[verus_verify]
 pub const EXPANSION_LIMIT: usize = 100_000;
