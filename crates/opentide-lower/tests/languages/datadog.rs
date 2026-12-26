@@ -137,8 +137,10 @@ fn oracle() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
-/// A list of 3,000 parts takes some ten times what one of 300 does. The bound
-/// is far from both that and the hundred times of a quadratic one.
+/// A list with ten times the parts takes some ten times as long. The shorter one
+/// is lowered ten times, so that both sides run as long and a busy machine
+/// interrupts them alike: they take about the same, and a quadratic one would
+/// take ten times as long.
 #[test]
 fn a_long_list_is_linear() {
     let clauses = |parts: usize| {
@@ -150,11 +152,13 @@ fn a_long_list_is_linear() {
         let of: Vec<String> = (0..parts).map(|n| n.to_string()).collect();
         format!("@a:(-x OR {})", of.join(" OR "))
     };
-    let takes = |query: String| {
+    let takes = |query: String, times: usize| {
         (0..3)
             .map(|_| {
                 let start = std::time::Instant::now();
-                assert_eq!(lower(&query, Surface::Rule).unwrap().gave_up, None);
+                for _ in 0..times {
+                    assert_eq!(lower(&query, Surface::Rule).unwrap().gave_up, None);
+                }
                 start.elapsed()
             })
             .min()
@@ -169,8 +173,8 @@ fn a_long_list_is_linear() {
         (values(300), values(3000)),
         (bounds(100), bounds(1000)),
     ] {
-        let (short, long) = (takes(short), takes(long));
-        assert!(long < short * 40, "300: {short:?}, 3000: {long:?}");
+        let (short, long) = (takes(short, 10), takes(long, 1));
+        assert!(long < short * 4, "ten short: {short:?}, one long: {long:?}");
     }
 }
 
