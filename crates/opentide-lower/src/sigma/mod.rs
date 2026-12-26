@@ -202,6 +202,7 @@ fn key(text: &str) -> String {
 type Id = usize;
 
 /// The documents of the file and its context.
+#[verus_verify(external_body)]
 struct Rules<'r> {
     dialect: Regex,
     filters: &'r [Added<'r>],
@@ -216,6 +217,15 @@ struct Rules<'r> {
     /// The rules of the file that were lowered.
     used: HashSet<Id>,
 }
+
+verus! {
+
+impl Rules<'_> {
+    /// The rules that a correlation may name, as its meaning has them.
+    pub uninterp spec fn said(self) -> correlated::Rules;
+}
+
+} // verus!
 
 impl<'r> Rules<'r> {
     // unproved(pending #5248): correlations, whose plans have no contract yet
@@ -390,7 +400,12 @@ impl<'r> Rules<'r> {
     }
 
     /// Whether what a correlation names is a rule that has rows of single events.
-    // unproved(pending #5248): correlations, whose plans have no contract yet
+    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            r == ((self.said().find)(word.text@) matches Some(n) && (self.said().correlation)(n)
+                is Some),
+    )]
     fn is_correlation(&self, word: &Word) -> bool {
         self.find(&word.text)
             .and_then(|n| self.document(n))
@@ -398,7 +413,16 @@ impl<'r> Rules<'r> {
     }
 
     /// The correlation that a name is of.
-    // unproved(pending #5248): correlations, whose plans have no contract yet
+    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            match r {
+                Some(of) => (self.said().find)(word.text@) matches Some(n) && (
+                self.said().correlation)(n) == Some(*of),
+                None => (self.said().find)(word.text@) matches Some(n) ==> (
+                self.said().correlation)(n) is None,
+            },
+    )]
     fn correlation(&self, word: &Word) -> Option<&'r rule::Correlation> {
         let (document, _) = self.document(self.find(&word.text)?)?;
         match &document.what {
@@ -408,7 +432,11 @@ impl<'r> Rules<'r> {
     }
 
     /// Whether two names are of one rule.
-    // unproved(pending #5248): correlations, whose plans have no contract yet
+    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            r == correlated::one_rule(self.said(), one@, other@),
+    )]
     fn same(&self, one: &str, other: &str) -> bool {
         one == other || self.find(one).is_some_and(|n| Some(n) == self.find(other))
     }

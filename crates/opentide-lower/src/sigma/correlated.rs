@@ -606,7 +606,7 @@ pub open spec fn finds_near(
 /// Whether a condition on how many of `n` rules match holds for all of them and for no smaller
 /// number, which says what leaving it out does.
 pub open spec fn wants_all(condition: Threshold, n: int) -> bool {
-    &&& condition.compare@.len() > 0
+    &&& is_compared(condition)
     &&& meets_all(Value::Int(n), condition)
     &&& forall|k: int| 1 <= k < n ==> !#[trigger] meets_all(Value::Int(k), condition)
 }
