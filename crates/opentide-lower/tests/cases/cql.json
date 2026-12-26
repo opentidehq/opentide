@@ -16546,5 +16546,29 @@
   "ids": [
    "a"
   ]
+ },
+ {
+  "name": "a function writes the field it names, also where the engine has a column of that name",
+  "query": "lower(field=a, as=\"$time\") | \"$time\"=abc",
+  "covers": [
+   "function::lower"
+  ],
+  "says": "hand",
+  "source": "no page keeps a name for the engine; https://library.humio.com/crowdstrike-query-language/functions-lower.html",
+  "events": [
+   {
+    "fields": {
+     "a": "ABC"
+    }
+   },
+   {
+    "fields": {
+     "a": "x"
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ]
  }
 ]

@@ -353,6 +353,19 @@ fn boxes(name: &str, queries: &[(&str, bool)]) {
     }
 }
 
+/// A box writes the column of its field: `$time` as the query writes it is not the
+/// engine's own `$time`. One that would write a part of an array, which is one
+/// column, may give any rows.
+#[test]
+fn a_box_writes_the_columns_of_its_fields() {
+    let own = module(r#"base64Encode(field=f, as="$time")"#);
+    assert!(own.contains(r#""sets":["$$time"]"#), "{own}");
+    let element = module(r#"splitString(field=m, by=",", as=a) | base64Encode(field=f, as="a[0]")"#);
+    assert!(element.contains(r#""rows":"any""#), "{element}");
+    let beside = module(r#"splitString(field=m, by=",", as=a) | base64Encode(field=f, as=b)"#);
+    assert!(beside.contains(r#""rows":"each""#), "{beside}");
+}
+
 /// An argument that changes nothing the query reads is said to be left out.
 #[test]
 fn a_prefix_that_nothing_reads_is_left_out() {

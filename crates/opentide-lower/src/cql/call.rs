@@ -8,6 +8,7 @@ use opentide_cql::catalog::Function;
 use opentide_cql::reading::{Arg, Call, Called, Given, Kind};
 use opentide_mir::Kind as Is;
 
+use crate::esql::value::stored;
 use crate::form::{Argument, Boxed, Choice, Constant, From, Op, Plan, Predicate, Term, Why, under};
 use crate::profile::{Lowers, Signature};
 use crate::words::{BoxRows, Case, Truth, Wildcards};
@@ -224,7 +225,7 @@ impl Lowerer<'_> {
         };
         let value = self.at(value, at);
         flow.cols.set(&column, ty == super::expr::Ty::Num);
-        self.node(flow, at, |plan| plan.map(vec![(column, value)]));
+        self.node(flow, at, |plan| plan.map(vec![(stored(&column), value)]));
         true
     }
 
@@ -299,7 +300,7 @@ impl Lowerer<'_> {
     }
 
     /// What is known of the rows a call gives, and the columns it sets.
-    fn shape(&self, call: &Call) -> (BoxRows, Option<Vec<String>>) {
+    pub(super) fn shape(&self, call: &Call) -> (BoxRows, Option<Vec<String>>) {
         let Some(function) = call.function() else {
             return (BoxRows::Any, None);
         };
@@ -358,30 +359,6 @@ impl Lowerer<'_> {
             _ if kind("transformation") => (BoxRows::Each, None),
             _ => (BoxRows::Any, None),
         }
-    }
-
-    /// A stage that is a box of a call.
-    pub(super) fn box_call(&mut self, call: &Call, flow: &mut Flow, at: ByteSpan) {
-        let of = self.signature_box(call, Why::Unsupported, &flow.cols);
-        let (rows, sets) = self.shape(call);
-        if matches!(rows, BoxRows::Any) {
-            self.boxed_step(flow, at, of, rows);
-        } else {
-            if sets.is_none() {
-                flow.cols.unknown();
-            }
-            for column in sets.iter().flatten() {
-                flow.cols.set(column, false);
-            }
-            self.node(flow, at, |plan| {
-                let plan = Plan::boxed(of, vec![plan], rows);
-                match sets {
-                    Some(sets) => plan.sets(sets),
-                    None => plan,
-                }
-            });
-        }
-        flow.aggregated |= call.function().is_some_and(|f| f.aggregate);
     }
 
     /// A call as a value, or its box.

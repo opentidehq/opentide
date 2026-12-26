@@ -61,13 +61,12 @@ use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
-use crate::form::{Aggregate, Argument, Boxed, From, Json, Limit, Plan, Predicate, Term, Why};
+use crate::form::{Aggregate, From, Json, Limit, Plan, Predicate, Term, Why};
 use crate::profile::{Profile, Wrong};
 use crate::seal::Connective;
 use crate::session::{Lowered, Refused, Session};
 #[cfg(verus_keep_ghost)]
 use crate::told::plans;
-use crate::words::BoxRows;
 
 use names::Names;
 pub use saved::Definitions;
@@ -615,20 +614,39 @@ impl Columns {
     }
 }
 
+#[verus_verify]
 impl Columns {
     /// The rows stand in no order from here on.
+    #[verus_spec(
+        ensures
+            final(self).layout() == old(self).layout(),
+            final(self).kept() == (old(self).kept().0, Seq::<flow::ways::Way>::empty(), false),
+    )]
     fn unsorted(&mut self) {
         self.sorted.clear();
         self.lost = false;
+        proof! { assert(self.kept().1 =~= Seq::empty()); }
     }
 
     /// Any column may hold anything from here on.
+    #[verus_spec(
+        ensures
+            final(self).layout() == flow::boxes::unknown_of(old(self).layout()),
+            final(self).kept() == (
+                Set::<Seq<char>>::empty(),
+                old(self).kept().1,
+                old(self).kept().2,
+            ),
+    )]
     fn unknown(&mut self) {
         self.numbers = Names::new();
         self.lists = Names::new();
         self.present = Names::new();
+        proof! { assert(columns_of(Set::<Seq<char>>::empty()) =~= Set::empty()); }
     }
+}
 
+impl Columns {
     /// Whether a name can be written: it is no element of an array that is one
     /// column, and not that array, whose elements would then be lost.
     fn free(&self, name: &str) -> bool {
@@ -892,27 +910,6 @@ impl<'q> Lowerer<'q> {
             Stage::Saved => self.saved_step(at, flow),
             Stage::Link(..) => self.opaque(flow, at, "link", Why::Unsupported),
             Stage::Deep | Stage::Broken => self.opaque(flow, at, "stage", Why::Unsupported),
-        }
-    }
-
-    /// A stage of which only the text is known.
-    fn opaque(&mut self, flow: &mut Flow, at: ByteSpan, name: &str, why: Why) {
-        let text = self.query.get(at.start..at.end).unwrap_or_default();
-        let of = Boxed::new(name, why, vec![Argument::Of(Term::text(text))]);
-        self.boxed_step(flow, at, of, BoxRows::Any);
-    }
-
-    /// A stage that is a box.
-    fn boxed_step(&mut self, flow: &mut Flow, at: ByteSpan, of: Boxed, rows: BoxRows) {
-        if matches!(rows, BoxRows::Any) {
-            self.everything(&flow.cols);
-        }
-        self.node(flow, at, |plan| Plan::boxed(of, vec![plan], rows));
-        flow.cols.unknown();
-        flow.cols.unsorted();
-        flow.cols.changed = true;
-        if flow.cols.event == Event::Row {
-            flow.cols.event = Event::Lost;
         }
     }
 

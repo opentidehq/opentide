@@ -9,11 +9,11 @@
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::alike::lemma_word;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::equation::box_is;
-#[cfg(verus_keep_ghost)]
 use opentide_semantics::env::{
     Ask, Fate, Reply, Scope, Stop, Table, Tuple, each, each_row, is_order,
 };
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::equation::box_is;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::json as formal;
 #[cfg(verus_keep_ghost)]
@@ -40,7 +40,7 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use crate::form::{Argument, Boxed, Plan, Value as Part};
 #[cfg(verus_keep_ghost)]
-use crate::made::nodes::{box_node_says, is_node, lemma_box_says};
+use crate::made::nodes::{adds, box_node_says, is_node, lemma_box_says};
 #[cfg(verus_keep_ghost)]
 use crate::made::{arguments_say, box_says, each as listed_json, says_plan, says_term};
 #[cfg(verus_keep_ghost)]
@@ -185,6 +185,54 @@ pub proof fn lemma_box_node(
         if let Some(of) = sets {
             lemma_names(of);
         }
+    }
+}
+
+/// What the node of a box is read as, with and without the columns it may write.
+pub proof fn lemma_written_box(
+    node: formal::Json,
+    bare: formal::Json,
+    of: Boxed,
+    input: Plan,
+    rows: BoxRows,
+    sets: Option<Seq<String>>,
+)
+    requires
+        is_node(
+            bare,
+            "box"@,
+            of.says().insert(1, ("inputs"@, listed_json(seq![input]))).push(
+                ("rows"@, rows.formal()),
+            ),
+        ),
+        sets matches Some(names) ==> adds(bare, node, seq![("sets"@, listed_json(names))]),
+        sets is None ==> node == bare,
+    ensures
+        forall|p: means::Plan| #[trigger]
+            says_plan(node, p) ==> reads_box(p, of, input.formal(), rows, texts(sets)),
+{
+    let members = of.says().insert(1, ("inputs"@, listed_json(seq![input]))).push(
+        ("rows"@, rows.formal()),
+    );
+    match sets {
+        Some(names) => {
+            assert(is_node(node, "box"@, members + seq![("sets"@, listed_json(names))]));
+            assert(box_members(of, input, rows, sets) =~= members + seq![
+                ("sets"@, listed_json(names)),
+            ]);
+        },
+        None => {
+            assert(box_members(of, input, rows, sets) =~= members);
+        },
+    }
+    assert forall|p: means::Plan| #[trigger] says_plan(node, p) implies reads_box(
+        p,
+        of,
+        input.formal(),
+        rows,
+        texts(sets),
+    ) by {
+        lemma_box_node(node, of, input, rows, sets, p);
     }
 }
 
@@ -899,10 +947,10 @@ proof fn lemma_one_input(w: World, inputs: Seq<means::Plan>, at: Scope, found: T
         tables(w, inputs, at) == Ok::<Seq<Table>, Stop>(seq![found]),
 {
     reveal(tables);
-    assert forall|f: spec_fn(int) -> Fate<Table>| f(0) == Ok::<Table, Stop>(found) implies #[trigger] each(
-        1,
-        f,
-    ) == Ok::<Seq<Table>, Stop>(seq![found]) by {
+    assert forall|f: spec_fn(int) -> Fate<Table>|
+        f(0) == Ok::<Table, Stop>(found) implies #[trigger] each(1, f) == Ok::<Seq<Table>, Stop>(
+        seq![found],
+    ) by {
         lemma_each(1, f);
         assert(each(1, f)->Ok_0 =~= seq![found]);
     }
@@ -1007,14 +1055,7 @@ proof fn lemma_answered_each(
 }
 
 /// Rows that a box answers all at once are any events at all.
-proof fn lemma_sits_any(
-    g: Ground,
-    s: Shape,
-    t: Shape,
-    may: May,
-    rows: Table,
-    out: Table,
-)
+proof fn lemma_sits_any(g: Ground, s: Shape, t: Shape, may: May, rows: Table, out: Table)
     requires
         sits(g, s, may, rows),
         forall|a: Record, b: Record| #[trigger] (t.by)(g, a, b),
@@ -1073,9 +1114,11 @@ pub proof fn lemma_box_any(
 {
     reveal(table_of);
     assert forall|w: World, p: means::Plan, at: Scope|
-        has_plans(w, names) && #[trigger] says_plan(j, p) implies (#[trigger] table(w, p, at) matches Ok(
-        rows,
-    ) && sits(ground(w), t, behind(may, any_events()), rows)) by {
+        has_plans(w, names) && #[trigger] says_plan(j, p) implies (#[trigger] table(
+        w,
+        p,
+        at,
+    ) matches Ok(rows) && sits(ground(w), t, behind(may, any_events()), rows)) by {
         let g = ground(w);
         assert(vendors(g));
         assert(reads_box(p, of, input, BoxRows::Any, sets));
@@ -1151,9 +1194,11 @@ pub proof fn lemma_box_rows(
 {
     reveal(table_of);
     assert forall|w: World, p: means::Plan, at: Scope|
-        has_plans(w, names) && #[trigger] says_plan(j, p) implies (#[trigger] table(w, p, at) matches Ok(
-        rows,
-    ) && sits(ground(w), t, behind(may, left_open(kind, fields)), rows)) by {
+        has_plans(w, names) && #[trigger] says_plan(j, p) implies (#[trigger] table(
+        w,
+        p,
+        at,
+    ) matches Ok(rows) && sits(ground(w), t, behind(may, left_open(kind, fields)), rows)) by {
         let g = ground(w);
         assert(vendors(g));
         assert(reads_box(p, of, input, kind, sets));
@@ -1174,10 +1219,7 @@ pub proof fn lemma_box_rows(
                 &&& arguments(w, call.args, here) matches Ok(args) && (g.env.boxes)(
                     Ask { call, args, inputs: of_inputs, site: here.site },
                 ) is Gives
-                &&& out[i] == (Tuple {
-                    row: over(found[i].row, added(said(i), sets)),
-                    ..found[i]
-                })
+                &&& out[i] == (Tuple { row: over(found[i].row, added(said(i), sets)), ..found[i] })
                 &&& stay(i) == !(said(i) is Missing && kind is Some)
             } by {
                 let here = own_at.on(i as nat, found[i].row);
@@ -1282,7 +1324,11 @@ pub proof fn lemma_box_rows(
                     left_open(kind, fields),
                 )(g, after) by {
                     assert forall|x: Event, z: Event, y: Event|
-                        alike(z, x) && #[trigger] does(g, x, y) implies #[trigger] does(g, z, y) by {
+                        alike(z, x) && #[trigger] does(g, x, y) implies #[trigger] does(
+                        g,
+                        z,
+                        y,
+                    ) by {
                         if fields is Some {
                             assert forall|name: Text|
                                 name.len() > 0 && !fields->0.contains(name) implies #[trigger] y(
@@ -1305,6 +1351,35 @@ pub proof fn lemma_box_rows(
             }
         }
     }
+}
+
+// ---- Behind a box
+/// Without a key every row may stand before every other.
+pub(in crate::cql) proof fn lemma_no_keys()
+    ensures
+        forall|g: Ground, a: Record, b: Record| #[trigger] by_keys(Seq::empty(), false)(g, a, b),
+{
+}
+
+/// A row of fields alone is sound where no column is said to hold a number.
+pub proof fn lemma_fields_alone(g: Ground, query: Text, cols: Layout, row: Record)
+    requires
+        a_row(row),
+        cols.elements == Map::<Text, Text>::empty(),
+        cols.numbers == Set::<Text>::empty(),
+    ensures
+        sound(g, query, cols, row),
+{
+    assert forall|c: Text|
+        flat(#[trigger] value_at(row, c)) && (own(c) ==> value_at(row, c) is Missing) by {
+        if holds(row, c) {
+            lemma_place_of(row, c);
+            assert(!own(row[place(row, c)].0) && flat(row[place(row, c)].1));
+        }
+    }
+    lemma_seen(g, query, cols, row);
+    reveal_strlit("$id");
+    assert(own("$id"@));
 }
 
 } // verus!
