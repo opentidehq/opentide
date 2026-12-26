@@ -12,7 +12,7 @@ use opentide_core::ByteSpan;
 use opentide_mir::json;
 use opentide_mir::{Checked, Kind as Is, Problem};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::canonical::get;
+use opentide_semantics::canonical::{get, member};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::json as formal;
 use vstd::prelude::*;
@@ -20,8 +20,14 @@ use vstd::prelude::*;
 use crate::alert::Alert;
 use crate::form::{Argument, Boxed, Json, Limit, Plan, Value, Via, Why, copy, list, object, text};
 #[cfg(verus_keep_ghost)]
-use crate::made::{lemma_json, lemma_module, lemma_there, members_of, module_says, written};
+use crate::made::{
+    cut_members, cuts_of, each, lemma_absent, lemma_after, lemma_cuts_names, lemma_json,
+    lemma_module, lemma_module_cuts, lemma_module_once, lemma_there, listed, members_of,
+    module_says, nodes::is_node, written,
+};
 use crate::mend::mended;
+#[cfg(verus_keep_ghost)]
+use crate::pattern::views;
 use crate::profile::Profile;
 use crate::seal::{Broken, Connective, Guide, Outline, Shape, seal};
 use crate::unread::boxing;
@@ -31,6 +37,7 @@ use crate::words::BoxRows;
 
 /// How deep a plan may nest before the rest of it gets a plan of its own. A
 /// module may nest 64 deep, and an expression needs most of that.
+#[verus_verify]
 const DEEP: usize = 16;
 
 /// What a lowering leaves out of its module, and why that changes no alert.
@@ -142,24 +149,25 @@ pub struct Expansions {
     outside: Vec<Option<ByteSpan>>,
 }
 
+#[verus_verify]
 impl<'q> Session<'q> {
-    /// One for a query.
-    #[must_use]
-    pub fn new(profile: &'static Profile, text: &'q str) -> Self {
-        Self {
-            profile,
-            text,
-            plans: Vec::new(),
-            once: Vec::new(),
-            context: Vec::new(),
-            bounds: Vec::new(),
-            tokenizers: Vec::new(),
-            left_out: Vec::new(),
-            alert: None,
-            outline: Outline::default(),
-            via: Vec::new(),
-            outside: Vec::new(),
-            parts: 0,
+    /// What this language calls a word, by a name of its own. The first pattern
+    /// of a name stays.
+    #[verus_spec(
+        ensures
+            final(self).cuts() == if old(self).cuts().contains_key(name@) {
+                old(self).cuts()
+            } else {
+                old(self).cuts().insert(name@, pattern@)
+            },
+            final(self).named() == old(self).named(),
+            final(self).set_aside() == old(self).set_aside(),
+            final(self).call() == old(self).call(),
+    )]
+    pub fn tokenizer(&mut self, name: &str, pattern: &str) {
+        if !declares(&self.tokenizers, name) {
+            self.tokenizers.push((name.to_owned(), pattern.to_owned()));
+            proof! { assert(self.tokenizers@.drop_last() =~= old(self).tokenizers@); }
         }
     }
 
@@ -169,29 +177,9 @@ impl<'q> Session<'q> {
     pub fn written(&self, at: ByteSpan) -> &'q str {
         self.text.get(at.start..at.end).unwrap_or_default()
     }
+}
 
-    /// What is made from here to [`Self::leave`] is what a name stands for.
-    /// `definition` is `query`, or the name the context gives where the
-    /// definition is from.
-    pub fn enter(&mut self, name: &str, call: ByteSpan, definition: &str) {
-        self.via.push(Via {
-            name: name.to_owned(),
-            at: Some(self.place(call)),
-            definition: definition.to_owned(),
-        });
-        self.outside.push(match self.outside() {
-            Some(at) => Some(at),
-            None if definition == "query" => None,
-            None => Some(call),
-        });
-    }
-
-    /// The end of what the last [`Self::enter`] began.
-    pub fn leave(&mut self) {
-        self.via.pop();
-        self.outside.pop();
-    }
-
+impl Session<'_> {
     /// What is made from here to [`Self::step_in`] is in the first `depth` of
     /// these expansions only: a definition that several places read is made at
     /// the first of them, and is not that place's.
@@ -215,41 +203,42 @@ impl<'q> Session<'q> {
         self.via.len()
     }
 
-    /// The query has a connective, over these parts. Said from the tree, before
-    /// anything is made of it.
-    pub fn connective(&mut self, at: ByteSpan, what: Connective, of: &[ByteSpan]) {
-        self.outline.shapes.push(Shape {
-            at: (at.start, at.end),
-            what,
-            of: of.iter().map(|at| (at.start, at.end)).collect(),
-        });
-    }
-
     /// The query has a stage. Said from the tree too.
     pub fn stage(&mut self, at: ByteSpan) {
         self.outline.stages.push((at.start, at.end));
     }
+}
 
+#[verus_verify]
+impl Session<'_> {
     /// A part of the query that its module does not have, and why.
+    #[verus_spec(
+        ensures
+            final(self).named() == old(self).named(),
+            final(self).alone() == old(self).alone(),
+            final(self).cuts() == old(self).cuts(),
+            final(self).call() == old(self).call(),
+    )]
     pub fn leave_out(&mut self, at: ByteSpan, because: &'static str) {
         if self.outside().is_some() {
             return;
         }
-        let one = LeftOut { at, because };
-        if !self.left_out.contains(&one) {
-            self.outline.aside.push((at.start, at.end));
-            self.left_out.push(one);
-        }
-    }
-
-    /// The lowering read something of the context: `column_type::T.Account`.
-    pub fn used(&mut self, name: String) {
-        if !self.context.contains(&name) {
-            self.context.push(name);
-        }
+        set_one_aside(
+            &mut self.left_out,
+            &mut self.outline,
+            LeftOut { at, because },
+        );
     }
 
     /// A limit that no node can state.
+    #[verus_spec(
+        ensures
+            final(self).named() == old(self).named(),
+            final(self).alone() == old(self).alone(),
+            final(self).cuts() == old(self).cuts(),
+            final(self).set_aside() == old(self).set_aside(),
+            final(self).call() == old(self).call(),
+    )]
     pub fn bound(&mut self, name: &str, max: Limit<u32>, reason: &str) {
         self.bounds.push(object(vec![
             ("name", text(name)),
@@ -258,45 +247,216 @@ impl<'q> Session<'q> {
         ]));
     }
 
-    /// What this language calls a word, by a name of its own.
-    pub fn tokenizer(&mut self, name: &str, pattern: &str) {
-        if !self.tokenizers.iter().any(|(n, _)| n == name) {
-            self.tokenizers.push((name.to_owned(), pattern.to_owned()));
-        }
-    }
-
     /// A plan with a name, which others refer to. `once` says that it is
     /// evaluated once, however many do.
+    #[verus_spec(r =>
+        ensures
+            final(self).named() == old(self).named().push((name@, plan.formal())),
+            final(self).alone() == if once {
+                old(self).alone().push(name@)
+            } else {
+                old(self).alone()
+            },
+            refers(r.formal(), name@),
+            final(self).cuts() == old(self).cuts(),
+            final(self).set_aside() == old(self).set_aside(),
+            final(self).call() == old(self).call(),
+    )]
     pub fn plan(&mut self, name: &str, plan: Plan, once: bool) -> Plan {
         self.plans.push((name.to_owned(), plan.json()));
+        proof! { assert(members_of(self.plans@) =~= old(self).named().push((name@, plan.formal()))); }
         if once {
             self.once.push(name.to_owned());
+            proof! { assert(self.alone() =~= old(self).alone().push(name@)); }
         }
         Plan::named(name)
     }
 
     /// Whether a plan has this name.
     #[must_use]
+    #[verus_spec(r => ensures r == is_named(self.named(), name@))]
     pub fn has_plan(&self, name: &str) -> bool {
-        self.plans.iter().any(|(n, _)| n == name)
+        let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= self.plans@.len(),
+                forall|k: int| 0 <= k < i ==> (#[trigger] self.named()[k]).0 != name@,
+            decreases self.plans@.len() - i,
+        ))]
+        while i < self.plans.len() {
+            if self.plans[i].0.as_str() == name {
+                proof! { assert(self.named()[i as int].0 == name@); }
+                return true;
+            }
+            i += 1;
+        }
+        false
+    }
+
+    /// The plans that have a name, as they are drafted.
+    pub(crate) fn drafts(&self) -> impl Iterator<Item = &Json> {
+        self.plans.iter().map(|(_, plan)| plan)
     }
 
     /// The same plan, or, when it nests too deep for more, a reference to it as
     /// one with a name. Called after each stage.
+    #[verus_spec(r =>
+        ensures
+            final(self).alone() == old(self).alone(),
+            r == plan && final(self).named() == old(self).named() || exists|name: Seq<char>|
+                !is_named(old(self).named(), name) && final(self).named() == old(self).named().push(
+                    (name, plan.formal()),
+                ) && #[trigger] refers(r.formal(), name),
+            final(self).cuts() == old(self).cuts(),
+            final(self).set_aside() == old(self).set_aside(),
+            final(self).call() == old(self).call(),
+    )]
     pub fn eased(&mut self, plan: Plan) -> Plan {
         if inputs(plan.draft()) < DEEP {
             return plan;
         }
-        self.parts += 1;
-        let name = format!("part::{}", self.parts);
+        self.parts = self.parts.saturating_add(1);
+        let name = part_name(self.parts);
+        if self.has_plan(&name) {
+            return plan;
+        }
         self.plan(&name, plan, false)
     }
 
     /// The rule around the query: when it runs, and what its rows raise. A query
     /// of its own has none.
+    #[verus_spec(
+        ensures
+            final(self).named() == old(self).named(),
+            final(self).alone() == old(self).alone(),
+            final(self).cuts() == old(self).cuts(),
+            final(self).set_aside() == old(self).set_aside(),
+            final(self).call() == old(self).call(),
+    )]
     pub fn alert(&mut self, alert: Alert) {
         self.alert = Some(alert);
     }
+}
+
+#[verus_verify]
+impl<'q> Session<'q> {
+    /// One for a query.
+    #[must_use]
+    #[verus_spec(r =>
+        ensures
+            r.named().len() == 0,
+            r.alone().len() == 0,
+            r.set_aside().len() == 0,
+            r.cuts() == Map::<Seq<char>, Seq<char>>::empty(),
+    )]
+    pub fn new(profile: &'static Profile, text: &'q str) -> Self {
+        Self {
+            profile,
+            text,
+            plans: Vec::new(),
+            once: Vec::new(),
+            context: Vec::new(),
+            bounds: Vec::new(),
+            tokenizers: Vec::new(),
+            left_out: Vec::new(),
+            alert: None,
+            outline: Outline {
+                shapes: Vec::new(),
+                stages: Vec::new(),
+                aside: Vec::new(),
+            },
+            via: Vec::new(),
+            outside: Vec::new(),
+            parts: 0,
+        }
+    }
+
+    /// What is made from here to [`Self::leave`] is what a name stands for.
+    /// `definition` is `query`, or the name the context gives where the
+    /// definition is from.
+    #[verus_spec(
+        ensures
+            final(self).keeps(*old(self)),
+    )]
+    pub fn enter(&mut self, name: &str, call: ByteSpan, definition: &str) {
+        self.via.push(Via {
+            name: name.to_owned(),
+            at: Some(self.place(call)),
+            definition: definition.to_owned(),
+        });
+        self.outside.push(match self.outside() {
+            Some(at) => Some(at),
+            None if definition == "query" => None,
+            None => Some(call),
+        });
+    }
+
+    /// The end of what the last [`Self::enter`] began.
+    #[verus_spec(
+        ensures
+            final(self).keeps(*old(self)),
+    )]
+    pub fn leave(&mut self) {
+        self.via.pop();
+        self.outside.pop();
+    }
+
+    /// The query has a connective, over these parts. Said from the tree, before
+    /// anything is made of it.
+    #[verus_spec(
+        ensures
+            final(self).keeps(*old(self)),
+    )]
+    pub fn connective(&mut self, at: ByteSpan, what: Connective, of: &[ByteSpan]) {
+        let mut parts = Vec::with_capacity(of.len());
+        #[cfg_attr(verus_keep_ghost, verus_spec(iter =>
+            invariant
+                self.keeps(*old(self)),
+        ))]
+        for part in of {
+            parts.push((part.start, part.end));
+        }
+        self.outline.shapes.push(Shape {
+            at: (at.start, at.end),
+            what,
+            of: parts,
+        });
+    }
+
+    /// The lowering read something of the context: `column_type::T.Account`.
+    #[verus_spec(
+        ensures
+            final(self).keeps(*old(self)),
+            final(self).call() == old(self).call(),
+    )]
+    pub fn used(&mut self, name: String) {
+        if !is_among(&self.context, &name) {
+            self.context.push(name);
+        }
+    }
+}
+
+/// Whether a name is one of these.
+#[verus_spec(r =>
+    ensures
+        r == views(all@).contains(name@),
+)]
+pub(crate) fn is_among(all: &[String], name: &str) -> bool {
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= all@.len(),
+            forall|k: int| 0 <= k < i ==> (#[trigger] all@[k])@ != name@,
+        decreases all@.len() - i
+    ))]
+    while i < all.len() {
+        if all[i].as_str() == name {
+            proof! { assert(views(all@)[i as int] == name@); }
+            return true;
+        }
+        i += 1;
+    }
+    false
 }
 
 #[verus_verify]
@@ -359,9 +519,28 @@ pub closed spec fn call(self) -> Option<ByteSpan> {
     }
 }
 
+/// The words it has names for so far, as a module's tokenizers.
+pub closed spec fn cuts(self) -> Map<Seq<char>, Seq<char>> {
+    cuts_of(self.tokenizers@)
+}
+
 /// The plans it has names for so far, as the definition has them.
 pub closed spec fn named(self) -> Seq<(Seq<char>, formal::Json)> {
     members_of(self.plans@)
+}
+
+/// The names of those that are evaluated once, however many refer to them.
+pub closed spec fn alone(self) -> Seq<Seq<char>> {
+    self.once@.map_values(|one: String| one@)
+}
+
+/// Whether it has the plans of another, and says the rest that a module has of its
+/// query as that did.
+pub open spec fn keeps(self, of: Self) -> bool {
+    &&& self.named() == of.named()
+    &&& self.alone() == of.alone()
+    &&& self.cuts() == of.cuts()
+    &&& self.set_aside() == of.set_aside()
 }
 
 } // verus!
@@ -383,6 +562,8 @@ pub closed spec fn named(self) -> Seq<(Seq<char>, formal::Json)> {
                 self.named().push(("main"@, main.formal())),
             ),
             r matches Ok(it) ==> it.as_drafted ==> it.left_out@ == self.set_aside(),
+            r matches Ok(it) ==> it.as_drafted ==> it.module@.tokenizers == self.cuts(),
+            r matches Ok(it) ==> it.as_drafted ==> it.module@.once == self.alone().to_set(),
     )]
     pub fn finish_boxing(self, main: Plan) -> Result<Lowered, Refused> {
         let mut unread = Vec::new();
@@ -436,6 +617,8 @@ pub closed spec fn named(self) -> Seq<(Seq<char>, formal::Json)> {
                 self.named().push(("main"@, main.formal())),
             ),
             r matches Ok(it) ==> it.as_drafted ==> it.left_out@ == self.set_aside(),
+            r matches Ok(it) ==> it.as_drafted ==> it.module@.tokenizers == self.cuts(),
+            r matches Ok(it) ==> it.as_drafted ==> it.module@.once == self.alone().to_set(),
     )]
     pub fn finish(self, main: Plan) -> Result<Lowered, Refused> {
         let mut plans = self.plans;
@@ -450,8 +633,31 @@ pub closed spec fn named(self) -> Seq<(Seq<char>, formal::Json)> {
         if !self.bounds.is_empty() {
             more.push(("bounds", list(self.bounds)));
         }
+        proof_decl! { let ghost rest = written(more@); }
         if !self.tokenizers.is_empty() {
             more.push(("tokenizers", patterns(&self.tokenizers)));
+        }
+        proof! {
+            reveal_strlit("once");
+            reveal_strlit("context");
+            let alone = "once"@;
+            assert forall|i: int| 1 <= i < more@.len() implies (#[trigger] written(more@)[i]).0 != alone by {}
+            if self.once@.len() == 0 {
+                lemma_absent(written(more@));
+            } else {
+                lemma_there(written(more@), 0);
+            }
+            reveal_strlit("context");
+            reveal_strlit("bounds");
+            reveal_strlit("tokenizers");
+            let key = "tokenizers"@;
+            assert forall|i: int| 0 <= i < rest.len() implies (#[trigger] rest[i]).0 != key by {}
+            if self.tokenizers@.len() == 0 {
+                assert(written(more@) =~= rest);
+                lemma_absent(rest);
+            } else {
+                lemma_there(written(more@), more@.len() - 1);
+            }
         }
         let draft = assembled(self.profile, plans, raised(self.alert), more);
         let guide = Guide::of(&draft, &self.outline);
@@ -461,6 +667,8 @@ pub closed spec fn named(self) -> Seq<(Seq<char>, formal::Json)> {
                 proof! {
                     assert(members_of(plans@) =~= self.named().push(("main"@, main.formal())));
                     lemma_module(module.form(), members_of(plans@), module@);
+                    lemma_module_cuts(module.form(), self.tokenizers@, module@);
+                    lemma_module_once(module.form(), self.once@, module@);
                 }
                 Ok(Lowered {
                     module,
@@ -516,6 +724,8 @@ fn redrawn(
         forall|i: int| 0 <= i < more@.len() ==> (#[trigger] more@[i]).0@ != "plans"@,
     ensures
         get(json(r), "plans"@) == Some(formal::Json::Object(members_of(plans@))),
+        get(json(r), "tokenizers"@) == member(written(more@), "tokenizers"@),
+        get(json(r), "once"@) == member(written(more@), "once"@),
 )]
 fn assembled(
     profile: &Profile,
@@ -564,6 +774,21 @@ fn assembled(
             }
         }
         lemma_there(all, 3);
+        reveal_strlit("mir");
+        reveal_strlit("language");
+        reveal_strlit("profile");
+        reveal_strlit("tokenizers");
+        assert forall|i: int| 0 <= i < first.len() implies (#[trigger] first[i]).0
+            != "tokenizers"@ by {
+            assert(i == 0 || i == 1 || i == 2 || i == 3 || i == 4);
+        }
+        lemma_after(first, written(more@), "tokenizers"@);
+        reveal_strlit("once");
+        assert forall|i: int| 0 <= i < first.len() implies (#[trigger] first[i]).0
+            != "once"@ by {
+            assert(i == 0 || i == 1 || i == 2 || i == 3 || i == 4);
+        }
+        lemma_after(first, written(more@), "once"@);
     }
     object(of)
 }
@@ -575,6 +800,16 @@ verus! {
 #[verifier::external_type_specification]
 #[verifier::external_body]
 pub struct ExAlert(Alert);
+
+/// Whether one of some plans has a name.
+pub open spec fn is_named(plans: Seq<(Seq<char>, formal::Json)>, name: Seq<char>) -> bool {
+    exists|i: int| 0 <= i < plans.len() && (#[trigger] plans[i]).0 == name
+}
+
+/// Whether a written plan is a reference to the one of this name.
+pub open spec fn refers(j: formal::Json, name: Seq<char>) -> bool {
+    is_node(j, "ref"@, seq![("plan"@, formal::Json::Str(name))])
+}
 
 } // verus!
 
@@ -590,28 +825,96 @@ fn raised(alert: Option<Alert>) -> Json {
     )
 }
 
-#[verus_spec]
+#[verus_spec(r => ensures json(r) == each(of@))]
 fn names(of: &[String]) -> Json {
     let mut all = Vec::with_capacity(of.len());
-    #[cfg_attr(verus_keep_ghost, verus_spec())]
-    for one in of {
-        all.push(text(one));
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= of@.len(),
+            all@.len() == i,
+            forall|k: int| 0 <= k < all@.len() ==> json(#[trigger] all@[k]) == formal::Json::Str(of@[k]@),
+        decreases of@.len() - i,
+    ))]
+    while i < of.len() {
+        all.push(text(of[i].as_str()));
+        i += 1;
     }
+    proof! { assert(listed(all@)->List_0 =~= each(of@)->List_0); }
     list(all)
 }
 
-/// Names, each with its pattern.
-#[verus_spec]
-fn patterns(of: &[(String, String)]) -> Json {
-    let mut all = Vec::with_capacity(of.len());
-    #[cfg_attr(verus_keep_ghost, verus_spec())]
-    for (name, pattern) in of {
-        all.push((name.as_str(), text(pattern)));
+/// Lists a part that the module does not have, where it is not listed yet, and tells
+/// the outline.
+// unproved(no-promise): what the session says it left out is for a person and for
+// `seal`, which holds the module to it
+#[verus_verify(external_body)]
+fn set_one_aside(all: &mut Vec<LeftOut>, outline: &mut Outline, one: LeftOut) {
+    if !all.contains(&one) {
+        outline.aside.push((one.at.start, one.at.end));
+        all.push(one);
     }
+}
+
+/// The name of a part that a plan was too deep for.
+// unproved(no-promise): a name that nothing else has, which `Session::eased` asks
+#[verus_verify(external_body)]
+fn part_name(of: usize) -> String {
+    format!("part::{of}")
+}
+
+/// Names, each with its pattern.
+#[verus_spec(r =>
+    ensures
+        json(r) == formal::Json::Object(cut_members(of@)),
+)]
+fn patterns(of: &[(String, String)]) -> Json {
+    let mut all: Vec<(&str, Json)> = Vec::with_capacity(of.len());
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= of@.len(),
+            all@.len() == i,
+            forall|k: int| 0 <= k < all@.len() ==> (#[trigger] all@[k]).0@ == of@[k].0@
+                && json(all@[k].1) == formal::Json::Str(of@[k].1@),
+        decreases of@.len() - i,
+    ))]
+    while i < of.len() {
+        all.push((of[i].0.as_str(), text(of[i].1.as_str())));
+        i += 1;
+    }
+    proof! { assert(written(all@) =~= cut_members(of@)); }
     object(all)
 }
 
+/// Whether one of some words has this name.
+#[verus_spec(r =>
+    ensures
+        r == cuts_of(of@).contains_key(name@),
+)]
+fn declares(of: &[(String, String)], name: &str) -> bool {
+    proof! { lemma_cuts_names(of@, name@); }
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= of@.len(),
+            forall|k: int| 0 <= k < i ==> (#[trigger] of@[k]).0@ != name@,
+            cuts_of(of@).contains_key(name@) <==> exists|k: int|
+                0 <= k < of@.len() && (#[trigger] of@[k]).0@ == name@,
+        decreases of@.len() - i,
+    ))]
+    while i < of.len() {
+        if of[i].0.as_str() == name {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
 /// How many plans nest in each other, by the inputs of nodes.
+// unproved(no-promise): how deep a plan may nest before it is given a name is ours
+#[verus_verify(external_body)]
 fn inputs(plan: &Json) -> usize {
     let mut deep = 0;
     let mut level = vec![plan];
@@ -704,5 +1007,21 @@ fn said(broken: &Broken, query: &str) -> String {
         Broken::Span => "a part of the draft says it is outside the text".to_owned(),
         Broken::Shape(at) => format!("the draft does not keep `{}`", there(at)),
         Broken::Stage(at) => format!("the draft has no `{}`", there(at)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A name is declared once, with the pattern that it was first given.
+    #[test]
+    fn the_first_pattern_of_a_name_stays() {
+        let mut s = Session::new(crate::datadog::profile().unwrap(), "");
+        s.tokenizer("one", "a+");
+        s.tokenizer("two", "b+");
+        s.tokenizer("one", "c+");
+        let words = [("one", "a+"), ("two", "b+")].map(|(n, p)| (n.to_owned(), p.to_owned()));
+        assert_eq!(s.tokenizers, words);
     }
 }

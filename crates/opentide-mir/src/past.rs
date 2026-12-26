@@ -18,7 +18,7 @@ use opentide_semantics::value::Text;
 
 use crate::alike::Keys;
 #[cfg(verus_keep_ghost)]
-use crate::alike::keys_are;
+use crate::alike::{alike_by, keys_are};
 use crate::behind::Behind;
 use crate::given::Row;
 #[cfg(verus_keep_ghost)]
@@ -113,10 +113,12 @@ pub open(crate) spec fn all_rows_in(of: Seq<Found>) -> Seq<Table> {
     of.map_values(|x: Found| rows_in(x))
 }
 
-/// Whether an alert's keys are those it has in a world, with its events where
-/// `dedup` reads them.
+/// Whether an alert's keys are those it has in a world, with the key that `dedup`
+/// compares, and its events where `dedup` reads them. A run stops where an alert
+/// has no key.
 pub open(crate) spec fn is_known(of: Found, f: World, rule: means::Alert) -> bool {
     &&& keys_are(of.keys, f, rule, rows_in(of))
+    &&& alike_by(rule) is Some ==> of.keys.dedup is Some
     &&& rule.dedup matches Some(means::Dedup::SameEvents(_)) ==> of.events is Some
 }
 

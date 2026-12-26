@@ -973,10 +973,6 @@ impl P<'_> {
             lemma_scan_start(t, base, n as int, run as int, ends@, marks@);
             assert(open@ =~= Seq::<usize>::empty());
         }
-        proof! {
-            lemma_scan_start(t, base, n as int, run as int, ends@, marks@);
-            assert(open@ =~= Seq::<usize>::empty());
-        }
         #[cfg_attr(verus_keep_ghost, verus_spec(
             invariant_except_break
                 ready(*self),
@@ -1234,8 +1230,29 @@ impl P<'_> {
         } else {
             end
         };
-        // As many `)` as there are `(` before the name, and the group ends.
-        self.after_group(n).checked_sub(from - n) != Some(after)
+        // As many brackets close after it as `(` stand before the name.
+        let depth = from - n;
+        let mut k = 0usize;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                ready(*self),
+                k <= depth,
+                self@.toks.len() <= usize::MAX,
+                self@.pos + after + k <= self@.toks.len(),
+                self@.cut() || g::all_close(self@.toks, self@.pos + after, k as int),
+            ensures
+                k <= depth,
+                self@.cut() || g::all_close(self@.toks, self@.pos + after, k as int),
+                k < depth ==> self@.cut() || !g::closes(self@.toks, self@.pos + after + k),
+            decreases depth - k,
+        ))]
+        while k < depth {
+            if !matches!(self.nth(after + k), K::R_PAREN | K::R_BRACKET | K::R_BRACE) {
+                break;
+            }
+            k += 1;
+        }
+        k < depth
     }
 
     /// Whether the group content that starts at `from` reads as a list of

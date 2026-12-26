@@ -391,7 +391,12 @@ impl Lowerer<'_> {
 
     /// A call as a value, or its box.
     pub(super) fn call_value(&mut self, call: &Call, cols: &Columns) -> (Term, super::expr::Ty) {
-        if let Some(value) = self.function_value(call, cols) {
+        // `as` names the column a stage writes, also where it is the unnamed
+        // argument, as of `now()`. A value has no column, so one with a name has
+        // an argument too many, and its box has it.
+        if call.get("as").is_none()
+            && let Some(value) = self.function_value(call, cols)
+        {
             return value;
         }
         if let Some(cond) = self.call_test(call, cols)

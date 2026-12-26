@@ -15969,5 +15969,165 @@
     "dept": "it"
    }
   ]
+ },
+ {
+  "name": "a sum that does not fit is not a sum of nothing",
+  "query": "groupBy(u, function=sum(n))",
+  "covers": [
+   "function::sum"
+  ],
+  "says": "hand",
+  "source": "specs/mir.md, Nothing to read: a sum that does not fit is missing, and only a sum that read no value takes the open value of cql:sum_empty",
+  "events": [
+   {
+    "fields": {
+     "u": "a",
+     "n": "1e308"
+    }
+   },
+   {
+    "fields": {
+     "u": "a",
+     "n": "1e308"
+    }
+   },
+   {
+    "fields": {
+     "u": "b"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "u": "a"
+   },
+   {
+    "u": "b",
+    "_sum": 0
+   }
+  ],
+  "environment": {
+   "open": {
+    "cql:sum_empty": 0
+   }
+  }
+ },
+ {
+  "name": "the sum of a span without an event is that of nothing",
+  "query": "bucket(1h, function=sum(n), timezone=UTC)",
+  "covers": [
+   "function::bucket",
+   "function::sum"
+  ],
+  "says": "hand",
+  "source": "the profile: a span without an event has no value to sum, so its sum is what cql:sum_empty answers",
+  "now": "2026-01-01T03:00:00Z",
+  "window": "3h",
+  "events": [
+   {
+    "fields": {
+     "n": "1"
+    },
+    "time": "2026-01-01T00:10:00Z"
+   },
+   {
+    "fields": {
+     "n": "2"
+    },
+    "time": "2026-01-01T02:10:00Z"
+   }
+  ],
+  "environment": {
+   "open": {
+    "cql:empty_bucket": 1,
+    "cql:sum_empty": 0
+   }
+  },
+  "rows": [
+   {
+    "_bucket": 1767225600000,
+    "_sum": 1.0
+   },
+   {
+    "_bucket": 1767229200000,
+    "_sum": 0
+   },
+   {
+    "_bucket": 1767232800000,
+    "_sum": 2.0
+   }
+  ]
+ },
+ {
+  "name": "parseCsv takes a line apart at <",
+  "query": "parseCsv(field=m, columns=[a,b], delimiter=\"<\") | select([a, b])",
+  "covers": [
+   "function::parseCsv"
+  ],
+  "says": "hand",
+  "source": "the page of parseCsv(): the delimiter is one character, taken as written; https://library.humio.com/crowdstrike-query-language/functions-parsecsv.html",
+  "events": [
+   {
+    "fields": {
+     "m": "x<y>z"
+    }
+   },
+   {
+    "fields": {
+     "m": "\"p<q\"<r"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "a": "x",
+    "b": "y>z"
+   },
+   {
+    "a": "p<q",
+    "b": "r"
+   }
+  ],
+  "environment": {
+   "open": {
+    "cql:csv_quoted": 0
+   }
+  }
+ },
+ {
+  "name": "parseCsv takes a line apart at >",
+  "query": "parseCsv(field=m, columns=[a,b], delimiter=\">\") | select([a, b])",
+  "covers": [
+   "function::parseCsv"
+  ],
+  "says": "hand",
+  "source": "the page of parseCsv(): the delimiter is one character, taken as written; https://library.humio.com/crowdstrike-query-language/functions-parsecsv.html",
+  "events": [
+   {
+    "fields": {
+     "m": "x>y<z"
+    }
+   },
+   {
+    "fields": {
+     "m": "\"p>q\">r"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "a": "x",
+    "b": "y<z"
+   },
+   {
+    "a": "p>q",
+    "b": "r"
+   }
+  ],
+  "environment": {
+   "open": {
+    "cql:csv_quoted": 0
+   }
+  }
  }
 ]

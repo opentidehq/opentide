@@ -1,6 +1,10 @@
 //! Aggregates over some rows of a table (specs/mir.md, "Aggregates"), in every
 //! world and scope that these are.
 
+#[cfg(verus_keep_ghost)]
+use crate::held::{all_held, lemma_aggregate, lemma_aggregate_well, lemma_each_aggregate};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::part::{aggregate_own, aggregate_parts};
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
@@ -10,7 +14,7 @@ use opentide_semantics::env::{Env, Scope as Sees, Site, Table, each, picked, shu
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::equation::saying;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::formed::extends;
+use opentide_semantics::formed::{aggregate_well, aggregates_well, extends};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::function::sorted;
 #[cfg(verus_keep_ghost)]
@@ -63,7 +67,7 @@ use crate::value::Value;
 #[cfg(verus_keep_ghost)]
 use crate::value::{value_of, values_of};
 #[cfg(verus_keep_ghost)]
-use crate::view::{aggregate_of, aggregates_of, names_of, ordering_of, predicate_of};
+use crate::view::{aggregate_of, aggregates_of, module_of, names_of, ordering_of, predicate_of};
 
 verus! {
 
@@ -196,6 +200,7 @@ fn values_in_order(ways: &Vec<Way>, of: &Vec<Taken>) -> Vec<Value> {
 /// The rows an aggregate reads: those of which its `where` is true.
 #[verus_spec(r =>
     requires
+        all_held(*w, aggregate_own(aggregate_of(*a))),
         are_rows(rows@, table@.len() as int),
     ensures
         forall|f: World, s: Sees| #[trigger] is_here(*w, at, f, s) ==> agrees(
@@ -216,6 +221,7 @@ fn rows_read(
     rows: &Vec<usize>,
     at: Scope<'_>,
 ) -> Result<Vec<usize>, Ended> {
+    proof! { lemma_aggregate(module_of(*w.module), *a); }
     let r = match &a.condition {
         Some(p) => passing(w, p, table, rows, at),
         None => Ok(rows.clone()),
@@ -308,6 +314,7 @@ fn dealt(g: &Environment, of: &Vec<Taken>) -> Result<Vec<Taken>, Ended> {
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
     requires
+        all_held(*w, aggregate_own(aggregate_of(*a))),
         ways_are(*w, a.order, ways@),
         a.of is Some,
         are_rows(rows@, table@.len() as int),
@@ -395,6 +402,7 @@ fn in_turn(
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
     requires
+        all_held(*w, aggregate_own(aggregate_of(*a))),
         a.of is Some,
         are_rows(rows@, table@.len() as int),
     ensures
@@ -488,6 +496,8 @@ fn values_taken(
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
     requires
+        all_held(*w, aggregate_own(aggregate_of(*a))),
+        aggregate_well(aggregate_of(*a), true),
         are_rows(rows@, table@.len() as int),
     ensures
         forall|f: World, s: Sees| is_here(*w, at, f, s) ==> agrees(
@@ -563,6 +573,8 @@ fn read_exactly(
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
     requires
+        all_held(*w, aggregate_own(aggregate_of(*a))),
+        aggregate_well(aggregate_of(*a), true),
         are_rows(rows@, table@.len() as int),
     ensures
         forall|f: World, s: Sees| is_here(*w, at, f, s) ==> agrees(
@@ -702,6 +714,8 @@ pub(crate) fn columns_of_aggs(of: &Vec<Aggregate>) -> Vec<String> {
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
     requires
+        all_held(*w, aggregate_parts(aggregates_of(*of))),
+        aggregates_well(aggregates_of(*of), false),
         are_rows(rows@, table@.len() as int),
     ensures
         forall|f: World, s: Sees| is_here(*w, at, f, s) ==> agrees(
@@ -734,6 +748,8 @@ pub(crate) fn all_over_rows(
     }
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
+            all_held(*w, aggregate_parts(aggregates_of(*of))),
+            aggregates_well(aggregates_of(*of), false),
             i <= of@.len(),
             out@.len() == i,
             are_rows(rows@, table@.len() as int),
@@ -742,6 +758,10 @@ pub(crate) fn all_over_rows(
         decreases of@.len() - i,
     ))]
     while i < of.len() {
+        proof! {
+            broadcast use lemma_each_aggregate;
+            lemma_aggregate_well(*of, false, i as int);
+        }
         let made = over_rows(w, &of[i], table, rows, at);
         proof! { assert(gives(*w, at, each_one, i as int, to_value(made))); }
         match made {

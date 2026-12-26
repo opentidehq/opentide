@@ -15,10 +15,6 @@
 //! each is recursive with the expressions: a condition is an expression, and
 //! `toscalar` holds a table. So each rule's measure is the tokens left, and a
 //! rank at one position.
-//!
-//! Not stated yet ([#5185](https://github.com/opentidehq/opentide/issues/5185)):
-//! most operators and sources. Each is a name without a definition, which its
-//! function under `parser/tabular/` is trusted to read.
 
 mod graph;
 mod rows;
@@ -1337,18 +1333,24 @@ pub open spec fn table_group(t: Seq<Tok>, i: int) -> bool
     }
 }
 
+/// Whether the `count` tokens from `i` on each close a group.
+pub open spec fn all_close(t: Seq<Tok>, i: int, count: int) -> bool {
+    forall|k: int| 0 <= k < count ==> #[trigger] closes(t, i + k)
+}
+
 /// Whether the group at `i` holds one name or call and nothing else, inside any
 /// number of parentheses: `(b)`, `((f(1)))`.
 pub open spec fn lone_item(t: Seq<Tok>, i: int) -> bool {
     let from = past_parens(t, i);
     any_name(t, from) && {
         let e = past_name(t, from);
-        // As many `)` as there are `(` before it, and the group ends.
-        after_group(t, i) == (from - i) + if on(t, e, K::L_PAREN) {
+        let after = if on(t, e, K::L_PAREN) {
             after_group(t, e)
         } else {
             e
-        }
+        };
+        // As many brackets close after it as `(` stand before it.
+        all_close(t, after, from - i)
     }
 }
 

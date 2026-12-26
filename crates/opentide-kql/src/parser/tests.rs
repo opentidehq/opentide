@@ -2051,11 +2051,39 @@ fn tables_and_error(source: &str) -> (usize, Option<(usize, String)>) {
     (tables.saturating_sub(1), error)
 }
 
+/// `cluster("c")` is followed by a `database(...)`, bracketed or not, and by no other
+/// scope: what `is_database` is trusted for.
+#[test]
+fn the_scope_after_a_cluster_is_a_database() {
+    for database in ["database", "['database']", "[\"database\"]"] {
+        let source = format!("cluster('c').{database}('d').T");
+        assert_eq!(parse(&source).errors, [], "{source}");
+    }
+    for other in [
+        "cluster",
+        "workspace",
+        "app",
+        "Database",
+        "databases",
+        "['databas']",
+        "f",
+    ] {
+        let source = format!("cluster('c').{other}('d').T");
+        let errors = parse(&source).errors;
+        assert_eq!(errors.len(), 1, "{source}");
+        assert_eq!(
+            errors[0].message, "expected `database(...)` after `cluster(...)`",
+            "{source}"
+        );
+    }
+}
+
 /// The list of `partition by a in` opens with a `(` (#5480). The verdicts are Kusto's.
 #[test]
 fn a_dynamic_list_of_partition_opens() {
     for source in [
         "T | partition by k in dynamic([1]) (take 1)",
+        "T | partition by k in dynamic(null) (take 1)",
         "T | partition by k in f(1) (take 1)",
     ] {
         assert_eq!(parse(source).errors, [], "{source}");
@@ -2068,6 +2096,17 @@ fn a_dynamic_list_of_partition_opens() {
     ] {
         assert!(!parse(source).errors.is_empty(), "{source}");
     }
+    let kinds = |source: &str| {
+        let tree = SyntaxNode::new_root(parse(source).green);
+        let nodes = tree.descendants().map(|node| node.kind());
+        nodes
+            .filter(|kind| matches!(kind, K::DYNAMIC_LITERAL | K::FUNCTION_CALL))
+            .collect::<Vec<_>>()
+    };
+    let list = "T | partition by k in dynamic([1]) (take 1)";
+    assert_eq!(kinds(list), [K::DYNAMIC_LITERAL]);
+    let call = "T | partition by k in f(1) (take 1)";
+    assert_eq!(kinds(call), [K::FUNCTION_CALL]);
 }
 
 /// `g::table_group` and `g::query_group` on their corner cases (#5185). The
@@ -2126,6 +2165,9 @@ fn a_group_is_a_table_or_a_value() {
         ("f((((g(1)) | count)))", 3, ok),
         ("f(((a) | count), 1)", 2, ok),
         ("f(1, ((['a b']) | count))", 2, ok),
+        // Still being typed: a pipe after the name makes the group a table.
+        ("f((T | ", 1, Some((6, "expected an operator"))),
+        ("f(((T) | ", 2, Some((8, "expected an operator"))),
         ("f((T | count))", 1, ok),
         ("f((print 1))", 1, ok),
     ] {

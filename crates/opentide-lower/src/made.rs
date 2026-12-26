@@ -25,11 +25,13 @@ use opentide_semantics::truth::Truth;
 use opentide_semantics::value::Value as Means;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::words::{
-    As, Case, Clock, Depends, Dialect, Elements, OnFailure, Quantor, Repeats, Span, Wildcards,
-    Word, WordPart,
+    As, Case, Clock, Depends, Dialect, Elements, KeepTies, OnFailure, PastKeep, Quantor, Repeats,
+    Span, Wildcards, Word, WordPart,
 };
 use vstd::prelude::*;
 
+#[cfg(verus_keep_ghost)]
+use crate::form::From as Who;
 #[cfg(verus_keep_ghost)]
 use crate::form::{Argument, Boxed, Op, Predicate, Term, Unknown, Value};
 
@@ -1046,6 +1048,56 @@ pub open spec fn cases_say(
         )
 }
 
+/// An open predicate is one of all it says, under its name.
+pub proof fn lemma_open_all(why: Unknown, of: Seq<formal::Json>, p: means::Predicate)
+    requires
+        says(open_json(why, formal::Json::List(of)), p),
+    ensures
+        p matches means::Predicate::Open(open) && open.id == why.name() && (
+        open.candidates matches Some(ps) && ps.len() == of.len() && forall|i: int|
+            0 <= i < of.len() ==> says(#[trigger] of[i], ps[i])),
+{
+    letters!["all" "any" "not" "settle" "lit" "present" "truth" "some" "every" "test" "open" "id" "reason"];
+    let j = open_json(why, formal::Json::List(of));
+    let deep = lemma_read(j, p);
+    lemma_absent(j->Object_0);
+    lemma_there(j->Object_0, 0);
+    lemma_there(j->Object_0, 1);
+    lemma_there(j->Object_0, 2);
+    reveal(form::predicate_form);
+    reveal(says);
+}
+
+/// An option that is one of some words, by the name of why it is open.
+pub open spec fn several<T>(why: Unknown, of: Seq<T>) -> means::Choice<T> {
+    means::Choice::Open(means::Open { id: why.name(), candidates: Some(of) })
+}
+
+/// An option of several words is read as these.
+pub proof fn lemma_several<T: Reads>(why: Unknown, of: Seq<T>, c: means::Choice<T>)
+    requires
+        form::option::<T>(open_json(why, each(of))) == Some(c),
+    ensures
+        c == several(why, of),
+{
+    letters!["any" "open" "id" "reason" "example"];
+    let j = open_json(why, each(of));
+    lemma_absent(j->Object_0);
+    lemma_there(j->Object_0, 0);
+    lemma_there(j->Object_0, 1);
+    lemma_there(j->Object_0, 2);
+    let parts = each(of)->List_0;
+    let read = |v: formal::Json| form::word_of::<T>(v);
+    let open = c->Open_0;
+    let all = open.candidates->0;
+    assert(all == parts.map_values(|v: formal::Json| read(v)->0));
+    assert forall|i: int| 0 <= i < of.len() implies #[trigger] all[i] == of[i] by {
+        assert(parts[i] == of[i].formal());
+        of[i].lemma_reads();
+    }
+    assert(all =~= of);
+}
+
 /// Whether an open term has this name, and is one of these two.
 pub open spec fn term_opens(
     of: means::Open<means::Term>,
@@ -1302,9 +1354,153 @@ pub proof fn lemma_filter(input: formal::Json, meets: formal::Json, p: means::Pl
     reveal(says_plan);
 }
 
+/// The same of a filter that says the rule asks for it.
+pub proof fn lemma_filter_by_rule(
+    input: formal::Json,
+    meets: formal::Json,
+    from: formal::Json,
+    p: means::Plan,
+)
+    requires
+        says_plan(
+            node_json("filter"@, seq![("input"@, input), ("where"@, meets), ("from"@, from)]),
+            p,
+        ),
+    ensures
+        p matches means::Plan::Filter { input: q, condition } && says_plan(input, *q) && says(
+            meets,
+            condition,
+        ),
+{
+    letters!["node" "input" "where" "from" "source" "reference" "alerts" "values" "ref" "filter"];
+    let j = node_json("filter"@, seq![("input"@, input), ("where"@, meets), ("from"@, from)]);
+    let deep = lemma_read_plan(j, p);
+    lemma_absent(j->Object_0);
+    lemma_there(j->Object_0, 0);
+    lemma_there(j->Object_0, 1);
+    lemma_there(j->Object_0, 2);
+    lemma_there(j->Object_0, 3);
+    reveal(form::plan_form);
+    reveal(form::filter_form);
+    reveal(says);
+    reveal(says_plan);
+}
+
 } // verus!
 
 verus! {
+
+/// A filter that says who wrote it is read as a filter still.
+pub proof fn lemma_filter_from(
+    j: formal::Json,
+    input: formal::Json,
+    meets: formal::Json,
+    who: formal::Json,
+    p: means::Plan,
+)
+    requires
+        says_plan(j, p),
+        nodes::is_node(j, "filter"@, seq![("input"@, input), ("where"@, meets), ("from"@, who)]),
+    ensures
+        p matches means::Plan::Filter { input: q, condition } && says_plan(input, *q) && says(
+            meets,
+            condition,
+        ),
+{
+    letters!["node" "input" "where" "from" "filter"];
+    let all = seq![
+        ("node"@, formal::Json::Str("filter"@)),
+        ("input"@, input),
+        ("where"@, meets),
+        ("from"@, who),
+    ];
+    assert(all =~= seq![("node"@, formal::Json::Str("filter"@))] + seq![
+        ("input"@, input),
+        ("where"@, meets),
+        ("from"@, who),
+    ]);
+    lemma_there(all, 0);
+    lemma_there(all, 1);
+    lemma_there(all, 2);
+    assert(get(j, "node"@) == member(all, "node"@));
+    assert(get(j, "input"@) == member(all, "input"@));
+    assert(get(j, "where"@) == member(all, "where"@));
+    nodes::lemma_filter_says(j, p);
+}
+
+/// A `keep` with no `per` and no order, of a count that something states, is read
+/// as the first rows of all, in an order that nothing gives: what a limit of a
+/// whole result is.
+pub proof fn lemma_keep_first(
+    j: formal::Json,
+    input: formal::Json,
+    n: u32,
+    who: Who,
+    past: PastKeep,
+    ties: KeepTies,
+    p: means::Plan,
+)
+    requires
+        says_plan(j, p),
+        nodes::is_node(
+            j,
+            "keep"@,
+            seq![
+                ("input"@, input),
+                ("n"@, nodes::by_whom(formal::Json::Int(n as int), who)),
+                ("per"@, formal::Json::List(Seq::empty())),
+                ("order"@, formal::Json::List(Seq::empty())),
+                ("past"@, past.formal()),
+                ("ties"@, ties.formal()),
+            ],
+        ),
+    ensures
+        p matches means::Plan::Keep { input: q, n: count, per, order, ties: t, past: s }
+            && says_plan(input, *q) && count == means::Choice::Set(n as nat) && per.terms.len() == 0
+            && order == means::Choice::Set(Seq::<means::OrderKey>::empty()) && t
+            == means::Choice::Set(ties) && s == means::Choice::Set(past),
+{
+    letters!["node" "input" "n" "per" "order" "past" "ties" "keep" "missing_key" "list_key" "open"];
+    let of = seq![
+        ("input"@, input),
+        ("n"@, nodes::by_whom(formal::Json::Int(n as int), who)),
+        ("per"@, formal::Json::List(Seq::empty())),
+        ("order"@, formal::Json::List(Seq::empty())),
+        ("past"@, past.formal()),
+        ("ties"@, ties.formal()),
+    ];
+    let all = seq![("node"@, formal::Json::Str("keep"@))] + of;
+    lemma_there(all, 0);
+    lemma_there(all, 1);
+    lemma_there(all, 2);
+    lemma_there(all, 3);
+    lemma_there(all, 4);
+    lemma_there(all, 5);
+    lemma_there(all, 6);
+    lemma_absent(all);
+    assert(get(j, "node"@) == member(all, "node"@));
+    assert(get(j, "input"@) == member(all, "input"@));
+    assert(get(j, "n"@) == member(all, "n"@));
+    assert(get(j, "per"@) == member(all, "per"@));
+    assert(get(j, "order"@) == member(all, "order"@));
+    assert(get(j, "past"@) == member(all, "past"@));
+    assert(get(j, "ties"@) == member(all, "ties"@));
+    assert(get(j, "missing_key"@) == member(all, "missing_key"@));
+    assert(get(j, "list_key"@) == member(all, "list_key"@));
+    nodes::lemma_keep_says(j, p);
+    let count = p->Keep_n;
+    nodes::lemma_count(n, count);
+    nodes::lemma_set::<PastKeep>(past, p->Keep_past);
+    nodes::lemma_set::<KeepTies>(ties, p->Keep_ties);
+    // An empty list is an order of no keys.
+    let order = p->Keep_order;
+    let empty = formal::Json::List(Seq::empty());
+    reveal(nodes::says_order);
+    let deep = choose|deep: nat| #[trigger] form::order(readers(deep), empty) == Some(order);
+    reveal(form::order);
+    assert(!has_key(empty, "open"@));
+    assert(order->Set_0 =~= Seq::<means::OrderKey>::empty());
+}
 
 /// Whether a module has just these plans, each read from what is written
 /// under its name.
@@ -1366,6 +1562,162 @@ proof fn lemma_missed(of: Seq<(Seq<char>, formal::Json)>, k: Seq<char>, i: int)
 {
     if of.last().0 != k {
         lemma_missed(of.drop_last(), k, i);
+    }
+}
+
+} // verus!
+
+verus! {
+
+/// The words that some names stand for, the last of a name counting: what a
+/// module calls its tokenizers.
+pub open spec fn cuts_of(of: Seq<(String, String)>) -> Map<Seq<char>, Seq<char>>
+    decreases of.len(),
+{
+    if of.len() == 0 {
+        Map::empty()
+    } else {
+        cuts_of(of.drop_last()).insert(of.last().0@, of.last().1@)
+    }
+}
+
+/// The members of the object that a module writes them as.
+pub open spec fn cut_members(of: Seq<(String, String)>) -> Seq<(Seq<char>, formal::Json)> {
+    of.map_values(|m: (String, String)| (m.0@, formal::Json::Str(m.1@)))
+}
+
+/// A name is one of them exactly when one of the pairs has it.
+pub proof fn lemma_cuts_names(of: Seq<(String, String)>, name: Seq<char>)
+    ensures
+        cuts_of(of).contains_key(name) <==> exists|i: int|
+            0 <= i < of.len() && (#[trigger] of[i]).0@ == name,
+    decreases of.len(),
+{
+    if of.len() > 0 {
+        let rest = of.drop_last();
+        lemma_cuts_names(rest, name);
+        if cuts_of(rest).contains_key(name) {
+            let i = choose|i: int| 0 <= i < rest.len() && (#[trigger] rest[i]).0@ == name;
+            assert(of[i] == rest[i]);
+        }
+        if of.last().0@ == name {
+            assert(of[of.len() - 1].0@ == name);
+        }
+        if exists|i: int| 0 <= i < of.len() && (#[trigger] of[i]).0@ == name {
+            let i = choose|i: int| 0 <= i < of.len() && (#[trigger] of[i]).0@ == name;
+            if i < rest.len() {
+                assert(rest[i] == of[i]);
+            }
+        }
+    }
+}
+
+/// What is under a name of the object is the pattern that the name stands for.
+proof fn lemma_cut_member(of: Seq<(String, String)>, name: Seq<char>)
+    ensures
+        cuts_of(of).contains_key(name) <==> member(cut_members(of), name) is Some,
+        cuts_of(of).contains_key(name) ==> member(cut_members(of), name) == Some(
+            formal::Json::Str(cuts_of(of)[name]),
+        ),
+    decreases of.len(),
+{
+    if of.len() > 0 {
+        assert(cut_members(of).drop_last() =~= cut_members(of.drop_last()));
+        lemma_cut_member(of.drop_last(), name);
+    }
+}
+
+/// A module has the tokenizers that its form writes.
+pub proof fn lemma_module_cuts(j: formal::Json, of: Seq<(String, String)>, m: means::Module)
+    requires
+        is_form(j, m),
+        get(j, "tokenizers"@) == if of.len() == 0 {
+            None::<formal::Json>
+        } else {
+            Some(formal::Json::Object(cut_members(of)))
+        },
+    ensures
+        m.tokenizers == cuts_of(of),
+{
+    reveal(is_form);
+    reveal(form::module_of);
+    if of.len() > 0 {
+        let all = cut_members(of);
+        let keys = all.map_values(|m: (Seq<char>, formal::Json)| m.0);
+        assert forall|name: Seq<char>| #[trigger]
+            m.tokenizers.dom().contains(name) <==> cuts_of(of).contains_key(name) by {
+            lemma_cut_member(of, name);
+            if keys.contains(name) {
+                let i = choose|i: int| 0 <= i < keys.len() && keys[i] == name;
+                if member(all, name) is None {
+                    lemma_missed(all, name, i);
+                }
+            }
+            if member(all, name) is Some {
+                lemma_known_as(all, name);
+                let i = choose|i: int|
+                    0 <= i < all.len() && #[trigger] all[i] == (name, member(all, name)->0);
+                assert(keys[i] == name);
+            }
+        }
+        assert forall|name: Seq<char>| #[trigger]
+            m.tokenizers.dom().contains(name) implies m.tokenizers[name] == cuts_of(of)[name] by {
+            lemma_cut_member(of, name);
+            lemma_known_as(all, name);
+            let i = choose|i: int|
+                0 <= i < all.len() && #[trigger] all[i] == (name, member(all, name)->0);
+            assert(form::a_name(all[i].1) is Some);
+        }
+        assert(m.tokenizers =~= cuts_of(of));
+    }
+}
+
+/// A module evaluates once the plans that its form names.
+pub proof fn lemma_module_once(j: formal::Json, of: Seq<String>, m: means::Module)
+    requires
+        is_form(j, m),
+        get(j, "once"@) == if of.len() == 0 {
+            None::<formal::Json>
+        } else {
+            Some(each(of))
+        },
+    ensures
+        m.once == of.map_values(|one: String| one@).to_set(),
+{
+    reveal(is_form);
+    reveal(form::module_of);
+    let names = of.map_values(|one: String| one@);
+    if of.len() == 0 {
+        assert(names =~= Seq::empty());
+    } else {
+        assert(form::names(each(of))->0 =~= names) by {
+            assert forall|i: int| 0 <= i < of.len() implies #[trigger] form::a_name(
+                each(of)->List_0[i],
+            ) == Some(names[i]) by {
+                assert(each(of)->List_0[i] == of[i].formal());
+            }
+        }
+    }
+}
+
+/// A name that none of the first members has is found among those after them.
+pub proof fn lemma_after(
+    first: Seq<(Seq<char>, formal::Json)>,
+    more: Seq<(Seq<char>, formal::Json)>,
+    k: Seq<char>,
+)
+    requires
+        forall|i: int| 0 <= i < first.len() ==> (#[trigger] first[i]).0 != k,
+    ensures
+        member(first + more, k) == member(more, k),
+    decreases more.len(),
+{
+    if more.len() == 0 {
+        assert(first + more =~= first);
+        lemma_absent(first);
+    } else {
+        assert((first + more).drop_last() =~= first + more.drop_last());
+        lemma_after(first, more.drop_last(), k);
     }
 }
 

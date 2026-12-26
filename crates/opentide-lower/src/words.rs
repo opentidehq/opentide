@@ -7,10 +7,10 @@
 
 pub use opentide_semantics::truth::Truth;
 pub use opentide_semantics::words::{
-    As, BoxRows, Case, Clash, Clock, Depends, Dialect, Dir, DropKeep, Edge, Edges, Elements,
-    JoinKind, KeepTies, Kind, ListKey, Maps, Method, MissingKey, OfOne, OnEmpty, OnFailure, Over,
-    PastApply, PastCap, PastGroups, PastKeep, PickKind, Place, Quantor, Repeats, Span, StepTies,
-    TriggerOp, Unit, Wildcards, WordPart,
+    As, BoxRows, Case, Clash, Clock, DatePart, Depends, Dialect, Dir, DropKeep, Edge, Edges,
+    Elements, JoinKind, KeepTies, Kind, ListKey, Maps, Method, MissingKey, OfOne, OnEmpty,
+    OnFailure, Over, PastApply, PastCap, PastGroups, PastKeep, PickKind, Place, Quantor, Repeats,
+    Span, StepTies, TextUnit, TriggerOp, Unit, Wildcards, WordPart,
 };
 
 #[cfg(verus_keep_ghost)]
@@ -70,6 +70,7 @@ words! {
     Case: Exact "exact", Ascii "ascii", Simple "simple", Full "full";
     Clash: Left "left", Right "right";
     Clock: Time "time", Arrived "arrived";
+    DatePart: Year "year", Month "month", Day "day", Hour "hour", Minute "minute", Second "second", Weekday "weekday", Yearday "yearday";
     Depends: Args "args", Group "group", Table "table", Outside "outside";
     Dialect: Re2 "re2", Pcre "pcre", Java "java", Lucene "lucene", Rust "rust", Oniguruma "oniguruma";
     Dir: Asc "asc", Desc "desc";
@@ -97,6 +98,7 @@ words! {
     Repeats: Always "always", Run "run", Never "never";
     Span: Whole "whole", Part "part";
     StepTies: Apart "apart", Together "together", Pick "pick";
+    TextUnit: Byte "byte", Utf16 "utf16", Char "char";
     TriggerOp: Gt "gt", Ge "ge", Lt "lt", Le "le", Eq "eq", Ne "ne";
     Unit: Run "run", Row "row", Event "event", Group "group";
     Wildcards: StarMark "*?", Star "*", Sql "%_";

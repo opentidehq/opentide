@@ -65,6 +65,18 @@ fn what_a_call_or_a_stage_does_not_read_is_in_its_box() {
             "index=a | rename f(b or c) AS d",
             vec!["f(b or c) AS d"],
         ),
+        // What is divided by zero: the quotient depends on it.
+        (
+            "powerquery",
+            "a = 1 | let x = (!b) / 0",
+            vec![r#""field":"b""#],
+        ),
+        (
+            "powerquery",
+            "a = 1 | let x = zzq / 0",
+            vec![r#""field":"zzq""#],
+        ),
+        ("s1ql", "zzq / 0 = 'x'", vec![r#""field":"zzq""#]),
         ("spl", "index=a | `m(1, b)` | stats count", vec!["1, b"]),
         ("spl", "index=a `m(1, b)`", vec!["1, b"]),
         (
@@ -158,6 +170,23 @@ fn a_stage_that_no_module_says_is_a_box_and_the_rest_is_not() {
     }
 }
 
+/// A `limit` of `mv-apply` counts the elements of each row and a `join` takes keys,
+/// so a module without them would be another query.
+#[test]
+fn a_part_of_a_kql_stage_that_no_module_says_is_a_box() {
+    let queries = [
+        "T | mv-apply a limit 2 on (summarize n=count())",
+        "T | join (U) where a == 1",
+    ];
+    for query in queries {
+        let lowered = lower("kql", query);
+        assert_eq!(lowered.gave_up, None, "{query}");
+        assert!(lowered.as_drafted, "{query}");
+        let module = lowered.module.write();
+        assert!(module.contains(r#""node":"box""#), "{query}: {module}");
+    }
+}
+
 /// Each stage is looked for on its own: one that is wrong does not hide the next
 /// or make a good one a box.
 #[test]
@@ -237,6 +266,18 @@ fn an_argument_that_the_answer_does_not_depend_on_is_said() {
             "tostring(NOT b=1)",
             "a negative length gives null, whatever the text is",
         ),
+        (
+            "cql",
+            "x := beta:param(zzq)",
+            "zzq",
+            "the value of a parameter is open, whatever it is called",
+        ),
+        (
+            "cql",
+            "beta:param(zzq, as=a)",
+            "zzq",
+            "the value of a parameter is open, whatever it is called",
+        ),
     ];
     for (language, query, argument, because) in queries {
         let lowered = lower(language, query);
@@ -273,6 +314,75 @@ fn an_argument_that_the_answer_does_not_depend_on_is_said() {
         let lowered = lower(language, query);
         assert_eq!(lowered.gave_up, None, "{query}");
         assert_eq!(lowered.left_out, [], "{query}");
+    }
+}
+
+/// What is left out may stand for something else: a parameter for what the call
+/// gives it, a name for its `let`. Before, only the parameter was said, and a
+/// condition in the argument made the whole query a box.
+#[test]
+fn what_a_name_stands_for_is_said_with_it() {
+    const NO_GROUP: &str = "the pattern has no such group, whatever the text is";
+    const EMPTY: &str = "it replaces an empty text, which is in none";
+    const NO_READ: &str = "the function does not read this argument";
+    const NO_DEFAULT: &str = "a call that gives this argument reads no default";
+    let queries = [
+        (
+            r#"let f=(p:string){extract("(a)",2,p)}; T | extend y=f(tostring(a==1 or b==2))"#,
+            vec![("p", NO_GROUP), ("tostring(a==1 or b==2)", NO_GROUP)],
+        ),
+        (
+            r#"let c=strcat("a",tostring(1==1 and 2==2)); T | extend y=extract("a",3,c)"#,
+            vec![
+                ("c", NO_GROUP),
+                (r#"strcat("a",tostring(1==1 and 2==2))"#, NO_GROUP),
+            ],
+        ),
+        // Beside a name, the text left out has parts of its own.
+        (
+            r#"let f=(p:bool){extract("(a)",2,strcat("b",tostring(p)))}; T | extend y=f(not(a))"#,
+            vec![
+                (r#"strcat("b",tostring(p))"#, NO_GROUP),
+                ("not(a)", NO_GROUP),
+            ],
+        ),
+        // A function whose argument is a parameter of another.
+        (
+            "let g=(z:bool){1}; let f=(p:bool){g(p)}; T | extend y=f(not(a))",
+            vec![("p", NO_READ), ("not(a)", NO_READ)],
+        ),
+        // The second call reads what the first does not.
+        (
+            r#"let f=(w:string,c:bool){replace_string("x",w,tostring(not(c)))}; T | extend y=f("",a), z=f("y",b)"#,
+            vec![("a", EMPTY)],
+        ),
+        (
+            r#"let f=(w:string,c:bool){replace_string("x",w,tostring(not(c)))}; T | extend y=f("",a), z=f("",b)"#,
+            vec![("tostring(not(c))", EMPTY), ("a", EMPTY), ("b", EMPTY)],
+        ),
+        // The condition reads the `let`, so only the call's argument is left out.
+        (
+            r#"let c="x"; let f=(p:string){1}; T | where b == c | extend y=f(c)"#,
+            vec![("c", NO_READ)],
+        ),
+        // The only call gives the argument.
+        (
+            "let f=(n:long=7){n+1}; T | extend y=f(a)",
+            vec![("7", NO_DEFAULT)],
+        ),
+        // The second call reads the default.
+        ("let f=(n:long=7){n+1}; T | extend y=f(a), z=f()", vec![]),
+    ];
+    for (query, expected) in queries {
+        let lowered = lower("kql", query);
+        assert_eq!(lowered.gave_up, None, "{query}");
+        assert!(lowered.as_drafted, "{query}");
+        let said: Vec<(&str, &str)> = lowered
+            .left_out
+            .iter()
+            .map(|one| (query.get(one.at.start..one.at.end).unwrap(), one.because))
+            .collect();
+        assert_eq!(said, expected, "{query}");
     }
 }
 
@@ -320,5 +430,41 @@ fn a_call_with_an_argument_too_many_is_a_box() {
             "{query}: {module}"
         );
         assert!(module.contains(r#""field":"b""#), "{query}: {module}");
+    }
+}
+
+/// `as` names the column a CQL stage writes, and a value has none: a call that
+/// gives one where its value is read is a box. `now(zzq)` is `now(as=zzq)`.
+/// Before, the value was read without it.
+#[test]
+fn a_cql_value_with_a_name_for_a_column_is_a_box() {
+    for (query, name) in [
+        ("x := now(zzq)", "now"),
+        ("x := start(zzq)", "start"),
+        ("x := end(zzq)", "end"),
+        ("test(now(zzq) > 0)", "now"),
+        ("y := now(zzq) - 1", "now"),
+        ("x := now(as=zzq)", "now"),
+        ("x := lower(a, as=zzq)", "lower"),
+        ("x := if(a == 1, then=b, else=c, as=zzq)", "if"),
+        ("x := coalesce([a, b], as=zzq)", "coalesce"),
+        ("test(length(a, as=zzq) > 1)", "length"),
+        ("test(time:hour(as=zzq) == 1)", "time:hour"),
+    ] {
+        let lowered = lower("cql", query);
+        assert_eq!(lowered.gave_up, None, "{query}");
+        assert_eq!(lowered.left_out, [], "{query}");
+        let module = lowered.module.write();
+        assert!(
+            module.contains(&format!(r#""box":"{name}""#)),
+            "{query}: {module}"
+        );
+        assert!(module.contains("zzq"), "{query}: {module}");
+    }
+    // A stage has that column.
+    for query in ["now(zzq)", "start(zzq)", "end(zzq)"] {
+        let module = lower("cql", query).module.write();
+        assert!(!module.contains(r#""box""#), "{query}: {module}");
+        assert!(module.contains(r#"["zzq","#), "{query}: {module}");
     }
 }
