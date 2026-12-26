@@ -326,3 +326,39 @@ fn what_is_refused_is_a_question() {
         );
     }
 }
+
+/// Only `temporal` and `temporal_ordered` look for events near each other. What a correlation of
+/// another type finds has the fields that are asked of it, as the meaning says, so the one that
+/// names it reads them, however that type begins.
+#[test]
+fn a_type_that_only_starts_with_temporal_is_not_temporal() {
+    let rule =
+        "title: r\nname: r\nlogsource:\n  product: t\ndetection:\n  s:\n    f: a\n  condition: s\n";
+    let inner =
+        "title: i\nname: i\ncorrelation:\n  type: temporal_other\n  rules: [r]\n  timespan: 1m\n";
+    let outer = "title: o\ncorrelation:\n  type: value_count\n  rules: [i]\n  timespan: 1h\n  condition:\n    field: user\n    gte: 2\n";
+    let lowered = alone(&format!("{outer}---\n{inner}---\n{rule}")).unwrap();
+    assert_eq!(lowered.gave_up, None);
+    let module = lowered.module.write();
+    assert!(module.contains("sigma::value::user"), "{module}");
+}
+
+/// A condition of `temporal` or `temporal_ordered` counts rules, not the values of a field, so a
+/// `field` there is what the box is named for, in both alike.
+#[test]
+fn a_field_in_a_temporal_condition_is_the_fault() {
+    let rule =
+        "title: r\nname: r\nlogsource:\n  product: t\ndetection:\n  s:\n    f: a\n  condition: s\n";
+    for kind in ["temporal", "temporal_ordered"] {
+        let correlation = format!(
+            "title: c\ncorrelation:\n  type: {kind}\n  rules: [r]\n  timespan: 1m\n  condition:\n    field: user\n    gte: 1\n"
+        );
+        let lowered = alone(&format!("{correlation}---\n{rule}")).unwrap();
+        assert_eq!(lowered.gave_up, None, "{kind}");
+        let module: serde_json::Value = serde_json::from_str(&lowered.module.write()).unwrap();
+        assert_eq!(
+            module["plans"]["main"]["box"], "correlation.condition.field",
+            "{kind}: {module}"
+        );
+    }
+}

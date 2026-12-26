@@ -44,7 +44,7 @@ pub(super) struct When {
     pub(super) at: At,
     /// Its word, in small letters.
     pub(super) word: String,
-    /// Its value, without quotes.
+    /// Its value, without double quotes.
     pub(super) value: String,
 }
 
@@ -76,7 +76,7 @@ pub(super) enum Asks {
     Directive(Directive),
     /// A macro that nobody gave.
     Macro(Called),
-    /// `[ … ]`: its pipeline, where it has one.
+    /// `[ … ]`: its pipeline, where it has one, and the whole as it is written.
     Rows(Option<Pipeline>, String),
     /// A term that Splunk takes and no page explains, as it is written.
     Unread(String),
@@ -127,8 +127,9 @@ pub(super) struct Directive {
     pub(super) is_term: bool,
     /// The whole of it, as it is written.
     pub(super) text: String,
-    /// What is between its parentheses, as it is written; none where that has a
-    /// macro, a search or a comment in it.
+    /// What is between its parentheses, as it is written but for the white space
+    /// and the comments around it; none where a macro, a search or a comment
+    /// stands inside it.
     pub(super) inside: Option<String>,
 }
 
@@ -165,12 +166,14 @@ pub(super) struct Called {
 /// An expression.
 #[verus_verify]
 pub(super) struct Expr {
-    /// Where it is, without the parentheses around it.
+    /// Where it is, without the parentheses around it. A chain of `AND` or `OR`
+    /// is from its first part to its last, each without its parentheses.
     pub(super) at: At,
     /// The same with them.
     pub(super) outer: At,
     /// The bytes it takes, parentheses and all, in the text that was read,
-    /// which has the macros expanded. What is written there names a box of an
+    /// which has the macros expanded; for the side of an `XOR` that has parts
+    /// of its own, from the first part to the last. What is written there names a box of an
     /// expression, and the list that `mvmap` goes through.
     pub(super) read: (usize, usize),
     /// What it says.
@@ -253,10 +256,12 @@ pub(super) enum Read {
 pub(super) struct Stage {
     /// Where it is.
     pub(super) at: At,
-    /// Its command, in small letters.
+    /// Its command, in small letters. A search without the word has its first
+    /// term here, and a macro its call.
     pub(super) name: String,
     /// What a box of it is given: an option's name with its value, or a text.
-    /// Nothing for a search or a macro, which are never boxed this way.
+    /// Nothing for a search or a macro, which are never boxed this way, and the
+    /// whole stage as one text where it has more than a hundred.
     pub(super) given: Vec<(Option<String>, String)>,
     /// Its options, wherever they stand in it.
     pub(super) options: Vec<Opt>,
@@ -341,7 +346,8 @@ pub(super) enum Does {
     Writes(Writes),
     /// `spath`: the first name or text it has, where it has one.
     Spath(Option<String>),
-    /// One that no module says.
+    /// One of which nothing but its name is read: the lowering takes `reverse`,
+    /// and no other of them.
     Unread,
 }
 
@@ -404,8 +410,8 @@ pub(super) struct Counts {
 pub(super) struct Item {
     /// Where it is.
     pub(super) at: At,
-    /// The function and what it reads, as they are written, of the item's
-    /// first part; none for an item without a part, such as a macro.
+    /// The function as it is written and what it reads, a field without its
+    /// double quotes, of the item's first part; none for an item without a part, such as a macro.
     pub(super) same: Option<(String, String)>,
     /// What it asks for; none where it has not the shape of an aggregate.
     pub(super) asks: Option<Aggregation>,
@@ -512,7 +518,7 @@ pub(super) struct Sort {
 pub(super) struct SortKey {
     /// The sign before it, where it has one: whether it is `-`.
     pub(super) sign: Option<bool>,
-    /// Whether white space stands between the sign and the rest.
+    /// Whether white space or a comment stands between the sign and the rest.
     pub(super) apart: bool,
     /// The function around the name, in small letters, where it has one.
     pub(super) how: Option<String>,
