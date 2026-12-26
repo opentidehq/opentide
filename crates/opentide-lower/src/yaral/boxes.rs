@@ -49,9 +49,11 @@ impl Lowering<'_, '_> {
         let mut told = own || !is_read(expr);
         let mut missing = true;
         let mut args = Vec::new();
-        // Where the paths are that a call reads as whole lists, and those under
-        // `any` or `all`, which an element or their outermost list stands for.
+        // Where the paths are that a call reads as whole lists, those that
+        // `group` gathers from the whole event, and those under `any` or `all`,
+        // which an element or their outermost list stands for.
         let mut lists = BTreeSet::new();
+        let mut gathered = BTreeSet::new();
         let mut stood_for = BTreeSet::new();
         for (n, part) in walk(expr).enumerate() {
             told &= !self.reads_more(part);
@@ -68,22 +70,36 @@ impl Lowering<'_, '_> {
                         stood_for.insert(path.at.start);
                     }
                 }
-                Kind::Call(call) => lists.extend(list_fields(call).map(|p| p.at.start)),
+                Kind::Call(call) => {
+                    lists.extend(list_fields(call).map(|p| p.at.start));
+                    if call.name == "group" {
+                        let of = call.args.iter().filter_map(|a| a.value.as_ref());
+                        gathered.extend(of.map(|p| p.at.start));
+                    }
+                }
                 _ => {}
             }
             if !is_read(part) || (n == 0 && !own) || stood_for.contains(&part.at.start) {
                 continue;
             }
             let field = matches!(part.is, Kind::Field(_));
-            let term = if field && lists.contains(&part.at.start) {
+            let list = if gathered.contains(&part.at.start) {
+                self.outermost(part, ctx)
+            } else {
+                None
+            };
+            let term = if let Some(list) = list {
+                list
+            } else if field && lists.contains(&part.at.start) {
                 self.field(part, ctx, true)
             } else {
                 self.value(part, ctx, NEST - 1)
             };
             // An argument that is a box is a value that nobody reads, and above
-            // the group there are no events to read a field of.
+            // the group there are no events, and no rows of a table, to read.
+            let of_a_row = field || matches!(part.is, Kind::Column(..));
             told &= crate::form::under(term.draft(), "box").is_none()
-                && !(field && matches!(ctx, Ctx::Grouped));
+                && !(of_a_row && matches!(ctx, Ctx::Grouped));
             args.push(Argument::Of(term));
         }
         args.push(Argument::Of(
@@ -98,9 +114,10 @@ impl Lowering<'_, '_> {
         Term::boxed(of).at(self.session.place(at), self.session.via())
     }
 
-    /// The outermost list of a path under `any` or `all`, with all that the
-    /// path reads in it: reading any less of it would unnest the event, which
-    /// the query does not. Nothing where the path has no repeated field.
+    /// The outermost list of a path under `any` or `all`, or in `group`, with all
+    /// that the path reads in it: reading any less of it would unnest the event
+    /// once for each path, which the query does not. Nothing where the path has
+    /// no repeated field.
     // unproved(pending #5246)
     fn outermost(&mut self, path: &Part, ctx: Ctx) -> Option<Term> {
         if !matches!(path.is, Kind::Field(_)) {
