@@ -93,6 +93,8 @@ pub mod sort_ready;
 #[cfg(verus_keep_ghost)]
 pub mod sort_rows;
 #[cfg(verus_keep_ghost)]
+pub mod sort_stages;
+#[cfg(verus_keep_ghost)]
 pub mod sort_terms;
 #[cfg(verus_keep_ghost)]
 pub mod sorts;

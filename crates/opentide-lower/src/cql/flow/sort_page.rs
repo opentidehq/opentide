@@ -3,6 +3,8 @@
 //!
 //! Only ghost code: a normal build has none of it.
 #[cfg(verus_keep_ghost)]
+use super::super::stages::read::orders::{plain, sortable};
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::env::{Env, is_order};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::json::as_text;
@@ -51,19 +53,6 @@ use crate::told::second;
 verus! {
 
 // ---- What is compared
-/// A value that a field of LogScale's may hold, which a sort compares: none, a bool,
-/// a number or a text.
-pub(in crate::cql) open spec fn plain(v: Value) -> bool {
-    v is Missing || v is Bool || v is Real || v is Str || (v matches Value::Int(n) && fits(n))
-}
-
-/// Whether an event has in the fields of a sort what it compares, and its time where
-/// the last of them is the time.
-pub(in crate::cql) open spec fn sortable(by: Seq<rows::By>, e: Event) -> bool {
-    &&& forall|k: int| 0 <= k < by.len() ==> plain(e((#[trigger] by[k]).field))
-    &&& by.len() > 0 && by.last().field == "@timestamp"@ ==> there(e("@timestamp"@))
-}
-
 /// Whether a key sorts a field as `by` says, over what the field holds.
 pub(in crate::cql) open spec fn keyed(by: rows::By, way: Way, has: Value, x: Value) -> bool {
     &&& way.1 == !by.ascending

@@ -8,10 +8,30 @@ use opentide_semantics::words::Case;
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
+use super::super::flow;
+#[cfg(verus_keep_ghost)]
+use super::super::flow::sort_keys;
+#[cfg(verus_keep_ghost)]
+use super::super::flow::sort_nodes::{self, lemma_weaker};
+#[cfg(verus_keep_ghost)]
+use super::super::flow::sort_page::page_order;
+#[cfg(verus_keep_ghost)]
+use super::super::flow::sort_ready;
+#[cfg(verus_keep_ghost)]
+use super::super::flow::sort_rows::{lemma_keyed, lemma_keys_stand_as};
+#[cfg(verus_keep_ghost)]
+use super::super::flow::sort_stages::{lemma_by_fields, lemma_sorted_behind, lemma_table_behind};
+#[cfg(verus_keep_ghost)]
+use super::super::flow::sorts;
+#[cfg(verus_keep_ghost)]
+use super::super::flow::ways;
+#[cfg(verus_keep_ghost)]
 use super::super::meaning::{args_of, items_of};
 use super::super::names::chars_of;
 #[cfg(verus_keep_ghost)]
 use super::super::names::texts_of;
+#[cfg(verus_keep_ghost)]
+use super::super::stages::Events;
 #[cfg(verus_keep_ghost)]
 use super::super::stages::read::columns::*;
 #[cfg(verus_keep_ghost)]
@@ -19,6 +39,16 @@ use super::super::stages::read::orders::*;
 #[cfg(verus_keep_ghost)]
 use super::super::stages::rows;
 use super::super::transform::By;
+use super::super::{Flow, Lowerer};
+use crate::form::Limit;
+#[cfg(verus_keep_ghost)]
+use crate::form::Value as _;
+#[cfg(verus_keep_ghost)]
+use crate::told::plans::Ground;
+use opentide_core::ByteSpan;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::value::Text;
+
 use super::written::{each_once, given, names_written, switched, text_written};
 
 verus! {
@@ -37,6 +67,21 @@ pub(in crate::cql) open spec fn keys_said(by: Seq<By>) -> Seq<rows::By> {
                 },
             },
     )
+}
+
+/// The fields of the keys that a call asks for have names.
+proof fn lemma_named(args: Seq<(Text, Arg)>, parameter: Text, left_out: Text, keys: Seq<By>)
+    requires
+        keys_asked(args, parameter, left_out, keys_said(keys)),
+    ensures
+        forall|k: int| 0 <= k < keys.len() ==> (#[trigger] keys[k]).field@.len() > 0,
+{
+    assert forall|k: int| 0 <= k < keys.len() implies (#[trigger] keys[k]).field@.len() > 0 by {
+        let fields = fields_given(args, parameter, left_out)->0;
+        assert(key_asked(args, fields[k], k, keys_said(keys)[k]));
+        assert(all_named(fields));
+        assert(keys_said(keys)[k].field == keys[k].field@);
+    }
 }
 
 } // verus!
@@ -318,24 +363,36 @@ pub(in crate::cql) fn fields_written(
         fields.push(left_out.to_owned());
         proof! { assert(texts_of(fields@) =~= seq![left_out@]); }
     }
-    proof_decl! { let ghost all = texts_of(fields@); }
+    if !none_empty(&fields) {
+        return None;
+    }
+    Some(fields)
+}
+
+/// Whether none of some names is empty.
+#[verus_spec(r =>
+    ensures
+        r == all_named(texts_of(names@)),
+)]
+fn none_empty(names: &[String]) -> bool {
+    proof_decl! { let ghost all = texts_of(names@); }
     let mut at = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
-            at <= fields@.len(),
-            all == texts_of(fields@),
+            at <= names@.len(),
+            all == texts_of(names@),
             forall|i: int| 0 <= i < at ==> (#[trigger] all[i]).len() > 0,
-        decreases fields@.len() - at,
+        decreases names@.len() - at,
     ))]
-    while at < fields.len() {
-        if chars_of(fields[at].as_str()).is_empty() {
+    while at < names.len() {
+        proof! { assert(all[at as int] == names@[at as int]@); }
+        if chars_of(names[at].as_str()).is_empty() {
             proof! { assert(all[at as int].len() == 0); }
-            return None;
+            return false;
         }
-        proof! { assert(all[at as int] == fields@[at as int]@); }
         at += 1;
     }
-    Some(fields)
+    true
 }
 
 /// The fields a call sorts by, those of `parameter`, each with its direction and the
@@ -447,4 +504,215 @@ pub(in crate::cql) fn keys_written(
 )]
 pub(in crate::cql) fn only(call: &Call, parameters: &[&str]) -> bool {
     !call.stray && each_once(call, parameters)
+}
+
+#[verus_verify]
+impl Lowerer<'_> {
+    /// `sort()`: the first rows by its keys. `false` where the call is not lowered,
+    /// and the flow is as it was.
+    #[verus_spec(r =>
+        requires
+            old(flow).told(old(self).query@, old(self).plans()),
+        ensures
+            final(self).query == old(self).query,
+            final(self).plans() == old(self).plans(),
+            !r ==> *final(flow) == *old(flow),
+            r ==> final(flow).told(final(self).query@, final(self).plans())
+                && final(flow).cols.layout() == old(flow).cols.layout()
+                && exists|by: Seq<rows::By>, limit: nat|
+                    #![trigger sorted(by, limit)]
+                    sort_asked(*call, by, limit) && final(flow).may() == flow::behind(
+                        old(flow).may(),
+                        in_any_order(final(flow).cols.kept().2, sorted(by, limit)),
+                    ),
+    )]
+    pub(in crate::cql) fn lower_sort(
+        &mut self,
+        call: &Call,
+        flow: &mut Flow,
+        at: ByteSpan,
+    ) -> bool {
+        let keys = keys_written(call, "field", "_count");
+        let rows = self.rows(call);
+        let parameters = ["field", "order", "type", "reverse", "limit"];
+        let (Some(keys), Some(rows), true) = (keys, rows, only(call, &parameters)) else {
+            return false;
+        };
+        proof_decl! {
+            let ghost by = keys_said(keys@);
+            let ghost limit = limit_given(args_of(*call))->0;
+        }
+        proof! {
+            reveal_strlit("field");
+            reveal_strlit("order");
+            reveal_strlit("type");
+            reveal_strlit("reverse");
+            reveal_strlit("limit");
+            assert(parameters@.map_values(|one: &str| one@)
+                =~= seq!["field"@, "order"@, "type"@, "reverse"@, "limit"@]);
+            assert(sort_asked(*call, by, limit));
+            lemma_named(args_of(*call), "field"@, "_count"@, keys@);
+        }
+        proof_with! { Ghost(by), Ghost(limit) }
+        self.ordered_keep(flow, at, keys, rows);
+        true
+    }
+
+    /// `table()`: the first rows by its `sortby`, with these columns. `false` where
+    /// the call is not lowered, and the flow is as it was.
+    #[verus_spec(r =>
+        requires
+            old(flow).told(old(self).query@, old(self).plans()),
+        ensures
+            final(self).query == old(self).query,
+            final(self).plans() == old(self).plans(),
+            !r ==> *final(flow) == *old(flow),
+            r ==> final(flow).told(final(self).query@, final(self).plans())
+                && exists|fields: Seq<Text>, by: Seq<rows::By>, limit: nat|
+                    #![trigger tabled(fields, by, limit)]
+                    table_asked(*call, fields, by, limit) && final(flow).may() == flow::behind(
+                        old(flow).may(),
+                        in_any_order(final(flow).cols.kept().2, tabled(fields, by, limit)),
+                    ),
+    )]
+    pub(in crate::cql) fn lower_table(
+        &mut self,
+        call: &Call,
+        flow: &mut Flow,
+        at: ByteSpan,
+    ) -> bool {
+        let Some(names) = names_written(call, "fields") else {
+            return false;
+        };
+        let keys = keys_written(call, "sortby", "@timestamp");
+        let rows = self.rows(call);
+        let parameters = ["fields", "sortby", "order", "type", "reverse", "limit"];
+        let (false, true, Some(keys), Some(rows), true) = (
+            names.is_empty(),
+            none_empty(&names),
+            keys,
+            rows,
+            only(call, &parameters),
+        ) else {
+            return false;
+        };
+        proof_decl! {
+            let ghost by = keys_said(keys@);
+            let ghost limit = limit_given(args_of(*call))->0;
+            let ghost fields = texts_of(names@);
+            let ghost was = flow.may();
+        }
+        proof! {
+            reveal_strlit("fields");
+            reveal_strlit("sortby");
+            reveal_strlit("order");
+            reveal_strlit("type");
+            reveal_strlit("reverse");
+            reveal_strlit("limit");
+            assert(parameters@.map_values(|one: &str| one@)
+                =~= seq!["fields"@, "sortby"@, "order"@, "type"@, "reverse"@, "limit"@]);
+            assert(table_asked(*call, fields, by, limit));
+            lemma_named(args_of(*call), "sortby"@, "@timestamp"@, keys@);
+        }
+        proof_with! { Ghost(by), Ghost(limit) }
+        self.ordered_keep(flow, at, keys, rows);
+        proof_decl! { let ghost lost = flow.cols.kept().2; }
+        proof! {
+            assert forall|i: int| 0 <= i < names@.len() implies (#[trigger] names@[i])@.len() > 0 by {
+                assert(all_named(fields));
+                assert(fields[i] == names@[i]@);
+            }
+        }
+        self.keep_only(flow, at, &names);
+        proof! {
+            let made = flow::behind(was, in_any_order(lost, tabled(fields, by, limit)));
+            let shape = flow.shape(self.query@);
+            assert forall|g: Ground, after: Events| #[trigger] flow.may()(g, after) implies made(
+                g,
+                after,
+            ) by {
+                lemma_table_behind(was, fields, by, limit, lost, g, after);
+            }
+            lemma_weaker(flow.plan.formal(), self.plans(), shape, shape.also, flow.may(), made);
+            flow.said@ = made;
+        }
+        true
+    }
+
+    /// Orders the rows by these keys and keeps the first of them: what `sort()` and
+    /// `table()` share.
+    #[verus_spec(
+        with Ghost(by): Ghost<Seq<rows::By>>, Ghost(limit): Ghost<nat>
+        requires
+            old(flow).told(old(self).query@, old(self).plans()),
+            by == keys_said(keys@),
+            forall|k: int| 0 <= k < keys@.len() ==> (#[trigger] keys@[k]).field@.len() > 0,
+            sorts::counts(rows.formal(), limit),
+        ensures
+            final(self).query == old(self).query,
+            final(self).plans() == old(self).plans(),
+            final(flow).told(final(self).query@, final(self).plans()),
+            final(flow).cols.layout() == old(flow).cols.layout(),
+            final(flow).may() == flow::behind(
+                old(flow).may(),
+                in_any_order(final(flow).cols.kept().2, sorted(by, limit)),
+            ),
+    )]
+    fn ordered_keep(&mut self, flow: &mut Flow, at: ByteSpan, keys: Vec<By>, rows: Limit<u32>) {
+        proof_decl! {
+            let ghost was = *flow;
+            let ghost (plans, query, cols) = (self.plans(), self.query@, flow.cols.layout());
+            let ghost present = flow.cols.kept().0;
+            let ghost asked = keys@;
+        }
+        let order = self.order_by(flow, at, keys, false);
+        proof_decl! {
+            let ghost lost = flow.cols.kept().2;
+            let ghost (found, sources) = choose|found: Seq<ways::Way>, sources: Seq<flow::Says>|
+                {
+                    &&& #[trigger] sort_ready::ready(flow.plan.formal(), plans, query, cols, present,
+                        was.may(), order.0@, false, found, sources, lost)
+                    &&& sort_keys::keys_of(cols, present, asked, found, sources)
+                    &&& !lost ==> flow.cols.kept().1 == found
+                };
+            let ghost shape = flow::Shape {
+                query,
+                cols,
+                by: sort_nodes::any_order(),
+                also: sort_ready::ready_also(query, cols, present, found, sources, lost),
+            };
+            let ghost is = page_order(by, found);
+        }
+        proof! {
+            lemma_keyed(shape, present, asked, found, sources);
+            lemma_keys_stand_as(shape, by, found, sources,
+                asked.len() > 0 && sort_keys::timed_key(cols, asked.last(), true));
+            assert forall|k: int| 0 <= k < by.len() implies (#[trigger] by[k]).field.len() > 0 by {
+                assert(by[k].field == asked[k].field@);
+            }
+            lemma_by_fields(by, found);
+            assert(ways::all_own(found)) by {
+                assert forall|k: int| 0 <= k < found.len() implies flow::ways::plain_column(
+                    (#[trigger] found[k]).0,
+                ) by {
+                    assert(sort_keys::key_of(cols, present, asked[k], found[k], sources[k],
+                        k == asked.len() - 1));
+                }
+            }
+        }
+        proof_with! { Ghost(was.may()), Ghost(found), Ghost(sources), Ghost(is), Ghost(limit) }
+        self.keep_in_order(flow, at, rows, order);
+        proof! {
+            let made = flow::behind(was.may(), in_any_order(lost, sorted(by, limit)));
+            let shape = flow.shape(query);
+            assert forall|g: Ground, after: Events| #[trigger] flow.may()(g, after) implies made(
+                g,
+                after,
+            ) by {
+                lemma_sorted_behind(was.may(), by, found, limit, lost, g, after);
+            }
+            lemma_weaker(flow.plan.formal(), plans, shape, shape.also, flow.may(), made);
+            flow.said@ = made;
+        }
+    }
 }

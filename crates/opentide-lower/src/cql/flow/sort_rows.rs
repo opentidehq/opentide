@@ -7,6 +7,12 @@ use super::super::held::{laid_out, numeral};
 #[cfg(verus_keep_ghost)]
 use super::super::meaning::{Layout, column_of, field, is_number, last_open, millis, read};
 #[cfg(verus_keep_ghost)]
+use super::super::stages::Asked;
+#[cfg(verus_keep_ghost)]
+use super::super::stages::read::columns::rows_asked;
+#[cfg(verus_keep_ghost)]
+use super::super::stages::read::orders::{all_sortable, plain, sortable};
+#[cfg(verus_keep_ghost)]
 use super::super::stages::rows::{self, by_field, by_fields, sorted_before, stand};
 #[cfg(verus_keep_ghost)]
 use super::super::stages::there;
@@ -386,6 +392,30 @@ proof fn lemma_two_rows(
     }
 }
 
+/// Which of two values stands first says nothing of the query but what its profile
+/// leaves open.
+proof fn lemma_asked_alike(
+    q: Asked,
+    r: Asked,
+    by: Seq<rows::By>,
+    mf: Seq<bool>,
+    tf: Seq<bool>,
+    a: Event,
+    b: Event,
+    k: nat,
+)
+    requires
+        q.env == r.env,
+    ensures
+        by_fields(q, by, mf, tf, a, b, k) == by_fields(r, by, mf, tf, a, b, k),
+    decreases by.len() - k,
+{
+    if k < by.len() {
+        lemma_asked_alike(q, r, by, mf, tf, a, b, k + 1);
+        assert(by_field(q, by, mf, tf, a, b, k as int) == by_field(r, by, mf, tf, a, b, k as int));
+    }
+}
+
 /// The first rows in the order of the keys are what `sort()` gives, of events that
 /// have what it compares.
 pub(in crate::cql) proof fn lemma_sorts(
@@ -398,17 +428,17 @@ pub(in crate::cql) proof fn lemma_sorts(
 )
     requires
         ways.len() == by.len(),
-        forall|i: int| 0 <= i < before.len() ==> sortable(by, #[trigger] before[i]),
+        all_sortable(by, before),
         firsts(page_order(by, ways), limit)(g, before, after),
     ensures
-        rows::sort(profiled(g.env), before, by, limit, after),
+        rows::sort(rows_asked(g), before, by, limit, after),
 {
     hide(sorted_before);
     hide(sortable);
     let (mf, tf) = (missing_first(g.env, ways), texts_first(g.env, ways));
     let is = page_order(by, ways);
     let one = |a: Event, b: Event| is(g, a, b);
-    let other = |a: Event, b: Event| sorted_before(profiled(g.env), by, mf, tf, a, b);
+    let other = |a: Event, b: Event| sorted_before(rows_asked(g), by, mf, tf, a, b);
     assert(rows::first_of(before, one, limit, after));
     let order = choose|order: Seq<int>|
         #![trigger is_order(order, before.len())]
@@ -427,9 +457,20 @@ pub(in crate::cql) proof fn lemma_sorts(
     ) by {
         assert(0 <= order[i] < before.len() && 0 <= order[j] < before.len());
         assert(one(before[order[i]], before[order[j]]));
+        lemma_asked_alike(
+            profiled(g.env),
+            rows_asked(g),
+            by,
+            mf,
+            tf,
+            before[order[i]],
+            before[order[j]],
+            0,
+        );
+        reveal(sorted_before);
     }
     assert(rows::first_of(before, other, limit, after));
-    assert(rows::placed(profiled(g.env), by, mf, tf));
+    assert(rows::placed(rows_asked(g), by, mf, tf));
 }
 
 // ---- From the keys of `order_by`

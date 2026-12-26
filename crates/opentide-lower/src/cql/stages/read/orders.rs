@@ -3,11 +3,25 @@
 //!
 //! Only ghost code: a normal build has none of it.
 #[cfg(verus_keep_ghost)]
+use super::super::super::flow::{Stage, arranged};
+#[cfg(verus_keep_ghost)]
+use super::super::{Event, Events, there};
+#[cfg(verus_keep_ghost)]
+use super::columns::rows_asked;
+#[cfg(verus_keep_ghost)]
+use crate::told::plans::Ground;
+#[cfg(verus_keep_ghost)]
 use opentide_cql::reading::{Arg, Call};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::env::is_order;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::text::fits;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::text::fold;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::Text;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::value::Value;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::words::Case;
 use vstd::prelude::*;
@@ -116,6 +130,11 @@ pub open spec fn reverse_given(args: Seq<(Text, Arg)>) -> Option<Option<bool>> {
     }
 }
 
+/// Whether none of some names is empty.
+pub open spec fn all_named(names: Seq<Text>) -> bool {
+    forall|i: int| 0 <= i < names.len() ==> (#[trigger] names[i]).len() > 0
+}
+
 /// The fields a parameter names, `left_out` where it names none. A name is not empty.
 pub open spec fn fields_given(args: Seq<(Text, Arg)>, parameter: Text, left_out: Text) -> Option<
     Seq<Text>,
@@ -127,7 +146,7 @@ pub open spec fn fields_given(args: Seq<(Text, Arg)>, parameter: Text, left_out:
             } else {
                 names
             };
-            if forall|i: int| 0 <= i < fields.len() ==> (#[trigger] fields[i]).len() > 0 {
+            if all_named(fields) {
                 Some(fields)
             } else {
                 None
@@ -181,6 +200,72 @@ pub open spec fn keys_asked(
 /// Whether a call gives no argument but of these parameters, each once.
 pub open spec fn no_others(call: Call, parameters: Seq<Text>) -> bool {
     !call.stray && of_parameters(args_of(call), parameters) && once_each(args_of(call))
+}
+
+// ---- What the stages give
+/// A value that a field of LogScale's may hold, which a sort compares: none, a bool,
+/// a number or a text.
+pub open spec fn plain(v: Value) -> bool {
+    v is Missing || v is Bool || v is Real || v is Str || (v matches Value::Int(n) && fits(n))
+}
+
+/// Whether an event has in the fields of a sort what it compares, and its time where
+/// the last of them is the time.
+pub open spec fn sortable(by: Seq<rows::By>, e: Event) -> bool {
+    &&& forall|k: int| 0 <= k < by.len() ==> plain(e((#[trigger] by[k]).field))
+    &&& by.len() > 0 && by.last().field == "@timestamp"@ ==> there(e("@timestamp"@))
+}
+
+/// Whether every one of some events is one that a sort compares.
+pub open spec fn all_sortable(by: Seq<rows::By>, events: Events) -> bool {
+    forall|i: int| 0 <= i < events.len() ==> sortable(by, #[trigger] events[i])
+}
+
+/// What `stage` gives, in any order where no later stage finds the rows in it.
+pub open spec fn in_any_order(lost: bool, stage: Stage) -> Stage {
+    |g: Ground, before: Events, after: Events|
+        if lost {
+            exists|made: Events, order: Seq<int>|
+                {
+                    &&& #[trigger] stage(g, before, made)
+                    &&& #[trigger] is_order(order, made.len())
+                    &&& after == arranged(made, order)
+                }
+        } else {
+            stage(g, before, after)
+        }
+}
+
+/// `sort()` of events that have what it compares. Of others it says nothing here.
+pub open spec fn sorted(by: Seq<rows::By>, limit: nat) -> Stage {
+    |g: Ground, before: Events, after: Events|
+        all_sortable(by, before) ==> rows::sort(rows_asked(g), before, by, limit, after)
+}
+
+/// `table()` of events that have what its `sortby` compares.
+pub open spec fn tabled(fields: Seq<Text>, by: Seq<rows::By>, limit: nat) -> Stage {
+    |g: Ground, before: Events, after: Events|
+        all_sortable(by, before) ==> rows::table(rows_asked(g), before, fields, by, limit, after)
+}
+
+/// Whether a call of `sort()` asks for the first `limit` rows by these keys: `field`
+/// is "_count" unless it is given (functions-sort).
+pub open spec fn sort_asked(call: Call, by: Seq<rows::By>, limit: nat) -> bool {
+    &&& no_others(call, seq!["field"@, "order"@, "type"@, "reverse"@, "limit"@])
+    &&& keys_asked(args_of(call), "field"@, "_count"@, by)
+    &&& limit_given(args_of(call)) == Some(limit)
+}
+
+/// Whether a call of `table()` asks for these columns of the first `limit` rows by
+/// these keys: `fields` is required, and `sortby` is "@timestamp" unless it is given
+/// (functions-table).
+pub open spec fn table_asked(call: Call, fields: Seq<Text>, by: Seq<rows::By>, limit: nat) -> bool {
+    &&& no_others(call, seq!["fields"@, "sortby"@, "order"@, "type"@, "reverse"@, "limit"@])
+    &&& names_given(args_of(call), "fields"@) == Some(fields)
+    &&& fields.len() > 0
+    &&& all_named(fields)
+    &&& keys_asked(args_of(call), "sortby"@, "@timestamp"@, by)
+    &&& limit_given(args_of(call)) == Some(limit)
 }
 
 } // verus!

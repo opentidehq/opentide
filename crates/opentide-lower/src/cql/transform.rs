@@ -58,8 +58,8 @@ use super::names::bare;
 use super::stages::digits;
 #[cfg(verus_keep_ghost)]
 use super::stages::read::orders;
-use super::steps::sorts::{keys_written, limit_written, only};
-use super::steps::written::{given, names_written};
+use super::steps::sorts::limit_written;
+use super::steps::written::given;
 use super::values::plain_pattern;
 use super::{Columns, Flow, Lowerer};
 #[cfg(verus_keep_ghost)]
@@ -270,12 +270,6 @@ impl Lowerer<'_> {
         if !self.dropping(call, flow, at) {
             self.box_call(call, flow, at);
         }
-    }
-
-    /// Only these columns, and the event's own.
-    // unproved(pending #5245): the order before it is not proved yet
-    fn only(&mut self, flow: &mut Flow, at: ByteSpan, names: Vec<String>) {
-        self.keep_only(flow, at, &names);
     }
 
     // unproved(pending #5245): the box of a call is not proved yet
@@ -562,7 +556,13 @@ impl Lowerer<'_> {
             final(flow).cols.kept() == old(flow).cols.kept(),
             final(flow).aggregated == old(flow).aggregated,
     )]
-    fn keep_in_order(&self, flow: &mut Flow, at: ByteSpan, rows: Limit<u32>, order: Order) {
+    pub(in crate::cql) fn keep_in_order(
+        &self,
+        flow: &mut Flow,
+        at: ByteSpan,
+        rows: Limit<u32>,
+        order: Order,
+    ) {
         proof_decl! { let ghost was = *flow; }
         proof_decl! { let ghost (given, count) = (order, rows); }
         let input = std::mem::replace(&mut flow.plan, Plan::named(""));
@@ -1235,40 +1235,19 @@ impl Lowerer<'_> {
         Some(self.order_by(flow, at, vec![by], tail))
     }
 
+    // unproved(pending #5245): the box of a call is not proved yet
     pub(super) fn sort(&mut self, call: &Call, flow: &mut Flow, at: ByteSpan) {
-        let keys = keys_written(call, "field", "_count");
-        let rows = self.rows(call);
-        let (Some(keys), Some(rows), true) = (
-            keys,
-            rows,
-            only(call, &["field", "order", "type", "reverse", "limit"]),
-        ) else {
+        if !self.lower_sort(call, flow, at) {
             return self.box_call(call, flow, at);
-        };
-        let order = self.order_by(flow, at, keys, false);
-        self.keep_in_order(flow, at, rows, order);
+        }
         flow.aggregated = true;
     }
 
+    // unproved(pending #5245): the box of a call is not proved yet
     pub(super) fn table(&mut self, call: &Call, flow: &mut Flow, at: ByteSpan) {
-        let names = names_written(call, "fields")
-            .filter(|n| !n.is_empty() && n.iter().all(|name| !name.is_empty()));
-        let keys = keys_written(call, "sortby", TIMESTAMP);
-        let rows = self.rows(call);
-        let (Some(names), Some(keys), Some(rows), true) = (
-            names,
-            keys,
-            rows,
-            only(
-                call,
-                &["fields", "sortby", "order", "type", "reverse", "limit"],
-            ),
-        ) else {
+        if !self.lower_table(call, flow, at) {
             return self.box_call(call, flow, at);
-        };
-        let order = self.order_by(flow, at, keys, false);
-        self.keep_in_order(flow, at, rows, order);
-        self.only(flow, at, names);
+        }
         flow.aggregated = true;
     }
 }
