@@ -468,8 +468,8 @@ impl World {
                 let of_it = after.filter(|copy| owner(copy) == Some(*letter));
                 let (other, same): (Vec<_>, Vec<_>) = of_it.partition(|copy| is_other(copy, rule));
                 if same.is_empty() {
-                    // A production job that retires the rule leaves a copy of
-                    // the other kind to a person only when it says which.
+                    // A production job that retires or disables the rule leaves a
+                    // copy of the other kind to a person only when it says which.
                     let told = |copy: &&&Remote| {
                         ran.text.lines().any(|line| {
                             line.contains("harfanglab_rule_leftover")
@@ -478,7 +478,8 @@ impl World {
                         })
                     };
                     let name = |copy: &&Remote| (tenant.host, copy.id.clone());
-                    if number.is_none() && rule.status == Status::Removed {
+                    let ended = matches!(rule.status, Status::Removed | Status::Disabled);
+                    if number.is_none() && ended {
                         left.extend(other.iter().filter(told).map(name));
                     }
                     continue;

@@ -1552,7 +1552,8 @@ impl Deployer for HarfangLab {
     /// ([`Client::leftover_sigma_rule`]): a change of kind leaves the Sigma rule live, so the
     /// tenant's own is the warning [`RULE_LEFTOVER`] and another source's an event of that
     /// name. It never fails the rule and never deletes (harfanglab-1.0 1.20, #4224). A rule
-    /// retired in the merge that changed its kind leaves that Sigma rule too (#4894).
+    /// retired or disabled in the merge that changed its kind leaves that Sigma rule too
+    /// (#4894, #5506).
     ///
     /// After a Sigma write or delete, the run's complete YARA listing, when there is
     /// one, names the files that carry the rule's marker ([`leftover_yara::report`]). It never
@@ -1572,15 +1573,13 @@ impl Deployer for HarfangLab {
                         leftover_sigma(cx, uuid, &mut done).await;
                         Ok(done)
                     }
-                    // A rule retired before its file was ever sent finds no
-                    // file, and its Sigma rule may still run (#4894).
-                    Err(mut error)
-                        if request.operation == Operation::Delete
-                            && error.failure.code == crate::deploy::adopt::MISSING =>
-                    {
+                    // A rule retired (#4894) or disabled (#5506) before its
+                    // file was ever sent finds no file, and its Sigma rule
+                    // may still run.
+                    Err(mut error) if error.failure.code == crate::deploy::adopt::MISSING => {
                         let partial = error.partial.take();
                         let mut done = partial
-                            .map_or_else(|| DeployOutcome::new(None, Operation::Delete), |p| *p);
+                            .map_or_else(|| DeployOutcome::new(None, request.operation), |p| *p);
                         leftover_sigma(cx, uuid, &mut done).await;
                         Err(error.with_partial(done))
                     }
@@ -1630,21 +1629,24 @@ impl Deployer for HarfangLab {
 /// What the warning [`RULE_LEFTOVER`] says of a rule or file of the *old* kind after
 /// *operation* on the rule's *new* one.
 fn left_live(operation: Operation, old: &str, new: &str) -> String {
-    if operation == Operation::Delete {
-        format!(
-            "the rule is retired, and a change of kind left the old {old} live, where it still \
-             detects. Delete it on the tenant too; deploy never deletes it"
-        )
-    } else {
-        format!(
-            "a change of kind leaves the old {old} live. Delete it on the tenant if the {new} \
-             replaces it; deploy never deletes it"
-        )
-    }
+    let ended = match operation {
+        Operation::Delete => "retired",
+        Operation::Disable => "disabled",
+        _ => {
+            return format!(
+                "a change of kind leaves the old {old} live. Delete it on the tenant if the \
+                 {new} replaces it; deploy never deletes it"
+            );
+        }
+    };
+    format!(
+        "the rule is {ended}, and a change of kind left the old {old} live, where it still \
+         detects. Delete it on the tenant too; deploy never deletes it"
+    )
 }
 
-/// Adds to *done* what one read of the Sigma rule of *uuid* says after a YARA write or delete
-/// ([`Client::leftover_sigma_rule`], harfanglab-1.0 1.20).
+/// Adds to *done* what one read of the Sigma rule of *uuid* says after a YARA write or delete,
+/// or a disable that found no file ([`Client::leftover_sigma_rule`], harfanglab-1.0 1.20, 1.49).
 async fn leftover_sigma(cx: TenantContext<'_>, uuid: &str, done: &mut DeployOutcome) {
     match Client::new(cx).leftover_sigma_rule(uuid).await {
         Some(Leftover::Owned) => done.warnings.push(crate::connector::DeployWarning::new(
