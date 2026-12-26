@@ -6488,5 +6488,44 @@
   "ids": [
    "b"
   ]
+ },
+ {
+  "name": "the host fails on a regular expression that is not read",
+  "query": "proc.name regex \"a{1001}\" or evt.type = k",
+  "covers": [
+   "operator::regex",
+   "connective::or"
+  ],
+  "says": "hand",
+  "source": "where the host has no answer the part beside it still finds the event: https://github.com/opentidehq/specifications/blob/main/specs/mir.md",
+  "events": [
+   {
+    "source": "syscall",
+    "fields": {
+     "evt.type": "k",
+     "proc.name": "v"
+    }
+   },
+   {
+    "source": "syscall",
+    "fields": {
+     "proc.name": "v"
+    }
+   },
+   {
+    "source": "syscall",
+    "fields": {
+     "evt.type": "z"
+    }
+   }
+  ],
+  "environment": {
+   "boxes": {
+    "regex": "fails"
+   }
+  },
+  "ids": [
+   "a"
+  ]
  }
 ]
