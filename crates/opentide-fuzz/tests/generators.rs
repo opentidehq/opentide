@@ -5,8 +5,9 @@
 
 use arbitrary::Unstructured;
 use opentide_fuzz::generate::config::{self, Config};
+use opentide_fuzz::generate::exclusions::{self, Added};
 use opentide_fuzz::generate::objects::{self, Object, ObjectKind};
-use opentide_fuzz::generate::{Draw, pools};
+use opentide_fuzz::generate::{Draw, pools, render};
 use opentide_schema::configuration::checks::{self, Layers};
 use opentide_schema::configuration::resolve::{Instance, resolve};
 use opentide_schema::node;
@@ -220,4 +221,48 @@ fn most_valid_rules_pass_the_whole_of_validate() {
         "{clean} of {total} valid rules are clean; the first that is not:\n{}",
         first.unwrap_or_default()
     );
+}
+
+/// Exclusions drawn without a flaw are ones `validate` takes: it compiles
+/// each into the query of its platform, and reports no error of theirs. An
+/// expired one is a warning.
+#[test]
+fn every_exclusion_without_a_flaw_is_one_validate_takes() {
+    use opentide_fuzz::targets::tide::semantic_run_in;
+    let mut platforms = std::collections::BTreeSet::new();
+    let mut bad = std::collections::BTreeMap::new();
+    for seed in 0..1_500 {
+        let data = bytes(seed + 60_000, 900);
+        let mut u = Unstructured::new(&data);
+        let mut draw = Draw::new(&mut u);
+        let mut rule = objects::rule(&mut draw, seed % 2 == 0);
+        let mut config = Config::default();
+        if exclusions::add(&mut draw, &mut [&mut rule], &mut config) != Added::default() {
+            continue;
+        }
+        let text = render::yaml(&mut draw, &rule);
+        let (validation, _) = semantic_run_in(text.as_bytes(), Some(&config)).unwrap();
+        if let Some(opentide_core::json::Json::Object(blocks)) = rule.get("configurations") {
+            for (platform, block) in blocks {
+                if block.get("exclusions").is_some() {
+                    platforms.insert(platform.clone());
+                }
+            }
+        }
+        for issue in &validation.report.issues {
+            let code = issue.code.clone();
+            if code.starts_with("exclusion")
+                && !matches!(code.as_str(), "exclusion_expired" | "exclusion_expiring")
+            {
+                let shared = config
+                    .text("exclusions.toml")
+                    .unwrap_or_default()
+                    .to_owned();
+                bad.entry(format!("{code}: {}", issue.message))
+                    .or_insert_with(|| format!("seed {seed}\n{text}\n{shared}"));
+            }
+        }
+    }
+    assert_eq!(platforms.len(), exclusions::DIALECTS.len(), "{platforms:?}");
+    assert!(bad.is_empty(), "{} findings: {bad:#?}", bad.len());
 }

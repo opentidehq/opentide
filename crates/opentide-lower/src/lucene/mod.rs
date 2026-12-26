@@ -604,9 +604,12 @@ proof fn lemma_same_said(a: Part, b: Part)
     decreases a,
 {
     // What shows a list is the same (`lemma_same_shown`), and so is what a clause
-    // asks, whatever they are.
+    // asks and which lists nobody states (`lemma_same_list`), whatever they are.
     hide(list_shown);
     hide(clause);
+    hide(unstated);
+    hide(some_are);
+    hide(gone);
     assert forall|dialect: Dialect| #[trigger] gone(dialect, a) == gone(dialect, b) by {
         lemma_same_gone(dialect, a, b);
     }

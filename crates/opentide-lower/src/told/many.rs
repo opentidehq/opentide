@@ -569,6 +569,7 @@ proof fn lemma_all_texts(of: Seq<Value>)
 }
 
 /// What `join` gives for them.
+#[verifier::spinoff_prover]
 pub proof fn lemma_joined(e: Env, pattern: Text, v: Value, by: Text, args: Seq<Value>)
     requires
         args == seq![own_matches(pattern, v), Value::Str(by)],
@@ -578,16 +579,22 @@ pub proof fn lemma_joined(e: Env, pattern: Text, v: Value, by: Text, args: Seq<V
                 matches_joined(pattern, v, by),
             ),
 {
-    reveal(call);
-    reveal(function);
     let own = own_matches(pattern, v);
     assert(args[0] == own && args[1] == Value::Str(by));
     if own is Missing {
         assert(some_missing(args));
+        reveal(call);
     } else {
         assert(!some_missing(args));
         lemma_matches_are_texts(pattern, as_text(v)->0);
         lemma_all_texts(own->List_0);
+        assert forall|inner: spec_fn(int, Value) -> Fate<Value>| #[trigger]
+            function(e, means::Function::Join, args, inner) == Ok::<Value, Stop>(
+                matches_joined(pattern, v, by),
+            ) by {
+            reveal(function);
+        }
+        reveal(call);
     }
 }
 
