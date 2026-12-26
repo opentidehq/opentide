@@ -13,19 +13,26 @@
 mod aggs;
 mod boxes;
 mod clauses;
+mod columns;
 mod compare;
 mod exists;
 mod expr;
 mod fields;
 mod funcs;
 mod kinds;
+mod lists;
 #[cfg(verus_keep_ghost)]
 pub mod meaning;
+mod numbers;
+mod patterns;
 mod plans;
+mod quantify;
 mod query;
 mod setup;
 mod shape;
 mod tail;
+mod times;
+mod words;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::LazyLock;

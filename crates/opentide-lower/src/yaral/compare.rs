@@ -1,19 +1,19 @@
-//! Comparisons, patterns, lists and Search's grouped fields.
+//! Comparisons.
 //!
 //! Verus: pending #5246
 
 use std::slice;
 
-use opentide_core::ByteSpan;
-use opentide_yaral::reading::{Call, Kind, Part, Sign, Within};
+use opentide_yaral::reading::{Call, Kind, Part, Sign};
 
 use super::expr::{is_literal, regex_literal};
-use super::fields::{self, Raw};
+use super::fields;
 use super::funcs::string_of;
 use super::kinds::Typed;
+pub(super) use super::words::grouped_fields;
 use super::{Ctx, Lowering};
-use crate::form::{Choice, Constant, Op, Predicate, Term, Unknown, Value, list, object, text};
-use crate::words::{As, Case, Dialect, Span, Truth};
+use crate::form::{Op, Predicate};
+use crate::words::{As, Truth};
 
 /// What a comparison's operator is, with its sense.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -61,17 +61,6 @@ impl Lowering<'_, '_> {
             return self.boxed_truth(expr, ctx);
         }
         self.comparison_of(expr, ctx, depth)
-    }
-
-    // unproved(pending #5246)
-    pub(super) fn within_list(&mut self, expr: &Part, ctx: Ctx, depth: u32) -> Predicate {
-        if Self::has_quantifier(expr) && self.quantified.is_none() {
-            if let Some(made) = self.quantify(expr, ctx, depth) {
-                return made;
-            }
-            return self.boxed_truth(expr, ctx);
-        }
-        self.within_of(expr, ctx, depth)
     }
 
     // unproved(pending #5246)
@@ -151,208 +140,6 @@ impl Lowering<'_, '_> {
         }
         if negated { made.negated() } else { made }
     }
-
-    /// A regular expression test. A leading `(?i)` is its case. `missing` is
-    /// what it gives of a missing value, negated or not.
-    pub(super) fn pattern(
-        &mut self,
-        of: Term,
-        readings: &[String],
-        nocase: bool,
-        at: ByteSpan,
-        missing: Truth,
-    ) -> Predicate {
-        // The readings of a text have the same letters.
-        let first = readings.first().map_or("", String::as_str);
-        let (_, case) = self.case_of_pattern(first, nocase);
-        let texts: Vec<String> = readings
-            .iter()
-            .map(|text| self.case_of_pattern(text, nocase).0.to_owned())
-            .collect();
-        let pattern = self.text_of(&texts, at);
-        Predicate::test(
-            of,
-            Op::Regex(case, Dialect::Re2, "", Span::Part),
-            vec![pattern],
-            missing,
-        )
-    }
-
-    /// A text, which is one of two where the literal has an unknown escape.
-    pub(super) fn text_of(&self, readings: &[String], at: ByteSpan) -> Term {
-        let place = self.session.place(at);
-        let term = |text: &str| Term::text(text).at(place, self.session.via());
-        match readings {
-            [short, long] => {
-                let why = self.profile.unknown("string_escape");
-                Term::open(&why, term(short), term(long)).at(place, self.session.via())
-            }
-            _ => term(readings.first().map_or("", String::as_str)),
-        }
-    }
-
-    /// A grouped field of Search (`ip = "1.2.3.4"`): any of its fields. Only
-    /// `=` and `!=` with a text that is not empty, the group on the left.
-    // unproved(pending #5246)
-    pub(super) fn grouped(
-        &mut self,
-        left: &Part,
-        right: &Part,
-        op: Compare,
-        nocase: bool,
-        ctx: Ctx,
-        at: ByteSpan,
-    ) -> Option<Predicate> {
-        if !self.search || ctx == Ctx::Grouped {
-            return None;
-        }
-        let Kind::Word(name) = &left.is else {
-            return None;
-        };
-        let fields = grouped_fields(name)?;
-        // What an empty text finds in a group is on no page, so it is compared
-        // as any word that stands alone is: with a box.
-        let value = string_of(right).filter(|text| !text.is_empty())?;
-        let negated = match op {
-            Compare::Eq => false,
-            Compare::Ne => true,
-            _ => return None,
-        };
-        let input = self.input_named("")?;
-        let place = self.session.place(at);
-        let mut tests = Vec::new();
-        for field in fields {
-            let raw: Vec<Raw> = field.split('.').map(|n| Raw::Name(n.to_owned())).collect();
-            let path = fields::walk(fields::Root::Event, &raw);
-            let column = if path.repeats() {
-                let made = self.levels(input, &path, place, ctx)?;
-                let mut body = Predicate::test(
-                    made.leaf,
-                    Op::Eq(self.case_of(nocase, Some(&value))),
-                    vec![Term::text(&value).at(place, &[])],
-                    Truth::False,
-                )
-                .at(place, &[]);
-                for (list_term, element) in made.levels.into_iter().rev() {
-                    body = Predicate::some(list_term, &element, body).at(place, &[]);
-                }
-                tests.push(body);
-                continue;
-            } else {
-                self.column(input, &path, false, at, ctx)
-            };
-            tests.push(
-                Predicate::test(
-                    column,
-                    Op::Eq(self.case_of(nocase, Some(&value))),
-                    vec![Term::text(&value).at(place, &[])],
-                    Truth::False,
-                )
-                .at(place, &[]),
-            );
-        }
-        let any = Predicate::some_of(tests);
-        Some(if negated {
-            Predicate::not(Predicate::settle(any.at(place, &[])).at(place, &[]))
-        } else {
-            any
-        })
-    }
-
-    // unproved(pending #5246)
-    pub(super) fn within_of(&mut self, expr: &Part, ctx: Ctx, depth: u32) -> Predicate {
-        let at = expr.at;
-        let Kind::In(left, within, right, nocase) = &expr.is else {
-            return self.boxed_truth(expr, ctx);
-        };
-        // The type of a column of a data table is a setting of the table.
-        let settled = !matches!(right.is, Kind::Column(..));
-        let (name, column) = match &right.is {
-            Kind::List(name) => (name.clone(), "value".to_owned()),
-            Kind::Column(table, column) => (table.clone(), column.clone()),
-            _ => return self.boxed_truth(expr, ctx),
-        };
-        let nocase = *nocase;
-        let case = match self.typed(left) {
-            Typed::Text => self.case_of(nocase, None),
-            Typed::Plain | Typed::Enum(_) => None,
-        };
-        let tested = self.value(left, ctx, depth + 1);
-        let place = self.session.place(at);
-        let via = self.session.via().to_vec();
-        let item = Term::field(&column, None).at(place, &via);
-        let given = Term::param("v").at(place, &via);
-        let meets = match within {
-            Within::Cidr => Predicate::test(given, Op::Cidr, vec![item], Truth::False),
-            Within::Regex => {
-                let case = self
-                    .case_of(nocase, None)
-                    .unwrap_or_else(|| Choice::of(Case::Exact));
-                Predicate::test(
-                    given,
-                    Op::Regex(case, Dialect::Re2, "", Span::Part),
-                    vec![item],
-                    Truth::False,
-                )
-            }
-            Within::Plain => {
-                let equal = Predicate::test(
-                    given.again(),
-                    Op::Eq(case),
-                    vec![item.again()],
-                    Truth::False,
-                );
-                if settled {
-                    equal
-                } else {
-                    let regex = Op::Regex(
-                        self.case_of(nocase, None)
-                            .unwrap_or_else(|| Choice::of(Case::Exact)),
-                        Dialect::Re2,
-                        "",
-                        Span::Part,
-                    );
-                    let network =
-                        Predicate::test(given.again(), Op::Cidr, vec![item.again()], Truth::False);
-                    let pattern = Predicate::test(given, regex, vec![item], Truth::False);
-                    let tests = [equal, network, pattern].map(|t| t.at(place, &via));
-                    several(&self.profile.unknown("column_type"), tests.into())
-                }
-            }
-        }
-        .at(place, &via);
-        let count = crate::form::Aggregate::new("n", crate::form::Agg::Rows).at(place, &via);
-        let plan = crate::form::Plan::reference(&name, vec![column])
-            .at(place, &via)
-            .filter(meets)
-            .at(place, &via)
-            .group(
-                crate::form::Keys::None,
-                vec![count],
-                crate::words::OnEmpty::Row,
-            )
-            .at(place, &via);
-        let found = Term::scalar(plan, "n")
-            .with(
-                "params",
-                list(vec![list(vec![
-                    text("v"),
-                    crate::form::Value::json(tested),
-                ])]),
-            )
-            .at(place, &via);
-        let zero = Term::constant(Constant::Int(0)).at(place, &via);
-        Predicate::test(found, Op::Gt, vec![zero], Truth::False)
-    }
-}
-
-/// One of several tests, where the query does not say which.
-fn several(why: &Unknown, tests: Vec<Predicate>) -> Predicate {
-    Predicate::from_json(object(vec![
-        ("open", list(tests.into_iter().map(Value::json).collect())),
-        ("id", text(&why.id)),
-        ("reason", text(&why.reason)),
-    ]))
 }
 
 /// The column of a reference a path reads.
@@ -365,100 +152,4 @@ pub(super) fn one_of_reference(path: &fields::Path) -> String {
             .collect::<Vec<_>>()
             .as_slice(),
     )
-}
-
-/// The fields a grouped field of Search stands for, as the search syntax
-/// reference lists them.
-pub(super) fn grouped_fields(name: &str) -> Option<&'static [&'static str]> {
-    Some(match name.to_ascii_lowercase().as_str() {
-        "domain" => &[
-            "about.administrative_domain",
-            "about.asset.network_domain",
-            "network.dns.questions.name",
-            "network.dns_domain",
-            "principal.administrative_domain",
-            "principal.asset.network_domain",
-            "target.administrative_domain",
-            "target.asset.hostname",
-            "target.asset.network_domain",
-            "target.hostname",
-        ],
-        "email" => &[
-            "intermediary.user.email_addresses",
-            "network.email.from",
-            "network.email.to",
-            "principal.user.email_addresses",
-            "security_result.about.user.email_addresses",
-            "target.user.email_addresses",
-        ],
-        "file_path" => &[
-            "principal.file.full_path",
-            "principal.process.file.full_path",
-            "principal.process.parent_process.file.full_path",
-            "target.file.full_path",
-            "target.process.file.full_path",
-            "target.process.parent_process.file.full_path",
-        ],
-        "hash" => &[
-            "about.file.md5",
-            "about.file.sha1",
-            "about.file.sha256",
-            "principal.process.file.md5",
-            "principal.process.file.sha1",
-            "principal.process.file.sha256",
-            "security_result.about.file.sha256",
-            "target.file.md5",
-            "target.file.sha1",
-            "target.file.sha256",
-            "target.process.file.md5",
-            "target.process.file.sha1",
-            "target.process.file.sha256",
-        ],
-        "hostname" => &[
-            "intermediary.hostname",
-            "observer.hostname",
-            "principal.asset.hostname",
-            "principal.hostname",
-            "src.asset.hostname",
-            "src.hostname",
-            "target.asset.hostname",
-            "target.hostname",
-        ],
-        "ip" => &[
-            "intermediary.ip",
-            "observer.ip",
-            "principal.artifact.ip",
-            "principal.asset.ip",
-            "principal.ip",
-            "src.artifact.ip",
-            "src.asset.ip",
-            "src.ip",
-            "target.artifact.ip",
-            "target.asset.ip",
-            "target.ip",
-        ],
-        "namespace" => &["principal.namespace", "src.namespace", "target.namespace"],
-        "process_id" => &[
-            "principal.process.parent_process.pid",
-            "principal.process.parent_process.product_specific_process_id",
-            "principal.process.pid",
-            "principal.process.product_specific_process_id",
-            "target.process.parent_process.pid",
-            "target.process.parent_process.product_specific_process_id",
-            "target.process.pid",
-            "target.process.product_specific_process_id",
-        ],
-        "user" => &[
-            "about.user.userid",
-            "observer.user.userid",
-            "principal.user.user_display_name",
-            "principal.user.userid",
-            "principal.user.windows_sid",
-            "src.user.userid",
-            "target.user.user_display_name",
-            "target.user.userid",
-            "target.user.windows_sid",
-        ],
-        _ => return None,
-    })
 }
