@@ -1862,6 +1862,58 @@
   ]
  },
  {
+  "name": "punctuation_alone_finds_nothing",
+  "query": "&&&",
+  "covers": [],
+  "says": "hand",
+  "source": "the profile's rows",
+  "events": [
+   {
+    "fields": {
+     "message": "a &&& b"
+    }
+   },
+   {
+    "fields": {
+     "service": "web"
+    }
+   }
+  ],
+  "ids": [],
+  "environment": {
+   "open": {
+    "datadog:no_words": 0
+   }
+  }
+ },
+ {
+  "name": "punctuation_alone_finds_every_message",
+  "query": "&&&",
+  "covers": [],
+  "says": "hand",
+  "source": "the profile's rows",
+  "events": [
+   {
+    "fields": {
+     "message": "a &&& b"
+    }
+   },
+   {
+    "fields": {
+     "service": "web"
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ],
+  "environment": {
+   "open": {
+    "datadog:no_words": 1
+   }
+  }
+ },
+ {
   "name": "glued_or_is_not_or",
   "query": "alpha||beta",
   "covers": [
@@ -2032,6 +2084,40 @@
   ]
  },
  {
+  "name": "two_stars_from_a_word_to_a_word",
+  "query": "waiting**time",
+  "covers": [
+   "operator::**"
+  ],
+  "says": "hand",
+  "source": "the profile's rows",
+  "events": [
+   {
+    "fields": {
+     "message": "waiting until next time"
+    }
+   },
+   {
+    "fields": {
+     "message": "éwaiting until next time"
+    }
+   },
+   {
+    "fields": {
+     "message": "waiting until next timeé"
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ],
+  "environment": {
+   "open": {
+    "datadog:double_star": 1
+   }
+  }
+ },
+ {
   "name": "question_mark_in_a_word_as_any_character",
   "query": "te?t",
   "covers": [
@@ -2055,10 +2141,16 @@
     "fields": {
      "message": "tet"
     }
+   },
+   {
+    "fields": {
+     "message": "teét"
+    }
    }
   ],
   "ids": [
-   "a"
+   "a",
+   "d"
   ],
   "environment": {
    "open": {
@@ -2089,6 +2181,21 @@
    {
     "fields": {
      "message": "tet"
+    }
+   },
+   {
+    "fields": {
+     "message": "teét"
+    }
+   },
+   {
+    "fields": {
+     "message": "éte-t"
+    }
+   },
+   {
+    "fields": {
+     "message": "te-té"
     }
    }
   ],
@@ -3578,5 +3685,30 @@
     "datadog:glued_quotes": 1
    }
   }
+ },
+ {
+  "name": "a_less_than_beside_a_question_mark",
+  "query": "@a:?<*",
+  "covers": [
+   "operator::?",
+   "text::wildcard"
+  ],
+  "says": "hand",
+  "source": "the profile's rows",
+  "events": [
+   {
+    "fields": {
+     "@a": "-<x"
+    }
+   },
+   {
+    "fields": {
+     "@a": "-x"
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ]
  }
 ]

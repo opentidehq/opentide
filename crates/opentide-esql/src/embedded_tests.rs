@@ -281,6 +281,9 @@ fn the_cursor_is_in_the_query_of_its_string() {
         // Not closed yet: what is typed so far.
         (r#"FROM i | WHERE KQL("a:1 and pro^"#, kql("a:1 and pro^")),
         (r#"FROM i | WHERE KQL("a:1 and pro^)"#, kql("a:1 and pro^")),
+        // The function's name in backquotes (#5359).
+        (r#"FROM i | WHERE `kql`("a:1 and pro^"#, kql("a:1 and pro^")),
+        (r#"FROM i | WHERE `kql`("^"#, kql("^")),
         (
             r#"FROM i | WHERE KQL("""a:"1" and pro^"#,
             kql("a:\"1\" and pro^"),

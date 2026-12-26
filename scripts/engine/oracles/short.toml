@@ -790,10 +790,39 @@ tokens = [
 length = 4
 
 [[esql]]
+name = "values of commands"
+frames = [
+  "from i | fillnull {}", "from i | sample {}", "from i | rerank {}", "from i | grok {}",
+  "from i | uri_parts {}", "from i | limit {}", "from i | mmr f on g limit {}",
+]
+tokens = ["a", "`q`", "?p", "-", "+", "1", "1.5", "\"s\"", "null", "default", "on", "=", ","]
+length = 4
+
+[[esql]]
+name = "calls and patterns"
+frames = ["from i | eval x = {}", "from i | where a like {}"]
+tokens = ["a", "`q`", "?p", "\"s\"", "(", ")", "::", "*", ","]
+length = 5
+
+[[esql]]
+name = "queries in commands"
+frames = ["from i | fork {}", "explain {}", "from i | inline {}"]
+tokens = ["(", ")", "where a", "limit 1", "from b", "stats a", "by", "|"]
+length = 4
+
+[[esql]]
 name = "promql"
 frames = ["promql {}"]
 tokens = ["a", "(", ")", "\"s\"", "=", "|", "| limit 1", "[5m]"]
 length = 4
+
+# Without spaces: a quote, a comment and a name touch what they are in.
+[[esql]]
+name = "promql in pieces"
+join = ""
+frames = ["promql {}"]
+tokens = ["a", "(", ")", "'", "\"", "`", "#", "\\", "=", " ", "| keep a", "/", ","]
+length = 5
 
 [[eql]]
 name = "operators"
