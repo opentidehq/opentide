@@ -401,6 +401,13 @@ fn what_the_branches_of_case_leave_is_what_each_of_them_leaves() {
             (&format!("case {{ k=y | {split} ; * | {split} }}"), false),
         ],
     );
+    boxes(
+        "case",
+        &[
+            (r#"case { !regex("a", strict=false) | x := 1 ; * }"#, true),
+            (r#"case { !regex("a") | x := 1 ; * }"#, false),
+        ],
+    );
     let one = module("case { k=y | x := 1 ; * } | x=1");
     assert!(one.contains("cql:number_equality"), "{one}");
     let both = module("case { k=y | x := 1 ; * | x := 2 } | x=1");

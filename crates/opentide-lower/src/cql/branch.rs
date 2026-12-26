@@ -109,6 +109,9 @@ impl Lowerer<'_> {
                     (cond, filter)
                 }
                 Stage::Not(call) => {
+                    if keeps_all(call) {
+                        return None;
+                    }
                     let cond = self.call_test(call, cols)?;
                     let inner = self.at(cond.test, call.at);
                     let settled = self.at(Predicate::settle(inner), call.at);
@@ -252,6 +255,9 @@ impl Lowerer<'_> {
             Guard::Call(Called::Not(_, call)) => {
                 let mut call = call.clone();
                 super::steps::bind_field(&mut call, field.clone(), self.query);
+                if keeps_all(&call) {
+                    return None;
+                }
                 let cond = self.call_test(&call, cols)?;
                 let inner = self.at(cond.test, call.at);
                 let settled = self.at(Predicate::settle(inner), call.at);
@@ -383,6 +389,15 @@ impl Lowerer<'_> {
         flow.plan = self.at(Plan::union(arms), at);
         self.merged(flow, &columns, at);
     }
+}
+
+/// Whether a call is a `regex()` that may keep every event: "No page says what `!`
+/// makes of" one, so no branch turns it.
+fn keeps_all(call: &Call) -> bool {
+    call.name == "regex"
+        && call
+            .get("strict")
+            .is_some_and(|strict| strict.literal().as_deref() != Some("true"))
 }
 
 /// The number of a branch.
