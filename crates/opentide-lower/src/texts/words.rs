@@ -13,6 +13,8 @@ use super::is_letter;
 use super::letter;
 #[cfg(verus_keep_ghost)]
 use crate::kuery::meaning::folds_apart;
+#[cfg(verus_keep_ghost)]
+use crate::pattern::views;
 
 /// What a character is to the analyzer.
 #[verus_verify]
@@ -353,6 +355,62 @@ pub(crate) fn each_word(text: &str) -> Option<Vec<String>> {
         assert(words@.map_values(|word: String| word@) + Seq::<Text>::empty() =~= words@.map_values(|word: String| word@));
     }
     Some(words)
+}
+
+/// Whether a text has a character that no word has; none where one is not followed.
+#[verus_spec(r =>
+    ensures
+        match r {
+            Some(apart) => apart == has_apart(text@)
+                && forall|k: int| 0 <= k < text@.len() ==> kind_of(#[trigger] text@[k]) is Some,
+            None => exists|k: int| 0 <= k < text@.len() && kind_of(#[trigger] text@[k]) is None,
+        },
+)]
+fn apart_in(text: &str) -> Option<bool> {
+    let s = spelled::characters(text);
+    let (mut i, mut apart) = (0, false);
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= s@.len(),
+            s@ == text@,
+            apart == exists|k: int| 0 <= k < i && #[trigger] is_at(text@, k, Is::Apart),
+            forall|k: int| 0 <= k < i ==> kind_of(#[trigger] text@[k]) is Some,
+        decreases s@.len() - i
+    ))]
+    while i < s.len() {
+        let kind = is(s[i])?;
+        proof! { assert(is_at(text@, i as int, Is::Apart) == (kind == Is::Apart)); }
+        apart = apart || matches!(kind, Is::Apart);
+        i += 1;
+    }
+    Some(apart)
+}
+
+/// Whether a character of a pattern is one that no word has. `None` where one is
+/// not followed.
+#[verus_spec(r =>
+    ensures
+        r == never_in_a_word(views(pieces@)),
+)]
+pub(crate) fn never(pieces: &[String]) -> Option<bool> {
+    let (mut i, mut apart) = (0, false);
+    proof_decl! { let ghost all = views(pieces@); }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= pieces@.len(),
+            all == views(pieces@),
+            apart == exists|p: int| 0 <= p < i && has_apart(#[trigger] all[p]),
+            forall|p: int, k: int|
+                0 <= p < i && 0 <= k < all[p].len() ==> kind_of(#[trigger] all[p][k]) is Some,
+        decreases pieces@.len() - i
+    ))]
+    while i < pieces.len() {
+        proof! { assert(all[i as int] == pieces@[i as int]@); }
+        let one = apart_in(&pieces[i])?;
+        apart = apart || one;
+        i += 1;
+    }
+    Some(apart)
 }
 
 verus! {
