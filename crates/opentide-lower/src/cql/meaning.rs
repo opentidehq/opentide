@@ -861,7 +861,8 @@ pub open spec fn args_of(call: Call) -> Seq<(Text, Arg)> {
     call.args@.map_values(|p: (String, Arg)| (p.0@, p.1))
 }
 
-/// The value of an argument, as a box is told it.
+/// The value of an argument, as a box is told it: that of `[…]` is the list of
+/// its items' values.
 pub open spec fn arg_value(q: Asked, arg: Arg, depth: nat) -> Value
     decreases room(depth), 6nat, 0nat,
 {
@@ -869,7 +870,20 @@ pub open spec fn arg_value(q: Asked, arg: Arg, depth: nat) -> Value
         unsaid_value(q, "deep"@, arg.at)
     } else {
         match arg.is {
-            Given::Expr(x) => value(q, x, depth),
+            Given::Expr(x) => match x.is {
+                Kind::Array(of) => Value::List(
+                    Seq::new(
+                        of@.len(),
+                        |i: int|
+                            if 0 <= i < of@.len() {
+                                arg_value(q, of@[i], depth + 1)
+                            } else {
+                                Value::Missing
+                            },
+                    ),
+                ),
+                _ => value(q, x, depth),
+            },
             Given::With(x, _) => value(q, x, depth),
             Given::Word(_, s) => Value::Str(s@),
             Given::Assign(of) => value(q, *of.value, depth),
