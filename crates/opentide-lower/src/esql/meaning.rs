@@ -291,8 +291,11 @@ pub open spec fn joined_type(a: Ty, b: Ty) -> Ty {
         Ty::Null
     } else if a is Time || b is Time {
         Ty::Time
-    } else if a is Span || b is Span {
+    } else if a is Span && b is Span {
         Ty::Span
+    } else if a is Span || b is Span {
+        // A time span adds to a date only, also where the other type is not known.
+        Ty::Time
     } else if a is Double || b is Double {
         Ty::Double
     } else if a is Unknown || b is Unknown {
@@ -803,12 +806,8 @@ pub open spec fn compared(
     b_text: Option<Text>,
 ) -> Truth {
     if ta is Vector || tb is Vector {
-        // "A `dense_vector` is compared whole."
-        if a is Missing || b is Missing {
-            Truth::Unknown
-        } else {
-            said(key(a) == key(b))
-        }
+        // "== and != compare the whole vector, so they are a box too."
+        as_truth(answer(q.env, sign_of(op), seq![a, b]))
     } else if (ta is Version || tb is Version) && !(op is Eq || op is Ne) {
         // "The order of a `version` is a box."
         as_truth(answer(q.env, sign_of(op), seq![a, b]))
@@ -838,6 +837,91 @@ pub open spec fn compared(
 pub open spec fn is_casing(of: Expr) -> bool {
     of.says matches Says::Call(c) && (c.name@ == "to_lower"@ || c.name@ == "to_upper"@)
         && c.args@.len() == 1 && c.args@[0] is Of
+}
+
+/// The column that `TO_LOWER` and `TO_UPPER` are of, and the functions from the
+/// outside in.
+pub open spec fn cased_column(of: Expr) -> Option<(Seq<Text>, Text)>
+    decreases of,
+{
+    match of.says {
+        Says::Call(c) => if is_casing(of) {
+            match c.args@[0] {
+                Argument::Of(x) => match column_name(x) {
+                    Some(name) => Some((seq![c.name@], name)),
+                    None => match cased_column(x) {
+                        Some((functions, name)) => Some((seq![c.name@] + functions, name)),
+                        None => None,
+                    },
+                },
+                _ => None,
+            }
+        } else {
+            None
+        },
+        _ => None,
+    }
+}
+
+/// The casing of a column that a part of an `OR` tests for equality, and the
+/// texts: `==`, `IN`, and a pattern that is one text.
+pub open spec fn cased_test(of: Expr) -> Option<((Seq<Text>, Text), Seq<Text>)> {
+    match of.says {
+        Says::Compare(Compare::Eq, left, right) => if cased_column(*left) is Some && text_literal(
+            *right,
+        ) is Some {
+            Some((cased_column(*left)->0, seq![text_literal(*right)->0]))
+        } else if cased_column(*right) is Some && text_literal(*left) is Some {
+            Some((cased_column(*right)->0, seq![text_literal(*left)->0]))
+        } else {
+            None
+        },
+        Says::In(x, is_not, values) => if !is_not && cased_column(*x) is Some {
+            Some(
+                (
+                    cased_column(*x)->0,
+                    values@.map_values(
+                        |v: Expr|
+                            match text_literal(v) {
+                                Some(s) => s,
+                                None => Seq::empty(),
+                            },
+                    ),
+                ),
+            )
+        } else {
+            None
+        },
+        Says::Like(like) => if !like.is_not && like.patterns@.len() == 1 && cased_column(
+            *like.of,
+        ) is Some && only_text(pattern_texts(like)[0], like.is_regex) is Some {
+            Some(
+                (
+                    cased_column(*like.of)->0,
+                    seq![only_text(pattern_texts(like)[0], like.is_regex)->0],
+                ),
+            )
+        } else {
+            None
+        },
+        _ => None,
+    }
+}
+
+/// Whether the part `i` of an `OR` tests for one text what another part tests
+/// for another. The engine makes one `IN` of the two before it looks at the
+/// letter case, so `TO_LOWER` is then computed: in the case `TO_LOWER(s) == "k"
+/// OR TO_LOWER(s) == "foo"` the Kelvin sign is `k`.
+pub open spec fn one_of_several(parts: Seq<Expr>, i: int) -> bool {
+    &&& cased_test(parts[i]) matches Some((of, texts))
+    &&& texts.len() == 1
+    &&& exists|j: int| 0 <= j < parts.len() && tests_another(#[trigger] parts[j], of, texts[0])
+}
+
+/// Whether a part of an `OR` tests the same casing for a text other than `text`.
+pub open spec fn tests_another(part: Expr, of: (Seq<Text>, Text), text: Text) -> bool {
+    cased_test(part) matches Some((other, said)) && other == of && exists|k: int|
+        0 <= k < said.len() && #[trigger] said[k] != text
 }
 
 /// Whether the casing function leaves a text as it is, so that some value can
@@ -2304,7 +2388,11 @@ pub open spec fn connective(q: Asked, of: Expr) -> Truth
                 parts@.len(),
                 |i: int|
                     if 0 <= i < parts@.len() {
-                        holds(q, parts@[i])
+                        if one_of_several(parts@, i) {
+                            computed_equals(q, parts@[i])
+                        } else {
+                            holds(q, parts@[i])
+                        }
                     } else {
                         Truth::Unknown
                     },
@@ -2334,6 +2422,24 @@ pub open spec fn connective(q: Asked, of: Expr) -> Truth
                 uncased(q, *left),
                 uncased(q, *right),
             ),
+            Says::In(y, is_not, values) => if values@.len() == 1 {
+                comparison(
+                    q,
+                    if is_not {
+                        Compare::Eq
+                    } else {
+                        Compare::Ne
+                    },
+                    *y,
+                    values@[0],
+                    value(q, *y),
+                    value(q, values@[0]),
+                    uncased(q, *y),
+                    uncased(q, values@[0]),
+                )
+            } else {
+                not(holds(q, *x))
+            },
             Says::Like(like) => like_truth(
                 q,
                 like,
@@ -2413,6 +2519,50 @@ pub open spec fn connective(q: Asked, of: Expr) -> Truth
     }
 }
 
+/// A part of an `OR` that is one value of an `IN`: the two are compared as they
+/// are, the casing computed.
+pub open spec fn computed_equals(q: Asked, of: Expr) -> Truth
+    decreases of, 2nat, 1nat,
+{
+    match of.says {
+        Says::Compare(_, left, right) => compared(
+            q,
+            Compare::Eq,
+            value(q, *left),
+            type_of(q.cols, *left),
+            text_literal(*left),
+            value(q, *right),
+            type_of(q.cols, *right),
+            text_literal(*right),
+        ),
+        Says::In(x, _, values) => if values@.len() == 1 {
+            compared(
+                q,
+                Compare::Eq,
+                value(q, *x),
+                type_of(q.cols, *x),
+                text_literal(*x),
+                value(q, values@[0]),
+                type_of(q.cols, values@[0]),
+                text_literal(values@[0]),
+            )
+        } else {
+            Truth::Unknown
+        },
+        Says::Like(like) => compared(
+            q,
+            Compare::Eq,
+            value(q, *like.of),
+            type_of(q.cols, *like.of),
+            None,
+            Value::Str(only_text(pattern_texts(like)[0], like.is_regex)->0),
+            Ty::Text,
+            Some(only_text(pattern_texts(like)[0], like.is_regex)->0),
+        ),
+        _ => Truth::Unknown,
+    }
+}
+
 /// What the conjuncts of a chain of `AND` say of its columns.
 pub open spec fn facts(q: Asked, of: Expr) -> Seq<Fact>
     decreases of, 1nat, 0nat,
@@ -2427,21 +2577,21 @@ pub open spec fn facts(q: Asked, of: Expr) -> Seq<Fact>
                     Seq::empty()
                 },
         ).flatten(),
-        Says::Compare(op, left, right) => if column_name(*left) is Some && row_free(*right) {
+        Says::Compare(op, left, right) => if subject(*left) is Some && row_free(*right) {
             fact(q, *left, op, value(q, *right))
-        } else if column_name(*right) is Some && row_free(*left) {
+        } else if subject(*right) is Some && row_free(*left) {
             fact(q, *right, turned(op), value(q, *left))
         } else {
             Seq::empty()
         },
         // One value of `IN`, and a pattern that is one text, are `==`.
-        Says::In(x, is_not, values) => if !is_not && values@.len() == 1 && column_name(*x) is Some
+        Says::In(x, is_not, values) => if !is_not && values@.len() == 1 && subject(*x) is Some
             && row_free(values@[0]) {
             fact(q, *x, Compare::Eq, value(q, values@[0]))
         } else {
             Seq::empty()
         },
-        Says::Like(like) => if !like.is_not && like.patterns@.len() == 1 && column_name(
+        Says::Like(like) => if !like.is_not && like.patterns@.len() == 1 && subject(
             *like.of,
         ) is Some && only_text(pattern_texts(like)[0], like.is_regex) is Some {
             fact(
@@ -2515,10 +2665,18 @@ pub open spec fn row_free(of: Expr) -> bool
     }
 }
 
+/// What a fact is of: a column, or the casing of one.
+pub open spec fn subject(of: Expr) -> Option<(Seq<Text>, Text)> {
+    match column_name(of) {
+        Some(name) => Some((Seq::empty(), name)),
+        None => cased_column(of),
+    }
+}
+
 /// What a conjunct says of a column: that it stands so to a constant.
 pub ghost struct Fact {
-    /// The column, as the query names it.
-    pub name: Text,
+    /// The column, as the query names it, after its casing functions.
+    pub name: (Seq<Text>, Text),
     /// How it stands.
     pub op: Compare,
     /// The constant, converted to the column's type.
@@ -2533,14 +2691,14 @@ pub open spec fn column_name(of: Expr) -> Option<Text> {
     }
 }
 
-/// The fact a column, an operator and a constant make; none for a `date`, whose
+/// The fact a column or its casing, an operator and a constant make; none for a `date`, whose
 /// equalities the engine does not fold.
 pub open spec fn fact(q: Asked, column: Expr, op: Compare, constant: Value) -> Seq<Fact> {
     let t = type_of(q.cols, column);
     if op is Ne || t is Time {
         Seq::empty()
     } else {
-        seq![Fact { name: column_name(column)->0, op, constant: converted(t, constant) }]
+        seq![Fact { name: subject(column)->0, op, constant: converted(t, constant) }]
     }
 }
 
@@ -2614,7 +2772,11 @@ pub open spec fn filtered(q: Asked, of: Expr) -> Truth
                     parts@.len(),
                     |i: int|
                         if 0 <= i < parts@.len() && !null_for_all(q, parts@[i]) {
-                            filtered(q, parts@[i])
+                            if one_of_several(parts@, i) {
+                                computed_equals(q, parts@[i])
+                            } else {
+                                filtered(q, parts@[i])
+                            }
                         } else {
                             Truth::False
                         },
@@ -2684,14 +2846,14 @@ proof fn two_values_of_one_column(q: Asked, x: Value, y: Value)
         contradicted(
             q,
             seq![
-                Fact { name: "n"@, op: Compare::Eq, constant: x },
-                Fact { name: "n"@, op: Compare::Eq, constant: y },
+                Fact { name: (Seq::empty(), "n"@), op: Compare::Eq, constant: x },
+                Fact { name: (Seq::empty(), "n"@), op: Compare::Eq, constant: y },
             ],
         ),
 {
     let facts = seq![
-        Fact { name: "n"@, op: Compare::Eq, constant: x },
-        Fact { name: "n"@, op: Compare::Eq, constant: y },
+        Fact { name: (Seq::empty(), "n"@), op: Compare::Eq, constant: x },
+        Fact { name: (Seq::empty(), "n"@), op: Compare::Eq, constant: y },
     ];
     assert(key(x) != key(y)) by {
         power_is_positive(1074);
