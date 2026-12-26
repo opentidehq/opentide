@@ -16,7 +16,7 @@
 use opentide_core::json::Json;
 
 use super::fault::{self, Fault};
-use super::{Draw, pools, render};
+use super::{Draw, exclusions, pools, render};
 
 /// What an object is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -535,10 +535,29 @@ pub fn of_kind(draw: &mut Draw<'_, '_>, kind: ObjectKind) -> Object {
     finish(draw, kind, value)
 }
 
-/// An object of any kind.
+/// An object of any kind. Half of the valid rules also carry exclusions
+/// ([`exclusions::alone`]), some of them with one thing wrong.
 pub fn object(draw: &mut Draw<'_, '_>) -> Object {
     let kind = draw.pick(&ObjectKind::ALL);
-    of_kind(draw, kind)
+    let mut object = of_kind(draw, kind);
+    // After every other choice, so that an input saved before this one reads as it did (#5470).
+    if kind.family() == "rule" && object.fault.is_none() && draw.flip() {
+        let flaw = exclusions::alone(draw, &mut object.value);
+        object.fault = flaw.map(|(platform, flaw)| Fault {
+            path: vec![
+                "configurations".to_owned(),
+                platform,
+                "exclusions".to_owned(),
+            ],
+            kind: if flaw == exclusions::Flaw::UnknownKey {
+                fault::Kind::UnknownKey
+            } else {
+                fault::Kind::WrongType
+            },
+        });
+        object.text = render::yaml(draw, &object.value);
+    }
+    object
 }
 
 #[cfg(test)]

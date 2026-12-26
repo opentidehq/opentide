@@ -182,7 +182,8 @@ impl Lowerer<'_> {
     }
 
     /// The rows of the spans without an event, if there are any, and the start
-    /// of each span in milliseconds.
+    /// of each span in milliseconds. Such a row counts 0 in each column of
+    /// `zeros`, and each sum of `nothings` has read no value there.
     pub(super) fn spanned(
         &mut self,
         flow: &mut Flow,
@@ -190,12 +191,17 @@ impl Lowerer<'_> {
         spans: &Spans,
         keys: &[String],
         zeros: &[String],
+        nothings: &[String],
     ) {
         let yes = |of: &Self| of.at(Term::constant(Constant::Bool(true)), at);
         let mut set: Vec<(String, Term)> = vec![("$empty".to_owned(), yes(self))];
         for name in zeros {
             let zero = self.at(Term::constant(Constant::Int(0)), at);
             set.push((name.clone(), zero));
+        }
+        for name in nothings {
+            let none = self.at(Term::text(super::stats::NOTHING), at);
+            set.push((name.clone(), none));
         }
         // A search with no rule around it has no start and no end: then no row
         // is added.

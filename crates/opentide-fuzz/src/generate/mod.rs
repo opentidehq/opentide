@@ -14,6 +14,8 @@
 //!   `visibility.toml`, `paths.toml`, `lint.toml`, a file for each
 //!   platform): tenants, modifiers, deploy strategies, environment
 //!   references and Elastic stacks, with the same one-field-wrong rate.
+//! - [`exclusions`]: the entries of a rule's blocks and of `exclusions.toml`, with the same
+//!   one-thing-wrong rate (#5470).
 //! - [`vocab`]: a vocabulary document and the versions its keys name.
 //! - [`query`]: queries of KQL and SPL, drawn from the engines' catalogs (#2769).
 //! - [`workspace`]: a Tide workspace in memory: objects with the references
@@ -33,6 +35,7 @@ pub mod alias;
 pub mod choose;
 pub mod config;
 pub mod draw;
+pub mod exclusions;
 pub mod fault;
 pub mod inflight;
 pub mod objects;

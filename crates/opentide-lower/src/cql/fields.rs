@@ -204,6 +204,11 @@ impl Lowerer<'_> {
         }
         let name = call.literal(self.query, "as").filter(|n| own(n))?;
         call.literal(self.query, "parameter")?;
+        let parameter = call.get("parameter")?.at();
+        self.s.leave_out(
+            parameter,
+            "the value of a parameter is open, whatever it is called",
+        );
         let any = self.at(Term::any(&self.profile.unknown("parameter_value")), at);
         self.columns(flow, at, vec![(name, any)]);
         Some(())

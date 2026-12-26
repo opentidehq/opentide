@@ -204,7 +204,7 @@ source = "https://github.com/falcosecurity/libs/blob/f13bc241815d463be433e947b90
 [[row]]
 of = "operator"
 names = ["glob"]
-code = "fnmatch in the C locale: * matches any text, / too; ? and a bracket match one byte, so a pattern with a bracket, or a ? that is not next to a *, is written as a regular expression"
+code = "fnmatch in the C locale: * matches any text, / too; ? and a bracket match one byte, and a backslash before an ordinary character is dropped, so a pattern with a bracket, such a backslash, or a ? that is not next to a *, is written as a regular expression"
 status = "measured"
 source = "docs/engine/FALCO.md, \"Measured by replay\" (Falco 0.45.2)"
 
@@ -239,7 +239,7 @@ source = "https://github.com/falcosecurity/libs/blob/f13bc241815d463be433e947b90
 [[row]]
 of = "operator"
 names = ["pmatch"]
-code = "a path under one of the values, component by component, written as a regular expression; a component may hold a glob, whose ? is one byte"
+code = "a path under one of the values, component by component, written as a regular expression; a component may hold a glob, whose ? is one byte; a box where two values have a glob, as their order in a hash table picks what is found"
 status = "documented"
 source = "https://github.com/falcosecurity/libs/blob/f13bc241815d463be433e947b90f42713df1abf9/userspace/libsinsp/prefix_search.h"
 
@@ -288,14 +288,14 @@ source = "https://github.com/falcosecurity/libs/blob/f13bc241815d463be433e947b90
 [[row]]
 of = "modifier"
 names = ["anyof"]
-code = "match any of the values; after != the test matches all, negated; proc.aname, fd.ip, fd.port and the fields like them read the first value only"
+code = "match any of the values; after != the test matches all, negated; proc.aname, fd.ip, fd.port and the fields like them read the first value only; a box for = on fd.cnet and the fields like it, which never holds in Falco 0.45.2"
 status = "measured"
 source = "docs/engine/FALCO.md, \"Measured by replay\" (Falco 0.45.2)"
 
 [[row]]
 of = "modifier"
 names = ["allof"]
-code = "match all of the values; after != the test matches any, negated; no values is false; the fields like proc.aname read the first value only"
+code = "match all of the values; after != the test matches any, negated; no values is false; the fields like proc.aname read the first value only; a box for != on fd.cnet and the fields like it, which always holds in Falco 0.45.2"
 status = "measured"
 source = "docs/engine/FALCO.md, \"Measured by replay\" (Falco 0.45.2)"
 
@@ -337,7 +337,7 @@ source = "docs/engine/FALCO.md, \"Measured by replay\" (Falco 0.45.2)"
 [[row]]
 of = "transformer"
 names = ["join"]
-code = "concat of the parts with the separator between them; over a list field, join"
+code = "concat of the parts with the separator between them; over a list field, join; a box for a separator that tolower, toupper or basename made, which keeps a NUL in the text"
 status = "documented"
 source = "https://github.com/falcosecurity/libs/blob/f13bc241815d463be433e947b90f42713df1abf9/userspace/libsinsp/sinsp_filtercheck_multivalue_transformer.cpp"
 
@@ -372,7 +372,7 @@ source = "docs/engine/FALCO.md, \"Measured by replay\" (Falco 0.45.2)"
 [[row]]
 of = "field"
 names = ["proc.aname", "proc.apid", "proc.aexe", "proc.aexepath", "proc.acmdline", "proc.aenv"]
-code = "without an index, a list of the ancestors, tested with elements any; != with elements all, negated"
+code = "without an index, or with -1, a list of the ancestors, tested with elements any; != with elements all, negated"
 status = "documented"
 source = "https://github.com/falcosecurity/libs/blob/f13bc241815d463be433e947b90f42713df1abf9/userspace/libsinsp/sinsp_filtercheck_thread.cpp"
 
@@ -386,6 +386,6 @@ source = "https://github.com/falcosecurity/libs/blob/f13bc241815d463be433e947b90
 [[row]]
 of = "field"
 names = ["fd.types"]
-code = "a list that can be empty: it then exists, and `in` holds"
+code = "a list that can be empty: it then exists, and `in` holds; a box for in and intersects after tolower, toupper or basename, and on the right of them, where Falco 0.45.2 finds no value"
 status = "measured"
 source = "docs/engine/FALCO.md, \"Measured by replay\" (Falco 0.45.2)"
