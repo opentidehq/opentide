@@ -96,9 +96,10 @@ impl Lowering<'_, '_> {
                 self.value(part, ctx, NEST - 1)
             };
             // An argument that is a box is a value that nobody reads, and above
-            // the group there are no events to read a field of.
+            // the group there are no events, and no rows of a table, to read.
+            let of_a_row = field || matches!(part.is, Kind::Column(..));
             told &= crate::form::under(term.draft(), "box").is_none()
-                && !(field && matches!(ctx, Ctx::Grouped));
+                && !(of_a_row && matches!(ctx, Ctx::Grouped));
             args.push(Argument::Of(term));
         }
         args.push(Argument::Of(

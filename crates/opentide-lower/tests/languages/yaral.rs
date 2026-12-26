@@ -703,6 +703,13 @@ fn a_box_that_is_not_asked_of_all_it_reads_declares_nothing() {
     asked.push(&sum);
     assert_eq!(asked_of(&grouped), asked, "{query}");
     assert_eq!(declared(&grouped), [None; 3], "{query}");
+    // Nor any row of a data table.
+    let sum = vec!["%t.c"; 42].join(" + ");
+    let query = format!(
+        "rule r {{ events: $e.principal.hostname = $h $e.principal.ip = %t.c \
+         match: $h over 5m outcome: $o = {sum} condition: $e }}"
+    );
+    assert_eq!(declared(&box_in(&query, &sum)), [None; 3], "{query}");
     // In a rule a field without an event variable names no field.
     let inner = "[principal.hostname, principal.port]";
     let query = format!(
@@ -745,6 +752,34 @@ fn a_box_is_asked_of_the_outermost_list_that_is_under_any() {
     );
     let expands = having(&module, "node");
     assert!(!expands.iter().any(|n| n["node"] == "expand"), "{module}");
+}
+
+/// The same where the reader no longer follows what is around the path.
+#[test]
+fn a_box_is_asked_of_a_list_whose_path_is_deep() {
+    for calls in 20..32 {
+        let (open, close) = ("strings.to_lower(".repeat(calls), ")".repeat(calls));
+        let inner = format!("({open}any $e.about.ip{close} = \"a\") = false");
+        assert_eq!(
+            asked_of(&box_in(&inner, &inner)),
+            ["about", inner.as_str()],
+            "{calls}"
+        );
+    }
+}
+
+/// Over two events the list is the one of its own event: a column of a side
+/// where the join asks it.
+#[test]
+fn a_box_over_two_events_reads_the_list_of_its_event() {
+    let inner = "(any $e.about.ip = $f.principal.ip) = false";
+    let query = format!(
+        "rule r {{ events: $e.principal.hostname = $h $f.principal.hostname = $h {inner} \
+         match: $h over 5m condition: $e and $f }}"
+    );
+    let of = box_in(&query, inner);
+    assert_eq!(of["args"][0]["field"], "e.about", "{of:?}");
+    assert_eq!(of["args"][0]["of"], "left", "{of:?}");
 }
 
 /// `group` gathers its fields from one event. A box around it is asked of each
@@ -922,6 +957,8 @@ fn an_any_in_a_test_that_is_compared_is_a_box() {
         format!("{test} = $e.network.tls.established"),
         format!("{test} in %l"),
         format!("cast.as_string({test}) = \"false\""),
+        // `= true` is of the outer test, not of the one inside it.
+        format!("re.regex(cast.as_string({test}), `false`) = true"),
         "strings.starts_with(any $e.principal.ip, \"10.\") = false".to_owned(),
         "net.ip_in_range_cidr(all $e.principal.ip, \"10.0.0.0/8\") = false".to_owned(),
     ] {
@@ -936,6 +973,8 @@ fn an_any_in_a_test_that_is_compared_is_a_box() {
         format!("{test} = true"),
         format!("true = {test}"),
         format!("{test} != false"),
+        "(any $e.principal.ip = \"a\") = true".to_owned(),
+        "false != (any $e.principal.ip in %l)".to_owned(),
     ] {
         assert_eq!(boxes(&module_of(&whole)), [""; 0], "{whole}");
     }
