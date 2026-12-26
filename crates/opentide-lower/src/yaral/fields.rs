@@ -4,10 +4,11 @@
 //!
 //! Verus: pending #5246
 
-use std::collections::BTreeSet;
-
 use opentide_core::ByteSpan;
 use opentide_yaral::catalog::{TypeKind, Udm};
+use vstd::prelude::*;
+
+use super::named::Names;
 /// A step as the query writes it: `.name`, `["k"]` or `[0]`.
 pub(super) use opentide_yaral::reading::Step as Raw;
 
@@ -16,6 +17,8 @@ use crate::profile::Profile;
 use crate::words::{DropKeep, Maps, Truth};
 
 /// One step of a path.
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Step {
     /// `.name`. `repeated` is what the catalogue says, unless an index or a
@@ -30,6 +33,8 @@ pub(super) enum Step {
 }
 
 /// What a path reads when the event does not have it.
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Zero {
     Text,
@@ -63,6 +68,8 @@ impl Zero {
 }
 
 /// A path as the query writes it, typed.
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 #[derive(Debug, Clone)]
 pub(super) struct Path {
     pub steps: Vec<Step>,
@@ -80,6 +87,8 @@ impl Path {
 }
 
 /// The data source a path starts with, if it names one.
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Root {
     Event,
@@ -302,6 +311,8 @@ fn value_of(element: Option<&str>, steps: &[Step], at: ByteSpan) -> Term {
 }
 
 /// Where an input's rows come from.
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Source {
     Events,
@@ -319,6 +330,8 @@ pub(super) enum Source {
 type Level = (Vec<(String, Term)>, Vec<(String, String)>);
 
 /// The columns of one event variable, and how its source gets them.
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 pub(super) struct Input {
     pub var: String,
     /// What its columns are named by above a join. A bare field has no variable.
@@ -328,14 +341,15 @@ pub(super) struct Input {
     pub at: ByteSpan,
     /// What is set and unnested at each depth.
     depths: Vec<Level>,
-    names: BTreeSet<String>,
     /// The paths the reference has to carry.
-    pub table: BTreeSet<String>,
+    pub table: Names,
     /// The columns with a zero value, and that value.
     pub zeros: Vec<(String, Term)>,
 }
 
 /// The repeated levels of a path read under `any` or `all`.
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 pub(super) struct Quantified {
     /// Each level's list, and the name of its element.
     pub levels: Vec<(Term, String)>,
@@ -351,20 +365,19 @@ impl Input {
             source,
             at,
             depths: vec![(Vec::new(), Vec::new())],
-            names: BTreeSet::new(),
-            table: BTreeSet::new(),
+            table: Names::default(),
             zeros: Vec::new(),
         }
     }
 
     fn set(&mut self, depth: usize, name: &str, term: Term) {
-        if !self.names.insert(format!("{depth}\u{0}{name}")) {
-            return;
-        }
         while self.depths.len() <= depth {
             self.depths.push((Vec::new(), Vec::new()));
         }
-        if let Some((set, _)) = self.depths.get_mut(depth) {
+        // The first term of a name at a depth stays.
+        if let Some((set, _)) = self.depths.get_mut(depth)
+            && !set.iter().any(|(n, _)| n == name)
+        {
             set.push((name.to_owned(), term));
         }
     }

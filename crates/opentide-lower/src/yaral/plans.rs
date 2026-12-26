@@ -87,8 +87,8 @@ impl Lowering<'_, '_> {
         }
         let connected = |a: usize, order: &[usize]| {
             self.placeholders
-                .values()
-                .any(|p| p.inputs.contains(&a) && p.inputs.iter().any(|i| order.contains(i)))
+                .iter()
+                .any(|(_, p)| p.inputs.contains(&a) && p.inputs.iter().any(|i| order.contains(i)))
                 || events.pairs.iter().any(|p| {
                     (p.left == a && order.contains(&p.right))
                         || (p.right == a && order.contains(&p.left))

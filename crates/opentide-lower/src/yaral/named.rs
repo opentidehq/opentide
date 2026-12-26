@@ -1,0 +1,444 @@
+//! What a query names: values by name, and names alone. Both give what they
+//! hold in the names' order, which is the order of their characters.
+
+use std::cmp::Ordering;
+use std::slice::Iter;
+
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+use vstd::std_specs::iter::IteratorSpec;
+
+/// Values by name, in the names' order: one value for each name.
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
+#[derive(Debug, Clone)]
+pub(super) struct Named<V> {
+    all: Vec<(String, V)>,
+}
+
+/// Names, each once, in their order.
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
+#[derive(Debug, Clone, Default)]
+pub(super) struct Names {
+    all: Vec<String>,
+}
+
+#[verus_verify]
+impl<V> Default for Named<V> {
+    #[verus_spec(r =>
+        ensures
+            forall|name: Seq<char>| (#[trigger] r.at(name)) is None,
+    )]
+    fn default() -> Self {
+        Self { all: Vec::new() }
+    }
+}
+
+#[verus_verify]
+impl<V> Named<V> {
+    #[rustfmt::skip]
+    verus! {
+
+/// The value of a name.
+pub closed spec fn at(self, name: Seq<char>) -> Option<V> {
+    first(self.all@, name)
+}
+
+} // verus!
+
+    /// Where a name is, or where it would stand.
+    #[verus_spec(r =>
+        ensures
+            r.0 <= self.all@.len(),
+            r.1 ==> r.0 < self.all@.len() && self.all@[r.0 as int].0@ == name@,
+            forall|k: int| 0 <= k < r.0 ==> (#[trigger] self.all@[k]).0@ != name@,
+            !r.1 ==> self.at(name@) is None,
+    )]
+    fn place(&self, name: &str) -> (usize, bool) {
+        let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= self.all@.len(),
+                forall|k: int| 0 <= k < i ==> (#[trigger] self.all@[k]).0@ != name@,
+            decreases self.all@.len() - i,
+        ))]
+        while i < self.all.len() {
+            if self.all[i].0.as_str() == name {
+                return (i, true);
+            }
+            i += 1;
+        }
+        // It is not there: before the first name that comes after it.
+        let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= self.all@.len(),
+                forall|k: int| 0 <= k < self.all@.len() ==> (#[trigger] self.all@[k]).0@ != name@,
+            decreases self.all@.len() - i,
+        ))]
+        while i < self.all.len() && matches!(self.all[i].0.as_str().cmp(name), Ordering::Less) {
+            i += 1;
+        }
+        proof! { lemma_first_none(self.all@, name@); }
+        (i, false)
+    }
+
+    /// The value of a name.
+    #[verus_spec(r =>
+        ensures
+            match r {
+                Some(v) => self.at(name@) == Some(*v),
+                None => self.at(name@) is None,
+            },
+    )]
+    pub(super) fn get(&self, name: &str) -> Option<&V> {
+        let (i, found) = self.place(name);
+        if found {
+            proof! { lemma_first_at(self.all@, name@, i as int); }
+            Some(&self.all[i].1)
+        } else {
+            None
+        }
+    }
+
+    /// Whether a name has a value.
+    #[verus_spec(r =>
+        ensures
+            r == self.at(name@) is Some,
+    )]
+    pub(super) fn contains_key(&self, name: &str) -> bool {
+        self.get(name).is_some()
+    }
+
+    /// Gives a name a value, over the one it has.
+    #[verus_spec(
+        ensures
+            forall|other: Seq<char>| #[trigger]
+                final(self).at(other) == if other == name@ {
+                    Some(value)
+                } else {
+                    old(self).at(other)
+                },
+    )]
+    pub(super) fn insert(&mut self, name: String, value: V) {
+        let (i, found) = self.place(name.as_str());
+        proof_decl! { let ghost before = self.all@; }
+        proof_decl! { let ghost entry = (name, value); }
+        if found {
+            self.all[i] = (name, value);
+            proof! {
+                assert(self.all@ =~= before.update(i as int, entry));
+                assert forall|other: Seq<char>| #[trigger]
+                    first(self.all@, other) == if other == entry.0@ {
+                        Some(entry.1)
+                    } else {
+                        first(before, other)
+                    } by {
+                    lemma_first_update(before, i as int, entry, other);
+                }
+            }
+        } else {
+            self.all.insert(i, (name, value));
+            proof! {
+                assert(self.all@ =~= before.insert(i as int, entry));
+                assert forall|other: Seq<char>| #[trigger]
+                    first(self.all@, other) == if other == entry.0@ {
+                        Some(entry.1)
+                    } else {
+                        first(before, other)
+                    } by {
+                    lemma_first_insert(before, i as int, entry, other);
+                }
+            }
+        }
+    }
+
+    /// The value of a name, to change: the type's default where it has none.
+    // unproved(pending #5246)
+    #[verus_spec]
+    pub(super) fn or_default(&mut self, name: String) -> &mut V
+    where
+        V: Default,
+    {
+        let (i, found) = self.place(name.as_str());
+        if !found {
+            self.all.insert(i, (name, V::default()));
+        }
+        &mut self.all[i].1
+    }
+
+    /// Every name with its value, in the names' order.
+    #[verus_spec(r =>
+        ensures
+            r.remaining() == self.entries().as_ref(),
+            r.decrease() is Some,
+    )]
+    pub(super) fn iter(&self) -> Iter<'_, (String, V)> {
+        self.all.as_slice().iter()
+    }
+
+    #[rustfmt::skip]
+    verus! {
+
+/// Every name with its value, as they are kept.
+pub closed spec fn entries(self) -> Seq<(String, V)> {
+    self.all@
+}
+
+} // verus!
+}
+
+#[verus_verify]
+impl Names {
+    #[rustfmt::skip]
+    verus! {
+
+/// Whether it has a name.
+pub closed spec fn has(self, name: Seq<char>) -> bool {
+    exists|k: int| 0 <= k < self.all@.len() && (#[trigger] self.all@[k])@ == name
+}
+
+/// Every name, as they are kept.
+pub closed spec fn entries(self) -> Seq<String> {
+    self.all@
+}
+
+} // verus!
+
+    #[verus_spec(r =>
+        ensures
+            r == self.has(name@),
+    )]
+    pub(super) fn contains(&self, name: &str) -> bool {
+        let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= self.all@.len(),
+                forall|k: int| 0 <= k < i ==> (#[trigger] self.all@[k])@ != name@,
+            decreases self.all@.len() - i,
+        ))]
+        while i < self.all.len() {
+            if self.all[i].as_str() == name {
+                return true;
+            }
+            i += 1;
+        }
+        false
+    }
+
+    /// Adds a name, where it is not there.
+    #[verus_spec(
+        ensures
+            forall|other: Seq<char>| #[trigger]
+                final(self).has(other) == (other == name@ || old(self).has(other)),
+    )]
+    pub(super) fn insert(&mut self, name: String) {
+        if self.contains(name.as_str()) {
+            return;
+        }
+        let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= self.all@.len(),
+                self.all@ == old(self).all@,
+            decreases self.all@.len() - i,
+        ))]
+        while i < self.all.len()
+            && matches!(self.all[i].as_str().cmp(name.as_str()), Ordering::Less)
+        {
+            i += 1;
+        }
+        proof_decl! { let ghost before = self.all@; }
+        proof_decl! { let ghost added = name; }
+        self.all.insert(i, name);
+        proof! {
+            assert(self.all@ =~= before.insert(i as int, added));
+            assert forall|other: Seq<char>| #[trigger]
+                self.has(other) == (other == added@ || old(self).has(other)) by {
+                if old(self).has(other) {
+                    let k = choose|k: int| 0 <= k < before.len() && (#[trigger] before[k])@ == other;
+                    let at = if k < i { k } else { k + 1 };
+                    assert(self.all@[at]@ == other);
+                }
+                assert(self.all@[i as int]@ == added@);
+                if self.has(other) && other != added@ {
+                    let k = choose|k: int|
+                        0 <= k < self.all@.len() && (#[trigger] self.all@[k])@ == other;
+                    let at = if k < i { k } else { k - 1 };
+                    assert(before[at]@ == other);
+                }
+            }
+        }
+    }
+
+    /// Whether it has no name.
+    #[verus_spec(r =>
+        ensures
+            r == (self.entries().len() == 0),
+    )]
+    pub(super) fn is_empty(&self) -> bool {
+        self.all.is_empty()
+    }
+
+    /// Every name, in their order.
+    #[verus_spec(r =>
+        ensures
+            r.remaining() == self.entries().as_ref(),
+            r.decrease() is Some,
+    )]
+    pub(super) fn iter(&self) -> Iter<'_, String> {
+        self.all.as_slice().iter()
+    }
+}
+
+verus! {
+
+/// The value of the first entry of a name.
+pub open spec fn first<V>(all: Seq<(String, V)>, name: Seq<char>) -> Option<V>
+    decreases all.len(),
+{
+    if all.len() == 0 {
+        None
+    } else if all[0].0@ == name {
+        Some(all[0].1)
+    } else {
+        first(all.drop_first(), name)
+    }
+}
+
+/// A name that no entry has, has no value.
+proof fn lemma_first_none<V>(all: Seq<(String, V)>, name: Seq<char>)
+    requires
+        forall|k: int| 0 <= k < all.len() ==> (#[trigger] all[k]).0@ != name,
+    ensures
+        first(all, name) is None,
+    decreases all.len(),
+{
+    if all.len() > 0 {
+        assert(all[0].0@ != name);
+        assert forall|k: int| 0 <= k < all.drop_first().len() implies (
+        #[trigger] all.drop_first()[k]).0@ != name by {
+            assert(all.drop_first()[k] == all[k + 1]);
+        }
+        lemma_first_none(all.drop_first(), name);
+    }
+}
+
+/// The first entry of a name is the one before which none has it.
+proof fn lemma_first_at<V>(all: Seq<(String, V)>, name: Seq<char>, i: int)
+    requires
+        0 <= i < all.len(),
+        all[i].0@ == name,
+        forall|k: int| 0 <= k < i ==> (#[trigger] all[k]).0@ != name,
+    ensures
+        first(all, name) == Some(all[i].1),
+    decreases i,
+{
+    if i > 0 {
+        assert(all[0].0@ != name);
+        assert forall|k: int| 0 <= k < i - 1 implies (#[trigger] all.drop_first()[k]).0@ != name by {
+            assert(all.drop_first()[k] == all[k + 1]);
+        }
+        lemma_first_at(all.drop_first(), name, i - 1);
+    }
+}
+
+/// An entry over one of the same name changes that name's value alone.
+proof fn lemma_first_update<V>(all: Seq<(String, V)>, i: int, entry: (String, V), name: Seq<char>)
+    requires
+        0 <= i < all.len(),
+        all[i].0@ == entry.0@,
+        forall|k: int| 0 <= k < i ==> (#[trigger] all[k]).0@ != entry.0@,
+    ensures
+        first(all.update(i, entry), name) == if name == entry.0@ {
+            Some(entry.1)
+        } else {
+            first(all, name)
+        },
+    decreases i,
+{
+    let after = all.update(i, entry);
+    if i == 0 {
+        assert(after.drop_first() =~= all.drop_first());
+    } else {
+        assert(all[0].0@ != entry.0@);
+        assert(after.drop_first() =~= all.drop_first().update(i - 1, entry));
+        assert forall|k: int| 0 <= k < i - 1 implies (#[trigger] all.drop_first()[k]).0@
+            != entry.0@ by {
+            assert(all.drop_first()[k] == all[k + 1]);
+        }
+        lemma_first_update(all.drop_first(), i - 1, entry, name);
+    }
+}
+
+/// An entry of a name that none before it has changes that name's value alone.
+proof fn lemma_first_insert<V>(all: Seq<(String, V)>, i: int, entry: (String, V), name: Seq<char>)
+    requires
+        0 <= i <= all.len(),
+        forall|k: int| 0 <= k < i ==> (#[trigger] all[k]).0@ != entry.0@,
+    ensures
+        first(all.insert(i, entry), name) == if name == entry.0@ {
+            Some(entry.1)
+        } else {
+            first(all, name)
+        },
+    decreases i,
+{
+    let after = all.insert(i, entry);
+    if i == 0 {
+        assert(after.drop_first() =~= all);
+    } else {
+        assert(all[0].0@ != entry.0@);
+        assert(after.drop_first() =~= all.drop_first().insert(i - 1, entry));
+        assert forall|k: int| 0 <= k < i - 1 implies (#[trigger] all.drop_first()[k]).0@
+            != entry.0@ by {
+            assert(all.drop_first()[k] == all[k + 1]);
+        }
+        lemma_first_insert(all.drop_first(), i - 1, entry, name);
+    }
+}
+
+} // verus!
+
+#[cfg(test)]
+mod tests {
+    use std::collections::{BTreeMap, BTreeSet};
+
+    use super::{Named, Names};
+
+    /// Names that differ in case, length and script, and one twice.
+    const ALL: [&str; 9] = ["b", "a", "", "ab", "B", "é", "e", "a", "z"];
+
+    #[test]
+    fn values_by_name_are_a_map_in_its_order() {
+        let mut made: Named<usize> = Named::default();
+        let mut as_map = BTreeMap::new();
+        for (n, name) in ALL.into_iter().enumerate() {
+            assert_eq!(made.get(name), as_map.get(name));
+            made.insert(name.to_owned(), n);
+            as_map.insert(name.to_owned(), n);
+            assert_eq!(made.get(name), Some(&n));
+        }
+        let entries: Vec<_> = made.iter().cloned().collect();
+        assert_eq!(entries, as_map.into_iter().collect::<Vec<_>>());
+        *made.or_default("a".to_owned()) += 1;
+        assert_eq!(made.get("a"), Some(&8));
+        assert_eq!(*made.or_default("new".to_owned()), 0);
+        assert!(made.contains_key("new") && !made.contains_key("no"));
+    }
+
+    #[test]
+    fn names_are_a_set_in_its_order() {
+        let mut made = Names::default();
+        let mut as_set = BTreeSet::new();
+        assert!(made.is_empty());
+        for name in ALL {
+            assert_eq!(made.contains(name), as_set.contains(name));
+            made.insert(name.to_owned());
+            as_set.insert(name.to_owned());
+        }
+        let entries: Vec<_> = made.iter().cloned().collect();
+        assert_eq!(entries, as_set.into_iter().collect::<Vec<_>>());
+    }
+}
