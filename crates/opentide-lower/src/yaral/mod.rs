@@ -13,6 +13,7 @@
 mod aggs;
 mod boxes;
 mod clauses;
+mod coded;
 mod compare;
 mod exists;
 mod expr;

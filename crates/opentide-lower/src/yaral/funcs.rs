@@ -4,11 +4,15 @@
 
 use opentide_core::ByteSpan;
 use opentide_yaral::reading::{Call, Kind, Part};
+use vstd::prelude::*;
 
 use super::aggs::AGGREGATES;
+use super::coded;
 use super::expr::{is_literal, regex_literal};
 use super::fields::Source;
 use super::kinds::put_case;
+#[cfg(verus_keep_ghost)]
+use super::meaning;
 use super::{Ctx, Lowering, NEST};
 use crate::form::{Argument, Boxed, Choice, Constant, Duration, Predicate, Term, Value, Why};
 use crate::profile::{Given, Lowers, asks};
@@ -24,12 +28,34 @@ pub(super) fn takes_list(name: &str) -> bool {
 }
 
 /// The arguments of a call that have a value, with the names of the named ones.
-// unproved(pending #5246)
+#[verus_spec(r =>
+    ensures
+        (forall|i: int| 0 <= i < call.args@.len() ==> (#[trigger] call.args@[i]).value is Some)
+            ==> coded::stand(*call, r@),
+)]
 pub(super) fn arguments(call: &Call) -> Vec<(Option<&str>, &Part)> {
-    call.args
-        .iter()
-        .filter_map(|a| Some((a.name.as_deref(), a.value.as_ref()?)))
-        .collect()
+    let mut all: Vec<(Option<&str>, &Part)> = Vec::new();
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= call.args@.len(),
+            (forall|k: int| 0 <= k < call.args@.len() ==> (#[trigger] call.args@[k]).value is Some)
+                ==> all@.len() == i && forall|k: int|
+                0 <= k < i ==> call.args@[k].value == Some(*(#[trigger] all@[k]).1),
+        decreases call.args@.len() - i,
+    ))]
+    while i < call.args.len() {
+        let a = &call.args[i];
+        if let Some(value) = a.value.as_ref() {
+            let name = match &a.name {
+                Some(name) => Some(name.as_str()),
+                None => None,
+            };
+            all.push((name, value));
+        }
+        i += 1;
+    }
+    all
 }
 
 /// Whether a call names an argument, which only a metric's does.
@@ -39,14 +65,18 @@ pub(super) fn names_arguments(call: &Call) -> bool {
 }
 
 /// The text of a string literal, where the pages say what each escape of it is.
-// unproved(pending #5246)
+#[verus_spec(r =>
+    ensures
+        meaning::literal_text(*part) == match r { Some(text) => Some(text@), None => None },
+)]
 pub(super) fn string_of(part: &Part) -> Option<String> {
     let Kind::Text(readings) = &part.is else {
         return None;
     };
-    match readings.as_slice() {
-        [text] => Some(text.clone()),
-        _ => None,
+    if readings.len() == 1 {
+        Some(readings[0].clone())
+    } else {
+        None
     }
 }
 
@@ -335,7 +365,7 @@ impl Lowering<'_, '_> {
                 .collect()
         };
         let text = |t: &str| Term::text(t).at(place, &[]);
-        let int = |n: i64| Term::constant(Constant::Int(n)).at(place, &[]);
+        let int_of = |n: i64| Term::constant(Constant::Int(n)).at(place, &[]);
         let call_of = |name: &str, args: Vec<Term>| Term::call(name, args).at(place, &[]);
         let ne_empty = |t: Term| {
             Predicate::test(t, crate::form::Op::Eq(None), vec![text("")], Truth::False)
@@ -428,7 +458,10 @@ impl Lowering<'_, '_> {
                     .map(|made| made.levels);
                 let Some(mut levels) = levels else {
                     let of = self.listed(of, ctx, depth);
-                    return Some(call_of("coalesce", vec![call_of("size", vec![of]), int(0)]));
+                    return Some(call_of(
+                        "coalesce",
+                        vec![call_of("size", vec![of]), int_of(0)],
+                    ));
                 };
                 let mut count = call_of("size", vec![levels.pop()?.0]);
                 while let Some((list, element)) = levels.pop() {
@@ -494,23 +527,9 @@ impl Lowering<'_, '_> {
                 Term::choose(cases, Some(text("")))
             }
             "strings.split" => {
-                let (of, delimiter) = match args.as_slice() {
-                    [(_, of)] => (of, ",".to_owned()),
-                    [(_, of), (_, d)] => (of, string_of(d)?),
-                    _ => return None,
-                };
+                let (of, by) = coded::split_form(&args)?;
                 let of = self.value(of, ctx, depth + 1);
-                if delimiter.is_empty() {
-                    call_of("capture", vec![of])
-                        .with("pattern", "(?s).")
-                        .with("dialect", "re2")
-                        .with("case", "exact")
-                        .with("group", 0u32)
-                        .with("all", true)
-                        .with("no_match", "empty")
-                } else {
-                    call_of("split", vec![of, text(&delimiter)])
-                }
+                coded::split(of, &by, place)
             }
             "cast.as_string" => {
                 let mut all = values(self).into_iter();
@@ -551,7 +570,7 @@ impl Lowering<'_, '_> {
                     let keep = Predicate::test(
                         element,
                         crate::form::Op::Eq(None),
-                        vec![int(0)],
+                        vec![int_of(0)],
                         Truth::False,
                     )
                     .negated()
@@ -560,8 +579,8 @@ impl Lowering<'_, '_> {
                         .with("as", "$x")
                         .with("where", keep);
                 }
-                let first = call_of("get", vec![call_of("list_sort", vec![of]), int(0)]);
-                call_of("coalesce", vec![first, int(0)])
+                let first = call_of("get", vec![call_of("list_sort", vec![of]), int_of(0)]);
+                call_of("coalesce", vec![first, int_of(0)])
             }
             "math.round" => {
                 let mut all = values(self).into_iter();
@@ -588,7 +607,7 @@ impl Lowering<'_, '_> {
                     made =
                         Term::open(&self.profile.unknown("round_digits"), made, cut).at(place, &[]);
                 }
-                call_of("coalesce", vec![made, int(0)])
+                call_of("coalesce", vec![made, int_of(0)])
             }
             "timestamp.get_date"
             | "timestamp.get_day_of_week"
@@ -627,7 +646,7 @@ impl Lowering<'_, '_> {
         place: ByteSpan,
     ) -> Option<Term> {
         let call_of = |name: &str, args: Vec<Term>| Term::call(name, args).at(place, &[]);
-        let int = |n: i64| Term::constant(Constant::Int(n)).at(place, &[]);
+        let int_of = |n: i64| Term::constant(Constant::Int(n)).at(place, &[]);
         let (of, rest) = args.split_first()?;
         let mut rest = rest.iter().map(|(_, a)| string_of(a));
         let format = if name == "timestamp.get_timestamp" {
@@ -664,8 +683,8 @@ impl Lowering<'_, '_> {
             "timestamp.get_day_of_week" => call_of(
                 "add",
                 vec![
-                    call_of("modulo", vec![part("weekday"), int(7)]).with("result", "truncate"),
-                    int(1),
+                    call_of("modulo", vec![part("weekday"), int_of(7)]).with("result", "truncate"),
+                    int_of(1),
                 ],
             ),
             // Weeks begin on Sunday, and days before the first are in week 0.
@@ -681,8 +700,8 @@ impl Lowering<'_, '_> {
                 "WEEK" => {
                     crate::zone::ahead(&zone)?;
                     let day = Term::constant(Constant::Duration(Duration::seconds(86_400)));
-                    let days =
-                        call_of("modulo", vec![part("weekday"), int(7)]).with("result", "truncate");
+                    let days = call_of("modulo", vec![part("weekday"), int_of(7)])
+                        .with("result", "truncate");
                     let whole_days = call_of("multiply", vec![days, day.at(place, &[])]);
                     call_of(
                         "format_time",
