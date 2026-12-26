@@ -388,6 +388,25 @@ fn a_stage_that_would_be_wrong_is_a_box() {
     boxes("eval", &[("eval(x=[1,2])", true), ("eval(x=1)", false)]);
 }
 
+/// After the branches of `case`, a column is one thing: where one branch makes an
+/// array of a name and another does not, the stage is a box, and a name is a number
+/// only where every branch makes it one.
+#[test]
+fn what_the_branches_of_case_leave_is_what_each_of_them_leaves() {
+    let split = r#"splitString(field=m, by=",", as=x)"#;
+    boxes(
+        "case",
+        &[
+            (&format!("case {{ k=y | {split} ; * }} | x=a"), true),
+            (&format!("case {{ k=y | {split} ; * | {split} }}"), false),
+        ],
+    );
+    let one = module("case { k=y | x := 1 ; * } | x=1");
+    assert!(one.contains("cql:number_equality"), "{one}");
+    let both = module("case { k=y | x := 1 ; * | x := 2 } | x=1");
+    assert!(!both.contains("cql:number_equality"), "{both}");
+}
+
 /// A box writes the column of its field: `$time` as the query writes it is not the
 /// engine's own `$time`. One that would write a part of an array, which is one
 /// column, may give any rows.
