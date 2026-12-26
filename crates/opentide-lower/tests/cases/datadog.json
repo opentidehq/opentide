@@ -1519,21 +1519,488 @@
   "events": [
    {
     "fields": {
-     "@duration": 2000000000
+     "@duration": 1500000000
+    }
+   },
+   {
+    "fields": {
+     "@duration": 5000000
     }
    },
    {
     "fields": {
      "@duration": 2
     }
+   }
+  ],
+  "ids": []
+ },
+ {
+  "name": "a_boolean_beside_a_number_compares_as_a_text",
+  "query": "@flag:>400",
+  "covers": [
+   "operator::>"
+  ],
+  "says": "hand",
+  "source": "vectordotdev/vrl, src/stdlib/match_datadog_query.rs, compare: what is no number is compared as a text, and \"true\" is after \"400\"",
+  "events": [
+   {
+    "fields": {
+     "@flag": true
+    }
    },
+   {
+    "fields": {
+     "@flag": false
+    }
+   },
+   {
+    "fields": {
+     "@flag": 500
+    }
+   },
+   {
+    "fields": {
+     "@flag": 300
+    }
+   },
+   {
+    "fields": {
+     "@flag": [
+      300,
+      true
+     ]
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a",
+   "b",
+   "c",
+   "e"
+  ],
+  "environment": {
+   "open": {
+    "datadog:facet_type:@flag": 2
+   }
+  }
+ },
+ {
+  "name": "a_boolean_beside_a_number_is_none",
+  "query": "@flag:>400",
+  "covers": [
+   "operator::>"
+  ],
+  "says": "hand",
+  "source": "the profile's rows",
+  "events": [
+   {
+    "fields": {
+     "@flag": true
+    }
+   },
+   {
+    "fields": {
+     "@flag": false
+    }
+   },
+   {
+    "fields": {
+     "@flag": 500
+    }
+   },
+   {
+    "fields": {
+     "@flag": 300
+    }
+   },
+   {
+    "fields": {
+     "@flag": [
+      300,
+      true
+     ]
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "c"
+  ],
+  "environment": {
+   "open": {
+    "datadog:facet_type:@flag": 1
+   }
+  }
+ },
+ {
+  "name": "a_text_with_a_time_unit_in_a_rule",
+  "query": "@duration:>1s",
+  "covers": [
+   "value::duration"
+  ],
+  "says": "hand",
+  "source": "vectordotdev/vrl, src/stdlib/match_datadog_query.rs, compare: a bound that is no number is a text. That no number is found was measured: crates/testdata/oracles/datadog/expected.tsv, duration_unit_s",
+  "events": [
    {
     "fields": {
      "@duration": "2s"
     }
+   },
+   {
+    "fields": {
+     "@duration": "0s"
+    }
+   },
+   {
+    "fields": {
+     "@duration": 2000000000
+    }
+   },
+   {
+    "fields": {
+     "@duration": true
+    }
+   },
+   {
+    "fields": {
+     "@duration": [
+      "0s",
+      "2s"
+     ]
+    }
+   },
+   {
+    "fields": {}
    }
   ],
-  "ids": []
+  "ids": [
+   "a",
+   "d",
+   "e"
+  ],
+  "environment": {
+   "open": {
+    "datadog:facet_type:@duration": 2
+   }
+  }
+ },
+ {
+  "name": "a_text_with_a_time_unit_that_a_rule_does_not_find",
+  "query": "@duration:>1s",
+  "covers": [
+   "value::duration"
+  ],
+  "says": "hand",
+  "source": "the profile's rows",
+  "events": [
+   {
+    "fields": {
+     "@duration": "2s"
+    }
+   },
+   {
+    "fields": {
+     "@duration": "0s"
+    }
+   },
+   {
+    "fields": {
+     "@duration": 2000000000
+    }
+   },
+   {
+    "fields": {
+     "@duration": true
+    }
+   },
+   {
+    "fields": {
+     "@duration": [
+      "0s",
+      "2s"
+     ]
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [],
+  "environment": {
+   "open": {
+    "datadog:facet_type:@duration": 1
+   }
+  }
+ },
+ {
+  "name": "a_text_with_a_time_unit_that_is_no_number",
+  "query": "@duration:>1s",
+  "covers": [
+   "value::duration"
+  ],
+  "says": "hand",
+  "source": "the profile's rows",
+  "events": [
+   {
+    "fields": {
+     "@duration": "2s"
+    }
+   },
+   {
+    "fields": {
+     "@duration": "0s"
+    }
+   },
+   {
+    "fields": {
+     "@duration": 2000000000
+    }
+   },
+   {
+    "fields": {
+     "@duration": true
+    }
+   },
+   {
+    "fields": {
+     "@duration": [
+      "0s",
+      "2s"
+     ]
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [],
+  "environment": {
+   "open": {
+    "datadog:facet_type:@duration": 0
+   }
+  }
+ },
+ {
+  "name": "a_number_and_a_time_in_one_range_of_a_rule",
+  "query": "@a:[1 TO 5s]",
+  "covers": [
+   "value::duration",
+   "syntax::range"
+  ],
+  "says": "hand",
+  "source": "vectordotdev/vrl, src/stdlib/match_datadog_query.rs, compare: each bound is compared by its own kind. That no number is found by a time was measured: crates/testdata/oracles/datadog/expected.tsv, range_duration_units",
+  "events": [
+   {
+    "fields": {
+     "@a": "3"
+    }
+   },
+   {
+    "fields": {
+     "@a": "9"
+    }
+   },
+   {
+    "fields": {
+     "@a": 3
+    }
+   },
+   {
+    "fields": {
+     "@a": true
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a"
+  ],
+  "environment": {
+   "open": {
+    "datadog:facet_type:@a": 2
+   }
+  }
+ },
+ {
+  "name": "a_number_and_a_time_in_one_range_as_numbers",
+  "query": "@a:[1 TO 5s]",
+  "covers": [
+   "value::duration",
+   "syntax::range"
+  ],
+  "says": "hand",
+  "source": "the profile's rows",
+  "events": [
+   {
+    "fields": {
+     "@a": "3"
+    }
+   },
+   {
+    "fields": {
+     "@a": "9"
+    }
+   },
+   {
+    "fields": {
+     "@a": 3
+    }
+   },
+   {
+    "fields": {
+     "@a": true
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [],
+  "environment": {
+   "open": {
+    "datadog:facet_type:@a": 0
+   }
+  }
+ },
+ {
+  "name": "a_time_and_a_text_in_one_range_beside_texts_alone",
+  "query": "@a:[1s TO zzz]",
+  "covers": [
+   "value::duration",
+   "syntax::range"
+  ],
+  "says": "hand",
+  "source": "the profile's rows",
+  "events": [
+   {
+    "fields": {
+     "@a": "2s"
+    }
+   },
+   {
+    "fields": {
+     "@a": 2
+    }
+   },
+   {
+    "fields": {
+     "@a": true
+    }
+   },
+   {
+    "fields": {
+     "@a": "0s"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a"
+  ],
+  "environment": {
+   "open": {
+    "datadog:range_of_text:@a": 0
+   }
+  }
+ },
+ {
+  "name": "a_time_and_a_text_in_one_range_beside_every_text",
+  "query": "@a:[1s TO zzz]",
+  "covers": [
+   "value::duration",
+   "syntax::range"
+  ],
+  "says": "hand",
+  "source": "the profile's rows",
+  "events": [
+   {
+    "fields": {
+     "@a": "2s"
+    }
+   },
+   {
+    "fields": {
+     "@a": 2
+    }
+   },
+   {
+    "fields": {
+     "@a": true
+    }
+   },
+   {
+    "fields": {
+     "@a": "0s"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a",
+   "b",
+   "c"
+  ],
+  "environment": {
+   "open": {
+    "datadog:range_of_text:@a": 2
+   }
+  }
+ },
+ {
+  "name": "a_time_and_a_text_in_one_range_by_kind",
+  "query": "@a:[1s TO zzz]",
+  "covers": [
+   "value::duration",
+   "syntax::range"
+  ],
+  "says": "hand",
+  "source": "the profile's rows",
+  "events": [
+   {
+    "fields": {
+     "@a": "2s"
+    }
+   },
+   {
+    "fields": {
+     "@a": 2
+    }
+   },
+   {
+    "fields": {
+     "@a": true
+    }
+   },
+   {
+    "fields": {
+     "@a": "0s"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a",
+   "c"
+  ],
+  "environment": {
+   "open": {
+    "datadog:range_of_text:@a": 3
+   }
+  }
  },
  {
   "name": "a_time_unit_in_the_measures_unit",
@@ -2585,7 +3052,7 @@
    "operator::>"
   ],
   "says": "hand",
-  "source": "the profile's rows",
+  "source": "vectordotdev/vrl, src/stdlib/match_datadog_query.rs, compare: a number beside a number is compared as one, and every other value as a text",
   "events": [
    {
     "fields": {
@@ -2633,7 +3100,8 @@
    "a",
    "c",
    "d",
-   "f"
+   "f",
+   "g"
   ],
   "environment": {
    "open": {

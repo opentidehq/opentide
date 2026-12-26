@@ -25,7 +25,7 @@ use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
 use super::meaning::{
-    self, Asked, Reading, all_within, bounded, field_name, other, picks, readings, value_of, within,
+    self, Asked, Reading, all_within, bounded, field_name, other, picks, reading, value_of, within,
 };
 use super::number::{self, Operand};
 use super::place::{Lower, several, unknown_of};
@@ -510,7 +510,7 @@ pub enum Reads {
     Text,
     /// Both as their texts.
     AsText,
-    /// A number bound as its own kind, and as a text beside every other value.
+    /// A number bound as its own kind, and all else as texts.
     ByKind,
 }
 
@@ -548,50 +548,9 @@ pub open spec fn read_within(
 
 /// `bounded` of the column that the key names.
 pub open spec fn column_within(q: Asked, name: Text, bounds: Seq<(Sign, Text)>) -> bool {
-    let how = readings(q, name, bounds);
-    exists|i: int, r: int|
-        0 <= i < listed(value_of(q, name)).len() && 0 <= r < how.len() && all_within(
-            q,
-            name,
-            bounds,
-            #[trigger] how[r],
-            #[trigger] listed(value_of(q, name))[i],
-        )
-}
-
-/// The same where one of the bounds is no number.
-spec fn of_texts(q: Asked, name: Text, bounds: Seq<(Sign, Text)>) -> bool {
-    let nth = picks(q, field_name("range_of_text"@, name), 4);
-    read_within(
-        q,
-        name,
-        bounds,
-        if nth == 1 {
-            Reading::Number
-        } else if nth == 2 {
-            Reading::AsText
-        } else if nth == 3 {
-            Reading::ByKind
-        } else {
-            Reading::Text
-        },
-    )
-}
-
-/// The same as the facet of a field has it.
-spec fn faceted(q: Asked, name: Text, bounds: Seq<(Sign, Text)>) -> bool {
-    let nth = picks(q, field_name("facet_type"@, name), meaning::facet_answers(q));
-    if nth == 0 {
-        read_within(q, name, bounds, Reading::Number)
-    } else if nth == 1 || nth == 2 {
-        read_within(q, name, bounds, Reading::AsItIs) || (nth == 2 && read_within(
-            q,
-            name,
-            bounds,
-            Reading::Text,
-        ))
-    } else {
-        nth == 3 && read_within(q, name, bounds, Reading::AsText)
+    match reading(q, name, bounds) {
+        Some(how) => read_within(q, name, bounds, how),
+        None => false,
     }
 }
 
@@ -617,8 +576,10 @@ spec fn beside_of(q: Asked, name: Text, text: Text, how: Reading) -> Value {
 /// What the test of a bound converts to in a reading.
 spec fn sides_of(q: Asked, text: Text, how: Reading) -> Sides {
     if meaning::operand(text) is Duration {
-        if q.surface is Search && how is AsText {
+        if how is AsText {
             Sides::Texts
+        } else if q.surface is Rule && how is Text {
+            Sides::AsTheyAre
         } else {
             Sides::Numbers
         }
@@ -707,51 +668,27 @@ spec fn measured(q: Asked, name: Text, n: Value, unit: int) -> Value {
     }
 }
 
-/// A column in one reading, in either of two, or in none.
-proof fn lemma_readings(q: Asked, name: Text, bounds: Seq<(Sign, Text)>)
+/// Whether a value that is no number stands so to a text. A number is above 0, or
+/// it is not, and nothing else is either.
+spec fn apart(own: (Sign, Text), v: Value) -> bool {
+    so(own.0, Sides::Texts, v, Value::Str(own.1)) && !(so(
+        Sign::Gt,
+        Sides::AsTheyAre,
+        v,
+        Value::Int(0),
+    ) || so(Sign::Le, Sides::AsTheyAre, v, Value::Int(0)))
+}
+
+/// Which is how a time in a rule holds one by its kind.
+proof fn lemma_apart(q: Asked, name: Text, own: (Sign, Text), v: Value)
+    requires
+        meaning::operand(own.1) is Duration,
+        q.surface is Rule,
     ensures
-        ({
-            let how = readings(q, name, bounds);
-            &&& how.len() == 0 ==> !column_within(q, name, bounds)
-            &&& how.len() == 1 ==> column_within(q, name, bounds) == read_within(
-                q,
-                name,
-                bounds,
-                how[0],
-            )
-            &&& how.len() == 2 ==> column_within(q, name, bounds) == (read_within(
-                q,
-                name,
-                bounds,
-                how[0],
-            ) || read_within(q, name, bounds, how[1]))
-        }),
+        within(q, name, own, Reading::ByKind, v) == apart(own, v),
 {
-    let how = readings(q, name, bounds);
-    let of = listed(value_of(q, name));
-    if column_within(q, name, bounds) {
-        let (i, r) = choose|i: int, r: int|
-            0 <= i < of.len() && 0 <= r < how.len() && all_within(
-                q,
-                name,
-                bounds,
-                #[trigger] how[r],
-                #[trigger] of[i],
-            );
-        assert(all_within(q, name, bounds, how[r], of[i]));
-        assert(read_within(q, name, bounds, how[r]));
-        assert(r == 0 || r == 1);
-    }
-    assert forall|r: int|
-        0 <= r < how.len() && read_within(q, name, bounds, #[trigger] how[r]) implies column_within(
-        q,
-        name,
-        bounds,
-    ) by {
-        let i = choose|i: int|
-            0 <= i < of.len() && all_within(q, name, bounds, how[r], #[trigger] of[i]);
-        assert(all_within(q, name, bounds, how[r], of[i]));
-    }
+    hide(meaning::operand);
+    opentide_semantics::value::lemma_one_is_settled(v);
 }
 
 } // verus!
@@ -900,16 +837,13 @@ impl Lower<'_, '_> {
                 Reads::Number | Reads::AsItIs | Reads::ByKind => (number_term(n), as_they_are),
             },
             // A time unit is read in a search, in the unit of the measure or, on
-            // a facet of texts, as it is written. It matches nothing in a rule:
-            // there the text is no number.
-            Operand::Duration(n, unit) => match self.surface {
-                Surface::Rule => (text_term(&bound.text), Sides::Numbers),
-                Surface::Search => match how {
-                    Reads::AsText => (text_term(&bound.text), Sides::Texts),
-                    Reads::Number | Reads::AsItIs | Reads::Text | Reads::ByKind => {
-                        (self.measured(name, n, unit, bound.at), Sides::Numbers)
-                    }
-                },
+            // a facet of texts, as it is written. In a rule the bound is a text,
+            // and as a number it is none.
+            Operand::Duration(n, unit) => match (self.surface, how) {
+                (_, Reads::AsText) => (text_term(&bound.text), Sides::Texts),
+                (Surface::Rule, Reads::Text) => (text_term(&bound.text), Sides::AsTheyAre),
+                (Surface::Rule, _) => (text_term(&bound.text), Sides::Numbers),
+                (Surface::Search, _) => (self.measured(name, n, unit, bound.at), Sides::Numbers),
             },
             Operand::Other => (text_term(&bound.text), as_they_are),
         };
@@ -941,7 +875,17 @@ impl Lower<'_, '_> {
         let operand = number::operand(&bound.text);
         let n = match operand {
             Operand::Number(n) => n,
-            // A time unit is as in every reading, and a text compares as texts.
+            Operand::Duration(..) if matches!(self.surface, Surface::Rule) => {
+                let r = self.apart(bound, at);
+                proof! {
+                    assert forall|q: Asked, w: World, s: Scope| #[trigger] self.fits(q, w, s) && s.elements.contains_key("e"@) implies
+                        true_when(w, r, s, within(q, name@, (bound.sign, bound.text@), Reading::ByKind, s.elements["e"@])) by {
+                        lemma_apart(q, name@, (bound.sign, bound.text@), s.elements["e"@]);
+                    }
+                }
+                return r;
+            }
+            // A time is the measure's in a search, and a text compares as texts.
             Operand::Duration(..) | Operand::Other => {
                 let how = if matches!(operand, Operand::Other) {
                     Reads::AsText
@@ -1014,6 +958,57 @@ impl Lower<'_, '_> {
                 assert(hold[0] == x && hold[1] == (y && !z));
                 assert((exists|i: int| 0 <= i < hold.len() && hold[i]) == (x || (y && !z)));
                 lemma_by_kind(q, name@, own, m, v);
+            }
+        }
+        r
+    }
+
+    /// Whether the value that `some` is at is no number, and its text is within the
+    /// text of a bound.
+    #[verus_spec(r =>
+        ensures
+            forall|q: Asked, w: World, s: Scope| #[trigger] self.fits(q, w, s) && s.elements.contains_key("e"@) ==>
+                true_when(w, r, s, apart((bound.sign, bound.text@), s.elements["e"@])),
+    )]
+    fn apart(&self, bound: &Bound, at: ByteSpan) -> Predicate {
+        let bare = text_term(&bound.text);
+        proof_decl! { let ghost written = bare; }
+        let text = self.placed(bare, bound.at);
+        let element = self.element(at);
+        let as_text = self.stands(element, true, bound.sign, text, Sides::Texts, at);
+        let zero = number_term(number::Num::Int(0));
+        let second = self.element(at);
+        let above = self.stands(second, true, Sign::Gt, zero, Sides::AsTheyAre, at);
+        let nought = number_term(number::Num::Int(0));
+        let third = self.element(at);
+        let not_above = self.stands(third, true, Sign::Le, nought, Sides::AsTheyAre, at);
+        let two = vec![above, not_above];
+        proof_decl! { let ghost both = two@; }
+        let a_number = self.any(two, at);
+        let none = self.not(a_number, at);
+        let r = self.both(as_text, none, at);
+        proof! {
+            let own = (bound.sign, bound.text@);
+            assert forall|q: Asked, w: World, s: Scope| #[trigger] self.fits(q, w, s) && s.elements.contains_key("e"@) implies
+                true_when(w, r, s, apart(own, s.elements["e"@])) by {
+                let v = s.elements["e"@];
+                let (t, z) = (Value::Str(bound.text@), Value::Int(0));
+                let x = so(own.0, Sides::Texts, v, t);
+                let up = so(Sign::Gt, Sides::AsTheyAre, v, z);
+                let down = so(Sign::Le, Sides::AsTheyAre, v, z);
+                assert(worth(w, element, s, v));
+                assert(worth(w, second, s, v));
+                assert(worth(w, third, s, v));
+                assert(worth(w, written, s, t));
+                assert(worth(w, text, s, t));
+                assert(worth(w, zero, s, z));
+                assert(worth(w, nought, s, z));
+                assert(true_when(w, as_text, s, x));
+                let hold = seq![up, down];
+                assert(both =~= seq![above, not_above]);
+                assert(each_when(w, both, s, hold));
+                assert(hold[0] == up && hold[1] == down);
+                assert((exists|i: int| 0 <= i < hold.len() && hold[i]) == (up || down));
             }
         }
         r
@@ -1116,47 +1111,20 @@ impl Lower<'_, '_> {
             forall|q: Asked, w: World, s: Scope| #[trigger] self.fits(q, w, s) ==> true_when(w, r, s, column_within(q, name@, views(bounds@))),
     )]
     fn column_within(&self, name: &str, bounds: &[Bound], at: ByteSpan) -> Predicate {
-        let (text, number) = kinds(bounds);
-        if text {
-            let r = self.by_range_of_text(name, bounds, at);
-            proof! {
-                assert forall|q: Asked, w: World, s: Scope| #[trigger] self.fits(q, w, s) implies true_when(w, r, s, column_within(q, name@, views(bounds@))) by {
-                    lemma_readings(q, name@, views(bounds@));
-                    assert(true_when(w, r, s, of_texts(q, name@, views(bounds@))));
-                }
-            }
-            return r;
+        if some_text(bounds) {
+            self.by_range_of_text(name, bounds, at)
+        } else {
+            self.by_facet(name, bounds, at)
         }
-        // Times alone: a rule reads none, so no facet decides there.
-        if !number && matches!(self.surface, Surface::Rule) {
-            let r = self.within_all(name, bounds, Reads::Number, at);
-            proof! {
-                assert forall|q: Asked, w: World, s: Scope| #[trigger] self.fits(q, w, s) implies true_when(w, r, s, column_within(q, name@, views(bounds@))) by {
-                    lemma_readings(q, name@, views(bounds@));
-                }
-            }
-            return r;
-        }
-        let r = self.by_facet(name, bounds, at);
-        proof! {
-            assert forall|q: Asked, w: World, s: Scope| #[trigger] self.fits(q, w, s) implies true_when(w, r, s, column_within(q, name@, views(bounds@))) by {
-                // Without a number and a text, a bound is a time.
-                let first = views(bounds@)[0].1;
-                assert(!(meaning::operand(first) is Other));
-                assert(number || (q.surface is Search && meaning::operand(first) is Duration));
-                lemma_readings(q, name@, views(bounds@));
-                assert(true_when(w, r, s, faceted(q, name@, views(bounds@))));
-            }
-        }
-        r
     }
 
     /// A column within bounds of which one is no number.
     #[verus_spec(r =>
         requires
             bounds.len() > 0,
+            has_text(views(bounds@)),
         ensures
-            forall|q: Asked, w: World, s: Scope| #[trigger] self.fits(q, w, s) ==> true_when(w, r, s, of_texts(q, name@, views(bounds@))),
+            forall|q: Asked, w: World, s: Scope| #[trigger] self.fits(q, w, s) ==> true_when(w, r, s, column_within(q, name@, views(bounds@))),
     )]
     fn by_range_of_text(&self, name: &str, bounds: &[Bound], at: ByteSpan) -> Predicate {
         // Nothing says how such a bound compares.
@@ -1169,7 +1137,7 @@ impl Lower<'_, '_> {
         proof_decl! { let ghost given = all@; }
         let r = self.one_of(&why, all, at);
         proof! {
-            assert forall|q: Asked, w: World, s: Scope| #[trigger] self.fits(q, w, s) implies true_when(w, r, s, of_texts(q, name@, views(bounds@))) by {
+            assert forall|q: Asked, w: World, s: Scope| #[trigger] self.fits(q, w, s) implies true_when(w, r, s, column_within(q, name@, views(bounds@))) by {
                 let b = views(bounds@);
                 let hold = seq![read_within(q, name@, b, Reading::Text), read_within(q, name@, b, Reading::Number), read_within(q, name@, b, Reading::AsText), read_within(q, name@, b, Reading::ByKind)];
                 assert(given =~= seq![as_text, as_number, each_as_text, by_kind]);
@@ -1179,25 +1147,21 @@ impl Lower<'_, '_> {
         r
     }
 
-    /// A column within bounds that are numbers or, in a search, times: one at
-    /// least, and no text.
+    /// A column within bounds that are numbers or times.
     #[verus_spec(r =>
         requires
             bounds.len() > 0,
+            !has_text(views(bounds@)),
         ensures
-            forall|q: Asked, w: World, s: Scope| #[trigger] self.fits(q, w, s) ==> true_when(w, r, s, faceted(q, name@, views(bounds@))),
+            forall|q: Asked, w: World, s: Scope| #[trigger] self.fits(q, w, s) ==> true_when(w, r, s, column_within(q, name@, views(bounds@))),
     )]
     fn by_facet(&self, name: &str, bounds: &[Bound], at: ByteSpan) -> Predicate {
-        // What becomes of a text is the facet's to say.
+        // What becomes of a value that is no number is the facet's to say.
         let why = unknown_of("facet_type", name);
         let as_number = self.within_all(name, bounds, Reads::Number, at);
         let numbers_only = self.within_all(name, bounds, Reads::AsItIs, at);
-        let one = self.within_all(name, bounds, Reads::AsItIs, at);
-        let other = self.within_all(name, bounds, Reads::Text, at);
-        let two = vec![one, other];
-        proof_decl! { let ghost both = two@; }
-        let as_text = self.any(two, at);
-        let mut all = vec![as_number, numbers_only, as_text];
+        let by_kind = self.within_all(name, bounds, Reads::ByKind, at);
+        let mut all = vec![as_number, numbers_only, by_kind];
         proof_decl! { let ghost (three, mut more) = (all@, Seq::<Predicate>::empty()); }
         // In a log search a number may compare as a text, or a field have no
         // facet and nothing be found.
@@ -1211,19 +1175,15 @@ impl Lower<'_, '_> {
         proof_decl! { let ghost given = all@; }
         let r = self.one_of(&why, all, at);
         proof! {
-            assert forall|q: Asked, w: World, s: Scope| #[trigger] self.fits(q, w, s) implies true_when(w, r, s, faceted(q, name@, views(bounds@))) by {
+            assert forall|q: Asked, w: World, s: Scope| #[trigger] self.fits(q, w, s) implies true_when(w, r, s, column_within(q, name@, views(bounds@))) by {
                 let b = views(bounds@);
-                let (x, y, z) = (read_within(q, name@, b, Reading::Number), read_within(q, name@, b, Reading::AsItIs), read_within(q, name@, b, Reading::Text));
-                assert(both =~= seq![one, other]);
-                assert(each_when(w, both, s, seq![y, z]));
-                assert(seq![y, z][0] == y && seq![y, z][1] == z);
-                assert((exists|i: int| 0 <= i < seq![y, z].len() && seq![y, z][i]) == (y || z));
-                assert(three =~= seq![as_number, numbers_only, as_text]);
+                let first = seq![read_within(q, name@, b, Reading::Number), read_within(q, name@, b, Reading::AsItIs), read_within(q, name@, b, Reading::ByKind)];
+                assert(three =~= seq![as_number, numbers_only, by_kind]);
                 assert(given =~= three + more);
                 let hold = if q.surface is Search {
-                    seq![x, y, y || z, read_within(q, name@, b, Reading::AsText), false]
+                    first + seq![read_within(q, name@, b, Reading::AsText), false]
                 } else {
-                    seq![x, y, y || z]
+                    first
                 };
                 assert(each_when(w, given, s, hold));
             }
@@ -1248,31 +1208,36 @@ impl Lower<'_, '_> {
     }
 }
 
-/// Whether one of some bounds is no number, and whether one is.
+verus! {
+
+/// Whether one of some bounds is no number.
+spec fn has_text(bounds: Seq<(Sign, Text)>) -> bool {
+    exists|i: int| 0 <= i < bounds.len() && meaning::operand((#[trigger] bounds[i]).1) is Other
+}
+
+} // verus!
+/// Whether one of some bounds is no number.
 #[verus_spec(r =>
     ensures
-        r.0 == exists|i: int| 0 <= i < views(bounds@).len() && meaning::operand((#[trigger] views(bounds@)[i]).1) is Other,
-        r.1 == exists|i: int| 0 <= i < views(bounds@).len() && meaning::operand((#[trigger] views(bounds@)[i]).1) is Number,
+        r == has_text(views(bounds@)),
 )]
-fn kinds(bounds: &[Bound]) -> (bool, bool) {
-    let mut text = false;
-    let mut number = false;
+fn some_text(bounds: &[Bound]) -> bool {
     let mut i = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             i <= bounds.len(),
-            text == exists|k: int| 0 <= k < i && meaning::operand((#[trigger] views(bounds@)[k]).1) is Other,
-            number == exists|k: int| 0 <= k < i && meaning::operand((#[trigger] views(bounds@)[k]).1) is Number,
+            forall|k: int| 0 <= k < i ==> !(meaning::operand((#[trigger] views(bounds@)[k]).1) is Other),
         decreases bounds.len() - i
     ))]
     while i < bounds.len() {
         let one = number::operand(&bounds[i].text);
         proof! { assert(views(bounds@)[i as int].1 == bounds@[i as int].text@); }
-        text = text || matches!(one, Operand::Other);
-        number = number || matches!(one, Operand::Number(_));
+        if matches!(one, Operand::Other) {
+            return true;
+        }
         i += 1;
     }
-    (text, number)
+    false
 }
 
 verus! {

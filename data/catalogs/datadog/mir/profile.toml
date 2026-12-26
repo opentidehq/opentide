@@ -24,7 +24,7 @@ source = 'https://docs.datadoghq.com/logs/explorer/search_syntax/'
 
 [[answer]]
 to = 'conversion'
-says = "An attribute's value is compared as text, so 200 matches `200`. Comparisons and ranges compare numbers. What they make of a value that is a text depends on the facet, and is open. So is what a bound that is a text compares with, and, in a log search, whether a number compares as one. Quotes around a bound take nothing away: `\"400\"` is a number and `\"20ms\"` a time."
+says = "An attribute's value is compared as text, so 200 matches `200`. Comparisons and ranges compare numbers. What they make of a value that is no number depends on the facet, and is open. So is what a bound that is a text compares with, and, in a log search, whether a number compares as one. Quotes around a bound take nothing away: `\"400\"` is a number and `\"20ms\"` a time."
 status = 'documented'
 source = 'https://docs.datadoghq.com/logs/explorer/facets/'
 
@@ -66,7 +66,7 @@ source = 'https://docs.datadoghq.com/logs/explorer/search_syntax/'
 
 [[open]]
 name = 'facet_type'
-reason = 'In a detection rule a number compares as a number. A value that is a text may be read as a number, match nothing, or compare as a text, as in the open source of Datadog for Observability Pipelines (vectordotdev/vrl, src/stdlib/match_datadog_query.rs). A log search compares numbers on a numerical facet, so there a number or a time may also compare as a text, which is assumed of a facet of texts, or the field have no facet and nothing be found. The facet decides, which the query does not say.'
+reason = 'In a detection rule a number compares as a number. Any other value may be read as a number, match nothing, or compare as a text, `true` as well, as in the open source of Datadog for Observability Pipelines (vectordotdev/vrl, src/stdlib/match_datadog_query.rs). So may a value that is no number beside a time such as `1s`, which a rule does not convert: only that it finds no number was measured. A log search compares numbers on a numerical facet, so there a number or a time may also compare as a text, which is assumed of a facet of texts, or the field have no facet and nothing be found. The facet decides, which the query does not say.'
 
 [[open]]
 name = 'facet_unit'
@@ -320,7 +320,7 @@ source = 'https://docs.datadoghq.com/logs/explorer/search_syntax/'
 [[row]]
 of = 'value'
 names = ['duration']
-code = "A number with a time unit: in a rule it matches nothing; in a search it is converted to the unit of the measure, which is open, or compares as it is written where the facet is one of texts. A number that goes on as another unit, a size, the whole name of a unit or two units, makes the comparison a box."
+code = "A number with a time unit: in a rule it matches no number, and what else compares with its text is open; in a search it is converted to the unit of the measure, which is open, or compares as it is written where the facet is one of texts. A number that goes on as another unit, a size, the whole name of a unit or two units, makes the comparison a box."
 status = 'measured'
 source = 'crates/testdata/oracles/datadog/expected.tsv'
 
