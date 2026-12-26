@@ -1,0 +1,1 @@
+- **A Sigma filter applies before a Sigma 1 aggregation** ([#5441](https://github.com/opentidehq/opentide/issues/5441)). With a condition such as `selection | count() > 5`, `explain query` had the count include events that the filter leaves out.

@@ -4,34 +4,84 @@
 //! What each construct means is in `data/catalogs/exabeam/mir/profile.toml`,
 //! with the page that says it, and where no page does, the value is open.
 //!
-//! Verus: out of scope (rule 4): it is driven from `rowan` trees; what comes out
-//! of it is what `crate::seal` lets through
+//! What is proved: the module of a query that is one filter gives an event exactly
+//! when the filter finds it, as `meaning` defines that, for every query, event and
+//! answer of Exabeam's; a search keeps as many of them as one gives. The statements
+//! of a pipe (`stages`) are not proved yet (#5250). `docs/internal/proofs.md` lists
+//! what is trusted.
 
-mod filter;
+pub mod column;
+pub mod compared;
+pub mod filter;
+pub mod glyphs;
+pub mod lookup;
+#[cfg(verus_keep_ghost)]
+pub mod meaning;
+pub mod numbers;
+pub mod patterns;
+pub mod place;
 mod stages;
-mod value;
+pub mod texts;
 
-use std::collections::HashMap;
 use std::sync::LazyLock;
 
 use opentide_core::ByteSpan;
 use opentide_exabeam::ast::{self, Expr, Part, Query};
 use opentide_exabeam::check::check;
+use opentide_exabeam::reading::{self, Says, part};
 use opentide_exabeam::{Profile as Runs, SyntaxNode, syntax_tree};
 use opentide_parse::ast::AstNode;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::canonical::{get, member};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::env::{Scope, Stop, Table as Rows, is_order};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::equation::source_is;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::formed::admits;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::json as formal;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::meaning::{World, reached, table};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::module as means;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::value::{Record, Text};
+use vstd::prelude::*;
 
-use crate::form::{Argument, Boxed, From, Keys, Limit, Plan, Predicate, Term, Why};
+#[cfg(verus_keep_ghost)]
+use crate::form::Value as _;
+use crate::form::{Argument, Boxed, From, Keys, Limit, Order, Plan, Predicate, Term, Why};
+#[cfg(verus_keep_ghost)]
+use crate::made::{
+    dressed, each, lemma_absent, lemma_dressed_plan, lemma_filter_from, lemma_keep_first,
+    lemma_there, module_says, nodes, says, says_plan,
+};
 use crate::profile::{Profile, Wrong};
 use crate::seal::Connective;
 use crate::session::{Lowered, Refused, Session};
-use crate::words::{BoxRows, Clock, Truth};
+#[cfg(verus_keep_ghost)]
+use crate::told::{
+    first_in, kept, lemma_filter_tells, lemma_keep_first_tells, lemma_kept_all, lemma_kept_twice,
+    tells, true_when,
+};
+use crate::words::{BoxRows, Clock, KeepTies, PastKeep};
 
-use filter::{operands, ungroup};
-use value::Column;
+use column::Shown;
+#[cfg(verus_keep_ghost)]
+use lookup::lists;
+use lookup::{Table, filled, tables};
+#[cfg(verus_keep_ghost)]
+use meaning::{Asked, looks_in};
+#[cfg(verus_keep_ghost)]
+use place::declared;
+use place::{Lower, cuts};
 
 /// The events a query reads.
+#[verus_verify]
 const SOURCE: &str = "events";
 /// The results a search returns through the API where it states no `LIMIT`.
+#[verus_verify]
 const DEFAULT_ROWS: u32 = 3000;
 /// The rows a context table may have.
 const TABLE_ROWS: u32 = 100_000;
@@ -61,17 +111,10 @@ struct Lowering<'q> {
     query: &'q str,
     /// The field of the `FOREACH` being lowered.
     each: Option<String>,
-    /// How many chains have been left open between `AND` and `OR`.
-    adjacent: usize,
-    /// The columns a stage gave the result at hand, by their names in lower
-    /// case.
-    names: HashMap<String, Column>,
-    /// Whether the result at hand has the columns of a `SELECT` only, so that
-    /// nobody says what a name not in `names` gives.
-    closed: bool,
-    /// The context tables read, with the column and the place each is first
-    /// read at.
-    tables: Vec<(String, Option<String>, ByteSpan)>,
+    /// The columns a stage gave the result at hand.
+    shown: Shown,
+    /// The context tables read.
+    tables: Vec<Table>,
     /// The sort that waits for a `keep`.
     order: Option<stages::Sorted>,
     /// The name `AS` gave the result at hand, and where.
@@ -85,11 +128,26 @@ fn span(node: &SyntaxNode) -> ByteSpan {
     ByteSpan::new(range.start().into(), range.end().into())
 }
 
+/// The source of a query's events, by their time, over the run's window.
+#[verus_spec(r =>
+    ensures
+        forall|p: means::Plan| #[trigger] says_plan(r.formal(), p) ==> of_events(p),
+)]
 fn events() -> Plan {
-    Plan::source(&[SOURCE.to_owned()]).clock(Clock::Time)
+    let names = vec![SOURCE.to_owned()];
+    let source = Plan::source(&names);
+    proof_decl! { let ghost before = source.formal(); }
+    let r = source.clock(Clock::Time);
+    proof! {
+        assert forall|p: means::Plan| #[trigger] says_plan(r.formal(), p) implies of_events(p) by {
+            lemma_events(before, r.formal(), names@[0]@, p);
+        }
+    }
+    r
 }
 
 /// Where a query the parser does not read stops.
+// unproved(library): it says what the checker of `opentide_exabeam` finds
 fn unreadable(query: &str, runs: Runs) -> Refused {
     let findings = check(query, runs).findings;
     match findings
@@ -111,57 +169,770 @@ fn unreadable(query: &str, runs: Runs) -> Refused {
 ///
 /// [`Refused`] for a text the parser does not read, for a rule with no query,
 /// and for one too long to say places in.
+// unproved(library): it walks the parser's tree, and hands a query that is one
+// filter to `filtering`
 pub fn lower(query: &str, runs: Runs) -> Result<Lowered, Refused> {
     let profile = profile().map_err(|wrong| Refused::Syntax(None, wrong.0.clone()))?;
     if u32::try_from(query.len()).is_err() {
         return Err(Refused::Long);
     }
+    let session = Session::new(profile, query);
     let written = query.trim_start();
     if written.is_empty() {
         // An empty search returns every event; a rule needs a query.
         if runs == Runs::Rule {
             return Err(Refused::Empty);
         }
-    } else if written.starts_with('/') {
+        return searched(session, query, runs, None, &[]);
+    }
+    if written.starts_with('/') {
         let at = query.len() - written.len();
         return Err(Refused::Syntax(
             Some(ByteSpan::new(at, at + 1)),
             "a query cannot start with `/`".to_owned(),
         ));
     }
-    let file = if written.is_empty() {
-        None
-    } else {
-        let tree = syntax_tree(query).ok_or_else(|| unreadable(query, runs))?;
-        Some(ast::SourceFile::cast(tree).ok_or_else(|| unreadable(query, runs))?)
-    };
+    let tree = syntax_tree(query).ok_or_else(|| unreadable(query, runs))?;
+    let file = ast::SourceFile::cast(tree).ok_or_else(|| unreadable(query, runs))?;
     let mut lowering = Lowering {
-        session: Session::new(profile, query),
+        session,
         profile,
         query,
         each: None,
-        adjacent: 0,
-        names: HashMap::new(),
-        closed: false,
+        shown: Shown::default(),
         tables: Vec::new(),
         order: None,
         named: None,
         limited: false,
     };
-    let plan = lowering.file(file.as_ref(), runs);
+    lowering.outline(file.syntax());
+    if let Some(filter) = alone(&file) {
+        let found = filter
+            .expr()
+            .map(|expr| (part(expr), span(filter.syntax())));
+        if let Some((of, _)) = &found {
+            tables(of, &mut lowering.tables);
+        }
+        lowering.table_bounds();
+        return match &found {
+            Some((of, at)) => filtering(lowering.session, query, runs, of, *at),
+            None => searched(lowering.session, query, runs, None, &[]),
+        };
+    }
+    let plan = lowering.file(&file, runs);
     lowering.session.finish_boxing(plan)
 }
 
-/// The filter of a query that is nothing but one.
-fn plain(file: &ast::SourceFile) -> bool {
-    let mut queries = file.queries();
-    match (queries.next(), queries.next()) {
-        (None, _) => true,
-        (Some(Query::Statement(statement)), None) if file.filter().is_none() => {
-            let mut parts = statement.parts();
-            matches!(parts.next(), Some(Part::Filter(_))) && parts.next().is_none()
+/// The module of a query that is one filter, whose words the session declares here
+/// or has declared already.
+#[verus_spec(r =>
+    requires
+        s.cuts() == Map::<Text, Text>::empty() || declared(s.cuts()),
+    ensures
+        r matches Ok(it) ==> it.as_drafted && it.unread@.len() == 0 ==> {
+            &&& it.module@.plans.dom().contains("main"@)
+            &&& declared(it.module@.tokenizers)
+            &&& keeps(it.module@.plans["main"@], query@, runs, Some((of, at)))
+        },
+)]
+fn filtering(
+    s: Session<'_>,
+    query: &str,
+    runs: Runs,
+    of: &reading::Part,
+    at: ByteSpan,
+) -> Result<Lowered, Refused> {
+    let mut s = s;
+    let mut looked: Vec<Table> = Vec::new();
+    tables(of, &mut looked);
+    cuts(&mut s);
+    searched(s, query, runs, Some((of, at)), &looked)
+}
+
+/// The module of a query that is one filter, or none: the events that it finds, and
+/// of a search as many as one gives.
+#[verus_spec(r =>
+    requires
+        filter is Some ==> declared(s.cuts()),
+        filter matches Some((of, _)) ==> forall|name: Text| #[trigger]
+            lists(tables@, name) <==> looks_in(*of, name),
+        filter is None ==> tables@.len() == 0,
+    ensures
+        r matches Ok(it) ==> it.as_drafted && it.unread@.len() == 0 ==> {
+            &&& it.module@.plans.dom().contains("main"@)
+            &&& filter is Some ==> declared(it.module@.tokenizers)
+            &&& keeps(it.module@.plans["main"@], query@, runs, filter)
+        },
+)]
+#[cfg_attr(
+    not(verus_keep_ghost),
+    expect(clippy::too_many_lines, reason = "most of them are its proof")
+)]
+fn searched(
+    s: Session<'_>,
+    query: &str,
+    runs: Runs,
+    filter: Option<(&reading::Part, ByteSpan)>,
+    tables: &[Table],
+) -> Result<Lowered, Refused> {
+    let all = ByteSpan {
+        start: 0,
+        end: query.len(),
+    };
+    let shown = Shown {
+        names: Vec::new(),
+        closed: false,
+    };
+    let source = events();
+    proof_decl! {
+        let ghost cut = filter is Some;
+        let ghost text = query@;
+        let ghost mut hold = |w: World, row: Record| true;
+        let ghost mut before = source.formal();
+    }
+    let mut plan = source.at(s.place(all), s.via());
+    proof! {
+        lemma_reads_events(before, cut, hold);
+        lemma_reads_dressed(plan.formal(), before, cut, hold);
+    }
+    if let Some((of, at)) = filter {
+        let lower = Lower {
+            s: &s,
+            query,
+            each: None,
+            shown: &shown,
+        };
+        let meets = lower.part(of, 0, None);
+        proof_decl! {
+            let ghost input = plan.formal();
+            let ghost narrow = |w: World, row: Record| meaning::holds(asked_of(w, text, row), *of, 0);
+            let ghost condition = meets;
+            assert forall|w: World, here: Scope| admits(w.module, w.env) && (cut ==> declared(w.module.tokenizers))
+                implies #[trigger] true_when(w, condition, here, narrow(w, here.row)) by {
+                let q = asked_of(w, text, here.row);
+                assert(column::names_of(shown.names@) =~= q.shown);
+                assert(lower.fits(q, w, here));
+            }
         }
-        _ => false,
+        let filtered = plan.filter(meets);
+        proof_decl! { let ghost node = filtered.formal(); }
+        plan = filtered.at(s.place(at), s.via());
+        proof_decl! {
+            let ghost earlier = hold;
+            hold = |w: World, row: Record| earlier(w, row) && narrow(w, row);
+            assert forall|p: means::Plan| #[trigger] says_plan(node, p) implies (p matches means::Plan::Filter { input: q, condition: c }
+                && says_plan(input, *q) && says(condition.formal(), c)) by {}
+            lemma_reads_filter(input, node, condition, cut, earlier, narrow, hold);
+            lemma_reads_dressed(plan.formal(), node, cut, hold);
+        }
+    }
+    let mut i = 0;
+    proof! {
+        assert(tables@.take(0) =~= Seq::<Table>::empty());
+        lemma_reads_same(plan.formal(), cut, hold, |w: World, row: Record| so_far(w, text, filter, tables@.take(0), row));
+        hold = |w: World, row: Record| so_far(w, text, filter, tables@.take(0), row);
+    }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= tables@.len(),
+            cut == (filter is Some),
+            text == query@,
+            reads_as(plan.formal(), cut, |w: World, row: Record| so_far(w, text, filter, tables@.take(i as int), row)),
+        decreases tables@.len() - i,
+    ))]
+    while i < tables.len() {
+        let table = &tables[i];
+        let meets = filled(&s, table);
+        proof_decl! {
+            let ghost input = plan.formal();
+            let ghost condition = meets;
+            let ghost earlier = |w: World, row: Record| so_far(w, text, filter, tables@.take(i as int), row);
+            let ghost name = tables@[i as int].name@;
+            let ghost narrow = |w: World, row: Record| (w.env.references)(name).len() > 0;
+            let ghost next = |w: World, row: Record| so_far(w, text, filter, tables@.take(i + 1), row);
+        }
+        let filtered = plan.filter(meets);
+        proof_decl! { let ghost plain = filtered.formal(); }
+        let filtered = filtered.from(From::Engine);
+        proof_decl! { let ghost node = filtered.formal(); }
+        plan = filtered.at(s.place(table.at), s.via());
+        proof! {
+            assert forall|w: World, here: Scope| admits(w.module, w.env) && (cut ==> declared(w.module.tokenizers))
+                implies #[trigger] true_when(w, condition, here, narrow(w, here.row)) by {}
+            assert(nodes::is_node(node, "filter"@, seq![("input"@, input), ("where"@, condition.formal()), ("from"@, From::Engine.formal())])) by {
+                assert(nodes::is_node(plain, "filter"@, seq![("input"@, input), ("where"@, condition.formal())]));
+                assert(seq![("input"@, input), ("where"@, condition.formal())] + seq![("from"@, From::Engine.formal())]
+                    =~= seq![("input"@, input), ("where"@, condition.formal()), ("from"@, From::Engine.formal())]);
+            }
+            assert forall|p: means::Plan| #[trigger] says_plan(node, p) implies (p matches means::Plan::Filter { input: q, condition: c }
+                && says_plan(input, *q) && says(condition.formal(), c)) by {
+                lemma_filter_from(node, input, condition.formal(), From::Engine.formal(), p);
+            }
+            assert forall|w: World, row: Record| #[trigger] next(w, row) == (earlier(w, row) && narrow(w, row)) by {
+                lemma_so_far(w, text, filter, tables@, i as int, row);
+            }
+            lemma_reads_filter(input, node, condition, cut, earlier, narrow, next);
+            lemma_reads_dressed(plan.formal(), node, cut, next);
+        }
+        i += 1;
+    }
+    proof_decl! {
+        let ghost full = |w: World, row: Record| finds(w, text, filter, row);
+        let ghost held = |w: World, row: Record| so_far(w, text, filter, tables@.take(i as int), row);
+        assert forall|w: World, row: Record| #[trigger] held(w, row) == full(w, row) by {
+            assert(tables@.take(i as int) =~= tables@);
+            lemma_finds(w, text, filter, tables@, row);
+        }
+        lemma_reads_same(plan.formal(), cut, held, full);
+    }
+    if matches!(runs, Runs::Search) {
+        let rows = Limit::by(From::Default, DEFAULT_ROWS);
+        let order = Order(Vec::new());
+        proof_decl! {
+            let ghost input = plan.formal();
+            let ghost ordered = order;
+        }
+        let first = plan.keep(rows, Keys::None, order);
+        proof_decl! { let ghost one = first.formal(); }
+        let cut_off = first.past(PastKeep::Cut);
+        proof_decl! { let ghost two = cut_off.formal(); }
+        let tied = cut_off.ties(KeepTies::Pick);
+        proof_decl! { let ghost node = tied.formal(); }
+        plan = tied.at(s.place(all), s.via());
+        proof! {
+            assert(Keys::<Term>::None.of() =~= Seq::<Term>::empty());
+            assert(each(Keys::<Term>::None.of())->List_0 =~= Seq::<formal::Json>::empty());
+            assert(Keys::<Term>::None.options() =~= Seq::<(Text, formal::Json)>::empty());
+            let head = seq![("input"@, input), ("n"@, rows.formal()), ("per"@, each(Keys::<Term>::None.of()))];
+            assert(head + Keys::<Term>::None.options() + seq![("order"@, ordered.formal())] =~= seq![
+                ("input"@, input),
+                ("n"@, nodes::by_whom(formal::Json::Int(DEFAULT_ROWS as int), From::Default)),
+                ("per"@, formal::Json::List(Seq::empty())),
+                ("order"@, ordered.formal()),
+            ]);
+            lemma_search_node(input, one, two, node, ordered);
+            lemma_search_keeps(input, node, plan.formal(), cut, full);
+        }
+    }
+    proof! {
+        if runs is Rule {
+            lemma_rule_keeps(plan.formal(), cut, full);
+        }
+    }
+    proof_decl! { let ghost (named, main) = (s.named(), plan.formal()); }
+    proof! {
+        assert forall|p: means::Plan| #[trigger] says_plan(main, p) implies keeps(p, text, runs, filter) by {
+            assert forall|w: World, at: Scope| admits(w.module, w.env) && (cut ==> declared(w.module.tokenizers))
+                implies #[trigger] gives_in(w, p, at, text, runs, filter) by {
+                assert(gives(w, p, at, runs, kept(events_read(w), |row: Record| full(w, row))));
+                assert((|row: Record| full(w, row)) =~= (|row: Record| finds(w, text, filter, row)));
+            }
+        }
+    }
+    let r = s.finish_boxing(plan);
+    proof! {
+        if r is Ok && r->Ok_0.as_drafted && r->Ok_0.unread@.len() == 0 {
+            let it = r->Ok_0;
+            let plans = named.push(("main"@, main));
+            assert(plans.last() == ("main"@, main));
+            assert(member(plans, "main"@) == Some(main));
+            assert(module_says(it.module@, plans));
+            assert(it.module@.plans.dom().contains("main"@));
+            assert(says_plan(main, it.module@.plans["main"@]));
+        }
+    }
+    r
+}
+
+verus! {
+
+/// The answer of `opentide_exabeam` for where a query runs.
+#[cfg(verus_keep_ghost)]
+#[verifier::external_type_specification]
+pub struct ExRuns(Runs);
+
+/// What a filter is asked of where a module reads a row of the events: a filter
+/// that is the whole query has no `FOREACH` around it and no statement before it.
+pub open spec fn asked_of(w: World, query: Text, row: Record) -> Asked {
+    Asked { env: w.env, query, row, each: None, shown: Seq::empty(), closed: false }
+}
+
+/// Whether a query that is this filter finds a row; with none, as an empty
+/// search, every event is found.
+pub open spec fn finds(
+    w: World,
+    query: Text,
+    filter: Option<(&reading::Part, ByteSpan)>,
+    row: Record,
+) -> bool {
+    match filter {
+        Some((of, _)) => meaning::finds(asked_of(w, query, row), *of),
+        None => true,
+    }
+}
+
+/// The events that a run reads: those of its window, by their time. Reading them
+/// never stops.
+pub open spec fn events_read(w: World) -> Rows {
+    opentide_semantics::nodes::source(
+        w.run.events,
+        seq!["events"@],
+        Clock::Time,
+        opentide_semantics::meaning::time_or_missing(w.run.start),
+        opentide_semantics::meaning::time_or_missing(w.run.end),
+        w.run.edges,
+    )
+}
+
+/// What a plan gives of the events that are found: a rule all of them, in their
+/// order; a search the first of them in an order that nothing gives, and no more
+/// than the 3000 that one returns.
+pub open spec fn gives(w: World, p: means::Plan, at: Scope, runs: Runs, found: Rows) -> bool {
+    table(w, p, at) matches Ok(out) && match runs {
+        Runs::Rule => out == found,
+        Runs::Search => exists|order: Seq<int>| #[trigger]
+            is_order(order, found.len()) && out == first_in(found, order, 3000),
+    }
+}
+
+/// The same of the events that a query finds.
+pub open spec fn gives_in(
+    w: World,
+    p: means::Plan,
+    at: Scope,
+    query: Text,
+    runs: Runs,
+    filter: Option<(&reading::Part, ByteSpan)>,
+) -> bool {
+    gives(w, p, at, runs, kept(events_read(w), |row: Record| finds(w, query, filter, row)))
+}
+
+/// Whether a plan gives, in every run, what `runs` gives of the events that a
+/// query's filter finds. A filter is lowered with the three tokenizers.
+pub open spec fn keeps(
+    p: means::Plan,
+    query: Text,
+    runs: Runs,
+    filter: Option<(&reading::Part, ByteSpan)>,
+) -> bool {
+    forall|w: World, at: Scope|
+        admits(w.module, w.env) && (filter is Some ==> declared(w.module.tokenizers))
+            ==> #[trigger] gives_in(w, p, at, query, runs, filter)
+}
+
+/// A source of the events.
+spec fn of_events(p: means::Plan) -> bool {
+    p matches means::Plan::Source { names, clock, window } && names == seq!["events"@] && clock
+        == means::Choice::Set(Clock::Time) && window is Run
+}
+
+/// Whether a written plan gives the events that are so, `cut` saying that it
+/// needs the tokenizers.
+spec fn reads_as(j: formal::Json, cut: bool, hold: spec_fn(World, Record) -> bool) -> bool {
+    forall|p: means::Plan, w: World, at: Scope|
+        #![trigger says_plan(j, p), table(w, p, at)]
+        says_plan(j, p) && admits(w.module, w.env) && (cut ==> declared(w.module.tokenizers))
+            ==> table(w, p, at) == Ok::<Rows, Stop>(
+            kept(events_read(w), |row: Record| hold(w, row)),
+        )
+}
+
+/// What holds of a row after the filter and these tables.
+spec fn so_far(
+    w: World,
+    query: Text,
+    filter: Option<(&reading::Part, ByteSpan)>,
+    tables: Seq<Table>,
+    row: Record,
+) -> bool {
+    &&& filter matches Some((of, _)) ==> meaning::holds(asked_of(w, query, row), *of, 0)
+    &&& forall|k: int|
+        0 <= k < tables.len() ==> (w.env.references)((#[trigger] tables[k]).name@).len() > 0
+}
+
+/// One table more asks that it has a row.
+proof fn lemma_so_far(
+    w: World,
+    query: Text,
+    filter: Option<(&reading::Part, ByteSpan)>,
+    tables: Seq<Table>,
+    i: int,
+    row: Record,
+)
+    requires
+        0 <= i < tables.len(),
+    ensures
+        so_far(w, query, filter, tables.take(i + 1), row) == (so_far(
+            w,
+            query,
+            filter,
+            tables.take(i),
+            row,
+        ) && (w.env.references)(tables[i].name@).len() > 0),
+{
+    let (fewer, more) = (tables.take(i), tables.take(i + 1));
+    assert(more[i] == tables[i]);
+    assert forall|k: int| 0 <= k < i implies #[trigger] fewer[k] == more[k] by {}
+    if so_far(w, query, filter, more, row) {
+        assert forall|k: int| 0 <= k < fewer.len() implies (w.env.references)(
+            (#[trigger] fewer[k]).name@,
+        ).len() > 0 by {
+            assert(fewer[k] == more[k]);
+        }
+    }
+    if so_far(w, query, filter, fewer, row) && (w.env.references)(tables[i].name@).len() > 0 {
+        assert forall|k: int| 0 <= k < more.len() implies (w.env.references)(
+            (#[trigger] more[k]).name@,
+        ).len() > 0 by {
+            if k < i {
+                assert(fewer[k] == more[k]);
+            }
+        }
+    }
+}
+
+/// The filter and every table that it looks in are what finding asks.
+proof fn lemma_finds(
+    w: World,
+    query: Text,
+    filter: Option<(&reading::Part, ByteSpan)>,
+    tables: Seq<Table>,
+    row: Record,
+)
+    requires
+        filter matches Some((of, _)) ==> forall|name: Text| #[trigger]
+            lists(tables, name) <==> looks_in(*of, name),
+        filter is None ==> tables.len() == 0,
+    ensures
+        so_far(w, query, filter, tables, row) == finds(w, query, filter, row),
+{
+    if let Some((of, _)) = filter {
+        if so_far(w, query, filter, tables, row) {
+            assert forall|name: Text| #[trigger] looks_in(*of, name) implies (w.env.references)(
+                name,
+            ).len() > 0 by {
+                assert(lists(tables, name));
+                let k = choose|k: int|
+                    0 <= k < tables.len() && (#[trigger] tables[k]).name@ == name;
+                assert((w.env.references)(tables[k].name@).len() > 0);
+            }
+        }
+        if finds(w, query, filter, row) {
+            assert forall|k: int| 0 <= k < tables.len() implies (w.env.references)(
+                (#[trigger] tables[k]).name@,
+            ).len() > 0 by {
+                assert(lists(tables, tables[k].name@));
+                assert(looks_in(*of, tables[k].name@));
+            }
+        }
+    }
+}
+
+/// The source gives the events that are read.
+proof fn lemma_reads_events(j: formal::Json, cut: bool, hold: spec_fn(World, Record) -> bool)
+    requires
+        forall|p: means::Plan| #[trigger] says_plan(j, p) ==> of_events(p),
+        forall|w: World, row: Record| #[trigger] hold(w, row),
+    ensures
+        reads_as(j, cut, hold),
+{
+    assert forall|p: means::Plan, w: World, at: Scope|
+        #![trigger says_plan(j, p), table(w, p, at)]
+        says_plan(j, p) && admits(w.module, w.env) && (cut ==> declared(
+            w.module.tokenizers,
+        )) implies table(w, p, at) == Ok::<Rows, Stop>(
+        kept(events_read(w), |row: Record| hold(w, row)),
+    ) by {
+        source_is(w, p, at);
+        reveal(reached);
+        let all = |row: Record| hold(w, row);
+        assert forall|row: Record| #[trigger] all(row) by {
+            assert(hold(w, row));
+        }
+        lemma_kept_all(events_read(w), all);
+    }
+}
+
+/// Where a plan is says nothing of what it gives.
+proof fn lemma_reads_dressed(
+    r: formal::Json,
+    j: formal::Json,
+    cut: bool,
+    hold: spec_fn(World, Record) -> bool,
+)
+    requires
+        dressed(r, j),
+        reads_as(j, cut, hold),
+    ensures
+        reads_as(r, cut, hold),
+{
+    assert forall|p: means::Plan, w: World, at: Scope|
+        #![trigger says_plan(r, p), table(w, p, at)]
+        says_plan(r, p) && admits(w.module, w.env) && (cut ==> declared(
+            w.module.tokenizers,
+        )) implies table(w, p, at) == Ok::<Rows, Stop>(
+        kept(events_read(w), |row: Record| hold(w, row)),
+    ) by {
+        lemma_dressed_plan(r, j, p);
+    }
+}
+
+/// What holds the same of every row keeps the same rows.
+proof fn lemma_reads_same(
+    j: formal::Json,
+    cut: bool,
+    one: spec_fn(World, Record) -> bool,
+    other: spec_fn(World, Record) -> bool,
+)
+    requires
+        reads_as(j, cut, one),
+        forall|w: World, row: Record| #[trigger] one(w, row) == other(w, row),
+    ensures
+        reads_as(j, cut, other),
+{
+    assert forall|p: means::Plan, w: World, at: Scope|
+        #![trigger says_plan(j, p), table(w, p, at)]
+        says_plan(j, p) && admits(w.module, w.env) && (cut ==> declared(
+            w.module.tokenizers,
+        )) implies table(w, p, at) == Ok::<Rows, Stop>(
+        kept(events_read(w), |row: Record| other(w, row)),
+    ) by {
+        let (a, b) = (|row: Record| one(w, row), |row: Record| other(w, row));
+        assert forall|row: Record| #[trigger] a(row) == b(row) by {
+            assert(one(w, row) == other(w, row));
+        }
+        assert(a =~= b);
+    }
+}
+
+/// A filter keeps, of what its input does, the rows that its predicate is true
+/// of.
+proof fn lemma_reads_filter(
+    input: formal::Json,
+    node: formal::Json,
+    meets: Predicate,
+    cut: bool,
+    earlier: spec_fn(World, Record) -> bool,
+    narrow: spec_fn(World, Record) -> bool,
+    next: spec_fn(World, Record) -> bool,
+)
+    requires
+        reads_as(input, cut, earlier),
+        forall|p: means::Plan| #[trigger]
+            says_plan(node, p) ==> (p matches means::Plan::Filter { input: q, condition }
+                && says_plan(input, *q) && says(meets.formal(), condition)),
+        forall|w: World, here: Scope|
+            admits(w.module, w.env) && (cut ==> declared(w.module.tokenizers))
+                ==> #[trigger] true_when(w, meets, here, narrow(w, here.row)),
+        forall|w: World, row: Record| #[trigger]
+            next(w, row) == (earlier(w, row) && narrow(w, row)),
+    ensures
+        reads_as(node, cut, next),
+{
+    assert forall|p: means::Plan, w: World, at: Scope|
+        #![trigger says_plan(node, p), table(w, p, at)]
+        says_plan(node, p) && admits(w.module, w.env) && (cut ==> declared(
+            w.module.tokenizers,
+        )) implies table(w, p, at) == Ok::<Rows, Stop>(
+        kept(events_read(w), |row: Record| next(w, row)),
+    ) by {
+        let of_row = |row: Record| narrow(w, row);
+        let condition = p->Filter_condition;
+        assert forall|here: Scope| #[trigger] tells(w, condition, here, of_row(here.row)) by {
+            assert(true_when(w, meets, here, narrow(w, here.row)));
+        }
+        lemma_filter_tells(w, p, at, of_row);
+        let below = *p->Filter_input;
+        let before = |row: Record| earlier(w, row);
+        assert(table(w, below, at.part(0)) == Ok::<Rows, Stop>(kept(events_read(w), before)));
+        lemma_kept_twice(events_read(w), before, of_row);
+        let both = |row: Record| before(row) && of_row(row);
+        let after = |row: Record| next(w, row);
+        assert forall|row: Record| #[trigger] both(row) == after(row) by {
+            assert(next(w, row) == (earlier(w, row) && narrow(w, row)));
+        }
+        assert(both =~= after);
+    }
+}
+
+/// The limit of a search is a `keep` node with no `per` and no order.
+proof fn lemma_search_node(
+    input: formal::Json,
+    one: formal::Json,
+    two: formal::Json,
+    node: formal::Json,
+    order: Order,
+)
+    requires
+        order.0@.len() == 0,
+        nodes::is_node(
+            one,
+            "keep"@,
+            seq![
+                ("input"@, input),
+                ("n"@, nodes::by_whom(formal::Json::Int(DEFAULT_ROWS as int), From::Default)),
+                ("per"@, formal::Json::List(Seq::empty())),
+                ("order"@, order.formal()),
+            ],
+        ),
+        nodes::adds(one, two, seq![("past"@, PastKeep::Cut.formal())]),
+        nodes::adds(two, node, seq![("ties"@, KeepTies::Pick.formal())]),
+    ensures
+        nodes::is_node(
+            node,
+            "keep"@,
+            seq![
+                ("input"@, input),
+                ("n"@, nodes::by_whom(formal::Json::Int(DEFAULT_ROWS as int), From::Default)),
+                ("per"@, formal::Json::List(Seq::empty())),
+                ("order"@, formal::Json::List(Seq::empty())),
+                ("past"@, PastKeep::Cut.formal()),
+                ("ties"@, KeepTies::Pick.formal()),
+            ],
+        ),
+{
+    assert(order.formal()->List_0 =~= Seq::<formal::Json>::empty());
+    let first = seq![
+        ("input"@, input),
+        ("n"@, nodes::by_whom(formal::Json::Int(DEFAULT_ROWS as int), From::Default)),
+        ("per"@, formal::Json::List(Seq::empty())),
+        ("order"@, formal::Json::List(Seq::empty())),
+    ];
+    let past = seq![("past"@, PastKeep::Cut.formal())];
+    let ties = seq![("ties"@, KeepTies::Pick.formal())];
+    assert(nodes::is_node(two, "keep"@, first + past));
+    assert(nodes::is_node(node, "keep"@, first + past + ties));
+    assert(first + past + ties =~= seq![
+        ("input"@, input),
+        ("n"@, nodes::by_whom(formal::Json::Int(DEFAULT_ROWS as int), From::Default)),
+        ("per"@, formal::Json::List(Seq::empty())),
+        ("order"@, formal::Json::List(Seq::empty())),
+        ("past"@, PastKeep::Cut.formal()),
+        ("ties"@, KeepTies::Pick.formal()),
+    ]);
+}
+
+/// A search gives no more of the events than one returns.
+proof fn lemma_search_keeps(
+    input: formal::Json,
+    node: formal::Json,
+    r: formal::Json,
+    cut: bool,
+    hold: spec_fn(World, Record) -> bool,
+)
+    requires
+        reads_as(input, cut, hold),
+        dressed(r, node),
+        nodes::is_node(
+            node,
+            "keep"@,
+            seq![
+                ("input"@, input),
+                ("n"@, nodes::by_whom(formal::Json::Int(DEFAULT_ROWS as int), From::Default)),
+                ("per"@, formal::Json::List(Seq::empty())),
+                ("order"@, formal::Json::List(Seq::empty())),
+                ("past"@, PastKeep::Cut.formal()),
+                ("ties"@, KeepTies::Pick.formal()),
+            ],
+        ),
+    ensures
+        forall|p: means::Plan, w: World, at: Scope|
+            #![trigger says_plan(r, p), table(w, p, at)]
+            says_plan(r, p) && admits(w.module, w.env) && (cut ==> declared(w.module.tokenizers))
+                ==> gives(w, p, at, Runs::Search, kept(events_read(w), |row: Record| hold(w, row))),
+{
+    assert forall|p: means::Plan, w: World, at: Scope|
+        #![trigger says_plan(r, p), table(w, p, at)]
+        says_plan(r, p) && admits(w.module, w.env) && (cut ==> declared(
+            w.module.tokenizers,
+        )) implies gives(
+        w,
+        p,
+        at,
+        Runs::Search,
+        kept(events_read(w), |row: Record| hold(w, row)),
+    ) by {
+        lemma_dressed_plan(r, node, p);
+        lemma_keep_first(
+            node,
+            input,
+            DEFAULT_ROWS,
+            From::Default,
+            PastKeep::Cut,
+            KeepTies::Pick,
+            p,
+        );
+        lemma_keep_first_tells(w, p, at);
+        let below = *p->Keep_input;
+        let found = kept(events_read(w), |row: Record| hold(w, row));
+        assert(table(w, below, at.part(0)) == Ok::<Rows, Stop>(found));
+        let order = choose|order: Seq<int>| #[trigger]
+            is_order(order, found.len()) && table(w, p, at)->Ok_0 == first_in(
+                found,
+                order,
+                DEFAULT_ROWS as nat,
+            );
+        assert(is_order(order, found.len()));
+    }
+}
+
+/// A rule gives all of them.
+proof fn lemma_rule_keeps(j: formal::Json, cut: bool, hold: spec_fn(World, Record) -> bool)
+    requires
+        reads_as(j, cut, hold),
+    ensures
+        forall|p: means::Plan, w: World, at: Scope|
+            #![trigger says_plan(j, p), table(w, p, at)]
+            says_plan(j, p) && admits(w.module, w.env) && (cut ==> declared(w.module.tokenizers))
+                ==> gives(w, p, at, Runs::Rule, kept(events_read(w), |row: Record| hold(w, row))),
+{
+}
+
+/// The source of the events is read as one, with its clock said.
+proof fn lemma_events(before: formal::Json, r: formal::Json, name: Text, p: means::Plan)
+    requires
+        name == "events"@,
+        nodes::is_node(before, "source"@, seq![("name"@, formal::Json::Str(name))]),
+        nodes::adds(before, r, seq![("clock"@, Clock::Time.formal())]),
+        says_plan(r, p),
+    ensures
+        of_events(p),
+{
+    reveal_strlit("node");
+    reveal_strlit("name");
+    reveal_strlit("clock");
+    reveal_strlit("window");
+    reveal_strlit("events");
+    let members = seq![("name"@, formal::Json::Str(name))] + seq![("clock"@, Clock::Time.formal())];
+    assert(nodes::is_node(r, "source"@, members));
+    let all = seq![("node"@, formal::Json::Str("source"@))] + members;
+    lemma_there(all, 0);
+    lemma_there(all, 1);
+    lemma_there(all, 2);
+    lemma_absent(all);
+    assert(get(r, "node"@) == member(all, "node"@));
+    assert(get(r, "name"@) == member(all, "name"@));
+    assert(get(r, "clock"@) == member(all, "clock"@));
+    assert(get(r, "window"@) == member(all, "window"@));
+    nodes::lemma_source_says(r, p);
+    nodes::lemma_set::<Clock>(Clock::Time, p->Source_clock);
+}
+
+} // verus!
+/// The filter of a query that is nothing but one.
+// unproved(library): it walks the parser's tree
+fn alone(file: &ast::SourceFile) -> Option<ast::Filter> {
+    let mut queries = file.queries();
+    match (file.filter(), queries.next(), queries.next()) {
+        (filter, None, _) => filter,
+        (None, Some(Query::Statement(statement)), None) => {
+            let mut parts = statement.parts();
+            match (parts.next(), parts.next()) {
+                (Some(Part::Filter(filter)), None) => Some(filter),
+                _ => None,
+            }
+        }
+        _ => None,
     }
 }
 
@@ -170,67 +941,32 @@ impl Lowering<'_> {
         self.query.get(at.start..at.end).unwrap_or_default()
     }
 
-    fn placed(&self, predicate: Predicate, at: ByteSpan) -> Predicate {
-        predicate.at(self.session.place(at), self.session.via())
-    }
-
     fn placed_plan(&self, plan: Plan, at: ByteSpan) -> Plan {
         plan.at(self.session.place(at), self.session.via())
     }
 
-    /// The column a name is, in the result at hand.
-    fn column(&self, written: &str) -> Column {
-        self.names
-            .get(&written.to_ascii_lowercase())
-            .cloned()
-            .unwrap_or_else(|| {
-                if self.closed {
-                    Column::unsaid(written, &self.profile.unknown("not_selected"))
-                } else {
-                    Column::of_event(written)
-                }
-            })
+    /// The predicate of a filter in a statement.
+    fn meets(&mut self, expr: Expr) -> Predicate {
+        let of = part(expr);
+        tables(&of, &mut self.tables);
+        let lower = Lower {
+            s: &self.session,
+            query: self.query,
+            each: self.each.as_deref(),
+            shown: &self.shown,
+        };
+        lower.part(&of, 0, None)
     }
 
-    /// Notes a context table a term reads.
-    fn table(&mut self, table: &str, key: Option<&str>, at: ByteSpan) {
-        if !self.tables.iter().any(|(t, ..)| t == table) {
-            self.tables
-                .push((table.to_owned(), key.map(str::to_owned), at));
-        }
-    }
-
-    /// What the tree says it has of connectives and stages, told to the session
-    /// before anything is made of it.
+    /// What the tree says it has of connectives and stages, and the words of this
+    /// language, told to the session before anything is made of it.
+    // unproved(library): it walks the parser's tree
     fn outline(&mut self, root: &SyntaxNode) {
         for node in root.descendants() {
             let at = span(&node);
-            if let Some(expr) = Expr::cast(node.clone()) {
-                let what = match &expr {
-                    Expr::AndExpression(_) => Some(Connective::All),
-                    Expr::OrExpression(_) => Some(Connective::Any),
-                    Expr::NotExpression(not) => {
-                        if let Some(term) = not
-                            .term()
-                            .and_then(|term| Expr::cast(term.syntax().clone()))
-                        {
-                            let term = span(ungroup(term).syntax());
-                            self.session.connective(at, Connective::Not, &[term]);
-                        }
-                        None
-                    }
-                    _ => None,
-                };
-                if let Some(what) = what
-                    && !merged(&node, what)
-                {
-                    let parts: Vec<ByteSpan> = operands(&expr, what)
-                        .iter()
-                        .map(|part| span(part.expr.syntax()))
-                        .collect();
-                    self.session.connective(at, what, &parts);
-                }
-                continue;
+            if let Some(expr) = ast::Filter::cast(node.clone()).and_then(|filter| filter.expr()) {
+                cuts(&mut self.session);
+                connectives(&mut self.session, &part(expr));
             }
             let stage = match Part::cast(node.clone()) {
                 // A filter inside a clause is the clause's.
@@ -246,46 +982,50 @@ impl Lowering<'_> {
         }
     }
 
-    fn file(&mut self, file: Option<&ast::SourceFile>, runs: Runs) -> Plan {
+    /// A query with more than a filter.
+    fn file(&mut self, file: &ast::SourceFile, runs: Runs) -> Plan {
         let all = ByteSpan::new(0, self.query.len());
         let mut plan = self.placed_plan(events(), all);
-        if let Some(file) = file {
-            self.outline(file.syntax());
-            if runs == Runs::Rule && !plain(file) {
-                // A rule's query is a filter: the advanced form is search's.
-                let written = Term::text(self.query);
-                let of = Boxed::new(
-                    "advanced search",
-                    Why::Unsupported,
-                    vec![Argument::Of(written)],
-                );
-                let boxed = Plan::boxed(of, vec![plan], BoxRows::Any);
-                return self.placed_plan(boxed, all);
-            }
-            let top = file.filter();
-            if let Some(filter) = &top
-                && let Some(expr) = filter.expr()
-            {
-                let at = span(filter.syntax());
-                let meets = self.predicate(expr, 0);
-                let filtered = plan.filter(meets);
-                plan = self.placed_plan(filtered, at);
-            }
-            let queries: Vec<Query> = file.queries().collect();
-            if queries.len() > 1 {
-                self.session.bound(
-                    "exabeam:pipe_days",
-                    Limit::by(From::Engine, PIPE_DAYS),
-                    "A search with a pipe reads at most 7 days.",
-                );
-            }
-            plan = self.statements(plan, &queries, top.is_some());
-            if let Some((_, named)) = self.named.take() {
-                self.session.leave_out(named, "no FROM reads the name");
-            }
+        if runs == Runs::Rule {
+            // A rule's query is a filter: the advanced form is search's.
+            let written = Term::text(self.query);
+            let of = Boxed::new(
+                "advanced search",
+                Why::Unsupported,
+                vec![Argument::Of(written)],
+            );
+            let boxed = Plan::boxed(of, vec![plan], BoxRows::Any);
+            return self.placed_plan(boxed, all);
         }
-        plan = self.filled_tables(plan);
-        if runs == Runs::Search && !self.limited {
+        let top = file.filter();
+        if let Some(filter) = &top
+            && let Some(expr) = filter.expr()
+        {
+            let at = span(filter.syntax());
+            let meets = self.meets(expr);
+            let filtered = plan.filter(meets);
+            plan = self.placed_plan(filtered, at);
+        }
+        let queries: Vec<Query> = file.queries().collect();
+        if queries.len() > 1 {
+            self.session.bound(
+                "exabeam:pipe_days",
+                Limit::by(From::Engine, PIPE_DAYS),
+                "A search with a pipe reads at most 7 days.",
+            );
+        }
+        plan = self.statements(plan, &queries, top.is_some());
+        if let Some((_, named)) = self.named.take() {
+            self.session.leave_out(named, "no FROM reads the name");
+        }
+        self.table_bounds();
+        for table in std::mem::take(&mut self.tables) {
+            let filtered = plan
+                .filter(filled(&self.session, &table))
+                .from(From::Engine);
+            plan = self.placed_plan(filtered, table.at);
+        }
+        if !self.limited {
             let rows = Limit::by(From::Default, DEFAULT_ROWS);
             let kept = self.kept(plan, rows, Keys::None);
             plan = self.placed_plan(kept, all);
@@ -294,11 +1034,11 @@ impl Lowering<'_> {
         plan
     }
 
-    /// "There must be at least one entry in the context table in order for
-    /// search results to be returned."
-    fn filled_tables(&mut self, mut plan: Plan) -> Plan {
+    /// What a query that looks in a context table may read.
+    // unproved(no-decision): it tells the session two limits where a table is read
+    fn table_bounds(&mut self) {
         if self.tables.is_empty() {
-            return plan;
+            return;
         }
         self.session.bound(
             "exabeam:context_rows",
@@ -310,36 +1050,82 @@ impl Lowering<'_> {
             Limit::by(From::Engine, TABLE_DAYS),
             "A context table lookup reads at most 90 days.",
         );
-        for (table, key, at) in std::mem::take(&mut self.tables) {
-            let rows = Plan::reference(&table, key.into_iter().collect());
-            let rows = self.placed_plan(rows, at);
-            let count = self.counted(rows, at);
-            let count = count.at(self.session.place(at), self.session.via());
-            let filled = Predicate::test(
-                count,
-                crate::form::Op::Gt,
-                vec![Term::constant(crate::form::Constant::Int(0))],
-                Truth::False,
-            )
-            .from(From::Engine);
-            let filled = self.placed(filled, at);
-            let filtered = plan.filter(filled).from(From::Engine);
-            plan = self.placed_plan(filtered, at);
-        }
-        plan
     }
 }
 
-/// Whether a chain is part of a chain of the same kind around it.
-fn merged(node: &SyntaxNode, what: Connective) -> bool {
-    let mut above = node.parent();
-    while let Some(parent) = above {
-        match Expr::cast(parent.clone()) {
-            Some(Expr::Group(_)) => above = parent.parent(),
-            Some(Expr::AndExpression(_)) => return what == Connective::All,
-            Some(Expr::OrExpression(_)) => return what == Connective::Any,
-            _ => return false,
+/// Tells the session of every connective in a filter.
+// unproved(library): it tells the session, and `seal` holds the module to what
+// it was told
+fn connectives(s: &mut Session<'_>, of: &reading::Part) {
+    let (what, parts): (_, Vec<&reading::Part>) = match &of.says {
+        Says::Or(parts) => (Connective::Any, parts.iter().collect()),
+        Says::And(links) => (
+            Connective::All,
+            links.iter().map(|link| &link.part).collect(),
+        ),
+        Says::Not(part) => (Connective::Not, vec![&**part]),
+        _ => return,
+    };
+    let places: Vec<ByteSpan> = parts.iter().map(|part| s.place(part.at)).collect();
+    let at = s.place(of.at);
+    s.connective(at, what, &places);
+    for part in parts {
+        connectives(s, part);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// How many times a module writes a node of a kind.
+    fn nodes_of(query: &str, runs: Runs, kind: &str) -> usize {
+        let done = lower(query, runs).unwrap();
+        assert!(done.gave_up.is_none(), "{query}");
+        done.module
+            .write()
+            .matches(&format!(r#""node":"{kind}""#))
+            .count()
+    }
+
+    /// The session is told of every connective, so a plan that has none of a query's
+    /// is not taken for it.
+    #[test]
+    fn a_plan_without_the_connectives_is_no_module_of_the_query() {
+        for (query, lost) in [
+            (r#"user:"a" OR host:"b""#, true),
+            (r#"user:"a" AND host:"b""#, true),
+            (r#"NOT user:"a""#, true),
+            (r#"user:"a""#, false),
+        ] {
+            let tree = syntax_tree(query).unwrap();
+            let mut told = Lowering {
+                session: Session::new(profile().unwrap(), query),
+                profile: profile().unwrap(),
+                query,
+                each: None,
+                shown: Shown::default(),
+                tables: Vec::new(),
+                order: None,
+                named: None,
+                limited: false,
+            };
+            told.outline(&tree);
+            let all = ByteSpan::new(0, query.len());
+            let none = Predicate::literal(crate::words::Truth::False);
+            let plan = told.placed_plan(events().filter(none), all);
+            let done = told.session.finish_boxing(plan).unwrap();
+            assert_eq!(done.gave_up.is_some(), lost, "{query}");
         }
     }
-    false
+
+    /// The events, the filter, and for a search the limit of what it returns.
+    #[test]
+    fn a_query_of_one_filter_reads_filters_and_limits() {
+        for (query, filters) in [("", 0), (r#"user:"admin""#, 1)] {
+            assert_eq!(nodes_of(query, Runs::Search, "keep"), 1, "{query}");
+            assert_eq!(nodes_of(query, Runs::Search, "filter"), filters, "{query}");
+        }
+        assert_eq!(nodes_of(r#"user:"admin""#, Runs::Rule, "keep"), 0);
+    }
 }

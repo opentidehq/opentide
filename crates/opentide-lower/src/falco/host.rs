@@ -29,10 +29,11 @@ use crate::form::{Argument, Predicate, Term};
 use crate::made::{argument_says, box_says, lemma_dressed_term, plainly, says, says_term};
 #[cfg(verus_keep_ghost)]
 use crate::told::exact::{
-    May, comes_to, lemma_box_comes, lemma_settled, lemma_wider, may_be, settled, some_answer,
+    May, argument_gives, comes_to, lemma_box_comes, lemma_settled, lemma_wider, may_be, settled,
+    some_answer,
 };
 #[cfg(verus_keep_ghost)]
-use crate::told::{argument_gives, true_when, worth};
+use crate::told::{true_when, worth};
 use crate::words::OnFailure;
 
 verus! {

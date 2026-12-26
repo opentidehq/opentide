@@ -35,7 +35,9 @@ use opentide_semantics::words::OnFailure;
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
-use super::{alike, argument_gives, gives, lemma_each, tells, there};
+pub use super::argument_gives;
+#[cfg(verus_keep_ghost)]
+use super::{alike, gives, lemma_each, tells, there};
 #[cfg(verus_keep_ghost)]
 use crate::form::{Predicate, Value as _};
 #[cfg(verus_keep_ghost)]

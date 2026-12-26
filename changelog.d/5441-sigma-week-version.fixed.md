@@ -1,0 +1,1 @@
+- **`week` and `version` in Sigma rules keep their other modifiers** ([#5441](https://github.com/opentidehq/opentide/issues/5441)). `explain query` took `f|week: 5` and `f|week|neq: 5` for one question, so a rule with both could read as never matching.
