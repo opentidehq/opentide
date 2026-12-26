@@ -10,19 +10,20 @@ use opentide_semantics::value::Text;
 use vstd::prelude::*;
 
 use super::super::book::{
-    Named, asks_over, correlation_at, find_from, is_a_question, is_called, is_lowered, is_of,
-    raises, rules_of, stand_for, stands_for,
+    Named, all_documents, are_lowered, are_mains, asks_over, correlation_at, find_from,
+    is_a_question, is_book, is_called, is_lowered, is_of, raises, rules_of, stand_for, stands_for,
 };
 use super::super::correlated::has_meaning;
 use super::super::correlation::says::{correlates, finds};
+use super::super::detection::{joins, together};
 use super::{Rules, all_lowered, may_name, named_of};
 use crate::form::{Boxed, Plan, Value as _};
 use crate::made::nodes::{
     is_node, lemma_box_says, lemma_ref_says, lemma_union_says,
 };
-use crate::made::{dressed, each, lemma_dressed_plan, lemma_under, says_plan};
+use crate::made::{dressed, each, lemma_dressed_plan, lemma_under, module_says, says_plan};
 use crate::words::{BoxRows, Dialect};
-use opentide_sigma::rule::{Correlation, Document, Word};
+use opentide_sigma::rule::{Correlation, Document, File, Word};
 
 verus! {
 
@@ -329,6 +330,166 @@ proof fn lemma_box_over(
     ) by {
         assert(written[i] == parts[i].formal());
     }
+}
+
+// ---- the whole file: `file` ----
+
+/// Whether each of some plans has what the rule at its place raises.
+pub(super) open spec fn all_raise(
+    all: Seq<Document>,
+    dialect: Dialect,
+    named: Named,
+    mains: Seq<int>,
+    drafts: Seq<Plan>,
+) -> bool {
+    &&& drafts.len() <= mains.len()
+    &&& forall|i: int, p: means::Plan|
+        0 <= i < drafts.len() && #[trigger] says_plan(drafts[i].formal(), p) ==> raises(
+            all,
+            dialect,
+            named,
+            mains[i],
+            p,
+        )
+}
+
+/// The plan of one more of them, made when more plans are named.
+pub(super) proof fn lemma_one_more_main(
+    all: Seq<Document>,
+    dialect: Dialect,
+    had: Seq<(Text, formal::Json)>,
+    has: Seq<(Text, formal::Json)>,
+    mains: Seq<int>,
+    drafts: Seq<Plan>,
+    one: Plan,
+)
+    requires
+        had.is_prefix_of(has),
+        all_raise(all, dialect, named_of(all, had), mains, drafts),
+        drafts.len() < mains.len(),
+        forall|p: means::Plan| #[trigger]
+            says_plan(one.formal(), p) ==> raises(
+                all,
+                dialect,
+                named_of(all, has),
+                mains[drafts.len() as int],
+                p,
+            ),
+    ensures
+        all_raise(all, dialect, named_of(all, has), mains, drafts.push(one)),
+{
+    let now = drafts.push(one);
+    let (less, more) = (named_of(all, had), named_of(all, has));
+    lemma_named_grows(all, had, has);
+    assert forall|i: int, p: means::Plan|
+        0 <= i < now.len() && #[trigger] says_plan(now[i].formal(), p) implies raises(
+        all,
+        dialect,
+        more,
+        mains[i],
+        p,
+    ) by {
+        if i < drafts.len() {
+            assert(now[i] == drafts[i]);
+            lemma_raises_wider(all, dialect, less, more, mains[i], p);
+        }
+    }
+}
+
+/// The plans with names, and `main` after them, are each under its name in a module that has them.
+proof fn lemma_plans_of(
+    all: Seq<Document>,
+    dialect: Dialect,
+    plans: Seq<(Text, formal::Json)>,
+    main: formal::Json,
+    m: means::Module,
+)
+    requires
+        all_lowered(all, dialect, plans),
+        module_says(m, plans.push(("main"@, main))),
+    ensures
+        are_lowered(all, dialect, named_of(all, plans), m.plans),
+        m.plans.contains_key("main"@),
+        says_plan(main, m.plans["main"@]),
+{
+    reveal_strlit("rule::");
+    reveal_strlit("main");
+    let every = plans.push(("main"@, main));
+    let named = named_of(all, plans);
+    lemma_under(every, "main"@, plans.len() as int);
+    assert(member(every, "main"@) == Some(main));
+    assert(m.plans.dom().contains("main"@));
+    assert forall|k: int| 0 <= k < named.len() implies {
+        &&& m.plans.contains_key((#[trigger] named[k]).0)
+        &&& named[k].0 != "main"@
+        &&& exists|path: Seq<int>| #[trigger]
+            is_lowered(all, dialect, named.take(k), path, named[k].1, true, m.plans[named[k].0])
+    } by {
+        let name = named[k].0;
+        assert(name == plans[k].0);
+        // Its name is longer than `main`.
+        assert(plans[k].0.len() >= "rule::"@.len());
+        assert(name != "main"@);
+        assert forall|j: int| k < j < every.len() implies (#[trigger] every[j]).0 != name by {
+            if j < plans.len() {
+                assert(named[j].0 == plans[j].0);
+                assert(named[k].0 != named[j].0);
+            }
+        }
+        lemma_under(every, name, k);
+        assert(member(every, name) == Some(plans[k].1));
+        assert(m.plans.dom().contains(name));
+        assert(says_plan(plans[k].1, m.plans[name]));
+    }
+}
+
+/// The module of the plans with names and of those of the rules that nobody names is what the file
+/// finds.
+pub(super) proof fn lemma_book(
+    m: means::Module,
+    dialect: Dialect,
+    own: File,
+    others: Seq<File>,
+    plans: Seq<(Text, formal::Json)>,
+    mains: Seq<int>,
+    drafts: Seq<Plan>,
+    main: formal::Json,
+)
+    requires
+        all_lowered(all_documents(own, others), dialect, plans),
+        are_mains(all_documents(own, others), own.documents@.len(), mains),
+        drafts.len() == mains.len(),
+        drafts.len() > 0,
+        all_raise(
+            all_documents(own, others),
+            dialect,
+            named_of(all_documents(own, others), plans),
+            mains,
+            drafts,
+        ),
+        forall|p: means::Plan| #[trigger] says_plan(main, p) ==> together(p, drafts),
+        module_says(m, plans.push(("main"@, main))),
+    ensures
+        is_book(m, dialect, own, others),
+{
+    let all = all_documents(own, others);
+    let named = named_of(all, plans);
+    lemma_plans_of(all, dialect, plans, main, m);
+    let p = m.plans["main"@];
+    assert(together(p, drafts));
+    let each = |i: int, one: means::Plan| raises(all, dialect, named, mains[i], one);
+    if mains.len() == 1 {
+        assert(says_plan(drafts[0].formal(), p));
+        assert(each(0, p));
+    } else {
+        let inputs = p->Union_inputs;
+        assert forall|i: int| 0 <= i < mains.len() implies #[trigger] each(i, inputs[i]) by {
+            assert(says_plan(drafts[i].formal(), inputs[i]));
+        }
+    }
+    assert(joins(p, mains.len(), each));
+    assert(are_lowered(all, dialect, named, m.plans));
+    assert(are_mains(all, own.documents@.len(), mains));
 }
 
 // ---- the plan of a correlation: `correlation::lower` ----

@@ -12,8 +12,8 @@ pub(super) mod read;
 
 #[cfg(verus_keep_ghost)]
 use super::book::{
-    Named, all_documents, deep, find_from, is_a_question, is_book, is_lowered, is_path, raises,
-    stands_for,
+    Named, all_documents, are_mains, deep, find_from, is_a_question, is_book, is_lowered,
+    is_own_rule, is_path, raises, stands_for,
 };
 use super::correlation;
 use super::detection::{self, Added};
@@ -39,8 +39,9 @@ use opentide_semantics::module as means;
 use opentide_semantics::value::Text;
 #[cfg(verus_keep_ghost)]
 use read::{
-    lemma_found, lemma_lowered_wider, lemma_named_grows, lemma_one_more_plan, lemma_raises_wider,
-    lemma_ref_read, lemma_stands_wider, lemma_union_read,
+    all_raise, lemma_book, lemma_found, lemma_lowered_wider, lemma_named_grows,
+    lemma_one_more_main, lemma_one_more_plan, lemma_ref_read, lemma_stands_wider,
+    lemma_union_read,
 };
 
 /// How many correlations may name one another in a chain. Past it, the next is a box.
@@ -212,7 +213,6 @@ pub(super) open spec fn goes_on(
 /// # Errors
 ///
 /// When it has no rule, or its text is too long.
-#[verus_verify(external_body)]
 #[verus_spec(r =>
     requires
         s.named().len() == 0,
@@ -237,21 +237,71 @@ pub(super) fn file(
     let mut s = s;
     let filters = filters(own, others);
     if detection::alone(&own.documents) {
-        let all: Vec<&Document> = own.documents.iter().collect();
+        let all = each_of(&own.documents);
         tell_left_out(&mut s, &own.documents, &all, &filters);
         return detection::rules(s, dialect, &own.documents, &filters);
     }
     let names = Names::new(own, others);
     let mut rules = Rules::new(&names, &filters, dialect);
+    let mains = names.mains();
     let mut plans: Vec<Plan> = Vec::new();
-    for n in names.mains() {
-        plans.push(rules.alerts(&mut s, n));
+    let mut i = 0;
+    proof_decl! {
+        let ghost start = rules;
+        let ghost docs = names.documents();
+        let ghost found = mains@.map_values(|n: usize| n as int);
+    }
+    proof! {
+        assert(own.documents@.len() <= docs.len());
+        assert(start.path().len() == 0);
+    }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= mains@.len(),
+            goes_on(start, Seq::empty(), rules, s.named()),
+            start.documents() == docs,
+            start.regexes() == dialect,
+            start.path().len() == 0,
+            found == mains@.map_values(|n: usize| n as int),
+            are_mains(docs, own.documents@.len(), found),
+            own.documents@.len() <= docs.len(),
+            plans@.len() == i,
+            all_raise(
+                docs,
+                dialect,
+                named_of(docs, s.named()),
+                found,
+                plans@,
+            ),
+        decreases mains@.len() - i,
+    ))]
+    while i < mains.len() {
+        proof_decl! { let ghost (so_far, parts) = (s.named(), plans@); }
+        let n = mains[i];
+        proof! { assert(is_own_rule(docs, own.documents@.len(), found[i as int])); }
+        let one = rules.alerts(&mut s, n);
+        plans.push(one);
+        proof! {
+            lemma_one_more_main(docs, dialect, so_far, s.named(), found, parts, plans@.last());
+        }
+        i += 1;
+    }
+    proof_decl! {
+        let ghost parts = plans@;
+        let ghost had = s.named();
     }
     let Some(main) = detection::joined(plans) else {
         return Err(Refused::Empty);
     };
     rules.leave_out_unused(&mut s, &own.documents);
-    s.finish_boxing(main)
+    proof_decl! { let ghost last = main.formal(); }
+    let r = s.finish_boxing(main);
+    proof! {
+        if r is Ok && r->Ok_0.as_drafted && r->Ok_0.unread@.len() == 0 {
+            lemma_book(r->Ok_0.module@, dialect, *own, files_of(others@), had, found, parts, last);
+        }
+    }
+    r
 }
 
 #[verus_verify]
