@@ -83,6 +83,8 @@ pub mod sort_names;
 #[cfg(verus_keep_ghost)]
 pub mod sort_nodes;
 #[cfg(verus_keep_ghost)]
+pub mod sort_number;
+#[cfg(verus_keep_ghost)]
 pub mod sort_reads;
 #[cfg(verus_keep_ghost)]
 pub mod sort_ready;

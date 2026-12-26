@@ -7808,6 +7808,30 @@
   ]
  },
  {
+  "name": "a sort by number tells the largest whole number from the one past it",
+  "query": "sort(n, order=asc, limit=1)",
+  "covers": [
+   "function::sort"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-sort.html",
+  "events": [
+   {
+    "fields": {
+     "n": "9223372036854775808"
+    }
+   },
+   {
+    "fields": {
+     "n": "9223372036854775807"
+    }
+   }
+  ],
+  "ids": [
+   "b"
+  ]
+ },
+ {
   "name": "a sort by number takes the next field where two numbers are equal",
   "query": "sort([n, m], order=asc, limit=1)",
   "covers": [

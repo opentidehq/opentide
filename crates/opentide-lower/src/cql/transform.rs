@@ -14,16 +14,14 @@ use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::number::cast;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::value::{Record, Value};
-#[cfg(verus_keep_ghost)]
-use opentide_semantics::words::Fraction;
-
+use opentide_semantics::value::{Record, Value, one};
 use crate::esql::value::stored;
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as Part;
 use crate::form::{
-    Choice, Constant, From, Keys, Limit, Order, Plan, Predicate, Term, Unknown, Why,
+    Choice, Constant, From, Keys, Limit, Op, Order, Plan, Predicate, Term, Unknown, Why,
 };
+use crate::index;
 #[cfg(verus_keep_ghost)]
 use crate::made::{Reads, each, says_plan, says_term};
 use crate::placed;
@@ -31,15 +29,15 @@ use crate::profile::Profile;
 #[cfg(verus_keep_ghost)]
 use crate::told::plans::{Ground, ground, has_plans};
 #[cfg(verus_keep_ghost)]
-use crate::told::{lemma_constant_is, worth};
-use crate::words::{Dir, Kind as Cast, Place};
+use crate::told::{gives, lemma_constant_is, lemma_plain_gives, tests, true_when, type_said, worth};
+use crate::words::{Dir, Fraction, Kind as Cast, Place};
 use vstd::prelude::*;
 
 use super::filter::RAW;
 #[cfg(verus_keep_ghost)]
 use super::flow::maps::{lemma_sets, says_map};
 #[cfg(verus_keep_ghost)]
-use super::flow::sort_reads;
+use super::flow::{sort_number, sort_reads};
 #[cfg(verus_keep_ghost)]
 use super::flow::sort_terms::{self, lemma_picks_word, picks};
 #[cfg(verus_keep_ghost)]
@@ -792,43 +790,10 @@ impl Lowerer<'_> {
         proof_decl! {
             let ghost mut there_cases = Seq::<(Predicate, Term)>::empty();
             let ghost mut chosen = given;
-            let ghost mut number_first = given;
-            let ghost mut number_made = given;
         }
         if matches!(key.compared, Compared::Mixed) {
-            // A row without the field stands before the numbers and the texts, or
-            // behind both, and not between them.
-            let there = placed::put(&self.s, Predicate::present(read.again()), at);
-            let one = Term::constant(Constant::Int(1));
-            proof_decl! { let ghost made = one; }
-            let one = placed::term(&self.s, one, at);
-            proof! {
-                assert forall|y: means::Term| #[trigger] says_term(one.formal(), y) implies y
-                    == means::Term::Const(Value::Int(1)) by {
-                    assert(says_term(made.formal(), y));
-                    lemma_constant_is(Constant::Int(1), y->Const_0);
-                }
-                there_cases = seq![(there, one)];
-            }
-            let cases = vec![(there, one)];
-            proof! { assert(cases@ =~= there_cases); }
-            let there = Term::choose(cases, None);
-            proof! { chosen = there; }
-            let there = placed::term(&self.s, there, at);
-            order.push((there, Choice::of(Dir::Asc), self.either("sort_missing")));
-            // Values that are no numbers are put in the order of their text.
-            let args = vec![read.again()];
-            proof! {
-                assert(args@.len() == 1);
-                assert(args@[0].formal() == given.formal());
-                assert(args@.map_values(|t: Term| t.formal()) =~= seq![given].map_values(|t: Term| t.formal()));
-            }
-            let number = Term::call("cast", args);
-            proof! { number_first = number; }
-            let number = number.with("to", Cast::Real);
-            proof! { number_made = number; }
-            let number = placed::term(&self.s, number, at);
-            order.push((number, Choice::of(direction), self.either("sort_text")));
+            proof_with! { Ghost(cols), Ghost(says) }
+            self.mixed_keys(&read, direction, at, order);
         }
         let again = read.again();
         let args = vec![read];
@@ -860,51 +825,25 @@ impl Lowerer<'_> {
         let lower = lower.with("case", folds);
         proof_decl! { let ghost lower_made = lower; }
         let mut last = placed::term(&self.s, lower, at);
-        proof_decl! {
-            let ghost last_text = last;
-            let ghost (mut whole_first, mut whole_made, mut whole_placed) = (given, given, given);
-            let ghost (mut number_is, mut number_was, mut number_at) = (given, given, given);
-            let ghost mut cases_of = Seq::<(Predicate, Term)>::empty();
-            let ghost mut chosen_of = given;
+        proof! {
+            sort_reads::lemma_text_term(plans, query, cols, given, says, text_first, text_made,
+                text_placed, lower_first, lower_made, why, case, last);
         }
         if matches!(key.compared, Compared::Mixed) {
-            // Numbers that are equal are tied, for the next field to decide: only
-            // what is no number goes on to its text. A whole number goes on to its
-            // exact value, which a double may not hold.
-            let args = vec![again.again()];
             proof! {
-                assert(args@.len() == 1);
-                assert(args@[0].formal() == given.formal());
-                assert(args@.map_values(|t: Term| t.formal()) =~= seq![given].map_values(|t: Term| t.formal()));
+                assert(again.formal() == given.formal());
+                assert forall|w: World, here: Scope|
+                    has_plans(w, plans) && #[trigger] sound(ground(w), query, cols, here.row)
+                        implies worth(w, again, here,
+                            says(asked(ground(w), query, cols, here.row))) by {
+                    assert(worth(w, given, here, says(asked(ground(w), query, cols, here.row))));
+                }
             }
-            let number = Term::call("cast", args);
-            proof! { number_is = number; }
-            let number = number.with("to", Cast::Real);
-            proof! { number_was = number; }
-            let number = placed::term(&self.s, number, at);
-            proof! { number_at = number; }
-            let there = placed::put(&self.s, Predicate::present(number), at);
-            let args = vec![again];
-            proof! {
-                assert(args@.len() == 1);
-                assert(args@[0].formal() == given.formal());
-                assert(args@.map_values(|t: Term| t.formal()) =~= seq![given].map_values(|t: Term| t.formal()));
-            }
-            let whole = Term::call("cast", args);
-            proof! { whole_first = whole; }
-            let whole = whole.with("to", Cast::Int);
-            proof! { whole_made = whole; }
-            let whole = placed::term(&self.s, whole, at);
-            proof! {
-                whole_placed = whole;
-                cases_of = seq![(there, whole)];
-            }
-            let cases = vec![(there, whole)];
-            proof! { assert(cases@ =~= cases_of); }
-            let either = Term::choose(cases, Some(last));
-            proof! { chosen_of = either; }
-            last = placed::term(&self.s, either, at);
+            proof_with! { Ghost(cols), Ghost(says) }
+            let tied = self.tied(&again, last, at);
+            last = tied;
         }
+        proof_decl! { let ghost last_of = last; }
         order.push((last, Choice::of(direction), missing));
         proof! {
             let n = was.len() as int;
@@ -918,28 +857,252 @@ impl Lowerer<'_> {
                     assert(more =~= seq![order@[n]]);
                 }
             }
-            sort_reads::lemma_text_term(plans, query, cols, given, says, text_first, text_made,
-                text_placed, lower_first, lower_made, why, case, last_text);
             if way.2 is Mixed {
                 assert(more =~= seq![order@[n], order@[n + 1], order@[n + 2]]);
-                sort_reads::lemma_there_term(plans, query, cols, given, says, chosen, there_cases,
-                    order@[n].0);
-                sort_reads::lemma_number_term(plans, query, cols, given, says, number_first,
-                    number_made, order@[n + 1].0);
-                sort_reads::lemma_number_term(plans, query, cols, given, says, number_is,
-                    number_was, number_at);
-                sort_reads::lemma_whole_term(plans, query, cols, given, says, whole_first,
-                    whole_made, whole_placed);
-                sort_reads::lemma_tie_term(plans, query, cols, says, number_at, whole_placed,
-                    last_text, chosen_of, cases_of, more.last().0);
             } else {
                 assert(more =~= seq![order@[n]]);
             }
+            assert(more.last().0 == last_of);
             assert forall|w: World, here: Scope, i: int|
                 has_plans(w, plans) && sound(ground(w), query, cols, here.row) && 0 <= i < more.len()
                 implies #[trigger] worth(w, more[i].0, here,
                     ways::values_of(w.env, way, says(asked(ground(w), query, cols, here.row)))[i]) by {}
         }
+    }
+
+    /// The two keys that stand before the text of a field that holds numbers and
+    /// texts: whether a row has it, then its number.
+    #[verus_spec(
+        with Ghost(cols): Ghost<meaning::Layout>, Ghost(says): Ghost<flow::Says>
+        requires
+            flow::worth_there(self.plans(), self.query@, cols, *read, says),
+        ensures
+            final(order)@.len() == old(order)@.len() + 2,
+            final(order)@.take(old(order)@.len() as int) =~= old(order)@,
+            forall|e: Env|
+                #![trigger picks::<Dir>(final(order)@[old(order)@.len() as int].1.formal(), e, Dir::Asc)]
+                picks::<Dir>(final(order)@[old(order)@.len() as int].1.formal(), e, Dir::Asc),
+            forall|e: Env, v: Place|
+                v == sort_terms::taken_of(e, "cql:"@ + "sort_missing"@, Place::First, Place::Last)
+                    ==> #[trigger] picks::<Place>(
+                    final(order)@[old(order)@.len() as int].2.formal(), e, v),
+            forall|e: Env|
+                #![trigger picks::<Dir>(final(order)@[old(order)@.len() as int + 1].1.formal(), e, direction)]
+                picks::<Dir>(final(order)@[old(order)@.len() as int + 1].1.formal(), e, direction),
+            forall|e: Env, v: Place|
+                v == sort_terms::taken_of(e, "cql:"@ + "sort_text"@, Place::First, Place::Last)
+                    ==> #[trigger] picks::<Place>(
+                    final(order)@[old(order)@.len() as int + 1].2.formal(), e, v),
+            sort_reads::reads_as(self.plans(), self.query@, cols,
+                final(order)@[old(order)@.len() as int].0, says,
+                |e: Env, v: Value|
+                    if v is Missing || v == Value::List(Seq::empty()) {
+                        Value::Missing
+                    } else {
+                        Value::Int(1)
+                    }),
+            sort_reads::reads_as(self.plans(), self.query@, cols,
+                final(order)@[old(order)@.len() as int + 1].0, says,
+                |e: Env, v: Value| ways::number_key(v)),
+    )]
+    fn mixed_keys(
+        &self,
+        read: &Term,
+        direction: Dir,
+        at: ByteSpan,
+        order: &mut Vec<(Term, Choice<Dir>, Choice<Place>)>,
+    ) {
+        proof_decl! {
+            let ghost (plans, query) = (self.plans(), self.query@);
+            let ghost (was, given) = (order@, *read);
+        }
+        proof! {
+            lemma_picks_word(Dir::Asc);
+            lemma_picks_word(direction);
+        }
+        // A row without the field stands before the numbers and the texts, or
+        // behind both, and not between them.
+        let there = placed::put(&self.s, Predicate::present(read.again()), at);
+        let one = Term::constant(Constant::Int(1));
+        proof_decl! { let ghost made = one; }
+        let one = placed::term(&self.s, one, at);
+        proof_decl! { let ghost cases_of = seq![(there, one)]; }
+        proof! {
+            assert forall|y: means::Term| #[trigger] says_term(one.formal(), y) implies y
+                == means::Term::Const(Value::Int(1)) by {
+                assert(says_term(made.formal(), y));
+                lemma_constant_is(Constant::Int(1), y->Const_0);
+            }
+        }
+        let cases = vec![(there, one)];
+        proof! { assert(cases@ =~= cases_of); }
+        let there = Term::choose(cases, None);
+        proof_decl! { let ghost chosen = there; }
+        let there = placed::term(&self.s, there, at);
+        order.push((there, Choice::of(Dir::Asc), self.either("sort_missing")));
+        // Values that are no numbers are put in the order of their text.
+        proof_with! { Ghost(cols), Ghost(says) }
+        let number = self.number_of_key(read, at);
+        order.push((number, Choice::of(direction), self.either("sort_text")));
+        proof! {
+            assert(order@.take(was.len() as int) =~= was);
+            sort_reads::lemma_there_term(plans, query, cols, given, says, chosen, cases_of,
+                order@[was.len() as int].0);
+        }
+    }
+
+    /// The last key of such a field: numbers that are equal are tied, for the next
+    /// field to decide, and only what is no number goes on to its text.
+    #[verus_spec(r =>
+        with Ghost(cols): Ghost<meaning::Layout>, Ghost(says): Ghost<flow::Says>
+        requires
+            flow::worth_there(self.plans(), self.query@, cols, *read, says),
+            sort_reads::reads_as(self.plans(), self.query@, cols, last, says,
+                |e: Env, v: Value| ways::in_letters(e, v)),
+        ensures
+            sort_reads::reads_as(self.plans(), self.query@, cols, r, says,
+                |e: Env, v: Value| ways::tie(e, v)),
+    )]
+    fn tied(&self, read: &Term, last: Term, at: ByteSpan) -> Term {
+        proof_decl! {
+            let ghost (plans, query) = (self.plans(), self.query@);
+            let ghost text = last;
+        }
+        proof_with! { Ghost(cols), Ghost(says) }
+        let number = self.number_of_key(read, at);
+        proof_decl! { let ghost number_of = number; }
+        let there = placed::put(&self.s, Predicate::present(number), at);
+        let one = Term::constant(Constant::Int(1));
+        proof_decl! { let ghost made = one; }
+        let one = placed::term(&self.s, one, at);
+        proof_decl! { let ghost (one_of, cases_of) = (one, seq![(there, one)]); }
+        proof! {
+            assert forall|y: means::Term| #[trigger] says_term(one.formal(), y) implies y
+                == means::Term::Const(Value::Int(1)) by {
+                assert(says_term(made.formal(), y));
+                lemma_constant_is(Constant::Int(1), y->Const_0);
+            }
+        }
+        let cases = vec![(there, one)];
+        proof! { assert(cases@ =~= cases_of); }
+        let either = Term::choose(cases, Some(last));
+        proof_decl! { let ghost chosen = either; }
+        let tied = placed::term(&self.s, either, at);
+        proof! {
+            sort_reads::lemma_tie_term(plans, query, cols, says, number_of, one_of, text,
+                chosen, cases_of, tied);
+        }
+        tied
+    }
+
+    /// The number that a value is, exactly: a whole number that fits, else the
+    /// double. A bool is a text to LogScale, and so is no number.
+    #[verus_spec(r =>
+        with Ghost(cols): Ghost<meaning::Layout>, Ghost(says): Ghost<flow::Says>
+        requires
+            flow::worth_there(self.plans(), self.query@, cols, *read, says),
+        ensures
+            sort_reads::reads_as(self.plans(), self.query@, cols, r, says,
+                |e: Env, v: Value| ways::number_key(v)),
+    )]
+    fn number_of_key(&self, read: &Term, at: ByteSpan) -> Term {
+        proof_decl! {
+            let ghost (plans, query) = (self.plans(), self.query@);
+            let ghost given = *read;
+        }
+        let args = vec![read.again()];
+        proof! {
+            assert(args@.len() == 1);
+            assert(args@[0].formal() == given.formal());
+            assert(args@.map_values(|t: Term| t.formal()) =~= seq![given].map_values(|t: Term| t.formal()));
+        }
+        let kind = Term::call("type_of", args);
+        proof_decl! { let ghost kind_first = kind; }
+        let kind = placed::term(&self.s, kind, at);
+        let name = Term::text("bool");
+        proof_decl! { let ghost name_first = name; }
+        let name = placed::term(&self.s, name, at);
+        proof_decl! { let ghost (kind_of, name_of) = (kind, name); }
+        let names = vec![name];
+        proof! { assert(names@ =~= seq![name_of]); }
+        let boolean = index::test(kind, Op::Eq(None), names);
+        proof_decl! { let ghost tested = boolean; }
+        let boolean = placed::put(&self.s, boolean, at);
+        let none = Term::constant(Constant::Missing);
+        proof_decl! { let ghost none_first = none; }
+        let none = placed::term(&self.s, none, at);
+        let args = vec![read.again()];
+        proof! {
+            assert(args@.len() == 1);
+            assert(args@[0].formal() == given.formal());
+            assert(args@.map_values(|t: Term| t.formal()) =~= seq![given].map_values(|t: Term| t.formal()));
+        }
+        let whole = Term::call("cast", args);
+        proof_decl! { let ghost whole_first = whole; }
+        let whole = whole.with("to", Cast::Int);
+        proof_decl! { let ghost whole_typed = whole; }
+        let whole = whole.with("fraction", Fraction::Missing);
+        proof_decl! { let ghost whole_made = whole; }
+        let whole = placed::term(&self.s, whole, at);
+        let args = vec![read.again()];
+        proof! {
+            assert(args@.len() == 1);
+            assert(args@[0].formal() == given.formal());
+            assert(args@.map_values(|t: Term| t.formal()) =~= seq![given].map_values(|t: Term| t.formal()));
+        }
+        let double = Term::call("cast", args);
+        proof_decl! { let ghost double_first = double; }
+        let double = double.with("to", Cast::Real);
+        proof_decl! { let ghost double_made = double; }
+        let double = placed::term(&self.s, double, at);
+        let there = placed::put(&self.s, Predicate::present(whole.again()), at);
+        proof_decl! { let ghost cases_of = seq![(boolean, none), (there, whole)]; }
+        proof_decl! { let ghost (boolean_of, none_of, there_of, whole_of, double_of) = (boolean, none, there, whole, double); }
+        let cases = vec![(boolean, none), (there, whole)];
+        proof! { assert(cases@ =~= cases_of); }
+        let chosen = Term::choose(cases, Some(double));
+        proof_decl! { let ghost chosen_of = chosen; }
+        let made = placed::term(&self.s, chosen, at);
+        proof! {
+            assert forall|y: means::Term| #[trigger] says_term(none_of.formal(), y) implies y
+                == means::Term::Const(Value::Missing) by {
+                assert(says_term(none_first.formal(), y));
+                lemma_constant_is(Constant::Missing, y->Const_0);
+            }
+            assert forall|p: means::Predicate| #[trigger] crate::made::says(boolean_of.formal(), p)
+                implies tests(p, kind_of, Op::Eq(None), seq![name_of]) by {
+                assert(crate::made::says(tested.formal(), p));
+            }
+            assert forall|w: World, here: Scope|
+                has_plans(w, plans) && #[trigger] sound(ground(w), query, cols, here.row)
+                    implies true_when(w, boolean_of, here,
+                        one(says(asked(ground(w), query, cols, here.row))) is Bool) by {
+                let v = says(asked(ground(w), query, cols, here.row));
+                assert(worth(w, given, here, v));
+                sort_number::lemma_type_worth(w, kind_first, given, here, v);
+                assert(worth(w, kind_of, here, type_said(v)));
+                assert(worth(w, name_of, here, Value::Str("bool"@))) by {
+                    assert forall|x: means::Term| #[trigger] says_term(name_of.formal(), x)
+                        implies gives(w, x, here, Value::Str("bool"@)) by {
+                        assert(says_term(name_first.formal(), x));
+                        lemma_plain_gives(w, x, here, Value::Str("bool"@));
+                    }
+                }
+                sort_number::lemma_is_bool(w, boolean_of, kind_of, name_of, Op::Eq(None), here, v);
+            }
+            assert forall|w: World, here: Scope|
+                has_plans(w, plans) && #[trigger] sound(ground(w), query, cols, here.row)
+                    implies worth(w, whole_of, here,
+                        cast(says(asked(ground(w), query, cols, here.row)), Cast::Int, None, Fraction::Missing)) by {
+                let v = says(asked(ground(w), query, cols, here.row));
+                assert(worth(w, given, here, v));
+                sort_number::lemma_exact_worth(w, whole_first, whole_typed, whole_made, given, here, v);
+            }
+            sort_reads::lemma_number_term(plans, query, cols, given, says, double_first, double_made, double_of);
+            sort_number::lemma_number_choice(plans, query, cols, says, boolean_of, none_of, there_of,
+                whole_of, double_of, chosen_of, cases_of, made);
+        }
+        made
     }
 
     /// The reading of a value that nobody states, with these two candidates.
