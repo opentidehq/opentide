@@ -236,8 +236,6 @@ pub(super) fn search_operator(p: &mut P<'_>) -> K {
 /// `join` and `lookup`: options, the right side, `on`, conditions. A `join`
 /// may say `where` and one predicate over both sides in place of its `on`
 /// (#5200); Kusto refuses that of a `lookup`.
-// unproved(pending #5185)
-#[verus_verify(external_body)]
 #[verus_spec(
     requires
         ready(*old(p)),
@@ -249,23 +247,24 @@ pub(super) fn search_operator(p: &mut P<'_>) -> K {
     decreases old(p)@.left(), 28nat,
 )]
 pub(super) fn join(p: &mut P<'_>) -> K {
-    let kind = if p.current() == K::JOIN_KW {
-        K::JOIN_OPERATOR
-    } else {
-        K::LOOKUP_OPERATOR
-    };
+    proof! { reveal(g::join_); }
+    let join = matches!(p.current(), K::JOIN_KW);
     p.bump();
     options(p);
     let s = p.start();
     source(p);
     p.done(s, K::TABULAR_SOURCE);
-    if kind == K::JOIN_OPERATOR && p.eat(K::WHERE_KW) {
+    if join && p.eat(K::WHERE_KW) {
         expr::expr(p);
     } else {
         p.expect(K::ON_KW);
         list(p, Item::Expr);
     }
-    kind
+    if join {
+        K::JOIN_OPERATOR
+    } else {
+        K::LOOKUP_OPERATOR
+    }
 }
 
 #[verus_spec(
@@ -394,8 +393,6 @@ fn quoted_or_expect_name(p: &mut P<'_>) {
 
 /// One table of a search's `in` list: a name, a pattern, or a table in
 /// another scope (`database("d").T`, `cluster("c").database("d").T*`).
-// unproved(pending #5185)
-#[verus_verify(external_body)]
 #[verus_spec(
     requires
         ready(*old(p)),
@@ -405,10 +402,12 @@ fn quoted_or_expect_name(p: &mut P<'_>) {
     decreases old(p)@.left(), 26nat,
 )]
 pub(super) fn search_table(p: &mut P<'_>) {
-    if p.call_at(0)
-        && SCOPES.contains(&crate::schema::unquote_name(p.name_text(0)))
-        && p.nth(p.after_group(p.name_width(0))) == K::DOT
-    {
+    proof! {
+        reveal(g::search_table);
+        reveal(g::qualified_table);
+        p.0.lemma_length();
+    }
+    if at_scope(p, 0) && matches!(p.nth(p.after_group(p.name_width(0))), K::DOT) {
         call_or_qualified_table(p, true);
     } else if !table_run(p, None) {
         quoted_or_expect_name(p);
@@ -712,8 +711,6 @@ fn find_project(p: &mut P<'_>) {
 /// `name` or `name: type`, the type a scalar one. A word Kusto keeps
 /// (`project long`, `project where`, `project kind`) is no column unless
 /// bracketed.
-// unproved(pending #5185)
-#[verus_verify(external_body)]
 #[verus_spec(
     requires
         ready(*old(p)),
@@ -723,14 +720,17 @@ fn find_project(p: &mut P<'_>) {
     decreases old(p)@.left(), 26nat,
 )]
 pub(super) fn find_column(p: &mut P<'_>) {
+    proof! { reveal(g::find_column); }
     let m = p.start();
-    if p.name_at(0) && (p.current() == K::BOOLEAN || reserved::in_find_project(p.nth_text(0))) {
+    if p.name_at(0)
+        && (matches!(p.current(), K::BOOLEAN) || reserved::in_find_project(p.nth_text(0)))
+    {
         p.keyword_error();
     }
     quoted_or_expect_name(p);
     if p.eat(K::COLON) {
         let t = p.start();
-        if p.current() == K::DYNAMIC_KW {
+        if matches!(p.current(), K::DYNAMIC_KW) {
             p.bump();
         } else {
             statement::scalar_type_name(p, true);

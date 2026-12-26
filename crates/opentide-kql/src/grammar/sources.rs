@@ -135,6 +135,85 @@ pub open spec fn union_leg(t: Seq<Tok>, i: int) -> Option<int>
     }
 }
 
+/// `("join" | "lookup") option* source ("where" expr | "on" expr ("," expr)*)`,
+/// the `where` of a `join` only.
+#[verifier::opaque]
+pub open spec fn join_(t: Seq<Tok>, i: int) -> Option<int>
+    decreases left(t, i), 28nat,
+{
+    if on(t, i, K::JOIN_KW) || on(t, i, K::LOOKUP_KW) {
+        match options(t, i + 1) {
+            Some(o) => if ahead(t, i, o) {
+                match source(t, o) {
+                    Some(e) => if !ahead(t, i, e) {
+                        None
+                    } else if on(t, i, K::JOIN_KW) && on(t, e, K::WHERE_KW) {
+                        expr(t, e + 1)
+                    } else if on(t, e, K::ON_KW) {
+                        items(t, e + 1, Item::Expr)
+                    } else {
+                        None
+                    },
+                    None => None,
+                }
+            } else {
+                None
+            },
+            None => None,
+        }
+    } else {
+        None
+    }
+}
+
+// ---- The tables and columns of a search
+/// `search_table: qualified_table | table_run | NAME`. A scope's table is one
+/// with its `.`: `database("d").T`.
+#[verifier::opaque]
+pub open spec fn search_table(t: Seq<Tok>, i: int) -> Option<int>
+    decreases left(t, i), 25nat,
+{
+    if scope(t, i) && on(t, after_group(t, past_name(t, i)), K::DOT) {
+        qualified_table(t, i, true)
+    } else if name(t, i) || on(t, i, K::STAR) {
+        table_run(t, i)
+    } else {
+        name_ref(t, i)
+    }
+}
+
+/// The words Kusto refuses as a column of `find ... project`: its own of an
+/// expression, the operator's option names and the booleans.
+pub open spec fn find_refused(word: Seq<char>) -> bool {
+    kept(word) || word == "false"@ || word == "kind"@ || word == "pack"@ || word == "true"@ || word
+        == "with_source"@ || word == "withsource"@
+}
+
+/// `find_column: NAME (":" ("dynamic" | SCALAR))?`, with a few more scalar
+/// types than elsewhere.
+#[verifier::opaque]
+pub open spec fn find_column(t: Seq<Tok>, i: int) -> Option<int>
+    decreases left(t, i), 25nat,
+{
+    if name(t, i) && (on(t, i, K::BOOLEAN) || find_refused(text(t, i))) {
+        None
+    } else {
+        match name_ref(t, i) {
+            Some(e) => if !on(t, e, K::COLON) {
+                Some(e)
+            } else if on(t, e + 1, K::DYNAMIC_KW) || name(t, e + 1) && scalar_type(
+                text(t, e + 1),
+                true,
+            ) {
+                Some(e + 2)
+            } else {
+                None
+            },
+            None => None,
+        }
+    }
+}
+
 // ---- A first row of one's own
 /// `"print" assignment_or_expr ("," assignment_or_expr)*`.
 #[verifier::opaque]
@@ -233,19 +312,10 @@ pub open spec fn externaldata_(t: Seq<Tok>, i: int) -> Option<int>
 }
 
 // ---- Not stated yet (#5185)
-/// `join`, `lookup`.
-pub uninterp spec fn join_(t: Seq<Tok>, i: int) -> Option<int>;
-
 /// `search`, at the start of a query and after a pipe.
 pub uninterp spec fn search_(t: Seq<Tok>, i: int) -> Option<int>;
 
 /// `find`, at the start of a query and after a pipe.
 pub uninterp spec fn find_(t: Seq<Tok>, i: int) -> Option<int>;
-
-/// A table of a search's `in` list.
-pub uninterp spec fn search_table(t: Seq<Tok>, i: int) -> Option<int>;
-
-/// A column of `find ... project`.
-pub uninterp spec fn find_column(t: Seq<Tok>, i: int) -> Option<int>;
 
 } // verus!
