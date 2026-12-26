@@ -228,7 +228,10 @@ pub open spec fn unknown_beside(of: Written) -> Seq<Stands> {
                 Some(is) => Some(Stands::Value(Value::Bool(is))),
                 None => None,
             },
-        ) + when(is_dated(text), time_in(text)) + network_beside(text) + when(is_version(text), Stands::Version),
+        ) + when(is_dated(text), time_in(text)) + network_beside(text) + when(
+            is_version(text),
+            Stands::Version,
+        ),
         _ => seq![Stands::Value(itself(of))] + some(
             match of {
                 Written::Int(n) if n >= 100_000_000_000 => millisecond(n),

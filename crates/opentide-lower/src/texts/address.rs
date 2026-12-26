@@ -73,17 +73,16 @@ pub(crate) fn as_own(text: &str) -> String {
             lemma_without(text@, '/');
         }
     }
-    if let Some(Network {
-        six: true,
-        number,
-        prefix: None,
-    }) = network(text)
-    {
-        if mapped(number) {
-            if let Some(own) = as_text(&Value::Ip(false, number % 0x1_0000_0000)) {
-                return own;
-            }
-        }
+    let mapped_to = match network(text) {
+        Some(Network {
+            six: true,
+            number,
+            prefix: None,
+        }) if mapped(number) => as_text(&Value::Ip(false, number % 0x1_0000_0000)),
+        _ => None,
+    };
+    if let Some(own) = mapped_to {
+        return own;
     }
     let s = characters(text);
     let at = place_of(s.as_slice(), '/');
@@ -92,7 +91,11 @@ pub(crate) fn as_own(text: &str) -> String {
     }
     let from = if s[at + 1] == '+' { at + 2 } else { at + 1 };
     let mut own = part(s.as_slice(), 0, at + 1);
-    own.push_str(&part(s.as_slice(), after_zeros(s.as_slice(), from), s.len()));
+    own.push_str(&part(
+        s.as_slice(),
+        after_zeros(s.as_slice(), from),
+        s.len(),
+    ));
     own
 }
 

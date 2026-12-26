@@ -2,7 +2,7 @@
 //!
 //! What is proved: `found`, `any` and `like` ask what the analyzer finds, given the
 //! words it cuts the query's text into. That cut, and the regular expression of a
-//! word, are held to the tests below and the measured cases.
+//! word, are `crate::texts::words`.
 
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::Scope;

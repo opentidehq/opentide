@@ -157,7 +157,9 @@ pub open spec fn has_apart(text: Text) -> bool {
 /// Whether a character of a pattern is one that no word has; none where one is not followed.
 pub closed spec fn never_in_a_word(pieces: Seq<Text>) -> Option<bool> {
     if forall|i: int, k: int|
-        0 <= i < pieces.len() && 0 <= k < pieces[i].len() ==> kind_of(#[trigger] pieces[i][k]) is Some {
+        0 <= i < pieces.len() && 0 <= k < pieces[i].len() ==> kind_of(
+            #[trigger] pieces[i][k],
+        ) is Some {
         Some(exists|i: int| 0 <= i < pieces.len() && has_apart(#[trigger] pieces[i]))
     } else {
         None
@@ -441,15 +443,19 @@ fn push_character(out: &mut String, c: char) {
         out.push_str(r"(?=[^\W\d_])");
     }
     if letters && digits {
-        out.push_str("|");
+        out.push('|');
     }
     if digits {
         out.push_str(r"(?<=\d)\");
         out.push(c);
         out.push_str(r"(?=\d)");
     }
-    out.push_str(")");
-    proof! { assert(out@ =~= before + character(c)); }
+    out.push(')');
+    proof! {
+        reveal_strlit("|");
+        reveal_strlit(")");
+        assert(out@ =~= before + character(c));
+    }
 }
 
 /// Adds the characters of a text, each so.
@@ -528,8 +534,11 @@ pub(crate) fn word(pieces: &[String]) -> String {
     proof! { assert(all.take(all.len() as int) =~= all); }
     out.push_str(r"(?!\w|");
     push_joint(&mut out);
-    out.push_str(")");
-    proof! { assert(out@ =~= word_expression(all)); }
+    out.push(')');
+    proof! {
+        reveal_strlit(")");
+        assert(out@ =~= word_expression(all));
+    }
     out
 }
 
@@ -566,7 +575,11 @@ proof fn lemma_next_word(text: Text, i: int)
     ensures
         ({
             let end = word_end(text, i);
-            let next = if end == i { i + 1 } else { end };
+            let next = if end == i {
+                i + 1
+            } else {
+                end
+            };
             words_from(text, i) == if exists|k: int| i <= k < end && #[trigger] text[k] != '_' {
                 seq![text.subrange(i, end)] + words_from(text, next)
             } else {

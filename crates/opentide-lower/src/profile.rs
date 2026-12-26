@@ -613,7 +613,8 @@ pub proof fn lemma_written_row(texts: Seq<Text>, i: int, k: int, n: int)
     ) by {
         lemma_added_brings(rows, row.names, adds_name(row), in_rows, n);
     }
-    assert forall|to: ProfileSays| (#[trigger] adds_text()(to, texts[i])) is Some implies in_profile(
+    assert forall|to: ProfileSays|
+        (#[trigger] adds_text()(to, texts[i])) is Some implies in_profile(
         adds_text()(to, texts[i])->0,
     ) by {
         lemma_added_brings(to.rows, written.rows, adds_row(), in_rows, k);
@@ -655,8 +656,9 @@ proof fn lemma_said(entries: Seq<Entry>)
     ensures
         forall|i: int|
             #![trigger entries[i]]
-            0 <= i < entries.len() ==> said(entries).contains_key((entries[i].of@, entries[i].name@))
-                && said(entries)[(entries[i].of@, entries[i].name@)] == entries[i].row.says(),
+            0 <= i < entries.len() ==> said(entries).contains_key(
+                (entries[i].of@, entries[i].name@),
+            ) && said(entries)[(entries[i].of@, entries[i].name@)] == entries[i].row.says(),
         forall|key: (Text, Text)| #[trigger]
             said(entries).contains_key(key) ==> exists|i: int|
                 0 <= i < entries.len() && (#[trigger] entries[i]).of@ == key.0 && entries[i].name@
@@ -729,6 +731,12 @@ pub closed spec fn says(self) -> SignatureSays {
 #[verus_spec(r =>
     ensures
         text_of(r) == text_of(*of),
+)]
+// A `match`: Verus gives a closure of `clone` nothing to say.
+#[expect(
+    clippy::ref_option,
+    clippy::manual_map,
+    reason = "the contract speaks of the whole option"
 )]
 fn copied(of: &Option<String>) -> Option<String> {
     match of {
@@ -972,9 +980,9 @@ proof fn lemma_pushed(before: Self, after: Self, one: Entry)
             Some(j) => before.last@.contains_key(one.name@) && j == before.last@[one.name@],
             None => !before.last@.contains_key(one.name@),
         },
-        forall|i: int| 0 <= i < before.entries@.len()
-            ==> (#[trigger] before.entries@[i]).of@ != one.of@ || before.entries@[i].name@
-                != one.name@,
+        forall|i: int|
+            0 <= i < before.entries@.len() ==> (#[trigger] before.entries@[i]).of@ != one.of@
+                || before.entries@[i].name@ != one.name@,
     ensures
         after.wf(),
 {
@@ -985,8 +993,8 @@ proof fn lemma_pushed(before: Self, after: Self, one: Entry)
         }
     }
     assert forall|i: int, j: int| 0 <= i < j < after.entries@.len() implies (
-    #[trigger] after.entries@[i]).of@ != (#[trigger] after.entries@[j]).of@ || after.entries@[i].name@
-        != after.entries@[j].name@ by {
+    #[trigger] after.entries@[i]).of@ != (#[trigger] after.entries@[j]).of@
+        || after.entries@[i].name@ != after.entries@[j].name@ by {
         assert(before.entries@[i] == after.entries@[i]);
         if j < at {
             assert(before.entries@[j] == after.entries@[j]);
@@ -1443,7 +1451,7 @@ pub closed spec fn says(self) -> ProfileSays {
             assert(":"@ =~= seq![':']);
         }
         let mut id = self.language.clone();
-        id.push_str(":");
+        id.push(':');
         id.push_str(name);
         let reason = match self.table.open.get(name) {
             Some(reason) => reason.clone(),

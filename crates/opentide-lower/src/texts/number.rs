@@ -238,6 +238,10 @@ pub(crate) fn is_past(text: &str) -> bool {
         is_exponent(s@.skip(r.2 as int)),
         decimal_parts(s@).2 == power_of(s@.skip(r.2 as int)),
 )]
+#[expect(
+    clippy::bool_to_int_with_if,
+    reason = "Verus gives the number of a truth value no meaning"
+)]
 fn mantissa(s: &[char]) -> (Vec<char>, usize, usize) {
     let from: usize = if !s.is_empty() && (s[0] == '+' || s[0] == '-') {
         1
@@ -505,7 +509,8 @@ pub closed spec fn milliseconds_in(text: Text) -> Option<int> {
 /// The whole number that a text is whose fraction is only zeros.
 pub closed spec fn whole_in(text: Text) -> Option<int> {
     let point = place(text, '.');
-    if point + 1 < text.len() && forall|i: int| point < i < text.len() ==> #[trigger] text[i] == '0' {
+    if point + 1 < text.len() && forall|i: int|
+        point < i < text.len() ==> #[trigger] text[i] == '0' {
         int_in(text.take(point as int))
     } else {
         None
@@ -644,7 +649,15 @@ spec fn past(value: nat, places: int, first: nat) -> bool {
 
 /// The first nineteen digits of some, with zeros for those that are not there.
 spec fn nineteen(digits: Text) -> Text {
-    Seq::new(19, |i: int| if i < digits.len() { digits[i] } else { '0' })
+    Seq::new(
+        19,
+        |i: int|
+            if i < digits.len() {
+                digits[i]
+            } else {
+                '0'
+            },
+    )
 }
 
 /// More places, a greater power of ten.

@@ -165,7 +165,11 @@ pub open spec fn time_from_epoch(text: Text) -> Option<int> {
     } else {
         let time = text.skip(at as int + 1);
         let zone = zone_at(time) as int;
-        match (day_in(text.take(at as int)), clock_in(time.take(zone)), offset_in(time.skip(zone))) {
+        match (
+            day_in(text.take(at as int)),
+            clock_in(time.take(zone)),
+            offset_in(time.skip(zone)),
+        ) {
             (Some(day), _, _) if at == 10 && time.len() == 0 => Some(day * 86400 * second()),
             (Some(day), Some(clock), Some(ahead)) if at == 10 => Some(
                 (day * 86400 - ahead) * second() + clock,
@@ -269,8 +273,7 @@ pub open spec fn moves_after(text: Text) -> Option<Seq<(bool, int)>>
     };
     if text.len() == 0 {
         Some(Seq::empty())
-    } else if !(text[0] == '+' || text[0] == '-') || many + 1 >= text.len() || count
-        > 0x7fff_ffff {
+    } else if !(text[0] == '+' || text[0] == '-') || many + 1 >= text.len() || count > 0x7fff_ffff {
         None
     } else {
         match (unit_in(text[many as int + 1]), moves_after(text.skip(many as int + 2))) {
@@ -1090,15 +1093,6 @@ mod tests {
         }
     }
 
-    /// What moves the time of the run, where a text speaks of it.
-    fn moved(text: &str) -> Option<Option<Vec<(bool, i64)>>> {
-        match moves(text) {
-            Moves::None => None,
-            Moves::Unread => Some(None),
-            Moves::By(by) => Some(Some(by)),
-        }
-    }
-
     #[test]
     fn date_math_moves_the_time_of_the_run() {
         for (text, by) in [
@@ -1115,7 +1109,10 @@ mod tests {
             ),
             ("now-2147483647s", vec![(false, 2_147_483_647 * SECOND)]),
         ] {
-            assert_eq!(moved(text), Some(Some(by)), "{text}");
+            assert!(
+                matches!(moves(text), Moves::By(read) if read == by),
+                "{text}"
+            );
         }
     }
 
@@ -1138,17 +1135,17 @@ mod tests {
             "now-99999999999999999999s",
             "now-2147483647w",
         ] {
-            assert_eq!(moved(text), Some(None), "{text}");
+            assert!(matches!(moves(text), Moves::Unread), "{text}");
         }
         for text in ["", "no", "new-1d", "NOW", "2024"] {
-            assert_eq!(moved(text), None, "{text}");
+            assert!(matches!(moves(text), Moves::None), "{text}");
         }
     }
 
     #[test]
     fn a_million_moves_are_read() {
         let text = format!("now{}", "-1s".repeat(1_000_000));
-        assert_eq!(moved(&text).flatten().map(|by| by.len()), Some(1_000_000));
+        assert!(matches!(moves(&text), Moves::By(by) if by.len() == 1_000_000));
     }
 
     #[test]
