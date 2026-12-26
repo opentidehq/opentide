@@ -727,7 +727,6 @@ impl<'q> Lower<'q> {
     }
 
     /// A part that no event is asked about, whatever it says.
-    // unproved(pending #5241)
     pub(super) fn unasked(&mut self, of: &Expr) {
         self.s
             .leave_out(of.at, "a comparison with `null` is neither true nor false");

@@ -1,4 +1,6 @@
 //! What a script computes: the values of expressions.
+//!
+//! Verus: pending #5241
 
 use crate::eql::value::{Literal, literally};
 use crate::esql::value::Ty;
@@ -220,6 +222,7 @@ impl Lower<'_> {
     }
 
     /// A field, or in a script the value of it that is read.
+    // unproved(pending #5241)
     fn read(&mut self, name: &str, optional: bool) -> Val {
         if !optional {
             self.reads.sure = true;

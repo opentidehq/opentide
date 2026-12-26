@@ -493,7 +493,6 @@ impl Work<'_, '_> {
     }
 
     /// The field of the event category.
-    // unproved(pending #5241)
     fn category(&self) -> &str {
         self.context.category.unwrap_or("event.category")
     }
@@ -803,7 +802,6 @@ fn optional_key(key: &Key) -> bool {
 }
 
 /// The key fields of a step of a sample.
-// unproved(pending #5241)
 fn key_set<'s>(sample: &'s Sample, term: &'s Written) -> BTreeSet<&'s str> {
     sample.by.iter().chain(&term.by).map(name_of).collect()
 }

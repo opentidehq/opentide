@@ -1,5 +1,7 @@
 //! What the index is asked: comparisons, lookups, patterns and functions that
 //! hold or not.
+//!
+//! Verus: pending #5241
 
 use crate::eql::value::{Folded, Literal, Reading, expression, folded, glob, wild};
 use crate::esql::value::Ty;
@@ -44,7 +46,7 @@ fn factor(name: &str) -> Option<Calc> {
 }
 
 /// A whole number as a double, as Java widens one.
-// unproved(no-decision): one conversion
+// unproved(pending #5241)
 #[expect(
     clippy::cast_precision_loss,
     reason = "Java rounds a long it widens in the same way"
@@ -591,6 +593,7 @@ impl Lower<'_> {
 
     /// Whether a value matches one of some regular expressions. `None` where no
     /// node says it.
+    // unproved(pending #5241)
     fn expressions(&self, of: &Term, case: Case, texts: &[String]) -> Option<Predicate> {
         let terms = |texts: &[String]| texts.iter().map(|t| Term::text(t)).collect();
         if self.reads.script.is_none() {
