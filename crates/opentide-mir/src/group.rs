@@ -2,7 +2,7 @@
 //! (specs/mir.md, "Plans").
 
 #[cfg(verus_keep_ghost)]
-use crate::held::{all_held, lemma_plan};
+use crate::held::{all_held, lemma_group_opens, lemma_plan};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::part::plan;
 use vstd::prelude::*;
@@ -43,9 +43,9 @@ use crate::by_key::{grouped, how_keyed};
 use crate::by_key::{is_how, lemma_key_values, to_groups};
 #[cfg(verus_keep_ghost)]
 use crate::family::{Family, agrees, gives, is_here};
-use crate::given::{Ended, Environment, Lacks, Row};
+use crate::given::{Ended, Given, Lacks, Row};
 #[cfg(verus_keep_ghost)]
-use crate::given::{given_of, lacking, lemma_some_env};
+use crate::given::{given_by, lacking, lemma_some_env};
 use crate::grouping::Gathered;
 #[cfg(verus_keep_ghost)]
 use crate::grouping::{all_within, are_rows, group_of, grouping_of, ints_of, within};
@@ -518,7 +518,7 @@ proof fn lemma_staying_keyed(
     ensures
         match r {
             Ok(r) => (forall|n: int| all_within(all@, n) ==> #[trigger] all_within(r.0@, n))
-                && forall|e: Env, site: Site| extends(e, given_of(*g)) ==> (plain_of(r.0@), r.1)
+                && forall|e: Env, site: Site| extends(e, given_by(*g)) ==> (plain_of(r.0@), r.1)
                 == #[trigger] staying(
                 e,
                 site,
@@ -531,7 +531,7 @@ proof fn lemma_staying_keyed(
         },
 )]
 fn groups_kept(
-    g: &Environment,
+    g: &Given<'_>,
     all: Vec<Gathered>,
     names: usize,
     most: Option<u64>,
@@ -695,7 +695,10 @@ fn one_group(
     let Plan::Group { names, aggs, .. } = p else {
         return Err(Ended::Lacks(Lacks::Module));
     };
-    proof! { lemma_plan(module_of(*w.module), *p); }
+    proof! {
+        lemma_plan(module_of(*w.module), *p);
+        lemma_group_opens(*w, *p);
+    }
     let some = if may_lack {
         some_rows(w.env, &group.rows)?
     } else {
@@ -846,7 +849,10 @@ fn group_made(w: &Here<'_>, p: &Plan, rows: &Vec<Line>, at: Scope<'_>) -> Result
     else {
         return Err(Ended::Lacks(Lacks::Module));
     };
-    proof! { lemma_plan(module_of(*w.module), *p); }
+    proof! {
+        lemma_plan(module_of(*w.module), *p);
+        lemma_group_opens(*w, *p);
+    }
     let how = how_keyed(w, keys)?;
     let most = limit_if(w.env, max_groups)?;
     let past = word_if(w.env, past)?;
@@ -926,7 +932,7 @@ fn group_made(w: &Here<'_>, p: &Plan, rows: &Vec<Line>, at: Scope<'_>) -> Result
     let (kept, may_lack) = groups_kept(w.env, all, names.len(), most, past, on_empty)?;
     proof! {
         let n = names@.len();
-        let e = lemma_some_env(*w.env);
+        let e = lemma_some_env(*w.env.env);
         let site: Site = arbitrary();
         let given = with_empty(plain_of(every), n, on_empty);
         assert(all_keyed(given, n)) by {
@@ -950,7 +956,7 @@ fn group_made(w: &Here<'_>, p: &Plan, rows: &Vec<Line>, at: Scope<'_>) -> Result
         ) by {
             lemma_group(f, of, limits, table, s);
             assert(is_here(*w, at, f, s.part(9).part(0)));
-            assert(extends(f.env, given_of(*w.env)));
+            assert(extends(f.env, given_by(*w.env)));
             assert((plain_of(kept@), may_lack) == staying(
                 f.env,
                 s.part(9).site.at(Crumb::Part(1)),

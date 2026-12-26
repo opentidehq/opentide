@@ -17,7 +17,7 @@ use opentide_semantics::keys::{all_rows, passing, those};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::lineage::each_same;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::meaning::{World, pred, reply, table, term, visible};
+use opentide_semantics::meaning::{World, pred, reply, table, term};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
@@ -34,6 +34,8 @@ use opentide_semantics::value::{Record, Text, Value, one};
 use opentide_semantics::words::OnFailure;
 use vstd::prelude::*;
 
+#[cfg(verus_keep_ghost)]
+pub use super::argument_gives;
 #[cfg(verus_keep_ghost)]
 use super::{alike, gives, lemma_each, tells, there};
 #[cfg(verus_keep_ghost)]
@@ -372,6 +374,25 @@ pub proof fn lemma_settle_only(w: World, p: means::Predicate, at: Scope, t: Trut
     lemma_wider(w, means::Predicate::Settle(Box::new(p)), at, settle_of(only(t)), only(settle(t)));
 }
 
+/// `settle` of a predicate that tells whether something holds is exactly that
+/// truth value: never unknown and never a stop.
+pub proof fn lemma_settle_exact(w: World, p: means::Predicate, at: Scope, holds: bool)
+    requires
+        tells(w, p, at, holds),
+    ensures
+        comes_to(w, means::Predicate::Settle(Box::new(p)), at, only(as_known(holds))),
+{
+    lemma_settled(w, p, at, holds);
+    lemma_settle_comes(w, p, at, settled(holds));
+    let q = means::Predicate::Settle(Box::new(p));
+    assert forall|f: Fate<Truth>| #[trigger] settle_of(settled(holds))(f) implies only(
+        as_known(holds),
+    )(f) by {
+        let g = choose|g: Fate<Truth>| #[trigger] settled(holds)(g) && f == decided(g);
+    }
+    lemma_wider(w, q, at, settle_of(settled(holds)), only(as_known(holds)));
+}
+
 /// Which of `n` candidates an environment takes for an open value: the first
 /// where it names none of them.
 pub open spec fn picked(e: Env, id: Text, n: nat) -> int {
@@ -505,14 +526,6 @@ pub open spec fn some_answer(e: Env, call: means::Opaque, args: Seq<Value>) -> M
 /// Whether a box is asked this of its arguments, and has no inputs.
 pub open spec fn asked(ask: Ask, call: means::Opaque, args: Seq<Value>) -> bool {
     ask.call == call && ask.args == args && ask.inputs == Seq::<Table>::empty()
-}
-
-/// Whether an argument has this value: the row's visible part, or a term's.
-pub open spec fn argument_gives(w: World, of: means::Argument, at: Scope, v: Value) -> bool {
-    match of {
-        means::Argument::Row => v == Value::Map(visible(at.row)),
-        means::Argument::Term(_, x) => gives(w, x, at, v),
-    }
 }
 
 /// The truth of a box is one of the answers the environment has for it.
