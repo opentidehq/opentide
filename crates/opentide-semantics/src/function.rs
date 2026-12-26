@@ -11,6 +11,8 @@ use crate::dated::{format_time, parse_time};
 use crate::digest::hash;
 use crate::env::*;
 #[cfg(verus_keep_ghost)]
+use crate::exact::RealFunction;
+#[cfg(verus_keep_ghost)]
 use crate::grammar::read_json;
 use crate::json::*;
 use crate::module::{CaptureGroup, Function};

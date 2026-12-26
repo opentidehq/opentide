@@ -38,6 +38,7 @@ pub mod digest;
 pub mod each;
 pub mod env;
 pub mod equation;
+pub mod exact;
 pub mod explained;
 pub mod filled;
 pub mod followed;

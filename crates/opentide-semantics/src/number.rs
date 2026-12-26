@@ -1,11 +1,13 @@
 //! Numbers, times and durations (specs/mir.md, "Functions").
 //!
 //! "The arithmetic of `real` is IEEE 754's": what is exact is computed exactly
-//! and rounded once, by `nearest`. The functions that no fraction gives
-//! (`real_function`) are named and not defined.
+//! and rounded once, by `nearest`. The functions whose values often no fraction
+//! writes are in `exact`.
 
 use vstd::prelude::*;
 
+#[cfg(verus_keep_ghost)]
+use crate::exact::{RealFunction, real_function};
 #[cfg(verus_keep_ghost)]
 use crate::json::{as_text, shortest_digits, shortest_point};
 #[cfg(verus_keep_ghost)]
@@ -62,37 +64,6 @@ pub open spec fn nearest(n: int, d: int) -> Option<u64> {
 pub open spec fn is_finite(bits: u64) -> bool {
     bits as nat / two_to(52) % 2048 != 2047
 }
-
-/// The functions of doubles that are named and not defined.
-pub ghost enum RealFunction {
-    /// The square root.
-    Sqrt,
-    /// The logarithm to the base e.
-    Ln,
-    /// To another base.
-    Log,
-    /// The power.
-    Pow,
-    /// e to its power.
-    Exp,
-    /// The sine.
-    Sin,
-    /// The cosine.
-    Cos,
-    /// The tangent.
-    Tan,
-    /// The arcsine.
-    Asin,
-    /// The arccosine.
-    Acos,
-    /// The arctangent.
-    Atan,
-    /// The angle of a point.
-    Atan2,
-}
-
-/// Their values; `None` "where it is undefined".
-pub uninterp spec fn real_function(f: RealFunction, x: u64, y: u64) -> Option<u64>;
 
 /// A double times a unit, "through its shortest decimal form, […] to the
 /// nearest nanosecond", half to even.
@@ -405,10 +376,12 @@ pub open spec fn as_real(v: Value) -> Option<u64> {
     }
 }
 
-/// A function of one or two doubles.
+/// A function of one or two numbers whose value often no fraction writes. "An
+/// argument counts with its exact value: a `real` is the fraction it holds, and
+/// an `int` is not rounded to a `real` first."
 pub open spec fn real_call(f: RealFunction, x: Value, y: Value) -> Value {
-    match (as_real(x), as_real(y)) {
-        (Some(x), Some(y)) => match real_function(f, x, y) {
+    match (number(x), number(y)) {
+        (Some(x), Some(y)) => match real_function(f, fraction(x), fraction(y)) {
             Some(r) => Value::Real(r),
             None => Value::Missing,
         },

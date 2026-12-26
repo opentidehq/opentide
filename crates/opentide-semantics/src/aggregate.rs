@@ -7,6 +7,8 @@ use vstd::prelude::*;
 
 use crate::env::*;
 #[cfg(verus_keep_ghost)]
+use crate::exact::{RealFunction, real_function};
+#[cfg(verus_keep_ghost)]
 use crate::function::{different, extreme, present, sorted};
 use crate::keys::*;
 use crate::module::{Agg, Aggregate};
@@ -115,28 +117,63 @@ pub open spec fn mean(items: Seq<Value>) -> Value {
     }
 }
 
-/// Their variance: the squares' mean less the mean's square, over `n` or
-/// `n - 1`.
-pub open spec fn variance(items: Seq<Value>, over: Over, of_one: OfOne) -> Value {
-    let many = items.len() as int;
-    let rest = if over is Sample {
-        many - 1
+/// By how much they are divided for a variance: `n` or `n - 1`.
+pub open spec fn degrees(items: Seq<Value>, over: Over) -> int {
+    if over is Sample {
+        items.len() - 1
     } else {
-        many
-    };
-    if rest == 0 {
+        items.len() as int
+    }
+}
+
+/// Their exact variance as a fraction: the squares' mean less the mean's
+/// square, over `n` or `n - 1`.
+pub open spec fn exact_variance(items: Seq<Value>, over: Over) -> (int, int) {
+    let ((n, d), (s, t)) = (sum(items), squares(items));
+    let many = items.len() as int;
+    (many * s * (d * d) - n * n * t, many * degrees(items, over) * t * (d * d))
+}
+
+/// Their variance; `of_one` where there is nothing to divide by.
+pub open spec fn variance(items: Seq<Value>, over: Over, of_one: OfOne) -> Value {
+    spread(items, over, of_one, |n: int, d: int| real_value(n, d))
+}
+
+/// Their standard deviation: "the root of the exact variance, which is not
+/// rounded before".
+pub open spec fn deviation(items: Seq<Value>, over: Over, of_one: OfOne) -> Value {
+    spread(
+        items,
+        over,
+        of_one,
+        |n: int, d: int|
+            match real_function(RealFunction::Sqrt, (n, d), (n, d)) {
+                Some(r) => Value::Real(r),
+                None => Value::Missing,
+            },
+    )
+}
+
+/// What is made of their variance; `of_one` where there is nothing to divide
+/// by, and `missing` unless they are all numbers.
+pub open spec fn spread(
+    items: Seq<Value>,
+    over: Over,
+    of_one: OfOne,
+    made: spec_fn(int, int) -> Value,
+) -> Value {
+    if degrees(items, over) == 0 {
         if of_one is Zero {
             Value::Int(0)
         } else {
             Value::Missing
         }
     } else {
-        let ((n, d), (s, t)) = (sum(items), squares(items));
         match sort_of(items) {
-            Sort::Ints | Sort::Reals => real_value(
-                many * s * (d * d) - n * n * t,
-                many * rest * t * (d * d),
-            ),
+            Sort::Ints | Sort::Reals => {
+                let (n, d) = exact_variance(items, over);
+                made(n, d)
+            },
             _ => Value::Missing,
         }
     }
@@ -345,10 +382,7 @@ pub open spec fn aggregated(e: Env, a: Aggregate, every: Seq<Value>, read: Seq<V
         Agg::Stdev(over, of_one) => if sums.len() == 0 {
             Value::Missing
         } else {
-            match variance(sums, taken(e, over), taken(e, of_one)) {
-                Value::Real(r) => real_call(RealFunction::Sqrt, Value::Real(r), Value::Real(r)),
-                v => v,
-            }
+            deviation(sums, taken(e, over), taken(e, of_one))
         },
         Agg::Percentile(p, method) => if sums.len() == 0 {
             Value::Missing
