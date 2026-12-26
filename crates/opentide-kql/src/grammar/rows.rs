@@ -2,6 +2,7 @@
 //! takes rank 28; `distinct_item` takes 25.
 
 use super::*;
+use crate::parser::reserved::Place;
 use crate::parser::tabular::Item;
 
 verus! {
@@ -251,35 +252,323 @@ pub open spec fn top_(t: Seq<Tok>, i: int) -> Option<int>
     }
 }
 
-// ---- Not stated yet (#5185)
-/// `summarize`.
-pub uninterp spec fn summarize_(t: Seq<Tok>, i: int) -> Option<int>;
+/// `"summarize" hint_option* (assignment_or_expr ("," assignment_or_expr)*)?
+/// ("by" assignment_or_expr ("," assignment_or_expr)*)?`: the aggregates are
+/// there when an expression starts where they stand, and `by` is no start.
+#[verifier::opaque]
+pub open spec fn summarize_(t: Seq<Tok>, i: int) -> Option<int>
+    decreases left(t, i), 28nat,
+{
+    if on(t, i, K::SUMMARIZE_KW) {
+        match hint_options(t, i + 1) {
+            Some(e) => if ahead(t, i, e) {
+                let keys = if !on(t, e, K::BY_KW) && starts_expr(t, e) {
+                    items(t, e, Item::AssignmentOrExpr)
+                } else {
+                    Some(e)
+                };
+                match keys {
+                    Some(f) => if ahead(t, i, f) && on(t, f, K::BY_KW) {
+                        items(t, f + 1, Item::AssignmentOrExpr)
+                    } else {
+                        Some(f)
+                    },
+                    None => None,
+                }
+            } else {
+                None
+            },
+            None => None,
+        }
+    } else {
+        None
+    }
+}
 
-/// `count`.
-pub uninterp spec fn count_(t: Seq<Tok>, i: int) -> Option<int>;
+/// `FIRST(expr)`: whether an expression can start at `i`. A name starts one,
+/// whatever word it is.
+pub open spec fn starts_expr(t: Seq<Tok>, i: int) -> bool {
+    on(t, i, K::BOOLEAN) || on(t, i, K::NULL_KW) || on(t, i, K::DYNAMIC_KW) || on(
+        t,
+        i,
+        K::TOSCALAR_KW,
+    ) || on(t, i, K::STRING) || on(t, i, K::NUMBER) || on(t, i, K::TIMESPAN) || on(
+        t,
+        i,
+        K::TYPED_LITERAL,
+    ) || on(t, i, K::L_PAREN) || on(t, i, K::MINUS) || on(t, i, K::PLUS) || any_name(t, i)
+}
 
-/// `serialize`.
-pub uninterp spec fn serialize_(t: Seq<Tok>, i: int) -> Option<int>;
+/// `"count" ("as" IDENT)?`: the name a bare word, and no keyword.
+#[verifier::opaque]
+pub open spec fn count_(t: Seq<Tok>, i: int) -> Option<int>
+    decreases left(t, i), 28nat,
+{
+    if !on(t, i, K::COUNT_KW) {
+        None
+    } else if !on(t, i + 1, K::AS_KW) {
+        Some(i + 1)
+    } else if on(t, i + 2, K::IDENT) && !reserved(t, i + 2, Place::Called) {
+        Some(i + 3)
+    } else {
+        None
+    }
+}
 
-/// `as`.
-pub uninterp spec fn as_(t: Seq<Tok>, i: int) -> Option<int>;
+/// The option words Kusto reads after `serialize`: those of every operator.
+pub open spec fn serialize_options() -> Seq<&'static str> {
+    seq![
+        "__crossCluster",
+        "__crossDB",
+        "__id",
+        "__isFuzzy",
+        "__noWithSource",
+        "__packedColumn",
+        "__sourceColumnIndex",
+        "bagexpansion",
+        "cycles",
+        "decodeblocks",
+        "expandoutput",
+        "force_remote",
+        "isfuzzy",
+        "kind",
+        "with_itemindex",
+        "with_match_id",
+        "with_source",
+        "with_step_name",
+        "withsource",
+    ]
+}
 
-/// `evaluate`.
-pub uninterp spec fn evaluate_(t: Seq<Tok>, i: int) -> Option<int>;
+/// `"serialize" (SERIALIZE_OPTION "=" value)*
+/// (assignment_or_expr ("," assignment_or_expr)*)?`: the columns are there
+/// when an expression starts where they stand.
+#[verifier::opaque]
+pub open spec fn serialize_(t: Seq<Tok>, i: int) -> Option<int>
+    decreases left(t, i), 28nat,
+{
+    if on(t, i, K::SERIALIZE_KW) {
+        match named_options(t, i + 1, serialize_options()) {
+            Some(e) => if ahead(t, i, e) && starts_expr(t, e) {
+                items(t, e, Item::AssignmentOrExpr)
+            } else {
+                Some(e)
+            },
+            None => None,
+        }
+    } else {
+        None
+    }
+}
 
-/// An operator the grammar does not know, or none at all.
-pub uninterp spec fn unknown_(t: Seq<Tok>, i: int) -> Option<int>;
+/// `("hint.materialized" "=" value)*`.
+#[verifier::opaque]
+pub open spec fn materialized_hints(t: Seq<Tok>, i: int) -> Option<int>
+    decreases left(t, i),
+{
+    if on(t, i, K::HINT_NAME) && text(t, i) == "hint.materialized"@ && on(t, i + 1, K::EQ) {
+        match option_after_name(t, i) {
+            Some(e) => if ahead(t, i, e) {
+                materialized_hints(t, e)
+            } else {
+                None
+            },
+            None => None,
+        }
+    } else {
+        Some(i)
+    }
+}
 
-/// `invoke`.
-pub uninterp spec fn invoke_(t: Seq<Tok>, i: int) -> Option<int>;
+/// `"as" ("hint.materialized" "=" value)* NAME`: the one hint it takes.
+#[verifier::opaque]
+pub open spec fn as_(t: Seq<Tok>, i: int) -> Option<int>
+    decreases left(t, i), 28nat,
+{
+    if on(t, i, K::AS_KW) {
+        match materialized_hints(t, i + 1) {
+            Some(e) => if named(t, e, Place::Listed) {
+                Some(past_name(t, e))
+            } else {
+                None
+            },
+            None => None,
+        }
+    } else {
+        None
+    }
+}
 
-/// `getschema`.
-pub uninterp spec fn getschema_(t: Seq<Tok>, i: int) -> Option<int>;
+/// `"(" ("*" ","?)? column_types? ")"`: the columns a plugin returns, after a
+/// `*` for those it is given. Kusto takes `()`, and `(* a: int)` with no comma.
+pub open spec fn evaluate_schema(t: Seq<Tok>, i: int) -> Option<int> {
+    let columns = if !on(t, i + 1, K::STAR) {
+        i + 1
+    } else if on(t, i + 2, K::COMMA) {
+        i + 3
+    } else {
+        i + 2
+    };
+    if !on(t, i, K::L_PAREN) {
+        None
+    } else if on(t, columns, K::R_PAREN) {
+        Some(columns + 1)
+    } else {
+        then(t, column_types(t, columns), K::R_PAREN)
+    }
+}
 
-/// `sample`.
-pub uninterp spec fn sample_(t: Seq<Tok>, i: int) -> Option<int>;
+/// `"evaluate" hint_option* NAME "(" arguments ")" (":" evaluate_schema)?`.
+#[verifier::opaque]
+pub open spec fn evaluate_(t: Seq<Tok>, i: int) -> Option<int>
+    decreases left(t, i), 28nat,
+{
+    if on(t, i, K::EVALUATE_KW) {
+        match hint_options(t, i + 1) {
+            Some(e) => if ahead(t, i, e) && call_starts(t, e) && !reserved(t, e, Place::Called) {
+                match call(t, e, false) {
+                    Some(f) => if on(t, f, K::COLON) {
+                        evaluate_schema(t, f + 1)
+                    } else {
+                        Some(f)
+                    },
+                    None => None,
+                }
+            } else {
+                None
+            },
+            None => None,
+        }
+    } else {
+        None
+    }
+}
 
-/// `consume`.
-pub uninterp spec fn consume_(t: Seq<Tok>, i: int) -> Option<int>;
+/// `NAME expr?`: a word that names no operator, which a later pass reports.
+/// `print` takes its expression.
+#[verifier::opaque]
+pub open spec fn unknown_(t: Seq<Tok>, i: int) -> Option<int>
+    decreases left(t, i), 28nat,
+{
+    if !name(t, i) {
+        None
+    } else if on(t, i, K::PRINT_KW) || starts_expr(t, i + 1) {
+        expr(t, i + 1)
+    } else {
+        Some(i + 1)
+    }
+}
+
+// ---- Calls, as `invoke` and `evaluate` take them
+/// Whether a call starts at `i`: a name, bracketed or not, and its `(`.
+pub open spec fn call_starts(t: Seq<Tok>, i: int) -> bool {
+    any_name(t, i) && on(t, past_name(t, i), K::L_PAREN)
+}
+
+/// `("." NAME group)*`: where the calls joined by dots end.
+pub open spec fn more_calls(t: Seq<Tok>, i: int) -> Option<int>
+    decreases left(t, i),
+{
+    if !on(t, i, K::DOT) {
+        Some(i)
+    } else if call_starts(t, i + 1) {
+        let e = after_group(t, past_name(t, i + 1));
+        if ahead(t, i, e) {
+            more_calls(t, e)
+        } else {
+            None
+        }
+    } else {
+        None
+    }
+}
+
+/// Whether `NAME group ("." NAME group)*` stands at `i`, and nothing goes on
+/// with its value.
+pub open spec fn calls_alone(t: Seq<Tok>, i: int) -> bool {
+    call_starts(t, i) && match more_calls(t, after_group(t, past_name(t, i))) {
+        Some(e) => !goes_on(t, e),
+        None => false,
+    }
+}
+
+/// `"invoke" calls`: calls joined by dots (`f(1)`, `database("d").f()`), and
+/// nothing else a value may be. A word that no value refuses as a function
+/// (`bool`, `guid`) is none here either.
+#[verifier::opaque]
+pub open spec fn invoke_(t: Seq<Tok>, i: int) -> Option<int>
+    decreases left(t, i), 27nat,
+{
+    if on(t, i, K::INVOKE_KW) && calls_alone(t, i + 1) && !(reserved(t, i + 1, Place::Called)
+        && !uncallable(text(t, i + 1))) {
+        value(t, i + 1)
+    } else {
+        None
+    }
+}
+
+/// `"getschema" ("kind" "=" value)?`.
+#[verifier::opaque]
+pub open spec fn getschema_(t: Seq<Tok>, i: int) -> Option<int>
+    decreases left(t, i), 27nat,
+{
+    if !on(t, i, K::GETSCHEMA_KW) {
+        None
+    } else if named_option(t, i + 1, seq!["kind"]) {
+        option_after_name(t, i + 1)
+    } else {
+        Some(i + 1)
+    }
+}
+
+/// `"sample" hint_option* expr`.
+#[verifier::opaque]
+pub open spec fn sample_(t: Seq<Tok>, i: int) -> Option<int>
+    decreases left(t, i), 27nat,
+{
+    if on(t, i, K::SAMPLE_KW) {
+        match hint_options(t, i + 1) {
+            Some(e) => if ahead(t, i, e) {
+                expr(t, e)
+            } else {
+                None
+            },
+            None => None,
+        }
+    } else {
+        None
+    }
+}
+
+/// `("decodeblocks" "=" value | hint_option)*`.
+#[verifier::opaque]
+pub open spec fn consume_options(t: Seq<Tok>, i: int) -> Option<int>
+    decreases left(t, i),
+{
+    if named_option(t, i, seq!["decodeblocks"]) || known_hint(t, i) {
+        match option_after_name(t, i) {
+            Some(e) => if ahead(t, i, e) {
+                consume_options(t, e)
+            } else {
+                None
+            },
+            None => None,
+        }
+    } else {
+        Some(i)
+    }
+}
+
+/// `"consume" ("decodeblocks" "=" value | hint_option)*`.
+#[verifier::opaque]
+pub open spec fn consume_(t: Seq<Tok>, i: int) -> Option<int>
+    decreases left(t, i), 27nat,
+{
+    if on(t, i, K::CONSUME_KW) {
+        consume_options(t, i + 1)
+    } else {
+        None
+    }
+}
 
 } // verus!

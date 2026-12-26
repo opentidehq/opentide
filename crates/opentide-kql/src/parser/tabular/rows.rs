@@ -3,22 +3,20 @@
 
 use super::shared::{
     Item, assignment_or_expr, at_known_hint, at_named_option, column_types, hint_options, list,
-    option_after_name, sort_item,
+    named_options, option_after_name, sort_item,
 };
 #[cfg(verus_keep_ghost)]
 use crate::grammar as g;
 use crate::parser::reserved::{self, Place};
 use crate::parser::{P, expr};
 #[cfg(verus_keep_ghost)]
-use crate::parser::{bad, reads, ready};
+use crate::parser::{bad, lemma_group_end, reads, ready, within};
 use crate::syntax::SyntaxKind as K;
 #[cfg(verus_keep_ghost)]
 use opentide_parse::group_follows;
 use vstd::prelude::*;
 
 /// `count`, or `count as Total`: the name a bare word.
-// unproved(pending #5185)
-#[verus_verify(external_body)]
 #[verus_spec(
     requires
         ready(*old(p)),
@@ -30,9 +28,10 @@ use vstd::prelude::*;
     decreases old(p)@.left(), 28nat,
 )]
 pub(super) fn count_operator(p: &mut P<'_>) -> K {
+    proof! { reveal(g::count_); }
     p.bump();
     if p.eat(K::AS_KW) {
-        if p.current() == K::IDENT {
+        if matches!(p.current(), K::IDENT) {
             p.refuse_reserved(Place::Called);
             p.bump();
         } else {
@@ -72,8 +71,6 @@ pub(super) fn top_operator(p: &mut P<'_>) -> K {
 }
 
 /// `evaluate` and its plugin call.
-// unproved(pending #5185)
-#[verus_verify(external_body)]
 #[verus_spec(
     requires
         ready(*old(p)),
@@ -85,6 +82,7 @@ pub(super) fn top_operator(p: &mut P<'_>) -> K {
     decreases old(p)@.left(), 28nat,
 )]
 pub(super) fn evaluate_operator(p: &mut P<'_>) -> K {
+    proof! { reveal(g::evaluate_); reveal(g::call); }
     p.bump();
     hint_options(p);
     if p.call_at(0) {
@@ -101,11 +99,18 @@ pub(super) fn evaluate_operator(p: &mut P<'_>) -> K {
 
 /// The columns a plugin returns: `(Name: string, Port: int)`, after a `*` for
 /// those it is given. Kusto takes `()`, and `(* a: int)` with no comma.
+#[verus_spec(
+    requires
+        ready(*old(p)),
+    ensures
+        ready(*final(p)),
+        reads(final(p)@, old(p)@, g::evaluate_schema(old(p)@.toks, old(p)@.pos)),
+)]
 fn evaluate_schema(p: &mut P<'_>) {
     let m = p.start();
     p.expect(K::L_PAREN);
-    let columns = !p.eat(K::STAR) || p.eat(K::COMMA) || p.current() != K::R_PAREN;
-    if columns && p.current() != K::R_PAREN {
+    let columns = !p.eat(K::STAR) || p.eat(K::COMMA) || !matches!(p.current(), K::R_PAREN);
+    if columns && !matches!(p.current(), K::R_PAREN) {
         column_types(p);
     }
     p.expect(K::R_PAREN);
@@ -152,8 +157,6 @@ pub(super) fn distinct_item(p: &mut P<'_>) {
 }
 
 /// `as` and its hint and name.
-// unproved(pending #5185)
-#[verus_verify(external_body)]
 #[verus_spec(
     requires
         ready(*old(p)),
@@ -165,9 +168,30 @@ pub(super) fn distinct_item(p: &mut P<'_>) {
     decreases old(p)@.left(), 28nat,
 )]
 pub(super) fn as_operator(p: &mut P<'_>) -> K {
+    proof! { reveal(g::as_); }
     p.bump();
     // `hint.materialized` is the one hint `as` takes.
-    while p.at(K::HINT_NAME) && p.nth_text(0) == "hint.materialized" && p.nth(1) == K::EQ {
+    proof_decl! { let ghost whole = g::materialized_hints(old(p)@.toks, old(p)@.pos + 1); }
+    proof_decl! { let ghost begun = p@; }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            begun.toks == p@.toks,
+        invariant_except_break
+            ready(*p),
+            within(p@, begun, whole, g::materialized_hints(p@.toks, p@.pos)),
+        ensures
+            ready(*p),
+            within(p@, begun, whole, Some(p@.pos)),
+        decreases p@.left(),
+    ))]
+    loop {
+        proof! { reveal(g::materialized_hints); }
+        if !(p.at(K::HINT_NAME)
+            && reserved::same(p.nth_text(0), "hint.materialized")
+            && matches!(p.nth(1), K::EQ))
+        {
+            break;
+        }
         option_after_name(p, K::HINT_OPTION);
     }
     p.expect_name_at(Place::Listed);
@@ -222,8 +246,6 @@ pub(super) fn sample_distinct_operator(p: &mut P<'_>) -> K {
 }
 
 /// An operator keyword the grammar does not know: a name and an optional expression.
-// unproved(pending #5185)
-#[verus_verify(external_body)]
 #[verus_spec(
     requires
         ready(*old(p)),
@@ -233,7 +255,8 @@ pub(super) fn sample_distinct_operator(p: &mut P<'_>) -> K {
     decreases old(p)@.left(), 28nat,
 )]
 pub(super) fn unknown_operator(p: &mut P<'_>) -> K {
-    let print = p.current() == K::PRINT_KW;
+    proof! { reveal(g::unknown_); reveal(g::expr); }
+    let print = matches!(p.current(), K::PRINT_KW);
     if p.name_at(0) {
         p.bump_as(K::IDENT);
     } else {
@@ -369,7 +392,8 @@ pub(super) fn extend(p: &mut P<'_>) -> K {
 
 /// The option names Kusto reads after `serialize`: those of every operator.
 #[rustfmt::skip]
-const SERIALIZE_OPTIONS: &[&str] = &[
+#[verus_verify]
+const SERIALIZE_OPTIONS: [&str; 19] = [
     "__crossCluster", "__crossDB", "__id", "__isFuzzy", "__noWithSource", "__packedColumn",
     "__sourceColumnIndex", "bagexpansion", "cycles", "decodeblocks", "expandoutput",
     "force_remote", "isfuzzy", "kind", "with_itemindex", "with_match_id", "with_source",
@@ -377,8 +401,6 @@ const SERIALIZE_OPTIONS: &[&str] = &[
 ];
 
 /// `serialize` and its optional columns.
-// unproved(pending #5185)
-#[verus_verify(external_body)]
 #[verus_spec(
     requires
         ready(*old(p)),
@@ -390,12 +412,12 @@ const SERIALIZE_OPTIONS: &[&str] = &[
     decreases old(p)@.left(), 28nat,
 )]
 pub(super) fn serialize_operator(p: &mut P<'_>) -> K {
+    proof! { reveal(g::serialize_); }
     p.bump();
     // Kusto reads any operator's option before the columns: `kind = 1` here
     // names no column.
-    while at_named_option(p, SERIALIZE_OPTIONS) {
-        option_after_name(p, K::OPERATOR_OPTION);
-    }
+    proof! { assert(SERIALIZE_OPTIONS@ =~= g::serialize_options()); }
+    named_options(p, &SERIALIZE_OPTIONS);
     if expr::at_expr_start(p) {
         list(p, Item::AssignmentOrExpr);
     }
@@ -403,8 +425,6 @@ pub(super) fn serialize_operator(p: &mut P<'_>) -> K {
 }
 
 /// `invoke f()`, `getschema`, `sample 5`, `consume`.
-// unproved(pending #5185)
-#[verus_verify(external_body)]
 #[verus_spec(
     requires
         ready(*old(p)),
@@ -416,6 +436,7 @@ pub(super) fn serialize_operator(p: &mut P<'_>) -> K {
     decreases old(p)@.left(), 28nat,
 )]
 pub(super) fn keyword_operator(p: &mut P<'_>) -> K {
+    proof! { reveal(g::keyword_); reveal(g::invoke_); reveal(g::getschema_); reveal(g::sample_); reveal(g::consume_); reveal(g::expr); }
     match p.current() {
         K::INVOKE_KW => {
             p.bump();
@@ -424,7 +445,9 @@ pub(super) fn keyword_operator(p: &mut P<'_>) -> K {
         K::GETSCHEMA_KW => {
             p.bump();
             // `getschema kind=csl`: its one option.
-            if at_named_option(p, &["kind"]) {
+            let names = ["kind"];
+            proof! { assert(names@ =~= seq!["kind"]); }
+            if at_named_option(p, &names) {
                 option_after_name(p, K::OPERATOR_OPTION);
             }
         }
@@ -435,15 +458,7 @@ pub(super) fn keyword_operator(p: &mut P<'_>) -> K {
         }
         K::CONSUME_KW => {
             p.bump();
-            loop {
-                if at_named_option(p, &["decodeblocks"]) {
-                    option_after_name(p, K::OPERATOR_OPTION);
-                } else if at_known_hint(p) {
-                    option_after_name(p, K::HINT_OPTION);
-                } else {
-                    break;
-                }
-            }
+            consume_options(p);
         }
         // `externaldata` starts a query, and is no operator.
         _ => {
@@ -454,8 +469,56 @@ pub(super) fn keyword_operator(p: &mut P<'_>) -> K {
     K::KEYWORD_OPERATOR
 }
 
+/// `decodeblocks` and the known hints, as `consume` takes them.
+#[verus_spec(
+    requires
+        ready(*old(p)),
+    ensures
+        ready(*final(p)),
+        within(final(p)@, old(p)@, g::consume_options(old(p)@.toks, old(p)@.pos), Some(final(p)@.pos)),
+)]
+fn consume_options(p: &mut P<'_>) {
+    proof_decl! { let ghost whole = g::consume_options(old(p)@.toks, old(p)@.pos); }
+    let names = ["decodeblocks"];
+    proof! { assert(names@ =~= seq!["decodeblocks"]); }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            names@ == seq!["decodeblocks"],
+        invariant_except_break
+            ready(*p),
+            within(p@, old(p)@, whole, g::consume_options(p@.toks, p@.pos)),
+        ensures
+            ready(*p),
+            within(p@, old(p)@, whole, Some(p@.pos)),
+        decreases p@.left(),
+    ))]
+    loop {
+        proof! { reveal(g::consume_options); }
+        if at_named_option(p, &names) {
+            option_after_name(p, K::OPERATOR_OPTION);
+        } else if at_known_hint(p) {
+            option_after_name(p, K::HINT_OPTION);
+        } else {
+            break;
+        }
+    }
+}
+
 /// What `invoke` takes: calls, joined by dots (`f(1)`, `database("d").f()`),
 /// and nothing else a value may be.
+#[verus_spec(
+    requires
+        ready(*old(p)),
+    ensures
+        ready(*final(p)),
+        reads(final(p)@, old(p)@, if g::calls_alone(old(p)@.toks, old(p)@.pos) && !(g::reserved(old(p)@.toks, old(p)@.pos, Place::Called)
+            && !g::uncallable(g::text(old(p)@.toks, old(p)@.pos))) {
+            g::value(old(p)@.toks, old(p)@.pos)
+        } else {
+            None
+        }),
+    decreases old(p)@.left(), 10nat,
+)]
 fn invoked(p: &mut P<'_>) {
     if !at_calls(p) {
         // `invoke long(1)` too: a conversion, one token to the lexer.
@@ -470,17 +533,47 @@ fn invoked(p: &mut P<'_>) {
 }
 
 /// Whether calls joined by dots start here, and end the value.
+#[verus_spec(r =>
+    requires
+        ready(*p),
+    ensures
+        p@.cut() || r == g::calls_alone(p@.toks, p@.pos),
+)]
 fn at_calls(p: &P<'_>) -> bool {
+    proof! {
+        p.0.lemma_length();
+    }
     if !p.call_at(0) {
         return false;
     }
-    let mut n = p.after_group(p.name_width(0));
-    while p.nth(n) == K::DOT {
+    let width = p.name_width(0);
+    let mut n = p.after_group(width);
+    proof! { lemma_group_end(p@.toks, p@.pos + width + 1, 1); }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            ready(*p),
+            p@.toks.len() <= usize::MAX,
+            p@.pos + n <= p@.toks.len(),
+        invariant_except_break
+            p@.cut() || g::calls_alone(p@.toks, p@.pos) == match g::more_calls(p@.toks, p@.pos + n) {
+                Some(e) => !g::goes_on(p@.toks, e),
+                None => false,
+            },
+        ensures
+            p@.cut() || g::calls_alone(p@.toks, p@.pos) == !g::goes_on(p@.toks, p@.pos + n),
+        decreases p@.toks.len() - p@.pos - n,
+    ))]
+    loop {
+        if !matches!(p.nth(n), K::DOT) {
+            break;
+        }
         // `.f(1)`, or `.['f'](1)`, three tokens after a dot.
         if !p.call_at(n + 1) {
             return false;
         }
-        n = p.after_group(n + 1 + p.name_width(n + 1));
+        let width = p.name_width(n + 1);
+        proof! { lemma_group_end(p@.toks, p@.pos + n + 1 + width + 1, 1); }
+        n = p.after_group(n + 1 + width);
     }
     !p.value_goes_on(n)
 }
@@ -523,8 +616,6 @@ pub(super) fn predicate(p: &mut P<'_>, kind: K) -> K {
     kind
 }
 
-// unproved(pending #5185)
-#[verus_verify(external_body)]
 #[verus_spec(
     requires
         ready(*old(p)),
@@ -536,6 +627,7 @@ pub(super) fn predicate(p: &mut P<'_>, kind: K) -> K {
     decreases old(p)@.left(), 28nat,
 )]
 pub(super) fn summarize(p: &mut P<'_>) -> K {
+    proof! { reveal(g::summarize_); }
     p.bump();
     hint_options(p);
     if !p.at(K::BY_KW) && expr::at_expr_start(p) {
