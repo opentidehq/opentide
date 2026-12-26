@@ -3,13 +3,15 @@
 //! `validate_exception_info`, and `rule_loader_compiler.cpp`
 //! `build_rule_exception_infos`, Apache-2.0):
 //!
-//! - **tuple form** (`fields` a list): `comps` defaults to `=` for each field;
-//!   `fields` and `comps` have the same length; every comparison is an operator
-//!   the parser knows or a string operator with a modifier
-//!   (`startswith oneof`); every row of `values` has one item per field;
-//! - **single-field form** (`fields` a string): `comps` defaults to `in`, is a
-//!   string, and is `in`, `pmatch`, `intersects`, or a string operator with a
-//!   modifier; every value is a scalar;
+//! - no text in it is empty, and `fields` is not an empty list;
+//! - **tuple form** (`fields` a list): `comps`, absent or an empty list, is `=`
+//!   for each field; else it is a list as long as `fields`, not one text, even
+//!   for one field; every comparison is an operator the parser knows or a
+//!   string operator with a modifier (`startswith oneof`); every row of
+//!   `values` has one item per field;
+//! - **single-field form** (`fields` a string): `comps`, absent or an empty
+//!   list, is `in`; else it is a string, and is `in`, `pmatch`, `intersects`,
+//!   or a string operator with a modifier; every value is a scalar;
 //! - each field is one the source knows (a field with a transformer is
 //!   compiled as `<field> exists`);
 //! - then Falco writes the exception into the condition as text (`and not
@@ -97,6 +99,41 @@ fn is_list_op(op: &str) -> bool {
 /// Falco's `normalize_comp`.
 fn normalize(op: &str) -> String {
     op.trim_matches([' ', '\t', '\r', '\n']).to_string()
+}
+
+/// Whether an entry holds an empty text, which Falco's reader refuses in each
+/// of its parts ("Value must be non-empty").
+// unproved(vendor): a rule of Falco's reader; the test replays its answers
+fn has_empty(of: &Strs) -> bool {
+    match of {
+        Strs::One(text) => text.is_empty(),
+        Strs::Many(texts) => texts.iter().any(String::is_empty),
+    }
+}
+
+/// [`has_empty`], of a value.
+// unproved(vendor): a rule of Falco's reader; the test replays its answers
+fn holds_empty(item: &Item) -> bool {
+    match item {
+        Item::Scalar(text) => text.is_empty(),
+        Item::List(items) => items.iter().any(holds_empty),
+    }
+}
+
+/// A list of values inside a row, in parentheses. Falco writes nothing for a
+/// list inside it, and no separator while it has written nothing.
+// unproved(vendor): how Falco writes a list; the test replays its answers
+fn listing(items: &[Item]) -> String {
+    let mut text = String::new();
+    for item in items {
+        if !text.is_empty() {
+            text.push_str(", ");
+        }
+        if let Item::Scalar(value) = item {
+            text.push_str(&quote_item(value));
+        }
+    }
+    format!("({text})")
 }
 
 fn quote_item(item: &str) -> String {
@@ -198,24 +235,50 @@ pub fn check(exceptions: &[Exception], ctx: &Context) -> Vec<ExceptionFinding> {
         let Some(fields) = &ex.fields else {
             continue;
         };
-        // Validate, as validate_exception_info.
-        let comps: Vec<String> = match (fields, &ex.comps) {
+        // Read, as decode_exception_info_entry.
+        let empty = [
+            ("fields", has_empty(fields)),
+            ("comps", ex.comps.as_ref().is_some_and(has_empty)),
+            ("values", ex.values.iter().any(holds_empty)),
+        ];
+        if let Some((key, _)) = empty.into_iter().find(|(_, empty)| *empty) {
+            push(
+                key,
+                codes::FALCO_EXCEPTION,
+                Level::Error,
+                "Value must be non-empty".into(),
+            );
+            continue;
+        }
+        if matches!(fields, Strs::Many(fs) if fs.is_empty()) {
+            push(
+                "fields",
+                codes::FALCO_EXCEPTION,
+                Level::Error,
+                "Rule exception item must have fields property with a list of fields".into(),
+            );
+            continue;
+        }
+        // Validate, as validate_exception_info: an empty `comps` is an absent
+        // one (`entry::is_valid`).
+        let written = ex
+            .comps
+            .as_ref()
+            .filter(|comps| !matches!(comps, Strs::Many(cs) if cs.is_empty()));
+        let comps: Vec<String> = match (fields, written) {
             (Strs::Many(fs), None) => vec!["=".to_string(); fs.len()],
-            (Strs::Many(fs), Some(Strs::Many(cs))) => {
-                if fs.len() != cs.len() {
-                    push(
-                        "comps",
-                        codes::FALCO_EXCEPTION,
-                        Level::Error,
-                        "Fields and comps lists must have equal length".into(),
-                    );
-                    continue;
-                }
+            (Strs::Many(fs), Some(Strs::Many(cs))) if fs.len() == cs.len() => {
                 cs.iter().map(|c| normalize(c)).collect()
             }
-            (Strs::Many(_), Some(Strs::One(c))) => {
-                // Falco reads a scalar `comps` with list `fields` as one item.
-                vec![normalize(c)]
+            // One text is a list of none.
+            (Strs::Many(_), Some(_)) => {
+                push(
+                    "comps",
+                    codes::FALCO_EXCEPTION,
+                    Level::Error,
+                    "Fields and comps lists must have equal length".into(),
+                );
+                continue;
             }
             (Strs::One(_), None) => vec!["in".to_string()],
             (Strs::One(_), Some(Strs::Many(_))) => {
@@ -233,17 +296,6 @@ pub fn check(exceptions: &[Exception], ctx: &Context) -> Vec<ExceptionFinding> {
             Strs::Many(fs) => fs.iter().map(String::as_str).collect(),
             Strs::One(f) => vec![f.as_str()],
         };
-        if let Strs::Many(fs) = fields
-            && fs.len() != comps.len()
-        {
-            push(
-                "comps",
-                codes::FALCO_EXCEPTION,
-                Level::Error,
-                "Fields and comps lists must have equal length".into(),
-            );
-            continue;
-        }
         let mut bad = false;
         match fields {
             Strs::Many(_) => {
@@ -359,16 +411,7 @@ pub fn check(exceptions: &[Exception], ctx: &Context) -> Vec<ExceptionFinding> {
                         .zip(items)
                         .map(|((f, c), item)| {
                             let value = match item {
-                                Item::List(vs) => format!(
-                                    "({})",
-                                    vs.iter()
-                                        .map(|v| match v {
-                                            Item::Scalar(s) => quote_item(s),
-                                            Item::List(_) => String::new(),
-                                        })
-                                        .collect::<Vec<_>>()
-                                        .join(", ")
-                                ),
+                                Item::List(vs) => listing(vs),
                                 Item::Scalar(s) if is_list_op(c) => paren_item(s),
                                 Item::Scalar(s) => quote_item(s),
                             };
@@ -593,6 +636,150 @@ mod tests {
             )),
             [("values", codes::FALCO_EXCEPTION)]
         );
+    }
+
+    /// What Falco 0.45.2 answers (`falco -V`, 2026-12-26) for a rule with this
+    /// exception (#5458).
+    #[test]
+    #[expect(clippy::too_many_lines, reason = "one row for each answer of Falco")]
+    fn falco_reads_an_exceptions_parts_like_this() {
+        let one = |text: &str| Some(Strs::One(text.into()));
+        let list = |items: Vec<Item>| Item::List(items);
+        let two = || many(&["proc.name", "fd.name"]);
+        let name = || many(&["proc.name"]);
+        let row = || vec![Item::List(vec![s("a")])];
+        let rows = || vec![Item::List(vec![s("a"), s("b")])];
+        let refused = |key, message| Some((key, message));
+        let unequal = "Fields and comps lists must have equal length";
+        let empty = "Value must be non-empty";
+        let cases = [
+            (
+                "one text for two",
+                two(),
+                one("="),
+                rows(),
+                refused("comps", unequal),
+            ),
+            (
+                "one text for one",
+                name(),
+                one("="),
+                row(),
+                refused("comps", unequal),
+            ),
+            (
+                "one text, no values",
+                name(),
+                one("="),
+                vec![],
+                refused("comps", unequal),
+            ),
+            ("none for two", two(), many(&[]), rows(), None),
+            ("none for one", name(), many(&[]), row(), None),
+            (
+                "none for a single field",
+                one("proc.name"),
+                many(&[]),
+                vec![s("a")],
+                None,
+            ),
+            (
+                "a list for a single field",
+                one("proc.name"),
+                many(&["in"]),
+                vec![s("a")],
+                refused("comps", "Fields and comps must both be strings"),
+            ),
+            (
+                "no field",
+                many(&[]),
+                None,
+                vec![],
+                refused(
+                    "fields",
+                    "Rule exception item must have fields property with a list of fields",
+                ),
+            ),
+            (
+                "an empty field",
+                many(&[""]),
+                None,
+                row(),
+                refused("fields", empty),
+            ),
+            (
+                "an empty comparison",
+                name(),
+                one(""),
+                row(),
+                refused("comps", empty),
+            ),
+            (
+                "an empty value",
+                name(),
+                None,
+                vec![list(vec![s("")])],
+                refused("values", empty),
+            ),
+            (
+                "an empty single value",
+                one("proc.name"),
+                None,
+                vec![s(""), s("a")],
+                refused("values", empty),
+            ),
+            (
+                "an empty value in a list",
+                name(),
+                many(&["in"]),
+                vec![list(vec![list(vec![s(""), s("a")])])],
+                refused("values", empty),
+            ),
+            (
+                "a list first in a list",
+                name(),
+                many(&["in"]),
+                vec![list(vec![list(vec![list(vec![s("x")]), s("a")])])],
+                None,
+            ),
+            (
+                "two lists first in a list",
+                name(),
+                many(&["in"]),
+                vec![list(vec![list(vec![
+                    list(vec![s("x")]),
+                    list(vec![]),
+                    s("a"),
+                ])])],
+                None,
+            ),
+            (
+                "a list of no values",
+                name(),
+                many(&["in"]),
+                vec![list(vec![list(vec![])])],
+                None,
+            ),
+        ];
+        for (case, fields, comps, values, expected) in cases {
+            let ex = Exception {
+                name: "e".into(),
+                fields,
+                comps,
+                values,
+            };
+            let found = check(&[ex], &Context::default());
+            let found: Vec<_> = found.iter().map(|f| (f.key, f.message.as_str())).collect();
+            assert_eq!(found, Vec::from_iter(expected), "{case}");
+        }
+        // A list last in a list leaves a separator, and the text does not parse.
+        let ex = Exception {
+            name: "e".into(),
+            fields: name(),
+            comps: many(&["in"]),
+            values: vec![list(vec![list(vec![s("a"), list(vec![s("x")])])])],
+        };
+        assert_eq!(codes_of(ex), [("values", codes::FALCO_EXCEPTION)]);
     }
 
     /// #3493 (c), sysdig-1.1 1.7: an exception's values are written into the
