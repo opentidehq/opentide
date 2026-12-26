@@ -2,8 +2,10 @@
 //! names, column patterns, options, sort keys and typed columns.
 //!
 //! Ranks at one position, for the proof that the recursion ends: an assignment
-//! 24, one or an expression 25, what an item reads 26, an item 27, a list 28.
-//! A table of nodes holds a source (30), so its item is 40 and its function 39.
+//! 24, one or an expression (25, 0), what an item reads 26, an item 27, a list
+//! 28. A table of nodes holds a source (30), so its item is 40 and its
+//! function 39. A function between an item's and one or an expression takes
+//! (25, 1).
 
 use super::{
     graph::{graph_to_table_item, make_graph_node_table},
@@ -223,7 +225,7 @@ pub(super) fn table_call(p: &mut P<'_>, typeof_: bool) {
     ensures
         ready(*final(p)),
         reads(final(p)@, old(p)@, g::assignment_or_expr(old(p)@.toks, old(p)@.pos)),
-    decreases old(p)@.left(), 25nat,
+    decreases old(p)@.left(), 25nat, 0nat,
 )]
 pub(super) fn assignment_or_expr(p: &mut P<'_>) {
     proof! {
@@ -335,7 +337,7 @@ pub(super) fn refuse_unless_pattern(p: &mut P<'_>, place: Place) {
         r ==> p@.live(),
         p@.cut() || r == g::gluable(p@.toks, p@.pos),
 )]
-fn gluable(p: &P<'_>) -> bool {
+pub(super) fn gluable(p: &P<'_>) -> bool {
     matches!(p.current(), K::NUMBER | K::TIMESPAN | K::STAR) || p.name_at(0)
 }
 
@@ -881,7 +883,7 @@ pub(super) fn with_options(p: &mut P<'_>, names: &[&str]) {
 
 /// Whether `word` is one of `names`.
 #[verus_spec(r => ensures r == g::among(names@, word@))]
-fn listed(names: &[&str], word: &str) -> bool {
+pub(super) fn listed(names: &[&str], word: &str) -> bool {
     let mut i = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant

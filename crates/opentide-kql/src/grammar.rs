@@ -909,6 +909,15 @@ pub open spec fn type_word(t: Seq<Tok>, i: int) -> bool {
     on(t, i, K::DYNAMIC_KW) || scalar_type(text(t, i), false)
 }
 
+/// The type in `mv-expand x to typeof(t)`: any name, not only a type's.
+pub open spec fn typeof_name(t: Seq<Tok>, i: int) -> Option<int> {
+    if on(t, i, K::DYNAMIC_KW) || name(t, i) {
+        Some(i + 1)
+    } else {
+        None
+    }
+}
+
 /// What `typeof` takes, and the `)`: one type, the columns of a table with `*`
 /// among them, or nothing. Any name alone is a type to Kusto's parser.
 pub open spec fn types(t: Seq<Tok>, i: int) -> Option<int> {

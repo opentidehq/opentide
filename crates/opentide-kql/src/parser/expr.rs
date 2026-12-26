@@ -889,6 +889,13 @@ fn member_call(p: &mut P<'_>, member: CompletedMarker) -> CompletedMarker {
 }
 
 /// A name token of a graph edge, as a bare token (the edge's own `name`).
+#[verus_spec(
+    requires
+        ready(*old(p)),
+    ensures
+        ready(*final(p)),
+        passed(final(p)@, old(p)@),
+)]
 pub(super) fn name_ref_token(p: &mut P<'_>) {
     p.bump_any_name();
 }
@@ -1493,7 +1500,7 @@ spec fn items(t: Seq<Tok>, i: int, object: bool) -> Option<int> {
 }
 
 /// Whether an expression can start at `i`, but for a `*`.
-pub(super) open spec fn starts(t: Seq<Tok>, i: int) -> bool {
+pub(crate) open spec fn starts(t: Seq<Tok>, i: int) -> bool {
     g::on(t, i, K::BOOLEAN) || g::on(t, i, K::NULL_KW) || g::on(t, i, K::DYNAMIC_KW) || g::on(
         t,
         i,

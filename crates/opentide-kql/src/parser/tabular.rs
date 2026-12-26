@@ -667,6 +667,11 @@ pub(super) fn paren_tabular(p: &mut P<'_>) {
     ensures
         ready(*final(p)),
         reads(final(p)@, old(p)@, g::table_literal(old(p)@.toks, old(p)@.pos)),
+    decreases old(p)@.left(), if old(p)@.live() {
+        4nat
+    } else {
+        42nat
+    },
 )]
 pub(super) fn tabular_literal(p: &mut P<'_>) {
     proof! { reveal(g::table_literal); }

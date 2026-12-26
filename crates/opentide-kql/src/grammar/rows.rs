@@ -67,7 +67,8 @@ pub open spec fn project_rename_(t: Seq<Tok>, i: int) -> Option<int>
 }
 
 /// The operators that one function reads: `invoke`, `getschema`, `sample` and
-/// `consume`. `externaldata` starts a query, and is no operator.
+/// `consume`. `externaldata` starts a query, and is no operator. Each of the
+/// four rules is at this one's position, so it takes rank 27.
 #[verifier::opaque]
 pub open spec fn keyword_(t: Seq<Tok>, i: int) -> Option<int>
     decreases left(t, i), 28nat,

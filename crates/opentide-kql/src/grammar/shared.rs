@@ -2,8 +2,9 @@
 //! patterns, options, sort keys, typed columns and sub-queries.
 //!
 //! Ranks at one position, above the expressions': an assignment 23, one or
-//! an expression 24, what an item reads 25, an item 26, a list 27. A table of
-//! nodes holds a source, so its item is 40 and its own rule 39.
+//! an expression (24, 0), what an item reads 25, an item 26, a list 27. A
+//! table of nodes holds a source, so its item is 40 and its own rule 39. A
+//! rule between an item and one or an expression takes (24, 1).
 
 use super::*;
 use crate::parser::tabular::Item;
@@ -126,7 +127,7 @@ pub open spec fn assignment(t: Seq<Tok>, i: int) -> Option<int>
 /// `assignment | expr`: a name or a group that `=` follows is assigned to.
 #[verifier::opaque]
 pub open spec fn assignment_or_expr(t: Seq<Tok>, i: int) -> Option<int>
-    decreases left(t, i), 24nat,
+    decreases left(t, i), 24nat, 0nat,
 {
     if any_name(t, i) && on(t, past_name(t, i), K::EQ) || on(t, i, K::L_PAREN) && on(
         t,
