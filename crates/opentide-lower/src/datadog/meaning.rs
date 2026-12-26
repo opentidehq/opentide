@@ -1025,6 +1025,8 @@ pub ghost enum Reading {
     AsItIs,
     /// The bound as a text, which only a text compares with.
     Text,
+    /// Both as their texts.
+    AsText,
 }
 
 /// How a value stands to another: they compare where they are of one kind.
@@ -1046,6 +1048,15 @@ pub open spec fn stands_as_number(sign: Sign, a: Value, b: Value) -> bool {
     }
 }
 
+/// The same of the text a value has and a text: a value with no text stands in no
+/// way to it.
+pub open spec fn stands_as_text(sign: Sign, a: Value, b: Text) -> bool {
+    match as_text(a) {
+        Some(a) => stands(sign, Value::Str(a), Value::Str(b)),
+        None => false,
+    }
+}
+
 /// Whether one value is within one bound.
 pub open spec fn within(q: Asked, name: Text, bound: (Sign, Text), how: Reading, v: Value) -> bool {
     let (sign, text) = bound;
@@ -1055,6 +1066,7 @@ pub open spec fn within(q: Asked, name: Text, bound: (Sign, Text), how: Reading,
             Reading::Number => stands_as_number(sign, v, n),
             Reading::AsItIs => stands(sign, v, n),
             Reading::Text => stands(sign, v, Value::Str(text)),
+            Reading::AsText => stands_as_text(sign, v, text),
         },
         // "A search reads the unit" in that of the field's measure, which "nothing
         // in a query says", or the field has none. "A rule does not": there the
@@ -1068,6 +1080,7 @@ pub open spec fn within(q: Asked, name: Text, bound: (Sign, Text), how: Reading,
         },
         Operand::Other => match how {
             Reading::Number => stands_as_number(sign, v, Value::Str(text)),
+            Reading::AsText => stands_as_text(sign, v, text),
             _ => stands(sign, v, Value::Str(text)),
         },
     }
@@ -1077,8 +1090,11 @@ pub open spec fn within(q: Asked, name: Text, bound: (Sign, Text), how: Reading,
 pub open spec fn readings(q: Asked, name: Text, bounds: Seq<(Sign, Text)>) -> Seq<Reading> {
     if exists|i: int| 0 <= i < bounds.len() && operand((#[trigger] bounds[i]).1) is Other {
         // "Nothing says how a bound that is no number compares."
-        if other(q, "range_of_text"@) {
+        let nth = picks(q, open_name("range_of_text"@), 3);
+        if nth == 1 {
             seq![Reading::Number]
+        } else if nth == 2 {
+            seq![Reading::AsText]
         } else {
             seq![Reading::Text]
         }

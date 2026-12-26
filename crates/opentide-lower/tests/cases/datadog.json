@@ -3710,5 +3710,167 @@
   "ids": [
    "a"
   ]
+ },
+ {
+  "name": "a_bound_that_is_a_text_beside_texts_alone",
+  "query": "@port:<abc",
+  "covers": [
+   "operator::<"
+  ],
+  "says": "hand",
+  "source": "the profile's rows",
+  "events": [
+   {
+    "fields": {
+     "@port": 443
+    }
+   },
+   {
+    "fields": {
+     "@port": "443"
+    }
+   },
+   {
+    "fields": {
+     "@port": "zzz"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "b"
+  ],
+  "environment": {
+   "open": {
+    "datadog:range_of_text": 0
+   }
+  }
+ },
+ {
+  "name": "a_bound_that_is_a_text_read_as_a_number",
+  "query": "@port:<abc",
+  "covers": [
+   "operator::<"
+  ],
+  "says": "hand",
+  "source": "the profile's rows",
+  "events": [
+   {
+    "fields": {
+     "@port": 443
+    }
+   },
+   {
+    "fields": {
+     "@port": "443"
+    }
+   },
+   {
+    "fields": {
+     "@port": "zzz"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [],
+  "environment": {
+   "open": {
+    "datadog:range_of_text": 1
+   }
+  }
+ },
+ {
+  "name": "a_number_as_its_text_beside_a_bound_that_is_a_text",
+  "query": "@port:<abc",
+  "covers": [
+   "operator::<"
+  ],
+  "says": "hand",
+  "source": "vectordotdev/vrl, src/stdlib/match_datadog_query.rs, compare: a bound that is a text is compared with the text of every value",
+  "events": [
+   {
+    "fields": {
+     "@port": 443
+    }
+   },
+   {
+    "fields": {
+     "@port": "443"
+    }
+   },
+   {
+    "fields": {
+     "@port": "zzz"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a",
+   "b"
+  ],
+  "environment": {
+   "open": {
+    "datadog:range_of_text": 2
+   }
+  }
+ },
+ {
+  "name": "a_number_bound_as_its_text_beside_one_that_is_a_text",
+  "query": "@port:[5 TO abc]",
+  "covers": [
+   "syntax::range"
+  ],
+  "says": "hand",
+  "source": "vectordotdev/vrl, src/stdlib/match_datadog_query.rs, compare: a bound that is a text is compared with the text of every value",
+  "events": [
+   {
+    "fields": {
+     "@port": 7
+    }
+   },
+   {
+    "fields": {
+     "@port": "7"
+    }
+   },
+   {
+    "fields": {
+     "@port": 1000
+    }
+   },
+   {
+    "fields": {
+     "@port": [
+      1,
+      9
+     ]
+    }
+   },
+   {
+    "fields": {
+     "@port": true
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a",
+   "b",
+   "d"
+  ],
+  "environment": {
+   "open": {
+    "datadog:range_of_text": 2
+   }
+  }
  }
 ]

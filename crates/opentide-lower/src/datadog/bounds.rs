@@ -29,7 +29,7 @@ use super::meaning::{
     value_of, within,
 };
 use super::number::{self, Operand};
-use super::place::{Lower, several, unknown_of};
+use super::place::{Lower, several, unknown, unknown_of};
 #[cfg(verus_keep_ghost)]
 use super::place::{each_when, formals};
 #[cfg(verus_keep_ghost)]
@@ -78,14 +78,17 @@ pub open spec fn views(of: Seq<Bound>) -> Seq<(Sign, Text)> {
     of.map_values(|one: Bound| (one.sign, one.text@))
 }
 
-/// How a value stands to another, as numbers or as they are.
-spec fn so(sign: Sign, number: bool, a: Value, b: Value) -> bool {
+/// How a value stands to another, as what both are read as.
+spec fn so(sign: Sign, sides: Sides, a: Value, b: Value) -> bool {
     &&& there(one(a))
     &&& there(b)
-    &&& if number {
-        meaning::stands_as_number(sign, one(a), b)
-    } else {
-        meaning::stands(sign, one(a), b)
+    &&& match sides {
+        Sides::Numbers => meaning::stands_as_number(sign, one(a), b),
+        Sides::AsTheyAre => meaning::stands(sign, one(a), b),
+        Sides::Texts => match (formal::as_text(one(a)), formal::as_text(b)) {
+            (Some(x), Some(y)) => meaning::stands(sign, Value::Str(x), Value::Str(y)),
+            _ => false,
+        },
     }
 }
 
@@ -99,12 +102,12 @@ spec fn is_sign(sign: Sign, op: means::Op) -> bool {
     }
 }
 
-/// What both sides are read as.
-spec fn to(number: bool) -> Option<As> {
-    if number {
-        Some(As::Number)
-    } else {
-        None
+/// What a test converts both sides to.
+spec fn to(sides: Sides) -> Option<As> {
+    match sides {
+        Sides::Numbers => Some(As::Number),
+        Sides::Texts => Some(As::Str),
+        Sides::AsTheyAre => None,
     }
 }
 
@@ -122,21 +125,21 @@ proof fn lemma_so(
     own: Map<Text, Text>,
     p: means::Test,
     sign: Sign,
-    number: bool,
+    sides: Sides,
     a: Value,
     b: Value,
 )
     requires
         is_sign(sign, p.op),
         p.case == means::Choice::Set(Case::Exact),
-        p.convert == match to(number) {
+        p.convert == match to(sides) {
             Some(to) => Some(means::Choice::Set(to)),
             None => None,
         },
         one(b) == b,
         !(b is List),
     ensures
-        compare(e, own, p, a, b) is True == so(sign, number, a, b),
+        compare(e, own, p, a, b) is True == so(sign, sides, a, b),
 {
     hide(opentide_semantics::test::in_network);
     hide(opentide_semantics::number::number);
@@ -151,17 +154,26 @@ proof fn lemma_so(
     if there(x) && there(b) {
         lemma_as_number(x);
         lemma_as_number(b);
-        let both = opentide_semantics::test::converted(to(number), x, b);
-        if number {
-            assert(both == match (
-                opentide_semantics::test::as_number(x),
-                opentide_semantics::test::as_number(b),
-            ) {
-                (Some(x), Some(y)) => Some((x, y)),
-                _ => None,
-            });
-        } else {
-            assert(both == Some((x, b)));
+        let both = opentide_semantics::test::converted(to(sides), x, b);
+        match sides {
+            Sides::Numbers => {
+                assert(both == match (
+                    opentide_semantics::test::as_number(x),
+                    opentide_semantics::test::as_number(b),
+                ) {
+                    (Some(x), Some(y)) => Some((x, y)),
+                    _ => None,
+                });
+            },
+            Sides::Texts => {
+                assert(both == match (formal::as_text(x), formal::as_text(b)) {
+                    (Some(x), Some(y)) => Some((Value::Str(x), Value::Str(y))),
+                    _ => None,
+                });
+            },
+            Sides::AsTheyAre => {
+                assert(both == Some((x, b)));
+            },
         }
     }
 }
@@ -190,7 +202,7 @@ impl Lower<'_, '_> {
         ensures
             forall|q: Asked, w: World, s: Scope, v: Value, b: Value| #![trigger self.fits(q, w, s), worth(w, of, s, v), worth(w, than, s, b)]
                 self.fits(q, w, s) && worth(w, of, s, v) && worth(w, than, s, b) && one(b) == b && !(b is List) ==>
-                    true_when(w, r, s, if alone { so(sign, number, v, b) } else { exists|i: int| 0 <= i < listed(one(v)).len() && so(sign, number, #[trigger] listed(one(v))[i], b) }),
+                    true_when(w, r, s, if alone { so(sign, sides, v, b) } else { exists|i: int| 0 <= i < listed(one(v)).len() && so(sign, sides, #[trigger] listed(one(v))[i], b) }),
     )]
     fn stands(
         &self,
@@ -198,7 +210,7 @@ impl Lower<'_, '_> {
         alone: bool,
         sign: Sign,
         than: Term,
-        number: bool,
+        sides: Sides,
         at: ByteSpan,
     ) -> Predicate {
         let op = op_of(sign);
@@ -208,7 +220,7 @@ impl Lower<'_, '_> {
             let how = How {
                 all: false,
                 every: None,
-                converted: if number { Some(As::Number) } else { None },
+                converted: sides.converted(),
                 negated: false,
                 missing: Truth::False,
             };
@@ -217,8 +229,8 @@ impl Lower<'_, '_> {
             proof! {
                 assert forall|q: Asked, w: World, s: Scope, v: Value, b: Value| #![trigger self.fits(q, w, s), worth(w, of, s, v), worth(w, than, s, b)]
                     self.fits(q, w, s) && worth(w, of, s, v) && worth(w, than, s, b) && one(b) == b && !(b is List) implies
-                        true_when(w, r, s, exists|i: int| 0 <= i < listed(one(v)).len() && so(sign, number, #[trigger] listed(one(v))[i], b)) by {
-                    let hold = exists|i: int| 0 <= i < listed(one(v)).len() && so(sign, number, #[trigger] listed(one(v))[i], b);
+                        true_when(w, r, s, exists|i: int| 0 <= i < listed(one(v)).len() && so(sign, sides, #[trigger] listed(one(v))[i], b)) by {
+                    let hold = exists|i: int| 0 <= i < listed(one(v)).len() && so(sign, sides, #[trigger] listed(one(v))[i], b);
                     assert forall|p: means::Predicate| #[trigger] says(r.formal(), p) implies tells(w, p, s, hold) by {
                         assert(says(made.formal(), p));
                         let vs = seq![b];
@@ -226,7 +238,7 @@ impl Lower<'_, '_> {
                         assert forall|i: int| 0 <= i < given.len() implies worth(w, #[trigger] given[i], s, vs[i]) by {}
                         lemma_made_so_tells(w, p, of, asked, given, how, s, v, vs);
                         let t = p->Test_0;
-                        lemma_passes_so(w.env, w.module.tokenizers, t.op, sign, number, how, v, b, vs);
+                        lemma_passes_so(w.env, w.module.tokenizers, t.op, sign, sides, how, v, b, vs);
                     }
                 }
             }
@@ -234,10 +246,9 @@ impl Lower<'_, '_> {
         }
         let first = Predicate::test(of, op, values, Truth::False);
         proof_decl! { let ghost start = first.formal(); }
-        let second = if number {
-            first.converted(As::Number)
-        } else {
-            first
+        let second = match sides.converted() {
+            Some(to) => first.converted(to),
+            None => first,
         };
         proof_decl! { let ghost then = second.formal(); }
         let made = second.elements(Elements::Whole);
@@ -245,13 +256,13 @@ impl Lower<'_, '_> {
         proof! {
             assert forall|q: Asked, w: World, s: Scope, v: Value, b: Value| #![trigger self.fits(q, w, s), worth(w, of, s, v), worth(w, than, s, b)]
                 self.fits(q, w, s) && worth(w, of, s, v) && worth(w, than, s, b) && one(b) == b && !(b is List) implies
-                    true_when(w, r, s, so(sign, number, v, b)) by {
-                assert forall|p: means::Predicate| #[trigger] says(r.formal(), p) implies tells(w, p, s, so(sign, number, v, b)) by {
+                    true_when(w, r, s, so(sign, sides, v, b)) by {
+                assert forall|p: means::Predicate| #[trigger] says(r.formal(), p) implies tells(w, p, s, so(sign, sides, v, b)) by {
                     assert(says(made.formal(), p));
                     assert(given =~= seq![than]);
-                    lemma_alone(start, then, made.formal(), of, asked, given, number, p);
+                    lemma_alone(start, then, made.formal(), of, asked, given, sides, p);
                     let t = p->Test_0;
-                    lemma_alone_tells(w, t, s, sign, number, v, b);
+                    lemma_alone_tells(w, t, s, sign, sides, v, b);
                 }
             }
         }
@@ -267,7 +278,7 @@ proof fn lemma_passes_so(
     own: Map<Text, Text>,
     op: means::Op,
     sign: Sign,
-    number: bool,
+    sides: Sides,
     how: How,
     v: Value,
     b: Value,
@@ -281,43 +292,43 @@ proof fn lemma_passes_so(
         how == (How {
             all: false,
             every: None,
-            converted: to(number),
+            converted: to(sides),
             negated: false,
             missing: Truth::False,
         }),
     ensures
         passes(e, own, op, Case::Exact, how, v, given) == exists|i: int|
-            0 <= i < listed(one(v)).len() && so(sign, number, #[trigger] listed(one(v))[i], b),
+            0 <= i < listed(one(v)).len() && so(sign, sides, #[trigger] listed(one(v))[i], b),
 {
     hide(compare);
     lemma_compared(given);
     let of = listed(one(v));
-    let p = asking(op, Case::Exact, to(number));
+    let p = asking(op, Case::Exact, to(sides));
     assert forall|i: int| 0 <= i < of.len() implies beside(
         e,
         own,
         op,
         Case::Exact,
-        to(number),
+        to(sides),
         #[trigger] of[i],
         given,
         true,
         false,
-    ) == so(sign, number, of[i], b) by {
-        lemma_so(e, own, p, sign, number, of[i], b);
-        assert(decided(e, own, op, Case::Exact, to(number), of[i], given[0], true) == so(
+    ) == so(sign, sides, of[i], b) by {
+        lemma_so(e, own, p, sign, sides, of[i], b);
+        assert(decided(e, own, op, Case::Exact, to(sides), of[i], given[0], true) == so(
             sign,
-            number,
+            sides,
             of[i],
             b,
         ));
     }
     if one(v) is Missing {
-        assert(!so(sign, number, of[0], b));
+        assert(!so(sign, sides, of[0], b));
     }
-    if exists|i: int| 0 <= i < of.len() && so(sign, number, #[trigger] of[i], b) {
-        let i = choose|i: int| 0 <= i < of.len() && so(sign, number, #[trigger] of[i], b);
-        assert(beside(e, own, op, Case::Exact, to(number), of[i], given, true, false));
+    if exists|i: int| 0 <= i < of.len() && so(sign, sides, #[trigger] of[i], b) {
+        let i = choose|i: int| 0 <= i < of.len() && so(sign, sides, #[trigger] of[i], b);
+        assert(beside(e, own, op, Case::Exact, to(sides), of[i], given, true, false));
     }
 }
 
@@ -329,15 +340,14 @@ proof fn lemma_alone(
     of: Term,
     op: Op,
     given: Seq<Term>,
-    number: bool,
+    sides: Sides,
     p: means::Predicate,
 )
     requires
         compares(first, of.formal(), op, each_json(given), Truth::False.formal()),
-        if number {
-            put_in(first, "as"@, As::Number.formal(), second)
-        } else {
-            second == first
+        match to(sides) {
+            Some(to) => put_in(first, "as"@, to.formal(), second),
+            None => second == first,
         },
         put_in(second, "elements"@, Elements::Whole.formal(), r),
         says(r, p),
@@ -345,7 +355,7 @@ proof fn lemma_alone(
     ensures
         p matches means::Predicate::Test(t) && says_term(of.formal(), t.test) && t.values.len() == 1
             && says_term(given[0].formal(), t.values[0]) && crate::made::op_says(op, t.op)
-            && crate::made::case_says(op, t.case) && is_alone(t, number),
+            && crate::made::case_says(op, t.case) && is_alone(t, sides),
 {
     letters!["match" "as" "elements" "negated" "both_missing" "from" "at" "via" "written" "test" "op" "values" "missing" "case"
         "wildcards" "dialect" "flags" "span" "tokenizer" "part"];
@@ -354,17 +364,18 @@ proof fn lemma_alone(
     Truth::False.lemma_reads();
     Elements::Whole.lemma_reads();
     As::Number.lemma_reads();
+    As::Str.lemma_reads();
     assert(each_json(given)->List_0[0] == given[0].formal());
 }
 
 /// Whether a test takes a value as it is, a list too.
-spec fn is_alone(t: means::Test, number: bool) -> bool {
+spec fn is_alone(t: means::Test, sides: Sides) -> bool {
     &&& t.matches == means::Choice::Set(crate::words::Quantor::Any)
     &&& t.elements == means::Choice::Set(Elements::Whole)
     &&& t.negated == means::Choice::Set(false)
     &&& t.missing == means::Choice::Set(Truth::False)
     &&& t.both_missing == means::Choice::Set(Truth::False)
-    &&& t.convert == match to(number) {
+    &&& t.convert == match to(sides) {
         Some(to) => Some(means::Choice::Set(to)),
         None => None,
     }
@@ -403,12 +414,12 @@ proof fn lemma_alone_tells(
     t: means::Test,
     at: Scope,
     sign: Sign,
-    number: bool,
+    sides: Sides,
     v: Value,
     b: Value,
 )
     requires
-        is_alone(t, number),
+        is_alone(t, sides),
         is_sign(sign, t.op),
         t.case == means::Choice::Set(Case::Exact),
         t.values.len() == 1,
@@ -417,17 +428,17 @@ proof fn lemma_alone_tells(
         one(b) == b,
         !(b is List),
     ensures
-        tells(w, means::Predicate::Test(t), at, so(sign, number, v, b)),
+        tells(w, means::Predicate::Test(t), at, so(sign, sides, v, b)),
 {
     hide(compare);
     let p = means::Predicate::Test(t);
     let (e, own) = (w.env, w.module.tokenizers);
-    lemma_so(e, own, t, sign, number, one(v), b);
+    lemma_so(e, own, t, sign, sides, one(v), b);
     opentide_semantics::value::lemma_one_is_settled(v);
     reveal(tells);
     reveal(gives);
     assert forall|here: Scope| #[trigger] alike(here, at) implies (pred(w, p, here) matches Ok(u)
-        && (u is True <==> so(sign, number, v, b))) by {
+        && (u is True <==> so(sign, sides, v, b))) by {
         lemma_pred(w, p, here);
         assert(alike(here.part(0), at));
         assert(alike(here.part(1), at));
@@ -444,6 +455,35 @@ proof fn lemma_alone_tells(
 }
 
 } // verus!
+/// What a test converts its two sides to.
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
+#[derive(Clone, Copy)]
+enum Sides {
+    /// Nothing: they are compared as they are.
+    AsTheyAre,
+    /// Numbers.
+    Numbers,
+    /// Texts.
+    Texts,
+}
+
+#[verus_verify]
+impl Sides {
+    /// The word of the test.
+    #[verus_spec(r =>
+        ensures
+            r == to(self),
+    )]
+    const fn converted(self) -> Option<As> {
+        match self {
+            Self::AsTheyAre => None,
+            Self::Numbers => Some(As::Number),
+            Self::Texts => Some(As::Str),
+        }
+    }
+}
+
 /// How the two sides of a comparison are read.
 #[verus_verify]
 #[cfg_attr(verus_keep_ghost, verifier::external_derive)]
@@ -455,6 +495,8 @@ pub enum Reads {
     AsItIs,
     /// The bound as a text, which only a text compares with.
     Text,
+    /// Both as their texts.
+    AsText,
 }
 
 verus! {
@@ -466,6 +508,7 @@ impl Reads {
             Self::Number => Reading::Number,
             Self::AsItIs => Reading::AsItIs,
             Self::Text => Reading::Text,
+            Self::AsText => Reading::AsText,
         }
     }
 }
@@ -500,6 +543,23 @@ pub open spec fn column_within(q: Asked, name: Text, bounds: Seq<(Sign, Text)>) 
         )
 }
 
+/// The same where one of the bounds is no number.
+spec fn of_texts(q: Asked, name: Text, bounds: Seq<(Sign, Text)>) -> bool {
+    let nth = picks(q, open_name("range_of_text"@), 3);
+    read_within(
+        q,
+        name,
+        bounds,
+        if nth == 1 {
+            Reading::Number
+        } else if nth == 2 {
+            Reading::AsText
+        } else {
+            Reading::Text
+        },
+    )
+}
+
 /// The same as the facet of a field has it.
 spec fn faceted(q: Asked, name: Text, bounds: Seq<(Sign, Text)>) -> bool {
     let nth = picks(q, field_name("facet_type"@, name), 3);
@@ -523,15 +583,21 @@ spec fn is_plain(v: Value) -> bool {
 /// What a bound is as a value.
 spec fn beside_of(q: Asked, name: Text, text: Text, how: Reading) -> Value {
     match meaning::operand(text) {
-        meaning::Operand::Number(n) if !(how is Text) => n,
+        meaning::Operand::Number(n) if !(how is Text || how is AsText) => n,
         meaning::Operand::Duration(n, unit) if q.surface is Search => measured(q, name, n, unit),
         _ => Value::Str(text),
     }
 }
 
-/// Whether both sides are read as numbers.
-spec fn as_numbers(text: Text, how: Reading) -> bool {
-    meaning::operand(text) is Duration || how is Number
+/// What the test of a bound converts to in a reading.
+spec fn sides_of(text: Text, how: Reading) -> Sides {
+    if meaning::operand(text) is Duration || how is Number {
+        Sides::Numbers
+    } else if how is AsText {
+        Sides::Texts
+    } else {
+        Sides::AsTheyAre
+    }
 }
 
 /// How a value stands to it is whether the bound holds it.
@@ -542,17 +608,17 @@ proof fn lemma_beside(
     how: Reading,
     v: Value,
     b: Value,
-    number: bool,
+    sides: Sides,
 )
     requires
         b == beside_of(q, name, own.1, how),
         is_plain(b),
-        number == as_numbers(own.1, how),
+        sides == sides_of(own.1, how),
     ensures
-        forall|x: Value| #[trigger] so(own.0, number, x, b) == within(q, name, own, how, x),
+        forall|x: Value| #[trigger] so(own.0, sides, x, b) == within(q, name, own, how, x),
 {
     hide(meaning::operand);
-    assert forall|x: Value| #[trigger] so(own.0, number, x, b) == within(q, name, own, how, x) by {
+    assert forall|x: Value| #[trigger] so(own.0, sides, x, b) == within(q, name, own, how, x) by {
         opentide_semantics::value::lemma_one_is_settled(x);
     }
 }
@@ -757,26 +823,27 @@ impl Lower<'_, '_> {
     ) -> Predicate {
         let operand = number::operand(&bound.text);
         proof! { lemma_unit(bound.text@, 0); }
-        let as_number = matches!(how, Reads::Number);
-        let (value, number) = match operand {
-            Operand::Number(n) => {
-                if matches!(how, Reads::Text) {
-                    (text_term(&bound.text), false)
-                } else {
-                    (number_term(n), as_number)
-                }
-            }
+        let as_they_are = match how {
+            Reads::Number => Sides::Numbers,
+            Reads::AsText => Sides::Texts,
+            Reads::AsItIs | Reads::Text => Sides::AsTheyAre,
+        };
+        let (value, sides) = match operand {
+            Operand::Number(n) => match how {
+                Reads::Text | Reads::AsText => (text_term(&bound.text), as_they_are),
+                Reads::Number | Reads::AsItIs => (number_term(n), as_they_are),
+            },
             // A time unit is read in a search, in the unit of the measure, and
             // matches nothing in a rule: there the text is no number.
             Operand::Duration(n, unit) => match self.surface {
-                Surface::Rule => (text_term(&bound.text), true),
-                Surface::Search => (self.measured(name, n, unit, bound.at), true),
+                Surface::Rule => (text_term(&bound.text), Sides::Numbers),
+                Surface::Search => (self.measured(name, n, unit, bound.at), Sides::Numbers),
             },
-            Operand::Other => (text_term(&bound.text), as_number),
+            Operand::Other => (text_term(&bound.text), as_they_are),
         };
         proof_decl! { let ghost bare = value; }
         let value = self.placed(value, bound.at);
-        let r = self.stands(of, alone, bound.sign, value, number, at);
+        let r = self.stands(of, alone, bound.sign, value, sides, at);
         proof! {
             let own = (bound.sign, bound.text@);
             assert forall|q: Asked, w: World, s: Scope, v: Value| #![trigger self.fits(q, w, s), worth(w, of, s, v)]
@@ -785,7 +852,7 @@ impl Lower<'_, '_> {
                 let b = beside_of(q, name@, bound.text@, how.means());
                 assert(worth(w, bare, s, b));
                 assert(worth(w, value, s, b));
-                lemma_beside(q, name@, own, how.means(), v, b, number);
+                lemma_beside(q, name@, own, how.means(), v, b, sides);
             }
         }
         r
@@ -877,12 +944,11 @@ impl Lower<'_, '_> {
     fn column_within(&self, name: &str, bounds: &[Bound], at: ByteSpan) -> Predicate {
         let (text, number) = kinds(bounds);
         if text {
-            let as_text = self.within_all(name, bounds, Reads::Text, at);
-            let as_number = self.within_all(name, bounds, Reads::Number, at);
-            let r = self.either("range_of_text", as_text, as_number, at);
+            let r = self.by_range_of_text(name, bounds, at);
             proof! {
                 assert forall|q: Asked, w: World, s: Scope| #[trigger] self.fits(q, w, s) implies true_when(w, r, s, column_within(q, name@, views(bounds@))) by {
                     lemma_readings(q, name@, views(bounds@));
+                    assert(true_when(w, r, s, of_texts(q, name@, views(bounds@))));
                 }
             }
             return r;
@@ -901,6 +967,33 @@ impl Lower<'_, '_> {
             assert forall|q: Asked, w: World, s: Scope| #[trigger] self.fits(q, w, s) implies true_when(w, r, s, column_within(q, name@, views(bounds@))) by {
                 lemma_readings(q, name@, views(bounds@));
                 assert(true_when(w, r, s, faceted(q, name@, views(bounds@))));
+            }
+        }
+        r
+    }
+
+    /// A column within bounds of which one is no number.
+    #[verus_spec(r =>
+        requires
+            bounds.len() > 0,
+        ensures
+            forall|q: Asked, w: World, s: Scope| #[trigger] self.fits(q, w, s) ==> true_when(w, r, s, of_texts(q, name@, views(bounds@))),
+    )]
+    fn by_range_of_text(&self, name: &str, bounds: &[Bound], at: ByteSpan) -> Predicate {
+        // Nothing says how such a bound compares.
+        let why = unknown("range_of_text");
+        let as_text = self.within_all(name, bounds, Reads::Text, at);
+        let as_number = self.within_all(name, bounds, Reads::Number, at);
+        let each_as_text = self.within_all(name, bounds, Reads::AsText, at);
+        let all = vec![as_text, as_number, each_as_text];
+        proof_decl! { let ghost given = all@; }
+        let r = self.one_of(&why, all, at);
+        proof! {
+            assert forall|q: Asked, w: World, s: Scope| #[trigger] self.fits(q, w, s) implies true_when(w, r, s, of_texts(q, name@, views(bounds@))) by {
+                let b = views(bounds@);
+                let hold = seq![read_within(q, name@, b, Reading::Text), read_within(q, name@, b, Reading::Number), read_within(q, name@, b, Reading::AsText)];
+                assert(given =~= seq![as_text, as_number, each_as_text]);
+                assert(each_when(w, given, s, hold));
             }
         }
         r
