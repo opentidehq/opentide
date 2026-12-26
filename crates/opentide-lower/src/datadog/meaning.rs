@@ -548,7 +548,7 @@ pub open spec fn words_in(s: Text) -> Seq<Text> {
 }
 
 /// Whether a character of a term is a letter, a mark, a digit or `_`, as
-/// [`word`] has it. A wildcard stands for a letter or a digit.
+/// [`word`] has it. A wildcard stays in the word that it touches.
 pub open spec fn in_word(of: Letter) -> bool {
     match of {
         Letter::Quote => false,
@@ -560,11 +560,11 @@ pub open spec fn in_word(of: Letter) -> bool {
     }
 }
 
-/// Whether it is a letter or a mark, or a wildcard.
+/// Whether it is a letter or a mark for certain. What a wildcard stands for
+/// may or may not be one, so it joins nothing for certain.
 pub open spec fn is_letter(of: Letter) -> bool {
     match of {
-        Letter::Quote => false,
-        Letter::Plain('*') | Letter::Plain('?') => true,
+        Letter::Quote | Letter::Plain('*') | Letter::Plain('?') => false,
         Letter::Escaped(c) | Letter::Quoted(c) | Letter::Plain(c) => {
             let kind = category(c).0;
             kind == 'L' || kind == 'M'
@@ -572,12 +572,10 @@ pub open spec fn is_letter(of: Letter) -> bool {
     }
 }
 
-/// Whether it is a decimal digit, or a wildcard: `192.168.*` is one word, as
-/// `192.168.1.1` is.
+/// Whether it is a decimal digit for certain. A wildcard is none.
 pub open spec fn is_digit(of: Letter) -> bool {
     match of {
-        Letter::Quote => false,
-        Letter::Plain('*') | Letter::Plain('?') => true,
+        Letter::Quote | Letter::Plain('*') | Letter::Plain('?') => false,
         Letter::Escaped(c) | Letter::Quoted(c) | Letter::Plain(c) => category(c) == ('N', 'd'),
     }
 }
@@ -785,10 +783,10 @@ pub open spec fn has_pattern(q: Asked, of: Searched, term: Seq<Letter>) -> bool 
         } else if forall|i: int| 0 <= i < parts.len() ==> one_word(#[trigger] parts[i]) {
             in_a_row(q, of, parts, case)
         } else {
-            // "It may be a pattern of one word, which then finds nothing, or be cut
-            // into words that follow each other, as the page says of a query, or
-            // match across the message, or ask for those words wherever they are in
-            // one attribute, or each in any attribute that is searched."
+            // "It may be a pattern of one word, or be cut into words that follow each
+            // other, as the page says of a query, or match across the message, or
+            // ask for those words wherever they are in one attribute, or each in any
+            // attribute that is searched."
             let cut = begun(ended(all_words(parts)));
             let nth = picks(q, open_name("wildcard_separators"@), 5);
             if nth == 0 || (nth != 2 && cut.len() == 0) {
@@ -1035,6 +1033,10 @@ pub ghost enum Leaf {
 
 /// Which one a term is. A list of tags holds `key:value`. `negated` says whether a
 /// negation stands before the term, inside the field's parentheses.
+///
+/// It looks at the letters as written, before the quotes are settled. So a gap is
+/// known: in `*:a**"b&&c"`, where the quotes may be characters and the `&&` then
+/// stands beside `**`, the term is no box, under `*:` as under `message:`.
 pub open spec fn leaf(field: Option<Text>, term: Seq<Letter>, negated: bool) -> Leaf {
     if starred(term) {
         Leaf::Presence

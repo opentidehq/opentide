@@ -54,7 +54,7 @@ source = 'https://docs.datadoghq.com/security/cloud_siem/detect_and_monitor/cust
 
 [[answer]]
 to = 'words'
-says = 'Free text is split into words at Unicode word boundaries and matches whole words: `hello` matches `Hello, world!`, `"hello world"` matches `hello-world`, `my.friend` is one word. `*:`, and `message:` where it searches words, read a term the same way. `a&&b` in free text finds both words in any order, as measured; whether each side is a search by itself is open, and so is what `&&` does in a value of `*:` or `message:`. Whether the words of a term such as `hello-world` must stand next to each other, or in one attribute, is open; words that escaped spaces join stand next to each other.'
+says = 'Free text is split into words at Unicode word boundaries and matches whole words: `hello` matches `Hello, world!`, `"hello world"` matches `hello-world`, `my.friend` is one word. `*:`, and `message:` where it searches words, read a term the same way. `a&&b` in free text finds both words in any order, as measured; whether each side is a search by itself is open, and so is what `&&` does in a value of `*:` or `message:`. Whether the words of a term such as `hello-world` must stand next to each other, or in one attribute, is open; words that escaped spaces join stand next to each other. A wildcard term with a separator, also right beside a wildcard as in `version.*`, is open too.'
 status = 'documented'
 source = 'https://docs.datadoghq.com/logs/explorer/search_syntax/'
 
@@ -106,7 +106,7 @@ reason = '`**` matches across words. Nothing says whether what it matches starts
 
 [[open]]
 name = 'wildcard_separators'
-reason = 'A wildcard term that holds a separator of words may be a pattern of one word, which then finds nothing, or be cut into words that follow each other, as the page says of a query, or match across the message, or ask for those words wherever they are in one attribute, or each in any attribute that is searched.'
+reason = 'A wildcard term that holds a separator of words, also right beside a wildcard, may be a pattern of one word, or be cut into words that follow each other, as the page says of a query, or match across the message, or ask for those words wherever they are in one attribute, or each in any attribute that is searched.'
 
 [[open]]
 name = 'tag_case'
@@ -363,7 +363,7 @@ source = 'https://docs.datadoghq.com/logs/explorer/search_syntax/'
 [[row]]
 of = 'text'
 names = ['wildcard']
-code = 'A pattern of one word matches a word of the message; escaped spaces join words that follow each other. A wildcard may stand for a letter or a digit, so `192.168.*` is one word as `192.168.1.1` is. What a pattern with another separator in it matches is open.'
+code = 'A pattern of one word matches a word of the message; escaped spaces join words that follow each other. A wildcard stays in the word that it touches. What it stands for may or may not join a separator beside it, so what `192.168.*` or `*.exe` matches is open, as it is for any other separator.'
 status = 'documented'
 source = 'https://docs.datadoghq.com/logs/explorer/search_syntax/'
 
@@ -405,7 +405,7 @@ source = 'crates/testdata/oracles/datadog/expected.tsv'
 [[row]]
 of = 'operator'
 names = ['&&']
-code = '`all` when it stands alone; glued between free words, both words: whether each side is a search by itself, or both are in one attribute, is open. So is whether it does the same in a value of `*:` or `message:`, or separates words there. A box where words are searched and the term has `**` or `?`, a negation before it (`-a&&b`, `a!b&&c`), or a `-`, a `+` or an escaped space that touches it: no page says what those find.'
+code = '`all` when it stands alone; glued between free words, both words: whether each side is a search by itself, or both are in one attribute, is open. So is whether it does the same in a value of `*:` or `message:`, or separates words there. A box where words are searched (under `*:` and `message:`, only where the `&&` is written outside quotes) and the term has `**` or `?`, a negation before it (`-a&&b`, `a!b&&c`), or a `-`, a `+` or an escaped space that touches it: no page says what those find.'
 status = 'measured'
 source = 'crates/testdata/oracles/datadog/expected.tsv'
 

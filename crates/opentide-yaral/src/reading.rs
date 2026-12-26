@@ -1133,20 +1133,19 @@ fn seconds_of(written: &str) -> Option<i64> {
 }
 
 /// The seconds of a window written with a word (`1 hour`, `day`): `count` of
-/// them, or one where none is written.
+/// them, or one where none is written. The words are those of Google's pages
+/// that [`crate::diagnostics`] takes too. A month is one of them and has no
+/// length here: no page gives it one.
 // unproved(pending #5246)
 fn unit_seconds(word: &str, count: Option<&str>) -> Option<i64> {
     let word = word.to_ascii_lowercase();
-    let word = word.trim_end_matches('s');
-    let unit: i64 = if word == "second" {
-        1
-    } else if word == "minute" || word == "m" {
+    let unit: i64 = if word == "m" || word == "minute" || word == "minutes" {
         60
-    } else if word == "hour" || word == "h" {
+    } else if word == "h" || word == "hour" || word == "hours" {
         3_600
-    } else if word == "day" || word == "d" {
+    } else if word == "d" || word == "day" || word == "days" {
         86_400
-    } else if word == "week" || word == "w" {
+    } else if word == "w" || word == "week" || word == "weeks" {
         604_800
     } else {
         return None;
@@ -1883,9 +1882,8 @@ mod tests {
     #[test]
     fn a_unit_word_is_its_seconds() {
         for (word, count, is) in [
-            ("second", None, Some(1)),
-            ("Seconds", Some("3"), Some(3)),
             ("minute", Some("3"), Some(180)),
+            ("MINUTES", Some("3"), Some(180)),
             ("m", Some("3"), Some(180)),
             ("hour", Some("2"), Some(7_200)),
             ("h", None, Some(3_600)),
@@ -1893,7 +1891,17 @@ mod tests {
             ("d", None, Some(86_400)),
             ("week", Some("1"), Some(604_800)),
             ("w", Some("2"), Some(1_209_600)),
+            // No plural of a letter, and no seconds.
+            ("ms", Some("1"), None),
+            ("hs", Some("1"), None),
+            ("ds", None, None),
+            ("ws", None, None),
             ("s", None, None),
+            ("second", None, None),
+            ("seconds", Some("3"), None),
+            ("dayss", None, None),
+            ("month", None, None),
+            ("mo", Some("1"), None),
             ("year", None, None),
             ("day", Some("x"), None),
             ("week", Some("9223372036854775807"), None),

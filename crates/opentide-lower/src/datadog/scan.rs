@@ -744,14 +744,14 @@ fn in_word(of: Letter) -> bool {
     }
 }
 
-/// Whether it is a letter or a mark, or a wildcard.
+/// Whether it is a letter or a mark for certain: a wildcard is none.
 #[verus_spec(r =>
     ensures
         r == meaning::is_letter(of),
 )]
 fn is_letter(of: Letter) -> bool {
     if is(of, '*') || is(of, '?') {
-        return true;
+        return false;
     }
     match shown(of) {
         None => false,
@@ -762,14 +762,14 @@ fn is_letter(of: Letter) -> bool {
     }
 }
 
-/// Whether it is a decimal digit, or a wildcard.
+/// Whether it is a decimal digit for certain: a wildcard is none.
 #[verus_spec(r =>
     ensures
         r == meaning::is_digit(of),
 )]
 fn is_digit(of: Letter) -> bool {
     if is(of, '*') || is(of, '?') {
-        return true;
+        return false;
     }
     match shown(of) {
         None => false,
@@ -1040,7 +1040,8 @@ pub fn settled(of: &[Letter], phrase: bool) -> bool {
     phrase || in_row(of) || count_words(&text(of)) < 2
 }
 
-/// Whether a term is words that escaped spaces join, one in each part.
+/// Whether a term is words that escaped spaces, or spaces in quotes that group,
+/// join: one in each part.
 #[verus_spec(r =>
     ensures
         r == meaning::in_row(of@),
