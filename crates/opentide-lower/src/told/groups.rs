@@ -439,7 +439,7 @@ spec fn held(of: spec_fn(int) -> Seq<Seq<Value>>, n: int, groups: Seq<Group>) ->
 
 /// What [`joined_by`] does where no two groups have one key: a row joins the group
 /// of its key, or starts one.
-proof fn lemma_joined(groups: Seq<Group>, values: Seq<Value>, row: int)
+pub(super) proof fn lemma_joined(groups: Seq<Group>, values: Seq<Value>, row: int)
     ensures
         (forall|g: int|
             0 <= g < groups.len() ==> as_keys((#[trigger] groups[g]).values) != as_keys(values))
@@ -980,29 +980,9 @@ proof fn lemma_members(
 
 // ---- Some rows in the picked order
 /// Whether these are numbers of rows of a table of this length, each once.
-spec fn are_rows(members: Seq<int>, len: nat) -> bool {
+pub(super) open spec fn are_rows(members: Seq<int>, len: nat) -> bool {
     &&& members.no_duplicates()
     &&& forall|i: int| 0 <= i < members.len() ==> 0 <= #[trigger] members[i] < len
-}
-
-/// An order of all rows has each of them.
-proof fn lemma_order_has(order: Seq<int>, len: nat, x: int)
-    requires
-        is_order(order, len),
-        0 <= x < len,
-    ensures
-        order.contains(x),
-{
-    assert(order.no_duplicates());
-    order.unique_seq_to_set();
-    let all = vstd::set_lib::set_int_range(0, len as int);
-    vstd::set_lib::lemma_int_range(0, len as int);
-    assert forall|y: int| order.to_set().contains(y) implies all.contains(y) by {
-        let k = choose|k: int| 0 <= k < order.len() && order[k] == y;
-        assert(0 <= order[k] < len);
-    }
-    vstd::set_lib::lemma_subset_equality(order.to_set(), all);
-    assert(order.to_set().contains(x));
 }
 
 /// A number stands once among some that are each once, or not at all.
@@ -1080,7 +1060,7 @@ proof fn lemma_in_order_of(order: Seq<int>, members: Seq<int>)
 }
 
 /// Some rows in the order the engine picks are those rows, each once.
-proof fn lemma_picked_rows(e: Env, table: Table, members: Seq<int>, at: Scope)
+pub(super) proof fn lemma_picked_rows(e: Env, table: Table, members: Seq<int>, at: Scope)
     requires
         are_rows(members, table.len()),
     ensures
@@ -1089,6 +1069,7 @@ proof fn lemma_picked_rows(e: Env, table: Table, members: Seq<int>, at: Scope)
             &&& got.len() == members.len()
             &&& got.no_duplicates()
             &&& forall|i: int| 0 <= i < got.len() ==> members.contains(#[trigger] got[i])
+            &&& forall|x: int| #[trigger] got.contains(x) <==> members.contains(x)
         }),
 {
     let len = table.len();
@@ -1096,18 +1077,18 @@ proof fn lemma_picked_rows(e: Env, table: Table, members: Seq<int>, at: Scope)
     assert(is_order(order, len)) by {
         assert(is_order(Seq::new(len, |i: int| i), len));
     }
-    assert(order.no_duplicates());
+    super::lemma_is_order(order, len);
     lemma_in_order_of(order, members);
     let got = in_picked_order(e, table, members, at);
     assert forall|i: int| 0 <= i < got.len() implies members.contains(#[trigger] got[i]) by {
         assert(got.contains(got[i]));
     }
-    assert forall|x: int| got.to_set().contains(x) <==> members.to_set().contains(x) by {
+    assert forall|x: int| #[trigger] got.contains(x) <==> members.contains(x) by {
         assert(got.contains(x) <==> order.contains(x) && members.contains(x));
         if members.contains(x) {
             let k = choose|k: int| 0 <= k < members.len() && members[k] == x;
             assert(0 <= members[k] < len);
-            lemma_order_has(order, len, x);
+            assert(order.contains(x));
         }
     }
     assert(got.to_set() =~= members.to_set());
@@ -1847,7 +1828,7 @@ pub proof fn lemma_keep_each_tells(
 
 // ---- A `keep` as a whole
 /// Some rows in an order of no keys stand as the engine picks them.
-proof fn lemma_unordered(e: Env, table: Table, members: Seq<int>, at: Scope)
+pub(super) proof fn lemma_unordered(e: Env, table: Table, members: Seq<int>, at: Scope)
     ensures
         ordered(e, Seq::empty(), table, members, at) == Ok::<Seq<Placed>, Stop>(
             in_picked_order(e, table, members, at).map_values(

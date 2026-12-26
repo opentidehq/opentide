@@ -8,7 +8,8 @@
 use std::sync::{Arc, Mutex};
 
 use opentide_connectors::connector::{
-    DeployError, DeployOutcome, DeployRequest, Deployer, Operation, TenantContext, TenantState,
+    DeployError, DeployOutcome, DeployRequest, DeployWarning, Deployer, Operation, TenantContext,
+    TenantState,
 };
 use opentide_connectors::credentials::Mode;
 use opentide_connectors::harfanglab::{self, HarfangLab, yara};
@@ -28,6 +29,8 @@ type Seen = Arc<Mutex<Vec<String>>>;
 
 struct Fake {
     answer: Answer,
+    /// What the read of the Sigma rule of a YARA rule's uuid answers.
+    sigma_rule: (u16, String),
     seen: Seen,
 }
 
@@ -42,9 +45,8 @@ impl Respond for Fake {
             format!("{method} {path}?{query}")
         };
         self.seen.lock().unwrap().push(line);
-        // The tenant holds no Sigma rule beside a YARA file.
         let (status, body) = if method == "GET" && path.contains("/SigmaRule/") {
-            (404, NOT_FOUND.to_owned())
+            self.sigma_rule.clone()
         } else {
             (self.answer)(&method, &path, &query)
         };
@@ -64,7 +66,17 @@ struct Stand {
 }
 
 impl Stand {
+    /// A tenant that holds no Sigma rule beside a YARA file.
     fn new(
+        sources: &str,
+        answer: impl Fn(&str, &str, &str) -> (u16, String) + Send + Sync + 'static,
+    ) -> Self {
+        Self::beside((404, NOT_FOUND.to_owned()), sources, answer)
+    }
+
+    /// A tenant that answers the read of the Sigma rule of a YARA rule's uuid *sigma_rule*.
+    fn beside(
+        sigma_rule: (u16, String),
         sources: &str,
         answer: impl Fn(&str, &str, &str) -> (u16, String) + Send + Sync + 'static,
     ) -> Self {
@@ -75,6 +87,7 @@ impl Stand {
             Mock::given(wiremock::matchers::any())
                 .respond_with(Fake {
                     answer: Box::new(answer),
+                    sigma_rule,
                     seen: Arc::clone(&seen),
                 })
                 .mount(&server),
@@ -619,6 +632,32 @@ fn a_disable_with_no_candidate_writes_nothing_and_warns() {
         let error = stand.deploy(request).unwrap_err();
         assert_eq!(code(&error), "external_id_missing");
         assert_eq!(stand.seen(), sent);
+    }
+}
+
+/// #5506: a disable that found no file names the Sigma rule a change of kind left, and still
+/// forgets the binding of a recorded file that is gone.
+#[test]
+fn a_disable_with_no_candidate_names_the_sigma_rule_left() {
+    let setup = format!("{SOURCE}sigma_source_id = \"sigma-src\"\n");
+    let left = json!({"id": UUID, "source_id": "sigma-src"}).to_string();
+    let stand = Stand::beside((200, left), &setup, lost(Vec::new()));
+    for request in [
+        unrecorded(Operation::Disable),
+        recorded("7", Operation::Disable),
+    ] {
+        let forgets = request.rule_id == "7";
+        let error = stand.deploy(request).unwrap_err();
+        assert_eq!(code(&error), "external_id_missing");
+        let done = error.partial.unwrap();
+        assert_eq!(done.operation, Operation::Disable);
+        assert_eq!(done.remote_id, None);
+        // The sender forgets the binding by this warning (`StateChange::of_partial`).
+        let missing = |warning: &DeployWarning| warning.code == "external_id_missing";
+        assert_eq!(done.warnings.iter().any(missing), forgets);
+        let warned = done.warnings.last().unwrap();
+        assert_eq!(warned.code, "harfanglab_rule_leftover");
+        assert!(warned.message.contains("the rule is disabled"));
     }
 }
 
