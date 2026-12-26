@@ -1,0 +1,4 @@
+#### `opentide-falco`
+- **Lists expand as Falco expands them, one level deep.** A list that names another list takes that list's items as written, so in a chain of three lists the innermost name stays a value. Empty items at the start of a list leave nothing. Falco limits no expansion; opentide expands a condition to 8 MiB (256 MiB written over all its lists, 8 MiB of items in one list), and past that the condition is a `falco_parse_error` and an exception that writes one is a `falco_exception` ([#5249](https://github.com/opentidehq/opentide/issues/5249)).
+#### `opentide-core`
+- **`falco::flatten_lists` inlines one level, as Falco's `compile_list_infos`**, and `falco::resolve_list` and `falco::value_passes` leave out the empty items at the start of a list ([#5249](https://github.com/opentidehq/opentide/issues/5249)).
