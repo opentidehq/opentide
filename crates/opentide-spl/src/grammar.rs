@@ -102,11 +102,6 @@ pub open spec fn reserved(t: Seq<Tok>, i: int) -> bool {
     exactly(t, i, "AND"@) || exactly(t, i, "OR"@) || exactly(t, i, "NOT"@)
 }
 
-/// Whether `text` is made of digits.
-pub open spec fn digits(text: Seq<char>) -> bool {
-    forall|k: int| 0 <= k < text.len() ==> '0' <= #[trigger] text[k] <= '9'
-}
-
 // ---- Expressions
 /// The level of an operand with its sign, tighter than every operator's.
 pub const SIGN: u8 = 7;
@@ -299,10 +294,28 @@ pub open spec fn list(t: Seq<Tok>, i: int) -> Option<int>
     }
 }
 
-/// Whether a number that starts with its point is at token `i` (`.25`): the point touches the
-/// digits, and the number's token is digits alone.
+/// Whether a number that starts with its point is at token `i` (`.25`, `.5e3`): the point touches
+/// the digits. That it is a number (`.5.5` is none) `crate::operands` says.
 pub open spec fn dotted_number(t: Seq<Tok>, i: int) -> bool {
-    on(t, i, K::DOT) && on(t, i + 1, K::NUMBER_TOKEN) && touching(t, i) && digits(t[i + 1].text)
+    on(t, i, K::DOT) && on(t, i + 1, K::NUMBER_TOKEN) && touching(t, i)
+}
+
+/// Whether an operand that a point before it would join starts at token `i`: a parenthesis, a
+/// subsearch, an operand by itself, or a name that is no operator.
+pub open spec fn joined_operand(t: Seq<Tok>, i: int) -> bool {
+    on(t, i, K::L_PAREN) || on(t, i, K::L_BRACKET) || single(t, i) || named(t, i) && operator(t, i)
+        == 0
+}
+
+/// Where the number whose digits are token `i` ends. It takes a point that touches it (`1.`, as
+/// in `5.*2` or `b=1.)`) but where an operand follows: there the point is the join, and
+/// `crate::operands` says that Splunk reads the point into the number and refuses the search.
+pub open spec fn number_end(t: Seq<Tok>, i: int) -> int {
+    if on(t, i + 1, K::DOT) && touching(t, i) && !joined_operand(t, i + 2) {
+        i + 2
+    } else {
+        i + 1
+    }
 }
 
 /// Whether token `i` is an operand by itself.
@@ -314,8 +327,8 @@ pub open spec fn single(t: Seq<Tok>, i: int) -> bool {
     ) || on(t, i, K::TEMPLATE_NAME)
 }
 
-/// `primary: "(" expr ")" | subsearch | MACRO | NUMBER | STRING | TOKEN_NAME | TEMPLATE_NAME
-///          | name ("(" list? ")")?`.
+/// `primary: "(" expr ")" | subsearch | MACRO | NUMBER "."? | STRING | TOKEN_NAME | TEMPLATE_NAME
+///          | "." NUMBER "."? | name ("(" list? ")")?`.
 pub open spec fn primary(t: Seq<Tok>, i: int) -> Option<int>
     decreases left(t, i), 1nat,
 {
@@ -323,10 +336,12 @@ pub open spec fn primary(t: Seq<Tok>, i: int) -> Option<int>
         then(t, expr(t, i + 1, OR as int), K::R_PAREN)
     } else if on(t, i, K::L_BRACKET) {
         subsearch(t, i)
+    } else if on(t, i, K::NUMBER_TOKEN) {
+        Some(number_end(t, i))
     } else if single(t, i) {
         Some(i + 1)
     } else if dotted_number(t, i) {
-        Some(i + 2)
+        Some(number_end(t, i + 1))
     } else if named(t, i) {
         name_or_call(t, i)
     } else {

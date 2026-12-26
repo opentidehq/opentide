@@ -4,6 +4,8 @@
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
+use crate::held::{lemma_alert, lemma_named};
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::alert::{
     alert_scope, by_events, found, in_turn, led, rows_of, with_events,
 };
@@ -13,6 +15,8 @@ use opentide_semantics::env::{
 };
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::formed::extends;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::formed::well_formed;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::keys::those;
 #[cfg(verus_keep_ghost)]
@@ -125,6 +129,7 @@ fn with_event(rows: Vec<Line>, id: &String) -> Vec<Line> {
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
     requires
+        well_formed(module_of(*w.module)),
         w.left == module_of(*w.module).plans.dom().len(),
     ensures
         forall|f: World| #[trigger] starts(*w, by, f) ==> agrees(
@@ -143,6 +148,7 @@ pub(crate) fn rows_given(
         proof! { assert(lines_of(none@) =~= Seq::empty()); }
         return Ok(none);
     };
+    proof! { lemma_named(module_of(*w.module), plan@); }
     let row: Row = Vec::new();
     let at = alone(&row);
     let found = table(w, p, at);
@@ -464,6 +470,9 @@ fn group_units(
 /// What a run's rows would raise.
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
+    requires
+        well_formed(module_of(*w.module)),
+        module_of(*w.module).alert == Some(alert_of(*rule)),
     ensures
         forall|f: World| #[trigger] suits(*w, f) ==> agrees(
             *w,
@@ -477,6 +486,7 @@ pub(crate) fn units(w: &Here<'_>, rule: &Alert, rows: Vec<Line>) -> Result<Vec<V
     let none: Vec<Vec<Line>> = Vec::new();
     proof! { assert(tables_of(none@) =~= Seq::empty()); }
     if let Unit::Group = rule.unit {
+        proof! { lemma_alert(module_of(*w.module), *rule); }
         let row: Row = Vec::new();
         let at = alone(&row);
         let how = (MissingKey::Same, ListKey::Whole);

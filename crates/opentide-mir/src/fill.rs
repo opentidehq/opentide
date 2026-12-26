@@ -1,6 +1,10 @@
 //! `fill`: "the input, and one row for every point that a combination of
 //! `keys` in the input has no row for" (specs/mir.md, "Plans").
 
+#[cfg(verus_keep_ghost)]
+use crate::held::{all_held, lemma_plan};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::part::plan;
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
@@ -63,7 +67,7 @@ use crate::value::Value;
 #[cfg(verus_keep_ghost)]
 use crate::value::{record_of, value_of, values_of};
 #[cfg(verus_keep_ghost)]
-use crate::view::{amount_of, columns_of, names_of, plan_of, term_of};
+use crate::view::{amount_of, columns_of, module_of, names_of, plan_of, term_of};
 use crate::work::compare_key;
 
 /// The points of a `fill`.
@@ -586,6 +590,7 @@ fn has_value(all: &Vec<Value>, at: &Value) -> bool {
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
     requires
+        all_held(*w, plan(plan_of(*p))),
         p is Fill,
         own@.len() == fills_of(*p).names.len(),
     ensures
@@ -618,6 +623,7 @@ fn add_point(
     else {
         return Err(Ended::Lacks(Lacks::Module));
     };
+    proof! { lemma_plan(module_of(*w.module), *p); }
     hold_values(w.budget, own)?;
     let mut row: Row = Vec::new();
     proof! { assert(record_of(row) =~= Seq::empty()); }
@@ -654,6 +660,7 @@ fn add_point(
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
     requires
+        all_held(*w, plan(plan_of(*p))),
         p is Fill,
         own@.len() == fills_of(*p).names.len(),
         lists_of(of_input.1@) == combinations(fills_of(*p).names, lines_of(of_input.0@)),
@@ -698,6 +705,7 @@ fn add_points(
     }
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
+            all_held(*w, plan(plan_of(*p))),
             k <= grid.many,
             n == grid.many,
             p is Fill,
@@ -751,6 +759,7 @@ fn add_points(
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
     requires
+        all_held(*w, plan(plan_of(*p))),
         p is Fill,
         long(lists_of(all@), fills_of(*p).names.len()),
         lists_of(of_input.1@) == combinations(fills_of(*p).names, lines_of(of_input.0@)),
@@ -793,6 +802,7 @@ fn add_all(
     }
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
+            all_held(*w, plan(plan_of(*p))),
             i <= all@.len(),
             n == all@.len(),
             p is Fill,
@@ -858,6 +868,7 @@ fn to_fill(found: &Vec<Vec<Value>>, none: bool, on_empty: Option<OnEmpty>) -> Ve
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
     requires
+        all_held(*w, plan(plan_of(*p))),
         p is Fill,
     ensures
         forall|f: World, s: Sees| is_here(*w, at, f, s) ==> agrees(
@@ -929,6 +940,7 @@ fn added_rows(
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
     requires
+        all_held(*w, plan(plan_of(*p))),
         p is Fill,
     ensures
         makes(*w, at, fill_node(*p), lines_of(rows@), r),
@@ -938,6 +950,7 @@ fn fill_made(w: &Here<'_>, p: &Plan, rows: Vec<Line>, at: Scope<'_>) -> Result<V
     let Plan::Fill { from, to, .. } = p else {
         return Err(Ended::Lacks(Lacks::Module));
     };
+    proof! { lemma_plan(module_of(*w.module), *p); }
     proof_decl! { let ghost table = lines_of(rows@); }
     let (first, last) = (term(w, from, at), term(w, to, at));
     proof_decl! { let ghost (a, b) = (to_value(first), to_value(last)); }
@@ -985,6 +998,7 @@ fn fill_made(w: &Here<'_>, p: &Plan, rows: Vec<Line>, at: Scope<'_>) -> Result<V
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
     requires
+        all_held(*w, plan(plan_of(*p))),
         p is Fill,
     ensures
         is_table(*w, at, plan_of(*p), r),
@@ -994,6 +1008,7 @@ pub(crate) fn fill(w: &Here<'_>, p: &Plan, at: Scope<'_>) -> Result<Vec<Line>, E
     let Plan::Fill { input, .. } = p else {
         return Err(Ended::Lacks(Lacks::Module));
     };
+    proof! { lemma_plan(module_of(*w.module), *p); }
     proof! { lemma_fill_node(*w, at, *p); }
     let rows = match table(w, input, at) {
         Ok(rows) => rows,

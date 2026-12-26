@@ -3,15 +3,21 @@
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
+use crate::held::{all_held, are_parts, lemma_order};
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::alert::{self as formal, History, alert_scope, first_row, order_stays};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::{Table, Tuple, taken};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::formed::well_formed;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::keys::{Placed, all_rows, ordered};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::meaning::{World, by, ordering};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::module as means;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::part::{key_terms, order_terms};
 use opentide_semantics::words::PastCap;
 
 use crate::alike::alone;
@@ -43,7 +49,7 @@ use crate::table::{line_of, lines_of};
 #[cfg(verus_keep_ghost)]
 use crate::value::record_of;
 #[cfg(verus_keep_ghost)]
-use crate::view::{cap_of, order_of};
+use crate::view::{cap_of, module_of, order_of, ordering_of};
 
 /// What a cap makes of some alerts, by their numbers.
 #[verus_verify]
@@ -385,6 +391,7 @@ fn renumbered(of: &Vec<usize>, ranks: &Vec<Stood>) -> Vec<usize> {
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
     requires
+        all_held(*w, key_terms(order_of(*order))),
         all_below(of@, all@.len() as int),
     ensures
         forall|f: World| #[trigger] suits(*w, f) ==> agrees(
@@ -401,10 +408,6 @@ fn in_rank(
     of: &Vec<usize>,
 ) -> Result<Vec<usize>, Ended> {
     let ways = ways_by(w, order)?;
-    if ways.len() != order.len() {
-        // Both read the same keys, so this never happens.
-        return Err(Ended::Lacks(crate::given::Lacks::Module));
-    }
     let none: Row = Vec::new();
     proof! { assert(record_of(none) =~= Seq::empty()); }
     let heads = heads(all, of, &none);
@@ -621,6 +624,8 @@ fn shared_out(ranks: Vec<usize>, left: u64, past_it: PastCap) -> Capped {
     with
         Ghost(rule): Ghost<means::Alert>,
     requires
+        well_formed(module_of(*w.module)),
+        cap.order matches Some(order) ==> all_held(*w, order_terms(ordering_of(order))),
         rule.cap == Some(cap_of(*cap)),
         all_below(of@, all@.len() as int),
     ensures
@@ -643,8 +648,18 @@ pub(crate) fn capped(
     let left = left?;
     let none: Vec<OrderKey> = Vec::new();
     let keys = match &cap.order {
-        Some(order) => written(w, order)?,
-        None => &none,
+        Some(order) => {
+            proof! { lemma_order(module_of(*w.module), *order); }
+            written(w, order)?
+        }
+        None => {
+            proof! {
+                // No key is a part of any module.
+                reveal(are_parts);
+                assert(key_terms(order_of(none)).len() == 0);
+            }
+            &none
+        }
     };
     proof_decl! {
         let ghost tables = all_rows_in(all@);
