@@ -34,6 +34,7 @@ use super::meaning::{Asked, column_of, field};
 use super::stages::Event;
 use super::{Flow, Lowerer};
 
+mod defaults;
 mod drops;
 mod renames;
 mod written;

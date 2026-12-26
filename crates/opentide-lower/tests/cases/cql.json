@@ -16611,5 +16611,69 @@
     "n": "text"
    }
   ]
+ },
+ {
+  "name": "default of a bare word is the word",
+  "query": "default(field=x, value=abc) | x=abc",
+  "covers": [
+   "function::default"
+  ],
+  "says": "hand",
+  "source": "\"value\" is a string, so a bare word is no field; https://library.humio.com/crowdstrike-query-language/functions-default.html",
+  "events": [
+   {
+    "fields": {
+     "abc": "zz"
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "default of the empty text where empty is replaced",
+  "query": "default(field=x, value=\"\", replaceEmpty=true) | x=\"\"",
+  "covers": [
+   "function::default"
+  ],
+  "says": "hand",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-default.html",
+  "events": [
+   {
+    "fields": {}
+   },
+   {
+    "fields": {
+     "x": ""
+    }
+   },
+   {
+    "fields": {
+     "x": "1"
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "b"
+  ]
+ },
+ {
+  "name": "default of a name in backticks",
+  "query": "default(field=\"`x`\", value=\"-\") | x=\"-\"",
+  "covers": [
+   "function::default"
+  ],
+  "says": "hand",
+  "source": "backticks quote a name and are no part of it; https://library.humio.com/crowdstrike-query-language/syntax-array.html",
+  "events": [
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a"
+  ]
  }
 ]

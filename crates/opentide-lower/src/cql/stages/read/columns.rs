@@ -4,16 +4,18 @@
 #[cfg(verus_keep_ghost)]
 use opentide_cql::reading::{Arg, Call, Given, Kind};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::value::Text;
+use opentide_semantics::value::{Text, Value};
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
 use crate::told::plans::Ground;
 
 #[cfg(verus_keep_ghost)]
-use super::super::super::flow::{Stage, each_by};
+use super::super::super::flow::{self, Stage, each_by};
 #[cfg(verus_keep_ghost)]
-use super::super::super::meaning::{args_of, argument, items_of, unticked};
+use super::super::super::meaning::{
+    self, args_of, argument, items_of, parameter_text, unticked, written_number,
+};
 #[cfg(verus_keep_ghost)]
 use super::super::{Asked, Event, rows};
 
@@ -185,6 +187,83 @@ pub open spec fn rename_stage(call: Call) -> Option<Stage> {
             each_by(|g: Ground, x: Event, y: Event| rows::renames(rows_asked(g), x, pairs, y)),
         ),
         None => None,
+    }
+}
+
+// ---- default()
+/// Whether an argument writes a value that `default()` may give: a literal or a
+/// parameter. "value: string" (functions-default), so an expression is none.
+pub open spec fn writes_value(arg: Arg) -> bool {
+    arg.is matches Given::Expr(x) && (x.is is Text || x.is is Name || x.is is Number
+        || x.is is Signed || x.is is Bool || x.is is Parameter)
+}
+
+/// What the run tells of a value that is written: a parameter's text depends on it.
+pub open spec fn in_the_run(g: Ground) -> meaning::Asked {
+    flow::asked(g, Seq::empty(), arbitrary(), Seq::empty())
+}
+
+/// The value written. A bare word is itself, not a field; a number is the number it
+/// writes, as everywhere in this reading of CQL.
+pub open spec fn value_written(q: meaning::Asked, arg: Arg) -> Value {
+    match arg.is {
+        Given::Expr(x) => match x.is {
+            Kind::Text(s) => Value::Str(s@),
+            Kind::Name(s) => Value::Str(s@),
+            Kind::Number(s) => written_number(s@),
+            Kind::Signed(s) => written_number(s@),
+            Kind::Bool(b, _) => Value::Bool(b),
+            Kind::Parameter(p) => Value::Str(parameter_text(q, p)),
+            _ => Value::Missing,
+        },
+        _ => Value::Missing,
+    }
+}
+
+/// A boolean parameter written `true` or `false`, with what it is when left out.
+pub open spec fn switch(args: Seq<(Text, Arg)>, parameter: Text, left_out: bool) -> Option<bool> {
+    match argument(args, parameter) {
+        None => Some(left_out),
+        Some(arg) => if spelled(arg) == Some("true"@) {
+            Some(true)
+        } else if spelled(arg) == Some("false"@) {
+            Some(false)
+        } else {
+            None
+        },
+    }
+}
+
+/// `default()`: "If the field already exists on an event the field keeps its value",
+/// and `replaceEmpty`: "If the field's value is the empty string, override the value
+/// with the default" (functions-default). `field` and `value` are required.
+pub open spec fn default_stage(call: Call) -> Option<Stage> {
+    let args = args_of(call);
+    match (
+        names_given(args, "field"@),
+        switch(args, "replaceEmpty"@, false),
+        argument(args, "value"@),
+    ) {
+        (Some(names), Some(empty), Some(value)) => if of_parameters(
+            args,
+            seq!["field"@, "value"@, "replaceEmpty"@],
+        ) && once_each(args) && names.len() > 0 && writes_value(value) {
+            Some(
+                each_by(
+                    |g: Ground, x: Event, y: Event|
+                        y == rows::default_value(
+                            rows_asked(g),
+                            x,
+                            names,
+                            value_written(in_the_run(g), value),
+                            empty,
+                        ),
+                ),
+            )
+        } else {
+            None
+        },
+        _ => None,
     }
 }
 

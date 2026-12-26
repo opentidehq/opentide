@@ -223,34 +223,10 @@ impl Lowerer<'_> {
         }
     }
 
-    /// `default()`: a value for each field that has none.
+    // unproved(pending #5245): the box of a call is not proved yet
     pub(super) fn default_value(&mut self, call: &Call, flow: &mut Flow, at: ByteSpan) {
-        let names = self.names(call, "field");
-        let empty = call.flag("replaceEmpty", false);
-        let value = call.get("value").cloned();
-        let (Some(names), Some(empty), Some(value), true) = (
-            names,
-            empty,
-            value,
-            call.only(&["field", "value", "replaceEmpty"]),
-        ) else {
-            return self.box_call(call, flow, at);
-        };
-        if names.is_empty() {
-            return self.box_call(call, flow, at);
-        }
-        for name in names {
-            let (value, number) = self.argued(&value, &flow.cols);
-            let (old, numeric) = self.read(&name, &flow.cols, at);
-            let term = Term::call("coalesce", vec![old, value]);
-            let term = if empty {
-                term.with("empty", true)
-            } else {
-                term
-            };
-            let term = self.at(term, at);
-            flow.cols.set(&name, numeric && number);
-            self.node(flow, at, |plan| plan.map(vec![(stored(&name), term)]));
+        if !self.defaulting(call, flow, at) {
+            self.box_call(call, flow, at);
         }
     }
 

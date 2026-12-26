@@ -53,6 +53,8 @@ pub mod drops;
 #[cfg(verus_keep_ghost)]
 pub mod fields;
 #[cfg(verus_keep_ghost)]
+pub mod fills;
+#[cfg(verus_keep_ghost)]
 pub mod layouts;
 #[cfg(verus_keep_ghost)]
 pub mod maps;

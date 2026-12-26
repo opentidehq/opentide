@@ -75,6 +75,7 @@ pub use saved::Definitions;
 /// How deep filters, expressions, branches and subqueries are read before the
 /// rest is one box. A module may nest 400 deep, but a debug build checks a
 /// deep one only on a large stack: at this depth a 1 MiB stack holds it.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 const DEPTH: usize = 16;
 /// The most plans that nest in one before it gets a name.
 const PLANS: usize = 20;

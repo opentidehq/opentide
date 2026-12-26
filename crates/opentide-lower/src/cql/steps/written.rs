@@ -98,26 +98,47 @@ pub(super) fn given<'a>(call: &'a Call, parameter: &str) -> Option<&'a Arg> {
     None
 }
 
-/// Whether the arguments are of these two parameters, each given once at most.
+/// Whether the arguments are of these parameters, each given once at most.
 #[verus_spec(r =>
     ensures
-        r ==> of_parameters(args_of(*call), seq![one@, other@]) && once_each(args_of(*call)),
+        r ==> of_parameters(args_of(*call), parameters@.map_values(|one: &str| one@))
+            && once_each(args_of(*call)),
 )]
-pub(super) fn each_once(call: &Call, one: &str, other: &str) -> bool {
-    proof_decl! { let ghost args = args_of(*call); }
+pub(super) fn each_once(call: &Call, parameters: &[&str]) -> bool {
+    proof_decl! {
+        let ghost args = args_of(*call);
+        let ghost of = parameters@.map_values(|one: &str| one@);
+    }
     let mut next = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             next <= call.args@.len(),
             args == args_of(*call),
-            forall|i: int| 0 <= i < next ==> (#[trigger] args[i]).0 == one@ || args[i].0 == other@,
+            of == parameters@.map_values(|one: &str| one@),
+            forall|i: int| 0 <= i < next ==> of.contains((#[trigger] args[i]).0),
             forall|i: int, j: int| #![trigger args[i], args[j]]
                 0 <= i < next && 0 <= j < next && args[i].0 == args[j].0 ==> i == j,
         decreases call.args@.len() - next,
     ))]
     while next < call.args.len() {
         let name = call.args[next].0.as_str();
-        if name != one && name != other {
+        let mut known = false;
+        let mut at = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                at <= parameters@.len(),
+                of == parameters@.map_values(|one: &str| one@),
+                known ==> of.contains(name@),
+            decreases parameters@.len() - at,
+        ))]
+        while at < parameters.len() {
+            if parameters[at] == name {
+                proof! { assert(of[at as int] == name@); }
+                known = true;
+            }
+            at += 1;
+        }
+        if !known {
             return false;
         }
         let mut before = 0;
@@ -137,13 +158,31 @@ pub(super) fn each_once(call: &Call, one: &str, other: &str) -> bool {
         }
         next += 1;
     }
-    proof! {
-        assert forall|i: int| 0 <= i < args.len() implies seq![one@, other@].contains((#[trigger] args[i]).0) by {
-            assert(seq![one@, other@][0] == one@);
-            assert(seq![one@, other@][1] == other@);
-        }
-    }
     true
+}
+
+/// What `true` or `false` turns a parameter to, `left_out` where it is not given;
+/// none where something else is written.
+#[verus_spec(r =>
+    ensures
+        r matches Some(on) ==> switch(args_of(*call), parameter@, left_out) == Some(on),
+)]
+pub(super) fn switched(call: &Call, parameter: &str, left_out: bool) -> Option<bool> {
+    proof! {
+        reveal_strlit("true");
+        reveal_strlit("false");
+    }
+    let Some(arg) = given(call, parameter) else {
+        return Some(left_out);
+    };
+    let text = text_written(arg)?;
+    if text.as_str() == "true" {
+        Some(true)
+    } else if text.as_str() == "false" {
+        Some(false)
+    } else {
+        None
+    }
 }
 
 /// An old name and a new one.
@@ -168,9 +207,11 @@ pub(super) fn pairs_written(call: &Call) -> Option<Vec<(String, String)>> {
         reveal_strlit("field");
         reveal_strlit("as");
     }
-    if !each_once(call, "field", "as") {
+    let parameters = ["field", "as"];
+    if !each_once(call, &parameters) {
         return None;
     }
+    proof! { assert(parameters@.map_values(|one: &str| one@) =~= seq!["field"@, "as"@]); }
     let field = given(call, "field")?;
     let mut pairs = Vec::new();
     if let Some(new) = given(call, "as") {
