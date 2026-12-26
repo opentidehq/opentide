@@ -639,6 +639,20 @@ def test_sundays_fuzzing_has_an_issue_no_nights_pass_closes() -> None:
     )
 
 
+def test_a_job_that_builds_every_test_on_linux_fits_its_disk() -> None:
+    """Every test program of the workspace, with debug information and the incremental compiler's
+    state, is 109 GB: the machine stops with no log to read (nightly run 51920185494)."""
+    needed = {
+        "CARGO_PROFILE_DEV_DEBUG": "0",
+        "CARGO_PROFILE_DEV_STRIP": "debuginfo",
+        "CARGO_INCREMENTAL": "0",
+    }
+    built = load(WORKFLOWS / "nightly.yml")["jobs"]["tests-ahead"]
+    assert any("nextest run --locked --profile ci --workspace" in str(s) for s in built["steps"])
+    for job in (built, ci_jobs()["rust-tests"]):
+        assert {key: job["env"].get(key) for key in needed} == needed
+
+
 def test_the_nightlys_jobs_on_the_packages_run_whatever_else_failed() -> None:
     jobs = load(WORKFLOWS / "nightly.yml")["jobs"]
     assert jobs["cli-windows-smoke"]["needs"] == "packages"
