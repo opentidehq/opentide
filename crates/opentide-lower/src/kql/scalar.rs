@@ -1573,11 +1573,6 @@ impl Kql<'_> {
         let windows = row.windows.as_mut()?;
         let column = format!("window::{}", windows.len() + 1);
         let of = Aggregate::new(&column, agg);
-        let of = if matches!(name, "prev" | "next") {
-            of.with("skip_missing", false)
-        } else {
-            of
-        };
         windows.push((column.clone(), of, name == "row_cumsum"));
         let value = Term::field(&column, None);
         Some(Expressed::Value(
@@ -1610,10 +1605,9 @@ impl Kql<'_> {
                 Agg::Lead(of, offset)
             }
         };
-        let of = Aggregate::new(&column, same(value.0)).with("skip_missing", false);
+        let of = Aggregate::new(&column, same(value.0));
         windows.push((column.clone(), of, false));
-        let of = Aggregate::new(&there, same(Term::constant(Constant::Bool(true))))
-            .with("skip_missing", false);
+        let of = Aggregate::new(&there, same(Term::constant(Constant::Bool(true))));
         windows.push((there.clone(), of, false));
         let found = Predicate::present(Term::field(&there, None));
         Some(Expressed::Value(
