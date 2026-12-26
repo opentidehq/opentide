@@ -1887,6 +1887,25 @@ fn tables_and_error(source: &str) -> (usize, Option<(usize, String)>) {
     (tables.saturating_sub(1), error)
 }
 
+/// The list of `partition by a in` opens with a `(` (#5480). The verdicts are Kusto's.
+#[test]
+fn a_dynamic_list_of_partition_opens() {
+    for source in [
+        "T | partition by k in dynamic([1]) (take 1)",
+        "T | partition by k in f(1) (take 1)",
+    ] {
+        assert_eq!(parse(source).errors, [], "{source}");
+    }
+    for source in [
+        "T | partition by k in dynamic x 5) (take 1)",
+        "T | partition by k in dynamic [ 5) (take 1)",
+        "T | partition by k in dynamic (take 1)",
+        "T | partition by k in dynamic",
+    ] {
+        assert!(!parse(source).errors.is_empty(), "{source}");
+    }
+}
+
 /// `g::table_group` and `g::query_group` on their corner cases (#5185). The
 /// proof says that the parser reads them; this says what they are.
 #[test]

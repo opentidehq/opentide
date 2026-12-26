@@ -677,6 +677,12 @@ tokens = ["(", ")", "a", "g(1)", "| count", ","]
 length = 7
 
 [[kql]]
+name = "partition's list"
+frames = ["T | partition by a in {} (take 1)"]
+tokens = ["dynamic", "(", ")", "[", "]", "1", "f(1)", ",", "a"]
+length = 4
+
+[[kql]]
 name = "star terms"
 frames = ["T | where {}", "search {}"]
 tokens = ["*", "has", "==", "'x'", "matches regex", "in", "('x')", "and", "a", ":", "!=", "=~", "1"]
