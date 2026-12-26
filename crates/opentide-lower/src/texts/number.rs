@@ -67,7 +67,6 @@ pub(crate) fn finite(bits: u64) -> bool {
 }
 
 /// The double of some bits.
-// unproved(library): the standard library's own
 #[verus_verify(external_body)]
 #[verus_spec(r =>
     ensures

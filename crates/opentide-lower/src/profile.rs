@@ -229,7 +229,6 @@ impl Wrong {
     }
 
     /// What is wrong with the row of some names.
-    // unproved(library): the wording of an error
     #[verus_verify(external_body)]
     fn of_row(names: &[String], what: &str) -> Self {
         Self(format!("{names:?}: {what}"))
@@ -1480,7 +1479,6 @@ impl Profile {
     }
 
     /// The names of the open values it has, in the order they are written.
-    // unproved(no-decision): the names as they are held
     pub fn open_values(&self) -> impl Iterator<Item = &str> {
         self.table.open_names.iter().map(String::as_str)
     }
