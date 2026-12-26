@@ -18,14 +18,16 @@ use crate::form::Term;
 #[cfg(verus_keep_ghost)]
 use crate::made::says_plan;
 #[cfg(verus_keep_ghost)]
-use crate::told::plans::{Ground, Names, ground, has_plans, lemma_table_of, table_of};
+use crate::told::plans::{
+    Ground, Names, ground, has_plans, lemma_table_less, lemma_table_of, table_of,
+};
 
 #[cfg(verus_keep_ghost)]
 use super::super::held::numeral;
 #[cfg(verus_keep_ghost)]
 use super::super::meaning::{Asked, Layout, column_of};
 #[cfg(verus_keep_ghost)]
-use super::super::stages::Event;
+use super::super::stages::{Event, rows};
 #[cfg(verus_keep_ghost)]
 use super::columns::{lemma_columns_apart, lemma_own_columns};
 #[cfg(verus_keep_ghost)]
@@ -417,6 +419,258 @@ pub proof fn lemma_forget_flows(
     }
     assert(does_as(s, t, of, None, drop, names, values, does));
     lemma_mapped(j, input, of, None, drop, names, s, t, may, values, does);
+}
+
+// ---- One stage behind another
+/// The stage that makes of each event what `to` does.
+pub open spec fn to_each(to: spec_fn(Event) -> Event) -> spec_fn(Ground, Event, Event) -> bool {
+    |g: Ground, x: Event, y: Event| y == to(x)
+}
+
+/// What is so of a flow is so where more is allowed of it.
+pub proof fn lemma_weaker(j: formal::Json, names: Names, s: Shape, may: May, more: May)
+    requires
+        flows(j, names, s, may),
+        forall|g: Ground, a: Events| #[trigger] may(g, a) ==> more(g, a),
+    ensures
+        flows(j, names, s, more),
+{
+    let first = |g: Ground, rows: Table| sits(g, s, may, rows);
+    let last = |g: Ground, rows: Table| sits(g, s, more, rows);
+    assert forall|g: Ground, rows: Table| #[trigger] first(g, rows) implies last(g, rows) by {
+        assert forall|order: Seq<int>| #[trigger] in_turn(g, s.by, rows, order) implies more(
+            g,
+            arranged(events(g, s, rows), order),
+        ) by {
+            assert(may(g, arranged(events(g, s, rows), order)));
+        }
+    }
+    lemma_table_less(j, names, first, last);
+}
+
+/// Two events that are alike to a third are alike.
+pub proof fn lemma_alike_through(a: Event, b: Event, c: Event)
+    requires
+        alike(a, b),
+        alike(b, c),
+    ensures
+        alike(a, c),
+{
+    assert forall|name: Text| name.len() > 0 implies #[trigger] a(name) == #[trigger] c(name) by {
+        assert(a(name) == b(name));
+        assert(b(name) == c(name));
+    }
+}
+
+/// Two stages behind each other are the one that does both, to each event.
+pub proof fn lemma_then(
+    may: May,
+    first: spec_fn(Event) -> Event,
+    does: spec_fn(Ground, Event, Event) -> bool,
+    both: spec_fn(Event) -> Event,
+)
+    requires
+        forall|g: Ground, was: Event, x: Event, y: Event|
+            #![trigger does(g, x, y), first(was)]
+            does(g, x, y) && alike(first(was), x) ==> alike(both(was), y),
+    ensures
+        forall|g: Ground, a: Events| #[trigger]
+            behind(behind(may, each_by(to_each(first))), each_by(does))(g, a) ==> behind(
+                may,
+                each_by(to_each(both)),
+            )(g, a),
+{
+    let one = behind(may, each_by(to_each(first)));
+    assert forall|g: Ground, a: Events| #[trigger] behind(one, each_by(does))(g, a) implies behind(
+        may,
+        each_by(to_each(both)),
+    )(g, a) by {
+        let (b1, m1) = choose|b1: Events, m1: Events| #[trigger]
+            one(g, b1) && #[trigger] each_by(does)(g, b1, m1) && all_alike(m1, a);
+        let (b0, m0) = choose|b0: Events, m0: Events| #[trigger]
+            may(g, b0) && #[trigger] each_by(to_each(first))(g, b0, m0) && all_alike(m0, b1);
+        let made = Seq::new(b0.len(), |i: int| both(b0[i]));
+        assert forall|i: int| 0 <= i < b0.len() implies to_each(both)(g, b0[i], #[trigger] made[i])
+            && alike(made[i], a[i]) by {
+            assert(to_each(first)(g, b0[i], m0[i]));
+            assert(alike(m0[i], b1[i]));
+            assert(does(g, b1[i], m1[i]));
+            assert(alike(both(b0[i]), m1[i]));
+            assert(alike(m1[i], a[i]));
+            lemma_alike_through(made[i], m1[i], a[i]);
+        }
+        assert(each_by(to_each(both))(g, b0, made));
+        assert(all_alike(made, a));
+    }
+}
+
+/// What may be so may be so behind a stage that does nothing.
+pub proof fn lemma_stays(may: May)
+    ensures
+        forall|g: Ground, a: Events| #[trigger]
+            may(g, a) ==> behind(may, each_by(to_each(|e: Event| e)))(g, a),
+{
+    let same = |e: Event| e;
+    assert forall|g: Ground, a: Events| #[trigger] may(g, a) implies behind(
+        may,
+        each_by(to_each(same)),
+    )(g, a) by {
+        assert forall|i: int| 0 <= i < a.len() implies to_each(same)(g, a[i], #[trigger] a[i]) by {}
+        assert(each_by(to_each(same))(g, a, a));
+        assert(all_alike(a, a));
+    }
+}
+
+// ---- Renaming
+/// An event with fields renamed, one pair after another.
+pub open spec fn renamed_all(
+    q: super::super::stages::Asked,
+    e: Event,
+    pairs: Seq<(Text, Text)>,
+) -> Event
+    decreases pairs.len(),
+{
+    if pairs.len() == 0 {
+        e
+    } else {
+        rows::rename(q, renamed_all(q, e, pairs.drop_last()), pairs.last().0, pairs.last().1)
+    }
+}
+
+/// A field that no pair names keeps what it held.
+proof fn lemma_unnamed(
+    q: super::super::stages::Asked,
+    e: Event,
+    pairs: Seq<(Text, Text)>,
+    name: Text,
+)
+    requires
+        forall|i: int|
+            0 <= i < pairs.len() ==> name != (#[trigger] pairs[i]).0 && name != pairs[i].1,
+    ensures
+        renamed_all(q, e, pairs)(name) == e(name),
+    decreases pairs.len(),
+{
+    if pairs.len() > 0 {
+        let less = pairs.drop_last();
+        assert forall|i: int| 0 <= i < less.len() implies name != (#[trigger] less[i]).0 && name
+            != less[i].1 by {
+            assert(less[i] == pairs[i]);
+        }
+        lemma_unnamed(q, e, less, name);
+        assert(pairs.last() == pairs[pairs.len() - 1]);
+    }
+}
+
+/// Of pairs that share no name, each does to its two fields what it does alone.
+proof fn lemma_apart(q: super::super::stages::Asked, e: Event, pairs: Seq<(Text, Text)>, at: int)
+    requires
+        rows::apart(pairs),
+        0 <= at < pairs.len(),
+    ensures
+        ({
+            let (from, to) = pairs[at];
+            let (all, one) = (renamed_all(q, e, pairs), rows::rename(q, e, from, to));
+            all(from) == one(from) && all(to) == one(to)
+        }),
+    decreases pairs.len(),
+{
+    let less = pairs.drop_last();
+    let n = pairs.len() - 1;
+    let (from, to) = pairs[at];
+    let (last_from, last_to) = pairs.last();
+    assert(pairs.last() == pairs[n]);
+    assert(rows::apart(less)) by {
+        assert forall|i: int, j: int|
+            #![trigger less[i], less[j]]
+            0 <= i < less.len() && 0 <= j < less.len() && i != j implies less[i].0 != less[j].0
+            && less[i].0 != less[j].1 && less[i].1 != less[j].1 by {
+            assert(less[i] == pairs[i] && less[j] == pairs[j]);
+        }
+    }
+    if at == n {
+        assert forall|i: int| 0 <= i < less.len() implies from != (#[trigger] less[i]).0 && from
+            != less[i].1 && to != less[i].0 && to != less[i].1 by {
+            assert(less[i] == pairs[i]);
+            assert(pairs[n].0 != pairs[i].1);
+            assert(pairs[i].0 != pairs[n].1);
+        }
+        lemma_unnamed(q, e, less, from);
+        lemma_unnamed(q, e, less, to);
+    } else {
+        assert(less[at] == pairs[at]);
+        lemma_apart(q, e, less, at);
+        assert(pairs[at].0 != pairs[n].0);
+        assert(pairs[at].0 != pairs[n].1);
+        assert(pairs[n].0 != pairs[at].1);
+        assert(pairs[at].1 != pairs[n].1);
+    }
+}
+
+/// Renaming the pairs one after another is what `rename` of them may make of an event.
+pub proof fn lemma_renames(q: super::super::stages::Asked, e: Event, pairs: Seq<(Text, Text)>)
+    ensures
+        rows::renames(q, e, pairs, renamed_all(q, e, pairs)),
+{
+    let after = renamed_all(q, e, pairs);
+    assert forall|name: Text|
+        (forall|i: int|
+            0 <= i < pairs.len() ==> name != (#[trigger] pairs[i]).0 && name
+                != pairs[i].1) implies #[trigger] after(name) == e(name) by {
+        lemma_unnamed(q, e, pairs, name);
+    }
+    if rows::apart(pairs) {
+        assert forall|i: int| 0 <= i < pairs.len() implies {
+            let (from, to) = #[trigger] pairs[i];
+            let moved = rows::rename(q, e, from, to);
+            after(from) == moved(from) && after(to) == moved(to)
+        } by {
+            lemma_apart(q, e, pairs, i);
+        }
+    }
+}
+
+/// What a stage may make of more events it may make of those, too.
+pub proof fn lemma_behind_more(may: May, more: May, does: spec_fn(Ground, Event, Event) -> bool)
+    requires
+        forall|g: Ground, a: Events| #[trigger] may(g, a) ==> more(g, a),
+    ensures
+        forall|g: Ground, a: Events| #[trigger]
+            behind(may, each_by(does))(g, a) ==> behind(more, each_by(does))(g, a),
+{
+    assert forall|g: Ground, a: Events| #[trigger] behind(may, each_by(does))(g, a) implies behind(
+        more,
+        each_by(does),
+    )(g, a) by {
+        let (b, m) = choose|b: Events, m: Events| #[trigger]
+            may(g, b) && #[trigger] each_by(does)(g, b, m) && all_alike(m, a);
+        assert(more(g, b));
+    }
+}
+
+/// What a stage may make of events, one that allows more may make too.
+pub proof fn lemma_more_done(
+    may: May,
+    does: spec_fn(Ground, Event, Event) -> bool,
+    more: spec_fn(Ground, Event, Event) -> bool,
+)
+    requires
+        forall|g: Ground, x: Event, y: Event| #[trigger] does(g, x, y) ==> more(g, x, y),
+    ensures
+        forall|g: Ground, a: Events| #[trigger]
+            behind(may, each_by(does))(g, a) ==> behind(may, each_by(more))(g, a),
+{
+    assert forall|g: Ground, a: Events| #[trigger] behind(may, each_by(does))(g, a) implies behind(
+        may,
+        each_by(more),
+    )(g, a) by {
+        let (b, m) = choose|b: Events, m: Events| #[trigger]
+            may(g, b) && #[trigger] each_by(does)(g, b, m) && all_alike(m, a);
+        assert forall|i: int| 0 <= i < b.len() implies more(g, b[i], #[trigger] m[i]) by {
+            assert(does(g, b[i], m[i]));
+        }
+        assert(each_by(more)(g, b, m));
+    }
 }
 
 } // verus!

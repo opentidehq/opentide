@@ -16577,5 +16577,39 @@
   "ids": [
    "a"
   ]
+ },
+ {
+  "name": "a number renamed onto a text is no column of numbers",
+  "query": "length(a, as=x) | rename(x, as=s) | sort(s, order=asc, limit=1) | select([n])",
+  "covers": [
+   "function::rename",
+   "function::sort"
+  ],
+  "says": "hand",
+  "source": "a field that is renamed only where it is there leaves the other values as they were, and they are texts; https://library.humio.com/crowdstrike-query-language/functions-rename.html",
+  "events": [
+   {
+    "fields": {
+     "s": "10",
+     "n": "number"
+    }
+   },
+   {
+    "fields": {
+     "s": "9x",
+     "n": "text"
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "cql:sort_text": 0
+   }
+  },
+  "rows": [
+   {
+    "n": "text"
+   }
+  ]
  }
 ]

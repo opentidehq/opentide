@@ -13,7 +13,7 @@ use super::filter::RAW;
 use super::names::Names;
 use super::values::plain_pattern;
 use super::{Event, Flow, KEPT, Lowerer};
-use opentide_cql::reading::{Arg, Assignment, Call, Kind};
+use opentide_cql::reading::{Assignment, Call, Kind};
 
 /// The columns a module keeps through a `project`: the event's own.
 pub(super) const EVENT: [&str; 4] = ["$time", "$arrived", "$id", "$source"];
@@ -144,50 +144,11 @@ impl Lowerer<'_> {
     }
 
     /// `rename()`, of one field or of pairs.
+    // unproved(pending #5245): the box of a call is not proved yet
     pub(super) fn rename(&mut self, call: &Call, flow: &mut Flow, at: ByteSpan) {
-        let Some(pairs) = self.renames(call) else {
-            return self.box_call(call, flow, at);
-        };
-        for (old, new) in pairs {
-            if old == new {
-                self.s
-                    .leave_out(at, "a field renamed to its own name stays as it is");
-                continue;
-            }
-            let (value, numeric) = self.read(&old, &flow.cols, at);
-            let kept = self.read(&new, &flow.cols, at).0;
-            let value = self.at(Term::call("coalesce", vec![value, kept]), at);
-            flow.cols.set(&new, numeric);
-            let dropped = stored(&old);
-            let new = stored(&new);
-            self.node(flow, at, |plan| plan.map(vec![(new, value)]));
-            self.node(flow, at, |plan| plan.without(vec![dropped]));
-            flow.cols.drop(&old);
+        if !self.renaming(call, flow, at) {
+            self.box_call(call, flow, at);
         }
-    }
-
-    fn renames(&self, call: &Call) -> Option<Vec<(String, String)>> {
-        if !call.only(&["field", "as"]) {
-            return None;
-        }
-        if call.get("as").is_some() {
-            let old = match call.all("field").as_slice() {
-                [one] => one.literal()?,
-                _ => return None,
-            };
-            let new = call.literal("as")?;
-            return Some(vec![(old, new)]);
-        }
-        let field = call.get("field")?;
-        let elements = field.elements();
-        let pair = |of: &[Arg]| match of {
-            [old, new] => Some((old.literal()?, new.literal()?)),
-            _ => None,
-        };
-        if elements.iter().all(|e| e.literal().is_some()) {
-            return pair(&elements).map(|p| vec![p]);
-        }
-        elements.iter().map(|e| pair(&e.elements())).collect()
     }
 
     /// The names written for a parameter that takes several, none a pattern.

@@ -122,4 +122,70 @@ pub open spec fn drop_stage(call: Call) -> Option<Stage> {
     }
 }
 
+// ---- rename()
+/// Whether no parameter is given twice.
+pub open spec fn once_each(args: Seq<(Text, Arg)>) -> bool {
+    forall|i: int, j: int|
+        #![trigger args[i], args[j]]
+        0 <= i < args.len() && 0 <= j < args.len() && args[i].0 == args[j].0 ==> i == j
+}
+
+/// An old name and a new one.
+pub open spec fn pair_of(items: Seq<Arg>) -> Option<(Text, Text)> {
+    if items.len() == 2 && name_in(items[0]) is Some && name_in(items[1]) is Some {
+        Some((name_in(items[0])->0, name_in(items[1])->0))
+    } else {
+        None
+    }
+}
+
+/// The pairs of an old name and a new one that `rename()` is given: `field` and `as`,
+/// or without `as` one pair `[old, new]` or an array of them.
+pub open spec fn rename_pairs(args: Seq<(Text, Arg)>) -> Option<Seq<(Text, Text)>> {
+    if !of_parameters(args, seq!["field"@, "as"@]) || !once_each(args) {
+        None
+    } else {
+        match (argument(args, "field"@), argument(args, "as"@)) {
+            (Some(field), Some(new)) => {
+                let items = items_of(field);
+                if items.len() == 1 {
+                    match pair_of(seq![items[0], new]) {
+                        Some(pair) => Some(seq![pair]),
+                        None => None,
+                    }
+                } else {
+                    None
+                }
+            },
+            (Some(field), None) => {
+                let items = items_of(field);
+                if forall|i: int| 0 <= i < items.len() ==> spelled(#[trigger] items[i]) is Some {
+                    match pair_of(items) {
+                        Some(pair) => Some(seq![pair]),
+                        None => None,
+                    }
+                } else if forall|i: int|
+                    0 <= i < items.len() ==> pair_of(items_of(#[trigger] items[i])) is Some {
+                    Some(Seq::new(items.len(), |i: int| pair_of(items_of(items[i]))->0))
+                } else {
+                    None
+                }
+            },
+            _ => None,
+        }
+    }
+}
+
+/// `rename()`: "When a field is renamed to a field that already exists, the existing
+/// field and its content is overwritten", and "old fields are removed"
+/// (functions-rename). `field` may stand without its name.
+pub open spec fn rename_stage(call: Call) -> Option<Stage> {
+    match rename_pairs(args_of(call)) {
+        Some(pairs) => Some(
+            each_by(|g: Ground, x: Event, y: Event| rows::renames(rows_asked(g), x, pairs, y)),
+        ),
+        None => None,
+    }
+}
+
 } // verus!

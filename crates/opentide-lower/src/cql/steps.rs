@@ -35,6 +35,8 @@ use super::stages::Event;
 use super::{Flow, Lowerer};
 
 mod drops;
+mod renames;
+mod written;
 
 /// A field that a stage sets.
 #[verus_verify]

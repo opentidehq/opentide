@@ -1,6 +1,8 @@
 //! What a stage takes away: fields of the query's, and columns of the module's own.
 use opentide_core::ByteSpan;
-use opentide_cql::reading::{Arg, Call, Given, Kind};
+#[cfg(verus_keep_ghost)]
+use opentide_cql::reading::Arg;
+use opentide_cql::reading::Call;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::meaning::World;
 #[cfg(verus_keep_ghost)]
@@ -13,15 +15,15 @@ use crate::form::Plan;
 use crate::form::Value as _;
 #[cfg(verus_keep_ghost)]
 use crate::made::says_plan;
+#[cfg(verus_keep_ghost)]
+use crate::told::plans::{Ground, Names, ground, has_plans};
 
 #[cfg(verus_keep_ghost)]
 use super::super::flow::columns::lemma_columns_apart;
 #[cfg(verus_keep_ghost)]
 use super::super::flow::drops::*;
 #[cfg(verus_keep_ghost)]
-use super::super::flow::layouts::of_the_event;
-#[cfg(verus_keep_ghost)]
-use super::super::flow::layouts::{array_of, lemma_seen, seen};
+use super::super::flow::layouts::{array_of, lemma_seen, of_the_event, seen};
 #[cfg(verus_keep_ghost)]
 use super::super::flow::maps::{lemma_drops, says_map};
 #[cfg(verus_keep_ghost)]
@@ -31,142 +33,15 @@ use super::super::flow::ways::{columns, lemma_by_keys};
 #[cfg(verus_keep_ghost)]
 use super::super::flow::{self, Shape, alike, changes, each_by, event_of, fit, sound};
 #[cfg(verus_keep_ghost)]
-use super::super::meaning::{Layout, args_of, argument, column_of, items_of};
+use super::super::meaning::{Layout, args_of, argument, column_of};
 #[cfg(verus_keep_ghost)]
 use super::super::names::texts_of;
-use super::super::names::{bare, has_char};
 #[cfg(verus_keep_ghost)]
 use super::super::stages::read::columns::*;
 #[cfg(verus_keep_ghost)]
 use super::super::stages::{Event, rows};
 use super::super::{Flow, Lowerer};
-#[cfg(verus_keep_ghost)]
-use crate::told::plans::{Ground, Names, ground, has_plans};
-
-/// The field that an argument names; none where it names none, or is a pattern.
-#[verus_spec(r =>
-    ensures
-        r matches Some(name) ==> name_in(*arg) == Some(name@),
-)]
-fn field_written(arg: &Arg) -> Option<String> {
-    let text = match &arg.is {
-        Given::Expr(x) => match &x.is {
-            Kind::Text(of) | Kind::Number(of) | Kind::Signed(of) | Kind::Name(of) => of,
-            Kind::Bool(_, of) => of,
-            _ => return None,
-        },
-        Given::Word(_, of) => of,
-        _ => return None,
-    };
-    if has_char(text.as_str(), '*') {
-        return None;
-    }
-    Some(bare(text.as_str()))
-}
-
-/// The names written for a parameter that takes several; none where one of them is no
-/// name, or is a pattern.
-#[verus_spec(r =>
-    ensures
-        r matches Some(names) ==> names_given(args_of(*call), parameter@) == Some(texts_of(names@)),
-)]
-fn names_written(call: &Call, parameter: &str) -> Option<Vec<String>> {
-    proof_decl! { let ghost args = args_of(*call); }
-    let mut names = Vec::new();
-    let mut next = 0;
-    proof! {
-        assert(args.take(0) =~= Seq::empty());
-        assert(texts_of(names@) =~= Seq::empty());
-    }
-    #[cfg_attr(verus_keep_ghost, verus_spec(
-        invariant
-            next <= call.args@.len(),
-            args == args_of(*call),
-            names_of_items(items_given(args.take(next as int), parameter@), texts_of(names@)),
-        decreases call.args@.len() - next,
-    ))]
-    while next < call.args.len() {
-        proof_decl! { let ghost less = items_given(args.take(next as int), parameter@); }
-        proof! {
-            assert(args.take(next + 1).drop_last() =~= args.take(next as int));
-            assert(args.take(next + 1).last() == args[next as int]);
-        }
-        let (of, arg) = &call.args[next];
-        if of.as_str() == parameter {
-            let items = match &arg.is {
-                Given::Expr(x) => match &x.is {
-                    Kind::Array(items) => Some(items),
-                    _ => None,
-                },
-                _ => None,
-            };
-            match items {
-                Some(items) => {
-                    let mut at = 0;
-                    proof! { assert(less + items@.take(0) =~= less); }
-                    #[cfg_attr(verus_keep_ghost, verus_spec(
-                        invariant
-                            at <= items@.len(),
-                            names_of_items(less + items@.take(at as int), texts_of(names@)),
-                        decreases items@.len() - at,
-                    ))]
-                    while at < items.len() {
-                        let name = field_written(&items[at])?;
-                        proof_decl! { let ghost was = names@; }
-                        names.push(name);
-                        proof! {
-                            assert(less + items@.take(at + 1) =~= (less + items@.take(at as int)).push(items@[at as int]));
-                            assert(texts_of(names@) =~= texts_of(was).push(name@));
-                        }
-                        at += 1;
-                    }
-                    proof! {
-                        assert(items@.take(at as int) =~= items@);
-                        assert(items_of(args[next as int].1) == items@);
-                    }
-                }
-                None => {
-                    let name = field_written(arg)?;
-                    proof_decl! { let ghost was = names@; }
-                    names.push(name);
-                    proof! {
-                        assert(items_of(args[next as int].1) =~= seq![*arg]);
-                        assert(less + seq![*arg] =~= less.push(*arg));
-                        assert(texts_of(names@) =~= texts_of(was).push(name@));
-                    }
-                }
-            }
-        }
-        next += 1;
-    }
-    proof! {
-        assert(args.take(next as int) =~= args);
-        lemma_names_given(args, parameter@, texts_of(names@));
-    }
-    Some(names)
-}
-
-/// Whether every argument of a call is of one parameter.
-#[verus_spec(r =>
-    ensures
-        r ==> forall|i: int| 0 <= i < args_of(*call).len() ==> (#[trigger] args_of(*call)[i]).0 == parameter@,
-)]
-fn all_of(call: &Call, parameter: &str) -> bool {
-    let mut next = 0;
-    #[cfg_attr(verus_keep_ghost, verus_spec(
-        invariant
-            next <= call.args@.len(),
-            forall|i: int| 0 <= i < next ==> (#[trigger] args_of(*call)[i]).0 == parameter@,
-        decreases call.args@.len() - next,
-    ))]
-    while next < call.args.len() {
-        if call.args[next].0.as_str() != parameter {
-            return false;
-        }
-        next += 1;
-    }
-    true
-}
+use super::written::{all_of, names_written};
 
 #[verus_verify]
 impl Lowerer<'_> {
@@ -404,23 +279,6 @@ impl Lowerer<'_> {
 
 verus! {
 
-/// The names of the items given, one by one.
-spec fn names_of_items(items: Seq<Arg>, names: Seq<Text>) -> bool {
-    &&& items.len() == names.len()
-    &&& forall|i: int| 0 <= i < items.len() ==> name_in(#[trigger] items[i]) == Some(names[i])
-}
-
-proof fn lemma_names_given(args: Seq<(Text, Arg)>, parameter: Text, names: Seq<Text>)
-    requires
-        names_of_items(items_given(args, parameter), names),
-    ensures
-        names_given(args, parameter) == Some(names),
-{
-    let items = items_given(args, parameter);
-    assert forall|i: int| 0 <= i < items.len() implies name_in(#[trigger] items[i]) is Some by {}
-    assert(Seq::new(items.len(), |i: int| name_in(items[i])->0) =~= names);
-}
-
 /// What `drop()` of these names is read as, where `fields` alone are given.
 proof fn lemma_drop_read(call: Call, named: Seq<Text>)
     requires
@@ -468,13 +326,13 @@ proof fn lemma_no_argument(args: Seq<(Text, Arg)>, name: Text)
 
 /// An element of an array that is one column: what its name has before the last `[`
 /// is that array, and it ends with `]`.
-spec fn in_array(cols: Layout, name: Text) -> bool {
+pub(super) open spec fn in_array(cols: Layout, name: Text) -> bool {
     name.len() > 0 && name.last() == ']' && array_of(cols, name) is Some
 }
 
 /// A name that no event of a flow has a field of: that of an array that is one column,
 /// or one that only begins as an element of it.
-spec fn no_field(cols: Layout, name: Text) -> bool {
+pub(super) open spec fn no_field(cols: Layout, name: Text) -> bool {
     (cols.lists.contains(column_of(name)) && array_of(cols, name) is None) || (array_of(
         cols,
         name,
@@ -482,7 +340,7 @@ spec fn no_field(cols: Layout, name: Text) -> bool {
 }
 
 /// The names of the lists, as their columns.
-proof fn lemma_columns_of_list(cols: super::super::Columns, name: Text)
+pub(super) proof fn lemma_columns_of_list(cols: super::super::Columns, name: Text)
     ensures
         cols.layout().lists.contains(column_of(name)) == cols.lists_named().contains(name),
 {
@@ -536,7 +394,7 @@ proof fn lemma_takes_dropped(
 }
 
 /// Such a name holds nothing.
-proof fn lemma_no_field(g: Ground, query: Text, cols: Layout, row: Record, name: Text)
+pub(super) proof fn lemma_no_field(g: Ground, query: Text, cols: Layout, row: Record, name: Text)
     requires
         sound(g, query, cols, row),
         no_field(cols, name),
