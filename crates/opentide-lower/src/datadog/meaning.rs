@@ -1053,6 +1053,9 @@ pub ghost enum Reading {
     Text,
     /// Both as their texts.
     AsText,
+    /// Each bound by its own kind: a number bound compares a number as a number,
+    /// and every other value as a text.
+    ByKind,
 }
 
 /// How a value stands to another: they compare where they are of one kind.
@@ -1093,6 +1096,11 @@ pub open spec fn within(q: Asked, name: Text, bound: (Sign, Text), how: Reading,
             Reading::AsItIs => stands(sign, v, n),
             Reading::Text => stands(sign, v, Value::Str(text)),
             Reading::AsText => stands_as_text(sign, v, text),
+            Reading::ByKind => if v is Int || v is Real {
+                stands(sign, v, n)
+            } else {
+                stands_as_text(sign, v, text)
+            },
         },
         // "A search reads the unit" in that of the field's measure, which "nothing
         // in a query says", or the field has none. "A rule does not": there the
@@ -1106,7 +1114,7 @@ pub open spec fn within(q: Asked, name: Text, bound: (Sign, Text), how: Reading,
         },
         Operand::Other => match how {
             Reading::Number => stands_as_number(sign, v, Value::Str(text)),
-            Reading::AsText => stands_as_text(sign, v, text),
+            Reading::AsText | Reading::ByKind => stands_as_text(sign, v, text),
             _ => stands(sign, v, Value::Str(text)),
         },
     }
@@ -1127,11 +1135,14 @@ pub open spec fn facet_answers(q: Asked) -> int {
 pub open spec fn readings(q: Asked, name: Text, bounds: Seq<(Sign, Text)>) -> Seq<Reading> {
     if exists|i: int| 0 <= i < bounds.len() && operand((#[trigger] bounds[i]).1) is Other {
         // "Nothing says how a bound that is no number compares."
-        let nth = picks(q, open_name("range_of_text"@), 3);
+        let nth = picks(q, open_name("range_of_text"@), 4);
         if nth == 1 {
             seq![Reading::Number]
         } else if nth == 2 {
             seq![Reading::AsText]
+        } else if nth == 3 {
+            // As the open source of Observability Pipelines has a range.
+            seq![Reading::ByKind]
         } else {
             seq![Reading::Text]
         }

@@ -3828,7 +3828,7 @@
    "syntax::range"
   ],
   "says": "hand",
-  "source": "vectordotdev/vrl, src/stdlib/match_datadog_query.rs, compare: a bound that is a text is compared with the text of every value",
+  "source": "the profile's rows: both ends as texts, as on a facet of texts",
   "events": [
    {
     "fields": {
@@ -3870,6 +3870,108 @@
   "environment": {
    "open": {
     "datadog:range_of_text": 2
+   }
+  }
+ },
+ {
+  "name": "a_number_bound_as_a_number_beside_one_that_is_a_text",
+  "query": "@port:[5 TO abc]",
+  "covers": [
+   "syntax::range"
+  ],
+  "says": "hand",
+  "source": "vectordotdev/vrl, src/datadog/filter/filter.rs and src/stdlib/match_datadog_query.rs: range calls compare for each bound by itself",
+  "events": [
+   {
+    "fields": {
+     "@port": 7
+    }
+   },
+   {
+    "fields": {
+     "@port": "7"
+    }
+   },
+   {
+    "fields": {
+     "@port": 1000
+    }
+   },
+   {
+    "fields": {
+     "@port": [
+      1,
+      9
+     ]
+    }
+   },
+   {
+    "fields": {
+     "@port": true
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a",
+   "b",
+   "c",
+   "d"
+  ],
+  "environment": {
+   "open": {
+    "datadog:range_of_text": 3
+   }
+  }
+ },
+ {
+  "name": "each_bound_of_a_range_by_its_own_kind",
+  "query": "@port:[50 TO xyz]",
+  "covers": [
+   "syntax::range"
+  ],
+  "says": "hand",
+  "source": "vectordotdev/vrl, src/datadog/filter/filter.rs and src/stdlib/match_datadog_query.rs: range calls compare for each bound by itself",
+  "events": [
+   {
+    "fields": {
+     "@port": 7
+    }
+   },
+   {
+    "fields": {
+     "@port": 1000
+    }
+   },
+   {
+    "fields": {
+     "@port": "7"
+    }
+   },
+   {
+    "fields": {
+     "@port": true
+    }
+   },
+   {
+    "fields": {
+     "@port": "zz"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "b",
+   "c",
+   "d"
+  ],
+  "environment": {
+   "open": {
+    "datadog:range_of_text": 3
    }
   }
  },

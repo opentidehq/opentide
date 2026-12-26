@@ -194,6 +194,20 @@ const fn op_of(sign: Sign) -> Op {
     }
 }
 
+/// The sign that holds of two numbers where this one does not.
+#[verus_spec(r =>
+    ensures
+        r == opposite_of(sign),
+)]
+const fn opposite(sign: Sign) -> Sign {
+    match sign {
+        Sign::Gt => Sign::Le,
+        Sign::Ge => Sign::Lt,
+        Sign::Lt => Sign::Ge,
+        Sign::Le => Sign::Gt,
+    }
+}
+
 #[verus_verify]
 impl Lower<'_, '_> {
     /// Whether a value stands so to another: one of its values where it is a
@@ -497,6 +511,8 @@ pub enum Reads {
     Text,
     /// Both as their texts.
     AsText,
+    /// A number bound as its own kind, and as a text beside every other value.
+    ByKind,
 }
 
 verus! {
@@ -509,6 +525,7 @@ impl Reads {
             Self::AsItIs => Reading::AsItIs,
             Self::Text => Reading::Text,
             Self::AsText => Reading::AsText,
+            Self::ByKind => Reading::ByKind,
         }
     }
 }
@@ -545,7 +562,7 @@ pub open spec fn column_within(q: Asked, name: Text, bounds: Seq<(Sign, Text)>) 
 
 /// The same where one of the bounds is no number.
 spec fn of_texts(q: Asked, name: Text, bounds: Seq<(Sign, Text)>) -> bool {
-    let nth = picks(q, open_name("range_of_text"@), 3);
+    let nth = picks(q, open_name("range_of_text"@), 4);
     read_within(
         q,
         name,
@@ -554,6 +571,8 @@ spec fn of_texts(q: Asked, name: Text, bounds: Seq<(Sign, Text)>) -> bool {
             Reading::Number
         } else if nth == 2 {
             Reading::AsText
+        } else if nth == 3 {
+            Reading::ByKind
         } else {
             Reading::Text
         },
@@ -617,12 +636,44 @@ proof fn lemma_beside(
         is_plain(b),
         sides == sides_of(own.1, how),
     ensures
-        forall|x: Value| #[trigger] so(own.0, sides, x, b) == within(q, name, own, how, x),
+        !(how is ByKind) ==> forall|x: Value| #[trigger]
+            so(own.0, sides, x, b) == within(q, name, own, how, x),
 {
     hide(meaning::operand);
-    assert forall|x: Value| #[trigger] so(own.0, sides, x, b) == within(q, name, own, how, x) by {
-        opentide_semantics::value::lemma_one_is_settled(x);
+    if !(how is ByKind) {
+        assert forall|x: Value| #[trigger]
+            so(own.0, sides, x, b) == within(q, name, own, how, x) by {
+            opentide_semantics::value::lemma_one_is_settled(x);
+        }
     }
+}
+
+/// The sign that holds of two numbers where this one does not.
+spec fn opposite_of(sign: Sign) -> Sign {
+    match sign {
+        Sign::Gt => Sign::Le,
+        Sign::Ge => Sign::Lt,
+        Sign::Lt => Sign::Ge,
+        Sign::Le => Sign::Gt,
+    }
+}
+
+/// Beside a number, the opposite sign holds of a number that the sign does not
+/// hold, and of nothing else. So the bound of a number is read by its kind.
+proof fn lemma_by_kind(q: Asked, name: Text, own: (Sign, Text), n: Value, v: Value)
+    requires
+        meaning::operand(own.1) == meaning::Operand::Number(n),
+        n is Int || n is Real,
+    ensures
+        within(q, name, own, Reading::ByKind, v) == (so(own.0, Sides::AsTheyAre, v, n) || (so(
+            own.0,
+            Sides::Texts,
+            v,
+            Value::Str(own.1),
+        ) && !so(opposite_of(own.0), Sides::AsTheyAre, v, n))),
+{
+    hide(meaning::operand);
+    opentide_semantics::value::lemma_one_is_settled(v);
 }
 
 /// How many nanoseconds a unit may be.
@@ -810,6 +861,8 @@ impl Lower<'_, '_> {
     /// Whether a value of a column is within one bound: one of its values, or
     /// `alone` as it is.
     #[verus_spec(r =>
+        requires
+            !(how is ByKind),
         ensures
             forall|q: Asked, w: World, s: Scope, v: Value| #![trigger self.fits(q, w, s), worth(w, of, s, v)]
                 self.fits(q, w, s) && worth(w, of, s, v) ==>
@@ -829,12 +882,12 @@ impl Lower<'_, '_> {
         let as_they_are = match how {
             Reads::Number => Sides::Numbers,
             Reads::AsText => Sides::Texts,
-            Reads::AsItIs | Reads::Text => Sides::AsTheyAre,
+            Reads::AsItIs | Reads::Text | Reads::ByKind => Sides::AsTheyAre,
         };
         let (value, sides) = match operand {
             Operand::Number(n) => match how {
                 Reads::Text | Reads::AsText => (text_term(&bound.text), as_they_are),
-                Reads::Number | Reads::AsItIs => (number_term(n), as_they_are),
+                Reads::Number | Reads::AsItIs | Reads::ByKind => (number_term(n), as_they_are),
             },
             // A time unit is read in a search, in the unit of the measure, and
             // matches nothing in a rule: there the text is no number.
@@ -861,6 +914,95 @@ impl Lower<'_, '_> {
         r
     }
 
+    /// Whether the value that `some` is at is within one bound, read by the
+    /// bound's own kind.
+    #[verus_spec(r =>
+        ensures
+            forall|q: Asked, w: World, s: Scope| #[trigger] self.fits(q, w, s) && s.elements.contains_key("e"@) ==>
+                true_when(w, r, s, within(q, name@, (bound.sign, bound.text@), Reading::ByKind, s.elements["e"@])),
+    )]
+    fn by_kind(&self, name: &str, bound: &Bound, at: ByteSpan) -> Predicate {
+        let operand = number::operand(&bound.text);
+        let n = match operand {
+            Operand::Number(n) => n,
+            // A time unit is as in every reading, and a text compares as texts.
+            Operand::Duration(..) | Operand::Other => {
+                let how = if matches!(operand, Operand::Other) {
+                    Reads::AsText
+                } else {
+                    Reads::Number
+                };
+                let element = self.element(at);
+                let r = self.within_one(name, element, true, bound, how, at);
+                proof! {
+                    assert forall|q: Asked, w: World, s: Scope| #[trigger] self.fits(q, w, s) && s.elements.contains_key("e"@) implies
+                        true_when(w, r, s, within(q, name@, (bound.sign, bound.text@), Reading::ByKind, s.elements["e"@])) by {
+                        assert(worth(w, element, s, s.elements["e"@]));
+                    }
+                }
+                return r;
+            }
+        };
+        let bare = number_term(n);
+        proof_decl! { let ghost first = bare; }
+        let number = self.placed(bare, bound.at);
+        let element = self.element(at);
+        let as_number = self.stands(element, true, bound.sign, number, Sides::AsTheyAre, at);
+        let bare = text_term(&bound.text);
+        proof_decl! { let ghost written = bare; }
+        let text = self.placed(bare, bound.at);
+        let second = self.element(at);
+        let as_text = self.stands(second, true, bound.sign, text, Sides::Texts, at);
+        let bare = number_term(n);
+        proof_decl! { let ghost last = bare; }
+        let again = self.placed(bare, bound.at);
+        let third = self.element(at);
+        let other_side = self.stands(
+            third,
+            true,
+            opposite(bound.sign),
+            again,
+            Sides::AsTheyAre,
+            at,
+        );
+        let not_a_number_beyond = self.not(other_side, at);
+        let rest = self.both(as_text, not_a_number_beyond, at);
+        let two = vec![as_number, rest];
+        proof_decl! { let ghost both = two@; }
+        let r = self.any(two, at);
+        proof! {
+            let own = (bound.sign, bound.text@);
+            assert forall|q: Asked, w: World, s: Scope| #[trigger] self.fits(q, w, s) && s.elements.contains_key("e"@) implies
+                true_when(w, r, s, within(q, name@, own, Reading::ByKind, s.elements["e"@])) by {
+                let v = s.elements["e"@];
+                let (m, t) = (n.means(), Value::Str(bound.text@));
+                let x = so(own.0, Sides::AsTheyAre, v, m);
+                let y = so(own.0, Sides::Texts, v, t);
+                let z = so(opposite_of(own.0), Sides::AsTheyAre, v, m);
+                assert(worth(w, element, s, v));
+                assert(worth(w, second, s, v));
+                assert(worth(w, third, s, v));
+                assert(worth(w, first, s, m));
+                assert(worth(w, number, s, m));
+                assert(worth(w, last, s, m));
+                assert(worth(w, again, s, m));
+                assert(worth(w, written, s, t));
+                assert(worth(w, text, s, t));
+                assert(true_when(w, as_number, s, x));
+                assert(true_when(w, as_text, s, y));
+                assert(true_when(w, other_side, s, z));
+                assert(true_when(w, rest, s, y && !z));
+                let hold = seq![x, y && !z];
+                assert(both =~= seq![as_number, rest]);
+                assert(each_when(w, both, s, hold));
+                assert(hold[0] == x && hold[1] == (y && !z));
+                assert((exists|i: int| 0 <= i < hold.len() && hold[i]) == (x || (y && !z)));
+                lemma_by_kind(q, name@, own, m, v);
+            }
+        }
+        r
+    }
+
     /// Whether one value of a column is within all bounds, in one reading.
     #[verus_spec(r =>
         requires
@@ -870,7 +1012,8 @@ impl Lower<'_, '_> {
     )]
     fn within_all(&self, name: &str, bounds: &[Bound], how: Reads, at: ByteSpan) -> Predicate {
         let field = self.field(name, at);
-        if bounds.len() == 1 {
+        // By its kind a bound takes three tests, of one and the same value.
+        if bounds.len() == 1 && !matches!(how, Reads::ByKind) {
             let r = self.within_one(name, field, false, &bounds[0], how, at);
             proof! {
                 assert forall|q: Asked, w: World, s: Scope| #[trigger] self.fits(q, w, s) implies true_when(w, r, s, read_within(q, name@, views(bounds@), how.means())) by {
@@ -892,8 +1035,19 @@ impl Lower<'_, '_> {
             decreases bounds.len() - i
         ))]
         while i < bounds.len() {
-            let element = self.element(at);
-            let one = self.within_one(name, element, true, &bounds[i], how, at);
+            let one = if matches!(how, Reads::ByKind) {
+                self.by_kind(name, &bounds[i], at)
+            } else {
+                let element = self.element(at);
+                let one = self.within_one(name, element, true, &bounds[i], how, at);
+                proof! {
+                    assert forall|q: Asked, w: World, s: Scope| #[trigger] self.fits(q, w, s) && s.elements.contains_key("e"@) implies
+                        true_when(w, one, s, within(q, name@, views(bounds@)[i as int], how.means(), s.elements["e"@])) by {
+                        assert(worth(w, element, s, s.elements["e"@]));
+                    }
+                }
+                one
+            };
             proof_decl! { let ghost (before, new) = (tests@, one); }
             tests.push(one);
             proof! {
@@ -902,7 +1056,8 @@ impl Lower<'_, '_> {
                     if k < i {
                         assert(tests@[k] == before[k]);
                     } else {
-                        assert(worth(w, element, s, s.elements["e"@]));
+                        assert(tests@[k] == new);
+                        assert(views(bounds@)[k] == (bounds@[k].sign, bounds@[k].text@));
                     }
                 }
             }
@@ -988,14 +1143,15 @@ impl Lower<'_, '_> {
         let as_text = self.within_all(name, bounds, Reads::Text, at);
         let as_number = self.within_all(name, bounds, Reads::Number, at);
         let each_as_text = self.within_all(name, bounds, Reads::AsText, at);
-        let all = vec![as_text, as_number, each_as_text];
+        let by_kind = self.within_all(name, bounds, Reads::ByKind, at);
+        let all = vec![as_text, as_number, each_as_text, by_kind];
         proof_decl! { let ghost given = all@; }
         let r = self.one_of(&why, all, at);
         proof! {
             assert forall|q: Asked, w: World, s: Scope| #[trigger] self.fits(q, w, s) implies true_when(w, r, s, of_texts(q, name@, views(bounds@))) by {
                 let b = views(bounds@);
-                let hold = seq![read_within(q, name@, b, Reading::Text), read_within(q, name@, b, Reading::Number), read_within(q, name@, b, Reading::AsText)];
-                assert(given =~= seq![as_text, as_number, each_as_text]);
+                let hold = seq![read_within(q, name@, b, Reading::Text), read_within(q, name@, b, Reading::Number), read_within(q, name@, b, Reading::AsText), read_within(q, name@, b, Reading::ByKind)];
+                assert(given =~= seq![as_text, as_number, each_as_text, by_kind]);
                 assert(each_when(w, given, s, hold));
             }
         }

@@ -74,7 +74,7 @@ reason = 'A number written with a time unit is converted to the unit of the meas
 
 [[open]]
 name = 'range_of_text'
-reason = 'A comparison or a range with a bound that is not a number: nothing says how it compares. A value that is a text may compare as a text, the bound may be read as a number, which mostly it cannot be, or the text of every value, that of a number too, may compare with it, as in the open source of Datadog for Observability Pipelines (vectordotdev/vrl, src/stdlib/match_datadog_query.rs).'
+reason = 'A comparison or a range with a bound that is not a number: nothing says how it compares. A value that is a text may compare as a text with the text of the bound, or the bound may be read as a number, which mostly it cannot be. The text of every value, that of a number too, may compare with both ends, as on a facet of texts. Or each bound may compare by its own kind, a number bound with a number as numbers and everything else as texts, as in the open source of Datadog for Observability Pipelines (vectordotdev/vrl, src/datadog/filter/filter.rs and src/stdlib/match_datadog_query.rs).'
 
 [[open]]
 name = 'message_search'
