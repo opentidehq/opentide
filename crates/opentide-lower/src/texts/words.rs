@@ -588,3 +588,157 @@ proof fn lemma_next_word(text: Text, i: int)
 }
 
 } // verus!
+
+#[cfg(test)]
+mod tests {
+    use super::{Is, doubtful, each_word, is, never, word};
+
+    #[test]
+    fn each_character_is_what_the_analyzer_takes_it_for() {
+        for (c, what) in [
+            ('_', Some(Is::Under)),
+            ('.', Some(Is::Joins(true, true))),
+            ('\'', Some(Is::Joins(true, true))),
+            (':', Some(Is::Joins(true, false))),
+            (',', Some(Is::Joins(false, true))),
+            (';', Some(Is::Joins(false, true))),
+            ('0', Some(Is::Digit)),
+            ('9', Some(Is::Digit)),
+            ('a', Some(Is::Letter)),
+            ('z', Some(Is::Letter)),
+            ('A', Some(Is::Letter)),
+            ('Z', Some(Is::Letter)),
+            (' ', Some(Is::Apart)),
+            ('-', Some(Is::Apart)),
+            ('/', Some(Is::Apart)),
+            ('\u{7f}', Some(Is::Apart)),
+            ('\u{a0}', Some(Is::Apart)),
+            ('\u{2010}', Some(Is::Apart)),
+            ('\u{2015}', Some(Is::Apart)),
+            ('“', Some(Is::Apart)),
+            ('”', Some(Is::Apart)),
+            ('é', Some(Is::Letter)),
+            ('Ł', Some(Is::Letter)),
+            // The last letter before the scripts that are not followed, and a later one.
+            ('\u{52f}', Some(Is::Letter)),
+            ('\u{531}', None),
+            ('\u{80}', None),
+            ('·', None),
+            ('’', None),
+            ('\u{200f}', None),
+            ('\u{2016}', None),
+            ('日', None),
+            // Letters that the index keeps apart from their other cases.
+            ('İ', None),
+            ('µ', None),
+            ('Σ', None),
+        ] {
+            assert!(is(c) == what, "{c:?}");
+        }
+    }
+
+    /// As `_analyze` of Elasticsearch 9.5.6 cuts them.
+    #[test]
+    fn a_text_is_cut_as_the_index_cuts_it() {
+        let cases: [(&str, &[&str]); 30] = [
+            ("The quick Brown-fox", &["The", "quick", "Brown", "fox"]),
+            ("foo_bar foo.bar a'b", &["foo_bar", "foo.bar", "a'b"]),
+            (
+                "10.0.0.1 1,5 a.1 1.a",
+                &["10.0.0.1", "1,5", "a", "1", "1", "a"],
+            ),
+            (r"C:\Windows a:b", &["C", "Windows", "a:b"]),
+            ("_ __ a_ .a. '", &["a_", "a"]),
+            ("", &[]),
+            ("été – x", &["été", "x"]),
+            ("a", &["a"]),
+            (" a ", &["a"]),
+            ("_", &[]),
+            ("_a_ __1", &["_a_", "__1"]),
+            (".a", &["a"]),
+            ("a.", &["a"]),
+            (".1", &["1"]),
+            ("1.", &["1"]),
+            ("a..b", &["a", "b"]),
+            ("a.b.c", &["a.b.c"]),
+            ("a.b", &["a.b"]),
+            ("1.2", &["1.2"]),
+            ("1'2 a'1", &["1'2", "a", "1"]),
+            ("1:2", &["1", "2"]),
+            ("a:1", &["a", "1"]),
+            ("a,b a;b", &["a", "b", "a", "b"]),
+            ("1;2", &["1;2"]),
+            ("1,a a,1", &["1", "a", "a", "1"]),
+            // `_` is neither a letter nor a digit beside one that joins.
+            ("a_.b", &["a_", "b"]),
+            ("a._b", &["a", "_b"]),
+            ("1_,2", &["1_", "2"]),
+            ("é.é", &["é.é"]),
+            ("a\u{a0}b\u{2010}c“d”", &["a", "b", "c", "d"]),
+        ];
+        for (text, words) in cases {
+            let words: Vec<String> = words.iter().map(|&w| w.to_owned()).collect();
+            assert_eq!(each_word(text), Some(words), "{text}");
+        }
+        for not_followed in ["日本", "a 日", "日 a", "a’b", "-σ"] {
+            assert_eq!(each_word(not_followed), None, "{not_followed}");
+        }
+    }
+
+    #[test]
+    fn a_character_no_word_has_is_known() {
+        let never = |pieces: &[&str]| {
+            let pieces: Vec<String> = pieces.iter().map(|&p| p.to_owned()).collect();
+            never(&pieces)
+        };
+        assert_eq!(never(&[]), Some(false));
+        assert_eq!(never(&["", ""]), Some(false));
+        assert_eq!(never(&["ab", "c_1"]), Some(false));
+        assert_eq!(never(&["a.b:c,d;e'f"]), Some(false));
+        assert_eq!(never(&["a-", ""]), Some(true));
+        assert_eq!(never(&["a b"]), Some(true));
+        assert_eq!(never(&["-a", "b"]), Some(true));
+        assert_eq!(never(&["a", "-"]), Some(true));
+        assert_eq!(never(&["日", ""]), None);
+        assert_eq!(never(&["-日"]), None);
+        assert_eq!(never(&["-", "日"]), None);
+    }
+
+    #[test]
+    fn a_word_like_a_pattern_is_a_regular_expression() {
+        const JOINT: &str = r"(?<=[^\W\d_])[.:'’·](?=[^\W\d_])|(?<=\d)[.,;'’](?=\d)";
+        let begun = format!(
+            r"(?<!\w)(?!(?<=[^\W\d_][.:'’·])(?=[^\W\d_])|(?<=\d[.,;'’])(?=\d))(?=(?:\w|{JOINT})*[^\W_])"
+        );
+        let gap = format!(r"(?:\w|{JOINT})*");
+        let end = format!(r"(?!\w|{JOINT})");
+        let both = |c: char| format!(r"(?:(?<=[^\W\d_])\{c}(?=[^\W\d_])|(?<=\d)\{c}(?=\d))");
+        let letters = r"(?:(?<=[^\W\d_])\:(?=[^\W\d_]))";
+        let digits = |c: char| format!(r"(?:(?<=\d)\{c}(?=\d))");
+        for (pieces, middle) in [
+            (vec![], String::new()),
+            (vec![""], String::new()),
+            (vec!["a_1é"], "a_1é".to_owned()),
+            (vec!["f", "r"], format!("f{gap}r")),
+            (vec!["", "exe"], format!("{gap}exe")),
+            (vec!["a", "b", ""], format!("a{gap}b{gap}")),
+            (vec!["1.", ""], format!("1{}{gap}", both('.'))),
+            (vec!["a'b"], format!("a{}b", both('\''))),
+            (vec![":a"], format!("{letters}a")),
+            (vec!["1,2;3"], format!("1{}2{}3", digits(','), digits(';'))),
+        ] {
+            let pieces: Vec<String> = pieces.into_iter().map(str::to_owned).collect();
+            assert_eq!(word(&pieces), format!("{begun}{middle}{end}"), "{pieces:?}");
+        }
+    }
+
+    #[test]
+    fn a_text_without_a_letter_or_a_digit_may_have_no_word() {
+        for may in ["-", "", " _ ", "\u{1f600}"] {
+            assert!(doubtful(may), "{may}");
+        }
+        for not in ["a", "- 1", "é", "日", "0", "9", "-z", "a-"] {
+            assert!(!doubtful(not), "{not}");
+        }
+    }
+}
