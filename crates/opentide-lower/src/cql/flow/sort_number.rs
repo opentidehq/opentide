@@ -24,8 +24,8 @@ use crate::made::{Reads, call_json, each, put_in, says, says_function, says_term
 use crate::told::plans::{Names, ground, has_plans};
 #[cfg(verus_keep_ghost)]
 use crate::told::{
-    alike, gives, lemma_known, lemma_tests_tell, lemma_text_worth, lemma_type_gives, one_meets, plain,
-    tells, tests, true_when, type_said, worth,
+    alike, gives, lemma_known, lemma_tests_tell, lemma_text_worth, lemma_type_gives, one_meets,
+    plain, tells, tests, true_when, type_said, worth,
 };
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::{Env, Fate, Scope, Stop};
@@ -117,7 +117,14 @@ pub proof fn lemma_exact_worth(
         reveal_strlit("field");
         reveal_strlit("const");
         lemma_calls("cast"@, each(args));
-        lemma_option(first.formal(), "cast"@, each(args), "to"@, Kind::Int.formal(), typed.formal());
+        lemma_option(
+            first.formal(),
+            "cast"@,
+            each(args),
+            "to"@,
+            Kind::Int.formal(),
+            typed.formal(),
+        );
         lemma_option(
             typed.formal(),
             "cast"@,
@@ -226,9 +233,14 @@ pub proof fn lemma_is_bool(
         let t = p->Test_0;
         let case = opentide_semantics::env::taken(w.env, t.case);
         assert(case == Case::Exact);
-        assert(one_meets(w.env, w.module.tokenizers, t.op, case, type_said(v), seq![
-            Value::Str("bool"@),
-        ]) == (one(v) is Bool)) by {
+        assert(one_meets(
+            w.env,
+            w.module.tokenizers,
+            t.op,
+            case,
+            type_said(v),
+            seq![Value::Str("bool"@)],
+        ) == (one(v) is Bool)) by {
             lemma_type_meets(w.env, w.module.tokenizers, t.op, v);
         }
     }
@@ -239,8 +251,9 @@ proof fn lemma_type_meets(e: Env, own: Map<Text, Text>, op: means::Op, v: Value)
     requires
         op is Eq,
     ensures
-        one_meets(e, own, op, Case::Exact, type_said(v), seq![Value::Str("bool"@)]) == (one(v)
-            is Bool),
+        one_meets(e, own, op, Case::Exact, type_said(v), seq![Value::Str("bool"@)]) == (one(
+            v,
+        ) is Bool),
 {
     lemma_no_other_bool(v);
     let of = opentide_semantics::value::listed(one(type_said(v)));
@@ -253,12 +266,12 @@ proof fn lemma_type_meets(e: Env, own: Map<Text, Text>, op: means::Op, v: Value)
     }
     if one(v) is Bool {
         lemma_same_text(e, own, op, "bool"@, "bool"@);
-        assert(opentide_semantics::test::compare(e, own, said, of[0], words[0])
-            is True);
+        assert(opentide_semantics::test::compare(e, own, said, of[0], words[0]) is True);
     }
     if one_meets(e, own, op, Case::Exact, type_said(v), words) {
         let (i, j) = choose|i: int, j: int|
-            0 <= i < of.len() && 0 <= j < words.len() && #[trigger] opentide_semantics::test::compare(
+            0 <= i < of.len() && 0 <= j < words.len()
+                && #[trigger] opentide_semantics::test::compare(
                 e,
                 own,
                 said,
@@ -304,8 +317,7 @@ pub proof fn lemma_number_choice(
 )
     requires
         forall|w: World, here: Scope|
-            has_plans(w, names) && #[trigger] sound(ground(w), query, cols, here.row)
-                ==> true_when(
+            has_plans(w, names) && #[trigger] sound(ground(w), query, cols, here.row) ==> true_when(
                 w,
                 boolean,
                 here,
@@ -314,8 +326,10 @@ pub proof fn lemma_number_choice(
         forall|y: means::Term| #[trigger]
             says_term(none.formal(), y) ==> y == means::Term::Const(Value::Missing),
         forall|p: means::Predicate| #[trigger]
-            says(there.formal(), p) ==> (p matches means::Predicate::Present(x, empty)
-                && says_term(whole.formal(), x) && empty == means::Choice::Set(false)),
+            says(there.formal(), p) ==> (p matches means::Predicate::Present(x, empty) && says_term(
+                whole.formal(),
+                x,
+            ) && empty == means::Choice::Set(false)),
         reads_as(
             names,
             query,

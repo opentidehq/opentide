@@ -228,10 +228,14 @@ pub(in crate::cql) proof fn lemma_step(
             source_of(cols, by[made.found.len() as int], made.found.len() == by.len() - 1),
             made.found.len() == by.len() - 1,
         ),
-        says == source_of(cols, by[made.found.len() as int], made.found.len() == by.len() - 1) || (keeps && plain_column(way.0)
-            && says == column_says(way.0)),
+        says == source_of(cols, by[made.found.len() as int], made.found.len() == by.len() - 1) || (
+        keeps && plain_column(way.0) && says == column_says(way.0)),
         last <= next,
-        set is Some <==> keeps && !timed_key(cols, by[made.found.len() as int], made.found.len() == by.len() - 1),
+        set is Some <==> keeps && !timed_key(
+            cols,
+            by[made.found.len() as int],
+            made.found.len() == by.len() - 1,
+        ),
         set matches Some(one) ==> {
             &&& last < next
             &&& one.0@ == way.0
@@ -254,7 +258,8 @@ pub(in crate::cql) proof fn lemma_step(
             order + more,
             back,
             keeps,
-            lost || !(timed_key(cols, by[made.found.len() as int], made.found.len() == by.len() - 1) || keeps),
+            lost || !(timed_key(cols, by[made.found.len() as int], made.found.len() == by.len() - 1)
+                || keeps),
             first,
             next,
             grown(
@@ -331,8 +336,8 @@ pub(in crate::cql) proof fn lemma_step(
         }
     }
     assert forall|k: int|
-        0 <= k < found.len() && !(lost || !(timed_key(cols, by[i], final_key) || keeps)) && !keeps implies (
-    #[trigger] found[k]).0 == "$time"@ by {
+        0 <= k < found.len() && !(lost || !(timed_key(cols, by[i], final_key) || keeps))
+            && !keeps implies (#[trigger] found[k]).0 == "$time"@ by {
         if k < i {
             assert(found[k] == made.found[k]);
         }

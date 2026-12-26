@@ -8,9 +8,9 @@
 pub use opentide_semantics::truth::Truth;
 pub use opentide_semantics::words::{
     As, BoxRows, Case, Clash, Clock, DatePart, Depends, Dialect, Dir, DropKeep, Edge, Edges,
-    Elements, Fraction, JoinKind, KeepTies, Kind, ListKey, Maps, Method, MissingKey, OfOne, OnEmpty,
-    OnFailure, Over, PastApply, PastCap, PastGroups, PastKeep, PickKind, Place, Quantor, Repeats,
-    Span, StepTies, TextUnit, TriggerOp, Unit, Wildcards, WordPart,
+    Elements, Fraction, JoinKind, KeepTies, Kind, ListKey, Maps, Method, MissingKey, OfOne,
+    OnEmpty, OnFailure, Over, PastApply, PastCap, PastGroups, PastKeep, PickKind, Place, Quantor,
+    Repeats, Span, StepTies, TextUnit, TriggerOp, Unit, Wildcards, WordPart,
 };
 
 #[cfg(verus_keep_ghost)]

@@ -2,6 +2,24 @@
 //!
 //! Verus: pending #5245
 
+use crate::esql::value::stored;
+#[cfg(verus_keep_ghost)]
+use crate::form::Value as Part;
+use crate::form::{
+    Choice, Constant, From, Keys, Limit, Op, Order, Plan, Predicate, Term, Unknown, Why,
+};
+use crate::index;
+#[cfg(verus_keep_ghost)]
+use crate::made::{Reads, each, says_plan, says_term};
+use crate::placed;
+use crate::profile::Profile;
+#[cfg(verus_keep_ghost)]
+use crate::told::plans::{Ground, ground, has_plans};
+#[cfg(verus_keep_ghost)]
+use crate::told::{
+    gives, lemma_constant_is, lemma_plain_gives, tests, true_when, type_said, worth,
+};
+use crate::words::{Dir, Fraction, Kind as Cast, Place};
 use opentide_core::ByteSpan;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::{Env, Scope};
@@ -17,29 +35,11 @@ use opentide_semantics::module as means;
 use opentide_semantics::number::cast;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Record, Value, one};
-use crate::esql::value::stored;
-#[cfg(verus_keep_ghost)]
-use crate::form::Value as Part;
-use crate::form::{
-    Choice, Constant, From, Keys, Limit, Op, Order, Plan, Predicate, Term, Unknown, Why,
-};
-use crate::index;
-#[cfg(verus_keep_ghost)]
-use crate::made::{Reads, each, says_plan, says_term};
-use crate::placed;
-use crate::profile::Profile;
-#[cfg(verus_keep_ghost)]
-use crate::told::plans::{Ground, ground, has_plans};
-#[cfg(verus_keep_ghost)]
-use crate::told::{gives, lemma_constant_is, lemma_plain_gives, tests, true_when, type_said, worth};
-use crate::words::{Dir, Fraction, Kind as Cast, Place};
 use vstd::prelude::*;
 
 use super::filter::RAW;
 #[cfg(verus_keep_ghost)]
 use super::flow::maps::{lemma_sets, says_map};
-#[cfg(verus_keep_ghost)]
-use super::flow::{sort_number, sort_reads};
 #[cfg(verus_keep_ghost)]
 use super::flow::sort_terms::{self, lemma_picks_word, picks};
 #[cfg(verus_keep_ghost)]
@@ -48,20 +48,22 @@ use super::flow::{
     ways,
 };
 #[cfg(verus_keep_ghost)]
+use super::flow::{sort_number, sort_reads};
+#[cfg(verus_keep_ghost)]
 use super::lemma_columns_of;
 #[cfg(verus_keep_ghost)]
 use super::meaning::{self, Asked, args_of};
 use super::names::bare;
 #[cfg(verus_keep_ghost)]
-use super::stages::read::orders;
-#[cfg(verus_keep_ghost)]
 use super::stages::digits;
+#[cfg(verus_keep_ghost)]
+use super::stages::read::orders;
 use super::steps::sorts::{keys_written, limit_written, only};
 use super::steps::written::{given, names_written};
 use super::values::plain_pattern;
+use super::{Columns, Flow, Lowerer};
 #[cfg(verus_keep_ghost)]
 use crate::made::nodes::{by_whom, lemma_count};
-use super::{Columns, Flow, Lowerer};
 use opentide_cql::reading::{Assignment, Call, Kind};
 
 /// The columns a module keeps through a `project`: the event's own.
@@ -620,6 +622,7 @@ impl Lowerer<'_> {
     #[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
     #[expect(
         clippy::too_many_arguments,
+        clippy::fn_params_excessive_bools,
         reason = "the parts of the order being made"
     )]
     fn next_key(
@@ -1256,7 +1259,10 @@ impl Lowerer<'_> {
             names,
             keys,
             rows,
-            only(call, &["fields", "sortby", "order", "type", "reverse", "limit"]),
+            only(
+                call,
+                &["fields", "sortby", "order", "type", "reverse", "limit"],
+            ),
         ) else {
             return self.box_call(call, flow, at);
         };

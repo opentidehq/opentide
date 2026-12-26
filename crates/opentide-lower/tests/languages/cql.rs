@@ -357,10 +357,7 @@ fn what_a_sort_cannot_be_asked_for_is_a_box() {
             ("table([n], limit=max)", false),
         ],
     );
-    boxes(
-        "head",
-        &[("head(200001)", true), ("head(200000)", false)],
-    );
+    boxes("head", &[("head(200001)", true), ("head(200000)", false)]);
 }
 
 /// The module of a query as text, which is lowered without giving up.

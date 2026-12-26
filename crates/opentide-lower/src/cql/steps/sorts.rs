@@ -9,9 +9,9 @@ use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
 use super::super::meaning::{args_of, items_of};
+use super::super::names::chars_of;
 #[cfg(verus_keep_ghost)]
 use super::super::names::texts_of;
-use super::super::names::chars_of;
 #[cfg(verus_keep_ghost)]
 use super::super::stages::read::columns::*;
 #[cfg(verus_keep_ghost)]
@@ -285,7 +285,10 @@ fn type_written(arg: &Arg) -> Option<bool> {
 }
 
 /// What `reverse` says, where it is given.
-#[expect(clippy::option_option, reason = "none where it cannot be read, else whether it is given")]
+#[expect(
+    clippy::option_option,
+    reason = "none where it cannot be read, else whether it is given"
+)]
 #[verus_spec(r =>
     ensures
         r matches Some(said) ==> reverse_given(args_of(*call)) == Some(said),
@@ -341,9 +344,11 @@ pub(in crate::cql) fn fields_written(
     ensures
         r matches Some(by) ==> keys_asked(args_of(*call), parameter@, left_out@, keys_said(by@)),
 )]
-pub(in crate::cql) fn keys_written(call: &Call, parameter: &str, left_out: &str) -> Option<
-    Vec<By>,
-> {
+pub(in crate::cql) fn keys_written(
+    call: &Call,
+    parameter: &str,
+    left_out: &str,
+) -> Option<Vec<By>> {
     proof_decl! { let ghost args = args_of(*call); }
     let fields = fields_written(call, parameter, left_out)?;
     let orders = items_written(call, "order");
