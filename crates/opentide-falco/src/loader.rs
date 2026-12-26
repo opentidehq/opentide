@@ -955,7 +955,9 @@ pub fn check_position_names(text: &str, ctx: &Context) -> Option<Vec<String>> {
 /// Whether *name* occurs in *text* with a `resolve_list` delimiter (the text's
 /// start or end, a blank, `(`, `)`, `,`, or `=`) on each side.
 pub fn occurs_delimited(text: &str, name: &str) -> bool {
-    if name.is_empty() {
+    // Every list's name is looked for in every condition, and most are not in
+    // it: `contains` says so with far less work than `find` prepares.
+    if name.is_empty() || !text.contains(name) {
         return false;
     }
     let delim = |c: Option<char>| c.is_none_or(|c| " \t\n\r(),=".contains(c));
@@ -1090,7 +1092,10 @@ pub(crate) fn collect_bare_list_operands(
         },
 )]
 fn find_from(text: &str, from: usize, name: &str) -> Option<usize> {
+    // The last search of a text finds nothing: `contains` says so with far
+    // less work than `find` prepares.
     text.get(from..)
+        .filter(|rest| rest.contains(name))
         .and_then(|rest| rest.find(name))
         .map(|i| i + from)
 }
