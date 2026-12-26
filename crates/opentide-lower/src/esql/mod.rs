@@ -16,6 +16,8 @@ mod dates;
 mod expr;
 mod lists;
 mod matched;
+#[cfg(verus_keep_ghost)]
+mod meaning;
 mod once;
 mod outline;
 mod same;

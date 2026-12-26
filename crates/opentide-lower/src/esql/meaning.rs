@@ -1,0 +1,3427 @@
+//! What each expression and condition of ES|QL gives, apart from its lowering:
+//! the profile (`data/catalogs/esql/mir/`), Elastic's pages and what
+//! Elasticsearch 9.5.6 was measured to do, as definitions over the plain tree of
+//! a query (`opentide_esql::reading`).
+//!
+//! An expression gives one value, `Missing` for a null. A condition gives one
+//! truth value of three. A part that nobody computes is asked of the engine, by
+//! its name and the values of its arguments. A function whose row of the profile
+//! is a term or a test is [`by_row`]. A part that has no meaning here at all is
+//! [`opaque`]. Aggregates and commands are not said here. Nothing here speaks of a
+//! module, and the lowering is proved to say the same.
+//!
+//! Only ghost code: a normal build has none of it.
+//!
+//! # What this leaves out
+//!
+//! Each of these is known. The source named is Elasticsearch 9.5.6's, and the end
+//! of the line says where an answer can differ.
+//!
+//! - Arithmetic with a literal that the engine moves to the other side of a
+//!   comparison (`SimplifyComparisonsArithmetics.java`): past a type's range, where
+//!   the sum overflows.
+//! - `x IS NULL AND …`, where it puts null for `x` in the other parts
+//!   (`PropagateNullable.java`): under a `NOT`.
+//! - Contradictions it finds between operands that are not columns
+//!   (`PropagateEquals.java`, `CombineBinaryComparisons.java`): for a null.
+//! - A null argument that makes a whole call null before a row is read, inside a
+//!   call that reads the row (`FoldNull.java`): for a null.
+//! - A field that one of several indices lacks
+//!   (`ReplaceFieldWithConstantOrNull.java`): for a null.
+//! - What `TO_LOWER(s) NOT LIKE "FOO"` gives after a `STATS` or a `LIMIT`
+//!   (`ReplaceStringCasingWithInsensitiveRegexMatch.java`): under a `NOT`.
+//! - A `$2` in `REPLACE` where the pattern has one group (`Replace.java`): the
+//!   engine gives no value and this file a text, also without a `NOT`.
+//! - An `integer` column whose type the query does not say ("`integer` has 32
+//!   bits"): past a type's range.
+#[cfg(verus_keep_ghost)]
+use opentide_core::ByteSpan;
+#[cfg(verus_keep_ghost)]
+use opentide_esql::reading::{Call, Compare, Expr, Kind, Like, Pipeline, Says, Sign};
+#[cfg(verus_keep_ghost)]
+use opentide_kuery::reading::{Part, Reader};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::digest::hash;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::env::Env;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::function::{
+    date_diff, date_part, different, extreme, rewritten, sorted, trimmed_start,
+};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::meaning::visible;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::module as means;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::number::{
+    Operation, RealFunction, arithmetic, bin, divide, number, real_call, round,
+};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::test::{compare, in_network};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::text::{
+    Asks, ascii_upper, cut, day_number, digits_value, find, fold, int_text, leading, read_number,
+    regex_matches, starts, words,
+};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::truth::{Truth, all, any, not};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::unicode::{Property, has, unicode_lower, unicode_space};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::value::{Record, Text, Value, column, key, keys, listed, one, two_to};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::words::{
+    Algorithm, Case, DateCount, DatePart, DateUnit, Dialect, Half, Quotient, Wildcards,
+};
+use vstd::prelude::*;
+
+#[cfg(verus_keep_ghost)]
+use crate::esql::value::{Ty, doubled};
+#[cfg(verus_keep_ghost)]
+use crate::told::{answer, plain, second, there};
+
+verus! {
+
+// The frame ----------------------------------------------------------------------
+/// What an expression is asked of.
+pub ghost struct Asked {
+    /// What the engine answers where nothing here does.
+    pub env: Env,
+    /// The tokenizers a module declares by itself.
+    pub own: Map<Text, Text>,
+    /// The time of the run, which `NOW()` is.
+    pub now: int,
+    /// The text of the query.
+    pub text: Text,
+    /// The row.
+    pub row: Record,
+    /// What is known of its columns.
+    pub cols: Columns,
+}
+
+/// What is known of the columns where an expression stands.
+pub ghost struct Columns {
+    /// The columns the query knows.
+    pub known: Map<Text, Column>,
+    /// Whether the index may have more.
+    pub open: bool,
+    /// Whether every index holds ECS documents.
+    pub ecs: bool,
+    /// Whether `@timestamp` is still the event's: `$time`.
+    pub clock: bool,
+}
+
+/// One column.
+pub ghost struct Column {
+    /// Its name in the module's rows.
+    pub stored: Text,
+    /// Its type; `Unknown` for a `date_nanos`, since `Ty::Time` is `date` alone.
+    pub ty: Ty,
+    /// Whether it never holds a list.
+    pub single: bool,
+}
+
+/// What a span of time is: "a number of milliseconds, seconds, minutes or
+/// hours is a time, of days or weeks a period of days, of months or quarters one
+/// of months, of years one of years" (`parseTemporalAmount` of 9.5.6).
+pub ghost enum Span {
+    /// Years.
+    Years(int),
+    /// Months, a quarter being three.
+    Months(int),
+    /// Days, a week being seven.
+    Days(int),
+    /// Nanoseconds.
+    Clock(int),
+}
+
+// What only data says ------------------------------------------------------------
+/// What a function or an operator gives whose row of the profile is a `term` or a
+/// `test`, for these values of its arguments: the row is the definition, and that
+/// it is filled as written is proved elsewhere. `of` is `function` or `operator`.
+pub uninterp spec fn by_row(e: Env, now: int, of: Text, name: Text, args: Seq<Value>) -> Value;
+
+/// The type ECS gives a field; `Unknown` where ECS has no field of this name,
+/// and where it gives `date_nanos`.
+pub uninterp spec fn ecs_type(name: Text) -> Ty;
+
+/// The instant, in nanoseconds since the epoch, that the engine reads a text as
+/// where it stands beside a date; `None` where it reads none.
+pub uninterp spec fn dated(text: Text) -> Option<int>;
+
+/// The pattern of `RLIKE` with each ASCII letter that stands outside a range
+/// written as both its cases: Lucene's `RegExp`, told to ignore case, folds a
+/// letter and not the ends of a range (`RLikePattern.java` of 9.5.6).
+pub uninterp spec fn letters_folded(pattern: Text) -> Text;
+
+/// Whether Lucene's automaton for a pattern is larger than the engine builds.
+pub uninterp spec fn too_costly(pattern: Text) -> bool;
+
+/// The clause that the text of a `KQL` is, as Kibana's query language is read;
+/// `None` where it is not read.
+pub uninterp spec fn kql_reading(text: Text) -> Option<Part>;
+
+/// Whether a document meets the query of a `QSTR`: Lucene's query string, whose
+/// meaning is not said here.
+pub uninterp spec fn lucene_holds(e: Env, row: Record, text: Text) -> bool;
+
+/// The values that the one column of a subquery has.
+pub uninterp spec fn one_column(e: Env, now: int, of: Pipeline) -> Seq<Value>;
+
+/// What a query's text has at a place.
+pub uninterp spec fn source_at(query: Text, at: ByteSpan) -> Text;
+
+// What is asked and what a row gives -----------------------------------------------
+/// What the engine answers to a question, `Missing` where it gives none. Every
+/// question of this file is put here.
+pub open spec fn boxed(q: Asked, name: Text, args: Seq<Value>) -> Value {
+    answer(q.env, name, args)
+}
+
+/// What a row of the profile that is a term or a test gives, `of` a function or
+/// an operator. Every such row is read here.
+pub open spec fn of_row(q: Asked, of: Text, name: Text, args: Seq<Value>) -> Value {
+    by_row(q.env, q.now, of, name, args)
+}
+
+/// What the engine is asked of a part that has no meaning here: a part too deep
+/// to be read, a parameter, a name with a parameter, a text with an escape that
+/// is not read. It is asked by the text the part is written with, of the event.
+pub open spec fn opaque(q: Asked, of: Expr) -> Value {
+    boxed(q, source_at(q.text, of.at), seq![Value::Map(visible(q.row))])
+}
+
+// Names ----------------------------------------------------------------------------
+/// The name of a column in the module's rows: "`@timestamp` is $time".
+pub open spec fn stored(cols: Columns, name: Text) -> Text {
+    if cols.known.contains_key(name) {
+        cols.known[name].stored
+    } else if name == "@timestamp"@ && cols.clock {
+        "$time"@
+    } else {
+        doubled(name)
+    }
+}
+
+/// What the row has of a column. "A list of one value is that value."
+pub open spec fn read(q: Asked, name: Text) -> Value {
+    one(column(Value::Map(q.row), stored(q.cols, name)))
+}
+
+/// The open value of a column whose type only the mapping says.
+pub open spec fn mapping_id(q: Asked, of: Expr) -> Text {
+    match of.says {
+        Says::Name(Some(n)) => "esql:mapping:"@ + stored(q.cols, n@),
+        _ => "esql:mapping"@,
+    }
+}
+
+/// An operand's name in the open value of a division: its column, or `?`.
+pub open spec fn operand_name(cols: Columns, of: Expr) -> Text {
+    match of.says {
+        Says::Name(Some(n)) => stored(cols, n@),
+        _ => "?"@,
+    }
+}
+
+// Literals -------------------------------------------------------------------------
+/// The number that a literal writes, `-` before it or not.
+pub open spec fn written_number(digits: Text, negative: bool) -> Value {
+    let text = if negative {
+        seq!['-'] + digits
+    } else {
+        digits
+    };
+    match read_number(text) {
+        Some(v) => v,
+        None => Value::Missing,
+    }
+}
+
+/// The unit of a span, whatever its letter case.
+pub open spec fn span_parts(many: int, unit: Text) -> Option<Span> {
+    let u = fold(Case::Ascii, unit);
+    if u == "millisecond"@ || u == "milliseconds"@ || u == "ms"@ {
+        Some(Span::Clock(many * 1_000_000))
+    } else if u == "second"@ || u == "seconds"@ || u == "sec"@ || u == "s"@ {
+        Some(Span::Clock(many * 1_000_000_000))
+    } else if u == "minute"@ || u == "minutes"@ || u == "min"@ || u == "m"@ {
+        Some(Span::Clock(many * 60_000_000_000))
+    } else if u == "hour"@ || u == "hours"@ || u == "h"@ {
+        Some(Span::Clock(many * 3_600_000_000_000))
+    } else if u == "day"@ || u == "days"@ || u == "d"@ {
+        Some(Span::Days(many))
+    } else if u == "week"@ || u == "weeks"@ || u == "w"@ {
+        Some(Span::Days(7 * many))
+    } else if u == "month"@ || u == "months"@ || u == "mo"@ {
+        Some(Span::Months(many))
+    } else if u == "quarter"@ || u == "quarters"@ || u == "q"@ {
+        Some(Span::Months(3 * many))
+    } else if u == "year"@ || u == "years"@ || u == "yr"@ || u == "y"@ {
+        Some(Span::Years(many))
+    } else {
+        None
+    }
+}
+
+/// The span that a text writes: a number, then a unit.
+pub open spec fn span_text(s: Text) -> Option<Span> {
+    let text = trimmed_start(s, |c: char| unicode_space(c));
+    let digits = leading(text);
+    let unit = trimmed_start(text.skip(digits as int), |c: char| unicode_space(c));
+    if digits == 0 {
+        None
+    } else {
+        span_parts(digits_value(text.take(digits as int)) as int, unit)
+    }
+}
+
+/// The span a span literal writes.
+pub open spec fn span_literal(of: Expr) -> Option<Span> {
+    match of.says {
+        Says::Interval(n, u) => span_parts(digits_value(n@) as int, u@),
+        _ => None,
+    }
+}
+
+/// The text of a text literal.
+pub open spec fn text_literal(of: Expr) -> Option<Text> {
+    match of.says {
+        Says::Text(Some(s)) => Some(s@),
+        _ => None,
+    }
+}
+
+/// The span that an expression writes: a literal, a text that a conversion to a
+/// span reads, or either of them converted.
+pub open spec fn span_of(of: Expr) -> Option<Span> {
+    match of.says {
+        Says::Interval(..) => span_literal(of),
+        Says::Text(Some(s)) => span_text(s@),
+        Says::Cast(x, _) => match x.says {
+            Says::Interval(..) => span_literal(*x),
+            Says::Text(Some(s)) => span_text(s@),
+            _ => None,
+        },
+        Says::Call(c) => if (c.name@ == "to_dateperiod"@ || c.name@ == "to_timeduration"@)
+            && c.args@.len() == 1 {
+            match c.args@[0].says {
+                Says::Interval(..) => span_literal(c.args@[0]),
+                Says::Text(Some(s)) => span_text(s@),
+                _ => None,
+            }
+        } else {
+            None
+        },
+        _ => None,
+    }
+}
+
+/// A span as a value. One of months has no fixed length: it stands for its
+/// words where the engine is asked with it.
+pub open spec fn span_value(span: Span, words: Text) -> Value {
+    match span {
+        Span::Days(d) => Value::Duration(d * 86_400_000_000_000),
+        Span::Clock(n) => Value::Duration(n),
+        _ => Value::Str(words),
+    }
+}
+
+// Types ----------------------------------------------------------------------------
+/// Whether a type is one of whole numbers.
+pub open spec fn whole_type(t: Ty) -> bool {
+    t is Int || t is Long
+}
+
+/// Whether a type is one of numbers.
+pub open spec fn number_type(t: Ty) -> bool {
+    t is Int || t is Long || t is Double
+}
+
+/// The type of a sum, difference, product, quotient or rest.
+pub open spec fn joined_type(a: Ty, b: Ty) -> Ty {
+    if a is Null || b is Null {
+        Ty::Null
+    } else if a is Time || b is Time {
+        Ty::Time
+    } else if a is Span && b is Span {
+        Ty::Span
+    } else if a is Span || b is Span {
+        // A time span adds to a date only, and where the other type is not known
+        // that is a `date` or a `date_nanos`.
+        Ty::Unknown
+    } else if a is Double || b is Double {
+        Ty::Double
+    } else if a is Unknown || b is Unknown {
+        Ty::Unknown
+    } else if a is Long || b is Long {
+        Ty::Long
+    } else if a is Int && b is Int {
+        Ty::Int
+    } else {
+        Ty::Other
+    }
+}
+
+/// The type of a literal number: `integer` where it has 32 bits, `long` and
+/// `unsigned_long` where it has 64, else `double`.
+pub open spec fn number_literal_type(s: Text) -> Ty {
+    if s.len() > 0 && leading(s) == s.len() && digits_value(s) <= 0x7fff_ffff {
+        Ty::Int
+    } else if s.len() > 0 && leading(s) == s.len() && digits_value(s) <= 0xffff_ffff_ffff_ffff {
+        Ty::Long
+    } else {
+        Ty::Double
+    }
+}
+
+/// The type `::name` gives a value of the type `of`.
+pub open spec fn cast_type(name: Text, of: Ty) -> Ty {
+    if name == "bool"@ || name == "boolean"@ {
+        Ty::Bool
+    } else if name == "int"@ || name == "integer"@ {
+        Ty::Int
+    } else if name == "long"@ || name == "unsigned_long"@ {
+        Ty::Long
+    } else if name == "double"@ {
+        Ty::Double
+    } else if name == "keyword"@ || name == "string"@ {
+        Ty::Text
+    } else if name == "date"@ || name == "datetime"@ {
+        Ty::Time
+    } else if name == "date_nanos"@ {
+        // It keeps what a `date` loses, as a field of an unknown type may.
+        Ty::Unknown
+    } else if name == "time_duration"@ {
+        Ty::Span
+    } else if name == "ip"@ {
+        Ty::Ip
+    } else if name == "version"@ {
+        Ty::Version
+    } else if name == "dense_vector"@ {
+        Ty::Vector
+    } else if name == "aggregate_metric_double"@ || name == "exponential_histogram"@ || name
+        == "tdigest"@ {
+        Ty::Summary
+    } else if name == "counter"@ || name == "gauge"@ {
+        of
+    } else {
+        Ty::Other
+    }
+}
+
+/// The function that `::name` calls (`types.toml`).
+pub open spec fn cast_function(name: Text) -> Text {
+    if name == "bool"@ || name == "boolean"@ {
+        "to_boolean"@
+    } else if name == "int"@ || name == "integer"@ {
+        "to_integer"@
+    } else if name == "keyword"@ || name == "string"@ {
+        "to_string"@
+    } else if name == "date"@ || name == "datetime"@ {
+        "to_datetime"@
+    } else if name == "date_period"@ {
+        "to_dateperiod"@
+    } else if name == "time_duration"@ {
+        "to_timeduration"@
+    } else if name == "geo_point"@ {
+        "to_geopoint"@
+    } else if name == "geo_shape"@ {
+        "to_geoshape"@
+    } else if name == "cartesian_point"@ {
+        "to_cartesianpoint"@
+    } else if name == "cartesian_shape"@ {
+        "to_cartesianshape"@
+    } else {
+        "to_"@ + name
+    }
+}
+
+/// The functions whose row of the profile is a `term` or a `test`.
+pub open spec fn has_row(name: Text) -> bool {
+    ||| name == "abs"@ || name == "ceil"@ || name == "floor"@ || name == "acos"@
+    ||| name == "asin"@ || name == "atan"@ || name == "cos"@ || name == "sin"@ || name == "tan"@
+    ||| name == "exp"@ || name == "atan2"@ || name == "sqrt"@ || name == "pow"@
+    ||| name == "log10"@ || name == "signum"@ || name == "e"@ || name == "pi"@ || name == "tau"@
+    ||| name == "clamp"@ || name == "clamp_max"@ || name == "clamp_min"@
+    ||| name == "coalesce"@ || name == "concat"@ || name == "contains"@
+    ||| name == "starts_with"@ || name == "ends_with"@ || name == "left"@ || name == "right"@
+    ||| name == "length"@ || name == "byte_length"@ || name == "bit_length"@
+    ||| name == "trim"@ || name == "ltrim"@ || name == "rtrim"@ || name == "split"@
+    ||| name == "to_lower"@ || name == "to_upper"@ || name == "md5"@ || name == "sha1"@
+    ||| name == "sha256"@ || name == "now"@ || name == "cidr_match"@
+    ||| name == "mv_append"@ || name == "mv_avg"@ || name == "mv_concat"@
+    ||| name == "mv_contains"@ || name == "mv_intersects"@ || name == "mv_count"@
+    ||| name == "mv_dedupe"@ || name == "mv_intersection"@ || name == "mv_difference"@
+    ||| name == "mv_first"@ || name == "mv_last"@ || name == "mv_min"@ || name == "mv_max"@
+    ||| name == "mv_sum"@ || name == "to_string"@ || name == "to_text"@
+    ||| name == "to_version"@ || name == "to_long"@ || name == "to_integer"@
+    ||| name == "to_unsigned_long"@ || name == "to_double"@ || name == "to_boolean"@
+    ||| name == "to_ip"@ || name == "to_datetime"@
+}
+
+/// The type a call gives, from the `gives` of its row, for the types of its
+/// arguments. `first` is the type of the first argument that is not a null.
+pub open spec fn call_type(name: Text, types: Seq<Ty>, first: Ty) -> Ty {
+    let at = |i: int|
+        if 0 <= i < types.len() {
+            types[i]
+        } else {
+            Ty::Unknown
+        };
+    if name == "abs"@ || name == "ceil"@ || name == "floor"@ || name == "round"@ || name
+        == "greatest"@ || name == "least"@ || name == "clamp"@ || name == "clamp_max"@ || name
+        == "clamp_min"@ || name == "coalesce"@ || name == "mv_append"@ || name == "mv_dedupe"@
+        || name == "mv_intersection"@ || name == "mv_difference"@ || name == "mv_union"@ || name
+        == "mv_first"@ || name == "mv_last"@ || name == "mv_min"@ || name == "mv_max"@ || name
+        == "mv_sort"@ || name == "mv_slice"@ || name == "mv_sum"@ || name == "to_counter"@ || name
+        == "to_gauge"@ {
+        first
+    } else if name == "acos"@ || name == "asin"@ || name == "atan"@ || name == "cos"@ || name
+        == "sin"@ || name == "tan"@ || name == "exp"@ || name == "atan2"@ || name == "sqrt"@ || name
+        == "pow"@ || name == "log"@ || name == "log10"@ || name == "signum"@ || name == "e"@ || name
+        == "pi"@ || name == "tau"@ || name == "mv_avg"@ || name == "to_double"@ || name == "acosh"@
+        || name == "asinh"@ || name == "atanh"@ || name == "cosh"@ || name == "sinh"@ || name
+        == "tanh"@ || name == "cbrt"@ || name == "copy_sign"@ || name == "hypot"@ || name
+        == "scalb"@ || name == "round_to"@ || name == "to_degrees"@ || name == "to_radians"@ {
+        Ty::Double
+    } else if name == "concat"@ || name == "left"@ || name == "right"@ || name == "substring"@
+        || name == "trim"@ || name == "ltrim"@ || name == "rtrim"@ || name == "replace"@ || name
+        == "split"@ || name == "to_lower"@ || name == "to_upper"@ || name == "url_decode"@ || name
+        == "from_base64"@ || name == "reverse"@ || name == "hash"@ || name == "md5"@ || name
+        == "sha1"@ || name == "sha256"@ || name == "repeat"@ || name == "space"@ || name
+        == "to_base64"@ || name == "url_encode"@ || name == "url_encode_component"@ || name
+        == "json_extract"@ || name == "chunk"@ || name == "field_extract"@ || name == "date_format"@
+        || name == "day_name"@ || name == "month_name"@ || name == "mv_concat"@ || name
+        == "to_string"@ || name == "to_text"@ {
+        Ty::Text
+    } else if name == "length"@ || name == "byte_length"@ || name == "bit_length"@ || name
+        == "locate"@ || name == "date_diff"@ || name == "mv_count"@ || name == "to_integer"@ {
+        Ty::Int
+    } else if name == "date_extract"@ || name == "to_long"@ || name == "to_unsigned_long"@ {
+        Ty::Long
+    } else if name == "contains"@ || name == "starts_with"@ || name == "ends_with"@ || name
+        == "cidr_match"@ || name == "mv_contains"@ || name == "mv_intersects"@ || name
+        == "to_boolean"@ || name == "match"@ || name == "match_phrase"@ || name == "kql"@ || name
+        == "qstr"@ {
+        Ty::Bool
+    } else if name == "now"@ || name == "date_parse"@ || name == "to_datetime"@ || name
+        == "tbucket"@ {
+        Ty::Time
+    } else if name == "date_trunc"@ {
+        at(1)
+    } else if name == "bucket"@ {
+        if at(0) is Time || at(1) is Span {
+            Ty::Time
+        } else if number_type(at(0)) {
+            Ty::Double
+        } else {
+            Ty::Unknown
+        }
+    } else if name == "to_ip"@ {
+        Ty::Ip
+    } else if name == "to_version"@ {
+        Ty::Version
+    } else if name == "to_dateperiod"@ {
+        Ty::Other
+    } else if name == "to_timeduration"@ {
+        Ty::Span
+    } else if name == "to_dense_vector"@ {
+        Ty::Vector
+    } else if name == "to_aggregate_metric_double"@ || name == "to_exponential_histogram"@ || name
+        == "to_tdigest"@ {
+        Ty::Summary
+    } else {
+        Ty::Unknown
+    }
+}
+
+/// What the engine knows of the type of an expression; `Unknown` where only the
+/// mapping does.
+pub open spec fn type_of(cols: Columns, of: Expr) -> Ty
+    decreases of, 2nat, 0nat,
+{
+    match of.says {
+        Says::Null => Ty::Null,
+        Says::Bool(_) => Ty::Bool,
+        Says::Number(s) => number_literal_type(s@),
+        Says::Text(_) => Ty::Text,
+        Says::Interval(..) => match span_literal(of) {
+            Some(Span::Days(_)) | Some(Span::Clock(_)) => Ty::Span,
+            _ => Ty::Other,
+        },
+        Says::List(items) => if items@.len() > 0 {
+            type_of(cols, items@[0].1)
+        } else {
+            Ty::Unknown
+        },
+        Says::Name(Some(n)) => if cols.known.contains_key(n@) {
+            cols.known[n@].ty
+        } else if n@ == "@timestamp"@ && cols.clock {
+            Ty::Time
+        } else if cols.ecs {
+            ecs_type(n@)
+        } else {
+            Ty::Unknown
+        },
+        Says::Minus(x) => type_of(cols, *x),
+        Says::Chain(first, rest) => chain_type(cols, of, rest@.len()),
+        Says::Cast(x, t) => cast_type(t@, type_of(cols, *x)),
+        Says::Call(c) => call_of(c.name@, types_to(cols, of, c.args@.len())),
+        Says::All(_)
+        | Says::Any(_)
+        | Says::Not(_)
+        | Says::Compare(..)
+        | Says::In(..)
+        | Says::InQuery(..)
+        | Says::InTuples(..)
+        | Says::IsNull(..)
+        | Says::Like(_)
+        | Says::Match(..) => Ty::Bool,
+        _ => Ty::Unknown,
+    }
+}
+
+/// The type a call gives for the types of its arguments. `CASE` gives the type of
+/// its values, which stand second, fourth and so on, and last.
+pub open spec fn call_of(name: Text, types: Seq<Ty>) -> Ty {
+    let values = if name == "case"@ {
+        Seq::new(
+            types.len(),
+            |i: int|
+                if i % 2 == 1 || i == types.len() - 1 {
+                    types[i]
+                } else {
+                    Ty::Null
+                },
+        )
+    } else {
+        types
+    };
+    let known = values.filter(|t: Ty| !(t is Null));
+    let first = if known.len() > 0 {
+        known[0]
+    } else {
+        Ty::Null
+    };
+    if name == "case"@ {
+        first
+    } else {
+        call_type(name, types, first)
+    }
+}
+
+/// The type of the argument of a call at `i`.
+pub open spec fn type_at(cols: Columns, of: Expr, i: int) -> Ty
+    decreases of, 0nat, 0nat,
+{
+    match of.says {
+        Says::Call(c) => if 0 <= i < c.args@.len() {
+            type_of(cols, c.args@[i])
+        } else {
+            Ty::Unknown
+        },
+        _ => Ty::Unknown,
+    }
+}
+
+/// The types of the first `n` arguments of a call.
+pub open spec fn types_to(cols: Columns, of: Expr, n: nat) -> Seq<Ty>
+    decreases of, 1nat, n,
+{
+    if n == 0 {
+        Seq::empty()
+    } else {
+        types_to(cols, of, (n - 1) as nat).push(type_at(cols, of, n - 1))
+    }
+}
+
+/// The type of a chain's first `n` steps.
+pub open spec fn chain_type(cols: Columns, of: Expr, n: nat) -> Ty
+    decreases of, 1nat, n,
+{
+    match of.says {
+        Says::Chain(first, rest) => if n == 0 || n > rest@.len() {
+            type_of(cols, *first)
+        } else {
+            joined_type(chain_type(cols, of, (n - 1) as nat), type_of(cols, rest@[n - 1].1))
+        },
+        _ => Ty::Unknown,
+    }
+}
+
+/// Whether an expression never gives a list, for certain.
+pub open spec fn single(cols: Columns, of: Expr) -> bool
+    decreases of, 2nat, 0nat,
+{
+    match of.says {
+        Says::List(items) => items@.len() == 1,
+        Says::Name(Some(n)) => if cols.known.contains_key(n@) {
+            cols.known[n@].single
+        } else {
+            n@ == "@timestamp"@ && cols.clock
+        },
+        // "The conversions take it whole."
+        Says::Cast(x, _) => single(cols, *x),
+        Says::Call(c) => call_single(
+            c.name@,
+            singles_to(cols, of, c.args@.len()),
+            type_of(cols, of),
+        ),
+        _ => true,
+    }
+}
+
+/// Whether a call never gives a list: `each` says that no argument it can give
+/// does, and `gives` is its type.
+pub open spec fn call_single(name: Text, each: bool, gives: Ty) -> bool {
+    if name == "coalesce"@ || name == "case"@ || name == "to_string"@ || name == "to_text"@ || name
+        == "to_version"@ || name == "to_long"@ || name == "to_integer"@ || name
+        == "to_unsigned_long"@ || name == "to_double"@ || name == "to_boolean"@ || name == "to_ip"@
+        || name == "to_datetime"@ || name == "to_date_nanos"@ || name == "to_lower"@ || name
+        == "to_upper"@ {
+        each
+    } else if name == "ceil"@ || name == "floor"@ || name == "round"@ {
+        // Of a whole list each gives the list itself; of doubles, null.
+        each || gives is Double
+    } else if name == "split"@ || name == "mv_append"@ || name == "mv_dedupe"@ || name
+        == "mv_intersection"@ || name == "mv_difference"@ || name == "mv_union"@ || name
+        == "mv_sort"@ || name == "mv_slice"@ || name == "field_extract"@ {
+        false
+    } else {
+        // A function of one value, or one value of a list. What a box gives may
+        // be a list.
+        has_row(name) || name == "log"@ || name == "greatest"@ || name == "least"@ || name
+            == "substring"@ || name == "locate"@ || name == "replace"@ || name == "hash"@ || name
+            == "date_diff"@ || name == "date_extract"@ || name == "date_format"@ || name
+            == "date_parse"@ || name == "date_trunc"@ || name == "bucket"@ || name == "tbucket"@
+            || name == "day_name"@ || name == "month_name"@ || name == "to_dateperiod"@ || name
+            == "to_timeduration"@ || name == "match"@ || name == "match_phrase"@ || name == "kql"@
+            || name == "qstr"@
+    }
+}
+
+/// Whether the argument of a call at `i` gives no list, or is never what the call
+/// gives: a condition of `CASE`.
+pub open spec fn single_at(cols: Columns, of: Expr, i: int) -> bool
+    decreases of, 0nat, 0nat,
+{
+    match of.says {
+        Says::Call(c) => 0 <= i < c.args@.len() && (c.name@ != "case"@ || i % 2 == 1 || i
+            == c.args@.len() - 1) ==> single(cols, c.args@[i]),
+        _ => true,
+    }
+}
+
+/// [`single_at`] of each of the first `n` arguments.
+pub open spec fn singles_to(cols: Columns, of: Expr, n: nat) -> bool
+    decreases of, 1nat, n,
+{
+    n == 0 || (singles_to(cols, of, (n - 1) as nat) && single_at(cols, of, n - 1))
+}
+
+// Dates, addresses and texts beside them -------------------------------------------
+/// "A date loses what is past its milliseconds."
+pub open spec fn millis(at: int) -> int {
+    at / 1_000_000 * 1_000_000
+}
+
+/// An address as the IPv6 one it maps to: "an IPv4 address is ordered as the
+/// IPv6 one it maps to".
+pub open spec fn mapped(six: bool, n: nat) -> nat {
+    if six {
+        n
+    } else {
+        0xffff_0000_0000 + n
+    }
+}
+
+/// The address a text writes, without a length of a prefix.
+pub open spec fn addressed(s: Text) -> Option<Value> {
+    match opentide_semantics::address::read_network(s) {
+        Some((six, n, None)) => Some(Value::Ip(six, n)),
+        _ => None,
+    }
+}
+
+/// "A text the query writes beside a date, an address, a version or a boolean is
+/// converted", to the type it stands beside. "For a boolean every text but
+/// `true` is false."
+pub open spec fn converted(beside: Ty, v: Value) -> Value {
+    match v {
+        Value::Str(s) => match beside {
+            Ty::Time => match dated(s) {
+                Some(at) => Value::Time(millis(at)),
+                None => Value::Missing,
+            },
+            Ty::Ip => match addressed(s) {
+                Some(address) => address,
+                None => Value::Missing,
+            },
+            Ty::Bool => Value::Bool(fold(Case::Ascii, s) == "true"@),
+            _ => v,
+        },
+        _ => v,
+    }
+}
+
+/// The text a query writes, beside a value of a type that only the mapping says:
+/// "where the field's type is not known and the text reads as either, the test
+/// asks for each type"; "only the texts `true` and `false` are read" as
+/// booleans, `true` in any letter case.
+pub open spec fn beside_unknown(value: Value, text: Text) -> Value {
+    match one(value) {
+        Value::Time(_) => match dated(text) {
+            Some(at) => Value::Time(millis(at)),
+            None => Value::Str(text),
+        },
+        Value::Ip(..) => match addressed(text) {
+            Some(address) => address,
+            None => Value::Str(text),
+        },
+        Value::Bool(_) => if fold(Case::Ascii, text) == "true"@ {
+            Value::Bool(true)
+        } else if text == "false"@ {
+            Value::Bool(false)
+        } else {
+            Value::Str(text)
+        },
+        _ => Value::Str(text),
+    }
+}
+
+// Comparisons ------------------------------------------------------------------------
+/// The sign of a comparison, which names the question where the engine is asked.
+pub open spec fn sign_of(op: Compare) -> Text {
+    match op {
+        Compare::Eq | Compare::Ne => "=="@,
+        Compare::Lt => "<"@,
+        Compare::Le => "<="@,
+        Compare::Gt => ">"@,
+        Compare::Ge => ">="@,
+    }
+}
+
+/// The operator of the module's tests; `!=` is `==` under `not`.
+pub open spec fn test_op(op: Compare) -> means::Op {
+    match op {
+        Compare::Eq | Compare::Ne => means::Op::Eq,
+        Compare::Lt => means::Op::Lt,
+        Compare::Le => means::Op::Le,
+        Compare::Gt => means::Op::Gt,
+        Compare::Ge => means::Op::Ge,
+    }
+}
+
+/// The comparison with its sides changed.
+pub open spec fn turned(op: Compare) -> Compare {
+    match op {
+        Compare::Eq => Compare::Eq,
+        Compare::Ne => Compare::Ne,
+        Compare::Lt => Compare::Gt,
+        Compare::Le => Compare::Ge,
+        Compare::Gt => Compare::Lt,
+        Compare::Ge => Compare::Le,
+    }
+}
+
+/// Two values under `==` or an order, `!=` being asked as `==`. "A comparison
+/// ... gives null for a field of several", and for a null. "Numbers compare by
+/// value", texts by their characters, addresses as IPv6 ones.
+pub open spec fn meet(q: Asked, op: Compare, a: Value, b: Value) -> Truth {
+    let (a, b) = (one(a), one(b));
+    if a is Missing || b is Missing || a is List || b is List {
+        Truth::Unknown
+    } else {
+        match (a, b) {
+            (Value::Ip(p, x), Value::Ip(r, y)) => {
+                let (x, y) = (mapped(p, x), mapped(r, y));
+                said(
+                    match op {
+                        Compare::Eq | Compare::Ne => x == y,
+                        Compare::Lt => x < y,
+                        Compare::Le => x <= y,
+                        Compare::Gt => x > y,
+                        Compare::Ge => x >= y,
+                    },
+                )
+            },
+            _ => compare(q.env, q.own, plain(test_op(op), Case::Exact), a, b),
+        }
+    }
+}
+
+/// A truth value of two.
+pub open spec fn said(b: bool) -> Truth {
+    if b {
+        Truth::True
+    } else {
+        Truth::False
+    }
+}
+
+/// What the engine answers, as a condition: null is unknown.
+pub open spec fn as_truth(v: Value) -> Truth {
+    match one(v) {
+        Value::Bool(b) => said(b),
+        _ => Truth::Unknown,
+    }
+}
+
+/// What a condition is as a value.
+pub open spec fn as_value(t: Truth) -> Value {
+    match t {
+        Truth::True => Value::Bool(true),
+        Truth::False => Value::Bool(false),
+        Truth::Unknown => Value::Missing,
+    }
+}
+
+/// Whether a text is a date with more than milliseconds: a `date` loses the rest
+/// and a `date_nanos` does not.
+pub open spec fn finer(s: Text) -> bool {
+    dated(s) matches Some(at) && at != millis(at)
+}
+
+/// Whether the engine says how two sides compare, whatever the operator: "== and
+/// != compare the whole vector, so they are a box too", and a finer text beside
+/// a type only the mapping says is one instant for a `date` and another for a
+/// `date_nanos`.
+pub open spec fn asks_outright(ta: Ty, a_text: Option<Text>, tb: Ty, b_text: Option<Text>) -> bool {
+    ||| ta is Vector || tb is Vector
+    ||| ta is Unknown && a_text is None && (b_text matches Some(s) && finer(s))
+    ||| tb is Unknown && b_text is None && (a_text matches Some(s) && finer(s))
+}
+
+/// Whether a text could be a version: digits between dots.
+pub open spec fn version_like(s: Text) -> bool {
+    &&& s.contains('.')
+    &&& s.len() > 0 && s[0] != '.' && s.last() != '.'
+    &&& forall|i: int| 0 <= i < s.len() ==> (#[trigger] s[i]) == '.' || ('0' <= s[i] && s[i] <= '9')
+    &&& !exists|i: int| 0 <= i && i + 2 <= s.len() && #[trigger] s.subrange(i, i + 2) == ".."@
+}
+
+/// Whether only the mapping says in which order two sides are compared: both have
+/// a type only it says, or one has and the other is a text that could be a
+/// version. "A text that is a date or an address is that where the value is one."
+pub open spec fn order_by_mapping(
+    a: Value,
+    ta: Ty,
+    a_text: Option<Text>,
+    b: Value,
+    tb: Ty,
+    b_text: Option<Text>,
+) -> bool {
+    ||| ta is Unknown && tb is Unknown
+    ||| ta is Unknown && a_text is None && (b_text matches Some(s) && version_like(s)
+        && beside_unknown(a, s) is Str)
+    ||| tb is Unknown && b_text is None && (a_text matches Some(s) && version_like(s)
+        && beside_unknown(b, s) is Str)
+}
+
+/// `==` or an order between two values as the query writes them, each beside the
+/// other's type, `!=` being asked as `==`. `a_text` and `b_text` are the texts of
+/// the sides that are text literals, and `left` is the open value of the left
+/// side's mapping.
+#[verifier::opaque]
+pub open spec fn compared(
+    q: Asked,
+    op: Compare,
+    a: Value,
+    ta: Ty,
+    a_text: Option<Text>,
+    b: Value,
+    tb: Ty,
+    b_text: Option<Text>,
+    left: Text,
+) -> Truth {
+    let ordered = !(op is Eq || op is Ne);
+    if asks_outright(ta, a_text, tb, b_text) {
+        as_truth(boxed(q, sign_of(op), seq![a, b]))
+    } else if ordered && (ta is Version || tb is Version) {
+        // "The order of a `version` is a box."
+        as_truth(boxed(q, sign_of(op), seq![a, b]))
+    } else if ordered && order_by_mapping(a, ta, a_text, b, tb, b_text) && second(q.env, left) {
+        // "Where a field's type is not known, which order it has is open."
+        as_truth(boxed(q, sign_of(op), seq![a, b]))
+    } else {
+        match (a_text, b_text) {
+            (None, Some(s)) if ta is Unknown => meet(q, op, a, beside_unknown(a, s)),
+            (Some(s), None) if tb is Unknown => meet(q, op, beside_unknown(b, s), b),
+            (None, Some(_)) => meet(q, op, a, converted(ta, b)),
+            (Some(_), None) => meet(q, op, converted(tb, a), b),
+            _ => meet(q, op, a, b),
+        }
+    }
+}
+
+// Letter case ------------------------------------------------------------------------
+/// Whether an argument of a call is a value: neither `*` nor a map of options.
+pub open spec fn is_value_argument(of: Expr) -> bool {
+    !(of.says is Star || of.says is Options)
+}
+
+/// Whether an expression is `TO_LOWER(x)` or `TO_UPPER(x)`.
+pub open spec fn is_casing(of: Expr) -> bool {
+    of.says matches Says::Call(c) && (c.name@ == "to_lower"@ || c.name@ == "to_upper"@)
+        && c.args@.len() == 1 && is_value_argument(c.args@[0])
+}
+
+/// The column that `TO_LOWER` and `TO_UPPER` are of, and the functions from the
+/// outside in.
+pub open spec fn cased_column(of: Expr) -> Option<(Seq<Text>, Text)>
+    decreases of,
+{
+    match of.says {
+        Says::Call(c) => if is_casing(of) {
+            match column_name(c.args@[0]) {
+                Some(name) => Some((seq![c.name@], name)),
+                None => match cased_column(c.args@[0]) {
+                    Some((functions, name)) => Some((seq![c.name@] + functions, name)),
+                    None => None,
+                },
+            }
+        } else {
+            None
+        },
+        _ => None,
+    }
+}
+
+/// The casing of a column that a part of an `OR` tests for equality, and the
+/// texts: `==`, `IN`, and a pattern that is one text.
+pub open spec fn cased_test(of: Expr) -> Option<((Seq<Text>, Text), Seq<Text>)> {
+    match of.says {
+        Says::Compare(Compare::Eq, left, right) => if cased_column(*left) is Some && text_literal(
+            *right,
+        ) is Some {
+            Some((cased_column(*left)->0, seq![text_literal(*right)->0]))
+        } else if cased_column(*right) is Some && text_literal(*left) is Some {
+            Some((cased_column(*right)->0, seq![text_literal(*left)->0]))
+        } else {
+            None
+        },
+        Says::In(x, is_not, values) => if !is_not && cased_column(*x) is Some && forall|i: int|
+            0 <= i < values@.len() ==> text_literal(#[trigger] values@[i]) is Some {
+            Some((cased_column(*x)->0, values@.map_values(|v: Expr| text_literal(v)->0)))
+        } else {
+            None
+        },
+        Says::Like(like) => if !like.is_not && like.patterns@.len() == 1 && cased_column(
+            *like.of,
+        ) is Some && only_text(pattern_texts(like)[0], like.is_regex) is Some {
+            Some(
+                (
+                    cased_column(*like.of)->0,
+                    seq![only_text(pattern_texts(like)[0], like.is_regex)->0],
+                ),
+            )
+        } else {
+            None
+        },
+        _ => None,
+    }
+}
+
+/// Whether the part `i` of an `OR` tests for one text what another part tests
+/// for another. The engine makes one `IN` of the two before it looks at the
+/// letter case, so `TO_LOWER` is then computed: in the case `TO_LOWER(s) == "k"
+/// OR TO_LOWER(s) == "foo"` the Kelvin sign is `k`.
+#[verifier::opaque]
+pub open spec fn one_of_several(parts: Seq<Expr>, i: int) -> bool {
+    &&& cased_test(parts[i]) matches Some((of, texts))
+    &&& texts.len() == 1
+    &&& exists|j: int| 0 <= j < parts.len() && tests_another(#[trigger] parts[j], of, texts[0])
+}
+
+/// Whether a part of an `OR` tests the same casing for a text other than `text`.
+pub open spec fn tests_another(part: Expr, of: (Seq<Text>, Text), text: Text) -> bool {
+    cased_test(part) matches Some((other, said)) && other == of && exists|k: int|
+        0 <= k < said.len() && #[trigger] said[k] != text
+}
+
+/// Whether the casing function leaves a text as it is, so that some value can
+/// be that text.
+pub open spec fn unchanged(q: Asked, casing: Expr, s: Text) -> bool {
+    casing.says matches Says::Call(c) && of_row(q, "function"@, c.name@, seq![Value::Str(s)])
+        == Value::Str(s)
+}
+
+/// Whether a text has a letter that is not ASCII. The index and the compute
+/// engine differ on the case of one, so a test that ignores case is then the
+/// engine's to answer.
+pub open spec fn foreign(s: Text) -> bool {
+    exists|i: int| 0 <= i < s.len() && (#[trigger] s[i]) as u32 > 127 && has(Property::Letter, s[i])
+}
+
+/// "`==` with TO_LOWER(x) or TO_UPPER(x) is written as the engine does it: x is
+/// compared whatever the letter case of ASCII". `x` is what the casing is of.
+/// With a letter that is not ASCII, in `x` or in the text, the engine is asked.
+pub open spec fn alike(q: Asked, x: Value, s: Text) -> Truth {
+    match one(x) {
+        Value::Missing | Value::List(_) => Truth::Unknown,
+        Value::Str(v) => if foreign(v) || foreign(s) {
+            as_truth(boxed(q, "equal in any case"@, seq![one(x), Value::Str(s)]))
+        } else {
+            said(fold(Case::Ascii, v) == fold(Case::Ascii, s))
+        },
+        _ => Truth::False,
+    }
+}
+
+/// `TO_LOWER(x) == "s"` and `!=`: "with a text in the other case `==` is false
+/// and `!=` asks whether x has a value". `x` is what the casing is of.
+pub open spec fn cased_equals(q: Asked, casing: Expr, x: Value, s: Text, negated: bool) -> Truth {
+    if unchanged(q, casing, s) {
+        negate_if(negated, alike(q, x, s))
+    } else if negated {
+        said(there(x))
+    } else {
+        Truth::False
+    }
+}
+
+// Patterns ---------------------------------------------------------------------------
+/// Whether a text matches a pattern of `RLIKE`: Lucene's dialect, on the whole
+/// value.
+pub open spec fn lucene_matches(pattern: Text, case: Case, s: Text) -> bool {
+    regex_matches(Dialect::Lucene, pattern, Seq::empty(), case, Asks::Whole, s) matches Some(found)
+        && found.len() > 0
+}
+
+/// Whether a pattern is read, and its automaton is one the engine builds.
+pub open spec fn pattern_read(pattern: Text, case: Case) -> bool {
+    !too_costly(pattern) && regex_matches(
+        Dialect::Lucene,
+        pattern,
+        Seq::empty(),
+        case,
+        Asks::Whole,
+        Seq::empty(),
+    ) is Some
+}
+
+/// Whether a pattern matches every text: "a pattern of stars alone" for `LIKE`,
+/// one that does "by its automaton" for `RLIKE`.
+pub open spec fn matches_all(pattern: Text, regex: bool) -> bool {
+    if regex {
+        pattern_read(pattern, Case::Exact) && forall|s: Text| #[trigger]
+            lucene_matches(pattern, Case::Exact, s)
+    } else {
+        pattern.len() > 0 && forall|i: int| 0 <= i < pattern.len() ==> #[trigger] pattern[i] == '*'
+    }
+}
+
+/// Whether a pattern matches `w` and no other text.
+pub open spec fn spells(pattern: Text, regex: bool, w: Text) -> bool {
+    if regex {
+        pattern_read(pattern, Case::Exact) && forall|s: Text| #[trigger]
+            lucene_matches(pattern, Case::Exact, s) <==> s == w
+    } else {
+        forall|s: Text| #[trigger] glob_matches(pattern, Case::Exact, s) <==> s == w
+    }
+}
+
+/// The one text a pattern matches, where it matches only one: such a `LIKE` or
+/// `RLIKE` is `==`.
+pub open spec fn only_text(pattern: Text, regex: bool) -> Option<Text> {
+    if exists|w: Text| #[trigger] spells(pattern, regex, w) {
+        Some(choose|w: Text| #[trigger] spells(pattern, regex, w))
+    } else {
+        None
+    }
+}
+
+/// Whether a text matches a pattern of `LIKE`: "`*` any run, `?` one character,
+/// `\` escapes".
+pub open spec fn glob_matches(pattern: Text, case: Case, s: Text) -> bool {
+    opentide_semantics::text::glob(
+        s,
+        opentide_semantics::text::pieces(pattern, Wildcards::StarMark, case),
+    )
+}
+
+/// One value against one pattern that does not match every text. A value that is
+/// no text matches none.
+pub open spec fn matches_one(q: Asked, v: Value, pattern: Text, regex: bool, case: Case) -> Truth {
+    match one(v) {
+        Value::Missing | Value::List(_) => Truth::Unknown,
+        x => if regex && !pattern_read(pattern, case) {
+            // "One whose automaton is too large is a box."
+            as_truth(boxed(q, "RLIKE"@, seq![x, Value::Str(pattern)]))
+        } else {
+            match x {
+                Value::Str(s) => said(
+                    if regex {
+                        lucene_matches(pattern, case, s)
+                    } else {
+                        glob_matches(pattern, case, s)
+                    },
+                ),
+                _ => Truth::False,
+            }
+        },
+    }
+}
+
+/// `LIKE` or `RLIKE` of a value with some patterns. "A pattern of stars alone,
+/// or a list that has one, asks only whether there is a value, and is false
+/// without one."
+pub open spec fn like_plain(q: Asked, v: Value, patterns: Seq<Text>, regex: bool) -> Truth {
+    if exists|i: int| 0 <= i < patterns.len() && matches_all(#[trigger] patterns[i], regex) {
+        said(there(v))
+    } else {
+        any(patterns.map_values(|p: Text| matches_one(q, v, p, regex, Case::Exact)))
+    }
+}
+
+/// `LIKE` or `RLIKE` of a value with some patterns, whatever the letter case of
+/// ASCII: `LIKE` ignores it, and `RLIKE` is the exact test of the pattern with
+/// [`letters_folded`]. With a letter that is not ASCII, in the value or in a
+/// pattern, the engine is asked of the value and the patterns (cases
+/// `TO_LOWER(s) LIKE "k*"` and `LIKE ("k*","foo")`, where the value is the
+/// Kelvin sign).
+pub open spec fn matches_uncased(q: Asked, x: Value, patterns: Seq<Text>, regex: bool) -> Truth {
+    match one(x) {
+        Value::Str(v) if foreign(v) || exists|i: int|
+            0 <= i < patterns.len() && foreign(#[trigger] patterns[i]) => as_truth(
+            boxed(
+                q,
+                if regex {
+                    "RLIKE"@
+                } else {
+                    "LIKE"@
+                },
+                seq![one(x)] + patterns.map_values(|p: Text| Value::Str(p)),
+            ),
+        ),
+        _ => any(
+            patterns.map_values(
+                |p: Text|
+                    if regex {
+                        matches_one(q, x, letters_folded(p), true, Case::Exact)
+                    } else {
+                        matches_one(q, x, p, false, Case::Ascii)
+                    },
+            ),
+        ),
+    }
+}
+
+/// `LIKE` or `RLIKE` of `TO_LOWER(x)` or `TO_UPPER(x)`, `NOT` before it or not: a
+/// pattern in the other case matches nothing, and where none is left the whole
+/// is false, also for null; the others are matched against `x` whatever its
+/// letter case. A pattern that is one text is `==`. `v` is the value of the
+/// casing, `x` what it is of.
+pub open spec fn like_cased(
+    q: Asked,
+    casing: Expr,
+    v: Value,
+    x: Value,
+    patterns: Seq<Text>,
+    regex: bool,
+    negated: bool,
+) -> Truth {
+    let kept = patterns.filter(|p: Text| unchanged(q, casing, p));
+    if exists|i: int| 0 <= i < patterns.len() && matches_all(#[trigger] patterns[i], regex) {
+        negate_if(negated, said(there(v)))
+    } else if patterns.len() == 1 && only_text(patterns[0], regex) is Some {
+        cased_equals(q, casing, x, only_text(patterns[0], regex)->0, negated)
+    } else if kept.len() == 0 {
+        negate_if(negated, Truth::False)
+    } else {
+        negate_if(negated, matches_uncased(q, x, kept, regex))
+    }
+}
+
+/// A truth value, or its `not`.
+pub open spec fn negate_if(negated: bool, t: Truth) -> Truth {
+    if negated {
+        not(t)
+    } else {
+        t
+    }
+}
+
+/// Whether every pattern is a text that is read. A `LIKE` or `RLIKE` with any
+/// other has no meaning here.
+pub open spec fn patterns_read(of: Like) -> bool {
+    forall|i: int| 0 <= i < of.patterns@.len() ==> text_literal(#[trigger] of.patterns@[i]) is Some
+}
+
+/// The texts of the patterns, which the language has as literals.
+pub open spec fn pattern_texts(of: Like) -> Seq<Text> {
+    of.patterns@.map_values(
+        |p: Expr|
+            match text_literal(p) {
+                Some(s) => s,
+                None => Seq::empty(),
+            },
+    )
+}
+
+/// `LIKE` and `RLIKE`, `NOT` before them or not, of the value `v`; `x` is what
+/// `v` is the casing of, where it is one.
+#[verifier::opaque]
+pub open spec fn like_truth(q: Asked, of: Like, v: Value, x: Value, negated: bool) -> Truth {
+    let patterns = pattern_texts(of);
+    if is_casing(*of.of) {
+        like_cased(q, *of.of, v, x, patterns, of.is_regex, negated)
+    } else {
+        negate_if(negated, like_plain(q, v, patterns, of.is_regex))
+    }
+}
+
+// Lists of values ----------------------------------------------------------------------
+/// `x IN (…)`: the comparisons with each value, so "s IN (\"a\", null) is unknown
+/// for any s but a".
+pub open spec fn among(each: Seq<Truth>) -> Truth {
+    any(each)
+}
+
+/// `x IN (…)` of two values or more, `v` the value of `x` and `each` those of the
+/// values. Where `==` with one of them is the engine's to say, it is asked once,
+/// for the operand and every value.
+#[verifier::opaque]
+pub open spec fn in_list(
+    q: Asked,
+    x: Expr,
+    values: Seq<Expr>,
+    v: Value,
+    each: Seq<Value>,
+) -> Truth {
+    if exists|i: int|
+        0 <= i < values.len() && asks_outright(
+            type_of(q.cols, x),
+            text_literal(x),
+            type_of(q.cols, #[trigger] values[i]),
+            text_literal(values[i]),
+        ) {
+        as_truth(boxed(q, "=="@, seq![v] + each))
+    } else {
+        among(
+            Seq::new(
+                values.len(),
+                |i: int|
+                    compared(
+                        q,
+                        Compare::Eq,
+                        v,
+                        type_of(q.cols, x),
+                        text_literal(x),
+                        each[i],
+                        type_of(q.cols, values[i]),
+                        text_literal(values[i]),
+                        mapping_id(q, x),
+                    ),
+            ),
+        )
+    }
+}
+
+/// `x IN (FROM …)`: "a null in it leaves a value that is not found unknown, and
+/// nothing is in an empty one".
+#[verifier::opaque]
+pub open spec fn in_column(q: Asked, v: Value, values: Seq<Value>) -> Truth {
+    any(values.map_values(|w: Value| meet(q, Compare::Eq, v, w)))
+}
+
+// Arithmetic -------------------------------------------------------------------------
+/// "`integer` has 32 bits, and a result past its type is null." 64 bits are all
+/// a value has.
+pub open spec fn narrow(t: Ty, v: Value) -> Value {
+    match v {
+        Value::Int(n) => if t is Int && !(-0x8000_0000 <= n <= 0x7fff_ffff) {
+            Value::Missing
+        } else {
+            v
+        },
+        _ => v,
+    }
+}
+
+/// The sign of an operator, which names the question where the engine is asked.
+pub open spec fn operator_sign(sign: Sign) -> Text {
+    match sign {
+        Sign::Plus => "+"@,
+        Sign::Minus => "-"@,
+        Sign::Times => "*"@,
+        Sign::Over => "/"@,
+        Sign::Modulo => "%"@,
+    }
+}
+
+/// How two numbers divide: "Whole numbers divide to a whole number, cut toward
+/// zero", any others do not; where only the mapping says which they are, it is
+/// open, whole first.
+pub open spec fn quotient(e: Env, ta: Ty, tb: Ty, name_a: Text, name_b: Text) -> Quotient {
+    let names = if ta is Unknown && tb is Unknown {
+        name_a + "/"@ + name_b
+    } else if ta is Unknown {
+        name_a
+    } else {
+        name_b
+    };
+    if ta is Double || tb is Double {
+        Quotient::Real
+    } else if (ta is Unknown || tb is Unknown) && second(e, "esql:whole_numbers:"@ + names) {
+        Quotient::Real
+    } else {
+        Quotient::Truncate
+    }
+}
+
+/// One operator between two values. A null or a list of several beside it gives
+/// null.
+#[verifier::opaque]
+pub open spec fn operate(
+    q: Asked,
+    sign: Sign,
+    a: Value,
+    ta: Ty,
+    name_a: Text,
+    b: Value,
+    tb: Ty,
+    name_b: Text,
+) -> Value {
+    let (a, b) = (one(a), one(b));
+    if a is Missing || b is Missing || a is List || b is List {
+        Value::Missing
+    } else if (a is Time && b is Str && tb is Other) || (b is Time && a is Str && ta is Other) {
+        // "Months and years are a box."
+        boxed(q, operator_sign(sign), seq![a, b])
+    } else {
+        let t = joined_type(ta, tb);
+        match sign {
+            // "Past 32 or 64 bits is null."
+            Sign::Plus => narrow(t, arithmetic(Operation::Add, a, b)),
+            Sign::Minus => narrow(t, arithmetic(Operation::Subtract, a, b)),
+            Sign::Times => narrow(t, arithmetic(Operation::Multiply, a, b)),
+            // "By zero it is null."
+            Sign::Over => narrow(t, divide(a, b, quotient(q.env, ta, tb, name_a, name_b))),
+            // The row's term: "-7 % 2 is -1, n % 0 is null".
+            Sign::Modulo => narrow(t, of_row(q, "operator"@, "mod"@, seq![a, b])),
+        }
+    }
+}
+
+/// `-x`: the row's term, `0 - x`.
+#[verifier::opaque]
+pub open spec fn negated(q: Asked, t: Ty, x: Value) -> Value {
+    match one(x) {
+        Value::Missing | Value::List(_) => Value::Missing,
+        Value::Duration(n) => Value::Duration(-n),
+        v => narrow(t, of_row(q, "operator"@, "neg"@, seq![v])),
+    }
+}
+
+// Functions --------------------------------------------------------------------------
+/// The argument at a place as the query writes it.
+pub open spec fn written(c: Call, i: int) -> Option<Expr> {
+    if 0 <= i < c.args@.len() && is_value_argument(c.args@[i]) {
+        Some(c.args@[i])
+    } else {
+        None
+    }
+}
+
+/// The text the query writes at a place.
+pub open spec fn written_text(c: Call, i: int) -> Option<Text> {
+    match written(c, i) {
+        Some(x) => text_literal(x),
+        None => None,
+    }
+}
+
+/// The whole number the query writes at a place, `-` before it or not.
+pub open spec fn written_whole(c: Call, i: int) -> Option<int> {
+    match written(c, i) {
+        Some(x) => match x.says {
+            Says::Number(s) => match written_number(s@, false) {
+                Value::Int(n) => Some(n),
+                _ => None,
+            },
+            Says::Minus(y) => match y.says {
+                Says::Number(s) => match written_number(s@, true) {
+                    Value::Int(n) => Some(n),
+                    _ => None,
+                },
+                _ => None,
+            },
+            _ => None,
+        },
+        None => None,
+    }
+}
+
+/// Whether the query writes a number at a place.
+pub open spec fn writes_number(c: Call, i: int) -> bool {
+    written(c, i) matches Some(x) && (x.says is Number || (x.says matches Says::Minus(y)
+        && y.says is Number))
+}
+
+/// Whether a call has options.
+pub open spec fn has_options(c: Call) -> bool {
+    exists|i: int| 0 <= i < c.args@.len() && (#[trigger] c.args@[i]).says is Options
+}
+
+/// The name of the question for a function: its own in upper case.
+pub open spec fn upper(name: Text) -> Text {
+    name.map_values(|c: char| ascii_upper(c))
+}
+
+/// A function that nobody here computes: its question is its name in upper case
+/// and the values of its arguments.
+pub open spec fn call_box(q: Asked, c: Call, args: Seq<Value>) -> Value {
+    boxed(q, upper(c.name@), args)
+}
+
+/// The arguments of a row's function: a text the query writes where the row
+/// `takes` a date is converted.
+pub open spec fn taken_args(name: Text, args: Seq<Value>) -> Seq<Value> {
+    Seq::new(
+        args.len(),
+        |i: int|
+            if (name == "date_diff"@ && i > 0) || (name == "date_extract"@ && i == 1) || name
+                == "day_name"@ || name == "month_name"@ {
+                converted(Ty::Time, args[i])
+            } else {
+                args[i]
+            },
+    )
+}
+
+/// `LOG`: "of the last argument, with the first of two as its `base` where the
+/// query writes it as a number; else a box." It is undefined for 0, for less and
+/// for base 1.
+pub open spec fn log(q: Asked, c: Call, args: Seq<Value>) -> Value {
+    if args.len() == 1 {
+        real_call(RealFunction::Ln, one(args[0]), one(args[0]))
+    } else if args.len() == 2 && writes_number(c, 0) {
+        real_call(RealFunction::Log, one(args[1]), one(args[0]))
+    } else {
+        call_box(q, c, args)
+    }
+}
+
+/// `ROUND`: "`half` = `away`, after a multiplication by the power of ten where
+/// there are digits; a whole number is itself. A box for negative digits, or
+/// where the query does not write them."
+pub open spec fn rounded(q: Asked, c: Call, t: Ty, args: Seq<Value>) -> Value {
+    let digits = if args.len() < 2 {
+        Some(0int)
+    } else {
+        written_whole(c, 1)
+    };
+    match digits {
+        Some(d) if d >= 0 => if whole_type(t) {
+            args[0]
+        } else {
+            match one(args[0]) {
+                Value::Missing | Value::List(_) => Value::Missing,
+                Value::Int(n) => Value::Int(n),
+                v => if d == 0 {
+                    round(v, Half::Away, 0)
+                } else {
+                    let scale = Value::Int(opentide_semantics::number::ten_to(d as nat) as int);
+                    divide(
+                        round(arithmetic(Operation::Multiply, v, scale), Half::Away, 0),
+                        scale,
+                        Quotient::Real,
+                    )
+                },
+            }
+        },
+        _ => call_box(q, c, args),
+    }
+}
+
+/// Every value of every argument.
+pub open spec fn all_values(args: Seq<Value>) -> Seq<Value> {
+    args.map_values(|v: Value| listed(v)).flatten()
+}
+
+/// `GREATEST` and `LEAST`: "null when an argument is null; else the greatest or
+/// least of all values of all arguments. A box for addresses and versions, and
+/// open where a field's type is not known." `unknown` is the open value of the
+/// first argument of unknown type.
+pub open spec fn furthest(
+    q: Asked,
+    c: Call,
+    args: Seq<Value>,
+    boxes: bool,
+    unknown: Option<Text>,
+    greatest: bool,
+) -> Value {
+    if exists|i: int| 0 <= i < args.len() && !there(#[trigger] args[i]) {
+        Value::Missing
+    } else if boxes || (unknown matches Some(id) && second(q.env, id)) {
+        call_box(q, c, args)
+    } else {
+        extreme(all_values(args), greatest)
+    }
+}
+
+/// `SUBSTRING`: "by code points, from 1; 0 is 1, and a negative start counts from
+/// the end and stops at the first. A box where the query does not write the start
+/// as a number."
+pub open spec fn substring(q: Asked, c: Call, args: Seq<Value>) -> Value {
+    match written_whole(c, 1) {
+        Some(start) => match one(args[0]) {
+            Value::Str(s) => {
+                let from = if start > 0 {
+                    start - 1
+                } else if start == 0 {
+                    0
+                } else {
+                    s.len() + start
+                };
+                let from = between_ends(from, s.len() as int);
+                if args.len() < 3 {
+                    Value::Str(s.skip(from))
+                } else {
+                    match one(args[2]) {
+                        Value::Int(n) if n >= 0 => Value::Str(
+                            s.subrange(from, between_ends(from + n, s.len() as int)),
+                        ),
+                        _ => Value::Missing,
+                    }
+                }
+            },
+            _ => Value::Missing,
+        },
+        None => call_box(q, c, args),
+    }
+}
+
+/// A place within a text or a list.
+pub open spec fn between_ends(at: int, len: int) -> int {
+    if at < 0 {
+        0
+    } else if at > len {
+        len
+    } else {
+        at
+    }
+}
+
+/// `LOCATE`: "counted from 1, and 0 where the text is not there. A box with a
+/// start."
+pub open spec fn locate(q: Asked, c: Call, args: Seq<Value>) -> Value {
+    if args.len() > 2 {
+        call_box(q, c, args)
+    } else {
+        match (one(args[0]), one(args[1])) {
+            (Value::Str(s), Value::Str(v)) => Value::Int(
+                match find(s, v, 0) {
+                    Some(at) => at as int + 1,
+                    None => 0,
+                },
+            ),
+            _ => Value::Missing,
+        }
+    }
+}
+
+/// `REPLACE`: "Java's dialect, with a leading `(?i)` as its `case`; a box where
+/// the query does not write the pattern, or where the new text has a backslash."
+/// "$1 is a group, a dot is no line break, null gives null."
+pub open spec fn replace(q: Asked, c: Call, args: Seq<Value>) -> Value {
+    match (one(args[0]), one(args[2])) {
+        (Value::Str(s), Value::Str(new)) => match written_text(c, 1) {
+            Some(written) => {
+                let folds = starts(written, "(?i)"@);
+                let pattern = if folds {
+                    written.skip(4)
+                } else {
+                    written
+                };
+                let case = if folds {
+                    Case::Ascii
+                } else {
+                    Case::Exact
+                };
+                let found = regex_matches(
+                    Dialect::Java,
+                    pattern,
+                    Seq::empty(),
+                    case,
+                    Asks::Groups,
+                    s,
+                );
+                if new.contains('\\') || found is None {
+                    call_box(q, c, args)
+                } else {
+                    Value::Str(rewritten(s, found->0, new, 0, false))
+                }
+            },
+            None => call_box(q, c, args),
+        },
+        _ => Value::Missing,
+    }
+}
+
+/// The digest a name says: "md5, sha1, sha256 or sha512".
+pub open spec fn algorithm(name: Text) -> Option<Algorithm> {
+    let n = fold(Case::Ascii, name).filter(|c: char| c != '-');
+    if n == "md5"@ {
+        Some(Algorithm::Md5)
+    } else if n == "sha1"@ {
+        Some(Algorithm::Sha1)
+    } else if n == "sha256"@ {
+        Some(Algorithm::Sha256)
+    } else if n == "sha512"@ {
+        Some(Algorithm::Sha512)
+    } else {
+        None
+    }
+}
+
+/// `HASH`: "where the query writes md5, sha1, sha256 or sha512; else a box."
+pub open spec fn hashed(q: Asked, c: Call, args: Seq<Value>) -> Value {
+    match written_text(c, 0) {
+        Some(name) if algorithm(name) is Some => match one(args[1]) {
+            Value::Str(s) => Value::Str(hash(algorithm(name)->0, s)),
+            _ => Value::Missing,
+        },
+        _ => call_box(q, c, args),
+    }
+}
+
+/// One value of a flattened key as a text: "a number or a boolean as the event
+/// writes it; null for an object", and "the text of a fraction" is a box.
+pub open spec fn flattened_text(q: Asked, c: Call, v: Value) -> Value {
+    match v {
+        Value::Str(_) => v,
+        Value::Int(n) => Value::Str(int_text(n)),
+        Value::Bool(b) => Value::Str(
+            if b {
+                "true"@
+            } else {
+                "false"@
+            },
+        ),
+        Value::Real(_) => call_box(q, c, seq![v]),
+        _ => Value::Missing,
+    }
+}
+
+/// `FIELD_EXTRACT`: "the key of a `flattened` field, as a column `field.key`
+/// ..., where the query writes the key; else a box."
+pub open spec fn field_extract(q: Asked, c: Call, args: Seq<Value>) -> Value {
+    let field = match written(c, 0) {
+        Some(field) => column_name(field),
+        None => None,
+    };
+    match (field, written_text(c, 1)) {
+        (Some(name), Some(k)) => {
+            let held = column(Value::Map(q.row), stored(q.cols, name) + "."@ + k);
+            let each = listed(held).map_values(|v: Value| flattened_text(q, c, v)).filter(
+                |v: Value| !(v is Missing),
+            );
+            if each.len() == 0 {
+                Value::Missing
+            } else if each.len() == 1 {
+                each[0]
+            } else {
+                Value::List(each)
+            }
+        },
+        _ => call_box(q, c, args),
+    }
+}
+
+/// A unit of `DATE_DIFF` and how many of it make one of `DateUnit`, or how long
+/// one is where it is shorter than a second (`DateDiff.Part` of 9.5.6).
+pub open spec fn diff_count(unit: Text, a: int, b: int) -> Option<int> {
+    let u = fold(Case::Ascii, unit);
+    let whole = |of: DateUnit| date_diff(a, b, of, DateCount::Elapsed, "UTC"@);
+    let short = |size: int| opentide_semantics::number::towards_zero(b - a, size);
+    if u == "year"@ || u == "years"@ || u == "yyyy"@ || u == "yy"@ {
+        Some(whole(DateUnit::Year))
+    } else if u == "quarter"@ || u == "quarters"@ || u == "qq"@ || u == "q"@ {
+        // "A quarter is three months."
+        Some(opentide_semantics::number::towards_zero(whole(DateUnit::Month), 3))
+    } else if u == "month"@ || u == "months"@ || u == "mm"@ || u == "m"@ {
+        Some(whole(DateUnit::Month))
+    } else if u == "week"@ || u == "weeks"@ || u == "wk"@ || u == "ww"@ {
+        Some(whole(DateUnit::Week))
+    } else if u == "day"@ || u == "days"@ || u == "dd"@ || u == "d"@ || u == "dayofyear"@ || u
+        == "dy"@ || u == "y"@ || u == "weekday"@ || u == "weekdays"@ || u == "dw"@ {
+        Some(whole(DateUnit::Day))
+    } else if u == "hour"@ || u == "hours"@ || u == "hh"@ {
+        Some(whole(DateUnit::Hour))
+    } else if u == "minute"@ || u == "minutes"@ || u == "mi"@ || u == "n"@ {
+        Some(whole(DateUnit::Minute))
+    } else if u == "second"@ || u == "seconds"@ || u == "ss"@ || u == "s"@ {
+        Some(whole(DateUnit::Second))
+    } else if u == "millisecond"@ || u == "milliseconds"@ || u == "ms"@ {
+        Some(short(1_000_000))
+    } else if u == "microsecond"@ || u == "microseconds"@ || u == "mcs"@ {
+        Some(short(1_000))
+    } else if u == "nanosecond"@ || u == "nanoseconds"@ || u == "ns"@ {
+        Some(short(1))
+    } else {
+        None
+    }
+}
+
+/// `DATE_DIFF`: "whole units, cut toward zero ... Null where the count does not
+/// fit 32 bits. A box where the query does not write the unit."
+pub open spec fn date_difference(q: Asked, c: Call, args: Seq<Value>) -> Value {
+    match written_text(c, 0) {
+        Some(unit) => match (one(args[1]), one(args[2])) {
+            (Value::Time(a), Value::Time(b)) => match diff_count(unit, a, b) {
+                Some(n) => narrow(Ty::Int, Value::Int(n)),
+                None => call_box(q, c, args),
+            },
+            _ => Value::Missing,
+        },
+        None => call_box(q, c, args),
+    }
+}
+
+/// The part of a date that a `ChronoField`'s name says, among those a module
+/// knows.
+pub open spec fn known_part(name: Text) -> Option<DatePart> {
+    let n = fold(Case::Ascii, name);
+    if n == "year"@ {
+        Some(DatePart::Year)
+    } else if n == "month_of_year"@ {
+        Some(DatePart::Month)
+    } else if n == "day_of_month"@ {
+        Some(DatePart::Day)
+    } else if n == "hour_of_day"@ {
+        Some(DatePart::Hour)
+    } else if n == "minute_of_hour"@ {
+        Some(DatePart::Minute)
+    } else if n == "second_of_minute"@ {
+        Some(DatePart::Second)
+    } else if n == "day_of_week"@ {
+        Some(DatePart::Weekday)
+    } else if n == "day_of_year"@ {
+        Some(DatePart::Yearday)
+    } else {
+        None
+    }
+}
+
+/// `DATE_EXTRACT`: "where the query writes one of the parts it knows; else a
+/// box." "day_of_week 1 is Monday."
+pub open spec fn date_extract(q: Asked, c: Call, args: Seq<Value>) -> Value {
+    match written_text(c, 0) {
+        Some(name) if known_part(name) is Some => match one(args[1]) {
+            Value::Time(at) => Value::Int(date_part(at, known_part(name)->0, "UTC"@)),
+            _ => Value::Missing,
+        },
+        _ => call_box(q, c, args),
+    }
+}
+
+/// How many of one character a text begins with.
+pub open spec fn run(s: Text, c: char) -> nat
+    decreases s.len(),
+{
+    if s.len() > 0 && s[0] == c {
+        1 + run(s.skip(1), c)
+    } else {
+        0
+    }
+}
+
+/// A Java date format of "the letters yyyy, MM, dd, HH, mm, ss and SSS", and of
+/// marks that stand for themselves, as a module writes it; `None` for any other.
+pub open spec fn module_format(f: Text) -> Option<Text>
+    decreases f.len(),
+    via module_format_ends
+{
+    if f.len() == 0 {
+        Some(Seq::empty())
+    } else {
+        let c = f[0];
+        let n = run(f, c);
+        let letter = ('a' <= c && c <= 'z') || ('A' <= c && c <= 'Z');
+        let made = if c == 'y' && n == 4 {
+            Some("%Y"@)
+        } else if c == 'M' && n == 2 {
+            Some("%m"@)
+        } else if c == 'd' && n == 2 {
+            Some("%d"@)
+        } else if c == 'H' && n == 2 {
+            Some("%H"@)
+        } else if c == 'm' && n == 2 {
+            Some("%M"@)
+        } else if c == 's' && n == 2 {
+            Some("%S"@)
+        } else if c == 'S' && n == 3 {
+            Some("%3f"@)
+        } else if letter || c == '\'' || c == '[' || c == ']' || c == '{' || c == '}' || c == '#' {
+            None
+        } else if c == '%' {
+            Some(Seq::new(2 * n, |i: int| '%'))
+        } else {
+            Some(f.take(n as int))
+        };
+        match (made, module_format(f.skip(n as int))) {
+            (Some(made), Some(rest)) => Some(made + rest),
+            _ => None,
+        }
+    }
+}
+
+#[via_fn]
+proof fn module_format_ends(f: Text) {
+    if f.len() > 0 {
+        assert(run(f, f[0]) >= 1);
+        run_within(f, f[0]);
+    }
+}
+
+/// A run is no longer than its text.
+pub proof fn run_within(s: Text, c: char)
+    ensures
+        run(s, c) <= s.len(),
+    decreases s.len(),
+{
+    if s.len() > 0 && s[0] == c {
+        run_within(s.skip(1), c);
+    }
+}
+
+/// `DATE_FORMAT`: "where the query writes a format of the letters ..., or none;
+/// else a box." "Without a format, 2024-03-06T10:17:36.123Z."
+pub open spec fn date_format(q: Asked, c: Call, args: Seq<Value>) -> Value {
+    let format = if args.len() == 1 {
+        Some("%Y-%m-%dT%H:%M:%S.%3fZ"@)
+    } else {
+        match written_text(c, 0) {
+            Some(f) => module_format(f),
+            None => None,
+        }
+    };
+    match format {
+        Some(format) => match converted(Ty::Time, one(args.last())) {
+            Value::Time(at) => Value::Str(
+                opentide_semantics::dated::format_time(format, "UTC"@, at),
+            ),
+            _ => Value::Missing,
+        },
+        None => call_box(q, c, args),
+    }
+}
+
+/// Whether a format says the year.
+pub open spec fn says_year(f: Text) -> bool {
+    exists|i: int| 0 <= i && i + 4 <= f.len() && #[trigger] f.subrange(i, i + 4) == "yyyy"@
+}
+
+/// `DATE_PARSE`: "where the query writes a format of the letters above that has
+/// the year; else a box." "Strict, null for any other text."
+pub open spec fn date_parse(q: Asked, c: Call, args: Seq<Value>) -> Value {
+    match written_text(c, 0) {
+        Some(f) if args.len() == 2 && says_year(f) && module_format(f) is Some => match one(
+            args[1],
+        ) {
+            Value::Str(s) => match opentide_semantics::dated::parse_time(
+                module_format(f)->0,
+                "UTC"@,
+                s,
+            ) {
+                Some(at) => opentide_semantics::number::time(at),
+                None => Value::Missing,
+            },
+            _ => Value::Missing,
+        },
+        _ => call_box(q, c, args),
+    }
+}
+
+/// The first instant of a day of the calendar, in UTC.
+pub open spec fn day_starts(year: int, month: int, day: int) -> int {
+    day_number(year, month, day) * 86_400_000_000_000
+}
+
+/// Whether a span is one `bin` or a calendar's month and year give: "a box for
+/// more months, for a quarter".
+pub open spec fn truncates(span: Span) -> bool {
+    match span {
+        Span::Years(n) => n == 1,
+        Span::Months(n) => n == 1,
+        Span::Days(n) => n > 0,
+        Span::Clock(n) => n > 0,
+    }
+}
+
+/// A time cut to a span: the first instant of its month or year; else the
+/// greatest whole number of spans, "7 days from a Monday", any other counted from
+/// 1970-01-01. 1970-01-05 is a Monday.
+pub open spec fn truncated(span: Span, at: int) -> Value {
+    let c = opentide_semantics::text::civil("UTC"@, at);
+    match span {
+        Span::Years(_) => Value::Time(day_starts(c.year, 1, 1)),
+        Span::Months(_) => Value::Time(day_starts(c.year, c.month, 1)),
+        Span::Days(n) => bin(
+            Value::Time(at),
+            Value::Duration(n * 86_400_000_000_000),
+            Value::Time(
+                if n == 7 {
+                    4int * 86_400_000_000_000
+                } else {
+                    0int
+                },
+            ),
+        ),
+        Span::Clock(n) => bin(Value::Time(at), Value::Duration(n), Value::Time(0)),
+    }
+}
+
+/// A time and the span the query writes, or the box.
+pub open spec fn trunc_or_box(
+    q: Asked,
+    c: Call,
+    span: Option<Span>,
+    v: Value,
+    args: Seq<Value>,
+) -> Value {
+    match span {
+        Some(span) if truncates(span) => match converted(Ty::Time, one(v)) {
+            Value::Time(at) => truncated(span, at),
+            _ => Value::Missing,
+        },
+        _ => call_box(q, c, args),
+    }
+}
+
+/// `DATE_TRUNC(span, date)`.
+pub open spec fn date_trunc(q: Asked, c: Call, args: Seq<Value>) -> Value {
+    let span = match written(c, 0) {
+        Some(x) => span_of(x),
+        None => None,
+    };
+    trunc_or_box(q, c, span, args[1], args)
+}
+
+/// `BUCKET(field, width)`: `bin` of a time by the span the query writes, or of a
+/// number by a number; "a box ... for a BUCKET that is given a number of
+/// buckets".
+pub open spec fn bucket(q: Asked, c: Call, t: Ty, args: Seq<Value>) -> Value {
+    let span = match written(c, 1) {
+        Some(x) => span_of(x),
+        None => None,
+    };
+    if args.len() != 2 {
+        call_box(q, c, args)
+    } else if span is Some {
+        trunc_or_box(q, c, span, args[0], args)
+    } else {
+        match (number(args[0]), number(args[1])) {
+            (Some(v), Some(w)) if !(t is Time) => bin(v, w, Value::Int(0)),
+            _ => if there(args[0]) && one(args[0]) !is List {
+                call_box(q, c, args)
+            } else {
+                Value::Missing
+            },
+        }
+    }
+}
+
+/// `TBUCKET(span, …)`: `bin` of `@timestamp`.
+pub open spec fn tbucket(q: Asked, c: Call, args: Seq<Value>) -> Value {
+    let span = match written(c, 0) {
+        Some(x) => span_of(x),
+        None => None,
+    };
+    trunc_or_box(q, c, span, read(q, "@timestamp"@), args)
+}
+
+/// `DAY_NAME` and `MONTH_NAME`: "`format_time`, in English."
+pub open spec fn named_of(format: Text, v: Value) -> Value {
+    match one(v) {
+        Value::Time(at) => Value::Str(opentide_semantics::dated::format_time(format, "UTC"@, at)),
+        _ => Value::Missing,
+    }
+}
+
+/// `MV_UNION`: "the different values of both; the other where one is null."
+pub open spec fn union_of(a: Value, b: Value) -> Value {
+    if !there(a) {
+        b
+    } else if !there(b) {
+        a
+    } else {
+        Value::List(different(listed(a) + listed(b)))
+    }
+}
+
+/// `MV_SORT`: "`list_sort`; a box for a descending order, for addresses and for
+/// versions, and open where a field's type is not known."
+pub open spec fn mv_sort(q: Asked, c: Call, t: Ty, id: Text, args: Seq<Value>) -> Value {
+    let ascending = args.len() < 2 || (written_text(c, 1) matches Some(order) && fold(
+        Case::Ascii,
+        order,
+    ) == "asc"@);
+    if !there(args[0]) {
+        Value::Missing
+    } else if !ascending || t is Ip || t is Version || (t is Unknown && second(q.env, id)) {
+        call_box(q, c, args)
+    } else {
+        match args[0] {
+            Value::List(items) => Value::List(
+                sorted(items, |a: Value, b: Value| keys(key(a), key(b))),
+            ),
+            v => v,
+        }
+    }
+}
+
+/// `MV_SLICE`: "`slice` where the query writes a start and an end counted from
+/// the same side; null when no value is there. Else a box." The end is included,
+/// and without one the start is the end.
+pub open spec fn mv_slice(q: Asked, c: Call, args: Seq<Value>) -> Value {
+    let start = written_whole(c, 1);
+    let end = if args.len() < 3 {
+        start
+    } else {
+        written_whole(c, 2)
+    };
+    match (start, end) {
+        (Some(start), Some(end)) if (start >= 0) == (end >= 0) => if !there(args[0]) {
+            Value::Missing
+        } else {
+            let items = listed(args[0]);
+            let n = items.len() as int;
+            let from = between_ends(
+                if start < 0 {
+                    n + start
+                } else {
+                    start
+                },
+                n,
+            );
+            let to = between_ends(
+                if end < 0 {
+                    n + end + 1
+                } else {
+                    end + 1
+                },
+                n,
+            );
+            if from >= to {
+                Value::Missing
+            } else if to - from == 1 {
+                items[from]
+            } else {
+                Value::List(items.subrange(from, to))
+            }
+        },
+        _ => call_box(q, c, args),
+    }
+}
+
+/// The open value of the first argument of unknown type, from `i` on.
+pub open spec fn first_unknown(types: Seq<Ty>, ids: Seq<Text>, i: nat) -> Option<Text>
+    decreases types.len() - i,
+{
+    if i >= types.len() {
+        None
+    } else if types[i as int] is Unknown {
+        Some(ids[i as int])
+    } else {
+        first_unknown(types, ids, i + 1)
+    }
+}
+
+/// `GREATEST` and `LEAST` for the types of their arguments.
+pub open spec fn greatest_or_least(
+    q: Asked,
+    c: Call,
+    args: Seq<Value>,
+    types: Seq<Ty>,
+    ids: Seq<Text>,
+) -> Value {
+    let boxes = exists|i: int|
+        0 <= i < types.len() && ((#[trigger] types[i]) is Ip || types[i] is Version);
+    furthest(q, c, args, boxes, first_unknown(types, ids, 0), c.name@ == "greatest"@)
+}
+
+/// `TO_DATEPERIOD` and `TO_TIMEDURATION`: "the span the query writes; else a box."
+pub open spec fn span_made(q: Asked, c: Call, args: Seq<Value>) -> Value {
+    match written(c, 0) {
+        Some(x) => match span_of(x) {
+            Some(span) => span_value(span, written_words(x)),
+            None => call_box(q, c, args),
+        },
+        None => call_box(q, c, args),
+    }
+}
+
+/// A call of a function that is not about full text. It reads the values of the
+/// arguments, their types and what the query writes, and of the row only the
+/// columns that `TBUCKET` and `FIELD_EXTRACT` name by themselves. `types` are the
+/// arguments', and `ids` the open values of the columns among them.
+#[verifier::opaque]
+pub open spec fn called(
+    q: Asked,
+    c: Call,
+    args: Seq<Value>,
+    types: Seq<Ty>,
+    ids: Seq<Text>,
+) -> Value {
+    let name = c.name@;
+    let t = if types.len() > 0 {
+        types[0]
+    } else {
+        Ty::Unknown
+    };
+    if c.kind is Aggregate {
+        // Aggregates are not said here.
+        Value::Missing
+    } else if has_row(name) {
+        of_row(q, "function"@, name, args)
+    } else if name == "log"@ {
+        log(q, c, args)
+    } else if name == "round"@ {
+        rounded(q, c, t, args)
+    } else if name == "greatest"@ || name == "least"@ {
+        greatest_or_least(q, c, args, types, ids)
+    } else if name == "substring"@ {
+        substring(q, c, args)
+    } else if name == "locate"@ {
+        locate(q, c, args)
+    } else if name == "replace"@ {
+        replace(q, c, args)
+    } else if name == "hash"@ {
+        hashed(q, c, args)
+    } else if name == "field_extract"@ {
+        field_extract(q, c, args)
+    } else if name == "date_diff"@ {
+        date_difference(q, c, taken_args(name, args))
+    } else if name == "date_extract"@ {
+        date_extract(q, c, taken_args(name, args))
+    } else if name == "date_format"@ {
+        date_format(q, c, args)
+    } else if name == "date_parse"@ {
+        date_parse(q, c, args)
+    } else if name == "date_trunc"@ {
+        date_trunc(q, c, args)
+    } else if name == "bucket"@ {
+        bucket(q, c, t, args)
+    } else if name == "tbucket"@ {
+        tbucket(q, c, args)
+    } else if name == "day_name"@ {
+        named_of("%A"@, taken_args(name, args)[0])
+    } else if name == "month_name"@ {
+        named_of("%B"@, taken_args(name, args)[0])
+    } else if name == "mv_union"@ {
+        union_of(args[0], args[1])
+    } else if name == "mv_sort"@ {
+        mv_sort(q, c, t, ids[0], args)
+    } else if name == "mv_slice"@ {
+        mv_slice(q, c, args)
+    } else if name == "to_dateperiod"@ || name == "to_timeduration"@ {
+        span_made(q, c, args)
+    } else {
+        call_box(q, c, args)
+    }
+}
+
+/// The words of a span that has no fixed length.
+pub open spec fn written_words(of: Expr) -> Text {
+    match of.says {
+        Says::Interval(n, u) => n@ + " "@ + u@,
+        Says::Text(Some(s)) => s@,
+        _ => Seq::empty(),
+    }
+}
+
+// Full text --------------------------------------------------------------------------
+/// The words of a text in lower case, as the standard analyzer cuts them.
+pub open spec fn analyzed(s: Text) -> Seq<Text> {
+    cut(s, words(Map::empty(), "unicode"@, s)).map_values(|w: Text| unicode_lower(w, false))
+}
+
+/// Whether a text writes a fraction of a second, and so one instant.
+pub open spec fn has_fraction(s: Text) -> bool {
+    s.contains('.') || s.contains(',')
+}
+
+/// One value of a field "equals the text (keyword, number, date), is in the
+/// network (ip)". `asked` is what the query writes: a text, a number or a
+/// boolean. A text without a fraction of a second stands for the whole second,
+/// minute, hour or day beside a date: the engine is asked.
+pub open spec fn equals_one(q: Asked, item: Value, asked: Value) -> bool {
+    match item {
+        Value::Ip(..) => in_network(item, asked) is True,
+        Value::Time(_) => match asked {
+            Value::Str(s) => if has_fraction(s) {
+                meet(q, Compare::Eq, item, beside_unknown(item, s)) is True
+            } else {
+                as_truth(boxed(q, "MATCH"@, seq![item, asked])) is True
+            },
+            _ => meet(q, Compare::Eq, item, asked) is True,
+        },
+        Value::Bool(_) => match asked {
+            Value::Str(s) => meet(q, Compare::Eq, item, beside_unknown(item, s)) is True,
+            _ => meet(q, Compare::Eq, item, asked) is True,
+        },
+        Value::Int(_) | Value::Real(_) => match asked {
+            Value::Str(s) => read_number(s) matches Some(n) && meet(
+                q,
+                Compare::Eq,
+                item,
+                n,
+            ) is True,
+            _ => meet(q, Compare::Eq, item, asked) is True,
+        },
+        _ => meet(q, Compare::Eq, item, asked) is True,
+    }
+}
+
+/// One value of a text field "has one of its words"; for a phrase, has them in a
+/// row.
+pub open spec fn has_words(q: Asked, item: Value, asked: Value, phrase: bool) -> bool {
+    match (item, asked) {
+        (Value::Str(s), Value::Str(v)) => {
+            let (said, wanted) = (analyzed(s), analyzed(v));
+            if phrase {
+                wanted.len() > 0 && exists|i: int|
+                    0 <= i <= said.len() - wanted.len() && #[trigger] said.subrange(
+                        i,
+                        i + wanted.len(),
+                    ) == wanted
+            } else {
+                exists|i: int| 0 <= i < wanted.len() && said.contains(#[trigger] wanted[i])
+            }
+        },
+        _ => equals_one(q, item, asked),
+    }
+}
+
+/// `field : text`, `MATCH` and `MATCH_PHRASE`: "Any value of the field equals
+/// the text (keyword, number, date), is in the network (ip), or has one of its
+/// words (text); open between the first and the last where the mapping is not
+/// known. False on a missing value." `raw` is the field's value, all of it.
+pub open spec fn found(q: Asked, raw: Value, t: Ty, id: Text, asked: Value, phrase: bool) -> bool {
+    let items = listed(raw);
+    let cut_up = (t is Unknown || t is Text) && second(q.env, id);
+    exists|i: int|
+        0 <= i < items.len() && !((#[trigger] items[i]) is Missing) && if t is Ip {
+            in_network(items[i], asked) is True
+        } else if cut_up {
+            has_words(q, items[i], asked, phrase)
+        } else {
+            equals_one(q, items[i], asked)
+        }
+}
+
+/// `field : text` for the two as the query writes them.
+#[verifier::opaque]
+pub open spec fn matched(q: Asked, field: Expr, asked: Value, phrase: bool) -> bool {
+    let raw = match field.says {
+        Says::Name(Some(n)) => column(Value::Map(q.row), stored(q.cols, n@)),
+        Says::Cast(x, _) => match x.says {
+            Says::Name(Some(n)) => column(Value::Map(q.row), stored(q.cols, n@)),
+            _ => Value::Missing,
+        },
+        _ => Value::Missing,
+    };
+    found(q, raw, type_of(q.cols, field), mapping_id(q, field), asked, phrase)
+}
+
+/// `KQL("…")`: the clause the text holds, "as the profile of Kibana KQL says
+/// Elasticsearch reads it".
+pub open spec fn kql_holds(q: Asked, part: Part) -> bool {
+    crate::kuery::meaning::holds(
+        crate::kuery::meaning::Asked {
+            env: q.env,
+            own: q.own,
+            reader: Reader::Elasticsearch,
+            ecs: q.cols.ecs,
+            now: q.now,
+            row: q.row,
+            of: Value::Map(q.row),
+            path: None,
+        },
+        part,
+    )
+}
+
+/// The full-text functions: "two-valued". "A box with options", and "where the
+/// query does not write" the text of `KQL` or `QSTR`.
+#[verifier::opaque]
+pub open spec fn full_text(q: Asked, c: Call, args: Seq<Value>) -> Value {
+    let name = c.name@;
+    if name == "match"@ || name == "match_phrase"@ {
+        match written(c, 0) {
+            Some(field) if !has_options(c) && args.len() == 2 => Value::Bool(
+                matched(q, field, args[1], name == "match_phrase"@),
+            ),
+            _ => call_box(q, c, args),
+        }
+    } else if name == "kql"@ {
+        match written_text(c, 0) {
+            Some(text) if !has_options(c) && kql_reading(text) is Some => Value::Bool(
+                kql_holds(q, kql_reading(text)->0),
+            ),
+            _ => call_box(q, c, args),
+        }
+    } else {
+        match written_text(c, 0) {
+            Some(text) if !has_options(c) => Value::Bool(lucene_holds(q.env, q.row, text)),
+            _ => call_box(q, c, args),
+        }
+    }
+}
+
+/// Whether a function asks about full text.
+pub open spec fn is_full_text(name: Text) -> bool {
+    name == "match"@ || name == "match_phrase"@ || name == "kql"@ || name == "qstr"@
+}
+
+// The expressions ----------------------------------------------------------------------
+// `value` matches on what an expression says once, and each arm calls a function
+// of its own with the values of the parts. The lists of those values are made by
+// recursion on a count, as a loop makes them.
+/// What an expression gives; `Missing` for null. A condition's value is its
+/// truth.
+pub open spec fn value(q: Asked, of: Expr) -> Value
+    decreases of, 3nat, 0nat,
+{
+    match of.says {
+        Says::Null | Says::Broken => Value::Missing,
+        Says::Bool(b) => Value::Bool(b),
+        Says::Number(s) => written_number(s@, false),
+        Says::Text(Some(s)) => Value::Str(s@),
+        Says::Text(None) | Says::Name(None) | Says::Parameter | Says::Deep => opaque(q, of),
+        // `*` and a map of options are given to a box as they are written.
+        Says::Star | Says::Options => Value::Str(source_at(q.text, of.at)),
+        Says::Interval(..) => interval_value(of),
+        Says::List(items) => list_value(items@, values_to(q, of, items@.len())),
+        Says::Name(Some(n)) => read(q, n@),
+        Says::Minus(x) => minus_value(q, *x, value(q, *x)),
+        Says::Chain(_, rest) => chain_value(q, of, rest@.len()),
+        Says::Cast(x, _) => cast_value(q, of, value(q, *x)),
+        Says::Call(c) => if c.name@ == "case"@ {
+            case_from(q, of, 0)
+        } else {
+            call_value(q, of, values_to(q, of, c.args@.len()))
+        },
+        Says::All(parts) => as_value(all_truth(q, facts(q, of), values_to(q, of, parts@.len()))),
+        Says::Any(parts) => as_value(any(any_parts(q, of, parts@.len()))),
+        Says::Not(x) => as_value(negation_truth(q, *x)),
+        Says::Compare(op, left, right) => as_value(
+            comparison(
+                q,
+                op,
+                *left,
+                *right,
+                value(q, *left),
+                value(q, *right),
+                uncased(q, *left),
+                uncased(q, *right),
+            ),
+        ),
+        Says::In(x, is_not, values) => if values@.len() == 1 {
+            // One value is `==`, and `NOT IN` of it `!=`.
+            as_value(
+                comparison(
+                    q,
+                    if is_not {
+                        Compare::Ne
+                    } else {
+                        Compare::Eq
+                    },
+                    *x,
+                    values@[0],
+                    value(q, *x),
+                    value(q, values@[0]),
+                    uncased(q, *x),
+                    uncased(q, values@[0]),
+                ),
+            )
+        } else {
+            as_value(
+                negate_if(
+                    is_not,
+                    in_list(q, *x, values@, value(q, *x), values_to(q, of, values@.len())),
+                ),
+            )
+        },
+        Says::InQuery(x, is_not, pipeline) => as_value(
+            negate_if(is_not, in_column(q, value(q, *x), one_column(q.env, q.now, *pipeline))),
+        ),
+        Says::InTuples(operands, is_not) => as_value(
+            tuples_truth(q, is_not, values_to(q, of, operands@.len())),
+        ),
+        // "`present`": a list of several has a value.
+        Says::IsNull(x, is_not) => Value::Bool(there(value(q, *x)) == is_not),
+        Says::Like(like) => as_value(
+            if patterns_read(like) {
+                like_truth(q, like, value(q, *like.of), uncased(q, *like.of), like.is_not)
+            } else {
+                as_truth(opaque(q, of))
+            },
+        ),
+        Says::Match(field, asked) => Value::Bool(matched(q, *field, value(q, *asked), false)),
+    }
+}
+
+/// The value of the part at `i` of the parts that an expression lists: the items
+/// of a list, the parts of `AND` and `OR`, the arguments of a call, the values of
+/// `IN`, and what stands before an `IN` of tuples.
+pub open spec fn value_at(q: Asked, of: Expr, i: int) -> Value
+    decreases of, 0nat, 0nat,
+{
+    match of.says {
+        Says::List(items) => if 0 <= i < items@.len() {
+            value(q, items@[i].1)
+        } else {
+            Value::Missing
+        },
+        Says::All(parts) => if 0 <= i < parts@.len() {
+            value(q, parts@[i])
+        } else {
+            Value::Missing
+        },
+        Says::Any(parts) => if 0 <= i < parts@.len() {
+            value(q, parts@[i])
+        } else {
+            Value::Missing
+        },
+        Says::Call(c) => if 0 <= i < c.args@.len() {
+            value(q, c.args@[i])
+        } else {
+            Value::Missing
+        },
+        Says::In(_, _, values) => if 0 <= i < values@.len() {
+            value(q, values@[i])
+        } else {
+            Value::Missing
+        },
+        Says::InTuples(operands, _) => if 0 <= i < operands@.len() {
+            value(q, operands@[i])
+        } else {
+            Value::Missing
+        },
+        _ => Value::Missing,
+    }
+}
+
+/// The values of the first `n` parts.
+pub open spec fn values_to(q: Asked, of: Expr, n: nat) -> Seq<Value>
+    decreases of, 1nat, n,
+{
+    if n == 0 {
+        Seq::empty()
+    } else {
+        values_to(q, of, (n - 1) as nat).push(value_at(q, of, n - 1))
+    }
+}
+
+/// Whether a condition holds, fails or is unknown: "a condition that is null or a
+/// list is not" true.
+pub open spec fn holds(q: Asked, of: Expr) -> Truth {
+    as_truth(value(q, of))
+}
+
+/// The value of what `TO_LOWER` and `TO_UPPER` are of, however many of them
+/// there are.
+pub open spec fn uncased(q: Asked, of: Expr) -> Value
+    decreases of, 4nat, 0nat,
+{
+    match of.says {
+        Says::Call(c) => if is_casing(of) {
+            uncased(q, c.args@[0])
+        } else {
+            value(q, of)
+        },
+        _ => value(q, of),
+    }
+}
+
+/// A span literal.
+pub open spec fn interval_value(of: Expr) -> Value {
+    match span_literal(of) {
+        Some(span) => span_value(span, written_words(of)),
+        None => Value::Missing,
+    }
+}
+
+/// `[a, -b]`: `each` are the values of the items without their signs.
+pub open spec fn list_value(items: Seq<(bool, Expr)>, each: Seq<Value>) -> Value {
+    Value::List(
+        Seq::new(
+            items.len(),
+            |i: int|
+                if items[i].0 {
+                    match items[i].1.says {
+                        Says::Number(s) => written_number(s@, true),
+                        _ => Value::Missing,
+                    }
+                } else {
+                    each[i]
+                },
+        ),
+    )
+}
+
+/// `-x`, `v` the value of `x`: a number with its sign, or the negation.
+pub open spec fn minus_value(q: Asked, x: Expr, v: Value) -> Value {
+    match x.says {
+        Says::Number(s) => written_number(s@, true),
+        _ => negated(q, type_of(q.cols, x), v),
+    }
+}
+
+/// `x::type`, `v` the value of `x`: "the conversion function of the type".
+pub open spec fn cast_value(q: Asked, of: Expr, v: Value) -> Value {
+    match of.says {
+        Says::Cast(x, t) => {
+            let function = cast_function(t@);
+            if has_row(function) {
+                of_row(q, "function"@, function, seq![v])
+            } else if function == "to_dateperiod"@ || function == "to_timeduration"@ {
+                match span_of(of) {
+                    Some(span) => span_value(span, written_words(*x)),
+                    None => boxed(q, upper(function), seq![v]),
+                }
+            } else {
+                boxed(q, upper(function), seq![v])
+            }
+        },
+        _ => Value::Missing,
+    }
+}
+
+/// A call that is not `CASE`, for the values of its arguments.
+pub open spec fn call_value(q: Asked, of: Expr, args: Seq<Value>) -> Value {
+    match of.says {
+        Says::Call(c) => if c.name@.len() > 0 && c.name@[0] == '?' {
+            // The name of the function is a parameter.
+            opaque(q, of)
+        } else if is_full_text(c.name@) {
+            full_text(q, c, args)
+        } else {
+            called(q, c, args, argument_types(q, c), argument_ids(q, c))
+        },
+        _ => Value::Missing,
+    }
+}
+
+/// The types of a call's arguments.
+pub open spec fn argument_types(q: Asked, c: Call) -> Seq<Ty> {
+    Seq::new(
+        c.args@.len(),
+        |i: int|
+            match written(c, i) {
+                Some(x) => type_of(q.cols, x),
+                None => Ty::Other,
+            },
+    )
+}
+
+/// The open value of the mapping for each argument of a call.
+pub open spec fn argument_ids(q: Asked, c: Call) -> Seq<Text> {
+    Seq::new(
+        c.args@.len(),
+        |i: int|
+            match written(c, i) {
+                Some(x) => mapping_id(q, x),
+                None => "esql:mapping"@,
+            },
+    )
+}
+
+/// A chain's value after its first `n` steps, from the left.
+pub open spec fn chain_value(q: Asked, of: Expr, n: nat) -> Value
+    decreases of, 1nat, n,
+{
+    match of.says {
+        Says::Chain(first, rest) => if n == 0 || n > rest@.len() {
+            value(q, *first)
+        } else {
+            let before = (n - 1) as nat;
+            let (sign, next) = (rest@[n - 1].0, rest@[n - 1].1);
+            operate(
+                q,
+                sign,
+                chain_value(q, of, before),
+                chain_type(q.cols, of, before),
+                if before == 0 {
+                    operand_name(q.cols, *first)
+                } else {
+                    "?"@
+                },
+                value(q, next),
+                type_of(q.cols, next),
+                operand_name(q.cols, next),
+            )
+        },
+        _ => Value::Missing,
+    }
+}
+
+/// `CASE` from the argument at `i` on: "the value of the first condition that is
+/// true ... The last argument alone is the `else`."
+pub open spec fn case_from(q: Asked, of: Expr, i: nat) -> Value
+    decreases
+            of,
+            1nat,
+            (match of.says {
+                Says::Call(c) => c.args@.len() - i,
+                _ => 0int,
+            }),
+{
+    match of.says {
+        Says::Call(c) => if i >= c.args@.len() {
+            Value::Missing
+        } else if i == c.args@.len() - 1 {
+            value(q, c.args@[i as int])
+        } else if as_truth(value(q, c.args@[i as int])) is True {
+            value(q, c.args@[i as int + 1])
+        } else {
+            case_from(q, of, i + 2)
+        },
+        _ => Value::Missing,
+    }
+}
+
+/// `AND`: `said` is what its parts say of its columns, and `each` their values.
+pub open spec fn all_truth(q: Asked, said: Seq<Fact>, each: Seq<Value>) -> Truth {
+    if contradicted(q, said) {
+        // "What the engine works out before it reads a row is not unknown:
+        // `n == 1 AND n == 2` is false where n is missing."
+        Truth::False
+    } else {
+        all(each.map_values(|v: Value| as_truth(v)))
+    }
+}
+
+/// What the part at `i` of an `OR` is to it.
+pub open spec fn any_part(q: Asked, of: Expr, i: int) -> Truth
+    decreases of, 0nat, 0nat,
+{
+    match of.says {
+        Says::Any(parts) => if 0 <= i < parts@.len() {
+            if one_of_several(parts@, i) {
+                computed_equals(q, parts@[i])
+            } else {
+                as_truth(value(q, parts@[i]))
+            }
+        } else {
+            Truth::Unknown
+        },
+        _ => Truth::Unknown,
+    }
+}
+
+/// What the first `n` parts of an `OR` are to it.
+pub open spec fn any_parts(q: Asked, of: Expr, n: nat) -> Seq<Truth>
+    decreases of, 1nat, n,
+{
+    if n == 0 {
+        Seq::empty()
+    } else {
+        any_parts(q, of, (n - 1) as nat).push(any_part(q, of, n - 1))
+    }
+}
+
+/// `NOT x`. `NOT` of `==` is `!=` and the other way round, which is more than the
+/// `not` of its truth beside `TO_LOWER` and `TO_UPPER`.
+pub open spec fn negation_truth(q: Asked, x: Expr) -> Truth
+    decreases x, 4nat, 0nat,
+{
+    match x.says {
+        Says::Not(y) => as_truth(value(q, *y)),
+        Says::Compare(Compare::Eq, left, right) => comparison(
+            q,
+            Compare::Ne,
+            *left,
+            *right,
+            value(q, *left),
+            value(q, *right),
+            uncased(q, *left),
+            uncased(q, *right),
+        ),
+        Says::Compare(Compare::Ne, left, right) => comparison(
+            q,
+            Compare::Eq,
+            *left,
+            *right,
+            value(q, *left),
+            value(q, *right),
+            uncased(q, *left),
+            uncased(q, *right),
+        ),
+        Says::In(y, is_not, values) => if values@.len() == 1 {
+            comparison(
+                q,
+                if is_not {
+                    Compare::Eq
+                } else {
+                    Compare::Ne
+                },
+                *y,
+                values@[0],
+                value(q, *y),
+                value(q, values@[0]),
+                uncased(q, *y),
+                uncased(q, values@[0]),
+            )
+        } else {
+            not(as_truth(value(q, x)))
+        },
+        Says::Like(like) => if patterns_read(like) {
+            like_truth(q, like, value(q, *like.of), uncased(q, *like.of), !like.is_not)
+        } else {
+            not(as_truth(value(q, x)))
+        },
+        _ => not(as_truth(value(q, x))),
+    }
+}
+
+/// `IN` of tuples: the plain tree has what stands before the `IN` only, and the
+/// engine is asked of it.
+pub open spec fn tuples_truth(q: Asked, is_not: bool, operands: Seq<Value>) -> Truth {
+    negate_if(is_not, as_truth(boxed(q, "IN"@, operands)))
+}
+
+/// A part of an `OR` that is one value of an `IN`: the two are compared as they
+/// are, the casing computed.
+#[verifier::opaque]
+pub open spec fn computed_equals(q: Asked, of: Expr) -> Truth
+    decreases of, 2nat, 0nat,
+{
+    match of.says {
+        Says::Compare(_, left, right) => compared(
+            q,
+            Compare::Eq,
+            value(q, *left),
+            type_of(q.cols, *left),
+            text_literal(*left),
+            value(q, *right),
+            type_of(q.cols, *right),
+            text_literal(*right),
+            mapping_id(q, *left),
+        ),
+        Says::In(x, _, values) => if values@.len() == 1 {
+            compared(
+                q,
+                Compare::Eq,
+                value(q, *x),
+                type_of(q.cols, *x),
+                text_literal(*x),
+                value(q, values@[0]),
+                type_of(q.cols, values@[0]),
+                text_literal(values@[0]),
+                mapping_id(q, *x),
+            )
+        } else {
+            Truth::Unknown
+        },
+        Says::Like(like) => compared(
+            q,
+            Compare::Eq,
+            value(q, *like.of),
+            type_of(q.cols, *like.of),
+            None,
+            Value::Str(only_text(pattern_texts(like)[0], like.is_regex)->0),
+            Ty::Text,
+            Some(only_text(pattern_texts(like)[0], like.is_regex)->0),
+            mapping_id(q, *like.of),
+        ),
+        _ => Truth::Unknown,
+    }
+}
+
+/// What the conjuncts of a chain of `AND` say of its columns.
+pub open spec fn facts(q: Asked, of: Expr) -> Seq<Fact>
+    decreases of, 2nat, 0nat,
+{
+    match of.says {
+        Says::All(parts) => facts_to(q, of, parts@.len()),
+        Says::Compare(op, left, right) => if subject(*left) is Some && row_free(*right) {
+            fact(q, *left, op, value(q, *right))
+        } else if subject(*right) is Some && row_free(*left) {
+            fact(q, *right, turned(op), value(q, *left))
+        } else {
+            Seq::empty()
+        },
+        // One value of `IN`, and a pattern that is one text, are `==`.
+        Says::In(x, is_not, values) => if !is_not && values@.len() == 1 && subject(*x) is Some
+            && row_free(values@[0]) {
+            fact(q, *x, Compare::Eq, value(q, values@[0]))
+        } else {
+            Seq::empty()
+        },
+        Says::Like(like) => if !like.is_not && like.patterns@.len() == 1 && patterns_read(like)
+            && subject(*like.of) is Some && only_text(
+            pattern_texts(like)[0],
+            like.is_regex,
+        ) is Some {
+            fact(
+                q,
+                *like.of,
+                Compare::Eq,
+                Value::Str(only_text(pattern_texts(like)[0], like.is_regex)->0),
+            )
+        } else {
+            Seq::empty()
+        },
+        _ => Seq::empty(),
+    }
+}
+
+/// What the first `n` parts of an `AND` say.
+pub open spec fn facts_to(q: Asked, of: Expr, n: nat) -> Seq<Fact>
+    decreases of, 1nat, n,
+{
+    match of.says {
+        Says::All(parts) => if n == 0 || n > parts@.len() {
+            Seq::empty()
+        } else {
+            facts_to(q, of, (n - 1) as nat) + facts(q, parts@[n - 1])
+        },
+        _ => Seq::empty(),
+    }
+}
+
+/// `left op right` for the two as the query writes them, `a` and `b` their
+/// values, `xa` and `xb` what they are the casing of. `!=` is `not` of `==`.
+#[verifier::opaque]
+pub open spec fn comparison(
+    q: Asked,
+    op: Compare,
+    left: Expr,
+    right: Expr,
+    a: Value,
+    b: Value,
+    xa: Value,
+    xb: Value,
+) -> Truth {
+    let equality = op is Eq || op is Ne;
+    if equality && is_casing(left) && row_free(right) && b is Str {
+        cased_equals(q, left, xa, b->Str_0, op is Ne)
+    } else if equality && is_casing(right) && row_free(left) && a is Str {
+        // A constant on the left is read as if on the right.
+        cased_equals(q, right, xb, a->Str_0, op is Ne)
+    } else {
+        negate_if(
+            op is Ne,
+            compared(
+                q,
+                op,
+                a,
+                type_of(q.cols, left),
+                text_literal(left),
+                b,
+                type_of(q.cols, right),
+                text_literal(right),
+                mapping_id(q, left),
+            ),
+        )
+    }
+}
+
+// What is worked out before a row is read ----------------------------------------------
+/// Whether an expression reads nothing of the row.
+pub open spec fn row_free(of: Expr) -> bool
+    decreases of,
+{
+    match of.says {
+        Says::Null | Says::Bool(_) | Says::Number(_) | Says::Text(_) | Says::Interval(..) => true,
+        Says::List(items) => forall|i: int|
+            0 <= i < items@.len() ==> row_free((#[trigger] items@[i]).1),
+        Says::Minus(x) => row_free(*x),
+        Says::Cast(x, _) => row_free(*x),
+        Says::Chain(first, rest) => row_free(*first) && forall|i: int|
+            0 <= i < rest@.len() ==> row_free((#[trigger] rest@[i]).1),
+        Says::Call(c) => !is_full_text(c.name@) && !(c.kind is Aggregate) && forall|i: int|
+            0 <= i < c.args@.len() ==> row_free(#[trigger] c.args@[i]),
+        _ => false,
+    }
+}
+
+/// What a fact is of: a column, or the casing of one.
+pub open spec fn subject(of: Expr) -> Option<(Seq<Text>, Text)> {
+    match column_name(of) {
+        Some(name) => Some((Seq::empty(), name)),
+        None => cased_column(of),
+    }
+}
+
+/// What a conjunct says of a column: that it stands so to a constant.
+pub ghost struct Fact {
+    /// The column, as the query names it, after its casing functions.
+    pub name: (Seq<Text>, Text),
+    /// How it stands.
+    pub op: Compare,
+    /// The constant, converted to the column's type.
+    pub constant: Value,
+}
+
+/// The column an expression is, where it is one.
+pub open spec fn column_name(of: Expr) -> Option<Text> {
+    match of.says {
+        Says::Name(Some(n)) => Some(n@),
+        _ => None,
+    }
+}
+
+/// The fact a column or its casing, an operator and a constant make; none for a `date`, whose
+/// equalities the engine does not fold.
+pub open spec fn fact(q: Asked, column: Expr, op: Compare, constant: Value) -> Seq<Fact> {
+    let t = type_of(q.cols, column);
+    if op is Ne || t is Time {
+        Seq::empty()
+    } else {
+        seq![Fact { name: subject(column)->0, op, constant: converted(t, constant) }]
+    }
+}
+
+/// Whether two facts cannot both hold: `x == c` beside `x op d` where `c op d`
+/// is false.
+#[verifier::opaque]
+pub open spec fn contradicted(q: Asked, facts: Seq<Fact>) -> bool {
+    exists|i: int, j: int|
+        0 <= i < facts.len() && 0 <= j < facts.len() && (#[trigger] facts[i]).op is Eq
+            && facts[i].name == (#[trigger] facts[j]).name && meet(
+            q,
+            facts[j].op,
+            facts[i].constant,
+            facts[j].constant,
+        ) is False
+}
+
+// `WHERE` ------------------------------------------------------------------------------
+/// Whether a condition is null before any row is read: a null stands where it
+/// makes the whole null, or it reads nothing and gives null.
+pub open spec fn null_for_all(q: Asked, of: Expr) -> bool
+    decreases of,
+{
+    (row_free(of) && value(q, of) is Missing) || match of.says {
+        Says::Null => true,
+        Says::Minus(x) => null_for_all(q, *x),
+        Says::Cast(x, _) => null_for_all(q, *x),
+        Says::Not(x) => null_for_all(q, *x),
+        Says::Like(like) => null_for_all(q, *like.of),
+        Says::In(x, _, _) => null_for_all(q, *x),
+        Says::Compare(_, left, right) => null_for_all(q, *left) || null_for_all(q, *right),
+        Says::Chain(first, rest) => null_for_all(q, *first) || exists|i: int|
+            0 <= i < rest@.len() && null_for_all(q, (#[trigger] rest@[i]).1),
+        Says::All(parts) => exists|i: int|
+            0 <= i < parts@.len() && null_for_all(q, #[trigger] parts@[i]),
+        Says::Any(parts) => forall|i: int|
+            0 <= i < parts@.len() ==> null_for_all(q, #[trigger] parts@[i]),
+        _ => false,
+    }
+}
+
+/// The truth of a `WHERE`'s condition. Before a row is read, an `AND` with a part
+/// that is null for all becomes null, and an `OR` with one becomes its other
+/// part: "in WHERE `null AND x` is null whatever x is".
+pub open spec fn filtered(q: Asked, of: Expr) -> Truth
+    decreases of, 2nat, 0nat,
+{
+    match of.says {
+        Says::All(parts) => if contradicted(q, facts(q, of)) {
+            Truth::False
+        } else if null_for_all(q, of) {
+            Truth::Unknown
+        } else {
+            all(filtered_all(q, of, parts@.len()))
+        },
+        Says::Any(parts) => if null_for_all(q, of) {
+            Truth::Unknown
+        } else {
+            any(filtered_any(q, of, parts@.len()))
+        },
+        Says::Not(x) => if x.says is All || x.says is Any {
+            not(filtered(q, *x))
+        } else {
+            holds(q, of)
+        },
+        _ => holds(q, of),
+    }
+}
+
+/// What the part at `i` of an `AND` is to it in a `WHERE`.
+pub open spec fn filtered_all_part(q: Asked, of: Expr, i: int) -> Truth
+    decreases of, 0nat, 0nat,
+{
+    match of.says {
+        Says::All(parts) => if 0 <= i < parts@.len() {
+            filtered(q, parts@[i])
+        } else {
+            Truth::Unknown
+        },
+        _ => Truth::Unknown,
+    }
+}
+
+/// What the part at `i` of an `OR` is to it in a `WHERE`. A part that is null for
+/// all is gone, which `False` is to an `OR`.
+pub open spec fn filtered_any_part(q: Asked, of: Expr, i: int) -> Truth
+    decreases of, 0nat, 0nat,
+{
+    match of.says {
+        Says::Any(parts) => if 0 <= i < parts@.len() && !null_for_all(q, parts@[i]) {
+            if one_of_several(parts@, i) {
+                computed_equals(q, parts@[i])
+            } else {
+                filtered(q, parts@[i])
+            }
+        } else {
+            Truth::False
+        },
+        _ => Truth::Unknown,
+    }
+}
+
+/// What the first `n` parts of an `AND` are to it in a `WHERE`.
+pub open spec fn filtered_all(q: Asked, of: Expr, n: nat) -> Seq<Truth>
+    decreases of, 1nat, n,
+{
+    if n == 0 {
+        Seq::empty()
+    } else {
+        filtered_all(q, of, (n - 1) as nat).push(filtered_all_part(q, of, n - 1))
+    }
+}
+
+/// What the first `n` parts of an `OR` are to it in a `WHERE`.
+pub open spec fn filtered_any(q: Asked, of: Expr, n: nat) -> Seq<Truth>
+    decreases of, 1nat, n,
+{
+    if n == 0 {
+        Seq::empty()
+    } else {
+        filtered_any(q, of, (n - 1) as nat).push(filtered_any_part(q, of, n - 1))
+    }
+}
+
+/// "WHERE keeps what is true."
+pub open spec fn kept(q: Asked, of: Expr) -> bool {
+    filtered(q, of) is True
+}
+
+// Unfolding ------------------------------------------------------------------------------
+// One application unfolds `value` once. These say what its lists hold, and what
+// the next step of a count is.
+/// A pattern that spells a text has it as its one text.
+pub proof fn lemma_only_text(pattern: Text, regex: bool, w: Text)
+    requires
+        spells(pattern, regex, w),
+    ensures
+        only_text(pattern, regex) == Some(w),
+{
+    let other = choose|v: Text| #[trigger] spells(pattern, regex, v);
+    if regex {
+        assert(lucene_matches(pattern, Case::Exact, other));
+    } else {
+        assert(glob_matches(pattern, Case::Exact, other));
+    }
+}
+
+/// The values of parts are those of each part.
+pub proof fn lemma_values_to(q: Asked, of: Expr, n: nat)
+    ensures
+        values_to(q, of, n).len() == n,
+        forall|i: int| 0 <= i < n ==> #[trigger] values_to(q, of, n)[i] == value_at(q, of, i),
+    decreases n,
+{
+    if n > 0 {
+        lemma_values_to(q, of, (n - 1) as nat);
+    }
+}
+
+/// The types of arguments are those of each argument.
+pub proof fn lemma_types_to(cols: Columns, of: Expr, n: nat)
+    ensures
+        types_to(cols, of, n).len() == n,
+        forall|i: int| 0 <= i < n ==> #[trigger] types_to(cols, of, n)[i] == type_at(cols, of, i),
+    decreases n,
+{
+    if n > 0 {
+        lemma_types_to(cols, of, (n - 1) as nat);
+    }
+}
+
+/// Arguments give no list where each of them gives none.
+pub proof fn lemma_singles_to(cols: Columns, of: Expr, n: nat)
+    ensures
+        singles_to(cols, of, n) <==> forall|i: int|
+            0 <= i < n ==> #[trigger] single_at(cols, of, i),
+    decreases n,
+{
+    if n > 0 {
+        let before = (n - 1) as nat;
+        lemma_singles_to(cols, of, before);
+        assert(singles_to(cols, of, n) == (singles_to(cols, of, before) && single_at(
+            cols,
+            of,
+            n - 1,
+        )));
+        if singles_to(cols, of, n) {
+            assert forall|i: int| 0 <= i < n implies #[trigger] single_at(cols, of, i) by {
+                if i < before {
+                }
+            }
+        }
+    }
+}
+
+/// What the parts of an `OR` are to it, part by part.
+pub proof fn lemma_any_parts(q: Asked, of: Expr, n: nat)
+    ensures
+        any_parts(q, of, n).len() == n,
+        forall|i: int| 0 <= i < n ==> #[trigger] any_parts(q, of, n)[i] == any_part(q, of, i),
+    decreases n,
+{
+    if n > 0 {
+        lemma_any_parts(q, of, (n - 1) as nat);
+    }
+}
+
+/// What the parts of an `AND` are to it in a `WHERE`, part by part.
+pub proof fn lemma_filtered_all(q: Asked, of: Expr, n: nat)
+    ensures
+        filtered_all(q, of, n).len() == n,
+        forall|i: int|
+            0 <= i < n ==> #[trigger] filtered_all(q, of, n)[i] == filtered_all_part(q, of, i),
+    decreases n,
+{
+    if n > 0 {
+        lemma_filtered_all(q, of, (n - 1) as nat);
+    }
+}
+
+/// What the parts of an `OR` are to it in a `WHERE`, part by part.
+pub proof fn lemma_filtered_any(q: Asked, of: Expr, n: nat)
+    ensures
+        filtered_any(q, of, n).len() == n,
+        forall|i: int|
+            0 <= i < n ==> #[trigger] filtered_any(q, of, n)[i] == filtered_any_part(q, of, i),
+    decreases n,
+{
+    if n > 0 {
+        lemma_filtered_any(q, of, (n - 1) as nat);
+    }
+}
+
+/// One more part of an `AND` adds what it says.
+pub proof fn lemma_facts_to(q: Asked, of: Expr, parts: Seq<Expr>, n: nat)
+    requires
+        of.says matches Says::All(of_parts) && of_parts@ == parts,
+        n < parts.len(),
+    ensures
+        facts_to(q, of, 0) == Seq::<Fact>::empty(),
+        facts_to(q, of, n + 1) == facts_to(q, of, n) + facts(q, parts[n as int]),
+{
+}
+
+/// One more step of a chain applies its operator, to the values and the types.
+pub proof fn lemma_chain_step(q: Asked, of: Expr, first: Expr, rest: Seq<(Sign, Expr)>, n: nat)
+    requires
+        of.says matches Says::Chain(f, r) && *f == first && r@ == rest,
+        n < rest.len(),
+    ensures
+        chain_value(q, of, 0) == value(q, first),
+        chain_type(q.cols, of, 0) == type_of(q.cols, first),
+        chain_value(q, of, n + 1) == operate(
+            q,
+            rest[n as int].0,
+            chain_value(q, of, n),
+            chain_type(q.cols, of, n),
+            if n == 0 {
+                operand_name(q.cols, first)
+            } else {
+                "?"@
+            },
+            value(q, rest[n as int].1),
+            type_of(q.cols, rest[n as int].1),
+            operand_name(q.cols, rest[n as int].1),
+        ),
+        chain_type(q.cols, of, n + 1) == joined_type(
+            chain_type(q.cols, of, n),
+            type_of(q.cols, rest[n as int].1),
+        ),
+{
+}
+
+/// One branch of `CASE`: a condition and its value, or the `else`.
+pub proof fn lemma_case_step(q: Asked, of: Expr, args: Seq<Expr>, i: nat)
+    requires
+        of.says matches Says::Call(c) && c.args@ == args,
+    ensures
+        i >= args.len() ==> case_from(q, of, i) is Missing,
+        i + 1 == args.len() ==> case_from(q, of, i) == value(q, args[i as int]),
+        i + 1 < args.len() ==> case_from(q, of, i) == if holds(q, args[i as int]) is True {
+            value(q, args[i as int + 1])
+        } else {
+            case_from(q, of, i + 2)
+        },
+{
+}
+
+/// A condition's value gives its truth back.
+pub proof fn lemma_truth_of_value(t: Truth)
+    ensures
+        as_truth(as_value(t)) == t,
+{
+}
+
+// Telling ones -------------------------------------------------------------------------
+/// `NOT null` is unknown.
+proof fn not_null(q: Asked, null: Expr, no: Expr)
+    requires
+        null.says is Null,
+        no.says matches Says::Not(x) && *x == null,
+    ensures
+        holds(q, no) is Unknown,
+{
+    assert(holds(q, null) is Unknown);
+    lemma_truth_of_value(negation_truth(q, null));
+}
+
+/// `WHERE null AND x` is null whatever `x` is, unless `x` is folded to false.
+proof fn null_and_anything(q: Asked, null: Expr, x: Expr, both: Expr)
+    requires
+        null.says is Null,
+        both.says matches Says::All(parts) && parts@ == seq![null, x],
+        !contradicted(q, facts(q, both)),
+    ensures
+        filtered(q, both) is Unknown,
+{
+    assert(null_for_all(q, null));
+    assert(null_for_all(q, both)) by {
+        if let Says::All(parts) = both.says {
+            assert(null_for_all(q, parts@[0]));
+        }
+    }
+}
+
+/// A power of two is positive.
+proof fn power_is_positive(n: nat)
+    ensures
+        two_to(n) > 0,
+    decreases n,
+{
+    if n > 0 {
+        power_is_positive((n - 1) as nat);
+    }
+}
+
+/// `n == 1 AND n == 2` is false, also where `n` is missing.
+proof fn two_values_of_one_column(q: Asked, x: Value, y: Value)
+    requires
+        x == Value::Int(1),
+        y == Value::Int(2),
+    ensures
+        contradicted(
+            q,
+            seq![
+                Fact { name: (Seq::empty(), "n"@), op: Compare::Eq, constant: x },
+                Fact { name: (Seq::empty(), "n"@), op: Compare::Eq, constant: y },
+            ],
+        ),
+{
+    let facts = seq![
+        Fact { name: (Seq::empty(), "n"@), op: Compare::Eq, constant: x },
+        Fact { name: (Seq::empty(), "n"@), op: Compare::Eq, constant: y },
+    ];
+    assert(key(x) != key(y)) by {
+        power_is_positive(1074);
+    }
+    reveal(contradicted);
+    assert(meet(q, Compare::Eq, x, y) is False);
+    assert(facts[0].op is Eq && facts[0].name == facts[1].name);
+}
+
+/// A list of several beside `==` is unknown.
+proof fn list_beside_equals(q: Asked, a: Value, b: Value, c: Value)
+    ensures
+        meet(q, Compare::Eq, Value::List(seq![a, b]), c) is Unknown,
+{
+    assert(one(Value::List(seq![a, b])) == Value::List(seq![a, b]));
+}
+
+/// A null beside a comparison is unknown, also under `!=`.
+proof fn null_beside_comparisons(q: Asked, a: Value)
+    ensures
+        meet(q, Compare::Eq, Value::Missing, a) is Unknown,
+        meet(q, Compare::Lt, a, Value::Missing) is Unknown,
+        negate_if(true, meet(q, Compare::Ne, Value::Missing, a)) is Unknown,
+{
+}
+
+/// `%` is the row of the profile, which says `-7 % 2` is -1.
+proof fn rest_is_the_row(q: Asked, x: Value, y: Value)
+    requires
+        x == Value::Int(-7),
+        y == Value::Int(2),
+    ensures
+        operate(q, Sign::Modulo, x, Ty::Int, "n"@, y, Ty::Int, "?"@) == narrow(
+            Ty::Int,
+            of_row(q, "operator"@, "mod"@, seq![x, y]),
+        ),
+{
+    reveal(operate);
+}
+
+/// Whole numbers divide to a whole number where their types say so, and where
+/// only the mapping does, as the environment chooses.
+proof fn division_of_whole_numbers(e: Env)
+    ensures
+        quotient(e, Ty::Int, Ty::Int, "n"@, "?"@) is Truncate,
+        quotient(e, Ty::Int, Ty::Double, "n"@, "?"@) is Real,
+        second(e, "esql:whole_numbers:"@ + "n"@) ==> quotient(
+            e,
+            Ty::Unknown,
+            Ty::Int,
+            "n"@,
+            "?"@,
+        ) is Real,
+{
+}
+
+/// A result past 32 bits is null for `integer`, and not for `long`.
+proof fn past_thirty_two_bits()
+    ensures
+        narrow(Ty::Int, Value::Int(2_147_483_648)) is Missing,
+        narrow(Ty::Long, Value::Int(2_147_483_648)) == Value::Int(2_147_483_648),
+{
+}
+
+/// `s IN ("a", null)` is unknown for any `s` but `a`, and true for `a`.
+proof fn in_with_null()
+    ensures
+        among(seq![Truth::False, Truth::Unknown]) is Unknown,
+        among(seq![Truth::True, Truth::Unknown]) is True,
+{
+    let none = seq![Truth::False, Truth::Unknown];
+    assert(none[1] is Unknown);
+    assert(none.contains(Truth::Unknown));
+    let found = seq![Truth::True, Truth::Unknown];
+    assert(found[0] is True);
+    assert(found.contains(Truth::True));
+}
+
+/// Nothing is in an empty subquery, not even a null.
+proof fn nothing_in_nothing(q: Asked)
+    ensures
+        in_column(q, Value::Missing, Seq::empty()) is False,
+{
+    reveal(in_column);
+    assert(Seq::<Value>::empty().map_values(|w: Value| meet(q, Compare::Eq, Value::Missing, w))
+        =~= Seq::<Truth>::empty());
+}
+
+/// A date loses what is past its milliseconds.
+proof fn past_the_milliseconds()
+    ensures
+        millis(1_000_000_123_456) == 1_000_000_000_000,
+{
+}
+
+} // verus!
