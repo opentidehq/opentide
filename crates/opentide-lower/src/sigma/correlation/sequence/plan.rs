@@ -27,10 +27,10 @@ use super::rows::{column_reading, is_lined, is_taken, lemma_found, readings, sho
 use crate::form::{Choice, Plan, Step, Term, Value as _};
 use crate::made::nodes::{is_node, lemma_map_says, says_step};
 use crate::made::{Reads as _, each_pair, lemma_under, pair, says_plan, says_term};
-use crate::told::windowed::{lemma_map_rows, reads_row, reads_rows, row_with};
 use crate::told::sequences::{
     is_plain, lemma_over_in_order, lemma_plain_sequence, names_apart, reads_steps, values,
 };
+use crate::told::windowed::{lemma_map_rows, reads_row, reads_rows, row_with};
 use crate::told::{alike as same_scope, gives};
 
 verus! {

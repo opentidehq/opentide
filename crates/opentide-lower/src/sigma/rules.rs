@@ -22,7 +22,7 @@ use super::detection::{bare, is_file};
 #[cfg(verus_keep_ghost)]
 use super::names::files_of;
 use super::names::{Names, filters};
-use super::notes::tell_left_out;
+use super::notes::{Note, left_out, tell_all};
 use super::{boxed, everything};
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
@@ -238,7 +238,7 @@ pub(super) fn file(
     let filters = filters(own, others);
     if detection::alone(&own.documents) {
         let all = each_of(&own.documents);
-        tell_left_out(&mut s, &own.documents, &all, &filters);
+        tell_all(&mut s, left_out(&own.documents, &all, &filters));
         return detection::rules(s, dialect, &own.documents, &filters);
     }
     let names = Names::new(own, others);
@@ -293,7 +293,7 @@ pub(super) fn file(
     let Some(main) = detection::joined(plans) else {
         return Err(Refused::Empty);
     };
-    rules.leave_out_unused(&mut s, &own.documents);
+    tell_all(&mut s, rules.left_out(&own.documents));
     proof_decl! { let ghost last = main.formal(); }
     let r = s.finish_boxing(main);
     proof! {
@@ -712,14 +712,10 @@ impl<'r> Rules<'r> {
         r
     }
 
-    /// Says of each rule of the file that is not in the module why.
+    /// What the module leaves out of the file, and why.
     // unproved(pending #5454)
     #[verus_verify(external_body)]
-    #[verus_spec(
-        ensures
-            final(session).named() == old(session).named(),
-    )]
-    fn leave_out_unused(&self, session: &mut Session<'_>, own: &[Document]) {
+    fn left_out(&self, own: &[Document]) -> Vec<Note> {
         let mut used = Vec::new();
         for n in 0..self.names.len() {
             if let Some((document, _)) = self.names.document(n)
@@ -728,12 +724,14 @@ impl<'r> Rules<'r> {
                 used.push(document);
             }
         }
-        tell_left_out(session, own, &used, self.filters);
+        let mut notes = left_out(own, &used, self.filters);
         for (document, used) in own.iter().zip(&self.used) {
             if !used && !matches!(document.what, What::Filter(_)) {
-                session.leave_out(document.at, "only a rule that is a box names this rule");
+                let why = "only a rule that is a box names this rule";
+                notes.push(Note::Left(document.at, why));
             }
         }
+        notes
     }
 }
 

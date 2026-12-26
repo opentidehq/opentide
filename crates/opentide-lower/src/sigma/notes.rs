@@ -100,20 +100,40 @@ fn place(of: &Of) -> ByteSpan {
     }
 }
 
-/// Says what the module of some rules leaves out and why, and which filters of the context it
-/// reads. `own` is the file's documents; a rule of another file is told in its own.
-// unproved(pending #5454)
-#[verus_verify(external_body)]
+/// Something that the session is told of a rule beside its module.
+#[verus_verify]
+pub(super) enum Note {
+    /// A part of the text that the module does not have, and why.
+    Left(ByteSpan, &'static str),
+    /// A part of the context that was read, by its name.
+    Read(String),
+}
+
+/// Tells the session, which has the plans that it had.
 #[verus_spec(
     ensures
         final(session).named() == old(session).named(),
 )]
-pub(super) fn tell_left_out(
-    session: &mut Session<'_>,
-    own: &[Document],
-    rules: &[&Document],
-    filters: &[Added<'_>],
-) {
+pub(super) fn tell_all(session: &mut Session<'_>, notes: Vec<Note>) {
+    proof_decl! { let ghost named = session.named(); }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            session.named() == named,
+    ))]
+    for note in notes {
+        match note {
+            Note::Left(at, why) => session.leave_out(at, why),
+            Note::Read(name) => session.used(name),
+        }
+    }
+}
+
+/// What the module of some rules leaves out and why, and which filters of the context it reads.
+/// `own` is the file's documents; a rule of another file is told in its own.
+// unproved(pending #5454)
+#[verus_verify(external_body)]
+pub(super) fn left_out(own: &[Document], rules: &[&Document], filters: &[Added<'_>]) -> Vec<Note> {
+    let mut notes = Vec::new();
     // Each rule that is lowered, and whether it is too large to be lowered with its filters.
     let sized: Vec<_> = rules
         .iter()
@@ -134,12 +154,15 @@ pub(super) fn tell_left_out(
         };
         if let Some(at) = of.logsource.definition {
             let why = "what must be configured for the log to exist, in words";
-            session.leave_out(at, why);
+            notes.push(Note::Left(at, why));
         }
         if let Some(at) = of.timeframe {
-            session.leave_out(at, "only the aggregations of Sigma 1 read a time frame");
+            notes.push(Note::Left(
+                at,
+                "only the aggregations of Sigma 1 read a time frame",
+            ));
         }
-        unused_searches(session, &of.searches, &of.conditions.of, many, false);
+        unused_searches(&mut notes, &of.searches, &of.conditions.of, many, false);
     }
     for added in filters {
         // Whether each rule that the filter is for is too large: no plan of one has the filter.
@@ -151,25 +174,29 @@ pub(super) fn tell_left_out(
         let read = !readers.is_empty();
         if added.file.is_some() {
             if read {
-                session.used(added.name.clone());
+                notes.push(Note::Read(added.name.clone()));
             }
         } else if read {
             let boxed = readers.iter().all(|many| *many);
             if let Some(at) = added.of.conditions.at.filter(|_| boxed) {
-                session.leave_out(at, "the rule and its filters are too large to be lowered");
+                notes.push(Note::Left(
+                    at,
+                    "the rule and its filters are too large to be lowered",
+                ));
             }
             let of = &added.of.conditions.of;
             unused_searches(
-                session,
+                &mut notes,
                 &added.of.searches,
                 of,
                 boxed || of.len() != 1,
                 true,
             );
         } else {
-            session.leave_out(added.at, "a filter for none of these rules");
+            notes.push(Note::Left(added.at, "a filter for none of these rules"));
         }
     }
+    notes
 }
 
 /// Whether the module has a search, by its place.
@@ -187,7 +214,7 @@ enum Has {
 /// they are.
 // unproved(pending #5454)
 fn unused_searches(
-    session: &mut Session<'_>,
+    notes: &mut Vec<Note>,
     searches: &[Search],
     conditions: &[Condition],
     all_boxed: bool,
@@ -205,7 +232,7 @@ fn unused_searches(
             Has::Yes => continue,
         };
         let at = ByteSpan::new(search.name.at.start, search.of.at().end);
-        session.leave_out(at, why);
+        notes.push(Note::Left(at, why));
     }
 }
 
