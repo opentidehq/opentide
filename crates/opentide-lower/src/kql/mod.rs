@@ -10,10 +10,10 @@
 //! again above each node that can make a value missing; every function that gives a
 //! string gives `""` where it has none. A test on a string so has no missing side.
 //!
-//! `read` makes the parser's tree into plain data ([`tree`]), and the lowering
+//! `read` makes the parser's tree into plain data (`tree`), and the lowering
 //! reads that and the text alone.
 //!
-//! Verus: out of scope: not proved yet; `crate::seal` checks what comes out
+//! Verus: pending #5243
 
 mod aggregate;
 mod kinds;

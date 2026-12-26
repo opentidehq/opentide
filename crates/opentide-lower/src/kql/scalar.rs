@@ -1,6 +1,6 @@
 //! Expressions: terms and predicates.
 //!
-//! Verus: out of scope: not proved yet
+//! Verus: pending #5243
 
 use opentide_core::ByteSpan;
 use opentide_mir::Kind as Is;
@@ -307,7 +307,7 @@ impl Kql<'_> {
             }
             Says::Member(object, name) => {
                 let object = self.typed_loosely(object, row);
-                Expressed::Value(Term::call("get", vec![object, Term::text(name)]), Type::Dyn)
+                Expressed::Value(member(object, Term::text(name)), Type::Dyn)
             }
             // `$left.a` is of a join's `on`, which reads its pairs itself.
             // Anywhere else nothing has a left or a right.
@@ -348,14 +348,22 @@ impl Kql<'_> {
     fn element(&mut self, object: &Expr, index: &Expr, row: &mut Row<'_>) -> Expressed {
         let object = self.typed_loosely(object, row);
         let (index, ty) = self.term(index, row);
-        let index = if ty.is_loose() {
-            index
+        let found = if ty.is_loose() {
+            let is_text = Term::call("type_of", vec![index.again()]);
+            let is_text = Predicate::test(
+                is_text,
+                Op::Eq(None),
+                vec![Term::text("string")],
+                Truth::False,
+            );
+            let named = member(object.again(), index.again());
+            Term::choose(vec![(is_text, named)], Some(nth(object, index)))
         } else if ty.is_whole() {
-            self.converted(index, ty, Type::Long)
+            nth(object, self.converted(index, ty, Type::Long))
         } else {
-            self.converted(index, ty, Type::Str)
+            member(object, self.converted(index, ty, Type::Str))
         };
-        Expressed::Value(Term::call("get", vec![object, index]), Type::Dyn)
+        Expressed::Value(found, Type::Dyn)
     }
 
     /// `a between (b .. c)`.
@@ -1732,6 +1740,55 @@ impl Kql<'_> {
         let (term, got) = self.term(of, &mut from);
         let to = to.unwrap_or(got);
         Held::Value(self.converted(term, got, to), to)
+    }
+}
+
+/// What a value has under a name, and nothing for a list: `get` alone would look
+/// in each of its elements, and `least` of one value is that value, but for a list
+/// of several, which it has none for.
+pub(super) fn member(of: Term, name: Term) -> Term {
+    Term::call("get", vec![Term::call("least", vec![of]), name])
+}
+
+/// The element of a list with a number.
+pub(super) fn nth(of: Term, number: Term) -> Term {
+    Term::call("get", vec![listed(of), number])
+}
+
+/// A value as the list it may be. A column that has a list of one reads as its
+/// element, so a call that is of a list makes it one again; no module can tell the
+/// two, and an array is what a query means that asks for its first element.
+fn listed(of: Term) -> Term {
+    if is_exact(&of) { of } else { whole_list(of) }
+}
+
+/// A list as it is, and any other value as a list of it.
+pub(super) fn whole_list(of: Term) -> Term {
+    Term::call("slice", vec![of, Term::constant(Constant::Int(0))])
+}
+
+/// The elements that `mv-apply` makes rows of: a list's, and of a bag one for each
+/// of its keys, where a list of one bag is not taken for it.
+pub(super) fn elements_of(of: Term) -> Term {
+    if !is_exact(&of) {
+        return of;
+    }
+    // A bag has no element with a number, and nothing else has entries.
+    let first = Term::call("get", vec![of.again(), Term::constant(Constant::Int(0))]);
+    let entries = Term::call("entries", vec![of.again()]);
+    let entries = Term::call("coalesce", vec![entries, of.again()]);
+    Term::choose(vec![(Predicate::present(first), of)], Some(entries))
+}
+
+/// Whether a list of one is told from its element: what makes a list or takes a
+/// part of a value gives it as it is, and a column does not.
+fn is_exact(of: &Term) -> bool {
+    match under(of.draft(), "call").map(|name| &name.kind) {
+        Some(Is::Str(name)) => matches!(
+            name.as_str(),
+            "get" | "split" | "parse_json" | "list" | "slice" | "capture"
+        ),
+        _ => under(of.draft(), "const").is_some() || under(of.draft(), "box").is_some(),
     }
 }
 

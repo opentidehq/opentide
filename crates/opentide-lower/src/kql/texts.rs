@@ -85,18 +85,26 @@ impl Kql<'_> {
                 Some(Expressed::Value(Term::call("slice", given), Type::Dyn))
             }
             ("split", [of, by, which @ ..]) if which.len() < 2 => {
+                let whole = of;
                 let of = self.typed(of, Type::Str, row);
                 let by = self.typed(by, Type::Str, row);
                 if text_of(&by).is_none_or(str::is_empty) {
                     return None;
                 }
-                let parts = Term::call("split", vec![of, by]);
+                let parts = Term::call("split", vec![of.again(), by]);
                 let Some(which) = which.first() else {
                     return Some(Expressed::Value(parts, Type::Dyn));
                 };
                 let which = self.typed(which, Type::Long, row);
-                if whole_of(&which)? < 0 {
-                    return Some(Expressed::Value(parts, Type::Dyn));
+                match whole_of(&which)? {
+                    -1 => return Some(Expressed::Value(parts, Type::Dyn)),
+                    ..-1 => {
+                        let because = "no part of a text has a number below -1";
+                        self.ignore(whole, &of, because);
+                        let none = Term::constant(Constant::Missing);
+                        return Some(Expressed::Value(none, Type::Dyn));
+                    }
+                    0.. => {}
                 }
                 let one = Term::call("get", vec![parts, which]);
                 let there = Predicate::present(one.again());
@@ -194,7 +202,10 @@ impl Kql<'_> {
                 let steps = steps(text_of(&path)?)?;
                 let mut of = Term::call("parse_json", vec![of]);
                 for step in steps {
-                    of = Term::call("get", vec![of, Term::constant(step)]);
+                    of = match step {
+                        Constant::Text(_) => super::scalar::member(of, Term::constant(step)),
+                        _ => super::scalar::nth(of, Term::constant(step)),
+                    };
                 }
                 text(self.converted(of, Type::Dyn, Type::Str))
             }

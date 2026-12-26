@@ -1,6 +1,6 @@
 //! `summarize`: its aggregates, and the expressions around them.
 //!
-//! Verus: out of scope: not proved yet
+//! Verus: pending #5243
 
 use opentide_mir::Kind;
 

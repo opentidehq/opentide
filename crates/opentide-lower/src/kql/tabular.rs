@@ -1,12 +1,13 @@
 //! Tables: a pipeline as a plan, stage by stage.
 //!
-//! Verus: out of scope: not proved yet
+//! Verus: pending #5243
 
 use opentide_core::ByteSpan;
 use opentide_kql::{Dialect, catalog};
+use opentide_mir::Kind as Is;
 
 use super::aggregate::Found;
-use super::scalar::{Row, custom, text_of, whole_of};
+use super::scalar::{Row, custom, elements_of, text_of, whole_list, whole_of};
 use super::tree::{
     Argument, Body, Call, Column, Does, Expand, Expr, Gives, Join, Keeps, Name, Of, Parse, Piece,
     Primary, Says, Search, Sort, Source, Stage, Stands, Tabular, Union,
@@ -1920,8 +1921,14 @@ impl Kql<'_> {
             let mut made = self.items([item], &mut Row::of(&table));
             let Some(made) = made.pop() else { continue };
             let to = *to;
-            let from = if made.plain {
-                made.name.clone()
+            // A column as the event has it: read as a value, a list of one is
+            // its element, and a bag has a row for each of its keys.
+            let column = match under(made.term.draft(), "field").map(|name| &name.kind) {
+                Some(Is::Str(name)) if under(made.term.draft(), "of").is_none() => Some(name),
+                _ => None,
+            };
+            let from = if let Some(column) = column {
+                column.clone()
             } else {
                 let hidden = format!("list::{}", n + 1);
                 set.push((hidden.clone(), made.term));
@@ -2004,8 +2011,8 @@ impl Kql<'_> {
                 gone.push(made.name.clone());
             }
             let param = format!("row::{}", made.name);
-            cells.push(Term::param(&param));
-            params.push((param, made.term));
+            cells.push(whole_list(Term::param(&param)));
+            params.push((param, elements_of(made.term)));
             columns.push((made.name.clone(), Type::Dyn));
             lists.push((made.name, *to));
         }
