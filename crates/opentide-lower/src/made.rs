@@ -1590,6 +1590,34 @@ pub proof fn lemma_module_cuts(j: formal::Json, of: Seq<(String, String)>, m: me
     }
 }
 
+/// A module evaluates once the plans that its form names.
+pub proof fn lemma_module_once(j: formal::Json, of: Seq<String>, m: means::Module)
+    requires
+        is_form(j, m),
+        get(j, "once"@) == if of.len() == 0 {
+            None::<formal::Json>
+        } else {
+            Some(each(of))
+        },
+    ensures
+        m.once == of.map_values(|one: String| one@).to_set(),
+{
+    reveal(is_form);
+    reveal(form::module_of);
+    let names = of.map_values(|one: String| one@);
+    if of.len() == 0 {
+        assert(names =~= Seq::empty());
+    } else {
+        assert(form::names(each(of))->0 =~= names) by {
+            assert forall|i: int| 0 <= i < of.len() implies #[trigger] form::a_name(
+                each(of)->List_0[i],
+            ) == Some(names[i]) by {
+                assert(each(of)->List_0[i] == of[i].formal());
+            }
+        }
+    }
+}
+
 /// A name that none of the first members has is found among those after them.
 pub proof fn lemma_after(
     first: Seq<(Seq<char>, formal::Json)>,

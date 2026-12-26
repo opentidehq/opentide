@@ -21,8 +21,9 @@ use crate::alert::Alert;
 use crate::form::{Argument, Boxed, Json, Limit, Plan, Value, Via, Why, copy, list, object, text};
 #[cfg(verus_keep_ghost)]
 use crate::made::{
-    cut_members, cuts_of, lemma_absent, lemma_after, lemma_cuts_names, lemma_json, lemma_module,
-    lemma_module_cuts, lemma_there, members_of, module_says, written,
+    cut_members, cuts_of, each, lemma_absent, lemma_after, lemma_cuts_names, lemma_json,
+    lemma_module, lemma_module_cuts, lemma_module_once, lemma_there, listed, members_of,
+    module_says, nodes::is_node, written,
 };
 use crate::mend::mended;
 use crate::profile::Profile;
@@ -34,6 +35,7 @@ use crate::words::BoxRows;
 
 /// How deep a plan may nest before the rest of it gets a plan of its own. A
 /// module may nest 64 deep, and an expression needs most of that.
+#[verus_verify]
 const DEEP: usize = 16;
 
 /// What a lowering leaves out of its module, and why that changes no alert.
@@ -259,27 +261,51 @@ impl Session<'_> {
     pub fn stage(&mut self, at: ByteSpan) {
         self.outline.stages.push((at.start, at.end));
     }
+}
 
+#[verus_verify]
+impl Session<'_> {
     /// A part of the query that its module does not have, and why.
+    #[verus_spec(
+        ensures
+            final(self).named() == old(self).named(),
+            final(self).alone() == old(self).alone(),
+            final(self).cuts() == old(self).cuts(),
+            final(self).call() == old(self).call(),
+    )]
     pub fn leave_out(&mut self, at: ByteSpan, because: &'static str) {
         if self.outside().is_some() {
             return;
         }
-        let one = LeftOut { at, because };
-        if !self.left_out.contains(&one) {
-            self.outline.aside.push((at.start, at.end));
-            self.left_out.push(one);
-        }
+        set_one_aside(
+            &mut self.left_out,
+            &mut self.outline,
+            LeftOut { at, because },
+        );
     }
 
     /// The lowering read something of the context: `column_type::T.Account`.
+    #[verus_spec(
+        ensures
+            final(self).named() == old(self).named(),
+            final(self).alone() == old(self).alone(),
+            final(self).cuts() == old(self).cuts(),
+            final(self).set_aside() == old(self).set_aside(),
+            final(self).call() == old(self).call(),
+    )]
     pub fn used(&mut self, name: String) {
-        if !self.context.contains(&name) {
-            self.context.push(name);
-        }
+        add_once(&mut self.context, name);
     }
 
     /// A limit that no node can state.
+    #[verus_spec(
+        ensures
+            final(self).named() == old(self).named(),
+            final(self).alone() == old(self).alone(),
+            final(self).cuts() == old(self).cuts(),
+            final(self).set_aside() == old(self).set_aside(),
+            final(self).call() == old(self).call(),
+    )]
     pub fn bound(&mut self, name: &str, max: Limit<u32>, reason: &str) {
         self.bounds.push(object(vec![
             ("name", text(name)),
@@ -290,33 +316,85 @@ impl Session<'_> {
 
     /// A plan with a name, which others refer to. `once` says that it is
     /// evaluated once, however many do.
+    #[verus_spec(r =>
+        ensures
+            final(self).named() == old(self).named().push((name@, plan.formal())),
+            final(self).alone() == if once {
+                old(self).alone().push(name@)
+            } else {
+                old(self).alone()
+            },
+            refers(r.formal(), name@),
+            final(self).cuts() == old(self).cuts(),
+            final(self).set_aside() == old(self).set_aside(),
+            final(self).call() == old(self).call(),
+    )]
     pub fn plan(&mut self, name: &str, plan: Plan, once: bool) -> Plan {
         self.plans.push((name.to_owned(), plan.json()));
+        proof! { assert(members_of(self.plans@) =~= old(self).named().push((name@, plan.formal()))); }
         if once {
             self.once.push(name.to_owned());
+            proof! { assert(self.alone() =~= old(self).alone().push(name@)); }
         }
         Plan::named(name)
     }
 
     /// Whether a plan has this name.
     #[must_use]
+    #[verus_spec(r => ensures r == is_named(self.named(), name@))]
     pub fn has_plan(&self, name: &str) -> bool {
-        self.plans.iter().any(|(n, _)| n == name)
+        let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= self.plans@.len(),
+                forall|k: int| 0 <= k < i ==> (#[trigger] self.named()[k]).0 != name@,
+            decreases self.plans@.len() - i,
+        ))]
+        while i < self.plans.len() {
+            if self.plans[i].0.as_str() == name {
+                proof! { assert(self.named()[i as int].0 == name@); }
+                return true;
+            }
+            i += 1;
+        }
+        false
     }
 
     /// The same plan, or, when it nests too deep for more, a reference to it as
     /// one with a name. Called after each stage.
+    #[verus_spec(r =>
+        ensures
+            final(self).alone() == old(self).alone(),
+            r == plan && final(self).named() == old(self).named() || exists|name: Seq<char>|
+                !is_named(old(self).named(), name) && final(self).named() == old(self).named().push(
+                    (name, plan.formal()),
+                ) && #[trigger] refers(r.formal(), name),
+            final(self).cuts() == old(self).cuts(),
+            final(self).set_aside() == old(self).set_aside(),
+            final(self).call() == old(self).call(),
+    )]
     pub fn eased(&mut self, plan: Plan) -> Plan {
         if inputs(plan.draft()) < DEEP {
             return plan;
         }
-        self.parts += 1;
-        let name = format!("part::{}", self.parts);
+        self.parts = self.parts.saturating_add(1);
+        let name = part_name(self.parts);
+        if self.has_plan(&name) {
+            return plan;
+        }
         self.plan(&name, plan, false)
     }
 
     /// The rule around the query: when it runs, and what its rows raise. A query
     /// of its own has none.
+    #[verus_spec(
+        ensures
+            final(self).named() == old(self).named(),
+            final(self).alone() == old(self).alone(),
+            final(self).cuts() == old(self).cuts(),
+            final(self).set_aside() == old(self).set_aside(),
+            final(self).call() == old(self).call(),
+    )]
     pub fn alert(&mut self, alert: Alert) {
         self.alert = Some(alert);
     }
@@ -392,6 +470,11 @@ pub closed spec fn named(self) -> Seq<(Seq<char>, formal::Json)> {
     members_of(self.plans@)
 }
 
+/// The names of those that are evaluated once, however many refer to them.
+pub closed spec fn alone(self) -> Seq<Seq<char>> {
+    self.once@.map_values(|one: String| one@)
+}
+
 } // verus!
     /// The module of a language whose queries hold regular expressions, checked
     /// against the query: a part with a pattern that a module does not read is a
@@ -412,6 +495,7 @@ pub closed spec fn named(self) -> Seq<(Seq<char>, formal::Json)> {
             ),
             r matches Ok(it) ==> it.as_drafted ==> it.left_out@ == self.set_aside(),
             r matches Ok(it) ==> it.as_drafted ==> it.module@.tokenizers == self.cuts(),
+            r matches Ok(it) ==> it.as_drafted ==> it.module@.once == self.alone().to_set(),
     )]
     pub fn finish_boxing(self, main: Plan) -> Result<Lowered, Refused> {
         let mut unread = Vec::new();
@@ -466,6 +550,7 @@ pub closed spec fn named(self) -> Seq<(Seq<char>, formal::Json)> {
             ),
             r matches Ok(it) ==> it.as_drafted ==> it.left_out@ == self.set_aside(),
             r matches Ok(it) ==> it.as_drafted ==> it.module@.tokenizers == self.cuts(),
+            r matches Ok(it) ==> it.as_drafted ==> it.module@.once == self.alone().to_set(),
     )]
     pub fn finish(self, main: Plan) -> Result<Lowered, Refused> {
         let mut plans = self.plans;
@@ -487,6 +572,14 @@ pub closed spec fn named(self) -> Seq<(Seq<char>, formal::Json)> {
         proof! {
             reveal_strlit("once");
             reveal_strlit("context");
+            let alone = "once"@;
+            assert forall|i: int| 1 <= i < more@.len() implies (#[trigger] written(more@)[i]).0 != alone by {}
+            if self.once@.len() == 0 {
+                lemma_absent(written(more@));
+            } else {
+                lemma_there(written(more@), 0);
+            }
+            reveal_strlit("context");
             reveal_strlit("bounds");
             reveal_strlit("tokenizers");
             let key = "tokenizers"@;
@@ -507,6 +600,7 @@ pub closed spec fn named(self) -> Seq<(Seq<char>, formal::Json)> {
                     assert(members_of(plans@) =~= self.named().push(("main"@, main.formal())));
                     lemma_module(module.form(), members_of(plans@), module@);
                     lemma_module_cuts(module.form(), self.tokenizers@, module@);
+                    lemma_module_once(module.form(), self.once@, module@);
                 }
                 Ok(Lowered {
                     module,
@@ -563,6 +657,7 @@ fn redrawn(
     ensures
         get(json(r), "plans"@) == Some(formal::Json::Object(members_of(plans@))),
         get(json(r), "tokenizers"@) == member(written(more@), "tokenizers"@),
+        get(json(r), "once"@) == member(written(more@), "once"@),
 )]
 fn assembled(
     profile: &Profile,
@@ -620,6 +715,12 @@ fn assembled(
             assert(i == 0 || i == 1 || i == 2 || i == 3 || i == 4);
         }
         lemma_after(first, written(more@), "tokenizers"@);
+        reveal_strlit("once");
+        assert forall|i: int| 0 <= i < first.len() implies (#[trigger] first[i]).0
+            != "once"@ by {
+            assert(i == 0 || i == 1 || i == 2 || i == 3 || i == 4);
+        }
+        lemma_after(first, written(more@), "once"@);
     }
     object(of)
 }
@@ -631,6 +732,16 @@ verus! {
 #[verifier::external_type_specification]
 #[verifier::external_body]
 pub struct ExAlert(Alert);
+
+/// Whether one of some plans has a name.
+pub open spec fn is_named(plans: Seq<(Seq<char>, formal::Json)>, name: Seq<char>) -> bool {
+    exists|i: int| 0 <= i < plans.len() && (#[trigger] plans[i]).0 == name
+}
+
+/// Whether a written plan is a reference to the one of this name.
+pub open spec fn refers(j: formal::Json, name: Seq<char>) -> bool {
+    is_node(j, "ref"@, seq![("plan"@, formal::Json::Str(name))])
+}
 
 } // verus!
 
@@ -646,14 +757,51 @@ fn raised(alert: Option<Alert>) -> Json {
     )
 }
 
-#[verus_spec]
+#[verus_spec(r => ensures json(r) == each(of@))]
 fn names(of: &[String]) -> Json {
     let mut all = Vec::with_capacity(of.len());
-    #[cfg_attr(verus_keep_ghost, verus_spec())]
-    for one in of {
-        all.push(text(one));
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= of@.len(),
+            all@.len() == i,
+            forall|k: int| 0 <= k < all@.len() ==> json(#[trigger] all@[k]) == formal::Json::Str(of@[k]@),
+        decreases of@.len() - i,
+    ))]
+    while i < of.len() {
+        all.push(text(of[i].as_str()));
+        i += 1;
     }
+    proof! { assert(listed(all@)->List_0 =~= each(of@)->List_0); }
     list(all)
+}
+
+/// Lists a part that the module does not have, where it is not listed yet, and tells
+/// the outline.
+// unproved(no-promise): what the session says it left out is for a person and for
+// `seal`, which holds the module to it
+#[verus_verify(external_body)]
+fn set_one_aside(all: &mut Vec<LeftOut>, outline: &mut Outline, one: LeftOut) {
+    if !all.contains(&one) {
+        outline.aside.push((one.at.start, one.at.end));
+        all.push(one);
+    }
+}
+
+/// Lists a name, where it is not listed yet.
+// unproved(no-promise): what a module says it read of the context
+#[verus_verify(external_body)]
+fn add_once(all: &mut Vec<String>, name: String) {
+    if !all.contains(&name) {
+        all.push(name);
+    }
+}
+
+/// The name of a part that a plan was too deep for.
+// unproved(no-promise): a name that nothing else has, which `Session::eased` asks
+#[verus_verify(external_body)]
+fn part_name(of: usize) -> String {
+    format!("part::{of}")
 }
 
 /// Names, each with its pattern.
@@ -706,6 +854,8 @@ fn declares(of: &[(String, String)], name: &str) -> bool {
 }
 
 /// How many plans nest in each other, by the inputs of nodes.
+// unproved(no-promise): how deep a plan may nest before it is given a name is ours
+#[verus_verify(external_body)]
 fn inputs(plan: &Json) -> usize {
     let mut deep = 0;
     let mut level = vec![plan];
