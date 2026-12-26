@@ -97,6 +97,16 @@ pub open spec fn in_letters(e: Env, v: Value) -> Value {
     }
 }
 
+/// What decides between two values that no number tells apart: the letters of what
+/// is no number, and the whole value of a number.
+pub open spec fn tie(e: Env, v: Value) -> Value {
+    if cast(v, Kind::Real, None, Fraction::Cut) is Missing {
+        in_letters(e, v)
+    } else {
+        cast(v, Kind::Int, None, Fraction::Cut)
+    }
+}
+
 /// The value of each part of one key, of what a row has to be ordered by. Of a
 /// value compared both ways, the first part says whether it is there.
 pub(in crate::cql) open spec fn values_of(e: Env, way: Way, v: Value) -> Seq<Value> {
@@ -110,7 +120,7 @@ pub(in crate::cql) open spec fn values_of(e: Env, way: Way, v: Value) -> Seq<Val
                 Value::Int(1)
             },
             cast(v, Kind::Real, None, Fraction::Cut),
-            in_letters(e, v),
+            tie(e, v),
         ],
     }
 }

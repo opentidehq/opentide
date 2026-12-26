@@ -115,7 +115,7 @@ pub(in crate::cql) proof fn lemma_one_one(v: Value)
 /// What the call gives of a value.
 proof fn lemma_cast_call(e: Env, to: Kind, v: Value, inner: spec_fn(int, Value) -> Fate<Value>)
     requires
-        to is Str || to is Real,
+        to is Str || to is Real || to is Int,
     ensures
         call(e, cast_to(to), seq![v], false, inner) == Ok::<Value, Stop>(
             cast(v, to, None, Fraction::Cut),
@@ -146,7 +146,7 @@ pub proof fn lemma_cast_worth(
     requires
         first.formal() == call_json("cast"@, each(seq![of])),
         put_in(first.formal(), "to"@, to.formal(), made.formal()),
-        to is Str || to is Real,
+        to is Str || to is Real || to is Int,
         worth(w, of, at, v),
     ensures
         worth(w, made, at, cast(v, to, None, Fraction::Cut)),
@@ -365,6 +365,78 @@ pub proof fn lemma_there_worth(
             lemma_case(w, ps, here, 1);
             lemma_pred(w, p, here.part(0));
             lemma_const(w, Value::Int(1), here.part(0));
+        }
+    }
+}
+
+/// Of a number one term, and of what is none another.
+pub proof fn lemma_else_worth(
+    w: World,
+    made: Term,
+    cases: Seq<(Predicate, Term)>,
+    number: Term,
+    other: Term,
+    at: Scope,
+    v: Value,
+    then: Value,
+    none: Value,
+)
+    requires
+        cases.len() == 1,
+        worth(w, number, at, v),
+        worth(w, cases[0].1, at, then),
+        worth(w, other, at, none),
+        forall|p: means::Predicate| #[trigger]
+            says(cases[0].0.formal(), p) ==> (p matches means::Predicate::Present(x, empty)
+                && says_term(number.formal(), x) && empty == means::Choice::Set(false)),
+        forall|x: means::Term| #[trigger]
+            says_term(made.formal(), x) ==> (x matches means::Term::Choose(ps, rest)
+                && crate::made::cases_say(cases, ps) && (rest matches Some(y) && says_term(
+                other.formal(),
+                *y,
+            ))),
+    ensures
+        worth(
+            w,
+            made,
+            at,
+            if v is Missing || v == Value::List(Seq::empty()) {
+                none
+            } else {
+                then
+            },
+        ),
+{
+    let u = if v is Missing || v == Value::List(Seq::empty()) {
+        none
+    } else {
+        then
+    };
+    assert forall|x: means::Term| #[trigger] says_term(made.formal(), x) implies gives(
+        w,
+        x,
+        at,
+        u,
+    ) by {
+        let ps = x->Choose_0;
+        let rest = x->Choose_1;
+        assert(says(cases[0].0.formal(), ps[0].0));
+        assert(says_term(cases[0].1.formal(), ps[0].1));
+        let p = ps[0].0;
+        let inner = p->Present_0;
+        let y = *(rest->Some_0);
+        assert(gives(w, inner, at, v));
+        assert(gives(w, ps[0].1, at, then));
+        assert(gives(w, y, at, none));
+        reveal(gives);
+        assert forall|here: Scope| #[trigger] alike(here, at) implies (
+        opentide_semantics::meaning::term(w, x, here) matches Ok(t) && t == u) by {
+            assert(alike(here.part(0), at));
+            assert(alike(here.part(ps.len()), at));
+            lemma_choose(w, ps, rest, here);
+            lemma_case(w, ps, here, 0);
+            lemma_case(w, ps, here, 1);
+            lemma_pred(w, p, here.part(0));
         }
     }
 }

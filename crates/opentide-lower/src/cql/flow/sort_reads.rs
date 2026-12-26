@@ -8,7 +8,7 @@ use super::super::meaning::Layout;
 #[cfg(verus_keep_ghost)]
 use super::sort_terms::*;
 #[cfg(verus_keep_ghost)]
-use super::ways::in_letters;
+use super::ways::{in_letters, tie};
 #[cfg(verus_keep_ghost)]
 use crate::form::{Predicate, Term, Unknown, Value as Part};
 #[cfg(verus_keep_ghost)]
@@ -198,6 +198,120 @@ pub proof fn lemma_there_term(
         let v = says_of(asked(ground(w), query, cols, here.row));
         assert(worth(w, given, here, v));
         lemma_there_worth(w, chosen, cases, given, here, v);
+    }
+}
+
+/// The whole number that a column is, cut where it is none.
+pub proof fn lemma_whole_term(
+    names: Names,
+    query: Text,
+    cols: Layout,
+    given: Term,
+    says: Says,
+    first: Term,
+    made: Term,
+    whole: Term,
+)
+    requires
+        worth_there(names, query, cols, given, says),
+        first.formal() == call_json("cast"@, each(seq![given])),
+        put_in(first.formal(), "to"@, Kind::Int.formal(), made.formal()),
+        forall|x: means::Term| #[trigger]
+            says_term(whole.formal(), x) ==> says_term(made.formal(), x),
+    ensures
+        reads_as(
+            names,
+            query,
+            cols,
+            whole,
+            says,
+            |e: Env, v: Value| cast(v, Kind::Int, None, Fraction::Cut),
+        ),
+{
+    assert forall|w: World, here: Scope|
+        has_plans(w, names) && #[trigger] sound(ground(w), query, cols, here.row) implies worth(
+        w,
+        whole,
+        here,
+        cast(says(asked(ground(w), query, cols, here.row)), Kind::Int, None, Fraction::Cut),
+    ) by {
+        let v = says(asked(ground(w), query, cols, here.row));
+        assert(worth(w, given, here, v));
+        lemma_cast_worth(w, first, made, Kind::Int, given, here, v);
+    }
+}
+
+/// What is no number goes on to its text, and a number to its whole value.
+pub proof fn lemma_tie_term(
+    names: Names,
+    query: Text,
+    cols: Layout,
+    says_of: Says,
+    number: Term,
+    whole: Term,
+    text: Term,
+    chosen: Term,
+    cases: Seq<(Predicate, Term)>,
+    last: Term,
+)
+    requires
+        reads_as(
+            names,
+            query,
+            cols,
+            number,
+            says_of,
+            |e: Env, v: Value| cast(v, Kind::Real, None, Fraction::Cut),
+        ),
+        reads_as(
+            names,
+            query,
+            cols,
+            whole,
+            says_of,
+            |e: Env, v: Value| cast(v, Kind::Int, None, Fraction::Cut),
+        ),
+        reads_as(names, query, cols, text, says_of, |e: Env, v: Value| in_letters(e, v)),
+        cases.len() == 1,
+        cases[0].1 == whole,
+        forall|p: means::Predicate| #[trigger]
+            says(cases[0].0.formal(), p) ==> (p matches means::Predicate::Present(x, empty)
+                && says_term(number.formal(), x) && empty == means::Choice::Set(false)),
+        forall|x: means::Term| #[trigger]
+            says_term(chosen.formal(), x) ==> (x matches means::Term::Choose(ps, rest)
+                && crate::made::cases_say(cases, ps) && (rest matches Some(y) && says_term(
+                text.formal(),
+                *y,
+            ))),
+        forall|x: means::Term| #[trigger]
+            says_term(last.formal(), x) ==> says_term(chosen.formal(), x),
+    ensures
+        reads_as(names, query, cols, last, says_of, |e: Env, v: Value| tie(e, v)),
+{
+    assert forall|w: World, here: Scope|
+        has_plans(w, names) && #[trigger] sound(ground(w), query, cols, here.row) implies worth(
+        w,
+        last,
+        here,
+        tie(w.env, says_of(asked(ground(w), query, cols, here.row))),
+    ) by {
+        let v = says_of(asked(ground(w), query, cols, here.row));
+        let as_real = cast(v, Kind::Real, None, Fraction::Cut);
+        let as_int = cast(v, Kind::Int, None, Fraction::Cut);
+        assert(worth(w, number, here, as_real));
+        assert(worth(w, whole, here, as_int));
+        assert(worth(w, text, here, in_letters(w.env, v)));
+        lemma_else_worth(
+            w,
+            chosen,
+            cases,
+            number,
+            text,
+            here,
+            as_real,
+            as_int,
+            in_letters(w.env, v),
+        );
     }
 }
 

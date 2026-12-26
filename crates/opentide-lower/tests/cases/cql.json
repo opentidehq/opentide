@@ -7808,6 +7808,32 @@
   ]
  },
  {
+  "name": "a sort by number takes the next field where two numbers are equal",
+  "query": "sort([n, m], order=asc, limit=1)",
+  "covers": [
+   "function::sort"
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/functions-sort.html",
+  "events": [
+   {
+    "fields": {
+     "n": "1",
+     "m": "2"
+    }
+   },
+   {
+    "fields": {
+     "n": "1.0",
+     "m": "1"
+    }
+   }
+  ],
+  "ids": [
+   "b"
+  ]
+ },
+ {
   "name": "a sort by text ignores case",
   "query": "sort(n, type=string, order=asc, limit=2)",
   "covers": [

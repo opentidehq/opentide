@@ -942,6 +942,7 @@ impl Lowerer<'_> {
             let number = placed::term(&self.s, number, at);
             order.push((number, Choice::of(direction), self.either("sort_text")));
         }
+        let again = read.again();
         let args = vec![read];
         proof! {
             assert(args@.len() == 1);
@@ -970,11 +971,53 @@ impl Lowerer<'_> {
         }
         let lower = lower.with("case", folds);
         proof_decl! { let ghost lower_made = lower; }
-        order.push((
-            placed::term(&self.s, lower, at),
-            Choice::of(direction),
-            missing,
-        ));
+        let mut last = placed::term(&self.s, lower, at);
+        proof_decl! {
+            let ghost last_text = last;
+            let ghost (mut whole_first, mut whole_made, mut whole_placed) = (given, given, given);
+            let ghost (mut number_is, mut number_was, mut number_at) = (given, given, given);
+            let ghost mut cases_of = Seq::<(Predicate, Term)>::empty();
+            let ghost mut chosen_of = given;
+        }
+        if matches!(key.compared, Compared::Mixed) {
+            // Numbers that are equal are tied, for the next field to decide: only
+            // what is no number goes on to its text. A whole number goes on to its
+            // exact value, which a double may not hold.
+            let args = vec![again.again()];
+            proof! {
+                assert(args@.len() == 1);
+                assert(args@[0].formal() == given.formal());
+                assert(args@.map_values(|t: Term| t.formal()) =~= seq![given].map_values(|t: Term| t.formal()));
+            }
+            let number = Term::call("cast", args);
+            proof! { number_is = number; }
+            let number = number.with("to", Cast::Real);
+            proof! { number_was = number; }
+            let number = placed::term(&self.s, number, at);
+            proof! { number_at = number; }
+            let there = placed::put(&self.s, Predicate::present(number), at);
+            let args = vec![again];
+            proof! {
+                assert(args@.len() == 1);
+                assert(args@[0].formal() == given.formal());
+                assert(args@.map_values(|t: Term| t.formal()) =~= seq![given].map_values(|t: Term| t.formal()));
+            }
+            let whole = Term::call("cast", args);
+            proof! { whole_first = whole; }
+            let whole = whole.with("to", Cast::Int);
+            proof! { whole_made = whole; }
+            let whole = placed::term(&self.s, whole, at);
+            proof! {
+                whole_placed = whole;
+                cases_of = seq![(there, whole)];
+            }
+            let cases = vec![(there, whole)];
+            proof! { assert(cases@ =~= cases_of); }
+            let either = Term::choose(cases, Some(last));
+            proof! { chosen_of = either; }
+            last = placed::term(&self.s, either, at);
+        }
+        order.push((last, Choice::of(direction), missing));
         proof! {
             let n = was.len() as int;
             let more = order@.skip(n);
@@ -988,13 +1031,19 @@ impl Lowerer<'_> {
                 }
             }
             sort_reads::lemma_text_term(plans, query, cols, given, says, text_first, text_made,
-                text_placed, lower_first, lower_made, why, case, more.last().0);
+                text_placed, lower_first, lower_made, why, case, last_text);
             if way.2 is Mixed {
                 assert(more =~= seq![order@[n], order@[n + 1], order@[n + 2]]);
                 sort_reads::lemma_there_term(plans, query, cols, given, says, chosen, there_cases,
                     order@[n].0);
                 sort_reads::lemma_number_term(plans, query, cols, given, says, number_first,
                     number_made, order@[n + 1].0);
+                sort_reads::lemma_number_term(plans, query, cols, given, says, number_is,
+                    number_was, number_at);
+                sort_reads::lemma_whole_term(plans, query, cols, given, says, whole_first,
+                    whole_made, whole_placed);
+                sort_reads::lemma_tie_term(plans, query, cols, says, number_at, whole_placed,
+                    last_text, chosen_of, cases_of, more.last().0);
             } else {
                 assert(more =~= seq![order@[n]]);
             }
