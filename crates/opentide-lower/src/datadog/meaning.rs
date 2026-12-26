@@ -32,7 +32,7 @@ use opentide_semantics::number::is_finite;
 use opentide_semantics::test::{as_number, in_network};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::text::{
-    Asks as Matches, Piece, fold, glob, has_word, joined, read_number, regex_matches,
+    Asks as Matches, Piece, cut, fold, glob, has_word, joined, read_number, regex_matches,
 };
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::unicode::category;
@@ -705,6 +705,12 @@ pub open spec fn in_any_order(q: Asked, of: Searched, parts: Seq<Seq<Letter>>, c
     )
 }
 
+/// Whether there is for each of these patterns a word that matches it, each in
+/// any of the texts that are searched.
+pub open spec fn in_any_text(q: Asked, of: Searched, parts: Seq<Seq<Letter>>, case: Case) -> bool {
+    forall|k: int| 0 <= k < parts.len() ==> in_a_row(q, of, seq![#[trigger] parts[k]], case)
+}
+
 /// Whether one of them has the pattern anywhere.
 pub open spec fn anywhere(q: Asked, of: Searched, term: Seq<Letter>, case: Case) -> bool {
     some_text(
@@ -760,17 +766,20 @@ pub open spec fn has_pattern(q: Asked, of: Searched, term: Seq<Letter>) -> bool 
         } else {
             // "It may be a pattern of one word, which then finds nothing, or be cut
             // into words that follow each other, as the page says of a query, or
-            // ask for those words wherever they are, or match across the message."
+            // match across the message, or ask for those words wherever one text
+            // has them, or wherever the event does."
             let cut = begun(ended(all_words(parts)));
-            let nth = picks(q, open_name("wildcard_separators"@), 4);
-            if nth == 0 || ((nth == 1 || nth == 3) && cut.len() == 0) {
+            let nth = picks(q, open_name("wildcard_separators"@), 5);
+            if nth == 0 || (nth != 2 && cut.len() == 0) {
                 in_a_row(q, of, parts, case)
             } else if nth == 1 {
                 in_a_row(q, of, cut, case)
             } else if nth == 2 {
                 anywhere(q, of, term, case)
-            } else {
+            } else if nth == 3 {
                 in_any_order(q, of, cut, case)
+            } else {
+                in_any_text(q, of, cut, case)
             }
         }
     }
@@ -786,38 +795,126 @@ pub open spec fn in_row(of: Seq<Letter>) -> bool {
         0 <= i < parts.len() ==> uax29(text_of(#[trigger] parts[i])).len() == 1
 }
 
+/// Whether the words of a term stand in a row for certain. `phrase` says whether
+/// it is written as a phrase.
+pub open spec fn settled(term: Seq<Letter>, phrase: bool) -> bool {
+    phrase || in_row(term) || uax29(text_of(term)).len() < 2
+}
+
+/// Whether each word of a text is in one of the texts that are searched, each in
+/// any of them.
+pub open spec fn each_word(q: Asked, of: Searched, text: Text) -> bool {
+    let own = cut(text, uax29(text));
+    forall|i: int| 0 <= i < own.len() ==> has_words(q, of, #[trigger] own[i], WordPart::Phrase)
+}
+
 /// A search of a term without wildcards. `phrase` says whether it is written
 /// as one. "The same rules apply to full-text searches that use `*:`."
 pub open spec fn has_several(q: Asked, of: Searched, term: Seq<Letter>, phrase: bool) -> bool {
     let text = text_of(term);
-    // `a&&b` asks for both words, wherever they are. "A term without quotes that
-    // holds a separator is several words. Nothing says whether they must stand
-    // next to each other."
-    let apart = twice(term, '&') || (!phrase && !in_row(term) && uax29(text).len() >= 2 && other(
-        q,
-        "term_words"@,
-    ));
-    has_words(
-        q,
-        of,
-        text,
-        if apart {
-            WordPart::AllWords
-        } else {
-            WordPart::Phrase
-        },
-    )
+    // "A term without quotes that holds a separator is several words. Nothing
+    // says whether they must stand next to each other", or be in one text.
+    let nth = picks(q, open_name("term_words"@), 3);
+    if settled(term, phrase) || nth == 0 {
+        has_words(q, of, text, WordPart::Phrase)
+    } else if nth == 1 {
+        has_words(q, of, text, WordPart::AllWords)
+    } else {
+        each_word(q, of, text)
+    }
 }
 
-/// A term without a field or an operator in it: "a term is a word of the
-/// message", or several. `phrase` says whether it is written as one.
-pub open spec fn has_term(q: Asked, term: Seq<Letter>, phrase: bool) -> bool {
+/// Whether a character of a term is one of a `&&`.
+pub open spec fn joins(of: Seq<Letter>, i: int) -> bool {
+    of[i] == Letter::Plain('&') && ((i > 0 && of[i - 1] == Letter::Plain('&')) || (i + 1 < of.len()
+        && of[i + 1] == Letter::Plain('&')))
+}
+
+/// What `&&` stands between in a term: the parts that are not empty.
+pub open spec fn sides(of: Seq<Letter>, n: nat) -> Seq<Seq<Letter>>
+    decreases n,
+{
+    if n == 0 || n > of.len() {
+        Seq::empty()
+    } else {
+        let before = sides(of, (n - 1) as nat);
+        if joins(of, n - 1) {
+            before
+        } else if n > 1 && !joins(of, n - 2) && before.len() > 0 {
+            before.drop_last().push(before.last().push(of[n - 1]))
+        } else {
+            before.push(seq![of[n - 1]])
+        }
+    }
+}
+
+/// Whether a side is all between quotes: "a sequence is a group of words
+/// surrounded by double quotes".
+pub open spec fn quoted(of: Seq<Letter>) -> bool {
+    forall|i: int| 0 <= i < of.len() ==> (#[trigger] of[i]) is Quoted
+}
+
+/// Whether one value has what a side asks for.
+pub open spec fn side_in(q: Asked, side: Seq<Letter>, v: Value) -> bool {
+    let text = text_of(side);
+    if uax29(text).len() == 0 {
+        other(q, "no_words"@)
+    } else {
+        let case = text_case(q, text);
+        let part = if settled(side, quoted(side)) || picks(q, open_name("term_words"@), 3) == 0 {
+            WordPart::Phrase
+        } else {
+            WordPart::AllWords
+        };
+        some_text(v, |s: Text| has_word(q.own, "uax29"@, part, fold(case, s), fold(case, text)))
+    }
+}
+
+/// Whether one of the values that free text reads has every side.
+pub open spec fn in_one_value(q: Asked, sides: Seq<Seq<Letter>>) -> bool {
+    let all = listed(searched(q, Searched::Text));
+    exists|i: int| 0 <= i < all.len() && has_sides(q, sides, #[trigger] all[i])
+}
+
+/// Whether a value has each of them.
+pub open spec fn has_sides(q: Asked, sides: Seq<Seq<Letter>>, v: Value) -> bool {
+    forall|k: int| 0 <= k < sides.len() ==> side_in(q, #[trigger] sides[k], v)
+}
+
+/// A term without an operator in it.
+pub open spec fn has_one(q: Asked, term: Seq<Letter>, phrase: bool) -> bool {
     if starred(term) {
         true
     } else if wild(term) {
         has_pattern(q, Searched::Message, term)
     } else {
         has_several(q, Searched::Text, term, phrase)
+    }
+}
+
+/// `a&&b`: "both terms are in the selected events", each asked for by itself as
+/// it would be alone. Or `&&` separates the words of one term, as other marks
+/// do, and one text has them all. `alpha&&beta` was measured to find
+/// `beta alpha`, which both explain.
+pub open spec fn has_both(q: Asked, term: Seq<Letter>) -> bool {
+    let sides = sides(term, term.len());
+    if !other(q, "glued_and"@) {
+        forall|k: int|
+            0 <= k < sides.len() ==> has_one(q, #[trigger] sides[k], quoted(sides[k]))
+    } else if wild(term) {
+        has_pattern(q, Searched::Message, term)
+    } else {
+        in_one_value(q, sides)
+    }
+}
+
+/// A term without a field or a `!` in it: "a term is a word of the message", or
+/// several. `phrase` says whether it is written as one.
+pub open spec fn has_term(q: Asked, term: Seq<Letter>, phrase: bool) -> bool {
+    if twice(term, '&') && sides(term, term.len()).len() > 0 {
+        has_both(q, term)
+    } else {
+        has_one(q, term, phrase)
     }
 }
 

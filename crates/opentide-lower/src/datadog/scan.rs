@@ -8,7 +8,7 @@ use opentide_mir::{Tokenizer, all_words as cut_words, category};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::breaks::uax29;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::text::{Piece, pieces};
+use opentide_semantics::text::{Piece, cut as cut_at, pieces};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::Text;
 use vstd::prelude::*;
@@ -601,6 +601,15 @@ pub fn expression(of: &[Letter], any: &str, one: &str) -> String {
         r == uax29(text@).len(),
 )]
 pub fn count_words(text: &str) -> usize {
+    cut_words(Tokenizer::Uax29, &characters(text)).len()
+}
+
+/// The characters of a text.
+#[verus_spec(r =>
+    ensures
+        r@ == text@,
+)]
+fn characters(text: &str) -> Vec<char> {
     let mut chars: Vec<char> = Vec::new();
     #[cfg_attr(verus_keep_ghost, verus_spec(iter =>
         invariant
@@ -611,7 +620,52 @@ pub fn count_words(text: &str) -> usize {
         chars.push(c);
     }
     proof! { assert(text@.take(text@.len() as int) =~= text@); }
-    cut_words(Tokenizer::Uax29, &chars).len()
+    chars
+}
+
+/// The words of a text, as that tokenizer cuts it.
+#[verus_spec(r =>
+    ensures
+        r.len() == uax29(text@).len(),
+        forall|i: int| 0 <= i < r.len() ==> (#[trigger] r[i])@ == cut_at(text@, uax29(text@))[i],
+)]
+pub fn own_words(text: &str) -> Vec<String> {
+    let chars = characters(text);
+    let at = cut_words(Tokenizer::Uax29, &chars);
+    let mut out: Vec<String> = Vec::new();
+    let mut i = 0;
+    proof! {
+        assert forall|k: int| 0 <= k < at@.len() implies uax29(text@)[k] == ((#[trigger] at@[k]).0 as nat, at@[k].1 as nat) by {}
+    }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= at.len(),
+            out.len() == i,
+            chars@ == text@,
+            at.len() == uax29(text@).len(),
+            forall|k: int| 0 <= k < at@.len() ==> uax29(text@)[k] == ((#[trigger] at@[k]).0 as nat, at@[k].1 as nat),
+            forall|k: int| 0 <= k < at@.len() ==> (#[trigger] at@[k]).0 <= at@[k].1 <= chars@.len(),
+            forall|k: int| 0 <= k < i ==> (#[trigger] out[k])@ == text@.subrange(at@[k].0 as int, at@[k].1 as int),
+        decreases at.len() - i
+    ))]
+    while i < at.len() {
+        let (from, to) = at[i];
+        let mut one = String::new();
+        let mut k = from;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                from <= k <= to <= chars.len(),
+                one@ =~= chars@.subrange(from as int, k as int),
+            decreases to - k
+        ))]
+        while k < to {
+            one.push(chars[k]);
+            k += 1;
+        }
+        out.push(one);
+        i += 1;
+    }
+    out
 }
 
 /// The first letter of a character's category, where a letter of a term is one.
@@ -842,6 +896,77 @@ pub fn segments(of: &[Letter]) -> Vec<Vec<Letter>> {
         i += 1;
     }
     out
+}
+
+/// Whether a character of a term is one of a `&&`.
+#[verus_spec(r =>
+    requires
+        i < of.len(),
+    ensures
+        r == meaning::joins(of@, i as int),
+)]
+fn joins(of: &[Letter], i: usize) -> bool {
+    is(of[i], '&') && ((i > 0 && is(of[i - 1], '&')) || (i + 1 < of.len() && is(of[i + 1], '&')))
+}
+
+/// What `&&` stands between in a term.
+#[verus_spec(r =>
+    ensures
+        terms(r@) == meaning::sides(of@, of@.len()),
+)]
+pub fn sides(of: &[Letter]) -> Vec<Vec<Letter>> {
+    let mut out: Vec<Vec<Letter>> = Vec::new();
+    let mut before = false;
+    let mut i = 0;
+    proof! { assert(terms(out@) =~= Seq::empty()); }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= of.len(),
+            before == (i > 0 && !meaning::joins(of@, i - 1)),
+            terms(out@) == meaning::sides(of@, i as nat),
+        decreases of.len() - i
+    ))]
+    while i < of.len() {
+        let here = !joins(of, i);
+        if here {
+            put(&mut out, of[i], before);
+        }
+        before = here;
+        i += 1;
+    }
+    out
+}
+
+/// Whether a side is all between quotes.
+#[verus_spec(r =>
+    ensures
+        r == meaning::quoted(of@),
+)]
+pub fn quoted(of: &[Letter]) -> bool {
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= of.len(),
+            forall|k: int| 0 <= k < i ==> (#[trigger] of@[k]) is Quoted,
+        decreases of.len() - i
+    ))]
+    while i < of.len() {
+        if !matches!(of[i], Letter::Quoted(_)) {
+            proof! { assert(!(of@[i as int] is Quoted)); }
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+/// Whether the words of a term stand in a row for certain.
+#[verus_spec(r =>
+    ensures
+        r == meaning::settled(of@, phrase),
+)]
+pub fn settled(of: &[Letter], phrase: bool) -> bool {
+    phrase || in_row(of) || count_words(&text(of)) < 2
 }
 
 /// Whether a term is words that escaped spaces join, one in each part.
