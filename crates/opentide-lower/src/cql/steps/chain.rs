@@ -274,7 +274,7 @@ impl Lowerer<'_> {
             final(flow).told(final(self).query@, final(self).plans()),
             staged(*final(flow)),
             exists|s: flow::Stage| {
-                &&& #[trigger] means_at(step_means(old(self).query@), old(flow).cols.layout(), *step, s, final(flow).cols.layout())
+                &&& #[trigger] means_at(step_means(old(self).query@, old(self).depth as nat), old(flow).cols.layout(), *step, s, final(flow).cols.layout())
                 &&& final(flow).may() == behind(old(flow).may(), s)
             },
     )]
@@ -310,14 +310,14 @@ impl Lowerer<'_> {
             final(flow).told(final(self).query@, final(self).plans()),
             staged(*final(flow)),
             exists|said: Seq<flow::Stage>| {
-                &&& #[trigger] reads_chain(step_means(old(self).query@), old(flow).cols.layout(), steps@, said, final(flow).cols.layout())
+                &&& #[trigger] reads_chain(step_means(old(self).query@, old(self).depth as nat), old(flow).cols.layout(), steps@, said, final(flow).cols.layout())
                 &&& final(flow).may() == one_after_another(old(flow).may(), said)
             },
     )]
     pub(in crate::cql) fn stages(&mut self, steps: &[Step], flow: &mut Flow) {
         proof_decl! {
             let ghost query = self.query@;
-            let ghost means = step_means(query);
+            let ghost means = step_means(query, self.depth as nat);
             let ghost depth = self.depth;
             let ghost first = self.plans();
             let ghost start = flow.cols.layout();
@@ -333,7 +333,7 @@ impl Lowerer<'_> {
                 self.query@ == query,
                 self.query == old(self).query,
                 self.depth == depth,
-                means == step_means(query),
+                means == step_means(query, depth as nat),
                 has_all(self.plans(), first),
                 flow.told(query, self.plans()),
                 staged(*flow),
@@ -409,7 +409,7 @@ impl Lowerer<'_> {
             final(flow).told(final(self).query@, final(self).plans()),
             staged(*final(flow)),
             exists|said: Seq<flow::Stage>| {
-                &&& #[trigger] reads_chain(step_means(old(self).query@), old(flow).cols.layout(), of.steps@, said, final(flow).cols.layout())
+                &&& #[trigger] reads_chain(step_means(old(self).query@, old(self).depth as nat), old(flow).cols.layout(), of.steps@, said, final(flow).cols.layout())
                 &&& final(flow).may() == one_after_another(old(flow).may(), said)
             },
     )]

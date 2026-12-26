@@ -31,6 +31,8 @@ use super::super::flow::{self, Shape, a_row, answers_rows, fit};
 use super::super::meaning::{Layout, column_of, last_open};
 #[cfg(verus_keep_ghost)]
 use super::super::stages::read::boxes::{any_events, left_open};
+#[cfg(verus_keep_ghost)]
+use super::super::stages::read::calls::writable;
 use super::super::{Columns, Event, Flow, Lowerer};
 #[cfg(verus_keep_ghost)]
 use super::super::{all_there, shape_of};
@@ -49,17 +51,6 @@ pub open spec fn after_any(cols: Layout) -> Layout {
         },
         ..unknown_of(cols)
     }
-}
-
-/// Whether a name can be written as a column: it is not empty, and neither it nor what
-/// stands before one of its `[` is an array that is one column.
-pub open spec fn writable(cols: Layout, name: Text) -> bool {
-    &&& name.len() > 0
-    &&& forall|k: int|
-        #![trigger name.take(k)]
-        0 <= k <= name.len() && (k == name.len() || name[k] == '[') ==> !cols.lists.contains(
-            column_of(name.take(k)),
-        )
 }
 
 /// The last `[` of a name is one of its characters.

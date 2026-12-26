@@ -39,7 +39,7 @@ use super::super::{Columns, Flow, Lowerer};
 use super::Field;
 use super::boxes::settable;
 #[cfg(verus_keep_ghost)]
-use super::boxes::writable;
+use super::super::stages::read::calls::writable;
 
 #[verus_verify]
 impl Lowerer<'_> {

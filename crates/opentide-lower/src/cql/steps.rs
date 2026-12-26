@@ -37,7 +37,9 @@ use super::{Flow, Lowerer};
 mod assigns;
 mod boxes;
 #[cfg(verus_keep_ghost)]
-pub(super) use boxes::{lemma_writable_set, writable};
+pub(super) use boxes::lemma_writable_set;
+#[cfg(verus_keep_ghost)]
+pub(super) use filters::named_groups;
 mod chain;
 mod defaults;
 mod drops;

@@ -854,7 +854,7 @@ impl Columns {
     /// column, and not that array, whose elements would then be lost.
     #[verus_spec(r =>
         ensures
-            r == steps::writable(self.layout(), name@),
+            r == stages::read::calls::writable(self.layout(), name@),
     )]
     fn free(&self, name: &str) -> bool {
         let all = names::chars_of(name);
