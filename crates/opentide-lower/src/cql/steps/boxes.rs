@@ -51,6 +51,9 @@ pub open spec fn after_any(cols: Layout) -> Layout {
     }
 }
 
+/// The names that a column can be written under: what `settable` answers.
+pub uninterp spec fn writable(cols: Layout, name: Text) -> bool;
+
 /// Some names as the meaning writes them.
 pub open spec fn names_in(of: Seq<String>) -> Seq<Text> {
     of.map_values(|n: String| n@)
@@ -479,12 +482,14 @@ fn aggregate_call(call: &Call) -> bool {
 }
 
 /// Whether a field can be written: it is no part of an array that is one column.
+/// Another proof is to say which names those are.
 #[verus_verify(external_body)]
 #[verus_spec(r =>
     ensures
+        r == writable(cols.layout(), name@),
         r ==> can_set(cols.layout(), name@),
 )]
-fn settable(cols: &Columns, name: &str) -> bool {
+pub(super) fn settable(cols: &Columns, name: &str) -> bool {
     cols.free(name)
 }
 

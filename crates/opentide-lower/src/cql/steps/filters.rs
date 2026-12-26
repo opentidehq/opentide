@@ -8,8 +8,10 @@ use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
-use crate::form::{Plan, Predicate, Term};
+use crate::form::{Plan, Predicate, Term, Why};
 use crate::placed;
+
+use super::super::filter::Cond;
 
 #[cfg(verus_keep_ghost)]
 use super::super::asks::true_there;
@@ -28,11 +30,16 @@ use super::super::flow::ways::lemma_by_keys;
 #[cfg(verus_keep_ghost)]
 use super::super::flow::{self, holds_field, worth_there};
 #[cfg(verus_keep_ghost)]
-use super::super::meaning::{Asked, Layout, field};
+use super::super::meaning::{Asked, Layout, field, holds};
 #[cfg(verus_keep_ghost)]
-use super::super::stages::read::filters::{Captures, Test, and_captured, passing, takes};
+use super::super::stages::read::boxes::any_events;
+#[cfg(verus_keep_ghost)]
+use super::super::stages::read::filters::{Captures, Test, and_captured, filtered, passing, takes};
 use super::super::{Columns, Flow, Lowerer};
 use super::Field;
+use super::boxes::settable;
+#[cfg(verus_keep_ghost)]
+use super::boxes::writable;
 
 #[verus_verify]
 impl Lowerer<'_> {
@@ -64,14 +71,87 @@ impl Lowerer<'_> {
     }
 }
 
+verus! {
+
+/// What the named groups of a filter add: what the contract of `tested` is to say of
+/// the columns a condition gives beside its test.
+pub uninterp spec fn named_groups(filter: reading::Filter, depth: nat) -> Captures;
+
+} // verus!
 #[verus_verify]
 impl Lowerer<'_> {
-    /// A stage that is a filter.
-    #[verus_verify(external)]
+    /// A condition with what its named groups add.
+    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            final(self).plans() == old(self).plans(),
+            final(self).query == old(self).query,
+            final(self).depth == old(self).depth,
+            true_there(old(self).plans(), old(self).query@, cols.layout(), r.test, |q: Asked| holds(q, *filter, old(self).depth as nat)),
+            captures_fit(old(self).plans(), old(self).query@, cols.layout(), r.extracts@, named_groups(*filter, old(self).depth as nat)),
+    )]
+    fn matching(&mut self, filter: &reading::Filter, cols: &Columns) -> Cond {
+        self.tested(filter, cols)
+    }
+
+    /// A stage that is a filter: the events its condition holds of, with the fields of
+    /// its named groups. Where a group names a part of an array that is one column,
+    /// any events at all may be behind it.
+    #[verus_spec(
+        requires
+            old(flow).told(old(self).query@, old(self).plans()),
+            old(flow).cols.layout().elements == Map::<Seq<char>, Seq<char>>::empty(),
+        ensures
+            final(self).plans() == old(self).plans(),
+            final(self).query == old(self).query,
+            final(self).depth == old(self).depth,
+            final(flow).told(final(self).query@, final(self).plans()),
+            ({
+                let (query, cols) = (old(self).query@, old(flow).cols.layout());
+                let of = named_groups(*filter, old(self).depth as nat);
+                final(flow).may() == if forall|i: int| 0 <= i < of.len() ==> writable(cols, (#[trigger] of[i]).0) {
+                    and_captured(
+                        flow::behind(old(flow).may(), filtered(query, cols, *filter, old(self).depth as nat)),
+                        query,
+                        cols,
+                        of,
+                    )
+                } else {
+                    flow::behind(old(flow).may(), any_events())
+                }
+            }),
+            final(flow).cols.layout().elements == Map::<Seq<char>, Seq<char>>::empty(),
+    )]
     pub(in crate::cql) fn filter_step(&mut self, filter: &reading::Filter, flow: &mut Flow) {
         let at = filter.at;
-        let cond = self.tested(filter, &flow.cols);
+        proof_decl! {
+            let ghost (query, cols, depth) = (self.query@, flow.cols.layout(), self.depth as nat);
+            let ghost says: Test = |q: Asked| holds(q, *filter, depth);
+            let ghost of = named_groups(*filter, depth);
+        }
+        let cond = self.matching(filter, &flow.cols);
+        let written = groups_writable(&flow.cols, &cond.extracts);
+        proof! {
+            assert forall|i: int| 0 <= i < of.len() implies (#[trigger] of[i]).0 == cond.extracts@[i].0@ by {}
+            if written {
+                assert forall|i: int| 0 <= i < of.len() implies writable(cols, (#[trigger] of[i]).0)
+                    && can_set(cols, of[i].0) by {
+                    assert(writable(cols, cond.extracts@[i].0@));
+                    assert(of[i].0 == cond.extracts@[i].0@);
+                }
+            } else {
+                let k = choose|k: int| 0 <= k < cond.extracts@.len() && !writable(cols, (#[trigger] cond.extracts@[k]).0@);
+                assert(of[k].0 == cond.extracts@[k].0@);
+            }
+        }
+        if !written {
+            self.opaque(flow, at, "filter", Why::Unsupported);
+            return;
+        }
+        proof_with! { Ghost(says) }
         self.filter(flow, at, cond.test);
+        proof! { assert(passing(query, cols, says) == filtered(query, cols, *filter, depth)); }
+        proof_with! { Ghost(of) }
         self.extract(flow, cond.extracts, at);
     }
 
@@ -293,4 +373,36 @@ impl Lowerer<'_> {
         proof! { assert(of.take(of.len() as int) =~= of); }
         set
     }
+}
+
+/// Whether every group names a field that can be written.
+#[verus_verify]
+#[verus_spec(r =>
+    ensures
+        r ==> forall|i: int|
+            0 <= i < extracts@.len() ==> {
+                &&& writable(cols.layout(), (#[trigger] extracts@[i]).0@)
+                &&& can_set(cols.layout(), extracts@[i].0@)
+            },
+        !r ==> exists|i: int|
+            0 <= i < extracts@.len() && !writable(cols.layout(), (#[trigger] extracts@[i]).0@),
+)]
+fn groups_writable(cols: &Columns, extracts: &[(String, Term)]) -> bool {
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= extracts@.len(),
+            forall|k: int| 0 <= k < i ==> {
+                &&& writable(cols.layout(), (#[trigger] extracts@[k]).0@)
+                &&& can_set(cols.layout(), extracts@[k].0@)
+            },
+        decreases extracts@.len() - i,
+    ))]
+    while i < extracts.len() {
+        if !settable(cols, extracts[i].0.as_str()) {
+            return false;
+        }
+        i += 1;
+    }
+    true
 }
