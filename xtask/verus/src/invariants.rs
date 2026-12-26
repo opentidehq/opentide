@@ -112,7 +112,7 @@ pub fn check(sources: &Named) -> Result<Vec<String>> {
             .filter(|of| {
                 of.krate == *krate
                     && (of.open || of.path == source.path || below(&source.path, &of.path))
-                    && (of.path == source.path || source.text.contains(&of.name))
+                    && source.text.contains(&of.name)
             })
             .collect();
         if near.is_empty() {
@@ -616,6 +616,8 @@ mod tests {
             ),
             // Through another type: only `Held` has an `ends` in the file.
             ("fn f(w: &mut Wrap) { (w.held).ends.clear(); }", "ends"),
+            ("fn f(h: &mut Held) { (h.ends).clear(); }", "ends"),
+            ("fn f(h: &mut Held) { *h.at = 3; }", "at"),
         ] {
             assert_eq!(
                 beside(code),
@@ -623,10 +625,14 @@ mod tests {
                 "{code}"
             );
         }
-        assert_eq!(
-            beside("impl Held { fn f(&mut self) { self.at = 3; } }"),
-            ["`Held::f` may change `at` of `Held`"]
-        );
+        // A receiver is shared only when neither it nor its type lets it change.
+        for receiver in ["&mut self", "mut self", "self: &mut Self"] {
+            assert_eq!(
+                beside(&format!("impl Held {{ fn f({receiver}) {{ self.at = 3; }} }}")),
+                ["`Held::f` may change `at` of `Held`"],
+                "{receiver}"
+            );
+        }
     }
 
     #[test]
@@ -642,6 +648,10 @@ mod tests {
             // Reads.
             "fn f(h: &Held) -> usize { h.at + h.ends.len() }",
             "fn f(h: &Held) { h.ends.custom(); }",
+            "fn f(h: &mut Held) -> usize { h.at + 1 }",
+            "fn f(h: &mut Held) { g(&h.at); }",
+            // Another type's literal.
+            "fn f() -> Other { Other { at: 1 } }",
             "fn f(h: Held) { h.ends.into_iter(); }",
             "fn f() { given().ends.iter(); }",
             "impl fmt::Debug for Held { fn fmt(&self, f: &mut F) { f.pad(self.ends.text()) } }",
@@ -669,6 +679,11 @@ mod tests {
         assert_eq!(found(&[("x.rs", &held("self.at < 9"))]).len(), 0);
         assert_eq!(found(&[("x.rs", &held("self.small()"))]).len(), 1);
         assert_eq!(found(&[("x.rs", &held("small(self)"))]).len(), 1);
+        // A macro's arguments are not read, so they may hold all of it.
+        assert_eq!(
+            found(&[("x.rs", &held("matches!(self, Held { at: 0, .. })"))]).len(),
+            1
+        );
         // The other way to write one.
         let free = "struct Held { at: usize, note: u8 }\nverus! { #[verifier::type_invariant] \
                     spec fn wf(h: Held) -> bool { h.at < 9 } }\n\
@@ -710,6 +725,64 @@ mod tests {
                 "{code}"
             );
         }
+    }
+
+    #[test]
+    fn an_invariant_that_reads_into_a_field_speaks_of_that_field() {
+        let held = "struct Held { span: Span, note: u8 }\nverus! { impl Held { \
+                    #[verifier::type_invariant] spec fn wf(self) -> bool { self.span.start < 9 } \
+                    } }\n";
+        let found = |code: &str| found(&[("x.rs", &format!("{held}{code}"))]).len();
+        assert_eq!(found("fn f(h: &mut Held) { h.span = s; }"), 1);
+        assert_eq!(found("fn f(h: &mut Held) { h.note = 3; }"), 0);
+    }
+
+    #[test]
+    fn a_derive_is_reported_at_the_line_of_its_struct_or_enum() {
+        let text = "#[derive(Default)]\nstruct Held { at: u8 }\n\
+                    #[derive(Default)]\nenum End { None }\n\
+                    verus! { impl Held { #[verifier::type_invariant] spec fn wf(self) -> bool \
+                    { self.at < 9 } }\n\
+                    impl End { #[verifier::type_invariant] spec fn wf(self) -> bool { true } } }\n";
+        let said = |line: u8, name: &str| {
+            format!(
+                "crates/a/src/x.rs:{line}: `{name}` has a type invariant and derives `Default`, \
+                 which builds it with no proof: write the impl under `#[verus_verify]`"
+            )
+        };
+        assert_eq!(
+            found(&[("x.rs", text)]),
+            [said(4, "End"), said(2, "Held")]
+        );
+    }
+
+    #[test]
+    fn a_type_of_the_tests_or_of_a_proof_run_alone_is_not_held() {
+        for only in ["test", "verus_keep_ghost"] {
+            for item in ["struct Held { at: u8 }", "enum Held { None }"] {
+                let text = format!(
+                    "#[cfg({only})]\n#[derive(Default)]\n{item}\nverus! {{ impl Held {{ \
+                     #[verifier::type_invariant] spec fn wf(self) -> bool {{ true }} }} }}\n"
+                );
+                assert_eq!(found(&[("x.rs", &text)]), Vec::<String>::new(), "{text}");
+            }
+        }
+    }
+
+    #[test]
+    fn an_enum_is_read_outside_its_module_only_when_it_is_visible_there() {
+        let of_enum = |vis: &str| {
+            format!(
+                "{vis}enum End {{ At(u8) }}\nverus! {{ impl End {{ \
+                 #[verifier::type_invariant] spec fn wf(self) -> bool {{ true }} }} }}\n"
+            )
+        };
+        let found = |vis: &str| {
+            found(&[("x.rs", &of_enum(vis)), ("lib.rs", "fn f() { End::At(3) }")]).len()
+        };
+        assert_eq!(found("pub "), 1);
+        assert_eq!(found("pub(crate) "), 1);
+        assert_eq!(found(""), 0);
     }
 
     #[test]
