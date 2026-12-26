@@ -4472,6 +4472,258 @@
   ]
  },
  {
+  "name": "one occurrence of two that are alike, on a grid",
+  "query": "title: c\ncorrelation:\n  type: temporal\n  rules:\n    - r1\n    - r2\n  group-by:\n    - u\n  timespan: 5m\n---\ntitle: r1\nname: r1\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: a\n  condition: s\n---\ntitle: r2\nname: r2\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: b\n  condition: s\n",
+  "covers": [
+   "correlation type::temporal"
+  ],
+  "says": "documented",
+  "source": "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-correlation-rules-specification.md#temporal-proximity-temporal",
+  "events": [
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:10Z",
+    "fields": {
+     "f": "a",
+     "u": "x"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:10Z",
+    "fields": {
+     "f": "a",
+     "u": "x"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:20Z",
+    "fields": {
+     "f": "b",
+     "u": "x"
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "sigma:time_frame": 1,
+    "sigma:occurrences": 1
+   }
+  },
+  "rows": [
+   {
+    "1.f": "a",
+    "1.u": "x",
+    "1.sigma::by::u": "x",
+    "1.sigma::rule": 0,
+    "2.f": "b",
+    "2.u": "x",
+    "2.sigma::by::u": "x",
+    "2.sigma::rule": 1,
+    "first": "2026-01-01T00:00:10Z",
+    "last": "2026-01-01T00:00:20Z"
+   }
+  ]
+ },
+ {
+  "name": "one occurrence of two that are alike, where time frames slide",
+  "query": "title: c\ncorrelation:\n  type: temporal\n  rules:\n    - r1\n    - r2\n  group-by:\n    - u\n  timespan: 5m\n---\ntitle: r1\nname: r1\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: a\n  condition: s\n---\ntitle: r2\nname: r2\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: b\n  condition: s\n",
+  "covers": [
+   "correlation type::temporal"
+  ],
+  "says": "documented",
+  "source": "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-correlation-rules-specification.md#temporal-proximity-temporal",
+  "events": [
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:10Z",
+    "fields": {
+     "f": "a",
+     "u": "x"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:10Z",
+    "fields": {
+     "f": "a",
+     "u": "x"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:20Z",
+    "fields": {
+     "f": "b",
+     "u": "x"
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "sigma:time_frame": 0,
+    "sigma:occurrences": 1
+   }
+  },
+  "rows": [
+   {
+    "1.f": "a",
+    "1.u": "x",
+    "1.sigma::by::u": "x",
+    "1.sigma::rule": 0,
+    "2.f": "b",
+    "2.u": "x",
+    "2.sigma::by::u": "x",
+    "2.sigma::rule": 1,
+    "first": "2026-01-01T00:00:10Z",
+    "last": "2026-01-01T00:00:20Z"
+   }
+  ]
+ },
+ {
+  "name": "every occurrence of two that are alike",
+  "query": "title: c\ncorrelation:\n  type: temporal\n  rules:\n    - r1\n    - r2\n  group-by:\n    - u\n  timespan: 5m\n---\ntitle: r1\nname: r1\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: a\n  condition: s\n---\ntitle: r2\nname: r2\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: b\n  condition: s\n",
+  "covers": [
+   "correlation type::temporal"
+  ],
+  "says": "documented",
+  "source": "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-correlation-rules-specification.md#temporal-proximity-temporal",
+  "events": [
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:10Z",
+    "fields": {
+     "f": "a",
+     "u": "x"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:10Z",
+    "fields": {
+     "f": "a",
+     "u": "x"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:20Z",
+    "fields": {
+     "f": "b",
+     "u": "x"
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "sigma:time_frame": 1,
+    "sigma:occurrences": 0
+   }
+  },
+  "rows": [
+   {
+    "1.f": "a",
+    "1.u": "x",
+    "1.sigma::by::u": "x",
+    "1.sigma::rule": 0,
+    "2.f": "b",
+    "2.u": "x",
+    "2.sigma::by::u": "x",
+    "2.sigma::rule": 1,
+    "first": "2026-01-01T00:00:10Z",
+    "last": "2026-01-01T00:00:20Z"
+   },
+   {
+    "1.f": "a",
+    "1.u": "x",
+    "1.sigma::by::u": "x",
+    "1.sigma::rule": 0,
+    "2.f": "b",
+    "2.u": "x",
+    "2.sigma::by::u": "x",
+    "2.sigma::rule": 1,
+    "first": "2026-01-01T00:00:10Z",
+    "last": "2026-01-01T00:00:20Z"
+   }
+  ]
+ },
+ {
+  "name": "events without the field of group-by are one group",
+  "query": "title: c\ncorrelation:\n  type: temporal\n  rules:\n    - r1\n    - r2\n  group-by:\n    - u\n  timespan: 5m\n---\ntitle: r1\nname: r1\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: a\n  condition: s\n---\ntitle: r2\nname: r2\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: b\n  condition: s\n",
+  "covers": [
+   "correlation type::temporal"
+  ],
+  "says": "documented",
+  "source": "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-correlation-rules-specification.md#temporal-proximity-temporal",
+  "events": [
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:10Z",
+    "fields": {
+     "f": "a"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:20Z",
+    "fields": {
+     "f": "b"
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "sigma:time_frame": 1,
+    "sigma:occurrences": 1,
+    "sigma:missing_key": 1
+   }
+  },
+  "rows": [
+   {
+    "1.f": "a",
+    "1.sigma::rule": 0,
+    "2.f": "b",
+    "2.sigma::rule": 1,
+    "first": "2026-01-01T00:00:10Z",
+    "last": "2026-01-01T00:00:20Z"
+   }
+  ]
+ },
+ {
+  "name": "events without the field of group-by are in no group",
+  "query": "title: c\ncorrelation:\n  type: temporal\n  rules:\n    - r1\n    - r2\n  group-by:\n    - u\n  timespan: 5m\n---\ntitle: r1\nname: r1\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: a\n  condition: s\n---\ntitle: r2\nname: r2\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: b\n  condition: s\n",
+  "covers": [
+   "correlation type::temporal"
+  ],
+  "says": "documented",
+  "source": "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-correlation-rules-specification.md#temporal-proximity-temporal",
+  "events": [
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:10Z",
+    "fields": {
+     "f": "a"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:20Z",
+    "fields": {
+     "f": "b"
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "sigma:time_frame": 1,
+    "sigma:occurrences": 1,
+    "sigma:missing_key": 0
+   }
+  },
+  "rows": []
+ },
+ {
   "name": "temporal with a condition that two of three meet",
   "query": "title: c\ncorrelation:\n  type: temporal\n  rules:\n    - r1\n    - r2\n    - r3\n  group-by:\n    - u\n  timespan: 1m\n  condition:\n    gte: 2\n---\ntitle: r1\nname: r1\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: a\n  condition: s\n---\ntitle: r2\nname: r2\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: b\n  condition: s\n---\ntitle: r3\nname: r3\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: c\n  condition: s\n",
   "covers": [
