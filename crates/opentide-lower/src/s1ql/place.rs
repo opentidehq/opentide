@@ -73,6 +73,8 @@ pub struct Lower<'l, 'q> {
     pub query: &'q str,
     /// The language that the names of what is open begin with.
     pub language: &'static str,
+    /// What gives the values that each subquery of a hunt found.
+    pub found: &'l [Term],
 }
 
 verus! {
@@ -87,6 +89,11 @@ impl Lower<'_, '_> {
         &&& q.query == self.query@
         &&& q.language == self.language@
         &&& q.row == here.row
+        &&& q.run == w.run
+        &&& q.elements == here.elements
+        &&& q.found.len() == self.found@.len()
+        &&& forall|i: int, there: Scope|
+            0 <= i < q.found.len() ==> #[trigger] worth(w, self.found@[i], there, q.found[i])
     }
 
     /// Whether a term has this value, of every event.

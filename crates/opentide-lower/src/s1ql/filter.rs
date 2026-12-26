@@ -256,6 +256,8 @@ impl Lower<'_, '_> {
                 self.boxed(super::place::source(self.query, at), Why::Closed, at)
             }
             Says::Other(form) => self.boxed(form_name(*form), Why::Unsupported, at),
+            Says::Column(..) | Says::Element(_) | Says::Either(..) | Says::Over(..)
+            | Says::Found(_) => self.boxed("expression", Why::Unsupported, at),
             // A condition, which `kept` does not ask for.
             Says::All(_) | Says::Not(_) | Says::Compare(..) | Says::Pattern(_) => {
                 self.constant(Constant::Missing, at)

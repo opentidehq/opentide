@@ -63,7 +63,9 @@ use crate::profile::{Profile, Wrong};
 use crate::seal::Connective;
 use crate::session::{Lowered, Refused, Session};
 #[cfg(verus_keep_ghost)]
-use crate::told::{kept, lemma_filter_tells, tells, true_when};
+use crate::told::rows::{lemma_filter_within, within};
+#[cfg(verus_keep_ghost)]
+use crate::told::{kept, tells, true_when};
 #[cfg(verus_keep_ghost)]
 use crate::words::Clock;
 
@@ -182,8 +184,17 @@ pub fn lower(query: &str) -> Result<Lowered, Refused> {
 verus! {
 
 /// What a filter is asked of an event in a module.
-spec fn asked_of(w: World, query: &str, row: Record) -> Asked {
-    Asked { env: w.env, own: w.module.tokenizers, language: "s1ql"@, query: query@, row }
+spec fn asked_of(w: World, query: &str, here: Scope, row: Record) -> Asked {
+    Asked {
+        env: w.env,
+        own: w.module.tokenizers,
+        language: "s1ql"@,
+        query: query@,
+        row,
+        run: w.run,
+        elements: here.elements,
+        found: Seq::empty(),
+    }
 }
 
 /// Whether a plan gives, in every run, the events that meet a filter, in their order.
@@ -196,7 +207,7 @@ spec fn keeps(p: means::Plan, query: &str, part: Part) -> bool {
         ) {
             Err(stop) => Err(stop),
             Ok(rows) => Ok::<Table, Stop>(
-                kept(rows, |row: Record| holds(asked_of(w, query, row), part, true)),
+                kept(rows, |row: Record| holds(asked_of(w, query, at, row), part, true)),
             ),
         }
 }
@@ -230,6 +241,7 @@ fn alerting(s: Session<'_>, query: &str, part: &Part) -> Result<Lowered, Refused
         s: &s,
         query,
         language: "s1ql",
+        found: &[],
     };
     let meets = lower.holds(part, true);
     let at = s.place(part.at);
@@ -257,15 +269,15 @@ fn alerting(s: Session<'_>, query: &str, part: &Part) -> Result<Lowered, Refused
             assert(reads_all(input));
             assert forall|w: World, here: Scope| admits(w.module, w.env) && steady(w.env) implies #[trigger] table(w, p, here) == match table(w, input, here.part(0)) {
                 Err(stop) => Err(stop),
-                Ok(rows) => Ok::<Table, Stop>(kept(rows, |row: Record| holds(asked_of(w, query, row), *part, true))),
+                Ok(rows) => Ok::<Table, Stop>(kept(rows, |row: Record| holds(asked_of(w, query, here, row), *part, true))),
             } by {
-                let hold = |row: Record| holds(asked_of(w, query, row), *part, true);
-                assert forall|scope: Scope| #[trigger] tells(w, p->Filter_condition, scope, hold(scope.row)) by {
-                    let q = asked_of(w, query, scope.row);
+                let hold = |row: Record| holds(asked_of(w, query, here, row), *part, true);
+                assert forall|scope: Scope| within(scope, here) implies #[trigger] tells(w, p->Filter_condition, scope, hold(scope.row)) by {
+                    let q = asked_of(w, query, here, scope.row);
                     assert(lower.fits(q, w, scope));
                     assert(true_when(w, condition, scope, holds(q, *part, true)));
                 }
-                lemma_filter_tells(w, p, here, hold);
+                lemma_filter_within(w, p, here, hold);
             }
         }
     }

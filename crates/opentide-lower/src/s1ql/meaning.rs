@@ -15,13 +15,13 @@
 #[cfg(verus_keep_ghost)]
 use opentide_core::ByteSpan;
 #[cfg(verus_keep_ghost)]
-use opentide_s1ql::reading::{Against, Form, Function, Literal, Math, Part, Says, Sign};
+use opentide_s1ql::reading::{Against, Form, Function, Literal, Math, Over, Part, Says, Sign, What};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::env::{Ask, Env, Fate, Reply, RunId, Site};
+use opentide_semantics::env::{Ask, Env, Fate, Reply, Run, RunId, Site};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::function::{call, length};
+use opentide_semantics::function::{call, chosen, length, present};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::meaning::visible;
+use opentide_semantics::meaning::{time_or_missing, visible};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
@@ -31,10 +31,13 @@ use opentide_semantics::test::compare;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::text::read_number;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::value::{Record, Text, Value, column, key, leaves, listed, one, own};
+use opentide_semantics::value::{
+    Record, Text, Value, column, key, leaves, listed, one, own,
+};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::words::{
-    Case, Depends, Dialect, Fraction, Kind as Type, OnFail, OnFailure, Quotient, Repeats, Span,
+    Case, Depends, Dialect, Fraction, Kind as Type, NoMatch, OnFail, OnFailure, Quotient, Repeats,
+    Span,
     TextSide, TextUnit as Unit, Whole,
 };
 use vstd::prelude::*;
@@ -60,6 +63,17 @@ pub ghost struct Asked {
     pub query: Text,
     /// The columns of the event.
     pub row: Record,
+    /// The run whose time range `querystart()` and `queryend()` are the edges of.
+    pub run: Run,
+    /// What the function of one element that is asked calls its elements.
+    pub elements: Map<Text, Value>,
+    /// What the subqueries of a hunt found: the values of the column of each.
+    pub found: Seq<Value>,
+}
+
+/// The same with an element at hand.
+pub open spec fn with(q: Asked, name: Text, v: Value) -> Asked {
+    Asked { elements: q.elements.insert(name, v), ..q }
 }
 
 /// What a query's text has at a place.
@@ -153,6 +167,31 @@ pub open spec fn column_of(name: Text) -> Text {
 /// What an event has there; "a field an event does not have is null".
 pub open spec fn read(q: Asked, name: Text) -> Value {
     one(column(Value::Map(q.row), column_of(name)))
+}
+
+/// What a hunt says of a column.
+pub open spec fn held(what: Option<What>) -> Option<Kind> {
+    match what {
+        Some(What::Number) => Some(Kind::Number),
+        Some(What::Text) => Some(Kind::Text),
+        Some(What::Bool) => Some(Kind::Bool),
+        Some(What::Time) => Some(Kind::Time),
+        None => None,
+    }
+}
+
+/// What a column that a command made has.
+pub open spec fn read_column(q: Asked, name: Text) -> Value {
+    one(column(Value::Map(q.row), name))
+}
+
+/// What the function of one element has at hand under a name.
+pub open spec fn element(q: Asked, name: Text) -> Value {
+    if q.elements.contains_key(name) {
+        q.elements[name]
+    } else {
+        Value::Missing
+    }
 }
 
 /// "* searches every field": every value of the event, those inside others too.
@@ -251,7 +290,16 @@ pub open spec fn kind_of_call(
         | Function::Log
         | Function::Pow
         | Function::Len
-        | Function::Number => Some(Kind::Number),
+        | Function::Number
+        | Function::Start
+        | Function::End
+        | Function::Span
+        | Function::Percent
+        | Function::Size
+        | Function::ListSum
+        | Function::ListMean
+        | Function::ListMin
+        | Function::ListMax => Some(Kind::Number),
         Function::Lower
         | Function::Upper
         | Function::Trim
@@ -259,6 +307,8 @@ pub open spec fn kind_of_call(
         | Function::TrimEnd
         | Function::Substr
         | Function::Replace
+        | Function::Join
+        | Function::ToJson
         | Function::Text => Some(Kind::Text),
         Function::Bool
         | Function::IsEmpty
@@ -268,6 +318,7 @@ pub open spec fn kind_of_call(
         | Function::IsIpv6
         | Function::InSubnet
         | Function::IsRfc1918
+        | Function::Has
         | Function::IsRfc4193 => Some(Kind::Bool),
         Function::Min | Function::Max => if args.len() == 2 {
             either(first, second)
@@ -279,7 +330,7 @@ pub open spec fn kind_of_call(
         } else {
             None
         },
-        Function::Located | Function::Computed | Function::Listed | Function::Unlisted => None,
+        _ => None,
     }
 }
 
@@ -314,6 +365,9 @@ pub open spec fn kind_of(of: Part) -> Option<Kind>
             },
         ),
         Says::Field(name) => catalogued(name@),
+        Says::Column(_, is) => held(is.what),
+        Says::Either(_, a, b) => either(kind_of(*a), kind_of(*b)),
+        Says::Over(Over::Any | Over::All, ..) => Some(Kind::Bool),
         Says::Literal(Literal::Text(_)) => Some(Kind::Text),
         Says::Literal(Literal::Number(_)) => Some(Kind::Number),
         Says::Literal(Literal::Bool(_)) => Some(Kind::Bool),
@@ -329,8 +383,18 @@ pub open spec fn maybe_nan(of: Part) -> bool
         Says::Minus(_) => true,
         Says::Math(..) => kind_of(of) != Some(Kind::Text),
         Says::Any(parts) => exists|i: int| 0 <= i < parts.len() && maybe_nan(#[trigger] parts[i]),
-        Says::Choose(_, a, b) => maybe_nan(*a) || maybe_nan(*b),
-        Says::Call(Function::Number, _, _) => true,
+        Says::Choose(_, a, b) | Says::Either(_, a, b) => maybe_nan(*a) || maybe_nan(*b),
+        // A command may have computed what a column has.
+        Says::Column(_, is) => is.what is None || is.what == Some(What::Number),
+        Says::Call(
+            Function::Number
+            | Function::ListSum
+            | Function::ListMean
+            | Function::ListMin
+            | Function::ListMax,
+            _,
+            _,
+        ) => true,
         Says::Call(Function::Min | Function::Max, _, args) => exists|i: int|
             0 <= i < args.len() && maybe_nan(#[trigger] args[i]),
         _ => false,
@@ -600,7 +664,7 @@ pub open spec fn in_one(q: Asked, v: Value, networks: Seq<Text>) -> bool {
 /// one that has not its arguments.
 pub open spec fn tested(q: Asked, f: Function, args: Seq<Part>, vs: Seq<Value>) -> Option<bool> {
     let v = vs[0];
-    if args.len() != (if f is InSubnet {
+    if args.len() != (if f is InSubnet || f is Has {
         2nat
     } else {
         1
@@ -639,6 +703,8 @@ pub open spec fn tested(q: Asked, f: Function, args: Seq<Part>, vs: Seq<Value>) 
                 ),
             ),
             Function::IsRfc4193 => Some(in_one(q, v, seq!["fc00::/7"@])),
+            // "Whether an element is equal, letter case as written."
+            Function::Has => Some(meets_one(q, means::Op::Eq, Case::Exact, v, listed(one(vs[1])))),
             _ => None,
         }
     }
@@ -679,6 +745,311 @@ pub open spec fn printed(q: Asked, v: Value) -> Value {
         Value::Str("null"@)
     } else {
         v
+    }
+}
+
+/// A part of a hundred: "100 * x / the sum".
+pub open spec fn percent(e: Env, vs: Seq<Value>) -> Value {
+    core(
+        e,
+        means::Function::Divide { result: means::Choice::Set(Quotient::Real) },
+        seq![core(e, means::Function::Multiply, seq![Value::Int(100), vs[0]]), vs[1]],
+    )
+}
+
+/// An edge of the query's time range, or how long it is, in units of so many
+/// nanoseconds: "in the unit given, else in nanoseconds".
+pub open spec fn edge(q: Asked, f: Function, args: Seq<Part>) -> Option<Value> {
+    let (start, end) = (time_or_missing(q.run.start), time_or_missing(q.run.end));
+    let unit = if args.len() == 0 {
+        Some(1int)
+    } else if args.len() == 1 {
+        match written_text(args[0]) {
+            Some(unit) => width_of(unit),
+            None => None,
+        }
+    } else {
+        None
+    };
+    match unit {
+        Some(unit) => Some(
+            core(
+                q.env,
+                means::Function::Cast {
+                    to: Type::Int,
+                    on_fail: means::Choice::Set(OnFail::Missing),
+                    unit: Some(unit),
+                    fraction: means::Choice::Set(Fraction::Cut),
+                },
+                seq![
+                    match f {
+                        Function::Start => start,
+                        Function::End => end,
+                        _ => core(q.env, means::Function::Subtract, seq![end, start]),
+                    },
+                ],
+            ),
+        ),
+        None => None,
+    }
+}
+
+/// Whether every element of a list is a number.
+pub open spec fn all_numbers(of: Seq<Value>) -> bool {
+    forall|i: int| 0 <= i < of.len() ==> #[trigger] of[i] is Int || of[i] is Real
+}
+
+/// "Over the numbers of the list, NaN where one is no number"; the sum of none is 0, and
+/// nothing is said of what is no list.
+pub open spec fn over_numbers(e: Env, f: Function, v: Value) -> Value {
+    let sum = core(e, means::Function::ListSum, seq![v]);
+    if !there(v) {
+        Value::Missing
+    } else if f is ListSum {
+        if listed(v).len() == 0 {
+            Value::Int(0)
+        } else {
+            or_nan(sum)
+        }
+    } else if f is ListMean {
+        or_nan(
+            core(
+                e,
+                means::Function::Divide { result: means::Choice::Set(Quotient::Real) },
+                seq![sum, core(e, means::Function::Size, seq![v])],
+            ),
+        )
+    } else if all_numbers(listed(v)) {
+        let end = if f is ListMin {
+            0
+        } else {
+            -1
+        };
+        or_nan(
+            core(
+                e,
+                means::Function::Get,
+                seq![core(e, means::Function::ListSort, seq![v]), Value::Int(end)],
+            ),
+        )
+    } else {
+        Value::Str("NaN"@)
+    }
+}
+
+/// `slice(from)` and `slice(from, to)`: the elements from the first to the second, which
+/// is not one of them. A module says it where both are counted from the start, or where
+/// only the first is given.
+pub open spec fn sliced(e: Env, args: Seq<Part>, v: Value) -> Option<Value> {
+    let of = |count: Seq<Value>, from: int| core(e, means::Function::Slice, seq![v, Value::Int(from)] + count);
+    if args.len() == 2 {
+        match written_int(args[1]) {
+            Some(from) => Some(of(Seq::empty(), from)),
+            None => None,
+        }
+    } else if args.len() == 3 {
+        match (written_int(args[1]), written_int(args[2])) {
+            (Some(from), Some(to)) if from >= 0 && to >= 0 => Some(
+                of(
+                    seq![
+                        Value::Int(
+                            if to < from {
+                                0
+                            } else {
+                                to - from
+                            },
+                        ),
+                    ],
+                    from,
+                ),
+            ),
+            _ => None,
+        }
+    } else {
+        None
+    }
+}
+
+/// How many groups a pattern has: its parentheses that a backslash does not escape and
+/// that are in no class, but for those that begin with `(?` and are no named group.
+pub open spec fn groups(pattern: Text, class: bool) -> nat
+    decreases pattern.len(),
+{
+    let at = |i: int| if i < pattern.len() { pattern[i] } else { ' ' };
+    if pattern.len() == 0 {
+        0
+    } else if pattern[0] == '\\' {
+        if pattern.len() == 1 { 0 } else { groups(pattern.skip(2), class) }
+    } else if pattern[0] == '[' {
+        groups(pattern.skip(1), true)
+    } else if pattern[0] == ']' {
+        groups(pattern.skip(1), false)
+    } else if pattern[0] == '(' && !class && (at(1) != '?' || at(2) == '<' && at(3) != '=' && at(3)
+        != '!' && pattern.len() > 3) {
+        1 + groups(pattern.skip(1), class)
+    } else {
+        groups(pattern.skip(1), class)
+    }
+}
+
+/// "Every match of a constant pattern, its first group where it has one, null where
+/// none": or, open, an empty array.
+pub open spec fn all_matches(q: Asked, exact: bool, args: Seq<Part>, v: Value) -> Option<Value> {
+    let most = if args.len() == 3 {
+        written_int(args[2])
+    } else {
+        None
+    };
+    if (args.len() == 2 || args.len() == 3 && most is Some && 0 < most->0 <= u32::MAX)
+        && written_text(args[1]) is Some {
+        let pattern = written_text(args[1])->0;
+        Some(
+            core(
+                q.env,
+                means::Function::Capture {
+                    pattern,
+                    flags: Seq::empty(),
+                    dialect: means::Choice::Set(Dialect::Java),
+                    case: means::Choice::Set(case_of(q, exact)),
+                    group: Some(
+                        means::CaptureGroup::Number(
+                            if groups(pattern, false) > 0 {
+                                1
+                            } else {
+                                0
+                            },
+                        ),
+                    ),
+                    no_match: means::Choice::Set(
+                        if other(q, "no-match"@) {
+                            NoMatch::Empty
+                        } else {
+                            NoMatch::Missing
+                        },
+                    ),
+                    all: means::Choice::Set(true),
+                    max: match most {
+                        Some(n) => Some(means::Choice::Set(n as nat)),
+                        None => None,
+                    },
+                },
+                seq![v],
+            ),
+        )
+    } else {
+        None
+    }
+}
+
+/// Whether a text splits as it is written: with no sign of a regular expression.
+pub open spec fn plain_between(of: Text) -> bool {
+    of.len() > 0 && forall|i: int|
+        0 <= i < of.len() ==> !(".*+?()[]{}|^$\\"@.contains(#[trigger] of[i]))
+}
+
+/// Whether a text has the letters a to z.
+pub uninterp spec fn has_letters(of: Text) -> bool;
+
+/// "split at a delimiter with no character of a regular expression; else a box": one
+/// whose letters may be of either case is a box too.
+pub open spec fn parted(q: Asked, exact: bool, args: Seq<Part>, v: Value) -> Option<Value> {
+    if args.len() != 2 && args.len() != 3 {
+        None
+    } else {
+        match written_text(args[1]) {
+            Some(between) if plain_between(between) && (exact || !has_letters(between)) => {
+                let all = core(q.env, means::Function::Split, seq![v, Value::Str(between)]);
+                if args.len() == 2 {
+                    Some(all)
+                } else {
+                    match written_int(args[2]) {
+                        Some(most) if most >= 0 => Some(
+                            core(
+                                q.env,
+                                means::Function::Slice,
+                                seq![all, Value::Int(0), Value::Int(most)],
+                            ),
+                        ),
+                        _ => None,
+                    }
+                }
+            },
+            _ => None,
+        }
+    }
+}
+
+/// What a function of an array gives, or one that makes an array.
+pub open spec fn of_array(q: Asked, f: Function, args: Seq<Part>, vs: Seq<Value>) -> Option<Value> {
+    let e = q.env;
+    let of = |f: means::Function, n: nat|
+        if args.len() == n {
+            Some(core(e, f, vs))
+        } else {
+            None
+        };
+    match f {
+        Function::Start | Function::End | Function::Span => edge(q, f, args),
+        Function::Percent => if args.len() == 2 {
+            Some(percent(e, vs))
+        } else {
+            None
+        },
+        // "The list of its literal values, none of them null; else a box."
+        Function::List => if forall|i: int|
+            0 <= i < args.len() ==> ((#[trigger] args[i]).says matches Says::Literal(of)
+                && written(of) is Some && !(of is Null)) {
+            Some(core(e, means::Function::List, vs))
+        } else {
+            None
+        },
+        Function::Size => of(means::Function::Size, 1),
+        Function::Distinct => of(means::Function::ListDistinct, 1),
+        Function::Sorted => of(means::Function::ListSort, 1),
+        Function::ListSum | Function::ListMean | Function::ListMin | Function::ListMax => if args.len()
+            == 1 {
+            Some(over_numbers(e, f, vs[0]))
+        } else {
+            None
+        },
+        Function::Get => of(means::Function::Get, 2),
+        Function::Concat => of(means::Function::ListConcat, 2),
+        // "The elements in both."
+        Function::Intersect => if args.len() == 2 {
+            Some(
+                if vs[0] is Missing {
+                    Value::Missing
+                } else {
+                    Value::List(
+                        chosen(
+                            listed(vs[0]),
+                            listed(vs[0]).map_values(
+                                |x: Value|
+                                    Value::Bool(
+                                        meets_one(q, means::Op::Eq, Case::Exact, x, listed(one(vs[1]))),
+                                    ),
+                            ),
+                        ),
+                    )
+                },
+            )
+        } else {
+            None
+        },
+        // "The elements joined, with , where no separator is given."
+        Function::Join => if args.len() == 1 {
+            Some(core(e, means::Function::Join, seq![vs[0], Value::Str(","@)]))
+        } else if args.len() == 2 && written_text(args[1]) is Some {
+            Some(core(e, means::Function::Join, vs))
+        } else {
+            None
+        },
+        Function::Slice => sliced(e, args, vs[0]),
+        Function::Matches(exact) => all_matches(q, exact, args, vs[0]),
+        Function::Split(exact) => parted(q, exact, args, vs[0]),
+        Function::FromJson => of(means::Function::ParseJson { on_fail: means::Choice::Set(OnFail::Missing) }, 1),
+        Function::ToJson => of(means::Function::ToJson, 1),
+        _ => None,
     }
 }
 
@@ -816,7 +1187,7 @@ pub open spec fn given(
             ),
             None => None,
         },
-        _ => None,
+        _ => of_array(q, f, args, vs),
     }
 }
 
@@ -857,7 +1228,15 @@ pub ghost struct Subject {
 
 /// The subject that an expression is.
 pub open spec fn subject(of: Part, v: Value) -> Subject {
-    Subject { v, kind: kind_of(of), own: of.says is Field }
+    Subject {
+        v,
+        kind: kind_of(of),
+        own: match of.says {
+            Says::Field(_) => true,
+            Says::Column(_, is) => is.own,
+            _ => false,
+        },
+    }
 }
 
 /// The time that a number of nanoseconds is.
@@ -1087,6 +1466,11 @@ pub open spec fn meets(
             },
             Says::Literal(of) => literal_meets(q, s, sign, seq![of], at),
             Says::Other(Form::Subquery) => unsaid_so(q, "subquery"@, at),
+            // "The field is one of the values of the column the query gives."
+            Says::Found(_) => match sign {
+                Sign::In(_) => value_meets(q, s, sign, None, v, at),
+                _ => unsaid_so(q, "subquery"@, at),
+            },
             _ => value_meets(q, s, sign, kind_of(*of), v, at),
         },
     }
@@ -1207,6 +1591,68 @@ pub open spec fn made(q: Asked, of: Part) -> Value
             keys@.map_values(|k: String| k@),
         ),
         Says::Field(name) => read(q, name@),
+        Says::Column(name, _) => read_column(q, name@),
+        Says::Element(name) => element(q, name@),
+        // "No page says": the one, or the other.
+        Says::Either(name, a, b) => if other(q, name@) {
+            computed(q.env, kind_of(*b), kept(q, *b))
+        } else {
+            computed(q.env, kind_of(*a), kept(q, *a))
+        },
+        // "The function of one element applied to each."
+        Says::Over(does, of, name, asked) => {
+            let v = computed(q.env, kind_of(*of), kept(q, *of));
+            let all = listed(v);
+            match does {
+                Over::Map => if v is Missing {
+                    Value::Missing
+                } else {
+                    Value::List(
+                        present(
+                            Seq::new(
+                                all.len(),
+                                |i: int|
+                                    computed(
+                                        q.env,
+                                        kind_of(*asked),
+                                        kept(with(q, name@, all[i]), *asked),
+                                    ),
+                            ),
+                        ),
+                    )
+                },
+                Over::Filter => if v is Missing {
+                    Value::Missing
+                } else {
+                    Value::List(
+                        chosen(
+                            all,
+                            Seq::new(
+                                all.len(),
+                                |i: int| Value::Bool(holds(with(q, name@, all[i]), *asked, false)),
+                            ),
+                        ),
+                    )
+                },
+                Over::Any => Value::Bool(
+                    exists|i: int|
+                        0 <= i < all.len() && holds(with(q, name@, #[trigger] all[i]), *asked, false),
+                ),
+                Over::All => Value::Bool(
+                    !(v is Missing) && forall|i: int|
+                        0 <= i < all.len() ==> holds(
+                            with(q, name@, #[trigger] all[i]),
+                            *asked,
+                            false,
+                        ),
+                ),
+            }
+        },
+        Says::Found(n) => if n < q.found.len() {
+            q.found[n as int]
+        } else {
+            Value::Missing
+        },
         Says::Literal(of) => match written(of) {
             Some(v) => v,
             None => unsaid(q, "number"@, at),

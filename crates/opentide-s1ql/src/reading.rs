@@ -74,8 +74,61 @@ pub enum Says {
     Shortcut,
     /// A name that SentinelOne refuses: between backticks, or with an index.
     Refused,
+    /// A column that a command of a hunt made, and what the commands say of it.
+    Column(String, Held),
+    /// What the function of one element (`func(x) -> x + 1`) calls its element.
+    Element(String),
+    /// Two readings of a form, by the name of what no page says: the first or the second.
+    Either(String, Box<Part>, Box<Part>),
+    /// `array_map(list, func(x) -> …)`: the list, what the element is called, and what
+    /// is asked of each.
+    Over(Over, Box<Part>, String, Box<Part>),
+    /// `(query | stage)` after `in`: the values of a column, which the hunt lists
+    /// (`hunt::Hunt::within`).
+    Found(usize),
     /// A form that a module does not say, by the name of its box.
     Other(Form),
+}
+
+/// What the commands of a hunt say of a column.
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Held {
+    /// What it holds, where it holds something.
+    pub what: Option<What>,
+    /// It is a copy of a field of the event, which a quoted number is converted for.
+    pub own: bool,
+}
+
+/// What a column holds.
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum What {
+    /// A number, or the text `NaN`.
+    Number,
+    /// A text.
+    Text,
+    /// True or false.
+    Bool,
+    /// A time.
+    Time,
+}
+
+/// What is asked of each element of an array.
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Over {
+    /// `map`: the list of what the function gives.
+    Map,
+    /// `filter`: the elements it is true of.
+    Filter,
+    /// `match_any`: whether it is true of one.
+    Any,
+    /// `match_all`: whether it is true of every one.
+    All,
 }
 
 /// A form that a module does not say.
@@ -166,6 +219,52 @@ pub enum Function {
     Bucket,
     /// What the geolocation database has for an address: `geo_ip_country(x)`.
     Located,
+    /// `querystart()`, `querystart(unit)`.
+    Start,
+    /// `queryend()`, `queryend(unit)`.
+    End,
+    /// `queryspan()`, `queryspan(unit)`.
+    Span,
+    /// `percent_of_total(x)`, `running_percent(x)`, with what a window gives of the
+    /// table: what part of a hundred the first is of the second.
+    Percent,
+    /// `array('a', 1)`.
+    List,
+    /// `len(list)`.
+    Size,
+    /// `distinct(list)`.
+    Distinct,
+    /// `sort(list)`.
+    Sorted,
+    /// `sum(list)`.
+    ListSum,
+    /// `mean(list)`.
+    ListMean,
+    /// `min(list)`.
+    ListMin,
+    /// `max(list)`.
+    ListMax,
+    /// `get(list, n)`.
+    Get,
+    /// `contains(list, x)`.
+    Has,
+    /// `concat(list, list)`.
+    Concat,
+    /// `intersect(list, list)`.
+    Intersect,
+    /// `to_string(list)`, `to_string(list, between)`.
+    Join,
+    /// `slice(list, from)`, `slice(list, from, to)`.
+    Slice,
+    /// `extract_matches(x, pattern)`, and with the most it gives. `true` where it
+    /// compares letter case as written.
+    Matches(bool),
+    /// `split(x, between)`, and with the most it gives. `true` as for `Matches`.
+    Split(bool),
+    /// `array_from_json(x)`.
+    FromJson,
+    /// `array_to_json(list)`.
+    ToJson,
     /// One that a module does not compute, and that its arguments alone decide.
     Computed,
     /// Another one of SentinelOne's.
@@ -263,13 +362,13 @@ pub fn read(of: &ast::Expr) -> Part {
 }
 
 /// Where a node is.
-fn spanned(node: &SyntaxNode) -> ByteSpan {
+pub(crate) fn spanned(node: &SyntaxNode) -> ByteSpan {
     let range = node.text_range();
     ByteSpan::new(usize::from(range.start()), usize::from(range.end()))
 }
 
 /// The expression inside any parentheses.
-fn strip(mut of: ast::Expr) -> ast::Expr {
+pub(crate) fn strip(mut of: ast::Expr) -> ast::Expr {
     while let ast::Expr::ParenExpr(paren) = &of {
         let Some(inner) = paren.expr() else { break };
         of = inner;

@@ -109,6 +109,7 @@ impl Lower<'_> {
                     s: &self.session,
                     query: self.query,
                     language: "powerquery",
+                    found: &[],
                 };
                 rule.holds(&part, true)
             } else {
