@@ -153,13 +153,8 @@ pub proof fn lemma_within_product(p: Point, r: real, q: Point, t: real)
 {
     let (a, b, c, d) = (p.across, p.up, q.across, q.up);
     let (s, u) = (square(p), square(q));
-    assert(square(product(p, q)) == s * u) by (nonlinear_arith)
-        requires
-            s == a * a + b * b,
-            u == c * c + d * d,
-            square(product(p, q)) == (a * c - b * d) * (a * c - b * d) + (a * d + b * c) * (a * d + b
-                * c),
-    ;
+    lemma_square_product(a, b, c, d);
+    assert(square(product(p, q)) == s * u);
     assert(s >= 0real && u >= 0real) by (nonlinear_arith)
         requires
             s == a * a + b * b,
@@ -183,6 +178,67 @@ pub proof fn lemma_within_product(p: Point, r: real, q: Point, t: real)
     ;
 }
 
+/// A product with a sum or a difference of products, term by term.
+proof fn lemma_terms(a: real, p: real, e: real, q: real, f: real)
+    ensures
+        a * (p * e + q * f) == (a * p) * e + (a * q) * f,
+        a * (p * e - q * f) == (a * p) * e - (a * q) * f,
+        (p * e + q * f) * a == p * (e * a) + q * (f * a),
+        (p * e - q * f) * a == p * (e * a) - q * (f * a),
+{
+    let (x, y) = (p * e, q * f);
+    assert(a * (x + y) == a * x + a * y && a * (x - y) == a * x - a * y) by (nonlinear_arith);
+    assert((x + y) * a == x * a + y * a && (x - y) * a == x * a - y * a) by (nonlinear_arith);
+    assert(a * (p * e) == (a * p) * e) by (nonlinear_arith);
+    assert(a * (q * f) == (a * q) * f) by (nonlinear_arith);
+    assert((p * e) * a == p * (e * a)) by (nonlinear_arith);
+    assert((q * f) * a == q * (f * a)) by (nonlinear_arith);
+}
+
+/// The square of a product's distance: `(ac - bd)^2 + (ad + bc)^2`.
+proof fn lemma_square_product(a: real, b: real, c: real, d: real)
+    ensures
+        (a * c - b * d) * (a * c - b * d) + (a * d + b * c) * (a * d + b * c) == (a * a + b * b) * (
+        c * c + d * d),
+{
+    let (x, y, z, w) = (a * c, b * d, a * d, b * c);
+    assert((x - y) * (x - y) == x * x - 2real * (x * y) + y * y) by (nonlinear_arith);
+    assert((z + w) * (z + w) == z * z + 2real * (z * w) + w * w) by (nonlinear_arith);
+    assert(x * y == z * w) by (nonlinear_arith)
+        requires
+            x == a * c,
+            y == b * d,
+            z == a * d,
+            w == b * c,
+    ;
+    let (aa, bb, cc, dd) = (a * a, b * b, c * c, d * d);
+    assert(x * x == aa * cc) by (nonlinear_arith)
+        requires
+            x == a * c,
+            aa == a * a,
+            cc == c * c,
+    ;
+    assert(y * y == bb * dd) by (nonlinear_arith)
+        requires
+            y == b * d,
+            bb == b * b,
+            dd == d * d,
+    ;
+    assert(z * z == aa * dd) by (nonlinear_arith)
+        requires
+            z == a * d,
+            aa == a * a,
+            dd == d * d,
+    ;
+    assert(w * w == bb * cc) by (nonlinear_arith)
+        requires
+            w == b * c,
+            bb == b * b,
+            cc == c * c,
+    ;
+    assert((aa + bb) * (cc + dd) == aa * cc + aa * dd + bb * cc + bb * dd) by (nonlinear_arith);
+}
+
 // --- Powers of points --------------------------------------------------------
 /// Products of points can be put together in any order.
 pub proof fn lemma_together(p: Point, q: Point, r: Point)
@@ -191,9 +247,14 @@ pub proof fn lemma_together(p: Point, q: Point, r: Point)
         product(p, q) == product(q, p),
 {
     let (a, b, c, d, e, f) = (p.across, p.up, q.across, q.up, r.across, r.up);
-    assert(a * (c * e - d * f) - b * (c * f + d * e) == (a * c - b * d) * e - (a * d + b * c) * f)
+    lemma_terms(a, c, e, d, f);
+    lemma_terms(b, c, f, d, e);
+    lemma_terms(a, c, f, d, e);
+    lemma_terms(b, c, e, d, f);
+    let (ac, bd, ad, bc) = (a * c, b * d, a * d, b * c);
+    assert((ac - bd) * e == ac * e - bd * e && (ad + bc) * f == ad * f + bc * f)
         by (nonlinear_arith);
-    assert(a * (c * f + d * e) + b * (c * e - d * f) == (a * c - b * d) * f + (a * d + b * c) * e)
+    assert((ac - bd) * f == ac * f - bd * f && (ad + bc) * e == ad * e + bc * e)
         by (nonlinear_arith);
     assert(a * c == c * a && b * d == d * b && a * d == d * a && b * c == c * b)
         by (nonlinear_arith);
@@ -260,6 +321,15 @@ pub proof fn lemma_repeated_mirrored(p: Point, n: nat)
     }
 }
 
+/// How a product changes with its factors.
+proof fn lemma_changed(a: real, e: real, c: real, g: real)
+    ensures
+        a * e - c * g == a * (e - g) + (a - c) * g,
+{
+    assert(a * (e - g) == a * e - a * g) by (nonlinear_arith);
+    assert((a - c) * g == a * g - c * g) by (nonlinear_arith);
+}
+
 /// Powers of two points that are near each other.
 pub proof fn lemma_repeated_near(p: Point, q: Point, far: real, apart: real, n: nat)
     requires
@@ -294,10 +364,10 @@ pub proof fn lemma_repeated_near(p: Point, q: Point, far: real, apart: real, n: 
         );
         let (a, b, c, d) = (p.across, p.up, q.across, q.up);
         let (e, f, g, h) = (r.across, r.up, s.across, s.up);
-        assert(a * e - b * f - (c * g - d * h) == (a * (e - g) - b * (f - h)) + ((a - c) * g - (b
-            - d) * h)) by (nonlinear_arith);
-        assert(a * f + b * e - (c * h + d * g) == (a * (f - h) + b * (e - g)) + ((a - c) * h + (b
-            - d) * g)) by (nonlinear_arith);
+        lemma_changed(a, e, c, g);
+        lemma_changed(b, f, d, h);
+        lemma_changed(a, f, c, h);
+        lemma_changed(b, e, d, g);
         assert(less(product(p, r), product(q, s)) == plus(
             product(p, less(r, s)),
             product(less(p, q), s),
@@ -356,9 +426,15 @@ proof fn lemma_share(x: real, k: nat)
     ;
     lemma_quotient(xx, n);
     lemma_quotient(xx, d);
-    lemma_equal(x / n, 2real * (x / d), n);
-    lemma_equal(x / d, (x / 2real) / n, d);
-    lemma_equal(xx / n, 2real * (xx / d), n);
+    let (y, z, w) = (x / d, (x / 2real) / n, xx / d);
+    assert((2real * y) * n == y * d && z * d == 2real * (z * n) && (2real * w) * n == w * d)
+        by (nonlinear_arith)
+        requires
+            d == 2real * n,
+    ;
+    lemma_equal(x / n, 2real * y, n);
+    lemma_equal(y, z, d);
+    lemma_equal(xx / n, 2real * w, n);
     assert(xx / n >= 0real) by (nonlinear_arith)
         requires
             (xx / n) * n == xx,
