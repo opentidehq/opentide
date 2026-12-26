@@ -174,6 +174,10 @@ impl<'q> Session<'q> {
     /// What the query writes at a place.
     #[must_use]
     #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            r@ == written_at(self.read_text(), at),
+    )]
     pub fn written(&self, at: ByteSpan) -> &'q str {
         self.text.get(at.start..at.end).unwrap_or_default()
     }
@@ -510,6 +514,11 @@ impl Session<'_> {
     #[rustfmt::skip]
     verus! {
 
+/// The query it lowers.
+pub closed spec fn read_text(self) -> Seq<char> {
+    self.text@
+}
+
 /// What it left out so far.
 pub closed spec fn set_aside(self) -> Seq<LeftOut> {
     self.left_out@
@@ -810,6 +819,9 @@ verus! {
 pub struct ExAlert(Alert);
 
 /// Whether one of some plans has a name.
+/// What a query writes at a place.
+pub uninterp spec fn written_at(query: Seq<char>, at: ByteSpan) -> Seq<char>;
+
 pub open spec fn is_named(plans: Seq<(Seq<char>, formal::Json)>, name: Seq<char>) -> bool {
     exists|i: int| 0 <= i < plans.len() && (#[trigger] plans[i]).0 == name
 }

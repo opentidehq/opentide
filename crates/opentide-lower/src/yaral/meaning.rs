@@ -658,6 +658,10 @@ pub ghost struct Asked {
     pub search: bool,
     /// What the query reads.
     pub read: spec_fn(Read) -> Value,
+    /// What a box cannot be told of, as there is no column for it where it is
+    /// asked: a variable or a field that reads no column there, and the count of
+    /// a table's rows that have no id. Nothing is said of a box that reads one.
+    pub unread: spec_fn(Read) -> bool,
     /// The type of a variable or of a data table's column.
     pub sort: spec_fn(Read) -> Sort,
     /// The rows of the profile's functions.
@@ -670,7 +674,9 @@ pub ghost struct Asked {
 }
 
 /// The text the query writes at a place.
-pub uninterp spec fn source_at(text: Text, at: ByteSpan) -> Text;
+pub open spec fn source_at(text: Text, at: ByteSpan) -> Text {
+    crate::session::written_at(text, at)
+}
 
 /// What the module's semantics calls the time zone a query writes: a name of the
 /// IANA database, or an offset `(+|-)H[H][:M[M]]`; none where it is neither.
@@ -1434,9 +1440,11 @@ pub open spec fn plain_call(q: Asked, c: Call) -> bool {
 pub open spec fn reads_its_own(q: Asked, part: Part) -> bool {
     match part.is {
         Kind::Word(_) | Kind::List(_) | Kind::In(..) | Kind::Each(..) => false,
-        Kind::Deep(..) | Kind::Write(_) | Kind::Bound(_) => false,
-        Kind::Broken(of) => of@.len() == 0,
-        Kind::Field(p) => !unnamed(q, p),
+        Kind::Deep(..) | Kind::Write(_) | Kind::Bound(_) | Kind::Broken(_) => false,
+        Kind::Field(p) => !unnamed(q, p) && !(q.unread)(Read::Field(path_of(p))),
+        Kind::Column(t, c) => !(q.unread)(Read::Column(t@, c@)),
+        Kind::Variable(n) => !(q.unread)(Read::Variable(n@)),
+        Kind::Count(n) => !(q.unread)(Read::Count(n@)),
         Kind::Call(c) => plain_call(q, c),
         _ => true,
     }
@@ -2591,10 +2599,12 @@ pub open spec fn spoken(q: Asked, part: Part, depth: nat, test: bool) -> bool
             } else {
                 steady(q, part)
             },
-            Kind::Field(p) => !unnamed(q, p),
+            Kind::Field(p) => !unnamed(q, p) && !(q.unread)(Read::Field(path_of(p))),
+            Kind::Column(t, c) => !(q.unread)(Read::Column(t@, c@)),
+            Kind::Variable(n) => !(q.unread)(Read::Variable(n@)),
             Kind::Text(_) | Kind::Regex(_) | Kind::Int(_) | Kind::Real(_) => true,
             Kind::Duration(_) | Kind::Bool(_) | Kind::Bound(_) => true,
-            Kind::Column(..) | Kind::Variable(_) | Kind::Count(_) => true,
+            Kind::Count(_) => true,
             _ => steady(q, part),
         }
     }

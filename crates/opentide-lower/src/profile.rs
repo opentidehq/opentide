@@ -263,6 +263,29 @@ impl Profile {
     pub fn language(&self) -> &str {
         &self.language
     }
+
+    #[rustfmt::skip]
+    verus! {
+
+/// The row that a profile has for an entry of a catalogue.
+pub uninterp spec fn row_at(self, of: Seq<char>, name: Seq<char>) -> Option<Row>;
+
+} // verus!
+
+    /// The row of an entry of a catalogue.
+    #[must_use]
+    // unproved(library): the rows are in a `HashMap` of pairs of texts
+    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            match r {
+                Some(row) => self.row_at(of@, name@) == Some(*row),
+                None => self.row_at(of@, name@) is None,
+            },
+    )]
+    pub fn row(&self, of: &str, name: &str) -> Option<&Row> {
+        self.rows.get(&(of.to_owned(), name.to_owned()))
+    }
 }
 
 impl Profile {
@@ -312,12 +335,6 @@ impl Profile {
             }
         }
         profile.ok_or_else(|| Wrong("no text".to_owned()))
-    }
-
-    /// The row of an entry of a catalogue.
-    #[must_use]
-    pub fn row(&self, of: &str, name: &str) -> Option<&Row> {
-        self.rows.get(&(of.to_owned(), name.to_owned()))
     }
 
     /// Every row, with what it is of.
@@ -497,5 +514,18 @@ pub fn unnamed_open(profile: &Profile, of: &Json) -> Option<String> {
             .iter()
             .find_map(|(_, item)| unnamed_open(profile, item)),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_row_is_found_by_its_catalogue_and_name() {
+        let yaral = crate::yaral::profile().unwrap();
+        assert!(yaral.row("function", "re.regex").is_some());
+        assert!(yaral.row("function", "no.such").is_none());
+        assert!(yaral.row("no-catalogue", "re.regex").is_none());
     }
 }

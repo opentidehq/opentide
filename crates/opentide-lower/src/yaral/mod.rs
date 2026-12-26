@@ -25,6 +25,7 @@ mod plans;
 mod query;
 mod setup;
 mod shape;
+mod stands;
 mod tail;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -62,6 +63,8 @@ pub fn profile() -> Result<&'static Profile, &'static Wrong> {
 }
 
 /// Where the parts of an expression are read from.
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Ctx {
     /// Below the joins, on one input.
@@ -124,6 +127,36 @@ pub(super) struct Lowering<'a, 'q> {
     quantified: Option<(ByteSpan, Term)>,
 }
 
+#[verus_verify]
+impl Lowering<'_, '_> {
+    /// The input of an event variable, a table (`%name`) or `""`, the bare
+    /// fields.
+    #[verus_spec(r =>
+        ensures
+            match r {
+                Some(i) => i < self.inputs@.len() && self.inputs@[i as int].var@ == name@,
+                None => forall|i: int|
+                    0 <= i < self.inputs@.len() ==> (#[trigger] self.inputs@[i]).var@ != name@,
+            },
+    )]
+    fn input_named(&self, name: &str) -> Option<usize> {
+        let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= self.inputs@.len(),
+                forall|k: int| 0 <= k < i ==> (#[trigger] self.inputs@[k]).var@ != name@,
+            decreases self.inputs@.len() - i,
+        ))]
+        while i < self.inputs.len() {
+            if self.inputs[i].var.as_str() == name {
+                return Some(i);
+            }
+            i += 1;
+        }
+        None
+    }
+}
+
 impl<'a, 'q> Lowering<'a, 'q> {
     fn new(
         session: &'a mut Session<'q>,
@@ -149,12 +182,6 @@ impl<'a, 'q> Lowering<'a, 'q> {
             counts: Vec::new(),
             quantified: None,
         }
-    }
-
-    /// The input of an event variable, a table (`%name`) or `""`, the bare
-    /// fields.
-    pub(super) fn input_named(&self, name: &str) -> Option<usize> {
-        self.inputs.iter().position(|i| i.var == name)
     }
 }
 
