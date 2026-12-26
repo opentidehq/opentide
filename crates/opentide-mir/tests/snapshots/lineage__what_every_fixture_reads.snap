@@ -152,6 +152,9 @@ alert-window-closed
 alerts-of-a-rule
   reads alerts:spray: every column
   decides alerts:spray: no column
+angles
+  reads events: no column
+  decides events: no column
 any-value-of-the-row
   reads events: every column, the whole row
   decides events: no column, the whole row
@@ -413,6 +416,9 @@ path
 path-into-a-map
   reads events: l l.id r r.action r.b r.b.c r.x r.x.y
   decides events: l l.id r r.action r.b r.b.c r.x r.x.y
+powers
+  reads events: no column
+  decides events: no column
 present
   reads events: every column
   decides events: user
@@ -455,6 +461,9 @@ regex-replace-empty-matches
 regex-whole
   reads events: every column
   decides events: f
+roots-and-logarithms
+  reads events: no column
+  decides events: no column
 scalar
   reads events: every column
   decides events: n
@@ -548,6 +557,9 @@ source-pattern
 stdev-of-one
   reads events: n
   decides events: n
+stdev-rounded-once
+  reads events: n w
+  decides events: n w
 sum-of-times
   reads events: $time
   decides events: $time

@@ -2,5 +2,7 @@
 source: crates/opentide-mir/tests/evaluated.rs
 expression: "said.join(\"\\n\")"
 ---
-aggregates rows: lacks RealFunction
-functions-bits-and-lists rows: lacks RealFunction
+angles rows: lacks budget
+functions-bits-and-lists rows: lacks budget
+powers rows: lacks budget
+roots-and-logarithms rows: lacks budget
