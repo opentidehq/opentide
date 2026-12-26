@@ -200,10 +200,11 @@ pub(crate) fn is_past(text: &str) -> bool {
     let s = s.as_slice();
     let (all, many, at) = mantissa(s);
     let power = exponent(s, at);
-    let most: u64 = if s[0] == '-' {
-        0x8000_0000_0000_0000
+    // The first whole number that is.
+    let first: u64 = if s[0] == '-' {
+        0x8000_0000_0000_0001
     } else {
-        0x7fff_ffff_ffff_ffff
+        0x8000_0000_0000_0000
     };
     // Where the point stands, counted from the first digit.
     let point = all.len() as i128 - many as i128 + power;
@@ -213,14 +214,14 @@ pub(crate) fn is_past(text: &str) -> bool {
         lemma_nineteen_places();
         lemma_digits_bound(all@);
         if exact > u64::MAX && power == u64::MAX + 1 {
-            lemma_far_up(v, exact - many, most as nat);
-            lemma_far_up(v, power - many, most as nat);
+            lemma_far_up(v, exact - many, first as nat);
+            lemma_far_up(v, power - many, first as nat);
         } else if exact < -u64::MAX && power == -(u64::MAX + 1) {
-            lemma_far_down(v, all@.len(), exact - many, most as nat);
-            lemma_far_down(v, all@.len(), power - many, most as nat);
+            lemma_far_down(v, all@.len(), exact - many, first as nat);
+            lemma_far_down(v, all@.len(), power - many, first as nat);
         }
     }
-    passes(all.as_slice(), point, most)
+    passes(all.as_slice(), point, first)
 }
 
 /// The digits of a number, how many of them stand behind its point, and where
@@ -323,16 +324,16 @@ fn push_part(out: &mut Vec<char>, s: &[char], from: usize, to: usize) {
 }
 
 /// Whether the number that some digits write, with the point at a place counted
-/// from the first of them, is past the most.
+/// from the first of them, is this one or past it.
 #[verus_spec(r =>
     requires
         forall|i: int| 0 <= i < all@.len() ==> '0' <= #[trigger] all@[i] <= '9',
         -0x1_0000_0000_0000_0000_0000 <= point <= 0x1_0000_0000_0000_0000_0000,
-        1_000_000_000_000_000_000 <= most < 10_000_000_000_000_000_000,
+        1_000_000_000_000_000_000 <= first < 10_000_000_000_000_000_000,
     ensures
-        r == past(digits_value(all@), point - all@.len(), most as nat),
+        r == past(digits_value(all@), point - all@.len(), first as nat),
 )]
-fn passes(all: &[char], point: i128, most: u64) -> bool {
+fn passes(all: &[char], point: i128, first: u64) -> bool {
     let mut at: usize = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
@@ -357,35 +358,25 @@ fn passes(all: &[char], point: i128, most: u64) -> bool {
             if shift >= 0 {
                 let p = ten_to(shift as nat);
                 assert(0 * p == 0) by (nonlinear_arith);
+            } else {
+                lemma_grows(0, (-shift) as nat);
+                let p = ten_to((-shift) as nat);
+                assert(first * p >= p) by (nonlinear_arith)
+                    requires
+                        first >= 1,
+                ;
             }
         }
         return false;
     }
     let places = point - at as i128;
-    proof! { lemma_places(rest, point - all@.len(), most as nat); }
+    proof! { lemma_places(rest, point - all@.len(), first as nat); }
     if places != 19 {
         return places > 19;
     }
     let head = first_nineteen(all, at);
-    proof! { lemma_at_nineteen(rest, most as nat); }
-    if head != most {
-        return head > most;
-    }
-    if all.len() - at <= 19 {
-        return false;
-    }
-    let none = zeros(all, at + 19);
-    proof! {
-        if !none {
-            let i = choose|i: int| at + 19 <= i < all@.len() && all@[i] != '0';
-            assert(rest[i - at] != '0');
-        } else {
-            assert forall|i: int| 19 <= i < rest.len() implies #[trigger] rest[i] == '0' by {
-                assert(all@[i + at] == '0');
-            }
-        }
-    }
-    !none
+    proof! { lemma_at_nineteen(rest, first as nat); }
+    head >= first
 }
 
 /// The number that the first nineteen digits from a place write, with zeros for
@@ -550,20 +541,22 @@ pub closed spec fn decimal_parts(text: Text) -> (Text, nat, int) {
 }
 
 /// Whether a number is past those of 64 bits, by what its digits write and not by the
-/// double nearest to it: measured, `9223372036854775807.5` is "out of range".
+/// double nearest to it. Its fraction is cut: measured, `9223372036854775807.5` is within
+/// them and `9223372036854775808` "out of range".
 pub closed spec fn past_all(text: Text) -> bool {
     is_number(text) && {
         let (digits, many, power) = decimal_parts(text);
-        let most: int = if text[0] == '-' {
-            0x8000_0000_0000_0000
+        // The first whole number that is.
+        let first: int = if text[0] == '-' {
+            0x8000_0000_0000_0001
         } else {
-            0x7fff_ffff_ffff_ffff
+            0x8000_0000_0000_0000
         };
         let shift = power - many;
         if shift >= 0 {
-            digits_value(digits) * ten_to(shift as nat) > most
+            digits_value(digits) * ten_to(shift as nat) >= first
         } else {
-            digits_value(digits) > most * ten_to((-shift) as nat)
+            digits_value(digits) >= first * ten_to((-shift) as nat)
         }
     }
 }
@@ -640,12 +633,12 @@ proof fn lemma_parts(s: Text, from: int, end: int, at: int)
     });
 }
 
-/// Whether a value, moved by so many places, is past the most.
-spec fn past(value: nat, places: int, most: nat) -> bool {
+/// Whether a value, moved by so many places, is this one or past it.
+spec fn past(value: nat, places: int, first: nat) -> bool {
     if places >= 0 {
-        value * ten_to(places as nat) > most
+        value * ten_to(places as nat) >= first
     } else {
-        value > most * ten_to((-places) as nat)
+        value >= first * ten_to((-places) as nat)
     }
 }
 
@@ -779,12 +772,12 @@ proof fn lemma_long(s: Text)
 }
 
 /// Moved nineteen places or more, any value but 0 is past.
-proof fn lemma_far_up(value: nat, places: int, most: nat)
+proof fn lemma_far_up(value: nat, places: int, first: nat)
     requires
         places >= 19,
-        most < ten_to(19),
+        1 <= first < ten_to(19),
     ensures
-        past(value, places, most) == (value > 0),
+        past(value, places, first) == (value > 0),
 {
     lemma_grows(19, places as nat);
     let p = ten_to(places as nat);
@@ -793,34 +786,34 @@ proof fn lemma_far_up(value: nat, places: int, most: nat)
 }
 
 /// Moved back past all its digits, a value is not past.
-proof fn lemma_far_down(value: nat, long: nat, places: int, most: nat)
+proof fn lemma_far_down(value: nat, long: nat, places: int, first: nat)
     requires
         value < ten_to(long),
         -places >= long,
         places < 0,
-        most >= 1,
+        first >= 1,
     ensures
-        !past(value, places, most),
+        !past(value, places, first),
 {
     lemma_grows(long, (-places) as nat);
     let p = ten_to((-places) as nat);
-    assert(most * p >= p) by (nonlinear_arith)
+    assert(first * p >= p) by (nonlinear_arith)
         requires
-            most >= 1,
+            first >= 1,
     ;
 }
 
 /// Where the point stands after fewer than nineteen digits the number is not
 /// past, and after more it is.
-proof fn lemma_places(digits: Text, places: int, most: nat)
+proof fn lemma_places(digits: Text, places: int, first: nat)
     requires
         digits.len() > 0,
         digits[0] != '0',
         forall|i: int| 0 <= i < digits.len() ==> '0' <= #[trigger] digits[i] <= '9',
-        ten_to(18) <= most < ten_to(19),
+        ten_to(18) <= first < ten_to(19),
     ensures
-        digits.len() + places < 19 ==> !past(digits_value(digits), places, most),
-        digits.len() + places > 19 ==> past(digits_value(digits), places, most),
+        digits.len() + places < 19 ==> !past(digits_value(digits), places, first),
+        digits.len() + places > 19 ==> past(digits_value(digits), places, first),
 {
     let (value, long) = (digits_value(digits), digits.len());
     let point = long + places;
@@ -834,9 +827,10 @@ proof fn lemma_places(digits: Text, places: int, most: nat)
             lemma_times(long, places as nat);
             lemma_grows(point as nat, 18);
             let top = ten_to(long);
-            assert(value * p <= top * p) by (nonlinear_arith)
+            assert(value * p < top * p) by (nonlinear_arith)
                 requires
                     value < top,
+                    p >= 1,
             ;
         } else if point > 19 {
             lemma_times((long - 1) as nat, places as nat);
@@ -855,36 +849,31 @@ proof fn lemma_places(digits: Text, places: int, most: nat)
             lemma_times(18, back);
             lemma_grows(long, 18 + back);
             let low = ten_to(18);
-            assert(most * p >= low * p) by (nonlinear_arith)
+            assert(first * p >= low * p) by (nonlinear_arith)
                 requires
-                    most >= low,
+                    first >= low,
             ;
         } else if point > 19 {
             lemma_times(19, back);
             lemma_grows(19 + back, (long - 1) as nat);
             let top = ten_to(19);
-            assert(most * p < top * p) by (nonlinear_arith)
+            assert(first * p < top * p) by (nonlinear_arith)
                 requires
-                    most < top,
+                    first < top,
                     p >= 1,
             ;
         }
     }
 }
 
-/// With the point after the nineteenth place, those nineteen decide, and at the
-/// most itself whether a later digit is not 0.
-proof fn lemma_at_nineteen(digits: Text, most: nat)
+/// Where the point stands after nineteen digits, those say whether the number is past.
+proof fn lemma_at_nineteen(digits: Text, first: nat)
     requires
         digits.len() > 0,
         forall|i: int| 0 <= i < digits.len() ==> '0' <= #[trigger] digits[i] <= '9',
     ensures
-        ({
-            let head = digits_value(nineteen(digits));
-            let later = exists|i: int| 19 <= i < digits.len() && #[trigger] digits[i] != '0';
-            past(digits_value(digits), 19 - digits.len(), most) == (head > most || (head == most
-                && later))
-        }),
+        past(digits_value(digits), 19 - digits.len(), first) == (digits_value(nineteen(digits))
+            >= first),
 {
     let head = digits_value(nineteen(digits));
     let long = digits.len();
@@ -899,39 +888,10 @@ proof fn lemma_at_nineteen(digits: Text, most: nat)
         assert(front + tail =~= digits);
         lemma_joined(front, tail);
         lemma_digits_bound(tail);
-        let (rest, p) = (digits_value(tail), ten_to(tail.len()));
-        assert(head > most ==> head * p >= most * p + p) by (nonlinear_arith);
-        assert(head < most ==> head * p + p <= most * p) by (nonlinear_arith);
-        if exists|i: int| 19 <= i < long && #[trigger] digits[i] != '0' {
-            let i = choose|i: int| 19 <= i < long && #[trigger] digits[i] != '0';
-            lemma_some(tail, i - 19);
-        } else {
-            assert forall|i: int| 0 <= i < tail.len() implies #[trigger] tail[i] == '0' by {
-                assert(digits[i + 19] == '0');
-            }
-            lemma_zeros(tail);
-        }
+        let p = ten_to(tail.len());
+        assert(head >= first ==> head * p >= first * p) by (nonlinear_arith);
+        assert(head < first ==> head * p + p <= first * p) by (nonlinear_arith);
     }
-}
-
-/// Digits with one that is not 0 write more than 0.
-proof fn lemma_some(s: Text, at: int)
-    requires
-        0 <= at < s.len(),
-        s[at] != '0',
-        forall|i: int| 0 <= i < s.len() ==> '0' <= #[trigger] s[i] <= '9',
-    ensures
-        digits_value(s) > 0,
-{
-    let (front, tail) = (s.take(at), s.skip(at));
-    assert(front + tail =~= s);
-    lemma_joined(front, tail);
-    assert forall|i: int| 0 <= i < tail.len() implies '0' <= #[trigger] tail[i] <= '9' by {
-        assert(tail[i] == s[at + i]);
-    }
-    assert(tail[0] == s[at]);
-    lemma_least(tail);
-    lemma_grows(0, (tail.len() - 1) as nat);
 }
 
 } // verus!
@@ -1028,12 +988,10 @@ mod tests {
     fn past_64_bits() {
         let past = [
             "9223372036854775808",
+            "9223372036854775808.5",
+            "92233720368547758080e-1",
             "+9223372036854775808",
-            "9223372036854775807.5",
-            "9223372036854775807.0000000001",
-            "-9223372036854775808.5",
             "-9223372036854775809",
-            "92233720368547758070001e-4",
             "10000000000000000000",
             "1.5e300",
             "0.1e20",
@@ -1049,6 +1007,12 @@ mod tests {
         let within = [
             "9223372036854775807",
             "9223372036854775807.0",
+            // The fraction is cut.
+            "9223372036854775807.5",
+            "9223372036854775807.0000000001",
+            "-9223372036854775808.5",
+            "92233720368547758070001e-4",
+            "9223372036854775807.99999999999",
             "0009223372036854775807",
             "-9223372036854775808",
             "-9223372036854775808.0",

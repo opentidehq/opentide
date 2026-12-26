@@ -85,7 +85,39 @@ pub(crate) fn as_own(text: &str) -> String {
             }
         }
     }
-    text.to_owned()
+    let s = characters(text);
+    let at = place_of(s.as_slice(), '/');
+    if s.len() - at < 2 {
+        return text.to_owned();
+    }
+    let from = if s[at + 1] == '+' { at + 2 } else { at + 1 };
+    let mut own = part(s.as_slice(), 0, at + 1);
+    own.push_str(&part(s.as_slice(), after_zeros(s.as_slice(), from), s.len()));
+    own
+}
+
+/// Where a number goes on after the zeros it begins with.
+#[verus_spec(r =>
+    requires
+        from <= s@.len(),
+    ensures
+        from <= r <= s@.len(),
+        without_zeros(s@.skip(from as int)) == s@.subrange(r as int, s@.len() as int),
+)]
+fn after_zeros(s: &[char], from: usize) -> usize {
+    let mut at = from;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            from <= at <= s@.len(),
+            without_zeros(s@.skip(from as int)) == without_zeros(s@.skip(at as int)),
+        decreases s@.len() - at,
+    ))]
+    while s.len() - at > 1 && s[at] == '0' {
+        proof! { assert(s@.skip(at as int).skip(1) =~= s@.skip(at + 1)); }
+        at += 1;
+    }
+    proof! { assert(s@.skip(at as int) =~= s@.subrange(at as int, s@.len() as int)); }
+    at
 }
 
 /// Whether a text is a network that is odd, as `odd` says.
@@ -249,11 +281,34 @@ pub closed spec fn odd_address(text: Text) -> bool {
     odd(text) && read_address(text.take(place(text, '/') as int)) is Some
 }
 
-/// How an address or a network of one kind is written: one of IPv4 as such.
+/// A number without the zeros it begins with; its last digit stays.
+pub open spec fn without_zeros(digits: Text) -> Text
+    decreases digits.len(),
+{
+    if digits.len() > 1 && digits[0] == '0' {
+        without_zeros(digits.skip(1))
+    } else {
+        digits
+    }
+}
+
+/// How an address or a network of one kind is written: an address of IPv4 as such, and the
+/// length of a network without the `+` and the zeros before it: measured, `10.0.0.0/08` and
+/// `10.0.0.0/+8` are `10.0.0.0/8`.
 pub closed spec fn own_address(text: Text) -> Text {
+    let at = place(text, '/');
     match read_address(text) {
         Some((true, n)) if is_mapped(n) => ip_text(false, n % 0x1_0000_0000),
-        _ => text,
+        _ => if at + 1 < text.len() {
+            let plus: int = if text[at as int + 1] == '+' {
+                1
+            } else {
+                0
+            };
+            text.take(at as int + 1) + without_zeros(text.skip(at as int + 1 + plus))
+        } else {
+            text
+        },
     }
 }
 
@@ -464,6 +519,16 @@ mod tests {
             ("::fffe:10.0.0.1", "::fffe:10.0.0.1"),
             ("::ffff:10.0.0.0/104", "::ffff:10.0.0.0/104"),
             ("FE80::1", "FE80::1"),
+            ("10.0.0.0/08", "10.0.0.0/8"),
+            ("10.0.0.0/+8", "10.0.0.0/8"),
+            ("10.0.0.0/+08", "10.0.0.0/8"),
+            ("10.0.0.0/8", "10.0.0.0/8"),
+            ("10.0.0.0/10", "10.0.0.0/10"),
+            ("::/00", "::/0"),
+            ("::/0", "::/0"),
+            ("10.0.0.0/", "10.0.0.0/"),
+            ("10.0.0.0/+", "10.0.0.0/"),
+            ("10.0.0.0/033", "10.0.0.0/33"),
             ("host", "host"),
             ("", ""),
         ];
