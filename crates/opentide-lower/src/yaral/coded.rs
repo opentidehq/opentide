@@ -28,12 +28,15 @@ use opentide_semantics::meaning::{first_case, pred, term};
 use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::spelled::{
-    lemma_case, lemma_choose, lemma_open_term as lemma_open_value, lemma_pred, nth_term,
+    lemma_case, lemma_choose, lemma_element, lemma_open_term as lemma_open_value, lemma_pred,
+    nth_term,
 };
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::test::{compare, test};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::truth::any as some_true;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::value::listed;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Text, Value};
 #[cfg(verus_keep_ghost)]
@@ -53,8 +56,8 @@ use super::kinds::unknown;
 use super::meaning;
 #[cfg(verus_keep_ghost)]
 use crate::called::{
-    all_worth, calls, lemma_arguments_give, lemma_call_gives, lemma_called, lemma_calls,
-    lemma_option, made_call,
+    all_worth, calls, is_filtered, lemma_arguments_give, lemma_call_gives, lemma_called,
+    lemma_calls, lemma_filtered_list, lemma_option, made_call,
 };
 #[cfg(verus_keep_ghost)]
 use crate::clock::lemma_length;
@@ -1236,13 +1239,18 @@ pub(super) fn trimmed(of: &Term, cut: &str, side: TextSide, place: ByteSpan) -> 
 // ---- `strings.coalesce` -------------------------------------------------------
 verus! {
 
-/// Whether `strings.coalesce` stops at a value: it is there and is not `""`.
-pub open spec fn filled(q: meaning::Asked, v: Value) -> bool {
-    !(v is Missing) && !meaning::equals(q, said::Case::Exact, v, Value::Str(Seq::empty()))
+/// Whether a value is there and is not `against`.
+pub open spec fn differs(q: meaning::Asked, v: Value, against: Value) -> bool {
+    !(v is Missing) && !meaning::equals(q, said::Case::Exact, v, against)
 }
 
-/// `x != ""` written as a test holds just where `coalesce` stops.
-proof fn lemma_filled(q: meaning::Asked, t: means::Test, v: Value)
+/// Whether `strings.coalesce` stops at a value: it is there and is not `""`.
+pub open spec fn filled(q: meaning::Asked, v: Value) -> bool {
+    differs(q, v, Value::Str(Seq::empty()))
+}
+
+/// `x != against` written as a test holds just where [`differs`] says.
+proof fn lemma_differs(q: meaning::Asked, t: means::Test, v: Value, against: Value)
     requires
         t.op is Eq,
         t.matches == means::Choice::Set(said::Quantor::Any),
@@ -1253,13 +1261,18 @@ proof fn lemma_filled(q: meaning::Asked, t: means::Test, v: Value)
         t.missing == means::Choice::Set(Truth::False),
         t.both_missing == means::Choice::Set(Truth::False),
         !(v is List),
+        !(against is List),
+        !(against is Missing),
     ensures
-        (test(q.world.env, q.world.module.tokenizers, t, v, seq![Value::Str(Seq::empty())]) is True)
-            == filled(q, v),
+        (test(q.world.env, q.world.module.tokenizers, t, v, seq![against]) is True) == differs(
+            q,
+            v,
+            against,
+        ),
 {
     reveal(test);
     let e = q.world.env;
-    let values = seq![Value::Str(Seq::empty())];
+    let values = seq![against];
     let same = means::Test {
         test: means::Term::Const(v),
         op: means::Op::Eq,
@@ -1289,7 +1302,7 @@ proof fn lemma_filled(q: meaning::Asked, t: means::Test, v: Value)
     }
 }
 
-/// The reading of `x != ""` as [`ne_empty`] writes it.
+/// The reading of `x != y` as [`unequal`] writes it.
 proof fn lemma_ne_reading(
     first: formal::Json,
     second: formal::Json,
@@ -1337,18 +1350,17 @@ proof fn lemma_ne_reading(
 }
 
 } // verus!
-/// `of != ""`, at its place.
+/// `of != against`, at its place.
 #[verus_spec(r =>
     ensures
-        forall|q: meaning::Asked, at: Scope, v: Value|
-            #![trigger worth(q.world, of, at, v), filled(q, v)]
-            worth(q.world, of, at, v) && !(v is List) ==> true_when(q.world, r, at, filled(q, v)),
+        forall|q: meaning::Asked, at: Scope, v: Value, u: Value|
+            #![trigger worth(q.world, of, at, v), worth(q.world, against, at, u)]
+            worth(q.world, of, at, v) && worth(q.world, against, at, u) && !(v is List) && !(u is List)
+                && !(u is Missing) ==> true_when(q.world, r, at, differs(q, v, u)),
 )]
-fn ne_empty(of: Term, place: ByteSpan) -> Predicate {
-    proof_decl! { let ghost first_term = of; }
-    let empty = text_at("", place);
-    proof_decl! { let ghost empty_term = empty; }
-    let values = vec![empty];
+fn unequal(of: Term, against: Term, place: ByteSpan) -> Predicate {
+    proof_decl! { let ghost (first_term, other_term) = (of, against); }
+    let values = vec![against];
     proof_decl! { let ghost given = values@; }
     let test = Predicate::test(of, Op::Eq(None), values, Truth::False);
     proof_decl! { let ghost t0 = test.formal(); }
@@ -1356,20 +1368,18 @@ fn ne_empty(of: Term, place: ByteSpan) -> Predicate {
     proof_decl! { let ghost t1 = negated.formal(); }
     let r = negated.at(place, &[]);
     proof! {
-        reveal_strlit("");
-        assert(""@ =~= Seq::<char>::empty());
-        assert(given =~= seq![empty_term]);
-        assert forall|q: meaning::Asked, at: Scope, v: Value|
-            #![trigger worth(q.world, first_term, at, v), filled(q, v)]
-            worth(q.world, first_term, at, v) && !(v is List) implies true_when(q.world, r, at, filled(q, v)) by {
-            assert forall|p: means::Predicate| #[trigger] says(r.formal(), p) implies tells(q.world, p, at, filled(q, v)) by {
+        assert(given =~= seq![other_term]);
+        assert forall|q: meaning::Asked, at: Scope, v: Value, u: Value|
+            #![trigger worth(q.world, first_term, at, v), worth(q.world, other_term, at, u)]
+            worth(q.world, first_term, at, v) && worth(q.world, other_term, at, u) && !(v is List) && !(u is List)
+                && !(u is Missing) implies true_when(q.world, r, at, differs(q, v, u)) by {
+            assert forall|p: means::Predicate| #[trigger] says(r.formal(), p) implies tells(q.world, p, at, differs(q, v, u)) by {
                 lemma_dressed(r.formal(), t1, p);
-                lemma_ne_reading(t0, t1, first_term, empty_term, p);
+                lemma_ne_reading(t0, t1, first_term, other_term, p);
                 let t = p->Test_0;
-                assert(worth(q.world, empty_term, at, Value::Str(Seq::empty())));
                 assert(gives(q.world, t.test, at, v));
-                assert(gives(q.world, t.values[0], at, Value::Str(Seq::empty())));
-                lemma_filled_tells(q, t, at, v);
+                assert(gives(q.world, t.values[0], at, u));
+                lemma_differs_tells(q, t, at, v, u);
             }
         }
     }
@@ -1378,8 +1388,8 @@ fn ne_empty(of: Term, place: ByteSpan) -> Predicate {
 
 verus! {
 
-/// Such a test tells whether `coalesce` stops.
-proof fn lemma_filled_tells(q: meaning::Asked, t: means::Test, at: Scope, v: Value)
+/// Such a test tells whether a value differs from the one it is given.
+proof fn lemma_differs_tells(q: meaning::Asked, t: means::Test, at: Scope, v: Value, against: Value)
     requires
         t.op is Eq,
         t.matches == means::Choice::Set(said::Quantor::Any),
@@ -1390,11 +1400,13 @@ proof fn lemma_filled_tells(q: meaning::Asked, t: means::Test, at: Scope, v: Val
         t.missing == means::Choice::Set(Truth::False),
         t.both_missing == means::Choice::Set(Truth::False),
         !(v is List),
+        !(against is List),
+        !(against is Missing),
         t.values.len() == 1,
         gives(q.world, t.test, at, v),
-        gives(q.world, t.values[0], at, Value::Str(Seq::empty())),
+        gives(q.world, t.values[0], at, against),
     ensures
-        tells(q.world, means::Predicate::Test(t), at, filled(q, v)),
+        tells(q.world, means::Predicate::Test(t), at, differs(q, v, against)),
 {
     reveal(tells);
     reveal(gives);
@@ -1403,7 +1415,7 @@ proof fn lemma_filled_tells(q: meaning::Asked, t: means::Test, at: Scope, v: Val
         q.world,
         p,
         here,
-    ) matches Ok(u) && (u is True <==> filled(q, v))) by {
+    ) matches Ok(u) && (u is True <==> differs(q, v, against))) by {
         lemma_pred(q.world, p, here);
         assert(alike(here.part(0), at));
         assert(alike(here.part(1).part(0), at));
@@ -1414,8 +1426,8 @@ proof fn lemma_filled_tells(q: meaning::Asked, t: means::Test, at: Scope, v: Val
             t.values[0],
             here.part(1).part(0),
         ));
-        assert(values matches Ok(of) && of =~= seq![Value::Str(Seq::empty())]);
-        lemma_filled(q, t, v);
+        assert(values matches Ok(of) && of =~= seq![against]);
+        lemma_differs(q, t, v, against);
     }
 }
 
@@ -1491,11 +1503,16 @@ pub(super) fn coalesced(values: Vec<Term>, place: ByteSpan) -> Term {
     for value in values {
         let same = value.again();
         proof_decl! { let ghost again = same; }
-        let test = ne_empty(same, place);
+        let empty = text_at("", place);
+        proof_decl! { let ghost nothing = empty; }
+        let test = unequal(same, empty, place);
         proof! {
+            reveal_strlit("");
+            assert(""@ =~= Seq::<char>::empty());
             assert forall|q: meaning::Asked, at: Scope, v: Value|
                 worth(q.world, value, at, v) && !(v is List) implies #[trigger] true_when(q.world, test, at, filled(q, v)) by {
                 assert(worth(q.world, again, at, v));
+                assert(worth(q.world, nothing, at, Value::Str(Seq::empty())));
             }
         }
         cases.push((test, value));
@@ -2956,6 +2973,247 @@ pub open spec fn cut_of(e: Env, v: Value, tens: f64) -> Value {
     let shifted = meaning::applied(e, means::Function::Multiply, seq![v, times]);
     let whole = meaning::applied(e, meaning::converted(said::Kind::Int, None), seq![shifted]);
     meaning::applied(e, quotient(), seq![whole, times])
+}
+
+} // verus!
+
+// ---- `arrays.min` -------------------------------------------------------------
+/// The elements of a list that are not zero.
+#[verus_spec(r =>
+    ensures
+        forall|q: meaning::Asked, at: Scope, items: Seq<Value>|
+            #![trigger worth(q.world, of, at, Value::List(items)), nonzero(q, items)]
+            worth(q.world, of, at, Value::List(items)) && plain_values(items) ==> worth(
+                q.world,
+                r,
+                at,
+                Value::List(nonzero(q, items)),
+            ),
+)]
+fn without_zeros(of: Term, place: ByteSpan) -> Term {
+    proof_decl! { let ghost first = of; }
+    let bare = Term::element("$x");
+    proof_decl! { let ghost bare_term = bare; }
+    let element = put_at(bare, place);
+    proof_decl! { let ghost element_term = element; }
+    let zero = int_at(0, place);
+    proof_decl! { let ghost zero_term = zero; }
+    let keep = unequal(element, zero, place);
+    proof_decl! { let ghost holds = keep; }
+    let args = vec![of];
+    proof_decl! { let ghost given = args@; }
+    let called = call_of("list_filter", args, place);
+    proof_decl! { let ghost t0 = called; }
+    let named = called.with("as", "$x");
+    proof_decl! { let ghost t1 = named; }
+    let r = named.with("where", keep);
+    proof! {
+        assert(given =~= seq![first]);
+        assert(is_filtered(r, first, "$x"@, holds)) by {
+            names!();
+            reveal_strlit("list_filter");
+            reveal_strlit("as");
+            reveal_strlit("where");
+            reveal_strlit("$x");
+            let json = each(given);
+            assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies (x matches means::Term::Call(
+                means::Function::ListFilter { name: n, condition: p },
+                xs,
+                false,
+            ) && n == "$x"@ && says(holds.formal(), *p) && opentide_lower_terms(each(seq![first]), xs)) by {
+                lemma_option(t0.formal(), "list_filter"@, json, "as"@, formal::Json::Str("$x"@), t1.formal());
+                lemma_option(t1.formal(), "list_filter"@, json, "where"@, holds.formal(), r.formal());
+                let deep = lemma_called(r.formal(), "list_filter"@, json, x);
+                reveal(form::function_form);
+                reveal(form::list_filter_form);
+                reveal(says);
+                assert(given =~= seq![first]);
+            }
+        }
+        assert forall|q: meaning::Asked, at: Scope, items: Seq<Value>|
+            #![trigger worth(q.world, first, at, Value::List(items)), nonzero(q, items)]
+            worth(q.world, first, at, Value::List(items)) && plain_values(items) implies worth(
+                q.world,
+                r,
+                at,
+                Value::List(nonzero(q, items)),
+            ) by {
+            let hold = |v: Value| differs(q, v, Value::Int(0));
+            assert forall|i: int| 0 <= i < items.len() implies true_when(
+                q.world,
+                holds,
+                at.element(0, "$x"@, #[trigger] items[i]),
+                hold(items[i]),
+            ) by {
+                let there = at.element(0, "$x"@, items[i]);
+                lemma_element_worth(q.world, bare_term, "$x"@, at, items[i]);
+                assert(worth(q.world, element_term, there, items[i]));
+                assert(worth(q.world, zero_term, there, Value::Int(0)));
+                assert(!(items[i] is List) && !(items[i] is Missing));
+            }
+            lemma_filtered_list(q.world, r, first, "$x"@, holds, at, items, hold);
+            let zeros = |x: Value| !meaning::equals(q, said::Case::Exact, x, Value::Int(0));
+            lemma_filter_same(items, hold, zeros);
+            assert(nonzero(q, items) == items.filter(zeros)) by {
+                lemma_filter_same(items, zeros, |x: Value| !meaning::equals(q, said::Case::Exact, x, Value::Int(0)));
+            }
+        }
+    }
+    r
+}
+
+verus! {
+
+/// Whether none of some values is absent, or a list.
+pub open spec fn plain_values(items: Seq<Value>) -> bool {
+    forall|i: int|
+        0 <= i < items.len() ==> !((#[trigger] items[i]) is Missing) && !(items[i] is List)
+}
+
+/// The values that are not zero.
+pub open spec fn nonzero(q: meaning::Asked, items: Seq<Value>) -> Seq<Value> {
+    items.filter(|x: Value| !meaning::equals(q, said::Case::Exact, x, Value::Int(0)))
+}
+
+/// Two predicates that agree on the values keep the same ones.
+proof fn lemma_filter_same(
+    items: Seq<Value>,
+    one: spec_fn(Value) -> bool,
+    other: spec_fn(Value) -> bool,
+)
+    requires
+        forall|i: int| 0 <= i < items.len() ==> one(#[trigger] items[i]) == other(items[i]),
+    ensures
+        items.filter(one) == items.filter(other),
+    decreases items.len(),
+{
+    reveal(Seq::filter);
+    if items.len() > 0 {
+        let before = items.drop_last();
+        assert forall|i: int| 0 <= i < before.len() implies one(#[trigger] before[i]) == other(
+            before[i],
+        ) by {
+            assert(before[i] == items[i]);
+        }
+        lemma_filter_same(before, one, other);
+        assert(one(items.last()) == other(items.last())) by {
+            assert(items.last() == items[items.len() - 1]);
+        }
+    }
+}
+
+/// The element a list function looks at is worth the element it stands for.
+proof fn lemma_element_worth(w: World, element: Term, name: Text, at: Scope, v: Value)
+    requires
+        forall|x: means::Term| #[trigger]
+            says_term(element.formal(), x) ==> x == means::Term::Element(name),
+    ensures
+        worth(w, element, at.element(0, name, v), v),
+{
+    reveal(gives);
+    let there = at.element(0, name, v);
+    assert forall|x: means::Term| #[trigger]
+        says_term(element.formal(), x) implies opentide_lower_gives(w, x, there, v) by {
+        assert forall|here: Scope| #[trigger] alike(here, there) implies (term(
+            w,
+            x,
+            here,
+        ) matches Ok(u) && u == v) by {
+            lemma_element(w, name, here);
+            assert(here.elements == there.elements);
+        }
+    }
+}
+
+} // verus!
+/// `arrays.min`: "Returns the smallest element in an array or zero if the array
+/// is empty. If the second, optional argument is set to true, elements equal to
+/// zero are ignored."
+#[verus_spec(r =>
+    ensures
+        forall|q: meaning::Asked, here: Scope, c: Call, span: ByteSpan, given: Seq<Value>, otherwise: Value|
+            #![trigger worth(q.world, of, here, given[0]), meaning::coded(q, c, span, given, otherwise)]
+            c.name@ == "arrays.min"@ && asks_zeros(c, ignore) && given.len() == c.args@.len()
+                && worth(q.world, of, here, given[0])
+                && (ignore ==> (given[0] matches Value::List(items) && plain_values(items)))
+                ==> worth(q.world, r, here, meaning::coded(q, c, span, given, otherwise)),
+)]
+pub(super) fn minimum(of: Term, ignore: bool, place: ByteSpan) -> Term {
+    proof_decl! { let ghost first = of; }
+    let of = if ignore { without_zeros(of, place) } else { of };
+    proof_decl! { let ghost kept = of; }
+    let args = vec![of];
+    proof_decl! { let ghost listed_terms = args@; }
+    let sorted = plain_of("list_sort", args, place);
+    proof_decl! { let ghost sorted_term = sorted; }
+    let zero = int_at(0, place);
+    proof_decl! { let ghost zero_term = zero; }
+    let args = vec![sorted, zero];
+    proof_decl! { let ghost got = args@; }
+    let least = plain_of("get", args, place);
+    proof_decl! { let ghost least_term = least; }
+    let other = int_at(0, place);
+    proof_decl! { let ghost other_term = other; }
+    let args = vec![least, other];
+    proof_decl! { let ghost last = args@; }
+    let r = plain_of("coalesce", args, place);
+    proof! {
+        assert forall|q: meaning::Asked, here: Scope, c: Call, span: ByteSpan, given: Seq<Value>, otherwise: Value|
+            #![trigger worth(q.world, first, here, given[0]), meaning::coded(q, c, span, given, otherwise)]
+            c.name@ == "arrays.min"@ && asks_zeros(c, ignore) && given.len() == c.args@.len()
+                && worth(q.world, first, here, given[0])
+                && (ignore ==> (given[0] matches Value::List(items) && plain_values(items)))
+                implies worth(q.world, r, here, meaning::coded(q, c, span, given, otherwise)) by {
+            names!();
+            reveal_strlit("list_sort");
+            reveal_strlit("get");
+            reveal_strlit("coalesce");
+            let e = q.world.env;
+            let of_value = if ignore {
+                Value::List(nonzero(q, given[0]->List_0))
+            } else {
+                given[0]
+            };
+            if ignore {
+                assert(given[0] == Value::List(given[0]->List_0));
+                assert(listed(given[0]) == given[0]->List_0);
+            }
+            assert(worth(q.world, kept, here, of_value));
+            assert(listed_terms =~= seq![kept]);
+            assert(all_worth(q.world, listed_terms, here, seq![of_value]));
+            assert(plain_call("list_sort"@, means::Function::ListSort));
+            let sorted_value = meaning::applied(e, means::Function::ListSort, seq![of_value]);
+            assert(worth(q.world, sorted_term, here, sorted_value));
+            assert(worth(q.world, zero_term, here, Value::Int(0)));
+            assert(got =~= seq![sorted_term, zero_term]);
+            assert(all_worth(q.world, got, here, seq![sorted_value, Value::Int(0)]));
+            assert(plain_call("get"@, means::Function::Get));
+            let found = meaning::applied(e, means::Function::Get, seq![sorted_value, Value::Int(0)]);
+            assert(worth(q.world, least_term, here, found));
+            assert(worth(q.world, other_term, here, Value::Int(0)));
+            assert(last =~= seq![least_term, other_term]);
+            assert(all_worth(q.world, last, here, seq![found, Value::Int(0)]));
+            let coalesce = means::Function::Coalesce { empty: means::Choice::Set(false) };
+            assert(plain_call("coalesce"@, coalesce));
+            assert(meaning::coded(q, c, span, given, otherwise) == meaning::applied(e, coalesce, seq![found, Value::Int(0)]));
+        }
+    }
+    r
+}
+
+verus! {
+
+/// Whether a call of `arrays.min` has a second argument that is written, and
+/// `ignore` says whether it is `true`.
+pub open spec fn asks_zeros(c: Call, ignore: bool) -> bool {
+    ||| c.args@.len() == 1 && !ignore
+    ||| c.args@.len() == 2 && c.args@[1].value is Some && ignore == (c.args@[1].value->Some_0.is
+        == Kind::Bool(true)) && (match c.args@[1].value->Some_0.is {
+        Kind::Text(_) | Kind::Regex(_) | Kind::Int(_) | Kind::Real(_) => true,
+        Kind::Duration(_) | Kind::Bool(_) => true,
+        Kind::Broken(parts) => parts@.len() == 0,
+        _ => false,
+    })
 }
 
 } // verus!

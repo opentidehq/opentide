@@ -14,7 +14,7 @@ use super::kinds::put_case;
 #[cfg(verus_keep_ghost)]
 use super::meaning;
 use super::{Ctx, Lowering, NEST};
-use crate::form::{Argument, Boxed, Constant, Duration, Predicate, Term, Value, Why};
+use crate::form::{Argument, Boxed, Duration, Predicate, Term, Value, Why};
 use crate::profile::{Given, Lowers, asks};
 use crate::words::Truth;
 use opentide_semantics::words::TextSide;
@@ -401,7 +401,6 @@ impl Lowering<'_, '_> {
                 .collect()
         };
         let text = |t: &str| Term::text(t).at(place, &[]);
-        let int_of = |n: i64| Term::constant(Constant::Int(n)).at(place, &[]);
         let call_of = |name: &str, args: Vec<Term>| Term::call(name, args).at(place, &[]);
         Some(match name {
             "re.capture" | "re.capture_all" => {
@@ -558,23 +557,8 @@ impl Lowering<'_, '_> {
                     }
                     _ => return None,
                 };
-                let mut of = self.listed(of, ctx, depth);
-                if ignore {
-                    let element = Term::element("$x").at(place, &[]);
-                    let keep = Predicate::test(
-                        element,
-                        crate::form::Op::Eq(None),
-                        vec![int_of(0)],
-                        Truth::False,
-                    )
-                    .negated()
-                    .at(place, &[]);
-                    of = call_of("list_filter", vec![of])
-                        .with("as", "$x")
-                        .with("where", keep);
-                }
-                let first = call_of("get", vec![call_of("list_sort", vec![of]), int_of(0)]);
-                call_of("coalesce", vec![first, int_of(0)])
+                let of = self.listed(of, ctx, depth);
+                coded::minimum(of, ignore, place)
             }
             "math.round" => {
                 let mut all = values(self).into_iter();

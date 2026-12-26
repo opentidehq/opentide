@@ -1705,3 +1705,85 @@ mod tests {
         );
     }
 }
+
+verus! {
+
+/// What holds some of a list's elements is that list filtered.
+proof fn lemma_chosen_filter(items: Seq<Value>, hold: spec_fn(Value) -> bool)
+    ensures
+        chosen(items, Seq::new(items.len(), |i: int| Value::Bool(hold(items[i])))) == items.filter(
+            hold,
+        ),
+    decreases items.len(),
+{
+    reveal(Seq::filter);
+    let said = Seq::new(items.len(), |i: int| Value::Bool(hold(items[i])));
+    if items.len() > 0 {
+        let before = items.drop_last();
+        assert(said.drop_last() =~= Seq::new(before.len(), |i: int| Value::Bool(hold(before[i]))));
+        lemma_chosen_filter(before, hold);
+        assert(said.last() == Value::Bool(hold(items.last())));
+    } else {
+        assert(items.filter(hold) =~= Seq::empty());
+    }
+}
+
+/// Such a list has just the elements it holds for, in their order.
+pub proof fn lemma_filtered_list(
+    w: World,
+    r: Term,
+    of: Term,
+    name: Text,
+    holds: Predicate,
+    at: Scope,
+    items: Seq<Value>,
+    hold: spec_fn(Value) -> bool,
+)
+    requires
+        is_filtered(r, of, name, holds),
+        worth(w, of, at, Value::List(items)),
+        forall|i: int|
+            0 <= i < items.len() ==> true_when(
+                w,
+                holds,
+                at.element(0, name, #[trigger] items[i]),
+                hold(items[i]),
+            ),
+    ensures
+        worth(w, r, at, Value::List(items.filter(hold))),
+{
+    let v = Value::List(items);
+    let kept = chosen(items, Seq::new(items.len(), |i: int| Value::Bool(hold(items[i]))));
+    lemma_chosen_filter(items, hold);
+    assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies gives(
+        w,
+        x,
+        at,
+        Value::List(kept),
+    ) by {
+        let (g, xs) = (x->Call_0, x->Call_1);
+        let p = g->condition;
+        lemma_arguments_give(w, seq![of], xs, at, seq![v]);
+        assert forall|here: Scope| #[trigger] alike(here, at) implies call(
+            w.env,
+            g,
+            seq![v],
+            false,
+            inner_of(w, g, here),
+        ) == Ok::<Value, Stop>(Value::List(kept)) by {
+            let inner = inner_of(w, g, here);
+            assert forall|i: int| 0 <= i < items.len() implies #[trigger] inner(i, items[i])
+                == Ok::<Value, Stop>(Value::Bool(hold(items[i]))) by {
+                let there = at.element(0, name, items[i]);
+                assert(true_when(w, holds, there, hold(items[i])));
+                assert(tells(w, *p, there, hold(items[i])));
+                reveal(tells);
+                assert(alike(here.element(i as nat, name, items[i]), there));
+            }
+            lemma_filtered(w.env, name, p, items, inner, hold);
+        }
+        lemma_call_gives(w, g, xs, at, seq![v], Value::List(kept));
+    }
+}
+
+} // verus!
