@@ -123,6 +123,7 @@ fn depth_diagnostic(root: &SyntaxNode, source: &str) -> Option<Diagnostic> {
 
 /// The checks of one named node of the walk: the version gates, then the
 /// ones its kind has.
+// unproved(library): it hands each node of a `rowan` tree, which Verus cannot read, to the check of its kind
 fn node_diagnostics(
     node: &SyntaxNode,
     source: &str,
@@ -211,6 +212,8 @@ fn node_diagnostics(
                 range(source, span_of(node)),
             ));
         }
+    } else if kind == K::JOIN_QUALIFIER {
+        diagnostics.extend(qualifier_slash(node, source));
     }
 }
 
@@ -219,6 +222,7 @@ fn node_diagnostics(
 /// `METADATA`, a sign in a setting and a setting with no query after it.
 // Out of line: `node_diagnostics` runs on every node, and few are one of these.
 #[inline(never)]
+// unproved(library): the value is a node of a `rowan` tree, read by `str::parse`; Verus reads neither
 fn refused_value(node: &SyntaxNode, source: &str) -> Option<Diagnostic> {
     let refused = |span: ByteSpan, message: String| {
         Some(Diagnostic::error(
@@ -320,6 +324,7 @@ fn refused_value(node: &SyntaxNode, source: &str) -> Option<Diagnostic> {
 
 /// The kind and the place of `node`'s first child node, read from the tree's data: a cursor on it
 /// would allocate.
+// unproved(library): the children and their lengths are `rowan`'s green tree, which Verus cannot read
 fn first_node(node: &SyntaxNode) -> Option<(K, ByteSpan)> {
     let mut start = usize::from(node.text_range().start());
     for child in node.green().children() {
@@ -332,10 +337,11 @@ fn first_node(node: &SyntaxNode) -> Option<(K, ByteSpan)> {
     None
 }
 
-/// An index `FROM` or `TS` reads whose name has a character Elasticsearch
-/// refuses in one, an error when it parses the query (#4329). A quoted source
-/// may list several names. A name on a remote cluster and one a `-` leaves out
-/// are not checked: Elasticsearch may take either.
+/// An index name with a character Elasticsearch refuses in one, an error when
+/// it parses the query (#4329). `FROM` and `TS` names are checked in full, and
+/// a quoted source may list several. A name on a remote cluster and `LOOKUP
+/// JOIN`'s index are checked for `/` only (#5359).
+// unproved(library): the name's parts are `rowan` nodes, its list split by `str::split`; Verus reads neither
 fn index_characters(node: &SyntaxNode, source: &str) -> Option<Diagnostic> {
     // Most names have none: read the text before the tree.
     if !text_of(node, source)
@@ -344,16 +350,25 @@ fn index_characters(node: &SyntaxNode, source: &str) -> Option<Diagnostic> {
     {
         return None;
     }
-    if !node
-        .parent()
-        .is_some_and(|p| matches!(p.kind(), K::FROM_COMMAND | K::TS_COMMAND))
-        || node.children().any(|c| c.kind() == K::CLUSTER)
+    let join = match node.parent()?.kind() {
+        K::FROM_COMMAND | K::TS_COMMAND => false,
+        K::JOIN_COMMAND => true,
+        _ => return None,
+    };
+    let cluster = node.children().find(|c| c.kind() == K::CLUSTER);
+    if let Some(cluster) = &cluster
+        && cluster_slash(text_of(cluster, source))
     {
-        return None;
+        return Some(refused_name(Part::Cluster, '/', cluster, source));
     }
     let name = node.children().find(|c| c.kind() == K::INDEX_NAME)?;
     let raw = text_of(&name, source);
-    let refused = if raw.starts_with('"') {
+    let scope = match (join, &cluster) {
+        (true, _) => Scope::Join,
+        (false, Some(_)) => Scope::Remote,
+        (false, None) => Scope::Source,
+    };
+    let (part, refused) = if raw.starts_with('"') {
         let value = string_value(raw)?;
         let mut depth = 0_usize;
         value
@@ -366,17 +381,60 @@ fn index_characters(node: &SyntaxNode, source: &str) -> Option<Diagnostic> {
                 }
                 c == ',' && depth == 0
             })
-            .find_map(refused_character)
+            .find_map(|one| refused_character(one, scope))
     } else {
-        refused_character(raw)
+        refused_character(raw, scope)
     }?;
-    Some(Diagnostic::error(
-        codes::ESQL_PARSE_ERROR,
-        format!(
+    Some(refused_name(part, refused, &name, source))
+}
+
+/// Where an index name is read.
+#[derive(Clone, Copy)]
+enum Scope {
+    /// `FROM` or `TS`, on this cluster.
+    Source,
+    /// The index after a remote cluster's `:`.
+    Remote,
+    /// `LOOKUP JOIN`'s index.
+    Join,
+}
+
+/// The part of an index pattern a finding is about.
+#[derive(Clone, Copy)]
+enum Part {
+    Cluster,
+    Index,
+}
+
+/// The finding on `node`, a cluster's or an index's name that holds `refused`.
+// unproved(no-promise): a finding's wording
+fn refused_name(part: Part, refused: char, node: &SyntaxNode, source: &str) -> Diagnostic {
+    let message = match part {
+        Part::Cluster => format!(
+            "a cluster name cannot contain `{refused}`; a remote cluster's alias holds letters, digits, `_` and `-`"
+        ),
+        Part::Index => format!(
             "an index name cannot contain `{refused}`; Elasticsearch refuses `\\`, `/`, `?`, `\"`, `<`, `>`, `|`, a space and a comma in one, and takes a date math name as `<logs-{{now/d}}>`"
         ),
-        range(source, span_of(&name)),
-    ))
+    };
+    Diagnostic::error(
+        codes::ESQL_PARSE_ERROR,
+        message,
+        range(source, span_of(node)),
+    )
+}
+
+/// A `LOOKUP JOIN` qualifier with a `/` in it, which the index pattern's scan
+/// takes and Elasticsearch refuses.
+// unproved(library): the text is a `rowan` node's, and vstd has no contract for `str::contains`
+fn qualifier_slash(node: &SyntaxNode, source: &str) -> Option<Diagnostic> {
+    text_of(node, source).contains('/').then(|| {
+        Diagnostic::error(
+            codes::ESQL_PARSE_ERROR,
+            "a `LOOKUP JOIN` qualifier cannot contain `/`",
+            range(source, span_of(node)),
+        )
+    })
 }
 
 /// An index pattern with a no-break space or the like in it, which
@@ -391,18 +449,69 @@ fn index_space(node: &SyntaxNode, source: &str) -> Option<Diagnostic> {
 }
 
 /// The first character of `name` Elasticsearch refuses in an index name (`*`
-/// is a wildcard here), if it has one. `None` for a date math name,
-/// `<logs-{now/d}>`, a remote one, `cluster:logs`, one left out, `-logs`, and
-/// for the spaces around a name.
-fn refused_character(name: &str) -> Option<char> {
+/// is a wildcard here), if it has one, and the part that holds it. `None` for a
+/// date math name, `<logs-{now/d}>`, one left out, `-logs`, and for the spaces
+/// around a name. Of a remote name, `cluster:logs`, and of `LOOKUP JOIN`'s
+/// index, only a `/` is reported: Elasticsearch may take the others there.
+// unproved(library): vstd has no contract for `str::trim`, `split_once`, `starts_with` or `chars`, which choose here
+fn refused_character(name: &str, scope: Scope) -> Option<(Part, char)> {
     let name = name.trim();
     // `logs::data` reads one of the index's stores.
     let name = name.split_once("::").map_or(name, |(index, _)| index);
-    let date_math = name.starts_with('<') && name.ends_with('>');
-    if date_math || name.starts_with('-') || name.contains(':') {
+    if is_date_math(name) {
         return None;
     }
-    name.chars().find(|&c| is_refused_in_index(c))
+    // A remote name in quotes, or one a `/` took the `:` of.
+    let (name, scope) = match name.split_once(':') {
+        Some((cluster, _)) if cluster_slash(cluster) => return Some((Part::Cluster, '/')),
+        Some((_, index)) => (index, Scope::Remote),
+        None => (name, scope),
+    };
+    let slash = match scope {
+        Scope::Source if name.starts_with('-') => return None,
+        Scope::Source => {
+            return name
+                .chars()
+                .find(|&c| is_refused_in_index(c))
+                .map(|c| (Part::Index, c));
+        }
+        // Elasticsearch takes the wildcards off before it looks for the `-`.
+        Scope::Remote => !bare(name).starts_with('-') && stray_slash(name),
+        Scope::Join => stray_slash(name),
+    };
+    slash.then_some((Part::Index, '/'))
+}
+
+/// Whether a cluster's name holds a `/`, which no cluster's alias does. Two are
+/// left alone, as Elasticsearch runs them: a pattern with a wildcard, which may
+/// match no cluster, and a name that starts as date math, which it reads as an
+/// index of this cluster.
+// unproved(library): vstd has no contract for `str::starts_with` or `contains`
+fn cluster_slash(cluster: &str) -> bool {
+    let math = cluster
+        .strip_prefix('-')
+        .unwrap_or(cluster)
+        .starts_with('<');
+    !math && !cluster.contains('*') && cluster.contains('/')
+}
+
+/// Whether an index's or a cluster's name holds a `/` outside date math.
+// unproved(library): vstd has no contract for `str::contains`
+fn stray_slash(name: &str) -> bool {
+    name.contains('/') && !is_date_math(bare(name))
+}
+
+/// `name` without the wildcards and blanks around it.
+// unproved(library): vstd has no contract for `str::trim_matches`
+fn bare(name: &str) -> &str {
+    name.trim_matches(|c: char| c == '*' || c.is_whitespace())
+}
+
+/// Whether `name` is date math, `<logs-{now/d}>`, left out or not.
+// unproved(library): vstd has no contract for `str::strip_prefix`, `starts_with` or `ends_with`
+fn is_date_math(name: &str) -> bool {
+    let name = name.strip_prefix('-').unwrap_or(name);
+    name.starts_with('<') && name.ends_with('>')
 }
 
 /// Whether Elasticsearch refuses `c` in an index name.
@@ -1676,6 +1785,7 @@ fn unknown_command(node: &SyntaxNode, source: &str, suggestions: &mut Suggestion
     d
 }
 
+// unproved(library): the name is a `rowan` node's, matched by `str::to_ascii_lowercase`; Verus reads neither
 fn function_diagnostic(
     target: Option<StackTarget>,
     node: &SyntaxNode,

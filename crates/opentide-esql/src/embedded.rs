@@ -24,6 +24,7 @@ pub(crate) type InnerTokens = HashMap<usize, Vec<(ByteSpan, String)>>;
 
 /// Whether `text` starts with the letters of `KQL` or `QSTR`, a backquote before them or none: a
 /// call of either may.
+// unproved(library): vstd has no contract for `str::strip_prefix` or `eq_ignore_ascii_case`
 fn starts_a_call(text: &str) -> bool {
     let text = text.strip_prefix('`').unwrap_or(text);
     ["kql", "qstr"].iter().any(|name| {
@@ -40,6 +41,7 @@ enum Function {
 }
 
 impl Function {
+    // unproved(library): vstd has no contract for `str::eq_ignore_ascii_case`
     fn named(name: &str) -> Option<Self> {
         let name = &*unquoted(name);
         if name.eq_ignore_ascii_case("kql") {
@@ -375,6 +377,7 @@ fn kind(raw: rowan::SyntaxKind) -> K {
 /// The call whose string, its first argument, is open where `before` ends, and the byte the
 /// string starts at. A string that is not closed is no string token, so what follows its quote
 /// is read by its bytes.
+// unproved(library): the tokens' kinds are `rowan`'s and the name is matched by `str::eq_ignore_ascii_case`
 fn open_string(before: &str) -> Option<(Function, usize)> {
     let tokens: Vec<(K, usize, usize)> = crate::lexer::lex(before)
         .iter()

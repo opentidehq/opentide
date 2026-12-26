@@ -129,6 +129,7 @@ fn model() -> Model {
 }
 
 /// The name `text` stands for: a name in backquotes without them, two in it being one.
+// unproved(library): vstd has no contract for `str::strip_prefix`, `strip_suffix` or `replace`
 pub(crate) fn unquoted(text: &str) -> Cow<'_, str> {
     match text.strip_prefix('`').and_then(|t| t.strip_suffix('`')) {
         Some(name) if name.contains('`') => Cow::Owned(name.replace("``", "`")),
@@ -174,6 +175,7 @@ impl Catalog {
 
     /// Function names are case-insensitive; aliases resolve to their function, and a name in
     /// backquotes is the name.
+    // unproved(library): vstd has no contract for `str::eq_ignore_ascii_case`, which both lookups match by
     pub fn function(&self, name: &str) -> Option<&FunctionRow> {
         let name = &*unquoted(name);
         if self.is_bundled() {

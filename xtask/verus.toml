@@ -289,7 +289,8 @@ enforce = false
 # has none. A number rises only by hand, in the pull request that adds the
 # reason; `cargo xtask verify-scope --update-baseline` lowers one.
 [functions.no]
-opentide-esql = 3
+opentide-connectors = 1
+opentide-esql = 20
 opentide-kql = 4
 
 # Source files of the verified crates that hold no proof and carry no

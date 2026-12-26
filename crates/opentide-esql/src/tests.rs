@@ -907,9 +907,22 @@ fn an_index_name_elasticsearch_takes_is_no_finding() {
         r#""logs-*,-logs/a""#,
         "logs-*,-<logs-{now/d}/a",
         "remote:logs-*",
-        "remote:logs/a",
+        "a:b",
+        "*:logs-*",
         "remote:<logs-{now/d}>",
+        "remote:<logs-{now/d}>*",
+        "remote:-<logs-{now/d}>",
+        "remote:logs::data",
+        "remote:<logs-{now/d}>::data",
+        "<a-{now/d}>:logs",
+        "*/:logs",
+        "a*/:logs",
+        r#""remote:* <logs-{now/d}>""#,
+        "<logs-{now/d}>/a:logs",
+        r#""remote:<logs-{now/d}> *""#,
+        r#""remote:*-/""#,
         r#""remote:<logs-{now/d}>""#,
+        r#""remote:logs-*,<logs-{now/d}>""#,
         r#""logs-*, winlogbeat-* ""#,
         r#""logs-*,-logs-a""#,
         r#""this=that", """this[that""""#,
@@ -923,11 +936,94 @@ fn an_index_name_elasticsearch_takes_is_no_finding() {
             "{source}: {found:?}"
         );
     }
-    // Only the names `FROM` and `TS` read are checked.
-    assert!(
-        !codes_of("FROM a METADATA _id | LOOKUP JOIN t/a ON x")
-            .contains(&codes::ESQL_PARSE_ERROR.to_string())
-    );
+    for join in [
+        "idx",
+        r#""idx""#,
+        "<logs-{now/d}>",
+        r#""<logs-{now/d}>""#,
+        "idx/* a comment */",
+        "idx // a comment\n",
+    ] {
+        let source = format!("FROM a | LOOKUP JOIN {join} ON a");
+        let found = codes_of(&source);
+        assert!(
+            !found.contains(&codes::ESQL_PARSE_ERROR.to_string()),
+            "{source}: {found:?}"
+        );
+    }
+}
+
+/// #5359: a `/` takes the character after it into an index pattern, so one in
+/// a remote name or in `LOOKUP JOIN` must be reported where it is, as
+/// Elasticsearch refuses it.
+#[test]
+fn a_slash_in_a_remote_name_or_a_lookup_join_is_refused() {
+    const INDEX: &str = "an index name cannot contain `/`;";
+    const CLUSTER: &str = "a cluster name cannot contain `/`;";
+    const QUALIFIER: &str = "a `LOOKUP JOIN` qualifier cannot contain `/`";
+    for (source, message) in [
+        ("FROM a:b/ | LIMIT 1", INDEX),
+        ("FROM cluster_one:logs/\n| LIMIT 1", INDEX),
+        ("FROM logs-*, remote:logs-*/  METADATA _id", INDEX),
+        ("FROM a:/ | LIMIT 1", INDEX),
+        ("TS a:/ | LIMIT 1", INDEX),
+        ("FROM a:logs/a", INDEX),
+        ("FROM a:logs-{now/d}", INDEX),
+        ("FROM a:<logs-{now/d}>-*", INDEX),
+        ("FROM logs-*,-remote:logs/a", INDEX),
+        (r#"FROM "remote:logs/a""#, INDEX),
+        (r#"FROM "a:logs, b:x/y""#, INDEX),
+        ("FROM a,(FROM r:b/ )", INDEX),
+        ("FROM logs | LOOKUP JOIN -/a ON a", INDEX),
+        ("FROM a/: | LIMIT 1", CLUSTER),
+        ("FROM a/:b | LIMIT 1", CLUSTER),
+        ("FROM a/b:logs | LIMIT 1", CLUSTER),
+        (r#"FROM "a/b:logs" | LIMIT 1"#, CLUSTER),
+        ("FROM logs | LOOKUP JOIN b/  ON a", INDEX),
+        ("FROM logs | LOOKUP JOIN / lookup_idx ON a", INDEX),
+        ("FROM logs | LOOKUP JOIN/ lookup_idx ON a", INDEX),
+        ("FROM logs | LOOKUP JOIN i/dx ON a", INDEX),
+        (r#"FROM logs | LOOKUP JOIN "i/dx" ON a"#, INDEX),
+        ("FROM logs | LOOKUP JOIN b /  ON a", QUALIFIER),
+        ("FROM logs | LOOKUP JOIN b AS q/ ON a", QUALIFIER),
+    ] {
+        let found = analyze(source).diagnostics;
+        assert!(
+            found
+                .iter()
+                .any(|d| d.severity == Severity::Error && d.message.starts_with(message)),
+            "{source}: {found:?}"
+        );
+    }
+    // Other characters in these names are left to Elasticsearch.
+    for source in [
+        "FROM a:b? | LIMIT 1",
+        "FROM a:b# | LIMIT 1",
+        "FROM logs | LOOKUP JOIN b? ON a",
+        r#"FROM logs | LOOKUP JOIN "b c" ON a"#,
+    ] {
+        let found = analyze(source).diagnostics;
+        assert!(
+            !found.iter().any(|d| d.message.contains("cannot contain")),
+            "{source}: {found:?}"
+        );
+    }
+}
+
+/// #5359: a `"` that never closes is no part of a PromQL query's text.
+#[test]
+fn an_unclosed_string_of_promql_is_an_error() {
+    for source in [
+        "PROMQL \"",
+        "PROMQL \"abc",
+        "PROMQL rate(a{b=\"c}[5m]) | LIMIT 1",
+    ] {
+        let found = codes_of(source);
+        assert!(
+            found.contains(&codes::ESQL_PARSE_ERROR.to_string()),
+            "{source}: {found:?}"
+        );
+    }
 }
 
 #[test]

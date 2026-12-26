@@ -746,7 +746,7 @@ length = 4
 name = "promql in pieces"
 join = ""
 frames = ["promql {}"]
-tokens = ["a", "(", ")", "'", "`", "#", "\\", "=", " ", "| keep a", "/", ","]
+tokens = ["a", "(", ")", "'", "\"", "`", "#", "\\", "=", " ", "| keep a", "/", ","]
 length = 5
 
 [[eql]]

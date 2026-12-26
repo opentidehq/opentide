@@ -2959,6 +2959,7 @@ const LARGEST_ESQL_LIMIT: usize = i32::MAX as usize;
 /// `esql_with_limit`: `| LIMIT limit+1` appended unless the query's own
 /// pipeline has a `LIMIT` command, which the tree says: a string, a comment or
 /// a `FORK` branch that mentions one is not it (#2813).
+// unproved(library): the result is the text `format!` writes, which Verus states nothing about
 pub fn esql_with_limit(query: &str, limit: usize) -> String {
     let text = query.trim();
     if opentide_esql::has_top_level_limit(text) {
