@@ -2,18 +2,19 @@
 //!
 //! Verus: pending #5243
 
+use std::rc::Rc;
+
 use opentide_core::ByteSpan;
 use opentide_kql::{Dialect, catalog};
-use opentide_mir::Kind as Is;
 
 use super::aggregate::Found;
-use super::scalar::{Row, custom, elements_of, text_of, whole_list, whole_of};
+use super::scalar::{Row, custom, elements_of, is_exact, text_of, whole_list, whole_of};
 use super::tree::{
     Argument, Body, Call, Column, Does, Expand, Expr, Gives, Join, Keeps, Name, Of, Parse, Piece,
     Primary, Says, Search, Sort, Source, Stage, Stands, Tabular, Union,
 };
 use super::types::{Columns, Table, Type, order_of};
-use super::{Held, Kql, Made, tree};
+use super::{Held, Kql, Made, copies, tree};
 use crate::form::{
     Agg, Aggregate, Argument as BoxArgument, Boxed, Constant, Frame, From, Keys, Limit, Order,
     Plan, Predicate, Term, Why, under,
@@ -82,8 +83,11 @@ impl Kql<'_> {
 
     /// The stages after a table.
     pub(super) fn stages(&mut self, of: &[Stage], mut table: Table) -> Table {
+        let wanted = Rc::new(copies::wanted(of));
         for stage in of {
             let at = self.s.place(stage.at);
+            table = Self::let_go(table, false);
+            table.copies.want(&wanted);
             if let Does::As(name, number) = &stage.is {
                 table = self.named_as(stage.at, name, *number, table);
                 continue;
@@ -92,7 +96,7 @@ impl Kql<'_> {
             table.plan = table.plan.at(at, self.s.via());
             table.plan = self.s.eased(table.plan);
         }
-        table
+        Self::let_go(table, true)
     }
 
     /// `as X`: the rows so far, which the stages after it read as `X`. It has a
@@ -109,6 +113,7 @@ impl Kql<'_> {
             columns: table.columns.clone(),
             open: table.open,
             order: table.order.clone(),
+            copies: table.copies.clone(),
         });
         self.give(number, Held::Rows(rows.plan, rows.columns, rows.open));
         self.bound.insert(name.to_owned());
@@ -356,6 +361,7 @@ impl Kql<'_> {
         if let Some(made) = self.made_of(one) {
             let mut table = Table::new(Plan::named(&made.plan), made.columns.clone(), made.open);
             table.order.clone_from(&made.order);
+            table.copies.clone_from(&made.copies);
             return table;
         }
         if !self.may_expand() {
@@ -375,6 +381,7 @@ impl Kql<'_> {
             columns: table.columns.clone(),
             open: table.open,
             order: table.order.clone(),
+            copies: table.copies.clone(),
         };
         self.made.push((one.at.start, made));
         table
@@ -704,11 +711,13 @@ impl Kql<'_> {
             Some(value) => self.term(value, row),
             None => (Term::constant(Constant::Missing), Type::Unknown),
         };
+        // `d=d` is the column itself, which a list of one would be lost from.
+        let plain = reads(&term, name);
         Item {
             name: name.to_owned(),
             term,
             ty,
-            plain: false,
+            plain,
         }
     }
 
@@ -798,9 +807,12 @@ impl Kql<'_> {
                 set.push((name, item.term));
             }
         }
-        let order = table.order;
+        let (order, mut copies) = (table.order, table.copies);
+        let made = copies.made(&set);
+        let held = copies.after(made, &names_of(&set), |name| keep.iter().any(|k| k == name));
+        keep.extend(held);
         let mut out = Table::new(table.plan.project(set, keep), columns, false);
-        out.order = order;
+        (out.order, out.copies) = (order, copies);
         out
     }
 
@@ -851,10 +863,22 @@ impl Kql<'_> {
         }
     }
 
+    /// Without the columns that hold the order, and those that the query took away.
+    pub(super) fn unordered(table: Table) -> Table {
+        Self::without_order(Self::let_go(table, true))
+    }
+
     /// Without the columns that hold the order.
-    pub(super) fn unordered(mut table: Table) -> Table {
+    fn without_order(mut table: Table) -> Table {
         let order = std::mem::take(&mut table.order);
         Self::dropped(table, order.into_iter().map(|(n, ..)| n).collect())
+    }
+
+    /// Without the columns that are in the rows for a copy of them alone: all of
+    /// them, or those that have no copy left.
+    fn let_go(mut table: Table, all: bool) -> Table {
+        let gone = table.copies.let_go(all);
+        Self::dropped(table, gone)
     }
 
     /// A stage of which only its name is known: a box over the rows before.
@@ -915,7 +939,7 @@ impl Kql<'_> {
                 if self.ordered {
                     table
                 } else {
-                    Self::unordered(table)
+                    Self::without_order(table)
                 }
             }
             Does::Sort(by) => {
@@ -1007,6 +1031,12 @@ impl Kql<'_> {
                 .map(|n| (n, Type::Unknown)),
         );
         drop.retain(|old| !set.iter().any(|(new, _)| new == old));
+        let mut table = table;
+        let made = table.copies.made(&set);
+        let held = (table.copies).after(made, &names_of(&set), |name| {
+            !drop.iter().any(|old| old == name)
+        });
+        drop.retain(|old| !held.contains(old));
         let mut table = table.with(|plan| plan.map(set).with("drop", list_of(&drop)));
         table.columns = columns;
         table
@@ -1074,19 +1104,35 @@ impl Kql<'_> {
     }
 
     fn extended(&mut self, table: Table, of: &[tree::Item]) -> Table {
-        let (mut table, items, gone) = self.over(table, |kql, row| kql.items(of, row));
+        let (table, items, gone) = self.over(table, |kql, row| kql.items(of, row));
+        Self::given(table, items, gone)
+    }
+
+    /// The rows with what items give, and without some columns.
+    fn given(mut table: Table, items: Vec<Item>, gone: Vec<String>) -> Table {
+        let mut columns: Columns = Vec::new();
         let mut set: Vec<(String, Term)> = Vec::new();
         for item in items {
-            table.set(&item.name, item.ty);
+            columns.push((item.name.clone(), item.ty));
             if item.plain {
                 continue;
             }
             let name = fresh(&item.name, |n| set.iter().any(|(c, _)| c == n));
             if name != item.name {
-                table.set(&name, item.ty);
+                columns.push((name.clone(), item.ty));
             }
             set.push((name, item.term));
         }
+        // What each is a copy of, of the row before all of them.
+        let made = table.copies.made(&set);
+        for (name, ty) in columns {
+            table.set(&name, ty);
+        }
+        table.columns.retain(|(name, _)| !gone.contains(name));
+        let held = (table.copies).after(made, &names_of(&set), |name| {
+            !gone.iter().any(|one| one == name)
+        });
+        let gone: Vec<String> = gone.into_iter().filter(|one| !held.contains(one)).collect();
         table.with(|plan| {
             let plan = plan.map(set);
             if gone.is_empty() {
@@ -1125,7 +1171,7 @@ impl Kql<'_> {
             table.columns = columns;
             return table;
         }
-        let list: Vec<String> = if keeps {
+        let mut list: Vec<String> = if keeps {
             let order = table.order.iter().map(|(n, ..)| n.clone());
             let unknown = names.iter().filter(|n| table.find(n).is_none());
             let unknown = unknown.map(|n| (*n).clone());
@@ -1146,6 +1192,14 @@ impl Kql<'_> {
             known.chain(unknown.map(|n| (*n).clone())).collect()
         };
         table.columns = columns;
+        let held = (table.copies).after(Vec::new(), &[], |name| {
+            list.iter().any(|one| one == name) == keeps
+        });
+        if keeps {
+            list.extend(held);
+        } else {
+            list.retain(|one| !held.contains(one));
+        }
         if keeps {
             table.open = false;
             table.with(|plan| plan.project(Vec::new(), list))
@@ -1462,6 +1516,7 @@ impl Kql<'_> {
         }
         if let Some(old) = &replaced {
             table.columns.retain(|(n, _)| n != old);
+            table.copies.forget(old);
         }
         let gone: Vec<String> = gone.into_iter().chain(hidden).chain(replaced).collect();
         table.with(|plan| {
@@ -1899,16 +1954,23 @@ impl Kql<'_> {
         if of.as_arrays {
             return self.unlowered("mv-expand", at, table, BoxRows::Any);
         }
-        self.elements(table, of, at)
+        self.elements(table, of, "mv-expand", at).0
     }
 
-    /// A row for each element of some columns.
-    fn elements(&mut self, table: Table, of: &Expand, at: ByteSpan) -> Table {
+    /// A row for each element of some columns, for the stage of this name, and the
+    /// names that the elements have; or a box for the stage, and no names.
+    fn elements(
+        &mut self,
+        table: Table,
+        of: &Expand,
+        stage: &str,
+        at: ByteSpan,
+    ) -> (Table, Option<Vec<String>>) {
         let most = match &of.limit {
             None => None,
             Some(of) => match whole_of(&self.term(of, &mut Row::nothing()).0) {
                 Some(n) => Some(n),
-                None => return self.unlowered("mv-expand", at, table, BoxRows::Any),
+                None => return (self.unlowered(stage, at, table, BoxRows::Any), None),
             },
         };
         let index = &of.index;
@@ -1917,21 +1979,32 @@ impl Kql<'_> {
         let mut expand = Vec::new();
         let mut then = Vec::new();
         let mut table = table;
+        let mut names: Vec<String> = Vec::new();
+        // Every list is read before any of them is replaced.
+        let mut copies = std::mem::take(&mut table.copies);
         for (n, (item, to)) in of.lists.iter().enumerate() {
             let mut made = self.items([item], &mut Row::of(&table));
             let Some(made) = made.pop() else { continue };
+            if stage == "mv-apply" && names.contains(&made.name) {
+                // Two lists of one name: no page says which one the name reads.
+                table.copies = copies;
+                return (self.unlowered(stage, at, table, BoxRows::Any), None);
+            }
+            names.push(made.name.clone());
             let to = *to;
             // A column as the event has it: read as a value, a list of one is
-            // its element, and a bag has a row for each of its keys.
-            let column = match under(made.term.draft(), "field").map(|name| &name.kind) {
-                Some(Is::Str(name)) if under(made.term.draft(), "of").is_none() => Some(name),
-                _ => None,
-            };
-            let from = if let Some(column) = column {
-                column.clone()
+            // its element, and a bag has a row for each of its keys. A copy of one
+            // was read as a value, so what it copies is asked.
+            let from = if let Some(column) = field_of(&made.term) {
+                copies.source(column).to_owned()
             } else {
                 let hidden = format!("list::{}", n + 1);
-                set.push((hidden.clone(), made.term));
+                let list = if stage == "mv-expand" || is_exact(made.term.draft()) {
+                    made.term
+                } else {
+                    whole_list(elements_of(made.term))
+                };
+                set.push((hidden.clone(), list));
                 gone.push(hidden.clone());
                 hidden
             };
@@ -1940,11 +2013,15 @@ impl Kql<'_> {
             if let Some(to) = to
                 && !to.is_loose()
             {
-                let term = self.converted(Term::field(&made.name, None), Type::Dyn, to);
+                let term = self.element_as(&made.name, to);
                 then.push((made.name.clone(), term));
                 table.set(&made.name, to);
             }
         }
+        for name in &names {
+            copies.forget(name);
+        }
+        table.copies = copies;
         let place = index
             .clone()
             .or_else(|| most.map(|_| "index::1".to_owned()));
@@ -1953,7 +2030,7 @@ impl Kql<'_> {
         } else if let Some(hidden) = &place {
             gone.push(hidden.clone());
         }
-        table.with(|plan| {
+        let table = table.with(|plan| {
             let plan = if set.is_empty() { plan } else { plan.map(set) };
             let plan = plan.expand(expand, DropKeep::Keep, DropKeep::Drop, Maps::Entries);
             let plan = match &place {
@@ -1976,7 +2053,95 @@ impl Kql<'_> {
                 (false, true) => plan.map(then),
                 (false, false) => plan.map(then).with("drop", list_of(&gone)),
             }
-        })
+        });
+        (table, Some(names))
+    }
+
+    /// An element as the type that `to typeof(…)` names. It is no conversion: a text
+    /// is no number, whatever it says.
+    fn element_as(&mut self, name: &str, to: Type) -> Term {
+        let element = Term::field(name, None);
+        if to == Type::Str {
+            return self.converted(element, Type::Dyn, to);
+        }
+        let row = format!("typeof::{}", to.name());
+        self.made("conversion", &row, vec![(element, None)])
+    }
+
+    /// Whether what `mv-apply` does with each element depends on that element and
+    /// its row alone, and can be done where the element stands beside the row: any
+    /// `where` and `extend`, and one `project`.
+    fn is_row_by_row(&self, table: &Table, of: &Expand, stages: &[Stage]) -> bool {
+        // These read the elements around one.
+        let around =
+            |name: &String| matches!(name.as_str(), "prev" | "next") || name.starts_with("row_");
+        if self.names.iter().any(around) {
+            return false;
+        }
+        // The columns that the pipeline makes. A `project` leaves them out, and
+        // then the row's own column of the name is there again.
+        let mut own: Vec<Option<&str>> = Vec::new();
+        own.extend(of.index.as_deref().map(Some));
+        let mut projected = false;
+        for stage in stages {
+            match &stage.is {
+                Does::Where(_) => {}
+                Does::Extend(items) => own.extend(items.iter().map(|item| match &item.gives {
+                    Gives::Named(name, _) => Some(name.as_str()),
+                    _ => None,
+                })),
+                Does::Project(_) if !projected => {
+                    projected = true;
+                    let is_new = |name: Option<&str>| {
+                        name.is_some_and(|name| !table.open && table.find(name).is_none())
+                    };
+                    if !own.iter().copied().all(is_new) {
+                        return false;
+                    }
+                }
+                _ => return false,
+            }
+        }
+        true
+    }
+
+    /// `mv-apply` of such a pipeline: a row for each element, as `mv-expand` makes
+    /// them, and the stages over those.
+    fn applied_row_by_row(
+        &mut self,
+        table: Table,
+        of: &Expand,
+        stages: &[Stage],
+        at: ByteSpan,
+    ) -> Table {
+        let (mut table, names) = self.elements(table, of, "mv-apply", at);
+        let Some(mut own) = names else { return table };
+        own.extend(of.index.clone());
+        table.plan = table.plan.at(self.s.place(at), self.s.via());
+        for stage in stages {
+            let at = self.s.place(stage.at);
+            table = match &stage.is {
+                Does::Extend(items) => {
+                    let columns = items.iter().filter_map(|item| match &item.gives {
+                        Gives::Named(name, _) => Some(name.clone()),
+                        _ => None,
+                    });
+                    own.extend(columns);
+                    self.stage(stage, table)
+                }
+                Does::Project(items) => {
+                    let (table, items, mut gone) =
+                        self.over(table, |kql, row| kql.items(items, row));
+                    let gives = |name: &String| items.iter().any(|item| item.name == *name);
+                    gone.extend(own.drain(..).filter(|name| !gives(name)));
+                    Self::given(table, items, gone)
+                }
+                _ => self.stage(stage, table),
+            };
+            table.plan = table.plan.at(at, self.s.via());
+            table.plan = self.s.eased(table.plan);
+        }
+        Self::without_order(table)
     }
 
     /// `mv-apply … on (…)`: a pipeline over the elements of each row's lists.
@@ -1992,6 +2157,9 @@ impl Kql<'_> {
         written: &[Name],
         at: ByteSpan,
     ) -> Table {
+        if self.is_row_by_row(&table, of, stages) {
+            return self.applied_row_by_row(table, of, stages, at);
+        }
         let mut table = Self::unordered(table);
         let index = &of.index;
         // The lists, and what the inner pipeline can name of the row around it.
@@ -2044,7 +2212,7 @@ impl Kql<'_> {
             if let Some(to) = to
                 && !to.is_loose()
             {
-                let term = self.converted(Term::field(name, None), Type::Dyn, *to);
+                let term = self.element_as(name, *to);
                 then.push((name.clone(), term));
                 rows.set(name, *to);
             }
@@ -2177,10 +2345,22 @@ fn list_of(names: &[String]) -> crate::form::Json {
     crate::form::list(names.iter().map(|n| crate::form::text(n)).collect())
 }
 
+/// The names that a stage sets.
+fn names_of(set: &[(String, Term)]) -> Vec<String> {
+    set.iter().map(|(name, _)| name.clone()).collect()
+}
+
+/// The column of the row that a term is, if it is one.
+pub(super) fn field_of(term: &Term) -> Option<&str> {
+    let of = term.draft();
+    under(of, "field")
+        .filter(|_| under(of, "of").is_none())
+        .and_then(super::scalar::as_text)
+}
+
 /// Whether a term is a column of the row, by this name.
 pub(super) fn reads(term: &Term, name: &str) -> bool {
-    under(term.draft(), "field").and_then(super::scalar::as_text) == Some(name)
-        && under(term.draft(), "of").is_none()
+    field_of(term) == Some(name)
 }
 
 fn agg_name(of: &Aggregate) -> Option<String> {
