@@ -1,0 +1,418 @@
+//! The calls of a hunt: its aggregates, what is of the whole table, the functions of
+//! an array and of its elements.
+//!
+//! Verus: out of scope (rule 4): it reads `rowan` trees
+
+use opentide_core::ByteSpan;
+use opentide_parse::ast::AstNode;
+use rowan::NodeOrToken;
+
+use super::context::{Cx, Kind};
+use super::{Agg, Gives, Whole, Window};
+use crate::ast;
+use crate::reading::{
+    Form, Function, Held, Literal, Over, Part, Says, What, function, part, strip,
+};
+use crate::syntax::SyntaxKind as K;
+
+impl Cx {
+    /// A call of a hunt. `on` reads what it is called on, where `method` says it is
+    /// called on something.
+    pub(crate) fn call(
+        &mut self,
+        name: String,
+        at: ByteSpan,
+        list: Option<ast::ArgList>,
+        levels: u32,
+        method: bool,
+        on: impl FnOnce(u32, &mut Self) -> Option<Part>,
+    ) -> Option<Says> {
+        let wheres: Vec<ast::Expr> = list
+            .iter()
+            .flat_map(ast::ArgList::where_clauses)
+            .filter_map(|clause| clause.expr())
+            .collect();
+        let written: Vec<ast::Expr> = list.iter().flat_map(ast::ArgList::exprs).collect();
+        let count = written.len() + usize::from(method);
+        let of_one_row = matches!(name.as_str(), "min" | "max") && count > 1;
+        let aggregates = self.group.is_some() && !of_one_row && is_aggregate(&name);
+        if !aggregates && !wheres.is_empty() {
+            return Some(Says::Other(Form::Where));
+        }
+        let over = over(&name).filter(|_| !aggregates);
+        let function = hunt_function(&name, count);
+        let cost = match (over, function) {
+            (Some(_), _) => 6,
+            (None, Function::ListSum | Function::ListMean) => 12,
+            (None, Function::ListMin | Function::ListMax) => 12,
+            (None, _) => crate::reading::around(function),
+        };
+        let Some(levels) = levels.checked_sub(cost) else {
+            return Some(Says::Other(Form::Deep));
+        };
+        if let Some(over) = over {
+            let on = on(levels, self);
+            return Some(self.over(over, on, &written, levels));
+        }
+        if aggregates {
+            return Some(self.aggregate(name, at, method, on, &written, &wheres, levels));
+        }
+        let mut args: Vec<Part> = on(levels, self).into_iter().collect();
+        for of in &written {
+            args.push(part(of, levels, self));
+        }
+        if let Some(window) = self.window(&name, at, &args) {
+            return Some(window);
+        }
+        let function = if function == Function::Len && args.first().is_some_and(|a| self.is_list(a))
+        {
+            Function::Size
+        } else {
+            function
+        };
+        Some(Says::Call(function, name, args))
+    }
+
+    /// `array_map(list, func(x) -> …)` and its like. A function inside another is none
+    /// that SentinelOne takes.
+    fn over(&mut self, over: Over, on: Option<Part>, written: &[ast::Expr], levels: u32) -> Says {
+        let lambda = |of: &ast::Expr| matches!(strip(of.clone()), ast::Expr::Lambda(_));
+        let (list, function) = match (on, written) {
+            (Some(list), [function]) => (list, function),
+            (None, [function, array]) if lambda(function) && !lambda(array) => {
+                (part(array, levels, self), function)
+            }
+            (None, [array, function]) => (part(array, levels, self), function),
+            _ => return Says::Other(Form::Lambda),
+        };
+        let Some((parameter, body)) = parameter_of(function) else {
+            return Says::Other(Form::Lambda);
+        };
+        if !self.params.is_empty() {
+            return Says::Other(Form::Lambda);
+        }
+        self.params.push(parameter.clone());
+        let body = part(&body, levels, self);
+        self.params.pop();
+        Says::Over(over, Box::new(list), parameter, Box::new(body))
+    }
+
+    /// An aggregate in a `group`: the column that holds what it gives. What it is not
+    /// given as it takes it is a call that SentinelOne answers.
+    #[expect(clippy::too_many_arguments, reason = "the parts of one call")]
+    fn aggregate(
+        &mut self,
+        name: String,
+        at: ByteSpan,
+        method: bool,
+        on: impl FnOnce(u32, &mut Self) -> Option<Part>,
+        written: &[ast::Expr],
+        wheres: &[ast::Expr],
+        levels: u32,
+    ) -> Says {
+        let Some(mut group) = self.group.take() else {
+            return Says::Other(Form::Broken);
+        };
+        let strict = std::mem::replace(&mut self.strict, true);
+        let mut args: Vec<Part> = on(levels, self).into_iter().collect();
+        for of in written {
+            args.push(part(of, levels, self));
+        }
+        let mut when: Vec<Part> = wheres.iter().map(|of| part(of, levels, self)).collect();
+        self.strict = strict;
+        let gives = if method { None } else { gives(&name, &args) };
+        let Some(gives) = gives else {
+            self.group = Some(group);
+            return Says::Call(function(&name), name, args);
+        };
+        if name == "count" {
+            when.splice(0..0, args.first().cloned());
+        }
+        let kind = self.aggregate_kind(&name, &args);
+        let column = group.column(at);
+        group.lists.insert(column.clone(), kind == Some(Kind::List));
+        group.aggs.push(Agg {
+            at,
+            column: column.clone(),
+            gives,
+            when,
+        });
+        self.group = Some(group);
+        let held = Held {
+            what: kind.and_then(Kind::what),
+            own: false,
+        };
+        Says::Column(column, held)
+    }
+
+    /// What an aggregate gives: one that picks a value gives what it picks.
+    fn aggregate_kind(&self, name: &str, args: &[Part]) -> Option<Kind> {
+        match name {
+            "min" | "max" | "any" | "first" | "last" | "newest" | "oldest" | "min_by"
+            | "max_by" => args.first().and_then(|of| self.kind(of)),
+            "any_true" | "all_true" => Some(Kind::Bool),
+            "array_agg" | "array_agg_distinct" => Some(Kind::List),
+            _ => Some(Kind::Number),
+        }
+    }
+
+    /// `running_sum(x)`, `overall_count()`, `percent_of_total(x)` and their like: a
+    /// column of the whole table. `None` where the command takes none.
+    fn window(&mut self, name: &str, at: ByteSpan, args: &[Part]) -> Option<Says> {
+        let windows = self.windows.as_mut()?;
+        let (gives, so_far) = match (name, args.len()) {
+            ("running_count", 0) => (Whole::Count, true),
+            ("overall_count", 0) => (Whole::Count, false),
+            ("running_sum", 1) => (Whole::Sum, true),
+            ("overall_sum", 1) => (Whole::Sum, false),
+            ("overall_min", 1) => (Whole::Min, false),
+            ("overall_max", 1) => (Whole::Max, false),
+            ("overall_avg" | "overall_mean" | "overall_average", 1) => (Whole::Mean, false),
+            ("percent_of_total" | "running_percent", 1) => {
+                let value = args.first()?;
+                let part_of = if name == "running_percent" {
+                    Part {
+                        at,
+                        says: column_of(windows, Whole::Sum, Some(value.clone()), true),
+                    }
+                } else {
+                    value.clone()
+                };
+                let whole = Part {
+                    at,
+                    says: column_of(windows, Whole::Sum, Some(value.clone()), false),
+                };
+                return Some(Says::Call(
+                    Function::Percent,
+                    name.to_owned(),
+                    vec![part_of, whole],
+                ));
+            }
+            _ => return None,
+        };
+        Some(column_of(windows, gives, args.first().cloned(), so_far))
+    }
+
+    /// `x.expand()` and `expand(x)` in a `let`: the array, where the value is one.
+    pub(super) fn array_of(&mut self, of: &ast::Expr, levels: u32) -> Option<Part> {
+        let ast::Expr::Call(call) = of else {
+            return None;
+        };
+        let token = call.name()?;
+        let written = token.text();
+        let args: Vec<ast::Expr> = call.arg_list().iter().flat_map(|l| l.exprs()).collect();
+        let expands = |name: &str| {
+            let name = name.to_ascii_lowercase();
+            name == "expand" || name == "array_expand"
+        };
+        if let Some(receiver) = call.receiver() {
+            return (expands(written.trim_start_matches('.')) && args.is_empty())
+                .then(|| part(&ast::Expr::Call(receiver), levels, self));
+        }
+        if let Some((field, function)) = written.rsplit_once('.')
+            && expands(function)
+            && args.is_empty()
+        {
+            let from = usize::from(token.text_range().start());
+            let at = ByteSpan::new(from, from + field.len());
+            let says = self.name(crate::reading::unescape(field), at, levels);
+            return Some(Part { at, says });
+        }
+        match args.as_slice() {
+            [array] if expands(written) => Some(part(array, levels, self)),
+            _ => None,
+        }
+    }
+}
+
+/// The column of an aggregate over the table that is put with the others.
+fn column_of(windows: &mut Vec<Window>, gives: Whole, of: Option<Part>, so_far: bool) -> Says {
+    let column = format!("$table{}", windows.len());
+    windows.push(Window {
+        column: column.clone(),
+        gives,
+        of,
+        so_far,
+    });
+    let held = Held {
+        what: matches!(gives, Whole::Count).then_some(What::Number),
+        own: false,
+    };
+    Says::Column(column, held)
+}
+
+/// The parameter and the body of a function of one element.
+fn parameter_of(of: &ast::Expr) -> Option<(String, ast::Expr)> {
+    let ast::Expr::Lambda(lambda) = strip(of.clone()) else {
+        return None;
+    };
+    let mut parameters = lambda
+        .syntax()
+        .children_with_tokens()
+        .filter_map(NodeOrToken::into_token)
+        .filter(|token| token.kind() == K::IDENT && !token.text().eq_ignore_ascii_case("func"));
+    let parameter = parameters.next()?.text().to_owned();
+    if parameters.next().is_some() {
+        return None;
+    }
+    Some((parameter, lambda.body()?))
+}
+
+/// What is asked of each element, where the name is such a function.
+fn over(name: &str) -> Option<Over> {
+    Some(match name.strip_prefix("array_").unwrap_or(name) {
+        "map" => Over::Map,
+        "filter" => Over::Filter,
+        "match_any" => Over::Any,
+        "match_all" => Over::All,
+        _ => return None,
+    })
+}
+
+/// The function a name is in a hunt, given so many arguments: a hunt has arrays and the
+/// edges of its time range. `len` of a list is told by what it is given.
+fn hunt_function(name: &str, count: usize) -> Function {
+    match name {
+        "querystart" => Function::Start,
+        "queryend" => Function::End,
+        "queryspan" => Function::Span,
+        "array" => Function::List,
+        "array_from_json" => Function::FromJson,
+        "array_to_json" => Function::ToJson,
+        "extract_matches" | "array_extract_matches" => Function::Matches(false),
+        "extract_matches_matchcase" | "array_extract_matches_matchcase" => Function::Matches(true),
+        "split" | "array_split" => Function::Split(false),
+        "split_matchcase" | "array_split_matchcase" => Function::Split(true),
+        "array_len" => Function::Size,
+        "distinct" | "array_distinct" => Function::Distinct,
+        "sort" | "array_sort" => Function::Sorted,
+        "sum" | "array_sum" => Function::ListSum,
+        "mean" | "array_mean" => Function::ListMean,
+        // `min(a, b)` is of one row.
+        "min" if count == 1 => Function::ListMin,
+        "max" if count == 1 => Function::ListMax,
+        "array_min" => Function::ListMin,
+        "array_max" => Function::ListMax,
+        "get" | "array_get" => Function::Get,
+        "contains" | "array_contains" => Function::Has,
+        "concat" | "array_concat" => Function::Concat,
+        "intersect" | "array_intersect" => Function::Intersect,
+        "to_string" | "array_to_string" => Function::Join,
+        "slice" | "array_slice" => Function::Slice,
+        _ => function(name),
+    }
+}
+
+/// Whether a name is that of a function that gives a list.
+pub(super) fn gives_list(name: &str) -> bool {
+    let name = match name.strip_prefix("array_") {
+        Some(of) if !of.starts_with("agg") && !of.starts_with("from") => of,
+        _ => name,
+    };
+    matches!(
+        name,
+        "array"
+            | "array_from_json"
+            | "array_agg"
+            | "array_agg_distinct"
+            | "split"
+            | "split_matchcase"
+            | "extract_matches"
+            | "extract_matches_matchcase"
+            | "distinct"
+            | "filter"
+            | "map"
+            | "concat"
+            | "intersect"
+            | "slice"
+            | "sort"
+            | "sort_desc"
+            | "set"
+            | "zip"
+    )
+}
+
+/// The aggregates of a `group`.
+pub(super) fn is_aggregate(name: &str) -> bool {
+    matches!(
+        name,
+        "count"
+            | "sum"
+            | "avg"
+            | "mean"
+            | "average"
+            | "min"
+            | "max"
+            | "median"
+            | "p10"
+            | "p50"
+            | "p90"
+            | "p95"
+            | "p99"
+            | "p999"
+            | "pct"
+            | "stddev"
+            | "estimate_distinct"
+            | "array_agg"
+            | "array_agg_distinct"
+            | "any"
+            | "any_true"
+            | "all_true"
+            | "first"
+            | "last"
+            | "newest"
+            | "oldest"
+            | "min_by"
+            | "max_by"
+            | "hacklist"
+    )
+}
+
+/// What an aggregate gives of these arguments; `None` for one that is not given what it
+/// takes.
+fn gives(name: &str, args: &[Part]) -> Option<Gives> {
+    let digits = |of: &Part| match &of.says {
+        Says::Literal(Literal::Number(digits)) => Some(digits.clone()),
+        _ => None,
+    };
+    let most = |of: Option<&Part>| match of {
+        None => Some(None),
+        Some(of) => digits(of)?.parse::<u32>().ok().filter(|n| *n > 0).map(Some),
+    };
+    let percentile = |p: &str, of: &Part| Gives::Percentile(of.clone(), p.to_owned());
+    Some(match (name, args) {
+        ("count", [] | [_]) => Gives::Count,
+        ("sum", [of]) => Gives::Sum(of.clone()),
+        ("avg" | "mean" | "average", [of]) => Gives::Mean(of.clone()),
+        ("min", [of]) => Gives::Min(of.clone()),
+        ("max", [of]) => Gives::Max(of.clone()),
+        ("pct", [p, of]) => {
+            let p = digits(p)?;
+            let value: f64 = p.parse().ok()?;
+            if !(0.0..=100.0).contains(&value) {
+                return None;
+            }
+            percentile(&p, of)
+        }
+        ("median" | "p50", [of]) => percentile("50", of),
+        ("p10", [of]) => percentile("10", of),
+        ("p90", [of]) => percentile("90", of),
+        ("p95", [of]) => percentile("95", of),
+        ("p99", [of]) => percentile("99", of),
+        ("p999", [of]) => percentile("99.9", of),
+        ("stddev", [of]) => Gives::Deviation(of.clone()),
+        ("estimate_distinct", [of]) => Gives::Distinct(of.clone()),
+        ("array_agg", [of] | [of, _]) => Gives::List(of.clone(), most(args.get(1))?),
+        ("array_agg_distinct", [of] | [of, _]) => Gives::Set(of.clone(), most(args.get(1))?),
+        ("any", [of]) => Gives::Any(of.clone()),
+        ("any_true", [of]) => Gives::AnyTrue(of.clone()),
+        ("all_true", [of]) => Gives::AllTrue(of.clone()),
+        ("first", [of]) => Gives::First(of.clone()),
+        ("last", [of]) => Gives::Last(of.clone()),
+        ("oldest", [of]) => Gives::Oldest(of.clone()),
+        ("newest", [of]) => Gives::Newest(of.clone()),
+        ("min_by", [of, by]) => Gives::MinBy(of.clone(), by.clone()),
+        ("max_by", [of, by]) => Gives::MaxBy(of.clone(), by.clone()),
+        _ => return None,
+    })
+}

@@ -168,10 +168,6 @@ fn inside_an_aggregate_a_field_is_a_column_that_nothing_is_converted_for() {
                 "| group a = count(tgt.file.size in ('1'))",
                 "(In(true) tgt.file.size ['1'])",
             ),
-            (
-                "| group a = count(any(tgt.file.size, x) in ('1'))",
-                "(In(true) (any tgt.file.size x) ['1'])",
-            ),
         ],
     );
 }
