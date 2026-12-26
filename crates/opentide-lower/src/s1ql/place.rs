@@ -687,6 +687,7 @@ fn is_plain(of: &Term) -> bool {
     ensures
         forall|x: means::Argument| #[trigger] argument_says(r, x) ==> (x matches means::Argument::Term(_, t)
             && says_term(of.formal(), t)),
+        plainly(of.formal()) ==> r == Argument::Of(of),
 )]
 fn argument_of(of: Term) -> Argument {
     if is_plain(&of) {
