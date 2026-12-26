@@ -591,6 +591,42 @@ fn a_grammar_reads_token_ranges_ahead_and_the_source() {
     let _ = build(&input, p.finish());
 }
 
+/// `nth` and `touches` read `n` tokens past the current one, trivia skipped:
+/// two tokens touch when nothing, not even a space, is between them.
+#[test]
+fn nth_and_touches_read_from_the_current_token() {
+    let source = "a (b)c d";
+    let input = Input::new(source, toy_lex(source), grammar(8));
+    let mut p = Parser::new(&input);
+    let kinds = [WORD, L, WORD, R, WORD, WORD];
+    // Token `i` and the one after it: only `(b)c` touch.
+    let glued = [false, true, true, true, false, false];
+    let root = p.start();
+    for pos in 0..=kinds.len() {
+        for n in 0..=kinds.len() {
+            let at = pos + n;
+            assert_eq!(
+                p.nth(n),
+                kinds.get(at).copied().unwrap_or(EOF),
+                "nth({n}) at {pos}"
+            );
+            assert_eq!(
+                p.touches(n),
+                glued.get(at).copied().unwrap_or(false),
+                "touches({n}) at {pos}"
+            );
+        }
+        assert_eq!(
+            p.touches_previous(),
+            pos > 0 && glued[pos - 1],
+            "touches_previous at {pos}"
+        );
+        p.bump();
+    }
+    root.complete(&mut p, ROOT);
+    let _ = build(&input, p.finish());
+}
+
 /// The kind of the token before, trivia skipped: the end's own at the first token, and at the end of
 /// input still the last token's.
 #[test]

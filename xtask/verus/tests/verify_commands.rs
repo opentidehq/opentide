@@ -87,6 +87,7 @@ impl Fake {
                    mkdir -p \"$target/cargo-timings\"\n\
                    cp '{here}/report.html' \"$target/cargo-timings/cargo-timing.html\"\n\
                    cat '{here}/reports.json' 2>/dev/null\n\
+                   cat verification 2>/dev/null\n\
                    cat '{here}/verus-says' >&2 2>/dev/null\n\
                    exit \"$(cat '{here}/verus-status' 2>/dev/null || echo 0)\";;\n\
                  esac\n"
@@ -134,6 +135,34 @@ impl Fake {
             })
             .collect();
         self.set("reports.json", &reports.concat());
+    }
+
+    /// Commits the copied workspace with what a proof of it prints, for `--compare`.
+    fn commit(&self, verification: &str) {
+        self.verification(verification);
+        for args in [
+            &["init", "--quiet"][..],
+            &["add", "--all"],
+            &["commit", "--quiet", "--message=x"],
+        ] {
+            let status = Command::new("git")
+                .current_dir(self.dir.join("root"))
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                .env_remove("GIT_DIR")
+                .env_remove("GIT_WORK_TREE")
+                .env_remove("GIT_INDEX_FILE")
+                .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid"])
+                .args(args)
+                .status()
+                .unwrap();
+            assert!(status.success(), "git {args:?}");
+        }
+    }
+
+    /// The `verification results::` line of a proof of the tree it stands in.
+    fn verification(&self, text: &str) {
+        std::fs::write(self.dir.join("root/verification"), text).unwrap();
     }
 
     fn set(&self, name: &str, text: &str) {
@@ -370,6 +399,41 @@ fn a_failed_cargo_metadata_is_a_run_that_could_not_happen() {
     assert_eq!(output.status.code(), Some(2), "{}", text(&output));
     assert!(
         text(&output).contains("xtask verify: cargo metadata failed"),
+        "{}",
+        text(&output)
+    );
+}
+
+#[test]
+fn a_compare_exits_0_on_the_same_proofs_and_1_on_others() {
+    let fake = Fake::new("compare");
+    fake.commit("verification results:: 3 verified, 0 errors\n");
+    let compare = ["-p", "opentide-core", "--compare", "HEAD"];
+    let output = fake.run(&compare);
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output));
+    assert!(
+        text(&output).contains("compare: the same proofs\n"),
+        "{}",
+        text(&output)
+    );
+
+    fake.verification("verification results:: 2 verified, 0 errors\n");
+    let output = fake.run(&compare);
+    assert_eq!(output.status.code(), Some(1), "{}", text(&output));
+    assert!(
+        text(&output).contains(
+            "compare: opentide-core: 3 verified, 0 errors before; 2 verified, 0 errors after\n"
+        ),
+        "{}",
+        text(&output)
+    );
+
+    // Verus fails: no count of it is compared.
+    fake.set("verus-status", "1");
+    let output = fake.run(&compare);
+    assert_eq!(output.status.code(), Some(2), "{}", text(&output));
+    assert!(
+        text(&output).contains("xtask verify: opentide-core: Verus failed in "),
         "{}",
         text(&output)
     );
