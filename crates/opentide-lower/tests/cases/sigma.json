@@ -7167,5 +7167,44 @@
    "b",
    "d"
   ]
+ },
+ {
+  "name": "the host fails on a regular expression that is not read",
+  "query": "title: t\nlogsource:\n  product: t\n  category: c\ndetection:\n  s1:\n    b|re: '\\p{Greek}+'\n  s2:\n    a: k\n  condition: s1 or s2\n",
+  "covers": [
+   "modifier::re",
+   "condition::or"
+  ],
+  "says": "hand",
+  "source": "where the host has no answer the part beside it still finds the event: https://github.com/opentidehq/specifications/blob/main/specs/mir.md",
+  "events": [
+   {
+    "source": "t::c::s",
+    "fields": {
+     "a": "k",
+     "b": "v"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "b": "v"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "a": "z"
+    }
+   }
+  ],
+  "environment": {
+   "boxes": {
+    "regex": "fails"
+   }
+  },
+  "ids": [
+   "a"
+  ]
  }
 ]
