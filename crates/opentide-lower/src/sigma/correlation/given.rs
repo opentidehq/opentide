@@ -51,7 +51,8 @@ use rows::{
 mod rows;
 
 impl Whole<'_> {
-    /// The field of a rule that a name of the correlation is: an alias, or itself.
+    /// The field of a rule that a name of the correlation is: an alias, or itself. `of` is the
+    /// entry that has the name.
     #[verus_spec(r =>
         with
             Ghost(n): Ghost<int>,
@@ -64,7 +65,13 @@ impl Whole<'_> {
                 None => r is Err,
             },
     )]
-    fn field<'n>(&'n self, rules: &Names<'_>, name: &'n Word, rule: &Word) -> Read<&'n str> {
+    fn field<'n>(
+        &'n self,
+        rules: &Names<'_>,
+        name: &'n Word,
+        rule: &Word,
+        of: &'static str,
+    ) -> Read<&'n str> {
         let aliases = &self.of.aliases;
         let mut i = 0;
         #[cfg_attr(verus_keep_ghost, verus_spec(
@@ -79,17 +86,23 @@ impl Whole<'_> {
         while i < aliases.len() {
             if aliases[i].name.text == name.text {
                 return match entry(rules, &aliases[i].fields, &rule.text) {
-                    Some(field) => Ok(field),
-                    None => Err(Not("correlation.aliases", Why::Unresolved)),
+                    Some(field) => named(field, "correlation.aliases"),
+                    // One of the entries can have the other name of a rule that nobody supplied.
+                    None if rules.find(&rule.text).is_none()
+                        && has_unknown(rules, &aliases[i].fields) =>
+                    {
+                        Err(Not("correlation.aliases", Why::Unresolved))
+                    }
+                    None => named(&name.text, of),
                 };
             }
             i += 1;
         }
-        Ok(&name.text)
+        named(&name.text, of)
     }
 
     /// The field in the rows of a rule. Those of a correlation have its keys, and those of one that
-    /// counts the event's own fields too.
+    /// counts the event's own fields too. `of` is the entry that has the name.
     #[verus_spec(r =>
         with
             Ghost(n): Ghost<int>,
@@ -101,9 +114,9 @@ impl Whole<'_> {
             r matches Ok(x) ==> forall|w: World|
                 #[trigger] reads_term(w, x, under_row(rules.said(), *self.of, *name, n)),
     )]
-    fn column(&self, rules: &Names<'_>, name: &Word, rule: &Word) -> Read<Term> {
+    fn column(&self, rules: &Names<'_>, name: &Word, rule: &Word, of: &'static str) -> Read<Term> {
         proof_with!(Ghost(n));
-        let field = self.field(rules, name, rule)?;
+        let field = self.field(rules, name, rule, of)?;
         proof_decl! { let ghost said = rules.said(); }
         let Some(inner) = rules.correlation(rule) else {
             let r = Term::field(field, None);
@@ -122,7 +135,7 @@ impl Whole<'_> {
                 proof! { lemma_reads_field(said, *self.of, *name, n, field@, field@, r); }
                 Ok(r)
             }
-            _ => Err(Not("correlation.group-by", Why::Unsupported)),
+            _ => Err(Not(of, Why::Unsupported)),
         }
     }
 
@@ -226,7 +239,7 @@ impl Whole<'_> {
         while i < keys.len() {
             let key = keys[i];
             proof_with!(Ghost(n));
-            let found = self.column(rules, key, rule);
+            let found = self.column(rules, key, rule, "correlation.group-by");
             let of_key = match found {
                 Ok(x) => x,
                 Err(why) => {
@@ -281,7 +294,7 @@ impl Whole<'_> {
         while j < fields.len() {
             let field = fields[j];
             proof_with!(Ghost(n));
-            let found = self.column(rules, field, rule);
+            let found = self.column(rules, field, rule, "correlation.condition.field");
             let of_field = match found {
                 Ok(x) => x,
                 Err(why) => {
@@ -370,10 +383,7 @@ impl Whole<'_> {
     pub(super) fn inputs(&self, rules: &Names<'_>, inputs: Vec<Plan>) -> Read<Vec<Plan>> {
         let of = self.of;
         let keys = self.keys();
-        let fields = match &of.condition {
-            Some(condition) => once_each(&condition.fields),
-            None => Vec::new(),
-        };
+        let fields = once_each(self.fields());
         proof_decl! {
             let ghost said = rules.said();
             let ghost given = inputs@;
@@ -445,6 +455,19 @@ impl Whole<'_> {
     }
 }
 
+/// A field, where it has a name. `of` is the entry that says it.
+#[verus_spec(r =>
+    ensures
+        r is Ok <==> field@.len() > 0,
+        r matches Ok(found) ==> found@ == field@,
+)]
+fn named<'n>(field: &'n str, of: &'static str) -> Read<&'n str> {
+    if field.is_empty() {
+        return Err(Not(of, Why::Unresolved));
+    }
+    Ok(field)
+}
+
 /// The field of the first of an alias' entries that is for a rule.
 #[verus_spec(r =>
     ensures
@@ -473,6 +496,34 @@ fn entry<'a>(rules: &Names<'_>, fields: &'a [(Word, Word)], rule: &str) -> Optio
         i += 1;
     }
     None
+}
+
+/// Whether one of an alias' entries is for a rule that nobody supplied.
+#[verus_spec(r =>
+    ensures
+        r == correlated::has_unknown(rules.said(), fields@),
+)]
+fn has_unknown(rules: &Names<'_>, fields: &[(Word, Word)]) -> bool {
+    proof! { reveal(correlated::has_unknown); }
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= fields@.len(),
+            forall|j: int|
+                0 <= j < i ==> (rules.said().find)((#[trigger] fields@[j]).0.text@) is Some,
+        decreases fields@.len() - i,
+    ))]
+    while i < fields.len() {
+        if rules.find(&fields[i].0.text).is_none() {
+            proof! {
+                reveal(correlated::has_unknown);
+                assert((rules.said().find)(fields@[i as int].0.text@) is None);
+            }
+            return true;
+        }
+        i += 1;
+    }
+    false
 }
 
 /// Whether a name is one of some words.
