@@ -544,7 +544,7 @@ fn of_text(
 /// "From 0; `missing` when the value is not there."
 #[verus_spec(r =>
     ensures
-        value_of(r) == match formal_one(value_of(*v)) {
+        value_of(r) == match value_of(*v) {
             Means::Str(s) => match opentide_semantics::json::as_text(value_of(*what)) {
                 Some(what) => match opentide_semantics::text::find(s, what, 0) {
                     Some(at) => opentide_semantics::number::int_value(at as int),
@@ -560,7 +560,7 @@ fn of_text(
         },
 )]
 fn index_of(v: &Value, what: &Value) -> Value {
-    if let Value::Str(s) = one(v) {
+    if let Value::Str(s) = v {
         return if as_text(what).is_some() {
             position_in_text(s.as_str(), what)
         } else {
@@ -1232,7 +1232,7 @@ broadcast proof fn lemma_coalesce(
             == ({
             let empty = taken(e, empty);
             let left = args.filter(
-                |v: Means| !(v is Missing) && !(empty && formal_one(v) == Means::Str(Seq::empty())),
+                |v: Means| !(v is Missing) && !(empty && v == Means::Str(Seq::empty())),
             );
             Ok::<Means, Stop>(
                 if left.len() == 0 {
@@ -1246,18 +1246,18 @@ broadcast proof fn lemma_coalesce(
     reveal(formal::call);
     assert(args.filter(
         |v: Means|
-            !(v is Missing) && !(taken(e, empty) && formal_one(v) == Means::Str(Seq::empty())),
+            !(v is Missing) && !(taken(e, empty) && v == Means::Str(Seq::empty())),
     ) == ({
         let empty = taken(e, empty);
         args.filter(
-            |v: Means| !(v is Missing) && !(empty && formal_one(v) == Means::Str(Seq::empty())),
+            |v: Means| !(v is Missing) && !(empty && v == Means::Str(Seq::empty())),
         )
     })) by {
         let empty_of = taken(e, empty);
         assert((|v: Means|
-            !(v is Missing) && !(taken(e, empty) && formal_one(v) == Means::Str(Seq::empty())))
+            !(v is Missing) && !(taken(e, empty) && v == Means::Str(Seq::empty())))
             =~= (|v: Means|
-            !(v is Missing) && !(empty_of && formal_one(v) == Means::Str(Seq::empty()))));
+            !(v is Missing) && !(empty_of && v == Means::Str(Seq::empty()))));
     }
 }
 

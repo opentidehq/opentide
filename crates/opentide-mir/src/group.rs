@@ -19,7 +19,7 @@ use opentide_semantics::formed::extends;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::keys::{
     Group, Groups, KeyedBy, RowKey, choices, different_keys, grouped_by, joined_by, keys_of,
-    product, read_all, those, with_row,
+    product, read_all, those, with_ints, with_row,
 };
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::meaning::{World, aggs, keyed};
@@ -49,7 +49,7 @@ use crate::given::{given_by, lacking, lemma_some_env};
 use crate::grouping::Gathered;
 #[cfg(verus_keep_ghost)]
 use crate::grouping::{all_within, are_rows, group_of, grouping_of, ints_of, within};
-use crate::keyed::all_again;
+use crate::keyed::{all_again, all_with_ints};
 use crate::module::Plan;
 #[cfg(verus_keep_ghost)]
 use crate::option::{chosen_if, limit_of_if};
@@ -104,6 +104,12 @@ pub ghost struct Limits {
     pub on_empty: Option<means::Choice<OnEmpty>>,
 }
 
+/// The columns of a group's key: "a `group` shows a whole number that fits an
+/// `int` as that `int`".
+pub open(crate) spec fn shown_keys(names: Seq<Text>, values: Seq<Means>) -> Record {
+    Seq::new(names.len(), |c: int| (names[c], with_ints(values[c])))
+}
+
 /// The row of one group.
 pub open(crate) spec fn group_row(
     f: World,
@@ -131,7 +137,7 @@ pub open(crate) spec fn group_row(
         (Ok(values), Ok(more)) => Ok(
             seq![
                 Tuple {
-                    row: over(over(Seq::empty(), paired(of.names, values)), more),
+                    row: over(over(Seq::empty(), shown_keys(of.names, values)), more),
                     behind: behind(those(table, rows)),
                 },
             ],
@@ -282,14 +288,10 @@ proof fn lemma_group(f: World, of: GroupBy, limits: Limits, table: Table, s: See
     broadcast use each_row_same;
 
     assert forall|values: Seq<Means>|
-        Seq::new(of.names.len(), |c: int| (of.names[c], values[c])) == #[trigger] paired(
-            of.names,
-            values,
-        ) by {
-        assert(Seq::new(of.names.len(), |c: int| (of.names[c], values[c])) =~= paired(
-            of.names,
-            values,
-        ));
+        Seq::new(of.names.len(), |c: int| (of.names[c], with_ints(values[c])))
+            == #[trigger] shown_keys(of.names, values) by {
+        assert(Seq::new(of.names.len(), |c: int| (of.names[c], with_ints(values[c])))
+            =~= shown_keys(of.names, values));
     }
 }
 
@@ -734,7 +736,13 @@ fn one_group(
         assert(record_of(row) =~= Seq::empty());
         assert(names_of(*names).len() == names@.len());
     }
-    lay(&mut row, names, &values);
+    let shown = all_with_ints(&values);
+    proof! {
+        assert(values_of(values).len() == values@.len());
+        assert(paired(names_of(*names), values_of(shown)) =~= shown_keys(
+            names_of(*names), values_of(values)));
+    }
+    lay(&mut row, names, &shown);
     lay(&mut row, &columns_of_aggs(aggs), &more);
     let mut out: Vec<Line> = Vec::new();
     out.push(Line {

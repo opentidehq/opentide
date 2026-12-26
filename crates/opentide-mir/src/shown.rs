@@ -19,7 +19,7 @@ use crate::alike::lacks_here;
 #[cfg(verus_keep_ghost)]
 use crate::family::{agrees, is_here};
 use crate::given::{Ended, Row};
-use crate::keyed::{again, one};
+use crate::keyed::{one, with_ints};
 use crate::lists::{list_distinct, present};
 use crate::module::Term;
 #[cfg(verus_keep_ghost)]
@@ -151,7 +151,7 @@ fn of_alert(w: &Here<'_>, x: &Term, rows: &Vec<Line>) -> Result<Value, Ended> {
     if kept.is_empty() {
         return Ok(Value::Missing);
     }
-    Ok(again(one(&Value::List(kept))))
+    Ok(with_ints(one(&Value::List(kept))))
 }
 
 /// What an alert shows.

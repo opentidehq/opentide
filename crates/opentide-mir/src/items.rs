@@ -33,7 +33,7 @@ use crate::given::{are_open, lemma_open_both};
 #[cfg(verus_keep_ghost)]
 use crate::grouping::{are_rows, ints_of};
 use crate::keyed::{again, alone, one};
-use crate::members::elements;
+use crate::members::{elements, ones};
 use crate::module::Aggregate;
 #[cfg(verus_keep_ghost)]
 use crate::module::{Choice, OrderKey};
@@ -88,7 +88,7 @@ pub open(crate) spec fn to_items(r: Result<Vec<Taken>, Ended>) -> Result<Seq<Ite
 /// The values a value counts as.
 pub open(crate) spec fn counted(v: Means, each: bool) -> Seq<Means> {
     if each {
-        listed(v)
+        listed(formal_one(v)).map_values(|v: Means| formal_one(v))
     } else {
         seq![formal_one(v)]
     }
@@ -355,7 +355,7 @@ fn row_items(
     }
     let v = found?;
     let values = if a.each {
-        elements(&v)
+        ones(&elements(one(&v)))
     } else {
         alone(again(one(&v)))
     };
@@ -421,7 +421,7 @@ proof fn lemma_items(f: World, a: means::Aggregate, table: Table, rows: Seq<int>
                     Err(stop) => Err(stop),
                     Ok(v) => {
                         let values = if own.agg.each {
-                            listed(v)
+                            listed(formal_one(v)).map_values(|v: Means| formal_one(v))
                         } else {
                             seq![formal_one(v)]
                         };

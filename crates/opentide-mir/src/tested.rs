@@ -7,7 +7,7 @@ use opentide_semantics::env::{Env, taken};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::test::{self as formal, compared_with};
+use opentide_semantics::test::{self as formal, compared_with, tested_as};
 use opentide_semantics::truth::Truth;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::truth::{all, any, not};
@@ -22,7 +22,8 @@ use crate::compared::{is_of, is_ready};
 use crate::given::Ended;
 #[cfg(verus_keep_ghost)]
 use crate::given::is_unanswered;
-use crate::keyed::{again, all_again, one};
+use crate::keyed::{again, one};
+use crate::members::ones;
 use crate::value::Value;
 #[cfg(verus_keep_ghost)]
 use crate::value::{value_of, values_of};
@@ -239,13 +240,13 @@ verus! {
 /// What one of a test's values stands for.
 pub open spec fn stands_for(v: Means, how: Elements) -> Seq<Means> {
     match (formal_one(v), how) {
-        (_, Elements::Whole) => seq![v],
-        (Means::List(_), Elements::Single) => seq![Means::Missing],
-        (_, Elements::Single) => seq![v],
+        (v, Elements::Whole) => seq![v],
         (Means::List(items), _) => if items.len() == 0 {
+            seq![Means::List(items)]
+        } else if how is Single {
             seq![Means::Missing]
         } else {
-            items
+            items.map_values(|v: Means| formal_one(v))
         },
         (v, _) => seq![v],
     }
@@ -258,20 +259,25 @@ proof fn lemma_compared_with(of: Seq<Means>, last: Means, how: Elements)
         compared_with(Seq::empty(), how) == Seq::<Means>::empty(),
 {
     let single = |v: Means|
-        if formal_one(v) is List {
-            Means::Missing
-        } else {
-            v
+        match formal_one(v) {
+            Means::List(items) => if items.len() == 0 {
+                Means::List(items)
+            } else {
+                Means::Missing
+            },
+            v => v,
         };
+    let whole = |v: Means| formal_one(v);
     let spread = |v: Means|
         match formal_one(v) {
             Means::List(items) => if items.len() == 0 {
-                seq![Means::Missing]
+                seq![Means::List(items)]
             } else {
-                items
+                items.map_values(|v: Means| formal_one(v))
             },
             v => seq![v],
         };
+    assert(of.push(last).map_values(whole) =~= of.map_values(whole).push(whole(last)));
     assert(of.push(last).map_values(single) =~= of.map_values(single).push(single(last)));
     assert(of.push(last).map_values(spread) =~= of.map_values(spread).push(spread(last)));
     of.map_values(spread).lemma_flatten_push(spread(last));
@@ -318,14 +324,14 @@ fn push(all: &mut Vec<Value>, last: Value) {
 
 /// What a test compares with: "a list among `values` stands for its elements,
 /// except that it too is `missing` under `single` and one value under
-/// `whole`".
+/// `whole`". An empty list stays one.
 #[verus_spec(r =>
     ensures
         values_of(r) == compared_with(values_of(*of), how),
 )]
 fn spread(of: &Vec<Value>, how: Elements) -> Vec<Value> {
     if matches!(how, Elements::Whole) {
-        return all_again(of);
+        return ones(of);
     }
     let mut all: Vec<Value> = Vec::new();
     let mut i: usize = 0;
@@ -350,13 +356,16 @@ fn spread(of: &Vec<Value>, how: Elements) -> Vec<Value> {
         }
         proof_decl! { let ghost was = values_of(all); }
         match (one(&of[i]), how) {
-            (Value::List(_), Elements::Single) => push(&mut all, Value::Missing),
-            (_, Elements::Single) => push(&mut all, again(&of[i])),
             (Value::List(items), _) => {
+                proof! { assert(values_of(*items).len() == items@.len()); }
                 if items.is_empty() {
+                    let empty: Vec<Value> = Vec::new();
+                    proof! { assert(values_of(empty) =~= values_of(*items)); }
+                    push(&mut all, Value::List(empty));
+                } else if matches!(how, Elements::Single) {
                     push(&mut all, Value::Missing);
                 } else {
-                    append(&mut all, items);
+                    append(&mut all, &ones(items));
                 }
             }
             (v, _) => push(&mut all, again(v)),
@@ -485,6 +494,7 @@ pub open spec fn compared(
 ) -> Truth {
     let (how, matches) = (taken(e, p.elements), taken(e, p.matches));
     match (tested, how) {
+        _ if against.len() == 0 => together(matches, each(e, own, p, tested, against)),
         (Means::List(items), Elements::Any) if items.len() > 0 => any(
             by_element(e, own, p, matches, items, against),
         ),
@@ -492,10 +502,6 @@ pub open spec fn compared(
             by_element(e, own, p, matches, items, against),
         ),
         (Means::List(_), Elements::Any | Elements::All) => Truth::Unknown,
-        (Means::List(_), Elements::Single) => together(
-            matches,
-            each(e, own, p, Means::Missing, against),
-        ),
         _ => together(matches, each(e, own, p, tested, against)),
     }
 }
@@ -505,8 +511,9 @@ proof fn lemma_test(e: Env, own: Map<Text, Text>, p: means::Test, tested: Means,
     ensures
         formal::test(e, own, p, tested, values) == {
             let against = compared_with(values, taken(e, p.elements));
-            let out = compared(e, own, p, formal_one(tested), against);
-            if formal_one(tested) is Missing && exists|i: int|
+            let tested = tested_as(tested, taken(e, p.elements));
+            let out = compared(e, own, p, tested, against);
+            if tested is Missing && exists|i: int|
                 0 <= i < against.len() && (#[trigger] against[i]) is Missing {
                 taken(e, p.both_missing)
             } else if out is Unknown {
@@ -534,7 +541,7 @@ proof fn lemma_test(e: Env, own: Map<Text, Text>, p: means::Test, tested: Means,
         };
     assert forall|t: Means| #[trigger]
         matching(t) == together(taken(e, p.matches), each(e, own, p, t, against)) by {}
-    if let Means::List(items) = formal_one(tested) {
+    if let Means::List(items) = tested_as(tested, taken(e, p.elements)) {
         assert(items.map_values(matching) =~= by_element(
             e,
             own,
@@ -564,7 +571,14 @@ fn outcome(
     against: &Vec<Value>,
     budget: &Budget,
 ) -> Result<Truth, Ended> {
-    proof! { reveal(compared); }
+    proof! {
+        reveal(compared);
+        assert(values_of(*against).len() == against@.len());
+    }
+    // "With none, there is nothing to compare."
+    if against.is_empty() {
+        return matching(of.by, of.matches, tested, against, budget);
+    }
     match (tested, of.elements) {
         (Value::List(items), Elements::Any | Elements::All) => {
             proof! { assert(values_of(*items).len() == items@.len()); }
@@ -577,9 +591,6 @@ fn outcome(
                 Quantor::All
             };
             elements(of.by, of.matches, over, items, against, budget)
-        }
-        (Value::List(_), Elements::Single) => {
-            matching(of.by, of.matches, &Value::Missing, against, budget)
         }
         _ => matching(of.by, of.matches, tested, against, budget),
     }
@@ -605,8 +616,9 @@ pub(crate) fn test_within(
         assert forall|e: Env, own: Map<Text, Text>, p: means::Test| true implies
             #[trigger] formal::test(e, own, p, value_of(*tested), values_of(*values)) == {
                 let against = compared_with(values_of(*values), taken(e, p.elements));
-                let out = compared(e, own, p, formal_one(value_of(*tested)), against);
-                if formal_one(value_of(*tested)) is Missing && exists|i: int|
+                let tested = tested_as(value_of(*tested), taken(e, p.elements));
+                let out = compared(e, own, p, tested, against);
+                if tested is Missing && exists|i: int|
                     0 <= i < against.len() && (#[trigger] against[i]) is Missing {
                     taken(e, p.both_missing)
                 } else if out is Unknown {
@@ -620,7 +632,15 @@ pub(crate) fn test_within(
             lemma_test(e, own, p, value_of(*tested), values_of(*values));
         }
     }
-    let tested = one(tested);
+    let none = Value::Missing;
+    let tested = match (one(tested), of.elements) {
+        (Value::List(items), Elements::Single) => {
+            proof! { assert(values_of(*items).len() == items@.len()); }
+            // "A list of several that counts as `missing` under `single` is."
+            if items.is_empty() { one(tested) } else { &none }
+        }
+        (tested, _) => tested,
+    };
     let against = spread(values, of.elements);
     if matches!(tested, Value::Missing) && has_missing(&against) {
         return Ok(of.both_missing);
