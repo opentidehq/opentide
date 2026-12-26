@@ -8,9 +8,11 @@
 
 use opentide_mir::{Kind as Is, read_text};
 #[cfg(verus_keep_ghost)]
-use opentide_mir::{json, sized};
+use opentide_mir::{DEEPEST, json, sized};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::canonical::get;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::form::depth;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::grammar::read_json;
 #[cfg(verus_keep_ghost)]
@@ -60,7 +62,8 @@ pub closed spec fn formal(self) -> formal::Json {
     /// The number of the character where it is no JSON.
     #[verus_spec(r =>
         ensures
-            r matches Ok(t) ==> read_json(text@) == Some(t.formal()),
+            r matches Ok(t) ==> read_json(text@) == Some(t.formal()) && depth(t.formal()) <= DEEPEST,
+            r is Err ==> (read_json(text@) matches Some(j) ==> depth(j) > DEEPEST),
     )]
     pub fn read(text: &str) -> Result<Self, usize> {
         match read_text(text) {
