@@ -803,7 +803,16 @@ proof fn fact_a_subnet_clears_the_rest()
         masked(0xFFFF_FFFF, 0, 0) == 0,
         masked(0xFFFF_FFFF, 32, 3) == 255,
 {
-    reveal_with_fuel(two_to_the, 9);
+    assert(masked(0xC0A8_0A2D, 23, 0) == 192) by (compute_only);
+    assert(masked(0xC0A8_0A2D, 23, 1) == 168) by (compute_only);
+    assert(masked(0xC0A8_0A2D, 23, 2) == 10) by (compute_only);
+    assert(masked(0xC0A8_0A2D, 23, 3) == 0) by (compute_only);
+    assert(masked(0x0A00_0FC8, 23, 2) == 14) by (compute_only);
+    assert(masked(0xFFFF_FFFF, 9, 0) == 255) by (compute_only);
+    assert(masked(0xFFFF_FFFF, 9, 1) == 128) by (compute_only);
+    assert(masked(0xFFFF_FFFF, 9, 2) == 0) by (compute_only);
+    assert(masked(0xFFFF_FFFF, 0, 0) == 0) by (compute_only);
+    assert(masked(0xFFFF_FFFF, 32, 3) == 255) by (compute_only);
 }
 
 /// A missing address has no network.
@@ -825,7 +834,10 @@ proof fn fact_the_bits_of_1234()
         !bit_set(1234, 2),
         !bit_set(1234, 11),
 {
-    reveal_with_fuel(two_to_the, 12);
+    assert(two_to_the(0) == 1 && two_to_the(1) == 2 && two_to_the(2) == 4 && two_to_the(4) == 16)
+        by (compute_only);
+    assert(two_to_the(6) == 64 && two_to_the(7) == 128 && two_to_the(10) == 1024 && two_to_the(11)
+        == 2048) by (compute_only);
 }
 
 /// "math mod rounds both numbers down first", and the floor of a negative

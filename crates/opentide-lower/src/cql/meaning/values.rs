@@ -8,7 +8,7 @@
 //! values of its arguments" ([`vendors_value`]). What `x_given` computes from
 //! the values is `x_of`, or stands in `x_given` where it is one expression.
 #[cfg(verus_keep_ghost)]
-use opentide_cql::reading::{Arg, Call, Given, Kind};
+use opentide_cql::reading::{Arg, Call, Expr, Given, Kind};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::json::as_text;
 #[cfg(verus_keep_ghost)]
@@ -895,7 +895,7 @@ proof fn fact_the_run_is_in_milliseconds()
 }
 
 /// "getField": the column the literal names.
-proof fn fact_get_field_reads_the_column(q: Asked, args: Seq<(Text, Arg)>, name: Expr_)
+proof fn fact_get_field_reads_the_column(q: Asked, args: Seq<(Text, Arg)>, name: Expr)
     requires
         argument(args, "source"@) matches Some(arg) && arg.is == Given::Expr(name),
         name.is matches Kind::Text(s) && s@ == seq!['a'],

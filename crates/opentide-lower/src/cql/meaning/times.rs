@@ -40,7 +40,10 @@ verus! {
 /// The zone of the query: "The time zone is the query's, which the text does
 /// not state" (profile, `time_zone`).
 pub open spec fn query_zone(q: Asked) -> Text {
-    choose|zone: Text| #[trigger] Value::Str(zone) == (q.env.opened)(open_name("time_zone"@)).value
+    match (q.env.opened)(open_name("time_zone"@)).value {
+        Value::Str(zone) => zone,
+        _ => "UTC"@,
+    }
 }
 
 /// Two digits.
@@ -980,6 +983,9 @@ proof fn fact_weeks_go_with_their_thursday()
         week_of_year(20087) == 1,
         week_of_year(19358) == 52,
 {
+    assert(week_of_year(18628) == 53) by (compute_only);
+    assert(week_of_year(20087) == 1) by (compute_only);
+    assert(week_of_year(19358) == 52) by (compute_only);
 }
 
 /// "parse a time in seconds": 5 is 5000, and a missing field gives none.
