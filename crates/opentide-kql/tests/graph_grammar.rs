@@ -304,3 +304,27 @@ fn graph_to_table_repeats_and_mark_components_takes_no_comma() {
         true,
     );
 }
+
+#[test]
+fn every_name_of_a_graph_is_no_keyword_and_its_lists_go_on() {
+    all(
+        "T | ",
+        &[
+            "graph-match (a) project x=a, y=b.c",
+            "graph-match (['a'])-[['e']]->(b) project a",
+            "make-graph ['a'] --> b partitioned-by ['p'] (where x | count)",
+        ],
+        true,
+    );
+    all(
+        "T | ",
+        &[
+            "graph-match (a)-[where]->(b) project a",
+            "make-graph a --> where",
+            "make-graph a --> b with N on where",
+            "make-graph a --> b partitioned-by where (count)",
+            "graph-to-table edges as where",
+        ],
+        false,
+    );
+}
