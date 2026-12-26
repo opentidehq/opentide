@@ -1446,6 +1446,29 @@ fn the_lowerings_readers_say_what_the_text_says() {
     assert_eq!(grok_names("%{UNNAMED}"), None);
 }
 
+/// A part of a pattern with a backquoted name in it is the name those pieces spell; a part
+/// without one is as the query writes it, a space in a `HIGHLIGHT` pattern too.
+#[test]
+fn a_patterns_name_reads_its_backquoted_pieces() {
+    use crate::reading::name;
+
+    for (source, expected) in [
+        ("ROW x = 1 | RENAME x AS `a``b`c", "a`bc"),
+        ("ROW x = 1 | RENAME x AS a`b`.c", "ab.c"),
+        ("FROM i | HIGHLIGHT q ON a *", "a *"),
+    ] {
+        let names: Vec<Option<String>> = syntax_tree(source)
+            .descendants()
+            .filter(|n| n.kind() == SyntaxKind::NAME_PATTERN)
+            .map(|n| name(&n, source))
+            .collect();
+        assert_eq!(names.last(), Some(&Some(expected.to_string())), "{source}");
+    }
+    let source = "ROW x = 1 | RENAME x AS `a`b";
+    assert!(crate::columns::redefines_column(source, "ab"));
+    assert!(!crate::columns::redefines_column(source, "`a`b"));
+}
+
 /// #5221: Elasticsearch lexes the name after `MV_EXPAND` and the names of `CHANGE_POINT` in modes
 /// of their own, with no keyword but the command's. An option's name is an expression's word.
 #[test]
