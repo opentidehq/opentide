@@ -46,9 +46,10 @@ use super::place::{hidden, same_named};
 use super::shared::inner;
 #[cfg(verus_keep_ghost)]
 use crate::called::{
-    all_worth, is_filtered, lemma_arguments_give, lemma_call_gives, lemma_called, lemma_calls,
-    lemma_filtered_made, lemma_option,
+    all_worth, is_filtered, is_mapped, lemma_arguments_give, lemma_call_gives, lemma_called,
+    lemma_calls, lemma_filtered_made, lemma_mapped_worth, lemma_option, over_each,
 };
+use crate::called::mapped;
 #[cfg(verus_keep_ghost)]
 use crate::clock::lemma_length;
 #[cfg(verus_keep_ghost)]
@@ -60,6 +61,8 @@ use crate::form::Unknown;
 use crate::form::{Choice, Constant, Duration, Predicate, Term, int};
 #[cfg(verus_keep_ghost)]
 use crate::told::{lemma_plain_gives, lemma_some_tells, second, tells};
+#[cfg(verus_keep_ghost)]
+use crate::tested::lemma_every_tells;
 #[cfg(verus_keep_ghost)]
 use crate::made::{lemma_absent, lemma_there, call_json, each, open_json, put_in, says, says_term, terms_say};
 use crate::placed::{not, present, put, term};
@@ -321,6 +324,29 @@ proof fn lemma_intersection(
             }
         }
         lemma_intersected(w, q, r, of, set, written, named, is_in, here, u, v);
+    }
+}
+
+/// Whether something holds for some element of a list, or for every one.
+pub open spec fn answered(every: bool, v: Value, hold: spec_fn(Value) -> bool) -> bool {
+    !(v is Missing) && if every {
+        forall|i: int| 0 <= i < listed(v).len() ==> hold(#[trigger] listed(v)[i])
+    } else {
+        exists|i: int| 0 <= i < listed(v).len() && hold(#[trigger] listed(v)[i])
+    }
+}
+
+/// A term is worth the same in scopes that differ in no more than where they stand.
+proof fn lemma_worth_alike(w: World, of: Term, a: Scope, b: Scope, v: Value)
+    requires
+        worth(w, of, a, v),
+        alike(b, a),
+    ensures
+        worth(w, of, b, v),
+{
+    assert forall|x: means::Term| #[trigger] says_term(of.formal(), x) implies gives(w, x, b, v) by {
+        assert(gives(w, x, a, v));
+        reveal(gives);
     }
 }
 
@@ -1108,6 +1134,7 @@ impl Lower<'_, '_> {
 
     /// `min(list)` and `max(list)`: the first or the last of the list in order, `NaN`
     /// where an element is no number.
+    #[expect(clippy::too_many_lines, reason = "most of them are its proof")]
     #[verus_spec(r =>
         requires
             f is ListMin || f is ListMax,
@@ -1306,6 +1333,124 @@ impl Lower<'_, '_> {
             }
         }
         Some(r)
+    }
+
+    /// The function of one element applied to each: a list of what it makes.
+    #[verus_spec(r =>
+        ensures
+            forall|w: World, here: Scope, v: Value, f: spec_fn(Value) -> Value|
+                #![trigger worth(w, list, here, v), over_each(v, f)]
+                worth(w, list, here, v) && (forall|i: int, h: Scope|
+                    0 <= i < listed(v).len() && alike(h, here) ==> worth(w, make, #[trigger] h.element(i as nat, name@, listed(v)[i]), f(listed(v)[i])))
+                    ==> worth(w, r, here, over_each(v, f)),
+    )]
+    pub(super) fn each_made(&self, list: Term, name: &str, make: Term, at: ByteSpan) -> Term {
+        proof_decl! { let ghost (held, said) = (list, make); }
+        let over = mapped(list, name, make);
+        proof_decl! { let ghost written = over; }
+        let r = term(self.s, over, at);
+        proof! {
+            assert(is_mapped(r, held, name@, said)) by {
+                assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies says_term(written.formal(), x) by {}
+            }
+            assert forall|w: World, here: Scope, v: Value, f: spec_fn(Value) -> Value|
+                #![trigger worth(w, held, here, v), over_each(v, f)]
+                worth(w, held, here, v) && (forall|i: int, h: Scope|
+                    0 <= i < listed(v).len() && alike(h, here) ==> worth(w, said, #[trigger] h.element(i as nat, name@, listed(v)[i]), f(listed(v)[i])))
+                implies worth(w, r, here, over_each(v, f)) by {
+                assert forall|i: int| 0 <= i < listed(v).len() implies worth(w, said, here.element(0, name@, #[trigger] listed(v)[i]), f(listed(v)[i])) by {
+                    assert(alike(here, here));
+                    let at_ = here.element(i as nat, name@, listed(v)[i]);
+                    assert(worth(w, said, at_, f(listed(v)[i])));
+                    lemma_worth_alike(w, said, at_, here.element(0, name@, listed(v)[i]), f(listed(v)[i]));
+                }
+                lemma_mapped_worth(w, r, held, name@, said, here, v, f);
+            }
+        }
+        r
+    }
+
+    /// The elements of a list that the function of one element holds for.
+    #[verus_spec(r =>
+        ensures
+            forall|w: World, here: Scope, v: Value, hold: spec_fn(Value) -> bool|
+                #![trigger worth(w, list, here, v), filtered(v, hold)]
+                worth(w, list, here, v) && (forall|i: int, h: Scope|
+                    0 <= i < listed(v).len() && alike(h, here) ==> true_when(w, meets, #[trigger] h.element(i as nat, name@, listed(v)[i]), hold(listed(v)[i])))
+                    ==> worth(w, r, here, filtered(v, hold)),
+    )]
+    pub(super) fn each_kept(&self, list: Term, name: &str, meets: Predicate, at: ByteSpan) -> Term {
+        proof_decl! { let ghost (held, said) = (list, meets); }
+        let args = vec![list];
+        proof_decl! { let ghost given = args@; }
+        let first = Term::call("list_filter", args);
+        proof_decl! { let ghost a = first; }
+        let second = first.with("as", name);
+        proof_decl! { let ghost b = second; }
+        let made = second.with("where", meets);
+        proof_decl! { let ghost written = made; }
+        let r = term(self.s, made, at);
+        proof! {
+            assert(given =~= seq![held]);
+            lemma_filtered_made(a, b, written, held, name@, said);
+            assert(is_filtered(r, held, name@, said)) by {
+                assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies says_term(written.formal(), x) by {}
+            }
+            assert forall|w: World, here: Scope, v: Value, hold: spec_fn(Value) -> bool|
+                #![trigger worth(w, held, here, v), filtered(v, hold)]
+                worth(w, held, here, v) && (forall|i: int, h: Scope|
+                    0 <= i < listed(v).len() && alike(h, here) ==> true_when(w, said, #[trigger] h.element(i as nat, name@, listed(v)[i]), hold(listed(v)[i])))
+                implies worth(w, r, here, filtered(v, hold)) by {
+                lemma_chosen_worth(w, r, held, name@, said, here, v, hold);
+            }
+        }
+        r
+    }
+
+    /// Whether the function of one element holds for some element of a list, or for
+    /// every one. Of no list, neither does.
+    #[verus_spec(r =>
+        ensures
+            forall|w: World, here: Scope, v: Value, hold: spec_fn(Value) -> bool|
+                #![trigger worth(w, list, here, v), answered(every, v, hold)]
+                worth(w, list, here, v) && (forall|i: int, h: Scope|
+                    0 <= i < listed(v).len() && alike(h, here) ==> true_when(w, meets, #[trigger] h.element(i as nat, name@, listed(v)[i]), hold(listed(v)[i])))
+                    ==> true_when(w, r, here, answered(every, v, hold)),
+    )]
+    pub(super) fn each_asked(&self, every: bool, list: Term, name: &str, meets: Predicate, at: ByteSpan) -> Predicate {
+        proof_decl! { let ghost (held, said) = (list, meets); }
+        let asked = if every {
+            Predicate::every(list, name, meets)
+        } else {
+            Predicate::some(list, name, meets)
+        };
+        proof_decl! { let ghost written = asked; }
+        let r = put(self.s, asked, at);
+        proof! {
+            assert forall|w: World, here: Scope, v: Value, hold: spec_fn(Value) -> bool|
+                #![trigger worth(w, held, here, v), answered(every, v, hold)]
+                worth(w, held, here, v) && (forall|i: int, h: Scope|
+                    0 <= i < listed(v).len() && alike(h, here) ==> true_when(w, said, #[trigger] h.element(i as nat, name@, listed(v)[i]), hold(listed(v)[i])))
+                implies true_when(w, r, here, answered(every, v, hold)) by {
+                assert forall|p: means::Predicate| #[trigger] says(r.formal(), p) implies tells(w, p, here, answered(every, v, hold)) by {
+                    assert(says(written.formal(), p));
+                    let x = if every { p->Every_0 } else { p->Some_0 };
+                    let each = if every { *p->Every_2 } else { *p->Some_2 };
+                    assert(says_term(held.formal(), x));
+                    assert(says(said.formal(), each));
+                    assert(gives(w, x, here, v));
+                    assert forall|i: int, h: Scope| 0 <= i < listed(v).len() && alike(h, here) implies tells(w, each, #[trigger] h.element(i as nat, name@, listed(v)[i]), hold(listed(v)[i])) by {
+                        assert(true_when(w, said, h.element(i as nat, name@, listed(v)[i]), hold(listed(v)[i])));
+                    }
+                    if every {
+                        lemma_every_tells(w, x, name@, each, here, v, hold);
+                    } else {
+                        lemma_some_tells(w, x, name@, each, here, v, hold);
+                    }
+                }
+            }
+        }
+        r
     }
 
     /// The elements of a list from a place on, and so many of them where that is said.

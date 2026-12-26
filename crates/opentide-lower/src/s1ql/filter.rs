@@ -2,36 +2,104 @@
 //!
 //! What is proved: a filter is true of an event exactly when `meaning` says so, and each
 //! of its expressions has the value that `meaning` gives it.
-#[cfg(verus_keep_ghost)]
 use opentide_core::ByteSpan;
-use opentide_s1ql::reading::{Against, Form, Function, Literal, Math, Part, Says, Sign};
+use opentide_s1ql::reading::{Against, Form, Function, Literal, Math, Over, Part, Says, Sign};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::Scope;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::meaning::World;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::value::{Value, key, two_to};
+use opentide_semantics::value::{Value, key, listed, two_to};
 #[cfg(verus_keep_ghost)]
 use vstd::float::FloatBitsProperties;
 use vstd::prelude::*;
 
+use super::calls::characters;
 use super::compared::Subject;
 use super::kind::{Kind, is_condition, kind_of, maybe_nan, number, plain, side, written};
 #[cfg(verus_keep_ghost)]
-use super::lists::lasting;
+use super::lists::{answered, filtered, lasting};
 #[cfg(verus_keep_ghost)]
 use super::meaning::{self, Asked};
 #[cfg(verus_keep_ghost)]
 use super::numbers::{first_there, lemma_gives_throughout, numbered, throughout};
 use super::place::Lower;
 #[cfg(verus_keep_ghost)]
-use crate::called::all_worth;
+use super::place::{asked_of, hidden};
+#[cfg(verus_keep_ghost)]
+use crate::called::{all_worth, over_each};
 use crate::form::{Constant, Predicate, Term, Why};
 #[cfg(verus_keep_ghost)]
 use crate::placed::each_when;
 use crate::placed::{all, any, not, term};
 #[cfg(verus_keep_ghost)]
-use crate::told::{lemma_row_gives, true_when, worth};
+use crate::told::{alike, lemma_row_gives, true_when, worth};
+
+verus! {
+
+/// Where an element is given a name that a query can write, what is asked with it fits
+/// the scope of that element.
+proof fn lemma_fits_element(
+    lower: Lower<'_, '_>,
+    q: Asked,
+    w: World,
+    here: Scope,
+    at: Scope,
+    n: nat,
+    name: Seq<char>,
+    v: Value,
+)
+    requires
+        lower.fits(q, w, here),
+        alike(at, here),
+        !hidden(name),
+    ensures
+        lower.fits(meaning::with(q, name, v), w, at.element(n, name, v)),
+{
+    let more = meaning::with(q, name, v);
+    let there = at.element(n, name, v);
+    assert(asked_of(more.elements, there.elements)) by {
+        assert forall|k: Seq<char>| #[trigger] more.elements.contains_key(k) <==> there.elements.contains_key(k) && !hidden(k) by {
+            if k != name {
+                assert(q.elements.contains_key(k) <==> here.elements.contains_key(k) && !hidden(k));
+            }
+        }
+        assert forall|k: Seq<char>| #[trigger] more.elements.contains_key(k) implies more.elements[k] == there.elements[k] by {
+            if k != name {
+                assert(q.elements.contains_key(k));
+            }
+        }
+    }
+}
+
+/// What is said of some element and of every one is what `meaning` asks of them.
+proof fn lemma_answered(q: Asked, v: Value, name: Seq<char>, asked: Part)
+    ensures
+        answered(true, v, |e: Value| meaning::holds(meaning::with(q, name, e), asked, false)) == (!(v is Missing)
+            && forall|i: int|
+            0 <= i < listed(v).len() ==> meaning::holds(meaning::with(q, name, #[trigger] listed(v)[i]), asked, false)),
+        answered(false, v, |e: Value| meaning::holds(meaning::with(q, name, e), asked, false)) == (!(v is Missing)
+            && exists|i: int|
+            0 <= i < listed(v).len() && meaning::holds(meaning::with(q, name, #[trigger] listed(v)[i]), asked, false)),
+{
+    let hold = |e: Value| meaning::holds(meaning::with(q, name, e), asked, false);
+    let all = listed(v);
+    if forall|i: int| 0 <= i < all.len() ==> hold(#[trigger] all[i]) {
+        assert forall|i: int| 0 <= i < all.len() implies meaning::holds(meaning::with(q, name, #[trigger] all[i]), asked, false) by {
+            assert(hold(all[i]));
+        }
+    }
+    if exists|i: int| 0 <= i < all.len() && hold(#[trigger] all[i]) {
+        let i = choose|i: int| 0 <= i < all.len() && hold(#[trigger] all[i]);
+        assert(meaning::holds(meaning::with(q, name, all[i]), asked, false));
+    }
+    if exists|i: int| 0 <= i < all.len() && meaning::holds(meaning::with(q, name, #[trigger] all[i]), asked, false) {
+        let i = choose|i: int| 0 <= i < all.len() && meaning::holds(meaning::with(q, name, #[trigger] all[i]), asked, false);
+        assert(hold(all[i]));
+    }
+}
+
+} // verus!
 
 /// Whether a divisor is a number other than 0, as written.
 #[verus_spec(r =>
@@ -285,10 +353,230 @@ impl Lower<'_, '_> {
                     self.constant(Constant::Missing, at)
                 }
             }
-            Says::Over(..) => self.boxed("expression", Why::Unsupported, at),
+            Says::Over(does, list, name, asked) => {
+                self.over_elements_of(*does, list, name, asked, of)
+            }
             // A condition, which `kept` does not ask for.
             Says::All(_) | Says::Not(_) | Says::Compare(..) | Says::Pattern(_) => {
                 self.constant(Constant::Missing, at)
+            }
+        }
+    }
+
+    /// What the function of one element makes of each element of a list.
+    #[verus_spec(r =>
+        requires
+            !hidden(name@),
+        ensures
+            forall|q: Asked, w: World, here: Scope, v: Value, g: spec_fn(Asked) -> Value|
+                #![trigger self.fits(q, w, here), worth(w, list, here, v), self.gives(make, g)]
+                self.fits(q, w, here) && worth(w, list, here, v) && self.gives(make, g)
+                    ==> worth(w, r, here, over_each(v, |e: Value| g(meaning::with(q, name@, e)))),
+    )]
+    fn over_map(&self, list: Term, name: &str, make: Term, at: ByteSpan) -> Term {
+        proof_decl! { let ghost (held, said) = (list, make); }
+        let r = self.each_made(list, name, make, at);
+        proof! {
+            assert forall|q: Asked, w: World, here: Scope, v: Value, g: spec_fn(Asked) -> Value|
+                #![trigger self.fits(q, w, here), worth(w, held, here, v), self.gives(said, g)]
+                self.fits(q, w, here) && worth(w, held, here, v) && self.gives(said, g)
+                implies worth(w, r, here, over_each(v, |e: Value| g(meaning::with(q, name@, e)))) by {
+                let f = |e: Value| g(meaning::with(q, name@, e));
+                assert forall|i: int, h: Scope| 0 <= i < listed(v).len() && alike(h, here) implies worth(w, said, #[trigger] h.element(i as nat, name@, listed(v)[i]), f(listed(v)[i])) by {
+                    let e = listed(v)[i];
+                    lemma_fits_element(*self, q, w, here, h, i as nat, name@, e);
+                    assert(self.fits(meaning::with(q, name@, e), w, h.element(i as nat, name@, e)));
+                }
+                assert(worth(w, r, here, over_each(v, f)));
+            }
+        }
+        r
+    }
+
+    /// The elements of a list that the function of one element holds for.
+    #[verus_spec(r =>
+        requires
+            !hidden(name@),
+        ensures
+            forall|q: Asked, w: World, here: Scope, v: Value, g: spec_fn(Asked) -> bool|
+                #![trigger self.fits(q, w, here), worth(w, list, here, v), self.finds(meets, g)]
+                self.fits(q, w, here) && worth(w, list, here, v) && self.finds(meets, g)
+                    ==> worth(w, r, here, filtered(v, |e: Value| g(meaning::with(q, name@, e)))),
+    )]
+    fn over_filter(&self, list: Term, name: &str, meets: Predicate, at: ByteSpan) -> Term {
+        proof_decl! { let ghost (held, said) = (list, meets); }
+        let r = self.each_kept(list, name, meets, at);
+        proof! {
+            assert forall|q: Asked, w: World, here: Scope, v: Value, g: spec_fn(Asked) -> bool|
+                #![trigger self.fits(q, w, here), worth(w, held, here, v), self.finds(said, g)]
+                self.fits(q, w, here) && worth(w, held, here, v) && self.finds(said, g)
+                implies worth(w, r, here, filtered(v, |e: Value| g(meaning::with(q, name@, e)))) by {
+                let hold = |e: Value| g(meaning::with(q, name@, e));
+                assert forall|i: int, h: Scope| 0 <= i < listed(v).len() && alike(h, here) implies true_when(w, said, #[trigger] h.element(i as nat, name@, listed(v)[i]), hold(listed(v)[i])) by {
+                    let e = listed(v)[i];
+                    lemma_fits_element(*self, q, w, here, h, i as nat, name@, e);
+                    assert(self.fits(meaning::with(q, name@, e), w, h.element(i as nat, name@, e)));
+                }
+                assert(worth(w, r, here, filtered(v, hold)));
+            }
+        }
+        r
+    }
+
+    /// Whether the function of one element holds for some element of a list, or for
+    /// every one.
+    #[verus_spec(r =>
+        requires
+            !hidden(name@),
+        ensures
+            forall|q: Asked, w: World, here: Scope, v: Value, g: spec_fn(Asked) -> bool|
+                #![trigger self.fits(q, w, here), worth(w, list, here, v), self.finds(meets, g)]
+                self.fits(q, w, here) && worth(w, list, here, v) && self.finds(meets, g)
+                    ==> true_when(w, r, here, answered(every, v, |e: Value| g(meaning::with(q, name@, e)))),
+    )]
+    fn over_test(
+        &self,
+        every: bool,
+        list: Term,
+        name: &str,
+        meets: Predicate,
+        at: ByteSpan,
+    ) -> Predicate {
+        proof_decl! { let ghost (held, said) = (list, meets); }
+        let r = self.each_asked(every, list, name, meets, at);
+        proof! {
+            assert forall|q: Asked, w: World, here: Scope, v: Value, g: spec_fn(Asked) -> bool|
+                #![trigger self.fits(q, w, here), worth(w, held, here, v), self.finds(said, g)]
+                self.fits(q, w, here) && worth(w, held, here, v) && self.finds(said, g)
+                implies true_when(w, r, here, answered(every, v, |e: Value| g(meaning::with(q, name@, e)))) by {
+                let hold = |e: Value| g(meaning::with(q, name@, e));
+                assert forall|i: int, h: Scope| 0 <= i < listed(v).len() && alike(h, here) implies true_when(w, said, #[trigger] h.element(i as nat, name@, listed(v)[i]), hold(listed(v)[i])) by {
+                    let e = listed(v)[i];
+                    lemma_fits_element(*self, q, w, here, h, i as nat, name@, e);
+                    assert(self.fits(meaning::with(q, name@, e), w, h.element(i as nat, name@, e)));
+                }
+                assert(true_when(w, r, here, answered(every, v, hold)));
+            }
+        }
+        r
+    }
+
+    /// `array_map`, from the list and what is made of an element.
+    // unproved(pending #5247): the last step, that `meaning::made` of this is what its
+    // helper is proved to give, is past the resource limit
+    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        with Ghost(list): Ghost<Part>, Ghost(asked): Ghost<Part>, Ghost(of): Ghost<Part>
+        requires
+            of.says matches Says::Over(d, l, n, a) && d is Map && *l == list && n@ == name@
+                && *a == asked,
+            !hidden(name@),
+            self.gives(of_list, |q: Asked| meaning::value(q, list)),
+            self.gives(make, |q: Asked| meaning::value(q, asked)),
+        ensures
+            self.gives(r, |q: Asked| meaning::made(q, of)),
+    )]
+    fn said_of_each(&self, of_list: Term, name: &str, make: Term, at: ByteSpan) -> Term {
+        self.over_map(of_list, name, make, at)
+    }
+
+    /// `array_filter`, from the list and the condition on an element.
+    // unproved(pending #5247): the last step, that `meaning::made` of this is what its
+    // helper is proved to give, is past the resource limit
+    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        with Ghost(list): Ghost<Part>, Ghost(asked): Ghost<Part>, Ghost(of): Ghost<Part>
+        requires
+            of.says matches Says::Over(d, l, n, a) && d is Filter && *l == list && n@ == name@
+                && *a == asked,
+            !hidden(name@),
+            self.gives(of_list, |q: Asked| meaning::value(q, list)),
+            self.finds(meets, |q: Asked| meaning::holds(q, asked, false)),
+        ensures
+            self.gives(r, |q: Asked| meaning::made(q, of)),
+    )]
+    fn said_kept(&self, of_list: Term, name: &str, meets: Predicate, at: ByteSpan) -> Term {
+        self.over_filter(of_list, name, meets, at)
+    }
+
+    /// `array_match_any` and `array_match_all`, likewise.
+    #[verus_spec(r =>
+        with Ghost(list): Ghost<Part>, Ghost(asked): Ghost<Part>, Ghost(of): Ghost<Part>
+        requires
+            of.says matches Says::Over(d, l, n, a) && (if every { d is All } else { d is Any }) && *l == list && n@ == name@
+                && *a == asked,
+            !hidden(name@),
+            self.gives(of_list, |q: Asked| meaning::value(q, list)),
+            self.finds(meets, |q: Asked| meaning::holds(q, asked, false)),
+        ensures
+            self.gives(r, |q: Asked| meaning::made(q, of)),
+    )]
+    fn said_so(
+        &self,
+        every: bool,
+        of_list: Term,
+        name: &str,
+        meets: Predicate,
+        at: ByteSpan,
+    ) -> Term {
+        proof_decl! { let ghost (held, said) = (of_list, meets); }
+        let so = self.over_test(every, of_list, name, meets, at);
+        proof_decl! { let ghost told = so; }
+        let r = self.bool(so, at);
+        proof! {
+            assert forall|q: Asked, w: World, here: Scope| #[trigger] self.fits(q, w, here) implies worth(w, r, here, meaning::made(q, of)) by {
+                let v = meaning::value(q, list);
+                assert(worth(w, held, here, v));
+                let g = |q: Asked| meaning::holds(q, asked, false);
+                assert(self.finds(said, g));
+                let hold = |e: Value| g(meaning::with(q, name@, e));
+                assert(true_when(w, told, here, answered(every, v, hold)));
+                assert(worth(w, r, here, Value::Bool(answered(every, v, hold))));
+                lemma_answered(q, v, name@, asked);
+            }
+        }
+        r
+    }
+
+    /// The function of one element over a list. A name that begins with `$` is the
+    /// lowering's own.
+    #[verus_spec(r =>
+        requires
+            of.says matches Says::Over(d, l, n, a) && d == does && *l == *list && n@ == name@
+                && *a == *asked,
+        ensures
+            self.gives(r, |q: Asked| meaning::made(q, *of)),
+        decreases *of, 1nat,
+    )]
+    fn over_elements_of(
+        &self,
+        does: Over,
+        list: &Part,
+        name: &str,
+        asked: &Part,
+        of: &Part,
+    ) -> Term {
+        let letters = characters(name);
+        if !letters.is_empty() && letters[0] == '$' {
+            return self.boxed("expression", Why::Unsupported, of.at);
+        }
+        let of_list = self.value(list);
+        match does {
+            Over::Map => {
+                let make = self.value(asked);
+                proof_with! { Ghost(*list), Ghost(*asked), Ghost(*of) }
+                self.said_of_each(of_list, name, make, of.at)
+            }
+            Over::Filter => {
+                let meets = self.holds(asked, false);
+                proof_with! { Ghost(*list), Ghost(*asked), Ghost(*of) }
+                self.said_kept(of_list, name, meets, of.at)
+            }
+            Over::Any | Over::All => {
+                let every = matches!(does, Over::All);
+                let meets = self.holds(asked, false);
+                proof_with! { Ghost(*list), Ghost(*asked), Ghost(*of) }
+                self.said_so(every, of_list, name, meets, of.at)
             }
         }
     }
