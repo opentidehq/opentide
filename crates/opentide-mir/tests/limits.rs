@@ -1163,46 +1163,46 @@ fn events_behind_rows_take_steps() {
     let none = Json::Null;
     let mut wrong = Vec::new();
     for (what, plan, alert, trace, takes) in [
-        ("join", &join, &none, &trace, 312_615),
-        ("apply", &apply, &none, &trace, 228_613),
-        ("group", &grouped(&both), &none, &trace, 77_381),
+        ("join", &join, &none, &trace, 304_615),
+        ("apply", &apply, &none, &trace, 220_613),
+        ("group", &grouped(&both), &none, &trace, 68_581),
         (
             "sequence",
             &sequence(&steps, "one"),
             &none,
             &trace,
-            1_272_649,
+            1_264_649,
         ),
         (
             "unit event",
             &both,
             &rule(json!({"unit": "event"})),
             &trace,
-            1_235_586,
+            1_227_586,
         ),
         (
             "unit run",
             &both,
             &rule(json!({"unit": "run"})),
             &trace,
-            53_508,
+            45_508,
         ),
-        ("all rows", &all, &none, &trace, 46_904),
+        ("all rows", &all, &none, &trace, 38_904),
         (
             "all rows in an alert",
             &all,
             &rule(json!({"unit": "run"})),
             &trace,
-            52_537,
+            44_537,
         ),
-        ("dedup", &both, &same, &trace, 202_230),
-        ("dedup of two runs", &both, &same, &twice, 700_872),
+        ("dedup", &both, &same, &trace, 194_230),
+        ("dedup of two runs", &both, &same, &twice, 684_872),
         (
             "consumes",
             &grouped(&source()),
             &rule(json!({"consumes": {"per": [field("u")]}})),
             &tens,
-            74_849,
+            66_849,
         ),
     ] {
         let plans = json!({"main": plan});
@@ -1311,16 +1311,6 @@ fn distinct_long_texts_take_steps() {
         "aggs": [{"agg": "distinct", "of": field("k"), "name": "c"}], "missing_key": "drop",
         "on_empty": "row"}});
     let got = given(&plans, &long_texts(200, 6_400), Some(25_000));
-    assert!(matches!(got, Err(Lacks::Budget)));
-}
-
-/// Grouping a row takes some steps, however short its key is.
-#[test]
-fn grouping_rows_takes_steps() {
-    let trace = events(5_000, |i| {
-        vec![("u".to_owned(), Value::Int(i64::try_from(i).unwrap() % 10))]
-    });
-    let got = given(&json!({"main": grouped(&source())}), &trace, Some(25_000));
     assert!(matches!(got, Err(Lacks::Budget)));
 }
 

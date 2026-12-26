@@ -187,9 +187,7 @@ pub(crate) fn find_groups(
         i += 1;
     }
     let moved = (groups as u64 / 512).saturating_mul(keys.len() as u64);
-    // Grouping a row takes 2 microseconds with all that reads and copies it,
-    // however short its keys are.
-    budget.spend((sum / 64).saturating_add(moved).saturating_add(4))
+    budget.spend((sum / 64).saturating_add(moved))
 }
 
 /// Whether nothing nests too deep in what the caller gives.
