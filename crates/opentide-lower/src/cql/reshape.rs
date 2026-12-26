@@ -47,7 +47,7 @@ impl Lowerer<'_> {
         };
         let element = self.name("element");
         let mut inner = cols.clone();
-        inner.elements.insert(var.clone(), element.clone());
+        inner.stands(var.clone(), element.clone());
         // Free text would search the element, or the event: it is not said.
         inner.event = Event::Lost;
         let (last, steps) = sub.as_ref()?.steps.split_last()?;

@@ -6,9 +6,11 @@ use opentide_core::ByteSpan;
 
 use crate::form::{Choice, From, Keys, Limit, Order, Term, Why};
 use crate::words::{Dir, Place};
+use vstd::prelude::*;
 
 use super::expr::Ty;
 use super::filter::RAW;
+use super::names::Names;
 use super::values::plain_pattern;
 use super::{Event, Flow, KEPT, Lowerer};
 use opentide_cql::reading::{Arg, Assignment, Call, Kind};
@@ -26,12 +28,40 @@ const ROWS: u32 = 200;
 const MOST_ROWS: u32 = 200_000;
 
 /// A column that rows are ordered by.
-#[derive(Debug, Clone)]
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
+#[derive(Debug)]
 pub(super) struct SortKey {
     pub column: String,
     pub descending: bool,
     /// Whether the values are compared as numbers.
     pub number: bool,
+}
+
+verus! {
+
+impl SortKey {
+    /// The column, whether descending, and whether as numbers.
+    pub closed spec fn says(self) -> (Seq<char>, bool, bool) {
+        (self.column@, self.descending, self.number)
+    }
+}
+
+} // verus!
+
+#[verus_verify]
+impl Clone for SortKey {
+    #[verus_spec(r =>
+        ensures
+            r.says() == self.says(),
+    )]
+    fn clone(&self) -> Self {
+        Self {
+            column: self.column.clone(),
+            descending: self.descending,
+            number: self.number,
+        }
+    }
 }
 
 impl Lowerer<'_> {
@@ -161,7 +191,7 @@ impl Lowerer<'_> {
         }
         self.closes(&flow.cols);
         flow.cols.open.clear();
-        flow.cols.made.retain(|n| names.contains(n));
+        flow.cols.made.keep(&Names::of_all(&names));
         // An element of an array that is one column becomes a column. The
         // array has no field of its own name.
         let set: Vec<(String, Term)> = names
@@ -173,7 +203,7 @@ impl Lowerer<'_> {
             .into_iter()
             .filter(|n| !flow.cols.lists.contains(n) && !flow.cols.in_list(n))
             .collect();
-        flow.cols.lists.clear();
+        flow.cols.lists = Names::new();
         for (name, _) in &set {
             flow.cols.set(name, false);
         }

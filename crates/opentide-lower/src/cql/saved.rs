@@ -19,6 +19,8 @@ use opentide_parse::ast::AstNode;
 use crate::form::{Predicate, Why};
 use crate::words::Truth;
 
+use vstd::prelude::*;
+
 use super::{Flow, Lowerer};
 
 /// What a query is lowered with beside its text.
@@ -54,6 +56,8 @@ pub(super) struct Expansion {
 }
 
 /// Every call of a query, written out.
+#[verus_verify(external_body)]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 #[derive(Default)]
 pub(super) struct Saved {
     pub all: Vec<Expansion>,

@@ -34,14 +34,14 @@ impl Lowerer<'_> {
                 .with("to", "int")
                 .with("unit", "1ms")
         };
-        if let Some(element) = cols.elements.get(name) {
+        if let Some(element) = cols.element(name) {
             return (self.at(Term::element(element), at), false);
         }
         let made = cols.made.contains(name);
         let element = name
             .strip_suffix(']')
             .and_then(|n| n.split_once('['))
-            .filter(|(base, _)| cols.lists.contains(*base));
+            .filter(|(base, _)| cols.lists.contains(base));
         let (term, numeric) = if let Some((base, index)) = element {
             match index.parse::<i64>() {
                 Ok(index) => {

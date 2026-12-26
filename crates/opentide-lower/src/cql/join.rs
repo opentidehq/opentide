@@ -2,18 +2,18 @@
 //!
 //! Verus: pending #5245
 
-use std::collections::BTreeSet;
-
 use opentide_core::ByteSpan;
 
 use crate::form::{
     Choice, Constant, Duration, From, Keys, Limit, Op, Order, Plan, Predicate, Reach, Term,
 };
 use crate::words::{Case, Clash, Dir, JoinKind, MissingKey, OnEmpty, Place, Truth, Wildcards};
+use vstd::prelude::*;
 
 use super::filter::text_test;
+use super::names::Names;
 use super::stats::Folds;
-use super::{Columns, DEPTH, Event, Flow, Lowerer, SOURCE};
+use super::{Columns, DEPTH, Event, Flow, Lowerer, SOURCE, wide};
 use opentide_cql::reading::{Arg, Call, Kind, Pipeline};
 
 /// The rows of a subquery `join()` reads unless told.
@@ -26,6 +26,7 @@ const KEYS: u32 = 20_000;
 const MATCHES: u32 = 500;
 
 /// A table `defineTable()` made.
+#[verus_verify]
 pub(super) struct Table {
     /// Its plan, until something reads it.
     pub plan: Option<Plan>,
@@ -520,7 +521,7 @@ impl Lowerer<'_> {
             return false;
         };
         let mut plans = Vec::new();
-        let mut made = BTreeSet::new();
+        let mut made = Names::new();
         let mut open = false;
         for file in files {
             let (all, known) = match (self.tables.get(&file), include.is_empty()) {
@@ -537,7 +538,7 @@ impl Lowerer<'_> {
                     None => return false,
                 },
             };
-            made.extend(all.iter().cloned());
+            made.extend(&all);
             open |= !known;
             let Some(plan) = self.table_rows(&file, all, at) else {
                 return false;
@@ -564,7 +565,7 @@ impl Lowerer<'_> {
             ..Columns::default()
         };
         if open {
-            flow.cols.open.insert(self.stage_key(at), BTreeSet::new());
+            wide::open(&mut flow.cols.open, self.stage_key(at), Names::new());
         }
         true
     }
@@ -751,9 +752,11 @@ impl Lowerer<'_> {
                 flow.cols.set(name, false);
             }
             if open {
-                flow.cols
-                    .open
-                    .insert(self.stage_key(at), columns.into_iter().collect());
+                wide::open(
+                    &mut flow.cols.open,
+                    self.stage_key(at),
+                    Names::of_all(&columns),
+                );
             }
         }
         true

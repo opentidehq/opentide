@@ -7,12 +7,54 @@
 //!
 //! Verus: pending #5245
 
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 
+use vstd::prelude::*;
+
+use super::names::Names;
 use super::{Columns, Lowerer};
 
 /// The columns read of each file, by where its stage starts.
 pub(super) type Files = BTreeMap<usize, Vec<String>>;
+
+/// A stage that added all columns of a file.
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
+#[derive(Debug, Clone)]
+pub(super) struct Since {
+    /// What tells the stage, by where it starts.
+    stage: usize,
+    /// The columns set after it.
+    set: Names,
+}
+
+/// A stage adds all columns of a file, and those of `known` whatever it has.
+pub(super) fn open(all: &mut Vec<Since>, stage: usize, known: Names) {
+    all.retain(|one| one.stage != stage);
+    all.push(Since { stage, set: known });
+}
+
+/// A later stage sets a column.
+#[verus_verify(external_body)]
+pub(super) fn set(all: &mut [Since], name: &str) {
+    for one in all {
+        one.set.insert(name.to_owned());
+    }
+}
+
+/// What was read so far, which a value that is only read adds to.
+#[verus_verify(external_body)]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
+#[derive(Debug, Default)]
+pub(super) struct Kept(RefCell<Reads>);
+
+impl Kept {
+    /// What was read.
+    pub(super) fn into_reads(self) -> Reads {
+        self.0.into_inner()
+    }
+}
 
 /// What the stages after those that add all columns read.
 #[derive(Debug, Default)]
@@ -54,7 +96,7 @@ impl Lowerer<'_> {
         match &self.files {
             Some(files) => files.get(&stage).cloned(),
             None => {
-                self.reads.borrow_mut().open.entry(stage).or_default();
+                self.reads.0.borrow_mut().open.entry(stage).or_default();
                 Some(Vec::new())
             }
         }
@@ -62,17 +104,17 @@ impl Lowerer<'_> {
 
     /// The stage parses an object: its columns may be elements of arrays.
     pub(super) fn parses_object(&self, stage: usize) {
-        self.reads.borrow_mut().objects.insert(stage);
+        self.reads.0.borrow_mut().objects.insert(stage);
     }
 
     /// A column is read by its name.
     pub(super) fn wants(&self, name: &str, cols: &Columns) {
-        for (stage, since) in &cols.open {
-            if !since.contains(name) {
-                let mut reads = self.reads.borrow_mut();
+        for since in &cols.open {
+            if !since.set.contains(name) {
+                let mut reads = self.reads.0.borrow_mut();
                 reads
                     .open
-                    .entry(*stage)
+                    .entry(since.stage)
                     .or_default()
                     .insert(name.to_owned());
             }
@@ -82,12 +124,16 @@ impl Lowerer<'_> {
     /// All columns of a row are read, or are in the result.
     pub(super) fn everything(&self, cols: &Columns) {
         if !cols.open.is_empty() {
-            self.reads.borrow_mut().whole = true;
+            self.reads.0.borrow_mut().whole = true;
         }
     }
 
     /// The next rows have columns of their own.
     pub(super) fn closes(&self, cols: &Columns) {
-        self.reads.borrow_mut().closed.extend(cols.open.keys());
+        self.reads
+            .0
+            .borrow_mut()
+            .closed
+            .extend(cols.open.iter().map(|one| one.stage));
     }
 }
