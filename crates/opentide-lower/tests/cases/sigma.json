@@ -6405,6 +6405,45 @@
   ]
  },
  {
+  "name": "the host fails on a regular expression that is not read",
+  "query": "title: t\nlogsource:\n  product: t\n  category: c\ndetection:\n  s1:\n    b|re: '\\p{Greek}+'\n  s2:\n    a: k\n  condition: s1 or s2\n",
+  "covers": [
+   "modifier::re",
+   "condition::or"
+  ],
+  "says": "hand",
+  "source": "where the host has no answer the part beside it still finds the event: https://github.com/opentidehq/specifications/blob/main/specs/mir.md",
+  "events": [
+   {
+    "source": "t::c::s",
+    "fields": {
+     "a": "k",
+     "b": "v"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "b": "v"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "a": "z"
+    }
+   }
+  ],
+  "environment": {
+   "boxes": {
+    "regex": "fails"
+   }
+  },
+  "ids": [
+   "a"
+  ]
+ },
+ {
   "name": "a temporal counts a rule that it names twice once",
   "query": "title: c\ncorrelation:\n  type: temporal\n  rules:\n    - r1\n    - 5638f7c0-ac70-491d-8465-2a65075e0d86\n    - r2\n  group-by:\n    - u\n  timespan: 1m\n  condition:\n    gte: 2\n---\ntitle: r1\nid: 5638f7c0-ac70-491d-8465-2a65075e0d86\nname: r1\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: a\n  condition: s\n---\ntitle: r2\nname: r2\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: b\n  condition: s\n",
   "covers": [
