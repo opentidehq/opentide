@@ -19,7 +19,7 @@ use opentide_semantics::meaning::{World, table};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::value::{Record, Text, Value, over, own, value_at};
+use opentide_semantics::value::{Record, Text, Value, listed, one, over, own, value_at};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::words::{Dir, KeepTies, PastKeep, Place};
 use vstd::prelude::*;
@@ -46,6 +46,8 @@ use super::meaning::{Asked, Layout, field};
 #[cfg(verus_keep_ghost)]
 use super::stages::{Event, Events};
 
+#[cfg(verus_keep_ghost)]
+pub mod boxes;
 #[cfg(verus_keep_ghost)]
 pub mod columns;
 #[cfg(verus_keep_ghost)]
@@ -197,10 +199,35 @@ pub open spec fn behind(may: May, stage: Stage) -> May {
             may(g, before) && #[trigger] stage(g, before, made) && all_alike(made, after)
 }
 
+/// Whether a record is one that a row of LogScale's may be: fields that hold what a
+/// field may hold, none under a name of the module's own.
+pub open spec fn a_row(r: Record) -> bool {
+    forall|i: int| 0 <= i < r.len() ==> !own((#[trigger] r[i]).0) && flat(r[i].1)
+}
+
+/// Whether what is answered for rows holds rows of LogScale's where it holds records.
+pub open spec fn answers_rows(v: Value) -> bool {
+    &&& one(v) matches Value::Map(r) ==> a_row(r)
+    &&& forall|i: int|
+        0 <= i < listed(v).len() ==> (one(#[trigger] listed(v)[i]) matches Value::Map(r) ==> a_row(
+            r,
+        ))
+}
+
 /// What is taken for granted of LogScale's answers: a field holds one value, and an
 /// array is several fields. So no answer about an event is a map or a list in a list.
+///
+/// And of a function of LogScale's that nothing here computes: it always answers, for a
+/// value with what a field may hold, and for rows with rows of such fields, none under
+/// a name of the module's own.
 pub open spec fn vendors(g: Ground) -> bool {
-    &&& forall|ask: Ask| #[trigger] (g.env.boxes)(ask) matches Reply::Gives(v) ==> flat(v)
+    &&& forall|ask: Ask| #[trigger] (g.env.boxes)(ask) is Gives
+    &&& forall|ask: Ask| #[trigger]
+        (g.env.boxes)(ask) matches Reply::Gives(v) ==> if ask.inputs.len() == 0 {
+            flat(v)
+        } else {
+            answers_rows(v)
+        }
     &&& forall|id: Text| flat((#[trigger] (g.env.opened)(id)).value)
 }
 

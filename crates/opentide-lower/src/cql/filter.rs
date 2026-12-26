@@ -11,7 +11,7 @@ use crate::form::{Argument, Boxed, Choice, Constant, From, Op, Predicate, Term, 
 use crate::words::{As, Case, Dialect, Span, Truth, Wildcards};
 
 use super::text::{self, Pattern};
-use super::{Columns, DEPTH, Event, Flow, KEPT, Lowerer};
+use super::{Columns, DEPTH, Event, KEPT, Lowerer};
 
 /// The column that holds the event as it was sent.
 pub(super) const RAW: &str = "@rawstring";
@@ -128,36 +128,6 @@ pub(super) fn number(of: &str) -> Term {
 }
 
 impl Lowerer<'_> {
-    /// A stage that is a filter.
-    pub(super) fn filter_step(&mut self, filter: &reading::Filter, flow: &mut Flow) {
-        let at = filter.at;
-        let cond = self.tested(filter, &flow.cols);
-        self.node(flow, at, |plan| plan.filter(cond.test));
-        self.extract(flow, cond.extracts, at);
-    }
-
-    /// The columns of named groups, added to each row.
-    pub(super) fn extract(&mut self, flow: &mut Flow, extracts: Vec<(String, Term)>, at: ByteSpan) {
-        if extracts.is_empty() {
-            return;
-        }
-        let mut set: Vec<(String, Term)> = Vec::new();
-        for (name, term) in extracts {
-            match set.iter_mut().find(|(n, _)| *n == name) {
-                Some((_, first)) => {
-                    *first = self.at(Term::call("coalesce", vec![first.again(), term]), at);
-                }
-                None => set.push((name, term)),
-            }
-        }
-        for (name, term) in &mut set {
-            let old = self.at(Term::field(name, None), at);
-            *term = self.at(Term::call("coalesce", vec![term.again(), old]), at);
-            flow.cols.set(name, false);
-        }
-        self.node(flow, at, |plan| plan.map(set));
-    }
-
     /// A predicate of which only the text is known.
     pub(super) fn boxed_test(&self, at: ByteSpan, name: &str, why: Why) -> Predicate {
         let text = self.query.get(at.start..at.end).unwrap_or_default();

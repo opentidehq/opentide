@@ -16522,5 +16522,29 @@
     "x": "a"
    }
   ]
+ },
+ {
+  "name": "a group named like a column of the engine's own writes a field, and the time stays",
+  "query": "/n=(?<$time>[0-9]+)/ | \"$time\"=7",
+  "covers": [
+   "function::regex"
+  ],
+  "says": "hand",
+  "source": "no page keeps a name for the engine; https://library.humio.com/crowdstrike-query-language/functions-regex.html",
+  "events": [
+   {
+    "fields": {
+     "@rawstring": "n=7"
+    }
+   },
+   {
+    "fields": {
+     "@rawstring": "n=8"
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ]
  }
 ]
