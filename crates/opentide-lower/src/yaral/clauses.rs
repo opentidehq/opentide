@@ -1,58 +1,31 @@
 //! `match`, `outcome` and `condition`: the keys of the group, its aggregates and
 //! what is above it.
 //!
-//! Verus: out of scope (rule 4): it is driven from `rowan` trees; what comes out
-//! of it is what `crate::seal` lets through
+//! Verus: pending #5246
 
-use opentide_parse::ast::AstNode;
-use opentide_yaral::ast::{self, Expr};
+use opentide_yaral::reading::{Kind, Part, Path, Query, Says, Sign, WindowKind as Windows};
 
-use super::expr::{accessors, chain, seconds_of, unparen};
-use super::fields::{self, Raw};
-use super::funcs::call_name;
+use super::expr::conjuncts_of;
+use super::fields;
 use super::query::{
-    Conditions, Outcomes, Parts, Rest, Window, WindowKind, bare_variable, placeholder_names,
+    Conditions, Outcomes, Rest, Window, WindowKind, assignment, bare_variable, placeholder_names,
 };
-use super::{Ctx, Lowering, span};
+use super::{Ctx, Lowering};
 use crate::form::{Agg, Aggregate, Argument, Boxed, Term, Why};
-use crate::seal::Connective;
-
-/// The length of a window, in seconds.
-fn seconds_in(window: &ast::MatchWindow) -> Option<i64> {
-    if let Some(duration) = window.duration_token() {
-        return seconds_of(duration.text());
-    }
-    let unit = window
-        .time_unit()?
-        .ident_token()?
-        .text()
-        .to_ascii_lowercase();
-    let unit = match unit.trim_end_matches('s') {
-        "second" => 1,
-        "minute" | "m" => 60,
-        "hour" | "h" => 3_600,
-        "day" | "d" => 86_400,
-        "week" | "w" => 604_800,
-        _ => return None,
-    };
-    let n: i64 = match window.integer_token() {
-        Some(t) => t.text().parse().ok()?,
-        None => 1,
-    };
-    n.checked_mul(unit)
-}
 
 impl Lowering<'_, '_> {
     /// The keys of `match`, and what its window puts on each input.
+    // unproved(pending #5246)
     pub(super) fn group_keys(
         &mut self,
-        parts: &Parts,
-        names: &[(String, Option<Expr>)],
+        parts: &Query,
+        names: &[(String, Option<&Part>)],
         rest: &mut Rest,
     ) {
-        let Some((at, clause)) = parts.matched.first() else {
+        let Some(clause) = parts.matched.first() else {
             return;
         };
+        let at = &clause.at;
         rest.at = Some(*at);
         self.session.stage(*at);
         for (name, expr) in names {
@@ -82,23 +55,14 @@ impl Lowering<'_, '_> {
             };
             rest.keys.push((name.clone(), term));
         }
-        if let Some(window) = clause.match_window() {
-            let number = seconds_in(&window);
-            let kind = window.kind().map(|t| t.text().to_ascii_lowercase());
-            let pivot = window
-                .pivot()
-                .and_then(|v| v.variable_token())
-                .and_then(|t| self.input_named(t.text().trim_start_matches('$')));
-            let direction = window.direction().map(|t| t.text().to_ascii_lowercase());
-            // `over every` says what `by` says.
-            let every = window.every_token().is_some();
-            let kind = match (kind.as_deref(), direction.as_deref(), pivot) {
-                (Some("by"), None, _) => Some(WindowKind::Tumbling),
-                (Some("over"), None, _) if every => Some(WindowKind::Tumbling),
-                (Some("over"), None, _) => Some(WindowKind::Hop),
-                (Some("over"), Some("after"), Some(p)) => Some(WindowKind::After(p)),
-                (Some("over"), Some("before"), Some(p)) => Some(WindowKind::Before(p)),
-                _ => None,
+        if let Some(window) = &clause.window {
+            let number = window.seconds;
+            let kind = match &window.kind {
+                Windows::Tumbling => Some(WindowKind::Tumbling),
+                Windows::Hop => Some(WindowKind::Hop),
+                Windows::After(pivot) => self.input_named(pivot).map(WindowKind::After),
+                Windows::Before(pivot) => self.input_named(pivot).map(WindowKind::Before),
+                Windows::Other => None,
             };
             // A window over rows that hold for an interval puts them in
             // several blocks, which is not lowered: the entity graph's, and a
@@ -121,17 +85,15 @@ impl Lowering<'_, '_> {
                     rest.window = Some(Window {
                         seconds,
                         kind,
-                        at: span(window.syntax()),
+                        at: window.at,
                     });
                 }
                 _ => {
-                    let at = span(window.syntax());
+                    let at = window.at;
                     let of = Boxed::new(
                         "yaral.window",
                         Why::Unsupported,
-                        vec![Argument::Of(Term::text(
-                            &window.syntax().text().to_string(),
-                        ))],
+                        vec![Argument::Of(Term::text(self.session.written(at)))],
                     );
                     let term = Term::boxed(of).at(self.session.place(at), self.session.via());
                     rest.keys.push(("window".to_owned(), term));
@@ -142,16 +104,18 @@ impl Lowering<'_, '_> {
 
     /// Whether a query without `match` still makes groups: an outcome aggregates,
     /// or a rule's condition counts, which then goes by the event.
-    pub(super) fn aggregates(&self, parts: &Parts) -> bool {
+    // unproved(pending #5246)
+    pub(super) fn aggregates(&self, parts: &Query) -> bool {
         let aggregates = parts
             .outcome
             .iter()
-            .any(|s| matches!(s, ast::Statement::Expr(e) if Self::aggregates_in(e)));
+            .any(|s| matches!(&s.says, Says::Part(e) if Self::aggregates_in(e)));
         aggregates || (!self.search && self.counts_in(parts))
     }
 
     /// The outcome variables.
-    pub(super) fn outcome(&mut self, parts: &Parts, grouped: bool, aggregating: bool) -> Outcomes {
+    // unproved(pending #5246)
+    pub(super) fn outcome(&mut self, parts: &Query, grouped: bool, aggregating: bool) -> Outcomes {
         let mut out = Outcomes {
             aggregates: Vec::new(),
             after: Vec::new(),
@@ -160,8 +124,8 @@ impl Lowering<'_, '_> {
         // Without a window, what is not aggregated is the same in every row of
         // an event.
         for statement in &parts.outcome {
-            let ast::Statement::Expr(Expr::Comparison(c)) = statement else {
-                let at = span(statement.syntax());
+            let Some((left, sign, value)) = assignment(statement) else {
+                let at = statement.at;
                 self.session.stage(at);
                 self.session.leave_out(
                     at,
@@ -169,13 +133,8 @@ impl Lowering<'_, '_> {
                 );
                 continue;
             };
-            let assigns = c.op().is_some_and(|op| op.text() == "=");
-            let (Some(name), Some(value), true) = (
-                c.left().as_ref().and_then(bare_variable),
-                c.right(),
-                assigns,
-            ) else {
-                let at = span(statement.syntax());
+            let (Some(name), true) = (bare_variable(left), sign == Sign::Eq) else {
+                let at = statement.at;
                 self.session.stage(at);
                 self.session.leave_out(
                     at,
@@ -183,14 +142,14 @@ impl Lowering<'_, '_> {
                 );
                 continue;
             };
-            self.tell(&value, 0);
-            let typed = self.typed(&value);
-            let at = span(statement.syntax());
+            self.tell(value, 0);
+            let typed = self.typed(value);
+            let at = statement.at;
             let place = self.session.place(at);
-            if aggregating && Self::aggregates_in(&value) {
-                let bare = matches!(unparen(value.clone()), Expr::FunctionCall(ref f) if super::aggs::AGGREGATES.contains(&call_name(f).as_str()));
+            if aggregating && Self::aggregates_in(value) {
+                let bare = matches!(&value.is, Kind::Call(f) if super::aggs::AGGREGATES.contains(&f.name.as_str()));
                 self.aggregating = Some(Vec::new());
-                let term = self.value(&value, Ctx::Grouped, 0);
+                let term = self.value(value, Ctx::Grouped, 0);
                 let mut made = self.aggregating.take().unwrap_or_default();
                 if bare && made.len() == 1 {
                     if let Some(one) = made.pop() {
@@ -200,15 +159,15 @@ impl Lowering<'_, '_> {
                     out.aggregates.append(&mut made);
                     out.after.push((name.clone(), term, at));
                 }
-            } else if aggregating && !grouped && !self.reads_outcome(&value) {
-                let term = self.value(&value, Ctx::Above, 0);
+            } else if aggregating && !grouped && !self.reads_outcome(value) {
+                let term = self.value(value, Ctx::Above, 0);
                 let one = Aggregate::new(&name, Agg::Any(term)).at(place, self.session.via());
                 out.aggregates.push(one);
             } else if aggregating {
-                let term = self.value(&value, Ctx::Grouped, 0);
+                let term = self.value(value, Ctx::Grouped, 0);
                 out.after.push((name.clone(), term, at));
             } else {
-                let term = self.value(&value, Ctx::Above, 0);
+                let term = self.value(value, Ctx::Above, 0);
                 out.rows.push((name.clone(), term, at));
             }
             self.defined.insert(name, typed);
@@ -216,25 +175,27 @@ impl Lowering<'_, '_> {
         out
     }
 
-    pub(super) fn reads_outcome(&self, expr: &Expr) -> bool {
-        placeholder_names(expr.syntax())
+    // unproved(pending #5246)
+    pub(super) fn reads_outcome(&self, expr: &Part) -> bool {
+        placeholder_names(expr)
             .iter()
             .any(|n| self.outcomes.contains(n))
     }
 
     /// `condition`: what is above the group.
-    pub(super) fn condition(&mut self, parts: &Parts, grouped: bool) -> Conditions {
+    // unproved(pending #5246)
+    pub(super) fn condition(&mut self, parts: &Query, grouped: bool) -> Conditions {
         let mut filters = Vec::new();
         for statement in &parts.condition {
-            let ast::Statement::Expr(whole) = statement else {
-                let at = span(statement.syntax());
+            let Says::Part(whole) = &statement.says else {
+                let at = statement.at;
                 self.session.stage(at);
                 self.session
                     .leave_out(at, "a cross join tests nothing of a detection");
                 continue;
             };
-            let at = span(whole.syntax());
-            let only_existence = chain(whole, Connective::All).iter().all(|part| {
+            let at = statement.at;
+            let only_existence = conjuncts_of(whole).iter().all(|part| {
                 bare_variable(part)
                     .and_then(|name| self.input_named(&name))
                     .is_some_and(|input| !self.optional.contains(&input))
@@ -255,20 +216,8 @@ impl Lowering<'_, '_> {
 }
 
 /// The text of a field expression, as a column's name.
-pub(super) fn written_of(expr: &Expr) -> String {
-    let raw = match expr {
-        Expr::UdmField(f) => accessors(f.accessors()),
-        Expr::BareField(f) => {
-            let mut raw: Vec<Raw> = f
-                .root()
-                .map(|t| Raw::Name(t.text().to_owned()))
-                .into_iter()
-                .collect();
-            raw.extend(accessors(f.accessors()));
-            raw
-        }
-        _ => return expr.syntax().text().to_string(),
-    };
-    let (root, raw) = fields::root_of(&raw);
+// unproved(pending #5246)
+pub(super) fn written_of(path: &Path) -> String {
+    let (root, raw) = fields::root_of(&path.steps);
     fields::written(&fields::walk(root, raw).steps)
 }

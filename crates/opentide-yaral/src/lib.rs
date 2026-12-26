@@ -42,6 +42,7 @@ mod highlight;
 #[doc(hidden)]
 pub mod lexer;
 mod parser;
+pub mod reading;
 #[doc(hidden)]
 pub mod syntax;
 // The typed AST names the kinds from the crate root.

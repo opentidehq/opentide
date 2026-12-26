@@ -2,6 +2,7 @@
 
 use opentide_lower::yaral::{lower, profile};
 use opentide_yaral::catalog::Functions;
+use serde_json::{Map, Value};
 
 use crate::common::{self, root};
 
@@ -184,4 +185,169 @@ fn deep() {
         .unwrap()
         .join()
         .unwrap();
+}
+
+/// The module of a query that nothing is given up on.
+#[expect(clippy::unwrap_used, reason = "a test helper: a panic fails the test")]
+fn module_of(query: &str) -> Value {
+    let lowered = lower(query).unwrap();
+    assert_eq!(lowered.gave_up, None, "{query}");
+    serde_json::from_str(&lowered.module.write()).unwrap()
+}
+
+/// Every object of a module that has the member `key`, in order.
+fn having<'m>(of: &'m Value, key: &str) -> Vec<&'m Map<String, Value>> {
+    let mut found = Vec::new();
+    let mut todo = vec![of];
+    while let Some(one) = todo.pop() {
+        match one {
+            Value::Object(members) => {
+                if members.contains_key(key) {
+                    found.push(members);
+                }
+                todo.extend(members.values().rev());
+            }
+            Value::Array(items) => todo.extend(items.iter().rev()),
+            _ => {}
+        }
+    }
+    found
+}
+
+/// The names of a module's boxes.
+fn boxes(of: &Value) -> Vec<&str> {
+    having(of, "box")
+        .iter()
+        .filter_map(|o| o["box"].as_str())
+        .collect()
+}
+
+/// Whether a module reads the rows of the table or list `name`.
+fn reads(of: &Value, name: &str) -> bool {
+    having(of, "node")
+        .iter()
+        .any(|o| o["node"] == "reference" && o["name"] == name)
+}
+
+/// Whether a module counts into a column `name`.
+fn counts(of: &Value, name: &str) -> bool {
+    having(of, "agg")
+        .iter()
+        .any(|o| o["agg"] == "count" && o["name"] == name)
+}
+
+/// A column left of `in` is read by the `in` itself: its table is no input. In
+/// parentheses it is not right under the `in`, and its table is one.
+#[test]
+fn a_column_right_under_in_makes_no_input_of_its_table() {
+    assert!(!reads(&module_of("%t.c in %l"), "t"));
+    assert!(reads(&module_of("(%t.c) in %l"), "t"));
+}
+
+/// `!a` is no value, though `not a` is one.
+#[test]
+fn a_bang_in_a_value_is_a_box_and_a_not_is_a_bool() {
+    let bang = module_of("$x = !$e.principal.ip");
+    assert_eq!(boxes(&bang), ["yaral"]);
+    assert_eq!(
+        having(&bang, "box")[0]["args"][1]["const"],
+        "!$e.principal.ip"
+    );
+    let not = module_of("$x = not $e.principal.ip");
+    assert_eq!(boxes(&not), [""; 0]);
+    assert!(!having(&not, "bool").is_empty());
+}
+
+/// Whether the comparison of a stage's outcome with a text ignores a case that
+/// the vendor leaves open. The outcome is `leaf` in `if`s past the depth that
+/// the reader follows: a column of text may ignore it, any other has none.
+#[expect(clippy::expect_used, reason = "a test helper: a panic fails the test")]
+fn stage_column_may_fold(leaf: &str) -> bool {
+    let outcome = format!("{}{leaf}{}", "if($e.c = 1, ".repeat(33), ", 0)".repeat(33));
+    let module = module_of(&format!(
+        "stage s {{ $e.principal.hostname = $h match: $h by 1h outcome: $o = {outcome} }}\n\
+         $s.o = \"a\""
+    ));
+    let tests = having(&module, "test");
+    let test = tests
+        .iter()
+        .find(|t| t["test"]["field"] == "o")
+        .expect("the comparison of `$s.o`");
+    test.get("case")
+        .is_some_and(|c| c["id"] == "yaral:search_case")
+}
+
+#[test]
+fn a_deep_outcome_has_the_type_of_the_field_it_ends_in() {
+    assert!(!stage_column_may_fold("$e.principal.port"));
+    assert!(stage_column_may_fold("$e.principal.hostname"));
+}
+
+#[test]
+fn a_deep_outcome_that_ends_in_a_number_has_a_plain_type() {
+    assert!(!stage_column_may_fold("1"));
+    assert!(stage_column_may_fold("\"x\""));
+}
+
+/// The path of an `any` can be past the depth that the reader follows where the
+/// `any` is not. The test is still of some element of it.
+#[test]
+fn an_any_quantifies_its_path_however_deep_it_stands() {
+    let query = format!(
+        "{}any $e.principal.ip{} = \"a\"",
+        "math.abs(".repeat(30),
+        ")".repeat(30)
+    );
+    let module = module_of(&query);
+    let some = having(&module, "some");
+    assert!(!some.is_empty(), "{module}");
+    assert_eq!(some[0]["some"]["field"], "principal.ip");
+}
+
+/// How many rows a table has is known only as none or some, which a `0` asks.
+/// Any other way to write the number is a box.
+#[test]
+fn only_a_written_zero_asks_whether_a_table_has_rows() {
+    let rule =
+        |zero: &str| format!("rule r {{ events: $e.principal.ip = %t.c condition: #t > {zero} }}");
+    assert_eq!(boxes(&module_of(&rule("0"))), [""; 0]);
+    assert_eq!(boxes(&module_of(&rule("00"))), ["yaral.count"]);
+}
+
+/// A comparison in parentheses defines no outcome.
+#[test]
+fn an_outcome_in_parentheses_assigns_nothing() {
+    let rule = |outcome: &str| {
+        format!(
+            "rule r {{ events: $e.principal.hostname = $h match: $h over 5m \
+             outcome: {outcome} condition: $e }}"
+        )
+    };
+    let bare = rule("$n = count($e.metadata.id)");
+    assert!(counts(&module_of(&bare), "n"));
+    let wrapped = rule("($n = count($e.metadata.id))");
+    assert!(!counts(&module_of(&wrapped), "n"));
+    let left_out = lower(&wrapped).unwrap().left_out;
+    assert!(
+        left_out
+            .iter()
+            .any(|l| l.because == "an outcome statement that assigns nothing changes no row"),
+        "{left_out:?}"
+    );
+}
+
+/// A call in parentheses is no write: the export is a box.
+#[test]
+fn a_write_in_parentheses_is_a_box() {
+    let written = |module: &Value| {
+        having(module, "node")
+            .iter()
+            .any(|o| o["node"] == "write" && o["target"] == "t")
+    };
+    let bare = module_of("$x = $e.a\nexport: %t.write_row(a: $x)");
+    assert!(written(&bare));
+    assert_eq!(boxes(&bare), [""; 0]);
+    let wrapped = module_of("$x = $e.a\nexport: (%t.write_row(a: $x))");
+    assert!(!written(&wrapped));
+    assert_eq!(boxes(&wrapped), ["export"]);
 }
