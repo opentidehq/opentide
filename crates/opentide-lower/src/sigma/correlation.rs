@@ -52,9 +52,12 @@ fn counted(field: &str) -> String {
 /// When a row happened, where it may be a correlation's.
 const TIME: &str = "sigma::time";
 /// The times of the first and the last event of a correlation that another one names.
+#[verus_verify]
 const FIRST: &str = "sigma::first";
+#[verus_verify]
 const LAST: &str = "sigma::last";
 /// Which rule a row is of.
+#[verus_verify]
 const RULE: &str = "sigma::rule";
 
 /// Why a correlation is a box.
@@ -262,6 +265,16 @@ fn once_each(of: &[Word]) -> Vec<&Word> {
 
 /// What a row without a key does.
 #[verus_verify(external_body)]
+#[verus_spec(r =>
+    ensures
+        exists|why: crate::form::Unknown| #[trigger]
+            why.name() == "sigma:"@ + "missing_key"@ && r.formal() == crate::made::open_json(
+                why,
+                opentide_semantics::json::Json::List(
+                    seq![MissingKey::Drop.formal(), MissingKey::Same.formal()],
+                ),
+            ),
+)]
 fn missing_key() -> Choice<MissingKey> {
     Choice::open(&unknown("missing_key"), MissingKey::Drop, MissingKey::Same)
 }
