@@ -81,8 +81,7 @@ pub(super) open spec fn said_single(cols: meaning::Columns, name: Text) -> bool 
 
 /// A column that is said to hold no list holds none in the row.
 pub(super) open spec fn singles_hold(q: Asked) -> bool {
-    forall|name: Text|
-        said_single(q.cols, name) ==> !(#[trigger] meaning::read(q, name) is List)
+    forall|name: Text| said_single(q.cols, name) ==> !(#[trigger] meaning::read(q, name) is List)
 }
 
 /// What the profile's data is taken to be: each row that is a term or a test is
@@ -103,7 +102,10 @@ pub(super) open spec fn rows_hold() -> bool {
 /// reads nothing of the scope but its row, so it stays in the body of a
 /// `list_map`, where the elements differ.
 pub(super) open spec fn fits(l: Lower<'_>, q: Asked, w: World, at: Scope) -> bool {
-    &&& admits(w.module, w.env)
+    &&& admits(
+        w.module,
+        w.env,
+    )
     // Beside aggregates only the keys are columns, which `meaning` does not say.
     &&& l.aggs is None
     &&& q.env == w.env
@@ -187,8 +189,7 @@ pub(super) open spec fn agrees_chain(q: Asked, of: Expr) -> bool {
     of.says matches Says::Chain(first, rest) ==> forall|i: int|
         0 <= i < rest@.len() ==> {
             let next = (#[trigger] rest@[i]).1;
-            &&& !(meaning::span_of(next) matches Some(meaning::Span::Months(_)))
-            &&& !(meaning::span_of(next) matches Some(meaning::Span::Years(_)))
+            &&& !calendar(meaning::span_of(next))
             &&& !uncomputed(meaning::chain_type(q.cols, of, i as nat))
             &&& !uncomputed(meaning::type_of(q.cols, next))
         }
@@ -203,16 +204,14 @@ pub(super) open spec fn agrees_minus(q: Asked, of: Expr) -> bool {
 
 /// A span of months or years is a text here and a box to the lowering.
 pub(super) open spec fn agrees_interval(of: Expr) -> bool {
-    of.says is Interval ==> !(meaning::span_literal(of) matches Some(meaning::Span::Months(_)))
-        && !(meaning::span_literal(of) matches Some(meaning::Span::Years(_)))
+    of.says is Interval ==> !calendar(meaning::span_literal(of))
 }
 
 /// A number that no `long` and no finite `double` holds is asked of the engine.
 pub(super) open spec fn agrees_number(of: Expr) -> bool {
     of.says matches Says::Number(s) ==> {
         &&& !(meaning::written_number(s@, false) is Missing)
-        &&& !(s@.len() > 0 && leading(s@) == s@.len() && digits_value(s@)
-            > 0x7fff_ffff_ffff_ffff)
+        &&& !(s@.len() > 0 && leading(s@) == s@.len() && digits_value(s@) > 0x7fff_ffff_ffff_ffff)
     }
 }
 
@@ -245,8 +244,9 @@ pub(super) open spec fn agrees_any(of: Expr) -> bool {
     of.says matches Says::Any(parts) ==> forall|i: int, j: int|
         0 <= i < parts@.len() && 0 <= j < parts@.len() && i != j && (#[trigger] meaning::cased_test(
             parts@[i],
-        )) is Some && (#[trigger] meaning::cased_test(parts@[j])) is Some
-            && (meaning::cased_test(parts@[i])->0).0 == (meaning::cased_test(parts@[j])->0).0 ==> {
+        )) is Some && (#[trigger] meaning::cased_test(parts@[j])) is Some && (meaning::cased_test(
+            parts@[i],
+        )->0).0 == (meaning::cased_test(parts@[j])->0).0 ==> {
             &&& parts@[i].says is Compare && parts@[j].says is Compare
             &&& (meaning::cased_test(parts@[i])->0).1 != (meaning::cased_test(parts@[j])->0).1
         }
@@ -536,8 +536,11 @@ pub(super) open spec fn truth_match(
 ) -> bool {
     forall|q: Asked, w: World, at: Scope|
         #![trigger stays_truth(w, r, at, meaning::said(meaning::matched(q, field, meaning::value(q, asked), phrase)))]
-        fits(l, q, w, at) && covered(q, stands.choosing, field) && covered(q, stands.choosing, asked)
-            && steady(q, stands, field) && steady(q, stands, asked) ==> stays_truth(
+        fits(l, q, w, at) && covered(q, stands.choosing, field) && covered(
+            q,
+            stands.choosing,
+            asked,
+        ) && steady(q, stands, field) && steady(q, stands, asked) ==> stays_truth(
             w,
             r,
             at,
@@ -550,21 +553,24 @@ pub(super) open spec fn compare_of(of: Expr, operator: Compare, left: Expr, righ
     of.says matches Says::Compare(op, a, b) && op == operator && *a == left && *b == right
 }
 
+/// Whether a span is one of months or of years.
+pub(super) open spec fn calendar(of: Option<meaning::Span>) -> bool {
+    match of {
+        Some(meaning::Span::Months(_) | meaning::Span::Years(_)) => true,
+        _ => false,
+    }
+}
+
 /// What the span a query writes is, by the length the lowering reads of it.
 pub(super) open spec fn spans(of: Expr, r: Option<Length>) -> bool {
     &&& of.says is Interval ==> match r {
         Some(Length::Fixed(n)) => meaning::span_of(of) == Some(meaning::Span::Clock(n as int)),
         Some(Length::Days(n)) => meaning::span_of(of) == Some(meaning::Span::Days(n as int)),
-        Some(Length::Months(_)) => meaning::span_of(of) matches Some(meaning::Span::Months(_))
-            || meaning::span_of(of) matches Some(meaning::Span::Years(_)),
+        Some(Length::Months(_)) => calendar(meaning::span_of(of)),
         None => meaning::span_of(of) is None,
     }
     &&& !(of.says is Interval || of.says is Text) ==> r is None
-    &&& of.says is Text && !(r matches Some(Length::Months(_))) ==> !(meaning::span_of(
-        of,
-    ) matches Some(meaning::Span::Months(_))) && !(meaning::span_of(of) matches Some(
-        meaning::Span::Years(_),
-    ))
+    &&& of.says is Text ==> (calendar(meaning::span_of(of)) <==> r matches Some(Length::Months(_)))
 }
 
 /// A term of a list, as nothing where the list is empty.
@@ -621,7 +627,12 @@ pub(super) open spec fn gives_box(
 }
 
 /// Values of terms, one for each, at every place of the scope.
-pub(super) open spec fn holds_values(w: World, at: Scope, args: Seq<Val>, values: Seq<Value>) -> bool {
+pub(super) open spec fn holds_values(
+    w: World,
+    at: Scope,
+    args: Seq<Val>,
+    values: Seq<Value>,
+) -> bool {
     &&& values.len() == args.len()
     &&& forall|i: int|
         0 <= i < args.len() ==> {

@@ -10,6 +10,8 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use opentide_mir::{Kind as Is, Value as Known, as_text};
 use vstd::prelude::*;
 
+#[cfg(verus_keep_ghost)]
+use crate::form::Value as _;
 use crate::form::{Constant, Term, under};
 
 /// A type of the language, as far as a meaning depends on it.
@@ -145,9 +147,15 @@ pub struct Val {
     pub one: bool,
 }
 
+#[verus_verify]
 impl Val {
     /// One of one value.
-    pub const fn one(term: Term, ty: Ty) -> Self {
+    #[verus_verify]
+    #[verus_spec(r =>
+        ensures
+            r.term == term && r.ty == ty && r.one,
+    )]
+    pub fn one(term: Term, ty: Ty) -> Self {
         Self {
             term,
             ty,
@@ -156,6 +164,12 @@ impl Val {
     }
 
     /// The same once more.
+    #[verus_verify]
+    #[verus_spec(r =>
+        ensures
+            r.ty == self.ty && r.one == self.one,
+            r.term.formal() == self.term.formal(),
+    )]
     pub fn again(&self) -> Self {
         Self {
             term: self.term.again(),
@@ -165,6 +179,7 @@ impl Val {
     }
 
     /// The text it is, where the query writes one.
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
     pub fn text(&self) -> Option<&str> {
         match (self.ty, self.term.as_constant()?.0) {
             (Ty::Text, json) => match &json.kind {
@@ -176,6 +191,7 @@ impl Val {
     }
 
     /// The whole number it is, where the query writes one.
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
     pub fn int(&self) -> Option<i64> {
         match self.term.as_constant()?.0.kind {
             Is::Int(n) => Some(n),
@@ -184,6 +200,7 @@ impl Val {
     }
 
     /// The number it is, where the query writes one.
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
     pub fn number(&self) -> Option<f64> {
         match self.term.as_constant()?.0.kind {
             #[expect(clippy::cast_precision_loss, reason = "a base or a percentage")]
@@ -194,11 +211,13 @@ impl Val {
     }
 
     /// Whether the query writes it out.
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
     pub fn literal(&self) -> bool {
         self.term.as_constant().is_some()
     }
 
     /// The column it is.
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
     pub fn column(&self) -> Option<&str> {
         match &under(self.term.draft(), "field")?.kind {
             Is::Str(name) => Some(name),
