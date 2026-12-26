@@ -316,16 +316,10 @@ impl Lowering<'_> {
         }
     }
 
+    /// An expression with a sign before it.
     // unproved(pending #5244)
-    pub(super) fn made(&mut self, of: &Expr, table: &Table) -> Made {
+    fn unary(&mut self, of: &Expr, table: &Table) -> Made {
         match &of.says {
-            Says::Name(name) => self.names(name, table).into(),
-            Says::Number(number) => constant(number).into(),
-            Says::Field(name) => self.field(name, table).into(),
-            Says::Text(text) => Val::made(Term::text(text), Kind::Str).into(),
-            Says::All(_) | Says::Any(_) | Says::Xor(..) | Says::Not(_) => {
-                Made::Test(self.test(of, table))
-            }
             Says::Minus(inner) => {
                 let value = self.value(inner, table);
                 if let Some(n) = value.integer() {
@@ -341,6 +335,15 @@ impl Lowering<'_> {
                 let value = self.value(inner, table);
                 self.arithmetic("add", constant("0"), value).into()
             }
+            _ => Made::Test(self.test(of, table)),
+        }
+    }
+
+    /// Operands with operators between them, and the comparisons. It and
+    /// `unary` are apart from `made` to keep each frame of the descent small.
+    // unproved(pending #5244)
+    fn binary(&mut self, of: &Expr, table: &Table) -> Made {
+        match &of.says {
             Says::Chain(first, rest) => {
                 let mut value = self.value(first, table);
                 for (join, side) in rest {
@@ -368,6 +371,24 @@ impl Lowering<'_> {
                 let tested = self.value(left, table);
                 let value = self.value(right, table);
                 Made::Test(self.compare(*sign, &tested, value).written(written))
+            }
+            _ => self.unknown(of, table).into(),
+        }
+    }
+
+    // unproved(pending #5244)
+    pub(super) fn made(&mut self, of: &Expr, table: &Table) -> Made {
+        match &of.says {
+            Says::Name(name) => self.names(name, table).into(),
+            Says::Number(number) => constant(number).into(),
+            Says::Field(name) => self.field(name, table).into(),
+            Says::Text(text) => Val::made(Term::text(text), Kind::Str).into(),
+            Says::All(_) | Says::Any(_) | Says::Xor(..) | Says::Not(_) => {
+                Made::Test(self.test(of, table))
+            }
+            Says::Minus(_) | Says::Plus(_) => self.unary(of, table),
+            Says::Chain(..) | Says::Among(..) | Says::Like(..) | Says::Compare(..) => {
+                self.binary(of, table)
             }
             Says::Call(name, args) => self.call(name, args, of, table),
             Says::Macro(called) => {

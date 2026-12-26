@@ -417,28 +417,39 @@ fn binary(of: &Node, places: &Places<'_>) -> (Says, Range) {
     }
     let says = match first {
         K::AND_KW | K::AND_LOWER_KW | K::OR_KW | K::OR_LOWER_KW | K::XOR_KW => {
-            if joins.iter().all(|k| is_and(*k)) {
-                let parts = sides.iter().map(|s| expr(s, places));
-                return chain(parts.collect(), true);
-            }
-            if joins.iter().all(|k| is_or(*k)) {
-                return either(&joins, &sides, places);
+            let and = joins.iter().all(|k| is_and(*k));
+            if and || joins.iter().all(|k| is_or(*k)) {
+                // The sides are read before they are put together, so that
+                // only small frames stand on the stack while the reader goes
+                // down into them.
+                let parts = each(&sides, places);
+                return if and {
+                    chain(parts, true)
+                } else {
+                    either(&joins, parts, places)
+                };
             }
             unread(of)
         }
         K::PLUS | K::MINUS | K::DOT | K::STAR | K::SLASH | K::PERCENT => {
-            let mut sides = sides.iter().map(|s| expr(s, places).0);
-            match sides.next() {
-                Some(one) => {
-                    let rest = joins.iter().map(|k| join(*k)).zip(sides);
-                    Says::Chain(Box::new(one), rest.collect())
-                }
-                None => unread(of),
-            }
+            operands(of, &joins, &sides, places)
         }
         _ => compared(of, first, &sides, places),
     };
     (says, here)
+}
+
+/// Operands with arithmetic operators, or points, between them.
+// unproved(library): it walks the parser's tree
+fn operands(of: &Node, joins: &[K], sides: &[Node], places: &Places<'_>) -> Says {
+    let mut sides = sides.iter().map(|s| expr(s, places).0);
+    match sides.next() {
+        Some(one) => {
+            let rest = joins.iter().map(|k| join(*k)).zip(sides);
+            Says::Chain(Box::new(one), rest.collect())
+        }
+        None => unread(of),
+    }
 }
 
 /// A comparison, `IN` or `LIKE`: `a < b < c` is an error in Splunk.
@@ -495,10 +506,20 @@ fn chain(parts: Vec<(Expr, Range)>, and: bool) -> (Says, Range) {
     (says, (from, to))
 }
 
+/// Each side of a connective, read.
+// unproved(library): it walks the parser's tree
+fn each(sides: &[Node], places: &Places<'_>) -> Vec<(Expr, Range)> {
+    let mut parts = Vec::with_capacity(sides.len());
+    for side in sides {
+        parts.push(expr(side, places));
+    }
+    parts
+}
+
 /// `a or b xor c`: each `XOR` takes all that stands before it.
 // unproved(library): it walks the parser's tree
-fn either(joins: &[K], sides: &[Node], places: &Places<'_>) -> (Says, Range) {
-    let mut parts = sides.iter().map(|s| expr(s, places));
+fn either(joins: &[K], parts: Vec<(Expr, Range)>, places: &Places<'_>) -> (Says, Range) {
+    let mut parts = parts.into_iter();
     let mut held: Vec<(Expr, Range)> = parts.next().into_iter().collect();
     for (join, part) in joins.iter().zip(parts) {
         if *join == K::XOR_KW {
