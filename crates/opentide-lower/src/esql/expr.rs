@@ -6,7 +6,7 @@ use std::net::Ipv4Addr;
 
 use opentide_core::ByteSpan;
 use opentide_esql::Catalog;
-use opentide_esql::reading::{Call, Compare, Expr, Kind, Like, Says, Sign};
+use opentide_esql::reading::{Call, Compare, Expr, Kind, Says, Sign};
 use opentide_mir::Kind as Is;
 
 use super::value::{
@@ -19,7 +19,7 @@ use crate::form::{
 };
 use crate::profile::{Given, Lowers, Signature, asks};
 use crate::session::Session;
-use crate::words::{Case, Depends, Dialect, Elements, OnFailure, Repeats, Span, Truth, Wildcards};
+use crate::words::{Case, Depends, Dialect, Elements, OnFailure, Repeats, Span, Truth};
 
 /// A column of the query: the module's name for it, and what is known of it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -217,7 +217,7 @@ pub struct Stands {
     pub under_not: bool,
 }
 
-fn constant(of: Constant, ty: Ty) -> Val {
+pub fn constant(of: Constant, ty: Ty) -> Val {
     Val::one(Term::constant(of), ty)
 }
 
@@ -245,14 +245,6 @@ pub fn pure(name: &str, args: Vec<Term>) -> Boxed {
 /// The predicate a term is, where it is one.
 fn unwrapped(term: &Term) -> Option<Predicate> {
     under(term.draft(), "bool").map(|p| Predicate::from_json(copy(p)))
-}
-
-/// Why what `TO_LOWER` or `TO_UPPER` reads is left out.
-const IN_THE_OTHER_CASE: &str = "no text in one letter case is equal to one in the other";
-
-/// Whether `LIKE` of this pattern asks only for a value.
-fn any_text(pattern: &str) -> bool {
-    !pattern.is_empty() && pattern.bytes().all(|b| b == b'*')
 }
 
 /// The text of an expression, whatever its spaces and letter case.
@@ -1429,99 +1421,6 @@ impl Lower<'_> {
         self.ordered(left, op, right)
     }
 
-    /// What `TO_LOWER` or `TO_UPPER` reads, where an expression is a call of one.
-    // unproved(pending #5242)
-    #[expect(clippy::unused_self, reason = "one of the conditions")]
-    fn cased<'e>(&self, of: &'e Expr) -> Option<(&'e Expr, bool)> {
-        let Says::Call(call) = &of.says else {
-            return None;
-        };
-        let [read] = call.args.as_slice() else {
-            return None;
-        };
-        match call.name.as_str() {
-            "to_lower" if !call.is_quoted => Some((read, true)),
-            "to_upper" if !call.is_quoted => Some((read, false)),
-            _ => None,
-        }
-    }
-
-    /// `TO_LOWER(x) == "a"`, which the engine does not compute: it compares
-    /// `x` and ignores the letter case of ASCII, and where the text is in the
-    /// other case it answers without a comparison: `==` is false, and `!=`, which
-    /// it makes of a `NOT` before that, asks whether `x` has a value.
-    // unproved(pending #5242)
-    fn recased(
-        &mut self,
-        expr: &Expr,
-        operator: Compare,
-        left: &Expr,
-        right: &Expr,
-        under_not: bool,
-        stands: Stands,
-    ) -> Option<Predicate> {
-        if stands.several || !matches!(operator, Compare::Eq | Compare::Ne) {
-            return None;
-        }
-        let (read, lower, says) = match (self.cased(left), self.cased(right)) {
-            (Some((read, lower)), None) => (read, lower, right),
-            (None, Some((read, lower))) => (read, lower, left),
-            _ => return None,
-        };
-        let differ = operator == Compare::Ne;
-        let of = match self.string(says) {
-            Some(says) => self.equal_in_case(read, lower, &says, differ, under_not, stands),
-            // One it computes first, from no column.
-            None if says.says != Says::Null && !says.has_name => {
-                let args = vec![
-                    self.value(left, stands).term,
-                    self.value(right, stands).term,
-                ];
-                Predicate::truth(Term::boxed(pure(if differ { "!=" } else { "==" }, args)))
-            }
-            None => return None,
-        };
-        Some(of.at(self.s.place(expr.at), self.s.via()))
-    }
-
-    // unproved(pending #5242)
-    fn equal_in_case(
-        &mut self,
-        read: &Expr,
-        lower: bool,
-        says: &str,
-        differ: bool,
-        under_not: bool,
-        stands: Stands,
-    ) -> Predicate {
-        let place = read.outer;
-        let read = self.value(read, stands);
-        if !in_case(says, lower) {
-            // What `under_not` gives stands under a `not`.
-            return match (differ, under_not) {
-                (true, false) => Predicate::present(read.term),
-                (false, true) => Predicate::not(Predicate::present(read.term)),
-                (differ, _) => {
-                    self.s.leave_out(place, IN_THE_OTHER_CASE);
-                    Predicate::literal(if differ { Truth::True } else { Truth::False })
-                }
-            };
-        }
-        let of = if says.is_ascii() {
-            let says = constant(Constant::Text(says.to_owned()), Ty::Text);
-            test(read, Op::Eq(Some(Case::Ascii.into())), vec![says])
-        } else {
-            let args = vec![read.term, Term::text(says)];
-            Predicate::truth(Term::boxed(pure("equal in any case", args)))
-        };
-        match (differ, says.is_ascii()) {
-            (false, _) => of,
-            (true, true) => of.negated(),
-            // Only a test has a flag for it.
-            (true, false) => Predicate::not(of),
-        }
-    }
-
     /// Which of two comes first.
     // unproved(pending #5242)
     fn ordered(&mut self, left: Val, op: fn() -> Op, right: Val) -> Predicate {
@@ -1646,129 +1545,6 @@ impl Lower<'_> {
             }
         }
     }
-
-    // unproved(pending #5242)
-    fn like(&mut self, expr: &Expr, like: &Like, under_not: bool, stands: Stands) -> Predicate {
-        let (negated, regex) = (like.is_not, like.is_regex);
-        let parts = &like.patterns;
-        let patterns: Option<Vec<String>> = parts.iter().map(|n| self.string(n)).collect();
-        if let (Some(patterns), Some((read, lower))) = (&patterns, self.cased(&like.of))
-            && let Some(of) =
-                self.like_in_case(read, lower, patterns, regex, (negated, under_not), stands)
-        {
-            return of;
-        }
-        let of = self.value(&like.of, stands);
-        let Some(patterns) = patterns else {
-            let mut args = vec![of.term];
-            args.extend(parts.iter().map(|n| self.value(n, stands).term));
-            let of = pure(if regex { "RLIKE" } else { "LIKE" }, args);
-            let place = self.s.place(expr.at);
-            let of = Predicate::truth(Term::boxed(of).at(place, self.s.via()));
-            return if negated { Predicate::not(of) } else { of };
-        };
-        let every = patterns.iter().map(|p| {
-            if regex {
-                opentide_lucene::regexp::matches_everything(p)
-            } else {
-                Some(any_text(p))
-            }
-        });
-        let every = every.reduce(|a, b| match (a, b) {
-            (Some(true), _) | (_, Some(true)) => Some(true),
-            (Some(false), Some(false)) => Some(false),
-            _ => None,
-        });
-        let every = every.unwrap_or(Some(false));
-        if every.is_none() {
-            let mut args = vec![of.term];
-            args.extend(patterns.iter().map(|p| Term::text(p)));
-            let of = Predicate::truth(Term::boxed(pure("RLIKE", args)));
-            return if negated { Predicate::not(of) } else { of };
-        }
-        if every == Some(true) {
-            let there = Predicate::present(of.term);
-            return if negated {
-                Predicate::not(there)
-            } else {
-                there
-            };
-        }
-        let op = if regex {
-            Op::Regex(Case::Exact.into(), Dialect::Lucene, "s", Span::Whole)
-        } else {
-            Op::Glob(Case::Exact.into(), Wildcards::StarMark)
-        };
-        let values = patterns
-            .into_iter()
-            .map(|p| constant(Constant::Text(p), Ty::Text))
-            .collect();
-        let of = test(of, op, values);
-        if negated { of.negated() } else { of }
-    }
-
-    /// `LIKE` and `RLIKE` of a `TO_LOWER` or a `TO_UPPER`. `None` where the
-    /// engine computes the call.
-    // unproved(pending #5242)
-    fn like_in_case(
-        &mut self,
-        read: &Expr,
-        lower: bool,
-        patterns: &[String],
-        regex: bool,
-        (negated, under_not): (bool, bool),
-        stands: Stands,
-    ) -> Option<Predicate> {
-        if patterns.iter().all(|p| !in_case(p, lower)) {
-            let special: &[char] = if regex {
-                &[
-                    '.', '?', '+', '*', '|', '{', '}', '[', ']', '(', ')', '"', '\\', '#', '@',
-                    '&', '<', '>', '~',
-                ]
-            } else {
-                &['*', '?', '\\']
-            };
-            // A pattern of plain characters is `==`.
-            if let [only] = patterns
-                && !only.contains(special)
-            {
-                return Some(self.equal_in_case(read, lower, only, negated, under_not, stands));
-            }
-            // Nothing reads what the letters are changed of.
-            self.s.leave_out(read.outer, IN_THE_OTHER_CASE);
-            let none = Predicate::literal(Truth::False);
-            return Some(if negated { Predicate::not(none) } else { none });
-        }
-        let [only] = patterns else { return None };
-        if any_text(only)
-            || regex && opentide_lucene::regexp::matches_everything(only) != Some(false)
-        {
-            return None;
-        }
-        let read = self.value(read, stands);
-        let of = if only.is_ascii() {
-            let op = if regex {
-                Op::Regex(Case::Simple.into(), Dialect::Lucene, "s", Span::Whole)
-            } else {
-                Op::Glob(Case::Ascii.into(), Wildcards::StarMark)
-            };
-            test(
-                read,
-                op,
-                vec![constant(Constant::Text(only.clone()), Ty::Text)],
-            )
-        } else {
-            let name = if regex { "RLIKE" } else { "LIKE" };
-            let args = vec![read.term, Term::text(only)];
-            let of = Boxed::new(
-                name,
-                Why::Unsupported,
-                args.into_iter().map(Argument::Of).collect(),
-            );
-            Predicate::truth(Term::boxed(of))
-        };
-        Some(if negated { of.negated() } else { of })
-    }
 }
 
 /// A list, or nothing where it is empty.
@@ -1825,15 +1601,6 @@ fn finer(of: &Val) -> bool {
         .is_some_and(|at| at.rem_euclid(1_000_000) != 0)
 }
 
-/// Whether a text is in lower case, or in upper case.
-fn in_case(says: &str, lower: bool) -> bool {
-    if lower {
-        says.to_lowercase() == says
-    } else {
-        says.to_uppercase() == says
-    }
-}
-
 /// A literal, as far as one follows another.
 #[derive(PartialEq, PartialOrd)]
 enum Written {
@@ -1854,7 +1621,7 @@ fn turned(operator: Compare) -> Compare {
 }
 
 /// A test that is unknown on a missing value and on a list.
-fn test(of: Val, op: Op, values: Vec<Val>) -> Predicate {
+pub fn test(of: Val, op: Op, values: Vec<Val>) -> Predicate {
     let single = !of.one || values.iter().any(|v| !v.one);
     let values = values.into_iter().map(|v| v.term).collect();
     let made = Predicate::test(of.term, op, values, Truth::Unknown);

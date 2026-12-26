@@ -6,6 +6,7 @@
 //!
 //! Verus: pending #5242
 
+mod cased;
 mod expr;
 mod matched;
 mod outline;
