@@ -29,6 +29,12 @@ use crate::kuery::meaning::{
     odd_address, one_part, past_all, stands_for, unsure, whole_word, worded, words_of,
 };
 #[cfg(verus_keep_ghost)]
+pub use crate::texts::address::one_address;
+#[cfg(verus_keep_ghost)]
+pub use crate::texts::number::whole_number;
+#[cfg(verus_keep_ghost)]
+pub use crate::texts::time::iso_in;
+#[cfg(verus_keep_ghost)]
 use crate::told::{one_meets, says_so, second, there};
 #[cfg(verus_keep_ghost)]
 use opentide_lucene::Dialect;
@@ -724,9 +730,6 @@ pub open spec fn dated(text: Text) -> Reads {
     }
 }
 
-/// The time in ISO 8601 that a text is in the one format of Graylog's own field.
-pub uninterp spec fn iso_in(text: Text) -> Option<Text>;
-
 /// "`timestamp` is asked in its one format, or from `now`; any other text finds
 /// nothing."
 pub open spec fn stamped(text: Text) -> Reads {
@@ -1231,12 +1234,6 @@ pub open spec fn between(q: Asked, name: Text, v: Value, ty: Ty, low: Edge, high
 /// "A field has the type the vendor gives it", of those it does not mark as cut into
 /// parts.
 pub uninterp spec fn typed_by_vendor(name: Text) -> Typed;
-
-/// Whether a text is digits, with a `-` before them or not, and one of 64 bits.
-pub uninterp spec fn whole_number(text: Text) -> bool;
-
-/// Whether a text is one address.
-pub uninterp spec fn one_address(text: Text) -> bool;
 
 /// Whether a text has a character that separates the parts of a path: "`\` and `/`
 /// are the same character, so a text with one of them is a box".

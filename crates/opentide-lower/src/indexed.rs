@@ -3,8 +3,8 @@
 //! values, and a literal beside a field of a type that nobody gave is all that it
 //! could be.
 //!
-//! Which number, date, address or version a text is, is named here and not
-//! defined: the measured cases of the languages hold it.
+//! Which number, date, address or version a text is, is defined in
+//! [`crate::texts`].
 //!
 //! Only ghost code: a normal build has none of it.
 
@@ -28,6 +28,10 @@ use crate::form::{Constant, Term, Value as _};
 use crate::index::Order;
 use crate::made::plainly;
 use crate::told::{one_meets, says_so, worth};
+
+pub use crate::texts::address::{has_every_ipv4_in, is_address, odd, odd_address, own_address};
+pub use crate::texts::number::{is_version, number_in};
+pub use crate::texts::time::{date_in, is_dated, moves_in};
 
 verus! {
 
@@ -86,34 +90,6 @@ pub open spec fn itself(of: Written) -> Value {
         Written::Bool(is) => Value::Bool(is),
     }
 }
-
-/// The number a text is: digits with a sign, a point and an exponent, or none of
-/// them. `Infinity`, `NaN` and a hexadecimal number are none here, though a field
-/// of fractions reads them.
-pub uninterp spec fn number_in(text: Text) -> Option<Value>;
-
-/// The times a text stands for: a date is all of its day, a month its first, and a
-/// minute all of its seconds. A year that no module can write a time of is beyond.
-pub uninterp spec fn date_in(text: Text) -> Option<Stands>;
-
-/// What moves the time of the run in `now-5m-30s`. None for a text that does not
-/// begin so, and nothing in it where that is not read (`now/d`).
-pub uninterp spec fn moves_in(text: Text) -> Option<Option<Seq<(bool, int)>>>;
-
-/// Whether a text is an address or a network of them.
-pub uninterp spec fn is_address(text: Text) -> bool;
-
-/// Whether a text looks like a date, also one that is not read.
-pub uninterp spec fn is_dated(text: Text) -> bool;
-
-/// Whether a text could be a version with more than one part.
-pub uninterp spec fn is_version(text: Text) -> bool;
-
-/// How an address or a network of one kind is written: one of IPv4 as such.
-pub uninterp spec fn own_address(text: Text) -> Text;
-
-/// Whether a network of IPv6 has every address of IPv4, each as the one it maps to.
-pub uninterp spec fn has_every_ipv4_in(text: Text) -> bool;
 
 /// The text a literal is to a field.
 pub open spec fn text_of(of: Written) -> Text {
