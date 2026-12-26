@@ -170,6 +170,23 @@ fn a_stage_that_no_module_says_is_a_box_and_the_rest_is_not() {
     }
 }
 
+/// A `limit` of `mv-apply` counts the elements of each row and a `join` takes keys,
+/// so a module without them would be another query.
+#[test]
+fn a_part_of_a_kql_stage_that_no_module_says_is_a_box() {
+    let queries = [
+        "T | mv-apply a limit 2 on (summarize n=count())",
+        "T | join (U) where a == 1",
+    ];
+    for query in queries {
+        let lowered = lower("kql", query);
+        assert_eq!(lowered.gave_up, None, "{query}");
+        assert!(lowered.as_drafted, "{query}");
+        let module = lowered.module.write();
+        assert!(module.contains(r#""node":"box""#), "{query}: {module}");
+    }
+}
+
 /// Each stage is looked for on its own: one that is wrong does not hide the next
 /// or make a good one a box.
 #[test]
@@ -211,6 +228,7 @@ fn stages_that_nest_too_deep_are_plans_of_their_own() {
 /// answer, and the argument is said to be left out. Before, it was gone without
 /// a word, and a condition in it made the whole query a box.
 #[test]
+#[expect(clippy::too_many_lines, reason = "one case after another")]
 fn an_argument_that_the_answer_does_not_depend_on_is_said() {
     let queries = [
         (
@@ -229,6 +247,36 @@ fn an_argument_that_the_answer_does_not_depend_on_is_said() {
             "esql",
             r#"FROM t | WHERE TO_UPPER(TO_STRING(NOT b)) == "x""#,
             "TO_STRING(NOT b)",
+            "no text in one letter case is equal to one in the other",
+        ),
+        (
+            "esql",
+            r#"FROM t | WHERE TO_LOWER(CASE(a == 1 AND b == 2, c, d)) LIKE "X*""#,
+            "CASE(a == 1 AND b == 2, c, d)",
+            "no text in one letter case is equal to one in the other",
+        ),
+        (
+            "esql",
+            r#"FROM t | WHERE TO_LOWER(CASE(a == 1 AND b == 2, c, d)) RLIKE "X.*""#,
+            "CASE(a == 1 AND b == 2, c, d)",
+            "no text in one letter case is equal to one in the other",
+        ),
+        (
+            "esql",
+            r#"FROM t | WHERE TO_LOWER(CASE(a == 1 AND b == 2, c, d)) NOT LIKE "X*""#,
+            "CASE(a == 1 AND b == 2, c, d)",
+            "no text in one letter case is equal to one in the other",
+        ),
+        (
+            "esql",
+            r#"FROM t | WHERE TO_LOWER(CASE(a == 1 AND b == 2, c, d)) LIKE ("X*", "Y?")"#,
+            "CASE(a == 1 AND b == 2, c, d)",
+            "no text in one letter case is equal to one in the other",
+        ),
+        (
+            "esql",
+            r#"FROM t | WHERE TO_LOWER(a) LIKE "X*""#,
+            "a",
             "no text in one letter case is equal to one in the other",
         ),
         (
@@ -287,6 +335,8 @@ fn an_argument_that_the_answer_does_not_depend_on_is_said() {
             "esql",
             r#"FROM t | WHERE TO_UPPER(TO_STRING(NOT b)) == "X""#,
         ),
+        ("esql", r#"FROM t | WHERE TO_LOWER(a) LIKE "x*""#),
+        ("esql", r#"FROM t | WHERE TO_LOWER(a) LIKE ("X*", "y*")"#),
         (
             "spl",
             r#"index=a | eval y=if(cidrmatch("10.0.0.0/8", tostring(NOT b=1)), 1, 2)"#,
@@ -297,6 +347,75 @@ fn an_argument_that_the_answer_does_not_depend_on_is_said() {
         let lowered = lower(language, query);
         assert_eq!(lowered.gave_up, None, "{query}");
         assert_eq!(lowered.left_out, [], "{query}");
+    }
+}
+
+/// What is left out may stand for something else: a parameter for what the call
+/// gives it, a name for its `let`. Before, only the parameter was said, and a
+/// condition in the argument made the whole query a box.
+#[test]
+fn what_a_name_stands_for_is_said_with_it() {
+    const NO_GROUP: &str = "the pattern has no such group, whatever the text is";
+    const EMPTY: &str = "it replaces an empty text, which is in none";
+    const NO_READ: &str = "the function does not read this argument";
+    const NO_DEFAULT: &str = "a call that gives this argument reads no default";
+    let queries = [
+        (
+            r#"let f=(p:string){extract("(a)",2,p)}; T | extend y=f(tostring(a==1 or b==2))"#,
+            vec![("p", NO_GROUP), ("tostring(a==1 or b==2)", NO_GROUP)],
+        ),
+        (
+            r#"let c=strcat("a",tostring(1==1 and 2==2)); T | extend y=extract("a",3,c)"#,
+            vec![
+                ("c", NO_GROUP),
+                (r#"strcat("a",tostring(1==1 and 2==2))"#, NO_GROUP),
+            ],
+        ),
+        // Beside a name, the text left out has parts of its own.
+        (
+            r#"let f=(p:bool){extract("(a)",2,strcat("b",tostring(p)))}; T | extend y=f(not(a))"#,
+            vec![
+                (r#"strcat("b",tostring(p))"#, NO_GROUP),
+                ("not(a)", NO_GROUP),
+            ],
+        ),
+        // A function whose argument is a parameter of another.
+        (
+            "let g=(z:bool){1}; let f=(p:bool){g(p)}; T | extend y=f(not(a))",
+            vec![("p", NO_READ), ("not(a)", NO_READ)],
+        ),
+        // The second call reads what the first does not.
+        (
+            r#"let f=(w:string,c:bool){replace_string("x",w,tostring(not(c)))}; T | extend y=f("",a), z=f("y",b)"#,
+            vec![("a", EMPTY)],
+        ),
+        (
+            r#"let f=(w:string,c:bool){replace_string("x",w,tostring(not(c)))}; T | extend y=f("",a), z=f("",b)"#,
+            vec![("tostring(not(c))", EMPTY), ("a", EMPTY), ("b", EMPTY)],
+        ),
+        // The condition reads the `let`, so only the call's argument is left out.
+        (
+            r#"let c="x"; let f=(p:string){1}; T | where b == c | extend y=f(c)"#,
+            vec![("c", NO_READ)],
+        ),
+        // The only call gives the argument.
+        (
+            "let f=(n:long=7){n+1}; T | extend y=f(a)",
+            vec![("7", NO_DEFAULT)],
+        ),
+        // The second call reads the default.
+        ("let f=(n:long=7){n+1}; T | extend y=f(a), z=f()", vec![]),
+    ];
+    for (query, expected) in queries {
+        let lowered = lower("kql", query);
+        assert_eq!(lowered.gave_up, None, "{query}");
+        assert!(lowered.as_drafted, "{query}");
+        let said: Vec<(&str, &str)> = lowered
+            .left_out
+            .iter()
+            .map(|one| (query.get(one.at.start..one.at.end).unwrap(), one.because))
+            .collect();
+        assert_eq!(said, expected, "{query}");
     }
 }
 
@@ -333,6 +452,36 @@ fn a_call_with_an_argument_too_many_is_a_box() {
             "esql",
             "FROM t | EVAL x = MV_SLICE(a, 0, 1, NOT b)",
             "MV_SLICE",
+        ),
+        (
+            "esql",
+            r#"FROM t | EVAL x = MV_SORT(a, "asc", NOT b)"#,
+            "MV_SORT",
+        ),
+        (
+            "esql",
+            r#"FROM t | EVAL x = CONTAINS(a, "x", NOT b)"#,
+            "CONTAINS",
+        ),
+        (
+            "esql",
+            r#"FROM t | EVAL x = STARTS_WITH(a, "x", NOT b)"#,
+            "STARTS_WITH",
+        ),
+        (
+            "esql",
+            r#"FROM t | EVAL x = ENDS_WITH(a, "x", NOT b)"#,
+            "ENDS_WITH",
+        ),
+        (
+            "esql",
+            r#"FROM t | EVAL x = MV_CONTAINS(a, "x", NOT b)"#,
+            "MV_CONTAINS",
+        ),
+        (
+            "esql",
+            r#"FROM t | EVAL x = MV_INTERSECTS(a, "x", NOT b)"#,
+            "MV_INTERSECTS",
         ),
     ] {
         let lowered = lower(language, query);

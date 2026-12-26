@@ -117,7 +117,8 @@ fn without_inert_attributes(key: &str) -> String {
             return out;
         };
         let (whole, tail) = attribute.split_at(OPEN.len() + end);
-        let inner = whole[OPEN.len()..whole.len() - 1].trim();
+        // Only its start is looked at, so its closing `]` may stay.
+        let inner = whole[OPEN.len()..].trim_start();
         if inner.starts_with("doc =")
             || inner.starts_with("expect (")
             || inner.starts_with("allow (")
@@ -770,6 +771,29 @@ mod tests {
         assert_eq!(dir, target.join("compare").join(&sha[..12]));
         assert_eq!(std::fs::read_to_string(dir.join("a.txt")).unwrap(), "one\n");
         assert!(extract(root, target, "no-such-rev").is_err());
+    }
+
+    /// A `tar` that fails on what `git archive` wrote is an error, not a tree of fewer files.
+    #[cfg(unix)]
+    #[test]
+    fn a_commit_that_cannot_be_unpacked_whole_is_an_error() {
+        let (root, target) = (scratch("unpack-root"), scratch("unpack-target"));
+        let (root, target) = (&root.0, &target.0);
+        git(root, &["init", "-q"]);
+        std::fs::write(root.join("a.txt"), "one\n").unwrap();
+        git(root, &["add", "a.txt"]);
+        // A name no file system takes, which git holds all the same.
+        let blob = Command::new("git")
+            .current_dir(root)
+            .args(["rev-parse", ":a.txt"])
+            .output()
+            .unwrap();
+        let blob = String::from_utf8(blob.stdout).unwrap();
+        let entry = format!("100644,{},{}", blob.trim(), "n".repeat(300));
+        git(root, &["update-index", "--add", "--cacheinfo", &entry]);
+        git(root, &["commit", "-q", "-m", "one"]);
+        let error = extract(root, target, "HEAD").unwrap_err().to_string();
+        assert!(error.starts_with("cannot extract "), "{error}");
     }
 
     /// A crate that builds expands; one that does not is an error, not an empty expansion.

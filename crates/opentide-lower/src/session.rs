@@ -143,6 +143,7 @@ pub struct Session<'q> {
 }
 
 /// The expansions a [`Session::step_out`] set aside.
+#[verus_verify]
 #[must_use]
 pub struct Expansions {
     via: Vec<Via>,
@@ -179,12 +180,18 @@ impl<'q> Session<'q> {
     }
 }
 
+#[verus_verify]
 impl Session<'_> {
     /// What is made from here to [`Self::step_in`] is in the first `depth` of
     /// these expansions only: a definition that several places read is made at
     /// the first of them, and is not that place's.
+    #[verus_spec(
+        ensures
+            final(self).keeps(*old(self)),
+    )]
     pub fn step_out(&mut self, depth: usize) -> Expansions {
-        let depth = depth.min(self.via.len());
+        // The two are as long as each other: `enter` and `leave` change both.
+        let depth = depth.min(self.via.len()).min(self.outside.len());
         Expansions {
             via: self.via.split_off(depth),
             outside: self.outside.split_off(depth),
@@ -192,9 +199,14 @@ impl Session<'_> {
     }
 
     /// The end of what [`Self::step_out`] began.
+    #[verus_spec(
+        ensures
+            final(self).keeps(*old(self)),
+    )]
     pub fn step_in(&mut self, kept: Expansions) {
-        self.via.extend(kept.via);
-        self.outside.extend(kept.outside);
+        let mut kept = kept;
+        self.via.append(&mut kept.via);
+        self.outside.append(&mut kept.outside);
     }
 
     /// How deep in expansions this is.
@@ -293,6 +305,11 @@ impl Session<'_> {
         false
     }
 
+    /// The plans that have a name, as they are drafted.
+    pub(crate) fn drafts(&self) -> impl Iterator<Item = &Json> {
+        self.plans.iter().map(|(_, plan)| plan)
+    }
+
     /// The same plan, or, when it nests too deep for more, a reference to it as
     /// one with a name. Called after each stage.
     #[verus_spec(r =>
@@ -330,6 +347,12 @@ impl Session<'_> {
     )]
     pub fn alert(&mut self, alert: Alert) {
         self.alert = Some(alert);
+    }
+
+    /// What the query's tree was said to have.
+    #[cfg(test)]
+    pub(crate) fn outline(&self) -> &Outline {
+        &self.outline
     }
 }
 
@@ -548,6 +571,7 @@ pub open spec fn keeps(self, of: Self) -> bool {
     /// When the text is too long to say places in.
     #[verus_spec(r =>
         ensures
+            r matches Err(why) ==> why is Long,
             r matches Ok(it) ==> it.as_drafted ==> module_says(
                 it.module@,
                 boxed_all(self.named().push(("main"@, main.formal()))),
@@ -607,6 +631,7 @@ pub open spec fn keeps(self, of: Self) -> bool {
     /// When the text is too long to say places in.
     #[verus_spec(r =>
         ensures
+            r matches Err(why) ==> why is Long,
             r matches Ok(it) ==> it.as_drafted ==> module_says(
                 it.module@,
                 self.named().push(("main"@, main.formal())),
@@ -944,6 +969,7 @@ fn inputs(plan: &Json) -> usize {
 /// When the text is too long to say places in.
 #[verus_spec(r =>
     ensures
+        r matches Err(why) ==> why is Long,
         r matches Ok(it) ==> it.gave_up is Some && !it.as_drafted,
 )]
 pub fn whole(profile: &'static Profile, query: &str, because: String) -> Result<Lowered, Refused> {

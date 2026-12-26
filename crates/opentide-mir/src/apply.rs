@@ -2,9 +2,9 @@
 //! parameters, joined to the row" (specs/mir.md, "Plans").
 
 #[cfg(verus_keep_ghost)]
-use crate::held::{all_held, lemma_plan};
+use crate::held::{all_held, lemma_opens, lemma_plan};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::part::plan;
+use opentide_semantics::part::{Part, plan};
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
@@ -28,9 +28,9 @@ use opentide_semantics::words::PastApply;
 use crate::budget::Budget;
 #[cfg(verus_keep_ghost)]
 use crate::family::{Family, agrees, gives, is_here};
-#[cfg(verus_keep_ghost)]
-use crate::given::given_of;
 use crate::given::{Ended, Lacks, Row};
+#[cfg(verus_keep_ghost)]
+use crate::given::{given_by, lemma_open_both};
 use crate::merging::merged;
 use crate::module::Plan;
 #[cfg(verus_keep_ghost)]
@@ -431,6 +431,10 @@ fn apply_made(w: &Here<'_>, p: &Plan, rows: &Vec<Line>, at: Scope<'_>) -> Result
     let Plan::Apply { max, past, .. } = p else {
         return Err(Ended::Lacks(Lacks::Module));
     };
+    proof! {
+        lemma_opens(*w, Part::Plan(plan_of(*p)), Seq::empty());
+        broadcast use lemma_open_both;
+    }
     let max = limit_if(w.env, max)?;
     let past: Option<PastApply> = word_if(w.env, past)?;
     let over = match max {
@@ -447,7 +451,7 @@ fn apply_made(w: &Here<'_>, p: &Plan, rows: &Vec<Line>, at: Scope<'_>) -> Result
     proof! {
         assert forall|f: World, s: Sees| #[trigger] is_here(*w, at, f, s) implies extends(
             f.env,
-            given_of(*w.env),
+            given_by(*w.env),
         ) by {}
     }
     if over && matches!(past, Some(PastApply::Fail)) {

@@ -15,7 +15,7 @@ use crate::as_text::date_of;
 use crate::dates::{digits, on_clock};
 use crate::given::{Ended, Lacks};
 #[cfg(verus_keep_ghost)]
-use crate::given::{Environment, lacking};
+use crate::given::{Given, lacking};
 use crate::module::{Days, Hours, MonthDay};
 use crate::read::characters;
 #[cfg(verus_keep_ghost)]
@@ -203,7 +203,7 @@ pub(crate) fn are_times(of: &Vec<Hours>) -> bool {
     ensures
         match r {
             Ok(r) => r == in_hours(hours_of(*of), now as int),
-            Err(Ended::Lacks(what)) => forall|g: Environment| #[trigger] lacking(g, what),
+            Err(Ended::Lacks(what)) => forall|g: Given| #[trigger] lacking(g, what),
             Err(_) => false,
         },
 )]
@@ -241,7 +241,7 @@ fn has_time(of: &Hours, now: i64) -> Result<bool, Ended> {
     ensures
         match r {
             Ok(r) => r == formal::is_active(rule, now as int),
-            Err(Ended::Lacks(what)) => forall|g: Environment| #[trigger] lacking(g, what),
+            Err(Ended::Lacks(what)) => forall|g: Given| #[trigger] lacking(g, what),
             Err(_) => false,
         },
 )]

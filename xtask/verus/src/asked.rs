@@ -464,10 +464,15 @@ fn git(root: &Path, args: &[&str]) -> Result<String> {
     Ok(String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
+/// The command that asks GitHub. A test hands in a stand-in, so none reaches the network.
+fn github() -> Command {
+    Command::new("gh")
+}
+
 /// Adds the functions whose issue is not open to the problems, asked of GitHub with `gh`. A GitHub
 /// that does not answer is said, and is no fault of the change.
-fn hold_to_issues(outcome: &mut Outcome, pending: &[Asked]) {
-    match closed(pending) {
+fn hold_to_issues(outcome: &mut Outcome, pending: &[Asked], gh: &dyn Fn() -> Command) {
+    match closed(pending, gh) {
         Ok(problems) => outcome.problems.extend(problems),
         Err(error) => outcome.report.push(format!(
             "whether each pending issue is open is not known: {error:#}"
@@ -475,7 +480,7 @@ fn hold_to_issues(outcome: &mut Outcome, pending: &[Asked]) {
     }
 }
 
-fn closed(pending: &[Asked]) -> Result<Vec<String>> {
+fn closed(pending: &[Asked], gh: &dyn Fn() -> Command) -> Result<Vec<String>> {
     let mut states: BTreeMap<u32, bool> = BTreeMap::new();
     let mut problems = Vec::new();
     for asked in pending {
@@ -485,7 +490,7 @@ fn closed(pending: &[Asked]) -> Result<Vec<String>> {
         let open = match states.get(&issue) {
             Some(open) => *open,
             None => {
-                let open = is_open(issue)?;
+                let open = is_open(gh(), issue)?;
                 states.insert(issue, open);
                 open
             }
@@ -501,8 +506,8 @@ fn closed(pending: &[Asked]) -> Result<Vec<String>> {
 }
 
 /// Whether `issue` is an open issue of opentidehq/opentide, and no pull request.
-fn is_open(issue: u32) -> Result<bool> {
-    let output = Command::new("gh")
+fn is_open(mut gh: Command, issue: u32) -> Result<bool> {
+    let output = gh
         .args([
             "api",
             &format!("repos/opentidehq/opentide/issues/{issue}"),
@@ -621,7 +626,7 @@ fn of_change(root: &Path, base: &str, sources: Named, issues: bool) -> Result<Ou
         outcome.report.push(listed);
     }
     if issues {
-        hold_to_issues(&mut outcome, &changed.answered);
+        hold_to_issues(&mut outcome, &changed.answered, &github);
     }
     outcome.report.push(format!(
         "functions of the {files} source files changed since {base}: {}; {} more have nothing to \
@@ -645,7 +650,7 @@ fn of_workspace(
         ..Outcome::default()
     };
     if options.issues {
-        hold_to_issues(&mut outcome, &all.asked);
+        hold_to_issues(&mut outcome, &all.asked, &github);
     }
     if let Some(name) = options.unanswered {
         if !packages.iter().any(|package| package.name == name) {
@@ -1039,6 +1044,166 @@ mod tests {
                 "functions of the shipped crates: 1 decide something: 0 proved (0%), 0 answered no, \
                  0 pending, 1 unanswered; 0 more have nothing to decide",
             ]
+        );
+    }
+
+    /// `gh`, answering by the issue it is asked of. Nothing here reaches GitHub.
+    #[cfg(unix)]
+    fn stand_in() -> Command {
+        const SAYS: &str = r#"
+case "$1 $2" in
+    "api repos/opentidehq/opentide/issues/1") echo open ;;
+    "api repos/opentidehq/opentide/issues/2") echo closed ;;
+    "api repos/opentidehq/opentide/issues/3") echo "pull request" ;;
+    "api repos/opentidehq/opentide/issues/4") echo "gh: Not Found (HTTP 404)" >&2; exit 1 ;;
+    "api repos/opentidehq/opentide/issues/5") echo "gh: This issue was deleted (HTTP 410)" >&2; exit 1 ;;
+    *) echo "gh: Server Error (HTTP 502)" >&2; exit 1 ;;
+esac
+"#;
+        let mut command = Command::new("/bin/sh");
+        command.args(["-c", SAYS, "gh"]);
+        command
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn only_an_open_issue_is_open_and_a_github_that_fails_is_an_error() {
+        let open = [1, 2, 3, 4, 5].map(|issue| is_open(stand_in(), issue).unwrap());
+        assert_eq!(open, [true, false, false, false, false]);
+        assert_eq!(
+            is_open(stand_in(), 6).unwrap_err().to_string(),
+            "ask GitHub for #6: gh: Server Error (HTTP 502)"
+        );
+    }
+
+    /// Functions `a` and on, pending each of `issues`, and last one with no answer.
+    #[cfg(unix)]
+    fn pending(issues: &[u32]) -> Vec<Asked> {
+        let mut text = String::new();
+        for (name, issue) in ('a'..).zip(issues) {
+            let function = DECIDES.replace("fn f", &format!("fn {name}"));
+            text.push_str(&format!("// unproved(pending #{issue})\n{function}"));
+        }
+        text.push_str(DECIDES);
+        asked(&text)
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_pending_issue_that_is_not_open_is_a_problem_and_each_is_asked_once() {
+        let asks = std::cell::Cell::new(0);
+        let gh = || {
+            asks.set(asks.get() + 1);
+            stand_in()
+        };
+        let mut outcome = Outcome::default();
+        hold_to_issues(&mut outcome, &pending(&[1, 2, 2, 4]), &gh);
+        let said = |line: u32, name: &str, issue: u32| {
+            format!(
+                "crates/a/src/x.rs:{line}: `{name}` is pending #{issue}, which is not an open \
+                 issue: prove it, or name the one that will"
+            )
+        };
+        assert_eq!(
+            outcome.problems,
+            [said(4, "b", 2), said(6, "c", 2), said(8, "d", 4)]
+        );
+        assert_eq!(outcome.report, Vec::<String>::new());
+        assert_eq!(asks.get(), 3);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_github_that_does_not_answer_is_reported_and_fails_nothing() {
+        let mut outcome = Outcome::default();
+        hold_to_issues(&mut outcome, &pending(&[2, 6]), &stand_in);
+        assert_eq!(outcome.problems, Vec::<String>::new());
+        assert_eq!(
+            outcome.report,
+            [
+                "whether each pending issue is open is not known: ask GitHub for #6: gh: Server \
+              Error (HTTP 502)"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_wrong_reason_in_a_changed_file_is_a_problem() {
+        let repository = Repository::new("wrong");
+        repository.write("crates/a/src/lib.rs", DECIDES);
+        repository.commit();
+        repository.write(
+            "crates/a/src/lib.rs",
+            &format!("{DECIDES}// unproved(pending #1)\nfn getter() -> u8 {{ 1 }}\n"),
+        );
+        assert_eq!(
+            repository.run(Some("main"), &[]).problems,
+            [
+                "crates/a/src/lib.rs:3: `getter` has nothing to decide, so nothing asks: remove \
+                 its `unproved` reason"
+            ]
+        );
+    }
+
+    #[test]
+    fn only_shipped_source_is_read_as_it_was_at_the_base() {
+        let repository = Repository::new("since");
+        let files = [
+            "crates/a/src/lib.rs",
+            // Not Rust, outside `src/`, and a test.
+            "crates/a/src/notes.md",
+            "crates/a/build.rs",
+            "crates/a/src/tests.rs",
+        ];
+        for path in files {
+            repository.write(path, "one\n");
+        }
+        repository.commit();
+        for path in files {
+            repository.write(path, "two\n");
+        }
+        let (now, before) = since(&repository.0, "HEAD", Vec::new()).unwrap();
+        assert!(now.is_empty());
+        let before: Vec<_> = before
+            .iter()
+            .map(|(_, source)| (source.path.as_str(), source.text.as_str()))
+            .collect();
+        assert_eq!(before, [("crates/a/src/lib.rs", "one\n")]);
+    }
+
+    #[test]
+    fn the_unanswered_of_one_crate_are_listed_and_an_unknown_crate_is_an_error() {
+        let repository = Repository::new("unanswered");
+        std::fs::create_dir_all(repository.0.join("crates/b/src")).unwrap();
+        repository.write(
+            "crates/a/src/lib.rs",
+            &format!(
+                "{DECIDES}// unproved(pending #1)\n{}",
+                DECIDES.replace("fn f", "fn g")
+            ),
+        );
+        repository.write("crates/b/src/lib.rs", DECIDES);
+        let pin = Pin::parse(include_str!("../../verus.toml")).unwrap();
+        let packages = ["a", "b"].map(|name| Package {
+            name: name.to_owned(),
+            src: format!("crates/{name}/src"),
+        });
+        let of = |name: &'static str| {
+            let options = Options {
+                base: None,
+                issues: false,
+                by_crate: false,
+                unanswered: Some(name),
+            };
+            run(&repository.0, &packages, &pin, options)
+        };
+        assert_eq!(
+            of("a").unwrap().report[0],
+            "functions of a with no answer:\n  crates/a/src/lib.rs:1: `f`"
+        );
+        assert_eq!(
+            of("c").unwrap_err().to_string(),
+            "no workspace package is named c"
         );
     }
 
