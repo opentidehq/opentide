@@ -30,7 +30,8 @@ pub(super) fn denied(part: &Part) -> Option<&Part> {
     }
 }
 
-/// The parts of `any of [..]`, and how many have to hold.
+/// The parts of `any of [..]`, and how many have to hold. A number past every
+/// list is more than it has.
 // unproved(pending #5246)
 pub(super) fn some_of(of: &Part) -> Option<(usize, &[Part])> {
     let Kind::Of(least, parts) = &of.is else {
@@ -40,7 +41,7 @@ pub(super) fn some_of(of: &Part) -> Option<(usize, &[Part])> {
         Least::Any => 1,
         Least::All => parts.len(),
         Least::Number(n) => n,
-        Least::Past => return None,
+        Least::Past => usize::MAX,
     };
     Some((least, parts))
 }
@@ -249,13 +250,13 @@ impl Lowering<'_, '_> {
             .iter()
             .map(|p| self.truth(p, ctx, depth + 1))
             .collect();
-        if all == 0 || least == 0 || least > all {
-            return self.boxed_truth(expr, ctx);
-        }
-        if least == all {
+        // `all` and `any` where they say the same. Else the parts that hold are
+        // counted, which for none asked is always enough, and for more than
+        // there are never.
+        if all > 0 && least == all {
             return Predicate::all(parts);
         }
-        if least == 1 {
+        if all > 0 && least == 1 {
             return Predicate::some_of(parts);
         }
         let held = parts.into_iter().map(|p| Term::bool(p).at(place, &[]));

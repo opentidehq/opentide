@@ -510,3 +510,14 @@ fn not_a_pattern_holds_of_a_missing_value() {
         assert_eq!(negated, holds, "{query}");
     }
 }
+
+/// `n of [..]`: at least n of the parts hold. `0 of` is always true, and more
+/// than there are parts never. None of them is a box.
+#[test]
+fn n_of_counts_the_parts_that_hold() {
+    let parts = "[$e.a = 1, $e.b = 2]";
+    for n in ["0", "3", "99999999999999999999"] {
+        let module = module_of(&format!("{n} of {parts}"));
+        assert_eq!(boxes(&module), [""; 0], "{n}");
+    }
+}

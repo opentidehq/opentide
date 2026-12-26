@@ -289,7 +289,7 @@ source = "https://docs.cloud.google.com/chronicle/docs/yara-l/condition-syntax"
 [[row]]
 of = "operator"
 names = ["any of [..]"]
-code = "At least that many of the parts hold: `or` for `any`, `and` for `all`."
+code = "At least that many of the parts hold: `or` for `any`, `and` for `all`. `0 of` is always true, and more than there are parts never."
 status = "documented"
 source = "https://docs.cloud.google.com/chronicle/docs/yara-l/multievent-n-of"
 

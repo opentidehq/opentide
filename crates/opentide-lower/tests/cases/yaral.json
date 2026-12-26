@@ -8322,5 +8322,120 @@
    }
   ],
   "quiet": true
+ },
+ {
+  "name": "0 of its parts is always true",
+  "query": "rule r {\n  events:\n    0 of [$e.principal.port = 1, $e.target.port = 2]\n  condition:\n    $e\n}",
+  "covers": [
+   "operator::any of [..]"
+  ],
+  "says": "hand",
+  "source": "At least that many of the parts hold: https://docs.cloud.google.com/chronicle/docs/yara-l/multievent-n-of",
+  "events": [
+   {
+    "fields": {
+     "principal.port": 1,
+     "target.port": 2
+    }
+   },
+   {
+    "fields": {
+     "principal.port": 1
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a",
+   "b",
+   "c"
+  ],
+  "quiet": true
+ },
+ {
+  "name": "more of its parts than it has is never true",
+  "query": "rule r {\n  events:\n    3 of [$e.principal.port = 1, $e.target.port = 2]\n  condition:\n    $e\n}",
+  "covers": [
+   "operator::any of [..]"
+  ],
+  "says": "hand",
+  "source": "At least that many of the parts hold: https://docs.cloud.google.com/chronicle/docs/yara-l/multievent-n-of",
+  "events": [
+   {
+    "fields": {
+     "principal.port": 1,
+     "target.port": 2
+    }
+   },
+   {
+    "fields": {
+     "principal.port": 1
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [],
+  "quiet": true
+ },
+ {
+  "name": "a number past every list is never true",
+  "query": "rule r {\n  events:\n    99999999999999999999 of [$e.principal.port = 1, $e.target.port = 2]\n  condition:\n    $e\n}",
+  "covers": [
+   "operator::any of [..]"
+  ],
+  "says": "hand",
+  "source": "At least that many of the parts hold: https://docs.cloud.google.com/chronicle/docs/yara-l/multievent-n-of",
+  "events": [
+   {
+    "fields": {
+     "principal.port": 1,
+     "target.port": 2
+    }
+   },
+   {
+    "fields": {
+     "principal.port": 1
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [],
+  "quiet": true
+ },
+ {
+  "name": "not more of its parts than it has",
+  "query": "rule r {\n  events:\n    not 3 of [$e.principal.port = 1, $e.target.port = 2]\n    $e.principal.port = 1\n  condition:\n    $e\n}",
+  "covers": [
+   "operator::any of [..]"
+  ],
+  "says": "hand",
+  "source": "At least that many of the parts hold: https://docs.cloud.google.com/chronicle/docs/yara-l/multievent-n-of",
+  "events": [
+   {
+    "fields": {
+     "principal.port": 1,
+     "target.port": 2
+    }
+   },
+   {
+    "fields": {
+     "principal.port": 1
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a",
+   "b"
+  ],
+  "quiet": true
  }
 ]
