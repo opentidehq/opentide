@@ -630,8 +630,8 @@ fn an_eql_part_no_module_says_is_a_box() {
         let lowered = lower("eql", &query);
         assert_eq!(lowered.gave_up, None, "{query}");
         let module = lowered.module.write();
-        let boxed = format!(r#""box":"{name}""#);
-        assert!(module.contains(&boxed), "{query}: {module}");
+        let whole = format!(r#""box":"{name}""#);
+        assert!(module.contains(&whole), "{query}: {module}");
     }
     // Nobody says what type the field has.
     let module = lower("eql", "any where string(s) < null").module.write();
