@@ -413,6 +413,10 @@ fn graph_node(p: &mut P<'_>) {
 }
 
 /// Where an edge starts: `-[`, `--`, `<-[` or `<--`, the tokens touching.
+#[expect(
+    clippy::bool_to_int_with_if,
+    reason = "the prover has no contract for `usize::from`"
+)]
 #[verus_spec(r =>
     requires
         ready(*p),
@@ -435,6 +439,8 @@ fn at_graph_edge(p: &P<'_>) -> bool {
     requires
         ready(*old(p)),
         old(p)@.live(),
+        // The `[` stands after its dash.
+        0 < old(p)@.pos,
         bad(old(p)@) || g::on(old(p)@.toks, old(p)@.pos, K::L_BRACKET),
     ensures
         ready(*final(p)),
@@ -567,7 +573,7 @@ pub(super) fn graph_to_table_item(p: &mut P<'_>) {
     } else {
         &[]
     };
-    if names.len() == 0 {
+    if names.is_empty() {
         p.expected("`nodes` or `edges`");
         return;
     }

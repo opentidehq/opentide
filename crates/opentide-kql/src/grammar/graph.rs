@@ -221,6 +221,8 @@ pub open spec fn edge_closing(t: Seq<Tok>, dash: int) -> Option<int>
 {
     if !on(t, dash + 1, K::L_BRACKET) {
         Some(dash + 1)
+    } else if dash < 0 {
+        None
     } else {
         match edge_label(t, dash + 2) {
             Some(e) => if on(t, e, K::R_BRACKET) && on(t, e + 1, K::MINUS) && touching(t, e) {
