@@ -129,6 +129,7 @@ impl Lowering<'_, '_> {
 }
 
 /// The fields a call reads as whole lists.
+// unproved(pending #5246)
 fn list_fields(call: &Call) -> impl Iterator<Item = &Part> {
     let name = call.name.as_str();
     call.args
