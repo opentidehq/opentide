@@ -32,8 +32,15 @@ use crate::form::{Argument, Boxed, Choice, Limit, Plan, Predicate, Term, Why};
 use crate::profile::{Lowers, Profile};
 use crate::session::{Lowered, Refused, Session};
 use opentide_core::splunk_macros::{Catalogue, Expanded, MacroWorkspace, Tenant, expand};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::env::Scope;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::meaning::World;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::value::Text;
 use plain::Pipeline;
 use table::Table;
+use vstd::prelude::*;
 
 #[expect(
     clippy::expect_used,
@@ -136,7 +143,8 @@ fn whole<'q>(
 }
 
 /// One search at work.
-struct Lowering<'q> {
+#[verus_verify]
+pub struct Lowering<'q> {
     session: Session<'q>,
     /// The text that was read: the search with its macros expanded.
     read: &'q str,
@@ -150,6 +158,40 @@ struct Lowering<'q> {
     negated: bool,
 }
 
+verus! {
+
+impl<'q> Lowering<'q> {
+    /// The name in the search that stands for the element a list function looks at,
+    /// with the element's own.
+    pub closed spec fn elements(self) -> Map<Text, Text> {
+        match self.element {
+            Some((field, element)) => Map::empty().insert(field@, element@),
+            None => Map::empty(),
+        }
+    }
+
+    /// What does not change in the whole search.
+    pub closed spec fn whole(self) -> held::Whole {
+        held::Whole {
+            zone: match self.zone {
+                Some(zone) => Some(zone@),
+                None => None,
+            },
+            read: self.read@,
+        }
+    }
+
+    /// Whether what a condition or a value is asked of is what the lowering has at
+    /// hand: these columns, the element it looks at, and a row that holds them.
+    pub open spec fn fits(self, table: Table, on: meaning::On, w: World, at: Scope) -> bool {
+        &&& on.cols == table.layout(self.elements())
+        &&& on.zone == self.whole().zone
+        &&& on.read == self.whole().read
+        &&& held::fits(on, w, at)
+    }
+}
+
+} // verus!
 impl Lowering<'_> {
     /// Every stage, one after the other.
     // unproved(pending #5244)
