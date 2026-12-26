@@ -402,13 +402,17 @@ fn unselect_leaves_out_the_columns_of_its_event() {
         module["plans"]["main"]["drop"],
         serde_json::json!(["principal.hostname"])
     );
-    // A bracket in a key ends no place.
-    let key = r#"additional.fields["a]b[c"]"#;
-    let module = module_of(&format!("{key} = \"1\"\nunselect: {key}"));
-    assert_eq!(
-        module["plans"]["main"]["drop"],
-        serde_json::json!([key, "additional.fields"])
-    );
+    // A bracket in a key ends no place, and a place may stand inside a path.
+    for (of, whole) in [
+        (r#"additional.fields["a]b[c"]"#, "additional.fields"),
+        ("about[0].ip[1]", "about.ip"),
+    ] {
+        let module = module_of(&format!("{of} = \"1\"\nunselect: {of}"));
+        assert_eq!(
+            module["plans"]["main"]["drop"],
+            serde_json::json!([of, whole])
+        );
+    }
 }
 
 /// Two columns of one name would be one of them, and no page says what several
