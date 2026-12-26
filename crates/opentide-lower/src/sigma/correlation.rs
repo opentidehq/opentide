@@ -50,11 +50,15 @@ fn counted(field: &str) -> String {
 }
 
 /// When a row happened, where it may be a correlation's.
+#[verus_verify]
 const TIME: &str = "sigma::time";
 /// The times of the first and the last event of a correlation that another one names.
+#[verus_verify]
 const FIRST: &str = "sigma::first";
+#[verus_verify]
 const LAST: &str = "sigma::last";
 /// Which rule a row is of.
+#[verus_verify]
 const RULE: &str = "sigma::rule";
 
 /// Why a correlation is a box.

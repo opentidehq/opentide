@@ -4,47 +4,355 @@ use opentide_sigma::rule::Word;
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
-use super::super::correlated::{are_fields, fields_of};
+use opentide_semantics::json as formal;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::meaning::World;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::module as means;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::value::{Record, Value as Means};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::words::Fraction;
+use vstd::layout::layout_for_val_is_valid;
+#[cfg(verus_keep_ghost)]
+use vstd::layout::{layout_of_primitives, layout_of_slices, size_of, spec_size_of_val};
+
+#[cfg(verus_keep_ghost)]
+use super::super::correlated::{
+    self, alias_from, are_fields, entry_from, fields_of, inner, near, resolved, under,
+};
 use super::super::{Rules, unknown};
+#[cfg(verus_keep_ghost)]
+use super::are_once;
 #[cfg(verus_keep_ghost)]
 use super::is_whole;
 #[cfg(verus_keep_ghost)]
-use super::says::all_give_columns;
+use super::says::{all_give_columns, by_column, gives_columns, is_named, value_column};
 use super::{FIRST, LAST, Not, RULE, Read, TIME, Whole, by, counted, once_each};
-use crate::form::{Constant, Plan, Term, Why};
+use crate::form::{Constant, Plan, Term, Value as _, Why, text};
+#[cfg(verus_keep_ghost)]
+use crate::made::{Reads as _, each as each_json, says_plan, says_term, written};
+#[cfg(verus_keep_ghost)]
+use crate::told::rows::reads_row;
+use crate::words::{Case, Kind};
+#[cfg(verus_keep_ghost)]
+use rows::{
+    alike_read, all_there, called, converted_read, field_read, given_right, is_there, lemma_alike,
+    lemma_all_there, lemma_cast, lemma_fields, lemma_given, lemma_nested_time, lemma_number,
+    lemma_plain_time, lemma_reads_field, lemma_rule_number, means_str, names_set, number_read,
+    readings, reads_term, right_at, rule_read, sets_right, time_read, under_row,
+};
+
+// The proof: what the columns read, and what the plan with them has.
+#[cfg(verus_keep_ghost)]
+#[path = "given_rows.rs"]
+mod rows;
 
 impl Whole<'_> {
     /// The field of a rule that a name of the correlation is: an alias, or itself.
+    #[verus_spec(r =>
+        with
+            Ghost(n): Ghost<int>,
+        requires
+            0 <= n < self.of.rules@.len(),
+            self.of.rules@[n] == *rule,
+        ensures
+            match resolved(rules.said(), *self.of, name.text@, n) {
+                Some(field) => r matches Ok(found) && found@ == field,
+                None => r is Err,
+            },
+    )]
     fn field<'n>(&'n self, rules: &Rules<'_>, name: &'n Word, rule: &Word) -> Read<&'n str> {
-        let Some(alias) = self.of.aliases.iter().find(|a| a.name.text == name.text) else {
-            return Ok(&name.text);
-        };
-        alias
-            .fields
-            .iter()
-            .find(|(of, _)| rules.same(&of.text, &rule.text))
-            .map(|(_, field)| field.text.as_str())
-            .ok_or(Not("correlation.aliases", Why::Unresolved))
+        let aliases = &self.of.aliases;
+        let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                aliases@ == self.of.aliases@,
+                0 <= n < self.of.rules@.len(),
+                self.of.rules@[n] == *rule,
+                i <= aliases@.len(),
+                alias_from(aliases@, name.text@, 0) == alias_from(aliases@, name.text@, i as nat),
+            decreases aliases@.len() - i,
+        ))]
+        while i < aliases.len() {
+            if aliases[i].name.text == name.text {
+                return match entry(rules, &aliases[i].fields, &rule.text) {
+                    Some(field) => Ok(field),
+                    None => Err(Not("correlation.aliases", Why::Unresolved)),
+                };
+            }
+            i += 1;
+        }
+        Ok(&name.text)
     }
 
     /// The field in the rows of a rule. Those of a correlation have its keys, and those of one that
     /// counts the event's own fields too.
+    #[verus_spec(r =>
+        with
+            Ghost(n): Ghost<int>,
+        requires
+            0 <= n < self.of.rules@.len(),
+            self.of.rules@[n] == *rule,
+        ensures
+            r is Ok <==> is_there(rules.said(), *self.of, *name, n),
+            r matches Ok(x) ==> forall|w: World|
+                #[trigger] reads_term(w, x, under_row(rules.said(), *self.of, *name, n)),
+    )]
     fn column(&self, rules: &Rules<'_>, name: &Word, rule: &Word) -> Read<Term> {
+        proof_with!(Ghost(n));
         let field = self.field(rules, name, rule)?;
+        proof_decl! { let ghost said = rules.said(); }
         let Some(inner) = rules.correlation(rule) else {
-            return Ok(Term::field(field, None));
+            let r = Term::field(field, None);
+            proof! { lemma_reads_field(said, *self.of, *name, n, field@, field@, r); }
+            return Ok(r);
         };
-        if inner.group_by.iter().any(|key| key.text == field) {
-            return Ok(Term::field(&by(field), None));
+        if is_key(&inner.group_by, field) {
+            let key = by(field);
+            let r = Term::field(&key, None);
+            proof! { lemma_reads_field(said, *self.of, *name, n, field@, key@, r); }
+            return Ok(r);
         }
-        match inner.kind.as_ref().map(|k| k.text.as_str()) {
-            Some(kind) if !kind.starts_with("temporal") => Ok(Term::field(field, None)),
+        match &inner.kind {
+            Some(kind) if !looks_near(&kind.text) => {
+                let r = Term::field(field, None);
+                proof! { lemma_reads_field(said, *self.of, *name, n, field@, field@, r); }
+                Ok(r)
+            }
             _ => Err(Not("correlation.group-by", Why::Unsupported)),
         }
     }
 
+    /// When a row of a rule was, in a correlation that another one is a rule of.
+    #[verus_spec(r =>
+        with
+            Ghost(n): Ghost<int>,
+        requires
+            0 <= n < self.of.rules@.len(),
+            self.of.rules@[n] == *rule,
+        ensures
+            forall|w: World|
+                #[trigger] reads_term(w, r, time_read(w.env, rules.said(), *self.of, n)),
+    )]
+    fn when_of(&self, rules: &Rules<'_>, rule: &Word) -> Term {
+        proof_decl! { let ghost (said, of) = (rules.said(), *self.of); }
+        if rules.is_correlation(rule) {
+            let why = unknown("nested_time");
+            let last = Term::field(LAST, None);
+            let first = Term::field(FIRST, None);
+            proof_decl! { let ghost (one, other) = (last.formal(), first.formal()); }
+            let r = Term::open(&why, last, first);
+            proof! {
+                assert forall|w: World| #[trigger]
+                    reads_term(w, r, time_read(w.env, said, of, n)) by {
+                    assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies reads_row(
+                        w,
+                        x,
+                        time_read(w.env, said, of, n),
+                    ) by {
+                        lemma_nested_time(w, said, of, n, why, one, other, x);
+                    }
+                }
+            }
+            r
+        } else {
+            let r = Term::field("$time", None);
+            proof! {
+                assert forall|w: World| #[trigger]
+                    reads_term(w, r, time_read(w.env, said, of, n)) by {
+                    assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies reads_row(
+                        w,
+                        x,
+                        time_read(w.env, said, of, n),
+                    ) by {
+                        lemma_plain_time(w, said, of, n, x);
+                    }
+                }
+            }
+            r
+        }
+    }
+
+    /// The columns that the rows of one rule are given.
+    #[verus_spec(r =>
+        with
+            Ghost(n): Ghost<int>,
+        requires
+            is_whole(*self, rules.said()),
+            0 <= n < self.of.rules@.len(),
+            self.of.rules@[n] == *rule,
+            place == n,
+        ensures
+            r is Ok <==> all_there(rules.said(), *self.of, keys@, n) && all_there(
+                rules.said(),
+                *self.of,
+                fields@,
+                n,
+            ),
+            r matches Ok(set) ==> sets_right(rules.said(), *self.of, keys@, fields@, n, set@),
+    )]
+    #[expect(clippy::too_many_lines, reason = "most of them are its proof")]
+    fn columns(
+        &self,
+        rules: &Rules<'_>,
+        keys: &[&Word],
+        fields: &[&Word],
+        rule: &Word,
+        place: i64,
+    ) -> Read<Vec<(String, Term)>> {
+        proof_decl! {
+            let ghost (said, of) = (rules.said(), *self.of);
+            let ghost kind = of.kind->0.text@;
+        }
+        let mut set: Vec<(String, Term)> = Vec::new();
+        let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                is_whole(*self, said),
+                said == rules.said(),
+                of == *self.of,
+                0 <= n < of.rules@.len(),
+                of.rules@[n] == *rule,
+                i <= keys@.len(),
+                set@.len() == i,
+                forall|k: int| 0 <= k < i ==> is_there(said, of, *#[trigger] keys@[k], n),
+                forall|k: int|
+                    0 <= k < i ==> right_at(said, of, keys@, fields@, n, k, #[trigger] set@[k]),
+            decreases keys@.len() - i,
+        ))]
+        while i < keys.len() {
+            let key = keys[i];
+            proof_with!(Ghost(n));
+            let found = self.column(rules, key, rule);
+            let of_key = match found {
+                Ok(x) => x,
+                Err(why) => {
+                    proof! { assert(!is_there(said, of, *keys@[i as int], n)); }
+                    return Err(why);
+                }
+            };
+            let name = by(&key.text);
+            let read = value(&of_key);
+            proof! {
+                assert forall|w: World| #[trigger]
+                    reads_term(w, read, readings(w.env, said, of, keys@, fields@, n)[i as int]) by {
+                    assert(reads_term(w, of_key, under_row(said, of, *key, n)));
+                    assert(reads_term(w, read, alike_read(w.env, under_row(said, of, *key, n))));
+                    assert(readings(w.env, said, of, keys@, fields@, n)[i as int] == alike_read(
+                        w.env,
+                        under_row(said, of, *key, n),
+                    ));
+                }
+                assert(names_set(said, of, keys@, fields@)[i as int] == by_column(key.text@));
+            }
+            set.push((name, read));
+            i += 1;
+        }
+        let as_value = self.kind == "value_count";
+        let mut j = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                is_whole(*self, said),
+                said == rules.said(),
+                of == *self.of,
+                kind == of.kind->0.text@,
+                as_value == (kind == "value_count"@),
+                0 <= n < of.rules@.len(),
+                of.rules@[n] == *rule,
+                j <= fields@.len(),
+                set@.len() == keys@.len() + j,
+                forall|k: int| 0 <= k < keys@.len() ==> is_there(said, of, *#[trigger] keys@[k], n),
+                forall|k: int| 0 <= k < j ==> is_there(said, of, *#[trigger] fields@[k], n),
+                forall|k: int|
+                    0 <= k < set@.len() ==> right_at(
+                        said,
+                        of,
+                        keys@,
+                        fields@,
+                        n,
+                        k,
+                        #[trigger] set@[k],
+                    ),
+            decreases fields@.len() - j,
+        ))]
+        while j < fields.len() {
+            let field = fields[j];
+            proof_with!(Ghost(n));
+            let found = self.column(rules, field, rule);
+            let of_field = match found {
+                Ok(x) => x,
+                Err(why) => {
+                    proof! { assert(!is_there(said, of, *fields@[j as int], n)); }
+                    return Err(why);
+                }
+            };
+            let read = if as_value {
+                value(&of_field)
+            } else {
+                number(&of_field)
+            };
+            let name = counted(&field.text);
+            proof_decl! { let ghost at = keys@.len() + j as int; }
+            proof! {
+                assert forall|w: World| #[trigger]
+                    reads_term(w, read, readings(w.env, said, of, keys@, fields@, n)[at]) by {
+                    let under = under_row(said, of, *field, n);
+                    assert(reads_term(w, of_field, under));
+                    assert(readings(w.env, said, of, keys@, fields@, n)[at] == field_read(
+                        w.env,
+                        of,
+                        under,
+                    ));
+                }
+                assert(names_set(said, of, keys@, fields@)[at] == value_column(field.text@));
+            }
+            set.push((name, read));
+            j += 1;
+        }
+        proof_decl! { let ghost at = (keys@.len() + fields@.len()) as int; }
+        let temporal = looks_near(self.kind);
+        if temporal {
+            let read = Term::constant(Constant::Int(place));
+            proof! {
+                assert forall|w: World| #[trigger]
+                    reads_term(w, read, readings(w.env, said, of, keys@, fields@, n)[at]) by {
+                    assert(readings(w.env, said, of, keys@, fields@, n)[at] == rule_read(n));
+                    assert forall|x: means::Term| #[trigger] says_term(read.formal(), x) implies reads_row(
+                        w,
+                        x,
+                        rule_read(n),
+                    ) by {
+                        lemma_rule_number(w, n, place, x);
+                    }
+                }
+                assert(names_set(said, of, keys@, fields@)[at] == "sigma::rule"@);
+            }
+            set.push((RULE.to_owned(), read));
+        }
+        if self.nested {
+            proof_with!(Ghost(n));
+            let read = self.when_of(rules, rule);
+            proof_decl! { let ghost last = set@.len() as int; }
+            proof! {
+                assert forall|w: World| #[trigger]
+                    reads_term(w, read, readings(w.env, said, of, keys@, fields@, n)[last]) by {
+                    assert(reads_term(w, read, time_read(w.env, said, of, n)));
+                    assert(readings(w.env, said, of, keys@, fields@, n)[last] == time_read(
+                        w.env,
+                        said,
+                        of,
+                        n,
+                    ));
+                }
+                assert(names_set(said, of, keys@, fields@)[last] == "sigma::time"@);
+            }
+            set.push((TIME.to_owned(), read));
+        }
+        Ok(set)
+    }
+
     /// The rows of each rule with the columns that this correlation reads.
-    #[verus_verify(external_body)]
     #[verus_spec(r =>
         requires
             is_whole(*self, rules.said()),
@@ -59,56 +367,284 @@ impl Whole<'_> {
     )]
     pub(super) fn inputs(&self, rules: &Rules<'_>, inputs: Vec<Plan>) -> Read<Vec<Plan>> {
         let of = self.of;
-        let fields = of.condition.iter().flat_map(|c| once_each(&c.fields));
-        let mut made = Vec::with_capacity(inputs.len());
-        for (n, (plan, rule)) in inputs.into_iter().zip(&of.rules).enumerate() {
-            let mut set = Vec::new();
-            for key in self.keys() {
-                let column = self.column(rules, key, rule)?;
-                set.push((by(&key.text), value(&column)));
+        let keys = self.keys();
+        let fields = match &of.condition {
+            Some(condition) => once_each(&condition.fields),
+            None => Vec::new(),
+        };
+        proof_decl! {
+            let ghost said = rules.said();
+            let ghost given = inputs@;
+        }
+        let mut made: Vec<Plan> = Vec::with_capacity(inputs.len());
+        let mut places: Vec<usize> = Vec::new();
+        #[cfg_attr(verus_keep_ghost, verus_spec(iter =>
+            invariant
+                iter.seq() == given,
+                is_whole(*self, said),
+                said == rules.said(),
+                of == self.of,
+                given.len() == of.rules@.len(),
+                are_once(keys@, of.group_by@),
+                are_once(fields@, fields_of(*of)),
+                made@.len() == iter.index(),
+                places@.len() == iter.index(),
+                forall|m: int|
+                    0 <= m < made@.len() ==> #[trigger] all_there(said, *of, keys@, m),
+                forall|m: int|
+                    0 <= m < made@.len() ==> #[trigger] all_there(said, *of, fields@, m),
+                forall|m: int|
+                    0 <= m < made@.len() ==> given_right(
+                        said,
+                        *of,
+                        given[m].formal(),
+                        (#[trigger] made@[m]).formal(),
+                        m,
+                    ),
+        ))]
+        for plan in inputs {
+            proof_decl! { let ghost n = iter.index() as int; }
+            let at = places.len();
+            places.push(at);
+            let place = last_place(&places);
+            let rule = &of.rules[at];
+            proof_with!(Ghost(n));
+            let columns = self.columns(rules, &keys, &fields, rule, place);
+            let set = match columns {
+                Ok(set) => set,
+                Err(why) => {
+                    proof! {
+                        lemma_all_there(said, *of, keys@, of.group_by@, n);
+                        lemma_all_there(said, *of, fields@, fields_of(*of), n);
+                    }
+                    return Err(why);
+                }
+            };
+            proof_decl! {
+                let ghost from = plan.formal();
+                let ghost sets = set@;
             }
-            for field in fields.clone() {
-                let column = self.column(rules, field, rule)?;
-                let term = if self.kind == "value_count" {
-                    value(&column)
-                } else {
-                    number(&column)
-                };
-                set.push((counted(&field.text), term));
+            let next = if set.is_empty() { plan } else { plan.map(set) };
+            proof! { lemma_given(said, *of, keys@, fields@, n, from, next.formal(), sets); }
+            made.push(next);
+        }
+        proof! {
+            lemma_fields(said, *of, keys@, of.group_by@);
+            lemma_fields(said, *of, fields@, fields_of(*of));
+            assert forall|m: int, p: means::Plan|
+                0 <= m < made@.len() && #[trigger] says_plan(made@[m].formal(), p) implies exists|
+                q: means::Plan,
+            |
+                #[trigger] says_plan(given[m].formal(), q) && gives_columns(said, *of, m, q, p) by {
+                assert(given_right(said, *of, given[m].formal(), made@[m].formal(), m));
             }
-            if self.kind.starts_with("temporal") {
-                set.push((
-                    RULE.to_owned(),
-                    Term::constant(Constant::Int(i64::try_from(n).unwrap_or(i64::MAX))),
-                ));
-            }
-            if self.nested {
-                let time = if rules.is_correlation(rule) {
-                    let why = unknown("nested_time");
-                    Term::open(&why, Term::field(LAST, None), Term::field(FIRST, None))
-                } else {
-                    Term::field("$time", None)
-                };
-                set.push((TIME.to_owned(), time));
-            }
-            made.push(if set.is_empty() { plan } else { plan.map(set) });
         }
         Ok(made)
     }
 }
 
+/// The field of the first of an alias' entries that is for a rule.
+#[verus_spec(r =>
+    ensures
+        match entry_from(rules.said(), fields@, rule@, 0) {
+            Some(field) => r matches Some(found) && found@ == field,
+            None => r is None,
+        },
+)]
+fn entry<'a>(rules: &Rules<'_>, fields: &'a [(Word, Word)], rule: &str) -> Option<&'a str> {
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= fields@.len(),
+            entry_from(rules.said(), fields@, rule@, 0) == entry_from(
+                rules.said(),
+                fields@,
+                rule@,
+                i as nat,
+            ),
+        decreases fields@.len() - i,
+    ))]
+    while i < fields.len() {
+        if rules.same(&fields[i].0.text, rule) {
+            return Some(&fields[i].1.text);
+        }
+        i += 1;
+    }
+    None
+}
+
+/// Whether a name is one of some words.
+#[verus_spec(r =>
+    ensures
+        r == is_named(words@, name@),
+)]
+fn is_key(words: &[Word], name: &str) -> bool {
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= words@.len(),
+            forall|k: int| 0 <= k < i ==> (#[trigger] words@[k]).text@ != name@,
+        decreases words@.len() - i,
+    ))]
+    while i < words.len() {
+        if words[i].text.as_str() == name {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+/// Whether a type is one of those that look for events near each other.
+#[verus_spec(r =>
+    ensures
+        r == near(kind@),
+)]
+fn looks_near(kind: &str) -> bool {
+    kind == "temporal" || kind == "temporal_ordered"
+}
+
 /// A value as a number: a whole one where it is that, so that a large one keeps every digit.
+#[verus_spec(r =>
+    ensures
+        forall|w: World, says: spec_fn(Record) -> Means|
+            #[trigger] reads_term(w, *of, says) ==> reads_term(w, r, number_read(says)),
+)]
 fn number(of: &Term) -> Term {
-    let whole = Term::call("cast", vec![of.again()])
-        .with("to", "int")
-        .with("fraction", "missing");
-    let decimal = Term::call("cast", vec![of.again()]).with("to", "real");
-    Term::call("coalesce", vec![whole, decimal])
+    let to_int = vec![("to", Kind::Int.json()), ("fraction", text("missing"))];
+    let to_real = vec![("to", Kind::Real.json())];
+    proof_decl! { let ghost (first, second) = (written(to_int@), written(to_real@)); }
+    let first_of = vec![of.again()];
+    let second_of = vec![of.again()];
+    proof_decl! { let ghost (a, b) = (first_of@, second_of@); }
+    let whole = Term::call_with("cast", first_of, to_int);
+    let decimal = Term::call_with("cast", second_of, to_real);
+    let both = vec![whole, decimal];
+    proof_decl! { let ghost all = both@; }
+    let r = Term::call("coalesce", both);
+    proof! {
+        assert(first =~= seq![("to"@, Kind::Int.formal()), ("fraction"@, formal::Json::Str("missing"@))]);
+        assert(second =~= seq![("to"@, Kind::Real.formal())]);
+        assert(each_json(a)->List_0 =~= seq![of.formal()]);
+        assert(each_json(b)->List_0 =~= seq![of.formal()]);
+        assert(each_json(all)->List_0 =~= seq![all[0].formal(), all[1].formal()]);
+        assert forall|w: World, says: spec_fn(Record) -> Means|
+            #[trigger] reads_term(w, *of, says) implies reads_term(w, r, number_read(says)) by {
+            assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies reads_row(
+                w,
+                x,
+                number_read(says),
+            ) by {
+                assert(all[0].formal() == called("cast"@, each_json(a), first));
+                assert(all[1].formal() == called("cast"@, each_json(b), second));
+                lemma_number(w, of.formal(), all[0].formal(), all[1].formal(), says, x);
+            }
+        }
+    }
+    r
 }
 
 /// A value that is compared as a key.
+#[verus_spec(r =>
+    ensures
+        forall|w: World, says: spec_fn(Record) -> Means|
+            #[trigger] reads_term(w, *of, says) ==> reads_term(w, r, alike_read(w.env, says)),
+)]
 fn value(of: &Term) -> Term {
-    let as_text = || Term::call("cast", vec![of.again()]).with("to", "string");
-    let lower = Term::call("lower", vec![as_text()]).with("case", "ascii");
-    Term::open(&unknown("key_case"), as_text(), lower)
+    let first = as_text(of);
+    let second = as_text(of);
+    let to_lower = vec![("case", Case::Ascii.json())];
+    proof_decl! { let ghost options = written(to_lower@); }
+    let inner = vec![second];
+    proof_decl! { let ghost args = inner@; }
+    let lower = Term::call_with("lower", inner, to_lower);
+    let why = unknown("key_case");
+    proof_decl! { let ghost (one, other) = (first.formal(), lower.formal()); }
+    let r = Term::open(&why, first, lower);
+    proof! {
+        assert(options =~= seq![("case"@, Case::Ascii.formal())]);
+        assert(each_json(args)->List_0 =~= seq![args[0].formal()]);
+        assert forall|w: World, says: spec_fn(Record) -> Means|
+            #[trigger] reads_term(w, *of, says) implies reads_term(w, r, alike_read(w.env, says)) by {
+            assert(reads_term(w, first, converted_read(says, means_str(), Fraction::Cut)));
+            assert(reads_term(w, second, converted_read(says, means_str(), Fraction::Cut)));
+            assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies reads_row(
+                w,
+                x,
+                alike_read(w.env, says),
+            ) by {
+                lemma_alike(w, why, one, args[0].formal(), other, says, x);
+            }
+        }
+    }
+    r
 }
+
+/// A value as a text.
+#[verus_spec(r =>
+    ensures
+        forall|w: World, says: spec_fn(Record) -> Means|
+            #[trigger] reads_term(w, *of, says) ==> reads_term(
+                w,
+                r,
+                converted_read(says, means_str(), Fraction::Cut),
+            ),
+)]
+fn as_text(of: &Term) -> Term {
+    let to = vec![("to", Kind::Str.json())];
+    proof_decl! { let ghost options = written(to@); }
+    let args = vec![of.again()];
+    proof_decl! { let ghost all = args@; }
+    let r = Term::call_with("cast", args, to);
+    proof! {
+        assert(options =~= seq![("to"@, Kind::Str.formal())]);
+        assert(each_json(all)->List_0 =~= seq![of.formal()]);
+        assert forall|w: World, says: spec_fn(Record) -> Means|
+            #[trigger] reads_term(w, *of, says) implies reads_term(
+            w,
+            r,
+            converted_read(says, means_str(), Fraction::Cut),
+        ) by {
+            assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies reads_row(
+                w,
+                x,
+                converted_read(says, means_str(), Fraction::Cut),
+            ) by {
+                lemma_cast(w, of.formal(), options, Kind::Str, Fraction::Cut, says, x);
+            }
+        }
+    }
+    r
+}
+
+verus! {
+
+/// The place of the last of some counted rules, as a whole number of a module. No list is longer
+/// than the largest such number.
+fn last_place(counted: &Vec<usize>) -> (r: i64)
+    requires
+        counted@.len() > 0,
+    ensures
+        r == counted@.len() - 1,
+{
+    // A list takes no more bytes than the largest `isize`, which is what bounds its length.
+    #[cfg_attr(not(verus_keep_ghost), expect(unused_variables, reason = "only the proof reads it"))]
+    let all: &[usize] = counted.as_slice();
+    layout_for_val_is_valid::<[usize]>(Tracked(all));
+    proof {
+        broadcast use {layout_of_slices, layout_of_primitives};
+
+        let (len, size) = (all@.len() as int, size_of::<usize>() as int);
+        assert(spec_size_of_val::<[usize]>(all) == len * size);
+        assert(size >= 1);
+        assert(len <= len * size) by (nonlinear_arith)
+            requires
+                size >= 1,
+                len >= 0,
+        ;
+        assert(len <= isize::MAX);
+    }
+    i64::try_from(counted.len() - 1).unwrap_or(i64::MAX)
+}
+
+} // verus!
