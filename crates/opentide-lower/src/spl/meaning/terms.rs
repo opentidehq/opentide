@@ -200,6 +200,31 @@ pub open spec fn no_field(name: Text) -> bool {
     ||| name.contains('*')
 }
 
+/// The words that set the window and are read here, "in small letters only":
+/// `Earliest` is a field (#5530).
+pub open spec fn known_word(word: Text) -> bool {
+    word == "earliest"@ || word == "latest"@ || word == "_index_earliest"@ || word
+        == "_index_latest"@
+}
+
+/// The older words that set the window too (#5530; page "Time modifiers").
+pub open spec fn older_word(word: Text) -> bool {
+    ||| word == "starttime"@ || word == "endtime"@ || word == "timeformat"@
+    ||| word == "starttimeu"@ || word == "endtimeu"@
+    ||| word == "daysago"@ || word == "hoursago"@ || word == "minutesago"@ || word == "monthsago"@
+    ||| word == "startdaysago"@ || word == "starthoursago"@
+    ||| word == "startminutesago"@ || word == "startmonthsago"@
+    ||| word == "enddaysago"@ || word == "endhoursago"@
+    ||| word == "endminutesago"@ || word == "endmonthsago"@
+    ||| word == "searchtimespandays"@ || word == "searchtimespanhours"@
+    ||| word == "searchtimespanminutes"@ || word == "searchtimespanmonths"@
+}
+
+/// A name that is a word of the window and no field.
+pub open spec fn window_word(name: Text) -> bool {
+    known_word(name) || older_word(name)
+}
+
 /// `field sign value` where the value is written. "`search`: a test of a field that
 /// is not there is false, written `=` or `!=`" (profile, "missing"), so `!=` wants
 /// the field, and is true "when none" of its values matches (profile, "lists").
@@ -213,11 +238,13 @@ pub(in crate::spl) open spec fn compared(on: On, name: Text, sign: plain::Sign, 
 }
 
 /// A comparison. One that lacks a part, one whose value is not a word, a number or a
-/// text, and a word of the window where it sets none (`earliest!=-1h`, #5530) are
+/// text, and one with a word of the window (`earliest!=-1h`, `hoursago=2`, #5530) are
 /// Splunk's to say.
 pub(in crate::spl) open spec fn comparison(on: On, of: plain::Compare) -> Truth {
     match (of.field, of.sign, of.value) {
-        (Some(name), Some(sign), Some(value)) => if of.is_time || no_field(name@) {
+        (Some(name), Some(sign), Some(value)) => if of.is_time || window_word(name@) || no_field(
+            name@,
+        ) {
             said(splunk_says(on, "search"@, of.text@))
         } else {
             match value {
@@ -244,7 +271,7 @@ pub(in crate::spl) open spec fn listed_is(on: On, name: Text, value: plain::Give
 /// operator", with wildcards). A list that a macro stands for is Splunk's to say.
 pub(in crate::spl) open spec fn among(on: On, of: plain::Among) -> bool {
     match (of.field, of.values) {
-        (Some(name), Some(values)) if !no_field(name@) => exists|i: int|
+        (Some(name), Some(values)) if !no_field(name@) && !window_word(name@) => exists|i: int|
             0 <= i < values@.len() && listed_is(on, name@, (#[trigger] values@[i]).0),
         _ => splunk_says(on, "IN"@, on.read),
     }
@@ -844,13 +871,6 @@ pub open spec fn moment(on: On, s: Text) -> Option<int> {
     }
 }
 
-/// The words of the window that are said here. The older ones, `starttime`,
-/// `hoursago` and the rest, are Splunk's to say.
-pub open spec fn known_word(word: Text) -> bool {
-    word == "earliest"@ || word == "latest"@ || word == "_index_earliest"@ || word
-        == "_index_latest"@
-}
-
 /// The value that counts of a word among the first `n` terms of the window: "the
 /// value that is greatest as a text counts, in either order" (#5530).
 pub(in crate::spl) open spec fn counting(times: Seq<plain::When>, word: Text, n: int) -> Option<
@@ -921,7 +941,8 @@ pub(in crate::spl) open spec fn in_window(on: On, times: Seq<plain::When>) -> bo
         )
 }
 
-/// Whether a condition has a word of the window that sets none where it stands.
+/// Whether a condition has a word of the window: one under `OR` or `NOT`, with a sign
+/// that is not `=`, in a list of `IN`, or an older word.
 pub(in crate::spl) open spec fn has_time_word(of: plain::Asked) -> bool
     decreases of,
 {
@@ -931,7 +952,8 @@ pub(in crate::spl) open spec fn has_time_word(of: plain::Asked) -> bool
         plain::Asks::Any(parts) => exists|i: int|
             0 <= i < parts@.len() && has_time_word(#[trigger] parts@[i]),
         plain::Asks::Not(part) => has_time_word(*part),
-        plain::Asks::Compare(c) => c.is_time,
+        plain::Asks::Compare(c) => c.is_time || (c.field matches Some(name) && window_word(name@)),
+        plain::Asks::Among(a) => a.field matches Some(name) && window_word(name@),
         _ => false,
     }
 }
