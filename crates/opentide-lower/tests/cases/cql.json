@@ -16822,5 +16822,36 @@
   "ids": [
    "a"
   ]
+ },
+ {
+  "name": "the flags of a field named in backticks",
+  "query": "bitfield:extractFlags(field=\"`f`\", output=[[0,a]]) | table([f, a])",
+  "covers": [
+   "function::bitfield:extractFlags"
+  ],
+  "says": "hand",
+  "source": "backticks quote a name and are no part of it; https://library.humio.com/crowdstrike-query-language/syntax-array.html. The flags are not read by that name, so it is a box",
+  "events": [
+   {
+    "fields": {
+     "f": "1"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "f": "1",
+    "a": "?"
+   }
+  ],
+  "environment": {
+   "boxes": {
+    "bitfield:extractFlags": {
+     "else": {
+      "a": "?"
+     }
+    }
+   }
+  }
  }
 ]

@@ -1,11 +1,11 @@
 //! Setting several fields of each row, each from what the row held before.
 use opentide_core::ByteSpan;
+use opentide_cql::reading::{Arg, Call};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::value::Text;
+use opentide_semantics::value::{Text, Value};
 use vstd::prelude::*;
 
-#[cfg(verus_keep_ghost)]
-use crate::told::plans::Ground;
+use crate::form::Term;
 
 #[cfg(verus_keep_ghost)]
 use super::super::flow::chain::lemma_behind_closed;
@@ -16,31 +16,45 @@ use super::super::flow::fields::{fields_of, may_put, nth, put_says};
 #[cfg(verus_keep_ghost)]
 use super::super::flow::fields_set::*;
 #[cfg(verus_keep_ghost)]
-use super::super::flow::fills::made_by;
+use super::super::flow::flags::flag_says;
 #[cfg(verus_keep_ghost)]
 use super::super::flow::layouts::sets_in;
 #[cfg(verus_keep_ghost)]
+use super::super::flow::puts::sets_as;
+#[cfg(verus_keep_ghost)]
 use super::super::flow::{self, each_by, holds_field, worth_there};
+#[cfg(verus_keep_ghost)]
+use super::super::meaning::{Asked, args_of, argument, items_of};
+use super::super::names::bare;
 #[cfg(verus_keep_ghost)]
 use super::super::names::texts_of;
 #[cfg(verus_keep_ghost)]
-use super::super::stages::Event;
+use super::super::stages::read::columns::spelled;
+#[cfg(verus_keep_ghost)]
+use super::super::stages::read::fields::*;
+#[cfg(verus_keep_ghost)]
+use super::super::stages::rows::whole;
 use super::super::{Columns, Flow, Lowerer};
 use super::Field;
 #[cfg(verus_keep_ghost)]
 use super::chain::staged;
 #[cfg(verus_keep_ghost)]
 use super::drops::lemma_columns_of_list;
+use super::written::{given, items_in, text_written};
 
 verus! {
+
+/// What the vendor answers for a flag of a value whose bits no module reads.
+pub(in crate::cql) uninterp spec fn flag_open(call: Call, key: Text) -> spec_fn(Asked) -> Value;
+
+/// Flags, as the meaning has them.
+pub(in crate::cql) open spec fn as_flags(of: Seq<(u32, String)>) -> Seq<(nat, Text)> {
+    of.map_values(|one: (u32, String)| (one.0 as nat, one.1@))
+}
 
 /// What each of several fields is given.
 #[cfg(verus_keep_ghost)]
 pub(in crate::cql) type EachSays = spec_fn(int) -> flow::Says;
-
-/// What a stage makes of one event, which it says in full.
-#[cfg(verus_keep_ghost)]
-pub(in crate::cql) type Makes = spec_fn(Ground, Event) -> Event;
 
 } // verus!
 /// Whether each of some names can be set as a field, and there is one.
@@ -102,14 +116,206 @@ pub(in crate::cql) fn own_names_all(names: &[String]) -> bool {
     true
 }
 
+/// A number as `str::parse` reads it.
+#[verus_verify(external_body)]
+#[verus_spec(r =>
+    ensures
+        r matches Some(n) ==> whole(text@) == Some(n as int),
+)]
+fn bit_number(text: &str) -> Option<u32> {
+    text.parse().ok()
+}
+
+/// A flag as it is written, `[bit, name]`, of a bit from 0 to 63.
+#[verus_spec(r =>
+    ensures
+        r matches Some(flag) ==> flag_written(*item) == Some((flag.0 as nat, flag.1@)),
+)]
+fn flag_item(item: &Arg) -> Option<(u32, String)> {
+    let pair = items_in(item)?;
+    if pair.len() != 2 {
+        return None;
+    }
+    let number = text_written(&pair[0])?;
+    let bit = bit_number(number.as_str())?;
+    let name = text_written(&pair[1])?;
+    let name = bare(name.as_str());
+    if bit > 63 || name.is_empty() {
+        return None;
+    }
+    Some((bit, name))
+}
+
+/// The flags of a parameter as they are written, no two of one bit or one name.
+#[verus_spec(r =>
+    ensures
+        r matches Some(flags) ==> flags_of(args_of(*call), parameter@) == Some(as_flags(flags@))
+            && named_apart(as_flags(flags@))
+            && forall|i: int| 0 <= i < flags@.len() ==> (#[trigger] flags@[i]).1@.len() > 0 && flags@[i].0 < 64,
+)]
+pub(in crate::cql) fn flags_given(call: &Call, parameter: &str) -> Option<Vec<(u32, String)>> {
+    let arg = given(call, parameter)?;
+    let items = items_in(arg)?;
+    let mut flags: Vec<(u32, String)> = Vec::new();
+    let mut next = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            next <= items@.len(),
+            flags@.len() == next,
+            items_of(*arg) == items@,
+            forall|i: int| 0 <= i < next ==> flag_written(#[trigger] items@[i])
+                == Some((flags@[i].0 as nat, flags@[i].1@)),
+            forall|i: int| 0 <= i < next ==> (#[trigger] flags@[i]).1@.len() > 0 && flags@[i].0 < 64,
+            forall|i: int, j: int| #![trigger flags@[i], flags@[j]]
+                0 <= i < next && 0 <= j < next && flags@[i].1@ == flags@[j].1@ ==> i == j,
+        decreases items@.len() - next,
+    ))]
+    while next < items.len() {
+        let (bit, name) = flag_item(&items[next])?;
+        let mut before = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                before <= next == flags@.len(),
+                forall|i: int| 0 <= i < before ==> (#[trigger] flags@[i]).1@ != name@,
+            decreases next - before,
+        ))]
+        while before < next {
+            if flags[before].0 == bit || flags[before].1.as_str() == name.as_str() {
+                return None;
+            }
+            before += 1;
+        }
+        flags.push((bit, name));
+        next += 1;
+    }
+    if flags.is_empty() {
+        return None;
+    }
+    proof! {
+        let all = as_flags(flags@);
+        assert(all =~= Seq::new(items@.len(), |i: int| flag_written(items@[i])->0));
+        assert forall|i: int| 0 <= i < items@.len() implies flag_written(#[trigger] items@[i]) is Some by {}
+        assert(named_apart(all)) by {
+            assert forall|i: int, j: int|
+                #![trigger all[i], all[j]]
+                0 <= i < all.len() && 0 <= j < all.len() && all[i].1 == all[j].1 implies i == j by {
+                assert(flags@[i].1@ == flags@[j].1@);
+            }
+        }
+    }
+    Some(flags)
+}
+
+/// Flags in the order of their bits, which the module sets them in.
+#[verus_spec(r =>
+    requires
+        forall|i: int| 0 <= i < flags@.len() ==> (#[trigger] flags@[i]).0 < 64,
+    ensures
+        forall|k: int| 0 <= k < r@.len() ==> as_flags(flags@).contains(#[trigger] as_flags(r@)[k]),
+        forall|i: int| 0 <= i < flags@.len() ==> as_flags(r@).contains(#[trigger] as_flags(flags@)[i]),
+)]
+pub(in crate::cql) fn by_bit(flags: &[(u32, String)]) -> Vec<(u32, String)> {
+    let mut sorted: Vec<(u32, String)> = Vec::new();
+    let mut bit = 0_u32;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            bit <= 64,
+            forall|k: int| 0 <= k < sorted@.len() ==> as_flags(flags@).contains(#[trigger] as_flags(sorted@)[k]),
+            forall|i: int| 0 <= i < flags@.len() && flags@[i].0 < bit
+                ==> as_flags(sorted@).contains(#[trigger] as_flags(flags@)[i]),
+        decreases 64 - bit,
+    ))]
+    while bit < 64 {
+        let mut next = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                next <= flags@.len(),
+                forall|k: int| 0 <= k < sorted@.len() ==> as_flags(flags@).contains(#[trigger] as_flags(sorted@)[k]),
+                forall|i: int| 0 <= i < flags@.len() && (flags@[i].0 < bit || (flags@[i].0 == bit && i < next))
+                    ==> as_flags(sorted@).contains(#[trigger] as_flags(flags@)[i]),
+            decreases flags@.len() - next,
+        ))]
+        while next < flags.len() {
+            if flags[next].0 == bit {
+                let one = (flags[next].0, flags[next].1.clone());
+                proof_decl! { let ghost was = sorted@; }
+                sorted.push(one);
+                proof! {
+                    let now = as_flags(sorted@);
+                    assert(now =~= as_flags(was).push(as_flags(flags@)[next as int]));
+                    assert forall|i: int| 0 <= i < flags@.len() && (flags@[i].0 < bit || (flags@[i].0 == bit && i < next + 1))
+                        implies now.contains(#[trigger] as_flags(flags@)[i]) by {
+                        if i == next {
+                            assert(now[was.len() as int] == as_flags(flags@)[i]);
+                        } else {
+                            let k = as_flags(was).index_of(as_flags(flags@)[i]);
+                            assert(now[k] == as_flags(flags@)[i]);
+                        }
+                    }
+                    assert forall|k: int| 0 <= k < sorted@.len() implies as_flags(flags@).contains(#[trigger] now[k]) by {
+                        if k < was.len() {
+                            assert(now[k] == as_flags(was)[k]);
+                        } else {
+                            assert(as_flags(flags@)[next as int] == now[k]);
+                        }
+                    }
+                }
+            }
+            next += 1;
+        }
+        bit += 1;
+    }
+    sorted
+}
+
 #[verus_verify]
 impl Lowerer<'_> {
+    /// The value of a flag's field: `"true"` or `"false"` by the bit of the number
+    /// in `number`, nothing for a missing field and, with `onlyTrue`, for a bit that
+    /// is not set, and the vendor's answer, under the flag's name, for a value that
+    /// is no whole number of 64 bits.
+    ///
+    /// TEMPORARY contract: it is proved with CQL's values.
+    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        requires
+            argument(args_of(*call), "field"@) matches Some(arg) && spelled(arg) == Some(number@),
+        ensures
+            final(self).query == old(self).query,
+            final(self).depth == old(self).depth,
+            final(self).plans() == old(self).plans(),
+            r matches Some(term) ==> {
+                let says = flag_says(number@, bit as nat, only_true, flag_open(*call, key@));
+                &&& worth_there(old(self).plans(), old(self).query@, cols.layout(), term, says)
+                &&& holds_field(old(self).plans(), old(self).query@, cols.layout(), says, false)
+            },
+    )]
+    pub(in crate::cql) fn flag_value(
+        &mut self,
+        call: &Call,
+        cols: &Columns,
+        number: &str,
+        (bit, key, only_true): (u32, &str, bool),
+    ) -> Option<Term> {
+        // Only the contract reads the name.
+        let _ = number;
+        let at = call.at;
+        let bits = self.bit_field(call, cols)?;
+        let yes = self.at(Term::text("true"), at);
+        let no = (!only_true).then(|| self.at(Term::text("false"), at));
+        let is = self.bit(&bits.number, bit, at);
+        let value = self.at(Term::choose(vec![(is, yes)], no), at);
+        // The box answers with a map of the flags by name.
+        let value = self.where_known(call, cols, bits.known, value, vec![bits.read], Some(key));
+        Some(self.at(value, at))
+    }
+
     /// Sets several fields, each from what the row held before: `says` is what each
-    /// one gets, and `to` the event that the stage makes of an event.
+    /// one gets, and `does` what the stage may make of an event.
     #[verus_spec(
         with
             Ghost(says): Ghost<EachSays>,
-            Ghost(to): Ghost<Makes>,
+            Ghost(does): Ghost<flow::Does>,
         requires
             old(flow).told(self.query@, self.plans()),
             staged(*old(flow)),
@@ -118,11 +324,11 @@ impl Lowerer<'_> {
                 &&& worth_there(self.plans(), self.query@, old(flow).cols.layout(), fields@[k].value, says(k))
                 &&& holds_field(self.plans(), self.query@, old(flow).cols.layout(), says(k), fields@[k].number)
             },
-            writes(self.plans(), old(flow).shape(self.query@), fields_of(fields@), says, to),
+            sets_as(self.plans(), old(flow).shape(self.query@), fields_of(fields@), each_of(says, fields@.len()), does),
         ensures
             final(flow).told(self.query@, self.plans()),
             staged(*final(flow)),
-            final(flow).may() == flow::behind(old(flow).may(), each_by(made_by(to))),
+            final(flow).may() == flow::behind(old(flow).may(), each_by(does)),
             final(flow).cols.layout() == sets_in(old(flow).cols.layout(), fields_of(fields@)),
     )]
     pub(in crate::cql) fn put_each(&self, flow: &mut Flow, at: ByteSpan, fields: Vec<Field>) {
@@ -140,11 +346,10 @@ impl Lowerer<'_> {
             assert forall|k: int| 0 <= k < all.len() implies #[trigger] nth(values, k) =~= says(k) by {
                 assert forall|q: super::super::meaning::Asked| #[trigger] nth(values, k)(q) == says(k)(q) by {}
             }
-            lemma_sets_as(names, s, fields_of(all), says, to);
             assert(may_put(s, was.cols.kept(), all, own@)) by {
                 assert forall|i: int| 0 <= i < all.len() implies can_set(s.cols, (#[trigger] all[i]).name@) by {}
             }
-            assert(put_says(names, s, all, own@, values, made_by(to))) by {
+            assert(put_says(names, s, all, own@, values, does)) by {
                 assert forall|q: super::super::meaning::Asked| (#[trigger] values(q)).len() == all.len() + own@.len() by {}
                 assert forall|k: int| 0 <= k < all.len() implies worth_there(names, s.query, s.cols, (#[trigger] all[k]).value, nth(values, k)) by {
                     assert(nth(values, k) =~= says(k));
@@ -154,11 +359,26 @@ impl Lowerer<'_> {
                 }
             }
         }
-        proof_with! { Ghost(values), Ghost(made_by(to)) }
+        proof_with! { Ghost(values), Ghost(does) }
         self.put(flow, at, fields, own);
         proof! {
             lemma_sets_in_keeps(was.cols.layout(), fields_of(all));
-            lemma_behind_closed(was.may(), each_by(made_by(to)));
+            lemma_behind_closed(was.may(), each_by(does));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::bit_number;
+
+    #[test]
+    fn a_bit_is_the_number_its_text_writes() {
+        assert_eq!(bit_number("0"), Some(0));
+        assert_eq!(bit_number("+63"), Some(63));
+        assert_eq!(bit_number("007"), Some(7));
+        for none in ["", "-1", "-0", " 1", "1.0", "a", "99999999999"] {
+            assert_eq!(bit_number(none), None);
         }
     }
 }

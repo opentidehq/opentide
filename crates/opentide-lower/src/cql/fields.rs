@@ -4,6 +4,8 @@
 //! Verus: pending #5245
 
 use opentide_core::ByteSpan;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::value::{Text, Value};
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
@@ -22,9 +24,14 @@ use super::flow::fields_set::*;
 #[cfg(verus_keep_ghost)]
 use super::flow::fills::made_by;
 #[cfg(verus_keep_ghost)]
+use super::flow::flags::*;
+#[cfg(verus_keep_ghost)]
+use super::flow::sets::{lemma_as_worth, lemma_either, lemma_or_else, or_else};
+#[cfg(verus_keep_ghost)]
 use super::flow::{self, holds_field, worth_there};
 #[cfg(verus_keep_ghost)]
-use super::meaning::{args_of, argument};
+use super::meaning::{Asked, args_of, argument, field};
+use super::names::bare;
 #[cfg(verus_keep_ghost)]
 use super::names::texts_of;
 #[cfg(verus_keep_ghost)]
@@ -33,7 +40,12 @@ use super::stages::read::columns::spelled;
 use super::stages::read::fields::*;
 #[cfg(verus_keep_ghost)]
 use super::steps::staged;
-use super::steps::{Field, all_free, each_once, given, names_written, own_names_all, text_written};
+use super::steps::{
+    Field, all_free, by_bit, each_once, flags_given, given, names_written, own_names_all, switched,
+    text_written,
+};
+#[cfg(verus_keep_ghost)]
+use super::steps::{as_flags, flag_open};
 
 use super::filter::RAW;
 use super::{Columns, Flow, Lowerer};
@@ -146,6 +158,7 @@ impl Lowerer<'_> {
         proof_decl! {
             let ghost says: spec_fn(int) -> flow::Says = |k: int| lowered_field(named[k]);
             let ghost to = lowercased(named);
+            let ghost does = made_by(to);
             let ghost fields = set@;
         }
         proof! {
@@ -159,15 +172,215 @@ impl Lowerer<'_> {
                 assert(named[k] == names@[k]@);
             }
             lemma_lowercase_writes(plans, flow.shape(query), named);
+            lemma_sets_as(plans, flow.shape(query), unnumbered(named), says, to);
             assert(named == texts_of(names@));
         }
-        proof_with! { Ghost(says), Ghost(to) }
+        proof_with! { Ghost(says), Ghost(does) }
         self.put_each(flow, at, set);
         proof! {
             assert(argument(args_of(*call), "include"@) matches Some(a) ==> spelled(a) == Some("values"@));
             assert(lowercase_names(*call) == Some(named));
-            let stage = flow::each_by(made_by(to));
+            let stage = flow::each_by(does);
             assert(lowercase_means(query, cols, *call, depth, stage, flow.cols.layout()));
+        }
+        Some(())
+    }
+}
+
+#[verus_verify]
+impl Lowerer<'_> {
+    /// `bitfield:extractFlags()`: a field for each flag, `true` or `false`. `None`
+    /// where it is not lowered, and the flow is as it was.
+    #[verus_spec(r =>
+        requires
+            old(flow).told(old(self).query@, old(self).plans()),
+            staged(*old(flow)),
+        ensures
+            final(self).query == old(self).query,
+            final(self).depth == old(self).depth,
+            final(self).plans() == old(self).plans(),
+            r is None ==> *final(flow) == *old(flow),
+            r is Some ==> final(flow).told(final(self).query@, final(self).plans())
+                && staged(*final(flow))
+                && exists|stage: flow::Stage| {
+                    &&& #[trigger] extract_flags_means(old(self).query@, old(flow).cols.layout(), *call,
+                        old(self).depth as nat, stage, final(flow).cols.layout())
+                    &&& final(flow).may() == flow::behind(old(flow).may(), stage)
+                },
+    )]
+    #[expect(clippy::too_many_lines, reason = "much of it is the proof")]
+    #[expect(
+        clippy::question_mark,
+        reason = "Verus loses what `?` leaves unchanged"
+    )]
+    fn extract_flags(&mut self, call: &Call, flow: &mut Flow, at: ByteSpan) -> Option<()> {
+        proof! {
+            reveal_strlit("field");
+            reveal_strlit("onlyTrue");
+            reveal_strlit("output");
+        }
+        let parameters = ["field", "onlyTrue", "output"];
+        if call.stray || !each_once(call, &parameters) {
+            return None;
+        }
+        proof! {
+            assert(parameters@.map_values(|one: &str| one@) =~= seq!["field"@, "onlyTrue"@, "output"@]);
+        }
+        // The value of a flag reads the name as it is written, so one in backticks
+        // is left to a box.
+        let arg = given(call, "field")?;
+        let spelt = text_written(arg)?;
+        let number = bare(spelt.as_str());
+        if number.as_str() != spelt.as_str() {
+            return None;
+        }
+        let written = flags_given(call, "output")?;
+        let only_true = switched(call, "onlyTrue", false)?;
+        let flags = by_bit(&written);
+        let mut names: Vec<String> = Vec::with_capacity(flags.len());
+        let mut next = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                next <= flags@.len(),
+                names@.len() == next,
+                forall|k: int| 0 <= k < next ==> (#[trigger] names@[k])@ == flags@[k].1@,
+            decreases flags@.len() - next,
+        ))]
+        while next < flags.len() {
+            names.push(flags[next].1.clone());
+            next += 1;
+        }
+        if number.is_empty() || !own_names_all(&names) || !all_free(&flow.cols, &names) {
+            return None;
+        }
+        proof_decl! {
+            let ghost (query, cols, plans) = (self.query@, flow.cols.layout(), self.plans());
+            let ghost depth = self.depth as nat;
+            let ghost set_in_order = as_flags(flags@);
+            let ghost all = as_flags(written@);
+            let ghost opens: spec_fn(int) -> spec_fn(Asked) -> Value =
+                |k: int| flag_open(*call, set_in_order[k].1);
+            let ghost says: spec_fn(int) -> flow::Says = |k: int|
+                |q: Asked| or_else(
+                    flag_says(number@, set_in_order[k].0, only_true, opens(k))(q),
+                    field(q, set_in_order[k].1),
+                );
+        }
+        let mut set: Vec<Field> = Vec::with_capacity(flags.len());
+        let mut next = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                next <= flags@.len(),
+                *flow == *old(flow),
+                self.query == old(self).query,
+                self.depth == old(self).depth,
+                self.query@ == query,
+                self.plans() == plans,
+                plans == old(self).plans(),
+                cols == flow.cols.layout(),
+                number@.len() > 0,
+                argument(args_of(*call), "field"@) == Some(*arg),
+                spelled(*arg) == Some(number@),
+                set_in_order == as_flags(flags@),
+                names@.len() == flags@.len(),
+                forall|k: int| 0 <= k < flags@.len() ==> (#[trigger] names@[k])@ == flags@[k].1@,
+                forall|k: int| 0 <= k < names@.len() ==> can_set(cols, (#[trigger] names@[k])@),
+                says == (|k: int|
+                    |q: Asked| or_else(
+                        flag_says(number@, set_in_order[k].0, only_true, opens(k))(q),
+                        field(q, set_in_order[k].1),
+                    )),
+                opens == (|k: int| flag_open(*call, set_in_order[k].1)),
+                set@.len() == next,
+                forall|k: int| 0 <= k < next ==> {
+                    &&& (#[trigger] set@[k]).name@ == set_in_order[k].1
+                    &&& !set@[k].number
+                    &&& worth_there(plans, query, cols, set@[k].value, says(k))
+                    &&& holds_field(plans, query, cols, says(k), false)
+                },
+            decreases flags@.len() - next,
+        ))]
+        while next < flags.len() {
+            let bit = flags[next].0;
+            let name = &flags[next].1;
+            proof! {
+                assert(set_in_order[next as int] == (bit as nat, name@));
+                assert(names@[next as int]@ == name@);
+                assert(can_set(cols, names@[next as int]@));
+                assert(name@.len() > 0);
+            }
+            let flag_of = (bit, name.as_str(), only_true);
+            let Some(value) = self.flag_value(call, &flow.cols, &number, flag_of) else {
+                return None;
+            };
+            proof_decl! {
+                let ghost flag = value;
+                let ghost said = flag_says(number@, bit as nat, only_true, opens(next as int));
+            }
+            let (old, _) = self.field(name, &flow.cols, at);
+            proof_decl! { let ghost was = old; }
+            let both = vec![value, old];
+            proof! { assert(both@ =~= seq![flag, was]); }
+            let kept = Term::call("coalesce", both);
+            proof! {
+                lemma_either(plans, query, cols, kept, flag, was, said, name@);
+                lemma_or_else(plans, query, cols, flag, said, name@, false, false);
+            }
+            let value = placed::term(&self.s, kept, at);
+            proof! {
+                lemma_as_worth(plans, query, cols, value, kept, says(next as int));
+            }
+            set.push(Field {
+                name: name.clone(),
+                value,
+                number: false,
+            });
+            next += 1;
+        }
+        proof_decl! {
+            let ghost does = flags_done(number@, all, only_true);
+            let ghost fields = set@;
+        }
+        proof! {
+            assert(fields_of(fields) =~= unnumbered(flag_names(set_in_order)));
+            assert forall|k: int| 0 <= k < set@.len() implies {
+                &&& can_set(cols, (#[trigger] set@[k]).name@)
+                &&& worth_there(plans, query, cols, set@[k].value, says(k))
+                &&& holds_field(plans, query, cols, says(k), set@[k].number)
+            } by {
+                assert(set@[k].name@ == set_in_order[k].1);
+                assert(names@[k]@ == flags@[k].1@);
+            }
+            assert forall|i: int| 0 <= i < all.len() implies (#[trigger] all[i]).1.len() > 0 by {
+                assert(written@[i].1@.len() > 0);
+            }
+            assert forall|k: int| 0 <= k < set_in_order.len() implies all.contains(#[trigger] set_in_order[k]) by {}
+            assert forall|i: int| 0 <= i < all.len() implies set_in_order.contains(#[trigger] all[i]) by {}
+            lemma_flags_sets(plans, flow.shape(query), number@, all, only_true, set_in_order, opens, says);
+        }
+        proof_with! { Ghost(says), Ghost(does) }
+        self.put_each(flow, at, set);
+        proof! {
+            // The same names, in whatever order.
+            let (some, others) = (flag_names(set_in_order), flag_names(all));
+            assert forall|n: Text| some.contains(n) <==> others.contains(n) by {
+                if some.contains(n) {
+                    let k = some.index_of(n);
+                    let i = all.index_of(set_in_order[k]);
+                    assert(others[i] == n);
+                }
+                if others.contains(n) {
+                    let i = others.index_of(n);
+                    let k = set_in_order.index_of(all[i]);
+                    assert(some[k] == n);
+                }
+            }
+            assert(some.to_set() =~= others.to_set());
+            lemma_sets_unnumbered(cols, some);
+            lemma_sets_unnumbered(cols, others);
+            assert(extract_flags_args(*call) == Some((number@, all, only_true)));
+            let stage = flow::each_by(does);
+            assert(extract_flags_means(query, cols, *call, depth, stage, flow.cols.layout()));
         }
         Some(())
     }
@@ -259,40 +472,6 @@ impl Lowerer<'_> {
             let old = self.read(&name, &flow.cols, at).0;
             set.push((name, self.two("coalesce", found, old, at)));
             start = start.checked_add(width)?;
-        }
-        self.columns(flow, at, set);
-        Some(())
-    }
-
-    /// `bitfield:extractFlags()`: a field for each flag, `true` or `false`.
-    fn extract_flags(&mut self, call: &Call, flow: &mut Flow, at: ByteSpan) -> Option<()> {
-        if !call.only(&["field", "onlyTrue", "output"]) {
-            return None;
-        }
-        let flags = self.flags(call, "output")?;
-        if !flags.iter().all(|(_, name)| own(name)) {
-            return None;
-        }
-        let only_true = call.flag("onlyTrue", false)?;
-        let mut set = Vec::new();
-        for (bit, name) in flags {
-            let bits = self.bit_field(call, &flow.cols)?;
-            let yes = self.at(Term::text("true"), at);
-            let no = (!only_true).then(|| self.at(Term::text("false"), at));
-            let is = self.bit(&bits.number, bit, at);
-            let value = self.at(Term::choose(vec![(is, yes)], no), at);
-            // The box answers with a map of the flags by name.
-            let value = self.where_known(
-                call,
-                &flow.cols,
-                bits.known,
-                value,
-                vec![bits.read],
-                Some(&name),
-            );
-            let value = self.at(value, at);
-            let old = self.read(&name, &flow.cols, at).0;
-            set.push((name, self.two("coalesce", value, old, at)));
         }
         self.columns(flow, at, set);
         Some(())

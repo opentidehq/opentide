@@ -63,6 +63,8 @@ pub mod fills;
 #[cfg(verus_keep_ghost)]
 pub mod filters;
 #[cfg(verus_keep_ghost)]
+pub mod flags;
+#[cfg(verus_keep_ghost)]
 pub mod keeps;
 #[cfg(verus_keep_ghost)]
 pub mod layouts;

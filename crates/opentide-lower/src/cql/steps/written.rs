@@ -167,7 +167,7 @@ pub(in crate::cql) fn each_once(call: &Call, parameters: &[&str]) -> bool {
     ensures
         r matches Some(on) ==> switch(args_of(*call), parameter@, left_out) == Some(on),
 )]
-pub(super) fn switched(call: &Call, parameter: &str, left_out: bool) -> Option<bool> {
+pub(in crate::cql) fn switched(call: &Call, parameter: &str, left_out: bool) -> Option<bool> {
     proof! {
         reveal_strlit("true");
         reveal_strlit("false");

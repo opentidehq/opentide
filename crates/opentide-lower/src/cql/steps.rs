@@ -47,8 +47,10 @@ mod written;
 
 #[cfg(verus_keep_ghost)]
 pub(super) use chain::staged;
-pub(super) use fields::{all_free, own_names_all};
-pub(super) use written::{each_once, given, names_written, text_written};
+pub(super) use fields::{all_free, by_bit, flags_given, own_names_all};
+#[cfg(verus_keep_ghost)]
+pub(super) use fields::{as_flags, flag_open};
+pub(super) use written::{each_once, given, names_written, switched, text_written};
 
 /// A field that a stage sets.
 #[verus_verify]

@@ -1544,3 +1544,7 @@ splitString(field=m, by=",", as=p) | "p[0]x"=v
 ## splitString of a name in backticks
 splitString(field="`m`", by=",", as=p) | p[1]=b
 {"alert":null,"bounds":[{"max":{"from":"default","value":200},"name":"events of a search","reason":"A search without an aggregate function gives its newest 200 events, as if tail(200) ended it. A filter alert takes every event."}],"language":"cql","mir":"1.0","plans":{"main":{"at":[41,47],"input":{"at":[0,38],"input":{"name":"events","node":"source"},"node":"map","set":[["p",{"args":[{"at":[0,38],"field":"m"},{"at":[0,38],"const":","}],"at":[0,38],"call":"split"}]]},"node":"filter","where":{"as":"string","at":[41,47],"missing":false,"op":"eq","test":{"args":[{"at":[41,45],"field":"p"},{"at":[41,45],"const":1}],"at":[41,45],"call":"get"},"values":[{"at":[46,47],"const":"b"}],"written":"="}}},"profile":"cql/1"}
+
+## the flags of a field named in backticks
+bitfield:extractFlags(field="`f`", output=[[0,a]]) | table([f, a])
+{"alert":null,"language":"cql","mir":"1.0","plans":{"main":{"at":[53,66],"input":{"at":[53,66],"input":{"args":[["field",{"at":[28,33],"field":"`f`"}],["output",{"at":[42,49],"const":"[[0,a]]"}]],"at":[0,50],"box":"bitfield:extractFlags","inputs":[{"name":"events","node":"source"}],"node":"box","rows":"each","why":"unsupported"},"n":{"from":"default","value":200},"node":"keep","order":[{"by":{"at":[53,66],"field":"$time"},"dir":"desc","missing":"last"}],"per":[]},"keep":["f","a","$time","$arrived","$id","$source"],"node":"map","set":[]}},"profile":"cql/1"}
