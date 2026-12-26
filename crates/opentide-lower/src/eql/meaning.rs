@@ -7,6 +7,9 @@
 //!
 //! Only ghost code: a normal build has none of it.
 #[cfg(verus_keep_ghost)]
+pub mod pipes;
+
+#[cfg(verus_keep_ghost)]
 use crate::esql::value::{Ty, doubled};
 #[cfg(verus_keep_ghost)]
 use crate::told::{self, one_meets, says_so, second, there};
