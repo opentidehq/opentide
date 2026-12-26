@@ -1,19 +1,17 @@
 //! What is known of a value's type before it is lowered, and which letter case
 //! a comparison of it ignores.
 //!
-//! Verus: out of scope (rule 4): it is driven from `rowan` trees; what comes out
-//! of it is what `crate::seal` lets through
+//! Verus: pending #5246
 
 use opentide_core::ByteSpan;
 use opentide_mir::Kind;
-use opentide_yaral::ast::{Expr, FieldRef, FunctionCall};
+use opentide_yaral::reading::{self, Call, Gives, Part};
 
 use super::Lowering;
 use super::aggs::AGGREGATES;
-use super::expr::unparen;
+use super::expr::itself;
 use super::fields::{self, Source, Zero};
-use super::funcs::{arguments, call_name, string_of};
-use super::query::bare_variable;
+use super::funcs::{arguments, string_of};
 use crate::form::{Choice, Json, Term, copy, under};
 use crate::words::Case;
 
@@ -29,7 +27,8 @@ pub(super) enum Typed {
 }
 
 /// One argument of a call.
-fn argument(call: &FunctionCall, n: usize) -> Option<Expr> {
+// unproved(pending #5246)
+fn argument(call: &Call, n: usize) -> Option<&Part> {
     arguments(call).into_iter().nth(n).map(|(_, a)| a)
 }
 
@@ -110,13 +109,14 @@ impl Lowering<'_, '_> {
     }
 
     /// The type of a value.
-    pub(super) fn typed(&mut self, expr: &Expr) -> Typed {
-        let mut expr = unparen(expr.clone());
+    // unproved(pending #5246)
+    pub(super) fn typed(&mut self, expr: &Part) -> Typed {
+        let mut expr = expr;
         // What these give has the type of what they read.
         loop {
-            let inner = match &expr {
-                Expr::IfExpr(choice) => choice.exprs().nth(1),
-                Expr::FunctionCall(call) => match call_name(call).as_str() {
+            let inner = match &expr.is {
+                reading::Kind::If(parts) => parts.get(1),
+                reading::Kind::Call(call) => match call.name.as_str() {
                     "min" | "max" => argument(call, 0),
                     "window.first" | "window.last" => argument(call, 1),
                     _ => None,
@@ -124,44 +124,50 @@ impl Lowering<'_, '_> {
                 _ => None,
             };
             match inner {
-                Some(inner) => expr = unparen(inner),
+                Some(inner) => expr = inner,
                 None => break,
             }
         }
-        match &expr {
-            Expr::Literal(l) => {
-                if l.string_token().is_some() || l.raw_string_token().is_some() {
-                    Typed::Text
-                } else {
-                    Typed::Plain
+        // Past the reader's depth, it says what the chain ends in.
+        let expr = match &expr.is {
+            reading::Kind::Deep(_, Gives::Part(part)) => part,
+            _ => expr,
+        };
+        match &expr.is {
+            reading::Kind::Text(_) => Typed::Text,
+            reading::Kind::Regex(_)
+            | reading::Kind::Int(_)
+            | reading::Kind::Real(_)
+            | reading::Kind::Duration(_)
+            | reading::Kind::Bool(_) => Typed::Plain,
+            // A number past what the pages have, which has no parts.
+            reading::Kind::Broken(parts) if parts.is_empty() => Typed::Plain,
+            reading::Kind::Field(_) | reading::Kind::Column(..) => self.typed_field(expr),
+            reading::Kind::Each(_, path) => {
+                let path = itself(path);
+                match path.is {
+                    reading::Kind::Field(_) => self.typed_field(path),
+                    _ => Typed::Text,
                 }
             }
-            Expr::UdmField(_) | Expr::BareField(_) | Expr::DataTableColumn(_) => {
-                self.typed_field(&expr)
-            }
-            Expr::QuantifiedField(quantified) => match quantified.field() {
-                Some(FieldRef::UdmField(f)) => self.typed_field(&Expr::UdmField(f)),
-                Some(FieldRef::BareField(f)) => self.typed_field(&Expr::BareField(f)),
-                _ => Typed::Text,
-            },
-            Expr::Variable(_) => {
-                bare_variable(&expr).map_or(Typed::Text, |name| self.typed_placeholder(&name))
-            }
-            Expr::FunctionCall(call) => typed_call(&call_name(call)),
-            Expr::CountRef(_)
-            | Expr::BinaryExpr(_)
-            | Expr::UnaryExpr(_)
-            | Expr::WindowBound(_)
-            | Expr::AndExpr(_)
-            | Expr::OrExpr(_)
-            | Expr::NotExpr(_)
-            | Expr::Comparison(_)
-            | Expr::InExpr(_) => Typed::Plain,
+            reading::Kind::Variable(name) => self.typed_placeholder(name),
+            reading::Kind::Call(call) => typed_call(&call.name),
+            reading::Kind::Count(_)
+            | reading::Kind::Math(..)
+            | reading::Kind::Minus(_)
+            | reading::Kind::Bound(_)
+            | reading::Kind::And(_)
+            | reading::Kind::Or(_)
+            | reading::Kind::Not(_)
+            | reading::Kind::Compare(..)
+            | reading::Kind::In(..)
+            | reading::Kind::Deep(_, Gives::Plain) => Typed::Plain,
             _ => Typed::Text,
         }
     }
 
-    fn typed_field(&mut self, expr: &Expr) -> Typed {
+    // unproved(pending #5246)
+    fn typed_field(&mut self, expr: &Part) -> Typed {
         let Some((input, path)) = self.locate(expr) else {
             return Typed::Text;
         };
@@ -185,11 +191,12 @@ impl Lowering<'_, '_> {
     }
 
     /// The case an equality of two values ignores, where it may ignore one.
+    // unproved(pending #5246)
     pub(super) fn case_between(
         &mut self,
         nocase: bool,
-        left: &Expr,
-        right: &Expr,
+        left: &Part,
+        right: &Part,
     ) -> Option<Choice<Case>> {
         let literal = string_of(right);
         match (self.typed(left), self.typed(right)) {
