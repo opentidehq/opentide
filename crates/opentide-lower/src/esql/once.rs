@@ -1,18 +1,19 @@
 //! An argument that a function writes several times, written once where it is
-//! large: as the one element of a list, over which the rest is mapped. A query
+//! large: a list of one element is mapped to the result, and the element is a
+//! list of the argument, so that one without a value has a result too. A query
 //! with such calls inside each other would else double with each.
 //!
 //! Verus: pending #5242
 
 use super::value::Val;
 use crate::fill::{MOST_COPIED, is_small};
-use crate::form::Term;
+use crate::form::{Constant, Term};
 
-/// The large arguments of a call, each with the name of its element.
+/// The large arguments of a call, each with the name of the element that holds it.
 pub(super) type Held = Vec<(String, Term)>;
 
-/// Arguments, each large one as the element that stands for it, and those it
-/// stands for, to write around the result (`bound`).
+/// Arguments, each large one as what the element that holds it has, and those
+/// that are held, to write around the result (`bound`).
 // unproved(pending #5242)
 pub(super) fn held(of: Vec<Val>) -> (Vec<Val>, Held) {
     let mut values = Vec::with_capacity(of.len());
@@ -22,7 +23,7 @@ pub(super) fn held(of: Vec<Val>) -> (Vec<Val>, Held) {
         if of[i].term.as_constant().is_none() && !is_small(of[i].term.draft(), MOST_COPIED) {
             let name = name_of(i);
             values.push(Val {
-                term: Term::element(&name),
+                term: Term::call("get", vec![Term::element(&name), first()]),
                 ty: of[i].ty,
                 one: of[i].one,
             });
@@ -46,22 +47,24 @@ pub(super) fn held_one(of: &Val) -> (Val, Held) {
     (value, held)
 }
 
-/// A result over the elements of what was held: each in a list of its own,
-/// which is empty where it is missing, and so is the result.
+/// A result over what was held. The list of an argument without a value is
+/// empty, but it is an element, so the result is asked there as well.
 // unproved(pending #5242)
 pub(super) fn bound(body: Term, mut held: Held) -> Term {
     let mut body = body;
     while let Some((name, of)) = held.pop() {
-        let list = Term::call("list", vec![of]);
-        let mapped = Term::call("list_map", vec![list])
+        let holds = Term::call("list", vec![of]);
+        let mapped = Term::call("list_map", vec![Term::call("list", vec![holds])])
             .with("as", name.as_str())
             .with("do", body);
-        body = Term::call(
-            "get",
-            vec![mapped, Term::constant(crate::form::Constant::Int(0))],
-        );
+        body = Term::call("get", vec![mapped, first()]);
     }
     body
+}
+
+/// The place of the first of a list.
+fn first() -> Term {
+    Term::constant(Constant::Int(0))
 }
 
 /// The name of the element of the argument at a place.
