@@ -12,6 +12,12 @@ mod meets;
 #[cfg(verus_keep_ghost)]
 pub mod says;
 mod sequence;
+#[cfg(verus_keep_ghost)]
+mod sequence_node;
+#[cfg(verus_keep_ghost)]
+mod sequence_plan;
+#[cfg(verus_keep_ghost)]
+mod sequence_rows;
 mod windows;
 
 use opentide_sigma::rule::{Correlation, Word};
@@ -23,9 +29,15 @@ use super::{Rules, boxed, everything, unknown};
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
 use crate::form::{Boxed, Choice, Duration, Plan, Term, Why};
+#[cfg(verus_keep_ghost)]
+use crate::made::says_term;
 use crate::session::Session;
 use crate::words::{BoxRows, MissingKey};
 use meets::only_all;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::form;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::Text;
 
@@ -52,7 +64,9 @@ fn counted(field: &str) -> String {
 /// When a row happened, where it may be a correlation's.
 const TIME: &str = "sigma::time";
 /// The times of the first and the last event of a correlation that another one names.
+#[verus_verify]
 const FIRST: &str = "sigma::first";
+#[verus_verify]
 const LAST: &str = "sigma::last";
 /// Which rule a row is of.
 const RULE: &str = "sigma::rule";
@@ -239,6 +253,13 @@ impl Whole<'_> {
     /// The time of a row.
     // unproved(pending #5248)
     #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            forall|x: means::Term| #[trigger] says_term(r.formal(), x) ==> x == means::Term::Field(
+                if self.nested { "sigma::time"@ } else { "$time"@ },
+                None,
+            ),
+    )]
     fn time(&self) -> Term {
         Term::field(self.time_column(), None)
     }
@@ -262,6 +283,15 @@ fn once_each(of: &[Word]) -> Vec<&Word> {
 
 /// What a row without a key does.
 #[verus_verify(external_body)]
+#[verus_spec(r =>
+    ensures
+        form::option::<MissingKey>(r.formal()) matches Some(c) ==> c == means::Choice::Open(
+            means::Open {
+                id: "sigma:"@ + "missing_key"@,
+                candidates: Some(seq![MissingKey::Drop, MissingKey::Same]),
+            },
+        ),
+)]
 fn missing_key() -> Choice<MissingKey> {
     Choice::open(&unknown("missing_key"), MissingKey::Drop, MissingKey::Same)
 }

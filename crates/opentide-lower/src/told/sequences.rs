@@ -7,13 +7,13 @@
 //!
 //! Only ghost code: a normal build has none of it.
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::env::{
-    Env, Fate, Run, Scope, Stop, Table, Tuple, behind, each, is_order, picked, shuffled,
-};
-#[cfg(verus_keep_ghost)]
 use opentide_semantics::demand::lemma_place;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::each_row;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::env::{
+    Env, Fate, Run, Scope, Stop, Table, Tuple, behind, each, is_order, picked, shuffled,
+};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::function::extreme;
 #[cfg(verus_keep_ghost)]
@@ -42,9 +42,7 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use super::lemma_each;
 #[cfg(verus_keep_ghost)]
-use super::rows::{
-    gathered, has_key, lemma_gathered_once, lemma_whole_keys, ones, values_of,
-};
+use super::rows::{gathered, has_key, lemma_gathered_once, lemma_whole_keys, ones, values_of};
 
 verus! {
 
@@ -67,8 +65,7 @@ pub open spec fn is_bare(step: StepOf) -> bool {
 pub open spec fn is_plain(s: SequenceOf) -> bool {
     &&& s.steps.len() > 0
     &&& s.times.len() == s.steps.len()
-    &&& forall|n: int|
-        0 <= n < s.steps.len() ==> s.times[n] == 1 && is_bare(#[trigger] s.steps[n])
+    &&& forall|n: int| 0 <= n < s.steps.len() ==> s.times[n] == 1 && is_bare(#[trigger] s.steps[n])
     &&& s.until is None
     &&& !s.settled
     &&& !(s.pick is Pending)
@@ -186,10 +183,7 @@ pub open spec fn joined(s: SequenceOf, at: Seq<int>, n: nat) -> Record
     } else {
         over(
             joined(s, at, (n - 1) as nat),
-            prefixed(
-                s.steps[n - 1].name,
-                s.steps[n - 1].table[at[n - 1]].row,
-            ),
+            prefixed(s.steps[n - 1].name, s.steps[n - 1].table[at[n - 1]].row),
         )
     }
 }
@@ -269,7 +263,8 @@ pub proof fn lemma_step_rows(s: SequenceOf, r: Reading, n: int)
             let g = choose|g: int| 0 <= g < len && #[trigger] of(g).contains(x);
             assert(x == entry(s, r, n, g));
         }
-        if exists|i: int| 0 <= i < len && is_keyed(s, r, n, i) && x == #[trigger] entry(s, r, n, i) {
+        if exists|i: int|
+            0 <= i < len && is_keyed(s, r, n, i) && x == #[trigger] entry(s, r, n, i) {
             let i = choose|i: int|
                 0 <= i < len && is_keyed(s, r, n, i) && x == #[trigger] entry(s, r, n, i);
             assert(of(i)[0] == x);
@@ -340,8 +335,9 @@ proof fn lemma_entries(s: SequenceOf, r: Reading, n: int, at: Scope)
     assert forall|i: int, here: Scope|
         #![trigger table[i], row_keys(KeyedBy { terms: by, missing: s.missing, list: s.list }, here)]
         here.row == table[i].row && 0 <= i < table.len() implies {
-        &&& row_keys(KeyedBy { terms: by, missing: s.missing, list: s.list }, here)
-            matches Ok(found)
+        &&& row_keys(KeyedBy { terms: by, missing: s.missing, list: s.list }, here) matches Ok(
+            found,
+        )
         &&& found == if is_keyed(s, r, n, i) {
             seq![Some(ones(values(s, r, n, i)))]
         } else {
@@ -354,9 +350,8 @@ proof fn lemma_entries(s: SequenceOf, r: Reading, n: int, at: Scope)
             values(s, r, n, i),
         );
     }
-    assert forall|here: Scope| #[trigger] place_of(s.order, here) == Ok::<Seq<Key>, Stop>(
-        seq![key((r.time)(here.row))],
-    ) by {
+    assert forall|here: Scope| #[trigger]
+        place_of(s.order, here) == Ok::<Seq<Key>, Stop>(seq![key((r.time)(here.row))]) by {
         lemma_terms_read(s, r, n, here);
     }
     broadcast use lemma_each_row_is;
@@ -479,7 +474,12 @@ proof fn lemma_fit_take(s: SequenceOf, r: Reading, one: Seq<int>, k: int)
         assert(less[m] == one[m] && less[n] == one[n]);
         assert(pair_at(s, r, one, m, n));
     }
-    assert forall|n: int| 0 <= n && n + 1 < less.len() implies #[trigger] turn_at(s, r, less, n) by {
+    assert forall|n: int| 0 <= n && n + 1 < less.len() implies #[trigger] turn_at(
+        s,
+        r,
+        less,
+        n,
+    ) by {
         assert(less[n] == one[n] && less[n + 1] == one[n + 1]);
         assert(turn_at(s, r, one, n));
     }
@@ -525,7 +525,12 @@ proof fn lemma_fit_grows(x: Search, s: SequenceOf, r: Reading, one: Seq<int>, j:
             assert(pair_fits(s, other, row));
         }
     }
-    assert forall|n: int| 0 <= n && n + 1 < more.len() implies #[trigger] turn_at(s, r, more, n) by {
+    assert forall|n: int| 0 <= n && n + 1 < more.len() implies #[trigger] turn_at(
+        s,
+        r,
+        more,
+        n,
+    ) by {
         assert(more[n] == one[n]);
         if n + 1 < k {
             assert(more[n + 1] == one[n + 1]);
@@ -643,9 +648,7 @@ proof fn lemma_every_whole(x: Search, s: SequenceOf, r: Reading, one: Seq<int>)
 }
 
 /// The rows of the next step that go on from `one`, and what each gives.
-spec fn goes_on(x: Search, s: SequenceOf, r: Reading, one: Seq<int>) -> spec_fn(int) -> Seq<
-    Found,
-> {
+spec fn goes_on(x: Search, s: SequenceOf, r: Reading, one: Seq<int>) -> spec_fn(int) -> Seq<Found> {
     let k = one.len() as int;
     let found = entries_of(s, r, one);
     |p: int|
@@ -672,7 +675,13 @@ proof fn lemma_every(x: Search, s: SequenceOf, r: Reading, one: Seq<int>)
     } else {
         let rows = step_rows(s, r, k);
         let of = goes_on(x, s, r, one);
-        assert forall|p: int| 0 <= p < rows.len() implies #[trigger] goes_right(x, s, r, one, p) by {
+        assert forall|p: int| 0 <= p < rows.len() implies #[trigger] goes_right(
+            x,
+            s,
+            r,
+            one,
+            p,
+        ) by {
             lemma_goes_right(x, s, r, one, p);
         }
         lemma_every_unfold(x, s, r, one);
@@ -695,10 +704,8 @@ spec fn goes_right(x: Search, s: SequenceOf, r: Reading, one: Seq<int>, p: int) 
     &&& of(p).no_duplicates()
     &&& forall|i: int|
         0 <= i < of(p).len() ==> is_from(s, r, one, #[trigger] of(p)[i]) && of(p)[i][k] == row
-    &&& extends(x, entries_of(s, r, one), row) ==> every(x, entries_of(s, r, one).push(row)) == Ok::<
-        Seq<Found>,
-        Stop,
-    >(of(p))
+    &&& extends(x, entries_of(s, r, one), row) ==> every(x, entries_of(s, r, one).push(row))
+        == Ok::<Seq<Found>, Stop>(of(p))
 }
 
 /// It gives the occurrences that go on with it.
@@ -733,12 +740,8 @@ proof fn lemma_goes_right(x: Search, s: SequenceOf, r: Reading, one: Seq<int>, p
         lemma_every(x, s, r, more);
         let made = every(x, found.push(rows[p]))->Ok_0;
         assert(of(p) == made);
-        assert forall|i: int| 0 <= i < of(p).len() implies is_from(
-            s,
-            r,
-            one,
-            #[trigger] of(p)[i],
-        ) && of(p)[i][k] == rows[p] by {
+        assert forall|i: int| 0 <= i < of(p).len() implies is_from(s, r, one, #[trigger] of(p)[i])
+            && of(p)[i][k] == rows[p] by {
             assert(is_from(s, r, more, made[i]));
             let all = choose|all: Seq<int>| #[trigger]
                 begins(s, r, more, all) && made[i] == entries_of(s, r, all);
@@ -835,10 +838,7 @@ proof fn lemma_every_apart(x: Search, s: SequenceOf, r: Reading, one: Seq<int>)
             ),
     ensures
         ({
-            let found = gathered(
-                step_rows(s, r, one.len() as int).len(),
-                goes_on(x, s, r, one),
-            );
+            let found = gathered(step_rows(s, r, one.len() as int).len(), goes_on(x, s, r, one));
             &&& found.no_duplicates()
             &&& forall|i: int| 0 <= i < found.len() ==> is_from(s, r, one, #[trigger] found[i])
         }),
@@ -1006,7 +1006,8 @@ proof fn lemma_one_old(all: Seq<Found>, before: Seq<Found>, at: int)
     assert forall|g: int| 0 <= g < all.len() implies #[trigger] is_covered(before, all, g) by {
         if g < less.len() {
             assert(is_covered(before, less, g));
-            let i = choose|i: int| 0 <= i < before.len() && #[trigger] keys_match(before, i, less, g);
+            let i = choose|i: int|
+                0 <= i < before.len() && #[trigger] keys_match(before, i, less, g);
             assert(less[g] == all[g]);
             assert(keys_match(before, i, all, g));
         } else {
@@ -1020,8 +1021,7 @@ proof fn lemma_one_new(all: Seq<Found>, before: Seq<Found>)
     requires
         all.len() > 0,
         one_of_each(all.drop_last(), before),
-        forall|i: int|
-            0 <= i < before.len() ==> (#[trigger] before[i])[0].key != all.last()[0].key,
+        forall|i: int| 0 <= i < before.len() ==> (#[trigger] before[i])[0].key != all.last()[0].key,
     ensures
         one_of_each(all, before.push(all.last())),
 {
@@ -1052,7 +1052,8 @@ proof fn lemma_one_new(all: Seq<Found>, before: Seq<Found>)
     assert forall|g: int| 0 <= g < all.len() implies #[trigger] is_covered(made, all, g) by {
         if g < less.len() {
             assert(is_covered(before, less, g));
-            let i = choose|i: int| 0 <= i < before.len() && #[trigger] keys_match(before, i, less, g);
+            let i = choose|i: int|
+                0 <= i < before.len() && #[trigger] keys_match(before, i, less, g);
             assert(less[g] == all[g]);
             assert(made[i] == before[i]);
             assert(keys_match(made, i, all, g));
@@ -1157,9 +1158,8 @@ proof fn lemma_output(x: Search, s: SequenceOf, r: Reading, at: Seq<int>, n: nat
             assert(x.wanted[i] == i);
         }
         lemma_one_passes(found.len(), q, k);
-        assert(Seq::new(found.len(), |i: int| i).filter(q).map_values(
-            |i: int| found[i].tuple.row,
-        ) =~= of_step);
+        assert(Seq::new(found.len(), |i: int| i).filter(q).map_values(|i: int| found[i].tuple.row)
+            =~= of_step);
     }
 }
 
@@ -1419,8 +1419,8 @@ proof fn lemma_kept_apart(all: Seq<Found>, made: Seq<Found>)
     ensures
         made.no_duplicates(),
 {
-    assert forall|i: int, j: int| 0 <= i < made.len() && 0 <= j < made.len() && i != j implies made[i]
-        != made[j] by {
+    assert forall|i: int, j: int|
+        0 <= i < made.len() && 0 <= j < made.len() && i != j implies made[i] != made[j] by {
         if i < j {
             assert(!keys_match(made, i, made, j));
         } else {
@@ -1431,13 +1431,8 @@ proof fn lemma_kept_apart(all: Seq<Found>, made: Seq<Found>)
 
 /// What a plain sequence gives: it never stops, and there is a list `at` of the occurrences that
 /// it keeps, a row for each.
-pub proof fn lemma_plain_sequence(
-    e: Env,
-    s: SequenceOf,
-    r: Reading,
-    run: Run,
-    scope: Scope,
-) -> (at: Seq<Seq<int>>)
+pub proof fn lemma_plain_sequence(e: Env, s: SequenceOf, r: Reading, run: Run, scope: Scope) -> (at:
+    Seq<Seq<int>>)
     requires
         is_plain(s),
         reads_steps(s, r),
@@ -1495,7 +1490,11 @@ proof fn lemma_rows_made(x: Search, s: SequenceOf, r: Reading, found: Seq<Found>
             ),
 {
     let made = rows_of(x, found, s.steps.len());
-    assert forall|k: int| 0 <= k < at.len() implies #[trigger] made[k] == occurrence(s, r, at[k]) by {
+    assert forall|k: int| 0 <= k < at.len() implies #[trigger] made[k] == occurrence(
+        s,
+        r,
+        at[k],
+    ) by {
         assert(found[k] == entries_of(s, r, at[k]));
         assert(at[k].len() == s.steps.len());
         lemma_row_of(x, s, r, at[k]);
@@ -1620,7 +1619,6 @@ proof fn lemma_search(
 }
 
 // ---- the columns of a row that an occurrence gives ----
-
 /// A record stays in order when a value is put in it.
 pub proof fn lemma_with_in_order(r: Record, name: Text, v: Value)
     requires
@@ -1935,10 +1933,7 @@ pub proof fn lemma_occurrence_ends(s: SequenceOf, r: Reading, at: Seq<int>)
             times_at(s, r, at),
             false,
         ),
-        column(Value::Map(occurrence(s, r, at).row), "last"@) == extreme(
-            times_at(s, r, at),
-            true,
-        ),
+        column(Value::Map(occurrence(s, r, at).row), "last"@) == extreme(times_at(s, r, at), true),
 {
     reveal_strlit("first");
     reveal_strlit("last");
