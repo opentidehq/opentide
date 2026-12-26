@@ -760,6 +760,48 @@ pub open spec fn whole_keys(missing: MissingKey, values: Seq<Value>) -> Seq<RowK
     }
 }
 
+/// Read whole, the values of a row are taken one way.
+proof fn lemma_whole_ways(list: ListKey, values: Seq<Value>)
+    requires
+        list is Whole,
+    ensures
+        product(values.map_values(|v: Value| choices(v, list))) == seq![ones(values)],
+{
+    let columns = values.map_values(|v: Value| choices(v, list));
+    let row = ones(values);
+    assert forall|i: int| 0 <= i < row.len() implies #[trigger] columns[i] == seq![row[i]] by {
+        assert(choices(values[i], list) == seq![one(values[i])]);
+    }
+    lemma_product_single(columns, row);
+}
+
+/// One key is all the different ones.
+proof fn lemma_one_key(row: Seq<Value>)
+    ensures
+        different_keys(seq![row]) == seq![row],
+{
+    reveal_with_fuel(different_keys, 2);
+    assert(seq![row].drop_last() =~= Seq::<Seq<Value>>::empty());
+    assert(different_keys(seq![row]) =~= seq![row]);
+}
+
+/// Of one key, a `drop` leaves it where no value is missing.
+proof fn lemma_one_present(row: Seq<Value>, stays: spec_fn(Seq<Value>) -> bool)
+    ensures
+        seq![row].filter(stays) == if stays(row) {
+            seq![row]
+        } else {
+            Seq::empty()
+        },
+{
+    reveal_with_fuel(Seq::filter, 2);
+    if stays(row) {
+        assert(seq![row].filter(stays) =~= seq![row]);
+    } else {
+        assert(seq![row].filter(stays) =~= Seq::<Seq<Value>>::empty());
+    }
+}
+
 /// With `list_key` of `whole` a row has one key or none.
 pub proof fn lemma_whole_keys(by: KeyedBy, values: Seq<Value>)
     requires
@@ -768,25 +810,14 @@ pub proof fn lemma_whole_keys(by: KeyedBy, values: Seq<Value>)
     ensures
         keys_of(by, values) == whole_keys(by.missing, values),
 {
-    let columns = values.map_values(|v: Value| choices(v, by.list));
     let row = ones(values);
-    assert forall|i: int| 0 <= i < row.len() implies #[trigger] columns[i] == seq![row[i]] by {
-        assert(choices(values[i], by.list) == seq![one(values[i])]);
-    }
-    lemma_product_single(columns, row);
-    reveal_with_fuel(different_keys, 2);
-    assert(seq![row].drop_last() =~= Seq::<Seq<Value>>::empty());
-    assert(different_keys(seq![row]) =~= seq![row]);
+    lemma_whole_ways(by.list, values);
+    lemma_one_key(row);
     if by.missing is Same {
         assert(seq![row].map_values(|k: Seq<Value>| Some(k)) =~= seq![Some(row)]);
     } else {
         let present = |k: Seq<Value>| !lacks(k);
-        reveal_with_fuel(Seq::filter, 2);
-        if lacks(row) {
-            assert(seq![row].filter(present) =~= Seq::<Seq<Value>>::empty());
-        } else {
-            assert(seq![row].filter(present) =~= seq![row]);
-        }
+        lemma_one_present(row, present);
         assert(seq![row].filter(present).map_values(|k: Seq<Value>| Some(k)) =~= whole_keys(
             by.missing,
             values,
