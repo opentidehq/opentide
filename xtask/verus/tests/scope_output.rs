@@ -2,6 +2,8 @@
 //! directory and prints on the process's standard output, so each run is a process of its own:
 //! this test binary again, in a scratch workspace of one crate.
 
+#![expect(clippy::unwrap_used, reason = "test helpers outside #[test] functions")]
+
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -86,7 +88,8 @@ impl Workspace {
         String::from_utf8(output.stdout)
             .unwrap()
             .lines()
-            .filter_map(|line| line.find("verify-scope: ").map(|at| line[at..].to_owned()))
+            // The test's own name may stand before the first one.
+            .filter_map(|line| Some(line.get(line.find("verify-scope: ")?..)?.to_owned()))
             .collect()
     }
 }
