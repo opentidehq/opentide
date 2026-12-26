@@ -13,9 +13,11 @@
 //!
 //! What is proved: the module of a query (`lower`) gives an event of the indices
 //! exactly when the query holds for it, as `meaning` defines that, for each product
-//! and for every query, event and answer of the index. A query within one of
-//! ES|QL's (`held`) is true or false exactly as it holds. `docs/internal/proofs.md`
-//! lists what they trust.
+//! and for every query, event and answer of the index, where the module is as
+//! drafted (`Lowered::as_drafted`) and no pattern of it had to be boxed
+//! (`Lowered::unread`): a query nested deeper than a module can be is one box. A
+//! query within one of ES|QL's (`held`) is true or false exactly as it holds.
+//! `docs/internal/proofs.md` lists what they trust.
 
 use std::sync::LazyLock;
 
@@ -85,8 +87,9 @@ mod tree;
 
 #[cfg(verus_keep_ghost)]
 use meaning::{
-    Asked, Edge, End, Reads, brackets, clause, end_of, field_of, gone, holds, list_shown,
-    no_clause, said, shown, some_are, undecided, unstated, value_of, words_in, words_of_clauses,
+    Asked, Edge, End, Reads, brackets, clause, crowded, end_of, field_of, gone, holds, lacking,
+    list_shown, no_clause, said, shown, some_are, some_lack, undecided, unstated, value_of,
+    words_in, words_of_clauses,
 };
 use tree::{Is, Node};
 #[cfg(verus_keep_ghost)]
@@ -149,6 +152,9 @@ const IDLE: &str = "beside a required clause it changes only the score";
 /// When it does not parse, or has no clause.
 #[verus_spec(r =>
     ensures
+        // It refuses only a text that does not parse, has no clause or is too long.
+        r matches Err(why) ==> tree_of(source@, context.dialect) is None || why is Long || why
+            is Empty && tree_of(source@, context.dialect) == Some(None::<Part>),
         tree_of(source@, context.dialect) is None ==> r is Err,
         tree_of(source@, context.dialect) matches Some(part) ==> {
             &&& source.len() > i32::MAX ==> r == Err::<Lowered, Refused>(Refused::Long)
@@ -215,6 +221,7 @@ fn tell(s: &mut Session<'_>, part: &Part, dialect: Dialect) {
 /// for.
 #[verus_spec(r =>
     ensures
+        r matches Err(why) ==> why is Long,
         r matches Ok(it) ==> it.as_drafted && it.unread@.len() == 0 && s.named().len() == 0 ==> {
             &&& it.module@.plans.dom().contains("main"@)
             &&& keeps(it.module@.plans["main"@], context, *part)
@@ -455,21 +462,91 @@ proof fn lemma_same_itself(a: Part)
     }
 }
 
-/// Nor of whether it may be no clause.
+/// Nor of whether it may be no clause, or of which field.
 proof fn lemma_same_gone(dialect: Dialect, a: Part, b: Part)
     requires
         same_says(a, b),
     ensures
         gone(dialect, a) == gone(dialect, b),
+        forall|field: Seq<char>| #[trigger]
+            lacking(dialect, a, field) == lacking(dialect, b, field),
     decreases a,
 {
     if let (Says::List { of: x, .. }, Says::List { of: y, .. }) = (a.says, b.says) {
         assert forall|i: int| #![trigger x@[i]] #![trigger y@[i]] 0 <= i < x@.len() implies gone(
             dialect,
             x@[i].part,
-        ) == gone(dialect, y@[i].part) by {
+        ) == gone(dialect, y@[i].part) && (forall|field: Seq<char>| #[trigger]
+            lacking(dialect, x@[i].part, field) == lacking(dialect, y@[i].part, field)) by {
             lemma_same_gone(dialect, x@[i].part, y@[i].part);
         }
+        assert forall|field: Seq<char>| #[trigger]
+            lacking(dialect, a, field) == lacking(dialect, b, field) by {
+            if lacking(dialect, a, field) {
+                let i = choose|i: int|
+                    0 <= i < x@.len() && lacking(dialect, (#[trigger] x@[i]).part, field);
+                assert(lacking(dialect, y@[i].part, field));
+            }
+            if lacking(dialect, b, field) {
+                let i = choose|i: int|
+                    0 <= i < y@.len() && lacking(dialect, (#[trigger] y@[i]).part, field);
+                assert(lacking(dialect, x@[i].part, field));
+            }
+        }
+    }
+}
+
+/// Nor of whether two lists have too many such fields.
+proof fn lemma_same_crowded(dialect: Dialect, x: Seq<Clause>, y: Seq<Clause>)
+    requires
+        x.len() == y.len(),
+        forall|i: int|
+            #![trigger x[i]]
+            #![trigger y[i]]
+            0 <= i < x.len() ==> same_says(x[i].part, y[i].part),
+    ensures
+        crowded(dialect, x) == crowded(dialect, y),
+{
+    assert forall|field: Seq<char>| #[trigger]
+        some_lack(dialect, x, field) == some_lack(dialect, y, field) by {
+        if some_lack(dialect, x, field) {
+            let i = choose|i: int|
+                0 <= i < x.len() && lacking(dialect, (#[trigger] x[i]).part, field);
+            lemma_same_gone(dialect, x[i].part, y[i].part);
+            assert(lacking(dialect, y[i].part, field));
+        }
+        if some_lack(dialect, y, field) {
+            let i = choose|i: int|
+                0 <= i < y.len() && lacking(dialect, (#[trigger] y[i]).part, field);
+            lemma_same_gone(dialect, x[i].part, y[i].part);
+            assert(lacking(dialect, x[i].part, field));
+        }
+    }
+    if crowded(dialect, x) {
+        let fields = choose|fields: Seq<Seq<char>>|
+            fields.len() > 8 && #[trigger] fields.no_duplicates() && forall|k: int|
+                0 <= k < fields.len() ==> some_lack(dialect, x, #[trigger] fields[k]);
+        assert forall|k: int| 0 <= k < fields.len() implies some_lack(
+            dialect,
+            y,
+            #[trigger] fields[k],
+        ) by {
+            assert(some_lack(dialect, x, fields[k]));
+        }
+        assert(fields.no_duplicates());
+    }
+    if crowded(dialect, y) {
+        let fields = choose|fields: Seq<Seq<char>>|
+            fields.len() > 8 && #[trigger] fields.no_duplicates() && forall|k: int|
+                0 <= k < fields.len() ==> some_lack(dialect, y, #[trigger] fields[k]);
+        assert forall|k: int| 0 <= k < fields.len() implies some_lack(
+            dialect,
+            x,
+            #[trigger] fields[k],
+        ) by {
+            assert(some_lack(dialect, y, fields[k]));
+        }
+        assert(fields.no_duplicates());
     }
 }
 
@@ -570,6 +647,7 @@ proof fn lemma_same_list(q: Asked, x: Seq<Clause>, y: Seq<Clause>, mixed: bool, 
         some_are(x, Role::Should) == some_are(y, Role::Should),
         unstated(q.dialect, x, mixed, top) == unstated(q.dialect, y, mixed, top),
 {
+    lemma_same_crowded(q.dialect, x, y);
     assert forall|i: int| #![trigger x[i]] #![trigger y[i]] 0 <= i < x.len() implies gone(
         q.dialect,
         x[i].part,
@@ -692,6 +770,97 @@ enum Firm {
     Unless(Field),
 }
 
+/// One more of each of some open values, where no one of the same name is there.
+#[verus_spec(
+    ensures
+        forall|q: Asked| #[trigger] some_left(q, final(to)@) == (some_left(q, old(to)@) || some_left(q, more@)),
+)]
+fn add_all(to: &mut Vec<Unknown>, more: &[Unknown]) {
+    let mut i = 0;
+    proof! {
+        assert forall|q: Asked| !#[trigger] some_left(q, more@.take(0)) by {}
+    }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= more.len(),
+            forall|q: Asked| #[trigger] some_left(q, to@) == (some_left(q, old(to)@) || some_left(q, more@.take(i as int))),
+        decreases more.len() - i
+    ))]
+    while i < more.len() {
+        let why = &more[i];
+        let (mut k, mut there) = (0, false);
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                k <= to.len(),
+                there ==> exists|j: int| 0 <= j < to@.len() && (#[trigger] to@[j]).name() == why.name(),
+            decreases to.len() - k
+        ))]
+        while k < to.len() {
+            if same(&to[k].id, &why.id) {
+                proof! { assert(to@[k as int].name() == why.name()); }
+                there = true;
+            }
+            k += 1;
+        }
+        proof_decl! { let ghost before = to@; }
+        if !there {
+            to.push(Unknown::new(&why.id, &why.reason));
+        }
+        proof! {
+            assert forall|q: Asked| #[trigger] some_left(q, to@) == (some_left(q, old(to)@) || some_left(q, more@.take(i + 1))) by {
+                let (taken, now) = (more@.take(i as int), more@.take(i + 1));
+                let last = !second(q.env, why.name());
+                assert(some_left(q, now) == (some_left(q, taken) || last)) by {
+                    if some_left(q, now) {
+                        let j = choose|j: int| 0 <= j < now.len() && !second(q.env, (#[trigger] now[j]).name());
+                        if j < i {
+                            assert(taken[j] == now[j]);
+                        }
+                    }
+                    if some_left(q, taken) {
+                        let j = choose|j: int| 0 <= j < taken.len() && !second(q.env, (#[trigger] taken[j]).name());
+                        assert(now[j] == taken[j]);
+                    }
+                    if last {
+                        assert(now[i as int] == *why);
+                    }
+                }
+                assert(some_left(q, to@) == (some_left(q, before) || last)) by {
+                    if some_left(q, to@) {
+                        let j = choose|j: int| 0 <= j < to@.len() && !second(q.env, (#[trigger] to@[j]).name());
+                        if j < before.len() {
+                            assert(before[j] == to@[j]);
+                        }
+                    }
+                    if some_left(q, before) {
+                        let j = choose|j: int| 0 <= j < before.len() && !second(q.env, (#[trigger] before[j]).name());
+                        assert(to@[j] == before[j]);
+                    }
+                    if last {
+                        if there {
+                            let j = choose|j: int| 0 <= j < to@.len() && (#[trigger] to@[j]).name() == why.name();
+                            assert(!second(q.env, to@[j].name()));
+                        } else {
+                            assert(to@[before.len() as int].name() == why.name());
+                        }
+                    }
+                }
+            }
+        }
+        i += 1;
+    }
+    proof! { assert(more@.take(more@.len() as int) =~= more@); }
+}
+
+/// Whether a part of the tree is a clause: surely, or where the index has not
+/// one of some fields cut into words; and the same of each part in it.
+#[verus_verify]
+struct Sure {
+    always: bool,
+    open: Vec<Unknown>,
+    of: Vec<Sure>,
+}
+
 #[verus_verify]
 struct Lower<'l, 'q> {
     s: &'l Session<'q>,
@@ -723,6 +892,18 @@ spec fn ends_as(r: Ending, of: Edge) -> bool {
         (Some((order, r)), Some((o, of))) => order == o && read_as(r, of),
         (None, None) => true,
         _ => false,
+    }
+}
+
+/// Whether the index has not one of some fields cut into words.
+spec fn some_left(q: Asked, open: Seq<Unknown>) -> bool {
+    exists|k: int| 0 <= k < open.len() && !second(q.env, (#[trigger] open[k]).name())
+}
+
+impl Sure {
+    /// Whether it says that the part is a clause.
+    spec fn is_a_clause(self, q: Asked) -> bool {
+        self.always || some_left(q, self.open@)
     }
 }
 
@@ -758,6 +939,44 @@ impl Lower<'_, '_> {
         &&& self.dialect == context.dialect
         &&& self.ecs == (context.indices@.len() > 0 && kibana::hold_ecs(context.indices@))
         &&& views(names) == kibana::sources(context.indices@)
+    }
+
+    /// Whether this says of a part of the tree, and of each part in it, when it is
+    /// a clause.
+    spec fn weighs(self, sure: Sure, node: Node<'_>) -> bool
+        decreases node,
+    {
+        &&& forall|q: Asked, w: World| #[trigger]
+            self.reads(q, w) ==> sure.is_a_clause(q) == (node_said(q, node) is Some)
+        &&& match node.is {
+            Is::All(of) => sure.of@.len() == of@.len() && forall|i: int|
+                0 <= i < of@.len() ==> self.weighs(#[trigger] sure.of@[i], of@[i]),
+            Is::Any(of) => sure.of@.len() == of@.len() && forall|i: int|
+                0 <= i < of@.len() ==> self.weighs(#[trigger] sure.of@[i], of@[i]),
+            Is::Not(of) => sure.of@.len() == 1 && self.weighs(sure.of@[0], *of),
+            _ => true,
+        }
+    }
+
+    /// The same of each of some.
+    spec fn weighs_each(self, sures: Seq<Sure>, of: Seq<Node<'_>>) -> bool {
+        sures.len() == of.len() && forall|i: int|
+            0 <= i < of.len() ==> self.weighs(#[trigger] sures[i], of[i])
+    }
+
+    /// What says the same of every row is right for it too.
+    proof fn lemma_same(self, made: Predicate, is: Holds, other: Holds)
+        requires
+            self.right(made, is),
+            forall|q: Asked, w: World| #[trigger] self.reads(q, w) ==> is(q) == other(q),
+        ensures
+            self.right(made, other),
+    {
+        assert forall|q: Asked, w: World, at: Scope| #[trigger]
+            self.fits(q, w, at) implies true_when(w, made, at, other(q)) by {
+            assert(self.reads(q, w));
+            assert(true_when(w, made, at, is(q)));
+        }
     }
 
     /// Whether a predicate is true exactly when the query says.
@@ -983,8 +1202,9 @@ impl Lower<'_, '_> {
         let node = tree::read(part, self.dialect, &mut idle);
         let instead = Predicate::literal(Truth::False);
         proof! { self.lemma_literal(instead, false); }
+        let sure = self.weigh(&node);
         proof_with! {Ghost(|q: Asked| false)}
-        let r = self.stands(&node, instead, Some(false));
+        let r = self.stands(&node, &sure, instead, Some(false));
         proof! {
             assert forall|q: Asked, w: World, at: Scope| #[trigger] self.fits(q, w, at) implies true_when(w, r, at, holds(q, *part)) by {
                 assert(node_said(q, node) == meaning::said(q, *part, true));
@@ -998,6 +1218,7 @@ impl Lower<'_, '_> {
     #[verus_spec(r =>
         with Ghost(is): Ghost<Holds>
         requires
+            self.weighs(*sure, *node),
             self.right(instead, is),
             self.is_flat(flat, is),
         ensures
@@ -1005,7 +1226,13 @@ impl Lower<'_, '_> {
         decreases *node, 1nat
     )]
     #[expect(clippy::too_many_lines, reason = "most of them are its proof")]
-    fn stands(&self, node: &Node<'_>, instead: Predicate, flat: Option<bool>) -> Predicate {
+    fn stands(
+        &self,
+        node: &Node<'_>,
+        sure: &Sure,
+        instead: Predicate,
+        flat: Option<bool>,
+    ) -> Predicate {
         let made = match &node.is {
             Is::Unstated(part) => {
                 let shows = shown_list(part);
@@ -1048,8 +1275,9 @@ impl Lower<'_, '_> {
                         self.lemma_not(other, instead, is);
                     }
                 }
+                proof! { assert(self.weighs(sure.of@[0], **of)); }
                 proof_with! {Ghost(|q: Asked| !(is(q)))}
-                let one = self.stands(of, other, flat);
+                let one = self.stands(of, &sure.of[0], other, flat);
                 let r = negated(one);
                 proof! { self.lemma_not(r, one, |q: Asked| or(node_said(q, **of), !(is(q)))); }
                 r
@@ -1059,7 +1287,7 @@ impl Lower<'_, '_> {
                     return instead;
                 }
                 proof_with! {Ghost(is)}
-                let parts = self.parts(of, true, instead);
+                let parts = self.parts(of, &sure.of, true, instead);
                 proof_decl! { let ghost all = parts@; }
                 let r = Predicate::all(parts);
                 proof! {
@@ -1081,7 +1309,7 @@ impl Lower<'_, '_> {
                     return instead;
                 }
                 proof_with! {Ghost(is)}
-                let parts = self.parts(of, false, instead);
+                let parts = self.parts(of, &sure.of, false, instead);
                 proof_decl! { let ghost all = parts@; }
                 let r = Predicate::some_of(parts);
                 proof! {
@@ -1118,29 +1346,77 @@ impl Lower<'_, '_> {
         with Ghost(is): Ghost<Holds>
         requires
             of@.len() > 0,
+            self.weighs_each(sures@, of@),
             self.right(instead, is),
         ensures
             r@.len() == of@.len(),
             self.each_right(r@, |q: Asked, i: int| part_said(q, of@, all, is, i)),
         decreases *of, 0nat
     )]
-    fn parts(&self, of: &Vec<Node<'_>>, all: bool, instead: Predicate) -> Vec<Predicate> {
+    #[expect(clippy::ptr_arg, reason = "that this ends is proved of a `Vec`")]
+    fn parts(
+        &self,
+        of: &Vec<Node<'_>>,
+        sures: &[Sure],
+        all: bool,
+        instead: Predicate,
+    ) -> Vec<Predicate> {
         let mut parts: Vec<Predicate> = Vec::new();
         proof_decl! { let ghost say = |q: Asked, i: int| part_said(q, of@, all, is, i); }
-        // What the first says where it is none.
-        let sure = self.some_firm(of, 1);
+        // What the first says where it is none: it goes by the parts after it.
+        let (mut sure, mut open): (bool, Vec<Unknown>) = (false, Vec::new());
+        let mut k = 1;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                1 <= k <= of.len(),
+                self.weighs_each(sures@, of@),
+                forall|q: Asked, w: World| #![trigger self.reads(q, w)] self.reads(q, w) ==> (sure || some_left(q, open@)) == exists|j: int| 1 <= j < k && node_said(q, #[trigger] of@[j]) is Some,
+            decreases of.len() - k
+        ))]
+        while k < of.len() {
+            proof! { assert(self.weighs(sures@[k as int], of@[k as int])); }
+            proof_decl! { let ghost (was, left) = (sure, open@); }
+            sure = sure || sures[k].always;
+            add_all(&mut open, &sures[k].open);
+            proof! {
+                assert forall|q: Asked, w: World| #![trigger self.reads(q, w)] self.reads(q, w) implies (sure || some_left(q, open@)) == exists|j: int| 1 <= j < k + 1 && node_said(q, #[trigger] of@[j]) is Some by {
+                    let one = sures@[k as int];
+                    assert(one.is_a_clause(q) == (node_said(q, of@[k as int]) is Some));
+                    assert((was || some_left(q, left)) == exists|j: int| 1 <= j < k && node_said(q, #[trigger] of@[j]) is Some);
+                    if exists|j: int| 1 <= j < k + 1 && node_said(q, #[trigger] of@[j]) is Some {
+                        let j = choose|j: int| 1 <= j < k + 1 && node_said(q, #[trigger] of@[j]) is Some;
+                        assert(j == k || j < k);
+                    }
+                }
+            }
+            k += 1;
+        }
         let rest = if sure {
             literal_of(all)
+        } else if open.is_empty() {
+            proof! {
+                assert forall|q: Asked, w: World| #![trigger self.reads(q, w)] self.reads(q, w) implies !some_clause(q, of@, 1) by {
+                    assert(!some_left(q, open@));
+                }
+                self.lemma_same(instead, is, |q: Asked| if some_clause(q, of@, 1) { all } else { is(q) });
+            }
+            instead
         } else {
+            proof_decl! { let ghost left = open@; }
             proof_with! {Ghost(is)}
-            self.but(of, all, instead)
+            let r = self.but(open, all, instead);
+            proof! {
+                self.lemma_same(r, |q: Asked| if some_left(q, left) { all } else { is(q) }, |q: Asked| if some_clause(q, of@, 1) { all } else { is(q) });
+            }
+            r
         };
         proof! {
             if sure { self.lemma_literal(rest, all); }
             assert(self.right(rest, |q: Asked| if some_clause(q, of@, 1) { all } else { is(q) }));
         }
+        proof! { assert(self.weighs(sures@[0], of@[0])); }
         proof_with! {Ghost(|q: Asked| if some_clause(q, of@, 1) { all } else { is(q) })}
-        let first = self.stands(&of[0], rest, if sure { Some(all) } else { None });
+        let first = self.stands(&of[0], &sures[0], rest, if sure { Some(all) } else { None });
         proof! { self.lemma_push(parts@, first, say, |q: Asked| or(node_said(q, of@[0]), if some_clause(q, of@, 1) { all } else { is(q) })); }
         parts.push(first);
         let mut i = 1;
@@ -1148,6 +1424,7 @@ impl Lower<'_, '_> {
             invariant
                 1 <= i <= of.len(),
                 parts.len() == i,
+                self.weighs_each(sures@, of@),
                 say == |q: Asked, i: int| part_said(q, of@, all, is, i),
                 self.each_right(parts@, say),
             decreases of.len() - i
@@ -1155,8 +1432,9 @@ impl Lower<'_, '_> {
         while i < of.len() {
             let other = literal_of(all);
             proof! { self.lemma_literal(other, all); }
+            proof! { assert(self.weighs(sures@[i as int], of@[i as int])); }
             proof_with! {Ghost(|q: Asked| all)}
-            let one = self.stands(&of[i], other, Some(all));
+            let one = self.stands(&of[i], &sures[i], other, Some(all));
             proof! { self.lemma_push(parts@, one, say, |q: Asked| or(node_said(q, of@[i as int]), all)); }
             parts.push(one);
             i += 1;
@@ -1164,33 +1442,37 @@ impl Lower<'_, '_> {
         parts
     }
 
-    /// `instead`, but where one of the parts after the first is a clause: then what
-    /// changes nothing.
+    /// `instead`, but where the index has not one of some fields cut into words:
+    /// then what changes nothing.
     #[verus_spec(r =>
         with Ghost(is): Ghost<Holds>
         requires
-            of@.len() > 0,
             self.right(instead, is),
         ensures
-            self.right(r, |q: Asked| if some_clause(q, of@, 1) { all } else { is(q) }),
-        decreases *of, 0nat
+            self.right(r, |q: Asked| if some_left(q, open@) { all } else { is(q) }),
     )]
-    #[expect(clippy::ptr_arg, reason = "that this ends is proved of a `Vec`")]
-    fn but(&self, of: &Vec<Node<'_>>, all: bool, instead: Predicate) -> Predicate {
+    fn but(&self, open: Vec<Unknown>, all: bool, instead: Predicate) -> Predicate {
         let mut each: Vec<Predicate> = Vec::new();
-        let mut i = 1;
-        proof_decl! { let ghost say = |q: Asked, i: int| if i + 1 < of@.len() { (node_said(q, of@[i + 1]) is Some) == all } else { is(q) }; }
+        let mut i = 0;
+        proof_decl! { let ghost say = |q: Asked, i: int| if i < open@.len() { if second(q.env, open@[i].name()) { !all } else { all } } else { is(q) }; }
         #[cfg_attr(verus_keep_ghost, verus_spec(
             invariant
-                1 <= i <= of.len(),
-                each.len() == i - 1,
-                say == |q: Asked, i: int| if i + 1 < of@.len() { (node_said(q, of@[i + 1]) is Some) == all } else { is(q) },
+                i <= open.len(),
+                each.len() == i,
+                say == |q: Asked, i: int| if i < open@.len() { if second(q.env, open@[i].name()) { !all } else { all } } else { is(q) },
                 self.each_right(each@, say),
-            decreases of.len() - i
+            decreases open.len() - i
         ))]
-        while i < of.len() {
-            let one = self.there(&of[i], all);
-            proof! { self.lemma_push(each@, one, say, |q: Asked| (node_said(q, of@[i as int]) is Some) == all); }
+        while i < open.len() {
+            let why = &open[i];
+            let (a, b) = (literal_of(all), literal_of(!all));
+            let one = Predicate::open(why, a, b);
+            proof! {
+                self.lemma_literal(a, all);
+                self.lemma_literal(b, !all);
+                self.lemma_open(one, *why, a, b, |q: Asked| all, |q: Asked| !all);
+                self.lemma_push(each@, one, say, |q: Asked| if second(q.env, why.name()) { !all } else { all });
+            }
             each.push(one);
             i += 1;
         }
@@ -1208,61 +1490,84 @@ impl Lower<'_, '_> {
             } else {
                 self.lemma_all(made, r, say);
             }
-            assert forall|q: Asked, w: World, at: Scope| #[trigger] self.fits(q, w, at) implies true_when(w, r, at, if some_clause(q, of@, 1) { all } else { is(q) }) by {
+            assert forall|q: Asked, w: World, at: Scope| #[trigger] self.fits(q, w, at) implies true_when(w, r, at, if some_left(q, open@) { all } else { is(q) }) by {
                 assert(say(q, made.len() - 1) == is(q));
-                assert forall|i: int| 1 <= i < of@.len() implies #[trigger] say(q, i - 1) == ((node_said(q, of@[i]) is Some) == all) by {}
-                if some_clause(q, of@, 1) {
-                    let k = choose|k: int| 1 <= k < of@.len() && node_said(q, #[trigger] of@[k]) is Some;
-                    assert(say(q, k - 1) == all);
+                if some_left(q, open@) {
+                    let k = choose|k: int| 0 <= k < open@.len() && !second(q.env, (#[trigger] open@[k]).name());
+                    assert(say(q, k) == all);
+                } else {
+                    assert forall|k: int| 0 <= k < open@.len() implies #[trigger] say(q, k) == !all by {
+                        assert(second(q.env, open@[k].name()));
+                    }
                 }
             }
         }
         r
     }
 
-    /// Whether a part of the query is a clause, or is none, as `is` says.
+    /// Whether a part of the tree is a clause, and the same of each part in it:
+    /// worked out once, bottom up.
     #[verus_spec(r =>
         ensures
-            self.right(r, |q: Asked| (node_said(q, *node) is Some) == is),
+            self.weighs(r, *node),
         decreases *node, 0nat
     )]
-    fn there(&self, node: &Node<'_>, is: bool) -> Predicate {
+    #[expect(clippy::too_many_lines, reason = "most of them are its proof")]
+    fn weigh(&self, node: &Node<'_>) -> Sure {
         match &node.is {
-            Is::Unstated(_) => {
-                let r = literal_of(is);
-                proof! { self.lemma_literal(r, is); }
+            Is::Unstated(_) => Sure {
+                always: true,
+                open: Vec::new(),
+                of: Vec::new(),
+            },
+            Is::Asks(name, query) => {
+                let (mut always, mut open) = (false, Vec::new());
+                match self.firm(*name, query) {
+                    Firm::Always => always = true,
+                    Firm::Never => {}
+                    Firm::Unless(field) => match &field.or {
+                        Some((_, why)) => open.push(Unknown::new(&why.id, &why.reason)),
+                        None => always = true,
+                    },
+                }
+                let r = Sure {
+                    always,
+                    open,
+                    of: Vec::new(),
+                };
+                proof! {
+                    assert forall|q: Asked, w: World| #![trigger self.reads(q, w)] self.reads(q, w) implies r.is_a_clause(q) == (node_said(q, *node) is Some) by {
+                        assert(node_said(q, *node) == clause(q, named(*name), **query));
+                        if r.open@.len() == 1 && !second(q.env, r.open@[0].name()) {
+                            assert(some_left(q, r.open@));
+                        }
+                    }
+                }
                 r
             }
-            Is::Asks(name, query) => match self.firm(*name, query) {
-                Firm::Always => {
-                    let r = literal_of(is);
-                    proof! { self.lemma_literal(r, is); }
-                    r
-                }
-                Firm::Never => {
-                    let r = literal_of(!is);
-                    proof! { self.lemma_literal(r, !is); }
-                    r
-                }
-                Firm::Unless(field) => {
-                    let Some((_, why)) = &field.or else {
-                        return literal_of(is);
-                    };
-                    let (a, b) = (literal_of(is), literal_of(!is));
-                    let r = Predicate::open(why, a, b);
-                    proof! {
-                        self.lemma_literal(a, is);
-                        self.lemma_literal(b, !is);
-                        self.lemma_open(r, *why, a, b, |q: Asked| is, |q: Asked| !is);
+            Is::Not(of) => {
+                let one = self.weigh(of);
+                let mut open = Vec::new();
+                add_all(&mut open, &one.open);
+                let always = one.always;
+                proof_decl! { let ghost inner = one; }
+                let r = Sure {
+                    always,
+                    open,
+                    of: vec![one],
+                };
+                proof! {
+                    assert forall|q: Asked, w: World| #![trigger self.reads(q, w)] self.reads(q, w) implies r.is_a_clause(q) == (node_said(q, *node) is Some) by {
+                        assert(inner.is_a_clause(q) == (node_said(q, **of) is Some));
+                        assert(!some_left(q, Seq::<Unknown>::empty()));
                     }
-                    r
                 }
-            },
-            Is::Not(of) => self.there(of, is),
+                r
+            }
             Is::All(of) | Is::Any(of) => {
-                let mut each: Vec<Predicate> = Vec::new();
+                let (mut always, mut open): (bool, Vec<Unknown>) = (false, Vec::new());
+                let mut each: Vec<Sure> = Vec::new();
                 let mut i = 0;
-                proof_decl! { let ghost say = |q: Asked, i: int| (node_said(q, of@[i]) is Some) == is; }
                 #[cfg_attr(verus_keep_ghost, verus_spec(
                     invariant
                         i <= of.len(),
@@ -1270,88 +1575,45 @@ impl Lower<'_, '_> {
                         node.is matches Is::All(all) ==> all == *of,
                         node.is matches Is::Any(any) ==> any == *of,
                         node.is is All || node.is is Any,
-                        say == |q: Asked, i: int| (node_said(q, of@[i]) is Some) == is,
-                        self.each_right(each@, say),
+                        self.weighs_each(each@, of@.take(i as int)),
+                        forall|q: Asked, w: World| #![trigger self.reads(q, w)] self.reads(q, w) ==> (always || some_left(q, open@)) == exists|j: int| 0 <= j < i && node_said(q, #[trigger] of@[j]) is Some,
                     decreases of.len() - i
                 ))]
                 while i < of.len() {
-                    let one = self.there(&of[i], is);
-                    proof! { self.lemma_push(each@, one, say, |q: Asked| (node_said(q, of@[i as int]) is Some) == is); }
+                    let one = self.weigh(&of[i]);
+                    proof_decl! { let ghost (was, left, before, last) = (always, open@, each@, one); }
+                    always = always || one.always;
+                    add_all(&mut open, &one.open);
                     each.push(one);
+                    proof! {
+                        assert(self.weighs_each(each@, of@.take(i + 1))) by {
+                            assert forall|k: int| 0 <= k < i + 1 implies self.weighs(#[trigger] each@[k], of@.take(i + 1)[k]) by {
+                                if k < i {
+                                    assert(each@[k] == before[k]);
+                                    assert(of@.take(i + 1)[k] == of@.take(i as int)[k]);
+                                }
+                            }
+                        }
+                        assert forall|q: Asked, w: World| #![trigger self.reads(q, w)] self.reads(q, w) implies (always || some_left(q, open@)) == exists|j: int| 0 <= j < i + 1 && node_said(q, #[trigger] of@[j]) is Some by {
+                            assert(last.is_a_clause(q) == (node_said(q, of@[i as int]) is Some));
+                            assert((was || some_left(q, left)) == exists|j: int| 0 <= j < i && node_said(q, #[trigger] of@[j]) is Some);
+                            if exists|j: int| 0 <= j < i + 1 && node_said(q, #[trigger] of@[j]) is Some {
+                                let j = choose|j: int| 0 <= j < i + 1 && node_said(q, #[trigger] of@[j]) is Some;
+                                assert(j == i || j < i);
+                            }
+                        }
+                    }
                     i += 1;
                 }
-                proof_decl! { let ghost made = each@; }
-                let r = if is {
-                    Predicate::some_of(each)
-                } else {
-                    Predicate::all(each)
+                let r = Sure {
+                    always,
+                    open,
+                    of: each,
                 };
                 proof! {
-                    if is {
-                        self.lemma_any(made, r, say);
-                    } else {
-                        self.lemma_all(made, r, say);
-                    }
-                    assert forall|q: Asked, w: World, at: Scope| #[trigger] self.fits(q, w, at) implies true_when(w, r, at, (node_said(q, *node) is Some) == is) by {
+                    assert(of@.take(of@.len() as int) =~= of@);
+                    assert forall|q: Asked, w: World| #![trigger self.reads(q, w)] self.reads(q, w) implies r.is_a_clause(q) == (node_said(q, *node) is Some) by {
                         lemma_some_clause(q, *node, of@);
-                        if some_clause(q, of@, 0) {
-                            let k = choose|k: int| 0 <= k < of@.len() && node_said(q, #[trigger] of@[k]) is Some;
-                            assert(say(q, k) == is);
-                        }
-                    }
-                }
-                r
-            }
-        }
-    }
-
-    /// Whether one of the parts from the one at `from` on is a clause, whatever the
-    /// index has.
-    #[verus_spec(r =>
-        ensures
-            r ==> forall|q: Asked, w: World| #[trigger] self.reads(q, w) ==> some_clause(q, of@, from as int),
-        decreases *of, 0nat
-    )]
-    #[expect(clippy::ptr_arg, reason = "that this ends is proved of a `Vec`")]
-    fn some_firm(&self, of: &Vec<Node<'_>>, from: usize) -> bool {
-        let mut i = from;
-        #[cfg_attr(verus_keep_ghost, verus_spec(
-            invariant
-                from <= i,
-            decreases of.len() - i
-        ))]
-        while i < of.len() {
-            if self.is_firm(&of[i]) {
-                proof! {
-                    assert forall|q: Asked, w: World| #[trigger] self.reads(q, w) implies some_clause(q, of@, from as int) by {
-                        assert(node_said(q, of@[i as int]) is Some);
-                    }
-                }
-                return true;
-            }
-            i += 1;
-        }
-        false
-    }
-
-    /// The same of one part.
-    #[verus_spec(r =>
-        ensures
-            r ==> forall|q: Asked, w: World| #[trigger] self.reads(q, w) ==> node_said(q, *node) is Some,
-        decreases *node, 0nat
-    )]
-    fn is_firm(&self, node: &Node<'_>) -> bool {
-        match &node.is {
-            Is::Unstated(_) => true,
-            Is::Asks(name, query) => matches!(self.firm(*name, query), Firm::Always),
-            Is::Not(of) => self.is_firm(of),
-            Is::All(of) | Is::Any(of) => {
-                let r = self.some_firm(of, 0);
-                proof! {
-                    if r {
-                        assert forall|q: Asked, w: World| #[trigger] self.reads(q, w) implies node_said(q, *node) is Some by {
-                            lemma_some_clause(q, *node, of@);
-                        }
                     }
                 }
                 r
@@ -2868,7 +3130,7 @@ fn schemed(name: &str) -> Schemed {
     ensures
         r == meaning::of_wildcards(name@),
 )]
-fn is_wildcard(name: &str) -> bool {
+pub(crate) fn is_wildcard(name: &str) -> bool {
     opentide_ecs::field(name).is_some_and(|field| field.type_name == "wildcard")
 }
 

@@ -162,6 +162,31 @@ pub open spec fn some_are(of: Seq<Clause>, role: Role) -> bool {
     exists|i: int| 0 <= i < of.len() && (#[trigger] of[i]).role == role
 }
 
+/// Whether a part has a clause of a field that may be none.
+pub open spec fn lacking(dialect: Dialect, part: Part, field: Text) -> bool
+    decreases part,
+{
+    match part.says {
+        Says::Asks(Some(name), _) => name.text@ == field && gone(dialect, part),
+        Says::Asks(None, _) => false,
+        Says::List { of, .. } => exists|i: int|
+            0 <= i < of@.len() && lacking(dialect, (#[trigger] of@[i]).part, field),
+    }
+}
+
+/// The same of one of the clauses of a list.
+pub open spec fn some_lack(dialect: Dialect, of: Seq<Clause>, field: Text) -> bool {
+    exists|i: int| 0 <= i < of.len() && lacking(dialect, (#[trigger] of[i]).part, field)
+}
+
+/// "A list in which more than eight fields have a clause that may be none": nine
+/// that differ.
+pub open spec fn crowded(dialect: Dialect, of: Seq<Clause>) -> bool {
+    exists|fields: Seq<Text>|
+        fields.len() > 8 && #[trigger] fields.no_duplicates() && forall|k: int|
+            0 <= k < fields.len() ==> some_lack(dialect, of, #[trigger] fields[k])
+}
+
 /// The lists that are a box, for "nobody states them".
 pub open spec fn unstated(dialect: Dialect, of: Seq<Clause>, mixed: bool, top: bool) -> bool {
     // "A list that has both `AND` and `OR`, and one of nothing but `NOT` within
@@ -169,6 +194,12 @@ pub open spec fn unstated(dialect: Dialect, of: Seq<Clause>, mixed: bool, top: b
     ||| dialect is CarbonBlack && (mixed || (!top && forall|i: int|
         0 <= i < of.len() ==> (
         #[trigger] of[i]).role is Not))
+    // More fields than a module says it of: whether such a list is a clause would
+    // be written at each list it is in.
+    ||| crowded(
+        dialect,
+        of,
+    )
     // Optional clauses beside required ones that may all be none, by which they
     // would count.
     ||| some_are(of, Role::Must) && some_are(of, Role::Should) && forall|i: int|

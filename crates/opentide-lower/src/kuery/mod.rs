@@ -8,9 +8,10 @@
 //!
 //! What is proved: the module of a query (`lower`) gives an event of the indices
 //! exactly when the query holds for it, as `meaning` defines that, for every query,
-//! event and answer of the index. A query within another language's (`held`) is
-//! true or false exactly as it holds. `docs/internal/proofs.md` lists what they
-//! trust.
+//! event and answer of the index, where the module is as drafted
+//! (`Lowered::as_drafted`): a query nested deeper than a module can be is one box.
+//! A query within another language's (`held`) is true or false exactly as it
+//! holds. `docs/internal/proofs.md` lists what they trust.
 
 use std::sync::LazyLock;
 
@@ -42,7 +43,7 @@ use crate::form::{Constant, Plan, Predicate, Term, Unknown};
 use crate::index::{Order, Val, any_of, equal, negated, ordered, pure, pure_of_event};
 #[cfg(verus_keep_ghost)]
 use crate::indexed::{Stands, all_stand, itself, sign_of, stands};
-use crate::lucene::many_digits;
+use crate::lucene::{empty, is_wildcard, many_digits};
 #[cfg(verus_keep_ghost)]
 use crate::made::{
     call_json, dressed, each, each_says, lemma_dressed, module_says, opens, plainly, says,
@@ -92,7 +93,7 @@ static PROFILE: LazyLock<Profile> = LazyLock::new(|| {
 });
 
 /// What the language means.
-// Verus cannot read this: std reads the profile when it is first asked for.
+// unproved(library): std reads a profile when it is first asked for
 #[must_use]
 #[verus_verify(external_body)]
 pub fn profile() -> &'static Profile {
@@ -117,6 +118,8 @@ pub struct Context<'c> {
 /// When it does not parse.
 #[verus_spec(r =>
     ensures
+        // It refuses only a text that does not parse or is too long.
+        r matches Err(why) ==> tree_of(source@, context.reader) is None || why is Long,
         tree_of(source@, context.reader) is None ==> r is Err,
         tree_of(source@, context.reader) matches Some(part) ==> {
             &&& source.len() > i32::MAX ==> r == Err::<Lowered, Refused>(Refused::Long)
@@ -162,6 +165,7 @@ fn parsed(source: &str, reader: Reader) -> Result<Option<Part>, Refused> {
 /// for.
 #[verus_spec(r =>
     ensures
+        r matches Err(why) ==> why is Long,
         r matches Ok(it) ==> it.as_drafted && s.named().len() == 0 ==> {
             &&& it.module@.plans.dom().contains("main"@)
             &&& keeps(it.module@.plans["main"@], context, part)
@@ -1874,10 +1878,13 @@ impl Lower<'_, '_> {
         }
         match field.mapped {
             Mapped::Value(ty, words) => {
-                // A `wildcard` field mistakes a bound that is not ASCII, a number
-                // past those of its type fails the search, and a `float` keeps 24
-                // bits of one.
-                if matches!(ty, Ty::Text) && words && !ascii(text)
+                // A `wildcard` field mistakes a bound that is not ASCII, or has no
+                // end above it; a number past those of its type fails the search,
+                // and a `float` keeps 24 bits of one.
+                if matches!(ty, Ty::Text)
+                    && words
+                    && (!ascii(text)
+                        || matches!(order, Order::Gt | Order::Ge) && is_wildcard(&field.name))
                     || matches!(ty, Ty::Int | Ty::Long) && beyond(text)
                     || matches!(ty, Ty::Double) && many_digits(text)
                 {
@@ -2192,7 +2199,10 @@ impl Lower<'_, '_> {
         let cut = matches!(self.reader, Reader::Elasticsearch) && spaced(&value.pieces);
         match field.mapped {
             Mapped::Value(Ty::Text, words) => {
-                if words && cut {
+                if words && !is_wildcard(&field.name) && starred_within(&value.pieces) {
+                    // A `constant_keyword` field takes an escaped `*` as a wildcard.
+                    self.asked(field, value)
+                } else if words && cut {
                     self.like_each(field, value)
                 } else {
                     pattern::like(&field.of, &value.pieces)
@@ -2320,6 +2330,9 @@ impl Lower<'_, '_> {
             }
             let one = if word.len() == 1 {
                 words::found(&field.of, &word[0], false)
+            } else if word.len() == 2 && empty(&word[0]) && empty(&word[1]) {
+                // A part that is one `*` asks for a value.
+                is_there(&field.of)
             } else {
                 match words::like(&field.of, word) {
                     Some(one) => one,
@@ -2358,7 +2371,7 @@ impl Lower<'_, '_> {
         let text = &value.pieces[0];
         match field.mapped {
             Mapped::Words => words::found(&field.of, text, value.quoted),
-            Mapped::Value(ty, _) => {
+            Mapped::Value(ty, words) => {
                 if matches!(ty, Ty::Int | Ty::Long) && beyond(text) {
                     // No whole number is.
                     let r = Predicate::literal(Truth::False);
@@ -2368,6 +2381,15 @@ impl Lower<'_, '_> {
                         }
                     }
                     return r;
+                }
+                // A `constant_keyword` field takes a `*` as a wildcard, also between
+                // quotes.
+                if matches!(ty, Ty::Text)
+                    && words
+                    && !is_wildcard(&field.name)
+                    && has_char(text, '*')
+                {
+                    return self.asked(field, value);
                 }
                 // A `float` keeps 24 bits of a number.
                 if matches!(ty, Ty::Double) && many_digits(text) && !no_number(text) {
@@ -2971,6 +2993,38 @@ fn marked(pieces: &[String]) -> bool {
             if c == '?' {
                 proof! { assert(views(pieces@)[i as int][iter.index() as int] == '?'); }
                 return true;
+            }
+        }
+        i += 1;
+    }
+    false
+}
+
+/// Whether some text of a pattern has a `*`.
+#[verus_spec(r =>
+    ensures
+        r == meaning::has_star(views(pieces@)),
+)]
+fn starred_within(pieces: &[String]) -> bool {
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= pieces.len(),
+            forall|k: int, j: int| 0 <= k < i && 0 <= j < views(pieces@)[k].len() ==> #[trigger] views(pieces@)[k][j] != '*',
+        decreases pieces.len() - i
+    ))]
+    while i < pieces.len() {
+        if has_char(&pieces[i], '*') {
+            proof! {
+                let text = views(pieces@)[i as int];
+                let j = choose|j: int| 0 <= j < text.len() && text[j] == '*';
+                assert(views(pieces@)[i as int][j] == '*');
+            }
+            return true;
+        }
+        proof! {
+            assert forall|j: int| 0 <= j < views(pieces@)[i as int].len() implies #[trigger] views(pieces@)[i as int][j] != '*' by {
+                assert(pieces@[i as int]@[j] != '*');
             }
         }
         i += 1;

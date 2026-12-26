@@ -14,7 +14,7 @@ use crate::indexed::{Stands, Written, beside, is_literal, is_ranged, itself, sig
 #[cfg(verus_keep_ghost)]
 use crate::kuery::Mapped;
 #[cfg(verus_keep_ghost)]
-use crate::lucene::meaning::{digit, digits_in};
+use crate::lucene::meaning::{digit, digits_in, of_wildcards};
 #[cfg(verus_keep_ghost)]
 use crate::pattern::{is_like, views};
 #[cfg(verus_keep_ghost)]
@@ -303,8 +303,10 @@ pub open spec fn ranges(
     } else {
         match kind {
             // "A `wildcard` field mistakes the bound itself" where it is not of
-            // ASCII.
-            Mapped::Value(Ty::Text, true) if !ascii(text) => asked,
+            // ASCII, and where no end is above it.
+            Mapped::Value(Ty::Text, true) if !ascii(text) || of_wildcards(name) && above(
+                order,
+            ) => asked,
             // "One past the numbers of its type fails the search", and a `float`
             // "keeps 24 bits" of one of more than six digits.
             Mapped::Value(ty, _) => if (ty is Int || ty is Long) && past_all(text) || ty is Double
@@ -325,6 +327,23 @@ pub open spec fn ranges(
             _ => asked,
         }
     }
+}
+
+/// Whether an order has a lower end and no upper one.
+pub open spec fn above(order: crate::index::Order) -> bool {
+    order is Gt || order is Ge
+}
+
+/// Whether a field is a `constant_keyword` one, by how it is mapped: of the two
+/// whose patterns are of the whole value, the one that is no `wildcard`.
+pub open spec fn constant(name: Text, kind: Mapped) -> bool {
+    kind matches Mapped::Value(Ty::Text, true) && !of_wildcards(name)
+}
+
+/// Whether some text of a pattern has a `*`.
+pub open spec fn has_star(pieces: Seq<Text>) -> bool {
+    exists|i: int, j: int|
+        0 <= i < pieces.len() && 0 <= j < pieces[i].len() && #[trigger] pieces[i][j] == '*'
 }
 
 /// The same beside a field of a type.
@@ -759,7 +778,10 @@ pub open spec fn like(q: Asked, name: Text, v: Value, kind: Mapped, value: Liter
         // "Kibana asks for the whole pattern": only `KQL()` cuts it.
         let cut = q.reader is Elasticsearch && spaced(pieces);
         match kind {
-            Mapped::Value(Ty::Text, words) => if words && cut {
+            Mapped::Value(Ty::Text, words) => if constant(name, kind) && has_star(pieces) {
+                // A `*` that is escaped is a wildcard to it too.
+                asked(q, v, value)
+            } else if words && cut {
                 like_each(q, v, value)
             } else {
                 is_like(v, pieces)
@@ -785,10 +807,15 @@ pub uninterp spec fn never_in_a_word(pieces: Seq<Text>) -> Option<bool>;
 /// names regular expressions and does not say what they match.
 pub uninterp spec fn word_expression(pieces: Seq<Text>) -> Text;
 
+/// Whether a word of a pattern is one `*` and nothing else.
+pub open spec fn one_star(word: Seq<Text>) -> bool {
+    word.len() == 2 && word[0].len() == 0 && word[1].len() == 0
+}
+
 /// Whether every character of a word of a pattern is followed. A word without a
 /// wildcard is a text, whose words are asked for.
 pub open spec fn followed(word: Seq<Text>) -> bool {
-    word.len() == 1 || never_in_a_word(word) is Some
+    word.len() == 1 || one_star(word) || never_in_a_word(word) is Some
 }
 
 /// Whether a text is one word by itself.
@@ -803,10 +830,13 @@ pub open spec fn middle(pieces: Seq<Text>) -> Seq<Text> {
 
 /// Whether a value has a word like a word of a pattern: "`word` where the pattern
 /// begins or ends one or both, a `regex` of a word else, `false` where it has a
-/// character no word has".
+/// character no word has". A part that is one `*` asks for a value, with a word
+/// or without one.
 pub open spec fn word_like(e: Env, own: Map<Text, Text>, v: Value, word: Seq<Text>) -> bool {
     if word.len() == 1 {
         worded(e, own, v, word[0], false)
+    } else if one_star(word) {
+        there(v)
     } else {
         like_word(e, own, v, word)
     }
@@ -842,6 +872,10 @@ pub open spec fn same(q: Asked, name: Text, v: Value, kind: Mapped, value: Liter
         Mapped::Value(ty, _) => if (ty is Int || ty is Long) && past_all(text) {
             // No whole number is.
             false
+        } else if constant(name, kind) && text.contains('*') {
+            // "A `constant_keyword` field takes a `*` as a wildcard", also between
+            // quotes.
+            asked(q, v, value)
         } else {
             let drops = q.reader is Elasticsearch && !value.quoted && never_a(text, ty);
             if ty is Double && digits_in(text) > 6 && !no_number(text) {
