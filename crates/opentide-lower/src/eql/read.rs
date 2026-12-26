@@ -104,14 +104,7 @@ pub(super) proof fn lemma_source(of: Plan, names: Seq<Text>)
 }
 
 /// A filter gives those of its input that pass it.
-pub(super) proof fn lemma_filter(
-    r: Plan,
-    of: Plan,
-    meets: Predicate,
-    names: Seq<Text>,
-    a: Asks,
-    b: Asks,
-)
+pub(super) proof fn lemma_filter(r: Plan, of: Plan, meets: Predicate, names: Seq<Text>, a: Asks, b: Asks)
     requires
         drafts(of, names, a),
         passes(meets, b),
@@ -192,7 +185,11 @@ pub(super) proof fn lemma_same(of: Plan, names: Seq<Text>, a: Asks, b: Asks)
             p,
             at,
         ) == Ok::<Table, Stop>(kept(events_of(w, names), |row: Record| b(w, row))) by {
-            lemma_alike(events_of(w, names), |row: Record| a(w, row), |row: Record| b(w, row));
+            lemma_alike(
+                events_of(w, names),
+                |row: Record| a(w, row),
+                |row: Record| b(w, row),
+            );
         }
     }
 }
