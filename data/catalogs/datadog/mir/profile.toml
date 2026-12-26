@@ -102,7 +102,7 @@ reason = 'A wildcard term that holds a separator of words may be a pattern of on
 
 [[open]]
 name = 'tag_case'
-reason = 'The page says that searches of attributes are case-sensitive, and does not say it of tags.'
+reason = 'The search page says that searches of attributes are case-sensitive and does not say it of tags. The tagging page says "Unlike tags, span attributes and log attributes are case-sensitive", but beside span and metric tags, which it says are put in lower case. It does not say what a tag of a log does.'
 
 [[open]]
 name = 'tag_key_case'
@@ -269,7 +269,7 @@ source = 'https://docs.datadoghq.com/logs/explorer/search_syntax/'
 [[row]]
 of = 'syntax'
 names = ['term']
-code = 'A value of a field, or free text where no field is written. Quotes glued to it are open.'
+code = 'A value of a field, or free text where no field is written. Quotes glued to it are open. A term with `~` or `^` is a box: the search page does not list them among the special characters, while the grammar of VRL (vectordotdev/vrl) takes neither in a term without a `\`.'
 status = 'documented'
 source = 'https://docs.datadoghq.com/logs/explorer/search_syntax/'
 
