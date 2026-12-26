@@ -134,6 +134,10 @@ name = "missing_key"
 reason = "Sigma does not say whether events without a field of `group-by` are a group of their own, or in none."
 
 [[open]]
+name = "key_lists"
+reason = "Sigma does not say what a key of `group-by`, or a field that `value_count` counts, is where it holds several values: each different one, so that the event is in several groups or gives several values, or nothing."
+
+[[open]]
 name = "key_case"
 reason = "Sigma does not say whether two values of a key, or two counted values, that differ only in letter case are one."
 

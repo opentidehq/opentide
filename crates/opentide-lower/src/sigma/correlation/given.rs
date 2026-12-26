@@ -29,7 +29,8 @@ use super::are_once;
 use super::is_whole;
 #[cfg(verus_keep_ghost)]
 use super::says::{all_give_columns, by_column, gives_columns, is_named, value_column};
-use super::{FIRST, LAST, Not, RULE, Read, TIME, Whole, by, counted, once_each};
+use super::split::{by_element, by_number, several};
+use super::{FIRST, LAST, Not, RULE, Read, TIME, Whole, by, counted, nth, once_each};
 use crate::form::{Constant, Op, Plan, Predicate, Term, Value as _, Why, text};
 use crate::index::test;
 #[cfg(verus_keep_ghost)]
@@ -248,7 +249,7 @@ impl Whole<'_> {
                 }
             };
             let name = by(&key.text);
-            let read = value(&of_key);
+            let read = several(&of_key, value(&of_key));
             proof! {
                 assert forall|w: World| #[trigger]
                     reads_term(w, read, readings(w.env, said, of, keys@, fields@, n)[i as int]) by {
@@ -303,7 +304,7 @@ impl Whole<'_> {
                 }
             };
             let read = if as_value {
-                value(&of_field)
+                several(&of_field, value(&of_field))
             } else {
                 number(&of_field)
             };
@@ -436,7 +437,15 @@ impl Whole<'_> {
                 let ghost from = plan.formal();
                 let ghost sets = set@;
             }
-            let next = if set.is_empty() { plan } else { plan.map(set) };
+            let mut next = if set.is_empty() { plan } else { plan.map(set) };
+            for key in &keys {
+                next = by_element(next, &by(&key.text));
+            }
+            if self.kind == "value_count" {
+                for field in &fields {
+                    next = by_number(next, &counted(&field.text), &nth(&field.text));
+                }
+            }
             proof! { lemma_given(said, *of, keys@, fields@, n, from, next.formal(), sets); }
             made.push(next);
         }

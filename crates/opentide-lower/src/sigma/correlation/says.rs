@@ -50,6 +50,11 @@ pub open spec fn value_column(field: Text) -> Text {
     "sigma::value::"@ + field
 }
 
+/// The column with the number of an element of a counted value. A window sets none that starts so.
+pub open spec fn nth_column(field: Text) -> Text {
+    "sigma:nth::"@ + field
+}
+
 /// Whether a column is one that a correlation sets, rather than a field.
 pub open spec fn is_own(name: Text) -> bool {
     "sigma::"@.is_prefix_of(name)

@@ -13,6 +13,7 @@ mod once;
 #[cfg(verus_keep_ghost)]
 pub mod says;
 mod sequence;
+mod split;
 #[cfg(verus_keep_ghost)]
 mod whole;
 mod windows;
@@ -77,6 +78,17 @@ fn by(field: &str) -> String {
 )]
 fn counted(field: &str) -> String {
     let mut name = "sigma::value::".to_owned();
+    name.push_str(field);
+    name
+}
+
+/// The column with the number of an element of a counted value.
+#[verus_spec(r =>
+    ensures
+        r@ == says::nth_column(field@),
+)]
+fn nth(field: &str) -> String {
+    let mut name = "sigma:nth::".to_owned();
     name.push_str(field);
     name
 }
@@ -493,6 +505,11 @@ fn plan(
     let rows = whole.numbers(input)?;
     proof_decl! { let ghost (with, names) = (rows.plan, names_of(rows.counts@)); }
     let r = whole.meets(session, rows)?;
+    let r = if whole.kind == "value_count" {
+        split::firsts(r, &once_each(whole.fields()))
+    } else {
+        r
+    };
     proof! {
         assert forall|p: means::Plan| #[trigger] says_plan(r.formal(), p) implies exists|
             qs: Seq<means::Plan>,
