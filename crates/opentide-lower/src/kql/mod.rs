@@ -40,7 +40,7 @@ use crate::profile::{Profile, Wrong};
 use crate::session::{Lowered, Refused, Session};
 use crate::words::{Dir, Place};
 use kinds::Kinds;
-use tree::{Expr, Let, Says};
+use tree::{Expr, Let};
 use types::{Columns, Table, Type};
 
 /// The most expansions inside one another: Kusto's functions do not call
@@ -358,14 +358,11 @@ impl<'q> Kql<'q> {
     fn ignore(&mut self, of: &Expr, value: &Term, because: &'static str) {
         let mut others = Vec::new();
         places_outside(value.draft(), of.outer, &mut others);
-        let is_name = matches!(of.says, Says::Name(_));
-        if !is_name || others.is_empty() {
-            self.ignored.push(Ignored {
-                at: of.at,
-                outer: of.outer,
-                because,
-            });
-        }
+        self.ignored.push(Ignored {
+            at: of.at,
+            outer: of.outer,
+            because,
+        });
         self.ignored.extend(others.into_iter().map(|at| Ignored {
             at,
             outer: at,

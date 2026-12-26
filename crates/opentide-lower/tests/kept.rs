@@ -170,6 +170,23 @@ fn a_stage_that_no_module_says_is_a_box_and_the_rest_is_not() {
     }
 }
 
+/// A `limit` of `mv-apply` counts the elements of each row and a `join` takes keys,
+/// so a module without them would be another query.
+#[test]
+fn a_part_of_a_kql_stage_that_no_module_says_is_a_box() {
+    let queries = [
+        "T | mv-apply a limit 2 on (summarize n=count())",
+        "T | join (U) where a == 1",
+    ];
+    for query in queries {
+        let lowered = lower("kql", query);
+        assert_eq!(lowered.gave_up, None, "{query}");
+        assert!(lowered.as_drafted, "{query}");
+        let module = lowered.module.write();
+        assert!(module.contains(r#""node":"box""#), "{query}: {module}");
+    }
+}
+
 /// Each stage is looked for on its own: one that is wrong does not hide the next
 /// or make a good one a box.
 #[test]
@@ -308,14 +325,18 @@ fn what_a_name_stands_for_is_said_with_it() {
     const NO_GROUP: &str = "the pattern has no such group, whatever the text is";
     const EMPTY: &str = "it replaces an empty text, which is in none";
     const NO_READ: &str = "the function does not read this argument";
+    const NO_DEFAULT: &str = "a call that gives this argument reads no default";
     let queries = [
         (
             r#"let f=(p:string){extract("(a)",2,p)}; T | extend y=f(tostring(a==1 or b==2))"#,
-            vec![("tostring(a==1 or b==2)", NO_GROUP)],
+            vec![("p", NO_GROUP), ("tostring(a==1 or b==2)", NO_GROUP)],
         ),
         (
             r#"let c=strcat("a",tostring(1==1 and 2==2)); T | extend y=extract("a",3,c)"#,
-            vec![(r#"strcat("a",tostring(1==1 and 2==2))"#, NO_GROUP)],
+            vec![
+                ("c", NO_GROUP),
+                (r#"strcat("a",tostring(1==1 and 2==2))"#, NO_GROUP),
+            ],
         ),
         // Beside a name, the text left out has parts of its own.
         (
@@ -328,7 +349,7 @@ fn what_a_name_stands_for_is_said_with_it() {
         // A function whose argument is a parameter of another.
         (
             "let g=(z:bool){1}; let f=(p:bool){g(p)}; T | extend y=f(not(a))",
-            vec![("not(a)", NO_READ)],
+            vec![("p", NO_READ), ("not(a)", NO_READ)],
         ),
         // The second call reads what the first does not.
         (
@@ -338,6 +359,16 @@ fn what_a_name_stands_for_is_said_with_it() {
         (
             r#"let f=(w:string,c:bool){replace_string("x",w,tostring(not(c)))}; T | extend y=f("",a), z=f("",b)"#,
             vec![("tostring(not(c))", EMPTY), ("a", EMPTY), ("b", EMPTY)],
+        ),
+        // The condition reads the `let`, so only the call's argument is left out.
+        (
+            r#"let c="x"; let f=(p:string){1}; T | where b == c | extend y=f(c)"#,
+            vec![("c", NO_READ)],
+        ),
+        // The only call gives the argument.
+        (
+            "let f=(n:long=7){n+1}; T | extend y=f(a)",
+            vec![("7", NO_DEFAULT)],
         ),
         // The second call reads the default.
         ("let f=(n:long=7){n+1}; T | extend y=f(a), z=f()", vec![]),

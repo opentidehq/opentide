@@ -2,9 +2,9 @@
 //! and the proof of it read, in place of the parser's tree (`read` makes it).
 //!
 //! It holds no answer about KQL: what is here is what the text says, with the
-//! parentheses gone, the chains of one connective in one list, and each name
-//! bound where Kusto binds it. A name may still be a column: only the rows it is
-//! read in say so, and a column comes first.
+//! parentheses gone, the chains of one connective in one list, and each name with
+//! the definition that `read` found for it. A name may still be a column: only the
+//! rows it is read in say so, and a column comes first.
 use std::collections::BTreeSet;
 use std::rc::Rc;
 

@@ -13,7 +13,7 @@ use super::types::{Table, Type};
 use super::{Held, Ignored, Kql, literal};
 use crate::form::{
     Agg, Aggregate, Argument as BoxArgument, Boxed, Choice, Constant, Json, Keys, Op, Plan,
-    Predicate, Term, Via, Why, under,
+    Predicate, Term, Via, Why, list, under,
 };
 use crate::profile::{Given, Lowers, asks};
 use crate::words::{
@@ -1753,7 +1753,11 @@ pub(super) fn nth(of: Term, number: Term) -> Term {
 /// element, so a call that is of a list makes it one again; no module can tell the
 /// two, and an array is what a query means that asks for its first element.
 fn listed(of: Term) -> Term {
-    if is_exact(&of) { of } else { whole_list(of) }
+    if is_exact(of.draft()) {
+        of
+    } else {
+        whole_list(of)
+    }
 }
 
 /// A list as it is, and any other value as a list of it.
@@ -1762,28 +1766,62 @@ pub(super) fn whole_list(of: Term) -> Term {
 }
 
 /// The elements that `mv-apply` makes rows of: a list's, and of a bag one for each
-/// of its keys, where a list of one bag is not taken for it.
+/// of its keys, none for an empty one. A column's bag may be a list of one that
+/// holds it, which is what a query of an event's arrays means: it is one element.
 pub(super) fn elements_of(of: Term) -> Term {
-    if !is_exact(&of) {
-        return of;
+    let empty = Predicate::test(
+        Term::call("to_json", vec![of.again()]),
+        Op::Eq(None),
+        vec![Term::text("{}")],
+        Truth::False,
+    );
+    let none = Term::constant(Constant::Json(list(Vec::new())));
+    if !is_exact(of.draft()) {
+        return Term::choose(vec![(empty, none)], Some(of));
     }
     // A bag has no element with a number, and nothing else has entries.
     let first = Term::call("get", vec![of.again(), Term::constant(Constant::Int(0))]);
     let entries = Term::call("entries", vec![of.again()]);
     let entries = Term::call("coalesce", vec![entries, of.again()]);
-    Term::choose(vec![(Predicate::present(first), of)], Some(entries))
+    Term::choose(
+        vec![(Predicate::present(first), of), (empty, none)],
+        Some(entries),
+    )
 }
 
 /// Whether a list of one is told from its element: what makes a list or takes a
 /// part of a value gives it as it is, and a column does not.
-fn is_exact(of: &Term) -> bool {
-    match under(of.draft(), "call").map(|name| &name.kind) {
-        Some(Is::Str(name)) => matches!(
-            name.as_str(),
-            "get" | "split" | "parse_json" | "list" | "slice" | "capture"
-        ),
-        _ => under(of.draft(), "const").is_some() || under(of.draft(), "box").is_some(),
+fn is_exact(of: &Json) -> bool {
+    if let Some(cases) = under(of, "choose") {
+        let Is::List(cases) = &cases.kind else {
+            return false;
+        };
+        let given =
+            |case: &Json| matches!(&case.kind, Is::List(of) if of.last().is_some_and(is_exact));
+        return cases.iter().all(given) && under(of, "else").is_none_or(is_exact);
     }
+    let Some(name) = under(of, "call") else {
+        return under(of, "const").is_some() || under(of, "box").is_some();
+    };
+    let Is::Str(name) = &name.kind else {
+        return false;
+    };
+    let args = match under(of, "args").map(|args| &args.kind) {
+        Some(Is::List(args)) => args.as_slice(),
+        _ => &[],
+    };
+    match name.as_str() {
+        "get" | "split" | "parse_json" | "list" | "slice" | "capture" => true,
+        // A text read as JSON, and itself where it is none: that is no list.
+        "coalesce" if args.first().is_some_and(|of| calls(of, "parse_json")) => true,
+        "coalesce" => args.iter().all(is_exact),
+        _ => false,
+    }
+}
+
+/// Whether a draft is a call of this function.
+fn calls(of: &Json, name: &str) -> bool {
+    matches!(under(of, "call").map(|of| &of.kind), Some(Is::Str(of)) if of == name)
 }
 
 /// What a call gives a parameter: the argument under its name, else the next

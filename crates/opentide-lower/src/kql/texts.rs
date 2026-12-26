@@ -85,7 +85,6 @@ impl Kql<'_> {
                 Some(Expressed::Value(Term::call("slice", given), Type::Dyn))
             }
             ("split", [of, by, which @ ..]) if which.len() < 2 => {
-                let whole = of;
                 let of = self.typed(of, Type::Str, row);
                 let by = self.typed(by, Type::Str, row);
                 if text_of(&by).is_none_or(str::is_empty) {
@@ -96,15 +95,9 @@ impl Kql<'_> {
                     return Some(Expressed::Value(parts, Type::Dyn));
                 };
                 let which = self.typed(which, Type::Long, row);
-                match whole_of(&which)? {
-                    -1 => return Some(Expressed::Value(parts, Type::Dyn)),
-                    ..-1 => {
-                        let because = "no part of a text has a number below -1";
-                        self.ignore(whole, &of, because);
-                        let none = Term::constant(Constant::Missing);
-                        return Some(Expressed::Value(none, Type::Dyn));
-                    }
-                    0.. => {}
+                if whole_of(&which)? < 0 {
+                    // All parts, as in rows. (Of a `print` below -1, Kusto gives null.)
+                    return Some(Expressed::Value(parts, Type::Dyn));
                 }
                 let one = Term::call("get", vec![parts, which]);
                 let there = Predicate::present(one.again());

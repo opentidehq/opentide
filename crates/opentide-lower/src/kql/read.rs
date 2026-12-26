@@ -1,8 +1,9 @@
 //! The parser's tree read as a [`tree::Query`]: parentheses dropped, the chains
-//! of one connective in one list, options read, and each name bound where Kusto
-//! binds it. A `let` sees the names before it, a function's body its parameters
-//! and its own `let`s, and `as X` is seen by the later stages of its pipeline and
-//! by what is inside them.
+//! of one connective in one list, options read, and each name bound. A `let` sees
+//! the names before it, a function's body its parameters and its own `let`s, and
+//! `as X` is seen by the later stages of its pipeline and by what is inside them.
+//! Kusto binds `as X` in the whole statement: a later leg of a `union` around the
+//! pipeline reads it too, and here it does not (#5243).
 //!
 //! Verus: out of scope (rule 4): it reads `rowan` trees
 
