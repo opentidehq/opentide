@@ -1,0 +1,110 @@
+//! The stages of a pipeline, one after another.
+use vstd::prelude::*;
+
+use crate::form::Plan;
+#[cfg(verus_keep_ghost)]
+use crate::form::Value as _;
+#[cfg(verus_keep_ghost)]
+use crate::told::plans::has_all;
+
+#[cfg(verus_keep_ghost)]
+use super::super::flow::chain::lemma_named_flow;
+use super::super::{Flow, Lowerer, deep};
+
+#[verus_verify]
+impl Lowerer<'_> {
+    /// Gives a deep plan a name, after each stage. The session does this too,
+    /// but later, where a debug build no longer checks it on 1 MiB.
+    #[verus_spec(
+        requires
+            old(flow).told(old(self).query@, old(self).plans()),
+        ensures
+            final(self).query == old(self).query,
+            final(self).depth == old(self).depth,
+            has_all(final(self).plans(), old(self).plans()),
+            final(flow).told(final(self).query@, final(self).plans()),
+            final(flow).may() == old(flow).may(),
+            final(flow).cols == old(flow).cols,
+            final(flow).aggregated == old(flow).aggregated,
+    )]
+    pub(in crate::cql) fn eased(&mut self, flow: &mut Flow) {
+        proof_decl! {
+            let ghost was = *flow;
+            let ghost before = self.plans();
+            let ghost (query, named) = (self.query@, self.s.named());
+        }
+        let plan = std::mem::replace(&mut flow.plan, Plan::named(""));
+        let name = if nests_deep(&plan) {
+            Some(self.name("stage"))
+        } else {
+            None
+        };
+        flow.plan = match name {
+            Some(name) => {
+                let made = self.s.plan(&name, plan, false);
+                proof! {
+                    let after = self.plans();
+                    assert(after.plans =~= before.plans.push((name@, was.plan.formal())));
+                    lemma_named_flow(
+                        was.plan.formal(),
+                        made.formal(),
+                        name@,
+                        before,
+                        after,
+                        was.shape(query),
+                        was.said@,
+                    );
+                }
+                made
+            }
+            None => {
+                let made = self.s.eased(plan);
+                proof! {
+                    let after = self.plans();
+                    if self.s.named() == named {
+                        assert(after == before);
+                    } else {
+                        let other = choose|name: Seq<char>|
+                            !crate::session::is_named(named, name) && self.s.named() == named.push(
+                                (name, was.plan.formal()),
+                            ) && #[trigger] crate::session::refers(made.formal(), name);
+                        assert(after.plans =~= before.plans.push((other, was.plan.formal())));
+                        lemma_named_flow(
+                            was.plan.formal(),
+                            made.formal(),
+                            other,
+                            before,
+                            after,
+                            was.shape(query),
+                            was.said@,
+                        );
+                    }
+                }
+                made
+            }
+        };
+    }
+
+    /// A name no query can write.
+    #[verus_spec(
+        ensures
+            final(self).plans() == old(self).plans(),
+            final(self).query == old(self).query,
+            final(self).depth == old(self).depth,
+    )]
+    pub(in crate::cql) fn name(&mut self, what: &str) -> String {
+        self.names = self.names.saturating_add(1);
+        numbered(what, self.names)
+    }
+}
+
+/// Whether a plan nests too deep.
+#[verus_verify(external_body)]
+fn nests_deep(plan: &Plan) -> bool {
+    deep(plan.draft())
+}
+
+#[verus_verify(external_body)]
+fn numbered(what: &str, number: usize) -> String {
+    format!("{what}::{number}")
+}

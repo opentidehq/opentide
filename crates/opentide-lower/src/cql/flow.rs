@@ -49,6 +49,8 @@ use super::stages::{Event, Events};
 #[cfg(verus_keep_ghost)]
 pub mod boxes;
 #[cfg(verus_keep_ghost)]
+pub mod chain;
+#[cfg(verus_keep_ghost)]
 pub mod columns;
 #[cfg(verus_keep_ghost)]
 pub mod fields;

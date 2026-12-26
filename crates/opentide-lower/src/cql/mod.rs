@@ -849,12 +849,6 @@ impl<'q> Lowerer<'q> {
         flow.then(|plan| self.at(make(plan), at));
     }
 
-    /// A name no query can write.
-    fn name(&mut self, what: &str) -> String {
-        self.names += 1;
-        format!("{what}::{}", self.names)
-    }
-
     fn pipeline(&mut self, of: &Pipeline, flow: &mut Flow) {
         self.stages(&of.steps, flow);
     }
@@ -882,18 +876,6 @@ impl<'q> Lowerer<'q> {
             self.eased(flow);
         }
         self.ahead = ahead;
-    }
-
-    /// Gives a deep plan a name, after each stage. The session does this too,
-    /// but later, where a debug build no longer checks it on 1 MiB.
-    fn eased(&mut self, flow: &mut Flow) {
-        let plan = std::mem::replace(&mut flow.plan, Plan::named(""));
-        flow.plan = if deep(plan.draft()) {
-            let name = self.name("stage");
-            self.s.plan(&name, plan, false)
-        } else {
-            self.s.eased(plan)
-        };
     }
 
     fn step(&mut self, step: &Step, flow: &mut Flow) {
