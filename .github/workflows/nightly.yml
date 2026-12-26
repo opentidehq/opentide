@@ -344,6 +344,13 @@ jobs:
         env:
           OPENTIDE_DETECTION_RULES: ${{ github.workspace }}/detection-rules
         run: cargo test --locked -p opentide-analysis --test elastic_detection_rules -- --ignored --nocapture
+      # The same rules as modules of the detection MIR (#5114). Each language's
+      # count is held to its minimum in scripts/ci/minimums.toml.
+      - name: Every public rule lowers
+        env:
+          OPENTIDE_DETECTION_RULES: ${{ github.workspace }}/detection-rules
+          INSTA_UPDATE: "no"
+        run: cargo test --locked -p opentide-lower --test languages -- --ignored --nocapture
 
   # The editor's diagnostics are validate's (#678): every fault kind of the
   # generated corpus through `opentide validate` and through the language

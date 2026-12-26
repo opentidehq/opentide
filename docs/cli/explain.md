@@ -150,7 +150,7 @@ What the query does not show comes first. A part appears only when it has someth
 | Not computed | `not_computed` | Calls the query alone cannot answer, such as random numbers or an unknown saved search |
 | Limits that the query does not write | `limits` | Platform defaults and fixed limits |
 | Left out of the module | `left_out` | Parts of the query that change no result |
-| Not said of the rule | `missing` | What the explanation does not say about the rule |
+| Not said of the rule | `missing` | What the explanation does not say about the rule, such as a part of the query that the module cannot express |
 
 With `--json`, each entry of `queries` also has the `query`, `platform`, `language` and `module`. The `module` is the query translated into the [detection MIR](https://github.com/opentidehq/specifications/blob/main/specs/mir.md), a small common language. A query that cannot be translated has `module: null` and a `reason`. Positions count from 1, in characters of `query`.
 

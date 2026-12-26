@@ -22,6 +22,8 @@ use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 
+use crate::targets::lower;
+
 /// The variable that names a directory of corpora, one folder a target.
 pub const CORPUS_VARIABLE: &str = "OPENTIDE_FUZZ_CORPUS";
 
@@ -59,10 +61,10 @@ pub struct Directory {
     /// Whether the files are text a Windows checkout may have converted to
     /// CRLF: read with `\n` line ends, as `parser_baseline.rs` reads them.
     pub text: bool,
-    /// Whether the files are shared with others (`crates/testdata`), and so
-    /// are in the format they were written in: a target whose format moved
-    /// puts what it needs in front when they are read.
-    pub in_testdata: bool,
+    /// What is put in front of each file when it is read: the files shared
+    /// with others (`crates/testdata`) are text, and a target that reads a
+    /// setting or a language first needs it there.
+    pub prefix: Vec<u8>,
 }
 
 /// The directories that can hold `target`'s inputs, whether they exist or
@@ -70,41 +72,39 @@ pub struct Directory {
 pub fn directories(target: &str, corpus: Option<&Path>) -> Vec<Directory> {
     let testdata = testdata();
     let own = crate_dir();
-    let mut directories = vec![
-        Directory {
-            path: testdata.join("corpus").join(target),
-            tagged: true,
-            text: true,
-            in_testdata: true,
-        },
-        Directory {
-            path: testdata.join("conformance/external").join(target),
-            tagged: false,
-            text: true,
-            in_testdata: true,
-        },
-        Directory {
-            path: own.join("seeds").join(target),
-            tagged: false,
-            text: false,
-            in_testdata: false,
-        },
-        Directory {
-            path: own.join("regressions").join(target),
-            tagged: false,
-            text: false,
-            in_testdata: false,
-        },
-    ];
+    let shared = |path: &str, tagged: bool, prefix: &[u8]| Directory {
+        path: testdata.join(path),
+        tagged,
+        text: true,
+        prefix: prefix.to_vec(),
+    };
+    let kept = |path: PathBuf| Directory {
+        path,
+        tagged: false,
+        text: false,
+        prefix: Vec::new(),
+    };
+    // `lower` reads the corpora of every language, each behind its own.
+    let mut directories: Vec<Directory> = if target == lower::NAME {
+        lower::corpora()
+            .into_iter()
+            .filter_map(|(language, path, tagged)| {
+                Some(shared(&path, tagged, &lower::prefix(language)?))
+            })
+            .collect()
+    } else {
+        let prefix = crate::targets::lang::corpus_prefix(target);
+        vec![
+            shared(&format!("corpus/{target}"), true, prefix),
+            shared(&format!("conformance/external/{target}"), false, prefix),
+        ]
+    };
+    directories.push(kept(own.join("seeds").join(target)));
+    directories.push(kept(own.join("regressions").join(target)));
     if let Some(corpus) = corpus {
         let root = corpus.join(target);
         let grown = root.join("corpus");
-        directories.push(Directory {
-            path: if grown.is_dir() { grown } else { root },
-            tagged: false,
-            text: false,
-            in_testdata: false,
-        });
+        directories.push(kept(if grown.is_dir() { grown } else { root }));
     }
     directories
 }
@@ -189,12 +189,7 @@ pub fn inputs(target: &str, corpus: Option<&Path>, known: &[Known]) -> Vec<Input
             } else {
                 bytes
             };
-            // A language corpus is text: a target with a setting reads it first.
-            let bytes = if directory.in_testdata {
-                [crate::targets::lang::corpus_prefix(target), &bytes].concat()
-            } else {
-                bytes
-            };
+            let bytes = [&directory.prefix[..], &bytes].concat();
             inputs.push(Input { path, bytes });
         }
     }
