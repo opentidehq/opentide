@@ -2634,7 +2634,7 @@
   ],
   "environment": {
    "open": {
-    "exabeam:order_nulls": 0
+    "exabeam:order_nulls:desc": 0
    }
   },
   "rows": [
@@ -3793,17 +3793,12 @@
   ],
   "environment": {
    "open": {
-    "exabeam:not_selected:product": {
-     "value": "Exabeam"
-    }
+    "exabeam:not_selected": 0
    }
   },
   "rows": [
    {
     "vendor": "a"
-   },
-   {
-    "vendor": "b"
    }
   ]
  },
@@ -3831,15 +3826,13 @@
   ],
   "environment": {
    "open": {
-    "exabeam:not_selected:product": {
-     "value": null
-    }
+    "exabeam:not_selected": 1
    }
   },
   "rows": []
  },
  {
-  "name": "an_alias_in_its_own_where_is_unknown",
+  "name": "an_alias_in_its_own_where_is_the_rows_own_column",
   "query": "SELECT user AS who WHERE who:\"joe\"",
   "covers": [
    "keyword::AS"
@@ -3857,9 +3850,7 @@
   ],
   "environment": {
    "open": {
-    "exabeam:alias_in_where:who": {
-     "value": null
-    }
+    "exabeam:alias_in_where": 1
    }
   },
   "rows": []
@@ -5157,6 +5148,2057 @@
   },
   "ids": [
    "a"
+  ]
+ },
+ {
+  "name": "a_count_sorted_by_a_field_it_does_not_show",
+  "query": "SELECT COUNT(*) AS n ORDER-BY user LIMIT 1",
+  "covers": [
+   "keyword::ORDER-BY",
+   "function::COUNT"
+  ],
+  "says": "hand",
+  "source": "one row, whatever sorts it",
+  "events": [
+   {
+    "fields": {
+     "user": "joe",
+     "outcome": "fail",
+     "bytes_in": 10
+    }
+   },
+   {
+    "fields": {
+     "user": "joe",
+     "outcome": "fail"
+    }
+   },
+   {
+    "fields": {
+     "user": "ann",
+     "outcome": "fail",
+     "bytes_in": 5
+    }
+   },
+   {
+    "fields": {
+     "user": "ann",
+     "outcome": "success",
+     "bytes_in": 100
+    }
+   },
+   {
+    "fields": {
+     "user": "joe",
+     "outcome": "fail",
+     "bytes_in": 30
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "exabeam:not_selected:user": {
+     "value": null
+    }
+   }
+  },
+  "rows": [
+   {
+    "n": 5
+   }
+  ]
+ },
+ {
+  "name": "an_unnamed_count_sorted_by_a_field_it_does_not_show",
+  "query": "SELECT COUNT(*) ORDER-BY user LIMIT 1",
+  "covers": [
+   "keyword::ORDER-BY",
+   "function::COUNT"
+  ],
+  "says": "hand",
+  "source": "one row, whatever sorts it",
+  "events": [
+   {
+    "fields": {
+     "user": "joe",
+     "outcome": "fail",
+     "bytes_in": 10
+    }
+   },
+   {
+    "fields": {
+     "user": "joe",
+     "outcome": "fail"
+    }
+   },
+   {
+    "fields": {
+     "user": "ann",
+     "outcome": "fail",
+     "bytes_in": 5
+    }
+   },
+   {
+    "fields": {
+     "user": "ann",
+     "outcome": "success",
+     "bytes_in": 100
+    }
+   },
+   {
+    "fields": {
+     "user": "joe",
+     "outcome": "fail",
+     "bytes_in": 30
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "exabeam:not_selected:user": {
+     "value": null
+    }
+   }
+  },
+  "rows": [
+   {
+    "f0_": 5
+   }
+  ]
+ },
+ {
+  "name": "groups_sorted_down_by_a_key_they_do_not_show",
+  "query": "SELECT COUNT(*) AS n GROUP-BY user ORDER-BY user DESC LIMIT 1",
+  "covers": [
+   "keyword::ORDER-BY",
+   "function::COUNT",
+   "keyword::GROUP-BY"
+  ],
+  "says": "hand",
+  "source": "joe, of three events, sorts after ann",
+  "events": [
+   {
+    "fields": {
+     "user": "joe",
+     "outcome": "fail",
+     "bytes_in": 10
+    }
+   },
+   {
+    "fields": {
+     "user": "joe",
+     "outcome": "fail"
+    }
+   },
+   {
+    "fields": {
+     "user": "ann",
+     "outcome": "fail",
+     "bytes_in": 5
+    }
+   },
+   {
+    "fields": {
+     "user": "ann",
+     "outcome": "success",
+     "bytes_in": 100
+    }
+   },
+   {
+    "fields": {
+     "user": "joe",
+     "outcome": "fail",
+     "bytes_in": 30
+    }
+   }
+  ],
+  "rows": [
+   {
+    "n": 3
+   }
+  ]
+ },
+ {
+  "name": "groups_sorted_up_by_a_key_they_do_not_show",
+  "query": "SELECT COUNT(*) AS n GROUP-BY user ORDER-BY user ASC LIMIT 1",
+  "covers": [
+   "keyword::ORDER-BY",
+   "function::COUNT",
+   "keyword::GROUP-BY"
+  ],
+  "says": "hand",
+  "source": "ann, of two events, sorts before joe",
+  "events": [
+   {
+    "fields": {
+     "user": "joe",
+     "outcome": "fail",
+     "bytes_in": 10
+    }
+   },
+   {
+    "fields": {
+     "user": "joe",
+     "outcome": "fail"
+    }
+   },
+   {
+    "fields": {
+     "user": "ann",
+     "outcome": "fail",
+     "bytes_in": 5
+    }
+   },
+   {
+    "fields": {
+     "user": "ann",
+     "outcome": "success",
+     "bytes_in": 100
+    }
+   },
+   {
+    "fields": {
+     "user": "joe",
+     "outcome": "fail",
+     "bytes_in": 30
+    }
+   }
+  ],
+  "rows": [
+   {
+    "n": 2
+   }
+  ]
+ },
+ {
+  "name": "an_extraction_named_as_a_field_beside_a_star_0",
+  "query": "SELECT *, RGX_EXTRACT(process_command_line, \"-enc\\s+(\\S+)\") AS host",
+  "covers": [
+   "function::RGX_EXTRACT",
+   "keyword::SELECT"
+  ],
+  "says": "hand",
+  "source": "no page says whose value stays: the extraction, which takes nothing from the second event, or the field",
+  "events": [
+   {
+    "fields": {
+     "user": "ann",
+     "host": "h1",
+     "process_command_line": "ps -enc QUJD"
+    }
+   },
+   {
+    "fields": {
+     "user": "bob",
+     "host": "h2",
+     "process_command_line": "ps -nop"
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "exabeam:extract_group": 1,
+    "exabeam:alias_beside_star": 0
+   }
+  },
+  "rows": [
+   {
+    "user": "ann",
+    "host": "QUJD",
+    "process_command_line": "ps -enc QUJD"
+   },
+   {
+    "user": "bob",
+    "process_command_line": "ps -nop"
+   }
+  ]
+ },
+ {
+  "name": "an_extraction_named_as_a_field_beside_a_star_1",
+  "query": "SELECT *, RGX_EXTRACT(process_command_line, \"-enc\\s+(\\S+)\") AS host",
+  "covers": [
+   "function::RGX_EXTRACT",
+   "keyword::SELECT"
+  ],
+  "says": "hand",
+  "source": "no page says whose value stays: the extraction, which takes nothing from the second event, or the field",
+  "events": [
+   {
+    "fields": {
+     "user": "ann",
+     "host": "h1",
+     "process_command_line": "ps -enc QUJD"
+    }
+   },
+   {
+    "fields": {
+     "user": "bob",
+     "host": "h2",
+     "process_command_line": "ps -nop"
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "exabeam:extract_group": 1,
+    "exabeam:alias_beside_star": 1
+   }
+  },
+  "rows": [
+   {
+    "user": "ann",
+    "host": "h1",
+    "process_command_line": "ps -enc QUJD"
+   },
+   {
+    "user": "bob",
+    "host": "h2",
+    "process_command_line": "ps -nop"
+   }
+  ]
+ },
+ {
+  "name": "an_extraction_reads_the_field_not_the_one_beside_it",
+  "query": "SELECT RGX_EXTRACT(process_command_line, \"u=(\\S+)\") AS User, RGX_EXTRACT(user, \"@(\\w+)\") AS place",
+  "covers": [
+   "function::RGX_EXTRACT"
+  ],
+  "says": "hand",
+  "source": "an extraction reads the rows before the statement",
+  "events": [
+   {
+    "fields": {
+     "process_command_line": "u=bob@corp",
+     "user": "ann@home"
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "exabeam:extract_group": 1
+   }
+  },
+  "rows": [
+   {
+    "User": "bob@corp",
+    "place": "home"
+   }
+  ]
+ },
+ {
+  "name": "an_extraction_reads_no_column_that_is_only_beside_it",
+  "query": "SELECT RGX_EXTRACT(process_command_line, \"u=(\\S+)\") AS part, RGX_EXTRACT(part, \"@(\\w+)\") AS place",
+  "covers": [
+   "function::RGX_EXTRACT"
+  ],
+  "says": "hand",
+  "source": "an extraction reads the rows before the statement, which have no part",
+  "events": [
+   {
+    "fields": {
+     "process_command_line": "u=bob@corp",
+     "user": "ann@home"
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "exabeam:extract_group": 1
+   }
+  },
+  "rows": [
+   {
+    "part": "bob@corp"
+   }
+  ]
+ },
+ {
+  "name": "a_count_named_as_a_field_shown_beside_it",
+  "query": "SELECT user, COUNT(*) AS user GROUP-BY user",
+  "covers": [
+   "keyword::SELECT",
+   "keyword::GROUP-BY",
+   "function::COUNT"
+  ],
+  "says": "hand",
+  "source": "no page says what two columns of one name hold: any rows",
+  "events": [
+   {
+    "fields": {
+     "user": "joe",
+     "outcome": "fail",
+     "bytes_in": 10
+    }
+   },
+   {
+    "fields": {
+     "user": "joe",
+     "outcome": "fail"
+    }
+   },
+   {
+    "fields": {
+     "user": "ann",
+     "outcome": "fail",
+     "bytes_in": 5
+    }
+   },
+   {
+    "fields": {
+     "user": "ann",
+     "outcome": "success",
+     "bytes_in": 100
+    }
+   },
+   {
+    "fields": {
+     "user": "joe",
+     "outcome": "fail",
+     "bytes_in": 30
+    }
+   }
+  ],
+  "environment": {
+   "boxes": {
+    "SELECT": {
+     "cases": [
+      {
+       "args": [
+        "SELECT user, COUNT(*) AS user GROUP-BY user"
+       ],
+       "gives": [
+        {
+         "made": 1
+        }
+       ]
+      }
+     ]
+    }
+   }
+  },
+  "rows": [
+   {
+    "made": 1
+   }
+  ]
+ },
+ {
+  "name": "a_count_named_as_the_field_it_is_grouped_by",
+  "query": "SELECT COUNT(*) AS user GROUP-BY user",
+  "covers": [
+   "keyword::SELECT",
+   "keyword::GROUP-BY",
+   "function::COUNT"
+  ],
+  "says": "hand",
+  "source": "no page says what two columns of one name hold: any rows",
+  "events": [
+   {
+    "fields": {
+     "user": "joe",
+     "outcome": "fail",
+     "bytes_in": 10
+    }
+   },
+   {
+    "fields": {
+     "user": "joe",
+     "outcome": "fail"
+    }
+   },
+   {
+    "fields": {
+     "user": "ann",
+     "outcome": "fail",
+     "bytes_in": 5
+    }
+   },
+   {
+    "fields": {
+     "user": "ann",
+     "outcome": "success",
+     "bytes_in": 100
+    }
+   },
+   {
+    "fields": {
+     "user": "joe",
+     "outcome": "fail",
+     "bytes_in": 30
+    }
+   }
+  ],
+  "environment": {
+   "boxes": {
+    "GROUP-BY": {
+     "cases": [
+      {
+       "args": [
+        "SELECT COUNT(*) AS user GROUP-BY user"
+       ],
+       "gives": [
+        {
+         "made": 1
+        }
+       ]
+      }
+     ]
+    }
+   }
+  },
+  "rows": [
+   {
+    "made": 1
+   }
+  ]
+ },
+ {
+  "name": "a_field_named_as_the_heading_of_the_count",
+  "query": "SELECT user AS f0_, COUNT(*) GROUP-BY user",
+  "covers": [
+   "keyword::SELECT",
+   "keyword::GROUP-BY",
+   "function::COUNT"
+  ],
+  "says": "hand",
+  "source": "no page says what two columns of one name hold: any rows",
+  "events": [
+   {
+    "fields": {
+     "user": "joe",
+     "outcome": "fail",
+     "bytes_in": 10
+    }
+   },
+   {
+    "fields": {
+     "user": "joe",
+     "outcome": "fail"
+    }
+   },
+   {
+    "fields": {
+     "user": "ann",
+     "outcome": "fail",
+     "bytes_in": 5
+    }
+   },
+   {
+    "fields": {
+     "user": "ann",
+     "outcome": "success",
+     "bytes_in": 100
+    }
+   },
+   {
+    "fields": {
+     "user": "joe",
+     "outcome": "fail",
+     "bytes_in": 30
+    }
+   }
+  ],
+  "environment": {
+   "boxes": {
+    "SELECT": {
+     "cases": [
+      {
+       "args": [
+        "SELECT user AS f0_, COUNT(*) GROUP-BY user"
+       ],
+       "gives": [
+        {
+         "made": 1
+        }
+       ]
+      }
+     ]
+    }
+   }
+  },
+  "rows": [
+   {
+    "made": 1
+   }
+  ]
+ },
+ {
+  "name": "a_count_whose_heading_is_the_field_it_is_grouped_by",
+  "query": "SELECT COUNT(*) GROUP-BY f0_",
+  "covers": [
+   "keyword::SELECT",
+   "keyword::GROUP-BY",
+   "function::COUNT"
+  ],
+  "says": "hand",
+  "source": "no page says what two columns of one name hold: any rows",
+  "events": [
+   {
+    "fields": {
+     "user": "joe",
+     "outcome": "fail",
+     "bytes_in": 10
+    }
+   },
+   {
+    "fields": {
+     "user": "joe",
+     "outcome": "fail"
+    }
+   },
+   {
+    "fields": {
+     "user": "ann",
+     "outcome": "fail",
+     "bytes_in": 5
+    }
+   },
+   {
+    "fields": {
+     "user": "ann",
+     "outcome": "success",
+     "bytes_in": 100
+    }
+   },
+   {
+    "fields": {
+     "user": "joe",
+     "outcome": "fail",
+     "bytes_in": 30
+    }
+   }
+  ],
+  "environment": {
+   "boxes": {
+    "GROUP-BY": {
+     "cases": [
+      {
+       "args": [
+        "SELECT COUNT(*) GROUP-BY f0_"
+       ],
+       "gives": [
+        {
+         "made": 1
+        }
+       ]
+      }
+     ]
+    }
+   }
+  },
+  "rows": [
+   {
+    "made": 1
+   }
+  ]
+ },
+ {
+  "name": "a_selected_name_with_a_dot",
+  "query": "SELECT a.b",
+  "covers": [
+   "keyword::SELECT"
+  ],
+  "says": "hand",
+  "source": "a column is named as its field",
+  "events": [
+   {
+    "fields": {
+     "a.b": "x",
+     "c": "1"
+    }
+   },
+   {
+    "fields": {
+     "a.b": "y"
+    }
+   },
+   {
+    "fields": {
+     "a.b": "x"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "a.b": "x"
+   },
+   {
+    "a.b": "y"
+   },
+   {
+    "a.b": "x"
+   }
+  ]
+ },
+ {
+  "name": "a_group_by_a_name_with_a_dot",
+  "query": "SELECT a.b, COUNT(*) AS n GROUP-BY a.b",
+  "covers": [
+   "keyword::SELECT",
+   "keyword::GROUP-BY"
+  ],
+  "says": "hand",
+  "source": "a column is named as its field",
+  "events": [
+   {
+    "fields": {
+     "a.b": "x",
+     "c": "1"
+    }
+   },
+   {
+    "fields": {
+     "a.b": "y"
+    }
+   },
+   {
+    "fields": {
+     "a.b": "x"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "a.b": "x",
+    "n": 2
+   },
+   {
+    "a.b": "y",
+    "n": 1
+   }
+  ]
+ },
+ {
+  "name": "a_name_with_a_dot_read_after_a_pipe",
+  "query": "SELECT a.b | SELECT DISTINCT a.b",
+  "covers": [
+   "keyword::SELECT",
+   "keyword::DISTINCT"
+  ],
+  "says": "hand",
+  "source": "a column is named as its field",
+  "events": [
+   {
+    "fields": {
+     "a.b": "x",
+     "c": "1"
+    }
+   },
+   {
+    "fields": {
+     "a.b": "y"
+    }
+   },
+   {
+    "fields": {
+     "a.b": "x"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "a.b": "x"
+   },
+   {
+    "a.b": "y"
+   }
+  ]
+ },
+ {
+  "name": "a_bracket_in_a_class_is_no_group",
+  "query": "SELECT RGX_EXTRACT(user, \"[(](\\w+)\") AS part",
+  "covers": [
+   "function::RGX_EXTRACT"
+  ],
+  "says": "hand",
+  "source": "RE2: `(` in a class is a letter",
+  "events": [
+   {
+    "fields": {
+     "user": "id(bob)"
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "exabeam:extract_group": 1
+   }
+  },
+  "rows": [
+   {
+    "part": "bob"
+   }
+  ]
+ },
+ {
+  "name": "a_class_that_begins_with_a_square_bracket_holds_no_group",
+  "query": "SELECT RGX_EXTRACT(user, \"[](]+(\\w+)\") AS part",
+  "covers": [
+   "function::RGX_EXTRACT"
+  ],
+  "says": "hand",
+  "source": "RE2: `]` first in a class is a letter, and so is `(` behind it",
+  "events": [
+   {
+    "fields": {
+     "user": "id](bob"
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "exabeam:extract_group": 1
+   }
+  },
+  "rows": [
+   {
+    "part": "bob"
+   }
+  ]
+ },
+ {
+  "name": "an_extraction_without_a_name",
+  "query": "SELECT user, RGX_EXTRACT(user, \"@(\\w+)\")",
+  "covers": [
+   "function::RGX_EXTRACT"
+  ],
+  "says": "hand",
+  "source": "no page names the column of an extraction without AS",
+  "events": [
+   {
+    "fields": {
+     "user": "bob@corp"
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "exabeam:extract_group": 1
+   },
+   "boxes": {
+    "column name": {
+     "cases": [
+      {
+       "args": [
+        "corp"
+       ],
+       "gives": {
+        "domain": "corp"
+       }
+      }
+     ]
+    }
+   }
+  },
+  "rows": [
+   {
+    "user": "bob@corp",
+    "domain": "corp"
+   }
+  ]
+ },
+ {
+  "name": "a_field_grouped_by_twice_in_two_cases",
+  "query": "GROUP-BY user, User",
+  "covers": [
+   "keyword::GROUP-BY"
+  ],
+  "says": "hand",
+  "source": "field names take the catalogue's spelling",
+  "events": [
+   {
+    "fields": {
+     "user": "joe",
+     "outcome": "fail",
+     "bytes_in": 10
+    }
+   },
+   {
+    "fields": {
+     "user": "joe",
+     "outcome": "fail"
+    }
+   },
+   {
+    "fields": {
+     "user": "ann",
+     "outcome": "fail",
+     "bytes_in": 5
+    }
+   },
+   {
+    "fields": {
+     "user": "ann",
+     "outcome": "success",
+     "bytes_in": 100
+    }
+   },
+   {
+    "fields": {
+     "user": "joe",
+     "outcome": "fail",
+     "bytes_in": 30
+    }
+   }
+  ],
+  "rows": [
+   {
+    "user": "joe"
+   },
+   {
+    "user": "ann"
+   }
+  ]
+ },
+ {
+  "name": "a_count_of_a_field_grouped_by_twice",
+  "query": "SELECT User, COUNT(*) AS n GROUP-BY user, USER",
+  "covers": [
+   "keyword::SELECT",
+   "keyword::GROUP-BY"
+  ],
+  "says": "hand",
+  "source": "field names take the catalogue's spelling",
+  "events": [
+   {
+    "fields": {
+     "user": "joe",
+     "outcome": "fail",
+     "bytes_in": 10
+    }
+   },
+   {
+    "fields": {
+     "user": "joe",
+     "outcome": "fail"
+    }
+   },
+   {
+    "fields": {
+     "user": "ann",
+     "outcome": "fail",
+     "bytes_in": 5
+    }
+   },
+   {
+    "fields": {
+     "user": "ann",
+     "outcome": "success",
+     "bytes_in": 100
+    }
+   },
+   {
+    "fields": {
+     "user": "joe",
+     "outcome": "fail",
+     "bytes_in": 30
+    }
+   }
+  ],
+  "rows": [
+   {
+    "user": "joe",
+    "n": 3
+   },
+   {
+    "user": "ann",
+    "n": 2
+   }
+  ]
+ },
+ {
+  "name": "an_unknown_field_grouped_by_twice_in_two_cases",
+  "query": "GROUP-BY zed, ZED",
+  "covers": [
+   "keyword::GROUP-BY"
+  ],
+  "says": "hand",
+  "source": "one field, written twice",
+  "events": [
+   {
+    "fields": {
+     "zed": "1"
+    }
+   },
+   {
+    "fields": {
+     "zed": "2"
+    }
+   },
+   {
+    "fields": {
+     "zed": "1"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "zed": "1"
+   },
+   {
+    "zed": "2"
+   }
+  ]
+ },
+ {
+  "name": "a_field_read_beside_an_extraction_of_its_name",
+  "query": "SELECT user AS who, RGX_EXTRACT(process_command_line, \"u=(\\S+)\") AS user",
+  "covers": [
+   "function::RGX_EXTRACT",
+   "keyword::SELECT"
+  ],
+  "says": "hand",
+  "source": "no page says which of the two a column reads: any rows",
+  "events": [
+   {
+    "fields": {
+     "process_command_line": "u=bob@corp",
+     "user": "ann@home"
+    }
+   }
+  ],
+  "environment": {
+   "boxes": {
+    "SELECT": {
+     "cases": [
+      {
+       "args": [
+        "SELECT user AS who, RGX_EXTRACT(process_command_line, \"u=(\\S+)\") AS user"
+       ],
+       "gives": [
+        {
+         "made": 1
+        }
+       ]
+      }
+     ]
+    }
+   }
+  },
+  "rows": [
+   {
+    "made": 1
+   }
+  ]
+ },
+ {
+  "name": "a_count_of_a_field_beside_an_extraction_of_its_name",
+  "query": "SELECT RGX_EXTRACT(process_command_line, \"u=(\\S+)\") AS user, COUNT(user) AS n GROUP-BY user",
+  "covers": [
+   "function::RGX_EXTRACT",
+   "keyword::SELECT",
+   "keyword::GROUP-BY"
+  ],
+  "says": "hand",
+  "source": "no page says which of the two a column reads: any rows",
+  "events": [
+   {
+    "fields": {
+     "process_command_line": "u=bob@corp",
+     "user": "ann@home"
+    }
+   }
+  ],
+  "environment": {
+   "boxes": {
+    "SELECT": {
+     "cases": [
+      {
+       "args": [
+        "SELECT RGX_EXTRACT(process_command_line, \"u=(\\S+)\") AS user, COUNT(user) AS n GROUP-BY user"
+       ],
+       "gives": [
+        {
+         "made": 1
+        }
+       ]
+      }
+     ]
+    }
+   }
+  },
+  "rows": [
+   {
+    "made": 1
+   }
+  ]
+ },
+ {
+  "name": "a_from_of_another_result_forgets_that_a_select_closed_the_rows",
+  "query": "SELECT DISTINCT user | SELECT host FROM other",
+  "covers": [
+   "keyword::FROM",
+   "keyword::SELECT"
+  ],
+  "says": "hand",
+  "source": "no page describes such a FROM: any rows, with the fields of events",
+  "events": [
+   {
+    "fields": {
+     "user": "joe",
+     "outcome": "fail",
+     "bytes_in": 10
+    }
+   },
+   {
+    "fields": {
+     "user": "joe",
+     "outcome": "fail"
+    }
+   },
+   {
+    "fields": {
+     "user": "ann",
+     "outcome": "fail",
+     "bytes_in": 5
+    }
+   },
+   {
+    "fields": {
+     "user": "ann",
+     "outcome": "success",
+     "bytes_in": 100
+    }
+   },
+   {
+    "fields": {
+     "user": "joe",
+     "outcome": "fail",
+     "bytes_in": 30
+    }
+   }
+  ],
+  "environment": {
+   "boxes": {
+    "FROM": {
+     "cases": [
+      {
+       "args": [
+        "FROM other"
+       ],
+       "gives": [
+        {
+         "host": "h9",
+         "user": "zed"
+        }
+       ]
+      }
+     ]
+    }
+   }
+  },
+  "rows": [
+   {
+    "host": "h9"
+   }
+  ]
+ },
+ {
+  "name": "a_from_of_another_result_forgets_the_names_that_as_gave",
+  "query": "SELECT host AS user | SELECT user FROM other",
+  "covers": [
+   "keyword::FROM",
+   "keyword::SELECT"
+  ],
+  "says": "hand",
+  "source": "no page describes such a FROM: any rows, with the fields of events",
+  "events": [
+   {
+    "fields": {
+     "user": "joe",
+     "outcome": "fail",
+     "bytes_in": 10
+    }
+   },
+   {
+    "fields": {
+     "user": "joe",
+     "outcome": "fail"
+    }
+   },
+   {
+    "fields": {
+     "user": "ann",
+     "outcome": "fail",
+     "bytes_in": 5
+    }
+   },
+   {
+    "fields": {
+     "user": "ann",
+     "outcome": "success",
+     "bytes_in": 100
+    }
+   },
+   {
+    "fields": {
+     "user": "joe",
+     "outcome": "fail",
+     "bytes_in": 30
+    }
+   }
+  ],
+  "environment": {
+   "boxes": {
+    "FROM": {
+     "cases": [
+      {
+       "args": [
+        "FROM other"
+       ],
+       "gives": [
+        {
+         "host": "h9",
+         "user": "zed"
+        }
+       ]
+      }
+     ]
+    }
+   }
+  },
+  "rows": [
+   {
+    "user": "zed"
+   }
+  ]
+ },
+ {
+  "name": "a_group_by_each_of_several_values_in_one_case",
+  "query": "SELECT added_permissions, COUNT(*) AS n GROUP-BY added_permissions",
+  "covers": [
+   "keyword::SELECT",
+   "keyword::GROUP-BY"
+  ],
+  "says": "hand",
+  "source": "each element, in lower case",
+  "events": [
+   {
+    "fields": {
+     "added_permissions": [
+      "Admin",
+      "Guest"
+     ]
+    }
+   },
+   {
+    "fields": {
+     "added_permissions": [
+      "admin"
+     ]
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "exabeam:group_case": 1,
+    "exabeam:group_lists": 0
+   }
+  },
+  "rows": [
+   {
+    "added_permissions": "admin",
+    "n": 2
+   },
+   {
+    "added_permissions": "guest",
+    "n": 1
+   }
+  ]
+ },
+ {
+  "name": "a_group_by_several_values_as_one_in_one_case",
+  "query": "SELECT added_permissions, COUNT(*) AS n GROUP-BY added_permissions",
+  "covers": [
+   "keyword::SELECT",
+   "keyword::GROUP-BY"
+  ],
+  "says": "hand",
+  "source": "the list, each element in lower case",
+  "events": [
+   {
+    "fields": {
+     "added_permissions": [
+      "Admin",
+      "Guest"
+     ]
+    }
+   },
+   {
+    "fields": {
+     "added_permissions": [
+      "admin"
+     ]
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "exabeam:group_case": 1,
+    "exabeam:group_lists": 1
+   }
+  },
+  "rows": [
+   {
+    "added_permissions": [
+     "admin",
+     "guest"
+    ],
+    "n": 1
+   },
+   {
+    "added_permissions": "admin",
+    "n": 1
+   }
+  ]
+ },
+ {
+  "name": "a_group_by_several_values_of_an_unknown_field_in_one_case",
+  "query": "SELECT c_tags, COUNT(*) AS n GROUP-BY c_tags",
+  "covers": [
+   "keyword::SELECT",
+   "keyword::GROUP-BY"
+  ],
+  "says": "hand",
+  "source": "the list, each element in any case, as one of its rows has it",
+  "events": [
+   {
+    "fields": {
+     "c_tags": [
+      "A",
+      "b"
+     ]
+    }
+   },
+   {
+    "fields": {
+     "c_tags": [
+      "a",
+      "B"
+     ]
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "exabeam:group_case": 1
+   }
+  },
+  "rows": [
+   {
+    "c_tags": [
+     "A",
+     "b"
+    ],
+    "n": 2
+   }
+  ]
+ },
+ {
+  "name": "an_extraction_from_each_of_several_values",
+  "query": "SELECT RGX_EXTRACT(added_permissions, \"adm:(\\w+)\") AS who",
+  "covers": [
+   "function::RGX_EXTRACT"
+  ],
+  "says": "hand",
+  "source": "what an extraction takes of each element",
+  "events": [
+   {
+    "fields": {
+     "added_permissions": [
+      "adm:alice",
+      "x",
+      "adm:bob"
+     ]
+    }
+   },
+   {
+    "fields": {
+     "added_permissions": [
+      "y",
+      "adm:carol"
+     ]
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "exabeam:extract_group": 1
+   }
+  },
+  "rows": [
+   {
+    "who": [
+     "alice",
+     "bob"
+    ]
+   },
+   {
+    "who": "carol"
+   }
+  ]
+ },
+ {
+  "name": "a_foreach_limit_over_events_with_a_field_of_its_own_name",
+  "query": "kind:\"login\" | FOREACH dest_host [ src_host: @dest_host AND kind:\"net\" ] LIMIT 1",
+  "covers": [
+   "keyword::FOREACH",
+   "keyword::LIMIT"
+  ],
+  "says": "hand",
+  "source": "one row for each value",
+  "events": [
+   {
+    "fields": {
+     "kind": "login",
+     "dest_host": "h1"
+    }
+   },
+   {
+    "fields": {
+     "kind": "login",
+     "dest_host": "h2"
+    }
+   },
+   {
+    "fields": {
+     "kind": "net",
+     "src_host": "h1",
+     "$each": "z"
+    }
+   },
+   {
+    "fields": {
+     "kind": "net",
+     "src_host": "h2",
+     "$each": "z"
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "exabeam:foreach_limit": 1
+   }
+  },
+  "rows": [
+   {
+    "kind": "net",
+    "src_host": "h1"
+   },
+   {
+    "kind": "net",
+    "src_host": "h2"
+   }
+  ]
+ },
+ {
+  "name": "a_selected_name_with_a_dot_reads_inside_a_field",
+  "query": "SELECT a.b",
+  "covers": [
+   "keyword::SELECT"
+  ],
+  "says": "hand",
+  "source": "a column is named as its field, here one inside another",
+  "events": [
+   {
+    "fields": {
+     "a": {
+      "b": "x"
+     },
+     "c": "1"
+    }
+   },
+   {
+    "fields": {
+     "a": {
+      "b": "y"
+     }
+    }
+   }
+  ],
+  "rows": [
+   {
+    "a.b": "x"
+   },
+   {
+    "a.b": "y"
+   }
+  ]
+ },
+ {
+  "name": "a_selected_name_with_a_dot_beside_a_star",
+  "query": "SELECT *, a.b",
+  "covers": [
+   "keyword::SELECT"
+  ],
+  "says": "hand",
+  "source": "every column of the event, and the one that is named",
+  "events": [
+   {
+    "fields": {
+     "a": {
+      "b": "x"
+     },
+     "c": "1"
+    }
+   },
+   {
+    "fields": {
+     "a": {
+      "b": "y"
+     }
+    }
+   }
+  ],
+  "rows": [
+   {
+    "a": {
+     "b": "x"
+    },
+    "c": "1",
+    "a.b": "x"
+   },
+   {
+    "a": {
+     "b": "y"
+    },
+    "a.b": "y"
+   }
+  ]
+ },
+ {
+  "name": "an_alias_in_its_own_where_is_the_field",
+  "query": "SELECT user AS who WHERE who:\"joe\"",
+  "covers": [
+   "keyword::AS"
+  ],
+  "says": "hand",
+  "source": "no page says",
+  "events": [
+   {
+    "fields": {
+     "user": "joe"
+    }
+   },
+   {
+    "fields": {
+     "user": "ann"
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "exabeam:alias_in_where": 0
+   }
+  },
+  "rows": [
+   {
+    "who": "joe"
+   }
+  ]
+ },
+ {
+  "name": "a_name_twice_in_two_cases_is_one_column",
+  "query": "SELECT user AS Who, user AS who | who:\"bob\"",
+  "covers": [
+   "keyword::AS"
+  ],
+  "says": "hand",
+  "source": "two columns that are one field have one name, in any case",
+  "events": [
+   {
+    "fields": {
+     "user": "bob"
+    }
+   },
+   {
+    "fields": {
+     "user": "ann"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "Who": "bob"
+   }
+  ]
+ },
+ {
+  "name": "a_group_in_one_case_shows_a_value_that_it_has",
+  "query": "SELECT user, COUNT(*) AS n GROUP-BY user",
+  "covers": [
+   "keyword::GROUP-BY"
+  ],
+  "says": "hand",
+  "source": "no page says that a result shows a value no event has",
+  "events": [
+   {
+    "fields": {
+     "user": "Joe",
+     "host": "a"
+    }
+   },
+   {
+    "fields": {
+     "user": "joe",
+     "host": "b"
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "exabeam:group_case": 1
+   }
+  },
+  "rows": [
+   {
+    "user": "Joe",
+    "n": 2
+   }
+  ]
+ },
+ {
+  "name": "groups_apart_by_case",
+  "query": "SELECT user, COUNT(*) AS n GROUP-BY user",
+  "covers": [
+   "keyword::GROUP-BY"
+  ],
+  "says": "hand",
+  "source": "no page says",
+  "events": [
+   {
+    "fields": {
+     "user": "Joe",
+     "host": "a"
+    }
+   },
+   {
+    "fields": {
+     "user": "joe",
+     "host": "b"
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "exabeam:group_case": 0
+   }
+  },
+  "rows": [
+   {
+    "user": "Joe",
+    "n": 1
+   },
+   {
+    "user": "joe",
+    "n": 1
+   }
+  ]
+ },
+ {
+  "name": "a_group_by_counts_the_events_without_the_field",
+  "query": "SELECT user, COUNT(*) AS n GROUP-BY user",
+  "covers": [
+   "keyword::GROUP-BY"
+  ],
+  "says": "hand",
+  "source": "the guide shows a row of null for them",
+  "events": [
+   {
+    "fields": {
+     "user": "joe"
+    }
+   },
+   {
+    "fields": {
+     "host": "a"
+    }
+   },
+   {
+    "fields": {
+     "host": "b"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "user": "joe",
+    "n": 1
+   },
+   {
+    "n": 2
+   }
+  ]
+ },
+ {
+  "name": "a_distinct_shows_the_events_without_the_field_once",
+  "query": "SELECT DISTINCT user",
+  "covers": [
+   "keyword::SELECT"
+  ],
+  "says": "hand",
+  "source": "no page says",
+  "events": [
+   {
+    "fields": {
+     "user": "joe"
+    }
+   },
+   {
+    "fields": {
+     "user": "joe"
+    }
+   },
+   {
+    "fields": {
+     "host": "a"
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "exabeam:distinct_missing": 0
+   }
+  },
+  "rows": [
+   {
+    "user": "joe"
+   },
+   {}
+  ]
+ },
+ {
+  "name": "a_distinct_leaves_out_the_events_without_the_field",
+  "query": "SELECT DISTINCT user",
+  "covers": [
+   "keyword::SELECT"
+  ],
+  "says": "hand",
+  "source": "no page says",
+  "events": [
+   {
+    "fields": {
+     "user": "joe"
+    }
+   },
+   {
+    "fields": {
+     "user": "joe"
+    }
+   },
+   {
+    "fields": {
+     "host": "a"
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "exabeam:distinct_missing": 1
+   }
+  },
+  "rows": [
+   {
+    "user": "joe"
+   }
+  ]
+ },
+ {
+  "name": "an_ascending_sort_puts_the_events_without_the_value_first",
+  "query": "SELECT user, bytes_in ORDER-BY bytes_in ASC LIMIT 1",
+  "covers": [
+   "keyword::ORDER-BY"
+  ],
+  "says": "hand",
+  "source": "no page says",
+  "events": [
+   {
+    "fields": {
+     "user": "joe",
+     "bytes_in": 3
+    }
+   },
+   {
+    "fields": {
+     "user": "ann"
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "exabeam:order_nulls:asc": 1
+   }
+  },
+  "rows": [
+   {
+    "user": "ann"
+   }
+  ]
+ },
+ {
+  "name": "a_descending_sort_says_apart_where_they_go",
+  "query": "SELECT user, bytes_in ORDER-BY bytes_in DESC LIMIT 1",
+  "covers": [
+   "keyword::ORDER-BY"
+  ],
+  "says": "hand",
+  "source": "no page says",
+  "events": [
+   {
+    "fields": {
+     "user": "joe",
+     "bytes_in": 3
+    }
+   },
+   {
+    "fields": {
+     "user": "ann"
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "exabeam:order_nulls:desc": 1
+   }
+  },
+  "rows": [
+   {
+    "user": "ann"
+   }
+  ]
+ },
+ {
+  "name": "an_alias_beside_a_star_leaves_a_field_of_that_name",
+  "query": "SELECT *, user AS c_who",
+  "covers": [
+   "keyword::AS"
+  ],
+  "says": "hand",
+  "source": "no page says",
+  "events": [
+   {
+    "fields": {
+     "user": "joe",
+     "c_who": "eve"
+    }
+   },
+   {
+    "fields": {
+     "user": "ann"
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "exabeam:alias_beside_star": 1
+   }
+  },
+  "rows": [
+   {
+    "user": "joe",
+    "c_who": "eve"
+   },
+   {
+    "user": "ann",
+    "c_who": "ann"
+   }
+  ]
+ },
+ {
+  "name": "an_alias_beside_a_star_replaces_a_field_of_that_name",
+  "query": "SELECT *, user AS c_who",
+  "covers": [
+   "keyword::AS"
+  ],
+  "says": "hand",
+  "source": "no page says",
+  "events": [
+   {
+    "fields": {
+     "user": "joe",
+     "c_who": "eve"
+    }
+   },
+   {
+    "fields": {
+     "user": "ann"
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "exabeam:alias_beside_star": 0
+   }
+  },
+  "rows": [
+   {
+    "user": "joe",
+    "c_who": "joe"
+   },
+   {
+    "user": "ann",
+    "c_who": "ann"
+   }
+  ]
+ },
+ {
+  "name": "a_field_left_out_is_gone_behind_a_filter_too",
+  "query": "SELECT user | user:\"joe\" | host:\"a\"",
+  "covers": [
+   "keyword::SELECT"
+  ],
+  "says": "hand",
+  "source": "no page says",
+  "events": [
+   {
+    "fields": {
+     "user": "joe",
+     "host": "a"
+    }
+   },
+   {
+    "fields": {
+     "user": "ann",
+     "host": "a"
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "exabeam:not_selected": 1
+   }
+  },
+  "rows": []
+ },
+ {
+  "name": "a_field_left_out_is_read_behind_a_filter_too",
+  "query": "SELECT user | user:\"joe\" | host:\"a\"",
+  "covers": [
+   "keyword::SELECT"
+  ],
+  "says": "hand",
+  "source": "no page says",
+  "events": [
+   {
+    "fields": {
+     "user": "joe",
+     "host": "a"
+    }
+   },
+   {
+    "fields": {
+     "user": "ann",
+     "host": "a"
+    }
+   },
+   {
+    "fields": {
+     "user": "joe",
+     "host": "b"
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "exabeam:not_selected": 0
+   }
+  },
+  "rows": [
+   {
+    "user": "joe"
+   }
+  ]
+ },
+ {
+  "name": "a_field_that_groups_leave_out_has_one_answer",
+  "query": "SELECT user, COUNT(*) AS n GROUP-BY user | host:\"a\"",
+  "covers": [
+   "keyword::GROUP-BY"
+  ],
+  "says": "hand",
+  "source": "no page says",
+  "events": [
+   {
+    "fields": {
+     "user": "joe",
+     "host": "a"
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "exabeam:not_selected:host": {
+     "value": null
+    }
+   }
+  },
+  "rows": []
+ },
+ {
+  "name": "two_counts_without_a_name_keep_the_groups",
+  "query": "SELECT user, COUNT(*), MAX(bytes_in) GROUP-BY user ORDER-BY user DESC LIMIT 1",
+  "covers": [
+   "keyword::GROUP-BY"
+  ],
+  "says": "hand",
+  "source": "what the two are called no page says; the rest of the row is said",
+  "events": [
+   {
+    "fields": {
+     "user": "joe",
+     "bytes_in": 3
+    }
+   },
+   {
+    "fields": {
+     "user": "ann",
+     "bytes_in": 4
+    }
+   }
+  ],
+  "rows": [
+   {
+    "user": "joe"
+   }
+  ]
+ },
+ {
+  "name": "a_distinct_of_an_extraction_without_a_name_is_a_box",
+  "query": "SELECT DISTINCT RGX_EXTRACT(message, \"a(b)\")",
+  "covers": [
+   "keyword::SELECT"
+  ],
+  "says": "hand",
+  "source": "what no name is said for, nothing compares",
+  "events": [
+   {
+    "fields": {
+     "message": "ab"
+    }
+   }
+  ],
+  "environment": {
+   "boxes": {
+    "DISTINCT": {
+     "cases": [
+      {
+       "args": [
+        "SELECT DISTINCT RGX_EXTRACT(message, \"a(b)\")"
+       ],
+       "gives": [
+        {
+         "made": 1
+        }
+       ]
+      }
+     ]
+    }
+   }
+  },
+  "rows": [
+   {
+    "made": 1
+   }
   ]
  }
 ]
