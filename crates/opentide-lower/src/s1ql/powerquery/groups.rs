@@ -127,7 +127,10 @@ impl Making<'_, '_> {
         let mut after = Vec::with_capacity(of.after.len());
         let mut i = 0;
         while i < of.after.len() {
-            after.push((of.after[i].name.clone(), self.kept(&of.after[i].value, found)));
+            after.push((
+                of.after[i].name.clone(),
+                self.kept(&of.after[i].value, found),
+            ));
             i += 1;
         }
         let plan = self.windowed(plan, known, stage, found);
@@ -139,7 +142,9 @@ impl Making<'_, '_> {
         }
         plan = plan.at(self.session.place(at), self.session.via());
         if !made.is_empty() {
-            plan = plan.map(made).at(self.session.place(at), self.session.via());
+            plan = plan
+                .map(made)
+                .at(self.session.place(at), self.session.via());
         }
         if !after.is_empty() {
             plan = plan

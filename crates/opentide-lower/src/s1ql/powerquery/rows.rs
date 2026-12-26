@@ -6,13 +6,11 @@ use opentide_core::ByteSpan;
 use opentide_s1ql::hunt::{Flag, Piece, Set, Stage, Whole, Window};
 use opentide_s1ql::reading::Part;
 
-use crate::form::{
-    Agg, Aggregate, Frame, From, Keys as Per, Limit, Plan, Term, Why, int,
-};
+use crate::form::{Agg, Aggregate, Frame, From, Keys as Per, Limit, Plan, Term, Why, int};
 use crate::words::{DropKeep, Maps};
 
-use super::super::kind::kind_of;
 use super::super::aside;
+use super::super::kind::kind_of;
 use super::order::{has, size};
 use super::{Known, Making, Refused};
 
@@ -204,7 +202,9 @@ impl Making<'_, '_> {
         }
         let mut plan = plan;
         if !unread.is_empty() {
-            plan = plan.map(unread).at(self.session.place(at), self.session.via());
+            plan = plan
+                .map(unread)
+                .at(self.session.place(at), self.session.via());
         }
         plan = self.over(plan, known, all, Frame::All, at);
         self.over(plan, known, so_far, Frame::Rows(None, Some(0)), at)

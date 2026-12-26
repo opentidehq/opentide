@@ -305,8 +305,7 @@ impl<'q> Making<'_, 'q> {
     // unproved(no-decision): a box of the text of a place
     fn boxed_source(&self, name: &str, why: Why, at: ByteSpan) -> Plan {
         let boxed = Boxed::new(name, why, vec![self.argument(at)]);
-        Plan::boxed(boxed, Vec::new(), BoxRows::Any)
-            .at(self.session.place(at), self.session.via())
+        Plan::boxed(boxed, Vec::new(), BoxRows::Any).at(self.session.place(at), self.session.via())
     }
 
     /// A plan under a name of its own, which is evaluated once.
@@ -328,7 +327,10 @@ impl<'q> Making<'_, 'q> {
         if self.depth >= MOST_PIPELINES {
             let mut known = Known::events();
             known.opaque();
-            return (self.boxed_source("nesting", Why::Unsupported, hunt.at), known);
+            return (
+                self.boxed_source("nesting", Why::Unsupported, hunt.at),
+                known,
+            );
         }
         self.depth += 1;
         let (mut plan, mut known) = self.start(&hunt.start);
@@ -414,9 +416,7 @@ impl<'q> Making<'_, 'q> {
                 // It returns a row of its own that says what it saved.
                 Ok(self.boxed_stage(plan, &mut known, "savelookup", Why::Closed, at))
             }
-            Does::Unread(of) => {
-                Ok(self.boxed_stage(plan, &mut known, of.name, why(of.closed), at))
-            }
+            Does::Unread(of) => Ok(self.boxed_stage(plan, &mut known, of.name, why(of.closed), at)),
         };
         match made {
             Ok(plan) => (plan, after(known, stage)),
@@ -435,5 +435,9 @@ pub(super) type Refused = (Plan, &'static str, Why);
 /// Why a command that is not said is not.
 // unproved(no-decision): the two reasons
 const fn why(closed: bool) -> Why {
-    if closed { Why::Closed } else { Why::Unsupported }
+    if closed {
+        Why::Closed
+    } else {
+        Why::Unsupported
+    }
 }

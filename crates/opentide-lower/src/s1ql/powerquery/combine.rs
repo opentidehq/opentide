@@ -6,15 +6,14 @@ use opentide_s1ql::hunt::{Branch, How, Join, Keeps, Key, Lookup, Stage, Within};
 use opentide_s1ql::reading::Part;
 
 use crate::form::{
-    Agg, Aggregate, Choice, From, Keys as Per, Limit, Op, Order, Plan, Predicate, Term, Why,
-    under,
+    Agg, Aggregate, Choice, From, Keys as Per, Limit, Op, Order, Plan, Predicate, Term, Why, under,
 };
 use crate::words::{
     As, Case, Dir, JoinKind, ListKey, MissingKey, OnEmpty, Place, Truth, Wildcards,
 };
 
-use super::super::kind::{Kind, kind_of};
 use super::super::aside;
+use super::super::kind::{Kind, kind_of};
 use super::order::has;
 use super::{Known, Making};
 
@@ -115,7 +114,10 @@ impl Making<'_, '_> {
             if given.counted {
                 let name = if before { &given.from } else { &given.name };
                 let read = self.term_at(Term::field(name, None), at);
-                set.push((name.clone(), self.lower(&[]).computed(Some(Kind::Time), read, at)));
+                set.push((
+                    name.clone(),
+                    self.lower(&[]).computed(Some(Kind::Time), read, at),
+                ));
             }
         }
         if set.is_empty() {
