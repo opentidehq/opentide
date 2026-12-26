@@ -31,7 +31,6 @@ pub(super) fn query(tree: &Node, expanded: Option<&Expanded>) -> Option<Pipeline
     Some(pipeline(&first, &Places(expanded)))
 }
 
-// unproved(library): it walks the parser's tree
 fn at_of(places: &Places<'_>, range: Range) -> At {
     At {
         span: places.span(range),
@@ -364,7 +363,6 @@ fn says(of: &Node, places: &Places<'_>) -> (Says, Range) {
 }
 
 /// A node that no module says: what its box is called, and what it reads.
-// unproved(library): it walks the parser's tree
 fn unread(of: &Node) -> Says {
     Says::Unread(command(of), reads(of))
 }
@@ -978,7 +976,6 @@ fn inputlookup(of: &Node, places: &Places<'_>) -> Option<Inputlookup> {
 // ---- The parser's tree ----
 
 /// The child nodes.
-// unproved(library): it walks the parser's tree
 fn nodes(of: &Node) -> Vec<Node> {
     of.children().collect()
 }
@@ -990,7 +987,6 @@ fn child(of: &Node, kind: K) -> Option<Node> {
 }
 
 /// Whether a node has such a token of its own.
-// unproved(library): it walks the parser's tree
 fn has(of: &Node, kind: K) -> bool {
     tokens(of).contains(&kind)
 }

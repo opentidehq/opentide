@@ -33,7 +33,6 @@ pub(super) enum Made {
 }
 
 impl Val {
-    // unproved(pending #5244)
     pub(super) fn made(term: Term, kind: Kind) -> Self {
         Self {
             term,
@@ -44,7 +43,6 @@ impl Val {
         }
     }
 
-    // unproved(pending #5244)
     fn listed(self, list: bool) -> Self {
         Self { list, ..self }
     }
@@ -130,6 +128,7 @@ pub(super) fn pattern(of: &str) -> (&str, Case) {
 
 /// Whether a text matches a regular expression somewhere, as `match` and
 /// `regex` ask.
+// unproved(pending #5244)
 pub(super) fn matches(of: Term, regex: &str) -> Predicate {
     let (regex, case) = pattern(regex);
     is(

@@ -102,7 +102,6 @@ fn any_case() -> Choice<Case> {
 }
 
 /// A field that matches a value with wildcards.
-// unproved(pending #5244)
 fn glob(of: Term, value: Term) -> Predicate {
     is(of, Op::Glob(any_case(), Wildcards::Star), value)
 }

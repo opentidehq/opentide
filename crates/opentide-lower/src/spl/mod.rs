@@ -212,6 +212,7 @@ impl Lowering<'_> {
         }
     }
 
+    // unproved(pending #5244)
     fn fresh(&mut self, what: &str) -> String {
         self.plans += 1;
         format!("{what}::{}", self.plans)

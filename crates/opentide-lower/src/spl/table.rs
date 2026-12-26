@@ -263,6 +263,7 @@ pub(super) fn whole(of: i64) -> Term {
 }
 
 /// A list, or nothing where it has no element: Splunk has no empty list.
+// unproved(pending #5244)
 pub(super) fn full(list: Term) -> Term {
     let there = crate::form::Predicate::present(list.again());
     Term::choose(vec![(there, list)], None)

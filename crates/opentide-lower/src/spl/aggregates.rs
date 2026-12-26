@@ -403,13 +403,11 @@ impl Lowering<'_> {
     }
 }
 
-// unproved(pending #5244)
 fn constant(of: crate::form::Json) -> crate::form::Json {
     crate::form::object(vec![("const", of)])
 }
 
 /// The numbers among a field's values.
-// unproved(pending #5244)
 fn numbers(of: Term) -> Term {
     number(of).with("lists", "each")
 }

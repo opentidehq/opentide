@@ -65,6 +65,7 @@ pub(super) fn span(of: &str) -> Option<(Duration, bool)> {
 impl Lowering<'_> {
     /// The start of the day, the month or the year a time is in, where the user
     /// is.
+    // unproved(pending #5244)
     pub(super) fn day(&self, of: Term, format: &str) -> Term {
         let text = self.zoned(Term::call("format_time", vec![of]).with("format", format));
         self.zoned(Term::call("parse_time", vec![text]).with("format", "%Y-%m-%d"))
