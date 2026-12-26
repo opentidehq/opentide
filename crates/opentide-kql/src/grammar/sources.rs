@@ -5,6 +5,7 @@
 
 use super::*;
 use crate::parser::tabular::Item;
+use opentide_parse::touching;
 
 verus! {
 
@@ -166,6 +167,198 @@ pub open spec fn join_(t: Seq<Tok>, i: int) -> Option<int>
     }
 }
 
+// ---- `search` and `find`
+/// `("kind" | "withsource" | "with_source" | "bagexpansion" | "isfuzzy") "=" value`,
+/// each of a `search`, with no commas: the `kind` one of its three.
+#[verifier::opaque]
+pub open spec fn search_options(t: Seq<Tok>, i: int) -> Option<int>
+    decreases left(t, i),
+{
+    if !named_option(t, i, seq!["kind", "withsource", "with_source", "bagexpansion", "isfuzzy"]) {
+        Some(i)
+    } else if text(t, i) == "kind"@ && !(name(t, i + 2) && (text(t, i + 2) == "default"@ || text(
+        t,
+        i + 2,
+    ) == "case_insensitive"@ || text(t, i + 2) == "case_sensitive"@)) {
+        None
+    } else {
+        match option_after_name(t, i) {
+            Some(e) => if ahead(t, i, e) {
+                search_options(t, e)
+            } else {
+                None
+            },
+            None => None,
+        }
+    }
+}
+
+/// `("in" "(" search_table ("," search_table)* ")")?`.
+pub open spec fn search_tables(t: Seq<Tok>, i: int) -> Option<int>
+    decreases left(t, i), 0nat,
+{
+    if !on(t, i, K::IN_KW) {
+        Some(i)
+    } else if on(t, i + 1, K::L_PAREN) {
+        then(t, items(t, i + 2, Item::SearchTable), K::R_PAREN)
+    } else {
+        None
+    }
+}
+
+/// `"*" "and" expr | "*" | expr`: a `*` is every row, which stands first or
+/// alone, and is no value elsewhere.
+pub open spec fn search_predicate(t: Seq<Tok>, i: int) -> Option<int>
+    decreases left(t, i), 24nat,
+{
+    if on(t, i, K::STAR) && on(t, i + 1, K::AND_KW) {
+        expr(t, i + 2)
+    } else if on(t, i, K::STAR) && value_ends(t, i + 1) {
+        Some(i + 1)
+    } else {
+        expr(t, i)
+    }
+}
+
+/// `search_tables search_predicate`: what follows a `search`'s options.
+pub open spec fn search_rest(t: Seq<Tok>, i: int) -> Option<int>
+    decreases left(t, i), 25nat,
+{
+    match search_tables(t, i) {
+        Some(e) => if i <= e <= t.len() {
+            search_predicate(t, e)
+        } else {
+            None
+        },
+        None => None,
+    }
+}
+
+/// `"search" search_options search_tables search_predicate`, at the start of a
+/// query and after a pipe.
+#[verifier::opaque]
+pub open spec fn search_(t: Seq<Tok>, i: int) -> Option<int>
+    decreases left(t, i), 28nat,
+{
+    if on(t, i, K::SEARCH_KW) {
+        match search_options(t, i + 1) {
+            Some(o) => if ahead(t, i, o) {
+                search_rest(t, o)
+            } else {
+                None
+            },
+            None => None,
+        }
+    } else {
+        None
+    }
+}
+
+/// `"datascope" "=" ("all" | "hotcache")`, or nothing: it stands first.
+pub open spec fn find_datascope(t: Seq<Tok>, i: int) -> Option<int> {
+    if !named_option(t, i, seq!["datascope"]) {
+        Some(i)
+    } else if name(t, i + 2) && (text(t, i + 2) == "all"@ || text(t, i + 2) == "hotcache"@) {
+        option_after_name(t, i)
+    } else {
+        None
+    }
+}
+
+/// Whether an option of `find` starts at `i`, `datascope` apart: its own, or a
+/// hint Kusto knows.
+pub open spec fn find_option(t: Seq<Tok>, i: int) -> bool {
+    named_option(
+        t,
+        i,
+        seq!["kind", "withsource", "with_source", "isfuzzy", "bagexpansion", "decodeblocks"],
+    ) || known_hint(t, i)
+}
+
+/// `find_option*`, with no commas.
+#[verifier::opaque]
+pub open spec fn find_options(t: Seq<Tok>, i: int) -> Option<int>
+    decreases left(t, i),
+{
+    if !find_option(t, i) {
+        Some(i)
+    } else {
+        match option_after_name(t, i) {
+            Some(e) => if ahead(t, i, e) {
+                find_options(t, e)
+            } else {
+                None
+            },
+            None => None,
+        }
+    }
+}
+
+/// `search_tables "where"? expr`: what follows a `find`'s options. The `where`
+/// is left out only with no `in` list, and no option before (`required`).
+pub open spec fn find_body(t: Seq<Tok>, i: int, required: bool) -> Option<int>
+    decreases left(t, i), 25nat,
+{
+    match search_tables(t, i) {
+        Some(e) => if !(i <= e <= t.len()) {
+            None
+        } else if on(t, e, K::WHERE_KW) {
+            expr(t, e + 1)
+        } else if required || e > i {
+            None
+        } else {
+            expr(t, e)
+        },
+        None => None,
+    }
+}
+
+/// `("project-smart" | "project" find_column ("," find_column)*)?`. The three
+/// tokens of `project-smart` touch.
+pub open spec fn find_project(t: Seq<Tok>, i: int) -> Option<int>
+    decreases left(t, i), 0nat,
+{
+    if !on(t, i, K::PROJECT_KW) {
+        Some(i)
+    } else if on(t, i + 1, K::MINUS) && on(t, i + 2, K::IDENT) && text(t, i + 2) == "smart"@
+        && touching(t, i) && touching(t, i + 1) {
+        Some(i + 3)
+    } else {
+        items(t, i + 1, Item::FindColumn)
+    }
+}
+
+/// `"find" find_datascope find_options find_body find_project`, at the start of
+/// a query and after a pipe.
+#[verifier::opaque]
+pub open spec fn find_(t: Seq<Tok>, i: int) -> Option<int>
+    decreases left(t, i), 28nat,
+{
+    let options = if on(t, i, K::FIND_KW) {
+        match find_datascope(t, i + 1) {
+            Some(d) => find_options(t, d),
+            None => None,
+        }
+    } else {
+        None
+    };
+    match options {
+        Some(o) => if ahead(t, i, o) {
+            match find_body(t, o, o > i + 1) {
+                Some(e) => if ahead(t, i, e) {
+                    find_project(t, e)
+                } else {
+                    None
+                },
+                None => None,
+            }
+        } else {
+            None
+        },
+        None => None,
+    }
+}
+
 // ---- The tables and columns of a search
 /// `search_table: qualified_table | table_run | NAME`. A scope's table is one
 /// with its `.`: `database("d").T`.
@@ -310,12 +503,5 @@ pub open spec fn externaldata_(t: Seq<Tok>, i: int) -> Option<int>
         None => None,
     }
 }
-
-// ---- Not stated yet (#5185)
-/// `search`, at the start of a query and after a pipe.
-pub uninterp spec fn search_(t: Seq<Tok>, i: int) -> Option<int>;
-
-/// `find`, at the start of a query and after a pipe.
-pub uninterp spec fn find_(t: Seq<Tok>, i: int) -> Option<int>;
 
 } // verus!
