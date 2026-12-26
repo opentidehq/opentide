@@ -2080,6 +2080,33 @@ mod tests {
         }
     }
 
+    /// The seeds named for exclusions (#5470) draw the questions about them,
+    /// in a workspace that has the rule, an `exclusions.toml` over it and a
+    /// platform on, for a push client and a pull one.
+    #[test]
+    fn the_exclusion_seeds_ask_about_a_rule_with_shared_entries() {
+        for target in ["session", "message_session"] {
+            for (name, pull) in [("push", false), ("pull", true)] {
+                let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("seeds")
+                    .join(target)
+                    .join(format!("exclusions-workspace-{name}"));
+                let plan = plan_of(&std::fs::read(path).expect("a seed"));
+                assert_eq!((plan.workspace, plan.init.pull), (true, pull), "{name}");
+                assert!(matches!(plan.ops.first(), Some(Op::Exclusions { .. })));
+                let written = |end: &str| plan.exclusions.iter().any(|(path, _)| path == end);
+                assert!(written(SHARED), "{:?}", plan.exclusions);
+                assert!(
+                    plan.exclusions
+                        .iter()
+                        .any(|(path, _)| path.contains("/platforms/"))
+                );
+                let rule = plan.disk[0].as_deref().expect("the rule");
+                assert!(rule.contains("exclusions"), "{rule}");
+            }
+        }
+    }
+
     fn views(code: &str) -> Views {
         let finding = json!({ "code": code, "range": { "start": { "line": 3 } } });
         (
