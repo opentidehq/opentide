@@ -73,7 +73,7 @@ pub use check::near_miss;
 pub use cst::{debug_parse, tree_fields, tree_has_error};
 #[doc(hidden)]
 pub use highlight::highlight_captures;
-pub use loader::{check_position_names, occurs_delimited};
+pub use loader::{Lists, check_position_names, occurs_delimited};
 
 use opentide_core::text::cut;
 
@@ -753,9 +753,12 @@ pub fn debug_roundtrip(source: &str) -> (String, Vec<opentide_parse::SyntaxError
 #[doc(hidden)]
 pub const MAX_DEPTH: u32 = cst::MAX_DEPTH;
 
-/// The name a tuning's fragment is read after ([`condition`]).
-pub const TUNED_RULE: &str = loader::TUNED;
+vstd::prelude::verus! {
 
+/// The name a tuning's fragment is read after ([`condition`]).
+pub const TUNED_RULE: &str = "tuned_rule_condition";
+
+} // verus!
 /// The condition `source` as libsinsp's parser reads it, with the place of each
 /// part, or its refusal. What `opentide-lower` makes a module from.
 ///
@@ -775,6 +778,39 @@ pub fn condition(source: &str) -> Result<(expr::Expr, usize), expr::ParseError> 
         .is_some_and(|file| file.append_fragment().is_some());
     let shift = if fragment { TUNED_RULE.len() + 1 } else { 0 };
     lower::lower(&parsed, source).map(|expr| (expr, shift))
+}
+
+/// The condition Falco compiles for `source` with these lists: it puts each
+/// list's items in place of its name, as text, and parses that
+/// ([`condition`]). Every place, a refusal's too, is in `source`: what an
+/// expansion wrote has the place of the name it replaced.
+///
+/// # Errors
+///
+/// When libsinsp would not read the expanded text. And where the lists take it
+/// past what opentide expands, which Falco does not limit: a text longer than
+/// 8 MiB, more than 256 MiB of text written over all the lists replaced in it,
+/// or a list whose items come to more than 8 MiB.
+// unproved(no-decision): `condition_reading` without the names
+pub fn condition_with(
+    source: &str,
+    lists: &Lists,
+) -> Result<(expr::Expr, usize), expr::ParseError> {
+    loader::condition_reading(source, lists).map(|(expr, shift, _)| (expr, shift))
+}
+
+/// [`condition_with`], with the names of the lists it read: those whose names
+/// the text has, and those whose items they take.
+///
+/// # Errors
+///
+/// As [`condition_with`], with its limits: 8 MiB of expanded text, 256 MiB
+/// written over the lists replaced, 8 MiB of items in one list.
+pub fn condition_and_lists(
+    source: &str,
+    lists: &Lists,
+) -> Result<(expr::Expr, usize, Vec<String>), expr::ParseError> {
+    loader::condition_reading(source, lists)
 }
 
 /// libsinsp's AST of `source` read off its tree, as the analysis reads it,

@@ -318,7 +318,7 @@ impl Input {
                 let (name, body) = named(part);
                 let list = body.strip_prefix('[').and_then(|b| b.strip_suffix(']'));
                 if let Some(items) = list {
-                    of.lists.insert(name.to_owned(), words(items));
+                    of.lists.push((name.to_owned(), words(items)));
                 } else {
                     of.macros.insert(name.to_owned(), body.to_owned());
                 }

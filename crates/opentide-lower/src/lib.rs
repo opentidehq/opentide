@@ -12,6 +12,7 @@
 use opentide_spec as _;
 
 pub mod alert;
+pub mod called;
 #[cfg(verus_keep_ghost)]
 pub mod clock;
 pub mod cql;
