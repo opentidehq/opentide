@@ -313,10 +313,19 @@ impl<'q> Making<'_, 'q> {
     // unproved(pending #5247): a hunt's stages come next
     pub(super) fn pipeline(&mut self, hunt: &Hunt, whole: bool) -> (Plan, Known) {
         // One that is inside of too many gives any rows, all of them.
-        if let Start::Unread(Unread { name: "nesting", .. }, _) = hunt.start {
+        if let Start::Unread(
+            Unread {
+                name: "nesting", ..
+            },
+            _,
+        ) = hunt.start
+        {
             let mut known = Known::events();
             known.opaque();
-            return (self.boxed_source("nesting", Why::Unsupported, hunt.at), known);
+            return (
+                self.boxed_source("nesting", Why::Unsupported, hunt.at),
+                known,
+            );
         }
         let (mut plan, mut known) = self.start(&hunt.start);
         let mut i = 0;

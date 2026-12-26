@@ -7,7 +7,7 @@ use opentide_s1ql::hunt::{
     Agg, Branch, Does, Flag, Given, Gives, Group, How, Hunt, Join, Keeps, Key, Lookup, Piece, Set,
     Stage, Start, Top, Whole, Window, Within,
 };
-use opentide_s1ql::reading::{Against, Held, Literal, Part, Says, Sign};
+use opentide_s1ql::reading::{Against, Held, Literal, Part, Says, Sign, What};
 use serde_json::{Map, Value};
 
 use crate::s1ql::{lower_search, search_profile};
@@ -39,6 +39,15 @@ fn column(query: &str, name: &str) -> Part {
         own: false,
     };
     part(query, name, Says::Column(name.to_owned(), held))
+}
+
+/// What a command reads of the whole table, which is a number.
+fn window_column(name: &str) -> Says {
+    let held = Held {
+        what: Some(What::Number),
+        own: false,
+    };
+    Says::Column(name.to_owned(), held)
 }
 
 fn set(name: &str, value: Part) -> Set {
@@ -330,7 +339,7 @@ fn a_lookup_takes_the_columns_of_a_row() {
 #[test]
 fn a_dataset_is_a_table_of_the_tenant() {
     let q = "| dataset 'config://assets' | columns a";
-    let sets = vec![set("a", field(q, "a"))];
+    let sets = vec![set("a", column(q, "a"))];
     let hunt = Hunt {
         at: ByteSpan::new(0, q.len()),
         start: Start::Table(
@@ -411,14 +420,8 @@ fn a_window_is_below_the_command_that_reads_it() {
         "let a = running_sum(x), b = overall_count()",
         Does::Let(
             vec![
-                set(
-                    "a",
-                    part(q, "running_sum(x)", Says::Field("$table0".to_owned())),
-                ),
-                set(
-                    "b",
-                    part(q, "overall_count()", Says::Field("$table1".to_owned())),
-                ),
+                set("a", part(q, "running_sum(x)", window_column("$table0"))),
+                set("b", part(q, "overall_count()", window_column("$table1"))),
             ],
             Vec::new(),
         ),
