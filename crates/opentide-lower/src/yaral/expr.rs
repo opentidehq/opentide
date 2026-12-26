@@ -624,8 +624,9 @@ impl Lowering<'_, '_> {
             }
             body
         };
-        // An empty text that is not the one asked for changes neither: `any`
-        // finds nothing in it, and `all` nothing against it.
+        // Where the path itself is beside a text, an empty one that is not that
+        // text changes neither: `any` finds nothing in it, and `all` nothing
+        // against it.
         if matches!(made.zero, Zero::Text) && asks_for_a_text(expr, all) {
             return Some(over(&levels, body, false));
         }
@@ -709,16 +710,16 @@ fn epoch_seconds(time: Term) -> Term {
 }
 
 /// Whether a quantified test is `any … = "text"` or `all … != "text"`, of a
-/// text that is not empty.
+/// text that is not empty, with the `any` or `all` itself as the other side.
+/// Around the path, a call can make a text of its own from an empty one, such
+/// as `strings.coalesce(any $e.a, "x")`, so the empty list is open there.
 // unproved(pending #5246)
 fn asks_for_a_text(expr: &Part, all: bool) -> bool {
     let Kind::Compare(left, sign, right, _) = &expr.is else {
         return false;
     };
     let wanted = if all { Sign::Ne } else { Sign::Eq };
-    *sign == wanted
-        && [left, right]
-            .into_iter()
-            .filter_map(|side| super::funcs::string_of(side))
-            .any(|text| !text.is_empty())
+    let each = |side: &Part| matches!(side.is, Kind::Each(..));
+    let text = |side: &Part| super::funcs::string_of(side).is_some_and(|t| !t.is_empty());
+    *sign == wanted && (each(left) && text(right) || each(right) && text(left))
 }

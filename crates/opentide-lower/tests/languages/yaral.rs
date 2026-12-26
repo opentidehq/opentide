@@ -387,3 +387,29 @@ fn an_outcome_named_as_another_column_makes_the_query_a_box() {
     let search = module_of("$x = principal.ip outcome: $window_start = 1");
     assert!(!boxes(&search).contains(&"yaral.outcome"), "{search}");
 }
+
+/// Whether a module asks the open value `name`.
+fn asks_open(of: &Value, name: &str) -> bool {
+    having(of, "open")
+        .iter()
+        .any(|o| o.get("id").is_some_and(|id| id == name))
+}
+
+/// What `any` gives on an empty list is open wherever the test can tell. Only
+/// where the side of the comparison is the `any` itself does an empty list
+/// meet a text no more than nothing does.
+#[test]
+fn an_any_inside_a_call_leaves_the_empty_list_open() {
+    let empty = "yaral:empty_list";
+    let bare = module_of(r#"any $e.principal.ip = "x""#);
+    assert!(!asks_open(&bare, empty), "{bare}");
+    for query in [
+        r#"strings.coalesce(any $e.principal.ip, "x") = "x""#,
+        r#"strings.concat(any $e.principal.ip, "a") = "a""#,
+        r#""x" = strings.coalesce(any $e.principal.ip, "x")"#,
+        r#"strings.concat(all $e.principal.ip, "a") != "a""#,
+    ] {
+        let module = module_of(query);
+        assert!(asks_open(&module, empty), "{query}\n{module}");
+    }
+}

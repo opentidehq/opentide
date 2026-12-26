@@ -6754,5 +6754,159 @@
   "ids": [
    "b"
   ]
+ },
+ {
+  "name": "an empty list may be one empty text inside coalesce",
+  "query": "rule r {\n  events:\n    strings.coalesce(any $e.principal.ip, \"x\") = \"x\"\n  condition:\n    $e\n}",
+  "covers": [
+   "operator::any",
+   "function::strings.coalesce"
+  ],
+  "says": "hand",
+  "source": "No page says what `any` gives on an empty list, and inside a call an empty text of its own can meet the test: https://docs.cloud.google.com/chronicle/docs/yara-l/repeated-fields",
+  "events": [
+   {
+    "fields": {
+     "principal.ip": [
+      "10.0.0.1"
+     ]
+    }
+   },
+   {
+    "fields": {}
+   },
+   {
+    "fields": {
+     "principal.ip": [
+      "x"
+     ]
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "yaral:empty_list": 1
+   }
+  },
+  "ids": [
+   "b",
+   "c"
+  ],
+  "quiet": true
+ },
+ {
+  "name": "an empty list may be nothing inside coalesce",
+  "query": "rule r {\n  events:\n    strings.coalesce(any $e.principal.ip, \"x\") = \"x\"\n  condition:\n    $e\n}",
+  "covers": [
+   "operator::any",
+   "function::strings.coalesce"
+  ],
+  "says": "hand",
+  "source": "No page says what `any` gives on an empty list, and inside a call an empty text of its own can meet the test: https://docs.cloud.google.com/chronicle/docs/yara-l/repeated-fields",
+  "events": [
+   {
+    "fields": {
+     "principal.ip": [
+      "10.0.0.1"
+     ]
+    }
+   },
+   {
+    "fields": {}
+   },
+   {
+    "fields": {
+     "principal.ip": [
+      "x"
+     ]
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "yaral:empty_list": 0
+   }
+  },
+  "ids": [
+   "c"
+  ],
+  "quiet": true
+ },
+ {
+  "name": "an empty list may be one empty text inside concat",
+  "query": "rule r {\n  events:\n    strings.concat(any $e.principal.ip, \"a\") = \"a\"\n  condition:\n    $e\n}",
+  "covers": [
+   "operator::any",
+   "function::strings.concat"
+  ],
+  "says": "hand",
+  "source": "No page says what `any` gives on an empty list, and inside a call an empty text of its own can meet the test: https://docs.cloud.google.com/chronicle/docs/yara-l/repeated-fields",
+  "events": [
+   {
+    "fields": {
+     "principal.ip": [
+      "10.0.0.1"
+     ]
+    }
+   },
+   {
+    "fields": {}
+   },
+   {
+    "fields": {
+     "principal.ip": [
+      ""
+     ]
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "yaral:empty_list": 1
+   }
+  },
+  "ids": [
+   "b",
+   "c"
+  ],
+  "quiet": true
+ },
+ {
+  "name": "an empty list may be nothing inside concat",
+  "query": "rule r {\n  events:\n    strings.concat(any $e.principal.ip, \"a\") = \"a\"\n  condition:\n    $e\n}",
+  "covers": [
+   "operator::any",
+   "function::strings.concat"
+  ],
+  "says": "hand",
+  "source": "No page says what `any` gives on an empty list, and inside a call an empty text of its own can meet the test: https://docs.cloud.google.com/chronicle/docs/yara-l/repeated-fields",
+  "events": [
+   {
+    "fields": {
+     "principal.ip": [
+      "10.0.0.1"
+     ]
+    }
+   },
+   {
+    "fields": {}
+   },
+   {
+    "fields": {
+     "principal.ip": [
+      ""
+     ]
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "yaral:empty_list": 0
+   }
+  },
+  "ids": [
+   "c"
+  ],
+  "quiet": true
  }
 ]
