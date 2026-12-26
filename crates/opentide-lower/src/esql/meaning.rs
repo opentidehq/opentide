@@ -11,7 +11,9 @@
 //!
 //! Only ghost code: a normal build has none of it.
 #[cfg(verus_keep_ghost)]
-use opentide_esql::reading::{Argument, Call, Compare, Expr, Like, Pipeline, Says, Sign};
+use opentide_core::ByteSpan;
+#[cfg(verus_keep_ghost)]
+use opentide_esql::reading::{Call, Compare, Expr, Kind, Like, Pipeline, Says, Sign};
 #[cfg(verus_keep_ghost)]
 use opentide_kuery::reading::{Part, Reader};
 #[cfg(verus_keep_ghost)]
@@ -22,6 +24,8 @@ use opentide_semantics::env::Env;
 use opentide_semantics::function::{
     date_diff, date_part, different, extreme, rewritten, sorted, trimmed_start,
 };
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::meaning::visible;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
@@ -133,6 +137,16 @@ pub uninterp spec fn lucene_holds(e: Env, row: Record, text: Text) -> bool;
 
 /// The values that the one column of a subquery has.
 pub uninterp spec fn one_column(e: Env, now: int, of: Pipeline) -> Seq<Value>;
+
+/// What a query's text has at a place.
+pub uninterp spec fn source_at(query: Text, at: ByteSpan) -> Text;
+
+/// What the engine is asked of a part that has no meaning here: a part too deep
+/// to be read, a parameter, a name with a parameter, a text with an escape that
+/// is not read. It is asked by the text the part is written with, of the event.
+pub open spec fn opaque(q: Asked, of: Expr) -> Value {
+    answer(q.env, source_at(q.text, of.at), seq![Value::Map(visible(q.row))])
+}
 
 // Names ----------------------------------------------------------------------------
 /// The name of a column in the module's rows: "`@timestamp` is $time".
@@ -248,12 +262,9 @@ pub open spec fn span_of(of: Expr) -> Option<Span> {
         },
         Says::Call(c) => if (c.name@ == "to_dateperiod"@ || c.name@ == "to_timeduration"@)
             && c.args@.len() == 1 {
-            match c.args@[0] {
-                Argument::Of(x) => match x.says {
-                    Says::Interval(..) => span_literal(x),
-                    Says::Text(Some(s)) => span_text(s@),
-                    _ => None,
-                },
+            match c.args@[0].says {
+                Says::Interval(..) => span_literal(c.args@[0]),
+                Says::Text(Some(s)) => span_text(s@),
                 _ => None,
             }
         } else {
@@ -514,10 +525,7 @@ pub open spec fn type_of(cols: Columns, of: Expr) -> Ty
                 c.args@.len(),
                 |i: int|
                     if 0 <= i < c.args@.len() {
-                        match c.args@[i] {
-                            Argument::Of(x) => type_of(cols, x),
-                            _ => Ty::Unknown,
-                        }
+                        type_of(cols, c.args@[i])
                     } else {
                         Ty::Unknown
                     },
@@ -592,19 +600,13 @@ pub open spec fn single(cols: Columns, of: Expr) -> bool
         Says::Cast(x, _) => single(cols, *x),
         Says::Call(c) => {
             let each = forall|i: int|
-                0 <= i < c.args@.len() ==> match #[trigger] c.args@[i] {
-                    Argument::Of(x) => single(cols, x),
-                    _ => true,
-                };
+                0 <= i < c.args@.len() ==> single(cols, #[trigger] c.args@[i]);
             let name = c.name@;
             if name == "coalesce"@ || name == "case"@ {
                 // Every value that can be given, the conditions aside.
                 forall|i: int|
                     0 <= i < c.args@.len() && (name == "coalesce"@ || i % 2 == 1 || i
-                        == c.args@.len() - 1) ==> match #[trigger] c.args@[i] {
-                        Argument::Of(x) => single(cols, x),
-                        _ => true,
-                    }
+                        == c.args@.len() - 1) ==> single(cols, #[trigger] c.args@[i])
             } else if name == "to_string"@ || name == "to_text"@ || name == "to_version"@ || name
                 == "to_long"@ || name == "to_integer"@ || name == "to_unsigned_long"@ || name
                 == "to_double"@ || name == "to_boolean"@ || name == "to_ip"@ || name
@@ -832,10 +834,15 @@ pub open spec fn compared(
 }
 
 // Letter case ------------------------------------------------------------------------
+/// Whether an argument of a call is a value: neither `*` nor a map of options.
+pub open spec fn is_value_argument(of: Expr) -> bool {
+    !(of.says is Star || of.says is Options)
+}
+
 /// Whether an expression is `TO_LOWER(x)` or `TO_UPPER(x)`.
 pub open spec fn is_casing(of: Expr) -> bool {
     of.says matches Says::Call(c) && (c.name@ == "to_lower"@ || c.name@ == "to_upper"@)
-        && c.args@.len() == 1 && c.args@[0] is Of
+        && c.args@.len() == 1 && is_value_argument(c.args@[0])
 }
 
 /// The column that `TO_LOWER` and `TO_UPPER` are of, and the functions from the
@@ -845,15 +852,12 @@ pub open spec fn cased_column(of: Expr) -> Option<(Seq<Text>, Text)>
 {
     match of.says {
         Says::Call(c) => if is_casing(of) {
-            match c.args@[0] {
-                Argument::Of(x) => match column_name(x) {
-                    Some(name) => Some((seq![c.name@], name)),
-                    None => match cased_column(x) {
-                        Some((functions, name)) => Some((seq![c.name@] + functions, name)),
-                        None => None,
-                    },
+            match column_name(c.args@[0]) {
+                Some(name) => Some((seq![c.name@], name)),
+                None => match cased_column(c.args@[0]) {
+                    Some((functions, name)) => Some((seq![c.name@] + functions, name)),
+                    None => None,
                 },
-                _ => None,
             }
         } else {
             None
@@ -1230,11 +1234,8 @@ pub open spec fn negated(q: Asked, t: Ty, x: Value) -> Value {
 // Functions --------------------------------------------------------------------------
 /// The argument at a place as the query writes it.
 pub open spec fn written(c: Call, i: int) -> Option<Expr> {
-    if 0 <= i < c.args@.len() {
-        match c.args@[i] {
-            Argument::Of(x) => Some(x),
-            _ => None,
-        }
+    if 0 <= i < c.args@.len() && is_value_argument(c.args@[i]) {
+        Some(c.args@[i])
     } else {
         None
     }
@@ -1277,7 +1278,7 @@ pub open spec fn writes_number(c: Call, i: int) -> bool {
 
 /// Whether a call has options.
 pub open spec fn has_options(c: Call) -> bool {
-    exists|i: int| 0 <= i < c.args@.len() && (#[trigger] c.args@[i]) is Options
+    exists|i: int| 0 <= i < c.args@.len() && (#[trigger] c.args@[i]).says is Options
 }
 
 /// The name of the question for a function: its own in upper case.
@@ -2194,10 +2195,7 @@ pub open spec fn uncased(q: Asked, of: Expr) -> Value
 {
     match of.says {
         Says::Call(c) => if is_casing(of) {
-            match c.args@[0] {
-                Argument::Of(x) => uncased(q, x),
-                _ => Value::Missing,
-            }
+            uncased(q, c.args@[0])
         } else {
             value(q, of)
         },
@@ -2218,6 +2216,9 @@ pub open spec fn term_value(q: Asked, of: Expr) -> Value
             Some(span) => span_value(span, written_words(of)),
             None => Value::Missing,
         },
+        Says::Text(None) | Says::Name(None) | Says::Parameter | Says::Deep => opaque(q, of),
+        // `*` and a map of options are given to a box as they are written.
+        Says::Star | Says::Options => Value::Str(source_at(q.text, of.at)),
         Says::List(items) => Value::List(
             Seq::new(
                 items@.len(),
@@ -2262,10 +2263,7 @@ pub open spec fn term_value(q: Asked, of: Expr) -> Value
                 c.args@.len(),
                 |i: int|
                     if 0 <= i < c.args@.len() {
-                        match c.args@[i] {
-                            Argument::Of(x) => value(q, x),
-                            _ => Value::Missing,
-                        }
+                        value(q, c.args@[i])
                     } else {
                         Value::Missing
                     },
@@ -2288,6 +2286,9 @@ pub open spec fn term_value(q: Asked, of: Expr) -> Value
             );
             if c.name@ == "case"@ {
                 case_from(q, of, 0)
+            } else if c.name@.len() > 0 && c.name@[0] == '?' {
+                // The name of the function is a parameter.
+                opaque(q, of)
             } else if is_full_text(c.name@) {
                 full_text(q, c, args)
             } else {
@@ -2342,19 +2343,11 @@ pub open spec fn case_from(q: Asked, of: Expr, i: nat) -> Value
         Says::Call(c) => if i >= c.args@.len() {
             Value::Missing
         } else if i == c.args@.len() - 1 {
-            match c.args@[i as int] {
-                Argument::Of(x) => value(q, x),
-                _ => Value::Missing,
-            }
+            value(q, c.args@[i as int])
+        } else if holds(q, c.args@[i as int]) is True {
+            value(q, c.args@[i as int + 1])
         } else {
-            match (c.args@[i as int], c.args@[i as int + 1]) {
-                (Argument::Of(condition), Argument::Of(then)) => if holds(q, condition) is True {
-                    value(q, then)
-                } else {
-                    case_from(q, of, i + 2)
-                },
-                _ => Value::Missing,
-            }
+            case_from(q, of, i + 2)
         },
         _ => Value::Missing,
     }
@@ -2656,10 +2649,7 @@ pub open spec fn row_free(of: Expr) -> bool
         Says::Chain(first, rest) => row_free(*first) && forall|i: int|
             0 <= i < rest@.len() ==> row_free((#[trigger] rest@[i]).1),
         Says::Call(c) => !is_full_text(c.name@) && !(c.kind is Aggregate) && forall|i: int|
-            0 <= i < c.args@.len() ==> match #[trigger] c.args@[i] {
-                Argument::Of(x) => row_free(x),
-                _ => false,
-            },
+            0 <= i < c.args@.len() ==> row_free(#[trigger] c.args@[i]),
         _ => false,
     }
 }
@@ -2742,7 +2732,7 @@ pub open spec fn null_for_all(q: Asked, of: Expr) -> bool
 /// that is null for all becomes null, and an `OR` with one becomes its other
 /// part: "in WHERE `null AND x` is null whatever x is".
 pub open spec fn filtered(q: Asked, of: Expr) -> Truth
-    decreases of,
+    decreases of, 1nat, 0nat,
 {
     match of.says {
         Says::All(parts) => if contradicted(q, facts(q, of)) {
@@ -2750,37 +2740,12 @@ pub open spec fn filtered(q: Asked, of: Expr) -> Truth
         } else if null_for_all(q, of) {
             Truth::Unknown
         } else {
-            all(
-                Seq::new(
-                    parts@.len(),
-                    |i: int|
-                        if 0 <= i < parts@.len() {
-                            filtered(q, parts@[i])
-                        } else {
-                            Truth::Unknown
-                        },
-                ),
-            )
+            all(filtered_parts(q, of, parts@.len()))
         },
         Says::Any(parts) => if null_for_all(q, of) {
             Truth::Unknown
         } else {
-            // A part that is null for all is gone, which `False` is to an `OR`.
-            any(
-                Seq::new(
-                    parts@.len(),
-                    |i: int|
-                        if 0 <= i < parts@.len() && !null_for_all(q, parts@[i]) {
-                            if one_of_several(parts@, i) {
-                                computed_equals(q, parts@[i])
-                            } else {
-                                filtered(q, parts@[i])
-                            }
-                        } else {
-                            Truth::False
-                        },
-                ),
-            )
+            any(filtered_parts(q, of, parts@.len()))
         },
         Says::Not(x) => if x.says is All || x.says is Any {
             not(filtered(q, *x))
@@ -2788,6 +2753,36 @@ pub open spec fn filtered(q: Asked, of: Expr) -> Truth
             holds(q, of)
         },
         _ => holds(q, of),
+    }
+}
+
+/// What the first `n` parts of an `AND` or an `OR` give in a `WHERE`. A part of an
+/// `OR` that is null for all is gone, which `False` is to an `OR`.
+pub open spec fn filtered_parts(q: Asked, of: Expr, n: nat) -> Seq<Truth>
+    decreases of, 0nat, n,
+{
+    if n == 0 {
+        Seq::empty()
+    } else {
+        filtered_parts(q, of, (n - 1) as nat).push(
+            match of.says {
+                Says::All(parts) => if n <= parts@.len() {
+                    filtered(q, parts@[n - 1])
+                } else {
+                    Truth::Unknown
+                },
+                Says::Any(parts) => if n <= parts@.len() && !null_for_all(q, parts@[n - 1]) {
+                    if one_of_several(parts@, n - 1) {
+                        computed_equals(q, parts@[n - 1])
+                    } else {
+                        filtered(q, parts@[n - 1])
+                    }
+                } else {
+                    Truth::False
+                },
+                _ => Truth::Unknown,
+            },
+        )
     }
 }
 
