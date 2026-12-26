@@ -1,6 +1,10 @@
 //! What a row, or a value of one, is ordered by, in every world and scope
 //! that these are (specs/mir.md, "Keys, order and frames").
 
+#[cfg(verus_keep_ghost)]
+use crate::held::{all_held, are_parts, lemma_each_key, lemma_order, order_opened};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::part::{key_terms, order_terms as ordering_parts};
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
@@ -27,7 +31,7 @@ use crate::module::{Choice, OrderKey};
 use crate::option::word;
 use crate::scope::{Here, Scope};
 #[cfg(verus_keep_ghost)]
-use crate::scope::{scope_is, suits};
+use crate::scope::{lemma_some_world, scope_is, suits};
 use crate::size::hold_place;
 use crate::standing::Way;
 #[cfg(verus_keep_ghost)]
@@ -39,7 +43,7 @@ use crate::value::Value;
 #[cfg(verus_keep_ghost)]
 use crate::value::{value_of, values_of};
 #[cfg(verus_keep_ghost)]
-use crate::view::{open_ordering_of, order_of, ordering_of, term_of};
+use crate::view::{module_of, open_ordering_of, order_of, ordering_of, term_of};
 
 verus! {
 
@@ -115,6 +119,8 @@ proof fn lemma_place_of(f: World, order: Seq<means::OrderKey>, s: Sees)
 
 /// The values of an order's terms.
 #[verus_spec(r =>
+    requires
+        all_held(*w, key_terms(order_of(*order))),
     ensures
         all_give(*w, at, of_terms(order_terms(order_of(*order))), order@.len(), to_values(r)),
         r matches Ok(r) ==> r@.len() == order@.len(),
@@ -130,6 +136,7 @@ fn order_values(w: &Here<'_>, order: &Vec<OrderKey>, at: Scope<'_>) -> Result<Ve
     }
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
+            all_held(*w, key_terms(order_of(*order))),
             i <= order@.len(),
             out@.len() == i,
             each_one == of_terms(order_terms(order_of(*order))),
@@ -137,6 +144,7 @@ fn order_values(w: &Here<'_>, order: &Vec<OrderKey>, at: Scope<'_>) -> Result<Ve
         decreases order@.len() - i,
     ))]
     while i < order.len() {
+        proof! { broadcast use lemma_each_key; }
         let made = term(w, &order[i].by, at);
         proof! {
             assert(order_terms(order_of(*order))[i as int] == term_of(order@[i as int].by));
@@ -203,6 +211,8 @@ proof fn lemma_place_by(w: Here, at: Scope, order: Vec<OrderKey>, r: Result<Vec<
 
 /// The place of what is read here, by an order's keys.
 #[verus_spec(r =>
+    requires
+        all_held(*w, key_terms(order_of(*order))),
     ensures
         forall|f: World, s: Sees| is_here(*w, at, f, s) ==> agrees(
             *w,
@@ -220,11 +230,30 @@ fn place_by(w: &Here<'_>, order: &Vec<OrderKey>, at: Scope<'_>) -> Result<Vec<Va
     Ok(place)
 }
 
+verus! {
+
+/// An order that runs so has as many keys.
+proof fn lemma_as_many(w: Here, order: Choice<Vec<OrderKey>>, keys: Vec<OrderKey>, ways: Seq<Way>)
+    requires
+        all_run(w, ordering_of(order), ways),
+        forall|f: World| #[trigger]
+            suits(w, f) ==> ordering(f, ordering_of(order)) == by(f, order_of(keys)),
+    ensures
+        ways.len() == keys@.len(),
+{
+    reveal(by);
+    let f = lemma_some_world(w);
+    assert(runs(ordering(f, ordering_of(order)), ways));
+}
+
+} // verus!
+
 /// The place of what is read here, by an order: as many values as it has
 /// `ways`.
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
     requires
+        all_held(*w, ordering_parts(ordering_of(*order))),
         all_run(*w, ordering_of(*order), ways@),
     ensures
         forall|f: World, s: Sees| is_here(*w, at, f, s) ==> agrees(
@@ -235,32 +264,40 @@ fn place_by(w: &Here<'_>, order: &Vec<OrderKey>, at: Scope<'_>) -> Result<Vec<Va
         r matches Ok(r) ==> r@.len() == ways@.len(),
     decreases w.left, *order, 0nat,
 )]
+#[cfg_attr(
+    not(verus_keep_ghost),
+    expect(unused_variables, reason = "only the proof reads the ways")
+)]
 pub(crate) fn place(
     w: &Here<'_>,
     order: &Choice<Vec<OrderKey>>,
     ways: &Vec<Way>,
     at: Scope<'_>,
 ) -> Result<Vec<Value>, Ended> {
-    proof! { reveal(ordering); }
-    let r = match order {
-        Choice::Set(order) => place_by(w, order, at),
+    proof! {
+        lemma_order(module_of(*w.module), *order);
+        reveal(ordering);
+    }
+    match order {
+        Choice::Set(keys) => {
+            proof! { lemma_as_many(*w, *order, *keys, ways@); }
+            place_by(w, keys, at)
+        }
         Choice::Open(open) => match &open.candidates {
             Some(of) => {
                 let nth = w.env.nth(&open.id, of.len())?;
+                proof! { lemma_as_many(*w, *order, of@[nth as int], ways@); }
                 place_by(w, &of[nth], at)
             }
             None => Err(Ended::Lacks(Lacks::Order(open.id.clone()))),
         },
-    };
-    match r {
-        // Both read the same keys, so this never happens.
-        Ok(r) if r.len() != ways.len() => Err(Ended::Lacks(Lacks::Module)),
-        r => r,
     }
 }
 
 /// What the first term of an order's keys gives.
 #[verus_spec(r =>
+    requires
+        all_held(*w, key_terms(order_of(*order))),
     ensures
         forall|f: World, s: Sees| is_here(*w, at, f, s) ==> agrees(
             *w,
@@ -277,6 +314,7 @@ fn first_by(w: &Here<'_>, order: &Vec<OrderKey>, at: Scope<'_>) -> Result<Value,
     if order.is_empty() {
         return Ok(Value::Missing);
     }
+    proof! { lemma_each_key(module_of(*w.module), *order, 0); }
     let r = term(w, &order[0].by, at);
     proof! { assert(order_of(*order)[0].by == term_of(order@[0].by)); }
     r
@@ -285,6 +323,8 @@ fn first_by(w: &Here<'_>, order: &Vec<OrderKey>, at: Scope<'_>) -> Result<Value,
 /// What the first term of an order gives.
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
+    requires
+        all_held(*w, ordering_parts(ordering_of(*order))),
     ensures
         forall|f: World, s: Sees| is_here(*w, at, f, s) ==> agrees(
             *w,
@@ -298,7 +338,10 @@ pub(crate) fn first_value(
     order: &Choice<Vec<OrderKey>>,
     at: Scope<'_>,
 ) -> Result<Value, Ended> {
-    proof! { reveal(ordering); }
+    proof! {
+        lemma_order(module_of(*w.module), *order);
+        reveal(ordering);
+    }
     match order {
         Choice::Set(order) => first_by(w, order, at),
         Choice::Open(open) => match &open.candidates {
@@ -315,7 +358,10 @@ pub(crate) fn first_value(
 #[verus_spec(r =>
     ensures
         match r {
-            Ok(r) => forall|f: World| #[trigger] suits(*w, f) ==> runs(by(f, order_of(*order)), r@),
+            Ok(r) => r@.len() == order@.len() && forall|f: World| #[trigger] suits(*w, f) ==> runs(
+                by(f, order_of(*order)),
+                r@,
+            ),
             Err(Ended::Lacks(what)) => lacking(*w.env, what),
             Err(_) => false,
         },
@@ -359,6 +405,10 @@ pub(crate) fn ways_by(w: &Here<'_>, order: &Vec<OrderKey>) -> Result<Vec<Way>, E
             Err(Ended::Lacks(what)) => lacking(*w.env, what),
             Err(_) => false,
         },
+        r matches Ok(r) ==> (order_opened(module_of(*w.module), *order) ==> are_parts(
+            module_of(*w.module),
+            key_terms(order_of(*r)),
+        )),
 )]
 pub(crate) fn written<'a>(
     w: &Here<'_>,

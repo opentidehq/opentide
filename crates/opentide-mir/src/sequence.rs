@@ -1,6 +1,10 @@
 //! `sequence`: "one row per occurrence of the steps" (specs/mir.md,
 //! "Sequences").
 
+#[cfg(verus_keep_ghost)]
+use crate::held::{all_held, lemma_plan, lemma_step_opened};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::part::{plan, some_steps};
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
@@ -52,9 +56,9 @@ use crate::plans::table;
 use crate::plans::{is_table, tables_of, to_tables};
 #[cfg(verus_keep_ghost)]
 use crate::rows::to_table;
-#[cfg(verus_keep_ghost)]
-use crate::scope::suits;
 use crate::scope::{Here, Scope};
+#[cfg(verus_keep_ghost)]
+use crate::scope::{lemma_some_world, suits};
 use crate::size::hold_found;
 use crate::standing::Way;
 use crate::table::Line;
@@ -67,7 +71,7 @@ use crate::turns::{self, broken, read_once};
 #[cfg(verus_keep_ghost)]
 use crate::turns::{all_entries, entry_order, turn_order};
 #[cfg(verus_keep_ghost)]
-use crate::view::{ordering_of, plan_of, step_of, steps_of, until_of};
+use crate::view::{module_of, ordering_of, plan_of, step_of, steps_of, until_of};
 #[cfg(verus_keep_ghost)]
 use crate::waiting::output_of;
 use crate::waiting::pending;
@@ -164,6 +168,8 @@ proof fn lemma_steps(steps: Vec<Step>, f: World, s: Sees)
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
     requires
+        all_held(*w, some_steps(steps_of(*steps))),
+        all_held(*w, plan(plan_of(*p))),
         p matches Plan::Sequence { steps: own, .. } && *own == *steps,
     ensures
         all_give(*w, at, of_inputs(steps@), steps@.len(), to_tables(r)),
@@ -189,6 +195,8 @@ fn step_tables(
     }
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
+            all_held(*w, some_steps(steps_of(*steps))),
+            all_held(*w, plan(plan_of(*p))),
             i <= steps@.len(),
             out@.len() == i,
             p matches Plan::Sequence { steps: own, .. } && *own == *steps,
@@ -197,6 +205,7 @@ fn step_tables(
         decreases steps@.len() - i,
     ))]
     while i < steps.len() {
+        proof! { lemma_step_opened(module_of(*w.module), *steps, i as int); }
         let made = table(w, &steps[i].input, at);
         proof! {
             assert forall|f: World, s: Sees| is_here(*w, at, f, s) implies agrees(
@@ -279,7 +288,12 @@ spec fn until_entered(
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
     requires
-        p matches Plan::Sequence { order, .. } && all_run(*w, ordering_of(*order), ways@),
+        all_held(*w, plan(plan_of(*p))),
+        p matches Plan::Sequence { steps, order, .. } && lines@.len() == steps@.len() && all_run(
+            *w,
+            ordering_of(*order),
+            ways@,
+        ),
     ensures
         all_give(*w, at, of_all_entered(*p, how, lines@), lines@.len(), to_all(r)),
         r matches Ok(r) ==> r@.len() == lines@.len() && tables_placed(r@, ways@.len()),
@@ -305,9 +319,14 @@ fn all_entered(
     }
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
+            all_held(*w, plan(plan_of(*p))),
             i <= lines@.len(),
             out@.len() == i,
-            p matches Plan::Sequence { order, .. } && all_run(*w, ordering_of(*order), ways@),
+            p matches Plan::Sequence { steps, order, .. } && lines@.len() == steps@.len() && all_run(
+                *w,
+                ordering_of(*order),
+                ways@,
+            ),
             each_one == of_all_entered(*p, how, lines@),
             all_give(*w, at, each_one, i as nat, Ok(all_entries(out@))),
             tables_placed(out@, ways@.len()),
@@ -351,6 +370,7 @@ fn all_entered(
         Ghost(many): Ghost<nat>,
     requires
         tables_placed(tables@, many),
+        forall|i: int| 0 <= i < tables@.len() ==> turns::rows_among(one@, (#[trigger] tables@[i])@),
     ensures
         match r {
             Ok(r) => met_steps(r@) == all_entries(tables@) && r@.len() == tables@.len() && forall|
@@ -358,7 +378,7 @@ fn all_entered(
                 k: int,
             | #![trigger r@[i]@[k]]
                 0 <= i < r@.len() && 0 <= k < r@[i]@.len() ==> has_turn(one@, many, r@[i]@[k]),
-            Err(why) => why == Ended::Lacks(Lacks::Module),
+            Err(_) => false,
         },
 )]
 fn all_with_turns<'a>(
@@ -372,6 +392,7 @@ fn all_with_turns<'a>(
             i <= tables@.len(),
             out@.len() == i,
             tables_placed(tables@, many),
+            forall|i: int| 0 <= i < tables@.len() ==> turns::rows_among(one@, (#[trigger] tables@[i])@),
             forall|j: int| 0 <= j < i ==> found_of((#[trigger] out@[j])@) == entries_of(tables@[j]@),
             forall|j: int, k: int| #![trigger out@[j]@[k]]
                 0 <= j < i && 0 <= k < out@[j]@.len() ==> has_turn(one@, many, out@[j]@[k]),
@@ -593,12 +614,52 @@ proof fn lemma_read(
     }
 }
 
+/// What a state machine finds is what is looked for, where that is pending.
+#[verifier::spinoff_prover]
+proof fn lemma_waits(
+    w: Here,
+    h: Hunt,
+    p: Plan,
+    at: Scope,
+    read: Seq<Met>,
+    r: Result<Seq<Found>, Ended>,
+)
+    requires
+        is_ready(w, h, p),
+        found_of(read) == sorted(
+            formal::once_by_key(crate::hunt::steps_of(h.tables@).flatten()),
+            turn_order(turns_of(h.broken@)),
+        ),
+        forall|f: World, s: Sees|
+            suits(w, f) ==> (#[trigger] search(h, p, f, s)).seq.pick is Pending,
+        forall|f: World, s: Sees|
+            is_here(w, at, f, s) ==> agrees(
+                w,
+                r,
+                output_of(#[trigger] formal::pending(search(h, p, f, s), found_of(read))),
+            ),
+    ensures
+        forall|f: World, s: Sees| #[trigger]
+            is_here(w, at, f, s) ==> agrees(w, r, looked(f.env, search(h, p, f, s.part(3)), s)),
+{
+    assert forall|f: World, s: Sees| #[trigger] is_here(w, at, f, s) implies agrees(
+        w,
+        r,
+        looked(f.env, search(h, p, f, s.part(3)), s),
+    ) by {
+        assert(is_here(w, at, f, s.part(3)));
+        let x = search(h, p, f, s.part(3));
+        assert(agrees(w, r, output_of(formal::pending(x, found_of(read)))));
+    }
+}
+
 } // verus!
 
 /// The occurrences that are output.
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
     requires
+        all_held(*w, plan(plan_of(*p))),
         is_ready(*w, *h, *p),
         forall|f: World, s: Sees| suits(*w, f) ==> (#[trigger] search(*h, *p, f, s)).seq.pick == pick,
     ensures
@@ -620,17 +681,7 @@ fn look<'a>(
     if matches!(pick, PickKind::Pending) {
         let read = read_once(h)?;
         let r = pending(w, h, p, &read, at);
-        proof! {
-            assert forall|f: World, s: Sees| #[trigger] is_here(*w, at, f, s) implies agrees(
-                *w,
-                to_founds(r),
-                looked(f.env, search(*h, *p, f, s.part(3)), s),
-            ) by {
-                assert(is_here(*w, at, f, s.part(3)));
-                let x = search(*h, *p, f, s.part(3));
-                assert(agrees(*w, to_founds(r), output_of(formal::pending(x, found_of(read@)))));
-            }
-        }
+        proof! { lemma_waits(*w, *h, *p, at, read@, to_founds(r)); }
         return r;
     }
     let none: Vec<Met<'a>> = Vec::new();
@@ -917,6 +968,7 @@ proof fn lemma_is_after(
 /// The same, their rows held before they are made.
 #[verus_spec(r =>
     requires
+        all_held(*w, plan(plan_of(*p))),
         is_ready(*w, *h, *p),
         forall|f: World, s: Sees| suits(*w, f) ==> (#[trigger] search(*h, *p, f, s)).seq.pick == pick,
     ensures
@@ -948,6 +1000,7 @@ fn look_and_hold<'a>(
         Ghost(tables): Ghost<Seq<Seq<Entry>>>,
         Ghost(until): Ghost<Seq<Entry>>,
     requires
+        all_held(*w, plan(plan_of(*p))),
         p matches Plan::Sequence { steps, order, .. } && h.lines@.len() == steps@.len() && all_run(
             *w,
             ordering_of(*order),
@@ -993,6 +1046,7 @@ fn hunted(
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
     requires
+        all_held(*w, plan(plan_of(*p))),
         p matches Plan::Sequence { steps, order, .. } && lines@.len() == steps@.len() && all_run(
             *w,
             ordering_of(*order),
@@ -1124,6 +1178,8 @@ spec fn until_if(p: Plan) -> Option<means::Until> {
 /// The rows of `until`; none where there is none.
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
+    requires
+        all_held(*w, plan(plan_of(*p))),
     ensures
         forall|f: World, s: Sees| is_here(*w, at, f, s) ==> agrees(
             *w,
@@ -1133,6 +1189,7 @@ spec fn until_if(p: Plan) -> Option<means::Until> {
     decreases w.left, *p, 0nat,
 )]
 fn until_rows(w: &Here<'_>, p: &Plan, at: Scope<'_>) -> Result<Vec<Line>, Ended> {
+    proof! { lemma_plan(module_of(*w.module), *p); }
     match p {
         Plan::Sequence {
             until: Some(until), ..
@@ -1145,6 +1202,7 @@ fn until_rows(w: &Here<'_>, p: &Plan, at: Scope<'_>) -> Result<Vec<Line>, Ended>
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
     requires
+        all_held(*w, plan(plan_of(*p))),
         p matches Plan::Sequence { steps, order, .. } && lines@.len() == steps@.len() && all_run(
             *w,
             ordering_of(*order),
@@ -1380,6 +1438,7 @@ proof fn lemma_ended(
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
     requires
+        all_held(*w, plan(plan_of(*p))),
         p is Sequence,
     ensures
         is_table(*w, at, plan_of(*p), r),
@@ -1389,6 +1448,7 @@ pub(crate) fn sequence(w: &Here<'_>, p: &Plan, at: Scope<'_>) -> Result<Vec<Line
     let Plan::Sequence { steps, order, .. } = p else {
         return Err(Ended::Lacks(Lacks::Module));
     };
+    proof! { lemma_plan(module_of(*w.module), *p); }
     let options = told(w, p)?;
     let ways = ways(w, order)?;
     let one = step_tables(w, p, steps, at);
@@ -1397,6 +1457,14 @@ pub(crate) fn sequence(w: &Here<'_>, p: &Plan, at: Scope<'_>) -> Result<Vec<Line
     match (one, two) {
         (Ok(lines), Ok(last)) => {
             if options.limits.len() != lines.len() || options.times.len() != lines.len() {
+                proof! {
+                    let f = lemma_some_world(*w);
+                    assert(suits(*w, f));
+                    let q = sequence_over(lines@, last@, *p, f);
+                    reveal(is_told);
+                    assert(has_told(q, *p, options));
+                    assert(q.steps.len() == steps@.len());
+                }
                 return Err(Ended::Lacks(Lacks::Module));
             }
             let r = from_tables(w, p, options, &ways, &lines, &last, at);

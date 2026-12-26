@@ -12553,9 +12553,7 @@ kql_parse_error error 0:16-0:30 KQL syntax error: expected a name
 63..64 punctuation.bracket
 64..74 string
 74..75 punctuation.bracket
-76..77 punctuation.bracket
-77..91 string
-91..92 punctuation.bracket
+76..92 variable
 92..93 punctuation.delimiter
 94..103 function.builtin
 103..104 punctuation.bracket
@@ -14570,9 +14568,7 @@ kql_parse_error error 2:32-2:37 KQL syntax error: expected `on`
 61..65 keyword
 65..66 operator
 66..71 keyword
-72..73 punctuation.bracket
-73..82 string
-82..83 punctuation.bracket
+72..83 variable
 90..95 variable
 96..98 operator
 99..106 property

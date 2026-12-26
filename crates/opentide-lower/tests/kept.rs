@@ -249,6 +249,18 @@ fn an_argument_that_the_answer_does_not_depend_on_is_said() {
             "tostring(NOT b=1)",
             "a negative length gives null, whatever the text is",
         ),
+        (
+            "cql",
+            "x := beta:param(zzq)",
+            "zzq",
+            "the value of a parameter is open, whatever it is called",
+        ),
+        (
+            "cql",
+            "beta:param(zzq, as=a)",
+            "zzq",
+            "the value of a parameter is open, whatever it is called",
+        ),
     ];
     for (language, query, argument, because) in queries {
         let lowered = lower(language, query);
@@ -332,5 +344,41 @@ fn a_call_with_an_argument_too_many_is_a_box() {
             "{query}: {module}"
         );
         assert!(module.contains(r#""field":"b""#), "{query}: {module}");
+    }
+}
+
+/// `as` names the column a CQL stage writes, and a value has none: a call that
+/// gives one where its value is read is a box. `now(zzq)` is `now(as=zzq)`.
+/// Before, the value was read without it.
+#[test]
+fn a_cql_value_with_a_name_for_a_column_is_a_box() {
+    for (query, name) in [
+        ("x := now(zzq)", "now"),
+        ("x := start(zzq)", "start"),
+        ("x := end(zzq)", "end"),
+        ("test(now(zzq) > 0)", "now"),
+        ("y := now(zzq) - 1", "now"),
+        ("x := now(as=zzq)", "now"),
+        ("x := lower(a, as=zzq)", "lower"),
+        ("x := if(a == 1, then=b, else=c, as=zzq)", "if"),
+        ("x := coalesce([a, b], as=zzq)", "coalesce"),
+        ("test(length(a, as=zzq) > 1)", "length"),
+        ("test(time:hour(as=zzq) == 1)", "time:hour"),
+    ] {
+        let lowered = lower("cql", query);
+        assert_eq!(lowered.gave_up, None, "{query}");
+        assert_eq!(lowered.left_out, [], "{query}");
+        let module = lowered.module.write();
+        assert!(
+            module.contains(&format!(r#""box":"{name}""#)),
+            "{query}: {module}"
+        );
+        assert!(module.contains("zzq"), "{query}: {module}");
+    }
+    // A stage has that column.
+    for query in ["now(zzq)", "start(zzq)", "end(zzq)"] {
+        let module = lower("cql", query).module.write();
+        assert!(!module.contains(r#""box""#), "{query}: {module}");
+        assert!(module.contains(r#"["zzq","#), "{query}: {module}");
     }
 }

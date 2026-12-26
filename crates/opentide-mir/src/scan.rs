@@ -1,6 +1,10 @@
 //! `scan`: "for each partition, rows in `order` update a state that starts at
 //! `state`" (specs/mir.md, "Plans").
 
+#[cfg(verus_keep_ghost)]
+use crate::held::{all_held, lemma_plan};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::part::plan;
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
@@ -56,7 +60,7 @@ use crate::table::lines_of;
 #[cfg(verus_keep_ghost)]
 use crate::value::record_of;
 #[cfg(verus_keep_ghost)]
-use crate::view::{columns_of, keyed_of, ordering_of, plan_of};
+use crate::view::{columns_of, keyed_of, module_of, ordering_of, plan_of};
 
 verus! {
 
@@ -196,6 +200,7 @@ proof fn lemma_scan(f: World, p: Plan, table: Table, s0: Sees)
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
     requires
+        all_held(*w, plan(plan_of(*p))),
         p matches Plan::Scan { order, .. } && all_run(*w, ordering_of(*order), ways@),
         are_rows(rows@, table@.len() as int),
     ensures
@@ -224,6 +229,7 @@ fn of_partition(
     let Plan::Scan { order, .. } = p else {
         return Err(Ended::Lacks(Lacks::Module));
     };
+    proof! { lemma_plan(module_of(*w.module), *p); }
     let found = rows_ordered(w, order, ways, table, rows, at);
     proof_decl! {
         let ghost given = to_stood(found);
@@ -263,6 +269,7 @@ fn of_partition(
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
     requires
+        all_held(*w, plan(plan_of(*p))),
         p matches Plan::Scan { order, .. } && all_run(*w, ordering_of(*order), how.0@),
         all_within(groups@, table@.len() as int),
     ensures
@@ -301,6 +308,7 @@ fn of_partitions(
     }
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
+            all_held(*w, plan(plan_of(*p))),
             i <= groups@.len(),
             n == groups@.len(),
             *p matches Plan::Scan { order, .. } && all_run(*w, ordering_of(order), how.0@),
@@ -327,6 +335,7 @@ fn of_partitions(
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
     requires
+        all_held(*w, plan(plan_of(*p))),
         p is Scan,
     ensures
         makes(*w, at, scan_node(*p), lines_of(rows@), r),
@@ -342,6 +351,7 @@ fn scan_made(w: &Here<'_>, p: &Plan, rows: &Vec<Line>, at: Scope<'_>) -> Result<
     else {
         return Err(Ended::Lacks(Lacks::Module));
     };
+    proof! { lemma_plan(module_of(*w.module), *p); }
     let how = how_keyed(w, partition)?;
     let ways = ways(w, order)?;
     let found = grouped(w, partition, how, rows, at);
@@ -406,6 +416,7 @@ fn scan_made(w: &Here<'_>, p: &Plan, rows: &Vec<Line>, at: Scope<'_>) -> Result<
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
     requires
+        all_held(*w, plan(plan_of(*p))),
         p is Scan,
     ensures
         is_table(*w, at, plan_of(*p), r),
@@ -415,6 +426,7 @@ pub(crate) fn scan(w: &Here<'_>, p: &Plan, at: Scope<'_>) -> Result<Vec<Line>, E
     let Plan::Scan { input, .. } = p else {
         return Err(Ended::Lacks(Lacks::Module));
     };
+    proof! { lemma_plan(module_of(*w.module), *p); }
     proof! { lemma_scan_node(*w, at, *p); }
     let rows = match table(w, input, at) {
         Ok(rows) => rows,

@@ -6,9 +6,9 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::alert::{self as formal, as_alert, meaning, rows_of, shown_rows, world};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::env::{Ask, Env, Pick, Reply, Site, Table, Tuple};
+use opentide_semantics::env::{Env, Site, Table, Tuple};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::formed::extends;
+use opentide_semantics::formed::{extends, well_formed};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::meaning::World;
 #[cfg(verus_keep_ghost)]
@@ -23,12 +23,14 @@ use crate::budget;
 #[cfg(verus_keep_ghost)]
 use crate::check::named_once;
 use crate::checked::Checked;
+#[cfg(verus_keep_ghost)]
+use crate::checked::is_form;
 use crate::columns::columns;
 #[cfg(verus_keep_ghost)]
 use crate::columns::outside;
 use crate::given::{Ended, Environment, Lacks, Row};
 #[cfg(verus_keep_ghost)]
-use crate::given::{given_of, lacking};
+use crate::given::{given_of, lacking, lemma_some_env};
 use crate::history::history;
 use crate::keyed::map_again;
 use crate::module::{Alert, Module};
@@ -200,39 +202,6 @@ fn shown(rows: &Vec<Line>) -> Vec<AlertRow> {
 
 verus! {
 
-/// An environment that gives what is given, and `missing` or nothing else.
-proof fn lemma_some_env(env: Environment) -> (e: Env)
-    ensures
-        extends(e, given_of(env)),
-{
-    let given = given_of(env);
-    Env {
-        references: |name: Text|
-            if given.references.contains_key(name) {
-                given.references[name]
-            } else {
-                Seq::empty()
-            },
-        opened: |id: Text|
-            if given.opened.contains_key(id) {
-                given.opened[id]
-            } else {
-                Pick { nth: 0, value: Means::Missing }
-            },
-        orders: |id: Text, row: Record| Means::Missing,
-        boxes: |a: Ask|
-            match (given.boxes)(a.call.name, a.args) {
-                Some(v) => Reply::Gives(v),
-                None => Reply::Gives(Means::Missing),
-            },
-        order: match given.order {
-            Some(order) => order,
-            None => |site: Site, n: nat| Seq::new(n, |i: int| i),
-        },
-        estimates: |site: Site, v: Means| v,
-    }
-}
-
 /// One alert, and none.
 proof fn lemma_few(one: formal::Alert)
     ensures
@@ -253,6 +222,7 @@ proof fn lemma_few(one: formal::Alert)
 /// What a query without a rule means: its rows are those of one alert.
 #[verus_spec(r =>
     requires
+        well_formed(module_of(*m)),
         m.alert is None,
         m.plans@.len() == module_of(*m).plans.dom().len(),
         all_started(*t, turns@),
@@ -380,6 +350,7 @@ proof fn lemma_shows(x: Raised, h: formal::Raised, f: World, rule: means::Alert)
 #[verus_spec(r =>
     requires
         module_of(*m).alert == Some(alert_of(*rule)),
+        well_formed(module_of(*m)),
         m.plans@.len() == module_of(*m).plans.dom().len(),
         reads_for(*m, readers@),
         all_started(*t, turns@),
@@ -447,6 +418,7 @@ pub fn evaluate(m: &Checked, t: &Trace, given: &Environment) -> Result<Vec<Raise
     let reads = readers(module);
     proof! {
         lemma_named(named_plans_of(module.plans));
+        reveal(is_form);
     }
     let r = match all_runs(module, given, &reads, t) {
         Err(why) => Err(why),
