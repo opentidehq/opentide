@@ -22,7 +22,8 @@ pub(super) enum After {
     Select(Vec<(String, Term)>),
     /// All columns but these.
     Unselect(Vec<String>),
-    /// The rows sent to a table, with these columns while they are.
+    /// The rows sent to a table, which gets these columns beside theirs. The
+    /// rows after it do not have them.
     Write(String, Vec<(String, Term)>),
     /// A statement of `export` that is no write.
     Export(Boxed),
@@ -103,8 +104,33 @@ impl Lowering<'_, '_> {
             steps.push((After::Keep(1, per, Order::default()), place));
         }
         self.sorted(parts, ctx, &mut steps);
-        for section in &parts.select {
+        // Before `select`, which may leave out what is sent to a table.
+        for statement in &parts.export {
+            self.session.stage(statement.at);
+            let write = self.exported(statement, ctx);
+            steps.push((write, self.session.place(statement.at)));
+        }
+        self.columns(parts, ctx, &mut steps);
+        self.options(parts, &mut steps);
+        steps
+    }
+
+    /// `select` and `unselect`.
+    // unproved(pending #5246)
+    fn columns(&mut self, parts: &Query, ctx: Ctx, steps: &mut Vec<(After, ByteSpan)>) {
+        for section in parts.select.iter().chain(&parts.unselect) {
             self.session.stage(section.at);
+            if self.staged {
+                self.session.leave_out(
+                    section.at,
+                    "what a stage shows changes no row and no variable of it",
+                );
+            }
+        }
+        if self.staged {
+            return;
+        }
+        for section in &parts.select {
             let mut set: Vec<(String, Term)> = Vec::new();
             for e in &section.of {
                 let (name, value) = self.shown(e, ctx);
@@ -116,25 +142,53 @@ impl Lowering<'_, '_> {
             steps.push((After::Select(set), self.session.place(section.at)));
         }
         for section in &parts.unselect {
-            self.session.stage(section.at);
-            // Of a map and of a repeated field it leaves out the whole, too.
-            let whole = |l: &mut Self, e| l.container(e).filter(|_| ctx == Ctx::Above);
             let mut names = Vec::new();
             for e in &section.of {
-                names.push(match whole(self, e) {
-                    Some((_, path)) => fields::written(&path.steps),
-                    None => self.column_name(e),
-                });
+                let whole = self.container(e).or_else(|| self.locate(e));
+                match whole.filter(|_| ctx == Ctx::Above) {
+                    Some((input, path)) => names.extend(self.parts_of(input, &path)),
+                    None => names.push(self.column_name(e)),
+                }
             }
             steps.push((After::Unselect(names), self.session.place(section.at)));
         }
-        for statement in &parts.export {
-            self.session.stage(statement.at);
-            let write = self.exported(statement, ctx);
-            steps.push((write, self.session.place(statement.at)));
+    }
+
+    /// The columns of a field: its own, and of a map or a repeated field those
+    /// that a query made of its keys and elements.
+    // unproved(pending #5246)
+    fn parts_of(&self, input: usize, path: &fields::Path) -> Vec<String> {
+        let whole = fields::written(&path.steps);
+        let made = self.inputs.get(input).map(|one| one.columns());
+        let mut names: Vec<String> = made.unwrap_or_default();
+        names.retain(|name| *name != whole && fields::without_places(name) == whole);
+        names.push(whole);
+        names.iter().map(|name| self.carried(input, name)).collect()
+    }
+
+    /// Whether `select` has a column twice: one it writes twice, or one path of
+    /// two events, which would have one name.
+    // unproved(pending #5246)
+    pub(super) fn selects_twice(&mut self, of: &[Part], grouped: bool) -> bool {
+        let mut seen: Vec<(String, String, &str)> = Vec::new();
+        for e in of {
+            let written = self.column_name(e);
+            let shown = match self.container(e).filter(|_| !grouped) {
+                Some((_, path)) => fields::written(&path.steps),
+                None => written.clone(),
+            };
+            let event = match &e.is {
+                Kind::Field(path) => path.of.as_str(),
+                _ => "",
+            };
+            let same =
+                |(w, s, v): &(String, String, &str)| *w == written || (*s == shown && *v != event);
+            if seen.iter().any(same) {
+                return true;
+            }
+            seen.push((written, shown, event));
         }
-        self.options(parts, &mut steps);
-        steps
+        false
     }
 
     /// `order` and `limit`.

@@ -118,6 +118,8 @@ pub(super) struct Lowering<'a, 'q> {
     rows: bool,
     /// The names `match` groups by.
     keys: BTreeSet<String>,
+    /// Whether it is a named stage, whose rows a later one reads.
+    staged: bool,
     /// The fields `match` groups by.
     matched: Vec<Matched>,
     /// The aggregates of the outcome being lowered, when it has any.
@@ -151,6 +153,7 @@ impl<'a, 'q> Lowering<'a, 'q> {
             setup: Vec::new(),
             rows: false,
             keys: BTreeSet::new(),
+            staged: false,
             matched: Vec::new(),
             aggregating: None,
             made: 0,
@@ -265,6 +268,7 @@ pub fn lower(query: &str) -> Result<Lowered, Refused> {
         ([], Some(search)) => {
             for (name, parts) in &search.stages {
                 let mut lowering = Lowering::new(&mut session, true, &stages);
+                lowering.staged = true;
                 let (plan, made) = query::assemble(&mut lowering, parts);
                 let at = parts.at;
                 session.stage(at);

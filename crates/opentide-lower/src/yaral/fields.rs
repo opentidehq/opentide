@@ -222,6 +222,18 @@ pub(super) fn written(steps: &[Step]) -> String {
     out
 }
 
+/// A column's name up to its first key, without the places in it: the path of
+/// the map or the repeated field that it is a part of.
+pub(super) fn without_places(name: &str) -> String {
+    let path = name.split("[\"").next().unwrap_or_default();
+    let mut names = path.split('[');
+    let mut out = names.next().unwrap_or_default().to_owned();
+    for rest in names {
+        out.push_str(rest.split_once(']').map_or("", |(_, after)| after));
+    }
+    out
+}
+
 fn call(name: &str, args: Vec<Term>) -> Term {
     Term::call(name, args)
 }

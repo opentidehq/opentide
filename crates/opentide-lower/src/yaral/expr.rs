@@ -445,18 +445,27 @@ impl Lowering<'_, '_> {
 
     /// The column `name` of an input, where `ctx` reads it from.
     pub(super) fn named(&self, input: usize, name: &str, ctx: Ctx) -> Term {
-        let multi = self.inputs.len() > 1;
-        let prefixed = match self.inputs.get(input) {
-            Some(one) if multi && !matches!(ctx, Ctx::Below(_)) && !name.starts_with("$ph.") => {
-                format!("{}.{name}", one.shown)
-            }
-            _ => name.to_owned(),
+        let prefixed = match ctx {
+            Ctx::Below(_) => name.to_owned(),
+            _ => self.carried(input, name),
         };
         let side = match ctx {
             Ctx::Where { right } => Some(if input == right { "right" } else { "left" }),
             _ => None,
         };
         Term::field(&prefixed, side)
+    }
+
+    /// What the column `name` of an input is named above the join, if there is
+    /// one.
+    // unproved(pending #5246)
+    pub(super) fn carried(&self, input: usize, name: &str) -> String {
+        match self.inputs.get(input) {
+            Some(one) if self.inputs.len() > 1 && !name.starts_with("$ph.") => {
+                format!("{}.{name}", one.shown)
+            }
+            _ => name.to_owned(),
+        }
     }
 
     // unproved(pending #5246)

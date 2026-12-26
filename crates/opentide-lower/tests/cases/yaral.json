@@ -9051,5 +9051,397 @@
    }
   ],
   "quiet": true
+ },
+ {
+  "name": "select of a map's key and its value's type shows the map",
+  "query": "principal.hostname = \"h\"\nselect:\n  additional.fields[\"k\"].string_value",
+  "covers": [
+   "section::select"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/investigation/udm-search",
+  "events": [
+   {
+    "fields": {
+     "principal.hostname": "h",
+     "additional.fields": {
+      "k": "1",
+      "j": "2"
+     }
+    }
+   }
+  ],
+  "rows": [
+   {
+    "additional.fields": {
+     "k": "1",
+     "j": "2"
+    }
+   }
+  ],
+  "quiet": true
+ },
+ {
+  "name": "unselect of a map's key leaves out the key that was tested",
+  "query": "principal.hostname = \"h\"\nadditional.fields[\"k\"] = \"1\"\nunselect:\n  additional.fields[\"k\"]",
+  "covers": [
+   "section::unselect"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/investigation/udm-search",
+  "events": [
+   {
+    "fields": {
+     "principal.hostname": "h",
+     "additional.fields": {
+      "k": "1"
+     }
+    }
+   }
+  ],
+  "rows": [
+   {
+    "principal.hostname": "h"
+   }
+  ],
+  "quiet": true
+ },
+ {
+  "name": "unselect of one key leaves out another that was tested",
+  "query": "principal.hostname = \"h\"\nadditional.fields[\"j\"] = \"1\"\nunselect:\n  additional.fields[\"k\"]",
+  "covers": [
+   "section::unselect"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/investigation/udm-search",
+  "events": [
+   {
+    "fields": {
+     "principal.hostname": "h",
+     "additional.fields": {
+      "j": "1"
+     }
+    }
+   }
+  ],
+  "rows": [
+   {
+    "principal.hostname": "h"
+   }
+  ],
+  "quiet": true
+ },
+ {
+  "name": "unselect of a place leaves out the element that was tested",
+  "query": "principal.hostname = \"h\"\nprincipal.ip[0] = \"1\"\nunselect:\n  principal.ip[0]",
+  "covers": [
+   "section::unselect"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/investigation/udm-search",
+  "events": [
+   {
+    "fields": {
+     "principal.hostname": "h",
+     "principal.ip": [
+      "1"
+     ]
+    }
+   }
+  ],
+  "rows": [
+   {
+    "principal.hostname": "h"
+   }
+  ],
+  "quiet": true
+ },
+ {
+  "name": "select in a stage hides nothing from the next",
+  "query": "stage s {\n  principal.hostname = \"h\"\n  match:\n    principal.port\n  outcome:\n    $n = count(metadata.id)\n  select:\n    principal.port\n}\n$s.n > 0\nselect:\n  $s.n",
+  "covers": [
+   "section::select",
+   "section::stage"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/investigation/select-unselect",
+  "events": [
+   {
+    "fields": {
+     "principal.hostname": "h",
+     "principal.port": 1,
+     "metadata.id": "1"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "n": 1
+   }
+  ],
+  "quiet": true
+ },
+ {
+  "name": "unselect in a stage hides nothing from the next",
+  "query": "stage s {\n  principal.hostname = \"h\"\n  match:\n    principal.port\n  outcome:\n    $n = count(metadata.id)\n  unselect:\n    $n\n}\n$s.n > 0\nselect:\n  $s.n",
+  "covers": [
+   "section::unselect",
+   "section::stage"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/investigation/select-unselect",
+  "events": [
+   {
+    "fields": {
+     "principal.hostname": "h",
+     "principal.port": 1,
+     "metadata.id": "1"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "n": 1
+   }
+  ],
+  "quiet": true
+ },
+ {
+  "name": "a variable of two events that a condition on a third reads",
+  "query": "rule r {\n  events:\n    $a.principal.port = 1\n    $b.principal.port = 2\n    $g.principal.port = 3\n    $x = $g.principal.hostname\n    $x = $b.principal.hostname\n    $a.src.hostname = $b.src.hostname\n    ($x = $a.target.hostname or $b.target.port = 9)\n  match:\n    $x by 5m\n  condition:\n    $a and $b and $g\n}",
+  "covers": [
+   "operator::placeholder"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/events-syntax",
+  "events": [
+   {
+    "fields": {
+     "principal.port": 1,
+     "src.hostname": "s",
+     "target.hostname": "h"
+    }
+   },
+   {
+    "fields": {
+     "principal.port": 2,
+     "src.hostname": "s",
+     "principal.hostname": "h"
+    }
+   },
+   {
+    "fields": {
+     "principal.port": 3,
+     "principal.hostname": "h"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "x": "h",
+    "window_start": "2026-01-01T00:00:00Z",
+    "window_end": "2026-01-01T00:05:00Z"
+   }
+  ],
+  "quiet": true
+ },
+ {
+  "name": "a box in a test of two events reads a field of one",
+  "query": "$e.metadata.event_type = \"A\"\n$f.metadata.event_type = \"B\"\n$e.principal.hostname = $f.principal.hostname\nhash.fingerprint2011($e.principal.application) = $f.principal.port\nselect:\n  $f.principal.port",
+  "covers": [
+   "function::hash.fingerprint2011"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/functions",
+  "events": [
+   {
+    "fields": {
+     "metadata.event_type": "A",
+     "principal.hostname": "h",
+     "principal.application": "x"
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "B",
+     "principal.hostname": "h",
+     "principal.port": 7
+    }
+   }
+  ],
+  "rows": [
+   {
+    "principal.port": 7
+   }
+  ],
+  "environment": {
+   "boxes": {
+    "hash.fingerprint2011": {
+     "cases": [
+      {
+       "args": [
+        "x"
+       ],
+       "gives": 7
+      }
+     ]
+    }
+   }
+  },
+  "quiet": true
+ },
+ {
+  "name": "a box beside a test of the other event reads its field",
+  "query": "$e.metadata.event_type = \"A\"\n$f.metadata.event_type = \"B\"\n$e.principal.hostname = $f.principal.hostname\n(hash.fingerprint2011($e.principal.application) = 7 or $f.principal.port = 9)\nselect:\n  $f.principal.port",
+  "covers": [
+   "function::hash.fingerprint2011"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/functions",
+  "events": [
+   {
+    "fields": {
+     "metadata.event_type": "A",
+     "principal.hostname": "h",
+     "principal.application": "x"
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "B",
+     "principal.hostname": "h",
+     "principal.port": 7
+    }
+   }
+  ],
+  "rows": [
+   {
+    "principal.port": 7
+   }
+  ],
+  "environment": {
+   "boxes": {
+    "hash.fingerprint2011": {
+     "cases": [
+      {
+       "args": [
+        "x"
+       ],
+       "gives": 7
+      }
+     ]
+    }
+   }
+  },
+  "quiet": true
+ },
+ {
+  "name": "a box in order reads its field",
+  "query": "principal.hostname = \"h\"\norder:\n  hash.fingerprint2011(principal.application)\nlimit:\n  1",
+  "covers": [
+   "function::hash.fingerprint2011",
+   "section::order"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/functions",
+  "events": [
+   {
+    "fields": {
+     "principal.hostname": "h",
+     "principal.application": "x"
+    }
+   },
+   {
+    "fields": {
+     "principal.hostname": "h",
+     "principal.application": "y"
+    }
+   }
+  ],
+  "ids": [
+   "b"
+  ],
+  "environment": {
+   "boxes": {
+    "hash.fingerprint2011": {
+     "cases": [
+      {
+       "args": [
+        "x"
+       ],
+       "gives": 7
+      },
+      {
+       "args": [
+        "y"
+       ],
+       "gives": 3
+      }
+     ]
+    }
+   }
+  },
+  "quiet": true
+ },
+ {
+  "name": "a box in dedup reads its field",
+  "query": "principal.hostname = \"h\"\ndedup:\n  hash.fingerprint2011(principal.application)",
+  "covers": [
+   "function::hash.fingerprint2011",
+   "section::dedup"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/functions",
+  "events": [
+   {
+    "fields": {
+     "principal.hostname": "h",
+     "principal.application": "x"
+    }
+   },
+   {
+    "fields": {
+     "principal.hostname": "h",
+     "principal.application": "y"
+    }
+   },
+   {
+    "fields": {
+     "principal.hostname": "h",
+     "principal.application": "z"
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "c"
+  ],
+  "environment": {
+   "boxes": {
+    "hash.fingerprint2011": {
+     "cases": [
+      {
+       "args": [
+        "x"
+       ],
+       "gives": 7
+      },
+      {
+       "args": [
+        "y"
+       ],
+       "gives": 7
+      },
+      {
+       "args": [
+        "z"
+       ],
+       "gives": 8
+      }
+     ]
+    }
+   }
+  },
+  "quiet": true
  }
 ]

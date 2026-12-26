@@ -350,6 +350,86 @@ fn a_write_in_parentheses_is_a_box() {
     let wrapped = module_of("$x = $e.a\nexport: (%t.write_row(a: $x))");
     assert!(!written(&wrapped));
     assert_eq!(boxes(&wrapped), ["export"]);
+    // It gives a row for each, and does not say that they are the same rows.
+    assert_eq!(having(&wrapped, "box")[0]["rows"], "each");
+}
+
+/// What is written to a table is not less for what the query shows, wherever
+/// the sections stand.
+#[test]
+fn a_write_has_the_columns_that_select_leaves_out() {
+    for query in [
+        "$x = $e.a\nexport: %t.write_row(a: $e.b)\nselect: $e.c",
+        "$x = $e.a\nselect: $e.c\nexport: %t.write_row(a: $e.b)",
+        "$x = $e.a\nexport: %t.write_row(a: $e.b)\nunselect: $e.b",
+    ] {
+        let module = module_of(query);
+        let nodes = having(&module, "node");
+        let write = nodes.iter().find(|o| o["node"] == "write").unwrap();
+        // The column that is sent, read where nothing is left out yet.
+        let input = write["input"].as_object().unwrap();
+        assert_eq!(input["set"][0][0], "%t.a", "{query}: {module}");
+        let before = Value::Object(input.clone()).to_string();
+        assert!(!before.contains("\"drop\""), "{query}: {module}");
+    }
+}
+
+/// `unselect` leaves out the column of the event that it names, not that of
+/// another one.
+#[test]
+fn unselect_leaves_out_the_columns_of_its_event() {
+    let dropped = |of: &str| {
+        let module = module_of(&format!(
+            "$e.principal.hostname = $f.principal.hostname\n$e.principal.ip[0] = \"1\"\n\
+             $f.principal.ip[0] = \"1\"\nunselect: {of}"
+        ));
+        module["plans"]["main"]["drop"].clone()
+    };
+    assert_eq!(
+        dropped("$e.principal.ip[0]"),
+        serde_json::json!(["e.principal.ip[0]", "e.principal.ip"])
+    );
+    assert_eq!(
+        dropped("$f.principal.hostname"),
+        serde_json::json!(["f.principal.hostname"])
+    );
+}
+
+/// Two columns of one name would be one of them, and no page says what several
+/// sections show.
+#[test]
+fn a_column_selected_twice_makes_the_query_a_box() {
+    let two = "$e.principal.hostname = $f.principal.hostname";
+    let twice = "a column selected twice";
+    let several = "several `select` or `unselect` sections";
+    let boxed = [
+        ("select: $e.a, $e.a", twice),
+        ("select: $e.a, $f.a", twice),
+        (
+            r#"select: $e.additional.fields["a"], $f.additional.fields["b"]"#,
+            twice,
+        ),
+        ("select: $e.principal.ip, $f.principal.ip[0]", twice),
+        (
+            r#"select: $e.additional.fields["a"], $e.additional.fields["a"]"#,
+            twice,
+        ),
+        ("select: $e.a\nselect: $e.b", several),
+        ("select: $e.a\nunselect: $e.b", several),
+        ("unselect: $e.a\nunselect: $e.b", several),
+    ];
+    for (rest, why) in boxed {
+        assert_boxed_whole(&format!("{two}\n{rest}"), "yaral.select", why);
+    }
+    for rest in [
+        "select: $e.a, $f.b",
+        "select: $e.principal.ip, $f.target.ip",
+        r#"select: $e.additional.fields["a"], $e.additional.fields["b"]"#,
+        "match: $e.principal.ip, $f.principal.ip by 5m\nselect: $e.principal.ip, $f.principal.ip",
+    ] {
+        let module = module_of(&format!("{two}\n{rest}"));
+        assert_eq!(boxes(&module), [""; 0], "{rest}");
+    }
 }
 
 /// That the whole query is one box, which says why.
@@ -699,7 +779,7 @@ fn a_box_that_is_not_asked_of_all_it_reads_declares_nothing() {
          outcome: $o = {sum} condition: $e }}"
     );
     let grouped = box_in(&query, &sum);
-    let mut asked = vec!["target.port"; 42];
+    let mut asked = vec!["yaral.grouped_field"; 42];
     asked.push(&sum);
     assert_eq!(asked_of(&grouped), asked, "{query}");
     assert_eq!(declared(&grouped), [None; 3], "{query}");
@@ -862,7 +942,9 @@ fn an_any_of_a_test_inside_another_is_a_box() {
         "rule r {{ events: $e.principal.hostname = $h match: $h over 5m \
          outcome: $o = ({inner}) condition: $e }}"
     );
-    assert_eq!(boxes(&module_of(&query)), ["yaral"], "{query}");
+    // What it reads is a field that the group does not have, so a box too.
+    let both = ["yaral", "yaral.grouped_field"];
+    assert_eq!(boxes(&module_of(&query)), both, "{query}");
     box_in(&query, inner);
     // Of an `if` it is only the condition that is a test.
     let query = r#"if($e.d = 1, any $e.principal.ip, "x") = "y""#;
@@ -1162,4 +1244,29 @@ fn a_sort_that_nothing_cuts_reads_no_field() {
     assert_eq!(left_out(&format!("{query}limit:\n")), 0);
     assert_eq!(expands(query), 0);
     assert_eq!(expands(&format!("{query}limit:\n 1\n")), 1);
+}
+
+/// What a stage shows is left out, and said so.
+#[test]
+fn a_stage_says_that_what_it_shows_is_left_out() {
+    let of = |rest: &str| {
+        let query = format!("stage s {{ principal.port = 1 {rest} }}\n$s.principal.port = 1");
+        lower(&query).unwrap().left_out.len()
+    };
+    assert_eq!(of(""), 0);
+    assert_eq!(of("select: principal.port"), 1);
+    assert_eq!(of("unselect: principal.port"), 1);
+}
+
+/// A field without a variable is named by its path, also beside the same path
+/// of a variable.
+#[test]
+fn a_bare_field_beside_one_of_a_variable_keeps_its_name() {
+    let of = "metadata.product_name";
+    let module = module_of(&format!("{of} = $g.graph.{of}\nmatch: {of}, $g.graph.{of}"));
+    let groups = having(&module, "node");
+    let group = groups.iter().find(|o| o["node"] == "group").unwrap();
+    let by = group["keys"].as_array().unwrap();
+    let names: Vec<&str> = by.iter().filter_map(|b| b[0].as_str()).collect();
+    assert_eq!(names, [of, "g.metadata.product_name"], "{module}");
 }

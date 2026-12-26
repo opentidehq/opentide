@@ -622,7 +622,13 @@ impl Lowering<'_, '_> {
 
     /// The box a whole query is, where a part of it says what nothing here has.
     // unproved(pending #5246)
-    fn refused(&self, parts: &Query, events: &Events, window: Option<&Window>) -> Option<Plan> {
+    fn refused(
+        &mut self,
+        parts: &Query,
+        events: &Events,
+        window: Option<&Window>,
+        grouped: bool,
+    ) -> Option<Plan> {
         let pivot = match window.map(|w| &w.kind) {
             Some(WindowKind::After(p) | WindowKind::Before(p)) => Some(*p),
             _ => None,
@@ -648,11 +654,9 @@ impl Lowering<'_, '_> {
             ("yaral.bare_field", "fields with and without a variable")
         } else if parts.matched.len() > 1 {
             ("yaral.match", "several `match` sections")
-        } else if parts
-            .select
-            .iter()
-            .any(|section| twice(section.of.iter().map(|e| self.column_name(e))))
-        {
+        } else if parts.select.len() + parts.unselect.len() > 1 {
+            ("yaral.select", "several `select` or `unselect` sections")
+        } else if (parts.select.iter()).any(|section| self.selects_twice(&section.of, grouped)) {
             ("yaral.select", "a column selected twice")
         } else if twice(parts.outcome.iter().filter_map(assigned)) {
             ("yaral.outcome", "an outcome variable assigned twice")
@@ -699,7 +703,7 @@ impl Lowering<'_, '_> {
     ) -> Plan {
         let at = self.session.place(parts.at);
         let window = rest.window.clone();
-        if let Some(whole) = self.refused(parts, &events, window.as_ref()) {
+        if let Some(whole) = self.refused(parts, &events, window.as_ref(), grouped) {
             return whole.at(at, &[]);
         }
         if self.inputs.len() > INPUTS {

@@ -407,7 +407,7 @@ impl Lowering<'_, '_> {
             self.matched.push(Matched {
                 of: (*of).to_owned(),
                 path: path.clone(),
-                column: if shared {
+                column: if shared && !of.is_empty() {
                     format!("{of}.{path}")
                 } else {
                     path.clone()
