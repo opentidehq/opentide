@@ -16,12 +16,11 @@ use opentide_core::ByteSpan;
 use opentide_eql::reading::{field, span, string_value};
 use opentide_eql::{Catalog, SyntaxKind as K, SyntaxNode};
 
-use super::value::{
-    Literal, Reading, expression, glob, in_both_cases, letters_folded, literally, wild,
-};
+use super::value::{Literal, Reading, expression, glob, literally, wild};
 use crate::esql::value::{Ty, number, stored};
 use crate::form::{Argument, Boxed, Constant, Op, Predicate, Term, Unknown, Why};
 use crate::index::{Order, Val, any_of, equal, in_networks, negated, ordered, pure, test};
+use crate::letters::{in_both_cases, letters_folded};
 use crate::profile::{Given, Lowers};
 use crate::seal::Connective;
 use crate::session::Session;

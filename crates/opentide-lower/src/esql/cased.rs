@@ -10,6 +10,7 @@ use super::condition::negated_if;
 use super::expr::{Lower, Stands, constant, pure};
 use super::value::{Ty, Val};
 use crate::form::{Argument, Boxed, Choice, Constant, Op, Predicate, Term, Why};
+use crate::letters::letters_folded;
 use crate::words::{Case, Dialect, Span, Truth, Wildcards};
 
 /// Why what `TO_LOWER` or `TO_UPPER` reads is left out.
@@ -233,14 +234,16 @@ impl Lower<'_> {
         }
         let read = self.value(read, stands);
         let of = if only.is_ascii() {
-            let op = if regex {
-                let case = Choice::of(Case::Simple);
-                Op::Regex(case, Dialect::Lucene, "s", Span::Whole)
+            let (op, pattern) = if regex {
+                let (case, pattern) = ignoring_case(only);
+                let op = Op::Regex(Choice::of(case), Dialect::Lucene, "s", Span::Whole);
+                (op, pattern)
             } else {
-                Op::Glob(Choice::of(Case::Ascii), Wildcards::StarMark)
+                let op = Op::Glob(Choice::of(Case::Ascii), Wildcards::StarMark);
+                (op, only.clone())
             };
-            let only = constant(Constant::Text(only.clone()), Ty::Text);
-            test(read, op, vec![only])
+            let pattern = constant(Constant::Text(pattern), Ty::Text);
+            test(read, op, vec![pattern])
         } else {
             let name = if regex { "RLIKE" } else { "LIKE" };
             let args = vec![Argument::Of(read.term), Argument::Of(Term::text(only))];
@@ -248,6 +251,16 @@ impl Lower<'_> {
             Predicate::truth(Term::boxed(of))
         };
         Some(if negated { of.negated() } else { of })
+    }
+}
+
+/// How a regular expression is said so that it ignores the case of its letters
+/// as the index does: not that of a range, which it then writes out.
+// unproved(pending #5242)
+fn ignoring_case(pattern: &str) -> (Case, String) {
+    match letters_folded(pattern) {
+        Some(folded) => (Case::Exact, folded),
+        None => (Case::Simple, String::from(pattern)),
     }
 }
 
