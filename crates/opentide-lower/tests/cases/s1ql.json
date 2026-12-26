@@ -2869,5 +2869,606 @@
       }
     },
     "ids": []
-  }
+  },
+ {
+  "name": "field-equals-field-one-is-an-empty-list",
+  "query": "src.process.user = tgt.process.user",
+  "covers": [
+   "operator::field-to-field"
+  ],
+  "says": "hand",
+  "source": "Two fields without a value are equal, whichever of them is an empty list.",
+  "events": [
+   {
+    "fields": {
+     "src.process.user": []
+    }
+   },
+   {
+    "fields": {
+     "tgt.process.user": [
+      "x",
+      null
+     ]
+    }
+   },
+   {
+    "fields": {
+     "tgt.process.user": []
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "c"
+  ]
+ },
+ {
+  "name": "field-differs-from-field-one-is-an-empty-list",
+  "query": "src.process.user != tgt.process.user",
+  "covers": [
+   "operator::field-to-field"
+  ],
+  "says": "hand",
+  "source": "The complement of equality.",
+  "events": [
+   {
+    "fields": {
+     "src.process.user": []
+    }
+   },
+   {
+    "fields": {
+     "tgt.process.user": [
+      "x",
+      null
+     ]
+    }
+   },
+   {
+    "fields": {
+     "tgt.process.user": []
+    }
+   }
+  ],
+  "ids": [
+   "b"
+  ]
+ },
+ {
+  "name": "no-number-divided-by-zero",
+  "query": "custom.a / 0 = 'Infinity'",
+  "covers": [
+   "operator::/"
+  ],
+  "says": "hand",
+  "source": "Arithmetic gives NaN where an operand is no number, also where the divisor is zero.",
+  "events": [
+   {
+    "fields": {
+     "custom.a": 4
+    }
+   },
+   {
+    "fields": {
+     "custom.a": "x"
+    }
+   },
+   {
+    "fields": {
+     "custom.a": true
+    }
+   },
+   {
+    "fields": {}
+   },
+   {
+    "fields": {
+     "custom.a": -9223372036854775808
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "e"
+  ]
+ },
+ {
+  "name": "divided-by-what-is-no-number",
+  "query": "1 / custom.a = 'NaN'",
+  "covers": [
+   "operator::/"
+  ],
+  "says": "hand",
+  "source": "Arithmetic gives NaN where an operand is no number: false is not zero.",
+  "events": [
+   {
+    "fields": {
+     "custom.a": false
+    }
+   },
+   {
+    "fields": {
+     "custom.a": 0
+    }
+   },
+   {
+    "fields": {
+     "custom.a": 2
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a",
+   "d"
+  ]
+ },
+ {
+  "name": "sum-of-a-sum-that-is-no-number",
+  "query": "custom.a + custom.b + 1 = 'NaN'",
+  "covers": [
+   "operator::+"
+  ],
+  "says": "hand",
+  "source": "A sum that is NaN is no text, so what is added to it is not joined.",
+  "events": [
+   {
+    "fields": {}
+   },
+   {
+    "fields": {
+     "custom.a": true
+    }
+   },
+   {
+    "fields": {
+     "custom.a": 1,
+     "custom.b": 2
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "b"
+  ]
+ },
+ {
+  "name": "trim-of-no-characters",
+  "query": "trim(src.process.name, '') = 'a'",
+  "covers": [
+   "scalar::trim"
+  ],
+  "says": "hand",
+  "source": "No page says what an empty set of characters trims: a box.",
+  "events": [
+   {
+    "fields": {
+     "src.process.name": "a"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "environment": {
+   "boxes": {
+    "trim": {
+     "else": false
+    }
+   }
+  },
+  "ids": []
+ },
+ {
+  "name": "remainder-by-zero",
+  "query": "src.process.pid % 0 = 'NaN'",
+  "covers": [
+   "operator::%"
+  ],
+  "says": "hand",
+  "source": "There is no remainder of a division by zero.",
+  "events": [
+   {
+    "fields": {
+     "src.process.pid": 4
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a",
+   "b"
+  ]
+ },
+ {
+  "name": "bool-of-no-number",
+  "query": "bool(number(custom.a))",
+  "covers": [
+   "scalar::bool",
+   "scalar::number"
+  ],
+  "says": "documented",
+  "source": "https://app.scalyr.com/help/power-queries#functions",
+  "events": [
+   {
+    "fields": {
+     "custom.a": "abc"
+    }
+   },
+   {
+    "fields": {
+     "custom.a": "7"
+    }
+   },
+   {
+    "fields": {
+     "custom.a": "0"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a",
+   "b"
+  ]
+ },
+ {
+  "name": "ternary-of-no-number",
+  "query": "(number(custom.a) ? 'y' : 'n') = 'n'",
+  "covers": [
+   "operator::ternary",
+   "scalar::number"
+  ],
+  "says": "documented",
+  "source": "https://github.com/Sentinel-One/ai-siem/blob/f2bad1ab5a88544c4861f7a5da0fc3d11249cf1a/plugins/s1-secops-skills/skills/powerquery/references/syntax-and-operators.md",
+  "events": [
+   {
+    "fields": {
+     "custom.a": "abc"
+    }
+   },
+   {
+    "fields": {
+     "custom.a": "7"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a",
+   "c"
+  ]
+ },
+ {
+  "name": "a-null-adds-nothing",
+  "query": "custom.a + 'x' = 'x'",
+  "covers": [
+   "operator::+"
+  ],
+  "says": "hand",
+  "source": "What a null adds is open: nothing.",
+  "events": [
+   {
+    "fields": {}
+   },
+   {
+    "fields": {
+     "custom.a": "a"
+    }
+   },
+   {
+    "fields": {
+     "custom.a": ""
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "s1ql:null-in-text": 0
+   }
+  },
+  "ids": [
+   "a",
+   "c"
+  ]
+ },
+ {
+  "name": "a-null-adds-the-word",
+  "query": "custom.a + 'x' = 'nullx'",
+  "covers": [
+   "operator::+"
+  ],
+  "says": "hand",
+  "source": "What a null adds is open: the word.",
+  "events": [
+   {
+    "fields": {}
+   },
+   {
+    "fields": {
+     "custom.a": "a"
+    }
+   },
+   {
+    "fields": {
+     "custom.a": "null"
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "s1ql:null-in-text": 1
+   }
+  },
+  "ids": [
+   "a",
+   "c"
+  ]
+ },
+ {
+  "name": "string-of-null",
+  "query": "string(custom.a) != null",
+  "covers": [
+   "scalar::string"
+  ],
+  "says": "hand",
+  "source": "What string gives of a null is open: nothing.",
+  "events": [
+   {
+    "fields": {}
+   },
+   {
+    "fields": {
+     "custom.a": 4
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "s1ql:text-of-null": 0
+   }
+  },
+  "ids": [
+   "b"
+  ]
+ },
+ {
+  "name": "string-of-null-is-the-word",
+  "query": "string(custom.a) = 'null'",
+  "covers": [
+   "scalar::string"
+  ],
+  "says": "hand",
+  "source": "What string gives of a null is open: the word.",
+  "events": [
+   {
+    "fields": {}
+   },
+   {
+    "fields": {
+     "custom.a": 4
+    }
+   },
+   {
+    "fields": {
+     "custom.a": "null"
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "s1ql:text-of-null": 1
+   }
+  },
+  "ids": [
+   "a",
+   "c"
+  ]
+ },
+ {
+  "name": "or-as-a-value",
+  "query": "(custom.a || custom.b) = 'x'",
+  "covers": [
+   "operator::or"
+  ],
+  "says": "documented",
+  "source": "https://github.com/Sentinel-One/ai-siem/blob/f2bad1ab5a88544c4861f7a5da0fc3d11249cf1a/plugins/s1-secops-skills/skills/powerquery/references/syntax-and-operators.md",
+  "events": [
+   {
+    "fields": {
+     "custom.a": "x"
+    }
+   },
+   {
+    "fields": {
+     "custom.b": "x"
+    }
+   },
+   {
+    "fields": {
+     "custom.a": "",
+     "custom.b": "x"
+    }
+   },
+   {
+    "fields": {
+     "custom.a": "y",
+     "custom.b": "x"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a",
+   "b",
+   "c"
+  ]
+ },
+ {
+  "name": "or-as-an-argument",
+  "query": "len(custom.a || custom.b || 'none') = 4",
+  "covers": [
+   "operator::or",
+   "scalar::len"
+  ],
+  "says": "documented",
+  "source": "https://github.com/Sentinel-One/ai-siem/blob/f2bad1ab5a88544c4861f7a5da0fc3d11249cf1a/plugins/s1-secops-skills/skills/powerquery/references/syntax-and-operators.md",
+  "events": [
+   {
+    "fields": {
+     "custom.a": "four"
+    }
+   },
+   {
+    "fields": {
+     "custom.b": "four"
+    }
+   },
+   {
+    "fields": {}
+   },
+   {
+    "fields": {
+     "custom.a": "x",
+     "custom.b": "four"
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "b",
+   "c"
+  ]
+ },
+ {
+  "name": "or-of-a-condition-as-a-value",
+  "query": "((custom.a = 1) || custom.b) = 'x'",
+  "covers": [
+   "operator::or"
+  ],
+  "says": "documented",
+  "source": "https://github.com/Sentinel-One/ai-siem/blob/f2bad1ab5a88544c4861f7a5da0fc3d11249cf1a/plugins/s1-secops-skills/skills/powerquery/references/syntax-and-operators.md",
+  "events": [
+   {
+    "fields": {
+     "custom.a": 2,
+     "custom.b": "x"
+    }
+   },
+   {
+    "fields": {
+     "custom.a": 1,
+     "custom.b": "x"
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "or-as-a-condition-of-a-ternary",
+  "query": "(custom.a || custom.b ? 'y' : 'n') = 'y'",
+  "covers": [
+   "operator::or",
+   "operator::ternary"
+  ],
+  "says": "documented",
+  "source": "https://github.com/Sentinel-One/ai-siem/blob/f2bad1ab5a88544c4861f7a5da0fc3d11249cf1a/plugins/s1-secops-skills/skills/powerquery/references/syntax-and-operators.md",
+  "events": [
+   {
+    "fields": {
+     "custom.a": 1
+    }
+   },
+   {
+    "fields": {
+     "custom.b": 1
+    }
+   },
+   {
+    "fields": {
+     "custom.a": 0
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a",
+   "b"
+  ]
+ },
+ {
+  "name": "where-an-address-is",
+  "query": "geo_ip_country(src.ip.address) = 'RU'",
+  "covers": [
+   "scalar::geo_ip_country"
+  ],
+  "says": "documented",
+  "source": "https://app.scalyr.com/help/power-queries#functions",
+  "events": [
+   {
+    "fields": {
+     "src.ip.address": "192.0.2.1"
+    }
+   },
+   {
+    "fields": {
+     "src.ip.address": "192.0.2.2"
+    }
+   }
+  ],
+  "environment": {
+   "boxes": {
+    "geo_ip_country": {
+     "else": "RU"
+    }
+   }
+  },
+  "ids": [
+   "a",
+   "b"
+  ]
+ },
+ {
+  "name": "a-literal-before-a-field",
+  "query": "'443' = dst.port.number and 80 < dst.port.number",
+  "covers": [
+   "operator::=",
+   "operator::<"
+  ],
+  "says": "hand",
+  "source": "No page gives an operator a side: it is the comparison of the field with the literal.",
+  "events": [
+   {
+    "fields": {
+     "dst.port.number": 443
+    }
+   },
+   {
+    "fields": {
+     "dst.port.number": 80
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ }
 ]

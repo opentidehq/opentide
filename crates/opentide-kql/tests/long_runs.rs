@@ -70,7 +70,7 @@ fn grows_linearly(name: &str, build: impl Fn(usize) -> String) {
 
 #[test]
 fn broken_inputs_are_linear() {
-    let cases: [Case; 15] = [
+    let cases: [Case; 16] = [
         ("unclosed strings", |n| {
             format!("T | extend x = {}", "\"a ".repeat(n))
         }),
@@ -95,6 +95,10 @@ fn broken_inputs_are_linear() {
         }),
         ("open groups", |n| {
             format!("T | where {}x", "(x == 1 and ".repeat(n))
+        }),
+        // One scan tells a table from a value for the whole run (#5185).
+        ("a run of open parentheses", |n| {
+            format!("T | where a in {}", "(".repeat(n))
         }),
         ("dangling operators", |n| {
             format!("T | where {}x", "x == and ".repeat(n))

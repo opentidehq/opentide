@@ -18,11 +18,14 @@ use crate::{Dialect, Finding, ast, check, condition, errors, parser};
 use foldhash::HashMap;
 use opentide_core::{ByteSpan, Severity, codes};
 use opentide_parse::ast::AstNode as _;
+use vstd::prelude::*;
 
 /// How deep lists of maps, or the operators of a condition, are read. No rule comes near it.
 const DEEP: usize = 40;
 
 /// A text and where it is written.
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Word {
     /// The text, without its quotes.
@@ -32,6 +35,8 @@ pub struct Word {
 }
 
 /// The documents of a file, in order.
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 #[derive(Debug, Clone, Default)]
 pub struct File {
     /// The documents that hold something.
@@ -41,6 +46,8 @@ pub struct File {
 }
 
 /// One document.
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 #[derive(Debug, Clone)]
 pub struct Document {
     /// From its first key to the end of its last value.
@@ -58,6 +65,8 @@ pub struct Document {
 }
 
 /// What a document is.
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 #[derive(Debug, Clone)]
 pub enum What {
     /// A detection rule.
@@ -69,6 +78,8 @@ pub enum What {
 }
 
 /// A `logsource`.
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 #[derive(Debug, Clone, Default)]
 pub struct Logsource {
     /// Where the entry is, where there is one.
@@ -84,6 +95,8 @@ pub struct Logsource {
 }
 
 /// What a detection rule searches for.
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 #[derive(Debug, Clone)]
 pub struct Detection {
     /// Its log source.
@@ -97,6 +110,8 @@ pub struct Detection {
 }
 
 /// The conditions of a rule.
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 #[derive(Debug, Clone)]
 pub struct Conditions {
     /// Where the value of `condition` is, where there is one.
@@ -106,6 +121,8 @@ pub struct Conditions {
 }
 
 /// One condition.
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 #[derive(Debug, Clone)]
 pub struct Condition {
     /// Where it is, with its aggregation.
@@ -117,6 +134,8 @@ pub struct Condition {
 }
 
 /// The expression of a condition. A chain of one operator is one, whatever its parentheses.
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Expr {
     /// `or`.
@@ -176,6 +195,8 @@ impl Expr {
 }
 
 /// A search identifier.
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 #[derive(Debug, Clone)]
 pub struct Search {
     /// Its name.
@@ -185,6 +206,8 @@ pub struct Search {
 }
 
 /// What a search identifier, or an item of its list, searches for.
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 #[derive(Debug, Clone)]
 pub enum Of {
     /// A map: every entry.
@@ -210,6 +233,8 @@ impl Of {
 }
 
 /// An entry of a search: `Image|endswith: ['\a.exe', '\b.exe']`.
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 #[derive(Debug, Clone)]
 pub struct Field {
     /// From its key to the end of its value.
@@ -227,6 +252,8 @@ pub struct Field {
 }
 
 /// A value and where it is.
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 #[derive(Debug, Clone, PartialEq)]
 pub struct Value {
     /// The value.
@@ -236,6 +263,8 @@ pub struct Value {
 }
 
 /// A scalar, as YAML 1.1 types it.
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 #[derive(Debug, Clone, PartialEq)]
 pub enum Scalar {
     /// `null`, `~` or nothing.
@@ -254,6 +283,8 @@ pub enum Scalar {
 
 /// What a correlation rule asks for. An attribute that is not there, or has a value it cannot, is
 /// `None`.
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 #[derive(Debug, Clone)]
 pub struct Correlation {
     /// Where the entry is.
@@ -277,6 +308,8 @@ pub struct Correlation {
 }
 
 /// A `timespan`.
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Timespan {
     /// How many.
@@ -288,6 +321,8 @@ pub struct Timespan {
 }
 
 /// A name for a field that differs by rule.
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 #[derive(Debug, Clone)]
 pub struct Alias {
     /// The name.
@@ -297,6 +332,8 @@ pub struct Alias {
 }
 
 /// The `condition` of a correlation.
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 #[derive(Debug, Clone)]
 pub struct Threshold {
     /// Where it is.
@@ -310,6 +347,8 @@ pub struct Threshold {
 }
 
 /// What a filter adds to rules.
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 #[derive(Debug, Clone)]
 pub struct Filter {
     /// Where the entry is.
