@@ -49,7 +49,8 @@ use rows::{
 mod rows;
 
 impl Whole<'_> {
-    /// The field of a rule that a name of the correlation is: an alias, or itself.
+    /// The field of a rule that a name of the correlation is: an alias, or itself. `of` is the
+    /// entry that has the name.
     #[verus_spec(r =>
         with
             Ghost(n): Ghost<int>,
@@ -62,7 +63,13 @@ impl Whole<'_> {
                 None => r is Err,
             },
     )]
-    fn field<'n>(&'n self, rules: &Names<'_>, name: &'n Word, rule: &Word) -> Read<&'n str> {
+    fn field<'n>(
+        &'n self,
+        rules: &Names<'_>,
+        name: &'n Word,
+        rule: &Word,
+        of: &'static str,
+    ) -> Read<&'n str> {
         let aliases = &self.of.aliases;
         let mut i = 0;
         #[cfg_attr(verus_keep_ghost, verus_spec(
@@ -77,17 +84,21 @@ impl Whole<'_> {
         while i < aliases.len() {
             if aliases[i].name.text == name.text {
                 return match entry(rules, &aliases[i].fields, &rule.text) {
-                    Some(field) => named(field),
-                    None => named(&name.text),
+                    Some(field) => named(field, "correlation.aliases"),
+                    // One of the entries can have the other name of a rule that nobody supplied.
+                    None if rules.find(&rule.text).is_none() => {
+                        Err(Not("correlation.aliases", Why::Unresolved))
+                    }
+                    None => named(&name.text, of),
                 };
             }
             i += 1;
         }
-        named(&name.text)
+        named(&name.text, of)
     }
 
     /// The field in the rows of a rule. Those of a correlation have its keys, and those of one that
-    /// counts the event's own fields too.
+    /// counts the event's own fields too. `of` is the entry that has the name.
     #[verus_spec(r =>
         with
             Ghost(n): Ghost<int>,
@@ -99,9 +110,9 @@ impl Whole<'_> {
             r matches Ok(x) ==> forall|w: World|
                 #[trigger] reads_term(w, x, under_row(rules.said(), *self.of, *name, n)),
     )]
-    fn column(&self, rules: &Names<'_>, name: &Word, rule: &Word) -> Read<Term> {
+    fn column(&self, rules: &Names<'_>, name: &Word, rule: &Word, of: &'static str) -> Read<Term> {
         proof_with!(Ghost(n));
-        let field = self.field(rules, name, rule)?;
+        let field = self.field(rules, name, rule, of)?;
         proof_decl! { let ghost said = rules.said(); }
         let Some(inner) = rules.correlation(rule) else {
             let r = Term::field(field, None);
@@ -120,7 +131,7 @@ impl Whole<'_> {
                 proof! { lemma_reads_field(said, *self.of, *name, n, field@, field@, r); }
                 Ok(r)
             }
-            _ => Err(Not("correlation.group-by", Why::Unsupported)),
+            _ => Err(Not(of, Why::Unsupported)),
         }
     }
 
@@ -224,7 +235,7 @@ impl Whole<'_> {
         while i < keys.len() {
             let key = keys[i];
             proof_with!(Ghost(n));
-            let found = self.column(rules, key, rule);
+            let found = self.column(rules, key, rule, "correlation.group-by");
             let of_key = match found {
                 Ok(x) => x,
                 Err(why) => {
@@ -279,7 +290,7 @@ impl Whole<'_> {
         while j < fields.len() {
             let field = fields[j];
             proof_with!(Ghost(n));
-            let found = self.column(rules, field, rule);
+            let found = self.column(rules, field, rule, "correlation.condition.field");
             let of_field = match found {
                 Ok(x) => x,
                 Err(why) => {
@@ -440,15 +451,15 @@ impl Whole<'_> {
     }
 }
 
-/// A field, where it has a name.
+/// A field, where it has a name. `of` is the entry that says it.
 #[verus_spec(r =>
     ensures
         r is Ok <==> field@.len() > 0,
         r matches Ok(found) ==> found@ == field@,
 )]
-fn named(field: &str) -> Read<&str> {
+fn named<'n>(field: &'n str, of: &'static str) -> Read<&'n str> {
     if field.is_empty() {
-        return Err(Not("correlation.group-by", Why::Unresolved));
+        return Err(Not(of, Why::Unresolved));
     }
     Ok(field)
 }

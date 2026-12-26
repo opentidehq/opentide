@@ -23,7 +23,7 @@ use super::detection::{bare, is_file};
 #[cfg(verus_keep_ghost)]
 use super::names::files_of;
 use super::names::{Names, filters, nones};
-use super::notes::{Note, left_out, tell_all};
+use super::notes::{Note, left_out, tell_all, unread_of};
 use super::{boxed, everything, once};
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
@@ -248,11 +248,12 @@ pub(super) fn file(
         tell_all(&mut s, left_out(&own.documents, &all, &filters));
         return detection::rules(s, dialect, &own.documents, &filters);
     }
-    let (own, others) = once::files(own, others);
-    book(s, dialect, &own, &others)
+    let once = once::files(own, others);
+    book(s, dialect, &once.own, &once.others, &once.left)
 }
 
-/// The module of a file with a correlation, where each names a rule once.
+/// The module of a file with a correlation, where each names a rule once. `left` is the places that
+/// name one again.
 #[verus_spec(r =>
     requires
         s.named().len() == 0,
@@ -269,6 +270,7 @@ fn book(
     dialect: Dialect,
     own: &File,
     others: &[(&str, File)],
+    left: &[(usize, ByteSpan)],
 ) -> Result<Lowered, Refused> {
     let mut s = s;
     let filters = filters(own, others);
@@ -298,7 +300,7 @@ fn book(
     let Some(main) = detection::joined(plans) else {
         return Err(Refused::Empty);
     };
-    tell_all(&mut s, rules.left_out(&own.documents));
+    tell_all(&mut s, rules.left_out(&own.documents, left));
     proof_decl! { let ghost last = main.formal(); }
     let r = s.finish_boxing(main);
     proof! {
@@ -771,10 +773,11 @@ impl<'r> Rules<'r> {
         r
     }
 
-    /// What the module leaves out of the file, and why.
+    /// What the module leaves out of the file, and why. `left` is the places in its `rules` that
+    /// name a rule again, each with the number of its document.
     // unproved(pending #5454)
     #[verus_verify(external_body)]
-    fn left_out(&self, own: &[Document]) -> Vec<Note> {
+    fn left_out(&self, own: &[Document], left: &[(usize, ByteSpan)]) -> Vec<Note> {
         let mut used = Vec::new();
         for n in 0..self.names.len() {
             if let Some((document, _)) = self.names.document(n)
@@ -788,6 +791,17 @@ impl<'r> Rules<'r> {
             if !used && !matches!(document.what, What::Filter(_)) {
                 let why = "only a rule that is a box names this rule";
                 notes.push(Note::Left(document.at, why));
+            }
+            if let What::Correlation(of) = &document.what
+                && *used
+            {
+                let more = correlation::asks_for_more(self.names, of);
+                notes.extend(unread_of(of, more));
+            }
+        }
+        for &(n, at) in left {
+            if self.used[n] {
+                notes.push(Note::Left(at, "`rules` names this rule before"));
             }
         }
         notes

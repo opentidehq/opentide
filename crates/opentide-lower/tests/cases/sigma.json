@@ -6463,7 +6463,7 @@
   ]
  },
  {
-  "name": "a temporal whose rules are one rule named twice never finds two",
+  "name": "a temporal of two rules, one of them named twice, never finds three",
   "query": "title: c\ncorrelation:\n  type: temporal\n  rules:\n    - r1\n    - 5638f7c0-ac70-491d-8465-2a65075e0d86\n    - r2\n  group-by:\n    - u\n  timespan: 1m\n  condition:\n    gte: 3\n---\ntitle: r1\nid: 5638f7c0-ac70-491d-8465-2a65075e0d86\nname: r1\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: a\n  condition: s\n---\ntitle: r2\nname: r2\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: b\n  condition: s\n",
   "covers": [
    "correlation::correlation.rules"
@@ -6619,7 +6619,7 @@
    "correlation::correlation.condition"
   ],
   "says": "documented",
-  "source": "https://github.com/SigmaHQ/pySigma-backend-splunk/blob/v3.3.0/sigma/backends/splunk/splunk.py",
+  "source": "https://github.com/SigmaHQ/pySigma/tree/v2.5.0/sigma/matching",
   "events": [
    {
     "source": "t::c::s",
@@ -6688,7 +6688,7 @@
    "correlation::correlation.aliases"
   ],
   "says": "documented",
-  "source": "https://github.com/SigmaHQ/pySigma/blob/v2.5.0/sigma/conversion/base.py",
+  "source": "https://github.com/SigmaHQ/pySigma/tree/v2.5.0/sigma/matching",
   "events": [
    {
     "source": "t::c::s",
@@ -6735,7 +6735,7 @@
    "correlation::correlation.condition.field"
   ],
   "says": "documented",
-  "source": "https://github.com/SigmaHQ/pySigma/blob/v2.5.0/sigma/conversion/base.py",
+  "source": "https://github.com/SigmaHQ/pySigma/tree/v2.5.0/sigma/matching",
   "events": [
    {
     "source": "t::c::s",
@@ -6782,7 +6782,7 @@
    "correlation::correlation.condition.field"
   ],
   "says": "documented",
-  "source": "https://github.com/SigmaHQ/pySigma/blob/v2.5.0/sigma/conversion/base.py",
+  "source": "https://github.com/SigmaHQ/pySigma/tree/v2.5.0/sigma/matching",
   "events": [
    {
     "source": "t::c::s",

@@ -35,7 +35,7 @@ pub(super) open spec fn filters_among(all: Seq<Document>) -> Seq<Filter> {
 }
 
 /// What a name is looked up by: a UUID however it is written, any other text as it is.
-pub(super) open spec fn key_of(name: Text) -> Text {
+pub open spec fn key_of(name: Text) -> Text {
     match uuid_of(name) {
         Some(digits) => digits,
         None => name,
@@ -429,6 +429,7 @@ pub(super) open spec fn is_document_once(rules: Rules, of: Document, once: Docum
 
 /// Whether a file has the documents of another one, so changed.
 pub(super) open spec fn is_file_once(rules: Rules, of: File, once: File) -> bool {
+    &&& once.replaced == of.replaced
     &&& once.documents@.len() == of.documents@.len()
     &&& forall|n: int|
         0 <= n < of.documents@.len() ==> is_document_once(
