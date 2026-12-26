@@ -1,17 +1,17 @@
 //! Comparisons, patterns, lists and Search's grouped fields.
 //!
-//! Verus: out of scope (rule 4): it is driven from `rowan` trees; what comes out
-//! of it is what `crate::seal` lets through
+//! Verus: pending #5246
+
+use std::slice;
 
 use opentide_core::ByteSpan;
-use opentide_parse::ast::AstNode;
-use opentide_yaral::ast::{self, Expr};
+use opentide_yaral::reading::{Call, Kind, Part, Sign, Within};
 
-use super::expr::{is_literal, regex_literal, unparen};
+use super::expr::{is_literal, regex_literal};
 use super::fields::{self, Raw};
 use super::funcs::string_of;
 use super::kinds::Typed;
-use super::{Ctx, Lowering, decode, span};
+use super::{Ctx, Lowering};
 use crate::form::{Choice, Constant, Op, Predicate, Term, Unknown, Value, list, object, text};
 use crate::words::{As, Case, Dialect, Span, Truth};
 
@@ -27,16 +27,16 @@ pub(super) enum Compare {
 }
 
 impl Compare {
-    pub(super) fn read(op: &str) -> Option<Self> {
-        Some(match op {
-            "=" => Self::Eq,
-            "!=" => Self::Ne,
-            "<" => Self::Lt,
-            "<=" => Self::Le,
-            ">" => Self::Gt,
-            ">=" => Self::Ge,
-            _ => return None,
-        })
+    // unproved(pending #5246)
+    pub(super) const fn read(sign: Sign) -> Self {
+        match sign {
+            Sign::Eq => Self::Eq,
+            Sign::Ne => Self::Ne,
+            Sign::Lt => Self::Lt,
+            Sign::Le => Self::Le,
+            Sign::Gt => Self::Gt,
+            Sign::Ge => Self::Ge,
+        }
     }
 
     /// The same comparison with its sides the other way round.
@@ -52,45 +52,30 @@ impl Compare {
 }
 
 impl Lowering<'_, '_> {
-    pub(super) fn comparison(
-        &mut self,
-        expr: &Expr,
-        of: &ast::Comparison,
-        ctx: Ctx,
-        depth: u32,
-    ) -> Predicate {
+    // unproved(pending #5246)
+    pub(super) fn comparison(&mut self, expr: &Part, ctx: Ctx, depth: u32) -> Predicate {
         if Self::has_quantifier(expr) && self.quantified.is_none() {
             if let Some(made) = self.quantify(expr, ctx, depth) {
                 return made;
             }
             return self.boxed_truth(expr, ctx);
         }
-        self.comparison_of(expr, of, ctx, depth)
+        self.comparison_of(expr, ctx, depth)
     }
 
-    pub(super) fn within_list(
-        &mut self,
-        expr: &Expr,
-        of: &ast::InExpr,
-        ctx: Ctx,
-        depth: u32,
-    ) -> Predicate {
+    // unproved(pending #5246)
+    pub(super) fn within_list(&mut self, expr: &Part, ctx: Ctx, depth: u32) -> Predicate {
         if Self::has_quantifier(expr) && self.quantified.is_none() {
             if let Some(made) = self.quantify(expr, ctx, depth) {
                 return made;
             }
             return self.boxed_truth(expr, ctx);
         }
-        self.within_of(expr, of, ctx, depth)
+        self.within_of(expr, ctx, depth)
     }
 
-    pub(super) fn call_truth(
-        &mut self,
-        expr: &Expr,
-        of: &ast::FunctionCall,
-        ctx: Ctx,
-        depth: u32,
-    ) -> Predicate {
+    // unproved(pending #5246)
+    pub(super) fn call_truth(&mut self, expr: &Part, of: &Call, ctx: Ctx, depth: u32) -> Predicate {
         if Self::has_quantifier(expr) && self.quantified.is_none() {
             if let Some(made) = self.quantify(expr, ctx, depth) {
                 return made;
@@ -100,57 +85,50 @@ impl Lowering<'_, '_> {
         self.call_truth_of(expr, of, ctx, depth)
     }
 
-    pub(super) fn comparison_of(
-        &mut self,
-        expr: &Expr,
-        of: &ast::Comparison,
-        ctx: Ctx,
-        depth: u32,
-    ) -> Predicate {
-        let at = span(expr.syntax());
-        let (Some(left), Some(right), Some(op)) = (of.left(), of.right(), of.op()) else {
+    // unproved(pending #5246)
+    pub(super) fn comparison_of(&mut self, expr: &Part, ctx: Ctx, depth: u32) -> Predicate {
+        let at = expr.at;
+        let Kind::Compare(left, sign, right, nocase) = &expr.is else {
             return self.boxed_truth(expr, ctx);
         };
-        let Some(mut op) = Compare::read(op.text()) else {
-            return self.boxed_truth(expr, ctx);
-        };
-        let nocase = of.nocase_token().is_some();
-        if let Some(pattern) = regex_literal(&right).or_else(|| regex_literal(&left)) {
-            let other = if regex_literal(&right).is_some() {
-                &left
+        let (mut left, mut right): (&Part, &Part) = (left, right);
+        let mut op = Compare::read(*sign);
+        let nocase = *nocase;
+        if let Some(pattern) = regex_literal(right).or_else(|| regex_literal(left)) {
+            let other = if regex_literal(right).is_some() {
+                left
             } else {
-                &right
+                right
             };
             if !matches!(op, Compare::Eq | Compare::Ne) {
                 return self.boxed_truth(expr, ctx);
             }
             let other = self.value(other, ctx, depth + 1);
-            let test = self.pattern(other, &[pattern], nocase, at);
+            let test = self.pattern(other, slice::from_ref(pattern), nocase, at);
             return if op == Compare::Ne {
                 test.negated()
             } else {
                 test
             };
         }
-        if let Some(found) = self.grouped(&left, &right, op, nocase, ctx, at) {
+        if let Some(found) = self.grouped(left, right, op, nocase, ctx, at) {
             return found;
         }
-        let (mut left, mut right) = (left, right);
-        if is_literal(&left) && !is_literal(&right) {
+        if is_literal(left) && !is_literal(right) {
             std::mem::swap(&mut left, &mut right);
             op = op.swapped();
         }
-        let textual = string_of(&right).is_some();
-        let bounds_a_window = matches!(unparen(left.clone()), Expr::WindowBound(_));
-        let enums = [&left, &right].map(|side| matches!(self.typed(side), Typed::Enum(_)));
+        let textual = string_of(right).is_some();
+        let bounds_a_window = matches!(left.is, Kind::Bound(_));
+        let enums = [left, right].map(|side| matches!(self.typed(side), Typed::Enum(_)));
         if enums.contains(&true) && !matches!(op, Compare::Eq | Compare::Ne) {
             // They compare by the numbers of the values, which the catalogue
             // does not have.
             return self.boxed_as(expr, "yaral.enum_order", ctx);
         }
-        let case = self.case_between(nocase, &left, &right);
-        let left = self.value(&left, ctx, depth + 1);
-        let right = self.value(&right, ctx, depth + 1);
+        let case = self.case_between(nocase, left, right);
+        let left = self.value(left, ctx, depth + 1);
+        let right = self.value(right, ctx, depth + 1);
         let negated = op == Compare::Ne;
         let test = match op {
             Compare::Eq | Compare::Ne => Op::Eq(case),
@@ -211,10 +189,11 @@ impl Lowering<'_, '_> {
     }
 
     /// A grouped field of Search (`ip = "1.2.3.4"`): any of its fields.
+    // unproved(pending #5246)
     pub(super) fn grouped(
         &mut self,
-        left: &Expr,
-        right: &Expr,
+        left: &Part,
+        right: &Part,
         op: Compare,
         nocase: bool,
         ctx: Ctx,
@@ -223,18 +202,11 @@ impl Lowering<'_, '_> {
         if !self.search {
             return None;
         }
-        let Expr::NameRef(name) = unparen(left.clone()) else {
+        let Kind::Word(name) = &left.is else {
             return None;
         };
-        let name = name.ident_token()?.text().to_owned();
-        let fields = grouped_fields(&name)?;
-        let Expr::Literal(literal) = unparen(right.clone()) else {
-            return None;
-        };
-        let value = literal
-            .string_token()
-            .or_else(|| literal.raw_string_token())?;
-        let value = decode(value.kind(), value.text())?;
+        let fields = grouped_fields(name)?;
+        let value = string_of(right)?;
         let negated = match op {
             Compare::Eq => false,
             Compare::Ne => true,
@@ -285,53 +257,32 @@ impl Lowering<'_, '_> {
         })
     }
 
-    pub(super) fn within_of(
-        &mut self,
-        expr: &Expr,
-        of: &ast::InExpr,
-        ctx: Ctx,
-        depth: u32,
-    ) -> Predicate {
-        let at = span(expr.syntax());
-        let (Some(left), Some(right)) = (of.left(), of.right()) else {
+    // unproved(pending #5246)
+    pub(super) fn within_of(&mut self, expr: &Part, ctx: Ctx, depth: u32) -> Predicate {
+        let at = expr.at;
+        let Kind::In(left, within, right, nocase) = &expr.is else {
             return self.boxed_truth(expr, ctx);
         };
         // The type of a column of a data table is a setting of the table.
-        let settled = !matches!(unparen(right.clone()), Expr::DataTableColumn(_));
-        let (name, column) = match unparen(right) {
-            Expr::ReferenceList(list_ref) => match list_ref.reference_list_token() {
-                Some(t) => (
-                    t.text().trim_start_matches('%').to_owned(),
-                    "value".to_owned(),
-                ),
-                None => return self.boxed_truth(expr, ctx),
-            },
-            Expr::DataTableColumn(column) => {
-                let table = column.table().and_then(|t| t.reference_list_token());
-                match (table, column.column()) {
-                    (Some(table), Some(column)) => (
-                        table.text().trim_start_matches('%').to_owned(),
-                        column.text().to_owned(),
-                    ),
-                    _ => return self.boxed_truth(expr, ctx),
-                }
-            }
+        let settled = !matches!(right.is, Kind::Column(..));
+        let (name, column) = match &right.is {
+            Kind::List(name) => (name.clone(), "value".to_owned()),
+            Kind::Column(table, column) => (table.clone(), column.clone()),
             _ => return self.boxed_truth(expr, ctx),
         };
-        let kind = of.kind().map(|t| t.text().to_ascii_lowercase());
-        let nocase = of.nocase_token().is_some();
-        let case = match self.typed(&left) {
+        let nocase = *nocase;
+        let case = match self.typed(left) {
             Typed::Text => self.case_of(nocase, None),
             Typed::Plain | Typed::Enum(_) => None,
         };
-        let tested = self.value(&left, ctx, depth + 1);
+        let tested = self.value(left, ctx, depth + 1);
         let place = self.session.place(at);
         let via = self.session.via().to_vec();
         let item = Term::field(&column, None).at(place, &via);
         let given = Term::param("v").at(place, &via);
-        let meets = match kind.as_deref() {
-            Some("cidr") => Predicate::test(given, Op::Cidr, vec![item], Truth::False),
-            Some("regex") => {
+        let meets = match within {
+            Within::Cidr => Predicate::test(given, Op::Cidr, vec![item], Truth::False),
+            Within::Regex => {
                 let case = self
                     .case_of(nocase, None)
                     .unwrap_or_else(|| Choice::of(Case::Exact));
@@ -342,7 +293,7 @@ impl Lowering<'_, '_> {
                     Truth::False,
                 )
             }
-            _ => {
+            Within::Plain => {
                 let equal = Predicate::test(
                     given.again(),
                     Op::Eq(case),
