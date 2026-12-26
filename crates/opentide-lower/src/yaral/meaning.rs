@@ -1595,6 +1595,20 @@ pub open spec fn one_group_at_most(q: Asked, part: Part, nocase: bool) -> bool {
     }
 }
 
+/// The values that `strings.concat` puts one behind another: "each of which can
+/// be a string, integer, or float." A string literal is a text already.
+pub open spec fn texts_of(env: Env, args: Seq<Argument>, given: Seq<Value>) -> Seq<Value> {
+    Seq::new(
+        args.len(),
+        |i: int|
+            if args[i].value is Some && args[i].value->Some_0.is is Text {
+                given[i]
+            } else {
+                applied(env, converted(words::Kind::Str, None), seq![given[i]])
+            },
+    )
+}
+
 /// Whether GoogleSQL and `strftime` read each element of a format alike.
 pub open spec fn plain_format(format: Text) -> bool
     decreases format.len(),
@@ -1832,18 +1846,11 @@ pub open spec fn coded(
             }
         }
     } else if name == "strings.concat"@ {
-        // "each of which can be a string, integer, or float." A string literal
-        // is a text already.
-        let texts = Seq::new(
-            n,
-            |i: int|
-                if args[i].value is Some && arg(i).is is Text {
-                    given[i]
-                } else {
-                    applied(env, converted(words::Kind::Str, None), seq![given[i]])
-                },
-        );
-        applied(env, means::Function::Concat { missing: means::Choice::Set("spread"@) }, texts)
+        applied(
+            env,
+            means::Function::Concat { missing: means::Choice::Set("spread"@) },
+            texts_of(env, args, given),
+        )
     } else if name == "strings.coalesce"@ {
         coalesced(q, given, 0)
     } else if name == "strings.split"@ {

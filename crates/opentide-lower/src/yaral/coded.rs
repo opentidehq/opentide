@@ -34,8 +34,8 @@ use super::funcs::string_of;
 use super::meaning;
 #[cfg(verus_keep_ghost)]
 use crate::called::{
-    calls, lemma_arguments_give, lemma_call_gives, lemma_called, lemma_calls, lemma_option,
-    made_call,
+    all_worth, calls, lemma_arguments_give, lemma_call_gives, lemma_called, lemma_calls,
+    lemma_option, made_call,
 };
 use crate::form::Term;
 #[cfg(verus_keep_ghost)]
@@ -129,6 +129,7 @@ pub open spec fn taken_as(e: Env, f: means::Function, g: means::Function) -> boo
 }
 
 /// A call of such a function has the value [`meaning::applied`] says.
+#[verifier::spinoff_prover]
 proof fn lemma_applied(
     e: Env,
     f: means::Function,
@@ -144,6 +145,14 @@ proof fn lemma_applied(
 {
     reveal(call);
     reveal(function);
+    match g {
+        means::Function::Capture { .. } => {},
+        means::Function::Replace { .. } => {},
+        means::Function::Round { .. } => {},
+        means::Function::Cast { .. } => {},
+        means::Function::ParseTime { .. } => {},
+        _ => {},
+    }
 }
 
 /// A term that is read as a call of such a function is worth it, of what its
@@ -440,3 +449,271 @@ proof fn lemma_true()
 }
 
 } // verus!
+
+// ---- Calls with one way to be read --------------------------------------------
+verus! {
+
+/// Whether a term is worth what a function gives for what the terms in it are
+/// worth.
+pub open spec fn gives_applied(r: Term, f: means::Function, args: Seq<Term>) -> bool {
+    forall|w: World, at: Scope, values: Seq<Value>|
+        #![trigger all_worth(w, args, at, values), meaning::applied(w.env, f, values)]
+        all_worth(w, args, at, values) ==> worth(w, r, at, meaning::applied(w.env, f, values))
+}
+
+/// What a term read as such a call is worth.
+proof fn lemma_gives_applied(r: Term, f: means::Function, args: Seq<Term>)
+    requires
+        made_call(r, f, args),
+        pure(f),
+    ensures
+        gives_applied(r, f, args),
+{
+    assert forall|w: World, at: Scope, values: Seq<Value>|
+        #![trigger all_worth(w, args, at, values), meaning::applied(w.env, f, values)]
+        all_worth(w, args, at, values) implies worth(
+        w,
+        r,
+        at,
+        meaning::applied(w.env, f, values),
+    ) by {
+        lemma_made(w, r, f, f, args, at, values);
+    }
+}
+
+/// Whether a name is that of a function that has no options.
+pub open spec fn plain_call(name: Seq<char>, f: means::Function) -> bool {
+    ||| name == "add"@ && f == means::Function::Add
+    ||| name == "subtract"@ && f == means::Function::Subtract
+    ||| name == "multiply"@ && f == means::Function::Multiply
+    ||| name == "join"@ && f == means::Function::Join
+    ||| name == "get"@ && f == means::Function::Get
+    ||| name == "size"@ && f == means::Function::Size
+    ||| name == "list_sort"@ && f == means::Function::ListSort
+    ||| name == "concat"@ && f == means::Function::Concat { missing: means::Choice::Set("spread"@) }
+    ||| name == "coalesce"@ && f == means::Function::Coalesce { empty: means::Choice::Set(false) }
+}
+
+} // verus!
+/// A call of a function that is written without options.
+#[verus_spec(r =>
+    ensures
+        forall|f: means::Function| #[trigger] plain_call(name@, f) ==> gives_applied(r, f, args@),
+)]
+fn plain_of(name: &str, args: Vec<Term>, place: ByteSpan) -> Term {
+    proof_decl! { let ghost given = args@; }
+    let r = call_of(name, args, place);
+    proof! {
+        assert forall|f: means::Function| #[trigger] plain_call(name@, f) implies gives_applied(r, f, given) by {
+            reveal_strlit("add");
+            reveal_strlit("subtract");
+            reveal_strlit("multiply");
+            reveal_strlit("join");
+            reveal_strlit("get");
+            reveal_strlit("size");
+            reveal_strlit("list_sort");
+            reveal_strlit("concat");
+            reveal_strlit("coalesce");
+            let json = each(given);
+            assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies (x matches means::Term::Call(g, xs, false) && g == f && opentide_lower_terms(json, xs)) by {
+                let deep = lemma_called(r.formal(), name@, json, x);
+                reveal(form::function_form);
+                reveal(form::concat_form);
+                reveal(form::coalesce_form);
+            }
+            lemma_gives_applied(r, f, given);
+        }
+    }
+    r
+}
+
+/// `cast` to text, which gives nothing where it fails.
+#[verus_spec(r =>
+    ensures
+        gives_applied(r, meaning::converted(said::Kind::Str, None), seq![of]),
+)]
+fn cast_string(of: Term, place: ByteSpan) -> Term {
+    proof_decl! { let ghost first = of; }
+    let args = vec![of];
+    proof_decl! { let ghost given = args@; }
+    let called = call_of("cast", args, place);
+    proof_decl! { let ghost t0 = called.formal(); }
+    let r = called.with("to", "string");
+    proof! {
+        let f = meaning::converted(said::Kind::Str, None);
+        let json = each(given);
+        assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies (x matches means::Term::Call(g, xs, false) && g == f && opentide_lower_terms(json, xs)) by {
+            names!();
+            lemma_option(t0, "cast"@, json, "to"@, formal::Json::Str("string"@), r.formal());
+            let deep = lemma_called(r.formal(), "cast"@, json, x);
+            reveal(form::function_form);
+            reveal(form::cast_form);
+            crate::words::Kind::Str.lemma_reads();
+            assert(opentide_semantics::canonical::get(r.formal(), "on_fail"@) is None);
+            assert(opentide_semantics::canonical::get(r.formal(), "unit"@) is None);
+            assert(opentide_semantics::canonical::get(r.formal(), "fraction"@) is None);
+        }
+        lemma_gives_applied(r, f, given);
+        assert(given =~= seq![first]);
+    }
+    r
+}
+
+// ---- `cast.as_string`, `arrays.join_string`, `strings.concat` -----------------
+/// `cast.as_string`: "If you omit the default_string argument … the function
+/// returns an empty string."
+#[verus_spec(r =>
+    ensures
+        forall|q: meaning::Asked, here: Scope, c: Call, span: ByteSpan, given: Seq<Value>, otherwise: Value|
+            #![trigger worth(q.world, of, here, given[0]), meaning::coded(q, c, span, given, otherwise)]
+            c.name@ == "cast.as_string"@ && 1 <= c.args@.len() <= 2 && given.len() == c.args@.len()
+                && worth(q.world, of, here, given[0]) && match default {
+                    Some(d) => c.args@.len() == 2 && worth(q.world, d, here, given[1]),
+                    None => c.args@.len() == 1,
+                }
+                ==> worth(q.world, r, here, meaning::coded(q, c, span, given, otherwise)),
+)]
+pub(super) fn cast_as_string(of: Term, default: Option<Term>, place: ByteSpan) -> Term {
+    proof_decl! { let ghost (first, second_term) = (of, default); }
+    let cast = cast_string(of, place);
+    proof_decl! { let ghost cast_term = cast; }
+    let default = match default {
+        Some(of) => of,
+        None => text_at("", place),
+    };
+    proof_decl! { let ghost other = default; }
+    let args = vec![cast, default];
+    proof_decl! { let ghost given_terms = args@; }
+    let r = plain_of("coalesce", args, place);
+    proof! {
+        assert forall|q: meaning::Asked, here: Scope, c: Call, span: ByteSpan, given: Seq<Value>, otherwise: Value|
+            #![trigger worth(q.world, first, here, given[0]), meaning::coded(q, c, span, given, otherwise)]
+            c.name@ == "cast.as_string"@ && 1 <= c.args@.len() <= 2 && given.len() == c.args@.len()
+                && worth(q.world, first, here, given[0]) && match second_term {
+                    Some(d) => c.args@.len() == 2 && worth(q.world, d, here, given[1]),
+                    None => c.args@.len() == 1,
+                }
+                implies worth(q.world, r, here, meaning::coded(q, c, span, given, otherwise)) by {
+            names!();
+            reveal_strlit("");
+            reveal_strlit("coalesce");
+            let to_text = meaning::converted(said::Kind::Str, None);
+            let coalesce = means::Function::Coalesce { empty: means::Choice::Set(false) };
+            let text = meaning::applied(q.world.env, to_text, seq![given[0]]);
+            let last = if c.args@.len() == 2 { given[1] } else { Value::Str(Seq::empty()) };
+            assert(all_worth(q.world, seq![first], here, seq![given[0]]));
+            assert(""@ =~= Seq::<char>::empty());
+            assert(worth(q.world, other, here, last));
+            assert(given_terms =~= seq![cast_term, other]);
+            assert(all_worth(q.world, given_terms, here, seq![text, last]));
+            assert(plain_call("coalesce"@, coalesce));
+            assert(meaning::coded(q, c, span, given, otherwise) == meaning::applied(q.world.env, coalesce, seq![text, last]));
+        }
+    }
+    r
+}
+
+/// `arrays.join_string`: "If no delimiter is provided, the empty string is
+/// used."
+#[verus_spec(r =>
+    ensures
+        forall|q: meaning::Asked, here: Scope, c: Call, span: ByteSpan, given: Seq<Value>, otherwise: Value|
+            #![trigger worth(q.world, of, here, given[0]), meaning::coded(q, c, span, given, otherwise)]
+            c.name@ == "arrays.join_string"@ && 1 <= c.args@.len() <= 2 && given.len() == c.args@.len()
+                && worth(q.world, of, here, given[0]) && match delimiter {
+                    Some(d) => c.args@.len() == 2 && worth(q.world, d, here, given[1]),
+                    None => c.args@.len() == 1,
+                }
+                ==> worth(q.world, r, here, meaning::coded(q, c, span, given, otherwise)),
+)]
+pub(super) fn joined(of: Term, delimiter: Option<Term>, place: ByteSpan) -> Term {
+    proof_decl! { let ghost (first, second_term) = (of, delimiter); }
+    let by = match delimiter {
+        Some(by) => by,
+        None => text_at("", place),
+    };
+    proof_decl! { let ghost other = by; }
+    let args = vec![of, by];
+    proof_decl! { let ghost given_terms = args@; }
+    let r = plain_of("join", args, place);
+    proof! {
+        assert forall|q: meaning::Asked, here: Scope, c: Call, span: ByteSpan, given: Seq<Value>, otherwise: Value|
+            #![trigger worth(q.world, first, here, given[0]), meaning::coded(q, c, span, given, otherwise)]
+            c.name@ == "arrays.join_string"@ && 1 <= c.args@.len() <= 2 && given.len() == c.args@.len()
+                && worth(q.world, first, here, given[0]) && match second_term {
+                    Some(d) => c.args@.len() == 2 && worth(q.world, d, here, given[1]),
+                    None => c.args@.len() == 1,
+                }
+                implies worth(q.world, r, here, meaning::coded(q, c, span, given, otherwise)) by {
+            names!();
+            reveal_strlit("");
+            reveal_strlit("join");
+            let last = if c.args@.len() == 2 { given[1] } else { Value::Str(Seq::empty()) };
+            assert(""@ =~= Seq::<char>::empty());
+            assert(worth(q.world, other, here, last));
+            assert(given_terms =~= seq![first, other]);
+            assert(all_worth(q.world, given_terms, here, seq![given[0], last]));
+            assert(plain_call("join"@, means::Function::Join));
+            assert(meaning::coded(q, c, span, given, otherwise) == meaning::applied(q.world.env, means::Function::Join, seq![given[0], last]));
+        }
+    }
+    r
+}
+
+/// What `strings.concat` makes of one argument: "each of which can be a string,
+/// integer, or float." A string literal is a text already.
+#[verus_spec(r =>
+    ensures
+        forall|w: World, at: Scope, v: Value| #[trigger] worth(w, value, at, v) ==> worth(
+            w,
+            r,
+            at,
+            if literal { v } else { meaning::applied(w.env, meaning::converted(said::Kind::Str, None), seq![v]) },
+        ),
+)]
+pub(super) fn made_text(value: Term, literal: bool, place: ByteSpan) -> Term {
+    proof_decl! { let ghost first = value; }
+    let r = if literal {
+        value
+    } else {
+        cast_string(value, place)
+    };
+    proof! {
+        assert forall|w: World, at: Scope, v: Value| #[trigger] worth(w, first, at, v) implies worth(
+            w,
+            r,
+            at,
+            if literal { v } else { meaning::applied(w.env, meaning::converted(said::Kind::Str, None), seq![v]) },
+        ) by {
+            assert(all_worth(w, seq![first], at, seq![v]));
+        }
+    }
+    r
+}
+
+/// `strings.concat` of what [`made_text`] made of each argument.
+#[verus_spec(r =>
+    ensures
+        forall|q: meaning::Asked, here: Scope, c: Call, span: ByteSpan, given: Seq<Value>, otherwise: Value|
+            #![trigger all_worth(q.world, parts@, here, meaning::texts_of(q.world.env, c.args@, given)), meaning::coded(q, c, span, given, otherwise)]
+            c.name@ == "strings.concat"@ && all_worth(q.world, parts@, here, meaning::texts_of(q.world.env, c.args@, given))
+                ==> worth(q.world, r, here, meaning::coded(q, c, span, given, otherwise)),
+)]
+pub(super) fn concat(parts: Vec<Term>, place: ByteSpan) -> Term {
+    proof_decl! { let ghost given_terms = parts@; }
+    let r = plain_of("concat", parts, place);
+    proof! {
+        assert forall|q: meaning::Asked, here: Scope, c: Call, span: ByteSpan, given: Seq<Value>, otherwise: Value|
+            #![trigger all_worth(q.world, given_terms, here, meaning::texts_of(q.world.env, c.args@, given)), meaning::coded(q, c, span, given, otherwise)]
+            c.name@ == "strings.concat"@ && all_worth(q.world, given_terms, here, meaning::texts_of(q.world.env, c.args@, given))
+                implies worth(q.world, r, here, meaning::coded(q, c, span, given, otherwise)) by {
+            names!();
+            reveal_strlit("concat");
+            let f = means::Function::Concat { missing: means::Choice::Set("spread"@) };
+            let texts = meaning::texts_of(q.world.env, c.args@, given);
+            assert(meaning::coded(q, c, span, given, otherwise) == meaning::applied(q.world.env, f, texts));
+            assert(plain_call("concat"@, f));
+        }
+    }
+    r
+}

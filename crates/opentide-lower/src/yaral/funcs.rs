@@ -510,14 +510,10 @@ impl Lowering<'_, '_> {
                         // is not sure to be one.
                         let text = matches!(a.is, Kind::Text(_));
                         let value = self.value(a, ctx, depth + 1);
-                        if text {
-                            value
-                        } else {
-                            call_of("cast", vec![value]).with("to", "string")
-                        }
+                        coded::made_text(value, text, place)
                     })
                     .collect();
-                call_of("concat", parts)
+                coded::concat(parts, place)
             }
             "strings.coalesce" => {
                 let mut cases = Vec::new();
@@ -534,11 +530,7 @@ impl Lowering<'_, '_> {
             "cast.as_string" => {
                 let mut all = values(self).into_iter();
                 let of = all.next()?;
-                let default = all.next().unwrap_or_else(|| text(""));
-                call_of(
-                    "coalesce",
-                    vec![call_of("cast", vec![of]).with("to", "string"), default],
-                )
+                coded::cast_as_string(of, all.next(), place)
             }
             "arrays.join_string" => {
                 let (of, delimiter) = match args.as_slice() {
@@ -547,11 +539,8 @@ impl Lowering<'_, '_> {
                     _ => return None,
                 };
                 let of = self.listed(of, ctx, depth);
-                let delimiter = match delimiter {
-                    Some(d) => self.value(d, ctx, depth + 1),
-                    None => text(""),
-                };
-                call_of("join", vec![of, delimiter])
+                let delimiter = delimiter.map(|d| self.value(d, ctx, depth + 1));
+                coded::joined(of, delimiter, place)
             }
             "arrays.min" => {
                 let (of, ignore) = match args.as_slice() {
