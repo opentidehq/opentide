@@ -665,6 +665,17 @@ impl Lowering<'_, '_> {
             ("yaral.select", "a column selected twice")
         } else if twice(parts.outcome.iter().filter_map(assigned)) {
             ("yaral.outcome", "an outcome variable assigned twice")
+        } else if parts
+            .outcome
+            .iter()
+            .filter_map(assigned)
+            .any(|name| self.keys.contains(&name) || window.is_some() && is_bound(&name))
+        {
+            // The result would have two columns of one name.
+            (
+                "yaral.outcome",
+                "an outcome variable named as another column",
+            )
         } else {
             return None;
         };
@@ -861,8 +872,15 @@ pub(super) fn places(of: &crate::form::Json) -> Option<ByteSpan> {
     }
 }
 
+/// Whether a name is that of a column a window adds.
+// unproved(pending #5246)
+fn is_bound(name: &str) -> bool {
+    name == "window_start" || name == "window_end"
+}
+
 /// Whether a name stands twice.
-fn twice(mut names: impl Iterator<Item = String>) -> bool {
+// unproved(pending #5246)
+pub(super) fn twice(mut names: impl Iterator<Item = String>) -> bool {
     let mut seen = HashSet::new();
     !names.all(|name| seen.insert(name))
 }
