@@ -12,12 +12,13 @@ use vstd::prelude::*;
 
 use crate::ast;
 use crate::catalog::Catalog;
+use crate::hunt::Cx;
 use crate::syntax::{SyntaxKind as K, SyntaxNode, SyntaxToken};
 
 /// How many levels of a module may be around a part: a module nests 64 at most, and a
 /// comparison without parts of its own takes the rest. What each form costs is measured
 /// on what the lowering writes (`any_filter_is_as_drafted`).
-const MOST_LEVELS: u32 = 50;
+pub(crate) const MOST_LEVELS: u32 = 50;
 
 /// The least that a form costs, also where it writes fewer levels: a thread may have
 /// 1 MB of stack, in a debug build too (`deep_queries_survive_a_small_stack`).
@@ -358,7 +359,7 @@ pub enum Literal {
 /// What the expression of a rule body says.
 #[must_use]
 pub fn read(of: &ast::Expr) -> Part {
-    part(of, MOST_LEVELS)
+    part(of, MOST_LEVELS, &mut Cx::rule())
 }
 
 /// Where a node is.
@@ -398,21 +399,34 @@ fn chain(of: &ast::Expr) -> Vec<ast::Expr> {
 }
 
 /// A part that so many levels of the module may still be made of.
-fn part(of: &ast::Expr, levels: u32) -> Part {
+pub(crate) fn part(of: &ast::Expr, levels: u32, cx: &mut Cx) -> Part {
     let of = strip(of.clone());
     let at = spanned(of.syntax());
-    Part {
-        at,
-        says: says(&of, at, levels).unwrap_or(Says::Other(Form::Broken)),
+    // Only `and`, `or` and `not` keep what is in them a condition of a filter.
+    let filter = cx.filter;
+    cx.filter = filter && is_connective(&of);
+    let says = says(&of, at, levels, cx, filter).unwrap_or(Says::Other(Form::Broken));
+    cx.filter = filter;
+    Part { at, says }
+}
+
+/// Whether an expression is an `and`, an `or` or a `not`.
+fn is_connective(of: &ast::Expr) -> bool {
+    match of {
+        ast::Expr::AndExpr(_) | ast::Expr::OrExpr(_) => true,
+        ast::Expr::PrefixExpr(prefix) => prefix
+            .operator()
+            .is_some_and(|op| matches!(op.kind(), K::BANG | K::NOT_KW)),
+        _ => false,
     }
 }
 
 /// `None` where the tree has not what the form has.
-fn says(of: &ast::Expr, at: ByteSpan, levels: u32) -> Option<Says> {
+fn says(of: &ast::Expr, at: ByteSpan, levels: u32, cx: &mut Cx, filter: bool) -> Option<Says> {
     // What is around a part, in levels of the module; a part that has none left is
     // deep.
     let below = |cost: u32| levels.checked_sub(cost);
-    let boxed = |of: &ast::Expr, levels: u32| Box::new(part(of, levels));
+    let boxed = |of: &ast::Expr, levels: u32, cx: &mut Cx| Box::new(part(of, levels, cx));
     let deep = Some(Says::Other(Form::Deep));
     Some(match of {
         ast::Expr::AndExpr(_) | ast::Expr::OrExpr(_) => {
@@ -424,7 +438,7 @@ fn says(of: &ast::Expr, at: ByteSpan, levels: u32) -> Option<Says> {
             let Some(levels) = below(cost) else {
                 return deep;
             };
-            let parts: Vec<Part> = parts.iter().map(|of| part(of, levels)).collect();
+            let parts: Vec<Part> = parts.iter().map(|of| part(of, levels, cx)).collect();
             // An `or` of conditions is one, which it would not be with a box for one.
             if conditions && !and {
                 let boxed = parts
@@ -447,7 +461,7 @@ fn says(of: &ast::Expr, at: ByteSpan, levels: u32) -> Option<Says> {
                     let Some(levels) = below(LEAST_LEVELS) else {
                         return deep;
                     };
-                    Says::Not(boxed(&operand, levels))
+                    Says::Not(boxed(&operand, levels, cx))
                 }
                 K::MINUS => {
                     if let ast::Expr::Literal(lit) = &operand
@@ -457,28 +471,28 @@ fn says(of: &ast::Expr, at: ByteSpan, levels: u32) -> Option<Says> {
                         return Some(Says::Literal(Literal::Number(format!("-{digits}"))));
                     }
                     let Some(levels) = below(12) else { return deep };
-                    Says::Minus(boxed(&operand, levels))
+                    Says::Minus(boxed(&operand, levels, cx))
                 }
                 // `+a` is `a`.
-                K::PLUS => return Some(part(&operand, levels).says),
+                K::PLUS => return Some(part(&operand, levels, cx).says),
                 _ => return None,
             }
         }
-        ast::Expr::AddExpr(_) | ast::Expr::MulExpr(_) => return math(of, at, levels),
+        ast::Expr::AddExpr(_) | ast::Expr::MulExpr(_) => return math(of, at, levels, cx),
         ast::Expr::Comparison(of) => {
             let Some(levels) = below(compared(of)) else {
                 return deep;
             };
-            return compare(of, levels);
+            return compare(of, at, levels, cx, filter);
         }
         ast::Expr::TernaryExpr(of) => {
             let Some(levels) = below(LEAST_LEVELS) else {
                 return deep;
             };
             Says::Choose(
-                boxed(&of.condition()?, levels),
-                boxed(&of.then_branch()?, levels),
-                boxed(&of.else_branch()?, levels),
+                boxed(&of.condition()?, levels, cx),
+                boxed(&of.then_branch()?, levels, cx),
+                boxed(&of.else_branch()?, levels, cx),
             )
         }
         ast::Expr::FieldSet(of) => {
@@ -488,16 +502,17 @@ fn says(of: &ast::Expr, at: ByteSpan, levels: u32) -> Option<Says> {
                 let ast::FieldArg::Field(field) = arg else {
                     return Some(Says::Other(Form::Each));
                 };
+                let at = spanned(field.syntax());
                 fields.push(Part {
-                    at: spanned(field.syntax()),
-                    says: field_says(&field),
+                    at,
+                    says: field_says(&field, at, levels, cx),
                 });
             }
             Says::Each(all, fields)
         }
-        ast::Expr::Call(of) => return call(of, levels),
-        ast::Expr::MethodCall(of) => return method(of, at, levels),
-        ast::Expr::Field(of) => field_says(of),
+        ast::Expr::Call(of) => return call(of, at, levels, cx),
+        ast::Expr::MethodCall(of) => return method(of, at, levels, cx),
+        ast::Expr::Field(of) => field_says(of, at, levels, cx),
         ast::Expr::Literal(of) => Says::Literal(literal(of)?),
         ast::Expr::RegexShorthand(of) => Says::Pattern(unquote(&of.regex_string_token()?)?),
         ast::Expr::AllFields(_) => Says::Star,
@@ -521,7 +536,7 @@ fn is_predicate(of: &ast::Expr) -> bool {
 }
 
 /// `a + b - c`, `a * b / c`, from the left.
-fn math(of: &ast::Expr, at: ByteSpan, levels: u32) -> Option<Says> {
+fn math(of: &ast::Expr, at: ByteSpan, levels: u32, cx: &mut Cx) -> Option<Says> {
     let parts: Vec<ast::Expr> = match of {
         ast::Expr::AddExpr(add) => add.exprs().collect(),
         ast::Expr::MulExpr(mul) => mul.exprs().collect(),
@@ -566,10 +581,10 @@ fn math(of: &ast::Expr, at: ByteSpan, levels: u32) -> Option<Says> {
     let Some(levels) = levels.checked_sub(around) else {
         return Some(Says::Other(Form::Deep));
     };
-    let mut made = part(first, levels);
+    let mut made = part(first, levels, cx);
     let from = at.start;
     for (sign, next) in signs.into_iter().zip(rest) {
-        let next = part(next, levels);
+        let next = part(next, levels, cx);
         made = Part {
             at: ByteSpan::new(from, next.at.end),
             says: Says::Math(Box::new(made), sign, Box::new(next)),
@@ -597,9 +612,26 @@ fn compared(of: &ast::Comparison) -> u32 {
     }
 }
 
-fn compare(of: &ast::Comparison, levels: u32) -> Option<Says> {
-    let left = Box::new(part(&of.lhs()?, levels));
-    let against = match of.rhs()? {
+fn compare(
+    of: &ast::Comparison,
+    at: ByteSpan,
+    levels: u32,
+    cx: &mut Cx,
+    filter: bool,
+) -> Option<Says> {
+    let (lhs, rhs) = (of.lhs()?, of.rhs()?);
+    let token = of.operator()?;
+    let sign = match (token.kind(), of.not_token().is_some()) {
+        (K::LEGACY_OPERATOR, _) => Sign::Legacy,
+        (K::EQ_ANYCASE, _) => Sign::EqAnycase,
+        (K::IN_KW, true) if matches!(&rhs, ast::Operand::List(of) if of.literals().count() == 1) => {
+            Sign::NotIn
+        }
+        (_, true) => Sign::Not,
+        (_, false) => sign(&token),
+    };
+    let left = Box::new(compared_side(&lhs, &rhs, sign, levels, cx));
+    let against = match rhs {
         ast::Operand::List(list) => {
             let mut values = Vec::new();
             for one in list.literals() {
@@ -607,7 +639,12 @@ fn compare(of: &ast::Comparison, levels: u32) -> Option<Says> {
             }
             Against::List(values)
         }
-        ast::Operand::Expr(of) => Against::Part(Box::new(part(&of, levels))),
+        ast::Operand::Expr(of) => match strip(of) {
+            ast::Expr::Subquery(query) if cx.hunt && matches!(sign, Sign::In(_)) => {
+                Against::Part(Box::new(cx.member(&left, &query, levels)))
+            }
+            of => Against::Part(Box::new(part(&of, levels, cx))),
+        },
     };
     if let Says::Each(_, fields) = &left.says {
         // Each field is compared by itself, so what it is compared with is written once
@@ -615,7 +652,7 @@ fn compare(of: &ast::Comparison, levels: u32) -> Option<Says> {
         let values = match &against {
             Against::List(values) => values.len().max(1),
             Against::Part(with) => match with.says {
-                Says::Literal(_) | Says::Field(_) | Says::Star => 1,
+                Says::Literal(_) | Says::Field(_) | Says::Column(..) | Says::Star => 1,
                 _ => MOST_TESTS,
             },
         };
@@ -623,24 +660,59 @@ fn compare(of: &ast::Comparison, levels: u32) -> Option<Says> {
             return Some(Says::Other(Form::Each));
         }
     }
-    let token = of.operator()?;
-    let sign = match (token.kind(), of.not_token().is_some()) {
-        (K::LEGACY_OPERATOR, _) => Sign::Legacy,
-        (K::EQ_ANYCASE, _) => Sign::EqAnycase,
-        (K::IN_KW, true) if matches!(&against, Against::List(of) if of.len() == 1) => Sign::NotIn,
-        (_, true) => Sign::Not,
-        (_, false) => sign(&token),
-    };
     // `'443' = port` is `port = '443'`: what is compared with a field stands after it.
-    if let (Says::Literal(_), Some(turned)) = (&left.says, turned(sign)) {
-        match against {
-            Against::Part(field) if matches!(field.says, Says::Field(_)) => {
-                return Some(Says::Compare(field, turned, Against::Part(left)));
-            }
-            _ => {}
+    let (left, sign, against) = match (&left.says, turned(sign), against) {
+        (Says::Literal(_), Some(turned), Against::Part(field))
+            if matches!(field.says, Says::Field(_) | Says::Column(..)) =>
+        {
+            (field, turned, Against::Part(left))
         }
+        (_, _, against) => (left, sign, against),
+    };
+    // A table may have rows without a value, which a hunt asks for with `== null`.
+    if cx.hunt
+        && sign == Sign::Eq
+        && (!filter || cx.scope_nulls() || matches!(left.says, Says::Each(..)))
+        && let Against::Part(null) = &against
+        && matches!(null.says, Says::Literal(Literal::Null))
+    {
+        return Some(Cx::absent(at, *left, (**null).clone()));
     }
     Some(Says::Compare(left, sign, against))
+}
+
+/// The left side of a comparison: in a hunt a shortcut is its fields, and the field of an
+/// `in` is converted for as the event's own.
+fn compared_side(
+    lhs: &ast::Expr,
+    rhs: &ast::Operand,
+    sign: Sign,
+    levels: u32,
+    cx: &mut Cx,
+) -> Part {
+    if cx.hunt
+        && let ast::Expr::ShortcutField(shortcut) = strip(lhs.clone())
+        && !matches!(
+            sign,
+            Sign::Legacy | Sign::EqAnycase | Sign::Not | Sign::NotIn | Sign::Modified
+        )
+    {
+        let values = match rhs {
+            ast::Operand::List(list) => Some(list.literals().count()),
+            ast::Operand::Expr(of) => matches!(
+                strip(of.clone()),
+                ast::Expr::Literal(_) | ast::Expr::Field(_) | ast::Expr::AllFields(_)
+            )
+            .then_some(1),
+        };
+        if let Some(fields) = cx.shortcut(&shortcut, values, levels) {
+            return fields;
+        }
+    }
+    if cx.hunt && matches!(sign, Sign::In(_)) {
+        return cx.listed(lhs, levels);
+    }
+    part(lhs, levels, cx)
 }
 
 /// The operator that says the same with its sides the other way round.
@@ -675,7 +747,7 @@ fn sign(token: &SyntaxToken) -> Sign {
 }
 
 /// The function of a name in lower case.
-fn function(name: &str) -> Function {
+pub(crate) fn function(name: &str) -> Function {
     match name {
         "abs" => Function::Abs,
         "ceiling" => Function::Ceiling,
@@ -744,7 +816,7 @@ fn function(name: &str) -> Function {
 }
 
 /// How many levels of the module a function is around its argument.
-const fn around(of: Function) -> u32 {
+pub(crate) const fn around(of: Function) -> u32 {
     match of {
         Function::Min | Function::Max | Function::Number => 9,
         Function::Text => 6,
@@ -753,52 +825,60 @@ const fn around(of: Function) -> u32 {
     }
 }
 
-fn call(of: &ast::Call, levels: u32) -> Option<Says> {
+fn call(of: &ast::Call, at: ByteSpan, levels: u32, cx: &mut Cx) -> Option<Says> {
     let token = of.name()?;
     let written = token.text();
     let list = of.arg_list();
     if let Some(receiver) = of.receiver() {
         let name = written.trim_start_matches('.').to_ascii_lowercase();
-        return called(name, list, levels, |levels| {
-            Some(part(&ast::Expr::Call(receiver), levels))
+        return called(name, at, list, levels, cx, true, |levels, cx| {
+            Some(part(&ast::Expr::Call(receiver), levels, cx))
         });
     }
     if let Some((field, function)) = written.rsplit_once('.')
         && Catalog::cached().functions_named(function).next().is_some()
     {
         let from = usize::from(token.text_range().start());
-        let on = Part {
-            at: ByteSpan::new(from, from + field.len()),
-            says: Says::Field(unescape(field)),
-        };
-        return called(function.to_ascii_lowercase(), list, levels, |_| Some(on));
+        let span = ByteSpan::new(from, from + field.len());
+        let name = function.to_ascii_lowercase();
+        return called(name, at, list, levels, cx, true, |levels, cx| {
+            let says = cx.name(unescape(field), span, levels);
+            Some(Part { at: span, says })
+        });
     }
-    called(written.to_ascii_lowercase(), list, levels, |_| None)
+    let name = written.to_ascii_lowercase();
+    called(name, at, list, levels, cx, false, |_, _| None)
 }
 
 /// A call of a function: what it is called on is its first argument.
 fn called(
     name: String,
+    at: ByteSpan,
     list: Option<ast::ArgList>,
     levels: u32,
-    on: impl FnOnce(u32) -> Option<Part>,
+    cx: &mut Cx,
+    method: bool,
+    on: impl FnOnce(u32, &mut Cx) -> Option<Part>,
 ) -> Option<Says> {
+    if cx.hunt {
+        return cx.call(name, at, list, levels, method, on);
+    }
     let function = function(&name);
     let Some(levels) = levels.checked_sub(around(function)) else {
         return Some(Says::Other(Form::Deep));
     };
-    let mut args: Vec<Part> = on(levels).into_iter().collect();
+    let mut args: Vec<Part> = on(levels, cx).into_iter().collect();
     if let Some(list) = list {
         if list.where_clauses().next().is_some() {
             return Some(Says::Other(Form::Where));
         }
-        args.extend(list.exprs().map(|of| part(&of, levels)));
+        args.extend(list.exprs().map(|of| part(&of, levels, cx)));
     }
     Some(Says::Call(function, name, args))
 }
 
 /// `receiver.name(…)`, or without arguments a path into the value.
-fn method(of: &ast::MethodCall, at: ByteSpan, levels: u32) -> Option<Says> {
+fn method(of: &ast::MethodCall, at: ByteSpan, levels: u32, cx: &mut Cx) -> Option<Says> {
     let (receiver, name) = (of.receiver()?, of.name()?);
     let written = name.text().trim_start_matches('.');
     if written.is_empty() || written.ends_with('.') {
@@ -810,12 +890,13 @@ fn method(of: &ast::MethodCall, at: ByteSpan, levels: u32) -> Option<Says> {
         let Some(levels) = levels.checked_sub(cost) else {
             return Some(Says::Other(Form::Deep));
         };
-        return Some(Says::Path(Box::new(part(&receiver, levels)), keys));
+        return Some(Says::Path(Box::new(part(&receiver, levels, cx)), keys));
     };
     // `tags[*].name.len()`: the path before the method is the field's.
     let Some((path, function)) = written.rsplit_once('.') else {
-        return called(written.to_ascii_lowercase(), Some(list), levels, |levels| {
-            Some(part(&receiver, levels))
+        let name = written.to_ascii_lowercase();
+        return called(name, at, Some(list), levels, cx, true, |levels, cx| {
+            Some(part(&receiver, levels, cx))
         });
     };
     let field = match strip(receiver) {
@@ -825,23 +906,23 @@ fn method(of: &ast::MethodCall, at: ByteSpan, levels: u32) -> Option<Says> {
     let Some(field) = field else {
         return Some(Says::Other(Form::Method));
     };
-    let on = Part {
-        at: ByteSpan::new(at.start, usize::from(name.text_range().end())),
-        says: Says::Field(format!("{field}.{}", unescape(path))),
-    };
-    called(function.to_ascii_lowercase(), Some(list), levels, |_| {
-        Some(on)
+    let span = ByteSpan::new(at.start, usize::from(name.text_range().end()));
+    let field = format!("{field}.{}", unescape(path));
+    let name = function.to_ascii_lowercase();
+    called(name, at, Some(list), levels, cx, true, |levels, cx| {
+        let says = cx.name(field, span, levels);
+        Some(Part { at: span, says })
     })
 }
 
-fn field_says(of: &ast::Field) -> Says {
-    field_name(of).map_or(Says::Refused, Says::Field)
+fn field_says(of: &ast::Field, at: ByteSpan, levels: u32, cx: &Cx) -> Says {
+    field_name(of).map_or(Says::Refused, |name| cx.name(name, at, levels))
 }
 
 /// The column a field names: `resources[*].name` is `resources.name`. `None` for
 /// what SentinelOne refuses: a backtick, an index or a key in brackets, and a
 /// key in quotes.
-fn field_name(of: &ast::Field) -> Option<String> {
+pub(crate) fn field_name(of: &ast::Field) -> Option<String> {
     if of.name()?.kind() == K::BACKTICK_NAME {
         return None;
     }
@@ -868,7 +949,7 @@ fn field_name(of: &ast::Field) -> Option<String> {
 }
 
 /// A literal, with its sign.
-fn literal(of: &ast::Literal) -> Option<Literal> {
+pub(crate) fn literal(of: &ast::Literal) -> Option<Literal> {
     let token = of.value()?;
     Some(match token.kind() {
         K::STRING | K::RAW_STRING | K::TRIPLE_STRING => Literal::Text(unquote(&token)?),
@@ -887,7 +968,7 @@ fn literal(of: &ast::Literal) -> Option<Literal> {
 /// The text a string token holds. In a plain string `\\`, `\'` and `\"` are the
 /// character and a backslash before anything else is dropped; a raw and a
 /// triple-quoted string are as written.
-fn unquote(token: &SyntaxToken) -> Option<String> {
+pub(crate) fn unquote(token: &SyntaxToken) -> Option<String> {
     let text = token.text();
     let (open, close) = match token.kind() {
         K::STRING => (1, 1),
@@ -904,7 +985,7 @@ fn unquote(token: &SyntaxToken) -> Option<String> {
 }
 
 /// A backslash stands for the character after it.
-fn unescape(of: &str) -> String {
+pub(crate) fn unescape(of: &str) -> String {
     let mut out = String::with_capacity(of.len());
     let mut chars = of.chars();
     while let Some(c) = chars.next() {
