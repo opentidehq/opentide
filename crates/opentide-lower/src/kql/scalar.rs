@@ -267,6 +267,9 @@ impl Kql<'_> {
     }
 
     fn expr(&mut self, of: &Expr, row: &mut Row<'_>) -> Expressed {
+        if self.is_too_much() {
+            return Expressed::Value(Term::constant(Constant::Missing), Type::Unknown);
+        }
         let at = self.s.place(of.at);
         if self.level >= super::MOST_LEVELS {
             return self
@@ -414,7 +417,11 @@ impl Kql<'_> {
         }
         match &of.stands {
             Stands::Given(number) => match self.held(*number) {
-                Some(Held::Value(term, ty)) => Expressed::Value(term.again(), *ty),
+                Some(Held::Value(term, ty)) => {
+                    let (term, ty) = (term.again(), *ty);
+                    self.takes_all_of(term.draft());
+                    Expressed::Value(term, ty)
+                }
                 _ => self.table_value(of),
             },
             Stands::Let(one) => match &one.of {
@@ -460,6 +467,10 @@ impl Kql<'_> {
         self.enter(name, at);
         let result = make(self);
         self.s.leave();
+        self.takes_all_of(match &result {
+            Expressed::Value(term, _) => term.draft(),
+            Expressed::Test(test) => test.draft(),
+        });
         result
     }
 

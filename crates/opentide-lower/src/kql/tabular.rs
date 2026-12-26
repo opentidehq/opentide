@@ -83,6 +83,9 @@ impl Kql<'_> {
     /// The stages after a table.
     pub(super) fn stages(&mut self, of: &[Stage], mut table: Table) -> Table {
         for stage in of {
+            if self.is_too_much() {
+                return table;
+            }
             let at = self.s.place(stage.at);
             if let Does::As(name, number) = &stage.is {
                 table = self.named_as(stage.at, name, *number, table);
@@ -91,6 +94,7 @@ impl Kql<'_> {
             table = self.stage(stage, table);
             table.plan = table.plan.at(at, self.s.via());
             table.plan = self.s.eased(table.plan);
+            self.takes_plans();
         }
         table
     }
@@ -577,7 +581,12 @@ impl Kql<'_> {
         stands: &Stands,
     ) -> Table {
         let before: Vec<Plan> = piped.iter().map(|t| t.plan.again()).collect();
-        let Some(function) = self.entered(args, piped, stands, &Row::nothing()) else {
+        let entered = if self.is_too_much() {
+            None
+        } else {
+            self.entered(args, piped, stands, &Row::nothing())
+        };
+        let Some(function) = entered else {
             return self.too_many(name, at, before);
         };
         if !self.may_expand() {
@@ -593,6 +602,7 @@ impl Kql<'_> {
             Body::Nothing => self.too_many(name, at, before),
         };
         self.s.leave();
+        self.takes_all_of(table.plan.draft());
         table
     }
 
@@ -1654,6 +1664,11 @@ impl Kql<'_> {
             };
             left =
                 left.with(|plan| plan.keep(one, Keys::by(per, MissingKey::Same), Order::default()));
+        }
+        // Each of the right's columns is looked for among the left's.
+        self.takes(right.columns.len() * left.columns.len().div_ceil(64));
+        if self.is_too_much() {
+            return left;
         }
         let on_left = |name: &str| left.find(name).is_some() || same.iter().any(|(l, _)| l == name);
         // The right's columns, those its keys name with them.
