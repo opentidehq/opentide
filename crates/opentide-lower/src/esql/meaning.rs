@@ -40,7 +40,7 @@ use opentide_semantics::truth::{Truth, all, any, not};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::unicode::{unicode_lower, unicode_space};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::value::{Order, Record, Text, Value, column, key, keys, listed, one};
+use opentide_semantics::value::{Record, Text, Value, column, key, keys, listed, one, two_to};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::words::{
     Algorithm, Case, DateCount, DatePart, DateUnit, Dialect, Half, Quotient,
@@ -2633,6 +2633,157 @@ pub open spec fn filtered(q: Asked, of: Expr) -> Truth
 /// "WHERE keeps what is true."
 pub open spec fn kept(q: Asked, of: Expr) -> bool {
     filtered(q, of) is True
+}
+
+// Telling ones -------------------------------------------------------------------------
+/// `NOT null` is unknown.
+proof fn not_null(q: Asked, null: Expr, no: Expr)
+    requires
+        null.says is Null,
+        no.says matches Says::Not(x) && *x == null,
+    ensures
+        connective(q, no) is Unknown,
+{
+    assert(holds(q, null) is Unknown);
+}
+
+/// `WHERE null AND x` is null whatever `x` is, unless `x` is folded to false.
+proof fn null_and_anything(q: Asked, null: Expr, x: Expr, both: Expr)
+    requires
+        null.says is Null,
+        both.says matches Says::All(parts) && parts@ == seq![null, x],
+        !contradicted(q, facts(q, both)),
+    ensures
+        filtered(q, both) is Unknown,
+{
+    assert(null_for_all(q, null));
+    assert(null_for_all(q, both)) by {
+        if let Says::All(parts) = both.says {
+            assert(null_for_all(q, parts@[0]));
+        }
+    }
+}
+
+/// A power of two is positive.
+proof fn power_is_positive(n: nat)
+    ensures
+        two_to(n) > 0,
+    decreases n,
+{
+    if n > 0 {
+        power_is_positive((n - 1) as nat);
+    }
+}
+
+/// `n == 1 AND n == 2` is false, also where `n` is missing.
+proof fn two_values_of_one_column(q: Asked, x: Value, y: Value)
+    requires
+        x == Value::Int(1),
+        y == Value::Int(2),
+    ensures
+        contradicted(
+            q,
+            seq![
+                Fact { name: "n"@, op: Compare::Eq, constant: x },
+                Fact { name: "n"@, op: Compare::Eq, constant: y },
+            ],
+        ),
+{
+    let facts = seq![
+        Fact { name: "n"@, op: Compare::Eq, constant: x },
+        Fact { name: "n"@, op: Compare::Eq, constant: y },
+    ];
+    assert(key(x) != key(y)) by {
+        power_is_positive(1074);
+    }
+    assert(meet(q, Compare::Eq, x, y) is False);
+    assert(facts[0].op is Eq && facts[0].name == facts[1].name);
+}
+
+/// A list of several beside `==` is unknown.
+proof fn list_beside_equals(q: Asked, a: Value, b: Value, c: Value)
+    ensures
+        meet(q, Compare::Eq, Value::List(seq![a, b]), c) is Unknown,
+{
+    assert(one(Value::List(seq![a, b])) == Value::List(seq![a, b]));
+}
+
+/// A null beside a comparison is unknown, also under `!=`.
+proof fn null_beside_comparisons(q: Asked, a: Value)
+    ensures
+        meet(q, Compare::Eq, Value::Missing, a) is Unknown,
+        meet(q, Compare::Lt, a, Value::Missing) is Unknown,
+        negate_if(true, meet(q, Compare::Ne, Value::Missing, a)) is Unknown,
+{
+}
+
+/// `%` is the row of the profile, which says `-7 % 2` is -1.
+proof fn rest_is_the_row(q: Asked, x: Value, y: Value)
+    requires
+        x == Value::Int(-7),
+        y == Value::Int(2),
+    ensures
+        operate(q, Sign::Modulo, x, Ty::Int, "n"@, y, Ty::Int, "?"@) == narrow(
+            Ty::Int,
+            by_row(q.env, q.now, "operator"@, "mod"@, seq![x, y]),
+        ),
+{
+    reveal(operate);
+}
+
+/// Whole numbers divide to a whole number where their types say so, and where
+/// only the mapping does, as the environment chooses.
+proof fn division_of_whole_numbers(e: Env)
+    ensures
+        quotient(e, Ty::Int, Ty::Int, "n"@, "?"@) is Truncate,
+        quotient(e, Ty::Int, Ty::Double, "n"@, "?"@) is Real,
+        second(e, "esql:whole_numbers:"@ + "n"@) ==> quotient(
+            e,
+            Ty::Unknown,
+            Ty::Int,
+            "n"@,
+            "?"@,
+        ) is Real,
+{
+}
+
+/// A result past 32 bits is null for `integer`, and not for `long`.
+proof fn past_thirty_two_bits()
+    ensures
+        narrow(Ty::Int, Value::Int(2_147_483_648)) is Missing,
+        narrow(Ty::Long, Value::Int(2_147_483_648)) == Value::Int(2_147_483_648),
+{
+}
+
+/// `s IN ("a", null)` is unknown for any `s` but `a`, and true for `a`.
+proof fn in_with_null()
+    ensures
+        among(seq![Truth::False, Truth::Unknown]) is Unknown,
+        among(seq![Truth::True, Truth::Unknown]) is True,
+{
+    let none = seq![Truth::False, Truth::Unknown];
+    assert(none[1] is Unknown);
+    assert(none.contains(Truth::Unknown));
+    let found = seq![Truth::True, Truth::Unknown];
+    assert(found[0] is True);
+    assert(found.contains(Truth::True));
+}
+
+/// Nothing is in an empty subquery, not even a null.
+proof fn nothing_in_nothing(q: Asked)
+    ensures
+        in_column(q, Value::Missing, Seq::empty()) is False,
+{
+    reveal(in_column);
+    assert(Seq::<Value>::empty().map_values(|w: Value| meet(q, Compare::Eq, Value::Missing, w))
+        =~= Seq::<Truth>::empty());
+}
+
+/// A date loses what is past its milliseconds.
+proof fn past_the_milliseconds()
+    ensures
+        millis(1_000_000_123_456) == 1_000_000_000_000,
+{
 }
 
 } // verus!
