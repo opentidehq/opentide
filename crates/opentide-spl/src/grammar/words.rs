@@ -1,7 +1,7 @@
 //! The words and arguments that the commands share: what `parser::stats`'s helpers read, for the
 //! rules of the commands.
 
-use super::{name_or_call, on, reserved, spells, text, value_list};
+use super::{left, name_or_call, on, reserved, spells, text, value_list};
 use crate::syntax::SyntaxKind as K;
 use opentide_parse::{Tok, touching};
 use vstd::prelude::*;
@@ -125,7 +125,9 @@ pub open spec fn starts_option_value(t: Seq<Tok>, i: int) -> bool {
 
 /// `value_list | MACRO | name ("(" list? ")")? | FIELD_WORD | NUMBER | STRING | GLOB | WORD`: what
 /// follows `name=`.
-pub open spec fn option_value(t: Seq<Tok>, i: int) -> Option<int> {
+pub open spec fn option_value(t: Seq<Tok>, i: int) -> Option<int>
+    decreases left(t, i), 6nat,
+{
     if !starts_option_value(t, i) {
         None
     } else if on(t, i, K::L_PAREN) {
@@ -140,12 +142,20 @@ pub open spec fn option_value(t: Seq<Tok>, i: int) -> Option<int> {
 }
 
 /// `name "=" value`, at a name that an `=` follows: the token after the name is taken as it is.
-pub open spec fn command_option(t: Seq<Tok>, i: int) -> Option<int> {
-    option_value(t, option_name_end(t, i) + 1)
+pub open spec fn command_option(t: Seq<Tok>, i: int) -> Option<int>
+    decreases left(t, i), 7nat,
+{
+    if i <= option_name_end(t, i) {
+        option_value(t, option_name_end(t, i) + 1)
+    } else {
+        None
+    }
 }
 
 /// `"PREFIX" "(" text ")"?`, at the keyword.
-pub open spec fn prefix_clause(t: Seq<Tok>, i: int) -> Option<int> {
+pub open spec fn prefix_clause(t: Seq<Tok>, i: int) -> Option<int>
+    decreases left(t, i), 2nat,
+{
     if on(t, i + 1, K::L_PAREN) {
         text(t, i + 2)
     } else {
