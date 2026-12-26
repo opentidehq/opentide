@@ -830,8 +830,7 @@ impl Pattern {
                 return None;
             };
             match part.kind() {
-                // Its tokens touch, so token by token is the pattern's whole text.
-                K::ID_PATTERN => {
+                K::ID_PATTERN if text_of(&part, source).contains('`') => {
                     for token in pattern_tokens(&part) {
                         let text = pattern_text(&token, source);
                         if token.kind() == K::QUOTED_IDENT {
@@ -841,6 +840,9 @@ impl Pattern {
                             push_text(&mut pieces, &text);
                         }
                     }
+                }
+                K::ID_PATTERN | K::IDENTIFIER | K::JOIN_QUALIFIER => {
+                    push_text(&mut pieces, text_of(&part, source));
                 }
                 K::QUOTED_IDENTIFIER => pieces.push(Piece::Text(unquote(text_of(&part, source)))),
                 _ => return None,
