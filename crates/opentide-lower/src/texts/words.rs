@@ -533,6 +533,30 @@ pub(crate) fn word(pieces: &[String]) -> String {
     out
 }
 
+/// Whether a text may have no word: no character of it is surely in one.
+#[verus_spec(r =>
+    ensures
+        r == unsure(text@),
+)]
+pub(crate) fn doubtful(text: &str) -> bool {
+    let s = spelled::characters(text);
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= s@.len(),
+            s@ == text@,
+            forall|k: int| 0 <= k < i ==> !letter(#[trigger] text@[k]) && !('0' <= text@[k] <= '9'),
+        decreases s@.len() - i
+    ))]
+    while i < s.len() {
+        if is_letter(s[i]) || s[i].is_ascii_digit() {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
 verus! {
 
 /// The first word from a place on, and where the next one is looked for.
