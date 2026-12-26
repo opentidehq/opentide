@@ -234,8 +234,8 @@ fn instead(of: &Json) -> Option<(String, Json)> {
 /// true. An environment answers a box by its name and arguments, so every
 /// option is an argument with its name: two parts that differ in one, such as
 /// the group they capture, have to be two questions. Nothing but the arguments
-/// decides the answer, and where the host has none it is `missing`, as in the
-/// boxes that the lowerings make: the rest of the query goes on.
+/// decides the answer. Where the host has none it is `missing`, so that the rest
+/// of the query goes on.
 fn box_for(name: &str, mut args: Vec<Json>, at: usize, members: &[(String, Json)]) -> Json {
     const AROUND: [&str; 6] = ["missing", "negated", "written", "from", "at", "via"];
     let is_test = name == "regex";
