@@ -159,20 +159,14 @@ proof fn lemma_as_texts(w: World, a: Value, b: Value)
     assert(as_text(one(b)) == as_text(b));
 }
 
-/// The test of the value that is looked for holds of a term exactly when the two
-/// have the same text.
-proof fn lemma_looked_passes(w: World, how: How, u: Value, own: Value)
-    requires
-        !how.all,
-        how.every is None,
-        how.converted == Some(As::Str),
-        !how.negated,
-        how.missing is False,
+/// One value is compared with its elements.
+proof fn lemma_compared_alone(own: Value)
     ensures
-        passes(w.env, w.module.tokenizers, means::Op::Eq, Case::Simple, how, u, seq![own])
-            == same_text(one(u), one(own)),
+        opentide_semantics::test::compared_with(
+            seq![own],
+            opentide_semantics::words::Elements::Any,
+        ) == spread(own),
 {
-    lemma_one_is_settled(u);
     lemma_one_is_settled(own);
     let given = opentide_semantics::test::compared_with(
         seq![own],
@@ -194,6 +188,25 @@ proof fn lemma_looked_passes(w: World, how: How, u: Value, own: Value)
     assert(each.drop_first() =~= Seq::<Seq<Value>>::empty());
     assert(each.flatten() =~= spread(own));
     assert(given =~= spread(own));
+}
+
+/// Some element of one value equals some element of another exactly when the two
+/// have the same text.
+proof fn lemma_met_same(w: World, u: Value, own: Value)
+    ensures
+        (exists|i: int, j: int|
+            0 <= i < listed(one(u)).len() && 0 <= j < spread(own).len() && compare(
+                w.env,
+                w.module.tokenizers,
+                asking(means::Op::Eq, Case::Simple, Some(As::Str)),
+                #[trigger] listed(one(u))[i],
+                #[trigger] spread(own)[j],
+            ) is True) == same_text(one(u), one(own)),
+{
+    lemma_one_is_settled(u);
+    lemma_one_is_settled(own);
+    lemma_one_is_settled(one(own));
+    let given = spread(own);
     let test = asking(means::Op::Eq, Case::Simple, Some(As::Str));
     let a = listed(one(u));
     let b = listed(one(one(own)));
@@ -211,33 +224,64 @@ proof fn lemma_looked_passes(w: World, how: How, u: Value, own: Value)
             #[trigger] a[i],
             #[trigger] given[j],
         ) is True;
-    assert(met == same_text(one(u), one(own))) by {
-        lemma_one_is_settled(one(own));
-        if met {
-            let (i, j) = choose|i: int, j: int|
-                0 <= i < a.len() && 0 <= j < given.len() && compare(
-                    w.env,
-                    w.module.tokenizers,
-                    test,
-                    #[trigger] a[i],
-                    #[trigger] given[j],
-                ) is True;
-            assert(0 <= j < listed(one(own)).len() && listed(one(own))[j] == given[j]);
-            assert(as_text(listed(one(u))[i]) is Some);
-        }
-        if same_text(one(u), one(own)) {
-            let (i, j) = choose|i: int, j: int|
-                0 <= i < listed(one(u)).len() && 0 <= j < listed(one(own)).len() && (as_text(
-                    #[trigger] listed(one(u))[i],
-                ) matches Some(x) && as_text(#[trigger] listed(one(own))[j]) matches Some(y)
-                    && fold(Case::Simple, x) == fold(Case::Simple, y));
-            assert(0 <= j < given.len() && given[j] == listed(one(own))[j]);
-            assert(compare(w.env, w.module.tokenizers, test, a[i], given[j]) is True);
-        }
+    if met {
+        let (i, j) = choose|i: int, j: int|
+            0 <= i < a.len() && 0 <= j < given.len() && compare(
+                w.env,
+                w.module.tokenizers,
+                test,
+                #[trigger] a[i],
+                #[trigger] given[j],
+            ) is True;
+        assert(0 <= j < listed(one(own)).len() && listed(one(own))[j] == given[j]);
+        assert(as_text(listed(one(u))[i]) is Some);
     }
+    if same_text(one(u), one(own)) {
+        let (i, j) = choose|i: int, j: int|
+            0 <= i < listed(one(u)).len() && 0 <= j < listed(one(own)).len() && (as_text(
+                #[trigger] listed(one(u))[i],
+            ) matches Some(x) && as_text(#[trigger] listed(one(own))[j]) matches Some(y) && fold(
+                Case::Simple,
+                x,
+            ) == fold(Case::Simple, y));
+        assert(0 <= j < given.len() && given[j] == listed(one(own))[j]);
+        assert(compare(w.env, w.module.tokenizers, test, a[i], given[j]) is True);
+    }
+}
+
+/// The test of the value that is looked for holds of a term exactly when the two
+/// have the same text.
+proof fn lemma_looked_passes(w: World, how: How, u: Value, own: Value)
+    requires
+        !how.all,
+        how.every is None,
+        how.converted == Some(As::Str),
+        !how.negated,
+        how.missing is False,
+    ensures
+        passes(w.env, w.module.tokenizers, means::Op::Eq, Case::Simple, how, u, seq![own])
+            == same_text(one(u), one(own)),
+{
+    hide(same_text);
+    hide(compare);
+    lemma_one_is_settled(u);
+    lemma_compared_alone(own);
+    lemma_met_same(w, u, own);
+    let given = spread(own);
+    let test = asking(means::Op::Eq, Case::Simple, Some(As::Str));
+    let a = listed(one(u));
     if one(u) is Missing {
         assert(a =~= seq![Value::Missing]);
-        assert(!met);
+        assert forall|i: int, j: int| 0 <= i < a.len() && 0 <= j < given.len() implies !(compare(
+            w.env,
+            w.module.tokenizers,
+            test,
+            #[trigger] a[i],
+            #[trigger] given[j],
+        ) is True) by {
+            lemma_as_texts(w, a[i], given[j]);
+            assert(as_text(Value::Missing) is None);
+        }
     }
     assert forall|i: int| 0 <= i < a.len() implies (#[trigger] crate::tested::beside(
         w.env,
