@@ -8437,5 +8437,103 @@
    "b"
   ],
   "quiet": true
+ },
+ {
+  "name": "a sum past ten levels is asked of its fields",
+  "query": "rule r {\n  events:\n    not not not not not not not not not $e.principal.port + $e.target.port = 3\n  condition:\n    $e\n}",
+  "covers": [
+   "operator::+ - * / %",
+   "operator::not"
+  ],
+  "says": "hand",
+  "source": "A part past ten levels is a box, asked of every field in it and then of its text: https://docs.cloud.google.com/chronicle/docs/yara-l/expressions",
+  "events": [
+   {
+    "fields": {
+     "principal.port": 1,
+     "target.port": 2
+    }
+   },
+   {
+    "fields": {
+     "principal.port": 5,
+     "target.port": 2
+    }
+   }
+  ],
+  "environment": {
+   "boxes": {
+    "yaral": {
+     "cases": [
+      {
+       "args": [
+        "3"
+       ],
+       "gives": 3
+      },
+      {
+       "args": [
+        1,
+        2,
+        "$e.principal.port + $e.target.port"
+       ],
+       "gives": 3
+      }
+     ],
+     "else": 0
+    }
+   }
+  },
+  "ids": [
+   "b"
+  ],
+  "quiet": true
+ },
+ {
+  "name": "a field past ten levels is asked of the field",
+  "query": "rule r {\n  events:\n    not not not not not not not not not $e.principal.hostname = \"x\"\n  condition:\n    $e\n}",
+  "covers": [
+   "operator::not"
+  ],
+  "says": "hand",
+  "source": "A part past ten levels is a box, asked of every field in it and then of its text: https://docs.cloud.google.com/chronicle/docs/yara-l/expressions",
+  "events": [
+   {
+    "fields": {
+     "principal.hostname": "x"
+    }
+   },
+   {
+    "fields": {
+     "principal.hostname": "y"
+    }
+   }
+  ],
+  "environment": {
+   "boxes": {
+    "yaral": {
+     "cases": [
+      {
+       "args": [
+        "\"x\""
+       ],
+       "gives": "x"
+      },
+      {
+       "args": [
+        "x",
+        "$e.principal.hostname"
+       ],
+       "gives": "x"
+      }
+     ],
+     "else": "z"
+    }
+   }
+  },
+  "ids": [
+   "b"
+  ],
+  "quiet": true
  }
 ]

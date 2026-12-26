@@ -521,3 +521,135 @@ fn n_of_counts_the_parts_that_hold() {
         assert_eq!(boxes(&module), [""; 0], "{n}");
     }
 }
+
+/// `left = ` and then `inner` as the argument of nine calls, which puts it past
+/// the ten levels that are lowered.
+fn past_ten(left: &str, inner: &str) -> String {
+    format!(
+        "{left} = {}{inner}{}",
+        "math.abs(".repeat(9),
+        ")".repeat(9)
+    )
+}
+
+/// The box of `inner` in a query, which is the first whose text it is.
+fn box_in(query: &str, inner: &str) -> Map<String, Value> {
+    let module = module_of(query);
+    let found = having(&module, "box").into_iter().find(|b| {
+        let args = b["args"].as_array().unwrap();
+        args.last()
+            .is_some_and(|a| a.get("const").is_some_and(|text| text == inner))
+    });
+    found
+        .unwrap_or_else(|| panic!("{query}\n{module}"))
+        .clone()
+}
+
+fn deep_box(inner: &str) -> Map<String, Value> {
+    box_in(&past_ten("$e.q", inner), inner)
+}
+
+/// What a box is asked of: each argument's column, or its text.
+fn asked_of(of: &Map<String, Value>) -> Vec<String> {
+    of["args"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|a| {
+            ["field", "const", "element", "box"]
+                .iter()
+                .find_map(|key| a.get(key).and_then(Value::as_str))
+                .unwrap_or("?")
+                .to_owned()
+        })
+        .collect()
+}
+
+/// What a box says of its answer.
+fn declared(of: &Map<String, Value>) -> [Option<&str>; 3] {
+    ["reads", "same_answer", "on_failure"].map(|key| of.get(key).and_then(Value::as_str))
+}
+
+/// What a box of a part declares where its arguments are all it reads.
+const DECLARED: [Option<&str>; 3] = [Some("args"), Some("always"), Some("missing")];
+
+/// A box of a part is asked of every field, data table column, variable and
+/// count in it, in the order written, and then of its text. A part past ten
+/// levels is such a box too, and one that is a field alone is asked of it.
+#[test]
+fn the_box_of_a_part_is_asked_of_all_that_it_reads() {
+    let fields: Vec<String> = (0..12).map(|i| format!("$e.f{i}")).collect();
+    let array = format!("[{}]", fields.join(", "));
+    let of = deep_box(&array);
+    let mut names: Vec<String> = (0..12).map(|i| format!("f{i}")).collect();
+    names.push(array);
+    assert_eq!(asked_of(&of), names);
+    assert_eq!(declared(&of), DECLARED);
+    let field = deep_box("$e.principal.hostname");
+    assert_eq!(
+        asked_of(&field),
+        ["principal.hostname", "$e.principal.hostname"]
+    );
+    assert_eq!(declared(&field), DECLARED);
+    let call = "hash.fingerprint2011($e.a)";
+    assert_eq!(declared(&deep_box(call)), DECLARED);
+    // A search's field has no event variable, and is one all the same.
+    let inner = "[principal.hostname, principal.port]";
+    let bare = box_in(&past_ten("principal.q", inner), inner);
+    assert_eq!(asked_of(&bare)[..2], ["principal.hostname", "principal.port"]);
+    assert_eq!(declared(&bare), DECLARED);
+}
+
+/// Where something in a part reads the event another way than its arguments
+/// say, its box declares nothing.
+#[test]
+fn a_box_that_is_not_asked_of_all_it_reads_declares_nothing() {
+    for inner in [
+        "[ip, $e.a]",
+        "[$e.a, strings.to_lower(any $e.principal.ip)]",
+        "[$e.a, strings.to_lower(all $e.principal.ip)]",
+        "count($e.a)",
+        "max($e.a)",
+        "[$e.a in %l]",
+        "[$e.a in cidr %t.c]",
+        "[%l]",
+        "arrays.length($e.principal.ip)",
+        "group($e.principal.ip, $e.target.ip)",
+        "nobody.knows($e.a)",
+        "math.random($e.a)",
+        "window.mode($e.a)",
+        "strings.extract_domain($e.a)",
+        "cast.as_uint($e.a)",
+        "metrics.auth_attempts_total(period: 1d)",
+        "math.abs(period: $e.a)",
+        "timestamp.now()",
+        "timestamp.current_seconds()",
+        "[$e.a, window_start]",
+        "[$e.a, $nobody]",
+        "[$e.a, $e.additional.fields[\"a\\x\"]]",
+    ] {
+        let of = deep_box(inner);
+        assert_eq!(declared(&of), [None; 3], "{inner}: {of:?}");
+    }
+    // In a rule a field without an event variable names no field.
+    let inner = "[principal.hostname, principal.port]";
+    let query = format!(
+        "rule r {{ events: {} condition: $e }}",
+        past_ten("principal.q", inner)
+    );
+    assert_eq!(declared(&box_in(&query, inner)), [None; 3], "{query}");
+}
+
+/// A field that a part reads under `any` is read as its whole list: the box
+/// unnests nothing that the query does not.
+#[test]
+fn a_box_unnests_nothing_that_is_under_any() {
+    let module = module_of("$e.q = 1 (any $e.principal.ip = \"a\") = false");
+    assert_eq!(boxes(&module), ["yaral"]);
+    assert!(
+        !having(&module, "node")
+            .iter()
+            .any(|n| n["node"] == "expand"),
+        "{module}"
+    );
+}

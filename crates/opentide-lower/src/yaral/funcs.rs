@@ -19,7 +19,7 @@ use crate::words::Truth;
 pub(super) const ARGUMENTS: usize = 32;
 
 /// Whether the first argument of a function is a whole list.
-fn takes_list(name: &str) -> bool {
+pub(super) fn takes_list(name: &str) -> bool {
     name.starts_with("arrays.")
 }
 
@@ -34,7 +34,7 @@ pub(super) fn arguments(call: &Call) -> Vec<(Option<&str>, &Part)> {
 
 /// Whether a call names an argument, which only a metric's does.
 // unproved(pending #5246)
-fn names_arguments(call: &Call) -> bool {
+pub(super) fn names_arguments(call: &Call) -> bool {
     call.args.iter().any(|a| a.name.is_some())
 }
 

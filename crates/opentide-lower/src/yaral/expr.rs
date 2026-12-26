@@ -13,7 +13,7 @@ use super::compare::one_of_reference;
 use super::fields::{self, Raw, Source, Zero};
 use super::shape::{HIGH, height};
 use super::{Ctx, Lowering, NEST, walk};
-use crate::form::{Argument, Boxed, Constant, Duration, Op, Predicate, Term, Why};
+use crate::form::{Constant, Duration, Op, Predicate, Term, Why};
 use crate::seal::Connective;
 use crate::words::Truth;
 
@@ -147,7 +147,8 @@ impl Lowering<'_, '_> {
     pub(super) fn truth(&mut self, expr: &Part, ctx: Ctx, depth: u32) -> Predicate {
         let at = expr.at;
         if depth >= NEST {
-            return self.boxed_truth(expr, ctx);
+            let term = self.boxed_deep(expr, ctx);
+            return Predicate::truth(term).at(self.session.place(at), self.session.via());
         }
         if !matches!(ctx, Ctx::Below(_) | Ctx::Where { .. })
             && let Some(made) = self.existence(expr, ctx)
@@ -202,44 +203,12 @@ impl Lowering<'_, '_> {
         Predicate::truth(term).at(self.session.place(at), self.session.via())
     }
 
-    /// A part nobody here lowers, with the fields it reads as its arguments.
-    // unproved(pending #5246)
-    pub(super) fn boxed_term(&mut self, expr: &Part, name: &str, why: Why, ctx: Ctx) -> Term {
-        let at = expr.at;
-        let mut args = Vec::new();
-        // What is in the part, without itself: the fields with a variable, which
-        // is read with them, and the variables.
-        let paths = walk(expr)
-            .skip(1)
-            .filter(|p| match &p.is {
-                Kind::Field(path) => !path.of.is_empty(),
-                Kind::Variable(_) => true,
-                _ => false,
-            });
-        for path in paths {
-            let term = self.value(path, ctx, NEST - 1);
-            args.push(Argument::Of(term));
-        }
-        args.push(Argument::Of(
-            Term::text(self.session.written(at)).at(self.session.place(at), self.session.via()),
-        ));
-        let mut of = Boxed::new(name, why, args);
-        of.reads = None;
-        Term::boxed(of).at(self.session.place(at), self.session.via())
-    }
-
     /// A value.
     // unproved(pending #5246)
     pub(super) fn value(&mut self, expr: &Part, ctx: Ctx, depth: u32) -> Term {
         let at = expr.at;
         if depth >= NEST {
-            let place = self.session.place(at);
-            let of = Boxed::new(
-                "yaral",
-                Why::Unsupported,
-                vec![Argument::Of(Term::text(self.session.written(at)))],
-            );
-            return Term::boxed(of).at(place, self.session.via());
+            return self.boxed_deep(expr, ctx);
         }
         if let Some((found, element)) = &self.quantified
             && *found == at
