@@ -4,11 +4,19 @@
 #[cfg(verus_keep_ghost)]
 use opentide_cql::reading::{Arg, Call};
 #[cfg(verus_keep_ghost)]
+use opentide_semantics::function::{between, length, trimmed_end, trimmed_start};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::unicode::unicode_space;
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Text, Value};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::words::TextUnit;
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
 use crate::told::plans::Ground;
+#[cfg(verus_keep_ghost)]
+use crate::told::second;
 
 #[cfg(verus_keep_ghost)]
 use super::super::super::flow::boxes::unnumbered;
@@ -185,6 +193,124 @@ pub open spec fn extract_flags_means(
     extract_flags_args(call) matches Some((field, flags, only_true)) && stage == each_by(
         flags_done(field, flags, only_true),
     ) && after == sets_in(before, unnumbered(flag_names(flags)))
+}
+
+// ---- parseFixedWidth()
+/// Where the column with this number begins: after the widths of those before it.
+pub open spec fn start_of(widths: Seq<int>, i: int) -> int
+    decreases i,
+{
+    if i <= 0 {
+        0
+    } else {
+        start_of(widths, i - 1) + widths[i - 1]
+    }
+}
+
+/// How long a text is where `parseFixedWidth()` counts its characters: in characters,
+/// or in UTF-16 units, the profile's `fixed_width_unit`.
+pub open spec fn width_unit(g: Ground) -> TextUnit {
+    if second(g.env, "cql:fixed_width_unit"@) {
+        TextUnit::Utf16
+    } else {
+        TextUnit::Char
+    }
+}
+
+/// So many characters of a text from a place on, without space around them where they
+/// are trimmed.
+pub open spec fn cut(s: Text, unit: TextUnit, start: int, width: int, trim: bool) -> Text {
+    let part = between(s, unit, start, start + width);
+    if trim {
+        let space = |c: char| unicode_space(c);
+        trimmed_end(trimmed_start(part, space), space)
+    } else {
+        part
+    }
+}
+
+/// How many columns a text reaches, counted from this one on: "sourcetask will not get
+/// set as the input is too short" (functions-parsefixedwidth).
+pub open spec fn reached(s: Text, unit: TextUnit, widths: Seq<int>, from: int) -> int
+    decreases widths.len() - from,
+{
+    if 0 <= from < widths.len() && length(s, unit) > start_of(widths, from) {
+        reached(s, unit, widths, from + 1)
+    } else {
+        from
+    }
+}
+
+/// The columns that the value of a field reaches.
+pub open spec fn parts_of(g: Ground, v: Value, widths: Seq<int>, trim: bool) -> Seq<Text> {
+    if there(v) {
+        let (s, unit) = (text_of(v), width_unit(g));
+        Seq::new(
+            reached(s, unit, widths, 0) as nat,
+            |i: int| cut(s, unit, start_of(widths, i), widths[i], trim),
+        )
+    } else {
+        Seq::empty()
+    }
+}
+
+/// The widths written, each a number above 0.
+pub open spec fn widths_of(args: Seq<(Text, Arg)>) -> Option<Seq<int>> {
+    match argument(args, "widths"@) {
+        Some(arg) => {
+            let items = items_of(arg);
+            if forall|i: int|
+                0 <= i < items.len() ==> (spelled(#[trigger] items[i]) matches Some(t) && (
+                rows::whole(t) matches Some(n) && 0 < n)) {
+                Some(Seq::new(items.len(), |i: int| rows::whole(spelled(items[i])->0)->0))
+            } else {
+                None
+            }
+        },
+        None => None,
+    }
+}
+
+/// The field, the columns, the widths and `trim` of `parseFixedWidth()`: `columns` and
+/// `widths` are required, as many of each and no column twice; `field`, which may stand
+/// without its name, is `@rawstring` unless told, and `trim` true.
+pub open spec fn fixed_width_args(call: Call) -> Option<(Text, Seq<Text>, Seq<int>, bool)> {
+    let args = args_of(call);
+    let field = match argument(args, "field"@) {
+        Some(arg) => name_in(arg),
+        None => Some("@rawstring"@),
+    };
+    match (field, names_given(args, "columns"@), widths_of(args), switch(args, "trim"@, true)) {
+        (Some(field), Some(columns), Some(widths), Some(trim)) => if !call.stray && of_parameters(
+            args,
+            seq!["columns"@, "field"@, "trim"@, "widths"@],
+        ) && field.len() > 0 && columns.len() == widths.len() && columns.no_duplicates() {
+            Some((field, columns, widths, trim))
+        } else {
+            None
+        },
+        _ => None,
+    }
+}
+
+/// What `parseFixedWidth()` makes of an event.
+pub open spec fn fixed_done(field: Text, columns: Seq<Text>, widths: Seq<int>, trim: bool) -> Does {
+    |g: Ground, x: Event, y: Event|
+        y == rows::parse_fixed_width(rows_asked(g), x, columns, parts_of(g, x(field), widths, trim))
+}
+
+/// What `parseFixedWidth()` means.
+pub open spec fn fixed_width_means(
+    query: Text,
+    before: Layout,
+    call: Call,
+    depth: nat,
+    stage: Stage,
+    after: Layout,
+) -> bool {
+    fixed_width_args(call) matches Some((field, columns, widths, trim)) && stage == each_by(
+        fixed_done(field, columns, widths, trim),
+    ) && after == sets_in(before, unnumbered(columns))
 }
 
 } // verus!

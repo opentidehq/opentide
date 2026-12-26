@@ -5,7 +5,7 @@ use opentide_cql::reading::{Arg, Call};
 use opentide_semantics::value::{Text, Value};
 use vstd::prelude::*;
 
-use crate::form::Term;
+use crate::form::{Choice, Op, Term};
 
 #[cfg(verus_keep_ghost)]
 use super::super::flow::chain::lemma_behind_closed;
@@ -21,6 +21,8 @@ use super::super::flow::flags::flag_says;
 use super::super::flow::layouts::sets_in;
 #[cfg(verus_keep_ghost)]
 use super::super::flow::puts::sets_as;
+#[cfg(verus_keep_ghost)]
+use super::super::flow::widths::part_says;
 #[cfg(verus_keep_ghost)]
 use super::super::flow::{self, each_by, holds_field, worth_there};
 #[cfg(verus_keep_ghost)]
@@ -50,6 +52,11 @@ pub(in crate::cql) uninterp spec fn flag_open(call: Call, key: Text) -> spec_fn(
 /// Flags, as the meaning has them.
 pub(in crate::cql) open spec fn as_flags(of: Seq<(u32, String)>) -> Seq<(nat, Text)> {
     of.map_values(|one: (u32, String)| (one.0 as nat, one.1@))
+}
+
+/// Widths, as the meaning has them.
+pub(in crate::cql) open spec fn as_widths(of: Seq<i64>) -> Seq<int> {
+    of.map_values(|one: i64| one as int)
 }
 
 /// What each of several fields is given.
@@ -84,7 +91,10 @@ pub(in crate::cql) fn all_free(cols: &Columns, names: &[String]) -> bool {
 
 /// Whether each name is one that a stage here writes, none twice: no `@` name,
 /// which is the event's own.
-#[verus_spec()]
+#[verus_spec(r =>
+    ensures
+        r ==> texts_of(names@).no_duplicates(),
+)]
 #[expect(
     clippy::chars_next_cmp,
     reason = "Verus knows chars().next() and not starts_with()"
@@ -92,7 +102,9 @@ pub(in crate::cql) fn all_free(cols: &Columns, names: &[String]) -> bool {
 pub(in crate::cql) fn own_names_all(names: &[String]) -> bool {
     let mut next = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
-        invariant next <= names@.len(),
+        invariant
+            next <= names@.len(),
+            forall|i: int, j: int| 0 <= i < j < next ==> (#[trigger] names@[i])@ != (#[trigger] names@[j])@,
         decreases names@.len() - next,
     ))]
     while next < names.len() {
@@ -102,7 +114,10 @@ pub(in crate::cql) fn own_names_all(names: &[String]) -> bool {
         }
         let mut before = 0;
         #[cfg_attr(verus_keep_ghost, verus_spec(
-            invariant before <= next < names@.len(),
+            invariant
+                before <= next < names@.len(),
+                name@ == names@[next as int]@,
+                forall|i: int| 0 <= i < before ==> (#[trigger] names@[i])@ != name@,
             decreases next - before,
         ))]
         while before < next {
@@ -112,6 +127,17 @@ pub(in crate::cql) fn own_names_all(names: &[String]) -> bool {
             before += 1;
         }
         next += 1;
+    }
+    proof! {
+        let texts = texts_of(names@);
+        assert forall|i: int, j: int| 0 <= i < texts.len() && 0 <= j < texts.len() && i != j implies texts[i]
+            != texts[j] by {
+            if i < j {
+                assert(names@[i]@ != names@[j]@);
+            } else {
+                assert(names@[j]@ != names@[i]@);
+            }
+        }
     }
     true
 }
@@ -124,6 +150,79 @@ pub(in crate::cql) fn own_names_all(names: &[String]) -> bool {
 )]
 fn bit_number(text: &str) -> Option<u32> {
     text.parse().ok()
+}
+
+/// A width as `str::parse` reads it, above 0.
+#[verus_verify(external_body)]
+#[verus_spec(r =>
+    ensures
+        r matches Some(n) ==> whole(text@) == Some(n as int) && 0 < n,
+)]
+fn width_number(text: &str) -> Option<i64> {
+    text.parse().ok().filter(|width| *width > 0)
+}
+
+/// The widths that a call writes.
+#[verus_spec(r =>
+    ensures
+        r matches Some(widths) ==> widths_of(args_of(*call)) == Some(as_widths(widths@))
+            && forall|i: int| 0 <= i < widths@.len() ==> (#[trigger] widths@[i]) > 0,
+)]
+pub(in crate::cql) fn widths_given(call: &Call) -> Option<Vec<i64>> {
+    let arg = given(call, "widths")?;
+    let items: Vec<&Arg> = match items_in(arg) {
+        Some(items) => {
+            let mut all: Vec<&Arg> = Vec::with_capacity(items.len());
+            let mut next = 0;
+            #[cfg_attr(verus_keep_ghost, verus_spec(
+                invariant
+                    next <= items@.len(),
+                    all@.len() == next,
+                    forall|i: int| 0 <= i < next ==> *(#[trigger] all@[i]) == items@[i],
+                decreases items@.len() - next,
+            ))]
+            while next < items.len() {
+                all.push(&items[next]);
+                next += 1;
+            }
+            all
+        }
+        None => vec![arg],
+    };
+    proof! { assert(items_of(*arg) =~= items@.map_values(|one: &Arg| *one)); }
+    let mut widths: Vec<i64> = Vec::with_capacity(items.len());
+    let mut next = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            next <= items@.len(),
+            widths@.len() == next,
+            items_of(*arg) =~= items@.map_values(|one: &Arg| *one),
+            forall|i: int| 0 <= i < next ==> (#[trigger] widths@[i]) > 0 && (spelled(*items@[i])
+                matches Some(t) && whole(t) == Some(widths@[i] as int)),
+        decreases items@.len() - next,
+    ))]
+    while next < items.len() {
+        let text = text_written(items[next])?;
+        let width = width_number(text.as_str())?;
+        widths.push(width);
+        next += 1;
+    }
+    proof! {
+        let of = items_of(*arg);
+        assert forall|i: int| 0 <= i < of.len() implies (spelled(#[trigger] of[i]) matches Some(t)
+            && (whole(t) matches Some(n) && 0 < n)) by {
+            assert(of[i] == *items@[i]);
+            assert(widths@[i] > 0);
+        }
+        assert(as_widths(widths@) =~= Seq::new(of.len(), |i: int| whole(spelled(of[i])->0)->0)) by {
+            assert forall|i: int| 0 <= i < of.len() implies #[trigger] as_widths(widths@)[i]
+                == whole(spelled(of[i])->0)->0 by {
+                assert(of[i] == *items@[i]);
+                assert(widths@[i] > 0);
+            }
+        }
+    }
+    Some(widths)
 }
 
 /// A flag as it is written, `[bit, name]`, of a bit from 0 to 63.
@@ -310,6 +409,39 @@ impl Lowerer<'_> {
         Some(self.at(value, at))
     }
 
+    /// The value of a column of `parseFixedWidth()`: `width` characters of the text of
+    /// a field from `start` on, trimmed if asked, and nothing where the text ends
+    /// before them.
+    ///
+    /// TEMPORARY contract: it is proved with CQL's values.
+    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            worth_there(self.plans(), self.query@, cols.layout(), r, part_says(number@, start as int, width as int, trim)),
+            holds_field(self.plans(), self.query@, cols.layout(), part_says(number@, start as int, width as int, trim), false),
+    )]
+    pub(in crate::cql) fn fixed_part(
+        &self,
+        number: &str,
+        cols: &Columns,
+        (start, width, trim): (i64, i64, bool),
+        at: ByteSpan,
+    ) -> Term {
+        let unit =
+            |of: &Self| Choice::open(&of.profile.unknown("fixed_width_unit"), "char", "utf16");
+        let text = |of: &Self| of.read(number, cols, at).0;
+        let length = Term::call("length", vec![text(self)]).with("unit", unit(self));
+        let length = self.at(length, at);
+        let reaches = self.holds(length, Op::Gt, self.whole(start, at), at);
+        let numbers = vec![text(self), self.whole(start, at), self.whole(width, at)];
+        let part = Term::call("substring", numbers).with("unit", unit(self));
+        let mut part = self.at(part, at);
+        if trim {
+            part = self.at(Term::call("trim", vec![part]).with("side", "both"), at);
+        }
+        self.at(Term::choose(vec![(reaches, part)], None), at)
+    }
+
     /// Sets several fields, each from what the row held before: `says` is what each
     /// one gets, and `does` what the stage may make of an event.
     #[verus_spec(
@@ -370,7 +502,16 @@ impl Lowerer<'_> {
 
 #[cfg(test)]
 mod tests {
-    use super::bit_number;
+    use super::{bit_number, width_number};
+
+    #[test]
+    fn a_width_is_the_number_above_0_that_its_text_writes() {
+        assert_eq!(width_number("1"), Some(1));
+        assert_eq!(width_number("+12"), Some(12));
+        for none in ["", "0", "-1", " 1", "1.0", "a", "9223372036854775808"] {
+            assert_eq!(width_number(none), None);
+        }
+    }
 
     #[test]
     fn a_bit_is_the_number_its_text_writes() {

@@ -16853,5 +16853,27 @@
     }
    }
   }
+ },
+ {
+  "name": "parseFixedWidth() writes a column whose name begins with a dollar",
+  "query": "parseFixedWidth(field=x, columns=[\"$a\", b], widths=[1,1]) | table([\"$a\", b])",
+  "covers": [
+   "function::parseFixedWidth"
+  ],
+  "says": "hand",
+  "source": "a column is a field of that name, and a module writes the name `$a` as `$$a`; https://library.humio.com/crowdstrike-query-language/functions-parsefixedwidth.html",
+  "events": [
+   {
+    "fields": {
+     "x": "12"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "$$a": "1",
+    "b": "2"
+   }
+  ]
  }
 ]
