@@ -1,5 +1,6 @@
 //! Times in the texts of a query, and moves of the time of the run.
 
+use opentide_mir::spelled::{characters, day_of, days_of};
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
@@ -302,3 +303,323 @@ pub closed spec fn iso_in(text: Text) -> Option<Text> {
 }
 
 } // verus!
+
+verus! {
+
+/// 10 to the power of n.
+spec fn tens(n: nat) -> nat
+    decreases n,
+{
+    if n == 0 {
+        1
+    } else {
+        10 * tens((n - 1) as nat)
+    }
+}
+
+} // verus!
+
+/// The number that `many` digits write at a place, where they stand there.
+#[verus_spec(r =>
+    requires
+        many <= 9,
+    ensures
+        match r {
+            Some(n) => digits_at(s@, at as int, many as nat)
+                && n == number_at(s@, at as int, many as nat) && n < tens(many as nat),
+            None => !digits_at(s@, at as int, many as nat),
+        },
+)]
+fn number(s: &[char], at: usize, many: usize) -> Option<u32> {
+    if at > s.len() || s.len() - at < many {
+        return None;
+    }
+    let mut n: u32 = 0;
+    let mut i = 0;
+    proof! { assert(s@.subrange(at as int, at as int) =~= Seq::empty()); }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= many <= 9,
+            at + many <= s.len(),
+            digits_at(s@, at as int, i as nat),
+            n == digits_value(s@.subrange(at as int, at + i)),
+            n < tens(i as nat),
+        decreases many - i,
+    ))]
+    while i < many {
+        let c = s[at + i];
+        if !c.is_ascii_digit() {
+            return None;
+        }
+        proof! {
+            reveal_with_fuel(tens, 10);
+            assert(s@.subrange(at as int, at + i + 1).drop_last() =~= s@.subrange(at as int, at + i));
+        }
+        n = 10 * n + (c as u32 - 48);
+        i += 1;
+    }
+    Some(n)
+}
+
+/// The day of the epoch that a date is.
+#[verus_spec(r =>
+    ensures
+        match r {
+            Some(n) => day_in(s@) == Some(n as int) && -1_000_000 < n < 4_000_000,
+            None => day_in(s@) is None,
+        },
+)]
+fn day(s: &[char]) -> Option<i64> {
+    let many = s.len();
+    if !(many == 4 || many == 7 || many == 10) {
+        return None;
+    }
+    proof! { reveal_with_fuel(tens, 5); }
+    let year = number(s, 0, 4)?;
+    let month = if many > 4 {
+        if s[4] != '-' {
+            return None;
+        }
+        number(s, 5, 2)?
+    } else {
+        1
+    };
+    let day = if many > 7 {
+        if s[7] != '-' {
+            return None;
+        }
+        number(s, 8, 2)?
+    } else {
+        1
+    };
+    if !(1..=12).contains(&month) || !(1..=days_of(year, month)).contains(&day) {
+        return None;
+    }
+    Some(day_of(year, month, day))
+}
+
+/// The nanoseconds that the digits from a place to the end write after the point of a
+/// second.
+#[verus_spec(r =>
+    requires
+        at < s@.len() <= at + 9,
+    ensures
+        match r {
+            Some(n) => digits_at(s@, at as int, (s@.len() - at) as nat)
+                && n == read_fraction(s@.skip(at as int)) && n < 1_000_000_000,
+            None => !digits_at(s@, at as int, (s@.len() - at) as nat),
+        },
+)]
+fn fraction(s: &[char], at: usize) -> Option<u32> {
+    let mut i = s.len() - at;
+    let mut n = number(s, at, i)?;
+    proof_decl! {
+        let ghost all = s@.skip(at as int);
+        let ghost mut read = s@.skip(at as int);
+    }
+    proof! { assert(all =~= s@.subrange(at as int, at + i)); }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= 9,
+            read.len() == i,
+            read_fraction(read) == read_fraction(all),
+            n == digits_value(read),
+            n < tens(i as nat),
+        decreases 9 - i,
+    ))]
+    while i < 9 {
+        proof! {
+            reveal_with_fuel(tens, 10);
+            assert(read.push('0').drop_last() =~= read);
+            read = read.push('0');
+        }
+        n *= 10;
+        i += 1;
+    }
+    proof! { reveal_with_fuel(tens, 10); }
+    Some(n)
+}
+
+/// The nanoseconds of the day that a time of day is.
+#[verus_spec(r =>
+    ensures
+        match r {
+            Some(n) => clock_in(s@) == Some(n as int) && 0 <= n < 86_400_000_000_000,
+            None => clock_in(s@) is None,
+        },
+)]
+fn clock(s: &[char]) -> Option<i64> {
+    let many = s.len();
+    if !(many == 2 || many == 5 || many == 8 || (10..=18).contains(&many)) {
+        return None;
+    }
+    proof! { reveal_with_fuel(tens, 3); }
+    let hour = number(s, 0, 2)?;
+    let minute = if many > 2 {
+        if s[2] != ':' {
+            return None;
+        }
+        number(s, 3, 2)?
+    } else {
+        0
+    };
+    let second = if many > 5 {
+        if s[5] != ':' {
+            return None;
+        }
+        number(s, 6, 2)?
+    } else {
+        0
+    };
+    let nano = if many > 8 {
+        if !(s[8] == '.' || s[8] == ',') {
+            return None;
+        }
+        fraction(s, 9)?
+    } else {
+        0
+    };
+    if hour >= 24 || minute >= 60 || second >= 60 {
+        return None;
+    }
+    let seconds = i64::from(hour * 3600 + minute * 60 + second);
+    Some(seconds * 1_000_000_000 + i64::from(nano))
+}
+
+/// How many seconds ahead of UTC a zone is.
+#[verus_spec(r =>
+    ensures
+        match r {
+            Some(n) => offset_in(s@) == Some(n as int) && -64_800 <= n <= 64_800,
+            None => offset_in(s@) is None,
+        },
+)]
+fn offset(s: &[char]) -> Option<i64> {
+    let many = s.len();
+    if many == 0 || many == 1 && s[0] == 'Z' {
+        return Some(0);
+    }
+    if !(s[0] == '+' || s[0] == '-') {
+        return None;
+    }
+    let colons = many > 3 && s[3] == ':';
+    if colons && !(many == 6 || many == 9) || !colons && !(many == 3 || many == 5 || many == 7) {
+        return None;
+    }
+    // Where the minutes and the seconds stand, and the longest zone with no seconds.
+    let (at_minutes, at_seconds, short) = if colons { (4, 7, 6) } else { (3, 5, 5) };
+    proof! { reveal_with_fuel(tens, 3); }
+    let hours = number(s, 1, 2)?;
+    let minutes = if many > 3 { number(s, at_minutes, 2)? } else { 0 };
+    let seconds = if many > short {
+        if colons && s[6] != ':' {
+            return None;
+        }
+        number(s, at_seconds, 2)?
+    } else {
+        0
+    };
+    let ahead = hours * 3600 + minutes * 60 + seconds;
+    if minutes >= 60 || seconds >= 60 || ahead > 18 * 3600 {
+        return None;
+    }
+    let ahead = i64::from(ahead);
+    Some(if s[0] == '-' { -ahead } else { ahead })
+}
+
+/// Where the first of a character stands; the end where there is none.
+#[verus_spec(r =>
+    ensures
+        r <= s@.len(),
+        r == place(s@, c),
+)]
+fn place_of(s: &[char], c: char) -> usize {
+    let mut i = 0;
+    proof! { assert(s@.skip(0) =~= s@); }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= s@.len(),
+            place(s@, c) == i + place(s@.skip(i as int), c),
+        decreases s@.len() - i,
+    ))]
+    while i < s.len() && s[i] != c {
+        proof! { assert(s@.skip(i as int).skip(1) =~= s@.skip(i + 1)); }
+        i += 1;
+    }
+    i
+}
+
+/// Where the zone of a time of day begins.
+#[verus_spec(r =>
+    ensures
+        r <= s@.len(),
+        r == zone_at(s@),
+)]
+fn zone_of(s: &[char]) -> usize {
+    let mut i = 0;
+    proof! { assert(s@.skip(0) =~= s@); }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= s@.len(),
+            zone_at(s@) == i + zone_at(s@.skip(i as int)),
+        decreases s@.len() - i,
+    ))]
+    while i < s.len() && !matches!(s[i], 'Z' | '+' | '-') {
+        proof! { assert(s@.skip(i as int).skip(1) =~= s@.skip(i + 1)); }
+        i += 1;
+    }
+    i
+}
+
+/// The nanoseconds from the epoch to the time a text is, also one that 64 bits do not hold.
+#[verus_spec(r =>
+    ensures
+        match r {
+            Some(n) => time_from_epoch(s@) == Some(n as int)
+                && -1_000_000_000_000_000_000_000 < n < 1_000_000_000_000_000_000_000,
+            None => time_from_epoch(s@) is None,
+        },
+)]
+fn from_epoch(s: &[char]) -> Option<i128> {
+    let at = place_of(s, 'T');
+    if at >= s.len() {
+        let day = day(s)?;
+        return Some(i128::from(day) * 86_400_000_000_000);
+    }
+    let time = &s[at + 1..];
+    proof! {
+        assert(time@ =~= s@.skip(at + 1));
+    }
+    let day = day(&s[..at])?;
+    proof! {
+        assert(s@.subrange(0, at as int) =~= s@.take(at as int));
+    }
+    if at != 10 {
+        return None;
+    }
+    if time.is_empty() {
+        return Some(i128::from(day) * 86_400_000_000_000);
+    }
+    let zone = zone_of(time);
+    let clock = clock(&time[..zone])?;
+    let ahead = offset(&time[zone..])?;
+    proof! {
+        assert(time@.subrange(0, zone as int) =~= time@.take(zone as int));
+        assert(time@.subrange(zone as int, time@.len() as int) =~= time@.skip(zone as int));
+    }
+    Some((i128::from(day) * 86_400 - i128::from(ahead)) * 1_000_000_000 + i128::from(clock))
+}
+
+/// The instant a text is by `strict_date_optional_time`, where 64 bits hold it.
+#[verus_spec(r =>
+    ensures
+        instant_in(text@) == match r {
+            Some(n) => Some(n as int),
+            None => None,
+        },
+)]
+pub(crate) fn instant(text: &str) -> Option<i64> {
+    let s = characters(text);
+    let at = from_epoch(s.as_slice())?;
+    i64::try_from(at).ok()
+}
