@@ -1269,8 +1269,7 @@ pub open spec fn box_name(name: Seq<char>) -> bool {
 /// A box is written with no other name.
 proof fn lemma_box_names(of: Boxed)
     ensures
-        forall|i: int|
-            0 <= i < of.says().len() ==> box_name((#[trigger] of.says()[i]).0),
+        forall|i: int| 0 <= i < of.says().len() ==> box_name((#[trigger] of.says()[i]).0),
 {
 }
 
