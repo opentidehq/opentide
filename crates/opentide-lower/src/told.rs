@@ -64,6 +64,8 @@ pub mod exact;
 pub mod many;
 #[cfg(verus_keep_ghost)]
 pub mod rows;
+#[cfg(verus_keep_ghost)]
+pub mod sequences;
 
 /// The names of functions, letter by letter.
 #[cfg(verus_keep_ghost)]

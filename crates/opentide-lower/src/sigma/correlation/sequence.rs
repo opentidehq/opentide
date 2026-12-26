@@ -1,4 +1,8 @@
 //! The occurrences of a correlation that looks for events near each other.
+//!
+//! A `sequence` has a step for each rule, so that its rows are the occurrences: one row of each
+//! step, of one key and near each other. That they are those of the correlation is proved in
+//! `sequence_node`, `sequence_rows` and `sequence_plan`.
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
@@ -8,19 +12,240 @@ use super::super::unknown;
 use super::is_whole;
 #[cfg(verus_keep_ghost)]
 use super::says::{are_plans, gives_occurrences};
+#[cfg(verus_keep_ghost)]
+use super::sequence_node::{
+    is_looked_for, is_mark, is_step, lemma_first_members, lemma_looked_for, lemma_put_in_order,
+    lemma_put_reuse, lemma_reads_bool, lemma_reads_either, lemma_reads_open, lemma_reads_set,
+    lemma_step, texts_of,
+};
+#[cfg(verus_keep_ghost)]
+use super::sequence_plan::{lemma_correlation, lemma_mapped};
 use super::{FIRST, LAST, Whole, by, missing_key};
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
 use crate::form::{Choice, Limit, Order, Plan, Sequence, Step, Term};
 #[cfg(verus_keep_ghost)]
-use crate::made::says_plan;
+use crate::made::{says_plan, says_term};
 use crate::words::{Dir, Edge, PickKind, Place, StepTies};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::module as means;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::text::decimal;
+use opentide_sigma::rule::Word;
+
+/// The name of a step: the number of its rule, from 1.
+#[verus_spec(r =>
+    ensures
+        r@ == decimal(n as nat),
+    decreases n,
+)]
+fn step_name(n: u64) -> String {
+    let mut out = if n >= 10 {
+        step_name(n / 10)
+    } else {
+        String::new()
+    };
+    out.push((48 + (n % 10) as u8) as char);
+    proof! { assert(out@ =~= decimal(n as nat)); }
+    out
+}
+
+/// The terms of a step's key.
+#[verus_spec(r =>
+    ensures
+        r@.len() == keys@.len(),
+        forall|j: int, x: means::Term|
+            0 <= j < r@.len() && #[trigger] says_term(r@[j].formal(), x) ==> x == means::Term::Field(
+                super::says::by_column(keys@[j].text@),
+                None,
+            ),
+)]
+fn key_terms(keys: &[&Word]) -> Vec<Term> {
+    let mut all: Vec<Term> = Vec::with_capacity(keys.len());
+    #[cfg_attr(verus_keep_ghost, verus_spec(iter =>
+        invariant
+            iter.seq().map_values(|w: &&Word| *w) == keys@,
+            all@.len() == iter.index(),
+            forall|j: int, x: means::Term|
+                0 <= j < all@.len() && #[trigger] says_term(all@[j].formal(), x) ==> x
+                    == means::Term::Field(super::says::by_column(keys@[j].text@), None),
+    ))]
+    for key in keys {
+        let name = by(&key.text);
+        all.push(Term::field(&name, None));
+    }
+    all
+}
+
+/// A step for each rule's rows, named by its number.
+#[verus_spec(r =>
+    ensures
+        r@.len() == inputs@.len(),
+        forall|n: int, s: means::Step|
+            0 <= n < r@.len() && #[trigger] crate::made::nodes::says_step(r@[n].formal(), s)
+                ==> is_step(s, n, inputs@[n], texts_of(keys@)),
+)]
+fn steps(keys: &[&Word], inputs: Vec<Plan>) -> Vec<Step> {
+    proof_decl! { let ghost all = inputs@; }
+    let total = inputs.len();
+    let mut out: Vec<Step> = Vec::with_capacity(total);
+    #[cfg_attr(verus_keep_ghost, verus_spec(iter =>
+        invariant
+            iter.seq() == all,
+            total == all.len(),
+            out@.len() == iter.index(),
+            forall|n: int, s: means::Step|
+                0 <= n < out@.len() && #[trigger] crate::made::nodes::says_step(out@[n].formal(), s)
+                    ==> is_step(s, n, all[n], texts_of(keys@)),
+    ))]
+    for plan in inputs {
+        let n = out.len();
+        let name = step_name(n as u64 + 1);
+        let key = key_terms(keys);
+        proof_decl! { let ghost (terms, input) = (key@, plan); }
+        let step = Step::new(&name, plan, key);
+        proof! {
+            assert forall|s: means::Step| #[trigger] crate::made::nodes::says_step(step.formal(), s)
+                implies is_step(s, n as int, input, texts_of(keys@)) by {
+                lemma_step(step, name@, input, terms, texts_of(keys@), n as int, s);
+            }
+        }
+        out.push(step);
+    }
+    out
+}
+
+/// The columns that a correlation gives to another one that names it: its keys, which the rows of
+/// the first step have, and the times of its first and its last event.
+#[verus_spec(r =>
+    ensures
+        r@.len() == keys@.len() + 2,
+        forall|j: int| 0 <= j < r@.len() ==> is_mark(#[trigger] r@[j], j, texts_of(keys@)),
+)]
+fn marks(keys: &[&Word]) -> Vec<(String, Term)> {
+    let mut set: Vec<(String, Term)> = Vec::new();
+    #[cfg_attr(verus_keep_ghost, verus_spec(iter =>
+        invariant
+            iter.seq().map_values(|w: &&Word| *w) == keys@,
+            set@.len() == iter.index(),
+            forall|j: int| 0 <= j < set@.len() ==> is_mark(#[trigger] set@[j], j, texts_of(keys@)),
+    ))]
+    for key in keys {
+        let name = by(&key.text);
+        let mut from = "1.".to_owned();
+        from.push_str(&name);
+        let of = Term::field(&from, None);
+        set.push((name, of));
+    }
+    set.push((FIRST.to_owned(), Term::field("first", None)));
+    set.push((LAST.to_owned(), Term::field("last", None)));
+    set
+}
 
 impl Whole<'_> {
+    /// The `sequence` of the steps.
+    #[verus_spec(r =>
+        ensures
+            forall|p: means::Plan| #[trigger]
+                says_plan(r.formal(), p) ==> is_looked_for(
+                    p,
+                    steps@,
+                    if self.nested { "sigma::time"@ } else { "$time"@ },
+                    self.within.0 as int,
+                    keyed,
+                    ordered,
+                ),
+    )]
+    fn looked_for(&self, steps: Vec<Step>, keyed: bool, ordered: bool) -> Plan {
+        proof_decl! {
+            let ghost all = steps@;
+            let ghost time = if self.nested { "sigma::time"@ } else { "$time"@ };
+        }
+        let why = unknown("edge");
+        let edge = Choice::open(&why, Edge::Stays, Edge::Splits);
+        proof! { lemma_reads_open(why, "edge"@, Edge::Stays, Edge::Splits); }
+        let ties = if ordered {
+            let why = unknown("same_time");
+            proof! { lemma_reads_open(why, "same_time"@, StepTies::Apart, StepTies::Together); }
+            Choice::open(&why, StepTies::Apart, StepTies::Together)
+        } else {
+            proof! { lemma_reads_set(StepTies::Together); }
+            Choice::of(StepTies::Together)
+        };
+        let why = unknown("occurrences");
+        let pick = Choice::open(&why, PickKind::Every, PickKind::One);
+        proof! { lemma_reads_open(why, "occurrences"@, PickKind::Every, PickKind::One); }
+        let missing = if keyed { Some(missing_key()) } else { None };
+        let order = Order(vec![(
+            self.time(),
+            Choice::of(Dir::Asc),
+            Choice::of(Place::Last),
+        )]);
+        let within = Limit::stated(self.within);
+        proof_decl! {
+            let ghost order_is = order;
+            let ghost written = seq![
+                crate::made::each(all),
+                order.formal(),
+                ties.formal(),
+                pick.formal(),
+                within.formal(),
+                edge.formal(),
+            ];
+            let ghost missing_given = missing;
+            let ghost missing_is = match missing_given {
+                Some(m) => Some(m.formal()),
+                None => None,
+            };
+        }
+        let plan = Plan::sequence(
+            steps,
+            Sequence {
+                order,
+                ties,
+                within: Some((within, edge)),
+                pick,
+                missing_key: missing,
+            },
+        );
+        proof_decl! { let ghost first = plan.formal(); }
+        proof! { lemma_first_members(first, written, missing_is); }
+        if ordered {
+            let why = unknown("same_event");
+            let reuse = Choice::open(&why, false, true);
+            proof_decl! { let ghost reuse_is = reuse.formal(); }
+            let made = plan.with("reuse", reuse);
+            proof! {
+                lemma_reads_either(why, "same_event"@);
+                lemma_put_reuse(first, made.formal(), reuse_is, written, missing_is, None);
+                assert forall|p: means::Plan| #[trigger] says_plan(made.formal(), p)
+                    implies is_looked_for(p, all, time, self.within.0 as int, keyed, ordered) by {
+                    lemma_looked_for(made.formal(), p, all, order_is, self.within, written,
+                        missing_is, None, reuse_is, time, keyed, ordered);
+                }
+            }
+            made
+        } else {
+            let one = plan.with("in_order", false);
+            proof_decl! { let ghost second = one.formal(); }
+            let made = one.with("reuse", true);
+            proof! {
+                lemma_reads_bool(false);
+                lemma_reads_bool(true);
+                let (no, yes) = (false.formal(), true.formal());
+                lemma_put_in_order(first, second, no, written, missing_is);
+                lemma_put_reuse(second, made.formal(), yes, written, missing_is, Some(no));
+                assert forall|p: means::Plan| #[trigger] says_plan(made.formal(), p)
+                    implies is_looked_for(p, all, time, self.within.0 as int, keyed, ordered) by {
+                    lemma_looked_for(made.formal(), p, all, order_is, self.within, written,
+                        missing_is, Some(no), yes, time, keyed, ordered);
+                }
+            }
+            made
+        }
+    }
+
     /// A row for each time that every rule matched within the time frame.
-    #[verus_verify(external_body)]
     #[verus_spec(r =>
         requires
             self.of.rules@.len() > 0,
@@ -32,54 +257,34 @@ impl Whole<'_> {
                         && gives_occurrences(rules, *self.of, self.inner, qs, p),
     )]
     pub(super) fn sequence(&self, inputs: Vec<Plan>) -> Plan {
+        proof_decl! { let ghost all = inputs@; }
         let keys = self.keys();
-        let steps = inputs
-            .into_iter()
-            .enumerate()
-            .map(|(n, plan)| {
-                let key = keys
-                    .iter()
-                    .map(|k| Term::field(&by(&k.text), None))
-                    .collect();
-                Step::new(&(n + 1).to_string(), plan, key)
-            })
-            .collect();
+        let steps = steps(&keys, inputs);
+        proof_decl! { let ghost made = steps@; }
         let ordered = self.kind == "temporal_ordered";
-        let edge = Choice::open(&unknown("edge"), Edge::Stays, Edge::Splits);
-        let plan = Plan::sequence(
-            steps,
-            Sequence {
-                order: Order(vec![(self.time(), Dir::Asc.into(), Place::Last.into())]),
-                ties: if ordered {
-                    let why = unknown("same_time");
-                    Choice::open(&why, StepTies::Apart, StepTies::Together)
-                } else {
-                    StepTies::Together.into()
-                },
-                within: Some((Limit::stated(self.within), edge)),
-                pick: Choice::open(&unknown("occurrences"), PickKind::Every, PickKind::One),
-                missing_key: (!keys.is_empty()).then(|| missing_key()),
-            },
-        );
-        let plan = if ordered {
-            let why = unknown("same_event");
-            plan.with("reuse", Choice::open(&why, false, true))
-        } else {
-            plan.with("in_order", false).with("reuse", true)
-        };
+        let plan = self.looked_for(steps, !keys.is_empty(), ordered);
         if !self.inner {
+            proof! {
+                assert forall|rules: Rules, p: means::Plan| #[trigger] is_whole(*self, rules)
+                    && near(self.kind@) && #[trigger] says_plan(plan.formal(), p)
+                    implies exists|qs: Seq<means::Plan>| #[trigger] are_plans(all, qs)
+                        && gives_occurrences(rules, *self.of, self.inner, qs, p) by {
+                    lemma_correlation(*self, rules, p, all, made, keys@, ordered);
+                }
+            }
             return plan;
         }
-        let mut set: Vec<(String, Term)> = keys
-            .iter()
-            .map(|k| {
-                let name = by(&k.text);
-                let of = Term::field(&format!("1.{name}"), None);
-                (name, of)
-            })
-            .collect();
-        set.push((FIRST.to_owned(), Term::field("first", None)));
-        set.push((LAST.to_owned(), Term::field("last", None)));
-        plan.map(set)
+        let set = marks(&keys);
+        proof_decl! { let ghost (marked, below) = (set@, plan); }
+        let r = plan.map(set);
+        proof! {
+            assert forall|rules: Rules, p: means::Plan| #[trigger] is_whole(*self, rules)
+                && near(self.kind@) && #[trigger] says_plan(r.formal(), p)
+                implies exists|qs: Seq<means::Plan>| #[trigger] are_plans(all, qs)
+                    && gives_occurrences(rules, *self.of, self.inner, qs, p) by {
+                lemma_mapped(*self, rules, p, r.formal(), below, all, made, keys@, marked, ordered);
+            }
+        }
+        r
     }
 }
