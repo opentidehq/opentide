@@ -672,7 +672,7 @@ impl Lowerer<'_> {
                 Given::Assign(assignment) => self.assignment_step(assignment, flow, at),
                 _ => {
                     let (value, ty) = self.arg_value(arg, &flow.cols);
-                    self.set(flow, at, name, value, ty);
+                    self.set(flow, at, name, value, ty == super::expr::Ty::Num);
                 }
             }
         }

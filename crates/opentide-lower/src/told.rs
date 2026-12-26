@@ -76,6 +76,8 @@ use crate::made::{
 #[cfg(verus_keep_ghost)]
 pub mod applied;
 #[cfg(verus_keep_ghost)]
+pub mod either;
+#[cfg(verus_keep_ghost)]
 pub mod exact;
 #[cfg(verus_keep_ghost)]
 pub mod fields;

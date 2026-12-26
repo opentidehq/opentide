@@ -38,6 +38,7 @@ mod sequences;
 #[cfg(verus_keep_ghost)]
 pub mod stages;
 mod stats;
+mod steps;
 mod strings;
 mod text;
 mod transform;
@@ -57,10 +58,14 @@ use opentide_parse::ast::AstNode;
 use opentide_semantics::value::Text;
 use vstd::prelude::*;
 
+#[cfg(verus_keep_ghost)]
+use crate::form::Value as _;
 use crate::form::{Aggregate, Argument, Boxed, From, Json, Limit, Plan, Predicate, Term, Why};
 use crate::profile::{Profile, Wrong};
 use crate::seal::Connective;
 use crate::session::{Lowered, Refused, Session};
+#[cfg(verus_keep_ghost)]
+use crate::told::plans;
 use crate::words::BoxRows;
 
 use names::Names;
@@ -596,17 +601,59 @@ struct Flow {
     cols: Columns,
     /// Whether an aggregate function ran, after which no events are cut.
     aggregated: bool,
+    /// Which events it may give, and the order they stand in.
+    #[cfg(verus_keep_ghost_body)]
+    said: Ghost<flow::Said>,
 }
 
+verus! {
+
 impl Flow {
+    /// What the proofs say of its rows, but for the plan.
+    pub closed spec fn shape(self, query: Text) -> flow::Shape {
+        flow::Shape { query, cols: self.cols.layout(), by: self.said@.by }
+    }
+
+    /// Whether its plan gives, in every run, events that the stages so far may give.
+    pub closed spec fn told(self, query: Text, names: plans::Names) -> bool {
+        &&& flow::an_order(self.said@.by)
+        &&& flow::flows(self.plan.formal(), names, self.shape(query), self.said@.may)
+    }
+
+    /// Which events the stages so far may give.
+    pub closed spec fn may(self) -> flow::May {
+        self.said@.may
+    }
+}
+
+impl Lowerer<'_> {
+    /// The plans that have a name by now.
+    pub closed spec fn plans(self) -> plans::Names {
+        flow::names_of(self.s.named(), self.s.alone())
+    }
+}
+
+} // verus!
+
+#[verus_verify]
+impl Flow {
+    #[verus_spec(r =>
+        with Ghost(said): Ghost<flow::Said>
+        ensures
+            r.plan == plan,
+            r.said@ == said,
+    )]
     fn new(plan: Plan) -> Self {
+        proof_with! { said: Ghost(said) }
         Self {
             plan,
             cols: Columns::default(),
             aggregated: false,
         }
     }
+}
 
+impl Flow {
     /// The next node on top of what there is.
     fn then(&mut self, make: impl FnOnce(Plan) -> Plan) {
         let plan = std::mem::replace(&mut self.plan, Plan::named(""));

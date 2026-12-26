@@ -97,21 +97,7 @@ impl Lowerer<'_> {
             }
         }
         let (value, ty) = self.value(&assignment.value, &flow.cols);
-        self.set(flow, at, &name, value, ty);
-    }
-
-    /// Sets a column. Where the value is missing, the column stays as it was.
-    pub(super) fn set(&mut self, flow: &mut Flow, at: ByteSpan, name: &str, value: Term, ty: Ty) {
-        let value = if value.as_constant().is_some() {
-            value
-        } else {
-            let old = self.read(name, &flow.cols, at).0;
-            Term::call("coalesce", vec![value, old]).written(":=")
-        };
-        let value = self.at(value, at);
-        flow.cols.set(name, ty == Ty::Num);
-        let name = name.to_owned();
-        self.node(flow, at, |plan| plan.map(vec![(name, value)]));
+        self.set(flow, at, &name, value, ty == Ty::Num);
     }
 
     /// `rename()`, of one field or of pairs.

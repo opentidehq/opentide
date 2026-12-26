@@ -13,6 +13,8 @@ use opentide_semantics::env::{Crumb, Env, Run, Table, is_order};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::equation::ref_is;
 #[cfg(verus_keep_ghost)]
+use opentide_semantics::formed::admits;
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::json as formal;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::Record;
@@ -45,17 +47,22 @@ pub open spec fn ground(w: World) -> Ground {
     Ground { env: w.env, own: w.module.tokenizers, run: w.run }
 }
 
-/// The plans a session has names for, and which of them are evaluated once.
+/// The plans a session has names for, which of them are evaluated once, and what is
+/// taken for granted of a run.
 pub ghost struct Names {
     /// Each name with its plan.
     pub plans: Seq<(Text, formal::Json)>,
     /// The names of those that are evaluated once.
     pub once: Seq<Text>,
+    /// What a language takes for granted, as that a vendor's answers are its values.
+    pub given: spec_fn(Ground) -> bool,
 }
 
 /// Whether a module has the plans of a session under their names, and enough `ref`s
-/// may be followed to reach each.
+/// may be followed to reach each; and whether it is a run of which something is said.
 pub open spec fn has_plans(w: World, of: Names) -> bool {
+    &&& admits(w.module, w.env)
+    &&& (of.given)(ground(w))
     &&& w.left >= of.plans.len()
     &&& forall|i: int|
         0 <= i < of.plans.len() ==> {
@@ -144,7 +151,7 @@ pub proof fn lemma_table_of(
 
 /// Whether a session has the plans of another, and may have more.
 pub open spec fn has_all(more: Names, of: Names) -> bool {
-    of.plans.len() <= more.plans.len() && forall|i: int|
+    more.given == of.given && of.plans.len() <= more.plans.len() && forall|i: int|
         0 <= i < of.plans.len() ==> #[trigger] of.plans[i] == more.plans[i]
 }
 

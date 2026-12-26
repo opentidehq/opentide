@@ -2920,7 +2920,7 @@ proof fn lemma_slots(s: SequenceOf, n: nat)
 }
 
 /// Where each passes, a filter leaves all.
-proof fn lemma_all_stay<T>(of: Seq<T>, passes: spec_fn(T) -> bool)
+pub proof fn lemma_all_stay<T>(of: Seq<T>, passes: spec_fn(T) -> bool)
     requires
         forall|i: int| 0 <= i < of.len() ==> passes(#[trigger] of[i]),
     ensures

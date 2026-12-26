@@ -16129,5 +16129,84 @@
     "cql:csv_quoted": 0
    }
   }
+ },
+ {
+  "name": "a field may be called $time",
+  "query": "\"$time\" := 5 | head(1)",
+  "covers": [
+   "operator:::=",
+   "function::head"
+  ],
+  "says": "hand",
+  "source": "no page keeps a name for the engine: `$time` is a field like any other, and head() goes on taking the oldest event by @timestamp; https://library.humio.com/crowdstrike-query-language/functions-head.html",
+  "events": [
+   {
+    "time": "2026-01-01T00:00:03Z",
+    "fields": {
+     "n": "late"
+    }
+   },
+   {
+    "time": "2026-01-01T00:00:01Z",
+    "fields": {
+     "n": "early"
+    }
+   }
+  ],
+  "ids": [
+   "b"
+  ]
+ },
+ {
+  "name": "a field named like a column of the module is read back",
+  "query": "\"$time\" := 5 | x := \"$time\" | select([x])",
+  "covers": [
+   "operator:::="
+  ],
+  "says": "hand",
+  "source": "no page keeps a name for the engine: `$time` is a field like any other; https://library.humio.com/crowdstrike-query-language/syntax-fields.html",
+  "events": [
+   {
+    "fields": {
+     "n": "1"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "x": "$time"
+   }
+  ]
+ },
+ {
+  "name": "a sum that is none leaves the text there was, which is read as a number",
+  "query": "y := a + 1 | z := y * 2 | select([z])",
+  "covers": [
+   "operator:::=",
+   "operator::*"
+  ],
+  "says": "hand",
+  "source": "an assignment of no value leaves the field as it was, and arithmetic reads a text as a number; https://library.humio.com/crowdstrike-query-language/syntax-operators.html",
+  "events": [
+   {
+    "fields": {
+     "y": "7"
+    }
+   },
+   {
+    "fields": {
+     "a": "2",
+     "y": "7"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "z": 14.0
+   },
+   {
+    "z": 6.0
+   }
+  ]
  }
 ]

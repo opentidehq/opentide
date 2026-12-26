@@ -9,7 +9,7 @@
 //!
 //! Only ghost code: a normal build has none of it.
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::env::{Scope, Stop, Table, Tuple, is_order, taken};
+use opentide_semantics::env::{Ask, Reply, Scope, Stop, Table, Tuple, is_order, taken};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::json as formal;
 #[cfg(verus_keep_ghost)]
@@ -19,11 +19,13 @@ use opentide_semantics::meaning::{World, table};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::value::{Record, Text, Value, own, value_at};
+use opentide_semantics::value::{Record, Text, Value, over, own, value_at};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::words::{Dir, KeepTies, PastKeep, Place};
 use vstd::prelude::*;
 
+#[cfg(verus_keep_ghost)]
+use crate::form::Term;
 #[cfg(verus_keep_ghost)]
 use crate::made::says_plan;
 #[cfg(verus_keep_ghost)]
@@ -35,10 +37,10 @@ use crate::told::rows::{directions, is_sorted, set_on, stands, within};
 #[cfg(verus_keep_ghost)]
 use crate::told::rows::{lemma_filter_on, lemma_keep_sorted_on, lemma_map_on};
 #[cfg(verus_keep_ghost)]
-use crate::told::{gives, kept, tells};
+use crate::told::{gives, kept, tells, worth};
 
 #[cfg(verus_keep_ghost)]
-use super::held::laid_out;
+use super::held::{laid_out, numeral};
 #[cfg(verus_keep_ghost)]
 use super::meaning::{Asked, Layout, field};
 #[cfg(verus_keep_ghost)]
@@ -48,6 +50,10 @@ use super::stages::{Event, Events};
 pub mod columns;
 #[cfg(verus_keep_ghost)]
 pub mod orders;
+#[cfg(verus_keep_ghost)]
+pub mod sets;
+#[cfg(verus_keep_ghost)]
+use columns::settled;
 #[cfg(verus_keep_ghost)]
 use orders::*;
 
@@ -105,6 +111,7 @@ pub open spec fn sound(g: Ground, query: Text, cols: Layout, row: Record) -> boo
     &&& laid_out(asked(g, query, cols, row))
     &&& forall|name: Text| #[trigger] cols.numbers.contains(name) ==> !own(name)
     &&& forall|name: Text| !own(name) ==> flat(#[trigger] value_at(row, name))
+    &&& !cols.changed ==> flat(value_at(row, "$id"@))
 }
 
 // ---- Flows
@@ -169,6 +176,79 @@ pub open spec fn behind(may: May, stage: Stage) -> May {
     |g: Ground, after: Events|
         exists|before: Events, made: Events| #[trigger]
             may(g, before) && #[trigger] stage(g, before, made) && all_alike(made, after)
+}
+
+/// What is said of a flow at work: which events there may be, and what they stand in
+/// the order of.
+pub ghost struct Said {
+    pub may: May,
+    pub by: By,
+}
+
+/// What is taken for granted of LogScale's answers: a field holds one value, and an
+/// array is several fields. So no answer about an event is a map or a list in a list.
+pub open spec fn vendors(g: Ground) -> bool {
+    &&& forall|ask: Ask| #[trigger] (g.env.boxes)(ask) matches Reply::Gives(v) ==> flat(v)
+    &&& forall|id: Text| flat((#[trigger] (g.env.opened)(id)).value)
+}
+
+/// The plans a session has names for, in a run of a query of LogScale's.
+pub open spec fn names_of(plans: Seq<(Text, formal::Json)>, once: Seq<Text>) -> Names {
+    Names { plans, once, given: |g: Ground| vendors(g) }
+}
+
+// ---- What a value is asked of
+/// Whether an event is the row that something is asked of.
+pub open spec fn is_row(g: Ground, q: Asked, e: Event) -> bool {
+    &&& q == asked(g, q.query, q.cols, q.row)
+    &&& sound(g, q.query, q.cols, q.row)
+    &&& e == event_of(g, q.query, q.cols, q.row)
+}
+
+/// What an expression, a condition or a function says of what it is asked of.
+pub type Says = spec_fn(Asked) -> Value;
+
+/// `field := value`: "f is unchanged" where the value is none.
+pub open spec fn assigns(name: Text, value: Says) -> spec_fn(Ground, Event, Event) -> bool {
+    |g: Ground, x: Event, y: Event|
+        exists|q: Asked| #[trigger]
+            is_row(g, q, x) && y == super::stages::rows::assigned(x, name, value(q))
+}
+
+/// Whether the terms of a map, a filter or a key are asked of rows that fit the columns.
+pub open spec fn worth_there(
+    names: Names,
+    query: Text,
+    cols: Layout,
+    term: Term,
+    value: Says,
+) -> bool {
+    forall|w: World, here: Scope|
+        has_plans(w, names) && #[trigger] sound(ground(w), query, cols, here.row)
+            ==> #[trigger] worth(w, term, here, value(asked(ground(w), query, cols, here.row)))
+}
+
+/// Whether what is said of a row that fits is what a field may hold, and a number or
+/// nothing where it is said to be one.
+pub open spec fn holds_field(
+    names: Names,
+    query: Text,
+    cols: Layout,
+    value: Says,
+    number: bool,
+) -> bool {
+    forall|w: World, row: Record|
+        #![trigger has_plans(w, names), sound(ground(w), query, cols, row)]
+        has_plans(w, names) && sound(ground(w), query, cols, row) ==> {
+            let v = value(asked(ground(w), query, cols, row));
+            settled(v) && (number ==> numeral(v) || v is Missing)
+        }
+}
+
+/// Whether an order of rows reads nothing of a column.
+pub open spec fn apart_from(by: By, c: Text) -> bool {
+    forall|g: Ground, a: Record, b: Record, v: Value, u: Value| #[trigger]
+        by(g, over(a, seq![(c, v)]), over(b, seq![(c, u)])) == by(g, a, b)
 }
 
 // ---- Orders

@@ -5,6 +5,7 @@
 use opentide_core::ByteSpan;
 use opentide_cql::reading::{Arg, Expr, Given, Kind, Operator};
 
+use crate::esql::value::stored;
 use crate::form::{Argument, Boxed, Choice, Constant, Op, Predicate, Term, Why};
 use crate::words::{As, Truth};
 
@@ -45,7 +46,7 @@ impl Lowerer<'_> {
         let (term, numeric) = if let Some((base, index)) = element {
             match index.parse::<i64>() {
                 Ok(index) => {
-                    let list = self.at(Term::field(base, None), at);
+                    let list = self.at(Term::field(&stored(base), None), at);
                     let index = self.at(Term::constant(Constant::Int(index)), at);
                     (Term::call("get", vec![list, index]), false)
                 }
@@ -55,17 +56,18 @@ impl Lowerer<'_> {
             // The vendor has no field of the name, only its elements.
             (Term::constant(Constant::Missing), false)
         } else if made {
-            (Term::field(name, None), cols.numbers.contains(name))
+            (
+                Term::field(&stored(name), None),
+                cols.numbers.contains(name),
+            )
         } else if name == "@timestamp" && !cols.no_time {
             (millis("$time"), true)
         } else if name == "@ingesttimestamp" && !cols.changed {
             (millis("$arrived"), true)
         } else if name == "@id" && !cols.changed {
             (Term::field("$id", None), false)
-        } else if name.starts_with('$') {
-            (Term::field(&format!("${name}"), None), false)
         } else {
-            (Term::field(name, None), false)
+            (Term::field(&stored(name), None), false)
         };
         (self.at(term, at), numeric)
     }

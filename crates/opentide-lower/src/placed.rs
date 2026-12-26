@@ -17,9 +17,12 @@ use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
-use crate::form::{Predicate, Term};
+use crate::form::{Plan, Predicate, Term};
 #[cfg(verus_keep_ghost)]
-use crate::made::{each_says, lemma_dressed, lemma_dressed_term, plainly, says, says_term};
+use crate::made::{
+    each_says, lemma_dressed, lemma_dressed_plan, lemma_dressed_term, plainly, says, says_plan,
+    says_term,
+};
 use crate::session::Session;
 #[cfg(verus_keep_ghost)]
 use crate::told::{
@@ -234,6 +237,21 @@ pub fn present(s: &Session<'_>, of: Term, at: ByteSpan) -> Predicate {
                 assert(says(made.formal(), p));
                 lemma_present_tells(w, p->Present_0, here, v);
             }
+        }
+    }
+    r
+}
+
+/// A plan at its place.
+#[verus_spec(r =>
+    ensures
+        forall|p: means::Plan| #[trigger] says_plan(r.formal(), p) ==> says_plan(of.formal(), p),
+)]
+pub fn plan(s: &Session<'_>, of: Plan, at: ByteSpan) -> Plan {
+    let r = of.at(s.place(at), s.via());
+    proof! {
+        assert forall|p: means::Plan| #[trigger] says_plan(r.formal(), p) implies says_plan(of.formal(), p) by {
+            lemma_dressed_plan(r.formal(), of.formal(), p);
         }
     }
     r

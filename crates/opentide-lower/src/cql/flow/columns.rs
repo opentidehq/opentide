@@ -3,6 +3,8 @@
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::demand::lemma_place;
 #[cfg(verus_keep_ghost)]
+use opentide_semantics::function::get;
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::kept_columns::{lemma_over, lemma_with};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{
@@ -18,7 +20,7 @@ use crate::told::plans::Ground;
 use super::super::held::{laid_out, numeral};
 #[cfg(verus_keep_ghost)]
 use super::super::meaning::{
-    Asked, Layout, column_of, field, index_of, item, last_open, list_of, millis, read,
+    Asked, Layout, column_of, field, index_of, is_number, item, last_open, list_of, millis, read,
 };
 #[cfg(verus_keep_ghost)]
 use super::super::stages::{Event, there};
@@ -290,6 +292,74 @@ proof fn lemma_same_field(q: Asked, p: Asked, n: Text)
 /// Whether a name has no dot in it.
 pub open spec fn no_dot(name: Text) -> bool {
     forall|i: int| 0 <= i < name.len() ==> name[i] != '.'
+}
+
+/// What a field of a sound row holds is what a field may hold, and it is a number or
+/// nothing where the layout says so.
+pub proof fn lemma_field_settled(g: Ground, query: Text, cols: Layout, row: Record, name: Text)
+    requires
+        sound(g, query, cols, row),
+        name.len() > 0,
+    ensures
+        ({
+            let q = asked(g, query, cols, row);
+            settled(field(q, name)) && (is_number(q, name) ==> numeral(field(q, name)) || field(
+                q,
+                name,
+            ) is Missing)
+        }),
+{
+    let q = asked(g, query, cols, row);
+    lemma_own_columns();
+    lemma_columns_apart(name, name);
+    if list_of(q, name) is Some {
+        let list = list_of(q, name)->0;
+        if index_of(name) is Some {
+            lemma_lists(g, query, cols, row, list);
+            let held = column(Value::Map(q.row), column_of(list));
+            let at = Value::Int(index_of(name)->0 as int);
+            assert(one(at) == at);
+            assert(flat(held));
+            lemma_flat_one(get(held, at));
+        }
+    } else if name == "@timestamp"@ || name == "@ingesttimestamp"@ {
+        lemma_whole(read(q, "$time"@));
+        lemma_whole(read(q, "$arrived"@));
+    }
+    for_column(g, query, cols, row, column_of(name));
+    if !cols.changed {
+        lemma_reads(g, query, cols, row, "$id"@);
+        lemma_flat_one(value_at(row, "$id"@));
+    }
+}
+
+/// A list of one element is that element.
+proof fn lemma_flat_one(v: Value)
+    requires
+        flat(v),
+    ensures
+        settled(one(v)),
+{
+    reveal_with_fuel(one, 3);
+}
+
+/// A column of the query's holds what a field may hold.
+proof fn for_column(g: Ground, query: Text, cols: Layout, row: Record, c: Text)
+    requires
+        sound(g, query, cols, row),
+        !own(c),
+    ensures
+        settled(read(asked(g, query, cols, row), c)),
+{
+    lemma_reads(g, query, cols, row, c);
+    lemma_flat_one(value_at(row, c));
+}
+
+/// A time in milliseconds is a whole number, or none.
+proof fn lemma_whole(time: Value)
+    ensures
+        millis(time) is Int || millis(time) is Missing,
+{
 }
 
 /// The columns of an event that the module names itself have no dot.

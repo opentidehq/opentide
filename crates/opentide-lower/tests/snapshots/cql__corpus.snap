@@ -11,9 +11,9 @@ source: crates/opentide-lower/tests/languages/../common/mod.rs
      7  open cql:unicode_case
      6  open cql:false_positives
      6  open cql:parameter_value
+     6  open cql:sort_case
+     6  open cql:sort_text
      5  open cql:free_text_capture
-     5  open cql:sort_case
-     5  open cql:sort_text
      4  box ioc:lookup (closed)
      4  box ipLocation (closed)
      4  open cql:correlate_time
