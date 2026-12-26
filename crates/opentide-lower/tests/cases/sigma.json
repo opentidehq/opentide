@@ -3848,11 +3848,11 @@
     "1.f": "a",
     "1.u": "x",
     "1.sigma::by::u": "x",
-    "1.sigma::rule": "0",
+    "1.sigma::rule": 0,
     "2.f": "b",
     "2.u": "x",
     "2.sigma::by::u": "x",
-    "2.sigma::rule": "1",
+    "2.sigma::rule": 1,
     "first": "2026-01-01T00:00:00Z",
     "last": "2026-01-01T00:00:30Z"
    }
@@ -3905,11 +3905,11 @@
     "1.f": "b",
     "1.u": "x",
     "1.sigma::by::u": "x",
-    "1.sigma::rule": "0",
+    "1.sigma::rule": 0,
     "2.f": "a",
     "2.u": "x",
     "2.sigma::by::u": "x",
-    "2.sigma::rule": "1",
+    "2.sigma::rule": 1,
     "first": "2026-01-01T00:00:00Z",
     "last": "2026-01-01T00:00:30Z"
    }
@@ -4111,6 +4111,99 @@
   ]
  },
  {
+  "name": "generate in a correlation that another names raises its rules' rows",
+  "query": "title: c\ncorrelation:\n  type: temporal\n  rules:\n    - inner\n  group-by:\n    - u\n  timespan: 1m\n---\ntitle: inner\nname: inner\ngenerate: true\ncorrelation:\n  type: event_count\n  rules:\n    - r\n  group-by:\n    - u\n  timespan: 1m\n  condition:\n    gte: 2\n---\ntitle: r\nname: r\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: a\n  condition: s\n",
+  "covers": [
+   "correlation::generate"
+  ],
+  "says": "documented",
+  "source": "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-correlation-rules-specification.md#generate",
+  "events": [
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:00Z",
+    "fields": {
+     "f": "a",
+     "u": "x"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:30Z",
+    "fields": {
+     "f": "a",
+     "u": "x"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:05:00Z",
+    "fields": {
+     "f": "a",
+     "u": "y"
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "sigma:time_frame": 0
+   }
+  },
+  "ids": [
+   "a",
+   "b",
+   "c",
+   "b"
+  ]
+ },
+ {
+  "name": "a rule that two correlations with generate name is raised once",
+  "query": "title: c\nname: c\ngenerate: true\ncorrelation:\n  type: event_count\n  rules:\n    - r\n  group-by:\n    - u\n  timespan: 1m\n  condition:\n    gte: 2\n---\ntitle: d\nname: d\ngenerate: true\ncorrelation:\n  type: event_count\n  rules:\n    - r\n  group-by:\n    - u\n  timespan: 1m\n  condition:\n    gte: 2\n---\ntitle: r\nname: r\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: a\n  condition: s\n",
+  "covers": [
+   "correlation::generate"
+  ],
+  "says": "documented",
+  "source": "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-correlation-rules-specification.md#generate",
+  "events": [
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:00Z",
+    "fields": {
+     "f": "a",
+     "u": "x"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:30Z",
+    "fields": {
+     "f": "a",
+     "u": "x"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:05:00Z",
+    "fields": {
+     "f": "a",
+     "u": "y"
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "sigma:time_frame": 0
+   }
+  },
+  "ids": [
+   "a",
+   "b",
+   "c",
+   "b",
+   "b"
+  ]
+ },
+ {
   "name": "a correlation of a correlation, by name",
   "query": "title: c\ncorrelation:\n  type: temporal_ordered\n  rules:\n    - many\n    - r2\n  group-by:\n    - u\n  timespan: 10m\n---\ntitle: inner\nname: many\ncorrelation:\n  type: event_count\n  rules:\n    - r1\n  group-by:\n    - u\n  timespan: 1m\n  condition:\n    gte: 2\n---\ntitle: r1\nname: r1\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: a\n  condition: s\n---\ntitle: r2\nname: r2\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: b\n  condition: s\n",
   "covers": [
@@ -4163,16 +4256,17 @@
     "1.f": "a",
     "1.u": "x",
     "1.sigma::by::u": "x",
-    "1.sigma::rule": "0",
+    "1.sigma::rule": 0,
     "2.f": "b",
     "2.u": "x",
     "2.sigma::by::u": "x",
-    "2.sigma::rule": "1",
+    "2.sigma::rule": 1,
     "first": "2026-01-01T00:00:30Z",
     "last": "2026-01-01T00:05:00Z",
     "1.sigma::count::1": 2,
     "1.sigma::count::1::fixed": 2,
     "1.sigma::first": "2026-01-01T00:00:00Z",
+    "1.sigma::first::fixed": "2026-01-01T00:00:00Z",
     "1.sigma::last": "2026-01-01T00:00:30Z",
     "2.sigma::time": "2026-01-01T00:05:00Z",
     "1.sigma::time": "2026-01-01T00:00:30Z"
@@ -4232,16 +4326,17 @@
     "1.f": "a",
     "1.u": "x",
     "1.sigma::by::u": "x",
-    "1.sigma::rule": "0",
+    "1.sigma::rule": 0,
     "2.f": "b",
     "2.u": "x",
     "2.sigma::by::u": "x",
-    "2.sigma::rule": "1",
+    "2.sigma::rule": 1,
     "first": "2026-01-01T00:00:00Z",
     "last": "2026-01-01T00:05:00Z",
     "1.sigma::count::1": 2,
     "1.sigma::count::1::fixed": 2,
     "1.sigma::first": "2026-01-01T00:00:00Z",
+    "1.sigma::first::fixed": "2026-01-01T00:00:00Z",
     "1.sigma::last": "2026-01-01T00:00:30Z",
     "2.sigma::time": "2026-01-01T00:05:00Z",
     "1.sigma::time": "2026-01-01T00:00:00Z"

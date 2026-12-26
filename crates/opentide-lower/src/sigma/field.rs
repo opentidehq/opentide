@@ -28,10 +28,10 @@ use super::what::{Cannot, unsupported};
 use super::{entry, keywords};
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
-use crate::form::{Argument, Boxed, Constant, Json, Predicate, Term, Why, list, object, text};
+use crate::form::{Argument, Boxed, Constant, Predicate, Term, Why};
 #[cfg(verus_keep_ghost)]
 use crate::made::says_term;
-use crate::profile::{Lowers, Profile, Signature};
+use crate::profile::{Lowers, Signature};
 use crate::session::Session;
 #[cfg(verus_keep_ghost)]
 use crate::told::{lemma_constant_worth, lemma_text_worth, worth};
@@ -44,16 +44,6 @@ use opentide_semantics::meaning::World;
 use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::Value as Means;
-
-/// One of several values, by an open value's name.
-pub(super) fn open(profile: &Profile, name: &str, candidates: Vec<Json>) -> Json {
-    let why = profile.unknown(name);
-    object(vec![
-        ("open", list(candidates)),
-        ("id", text(&why.id)),
-        ("reason", text(&why.reason)),
-    ])
-}
 
 /// An entry of a map.
 #[verus_spec(r =>

@@ -1,0 +1,902 @@
+//! That the parts of the lowering of a correlation together find what it means: the columns, then
+//! the occurrences, or the numbers and the rows that meet the condition.
+//!
+//! Only ghost code: a normal build has none of it.
+use opentide_semantics::env::{Env, Fate, Scope, Stop, Table, behind, each};
+use opentide_semantics::equation::union_is;
+use opentide_semantics::meaning::{World, table, tables};
+use opentide_semantics::module as means;
+use opentide_semantics::value::Text;
+use opentide_sigma::rule::Correlation;
+use vstd::prelude::*;
+
+use super::super::correlated::{
+    Hit, Rules, counts, holds_at, is_grouped, looks_near, meets_all, numbers, read_for,
+};
+use super::super::detection::{lemma_union_of, together};
+use super::says::{
+    all_give_columns, all_happened, all_lined_up, all_prepared, are_plans, are_tables, can_compare,
+    correlates, gives_columns, gives_numbers, gives_occurrences, gives_what_passes, happened,
+    has_all_numbers, has_columns, has_found, has_numbers, has_table, has_the_numbers,
+    has_what_passes, hits, hits_of, is_counted, is_found, is_near_each_other, keeps, one_stops,
+    passes, prepares, read_column, reading, readings, rows_of, same_fields, seen,
+};
+use super::sequence::rows::{lemma_at, lemma_find, off};
+use crate::form::{Plan, Value as _};
+use crate::made::says_plan;
+use crate::told::lemma_each;
+use crate::told::windowed::{input_at, lemma_union_rows};
+
+verus! {
+
+/// Whether each plan of `ps` has the rows of the one of `qs` at its place, with the columns.
+pub(super) open spec fn all_have_columns(
+    rules: Rules,
+    of: Correlation,
+    qs: Seq<means::Plan>,
+    ps: Seq<means::Plan>,
+) -> bool {
+    &&& qs.len() == ps.len()
+    &&& qs.len() == of.rules@.len()
+    &&& forall|n: int|
+        0 <= n < ps.len() ==> gives_columns(rules, of, n, #[trigger] qs[n], #[trigger] ps[n])
+}
+
+/// Whether a plan is that of the rule at place `n`, below one that has the columns.
+spec fn is_below(
+    rules: Rules,
+    of: Correlation,
+    inputs: Seq<Plan>,
+    ps: Seq<means::Plan>,
+    n: int,
+    q: means::Plan,
+) -> bool {
+    says_plan(inputs[n].formal(), q) && gives_columns(rules, of, n, q, ps[n])
+}
+
+/// Whether there is one.
+spec fn has_below(
+    rules: Rules,
+    of: Correlation,
+    inputs: Seq<Plan>,
+    ps: Seq<means::Plan>,
+    n: int,
+) -> bool {
+    exists|q: means::Plan| #[trigger] is_below(rules, of, inputs, ps, n, q)
+}
+
+/// The plans of the rules below some that have the columns.
+pub(super) proof fn lemma_below(
+    rules: Rules,
+    of: Correlation,
+    inputs: Seq<Plan>,
+    made: Seq<Plan>,
+    ps: Seq<means::Plan>,
+) -> (qs: Seq<means::Plan>)
+    requires
+        all_give_columns(rules, of, inputs, made),
+        are_plans(made, ps),
+    ensures
+        are_plans(inputs, qs),
+        all_have_columns(rules, of, qs, ps),
+{
+    let is = |n: int, q: means::Plan| is_below(rules, of, inputs, ps, n, q);
+    assert forall|n: int| 0 <= n < ps.len() implies #[trigger] has_below(
+        rules,
+        of,
+        inputs,
+        ps,
+        n,
+    ) by {
+        assert(says_plan(made[n].formal(), ps[n]));
+        let q = choose|q: means::Plan| #[trigger]
+            says_plan(inputs[n].formal(), q) && gives_columns(rules, of, n, q, ps[n]);
+        assert(is_below(rules, of, inputs, ps, n, q));
+    }
+    let qs = Seq::new(
+        ps.len(),
+        |n: int| choose|q: means::Plan| #[trigger] is_below(rules, of, inputs, ps, n, q),
+    );
+    assert forall|n: int| 0 <= n < ps.len() implies is(n, #[trigger] qs[n]) by {
+        assert(has_below(rules, of, inputs, ps, n));
+    }
+    assert forall|n: int| 0 <= n < qs.len() implies says_plan(
+        (#[trigger] inputs[n]).formal(),
+        qs[n],
+    ) by {
+        assert(is(n, qs[n]));
+    }
+    qs
+}
+
+/// Where one of the plans with the columns stops, one of those below does.
+proof fn lemma_stops(
+    rules: Rules,
+    of: Correlation,
+    qs: Seq<means::Plan>,
+    ps: Seq<means::Plan>,
+    w: World,
+    stop: Stop,
+)
+    requires
+        all_have_columns(rules, of, qs, ps),
+        one_stops(w, ps, stop),
+    ensures
+        one_stops(w, qs, stop),
+{
+    let (n, at) = choose|n: int, at: Scope|
+        0 <= n < ps.len() && #[trigger] table(w, ps[n], at) == Err::<Table, Stop>(stop);
+    assert(gives_columns(rules, of, n, qs[n], ps[n]));
+    assert(has_columns(rules, of, n, w, qs[n], table(w, ps[n], at)));
+}
+
+/// Whether the rows of `to`, for each rule, are those of `from` with the columns, where these are
+/// of something that happened.
+spec fn all_prepare(
+    e: Env,
+    rules: Rules,
+    of: Correlation,
+    from: Seq<Table>,
+    to: Seq<Table>,
+) -> bool {
+    &&& from.len() == to.len()
+    &&& from.len() == of.rules@.len()
+    &&& forall|n: int|
+        0 <= n < from.len() ==> prepares(e, rules, of, n, #[trigger] from[n], #[trigger] to[n])
+}
+
+/// Whether a table is that of the rule at place `n`, below the one with the columns.
+spec fn is_table_below(
+    rules: Rules,
+    of: Correlation,
+    qs: Seq<means::Plan>,
+    w: World,
+    to: Seq<Table>,
+    n: int,
+    one: Table,
+) -> bool {
+    &&& has_table(w, qs[n], one)
+    &&& (forall|i: int| 0 <= i < one.len() ==> happened(rules, of, n, #[trigger] one[i]))
+        ==> prepares(w.env, rules, of, n, one, to[n])
+}
+
+/// Whether there is one.
+spec fn has_table_below(
+    rules: Rules,
+    of: Correlation,
+    qs: Seq<means::Plan>,
+    w: World,
+    to: Seq<Table>,
+    n: int,
+) -> bool {
+    exists|one: Table| #[trigger] is_table_below(rules, of, qs, w, to, n, one)
+}
+
+/// The tables below those with the columns.
+proof fn lemma_tables_below(
+    rules: Rules,
+    of: Correlation,
+    qs: Seq<means::Plan>,
+    ps: Seq<means::Plan>,
+    w: World,
+    to: Seq<Table>,
+) -> (from: Seq<Table>)
+    requires
+        all_have_columns(rules, of, qs, ps),
+        are_tables(w, ps, to),
+    ensures
+        are_tables(w, qs, from),
+        all_happened(rules, of, from) ==> all_prepare(w.env, rules, of, from, to),
+{
+    let is = |n: int, one: Table| is_table_below(rules, of, qs, w, to, n, one);
+    assert forall|n: int| 0 <= n < ps.len() implies #[trigger] has_table_below(
+        rules,
+        of,
+        qs,
+        w,
+        to,
+        n,
+    ) by {
+        assert(has_table(w, ps[n], to[n]));
+        let at = choose|at: Scope| #[trigger] table(w, ps[n], at) == Ok::<Table, Stop>(to[n]);
+        assert(gives_columns(rules, of, n, qs[n], ps[n]));
+        assert(has_columns(rules, of, n, w, qs[n], table(w, ps[n], at)));
+        let below = choose|below: Scope|
+            match #[trigger] table(w, qs[n], below) {
+                Err(stop) => table(w, ps[n], at) == Err::<Table, Stop>(stop),
+                Ok(from) => table(w, ps[n], at) matches Ok(to) && ((forall|i: int|
+                    0 <= i < from.len() ==> happened(rules, of, n, #[trigger] from[i]))
+                    ==> prepares(w.env, rules, of, n, from, to)),
+            };
+        assert(is_table_below(rules, of, qs, w, to, n, table(w, qs[n], below)->Ok_0));
+    }
+    let from = Seq::new(
+        ps.len(),
+        |n: int| choose|one: Table| #[trigger] is_table_below(rules, of, qs, w, to, n, one),
+    );
+    assert forall|n: int| 0 <= n < from.len() implies is(n, #[trigger] from[n]) by {
+        assert(has_table_below(rules, of, qs, w, to, n));
+    }
+    assert forall|n: int| 0 <= n < qs.len() implies has_table(w, #[trigger] qs[n], from[n]) by {
+        assert(is(n, from[n]));
+    }
+    if all_happened(rules, of, from) {
+        assert forall|n: int| 0 <= n < from.len() implies prepares(
+            w.env,
+            rules,
+            of,
+            n,
+            #[trigger] from[n],
+            #[trigger] to[n],
+        ) by {
+            assert(is(n, from[n]));
+            assert forall|i: int| 0 <= i < from[n].len() implies happened(
+                rules,
+                of,
+                n,
+                #[trigger] from[n][i],
+            ) by {}
+        }
+    }
+    from
+}
+
+/// The hits of the rows of each rule.
+spec fn hits_by(rules: Rules, of: Correlation, tabs: Seq<Table>) -> Seq<Seq<Hit>> {
+    Seq::new(tabs.len(), |n: int| hits_of(rules, of, n, tabs[n]))
+}
+
+/// The rows with the columns have the columns of the hits.
+proof fn lemma_lined_up(e: Env, rules: Rules, of: Correlation, from: Seq<Table>, to: Seq<Table>)
+    requires
+        all_prepare(e, rules, of, from, to),
+        all_happened(rules, of, from),
+    ensures
+        all_lined_up(e, rules, of, hits_by(rules, of, from), to),
+{
+    let by = hits_by(rules, of, from);
+    assert forall|n: int| 0 <= n < to.len() implies all_prepared(
+        e,
+        rules,
+        of,
+        #[trigger] by[n],
+        to[n],
+    ) by {
+        assert(prepares(e, rules, of, n, from[n], to[n]));
+        assert forall|i: int| 0 <= i < to[n].len() implies {
+            &&& super::says::prepared(e, rules, of, #[trigger] by[n][i], to[n][i].row)
+            &&& super::says::is_time(of, by[n][i].first)
+            &&& super::says::is_time(of, by[n][i].last)
+        } by {
+            assert(happened(rules, of, n, from[n][i]));
+            assert(to[n][i].behind == from[n][i].behind);
+        }
+    }
+    assert forall|n: int, i: int| 0 <= n < to.len() && 0 <= i < to[n].len() implies {
+        &&& (#[trigger] by[n][i]).rule == n
+        &&& by[n][i].who == opentide_semantics::sequence::Who::Events(to[n][i].behind)
+        &&& to[n][i].behind != Set::<Text>::empty()
+    } by {
+        assert(prepares(e, rules, of, n, from[n], to[n]));
+        assert(happened(rules, of, n, from[n][i]));
+        assert(to[n][i].behind == from[n][i].behind);
+    }
+}
+
+/// Whether two tables have the same events behind their rows, and the same fields in them.
+spec fn same_rows(a: Table, b: Table) -> bool {
+    &&& a.len() == b.len()
+    &&& forall|i: int|
+        0 <= i < a.len() ==> (#[trigger] a[i]).behind == (#[trigger] b[i]).behind && same_fields(
+            a[i].row,
+            b[i].row,
+        )
+}
+
+/// Tables with as many rows each have as many together.
+proof fn lemma_as_many<S, T>(a: Seq<Seq<S>>, b: Seq<Seq<T>>)
+    requires
+        a.len() == b.len(),
+        forall|n: int| 0 <= n < a.len() ==> (#[trigger] a[n]).len() == (#[trigger] b[n]).len(),
+    ensures
+        a.flatten().len() == b.flatten().len(),
+        forall|n: int| 0 <= n <= a.len() ==> #[trigger] off(a, n) == off(b, n),
+    decreases a.len(),
+{
+    if a.len() == 0 {
+        assert(a.flatten() =~= Seq::<S>::empty());
+        assert(b.flatten() =~= Seq::<T>::empty());
+        assert(a.take(0) =~= a);
+        assert(b.take(0) =~= b);
+    } else {
+        let m = a.len() - 1;
+        let (x, y) = (a.take(m), b.take(m));
+        lemma_as_many(x, y);
+        assert(x.push(a[m]) =~= a);
+        assert(y.push(b[m]) =~= b);
+        x.lemma_flatten_push(a[m]);
+        y.lemma_flatten_push(b[m]);
+        assert forall|n: int| 0 <= n <= a.len() implies #[trigger] off(a, n) == off(b, n) by {
+            if n < a.len() {
+                assert(a.take(n) =~= x.take(n));
+                assert(b.take(n) =~= y.take(n));
+                assert(off(x, n) == off(y, n));
+            } else {
+                assert(a.take(n) =~= a);
+                assert(b.take(n) =~= b);
+            }
+        }
+    }
+}
+
+/// All rows together with the columns are all rows together, and theirs are the hits.
+proof fn lemma_together(e: Env, rules: Rules, of: Correlation, from: Seq<Table>, to: Seq<Table>)
+    requires
+        all_prepare(e, rules, of, from, to),
+        all_happened(rules, of, from),
+    ensures
+        same_rows(from.flatten(), to.flatten()),
+        all_prepared(e, rules, of, hits(rules, of, from), to.flatten()),
+        hits(rules, of, from) == hits_by(rules, of, from).flatten(),
+{
+    let by = hits_by(rules, of, from);
+    lemma_lined_up(e, rules, of, from, to);
+    assert forall|n: int| 0 <= n < from.len() implies (#[trigger] from[n]).len() == (
+    #[trigger] to[n]).len() by {
+        assert(prepares(e, rules, of, n, from[n], to[n]));
+    }
+    assert forall|n: int| 0 <= n < by.len() implies (#[trigger] by[n]).len() == (
+    #[trigger] to[n]).len() by {
+        assert(prepares(e, rules, of, n, from[n], to[n]));
+    }
+    lemma_as_many(from, to);
+    lemma_as_many(by, to);
+    let (a, b, h) = (from.flatten(), to.flatten(), by.flatten());
+    assert forall|p: int| 0 <= p < b.len() implies #[trigger] matched(e, rules, of, a, b, h, p) by {
+        let (n, i) = lemma_find(to, p);
+        assert(prepares(e, rules, of, n, from[n], to[n]));
+        assert(off(from, n) == off(to, n));
+        assert(off(by, n) == off(to, n));
+        lemma_at(to, n, i);
+        lemma_at(from, n, i);
+        lemma_at(by, n, i);
+        assert(all_prepared(e, rules, of, by[n], to[n]));
+        assert(super::says::prepared(e, rules, of, by[n][i], to[n][i].row));
+        assert(to[n][i].behind == from[n][i].behind);
+    }
+    assert forall|p: int| 0 <= p < a.len() implies (#[trigger] a[p]).behind == (
+    #[trigger] b[p]).behind && same_fields(a[p].row, b[p].row) by {
+        assert(matched(e, rules, of, a, b, h, p));
+    }
+    assert forall|p: int| 0 <= p < b.len() implies {
+        &&& super::says::prepared(e, rules, of, #[trigger] h[p], b[p].row)
+        &&& super::says::is_time(of, h[p].first)
+        &&& super::says::is_time(of, h[p].last)
+    } by {
+        assert(matched(e, rules, of, a, b, h, p));
+    }
+}
+
+/// Whether a row, the same row with the columns and a hit belong together.
+spec fn matched(
+    e: Env,
+    rules: Rules,
+    of: Correlation,
+    a: Table,
+    b: Table,
+    h: Seq<Hit>,
+    p: int,
+) -> bool {
+    &&& a[p].behind == b[p].behind
+    &&& same_fields(a[p].row, b[p].row)
+    &&& super::says::prepared(e, rules, of, h[p], b[p].row)
+    &&& super::says::is_time(of, h[p].first)
+    &&& super::says::is_time(of, h[p].last)
+}
+
+/// The events behind some rows are those behind the same rows with columns.
+proof fn lemma_behind(a: Table, b: Table)
+    requires
+        a.len() == b.len(),
+        forall|i: int| 0 <= i < a.len() ==> (#[trigger] a[i]).behind == (#[trigger] b[i]).behind,
+    ensures
+        behind(a) == behind(b),
+    decreases a.len(),
+{
+    if a.len() > 0 {
+        lemma_behind(a.drop_last(), b.drop_last());
+        assert(a.last().behind == b.last().behind);
+    }
+}
+
+/// A correlation that looks for events near each other finds what it means.
+pub(super) proof fn lemma_near(
+    rules: Rules,
+    of: Correlation,
+    inner: bool,
+    qs: Seq<means::Plan>,
+    ps: Seq<means::Plan>,
+    p: means::Plan,
+)
+    requires
+        looks_near(of),
+        all_have_columns(rules, of, qs, ps),
+        gives_occurrences(rules, of, inner, ps, p),
+    ensures
+        correlates(rules, of, inner, qs, p),
+{
+    assert forall|w: World, at: Scope|
+        has_found(rules, of, inner, w, qs, #[trigger] table(w, p, at)) by {
+        match table(w, p, at) {
+            Err(stop) => lemma_stops(rules, of, qs, ps, w, stop),
+            Ok(out) => {
+                let to = choose|tabs: Seq<Table>| #[trigger]
+                    are_tables(w, ps, tabs) && finds_in(w.env, rules, of, inner, tabs, out);
+                let from = lemma_tables_below(rules, of, qs, ps, w, to);
+                if all_happened(rules, of, from) {
+                    lemma_near_found(w.env, rules, of, inner, from, to, out);
+                }
+            },
+        }
+    }
+}
+
+/// Whether a table has the occurrences among the rows of some tables, whatever hits these are.
+spec fn finds_in(
+    e: Env,
+    rules: Rules,
+    of: Correlation,
+    inner: bool,
+    tabs: Seq<Table>,
+    out: Table,
+) -> bool {
+    forall|hits: Seq<Seq<Hit>>| #[trigger]
+        all_lined_up(e, rules, of, hits, tabs) ==> exists|found: Seq<Seq<int>>| #[trigger]
+            is_near_each_other(e, rules, of, inner, tabs.flatten(), hits.flatten(), out, found)
+}
+
+/// What is found among the rows with the columns is what the correlation finds.
+proof fn lemma_near_found(
+    e: Env,
+    rules: Rules,
+    of: Correlation,
+    inner: bool,
+    from: Seq<Table>,
+    to: Seq<Table>,
+    out: Table,
+)
+    requires
+        looks_near(of),
+        all_prepare(e, rules, of, from, to),
+        all_happened(rules, of, from),
+        finds_in(e, rules, of, inner, to, out),
+    ensures
+        is_found(e, rules, of, inner, from, out),
+{
+    lemma_lined_up(e, rules, of, from, to);
+    lemma_together(e, rules, of, from, to);
+    let by = hits_by(rules, of, from);
+    assert(all_lined_up(e, rules, of, by, to));
+    let (a, b, h) = (from.flatten(), to.flatten(), by.flatten());
+    let found = choose|found: Seq<Seq<int>>| #[trigger]
+        is_near_each_other(e, rules, of, inner, b, h, out, found);
+    lemma_same_occurrences(e, rules, of, inner, a, b, h, out, found);
+    assert(is_near_each_other(e, rules, of, inner, a, h, out, found));
+}
+
+/// What was found among the rows with the columns was found among the rows.
+proof fn lemma_same_occurrences(
+    e: Env,
+    rules: Rules,
+    of: Correlation,
+    inner: bool,
+    a: Table,
+    b: Table,
+    h: Seq<Hit>,
+    out: Table,
+    found: Seq<Seq<int>>,
+)
+    requires
+        same_rows(a, b),
+        h.len() == b.len(),
+        is_near_each_other(e, rules, of, inner, b, h, out, found),
+    ensures
+        is_near_each_other(e, rules, of, inner, a, h, out, found),
+{
+    assert forall|k: int| 0 <= k < out.len() implies out[k].behind == behind(
+        rows_of(a, #[trigger] found[k]),
+    ) by {
+        let one = found[k];
+        assert(super::super::correlated::occurs(e, rules, of, h, one));
+        assert forall|i: int| 0 <= i < one.len() implies (#[trigger] rows_of(a, one)[i]).behind == (
+        #[trigger] rows_of(b, one)[i]).behind by {
+            assert(0 <= one[i] < h.len());
+        }
+        lemma_behind(rows_of(a, one), rows_of(b, one));
+    }
+}
+
+/// The tables of some plans together, or where one stops.
+proof fn lemma_joined(parts: Seq<Plan>, q: means::Plan) -> (ps: Seq<means::Plan>)
+    requires
+        parts.len() > 0,
+        together(q, parts),
+    ensures
+        are_plans(parts, ps),
+        forall|w: World, at: Scope|
+            match #[trigger] table(w, q, at) {
+                Err(stop) => one_stops(w, ps, stop),
+                Ok(rows) => exists|tabs: Seq<Table>| #[trigger]
+                    are_tables(w, ps, tabs) && rows == tabs.flatten(),
+            },
+{
+    if parts.len() == 1 {
+        let ps = seq![q];
+        assert forall|w: World, at: Scope|
+            match #[trigger] table(w, q, at) {
+                Err(stop) => one_stops(w, ps, stop),
+                Ok(rows) => exists|tabs: Seq<Table>| #[trigger]
+                    are_tables(w, ps, tabs) && rows == tabs.flatten(),
+            } by {
+            assert(ps[0] == q);
+            match table(w, ps[0], at) {
+                Err(stop) => {},
+                Ok(rows) => {
+                    let tabs = seq![rows];
+                    assert(has_table(w, ps[0], tabs[0]));
+                    assert(are_tables(w, ps, tabs));
+                    tabs.lemma_flatten_one_element();
+                },
+            }
+        }
+        ps
+    } else {
+        let ps = q->Union_inputs;
+        assert forall|n: int| 0 <= n < ps.len() implies says_plan(
+            (#[trigger] parts[n]).formal(),
+            ps[n],
+        ) by {
+            assert(says_plan(parts[n].formal(), ps[n]));
+        }
+        assert forall|w: World, at: Scope|
+            match #[trigger] table(w, q, at) {
+                Err(stop) => one_stops(w, ps, stop),
+                Ok(rows) => exists|tabs: Seq<Table>| #[trigger]
+                    are_tables(w, ps, tabs) && rows == tabs.flatten(),
+            } by {
+            lemma_union_or_stop(w, q, at);
+        }
+        ps
+    }
+}
+
+/// What stops one of several stops them all, and nothing else.
+proof fn lemma_one_stopped<T>(n: nat, f: spec_fn(int) -> Fate<T>)
+    ensures
+        each(n, f) matches Err(stop) ==> exists|i: int|
+            0 <= i < n && #[trigger] f(i) == Err::<T, Stop>(stop),
+    decreases n,
+{
+    if n > 0 {
+        lemma_one_stopped((n - 1) as nat, f);
+        if let Err(stop) = each(n, f) {
+            assert(f(n - 1) == f(n - 1));
+        }
+    }
+}
+
+/// A union stops only where one of its plans does.
+proof fn lemma_union_or_stop(w: World, q: means::Plan, at: Scope)
+    requires
+        q matches means::Plan::Union { tag, .. } && tag is None,
+    ensures
+        match table(w, q, at) {
+            Err(stop) => one_stops(w, q->Union_inputs, stop),
+            Ok(rows) => exists|tabs: Seq<Table>| #[trigger]
+                are_tables(w, q->Union_inputs, tabs) && rows == tabs.flatten(),
+        },
+{
+    let ps = q->Union_inputs;
+    union_is(w, q, at);
+    reveal(tables);
+    let f = |i: int|
+        if 0 <= i < ps.len() {
+            table(w, ps[i], at.part(i as nat))
+        } else {
+            Ok(Seq::empty())
+        };
+    assert(tables(w, ps, at) == each(ps.len(), f));
+    lemma_each(ps.len(), f);
+    lemma_one_stopped(ps.len(), f);
+    match each(ps.len(), f) {
+        Err(stop) => {
+            let i = choose|i: int| 0 <= i < ps.len() && #[trigger] f(i) == Err::<Table, Stop>(stop);
+            assert(table(w, ps[i], at.part(i as nat)) == Err::<Table, Stop>(stop));
+        },
+        Ok(tabs) => {
+            assert forall|i: int| 0 <= i < ps.len() implies #[trigger] table(
+                w,
+                ps[i],
+                input_at(at, i as nat),
+            ) == Ok::<Table, Stop>(tabs[i]) by {
+                assert(f(i) == Ok::<Table, Stop>(tabs[i]));
+            }
+            lemma_union_rows(w, q, at, tabs);
+            assert forall|n: int| 0 <= n < ps.len() implies has_table(
+                w,
+                #[trigger] ps[n],
+                tabs[n],
+            ) by {
+                assert(table(w, ps[n], input_at(at, n as nat)) == Ok::<Table, Stop>(tabs[n]));
+            }
+            assert(are_tables(w, ps, tabs));
+        },
+    }
+}
+
+/// The hits at which the condition holds: the rows with numbers that pass.
+proof fn lemma_counts(
+    e: Env,
+    rules: Rules,
+    of: Correlation,
+    inner: bool,
+    a: Table,
+    b: Table,
+    hits: Seq<Hit>,
+    with: Table,
+    which: Seq<int>,
+    out: Table,
+    kept: Seq<int>,
+    names: Seq<Seq<Text>>,
+)
+    requires
+        same_rows(a, b),
+        hits.len() == b.len(),
+        has_all_numbers(e, rules, of, inner, hits, b, with, which, names),
+        keeps(e, of, with, out, kept, names),
+    ensures
+        exists|found: Seq<int>| #[trigger] is_counted(e, rules, of, inner, a, hits, out, found),
+{
+    let found = kept.map_values(|j: int| which[j]);
+    assert forall|k: int| 0 <= k < kept.len() implies 0 <= #[trigger] kept[k] < with.len() by {
+        assert(kept.contains(kept[k]));
+    }
+    assert forall|k: int, l: int| 0 <= k < l < found.len() implies found[k] != found[l] by {
+        assert(kept[k] != kept[l]);
+        assert(which[kept[k]] != which[kept[l]]);
+    }
+    assert forall|i: int| #[trigger] found.contains(i) implies 0 <= i < hits.len() && exists|
+        order: Seq<int>,
+    | #[trigger]
+        read_for(e, rules, of, hits, i, order) && holds_at(e, rules, of, hits, i, order) by {
+        let k = choose|k: int| 0 <= k < found.len() && found[k] == i;
+        let j = kept[k];
+        assert(kept.contains(j));
+        assert(which[j] == i);
+        assert(which.contains(i));
+        assert(passes(e, of, with[j].row, names));
+        assert(has_numbers(e, rules, of, hits, i, with[j].row, names));
+        lemma_holds(e, rules, of, hits, i, with[j].row, names);
+    }
+    assert forall|i: int| 0 <= i < hits.len() && !(#[trigger] found.contains(i)) implies exists|
+        order: Seq<int>,
+    | #[trigger]
+        read_for(e, rules, of, hits, i, order) && !holds_at(e, rules, of, hits, i, order) by {
+        if is_grouped(e, rules, of, hits[i]) {
+            assert(which.contains(i));
+            let j = choose|j: int| 0 <= j < which.len() && which[j] == i;
+            assert(which[j] == i);
+            if passes(e, of, with[j].row, names) {
+                assert(kept.contains(j));
+                let k = choose|k: int| 0 <= k < kept.len() && kept[k] == j;
+                assert(found[k] == i);
+                assert(false);
+            }
+            assert(has_numbers(e, rules, of, hits, i, with[j].row, names));
+            lemma_holds(e, rules, of, hits, i, with[j].row, names);
+        } else {
+            let order = Seq::<int>::empty();
+            assert(read_for(e, rules, of, hits, i, order));
+        }
+    }
+    assert(counts(e, rules, of, hits, found));
+    assert forall|k: int| 0 <= k < out.len() implies {
+        let i = #[trigger] found[k];
+        &&& out[k].behind == a[i].behind
+        &&& opentide_semantics::value::in_order(out[k].row)
+        &&& same_fields(a[i].row, out[k].row)
+        &&& inner ==> super::says::is_marked(e, rules, of, hits, i, out[k].row)
+    } by {
+        let j = kept[k];
+        let i = which[j];
+        assert(out[k] == with[j]);
+        assert(which.contains(i));
+        assert(a[i].behind == b[i].behind);
+        assert forall|name: Text| !super::says::is_own(name) implies #[trigger] seen(a[i].row, name)
+            == seen(out[k].row, name) by {
+            assert(seen(a[i].row, name) == seen(b[i].row, name));
+        }
+    }
+    assert(is_counted(e, rules, of, inner, a, hits, out, found));
+}
+
+/// A row with the numbers of a hit passes exactly where the condition holds at the hit.
+proof fn lemma_holds(
+    e: Env,
+    rules: Rules,
+    of: Correlation,
+    hits: Seq<Hit>,
+    i: int,
+    row: opentide_semantics::value::Record,
+    names: Seq<Seq<Text>>,
+)
+    requires
+        has_numbers(e, rules, of, hits, i, row, names),
+        is_grouped(e, rules, of, hits[i]),
+    ensures
+        exists|order: Seq<int>| #[trigger]
+            read_for(e, rules, of, hits, i, order) && (holds_at(e, rules, of, hits, i, order)
+                <==> passes(e, of, row, names)),
+{
+    let read = names[reading(e, of)];
+    let order = choose|order: Seq<int>| #[trigger]
+        read_for(e, rules, of, hits, i, order) && {
+            let all = numbers(e, rules, of, hits, order);
+            &&& all.len() == read.len()
+            &&& forall|k: int|
+                0 <= k < read.len() ==> seen(row, read_column(e, #[trigger] read[k])) == all[k]
+                    && super::says::is_a_number(all[k])
+        };
+    let all = numbers(e, rules, of, hits, order);
+    if passes(e, of, row, names) {
+        assert forall|k: int| 0 <= k < all.len() implies meets_all(
+            #[trigger] all[k],
+            of.condition->0,
+        ) by {
+            assert(seen(row, read_column(e, read[k])) == all[k]);
+        }
+    }
+    if holds_at(e, rules, of, hits, i, order) {
+        assert forall|k: int| 0 <= k < read.len() implies meets_all(
+            seen(row, read_column(e, #[trigger] read[k])),
+            of.condition->0,
+        ) by {
+            assert(meets_all(all[k], of.condition->0));
+        }
+    }
+}
+
+/// The numbers of the rows can be compared.
+proof fn lemma_can_compare(
+    e: Env,
+    rules: Rules,
+    of: Correlation,
+    inner: bool,
+    hits: Seq<Hit>,
+    b: Table,
+    with: Table,
+    which: Seq<int>,
+    names: Seq<Seq<Text>>,
+)
+    requires
+        has_all_numbers(e, rules, of, inner, hits, b, with, which, names),
+    ensures
+        forall|j: int| 0 <= j < with.len() ==> can_compare(e, of, (#[trigger] with[j]).row, names),
+{
+    assert forall|j: int| 0 <= j < with.len() implies can_compare(
+        e,
+        of,
+        (#[trigger] with[j]).row,
+        names,
+    ) by {
+        let i = which[j];
+        assert(has_numbers(e, rules, of, hits, i, with[j].row, names));
+    }
+}
+
+/// A correlation that counts finds what it means.
+pub(super) proof fn lemma_counting(
+    rules: Rules,
+    of: Correlation,
+    inner: bool,
+    inputs: Seq<Plan>,
+    steps: Seq<Plan>,
+    joined: means::Plan,
+    with: means::Plan,
+    p: means::Plan,
+    names: Seq<Seq<Text>>,
+) -> (qs: Seq<means::Plan>)
+    requires
+        !looks_near(of),
+        steps.len() > 0,
+        all_give_columns(rules, of, inputs, steps),
+        together(joined, steps),
+        gives_numbers(rules, of, inner, joined, with, names),
+        gives_what_passes(of, with, p, names),
+    ensures
+        are_plans(inputs, qs),
+        correlates(rules, of, inner, qs, p),
+{
+    let ps = lemma_joined(steps, joined);
+    let qs = lemma_below(rules, of, inputs, steps, ps);
+    assert forall|w: World, at: Scope|
+        has_found(rules, of, inner, w, qs, #[trigger] table(w, p, at)) by {
+        lemma_counted_at(rules, of, inner, qs, ps, joined, with, p, names, w, at);
+    }
+    qs
+}
+
+/// The same in one world, at one place.
+proof fn lemma_counted_at(
+    rules: Rules,
+    of: Correlation,
+    inner: bool,
+    qs: Seq<means::Plan>,
+    ps: Seq<means::Plan>,
+    joined: means::Plan,
+    with: means::Plan,
+    p: means::Plan,
+    names: Seq<Seq<Text>>,
+    w: World,
+    at: Scope,
+)
+    requires
+        !looks_near(of),
+        all_have_columns(rules, of, qs, ps),
+        forall|w: World, at: Scope|
+            match #[trigger] table(w, joined, at) {
+                Err(stop) => one_stops(w, ps, stop),
+                Ok(rows) => exists|tabs: Seq<Table>| #[trigger]
+                    are_tables(w, ps, tabs) && rows == tabs.flatten(),
+            },
+        gives_numbers(rules, of, inner, joined, with, names),
+        gives_what_passes(of, with, p, names),
+    ensures
+        has_found(rules, of, inner, w, qs, table(w, p, at)),
+{
+    let e = w.env;
+    assert(has_what_passes(of, w, with, table(w, p, at), names));
+    let below = choose|below: Scope|
+        match #[trigger] table(w, with, below) {
+            Err(stop) => table(w, p, at) == Err::<Table, Stop>(stop),
+            Ok(rows) => (forall|i: int|
+                0 <= i < rows.len() ==> can_compare(e, of, (#[trigger] rows[i]).row, names)) ==> (
+            table(w, p, at) matches Ok(out) && exists|kept: Seq<int>| #[trigger]
+                keeps(e, of, rows, out, kept, names)),
+        };
+    let numbered = table(w, with, below);
+    assert(has_the_numbers(rules, of, inner, w, joined, numbered, names));
+    let under = choose|under: Scope|
+        match #[trigger] table(w, joined, under) {
+            Err(stop) => numbered == Err::<Table, Stop>(stop),
+            Ok(rows) => numbered matches Ok(out) && forall|hits: Seq<Hit>| #[trigger]
+                all_prepared(e, rules, of, hits, rows) ==> exists|which: Seq<int>| #[trigger]
+                    has_all_numbers(e, rules, of, inner, hits, rows, out, which, names),
+        };
+    match table(w, joined, under) {
+        Err(stop) => lemma_stops(rules, of, qs, ps, w, stop),
+        Ok(b) => {
+            let to = choose|tabs: Seq<Table>| #[trigger]
+                are_tables(w, ps, tabs) && b == tabs.flatten();
+            let from = lemma_tables_below(rules, of, qs, ps, w, to);
+            if all_happened(rules, of, from) {
+                lemma_together(e, rules, of, from, to);
+                let h = hits(rules, of, from);
+                let rows = numbered->Ok_0;
+                let which = choose|which: Seq<int>| #[trigger]
+                    has_all_numbers(e, rules, of, inner, h, b, rows, which, names);
+                lemma_can_compare(e, rules, of, inner, h, b, rows, which, names);
+                let out = table(w, p, at)->Ok_0;
+                let kept = choose|kept: Seq<int>| #[trigger] keeps(e, of, rows, out, kept, names);
+                let a = from.flatten();
+                lemma_counts(e, rules, of, inner, a, b, h, rows, which, out, kept, names);
+                let found = choose|found: Seq<int>| #[trigger]
+                    is_counted(e, rules, of, inner, a, h, out, found);
+                assert(is_counted(e, rules, of, inner, from.flatten(), h, out, found));
+                assert(is_found(e, rules, of, inner, from, out));
+            }
+        },
+    }
+}
+
+} // verus!
