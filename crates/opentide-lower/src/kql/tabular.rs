@@ -1,22 +1,19 @@
 //! Tables: a pipeline as a plan, stage by stage.
 //!
-//! Verus: out of scope (rule 4): it reads `rowan` trees
-
-use std::rc::Rc;
+//! Verus: pending #5243
 
 use opentide_core::ByteSpan;
-use opentide_kql::ast::{
-    Argument, AsOperator, ColumnItem, ColumnRef, DatatableExpression, Expr, FunctionCall, LetValue,
-    OperatorOption, QualifiedTable, SortItem, TabularExpression, TabularOperator, TabularPrimary,
-    TabularSource, UnionLeg, UnionOperator,
-};
-use opentide_kql::{Dialect, SyntaxNode, SyntaxToken, catalog};
-use opentide_parse::ast::AstNode as _;
+use opentide_kql::{Dialect, catalog};
+use opentide_mir::Kind as Is;
 
 use super::aggregate::Found;
-use super::scalar::{Row, custom, text_of, whole_of};
+use super::scalar::{Row, custom, elements_of, text_of, whole_list, whole_of};
+use super::tree::{
+    Argument, Body, Call, Column, Does, Expand, Expr, Gives, Join, Keeps, Name, Of, Parse, Piece,
+    Primary, Says, Search, Sort, Source, Stage, Stands, Tabular, Union,
+};
 use super::types::{Columns, Table, Type, order_of};
-use super::{Bound, Env, Kql, Made, Scope, name_of, span};
+use super::{Held, Kql, Made, tree};
 use crate::form::{
     Agg, Aggregate, Argument as BoxArgument, Boxed, Constant, Frame, From, Keys, Limit, Order,
     Plan, Predicate, Term, Why, under,
@@ -35,14 +32,6 @@ pub(super) struct Item {
     pub(super) plain: bool,
 }
 
-/// The value of an option, as text.
-pub(super) fn option(options: impl Iterator<Item = OperatorOption>, name: &str) -> Option<String> {
-    let mut options = options.filter(|o| o.name().is_some_and(|t| t.text() == name));
-    let value = options.next()?.value()?;
-    let value = value.value()?;
-    Some(name_of(&value))
-}
-
 /// A name nobody has yet: itself, or with the first number that makes it one.
 fn fresh(name: &str, taken: impl Fn(&str) -> bool) -> String {
     if !taken(name) {
@@ -59,7 +48,7 @@ fn fresh(name: &str, taken: impl Fn(&str) -> bool) -> String {
 }
 
 /// The column of a `search` that says which table a row is of.
-const TABLE: &str = "$table";
+pub(super) const TABLE: &str = "$table";
 
 /// The columns `FileProfile` adds, as its page lists them
 /// (<https://learn.microsoft.com/defender-xdr/advanced-hunting-fileprofile-function>).
@@ -86,45 +75,33 @@ const PROFILE: &[(&str, Type)] = &[
 
 impl Kql<'_> {
     /// A pipeline.
-    pub(super) fn tabular(&mut self, of: &TabularExpression, env: &Scope) -> Table {
-        let table = match of.tabular_source() {
-            Some(source) => self.source(&source, env),
-            None => self.no_table("a table", of.syntax()),
-        };
-        self.stages(of.tabular_operators(), table, env)
+    pub(super) fn tabular(&mut self, of: &Tabular) -> Table {
+        let table = self.source(&of.source);
+        self.stages(&of.stages, table)
     }
 
     /// The stages after a table.
-    pub(super) fn stages(
-        &mut self,
-        of: impl Iterator<Item = TabularOperator>,
-        mut table: Table,
-        env: &Scope,
-    ) -> Table {
-        let mut env = Rc::clone(env);
+    pub(super) fn stages(&mut self, of: &[Stage], mut table: Table) -> Table {
         for stage in of {
-            let at = self.s.place(span(stage.syntax()));
-            if let TabularOperator::AsOperator(of) = &stage {
-                (table, env) = self.named_as(of, table, &env);
+            let at = self.s.place(stage.at);
+            if let Does::As(name, number) = &stage.is {
+                table = self.named_as(stage.at, name, *number, table);
                 continue;
             }
-            table = self.stage(&stage, table, &env);
+            table = self.stage(stage, table);
             table.plan = table.plan.at(at, self.s.via());
             table.plan = self.s.eased(table.plan);
         }
         table
     }
 
-    /// `as X`: the rows so far, which the stages after it read as `X`.
-    fn named_as(&mut self, of: &AsOperator, table: Table, env: &Scope) -> (Table, Scope) {
-        self.s
-            .leave_out(span(of.syntax()), "it names the rows and changes none");
-        let Some(name) = of.name().map(|t| name_of(&t)) else {
-            return (table, Rc::clone(env));
+    /// `as X`: the rows so far, which the stages after it read as `X`. It has a
+    /// number where something may read it.
+    fn named_as(&mut self, at: ByteSpan, name: &str, number: Option<usize>, table: Table) -> Table {
+        self.s.leave_out(at, "it names the rows and changes none");
+        let Some(number) = number else {
+            return table;
         };
-        if self.source.matches(name.as_str()).count() < 2 {
-            return (table, Rc::clone(env));
-        }
         let plan_name = format!("as::{name}::{}", self.number());
         let plan = self.s.plan(&plan_name, table.plan, true);
         let rows = Self::unordered(Table {
@@ -133,376 +110,288 @@ impl Kql<'_> {
             open: table.open,
             order: table.order.clone(),
         });
-        let bound = Bound::Plan(rows.plan, rows.columns, rows.open);
-        self.bound.insert(name.clone());
-        (Table { plan, ..table }, Env::with(&name, bound, env))
+        self.give(number, Held::Rows(rows.plan, rows.columns, rows.open));
+        self.bound.insert(name.to_owned());
+        Table { plan, ..table }
     }
 
     /// A table nobody can make of the query's text.
-    fn no_table(&mut self, name: &str, node: &SyntaxNode) -> Table {
-        let of = Boxed::new(name, Why::Unsupported, self.whole_text(node));
-        let plan =
-            Plan::boxed(of, Vec::new(), BoxRows::Any).at(self.s.place(span(node)), self.s.via());
+    fn no_table(&mut self, name: &str, at: ByteSpan) -> Table {
+        let of = Boxed::new(name, Why::Unsupported, self.whole_text(at));
+        let plan = Plan::boxed(of, Vec::new(), BoxRows::Any).at(self.s.place(at), self.s.via());
         Self::nowhere(plan)
     }
 
-    fn source(&mut self, of: &TabularSource, env: &Scope) -> Table {
+    fn source(&mut self, of: &Source) -> Table {
         if self.level >= super::MOST_LEVELS {
-            return self.no_table("a table this deep", of.syntax());
+            return self.no_table("a table this deep", of.at);
         }
         self.level += 1;
-        let table = self.primary_of(of, env);
+        let place = self.s.place(of.at);
+        let mut table = self.primary(of);
+        table.plan = table.plan.at(place, self.s.via());
         self.level -= 1;
         table
     }
 
-    fn primary_of(&mut self, of: &TabularSource, env: &Scope) -> Table {
-        match of.tabular_primary() {
-            Some(primary) => self.primary(&primary, env),
-            None => self.no_table("a table", of.syntax()),
+    /// What a pipeline begins with, or a leg of a `union`.
+    fn primary(&mut self, of: &Source) -> Table {
+        let at = of.at;
+        match &of.is {
+            Primary::Named(name) => self.table_named(&name.text, name.at, &name.stands),
+            Primary::Elsewhere(name, table) => self.events(name, table),
+            Primary::Of(inner) => self.tabular(inner),
+            Primary::Print(items) => self.printed(items),
+            Primary::PrintsSeveral => {
+                let one = Table::new(super::scalar::one_row(), Vec::new(), false);
+                self.unlowered("print", at, one, BoxRows::Any)
+            }
+            Primary::Union(union) => self.union(union, None, at),
+            Primary::Written(columns, values) => self.written(columns, values, at),
+            Primary::External(columns, files) => self.external(columns, files, at),
+            Primary::Points(name, from, to, step) => self.points(name, [from, to, step], at),
+            Primary::Call(of) | Primary::Qualified(of) => match of.call() {
+                Some(call) => self.table_call(call),
+                None => self.no_table("a call", of.at),
+            },
+            Primary::Once(body) => {
+                let mut table = self.tabular(body);
+                let name = format!("materialize::{}", self.number());
+                table.plan = self.s.plan(&name, table.plan, true);
+                table
+            }
+            Primary::Search(search) => self.search(search, at),
+            Primary::Value(value) => self.value_table(value),
+            Primary::Unread(name) => self.no_table(name, at),
         }
     }
 
-    #[expect(
-        clippy::too_many_lines,
-        reason = "one arm for each thing the language writes here"
-    )]
-    fn primary(&mut self, of: &TabularPrimary, env: &Scope) -> Table {
-        let at = span(of.syntax());
-        let place = self.s.place(at);
-        let mut table = match of {
-            TabularPrimary::TableRef(of) => match of.table() {
-                Some(name) => self.table_named(&name_of(&name), at, env),
-                None => self.no_table("a table", of.syntax()),
-            },
-            TabularPrimary::QualifiedTable(of) => self.qualified(of, env),
-            TabularPrimary::ParenTabular(of) => match of.tabular_expression() {
-                Some(inner) => self.tabular(&inner, env),
-                None => self.no_table("()", of.syntax()),
-            },
-            TabularPrimary::PrintOperator(of) if nameless(of.syntax()) => {
-                self.no_table("print", of.syntax())
-            }
-            TabularPrimary::PrintOperator(of) => {
-                let one = Table::new(super::scalar::one_row(), Vec::new(), false);
-                if several_columns(of.column_items()) {
-                    return self.unlowered("print", of.syntax(), one, BoxRows::Any);
-                }
-                let mut items = Vec::new();
-                for (n, item) in of.column_items().enumerate() {
-                    let mut row = Row::nothing();
-                    let default = format!("print_{n}");
-                    items.push(match &item {
-                        ColumnItem::Assignment(of) => self.assignment(
-                            of.name().and_then(|n| n.name()),
-                            of.value(),
-                            env,
-                            &mut row,
-                        ),
-                        ColumnItem::Expr(of) => {
-                            let (term, ty) = self.term(of, env, &mut row);
-                            Item {
-                                name: default,
-                                term,
-                                ty,
-                                plain: false,
-                            }
-                        }
-                        ColumnItem::TupleAssignment(_) => self.whole_item(&item, &default),
-                    });
-                }
-                Self::projected(one, items)
-            }
-            TabularPrimary::UnionOperator(of) => self.union(of, None, env),
-            TabularPrimary::DatatableExpression(of) => self.written(of, env),
-            TabularPrimary::ExternaldataExpression(of) => {
-                let columns: Columns = of
-                    .datatable_columns()
-                    .filter_map(|c| Some((name_of(&c.name()?), self.type_of(c.r#type().as_ref()))))
-                    .collect();
-                let mut files = of.exprs();
-                let name = match (files.next(), files.next()) {
-                    (None, _) => Some("externaldata".to_owned()),
-                    (Some(file), None) => {
-                        let (term, _) = self.term(&file, env, &mut Row::nothing());
-                        text_of(&term).filter(|n| !n.is_empty()).map(str::to_owned)
+    /// `print`: one row, of its items.
+    fn printed(&mut self, of: &[tree::Item]) -> Table {
+        let one = Table::new(super::scalar::one_row(), Vec::new(), false);
+        let mut items = Vec::new();
+        for (n, item) in of.iter().enumerate() {
+            let mut row = Row::nothing();
+            let default = format!("print_{n}");
+            items.push(match &item.gives {
+                Gives::Named(name, value) => self.assignment(name, value.as_ref(), &mut row),
+                Gives::Unnamed(of) => {
+                    let (term, ty) = self.term(of, &mut row);
+                    Item {
+                        name: default,
+                        term,
+                        ty,
+                        plain: false,
                     }
-                    (Some(_), Some(_)) => None,
-                };
-                let Some(name) = name else {
-                    // A reference has the name of one file.
-                    return self.no_table("externaldata", of.syntax());
-                };
-                let names = columns.iter().map(|(n, _)| n.clone()).collect();
-                self.never_missing(Table::new(Plan::reference(&name, names), columns, false))
-            }
-            TabularPrimary::RangeOperator(of) => {
-                let name = of.column().map(|t| name_of(&t)).unwrap_or_default();
-                match (of.from(), of.to(), of.step()) {
-                    (Some(from), Some(to), Some(step)) => {
-                        self.points(&name, [&from, &to, &step], env, of.syntax())
-                    }
-                    _ => self.no_table("range", of.syntax()),
                 }
-            }
-            TabularPrimary::FunctionCall(of) => self.table_call(of, env),
-            TabularPrimary::MaterializeExpression(of) => match of.body() {
-                Some(body) => {
-                    let mut table = self.tabular(&body, env);
-                    let name = format!("materialize::{}", self.number());
-                    table.plan = self.s.plan(&name, table.plan, true);
-                    table
-                }
-                None => self.no_table("materialize", of.syntax()),
-            },
-            TabularPrimary::SearchSource(of) => {
-                let mut names: Vec<(String, String)> = of
-                    .table()
-                    .iter()
-                    .map(|t| (name_of(t), name_of(t)))
-                    .collect();
-                for of in of.table_patterns() {
-                    let name = self.text(of.syntax()).to_owned();
-                    names.push((name.clone(), name));
-                }
-                for of in of.qualified_tables() {
-                    let name = self.text(of.syntax()).to_owned();
-                    let last = of
-                        .table_ref()
-                        .and_then(|t| t.table())
-                        .map_or_else(|| name.clone(), |t| name_of(&t));
-                    names.push((name, last));
-                }
-                // `find` says which table a row is of in a column, `search` in `$table`.
-                let finds = of.find_project().is_some()
-                    || self.text(of.syntax()).trim_start().starts_with("find");
-                let tagged = finds || self.source.contains(TABLE);
-                let table = self.searched_tables(
-                    &names,
-                    (if finds { "find" } else { "search" }, tagged),
-                    at,
-                    env,
-                );
-                let exact =
-                    option(of.operator_options(), "kind").as_deref() == Some("case_sensitive");
-                let found = match of.predicate() {
-                    Some(predicate) => self.searched(table, &predicate, exact, env),
-                    None => table,
-                };
-                let columns = of.find_project().map(|p| {
-                    let columns = p.find_columns();
-                    columns
-                        .filter_map(|c| {
-                            Some((name_of(&c.name()?), self.type_of(c.r#type().as_ref())))
-                        })
-                        .collect::<Vec<_>>()
-                });
-                let found = if finds {
-                    let tag = option(of.operator_options(), "withsource")
-                        .unwrap_or_else(|| "source_".to_owned());
-                    found.with_column(&tag, Term::field(TABLE, None), Type::Str)
-                } else {
-                    found
-                };
-                let columns = columns.map(|mut columns| {
-                    if finds && !columns.is_empty() {
-                        let tag = option(of.operator_options(), "withsource")
-                            .unwrap_or_else(|| "source_".to_owned());
-                        columns.insert(0, (tag, Type::Str));
-                    }
-                    columns
-                });
-                match columns {
-                    Some(columns) if !columns.is_empty() => {
-                        let items = columns
-                            .into_iter()
-                            .map(|(name, ty)| {
-                                let from = found.find(&name).unwrap_or(Type::Unknown);
-                                let term = Term::field(&name, None);
-                                if ty == Type::Unknown || ty == from {
-                                    return Item {
-                                        name,
-                                        term,
-                                        ty: from,
-                                        plain: true,
-                                    };
-                                }
-                                let term = self.converted(term, from, ty);
-                                Item {
-                                    name,
-                                    term,
-                                    ty,
-                                    plain: false,
-                                }
-                            })
-                            .collect();
-                        Self::projected(found, items)
-                    }
-                    _ => found,
-                }
-            }
-            TabularPrimary::ScalarSource(of) => match of.expr() {
-                Some(value) => match self.table_of(&value, env) {
-                    Some(table) => table,
-                    None => {
-                        let (term, ty) = self.term(&value, env, &mut Row::nothing());
-                        let one = Table::new(super::scalar::one_row(), Vec::new(), false);
-                        let name = "print_0".to_owned();
-                        Self::projected(
-                            one,
-                            vec![Item {
-                                name,
-                                term,
-                                ty,
-                                plain: false,
-                            }],
-                        )
-                    }
-                },
-                None => self.no_table("a value", of.syntax()),
-            },
-        };
-        table.plan = table.plan.at(place, self.s.via());
-        table
+                Gives::Several(..) => self.whole_item(item.at, &default),
+            });
+        }
+        Self::projected(one, items)
     }
 
-    /// The type a declaration writes.
-    fn type_of(&self, of: Option<&opentide_kql::ast::Type>) -> Type {
-        of.and_then(opentide_kql::ast::Type::name)
-            .map_or(Type::Unknown, |t| Type::named(t.text()))
+    /// `externaldata`: a table by the name of its file.
+    fn external(&mut self, columns: &[(String, Type)], files: &[Expr], at: ByteSpan) -> Table {
+        let name = match files {
+            [] => Some("externaldata".to_owned()),
+            [file] => {
+                let (term, _) = self.term(file, &mut Row::nothing());
+                text_of(&term).filter(|n| !n.is_empty()).map(str::to_owned)
+            }
+            _ => None,
+        };
+        let Some(name) = name else {
+            // A reference has the name of one file.
+            return self.no_table("externaldata", at);
+        };
+        let names = columns.iter().map(|(n, _)| n.clone()).collect();
+        self.never_missing(Table::new(
+            Plan::reference(&name, names),
+            columns.to_vec(),
+            false,
+        ))
+    }
+
+    /// A value, or the name of a table in parentheses, where a table stands.
+    fn value_table(&mut self, value: &Expr) -> Table {
+        if let Some(table) = self.table_of(value) {
+            return table;
+        }
+        let (term, ty) = self.term(value, &mut Row::nothing());
+        let one = Table::new(super::scalar::one_row(), Vec::new(), false);
+        let name = "print_0".to_owned();
+        Self::projected(
+            one,
+            vec![Item {
+                name,
+                term,
+                ty,
+                plain: false,
+            }],
+        )
+    }
+
+    /// `search` and `find` at the beginning of a pipeline.
+    fn search(&mut self, of: &Search, at: ByteSpan) -> Table {
+        let operator = if of.finds { "find" } else { "search" };
+        let table = self.searched_tables(&of.tables, (operator, of.tagged), at);
+        let found = match &of.asks {
+            Some(predicate) => self.searched(table, predicate, of.exact),
+            None => table,
+        };
+        let tag = || of.tag.clone().unwrap_or_else(|| "source_".to_owned());
+        let found = if of.finds {
+            found.with_column(&tag(), Term::field(TABLE, None), Type::Str)
+        } else {
+            found
+        };
+        let Some(columns) = of.gives.as_ref().filter(|columns| !columns.is_empty()) else {
+            return found;
+        };
+        let mut columns = columns.clone();
+        if of.finds {
+            columns.insert(0, (tag(), Type::Str));
+        }
+        let items = columns
+            .into_iter()
+            .map(|(name, ty)| {
+                let from = found.find(&name).unwrap_or(Type::Unknown);
+                let term = Term::field(&name, None);
+                if ty == Type::Unknown || ty == from {
+                    return Item {
+                        name,
+                        term,
+                        ty: from,
+                        plain: true,
+                    };
+                }
+                let term = self.converted(term, from, ty);
+                Item {
+                    name,
+                    term,
+                    ty,
+                    plain: false,
+                }
+            })
+            .collect();
+        Self::projected(found, items)
     }
 
     /// An expression as a table, where it is one.
-    pub(super) fn table_of(&mut self, of: &Expr, env: &Scope) -> Option<Table> {
-        match super::bare(of) {
-            Expr::NameRef(name) => {
-                let at = span(name.syntax());
-                let name = name_of(&name.name()?);
-                match env.find(&name) {
-                    Some(Bound::Value(..)) => None,
-                    Some(Bound::Scalar(..)) if !self.is_table(&name, env) => None,
-                    _ => Some(self.table_named(&name, at, env)),
-                }
+    pub(super) fn table_of(&mut self, of: &Expr) -> Option<Table> {
+        match &of.says {
+            Says::Name(name) => {
+                let value = match &name.stands {
+                    Stands::Given(number) => matches!(self.held(*number), Some(Held::Value(..))),
+                    Stands::Let(one) => match one.of {
+                        Of::Value(_) => !self.is_table(&name.text, &name.stands),
+                        Of::Unset(_) => true,
+                        Of::Table(_) | Of::Function(_) => false,
+                    },
+                    Stands::Nothing => false,
+                };
+                (!value).then(|| self.table_named(&name.text, name.at, &name.stands))
             }
-            Expr::FunctionCall(call) if self.gives_table(&call, env) => {
-                Some(self.table_call(&call, env))
+            Says::Call(call) | Says::Not(call) if self.gives_table(call) => {
+                Some(self.table_call(call))
             }
             _ => None,
         }
     }
 
     /// Whether a name stands for a table.
-    pub(super) fn is_table(&self, name: &str, env: &Scope) -> bool {
-        match env.find(name) {
-            Some(Bound::Tabular(..) | Bound::Plan(..)) => true,
-            Some(Bound::Scalar(value, scope, _)) => match super::bare(value) {
-                Expr::NameRef(inner) => inner
-                    .name()
-                    .is_some_and(|t| name_of(&t) != name && self.is_table(&name_of(&t), scope)),
-                Expr::FunctionCall(call) => self.gives_table(&call, scope),
-                _ => false,
-            },
-            Some(Bound::Function(of, ..)) => {
-                matches!(of.body(), Some(LetValue::TabularExpression(_)))
-            }
-            Some(Bound::Value(..)) => false,
-            Some(Bound::Root) | None => self.catalog.table(name).is_some() || name.ends_with("_CL"),
-        }
+    pub(super) fn is_table(&self, name: &str, stands: &Stands) -> bool {
+        self.kinds(|kinds| kinds.is_table(name, stands))
     }
 
-    fn gives_table(&self, call: &FunctionCall, env: &Scope) -> bool {
-        let Some(name) = call.name().map(|t| name_of(&t)) else {
-            return false;
-        };
-        match env.find(&name) {
-            Some(Bound::Function(of, scope, ..)) => match of.body() {
-                Some(LetValue::TabularExpression(_)) => true,
-                Some(LetValue::Expr(Expr::NameRef(inner))) => inner
-                    .name()
-                    .is_some_and(|t| self.is_table(&name_of(&t), scope)),
-                _ => false,
-            },
-            _ => {
-                matches!(
-                    name.as_str(),
-                    "table" | "_GetWatchlist" | "materialize" | "external_table"
-                ) || self.catalog.asim_parser(&name).is_some()
-            }
-        }
+    fn gives_table(&self, call: &Call) -> bool {
+        self.kinds(|kinds| kinds.gives_table(&call.name, &call.stands))
     }
 
-    /// Whether a call may give a table: not one of Kusto's own functions of
-    /// values, nor one the query defines as a value.
-    pub(super) fn may_be_table(&self, call: &FunctionCall, env: &Scope) -> bool {
-        let Some(name) = call.name().map(|t| name_of(&t)) else {
-            return true;
-        };
-        match env.find(&name) {
-            Some(Bound::Function(..)) => self.gives_table(call, env),
-            _ => self.gives_table(call, env) || self.catalog.function(&name).is_none(),
-        }
+    /// Whether what stands where a table does may give one, where it is a call.
+    pub(super) fn may_be_table(&self, of: &Expr) -> bool {
+        of.call()
+            .is_none_or(|call| self.kinds(|kinds| kinds.may_be_table(&call.name, &call.stands)))
     }
 
     /// The table a name stands for: a `let`, or a table of the workspace.
-    pub(super) fn table_named(&mut self, name: &str, at: ByteSpan, env: &Scope) -> Table {
-        match env.find(name) {
-            Some(Bound::Plan(plan, columns, open)) => {
-                Table::new(plan.again(), columns.clone(), *open)
-            }
-            Some(Bound::Tabular(value, scope, place, depth, made)) => {
-                self.uses(*place);
-                if let Some(made) = made.get() {
-                    let mut table =
-                        Table::new(Plan::named(&made.plan), made.columns.clone(), made.open);
-                    table.order.clone_from(&made.order);
-                    return table;
+    pub(super) fn table_named(&mut self, name: &str, at: ByteSpan, stands: &Stands) -> Table {
+        match stands {
+            Stands::Given(number) => match self.held(*number) {
+                Some(Held::Rows(plan, columns, open)) => {
+                    Table::new(plan.again(), columns.clone(), *open)
                 }
-                if !self.may_expand() {
-                    return self.too_many(name, at, Vec::new());
+                Some(Held::Value(term, _)) => {
+                    let term = term.again();
+                    Self::not_a_table(name, term)
                 }
-                // What it stands for is in no expansion but those its `let` is in.
-                let kept = self.s.step_out(*depth);
-                let mut table = self.tabular(value, scope);
-                self.s.step_in(kept);
-                let mut plan = format!("let::{name}");
-                if self.s.has_plan(&plan) {
-                    plan = format!("let::{name}::{}", self.number());
+                None => self.of_workspace(name),
+            },
+            Stands::Let(one) => match &one.of {
+                Of::Table(value) => self.made_table(one, value, at),
+                Of::Value(value) => {
+                    self.uses(one.at);
+                    if !self.may_expand() {
+                        return self.too_many(&one.name, at, Vec::new());
+                    }
+                    self.enter(&format!("let::{name}"), at);
+                    let table = match self.table_of(value) {
+                        Some(table) => table,
+                        None => self.no_table(name, value.outer),
+                    };
+                    self.s.leave();
+                    table
                 }
-                table.plan = self.s.plan(&plan, table.plan, false);
-                let _ = made.set(Made {
-                    plan,
-                    columns: table.columns.clone(),
-                    open: table.open,
-                    order: table.order.clone(),
-                });
-                table
-            }
-            Some(Bound::Scalar(value, scope, place)) => {
-                self.uses(*place);
-                let (value, scope) = (value.clone(), scope.clone());
-                if !self.may_expand() {
-                    return self.too_many(name, at, Vec::new());
-                }
-                self.enter(&format!("let::{name}"), at);
-                let table = match self.table_of(&value, &scope) {
-                    Some(table) => table,
-                    None => self.no_table(name, value.syntax()),
-                };
-                self.s.leave();
-                table
-            }
-            Some(Bound::Function(..)) => self.table_function(name, at, &[], None, env),
-            Some(Bound::Value(term, _)) => {
-                let of = Boxed::new(name, Why::Unsupported, vec![BoxArgument::Of(term.again())]);
-                Self::nowhere(Plan::boxed(of, Vec::new(), BoxRows::Any))
-            }
-            Some(Bound::Root) | None => {
-                if self.catalog.asim_parser(name).is_some() {
-                    return self.parser(name, Vec::new());
-                }
-                self.events(name, name)
-            }
+                Of::Function(_) => self.table_function(name, at, &[], None, stands),
+                Of::Unset(_) => Self::not_a_table(name, super::scalar::unset(&one.name)),
+            },
+            Stands::Nothing => self.of_workspace(name),
         }
+    }
+
+    /// The table of a `let`: made at its first use, and read by its name after.
+    fn made_table(&mut self, one: &tree::Let, value: &Tabular, at: ByteSpan) -> Table {
+        let name = one.name.as_str();
+        self.uses(one.at);
+        if let Some(made) = self.made_of(one) {
+            let mut table = Table::new(Plan::named(&made.plan), made.columns.clone(), made.open);
+            table.order.clone_from(&made.order);
+            return table;
+        }
+        if !self.may_expand() {
+            return self.too_many(name, at, Vec::new());
+        }
+        // What it stands for is in no expansion but those its `let` is in.
+        let kept = self.s.step_out(self.depth(one));
+        let mut table = self.tabular(value);
+        self.s.step_in(kept);
+        let mut plan = format!("let::{name}");
+        if self.s.has_plan(&plan) {
+            plan = format!("let::{name}::{}", self.number());
+        }
+        table.plan = self.s.plan(&plan, table.plan, false);
+        let made = Made {
+            plan,
+            columns: table.columns.clone(),
+            open: table.open,
+            order: table.order.clone(),
+        };
+        self.made.push((one.at.start, made));
+        table
+    }
+
+    /// A value where a table stands.
+    fn not_a_table(name: &str, value: Term) -> Table {
+        let of = Boxed::new(name, Why::Unsupported, vec![BoxArgument::Of(value)]);
+        Self::nowhere(Plan::boxed(of, Vec::new(), BoxRows::Any))
+    }
+
+    /// A name that the query gives to nothing.
+    fn of_workspace(&mut self, name: &str) -> Table {
+        if self.catalog.asim_parser(name).is_some() {
+            return self.parser(name, Vec::new());
+        }
+        self.events(name, name)
     }
 
     fn too_many(&mut self, name: &str, at: ByteSpan, inputs: Vec<Plan>) -> Table {
@@ -609,59 +498,27 @@ impl Kql<'_> {
     }
 
     /// A call that gives a table.
-    /// `workspace("w").T`: a table of another place, by the whole name.
-    fn qualified(&mut self, of: &QualifiedTable, env: &Scope) -> Table {
-        let mut parts = of.syntax().descendants().filter_map(Expr::cast);
-        if parts.any(|part| super::outline::connective(&part).is_some()) {
-            // A place that a condition names is no name.
-            return self.no_table("a table", of.syntax());
-        }
-        let name = self.text(of.syntax()).to_owned();
-        if let Some(last) = of.table_ref().and_then(|t| t.table()) {
-            return self.events(&name, &name_of(&last));
-        }
-        if let Some(pattern) = of.table_pattern() {
-            let last = self.text(pattern.syntax()).to_owned();
-            return self.events(&name, &last);
-        }
-        let mut calls: Vec<FunctionCall> = of.function_calls().collect();
-        match (calls.pop(), calls.is_empty()) {
-            (Some(call), true) => self.table_call(&call, env),
-            // `workspace("w").f(…)` is a function of that place, and not the one
-            // of this name here.
-            (Some(call), false) => {
-                let name = call.name().map_or_else(String::new, |t| name_of(&t));
-                let name = if name.is_empty() { "a call" } else { &name };
-                self.no_table(name, of.syntax())
-            }
-            (None, _) => self.no_table("a table", of.syntax()),
-        }
-    }
-
-    fn table_call(&mut self, of: &FunctionCall, env: &Scope) -> Table {
-        let at = span(of.syntax());
-        let Some(name) = of.name().map(|t| name_of(&t)) else {
-            return self.no_table("a call", of.syntax());
-        };
-        let args: Vec<Argument> = of.arguments().collect();
-        if let Some(Bound::Function(..)) = env.find(&name) {
-            return self.table_function(&name, at, &args, None, env);
+    fn table_call(&mut self, of: &Call) -> Table {
+        let at = of.at;
+        let name = of.name.as_str();
+        if of.stands.function().is_some() {
+            return self.table_function(name, at, &of.args, None, &of.stands);
         }
         let mut given = Vec::new();
-        for arg in &args {
+        for arg in &of.args {
             match arg {
-                Argument::NamedArgument(n) => {
-                    if let (Some(name), Some(value)) = (n.name(), n.value()) {
-                        let (term, _) = self.term(&value, env, &mut Row::nothing());
-                        given.push(BoxArgument::Named(name_of(&name), term));
+                Argument::Named(named, value, _) => {
+                    if let Some(value) = value {
+                        let (term, _) = self.term(value, &mut Row::nothing());
+                        given.push(BoxArgument::Named(named.clone(), term));
                     }
                 }
-                Argument::Expr(value) => {
-                    let (term, _) = self.term(value, env, &mut Row::nothing());
+                Argument::Of(value) => {
+                    let (term, _) = self.term(value, &mut Row::nothing());
                     given.push(BoxArgument::Of(term));
                 }
                 other => {
-                    given.extend(self.whole_text(other.syntax()));
+                    given.extend(self.whole_text(other.at()));
                 }
             }
         }
@@ -669,8 +526,8 @@ impl Kql<'_> {
             Some(BoxArgument::Of(term)) => text_of(term).map(str::to_owned),
             _ => None,
         };
-        match (name.as_str(), first) {
-            ("table", Some(table)) => self.table_named(&table, at, env),
+        match (name, first) {
+            ("table", Some(table)) => self.table_named(&table, at, of.reach.find(&table)),
             ("_GetWatchlist", Some(alias)) => {
                 // Its columns are the tenant's: any name here that is nothing else.
                 let columns: Vec<String> = self
@@ -692,15 +549,15 @@ impl Kql<'_> {
                     true,
                 )
             }
-            _ if self.catalog.asim_parser(&name).is_some() => self.parser(&name, given),
+            _ if self.catalog.asim_parser(name).is_some() => self.parser(name, given),
             _ => {
-                let why = if self.catalog.function(&name).is_some() {
+                let why = if self.catalog.function(name).is_some() {
                     Why::Unsupported
                 } else {
                     self.s.used(format!("function::{name}"));
                     Why::Unresolved
                 };
-                let plan = Plan::boxed(Boxed::new(&name, why, given), Vec::new(), BoxRows::Any)
+                let plan = Plan::boxed(Boxed::new(name, why, given), Vec::new(), BoxRows::Any)
                     .at(self.s.place(at), self.s.via());
                 Self::nowhere(plan)
             }
@@ -715,67 +572,61 @@ impl Kql<'_> {
         at: ByteSpan,
         args: &[Argument],
         piped: Option<Table>,
-        env: &Scope,
+        stands: &Stands,
     ) -> Table {
         let before: Vec<Plan> = piped.iter().map(|t| t.plan.again()).collect();
-        let Some((definition, scope)) = self.entered(name, args, piped, env, &Row::nothing())
-        else {
+        let Some(function) = self.entered(args, piped, stands, &Row::nothing()) else {
             return self.too_many(name, at, before);
         };
         if !self.may_expand() {
             return self.too_many(name, at, before);
         }
         self.enter(name, at);
-        let table = match definition.body() {
-            Some(LetValue::TabularExpression(body)) => self.tabular(&body, &scope),
-            Some(LetValue::Expr(body)) => match self.table_of(&body, &scope) {
+        let table = match &function.body {
+            Body::Table(body) => self.tabular(body),
+            Body::Value(body) => match self.table_of(body) {
                 Some(table) => table,
                 None => self.too_many(name, at, before),
             },
-            _ => self.too_many(name, at, before),
+            Body::Nothing => self.too_many(name, at, before),
         };
         self.s.leave();
         table
     }
 
     /// `datatable (…) […]`.
-    pub(super) fn written(&mut self, of: &DatatableExpression, env: &Scope) -> Table {
-        let columns: Columns = of
-            .datatable_columns()
-            .filter_map(|c| Some((name_of(&c.name()?), self.type_of(c.r#type().as_ref()))))
-            .collect();
+    fn written(&mut self, columns: &[(String, Type)], values: &[Expr], at: ByteSpan) -> Table {
         // Kusto refuses a column that is declared twice, and one without a name.
         if columns.iter().any(|(n, _)| n.is_empty())
             || (columns.iter().enumerate())
                 .any(|(i, (n, _))| columns[..i].iter().any(|(c, _)| c == n))
         {
-            return self.no_table("datatable", of.syntax());
+            return self.no_table("datatable", at);
         }
-        let values: Vec<Expr> = of.exprs().collect();
         // Rows are full ones, or Kusto refuses the table.
         if !values.len().is_multiple_of(columns.len().max(1)) {
-            return self.no_table("datatable", of.syntax());
+            return self.no_table("datatable", at);
         }
         let rows = values
             .chunks(columns.len().max(1))
             .map(|row| {
                 row.iter()
-                    .zip(&columns)
+                    .zip(columns)
                     .map(|(value, (_, ty))| {
-                        let (term, from) = self.term(value, env, &mut Row::nothing());
+                        let (term, from) = self.term(value, &mut Row::nothing());
                         self.converted(term, from, *ty)
                     })
                     .collect()
             })
             .collect();
         let names = columns.iter().map(|(n, _)| n.clone()).collect();
-        Table::new(Plan::values(names, rows), columns, false)
+        Table::new(Plan::values(names, rows), columns.to_vec(), false)
     }
 
     /// `range x from a to b step c`, its points written out where they are few.
-    fn points(&mut self, name: &str, of: [&Expr; 3], env: &Scope, node: &SyntaxNode) -> Table {
+    fn points(&mut self, name: &str, of: [&Expr; 3], at: ByteSpan) -> Table {
         let mut row = Row::nothing();
-        let [from, to, step] = of.map(|e| self.term(e, env, &mut row));
+        let [from, to, step] = of.map(|e| self.term(e, &mut row));
         let ty = from.1;
         if let (Some(a), Some(b), Some(by)) =
             (whole_of(&from.0), whole_of(&to.0), whole_of(&step.0))
@@ -807,37 +658,30 @@ impl Kql<'_> {
             BoxRows::Any,
         )
         .sets(vec![name.to_owned()])
-        .at(self.s.place(span(node)), self.s.via());
+        .at(self.s.place(at), self.s.via());
         Table::new(plan, vec![(name.to_owned(), ty)], false)
     }
 
     /// The columns items give, each value reading the row before all of them.
-    fn items(
+    fn items<'i>(
         &mut self,
-        of: impl Iterator<Item = ColumnItem>,
-        env: &Scope,
+        of: impl IntoIterator<Item = &'i tree::Item>,
         row: &mut Row<'_>,
     ) -> Vec<Item> {
         let mut out: Vec<Item> = Vec::new();
         let mut count = 0_usize;
         for item in of {
-            match &item {
-                ColumnItem::Assignment(of) => {
-                    out.push(self.assignment(
-                        of.name().and_then(|n| n.name()),
-                        of.value(),
-                        env,
-                        row,
-                    ));
+            match &item.gives {
+                Gives::Named(name, value) => {
+                    out.push(self.assignment(name, value.as_ref(), row));
                 }
-                ColumnItem::Expr(of) => {
+                Gives::Unnamed(of) => {
                     let name = self.title(of, row);
                     let name = name.unwrap_or_else(|| unnamed(row, &mut count));
-                    let (term, ty) = self.term(of, env, row);
+                    let (term, ty) = self.term(of, row);
                     // `tostring(a)` of a string is the column itself.
                     let plain = reads(&term, &name)
-                        && (matches!(super::bare(of), Expr::NameRef(_))
-                            || row.find(&name) == Some(ty));
+                        && (matches!(of.says, Says::Name(_)) || row.find(&name) == Some(ty));
                     out.push(Item {
                         name,
                         term,
@@ -845,9 +689,9 @@ impl Kql<'_> {
                         plain,
                     });
                 }
-                ColumnItem::TupleAssignment(_) => {
+                Gives::Several(..) => {
                     let name = unnamed(row, &mut count);
-                    let made = self.whole_item(&item, &name);
+                    let made = self.whole_item(item.at, &name);
                     out.push(made);
                 }
             }
@@ -855,20 +699,13 @@ impl Kql<'_> {
         out
     }
 
-    fn assignment(
-        &mut self,
-        name: Option<SyntaxToken>,
-        value: Option<Expr>,
-        env: &Scope,
-        row: &mut Row<'_>,
-    ) -> Item {
-        let name = name.map(|t| name_of(&t)).unwrap_or_default();
+    fn assignment(&mut self, name: &str, value: Option<&Expr>, row: &mut Row<'_>) -> Item {
         let (term, ty) = match value {
-            Some(value) => self.term(&value, env, row),
+            Some(value) => self.term(value, row),
             None => (Term::constant(Constant::Missing), Type::Unknown),
         };
         Item {
-            name,
+            name: name.to_owned(),
             term,
             ty,
             plain: false,
@@ -876,11 +713,11 @@ impl Kql<'_> {
     }
 
     /// An item nobody lowers, as a box.
-    fn whole_item(&mut self, of: &ColumnItem, name: &str) -> Item {
-        let mut whole = self.whole_text(of.syntax());
+    fn whole_item(&mut self, at: ByteSpan, name: &str) -> Item {
+        let mut whole = self.whole_text(at);
         whole.push(BoxArgument::Row);
         let boxed = Boxed::new("(a, b) =", Why::Unsupported, whole);
-        let term = Term::boxed(boxed).at(self.s.place(span(of.syntax())), self.s.via());
+        let term = Term::boxed(boxed).at(self.s.place(at), self.s.via());
         Item {
             name: name.to_owned(),
             term,
@@ -892,63 +729,58 @@ impl Kql<'_> {
     /// The name Kusto gives an expression that has none: a column's own,
     /// `d_a` for `d.a`, a call's as the catalogue says. `None` for `ColumnN`.
     pub(super) fn title(&self, of: &Expr, row: &Row<'_>) -> Option<String> {
-        use opentide_kql::ColumnName;
-        match super::bare(of) {
-            Expr::NameRef(of) => Some(name_of(&of.name()?)),
-            Expr::MemberExpr(of) => {
-                let object = self.title(&of.object()?, row)?;
-                Some(format!("{object}_{}", name_of(&of.member()?)))
+        match &of.says {
+            Says::Name(name) => Some(name.text.clone()),
+            Says::Side(left, member) => {
+                let side = if *left { "$left" } else { "$right" };
+                Some(format!("{side}_{member}"))
             }
-            Expr::IndexExpr(of) => {
-                let object = self.title(&of.object()?, row)?;
-                let key = of.index()?;
-                let key = match &key {
-                    Expr::Literal(key) => name_of(&key.value()?),
-                    _ => return None,
-                };
+            Says::Member(object, member) => {
+                let object = self.title(object, row)?;
+                Some(format!("{object}_{member}"))
+            }
+            Says::Index(object, key) => {
+                let object = self.title(object, row)?;
+                let key = &key.literal()?.key;
                 Some(format!("{object}_{key}"))
             }
-            Expr::FunctionCall(of) => {
-                let name = name_of(&of.name()?);
-                if row.aggregates.is_some() && self.s.profile.row("aggregate", &name).is_some() {
-                    let mut args = of.arguments();
-                    let first = args.next().and_then(|a| match a {
-                        Argument::Expr(first) => self.title(&first, row),
-                        _ => None,
-                    });
-                    if name == "percentile" {
-                        let Some(Argument::Expr(at)) = args.next() else {
-                            return None;
-                        };
-                        let at = self.text(at.syntax()).replace('.', "_");
-                        return Some(format!("percentile_{}_{at}", first.unwrap_or_default()));
-                    }
-                    return super::aggregate::aggregate_title(&name, first);
-                }
-                let known = self.catalog.function(&name)?;
-                let mut args = of.arguments();
-                let first = match args.next() {
-                    Some(Argument::Expr(first)) => Some(first),
-                    _ => None,
-                };
-                let alone = args.next().is_none();
-                let argument = || first.as_ref().and_then(|a| self.title(a, row));
-                let prefix = known.column_prefix.as_deref().unwrap_or(&name);
-                match known.column? {
-                    ColumnName::Argument => argument(),
-                    ColumnName::OnlyArgument if alone => argument(),
-                    ColumnName::OnlyArgument => None,
-                    ColumnName::NameAndArgument | ColumnName::PrefixAndArgument => {
-                        Some(format!("{prefix}_{}", argument().unwrap_or_default()))
-                    }
-                    ColumnName::Prefix => Some(prefix.to_owned()),
-                    ColumnName::ArgumentValue => match first? {
-                        Expr::Literal(of) => Some(super::literal::strings(&of)),
-                        _ => None,
-                    },
-                }
-            }
+            Says::Call(call) | Says::Not(call) => self.call_title(call, row),
             _ => None,
+        }
+    }
+
+    /// The same of a call.
+    fn call_title(&self, of: &Call, row: &Row<'_>) -> Option<String> {
+        use opentide_kql::ColumnName;
+        let name = of.name.as_str();
+        let first = match of.args.first() {
+            Some(Argument::Of(first)) => Some(first),
+            _ => None,
+        };
+        let argument = || first.and_then(|a| self.title(a, row));
+        if row.aggregates.is_some() && self.s.profile.row("aggregate", name).is_some() {
+            let first = argument();
+            if name == "percentile" {
+                let Some(Argument::Of(at)) = of.args.get(1) else {
+                    return None;
+                };
+                let at = self.text(at.outer).replace('.', "_");
+                return Some(format!("percentile_{}_{at}", first.unwrap_or_default()));
+            }
+            return super::aggregate::aggregate_title(name, first);
+        }
+        let known = self.catalog.function(name)?;
+        let alone = of.args.len() <= 1;
+        let prefix = known.column_prefix.as_deref().unwrap_or(name);
+        match known.column? {
+            ColumnName::Argument => argument(),
+            ColumnName::OnlyArgument if alone => argument(),
+            ColumnName::OnlyArgument => None,
+            ColumnName::NameAndArgument | ColumnName::PrefixAndArgument => {
+                Some(format!("{prefix}_{}", argument().unwrap_or_default()))
+            }
+            ColumnName::Prefix => Some(prefix.to_owned()),
+            ColumnName::ArgumentValue => first?.literal().map(|of| of.strings.clone()),
         }
     }
 
@@ -1026,347 +858,223 @@ impl Kql<'_> {
     }
 
     /// A stage of which only its name is known: a box over the rows before.
-    fn unlowered(&mut self, name: &str, node: &SyntaxNode, table: Table, rows: BoxRows) -> Table {
-        let of = Boxed::new(name, Why::Unsupported, self.whole_text(node));
+    fn unlowered(&mut self, name: &str, at: ByteSpan, table: Table, rows: BoxRows) -> Table {
+        let of = Boxed::new(name, Why::Unsupported, self.whole_text(at));
         let columns = match rows {
             BoxRows::Each | BoxRows::Some => table.columns.clone(),
             BoxRows::Any => Vec::new(),
         };
         let table = Self::unordered(table);
-        let at = self.s.place(span(node));
+        let at = self.s.place(at);
         let plan = Plan::boxed(of, vec![table.plan], rows).at(at, self.s.via());
         Table::new(plan, columns, true)
     }
 
-    #[expect(
-        clippy::too_many_lines,
-        reason = "one arm for each thing the language writes here"
-    )]
-    fn stage(&mut self, of: &TabularOperator, table: Table, env: &Scope) -> Table {
-        let node = of.syntax();
-        if nameless(node) {
-            let called = node.first_token().map(|t| t.text().to_owned());
-            let called = called.unwrap_or_default();
-            return self.unlowered(&called, node, table, BoxRows::Any);
-        }
-        match of {
-            TabularOperator::WhereOperator(of) => self.filtered(table, of.predicate(), env),
-            TabularOperator::FilterOperator(of) => self.filtered(table, of.predicate(), env),
-            TabularOperator::ExtendOperator(of) if several_columns(of.column_items()) => {
-                self.unlowered("extend", node, table, BoxRows::Each)
+    fn stage(&mut self, of: &Stage, table: Table) -> Table {
+        let at = of.at;
+        match &of.is {
+            Does::Where(predicate) => self.filtered(table, predicate.as_ref()),
+            Does::Extend(items) => self.extended(table, items),
+            Does::Serialize => {
+                self.s.leave_out(at, "it changes no row");
+                table
             }
-            TabularOperator::SerializeOperator(of) if several_columns(of.column_items()) => {
-                self.unlowered("serialize", node, table, BoxRows::Each)
-            }
-            TabularOperator::ProjectOperator(of) if several_columns(of.column_items()) => {
-                self.unlowered("project", node, table, BoxRows::Any)
-            }
-            TabularOperator::DistinctOperator(of) if several_columns(of.column_items()) => {
-                self.unlowered("distinct", node, table, BoxRows::Any)
-            }
-            TabularOperator::SummarizeOperator(of) if several_columns(of.column_items()) => {
-                self.unlowered("summarize", node, table, BoxRows::Any)
-            }
-            TabularOperator::ExtendOperator(of) => self.extended(table, of.column_items(), env),
-            TabularOperator::SerializeOperator(of) => {
-                let mut items = of.column_items().peekable();
-                if items.peek().is_none() {
-                    self.s.leave_out(span(node), "it changes no row");
-                    return table;
-                }
-                self.extended(table, items, env)
-            }
-            TabularOperator::ProjectOperator(of) => {
-                let (table, items, _) =
-                    self.over(table, |kql, row| kql.items(of.column_items(), env, row));
+            Does::Project(items) => {
+                let (table, items, _) = self.over(table, |kql, row| kql.items(items, row));
                 Self::projected(table, items)
             }
-            TabularOperator::ProjectAwayOperator(of) => {
-                self.fewer(table, of.column_refs(), false, node)
-            }
-            TabularOperator::ProjectKeepOperator(of) => {
-                self.fewer(table, of.column_refs(), true, node)
-            }
-            TabularOperator::ProjectReorderOperator(_) => {
+            Does::Fewer(keeps, columns) => self.fewer(table, columns, *keeps, at),
+            Does::Reorder => {
                 self.s
-                    .leave_out(span(node), "the order of the columns changes no alert");
+                    .leave_out(at, "the order of the columns changes no alert");
                 table
             }
-            TabularOperator::ProjectRenameOperator(of) => {
-                let mut set: Vec<(String, Term)> = Vec::new();
-                let mut drop: Vec<String> = Vec::new();
-                for item in of.rename_items() {
-                    let (Some(ColumnRef::NameRef(new)), Some(ColumnRef::NameRef(old))) =
-                        (item.new(), item.old())
-                    else {
-                        return self.unlowered("project-rename", node, table, BoxRows::Each);
-                    };
-                    let (Some(new), Some(old)) = (new.name(), old.name()) else {
-                        continue;
-                    };
-                    let (new, old) = (name_of(&new), name_of(&old));
-                    // Kusto refuses a name, or a column, that is given twice.
-                    if set.iter().any(|(n, _)| *n == new) || drop.contains(&old) {
-                        return self.unlowered("project-rename", node, table, BoxRows::Each);
-                    }
-                    set.push((new, Term::field(&old, None)));
-                    drop.push(old);
-                }
-                // It refuses the name of a column that stays too, but takes that
-                // of one renamed beside it: `a=b, b=a`. A column that is here
-                // only because the query names it may not be in the table.
-                let guessed = |name: &str| {
-                    table.open && name.contains('_') && super::scalar::custom(name) != Type::Unknown
-                };
-                let taken = set.iter().any(|(new, _)| {
-                    !drop.contains(new) && !guessed(new) && table.find(new).is_some()
-                });
-                if taken {
-                    return self.unlowered("project-rename", node, table, BoxRows::Each);
-                }
-                let new_of = |old: &str| {
-                    let at = drop.iter().position(|n| n == old)?;
-                    set.get(at).map(|(new, _)| new.clone())
-                };
-                let mut columns: Columns = Vec::new();
-                for (name, ty) in &table.columns {
-                    match new_of(name) {
-                        Some(new) => columns.push((new, *ty)),
-                        // One that was guessed, and that this stage makes.
-                        None if set.iter().any(|(new, _)| new == name) => {}
-                        None => columns.push((name.clone(), *ty)),
-                    }
-                }
-                let unknown = drop.iter().filter(|old| table.find(old).is_none());
-                columns.extend(
-                    unknown
-                        .filter_map(|old| new_of(old))
-                        .map(|n| (n, Type::Unknown)),
-                );
-                drop.retain(|old| !set.iter().any(|(new, _)| new == old));
-                let mut table = table.with(|plan| plan.map(set).with("drop", list_of(&drop)));
-                table.columns = columns;
-                table
-            }
-            TabularOperator::CountOperator(of) => {
+            Does::Rename(pairs) => self.renamed(table, pairs, at),
+            Does::Count(name) => {
                 let table = Self::unordered(table);
-                let name = of
-                    .name()
-                    .map_or_else(|| "Count".to_owned(), |t| t.text().to_owned());
                 let plan = table.plan.group(
                     Keys::None,
-                    vec![Aggregate::new(&name, Agg::Rows)],
+                    vec![Aggregate::new(name, Agg::Rows)],
                     OnEmpty::Row,
                 );
-                Table::new(plan, vec![(name, Type::Long)], false)
+                Table::new(plan, vec![(name.clone(), Type::Long)], false)
             }
-            TabularOperator::DistinctOperator(of) => {
-                let all = of.star_args().next().is_some();
-                let mut table = Self::unordered(table);
-                if all {
-                    // `distinct *, a`: what the other items name, the star has already, or they
-                    // make a column of their own.
-                    if table.open || of.column_items().next().is_some() {
-                        return self.unlowered("distinct", node, table, BoxRows::Some);
-                    }
-                    let keys = table
-                        .columns
-                        .iter()
-                        .map(|(n, _)| (n.clone(), Term::field(n, None)))
-                        .collect();
-                    return table.with(|plan| {
-                        plan.group(Keys::by(keys, MissingKey::Same), Vec::new(), OnEmpty::None)
-                    });
-                }
-                let items = self.items(of.column_items(), env, &mut Row::of(&table));
-                let mut columns: Columns = Vec::new();
-                let mut keys = Vec::new();
-                for item in items {
-                    let name = fresh(&item.name, |n| columns.iter().any(|(c, _)| c == n));
-                    columns.push((name.clone(), item.ty));
-                    keys.push((name, item.term));
-                }
-                table.plan =
+            Does::Distinct(all, items) => self.distinct(table, *all, items, at),
+            Does::Take(word, count) => {
+                // Which rows a sample takes, no order says.
+                let table = if word == "sample" {
+                    Self::unordered(table)
+                } else {
                     table
-                        .plan
-                        .group(Keys::by(keys, MissingKey::Same), Vec::new(), OnEmpty::None);
-                Table::new(table.plan, columns, false)
+                };
+                self.first(table, count.as_ref(), word, at)
             }
-            TabularOperator::TakeOperator(of) => self.first(table, of.count(), env, "take", node),
-            TabularOperator::LimitOperator(of) => self.first(table, of.count(), env, "limit", node),
-            TabularOperator::TopOperator(of) => {
-                let n = of.count();
-                let table = self.sorted(table, of.sort_item().into_iter(), env);
-                let table = self.first(table, n, env, "top", node);
+            Does::Top(count, by) => {
+                let table = self.sorted(table, by.as_slice());
+                let table = self.first(table, count.as_ref(), "top", at);
                 if self.ordered {
                     table
                 } else {
                     Self::unordered(table)
                 }
             }
-            TabularOperator::SortOperator(of) => {
+            Does::Sort(by) => {
                 if !self.ordered {
-                    self.s.leave_out(span(node), NO_ORDER);
+                    self.s.leave_out(at, NO_ORDER);
                     return table;
                 }
-                self.sorted(table, of.sort_items(), env)
+                self.sorted(table, by)
             }
-            TabularOperator::SampleDistinctOperator(of) => {
-                let table = Self::unordered(table);
-                let Some(column) = of.column() else {
-                    return self.unlowered("sample-distinct", node, table, BoxRows::Any);
-                };
-                let mut row = Row::of(&table);
-                let name = self
-                    .title(&column, &row)
-                    .unwrap_or_else(|| "Column1".to_owned());
-                let (term, ty) = self.term(&column, env, &mut row);
-                let keys = Keys::by(vec![(name.clone(), term)], MissingKey::Same);
-                let plan = table.plan.group(keys, Vec::new(), OnEmpty::None);
-                let table = Table::new(plan, vec![(name, ty)], false);
-                self.first(table, of.count(), env, "sample-distinct", node)
+            Does::SampleDistinct(count, column) => {
+                self.sample_distinct(table, count.as_ref(), column.as_ref(), at)
             }
-            TabularOperator::RenderOperator(_) => {
-                self.s
-                    .leave_out(span(node), "it draws the rows and changes none");
+            Does::Render => {
+                self.s.leave_out(at, "it draws the rows and changes none");
                 table
             }
-            TabularOperator::AsOperator(of) => self.named_as(of, table, env).0,
-            TabularOperator::UnionOperator(of) => self.union(of, Some(table), env),
-            TabularOperator::SummarizeOperator(of) => self.summarized(table, of, env),
-            TabularOperator::JoinOperator(of) => {
-                let kind = option(of.operator_options(), "kind");
-                let on: Vec<Expr> = of.exprs().collect();
-                let right = of.tabular_source();
-                self.joined(
-                    table,
-                    right.as_ref(),
-                    kind.as_deref(),
-                    // `join R where P`: a condition, not pairs of keys.
-                    of.where_token().is_none().then_some(on.as_slice()),
-                    env,
-                    node,
-                    false,
-                )
-            }
-            TabularOperator::LookupOperator(of) => {
-                let kind = option(of.operator_options(), "kind");
-                let kind = kind.unwrap_or_else(|| "leftouter".to_owned());
-                let on: Vec<Expr> = of.exprs().collect();
-                let right = of.tabular_source();
-                self.joined(
-                    table,
-                    right.as_ref(),
-                    Some(&kind),
-                    Some(&on),
-                    env,
-                    node,
-                    true,
-                )
-            }
-            TabularOperator::MvExpandOperator(of) => self.expanded_rows(table, of, env),
-            TabularOperator::MvApplyOperator(of) => self.applied(table, of, env),
-            TabularOperator::ParseOperator(of) => {
-                let kind = option(of.operator_options(), "kind");
-                let flags = option(of.operator_options(), "flags");
-                let parts: Vec<_> = of.parse_parts().collect();
-                self.parsed(
-                    table,
-                    of.column().as_ref(),
-                    kind.as_deref(),
-                    flags.as_deref(),
-                    &parts,
-                    false,
-                    env,
-                    node,
-                )
-            }
-            TabularOperator::ParseWhereOperator(of) => {
-                let kind = option(of.operator_options(), "kind");
-                let flags = option(of.operator_options(), "flags");
-                let parts: Vec<_> = of.parse_parts().collect();
-                self.parsed(
-                    table,
-                    of.column().as_ref(),
-                    kind.as_deref(),
-                    flags.as_deref(),
-                    &parts,
-                    true,
-                    env,
-                    node,
-                )
-            }
-            TabularOperator::ParseKvOperator(of) => {
-                let given: Columns = of
-                    .datatable_columns()
-                    .filter_map(|c| Some((name_of(&c.name()?), self.type_of(c.r#type().as_ref()))))
-                    .collect();
+            Does::As(name, number) => self.named_as(at, name, *number, table),
+            Does::Union(union) => self.union(union, Some(table), at),
+            Does::Summarize(aggs, keys) => self.summarized(table, aggs, keys, at),
+            Does::Join(join) => self.joined(table, join, at),
+            Does::Expand(lists) => self.expanded_rows(table, lists, at),
+            Does::Apply(lists, stages, names) => self.applied(table, lists, stages, names, at),
+            Does::Parse(parse) => self.parsed(table, parse, at),
+            Does::ParseKv(given) => {
                 let names: Vec<String> = given.iter().map(|(n, _)| n.clone()).collect();
-                let mut table = self.unlowered("parse-kv", node, table, BoxRows::Each);
+                let mut table = self.unlowered("parse-kv", at, table, BoxRows::Each);
                 table.plan = table.plan.sets(names);
-                for (name, ty) in &given {
+                for (name, ty) in given {
                     table.set(name, *ty);
                 }
                 self.never_missing(table)
             }
-            TabularOperator::SearchOperator(of) => {
-                let exact =
-                    option(of.operator_options(), "kind").as_deref() == Some("case_sensitive");
-                match of.predicate() {
-                    Some(predicate) => self.searched(table, &predicate, exact, env),
-                    None => table,
-                }
-            }
-            TabularOperator::KeywordOperator(of) => {
-                let name = of.name().map(|t| t.text().to_owned()).unwrap_or_default();
-                match (name.as_str(), of.args()) {
-                    ("sample", n) => {
-                        let table = Self::unordered(table);
-                        self.first(table, n, env, "sample", node)
-                    }
-                    ("invoke", Some(Expr::FunctionCall(call))) => {
-                        self.invoked(table, &call, env, node)
-                    }
-                    _ => self.unlowered(&name, node, table, BoxRows::Any),
-                }
-            }
-            TabularOperator::EvaluateOperator(of) => {
-                let plugin = of.plugin().and_then(|p| p.name());
-                let name = plugin.map_or_else(|| "evaluate".to_owned(), |t| t.text().to_owned());
-                let rows = match name.as_str() {
-                    "bag_unpack" => BoxRows::Each,
-                    _ => BoxRows::Any,
+            Does::Search(exact, predicate) => match predicate {
+                Some(predicate) => self.searched(table, predicate, *exact),
+                None => table,
+            },
+            Does::Invoke(call) => self.invoked(table, call, at),
+            Does::Unread(name, keeps) => {
+                let rows = match keeps {
+                    Keeps::Each => BoxRows::Each,
+                    Keeps::Any => BoxRows::Any,
                 };
-                self.unlowered(&name, node, table, rows)
-            }
-            _ => {
-                let name = node
-                    .first_token()
-                    .map(|t| t.text().to_owned())
-                    .unwrap_or_default();
-                let name = self
-                    .text(node)
-                    .split_whitespace()
-                    .next()
-                    .map_or(name, str::to_owned);
-                self.unlowered(&name, node, table, BoxRows::Any)
+                self.unlowered(name, at, table, rows)
             }
         }
     }
 
-    fn filtered(&mut self, table: Table, of: Option<Expr>, env: &Scope) -> Table {
+    /// `project-rename`: each new name with the old.
+    fn renamed(&mut self, table: Table, pairs: &[(String, String)], at: ByteSpan) -> Table {
+        let mut set: Vec<(String, Term)> = Vec::new();
+        let mut drop: Vec<String> = Vec::new();
+        for (new, old) in pairs {
+            // Kusto refuses a name, or a column, that is given twice.
+            if set.iter().any(|(n, _)| n == new) || drop.contains(old) {
+                return self.unlowered("project-rename", at, table, BoxRows::Each);
+            }
+            set.push((new.clone(), Term::field(old, None)));
+            drop.push(old.clone());
+        }
+        // It refuses the name of a column that stays too, but takes that
+        // of one renamed beside it: `a=b, b=a`. A column that is here
+        // only because the query names it may not be in the table.
+        let guessed = |name: &str| {
+            table.open && name.contains('_') && super::scalar::custom(name) != Type::Unknown
+        };
+        let taken = set
+            .iter()
+            .any(|(new, _)| !drop.contains(new) && !guessed(new) && table.find(new).is_some());
+        if taken {
+            return self.unlowered("project-rename", at, table, BoxRows::Each);
+        }
+        let new_of = |old: &str| {
+            let at = drop.iter().position(|n| n == old)?;
+            set.get(at).map(|(new, _)| new.clone())
+        };
+        let mut columns: Columns = Vec::new();
+        for (name, ty) in &table.columns {
+            match new_of(name) {
+                Some(new) => columns.push((new, *ty)),
+                // One that was guessed, and that this stage makes.
+                None if set.iter().any(|(new, _)| new == name) => {}
+                None => columns.push((name.clone(), *ty)),
+            }
+        }
+        let unknown = drop.iter().filter(|old| table.find(old).is_none());
+        columns.extend(
+            unknown
+                .filter_map(|old| new_of(old))
+                .map(|n| (n, Type::Unknown)),
+        );
+        drop.retain(|old| !set.iter().any(|(new, _)| new == old));
+        let mut table = table.with(|plan| plan.map(set).with("drop", list_of(&drop)));
+        table.columns = columns;
+        table
+    }
+
+    /// `distinct`, with whether it has a `*`.
+    fn distinct(&mut self, table: Table, all: bool, of: &[tree::Item], at: ByteSpan) -> Table {
+        let mut table = Self::unordered(table);
+        if all {
+            // `distinct *, a`: what the other items name, the star has already, or they
+            // make a column of their own.
+            if table.open || !of.is_empty() {
+                return self.unlowered("distinct", at, table, BoxRows::Some);
+            }
+            let keys = table
+                .columns
+                .iter()
+                .map(|(n, _)| (n.clone(), Term::field(n, None)))
+                .collect();
+            return table.with(|plan| {
+                plan.group(Keys::by(keys, MissingKey::Same), Vec::new(), OnEmpty::None)
+            });
+        }
+        let items = self.items(of, &mut Row::of(&table));
+        let mut columns: Columns = Vec::new();
+        let mut keys = Vec::new();
+        for item in items {
+            let name = fresh(&item.name, |n| columns.iter().any(|(c, _)| c == n));
+            columns.push((name.clone(), item.ty));
+            keys.push((name, item.term));
+        }
+        table.plan = table
+            .plan
+            .group(Keys::by(keys, MissingKey::Same), Vec::new(), OnEmpty::None);
+        Table::new(table.plan, columns, false)
+    }
+
+    /// `sample-distinct n of column`.
+    fn sample_distinct(
+        &mut self,
+        table: Table,
+        count: Option<&Expr>,
+        column: Option<&Expr>,
+        at: ByteSpan,
+    ) -> Table {
+        let table = Self::unordered(table);
+        let Some(column) = column else {
+            return self.unlowered("sample-distinct", at, table, BoxRows::Any);
+        };
+        let mut row = Row::of(&table);
+        let name = self
+            .title(column, &row)
+            .unwrap_or_else(|| "Column1".to_owned());
+        let (term, ty) = self.term(column, &mut row);
+        let keys = Keys::by(vec![(name.clone(), term)], MissingKey::Same);
+        let plan = table.plan.group(keys, Vec::new(), OnEmpty::None);
+        let table = Table::new(plan, vec![(name, ty)], false);
+        self.first(table, count, "sample-distinct", at)
+    }
+
+    fn filtered(&mut self, table: Table, of: Option<&Expr>) -> Table {
         let Some(of) = of else { return table };
-        let (table, test, gone) = self.over(table, |kql, row| kql.test(&of, env, row));
+        let (table, test, gone) = self.over(table, |kql, row| kql.test(of, row));
         Self::dropped(table.with(|plan| plan.filter(test)), gone)
     }
 
-    fn extended(
-        &mut self,
-        table: Table,
-        of: impl Iterator<Item = ColumnItem>,
-        env: &Scope,
-    ) -> Table {
-        let (mut table, items, gone) = self.over(table, |kql, row| kql.items(of, env, row));
+    fn extended(&mut self, table: Table, of: &[tree::Item]) -> Table {
+        let (mut table, items, gone) = self.over(table, |kql, row| kql.items(of, row));
         let mut set: Vec<(String, Term)> = Vec::new();
         for item in items {
             table.set(&item.name, item.ty);
@@ -1390,23 +1098,17 @@ impl Kql<'_> {
     }
 
     /// `project-away` and `project-keep`, whose names may be patterns.
-    fn fewer(
-        &mut self,
-        mut table: Table,
-        of: impl Iterator<Item = ColumnRef>,
-        keeps: bool,
-        node: &SyntaxNode,
-    ) -> Table {
-        let mut names = Vec::new();
-        let mut patterns = Vec::new();
+    fn fewer(&mut self, mut table: Table, of: &[Column], keeps: bool, at: ByteSpan) -> Table {
+        let mut names: Vec<&String> = Vec::new();
+        let mut patterns: Vec<&String> = Vec::new();
         for one in of {
             match one {
-                ColumnRef::NameRef(of) => names.extend(of.name().map(|t| name_of(&t))),
-                ColumnRef::ColumnPattern(of) => patterns.push(self.text(of.syntax()).to_owned()),
+                Column::Named(name) => names.push(name),
+                Column::Like(pattern) => patterns.push(pattern),
             }
         }
         let listed =
-            |name: &str| names.iter().any(|n| n == name) || patterns.iter().any(|p| like(p, name));
+            |name: &str| names.iter().any(|n| *n == name) || patterns.iter().any(|p| like(p, name));
         let columns: Columns = table
             .columns
             .iter()
@@ -1419,13 +1121,14 @@ impl Kql<'_> {
             } else {
                 "project-away"
             };
-            let mut table = self.unlowered(name, node, table, BoxRows::Each);
+            let mut table = self.unlowered(name, at, table, BoxRows::Each);
             table.columns = columns;
             return table;
         }
         let list: Vec<String> = if keeps {
             let order = table.order.iter().map(|(n, ..)| n.clone());
-            let unknown = names.iter().filter(|n| table.find(n).is_none()).cloned();
+            let unknown = names.iter().filter(|n| table.find(n).is_none());
+            let unknown = unknown.map(|n| (*n).clone());
             columns
                 .iter()
                 .map(|(n, _)| n.clone())
@@ -1439,8 +1142,8 @@ impl Kql<'_> {
                 .map(|(n, _)| n)
                 .filter(|n| listed(n))
                 .cloned();
-            let unknown = names.iter().filter(|n| table.find(n).is_none()).cloned();
-            known.chain(unknown).collect()
+            let unknown = names.iter().filter(|n| table.find(n).is_none());
+            known.chain(unknown.map(|n| (*n).clone())).collect()
         };
         table.columns = columns;
         if keeps {
@@ -1452,21 +1155,14 @@ impl Kql<'_> {
     }
 
     /// The first rows, in the order there is.
-    fn first(
-        &mut self,
-        table: Table,
-        n: Option<Expr>,
-        env: &Scope,
-        name: &str,
-        node: &SyntaxNode,
-    ) -> Table {
-        let count = n.map(|n| self.term(&n, env, &mut Row::nothing()).0);
+    fn first(&mut self, table: Table, n: Option<&Expr>, name: &str, at: ByteSpan) -> Table {
+        let count = n.map(|n| self.term(n, &mut Row::nothing()).0);
         let n = count
             .as_ref()
             .and_then(whole_of)
             .and_then(|n| u32::try_from(n).ok());
         let Some(n) = n else {
-            let text = Term::text(self.text(node));
+            let text = Term::text(self.text(at));
             let args = [text]
                 .into_iter()
                 .chain(count)
@@ -1482,23 +1178,15 @@ impl Kql<'_> {
     }
 
     /// Rows in an order, whose keys are columns `order::N`.
-    fn sorted(&mut self, table: Table, by: impl Iterator<Item = SortItem>, env: &Scope) -> Table {
-        let items: Vec<SortItem> = by.collect();
+    fn sorted(&mut self, table: Table, items: &[Sort]) -> Table {
         let (mut table, set, gone) = self.over(table, |kql, row| {
             let mut set = Vec::new();
-            for item in &items {
-                let Some(of) = item.expr() else { continue };
-                let (term, _) = kql.term(&of, env, row);
-                let dir = match item.order().map(|t| t.text().to_owned()).as_deref() {
-                    Some("asc" | "granny-asc") => Dir::Asc,
-                    _ => Dir::Desc,
-                };
-                let place = match item.nulls().map(|t| t.text().to_owned()).as_deref() {
-                    Some("first") => Place::First,
-                    Some("last") => Place::Last,
-                    _ if matches!(dir, Dir::Asc) => Place::First,
-                    _ => Place::Last,
-                };
+            for item in items {
+                let Some(of) = &item.by else { continue };
+                let (term, _) = kql.term(of, row);
+                let dir = if item.up { Dir::Asc } else { Dir::Desc };
+                let first = item.nulls_first.unwrap_or(item.up);
+                let place = if first { Place::First } else { Place::Last };
                 set.push((format!("order::{}", set.len() + 1), term, dir, place));
             }
             set
@@ -1534,16 +1222,12 @@ impl Kql<'_> {
     fn summarized(
         &mut self,
         table: Table,
-        of: &opentide_kql::ast::SummarizeOperator,
-        env: &Scope,
+        aggs: &[tree::Item],
+        keys: &[tree::Item],
+        at: ByteSpan,
     ) -> Table {
-        let node = of.syntax();
-        let by = of.by_token().map(|t| t.text_range().start());
-        let (aggs, keys): (Vec<ColumnItem>, Vec<ColumnItem>) = of
-            .column_items()
-            .partition(|i| by.is_none_or(|by| i.syntax().text_range().start() < by));
         let keyed = !keys.is_empty();
-        let mut keys = self.items(keys.into_iter(), env, &mut Row::of(&table));
+        let mut keys = self.items(keys, &mut Row::of(&table));
         let mut columns: Columns = Vec::new();
         for key in &mut keys {
             key.name = fresh(&key.name, |n| columns.iter().any(|(c, _)| c == n));
@@ -1552,22 +1236,25 @@ impl Kql<'_> {
         // `arg_max(t, *) by k` is the row itself; the other aggregates stand beside
         // every row of the group before that one is picked.
         let star = aggs.iter().position(|item| {
-            star_call(item)
-                .is_some_and(|(_, n, _)| matches!(n.as_str(), "arg_max" | "arg_min" | "take_any"))
+            star_call(item).is_some_and(|(call, _)| {
+                matches!(call.name.as_str(), "arg_max" | "arg_min" | "take_any")
+            })
         });
-        if let Some(at) = star
+        if let Some(n) = star
             && keyed
-            && let Some((call, name, names)) = star_call(&aggs[at])
+            && let Some((call, names)) = star_call(&aggs[n])
         {
-            let mut aggs = aggs;
-            aggs.remove(at);
+            let others: Vec<&tree::Item> = (aggs.iter().enumerate())
+                .filter(|(i, _)| *i != n)
+                .map(|(_, item)| item)
+                .collect();
             // A name of a key, given to the column compared too, is refused.
             let taken = names.iter().any(|n| keys.iter().any(|k| k.name == *n));
-            if taken || names.len() > 1 || (name == "take_any" && !names.is_empty()) {
-                return self.unlowered("summarize", node, table, BoxRows::Any);
+            if taken || names.len() > 1 || (call.name == "take_any" && !names.is_empty()) {
+                return self.unlowered("summarize", at, table, BoxRows::Any);
             }
-            let called = names.first().map(String::as_str);
-            return self.picked(table, &call, (&name, called), keys, &aggs, env, node);
+            let called = names.first().copied();
+            return self.picked(table, (call, called), keys, &others, at);
         }
         let mut row = Row::of(&table);
         row.aggregates = Some(Found {
@@ -1577,13 +1264,13 @@ impl Kql<'_> {
         });
         let mut items: Vec<(String, Term, Type)> = Vec::new();
         let mut count = 0_usize;
-        for item in &aggs {
+        for item in aggs {
             if star_call(item).is_some() && row.open {
-                return self.unlowered("summarize", node, table, BoxRows::Any);
+                return self.unlowered("summarize", at, table, BoxRows::Any);
             }
-            let made = named_call(item).and_then(|(call, name, names)| {
+            let made = item.call().and_then(|(call, names)| {
                 let several = matches!(
-                    name.as_str(),
+                    call.name.as_str(),
                     "arg_max"
                         | "arg_min"
                         | "argmax"
@@ -1596,9 +1283,9 @@ impl Kql<'_> {
                     return None;
                 }
                 let skip: Vec<String> = keys.iter().map(|k| k.name.clone()).collect();
-                let mut made = self.several(&call, &name, &skip, env, &mut row)?;
+                let mut made = self.several(call, &skip, &mut row)?;
                 for (made, name) in made.iter_mut().zip(names) {
-                    made.0 = name;
+                    name.clone_into(&mut made.0);
                 }
                 Some(made)
             });
@@ -1606,16 +1293,13 @@ impl Kql<'_> {
                 items.extend(made);
                 continue;
             }
-            let one = match item {
-                ColumnItem::Assignment(of) => {
-                    let name = of.name().and_then(|n| n.name());
-                    self.assignment(name, of.value(), env, &mut row)
-                }
-                ColumnItem::Expr(of) => {
+            let one = match &item.gives {
+                Gives::Named(name, value) => self.assignment(name, value.as_ref(), &mut row),
+                Gives::Unnamed(of) => {
                     let name = self
                         .title(of, &row)
                         .unwrap_or_else(|| unnamed(&row, &mut count));
-                    let (term, ty) = self.term(of, env, &mut row);
+                    let (term, ty) = self.term(of, &mut row);
                     Item {
                         name,
                         term,
@@ -1623,7 +1307,7 @@ impl Kql<'_> {
                         plain: false,
                     }
                 }
-                ColumnItem::TupleAssignment(_) => self.whole_item(item, "Column1"),
+                Gives::Several(..) => self.whole_item(item.at, "Column1"),
             };
             items.push((one.name, one.term, one.ty));
         }
@@ -1667,7 +1351,6 @@ impl Kql<'_> {
     }
 
     /// `summarize arg_max(t, *), … by …`: one row of each group, as it is.
-    #[expect(clippy::too_many_arguments, reason = "the parts of one operator")]
     #[expect(
         clippy::too_many_lines,
         reason = "one arm for each thing the language writes here"
@@ -1675,25 +1358,24 @@ impl Kql<'_> {
     fn picked(
         &mut self,
         table: Table,
-        call: &FunctionCall,
-        (name, called): (&str, Option<&str>),
+        (call, called): (&Call, Option<&str>),
         keys: Vec<Item>,
-        others: &[ColumnItem],
-        env: &Scope,
-        node: &SyntaxNode,
+        others: &[&tree::Item],
+        at: ByteSpan,
     ) -> Table {
-        let first = call.arguments().find_map(|a| match a {
-            Argument::Expr(e) if name != "take_any" && !matches!(e, Expr::StarExpr(_)) => Some(e),
+        let name = call.name.as_str();
+        let first = call.args.iter().find_map(|a| match a {
+            Argument::Of(e) if name != "take_any" && !a.is_star() => Some(e),
             _ => None,
         });
         if others.iter().any(|o| star_call(o).is_some()) {
-            return self.unlowered("summarize", node, table, BoxRows::Any);
+            return self.unlowered("summarize", at, table, BoxRows::Any);
         }
         let mut row = Row::of(&table);
-        let by = first.as_ref().map(|first| {
+        let by = first.map(|first| {
             let title = self.title(first, &row);
             let title = title.unwrap_or_else(|| format!("{}_", name.trim_start_matches("arg_")));
-            let (term, ty) = self.term(first, env, &mut row);
+            let (term, ty) = self.term(first, &mut row);
             (title, term, ty)
         });
         // The aggregates beside it, each over its whole group.
@@ -1702,7 +1384,7 @@ impl Kql<'_> {
             keyed: true,
             order: table.order.clone(),
         });
-        let items = self.items(others.iter().cloned(), env, &mut row);
+        let items = self.items(others.iter().copied(), &mut row);
         let found = row
             .aggregates
             .take()
@@ -1810,56 +1492,25 @@ impl Kql<'_> {
 
     /// `union`: the rows of every leg. Columns of one name and two types become
     /// two, `a_long` and `a_string`.
-    #[expect(
-        clippy::too_many_lines,
-        reason = "one arm for each thing the language writes here"
-    )]
-    fn union(&mut self, of: &UnionOperator, input: Option<Table>, env: &Scope) -> Table {
-        let tag = option(of.operator_options(), "withsource")
-            .or_else(|| option(of.operator_options(), "with_source"));
+    fn union(&mut self, of: &Union, input: Option<Table>, at: ByteSpan) -> Table {
+        let tag = of.tag.clone();
         if tag.as_deref() == Some("") {
             // The column has no name, so no module says it.
             return match input {
-                Some(input) => self.unlowered("union", of.syntax(), input, BoxRows::Any),
-                None => self.no_table("union", of.syntax()),
+                Some(input) => self.unlowered("union", at, input, BoxRows::Any),
+                None => self.no_table("union", at),
             };
         }
         let mut legs: Vec<(String, Table)> = Vec::new();
         if let Some(input) = input {
             legs.push(("union_arg0".to_owned(), input));
         }
-        for leg in of.union_legs() {
+        for leg in &of.legs {
             let default = format!("union_arg{}", legs.len());
-            let at = span(leg.syntax());
-            legs.push(match &leg {
-                UnionLeg::TableRef(of) => match of.table() {
-                    Some(name) => {
-                        let name = name_of(&name);
-                        let table = self.table_named(&name, at, env);
-                        let own = env.find(&name).is_none();
-                        (if own { name } else { default }, table)
-                    }
-                    None => (default, self.no_table("a table", of.syntax())),
-                },
-                UnionLeg::TablePattern(of) => {
-                    let name = self.text(of.syntax()).to_owned();
-                    let table = self.events(&name, &name);
-                    (name, table)
-                }
-                UnionLeg::QualifiedTable(of) => {
-                    (self.text(of.syntax()).to_owned(), self.qualified(of, env))
-                }
-                UnionLeg::FunctionCall(of) => (default, self.table_call(of, env)),
-                UnionLeg::ParenTabular(of) => {
-                    let table = match of.tabular_expression() {
-                        Some(inner) => self.tabular(&inner, env),
-                        None => self.no_table("()", of.syntax()),
-                    };
-                    (default, table)
-                }
-            });
+            let table = self.primary(&leg.of);
+            legs.push((leg.called.clone().unwrap_or(default), table));
         }
-        let inner = option(of.operator_options(), "kind").as_deref() == Some("inner");
+        let inner = of.inner;
         let open = legs.iter().any(|(_, t)| t.open);
         let mut all: Vec<(String, Vec<Type>)> = Vec::new();
         for (name, ty) in legs.iter().flat_map(|(_, t)| &t.columns) {
@@ -1942,36 +1593,28 @@ impl Kql<'_> {
     }
 
     /// `join` and `lookup`.
-    #[expect(clippy::too_many_arguments, reason = "the parts of one operator")]
     #[expect(
         clippy::too_many_lines,
         reason = "one arm for each thing the language writes here"
     )]
-    fn joined(
-        &mut self,
-        left: Table,
-        right: Option<&TabularSource>,
-        kind: Option<&str>,
-        on: Option<&[Expr]>,
-        env: &Scope,
-        node: &SyntaxNode,
-        looks_up: bool,
-    ) -> Table {
+    fn joined(&mut self, left: Table, of: &Join, at: ByteSpan) -> Table {
+        let looks_up = of.looks_up;
+        let kind = of.kind.as_deref().or(looks_up.then_some("leftouter"));
         let left = Self::unordered(left);
-        let Some(right) = right else {
-            return self.unlowered("join", node, left, BoxRows::Any);
+        let Some(right) = &of.right else {
+            return self.unlowered("join", at, left, BoxRows::Any);
         };
-        let right = self.source(right, env);
+        let right = self.source(right);
         let right = Self::unordered(right);
         let mut pairs: Vec<(Term, Term)> = Vec::new();
         let mut same: Vec<(String, String)> = Vec::new();
-        let paired = on.is_some_and(|on| {
+        let paired = of.on.as_ref().is_some_and(|on| {
             on.iter()
                 .all(|of| self.pairs(of, &left, &right, &mut pairs, &mut same))
         });
         if !paired {
             let name = if looks_up { "lookup" } else { "join" };
-            let of = Boxed::new(name, Why::Unsupported, self.whole_text(node));
+            let of = Boxed::new(name, Why::Unsupported, self.whole_text(at));
             let plan = Plan::boxed(of, vec![left.plan, right.plan], BoxRows::Any);
             return Self::nowhere(plan);
         }
@@ -1985,7 +1628,7 @@ impl Kql<'_> {
             "rightsemi" => (JoinKind::Semi, true),
             "leftanti" | "anti" | "leftantisemi" => (JoinKind::Anti, false),
             "rightanti" | "rightantisemi" => (JoinKind::Anti, true),
-            _ => return self.unlowered("join", node, left, BoxRows::Any),
+            _ => return self.unlowered("join", at, left, BoxRows::Any),
         };
         let flip = |pairs: Vec<(Term, Term)>| pairs.into_iter().map(|(a, b)| (b, a)).collect();
         if matches!(join, JoinKind::Semi | JoinKind::Anti) {
@@ -2100,11 +1743,9 @@ impl Kql<'_> {
         out: &mut Vec<(Term, Term)>,
         same: &mut Vec<(String, String)>,
     ) -> bool {
-        match super::bare(of) {
-            Expr::NameRef(name) => {
-                let Some(name) = name.name().map(|t| name_of(&t)) else {
-                    return false;
-                };
+        match &of.says {
+            Says::Name(name) => {
+                let name = name.text.clone();
                 // A text beside a column of any type is compared as one.
                 let texts = [left.find(&name), right.find(&name)].contains(&Some(Type::Str));
                 let side = |kql: &mut Self, table: &Table| {
@@ -2120,35 +1761,32 @@ impl Kql<'_> {
                 same.push((name.clone(), name));
                 true
             }
-            Expr::AndExpr(of) => {
+            Says::All(parts) => {
                 let mut all = true;
-                for part in of.exprs() {
-                    all &= self.pairs(&part, left, right, out, same);
+                for part in parts {
+                    all &= self.pairs(part, left, right, out, same);
                 }
                 all
             }
-            Expr::ComparisonExpr(of) if of.op().is_some_and(|t| t.text() == "==") => {
-                let (Some(a), Some(b)) = (of.lhs(), of.rhs()) else {
-                    return false;
-                };
+            Says::Compare(written, a, b) if written == "==" => {
                 let ((Some(("left", a)), Some(("right", b)))
-                | (Some(("right", b)), Some(("left", a)))) = (sided(&a), sided(&b))
+                | (Some(("right", b)), Some(("left", a)))) = (sided(a), sided(b))
                 else {
                     return false;
                 };
                 let (at, bt) = (
-                    left.find(&a).unwrap_or(Type::Unknown),
-                    right.find(&b).unwrap_or(Type::Unknown),
+                    left.find(a).unwrap_or(Type::Unknown),
+                    right.find(b).unwrap_or(Type::Unknown),
                 );
                 let to = match (at.is_loose(), bt.is_loose()) {
                     (true, false) => bt,
                     (false, true) => at,
                     _ => Type::Unknown,
                 };
-                let l = self.converted(Term::field(&a, None), at, to);
-                let r = self.converted(Term::field(&b, None), bt, to);
+                let l = self.converted(Term::field(a, None), at, to);
+                let r = self.converted(Term::field(b, None), bt, to);
                 out.push((l, r));
-                same.push((a, b));
+                same.push((a.to_owned(), b.to_owned()));
                 true
             }
             _ => false,
@@ -2156,33 +1794,26 @@ impl Kql<'_> {
     }
 
     /// `invoke f(…)`.
-    fn invoked(
-        &mut self,
-        table: Table,
-        call: &FunctionCall,
-        env: &Scope,
-        node: &SyntaxNode,
-    ) -> Table {
-        let name = call.name().map(|t| name_of(&t)).unwrap_or_default();
-        if let Some(Bound::Function(..)) = env.find(&name) {
-            let args: Vec<Argument> = call.arguments().collect();
+    fn invoked(&mut self, table: Table, call: &Call, at: ByteSpan) -> Table {
+        let name = call.name.as_str();
+        if call.stands.function().is_some() {
             let table = Self::unordered(table);
-            return self.table_function(&name, span(node), &args, Some(table), env);
+            return self.table_function(name, at, &call.args, Some(table), &call.stands);
         }
         let enriches = name == "FileProfile";
         let mut given = Vec::new();
-        for arg in call.arguments() {
-            if let Argument::Expr(value) = arg {
-                let (term, _) = self.term(&value, env, &mut Row::of(&table));
+        for arg in &call.args {
+            if let Argument::Of(value) = arg {
+                let (term, _) = self.term(value, &mut Row::of(&table));
                 // Its text names the column whose hashes the function reads.
                 let column = (enriches && given.is_empty()).then(|| text_of(&term));
                 let read = column.flatten().map(|name| Term::field(name, None));
                 given.push(BoxArgument::Of(read.unwrap_or(term)));
             } else {
-                given.extend(self.whole_text(arg.syntax()));
+                given.extend(self.whole_text(arg.at()));
             }
         }
-        let known = self.catalog.function(&name).is_some() || enriches;
+        let known = self.catalog.function(name).is_some() || enriches;
         let why = if known { Why::Closed } else { Why::Unresolved };
         let table = Self::unordered(table);
         // Its page adds columns to the rows, and a row past its limit stays with an
@@ -2192,7 +1823,7 @@ impl Kql<'_> {
         } else {
             BoxRows::Any
         };
-        let plan = Plan::boxed(Boxed::new(&name, why, given), vec![table.plan], rows);
+        let plan = Plan::boxed(Boxed::new(name, why, given), vec![table.plan], rows);
         if !enriches {
             return self.never_missing(Table::new(plan, table.columns, true));
         }
@@ -2207,10 +1838,9 @@ impl Kql<'_> {
     /// The tables a `search` or a `find` reads: those it names, or all.
     fn searched_tables(
         &mut self,
-        names: &[(String, String)],
+        names: &[(String, Name)],
         (operator, tagged): (&str, bool),
         at: ByteSpan,
-        env: &Scope,
     ) -> Table {
         let tag = |table: Table, name: Term| {
             if tagged {
@@ -2226,17 +1856,18 @@ impl Kql<'_> {
         let mut plans = Vec::new();
         let mut open = false;
         for (n, (name, table)) in names.iter().enumerate() {
+            let own = !matches!(table.stands, Stands::Nothing);
             let of = if name.contains('*') {
                 Term::field("$source", None)
-            } else if env.find(table).is_some() {
+            } else if own {
                 Term::text(&format!("{operator}_arg{n}"))
             } else {
-                Term::text(table)
+                Term::text(&table.text)
             };
-            let table = if env.find(table).is_some() {
-                self.table_named(table, at, env)
+            let table = if own {
+                self.table_named(&table.text, at, &table.stands)
             } else {
-                self.events(name, table)
+                self.events(name, &table.text)
             };
             let table = tag(Self::unordered(table), of);
             for (name, ty) in table.columns {
@@ -2256,70 +1887,48 @@ impl Kql<'_> {
     }
 
     /// The rows a `search` finds: a text alone is looked for in every column.
-    fn searched(&mut self, table: Table, of: &Expr, exact: bool, env: &Scope) -> Table {
+    fn searched(&mut self, table: Table, of: &Expr, exact: bool) -> Table {
         let mut row = Row::of(&table);
         row.search = Some(exact);
-        let test = self.test(of, env, &mut row);
+        let test = self.test(of, &mut row);
         table.with(|plan| plan.filter(test))
     }
 
     /// `mv-expand`.
-    fn expanded_rows(
-        &mut self,
-        table: Table,
-        of: &opentide_kql::ast::MvExpandOperator,
-        env: &Scope,
-    ) -> Table {
-        let node = of.syntax();
-        let mut index = None;
-        for one in of.mv_options() {
-            let name = one.name().map(|t| t.text().to_owned()).unwrap_or_default();
-            let value = one.value().and_then(|v| v.value()).map(|t| name_of(&t));
-            match (name.as_str(), value.as_deref()) {
-                ("kind" | "bagexpansion", Some("array")) => {
-                    return self.unlowered("mv-expand", node, table, BoxRows::Any);
-                }
-                ("with_itemindex", Some(name)) => index = Some(name.to_owned()),
-                _ => {}
-            }
+    fn expanded_rows(&mut self, table: Table, of: &Expand, at: ByteSpan) -> Table {
+        if of.as_arrays {
+            return self.unlowered("mv-expand", at, table, BoxRows::Any);
         }
-        let items: Vec<_> = of.mv_expand_items().collect();
-        let limit = of.limit();
-        self.elements(table, &items, index, limit.as_ref(), env, node)
+        self.elements(table, of, at)
     }
 
     /// A row for each element of some columns.
-    fn elements(
-        &mut self,
-        table: Table,
-        items: &[opentide_kql::ast::MvExpandItem],
-        index: Option<String>,
-        limit: Option<&Expr>,
-        env: &Scope,
-        node: &SyntaxNode,
-    ) -> Table {
-        let most = match limit {
+    fn elements(&mut self, table: Table, of: &Expand, at: ByteSpan) -> Table {
+        let most = match &of.limit {
             None => None,
-            Some(of) => match whole_of(&self.term(of, env, &mut Row::nothing()).0) {
+            Some(of) => match whole_of(&self.term(of, &mut Row::nothing()).0) {
                 Some(n) => Some(n),
-                None => return self.unlowered("mv-expand", node, table, BoxRows::Any),
+                None => return self.unlowered("mv-expand", at, table, BoxRows::Any),
             },
         };
+        let index = &of.index;
         let mut set = Vec::new();
         let mut gone = Vec::new();
         let mut expand = Vec::new();
         let mut then = Vec::new();
         let mut table = table;
-        for (n, item) in items.iter().enumerate() {
-            let Some(column) = item.column_item() else {
-                continue;
-            };
-            let mut made = self.items(std::iter::once(column), env, &mut Row::of(&table));
+        for (n, (item, to)) in of.lists.iter().enumerate() {
+            let mut made = self.items([item], &mut Row::of(&table));
             let Some(made) = made.pop() else { continue };
-            let to = item.r#type();
-            let to = to.as_ref().map(|t| self.type_of(Some(t)));
-            let from = if made.plain {
-                made.name.clone()
+            let to = *to;
+            // A column as the event has it: read as a value, a list of one is
+            // its element, and a bag has a row for each of its keys.
+            let column = match under(made.term.draft(), "field").map(|name| &name.kind) {
+                Some(Is::Str(name)) if under(made.term.draft(), "of").is_none() => Some(name),
+                _ => None,
+            };
+            let from = if let Some(column) = column {
+                column.clone()
             } else {
                 let hidden = format!("list::{}", n + 1);
                 set.push((hidden.clone(), made.term));
@@ -2378,72 +1987,52 @@ impl Kql<'_> {
     fn applied(
         &mut self,
         table: Table,
-        of: &opentide_kql::ast::MvApplyOperator,
-        env: &Scope,
+        of: &Expand,
+        stages: &[Stage],
+        written: &[Name],
+        at: ByteSpan,
     ) -> Table {
-        let node = of.syntax();
         let mut table = Self::unordered(table);
-        let Some(inner) = of.subquery() else {
-            return self.unlowered("mv-apply", node, table, BoxRows::Any);
-        };
-        let mut index = None;
-        for one in of.mv_options() {
-            let name = one.name().map(|t| t.text().to_owned()).unwrap_or_default();
-            if name == "with_itemindex" {
-                index = one.value().and_then(|v| v.value()).map(|t| name_of(&t));
-            }
-        }
+        let index = &of.index;
         // The lists, and what the inner pipeline can name of the row around it.
         let mut params = Vec::new();
         let mut columns: Columns = Vec::new();
         let mut cells = Vec::new();
         let mut lists = Vec::new();
         let mut gone = Vec::new();
-        for item in of.mv_expand_items() {
-            let Some(column) = item.column_item() else {
-                continue;
-            };
-            let mut made = self.items(std::iter::once(column), env, &mut Row::of(&table));
+        for (item, to) in &of.lists {
+            let mut made = self.items([item], &mut Row::of(&table));
             let Some(made) = made.pop() else { continue };
             if columns.iter().any(|(name, _)| *name == made.name) {
                 // Two lists of one name: no page says which one the name reads.
-                return self.unlowered("mv-apply", node, table, BoxRows::Any);
+                return self.unlowered("mv-apply", at, table, BoxRows::Any);
             }
             if table.find(&made.name).is_some() || made.plain {
                 gone.push(made.name.clone());
             }
             let param = format!("row::{}", made.name);
-            cells.push(Term::param(&param));
-            params.push((param, made.term));
+            cells.push(whole_list(Term::param(&param)));
+            params.push((param, elements_of(made.term)));
             columns.push((made.name.clone(), Type::Dyn));
-            lists.push((made.name, item.r#type().map(|t| self.type_of(Some(&t)))));
+            lists.push((made.name, *to));
         }
-        let mut mentioned: Vec<String> = Vec::new();
-        for token in inner
-            .syntax()
-            .descendants_with_tokens()
-            .filter_map(rowan::NodeOrToken::into_token)
-        {
-            if matches!(
-                token.kind(),
-                opentide_kql::SyntaxKind::IDENT | opentide_kql::SyntaxKind::QUOTED_IDENT
-            ) {
-                let name = name_of(&token);
-                let known = table.find(&name).is_some()
+        let mentioned: Vec<&str> = written
+            .iter()
+            .filter(|one| {
+                table.find(&one.text).is_some()
                     || (table.open
-                        && env.find(&name).is_none()
-                        && self.catalog.function(&name).is_none());
-                if known && !mentioned.contains(&name) && !columns.iter().any(|(n, _)| *n == name) {
-                    mentioned.push(name);
-                }
-            }
-        }
+                        && matches!(one.stands, Stands::Nothing)
+                        && self.catalog.function(&one.text).is_none())
+            })
+            .map(|one| one.text.as_str())
+            .filter(|name| !columns.iter().any(|(n, _)| n == name))
+            .collect();
         for name in mentioned {
-            let ty = table.find(&name).unwrap_or(Type::Unknown);
+            let ty = table.find(name).unwrap_or(Type::Unknown);
             let param = format!("row::{name}");
             cells.push(Term::param(&param));
-            params.push((param, Term::field(&name, None)));
-            columns.push((name, ty));
+            params.push((param, Term::field(name, None)));
+            columns.push((name.to_owned(), ty));
         }
         let names = columns.iter().map(|(n, _)| n.clone()).collect();
         let one = Table::new(Plan::values(names, vec![cells]), columns, false);
@@ -2463,8 +2052,8 @@ impl Kql<'_> {
         if let Some(index) = &index {
             rows.set(index, Type::Long);
         }
-        if of.limit().is_some() {
-            return self.unlowered("mv-apply", node, table, BoxRows::Any);
+        if of.limit.is_some() {
+            return self.unlowered("mv-apply", at, table, BoxRows::Any);
         }
         let rows = rows.with(|plan| {
             let plan = plan.expand(expand, DropKeep::Keep, DropKeep::Drop, Maps::Entries);
@@ -2478,7 +2067,7 @@ impl Kql<'_> {
                 plan.map(then)
             }
         });
-        let made = self.stages(inner.tabular_operators(), rows, env);
+        let made = self.stages(stages, rows);
         let made = Self::unordered(made);
         table.columns.retain(|(n, _)| !gone.contains(n));
         // The row's own columns stay, but for the lists': the inner ones hide
@@ -2515,42 +2104,26 @@ impl Kql<'_> {
     /// `parse`: one pattern over the whole text, whose groups are the columns.
     /// Where it does not match, or a value is not of its type, every column is
     /// empty.
-    #[expect(clippy::too_many_arguments, reason = "the parts of one operator")]
-    fn parsed(
-        &mut self,
-        table: Table,
-        column: Option<&Expr>,
-        kind: Option<&str>,
-        flags: Option<&str>,
-        parts: &[opentide_kql::ast::ParsePart],
-        only: bool,
-        env: &Scope,
-        node: &SyntaxNode,
-    ) -> Table {
-        let name = if only { "parse-where" } else { "parse" };
-        let raw = kind == Some("regex");
-        let written = super::parse::pattern(parts, raw, flags, Type::named)
+    fn parsed(&mut self, table: Table, of: &Parse, at: ByteSpan) -> Table {
+        let name = if of.only { "parse-where" } else { "parse" };
+        let written = super::parse::pattern(&of.parts, of.regex, &of.flags)
             // Of two captures of one name Kusto makes two columns, which no row
             // of a module has.
             .filter(|written| {
                 let names = &written.columns;
                 (names.iter().enumerate()).all(|(i, (n, _))| names[..i].iter().all(|(m, _)| m != n))
             });
-        let (Some(column), Some(written)) = (column, written) else {
-            let mut table = self.unlowered(name, node, table, BoxRows::Each);
-            for part in parts {
-                if let opentide_kql::ast::ParsePart::ParseColumn(of) = part
-                    && let Some(token) = of.name()
-                {
-                    let ty = of.r#type();
-                    let ty = ty.as_ref().map_or(Type::Str, |t| self.type_of(Some(t)));
-                    table.set(&name_of(&token), ty);
+        let (Some(column), Some(written)) = (&of.of, written) else {
+            let mut table = self.unlowered(name, at, table, BoxRows::Each);
+            for part in &of.parts {
+                if let Piece::Column(name, _, ty) = part {
+                    table.set(name, *ty);
                 }
             }
             return self.never_missing(table);
         };
-        let text = self.typed(column, Type::Str, env, &mut Row::of(&table));
-        let relaxed = kind == Some("relaxed");
+        let text = self.typed(column, Type::Str, &mut Row::of(&table));
+        let relaxed = of.relaxed;
         let mut values = Vec::new();
         let mut whole = vec![super::parse::matches(&written, text.again())];
         for (n, (name, ty)) in written.columns.iter().enumerate() {
@@ -2582,6 +2155,7 @@ impl Kql<'_> {
             set.push((name.clone(), Term::choose(vec![(when, value)], other)));
             table.set(&name, ty);
         }
+        let only = of.only;
         table.with(|plan| {
             let plan = plan.map(vec![(hidden.to_owned(), Term::bool(fits))]);
             let plan = if only {
@@ -2592,14 +2166,6 @@ impl Kql<'_> {
             plan.map(set).with("drop", list_of(&[hidden.to_owned()]))
         })
     }
-}
-
-/// Whether a stage writes a name of nothing, `['']`. No column of a module has
-/// one, and Kusto refuses nearly all of them.
-fn nameless(node: &SyntaxNode) -> bool {
-    node.descendants_with_tokens()
-        .filter_map(rowan::NodeOrToken::into_token)
-        .any(|t| t.kind() == opentide_kql::SyntaxKind::QUOTED_IDENT && name_of(&t).is_empty())
 }
 
 /// A text column, `""` where a row has none.
@@ -2627,50 +2193,10 @@ fn named_as(of: &Aggregate, name: &str) -> bool {
     under(of.draft(), "name").and_then(super::scalar::as_text) == Some(name)
 }
 
-/// Whether an argument is `*`.
-pub(super) fn is_star(of: &Argument) -> bool {
-    matches!(of, Argument::StarArg(_) | Argument::Expr(Expr::StarExpr(_)))
-}
-
-/// An item that is a call, by itself or under names: the call, its name, and
-/// those.
-fn named_call(of: &ColumnItem) -> Option<(FunctionCall, String, Vec<String>)> {
-    let (call, names) = match of {
-        ColumnItem::Expr(of) => (super::bare(of), Vec::new()),
-        ColumnItem::Assignment(of) => (
-            super::bare(&of.value()?),
-            vec![name_of(&of.name()?.name()?)],
-        ),
-        ColumnItem::TupleAssignment(of) => (
-            super::bare(&of.value()?),
-            of.name_tuple()
-                .into_iter()
-                .flat_map(|t| t.name_refs())
-                .filter_map(|n| Some(name_of(&n.name()?)))
-                .collect(),
-        ),
-    };
-    let Expr::FunctionCall(call) = call else {
-        return None;
-    };
-    let name = name_of(&call.name()?);
-    Some((call, name, names))
-}
-
-/// Whether one of the items is a function that makes several columns
-/// (`series_stats(a)`), which nothing here lowers. In parentheses, and under
-/// no name, it is one column.
-fn several_columns(mut items: impl Iterator<Item = ColumnItem>) -> bool {
-    items.any(|item| {
-        !matches!(&item, ColumnItem::Expr(Expr::ParenExpr(_)))
-            && named_call(&item)
-                .is_some_and(|(_, name, _)| opentide_kql::schema::returns_several_columns(&name))
-    })
-}
-
-/// The same, of a call that has a `*`.
-fn star_call(of: &ColumnItem) -> Option<(FunctionCall, String, Vec<String>)> {
-    named_call(of).filter(|(call, ..)| call.arguments().any(|a| is_star(&a)))
+/// The call of an item that has a `*`, with the names it is under.
+fn star_call(of: &tree::Item) -> Option<(&Call, Vec<&str>)> {
+    of.call()
+        .filter(|(call, _)| call.args.iter().any(Argument::is_star))
 }
 
 /// The next name Kusto gives a column without one: the first the table lacks.
@@ -2685,19 +2211,12 @@ fn unnamed(row: &Row<'_>, count: &mut usize) -> String {
 }
 
 /// `$left.a`: its side and its name.
-fn sided(of: &Expr) -> Option<(&'static str, String)> {
-    let Expr::MemberExpr(of) = super::bare(of) else {
-        return None;
-    };
-    let Expr::NameRef(side) = of.object()? else {
-        return None;
-    };
-    let side = match side.name()?.text() {
-        "$left" => "left",
-        "$right" => "right",
-        _ => return None,
-    };
-    Some((side, name_of(&of.member()?)))
+fn sided(of: &Expr) -> Option<(&'static str, &str)> {
+    match &of.says {
+        Says::Side(true, name) => Some(("left", name)),
+        Says::Side(false, name) => Some(("right", name)),
+        _ => None,
+    }
 }
 
 /// Whether a name is of a pattern, whose `*` is any text.

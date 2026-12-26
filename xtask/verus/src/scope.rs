@@ -895,6 +895,40 @@ baseline = [
     }
 
     #[test]
+    fn a_marker_after_two_slashes_in_a_string_is_still_code() {
+        assert!(has_proof("fn f() { g(\"http://x\"); } verus! {}\n"));
+    }
+
+    #[test]
+    fn each_file_is_counted_and_each_problem_listed_the_unfixable_first() {
+        let sources = [
+            source("crates/a/src/lib.rs", "verus! { }\n"),
+            source("crates/a/src/x.rs", "//! Verus: pending #5\nfn f() {}\n"),
+            source("crates/a/src/y.rs", "//! Verus: soon\n"),
+        ];
+        let report = check_modules(&baseline(&["crates/a/src/gone.rs"]), &sources);
+        assert_eq!((report.files, report.proved, report.classified), (3, 1, 1));
+        assert_eq!(
+            report.problems(),
+            [
+                "crates/a/src/y.rs: `//! Verus: soon` is not a classification: write `//! Verus: \
+                 proved in #N`, `//! Verus: pending #N` or `//! Verus: out of scope (rule K): \
+                 <reason>` (K from 1 to 5)",
+                "crates/a/src/gone.rs: in [modules] baseline, but no such file is checked (gone, a \
+                 test or generated file, or in a crate that is not verified): remove it",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_folder_that_is_not_there_holds_nothing_and_a_file_in_its_place_is_an_error() {
+        let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
+        assert!(sources_of(manifest, "no-such-folder").unwrap().is_empty());
+        let error = sources_of(manifest, "Cargo.toml").unwrap_err();
+        assert_eq!(error.to_string(), "read Cargo.toml");
+    }
+
+    #[test]
     fn a_proved_module_needs_nothing_and_a_classified_one_needs_no_proof() {
         let sources = [
             source("crates/a/src/lib.rs", "verus! { }\n"),
