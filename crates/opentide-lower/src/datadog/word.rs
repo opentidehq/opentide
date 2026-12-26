@@ -107,7 +107,8 @@ verus! {
 ///
 /// The evaluator pays for a look and for a possessive repetition as for a search
 /// of its own, so there is none that each character would need.
-pub const WORD: &'static str = concat!(
+pub const WORD: &str =
+    concat!(
     no_sign_alone!(),
     "(?:",
     katakana_to_a_line!(),
