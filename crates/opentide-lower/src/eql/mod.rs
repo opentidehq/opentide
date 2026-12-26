@@ -497,8 +497,9 @@ impl Work<'_, '_> {
 
     /// A sequence that is not lowered, whole: one that only both ends rule out,
     /// one with `until` after a missing event, one whose steps have keys that do not
-    /// pair up, which Elasticsearch refuses, or one with a tiebreaker and a missing
-    /// event before several runs.
+    /// pair up, which Elasticsearch refuses, one with a step that nests too deep or
+    /// loses its `or`, or one with a tiebreaker and a missing event before several
+    /// runs.
     // unproved(pending #5241)
     fn unread_sequence(&mut self, sequence: &Matched, at: ByteSpan) -> Plan {
         let of = Argument::Of(Term::text(&sequence.text));
@@ -508,8 +509,9 @@ impl Work<'_, '_> {
     }
 
     /// A sample that is not lowered: one whose steps read keys that are alike in
-    /// some and not in others, or unlike ones where one may be missing, or one that
-    /// asks something of its keys where each may be missing.
+    /// some and not in others, or unlike ones where one may be missing, one that asks
+    /// something of its keys where each may be missing, or one with a step that nests too
+    /// deep.
     // unproved(pending #5241)
     fn unread_sample(&mut self, sample: &Sample, at: ByteSpan) -> Plan {
         let of = Argument::Of(Term::text(&sample.text));
@@ -580,6 +582,8 @@ impl Work<'_, '_> {
             // A forbidden step reads the last row of a step of several, and the time
             // of its first is what a missing event before it is told apart by.
             || (self.context.tiebreaker.is_some() && missing_before_runs(terms))
+            // What a step that nests too deep asks of its keys is not known.
+            || terms.iter().chain(&sequence.until).any(too_deep)
             // A step that loses its alternatives reads every event.
             || self.loses_or(sequence, terms)
     }
@@ -705,7 +709,8 @@ impl Work<'_, '_> {
         let terms = sample.terms.as_slice();
         let optional = may_be_missing(&sample.by, terms);
         let same = same_keys(sample);
-        if !same && (optional || !unlike_keys(sample)) {
+        let deep = terms.iter().any(too_deep);
+        if deep || (!same && (optional || !unlike_keys(sample))) {
             return self.unread_sample(sample, at);
         }
         let mut keys = Vec::new();
@@ -958,14 +963,15 @@ fn alternative(node: &Expr) -> bool {
     }
 }
 
-/// The field that `name == literal` or `name in (...)` compares.
+/// The field that `name == literal` or `name in (...)` compares, and whether it is `?name`:
+/// Elasticsearch takes `name` and `?name` for two.
 // unproved(pending #5241)
-fn equated(node: &Expr) -> Option<&str> {
+fn equated(node: &Expr) -> Option<(&str, bool)> {
     let literal = |e: &Expr| literal_of(e).is_some_and(|l| l != Literal::Null);
     match &node.says {
         Says::Compare(left, Sign::Eq, right) => match (&left.says, &right.says) {
-            (Says::Field { name, .. }, _) if literal(right) => Some(name),
-            (_, Says::Field { name, .. }) if literal(left) => Some(name),
+            (Says::Field { name, optional }, _) if literal(right) => Some((name, *optional)),
+            (_, Says::Field { name, optional }) if literal(left) => Some((name, *optional)),
             _ => None,
         },
         Says::Among {
@@ -974,7 +980,7 @@ fn equated(node: &Expr) -> Option<&str> {
             how: How::In,
             ..
         } => match &of.says {
-            Says::Field { name, .. } => Some(name),
+            Says::Field { name, optional } => Some((name, *optional)),
             _ => None,
         },
         _ => None,
@@ -1015,54 +1021,179 @@ fn beside_truth<'e>(left: &'e Expr, sign: Sign, right: &'e Expr) -> Option<(&'e 
     }
 }
 
-/// Whether Elasticsearch asks a condition as alternatives and nothing else.
+/// Whether Elasticsearch asks a condition, or where it is not to `hold` its negation, as
+/// alternatives and nothing else.
 // unproved(pending #5241)
-fn bare_or(node: &Expr) -> bool {
+fn bare_or(node: &Expr, hold: bool) -> bool {
     match &node.says {
-        Says::Or(_) => alternative(node),
-        // A part that is always true goes, and what each of the others allows may be
-        // taken out of them.
-        Says::And(parts) => {
-            let mut left = parts.iter().filter(|p| settled(p) == Settled::No);
-            left.next().is_some_and(bare_or) && left.all(bare_or)
+        Says::Not(of) => bare_or(of, !hold),
+        Says::And(parts) | Says::Or(parts) => {
+            let or = matches!(node.says, Says::Or(_)) == hold;
+            // A part that is the same for every event, and decides nothing, goes.
+            let gone = Settled::Is(hold != or);
+            let left: Vec<&Expr> = parts.iter().filter(|p| settled(p) != gone).collect();
+            match left.as_slice() {
+                [] => false,
+                [one] => bare_or(one, hold),
+                _ if or => !(hold && is_one_in(parts)),
+                all => {
+                    leaves_or(all, hold) || {
+                        // An optional field without a mapping may make a part one that goes.
+                        let sure: Vec<&Expr> = parts.iter().filter(|p| !may_go(p, hold)).collect();
+                        match sure.as_slice() {
+                            [] => parts.iter().any(|part| bare_or(part, hold)),
+                            [one] => bare_or(one, hold),
+                            all => leaves_or(all, hold),
+                        }
+                    }
+                }
+            }
         }
-        Says::Not(of) => negated_or(of),
-        Says::Compare(left, sign, right) => match beside_truth(left, *sign, right) {
-            Some((of, true)) => bare_or(of),
-            Some((of, false)) => negated_or(of),
-            None => false,
-        },
+        Says::Compare(left, sign, right) => {
+            beside_truth(left, *sign, right).is_some_and(|(of, truth)| bare_or(of, hold == truth))
+        }
         Says::Among {
-            negated: false,
+            negated,
             how,
             values,
             ..
-        } => several(*how, values),
+        } => *negated != hold && several(*how, values),
         _ => false,
     }
 }
 
-/// The same for `not` of an expression.
+/// Whether a part of what is all asked may be true for every event, or false where it is
+/// not to `hold`.
 // unproved(pending #5241)
-fn negated_or(node: &Expr) -> bool {
-    match &node.says {
-        Says::And(parts) => {
-            let left = parts.iter().filter(|p| settled(p) != Settled::Is(true));
-            left.count() > 1
-        }
-        Says::Not(of) => bare_or(of),
-        Says::Compare(left, sign, right) => match beside_truth(left, *sign, right) {
-            Some((of, true)) => negated_or(of),
-            Some((of, false)) => bare_or(of),
-            None => false,
+fn may_go(part: &Expr, hold: bool) -> bool {
+    match settled(part) {
+        Settled::Is(is) => is == hold,
+        Settled::No => false,
+        Settled::Unsure => match &part.says {
+            Says::Not(of) => may_go(of, !hold),
+            Says::And(parts) | Says::Or(parts) => {
+                if matches!(part.says, Says::Or(_)) == hold {
+                    parts.iter().any(|part| may_go(part, hold))
+                } else {
+                    parts.iter().all(|part| may_go(part, hold))
+                }
+            }
+            _ => !(hold && fails_unread(part)),
         },
+    }
+}
+
+/// Whether a condition cannot be true where a field it compares has no mapping.
+// unproved(pending #5241)
+fn fails_unread(node: &Expr) -> bool {
+    let field = |e: &Expr| matches!(e.says, Says::Field { .. });
+    let literal = |e: &Expr| literal_of(e).is_some_and(|l| l != Literal::Null);
+    match &node.says {
+        Says::Compare(left, sign, right) => {
+            *sign != Sign::Ne && (field(left) && literal(right) || literal(left) && field(right))
+        }
         Says::Among {
-            negated: true,
-            how,
+            of,
+            negated,
             values,
             ..
-        } => several(*how, values),
+        } => !negated && field(of) && values.iter().all(literal),
         _ => false,
+    }
+}
+
+/// Whether parts that are all asked leave alternatives: `(a or b) and (a or c)` is
+/// `a or (b and c)` for Elasticsearch, which takes out what the parts share.
+// unproved(pending #5241)
+fn leaves_or(parts: &[&Expr], hold: bool) -> bool {
+    let arms: Vec<Vec<Arm>> = parts.iter().map(|part| arms_of(part, hold)).collect();
+    arms.iter().all(|arms| arms.len() > 1)
+        && arms.iter().enumerate().any(|(n, one)| {
+            let mut others = arms[n + 1..].iter().flatten();
+            others.any(|other| one.iter().any(|arm| arm.may_be(other)))
+        })
+}
+
+/// One alternative of a condition, by what it reads and compares with.
+struct Arm {
+    /// The fields.
+    fields: BTreeSet<String>,
+    /// The literals, or nothing where one is worked out.
+    literals: Option<BTreeSet<String>>,
+}
+
+impl Arm {
+    // unproved(pending #5241)
+    fn of(nodes: &[&Expr]) -> Self {
+        let mut arm = Self {
+            fields: BTreeSet::new(),
+            literals: Some(BTreeSet::new()),
+        };
+        for node in nodes {
+            arm.read(node);
+        }
+        arm
+    }
+
+    // unproved(pending #5241)
+    fn read(&mut self, node: &Expr) {
+        match &node.says {
+            Says::Field { name, .. } => {
+                self.fields.insert(name.clone());
+            }
+            Says::Text(text) | Says::Number(text) => {
+                if let Some(literals) = &mut self.literals {
+                    literals.insert(text.clone());
+                }
+            }
+            // `a == 1 + 1` is `a == 2`.
+            Says::Math(..) | Says::Signed { .. } | Says::Call { .. } | Says::Other(_) => {
+                self.literals = None;
+            }
+            _ => {}
+        }
+        for part in node.parts() {
+            self.read(part);
+        }
+    }
+
+    /// Whether the two may be one condition for Elasticsearch.
+    // unproved(pending #5241)
+    fn may_be(&self, other: &Self) -> bool {
+        let same = match (&self.literals, &other.literals) {
+            (Some(one), Some(two)) => one == two,
+            _ => true,
+        };
+        same && self.fields == other.fields
+    }
+}
+
+/// The alternatives of a condition, or of its negation; itself where it has none.
+// unproved(pending #5241)
+fn arms_of(node: &Expr, hold: bool) -> Vec<Arm> {
+    match &node.says {
+        Says::Not(of) => arms_of(of, !hold),
+        Says::And(parts) | Says::Or(parts) => {
+            let or = matches!(node.says, Says::Or(_)) == hold;
+            if or || bare_or(node, hold) {
+                parts.iter().flat_map(|part| arms_of(part, hold)).collect()
+            } else {
+                vec![Arm::of(&[node])]
+            }
+        }
+        Says::Compare(left, sign, right) => match beside_truth(left, *sign, right) {
+            Some((of, truth)) => arms_of(of, hold == truth),
+            None => vec![Arm::of(&[node])],
+        },
+        Says::Among {
+            of,
+            negated,
+            how,
+            values,
+        } if *negated != hold && several(*how, values) => {
+            values.iter().map(|value| Arm::of(&[of, value])).collect()
+        }
+        _ => vec![Arm::of(&[node])],
     }
 }
 
@@ -1070,8 +1201,15 @@ fn negated_or(node: &Expr) -> bool {
 // unproved(pending #5241)
 fn open_or(events: Option<&Events>) -> bool {
     events.is_some_and(|events| {
-        events.category.is_none() && events.condition.as_ref().is_some_and(bare_or)
+        events.category.is_none() && events.condition.as_ref().is_some_and(|c| bare_or(c, true))
     })
+}
+
+/// Whether the condition of a step is only its text.
+// unproved(pending #5241)
+fn too_deep(term: &Written) -> bool {
+    let condition = term.events.as_ref().and_then(|e| e.condition.as_ref());
+    condition.is_some_and(|c| matches!(c.says, Says::Other(_)))
 }
 
 /// What the steps ask of nothing but their keys. Elasticsearch asks each of every

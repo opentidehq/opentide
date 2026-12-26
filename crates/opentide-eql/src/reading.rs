@@ -1097,6 +1097,19 @@ mod tests {
     }
 
     #[test]
+    fn a_key_and_an_argument_that_nest_too_deep_are_their_text() {
+        let deep = format!("{}a", "- ".repeat(DEEPEST));
+        let text = Says::Other(deep.clone());
+        let read = query(&format!("sequence by {deep} [a where true] [b where true]"));
+        let Asks::Sequence(sequence) = read.asks else {
+            panic!("no sequence")
+        };
+        assert_eq!(sequence.by[0].of.says, text);
+        let read = query(&format!("any where true | sort {deep}"));
+        assert_eq!(read.pipes[0].args[0].of.says, text);
+    }
+
+    #[test]
     fn what_elasticsearch_refuses_is_kept_as_text() {
         assert_eq!(condition("'a'"), at(10, 13, Says::Other("'a'".to_owned())));
     }
