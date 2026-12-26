@@ -413,6 +413,126 @@ pub(crate) fn never(pieces: &[String]) -> Option<bool> {
     Some(apart)
 }
 
+/// Adds the characters that join, between those they join.
+#[verus_spec(
+    ensures
+        final(out)@ == old(out)@ + joint(),
+)]
+fn push_joint(out: &mut String) {
+    out.push_str(r"(?<=[^\W\d_])[.:'’·](?=[^\W\d_])|(?<=\d)[.,;'’](?=\d)");
+}
+
+/// Adds a character of a pattern of a word.
+#[verus_spec(
+    ensures
+        final(out)@ == old(out)@ + character(c),
+)]
+fn push_character(out: &mut String, c: char) {
+    proof_decl! { let ghost before = out@; }
+    let Some(Is::Joins(letters, digits)) = is(c) else {
+        out.push(c);
+        proof! { assert(out@ =~= before + seq![c]); }
+        return;
+    };
+    out.push_str("(?:");
+    if letters {
+        out.push_str(r"(?<=[^\W\d_])\");
+        out.push(c);
+        out.push_str(r"(?=[^\W\d_])");
+    }
+    if letters && digits {
+        out.push_str("|");
+    }
+    if digits {
+        out.push_str(r"(?<=\d)\");
+        out.push(c);
+        out.push_str(r"(?=\d)");
+    }
+    out.push_str(")");
+    proof! { assert(out@ =~= before + character(c)); }
+}
+
+/// Adds the characters of a text, each so.
+#[verus_spec(
+    ensures
+        final(out)@ == old(out)@ + characters(text@),
+)]
+fn push_characters(out: &mut String, text: &str) {
+    let s = spelled::characters(text);
+    let mut i = 0;
+    proof_decl! { let ghost before = out@; }
+    proof! { assert(before + characters(s@.take(0)) =~= before); }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= s@.len(),
+            s@ == text@,
+            out@ == before + characters(s@.take(i as int)),
+        decreases s@.len() - i
+    ))]
+    while i < s.len() {
+        push_character(out, s[i]);
+        proof! {
+            let now = s@.take(i + 1);
+            assert(now.drop_last() =~= s@.take(i as int));
+            assert(now.last() == s@[i as int]);
+            assert(out@ =~= before + characters(now));
+        }
+        i += 1;
+    }
+    proof! { assert(s@.take(s@.len() as int) =~= s@); }
+}
+
+/// A regular expression of a word like a pattern, for where a part of the pattern
+/// is no word by itself: `.exe` is in the word `a.exe` and not in `1.exe`.
+#[verus_spec(r =>
+    ensures
+        r@ == word_expression(views(pieces@)),
+)]
+pub(crate) fn word(pieces: &[String]) -> String {
+    let mut out = String::new();
+    // It begins where no word goes on, and has a letter or digit.
+    out.push_str(r"(?<!\w)(?!(?<=[^\W\d_][.:'’·])(?=[^\W\d_])|(?<=\d[.,;'’])(?=\d))(?=(?:\w|");
+    push_joint(&mut out);
+    out.push_str(r")*[^\W_])");
+    let mut i = 0;
+    proof_decl! {
+        let ghost all = views(pieces@);
+        let ghost begun = out@;
+    }
+    proof! { assert(begun + with_gaps(all.take(0)) =~= begun); }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= pieces@.len(),
+            all == views(pieces@),
+            out@ == begun + with_gaps(all.take(i as int)),
+        decreases pieces@.len() - i
+    ))]
+    while i < pieces.len() {
+        proof_decl! { let ghost before = out@; }
+        if i > 0 {
+            out.push_str(r"(?:\w|");
+            push_joint(&mut out);
+            out.push_str(")*");
+        }
+        proof_decl! { let ghost gap = if i > 0 { r"(?:\w|"@ + joint() + ")*"@ } else { Seq::empty() }; }
+        proof! { assert(out@ =~= before + gap); }
+        push_characters(&mut out, &pieces[i]);
+        proof! {
+            let now = all.take(i + 1);
+            assert(now.drop_last() =~= all.take(i as int));
+            assert(now.last() == pieces@[i as int]@);
+            assert(out@ =~= begun + with_gaps(now));
+        }
+        i += 1;
+    }
+    proof! { assert(all.take(all.len() as int) =~= all); }
+    out.push_str(r"(?!\w|");
+    push_joint(&mut out);
+    out.push_str(")");
+    proof! { assert(out@ =~= word_expression(all)); }
+    out
+}
+
 verus! {
 
 /// The first word from a place on, and where the next one is looked for.
