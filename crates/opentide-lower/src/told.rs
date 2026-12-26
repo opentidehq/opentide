@@ -81,6 +81,8 @@ pub mod applied;
 #[cfg(verus_keep_ghost)]
 pub mod asked;
 #[cfg(verus_keep_ghost)]
+pub mod chain;
+#[cfg(verus_keep_ghost)]
 pub mod either;
 #[cfg(verus_keep_ghost)]
 pub mod exact;
