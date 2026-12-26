@@ -2476,12 +2476,90 @@ pub(super) proof fn lemma_has_kept(old: Input, new: Input, name: Seq<char>)
 /// The name of the column of a path: what the query writes, and, where the
 /// path ends in a list that is unnested, the element of it.
 pub(super) open spec fn column_name(steps: Seq<meaning::Step>, whole: bool) -> Seq<char> {
-    let name = spelled_path(steps.map_values(|s: meaning::Step| typed_as_written(s)));
+    let name = spelled_path(as_written(steps));
     if ends_repeated(steps) && !whole {
         "$element."@ + name
     } else {
         name
     }
+}
+
+/// The steps of a typed path as the query wrote them.
+pub(super) open spec fn as_written(steps: Seq<meaning::Step>) -> Seq<meaning::Written> {
+    steps.map_values(|s: meaning::Step| typed_as_written(s))
+}
+
+/// Whether a path begins with a field's name, and its names are names, which
+/// have no `$`: as the parser gives them.
+pub(super) open spec fn a_path(steps: Seq<meaning::Step>) -> bool {
+    &&& steps.len() > 0 && (steps[0] matches meaning::Step::Field(name, _) && !name.contains('$'))
+    &&& plain_names(as_written(steps))
+}
+
+/// Two reads that give one name are of one path as the query writes it, and
+/// unnest its end alike: no two columns that hold different values share a name.
+pub(super) proof fn lemma_one_column(
+    a: Seq<meaning::Step>,
+    a_whole: bool,
+    b: Seq<meaning::Step>,
+    b_whole: bool,
+)
+    requires
+        a_path(a),
+        a_path(b),
+        column_name(a, a_whole) == column_name(b, b_whole),
+    ensures
+        as_written(a) == as_written(b),
+        (ends_repeated(a) && !a_whole) == (ends_repeated(b) && !b_whole),
+{
+    reveal_strlit("$element.");
+    let (x, y) = (as_written(a), as_written(b));
+    assert(column_name(a, a_whole) == if ends_repeated(a) && !a_whole {
+        "$element."@ + spelled_path(x)
+    } else {
+        spelled_path(x)
+    });
+    assert(column_name(b, b_whole) == if ends_repeated(b) && !b_whole {
+        "$element."@ + spelled_path(y)
+    } else {
+        spelled_path(y)
+    });
+    let element = "$element."@;
+    assert(element.len() == 9 && element[0] == '$');
+    // A path's own name begins with its first field, which has no `$`.
+    lemma_no_dollar(a);
+    lemma_no_dollar(b);
+    if (ends_repeated(a) && !a_whole) != (ends_repeated(b) && !b_whole) {
+        if ends_repeated(a) && !a_whole {
+            assert((element + spelled_path(x))[0] == '$');
+        } else {
+            assert((element + spelled_path(y))[0] == '$');
+        }
+        assert(false);
+    }
+    if ends_repeated(a) && !a_whole {
+        assert(spelled_path(x) =~= (element + spelled_path(x)).skip(9));
+        assert(spelled_path(y) =~= (element + spelled_path(y)).skip(9));
+    }
+    assert(x[0] is Name && y[0] is Name);
+    lemma_one_name(x, y);
+}
+
+/// The name of a path does not begin with `$`.
+proof fn lemma_no_dollar(steps: Seq<meaning::Step>)
+    requires
+        a_path(steps),
+    ensures
+        spelled_path(as_written(steps)).len() > 0,
+        spelled_path(as_written(steps))[0] != '$',
+{
+    let written = as_written(steps);
+    let name = steps[0]->Field_0;
+    assert(written[0] == meaning::Written::Name(name));
+    assert(name.len() > 0);
+    lemma_from_the_front(written);
+    assert(spelled_path(written)[0] == name[0]);
+    assert(name.contains(name[0]));
 }
 
 /// A typed step as the query wrote it.
@@ -2730,7 +2808,7 @@ impl Input {
         let rest = path.steps.split_at(from).1;
         proof! {
             let all = steps_of(path.steps@);
-            assert(all.map_values(|s: meaning::Step| typed_as_written(s)) =~= shapes(path.steps@));
+            assert(as_written(all) =~= shapes(path.steps@));
             assert(path.steps@.take(path.steps@.len() as int) =~= path.steps@);
             // The path ends in an unnested list exactly where nothing is left.
             if ends_repeated(all) && !whole {
