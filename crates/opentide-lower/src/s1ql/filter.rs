@@ -72,30 +72,167 @@ proof fn lemma_fits_element(
     }
 }
 
-/// What is said of some element and of every one is what `meaning` asks of them.
-proof fn lemma_answered(q: Asked, v: Value, name: Seq<char>, asked: Part)
+/// The first elements, as the function makes each.
+proof fn lemma_made_of_each(q: Asked, all: Seq<Value>, name: Seq<char>, asked: Part, f: spec_fn(Value) -> Value, first: nat)
+    requires
+        first <= all.len(),
+        forall|e: Value| #[trigger] f(e) == meaning::value(meaning::with(q, name, e), asked),
     ensures
-        answered(true, v, |e: Value| meaning::holds(meaning::with(q, name, e), asked, false)) == (!(v is Missing)
-            && forall|i: int|
-            0 <= i < listed(v).len() ==> meaning::holds(meaning::with(q, name, #[trigger] listed(v)[i]), asked, false)),
-        answered(false, v, |e: Value| meaning::holds(meaning::with(q, name, e), asked, false)) == (!(v is Missing)
-            && exists|i: int|
-            0 <= i < listed(v).len() && meaning::holds(meaning::with(q, name, #[trigger] listed(v)[i]), asked, false)),
+        meaning::made_of_each(q, asked, name, all, first) =~= all.take(first as int).map_values(f),
+    decreases first,
 {
-    let hold = |e: Value| meaning::holds(meaning::with(q, name, e), asked, false);
+    hide(meaning::computed);
+    hide(meaning::kind_of);
+    hide(meaning::called);
+    hide(meaning::math);
+    hide(meaning::negative);
+    hide(meaning::written);
+    hide(meaning::under);
+    hide(meaning::read_column);
+    hide(meaning::element);
+    hide(meaning::side);
+    hide(meaning::form_name);
+    hide(meaning::unsaid);
+    hide(meaning::unsaid_so);
+    hide(meaning::meets_one);
+    hide(meaning::tested);
+    hide(meaning::meets);
+    if first > 0 {
+        let last = (first - 1) as nat;
+        lemma_made_of_each(q, all, name, asked, f, last);
+        assert(all.take(first as int).map_values(f) =~= all.take(last as int).map_values(f).push(f(all[last as int])));
+        assert(f(all[first - 1]) == meaning::value(meaning::with(q, name, all[first - 1]), asked));
+    }
+}
+
+/// The first elements, as the condition holds for each.
+proof fn lemma_said_of_each(q: Asked, all: Seq<Value>, name: Seq<char>, asked: Part, hold: spec_fn(Value) -> bool, first: nat)
+    requires
+        first <= all.len(),
+        forall|e: Value| #[trigger] hold(e) == meaning::holds(meaning::with(q, name, e), asked, false),
+    ensures
+        meaning::said_of_each(q, asked, name, all, first) =~= Seq::new(first, |i: int| Value::Bool(hold(all[i]))),
+    decreases first,
+{
+    hide(meaning::computed);
+    hide(meaning::kind_of);
+    hide(meaning::called);
+    hide(meaning::math);
+    hide(meaning::negative);
+    hide(meaning::written);
+    hide(meaning::under);
+    hide(meaning::read_column);
+    hide(meaning::element);
+    hide(meaning::side);
+    hide(meaning::form_name);
+    hide(meaning::unsaid);
+    hide(meaning::unsaid_so);
+    hide(meaning::meets_one);
+    hide(meaning::tested);
+    hide(meaning::meets);
+    if first > 0 {
+        let last = (first - 1) as nat;
+        lemma_said_of_each(q, all, name, asked, hold, last);
+        assert(Seq::new(first, |i: int| Value::Bool(hold(all[i]))) =~= Seq::new(last, |i: int| Value::Bool(hold(all[i]))).push(Value::Bool(hold(all[last as int]))));
+        assert(hold(all[first - 1]) == meaning::holds(meaning::with(q, name, all[first - 1]), asked, false));
+    }
+}
+
+/// A function of one element over a list is what `meaning` says of the list's value.
+proof fn lemma_over(q: Asked, of: Part)
+    requires
+        of.says matches Says::Over(_, _, n, _) && !hidden(n@),
+    ensures
+        of.says matches Says::Over(d, l, n, a) && meaning::made(q, of) == meaning::over_all(q, *a, n@, d, meaning::value(q, *l)),
+{
+    hide(meaning::computed);
+    hide(meaning::kind_of);
+    hide(meaning::called);
+    hide(meaning::math);
+    hide(meaning::negative);
+    hide(meaning::written);
+    hide(meaning::under);
+    hide(meaning::read_column);
+    hide(meaning::element);
+    hide(meaning::side);
+    hide(meaning::form_name);
+    hide(meaning::unsaid);
+    hide(meaning::unsaid_so);
+    hide(meaning::meets_one);
+    hide(meaning::tested);
+    hide(meaning::meets);
+
+}
+
+/// What the function makes of each element is what `meaning` asks of them.
+proof fn lemma_each(q: Asked, v: Value, name: Seq<char>, asked: Part, f: spec_fn(Value) -> Value)
+    requires
+        forall|e: Value| #[trigger] f(e) == meaning::value(meaning::with(q, name, e), asked),
+    ensures
+        meaning::over_all(q, asked, name, Over::Map, v) == over_each(v, f),
+{
+    hide(meaning::computed);
+    hide(meaning::kind_of);
+    hide(meaning::called);
+    hide(meaning::math);
+    hide(meaning::negative);
+    hide(meaning::written);
+    hide(meaning::under);
+    hide(meaning::read_column);
+    hide(meaning::element);
+    hide(meaning::side);
+    hide(meaning::form_name);
+    hide(meaning::unsaid);
+    hide(meaning::unsaid_so);
+    hide(meaning::meets_one);
+    hide(meaning::tested);
+    hide(meaning::meets);
     let all = listed(v);
-    if forall|i: int| 0 <= i < all.len() ==> hold(#[trigger] all[i]) {
-        assert forall|i: int| 0 <= i < all.len() implies meaning::holds(meaning::with(q, name, #[trigger] all[i]), asked, false) by {
-            assert(hold(all[i]));
-        }
+    lemma_made_of_each(q, all, name, asked, f, all.len());
+    assert(all.take(all.len() as int) =~= all);
+}
+
+/// What is said of some element, of every one, and what is kept of them, is what
+/// `meaning` asks of them.
+proof fn lemma_answered(q: Asked, v: Value, name: Seq<char>, asked: Part, hold: spec_fn(Value) -> bool)
+    requires
+        forall|e: Value| #[trigger] hold(e) == meaning::holds(meaning::with(q, name, e), asked, false),
+    ensures
+        meaning::over_all(q, asked, name, Over::All, v) == Value::Bool(answered(true, v, hold)),
+        meaning::over_all(q, asked, name, Over::Any, v) == Value::Bool(answered(false, v, hold)),
+        meaning::over_all(q, asked, name, Over::Filter, v) == filtered(v, hold),
+{
+    hide(meaning::computed);
+    hide(meaning::kind_of);
+    hide(meaning::called);
+    hide(meaning::math);
+    hide(meaning::negative);
+    hide(meaning::written);
+    hide(meaning::under);
+    hide(meaning::read_column);
+    hide(meaning::element);
+    hide(meaning::side);
+    hide(meaning::form_name);
+    hide(meaning::unsaid);
+    hide(meaning::unsaid_so);
+    hide(meaning::meets_one);
+    hide(meaning::tested);
+    hide(meaning::meets);
+    let all = listed(v);
+    lemma_said_of_each(q, all, name, asked, hold, all.len());
+    let told = Seq::new(all.len(), |i: int| Value::Bool(hold(all[i])));
+    let said = meaning::said_of_each(q, asked, name, all, all.len());
+    assert(said == told);
+    assert forall|i: int| 0 <= i < all.len() implies #[trigger] told[i] == Value::Bool(hold(all[i])) by {}
+    if answered(true, v, hold) {
+        assert(!said.contains(Value::Bool(false)));
+    } else if !(v is Missing) {
+        let i = choose|i: int| 0 <= i < all.len() && !hold(#[trigger] all[i]);
+        assert(said[i] == Value::Bool(false));
     }
-    if exists|i: int| 0 <= i < all.len() && hold(#[trigger] all[i]) {
+    if answered(false, v, hold) {
         let i = choose|i: int| 0 <= i < all.len() && hold(#[trigger] all[i]);
-        assert(meaning::holds(meaning::with(q, name, all[i]), asked, false));
-    }
-    if exists|i: int| 0 <= i < all.len() && meaning::holds(meaning::with(q, name, #[trigger] all[i]), asked, false) {
-        let i = choose|i: int| 0 <= i < all.len() && meaning::holds(meaning::with(q, name, #[trigger] all[i]), asked, false);
-        assert(hold(all[i]));
+        assert(said[i] == Value::Bool(true));
     }
 }
 
@@ -462,9 +599,6 @@ impl Lower<'_, '_> {
     }
 
     /// `array_map`, from the list and what is made of an element.
-    // unproved(pending #5247): the last step, that `meaning::made` of this is what its
-    // helper is proved to give, is past the resource limit
-    #[verus_verify(external_body)]
     #[verus_spec(r =>
         with Ghost(list): Ghost<Part>, Ghost(asked): Ghost<Part>, Ghost(of): Ghost<Part>
         requires
@@ -477,13 +611,24 @@ impl Lower<'_, '_> {
             self.gives(r, |q: Asked| meaning::made(q, of)),
     )]
     fn said_of_each(&self, of_list: Term, name: &str, make: Term, at: ByteSpan) -> Term {
-        self.over_map(of_list, name, make, at)
+        proof_decl! { let ghost (held, said) = (of_list, make); }
+        let r = self.over_map(of_list, name, make, at);
+        proof! {
+            assert forall|q: Asked, w: World, here: Scope| #[trigger] self.fits(q, w, here) implies worth(w, r, here, meaning::made(q, of)) by {
+                let v = meaning::value(q, list);
+                assert(worth(w, held, here, v));
+                let g = |q: Asked| meaning::value(q, asked);
+                assert(self.gives(said, g));
+                let f = |e: Value| g(meaning::with(q, name@, e));
+                assert(worth(w, r, here, over_each(v, f)));
+                lemma_over(q, of);
+                lemma_each(q, v, name@, asked, f);
+            }
+        }
+        r
     }
 
     /// `array_filter`, from the list and the condition on an element.
-    // unproved(pending #5247): the last step, that `meaning::made` of this is what its
-    // helper is proved to give, is past the resource limit
-    #[verus_verify(external_body)]
     #[verus_spec(r =>
         with Ghost(list): Ghost<Part>, Ghost(asked): Ghost<Part>, Ghost(of): Ghost<Part>
         requires
@@ -496,7 +641,21 @@ impl Lower<'_, '_> {
             self.gives(r, |q: Asked| meaning::made(q, of)),
     )]
     fn said_kept(&self, of_list: Term, name: &str, meets: Predicate, at: ByteSpan) -> Term {
-        self.over_filter(of_list, name, meets, at)
+        proof_decl! { let ghost (held, said) = (of_list, meets); }
+        let r = self.over_filter(of_list, name, meets, at);
+        proof! {
+            assert forall|q: Asked, w: World, here: Scope| #[trigger] self.fits(q, w, here) implies worth(w, r, here, meaning::made(q, of)) by {
+                let v = meaning::value(q, list);
+                assert(worth(w, held, here, v));
+                let g = |q: Asked| meaning::holds(q, asked, false);
+                assert(self.finds(said, g));
+                let hold = |e: Value| g(meaning::with(q, name@, e));
+                assert(worth(w, r, here, filtered(v, hold)));
+                lemma_over(q, of);
+                lemma_answered(q, v, name@, asked, hold);
+            }
+        }
+        r
     }
 
     /// `array_match_any` and `array_match_all`, likewise.
@@ -532,7 +691,8 @@ impl Lower<'_, '_> {
                 let hold = |e: Value| g(meaning::with(q, name@, e));
                 assert(true_when(w, told, here, answered(every, v, hold)));
                 assert(worth(w, r, here, Value::Bool(answered(every, v, hold))));
-                lemma_answered(q, v, name@, asked);
+                lemma_over(q, of);
+                lemma_answered(q, v, name@, asked, hold);
             }
         }
         r

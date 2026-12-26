@@ -1601,52 +1601,7 @@ pub open spec fn made(q: Asked, of: Part) -> Value
         Says::Over(does, of, name, asked) => if name@.len() > 0 && name@[0] == '$' {
             unsaid(q, "expression"@, at)
         } else {
-            let v = computed(q.env, kind_of(*of), kept(q, *of));
-            let all = listed(v);
-            match does {
-                Over::Map => if v is Missing {
-                    Value::Missing
-                } else {
-                    Value::List(
-                        present(
-                            Seq::new(
-                                all.len(),
-                                |i: int|
-                                    computed(
-                                        q.env,
-                                        kind_of(*asked),
-                                        kept(with(q, name@, all[i]), *asked),
-                                    ),
-                            ),
-                        ),
-                    )
-                },
-                Over::Filter => if v is Missing {
-                    Value::Missing
-                } else {
-                    Value::List(
-                        chosen(
-                            all,
-                            Seq::new(
-                                all.len(),
-                                |i: int| Value::Bool(holds(with(q, name@, all[i]), *asked, false)),
-                            ),
-                        ),
-                    )
-                },
-                Over::Any => Value::Bool(
-                    !(v is Missing) && exists|i: int|
-                        0 <= i < all.len() && holds(with(q, name@, #[trigger] all[i]), *asked, false),
-                ),
-                Over::All => Value::Bool(
-                    !(v is Missing) && forall|i: int|
-                        0 <= i < all.len() ==> holds(
-                            with(q, name@, #[trigger] all[i]),
-                            *asked,
-                            false,
-                        ),
-                ),
-            }
+            over_all(q, *asked, name@, does, computed(q.env, kind_of(*of), kept(q, *of)))
         },
         Says::Found(n) => if n < q.found.len() {
             q.found[n as int]
@@ -1663,6 +1618,74 @@ pub open spec fn made(q: Asked, of: Part) -> Value
         Says::Other(form) => unsaid(q, form_name(form), at),
         // A condition.
         _ => Value::Missing,
+    }
+}
+
+/// What the function of one element makes of a list.
+pub open spec fn over_all(q: Asked, asked: Part, name: Text, does: Over, v: Value) -> Value
+    decreases asked, 5nat, 0nat,
+{
+    let all = listed(v);
+    match does {
+        Over::Map => if v is Missing {
+            Value::Missing
+        } else {
+            Value::List(present(made_of_each(q, asked, name, all, all.len())))
+        },
+        Over::Filter => if v is Missing {
+            Value::Missing
+        } else {
+            Value::List(chosen(all, said_of_each(q, asked, name, all, all.len())))
+        },
+        Over::Any => Value::Bool(
+            !(v is Missing) && said_of_each(q, asked, name, all, all.len()).contains(
+                Value::Bool(true),
+            ),
+        ),
+        Over::All => Value::Bool(
+            !(v is Missing) && !said_of_each(q, asked, name, all, all.len()).contains(
+                Value::Bool(false),
+            ),
+        ),
+    }
+}
+
+/// The value of an expression for each of the first elements of a list, which stands
+/// under the name of the function's parameter.
+pub open spec fn made_of_each(
+    q: Asked,
+    asked: Part,
+    name: Text,
+    all: Seq<Value>,
+    first: nat,
+) -> Seq<Value>
+    decreases asked, 4nat, first,
+{
+    if first == 0 {
+        Seq::empty()
+    } else {
+        made_of_each(q, asked, name, all, (first - 1) as nat).push(
+            computed(q.env, kind_of(asked), kept(with(q, name, all[first - 1]), asked)),
+        )
+    }
+}
+
+/// Whether an expression holds for each of them.
+pub open spec fn said_of_each(
+    q: Asked,
+    asked: Part,
+    name: Text,
+    all: Seq<Value>,
+    first: nat,
+) -> Seq<Value>
+    decreases asked, 4nat, first,
+{
+    if first == 0 {
+        Seq::empty()
+    } else {
+        said_of_each(q, asked, name, all, (first - 1) as nat).push(
+            Value::Bool(holds(with(q, name, all[first - 1]), asked, false)),
+        )
     }
 }
 
