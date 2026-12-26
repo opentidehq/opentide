@@ -54,7 +54,7 @@ source = 'https://docs.datadoghq.com/security/cloud_siem/detect_and_monitor/cust
 
 [[answer]]
 to = 'words'
-says = 'Free text is split into words at Unicode word boundaries and matches whole words: `hello` matches `Hello, world!`, `"hello world"` matches `hello-world`, `my.friend` is one word. `*:`, and `message:` where it searches words, read a term the same way. `a&&b` asks for both words. Whether the words of a term such as `hello-world` must stand next to each other is open; words that escaped spaces join do. A wildcard term with a separator, also right beside a wildcard as in `version.*`, is open too.'
+says = 'Free text is split into words at Unicode word boundaries and matches whole words: `hello` matches `Hello, world!`, `"hello world"` matches `hello-world`, `my.friend` is one word. `*:`, and `message:` where it searches words, read a term the same way, but for `&&`: in free text `a&&b` asks for both words, which is measured for free text only, and under `*:` and `message:` `&&` is a separator like any other. Whether the words of a term such as `hello-world` must stand next to each other is open; words that escaped spaces join do. A wildcard term with a separator, also right beside a wildcard as in `version.*`, is open too.'
 status = 'documented'
 source = 'https://docs.datadoghq.com/logs/explorer/search_syntax/'
 
@@ -348,7 +348,7 @@ source = 'https://docs.datadoghq.com/logs/explorer/search_syntax/'
 [[row]]
 of = 'text'
 names = ['all_attributes']
-code = 'A search of the words of every value of the event, as free text reads a term: a quoted text is a phrase, `a&&b` asks for both words, words that escaped spaces join stand next to each other, and whether those that other separators join do is open.'
+code = 'A search of the words of every value of the event, as free text reads a term: a quoted text is a phrase, words that escaped spaces join stand next to each other, and whether those that other separators join do, `&&` among them, is open.'
 status = 'documented'
 source = 'https://docs.datadoghq.com/logs/explorer/search_syntax/'
 
@@ -397,7 +397,7 @@ source = 'crates/testdata/oracles/datadog/expected.tsv'
 [[row]]
 of = 'operator'
 names = ['&&']
-code = '`all` when it stands alone; glued between free words, both words. Glued in a term that has `**` or `?`, a box where words are searched: no page says what that finds.'
+code = '`all` when it stands alone; glued between free words, both words, which is measured for free text only: under `*:` and `message:` it is a separator like any other. Glued in a term that has `**` or `?`, a box where words are searched: no page says what that finds.'
 status = 'measured'
 source = 'crates/testdata/oracles/datadog/expected.tsv'
 

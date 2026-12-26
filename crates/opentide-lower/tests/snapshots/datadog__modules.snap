@@ -453,9 +453,13 @@ foo"bar baz"
 *:"hello-world"
 {"alert":null,"language":"datadog","mir":"1.0","plans":{"main":{"at":[0,15],"input":{"name":"events","node":"source"},"node":"filter","where":{"as":"string","at":[0,15],"case":"simple","missing":false,"op":"word","part":"phrase","test":{"at":[0,15],"row":"values"},"tokenizer":"uax29","values":[{"at":[0,15],"const":"hello-world"}]}}},"profile":"datadog/1"}
 
-## star_field_glued_and_asks_for_both_words
+## star_field_glued_and_may_ask_for_words_side_by_side
 *:alpha&&beta
-{"alert":null,"language":"datadog","mir":"1.0","plans":{"main":{"at":[0,13],"input":{"name":"events","node":"source"},"node":"filter","where":{"as":"string","at":[0,13],"case":"simple","missing":false,"op":"word","part":"all_words","test":{"at":[0,13],"row":"values"},"tokenizer":"uax29","values":[{"at":[0,13],"const":"alpha&&beta"}]}}},"profile":"datadog/1"}
+{"alert":null,"language":"datadog","mir":"1.0","plans":{"main":{"at":[0,13],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,13],"id":"datadog:term_words","open":[{"as":"string","at":[0,13],"case":"simple","missing":false,"op":"word","part":"phrase","test":{"at":[0,13],"row":"values"},"tokenizer":"uax29","values":[{"at":[0,13],"const":"alpha&&beta"}]},{"as":"string","at":[0,13],"case":"simple","missing":false,"op":"word","part":"all_words","test":{"at":[0,13],"row":"values"},"tokenizer":"uax29","values":[{"at":[0,13],"const":"alpha&&beta"}]}],"reason":"A term without quotes that holds a separator other than an escaped space is several words. Nothing says whether they must stand next to each other."}}},"profile":"datadog/1"}
+
+## star_field_glued_and_may_ask_for_words_anywhere
+*:alpha&&beta
+{"alert":null,"language":"datadog","mir":"1.0","plans":{"main":{"at":[0,13],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,13],"id":"datadog:term_words","open":[{"as":"string","at":[0,13],"case":"simple","missing":false,"op":"word","part":"phrase","test":{"at":[0,13],"row":"values"},"tokenizer":"uax29","values":[{"at":[0,13],"const":"alpha&&beta"}]},{"as":"string","at":[0,13],"case":"simple","missing":false,"op":"word","part":"all_words","test":{"at":[0,13],"row":"values"},"tokenizer":"uax29","values":[{"at":[0,13],"const":"alpha&&beta"}]}],"reason":"A term without quotes that holds a separator other than an escaped space is several words. Nothing says whether they must stand next to each other."}}},"profile":"datadog/1"}
 
 ## star_field_phrase_beside_a_term_stays_a_phrase
 *:("world-hello" OR alpha-beta)

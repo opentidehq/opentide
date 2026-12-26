@@ -788,13 +788,13 @@ pub open spec fn in_row(of: Seq<Letter>) -> bool {
 /// as one. "The same rules apply to full-text searches that use `*:`."
 pub open spec fn has_several(q: Asked, of: Searched, term: Seq<Letter>, phrase: bool) -> bool {
     let text = text_of(term);
-    // `a&&b` asks for both words, wherever they are. "A term without quotes that
-    // holds a separator is several words. Nothing says whether they must stand
-    // next to each other."
-    let apart = twice(term, '&') || (!phrase && !in_row(term) && uax29(text).len() >= 2 && other(
-        q,
-        "term_words"@,
-    ));
+    // In free text `a&&b` asks for both words, wherever they are. That was
+    // measured there only: behind a field `&&` is characters of the value, so
+    // under `*:` and `message:` it is a separator like others. "A term without
+    // quotes that holds a separator is several words. Nothing says whether they
+    // must stand next to each other."
+    let apart = (of is Text && twice(term, '&')) || (!phrase && !in_row(term) && uax29(text).len()
+        >= 2 && other(q, "term_words"@));
     has_words(
         q,
         of,
