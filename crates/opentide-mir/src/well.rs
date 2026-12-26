@@ -1,6 +1,8 @@
 //! Whether a part of a module is well formed by itself:
 //! `opentide_semantics::formed::part_well`, and what is wrong where it is not.
 
+use std::cmp::Ordering;
+
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
@@ -13,6 +15,7 @@ use crate::module::*;
 use crate::part::Part;
 #[cfg(verus_keep_ghost)]
 use crate::part::part_of;
+use crate::ratio::fraction;
 use crate::rules::*;
 #[cfg(verus_keep_ghost)]
 use crate::view::*;
@@ -493,6 +496,25 @@ fn has_base(of: &Function) -> bool {
     }
 }
 
+/// Whether a logarithm has a base it can be taken to.
+#[verus_spec(r =>
+    ensures
+        r == (function_of(*of) matches means::Function::Log { base: Some(base) }
+            ==> formed::is_log_base(base)),
+)]
+fn has_log_base(of: &Function) -> bool {
+    match of {
+        Function::Log { base: Some(base) } => {
+            proof! { reveal(formed::is_log_base); }
+            let by = fraction(base);
+            !by.top.is_below()
+                && !by.top.is_zero()
+                && !matches!(by.top.size.cmp(&by.under), Ordering::Equal)
+        }
+        _ => true,
+    }
+}
+
 /// What is wrong with a call.
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
@@ -511,6 +533,7 @@ fn call(of: &Term) -> Verdict {
             (least <= args.len() && few), "a function has too few arguments, or too many";
             counts(f), "a `unit` is above 0";
             has_base(f), "a `base` is 2, 8, 10 or 16";
+            has_log_base(f), "the base of a logarithm is above 0 and not 1";
         }
     }
     Ok(())

@@ -324,6 +324,14 @@ pub open spec fn is_base(base: nat) -> bool {
     base == 2 || base == 8 || base == 10 || base == 16
 }
 
+/// Whether a logarithm can be taken to this base: "one that is not above 0, or
+/// is 1, is refused".
+#[verifier::opaque]
+pub open spec fn is_log_base(base: Value) -> bool {
+    let (n, d) = fraction(base);
+    n > 0 && n != d
+}
+
 /// Of a term.
 pub open spec fn term_well(x: Term) -> bool {
     match x {
@@ -335,6 +343,7 @@ pub open spec fn term_well(x: Term) -> bool {
                 > 0
             // "`base`: 2, 8, 10, 16."
             &&& f matches Function::FormatNumber { base, .. } ==> is_base(base)
+            &&& f matches Function::Log { base: Some(base) } ==> is_log_base(base)
         },
         Term::Scalar(_, _, params) => each_once(set_names(params)),
         _ => true,
