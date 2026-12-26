@@ -15,9 +15,9 @@ use opentide_semantics::env::{
 use opentide_semantics::equation::{ref_is, source_is, union_is};
 use opentide_semantics::function::extreme;
 use opentide_semantics::kept_columns::lemma_with;
+use opentide_semantics::keys::{first_in, last_in};
 use opentide_semantics::lineage::each_same;
 use opentide_semantics::meaning::{World, reached, table, tables, time_or_missing};
-use opentide_semantics::keys::{first_in, last_in};
 use opentide_semantics::module as means;
 use opentide_semantics::nodes::{event_row, source, stored};
 use opentide_semantics::truth::Truth;
@@ -27,15 +27,15 @@ use opentide_sigma::rule::{Correlation, Detection, Document, Filter, What};
 use vstd::prelude::*;
 
 use super::book::{
-    Named, are_lowered, correlation_at, deep, filters_among, find_from, is_a_question, is_lowered, is_of, is_path,
-    names, reads_all, rules_of, stand_for, stands_for,
+    Named, are_lowered, correlation_at, deep, filters_among, find_from, is_a_question, is_lowered,
+    is_of, is_path, names, reads_all, rules_of, stand_for, stands_for,
 };
 use super::correlated::{
     Hit, Rules, counted_for, has_meaning, inner, looks_near, occurs, span, when,
 };
 use super::correlation::says::{
-    all_happened, are_tables, correlates, happened, has_found, has_table, hit_of, hits, hits_of, is_counted,
-    is_found, is_near_each_other, one_stops, rows_of, seen, times_of,
+    all_happened, are_tables, correlates, happened, has_found, has_table, hit_of, hits, hits_of,
+    is_counted, is_found, is_near_each_other, one_stops, rows_of, seen, times_of,
 };
 use super::detection;
 use super::meaning::filters_for;
@@ -48,7 +48,6 @@ use crate::words::{Clock, Dialect};
 verus! {
 
 // ---- what is asked of the data and of the file ----
-
 /// Whether a value is a time, with room for a time frame of `s` before it.
 pub(super) open spec fn timed(v: Value, s: int) -> bool {
     v matches Value::Time(t) && i64::MIN + s <= t <= i64::MAX
@@ -152,9 +151,8 @@ pub(super) open spec fn plain(all: Seq<Document>) -> bool {
             (#[trigger] correlation_at(all, n))->0,
         )
     &&& forall|n: int|
-        0 <= n < all.len() && (#[trigger] all[n]).action is None ==> (all[n].what matches What::Detection(
-            of,
-        ) ==> counts_nothing(of))
+        0 <= n < all.len() && (#[trigger] all[n]).action is None ==> (
+        all[n].what matches What::Detection(of) ==> counts_nothing(of))
     &&& forall|path: Seq<int>, n: int|
         {
             &&& #[trigger] is_path(all, path)
@@ -173,7 +171,6 @@ pub(super) open spec fn covers(all: Seq<Document>, s: int) -> bool {
 }
 
 // ---- what a correlation finds happened ----
-
 /// A row of the rules and the hit that it is: both have what is asked.
 spec fn is_sound_at(rows: Table, hits: Seq<Hit>, i: int, s: int) -> bool {
     &&& in_order(rows[i].row)
@@ -213,8 +210,7 @@ proof fn lemma_sound_add(a: Table, x: Seq<Hit>, b: Table, y: Seq<Hit>, s: int)
 /// The rows of one rule are sound beside their hits.
 proof fn lemma_sound_rule(rules: Rules, of: Correlation, n: int, rows: Table, s: int)
     requires
-        forall|i: int|
-            0 <= i < rows.len() ==> happened_by(rules, of, n, #[trigger] rows[i], s),
+        forall|i: int| 0 <= i < rows.len() ==> happened_by(rules, of, n, #[trigger] rows[i], s),
     ensures
         are_sound(rows, hits_of(rules, of, n, rows), s),
 {
@@ -242,8 +238,14 @@ proof fn lemma_sound_hits(rules: Rules, of: Correlation, tabs: Seq<Table>, s: in
         let before = Seq::new(less.len(), |n: int| hits_of(rules, of, n, less[n]));
         let last = hits_of(rules, of, n, tabs.last());
         assert(all_happened_by(rules, of, less, s)) by {
-            assert forall|m: int, i: int| 0 <= m < less.len() && 0 <= i < less[m].len() implies
-                happened_by(rules, of, m, #[trigger] less[m][i], s) by {
+            assert forall|m: int, i: int|
+                0 <= m < less.len() && 0 <= i < less[m].len() implies happened_by(
+                rules,
+                of,
+                m,
+                #[trigger] less[m][i],
+                s,
+            ) by {
                 assert(less[m][i] == tabs[m][i]);
             }
         }
@@ -449,7 +451,6 @@ pub(super) proof fn lemma_found_happened(
 }
 
 // ---- rows of events ----
-
 /// The row that a source gives of an event.
 spec fn row_of(v: Event) -> Tuple {
     Tuple { row: event_row(v), behind: Set::empty().insert(v.id) }
@@ -503,14 +504,8 @@ proof fn lemma_source_row(
         0 <= i < source(events, names, Clock::Time, from, to, edges).len(),
     ensures
         exists|q: int|
-            0 <= q < events.len() && source(
-                events,
-                names,
-                Clock::Time,
-                from,
-                to,
-                edges,
-            )[i] == row_of(#[trigger] events[q]),
+            0 <= q < events.len() && source(events, names, Clock::Time, from, to, edges)[i]
+                == row_of(#[trigger] events[q]),
 {
     let clock = Clock::Time;
     let out = source(events, names, clock, from, to, edges);
@@ -571,13 +566,7 @@ proof fn lemma_source_rows(w: World, p: means::Plan, at: Scope, s: int)
 }
 
 /// What a filter leaves of rows that happened happened.
-proof fn lemma_sifted_timed(
-    rows: Table,
-    said: Seq<Fate<Truth>>,
-    first: Text,
-    last: Text,
-    s: int,
-)
+proof fn lemma_sifted_timed(rows: Table, said: Seq<Fate<Truth>>, first: Text, last: Text, s: int)
     requires
         all_timed(rows, first, last, s),
     ensures
@@ -715,8 +704,10 @@ proof fn lemma_inputs_tables(w: World, inputs: Seq<means::Plan>, at: Scope) -> (
     ensures
         of.len() == inputs.len(),
         forall|i: int|
-            0 <= i < inputs.len() ==> #[trigger] table(w, inputs[i], at.part(i as nat))
-                == Ok::<Table, Stop>(of[i]),
+            0 <= i < inputs.len() ==> #[trigger] table(w, inputs[i], at.part(i as nat)) == Ok::<
+                Table,
+                Stop,
+            >(of[i]),
 {
     reveal(tables);
     let f = |i: int|
@@ -799,8 +790,7 @@ proof fn lemma_rule_rows(
         lemma_condition_rows(w, p, at, dialect, of, some, 0, s);
     } else {
         if let means::Plan::Union { inputs, tag } = p {
-            let found = |i: int, one: means::Plan|
-                detection::is_found(one, dialect, of, some, i);
+            let found = |i: int, one: means::Plan| detection::is_found(one, dialect, of, some, i);
             assert forall|i: int| 0 <= i < inputs.len() implies (#[trigger] table(
                 w,
                 inputs[i],
@@ -815,7 +805,6 @@ proof fn lemma_rule_rows(
 }
 
 // ---- the file, rule by rule ----
-
 /// A chain of names goes to a correlation only where that one is not in it yet, so the plan that
 /// stands for a rule of a correlation gives rows of it that happened.
 proof fn lemma_step_rows(
@@ -883,8 +872,8 @@ proof fn lemma_step_rows(
                     plan: before[j].0,
                 }) {
                 let j = choose|j: int|
-                    0 <= j < before.len() && (#[trigger] before[j]).1 == t && q
-                        == (means::Plan::Ref { plan: before[j].0 });
+                    0 <= j < before.len() && (#[trigger] before[j]).1 == t && q == (
+                    means::Plan::Ref { plan: before[j].0 });
                 assert(before[j] == named[j]);
                 lemma_ref_rows(w, dialect, all, named, j, q, at, s);
             } else {
@@ -937,12 +926,7 @@ proof fn lemma_ref_rows(
         let deeper = w.deeper();
         assert(deeper.module == w.module && deeper.run == w.run);
         let below = if w.module.once.contains(name) {
-            Scope::empty(
-                Site {
-                    run: at.site.run,
-                    way: seq![Crumb::Plan(name)],
-                },
-            )
+            Scope::empty(Site { run: at.site.run, way: seq![Crumb::Plan(name)] })
         } else {
             Scope { site: at.site.at(Crumb::Plan(name)), ..at }
         };
@@ -985,14 +969,8 @@ proof fn lemma_correlation_rows(
         match table(w, p, at) {
             Err(stop) => one_stops(w, qs, stop),
             Ok(out) => exists|tabs: Seq<Table>| #[trigger]
-                are_tables(w, qs, tabs) && is_found(
-                    w.env,
-                    rules_of(all),
-                    of,
-                    is_inner,
-                    tabs,
-                    out,
-                ) && all_happened_by(rules_of(all), of, tabs, s),
+                are_tables(w, qs, tabs) && is_found(w.env, rules_of(all), of, is_inner, tabs, out)
+                    && all_happened_by(rules_of(all), of, tabs, s),
         },
     decreases k, 1nat,
 {
@@ -1121,7 +1099,6 @@ proof fn lemma_named_rows(
 }
 
 // ---- the two theorems ----
-
 /// In a file that is covered, over data whose events happened, every plan with a name gives rows
 /// that happened, wherever it stands: a correlation's in `sigma::first` and `sigma::last`, any
 /// other rule's in `$time`.
@@ -1139,9 +1116,11 @@ pub(super) proof fn theorem_rows(
         are_lowered(all, dialect, named, w.module.plans),
     ensures
         forall|k: int, at: Scope|
-            0 <= k < named.len() ==> (#[trigger] table(w, w.module.plans[named[k].0], at) matches Ok(
-                rows,
-            ) ==> gives_rows(all, named[k].1, rows, s)),
+            0 <= k < named.len() ==> (#[trigger] table(
+                w,
+                w.module.plans[named[k].0],
+                at,
+            ) matches Ok(rows) ==> gives_rows(all, named[k].1, rows, s)),
 {
     assert forall|k: int, at: Scope| 0 <= k < named.len() implies (#[trigger] table(
         w,
