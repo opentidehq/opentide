@@ -1229,6 +1229,7 @@ pub proof fn lemma_boxed(of: Boxed, x: means::Term)
 }
 
 /// So is the call by itself, of a term and of a plan.
+#[verifier::spinoff_prover]
 pub proof fn lemma_called(of: Boxed, r: form::Readers, call: means::Opaque)
     requires
         form::opaque(r, formal::Json::Object(of.says())) == Some(call),

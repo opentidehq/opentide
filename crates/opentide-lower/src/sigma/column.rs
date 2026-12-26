@@ -734,6 +734,7 @@ pub(super) fn one_dash(of: Term) -> Term {
     ensures
         forall|q: Asked, w: World, at: Scope, v: Value| w.env == q.env && #[trigger] as_one(w, of, at, v) ==> as_one(w, r, at, #[trigger] each_read(v, part_read(q, part))),
 )]
+#[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
 pub(super) fn part_in(of: Term, part: DatePart) -> Term {
     let time = as_time(of);
     let zone = Choice::<&str>::any(&unknown("time_zone"));

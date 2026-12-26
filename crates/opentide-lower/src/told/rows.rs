@@ -844,6 +844,7 @@ pub(super) proof fn lemma_places_sorted(
 
 /// The same of the node's table: the numbers of the rows in their order are the
 /// ones that a `keep` takes the first of.
+#[verifier::spinoff_prover]
 proof fn lemma_sorted_rows(
     w: World,
     of: Seq<means::OrderKey>,
