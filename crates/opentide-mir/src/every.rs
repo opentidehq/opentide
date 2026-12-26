@@ -22,7 +22,7 @@ use crate::fits::{allowed, fits};
 #[cfg(verus_keep_ghost)]
 use crate::fits::{is_ready, lemma_search, search};
 use crate::given::Ended;
-use crate::hunt::{Hunt, Met, extends};
+use crate::hunt::{Hunt, Met, extends, may_follow};
 #[cfg(verus_keep_ghost)]
 use crate::hunt::{all_met, found_of, is_met, lemma_alike_extends, met_of, plain};
 use crate::module::Plan;
@@ -322,8 +322,19 @@ fn every_here<'a>(
     ))]
     while i < rows.len() {
         let row = rows[i];
-        let made = next(w, h, p, found, step, row, at);
         proof_decl! { let ghost was = founds_of(out@); }
+        // Most rows are of another key, or too far: nothing is made of them.
+        if !found.is_empty() && !may_follow(h, found, row) {
+            proof! {
+                let none = Ok::<Seq<Found>, Ended>(Seq::empty());
+                lemma_made(*w, at, *h, *p, all, step as int, i as int, row, none);
+                lemma_more_rows(*w, at, each_one, i as nat, rows@.len(), was, none);
+                assert(was + Seq::<Found>::empty() =~= was);
+            }
+            i += 1;
+            continue;
+        }
+        let made = next(w, h, p, found, step, row, at);
         proof! {
             lemma_made(*w, at, *h, *p, all, step as int, i as int, row, to_founds(made));
             lemma_more_rows(*w, at, each_one, i as nat, rows@.len(), was, to_founds(made));

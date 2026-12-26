@@ -17,7 +17,7 @@ use crate::given::{Ended, Lacks, Row};
 use crate::module::{Alert, Dedup, Naming};
 use crate::past::{Found, Known, Past};
 use crate::read::characters;
-use crate::size::{bytes_of_all, parts};
+use crate::size::{bytes_of_all, parts, row_bytes};
 use crate::source::{Seen, begun, not_over};
 use crate::table::Line;
 use crate::value::Value;
@@ -143,19 +143,12 @@ pub(crate) fn lay_columns(budget: &Budget, wide: u64, set: u64, long: u64) -> Re
 
 /// How many dots a name has.
 #[verus_spec]
-fn dots(all: &[char]) -> u64 {
+fn dots(name: &str) -> u64 {
     let mut sum: u64 = 0;
-    let mut i: usize = 0;
-    #[cfg_attr(verus_keep_ghost, verus_spec(
-        invariant
-            i <= all@.len(),
-        decreases all@.len() - i,
-    ))]
-    while i < all.len() {
-        if all[i] == '.' {
+    for c in name.chars() {
+        if c == '.' {
             sum = sum.saturating_add(1);
         }
-        i += 1;
     }
     sum
 }
@@ -192,9 +185,14 @@ fn goes_on(name: &[char], with: &str) -> bool {
         r matches Err(why) ==> why == Ended::Lacks(Lacks::Budget) || why == Ended::Lacks(Lacks::Depth),
 )]
 pub(crate) fn find_column(budget: &Budget, row: &Row, name: &str) -> Result<(), Ended> {
-    let name = characters(name);
     let long = name.len() as u64;
-    let dots = dots(name.as_slice());
+    let dots = dots(name);
+    // Only a name with a dot in it is read into its characters.
+    let name = if dots > 0 {
+        characters(name)
+    } else {
+        Vec::new()
+    };
     let mut inside: u64 = 0;
     let mut i: usize = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
@@ -388,6 +386,7 @@ pub(crate) fn search_rows(
     let mut sum = weigh_rows(until)?;
     let mut rows = until.len();
     let mut events = more_events(until);
+    let (mut bare, mut read_bare) = weigh_bare(until)?;
     let mut i: usize = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
@@ -397,12 +396,47 @@ pub(crate) fn search_rows(
     while i < tables.len() {
         sum = sum.saturating_add(weigh_rows(&tables[i])?);
         events = events.saturating_add(more_events(&tables[i]));
+        let (more, read) = weigh_bare(&tables[i])?;
+        bare = bare.saturating_add(more);
+        read_bare = read_bare.saturating_add(read);
         rows = rows.saturating_add(tables[i].len());
         i += 1;
     }
     let rows = rows as u64;
     let read = events.saturating_mul(rows) / 32;
-    budget.spend((sum.saturating_mul(rows) / 1024).saturating_add(read))
+    budget.spend(
+        (sum.saturating_mul(rows) / 1024)
+            .saturating_add(read)
+            .saturating_add(read_bare.saturating_mul(bare) / 1024),
+    )
+}
+
+/// How many of these rows have no event behind them, and what comparing them
+/// reads: two of those are the same when all their columns are.
+#[verus_spec(r =>
+    ensures
+        r matches Err(why) ==> why == Ended::Lacks(Lacks::Budget) || why == Ended::Lacks(Lacks::Depth),
+)]
+fn weigh_bare(of: &Vec<Entered>) -> Result<(u64, u64), Ended> {
+    let mut many: u64 = 0;
+    let mut sum: u64 = 0;
+    let mut i: usize = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= of@.len(),
+        decreases of@.len() - i,
+    ))]
+    while i < of.len() {
+        if of[i].line.behind.is_empty() {
+            many = many.saturating_add(1);
+            // Of what a column takes in memory, some is not read.
+            let row = &of[i].line.row;
+            let unread = (row.len() as u64).saturating_mul(48);
+            sum = sum.saturating_add(row_bytes(row)?.saturating_sub(unread));
+        }
+        i += 1;
+    }
+    Ok((many, sum))
 }
 
 /// How many events stand behind those of these rows that have several.
@@ -456,16 +490,28 @@ pub(crate) fn compare_events(budget: &Budget, of: &Vec<Line>) -> Result<(), Ende
     budget.spend(all_events(of).saturating_mul(others) / 32)
 }
 
-/// What comparing an alert with another costs, 256 of them a step: by its keys,
-/// or by the events of its rows, where `by_events` says so.
+/// What comparing an alert with another reads: its keys, or the events of its
+/// rows, where `by_events` says so.
 #[verus_spec(r =>
     ensures
         r matches Err(why) ==> why == Ended::Lacks(Lacks::Budget) || why == Ended::Lacks(Lacks::Depth),
 )]
 fn alert_weight(of: &Found, by_events: bool) -> Result<u64, Ended> {
-    let mut sum: u64 = if by_events { 128 } else { 0 };
+    let mut sum: u64 = if by_events { 16 } else { 0 };
     if let (true, Some(events)) = (by_events, &of.events) {
-        sum = sum.saturating_add(events.many().saturating_mul(8));
+        let many = events.many();
+        // Two events are told apart at once. Two trees are gone down until they
+        // differ, which is further the more events they have, up to a point.
+        let deep = if many > 24 {
+            24
+        } else if many > 1 {
+            many
+        } else {
+            0
+        };
+        sum = sum
+            .saturating_add(deep * 40)
+            .saturating_add(many.saturating_mul(8));
     }
     let Alike {
         dedup, suppression, ..
@@ -522,7 +568,14 @@ pub(crate) fn compare_alerts(
 ) -> Result<(), Ended> {
     let by_events = matches!(rule.dedup, Some(Dedup::SameEvents(_)));
     let others = (of.len() as u64).saturating_add(past.open.len() as u64);
-    budget.spend(alert_weights(of, by_events)?.saturating_mul(others) / 256)
+    // Comparing two that have one event each takes some 5 ns, two by their keys
+    // some 5 ns too, and one with those that stay open some 40 ns.
+    let each = match rule.dedup {
+        Some(Dedup::SameEvents(_)) => 2048,
+        Some(Dedup::Joins(..)) => 192,
+        _ => 1024,
+    };
+    budget.spend(alert_weights(of, by_events)?.saturating_mul(others) / each)
 }
 
 /// Takes the steps of comparing the alerts of a run with those that earlier
@@ -562,11 +615,11 @@ pub(crate) fn compare_raised(
         i += 1;
     }
     let many = of.len() as u64;
-    let times = many.saturating_mul(past.known.len() as u64) / 512;
+    let times = many.saturating_mul(past.known.len() as u64) / 256;
     let read = alert_weights(of, by_events)?
         .saturating_mul(lasting)
         .saturating_add(events.saturating_mul(many));
-    budget.spend(times.saturating_add(read / if by_events { 256 } else { 1024 }))
+    budget.spend(times.saturating_add(read / if by_events { 2048 } else { 512 }))
 }
 
 /// Takes the steps of a consumer that reads every event behind these rows: rows

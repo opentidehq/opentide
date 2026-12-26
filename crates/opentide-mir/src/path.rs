@@ -606,10 +606,7 @@ fn row_of(p: &Plan, rows: &Vec<Line>, chain: &Vec<usize>, budget: &Budget) -> Re
     let end = row_under(last.as_str(), &rows[to].row);
     let mut row = row_over(&start, &end);
     set(&mut row, hops.clone(), how_many(chain.len())?);
-    Ok(Line {
-        row,
-        behind: events_behind(rows, chain, budget)?,
-    })
+    Ok(Line::new(row, events_behind(rows, chain, budget)?))
 }
 
 /// The rows of the chains that are long enough.

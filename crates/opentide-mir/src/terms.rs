@@ -39,7 +39,7 @@ use crate::budget::deeper;
 use crate::called::{Ready, call_within, ready, takes};
 #[cfg(verus_keep_ghost)]
 use crate::called::{fits_arity, is_ready, left_of};
-use crate::columns::{column_of_row, columns, leaves};
+use crate::columns::{column_of_row, columns, field_value, leaves};
 #[cfg(verus_keep_ghost)]
 use crate::family::{
     Family, agrees, all_give, gives, is_here, lemma_next, lemma_none, lemma_stops,
@@ -314,7 +314,7 @@ fn scalar(w: &Here<'_>, x: &Term, at: Scope<'_>) -> Result<Value, Ended> {
             s.site.at(Crumb::Part(2)),
             rows@.len(),
         )[0] == first by {}
-        assert(lines_of(rows@)[first as int].row == record_of(rows@[first as int].row));
+        assert(lines_of(rows@)[first as int].row == record_of(*rows@[first as int].row));
     }
     Ok(again(one(&column_of_row(
         &rows[first].row,
@@ -365,7 +365,7 @@ fn field(w: &Here<'_>, at: Scope<'_>, name: &str, of: Option<&String>) -> Result
         },
     };
     find_column(w.budget, row, name)?;
-    Ok(again(one(&column_of_row(row, characters(name).as_slice()))))
+    Ok(field_value(row, name))
 }
 
 /// The value of an open one.
@@ -453,6 +453,31 @@ fn answer(w: &Here<'_>, ask: &Opaque, at: Scope<'_>) -> Result<Value, Ended> {
     r
 }
 
+/// The value of one of some terms. A constant is only copied: only a long one
+/// takes steps here, and the others some for all of them together.
+#[verus_spec(r =>
+    requires
+        all_held(*w, one_term(term_of(*x))),
+    ensures
+        forall|f: World, s: Sees| is_here(*w, at, f, s) ==> is_fate(
+            *w.env,
+            r,
+            #[trigger] formal::term(f, term_of(*x), s),
+        ),
+    decreases w.left, *x, 1nat, 2nat,
+)]
+fn one_of_some(w: &Here<'_>, x: &Term, at: Scope<'_>) -> Result<Value, Ended> {
+    if matches!(x, Term::Const(_)) {
+        let before = w.budget.held();
+        let made = term_here(w, x, at)?;
+        keep(w.budget, before, &made)?;
+        w.budget
+            .spend(w.budget.held().saturating_sub(before) / 4096)?;
+        return Ok(made);
+    }
+    term(w, x, at)
+}
+
 /// The values of some terms.
 #[verus_spec(r =>
     requires
@@ -464,6 +489,7 @@ fn answer(w: &Here<'_>, ask: &Opaque, at: Scope<'_>) -> Result<Value, Ended> {
 )]
 pub(crate) fn terms(w: &Here<'_>, xs: &Vec<Term>, at: Scope<'_>) -> Result<Vec<Value>, Ended> {
     let mut out: Vec<Value> = Vec::with_capacity(xs.len());
+    let mut constants: usize = 0;
     let mut i: usize = 0;
     proof_decl! { let ghost each_one = of_terms(terms_of(*xs)); }
     proof! {
@@ -481,7 +507,10 @@ pub(crate) fn terms(w: &Here<'_>, xs: &Vec<Term>, at: Scope<'_>) -> Result<Vec<V
     ))]
     while i < xs.len() {
         proof! { broadcast use lemma_each_term; }
-        let made = term(w, &xs[i], at);
+        if matches!(xs[i], Term::Const(_)) && constants < xs.len() {
+            constants += 1;
+        }
+        let made = one_of_some(w, &xs[i], at);
         proof! {
             assert(terms_of(*xs)[i as int] == term_of(xs@[i as int]));
             assert forall|f: World, s: Sees| is_here(*w, at, f, s) implies agrees(
@@ -511,6 +540,8 @@ pub(crate) fn terms(w: &Here<'_>, xs: &Vec<Term>, at: Scope<'_>) -> Result<Vec<V
         }
         i += 1;
     }
+    // Eight constants take what another term does.
+    w.budget.spend((constants as u64).saturating_add(7) / 8)?;
     Ok(out)
 }
 
