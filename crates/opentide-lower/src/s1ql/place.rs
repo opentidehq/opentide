@@ -128,6 +128,27 @@ proof fn lemma_counting(e: Env, v: Value, inner: spec_fn(int, Value) -> Fate<Val
     reveal(opentide_semantics::function::function);
 }
 
+/// An element is its value, and nothing where none is at hand.
+proof fn lemma_element_gives(w: World, name: Seq<char>, at: Scope, v: Value)
+    requires
+        v == (if at.elements.contains_key(name) {
+            at.elements[name]
+        } else {
+            Value::Missing
+        }),
+    ensures
+        gives(w, means::Term::Element(name), at, v),
+{
+    reveal(gives);
+    assert forall|here: Scope| #[trigger] alike(here, at) implies (value_of_term(
+        w,
+        means::Term::Element(name),
+        here,
+    ) matches Ok(u) && u == v) by {
+        reveal(value_of_term);
+    }
+}
+
 /// The call of it, as it is written, is read as it.
 proof fn lemma_counting_made(of: Term, first: Term, second: Term, r: Term)
     requires
@@ -393,7 +414,40 @@ impl Lower<'_, '_> {
         r
     }
 
-    /// A time as the number SentinelOne has for it, where a value is computed with.
+    /// A column that a command of a hunt made.
+    #[verus_spec(r => ensures self.gives(r, |q: Asked| meaning::read_column(q, name@)))]
+    pub fn column(&self, name: &str, at: ByteSpan) -> Term {
+        let written = Term::field(name, None);
+        proof_decl! { let ghost made = written; }
+        let r = term(self.s, written, at);
+        proof! {
+            assert forall|q: Asked, w: World, here: Scope| #[trigger] self.fits(q, w, here) implies worth(w, r, here, meaning::read_column(q, name@)) by {
+                assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies gives(w, x, here, meaning::read_column(q, name@)) by {
+                    assert(says_term(made.formal(), x));
+                    lemma_plain_gives(w, x, here, meaning::read_column(q, name@));
+                }
+            }
+        }
+        r
+    }
+
+    /// What the function of one element has at hand under a name.
+    #[verus_spec(r => ensures self.gives(r, |q: Asked| meaning::element(q, name@)))]
+    pub fn element(&self, name: &str, at: ByteSpan) -> Term {
+        let written = Term::element(name);
+        proof_decl! { let ghost made = written; }
+        let r = term(self.s, written, at);
+        proof! {
+            assert forall|q: Asked, w: World, here: Scope| #[trigger] self.fits(q, w, here) implies worth(w, r, here, meaning::element(q, name@)) by {
+                assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies gives(w, x, here, meaning::element(q, name@)) by {
+                    assert(says_term(made.formal(), x));
+                    lemma_element_gives(w, name@, here, meaning::element(q, name@));
+                }
+            }
+        }
+        r
+    }
+
     #[verus_spec(r =>
         ensures
             forall|w: World, here: Scope, v: Value| #[trigger] worth(w, of, here, v) ==> worth(w, r, here, meaning::computed(w.env, kind, v)),

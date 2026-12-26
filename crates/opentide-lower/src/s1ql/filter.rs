@@ -256,8 +256,34 @@ impl Lower<'_, '_> {
                 self.boxed(super::place::source(self.query, at), Why::Closed, at)
             }
             Says::Other(form) => self.boxed(form_name(*form), Why::Unsupported, at),
-            Says::Column(..) | Says::Element(_) | Says::Either(..) | Says::Over(..)
-            | Says::Found(_) => self.boxed("expression", Why::Unsupported, at),
+            Says::Column(name, _) => self.column(name, at),
+            Says::Element(name) => self.element(name, at),
+            Says::Either(name, a, b) => {
+                let (x, y) = (self.value(a), self.value(b));
+                proof_decl! { let ghost (left, right) = (x, y); }
+                let out = self.either_term(name, x, y, at);
+                proof! {
+                    assert forall|q: Asked, w: World, here: Scope| #[trigger] self.fits(q, w, here) implies worth(w, out, here, meaning::made(q, *of)) by {
+                        assert(worth(w, left, here, meaning::value(q, **a)));
+                        assert(worth(w, right, here, meaning::value(q, **b)));
+                    }
+                }
+                out
+            }
+            Says::Found(n) => {
+                if *n < self.found.len() {
+                    let r = self.found[*n].again();
+                    proof! {
+                        assert forall|q: Asked, w: World, here: Scope| #[trigger] self.fits(q, w, here) implies worth(w, r, here, meaning::made(q, *of)) by {
+                            assert(worth(w, self.found@[*n as int], here, q.found[*n as int]));
+                        }
+                    }
+                    r
+                } else {
+                    self.constant(Constant::Missing, at)
+                }
+            }
+            Says::Over(..) => self.boxed("expression", Why::Unsupported, at),
             // A condition, which `kept` does not ask for.
             Says::All(_) | Says::Not(_) | Says::Compare(..) | Says::Pattern(_) => {
                 self.constant(Constant::Missing, at)
@@ -733,14 +759,18 @@ impl Lower<'_, '_> {
         ensures
             self.gives(r.term, |q: Asked| meaning::kept(q, *of)),
             r.kind == meaning::kind_of(*of),
-            r.own == (of.says is Field),
+            forall|v: Value| #[trigger] r.of(v) == meaning::subject(*of, v),
         decreases *of, 5nat,
     )]
     fn subject(&self, of: &Part) -> Subject {
         Subject {
             term: self.kept(of),
             kind: kind_of(of),
-            own: matches!(of.says, Says::Field(_)),
+            own: match &of.says {
+                Says::Field(_) => true,
+                Says::Column(_, is) => is.own,
+                _ => false,
+            },
         }
     }
 }

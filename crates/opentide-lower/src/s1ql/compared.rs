@@ -832,6 +832,10 @@ impl Lower<'_, '_> {
                 r
             }
             Says::Other(Form::Subquery) => self.boxed_so("subquery", Why::Unsupported, at),
+            // Only `in` compares with what a subquery found.
+            Says::Found(_) if !matches!(sign, Sign::In(_)) => {
+                self.boxed_so("subquery", Why::Unsupported, at)
+            }
             _ => {
                 let kind = kind_of(with);
                 let other_side = value.again();
