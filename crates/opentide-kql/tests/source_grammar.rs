@@ -104,7 +104,6 @@ fn a_hint_and_a_bracketed_column_are_options() {
             "T | scan with_match_id=['m'] with (step a: b;)",
             "T | mv-expand hint.shufflekey=['a b'] a",
             "T | parse-kv a as (b:int) with (quote=['x'])",
-            // After a value the lexer cuts a bracketed name in three.
             "T | where step ['a'] == 1 | join hint.shufflekey=['a b'] U on ['a b']",
         ],
         true,

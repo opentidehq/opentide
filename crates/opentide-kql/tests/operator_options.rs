@@ -179,11 +179,36 @@ const CASES: &[(&str, &str)] = &[
         "T | make-graph A --> A | graph-mark-components with_component_id=['c d'] | graph-to-table nodes | project ['c d']",
         "",
     ),
+    ("T | mv-expand with_itemindex=['i j'] d", ""),
+    ("T | union withsource=['s t'] T", ""),
+    ("T | union with_source=['s t'] T", ""),
+    ("T | serialize with_step_name=['s t']", ""),
+    ("T | make-graph A --> A with_node_id=['n d']", ""),
+    (
+        "T | make-graph A --> A | graph-to-table nodes with_node_id=['n d']",
+        "",
+    ),
+    (
+        "T | make-graph A --> A | graph-to-table edges with_source_id=['s d'] with_target_id=['t d']",
+        "",
+    ),
     ("T | partition hint.strategy=['native'] by A (take 1)", ""),
     ("externaldata (a:int)['x'] with (format=['csv'])", ""),
     (
         "T | join kind=['inner'] (T) on A",
-        "`['inner']` is not a value of `join kind`",
+        "`['inner']` is a column, and `kind` takes none",
+    ),
+    (
+        "T | render barchart kind=['stacked']",
+        "`['stacked']` is a column, and `kind` takes none",
+    ),
+    (
+        "T | search kind=['case_sensitive'] 'x'",
+        "KQL syntax error: expected `default`",
+    ),
+    (
+        "T | search isfuzzy=['true'] 'x'",
+        "`['true']` is a column, and `isfuzzy` takes none",
     ),
     (
         "T | join isfuzzy=['true'] (T) on A",

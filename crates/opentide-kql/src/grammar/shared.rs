@@ -258,7 +258,8 @@ pub open spec fn ident(t: Seq<Tok>, i: int) -> Option<int> {
 }
 
 // ---- Options
-/// The options that name a column, where a word that Kusto keeps is no value.
+/// The options where a word that Kusto keeps is no value. Kusto refuses one for
+/// every option: an open difference (#5513).
 pub open spec fn naming(word: Seq<char>) -> bool {
     word == "with_itemindex"@ || word == "with_node_id"@ || word == "with_source"@ || word
         == "with_source_id"@ || word == "with_target_id"@ || word == "withsource"@

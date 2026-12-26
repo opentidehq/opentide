@@ -164,18 +164,20 @@ pub(super) fn check(
             render_property(green, start, name, &query, out);
         } else if let Some(op) = operator_name(parent.kind()) {
             option(green, start, name, op, &query, out);
-        } else if !unchecked(node, &parent) {
+        } else if !unchecked(node, &parent, name.1) {
             word_in_brackets(green, start, name.1, &query, out);
         }
     }
 }
 
-/// Whether `node` is an option of `parent` whose value Kusto takes whatever it
-/// is: one of `partition`'s, or of `externaldata`'s `with` list.
+/// Whether `name`, the option `node` of `parent`, needs no check of its value:
+/// Kusto takes any for `partition`'s and those of `externaldata`'s `with` list,
+/// and the parser reports a wrong `kind` of `search`.
 // unproved(vendor): which options are left unchecked is Kusto's to say; the
 // cases of tests/operator_options.rs have its verdicts
-fn unchecked(node: &SyntaxNode, parent: &SyntaxNode) -> bool {
+fn unchecked(node: &SyntaxNode, parent: &SyntaxNode, name: &str) -> bool {
     parent.kind() == K::PARTITION_OPERATOR
+        || parent.kind() == K::SEARCH_OPERATOR && name == "kind"
         || parent.kind() == K::EXTERNALDATA_EXPRESSION
             && (parent.green().children().take(node.index()))
                 .any(|c| <Lang as rowan::Language>::kind_from_raw(c.kind()) == K::WITH_KW)
@@ -254,33 +256,34 @@ fn option(
         out.push(named(what, text, names, query.range(range)));
         return;
     }
-    let found = out.len();
+    if word_in_brackets(green, start, text, query, out) {
+        return;
+    }
     if let (Some(row), Some(value)) = (row, child_node(green, start, |k| k == K::OPTION_VALUE)) {
         check_value(row, op, value, query, out);
-    }
-    if out.len() == found {
-        word_in_brackets(green, start, text, query, out);
     }
 }
 
 /// An error for a value in brackets where the option `name` does not name a
-/// column (`getschema kind=['csl']`): Kusto reads a column there, and finds
-/// none of that name (KS142).
-// unproved(vendor): which options name a column is Kusto's to say; the cases
-// of tests/operator_options.rs have its verdicts
+/// column (`getschema kind=['csl']`), and whether there is one. Kusto reads a
+/// column there, and refuses the query when the table has none of that name
+/// (KS142). Where it has one, the option still means nothing by it.
+// unproved(vendor): which options name a column is Kusto's to say; each has a
+// case in tests/operator_options.rs
 fn word_in_brackets(
     green: &GreenNodeData,
     start: TextSize,
     name: &str,
     query: &Query<'_>,
     out: &mut Vec<Diagnostic>,
-) {
+) -> bool {
     let Some((value, range)) = child_node(green, start, |k| k == K::OPTION_VALUE) else {
-        return;
+        return false;
     };
     let bracketed = first_token(value, range.start())
         .is_some_and(|(kind, ..)| matches!(kind, K::QUOTED_IDENT | K::L_BRACKET));
-    if bracketed && !COLUMNS.contains(&name) {
+    let wrong = bracketed && !COLUMNS.contains(&name);
+    if wrong {
         out.push(Diagnostic::error(
             codes::KQL_PARSE_ERROR,
             format!(
@@ -290,6 +293,7 @@ fn word_in_brackets(
             query.range(range),
         ));
     }
+    wrong
 }
 
 /// An error that `text` is not one of `candidates`: a case error when one
