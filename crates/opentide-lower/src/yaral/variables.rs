@@ -120,15 +120,13 @@ impl Lowering<'_, '_> {
     /// that it reads.
     ///
     /// One that reads variables alone could be said of each input that has them.
-    /// It is said of one that has to be there. Where each may be absent it is
-    /// said of all, once no other condition is left.
+    /// It is said of one that has to be there, or else of each.
     // unproved(pending #5246)
     fn steps(&self, sides: &[Side], conditions: usize) -> Vec<Step> {
         let mut held: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
         let mut steps = Vec::new();
         let mut done = vec![false; conditions];
         let mut said: BTreeSet<(usize, usize)> = BTreeSet::new();
-        let mut last = false;
         loop {
             let mut progress = false;
             for (n, side) in sides.iter().enumerate() {
@@ -154,7 +152,7 @@ impl Lowering<'_, '_> {
                         *done = true;
                     }
                     progress = true;
-                } else if last {
+                } else {
                     for input in on {
                         if !said.insert((side.condition, input)) {
                             continue;
@@ -172,10 +170,9 @@ impl Lowering<'_, '_> {
                     }
                 }
             }
-            if !progress && last {
+            if !progress {
                 return steps;
             }
-            last = !progress;
         }
     }
 
