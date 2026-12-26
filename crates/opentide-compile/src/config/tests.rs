@@ -392,6 +392,7 @@ fn resolved(text: &str) -> Resolved {
         tree: opentide_schema::configuration::toml::parse(text).unwrap(),
         parsed: 1,
         exclusions: std::sync::Arc::default(),
+        lint_layers: std::sync::Arc::default(),
         sysdig_rule_sources: std::sync::Arc::default(),
     }
 }

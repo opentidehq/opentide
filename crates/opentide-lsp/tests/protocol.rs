@@ -909,7 +909,7 @@ fn defender_output_findings_have_quick_fixes() {
     );
     let unprojected = find("microsoft_defender_unprojected_output");
     // A note: it never fails `lint --strict`.
-    assert_eq!(unprojected["severity"], 3, "{unprojected}");
+    assert_eq!(unprojected["severity"], 4, "{unprojected}");
     assert_eq!(
         unprojected["range"]["start"],
         json!({ "line": 5, "character": 8 })
@@ -1267,7 +1267,7 @@ fn lint_s_file_name_and_metadata_findings_are_published() {
     );
     // No author, no organisation: lint's `info`.
     let metadata = found("metadata_recommended");
-    assert_eq!(metadata["severity"], 3, "{metadata}");
+    assert_eq!(metadata["severity"], 4, "{metadata}");
     let actions = lsp.request(
         "textDocument/codeAction",
         json!({ "textDocument": { "uri": uri },
@@ -1326,7 +1326,7 @@ fn lint_s_file_name_and_metadata_findings_are_published() {
 /// not a warning), at the top of the file; `[recommended] enabled = false` leaves
 /// it out, and a rule with both fields has none.
 #[test]
-fn a_missing_recommended_field_is_information() {
+fn a_missing_recommended_field_is_a_hint() {
     let scratch = workspace("recommended-field", true);
     let root = &scratch.0;
     let path = root.join("objects/rules/rule-1.0.yaml");
@@ -1344,7 +1344,7 @@ fn a_missing_recommended_field_is_information() {
         .filter(|d| d["code"] == "recommended_field_missing")
         .collect();
     assert_eq!(found.len(), 1, "{published:#?}");
-    assert_eq!(found[0]["severity"], 3, "{}", found[0]);
+    assert_eq!(found[0]["severity"], 4, "{}", found[0]);
     assert_eq!(found[0]["range"]["start"]["line"], 0, "{}", found[0]);
     assert!(
         found[0]["message"]
@@ -1584,6 +1584,111 @@ fn a_workspace_pull_with_nothing_changed_is_answered_from_the_last_report() {
     );
     pull(&mut lsp, json!([]));
     assert_eq!(hits(&mut lsp), 3);
+}
+
+/// The level of a rule's lint can follow its objective, another file: an edit
+/// of the objective's priority changes what the next pull says of the closed
+/// rule, for a client that watches files and one that does not.
+#[test]
+fn a_workspace_pull_follows_a_level_that_reads_the_objective() {
+    let scratch = workspace("pull-objective-priority", true);
+    let root = &scratch.0;
+    let rule = fixture(RULE).replace("SecurityEvent\n", "search \"powershell\"\n");
+    std::fs::write(root.join("objects/rules/rule-1.0.yaml"), rule).unwrap();
+    std::fs::create_dir_all(root.join(".opentide/configurations")).unwrap();
+    std::fs::write(
+        root.join(".opentide/configurations/lint.toml"),
+        "[codes]\nkql_unscoped_search = \"info\"\n\n[[overrides]]\nname = \"urgent\"\n\
+         conditions = { objective_priority = [\"High\"] }\n\
+         codes = { kql_unscoped_search = \"error\" }\n",
+    )
+    .unwrap();
+    let uri = file_uri(&root.join("objects/objectives/objective-1.0.yaml"));
+    let objective = fixture(OBJECTIVE);
+    let lower = objective.replace("priority: High", "priority: Low");
+    assert_ne!(objective, lower);
+    for watches in [true, false] {
+        let mut workspace = json!({ "diagnostics": { "refreshSupport": true } });
+        if watches {
+            workspace["didChangeWatchedFiles"] = json!({ "dynamicRegistration": true });
+        }
+        let capabilities = json!({
+            "textDocument": { "diagnostic": { "dynamicRegistration": false } },
+            "workspace": workspace
+        });
+        let (mut lsp, _) =
+            start(json!({ "capabilities": capabilities, "rootUri": file_uri(root) }));
+        open(&mut lsp, &uri, "opentide-yaml", &objective);
+        let severity = |lsp: &mut Lsp| {
+            let report = lsp.request("workspace/diagnostic", json!({ "previousResultIds": [] }));
+            let items = report["result"]["items"].as_array().unwrap().clone();
+            items
+                .iter()
+                .filter(|item| item["uri"].as_str().unwrap().ends_with("rule-1.0.yaml"))
+                .flat_map(|item| item["items"].as_array().unwrap())
+                .find(|found| found["code"] == "kql_unscoped_search")
+                .unwrap_or_else(|| panic!("{report}"))["severity"]
+                .clone()
+        };
+        assert_eq!(severity(&mut lsp), 1, "watches: {watches}");
+        lsp.notify(
+            "textDocument/didChange",
+            json!({ "textDocument": { "uri": uri, "version": 2 },
+                    "contentChanges": [{ "text": lower }] }),
+        );
+        assert_eq!(severity(&mut lsp), 4, "watches: {watches}");
+    }
+}
+
+/// A query file has the levels of its workspace's `lint.toml`.
+#[test]
+fn an_open_query_has_the_levels_of_lint_toml() {
+    let scratch = workspace("query-levels", true);
+    let root = &scratch.0;
+    let settings = root.join(".opentide/configurations/lint.toml");
+    std::fs::create_dir_all(settings.parent().unwrap()).unwrap();
+    let query = "search \"powershell\"\n| where TimeGenerated > ago(1h)\n";
+    for (level, severity) in [("error", Some(1)), ("advisory", Some(3)), ("off", None)] {
+        std::fs::write(
+            &settings,
+            format!("[codes]\nkql_unscoped_search = \"{level}\"\n"),
+        )
+        .unwrap();
+        let uri = file_uri(&root.join("queries/hunt.kql"));
+        let (mut lsp, _) = start(json!({ "capabilities": {}, "rootUri": file_uri(root) }));
+        open(&mut lsp, &uri, "kql", query);
+        let published = published_for(&mut lsp, &uri);
+        let found = published
+            .iter()
+            .find(|found| found["code"] == "kql_unscoped_search")
+            .and_then(|found| found["severity"].as_i64());
+        assert_eq!(found, severity, "{level}: {published:#?}");
+    }
+}
+
+/// `opentide/analyze` of a Tide text whose file is in no object folder of the
+/// workspace reports the engine's findings alone: `validate` checks no such
+/// file. Without a workspace the text is one object's workspace of its own.
+#[test]
+fn analyze_of_a_file_beside_the_objects_checks_no_reference() {
+    let scratch = workspace("analyze-beside", false);
+    let beside = file_uri(&scratch.0.join("notes/rule.yaml"));
+    for (root, uri, checked) in [
+        (json!(file_uri(&scratch.0)), beside.as_str(), false),
+        (Value::Null, "untitled:rule.yaml", true),
+    ] {
+        let (mut lsp, _) = start(json!({ "capabilities": {}, "rootUri": root }));
+        let answer = lsp.request(
+            "opentide/analyze",
+            json!({ "language": "opentide-yaml", "text": fixture(RULE), "uri": uri }),
+        );
+        let codes = codes_of(answer["result"]["diagnostics"].as_array().unwrap());
+        assert_eq!(
+            codes.contains(&"invalid_ref".to_owned()),
+            checked,
+            "{codes:?}"
+        );
+    }
 }
 
 /// The codes of the diagnostics a workspace pull reports for the closed rule.
@@ -5472,7 +5577,7 @@ fn elastic_tenants_changes_reach_an_open_elastic_rule_under_the_engine_cache() {
     );
     let undeclared = esql_unavailable(&mut lsp, &rule_uri);
     assert_eq!(undeclared.len(), 1, "{undeclared:?}");
-    assert_eq!(undeclared[0].0, 3, "information: {undeclared:?}");
+    assert_eq!(undeclared[0].0, 4, "hint: {undeclared:?}");
     assert!(
         !undeclared[0].1.contains("Elasticsearch 8.19 rejects it"),
         "{undeclared:?}"

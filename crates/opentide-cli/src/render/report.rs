@@ -295,6 +295,7 @@ pub fn own_path(diagnostic: &Diagnostic) -> Option<String> {
 /// finding carries that is not there. `automationDetails.id` is
 /// `opentide/<command>/`, so code scanning keeps `validate` and `lint` apart.
 /// A finding about one object names its UUID as a logical location.
+// unproved(pending #5285)
 pub fn sarif_report(
     diagnostics: &[Diagnostic],
     command: &str,
@@ -335,19 +336,7 @@ pub fn sarif_report(
             physical.push(("region", region));
         }
         let mut location = vec![("physicalLocation", Json::object(physical))];
-        if let Some(uuid) = diagnostic
-            .object_uuid
-            .as_ref()
-            .filter(|uuid| !uuid.is_empty())
-        {
-            location.push((
-                "logicalLocations",
-                Json::Array(vec![Json::object([
-                    ("name", Json::str(uuid)),
-                    ("kind", Json::str("object")),
-                ])]),
-            ));
-        }
+        location.extend(logical_locations(diagnostic).map(|at| ("logicalLocations", at)));
         let mut text = diagnostic.message.clone();
         if let Some(help) = diagnostic.help.as_ref().filter(|help| !help.is_empty()) {
             text.push_str(&format!("\nhelp: {help}"));
@@ -358,7 +347,7 @@ pub fn sarif_report(
                 "ruleIndex",
                 int(index.get(diagnostic.code.as_str()).copied().unwrap_or(0)),
             ),
-            ("level", Json::str(diagnostic.severity.as_str())),
+            ("level", Json::str(sarif_level(diagnostic.severity))),
             ("message", Json::object([("text", Json::str(text))])),
             ("locations", Json::Array(vec![Json::object(location)])),
             (
@@ -371,6 +360,11 @@ pub fn sarif_report(
         ];
         if let Some(fixes) = sarif_fixes(diagnostic, &path) {
             result.push(("fixes", fixes));
+        }
+        if diagnostic.severity == Severity::Advisory {
+            // SARIF has no such level: the property tells it from a note.
+            let level = Json::str(diagnostic.severity.as_str());
+            result.push(("properties", Json::object([("opentide.level", level)])));
         }
         results.push(Json::object(result));
     }
@@ -404,11 +398,34 @@ pub fn sarif_report(
     ])
 }
 
+/// The object a finding is on, by its UUID.
+// unproved(pending #5285)
+fn logical_locations(diagnostic: &Diagnostic) -> Option<Json> {
+    let uuid = diagnostic.object_uuid.as_ref()?;
+    (!uuid.is_empty()).then(|| {
+        Json::Array(vec![Json::object([
+            ("name", Json::str(uuid)),
+            ("kind", Json::str("object")),
+        ])])
+    })
+}
+
+/// SARIF's level of a severity: an advisory is a `note`.
+// unproved(pending #5285)
+const fn sarif_level(severity: Severity) -> &'static str {
+    match severity {
+        Severity::Error => "error",
+        Severity::Warning => "warning",
+        Severity::Advisory | Severity::Note => "note",
+    }
+}
+
 /// GitLab Code Quality severities: `info`, `minor`, `major`.
+// unproved(pending #5285)
 pub fn codequality_severity(severity: Severity) -> &'static str {
     match severity {
         Severity::Error => "major",
-        Severity::Warning => "minor",
+        Severity::Warning | Severity::Advisory => "minor",
         Severity::Note => "info",
     }
 }

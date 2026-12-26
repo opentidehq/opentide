@@ -15,7 +15,7 @@ exit: 2
   "exit_code": 2,
   "failure": {
     "argument": null,
-    "code": "command_failed",
+    "code": "lint_unknown_code",
     "crash_log": null,
     "message": "lint.toml [queries.codes]: unknown code \"kql_unknown_tabel\". Did you mean \"kql_unknown_table\"?",
     "suggestion": null
@@ -27,6 +27,7 @@ exit: 2
   "ok": false,
   "path": "<WS>",
   "schema_version": 1,
+  "skipped": [],
   "status": "failed",
   "summary": {}
 }

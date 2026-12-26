@@ -1,0 +1,5 @@
+# expect: lint_invalid_value
+[[overrides]]
+name = "never"
+conditions = { paths = ["./objects/**"] }
+codes = { tests = "off" }

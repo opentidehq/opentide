@@ -1,0 +1,69 @@
+# A setting on a replaced code counts for the new one, in the old code's language or platform.
+[config.codes]
+eql_maxspan_window = "off"
+eql_maxspan_lookback = "error"
+microsoft_defender_no_entities = "off"
+splunk_coverage_gap = "info"
+
+[[config.overrides]]
+name = "both"
+conditions = { platforms = ["splunk"] }
+codes = { schedule_gap = "advisory", splunk_coverage_gap = "error" }
+
+[rules.severe]
+kinds = "rule"
+paths = "objects/rules/[SEN]Root.yaml"
+blocks = [
+  { platforms = "sentinel", severity = "High", status = "PRODUCTION", tenants = ["soc"], flags = [], uses = [] },
+  { platforms = "splunk", severity = "High", status = "PRODUCTION", tenants = ["soc"], flags = [], uses = [] },
+]
+
+[rules.other]
+kinds = "rule"
+paths = "objects/rules/SRoot.yaml"
+blocks = [{ platforms = "sentinel", severity = "High", status = "DEVELOPMENT", tenants = ["soc"], flags = [], uses = [] }]
+
+[rules.defender]
+kinds = "rule"
+paths = "objects/rules/defender.yaml"
+blocks = [{ platforms = "microsoft_defender", severity = "High", status = "PRODUCTION", tenants = ["soc"], flags = [], uses = [] }]
+
+[[case]]
+name = "of several old codes, the most severe level"
+rule = "severe"
+code = "schedule_gap"
+platform = "sentinel"
+language = "eql"
+expect = { level = "error", from = "[codes] eql_maxspan_lookback", allow = true }
+
+[[case]]
+name = "another language keeps the default"
+rule = "severe"
+code = "schedule_gap"
+platform = "sentinel"
+language = "kql"
+expect = { level = "warning", from = "default", allow = true }
+
+[[case]]
+name = "in one table, the new code wins"
+rule = "severe"
+code = "schedule_gap"
+platform = "splunk"
+language = "spl"
+expect = { level = "advisory", from = "override both", allow = true }
+
+[[case]]
+name = "an old code reaches its own platform"
+rule = "defender"
+code = "entities_missing"
+platform = "microsoft_defender"
+language = "kql"
+expect = { level = "off", from = "[codes] microsoft_defender_no_entities", allow = true }
+
+[[case]]
+name = "and no other"
+rule = "severe"
+code = "entities_missing"
+platform = "sentinel"
+language = "kql"
+expect = { level = "advisory", from = "default", allow = true }

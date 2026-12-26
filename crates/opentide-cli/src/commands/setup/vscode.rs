@@ -1035,7 +1035,7 @@ mod tests {
         ];
         for (files, reason) in [
             (other, "Missing core threat template for snippets"),
-            (bad_lint, "unknown check(s)"),
+            (bad_lint, "unknown table \\\"nonsense\\\""),
         ] {
             let mut done = None;
             let log = crate::commands::skills::tests::logged(false, || {

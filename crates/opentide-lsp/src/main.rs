@@ -131,6 +131,7 @@ fn detect_language(path: &Path, override_lang: Option<&str>) -> Result<LanguageI
         .with_context(|| format!("cannot detect language from extension {ext:?}; pass --language"))
 }
 
+// unproved(pending #5284)
 fn cmd_analyze(
     file: &Path,
     language: Option<&str>,
@@ -194,7 +195,7 @@ fn cmd_analyze(
         (LanguageId::TideYaml, Some(workspace)) => {
             server::validate_file(workspace, file, &text, &analysis)
         }
-        _ => analysis,
+        _ => server::query_findings(server::workspace_root(file).as_deref(), &analysis),
     };
     println!("{}", serde_json::to_string_pretty(&diagnostics)?);
     Ok(())

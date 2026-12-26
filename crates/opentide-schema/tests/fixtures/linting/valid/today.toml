@@ -1,0 +1,11 @@
+# A file written before this spec keeps its meaning.
+[filenames]
+style = "name"
+
+[metadata]
+required = ["author"]
+severity = "error"
+
+[queries.codes]
+kql_unknown_table = "error"
+kql_wildcard_table = "off"

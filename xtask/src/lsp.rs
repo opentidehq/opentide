@@ -36,6 +36,7 @@ use crate::corpus::faults::{self, Kind};
 use crate::corpus::generate;
 use anyhow::{Context, Result, bail};
 use clap::{Subcommand, ValueEnum};
+use opentide_schema::configuration::lints::CATALOGUE;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -231,7 +232,7 @@ fn validate(dir: &Path, files: &[PathBuf]) -> Result<ByFile> {
         workspace.configuration().resolved.get("lint"),
     ) {
         for file in files {
-            let found = workspace.lint_file(&config, file);
+            let found = workspace.lint_file(&config, file, None);
             for finding in found {
                 let file = finding.diagnostic.file_path.clone().unwrap_or(file.clone());
                 by_file.entry(file).or_default().push(finding.diagnostic);
@@ -269,6 +270,7 @@ fn expected(text: &str, finding: &opentide_workspace::Diagnostic) -> Key {
     let severity = match finding.severity {
         opentide_workspace::Severity::Error => "error",
         opentide_workspace::Severity::Warning => "warning",
+        opentide_workspace::Severity::Info => "hint",
         _ => "information",
     };
     let range = match finding.line.filter(|line| *line > 0) {
@@ -337,6 +339,8 @@ fn lsp_shape(d: &opentide_core::Diagnostic) -> Value {
     let severity = match d.severity {
         opentide_core::Severity::Error => 1,
         opentide_core::Severity::Warning => 2,
+        // A lint's note is a Hint (specs/linting.md, "Levels").
+        opentide_core::Severity::Information if CATALOGUE.lint(&d.code).is_some() => 4,
         opentide_core::Severity::Information => 3,
         opentide_core::Severity::Hint => 4,
     };
@@ -574,6 +578,38 @@ mod tests {
         let mut placeless = opentide_workspace::Diagnostic::warning("nested_object_file", "x");
         placeless.line = None;
         assert_eq!(expected("a\n", &placeless).2, (0, 0));
+    }
+
+    /// The severities the editor shows, as this check expects them: a note is a
+    /// Hint, an advisory an Information, and what the engine calls an
+    /// Information is one unless it is a lint.
+    #[test]
+    fn each_level_has_the_severity_the_editor_shows() {
+        use opentide_core::{Diagnostic, Position, Range, Severity};
+        use opentide_workspace::Severity as Level;
+        for (level, severity) in [
+            (Level::Error, "error"),
+            (Level::Warning, "warning"),
+            (Level::Advisory, "information"),
+            (Level::Info, "hint"),
+        ] {
+            let finding = opentide_workspace::Diagnostic::new("vocab_unknown", level, "x");
+            assert_eq!(expected("a\n", &finding).1, severity);
+        }
+        for (code, severity, shown) in [
+            ("kql_unscoped_search", Severity::Error, 1),
+            ("kql_unscoped_search", Severity::Warning, 2),
+            ("kql_unscoped_search", Severity::Information, 4),
+            ("not_a_lint", Severity::Information, 3),
+            ("not_a_lint", Severity::Hint, 4),
+        ] {
+            let start = Position::new(0, 0);
+            let found = Diagnostic {
+                severity,
+                ..Diagnostic::error(code, "x", Range::new(start, start))
+            };
+            assert_eq!(lsp_shape(&found)["severity"], shown, "{code} {severity:?}");
+        }
     }
 
     /// A server that published the engine's platform-block analysis is

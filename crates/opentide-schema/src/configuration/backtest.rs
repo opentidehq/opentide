@@ -35,6 +35,7 @@ use regex::Regex;
 use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 use serde::Serialize;
 
+use super::conditions::merge_by_name;
 use super::errors::{ModelError, describe_error, model_errors};
 use super::types::NonNegativeInt;
 use super::{Severity, codes, repr};
@@ -211,6 +212,30 @@ pub struct Conditions {
     pub status: Option<Vec<String>>,
     /// `flags`: any one of them on the block.
     pub flags: Option<Vec<String>>,
+}
+
+impl Conditions {
+    /// The same conditions as the matcher that `lint.toml` shares reads them
+    /// ([`conditions::applies`](super::conditions::applies)).
+    // unproved(pending #5281)
+    pub fn shared(&self) -> super::conditions::Conditions {
+        let list = |values: &Option<Vec<String>>| {
+            values.as_ref().map(|values| {
+                values
+                    .iter()
+                    .map(|value| super::conditions::text(value))
+                    .collect()
+            })
+        };
+        super::conditions::Conditions {
+            platforms: list(&self.platforms),
+            tenants: list(&self.tenants),
+            severity: list(&self.severity),
+            status: list(&self.status),
+            flags: list(&self.flags),
+            ..super::conditions::Conditions::default()
+        }
+    }
 }
 
 /// One `[[overrides]]` entry.
@@ -1298,21 +1323,13 @@ fn read_layer(
     model.filter(|_| clean)
 }
 
-/// `entries` with `entry` put in: it replaces the entry of its name in
-/// place, or is appended (`specs/backtest.md`, Layers and trust).
-fn put_by_name<T>(entries: &mut Vec<T>, name: fn(&T) -> &str, entry: T) {
-    match entries.iter_mut().find(|known| name(known) == name(&entry)) {
-        Some(slot) => *slot = entry,
-        None => entries.push(entry),
-    }
-}
-
 /// Reads `layers`, the parsed `backtest.toml` documents in order (the
 /// bundled default first, then the workspace's, then a parent instance's),
 /// checks each with every code a file decides on its own, and folds the ones
 /// that hold no error. A layer's own faults never hide another's, nor its
 /// own date findings: those are read from its nodes, against `today` (UTC)
 /// and the layers' last valid `max_exception_days`.
+// unproved(pending #5281)
 pub fn read_layers(layers: &[Node<'_>], today: jiff::civil::Date) -> Read {
     let mut issues = Vec::new();
     let mut settings = Settings::default();
@@ -1328,12 +1345,12 @@ pub fn read_layers(layers: &[Node<'_>], today: jiff::civil::Date) -> Read {
         };
         settings = model.backtest.over(settings);
         budget = budget.over(model.budget.budget());
-        for entry in &model.overrides {
-            put_by_name(&mut overrides, |entry| &entry.name, entry.to_override());
-        }
-        for entry in &model.exceptions {
-            put_by_name(&mut exceptions, |entry| &entry.name, entry.to_exception());
-        }
+        // An entry replaces the one of its name in place, or is appended
+        // (`specs/backtest.md`, Layers and trust).
+        let own = model.overrides.iter().map(OverrideEntry::to_override);
+        overrides = merge_by_name(overrides, own.collect(), |entry| &entry.name);
+        let own = model.exceptions.iter().map(ExceptionEntry::to_exception);
+        exceptions = merge_by_name(exceptions, own.collect(), |entry| &entry.name);
     }
     let failed = issues.iter().any(|found| found.severity == Severity::Error);
     Read {
@@ -1451,6 +1468,33 @@ fn date_issues(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Each condition of an entry reaches the matcher that `lint.toml` shares,
+    /// under its own key.
+    #[test]
+    fn the_shared_matcher_gets_every_condition() {
+        use crate::configuration::conditions::{Conditions as Shared, text};
+        let own = |value: &str| Some(vec![value.to_owned()]);
+        let conditions = Conditions {
+            platforms: own("sentinel"),
+            tenants: own("emea"),
+            severity: own("High"),
+            status: own("PRODUCTION"),
+            flags: own("noisy"),
+        };
+        let list = |value: &str| Some(vec![text(value)]);
+        assert_eq!(
+            conditions.shared(),
+            Shared {
+                platforms: list("sentinel"),
+                tenants: list("emea"),
+                severity: list("High"),
+                status: list("PRODUCTION"),
+                flags: list("noisy"),
+                ..Shared::default()
+            }
+        );
+    }
 
     #[test]
     fn levels_are_ordered_off_info_warning_error() {

@@ -289,13 +289,15 @@ enforce = false
 # has none. A number rises only by hand, in the pull request that adds the
 # reason; `cargo xtask verify-scope --update-baseline` lowers one.
 [functions.no]
-opentide-cli = 1
+opentide-cli = 6
 opentide-connectors = 1
 opentide-esql = 20
 opentide-falco = 17
 opentide-kql = 9
 opentide-lower = 18
+opentide-schema = 6
 opentide-spl = 1
+opentide-workspace = 2
 
 # Source files of the verified crates that hold no proof and carry no
 # `//! Verus:` line, as of the day `cargo xtask verify-scope` landed (#4115):

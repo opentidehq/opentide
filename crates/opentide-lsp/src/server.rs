@@ -4,6 +4,7 @@
 
 use crate::protocol::{self, Direct};
 use crate::session::Session;
+use opentide_workspace::lint::Levels;
 use serde_json::{Value, json};
 use std::io::{BufRead, Result, Write};
 use std::path::{Path, PathBuf};
@@ -354,6 +355,7 @@ pub fn host_info() -> Value {
 /// mark): the object checks the server reports for an open document, then
 /// the engine's `analysis` of the text, a fault both find once. A
 /// configuration that does not resolve stops the checks: the analysis alone.
+// unproved(pending #5284)
 pub fn validate_file(
     root: &Path,
     file: &Path,
@@ -369,7 +371,9 @@ pub fn validate_file(
         0,
         0,
     );
-    crate::checks::object_diagnostics(text, found.get(&checks.resolve(&file)), analysis)
+    let file = checks.resolve(&file);
+    let levels = checks.levels(Some(std::slice::from_ref(&file)));
+    crate::checks::object_diagnostics(text, found.get(&file), analysis, &levels, Some(&file))
 }
 
 /// What `validate` reports on the Tide object `text` of `file`, a file no
@@ -378,6 +382,7 @@ pub fn validate_file(
 /// checks a document outside every root, so a reference to an object it
 /// does not hold is `invalid_ref`. The engine's `analysis` of the text
 /// follows, as in [`validate_file`].
+// unproved(pending #5284)
 pub fn validate_standalone(
     file: &Path,
     text: &str,
@@ -388,11 +393,34 @@ pub fn validate_standalone(
     let mut buffers = crate::checks::Buffers::default();
     let Some(placed) = checks.standalone_path(&root, &buffers, &file.display().to_string(), text)
     else {
-        return analysis.to_vec();
+        return crate::checks::at_levels(analysis, &Levels::default(), None);
     };
     buffers.files.insert(placed.clone(), text.to_string());
     let found = checks.findings(&root, buffers, vec![placed.clone()], 0, 0);
-    crate::checks::object_diagnostics(text, found.get(&checks.resolve(&placed)), analysis)
+    let file = checks.resolve(&placed);
+    crate::checks::object_diagnostics(
+        text,
+        found.get(&file),
+        analysis,
+        &Levels::default(),
+        Some(&file),
+    )
+}
+
+/// The engine's `analysis` of a query that is in no object, each lint at the
+/// level the `lint.toml` of the workspace at `root` gives its code, or the
+/// catalogue's outside a workspace.
+// unproved(pending #5284)
+pub fn query_findings(
+    root: Option<&Path>,
+    analysis: &[opentide_core::Diagnostic],
+) -> Vec<opentide_core::Diagnostic> {
+    let mut checks = crate::checks::RootChecks::default();
+    let levels = root
+        .and_then(|root| checks.workspace(root, crate::checks::Buffers::default()))
+        .map(Levels::of_configuration)
+        .unwrap_or_default();
+    crate::checks::at_levels(analysis, &levels, None)
 }
 
 /// What `opentide validate` reports on every object of the workspace at
@@ -402,23 +430,31 @@ pub fn validate_standalone(
 pub struct ObjectFindings {
     checks: crate::checks::RootChecks,
     found: crate::checks::Findings,
+    levels: Levels,
 }
 
 impl ObjectFindings {
     /// Load the workspace at `root` and validate it. A configuration that
     /// does not resolve gives no finding (`validate` stops there).
+    // unproved(pending #5284)
     pub fn validate(root: &Path) -> Self {
         let mut checks = crate::checks::RootChecks::default();
         let found = checks.all_findings(root, crate::checks::Buffers::default(), 0, 0);
         // A host keeps this for as long as it checks files: what the load
         // read of the disk is not kept with it.
+        let levels = checks.levels(None);
         checks.disk().forget();
-        Self { checks, found }
+        Self {
+            checks,
+            found,
+            levels,
+        }
     }
 
     /// The findings on `file`, placed in `text` (its text, without a
     /// byte-order mark), then the engine's `analysis` of it, a fault both
     /// find once.
+    // unproved(pending #5284)
     pub fn for_file(
         &self,
         file: &Path,
@@ -430,7 +466,7 @@ impl ObjectFindings {
         // Where the path leads is asked again for the next file, not kept.
         self.checks.disk().forget();
         let found = self.found.get(&resolved);
-        crate::checks::object_diagnostics(text, found, analysis)
+        crate::checks::object_diagnostics(text, found, analysis, &self.levels, Some(&resolved))
     }
 }
 

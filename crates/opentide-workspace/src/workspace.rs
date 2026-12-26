@@ -2191,7 +2191,7 @@ mod tests {
         assert!(done.identity_changed && done.renamed.is_none(), "{done:?}");
 
         let run = |ws: &Workspace| {
-            let _ = ws.editor_lint(None);
+            let _ = ws.editor_lint(None, None);
             let _ = ws.has_duplicate_ids();
             format!("{:?}", ws.validate_vocabularies())
         };
@@ -2436,7 +2436,7 @@ mod tests {
             .map(|issue| format!("{} {:?} {}", issue.code, issue.file_path, issue.message))
             .collect();
         let linted = ws
-            .editor_lint(Some(&[PathBuf::from(path)]))
+            .editor_lint(Some(&[PathBuf::from(path)]), None)
             .iter()
             .map(|finding| {
                 format!(
@@ -2556,7 +2556,7 @@ mod tests {
             .unwrap()
         };
         let names = |ws: &Workspace| -> Vec<String> {
-            ws.editor_lint(Some(&[PathBuf::from(b)]))
+            ws.editor_lint(Some(&[PathBuf::from(b)]), None)
                 .iter()
                 .map(|finding| {
                     format!(
@@ -2942,18 +2942,19 @@ mod tests {
             selection: Some(&selection),
             ..ValidateOptions::default()
         });
-        let findings = ws.editor_lint(Some(std::slice::from_ref(&file)));
+        let findings = ws.editor_lint(Some(std::slice::from_ref(&file)), None);
         assert!(!findings.is_empty(), "no finding to place");
         // Each key after the first: lint goes over the files up to the edited
         // one (is it one of them), then over all (which are reported on). Any
         // other file is looked up, not looked for among them all, which was
         // 1 ms of a key at 5,000 objects (#5197).
         let first = CALLS.get();
-        let again = ws.editor_lint(Some(std::slice::from_ref(&file)));
+        let again = ws.editor_lint(Some(std::slice::from_ref(&file)), None);
         assert_eq!(again.len(), findings.len());
         let linted = CALLS.get() - first;
         let walks = EDITED + 1 + RULES;
-        assert!(linted <= walks + 4, "{linted} comparisons by lint");
+        // The edited file's own are a handful, whatever the number of rules.
+        assert!(linted <= walks + 5, "{linted} comparisons by lint");
         let first = CALLS.get();
         let held = ws.held(&HashSet::from([file.clone()]));
         assert_eq!(held, std::slice::from_ref(&file));
@@ -3068,5 +3069,40 @@ mod tests {
             !done.identity_changed && done.crossed == Crossed::Nothing,
             "{done:?}"
         );
+    }
+
+    /// Without a lint run no file name was judged: a change of name reaches no
+    /// file where `lint.toml` turns the file names off, and cannot be told where
+    /// it does not.
+    #[test]
+    fn a_change_of_name_reaches_no_file_name_that_is_not_checked() {
+        for (lint_toml, reached) in [
+            ("[filenames]\nenabled = false\n", Some(vec![])),
+            ("[filenames]\nenabled = true\n", None),
+        ] {
+            let object = |name: &str| {
+                format!("name: {name}\nmetadata:\n  uuid: 00000000-0000-4000-8003-000000000001\n")
+            };
+            let fs = Arc::new(MemoryFs::new());
+            fs.write("/ws/.opentide/configurations/lint.toml", lint_toml);
+            let path = PathBuf::from("/ws/objects/rules/1.yaml");
+            fs.write(&path, object("One"));
+            let mut ws = Workspace::open(
+                Arc::clone(&fs) as Arc<dyn FileSystem>,
+                Options {
+                    roots: RootOptions {
+                        repo: Some(PathBuf::from("/ws")),
+                        cwd: PathBuf::from("/ws"),
+                        ..RootOptions::default()
+                    },
+                },
+            )
+            .unwrap();
+            let _ = ws.has_duplicate_ids();
+            let _ = ws.validate_vocabularies();
+            fs.write(&path, object("Uno"));
+            let done = ws.invalidate(&[Change::changed(&path)]).unwrap();
+            assert_eq!(done.renamed.map(|to| to.restemmed), reached, "{lint_toml}");
+        }
     }
 }

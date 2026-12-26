@@ -21,6 +21,7 @@ exit: 0
   "failure": null,
   "findings": [
     {
+      "assumes": [],
       "check": "metadata",
       "code": "metadata_recommended",
       "column": 1,
@@ -31,7 +32,9 @@ exit: 0
         "metadata"
       ],
       "fix": null,
+      "group": "hygiene",
       "help": "add the missing keys under metadata",
+      "level_from": "default",
       "line": 3,
       "message": "Recommended metadata missing: author, organisation",
       "path": "objects/rules/rule-0001-sentinel-kql.yaml",
@@ -40,6 +43,7 @@ exit: 0
       "yaml_line": 2
     },
     {
+      "assumes": [],
       "check": "filenames",
       "code": "filename_mismatch",
       "column": null,
@@ -49,7 +53,9 @@ exit: 0
       "explain": "opentide explain filename_mismatch",
       "field_path": [],
       "fix": null,
+      "group": "hygiene",
       "help": "rename it to objects/rules/sentinel-kql-rule.yaml",
+      "level_from": "default",
       "line": null,
       "message": "Filename \"rule-0001-sentinel-kql.yaml\" does not match slugify(name)=\"sentinel-kql-rule\"",
       "path": "objects/rules/rule-0001-sentinel-kql.yaml",
@@ -70,8 +76,10 @@ exit: 0
   "path": "<WS>",
   "schema_version": 1,
   "scope": "selected",
+  "skipped": [],
   "status": "issues",
   "summary": {
+    "advisories": 0,
     "errors": 0,
     "files": 1,
     "findings": 2,

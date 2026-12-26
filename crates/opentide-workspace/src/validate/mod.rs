@@ -7,7 +7,7 @@
 //! | `id-uniqueness` | `duplicate_id` |
 //! | `uuid-format` | `invalid_uuid` |
 //! | `schema` | `schema_validation`, `schema_missing`, `yaml_parse`, `missing_uuid`, `invalid_ref`, `vocab_unknown`, `config_enum_unknown`, `chaining_relation_unknown`, `external_id_in_rule`, `carbon_black_report_removed`, `carbon_black_report_collision`, `carbon_black_tenant_watchlist_shared`, `bitdefender_name_duplicate`, `exabeam_name_duplicate`, `google_secops_name_duplicate`, `deployment_state_*`, `modifier_invalid_block`, the `exclusion_*` errors (warnings `exclusion_field_unknown`, `exclusion_expiring`, `exclusion_expired`, `exclusion_unused`), every platform model's constraint code (`opentide_schema::objects::platform::constraint_codes`), and the compile check's codes below; warnings `deprecated_field`, `chaining_relation_deprecated`, `platform_not_enabled` |
-//! | `configuration` | `missing_field`, `unknown_key`, `schema_validation`, `promotion_target_unknown`, `tenant_duplicate_name`, `tenant_name_padded`, `exclusions.toml`'s `exclusion_invalid`, `exclusion_targets`, `exclusion_duplicate`, `exclusion_missing_expiry`, `exclusion_field`, `modifier_legacy_syntax`, `modifier_invalid`, `backtest.toml`'s `backtest_unknown_key`, `backtest_invalid_value`, `backtest_missing_key`, `backtest_empty_conditions`, `backtest_duplicate_name`, `backtest_exception_incomplete`, `backtest_exception_too_long`, and, from the host's [`CompileCheck::backtest`], `backtest_unknown_selector`, `backtest_peak_below_mean`, `backtest_exception_overlap`; warnings `asset_unknown`, `backtest_exception_expired`, `backtest_exception_stale` |
+//! | `configuration` | `missing_field`, `unknown_key`, `schema_validation`, `promotion_target_unknown`, `tenant_duplicate_name`, `tenant_name_padded`, `exclusions.toml`'s `exclusion_invalid`, `exclusion_targets`, `exclusion_duplicate`, `exclusion_missing_expiry`, `exclusion_field`, `modifier_legacy_syntax`, `modifier_invalid`, `backtest.toml`'s `backtest_unknown_key`, `backtest_invalid_value`, `backtest_missing_key`, `backtest_empty_conditions`, `backtest_duplicate_name`, `backtest_exception_incomplete`, `backtest_exception_too_long`, and, from the host's [`CompileCheck::backtest`], `backtest_unknown_selector`, `backtest_peak_below_mean`, `backtest_exception_overlap`; `lint.toml`'s `lint_unknown_key`, `lint_invalid_value`, `lint_unknown_code`, `lint_unknown_selector`, `lint_missing_key`, `lint_empty_conditions`, `lint_duplicate_name`, `lint_code_twice`; warnings `lint_code_without_effect`, `asset_unknown`, `backtest_exception_expired`, `backtest_exception_stale` |
 //! | `sharing-config` | `sharing.toml`'s codes |
 //! | `queries` | the query engines' codes, from the host's [`QueryCheck`] (UC-2.5, #820) |
 //! | `schema`, once nothing else failed (the codes are the check's own) | `compile_missing_field`, `compile_invalid_value`, `compile_empty_block`, `compile_invalid_rule`, `compile_failed`, from the host's [`CompileCheck`] |
@@ -291,6 +291,15 @@ pub const VALIDATION_CODES: &[&str] = &[
     "invalid_ref",
     "invalid_uuid",
     "invalid_value",
+    "lint_code_twice",
+    "lint_code_without_effect",
+    "lint_duplicate_name",
+    "lint_empty_conditions",
+    "lint_invalid_value",
+    "lint_missing_key",
+    "lint_unknown_code",
+    "lint_unknown_key",
+    "lint_unknown_selector",
     "max_tlp_unknown",
     "microsoft_defender_impacted_asset_identifier",
     "missing_field",
@@ -2334,6 +2343,7 @@ impl<'a> Run<'a> {
     }
 
     /// The `configuration` check.
+    // unproved(pending #5282)
     fn configuration_findings(&self, issues: &mut Vec<Diagnostic>, warnings: &mut Vec<Diagnostic>) {
         // The drift policy is checked in either scope (validation 1.30): a
         // narrowed run (`--file`, `--uuid`) still reads `drift.toml`.
@@ -2368,12 +2378,14 @@ impl<'a> Run<'a> {
         }
         // `backtest.toml`, layered by name (bundled, then each folder's), whole
         // entries replacing earlier ones: every finding the files decide on
-        // their own, in the file of the layer it is in.
+        // their own, in the file of the layer it is in. Then `lint.toml`'s,
+        // each folder's checked alone.
         let today = self
             .options
             .today
             .unwrap_or_else(configuration::backtest::today_utc);
-        for finding in backtest_findings(self.ws, today, self.options.compile_check) {
+        let backtest = backtest_findings(self.ws, today, self.options.compile_check);
+        for finding in backtest.into_iter().chain(lint_findings(self.ws)) {
             let diagnostic = configuration_diagnostic(finding);
             if diagnostic.is_error() {
                 issues.push(diagnostic);
@@ -3394,6 +3406,36 @@ fn backtest_findings(
         })
         .collect();
     found.extend(backtest::placed(host.backtest(ws, &config, today), &placed));
+    found
+}
+
+/// The findings of each configuration folder's `lint.toml` (the `configuration`
+/// check), a layer on its own. One that is not TOML stops the configuration
+/// from loading, so none is left here.
+// unproved(pending #5282)
+fn lint_findings(ws: &Workspace) -> Vec<Finding> {
+    let fs = ws.fs().as_ref();
+    let configuration = ws.configuration();
+    let names = configuration.resolved.lint_names();
+    let mut found = Vec::new();
+    for folder in &configuration.folders {
+        let file = folder.join("lint.toml");
+        let Ok(Some(bytes)) = fs.read_if_present(&file) else {
+            continue;
+        };
+        let text = String::from_utf8_lossy(&bytes);
+        if let Ok(document) = configuration::toml::parse(text.trim_start_matches('\u{feff}')) {
+            found.extend(
+                configuration::checks::lint_issues(
+                    &file.to_string_lossy(),
+                    document.node(),
+                    &names,
+                )
+                .into_iter()
+                .map(|finding| finding.with("file", "lint.toml")),
+            );
+        }
+    }
     found
 }
 

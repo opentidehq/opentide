@@ -1,0 +1,36 @@
+# A finding of one of the lint's cases starts from the level of that case.
+[config]
+
+[rules.severe]
+kinds = "rule"
+paths = "objects/rules/severe.yaml"
+objective_priority = "High"
+blocks = [
+  { platforms = "sentinel", severity = "High", status = "PRODUCTION", tenants = ["soc"], flags = [], uses = ["join"] },
+  { platforms = "splunk", severity = "High", status = "DEVELOPMENT", tenants = ["soc"], flags = [], uses = [] },
+]
+
+[rules.low]
+kinds = "rule"
+paths = "objects/rules/imported-low.yaml"
+blocks = [{ platforms = "sentinel", severity = "Low", status = "PRODUCTION", tenants = ["soc"], flags = [], uses = [] }]
+
+[rules.threat]
+kinds = "threat"
+paths = "objects/threats/a-threat.yaml"
+blocks = []
+
+[[case]]
+name = "no visibility.toml"
+rule = "low"
+code = "kql_unknown_table"
+platform = "sentinel"
+case = "the workspace has no visibility.toml"
+expect = { level = "info", from = "default: the workspace has no visibility.toml", allow = true }
+
+[[case]]
+name = "with one"
+rule = "low"
+code = "kql_unknown_table"
+platform = "sentinel"
+expect = { level = "warning", from = "default", allow = true }

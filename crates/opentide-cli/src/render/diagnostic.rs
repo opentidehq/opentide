@@ -21,16 +21,20 @@ pub enum Severity {
     Error,
     /// Fails it under `--strict`.
     Warning,
+    /// Never fails it, and is shown wherever a warning is.
+    Advisory,
     /// Never fails it.
     Note,
 }
 
 impl Severity {
-    /// `error`, `warning` or `note`.
+    /// `error`, `warning`, `advisory` or `note`.
+    // unproved(no-decision): the name of each severity, one row each
     pub fn as_str(self) -> &'static str {
         match self {
             Severity::Error => "error",
             Severity::Warning => "warning",
+            Severity::Advisory => "advisory",
             Severity::Note => "note",
         }
     }

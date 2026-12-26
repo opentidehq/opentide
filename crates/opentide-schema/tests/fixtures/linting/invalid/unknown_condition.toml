@@ -1,0 +1,5 @@
+# expect: lint_unknown_key
+[[overrides]]
+name = "x"
+conditions = { alert_severity = ["High"] }
+codes = { tests = "error" }

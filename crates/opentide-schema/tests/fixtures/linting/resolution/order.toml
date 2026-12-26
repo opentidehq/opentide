@@ -1,0 +1,53 @@
+# The last entry that matches decides, and a code beats its group within one table only.
+[config.codes]
+evasion = "off"
+program_name_only = "info"
+
+[[config.overrides]]
+name = "first"
+conditions = { platforms = ["sentinel"] }
+codes = { evasion = "error", program_name_only = "warning" }
+allow = false
+
+[[config.overrides]]
+name = "second"
+conditions = { platforms = ["sentinel"], kinds = ["rule"] }
+codes = { evasion = "info" }
+
+[rules.severe]
+kinds = "rule"
+paths = "objects/rules/severe.yaml"
+objective_priority = "High"
+blocks = [
+  { platforms = "sentinel", severity = "High", status = "PRODUCTION", tenants = ["soc"], flags = [], uses = ["join"] },
+  { platforms = "splunk", severity = "High", status = "DEVELOPMENT", tenants = ["soc"], flags = [], uses = [] },
+]
+
+[rules.low]
+kinds = "rule"
+paths = "objects/rules/imported-low.yaml"
+blocks = [{ platforms = "sentinel", severity = "Low", status = "PRODUCTION", tenants = ["soc"], flags = [], uses = [] }]
+
+[rules.threat]
+kinds = "threat"
+paths = "objects/threats/a-threat.yaml"
+blocks = []
+
+[[case]]
+name = "the later group setting wins over the earlier code setting"
+rule = "severe"
+code = "program_name_only"
+platform = "sentinel"
+expect = { level = "info", from = "override second", allow = false }
+[[case]]
+name = "neither entry matches the other platform"
+rule = "severe"
+code = "program_name_only"
+platform = "splunk"
+expect = { level = "info", from = "[codes] program_name_only", allow = true }
+[[case]]
+name = "the group"
+rule = "severe"
+code = "command_text_exact_spacing"
+platform = "splunk"
+expect = { level = "off", from = "[codes] evasion", allow = true }

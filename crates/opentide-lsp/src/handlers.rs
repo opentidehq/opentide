@@ -3770,6 +3770,7 @@ fn fs_read(session: &Session, path: &str) -> String {
         .unwrap_or_default()
 }
 
+// unproved(pending #5284)
 fn handle_custom_analyze(
     session: &mut Session,
     params: custom::TextParams,
@@ -3790,7 +3791,8 @@ fn handle_custom_analyze(
         let text = opentide_core::strip_bom(&params.text);
         session.analyze_findings(&uri, text, &response.diagnostics)
     } else {
-        response.diagnostics
+        let root = session.root_for(&uri_to_path(&uri));
+        session.query_findings(root, &response.diagnostics)
     };
     Ok(json!({ "diagnostics": diagnostics }))
 }

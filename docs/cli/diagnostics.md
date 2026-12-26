@@ -126,7 +126,7 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`datadog_duration`](#datadog_duration) | A duration is not one of the values its key accepts. |
 | [`datadog_duration_in_rule`](#datadog_duration_in_rule) | A detection rule's comparison carries a duration unit (`@duration:>1s`): a rule never matches it; write the number in the attribute's own unit. |
 | [`datadog_full_text_in_rule`](#datadog_full_text_in_rule) | A detection rule's query searches every attribute with `*:term`, which Datadog refuses in a detection rule (`The syntax *: is not supported here`). |
-| [`datadog_lowercase_operator`](#datadog_lowercase_operator) | A lower-case `and`, `or` or `not` stands between field clauses or in a value group, where Datadog reads it as a search term, not an operator. |
+| [`datadog_lowercase_operator`](#datadog_lowercase_operator) | A lower-case `and`, `or` or `not` stands between field clauses or in a value group, or a `not` before the first of them, where Datadog reads it as a search term, not an operator. |
 | [`datadog_measure`](#datadog_measure) | A query sets more than one measure, or a measure does not match the method. |
 | [`datadog_message_template`](#datadog_message_template) | A Datadog signal `message` holds a tag that is a conditional or a helper by its form, which Datadog's notification pages do not list. |
 | [`datadog_method_unsupported`](#datadog_method_unsupported) | `detection.method` is not a detection method of `platform::datadog::1.0`. |
@@ -465,6 +465,15 @@ Every finding `opentide validate` and `opentide lint` report carries a stable `c
 | [`kuery_question_mark`](#kuery_question_mark) | ? is a literal in Kibana KQL (kuery), not a single-character wildcard. |
 | [`kuery_quoted_wildcard`](#kuery_quoted_wildcard) | A wildcard inside quotes is a literal * in Kibana KQL (kuery). |
 | [`kuery_range_type`](#kuery_range_type) | A range compares a value of the wrong type. |
+| [`lint_code_twice`](#lint_code_twice) | One `lint.toml` sets a code in `[codes]` and again in the `codes` of its check. |
+| [`lint_code_without_effect`](#lint_code_without_effect) | `lint.toml` sets the level of a code that no lint reports: the setting loads and changes nothing. |
+| [`lint_duplicate_name`](#lint_duplicate_name) | Two `[[overrides]]` entries of one `lint.toml` have the same `name`. |
+| [`lint_empty_conditions`](#lint_empty_conditions) | The `conditions` of an `[[overrides]]` entry of `lint.toml`, or a list in them, are empty. |
+| [`lint_invalid_value`](#lint_invalid_value) | `lint.toml` is not TOML, or a value in it is of the wrong type or out of range. |
+| [`lint_missing_key`](#lint_missing_key) | An `[[overrides]]` entry of `lint.toml` has no `name`, `conditions` or `codes`, or its `codes` are empty. |
+| [`lint_unknown_code`](#lint_unknown_code) | A table of levels in `lint.toml` names something that is no code and no group of lints, or a code under the table of another check. |
+| [`lint_unknown_key`](#lint_unknown_key) | `lint.toml` has a table, a key or a condition that it does not take. |
+| [`lint_unknown_selector`](#lint_unknown_selector) | The `conditions` of an `[[overrides]]` entry of `lint.toml` name a platform, tenant, status, severity, kind or use that does not exist. |
 | [`lookback_long`](#lookback_long) | The Elastic rule's lookback exceeds an hour; it is added to the interval, not the whole window. |
 | [`lookback_zero`](#lookback_zero) | The Elastic rule's lookback is zero, so events that arrive late are missed. |
 | [`lsp_catalog`](#lsp_catalog) | opentide can generate the language server's catalog for this workspace, and a committed copy is current. |
@@ -3015,11 +3024,11 @@ Name the attribute the term is in: `@process.command_line:*mimikatz*`.
 
 ## datadog_lowercase_operator
 
-A lower-case `and`, `or` or `not` stands between field clauses or in a value group, where Datadog reads it as a search term, not an operator.
+A lower-case `and`, `or` or `not` stands between field clauses or in a value group, or a `not` before the first of them, where Datadog reads it as a search term, not an operator.
 
 Severity: warning. Reported by the analysis engine on a Datadog log search: in an editor on a `.datadog` file (`opentide lsp start`, profile `search`), and, once the `datadog` platform lands, on a detection rule's queries (profile `rule`).
 
-Operators are upper case only. A lower-case `or` between two field clauses is a free-text term joined to both by AND; in a value group it is a value. Between free-text words it is just a word, and is not reported (`not enough attributes`).
+Operators are upper case only. A lower-case `or` between two field clauses is a free-text term joined to both by AND; in a value group it is a value. A `not` that starts the query is a word too: `not status:error` looks for errors that contain "not". Between free-text words it is just a word, and is not reported (`not enough attributes`).
 
 ### Example
 
@@ -9265,6 +9274,174 @@ opentide validate query
 
 Change the query where the frame points, then run `opentide validate query` (`--file` for one rule or query file) or `opentide lint --check queries` again. The [Kibana KQL reference](https://www.elastic.co/docs/reference/query-languages/kql) describes the syntax and the commands the engine checks against.
 
+## lint_code_twice
+
+One `lint.toml` sets a code in `[codes]` and again in the `codes` of its check.
+
+Severity: error. Reported by `opentide validate` (its `configuration` check), at the check's entry. Every other command that reads the file, such as `opentide lint`, stops on it with exit `2` before it reads an object. Two configuration folders may each set the code: the later one counts.
+
+### Example
+
+```toml
+[codes]
+kql_unknown_table = "off"
+
+[queries.codes]
+kql_unknown_table = "error"
+```
+
+### How to fix
+
+Keep one of the two.
+
+## lint_code_without_effect
+
+`lint.toml` sets the level of a code that no lint reports: the setting loads and changes nothing.
+
+Severity: warning. Reported by `opentide validate` (its `configuration` check), at the code, and printed by `opentide lint` as a warning about the file. The code is one only `opentide validate` reports, whose findings are errors whatever `lint.toml` says, or a retired one. It is also said of several old codes that one lint replaced, where only the most severe level counts.
+
+### Example
+
+```toml
+[queries.codes]
+kql_parse_error = "off"
+```
+
+### How to fix
+
+Delete the line, or write the code the message names in its place.
+
+## lint_duplicate_name
+
+Two `[[overrides]]` entries of one `lint.toml` have the same `name`.
+
+Severity: error. Reported by `opentide validate` (its `configuration` check), at the second name. Every other command that reads the file, such as `opentide lint`, stops on it with exit `2` before it reads an object. A name is how a later configuration folder replaces an entry, so it is used once in a file.
+
+### Example
+
+```toml
+[[overrides]]
+name = "drafts"
+conditions = { status = ["DEVELOPMENT"] }
+codes = { tests = "off" }
+
+[[overrides]]
+name = "drafts"
+conditions = { severity = ["Low"] }
+codes = { tests = "off" }
+```
+
+### How to fix
+
+Rename one of the entries, or join them.
+
+## lint_empty_conditions
+
+The `conditions` of an `[[overrides]]` entry of `lint.toml`, or a list in them, are empty.
+
+Severity: error. Reported by `opentide validate` (its `configuration` check), at the conditions. Every other command that reads the file, such as `opentide lint`, stops on it with exit `2` before it reads an object. Empty `conditions` are not a match-all, and an empty list matches nothing.
+
+### Example
+
+```toml
+[[overrides]]
+name = "everything"
+conditions = {}
+codes = { tests = "error" }
+```
+
+### How to fix
+
+Name at least one condition with at least one value. To set a level for every object, use `[codes]`.
+
+## lint_invalid_value
+
+`lint.toml` is not TOML, or a value in it is of the wrong type or out of range.
+
+Severity: error. Reported by `opentide validate` (its `configuration` check), at the value. Every other command that reads the file, such as `opentide lint`, stops on it with exit `2` before it reads an object. A path pattern that could never match is one too: it is empty, starts with `/`, or has an empty, `.` or `..` part.
+
+### Example
+
+```toml
+[codes]
+performance = "warn"
+```
+
+### How to fix
+
+Write a value the message names: a level is `error`, `warning`, `advisory`, `info` or `off`. Start a path at the workspace root: `objects/rules/*.yaml`.
+
+## lint_missing_key
+
+An `[[overrides]]` entry of `lint.toml` has no `name`, `conditions` or `codes`, or its `codes` are empty.
+
+Severity: error. Reported by `opentide validate` (its `configuration` check), at the entry. Every other command that reads the file, such as `opentide lint`, stops on it with exit `2` before it reads an object.
+
+### Example
+
+```toml
+[[overrides]]
+conditions = { severity = ["High"] }
+codes = { tests = "error" }
+```
+
+### How to fix
+
+Give the entry a `name`, at least one condition, and at least one code or group with its level.
+
+## lint_unknown_code
+
+A table of levels in `lint.toml` names something that is no code and no group of lints, or a code under the table of another check.
+
+Severity: error. Reported by `opentide validate` (its `configuration` check), at the name. Every other command that reads the file, such as `opentide lint`, stops on it with exit `2` before it reads an object. The message names the nearest code, or the check that reports this one.
+
+### Example
+
+```toml
+[codes]
+kql_unknown_tabel = "error"
+```
+
+### How to fix
+
+Correct the name. `opentide explain` lists every code, and [the lint page](lint.md#groups) every group. `[codes]` takes the codes of every check.
+
+## lint_unknown_key
+
+`lint.toml` has a table, a key or a condition that it does not take.
+
+Severity: error. Reported by `opentide validate` (its `configuration` check), at the key. Every other command that reads the file, such as `opentide lint`, stops on it with exit `2` before it reads an object.
+
+### Example
+
+```toml
+[queries]
+level = "warning"
+```
+
+### How to fix
+
+Write one of the keys the message lists. [The configuration](lint.md#configuration) says what each one does.
+
+## lint_unknown_selector
+
+The `conditions` of an `[[overrides]]` entry of `lint.toml` name a platform, tenant, status, severity, kind or use that does not exist.
+
+Severity: error. Reported by `opentide validate` (its `configuration` check), at the condition. Every other command that reads the file, such as `opentide lint`, stops on it with exit `2` before it reads an object. Case counts. Tenants are those of the platform files and statuses those of `deployment.toml`. `flags` and `objective_priority` are free text and are not checked.
+
+### Example
+
+```toml
+[[overrides]]
+name = "severe"
+conditions = { severity = ["high"] }
+codes = { tests = "error" }
+```
+
+### How to fix
+
+Spell the value as the message lists it: `"High"`.
+
 ## lookback_long
 
 The Elastic rule's lookback exceeds an hour; it is added to the interval, not the whole window.
@@ -12517,7 +12694,7 @@ The SPL command is not in the Splunk Search Reference or a catalogued app such a
 
 Reported by the analysis engine in an SPL query (`splunk`), at the place in the query. One edit from a known command (`stas` for `stats`), it is an error, a query the platform would reject: `opentide validate` (its `queries` check) and `opentide validate query` fail on it, and the help names the command. A subsearch that starts with search terms is an error too: Splunk implies `search` at the start of a query only, so it takes the first word of `append [ index=main ]` for a command and fails the search; write `[ search index=main ]`. Further from every known command, a name is a warning: a command an app on the search head provides (`decrypt`, `mispsearch`) looks the same, so `validate` passes and `opentide lint` (its `queries` check) reports it. An editor running `opentide lsp start` shows both.
 
-opentide has no setting that declares a search head's app commands yet: neither `visibility.toml` nor `platforms/splunk.toml` takes a list of them. What `lint.toml` can do is change the warning's severity, under [Severity per code](lint.md#severity-per-code). That reaches the warning only: `[queries.codes]` changes the engine's warnings and notes, never an error, so a typo's error stays whatever `lint.toml` says. It changes `opentide lint` and `lint --strict`; the editor shows the engine's own severity.
+opentide has no setting that declares a search head's app commands yet: neither `visibility.toml` nor `platforms/splunk.toml` takes a list of them. What `lint.toml` can do is change the warning's level, under [Level per code](lint.md#level-per-code). That reaches the warning only: `lint.toml` changes the engine's warnings and notes, never an error, so a typo's error stays whatever it says. `opentide lint`, the editor and the MCP server all follow it.
 
 ### Example
 

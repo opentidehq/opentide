@@ -14,12 +14,14 @@ use crate::render::report::{ReportFormat, report_text};
 use crate::render::{ci, summary};
 
 /// A workspace finding as the renderers read it.
+// unproved(pending #5285)
 pub fn diagnostic(item: &ws::Diagnostic) -> Diagnostic {
     Diagnostic {
         code: item.code.clone(),
         severity: match item.severity {
             ws::Severity::Error => Severity::Error,
             ws::Severity::Warning => Severity::Warning,
+            ws::Severity::Advisory => Severity::Advisory,
             _ => Severity::Note,
         },
         message: item.frame_message().to_owned(),

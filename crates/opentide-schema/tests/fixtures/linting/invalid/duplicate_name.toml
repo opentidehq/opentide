@@ -1,0 +1,10 @@
+# expect: lint_duplicate_name
+[[overrides]]
+name = "x"
+conditions = { severity = ["High"] }
+codes = { tests = "error" }
+
+[[overrides]]
+name = "x"
+conditions = { severity = ["Low"] }
+codes = { tests = "off" }

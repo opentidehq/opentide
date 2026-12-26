@@ -4069,6 +4069,7 @@ pub mod datasets;
 pub mod duration;
 pub mod escape;
 pub mod falco;
+pub mod glob;
 pub mod ids;
 pub mod json;
 #[cfg(feature = "markdown")]
@@ -4270,6 +4271,26 @@ pub mod codes {
             => "A `[[exceptions]]` entry's `expires` of `backtest.toml` is more than `max_exception_days` after today (UTC).";
         BACKTEST_EXCEPTION_EXPIRED = "backtest_exception_expired"
             => "A `[[exceptions]]` entry's `expires` of `backtest.toml` is before today (UTC): the exception no longer applies.";
+
+        // --- lint.toml, layer by layer (specifications `linting`, Validation).
+        LINT_UNKNOWN_KEY = "lint_unknown_key"
+            => "`lint.toml` has a table, a key or a condition that it does not take.";
+        LINT_INVALID_VALUE = "lint_invalid_value"
+            => "A value of `lint.toml` is of the wrong type or out of range, or a path pattern could never match: it is empty, starts with `/`, or has an empty, `.` or `..` part.";
+        LINT_UNKNOWN_CODE = "lint_unknown_code"
+            => "A table of levels in `lint.toml` names something that is no code and no group of lints, or a code under the table of another check.";
+        LINT_CODE_WITHOUT_EFFECT = "lint_code_without_effect"
+            => "`lint.toml` sets the level of a code that only `opentide validate` reports: the setting loads and changes nothing.";
+        LINT_UNKNOWN_SELECTOR = "lint_unknown_selector"
+            => "The `conditions` of an `[[overrides]]` entry of `lint.toml` name a platform, tenant, status, severity, kind or use that does not exist (exact case).";
+        LINT_MISSING_KEY = "lint_missing_key"
+            => "An `[[overrides]]` entry of `lint.toml` has no `name`, `conditions` or `codes`, or its `codes` are empty.";
+        LINT_EMPTY_CONDITIONS = "lint_empty_conditions"
+            => "The `conditions` of an `[[overrides]]` entry of `lint.toml`, or a list in them, are empty.";
+        LINT_DUPLICATE_NAME = "lint_duplicate_name"
+            => "Two `[[overrides]]` entries of one `lint.toml` have the same `name`.";
+        LINT_CODE_TWICE = "lint_code_twice"
+            => "One `lint.toml` sets a code in `[codes]` and again in the `codes` of its check.";
 
         // --- backtest.toml, decided against the workspace's catalogue and tenants.
         BACKTEST_UNKNOWN_SELECTOR = "backtest_unknown_selector"

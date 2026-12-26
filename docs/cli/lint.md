@@ -36,7 +36,7 @@ opentide lint --strict --changed
 | `1` | With `--strict`, an error or warning is left (`failure.code` `issues_found`), or the run failed |
 | `2` | Bad flags or a bad `lint.toml` |
 
-Notes never fail the run.
+Advisories and notes never fail the run.
 
 ## Checks
 
@@ -63,6 +63,7 @@ Only files directly in `objects/threats/`, `objects/objectives/` and `objects/ru
 | `--file <path>` | Lint one object file or [query file](#query-files). Repeatable. Not with `--changed` |
 | `--fix` | Rename files safely. Running it twice changes nothing more |
 | `--strict` | Exit `1` if an error or warning is left |
+| `--plan <path>` | Lint nothing: print [the level of each lint](#see-what-applies) on one object |
 | `--format <name>` | `text` (default), `sarif` or `codequality` |
 | `--output <file>` | Write the report to a file. Required with `--json`; needs `sarif` or `codequality` |
 
@@ -100,7 +101,7 @@ The extensions are those of [`validate query --file`](./validate-query.md#check-
 
 ## Read the findings
 
-Each finding shows `severity[code]: message`, the file, and the line. An `info` finding prints as `note`. This sample is illustrative:
+Each finding shows `severity[code]: message`, the file, and the line. An `info` finding prints as `note`, an `advisory` one as `advisory`. This sample is illustrative:
 
 ```text illustrative
 warning[filename_mismatch]: Filename 'Secrets read with a stolen cloud key.yaml' does not match slugify(name)='secrets-read-with-a-stolen-cloud-key'
@@ -120,6 +121,7 @@ note[metadata_recommended]: Recommended metadata missing: author, organisation
 → opentide lint --fix · rename 1 file to match their names
 ```
 
+- An advisory is worth reading and is yours to decide. It is shown like a warning, and in CI annotated as one, but never fails `--strict`.
 - Notes are not problems. Their frames print only with [`--verbose`](./global-options.md). `--json` and reports always include them.
 - Notes alone keep the `✓`, such as `✓ 6 notes in 6 files`, while the JSON `status` stays `issues`.
 - A renamed file gets `note: renamed from <old path>`, and the count ends `· 1 fixed`.
@@ -132,7 +134,9 @@ note[metadata_recommended]: Recommended metadata missing: author, organisation
 | Key | Value |
 |-----|-------|
 | `check` | The check's name |
-| `severity` | `error`, `warning` or `info` |
+| `group` | The code's [group](#groups) |
+| `severity` | `error`, `warning`, `advisory` or `info` |
+| `level_from` | The setting its level comes from, such as `default` or `[codes] evasion` |
 | `path` | File, relative to the workspace |
 | `uuid` | `metadata.uuid`, or `null` |
 | `code`, `message` | What is wrong. `opentide explain <code>` describes it |
@@ -142,6 +146,9 @@ note[metadata_recommended]: Recommended metadata missing: author, organisation
 | `help` | What to do, or `null` |
 | `fix` | Always `null`: `--fix` renames files instead |
 | `explain` | The `opentide explain` command |
+| `assumes` | What the finding takes for granted, if anything |
+
+`skipped` lists what the run could not judge, such as an override whose condition it cannot read yet, with the reason. In text, `--verbose` prints it.
 
 A filename mismatch adds `expected`, the path the file should have. Under `--fix` it adds `fixed`, and `from` when renamed. `fixed` is `false` if a file already exists at `expected`.
 
@@ -191,8 +198,10 @@ enabled = true
 | Key | Tables | What it sets |
 |-----|--------|--------------|
 | `enabled` | Every check | `false` skips the check, unless `--check` names it |
-| `severity` | Every check | `error`, `warning` or `info` for all its findings |
-| `codes` | `[<check>.codes]` | A [severity per code](#severity-per-code), or `off` |
+| `severity` | Every check | `error`, `warning`, `advisory` or `info` for all its findings |
+| `codes` | `[codes]`, `[<check>.codes]` | A [level per code](#level-per-code) or group |
+| `max_runtime` | `[queries]` | A duration such as `"60s"`. No check reads it yet |
+| `overrides` | `[[overrides]]` | [Levels for some objects only](#levels-for-some-objects) |
 | `style`, `pattern` | `[filenames]` | The [filename convention](#filename-convention) |
 | `style`, `pattern` | `[filenames.<kind>]` | A [convention for one kind](#a-convention-per-object-kind) |
 | `required` | `[metadata]` | The `metadata` keys every object must fill |
@@ -202,7 +211,8 @@ enabled = true
 - A key is missing when absent, `null`, blank or an empty list. `organisation` needs a `name`.
 - Each object is asked only for keys its schema accepts, so `reviewed` applies to `rule::1.1` only.
 - Turning `filenames` off also drops the unreadable-file and missing-`name` findings.
-- The editor follows the `severity` of `[filenames]`, `[metadata]` and `[recommended]`.
+- `[rules]` and `[tests]` take the same keys. No lint is under them yet.
+- The editor and the MCP server give each finding the level `lint` gives it.
 
 For example, to require only authors and treat a missing one as an error:
 
@@ -218,34 +228,85 @@ A wrong value or a misspelt key stops the run with exit `2` and names it. This s
 error: lint.toml [metadata].required: unknown metadata field(s) "owner". Known fields: uuid, schema, version, created, modified, tlp, author, contributors, organisation, reviewed
 ```
 
-### Severity per code
+### Level per code
 
-`severity` moves a whole check. A `codes` table moves one code and leaves the others:
+`severity` moves a whole check. `[codes]` moves one code, or a group of them, and leaves the others:
 
-```toml
-[queries.codes]
-# A note: --strict no longer fails on it
-kql_join_summarize_before_project = "info"
+```toml title=".opentide/configurations/lint.toml"
+[codes]
+# Every lint of the group
+performance = "advisory"
 # Raised: --strict fails on it
 kql_unknown_table = "error"
 # Dropped
 kql_wildcard_table = "off"
 ```
 
-A code's value wins over the check's `severity`. Put each code under the check that reports it:
+| Level | `--strict` fails | In the editor |
+|-------|:----------------:|---------------|
+| `error` | yes | Error |
+| `warning` | yes | Warning |
+| `advisory` | | Information |
+| `info` | | Hint |
+| `off` | | Nothing |
 
-| Table | Codes |
-|-------|-------|
-| `[filenames.codes]` | `filename_mismatch`, `filename_pattern`, `name_missing`, `yaml_parse`, `nested_object_file` |
-| `[metadata.codes]` | `metadata_recommended`, `reviewed_before_modified` |
-| `[recommended.codes]` | `recommended_field_missing` |
-| `[placeholders.codes]` | `placeholder` |
-| `[queries.codes]` | Query codes such as `kql_*`, `spl_*`, `lookback_zero` |
-
-- A code that does not exist, or sits under the wrong check, is refused with a suggestion.
+- A code wins over its group, and both win over the check's `severity`.
+- `[queries.codes]` and the other `[<check>.codes]` tables still work, for codes of that check only. One file sets a code in one place.
+- A code that does not exist is refused with a suggestion.
 - `off` hides the finding and drops it from counts. `filename_mismatch = "off"` also stops `--fix` renaming.
-- Query errors belong to `validate`, so `[queries.codes]` cannot change them. `validate` does not read `lint.toml` severities.
-- Retired codes (`filename_slug`, `missing_author`, `missing_organisation`, `crowdstrike_unsupported`, `yara_x_incompatible`) are accepted, do nothing, and warn with their replacement.
+- A code that only `validate` reports is accepted with a warning and changes nothing. `validate` does not read these levels: a query error stays an error.
+- Retired codes, such as `filename_slug` and `missing_author`, are accepted, do nothing, and warn with their replacement.
+
+#### Groups
+
+| Group | Asks |
+|-------|------|
+| `reliability` | Can the rule fire, on every event it should? |
+| `evasion` | Could an attacker slip past it? |
+| `performance` | Does it do more work than it needs? |
+| `noise` | Does it match more than its author meant? |
+| `triage` | Does the alert help whoever gets it? |
+| `tests` | Does the rule have tests? |
+| `hygiene` | Is the file complete, current and in its place? |
+| `portability` | Will it still mean the same elsewhere, or after an upgrade? |
+
+### Levels for some objects
+
+An `[[overrides]]` entry sets levels for the objects its `conditions` describe:
+
+```toml title=".opentide/configurations/lint.toml"
+[[overrides]]
+name = "drafts"
+conditions = { status = ["DEVELOPMENT"] }
+codes = { performance = "off" }
+
+[[overrides]]
+name = "severe-in-production"
+conditions = { severity = ["High", "Critical"], status = ["PRODUCTION"] }
+codes = { evasion = "error" }
+```
+
+- Every key of `conditions` must match, and one value of its list is enough: `kinds`, `paths`, `objective_priority`, `platforms`, `tenants`, `severity`, `status`, `flags` and `uses`.
+- A finding in one platform block is judged by that block. A finding on the whole object needs one block that meets every condition.
+- A path pattern starts at the workspace root. `*` stays in one folder, `**` crosses folders, and a bracket is a bracket.
+- When several entries match, the last one that sets the code decides.
+- An entry in your file replaces the one of the same `name` in a shared configuration folder.
+- `uses` matches nothing yet: opentide does not read what a query does. `lint --verbose` says so.
+- `tenants` applies to nothing in the browser editor, which does not know where a rule deploys.
+- `allow = false` marks a level nobody may lift in the object's own file.
+
+### See what applies
+
+`--plan` prints each lint that can report something on one object, its level, and the setting that decided:
+
+```text illustrative
+Encoded PowerShell on sentinel (High, PRODUCTION)
+  kql_unknown_table                  error     [codes] kql_unknown_table
+  kql_join_summarize_before_project  advisory  [codes] performance
+  filename_mismatch                  warning   default
+```
+
+A rule gets a list for each of its platform blocks. `--json` has the same under `blocks`.
 
 ### Filename convention
 

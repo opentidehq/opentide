@@ -21,6 +21,7 @@ exit: 0
   "failure": null,
   "findings": [
     {
+      "assumes": [],
       "check": "metadata",
       "code": "metadata_recommended",
       "column": 1,
@@ -31,7 +32,9 @@ exit: 0
         "metadata"
       ],
       "fix": null,
+      "group": "hygiene",
       "help": "add the missing keys under metadata",
+      "level_from": "default",
       "line": 4,
       "message": "Recommended metadata missing: author, organisation",
       "path": "objects/threats/simulated-actor.yaml",
@@ -40,6 +43,7 @@ exit: 0
       "yaml_line": 3
     },
     {
+      "assumes": [],
       "check": "metadata",
       "code": "metadata_recommended",
       "column": 1,
@@ -50,7 +54,9 @@ exit: 0
         "metadata"
       ],
       "fix": null,
+      "group": "hygiene",
       "help": "add the missing keys under metadata",
+      "level_from": "default",
       "line": 3,
       "message": "Recommended metadata missing: author, organisation",
       "path": "objects/objectives/credential-access-objective.yaml",
@@ -59,6 +65,7 @@ exit: 0
       "yaml_line": 2
     },
     {
+      "assumes": [],
       "check": "metadata",
       "code": "metadata_recommended",
       "column": 1,
@@ -69,7 +76,9 @@ exit: 0
         "metadata"
       ],
       "fix": null,
+      "group": "hygiene",
       "help": "add the missing keys under metadata",
+      "level_from": "default",
       "line": 3,
       "message": "Recommended metadata missing: author, organisation",
       "path": "objects/rules/sentinel-kql-rule.yaml",
@@ -78,6 +87,7 @@ exit: 0
       "yaml_line": 2
     },
     {
+      "assumes": [],
       "check": "metadata",
       "code": "metadata_recommended",
       "column": 1,
@@ -88,7 +98,9 @@ exit: 0
         "metadata"
       ],
       "fix": null,
+      "group": "hygiene",
       "help": "add the missing keys under metadata",
+      "level_from": "default",
       "line": 3,
       "message": "Recommended metadata missing: author, organisation",
       "path": "objects/rules/defender-kql-rule.yaml",
@@ -97,6 +109,7 @@ exit: 0
       "yaml_line": 2
     },
     {
+      "assumes": [],
       "check": "metadata",
       "code": "metadata_recommended",
       "column": 1,
@@ -107,7 +120,9 @@ exit: 0
         "metadata"
       ],
       "fix": null,
+      "group": "hygiene",
       "help": "add the missing keys under metadata",
+      "level_from": "default",
       "line": 3,
       "message": "Recommended metadata missing: author, organisation",
       "path": "objects/rules/splunk-spl-rule.yaml",
@@ -116,6 +131,7 @@ exit: 0
       "yaml_line": 2
     },
     {
+      "assumes": [],
       "check": "metadata",
       "code": "metadata_recommended",
       "column": 1,
@@ -126,7 +142,9 @@ exit: 0
         "metadata"
       ],
       "fix": null,
+      "group": "hygiene",
       "help": "add the missing keys under metadata",
+      "level_from": "default",
       "line": 3,
       "message": "Recommended metadata missing: author, organisation",
       "path": "objects/rules/sentinelone-s1ql-rule.yaml",
@@ -135,6 +153,7 @@ exit: 0
       "yaml_line": 2
     },
     {
+      "assumes": [],
       "check": "metadata",
       "code": "metadata_recommended",
       "column": 1,
@@ -145,7 +164,9 @@ exit: 0
         "metadata"
       ],
       "fix": null,
+      "group": "hygiene",
       "help": "add the missing keys under metadata",
+      "level_from": "default",
       "line": 3,
       "message": "Recommended metadata missing: author, organisation",
       "path": "objects/rules/carbon-black-lucene-rule.yaml",
@@ -154,6 +175,7 @@ exit: 0
       "yaml_line": 2
     },
     {
+      "assumes": [],
       "check": "metadata",
       "code": "metadata_recommended",
       "column": 1,
@@ -164,7 +186,9 @@ exit: 0
         "metadata"
       ],
       "fix": null,
+      "group": "hygiene",
       "help": "add the missing keys under metadata",
+      "level_from": "default",
       "line": 3,
       "message": "Recommended metadata missing: author, organisation",
       "path": "objects/rules/crowdstrike-deploy-rule.yaml",
@@ -173,6 +197,7 @@ exit: 0
       "yaml_line": 2
     },
     {
+      "assumes": [],
       "check": "metadata",
       "code": "metadata_recommended",
       "column": 1,
@@ -183,7 +208,9 @@ exit: 0
         "metadata"
       ],
       "fix": null,
+      "group": "hygiene",
       "help": "add the missing keys under metadata",
+      "level_from": "default",
       "line": 3,
       "message": "Recommended metadata missing: author, organisation",
       "path": "objects/rules/harfanglab-deploy-rule.yaml",
@@ -192,6 +219,7 @@ exit: 0
       "yaml_line": 2
     },
     {
+      "assumes": [],
       "check": "metadata",
       "code": "metadata_recommended",
       "column": 1,
@@ -202,7 +230,9 @@ exit: 0
         "metadata"
       ],
       "fix": null,
+      "group": "hygiene",
       "help": "add the missing keys under metadata",
+      "level_from": "default",
       "line": 3,
       "message": "Recommended metadata missing: author, organisation",
       "path": "objects/rules/staging-promote-rule.yaml",
@@ -211,6 +241,7 @@ exit: 0
       "yaml_line": 2
     },
     {
+      "assumes": [],
       "check": "metadata",
       "code": "metadata_recommended",
       "column": 1,
@@ -221,7 +252,9 @@ exit: 0
         "metadata"
       ],
       "fix": null,
+      "group": "hygiene",
       "help": "add the missing keys under metadata",
+      "level_from": "default",
       "line": 3,
       "message": "Recommended metadata missing: author, organisation",
       "path": "objects/rules/elastic-kql-rule.yaml",
@@ -230,6 +263,7 @@ exit: 0
       "yaml_line": 2
     },
     {
+      "assumes": [],
       "check": "metadata",
       "code": "metadata_recommended",
       "column": 1,
@@ -240,7 +274,9 @@ exit: 0
         "metadata"
       ],
       "fix": null,
+      "group": "hygiene",
       "help": "add the missing keys under metadata",
+      "level_from": "default",
       "line": 3,
       "message": "Recommended metadata missing: author, organisation",
       "path": "objects/rules/sysdig-falco-rule.yaml",
@@ -249,6 +285,7 @@ exit: 0
       "yaml_line": 2
     },
     {
+      "assumes": [],
       "check": "filenames",
       "code": "filename_mismatch",
       "column": null,
@@ -260,7 +297,9 @@ exit: 0
       "fix": null,
       "fixed": true,
       "from": "objects/threats/threat-0001-simulated-actor.yaml",
+      "group": "hygiene",
       "help": null,
+      "level_from": "default",
       "line": null,
       "message": "Filename \"threat-0001-simulated-actor.yaml\" does not match slugify(name)=\"simulated-actor\"",
       "path": "objects/threats/simulated-actor.yaml",
@@ -269,6 +308,7 @@ exit: 0
       "yaml_line": null
     },
     {
+      "assumes": [],
       "check": "filenames",
       "code": "filename_mismatch",
       "column": null,
@@ -280,7 +320,9 @@ exit: 0
       "fix": null,
       "fixed": true,
       "from": "objects/objectives/objective-0001-credential-access.yaml",
+      "group": "hygiene",
       "help": null,
+      "level_from": "default",
       "line": null,
       "message": "Filename \"objective-0001-credential-access.yaml\" does not match slugify(name)=\"credential-access-objective\"",
       "path": "objects/objectives/credential-access-objective.yaml",
@@ -289,6 +331,7 @@ exit: 0
       "yaml_line": null
     },
     {
+      "assumes": [],
       "check": "filenames",
       "code": "filename_mismatch",
       "column": null,
@@ -300,7 +343,9 @@ exit: 0
       "fix": null,
       "fixed": true,
       "from": "objects/rules/rule-0001-sentinel-kql.yaml",
+      "group": "hygiene",
       "help": null,
+      "level_from": "default",
       "line": null,
       "message": "Filename \"rule-0001-sentinel-kql.yaml\" does not match slugify(name)=\"sentinel-kql-rule\"",
       "path": "objects/rules/sentinel-kql-rule.yaml",
@@ -309,6 +354,7 @@ exit: 0
       "yaml_line": null
     },
     {
+      "assumes": [],
       "check": "filenames",
       "code": "filename_mismatch",
       "column": null,
@@ -320,7 +366,9 @@ exit: 0
       "fix": null,
       "fixed": true,
       "from": "objects/rules/rule-0002-defender-kql.yaml",
+      "group": "hygiene",
       "help": null,
+      "level_from": "default",
       "line": null,
       "message": "Filename \"rule-0002-defender-kql.yaml\" does not match slugify(name)=\"defender-kql-rule\"",
       "path": "objects/rules/defender-kql-rule.yaml",
@@ -329,6 +377,7 @@ exit: 0
       "yaml_line": null
     },
     {
+      "assumes": [],
       "check": "filenames",
       "code": "filename_mismatch",
       "column": null,
@@ -340,7 +389,9 @@ exit: 0
       "fix": null,
       "fixed": true,
       "from": "objects/rules/rule-0003-splunk-spl.yaml",
+      "group": "hygiene",
       "help": null,
+      "level_from": "default",
       "line": null,
       "message": "Filename \"rule-0003-splunk-spl.yaml\" does not match slugify(name)=\"splunk-spl-rule\"",
       "path": "objects/rules/splunk-spl-rule.yaml",
@@ -349,6 +400,7 @@ exit: 0
       "yaml_line": null
     },
     {
+      "assumes": [],
       "check": "filenames",
       "code": "filename_mismatch",
       "column": null,
@@ -360,7 +412,9 @@ exit: 0
       "fix": null,
       "fixed": true,
       "from": "objects/rules/rule-0004-sentinel-one-s1ql.yaml",
+      "group": "hygiene",
       "help": null,
+      "level_from": "default",
       "line": null,
       "message": "Filename \"rule-0004-sentinel-one-s1ql.yaml\" does not match slugify(name)=\"sentinelone-s1ql-rule\"",
       "path": "objects/rules/sentinelone-s1ql-rule.yaml",
@@ -369,6 +423,7 @@ exit: 0
       "yaml_line": null
     },
     {
+      "assumes": [],
       "check": "filenames",
       "code": "filename_mismatch",
       "column": null,
@@ -380,7 +435,9 @@ exit: 0
       "fix": null,
       "fixed": true,
       "from": "objects/rules/rule-0005-carbon-black-lucene.yaml",
+      "group": "hygiene",
       "help": null,
+      "level_from": "default",
       "line": null,
       "message": "Filename \"rule-0005-carbon-black-lucene.yaml\" does not match slugify(name)=\"carbon-black-lucene-rule\"",
       "path": "objects/rules/carbon-black-lucene-rule.yaml",
@@ -389,6 +446,7 @@ exit: 0
       "yaml_line": null
     },
     {
+      "assumes": [],
       "check": "filenames",
       "code": "filename_mismatch",
       "column": null,
@@ -400,7 +458,9 @@ exit: 0
       "fix": null,
       "fixed": true,
       "from": "objects/rules/rule-0006-crowdstrike-deploy-only.yaml",
+      "group": "hygiene",
       "help": null,
+      "level_from": "default",
       "line": null,
       "message": "Filename \"rule-0006-crowdstrike-deploy-only.yaml\" does not match slugify(name)=\"crowdstrike-deploy-rule\"",
       "path": "objects/rules/crowdstrike-deploy-rule.yaml",
@@ -409,6 +469,7 @@ exit: 0
       "yaml_line": null
     },
     {
+      "assumes": [],
       "check": "filenames",
       "code": "filename_mismatch",
       "column": null,
@@ -420,7 +481,9 @@ exit: 0
       "fix": null,
       "fixed": true,
       "from": "objects/rules/rule-0007-harfanglab-deploy-only.yaml",
+      "group": "hygiene",
       "help": null,
+      "level_from": "default",
       "line": null,
       "message": "Filename \"rule-0007-harfanglab-deploy-only.yaml\" does not match slugify(name)=\"harfanglab-deploy-rule\"",
       "path": "objects/rules/harfanglab-deploy-rule.yaml",
@@ -429,6 +492,7 @@ exit: 0
       "yaml_line": null
     },
     {
+      "assumes": [],
       "check": "filenames",
       "code": "filename_mismatch",
       "column": null,
@@ -440,7 +504,9 @@ exit: 0
       "fix": null,
       "fixed": true,
       "from": "objects/rules/rule-0008-staging-promote.yaml",
+      "group": "hygiene",
       "help": null,
+      "level_from": "default",
       "line": null,
       "message": "Filename \"rule-0008-staging-promote.yaml\" does not match slugify(name)=\"staging-promote-rule\"",
       "path": "objects/rules/staging-promote-rule.yaml",
@@ -449,6 +515,7 @@ exit: 0
       "yaml_line": null
     },
     {
+      "assumes": [],
       "check": "filenames",
       "code": "filename_mismatch",
       "column": null,
@@ -460,7 +527,9 @@ exit: 0
       "fix": null,
       "fixed": true,
       "from": "objects/rules/rule-0009-elastic-kql.yaml",
+      "group": "hygiene",
       "help": null,
+      "level_from": "default",
       "line": null,
       "message": "Filename \"rule-0009-elastic-kql.yaml\" does not match slugify(name)=\"elastic-kql-rule\"",
       "path": "objects/rules/elastic-kql-rule.yaml",
@@ -469,6 +538,7 @@ exit: 0
       "yaml_line": null
     },
     {
+      "assumes": [],
       "check": "filenames",
       "code": "filename_mismatch",
       "column": null,
@@ -480,7 +550,9 @@ exit: 0
       "fix": null,
       "fixed": true,
       "from": "objects/rules/rule-0013-sysdig-falco.yaml",
+      "group": "hygiene",
       "help": null,
+      "level_from": "default",
       "line": null,
       "message": "Filename \"rule-0013-sysdig-falco.yaml\" does not match slugify(name)=\"sysdig-falco-rule\"",
       "path": "objects/rules/sysdig-falco-rule.yaml",
@@ -495,8 +567,10 @@ exit: 0
   "ok": true,
   "path": "<WS>",
   "schema_version": 1,
+  "skipped": [],
   "status": "issues",
   "summary": {
+    "advisories": 0,
     "errors": 0,
     "files": 12,
     "findings": 12,

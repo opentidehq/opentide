@@ -466,7 +466,7 @@ exit: 0
     },
     {
       "code": "datadog_lowercase_operator",
-      "meaning": "A lower-case `and`, `or` or `not` stands between field clauses or in a value group, where Datadog reads it as a search term, not an operator."
+      "meaning": "A lower-case `and`, `or` or `not` stands between field clauses or in a value group, or a `not` before the first of them, where Datadog reads it as a search term, not an operator."
     },
     {
       "code": "datadog_measure",
@@ -1819,6 +1819,42 @@ exit: 0
     {
       "code": "kuery_range_type",
       "meaning": "A range compares a value of the wrong type."
+    },
+    {
+      "code": "lint_code_twice",
+      "meaning": "One `lint.toml` sets a code in `[codes]` and again in the `codes` of its check."
+    },
+    {
+      "code": "lint_code_without_effect",
+      "meaning": "`lint.toml` sets the level of a code that no lint reports: the setting loads and changes nothing."
+    },
+    {
+      "code": "lint_duplicate_name",
+      "meaning": "Two `[[overrides]]` entries of one `lint.toml` have the same `name`."
+    },
+    {
+      "code": "lint_empty_conditions",
+      "meaning": "The `conditions` of an `[[overrides]]` entry of `lint.toml`, or a list in them, are empty."
+    },
+    {
+      "code": "lint_invalid_value",
+      "meaning": "`lint.toml` is not TOML, or a value in it is of the wrong type or out of range."
+    },
+    {
+      "code": "lint_missing_key",
+      "meaning": "An `[[overrides]]` entry of `lint.toml` has no `name`, `conditions` or `codes`, or its `codes` are empty."
+    },
+    {
+      "code": "lint_unknown_code",
+      "meaning": "A table of levels in `lint.toml` names something that is no code and no group of lints, or a code under the table of another check."
+    },
+    {
+      "code": "lint_unknown_key",
+      "meaning": "`lint.toml` has a table, a key or a condition that it does not take."
+    },
+    {
+      "code": "lint_unknown_selector",
+      "meaning": "The `conditions` of an `[[overrides]]` entry of `lint.toml` name a platform, tenant, status, severity, kind or use that does not exist."
     },
     {
       "code": "lookback_long",
@@ -3241,13 +3277,13 @@ exit: 0
   "duration_ms": 0,
   "exit_code": 0,
   "failure": null,
-  "message": "807 diagnostic codes",
+  "message": "816 diagnostic codes",
   "next_actions": [],
   "ok": true,
   "schema_version": 1,
   "status": "completed",
   "summary": {
-    "codes": 807
+    "codes": 816
   }
 }
 

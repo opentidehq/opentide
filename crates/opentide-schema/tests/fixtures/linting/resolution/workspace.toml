@@ -1,0 +1,51 @@
+# A workspace finding is judged place by place, and takes the highest level that is left.
+[[config.overrides]]
+name = "drafts"
+conditions = { status = ["DEVELOPMENT"] }
+codes = { hygiene = "off", reliability = "off" }
+
+[[config.overrides]]
+name = "splunk"
+conditions = { platforms = ["splunk"] }
+codes = { query_copied = "error" }
+
+[rules.severe]
+kinds = "rule"
+paths = "objects/rules/[SEN]Root.yaml"
+blocks = [
+  { platforms = "sentinel", severity = "High", status = "PRODUCTION", tenants = ["soc"], flags = [], uses = [] },
+  { platforms = "splunk", severity = "High", status = "PRODUCTION", tenants = ["soc"], flags = [], uses = [] },
+]
+
+[rules.other]
+kinds = "rule"
+paths = "objects/rules/SRoot.yaml"
+blocks = [{ platforms = "sentinel", severity = "High", status = "DEVELOPMENT", tenants = ["soc"], flags = [], uses = [] }]
+
+[[case]]
+name = "the highest level of two places"
+code = "query_copied"
+needs = 2
+places = [["severe", "sentinel"], ["severe", "splunk"]]
+expect = { level = "error", from = "override splunk", allow = true }
+
+[[case]]
+name = "one place is off, and one copy is no copy"
+code = "query_copied"
+needs = 2
+places = [["severe", "sentinel"], ["other", "sentinel"]]
+expect = {  }
+
+[[case]]
+name = "one table needs one place"
+code = "kql_unknown_table"
+needs = 1
+places = [["severe", "sentinel"], ["other", "sentinel"]]
+expect = { level = "warning", from = "default", allow = true }
+
+[[case]]
+name = "the last place is allowed by a comment"
+code = "kql_unknown_table"
+needs = 1
+places = [["severe", "sentinel", true], ["other", "sentinel"]]
+expect = {  }

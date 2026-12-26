@@ -7,6 +7,7 @@
 //! clock. The types it returns are in [`super::budget_types`].
 
 use opentide_schema::configuration::backtest::{BacktestConfig, Budget, Conditions};
+use opentide_schema::configuration::conditions;
 
 use super::budget_types::{Key, ResolvedBudget, RuleFacts, Source};
 use super::result::Note;
@@ -64,33 +65,45 @@ pub fn resolve(
     budget
 }
 
+/// The result `facts` as the matcher reads an object: a rule with one block, on
+/// one tenant.
+// unproved(pending #5281)
+fn object(facts: &RuleFacts) -> conditions::Object {
+    let one = |value: &str| vec![conditions::text(value)];
+    conditions::Object {
+        blocks: vec![conditions::Block {
+            platforms: one(facts.platform.as_str()),
+            tenants: one(&facts.tenant),
+            severity: one(&facts.severity),
+            status: one(&facts.status),
+            flags: facts
+                .flags
+                .iter()
+                .map(|flag| conditions::text(flag))
+                .collect(),
+            uses: Vec::new(),
+        }],
+        ..conditions::Object::default()
+    }
+}
+
 /// Whether `conditions` match the result `facts`: every key set must match,
 /// and a key matches when any of its values does (`flags`: any one of them on
-/// the block).
+/// the block). The one matcher `lint.toml` reads too ([`conditions::applies`]).
 pub fn matches(conditions: &Conditions, facts: &RuleFacts) -> bool {
-    let any = |wanted: &Option<Vec<String>>, has: &dyn Fn(&str) -> bool| {
-        wanted
-            .as_ref()
-            .is_none_or(|values| values.iter().any(|value| has(value)))
-    };
-    any(&conditions.platforms, &|value| {
-        value == facts.platform.as_str()
-    }) && any(&conditions.tenants, &|value| value == facts.tenant)
-        && any(&conditions.severity, &|value| value == facts.severity)
-        && any(&conditions.status, &|value| value == facts.status)
-        && any(&conditions.flags, &|value| {
-            facts.flags.iter().any(|flag| flag == value)
-        })
+    conditions::applies(&conditions.shared(), &object(facts), Some(0))
 }
 
 /// The positions in `config.overrides` of the entries whose conditions match
 /// `facts`, in file order.
+// unproved(pending #5281)
 pub(crate) fn matching_overrides(config: &BacktestConfig, facts: &RuleFacts) -> Vec<usize> {
+    let object = object(facts);
     config
         .overrides
         .iter()
         .enumerate()
-        .filter(|(_, entry)| matches(&entry.conditions, facts))
+        .filter(|(_, entry)| conditions::applies(&entry.conditions.shared(), &object, Some(0)))
         .map(|(at, _)| at)
         .collect()
 }

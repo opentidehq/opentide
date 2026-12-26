@@ -8,6 +8,7 @@
 
 use super::errors::{code_of, describe_error, model_errors};
 use super::exclusions;
+use super::lint;
 use super::merge::merge_layers;
 use super::models::{
     BitdefenderConfiguration, CarbonBlackCloudConfiguration, CrowdstrikeConfiguration,
@@ -101,7 +102,7 @@ pub const RETIRED_CONFIGURATIONS: [(&str, &str); 3] = [
 ];
 
 /// Bundled files opentide reads that have no model here.
-const UNMODELLED_FILES: [&str; 3] = ["resources.toml", "lint.toml", "organisation.toml"];
+const UNMODELLED_FILES: [&str; 2] = ["resources.toml", "organisation.toml"];
 
 const RESPONDERS: &str = "responders";
 
@@ -142,6 +143,7 @@ fn stem(name: &str) -> &str {
 /// one. `path` may be absolute or relative to
 /// `.opentide/configurations/`; only the file name, and the `platforms`
 /// folder for a platform file, are read.
+// unproved(pending #5282)
 pub fn file_key(path: &str) -> Option<String> {
     let parts = parts(path);
     let name = parts.last()?;
@@ -169,7 +171,8 @@ pub fn file_key(path: &str) -> Option<String> {
         }
         return Some(GENERIC_PLATFORM_FILE.to_owned());
     }
-    FILE_MODELS.contains(&name.as_str()).then(|| name.clone())
+    // `lint.toml` is checked by its own reader, without a model.
+    (FILE_MODELS.contains(&name.as_str()) || name == "lint.toml").then(|| name.clone())
 }
 
 /// The retired entry `parts` is, or sits in, with what replaces it.
@@ -212,6 +215,8 @@ pub struct Layers<'a> {
     /// (`backtest_exception_too_long`, `backtest_exception_expired`); `None`
     /// reads the clock, once, here at the edge ([`backtest::today_utc`]).
     pub today: Option<jiff::civil::Date>,
+    /// The tenants and statuses the conditions of `lint.toml` may name.
+    pub lint_names: lint::Names,
 }
 
 fn finding(
@@ -261,6 +266,7 @@ fn moved_falco_file(path: &str) -> Option<Vec<Finding>> {
 }
 
 /// The findings of a configuration text.
+// unproved(pending #5282)
 pub fn text_issues(path: &str, text: &str, layers: &Layers<'_>) -> Vec<Finding> {
     if let Some(moved) = moved_falco_file(path) {
         return moved;
@@ -268,9 +274,11 @@ pub fn text_issues(path: &str, text: &str, layers: &Layers<'_>) -> Vec<Finding> 
     match toml::parse(text) {
         Ok(document) => file_issues(path, document.node(), layers),
         Err(error) => vec![finding(
-            // The budget file's own code for a file that is not TOML
-            // (`specs/backtest.md`, Validation).
-            if file_key(path).as_deref() == Some("backtest.toml") {
+            // These files' own codes for a file that is not TOML
+            // (`specs/backtest.md` and `specs/linting.md`, Validation).
+            if file_key(path).as_deref() == Some("lint.toml") {
+                codes::LINT_INVALID_VALUE
+            } else if file_key(path).as_deref() == Some("backtest.toml") {
                 codes::BACKTEST_INVALID_VALUE
             } else if file_key(path).as_deref() == Some(exclusions::FILE) {
                 opentide_core::codes::EXCLUSION_INVALID
@@ -290,6 +298,7 @@ pub fn text_issues(path: &str, text: &str, layers: &Layers<'_>) -> Vec<Finding> 
 }
 
 /// The findings of a parsed configuration file.
+// unproved(pending #5282)
 pub fn file_issues(path: &str, document: Node<'_>, layers: &Layers<'_>) -> Vec<Finding> {
     let parts = parts(path);
     let count = parts.len();
@@ -330,6 +339,9 @@ pub fn file_issues(path: &str, document: Node<'_>, layers: &Layers<'_>) -> Vec<F
             path,
         )];
     };
+    if key == "lint.toml" {
+        return lint_issues(path, document, &layers.lint_names);
+    }
     let bundled_layer;
     let earlier: Vec<Node<'_>> = match &layers.earlier {
         Some(earlier) => earlier.clone(),
@@ -812,6 +824,28 @@ pub fn backtest_issues(
                 Vec::new(),
                 issue.message,
                 Some(path),
+            )
+        })
+        .collect()
+}
+
+/// The findings of one `lint.toml`, which is checked on its own whatever layer
+/// it is.
+// unproved(pending #5282)
+pub fn lint_issues(path: &str, document: Node<'_>, names: &lint::Names) -> Vec<Finding> {
+    let layers = lint::Layers(vec![document.to_ref()]);
+    layers
+        .read(None, names)
+        .issues
+        .into_iter()
+        .flatten()
+        .map(|issue| {
+            finding(
+                issue.code,
+                issue.severity,
+                issue.field_path,
+                issue.message,
+                path,
             )
         })
         .collect()
