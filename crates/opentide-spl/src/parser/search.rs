@@ -827,6 +827,7 @@ fn glued(p: &mut Parser<'_>) -> bool {
         },
 )]
 fn after_field(p: &mut Parser<'_>, field: CompletedMarker, stop_by: bool, called: bool) -> Term {
+    proof! { reveal_with_fuel(g::after_field, 2); }
     if called && !at_loose(p) && compared_at(p, 0) {
         p.error("a word that ends in `()` is no field: expected a name");
     }

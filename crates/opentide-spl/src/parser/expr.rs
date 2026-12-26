@@ -702,6 +702,7 @@ pub(super) fn eval_command(p: &mut Parser<'_>) {
         decreases p@.left(),
     ))]
     loop {
+        proof! { reveal_with_fuel(g::assignments, 3); }
         if on(p, 0, K::MACRO_TOKEN) {
             // A macro may stand for the whole assignment, for its name or for its start
             // (`` eval `set_risk`, x=1 ``): only its expansion tells, so what it leads is read as
