@@ -1,9 +1,10 @@
 //! What is known of a value's type before it is lowered, and which letter case
 //! a comparison of it ignores.
 //!
-//! Proved: the case of a text, of a pattern and of a comparison with a text is
-//! the one [`meaning`](super::meaning) says, the type of what a function gives
-//! is its sort there, and [`put_case`] puts its case where it says.
+//! Proved: the case of a text, of a pattern, of a comparison with a text and
+//! between two values is the one [`meaning`](super::meaning) says, what says the
+//! type of a part and the type that a field's zero value is of are its sorts
+//! there, and [`put_case`] puts its case where it says.
 //!
 //! Verus: pending #5246
 use opentide_core::ByteSpan;
@@ -32,9 +33,10 @@ use vstd::std_specs::iter::IteratorSpec;
 
 use super::Lowering;
 use super::aggs::AGGREGATES;
-use super::expr::itself;
+#[cfg(verus_keep_ghost)]
+use super::fields::{names_of, zero_of};
 use super::fields::{self, Source, Zero};
-use super::funcs::{arguments, string_of};
+use super::funcs::string_of;
 #[cfg(verus_keep_ghost)]
 use super::meaning;
 #[cfg(verus_keep_ghost)]
@@ -132,10 +134,186 @@ pub(super) enum Typed {
     Enum(&'static [String]),
 }
 
-/// One argument of a call.
-// unproved(pending #5246)
+verus! {
+
+impl Typed {
+    /// The sort of the meaning that it is.
+    pub(super) open spec fn sorted(self) -> meaning::Sort {
+        match self {
+            Typed::Text => meaning::Sort::Text,
+            Typed::Plain => meaning::Sort::Plain,
+            Typed::Enum(names) => meaning::Sort::Enum(names_of(names@)),
+        }
+    }
+}
+
+/// The sort that what says the type of a part gives it.
+pub(super) open spec fn said_sort(q: meaning::Asked, of: Says<'_>) -> meaning::Sort {
+    match of {
+        Says::Is(typed) => typed.sorted(),
+        Says::Field(part) => meaning::sort_of(q, *part),
+        Says::Variable(name) => (q.sort)(meaning::Read::Variable(name@)),
+    }
+}
+
+} // verus!
+/// What says the type of a part: its form, or what its value is read from,
+/// whose type the query and the catalogue know.
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
+pub(super) enum Says<'p> {
+    /// The form says it.
+    Is(Typed),
+    /// A field, or a column of a data table.
+    Field(&'p Part),
+    /// A variable.
+    Variable(&'p str),
+}
+
+/// One argument of a call, where it has a value.
+#[verus_spec(r =>
+    ensures
+        match r {
+            Some(part) => n < call.args@.len() && call.args@[n as int].value == Some(*part),
+            None => !(n < call.args@.len() && call.args@[n as int].value is Some),
+        },
+)]
 fn argument(call: &Call, n: usize) -> Option<&Part> {
-    arguments(call).into_iter().nth(n).map(|(_, a)| a)
+    if n < call.args.len() {
+        call.args[n].value.as_ref()
+    } else {
+        None
+    }
+}
+
+/// What says the type of a part. What `if`, `min`, `max`, `window.first` and
+/// `window.last` give has the type of what they read, `any` and `all` that of
+/// their path, and past the reader's depth it says what the chain ends in.
+#[verus_spec(r =>
+    ensures
+        forall|q: meaning::Asked| #[trigger] meaning::sort_of(q, *expr) == said_sort(q, r),
+        r matches Says::Field(part) ==> part.is is Field || part.is is Column,
+)]
+pub(super) fn said(expr: &Part) -> Says<'_> {
+    proof_decl! { let ghost whole = *expr; }
+    let mut expr = expr;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            forall|q: meaning::Asked| #[trigger] meaning::sort_of(q, whole) == meaning::sort_of(q, *expr),
+        ensures
+            match expr.is {
+                reading::Kind::If(of) => of@.len() <= 1,
+                reading::Kind::Call(c) => {
+                    let n: int = if c.name@ == "min"@ || c.name@ == "max"@ {
+                        0
+                    } else if c.name@ == "window.first"@ || c.name@ == "window.last"@ {
+                        1
+                    } else {
+                        -1
+                    };
+                    !(0 <= n < c.args@.len() && c.args@[n].value is Some)
+                },
+                reading::Kind::Each(..) => false,
+                reading::Kind::Deep(_, gives) => !(gives is Part),
+                _ => true,
+            },
+        decreases *expr,
+    ))]
+    loop {
+        proof! {
+            reveal_strlit("min");
+            reveal_strlit("max");
+            reveal_strlit("window.first");
+            reveal_strlit("window.last");
+        }
+        let inner = match &expr.is {
+            reading::Kind::If(parts) => {
+                if parts.len() > 1 {
+                    Some(&parts[1])
+                } else {
+                    None
+                }
+            }
+            reading::Kind::Call(call) => {
+                let name = call.name.as_str();
+                if name == "min" || name == "max" {
+                    argument(call, 0)
+                } else if name == "window.first" || name == "window.last" {
+                    argument(call, 1)
+                } else {
+                    None
+                }
+            }
+            reading::Kind::Each(_, path) => Some(&**path),
+            reading::Kind::Deep(_, Gives::Part(part)) => Some(&**part),
+            _ => None,
+        };
+        match inner {
+            Some(inner) => expr = inner,
+            None => break,
+        }
+    }
+    match &expr.is {
+        reading::Kind::Text(_) => Says::Is(Typed::Text),
+        reading::Kind::Regex(_)
+        | reading::Kind::Int(_)
+        | reading::Kind::Real(_)
+        | reading::Kind::Duration(_)
+        | reading::Kind::Bool(_) => Says::Is(Typed::Plain),
+        // A number past what the pages have, which has no parts.
+        reading::Kind::Broken(parts) if parts.is_empty() => Says::Is(Typed::Plain),
+        reading::Kind::Field(_) | reading::Kind::Column(..) => Says::Field(expr),
+        reading::Kind::Variable(name) => Says::Variable(name),
+        reading::Kind::Call(call) => Says::Is(typed_call(&call.name)),
+        reading::Kind::Count(_)
+        | reading::Kind::Math(..)
+        | reading::Kind::Minus(_)
+        | reading::Kind::Bound(_)
+        | reading::Kind::And(_)
+        | reading::Kind::Or(_)
+        | reading::Kind::Not(_)
+        | reading::Kind::Compare(..)
+        | reading::Kind::In(..)
+        | reading::Kind::Deep(_, Gives::Plain) => Says::Is(Typed::Plain),
+        _ => Says::Is(Typed::Text),
+    }
+}
+
+/// The type of a field by the zero value it has.
+#[verus_spec(r =>
+    ensures
+        forall|ty: meaning::Type| #[trigger] zero_of(*zero, ty) ==> r.sorted() == meaning::sort_type(ty),
+)]
+fn zeroed(zero: &Zero) -> Typed {
+    match zero {
+        Zero::Int | Zero::Real | Zero::Bool | Zero::Message => Typed::Plain,
+        Zero::Enum(names) | Zero::EnumOpen(names) => Typed::Enum(names),
+        Zero::Text | Zero::Open => Typed::Text,
+    }
+}
+
+/// Whether a text is one of the names of an enum's values.
+#[verus_spec(r =>
+    ensures
+        r == names_of(names@).contains(text@),
+)]
+fn among(names: &[String], text: &str) -> bool {
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= names@.len(),
+            forall|k: int| 0 <= k < i ==> (#[trigger] names_of(names@)[k]) != text@,
+        decreases names@.len() - i,
+    ))]
+    while i < names.len() {
+        if names[i].as_str() == text {
+            proof! { assert(names_of(names@)[i as int] == text@); }
+            return true;
+        }
+        proof! { assert(names_of(names@)[i as int] != text@); }
+        i += 1;
+    }
+    false
 }
 
 /// Whether some letter of a text has another case.
@@ -361,6 +539,55 @@ fn case_in(search: bool, nocase: bool, with: Option<&str>) -> Option<Choice<Case
     }
 }
 
+/// The case an equality of two values ignores, by their types and by the texts
+/// the query writes on either side. A number has none, and nor has an enum
+/// beside another or beside the name of one of its values.
+#[verus_spec(r =>
+    ensures
+        forall|q: meaning::Asked, a: Part, b: Part|
+            q.search == search && left.sorted() == meaning::sort_of(q, a) && right.sorted()
+                == meaning::sort_of(q, b) && written_with(left_text) == meaning::literal_text(a)
+                && written_with(right_text) == meaning::literal_text(b) ==> reads_case(
+                case_json(r),
+                q.world.env,
+                #[trigger] meaning::case_between(q, nocase, a, b),
+            ),
+)]
+fn case_of_sides(
+    search: bool,
+    nocase: bool,
+    left: Typed,
+    left_text: Option<&str>,
+    right: Typed,
+    right_text: Option<&str>,
+) -> Option<Choice<Case>> {
+    match (left, right) {
+        (Typed::Plain, _) | (_, Typed::Plain) => return None,
+        // An enum is its value, whatever the letters of its name.
+        (Typed::Enum(_), Typed::Enum(_)) => return None,
+        _ => {}
+    }
+    let named = match (left, right_text) {
+        (Typed::Enum(names), Some(text)) => among(names, text),
+        _ => false,
+    };
+    if named {
+        return None;
+    }
+    let named = match (right, left_text) {
+        (Typed::Enum(names), Some(text)) => among(names, text),
+        _ => false,
+    };
+    if named {
+        return None;
+    }
+    let beside = match right_text {
+        Some(text) => Some(text),
+        None => left_text,
+    };
+    case_in(search, nocase, beside)
+}
+
 /// A pattern without the `(?i)` it may start with, and the case it is asked in.
 #[verus_spec(r =>
     ensures
@@ -511,60 +738,11 @@ impl Lowering<'_, '_> {
     }
 
     /// The type of a value.
-    // unproved(pending #5246)
     pub(super) fn typed(&mut self, expr: &Part) -> Typed {
-        let mut expr = expr;
-        // What these give has the type of what they read.
-        loop {
-            let inner = match &expr.is {
-                reading::Kind::If(parts) => parts.get(1),
-                reading::Kind::Call(call) => match call.name.as_str() {
-                    "min" | "max" => argument(call, 0),
-                    "window.first" | "window.last" => argument(call, 1),
-                    _ => None,
-                },
-                _ => None,
-            };
-            match inner {
-                Some(inner) => expr = inner,
-                None => break,
-            }
-        }
-        // Past the reader's depth, it says what the chain ends in.
-        let expr = match &expr.is {
-            reading::Kind::Deep(_, Gives::Part(part)) => part,
-            _ => expr,
-        };
-        match &expr.is {
-            reading::Kind::Text(_) => Typed::Text,
-            reading::Kind::Regex(_)
-            | reading::Kind::Int(_)
-            | reading::Kind::Real(_)
-            | reading::Kind::Duration(_)
-            | reading::Kind::Bool(_) => Typed::Plain,
-            // A number past what the pages have, which has no parts.
-            reading::Kind::Broken(parts) if parts.is_empty() => Typed::Plain,
-            reading::Kind::Field(_) | reading::Kind::Column(..) => self.typed_field(expr),
-            reading::Kind::Each(_, path) => {
-                let path = itself(path);
-                match path.is {
-                    reading::Kind::Field(_) => self.typed_field(path),
-                    _ => Typed::Text,
-                }
-            }
-            reading::Kind::Variable(name) => self.typed_placeholder(name),
-            reading::Kind::Call(call) => typed_call(&call.name),
-            reading::Kind::Count(_)
-            | reading::Kind::Math(..)
-            | reading::Kind::Minus(_)
-            | reading::Kind::Bound(_)
-            | reading::Kind::And(_)
-            | reading::Kind::Or(_)
-            | reading::Kind::Not(_)
-            | reading::Kind::Compare(..)
-            | reading::Kind::In(..)
-            | reading::Kind::Deep(_, Gives::Plain) => Typed::Plain,
-            _ => Typed::Text,
+        match said(expr) {
+            Says::Is(typed) => typed,
+            Says::Field(part) => self.typed_field(part),
+            Says::Variable(name) => self.typed_placeholder(name),
         }
     }
 
@@ -585,34 +763,19 @@ impl Lowering<'_, '_> {
                 .copied()
                 .unwrap_or(Typed::Text);
         }
-        match path.zero {
-            Zero::Int | Zero::Real | Zero::Bool | Zero::Message => Typed::Plain,
-            Zero::Enum(names) | Zero::EnumOpen(names) => Typed::Enum(names),
-            Zero::Text | Zero::Open => Typed::Text,
-        }
+        zeroed(&path.zero)
     }
 
     /// The case an equality of two values ignores, where it may ignore one.
-    // unproved(pending #5246)
     pub(super) fn case_between(
         &mut self,
         nocase: bool,
         left: &Part,
         right: &Part,
     ) -> Option<Choice<Case>> {
-        let literal = string_of(right);
-        match (self.typed(left), self.typed(right)) {
-            (Typed::Plain, _) | (_, Typed::Plain) => return None,
-            // An enum is its value, whatever the letters of its name.
-            (Typed::Enum(_), Typed::Enum(_)) => return None,
-            (Typed::Enum(names), _) | (_, Typed::Enum(names))
-                if literal.as_ref().is_some_and(|l| names.contains(l)) =>
-            {
-                return None;
-            }
-            _ => {}
-        }
-        self.case_of(nocase, literal.as_deref())
+        let (a, b) = (string_of(left), string_of(right));
+        let (of, beside) = (self.typed(left), self.typed(right));
+        case_of_sides(self.search, nocase, of, a.as_deref(), beside, b.as_deref())
     }
 
     /// The case a comparison with a text ignores. `with` is that text, where
