@@ -43,8 +43,10 @@ proof fn lemma_read_call(r: Readers, j: formal::Json)
         form::term_form(r, j) is Some,
     ensures
         form::function_form(r, j) is Some,
-        opentide_semantics::canonical::get(j, "args"@) matches Some(args) && all_of(args, r.term)
-            is Some && form::term_form(r, j) == Some(
+        opentide_semantics::canonical::get(j, "args"@) matches Some(args) && all_of(
+            args,
+            r.term,
+        ) is Some && form::term_form(r, j) == Some(
             means::Term::Call(form::function_form(r, j)->0, all_of(args, r.term)->0, false),
         ),
 {
@@ -166,9 +168,7 @@ proof fn lemma_mapped_value(
                     Seq::empty()
                 } else {
                     present(
-                        seq![
-                            super::row_value(w.env, w.module.tokenizers, w.run.now, t, seq![v]),
-                        ],
+                        seq![super::row_value(w.env, w.module.tokenizers, w.run.now, t, seq![v])],
                     )
                 },
             ),
@@ -330,12 +330,11 @@ proof fn lemma_element_row(
     assert(walk::answers(w, written, base, keep, v)) by {
         assert forall|d: nat| (#[trigger] (readers(d).term)(written)) is Some implies forall|
             here: Scope,
-        |
-            #[trigger] walk::kept(here, base, keep) ==> term(
-                w,
-                (readers(d).term)(written)->0,
-                here,
-            ) == Ok::<Value, Stop>(v) by {
+        | #[trigger]
+            walk::kept(here, base, keep) ==> term(w, (readers(d).term)(written)->0, here) == Ok::<
+                Value,
+                Stop,
+            >(v) by {
             lemma_readers(d, written);
             lemma_element_read(readers((d - 1) as nat), "it"@);
             assert forall|here: Scope| #[trigger] walk::kept(here, base, keep) implies term(
@@ -384,9 +383,7 @@ proof fn lemma_first_value(
         plainly(argument.formal()),
         stays_worth(w, argument, at, v),
         elsewhere(there, at),
-        (readers(deep).term)(
-            once(t, element, argument.formal(), Absent::Missing),
-        ) == Some(x),
+        (readers(deep).term)(once(t, element, argument.formal(), Absent::Missing)) == Some(x),
     ensures
         term(w, x, there) == Ok::<Value, Stop>(
             once_value(w.env, w.module.tokenizers, w.run.now, t, v, Absent::Missing),

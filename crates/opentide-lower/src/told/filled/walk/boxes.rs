@@ -58,12 +58,10 @@ pub(super) proof fn lemma_box_term(
     }
     lemma_asked_values(h.w, ys, b);
     lemma_box_stops_nothing(h.w, ask, ys, b);
-    assert forall|d: nat|
-        (#[trigger] form::term_form(readers(d), fx)) is Some implies {
-            let x = ((form::term_form(readers(d), fx)))->0;
-            term(h.row, x, a)
-        == term(h.w, y, b) && term(h.w, y, b) is Ok
-        } by {
+    assert forall|d: nat| (#[trigger] form::term_form(readers(d), fx)) is Some implies {
+        let x = ((form::term_form(readers(d), fx)))->0;
+        term(h.row, x, a) == term(h.w, y, b) && term(h.w, y, b) is Ok
+    } by {
         if let Some(x) = form::term_form(readers(d), fx) {
             assert(x is Opaque);
             let asked = x->Opaque_0;

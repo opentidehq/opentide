@@ -432,85 +432,35 @@ fn pred_shape_of(t: &Json) -> Option<Shape> {
         r == spot_of(shape, key@),
 )]
 fn spot_at(shape: Shape, key: &str) -> Spot {
-    match shape {
-        Shape::Call => if key == "args" {
-            Spot::Terms
-        } else if key == "do" || key == "origin" {
-            Spot::Term
-        } else if key == "where" {
-            Spot::Pred
-        } else {
-            Spot::Fixed
-        },
-        Shape::Choose => if key == "choose" {
-            Spot::Cases
-        } else if key == "else" {
-            Spot::Term
-        } else {
-            Spot::Fixed
-        },
-        Shape::AsValue => if key == "bool" {
-            Spot::Pred
-        } else {
-            Spot::Fixed
-        },
-        Shape::Asks => if key == "args" {
-            Spot::Terms
-        } else {
-            Spot::Fixed
-        },
-        Shape::All => if key == "all" {
-            Spot::Preds
-        } else {
-            Spot::Fixed
-        },
-        Shape::Any => if key == "any" {
-            Spot::Preds
-        } else {
-            Spot::Fixed
-        },
-        Shape::Not => if key == "not" {
-            Spot::Pred
-        } else {
-            Spot::Fixed
-        },
-        Shape::Settle => if key == "settle" {
-            Spot::Pred
-        } else {
-            Spot::Fixed
-        },
-        Shape::Present => if key == "present" {
-            Spot::Term
-        } else {
-            Spot::Fixed
-        },
-        Shape::Truth => if key == "truth" {
-            Spot::Term
-        } else {
-            Spot::Fixed
-        },
-        Shape::Some => if key == "some" {
-            Spot::Term
-        } else if key == "where" {
-            Spot::Pred
-        } else {
-            Spot::Fixed
-        },
-        Shape::Every => if key == "every" {
-            Spot::Term
-        } else if key == "where" {
-            Spot::Pred
-        } else {
-            Spot::Fixed
-        },
-        Shape::Test => if key == "test" {
-            Spot::Term
-        } else if key == "values" {
-            Spot::Terms
-        } else {
-            Spot::Fixed
-        },
-        Shape::Constant | Shape::Time | Shape::Element | Shape::Literal => Spot::Fixed,
+    let calls = matches!(shape, Shape::Call);
+    let quantified = matches!(shape, Shape::Some) && key == "some"
+        || matches!(shape, Shape::Every) && key == "every";
+    if (calls || matches!(shape, Shape::Asks)) && key == "args"
+        || matches!(shape, Shape::Test) && key == "values"
+    {
+        Spot::Terms
+    } else if matches!(shape, Shape::All) && key == "all"
+        || matches!(shape, Shape::Any) && key == "any"
+    {
+        Spot::Preds
+    } else if matches!(shape, Shape::Choose) && key == "choose" {
+        Spot::Cases
+    } else if calls && (key == "do" || key == "origin")
+        || matches!(shape, Shape::Choose) && key == "else"
+        || matches!(shape, Shape::Present) && key == "present"
+        || matches!(shape, Shape::Truth) && key == "truth"
+        || matches!(shape, Shape::Test) && key == "test"
+        || quantified
+    {
+        Spot::Term
+    } else if (calls || matches!(shape, Shape::Some | Shape::Every)) && key == "where"
+        || matches!(shape, Shape::AsValue) && key == "bool"
+        || matches!(shape, Shape::Not) && key == "not"
+        || matches!(shape, Shape::Settle) && key == "settle"
+    {
+        Spot::Pred
+    } else {
+        Spot::Fixed
     }
 }
 
@@ -566,12 +516,12 @@ fn fits(t: &Json, shape: Shape, bound: &[String]) -> bool {
     proof! {
         reveal_strlit("it");
     }
-    if matches!(shape, Shape::Call | Shape::Some | Shape::Every) {
-        if let Some(name) = text_under(t, "as") {
-            if name.unicode_len() == 0 || name.get_char(0) == '\0' || name == "it" {
-                return false;
-            }
-        }
+    let taken = match text_under(t, "as") {
+        Some(name) => name.unicode_len() == 0 || name.get_char(0) == '\0' || name == "it",
+        None => false,
+    };
+    if taken && matches!(shape, Shape::Call | Shape::Some | Shape::Every) {
+        return false;
     }
     match shape {
         Shape::Call => under(t, "on_fail").is_none(),
@@ -603,6 +553,10 @@ fn fits(t: &Json, shape: Shape, bound: &[String]) -> bool {
 }
 
 /// [`tidy_at`] of a part. The names it is given are as before when it returns.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one arm for each place a part stands, most of it the loops' invariants"
+)]
 #[verus_spec(r =>
     requires
         sized(*t),
@@ -772,10 +726,17 @@ verus! {
 /// Whether an item of a list is tidy where the list stands.
 pub open spec fn item_is_tidy(item: formal::Json, spot: Spot, bound: Seq<Seq<char>>) -> bool {
     match spot {
-        Spot::Terms => (hole_of(item) matches Some(Hole::Rest(_))) || tidy_at(item, Spot::Term, bound),
+        Spot::Terms => (hole_of(item) matches Some(Hole::Rest(_))) || tidy_at(
+            item,
+            Spot::Term,
+            bound,
+        ),
         Spot::Preds => tidy_at(item, Spot::Pred, bound),
-        _ => item matches formal::Json::List(pair) && pair.len() == 2 && tidy_at(pair[0], Spot::Pred, bound)
-            && tidy_at(pair[1], Spot::Term, bound),
+        _ => item matches formal::Json::List(pair) && pair.len() == 2 && tidy_at(
+            pair[0],
+            Spot::Pred,
+            bound,
+        ) && tidy_at(pair[1], Spot::Term, bound),
     }
 }
 

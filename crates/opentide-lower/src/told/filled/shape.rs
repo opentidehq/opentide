@@ -16,9 +16,10 @@ use crate::made::lemma_under;
 verus! {
 
 /// The members of an object with their values filled.
-pub open spec fn filled_members(members: Seq<(Seq<char>, formal::Json)>, of: Seq<formal::Json>) -> Seq<
-    (Seq<char>, formal::Json),
-> {
+pub open spec fn filled_members(
+    members: Seq<(Seq<char>, formal::Json)>,
+    of: Seq<formal::Json>,
+) -> Seq<(Seq<char>, formal::Json)> {
     Seq::new(members.len(), |i: int| (members[i].0, filled_with(members[i].1, of)))
 }
 
@@ -70,8 +71,10 @@ pub proof fn lemma_filled_object(t: formal::Json, of: Seq<formal::Json>)
         reveal(form::exactly);
         let made = filled_with(t, of)->Object_0;
         assert(made.len() == t->Object_0.len());
-        assert forall|i: int| 0 <= i < made.len() implies (#[trigger] made[i]).0 == t->Object_0[i].0 by {}
-        assert forall|i: int| 0 <= i < made.len() implies (#[trigger] t->Object_0[i]).0 == made[i].0 by {}
+        assert forall|i: int| 0 <= i < made.len() implies (#[trigger] made[i]).0
+            == t->Object_0[i].0 by {}
+        assert forall|i: int| 0 <= i < made.len() implies (#[trigger] t->Object_0[i]).0
+            == made[i].0 by {}
     }
 }
 
@@ -125,7 +128,8 @@ pub proof fn lemma_clean(t: formal::Json, of: Seq<formal::Json>)
         formal::Json::Object(members) => {
             let made = filled_with(t, of)->Object_0;
             assert(made.len() == members.len());
-            assert forall|i: int| 0 <= i < members.len() implies #[trigger] made[i] == members[i] by {
+            assert forall|i: int| 0 <= i < members.len() implies #[trigger] made[i]
+                == members[i] by {
                 lemma_count_part(t, members.len(), i);
                 lemma_clean(members[i].1, of);
             }
@@ -191,7 +195,11 @@ pub open spec fn sources(items: Seq<formal::Json>, n: nat, args: nat) -> Seq<Sou
 }
 
 /// What is there from such a source.
-pub open spec fn taken_from(source: Source, items: Seq<formal::Json>, of: Seq<formal::Json>) -> formal::Json {
+pub open spec fn taken_from(
+    source: Source,
+    items: Seq<formal::Json>,
+    of: Seq<formal::Json>,
+) -> formal::Json {
     match source {
         Source::Arg(m) => of[m],
         Source::Item(i) => filled_with(items[i], of),
@@ -333,7 +341,9 @@ proof fn lemma_tidy_asks(t: formal::Json, spot: Spot, bound: Seq<Seq<char>>)
         Spot::Term | Spot::Pred => {
             if hole_of(t) is None {
                 let of = t->Object_0;
-                assert forall|i: int| 0 <= i < of.len() implies asks_terms((#[trigger] of[i]).1) by {
+                assert forall|i: int| 0 <= i < of.len() implies asks_terms(
+                    (#[trigger] of[i]).1,
+                ) by {
                     let found = if spot is Term {
                         super::term_shape(t)
                     } else {
@@ -405,7 +415,8 @@ proof fn lemma_asked(t: formal::Json, given: Seq<Given>)
                 let made = filling(t, given)->Object_0;
                 let named = filled_with(t, formals(given))->Object_0;
                 assert(made.len() == named.len());
-                assert forall|i: int| 0 <= i < made.len() implies #[trigger] made[i] == named[i] by {
+                assert forall|i: int| 0 <= i < made.len() implies #[trigger] made[i]
+                    == named[i] by {
                     assert(asks_terms(of[i].1));
                     lemma_asked(of[i].1, given);
                 }

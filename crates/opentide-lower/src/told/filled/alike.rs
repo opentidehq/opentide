@@ -402,7 +402,12 @@ pub proof fn lemma_call_alike(
 
 /// A safe function stops nothing that its own part does not.
 #[verifier::spinoff_prover]
-proof fn lemma_own_ok(e: Env, f: Function, args: Seq<Value>, inner: spec_fn(int, Value) -> Fate<Value>)
+proof fn lemma_own_ok(
+    e: Env,
+    f: Function,
+    args: Seq<Value>,
+    inner: spec_fn(int, Value) -> Fate<Value>,
+)
     requires
         safe(f),
         forall|i: int, x: Value| (#[trigger] inner(i, x)) is Ok,

@@ -52,6 +52,8 @@ use crate::told::{gives, worth};
 #[cfg(verus_keep_ghost)]
 mod alike;
 #[cfg(verus_keep_ghost)]
+pub mod example;
+#[cfg(verus_keep_ghost)]
 mod node;
 #[cfg(verus_keep_ghost)]
 mod once;
@@ -63,8 +65,8 @@ mod walk;
 
 #[cfg(verus_keep_ghost)]
 pub use tidy::{
-    Shape, Spot, binds, fits_shape, inside, item_is_tidy, may_bind, pred_shape, spot_of, term_shape,
-    texts, tidy, tidy_at, tidy_test,
+    Shape, Spot, binds, fits_shape, inside, item_is_tidy, may_bind, pred_shape, spot_of,
+    term_shape, texts, tidy, tidy_at, tidy_test,
 };
 pub use tidy::{is_tidy, is_tidy_test};
 
@@ -192,10 +194,7 @@ pub open spec fn named(args: Seq<Value>) -> Map<Text, Value> {
 
 /// A scope with an empty row, whose elements are the references.
 pub open spec fn row_scope(args: Seq<Value>) -> Scope {
-    Scope {
-        elements: named(args),
-        ..Scope::empty(Site { run: RunId::Nth(0), way: Seq::empty() })
-    }
+    Scope { elements: named(args), ..Scope::empty(Site { run: RunId::Nth(0), way: Seq::empty() }) }
 }
 
 /// The row, filled with a reference for each argument, read as a term. All
@@ -390,7 +389,8 @@ pub proof fn lemma_row_truth(
             only(truth),
         ) by {
             reveal(says);
-            let deep = choose|deep: nat| (#[trigger] readers(deep).predicate)(p.formal()) == Some(q);
+            let deep = choose|deep: nat|
+                (#[trigger] readers(deep).predicate)(p.formal()) == Some(q);
             reveal(comes_to);
             assert forall|there: Scope| #[trigger] crate::told::alike(there, here) implies only(
                 truth,
@@ -442,12 +442,9 @@ proof fn lemma_held(w: World, given: Seq<Given>, at: Scope, args: Seq<Value>, h:
         assert(h.of[i] == x_of.formal());
         assert forall|deep: nat| (#[trigger] (readers(deep).term)(h.of[i])) is Some implies forall|
             here: Scope,
-        |
-            #[trigger] walk::kept(here, at, h.keep) ==> term(
-                w,
-                (readers(deep).term)(h.of[i])->0,
-                here,
-            ) == Ok::<Value, Stop>(args[i]) by {
+        | #[trigger]
+            walk::kept(here, at, h.keep) ==> term(w, (readers(deep).term)(h.of[i])->0, here)
+                == Ok::<Value, Stop>(args[i]) by {
             reveal(says_term);
             let x = (readers(deep).term)(h.of[i])->0;
             assert(says_term(x_of.formal(), x));
@@ -465,6 +462,22 @@ proof fn lemma_held(w: World, given: Seq<Given>, at: Scope, args: Seq<Value>, h:
     }
 }
 
+/// Each name has its argument's value in the row's scope.
+proof fn lemma_row_named(args: Seq<Value>)
+    ensures
+        forall|i: int|
+            0 <= i < args.len() ==> row_scope(args).elements.contains_key(#[trigger] reference(i))
+                && row_scope(args).elements[reference(i)] == args[i],
+{
+    let names = Seq::new(args.len(), |i: int| reference(i));
+    assert forall|i: int| 0 <= i < args.len() implies row_scope(args).elements.contains_key(
+        #[trigger] reference(i),
+    ) && row_scope(args).elements[reference(i)] == args[i] by {
+        assert(names[i] == reference(i));
+        assert(names.contains(reference(i)));
+    }
+}
+
 /// The scope that names the arguments, beside any that differs from the draft's
 /// in its elements alone.
 proof fn lemma_row_paired(h: walk::Case, b: Scope)
@@ -473,13 +486,7 @@ proof fn lemma_row_paired(h: walk::Case, b: Scope)
     ensures
         walk::paired(h, row_scope(h.args), b, Seq::empty()),
 {
-    let names = Seq::new(h.args.len(), |i: int| reference(i));
-    assert forall|i: int| 0 <= i < h.args.len() implies row_scope(h.args).elements.contains_key(
-        #[trigger] reference(i),
-    ) && row_scope(h.args).elements[reference(i)] == h.args[i] by {
-        assert(names[i] == reference(i));
-        assert(names.contains(reference(i)));
-    }
+    lemma_row_named(h.args);
 }
 
 /// What a row of one argument gives where it is written once ([`once`]).

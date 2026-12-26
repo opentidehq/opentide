@@ -143,8 +143,8 @@ proof fn lemma_list_map(
         paired(h, a, b, bound),
         node_is(t, Shape::Call, bound),
         form::list_map_form(readers(e), filled_with(t, h.of)) == Some(f),
-        forall|d: nat|
-            #[trigger] form::function_form(readers(d), named(h, t)) == form::list_map_form(
+        forall|d: nat| #[trigger]
+            form::function_form(readers(d), named(h, t)) == form::list_map_form(
                 readers(d),
                 named(h, t),
             ),
@@ -215,10 +215,12 @@ proof fn lemma_list_map(
         assert(g is ListMap);
         let other = g->ListMap_make;
         assert((readers(d).term)(named(h, child)) == Some(*other));
-        assert forall|i: int, v: Value| #![trigger inner_at(h.w, f, b.part(n), i, v)] {
-            &&& inner_at(h.row, g, a.part(n), i, v) == inner_at(h.w, f, b.part(n), i, v)
-            &&& inner_at(h.w, f, b.part(n), i, v) is Ok
-        } by {
+        assert forall|i: int, v: Value|
+            #![trigger inner_at(h.w, f, b.part(n), i, v)]
+            {
+                &&& inner_at(h.row, g, a.part(n), i, v) == inner_at(h.w, f, b.part(n), i, v)
+                &&& inner_at(h.w, f, b.part(n), i, v) is Ok
+            } by {
             assert(agrees_at(
                 h,
                 child,
@@ -247,8 +249,8 @@ proof fn lemma_list_filter(
         paired(h, a, b, bound),
         node_is(t, Shape::Call, bound),
         form::list_filter_form(readers(e), filled_with(t, h.of)) == Some(f),
-        forall|d: nat|
-            #[trigger] form::function_form(readers(d), named(h, t)) == form::list_filter_form(
+        forall|d: nat| #[trigger]
+            form::function_form(readers(d), named(h, t)) == form::list_filter_form(
                 readers(d),
                 named(h, t),
             ),
@@ -319,10 +321,12 @@ proof fn lemma_list_filter(
         assert(g is ListFilter);
         let other = g->ListFilter_condition;
         assert((readers(d).predicate)(named(h, child)) == Some(*other));
-        assert forall|i: int, v: Value| #![trigger inner_at(h.w, f, b.part(n), i, v)] {
-            &&& inner_at(h.row, g, a.part(n), i, v) == inner_at(h.w, f, b.part(n), i, v)
-            &&& inner_at(h.w, f, b.part(n), i, v) is Ok
-        } by {
+        assert forall|i: int, v: Value|
+            #![trigger inner_at(h.w, f, b.part(n), i, v)]
+            {
+                &&& inner_at(h.row, g, a.part(n), i, v) == inner_at(h.w, f, b.part(n), i, v)
+                &&& inner_at(h.w, f, b.part(n), i, v) is Ok
+            } by {
             assert(holds_at(
                 h,
                 child,
@@ -351,11 +355,8 @@ proof fn lemma_bin(
         paired(h, a, b, bound),
         node_is(t, Shape::Call, bound),
         form::bin_form(readers(e), filled_with(t, h.of)) == Some(f),
-        forall|d: nat|
-            #[trigger] form::function_form(readers(d), named(h, t)) == form::bin_form(
-                readers(d),
-                named(h, t),
-            ),
+        forall|d: nat| #[trigger]
+            form::function_form(readers(d), named(h, t)) == form::bin_form(readers(d), named(h, t)),
     ensures
         functioned_at(h, t, e, a, b, f),
     decreases parts(t), 0nat,
@@ -373,7 +374,9 @@ proof fn lemma_bin(
         let child = get(t, "origin"@)->0;
         lemma_part(t, Shape::Call, bound, "origin"@);
         let origin = f->Bin_origin->0;
-        assert forall|n: nat| #![trigger b.part(n)] agrees_at(h, child, e, a.part(n), b.part(n), *origin) by {
+        assert forall|n: nat|
+            #![trigger b.part(n)]
+            agrees_at(h, child, e, a.part(n), b.part(n), *origin) by {
             lemma_moved(h, a, b, bound, n, n);
             lemma_term_filled(h, child, e, a.part(n), b.part(n), bound, *origin);
         }
@@ -454,8 +457,7 @@ pub(super) proof fn lemma_call_term(
         assert(inner_at(h.w, f, own, i, v) is Ok);
     }
     lemma_call_ok(h.w.env, f, values, each_one, inner);
-    assert forall|d: nat|
-        (#[trigger] form::term_form(readers(d), fx)) is Some implies term(
+    assert forall|d: nat| (#[trigger] form::term_form(readers(d), fx)) is Some implies term(
         h.row,
         form::term_form(readers(d), fx)->0,
         a,

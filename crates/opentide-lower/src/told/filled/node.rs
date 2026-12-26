@@ -68,12 +68,7 @@ pub proof fn lemma_part(t: formal::Json, shape: Shape, bound: Seq<Seq<char>>, ke
 
 /// A node filled with anything has its keys, each with its value filled; what
 /// holds no term is as it is written, and so is whether it has no other key.
-pub proof fn lemma_node(
-    t: formal::Json,
-    shape: Shape,
-    bound: Seq<Seq<char>>,
-    of: Seq<formal::Json>,
-)
+pub proof fn lemma_node(t: formal::Json, shape: Shape, bound: Seq<Seq<char>>, of: Seq<formal::Json>)
     requires
         node_is(t, shape, bound),
     ensures
@@ -124,11 +119,8 @@ proof fn lemma_marks_fixed(shape: Shape)
 pub proof fn lemma_readers(deep: nat, j: formal::Json)
     ensures
         deep == 0 ==> (readers(deep).term)(j) is None && (readers(deep).predicate)(j) is None,
-        deep > 0 ==> (readers(deep).term)(j) == form::term_form(readers((deep - 1) as nat), j)
-            && (readers(deep).predicate)(j) == form::predicate_form(
-            readers((deep - 1) as nat),
-            j,
-        ),
+        deep > 0 ==> (readers(deep).term)(j) == form::term_form(readers((deep - 1) as nat), j) && (
+        readers(deep).predicate)(j) == form::predicate_form(readers((deep - 1) as nat), j),
 {
     reveal(form::readers);
 }
@@ -189,11 +181,7 @@ pub proof fn lemma_plain_unnamed(j: formal::Json)
 /// A tidy term filled with what has the shape of a term is no name and no row,
 /// where a term is read from it at all.
 #[verifier::spinoff_prover]
-pub proof fn lemma_tidy_unnamed(
-    t: formal::Json,
-    bound: Seq<Seq<char>>,
-    of: Seq<formal::Json>,
-)
+pub proof fn lemma_tidy_unnamed(t: formal::Json, bound: Seq<Seq<char>>, of: Seq<formal::Json>)
     requires
         tidy_at(t, Spot::Term, bound),
         forall|i: int| 0 <= i < of.len() ==> plainly(#[trigger] of[i]),
@@ -214,8 +202,10 @@ pub proof fn lemma_tidy_unnamed(
             if filled_with(t, of) == formal::Json::Object(row) {
                 lemma_one("row"@, formal::Json::Bool(true));
                 assert(formal::Json::Object(row) == one("row"@, formal::Json::Bool(true)));
-                assert forall|key: Seq<char>| key != "row"@ implies #[trigger] get(t, key)
-                    is None by {
+                assert forall|key: Seq<char>| key != "row"@ implies #[trigger] get(
+                    t,
+                    key,
+                ) is None by {
                     assert(get(filled_with(t, of), key) is None);
                 }
                 assert(super::term_shape(t) is None);
@@ -255,8 +245,9 @@ pub proof fn lemma_items(l: formal::Json, bound: Seq<Seq<char>>, of: Seq<formal:
     let from = sources(items, items.len(), of.len());
     assert forall|k: int| 0 <= k < from.len() implies match #[trigger] from[k] {
         Source::Arg(m) => 0 <= m < of.len(),
-        Source::Item(i) => 0 <= i < items.len() && tidy_at(items[i], Spot::Term, bound)
-            && parts(l->List_0[i]) < parts(l),
+        Source::Item(i) => 0 <= i < items.len() && tidy_at(items[i], Spot::Term, bound) && parts(
+            l->List_0[i],
+        ) < parts(l),
     } by {
         assert(is_source(from[k], items, of.len()));
         if let Source::Item(i) = from[k] {
@@ -329,9 +320,7 @@ pub proof fn lemma_case_items(l: formal::Json, bound: Seq<Seq<char>>, of: Seq<fo
         assert(items[i] is List);
     }
     lemma_unspliced(l, items.len(), of);
-    assert forall|i: int|
-        #![trigger l->List_0[i]]
-        0 <= i < items.len() implies {
+    assert forall|i: int| #![trigger l->List_0[i]] 0 <= i < items.len() implies {
         let pair = l->List_0[i];
         &&& pair is List
         &&& pair->List_0.len() == 2

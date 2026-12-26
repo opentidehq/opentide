@@ -3,6 +3,7 @@
 
 use opentide_semantics::canonical::{get, needs_case};
 use opentide_semantics::env::{Ask, Env, Fate, Scope, Stop, each, taken};
+use opentide_semantics::equation::saying;
 use opentide_semantics::form::{self, all_of, only, readers};
 use opentide_semantics::formed::{admits, must_agree};
 use opentide_semantics::function::call;
@@ -11,10 +12,8 @@ use opentide_semantics::lineage::each_same;
 use opentide_semantics::meaning::{World, arguments, first_case, over_elements, pred, reply, term};
 use opentide_semantics::module as means;
 use opentide_semantics::spelled::{
-    inner_of, lemma_arguments, lemma_call, lemma_case, lemma_pred, nth_argument, nth_pred,
-    nth_term,
+    inner_of, lemma_arguments, lemma_call, lemma_case, lemma_pred, nth_argument, nth_pred, nth_term,
 };
-use opentide_semantics::equation::saying;
 use opentide_semantics::test::{compare, compared_with, test};
 use opentide_semantics::truth::{all, any};
 use opentide_semantics::value::{Text, Value, listed};
@@ -83,13 +82,7 @@ pub open spec fn kept(here: Scope, at: Scope, keep: Set<Text>) -> bool {
 
 /// Whether every reading of a value as a term has this value in every such
 /// scope.
-pub open spec fn answers(
-    w: World,
-    j: formal::Json,
-    at: Scope,
-    keep: Set<Text>,
-    v: Value,
-) -> bool {
+pub open spec fn answers(w: World, j: formal::Json, at: Scope, keep: Set<Text>, v: Value) -> bool {
     forall|deep: nat|
         (#[trigger] (readers(deep).term)(j)) matches Some(x) ==> forall|here: Scope| #[trigger]
             kept(here, at, keep) ==> term(w, x, here) == Ok::<Value, Stop>(v)
@@ -134,7 +127,14 @@ pub open spec fn named(h: Case, t: formal::Json) -> formal::Json {
 /// What is shown of a term, `j` being it with the arguments' names: the readers
 /// of this depth read it, it stops nothing filled (`y`), and every reading of it
 /// has the value of `y`.
-pub open spec fn read_at(h: Case, j: formal::Json, deep: nat, a: Scope, b: Scope, y: means::Term) -> bool {
+pub open spec fn read_at(
+    h: Case,
+    j: formal::Json,
+    deep: nat,
+    a: Scope,
+    b: Scope,
+    y: means::Term,
+) -> bool {
     &&& (readers(deep).term)(j) is Some
     &&& term(h.w, y, b) is Ok
     &&& forall|d: nat|
@@ -142,7 +142,14 @@ pub open spec fn read_at(h: Case, j: formal::Json, deep: nat, a: Scope, b: Scope
 }
 
 /// The same of a template.
-pub open spec fn agrees_at(h: Case, t: formal::Json, deep: nat, a: Scope, b: Scope, y: means::Term) -> bool {
+pub open spec fn agrees_at(
+    h: Case,
+    t: formal::Json,
+    deep: nat,
+    a: Scope,
+    b: Scope,
+    y: means::Term,
+) -> bool {
     read_at(h, named(h, t), deep, a, b, y)
 }
 
@@ -186,12 +193,23 @@ pub open spec fn said_read(
     &&& (readers(deep).predicate)(j) is Some
     &&& pred(h.w, q, b) is Ok
     &&& forall|d: nat|
-        (#[trigger] (readers(d).predicate)(j)) matches Some(p) ==> pred(h.row, p, a) == pred(h.w, q, b)
+        (#[trigger] (readers(d).predicate)(j)) matches Some(p) ==> pred(h.row, p, a) == pred(
+            h.w,
+            q,
+            b,
+        )
 }
 
 /// The same of a node by the form of its kind, read by the readers of one depth
 /// less.
-pub open spec fn formed_at(h: Case, t: formal::Json, e: nat, a: Scope, b: Scope, y: means::Term) -> bool {
+pub open spec fn formed_at(
+    h: Case,
+    t: formal::Json,
+    e: nat,
+    a: Scope,
+    b: Scope,
+    y: means::Term,
+) -> bool {
     &&& form::term_form(readers(e), named(h, t)) is Some
     &&& term(h.w, y, b) is Ok
     &&& forall|d: nat|
@@ -300,11 +318,9 @@ proof fn lemma_hole(
         assert(term(h.w, y, b) == Ok::<Value, Stop>(h.args[m]));
         lemma_readers(deep, referred(m));
         lemma_referred(readers((deep - 1) as nat), m);
-        assert forall|d: nat|
-            (#[trigger] (readers(d).term)(named(h, t))) is Some implies {
+        assert forall|d: nat| (#[trigger] (readers(d).term)(named(h, t))) is Some implies {
             let x = (((readers(d).term)(named(h, t))))->0;
-            term(h.row, x, a)
-            == term(h.w, y, b)
+            term(h.row, x, a) == term(h.w, y, b)
         } by {
             lemma_readers(d, referred(m));
             if d > 0 {
@@ -378,11 +394,9 @@ pub proof fn lemma_term_filled(
             },
         }
         lemma_readers(deep, named(h, t));
-        assert forall|d: nat|
-            (#[trigger] (readers(d).term)(named(h, t))) is Some implies {
+        assert forall|d: nat| (#[trigger] (readers(d).term)(named(h, t))) is Some implies {
             let x = (((readers(d).term)(named(h, t))))->0;
-            term(h.row, x, a)
-            == term(h.w, y, b)
+            term(h.row, x, a) == term(h.w, y, b)
         } by {
             lemma_readers(d, named(h, t));
         }
@@ -425,12 +439,10 @@ pub proof fn lemma_pred_filled(
         },
     }
     lemma_readers(deep, named(h, t));
-    assert forall|d: nat|
-        (#[trigger] (readers(d).predicate)(named(h, t))) is Some implies {
-            let p = (((readers(d).predicate)(named(h, t))))->0;
-            pred(h.row, p, a)
-        == pred(h.w, q, b)
-        } by {
+    assert forall|d: nat| (#[trigger] (readers(d).predicate)(named(h, t))) is Some implies {
+        let p = (((readers(d).predicate)(named(h, t))))->0;
+        pred(h.row, p, a) == pred(h.w, q, b)
+    } by {
         lemma_readers(d, named(h, t));
     }
 }
@@ -497,12 +509,10 @@ pub proof fn lemma_terms_filled(
         assert(read_at(h, asked[k], deep, a.part(k as nat), b.part(k as nat), ys[k]));
     }
     lemma_each(ys.len(), right);
-    assert forall|d: nat|
-        all_of(named(h, l), (#[trigger] readers(d)).term) is Some implies {
-            let xs = (all_of(named(h, l), (readers(d)).term))->0;
-            xs.len()
-        == ys.len() && each(xs.len(), nth_term(h.row, xs, a)) == each(ys.len(), right)
-        } by {
+    assert forall|d: nat| all_of(named(h, l), (#[trigger] readers(d)).term) is Some implies {
+        let xs = (all_of(named(h, l), (readers(d)).term))->0;
+        xs.len() == ys.len() && each(xs.len(), nth_term(h.row, xs, a)) == each(ys.len(), right)
+    } by {
         if let Some(xs) = all_of(named(h, l), readers(d).term) {
             assert(xs.len() == ys.len());
             let left = nth_term(h.row, xs, a);
@@ -538,12 +548,10 @@ proof fn lemma_argument(
     assert(answers(h.w, h.of[m], h.at, h.keep, h.args[m]));
     assert(term(h.w, y, b) == Ok::<Value, Stop>(h.args[m]));
     lemma_referred(readers((deep - 1) as nat), m);
-    assert forall|d: nat|
-        (#[trigger] (readers(d).term)(referred(m))) is Some implies {
-            let x = (((readers(d).term)(referred(m))))->0;
-            term(h.row, x, a)
-        == term(h.w, y, b)
-        } by {
+    assert forall|d: nat| (#[trigger] (readers(d).term)(referred(m))) is Some implies {
+        let x = (((readers(d).term)(referred(m))))->0;
+        term(h.row, x, a) == term(h.w, y, b)
+    } by {
         lemma_readers(d, referred(m));
         if d > 0 {
             lemma_referred(readers((d - 1) as nat), m);
@@ -617,15 +625,10 @@ proof fn lemma_leaf_term(
     reveal(term);
     letters!["now" "start" "end"];
     assert(form::term_form(readers(e), t) == Some(y));
-    assert forall|d: nat|
-        (#[trigger] form::term_form(readers(d), named(h, t))) is Some implies {
-            let x = ((form::term_form(readers(d), named(h, t))))->0;
-            term(
-        h.row,
-        x,
-        a,
-    ) == term(h.w, y, b)
-        } by {
+    assert forall|d: nat| (#[trigger] form::term_form(readers(d), named(h, t))) is Some implies {
+        let x = ((form::term_form(readers(d), named(h, t))))->0;
+        term(h.row, x, a) == term(h.w, y, b)
+    } by {
         if let Some(x) = form::term_form(readers(d), t) {
             assert(x == y);
         }
@@ -670,15 +673,10 @@ proof fn lemma_bool_term(
     lemma_pred_filled(h, child, e, a, b, bound, q);
     reveal(term);
     assert(form::term_form(readers(e), named(h, t)) is Some);
-    assert forall|d: nat|
-        (#[trigger] form::term_form(readers(d), named(h, t))) is Some implies {
-            let x = ((form::term_form(readers(d), named(h, t))))->0;
-            term(
-        h.row,
-        x,
-        a,
-    ) == term(h.w, y, b)
-        } by {
+    assert forall|d: nat| (#[trigger] form::term_form(readers(d), named(h, t))) is Some implies {
+        let x = ((form::term_form(readers(d), named(h, t))))->0;
+        term(h.row, x, a) == term(h.w, y, b)
+    } by {
         if let Some(x) = form::term_form(readers(d), named(h, t)) {
             let p = (readers(d).predicate)(named(h, child))->0;
             assert(x == means::Term::Bool(Box::new(p)));
@@ -907,17 +905,14 @@ proof fn lemma_choose_term(
     }
     assert(form::term_form(readers(e), fx) is Some);
     reveal(term);
-    assert forall|k: int|
-        #![trigger cases[k]]
-        0 <= k < cases.len() implies pred(h.w, cases[k].0, b.part(k as nat)) == pred(
+    assert forall|k: int| #![trigger cases[k]] 0 <= k < cases.len() implies pred(
         h.w,
         cases[k].0,
         b.part(k as nat),
-    ) by {}
+    ) == pred(h.w, cases[k].0, b.part(k as nat)) by {}
     lemma_first_case(h.w, cases, b, h.w, cases, b, 0);
     assert(term(h.w, y, b) is Ok);
-    assert forall|d: nat|
-        (#[trigger] form::term_form(readers(d), fx)) is Some implies term(
+    assert forall|d: nat| (#[trigger] form::term_form(readers(d), fx)) is Some implies term(
         h.row,
         form::term_form(readers(d), fx)->0,
         a,
