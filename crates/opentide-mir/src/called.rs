@@ -12,6 +12,8 @@ use opentide_semantics::function as formal;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
+use opentide_semantics::number;
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::unicode::unicode_space;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::Text;
@@ -44,6 +46,9 @@ use crate::module::{CaptureGroup, Choice, Function};
 use crate::option::{amount, limit, limit_if, name, word};
 use crate::printed::{Layout, format_number};
 use crate::read::read_text;
+#[cfg(verus_keep_ghost)]
+use crate::real;
+use crate::real::{Real, real_call};
 use crate::remains::{bin, modulo};
 use crate::sized::{Bits, absolute, bits, ceil, floor, power, round, whole};
 use crate::sums::list_sum;
@@ -135,13 +140,19 @@ pub open spec fn is_call(
 }
 
 } // verus!
-/// A function that has no proved kernel.
+/// A root, a logarithm or an angle.
 #[verus_spec(r =>
     ensures
-        r == Err::<Value, Ended>(Ended::Lacks(Lacks::Function(kernel))),
+        match r {
+            Ok(r) => value_of(r) == number::real_call(real::function_of(f), value_of(*x), value_of(*y)),
+            Err(why) => why == Ended::Lacks(Lacks::Function(Kernel::RealFunction)),
+        },
 )]
-fn without(kernel: Kernel) -> Result<Value, Ended> {
-    Err(Ended::Lacks(Lacks::Function(kernel)))
+fn real(f: Real, x: &Value, y: &Value) -> Result<Value, Ended> {
+    match real_call(f, x, y) {
+        Some(v) => Ok(v),
+        None => Err(Ended::Lacks(Lacks::Function(Kernel::RealFunction))),
+    }
 }
 
 /// What a conversion that failed gives.
@@ -626,8 +637,19 @@ fn of_number(g: &Given<'_>, f: &Function, args: &Vec<Value>) -> Result<Value, En
         Function::Ceil => Ok(ceil(v)),
         Function::Pow => match power(v, &args[1]) {
             Some(v) => Ok(v),
-            None => without(Kernel::RealFunction),
+            None => real(Real::Pow, v, &args[1]),
         },
+        Function::Sqrt => real(Real::Sqrt, v, v),
+        Function::Log { base: None } => real(Real::Ln, v, v),
+        Function::Log { base: Some(base) } => real(Real::Log, v, base),
+        Function::Exp => real(Real::Exp, v, v),
+        Function::Sin => real(Real::Sin, v, v),
+        Function::Cos => real(Real::Cos, v, v),
+        Function::Tan => real(Real::Tan, v, v),
+        Function::Asin => real(Real::Asin, v, v),
+        Function::Acos => real(Real::Acos, v, v),
+        Function::Atan => real(Real::Atan, v, v),
+        Function::Atan2 => real(Real::Atan2, v, &args[1]),
         Function::Round { half, digits } => Ok(round(v, word(g, half)?, *digits)),
         Function::BitAnd => Ok(bits(Bits::And, v, &args[1])),
         Function::BitOr => Ok(bits(Bits::Or, v, &args[1])),
@@ -659,7 +681,8 @@ fn of_number(g: &Given<'_>, f: &Function, args: &Vec<Value>) -> Result<Value, En
             };
             Ok(format_number(v, &how))
         }
-        _ => without(Kernel::RealFunction),
+        // `is_number` has no other.
+        _ => Err(Ended::Lacks(Lacks::Module)),
     }
 }
 

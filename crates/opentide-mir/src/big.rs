@@ -60,6 +60,11 @@ impl Big {
     pub closed spec fn held(self) -> nat {
         self.digits@.len()
     }
+
+    /// The number its digits from a place on write.
+    pub closed spec fn from(self, i: int) -> nat {
+        beyond(self.digits@, i)
+    }
 }
 
 /// One digit more at the end.
@@ -212,6 +217,59 @@ impl Big {
             many -= 1;
         }
         many
+    }
+
+    /// How many digits it holds, zeros at its end among them.
+    #[verus_spec(r =>
+        ensures
+            self.from(r as int) == 0,
+            self.from(0) == self.is(),
+    )]
+    pub(crate) fn many(&self) -> usize {
+        proof! { lemma_beyond(self.digits@, self.digits@.len() as int); }
+        proof! { lemma_beyond(self.digits@, 0); }
+        self.digits.len()
+    }
+
+    /// One digit, which the number from there on ends in.
+    #[verus_spec(r =>
+        ensures
+            self.from(i as int) == r + base() * self.from(i + 1),
+    )]
+    pub(crate) fn digit(&self, i: usize) -> u32 {
+        proof! { lemma_beyond(self.digits@, i as int); }
+        at(&self.digits, i)
+    }
+
+    /// Which power of 2 it is, if it is one of a usual size.
+    #[verus_spec(r =>
+        ensures
+            r matches Some(k) ==> self.is() == two_to(k as nat),
+    )]
+    pub(crate) fn as_power(&self) -> Option<u32> {
+        let many = self.length();
+        if many == 0 || many > 0x1_0000 {
+            return None;
+        }
+        #[expect(clippy::cast_possible_truncation, reason = "it is small")]
+        let mut power = (many - 1) as u32 * 32;
+        let mut last = self.digit(many - 1);
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                power <= 0x20_0000 + 32 * 32,
+                power + last <= 0x1_2000_0000,
+            decreases last,
+        ))]
+        while last > 1 && power < 0x20_0000 {
+            last /= 2;
+            power += 1;
+        }
+        proof! { assert(1 * two_to(power as nat) == two_to(power as nat)) by (nonlinear_arith); }
+        if matches!(self.cmp(&Big::of(1).doubled(power)), Ordering::Equal) {
+            Some(power)
+        } else {
+            None
+        }
     }
 
     /// How two numbers stand.
@@ -534,6 +592,90 @@ impl Big {
         Big { digits }
     }
 
+    /// Without its lowest digits, and whether they said anything.
+    #[verus_spec(r =>
+        ensures
+            r.0.is() * weight(many as nat) <= self.is() < (r.0.is() + 1) * weight(many as nat),
+            r.1 == (self.is() != r.0.is() * weight(many as nat)),
+    )]
+    fn down_digits(&self, many: usize) -> (Big, bool) {
+        let mut digits: Vec<u32> = Vec::new();
+        let mut i: usize = many;
+        proof! {
+            lemma_lower(self.digits@, many as int);
+        }
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i >= many,
+                i <= self.digits@.len() || i == many,
+                digits@.len() == i - many,
+                forall|k: int| 0 <= k < digits@.len() ==> #[trigger] digits@[k] == self.digits@[k + many],
+            decreases self.digits@.len() - i,
+        ))]
+        while i < self.digits.len() {
+            digits.push(self.digits[i]);
+            i += 1;
+        }
+        proof! {
+            if many <= self.digits@.len() {
+                assert(digits@ =~= self.digits@.skip(many as int));
+            } else {
+                assert(digits@ =~= Seq::empty());
+            }
+        }
+        let out = Big { digits };
+        let mut more = false;
+        let mut i: usize = 0;
+        proof_decl! { let ghost low = self.digits@; }
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                low == self.digits@,
+                i <= low.len(),
+                i <= many,
+                more == exists|k: int| 0 <= k < i && #[trigger] low[k] != 0,
+            decreases low.len() - i,
+        ))]
+        while i < self.digits.len() && i < many {
+            if self.digits[i] != 0 {
+                more = true;
+            }
+            i += 1;
+        }
+        proof! { lemma_rest(low, many as int, more); }
+        (out, more)
+    }
+
+    /// The whole part of its quotient by a power of 2, and whether anything is
+    /// left.
+    #[verus_spec(r =>
+        ensures
+            r.0.is() * two_to(power as nat) <= self.is() < (r.0.is() + 1) * two_to(power as nat),
+            r.1 == (self.is() != r.0.is() * two_to(power as nat)),
+    )]
+    pub(crate) fn halved(&self, power: u32) -> (Big, bool) {
+        let (many, part) = (power / 32, power % 32);
+        let up = 32 - part;
+        let (out, more) = self.doubled(up).down_digits(many as usize + 1);
+        proof! {
+            let digits = many as nat + 1;
+            lemma_weight(digits);
+            lemma_two_to(power as nat, up as nat);
+            assert(32 * digits == power + up);
+            let (n, q, a, b) = (self.is(), out.is(), two_to(power as nat), two_to(up as nat));
+            lemma_two_to(up as nat, 0);
+            assert((q * a) * b == q * (a * b) && ((q + 1) * a) * b == (q + 1) * (a * b))
+                by (nonlinear_arith);
+            assert(q * a <= n < (q + 1) * a) by (nonlinear_arith)
+                requires
+                    (q * a) * b <= n * b < ((q + 1) * a) * b,
+                    b >= 1;
+            assert((n * b != (q * a) * b) == (n != q * a)) by (nonlinear_arith)
+                requires
+                    b >= 1;
+        }
+        (out, more)
+    }
+
     /// Times a power of 2.
     #[verus_spec(r =>
         ensures
@@ -643,6 +785,59 @@ proof fn lemma_lower(of: Seq<u32>, i: int)
                 x * w <= n < (x + 1) * w,
                 z * y <= x < z * y + z,
                 w >= 0,
+        ;
+    }
+}
+
+/// What stands below a place is nothing when each digit there is 0.
+proof fn lemma_rest(of: Seq<u32>, many: int, more: bool)
+    requires
+        0 <= many,
+        more == exists|k: int| 0 <= k < many && k < of.len() && #[trigger] of[k] != 0,
+    ensures
+        more == (number_of(of) != beyond(of, many) * weight(many as nat)),
+    decreases many,
+{
+    let less = many - 1;
+    if many == 0 {
+        lemma_beyond(of, 0);
+        assert(beyond(of, 0) * 1 == beyond(of, 0));
+    } else {
+        lemma_beyond(of, less);
+        lemma_lower(of, less);
+        let before = exists|k: int| 0 <= k < less && k < of.len() && #[trigger] of[k] != 0;
+        lemma_rest(of, less, before);
+        let d = if less < of.len() {
+            of[less] as int
+        } else {
+            0
+        };
+        assert(more == (before || d != 0));
+        let (y, w, z) = (beyond(of, many) as int, weight(less as nat) as int, base() as int);
+        lemma_beyond(of, 0);
+        lemma_grown(less as nat);
+        assert((d + z * y) * w == d * w + y * (z * w)) by (nonlinear_arith);
+        assert(d * w >= 0 && (d != 0 ==> d * w > 0) && (d == 0 ==> d * w == 0)) by (nonlinear_arith)
+            requires
+                d >= 0,
+                w >= 1,
+        ;
+    }
+}
+
+/// A power of the base is at least 1.
+proof fn lemma_grown(many: nat)
+    ensures
+        weight(many) >= 1,
+    decreases many,
+{
+    if many > 0 {
+        lemma_grown((many - 1) as nat);
+        let w = weight((many - 1) as nat);
+        assert(base() * w >= 1) by (nonlinear_arith)
+            requires
+                w >= 1,
+                base() >= 1,
         ;
     }
 }

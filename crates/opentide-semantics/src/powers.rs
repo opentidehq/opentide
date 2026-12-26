@@ -69,6 +69,21 @@ pub proof fn lemma_quotient(x: real, y: real)
     ;
 }
 
+/// Two numbers that give one product.
+pub proof fn lemma_equal(a: real, b: real, by: real)
+    requires
+        by > 0real,
+        a * by == b * by,
+    ensures
+        a == b,
+{
+    assert(a == b) by (nonlinear_arith)
+        requires
+            by > 0real,
+            a * by == b * by,
+    ;
+}
+
 /// A power of a number from 0 on, or above it.
 pub proof fn lemma_raised_sign(x: real, n: nat)
     requires

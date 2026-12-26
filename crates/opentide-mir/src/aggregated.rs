@@ -20,8 +20,8 @@ use opentide_semantics::value::Value as Means;
 use opentide_semantics::words::Method;
 
 use crate::arithmetic::operand;
-use crate::deviation::{percentile, variance};
-use crate::given::{Ended, Given, Kernel, Lacks};
+use crate::deviation::{deviation, percentile, variance};
+use crate::given::{Ended, Given, Lacks};
 #[cfg(verus_keep_ghost)]
 use crate::given::{are_open, given_by, lacking, lemma_open_both};
 #[cfg(verus_keep_ghost)]
@@ -255,21 +255,6 @@ fn some_listed(
     Ok(Value::List(all))
 }
 
-/// A standard deviation from the variance: a number has no proved root yet.
-#[verus_spec(r =>
-    ensures
-        match r {
-            Ok(r) => !(value_of(v) is Real) && r == v,
-            Err(why) => why == Ended::Lacks(Lacks::Function(Kernel::RealFunction)),
-        },
-)]
-fn root(v: Value) -> Result<Value, Ended> {
-    match v {
-        Value::Real(_) => Err(Ended::Lacks(Lacks::Function(Kernel::RealFunction))),
-        v => Ok(v),
-    }
-}
-
 /// An aggregate's value, of `read`, the values in order without `missing`, or
 /// of `every`, with it.
 #[verus_verify(spinoff_prover)]
@@ -342,7 +327,10 @@ pub(crate) fn aggregated(g: &Given<'_>, a: &Aggregate, every: &Vec<Value>) -> Re
             if sums.is_empty() {
                 return Ok(Value::Missing);
             }
-            root(variance(&sums, word(g, over)?, word(g, of_one)?))
+            match deviation(&sums, word(g, over)?, word(g, of_one)?) {
+                Some(v) => Ok(v),
+                None => Err(Ended::Lacks(Lacks::Budget)),
+            }
         }
         Agg::Percentile(p, method) => {
             if sums.is_empty() {

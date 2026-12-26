@@ -268,8 +268,8 @@ pub proof fn lemma_repeated_sum(p: Point, m: nat, n: nat)
 {
     let q = repeated(p, n);
     if m == 0 {
-        assert(1real * q.across == q.across && 0real * q.up == 0real && 1real * q.up == q.up && 0real
-            * q.across == 0real) by (nonlinear_arith);
+        assert(1real * q.across == q.across && 0real * q.up == 0real && 1real * q.up == q.up
+            && 0real * q.across == 0real) by (nonlinear_arith);
     } else {
         lemma_repeated_sum(p, (m - 1) as nat, n);
         assert((m + n - 1) as nat == (m - 1) as nat + n);
@@ -317,7 +317,8 @@ pub proof fn lemma_repeated_mirrored(p: Point, n: nat)
         lemma_repeated_mirrored(p, (n - 1) as nat);
         let q = repeated(p, (n - 1) as nat);
         let (a, b, c, d) = (p.across, p.up, q.across, q.up);
-        assert((-b) * (-d) == b * d && a * (-d) + (-b) * c == -(a * d + b * c)) by (nonlinear_arith);
+        assert((-b) * (-d) == b * d && a * (-d) + (-b) * c == -(a * d + b * c))
+            by (nonlinear_arith);
     }
 }
 
@@ -440,21 +441,6 @@ proof fn lemma_share(x: real, k: nat)
             (xx / n) * n == xx,
             xx >= 0real,
             n >= 1real,
-    ;
-}
-
-/// Two numbers that give one product.
-pub proof fn lemma_equal(a: real, b: real, by: real)
-    requires
-        by > 0real,
-        a * by == b * by,
-    ensures
-        a == b,
-{
-    assert(a == b) by (nonlinear_arith)
-        requires
-            by > 0real,
-            a * by == b * by,
     ;
 }
 

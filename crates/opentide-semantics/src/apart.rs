@@ -514,10 +514,8 @@ pub proof fn lemma_steep_apart(by: real, u: real, v: real)
                     a <= 1.75real * by,
                     by > 0real,
             ;
-            let is = |p: Point|
-                p.across >= 0real && p.up * p.up * v <= p.across * p.across * u;
-            let also = |p: Point|
-                p.across <= 0real || p.up * p.up * v >= p.across * p.across * u;
+            let is = |p: Point| p.across >= 0real && p.up * p.up * v <= p.across * p.across * u;
+            let also = |p: Point| p.across <= 0real || p.up * p.up * v >= p.across * p.across * u;
             let (p, q) = lemma_two_points(c, d, is, also);
             lemma_steeper(p.up, p.across, q.up, q.across, u, v);
         }

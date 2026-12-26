@@ -25,6 +25,7 @@ pub mod alert;
 pub mod alerts_alike;
 pub mod alerts_near;
 pub mod alike;
+pub mod apart;
 pub mod backed;
 pub mod breaks;
 pub mod brought;

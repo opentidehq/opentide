@@ -7,12 +7,17 @@ use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::aggregate::{
-    percentile as formal_percentile, sort_of, squares, sum, variance as formal_variance,
+    deviation as formal_deviation, exact_variance, percentile as formal_percentile, sort_of,
+    spread, squares, sum, variance as formal_variance,
 };
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::exact::{RealFunction, real_function};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::formed::is_percent;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::number as numbers;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::powers::lemma_over;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Value as Meant, two_to};
 use opentide_semantics::words::{Half, Method, OfOne, Over};
@@ -20,9 +25,10 @@ use opentide_semantics::words::{Half, Method, OfOne, Over};
 use crate::arithmetic::{duration, time};
 use crate::big::Big;
 use crate::keyed::again;
-use crate::ratio::{Signed, fraction, lowered, real_value, rounded, signed};
+use crate::ratio::{Ratio, Signed, fraction, lowered, real_value, rounded, signed};
 #[cfg(verus_keep_ghost)]
 use crate::ratio::{ratio_of, signed_of};
+use crate::root::root;
 #[cfg(verus_keep_ghost)]
 use crate::rules::lemma_grows;
 use crate::sums::{Sort, added_up, sorted_as};
@@ -78,8 +84,8 @@ proof fn lemma_variance(
     ensures
         many * rest * t * (d * d) > 0,
         many * rest * (unit * unit) > 0,
-        numbers::real_value(many * s * (d * d) - n * n * t, many * rest * t * (d * d))
-            == numbers::real_value(many * square - all * all, many * rest * (unit * unit)),
+        (many * s * (d * d) - n * n * t) * (many * rest * (unit * unit)) == (many * square - all
+            * all) * (many * rest * t * (d * d)),
 {
     let (dd, uu, mr) = (d * d, unit * unit, many * rest);
     assert(dd > 0 && uu > 0 && mr > 0) by (nonlinear_arith)
@@ -147,7 +153,6 @@ proof fn lemma_variance(
         requires
             tdd == t * dd,
     ;
-    lemma_same_real(many * s * dd - nn * t, mr * t * dd, many * square - aa, mr * uu);
 }
 
 } // verus!
@@ -215,16 +220,26 @@ fn squared_up(of: &Vec<Value>, unit: &Big) -> Signed {
     out
 }
 
-/// The variance of some values.
+/// The exact variance of some values, or what they have in place of one.
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
     requires
         of@.len() > 0,
         forall|i: int| 0 <= i < of@.len() ==> adds(#[trigger] of@[i]),
     ensures
-        value_of(r) == formal_variance(values_of(*of), over, of_one),
+        match r {
+            Ok(r) => {
+                let (n, d) = exact_variance(values_of(*of), over);
+                &&& d > 0 && r.under.is() > 0
+                &&& n * r.under.is() == signed_of(r.top) * d
+                &&& forall|made: spec_fn(int, int) -> Meant| #[trigger] spread(
+                    values_of(*of), over, of_one, made) == made(n, d)
+            },
+            Err(r) => forall|made: spec_fn(int, int) -> Meant| #[trigger] spread(
+                values_of(*of), over, of_one, made) == value_of(r),
+        },
 )]
-pub(crate) fn variance(of: &Vec<Value>, over: Over, of_one: OfOne) -> Value {
+fn spread_of(of: &Vec<Value>, over: Over, of_one: OfOne) -> Result<Ratio, Value> {
     let many = of.len();
     let rest = match over {
         Over::Sample => many - 1,
@@ -232,13 +247,13 @@ pub(crate) fn variance(of: &Vec<Value>, over: Over, of_one: OfOne) -> Value {
     };
     proof! { assert(values_of(*of).len() == many); }
     if rest == 0 {
-        return match of_one {
+        return Err(match of_one {
             OfOne::Zero => Value::Int(0),
             OfOne::Missing => Value::Missing,
-        };
+        });
     }
     if !matches!(sorted_as(of), Sort::Ints | Sort::Reals) {
-        return Value::Missing;
+        return Err(Value::Missing);
     }
     let unit = Big::of(1).doubled(1074);
     proof! {
@@ -257,7 +272,55 @@ pub(crate) fn variance(of: &Vec<Value>, over: Over, of_one: OfOne) -> Value {
         assert(q * m == m * q) by (nonlinear_arith);
         lemma_variance(n, d, s, t, a, q, unit.is() as int, m, rest.is() as int);
     }
-    real_value(&top, &under)
+    Ok(Ratio { top, under })
+}
+
+/// The variance of some values.
+#[verus_spec(r =>
+    requires
+        of@.len() > 0,
+        forall|i: int| 0 <= i < of@.len() ==> adds(#[trigger] of@[i]),
+    ensures
+        value_of(r) == formal_variance(values_of(*of), over, of_one),
+)]
+pub(crate) fn variance(of: &Vec<Value>, over: Over, of_one: OfOne) -> Value {
+    match spread_of(of, over, of_one) {
+        Ok(by) => {
+            proof! {
+                let (n, d) = exact_variance(values_of(*of), over);
+                lemma_same_real(n, d, signed_of(by.top), by.under.is() as int);
+            }
+            real_value(&by.top, &by.under)
+        }
+        Err(v) => v,
+    }
+}
+
+/// The standard deviation of some values; nothing when `MOST_BITS`
+/// (`crate::bounds`) do not settle it.
+#[verus_spec(r =>
+    requires
+        of@.len() > 0,
+        forall|i: int| 0 <= i < of@.len() ==> adds(#[trigger] of@[i]),
+    ensures
+        r matches Some(r) ==> value_of(r) == formal_deviation(values_of(*of), over, of_one),
+)]
+pub(crate) fn deviation(of: &Vec<Value>, over: Over, of_one: OfOne) -> Option<Value> {
+    match spread_of(of, over, of_one) {
+        Ok(by) => {
+            let r = root(&by)?;
+            proof! {
+                let (n, d) = exact_variance(values_of(*of), over);
+                lemma_over(n, d, signed_of(by.top), by.under.is() as int);
+                assert(r == real_function(RealFunction::Sqrt, ratio_of(by), (n, d)));
+            }
+            Some(match r {
+                Some(bits) => Value::Real(bits),
+                None => Value::Missing,
+            })
+        }
+        Err(v) => Some(v),
+    }
 }
 
 verus! {

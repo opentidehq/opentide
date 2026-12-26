@@ -274,14 +274,12 @@ pub open spec fn steep(by: real, u: real, v: real) -> Told {
         below: |a: real|
             a <= 0real || (a <= 1.75real * by && at_angle(
                 a / by,
-                |p: Point|
-                    p.across >= 0real && p.up * p.up * v <= p.across * p.across * u,
+                |p: Point| p.across >= 0real && p.up * p.up * v <= p.across * p.across * u,
             )),
         above: |b: real|
             b >= 1.75real * by || (b > 0real && at_angle(
                 b / by,
-                |p: Point|
-                    p.across <= 0real || p.up * p.up * v >= p.across * p.across * u,
+                |p: Point| p.across <= 0real || p.up * p.up * v >= p.across * p.across * u,
             )),
     }
 }
