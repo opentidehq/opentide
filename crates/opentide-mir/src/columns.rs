@@ -296,7 +296,8 @@ pub open(crate) spec fn outside(row: Record) -> Record {
         },
 )]
 pub(crate) fn columns(row: &Vec<(String, Value)>, present: bool) -> Vec<(String, Value)> {
-    let mut out: Vec<(String, Value)> = Vec::new();
+    // No block larger than the row that is copied, which is what is counted.
+    let mut out: Vec<(String, Value)> = Vec::with_capacity(row.len());
     let mut i: usize = 0;
     proof_decl! {
         let ghost all = record_of(*row);

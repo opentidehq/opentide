@@ -25,6 +25,10 @@ use crate::work::read_json;
 
 /// The bytes a value takes, its texts and what is inside it included. `None`
 /// when it nests deeper than `room`.
+///
+/// A value stands in 32 bytes of its list or row. A list and a map also have a
+/// block of their own, and each column of a row or a map takes 64 bytes and a
+/// block for its name, 96 together for a short one.
 #[verus_spec(decreases room, 1nat)]
 fn bytes(of: &Value, room: usize) -> Option<u64> {
     match of {
@@ -37,13 +41,13 @@ fn bytes(of: &Value, room: usize) -> Option<u64> {
             if room == 0 {
                 return None;
             }
-            Some(bytes_of_all(all, room - 1)?.saturating_add(32))
+            Some(bytes_of_all(all, room - 1)?.saturating_add(48))
         }
         Value::Map(all) => {
             if room == 0 {
                 return None;
             }
-            Some(bytes_of_row(all, room - 1)?.saturating_add(32))
+            Some(bytes_of_row(all, room - 1)?.saturating_add(48))
         }
         _ => Some(32),
     }
@@ -77,7 +81,7 @@ fn bytes_of_row(of: &Vec<(String, Value)>, room: usize) -> Option<u64> {
         decreases of@.len() - i,
     ))]
     while i < of.len() {
-        let name = (of[i].0.as_str().len() as u64).saturating_add(48);
+        let name = (of[i].0.as_str().len() as u64).saturating_add(64);
         sum = sum
             .saturating_add(name)
             .saturating_add(bytes(&of[i].1, room)?);
@@ -183,7 +187,9 @@ pub(crate) fn find_groups(
         i += 1;
     }
     let moved = (groups as u64 / 512).saturating_mul(keys.len() as u64);
-    budget.spend((sum / 64).saturating_add(moved))
+    // Grouping a row takes 2 microseconds with all that reads and copies it,
+    // however short its keys are.
+    budget.spend((sum / 64).saturating_add(moved).saturating_add(4))
 }
 
 /// Whether nothing nests too deep in what the caller gives.
@@ -488,7 +494,11 @@ pub(crate) fn hold_tables(budget: &Budget, of: &Vec<Vec<Line>>) -> Result<(), En
 /// Takes the steps of comparing a value with each of these. A pattern may start
 /// at every character; the others read both sides once, and look each character
 /// up in Unicode's tables where they fold it or cut words. What converts them
-/// reads each as a number first.
+/// reads each as a number first. All are added before they are divided, so that
+/// short texts are not free.
+///
+/// `contains` takes some 2 ns for a character and value, a step for 200. A plain
+/// comparison of two values takes some 30 ns, a step for 16.
 #[verus_spec(r =>
     ensures
         r matches Err(why) ==> why == Ended::Lacks(Lacks::Budget) || why == Ended::Lacks(Lacks::Depth),
@@ -516,7 +526,9 @@ pub(crate) fn hold_test(
             Operator::Contains | Operator::Glob(_) | Operator::Prefix | Operator::Suffix
         );
     let copied = if looks_up { 16 } else { 128 };
-    let mut sum: u64 = if once { whole / copied } else { 0 };
+    let mut compared: u64 = 0;
+    let mut reads: u64 = if once { whole } else { 0 };
+    let mut tries: u64 = 0;
     let mut i: usize = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
@@ -540,17 +552,26 @@ pub(crate) fn hold_test(
         };
         let tried = match by.op {
             Operator::Glob(_) | Operator::Word(..) => whole.saturating_mul(looked),
-            // It makes at most twice as many comparisons as there are characters.
-            Operator::Contains => whole.saturating_mul(many(&values[i])).saturating_mul(4),
+            Operator::Contains => whole.saturating_mul(many(&values[i])).saturating_mul(10),
             _ => 0,
         };
-        sum = sum
-            .saturating_add(pairs / if converts { 2 } else { 4 })
-            .saturating_add(read / copied)
-            .saturating_add(tried / 2048);
+        compared = compared.saturating_add(pairs);
+        reads = reads.saturating_add(read);
+        tries = tries.saturating_add(tried);
         i += 1;
     }
-    budget.spend(sum)
+    let each = if converts {
+        2
+    } else if plain {
+        16
+    } else {
+        4
+    };
+    budget.spend(
+        (compared / each)
+            .saturating_add(reads / copied)
+            .saturating_add(tries / 2048),
+    )
 }
 
 /// Holds some rows more.
@@ -651,13 +672,38 @@ pub(crate) fn many(of: &Value) -> u64 {
     }
 }
 
-/// Takes the steps of an aggregate that adds up these values: whole numbers of any
-/// size take the most.
+/// The steps of finding which of these texts are the same: each is compared with
+/// some of those before it, a step for each and one more for 64 characters.
+#[verus_spec]
+fn told_apart(of: &Vec<Value>) -> u64 {
+    let mut sum: u64 = 0;
+    let mut i: usize = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= of@.len(),
+        decreases of@.len() - i,
+    ))]
+    while i < of.len() {
+        if let Value::Str(s) = &of[i] {
+            sum = sum
+                .saturating_add(s.as_str().len() as u64 / 64)
+                .saturating_add(1);
+        }
+        i += 1;
+    }
+    sum
+}
+
+/// Takes the steps of an aggregate that adds up these values, where whole numbers
+/// of any size take the most, or that tells them apart.
 #[verus_spec(r =>
     ensures
         r matches Err(why) ==> why == Ended::Lacks(Lacks::Budget) || why == Ended::Lacks(Lacks::Depth),
 )]
 pub(crate) fn add_up(budget: &Budget, by: &Agg, of: &Vec<Value>) -> Result<(), Ended> {
+    if matches!(by, Agg::Distinct | Agg::Distincts) {
+        return budget.spend(told_apart(of));
+    }
     let each = match by {
         Agg::Variance(..) | Agg::Stdev(..) => 24,
         Agg::Sum | Agg::Avg => {

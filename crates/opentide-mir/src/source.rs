@@ -308,7 +308,8 @@ pub(crate) fn is_one(names: &Vec<Named>, source: &str) -> bool {
         record_of(r) == stored(record_of(*fields)),
 )]
 pub(crate) fn kept_fields(fields: &Row) -> Row {
-    let mut out: Row = Vec::with_capacity(fields.len());
+    // Room for the four columns that `line` adds: a row has no spare block then.
+    let mut out: Row = Vec::with_capacity(fields.len().saturating_add(4));
     let mut i: usize = 0;
     proof_decl! { let ghost all = record_of(*fields); }
     proof! {

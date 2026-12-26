@@ -1163,46 +1163,46 @@ fn events_behind_rows_take_steps() {
     let none = Json::Null;
     let mut wrong = Vec::new();
     for (what, plan, alert, trace, takes) in [
-        ("join", &join, &none, &trace, 305_175),
-        ("apply", &apply, &none, &trace, 222_167),
-        ("group", &grouped(&both), &none, &trace, 68_969),
+        ("join", &join, &none, &trace, 312_615),
+        ("apply", &apply, &none, &trace, 228_613),
+        ("group", &grouped(&both), &none, &trace, 77_381),
         (
             "sequence",
             &sequence(&steps, "one"),
             &none,
             &trace,
-            1_269_531,
+            1_272_649,
         ),
         (
             "unit event",
             &both,
             &rule(json!({"unit": "event"})),
             &trace,
-            1_230_468,
+            1_235_586,
         ),
         (
             "unit run",
             &both,
             &rule(json!({"unit": "run"})),
             &trace,
-            45_774,
+            53_508,
         ),
-        ("all rows", &all, &none, &trace, 38_939),
+        ("all rows", &all, &none, &trace, 46_904),
         (
             "all rows in an alert",
             &all,
             &rule(json!({"unit": "run"})),
             &trace,
-            43_944,
+            52_537,
         ),
-        ("dedup", &both, &same, &trace, 1_269_531),
-        ("dedup of two runs", &both, &same, &twice, 4_941_406),
+        ("dedup", &both, &same, &trace, 202_230),
+        ("dedup of two runs", &both, &same, &twice, 700_872),
         (
             "consumes",
             &grouped(&source()),
             &rule(json!({"consumes": {"per": [field("u")]}})),
             &tens,
-            67_138,
+            74_849,
         ),
     ] {
         let plans = json!({"main": plan});
@@ -1262,4 +1262,84 @@ fn an_ordinary_rule_that_consumes_is_evaluated() {
 fn alerts_can_be_sent() {
     fn sent<T: Send + Sync>() {}
     sent::<RaisedAlert>();
+}
+
+/// This many events whose column `k` is a text this long, each another.
+fn long_texts(many: usize, long: usize) -> Trace {
+    events(many, move |i| {
+        let head = i.to_string();
+        let text = head.clone() + &"x".repeat(long - head.len());
+        vec![("k".to_owned(), Value::Str(text))]
+    })
+}
+
+/// The events whose column `k` passes a test against these values.
+fn tested(op: &str, values: &[Json]) -> Json {
+    json!({"main": {"node": "filter", "input": source(),
+        "where": {"op": op, "test": field("k"), "values": values, "missing": false,
+            "case": "exact"}}})
+}
+
+/// A character that is searched takes steps in a short text too.
+#[test]
+fn a_keyword_search_over_short_texts_takes_steps() {
+    let words: Vec<Json> = (0..200)
+        .map(|i| json!({"const": format!("evil-{i}")}))
+        .collect();
+    let got = given(
+        &tested("contains", &words),
+        &long_texts(100, 500),
+        Some(40_000),
+    );
+    assert!(matches!(got, Err(Lacks::Budget)));
+}
+
+/// Comparing with many constants takes less than a step for each.
+#[test]
+fn a_test_against_many_constants_is_evaluated() {
+    let numbers: Vec<Json> = (0..2_000).map(|i| json!({"const": i})).collect();
+    let trace = events(1_000, |i| {
+        vec![("k".to_owned(), Value::Int(i64::try_from(i).unwrap()))]
+    });
+    assert!(given(&tested("eq", &numbers), &trace, Some(FEW + FEW / 5)).is_ok());
+}
+
+/// Telling texts apart takes steps by their length.
+#[test]
+fn distinct_long_texts_take_steps() {
+    let plans = json!({"main": {"node": "group", "input": source(), "keys": [],
+        "aggs": [{"agg": "distinct", "of": field("k"), "name": "c"}], "missing_key": "drop",
+        "on_empty": "row"}});
+    let got = given(&plans, &long_texts(200, 6_400), Some(25_000));
+    assert!(matches!(got, Err(Lacks::Budget)));
+}
+
+/// Grouping a row takes some steps, however short its key is.
+#[test]
+fn grouping_rows_takes_steps() {
+    let trace = events(5_000, |i| {
+        vec![("u".to_owned(), Value::Int(i64::try_from(i).unwrap() % 10))]
+    });
+    let got = given(&json!({"main": grouped(&source())}), &trace, Some(25_000));
+    assert!(matches!(got, Err(Lacks::Budget)));
+}
+
+/// Alerts of one event each are told apart for `dedup` by events in little.
+#[test]
+fn many_alerts_deduplicated_by_events_are_evaluated() {
+    let alert = json!({"schedule": {"every": "5m", "lookback": "10000h"}, "unit": "row",
+        "dedup": {"by": "events", "for": "24h"}});
+    let plans = json!({"main": source()});
+    let got = raised(&plans, &alert, &long_texts(1_000, 4), Some(100_000));
+    assert!(got.is_ok());
+}
+
+/// The rows of a result are copied, and both are counted: 150 rows of 1 MB, four
+/// bytes counted for each of them, are within 1 GB once but not twice.
+#[test]
+fn a_result_too_large_to_copy_lacks_memory() {
+    let plans = json!({"main": source()});
+    assert!(given(&plans, &long_texts(100, 1_000_000), None).is_ok());
+    let got = given(&plans, &long_texts(150, 1_000_000), None);
+    assert!(matches!(got, Err(Lacks::Budget)));
 }

@@ -453,6 +453,29 @@ fn answer(w: &Here<'_>, ask: &Opaque, at: Scope<'_>) -> Result<Value, Ended> {
     r
 }
 
+/// The value of one of some terms. A constant is only copied: what they take is
+/// spent for all of them together.
+#[verus_spec(r =>
+    requires
+        all_held(*w, one_term(term_of(*x))),
+    ensures
+        forall|f: World, s: Sees| is_here(*w, at, f, s) ==> is_fate(
+            *w.env,
+            r,
+            #[trigger] formal::term(f, term_of(*x), s),
+        ),
+    decreases w.left, *x, 1nat, 2nat,
+)]
+fn one_of_some(w: &Here<'_>, x: &Term, at: Scope<'_>) -> Result<Value, Ended> {
+    if matches!(x, Term::Const(_)) {
+        let before = w.budget.held();
+        let made = term_here(w, x, at)?;
+        keep(w.budget, before, &made)?;
+        return Ok(made);
+    }
+    term(w, x, at)
+}
+
 /// The values of some terms.
 #[verus_spec(r =>
     requires
@@ -464,6 +487,7 @@ fn answer(w: &Here<'_>, ask: &Opaque, at: Scope<'_>) -> Result<Value, Ended> {
 )]
 pub(crate) fn terms(w: &Here<'_>, xs: &Vec<Term>, at: Scope<'_>) -> Result<Vec<Value>, Ended> {
     let mut out: Vec<Value> = Vec::with_capacity(xs.len());
+    let mut constants: usize = 0;
     let mut i: usize = 0;
     proof_decl! { let ghost each_one = of_terms(terms_of(*xs)); }
     proof! {
@@ -481,7 +505,10 @@ pub(crate) fn terms(w: &Here<'_>, xs: &Vec<Term>, at: Scope<'_>) -> Result<Vec<V
     ))]
     while i < xs.len() {
         proof! { broadcast use lemma_each_term; }
-        let made = term(w, &xs[i], at);
+        if matches!(xs[i], Term::Const(_)) && constants < xs.len() {
+            constants += 1;
+        }
+        let made = one_of_some(w, &xs[i], at);
         proof! {
             assert(terms_of(*xs)[i as int] == term_of(xs@[i as int]));
             assert forall|f: World, s: Sees| is_here(*w, at, f, s) implies agrees(
@@ -511,6 +538,8 @@ pub(crate) fn terms(w: &Here<'_>, xs: &Vec<Term>, at: Scope<'_>) -> Result<Vec<V
         }
         i += 1;
     }
+    // Eight constants take what another term does.
+    w.budget.spend((constants as u64).saturating_add(7) / 8)?;
     Ok(out)
 }
 

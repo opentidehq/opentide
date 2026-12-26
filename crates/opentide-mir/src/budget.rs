@@ -27,8 +27,9 @@ use crate::scope::{Here, Scope};
 pub const DEFAULT_BUDGET: u64 = 20_000_000;
 
 /// The bytes an evaluation may hold at one time, counted by the size of its
-/// values and rows. It is what the nodes are known to keep, not what the
-/// allocator gives out: a node may hold a copy more of what it is making.
+/// values and rows, their blocks included. It is what the nodes are known to
+/// keep, not what the allocator gives out: a node may hold a copy more of what
+/// it is making, and a list that grew may have room to spare.
 #[verus_verify]
 const MOST_HELD: u64 = 1 << 30;
 
