@@ -4002,7 +4002,7 @@
   "covers": [
    "operator::>"
   ],
-  "says": "measured",
+  "says": "hand",
   "source": "crates/testdata/oracles/datadog/expected.tsv: comparison_gte, on an attribute without a facet",
   "events": [
    {
