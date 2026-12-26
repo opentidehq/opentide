@@ -699,6 +699,26 @@ impl Lower<'_, '_> {
         r
     }
 
+    /// A search of a term without wildcards.
+    #[verus_spec(r =>
+        ensures
+            forall|q: Asked, w: World, s: Scope| #[trigger] self.fits(q, w, s) ==> true_when(w, r, s, meaning::has_several(q, of, term@, phrase)),
+    )]
+    pub fn several(&self, of: Searched, term: &[Letter], phrase: bool, at: ByteSpan) -> Predicate {
+        let text = scan::text(term);
+        // `a&&b` asks for both words, wherever they are.
+        if scan::twice(term, '&') {
+            return self.words(of, &text, WordPart::AllWords, at);
+        }
+        let row = self.words(of, &text, WordPart::Phrase, at);
+        if phrase || scan::count_words(&text) < 2 {
+            return row;
+        }
+        // Several words without quotes: side by side, or anywhere.
+        let all = self.words(of, &text, WordPart::AllWords, at);
+        self.either("term_words", row, all, at)
+    }
+
     /// A term without an operator in it.
     #[verus_spec(r =>
         ensures
@@ -711,18 +731,7 @@ impl Lower<'_, '_> {
         if scan::wild(term) {
             return self.pattern(Searched::Message, term, at);
         }
-        let text = scan::text(term);
-        // `a&&b` asks for both words, wherever they are.
-        if scan::twice(term, '&') {
-            return self.words(Searched::Text, &text, WordPart::AllWords, at);
-        }
-        let row = self.words(Searched::Text, &text, WordPart::Phrase, at);
-        if phrase || scan::count_words(&text) < 2 {
-            return row;
-        }
-        // Several words without quotes: side by side, or anywhere.
-        let all = self.words(Searched::Text, &text, WordPart::AllWords, at);
-        self.either("term_words", row, all, at)
+        self.several(Searched::Text, term, phrase, at)
     }
 
     /// Free text whose quotes are settled.

@@ -54,7 +54,7 @@ source = 'https://docs.datadoghq.com/security/cloud_siem/detect_and_monitor/cust
 
 [[answer]]
 to = 'words'
-says = 'Free text is split into words at Unicode word boundaries and matches whole words: `hello` matches `Hello, world!`, `"hello world"` matches `hello-world`, `my.friend` is one word.'
+says = 'Free text is split into words at Unicode word boundaries and matches whole words: `hello` matches `Hello, world!`, `"hello world"` matches `hello-world`, `my.friend` is one word. `*:`, and `message:` where it searches words, read a term the same way. `a&&b` asks for both words. Whether the words of a term such as `hello-world` must stand next to each other is open.'
 status = 'documented'
 source = 'https://docs.datadoghq.com/logs/explorer/search_syntax/'
 
@@ -348,7 +348,7 @@ source = 'https://docs.datadoghq.com/logs/explorer/search_syntax/'
 [[row]]
 of = 'text'
 names = ['all_attributes']
-test = '{"test":{"row":"values"},"op":"word","values":[{"arg":0}],"as":"string","case":"simple","tokenizer":"uax29","part":"phrase","missing":false}'
+code = 'A search of the words of every value of the event, as free text reads a term: a quoted text is a phrase, `a&&b` asks for both words, and whether the words that separators join stand next to each other is open.'
 status = 'documented'
 source = 'https://docs.datadoghq.com/logs/explorer/search_syntax/'
 

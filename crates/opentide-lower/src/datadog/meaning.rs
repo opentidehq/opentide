@@ -749,32 +749,35 @@ pub open spec fn has_pattern(q: Asked, of: Searched, term: Seq<Letter>) -> bool 
     }
 }
 
+/// A search of a term without wildcards. `phrase` says whether it is written
+/// as one. "The same rules apply to full-text searches that use `*:`."
+pub open spec fn has_several(q: Asked, of: Searched, term: Seq<Letter>, phrase: bool) -> bool {
+    let text = text_of(term);
+    // `a&&b` asks for both words, wherever they are. "A term without quotes that
+    // holds a separator is several words. Nothing says whether they must stand
+    // next to each other."
+    let apart = twice(term, '&') || (!phrase && uax29(text).len() >= 2 && other(q, "term_words"@));
+    has_words(
+        q,
+        of,
+        text,
+        if apart {
+            WordPart::AllWords
+        } else {
+            WordPart::Phrase
+        },
+    )
+}
+
 /// A term without a field or an operator in it: "a term is a word of the
 /// message", or several. `phrase` says whether it is written as one.
 pub open spec fn has_term(q: Asked, term: Seq<Letter>, phrase: bool) -> bool {
-    let text = text_of(term);
     if starred(term) {
         true
     } else if wild(term) {
         has_pattern(q, Searched::Message, term)
     } else {
-        // `a&&b` asks for both words, wherever they are. "A term without quotes
-        // that holds a separator is several words. Nothing says whether they must
-        // stand next to each other."
-        let apart = twice(term, '&') || (!phrase && uax29(text).len() >= 2 && other(
-            q,
-            "term_words"@,
-        ));
-        has_words(
-            q,
-            Searched::Text,
-            text,
-            if apart {
-                WordPart::AllWords
-            } else {
-                WordPart::Phrase
-            },
-        )
+        has_several(q, Searched::Text, term, phrase)
     }
 }
 
@@ -804,28 +807,36 @@ pub open spec fn free_letters(q: Asked, term: Seq<Letter>, at: ByteSpan) -> bool
 }
 
 // ---- Values of a field
-/// Whether what a clause reads is one of some texts.
-pub open spec fn matched(q: Asked, field: Option<Text>, values: Seq<Seq<Letter>>) -> bool {
-    let values = values.map_values(|one: Seq<Letter>| unglued(q, one));
+/// Whether what a clause reads is one of some texts, as the query writes them.
+pub open spec fn matched(q: Asked, field: Option<Text>, written: Seq<Seq<Letter>>) -> bool {
+    let values = written.map_values(|one: Seq<Letter>| unglued(q, one));
+    // Which are phrases, as written: without their quotes none is.
+    let phrases = written.map_values(|one: Seq<Letter>| alone(one));
     match field {
-        None => some_search(q, Searched::All, values),
+        None => some_search(q, Searched::All, values, phrases),
         // "Nothing says whether `message:` searches the words of the message, as
         // free text does, or compares its whole value, as an attribute does."
         Some(name) => if name == "message"@ && !other(q, "message_search"@) {
-            some_search(q, Searched::Message, values)
+            some_search(q, Searched::Message, values, phrases)
         } else {
             attribute(q, name, values)
         },
     }
 }
 
-/// A search for one of some texts.
-pub open spec fn some_search(q: Asked, of: Searched, values: Seq<Seq<Letter>>) -> bool {
+/// A search for one of some texts. `phrases` says of each whether it is written
+/// as a phrase.
+pub open spec fn some_search(
+    q: Asked,
+    of: Searched,
+    values: Seq<Seq<Letter>>,
+    phrases: Seq<bool>,
+) -> bool {
     exists|i: int|
         0 <= i < values.len() && if wild(#[trigger] values[i]) {
             has_pattern(q, of, values[i])
         } else {
-            has_words(q, of, text_of(values[i]), WordPart::Phrase)
+            has_several(q, of, values[i], phrases[i])
         }
 }
 
