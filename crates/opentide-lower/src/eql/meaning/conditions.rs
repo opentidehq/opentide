@@ -1036,15 +1036,17 @@ pub open spec fn false_of_null(how: How, among: Seq<Written>) -> bool {
         How::Is | How::LikeFold => all(|p: Text| stars(p)),
         How::Like => all(|p: Text| stars(p) || exact(p)),
         // The expressions of a list are one expression.
-        How::Regex => some(|p: Text| matches_all(p)) || exists|t: Text|
-            all(|p: Text| one_text_in(p) == Some(t)),
+        How::Regex => some(|p: Text| matches_all(p)) || (among.len() > 0 && (
+        among[0] matches Written::Text(first) && one_text_in(first) is Some && all(
+            |p: Text| one_text_in(p) == one_text_in(first),
+        ))),
         How::RegexFold => some(|p: Text| matches_all(p)),
     }
 }
 
-/// Whether what is looked for is among the literals; None where that "has no
-/// answer".
-pub open spec fn finds(q: Asked, how: How, of: Expr, among: Seq<Written>, null: bool) -> bool {
+/// Whether what is looked for, which reads a mapped field, is among the
+/// literals.
+pub open spec fn finds(q: Asked, how: How, of: Expr, among: Seq<Written>) -> bool {
     let side = bare(q, of);
     match side.says {
         Says::Field { name, .. } => index_finds(q, how, value_of(q, name@), among),
@@ -1110,7 +1112,7 @@ pub open spec fn listing(q: Asked, c: Expr) -> Option<bool>
                     Some(negated)
                 }
             } else {
-                Some(finds(q, how, *of, among, lists_null(values@)) != negated)
+                Some(finds(q, how, *of, among) != negated)
             }
         },
         _ => None,
@@ -1308,16 +1310,21 @@ pub open spec fn may_compare_minus_zero(q: Asked, c: Expr) -> bool {
     )
 }
 
-/// A `regex` with "`**`" or "`*?`" in it, which finds no empty text.
+/// Whether a pattern has "`**`" or "`*?`" in it.
+pub open spec fn has_a_star_over_nothing(p: Text) -> bool {
+    exists|j: int|
+        0 <= j < p.len() - 1 && #[trigger] p[j] == '*' && (p[j + 1] == '*' || p[j + 1] == '?')
+}
+
+/// A `regex` of such a pattern, which finds no empty text.
 pub open spec fn regex_of_a_star(c: Expr) -> bool {
     anywhere(
         c,
         |x: Expr|
             x.says matches Says::Among { how, values, .. } && (how is Regex || how is RegexFold)
-                && exists|i: int, j: int|
-                0 <= i < values@.len() && ((#[trigger] values@[i]).says matches Says::Text(p) && 0
-                    <= j < p@.len() - 1 && #[trigger] p@[j] == '*' && (p@[j + 1] == '*' || p@[j + 1]
-                    == '?')),
+                && exists|i: int|
+                0 <= i < values@.len() && (
+                (#[trigger] values@[i]).says matches Says::Text(p) && has_a_star_over_nothing(p@)),
     )
 }
 
