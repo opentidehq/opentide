@@ -357,8 +357,8 @@ pub open spec fn odd_name(of: Seq<Letter>) -> bool {
 
 /// The reserved attributes.
 pub open spec fn reserved(name: Text) -> bool {
-    name == "device"@ || name == "host"@ || name == "message"@ || name == "service"@ || name
-        == "source"@ || name == "status"@ || name == "trace_id"@
+    name == "host"@ || name == "message"@ || name == "service"@ || name == "source"@ || name
+        == "status"@ || name == "trace_id"@
 }
 
 /// "A bare key is a reserved attribute or a tag."

@@ -482,9 +482,9 @@ source = 'https://docs.datadoghq.com/logs/explorer/search_syntax/'
 [[row]]
 of = 'attribute'
 names = ['device']
-code = 'The column of that name, compared with its case.'
+code = 'The tag of that name. The letter case of its values is open, as that of every tag.'
 status = 'documented'
-source = 'https://docs.datadoghq.com/logs/explorer/search_syntax/'
+source = 'https://docs.datadoghq.com/getting_started/tagging/'
 
 [[row]]
 of = 'attribute'

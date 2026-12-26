@@ -3869,5 +3869,82 @@
     "datadog:bang_in_text": 2
    }
   }
+ },
+ {
+  "name": "device_is_a_tag_that_keeps_its_case",
+  "query": "device:sda1",
+  "covers": [
+   "attribute::device",
+   "syntax::tag_key"
+  ],
+  "says": "hand",
+  "source": "device is among the tag keys of https://docs.datadoghq.com/getting_started/tagging/, and the case of a tag is open",
+  "events": [
+   {
+    "fields": {
+     "device": "sda1"
+    }
+   },
+   {
+    "fields": {
+     "device": "SDA1"
+    }
+   },
+   {
+    "fields": {
+     "device": "sdb1"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a"
+  ],
+  "environment": {
+   "open": {
+    "datadog:tag_case": 0
+   }
+  }
+ },
+ {
+  "name": "device_is_a_tag_that_ignores_case",
+  "query": "device:sda1",
+  "covers": [
+   "attribute::device",
+   "syntax::tag_key"
+  ],
+  "says": "hand",
+  "source": "device is among the tag keys of https://docs.datadoghq.com/getting_started/tagging/, and the case of a tag is open",
+  "events": [
+   {
+    "fields": {
+     "device": "sda1"
+    }
+   },
+   {
+    "fields": {
+     "device": "SDA1"
+    }
+   },
+   {
+    "fields": {
+     "device": "sdb1"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a",
+   "b"
+  ],
+  "environment": {
+   "open": {
+    "datadog:tag_case": 1
+   }
+  }
  }
 ]
