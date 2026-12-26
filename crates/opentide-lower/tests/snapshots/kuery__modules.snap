@@ -1703,7 +1703,7 @@ event.start >= 2024-03-06T00\:00\:00.000Z
 
 ## process.interactive <= "false" and process.command_line > "/c start" of ECS
 process.interactive <= "false" and process.command_line > "/c start"
-{"alert":null,"context":["index"],"language":"kuery","mir":"1.0","plans":{"main":{"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"all":[{"at":[0,30],"missing":false,"op":"le","test":{"field":"process.interactive"},"values":[{"const":false}]},{"at":[35,68],"missing":false,"op":"gt","test":{"field":"process.command_line"},"values":[{"const":"/c start"}]}],"at":[0,68]}}},"profile":"kuery/1"}
+{"alert":null,"context":["index"],"language":"kuery","mir":"1.0","plans":{"main":{"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"all":[{"at":[0,30],"missing":false,"op":"le","test":{"field":"process.interactive"},"values":[{"const":false}]},{"at":[35,68],"settle":{"truth":{"args":[{"field":"process.command_line"},{"const":"\"/c start\""}],"box":">","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}],"at":[0,68]}}},"profile":"kuery/1"}
 
 ## process.command_line:*é* of ECS
 process.command_line:*é*
@@ -2176,3 +2176,23 @@ event.risk_score:16777216
 ## event.risk_score > 16777216 of a float
 event.risk_score > 16777216
 {"alert":null,"context":["index"],"language":"kuery","mir":"1.0","plans":{"main":{"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[0,27],"settle":{"truth":{"args":[{"field":"event.risk_score"},{"const":"16777216"}],"box":">","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}}},"profile":"kuery/1"}
+
+## data_stream.dataset:"logs*" of a constant_keyword
+data_stream.dataset:"logs*"
+{"alert":null,"context":["index"],"language":"kuery","mir":"1.0","plans":{"main":{"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[0,27],"settle":{"truth":{"args":[{"field":"data_stream.dataset"},{"const":"\"logs*\""}],"box":":","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}}},"profile":"kuery/1"}
+
+## data_stream.dataset:logs\** of a constant_keyword
+data_stream.dataset:logs\**
+{"alert":null,"context":["index"],"language":"kuery","mir":"1.0","plans":{"main":{"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[0,27],"settle":{"truth":{"args":[{"field":"data_stream.dataset"},{"const":"logs\\**"}],"box":":","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}}},"profile":"kuery/1"}
+
+## process.command_line > a of a wildcard
+process.command_line > a
+{"alert":null,"context":["index"],"language":"kuery","mir":"1.0","plans":{"main":{"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[0,24],"settle":{"truth":{"args":[{"field":"process.command_line"},{"const":"a"}],"box":">","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}}},"profile":"kuery/1"}
+
+## message:foo * finds a value without a word
+message:foo *
+{"alert":null,"context":["index"],"language":"kuery","mir":"1.0","plans":{"main":{"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"any":[{"case":"simple","missing":false,"op":"word","part":"whole","test":{"field":"message"},"tokenizer":"uax29","values":[{"const":"foo"}]},{"present":{"field":"message"}}],"at":[0,13]}}},"profile":"kuery/1"}
+
+## message:foo ** asks for a word
+message:foo **
+{"alert":null,"context":["index"],"language":"kuery","mir":"1.0","plans":{"main":{"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"any":[{"case":"simple","missing":false,"op":"word","part":"whole","test":{"field":"message"},"tokenizer":"uax29","values":[{"const":"foo"}]},{"case":"simple","dialect":"pcre","missing":false,"op":"regex","span":"part","test":{"field":"message"},"values":[{"const":"[^\\W_²³¹¼½¾]"}]}],"at":[0,14]}}},"profile":"kuery/1"}

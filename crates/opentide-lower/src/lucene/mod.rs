@@ -2862,7 +2862,7 @@ fn schemed(name: &str) -> Schemed {
     ensures
         r == meaning::of_wildcards(name@),
 )]
-fn is_wildcard(name: &str) -> bool {
+pub(crate) fn is_wildcard(name: &str) -> bool {
     opentide_ecs::field(name).is_some_and(|field| field.type_name == "wildcard")
 }
 
