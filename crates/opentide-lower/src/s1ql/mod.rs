@@ -140,23 +140,18 @@ pub fn lower_search(query: &str) -> Result<Lowered, Refused> {
     let Some(parsed) = ast::Query::cast(root.clone()) else {
         return Err(Refused::Empty);
     };
-    let initial = parsed.expr();
-    let stages: Vec<ast::Stage> = parsed.stages().collect();
-    if initial.is_none() && stages.is_empty() {
+    let Some(hunt) = opentide_s1ql::hunt::read(&parsed) else {
         return Err(Refused::Empty);
-    }
-    let mut lower = Lower::new(Session::new(profile, query), query, true);
-    outline(&root, &mut lower.session);
+    };
+    let mut session = Session::new(profile, query);
+    outline(&root, &mut session);
     for node in root.descendants() {
         if let Some(stage) = ast::Stage::cast(node) {
-            lower.session.stage(spanned(stage.syntax()));
-            // It raises the limits wherever it stands.
-            lower.nolimit |= matches!(stage, ast::Stage::NolimitStage(_));
+            session.stage(spanned(stage.syntax()));
         }
     }
-    let whole = ByteSpan::new(0, query.len());
-    let (table, _) = lower.pipeline(initial, &stages, false, whole);
-    lower.session.finish_boxing(table.plan)
+    let plan = powerquery::plan(&mut session, query, &hunt);
+    session.finish_boxing(plan)
 }
 
 /// The module of a rule body: the events the filter keeps.
