@@ -10,6 +10,8 @@ use crate::breaks::uax29;
 #[cfg(verus_keep_ghost)]
 use crate::lucene::read_lucene;
 #[cfg(verus_keep_ghost)]
+use crate::number::is_finite;
+#[cfg(verus_keep_ghost)]
 use crate::pattern::{Found, all_matches};
 #[cfg(verus_keep_ghost)]
 use crate::perl::{Flags, Pattern, read_perl};
@@ -284,6 +286,26 @@ pub open spec fn regex_matches(
     }
 }
 
+/// What stands for a match where a text has none: every group of the pattern,
+/// and none that holds anything.
+pub open spec fn no_match_of(
+    dialect: Dialect,
+    pattern: Text,
+    flags: Text,
+    case: Case,
+    asks: Asks,
+) -> Match {
+    Match {
+        start: 0,
+        end: 0,
+        groups: Seq::empty(),
+        names: match read_pattern(dialect, pattern, flags, case, asks) {
+            Some(of) => of.names,
+            None => Seq::empty(),
+        },
+    }
+}
+
 /// Whether a character is one of `A-Z a-z 0-9`.
 pub open spec fn ascii_word(c: char) -> bool {
     ('a' <= c && c <= 'z') || ('A' <= c && c <= 'Z') || ('0' <= c && c <= '9')
@@ -498,9 +520,15 @@ pub open spec fn fits(n: int) -> bool {
 }
 
 /// The number a text writes: an `int` when it is only a sign and digits, and
-/// fits one.
+/// fits one. "A number beyond the greatest double is no number", so "a text
+/// that writes one does not convert".
 pub open spec fn read_number(s: Text) -> Option<Value> {
     let body = unsigned(s);
+    let nearest = if is_finite(read_real(s)) {
+        Some(Value::Real(read_real(s)))
+    } else {
+        None
+    };
     if !is_number(s) {
         None
     } else if leading(body) == body.len() {
@@ -512,10 +540,10 @@ pub open spec fn read_number(s: Text) -> Option<Value> {
         if fits(n) {
             Some(Value::Int(n))
         } else {
-            Some(Value::Real(read_real(s)))
+            nearest
         }
     } else {
-        Some(Value::Real(read_real(s)))
+        nearest
     }
 }
 

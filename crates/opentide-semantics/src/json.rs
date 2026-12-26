@@ -262,6 +262,26 @@ pub open spec fn value_of(j: Json) -> Value
     }
 }
 
+/// Whether a JSON value is one that `parse_json` gives. It "fails on what […]
+/// names a key twice in one object, or holds a number beyond the greatest
+/// double"; a text writes no other `real` than a number
+/// ([`crate::grammar::number`]).
+#[verifier::opaque]
+pub open spec fn parses(j: Json) -> bool
+    decreases j,
+{
+    match j {
+        Json::Int(n) => !(whole_value(n) is Missing),
+        Json::List(of) => forall|i: int| 0 <= i < of.len() ==> parses(#[trigger] of[i]),
+        Json::Object(of) => {
+            &&& forall|i: int, k: int|
+                0 <= i < k < of.len() ==> (#[trigger] of[i]).0 != (#[trigger] of[k]).0
+            &&& forall|i: int| 0 <= i < of.len() ==> parses((#[trigger] of[i]).1)
+        },
+        _ => true,
+    }
+}
+
 /// The members of an object as values with names.
 pub open spec fn entries(items: Seq<(Text, Json)>) -> Record
     decreases items,
@@ -288,6 +308,19 @@ pub open spec fn real_text(bits: u64) -> Text {
         all.take(many - 2)
     } else {
         all
+    }
+}
+
+/// A `real` in all its digits, without an exponent: those before the point of
+/// its shortest decimal form, and those after it.
+pub open spec fn real_halves(bits: u64) -> (Text, Text) {
+    let (digits, point) = (shortest_digits(bits), shortest_point(bits));
+    if point <= 0 {
+        (seq!['0'], zeros(-point) + digits)
+    } else if point < digits.len() {
+        (digits.take(point), digits.skip(point))
+    } else {
+        (digits + zeros(point - digits.len()), Seq::empty())
     }
 }
 
