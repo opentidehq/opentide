@@ -89,6 +89,32 @@ pub open spec fn holds_a_part(j: formal::Json) -> bool {
         == "list_filter"@ || name == "bin"@)
 }
 
+/// A call of one of those three is read by its own form.
+#[verifier::spinoff_prover]
+pub proof fn lemma_part_named(r: Readers, j: formal::Json)
+    requires
+        holds_a_part(j),
+    ensures
+        form::function_form(r, j) == if get(j, "call"@) == Some(formal::Json::Str("list_map"@)) {
+            form::list_map_form(r, j)
+        } else if get(j, "call"@) == Some(formal::Json::Str("list_filter"@)) {
+            form::list_filter_form(r, j)
+        } else {
+            form::bin_form(r, j)
+        },
+{
+    hide(form::plain);
+    letters!["lower" "upper" "length" "substring" "concat" "trim" "replace" "capture" "split"
+        "join" "truncate" "cast" "add" "subtract" "multiply" "divide" "modulo" "abs" "floor"
+        "ceil" "sqrt" "log" "pow" "round" "least" "greatest" "coalesce" "bin" "date_diff"
+        "date_part" "format_time" "parse_time" "format_number" "parse_json" "to_json" "get" "list"
+        "size" "list_distinct" "list_sort" "list_sum" "list_concat" "list_zip" "reverse" "bit_and"
+        "bit_or" "bit_xor" "sin" "cos" "tan" "asin" "acos" "atan" "exp" "atan2" "type_of"
+        "index_of" "slice" "entries" "list_map" "list_filter" "url_decode" "base64_decode"
+        "hex_decode" "hash"];
+    reveal(form::function_form);
+}
+
 /// Any other function is read the same from two objects that differ in their
 /// terms alone.
 #[verifier::spinoff_prover]
@@ -129,6 +155,12 @@ pub proof fn lemma_function_alike(r: Readers, q: Readers, a: formal::Json, b: fo
     alike_hash(r, q, a, b);
 }
 
+/// Whether a function has a term or a predicate of its own, which it asks of
+/// each element or of the scope of the call.
+pub open spec fn takes_part(f: Function) -> bool {
+    f is ListMap || f is ListFilter || f is Bin
+}
+
 /// Whether a function says nothing of stopping its run: where it cannot read its
 /// value it gives `missing`.
 pub open spec fn safe(f: Function) -> bool {
@@ -145,14 +177,14 @@ pub open spec fn safe(f: Function) -> bool {
 
 } // verus!
 /// One lemma for each function: what is read of an object with no `on_fail`
-/// is a safe one.
+/// is a safe one, and it has a part of its own only if it is one of the three.
 macro_rules! read_safe {
-    ($($lemma:ident: $form:ident;)*) => { verus! { $(
+    ($($lemma:ident: $form:ident $takes:literal;)*) => { verus! { $(
         proof fn $lemma(r: Readers, j: formal::Json)
             requires
                 get(j, "on_fail"@) is None,
             ensures
-                form::$form(r, j) matches Some(f) ==> safe(f),
+                form::$form(r, j) matches Some(f) ==> safe(f) && takes_part(f) == $takes,
         {
             reveal(form::$form);
         }
@@ -160,34 +192,34 @@ macro_rules! read_safe {
 }
 
 read_safe! {
-    safe_lower: lower_form;
-    safe_upper: upper_form;
-    safe_length: length_form;
-    safe_substring: substring_form;
-    safe_concat: concat_form;
-    safe_trim: trim_form;
-    safe_replace: replace_form;
-    safe_capture: capture_form;
-    safe_truncate: truncate_form;
-    safe_cast: cast_form;
-    safe_divide: divide_form;
-    safe_modulo: modulo_form;
-    safe_log: log_form;
-    safe_round: round_form;
-    safe_coalesce: coalesce_form;
-    safe_bin: bin_form;
-    safe_date_diff: date_diff_form;
-    safe_date_part: date_part_form;
-    safe_format_time: format_time_form;
-    safe_parse_time: parse_time_form;
-    safe_format_number: format_number_form;
-    safe_parse_json: parse_json_form;
-    safe_list_map: list_map_form;
-    safe_list_filter: list_filter_form;
-    safe_url_decode: url_decode_form;
-    safe_base64_decode: base64_decode_form;
-    safe_hex_decode: hex_decode_form;
-    safe_hash: hash_form;
+    safe_lower: lower_form false;
+    safe_upper: upper_form false;
+    safe_length: length_form false;
+    safe_substring: substring_form false;
+    safe_concat: concat_form false;
+    safe_trim: trim_form false;
+    safe_replace: replace_form false;
+    safe_capture: capture_form false;
+    safe_truncate: truncate_form false;
+    safe_cast: cast_form false;
+    safe_divide: divide_form false;
+    safe_modulo: modulo_form false;
+    safe_log: log_form false;
+    safe_round: round_form false;
+    safe_coalesce: coalesce_form false;
+    safe_bin: bin_form true;
+    safe_date_diff: date_diff_form false;
+    safe_date_part: date_part_form false;
+    safe_format_time: format_time_form false;
+    safe_parse_time: parse_time_form false;
+    safe_format_number: format_number_form false;
+    safe_parse_json: parse_json_form false;
+    safe_list_map: list_map_form true;
+    safe_list_filter: list_filter_form true;
+    safe_url_decode: url_decode_form false;
+    safe_base64_decode: base64_decode_form false;
+    safe_hex_decode: hex_decode_form false;
+    safe_hash: hash_form false;
 }
 
 verus! {
@@ -200,7 +232,8 @@ pub open spec fn may_fail(j: formal::Json) -> bool {
         == "base64_decode"@ || name == "hex_decode"@)
 }
 
-/// A function read from an object with no `on_fail` is a safe one.
+/// A function read from an object with no `on_fail` is a safe one, and one that
+/// is none of the three with a part of their own has none.
 #[verifier::spinoff_prover]
 pub proof fn lemma_read_safe(r: Readers, j: formal::Json, f: Function)
     requires
@@ -208,6 +241,7 @@ pub proof fn lemma_read_safe(r: Readers, j: formal::Json, f: Function)
         get(j, "on_fail"@) is None,
     ensures
         safe(f),
+        !holds_a_part(j) ==> !takes_part(f),
 {
     if may_fail(j) {
         lemma_failing_safe(r, j, f);
@@ -225,6 +259,7 @@ proof fn lemma_failing_safe(r: Readers, j: formal::Json, f: Function)
         may_fail(j),
     ensures
         safe(f),
+        !takes_part(f),
 {
     let name = get(j, "call"@)->0->Str_0;
     letters!["cast" "parse_time" "parse_json" "url_decode" "base64_decode" "hex_decode" "lower"
@@ -247,15 +282,19 @@ proof fn lemma_others_safe(r: Readers, j: formal::Json, f: Function)
         !may_fail(j),
     ensures
         safe(f),
+        !holds_a_part(j) ==> !takes_part(f),
 {
     hide(safe);
+    hide(takes_part);
     hide(form::plain);
     reveal(form::function_form);
     assert forall|g: Function|
         !(g is Cast || g is ParseTime || g is ParseJson || g is Base64Decode || g is HexDecode
-            || g is UrlDecode) && #[trigger] form::plain(j, g) == Some(f) implies safe(f) by {
+            || g is UrlDecode) && !(g is ListMap || g is ListFilter || g is Bin)
+            && #[trigger] form::plain(j, g) == Some(f) implies safe(f) && !takes_part(f) by {
         reveal(form::plain);
         reveal(safe);
+        reveal(takes_part);
     }
     safe_lower(r, j);
     safe_upper(r, j);
