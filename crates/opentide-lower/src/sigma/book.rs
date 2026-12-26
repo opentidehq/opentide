@@ -233,7 +233,8 @@ pub(super) open spec fn is_of(
 }
 
 /// Whether a plan is what the rule `n` finds, which was reached by `path`; `inner` where a
-/// correlation names it.
+/// correlation names it. A path has no rule twice: one that would come again is not lowered, but
+/// stands as a question.
 pub(super) open spec fn is_lowered(
     all: Seq<Document>,
     dialect: Dialect,
@@ -244,6 +245,7 @@ pub(super) open spec fn is_lowered(
     p: means::Plan,
 ) -> bool {
     &&& is_path(all, path)
+    &&& path.no_duplicates()
     &&& path.len() > 0
     &&& path.last() == n
     &&& if all[n].action is Some {

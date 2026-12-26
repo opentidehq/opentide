@@ -136,6 +136,7 @@ impl<'r> Rules<'r> {
         &&& all_lowered(self.documents(), self.dialect, plans)
         &&& super::book::filters_among(self.documents()) == bare(self.filters@)
         &&& is_path(self.documents(), self.path())
+        &&& self.path().no_duplicates()
         &&& self.open@.len() <= deep() + 1
         &&& self.plans@.len() == self.documents().len()
         &&& self.used@.len() == self.documents().len()
@@ -506,6 +507,7 @@ impl<'r> Rules<'r> {
             !(old(self).documents()[n as int].what is Filter)
                 || old(self).documents()[n as int].action is Some,
             is_path(old(self).documents(), old(self).path().push(n as int)),
+            old(self).path().push(n as int).no_duplicates(),
         ensures
             goes_on(*old(self), old(session).named(), *final(self), final(session).named()),
             forall|p: means::Plan| #[trigger]
