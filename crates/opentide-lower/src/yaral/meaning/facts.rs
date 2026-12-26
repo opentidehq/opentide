@@ -234,6 +234,86 @@ proof fn lemma_two_to_positive(n: nat)
     }
 }
 
+// ----- From the event -----
+/// "an absent text is empty", from the event itself: where it has no column of
+/// the path's names, the field of a text type reads as the empty text.
+proof fn a_field_the_event_lacks_reads_as_empty(
+    q: Asked,
+    path: Path,
+    a: Seq<char>,
+    b: Seq<char>,
+    message: Seq<char>,
+)
+    requires
+        path.of@ == seq!['e'],
+        q.of.dom().contains(seq!['e']),
+        q.of[seq!['e']].from is Events,
+        q.of[seq!['e']].there,
+        steps_of(path) == seq![Step::Name(a), Step::Name(b)],
+        root_named(a) is None,
+        a != "metadata"@,
+        b != "seconds"@,
+        a.len() > 0,
+        field_typing(root_message(Root::Udm), a) == (Typing::Message(message), false),
+        field_typing(message, b) == (Typing::Text, false),
+        column(Value::Map(q.of[seq!['e']].event), a + seq!['.'] + b) == Value::Missing,
+    ensures
+        field_value(q, path) == Value::Str(Seq::empty()),
+{
+    let of = seen(q, path.of@);
+    let steps = steps_of(path);
+    let top = start(Root::Udm);
+    let inner = Typing::Message(message);
+    assert(prefix(steps) is None);
+    assert(rootless(steps) == steps);
+    assert(root_of(of.from, steps) == Root::Udm);
+    assert(own_column(of.from, steps) is None);
+    assert(steps.last() == Step::Name(b));
+    assert(steps.skip(1) =~= seq![Step::Name(b)]);
+    assert(steps.skip(1).skip(1) =~= Seq::<Step>::empty());
+    assert(!has_key(steps));
+    reveal_with_fuel(typed_after, 3);
+    reveal_with_fuel(in_copy, 3);
+    assert(typed_after(top, steps) == Typing::Text);
+    assert(dotted(Seq::empty(), a) == a);
+    assert(dotted(a, b) == a + seq!['.'] + b);
+    let names = Seq::<Seq<char>>::empty();
+    assert(in_copy(of.copy, top, record(of), Seq::empty(), names, steps) == in_copy(
+        of.copy,
+        inner,
+        record(of),
+        a,
+        names.push(a),
+        steps.skip(1),
+    ));
+}
+
+/// "a plain test holds if some element does": the copy that has the second
+/// element of a repeated field reads it.
+proof fn a_copy_reads_its_element(copy: Map<Seq<Seq<char>>, nat>, event: Value, name: Seq<char>,
+    message: Seq<char>, x: Value, y: Value)
+    requires
+        name.len() > 0,
+        field_typing(message, name) == (Typing::Text, true),
+        column(event, name) == Value::List(seq![x, y]),
+        copy.dom().contains(seq![name]),
+        copy[seq![name]] == 1,
+    ensures
+        in_copy(
+            copy,
+            Typing::Message(message),
+            event,
+            Seq::empty(),
+            Seq::empty(),
+            seq![Step::Name(name)],
+        ) == y,
+{
+    let steps = seq![Step::Name(name)];
+    assert(steps.skip(1) =~= Seq::<Step>::empty());
+    assert(Seq::<Seq<char>>::empty().push(name) =~= seq![name]);
+    reveal_with_fuel(in_copy, 2);
+}
+
 // ----- Enums -----
 /// "`nocase` ignores case in a string or regular expression comparison and not
 /// in an enum comparison" (profile, "letter case").
