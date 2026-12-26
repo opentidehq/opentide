@@ -10,10 +10,15 @@
 
 use std::time::Duration;
 
+use vstd::prelude::*;
+
 use crate::form::{Choice, Constant, From, Json, Term, Unknown, Value, int, list, object, text};
 use crate::words::{Edges, MissingKey, PastCap, TriggerOp};
 
+pub mod meaning;
+
 /// A setting, and who set it.
+#[verus_verify]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Setting<T> {
     /// It is this.
@@ -57,6 +62,7 @@ impl<T: Value> Setting<T> {
 }
 
 /// The grammar of a calendar's text.
+#[verus_verify]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Grammar {
     /// Five fields.
@@ -68,6 +74,7 @@ pub enum Grammar {
 }
 
 /// The times of a clock that a rule runs at.
+#[verus_verify]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Calendar {
     /// Its grammar.
@@ -81,6 +88,7 @@ pub struct Calendar {
 }
 
 /// When a rule runs.
+#[verus_verify]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum When {
     /// Again after each such time.
@@ -92,6 +100,7 @@ pub enum When {
 }
 
 /// When a rule runs, and what a run reads.
+#[verus_verify]
 #[derive(Clone)]
 pub struct Schedule {
     /// When it runs.
@@ -130,6 +139,7 @@ impl Schedule {
 }
 
 /// Which days some hours are of.
+#[verus_verify]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Days {
     /// Of the week: 1 is Monday.
@@ -139,6 +149,7 @@ pub enum Days {
 }
 
 /// Hours in which a run may alert.
+#[verus_verify]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Hours {
     /// The days they start on.
@@ -152,6 +163,7 @@ pub struct Hours {
 }
 
 /// What one alert is of.
+#[verus_verify]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Unit {
     /// A run.
@@ -165,6 +177,7 @@ pub enum Unit {
 }
 
 /// What happens when an alert is like an earlier one.
+#[verus_verify]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Dedup {
     /// One of the same events is not raised again.
@@ -183,6 +196,7 @@ pub enum Dedup {
 }
 
 /// What a suppression stops.
+#[verus_verify]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Stops {
     /// The alert.
@@ -192,6 +206,7 @@ pub enum Stops {
 }
 
 /// No other alert for a while.
+#[verus_verify]
 #[derive(Clone)]
 pub struct Suppression {
     /// How long.
@@ -205,6 +220,7 @@ pub struct Suppression {
 }
 
 /// The most alerts of a run.
+#[verus_verify]
 #[derive(Clone)]
 pub struct Cap {
     /// How many.
@@ -214,6 +230,7 @@ pub struct Cap {
 }
 
 /// How many alerts turn a rule off.
+#[verus_verify]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Guardrail {
     /// More than this many.
@@ -224,10 +241,12 @@ pub struct Guardrail {
 
 /// The number of rows a trigger compares with: the largest a module can write, where
 /// it is more.
+#[verus_verify]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Count(pub u64);
 
 /// A rule's alert level.
+#[verus_verify]
 #[derive(Clone)]
 pub struct Alert {
     /// When it runs.
@@ -254,6 +273,7 @@ pub struct Alert {
 }
 
 /// What an alert shows under a name.
+#[verus_verify]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Shown {
     /// A column of its rows.

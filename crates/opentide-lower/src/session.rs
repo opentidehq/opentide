@@ -815,12 +815,6 @@ fn assembled(
 
 verus! {
 
-/// A rule's alert level, of which nothing is said here.
-#[cfg(verus_keep_ghost)]
-#[verifier::external_type_specification]
-#[verifier::external_body]
-pub struct ExAlert(Alert);
-
 /// Whether one of some plans has a name.
 pub open spec fn is_named(plans: Seq<(Seq<char>, formal::Json)>, name: Seq<char>) -> bool {
     exists|i: int| 0 <= i < plans.len() && (#[trigger] plans[i]).0 == name
