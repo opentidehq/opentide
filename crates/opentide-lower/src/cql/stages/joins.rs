@@ -271,8 +271,7 @@ pub open spec fn join(
         #![trigger query(source, result), within_limit(result, limit, rows)]
         query(source, result) && within_limit(result, limit, rows) && each_makes(
             before,
-            |e: Event, made: Events|
-                join_event(rows, field, names, include, max, left, e, made),
+            |e: Event, made: Events| join_event(rows, field, names, include, max, left, e, made),
             after,
         )
 }
@@ -373,9 +372,12 @@ pub open spec fn may_pass(
         0 <= i < before.len() && passes(#[trigger] before[i]) ==> keyed(before[i], fields) && (
         prefilter ==> meets_any(before[i], clauses))
     &&& forall|i: int, j: int|
-        0 <= i < before.len() && 0 <= j < before.len() && passes(#[trigger] before[i])
-            && keys_meet(before[i], fields, #[trigger] before[j], fields) && (prefilter
-            ==> meets_any(before[j], clauses)) ==> passes(before[j])
+        0 <= i < before.len() && 0 <= j < before.len() && passes(#[trigger] before[i]) && keys_meet(
+            before[i],
+            fields,
+            #[trigger] before[j],
+            fields,
+        ) && (prefilter ==> meets_any(before[j], clauses)) ==> passes(before[j])
 }
 
 /// `selfJoinFilter(field, where=[…], prefilter)` (functions-selfjoinfilter).
@@ -441,12 +443,8 @@ pub open spec fn group_row(
     aggregate: spec_fn(Events, Event) -> bool,
     row: Event,
 ) -> bool {
-    exists|made: Event|
-        #[trigger] aggregate(group_of(events, fields, of), made) && row == under_key(
-            made,
-            of,
-            fields,
-        )
+    exists|made: Event| #[trigger]
+        aggregate(group_of(events, fields, of), made) && row == under_key(made, of, fields)
 }
 
 /// One row for each key, of at most `limit` keys: "These limits apply to the
@@ -660,13 +658,7 @@ pub open spec fn enriched(e: Event, row: Event, t: Lookup) -> Event {
 /// What `match()` makes of one event: "Each matching row will generate a separate
 /// event"; strict "selects only the events that match a key in the file; if false
 /// lets all events through" (functions-match).
-pub open spec fn match_event(
-    q: Asked,
-    rows: Events,
-    t: Lookup,
-    e: Event,
-    made: Events,
-) -> bool {
+pub open spec fn match_event(q: Asked, rows: Events, t: Lookup, e: Event, made: Events) -> bool {
     exists|at: Seq<int>|
         #![trigger at.len()]
         found(q, rows, t, e, at) && if at.len() == 0 {
@@ -804,8 +796,8 @@ pub open spec fn table_of(
     include: Include,
     table: Events,
 ) -> bool {
-    exists|result: Events|
-        #[trigger] query(source, result) && in_any_order(
+    exists|result: Events| #[trigger]
+        query(source, result) && in_any_order(
             result.map_values(|row: Event| only(row, include)),
             table,
         )
@@ -822,8 +814,8 @@ pub open spec fn define_table(
     readers: spec_fn(Events) -> spec_fn(Events, Events) -> bool,
     after: Events,
 ) -> bool {
-    exists|table: Events|
-        #[trigger] table_of(q, source, query, include, table) && (readers(table))(before, after)
+    exists|table: Events| #[trigger]
+        table_of(q, source, query, include, table) && (readers(table))(before, after)
 }
 
 // ----- the pipeline, saved searches, parameters -----
@@ -849,11 +841,7 @@ pub open spec fn anything() -> Value {
 /// What `?name` stands for in a saved search: the argument of the call, else its
 /// default `?{name=value}`, else `*` (syntax-function-user,
 /// syntax-fields-user-input).
-pub open spec fn argument(
-    args: Map<Text, Value>,
-    defaults: Map<Text, Value>,
-    name: Text,
-) -> Value {
+pub open spec fn argument(args: Map<Text, Value>, defaults: Map<Text, Value>, name: Text) -> Value {
     if args.contains_key(name) {
         args[name]
     } else if defaults.contains_key(name) {
@@ -1063,10 +1051,7 @@ pub open spec fn links_hold(c: Correlate, made: Seq<Made>, m: Pick) -> bool {
     forall|l: int|
         0 <= l < c.links.len() ==> {
             let link = #[trigger] c.links[l];
-            both_have(
-                ev(made, m, link.node)(link.field),
-                ev(made, m, link.other)(link.other_field),
-            )
+            both_have(ev(made, m, link.node)(link.field), ev(made, m, link.other)(link.other_field))
         }
 }
 
@@ -1156,8 +1141,8 @@ pub open spec fn kept_from(
         0 <= i < j < kept.len() ==> !clash(#[trigger] kept[i], #[trigger] kept[j])
     &&& forall|i: int|
         0 <= i < kept.len() ==> of_root(c, kept, #[trigger] kept[i]).len() <= c.per_root
-    &&& forall|m: Pick|
-        #[trigger] pool(m) && !kept.contains(m) ==> {
+    &&& forall|m: Pick| #[trigger]
+        pool(m) && !kept.contains(m) ==> {
             ||| exists|i: int|
                 0 <= i < kept.len() && clash(#[trigger] kept[i], m) && !sooner(c, made, m, kept[i])
             ||| of_root(c, kept, m).len() == c.per_root && forall|i: int|
@@ -1184,8 +1169,8 @@ pub open spec fn kept_matches(
     let never = |m: Pick, other: Pick| false;
     let clash = |m: Pick, other: Pick| c.once && share(q, c, m, other);
     if c.once && !second(q.env, "cql:once_root"@) {
-        exists|first: Seq<Pick>|
-            #[trigger] kept_from(c, made, all, never, first) && kept_from(
+        exists|first: Seq<Pick>| #[trigger]
+            kept_from(c, made, all, never, first) && kept_from(
                 c,
                 made,
                 |m: Pick| first.contains(m),
@@ -1283,12 +1268,12 @@ pub open spec fn aggregation_row(
     x: Extra,
     row: Event,
 ) -> bool {
-    exists|seen: Events|
-        #[trigger] (x.aggregate)(seen, row) && each_makes(
+    exists|seen: Events| #[trigger]
+        (x.aggregate)(seen, row) && each_makes(
             before,
             |e: Event, of: Events|
-                exists|result: Events|
-                    #[trigger] (x.query)(seq![e], result) && of == result.filter(
+                exists|result: Events| #[trigger]
+                    (x.query)(seq![e], result) && of == result.filter(
                         |r: Event| counts(c, made, m, x, r),
                     ),
             seen,
@@ -1304,8 +1289,8 @@ pub open spec fn prefixed_by(
     x: Extra,
     row: Event,
 ) -> bool {
-    exists|sum: Event|
-        #[trigger] aggregation_row(before, c, made, m, x, sum) && forall|f: Text|
+    exists|sum: Event| #[trigger]
+        aggregation_row(before, c, made, m, x, sum) && forall|f: Text|
             row(#[trigger] dotted(x.name, f)) == sum(f)
 }
 
@@ -1322,11 +1307,15 @@ pub open spec fn is_row(
     &&& forall|n: int, f: Text|
         0 <= n < c.nodes.len() && shown(c, made, m, n, f) ==> row(
             #[trigger] dotted(c.nodes[n].name, f),
-        ) == ev(made, m, n)(f)
+        ) == ev(made, m, n)(
+            f,
+        )
     // The standard fields of each query's event may be there too.
     &&& forall|n: int, f: Text|
         0 <= n < c.nodes.len() && standard(f) && there(row(#[trigger] dotted(c.nodes[n].name, f)))
-            ==> row(dotted(c.nodes[n].name, f)) == ev(made, m, n)(f)
+            ==> row(dotted(c.nodes[n].name, f)) == ev(made, m, n)(
+            f,
+        )
     // `@timestamp` of the match's first event or of the root's (the open `cql:correlate_time`).
     &&& if second(q.env, "cql:correlate_time"@) {
         row("@timestamp"@) == ev(made, m, c.root)("@timestamp"@)
@@ -1340,8 +1329,7 @@ pub open spec fn is_row(
                 )
     }
     // `@id` and `@ingesttimestamp` of one of its events; no page says of which.
-    &&& exists|n: int|
-        0 <= n < c.nodes.len() && row("@id"@) == (#[trigger] ev(made, m, n))("@id"@)
+    &&& exists|n: int| 0 <= n < c.nodes.len() && row("@id"@) == (#[trigger] ev(made, m, n))("@id"@)
     &&& exists|n: int|
         0 <= n < c.nodes.len() && row("@ingesttimestamp"@) == (#[trigger] ev(made, m, n))(
             "@ingesttimestamp"@,
@@ -1519,8 +1507,7 @@ mod sane {
     }
 
     /// `x match { ** => … }` drops an event without the field.
-    proof fn match_on_sane(q: Asked, x: Text)
-    {
+    proof fn match_on_sane(q: Asked, x: Text) {
         let e: Event = |n: Text| Value::Missing;
         let kept = |i: Events, o: Events| o == i;
         let clauses = seq![(Guard::Exists, kept)];
@@ -1670,6 +1657,7 @@ mod sane {
             assert(false);
         }
         // The negated join gives nothing, and not the event.
+
         if join_not(q, seq![e], source, query, field, field, join_limit(), seq![e]) {
             let result = choose|result: Events, rows: Events|
                 #![trigger query(source, result), within_limit(result, join_limit(), rows)]
@@ -1743,8 +1731,13 @@ mod sane {
             assert(i == 0);
         }
         assert forall|i: int|
-            0 <= i < 2 && has_the_key(before, fields, clauses, false, #[trigger] before[i])
-                implies passes(before[i]) by {
+            0 <= i < 2 && has_the_key(
+                before,
+                fields,
+                clauses,
+                false,
+                #[trigger] before[i],
+            ) implies passes(before[i]) by {
             assert(i == 0);
         }
         assert forall|i: int, j: int|
@@ -1850,17 +1843,7 @@ mod sane {
             all_of_one(at, first, no_better(), self_join_keys());
             assert(false);
         }
-        if self_join(
-            q,
-            before,
-            fields,
-            clauses,
-            false,
-            false,
-            self_join_keys(),
-            aggregate,
-            none,
-        ) {
+        if self_join(q, before, fields, clauses, false, false, self_join_keys(), aggregate, none) {
             let passed = choose|passed: Events|
                 #![trigger self_join_filter(q, before, fields, clauses, false, passed)]
                 self_join_filter(q, before, fields, clauses, false, passed) && grouped(
@@ -1920,8 +1903,13 @@ mod sane {
         assert(fields[0] == id);
         assert(!keyed(b, fields));
         assert forall|i: int|
-            0 <= i < 1 && has_the_key(before, fields, clauses, false, #[trigger] before[i])
-                implies none(before[i]) by {}
+            0 <= i < 1 && has_the_key(
+                before,
+                fields,
+                clauses,
+                false,
+                #[trigger] before[i],
+            ) implies none(before[i]) by {}
         assert(may_pass(before, fields, clauses, false, none));
         reveal_with_fuel(Seq::filter, 2);
         assert(before.drop_last() =~= Seq::<Event>::empty());
@@ -2057,21 +2045,9 @@ mod sane {
         }
     }
 
-    /// Of two rows with the key "the last matching row" is used, and a strict
-    /// match drops what none has.
-    proof fn match_sane(q: Asked, k: Text, v: Text, c: Value, first: Value, last: Value)
-        requires
-            k != v,
-            there(c),
-            there(first),
-            there(last),
-            first != last,
-    {
-        let e = one_field(k, c);
-        let r1 = set(e, v, first);
-        let r2 = set(e, v, last);
-        let rows = seq![r1, r2];
-        let t = Lookup {
+    /// The lookup of the last of two rows that have the key.
+    spec fn last_of(k: Text, v: Text) -> Lookup {
+        Lookup {
             fields: seq![k],
             columns: seq![k],
             mode: Mode::Exact,
@@ -2079,10 +2055,54 @@ mod sane {
             include: Include::Only(seq![v]),
             nrows: match_rows(),
             strict: true,
-        };
-        assert(t.fields[0] == k);
-        assert(row_meets(q, t, e, r1));
-        assert(row_meets(q, t, e, r2));
+        }
+    }
+
+    spec fn two_rows(e: Event, v: Text, first: Value, last: Value) -> Seq<Event> {
+        seq![set(e, v, first), set(e, v, last)]
+    }
+
+    /// Both rows have the key of the event, so the array of what is found is the last.
+    proof fn both_meet(q: Asked, k: Text, v: Text, c: Value, first: Value, last: Value)
+        requires
+            k != v,
+            there(c),
+        ensures
+            row_meets(
+                q,
+                last_of(k, v),
+                one_field(k, c),
+                two_rows(one_field(k, c), v, first, last)[0],
+            ),
+            row_meets(
+                q,
+                last_of(k, v),
+                one_field(k, c),
+                two_rows(one_field(k, c), v, first, last)[1],
+            ),
+    {
+        assert(last_of(k, v).fields[0] == k);
+    }
+
+    /// Of two rows with the key "the last matching row" is used, and a strict
+    /// match drops what none has.
+    proof fn match_gives_the_last(q: Asked, k: Text, v: Text, c: Value, first: Value, last: Value)
+        requires
+            k != v,
+            there(c),
+        ensures
+            match_table(
+                q,
+                seq![one_field(k, c)],
+                two_rows(one_field(k, c), v, first, last),
+                last_of(k, v),
+                seq![enriched(one_field(k, c), set(one_field(k, c), v, last), last_of(k, v))],
+            ),
+    {
+        let e = one_field(k, c);
+        let rows = two_rows(e, v, first, last);
+        let t = last_of(k, v);
+        both_meet(q, k, v, c, first, last);
         let meets = |j: int| row_meets(q, t, e, rows[j]);
         let better = |j: int, i: int| preferred(t, rows, j, i);
         let at = seq![1int];
@@ -2090,16 +2110,47 @@ mod sane {
         assert(at.contains(1));
         assert(meets(1));
         assert(takes(at, 2, meets, better, 1));
-        let out = seq![enriched(e, r2, t)];
+        let out = seq![enriched(e, rows[1], t)];
         assert(out =~= at.map_values(|j: int| enriched(e, rows[j], t)));
         assert(match_event(q, rows, t, e, out));
         let makes = |x: Event, made: Events| match_event(q, rows, t, x, made);
         single(e, makes, out);
-        assert(match_table(q, seq![e], rows, t, out));
-        let wrong = seq![enriched(e, r1, t)];
+    }
+
+    proof fn match_refuses_the_first(
+        q: Asked,
+        k: Text,
+        v: Text,
+        c: Value,
+        first: Value,
+        last: Value,
+    )
+        requires
+            k != v,
+            there(c),
+            there(first),
+            there(last),
+            first != last,
+        ensures
+            !match_table(
+                q,
+                seq![one_field(k, c)],
+                two_rows(one_field(k, c), v, first, last),
+                last_of(k, v),
+                seq![enriched(one_field(k, c), set(one_field(k, c), v, first), last_of(k, v))],
+            ),
+    {
+        let e = one_field(k, c);
+        let rows = two_rows(e, v, first, last);
+        let t = last_of(k, v);
+        both_meet(q, k, v, c, first, last);
+        let meets = |j: int| row_meets(q, t, e, rows[j]);
+        let better = |j: int, i: int| preferred(t, rows, j, i);
+        let makes = |x: Event, made: Events| match_event(q, rows, t, x, made);
+        let wrong = seq![enriched(e, rows[0], t)];
         assert(seq![v][0] == v);
-        assert(enriched(e, r1, t)(v) == first);
-        assert(enriched(e, r2, t)(v) == last);
+        assert(enriched(e, rows[0], t)(v) == first);
+        assert(enriched(e, rows[1], t)(v) == last);
         if match_table(q, seq![e], rows, t, wrong) {
             let made = single_only(e, makes, wrong);
             let b = choose|b: Seq<int>|
@@ -2229,8 +2280,7 @@ mod sane {
         assert(query(source, source));
         assert(table_of(q, source, query, Include::All, source));
         assert(!table_of(q, source, query, Include::All, Seq::empty())) by {
-            assert forall|result: Events| #[trigger]
-                query(source, result) implies !in_any_order(
+            assert forall|result: Events| #[trigger] query(source, result) implies !in_any_order(
                 result.map_values(|row: Event| only(row, Include::All)),
                 Seq::empty(),
             ) by {
@@ -2246,8 +2296,8 @@ mod sane {
         assert((readers(source))(before, source));
         assert(define_table(q, before, source, query, Include::All, readers, source));
         if define_table(q, before, source, query, Include::All, readers, Seq::empty()) {
-            let table = choose|table: Events|
-                #[trigger] table_of(q, source, query, Include::All, table) && (readers(table))(
+            let table = choose|table: Events| #[trigger]
+                table_of(q, source, query, Include::All, table) && (readers(table))(
                     before,
                     Seq::empty(),
                 );
@@ -2255,6 +2305,7 @@ mod sane {
             assert(false);
         }
         // pipeline
+
         let stage = |i: Events, o: Events| i.len() > 0 && o =~= i.drop_last();
         let stages = seq![stage];
         let two = seq![a, b];
@@ -2333,10 +2384,7 @@ mod sane {
 
     /// The `S` event at time 1, then the `F` event at time 2.
     spec fn two_events(l: Text, s: Value, f: Value, t1: Value, t2: Value) -> Events {
-        seq![
-            set(one_field(l, s), "@timestamp"@, t1),
-            set(one_field(l, f), "@timestamp"@, t2),
-        ]
+        seq![set(one_field(l, s), "@timestamp"@, t1), set(one_field(l, f), "@timestamp"@, t2)]
     }
 
     /// What the two queries make of them.
@@ -2428,6 +2476,7 @@ mod sane {
         assert(all[0] == "@timestamp"@);
         assert forall|i: int|
             0 <= i < all.len() && compared(b(all[i]), a(all[i])) == Order::Before && (forall|j: int|
+
                 0 <= j < i ==> compared(b(#[trigger] all[j]), a(all[j]))
                     == Order::Tied) implies false by {
             if i > 0 {
@@ -2503,8 +2552,7 @@ mod sane {
         assert(ev(made, m, 0) == before[0]);
         assert(ev(made, m, 1) == before[1]);
         assert forall|n: int, x: Text| 0 <= n < 2 implies !shown(c, made, m, n, x) by {}
-        assert forall|n: int, x: Text|
-            0 <= n < 2 && standard(x) implies !there(
+        assert forall|n: int, x: Text| 0 <= n < 2 && standard(x) implies !there(
             row(#[trigger] dotted(c.nodes[n].name, x)),
         ) by {
             let d = dotted(c.nodes[n].name, x);
@@ -2608,6 +2656,7 @@ mod sane {
             assert(false);
         }
     }
+
 }
 
 } // verus!

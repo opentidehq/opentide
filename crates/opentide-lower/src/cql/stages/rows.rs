@@ -85,7 +85,12 @@ pub open spec fn first_of(
 /// A filter as a stage: the events that it holds for, as they are and in their
 /// order, "as the events proceed through the pipeline, the events may be changed,
 /// filtered, or modified" (query-operation-pipeline).
-pub open spec fn filter(q: Asked, before: Events, holds: spec_fn(Event) -> bool, after: Events) -> bool {
+pub open spec fn filter(
+    q: Asked,
+    before: Events,
+    holds: spec_fn(Event) -> bool,
+    after: Events,
+) -> bool {
     after == before.filter(holds)
 }
 
@@ -906,7 +911,11 @@ pub open spec fn parse_json(
     after: Events,
 ) -> bool {
     exists|replaces: bool|
-        each_or_none(before, #[trigger] json_of(read, prefix, nulls, exclude_empty, replaces), after)
+        each_or_none(
+            before,
+            #[trigger] json_of(read, prefix, nulls, exclude_empty, replaces),
+            after,
+        )
 }
 
 /// The name of a parsed key: with a prefix, "user.id" (functions-kvparse).
@@ -1196,13 +1205,7 @@ pub open spec fn extract_flags_as_array(
         after == e
     } else {
         match whole(text_of(e(field))) {
-            Some(n) => after == written(
-                e,
-                to,
-                0,
-                texts_as_values(set_flags(n, names)),
-                false,
-            ),
+            Some(n) => after == written(e, to, 0, texts_as_values(set_flags(n, names)), false),
             None => true,
         }
     }
@@ -1230,8 +1233,6 @@ pub open spec fn extract_flags_as_string(
     }
 }
 
-} // verus!
-
 #[cfg(verus_keep_ghost)]
 mod sane {
     //! Each meaning on a small example of a page or a case: what it allows, and an
@@ -1241,1086 +1242,1111 @@ mod sane {
     use opentide_semantics::value::scaled;
     use vstd::prelude::*;
 
-    verus! {
-
-spec fn none() -> Event {
-    |name: Text| Value::Missing
-}
-
-spec fn txt(c: char) -> Value {
-    Value::Str(seq![c])
-}
-
-spec fn x() -> Text {
-    seq!['x']
-}
-
-spec fn y() -> Text {
-    seq!['y']
-}
-
-spec fn one_field(name: Text, v: Value) -> Event {
-    set(none(), name, v)
-}
-
-proof fn lemma_two_to(n: nat)
-    ensures
-        two_to(n) > 0,
-    decreases n,
-{
-    if n > 0 {
-        lemma_two_to((n - 1) as nat);
+    spec fn none() -> Event {
+        |name: Text| Value::Missing
     }
-}
 
-proof fn lemma_ints(a: int, b: int)
-    ensures
-        keys(key(Value::Int(a)), key(Value::Int(b))) == opentide_semantics::value::numbers(a, b),
-{
-    let unit = two_to(1074) as int;
-    lemma_two_to(1074);
-    assert(a < b ==> a * unit < b * unit) by (nonlinear_arith)
-        requires
-            unit > 0,
-    ;
-    assert(a > b ==> a * unit > b * unit) by (nonlinear_arith)
-        requires
-            unit > 0,
-    ;
-}
+    spec fn txt(c: char) -> Value {
+        Value::Str(seq![c])
+    }
 
-proof fn order_of(
-    before: Events,
-    not_after: spec_fn(Event, Event) -> bool,
-    limit: nat,
-    after: Events,
-) -> (order: Seq<int>)
-    requires
-        first_of(before, not_after, limit, after),
-    ensures
-        is_order(order, before.len()),
-        forall|i: int, j: int|
-            0 <= i < j < order.len() ==> not_after(
-                before[#[trigger] order[i]],
-                before[#[trigger] order[j]],
+    spec fn x() -> Text {
+        seq!['x']
+    }
+
+    spec fn y() -> Text {
+        seq!['y']
+    }
+
+    spec fn one_field(name: Text, v: Value) -> Event {
+        set(none(), name, v)
+    }
+
+    proof fn lemma_two_to(n: nat)
+        ensures
+            two_to(n) > 0,
+        decreases n,
+    {
+        if n > 0 {
+            lemma_two_to((n - 1) as nat);
+        }
+    }
+
+    proof fn lemma_ints(a: int, b: int)
+        ensures
+            keys(key(Value::Int(a)), key(Value::Int(b))) == opentide_semantics::value::numbers(
+                a,
+                b,
             ),
-        after =~= Seq::new(fewer(limit, before.len()), |i: int| before[order[i]]),
-{
-    choose|order: Seq<int>|
-        #![trigger is_order(order, before.len())]
-        {
-            &&& is_order(order, before.len())
-            &&& forall|i: int, j: int|
+    {
+        let unit = two_to(1074) as int;
+        lemma_two_to(1074);
+        assert(a < b ==> a * unit < b * unit) by (nonlinear_arith)
+            requires
+                unit > 0,
+        ;
+        assert(a > b ==> a * unit > b * unit) by (nonlinear_arith)
+            requires
+                unit > 0,
+        ;
+    }
+
+    proof fn order_of(
+        before: Events,
+        not_after: spec_fn(Event, Event) -> bool,
+        limit: nat,
+        after: Events,
+    ) -> (order: Seq<int>)
+        requires
+            first_of(before, not_after, limit, after),
+        ensures
+            is_order(order, before.len()),
+            forall|i: int, j: int|
                 0 <= i < j < order.len() ==> not_after(
                     before[#[trigger] order[i]],
                     before[#[trigger] order[j]],
-                )
-            &&& after =~= Seq::new(fewer(limit, before.len()), |i: int| before[order[i]])
-        }
-}
+                ),
+            after =~= Seq::new(fewer(limit, before.len()), |i: int| before[order[i]]),
+    {
+        choose|order: Seq<int>|
+            #![trigger is_order(order, before.len())]
+            {
+                &&& is_order(order, before.len())
+                &&& forall|i: int, j: int|
+                    0 <= i < j < order.len() ==> not_after(
+                        before[#[trigger] order[i]],
+                        before[#[trigger] order[j]],
+                    )
+                &&& after =~= Seq::new(fewer(limit, before.len()), |i: int| before[order[i]])
+            }
+    }
 
-proof fn lemma_one_event(e: Event, of: spec_fn(Event) -> Option<Events>, made: Events)
-    requires
-        of(e) == Some(made),
-    ensures
-        each_or_none(seq![e], of, made),
-        forall|after: Events| #[trigger] each_or_none(seq![e], of, after) ==> after == made,
-{
-    reveal_with_fuel(Seq::flatten, 3);
-    let all = |kept: Seq<bool>|
-        Seq::new(
-            1,
-            |i: int|
-                match of(seq![e][i]) {
-                    Some(made) => made,
-                    None => if kept[i] {
-                        seq![seq![e][i]]
-                    } else {
-                        Seq::empty()
+    proof fn lemma_one_event(e: Event, of: spec_fn(Event) -> Option<Events>, made: Events)
+        requires
+            of(e) == Some(made),
+        ensures
+            each_or_none(seq![e], of, made),
+            forall|after: Events| #[trigger] each_or_none(seq![e], of, after) ==> after == made,
+    {
+        reveal_with_fuel(Seq::flatten, 3);
+        let all = |kept: Seq<bool>|
+            Seq::new(
+                1,
+                |i: int|
+                    match of(seq![e][i]) {
+                        Some(made) => made,
+                        None => if kept[i] {
+                            seq![seq![e][i]]
+                        } else {
+                            Seq::empty()
+                        },
                     },
-                },
-        );
-    assert forall|kept: Seq<bool>| #[trigger] all(kept).flatten() == made by {
-        assert(all(kept) =~= seq![made]);
-        assert(seq![made].drop_first() =~= Seq::<Events>::empty());
-        assert(made + Seq::<Event>::empty() =~= made);
-    }
-    let kept = seq![true];
-    assert(all(kept).flatten() == made);
-    assert(kept.len() == 1);
-}
-
-proof fn a_filter_keeps_what_it_holds_for(q: Asked)
-{
-    reveal_with_fuel(Seq::filter, 3);
-    let (a, b) = (one_field(x(), txt('1')), one_field(x(), txt('2')));
-    let holds = |e: Event| e(x()) == txt('1');
-    assert(txt('1') != txt('2')) by {
-        assert(seq!['1'][0] != seq!['2'][0]);
-    }
-    assert(seq![a, b].drop_last() =~= seq![a]);
-    assert(seq![a].drop_last() =~= Seq::<Event>::empty());
-    assert(seq![a, b].filter(holds) =~= seq![a]);
-    assert(filter(q, seq![a, b], holds, seq![a]));
-    assert(a(x()) != b(x()));
-    assert(seq![a][0] != seq![b][0]);
-    assert(!filter(q, seq![a, b], holds, seq![b]));
-}
-
-proof fn an_assignment_reads_those_before_it(q: Asked)
-{
-    reveal_with_fuel(eval, 3);
-    let five = |e: Event| txt('5');
-    let copy = |e: Event| e(x());
-    let made = eval(q, none(), seq![(x(), five), (y(), copy)]);
-    assert(seq![(x(), five), (y(), copy)].drop_last() =~= seq![(x(), five)]);
-    assert(seq![(x(), five)].drop_last() =~= Seq::<(Text, spec_fn(Event) -> Value)>::empty());
-    assert(made(y()) == txt('5'));
-    // no value, no assignment
-    assert(assign(q, made, y(), Value::Missing)(y()) == txt('5'));
-}
-
-proof fn default_fills_and_keeps(q: Asked)
-    requires
-        text_of(Value::Str(Seq::empty())).len() == 0,
-{
-    let empty = Value::Str(Seq::<char>::empty());
-    let e = one_field(x(), empty);
-    assert(seq![x()].contains(x())) by {
-        assert(seq![x()][0] == x());
-    }
-    assert(default_value(q, none(), seq![x()], txt('-'), false)(x()) == txt('-'));
-    assert(default_value(q, e, seq![x()], txt('-'), false)(x()) == empty);
-    assert(default_value(q, e, seq![x()], txt('-'), true)(x()) == txt('-'));
-}
-
-proof fn a_renamed_field_is_gone(q: Asked)
-{
-    assert(x() != y()) by {
-        assert(x()[0] != y()[0]);
-    }
-    let e = one_field(x(), txt('1'));
-    let after = rename(q, e, x(), y());
-    let pairs = seq![(x(), y())];
-    assert(pairs[0] == (x(), y()));
-    assert(renames(q, e, pairs, after));
-    assert(!renames(q, e, pairs, e)) by {
-        if renames(q, e, pairs, e) {
-            assert(e(pairs[0].0) == rename(q, e, pairs[0].0, pairs[0].1)(pairs[0].0));
-        }
-    }
-    assert(each(seq![e], |b: Event, a: Event| renames(q, b, pairs, a), seq![after]));
-    assert(!each(seq![e], |b: Event, a: Event| renames(q, b, pairs, a), seq![e])) by {
-        if each(seq![e], |b: Event, a: Event| renames(q, b, pairs, a), seq![e]) {
-            assert(seq![e][0] == e);
-            assert(renames(q, e, pairs, seq![e][0]));
-        }
-    }
-    // nothing to rename: the field of the new name stays
-    assert(rename(q, one_field(y(), txt('1')), x(), y())(y()) == txt('1'));
-}
-
-proof fn fields_dropped_selected_and_lowered(q: Asked)
-{
-    assert(x() != y()) by {
-        assert(x()[0] != y()[0]);
-    }
-    let e = set(one_field(x(), txt('A')), y(), txt('2'));
-    assert(drop_fields(q, e, |n: Text| n == x())(x()) == Value::Missing);
-    assert(drop_fields(q, e, |n: Text| n == x())(y()) == txt('2'));
-    assert(seq![x()].contains(x())) by {
-        assert(seq![x()][0] == x());
-    }
-    assert(select(q, e, seq![x()])(x()) == txt('A'));
-    assert(select(q, e, seq![x()])(y()) == Value::Missing);
-    assert(lowercase(q, e, seq![x()], |v: Value| txt('a'))(x()) == txt('a'));
-    assert(lowercase(q, none(), seq![x()], |v: Value| txt('a'))(x()) == Value::Missing);
-}
-
-proof fn a_glob_star_stops_at_the_next_character()
-{
-    reveal_with_fuel(glob_name, 4);
-    let (pattern, name) = (seq!['*', 'b'], seq!['a', 'b']);
-    assert(pattern.skip(1) =~= seq!['b']);
-    assert(name.skip(1) =~= seq!['b']);
-    assert(seq!['b'].skip(1) =~= Seq::<char>::empty());
-    assert(name[1] == pattern[1]);
-    assert(glob_name(pattern, name));
-    assert(!glob_name(pattern, seq!['a']));
-}
-
-proof fn drop_event_keeps_nothing(q: Asked)
-{
-    assert(drop_event(q, seq![none()], Seq::empty()));
-    assert(seq![none()].len() != Seq::<Event>::empty().len());
-    assert(!drop_event(q, seq![none()], seq![none()]));
-}
-
-proof fn events_are_made_and_the_old_ones_gone(q: Asked)
-{
-    let raws = seq![seq!['a']];
-    let made = one_field("@rawstring"@, txt('a'));
-    let order = seq![0int];
-    assert(is_order(order, raws.len()));
-    assert(created(made, raws[order[0]]));
-    assert(create_events(q, seq![none()], raws, seq![made]));
-    assert(!create_events(q, seq![none()], raws, Seq::empty()));
-    assert(beta_repeating(q, seq![made], seq![made]));
-    assert(!beta_repeating(q, seq![made], Seq::empty()));
-    assert(beta_param(q, none(), x())(x()) == (q.env.opened)("cql:parameter_value"@).value);
-}
-
-spec fn at(t: char) -> Event {
-    one_field("@timestamp"@, txt(t))
-}
-
-proof fn head_takes_the_oldest(q: Asked)
-    requires
-        number_of(txt('1')) == Value::Int(1),
-        number_of(txt('2')) == Value::Int(2),
-        number_of(txt('3')) == Value::Int(3),
-{
-    let (a, b, c) = (at('1'), at('3'), at('2'));
-    let before = seq![a, b, c];
-    lemma_ints(1, 2);
-    lemma_ints(2, 3);
-    lemma_ints(1, 3);
-    lemma_ints(3, 2);
-    lemma_ints(1, 1);
-    assert(time_of(a) == Value::Int(1));
-    assert(time_of(b) == Value::Int(3));
-    assert(time_of(c) == Value::Int(2));
-    assert(all_timed(before));
-    let oldest = seq![0int, 2, 1];
-    assert(is_order(oldest, before.len()));
-    assert(seq![a, c] =~= Seq::new(2, |i: int| before[oldest[i]]));
-    assert(first_of(before, |a: Event, b: Event| not_newer(a, b), 2, seq![a, c]));
-    assert(head(q, before, 2, seq![a, c]));
-    assert(!head(q, before, 2, seq![a, b])) by {
-        if head(q, before, 2, seq![a, b]) {
-            let order = order_of(before, |a: Event, b: Event| not_newer(a, b), 2, seq![a, b]);
-            assert(before[order[0]] == seq![a, b][0]);
-            assert(before[order[1]] == seq![a, b][1]);
-            assert(order[0] == 0);
-            assert(order[1] == 1);
-            assert(order[2] == 2);
-            assert(not_newer(before[order[1]], before[order[2]]));
-        }
-    }
-}
-
-proof fn tail_takes_the_newest(q: Asked)
-    requires
-        number_of(txt('1')) == Value::Int(1),
-        number_of(txt('2')) == Value::Int(2),
-        number_of(txt('3')) == Value::Int(3),
-{
-    let (a, b, c) = (at('1'), at('3'), at('2'));
-    let before = seq![a, b, c];
-    lemma_ints(1, 2);
-    lemma_ints(2, 3);
-    lemma_ints(1, 3);
-    lemma_ints(3, 2);
-    lemma_ints(1, 1);
-    assert(time_of(a) == Value::Int(1));
-    assert(time_of(b) == Value::Int(3));
-    assert(time_of(c) == Value::Int(2));
-    assert(all_timed(before));
-    let newest = seq![1int, 2, 0];
-    assert(is_order(newest, before.len()));
-    assert(seq![b, c] =~= Seq::new(2, |i: int| before[newest[i]]));
-    assert(newest_of(before, 2, seq![b, c]));
-    assert(tail(q, before, 2, seq![b, c]));
-    assert(implied_tail(q, before, seq![b, c, a])) by {
-        assert(seq![b, c, a] =~= Seq::new(3, |i: int| before[newest[i]]));
-        assert(newest_of(before, row_limit(), seq![b, c, a]));
-    }
-    assert(!tail(q, before, 2, seq![a, c])) by {
-        if tail(q, before, 2, seq![a, c]) {
-            let got = choose|got: Events|
-                {
-                    &&& #[trigger] newest_of(before, 2, got)
-                    &&& seq![a, c] == got || seq![a, c] == got.reverse()
-                };
-            let order = order_of(before, |a: Event, b: Event| not_newer(b, a), 2, got);
-            // the newest, `b`, is left out by no newest two
-            assert(got[0] == before[order[0]]);
-            assert(got[1] == before[order[1]]);
-            assert(got[0] != b && got[1] != b) by {
-                assert(got.reverse()[0] == got[1]);
-                assert(got.reverse()[1] == got[0]);
-                assert(a(("@timestamp"@)) != b(("@timestamp"@)));
-                assert(c(("@timestamp"@)) != b(("@timestamp"@)));
-            }
-            assert(order[0] != 1 && order[1] != 1);
-            assert(order[2] == 1);
-            assert(not_newer(before[order[2]], before[order[0]]));
-        }
-    }
-}
-
-proof fn a_search_without_times_still_shows(q: Asked)
-    requires
-        number_of(Value::Missing) == Value::Missing,
-{
-    let before = seq![none()];
-    assert(!all_timed(before)) by {
-        assert(!there(time_of(before[0])));
-    }
-    let order = seq![0int];
-    assert(is_order(order, 1));
-    assert(before =~= Seq::new(1, |i: int| before[order[i]]));
-    assert(implied_tail(q, before, before));
-    assert(!implied_tail(q, before, Seq::empty())) by {
-        if implied_tail(q, before, Seq::empty()) {
-            let order = order_of(
-                before,
-                |a: Event, b: Event| true,
-                row_limit(),
-                Seq::empty(),
             );
+        assert forall|kept: Seq<bool>| #[trigger] all(kept).flatten() == made by {
+            assert(all(kept) =~= seq![made]);
+            assert(seq![made].drop_first() =~= Seq::<Events>::empty());
+            assert(made + Seq::<Event>::empty() =~= made);
         }
+        let kept = seq![true];
+        assert(all(kept).flatten() == made);
+        assert(kept.len() == 1);
     }
-}
 
-/// Two numbers, greatest first: the larger may stand before, the smaller not.
-proof fn lemma_greatest_first(q: Asked, m: Seq<bool>, t: Seq<bool>, a: Event, b: Event, i: int, j: int)
-    requires
-        there(a(x())),
-        there(b(x())),
-        number_of(a(x())) == Value::Int(i),
-        number_of(b(x())) == Value::Int(j),
-        m.len() == 1,
-        t.len() == 1,
-    ensures
-        i > j ==> sorted_before(
-            q,
-            seq![By { field: x(), ascending: false, read: ReadAs::Number }],
-            m,
-            t,
-            a,
-            b,
-        ),
-        i < j ==> !sorted_before(
-            q,
-            seq![By { field: x(), ascending: false, read: ReadAs::Number }],
-            m,
-            t,
-            a,
-            b,
-        ),
-{
-    let by = seq![By { field: x(), ascending: false, read: ReadAs::Number }];
-    reveal_with_fuel(by_fields, 2);
-    lemma_ints(i, j);
-    assert(group(ReadAs::Number, m[0], t[0], a(x())) == group(ReadAs::Number, m[0], t[0], b(x())));
-    assert(by_field(q, by, m, t, a, b, 0) == turned(opentide_semantics::value::numbers(i, j)));
-}
-
-#[verifier::spinoff_prover]
-proof fn sort_orders_numbers_greatest_first(q: Asked)
-    requires
-        number_of(txt('1')) == Value::Int(9),
-        number_of(txt('2')) == Value::Int(10),
-        number_of(txt('3')) == Value::Int(100),
-{
-    let (a, b, c) = (one_field(x(), txt('1')), one_field(x(), txt('2')), one_field(x(), txt('3')));
-    let before = seq![a, b, c];
-    let by = seq![By { field: x(), ascending: false, read: ReadAs::Number }];
-    let no = seq![false];
-    assert(directed_by(None, None, by[0].ascending));
-    assert(placed(q, by, no, no));
-    let order = seq![2int, 1, 0];
-    assert(is_order(order, 3));
-    lemma_greatest_first(q, no, no, c, b, 100, 10);
-    lemma_greatest_first(q, no, no, c, a, 100, 9);
-    lemma_greatest_first(q, no, no, b, a, 10, 9);
-    assert(seq![c, b] =~= Seq::new(2, |i: int| before[order[i]]));
-    let le = |a: Event, b: Event| sorted_before(q, by, no, no, a, b);
-    assert forall|i: int, j: int| 0 <= i < j < order.len() implies le(
-        before[#[trigger] order[i]],
-        before[#[trigger] order[j]],
-    ) by {
-        assert((i == 0 && j == 1) || (i == 0 && j == 2) || (i == 1 && j == 2));
-    }
-    assert(seq![c, b] =~= Seq::new(fewer(2, before.len()), |i: int| before[order[i]]));
-    assert(first_of(before, le, 2, seq![c, b]));
-    assert(sort(q, before, by, 2, seq![c, b]));
-}
-
-#[verifier::spinoff_prover]
-proof fn a_sort_does_not_give_the_smallest_first(q: Asked)
-    requires
-        number_of(txt('1')) == Value::Int(9),
-        number_of(txt('2')) == Value::Int(10),
-        number_of(txt('3')) == Value::Int(100),
-{
-    let (a, b, c) = (one_field(x(), txt('1')), one_field(x(), txt('2')), one_field(x(), txt('3')));
-    let before = seq![a, b, c];
-    let by = seq![By { field: x(), ascending: false, read: ReadAs::Number }];
-    assert(!sort(q, before, by, 2, seq![a, b])) by {
-        if sort(q, before, by, 2, seq![a, b]) {
-            let (m, t) = choose|m: Seq<bool>, t: Seq<bool>|
-                {
-                    &&& #[trigger] placed(q, by, m, t)
-                    &&& first_of(
-                        before,
-                        |a: Event, b: Event| sorted_before(q, by, m, t, a, b),
-                        2,
-                        seq![a, b],
-                    )
-                };
-            let order = order_of(
-                before,
-                |a: Event, b: Event| sorted_before(q, by, m, t, a, b),
-                2,
-                seq![a, b],
-            );
-            assert(a(x()) != b(x()) && a(x()) != c(x()) && b(x()) != c(x())) by {
-                assert(seq!['1'][0] != seq!['2'][0]);
-                assert(seq!['1'][0] != seq!['3'][0]);
-                assert(seq!['2'][0] != seq!['3'][0]);
-            }
-            assert(before[order[0]] == seq![a, b][0]);
-            assert(before[order[1]] == seq![a, b][1]);
-            assert(order[0] == 0 && order[1] == 1);
-            assert(sorted_before(q, by, m, t, before[order[0]], before[order[1]]));
-            lemma_greatest_first(q, m, t, a, b, 9, 10);
+    proof fn a_filter_keeps_what_it_holds_for(q: Asked) {
+        reveal_with_fuel(Seq::filter, 3);
+        let (a, b) = (one_field(x(), txt('1')), one_field(x(), txt('2')));
+        let holds = |e: Event| e(x()) == txt('1');
+        assert(txt('1') != txt('2')) by {
+            assert(seq!['1'][0] != seq!['2'][0]);
         }
+        assert(seq![a, b].drop_last() =~= seq![a]);
+        assert(seq![a].drop_last() =~= Seq::<Event>::empty());
+        assert(seq![a, b].filter(holds) =~= seq![a]);
+        assert(filter(q, seq![a, b], holds, seq![a]));
+        assert(a(x()) != b(x()));
+        assert(seq![a][0] != seq![b][0]);
+        assert(!filter(q, seq![a, b], holds, seq![b]));
     }
-}
 
-proof fn a_table_has_its_columns_and_every_row(q: Asked)
-{
-    let before = seq![none()];
-    let by = newest_first();
-    let no = seq![false];
-    let order = seq![0int];
-    assert(is_order(order, 1));
-    assert(placed(q, by, no, no));
-    let le = |a: Event, b: Event| sorted_before(q, by, no, no, a, b);
-    assert(before =~= Seq::new(1, |i: int| before[order[i]]));
-    assert(first_of(before, le, row_limit(), before));
-    assert(sort(q, before, by, row_limit(), before));
-    let rows = before.map_values(|e: Event| select(q, e, seq![x()]));
-    assert(table(q, before, seq![x()], by, row_limit(), rows));
-    assert(!table(q, before, seq![x()], by, row_limit(), Seq::empty())) by {
-        if table(q, before, seq![x()], by, row_limit(), Seq::empty()) {
-            let got = choose|got: Events|
-                {
-                    &&& #[trigger] sort(q, before, by, row_limit(), got)
-                    &&& Seq::<Event>::empty() == got.map_values(
-                        |e: Event| select(q, e, seq![x()]),
-                    )
-                };
-            let (m, t) = choose|m: Seq<bool>, t: Seq<bool>|
-                {
-                    &&& #[trigger] placed(q, by, m, t)
-                    &&& first_of(
-                        before,
-                        |a: Event, b: Event| sorted_before(q, by, m, t, a, b),
-                        row_limit(),
-                        got,
-                    )
-                };
-            let order = order_of(
-                before,
-                |a: Event, b: Event| sorted_before(q, by, m, t, a, b),
-                row_limit(),
-                got,
-            );
-            assert(got.len() == 1);
-        }
+    proof fn an_assignment_reads_those_before_it(q: Asked) {
+        reveal_with_fuel(eval, 3);
+        let five = |e: Event| txt('5');
+        let copy = |e: Event| e(x());
+        let made = eval(q, none(), seq![(x(), five), (y(), copy)]);
+        assert(seq![(x(), five), (y(), copy)].drop_last() =~= seq![(x(), five)]);
+        assert(seq![(x(), five)].drop_last() =~= Seq::<(Text, spec_fn(Event) -> Value)>::empty());
+        assert(made(y()) == txt('5'));
+        // no value, no assignment
+        assert(assign(q, made, y(), Value::Missing)(y()) == txt('5'));
     }
-}
 
-proof fn hex_is_read_with_and_without_its_mark()
-{
-    reveal_with_fuel(hex_digits, 3);
-    assert(seq!['0', 'x', '1', 'f'].skip(2) =~= seq!['1', 'f']);
-    assert(seq!['1', 'f'].drop_last() =~= seq!['1']);
-    assert(seq!['1'].drop_last() =~= Seq::<char>::empty());
-    assert(hex_number(seq!['0', 'x', '1', 'f']) == Value::Int(31));
-    assert(hex_number(seq!['1', 'f']) == Value::Int(31));
-}
-
-proof fn lemma_reads(e: Event, array: Text, items: Seq<Value>, n: nat)
-    requires
-        reads(e, array, items),
-        forall|i: nat| i < n ==> there(e(#[trigger] nth(array, i))),
-        !there(e(nth(array, n))),
-    ensures
-        items.len() == n,
-{
-    if items.len() < n {
-        assert(there(e(nth(array, items.len()))));
-    } else if items.len() > n {
-        assert(there(items[n as int]));
-    }
-}
-
-proof fn lemma_places(array: Text)
-    ensures
-        nth(array, 0) == array + seq!['[', '0', ']'],
-        nth(array, 1) == array + seq!['[', '1', ']'],
-        nth(array, 2) == array + seq!['[', '2', ']'],
-        nth(array, 0) != nth(array, 1),
-        nth(array, 0) != nth(array, 2),
-        nth(array, 1) != nth(array, 2),
-{
-    assert(digits(0) =~= seq!['0']);
-    assert(digits(1) =~= seq!['1']);
-    assert(digits(2) =~= seq!['2']);
-    assert(nth(array, 0) =~= array + seq!['[', '0', ']']);
-    assert(nth(array, 1) =~= array + seq!['[', '1', ']']);
-    assert(nth(array, 2) =~= array + seq!['[', '2', ']']);
-    let k = array.len() as int + 1;
-    assert(nth(array, 0)[k] == '0');
-    assert(nth(array, 1)[k] == '1');
-    assert(nth(array, 2)[k] == '2');
-}
-
-/// An array `x` of two elements.
-spec fn two(a: Value, b: Value) -> Event {
-    set(one_field(nth(x(), 0), a), nth(x(), 1), b)
-}
-
-proof fn lemma_two(a: Value, b: Value)
-    requires
-        there(a),
-        there(b),
-    ensures
-        reads(two(a, b), x(), seq![a, b]),
-        forall|items: Seq<Value>| #[trigger] reads(two(a, b), x(), items) ==> items == seq![a, b],
-        two(a, b)(nth(x(), 0)) == a,
-        two(a, b)(nth(x(), 1)) == b,
-        two(a, b)(nth(x(), 2)) == Value::Missing,
-{
-    lemma_places(x());
-    let e = two(a, b);
-    assert forall|items: Seq<Value>| #[trigger] reads(e, x(), items) implies items == seq![a, b] by {
-        assert forall|i: nat| i < 2 implies there(e(#[trigger] nth(x(), i))) by {
-            assert(i == 0 || i == 1);
-        }
-        lemma_reads(e, x(), items, 2);
-        assert(items[0] == e(nth(x(), 0 as nat)));
-        assert(items[1] == e(nth(x(), 1 as nat)));
-        assert(items =~= seq![a, b]);
-    }
-}
-
-/// What `written` puts in a place that it writes.
-proof fn lemma_written(e: Event, from: nat, items: Seq<Value>, rest_stays: bool, k: nat)
-    requires
-        k < items.len(),
-        from + items.len() <= 3,
-    ensures
-        written(e, x(), from, items, rest_stays)(nth(x(), from + k)) == items[k as int],
-{
-    lemma_places(x());
-    let name = nth(x(), from + k);
-    assert(exists|i: nat| i < items.len() && name == #[trigger] nth(x(), from + i));
-    let i = choose|i: nat| i < items.len() && name == #[trigger] nth(x(), from + i);
-    assert(from + i == 0 || from + i == 1 || from + i == 2);
-    assert(from + k == 0 || from + k == 1 || from + k == 2);
-}
-
-proof fn split_gives_an_event_for_each_element(q: Asked)
-{
-    let e = two(txt('1'), txt('2'));
-    lemma_two(txt('1'), txt('2'));
-    lemma_places(x());
-    assert(within(x(), 0, Seq::empty()) =~= nth(x(), 0));
-    assert(within(x(), 1, Seq::empty()) =~= nth(x(), 1));
-    assert(has_element(e, x(), 0)) by {
-        assert(there(e(within(x(), 0, Seq::empty()))));
-    }
-    assert(has_element(e, x(), 1)) by {
-        assert(there(e(within(x(), 1, Seq::empty()))));
-    }
-    assert(!has_element(e, x(), 2)) by {
-        assert forall|rest: Text| goes_on(rest) implies !there(
-            e(#[trigger] within(x(), 2, rest)),
-        ) by {
-            assert(within(x(), 2, rest)[2] == '2');
-            assert(nth(x(), 0)[2] == '0');
-            assert(nth(x(), 1)[2] == '1');
-        }
-    }
-    let count = |e: Event| 2nat;
-    assert(ends_at(e, x(), 2)) by {
-        assert forall|i: nat| i < 2 implies #[trigger] has_element(e, x(), i) by {
-            assert(i == 0 || i == 1);
-        }
-    }
-    let made = Seq::new(2, |k: int| piece(e, x(), k as nat));
-    lemma_one_event(e, pieces_of(x(), count), made);
-    assert(split(q, seq![e], x(), made));
-    assert(!split(q, seq![e], x(), seq![e])) by {
-        if split(q, seq![e], x(), seq![e]) {
-            let count = choose|count: spec_fn(Event) -> nat|
-                {
-                    &&& forall|i: int|
-                        0 <= i < seq![e].len() ==> ends_at(
-                            seq![e][i],
-                            x(),
-                            #[trigger] count(seq![e][i]),
-                        )
-                    &&& #[trigger] each_or_none(seq![e], pieces_of(x(), count), seq![e])
-                };
-            assert(ends_at(seq![e][0], x(), count(seq![e][0])));
-            assert(count(e) == 2) by {
-                if count(e) > 2 {
-                    assert(has_element(e, x(), 2));
-                }
-            }
-            let made = Seq::new(2, |k: int| piece(e, x(), k as nat));
-            lemma_one_event(e, pieces_of(x(), count), made);
-        }
-    }
-    // the element stands under the array's name, with its place
-    assert(piece(e, x(), 1)(x()) == txt('2')) by {
-        let rest = x().skip(1);
-        assert(rest =~= Seq::<char>::empty());
-        assert(x().take(1) =~= x());
-        assert(within(x(), 1, rest) =~= nth(x(), 1));
-        reveal_strlit("_index");
-        reveal_strlit("@id");
-        assert(x() != "_index"@);
-        assert(x() != "@id"@);
-    }
-}
-
-proof fn a_split_string_is_an_array(q: Asked)
-{
-    lemma_places(x());
-    let parts = seq![seq!['a'], seq!['b']];
-    let made = written(none(), x(), 0, texts_as_values(parts), false);
-    assert(made == written(none(), x(), 0, texts_as_values(parts), false));
-    assert(split_string(q, none(), Some(parts), x(), None, made));
-    lemma_written(none(), 0, texts_as_values(parts), false, 1);
-    assert(made(nth(x(), 1)) == txt('b'));
-    assert(!split_string(q, none(), Some(parts), x(), None, none())) by {
-        if split_string(q, none(), Some(parts), x(), None, none()) {
-            lemma_written(none(), 0, texts_as_values(parts), true, 1);
-            lemma_written(none(), 0, texts_as_values(parts), false, 1);
-        }
-    }
-    assert(split_string(q, none(), Some(parts), y(), Some(-1), one_field(y(), txt('b'))));
-}
-
-proof fn append_starts_at_the_first_gap(q: Asked)
-{
-    reveal_with_fuel(Seq::filter, 3);
-    lemma_places(x());
-    let e = one_field(nth(x(), 0), txt('a'));
-    let values = seq![|e: Event| Value::Missing, |e: Event| txt('b')];
-    let new = values.map_values(|v: spec_fn(Event) -> Value| v(e)).filter(|v: Value| there(v));
-    assert(new =~= seq![txt('b')]) by {
-        let all = values.map_values(|v: spec_fn(Event) -> Value| v(e));
-        assert(all =~= seq![Value::Missing, txt('b')]);
-        assert(all.drop_last() =~= seq![Value::Missing]);
-        assert(seq![Value::Missing].drop_last() =~= Seq::<Value>::empty());
-    }
-    let old = seq![txt('a')];
-    assert(reads(e, x(), old));
-    let after = written(e, x(), 1, new, true);
-    assert(array_append(q, e, x(), values, after));
-    lemma_written(e, 1, new, true, 0);
-    assert(after(nth(x(), 1)) == txt('b'));
-    assert(!array_append(q, e, x(), values, e)) by {
-        if array_append(q, e, x(), values, e) {
-            let old = choose|old: Seq<Value>|
-                {
-                    &&& #[trigger] reads(e, x(), old)
-                    &&& e == written(e, x(), old.len(), new, true)
-                };
-            assert forall|i: nat| i < 1 implies there(e(#[trigger] nth(x(), i))) by {}
-            lemma_reads(e, x(), old, 1);
-            lemma_written(e, 1, new, true, 0);
-        }
-    }
-}
-
-proof fn a_filtered_array_keeps_its_order(q: Asked)
-{
-    reveal_with_fuel(Seq::filter, 3);
-    lemma_places(x());
-    let e = two(txt('a'), txt('b'));
-    lemma_two(txt('a'), txt('b'));
-    let passes = |e: Event| e(x()) == txt('b');
-    let items = seq![txt('a'), txt('b')];
-    assert(txt('a') != txt('b')) by {
-        assert(seq!['a'][0] != seq!['b'][0]);
-    }
-    assert(passing(e, items, x(), passes) =~= seq![txt('b')]) by {
-        assert(items.drop_last() =~= seq![txt('a')]);
-        assert(seq![txt('a')].drop_last() =~= Seq::<Value>::empty());
-    }
-    let after = written(e, y(), 0, passing(e, items, x(), passes), true);
-    assert(array_filter(q, e, x(), x(), passes, y(), after));
-    assert(!array_filter(q, e, x(), x(), passes, x(), e)) by {
-        if array_filter(q, e, x(), x(), passes, x(), e) {
-            let got = choose|got: Seq<Value>|
-                {
-                    let kept = passing(e, got, x(), passes);
-                    &&& #[trigger] reads(e, x(), got)
-                    &&& e == written(e, x(), 0, kept, true) || e == written(e, x(), 0, kept, false)
-                };
-            assert(got == items);
-            lemma_written(e, 0, passing(e, items, x(), passes), true, 0);
-            lemma_written(e, 0, passing(e, items, x(), passes), false, 0);
-        }
-    }
-}
-
-proof fn an_evaluated_array_holds_what_the_function_writes(q: Asked)
-{
-    reveal_with_fuel(Seq::filter, 3);
-    lemma_places(x());
-    let e = two(txt('a'), txt('b'));
-    lemma_two(txt('a'), txt('b'));
-    // `y := x` where `x` is `b`; others are filtered out
-    let body = |e: Event|
-        if e(x()) == txt('b') {
-            Some(set(e, y(), e(x())))
-        } else {
-            None
-        };
-    let items = seq![txt('a'), txt('b')];
-    assert(txt('a') != txt('b')) by {
-        assert(seq!['a'][0] != seq!['b'][0]);
-    }
-    let all = items.map_values(|v: Value| evaluated(e, x(), body, y(), v));
-    let out = all.filter(|v: Value| there(v));
-    assert(out =~= seq![txt('b')]) by {
-        assert(all =~= seq![Value::Missing, txt('b')]);
-        assert(all.drop_last() =~= seq![Value::Missing]);
-        assert(seq![Value::Missing].drop_last() =~= Seq::<Value>::empty());
-    }
-    let stays = !crate::told::second(q.env, "cql:eval_target"@);
-    let after = written(e, y(), 0, out, stays);
-    assert(array_eval(q, e, x(), x(), body, y(), after));
-    assert(!array_eval(q, e, x(), x(), body, x(), e)) by {
-        if array_eval(q, e, x(), x(), body, x(), e) {
-            let got = choose|got: Seq<Value>|
-                {
-                    &&& #[trigger] reads(e, x(), got)
-                    &&& e == written(
-                        e,
-                        x(),
-                        0,
-                        got.map_values(|v: Value| evaluated(e, x(), body, x(), v)).filter(
-                            |v: Value| there(v),
-                        ),
-                        stays,
-                    )
-                };
-            assert(got == items);
-            let all = items.map_values(|v: Value| evaluated(e, x(), body, x(), v));
-            let out = all.filter(|v: Value| there(v));
-            assert(out =~= seq![txt('b')]) by {
-                assert(all =~= seq![Value::Missing, txt('b')]);
-                assert(all.drop_last() =~= seq![Value::Missing]);
-                assert(seq![Value::Missing].drop_last() =~= Seq::<Value>::empty());
-            }
-            lemma_written(e, 0, out, stays, 0);
-        }
-    }
-}
-
-#[verifier::spinoff_prover]
-proof fn an_array_of_texts_sorts_without_case(q: Asked)
-    requires
-        !crate::told::second(q.env, "cql:sort_case"@),
-        text_of(txt('b')) == seq!['b'],
-        text_of(txt('A')) == seq!['A'],
-{
-    reveal_with_fuel(opentide_semantics::value::texts, 3);
-    lemma_places(x());
-    let (b, a) = (txt('b'), txt('A'));
-    let e = two(b, a);
-    lemma_two(b, a);
-    assert(folded(q, a) =~= seq!['a']);
-    assert(folded(q, b) =~= seq!['b']);
-    assert(stand(q, ReadAs::Text, true, false, false, a, b) is Before);
-    assert(stand(q, ReadAs::Text, true, false, false, b, a) is After);
-    let sorted = seq![a, b];
-    let order = seq![1int, 0];
-    assert(is_order(order, 2));
-    assert(sorted =~= Seq::new(2, |i: int| seq![b, a][order[i]]));
-    assert(arranged(q, sorted, false, false));
-    let after = written(e, x(), 0, sorted, true);
-    assert(array_sort(q, e, x(), false, false, x(), after));
-    assert(!array_sort(q, e, x(), false, false, x(), e)) by {
-        if array_sort(q, e, x(), false, false, x(), e) {
-            let (items, order) = choose|items: Seq<Value>, order: Seq<int>|
-                {
-                    let sorted = Seq::new(items.len(), |i: int| items[order[i]]);
-                    &&& #[trigger] reads(e, x(), items)
-                    &&& #[trigger] is_order(order, items.len())
-                    &&& arranged(q, sorted, false, false)
-                    &&& e == written(e, x(), 0, sorted, true)
-                };
-            assert(items == seq![b, a]);
-            let sorted = Seq::new(items.len(), |i: int| items[order[i]]);
-            lemma_written(e, 0, sorted, true, 0);
-            lemma_written(e, 0, sorted, true, 1);
-            assert(sorted[0] == b && sorted[1] == a);
-            assert(!(stand(q, ReadAs::Text, true, false, false, sorted[0], sorted[1]) is After));
-        }
-    }
-}
-
-proof fn the_flags_of_four(q: Asked)
-    requires
-        text_of(txt('4')) == seq!['4'],
-{
-    reveal_with_fuel(leading, 3);
-    reveal_with_fuel(digits_value, 3);
-    reveal_with_fuel(two_to, 3);
-    reveal_with_fuel(assign_all, 3);
-    assert(seq!['4'].skip(1) =~= Seq::<char>::empty());
-    assert(seq!['4'].drop_last() =~= Seq::<char>::empty());
-    assert(whole(seq!['4']) == Some(4int));
-    let e = one_field(x(), txt('4'));
-    let output = seq![(1nat, seq!['e']), (2nat, seq!['w'])];
-    let set_to = output.map_values(
-        |o: (nat, Text)|
-            (
-                o.1,
-                if bit(4, o.0) {
-                    Value::Str("true"@)
-                } else if false {
-                    Value::Missing
-                } else {
-                    Value::Str("false"@)
-                },
-            ),
-    );
-    let after = assign_all(e, set_to);
-    assert(extract_flags(q, e, x(), output, false, after));
-    assert(set_to.drop_last() =~= seq![set_to[0]]);
-    assert(seq![set_to[0]].drop_last() =~= Seq::<(Text, Value)>::empty());
-    assert(two_to(0) == 1 && two_to(1) == 2);
-    assert(two_to(2) == 4);
-    assert((4int / two_to(1) as int) % 2 == 0) by (nonlinear_arith)
+    proof fn default_fills_and_keeps(q: Asked)
         requires
-            two_to(1) == 2,
-    ;
-    assert((4int / two_to(2) as int) % 2 == 1) by (nonlinear_arith)
-        requires
-            two_to(2) == 4,
-    ;
-    assert(!bit(4, 1));
-    assert(bit(4, 2));
-    assert(seq!['e'] != seq!['w']) by {
-        assert(seq!['e'][0] != seq!['w'][0]);
-    }
-    assert(after(seq!['e']) == Value::Str("false"@));
-    assert(after(seq!['w']) == Value::Str("true"@));
-    assert(seq!['e'] != x()) by {
-        assert(seq!['e'][0] != x()[0]);
-    }
-    assert(!extract_flags(q, e, x(), output, false, e));
-}
-
-proof fn no_flag_is_set_in_zero(q: Asked)
-    requires
-        text_of(txt('0')) == seq!['0'],
-{
-    reveal_with_fuel(leading, 3);
-    reveal_with_fuel(digits_value, 3);
-    assert(seq!['0'].skip(1) =~= Seq::<char>::empty());
-    assert(seq!['0'].drop_last() =~= Seq::<char>::empty());
-    assert(whole(seq!['0']) == Some(0int));
-    let names = seq![(0nat, seq!['n'])];
-    let all = Seq::new(64, |i: int| i);
-    let holds = |i: int| bit(0, i as nat) && named(names, i);
-    assert(set_flags(0, names) =~= Seq::<Text>::empty()) by {
-        if all.filter(holds).len() > 0 {
-            all.lemma_filter_pred(holds, 0);
-            let i = all.filter(holds)[0];
-            lemma_two_to(i as nat);
-            assert(0int / two_to(i as nat) as int == 0) by (nonlinear_arith)
-                requires
-                    two_to(i as nat) > 0,
-            ;
+            text_of(Value::Str(Seq::empty())).len() == 0,
+    {
+        let empty = Value::Str(Seq::<char>::empty());
+        let e = one_field(x(), empty);
+        assert(seq![x()].contains(x())) by {
+            assert(seq![x()][0] == x());
         }
+        assert(default_value(q, none(), seq![x()], txt('-'), false)(x()) == txt('-'));
+        assert(default_value(q, e, seq![x()], txt('-'), false)(x()) == empty);
+        assert(default_value(q, e, seq![x()], txt('-'), true)(x()) == txt('-'));
     }
-    lemma_places(y());
-    let e = set(one_field(x(), txt('0')), nth(y(), 0), txt('o'));
-    assert(x() != nth(y(), 0)) by {
-        assert(nth(y(), 0).len() == 4);
-    }
-    let after = written(e, y(), 0, texts_as_values(set_flags(0, names)), false);
-    assert(extract_flags_as_array(q, e, x(), names, y(), after));
-    assert(after(nth(y(), 0)) == Value::Missing) by {
-        assert(texts_as_values(set_flags(0, names)).len() == 0);
-    }
-    assert(!extract_flags_as_array(q, e, x(), names, y(), e));
-    reveal_with_fuel(joined, 2);
-    let text = set(e, y(), Value::Str(Seq::empty()));
-    assert(extract_flags_as_string(q, e, x(), names, seq![' '], y(), text));
-    assert(!extract_flags_as_string(q, e, x(), names, seq![' '], y(), e)) by {
-        assert(y() != nth(y(), 0));
+
+    proof fn a_renamed_field_is_gone(q: Asked) {
         assert(x() != y()) by {
             assert(x()[0] != y()[0]);
         }
-        assert(e(y()) == Value::Missing);
-        assert(text(y()) != e(y()));
-    }
-}
-
-proof fn columns_the_text_does_not_reach_are_left(q: Asked)
-{
-    reveal_with_fuel(assign_all, 3);
-    assert(x() != y()) by {
-        assert(x()[0] != y()[0]);
-    }
-    let e = one_field(y(), txt('o'));
-    let columns = seq![x(), y()];
-    let parts = seq![seq!['1']];
-    let made = columns_set(e, columns, parts, false);
-    let pairs = seq![(x(), txt('1'))];
-    assert(Seq::new(
-        fewer(columns.len(), parts.len()),
-        |i: int| (columns[i], Value::Str(parts[i])),
-    ) =~= pairs);
-    assert(pairs.drop_last() =~= Seq::<(Text, Value)>::empty());
-    assert(made =~= assign_all(e, pairs)) by {
-        assert(Seq::new(
-            fewer(columns.len(), parts.len()),
-            |i: int|
-                (
-                    columns[i],
-                    if false && parts[i].len() == 0 {
-                        Value::Missing
-                    } else {
-                        Value::Str(parts[i])
-                    },
-                ),
-        ) =~= pairs);
-    }
-    assert(parse_fixed_width(q, e, columns, parts)(x()) == txt('1'));
-    assert(parse_fixed_width(q, e, columns, parts)(y()) == txt('o'));
-    let read = |e: Event| Some(parts);
-    let of = |e: Event|
-        match read(e) {
-            Some(parts) => Some(seq![columns_set(e, columns, parts, false)]),
-            None => None::<Events>,
-        };
-    lemma_one_event(e, of, seq![made]);
-    assert(parse_csv(q, seq![e], read, columns, false, seq![made]));
-    assert(!parse_csv(q, seq![e], read, columns, false, seq![e])) by {
-        if parse_csv(q, seq![e], read, columns, false, seq![e]) {
-            assert(seq![e][0] == seq![made][0]);
-            assert(made(x()) != e(x()));
+        let e = one_field(x(), txt('1'));
+        let after = rename(q, e, x(), y());
+        let pairs = seq![(x(), y())];
+        assert(pairs[0] == (x(), y()));
+        assert(renames(q, e, pairs, after));
+        assert(!renames(q, e, pairs, e)) by {
+            if renames(q, e, pairs, e) {
+                assert(e(pairs[0].0) == rename(q, e, pairs[0].0, pairs[0].1)(pairs[0].0));
+            }
         }
+        assert(each(seq![e], |b: Event, a: Event| renames(q, b, pairs, a), seq![after]));
+        assert(!each(seq![e], |b: Event, a: Event| renames(q, b, pairs, a), seq![e])) by {
+            if each(seq![e], |b: Event, a: Event| renames(q, b, pairs, a), seq![e]) {
+                assert(seq![e][0] == e);
+                assert(renames(q, e, pairs, seq![e][0]));
+            }
+        }
+        // nothing to rename: the field of the new name stays
+        assert(rename(q, one_field(y(), txt('1')), x(), y())(y()) == txt('1'));
     }
-}
 
-proof fn a_null_of_json_is_the_text_null(q: Asked)
-{
-    reveal_with_fuel(assign_all, 2);
-    let members = seq![(x(), Value::Missing)];
-    let read = |e: Event| Some(members);
-    let null = Value::Str("null"@);
-    let empty = Seq::<char>::empty();
-    let made = json_set(none(), members, empty, Nulls::Keep, false, true);
-    assert(made(x()) == null) by {
-        assert(empty + x() =~= x());
-        let pairs = members.map_values(
-            |m: (Text, Value)|
-                {
-                    let name = empty + m.0;
-                    let own = name.len() > 0 && name[0] == '@' && there(none()(name));
-                    (
-                        name,
-                        if own && !true {
-                            Value::Missing
-                        } else {
-                            json_value(m.1, Nulls::Keep, false)
-                        },
-                    )
-                },
-        );
-        assert(pairs =~= seq![(x(), null)]);
-        assert(pairs.drop_last() =~= Seq::<(Text, Value)>::empty());
+    proof fn fields_dropped_selected_and_lowered(q: Asked) {
+        assert(x() != y()) by {
+            assert(x()[0] != y()[0]);
+        }
+        let e = set(one_field(x(), txt('A')), y(), txt('2'));
+        assert(drop_fields(q, e, |n: Text| n == x())(x()) == Value::Missing);
+        assert(drop_fields(q, e, |n: Text| n == x())(y()) == txt('2'));
+        assert(seq![x()].contains(x())) by {
+            assert(seq![x()][0] == x());
+        }
+        assert(select(q, e, seq![x()])(x()) == txt('A'));
+        assert(select(q, e, seq![x()])(y()) == Value::Missing);
+        assert(lowercase(q, e, seq![x()], |v: Value| txt('a'))(x()) == txt('a'));
+        assert(lowercase(q, none(), seq![x()], |v: Value| txt('a'))(x()) == Value::Missing);
     }
-    lemma_one_event(none(), json_of(read, empty, Nulls::Keep, false, true), seq![made]);
-    assert(parse_json(q, seq![none()], read, empty, Nulls::Keep, false, seq![made]));
-    assert(!parse_json(q, seq![none()], read, empty, Nulls::Keep, false, seq![none()])) by {
-        if parse_json(q, seq![none()], read, empty, Nulls::Keep, false, seq![none()]) {
-            let replaces = choose|replaces: bool|
-                each_or_none(
-                    seq![none()],
-                    #[trigger] json_of(read, empty, Nulls::Keep, false, replaces),
-                    seq![none()],
-                );
-            let got = json_set(none(), members, empty, Nulls::Keep, false, replaces);
-            lemma_one_event(none(), json_of(read, empty, Nulls::Keep, false, replaces), seq![got]);
-            assert(seq![none()][0] == seq![got][0]);
-            assert(got(x()) == null) by {
-                assert(empty + x() =~= x());
-                let pairs = members.map_values(
-                    |m: (Text, Value)|
-                        {
-                            let name = empty + m.0;
-                            let own = name.len() > 0 && name[0] == '@' && there(none()(name));
-                            (
-                                name,
-                                if own && !replaces {
-                                    Value::Missing
-                                } else {
-                                    json_value(m.1, Nulls::Keep, false)
-                                },
-                            )
-                        },
-                );
-                assert(pairs =~= seq![(x(), null)]);
-                assert(pairs.drop_last() =~= Seq::<(Text, Value)>::empty());
+
+    proof fn a_glob_star_stops_at_the_next_character() {
+        reveal_with_fuel(glob_name, 4);
+        let (pattern, name) = (seq!['*', 'b'], seq!['a', 'b']);
+        assert(pattern.skip(1) =~= seq!['b']);
+        assert(name.skip(1) =~= seq!['b']);
+        assert(seq!['b'].skip(1) =~= Seq::<char>::empty());
+        assert(name[1] == pattern[1]);
+        assert(glob_name(pattern, name));
+        assert(!glob_name(pattern, seq!['a']));
+    }
+
+    proof fn drop_event_keeps_nothing(q: Asked) {
+        assert(drop_event(q, seq![none()], Seq::empty()));
+        assert(seq![none()].len() != Seq::<Event>::empty().len());
+        assert(!drop_event(q, seq![none()], seq![none()]));
+    }
+
+    proof fn events_are_made_and_the_old_ones_gone(q: Asked) {
+        let raws = seq![seq!['a']];
+        let made = one_field("@rawstring"@, txt('a'));
+        let order = seq![0int];
+        assert(is_order(order, raws.len()));
+        assert(created(made, raws[order[0]]));
+        assert(create_events(q, seq![none()], raws, seq![made]));
+        assert(!create_events(q, seq![none()], raws, Seq::empty()));
+        assert(beta_repeating(q, seq![made], seq![made]));
+        assert(!beta_repeating(q, seq![made], Seq::empty()));
+        assert(beta_param(q, none(), x())(x()) == (q.env.opened)("cql:parameter_value"@).value);
+    }
+
+    spec fn at(t: char) -> Event {
+        one_field("@timestamp"@, txt(t))
+    }
+
+    proof fn head_takes_the_oldest(q: Asked)
+        requires
+            number_of(txt('1')) == Value::Int(1),
+            number_of(txt('2')) == Value::Int(2),
+            number_of(txt('3')) == Value::Int(3),
+    {
+        let (a, b, c) = (at('1'), at('3'), at('2'));
+        let before = seq![a, b, c];
+        lemma_ints(1, 2);
+        lemma_ints(2, 3);
+        lemma_ints(1, 3);
+        lemma_ints(3, 2);
+        lemma_ints(1, 1);
+        assert(time_of(a) == Value::Int(1));
+        assert(time_of(b) == Value::Int(3));
+        assert(time_of(c) == Value::Int(2));
+        assert(all_timed(before));
+        let oldest = seq![0int, 2, 1];
+        assert(is_order(oldest, before.len()));
+        assert(seq![a, c] =~= Seq::new(2, |i: int| before[oldest[i]]));
+        assert(first_of(before, |a: Event, b: Event| not_newer(a, b), 2, seq![a, c]));
+        assert(head(q, before, 2, seq![a, c]));
+        assert(!head(q, before, 2, seq![a, b])) by {
+            if head(q, before, 2, seq![a, b]) {
+                let order = order_of(before, |a: Event, b: Event| not_newer(a, b), 2, seq![a, b]);
+                assert(before[order[0]] == seq![a, b][0]);
+                assert(before[order[1]] == seq![a, b][1]);
+                assert(order[0] == 0);
+                assert(order[1] == 1);
+                assert(order[2] == 2);
+                assert(not_newer(before[order[1]], before[order[2]]));
             }
         }
     }
-}
 
-proof fn the_last_of_a_repeated_key_wins(q: Asked)
-{
-    reveal_with_fuel(assign_all, 3);
-    reveal_with_fuel(Seq::filter, 3);
-    let pairs = seq![(x(), seq!['1']), (x(), seq!['2'])];
-    let empty = Seq::<char>::empty();
-    let keep = |p: (Text, Text)| !(false && p.1.len() == 0);
-    assert(pairs.filter(keep) =~= pairs) by {
-        assert(pairs.drop_last() =~= seq![pairs[0]]);
-        assert(seq![pairs[0]].drop_last() =~= Seq::<(Text, Text)>::empty());
-    }
-    let kept = pairs.filter(keep).map_values(
-        |p: (Text, Text)| (kv_name(empty, p.0), Value::Str(p.1)),
-    );
-    assert(kept =~= seq![(x(), txt('1')), (x(), txt('2'))]);
-    assert(kept.drop_last() =~= seq![(x(), txt('1'))]);
-    assert(seq![(x(), txt('1'))].drop_last() =~= Seq::<(Text, Value)>::empty());
-    let made = kv_set(none(), pairs, empty, false, false, false);
-    assert(made(x()) == txt('2'));
-    // a field that the event has stays
-    assert(kv_set(one_field(x(), txt('o')), pairs, empty, false, false, false)(x()) == txt('o'));
-    let read = |e: Event| pairs;
-    let of = |e: Event|
-        if read(e).len() == 0 {
-            None::<Events>
-        } else {
-            Some(seq![kv_set(e, read(e), empty, false, false, false)])
-        };
-    lemma_one_event(none(), of, seq![made]);
-    assert(kv_parse(q, seq![none()], read, empty, false, false, false, seq![made]));
-    assert(!kv_parse(q, seq![none()], read, empty, false, false, false, seq![none()])) by {
-        if kv_parse(q, seq![none()], read, empty, false, false, false, seq![none()]) {
-            assert(seq![none()][0] == seq![made][0]);
+    proof fn tail_takes_the_newest(q: Asked)
+        requires
+            number_of(txt('1')) == Value::Int(1),
+            number_of(txt('2')) == Value::Int(2),
+            number_of(txt('3')) == Value::Int(3),
+    {
+        let (a, b, c) = (at('1'), at('3'), at('2'));
+        let before = seq![a, b, c];
+        lemma_ints(1, 2);
+        lemma_ints(2, 3);
+        lemma_ints(1, 3);
+        lemma_ints(3, 2);
+        lemma_ints(1, 1);
+        assert(time_of(a) == Value::Int(1));
+        assert(time_of(b) == Value::Int(3));
+        assert(time_of(c) == Value::Int(2));
+        assert(all_timed(before));
+        let newest = seq![1int, 2, 0];
+        assert(is_order(newest, before.len()));
+        assert(seq![b, c] =~= Seq::new(2, |i: int| before[newest[i]]));
+        assert(newest_of(before, 2, seq![b, c]));
+        assert(tail(q, before, 2, seq![b, c]));
+        assert(implied_tail(q, before, seq![b, c, a])) by {
+            assert(seq![b, c, a] =~= Seq::new(3, |i: int| before[newest[i]]));
+            assert(newest_of(before, row_limit(), seq![b, c, a]));
+        }
+        assert(!tail(q, before, 2, seq![a, c])) by {
+            if tail(q, before, 2, seq![a, c]) {
+                let got = choose|got: Events|
+                    {
+                        &&& #[trigger] newest_of(before, 2, got)
+                        &&& seq![a, c] == got || seq![a, c] == got.reverse()
+                    };
+                let order = order_of(before, |a: Event, b: Event| not_newer(b, a), 2, got);
+                // the newest, `b`, is left out by no newest two
+                assert(got[0] == before[order[0]]);
+                assert(got[1] == before[order[1]]);
+                assert(got[0] != b && got[1] != b) by {
+                    assert(got.reverse()[0] == got[1]);
+                    assert(got.reverse()[1] == got[0]);
+                    assert(a(("@timestamp"@)) != b(("@timestamp"@)));
+                    assert(c(("@timestamp"@)) != b(("@timestamp"@)));
+                }
+                assert(order[0] != 1 && order[1] != 1);
+                assert(order[2] == 1);
+                assert(not_newer(before[order[2]], before[order[0]]));
+            }
         }
     }
+
+    proof fn a_search_without_times_still_shows(q: Asked)
+        requires
+            number_of(Value::Missing) == Value::Missing,
+    {
+        let before = seq![none()];
+        assert(!all_timed(before)) by {
+            assert(!there(time_of(before[0])));
+        }
+        let order = seq![0int];
+        assert(is_order(order, 1));
+        assert(before =~= Seq::new(1, |i: int| before[order[i]]));
+        assert(implied_tail(q, before, before));
+        assert(!implied_tail(q, before, Seq::empty())) by {
+            if implied_tail(q, before, Seq::empty()) {
+                let order = order_of(before, |a: Event, b: Event| true, row_limit(), Seq::empty());
+            }
+        }
+    }
+
+    /// Two numbers, greatest first: the larger may stand before, the smaller not.
+    proof fn lemma_greatest_first(
+        q: Asked,
+        m: Seq<bool>,
+        t: Seq<bool>,
+        a: Event,
+        b: Event,
+        i: int,
+        j: int,
+    )
+        requires
+            there(a(x())),
+            there(b(x())),
+            number_of(a(x())) == Value::Int(i),
+            number_of(b(x())) == Value::Int(j),
+            m.len() == 1,
+            t.len() == 1,
+        ensures
+            i > j ==> sorted_before(
+                q,
+                seq![By { field: x(), ascending: false, read: ReadAs::Number }],
+                m,
+                t,
+                a,
+                b,
+            ),
+            i < j ==> !sorted_before(
+                q,
+                seq![By { field: x(), ascending: false, read: ReadAs::Number }],
+                m,
+                t,
+                a,
+                b,
+            ),
+    {
+        let by = seq![By { field: x(), ascending: false, read: ReadAs::Number }];
+        reveal_with_fuel(by_fields, 2);
+        lemma_ints(i, j);
+        assert(group(ReadAs::Number, m[0], t[0], a(x())) == group(
+            ReadAs::Number,
+            m[0],
+            t[0],
+            b(x()),
+        ));
+        assert(by_field(q, by, m, t, a, b, 0) == turned(opentide_semantics::value::numbers(i, j)));
+    }
+
+    #[verifier::spinoff_prover]
+    proof fn sort_orders_numbers_greatest_first(q: Asked)
+        requires
+            number_of(txt('1')) == Value::Int(9),
+            number_of(txt('2')) == Value::Int(10),
+            number_of(txt('3')) == Value::Int(100),
+    {
+        let (a, b, c) = (
+            one_field(x(), txt('1')),
+            one_field(x(), txt('2')),
+            one_field(x(), txt('3')),
+        );
+        let before = seq![a, b, c];
+        let by = seq![By { field: x(), ascending: false, read: ReadAs::Number }];
+        let no = seq![false];
+        assert(directed_by(None, None, by[0].ascending));
+        assert(placed(q, by, no, no));
+        let order = seq![2int, 1, 0];
+        assert(is_order(order, 3));
+        lemma_greatest_first(q, no, no, c, b, 100, 10);
+        lemma_greatest_first(q, no, no, c, a, 100, 9);
+        lemma_greatest_first(q, no, no, b, a, 10, 9);
+        assert(seq![c, b] =~= Seq::new(2, |i: int| before[order[i]]));
+        let le = |a: Event, b: Event| sorted_before(q, by, no, no, a, b);
+        assert forall|i: int, j: int| 0 <= i < j < order.len() implies le(
+            before[#[trigger] order[i]],
+            before[#[trigger] order[j]],
+        ) by {
+            assert((i == 0 && j == 1) || (i == 0 && j == 2) || (i == 1 && j == 2));
+        }
+        assert(seq![c, b] =~= Seq::new(fewer(2, before.len()), |i: int| before[order[i]]));
+        assert(first_of(before, le, 2, seq![c, b]));
+        assert(sort(q, before, by, 2, seq![c, b]));
+    }
+
+    #[verifier::spinoff_prover]
+    proof fn a_sort_does_not_give_the_smallest_first(q: Asked)
+        requires
+            number_of(txt('1')) == Value::Int(9),
+            number_of(txt('2')) == Value::Int(10),
+            number_of(txt('3')) == Value::Int(100),
+    {
+        let (a, b, c) = (
+            one_field(x(), txt('1')),
+            one_field(x(), txt('2')),
+            one_field(x(), txt('3')),
+        );
+        let before = seq![a, b, c];
+        let by = seq![By { field: x(), ascending: false, read: ReadAs::Number }];
+        assert(!sort(q, before, by, 2, seq![a, b])) by {
+            if sort(q, before, by, 2, seq![a, b]) {
+                let (m, t) = choose|m: Seq<bool>, t: Seq<bool>|
+                    {
+                        &&& #[trigger] placed(q, by, m, t)
+                        &&& first_of(
+                            before,
+                            |a: Event, b: Event| sorted_before(q, by, m, t, a, b),
+                            2,
+                            seq![a, b],
+                        )
+                    };
+                let order = order_of(
+                    before,
+                    |a: Event, b: Event| sorted_before(q, by, m, t, a, b),
+                    2,
+                    seq![a, b],
+                );
+                assert(a(x()) != b(x()) && a(x()) != c(x()) && b(x()) != c(x())) by {
+                    assert(seq!['1'][0] != seq!['2'][0]);
+                    assert(seq!['1'][0] != seq!['3'][0]);
+                    assert(seq!['2'][0] != seq!['3'][0]);
+                }
+                assert(before[order[0]] == seq![a, b][0]);
+                assert(before[order[1]] == seq![a, b][1]);
+                assert(order[0] == 0 && order[1] == 1);
+                assert(sorted_before(q, by, m, t, before[order[0]], before[order[1]]));
+                lemma_greatest_first(q, m, t, a, b, 9, 10);
+            }
+        }
+    }
+
+    proof fn a_table_has_its_columns_and_every_row(q: Asked) {
+        let before = seq![none()];
+        let by = newest_first();
+        let no = seq![false];
+        let order = seq![0int];
+        assert(is_order(order, 1));
+        assert(placed(q, by, no, no));
+        let le = |a: Event, b: Event| sorted_before(q, by, no, no, a, b);
+        assert(before =~= Seq::new(1, |i: int| before[order[i]]));
+        assert(first_of(before, le, row_limit(), before));
+        assert(sort(q, before, by, row_limit(), before));
+        let rows = before.map_values(|e: Event| select(q, e, seq![x()]));
+        assert(table(q, before, seq![x()], by, row_limit(), rows));
+        assert(!table(q, before, seq![x()], by, row_limit(), Seq::empty())) by {
+            if table(q, before, seq![x()], by, row_limit(), Seq::empty()) {
+                let got = choose|got: Events|
+                    {
+                        &&& #[trigger] sort(q, before, by, row_limit(), got)
+                        &&& Seq::<Event>::empty() == got.map_values(
+                            |e: Event| select(q, e, seq![x()]),
+                        )
+                    };
+                let (m, t) = choose|m: Seq<bool>, t: Seq<bool>|
+                    {
+                        &&& #[trigger] placed(q, by, m, t)
+                        &&& first_of(
+                            before,
+                            |a: Event, b: Event| sorted_before(q, by, m, t, a, b),
+                            row_limit(),
+                            got,
+                        )
+                    };
+                let order = order_of(
+                    before,
+                    |a: Event, b: Event| sorted_before(q, by, m, t, a, b),
+                    row_limit(),
+                    got,
+                );
+                assert(got.len() == 1);
+            }
+        }
+    }
+
+    proof fn hex_is_read_with_and_without_its_mark() {
+        reveal_with_fuel(hex_digits, 3);
+        assert(seq!['0', 'x', '1', 'f'].skip(2) =~= seq!['1', 'f']);
+        assert(seq!['1', 'f'].drop_last() =~= seq!['1']);
+        assert(seq!['1'].drop_last() =~= Seq::<char>::empty());
+        assert(hex_number(seq!['0', 'x', '1', 'f']) == Value::Int(31));
+        assert(hex_number(seq!['1', 'f']) == Value::Int(31));
+    }
+
+    proof fn lemma_reads(e: Event, array: Text, items: Seq<Value>, n: nat)
+        requires
+            reads(e, array, items),
+            forall|i: nat| i < n ==> there(e(#[trigger] nth(array, i))),
+            !there(e(nth(array, n))),
+        ensures
+            items.len() == n,
+    {
+        if items.len() < n {
+            assert(there(e(nth(array, items.len()))));
+        } else if items.len() > n {
+            assert(there(items[n as int]));
+        }
+    }
+
+    proof fn lemma_places(array: Text)
+        ensures
+            nth(array, 0) == array + seq!['[', '0', ']'],
+            nth(array, 1) == array + seq!['[', '1', ']'],
+            nth(array, 2) == array + seq!['[', '2', ']'],
+            nth(array, 0) != nth(array, 1),
+            nth(array, 0) != nth(array, 2),
+            nth(array, 1) != nth(array, 2),
+    {
+        assert(digits(0) =~= seq!['0']);
+        assert(digits(1) =~= seq!['1']);
+        assert(digits(2) =~= seq!['2']);
+        assert(nth(array, 0) =~= array + seq!['[', '0', ']']);
+        assert(nth(array, 1) =~= array + seq!['[', '1', ']']);
+        assert(nth(array, 2) =~= array + seq!['[', '2', ']']);
+        let k = array.len() as int + 1;
+        assert(nth(array, 0)[k] == '0');
+        assert(nth(array, 1)[k] == '1');
+        assert(nth(array, 2)[k] == '2');
+    }
+
+    /// An array `x` of two elements.
+    spec fn two(a: Value, b: Value) -> Event {
+        set(one_field(nth(x(), 0), a), nth(x(), 1), b)
+    }
+
+    proof fn lemma_two(a: Value, b: Value)
+        requires
+            there(a),
+            there(b),
+        ensures
+            reads(two(a, b), x(), seq![a, b]),
+            forall|items: Seq<Value>| #[trigger]
+                reads(two(a, b), x(), items) ==> items == seq![a, b],
+            two(a, b)(nth(x(), 0)) == a,
+            two(a, b)(nth(x(), 1)) == b,
+            two(a, b)(nth(x(), 2)) == Value::Missing,
+    {
+        lemma_places(x());
+        let e = two(a, b);
+        assert forall|items: Seq<Value>| #[trigger] reads(e, x(), items) implies items == seq![
+            a,
+            b,
+        ] by {
+            assert forall|i: nat| i < 2 implies there(e(#[trigger] nth(x(), i))) by {
+                assert(i == 0 || i == 1);
+            }
+            lemma_reads(e, x(), items, 2);
+            assert(items[0] == e(nth(x(), 0 as nat)));
+            assert(items[1] == e(nth(x(), 1 as nat)));
+            assert(items =~= seq![a, b]);
+        }
+    }
+
+    /// What `written` puts in a place that it writes.
+    proof fn lemma_written(e: Event, from: nat, items: Seq<Value>, rest_stays: bool, k: nat)
+        requires
+            k < items.len(),
+            from + items.len() <= 3,
+        ensures
+            written(e, x(), from, items, rest_stays)(nth(x(), from + k)) == items[k as int],
+    {
+        lemma_places(x());
+        let name = nth(x(), from + k);
+        assert(exists|i: nat| i < items.len() && name == #[trigger] nth(x(), from + i));
+        let i = choose|i: nat| i < items.len() && name == #[trigger] nth(x(), from + i);
+        assert(from + i == 0 || from + i == 1 || from + i == 2);
+        assert(from + k == 0 || from + k == 1 || from + k == 2);
+    }
+
+    proof fn split_gives_an_event_for_each_element(q: Asked) {
+        let e = two(txt('1'), txt('2'));
+        lemma_two(txt('1'), txt('2'));
+        lemma_places(x());
+        assert(within(x(), 0, Seq::empty()) =~= nth(x(), 0));
+        assert(within(x(), 1, Seq::empty()) =~= nth(x(), 1));
+        assert(has_element(e, x(), 0)) by {
+            assert(there(e(within(x(), 0, Seq::empty()))));
+        }
+        assert(has_element(e, x(), 1)) by {
+            assert(there(e(within(x(), 1, Seq::empty()))));
+        }
+        assert(!has_element(e, x(), 2)) by {
+            assert forall|rest: Text| goes_on(rest) implies !there(
+                e(#[trigger] within(x(), 2, rest)),
+            ) by {
+                assert(within(x(), 2, rest)[2] == '2');
+                assert(nth(x(), 0)[2] == '0');
+                assert(nth(x(), 1)[2] == '1');
+            }
+        }
+        let count = |e: Event| 2nat;
+        assert(ends_at(e, x(), 2)) by {
+            assert forall|i: nat| i < 2 implies #[trigger] has_element(e, x(), i) by {
+                assert(i == 0 || i == 1);
+            }
+        }
+        let made = Seq::new(2, |k: int| piece(e, x(), k as nat));
+        lemma_one_event(e, pieces_of(x(), count), made);
+        assert(split(q, seq![e], x(), made));
+        assert(!split(q, seq![e], x(), seq![e])) by {
+            if split(q, seq![e], x(), seq![e]) {
+                let count = choose|count: spec_fn(Event) -> nat|
+                    {
+                        &&& forall|i: int|
+                            0 <= i < seq![e].len() ==> ends_at(
+                                seq![e][i],
+                                x(),
+                                #[trigger] count(seq![e][i]),
+                            )
+                        &&& #[trigger] each_or_none(seq![e], pieces_of(x(), count), seq![e])
+                    };
+                assert(ends_at(seq![e][0], x(), count(seq![e][0])));
+                assert(count(e) == 2) by {
+                    if count(e) > 2 {
+                        assert(has_element(e, x(), 2));
+                    }
+                }
+                let made = Seq::new(2, |k: int| piece(e, x(), k as nat));
+                lemma_one_event(e, pieces_of(x(), count), made);
+            }
+        }
+        // the element stands under the array's name, with its place
+        assert(piece(e, x(), 1)(x()) == txt('2')) by {
+            let rest = x().skip(1);
+            assert(rest =~= Seq::<char>::empty());
+            assert(x().take(1) =~= x());
+            assert(within(x(), 1, rest) =~= nth(x(), 1));
+            reveal_strlit("_index");
+            reveal_strlit("@id");
+            assert(x() != "_index"@);
+            assert(x() != "@id"@);
+        }
+    }
+
+    proof fn a_split_string_is_an_array(q: Asked) {
+        lemma_places(x());
+        let parts = seq![seq!['a'], seq!['b']];
+        let made = written(none(), x(), 0, texts_as_values(parts), false);
+        assert(made == written(none(), x(), 0, texts_as_values(parts), false));
+        assert(split_string(q, none(), Some(parts), x(), None, made));
+        lemma_written(none(), 0, texts_as_values(parts), false, 1);
+        assert(made(nth(x(), 1)) == txt('b'));
+        assert(!split_string(q, none(), Some(parts), x(), None, none())) by {
+            if split_string(q, none(), Some(parts), x(), None, none()) {
+                lemma_written(none(), 0, texts_as_values(parts), true, 1);
+                lemma_written(none(), 0, texts_as_values(parts), false, 1);
+            }
+        }
+        assert(split_string(q, none(), Some(parts), y(), Some(-1), one_field(y(), txt('b'))));
+    }
+
+    proof fn append_starts_at_the_first_gap(q: Asked) {
+        reveal_with_fuel(Seq::filter, 3);
+        lemma_places(x());
+        let e = one_field(nth(x(), 0), txt('a'));
+        let values = seq![|e: Event| Value::Missing, |e: Event| txt('b')];
+        let new = values.map_values(|v: spec_fn(Event) -> Value| v(e)).filter(|v: Value| there(v));
+        assert(new =~= seq![txt('b')]) by {
+            let all = values.map_values(|v: spec_fn(Event) -> Value| v(e));
+            assert(all =~= seq![Value::Missing, txt('b')]);
+            assert(all.drop_last() =~= seq![Value::Missing]);
+            assert(seq![Value::Missing].drop_last() =~= Seq::<Value>::empty());
+        }
+        let old = seq![txt('a')];
+        assert(reads(e, x(), old));
+        let after = written(e, x(), 1, new, true);
+        assert(array_append(q, e, x(), values, after));
+        lemma_written(e, 1, new, true, 0);
+        assert(after(nth(x(), 1)) == txt('b'));
+        assert(!array_append(q, e, x(), values, e)) by {
+            if array_append(q, e, x(), values, e) {
+                let old = choose|old: Seq<Value>|
+                    {
+                        &&& #[trigger] reads(e, x(), old)
+                        &&& e == written(e, x(), old.len(), new, true)
+                    };
+                assert forall|i: nat| i < 1 implies there(e(#[trigger] nth(x(), i))) by {}
+                lemma_reads(e, x(), old, 1);
+                lemma_written(e, 1, new, true, 0);
+            }
+        }
+    }
+
+    proof fn a_filtered_array_keeps_its_order(q: Asked) {
+        reveal_with_fuel(Seq::filter, 3);
+        lemma_places(x());
+        let e = two(txt('a'), txt('b'));
+        lemma_two(txt('a'), txt('b'));
+        let passes = |e: Event| e(x()) == txt('b');
+        let items = seq![txt('a'), txt('b')];
+        assert(txt('a') != txt('b')) by {
+            assert(seq!['a'][0] != seq!['b'][0]);
+        }
+        assert(passing(e, items, x(), passes) =~= seq![txt('b')]) by {
+            assert(items.drop_last() =~= seq![txt('a')]);
+            assert(seq![txt('a')].drop_last() =~= Seq::<Value>::empty());
+        }
+        let after = written(e, y(), 0, passing(e, items, x(), passes), true);
+        assert(array_filter(q, e, x(), x(), passes, y(), after));
+        assert(!array_filter(q, e, x(), x(), passes, x(), e)) by {
+            if array_filter(q, e, x(), x(), passes, x(), e) {
+                let got = choose|got: Seq<Value>|
+                    {
+                        let kept = passing(e, got, x(), passes);
+                        &&& #[trigger] reads(e, x(), got)
+                        &&& e == written(e, x(), 0, kept, true) || e == written(
+                            e,
+                            x(),
+                            0,
+                            kept,
+                            false,
+                        )
+                    };
+                assert(got == items);
+                lemma_written(e, 0, passing(e, items, x(), passes), true, 0);
+                lemma_written(e, 0, passing(e, items, x(), passes), false, 0);
+            }
+        }
+    }
+
+    proof fn an_evaluated_array_holds_what_the_function_writes(q: Asked) {
+        reveal_with_fuel(Seq::filter, 3);
+        lemma_places(x());
+        let e = two(txt('a'), txt('b'));
+        lemma_two(txt('a'), txt('b'));
+        // `y := x` where `x` is `b`; others are filtered out
+        let body = |e: Event|
+            if e(x()) == txt('b') {
+                Some(set(e, y(), e(x())))
+            } else {
+                None
+            };
+        let items = seq![txt('a'), txt('b')];
+        assert(txt('a') != txt('b')) by {
+            assert(seq!['a'][0] != seq!['b'][0]);
+        }
+        let all = items.map_values(|v: Value| evaluated(e, x(), body, y(), v));
+        let out = all.filter(|v: Value| there(v));
+        assert(out =~= seq![txt('b')]) by {
+            assert(all =~= seq![Value::Missing, txt('b')]);
+            assert(all.drop_last() =~= seq![Value::Missing]);
+            assert(seq![Value::Missing].drop_last() =~= Seq::<Value>::empty());
+        }
+        let stays = !crate::told::second(q.env, "cql:eval_target"@);
+        let after = written(e, y(), 0, out, stays);
+        assert(array_eval(q, e, x(), x(), body, y(), after));
+        assert(!array_eval(q, e, x(), x(), body, x(), e)) by {
+            if array_eval(q, e, x(), x(), body, x(), e) {
+                let got = choose|got: Seq<Value>|
+                    {
+                        &&& #[trigger] reads(e, x(), got)
+                        &&& e == written(
+                            e,
+                            x(),
+                            0,
+                            got.map_values(|v: Value| evaluated(e, x(), body, x(), v)).filter(
+                                |v: Value| there(v),
+                            ),
+                            stays,
+                        )
+                    };
+                assert(got == items);
+                let all = items.map_values(|v: Value| evaluated(e, x(), body, x(), v));
+                let out = all.filter(|v: Value| there(v));
+                assert(out =~= seq![txt('b')]) by {
+                    assert(all =~= seq![Value::Missing, txt('b')]);
+                    assert(all.drop_last() =~= seq![Value::Missing]);
+                    assert(seq![Value::Missing].drop_last() =~= Seq::<Value>::empty());
+                }
+                lemma_written(e, 0, out, stays, 0);
+            }
+        }
+    }
+
+    #[verifier::spinoff_prover]
+    proof fn an_array_of_texts_sorts_without_case(q: Asked)
+        requires
+            !crate::told::second(q.env, "cql:sort_case"@),
+            text_of(txt('b')) == seq!['b'],
+            text_of(txt('A')) == seq!['A'],
+    {
+        reveal_with_fuel(opentide_semantics::value::texts, 3);
+        lemma_places(x());
+        let (b, a) = (txt('b'), txt('A'));
+        let e = two(b, a);
+        lemma_two(b, a);
+        assert(folded(q, a) =~= seq!['a']);
+        assert(folded(q, b) =~= seq!['b']);
+        assert(stand(q, ReadAs::Text, true, false, false, a, b) is Before);
+        assert(stand(q, ReadAs::Text, true, false, false, b, a) is After);
+        let sorted = seq![a, b];
+        let order = seq![1int, 0];
+        assert(is_order(order, 2));
+        assert(sorted =~= Seq::new(2, |i: int| seq![b, a][order[i]]));
+        assert(arranged(q, sorted, false, false));
+        let after = written(e, x(), 0, sorted, true);
+        assert(array_sort(q, e, x(), false, false, x(), after));
+        assert(!array_sort(q, e, x(), false, false, x(), e)) by {
+            if array_sort(q, e, x(), false, false, x(), e) {
+                let (items, order) = choose|items: Seq<Value>, order: Seq<int>|
+                    {
+                        let sorted = Seq::new(items.len(), |i: int| items[order[i]]);
+                        &&& #[trigger] reads(e, x(), items)
+                        &&& #[trigger] is_order(order, items.len())
+                        &&& arranged(q, sorted, false, false)
+                        &&& e == written(e, x(), 0, sorted, true)
+                    };
+                assert(items == seq![b, a]);
+                let sorted = Seq::new(items.len(), |i: int| items[order[i]]);
+                lemma_written(e, 0, sorted, true, 0);
+                lemma_written(e, 0, sorted, true, 1);
+                assert(sorted[0] == b && sorted[1] == a);
+                assert(!(stand(
+                    q,
+                    ReadAs::Text,
+                    true,
+                    false,
+                    false,
+                    sorted[0],
+                    sorted[1],
+                ) is After));
+            }
+        }
+    }
+
+    proof fn the_flags_of_four(q: Asked)
+        requires
+            text_of(txt('4')) == seq!['4'],
+    {
+        reveal_with_fuel(leading, 3);
+        reveal_with_fuel(digits_value, 3);
+        reveal_with_fuel(two_to, 3);
+        reveal_with_fuel(assign_all, 3);
+        assert(seq!['4'].skip(1) =~= Seq::<char>::empty());
+        assert(seq!['4'].drop_last() =~= Seq::<char>::empty());
+        assert(whole(seq!['4']) == Some(4int));
+        let e = one_field(x(), txt('4'));
+        let output = seq![(1nat, seq!['e']), (2nat, seq!['w'])];
+        let set_to = output.map_values(
+            |o: (nat, Text)|
+                (
+                    o.1,
+                    if bit(4, o.0) {
+                        Value::Str("true"@)
+                    } else if false {
+                        Value::Missing
+                    } else {
+                        Value::Str("false"@)
+                    },
+                ),
+        );
+        let after = assign_all(e, set_to);
+        assert(extract_flags(q, e, x(), output, false, after));
+        assert(set_to.drop_last() =~= seq![set_to[0]]);
+        assert(seq![set_to[0]].drop_last() =~= Seq::<(Text, Value)>::empty());
+        assert(two_to(0) == 1 && two_to(1) == 2);
+        assert(two_to(2) == 4);
+        assert((4int / two_to(1) as int) % 2 == 0) by (nonlinear_arith)
+            requires
+                two_to(1) == 2,
+        ;
+        assert((4int / two_to(2) as int) % 2 == 1) by (nonlinear_arith)
+            requires
+                two_to(2) == 4,
+        ;
+        assert(!bit(4, 1));
+        assert(bit(4, 2));
+        assert(seq!['e'] != seq!['w']) by {
+            assert(seq!['e'][0] != seq!['w'][0]);
+        }
+        assert(after(seq!['e']) == Value::Str("false"@));
+        assert(after(seq!['w']) == Value::Str("true"@));
+        assert(seq!['e'] != x()) by {
+            assert(seq!['e'][0] != x()[0]);
+        }
+        assert(!extract_flags(q, e, x(), output, false, e));
+    }
+
+    proof fn no_flag_is_set_in_zero(q: Asked)
+        requires
+            text_of(txt('0')) == seq!['0'],
+    {
+        reveal_with_fuel(leading, 3);
+        reveal_with_fuel(digits_value, 3);
+        assert(seq!['0'].skip(1) =~= Seq::<char>::empty());
+        assert(seq!['0'].drop_last() =~= Seq::<char>::empty());
+        assert(whole(seq!['0']) == Some(0int));
+        let names = seq![(0nat, seq!['n'])];
+        let all = Seq::new(64, |i: int| i);
+        let holds = |i: int| bit(0, i as nat) && named(names, i);
+        assert(set_flags(0, names) =~= Seq::<Text>::empty()) by {
+            if all.filter(holds).len() > 0 {
+                all.lemma_filter_pred(holds, 0);
+                let i = all.filter(holds)[0];
+                lemma_two_to(i as nat);
+                assert(0int / two_to(i as nat) as int == 0) by (nonlinear_arith)
+                    requires
+                        two_to(i as nat) > 0,
+                ;
+            }
+        }
+        lemma_places(y());
+        let e = set(one_field(x(), txt('0')), nth(y(), 0), txt('o'));
+        assert(x() != nth(y(), 0)) by {
+            assert(nth(y(), 0).len() == 4);
+        }
+        let after = written(e, y(), 0, texts_as_values(set_flags(0, names)), false);
+        assert(extract_flags_as_array(q, e, x(), names, y(), after));
+        assert(after(nth(y(), 0)) == Value::Missing) by {
+            assert(texts_as_values(set_flags(0, names)).len() == 0);
+        }
+        assert(!extract_flags_as_array(q, e, x(), names, y(), e));
+        reveal_with_fuel(joined, 2);
+        let text = set(e, y(), Value::Str(Seq::empty()));
+        assert(extract_flags_as_string(q, e, x(), names, seq![' '], y(), text));
+        assert(!extract_flags_as_string(q, e, x(), names, seq![' '], y(), e)) by {
+            assert(y() != nth(y(), 0));
+            assert(x() != y()) by {
+                assert(x()[0] != y()[0]);
+            }
+            assert(e(y()) == Value::Missing);
+            assert(text(y()) != e(y()));
+        }
+    }
+
+    proof fn columns_the_text_does_not_reach_are_left(q: Asked) {
+        reveal_with_fuel(assign_all, 3);
+        assert(x() != y()) by {
+            assert(x()[0] != y()[0]);
+        }
+        let e = one_field(y(), txt('o'));
+        let columns = seq![x(), y()];
+        let parts = seq![seq!['1']];
+        let made = columns_set(e, columns, parts, false);
+        let pairs = seq![(x(), txt('1'))];
+        assert(Seq::new(
+            fewer(columns.len(), parts.len()),
+            |i: int| (columns[i], Value::Str(parts[i])),
+        ) =~= pairs);
+        assert(pairs.drop_last() =~= Seq::<(Text, Value)>::empty());
+        assert(made =~= assign_all(e, pairs)) by {
+            assert(Seq::new(
+                fewer(columns.len(), parts.len()),
+                |i: int|
+                    (
+                        columns[i],
+                        if false && parts[i].len() == 0 {
+                            Value::Missing
+                        } else {
+                            Value::Str(parts[i])
+                        },
+                    ),
+            ) =~= pairs);
+        }
+        assert(parse_fixed_width(q, e, columns, parts)(x()) == txt('1'));
+        assert(parse_fixed_width(q, e, columns, parts)(y()) == txt('o'));
+        let read = |e: Event| Some(parts);
+        let of = |e: Event|
+            match read(e) {
+                Some(parts) => Some(seq![columns_set(e, columns, parts, false)]),
+                None => None::<Events>,
+            };
+        lemma_one_event(e, of, seq![made]);
+        assert(parse_csv(q, seq![e], read, columns, false, seq![made]));
+        assert(!parse_csv(q, seq![e], read, columns, false, seq![e])) by {
+            if parse_csv(q, seq![e], read, columns, false, seq![e]) {
+                assert(seq![e][0] == seq![made][0]);
+                assert(made(x()) != e(x()));
+            }
+        }
+    }
+
+    proof fn a_null_of_json_is_the_text_null(q: Asked) {
+        reveal_with_fuel(assign_all, 2);
+        let members = seq![(x(), Value::Missing)];
+        let read = |e: Event| Some(members);
+        let null = Value::Str("null"@);
+        let empty = Seq::<char>::empty();
+        let made = json_set(none(), members, empty, Nulls::Keep, false, true);
+        assert(made(x()) == null) by {
+            assert(empty + x() =~= x());
+            let pairs = members.map_values(
+                |m: (Text, Value)|
+                    {
+                        let name = empty + m.0;
+                        let own = name.len() > 0 && name[0] == '@' && there(none()(name));
+                        (
+                            name,
+                            if own && !true {
+                                Value::Missing
+                            } else {
+                                json_value(m.1, Nulls::Keep, false)
+                            },
+                        )
+                    },
+            );
+            assert(pairs =~= seq![(x(), null)]);
+            assert(pairs.drop_last() =~= Seq::<(Text, Value)>::empty());
+        }
+        lemma_one_event(none(), json_of(read, empty, Nulls::Keep, false, true), seq![made]);
+        assert(parse_json(q, seq![none()], read, empty, Nulls::Keep, false, seq![made]));
+        assert(!parse_json(q, seq![none()], read, empty, Nulls::Keep, false, seq![none()])) by {
+            if parse_json(q, seq![none()], read, empty, Nulls::Keep, false, seq![none()]) {
+                let replaces = choose|replaces: bool|
+                    each_or_none(
+                        seq![none()],
+                        #[trigger] json_of(read, empty, Nulls::Keep, false, replaces),
+                        seq![none()],
+                    );
+                let got = json_set(none(), members, empty, Nulls::Keep, false, replaces);
+                lemma_one_event(
+                    none(),
+                    json_of(read, empty, Nulls::Keep, false, replaces),
+                    seq![got],
+                );
+                assert(seq![none()][0] == seq![got][0]);
+                assert(got(x()) == null) by {
+                    assert(empty + x() =~= x());
+                    let pairs = members.map_values(
+                        |m: (Text, Value)|
+                            {
+                                let name = empty + m.0;
+                                let own = name.len() > 0 && name[0] == '@' && there(none()(name));
+                                (
+                                    name,
+                                    if own && !replaces {
+                                        Value::Missing
+                                    } else {
+                                        json_value(m.1, Nulls::Keep, false)
+                                    },
+                                )
+                            },
+                    );
+                    assert(pairs =~= seq![(x(), null)]);
+                    assert(pairs.drop_last() =~= Seq::<(Text, Value)>::empty());
+                }
+            }
+        }
+    }
+
+    proof fn the_last_of_a_repeated_key_wins(q: Asked) {
+        reveal_with_fuel(assign_all, 3);
+        reveal_with_fuel(Seq::filter, 3);
+        let pairs = seq![(x(), seq!['1']), (x(), seq!['2'])];
+        let empty = Seq::<char>::empty();
+        let keep = |p: (Text, Text)| !(false && p.1.len() == 0);
+        assert(pairs.filter(keep) =~= pairs) by {
+            assert(pairs.drop_last() =~= seq![pairs[0]]);
+            assert(seq![pairs[0]].drop_last() =~= Seq::<(Text, Text)>::empty());
+        }
+        let kept = pairs.filter(keep).map_values(
+            |p: (Text, Text)| (kv_name(empty, p.0), Value::Str(p.1)),
+        );
+        assert(kept =~= seq![(x(), txt('1')), (x(), txt('2'))]);
+        assert(kept.drop_last() =~= seq![(x(), txt('1'))]);
+        assert(seq![(x(), txt('1'))].drop_last() =~= Seq::<(Text, Value)>::empty());
+        let made = kv_set(none(), pairs, empty, false, false, false);
+        assert(made(x()) == txt('2'));
+        // a field that the event has stays
+        assert(kv_set(one_field(x(), txt('o')), pairs, empty, false, false, false)(x()) == txt(
+            'o',
+        ));
+        let read = |e: Event| pairs;
+        let of = |e: Event|
+            if read(e).len() == 0 {
+                None::<Events>
+            } else {
+                Some(seq![kv_set(e, read(e), empty, false, false, false)])
+            };
+        lemma_one_event(none(), of, seq![made]);
+        assert(kv_parse(q, seq![none()], read, empty, false, false, false, seq![made]));
+        assert(!kv_parse(q, seq![none()], read, empty, false, false, false, seq![none()])) by {
+            if kv_parse(q, seq![none()], read, empty, false, false, false, seq![none()]) {
+                assert(seq![none()][0] == seq![made][0]);
+            }
+        }
+    }
+
 }
 
-    } // verus!
-}
+} // verus!

@@ -3181,8 +3181,6 @@ proof fn lemma_none_stay(of: Seq<int>, passes: spec_fn(int) -> bool)
     }
 }
 
-} // verus!
-
 #[cfg(verus_keep_ghost)]
 mod sane {
     use opentide_semantics::env::{Env, Table, Tuple, behind};
@@ -3194,524 +3192,558 @@ mod sane {
     use opentide_semantics::value::{Record, Value, one, over, with};
     use opentide_semantics::words::{Dir, MissingKey, Place};
     use vstd::prelude::*;
-
     use super::super::groups::{counted, is_grouped, is_row_where, is_some_of};
     use super::super::rows::{is_sorted, stands};
     use super::{
-        Asked, every_choice, is_engine_order, is_first_of_each, is_match, lemma_every_choice,
-        match_row, one_place_each, read_row, rows_at, sizes_of, upto,
+        Asked,
+        every_choice,
+        is_engine_order,
+        is_first_of_each,
+        is_match,
+        lemma_every_choice,
+        match_row,
+        one_place_each,
+        read_row,
+        rows_at,
+        sizes_of,
+        upto,
     };
 
-    verus! {
-
-/// Three rows, told apart by their one value.
-spec fn row(i: int) -> Record {
-    seq![(Seq::<char>::empty(), Value::Int(i))]
-}
-
-spec fn three() -> Table {
-    Seq::new(3, |i: int| Tuple { row: row(i), behind: Set::empty() })
-}
-
-/// The third row has a key of its own.
-spec fn keys() -> spec_fn(Record) -> Seq<Seq<Value>> {
-    |r: Record| seq![seq![Value::Bool(r == row(2))]]
-}
-
-/// The second row is earlier than the first.
-spec fn times() -> spec_fn(Record) -> Seq<Value> {
-    |r: Record|
-        seq![
-            Value::Time(
-                if r == row(0) {
-                    2
-                } else if r == row(1) {
-                    1
-                } else {
-                    5
-                },
-            ),
-        ]
-}
-
-spec fn by_time() -> Seq<(Dir, Place)> {
-    seq![(Dir::Asc, Place::Last)]
-}
-
-proof fn lemma_rows_differ()
-    ensures
-        row(0) != row(1),
-        row(0) != row(2),
-        row(1) != row(2),
-{
-    assert(row(0)[0].1 == Value::Int(0));
-    assert(row(1)[0].1 == Value::Int(1));
-    assert(row(2)[0].1 == Value::Int(2));
-}
-
-/// The first of each group may be the second and the third row.
-proof fn the_earliest_of_each_is_given()
-    ensures
-        is_first_of_each(three(), keys(), by_time(), times(), 1, seq![three()[1], three()[2]]),
-{
-    lemma_rows_differ();
-    let (no, yes) = (seq![Value::Bool(false)], seq![Value::Bool(true)]);
-    let one = Group { values: no, rows: seq![0int, 1] };
-    let two = Group { values: yes, rows: seq![2int] };
-    let groups = seq![one, two];
-    let turns = seq![seq![1int, 0], seq![2int]];
-    let rows = three();
-    assert(groups[0] == one && groups[1] == two);
-    assert(one.rows[0] == 0 && one.rows[1] == 1 && two.rows[0] == 2);
-    assert((keys())(rows[0].row) == seq![no]);
-    assert((keys())(rows[1].row) == seq![no]);
-    assert((keys())(rows[2].row) == seq![yes]);
-    assert(opentide_semantics::keys::as_keys(no) != opentide_semantics::keys::as_keys(yes)) by {
-        assert(opentide_semantics::keys::as_keys(no)[0] != opentide_semantics::keys::as_keys(
-            yes,
-        )[0]);
+    /// Three rows, told apart by their one value.
+    spec fn row(i: int) -> Record {
+        seq![(Seq::<char>::empty(), Value::Int(i))]
     }
-    assert(is_grouped(rows, keys(), groups)) by {
-        assert forall|g: int, i: int| 0 <= g < groups.len() implies (
-        #[trigger] groups[g].rows.contains(i) <==> 0 <= i < rows.len()
-            && super::super::groups::has_key((keys())(rows[i].row), groups[g].values)) by {
-            if 0 <= i < 3 {
-                assert((keys())(rows[i].row)[0] == if i == 2 {
-                    yes
-                } else {
-                    no
-                });
-            }
-            if g == 0 && (i == 0 || i == 1) {
-                assert(one.rows[i] == i);
-            }
-            if g == 1 && i == 2 {
-                assert(two.rows[0] == i);
-            }
-        }
-        assert forall|i: int, k: int|
-            0 <= i < rows.len() && 0 <= k < (keys())(
-                rows[i].row,
-            ).len() implies super::super::groups::in_a_group(
-            groups,
-            #[trigger] (keys())(rows[i].row)[k],
-        ) by {
-            let g = if i == 2 {
-                1int
-            } else {
-                0
-            };
-            assert(groups[g].values == (keys())(rows[i].row)[k]);
-        }
-        assert forall|g: int| 0 <= g < groups.len() implies (keys())(
-            rows[(#[trigger] groups[g]).rows[0]].row,
-        ).contains(groups[g].values) by {
-            assert((keys())(rows[groups[g].rows[0]].row)[0] == groups[g].values);
-        }
-    }
-    assert forall|g: int| 0 <= g < groups.len() implies is_some_of(
-        #[trigger] turns[g],
-        groups[g].rows,
-        groups[g].rows.len(),
-    ) && is_sorted(rows, turns[g], by_time(), times()) by {
-        if g == 0 {
-            assert(turns[0][0] == 1 && turns[0][1] == 0);
-            assert(one.rows.contains(1) && one.rows.contains(0));
-            reveal_with_fuel(stands, 2);
-        } else {
-            assert(two.rows.contains(2));
-        }
-    }
-    let lists = Seq::new(groups.len(), |g: int| upto(turns[g], 1));
-    assert(lists =~= seq![seq![1int], seq![2int]]) by {
-        assert(turns[0].take(1) =~= seq![1int]);
-    }
-    seq![seq![1int]].lemma_flatten_push(seq![2int]);
-    seq![seq![1int]].lemma_flatten_one_element();
-    assert(seq![seq![1int]].push(seq![2int]) =~= lists);
-    assert(lists.flatten() =~= seq![1int, 2]);
-    assert(those(rows, lists.flatten()) =~= seq![three()[1], three()[2]]);
-    assert(turns.len() == groups.len());
-}
 
-/// The first row never is: the second has its key and is earlier.
-proof fn a_later_row_is_not_given(out: Table)
-    requires
-        is_first_of_each(three(), keys(), by_time(), times(), 1, out),
-    ensures
-        !out.contains(three()[0]),
-{
-    lemma_rows_differ();
-    let rows = three();
-    let (groups, turns) = choose|groups: Seq<Group>, turns: Seq<Seq<int>>|
-        #![trigger groups.len(), turns.len()]
-        {
-            &&& is_grouped(rows, keys(), groups)
-            &&& turns.len() == groups.len()
-            &&& forall|g: int|
-                0 <= g < groups.len() ==> is_some_of(
-                    #[trigger] turns[g],
-                    groups[g].rows,
-                    groups[g].rows.len(),
-                ) && is_sorted(rows, turns[g], by_time(), times())
-            &&& out == those(rows, Seq::new(groups.len(), |g: int| upto(turns[g], 1)).flatten())
-        };
-    let lists = Seq::new(groups.len(), |g: int| upto(turns[g], 1));
-    if out.contains(rows[0]) {
-        let at = choose|at: int| 0 <= at < out.len() && out[at] == rows[0];
-        let x = lists.flatten()[at];
-        assert(lists.flatten().contains(x));
-        let (g, j) = lemma_in_one(lists, x);
-        let turn = turns[g];
-        assert(is_some_of(turns[g], groups[g].rows, groups[g].rows.len()));
-        assert(j == 0 && lists[g][0] == turn[0]);
-        assert(groups[g].rows.contains(turn[0]));
-        assert(0 <= x < 3);
-        assert(out[at] == rows[x]);
-        assert(x == 0) by {
-            assert(rows[x].row == row(x));
-        }
-        // Its group has the second row too, which is earlier.
-        let key = groups[g].values;
-        assert((keys())(rows[0].row) =~= seq![seq![Value::Bool(false)]]);
-        assert((keys())(rows[1].row) =~= seq![seq![Value::Bool(false)]]);
-        assert(super::super::groups::has_key((keys())(rows[0].row), key));
-        assert(super::super::groups::has_key((keys())(rows[1].row), key));
-        assert(groups[g].rows.contains(1));
-        assert(turn.contains(1)) by {
-            if !turn.contains(1) {
-                lemma_has_all(turn, groups[g].rows, 1);
-            }
-        }
-        let k = choose|k: int| 0 <= k < turn.len() && turn[k] == 1;
-        assert(k > 0);
-        reveal_with_fuel(stands, 2);
-        assert(stands(
-            by_time(),
-            opentide_semantics::keys::as_keys((times())(rows[turn[0]].row)),
-            opentide_semantics::keys::as_keys((times())(rows[turn[k]].row)),
-            1,
-        ) is After);
-        assert(false);
+    spec fn three() -> Table {
+        Seq::new(3, |i: int| Tuple { row: row(i), behind: Set::empty() })
     }
-}
 
-/// What stands in a flattened list stands in one of its lists.
-proof fn lemma_in_one(lists: Seq<Seq<int>>, x: int) -> (found: (int, int))
-    requires
-        lists.flatten().contains(x),
-    ensures
-        0 <= found.0 < lists.len(),
-        0 <= found.1 < lists[found.0].len(),
-        lists[found.0][found.1] == x,
-    decreases lists.len(),
-{
-    assert(lists.len() > 0);
-    let rest = lists.drop_first();
-    assert(lists.flatten() == lists.first() + rest.flatten());
-    let k = choose|k: int| 0 <= k < lists.flatten().len() && lists.flatten()[k] == x;
-    if k < lists.first().len() {
-        (0, k)
-    } else {
-        assert(rest.flatten()[k - lists.first().len()] == x);
-        let (g, j) = lemma_in_one(rest, x);
-        assert(rest[g] == lists[g + 1]);
-        (g + 1, j)
+    /// The third row has a key of its own.
+    spec fn keys() -> spec_fn(Record) -> Seq<Seq<Value>> {
+        |r: Record| seq![seq![Value::Bool(r == row(2))]]
     }
-}
 
-/// As many of some as there are, each once, are all of them.
-proof fn lemma_has_all(picked: Seq<int>, of: Seq<int>, x: int)
-    requires
-        is_some_of(picked, of, of.len()),
-        of.contains(x),
-        !picked.contains(x),
-    ensures
-        false,
-{
-    assert(picked.no_duplicates());
-    picked.unique_seq_to_set();
-    of.lemma_cardinality_of_set();
-    let rest = of.to_set().remove(x);
-    assert forall|y: int| picked.to_set().contains(y) implies rest.contains(y) by {
-        let k = choose|k: int| 0 <= k < picked.len() && picked[k] == y;
-        assert(of.contains(picked[k]));
-    }
-    vstd::set_lib::lemma_len_subset(picked.to_set(), rest);
-}
-
-/// Of each group one row may be taken, and not both of the first.
-proof fn one_of_each_is_taken()
-    ensures
-        is_some_of(seq![1int], seq![0int, 1], 1),
-        !is_some_of(seq![0int, 1], seq![0int, 1], 1),
-{
-    assert(seq![0int, 1][1] == 1);
-}
-
-/// A count with a condition counts the rows of the group that it holds of.
-proof fn a_count_of_those_that_hold(e: Env, count: means::Aggregate, good: Tuple, bad: Tuple)
-    requires
-        count.agg is Count,
-        count.of is None,
-        good.behind == behind(those(three(), seq![0int, 1])),
-        good.row == seq![(count.name, Value::Int(1))],
-        bad.row == seq![(count.name, Value::Int(2))],
-    ensures
-        ({
-            let group = Group { values: Seq::empty(), rows: seq![0int, 1] };
-            let only = seq![Some(|r: Record| r == row(1))];
-            &&& is_row_where(e, three(), Seq::empty(), seq![count], seq![None], only, group, good)
-            &&& !is_row_where(e, three(), Seq::empty(), seq![count], seq![None], only, group, bad)
-        }),
-{
-    lemma_rows_differ();
-    let group = Group { values: Seq::empty(), rows: seq![0int, 1] };
-    let holds = |r: Record| r == row(1);
-    let only = seq![Some(holds)];
-    let members = counted(three(), group.rows, only[0]);
-    assert(members =~= seq![1int]) by {
-        reveal_with_fuel(Seq::filter, 3);
-        let stays = |i: int| holds(three()[i].row);
-        assert(group.rows.drop_last() =~= seq![0int]);
-        assert(seq![0int].drop_last() =~= Seq::<int>::empty());
-        assert(group.rows.filter(stays) =~= seq![1int]);
-    }
-    let none = Seq::<(Seq<char>, Value)>::empty();
-    let columns = Seq::new(0, |c: int| (Seq::<Seq<char>>::empty()[c], group.values[c]));
-    assert(columns =~= none);
-    assert(over(none, columns) == none) by {
-        reveal_with_fuel(over, 1);
-    }
-    assert forall|v: Value| #[trigger]
-        over(none, seq![(count.name, v)]) == seq![(count.name, v)] by {
-        reveal_with_fuel(over, 2);
-        reveal_with_fuel(with, 1);
-        assert(seq![(count.name, v)].drop_last() =~= none);
-    }
-    let said = seq![Value::Int(1)];
-    assert(said.len() == 1 && said[0] == Value::Int(1));
-    assert(Seq::new(1, |k: int| (seq![count][k].name, said[k])) =~= seq![
-        (count.name, Value::Int(1)),
-    ]);
-    if is_row_where(e, three(), Seq::empty(), seq![count], seq![None], only, group, bad) {
-        let found = choose|found: Seq<Value>|
-            #![trigger found.len()]
-            found.len() == seq![count].len() && (forall|k: int|
-                0 <= k < seq![count].len() ==> super::super::groups::is_said(
-                    e,
-                    seq![count][k],
-                    three(),
-                    counted(three(), group.rows, only[k]),
-                    seq![None::<spec_fn(Record) -> Value>][k],
-                    #[trigger] found[k],
-                )) && bad.row == over(
-                over(
-                    Seq::empty(),
-                    Seq::new(
-                        Seq::<Seq<char>>::empty().len(),
-                        |c: int| (Seq::<Seq<char>>::empty()[c], group.values[c]),
-                    ),
+    /// The second row is earlier than the first.
+    spec fn times() -> spec_fn(Record) -> Seq<Value> {
+        |r: Record|
+            seq![
+                Value::Time(
+                    if r == row(0) {
+                        2
+                    } else if r == row(1) {
+                        1
+                    } else {
+                        5
+                    },
                 ),
-                Seq::new(seq![count].len(), |k: int| (seq![count][k].name, found[k])),
-            );
-        assert(found[0] == Value::Int(1));
-        assert(Seq::new(1, |k: int| (seq![count][k].name, found[k])) =~= seq![
+            ]
+    }
+
+    spec fn by_time() -> Seq<(Dir, Place)> {
+        seq![(Dir::Asc, Place::Last)]
+    }
+
+    proof fn lemma_rows_differ()
+        ensures
+            row(0) != row(1),
+            row(0) != row(2),
+            row(1) != row(2),
+    {
+        assert(row(0)[0].1 == Value::Int(0));
+        assert(row(1)[0].1 == Value::Int(1));
+        assert(row(2)[0].1 == Value::Int(2));
+    }
+
+    /// The first of each group may be the second and the third row.
+    proof fn the_earliest_of_each_is_given()
+        ensures
+            is_first_of_each(three(), keys(), by_time(), times(), 1, seq![three()[1], three()[2]]),
+    {
+        lemma_rows_differ();
+        let (no, yes) = (seq![Value::Bool(false)], seq![Value::Bool(true)]);
+        let one = Group { values: no, rows: seq![0int, 1] };
+        let two = Group { values: yes, rows: seq![2int] };
+        let groups = seq![one, two];
+        let turns = seq![seq![1int, 0], seq![2int]];
+        let rows = three();
+        assert(groups[0] == one && groups[1] == two);
+        assert(one.rows[0] == 0 && one.rows[1] == 1 && two.rows[0] == 2);
+        assert((keys())(rows[0].row) == seq![no]);
+        assert((keys())(rows[1].row) == seq![no]);
+        assert((keys())(rows[2].row) == seq![yes]);
+        assert(opentide_semantics::keys::as_keys(no) != opentide_semantics::keys::as_keys(yes)) by {
+            assert(opentide_semantics::keys::as_keys(no)[0] != opentide_semantics::keys::as_keys(
+                yes,
+            )[0]);
+        }
+        assert(is_grouped(rows, keys(), groups)) by {
+            assert forall|g: int, i: int| 0 <= g < groups.len() implies (
+            #[trigger] groups[g].rows.contains(i) <==> 0 <= i < rows.len()
+                && super::super::groups::has_key((keys())(rows[i].row), groups[g].values)) by {
+                if 0 <= i < 3 {
+                    assert((keys())(rows[i].row)[0] == if i == 2 {
+                        yes
+                    } else {
+                        no
+                    });
+                }
+                if g == 0 && (i == 0 || i == 1) {
+                    assert(one.rows[i] == i);
+                }
+                if g == 1 && i == 2 {
+                    assert(two.rows[0] == i);
+                }
+            }
+            assert forall|i: int, k: int|
+                0 <= i < rows.len() && 0 <= k < (keys())(
+                    rows[i].row,
+                ).len() implies super::super::groups::in_a_group(
+                groups,
+                #[trigger] (keys())(rows[i].row)[k],
+            ) by {
+                let g = if i == 2 {
+                    1int
+                } else {
+                    0
+                };
+                assert(groups[g].values == (keys())(rows[i].row)[k]);
+            }
+            assert forall|g: int| 0 <= g < groups.len() implies (keys())(
+                rows[(#[trigger] groups[g]).rows[0]].row,
+            ).contains(groups[g].values) by {
+                assert((keys())(rows[groups[g].rows[0]].row)[0] == groups[g].values);
+            }
+        }
+        assert forall|g: int| 0 <= g < groups.len() implies is_some_of(
+            #[trigger] turns[g],
+            groups[g].rows,
+            groups[g].rows.len(),
+        ) && is_sorted(rows, turns[g], by_time(), times()) by {
+            if g == 0 {
+                assert(turns[0][0] == 1 && turns[0][1] == 0);
+                assert(one.rows.contains(1) && one.rows.contains(0));
+                reveal_with_fuel(stands, 2);
+            } else {
+                assert(two.rows.contains(2));
+            }
+        }
+        let lists = Seq::new(groups.len(), |g: int| upto(turns[g], 1));
+        assert(lists =~= seq![seq![1int], seq![2int]]) by {
+            assert(turns[0].take(1) =~= seq![1int]);
+        }
+        seq![seq![1int]].lemma_flatten_push(seq![2int]);
+        seq![seq![1int]].lemma_flatten_one_element();
+        assert(seq![seq![1int]].push(seq![2int]) =~= lists);
+        assert(lists.flatten() =~= seq![1int, 2]);
+        assert(those(rows, lists.flatten()) =~= seq![three()[1], three()[2]]);
+        assert(turns.len() == groups.len());
+    }
+
+    /// The first row never is: the second has its key and is earlier.
+    proof fn a_later_row_is_not_given(out: Table)
+        requires
+            is_first_of_each(three(), keys(), by_time(), times(), 1, out),
+        ensures
+            !out.contains(three()[0]),
+    {
+        lemma_rows_differ();
+        let rows = three();
+        let (groups, turns) = choose|groups: Seq<Group>, turns: Seq<Seq<int>>|
+            #![trigger groups.len(), turns.len()]
+            {
+                &&& is_grouped(rows, keys(), groups)
+                &&& turns.len() == groups.len()
+                &&& forall|g: int|
+                    0 <= g < groups.len() ==> is_some_of(
+                        #[trigger] turns[g],
+                        groups[g].rows,
+                        groups[g].rows.len(),
+                    ) && is_sorted(rows, turns[g], by_time(), times())
+                &&& out == those(rows, Seq::new(groups.len(), |g: int| upto(turns[g], 1)).flatten())
+            };
+        let lists = Seq::new(groups.len(), |g: int| upto(turns[g], 1));
+        if out.contains(rows[0]) {
+            let at = choose|at: int| 0 <= at < out.len() && out[at] == rows[0];
+            let x = lists.flatten()[at];
+            assert(lists.flatten().contains(x));
+            let (g, j) = lemma_in_one(lists, x);
+            let turn = turns[g];
+            assert(is_some_of(turns[g], groups[g].rows, groups[g].rows.len()));
+            assert(j == 0 && lists[g][0] == turn[0]);
+            assert(groups[g].rows.contains(turn[0]));
+            assert(0 <= x < 3);
+            assert(out[at] == rows[x]);
+            assert(x == 0) by {
+                assert(rows[x].row == row(x));
+            }
+            // Its group has the second row too, which is earlier.
+            let key = groups[g].values;
+            assert((keys())(rows[0].row) =~= seq![seq![Value::Bool(false)]]);
+            assert((keys())(rows[1].row) =~= seq![seq![Value::Bool(false)]]);
+            assert(super::super::groups::has_key((keys())(rows[0].row), key));
+            assert(super::super::groups::has_key((keys())(rows[1].row), key));
+            assert(groups[g].rows.contains(1));
+            assert(turn.contains(1)) by {
+                if !turn.contains(1) {
+                    lemma_has_all(turn, groups[g].rows, 1);
+                }
+            }
+            let k = choose|k: int| 0 <= k < turn.len() && turn[k] == 1;
+            assert(k > 0);
+            reveal_with_fuel(stands, 2);
+            assert(stands(
+                by_time(),
+                opentide_semantics::keys::as_keys((times())(rows[turn[0]].row)),
+                opentide_semantics::keys::as_keys((times())(rows[turn[k]].row)),
+                1,
+            ) is After);
+            assert(false);
+        }
+    }
+
+    /// What stands in a flattened list stands in one of its lists.
+    proof fn lemma_in_one(lists: Seq<Seq<int>>, x: int) -> (found: (int, int))
+        requires
+            lists.flatten().contains(x),
+        ensures
+            0 <= found.0 < lists.len(),
+            0 <= found.1 < lists[found.0].len(),
+            lists[found.0][found.1] == x,
+        decreases lists.len(),
+    {
+        assert(lists.len() > 0);
+        let rest = lists.drop_first();
+        assert(lists.flatten() == lists.first() + rest.flatten());
+        let k = choose|k: int| 0 <= k < lists.flatten().len() && lists.flatten()[k] == x;
+        if k < lists.first().len() {
+            (0, k)
+        } else {
+            assert(rest.flatten()[k - lists.first().len()] == x);
+            let (g, j) = lemma_in_one(rest, x);
+            assert(rest[g] == lists[g + 1]);
+            (g + 1, j)
+        }
+    }
+
+    /// As many of some as there are, each once, are all of them.
+    proof fn lemma_has_all(picked: Seq<int>, of: Seq<int>, x: int)
+        requires
+            is_some_of(picked, of, of.len()),
+            of.contains(x),
+            !picked.contains(x),
+        ensures
+            false,
+    {
+        assert(picked.no_duplicates());
+        picked.unique_seq_to_set();
+        of.lemma_cardinality_of_set();
+        let rest = of.to_set().remove(x);
+        assert forall|y: int| picked.to_set().contains(y) implies rest.contains(y) by {
+            let k = choose|k: int| 0 <= k < picked.len() && picked[k] == y;
+            assert(of.contains(picked[k]));
+        }
+        vstd::set_lib::lemma_len_subset(picked.to_set(), rest);
+    }
+
+    /// Of each group one row may be taken, and not both of the first.
+    proof fn one_of_each_is_taken()
+        ensures
+            is_some_of(seq![1int], seq![0int, 1], 1),
+            !is_some_of(seq![0int, 1], seq![0int, 1], 1),
+    {
+        assert(seq![0int, 1][1] == 1);
+    }
+
+    /// A count with a condition counts the rows of the group that it holds of.
+    proof fn a_count_of_those_that_hold(e: Env, count: means::Aggregate, good: Tuple, bad: Tuple)
+        requires
+            count.agg is Count,
+            count.of is None,
+            good.behind == behind(those(three(), seq![0int, 1])),
+            good.row == seq![(count.name, Value::Int(1))],
+            bad.row == seq![(count.name, Value::Int(2))],
+        ensures
+            ({
+                let group = Group { values: Seq::empty(), rows: seq![0int, 1] };
+                let only = seq![Some(|r: Record| r == row(1))];
+                &&& is_row_where(
+                    e,
+                    three(),
+                    Seq::empty(),
+                    seq![count],
+                    seq![None],
+                    only,
+                    group,
+                    good,
+                )
+                &&& !is_row_where(
+                    e,
+                    three(),
+                    Seq::empty(),
+                    seq![count],
+                    seq![None],
+                    only,
+                    group,
+                    bad,
+                )
+            }),
+    {
+        lemma_rows_differ();
+        let group = Group { values: Seq::empty(), rows: seq![0int, 1] };
+        let holds = |r: Record| r == row(1);
+        let only = seq![Some(holds)];
+        let members = counted(three(), group.rows, only[0]);
+        assert(members =~= seq![1int]) by {
+            reveal_with_fuel(Seq::filter, 3);
+            let stays = |i: int| holds(three()[i].row);
+            assert(group.rows.drop_last() =~= seq![0int]);
+            assert(seq![0int].drop_last() =~= Seq::<int>::empty());
+            assert(group.rows.filter(stays) =~= seq![1int]);
+        }
+        let none = Seq::<(Seq<char>, Value)>::empty();
+        let columns = Seq::new(0, |c: int| (Seq::<Seq<char>>::empty()[c], group.values[c]));
+        assert(columns =~= none);
+        assert(over(none, columns) == none) by {
+            reveal_with_fuel(over, 1);
+        }
+        assert forall|v: Value| #[trigger]
+            over(none, seq![(count.name, v)]) == seq![(count.name, v)] by {
+            reveal_with_fuel(over, 2);
+            reveal_with_fuel(with, 1);
+            assert(seq![(count.name, v)].drop_last() =~= none);
+        }
+        let said = seq![Value::Int(1)];
+        assert(said.len() == 1 && said[0] == Value::Int(1));
+        assert(Seq::new(1, |k: int| (seq![count][k].name, said[k])) =~= seq![
             (count.name, Value::Int(1)),
         ]);
-        assert(bad.row[0].1 == Value::Int(1));
-        assert(false);
-    }
-}
-
-/// A row at a time, with one event behind it.
-spec fn event(name: char, time: int) -> Tuple {
-    Tuple { row: seq![(seq!['t'], Value::Time(time))], behind: Set::empty().insert(seq![name]) }
-}
-
-/// Two steps over tiny tables with no shared key, in the order of the steps: the
-/// first has one row, the second one that is earlier and one that is later.
-spec fn two_steps(turn: spec_fn(Who) -> int) -> Asked {
-    Asked {
-        inputs: seq![seq![event('a', 2)], seq![event('b', 1), event('c', 5)]],
-        missing: MissingKey::Same,
-        keys: |i: int, r: Record| Seq::<Value>::empty(),
-        values: |i: int, r: Record| seq![r[0].1],
-        in_order: true,
-        within: None,
-        edge: None,
-        meets: |i: int, rows: Seq<Record>| true,
-        turn,
-    }
-}
-
-proof fn lemma_events_differ()
-    ensures
-        who(event('a', 2)) != who(event('b', 1)),
-        who(event('a', 2)) != who(event('c', 5)),
-        who(event('b', 1)) != who(event('c', 5)),
-{
-    let (a, b, c) = (seq!['a'], seq!['b'], seq!['c']);
-    assert(a != b && a != c && b != c) by {
-        assert(a[0] == 'a' && b[0] == 'b' && c[0] == 'c');
-    }
-    assert(event('a', 2).behind.contains(a));
-    assert(event('b', 1).behind.contains(b));
-    assert(event('c', 5).behind.contains(c));
-    assert(!event('b', 1).behind.contains(a));
-    assert(!event('c', 5).behind.contains(a));
-    assert(!event('c', 5).behind.contains(b));
-}
-
-/// There is an order the engine may pick, so what is said of each says something.
-proof fn there_is_an_order()
-    ensures
-        exists|turn: spec_fn(Who) -> int| is_engine_order(#[trigger] two_steps(turn), by_time()),
-{
-    lemma_events_differ();
-    let turn = |one: Who|
-        if one == who(event('b', 1)) {
-            0int
-        } else if one == who(event('a', 2)) {
-            1int
-        } else {
-            2int
-        };
-    let q = two_steps(turn);
-    assert(is_engine_order(q, by_time())) by {
-        reveal_with_fuel(stands, 2);
-        assert forall|i: int, a: int| #![trigger q.inputs[i][a]] read_row(q, i, a) implies {
-            ||| i == 0 && a == 0 && q.inputs[i][a] == event('a', 2) && (q.turn)(who(q.inputs[i][a]))
-                == 1
-            ||| i == 1 && a == 0 && q.inputs[i][a] == event('b', 1) && (q.turn)(who(q.inputs[i][a]))
-                == 0
-            ||| i == 1 && a == 1 && q.inputs[i][a] == event('c', 5) && (q.turn)(who(q.inputs[i][a]))
-                == 2
-        } by {}
-    }
-}
-
-/// The rows of the two steps, and how their times stand.
-proof fn lemma_times_stand()
-    ensures
-        stands(by_time(), seq![key(Value::Time(1))], seq![key(Value::Time(2))], 1) is Before,
-        stands(by_time(), seq![key(Value::Time(2))], seq![key(Value::Time(5))], 1) is Before,
-{
-    reveal_with_fuel(stands, 2);
-}
-
-/// Rows that are the same row are the same one of the three.
-proof fn lemma_one_place(turn: spec_fn(Who) -> int)
-    ensures
-        one_place_each(two_steps(turn)),
-{
-    hide(who);
-    lemma_events_differ();
-    let q = two_steps(turn);
-    let (a, b, c) = (event('a', 2), event('b', 1), event('c', 5));
-    assert forall|i: int, x: int, j: int, y: int|
-        #![trigger q.inputs[i][x], q.inputs[j][y]]
-        read_row(q, i, x) && read_row(q, j, y) && who(q.inputs[i][x]) == who(
-            q.inputs[j][y],
-        ) implies as_keys((q.values)(i, q.inputs[i][x].row)) == as_keys(
-        (q.values)(j, q.inputs[j][y].row),
-    ) by {
-        assert(i == 0 && x == 0 || i == 1 && (x == 0 || x == 1));
-        assert(j == 0 && y == 0 || j == 1 && (y == 0 || y == 1));
-        assert(i == j && x == y);
-    }
-}
-
-/// The engine's order is that of the times.
-proof fn lemma_in_time(turn: spec_fn(Who) -> int)
-    requires
-        is_engine_order(two_steps(turn), by_time()),
-    ensures
-        turn(who(event('b', 1))) < turn(who(event('a', 2))),
-        turn(who(event('a', 2))) < turn(who(event('c', 5))),
-{
-    hide(who);
-    hide(stands);
-    hide(one_place_each);
-    let q = two_steps(turn);
-    let (a, b, c) = (event('a', 2), event('b', 1), event('c', 5));
-    assert(q.inputs[0][0] == a && q.inputs[1][0] == b && q.inputs[1][1] == c);
-    assert(Seq::<Value>::empty().map_values(|v: Value| one(v)) =~= Seq::<Value>::empty());
-    assert(read_row(q, 0, 0) && read_row(q, 1, 0) && read_row(q, 1, 1));
-    lemma_one_place(turn);
-    lemma_times_stand();
-    assert(as_keys((q.values)(0, q.inputs[0][0].row)) =~= seq![key(Value::Time(2))]);
-    assert(as_keys((q.values)(1, q.inputs[1][0].row)) =~= seq![key(Value::Time(1))]);
-    assert(as_keys((q.values)(1, q.inputs[1][1].row)) =~= seq![key(Value::Time(5))]);
-}
-
-/// In an order the engine picks, the later row follows the first step's and the
-/// earlier does not.
-proof fn one_row_follows(turn: spec_fn(Who) -> int)
-    requires
-        is_engine_order(two_steps(turn), by_time()),
-    ensures
-        is_match(two_steps(turn), seq![0int, 1]),
-        !is_match(two_steps(turn), seq![0int, 0]),
-{
-    hide(who);
-    hide(is_engine_order);
-    lemma_events_differ();
-    let q = two_steps(turn);
-    let (a, b, c) = (event('a', 2), event('b', 1), event('c', 5));
-    lemma_in_time(turn);
-    let yes = rows_at(q, seq![0int, 1]);
-    assert(yes =~= seq![a, c]);
-    assert(Seq::<Value>::empty().map_values(|v: Value| one(v)) =~= Seq::<Value>::empty());
-    let no = rows_at(q, seq![0int, 0]);
-    assert(no[0] == a && no[1] == b);
-}
-
-/// Whatever order the engine picks, the only match is with the later row.
-proof fn only_the_later_row_follows(turn: spec_fn(Who) -> int, names: Seq<Seq<char>>, out: Table)
-    requires
-        is_engine_order(two_steps(turn), by_time()),
-        out == every_choice(sizes_of(two_steps(turn).inputs)).filter(
-            |c: Seq<int>| is_match(two_steps(turn), c),
-        ).map_values(|c: Seq<int>| match_row(names, two_steps(turn), c)),
-    ensures
-        out.contains(match_row(names, two_steps(turn), seq![0int, 1])),
-        forall|m: int|
-            0 <= m < out.len() ==> #[trigger] out[m] == match_row(
-                names,
-                two_steps(turn),
-                seq![0int, 1],
-            ),
-{
-    hide(is_match);
-    hide(match_row);
-    let q = two_steps(turn);
-    let (yes, no) = (seq![0int, 1], seq![0int, 0]);
-    one_row_follows(turn);
-    let sizes = sizes_of(q.inputs);
-    assert(sizes =~= seq![1nat, 2]);
-    let all = every_choice(sizes);
-    let passes = |d: Seq<int>| is_match(q, d);
-    let found = all.filter(passes);
-    lemma_every_choice(sizes, yes);
-    let at = choose|at: int| 0 <= at < all.len() && all[at] == yes;
-    all.lemma_filter_contains(passes, at);
-    assert(found.contains(yes));
-    assert forall|m: int| 0 <= m < found.len() implies #[trigger] found[m] == yes by {
-        let d = found[m];
-        all.lemma_filter_pred(passes, m);
-        assert(found.contains(d));
-        all.lemma_filter_contains_rev(passes, d);
-        lemma_every_choice(sizes, d);
-        assert(d[0] == 0 && (d[1] == 0 || d[1] == 1));
-        if d[1] == 0 {
-            assert(d =~= no);
+        if is_row_where(e, three(), Seq::empty(), seq![count], seq![None], only, group, bad) {
+            let found = choose|found: Seq<Value>|
+                #![trigger found.len()]
+                found.len() == seq![count].len() && (forall|k: int|
+                    0 <= k < seq![count].len() ==> super::super::groups::is_said(
+                        e,
+                        seq![count][k],
+                        three(),
+                        counted(three(), group.rows, only[k]),
+                        seq![None::<spec_fn(Record) -> Value>][k],
+                        #[trigger] found[k],
+                    )) && bad.row == over(
+                    over(
+                        Seq::empty(),
+                        Seq::new(
+                            Seq::<Seq<char>>::empty().len(),
+                            |c: int| (Seq::<Seq<char>>::empty()[c], group.values[c]),
+                        ),
+                    ),
+                    Seq::new(seq![count].len(), |k: int| (seq![count][k].name, found[k])),
+                );
+            assert(found[0] == Value::Int(1));
+            assert(Seq::new(1, |k: int| (seq![count][k].name, found[k])) =~= seq![
+                (count.name, Value::Int(1)),
+            ]);
+            assert(bad.row[0].1 == Value::Int(1));
+            assert(false);
         }
-        assert(d =~= yes);
     }
-    let k = choose|k: int| 0 <= k < found.len() && found[k] == yes;
-    assert(out[k] == match_row(names, q, yes));
+
+    /// A row at a time, with one event behind it.
+    spec fn event(name: char, time: int) -> Tuple {
+        Tuple { row: seq![(seq!['t'], Value::Time(time))], behind: Set::empty().insert(seq![name]) }
+    }
+
+    /// Two steps over tiny tables with no shared key, in the order of the steps: the
+    /// first has one row, the second one that is earlier and one that is later.
+    spec fn two_steps(turn: spec_fn(Who) -> int) -> Asked {
+        Asked {
+            inputs: seq![seq![event('a', 2)], seq![event('b', 1), event('c', 5)]],
+            missing: MissingKey::Same,
+            keys: |i: int, r: Record| Seq::<Value>::empty(),
+            values: |i: int, r: Record| seq![r[0].1],
+            in_order: true,
+            within: None,
+            edge: None,
+            meets: |i: int, rows: Seq<Record>| true,
+            turn,
+        }
+    }
+
+    proof fn lemma_events_differ()
+        ensures
+            who(event('a', 2)) != who(event('b', 1)),
+            who(event('a', 2)) != who(event('c', 5)),
+            who(event('b', 1)) != who(event('c', 5)),
+    {
+        let (a, b, c) = (seq!['a'], seq!['b'], seq!['c']);
+        assert(a != b && a != c && b != c) by {
+            assert(a[0] == 'a' && b[0] == 'b' && c[0] == 'c');
+        }
+        assert(event('a', 2).behind.contains(a));
+        assert(event('b', 1).behind.contains(b));
+        assert(event('c', 5).behind.contains(c));
+        assert(!event('b', 1).behind.contains(a));
+        assert(!event('c', 5).behind.contains(a));
+        assert(!event('c', 5).behind.contains(b));
+    }
+
+    /// There is an order the engine may pick, so what is said of each says something.
+    proof fn there_is_an_order()
+        ensures
+            exists|turn: spec_fn(Who) -> int|
+                is_engine_order(#[trigger] two_steps(turn), by_time()),
+    {
+        lemma_events_differ();
+        let turn = |one: Who|
+            if one == who(event('b', 1)) {
+                0int
+            } else if one == who(event('a', 2)) {
+                1int
+            } else {
+                2int
+            };
+        let q = two_steps(turn);
+        assert(is_engine_order(q, by_time())) by {
+            reveal_with_fuel(stands, 2);
+            assert forall|i: int, a: int| #![trigger q.inputs[i][a]] read_row(q, i, a) implies {
+                ||| i == 0 && a == 0 && q.inputs[i][a] == event('a', 2) && (q.turn)(
+                    who(q.inputs[i][a]),
+                ) == 1
+                ||| i == 1 && a == 0 && q.inputs[i][a] == event('b', 1) && (q.turn)(
+                    who(q.inputs[i][a]),
+                ) == 0
+                ||| i == 1 && a == 1 && q.inputs[i][a] == event('c', 5) && (q.turn)(
+                    who(q.inputs[i][a]),
+                ) == 2
+            } by {}
+        }
+    }
+
+    /// The rows of the two steps, and how their times stand.
+    proof fn lemma_times_stand()
+        ensures
+            stands(by_time(), seq![key(Value::Time(1))], seq![key(Value::Time(2))], 1) is Before,
+            stands(by_time(), seq![key(Value::Time(2))], seq![key(Value::Time(5))], 1) is Before,
+    {
+        reveal_with_fuel(stands, 2);
+    }
+
+    /// Rows that are the same row are the same one of the three.
+    proof fn lemma_one_place(turn: spec_fn(Who) -> int)
+        ensures
+            one_place_each(two_steps(turn)),
+    {
+        hide(who);
+        lemma_events_differ();
+        let q = two_steps(turn);
+        let (a, b, c) = (event('a', 2), event('b', 1), event('c', 5));
+        assert forall|i: int, x: int, j: int, y: int|
+            #![trigger q.inputs[i][x], q.inputs[j][y]]
+            read_row(q, i, x) && read_row(q, j, y) && who(q.inputs[i][x]) == who(
+                q.inputs[j][y],
+            ) implies as_keys((q.values)(i, q.inputs[i][x].row)) == as_keys(
+            (q.values)(j, q.inputs[j][y].row),
+        ) by {
+            assert(i == 0 && x == 0 || i == 1 && (x == 0 || x == 1));
+            assert(j == 0 && y == 0 || j == 1 && (y == 0 || y == 1));
+            assert(i == j && x == y);
+        }
+    }
+
+    /// The engine's order is that of the times.
+    proof fn lemma_in_time(turn: spec_fn(Who) -> int)
+        requires
+            is_engine_order(two_steps(turn), by_time()),
+        ensures
+            turn(who(event('b', 1))) < turn(who(event('a', 2))),
+            turn(who(event('a', 2))) < turn(who(event('c', 5))),
+    {
+        hide(who);
+        hide(stands);
+        hide(one_place_each);
+        let q = two_steps(turn);
+        let (a, b, c) = (event('a', 2), event('b', 1), event('c', 5));
+        assert(q.inputs[0][0] == a && q.inputs[1][0] == b && q.inputs[1][1] == c);
+        assert(Seq::<Value>::empty().map_values(|v: Value| one(v)) =~= Seq::<Value>::empty());
+        assert(read_row(q, 0, 0) && read_row(q, 1, 0) && read_row(q, 1, 1));
+        lemma_one_place(turn);
+        lemma_times_stand();
+        assert(as_keys((q.values)(0, q.inputs[0][0].row)) =~= seq![key(Value::Time(2))]);
+        assert(as_keys((q.values)(1, q.inputs[1][0].row)) =~= seq![key(Value::Time(1))]);
+        assert(as_keys((q.values)(1, q.inputs[1][1].row)) =~= seq![key(Value::Time(5))]);
+    }
+
+    /// In an order the engine picks, the later row follows the first step's and the
+    /// earlier does not.
+    proof fn one_row_follows(turn: spec_fn(Who) -> int)
+        requires
+            is_engine_order(two_steps(turn), by_time()),
+        ensures
+            is_match(two_steps(turn), seq![0int, 1]),
+            !is_match(two_steps(turn), seq![0int, 0]),
+    {
+        hide(who);
+        hide(is_engine_order);
+        lemma_events_differ();
+        let q = two_steps(turn);
+        let (a, b, c) = (event('a', 2), event('b', 1), event('c', 5));
+        lemma_in_time(turn);
+        let yes = rows_at(q, seq![0int, 1]);
+        assert(yes =~= seq![a, c]);
+        assert(Seq::<Value>::empty().map_values(|v: Value| one(v)) =~= Seq::<Value>::empty());
+        let no = rows_at(q, seq![0int, 0]);
+        assert(no[0] == a && no[1] == b);
+    }
+
+    /// Whatever order the engine picks, the only match is with the later row.
+    proof fn only_the_later_row_follows(
+        turn: spec_fn(Who) -> int,
+        names: Seq<Seq<char>>,
+        out: Table,
+    )
+        requires
+            is_engine_order(two_steps(turn), by_time()),
+            out == every_choice(sizes_of(two_steps(turn).inputs)).filter(
+                |c: Seq<int>| is_match(two_steps(turn), c),
+            ).map_values(|c: Seq<int>| match_row(names, two_steps(turn), c)),
+        ensures
+            out.contains(match_row(names, two_steps(turn), seq![0int, 1])),
+            forall|m: int|
+                0 <= m < out.len() ==> #[trigger] out[m] == match_row(
+                    names,
+                    two_steps(turn),
+                    seq![0int, 1],
+                ),
+    {
+        hide(is_match);
+        hide(match_row);
+        let q = two_steps(turn);
+        let (yes, no) = (seq![0int, 1], seq![0int, 0]);
+        one_row_follows(turn);
+        let sizes = sizes_of(q.inputs);
+        assert(sizes =~= seq![1nat, 2]);
+        let all = every_choice(sizes);
+        let passes = |d: Seq<int>| is_match(q, d);
+        let found = all.filter(passes);
+        lemma_every_choice(sizes, yes);
+        let at = choose|at: int| 0 <= at < all.len() && all[at] == yes;
+        all.lemma_filter_contains(passes, at);
+        assert(found.contains(yes));
+        assert forall|m: int| 0 <= m < found.len() implies #[trigger] found[m] == yes by {
+            let d = found[m];
+            all.lemma_filter_pred(passes, m);
+            assert(found.contains(d));
+            all.lemma_filter_contains_rev(passes, d);
+            lemma_every_choice(sizes, d);
+            assert(d[0] == 0 && (d[1] == 0 || d[1] == 1));
+            if d[1] == 0 {
+                assert(d =~= no);
+            }
+            assert(d =~= yes);
+        }
+        let k = choose|k: int| 0 <= k < found.len() && found[k] == yes;
+        assert(out[k] == match_row(names, q, yes));
+    }
+
 }
 
 } // verus!
-}

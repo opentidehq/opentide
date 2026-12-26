@@ -53,8 +53,8 @@ proof fn lemma_nothing_below(row: Record, name: Text, most: nat)
                 if let Value::List(items) = v {
                     let found = each_column(items, rest);
                     let none = found.map_values(|v: Value| listed(v)).flatten();
-                    assert forall|i: int| 0 <= i < found.len() implies #[trigger] found[i]
-                        is Missing by {
+                    assert forall|i: int|
+                        0 <= i < found.len() implies #[trigger] found[i] is Missing by {
                         assert(!(items[i] is Map) && !(items[i] is List));
                     }
                     lemma_no_items(found);
@@ -88,7 +88,8 @@ proof fn lemma_flat_missing(lists: Seq<Seq<Value>>)
         forall|i: int, k: int|
             0 <= i < lists.len() && 0 <= k < lists[i].len() ==> (#[trigger] lists[i][k]) is Missing,
     ensures
-        forall|k: int| 0 <= k < lists.flatten().len() ==> (#[trigger] lists.flatten()[k]) is Missing,
+        forall|k: int|
+            0 <= k < lists.flatten().len() ==> (#[trigger] lists.flatten()[k]) is Missing,
     decreases lists.len(),
 {
     if lists.len() > 0 {
@@ -214,11 +215,12 @@ pub proof fn lemma_set(
     let c = column_of(name);
     let (after, new) = (set_in(cols, name, number), with_column(row, name, v));
     let (q, p) = (asked(g, query, cols, row), asked(g, query, after, new));
-    assert forall|d: Text| #[trigger] value_at(new, d) == if d == c {
-        v
-    } else {
-        value_at(row, d)
-    } by {
+    assert forall|d: Text| #[trigger]
+        value_at(new, d) == if d == c {
+            v
+        } else {
+            value_at(row, d)
+        } by {
         let set = seq![(c, v)];
         lemma_over(row, set, d);
         assert(set.drop_last() =~= Seq::empty());

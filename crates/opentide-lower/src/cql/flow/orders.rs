@@ -169,8 +169,7 @@ pub proof fn lemma_merged(
         in_line(merged(a, b, le), le),
         merged(a, b, le).no_duplicates(),
         merged(a, b, le).filter(of_a) == a,
-        forall|x: int| #[trigger]
-            merged(a, b, le).contains(x) <==> a.contains(x) || b.contains(x),
+        forall|x: int| #[trigger] merged(a, b, le).contains(x) <==> a.contains(x) || b.contains(x),
     decreases a.len() + b.len(),
 {
     reveal(Seq::filter);
@@ -317,8 +316,7 @@ pub proof fn lemma_filter_in_line(
     ensures
         in_line(all.filter(holds), le),
         all.filter(holds).no_duplicates(),
-        forall|x: int| #[trigger]
-            all.filter(holds).contains(x) <==> all.contains(x) && holds(x),
+        forall|x: int| #[trigger] all.filter(holds).contains(x) <==> all.contains(x) && holds(x),
     decreases all.len(),
 {
     reveal(Seq::filter);

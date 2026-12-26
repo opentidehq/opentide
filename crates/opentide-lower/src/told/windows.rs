@@ -3327,7 +3327,6 @@ proof fn lemma_sorted_order<T>(items: Seq<T>, by: spec_fn(T, T) -> Order, of: sp
     }
 }
 
-} // verus!
 /// Each lemma on a table of a few rows: an answer it allows and one it refuses.
 #[cfg(verus_keep_ghost)]
 mod sane {
@@ -3339,368 +3338,229 @@ mod sane {
     use opentide_semantics::value::{Key, Order, Record, below, column, place, texts, with};
     use opentide_semantics::words::{Dir, DropKeep, Edges, ListKey, Maps, MissingKey, Place};
 
-    #[rustfmt::skip]
-    verus! {
-
-/// A row that only its number tells from another.
-spec fn row(n: int) -> Tuple {
-    Tuple { row: seq![("n"@, Value::Int(n))], behind: Set::empty() }
-}
-
-/// Two rows and then one are the three in that order, and in no other.
-proof fn union_of_two(w: World, p: means::Plan, at: Scope)
-    requires
-        p matches means::Plan::Union { inputs, tag } && tag is None && inputs.len() == 2 && table(
-            w,
-            inputs[0],
-            at.part(0),
-        ) == Ok::<Table, Stop>(seq![row(1), row(2)]) && table(w, inputs[1], at.part(1)) == Ok::<
-            Table,
-            Stop,
-        >(seq![row(3)]),
-    ensures
-        table(w, p, at) == Ok::<Table, Stop>(seq![row(1), row(2), row(3)]),
-        table(w, p, at) != Ok::<Table, Stop>(seq![row(3), row(1), row(2)]),
-{
-    lemma_union_two(w, p, at);
-    assert(seq![row(1), row(2)] + seq![row(3)] =~= seq![row(1), row(2), row(3)]);
-    assert(row(1).row[0].1 != row(3).row[0].1);
-    assert(seq![row(1), row(2), row(3)][0] != seq![row(3), row(1), row(2)][0]);
-}
-
-/// Where the first input stops, so does the node, whatever the second gives.
-proof fn union_of_a_stop(w: World, p: means::Plan, at: Scope)
-    requires
-        p matches means::Plan::Union { inputs, tag } && tag is None && inputs.len() == 2 && table(
-            w,
-            inputs[0],
-            at.part(0),
-        ) == Err::<Table, Stop>(Stop::Run),
-    ensures
-        table(w, p, at) == Err::<Table, Stop>(Stop::Run),
-        table(w, p, at) != Ok::<Table, Stop>(Seq::empty()),
-{
-    lemma_union_tells(w, p, at);
-    if let means::Plan::Union { inputs, tag } = p {
-        assert(input_table(w, inputs, at, 0) is Err);
+    /// A row that only its number tells from another.
+    spec fn row(n: int) -> Tuple {
+        Tuple { row: seq![("n"@, Value::Int(n))], behind: Set::empty() }
     }
-}
 
-/// A row with a time, and an event of its own behind it.
-spec fn stamped(n: nat) -> Tuple {
-    Tuple {
-        row: seq![("t"@, Value::Time(n as int))],
-        behind: Set::empty().insert(Seq::new(n, |i: int| 'e')),
+    /// Two rows and then one are the three in that order, and in no other.
+    proof fn union_of_two(w: World, p: means::Plan, at: Scope)
+        requires
+            p matches means::Plan::Union { inputs, tag } && tag is None && inputs.len() == 2
+                && table(w, inputs[0], at.part(0)) == Ok::<Table, Stop>(seq![row(1), row(2)])
+                && table(w, inputs[1], at.part(1)) == Ok::<Table, Stop>(seq![row(3)]),
+        ensures
+            table(w, p, at) == Ok::<Table, Stop>(seq![row(1), row(2), row(3)]),
+            table(w, p, at) != Ok::<Table, Stop>(seq![row(3), row(1), row(2)]),
+    {
+        lemma_union_two(w, p, at);
+        assert(seq![row(1), row(2)] + seq![row(3)] =~= seq![row(1), row(2), row(3)]);
+        assert(row(1).row[0].1 != row(3).row[0].1);
+        assert(seq![row(1), row(2), row(3)][0] != seq![row(3), row(1), row(2)][0]);
     }
-}
 
-/// The value a row has first.
-spec fn first_value(row: Record) -> Value {
-    row[0].1
-}
-
-/// The one order of the two rows that goes by their times.
-proof fn later_first(
-    rows: Table,
-    turn: Seq<int>,
-    ways: Seq<(Dir, Place)>,
-    values: spec_fn(Record) -> Seq<Value>,
-)
-    requires
-        rows == seq![stamped(2), stamped(1)],
-        ways.len() == 1 && ways[0] == (Dir::Asc, Place::Last),
-        forall|row: Record| #[trigger] values(row) == seq![first_value(row)],
-        is_order(turn, 2),
-        is_sorted(rows, turn, ways, values),
-    ensures
-        turn[0] == 1 && turn[1] == 0,
-{
-    assert(turn[0] != turn[1]);
-    if turn[0] == 0 {
-        reveal_with_fuel(stands, 2);
-        assert(values(rows[0].row) == seq![Value::Time(2)]);
-        assert(values(rows[1].row) == seq![Value::Time(1)]);
-        assert(as_keys(seq![Value::Time(2)]) =~= seq![Key::Time(2)]);
-        assert(as_keys(seq![Value::Time(1)]) =~= seq![Key::Time(1)]);
-        assert(stands(
-            ways,
-            as_keys(values(rows[turn[0]].row)),
-            as_keys(values(rows[turn[1]].row)),
-            ways.len(),
-        ) is After);
-    }
-}
-
-/// Two rows numbered by their time: the earlier one is first, and not the other.
-proof fn numbered_by_time(w: World, p: means::Plan, at: Scope)
-    requires
-        p matches means::Plan::Window { input, partition, order, before, after, aggs, .. } && {
-            &&& partition.terms.len() == 0
-            &&& before is None && after is None
-            &&& aggs.len() == 1 && aggs[0].agg is RowNumber
-            &&& order matches means::Choice::Set(of) && of.len() == 1 && of[0].dir
-                == means::Choice::Set(Dir::Asc) && of[0].missing == means::Choice::Set(Place::Last)
-                && forall|here: Scope| #[trigger] gives(w, of[0].by, here, first_value(here.row))
-            &&& table(w, *input, at.part(0)) == Ok::<Table, Stop>(seq![stamped(2), stamped(1)])
-        },
-    ensures
-        p matches means::Plan::Window { aggs, .. } && {
-            &&& table(w, p, at) == Ok::<Table, Stop>(
-                seq![numbered(stamped(1), aggs[0].name, 0), numbered(stamped(2), aggs[0].name, 1)],
-            )
-            &&& table(w, p, at) != Ok::<Table, Stop>(
-                seq![numbered(stamped(2), aggs[0].name, 0), numbered(stamped(1), aggs[0].name, 1)],
-            )
-        },
-{
-    let values = |row: Record| seq![first_value(row)];
-    let good = |row: Record| true;
-    lemma_numbered_on(w, p, at, values, good);
-    if let means::Plan::Window { order, aggs, .. } = p {
-        let rows = seq![stamped(2), stamped(1)];
-        let name = aggs[0].name;
-        let out = table(w, p, at)->Ok_0;
-        let ways = directions(w.env, order->Set_0);
-        assert(ways[0] == (Dir::Asc, Place::Last));
-        let turn = choose|turn: Seq<int>| #[trigger]
-            is_order(turn, rows.len()) && is_sorted(rows, turn, ways, values) && out == Seq::new(
-                rows.len(),
-                |i: int| numbered(rows[turn[i]], name, i),
-            );
-        later_first(rows, turn, ways, values);
-        assert(out =~= seq![numbered(stamped(1), name, 0), numbered(stamped(2), name, 1)]);
-        let early: Text = Seq::new(1, |i: int| 'e');
-        assert(stamped(1).behind.contains(early));
-        assert(!stamped(2).behind.contains(early)) by {
-            assert(Seq::new(2, |i: int| 'e').len() != early.len());
+    /// Where the first input stops, so does the node, whatever the second gives.
+    proof fn union_of_a_stop(w: World, p: means::Plan, at: Scope)
+        requires
+            p matches means::Plan::Union { inputs, tag } && tag is None && inputs.len() == 2
+                && table(w, inputs[0], at.part(0)) == Err::<Table, Stop>(Stop::Run),
+        ensures
+            table(w, p, at) == Err::<Table, Stop>(Stop::Run),
+            table(w, p, at) != Ok::<Table, Stop>(Seq::empty()),
+    {
+        lemma_union_tells(w, p, at);
+        if let means::Plan::Union { inputs, tag } = p {
+            assert(input_table(w, inputs, at, 0) is Err);
         }
-        assert(out[0] != numbered(stamped(2), name, 0));
     }
-}
 
-/// A row whose one column holds this value.
-spec fn holding(v: Value) -> Tuple {
-    Tuple { row: seq![("a"@, v)], behind: Set::empty() }
-}
-
-/// A list of two, a list of none and a row without the column: two rows for the
-/// first, one with nothing in it for the second where it stays, none for the last.
-proof fn expand_of_lists(w: World, p: means::Plan, at: Scope)
-    requires
-        p matches means::Plan::Expand { input, columns, index, missing, empty, maps } && {
-            &&& columns == seq![("a"@, "a"@)]
-            &&& index is None
-            &&& missing == means::Choice::Set(DropKeep::Drop)
-            &&& empty == means::Choice::Set(DropKeep::Keep)
-            &&& maps == means::Choice::Set(Maps::One)
-            &&& table(w, *input, at.part(0)) == Ok::<Table, Stop>(
-                seq![
-                    holding(Value::List(seq![Value::Int(1), Value::Int(2)])),
-                    holding(Value::List(Seq::empty())),
-                    Tuple { row: Seq::empty(), behind: Set::empty() },
-                ],
-            )
-        },
-    ensures
-        table(w, p, at) == Ok::<Table, Stop>(
-            seq![holding(Value::Int(1)), holding(Value::Int(2)), holding(Value::Missing)],
-        ),
-        table(w, p, at) != Ok::<Table, Stop>(seq![holding(Value::Int(1)), holding(Value::Int(2))]),
-{
-    lemma_expand_tells(w, p, at);
-    reveal(column);
-    reveal_with_fuel(place, 2);
-    reveal_with_fuel(below, 2);
-    reveal_with_fuel(with, 2);
-    lemma_texts("a"@, "a"@);
-    reveal_strlit("a");
-    let two = holding(Value::List(seq![Value::Int(1), Value::Int(2)]));
-    let none = holding(Value::List(Seq::empty()));
-    let bare = Tuple { row: Seq::<(Text, Value)>::empty(), behind: Set::<Text>::empty() };
-    let a = opened(two, "a"@, "a"@, true);
-    let b = opened(none, "a"@, "a"@, true);
-    let c = opened(bare, "a"@, "a"@, true);
-    assert(two.row.drop_last() =~= Seq::empty());
-    assert(none.row.drop_last() =~= Seq::empty());
-    assert(column(Value::Map(two.row), "a"@) == two.row[0].1);
-    assert(column(Value::Map(none.row), "a"@) == none.row[0].1);
-    assert(column(Value::Map(bare.row), "a"@) == Value::Missing);
-    assert(a =~= seq![holding(Value::Int(1)), holding(Value::Int(2))]) by {
-        assert(a[0].row =~= holding(Value::Int(1)).row);
-        assert(a[1].row =~= holding(Value::Int(2)).row);
+    /// A row with a time, and an event of its own behind it.
+    spec fn stamped(n: nat) -> Tuple {
+        Tuple {
+            row: seq![("t"@, Value::Time(n as int))],
+            behind: Set::empty().insert(Seq::new(n, |i: int| 'e')),
+        }
     }
-    assert(b =~= seq![holding(Value::Missing)]) by {
-        assert(b[0].row =~= holding(Value::Missing).row);
+
+    /// The value a row has first.
+    spec fn first_value(row: Record) -> Value {
+        row[0].1
     }
-    assert(c =~= Seq::empty());
-    let all = Seq::<Table>::empty().push(a).push(b).push(c);
-    Seq::<Table>::empty().lemma_flatten_push(a);
-    Seq::<Table>::empty().push(a).lemma_flatten_push(b);
-    Seq::<Table>::empty().push(a).push(b).lemma_flatten_push(c);
-    assert(Seq::<Table>::empty().flatten() =~= Seq::<Tuple>::empty());
-    let rows = seq![two, none, bare];
-    assert(rows.map_values(|t: Tuple| opened(t, "a"@, "a"@, true)) =~= all);
-    assert(all.flatten() =~= seq![
-        holding(Value::Int(1)),
-        holding(Value::Int(2)),
-        holding(Value::Missing),
-    ]);
-}
 
-/// Whether this is a count of the rows of a frame, with no term and no `where`.
-spec fn plain_count(a: means::Aggregate) -> bool {
-    a.agg is Count && a.of is None && a.condition is None && !a.each && a.order is None
-        && a.estimate is None
-}
-
-/// A count that is all that a `window` sets on a row.
-proof fn count_set(
-    e: Env,
-    rows: Table,
-    aggs: Seq<means::Aggregate>,
-    frame: means::Frame,
-    part: Seq<int>,
-    i: int,
-    t: Tuple,
-)
-    requires
-        aggs.len() == 1 && plain_count(aggs[0]),
-        is_over(
-            e,
-            rows,
-            aggs,
-            frame,
-            |row: Record| Value::Missing,
-            seq![None],
-            seq![None],
-            part,
-            i,
-            t,
-        ),
-    ensures
-        t == numbered(
-            rows[part[i]],
-            aggs[0].name,
-            frame_rows(e, frame, rows, |row: Record| Value::Missing, part, i).len() - 1,
-        ),
-{
-    reveal_with_fuel(over, 2);
-    let span = |row: Record| Value::Missing;
-    let many = frame_rows(e, frame, rows, span, part, i).len();
-    let said = choose|said: Seq<Value>|
-        #![trigger said.len()]
-        said.len() == aggs.len() && (forall|k: int|
-            0 <= k < aggs.len() ==> is_said_at(
-                e,
-                aggs[k],
-                rows,
-                part,
-                i,
-                frame_rows(e, frame, rows, span, part, i),
-                seq![None::<spec_fn(Record) -> Value>][k],
-                seq![None::<spec_fn(Record) -> bool>][k],
-                #[trigger] said[k],
-            )) && t.row == over(
-            rows[part[i]].row,
-            Seq::new(aggs.len(), |k: int| (aggs[k].name, said[k])),
-        );
-    assert(is_said_at(
-        e,
-        aggs[0],
-        rows,
-        part,
-        i,
-        frame_rows(e, frame, rows, span, part, i),
-        None,
-        None,
-        said[0],
-    ));
-    assert(said[0] == Value::Int(many as int));
-    let set = Seq::new(aggs.len(), |k: int| (aggs[k].name, said[k]));
-    assert(set.drop_last() =~= Seq::empty());
-}
-
-/// A running count by time: one for the earlier row and two for the later.
-proof fn running_count(w: World, p: means::Plan, at: Scope)
-    requires
-        p matches means::Plan::Window { input, partition, order, frame, before, after, aggs } && {
-            &&& partition.terms.len() == 0 && partition.missing is None
-            &&& partition.list == means::Choice::Set(ListKey::Whole)
-            &&& frame == means::Frame::Rows(None, Some(0int))
-            &&& before is None && after is None
-            &&& aggs.len() == 1 && plain_count(aggs[0])
-            &&& order matches means::Choice::Set(of) && of.len() == 1 && of[0].dir
-                == means::Choice::Set(Dir::Asc) && of[0].missing == means::Choice::Set(Place::Last)
-                && forall|here: Scope| #[trigger] gives(w, of[0].by, here, first_value(here.row))
-            &&& table(w, *input, at.part(0)) == Ok::<Table, Stop>(seq![stamped(2), stamped(1)])
-        },
-    ensures
-        p matches means::Plan::Window { aggs, .. } && {
-            &&& table(w, p, at) == Ok::<Table, Stop>(
-                seq![numbered(stamped(1), aggs[0].name, 0), numbered(stamped(2), aggs[0].name, 1)],
-            )
-            &&& table(w, p, at) != Ok::<Table, Stop>(
-                seq![numbered(stamped(1), aggs[0].name, 1), numbered(stamped(2), aggs[0].name, 0)],
-            )
-        },
-{
-    hide(is_over);
-    let values = |row: Record| seq![first_value(row)];
-    let good = |row: Record| true;
-    let span = |row: Record| Value::Missing;
-    let read: Seq<Option<spec_fn(Record) -> Value>> = seq![None];
-    let meets: Seq<Option<spec_fn(Record) -> bool>> = seq![None];
-    if let means::Plan::Window { order, frame, aggs, .. } = p {
-        assert(reads_over(w, aggs, at, read, meets, good));
-        assert(frames_by(w, frame, at, span, good));
-        lemma_window_whole(w, p, at, values, read, meets, span, good);
-        let rows = seq![stamped(2), stamped(1)];
-        let name = aggs[0].name;
-        let out = table(w, p, at)->Ok_0;
-        let ways = directions(w.env, order->Set_0);
-        assert(ways[0] == (Dir::Asc, Place::Last));
-        let turn = choose|turn: Seq<int>|
-            #![trigger is_order(turn, rows.len())]
-            {
-                &&& is_order(turn, rows.len())
-                &&& is_sorted(rows, turn, ways, values)
-                &&& forall|i: int|
-                    0 <= i < rows.len() ==> is_over(
-                        w.env,
-                        rows,
-                        aggs,
-                        frame,
-                        span,
-                        read,
-                        meets,
-                        turn,
-                        i,
-                        #[trigger] out[i],
-                    )
-            };
-        later_first(rows, turn, ways, values);
-        counted_in_turn(w.env, rows, aggs, frame, turn, out);
-        counts_refused(name, out);
+    /// The one order of the two rows that goes by their times.
+    proof fn later_first(
+        rows: Table,
+        turn: Seq<int>,
+        ways: Seq<(Dir, Place)>,
+        values: spec_fn(Record) -> Seq<Value>,
+    )
+        requires
+            rows == seq![stamped(2), stamped(1)],
+            ways.len() == 1 && ways[0] == (Dir::Asc, Place::Last),
+            forall|row: Record| #[trigger] values(row) == seq![first_value(row)],
+            is_order(turn, 2),
+            is_sorted(rows, turn, ways, values),
+        ensures
+            turn[0] == 1 && turn[1] == 0,
+    {
+        assert(turn[0] != turn[1]);
+        if turn[0] == 0 {
+            reveal_with_fuel(stands, 2);
+            assert(values(rows[0].row) == seq![Value::Time(2)]);
+            assert(values(rows[1].row) == seq![Value::Time(1)]);
+            assert(as_keys(seq![Value::Time(2)]) =~= seq![Key::Time(2)]);
+            assert(as_keys(seq![Value::Time(1)]) =~= seq![Key::Time(1)]);
+            assert(stands(
+                ways,
+                as_keys(values(rows[turn[0]].row)),
+                as_keys(values(rows[turn[1]].row)),
+                ways.len(),
+            ) is After);
+        }
     }
-}
 
-/// Each row of a running count in the order of the times has its place as count.
-proof fn counted_in_turn(
-    e: Env,
-    rows: Table,
-    aggs: Seq<means::Aggregate>,
-    frame: means::Frame,
-    turn: Seq<int>,
-    out: Table,
-)
-    requires
-        rows == seq![stamped(2), stamped(1)],
-        aggs.len() == 1 && plain_count(aggs[0]),
-        frame == means::Frame::Rows(None, Some(0int)),
-        turn.len() == 2 && turn[0] == 1 && turn[1] == 0,
-        out.len() == 2,
-        forall|i: int|
-            0 <= i < rows.len() ==> is_over(
+    /// Two rows numbered by their time: the earlier one is first, and not the other.
+    proof fn numbered_by_time(w: World, p: means::Plan, at: Scope)
+        requires
+            p matches means::Plan::Window { input, partition, order, before, after, aggs, .. } && {
+                &&& partition.terms.len() == 0
+                &&& before is None && after is None
+                &&& aggs.len() == 1 && aggs[0].agg is RowNumber
+                &&& order matches means::Choice::Set(of) && of.len() == 1 && of[0].dir
+                    == means::Choice::Set(Dir::Asc) && of[0].missing == means::Choice::Set(
+                    Place::Last,
+                ) && forall|here: Scope| #[trigger] gives(w, of[0].by, here, first_value(here.row))
+                &&& table(w, *input, at.part(0)) == Ok::<Table, Stop>(seq![stamped(2), stamped(1)])
+            },
+        ensures
+            p matches means::Plan::Window { aggs, .. } && {
+                &&& table(w, p, at) == Ok::<Table, Stop>(
+                    seq![
+                        numbered(stamped(1), aggs[0].name, 0),
+                        numbered(stamped(2), aggs[0].name, 1),
+                    ],
+                )
+                &&& table(w, p, at) != Ok::<Table, Stop>(
+                    seq![
+                        numbered(stamped(2), aggs[0].name, 0),
+                        numbered(stamped(1), aggs[0].name, 1),
+                    ],
+                )
+            },
+    {
+        let values = |row: Record| seq![first_value(row)];
+        let good = |row: Record| true;
+        lemma_numbered_on(w, p, at, values, good);
+        if let means::Plan::Window { order, aggs, .. } = p {
+            let rows = seq![stamped(2), stamped(1)];
+            let name = aggs[0].name;
+            let out = table(w, p, at)->Ok_0;
+            let ways = directions(w.env, order->Set_0);
+            assert(ways[0] == (Dir::Asc, Place::Last));
+            let turn = choose|turn: Seq<int>| #[trigger]
+                is_order(turn, rows.len()) && is_sorted(rows, turn, ways, values) && out
+                    == Seq::new(rows.len(), |i: int| numbered(rows[turn[i]], name, i));
+            later_first(rows, turn, ways, values);
+            assert(out =~= seq![numbered(stamped(1), name, 0), numbered(stamped(2), name, 1)]);
+            let early: Text = Seq::new(1, |i: int| 'e');
+            assert(stamped(1).behind.contains(early));
+            assert(!stamped(2).behind.contains(early)) by {
+                assert(Seq::new(2, |i: int| 'e').len() != early.len());
+            }
+            assert(out[0] != numbered(stamped(2), name, 0));
+        }
+    }
+
+    /// A row whose one column holds this value.
+    spec fn holding(v: Value) -> Tuple {
+        Tuple { row: seq![("a"@, v)], behind: Set::empty() }
+    }
+
+    /// A list of two, a list of none and a row without the column: two rows for the
+    /// first, one with nothing in it for the second where it stays, none for the last.
+    proof fn expand_of_lists(w: World, p: means::Plan, at: Scope)
+        requires
+            p matches means::Plan::Expand { input, columns, index, missing, empty, maps } && {
+                &&& columns == seq![("a"@, "a"@)]
+                &&& index is None
+                &&& missing == means::Choice::Set(DropKeep::Drop)
+                &&& empty == means::Choice::Set(DropKeep::Keep)
+                &&& maps == means::Choice::Set(Maps::One)
+                &&& table(w, *input, at.part(0)) == Ok::<Table, Stop>(
+                    seq![
+                        holding(Value::List(seq![Value::Int(1), Value::Int(2)])),
+                        holding(Value::List(Seq::empty())),
+                        Tuple { row: Seq::empty(), behind: Set::empty() },
+                    ],
+                )
+            },
+        ensures
+            table(w, p, at) == Ok::<Table, Stop>(
+                seq![holding(Value::Int(1)), holding(Value::Int(2)), holding(Value::Missing)],
+            ),
+            table(w, p, at) != Ok::<Table, Stop>(
+                seq![holding(Value::Int(1)), holding(Value::Int(2))],
+            ),
+    {
+        lemma_expand_tells(w, p, at);
+        reveal(column);
+        reveal_with_fuel(place, 2);
+        reveal_with_fuel(below, 2);
+        reveal_with_fuel(with, 2);
+        lemma_texts("a"@, "a"@);
+        reveal_strlit("a");
+        let two = holding(Value::List(seq![Value::Int(1), Value::Int(2)]));
+        let none = holding(Value::List(Seq::empty()));
+        let bare = Tuple { row: Seq::<(Text, Value)>::empty(), behind: Set::<Text>::empty() };
+        let a = opened(two, "a"@, "a"@, true);
+        let b = opened(none, "a"@, "a"@, true);
+        let c = opened(bare, "a"@, "a"@, true);
+        assert(two.row.drop_last() =~= Seq::empty());
+        assert(none.row.drop_last() =~= Seq::empty());
+        assert(column(Value::Map(two.row), "a"@) == two.row[0].1);
+        assert(column(Value::Map(none.row), "a"@) == none.row[0].1);
+        assert(column(Value::Map(bare.row), "a"@) == Value::Missing);
+        assert(a =~= seq![holding(Value::Int(1)), holding(Value::Int(2))]) by {
+            assert(a[0].row =~= holding(Value::Int(1)).row);
+            assert(a[1].row =~= holding(Value::Int(2)).row);
+        }
+        assert(b =~= seq![holding(Value::Missing)]) by {
+            assert(b[0].row =~= holding(Value::Missing).row);
+        }
+        assert(c =~= Seq::empty());
+        let all = Seq::<Table>::empty().push(a).push(b).push(c);
+        Seq::<Table>::empty().lemma_flatten_push(a);
+        Seq::<Table>::empty().push(a).lemma_flatten_push(b);
+        Seq::<Table>::empty().push(a).push(b).lemma_flatten_push(c);
+        assert(Seq::<Table>::empty().flatten() =~= Seq::<Tuple>::empty());
+        let rows = seq![two, none, bare];
+        assert(rows.map_values(|t: Tuple| opened(t, "a"@, "a"@, true)) =~= all);
+        assert(all.flatten() =~= seq![
+            holding(Value::Int(1)),
+            holding(Value::Int(2)),
+            holding(Value::Missing),
+        ]);
+    }
+
+    /// Whether this is a count of the rows of a frame, with no term and no `where`.
+    spec fn plain_count(a: means::Aggregate) -> bool {
+        a.agg is Count && a.of is None && a.condition is None && !a.each && a.order is None
+            && a.estimate is None
+    }
+
+    /// A count that is all that a `window` sets on a row.
+    proof fn count_set(
+        e: Env,
+        rows: Table,
+        aggs: Seq<means::Aggregate>,
+        frame: means::Frame,
+        part: Seq<int>,
+        i: int,
+        t: Tuple,
+    )
+        requires
+            aggs.len() == 1 && plain_count(aggs[0]),
+            is_over(
                 e,
                 rows,
                 aggs,
@@ -3708,297 +3568,443 @@ proof fn counted_in_turn(
                 |row: Record| Value::Missing,
                 seq![None],
                 seq![None],
-                turn,
+                part,
                 i,
-                #[trigger] out[i],
+                t,
             ),
-    ensures
-        out == seq![numbered(stamped(1), aggs[0].name, 0), numbered(stamped(2), aggs[0].name, 1)],
-{
-    hide(is_over);
-    let name = aggs[0].name;
-    assert forall|i: int| 0 <= i < 2 implies #[trigger] out[i] == numbered(
-        rows[turn[i]],
-        name,
-        i,
-    ) by {
-        count_set(e, rows, aggs, frame, turn, i, out[i]);
-        assert(near(turn, None, Some(0int), i).len() == i + 1);
-    }
-    assert(out =~= seq![numbered(stamped(1), name, 0), numbered(stamped(2), name, 1)]);
-}
-
-/// The counts the other way round are other rows.
-proof fn counts_refused(name: Text, out: Table)
-    requires
-        out == seq![numbered(stamped(1), name, 0), numbered(stamped(2), name, 1)],
-    ensures
-        out != seq![numbered(stamped(1), name, 1), numbered(stamped(2), name, 0)],
-{
-    lemma_counts_apart(stamped(1), name);
-    assert(out[0] != numbered(stamped(1), name, 1));
-}
-
-/// The two rows are two, whatever is set on them.
-proof fn lemma_apart(name: Text)
-    ensures
-        !(stamped(1).behind =~= stamped(2).behind),
-{
-    let early: Text = Seq::new(1, |i: int| 'e');
-    assert(stamped(1).behind.contains(early));
-    assert(!stamped(2).behind.contains(early)) by {
-        assert(Seq::new(2, |i: int| 'e').len() != early.len());
-    }
-}
-
-/// A row with one count is not that row with another.
-proof fn lemma_counts_apart(t: Tuple, name: Text)
-    requires
-        t == stamped(1),
-    ensures
-        numbered(t, name, 0).row != numbered(t, name, 1).row,
-{
-    reveal_with_fuel(with, 2);
-    let a = numbered(t, name, 0).row;
-    let b = numbered(t, name, 1).row;
-    assert(t.row.drop_last() =~= Seq::empty());
-    match texts("t"@, name) {
-        Order::Before => {
-            assert(a[1].1 != b[1].1);
-        },
-        _ => {
-            assert(a[0].1 != b[0].1);
-        },
-    }
-}
-
-/// A count by the time of each row: two parts of one row, each counted by itself.
-proof fn counts_by_part(w: World, p: means::Plan, at: Scope)
-    requires
-        p matches means::Plan::Window { input, partition, order, frame, before, after, aggs } && {
-            &&& partition.terms.len() == 1 && partition.missing == Some(
-                means::Choice::Set(MissingKey::Same),
-            )
-            &&& partition.list == means::Choice::Set(ListKey::Whole)
-            &&& forall|here: Scope| #[trigger]
-                gives(w, partition.terms[0], here, first_value(here.row))
-            &&& frame == means::Frame::All
-            &&& before is None && after is None
-            &&& aggs.len() == 1 && plain_count(aggs[0])
-            &&& order == means::Choice::Set(Seq::<means::OrderKey>::empty())
-            &&& table(w, *input, at.part(0)) == Ok::<Table, Stop>(seq![stamped(2), stamped(1)])
-        },
-    ensures
-        p matches means::Plan::Window { aggs, .. } && {
-            let (late, early) = (
-                numbered(stamped(2), aggs[0].name, 0),
-                numbered(stamped(1), aggs[0].name, 0),
+        ensures
+            t == numbered(
+                rows[part[i]],
+                aggs[0].name,
+                frame_rows(e, frame, rows, |row: Record| Value::Missing, part, i).len() - 1,
+            ),
+    {
+        reveal_with_fuel(over, 2);
+        let span = |row: Record| Value::Missing;
+        let many = frame_rows(e, frame, rows, span, part, i).len();
+        let said = choose|said: Seq<Value>|
+            #![trigger said.len()]
+            said.len() == aggs.len() && (forall|k: int|
+                0 <= k < aggs.len() ==> is_said_at(
+                    e,
+                    aggs[k],
+                    rows,
+                    part,
+                    i,
+                    frame_rows(e, frame, rows, span, part, i),
+                    seq![None::<spec_fn(Record) -> Value>][k],
+                    seq![None::<spec_fn(Record) -> bool>][k],
+                    #[trigger] said[k],
+                )) && t.row == over(
+                rows[part[i]].row,
+                Seq::new(aggs.len(), |k: int| (aggs[k].name, said[k])),
             );
-            &&& table(w, p, at) == Ok::<Table, Stop>(seq![late, early]) || table(w, p, at) == Ok::<
-                Table,
-                Stop,
-            >(seq![early, late])
-            &&& table(w, p, at) != Ok::<Table, Stop>(
-                seq![early, numbered(stamped(2), aggs[0].name, 1)],
-            )
-        },
-{
-    let keys = |row: Record| seq![first_value(row)];
-    let values = |row: Record| Seq::<Value>::empty();
-    let good = |row: Record| true;
-    let span = |row: Record| Value::Missing;
-    let read: Seq<Option<spec_fn(Record) -> Value>> = seq![None];
-    let meets: Seq<Option<spec_fn(Record) -> bool>> = seq![None];
-    if let means::Plan::Window { order, frame, aggs, .. } = p {
-        assert(reads_over(w, aggs, at, read, meets, good));
-        assert(frames_by(w, frame, at, span, good));
-        lemma_window_on(w, p, at, keys, values, read, meets, span, good);
-        let rows = seq![stamped(2), stamped(1)];
-        let name = aggs[0].name;
-        let out = table(w, p, at)->Ok_0;
-        let ways = directions(w.env, order->Set_0);
-        let (parts, outs) = choose|parts: Seq<Seq<int>>, outs: Seq<Table>|
-            #![trigger parts.len(), outs.len()]
-            {
-                &&& is_parted(rows, keys, ways, values, parts)
-                &&& outs.len() == parts.len()
-                &&& forall|g: int|
-                    0 <= g < parts.len() ==> (#[trigger] outs[g]).len() == parts[g].len()
-                &&& forall|g: int, i: int|
-                    0 <= g < parts.len() && 0 <= i < parts[g].len() ==> is_over(
-                        w.env,
-                        rows,
-                        aggs,
-                        frame,
-                        span,
-                        read,
-                        meets,
-                        parts[g],
-                        i,
-                        #[trigger] outs[g][i],
-                    )
-                &&& out == outs.flatten()
-            };
-        two_parts(rows, keys, ways, values, parts);
-        assert forall|g: int| 0 <= g < 2 implies (#[trigger] outs[g]) =~= seq![
-            numbered(rows[parts[g][0]], name, 0),
-        ] by {
-            assert(outs[g].len() == 1);
-            count_set(w.env, rows, aggs, frame, parts[g], 0, outs[g][0]);
+        assert(is_said_at(
+            e,
+            aggs[0],
+            rows,
+            part,
+            i,
+            frame_rows(e, frame, rows, span, part, i),
+            None,
+            None,
+            said[0],
+        ));
+        assert(said[0] == Value::Int(many as int));
+        let set = Seq::new(aggs.len(), |k: int| (aggs[k].name, said[k]));
+        assert(set.drop_last() =~= Seq::empty());
+    }
+
+    /// A running count by time: one for the earlier row and two for the later.
+    proof fn running_count(w: World, p: means::Plan, at: Scope)
+        requires
+            p matches means::Plan::Window { input, partition, order, frame, before, after, aggs }
+                && {
+                &&& partition.terms.len() == 0 && partition.missing is None
+                &&& partition.list == means::Choice::Set(ListKey::Whole)
+                &&& frame == means::Frame::Rows(None, Some(0int))
+                &&& before is None && after is None
+                &&& aggs.len() == 1 && plain_count(aggs[0])
+                &&& order matches means::Choice::Set(of) && of.len() == 1 && of[0].dir
+                    == means::Choice::Set(Dir::Asc) && of[0].missing == means::Choice::Set(
+                    Place::Last,
+                ) && forall|here: Scope| #[trigger] gives(w, of[0].by, here, first_value(here.row))
+                &&& table(w, *input, at.part(0)) == Ok::<Table, Stop>(seq![stamped(2), stamped(1)])
+            },
+        ensures
+            p matches means::Plan::Window { aggs, .. } && {
+                &&& table(w, p, at) == Ok::<Table, Stop>(
+                    seq![
+                        numbered(stamped(1), aggs[0].name, 0),
+                        numbered(stamped(2), aggs[0].name, 1),
+                    ],
+                )
+                &&& table(w, p, at) != Ok::<Table, Stop>(
+                    seq![
+                        numbered(stamped(1), aggs[0].name, 1),
+                        numbered(stamped(2), aggs[0].name, 0),
+                    ],
+                )
+            },
+    {
+        hide(is_over);
+        let values = |row: Record| seq![first_value(row)];
+        let good = |row: Record| true;
+        let span = |row: Record| Value::Missing;
+        let read: Seq<Option<spec_fn(Record) -> Value>> = seq![None];
+        let meets: Seq<Option<spec_fn(Record) -> bool>> = seq![None];
+        if let means::Plan::Window { order, frame, aggs, .. } = p {
+            assert(reads_over(w, aggs, at, read, meets, good));
+            assert(frames_by(w, frame, at, span, good));
+            lemma_window_whole(w, p, at, values, read, meets, span, good);
+            let rows = seq![stamped(2), stamped(1)];
+            let name = aggs[0].name;
+            let out = table(w, p, at)->Ok_0;
+            let ways = directions(w.env, order->Set_0);
+            assert(ways[0] == (Dir::Asc, Place::Last));
+            let turn = choose|turn: Seq<int>|
+                #![trigger is_order(turn, rows.len())]
+                {
+                    &&& is_order(turn, rows.len())
+                    &&& is_sorted(rows, turn, ways, values)
+                    &&& forall|i: int|
+                        0 <= i < rows.len() ==> is_over(
+                            w.env,
+                            rows,
+                            aggs,
+                            frame,
+                            span,
+                            read,
+                            meets,
+                            turn,
+                            i,
+                            #[trigger] out[i],
+                        )
+                };
+            later_first(rows, turn, ways, values);
+            counted_in_turn(w.env, rows, aggs, frame, turn, out);
+            counts_refused(name, out);
         }
-        let (a, b) = (outs[0], outs[1]);
-        assert(outs =~= Seq::<Table>::empty().push(a).push(b));
-        Seq::<Table>::empty().lemma_flatten_push(a);
-        Seq::<Table>::empty().push(a).lemma_flatten_push(b);
-        assert(Seq::<Table>::empty().flatten() =~= Seq::<Tuple>::empty());
-        assert(out =~= seq![a[0], b[0]]);
-        lemma_apart(name);
-        assert(out[1] != numbered(stamped(2), name, 1)) by {
-            if parts[0][0] == 1 {
-                reveal_with_fuel(with, 2);
-                let x = numbered(stamped(2), name, 0).row;
-                let y = numbered(stamped(2), name, 1).row;
-                assert(stamped(2).row.drop_last() =~= Seq::empty());
-                match texts("t"@, name) {
-                    Order::Before => assert(x[1].1 != y[1].1),
-                    _ => assert(x[0].1 != y[0].1),
+    }
+
+    /// Each row of a running count in the order of the times has its place as count.
+    proof fn counted_in_turn(
+        e: Env,
+        rows: Table,
+        aggs: Seq<means::Aggregate>,
+        frame: means::Frame,
+        turn: Seq<int>,
+        out: Table,
+    )
+        requires
+            rows == seq![stamped(2), stamped(1)],
+            aggs.len() == 1 && plain_count(aggs[0]),
+            frame == means::Frame::Rows(None, Some(0int)),
+            turn.len() == 2 && turn[0] == 1 && turn[1] == 0,
+            out.len() == 2,
+            forall|i: int|
+                0 <= i < rows.len() ==> is_over(
+                    e,
+                    rows,
+                    aggs,
+                    frame,
+                    |row: Record| Value::Missing,
+                    seq![None],
+                    seq![None],
+                    turn,
+                    i,
+                    #[trigger] out[i],
+                ),
+        ensures
+            out == seq![
+                numbered(stamped(1), aggs[0].name, 0),
+                numbered(stamped(2), aggs[0].name, 1),
+            ],
+    {
+        hide(is_over);
+        let name = aggs[0].name;
+        assert forall|i: int| 0 <= i < 2 implies #[trigger] out[i] == numbered(
+            rows[turn[i]],
+            name,
+            i,
+        ) by {
+            count_set(e, rows, aggs, frame, turn, i, out[i]);
+            assert(near(turn, None, Some(0int), i).len() == i + 1);
+        }
+        assert(out =~= seq![numbered(stamped(1), name, 0), numbered(stamped(2), name, 1)]);
+    }
+
+    /// The counts the other way round are other rows.
+    proof fn counts_refused(name: Text, out: Table)
+        requires
+            out == seq![numbered(stamped(1), name, 0), numbered(stamped(2), name, 1)],
+        ensures
+            out != seq![numbered(stamped(1), name, 1), numbered(stamped(2), name, 0)],
+    {
+        lemma_counts_apart(stamped(1), name);
+        assert(out[0] != numbered(stamped(1), name, 1));
+    }
+
+    /// The two rows are two, whatever is set on them.
+    proof fn lemma_apart(name: Text)
+        ensures
+            !(stamped(1).behind =~= stamped(2).behind),
+    {
+        let early: Text = Seq::new(1, |i: int| 'e');
+        assert(stamped(1).behind.contains(early));
+        assert(!stamped(2).behind.contains(early)) by {
+            assert(Seq::new(2, |i: int| 'e').len() != early.len());
+        }
+    }
+
+    /// A row with one count is not that row with another.
+    proof fn lemma_counts_apart(t: Tuple, name: Text)
+        requires
+            t == stamped(1),
+        ensures
+            numbered(t, name, 0).row != numbered(t, name, 1).row,
+    {
+        reveal_with_fuel(with, 2);
+        let a = numbered(t, name, 0).row;
+        let b = numbered(t, name, 1).row;
+        assert(t.row.drop_last() =~= Seq::empty());
+        match texts("t"@, name) {
+            Order::Before => {
+                assert(a[1].1 != b[1].1);
+            },
+            _ => {
+                assert(a[0].1 != b[0].1);
+            },
+        }
+    }
+
+    /// A count by the time of each row: two parts of one row, each counted by itself.
+    proof fn counts_by_part(w: World, p: means::Plan, at: Scope)
+        requires
+            p matches means::Plan::Window { input, partition, order, frame, before, after, aggs }
+                && {
+                &&& partition.terms.len() == 1 && partition.missing == Some(
+                    means::Choice::Set(MissingKey::Same),
+                )
+                &&& partition.list == means::Choice::Set(ListKey::Whole)
+                &&& forall|here: Scope| #[trigger]
+                    gives(w, partition.terms[0], here, first_value(here.row))
+                &&& frame == means::Frame::All
+                &&& before is None && after is None
+                &&& aggs.len() == 1 && plain_count(aggs[0])
+                &&& order == means::Choice::Set(Seq::<means::OrderKey>::empty())
+                &&& table(w, *input, at.part(0)) == Ok::<Table, Stop>(seq![stamped(2), stamped(1)])
+            },
+        ensures
+            p matches means::Plan::Window { aggs, .. } && {
+                let (late, early) = (
+                    numbered(stamped(2), aggs[0].name, 0),
+                    numbered(stamped(1), aggs[0].name, 0),
+                );
+                &&& table(w, p, at) == Ok::<Table, Stop>(seq![late, early]) || table(w, p, at)
+                    == Ok::<Table, Stop>(seq![early, late])
+                &&& table(w, p, at) != Ok::<Table, Stop>(
+                    seq![early, numbered(stamped(2), aggs[0].name, 1)],
+                )
+            },
+    {
+        let keys = |row: Record| seq![first_value(row)];
+        let values = |row: Record| Seq::<Value>::empty();
+        let good = |row: Record| true;
+        let span = |row: Record| Value::Missing;
+        let read: Seq<Option<spec_fn(Record) -> Value>> = seq![None];
+        let meets: Seq<Option<spec_fn(Record) -> bool>> = seq![None];
+        if let means::Plan::Window { order, frame, aggs, .. } = p {
+            assert(reads_over(w, aggs, at, read, meets, good));
+            assert(frames_by(w, frame, at, span, good));
+            lemma_window_on(w, p, at, keys, values, read, meets, span, good);
+            let rows = seq![stamped(2), stamped(1)];
+            let name = aggs[0].name;
+            let out = table(w, p, at)->Ok_0;
+            let ways = directions(w.env, order->Set_0);
+            let (parts, outs) = choose|parts: Seq<Seq<int>>, outs: Seq<Table>|
+                #![trigger parts.len(), outs.len()]
+                {
+                    &&& is_parted(rows, keys, ways, values, parts)
+                    &&& outs.len() == parts.len()
+                    &&& forall|g: int|
+                        0 <= g < parts.len() ==> (#[trigger] outs[g]).len() == parts[g].len()
+                    &&& forall|g: int, i: int|
+                        0 <= g < parts.len() && 0 <= i < parts[g].len() ==> is_over(
+                            w.env,
+                            rows,
+                            aggs,
+                            frame,
+                            span,
+                            read,
+                            meets,
+                            parts[g],
+                            i,
+                            #[trigger] outs[g][i],
+                        )
+                    &&& out == outs.flatten()
+                };
+            two_parts(rows, keys, ways, values, parts);
+            assert forall|g: int| 0 <= g < 2 implies (#[trigger] outs[g]) =~= seq![
+                numbered(rows[parts[g][0]], name, 0),
+            ] by {
+                assert(outs[g].len() == 1);
+                count_set(w.env, rows, aggs, frame, parts[g], 0, outs[g][0]);
+            }
+            let (a, b) = (outs[0], outs[1]);
+            assert(outs =~= Seq::<Table>::empty().push(a).push(b));
+            Seq::<Table>::empty().lemma_flatten_push(a);
+            Seq::<Table>::empty().push(a).lemma_flatten_push(b);
+            assert(Seq::<Table>::empty().flatten() =~= Seq::<Tuple>::empty());
+            assert(out =~= seq![a[0], b[0]]);
+            lemma_apart(name);
+            assert(out[1] != numbered(stamped(2), name, 1)) by {
+                if parts[0][0] == 1 {
+                    reveal_with_fuel(with, 2);
+                    let x = numbered(stamped(2), name, 0).row;
+                    let y = numbered(stamped(2), name, 1).row;
+                    assert(stamped(2).row.drop_last() =~= Seq::empty());
+                    match texts("t"@, name) {
+                        Order::Before => assert(x[1].1 != y[1].1),
+                        _ => assert(x[0].1 != y[0].1),
+                    }
                 }
             }
         }
     }
-}
 
-/// Of the two rows, a part holds one, which its first row is.
-proof fn one_of_two(
-    keys: spec_fn(Record) -> Seq<Value>,
-    ways: Seq<(Dir, Place)>,
-    values: spec_fn(Record) -> Seq<Value>,
-    parts: Seq<Seq<int>>,
-    f: int,
-)
-    requires
-        forall|row: Record| #[trigger] keys(row) == seq![first_value(row)],
-        is_parted(seq![stamped(2), stamped(1)], keys, ways, values, parts),
-        0 <= f < parts.len(),
-    ensures
-        parts[f].len() == 1,
-        0 <= parts[f][0] < 2,
-{
-    let rows = seq![stamped(2), stamped(1)];
-    assert(parts[f].len() > 0 && parts[f].no_duplicates());
-    let x = parts[f][0];
-    assert(0 <= x < 2);
-    if parts[f].len() > 1 {
-        let y = parts[f][1];
-        assert(0 <= y < 2);
-        assert(y != x);
-        assert(as_keys(keys(rows[parts[f][0]].row)) == as_keys(keys(rows[parts[f][1]].row)));
-        two_keys(keys);
-    }
-}
-
-/// The two rows have two keys.
-proof fn two_keys(keys: spec_fn(Record) -> Seq<Value>)
-    requires
-        forall|row: Record| #[trigger] keys(row) == seq![first_value(row)],
-    ensures
-        as_keys(keys(stamped(2).row)) != as_keys(keys(stamped(1).row)),
-        as_keys(keys(stamped(1).row)) != as_keys(keys(stamped(2).row)),
-{
-    assert(keys(stamped(2).row) == seq![Value::Time(2)]);
-    assert(keys(stamped(1).row) == seq![Value::Time(1)]);
-    assert(as_keys(seq![Value::Time(2)])[0] != as_keys(seq![Value::Time(1)])[0]);
-}
-
-/// Two parts whose first rows are one row are one part.
-proof fn same_first(
-    keys: spec_fn(Record) -> Seq<Value>,
-    ways: Seq<(Dir, Place)>,
-    values: spec_fn(Record) -> Seq<Value>,
-    parts: Seq<Seq<int>>,
-    f: int,
-    g: int,
-)
-    requires
-        is_parted(seq![stamped(2), stamped(1)], keys, ways, values, parts),
-        0 <= f < parts.len(),
-        0 <= g < parts.len(),
-        parts[f].len() > 0 && parts[g].len() > 0,
-        parts[f][0] == parts[g][0],
-    ensures
-        f == g,
-{
-    let rows = seq![stamped(2), stamped(1)];
-    assert(as_keys(keys(rows[parts[f][0]].row)) == as_keys(keys(rows[parts[g][0]].row)));
-}
-
-/// Two rows whose keys differ are two parts of one row.
-proof fn two_parts(
-    rows: Table,
-    keys: spec_fn(Record) -> Seq<Value>,
-    ways: Seq<(Dir, Place)>,
-    values: spec_fn(Record) -> Seq<Value>,
-    parts: Seq<Seq<int>>,
-)
-    requires
-        rows == seq![stamped(2), stamped(1)],
-        forall|row: Record| #[trigger] keys(row) == seq![first_value(row)],
-        is_parted(rows, keys, ways, values, parts),
-    ensures
-        parts.len() == 2,
-        parts[0].len() == 1 && parts[1].len() == 1,
-        parts[0][0] != parts[1][0],
-        0 <= parts[0][0] < 2 && 0 <= parts[1][0] < 2,
-{
-    hide(is_parted);
-    assert(in_a_part(parts, 0) && in_a_part(parts, 1)) by {
-        reveal(is_parted);
-        assert(rows.len() == 2);
-    }
-    let g = choose|g: int| 0 <= g < parts.len() && (#[trigger] parts[g]).contains(0);
-    let h = choose|h: int| 0 <= h < parts.len() && (#[trigger] parts[h]).contains(1);
-    one_of_two(keys, ways, values, parts, g);
-    one_of_two(keys, ways, values, parts, h);
-    assert(parts[g][0] == 0);
-    assert(parts[h][0] == 1);
-    assert(g != h);
-    assert(parts.len() >= 2);
-    one_of_two(keys, ways, values, parts, 0);
-    one_of_two(keys, ways, values, parts, 1);
-    if parts[0][0] == parts[1][0] {
-        same_first(keys, ways, values, parts, 0, 1);
-    }
-    if parts.len() > 2 {
-        one_of_two(keys, ways, values, parts, 2);
-        if parts[2][0] == parts[0][0] {
-            same_first(keys, ways, values, parts, 2, 0);
-        } else {
-            same_first(keys, ways, values, parts, 2, 1);
+    /// Of the two rows, a part holds one, which its first row is.
+    proof fn one_of_two(
+        keys: spec_fn(Record) -> Seq<Value>,
+        ways: Seq<(Dir, Place)>,
+        values: spec_fn(Record) -> Seq<Value>,
+        parts: Seq<Seq<int>>,
+        f: int,
+    )
+        requires
+            forall|row: Record| #[trigger] keys(row) == seq![first_value(row)],
+            is_parted(seq![stamped(2), stamped(1)], keys, ways, values, parts),
+            0 <= f < parts.len(),
+        ensures
+            parts[f].len() == 1,
+            0 <= parts[f][0] < 2,
+    {
+        let rows = seq![stamped(2), stamped(1)];
+        assert(parts[f].len() > 0 && parts[f].no_duplicates());
+        let x = parts[f][0];
+        assert(0 <= x < 2);
+        if parts[f].len() > 1 {
+            let y = parts[f][1];
+            assert(0 <= y < 2);
+            assert(y != x);
+            assert(as_keys(keys(rows[parts[f][0]].row)) == as_keys(keys(rows[parts[f][1]].row)));
+            two_keys(keys);
         }
     }
-}
 
-/// A span of a minute back holds the row's own time, and not one a minute before.
-proof fn span_of_a_minute(a: int)
-    ensures
-        in_span(
-            Value::Time(a),
-            Value::Time(a),
-            Some(Value::Duration(-60)),
-            Some(Value::Duration(0)),
-            Edges::LeftOpen,
-        ),
-        !in_span(
-            Value::Time(a),
-            Value::Time(a - 60),
-            Some(Value::Duration(-60)),
-            Some(Value::Duration(0)),
-            Edges::LeftOpen,
-        ),
-{
-    lemma_time_span(a, a, 60);
-    lemma_time_span(a, a - 60, 60);
+    /// The two rows have two keys.
+    proof fn two_keys(keys: spec_fn(Record) -> Seq<Value>)
+        requires
+            forall|row: Record| #[trigger] keys(row) == seq![first_value(row)],
+        ensures
+            as_keys(keys(stamped(2).row)) != as_keys(keys(stamped(1).row)),
+            as_keys(keys(stamped(1).row)) != as_keys(keys(stamped(2).row)),
+    {
+        assert(keys(stamped(2).row) == seq![Value::Time(2)]);
+        assert(keys(stamped(1).row) == seq![Value::Time(1)]);
+        assert(as_keys(seq![Value::Time(2)])[0] != as_keys(seq![Value::Time(1)])[0]);
+    }
+
+    /// Two parts whose first rows are one row are one part.
+    proof fn same_first(
+        keys: spec_fn(Record) -> Seq<Value>,
+        ways: Seq<(Dir, Place)>,
+        values: spec_fn(Record) -> Seq<Value>,
+        parts: Seq<Seq<int>>,
+        f: int,
+        g: int,
+    )
+        requires
+            is_parted(seq![stamped(2), stamped(1)], keys, ways, values, parts),
+            0 <= f < parts.len(),
+            0 <= g < parts.len(),
+            parts[f].len() > 0 && parts[g].len() > 0,
+            parts[f][0] == parts[g][0],
+        ensures
+            f == g,
+    {
+        let rows = seq![stamped(2), stamped(1)];
+        assert(as_keys(keys(rows[parts[f][0]].row)) == as_keys(keys(rows[parts[g][0]].row)));
+    }
+
+    /// Two rows whose keys differ are two parts of one row.
+    proof fn two_parts(
+        rows: Table,
+        keys: spec_fn(Record) -> Seq<Value>,
+        ways: Seq<(Dir, Place)>,
+        values: spec_fn(Record) -> Seq<Value>,
+        parts: Seq<Seq<int>>,
+    )
+        requires
+            rows == seq![stamped(2), stamped(1)],
+            forall|row: Record| #[trigger] keys(row) == seq![first_value(row)],
+            is_parted(rows, keys, ways, values, parts),
+        ensures
+            parts.len() == 2,
+            parts[0].len() == 1 && parts[1].len() == 1,
+            parts[0][0] != parts[1][0],
+            0 <= parts[0][0] < 2 && 0 <= parts[1][0] < 2,
+    {
+        hide(is_parted);
+        assert(in_a_part(parts, 0) && in_a_part(parts, 1)) by {
+            reveal(is_parted);
+            assert(rows.len() == 2);
+        }
+        let g = choose|g: int| 0 <= g < parts.len() && (#[trigger] parts[g]).contains(0);
+        let h = choose|h: int| 0 <= h < parts.len() && (#[trigger] parts[h]).contains(1);
+        one_of_two(keys, ways, values, parts, g);
+        one_of_two(keys, ways, values, parts, h);
+        assert(parts[g][0] == 0);
+        assert(parts[h][0] == 1);
+        assert(g != h);
+        assert(parts.len() >= 2);
+        one_of_two(keys, ways, values, parts, 0);
+        one_of_two(keys, ways, values, parts, 1);
+        if parts[0][0] == parts[1][0] {
+            same_first(keys, ways, values, parts, 0, 1);
+        }
+        if parts.len() > 2 {
+            one_of_two(keys, ways, values, parts, 2);
+            if parts[2][0] == parts[0][0] {
+                same_first(keys, ways, values, parts, 2, 0);
+            } else {
+                same_first(keys, ways, values, parts, 2, 1);
+            }
+        }
+    }
+
+    /// A span of a minute back holds the row's own time, and not one a minute before.
+    proof fn span_of_a_minute(a: int)
+        ensures
+            in_span(
+                Value::Time(a),
+                Value::Time(a),
+                Some(Value::Duration(-60)),
+                Some(Value::Duration(0)),
+                Edges::LeftOpen,
+            ),
+            !in_span(
+                Value::Time(a),
+                Value::Time(a - 60),
+                Some(Value::Duration(-60)),
+                Some(Value::Duration(0)),
+                Edges::LeftOpen,
+            ),
+    {
+        lemma_time_span(a, a, 60);
+        lemma_time_span(a, a - 60, 60);
+    }
+
 }
 
 } // verus!
-}

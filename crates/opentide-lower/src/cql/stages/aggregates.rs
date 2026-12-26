@@ -172,8 +172,8 @@ pub open spec fn count(
     name: Text,
     after: Events,
 ) -> bool {
-    exists|n: nat|
-        #[trigger] counted(before, field, distinct, n) && gives_one(
+    exists|n: nat| #[trigger]
+        counted(before, field, distinct, n) && gives_one(
             q,
             before,
             name,
@@ -189,8 +189,8 @@ pub open spec fn counted(before: Events, field: Option<Text>, distinct: bool, n:
         Some(f) => if !distinct {
             n == values(before, f).len()
         } else {
-            exists|d: Seq<Text>|
-                #[trigger] listing(d, held_in(before, f)) && if d.len() <= 1 {
+            exists|d: Seq<Text>| #[trigger]
+                listing(d, held_in(before, f)) && if d.len() <= 1 {
                     n == d.len()
                 } else {
                     n > 0
@@ -353,8 +353,8 @@ pub open spec fn separator_default() -> Text {
 
 /// "1 MiB for all other contexts": the values may be more than fit.
 pub open spec fn over_memory(before: Events, field: Text) -> bool {
-    exists|d: Seq<Text>|
-        #[trigger] listing(d, held_in(before, field)) && d.flatten().len() > 1048576
+    exists|d: Seq<Text>| #[trigger]
+        listing(d, held_in(before, field)) && d.flatten().len() > 1048576
 }
 
 /// What is kept of a field: different values, "in no specific order", as many as
@@ -439,7 +439,7 @@ pub open spec fn single_values(fields: Seq<Text>, kept: Seq<Seq<Text>>, after: E
             0 <= r < after.len() && (#[trigger] after[r])(fields[f]) == Value::Str(
                 #[trigger] kept[f][i],
             )
-    // a row holds only values kept, and at least one
+        // a row holds only values kept, and at least one
     &&& forall|r: int, n: Text|
         0 <= r < after.len() && there(#[trigger] after[r](n)) ==> exists|f: int, i: int|
             0 <= f < fields.len() && 0 <= i < kept[f].len() && n == #[trigger] fields[f]
@@ -542,8 +542,7 @@ pub open spec fn select_from(
     greatest: bool,
     after: Events,
 ) -> bool {
-    exists|narrow: bool| #[trigger]
-        selected(q, before, field, include, narrow, greatest, after)
+    exists|narrow: bool| #[trigger] selected(q, before, field, include, narrow, greatest, after)
 }
 
 /// The same, by one of the two readings.
@@ -561,9 +560,10 @@ pub open spec fn selected(
         gives_one(q, before, field, Value::Missing, after)
     } else {
         &&& after.len() == 1
-        &&& exists|i: int|
-            #[trigger] extreme_event(before, field, include, narrow, greatest, i) && forall|n: Text|
-                #[trigger] after[0](n) == if include.contains(n) {
+        &&& exists|i: int| #[trigger]
+            extreme_event(before, field, include, narrow, greatest, i) && forall|n: Text|
+             #[trigger]
+                after[0](n) == if include.contains(n) {
                     before[i](n)
                 } else {
                     Value::Missing
@@ -625,8 +625,8 @@ pub open spec fn array_union(
     name: Text,
     after: Events,
 ) -> bool {
-    exists|d: Seq<Text>|
-        #[trigger] listing(d, in_any(before, array)) && texts_given(q, before, d, name, after)
+    exists|d: Seq<Text>| #[trigger]
+        listing(d, in_any(before, array)) && texts_given(q, before, d, name, after)
 }
 
 /// The texts that the array of some event has.
@@ -654,8 +654,8 @@ pub open spec fn array_intersection(
     name: Text,
     after: Events,
 ) -> bool {
-    exists|d: Seq<Text>|
-        #[trigger] listing(d, in_all(q, before, array)) && texts_given(q, before, d, name, after)
+    exists|d: Seq<Text>| #[trigger]
+        listing(d, in_all(q, before, array)) && texts_given(q, before, d, name, after)
 }
 
 /// The texts that are in every array that counts.
@@ -872,8 +872,7 @@ pub open spec fn in_a_group(groups: Seq<Seq<int>>, k: int) -> bool {
 /// "Keys of groups and joins compare exactly", by their text; "groupBy() makes a
 /// group of the events that lack a field" (profile).
 pub open spec fn same_keys(a: Event, b: Event, fields: Seq<Text>) -> bool {
-    forall|i: int|
-        0 <= i < fields.len() ==> same(a(#[trigger] fields[i]), b(fields[i]))
+    forall|i: int| 0 <= i < fields.len() ==> same(a(#[trigger] fields[i]), b(fields[i]))
 }
 
 /// Events alike by some fields.
@@ -893,14 +892,12 @@ pub open spec fn key_row(row: Event, e: Event, fields: Seq<Text>) -> bool {
 
 /// The events have no more kinds of key than `limit`.
 pub open spec fn fits(events: Events, fields: Seq<Text>, limit: nat) -> bool {
-    exists|kinds: Seq<Event>|
-        kinds.len() <= limit && #[trigger] all_of_kinds(events, fields, kinds)
+    exists|kinds: Seq<Event>| kinds.len() <= limit && #[trigger] all_of_kinds(events, fields, kinds)
 }
 
 /// Every event's key is that of one of these.
 pub open spec fn all_of_kinds(events: Events, fields: Seq<Text>, kinds: Seq<Event>) -> bool {
-    forall|k: int|
-        0 <= k < events.len() ==> of_a_kind(#[trigger] events[k], fields, kinds)
+    forall|k: int| 0 <= k < events.len() ==> of_a_kind(#[trigger] events[k], fields, kinds)
 }
 
 /// The event's key is that of one of these.
@@ -1054,12 +1051,13 @@ pub open spec fn ranked(
         } else {
             limit
         }
-        &&& forall|i: int| 0 <= i < shown.len() ==> #[trigger] said[i] == weight_of(
-            present,
-            groups,
-            weigh,
-            shown[i],
-        )
+        &&& forall|i: int|
+            0 <= i < shown.len() ==> #[trigger] said[i] == weight_of(
+                present,
+                groups,
+                weigh,
+                shown[i],
+            )
         &&& forall|g: int, i: int|
             0 <= g < groups.len() && !shown.contains(g) && 0 <= i < shown.len() ==> !more(
                 #[trigger] weight_of(present, groups, weigh, g),
@@ -1085,7 +1083,13 @@ pub open spec fn rest_of(present: Events, fields: Seq<Text>, labels: Seq<Event>)
 
 /// The row of `rest`: its label in a field (with several, "no page says which",
 /// `top_rest_key`), and the count of the others.
-pub open spec fn rest_row(row: Event, fields: Seq<Text>, label: Text, name: Text, n: Value) -> bool {
+pub open spec fn rest_row(
+    row: Event,
+    fields: Seq<Text>,
+    label: Text,
+    name: Text,
+    n: Value,
+) -> bool {
     &&& exists|i: int| 0 <= i < fields.len() && there(row(#[trigger] fields[i]))
     &&& forall|f: Text| #[trigger]
         there(row(f)) && f != name ==> fields.contains(f) && row(f) == Value::Str(label)
@@ -1116,17 +1120,16 @@ pub open spec fn top_rows(
         0 <= i < n ==> key_row(#[trigger] labels[i], present[groups[shown[i]][0]], fields)
     &&& after.len() >= n
     &&& forall|i: int|
-        0 <= i < n ==> combined(
-            seq![labels[i], set(nothing(), name, said[i])],
-            #[trigger] after[i],
-        )
+        0 <= i < n ==> combined(seq![labels[i], set(nothing(), name, said[i])], #[trigger] after[i])
     &&& match rest {
         // "Will add an extra row containing the count of all the other values"
         Some(label) if n < groups.len() => {
             &&& after.len() == n + 1
             &&& exists|others: Value|
                 {
-                    &&& exact ==> others == Value::Int(rest_of(present, fields, labels).len() as int)
+                    &&& exact ==> others == Value::Int(
+                        rest_of(present, fields, labels).len() as int,
+                    )
                     &&& #[trigger] rest_row(after[n], fields, label, name, others)
                 }
         },
@@ -1147,8 +1150,8 @@ pub open spec fn top(
     rest: Option<Text>,
     after: Events,
 ) -> bool {
-    exists|groups: Seq<Seq<int>>, shown: Seq<int>, said: Seq<Value>, labels: Seq<Event>|
-        #[trigger] top_rows(
+    exists|groups: Seq<Seq<int>>, shown: Seq<int>, said: Seq<Value>, labels: Seq<Event>| #[trigger]
+        top_rows(
             present_in(before, fields),
             fields,
             limit,
@@ -1295,8 +1298,7 @@ pub open spec fn cell_events(
 
 /// The span reaches into the window of the query.
 pub open spec fn in_window(q: Asked, start: int, width: int) -> bool {
-    start * 1000000 <= q.now && (q.start matches Some(from) ==> (start
-        + width) * 1000000 > from)
+    start * 1000000 <= q.now && (q.start matches Some(from) ==> (start + width) * 1000000 > from)
 }
 
 /// The rows of `bucket()`, one cell for a span and a series: those with events,
@@ -1311,8 +1313,7 @@ pub open spec fn cells_of(
     cells: Seq<(int, Event)>,
 ) -> bool {
     let empties = second(q.env, "cql:empty_bucket"@);
-    &&& forall|c: int|
-        0 <= c < cells.len() ==> ((#[trigger] cells[c]).0 - origin) % width == 0
+    &&& forall|c: int| 0 <= c < cells.len() ==> ((#[trigger] cells[c]).0 - origin) % width == 0
     &&& forall|c: int, d: int|
         0 <= c < d < cells.len() ==> !((#[trigger] cells[c]).0 == (#[trigger] cells[d]).0
             && same_keys(cells[c].1, cells[d].1, fields))
@@ -1326,16 +1327,16 @@ pub open spec fn cells_of(
                 width,
             )
     &&& forall|c: int|
-        0 <= c < cells.len() ==> cell_events(events, #[trigger] cells[c], fields, origin, width).len()
-            > 0 || (empties && in_window(q, cells[c].0, width) && (fields.len() == 0 || of_a_series(
+        0 <= c < cells.len() ==> cell_events(
             events,
-            cells[c].1,
+            #[trigger] cells[c],
             fields,
-        )))
-    &&& empties ==> forall|k: int, l: int, m: int, start: int|
-        #[trigger] between(events, k, l, start, origin, width) && 0 <= m < events.len() ==> exists|
-            c: int,
-        |
+            origin,
+            width,
+        ).len() > 0 || (empties && in_window(q, cells[c].0, width) && (fields.len() == 0
+            || of_a_series(events, cells[c].1, fields)))
+    &&& empties ==> forall|k: int, l: int, m: int, start: int| #[trigger]
+        between(events, k, l, start, origin, width) && 0 <= m < events.len() ==> exists|c: int|
             0 <= c < cells.len() && (#[trigger] cells[c]).0 == start && same_keys(
                 cells[c].1,
                 #[trigger] events[m],
@@ -1421,28 +1422,9 @@ pub open spec fn bucket(
     after: Events,
 ) -> bool {
     ||| exists|k: int| 0 <= k < before.len() && !timed(#[trigger] before[k], "@timestamp"@)
-    ||| exists|
-        origin: int,
-        width: int,
-        kinds: Seq<Event>,
-        kept: Events,
-        cells: Seq<(int, Event)>,
-    |
-        #[trigger] bucketed(
-            q,
-            before,
-            span,
-            zone,
-            fields,
-            of,
-            limit,
-            origin,
-            width,
-            kinds,
-            kept,
-            cells,
-            after,
-        )
+    ||| exists|origin: int, width: int, kinds: Seq<Event>, kept: Events, cells: Seq<(int, Event)>|
+     #[trigger]
+        bucketed(q, before, span, zone, fields, of, limit, origin, width, kinds, kept, cells, after)
 }
 
 /// `timeChart()`: a `bucket()` whose field is `series`: "Each value in the field
@@ -1578,12 +1560,7 @@ pub open spec fn partition(
 
 /// `appendAggregation()`: "preserves the original events and adds the aggregation
 /// output after them" (functions-appendaggregation).
-pub open spec fn append_aggregation(
-    q: Asked,
-    before: Events,
-    of: Function,
-    after: Events,
-) -> bool {
+pub open spec fn append_aggregation(q: Asked, before: Events, of: Function, after: Events) -> bool {
     exists|rows: Events| #[trigger] gives(of, before, rows) && after == before + rows
 }
 
@@ -1612,8 +1589,8 @@ pub open spec fn beside_each(
 
 /// `row` is the event with what the function gives for `events` written on it.
 pub open spec fn beside(e: Event, events: Events, of: Function, row: Event) -> bool {
-    exists|rows: Events|
-        #[trigger] gives(of, events, rows) && rows.len() <= 1 && row == written(e, rows)
+    exists|rows: Events| #[trigger]
+        gives(of, events, rows) && rows.len() <= 1 && row == written(e, rows)
 }
 
 /// Where the events that event `i` sees end: with it, or before it (`current`:
@@ -1666,13 +1643,7 @@ pub open spec fn sliding_window(
 /// The events less than `span` milliseconds before event `i`: one as old as the
 /// span is out, as in the page's example. "The window can contain a maximum of
 /// 10000 events."
-pub open spec fn recent(
-    before: Events,
-    i: int,
-    span: int,
-    field: Text,
-    current: bool,
-) -> Events {
+pub open spec fn recent(before: Events, i: int, span: int, field: Text, current: bool) -> Events {
     last(
         before.take(seen(i, current)).filter(
             |e: Event| millis(before[i], field) - millis(e, field) < span,
@@ -1760,15 +1731,11 @@ pub open spec fn neighbor(
         )
 }
 
-} // verus!
-
 /// Each meaning on a small example: an answer it gives, and one it refuses.
 #[cfg(verus_keep_ghost)]
 mod sane {
     use super::*;
     use opentide_semantics::value::two_to;
-
-    verus! {
 
     /// How the words of the examples read: an `int` as itself, a text as itself.
     pub open spec fn read() -> bool {
@@ -2086,8 +2053,7 @@ mod sane {
         }
         let wrong = seq![int(c, 3)];
         assert(!near_rank(xs, (50, 1), accuracy_default(), Value::Int(3))) by {
-            assert forall|i: int| 0 <= i < xs.len() implies fraction(#[trigger] xs[i]).0 >= 0 by {
-            }
+            assert forall|i: int| 0 <= i < xs.len() implies fraction(#[trigger] xs[i]).0 >= 0 by {}
         }
         assert(!percentile(q, before, n, wanted, accuracy_default(), p, wrong)) by {
             assert(wrong[0](percentile_name(p, wanted[0].0)) == Value::Int(3));
@@ -2116,7 +2082,15 @@ mod sane {
         let after = seq![str(h, x)];
         reveal_with_fuel(Seq::flatten, 3);
         let sep = separator_default();
-        let parts = Seq::new(1, |i: int| if i == 0 { kept[0][i] } else { sep + kept[0][i] });
+        let parts = Seq::new(
+            1,
+            |i: int|
+                if i == 0 {
+                    kept[0][i]
+                } else {
+                    sep + kept[0][i]
+                },
+        );
         assert(parts =~= seq![x]);
         flatten_one(x);
         assert(joined(kept[0], sep) == x);
@@ -2126,9 +2100,10 @@ mod sane {
         }
         let wrong = seq![str(h, y)];
         assert(!collect(q, before, fields, 2000, sep, true, wrong)) by {
-            assert forall|k: Seq<Seq<Text>>| #[trigger] collect_kept(before, fields, 2000, k)
-                && (exists|f: int| 0 <= f < k.len() && (#[trigger] k[f]).len() != 0) implies wrong[0](
-            h) != together(k[0], sep) by {
+            assert forall|k: Seq<Seq<Text>>| #[trigger]
+                collect_kept(before, fields, 2000, k) && (exists|f: int|
+                    0 <= f < k.len() && (#[trigger] k[f]).len() != 0) implies wrong[0](h)
+                != together(k[0], sep) by {
                 assert(collected(before, fields[0], 2000, k[0]));
                 assert forall|i: int| 0 <= i < k[0].len() implies #[trigger] k[0][i] == x by {
                     assert(held(before, h, k[0][i]));
@@ -2137,7 +2112,15 @@ mod sane {
                     assert(k[0][0] == k[0][1]);
                 }
                 assert(k[0] =~= seq![x]);
-                let parts = Seq::new(1, |i: int| if i == 0 { k[0][i] } else { sep + k[0][i] });
+                let parts = Seq::new(
+                    1,
+                    |i: int|
+                        if i == 0 {
+                            k[0][i]
+                        } else {
+                            sep + k[0][i]
+                        },
+                );
                 assert(parts =~= seq![x]);
                 assert(joined(k[0], sep) == x);
             }
@@ -2211,11 +2194,12 @@ mod sane {
         let after = seq![int(u, 20)];
         assert(select_from(q, before, n, include, true, after)) by {
             assert(picks(before[1], n, include, false));
-            assert forall|m: Text| #[trigger] after[0](m) == if include.contains(m) {
-                before[1](m)
-            } else {
-                Value::Missing
-            } by {
+            assert forall|m: Text| #[trigger]
+                after[0](m) == if include.contains(m) {
+                    before[1](m)
+                } else {
+                    Value::Missing
+                } by {
                 assert(include[0] == u);
             }
             assert(selected(q, before, n, include, false, true, after));
@@ -2225,26 +2209,20 @@ mod sane {
         assert(select_from(q, before, n, include, false, least)) by {
             assert(picks(before[0], n, include, false));
             assert(extreme_event(before, n, include, false, false, 0));
-            assert forall|m: Text| #[trigger] least[0](m) == if include.contains(m) {
-                before[0](m)
-            } else {
-                Value::Missing
-            } by {
+            assert forall|m: Text| #[trigger]
+                least[0](m) == if include.contains(m) {
+                    before[0](m)
+                } else {
+                    Value::Missing
+                } by {
                 assert(include[0] == u);
             }
             assert(selected(q, before, n, include, false, false, least));
         }
         let wrong = seq![int(u, 10)];
         assert(!select_from(q, before, n, include, true, wrong)) by {
-            assert forall|narrow: bool| !#[trigger] selected(
-                q,
-                before,
-                n,
-                include,
-                narrow,
-                true,
-                wrong,
-            ) by {
+            assert forall|narrow: bool|
+                !#[trigger] selected(q, before, n, include, narrow, true, wrong) by {
                 assert(picks(before[1], n, include, narrow)) by {
                     assert(include[0] == u);
                 }
@@ -2259,7 +2237,8 @@ mod sane {
                 if selected(q, before, n, include, narrow, true, wrong) {
                     let i = choose|i: int| #[trigger]
                         extreme_event(before, n, include, narrow, true, i) && forall|m: Text|
-                            #[trigger] wrong[0](m) == if include.contains(m) {
+                         #[trigger]
+                            wrong[0](m) == if include.contains(m) {
                                 before[i](m)
                             } else {
                                 Value::Missing
@@ -2427,8 +2406,9 @@ mod sane {
         let row = set(array_one(name, x), nth(name, 1), Value::Str(y));
         elements_apart(name, 0, 1);
         assert(array_shows(row, name, elements)) by {
-            assert forall|i: int| 0 <= i < elements.len() implies row(#[trigger] nth(name, i as nat))
-                == elements[i] by {
+            assert forall|i: int| 0 <= i < elements.len() implies row(
+                #[trigger] nth(name, i as nat),
+            ) == elements[i] by {
                 assert(i == 0 || i == 1);
             }
             assert forall|n: Text| #[trigger] there(row(n)) implies exists|i: int|
@@ -2551,8 +2531,7 @@ mod sane {
         let before = seq![array_one(v, x), nothing()];
         one_element(v, x);
         ends_once(nothing(), v, 0);
-        let of: Function = |events: Events, rows: Events|
-            rows == seq![int(c, events.len() as int)];
+        let of: Function = |events: Events, rows: Events| rows == seq![int(c, events.len() as int)];
         let first = elements_of(before[0], v, var);
         let second_ = elements_of(before[1], v, var);
         let all = before.map_values(|e: Event| elements_of(e, v, var));
@@ -2574,8 +2553,7 @@ mod sane {
         let before = seq![array_one(v, var), array_two(v, var, var)];
         one_element(v, var);
         two_elements(v, var, var);
-        let of: Function = |events: Events, rows: Events|
-            rows == seq![int(c, events.len() as int)];
+        let of: Function = |events: Events, rows: Events| rows == seq![int(c, events.len() as int)];
         reveal_with_fuel(Seq::filter, 3);
         assert(before.drop_last() =~= seq![before[0]]);
         assert(seq![before[0]].drop_last() =~= Seq::<Event>::empty());
@@ -2610,8 +2588,9 @@ mod sane {
         );
         assert(shown =~= elements);
         assert(array_shows(row, name, elements)) by {
-            assert forall|i: int| 0 <= i < elements.len() implies row(#[trigger] nth(name, i as nat))
-                == elements[i] by {
+            assert forall|i: int| 0 <= i < elements.len() implies row(
+                #[trigger] nth(name, i as nat),
+            ) == elements[i] by {
                 assert(i == 0 || i == 1);
             }
             assert forall|n: Text| #[trigger] there(row(n)) implies exists|i: int|
@@ -2674,8 +2653,7 @@ mod sane {
     {
         let before = seq![str(u, a), nothing()];
         let fields = seq![u];
-        let of: Function = |events: Events, rows: Events|
-            rows == seq![int(c, events.len() as int)];
+        let of: Function = |events: Events, rows: Events| rows == seq![int(c, events.len() as int)];
         let groups = seq![seq![0int], seq![1int]];
         let labels = seq![str(u, a), nothing()];
         assert(fields[0] == u);
@@ -2695,7 +2673,10 @@ mod sane {
             assert(all_of_kinds(before, fields, kinds));
         }
         assert(complete(before, groups)) by {
-            assert forall|k: int| 0 <= k < before.len() implies #[trigger] in_a_group(groups, k) by {
+            assert forall|k: int| 0 <= k < before.len() implies #[trigger] in_a_group(
+                groups,
+                k,
+            ) by {
                 assert(groups[k][0] == k);
                 assert(groups[k].contains(k));
             }
@@ -2749,8 +2730,8 @@ mod sane {
         // never one group for both
         let wrong = seq![set(str(u, a), c, Value::Int(2))];
         assert(!group_by(q, before, fields, of, 20000, wrong)) by {
-            assert forall|gs: Seq<Seq<int>>, ls: Seq<Event>|
-                #[trigger] grouped(before, fields, 20000, gs, ls) && per_group(
+            assert forall|gs: Seq<Seq<int>>, ls: Seq<Event>| #[trigger]
+                grouped(before, fields, 20000, gs, ls) && per_group(
                     gs.map_values(|s: Seq<int>| at_places(before, s)),
                     ls,
                     of,
@@ -2810,9 +2791,8 @@ mod sane {
         // never a row for each
         let wrong = seq![int(a, 1), int(b, 2)];
         assert(!stats(q, before, of, wrong)) by {
-            assert forall|r: Seq<Events>, c: Seq<Seq<int>>|
-                #[trigger] answered(before, of, r) && #[trigger] product(r, c, wrong) implies false
-                by {
+            assert forall|r: Seq<Events>, c: Seq<Seq<int>>| #[trigger]
+                answered(before, of, r) && #[trigger] product(r, c, wrong) implies false by {
                 assert(gives(of[0], before, r[0]));
                 assert(gives(of[1], before, r[1]));
                 assert(filled(r[0]).len() == 1 && filled(r[1]).len() == 1);
@@ -2865,7 +2845,10 @@ mod sane {
         let groups = seq![seq![0int, 1int], seq![2int]];
         assert(grouping(before, by_fields(fields), groups));
         assert(complete(before, groups)) by {
-            assert forall|k: int| 0 <= k < before.len() implies #[trigger] in_a_group(groups, k) by {
+            assert forall|k: int| 0 <= k < before.len() implies #[trigger] in_a_group(
+                groups,
+                k,
+            ) by {
                 if k < 2 {
                     assert(groups[0][k] == k);
                     assert(groups[0].contains(k));
@@ -3012,8 +2995,7 @@ mod sane {
         let time = "@timestamp"@;
         let before = seq![at_time(1), at_time(2), at_time(11)];
         let fields = Seq::<Text>::empty();
-        let of: Function = |events: Events, rows: Events|
-            rows == seq![int(c, events.len() as int)];
+        let of: Function = |events: Events, rows: Events| rows == seq![int(c, events.len() as int)];
         assert forall|k: int| 0 <= k < before.len() implies timed(#[trigger] before[k], time) by {}
         let kinds = seq![before[0]];
         assert forall|e: Event| of_a_kind(e, fields, kinds) by {
@@ -3087,14 +3069,29 @@ mod sane {
         assert(parts.flatten() =~= rows);
         assert(per_group(inputs, labels, of, rows));
         assert(origin_allowed(Some(0), 10, 0));
-        assert(bucketed(q, before, Some(10), Some(0), fields, of, 10, 0, 10, kinds, before, cells, rows));
+        assert(bucketed(
+            q,
+            before,
+            Some(10),
+            Some(0),
+            fields,
+            of,
+            10,
+            0,
+            10,
+            kinds,
+            before,
+            cells,
+            rows,
+        ));
         assert(bucket(q, before, Some(10), Some(0), fields, of, 10, rows));
         assert(time_chart(q, before, None, Some(10), Some(0), of, 10, rows));
         // never one span for all three
         let wrong = seq![set(int("_bucket"@, 0), c, Value::Int(3))];
         assert(!bucket(q, before, Some(10), Some(0), fields, of, 10, wrong)) by {
             assert forall|o: int, w: int, ks: Seq<Event>, kept: Events, cs: Seq<(int, Event)>|
-                #[trigger] bucketed(
+             #[trigger]
+                bucketed(
                     q,
                     before,
                     Some(10),
@@ -3167,7 +3164,10 @@ mod sane {
         let groups = seq![seq![0int], seq![1int]];
         assert(grouping(before, by_fields(fields), groups));
         assert(complete(before, groups)) by {
-            assert forall|k: int| 0 <= k < before.len() implies #[trigger] in_a_group(groups, k) by {
+            assert forall|k: int| 0 <= k < before.len() implies #[trigger] in_a_group(
+                groups,
+                k,
+            ) by {
                 assert(groups[k][0] == k);
                 assert(groups[k].contains(k));
             }
@@ -3193,8 +3193,8 @@ mod sane {
             assert(links(before, m, p, weigh, groups, after));
         }
         assert(!sankey(q, before, m, p, weigh, seq![row0])) by {
-            assert forall|gs: Seq<Seq<int>>| !#[trigger]
-                links(before, m, p, weigh, gs, seq![row0]) by {
+            assert forall|gs: Seq<Seq<int>>|
+                !#[trigger] links(before, m, p, weigh, gs, seq![row0]) by {
                 if links(before, m, p, weigh, gs, seq![row0]) {
                     assert(in_a_group(gs, 0));
                     assert(in_a_group(gs, 1));
@@ -3223,7 +3223,10 @@ mod sane {
         assert(millis(before[0], time) == 0 && millis(before[1], time) == 5);
         assert(millis(before[2], time) == 11);
         assert(by_time(before, time)) by {
-            assert forall|k: int| 0 <= k < before.len() implies timed(#[trigger] before[k], time) by {}
+            assert forall|k: int| 0 <= k < before.len() implies timed(
+                #[trigger] before[k],
+                time,
+            ) by {}
         }
         let cut = long_pause(before, 5);
         assert forall|k: int| 0 < k < before.len() implies (#[trigger] cut(k) <==> k == 2) by {
@@ -3365,9 +3368,8 @@ mod sane {
         let of = counting(c);
         let ends = seq![0int, at, before.len() as int];
         assert(cuts(before.len(), cut, ends)) by {
-            assert forall|k: int| 0 < k < before.len() implies (#[trigger] ends.contains(k) <==> cut(
-                k,
-            )) by {
+            assert forall|k: int| 0 < k < before.len() implies (#[trigger] ends.contains(k)
+                <==> cut(k)) by {
                 if k == at {
                     assert(ends[1] == k);
                 }
@@ -3391,11 +3393,9 @@ mod sane {
     }
 
     /// `appendAggregation()` keeps the events and adds the function's rows.
-    proof fn example_append_aggregation(q: Asked, c: Text)
-    {
+    proof fn example_append_aggregation(q: Asked, c: Text) {
         let before = seq![nothing(), nothing()];
-        let of: Function = |events: Events, rows: Events|
-            rows == seq![int(c, events.len() as int)];
+        let of: Function = |events: Events, rows: Events| rows == seq![int(c, events.len() as int)];
         let after = seq![nothing(), nothing(), int(c, 2)];
         assert(gives(of, before, seq![int(c, 2)]));
         assert(before + seq![int(c, 2)] =~= after);
@@ -3413,8 +3413,7 @@ mod sane {
         let time = "@timestamp"@;
         let before = seq![at_time(1000), at_time(2000), at_time(5000)];
         // a function that says how many events it sees
-        let of: Function = |events: Events, rows: Events|
-            rows == seq![int(s, events.len() as int)];
+        let of: Function = |events: Events, rows: Events| rows == seq![int(s, events.len() as int)];
         let row = |i: int, n: int| set(before[i], s, Value::Int(n));
         assert forall|i: int, events: Events| 0 <= i < 3 implies #[trigger] beside(
             before[i],
@@ -3460,11 +3459,19 @@ mod sane {
         assert(millis(before[0], time) == 1000 && millis(before[1], time) == 2000);
         assert(millis(before[2], time) == 5000);
         assert(by_time(before, time)) by {
-            assert forall|k: int| 0 <= k < before.len() implies timed(#[trigger] before[k], time) by {}
+            assert forall|k: int| 0 <= k < before.len() implies timed(
+                #[trigger] before[k],
+                time,
+            ) by {}
         }
         reveal_with_fuel(Seq::filter, 4);
-        assert forall|i: int| 0 <= i < 3 implies #[trigger] recent(before, i, 3000, time, true).len()
-            == if i < 2 {
+        assert forall|i: int| 0 <= i < 3 implies #[trigger] recent(
+            before,
+            i,
+            3000,
+            time,
+            true,
+        ).len() == if i < 2 {
             i + 1
         } else {
             1
@@ -3560,5 +3567,6 @@ mod sane {
         }
     }
 
-    } // verus!
 }
+
+} // verus!

@@ -31,9 +31,9 @@ use crate::told::first_in;
 #[cfg(verus_keep_ghost)]
 use crate::told::plans::{Ground, Names, ground, has_plans, lemma_table_of, table_of};
 #[cfg(verus_keep_ghost)]
-use crate::told::rows::{
-    directions, is_sorted, lemma_filter_on, lemma_keep_sorted_on, lemma_map_on, set_on, stands, within,
-};
+use crate::told::rows::{directions, is_sorted, set_on, stands, within};
+#[cfg(verus_keep_ghost)]
+use crate::told::rows::{lemma_filter_on, lemma_keep_sorted_on, lemma_map_on};
 #[cfg(verus_keep_ghost)]
 use crate::told::{gives, kept, tells};
 
@@ -87,7 +87,8 @@ pub open spec fn alike(a: Event, b: Event) -> bool {
 
 /// The same of some events, one by one.
 pub open spec fn all_alike(a: Events, b: Events) -> bool {
-    a.len() == b.len() && forall|i: int| 0 <= i < a.len() ==> alike(#[trigger] a[i], #[trigger] b[i])
+    a.len() == b.len() && forall|i: int|
+        0 <= i < a.len() ==> alike(#[trigger] a[i], #[trigger] b[i])
 }
 
 /// Whether a value is one that a field or an array of LogScale's may be: "a field
@@ -314,12 +315,7 @@ pub proof fn lemma_keep_flows(
                 values,
             ),
     ensures
-        flows(
-            j,
-            names,
-            Shape { by, ..s },
-            behind(may, firsts(is, n)),
-        ),
+        flows(j, names, Shape { by, ..s }, behind(may, firsts(is, n))),
 {
     let stage = firsts(is, n);
     let t = Shape { by, ..s };
@@ -461,16 +457,11 @@ proof fn lemma_kept_sits(
         }
     }
     let m = out.len();
-    assert forall|k: int| 0 <= k < m implies p(#[trigger] places[k]) && out[k]
-        == rows[places[k]] && few[k] == all[places[k]] by {
+    assert forall|k: int| 0 <= k < m implies p(#[trigger] places[k]) && out[k] == rows[places[k]]
+        && few[k] == all[places[k]] by {
         assert(places.contains(places[k]));
     }
-    assert forall|i: int| 0 <= i < m implies sound(
-        g,
-        s.query,
-        s.cols,
-        (#[trigger] out[i]).row,
-    ) by {
+    assert forall|i: int| 0 <= i < m implies sound(g, s.query, s.cols, (#[trigger] out[i]).row) by {
         assert(out[i] == rows[places[i]]);
     }
     let was = choose|order: Seq<int>| #[trigger] in_turn(g, s.by, rows, order);
@@ -679,12 +670,7 @@ pub proof fn lemma_map_flows(
                 values,
             ),
     ensures
-        flows(
-            j,
-            names,
-            t,
-            behind(may, each_by(does)),
-        ),
+        flows(j, names, t, behind(may, each_by(does))),
 {
     let stage = each_by(does);
     let last = |g: Ground, rows: Table| sits(g, t, behind(may, stage), rows);
@@ -747,7 +733,8 @@ pub proof fn lemma_map_flows(
                 assert(may(g, before));
                 let made = Seq::new(
                     before.len(),
-                    |i: int| choose|e: Event| #[trigger] does(g, before[i], e) && alike(e, after[i]),
+                    |i: int|
+                        choose|e: Event| #[trigger] does(g, before[i], e) && alike(e, after[i]),
                 );
                 assert forall|i: int| 0 <= i < before.len() implies does(
                     g,

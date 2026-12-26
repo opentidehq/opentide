@@ -2048,395 +2048,395 @@ pub proof fn lemma_time_points(first: int, last: int, step: int)
     }
 }
 
-} // verus!
 #[cfg(verus_keep_ghost)]
 mod sane {
     use super::*;
 
-    verus! {
-
-/// A row of one column.
-spec fn row_of(name: Text, v: Value) -> Tuple {
-    Tuple { row: seq![(name, v)], behind: Set::empty() }
-}
-
-/// Whether a row has this column and no other.
-spec fn is_one_column(row: Record, name: Text) -> bool {
-    row.len() == 1 && row[0].0 == name
-}
-
-/// What the only column of a row holds, as its key.
-spec fn first_value() -> spec_fn(Record) -> Seq<Value> {
-    |row: Record| seq![row[0].1]
-}
-
-spec fn yes() -> Value {
-    Value::Bool(true)
-}
-
-spec fn no() -> Value {
-    Value::Bool(false)
-}
-
-/// Two of these keys are one exactly when their values are.
-proof fn lemma_told_apart()
-    ensures
-        as_keys(seq![yes()]) != as_keys(seq![no()]),
-        as_keys(seq![yes()]) != as_keys(seq![Value::Missing]),
-        as_keys(seq![no()]) != as_keys(seq![Value::Missing]),
-        !lacks_key(seq![yes()]),
-        !lacks_key(seq![no()]),
-        lacks_key(seq![Value::Missing]),
-{
-    assert(as_keys(seq![yes()])[0] == key(yes()));
-    assert(as_keys(seq![no()])[0] == key(no()));
-    assert(as_keys(seq![Value::Missing])[0] == key(Value::Missing));
-    assert(one(seq![Value::Missing][0]) is Missing);
-}
-
-/// Left rows `yes`, `no` and missing, beside right rows `yes` and missing: what
-/// each `missing` option gives of a `semi` and an `anti` join.
-proof fn exists_answers(name: Text) {
-    lemma_told_apart();
-    let (x, y, z) = (row_of(name, yes()), row_of(name, no()), row_of(name, Value::Missing));
-    let (a, b) = (seq![x, y, z], seq![x, z]);
-    let of = first_value();
-    assert(of(x.row) == seq![yes()] && of(y.row) == seq![no()] && of(z.row) == seq![
-        Value::Missing,
-    ]);
-    assert(of(b[0].row) == seq![yes()] && of(b[1].row) == seq![Value::Missing]);
-    let (drop, same, alone) = (MissingKey::Drop, MissingKey::Same, MissingKey::Alone);
-    assert(has_pair(drop, of(x.row), b, of) && has_pair(same, of(x.row), b, of));
-    assert(has_pair(alone, of(x.row), b, of));
-    assert(!has_pair(drop, of(y.row), b, of) && !has_pair(same, of(y.row), b, of));
-    assert(!has_pair(alone, of(y.row), b, of));
-    assert(has_pair(same, of(z.row), b, of)) by {
-        assert(is_pair(same, of(z.row), of(b[1].row)));
+    /// A row of one column.
+    spec fn row_of(name: Text, v: Value) -> Tuple {
+        Tuple { row: seq![(name, v)], behind: Set::empty() }
     }
-    assert(!has_pair(drop, of(z.row), b, of) && !has_pair(alone, of(z.row), b, of));
-    reveal_with_fuel(Seq::filter, 4);
-    assert(a.drop_last() =~= seq![x, y]);
-    assert(a.drop_last().drop_last() =~= seq![x]);
-    assert(a.drop_last().drop_last().drop_last() =~= Seq::<Tuple>::empty());
-    assert(with_pair(drop, a, b, of, of) =~= seq![x]);
-    assert(with_pair(same, a, b, of, of) =~= seq![x, z]);
-    assert(without_pair(drop, a, b, of, of) =~= seq![y]);
-    assert(without_pair(same, a, b, of, of) =~= seq![y]);
-    assert(without_pair(alone, a, b, of, of) =~= seq![y, z]);
-    // Refused: `drop` keeps no row without a key.
-    assert(without_pair(drop, a, b, of, of) != seq![y, z]) by {
-        assert(seq![y, z].len() == 2);
+
+    /// Whether a row has this column and no other.
+    spec fn is_one_column(row: Record, name: Text) -> bool {
+        row.len() == 1 && row[0].0 == name
     }
-}
 
-/// An `anti` join of those tables gives the second row alone, not all of them.
-proof fn anti_answers(w: World, p: means::Plan, at: Scope, name: Text)
-    requires
-        p matches means::Plan::Join { kind, left, right, on, missing, list, condition, .. } && {
-            &&& kind is Anti
-            &&& condition is None
-            &&& list == means::Choice::Set(ListKey::Whole)
-            &&& missing == Some(means::Choice::Set(MissingKey::Drop))
-            &&& on.len() == 1
-            &&& forall|here: Scope|
-                within(here, at) && is_one_column(here.row, name) ==> #[trigger] gives(
-                    w,
-                    on[0].0,
-                    here,
-                    here.row[0].1,
-                )
-            &&& forall|here: Scope|
-                within(here, at) && is_one_column(here.row, name) ==> #[trigger] gives(
-                    w,
-                    on[0].1,
-                    here,
-                    here.row[0].1,
-                )
-            &&& table(w, *left, at.part(0)) == Ok::<Table, Stop>(
-                seq![row_of(name, yes()), row_of(name, no())],
-            )
-            &&& table(w, *right, at.part(1)) == Ok::<Table, Stop>(seq![row_of(name, yes())])
-        },
-    ensures
-        table(w, p, at) == Ok::<Table, Stop>(seq![row_of(name, no())]),
-        table(w, p, at) != Ok::<Table, Stop>(seq![row_of(name, yes()), row_of(name, no())]),
-{
-    lemma_told_apart();
-    let (x, y) = (row_of(name, yes()), row_of(name, no()));
-    let of = first_value();
-    let one_column = |row: Record| is_one_column(row, name);
-    let m = MissingKey::Drop;
-    lemma_join_exists(w, p, at, m, of, of, one_column, one_column);
-    let (a, b) = (seq![x, y], seq![x]);
-    assert(of(b[0].row) == seq![yes()]);
-    assert(has_pair(m, of(x.row), b, of));
-    assert(of(y.row) == seq![no()]);
-    assert(!has_pair(m, of(y.row), b, of));
-    reveal_with_fuel(Seq::filter, 3);
-    assert(a.drop_last() =~= seq![x]);
-    assert(a.drop_last().drop_last() =~= Seq::<Tuple>::empty());
-    assert(without_pair(m, a, b, of, of) =~= seq![y]);
-    assert(seq![x, y].len() == 2);
-}
+    /// What the only column of a row holds, as its key.
+    spec fn first_value() -> spec_fn(Record) -> Seq<Value> {
+        |row: Record| seq![row[0].1]
+    }
 
-/// A `left` join of two rows with one: the pair, then the row without one.
-proof fn pair_answers(w: World, p: means::Plan, at: Scope, name: Text)
-    requires
-        p matches means::Plan::Join {
-            kind,
-            left,
-            right,
-            on,
-            missing,
-            list,
-            condition,
-            names,
-            clash,
-        } && {
-            &&& kind is Left
-            &&& condition is None
-            &&& names == Map::<Text, Text>::empty()
-            &&& clash == means::Choice::Set(Clash::Right)
-            &&& list == means::Choice::Set(ListKey::Whole)
-            &&& missing == Some(means::Choice::Set(MissingKey::Alone))
-            &&& on.len() == 1
-            &&& forall|here: Scope|
-                within(here, at) && is_one_column(here.row, name) ==> #[trigger] gives(
-                    w,
-                    on[0].0,
-                    here,
-                    here.row[0].1,
-                )
-            &&& forall|here: Scope|
-                within(here, at) && is_one_column(here.row, name) ==> #[trigger] gives(
-                    w,
-                    on[0].1,
-                    here,
-                    here.row[0].1,
-                )
-            &&& table(w, *left, at.part(0)) == Ok::<Table, Stop>(
-                seq![row_of(name, yes()), row_of(name, no())],
-            )
-            &&& table(w, *right, at.part(1)) == Ok::<Table, Stop>(seq![row_of(name, yes())])
-        },
-    ensures
-        table(w, p, at) matches Ok(out) && out.len() == 2 && value_at(out[0].row, name) == yes()
-            && out[1] == row_of(name, no()),
-        table(w, p, at) != Ok::<Table, Stop>(seq![row_of(name, yes())]),
-{
-    lemma_told_apart();
-    let (x, y) = (row_of(name, yes()), row_of(name, no()));
-    let of = first_value();
-    let one_column = |row: Record| is_one_column(row, name);
-    let m = MissingKey::Alone;
-    lemma_join_pairs(w, p, at, m, of, of, one_column, one_column);
-    let (a, b) = (seq![x, y], seq![x]);
-    assert(of(x.row) == seq![yes()] && of(y.row) == seq![no()] && of(b[0].row) == seq![yes()]);
-    reveal_with_fuel(Seq::filter, 3);
-    assert(a.drop_last() =~= seq![x]);
-    assert(a.drop_last().drop_last() =~= Seq::<Tuple>::empty());
-    assert(b.drop_last() =~= Seq::<Tuple>::empty());
-    assert(has_pair(m, of(x.row), b, of));
-    assert(!has_pair(m, of(y.row), b, of));
-    assert(without_pair(m, a, b, of, of) =~= seq![y]);
-    let first = pairs_for(m, x, b, of, of, Clash::Right);
-    let second = pairs_for(m, y, b, of, of, Clash::Right);
-    assert(first =~= seq![
-        Tuple { row: paired(x.row, x.row, Clash::Right), behind: x.behind.union(x.behind) },
-    ]);
-    assert(second =~= Seq::<Tuple>::empty());
-    let each_left = Seq::new(a.len(), |i: int| pairs_for(m, a[i], b, of, of, Clash::Right));
-    assert(each_left =~= seq![first, second]);
-    reveal_with_fuel(Seq::flatten, 3);
-    assert(seq![first, second].drop_first() =~= seq![second]);
-    assert(seq![second].drop_first() =~= Seq::<Table>::empty());
-    assert(pairs_of(m, a, b, of, of, Clash::Right) =~= first);
-    lemma_pair_columns(x.row, x.row, Clash::Right, name);
-    reveal_with_fuel(opentide_semantics::value::place, 2);
-    assert(value_at(x.row, name) == yes());
-}
+    spec fn yes() -> Value {
+        Value::Bool(true)
+    }
 
-/// Where both rows have a column, `clash` says whose value stays; a missing value
-/// gives way.
-proof fn column_answers(name: Text) {
-    reveal_with_fuel(opentide_semantics::value::place, 2);
-    let (left, right) = (row_of(name, yes()).row, row_of(name, no()).row);
-    let none = row_of(name, Value::Missing).row;
-    assert(value_at(left, name) == yes() && value_at(right, name) == no());
-    assert(value_at(none, name) == Value::Missing);
-    lemma_pair_columns(left, right, Clash::Right, name);
-    lemma_pair_columns(left, right, Clash::Left, name);
-    lemma_pair_columns(left, none, Clash::Right, name);
-    assert(value_at(paired(left, right, Clash::Right), name) == no());
-    assert(value_at(paired(left, right, Clash::Left), name) == yes());
-    assert(value_at(paired(left, none, Clash::Right), name) == yes());
-    // Refused: the left value does not stay where the right one wins.
-    assert(value_at(paired(left, right, Clash::Right), name) != yes());
-}
+    spec fn no() -> Value {
+        Value::Bool(false)
+    }
 
-/// An `apply` whose plan finds nothing gives its input under `optional`, and
-/// nothing without it.
-proof fn apply_answers(w: World, p: means::Plan, at: Scope, name: Text)
-    requires
-        p matches means::Plan::Apply { input, params, plan, max, .. } && {
-            &&& max is None
-            &&& params.len() == 0
-            &&& table(w, *input, at.part(0)) == Ok::<Table, Stop>(seq![row_of(name, yes())])
-            &&& forall|here: Scope| #[trigger]
-                table(w, *plan, here) == Ok::<Table, Stop>(Seq::empty())
-        },
-    ensures
-        p->Apply_left ==> table(w, p, at) == Ok::<Table, Stop>(seq![row_of(name, yes())]),
-        !p->Apply_left ==> table(w, p, at) == Ok::<Table, Stop>(Seq::empty()),
-        p->Apply_left ==> table(w, p, at) != Ok::<Table, Stop>(Seq::empty()),
-{
-    let x = row_of(name, yes());
-    let values = |row: Record| Seq::<Value>::empty();
-    let good = |row: Record| true;
-    let inner = |given: Record| Seq::<Tuple>::empty();
-    lemma_apply_known(w, p, at, values, good, inner);
-    if let means::Plan::Apply { params, left, .. } = p {
-        let rows = seq![x];
-        let out = Seq::new(
-            rows.len(),
-            |i: int| laid(rows[i], inner(passed_in(params, values(rows[i].row))), left),
-        );
-        let only = laid(x, Seq::empty(), left);
-        assert(out =~= seq![only]);
-        seq![only].lemma_flatten_one_element();
-        if left {
-            assert(only == seq![x]);
-            assert(seq![x].len() == 1);
-        } else {
-            assert(only =~= Seq::<Tuple>::empty());
+    /// Two of these keys are one exactly when their values are.
+    proof fn lemma_told_apart()
+        ensures
+            as_keys(seq![yes()]) != as_keys(seq![no()]),
+            as_keys(seq![yes()]) != as_keys(seq![Value::Missing]),
+            as_keys(seq![no()]) != as_keys(seq![Value::Missing]),
+            !lacks_key(seq![yes()]),
+            !lacks_key(seq![no()]),
+            lacks_key(seq![Value::Missing]),
+    {
+        assert(as_keys(seq![yes()])[0] == key(yes()));
+        assert(as_keys(seq![no()])[0] == key(no()));
+        assert(as_keys(seq![Value::Missing])[0] == key(Value::Missing));
+        assert(one(seq![Value::Missing][0]) is Missing);
+    }
+
+    /// Left rows `yes`, `no` and missing, beside right rows `yes` and missing: what
+    /// each `missing` option gives of a `semi` and an `anti` join.
+    proof fn exists_answers(name: Text) {
+        lemma_told_apart();
+        let (x, y, z) = (row_of(name, yes()), row_of(name, no()), row_of(name, Value::Missing));
+        let (a, b) = (seq![x, y, z], seq![x, z]);
+        let of = first_value();
+        assert(of(x.row) == seq![yes()] && of(y.row) == seq![no()] && of(z.row) == seq![
+            Value::Missing,
+        ]);
+        assert(of(b[0].row) == seq![yes()] && of(b[1].row) == seq![Value::Missing]);
+        let (drop, same, alone) = (MissingKey::Drop, MissingKey::Same, MissingKey::Alone);
+        assert(has_pair(drop, of(x.row), b, of) && has_pair(same, of(x.row), b, of));
+        assert(has_pair(alone, of(x.row), b, of));
+        assert(!has_pair(drop, of(y.row), b, of) && !has_pair(same, of(y.row), b, of));
+        assert(!has_pair(alone, of(y.row), b, of));
+        assert(has_pair(same, of(z.row), b, of)) by {
+            assert(is_pair(same, of(z.row), of(b[1].row)));
+        }
+        assert(!has_pair(drop, of(z.row), b, of) && !has_pair(alone, of(z.row), b, of));
+        reveal_with_fuel(Seq::filter, 4);
+        assert(a.drop_last() =~= seq![x, y]);
+        assert(a.drop_last().drop_last() =~= seq![x]);
+        assert(a.drop_last().drop_last().drop_last() =~= Seq::<Tuple>::empty());
+        assert(with_pair(drop, a, b, of, of) =~= seq![x]);
+        assert(with_pair(same, a, b, of, of) =~= seq![x, z]);
+        assert(without_pair(drop, a, b, of, of) =~= seq![y]);
+        assert(without_pair(same, a, b, of, of) =~= seq![y]);
+        assert(without_pair(alone, a, b, of, of) =~= seq![y, z]);
+        // Refused: `drop` keeps no row without a key.
+        assert(without_pair(drop, a, b, of, of) != seq![y, z]) by {
+            assert(seq![y, z].len() == 2);
         }
     }
-}
 
-/// A run that stops its row leaves that row out.
-proof fn stopped_run_answers(w: World, p: means::Plan, at: Scope, name: Text)
-    requires
-        p matches means::Plan::Apply { input, params, plan, max, .. } && {
-            &&& max is None
-            &&& params.len() == 0
-            &&& table(w, *input, at.part(0)) == Ok::<Table, Stop>(seq![row_of(name, yes())])
-            &&& forall|here: Scope| #[trigger]
-                table(w, *plan, here) == Err::<Table, Stop>(Stop::Row)
-        },
-    ensures
-        table(w, p, at) == Ok::<Table, Stop>(Seq::empty()),
-        table(w, p, at) != Ok::<Table, Stop>(seq![row_of(name, yes())]),
-{
-    let values = |row: Record| Seq::<Value>::empty();
-    let good = |row: Record| true;
-    lemma_apply_runs(w, p, at, values, good);
-    if let means::Plan::Apply { params, plan, left, .. } = p {
-        let rows = seq![row_of(name, yes())];
-        let f = |i: int|
-            run_gives(w, *plan, at, i, rows[i], passed_in(params, values(rows[i].row)), left);
-        assert(f(0) == Err::<Table, Stop>(Stop::Row));
-        reveal_with_fuel(each_row, 2);
-        assert(each_row(1, f) == Ok::<Table, Stop>(Seq::empty()));
-        assert(seq![row_of(name, yes())].len() == 1);
-    }
-}
-
-/// Two rows with one key are one combination; an empty input with no keys has one
-/// only under `row`.
-proof fn combination_answers(name: Text) {
-    let x = row_of(name, yes());
-    let rows = seq![x, x];
-    let names = seq![name];
-    lemma_filled_for(rows, names, None);
-    let all = filled_for(rows, names, None);
-    let of = combination(x.row, names);
-    assert(rows[0] == x);
-    assert(is_among(all, of));
-    if all.len() > 1 {
-        assert(is_of_a_row(rows, names, all[0]) && is_of_a_row(rows, names, all[1]));
-        assert(all[0] == of && all[1] == of);
-        assert(as_keys(all[0]) != as_keys(all[1]));
-    }
-    assert(all.len() == 1);
-    let none = Table::empty();
-    assert(filled_for(none, Seq::empty(), Some(OnEmpty::Row)).len() == 1);
-    assert(filled_for(none, Seq::empty(), Some(OnEmpty::None)).len() == 0);
-}
-
-/// A `fill` of a row at 0 over the points 0 and 10: the row, and one for 10, none
-/// for 0.
-proof fn fill_answers(w: World, p: means::Plan, at: Scope, axis: Text)
-    requires
-        p matches means::Plan::Fill { input, keys, axis: of, from, to, step, set, .. } && {
-            &&& keys.len() == 0
-            &&& of == axis
-            &&& set.len() == 0
-            &&& step == means::Choice::Set(Value::Duration(10))
-            &&& forall|here: Scope| #[trigger] gives(w, from, here, Value::Time(0))
-            &&& forall|here: Scope| #[trigger] gives(w, to, here, Value::Time(20))
-            &&& table(w, *input, at.part(0)) == Ok::<Table, Stop>(
-                seq![row_of(axis, Value::Time(0))],
-            )
-        },
-    ensures
-        table(w, p, at) matches Ok(out) && out.len() == 2 && value_at(out[1].row, axis)
-            == Value::Time(10),
-        table(w, p, at) != Ok::<Table, Stop>(seq![row_of(axis, Value::Time(0))]),
-{
-    let x = row_of(axis, Value::Time(0));
-    let values = |row: Record| Seq::<Value>::empty();
-    lemma_fill_adds(w, p, at, Value::Time(0), Value::Time(20), values);
-    if let means::Plan::Fill { keys, set, on_empty, .. } = p {
-        let rows = seq![x];
-        let (zero, ten) = (Value::Time(0), Value::Time(10));
-        lemma_time_points(0, 20, 10);
-        let grid = points(zero, Value::Time(20), Value::Duration(10));
-        assert(0int + 0int * 10int < 20 && 0int + 1int * 10int < 20 && !(0int + 2int * 10int < 20));
-        assert(1 < grid.len());
-        assert(!(2 < grid.len()));
-        assert(grid[0] == Value::Time(0int + 0int * 10int));
-        assert(grid[1] == Value::Time(0int + 1int * 10int));
-        assert(grid =~= seq![zero, ten]);
-        let columns = set.map_values(|s: (Text, means::Term)| s.0);
-        let none = Seq::<Value>::empty();
-        assert(keys =~= Seq::<Text>::empty());
-        assert(filled_for(rows, keys, None) == seq![none]);
-        assert(filled_for(rows, keys, taken_if(w.env, on_empty)) == seq![none]);
-        reveal_with_fuel(opentide_semantics::value::place, 2);
-        assert(value_at(x.row, axis) == zero);
-        assert(combination(x.row, keys) =~= none);
-        assert(has_point(rows, keys, none, axis, zero)) by {
-            assert(rows[0] == x);
-        }
-        assert(!has_point(rows, keys, none, axis, ten)) by {
-            assert(key(zero) != key(ten));
-        }
-        let stays = |point: Value| !has_point(rows, keys, none, axis, point);
+    /// An `anti` join of those tables gives the second row alone, not all of them.
+    proof fn anti_answers(w: World, p: means::Plan, at: Scope, name: Text)
+        requires
+            p matches means::Plan::Join { kind, left, right, on, missing, list, condition, .. } && {
+                &&& kind is Anti
+                &&& condition is None
+                &&& list == means::Choice::Set(ListKey::Whole)
+                &&& missing == Some(means::Choice::Set(MissingKey::Drop))
+                &&& on.len() == 1
+                &&& forall|here: Scope|
+                    within(here, at) && is_one_column(here.row, name) ==> #[trigger] gives(
+                        w,
+                        on[0].0,
+                        here,
+                        here.row[0].1,
+                    )
+                &&& forall|here: Scope|
+                    within(here, at) && is_one_column(here.row, name) ==> #[trigger] gives(
+                        w,
+                        on[0].1,
+                        here,
+                        here.row[0].1,
+                    )
+                &&& table(w, *left, at.part(0)) == Ok::<Table, Stop>(
+                    seq![row_of(name, yes()), row_of(name, no())],
+                )
+                &&& table(w, *right, at.part(1)) == Ok::<Table, Stop>(seq![row_of(name, yes())])
+            },
+        ensures
+            table(w, p, at) == Ok::<Table, Stop>(seq![row_of(name, no())]),
+            table(w, p, at) != Ok::<Table, Stop>(seq![row_of(name, yes()), row_of(name, no())]),
+    {
+        lemma_told_apart();
+        let (x, y) = (row_of(name, yes()), row_of(name, no()));
+        let of = first_value();
+        let one_column = |row: Record| is_one_column(row, name);
+        let m = MissingKey::Drop;
+        lemma_join_exists(w, p, at, m, of, of, one_column, one_column);
+        let (a, b) = (seq![x, y], seq![x]);
+        assert(of(b[0].row) == seq![yes()]);
+        assert(has_pair(m, of(x.row), b, of));
+        assert(of(y.row) == seq![no()]);
+        assert(!has_pair(m, of(y.row), b, of));
         reveal_with_fuel(Seq::filter, 3);
-        assert(grid.drop_last() =~= seq![zero]);
-        assert(grid.drop_last().drop_last() =~= Seq::<Value>::empty());
-        assert(grid.filter(stays) =~= seq![ten]);
-        let new = added_row(keys, none, axis, ten, columns, values);
-        let more = added_for(rows, keys, none, axis, grid, columns, values);
-        assert(more =~= seq![new]);
-        let all = Seq::new(
-            1,
-            |c: int| added_for(rows, keys, seq![none][c], axis, grid, columns, values),
-        );
-        assert(all =~= seq![more]);
-        seq![more].lemma_flatten_one_element();
-        assert(added_rows(rows, keys, axis, grid, taken_if(w.env, on_empty), columns, values)
-            =~= seq![new]);
-        // The added row has the point.
-        let row = point_row(keys, none, axis, ten);
-        assert(Seq::new(keys.len(), |n: int| (keys[n], none[n])) =~= Record::empty());
-        assert(Seq::new(columns.len(), |j: int| (columns[j], values(row)[j])) =~= Record::empty());
-        assert(new.row == row);
-        assert(row =~= seq![(axis, ten)]);
-        assert(value_at(row, axis) == ten);
-        assert(seq![x].len() == 1);
+        assert(a.drop_last() =~= seq![x]);
+        assert(a.drop_last().drop_last() =~= Seq::<Tuple>::empty());
+        assert(without_pair(m, a, b, of, of) =~= seq![y]);
+        assert(seq![x, y].len() == 2);
     }
+
+    /// A `left` join of two rows with one: the pair, then the row without one.
+    proof fn pair_answers(w: World, p: means::Plan, at: Scope, name: Text)
+        requires
+            p matches means::Plan::Join {
+                kind,
+                left,
+                right,
+                on,
+                missing,
+                list,
+                condition,
+                names,
+                clash,
+            } && {
+                &&& kind is Left
+                &&& condition is None
+                &&& names == Map::<Text, Text>::empty()
+                &&& clash == means::Choice::Set(Clash::Right)
+                &&& list == means::Choice::Set(ListKey::Whole)
+                &&& missing == Some(means::Choice::Set(MissingKey::Alone))
+                &&& on.len() == 1
+                &&& forall|here: Scope|
+                    within(here, at) && is_one_column(here.row, name) ==> #[trigger] gives(
+                        w,
+                        on[0].0,
+                        here,
+                        here.row[0].1,
+                    )
+                &&& forall|here: Scope|
+                    within(here, at) && is_one_column(here.row, name) ==> #[trigger] gives(
+                        w,
+                        on[0].1,
+                        here,
+                        here.row[0].1,
+                    )
+                &&& table(w, *left, at.part(0)) == Ok::<Table, Stop>(
+                    seq![row_of(name, yes()), row_of(name, no())],
+                )
+                &&& table(w, *right, at.part(1)) == Ok::<Table, Stop>(seq![row_of(name, yes())])
+            },
+        ensures
+            table(w, p, at) matches Ok(out) && out.len() == 2 && value_at(out[0].row, name) == yes()
+                && out[1] == row_of(name, no()),
+            table(w, p, at) != Ok::<Table, Stop>(seq![row_of(name, yes())]),
+    {
+        lemma_told_apart();
+        let (x, y) = (row_of(name, yes()), row_of(name, no()));
+        let of = first_value();
+        let one_column = |row: Record| is_one_column(row, name);
+        let m = MissingKey::Alone;
+        lemma_join_pairs(w, p, at, m, of, of, one_column, one_column);
+        let (a, b) = (seq![x, y], seq![x]);
+        assert(of(x.row) == seq![yes()] && of(y.row) == seq![no()] && of(b[0].row) == seq![yes()]);
+        reveal_with_fuel(Seq::filter, 3);
+        assert(a.drop_last() =~= seq![x]);
+        assert(a.drop_last().drop_last() =~= Seq::<Tuple>::empty());
+        assert(b.drop_last() =~= Seq::<Tuple>::empty());
+        assert(has_pair(m, of(x.row), b, of));
+        assert(!has_pair(m, of(y.row), b, of));
+        assert(without_pair(m, a, b, of, of) =~= seq![y]);
+        let first = pairs_for(m, x, b, of, of, Clash::Right);
+        let second = pairs_for(m, y, b, of, of, Clash::Right);
+        assert(first =~= seq![
+            Tuple { row: paired(x.row, x.row, Clash::Right), behind: x.behind.union(x.behind) },
+        ]);
+        assert(second =~= Seq::<Tuple>::empty());
+        let each_left = Seq::new(a.len(), |i: int| pairs_for(m, a[i], b, of, of, Clash::Right));
+        assert(each_left =~= seq![first, second]);
+        reveal_with_fuel(Seq::flatten, 3);
+        assert(seq![first, second].drop_first() =~= seq![second]);
+        assert(seq![second].drop_first() =~= Seq::<Table>::empty());
+        assert(pairs_of(m, a, b, of, of, Clash::Right) =~= first);
+        lemma_pair_columns(x.row, x.row, Clash::Right, name);
+        reveal_with_fuel(opentide_semantics::value::place, 2);
+        assert(value_at(x.row, name) == yes());
+    }
+
+    /// Where both rows have a column, `clash` says whose value stays; a missing value
+    /// gives way.
+    proof fn column_answers(name: Text) {
+        reveal_with_fuel(opentide_semantics::value::place, 2);
+        let (left, right) = (row_of(name, yes()).row, row_of(name, no()).row);
+        let none = row_of(name, Value::Missing).row;
+        assert(value_at(left, name) == yes() && value_at(right, name) == no());
+        assert(value_at(none, name) == Value::Missing);
+        lemma_pair_columns(left, right, Clash::Right, name);
+        lemma_pair_columns(left, right, Clash::Left, name);
+        lemma_pair_columns(left, none, Clash::Right, name);
+        assert(value_at(paired(left, right, Clash::Right), name) == no());
+        assert(value_at(paired(left, right, Clash::Left), name) == yes());
+        assert(value_at(paired(left, none, Clash::Right), name) == yes());
+        // Refused: the left value does not stay where the right one wins.
+        assert(value_at(paired(left, right, Clash::Right), name) != yes());
+    }
+
+    /// An `apply` whose plan finds nothing gives its input under `optional`, and
+    /// nothing without it.
+    proof fn apply_answers(w: World, p: means::Plan, at: Scope, name: Text)
+        requires
+            p matches means::Plan::Apply { input, params, plan, max, .. } && {
+                &&& max is None
+                &&& params.len() == 0
+                &&& table(w, *input, at.part(0)) == Ok::<Table, Stop>(seq![row_of(name, yes())])
+                &&& forall|here: Scope| #[trigger]
+                    table(w, *plan, here) == Ok::<Table, Stop>(Seq::empty())
+            },
+        ensures
+            p->Apply_left ==> table(w, p, at) == Ok::<Table, Stop>(seq![row_of(name, yes())]),
+            !p->Apply_left ==> table(w, p, at) == Ok::<Table, Stop>(Seq::empty()),
+            p->Apply_left ==> table(w, p, at) != Ok::<Table, Stop>(Seq::empty()),
+    {
+        let x = row_of(name, yes());
+        let values = |row: Record| Seq::<Value>::empty();
+        let good = |row: Record| true;
+        let inner = |given: Record| Seq::<Tuple>::empty();
+        lemma_apply_known(w, p, at, values, good, inner);
+        if let means::Plan::Apply { params, left, .. } = p {
+            let rows = seq![x];
+            let out = Seq::new(
+                rows.len(),
+                |i: int| laid(rows[i], inner(passed_in(params, values(rows[i].row))), left),
+            );
+            let only = laid(x, Seq::empty(), left);
+            assert(out =~= seq![only]);
+            seq![only].lemma_flatten_one_element();
+            if left {
+                assert(only == seq![x]);
+                assert(seq![x].len() == 1);
+            } else {
+                assert(only =~= Seq::<Tuple>::empty());
+            }
+        }
+    }
+
+    /// A run that stops its row leaves that row out.
+    proof fn stopped_run_answers(w: World, p: means::Plan, at: Scope, name: Text)
+        requires
+            p matches means::Plan::Apply { input, params, plan, max, .. } && {
+                &&& max is None
+                &&& params.len() == 0
+                &&& table(w, *input, at.part(0)) == Ok::<Table, Stop>(seq![row_of(name, yes())])
+                &&& forall|here: Scope| #[trigger]
+                    table(w, *plan, here) == Err::<Table, Stop>(Stop::Row)
+            },
+        ensures
+            table(w, p, at) == Ok::<Table, Stop>(Seq::empty()),
+            table(w, p, at) != Ok::<Table, Stop>(seq![row_of(name, yes())]),
+    {
+        let values = |row: Record| Seq::<Value>::empty();
+        let good = |row: Record| true;
+        lemma_apply_runs(w, p, at, values, good);
+        if let means::Plan::Apply { params, plan, left, .. } = p {
+            let rows = seq![row_of(name, yes())];
+            let f = |i: int|
+                run_gives(w, *plan, at, i, rows[i], passed_in(params, values(rows[i].row)), left);
+            assert(f(0) == Err::<Table, Stop>(Stop::Row));
+            reveal_with_fuel(each_row, 2);
+            assert(each_row(1, f) == Ok::<Table, Stop>(Seq::empty()));
+            assert(seq![row_of(name, yes())].len() == 1);
+        }
+    }
+
+    /// Two rows with one key are one combination; an empty input with no keys has one
+    /// only under `row`.
+    proof fn combination_answers(name: Text) {
+        let x = row_of(name, yes());
+        let rows = seq![x, x];
+        let names = seq![name];
+        lemma_filled_for(rows, names, None);
+        let all = filled_for(rows, names, None);
+        let of = combination(x.row, names);
+        assert(rows[0] == x);
+        assert(is_among(all, of));
+        if all.len() > 1 {
+            assert(is_of_a_row(rows, names, all[0]) && is_of_a_row(rows, names, all[1]));
+            assert(all[0] == of && all[1] == of);
+            assert(as_keys(all[0]) != as_keys(all[1]));
+        }
+        assert(all.len() == 1);
+        let none = Table::empty();
+        assert(filled_for(none, Seq::empty(), Some(OnEmpty::Row)).len() == 1);
+        assert(filled_for(none, Seq::empty(), Some(OnEmpty::None)).len() == 0);
+    }
+
+    /// A `fill` of a row at 0 over the points 0 and 10: the row, and one for 10, none
+    /// for 0.
+    proof fn fill_answers(w: World, p: means::Plan, at: Scope, axis: Text)
+        requires
+            p matches means::Plan::Fill { input, keys, axis: of, from, to, step, set, .. } && {
+                &&& keys.len() == 0
+                &&& of == axis
+                &&& set.len() == 0
+                &&& step == means::Choice::Set(Value::Duration(10))
+                &&& forall|here: Scope| #[trigger] gives(w, from, here, Value::Time(0))
+                &&& forall|here: Scope| #[trigger] gives(w, to, here, Value::Time(20))
+                &&& table(w, *input, at.part(0)) == Ok::<Table, Stop>(
+                    seq![row_of(axis, Value::Time(0))],
+                )
+            },
+        ensures
+            table(w, p, at) matches Ok(out) && out.len() == 2 && value_at(out[1].row, axis)
+                == Value::Time(10),
+            table(w, p, at) != Ok::<Table, Stop>(seq![row_of(axis, Value::Time(0))]),
+    {
+        let x = row_of(axis, Value::Time(0));
+        let values = |row: Record| Seq::<Value>::empty();
+        lemma_fill_adds(w, p, at, Value::Time(0), Value::Time(20), values);
+        if let means::Plan::Fill { keys, set, on_empty, .. } = p {
+            let rows = seq![x];
+            let (zero, ten) = (Value::Time(0), Value::Time(10));
+            lemma_time_points(0, 20, 10);
+            let grid = points(zero, Value::Time(20), Value::Duration(10));
+            assert(0int + 0int * 10int < 20 && 0int + 1int * 10int < 20 && !(0int + 2int * 10int
+                < 20));
+            assert(1 < grid.len());
+            assert(!(2 < grid.len()));
+            assert(grid[0] == Value::Time(0int + 0int * 10int));
+            assert(grid[1] == Value::Time(0int + 1int * 10int));
+            assert(grid =~= seq![zero, ten]);
+            let columns = set.map_values(|s: (Text, means::Term)| s.0);
+            let none = Seq::<Value>::empty();
+            assert(keys =~= Seq::<Text>::empty());
+            assert(filled_for(rows, keys, None) == seq![none]);
+            assert(filled_for(rows, keys, taken_if(w.env, on_empty)) == seq![none]);
+            reveal_with_fuel(opentide_semantics::value::place, 2);
+            assert(value_at(x.row, axis) == zero);
+            assert(combination(x.row, keys) =~= none);
+            assert(has_point(rows, keys, none, axis, zero)) by {
+                assert(rows[0] == x);
+            }
+            assert(!has_point(rows, keys, none, axis, ten)) by {
+                assert(key(zero) != key(ten));
+            }
+            let stays = |point: Value| !has_point(rows, keys, none, axis, point);
+            reveal_with_fuel(Seq::filter, 3);
+            assert(grid.drop_last() =~= seq![zero]);
+            assert(grid.drop_last().drop_last() =~= Seq::<Value>::empty());
+            assert(grid.filter(stays) =~= seq![ten]);
+            let new = added_row(keys, none, axis, ten, columns, values);
+            let more = added_for(rows, keys, none, axis, grid, columns, values);
+            assert(more =~= seq![new]);
+            let all = Seq::new(
+                1,
+                |c: int| added_for(rows, keys, seq![none][c], axis, grid, columns, values),
+            );
+            assert(all =~= seq![more]);
+            seq![more].lemma_flatten_one_element();
+            assert(added_rows(rows, keys, axis, grid, taken_if(w.env, on_empty), columns, values)
+                =~= seq![new]);
+            // The added row has the point.
+            let row = point_row(keys, none, axis, ten);
+            assert(Seq::new(keys.len(), |n: int| (keys[n], none[n])) =~= Record::empty());
+            assert(Seq::new(columns.len(), |j: int| (columns[j], values(row)[j]))
+                =~= Record::empty());
+            assert(new.row == row);
+            assert(row =~= seq![(axis, ten)]);
+            assert(value_at(row, axis) == ten);
+            assert(seq![x].len() == 1);
+        }
+    }
+
 }
 
 } // verus!
-}

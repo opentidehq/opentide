@@ -68,11 +68,7 @@ pub open spec fn has_plans(w: World, of: Names) -> bool {
 /// holds. It never stops: a run lost that way would be a translation that finds
 /// nothing, and nobody would see it.
 #[verifier::opaque]
-pub open spec fn table_of(
-    j: formal::Json,
-    of: Names,
-    may: spec_fn(Ground, Table) -> bool,
-) -> bool {
+pub open spec fn table_of(j: formal::Json, of: Names, may: spec_fn(Ground, Table) -> bool) -> bool {
     forall|w: World, p: means::Plan, at: Scope|
         has_plans(w, of) && #[trigger] says_plan(j, p) ==> (#[trigger] table(w, p, at) matches Ok(
             rows,
@@ -106,7 +102,8 @@ pub proof fn lemma_node(j: formal::Json, name: Text, of: Seq<(Text, formal::Json
         j,
         (#[trigger] of[i]).0,
     ) == Some(of[i].1) by {
-        assert forall|n: int| i + 1 < n < all.len() implies (#[trigger] all[n]).0 != all[i + 1].0 by {
+        assert forall|n: int| i + 1 < n < all.len() implies (#[trigger] all[n]).0 != all[i
+            + 1].0 by {
             assert(all[n] == of[n - 1]);
         }
         lemma_there(all, i + 1);
