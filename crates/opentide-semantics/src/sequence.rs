@@ -7,7 +7,7 @@ use crate::env::*;
 use crate::function::sorted;
 use crate::keys::*;
 #[cfg(verus_keep_ghost)]
-use crate::nodes::{prefixed, under};
+use crate::nodes::{far, prefixed, under};
 use crate::value::*;
 use crate::words::*;
 
@@ -227,6 +227,15 @@ pub open spec fn once_each(rows: Seq<Entry>) -> Seq<Entry>
     }
 }
 
+/// How two rows stand by the events behind them.
+pub open spec fn by_event(came: Seq<Text>) -> spec_fn(Entry, Entry) -> Order {
+    |a: Entry, b: Entry|
+        numbers(
+            came_at(came, a.tuple.behind) as int,
+            came_at(came, b.tuple.behind) as int,
+        )
+}
+
 /// How two rows stand under a way to treat ties.
 pub open spec fn stands(x: Search, ties: StepTies, a: Entry, b: Entry) -> Order {
     if ties is Pick {
@@ -245,12 +254,21 @@ pub open spec fn before(x: Search, ties: StepTies, a: Entry, b: Entry) -> bool {
     ||| x.seq.reuse && a.who == b.who
 }
 
-/// Whether the time between two rows is within a limit.
+/// Whether the time between two rows is within a limit: "no row is beyond" one
+/// that does not measure it.
 pub open spec fn near(a: Entry, b: Entry, within: Option<Value>, edge: Option<Edge>) -> bool {
-    match (within, distance(a.at, b.at)) {
-        (None, _) => true,
-        (Some(limit), Some(away)) => !past(away, limit, edge),
-        (Some(_), None) => false,
+    !far(a.at, b.at, within, edge)
+}
+
+/// Whether a row may follow another in steps alike: "which take their rows in
+/// `order`", and "tied rows are in order as `ties` says, so with `apart` they
+/// fill no two of them"; with `together` they do "once, in the order in which
+/// the engine breaks the tie".
+pub open spec fn next_alike(x: Search, a: Entry, b: Entry) -> bool {
+    match stands(x, x.seq.ties, a, b) {
+        Order::Before => true,
+        Order::Tied => x.seq.ties is Together && turn(x.broken, a.who) < turn(x.broken, b.who),
+        Order::After => false,
     }
 }
 
@@ -302,34 +320,25 @@ pub open spec fn extends(x: Search, found: Found, row: Entry) -> bool {
             &&& other.who == row.who ==> x.seq.reuse && !same_step(i)
             &&& same_step(i) ==> near(other, row, step.within, step.edge)
         }
+    &&& n > 0 && same_step(n - 1) ==> next_alike(x, found[n - 1], row)
     &&& n > 0 && x.seq.in_order ==> before(
         x,
         x.seq.ties,
         found[n - 1],
         row,
     )
-    // Steps alike are filled in order, so that no occurrence is found twice.
-    &&& n > 0 && !x.seq.in_order && same_step(n - 1) ==> match stands(
-        x,
-        x.seq.ties,
-        found[n - 1],
-        row,
-    ) {
-        Order::Before => true,
-        Order::Tied => found[n - 1].nth < row.nth,
-        Order::After => false,
-    }
 }
 
-/// The earliest of some rows, or the latest.
-pub open spec fn end_of(x: Search, found: Found, latest: bool) -> Entry
+/// "The first and the last row are those in `order`, also when `in_order` is
+/// false: which step they fill says nothing."
+pub open spec fn end_of(x: Search, ties: StepTies, found: Found, latest: bool) -> Entry
     decreases found.len(),
 {
     if found.len() <= 1 {
         found[0]
     } else {
-        let best = end_of(x, found.drop_last(), latest);
-        let stands = stands(x, x.seq.ties, found.last(), best);
+        let best = end_of(x, ties, found.drop_last(), latest);
+        let stands = stands(x, ties, found.last(), best);
         if (latest && stands is After) || (!latest && stands is Before) {
             found.last()
         } else {
@@ -342,7 +351,7 @@ pub open spec fn end_of(x: Search, found: Found, latest: bool) -> Entry
 /// last; `edges` says whether the first's own place and the last's count as
 /// between."
 pub open spec fn cut_off(x: Search, found: Found) -> bool {
-    let (first, last) = (end_of(x, found, false), end_of(x, found, true));
+    let (first, last) = (end_of(x, x.seq.ties, found, false), end_of(x, x.seq.ties, found, true));
     match x.seq.until {
         None => false,
         Some((_, _, edges)) => exists|i: int|
@@ -388,12 +397,16 @@ pub open spec fn in_the_way(x: Search, slot: int, found: Found, row: Entry) -> b
         Some(ties) => ties,
         None => x.seq.ties,
     };
+    let (first, last) = (end_of(x, ties, found, false), end_of(x, ties, found, true));
     &&& row.key == found[0].key
     &&& forall|i: int| 0 <= i < found.len() ==> (#[trigger] found[i]).who != row.who
-    &&& left >= 0 ==> before(x, ties, found[left], row)
-    &&& right < found.len() ==> before(x, ties, row, found[right])
-    &&& left < 0 ==> near(end_of(x, found, true), row, x.seq.within, x.seq.edge)
-    &&& right >= x.wanted.len() ==> near(end_of(x, found, false), row, x.seq.within, x.seq.edge)
+    &&& if left < 0 {
+        before(x, ties, row, first) && near(last, row, x.seq.within, x.seq.edge)
+    } else if right >= x.wanted.len() {
+        before(x, ties, last, row) && near(first, row, x.seq.within, x.seq.edge)
+    } else {
+        before(x, ties, found[left], row) && before(x, ties, row, found[right])
+    }
 }
 
 /// Whether nothing forbidden is there, of the slots below `n`. A slot whose
@@ -450,9 +463,13 @@ pub open spec fn has_settled(x: Search, found: Found) -> bool {
     if !x.seq.settled || x.slots.len() == 0 || !x.slots.last().forbid {
         true
     } else {
-        match (x.seq.within, distance(end_of(x, found, false).at, Value::Time(end))) {
-            (Some(within), Some(away)) => !(against(away, within) is Before),
-            _ => false,
+        let first = end_of(x, x.seq.ties, found, false).at;
+        match x.seq.within {
+            Some(within) => match measured(first, Value::Time(end), within) {
+                Some(away) => !(against(away, within) is Before),
+                None => false,
+            },
+            None => false,
         }
     }
 }
@@ -503,44 +520,44 @@ pub open spec fn every(x: Search, found: Found) -> Fate<Seq<Found>>
 /// step".
 pub type Waiting = Map<(Shared, int), Found>;
 
-/// A row under one key as some rows have it: "the last of them, where a step
-/// has the same row more than once".
-pub open spec fn last_of(rows: Seq<Entry>, row: Entry) -> Option<Entry>
+/// A row under one key as some rows have it: the first of them, which are in
+/// the order that the engine picks.
+pub open spec fn first_of(rows: Seq<Entry>, row: Entry) -> Option<Entry>
     decreases rows.len(),
 {
     if rows.len() == 0 {
         None
-    } else if rows.last().who == row.who && rows.last().key == row.key {
-        Some(rows.last())
+    } else if rows[0].who == row.who && rows[0].key == row.key {
+        Some(rows[0])
     } else {
-        last_of(rows.drop_last(), row)
+        first_of(rows.skip(1), row)
     }
 }
 
 /// It is one of them.
-pub proof fn lemma_last_of(rows: Seq<Entry>, row: Entry)
+pub proof fn lemma_first_of(rows: Seq<Entry>, row: Entry)
     ensures
-        last_of(rows, row) matches Some(one) ==> one.who == row.who && one.key == row.key && exists|
+        first_of(rows, row) matches Some(one) ==> one.who == row.who && one.key == row.key && exists|
             k: int,
         |
             0 <= k < rows.len() && #[trigger] rows[k] == one,
     decreases rows.len(),
 {
     if rows.len() > 0 {
-        let front = rows.drop_last();
-        lemma_last_of(front, row);
-        if rows.last().who == row.who && rows.last().key == row.key {
-            assert(rows[rows.len() - 1] == rows.last());
-        } else if let Some(one) = last_of(front, row) {
-            let k = choose|k: int| 0 <= k < front.len() && #[trigger] front[k] == one;
-            assert(rows[k] == one);
+        let rest = rows.skip(1);
+        lemma_first_of(rest, row);
+        if rows[0].who != row.who || rows[0].key != row.key {
+            if let Some(one) = first_of(rest, row) {
+                let k = choose|k: int| 0 <= k < rest.len() && #[trigger] rest[k] == one;
+                assert(rows[k + 1] == one);
+            }
         }
     }
 }
 
 /// A row, under one key, as the step of a wanted slot has it.
 pub open spec fn at_slot(x: Search, row: Entry, n: int) -> Option<Entry> {
-    last_of(x.tables[x.slots[x.wanted[n]].step], row)
+    first_of(x.tables[x.slots[x.wanted[n]].step], row)
 }
 
 /// What one row does "for the steps from the last to the first", those from
@@ -642,6 +659,13 @@ pub open spec fn once_by_key(rows: Seq<Entry>) -> Seq<Entry>
     }
 }
 
+/// The rows of each step in the order in which the engine reads its copies of
+/// one: "where a step has one row more than once under a key, the engine picks
+/// which of them it reads".
+pub open spec fn copies(e: Env, site: Site, tables: Seq<Seq<Entry>>) -> Seq<Seq<Entry>> {
+    tables.map(|i: int, rows: Seq<Entry>| shuffled(e, site.at(Crumb::Part(i as nat)), rows))
+}
+
 /// "`one`: per key, one that the engine picks if there is any": the first of
 /// each key, in the order it picks.
 pub open spec fn one_per_key(all: Seq<Found>) -> Seq<Found>
@@ -709,11 +733,6 @@ pub open spec fn output(x: Search, found: Found, n: nat) -> Record
     }
 }
 
-/// The least time of some rows, or the greatest.
-pub open spec fn time_of(found: Found, latest: bool) -> Value {
-    crate::function::extreme(found.map_values(|r: Entry| r.at), latest)
-}
-
 /// The rows of some occurrences: each step's columns, "and `first` and `last`,
 /// the times of its first and last row".
 pub open spec fn rows_of(x: Search, found: Seq<Found>, n: nat) -> Table {
@@ -721,9 +740,9 @@ pub open spec fn rows_of(x: Search, found: Seq<Found>, n: nat) -> Table {
         |f: Found|
             Tuple {
                 row: with(
-                    with(output(x, f, n), "first"@, time_of(f, false)),
+                    with(output(x, f, n), "first"@, end_of(x, x.seq.ties, f, false).at),
                     "last"@,
-                    time_of(f, true),
+                    end_of(x, x.seq.ties, f, true).at,
                 ),
                 behind: behind(f.map_values(|r: Entry| r.tuple)),
             },
@@ -749,14 +768,22 @@ pub open spec fn sequence(e: Env, s: SequenceOf, run: Run, at: Scope) -> Fate<Ta
             let all = tables.flatten();
             let by_place = |a: Entry, b: Entry| places(s.order, a.place, b.place, s.order.len());
             let broken = sorted(
-                shuffled(e, at.site.at(Crumb::Part(2)), once_each(all + until)),
+                shuffled(
+                    e,
+                    at.site.at(Crumb::Part(2)),
+                    sorted(once_each(all + until), by_event(e.came)),
+                ),
                 by_place,
             );
             let x = Search {
                 seq: s,
                 slots,
                 wanted: Seq::new(slots.len(), |i: int| i).filter(|i: int| !slots[i].forbid),
-                tables,
+                tables: if s.pick is Pending {
+                    copies(e, at.site.at(Crumb::Part(5)), tables)
+                } else {
+                    tables
+                },
                 until,
                 broken,
                 run,
@@ -764,7 +791,7 @@ pub open spec fn sequence(e: Env, s: SequenceOf, run: Run, at: Scope) -> Fate<Ta
             };
             let found = if s.pick is Pending {
                 let read = sorted(
-                    once_by_key(all),
+                    once_by_key(x.tables.flatten()),
                     |a: Entry, b: Entry| numbers(turn(broken, a.who), turn(broken, b.who)),
                 );
                 match pending(x, read) {

@@ -125,6 +125,10 @@ pub ghost struct Env {
     /// "The engine's pick wherever a node leaves one": an order of so many
     /// rows, as their numbers.
     pub order: spec_fn(Site, nat) -> Seq<int>,
+    /// The identities of the events in the order the engine has them, from which
+    /// its pick starts where rows of several tables are tied: "`first` and
+    /// `last` go by the order of the trace".
+    pub came: Seq<Text>,
     /// What an engine gives for an aggregate it estimates, whose exact value
     /// is this one.
     pub estimates: spec_fn(Site, Value) -> Value,
@@ -295,6 +299,43 @@ pub open spec fn picked(e: Env, site: Site, n: nat) -> Seq<int> {
 /// The items in the order the engine picks.
 pub open spec fn shuffled<T>(e: Env, site: Site, items: Seq<T>) -> Seq<T> {
     picked(e, site, items.len()).map_values(|i: int| items[i])
+}
+
+/// Where the first of these events is that stands behind a row; behind them all
+/// when none does.
+pub open spec fn came_at(came: Seq<Text>, behind: Set<Text>) -> nat
+    decreases came.len(),
+{
+    if came.len() == 0 {
+        0
+    } else if behind.contains(came[0]) {
+        0
+    } else {
+        1 + came_at(came.skip(1), behind)
+    }
+}
+
+/// It is the first.
+pub proof fn lemma_came_at(came: Seq<Text>, behind: Set<Text>)
+    ensures
+        came_at(came, behind) <= came.len(),
+        came_at(came, behind) < came.len() ==> behind.contains(
+            came[came_at(came, behind) as int],
+        ),
+        forall|i: int| 0 <= i < came_at(came, behind) ==> !behind.contains(#[trigger] came[i]),
+    decreases came.len(),
+{
+    if came.len() > 0 && !behind.contains(came[0]) {
+        let rest = came.skip(1);
+        lemma_came_at(rest, behind);
+        assert forall|i: int| 0 <= i < came_at(came, behind) implies !behind.contains(
+            #[trigger] came[i],
+        ) by {
+            if i > 0 {
+                assert(came[i] == rest[i - 1]);
+            }
+        }
+    }
 }
 
 /// What `f` gives for each number below `n`, or the first stop.

@@ -36,6 +36,12 @@ pub open spec fn filled_by(x: Search, ids: ISet<Text>) -> bool {
         )
 }
 
+/// Whether a search has the rows of these tables: as they are, or each table in
+/// an order that the engine picks.
+pub open spec fn are_rows(e: Env, x: Search, tables: Seq<Seq<Entry>>) -> bool {
+    x.tables == tables || exists|site: Site| x.tables == #[trigger] copies(e, site, tables)
+}
+
 /// The rows of a step are those of its table.
 pub proof fn lemma_entries(s: SequenceOf, table: Table, by: Seq<Reads>, at: Scope, ids: ISet<Text>)
     requires
@@ -157,7 +163,7 @@ proof fn lemma_fed(x: Search, waiting: Waiting, row: Entry, n: nat, ids: ISet<Te
         };
         if let (Some(other), Some(found)) = (at_slot(x, row, i), found) {
             let rows = x.tables[x.slots[x.wanted[i]].step];
-            lemma_last_of(rows, row);
+            lemma_first_of(rows, row);
             assert(within(other.tuple, ids)) by {
                 reveal(filled_by);
                 let k = choose|k: int| 0 <= k < rows.len() && #[trigger] rows[k] == other;
@@ -268,6 +274,7 @@ pub proof fn sequence_backed(e: Env, s: SequenceOf, run: Run, at: Scope, ids: IS
     hide(entries);
     hide(rows_of);
     hide(one_per_key);
+    hide(copies);
     reveal(sequence);
     broadcast use crate::spent::each_is_there;
 
@@ -278,12 +285,12 @@ pub proof fn sequence_backed(e: Env, s: SequenceOf, run: Run, at: Scope, ids: IS
         let numbers = Seq::new(of.len(), |i: int| i);
         let wanted = numbers.filter(want);
         assert forall|x: Search|
-            x.slots == of && x.tables == tables && x.wanted == wanted implies #[trigger] filled_by(
+            x.slots == of && x.wanted == wanted && are_rows(e, x, tables) implies #[trigger] filled_by(
             x,
             ids,
         ) by {
             assert forall|c: int| 0 <= c < wanted.len() implies all(
-                tables[of[#[trigger] wanted[c]].step],
+                x.tables[of[#[trigger] wanted[c]].step],
                 entry_of(ids),
             ) by {
                 numbers.lemma_filter_pred(want, c);
@@ -297,11 +304,16 @@ pub proof fn sequence_backed(e: Env, s: SequenceOf, run: Run, at: Scope, ids: IS
                 let k = of[i].step;
                 assert(f(k) == Ok::<_, Stop>(tables[k]));
                 lemma_entries(s, s.steps[k].table, s.steps[k].by, at.part(0).part(k as nat), ids);
+                if x.tables != tables {
+                    let site = choose|site: Site| x.tables == #[trigger] copies(e, site, tables);
+                    reveal(copies);
+                    all_shuffled(e, site.at(Crumb::Part(k as nat)), tables[k], entry_of(ids));
+                }
             }
             reveal(filled_by);
         }
         assert forall|x: Search|
-            x.slots == of && x.tables == tables && x.wanted == wanted implies all_of(
+            x.slots == of && x.wanted == wanted && are_rows(e, x, tables) implies all_of(
             #[trigger] every(x, Seq::empty()),
             found_of(ids),
         ) by {
@@ -310,7 +322,7 @@ pub proof fn sequence_backed(e: Env, s: SequenceOf, run: Run, at: Scope, ids: IS
             lemma_every(x, Seq::empty(), ids);
         }
         assert forall|x: Search, rows: Seq<Entry>|
-            x.slots == of && x.tables == tables && x.wanted == wanted implies (#[trigger] pending(
+            x.slots == of && x.wanted == wanted && are_rows(e, x, tables) implies (#[trigger] pending(
             x,
             rows,
         ) matches Ok((_, done)) ==> all(done, found_of(ids))) by {
