@@ -59,6 +59,9 @@ pub mod grammar;
 pub mod lexer;
 #[doc(hidden)]
 pub mod parser;
+// What `opentide-lower` reads of a query. Not an API.
+#[doc(hidden)]
+pub mod reading;
 #[doc(hidden)]
 pub mod syntax;
 mod tree;
@@ -132,38 +135,6 @@ pub fn parses(source: &str) -> bool {
 #[doc(hidden)]
 pub fn syntax_tree(source: &str) -> SyntaxNode {
     SyntaxNode::new_root(parser::parse(source).green)
-}
-
-/// What `opentide-lower` reads of a query beside its tree. Not API.
-///
-/// Verus: out of scope (rule 1): each function hands on another's answer.
-#[doc(hidden)]
-pub mod reading {
-    use crate::SyntaxNode;
-
-    /// The value of a string literal; `None` at an invalid escape.
-    #[must_use]
-    pub fn string_value(raw: &str) -> Option<String> {
-        crate::check::string_value(raw)
-    }
-
-    /// A dotted name with its backquotes read; `None` for one with a parameter.
-    #[must_use]
-    pub fn name(node: &SyntaxNode, source: &str) -> Option<String> {
-        crate::columns::qualified_of(node, source)
-    }
-
-    /// The columns a `DISSECT` pattern sets.
-    #[must_use]
-    pub fn dissect_keys(pattern: &str) -> Option<Vec<String>> {
-        crate::columns::dissect_keys(pattern)
-    }
-
-    /// The columns a `GROK` pattern sets.
-    #[must_use]
-    pub fn grok_names(pattern: &str) -> Option<Vec<String>> {
-        crate::columns::grok_names(pattern)
-    }
 }
 
 /// Whether the query's own pipeline has a `LIMIT` command: read from the tree,
