@@ -360,7 +360,8 @@ fn boxes(name: &str, queries: &[(&str, bool)]) {
 fn a_box_writes_the_columns_of_its_fields() {
     let own = module(r#"base64Encode(field=f, as="$time")"#);
     assert!(own.contains(r#""sets":["$$time"]"#), "{own}");
-    let element = module(r#"splitString(field=m, by=",", as=a) | base64Encode(field=f, as="a[0]")"#);
+    let element =
+        module(r#"splitString(field=m, by=",", as=a) | base64Encode(field=f, as="a[0]")"#);
     assert!(element.contains(r#""rows":"any""#), "{element}");
     let beside = module(r#"splitString(field=m, by=",", as=a) | base64Encode(field=f, as=b)"#);
     assert!(beside.contains(r#""rows":"each""#), "{beside}");
