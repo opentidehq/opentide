@@ -11,6 +11,8 @@ use opentide_mir::{Kind as Is, Value as Known, as_text};
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
+use super::fits::{number_says, refused};
+#[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
 use crate::form::{Constant, Term, under};
 
@@ -254,6 +256,15 @@ pub fn stored(name: &str) -> String {
 }
 
 /// The number a query writes.
+// unproved(library): `str::parse` reads the digits.
+#[verus_verify(external_body)]
+#[verus_spec(r =>
+    ensures
+        match r {
+            Some((of, ty)) => number_says(raw@, of, ty),
+            None => refused(raw@),
+        },
+)]
 pub fn number(raw: &str) -> Option<(Constant, Ty)> {
     if let Ok(n) = raw.parse::<i64>() {
         let ty = if i32::try_from(n).is_ok() {

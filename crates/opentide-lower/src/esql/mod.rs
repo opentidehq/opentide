@@ -1090,7 +1090,10 @@ fn stats_list(of: Term, ty: Ty) -> Term {
 
 #[cfg(test)]
 mod tests {
+    use super::expr::ecs_ty;
+    use super::value::{Ty, number};
     use super::{Lowers, profile};
+    use crate::form::Constant;
     use crate::told::filled::{is_tidy, is_tidy_test};
 
     /// What the proof takes of the profile's data (`fits::rows_hold`).
@@ -1105,5 +1108,38 @@ mod tests {
             assert!(tidy, "{of} {name}");
             assert!(row.takes.is_empty() && row.absent.is_none(), "{of} {name}");
         }
+        for operator in ["neg", "mod"] {
+            let written = profile()
+                .rows()
+                .any(|(of, name, _)| of == "operator" && name == operator);
+            assert!(written, "operator {operator}");
+        }
+    }
+
+    /// What `value::number` is taken to read.
+    #[test]
+    fn a_number_is_an_int_a_long_a_double_or_none() {
+        assert!(matches!(number("5"), Some((Constant::Int(5), Ty::Int))));
+        assert!(matches!(
+            number("3000000000"),
+            Some((Constant::Int(3_000_000_000), Ty::Long))
+        ));
+        assert!(matches!(
+            number("-2147483648"),
+            Some((Constant::Int(-2_147_483_648), Ty::Int))
+        ));
+        assert!(
+            matches!(number("1.5"), Some((Constant::Real(x), Ty::Double)) if x.to_bits() == 1.5_f64.to_bits())
+        );
+        assert!(number("9223372036854775808").is_none());
+        assert!(number("1e999").is_none());
+    }
+
+    /// What `expr::ecs_ty` is taken to say of a name.
+    #[test]
+    fn a_name_has_the_type_that_ecs_gives_it() {
+        assert_eq!(ecs_ty("process.pid"), Ty::Long);
+        assert_eq!(ecs_ty("process.name"), Ty::Text);
+        assert_eq!(ecs_ty("no.such.field"), Ty::Unknown);
     }
 }

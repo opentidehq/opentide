@@ -20,7 +20,7 @@ use opentide_semantics::env::Scope;
 use opentide_semantics::formed::admits;
 use opentide_semantics::json as formal;
 use opentide_semantics::meaning::World;
-use opentide_semantics::text::{digits_value, leading};
+use opentide_semantics::text::{digits_value, leading, read_number};
 use opentide_semantics::truth::{Truth, not};
 use opentide_semantics::value::{Text, Value, column, one};
 use vstd::prelude::*;
@@ -29,10 +29,10 @@ use super::expr;
 use super::expr::{Lower, Stands};
 use super::meaning::{self, Asked};
 use super::value::{Length, Ty, Val};
-use crate::form::{Predicate, Term, Value as _};
+use crate::form::{Constant, Predicate, Term, Value as _};
 use crate::made::plainly;
 use crate::told::filled::{stays_truth, stays_worth, tidy, tidy_test};
-use crate::told::second;
+use crate::told::{second, value_in};
 
 verus! {
 
@@ -172,9 +172,17 @@ pub(super) open spec fn agrees_minus_types(of: Expr) -> bool {
         != 0x8000_0000)
 }
 
+/// A number is written with no sign: the reader takes a `-` or a `+` apart.
+pub(super) open spec fn agrees_written_types(of: Expr) -> bool {
+    of.says matches Says::Number(s) ==> s@.len() > 0 ==> s@[0] != '-' && s@[0] != '+'
+}
+
 /// Whether the lowering gives an expression the type that `meaning` does.
 pub(super) open spec fn typed(cols: meaning::Columns, of: Expr) -> bool {
-    everywhere(of, |e: Expr| agrees_chain_types(cols, e) && agrees_minus_types(e))
+    everywhere(
+        of,
+        |e: Expr| agrees_chain_types(cols, e) && agrees_minus_types(e) && agrees_written_types(e),
+    )
 }
 
 // Where the two differ: values ----------------------------------------------------
@@ -209,10 +217,7 @@ pub(super) open spec fn agrees_interval(of: Expr) -> bool {
 
 /// A number that no `long` and no finite `double` holds is asked of the engine.
 pub(super) open spec fn agrees_number(of: Expr) -> bool {
-    of.says matches Says::Number(s) ==> {
-        &&& !(meaning::written_number(s@, false) is Missing)
-        &&& !(s@.len() > 0 && leading(s@) == s@.len() && digits_value(s@) > 0x7fff_ffff_ffff_ffff)
-    }
+    of.says matches Says::Number(s) ==> !refused(s@)
 }
 
 /// Whether a function is one of some that give a whole argument as it is.
@@ -389,6 +394,89 @@ pub(super) open spec fn whole_literal(of: Expr) -> Option<int> {
         },
         _ => None,
     }
+}
+
+/// The type of the column of a name.
+pub(super) open spec fn named_type(cols: meaning::Columns, name: Text) -> Ty {
+    if cols.known.contains_key(name) {
+        cols.known[name].ty
+    } else if name == "@timestamp"@ && cols.clock {
+        Ty::Time
+    } else if cols.ecs {
+        meaning::ecs_type(name)
+    } else {
+        Ty::Unknown
+    }
+}
+
+/// A name that no column of a list has is not known.
+pub(super) proof fn lemma_absent(list: Seq<(String, expr::Column)>, name: Text)
+    requires
+        forall|j: int| 0 <= j < list.len() ==> (#[trigger] list[j]).0@ != name,
+    ensures
+        !known_of(list).contains_key(name),
+    decreases list.len(),
+{
+    if list.len() > 0 {
+        let rest = list.drop_first();
+        assert forall|j: int| 0 <= j < rest.len() implies (#[trigger] rest[j]).0@ != name by {
+            assert(rest[j] == list[j + 1]);
+        }
+        lemma_absent(rest, name);
+        assert(list[0].0@ != name);
+    }
+}
+
+/// The first column of a name is the one that is known.
+pub(super) proof fn lemma_first(list: Seq<(String, expr::Column)>, name: Text, i: int)
+    requires
+        0 <= i < list.len(),
+        list[i].0@ == name,
+        forall|j: int| 0 <= j < i ==> (#[trigger] list[j]).0@ != name,
+    ensures
+        known_of(list).contains_key(name),
+        known_of(list)[name] == column_of(list[i].1),
+    decreases list.len(),
+{
+    if i > 0 {
+        let rest = list.drop_first();
+        assert(rest[i - 1] == list[i]);
+        assert forall|j: int| 0 <= j < i - 1 implies (#[trigger] rest[j]).0@ != name by {
+            assert(rest[j] == list[j + 1]);
+        }
+        lemma_first(rest, name, i - 1);
+        assert(list[0].0@ != name);
+    }
+}
+
+/// Whether the lowering has no number for the digits a query writes.
+pub uninterp spec fn refused(digits: Text) -> bool;
+
+/// What a number the query writes is read as, and of which type.
+pub open spec fn number_says(written: Text, of: Constant, ty: Ty) -> bool {
+    &&& value_in(of) is Some
+    &&& read_number(written) == value_in(of)
+    &&& match of {
+        Constant::Int(n) => ty == if -0x8000_0000 <= n <= 0x7fff_ffff {
+            Ty::Int
+        } else {
+            Ty::Long
+        },
+        Constant::Real(_) => ty == Ty::Double && !(written.len() > 0 && leading(written)
+            == written.len()),
+        _ => false,
+    }
+}
+
+/// What a constant gives.
+pub(super) open spec fn gives_constant(r: Val, of: Constant, ty: Ty) -> bool {
+    &&& r.ty == ty && r.one
+    &&& plainly(r.term.formal())
+    &&& const_of(r.term) == Some(of.says().0)
+    &&& column_in(r.term) is None
+    &&& value_in(of) matches Some(v) ==> forall|w: World, at: Scope|
+        #![trigger stays_worth(w, r.term, at, v)]
+        stays_worth(w, r.term, at, v)
 }
 
 /// What the lowering knows of a value beside its term, as far as `meaning` asks

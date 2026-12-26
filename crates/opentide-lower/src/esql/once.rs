@@ -375,6 +375,7 @@ proof fn lemma_wrap(
 }
 
 /// The same of one reading at one place.
+#[verifier::spinoff_prover]
 proof fn lemma_wrap_at(
     w: World,
     of: Term,
