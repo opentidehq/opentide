@@ -3,7 +3,8 @@
 //! `validate_exception_info`, and `rule_loader_compiler.cpp`
 //! `build_rule_exception_infos`, Apache-2.0):
 //!
-//! - no text in it is empty, and `fields` is not an empty list;
+//! - no text in `fields`, `comps` or `values` is empty, and `fields` is not an
+//!   empty list;
 //! - **tuple form** (`fields` a list): `comps`, absent or an empty list, is `=`
 //!   for each field; else it is a list as long as `fields`, not one text, even
 //!   for one field; every comparison is an operator the parser knows or a
@@ -705,6 +706,13 @@ mod tests {
                 many(&[""]),
                 None,
                 row(),
+                refused("fields", empty),
+            ),
+            (
+                "an empty field beside one",
+                many(&["proc.name", ""]),
+                None,
+                rows(),
                 refused("fields", empty),
             ),
             (
