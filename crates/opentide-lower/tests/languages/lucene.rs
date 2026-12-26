@@ -1,7 +1,9 @@
 //! Lucene's query syntax as Elastic Security, Graylog and Carbon Black Cloud
 //! take it: `src/lucene/`.
 
+use opentide_core::ByteSpan;
 use opentide_lower::lucene::{Context, lower, profile};
+use opentide_lower::session::LeftOut;
 use opentide_lucene::Dialect;
 use serde::Deserialize;
 
@@ -107,4 +109,48 @@ fn a_deep_query_lowers() {
             assert_eq!(lowered.gave_up, None, "{deep}");
         }
     }
+}
+
+/// A clause that changes only the score is named, with its place and why, also
+/// in a query within ES|QL's. Carbon Black's reading of the list is one box,
+/// which has every clause.
+#[test]
+fn a_clause_that_is_left_out_is_named_with_why() {
+    let query = "a:1 OR b:2 AND c:3";
+    let idle = |at| LeftOut {
+        at,
+        because: "beside a required clause it changes only the score",
+    };
+    let elastic = lower(query, Context::default()).unwrap();
+    assert_eq!(elastic.gave_up, None);
+    assert_eq!(elastic.left_out, [idle(ByteSpan::new(0, 3))]);
+    let carbon_black = Context {
+        dialect: Dialect::CarbonBlack,
+        ..Context::default()
+    };
+    let boxed = lower(query, carbon_black).unwrap();
+    assert_eq!(boxed.gave_up, None);
+    assert_eq!(boxed.left_out, []);
+    let outer = format!("FROM t | WHERE QSTR(\"{query}\")");
+    let within = opentide_lower::esql::lower(&outer, opentide_lower::esql::Context::default());
+    let within = within.unwrap();
+    assert_eq!(within.gave_up, None);
+    assert_eq!(within.left_out, [idle(ByteSpan::new(21, 24))]);
+}
+
+/// `QSTR` reads the fields of ECS where every index of the query holds its
+/// documents.
+#[test]
+fn a_query_within_esql_knows_the_fields_of_ecs() {
+    let within = |indices: &str| {
+        let query = format!("FROM {indices} | WHERE QSTR(\"process.pid:12\")");
+        let context = opentide_lower::esql::Context::default();
+        let of = opentide_lower::esql::lower(&query, context)
+            .unwrap_or_else(|e| panic!("{query}: {e:?}"));
+        of.module.write()
+    };
+    let typed = within("logs-*");
+    assert!(!typed.contains("lucene:mapping"), "{typed}");
+    let open = within("t");
+    assert!(open.contains("lucene:mapping:process.pid"), "{open}");
 }

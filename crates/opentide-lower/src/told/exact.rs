@@ -372,6 +372,25 @@ pub proof fn lemma_settle_only(w: World, p: means::Predicate, at: Scope, t: Trut
     lemma_wider(w, means::Predicate::Settle(Box::new(p)), at, settle_of(only(t)), only(settle(t)));
 }
 
+/// `settle` of a predicate that tells whether something holds is exactly that
+/// truth value: never unknown and never a stop.
+pub proof fn lemma_settle_exact(w: World, p: means::Predicate, at: Scope, holds: bool)
+    requires
+        tells(w, p, at, holds),
+    ensures
+        comes_to(w, means::Predicate::Settle(Box::new(p)), at, only(as_known(holds))),
+{
+    lemma_settled(w, p, at, holds);
+    lemma_settle_comes(w, p, at, settled(holds));
+    let q = means::Predicate::Settle(Box::new(p));
+    assert forall|f: Fate<Truth>| #[trigger] settle_of(settled(holds))(f) implies only(
+        as_known(holds),
+    )(f) by {
+        let g = choose|g: Fate<Truth>| #[trigger] settled(holds)(g) && f == decided(g);
+    }
+    lemma_wider(w, q, at, settle_of(settled(holds)), only(as_known(holds)));
+}
+
 /// Which of `n` candidates an environment takes for an open value: the first
 /// where it names none of them.
 pub open spec fn picked(e: Env, id: Text, n: nat) -> int {

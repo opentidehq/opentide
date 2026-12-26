@@ -134,11 +134,16 @@ pub struct Expansions {
     outside: Vec<Option<ByteSpan>>,
 }
 
+#[verus_verify]
 impl<'q> Session<'q> {
     /// One for a query.
     #[must_use]
+    #[verus_spec(r =>
+        ensures
+            r.named() == Seq::<(Seq<char>, formal::Json)>::empty(),
+    )]
     pub fn new(profile: &'static Profile, text: &'q str) -> Self {
-        Self {
+        let r = Self {
             profile,
             text,
             plans: Vec::new(),
@@ -152,9 +157,13 @@ impl<'q> Session<'q> {
             via: Vec::new(),
             outside: Vec::new(),
             parts: 0,
-        }
+        };
+        proof! { assert(members_of(r.plans@) =~= Seq::empty()); }
+        r
     }
+}
 
+impl Session<'_> {
     /// What is made from here to [`Self::leave`] is what a name stands for.
     /// `definition` is `query`, or the name the context gives where the
     /// definition is from.
@@ -199,9 +208,16 @@ impl<'q> Session<'q> {
     pub fn expansions(&self) -> usize {
         self.via.len()
     }
+}
 
+#[verus_verify]
+impl Session<'_> {
     /// The query has a connective, over these parts. Said from the tree, before
     /// anything is made of it.
+    #[verus_spec(
+        ensures
+            final(self).named() == old(self).named(),
+    )]
     pub fn connective(&mut self, at: ByteSpan, what: Connective, of: &[ByteSpan]) {
         self.outline.shapes.push(Shape {
             at: (at.start, at.end),
@@ -209,13 +225,22 @@ impl<'q> Session<'q> {
             of: of.iter().map(|at| (at.start, at.end)).collect(),
         });
     }
+}
 
+impl Session<'_> {
     /// The query has a stage. Said from the tree too.
     pub fn stage(&mut self, at: ByteSpan) {
         self.outline.stages.push((at.start, at.end));
     }
+}
 
+#[verus_verify]
+impl Session<'_> {
     /// A part of the query that its module does not have, and why.
+    #[verus_spec(
+        ensures
+            final(self).named() == old(self).named(),
+    )]
     pub fn leave_out(&mut self, at: ByteSpan, because: &'static str) {
         if self.outside().is_some() {
             return;
@@ -228,12 +253,18 @@ impl<'q> Session<'q> {
     }
 
     /// The lowering read something of the context: `column_type::T.Account`.
+    #[verus_spec(
+        ensures
+            final(self).named() == old(self).named(),
+    )]
     pub fn used(&mut self, name: String) {
         if !self.context.contains(&name) {
             self.context.push(name);
         }
     }
+}
 
+impl Session<'_> {
     /// A limit that no node can state.
     pub fn bound(&mut self, name: &str, max: Limit<u32>, reason: &str) {
         self.bounds.push(object(vec![
@@ -281,6 +312,12 @@ impl<'q> Session<'q> {
     /// of its own has none.
     pub fn alert(&mut self, alert: Alert) {
         self.alert = Some(alert);
+    }
+
+    /// What the query's tree was said to have.
+    #[cfg(test)]
+    pub(crate) fn outline(&self) -> &Outline {
+        &self.outline
     }
 }
 
