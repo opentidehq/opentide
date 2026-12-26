@@ -19,9 +19,9 @@ use super::alike::{
     lemma_outcomes_alike, lemma_passes_alike, lemma_sooner,
 };
 use super::{Passes, Todo};
-use crate::budget::Budget;
 #[cfg(verus_keep_ghost)]
 use super::{does, list_of, over, over_all, state_of};
+use crate::budget::Budget;
 use crate::tree::Node;
 #[cfg(verus_keep_ghost)]
 use crate::tree::{count_of, tree_of};
@@ -747,9 +747,8 @@ fn of_passes(on: u64, p: Passes) -> u64 {
         None => u64::MAX,
     };
     let on = mixed(mixed(on, p.of as u64), u64::from(p.least));
-    let ways = (if p.later { 1 } else { 0 })
-        + (if p.lazy { 2 } else { 0 })
-        + (if p.once { 4 } else { 0 });
+    let ways =
+        (if p.later { 1 } else { 0 }) + (if p.lazy { 2 } else { 0 }) + (if p.once { 4 } else { 0 });
     mixed(mixed(on, most), ways)
 }
 
@@ -1245,7 +1244,7 @@ mod tests {
     use opentide_semantics::words::{Case, Dialect};
     use serde_json::Value as Json;
 
-    use super::{FAILURE_BYTES, Memory, SHAPE_BYTES, Tag};
+    use super::{FAILURE_BYTES, MOST_KEPT, MOST_SHAPES, Memory, SHAPE_BYTES, Tag};
     use crate::budget::{Budget, MOST_REMEMBERED};
     use crate::leads::{Stand, Todo, Wants, search_with};
     use crate::pattern::needed;
@@ -1457,6 +1456,24 @@ mod tests {
     }
 
     #[test]
+    fn one_that_is_given_up_leaves_its_room_to_others() {
+        let budget = Budget::new(0);
+        let mut memory = Memory::of(true, 0);
+        assert!(memory.start());
+        memory.takes(5_000, &budget);
+        assert!(memory.is_on());
+        assert!(!budget.remember(MOST_REMEMBERED - 4_999));
+        assert!(budget.remember(MOST_REMEMBERED - 5_000));
+        // Less than 1 KB more is not counted yet.
+        memory.takes(6_023, &budget);
+        assert!(memory.is_on());
+        memory.takes(6_024, &budget);
+        assert!(!memory.is_on());
+        assert!(budget.remember(5_000));
+        assert!(!budget.remember(1));
+    }
+
+    #[test]
     fn what_is_known_from_another_place_takes_its_room_again() {
         let budget = Budget::new(100_000);
         let mut memory = Memory::of(true, 0);
@@ -1500,6 +1517,27 @@ mod tests {
         assert!(first.is_some() && second.is_some());
         memory.keep(first.unwrap(), 5);
         assert_eq!(memory.bytes(), 2 * SHAPE_BYTES + FAILURE_BYTES);
+    }
+
+    #[test]
+    fn a_memory_keeps_so_many_shapes_and_failures_at_most() {
+        let mut memory = Memory::of(true, 0);
+        for i in 0..MOST_SHAPES {
+            assert!(memory.tag(&vec![(Todo::Node(i), None)], 0, None).is_some());
+        }
+        // One more has no tag, and one that is known still has its own.
+        let more = memory.tag(&vec![(Todo::Node(MOST_SHAPES), None)], 0, None);
+        assert!(more.is_none());
+        let known = memory.tag(&vec![(Todo::Node(1), None)], 0, None).unwrap();
+        assert_eq!(known.shape, 1);
+        assert_eq!(memory.shapes.len(), MOST_SHAPES);
+
+        for at in 0..=MOST_KEPT {
+            memory.keep(known, at);
+        }
+        assert!(memory.knows(known, MOST_KEPT - 1));
+        assert!(!memory.knows(known, MOST_KEPT));
+        assert_eq!(memory.failed.len(), MOST_KEPT);
     }
 
     #[test]

@@ -2256,10 +2256,9 @@ pub(crate) fn search_with(
         }
     }
     let held = budget.held();
-    // What is remembered from other places of the text takes its room again.
-    let known = memory.bytes();
-    memory.takes(known, budget);
     let found = follow(of, s, todo, st, want, top, room, budget, memory)?;
+    // What is remembered for other places of the text takes its room again at
+    // the first state of the next search.
     memory.rests(budget);
     budget.leave(held)?;
     Ok(found)
@@ -2393,21 +2392,8 @@ fn follow(
             }
             if on {
                 on = remember(
-                    of,
-                    s,
-                    want,
-                    &cells,
-                    &entries,
-                    &mut tags,
-                    &mut marks,
-                    memory,
-                    top,
-                    budget,
+                    of, s, want, &cells, &entries, &mut tags, &mut marks, memory, top, budget,
                 );
-                if !on {
-                    // It is given up: what is still to be tried is as it was.
-                    from = 0;
-                }
             }
         }
         proof_decl! {
