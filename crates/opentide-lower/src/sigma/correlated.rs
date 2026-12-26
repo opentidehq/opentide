@@ -308,9 +308,11 @@ pub open spec fn read_as_number(v: Value) -> Value {
 
 /// A value as a number. "Sigma […] does not say what a field does that holds a number as a text"
 /// (`conversion`): a product reads it as the number, always or beside another number, or takes
-/// numbers alone. To add it up is to read it beside others, so the first two are one here.
+/// numbers alone. To add it up is to read it beside others, so the first two read one number in a
+/// text. A yes or no is 1 or 0 where all is read as a number, and a text beside another number.
 pub open spec fn as_a_number(e: Env, v: Value) -> Value {
-    if choice(e, "conversion"@, 3) == 2 && !(one(v) is Int || one(v) is Real) {
+    let how = choice(e, "conversion"@, 3);
+    if how == 1 && one(v) is Bool || how == 2 && !(one(v) is Int || one(v) is Real) {
         Value::Missing
     } else {
         read_as_number(v)

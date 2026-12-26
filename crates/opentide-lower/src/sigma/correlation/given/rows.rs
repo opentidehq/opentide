@@ -765,38 +765,95 @@ pub(super) open spec fn is_number(v: Means) -> bool {
     one(v) is Int || one(v) is Real
 }
 
-/// The name of its type is one of the two of numbers just where it is one.
-proof fn lemma_type_of_number(e: Env, own: Map<Text, Text>, v: Means)
-    ensures
-        one_meets(
-            e,
-            own,
-            means::Op::Eq,
-            Case::Exact,
-            type_said(v),
-            seq![Means::Str("int"@), Means::Str("real"@)],
-        ) == is_number(v),
-{
-    letters!["missing" "bool" "int" "real" "string" "time" "duration" "ip" "list" "map"];
-    let named = type_said(v);
-    let words = seq![Means::Str("int"@), Means::Str("real"@)];
-    let p = plain(means::Op::Eq, Case::Exact);
-    let all = listed(one(named));
-    if !(v is Missing) {
-        assert(all =~= seq![named]);
-        assert(words[0] == Means::Str("int"@) && words[1] == Means::Str("real"@));
-        assert(compare(e, own, p, all[0], words[0]) is True <==> type_name(v) == "int"@);
-        assert(compare(e, own, p, all[0], words[1]) is True <==> type_name(v) == "real"@);
+/// Whether a value is a number, or a text where those are to be read too.
+spec fn is_of(v: Means, texts: bool) -> bool {
+    is_number(v) || texts && one(v) is Str
+}
+
+/// The names of the types of those.
+spec fn names_of(texts: bool) -> Seq<Means> {
+    if texts {
+        seq![Means::Str("int"@), Means::Str("real"@), Means::Str("string"@)]
+    } else {
+        seq![Means::Str("int"@), Means::Str("real"@)]
     }
 }
 
-/// What tells whether a value is to be read as a number: the product reads a text as one, or the
-/// value is one.
+/// Two texts are equal as written just where they are one.
+proof fn lemma_same_text(e: Env, own: Map<Text, Text>, a: Text, b: Text)
+    ensures
+        compare(e, own, plain(means::Op::Eq, Case::Exact), Means::Str(a), Means::Str(b)) is True
+            <==> a == b,
+        !(compare(
+            e,
+            own,
+            plain(means::Op::Eq, Case::Exact),
+            Means::Missing,
+            Means::Str(b),
+        ) is True),
+{
+}
+
+/// A value has the name of a type just where it is of that type.
+proof fn lemma_type_names(v: Means)
+    ensures
+        type_name(v) == "int"@ <==> one(v) is Int,
+        type_name(v) == "real"@ <==> one(v) is Real,
+        type_name(v) == "string"@ <==> one(v) is Str,
+{
+    letters!["missing" "bool" "int" "real" "string" "time" "duration" "ip" "list" "map"];
+}
+
+/// The name of its type is one of those just where the value is one.
+proof fn lemma_type_of_number(e: Env, own: Map<Text, Text>, v: Means, texts: bool)
+    ensures
+        one_meets(e, own, means::Op::Eq, Case::Exact, type_said(v), names_of(texts)) == is_of(
+            v,
+            texts,
+        ),
+{
+    hide(compare);
+    let named = type_said(v);
+    let words = names_of(texts);
+    let all = listed(one(named));
+    let name = type_name(v);
+    let p = plain(means::Op::Eq, Case::Exact);
+    lemma_same_text(e, own, name, "int"@);
+    lemma_same_text(e, own, name, "real"@);
+    lemma_same_text(e, own, name, "string"@);
+    if !(v is Missing) {
+        lemma_type_names(v);
+        assert(all =~= seq![named]);
+        assert forall|i: int, j: int|
+            0 <= i < all.len() && 0 <= j < words.len() implies #[trigger] compare(
+            e,
+            own,
+            p,
+            all[i],
+            words[j],
+        ) is True == (words[j] == named) by {}
+        if is_of(v, texts) {
+            let j = if one(v) is Int {
+                0int
+            } else if one(v) is Real {
+                1
+            } else {
+                2
+            };
+            assert(compare(e, own, p, all[0], words[j]) is True);
+        }
+    } else {
+        assert(forall|i: int| 0 <= i < all.len() ==> #[trigger] all[i] is Missing);
+    }
+}
+
+/// What tells whether a value is to be read as a number: the product reads all as one, the value is
+/// a number or a text, or it is a number.
 pub(super) open spec fn asks_number(
     is_one: Predicate,
     why: Unknown,
-    kind: Term,
-    words: Seq<Term>,
+    kinds: (Term, Term),
+    words: (Seq<Term>, Seq<Term>),
     ways: Seq<Predicate>,
 ) -> bool {
     &&& ways.len() == 3
@@ -806,9 +863,9 @@ pub(super) open spec fn asks_number(
     &&& forall|p: means::Predicate| #[trigger]
         says(ways[0].formal(), p) ==> p == means::Predicate::Lit(Truth::True)
     &&& forall|p: means::Predicate| #[trigger]
-        says(ways[1].formal(), p) ==> p == means::Predicate::Lit(Truth::True)
+        says(ways[1].formal(), p) ==> tests(p, kinds.0, Op::Eq(None), words.0)
     &&& forall|p: means::Predicate| #[trigger]
-        says(ways[2].formal(), p) ==> tests(p, kind, Op::Eq(None), words)
+        says(ways[2].formal(), p) ==> tests(p, kinds.1, Op::Eq(None), words.1)
 }
 
 /// Whether a term is the type of another one.
@@ -820,14 +877,82 @@ pub(super) open spec fn is_type_of(kind: Term, of: Term) -> bool {
         ) && says_function(call_json("type_of"@, each_json(seq![of])), f))
 }
 
+/// Whether some terms are the names of the types.
+pub(super) open spec fn are_names(words: Seq<Term>, texts: bool) -> bool {
+    &&& words.len() == if texts {
+        3int
+    } else {
+        2
+    }
+    &&& forall|y: means::Term| #[trigger]
+        says_term(words[0].formal(), y) ==> y == means::Term::Const(Means::Str("int"@))
+    &&& forall|y: means::Term| #[trigger]
+        says_term(words[1].formal(), y) ==> y == means::Term::Const(Means::Str("real"@))
+    &&& texts ==> forall|y: means::Term| #[trigger]
+        says_term(words[2].formal(), y) ==> y == means::Term::Const(Means::Str("string"@))
+}
+
+/// The test of a type is true just where the value is of one of them.
+proof fn lemma_tests_type(
+    w: World,
+    p: means::Predicate,
+    kind: Term,
+    of: Term,
+    words: Seq<Term>,
+    texts: bool,
+    at: Scope,
+    v: Means,
+)
+    requires
+        tests(p, kind, Op::Eq(None), words),
+        is_type_of(kind, of),
+        worth(w, of, at, v),
+        are_names(words, texts),
+    ensures
+        pred(w, p, at) matches Ok(t) && (t is True <==> is_of(v, texts)),
+{
+    reveal(tells);
+    assert(crate::told::alike(at, at));
+    let (e, own) = (w.env, w.module.tokenizers);
+    let t = p->Test_0;
+    assert(worth(w, kind, at, type_said(v))) by {
+        assert forall|x: means::Term| #[trigger] says_term(kind.formal(), x) implies gives(
+            w,
+            x,
+            at,
+            type_said(v),
+        ) by {
+            let xs = x->Call_1;
+            lemma_known("type_of"@, each_json(seq![of]), x->Call_0);
+            assert(each_json(seq![of])->List_0[0] == of.formal());
+            lemma_type_gives(w, xs, at, v);
+        }
+    }
+    lemma_text_worth(w, words[0], at, "int"@);
+    lemma_text_worth(w, words[1], at, "real"@);
+    if texts {
+        lemma_text_worth(w, words[2], at, "string"@);
+    }
+    lemma_tests_tell(w, p, kind, Op::Eq(None), words, at, type_said(v), names_of(texts));
+    assert(t.op == means::Op::Eq);
+    assert(taken(e, t.case) == Case::Exact);
+    lemma_type_of_number(e, own, v, texts);
+}
+
+/// Whether a value is read as a number.
+spec fn is_read(e: Env, v: Means) -> bool {
+    let how = choice(e, "conversion"@, 3);
+    how == 0 || is_of(v, how == 1)
+}
+
 /// It is true just where the product reads the value as a number.
 proof fn lemma_asks_number(
     w: World,
     is_one: Predicate,
     why: Unknown,
-    kind: Term,
-    of: Term,
-    words: Seq<Term>,
+    kinds: (Term, Term),
+    of: (Term, Term),
+    words: (Seq<Term>, Seq<Term>),
     ways: Seq<Predicate>,
     p: means::Predicate,
     at: Scope,
@@ -835,47 +960,47 @@ proof fn lemma_asks_number(
 )
     requires
         why.name() == "sigma:"@ + "conversion"@,
-        asks_number(is_one, why, kind, words, ways),
-        is_type_of(kind, of),
-        worth(w, of, at, v),
-        words.len() == 2,
-        worth(w, words[0], at, Means::Str("int"@)),
-        worth(w, words[1], at, Means::Str("real"@)),
+        asks_number(is_one, why, kinds, words, ways),
+        is_type_of(kinds.0, of.0),
+        is_type_of(kinds.1, of.1),
+        worth(w, of.0, at, v),
+        worth(w, of.1, at, v),
+        are_names(words.0, true),
+        are_names(words.1, false),
         says(is_one.formal(), p),
     ensures
-        pred(w, p, at) matches Ok(t) && (t is True <==> choice(w.env, "conversion"@, 3) != 2
-            || is_number(v)),
+        pred(w, p, at) matches Ok(t) && (t is True <==> is_read(w.env, v)),
 {
     let open = p->Open_0;
     let ps = open.candidates->0;
     lemma_open_pred(w, open, at);
     let nth = choice(w.env, "conversion"@, 3);
     assert(says(ways[nth].formal(), ps[nth]));
-    reveal(tells);
-    assert(crate::told::alike(at, at));
-    if nth != 2 {
+    if nth == 0 {
+        reveal(tells);
+        assert(crate::told::alike(at, at));
         lemma_literal_tells(w, Truth::True, at);
+    } else if nth == 1 {
+        lemma_tests_type(w, ps[1], kinds.0, of.0, words.0, true, at, v);
     } else {
-        let (e, own) = (w.env, w.module.tokenizers);
-        let t = ps[2]->Test_0;
-        assert(worth(w, kind, at, type_said(v))) by {
-            assert forall|x: means::Term| #[trigger] says_term(kind.formal(), x) implies gives(
-                w,
-                x,
-                at,
-                type_said(v),
-            ) by {
-                let xs = x->Call_1;
-                lemma_known("type_of"@, each_json(seq![of]), x->Call_0);
-                assert(each_json(seq![of])->List_0[0] == of.formal());
-                lemma_type_gives(w, xs, at, v);
-            }
-        }
-        let given = seq![Means::Str("int"@), Means::Str("real"@)];
-        lemma_tests_tell(w, ps[2], kind, Op::Eq(None), words, at, type_said(v), given);
-        assert(t.op == means::Op::Eq);
-        assert(taken(e, t.case) == Case::Exact);
-        lemma_type_of_number(e, own, v);
+        lemma_tests_type(w, ps[2], kinds.1, of.1, words.1, false, at, v);
+    }
+}
+
+/// A term that reads a value of a row is worth it there.
+proof fn lemma_worth_here(w: World, of: Term, says: spec_fn(Record) -> Means, at: Scope)
+    requires
+        reads_term(w, of, says),
+    ensures
+        worth(w, of, at, says(at.row)),
+{
+    assert forall|z: means::Term| #[trigger] says_term(of.formal(), z) implies gives(
+        w,
+        z,
+        at,
+        says(at.row),
+    ) by {
+        assert(reads_row(w, z, says));
     }
 }
 
@@ -884,9 +1009,9 @@ pub(super) proof fn lemma_as_number(
     w: World,
     is_one: Predicate,
     why: Unknown,
-    kind: Term,
-    of: Term,
-    words: Seq<Term>,
+    kinds: (Term, Term),
+    of: (Term, Term),
+    words: (Seq<Term>, Seq<Term>),
     ways: Seq<Predicate>,
     read: Term,
     says: spec_fn(Record) -> Means,
@@ -894,15 +1019,14 @@ pub(super) proof fn lemma_as_number(
 )
     requires
         why.name() == "sigma:"@ + "conversion"@,
-        asks_number(is_one, why, kind, words, ways),
-        is_type_of(kind, of),
-        reads_term(w, of, says),
+        asks_number(is_one, why, kinds, words, ways),
+        is_type_of(kinds.0, of.0),
+        is_type_of(kinds.1, of.1),
+        reads_term(w, of.0, says),
+        reads_term(w, of.1, says),
         reads_term(w, read, any_number_read(says)),
-        words.len() == 2,
-        forall|y: means::Term| #[trigger]
-            says_term(words[0].formal(), y) ==> y == means::Term::Const(Means::Str("int"@)),
-        forall|y: means::Term| #[trigger]
-            says_term(words[1].formal(), y) ==> y == means::Term::Const(Means::Str("real"@)),
+        are_names(words.0, true),
+        are_names(words.1, false),
         x matches means::Term::Choose(ps, None) && cases_say(seq![(is_one, read)], ps),
     ensures
         reads_row(w, x, number_read(w.env, says)),
@@ -914,20 +1038,9 @@ pub(super) proof fn lemma_as_number(
     assert forall|at: Scope| #[trigger] term(w, x, at) == Ok::<Means, Stop>(out(at.row)) by {
         let v = says(at.row);
         let here = at.part(0);
-        assert(worth(w, of, here, v)) by {
-            assert forall|z: means::Term| #[trigger] says_term(of.formal(), z) implies gives(
-                w,
-                z,
-                here,
-                v,
-            ) by {
-                assert(reads_row(w, z, says));
-                assert(here.row == at.row);
-            }
-        }
-        lemma_text_worth(w, words[0], here, "int"@);
-        lemma_text_worth(w, words[1], here, "real"@);
-        lemma_asks_number(w, is_one, why, kind, of, words, ways, p, here, v);
+        lemma_worth_here(w, of.0, says, here);
+        lemma_worth_here(w, of.1, says, here);
+        lemma_asks_number(w, is_one, why, kinds, of, words, ways, p, here, v);
         lemma_reads_row(w, y, any_number_read(says), here);
         lemma_choose(w, cases, None, at);
         reveal_with_fuel(first_case, 2);

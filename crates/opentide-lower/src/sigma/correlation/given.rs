@@ -554,17 +554,18 @@ fn any_number(of: &Term) -> Term {
 )]
 fn number(of: &Term) -> Term {
     let why = unknown("conversion");
-    let args = vec![of.again()];
-    proof_decl! { let ghost arg = args@[0]; }
-    proof! { assert(args@ =~= seq![arg]); }
-    let kind = Term::call("type_of", args);
+    let (one, other) = (vec![of.again()], vec![of.again()]);
+    proof_decl! { let ghost (a, b) = (one@[0], other@[0]); }
+    proof! { assert(one@ =~= seq![a] && other@ =~= seq![b]); }
+    let (beside, alone) = (Term::call("type_of", one), Term::call("type_of", other));
+    let texts = vec![Term::text("int"), Term::text("real"), Term::text("string")];
     let numbers = vec![Term::text("int"), Term::text("real")];
-    proof_decl! { let ghost (kind_is, words) = (kind, numbers@); }
-    // To add a value up is to read it beside other numbers: the first two are one here.
+    proof_decl! { let ghost (kinds, words) = ((beside, alone), (texts@, numbers@)); }
+    // To add a value up is to read it beside other numbers, where a yes or no is a text.
     let ways = vec![
         Predicate::literal(Truth::True),
-        Predicate::literal(Truth::True),
-        test(kind, Op::Eq(None), numbers),
+        test(beside, Op::Eq(None), texts),
+        test(alone, Op::Eq(None), numbers),
     ];
     proof_decl! { let ghost ways_are = ways@; }
     let is_one = Predicate::one_of(&why, ways);
@@ -575,13 +576,13 @@ fn number(of: &Term) -> Term {
     proof! {
         assert forall|w: World, says: spec_fn(Record) -> Means|
             #[trigger] reads_term(w, *of, says) implies reads_term(w, r, number_read(w.env, says)) by {
-            assert(reads_term(w, arg, says));
+            assert(reads_term(w, a, says) && reads_term(w, b, says));
             assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies reads_row(
                 w,
                 x,
                 number_read(w.env, says),
             ) by {
-                lemma_as_number(w, is_one, why, kind_is, arg, words, ways_are, read, says, x);
+                lemma_as_number(w, is_one, why, kinds, (a, b), words, ways_are, read, says, x);
             }
         }
     }
