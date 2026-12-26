@@ -30,9 +30,9 @@ use crate::every::copied;
 use crate::every::{all_whole, founds_of};
 #[cfg(verus_keep_ghost)]
 use crate::fits::{is_ready, lemma_step, search};
-use crate::given::{Ended, Environment, Row};
+use crate::given::{Ended, Given, Row};
 #[cfg(verus_keep_ghost)]
-use crate::given::{Lacks, given_of, lacking};
+use crate::given::{Lacks, given_by, lacking};
 use crate::hunt::{Hunt, Met, one_key};
 #[cfg(verus_keep_ghost)]
 use crate::hunt::{all_met, found_of, met_of};
@@ -566,7 +566,7 @@ fn has_key(h: &Hunt<'_>, all: &Vec<Vec<Met<'_>>>, one: &Vec<Met<'_>>) -> bool {
     ensures
         match r {
             Ok(r) => all_whole(*h, r@) && forall|e: Env, site: Site|
-                extends(e, given_of(*g)) ==> formal::one_per_key(
+                extends(e, given_by(*g)) ==> formal::one_per_key(
                     #[trigger] shuffled(e, site, founds_of(all@)),
                 ) == founds_of(r@),
             Err(Ended::Lacks(what)) => lacking(*g, what),
@@ -574,7 +574,7 @@ fn has_key(h: &Hunt<'_>, all: &Vec<Vec<Met<'_>>>, one: &Vec<Met<'_>>) -> bool {
         },
 )]
 pub(crate) fn one_per_key<'a>(
-    g: &Environment,
+    g: &Given<'_>,
     h: &Hunt<'a>,
     all: &Vec<Vec<Met<'a>>>,
 ) -> Result<Vec<Vec<Met<'a>>>, Ended> {
@@ -615,7 +615,7 @@ pub(crate) fn one_per_key<'a>(
     }
     proof! {
         assert(items.take(i as int) =~= items);
-        assert forall|e: Env, site: Site| extends(e, given_of(*g)) implies formal::one_per_key(
+        assert forall|e: Env, site: Site| extends(e, given_by(*g)) implies formal::one_per_key(
             #[trigger] shuffled(e, site, of),
         ) == founds_of(out@) by {
             assert(picked(e, site, all@.len()) == numbers_of(picks@));

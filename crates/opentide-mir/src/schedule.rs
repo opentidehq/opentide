@@ -19,9 +19,11 @@ use opentide_semantics::words::Edges;
 
 use crate::behind::Behind;
 use crate::budget::{self, Budget};
-use crate::given::{Ended, Environment, Lacks};
+use crate::given::{Ended, Given, Lacks};
 #[cfg(verus_keep_ghost)]
-use crate::given::{given_of, lacking};
+use crate::given::{are_open, given_by, lacking, lemma_open_both, lemma_open_flat};
+#[cfg(verus_keep_ghost)]
+use crate::held::lemma_rule_opens;
 use crate::module::{Choice, Module, Schedule, Timing};
 use crate::option::{span, word};
 use crate::readers::{Reader, any_reads};
@@ -34,7 +36,11 @@ use crate::source::{Event, Seen};
 #[cfg(verus_keep_ghost)]
 use crate::source::{are_behind, event_of, events_of, seen_of};
 #[cfg(verus_keep_ghost)]
-use crate::view::{module_of, schedule_of, spans_of};
+use crate::view::{module_of, schedule_of, span_of, spans_of};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::formed::{each_rerun, schedule_opens};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::part::open_in;
 
 /// "A **trace** is a finite set of events", here in some order, each once, and
 /// the times at which a scheduled plan runs. A query with no schedule runs
@@ -139,7 +145,7 @@ pub open(crate) spec fn runs_of(t: Trace, of: Seq<Turn>) -> Seq<Run> {
 }
 
 /// Whether a result that is none says what is lacking.
-pub open(crate) spec fn only_lacks<X>(of: Environment, r: Result<X, Ended>) -> bool {
+pub open(crate) spec fn only_lacks<X>(of: Given, r: Result<X, Ended>) -> bool {
     match r {
         Ok(_) => true,
         Err(Ended::Lacks(what)) => lacking(of, what),
@@ -257,28 +263,36 @@ fn put(out: &mut Vec<Moment>, x: Moment) -> usize {
 
 /// How much later the same window is read again.
 #[verus_spec(r =>
+    requires
+        are_open(*env, each_rerun(spans_of(*of)).flatten()),
     ensures
         only_lacks(*env, r),
-        r matches Ok(all) ==> forall|e: Env| #[trigger] extends(e, given_of(*env)) ==> spans_of(
+        r matches Ok(all) ==> forall|e: Env| #[trigger] extends(e, given_by(*env)) ==> spans_of(
             *of).map_values(|c: means::Choice<int>| taken(e, c)) == all@.map_values(|x: i64| x as int),
 )]
-fn reruns(env: &Environment, of: &Vec<Choice<i64>>) -> Result<Vec<i64>, Ended> {
+fn reruns(env: &Given<'_>, of: &Vec<Choice<i64>>) -> Result<Vec<i64>, Ended> {
     let mut all: Vec<i64> = Vec::with_capacity(of.len());
     let mut i: usize = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
+            are_open(*env, each_rerun(spans_of(*of)).flatten()),
             i <= of@.len(),
             all@.len() == i,
-            forall|e: Env, k: int| 0 <= k < i && #[trigger] extends(e, given_of(*env))
+            forall|e: Env, k: int| 0 <= k < i && #[trigger] extends(e, given_by(*env))
                 ==> taken(e, #[trigger] spans_of(*of)[k]) == all@[k] as int,
         decreases of@.len() - i,
     ))]
     while i < of.len() {
+        proof! {
+            let each = each_rerun(spans_of(*of));
+            assert(each[i as int] == open_in(span_of(of@[i as int])));
+            lemma_open_flat(*env, each, i as int);
+        }
         all.push(span(env, &of[i])?);
         i += 1;
     }
     proof! {
-        assert forall|e: Env| #[trigger] extends(e, given_of(*env)) implies spans_of(*of).map_values(
+        assert forall|e: Env| #[trigger] extends(e, given_by(*env)) implies spans_of(*of).map_values(
             |c: means::Choice<int>| taken(e, c)) == all@.map_values(|x: i64| x as int) by {
             assert(spans_of(*of).map_values(|c: means::Choice<int>| taken(e, c)) =~= all@.map_values(
                 |x: i64| x as int)) by {
@@ -305,7 +319,7 @@ fn hold_moments(budget: &Budget, many: usize) -> Result<(), Ended> {
     with
         Ghost(events): Ghost<Seq<Event>>,
         Ghost(before): Ghost<Seq<FormalMoment>>,
-        Ghost(env): Ghost<Environment>,
+        Ghost(env): Ghost<Given>,
     requires
         moments_of(events, old(out)@) == sorted(before, by_time()),
         started(old(out)@, events.len() as int),
@@ -375,20 +389,22 @@ fn put_time(
     with
         Ghost(m): Ghost<means::Module>,
     requires
+        are_open(*env, schedule_opens(schedule_of(*s))),
         !(s.timing is Stream),
     ensures
         only_lacks(*env, r),
         r matches Ok(all) ==> started(all@, t.events@.len() as int) && forall|e: Env| #[trigger]
-            extends(e, given_of(*env)) ==> moments(m, e, schedule_of(*s), trace_of(*t))
+            extends(e, given_by(*env)) ==> moments(m, e, schedule_of(*s), trace_of(*t))
                 == moments_of(t.events@, all@),
 )]
-fn at_times(env: &Environment, s: &Schedule, t: &Trace) -> Result<Vec<Moment>, Ended> {
+fn at_times(env: &Given<'_>, s: &Schedule, t: &Trace) -> Result<Vec<Moment>, Ended> {
+    proof! { broadcast use lemma_open_both; }
     let later = reruns(env, &s.reruns)?;
     proof_decl! {
         let ghost after = later@.map_values(|x: i64| x as int);
         let ghost times = trace_of(*t).times;
     }
-    let budget = budget::of(env);
+    let budget = budget::of(env.env);
     let mut out: Vec<Moment> = Vec::new();
     let mut i: usize = 0;
     proof! {
@@ -416,7 +432,7 @@ fn at_times(env: &Environment, s: &Schedule, t: &Trace) -> Result<Vec<Moment>, E
     }
     proof! {
         assert(times.take(i as int) =~= times);
-        assert forall|e: Env| #[trigger] extends(e, given_of(*env)) implies moments(
+        assert forall|e: Env| #[trigger] extends(e, given_by(*env)) implies moments(
             m, e, schedule_of(*s), trace_of(*t)) == moments_of(t.events@, out@) by {
             let sch = schedule_of(*s);
             let of = |from: int|
@@ -588,9 +604,9 @@ fn cut_to(at: i128, snap: i64) -> Option<i64> {
 verus! {
 
 /// Whether a window is what every environment takes a schedule's to be.
-spec fn is_window(env: Environment, s: means::Schedule, of: Window) -> bool {
+spec fn is_window(env: Given, s: means::Schedule, of: Window) -> bool {
     forall|e: Env| #[trigger]
-        extends(e, given_of(env)) ==> {
+        extends(e, given_by(env)) ==> {
             &&& taken(e, s.delay) == of.delay
             &&& taken(e, s.snap) == of.snap
             &&& taken(e, s.edges) == of.edges
@@ -615,11 +631,14 @@ spec fn ends_at(of: Window, from: int) -> (Option<int>, int) {
 
 /// What a schedule says of each run's window.
 #[verus_spec(r =>
+    requires
+        are_open(*env, schedule_opens(schedule_of(*s))),
     ensures
         only_lacks(*env, r),
         r matches Ok(of) ==> is_window(*env, schedule_of(*s), of),
 )]
-fn window(env: &Environment, s: &Schedule) -> Result<Window, Ended> {
+fn window(env: &Given<'_>, s: &Schedule) -> Result<Window, Ended> {
+    proof! { broadcast use lemma_open_both; }
     let back = match &s.lookback {
         Some(back) => Some(span(env, back)?),
         None => None,
@@ -635,7 +654,7 @@ fn window(env: &Environment, s: &Schedule) -> Result<Window, Ended> {
 /// A run at a moment.
 #[verus_spec(r =>
     with
-        Ghost(env): Ghost<Environment>,
+        Ghost(env): Ghost<Given>,
     ensures
         only_lacks(env, r),
         r matches Ok(r) ==> r.times.now == at.now && r.by == at.by && r.edges == of.edges && time_of(
@@ -669,15 +688,16 @@ fn turn(of: &Window, at: Moment) -> Result<Turn, Ended> {
 #[verus_spec(r =>
     requires
         m.alert is Some,
+        env.module == Some(m),
         reads_for(*m, readers@),
     ensures
         only_lacks(*env, r),
-        r matches Ok(r) ==> all_started(*t, r@) && forall|e: Env| #[trigger] extends(e, given_of(*env))
+        r matches Ok(r) ==> all_started(*t, r@) && forall|e: Env| #[trigger] extends(e, given_by(*env))
             ==> runs(module_of(*m), trace_of(*t), e) == runs_of(*t, r@),
 )]
 fn of_rule(
     m: &Module,
-    env: &Environment,
+    env: &Given<'_>,
     readers: &Vec<Reader>,
     t: &Trace,
 ) -> Result<Vec<Turn>, Ended> {
@@ -685,6 +705,7 @@ fn of_rule(
         return Err(Ended::Lacks(Lacks::Module));
     };
     let s = &rule.schedule;
+    proof! { lemma_rule_opens(*env, *rule); }
     let of = window(env, s)?;
     let found = if matches!(s.timing, Timing::Stream) {
         proof_with! { Ghost(*m), Ghost(schedule_of(*s)) }
@@ -719,7 +740,7 @@ fn of_rule(
                 assert(found@[k].by == out@[k].by);
             }
         }
-        assert forall|e: Env| #[trigger] extends(e, given_of(*env)) implies runs(
+        assert forall|e: Env| #[trigger] extends(e, given_by(*env)) implies runs(
             module_of(*m), trace_of(*t), e) == runs_of(*t, out@) by {
             let all = runs(module_of(*m), trace_of(*t), e);
             assert(moments(module_of(*m), e, schedule_of(*s), trace_of(*t)) == moments_of(
@@ -757,15 +778,16 @@ pub open(crate) spec fn all_started(t: Trace, of: Seq<Turn>) -> bool {
 /// "Each run fixes `now`, `start` and `end`."
 #[verus_spec(r =>
     requires
+        env.module == Some(m),
         reads_for(*m, readers@),
     ensures
         only_lacks(*env, r),
-        r matches Ok(r) ==> all_started(*t, r@) && forall|e: Env| #[trigger] extends(e, given_of(*env))
+        r matches Ok(r) ==> all_started(*t, r@) && forall|e: Env| #[trigger] extends(e, given_by(*env))
             ==> runs(module_of(*m), trace_of(*t), e) == runs_of(*t, r@),
 )]
 pub(crate) fn all_runs(
     m: &Module,
-    env: &Environment,
+    env: &Given<'_>,
     readers: &Vec<Reader>,
     t: &Trace,
 ) -> Result<Vec<Turn>, Ended> {
@@ -785,7 +807,7 @@ pub(crate) fn all_runs(
         });
     }
     proof! {
-        assert forall|e: Env| #[trigger] extends(e, given_of(*env)) implies runs(
+        assert forall|e: Env| #[trigger] extends(e, given_by(*env)) implies runs(
             module_of(*m), trace_of(*t), e) == runs_of(*t, out@) by {
             assert(trace_of(*t).times.len() == t.times@.len());
             assert(runs(module_of(*m), trace_of(*t), e) =~= runs_of(*t, out@));
