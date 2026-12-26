@@ -8,14 +8,13 @@ use std::collections::BTreeMap;
 use opentide_spl::SyntaxKind as K;
 use opentide_spl::SyntaxNode as Node;
 
-use super::expression::{groups, is, macro_name, matches, swapped};
+use super::expression::{groups, is, macro_box, matches, swapped};
 use super::statistics::glob;
 use super::table::{Clock, Column, Kind, Running, Table, full, number, own, whole};
 use super::tree::{self, child, flag, nodes, options, text, value};
-use super::{Lowering, Made, plan};
+use super::{At, Lowering, Made, plan};
 use crate::form::{
-    Agg, Aggregate, Argument, Boxed, Constant, From as Who, Json, Keys, Limit, Op, Plan, Predicate,
-    Term, Why,
+    Agg, Aggregate, Argument, Constant, From as Who, Json, Keys, Limit, Op, Plan, Predicate, Term,
 };
 use crate::profile::Lowers;
 use crate::words::{
@@ -39,6 +38,16 @@ pub(super) fn arguments(of: &Node) -> Vec<Node> {
         .collect()
 }
 
+/// Whether a lookup names a table, keys and outputs, and no output twice. A
+/// text without a character is no name. One
+/// without them takes every column of a table that the search does not list.
+fn fits(name: &str, keys: &[(String, String)], outputs: &[(String, String)]) -> bool {
+    let twice = (outputs.iter().enumerate())
+        .any(|(i, (_, alias))| outputs[..i].iter().any(|(_, other)| other == alias));
+    let unnamed = (keys.iter().chain(outputs)).any(|(of, alias)| of.is_empty() || alias.is_empty());
+    !name.is_empty() && !keys.is_empty() && !outputs.is_empty() && !twice && !unnamed
+}
+
 /// The names a stage lists, `None` where one is no name.
 fn listed(of: &Node) -> Option<Vec<String>> {
     of.children()
@@ -53,7 +62,10 @@ fn listed(of: &Node) -> Option<Vec<String>> {
 /// `a as b`: the two names of an item.
 fn pair(of: &Node) -> Option<(String, String)> {
     match nodes(of).as_slice() {
-        [old, new] if tree::has(of, K::AS_KW) => Some((tree::name(old), tree::name(new))),
+        // `count(x)` is a column's name. A condition is none, and would be lost.
+        [old, new] if tree::has(of, K::AS_KW) && ![old, new].into_iter().any(tree::joins) => {
+            Some((tree::name(old), tree::name(new)))
+        }
         _ => None,
     }
 }
@@ -78,7 +90,7 @@ impl Lowering<'_> {
                 return self.search_stage(of, table, first).into();
             }
             K::MACRO_CALL => {
-                let of = Boxed::new(&macro_name(of), Why::Unresolved, Vec::new());
+                let of = macro_box(of, Vec::new());
                 let inputs = if first { Vec::new() } else { vec![table.plan] };
                 return Table::unknown(Plan::boxed(of, inputs, BoxRows::Any)).into();
             }
@@ -111,7 +123,11 @@ impl Lowering<'_> {
     /// Whether the profile has every option a stage writes, as one the code
     /// reads or one that changes nothing.
     fn options_known(&self, name: &str, of: &Node) -> bool {
-        options(of).iter().all(|(option, _)| {
+        options(of).iter().all(|(option, of)| {
+            // The value is one word. A condition in it would be lost.
+            if tree::joins(of) {
+                return false;
+            }
             let row = format!("{name}:{option}");
             matches!(
                 self.session.profile.row("option", &row).map(|r| &r.lowers),
@@ -136,7 +152,10 @@ impl Lowering<'_> {
             let inputs = if first { Vec::new() } else { vec![table.plan] };
             return Table::unknown(Plan::boxed(boxed, inputs, BoxRows::Any));
         };
-        let sets = self.sets(name, of);
+        // A column without a name is none that a box can say it sets.
+        let sets = self
+            .sets(name, of)
+            .filter(|all| all.iter().all(|n| !n.is_empty()));
         let plan = Plan::boxed(boxed, vec![table.plan], rows);
         let mut after = Table { plan, ..table };
         if let Some(sets) = sets {
@@ -264,6 +283,8 @@ impl Lowering<'_> {
             "eventstats" => self.eventstats(of, table)?,
             "streamstats" => self.streamstats(of, table)?,
             "top" | "rare" => self.top(name == "top", of, table)?,
+            // It makes its own rows: after another stage, Splunk refuses it.
+            "tstats" if !first => return Err(table),
             "tstats" => self.tstats(of, table)?,
             "bin" | "bucket" | "discretize" => self.bin(of, table)?,
             "table" | "fields" => return self.columns(name == "table", of, table),
@@ -322,7 +343,7 @@ impl Lowering<'_> {
                 let (Some(field), None | Some("0")) = (field, limit.as_deref()) else {
                     return Err(table);
                 };
-                self.mvexpand(&tree::name(&field), table)
+                self.mvexpand(&tree::name(&field), self.place(of), table)
             }
             "append" | "join" => self.with_subsearch(name, of, table)?,
             "multisearch" => {
@@ -372,6 +393,11 @@ impl Lowering<'_> {
             _ if WRITES.contains(&name) => {
                 // A test run of `collect` writes nothing and changes the rows.
                 if option("testmode").is_some() {
+                    return Err(table);
+                }
+                // A connective is no part of where the rows go, and a `write`
+                // would leave it out.
+                if tree::joins(of) {
                     return Err(table);
                 }
                 let target = match name {
@@ -441,7 +467,7 @@ impl Lowering<'_> {
                 left_out: Some("`*` keeps every column"),
             });
         }
-        if names.is_empty() {
+        if names.is_empty() || names.iter().any(String::is_empty) {
             return Err(table);
         }
         let mut chosen: Vec<String> = Vec::new();
@@ -691,9 +717,12 @@ impl Lowering<'_> {
         if names.is_empty() && table.closed {
             names = table.columns.keys().cloned().collect();
         }
-        if names.is_empty() || names.iter().any(|n| n.contains('*')) {
+        if names.is_empty() || names.iter().any(|n| n.is_empty() || n.contains('*')) {
             return Err(table);
         }
+        // A field named twice is filled once.
+        let mut seen = std::collections::BTreeSet::new();
+        names.retain(|name| seen.insert(name.clone()));
         let mut table = table;
         let mut set = Vec::new();
         for name in &names {
@@ -882,7 +911,7 @@ impl Lowering<'_> {
         Ok(table.with(|plan| plan.keep(n, Keys::by(keys, empty), order)))
     }
 
-    fn mvexpand(&mut self, name: &str, table: Table) -> Table {
+    fn mvexpand(&mut self, name: &str, place: At, table: Table) -> Table {
         let field = own(name);
         let read = table.read(name);
         let known = table.columns.contains_key(name) && table.closed;
@@ -913,6 +942,7 @@ impl Lowering<'_> {
             500,
             "An mvexpand that needs more memory is cut short (limits.conf, max_mem_usage_mb).",
         );
+        let (span, via) = place;
         table.with(|plan| {
             plan.expand(
                 vec![(field.clone(), field.clone())],
@@ -921,7 +951,9 @@ impl Lowering<'_> {
                 Maps::One,
             )
             .with("index", index.as_str())
+            .at(span, &via)
             .map(vec![(field, filled)])
+            .at(span, &via)
         })
     }
 
@@ -1067,11 +1099,9 @@ impl Lowering<'_> {
                 _ => {}
             }
         }
-        let Some(name) = name else { return Err(table) };
-        if keys.is_empty() || outputs.is_empty() {
-            // Every column of a table that the search does not list.
+        let Some(name) = name.filter(|name| fits(name, &keys, &outputs)) else {
             return Err(table);
-        }
+        };
         let mut read: Vec<String> = keys.iter().chain(&outputs).map(|(c, _)| own(c)).collect();
         read.sort();
         read.dedup();
@@ -1148,6 +1178,7 @@ impl Lowering<'_> {
         let Some(name) = of
             .children()
             .find(|n| matches!(n.kind(), K::IDENTIFIER | K::STR))
+            .filter(|n| !tree::name(n).is_empty())
         else {
             return Err(table);
         };
@@ -1159,7 +1190,10 @@ impl Lowering<'_> {
         for stage in after {
             for node in stage.descendants() {
                 if matches!(node.kind(), K::IDENTIFIER | K::STR) && node != name {
-                    columns.insert(own(&tree::name(&node)));
+                    let column = own(&tree::name(&node));
+                    if !column.is_empty() {
+                        columns.insert(column);
+                    }
                 }
             }
         }

@@ -3,9 +3,9 @@ use super::_VERUS_VERIFIED_fix_spans;
 #[cfg(verus_keep_ghost)]
 use super::fix_k;
 use super::{Token, fix_spans, kind_of};
-#[cfg(verus_keep_ghost)]
-use opentide_parse::tiled;
 use opentide_parse::{Grammar, Input, Lexeme, lex};
+#[cfg(verus_keep_ghost)]
+use opentide_parse::{eof_of, tiled, tokens_in, tokens_of, unread};
 use rowan::TextSize;
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
@@ -27,9 +27,25 @@ pub(crate) fn lex_kql(source: &str) -> Vec<Lexeme> {
 
 /// The parser's input: `source`'s lexemes ([`lex_kql_indexing`]), which tile
 /// it.
-#[verus_verify]
+#[verus_spec(r =>
+    ensures
+        tokens_of(r) == tokens_in(source@, lexemes_of(source@, index_at@), unread(grammar)),
+        eof_of(r) == grammar.eof,
+)]
 pub(crate) fn input<'s>(source: &'s str, index_at: &[TextSize], grammar: Grammar) -> Input<'s> {
-    Input::new(source, lex_kql_indexing(source, index_at), grammar)
+    Input::new(source, lexemes(source, index_at), grammar)
+}
+
+/// [`lex_kql_indexing`]. Trusted to be a function of the text and of `index_at`
+/// (`lexemes_of`); that the lexemes tile the text is what [`lex_kql_indexing`] proves.
+#[verus_verify(external_body)]
+#[verus_spec(r =>
+    ensures
+        r@ == lexemes_of(source@, index_at@),
+        tiled(r@, source.spec_bytes()),
+)]
+fn lexemes(source: &str, index_at: &[TextSize]) -> Vec<Lexeme> {
+    lex_kql_indexing(source, index_at)
 }
 
 /// [`lex_kql`], reading the brackets that open at `index_at` (sorted) the
@@ -93,6 +109,10 @@ pub(super) fn fix_up(source: &str, lexemes: Vec<Lexeme>, index_at: &[TextSize]) 
 
 // The contract: what the code above is proved against. Ghost only, erased from a normal build.
 verus! {
+
+/// The lexemes of `source`, with the brackets that open at `index_at` read the
+/// other way: what `lexemes` returns.
+pub uninterp spec fn lexemes_of(source: Seq<char>, index_at: Seq<TextSize>) -> Seq<Lexeme>;
 
 // The logos token, opaque to the proofs: the driver only names it.
 #[cfg(verus_keep_ghost)]

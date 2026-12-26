@@ -7,7 +7,7 @@ use opentide_spl::SyntaxKind as K;
 use opentide_spl::SyntaxNode as Node;
 
 use super::Lowering;
-use super::expression::{Grammar, is, macro_name};
+use super::expression::{Grammar, is, macro_box};
 use super::stages::MOST_OF_A_SUBSEARCH;
 use super::table::{Kind, Table, own, whole};
 use super::tree::{self, child, quoted, text};
@@ -198,11 +198,7 @@ impl Lowering<'_> {
         match of.kind() {
             K::FIELD_VALUE => self.compared(of, table),
             K::IN_CLAUSE => self.among(of, table),
-            K::MACRO_CALL => self.unsure(Boxed::new(
-                &macro_name(of),
-                Why::Unresolved,
-                vec![Argument::Row],
-            )),
+            K::MACRO_CALL => self.unsure(macro_box(of, vec![Argument::Row])),
             K::SUBSEARCH => self.subsearch(of, table),
             K::TERM_CLAUSE | K::CASE_CLAUSE => self.directive(of, table),
             _ if joined(of) => self.unread(of),
@@ -396,11 +392,12 @@ impl Lowering<'_> {
         let mut rest = Vec::new();
         for one in list.children() {
             if one.kind() == K::MACRO_CALL {
-                rest.push(self.unsure(Boxed::new(
-                    &macro_name(&one),
-                    Why::Unresolved,
-                    vec![Argument::Row],
-                )));
+                rest.push(self.unsure(macro_box(&one, vec![Argument::Row])));
+                continue;
+            }
+            if matches!(one.kind(), K::TERM_CLAUSE | K::CASE_CLAUSE | K::SUBSEARCH) || joined(&one)
+            {
+                rest.push(self.unread(&one));
                 continue;
             }
             if matches!(one.kind(), K::TERM_CLAUSE | K::CASE_CLAUSE | K::SUBSEARCH) || joined(&one)

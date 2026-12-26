@@ -327,6 +327,33 @@ pub(super) fn first(stage: &Node) -> bool {
     })
 }
 
+/// The condition a node is, where it is one.
+fn connected(node: &Node) -> Option<Cond> {
+    match node.kind() {
+        K::BARE_SEARCH => search(node, first(node)).0,
+        K::SEARCH_EXPRESSION => {
+            let reads = node.parent().is_some_and(|p| {
+                p.kind() == K::TSTATS_COMMAND || (p.kind() == K::SEARCH_COMMAND && first(&p))
+            });
+            search(node, reads).0
+        }
+        K::BIN_EXPR | K::UNARY_EXPR | K::PAREN_EXPR => Some(condition(node)),
+        _ => None,
+    }
+}
+
+/// Whether a connective stands anywhere in a node.
+pub(super) fn joins(of: &Node) -> bool {
+    let mut todo = vec![of.clone()];
+    while let Some(node) = todo.pop() {
+        if !matches!(connected(&node), Some(Cond::One(_)) | None) {
+            return true;
+        }
+        todo.extend(node.children());
+    }
+    false
+}
+
 /// Tells a session every stage and every connective a tree has.
 pub(super) fn outline(of: &Node, places: &Places<'_>, session: &mut Session<'_>) {
     let mut todo = vec![of.clone()];
@@ -336,17 +363,7 @@ pub(super) fn outline(of: &Node, places: &Places<'_>, session: &mut Session<'_>)
                 session.stage(places.span(range(&stage)));
             }
         }
-        let cond = match node.kind() {
-            K::BARE_SEARCH => search(&node, first(&node)).0,
-            K::SEARCH_EXPRESSION => {
-                let reads = node.parent().is_some_and(|p| {
-                    p.kind() == K::TSTATS_COMMAND || (p.kind() == K::SEARCH_COMMAND && first(&p))
-                });
-                search(&node, reads).0
-            }
-            K::BIN_EXPR | K::UNARY_EXPR | K::PAREN_EXPR => Some(condition(&node)),
-            _ => None,
-        };
+        let cond = connected(&node);
         match cond {
             Some(Cond::One(_)) | None => todo.extend(node.children()),
             Some(cond) => said(&cond, places, session, &mut todo),

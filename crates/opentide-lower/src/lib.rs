@@ -33,6 +33,7 @@ pub mod kuery;
 pub mod language;
 pub mod lucene;
 pub mod made;
+mod mend;
 pub mod pattern;
 pub mod profile;
 pub mod s1ql;

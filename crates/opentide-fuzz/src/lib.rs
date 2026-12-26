@@ -80,6 +80,7 @@ pub fn all() -> &'static [Target] {
         [
             targets::builtin::TARGETS,
             targets::lang::TARGETS,
+            targets::lower::TARGETS,
             targets::tide::TARGETS,
             targets::tide::objects::TARGETS,
             targets::tide::workspace::TARGETS,

@@ -77,12 +77,6 @@ BY_HAND = {
             "(scripts/ci/fuzz_history.py)"
         ),
     },
-    **{
-        f"crates/opentide-lower/tests/languages/{language}.rs": {
-            "every_public_rule_lowers": "reads Elastic's rules, which are not ours to ship",
-        }
-        for language in ("eql", "esql", "kuery")
-    },
     "crates/opentide-parse/tests/token_cache.rs": {
         "regenerate_colliding_names": "a long search that regenerates test data",
     },
@@ -296,10 +290,22 @@ def run_by_jobs() -> list[tuple[str, str | None]]:
 def is_run(path: str, runs: list[tuple[str, str | None]]) -> bool:
     """Whether a job runs the ignored tests of *path* (`crates/<package>/...`)."""
     parts = path.split("/")
+    # A test target is `tests/<target>.rs`, or the folder `tests/<target>/` around its `main.rs`.
     return any(
-        parts[1] == package and (target is None or parts[2:] == ["tests", f"{target}.rs"])
+        parts[1] == package
+        and (
+            target is None
+            or parts[2:] == ["tests", f"{target}.rs"]
+            or (len(parts) > 4 and parts[2:4] == ["tests", target])
+        )
         for package, target in runs
     )
+
+
+def test_a_test_target_is_a_file_or_a_folder() -> None:
+    runs = [("a", "b")]
+    assert is_run("crates/a/tests/b.rs", runs) and is_run("crates/a/tests/b/eql.rs", runs)
+    assert not is_run("crates/a/tests/c/eql.rs", runs) and not is_run("crates/a/src/b.rs", runs)
 
 
 def test_every_ignored_rust_test_is_run_by_a_job_or_listed() -> None:

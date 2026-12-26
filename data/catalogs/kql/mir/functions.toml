@@ -69,9 +69,16 @@ source = "https://learn.microsoft.com/kusto/query/totimespan-function"
 
 [[row]]
 of = "conversion"
+names = ["text::decimal"]
+term = '{"choose": [[{"test": {"arg": 0}, "op": "regex", "values": [{"const": "^\\s*[+-]?nan\\s*$"}], "case": "ascii", "dialect": "re2", "span": "part", "missing": false}, {"const": null}]], "else": {"arg": 1}}'
+status = "measured"
+source = "Asked over a table: `todecimal` of \"nan\" is null, where `toreal` reads it; infinity it reads alike"
+
+[[row]]
+of = "conversion"
 names = ["dynamic::reparsed"]
 absent = "missing"
-term = '{"choose": [[{"test": {"call": "type_of", "args": [{"arg": 0}]}, "op": "eq", "values": [{"const": "string"}], "missing": false}, {"choose": [[{"test": {"arg": 0}, "op": "regex", "values": [{"const": "^\\s*(null)?\\s*$"}], "case": "exact", "dialect": "re2", "span": "part", "missing": false}, {"const": null}]], "else": {"call": "coalesce", "args": [{"call": "parse_json", "args": [{"arg": 0}]}, {"arg": 0}]}}]], "else": {"arg": 0}}'
+term = '{"choose": [[{"test": {"call": "type_of", "args": [{"arg": 0}]}, "op": "eq", "values": [{"const": "string"}], "missing": false}, {"choose": [[{"test": {"arg": 0}, "op": "regex", "values": [{"const": "^(\\s*null\\s*)?$"}], "case": "exact", "dialect": "re2", "span": "part", "missing": false}, {"const": null}]], "else": {"call": "coalesce", "args": [{"call": "parse_json", "args": [{"arg": 0}]}, {"arg": 0}]}}]], "else": {"arg": 0}}'
 status = "measured"
 source = "Asked: `parse_json(tostring(x))` is x, but for a text, which is parsed"
 
@@ -372,9 +379,9 @@ names = ["parse_json", "todynamic", "parsejson"]
 takes = ["string"]
 gives = "dynamic"
 absent = "missing"
-term = '{"choose": [[{"test": {"arg": 0}, "op": "regex", "values": [{"const": "^\\s*(null)?\\s*$"}], "case": "exact", "dialect": "re2", "span": "part", "missing": false}, {"const": null}]], "else": {"call": "coalesce", "args": [{"call": "parse_json", "args": [{"arg": 0}]}, {"arg": 0}]}}'
+term = '{"choose": [[{"test": {"arg": 0}, "op": "regex", "values": [{"const": "^(\\s*null\\s*)?$"}], "case": "exact", "dialect": "re2", "span": "part", "missing": false}, {"const": null}]], "else": {"call": "coalesce", "args": [{"call": "parse_json", "args": [{"arg": 0}]}, {"arg": 0}]}}'
 status = "measured"
-source = "Asked: what is no JSON is the text itself; \"\" and `null` are null"
+source = "Asked: what is no JSON is the text itself, also one of spaces; \"\" and `null`, with or without spaces around it, are null"
 
 [[row]]
 of = "function"
@@ -721,12 +728,12 @@ source = "Asked for a few values each; https://learn.microsoft.com/kusto/query/a
 
 [[row]]
 of = "function"
-names = ["array_index_of::2", "array_iif_index::2"]
+names = ["array_index_of::2"]
 takes = ["dynamic", "any"]
 gives = "long"
-term = '{"choose": [[{"test": {"call": "type_of", "args": [{"arg": 0}]}, "op": "eq", "values": [{"const": "list"}, {"const": "string"}, {"const": "int"}, {"const": "real"}, {"const": "bool"}, {"const": "map"}], "missing": false}, {"call": "coalesce", "args": [{"call": "index_of", "args": [{"call": "list_concat", "args": [{"arg": 0}]}, {"arg": 1}]}, {"const": -1}]}]]}'
+term = '{"choose": [[{"present": {"arg": 1}, "empty_list": true}, {"choose": [[{"test": {"call": "type_of", "args": [{"arg": 0}]}, "op": "eq", "values": [{"const": "list"}, {"const": "string"}, {"const": "int"}, {"const": "real"}, {"const": "bool"}, {"const": "map"}], "missing": false}, {"call": "coalesce", "args": [{"call": "index_of", "args": [{"call": "list_concat", "args": [{"arg": 0}]}, {"arg": 1}]}, {"const": -1}]}]]}]]}'
 status = "measured"
-source = "Asked: -1 where it is not"
+source = "Asked: -1 where it is not, and null where the list or the value looked for is null"
 
 [[row]]
 of = "function"
@@ -775,12 +782,39 @@ source = "An address with a prefix is masked by the shorter of the two, which is
 
 [[row]]
 of = "function"
-names = ["ipv4_is_in_range", "ipv4_is_in_any_range", "ipv6_is_in_range", "ipv6_is_in_any_range"]
+names = ["ipv4_is_in_range"]
 takes = ["string", "any"]
 gives = "bool"
-test = '{"truth": {"choose": [[{"test": {"arg": 0}, "op": "contains", "values": [{"const": "/"}], "case": "exact", "missing": false}, {"box": "ipv4_is_in_range", "args": [{"arg": 0}, {"args": 1}], "why": "unsupported", "reads": "args", "same_answer": "always", "on_failure": "missing"}]], "else": {"bool": {"test": {"arg": 0}, "op": "cidr", "values": [{"args": 1}], "missing": "unknown"}}}}'
+test = '{"truth": {"choose": [[{"test": {"arg": 0}, "op": "contains", "values": [{"const": ":"}], "case": "exact", "missing": false}, {"const": null}], [{"test": {"arg": 1}, "op": "contains", "values": [{"const": ":"}], "case": "exact", "missing": false}, {"const": null}], [{"test": {"arg": 0}, "op": "contains", "values": [{"const": "/"}], "case": "exact", "missing": false}, {"box": "ipv4_is_in_range", "args": [{"arg": 0}, {"args": 1}], "why": "unsupported", "reads": "args", "same_answer": "always", "on_failure": "missing"}]], "else": {"bool": {"test": {"arg": 0}, "op": "cidr", "values": [{"args": 1}], "missing": "unknown"}}}}'
 status = "measured"
-source = "An address with a prefix is masked by the shorter of the two, which is a box. Asked: null for what is no address. An address written with a prefix length is not read as one here"
+source = "Asked: null for an address of IPv6, for a network of IPv6 and for what is neither. An address written with a prefix length is not read as one here"
+
+[[row]]
+of = "function"
+names = ["ipv4_is_in_any_range"]
+takes = ["string", "any"]
+gives = "bool"
+test = '{"truth": {"choose": [[{"test": {"arg": 0}, "op": "contains", "values": [{"const": ":"}], "case": "exact", "missing": false}, {"const": null}], [{"test": {"arg": 0}, "op": "contains", "values": [{"const": "/"}], "case": "exact", "missing": false}, {"box": "ipv4_is_in_any_range", "args": [{"arg": 0}, {"args": 1}], "why": "unsupported", "reads": "args", "same_answer": "always", "on_failure": "missing"}]], "else": {"choose": [[{"present": {"call": "cast", "args": [{"arg": 0}], "to": "ip"}}, {"bool": {"test": {"arg": 0}, "op": "cidr", "values": [{"args": 1}], "missing": false}}]]}}}'
+status = "measured"
+source = "Asked: null for what is no address of IPv4; a network that is none, or of IPv6, matches nothing, and an address in none is false, also where there are no networks. An address written with a prefix length is not read as one here"
+
+[[row]]
+of = "function"
+names = ["ipv6_is_in_range"]
+takes = ["string", "any"]
+gives = "bool"
+test = '{"truth": {"choose": [[{"test": {"arg": 0}, "op": "contains", "values": [{"const": "/"}], "case": "exact", "missing": false}, {"box": "ipv6_is_in_range", "args": [{"arg": 0}, {"args": 1}], "why": "unsupported", "reads": "args", "same_answer": "always", "on_failure": "missing"}], [{"any": [{"all": [{"test": {"arg": 0}, "op": "regex", "values": [{"const": "^\\s*[0:]*:(ffff:)?([0-9a-f]{1,4}:[0-9a-f]{1,4}|[0-9.]+\\.[0-9]+)\\s*$"}], "case": "ascii", "dialect": "re2", "span": "part", "missing": false}, {"not": {"every": {"call": "list_concat", "args": [{"args": 1}]}, "as": "net", "where": {"test": {"element": "net"}, "op": "contains", "values": [{"const": ":"}], "case": "exact", "missing": false}}}]}, {"all": [{"not": {"test": {"arg": 0}, "op": "contains", "values": [{"const": ":"}], "case": "exact", "missing": false}}, {"test": {"call": "list_concat", "args": [{"args": 1}]}, "op": "regex", "values": [{"const": ":.*/0*$|^\\s*[0:]*:(/|ffff:|[0-9a-f]{1,4}:[0-9a-f]{1,4}(/|\\s*$)|[0-9.]*\\.)"}], "case": "ascii", "dialect": "re2", "span": "part", "missing": false}]}]}, {"box": "ipv6_is_in_range", "args": [{"arg": 0}, {"args": 1}], "why": "unsupported", "reads": "args", "same_answer": "always", "on_failure": "missing"}]], "else": {"bool": {"test": {"arg": 0}, "op": "cidr", "values": [{"args": 1}], "missing": "unknown"}}}}'
+status = "measured"
+source = "Asked: null for what is no address. An address of IPv4 is one of IPv6 too, so it may be in a network of the other kind, which is a box. An address written with a prefix length is masked by the shorter of the two, which is one too"
+
+[[row]]
+of = "function"
+names = ["ipv6_is_in_any_range"]
+takes = ["string", "any"]
+gives = "bool"
+test = '{"truth": {"choose": [[{"test": {"arg": 0}, "op": "contains", "values": [{"const": "/"}], "case": "exact", "missing": false}, {"box": "ipv6_is_in_any_range", "args": [{"arg": 0}, {"args": 1}], "why": "unsupported", "reads": "args", "same_answer": "always", "on_failure": "missing"}], [{"any": [{"all": [{"test": {"arg": 0}, "op": "regex", "values": [{"const": "^\\s*[0:]*:(ffff:)?([0-9a-f]{1,4}:[0-9a-f]{1,4}|[0-9.]+\\.[0-9]+)\\s*$"}], "case": "ascii", "dialect": "re2", "span": "part", "missing": false}, {"not": {"every": {"call": "list_concat", "args": [{"args": 1}]}, "as": "net", "where": {"test": {"element": "net"}, "op": "contains", "values": [{"const": ":"}], "case": "exact", "missing": false}}}]}, {"all": [{"not": {"test": {"arg": 0}, "op": "contains", "values": [{"const": ":"}], "case": "exact", "missing": false}}, {"test": {"call": "list_concat", "args": [{"args": 1}]}, "op": "regex", "values": [{"const": ":.*/0*$|^\\s*[0:]*:(/|ffff:|[0-9a-f]{1,4}:[0-9a-f]{1,4}(/|\\s*$)|[0-9.]*\\.)"}], "case": "ascii", "dialect": "re2", "span": "part", "missing": false}]}]}, {"box": "ipv6_is_in_any_range", "args": [{"arg": 0}, {"args": 1}], "why": "unsupported", "reads": "args", "same_answer": "always", "on_failure": "missing"}]], "else": {"choose": [[{"present": {"call": "cast", "args": [{"arg": 0}], "to": "ip"}}, {"bool": {"test": {"arg": 0}, "op": "cidr", "values": [{"args": 1}], "missing": false}}]]}}}'
+status = "measured"
+source = "Asked: null for what is no address; a network that is none matches nothing, and an address in none is false, also where there are no networks. An address of IPv4 is one of IPv6 too, so it may be in a network of the other kind, which is a box. An address written with a prefix length is masked by the shorter of the two, which is one too"
 
 [[row]]
 of = "function"
@@ -981,10 +1015,19 @@ source = "https://learn.microsoft.com/kusto/query/degrees-function"
 
 [[row]]
 of = "function"
-names = ["isnan", "isinf"]
+names = ["isnan"]
 takes = ["real"]
 gives = "bool"
-term = '{"box": "a test of a number that is not finite", "args": [{"arg": 0}], "why": "unsupported", "reads": "args", "same_answer": "always", "on_failure": "missing"}'
+term = '{"box": "isnan", "args": [{"arg": 0}], "why": "unsupported", "reads": "args", "same_answer": "always", "on_failure": "missing"}'
+status = "documented"
+source = "https://learn.microsoft.com/kusto/query/isnan-function"
+
+[[row]]
+of = "function"
+names = ["isinf"]
+takes = ["real"]
+gives = "bool"
+term = '{"box": "isinf", "args": [{"arg": 0}], "why": "unsupported", "reads": "args", "same_answer": "always", "on_failure": "missing"}'
 status = "documented"
 source = "https://learn.microsoft.com/kusto/query/isnan-function"
 
@@ -993,7 +1036,7 @@ of = "function"
 names = ["isfinite"]
 takes = ["real"]
 gives = "bool"
-term = '{"box": "a test of a number that is not finite", "args": [{"arg": 0}], "why": "unsupported", "reads": "args", "same_answer": "always", "on_failure": "missing"}'
+term = '{"box": "isfinite", "args": [{"arg": 0}], "why": "unsupported", "reads": "args", "same_answer": "always", "on_failure": "missing"}'
 status = "measured"
 source = "Asked for a few values each; https://learn.microsoft.com/kusto/query/isfinite-function"
 

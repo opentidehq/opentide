@@ -32,8 +32,9 @@ if [ ! -s "${diff}" ]; then
   echo "no Rust line that is mutated changed since ${base}"
   exit 0
 fi
-proved="$(python3 scripts/ci/nightly_mutants.py exclude-args)"
-mapfile -t proved <<< "${proved}"
+listed="$(python3 scripts/ci/nightly_mutants.py exclude-args --diff "${diff}")"
+proved=()
+if [ -n "${listed}" ]; then mapfile -t proved <<< "${listed}"; fi
 
 # As in the nightly: with warnings denied, a mutant that leaves a variable unused would not build
 # and would count as unviable, a survivor nobody sees.
@@ -44,4 +45,4 @@ run=(--in-place --cap-lints false --timeout-multiplier 3 --build-timeout 600)
 for arg in "$@"; do
   if [ "${arg}" = --list ]; then run=(); fi
 done
-cargo mutants --in-diff "${diff}" "${proved[@]}" ${run[@]+"${run[@]}"} "$@"
+cargo mutants --in-diff "${diff}" ${proved[@]+"${proved[@]}"} ${run[@]+"${run[@]}"} "$@"
