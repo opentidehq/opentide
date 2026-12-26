@@ -1,6 +1,6 @@
 //! Times in the texts of a query, and moves of the time of the run.
 
-use opentide_mir::spelled::{characters, day_of, days_of, digits};
+use opentide_mir::spelled::{characters, day_of, days_of, digits, whole};
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
@@ -718,4 +718,150 @@ pub(crate) fn dated(text: &str) -> bool {
     let month = many >= 7 && s[4] == '-' && number(s, 5, 2).is_some()
         && (many == 7 || s[7] == '-' || s[7] == '|');
     rounded || month
+}
+
+/// What a text moves the time of the run by.
+#[verus_verify]
+pub(crate) enum Moves {
+    /// It does not speak of it.
+    None,
+    /// It does so in a way that is not read.
+    Unread,
+    /// Whether each is added, and its length.
+    By(Vec<(bool, i64)>),
+}
+
+verus! {
+
+/// Some moves, as the definition has them.
+pub open spec fn steps(of: Seq<(bool, i64)>) -> Seq<(bool, int)> {
+    of.map_values(|one: (bool, i64)| (one.0, one.1 as int))
+}
+
+} // verus!
+
+/// The nanoseconds of a unit of date math.
+#[verus_spec(r =>
+    ensures
+        match r {
+            Some(n) => unit_in(c) == Some(n as int),
+            None => unit_in(c) is None,
+        },
+)]
+fn unit_of(c: char) -> Option<i64> {
+    match c {
+        's' => Some(1_000_000_000),
+        'm' => Some(60_000_000_000),
+        'h' | 'H' => Some(3_600_000_000_000),
+        'd' => Some(86_400_000_000_000),
+        'w' => Some(604_800_000_000_000),
+        _ => None,
+    }
+}
+
+/// The move that starts at a place: whether it is added, its length, and where it ends.
+#[verus_spec(r =>
+    requires
+        at < s@.len(),
+    ensures
+        match r {
+            Some((adds, length, end)) => at < end <= s@.len()
+                && moves_after(s@.skip(at as int)) == match moves_after(s@.skip(end as int)) {
+                    Some(more) => Some(seq![(adds, length as int)] + more),
+                    None => None,
+                },
+            None => moves_after(s@.skip(at as int)) is None,
+        },
+)]
+fn one_move(s: &[char], at: usize) -> Option<(bool, i64, usize)> {
+    proof_decl! { let ghost text = s@.skip(at as int); }
+    let adds = match s[at] {
+        '+' => true,
+        '-' => false,
+        _ => return None,
+    };
+    let end = digits(s, at + 1);
+    proof! { assert(text.skip(1) =~= s@.skip(at + 1)); }
+    if end == s.len() {
+        return None;
+    }
+    proof! {
+        assert(text.skip(1).take(end - at - 1) =~= s@.subrange(at + 1, end as int));
+        assert(text.skip(end - at + 1) =~= s@.skip(end + 1));
+    }
+    // A number that 64 bits do not hold is past what 32 bits do.
+    let count = if end == at + 1 { 1 } else { whole(s, at + 1, end)? };
+    if count > 0x7fff_ffff {
+        return None;
+    }
+    let unit = unit_of(s[end])?;
+    let length = i64::try_from(count).ok()?.checked_mul(unit)?;
+    Some((adds, length, end + 1))
+}
+
+/// What follows the `now` of a text, as moves of it.
+#[verus_spec(r =>
+    requires
+        3 <= s@.len(),
+    ensures
+        match r {
+            Some(by) => moves_after(s@.skip(3)) == Some(steps(by@)),
+            None => moves_after(s@.skip(3)) is None,
+        },
+)]
+fn after_now(s: &[char]) -> Option<Vec<(bool, i64)>> {
+    let mut by: Vec<(bool, i64)> = Vec::new();
+    let mut i = 3;
+    proof! {
+        assert(steps(by@) =~= Seq::empty());
+        if moves_after(s@.skip(3)) is Some {
+            assert(Seq::empty() + moves_after(s@.skip(3))->0 =~= moves_after(s@.skip(3))->0);
+        }
+    }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            3 <= i <= s@.len(),
+            moves_after(s@.skip(3)) == match moves_after(s@.skip(i as int)) {
+                Some(more) => Some(steps(by@) + more),
+                None => None,
+            },
+        decreases s@.len() - i,
+    ))]
+    while i < s.len() {
+        let (adds, length, end) = one_move(s, i)?;
+        proof_decl! { let ghost before = steps(by@); }
+        by.push((adds, length));
+        proof! {
+            assert(steps(by@) =~= before.push((adds, length as int)));
+            if moves_after(s@.skip(end as int)) is Some {
+                let more = moves_after(s@.skip(end as int))->0;
+                assert(before + (seq![(adds, length as int)] + more) =~= steps(by@) + more);
+            }
+        }
+        i = end;
+    }
+    proof! { assert(steps(by@) + Seq::empty() =~= steps(by@)); }
+    Some(by)
+}
+
+/// What moves the time of the run in `now-5m-30s`. Months, years and rounding (`now/d`)
+/// follow a calendar and are not read.
+#[verus_spec(r =>
+    ensures
+        moves_in(text@) == match r {
+            Moves::By(by) => Some(Some(steps(by@))),
+            Moves::Unread => Some(None),
+            Moves::None => None,
+        },
+)]
+pub(crate) fn moves(text: &str) -> Moves {
+    let s = characters(text);
+    let s = s.as_slice();
+    if !begins_now(s) {
+        return Moves::None;
+    }
+    match after_now(s) {
+        Some(by) => Moves::By(by),
+        None => Moves::Unread,
+    }
 }
