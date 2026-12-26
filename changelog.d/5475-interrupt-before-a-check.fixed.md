@@ -1,0 +1,1 @@
+- **Ctrl-C stops a live check that has not started** ([#5475](https://github.com/opentidehq/opentide/issues/5475)). When you pressed Ctrl-C just before a tenant's check began and the tenant answered at once, `opentide validate query --live` could still report success. It now stops and reports that it was interrupted.
