@@ -421,10 +421,14 @@ fn listing(open: &str, item: &dyn Fn(usize) -> String, n: usize, close: &str) ->
 }
 
 /// The arguments of the one box of a query's module.
+#[expect(clippy::unwrap_used, reason = "a test helper: a panic fails the test")]
 fn box_of(query: &str) -> Vec<Value> {
     let module = module_of(query);
     assert_eq!(boxes(&module), ["yaral"], "{query}");
-    having(&module, "box")[0]["args"].as_array().unwrap().clone()
+    having(&module, "box")[0]["args"]
+        .as_array()
+        .unwrap()
+        .clone()
 }
 
 /// A call of more than 32 arguments, `any of` more than 100 parts and an array
@@ -525,14 +529,15 @@ fn n_of_counts_the_parts_that_hold() {
 /// `left = ` and then `inner` as the argument of nine calls, which puts it past
 /// the ten levels that are lowered.
 fn past_ten(left: &str, inner: &str) -> String {
-    format!(
-        "{left} = {}{inner}{}",
-        "math.abs(".repeat(9),
-        ")".repeat(9)
-    )
+    format!("{left} = {}{inner}{}", "math.abs(".repeat(9), ")".repeat(9))
 }
 
 /// The box of `inner` in a query, which is the first whose text it is.
+#[expect(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    reason = "a test helper: a panic fails the test"
+)]
 fn box_in(query: &str, inner: &str) -> Map<String, Value> {
     let module = module_of(query);
     let found = having(&module, "box").into_iter().find(|b| {
@@ -540,9 +545,7 @@ fn box_in(query: &str, inner: &str) -> Map<String, Value> {
         args.last()
             .is_some_and(|a| a.get("const").is_some_and(|text| text == inner))
     });
-    found
-        .unwrap_or_else(|| panic!("{query}\n{module}"))
-        .clone()
+    found.expect("a box with that text").clone()
 }
 
 fn deep_box(inner: &str) -> Map<String, Value> {
@@ -550,6 +553,7 @@ fn deep_box(inner: &str) -> Map<String, Value> {
 }
 
 /// What a box is asked of: each argument's column, or its text.
+#[expect(clippy::unwrap_used, reason = "a test helper: a panic fails the test")]
 fn asked_of(of: &Map<String, Value>) -> Vec<String> {
     of["args"]
         .as_array()
@@ -596,7 +600,10 @@ fn the_box_of_a_part_is_asked_of_all_that_it_reads() {
     // A search's field has no event variable, and is one all the same.
     let inner = "[principal.hostname, principal.port]";
     let bare = box_in(&past_ten("principal.q", inner), inner);
-    assert_eq!(asked_of(&bare)[..2], ["principal.hostname", "principal.port"]);
+    assert_eq!(
+        asked_of(&bare)[..2],
+        ["principal.hostname", "principal.port"]
+    );
     assert_eq!(declared(&bare), DECLARED);
 }
 
