@@ -100,7 +100,7 @@ fn with_sign(minus: bool, n: u64) -> Option<i64> {
             None => formal_read(text@) is None,
         },
 )]
-pub(crate) fn read_number(text: &str) -> Option<Value> {
+pub fn read_number(text: &str) -> Option<Value> {
     let all = characters(text);
     let s = all.as_slice();
     if !writes_number(s) {

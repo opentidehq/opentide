@@ -10,6 +10,7 @@ replay, `known.toml`, `FORMAT`.
 |------|------|
 | `src/lib.rs` | `Target { name, format, run }`, `all()`, `find()`: the whole API the drivers use |
 | `src/targets/{lang,tide,lsp,cli,connectors,core,parse}.rs`, `src/targets/tide/objects.rs` (the mode byte; `revisions`, `config_resolve`, `vocabularies`) | The targets by area, each a `pub const TARGETS`; `connectors` is empty until #2779 |
+| `src/targets/lower.rs` | `lower` (#5113): the lowerings of every language, one target; its corpus seeds are every language's, behind a header of its own (`saved::directories`) |
 | `src/targets/tide/workspace.rs` | `lint`, `fix` and `index` over generated workspaces (#2775): one module, three checks each with a code of its own |
 | `src/targets/tide/state_rewriters/` | `state`, `promotion`, `rewriters` and `docs` (#2776), one module each, listed in `state_rewriters.rs`; each module's header says its input and its oracles |
 | `src/targets/tide/inflight/` | `inflight` (#4502): a mode a module (`deployment`, `named`, `writes`, `states`); the header of `inflight.rs` has the modes |

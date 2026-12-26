@@ -107,6 +107,8 @@ pub fn named(lowered: Lowered, added: &Added<'_>) -> Result<Named, String> {
             module,
             left_out: of_query,
             gave_up: lowered.gave_up,
+            mended: lowered.mended,
+            as_drafted: false,
             unread: lowered.unread,
         },
         left_out: of_entries,
@@ -449,6 +451,8 @@ mod tests {
                 },
             ],
             gave_up: None,
+            mended: Vec::new(),
+            as_drafted: true,
             unread: Vec::new(),
         };
         let named = named(lowered, &added).unwrap();

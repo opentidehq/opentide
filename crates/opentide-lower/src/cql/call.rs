@@ -604,6 +604,11 @@ impl Lowerer<'_> {
         if !call.only(&["field", "regex", "flags", "strict", "repeat", "limit"]) {
             return None;
         }
+        // The limit changes nothing that is lowered, but a query in it would
+        // be read by nobody.
+        if call.get("limit").is_some() && call.literal(self.query, "limit").is_none() {
+            return None;
+        }
         let pattern = call.literal(self.query, "regex")?;
         let flags = match call.get("flags") {
             Some(flags) => flags.literal(self.query)?,

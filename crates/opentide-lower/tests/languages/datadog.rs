@@ -198,3 +198,125 @@ fn corpus() {
     queries.sort();
     common::corpus(profile().unwrap(), &queries, |q| lower(q, Surface::Rule));
 }
+
+/// The module of a query, which is one that the lowering does not give up.
+#[expect(clippy::unwrap_used, reason = "a test's helper")]
+fn module(query: &str) -> Value {
+    let lowered = lower(query, Surface::Rule).unwrap();
+    assert_eq!(lowered.gave_up, None, "{query}");
+    serde_json::from_str(&lowered.module.write()).unwrap()
+}
+
+/// What each box of a module is given beside the row, in the order it writes them.
+#[expect(clippy::unwrap_used, reason = "a test's helper")]
+fn boxes(of: &Value, into: &mut Vec<(String, Vec<String>)>) {
+    match of {
+        Value::Array(items) => items.iter().for_each(|one| boxes(one, into)),
+        Value::Object(members) => {
+            if let Some(name) = members.get("box") {
+                let args = members["args"].as_array().unwrap().iter();
+                let texts = args.filter_map(|one| Some(one.get("const")?.as_str()?.to_owned()));
+                into.push((name.as_str().unwrap().to_owned(), texts.collect()));
+            }
+            members.values().for_each(|one| boxes(one, into));
+        }
+        _ => {}
+    }
+}
+
+/// A part of a group of values that nobody lowers asks of its field, so that
+/// two fields may answer differently.
+#[test]
+fn a_box_in_a_group_of_values_names_its_field() {
+    let mut of = Vec::new();
+    boxes(
+        &module("@a:(x~ OR zz) -@b:(x~ OR zz) *:(x~ OR zz)"),
+        &mut of,
+    );
+    let asked = |field: &str| ("value".to_owned(), vec!["x~".to_owned(), field.to_owned()]);
+    assert_eq!(of, [asked("@a"), asked("@b"), asked("$*")]);
+
+    // A term with two `!` in it, and a group that is deeper than is lowered.
+    let deep = "(-(-(-(-(-(-(-(-zz))))))))";
+    for (group, name, text) in [
+        ("(x!y!z OR zz)".to_owned(), "!", "x!y!z"),
+        (deep.to_owned(), "group", "-(-zz)"),
+    ] {
+        let mut of = Vec::new();
+        boxes(&module(&format!("-@a:{group} -@b:{group}")), &mut of);
+        let asked = |field: &str| (name.to_owned(), vec![text.to_owned(), field.to_owned()]);
+        assert_eq!(of, [asked("@a"), asked("@b")], "{group}");
+    }
+}
+
+/// A field without a name or with a wildcard in it, and a `CIDR` without
+/// blocks or with one that is none, are boxes: nothing says what they find, nor
+/// what `-` before them does.
+#[test]
+fn a_field_that_no_page_describes_is_a_box() {
+    for (query, name) in [
+        (r#"_exists_:"" @b:1"#, "_exists_"),
+        (r#"_missing_:"" @b:1"#, "_exists_"),
+        ("_exists_:foo!bar", "_exists_"),
+        (r#""":x"#, "field"),
+        ("-@http.*:x", "field"),
+        ("-CIDR(@a)", "CIDR"),
+        ("-CIDR(@a*,10.0.0.0/8)", "CIDR"),
+        ("-CIDR(@a,10.0.0.0/33)", "CIDR"),
+        ("-CIDR(@a,x)", "CIDR"),
+        ("-CIDR(@a,10.0.0.0/8,x)", "CIDR"),
+        // A sigil alone is a field without a name.
+        ("-@:x", "field"),
+        ("-#:x", "field"),
+        ("-_exists_:@", "_exists_"),
+    ] {
+        let mut of = Vec::new();
+        boxes(&module(query), &mut of);
+        let names: Vec<&str> = of.iter().map(|(name, _)| name.as_str()).collect();
+        assert_eq!(names, [name], "{query}");
+    }
+}
+
+/// A wildcard word long enough makes a pattern that a module does not read:
+/// its part is a box, and the rest of the query stays.
+#[test]
+fn a_pattern_that_is_not_read_is_a_box_of_its_part() {
+    // Each `?` is written in some 25 characters and a pattern is read up to
+    // 65,536 of them.
+    let long = "a?".repeat(5_000);
+    for (query, unread) in [
+        (format!("@a:{long} @b:1"), 1),
+        (format!("@a:(x OR {long}) @b:1"), 1),
+        (format!("{long} @b:1"), 1),
+        // One box for the word and one for the value.
+        (format!("{long} -@a:{long} @b:1"), 2),
+    ] {
+        let lowered = lower(&query, Surface::Rule).unwrap();
+        assert_eq!(lowered.gave_up, None, "{}", query.len());
+        assert_eq!(lowered.unread.len(), unread, "{}", query.len());
+        let mut of = Vec::new();
+        boxes(&module(&query), &mut of);
+        let names: Vec<&str> = of.iter().map(|(name, _)| name.as_str()).collect();
+        assert_eq!(names, vec!["regex"; unread], "{}", query.len());
+    }
+}
+
+/// What `alerting` says holds where no pattern is unread: so it is of the
+/// patterns that wildcards are written as, each kind of them, in text of any
+/// script and with control characters.
+#[test]
+fn the_patterns_of_wildcards_are_read() {
+    let odd =
+        "é\u{1}\u{7f}\u{85}ß中𝔸\u{301}\\(\\)\\[\\]\\{\\}\\|\\^\\$\\.\\+\\\\\\*\\?\\-\\<\\>\\ ";
+    for query in [
+        format!("@a:?{odd}* *:{odd}?* ?{odd}** {odd}?\\ {odd}*"),
+        format!("@a:(y OR ?{odd}) \"{odd}*?\""),
+        "a?b**c @a:x*?y a*\\ b?".to_owned(),
+        format!("@a:{}", "a?".repeat(1_000)),
+        format!("{}b", "*".repeat(1_000)),
+    ] {
+        let lowered = lower(&query, Surface::Rule).unwrap();
+        assert_eq!(lowered.gave_up, None, "{query}");
+        assert!(lowered.unread.is_empty(), "{query}: {:?}", lowered.unread);
+    }
+}

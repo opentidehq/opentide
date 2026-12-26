@@ -181,7 +181,7 @@ impl Call {
     /// The column the result goes to: `as`, or the catalogue's default.
     pub(super) fn output(&self, query: &str) -> Option<String> {
         if self.get("as").is_some() {
-            return self.literal(query, "as");
+            return self.literal(query, "as").filter(|name| !name.is_empty());
         }
         let function = self.function?;
         function

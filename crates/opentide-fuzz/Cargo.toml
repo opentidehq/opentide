@@ -56,6 +56,9 @@ opentide-exabeam.workspace = true
 opentide-falco.workspace = true
 opentide-kuery.workspace = true
 opentide-kql.workspace = true
+# The `lower` target (#5113), and the proved reader it holds a module to.
+opentide-lower.workspace = true
+opentide-mir.workspace = true
 opentide-lucene.workspace = true
 opentide-lsp.workspace = true
 opentide-parse.workspace = true

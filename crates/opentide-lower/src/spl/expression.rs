@@ -339,13 +339,8 @@ impl Lowering<'_> {
             K::BIN_EXPR => self.binary(of, table),
             K::FUNCTION_CALL => self.call(of, table),
             K::MACRO_CALL => {
-                let args = vec![Argument::Row];
-                Val::made(
-                    Term::boxed(Boxed::new(&macro_name(of), Why::Unresolved, args)),
-                    Kind::Text,
-                )
-                .listed(true)
-                .into()
+                let of = macro_box(of, vec![Argument::Row]);
+                Val::made(Term::boxed(of), Kind::Text).listed(true).into()
             }
             _ => self.unknown(of, table).into(),
         }
@@ -653,6 +648,10 @@ impl Lowering<'_> {
 
     /// A row whose expression is in the profile.
     fn filled(&mut self, name: &str, row: &Row, args: &[Node], table: &Table) -> Option<Made> {
+        // A row that splices in all it is given would make a call of nothing.
+        if args.is_empty() && matches!(name, "coalesce" | "mvappend") {
+            return None;
+        }
         let mut given = Vec::with_capacity(args.len());
         let mut kinds = Vec::with_capacity(args.len());
         let mut lists = false;
@@ -709,6 +708,15 @@ impl Lowering<'_> {
         )
     }
 
+    /// The answer of a function does not depend on this argument. In a macro its
+    /// place is that of the whole call, which has other parts: nothing is said.
+    fn needless(&mut self, of: &Node, because: &'static str) {
+        let (at, via) = self.place(of);
+        if via.is_empty() {
+            self.session.leave_out(at, because);
+        }
+    }
+
     #[expect(clippy::too_many_lines, reason = "one arm for each function")]
     fn coded(&mut self, name: &str, args: &[Node], table: &Table) -> Option<Made> {
         let list = |of: Term| Val::made(full(of), Kind::Text).listed(true);
@@ -729,11 +737,12 @@ impl Lowering<'_> {
             }
             ("cidrmatch", [net, ip]) => {
                 let net = self.value(net, table);
-                let ip = self.value(ip, table);
                 if net.literal().is_some_and(|n| !n.contains('/')) {
+                    self.needless(ip, "no address is in what is no network");
                     return Some(Made::Test(Predicate::literal(Truth::False)));
                 }
                 net.literal()?;
+                let ip = self.value(ip, table);
                 Made::Test(is(ip.plain(), Op::Cidr, net.term).elements(Elements::Single))
             }
             ("match", [of, regex]) => {
@@ -752,8 +761,12 @@ impl Lowering<'_> {
                 Made::Test(self.one_of(&of, values))
             }
             ("isnum" | "isstr" | "isint", [of]) => {
-                let of = self.value(of, table);
-                Made::Test(typed(name, &of)?)
+                let made = self.value(of, table);
+                let test = typed(name, &made)?;
+                if under(test.draft(), "lit").is_some() {
+                    self.needless(of, "what is no field has one type, whatever it says");
+                }
+                Made::Test(test)
             }
             ("urldecode", [of]) => {
                 // What is broken stays and the rest is decoded, which no
@@ -785,12 +798,15 @@ impl Lowering<'_> {
                 Val::made(term, Kind::Str).listed(of.list).into()
             }
             ("substr", [of, start, rest @ ..]) if rest.len() < 2 => {
-                let of = self.value(of, table);
                 let start = self.value(start, table).integer()?;
                 let many = match rest {
                     [many] => Some(self.value(many, table).integer()?),
                     _ => None,
                 };
+                if many.is_some_and(|n| n < 0) {
+                    self.needless(of, "a negative length gives null, whatever the text is");
+                }
+                let of = self.value(of, table);
                 Val::made(cut(&of.plain(), start, many), Kind::Str).into()
             }
             ("replace", [of, what, new]) => {
@@ -1147,8 +1163,20 @@ pub(super) fn constant(of: &str) -> Val {
     }
 }
 
+/// A macro nobody gave: a box over `args`, and what the call gives it.
+pub(super) fn macro_box(of: &Node, mut args: Vec<Argument>) -> Boxed {
+    let written = text(of);
+    if let Some((_, given)) = written.trim_matches('`').split_once('(') {
+        let given = given.trim_end();
+        args.push(Argument::Of(Term::text(
+            given.strip_suffix(')').unwrap_or(given),
+        )));
+    }
+    Boxed::new(&macro_name(of), Why::Unresolved, args)
+}
+
 /// A macro's name as it is called, without its arguments.
-pub(super) fn macro_name(of: &Node) -> String {
+fn macro_name(of: &Node) -> String {
     let written = text(of);
     let inside = written.trim_matches('`');
     let name = inside.split('(').next().unwrap_or(inside).trim();

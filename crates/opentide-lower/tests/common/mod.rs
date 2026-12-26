@@ -1,11 +1,14 @@
 //! What every language's lowering is held to: its profile against its
 //! catalogue ([`census`]), its rows against cases ([`cases`]), and its code
-//! against real queries ([`corpus`]).
+//! against real queries ([`corpus`]). A case's rows are those of the reference
+//! evaluator ([`run`]) and of the proved one ([`evaluate`]).
 #![expect(
     clippy::unwrap_used,
     clippy::panic,
     reason = "test helpers outside #[test] functions: a panic fails the test"
 )]
+
+pub mod evaluate;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -57,6 +60,9 @@ pub struct Case {
     source: String,
     /// The time of the run; 2026-01-02T00:00:00Z by default.
     now: Option<String>,
+    /// The time range that a hunt is run over, as a duration up to `now`. The
+    /// query does not say it, so the evaluator is given it as a schedule.
+    window: Option<String>,
     /// The log, as in a trace. `id` is `a`, `b`, `c` … by default, `source`
     /// `events`, and `time` one second after the event before it, from
     /// 2026-01-01T00:00:00Z.
@@ -161,6 +167,20 @@ pub fn run(cases: &[(&Case, Value)]) -> Vec<String> {
     })
 }
 
+/// A case's module as it is run: with a schedule of the case's `window`, where it has one.
+fn as_run(case: &Case, module: &Value) -> Value {
+    let mut module = module.clone();
+    if let Some(window) = &case.window {
+        assert!(
+            module["alert"].is_null(),
+            "{}: it has a schedule",
+            case.name
+        );
+        module["alert"] = json!({"unit": "row", "schedule": {"every": window, "lookback": window}});
+    }
+    module
+}
+
 fn run_part<'a>(cases: impl Iterator<Item = &'a (&'a Case, Value)>) -> Vec<String> {
     let reference =
         root().join("crates/testdata/conformance/specifications-mir/scripts/mir_reference.py");
@@ -168,7 +188,7 @@ fn run_part<'a>(cases: impl Iterator<Item = &'a (&'a Case, Value)>) -> Vec<Strin
         .map(|(case, module)| {
             json!({
                 "name": case.name,
-                "module": module,
+                "module": as_run(case, module),
                 "trace": trace(case),
                 "environment": case.environment,
                 "ids": case.ids,
@@ -204,7 +224,7 @@ fn run_part<'a>(cases: impl Iterator<Item = &'a (&'a Case, Value)>) -> Vec<Strin
     lines
 }
 
-/// Every case gives its rows, and `tests/snapshots/` holds its module.
+/// Every case gives its rows on both evaluators, and `tests/snapshots/` holds its module.
 pub fn cases(profile: &Profile, lower: impl Fn(&Case) -> Result<Lowered, Refused>) {
     let cases = read_cases(&profile.language);
     let lowered = lower_all(&cases, lower);
@@ -213,7 +233,8 @@ pub fn cases(profile: &Profile, lower: impl Fn(&Case) -> Result<Lowered, Refused
     record(profile, &lowered);
 }
 
-/// [`cases`] without the rows, for a language whose rows are several tests ([`rows_of_part`]).
+/// [`cases`] on the proved evaluator alone, for a language whose rows on the reference are several
+/// tests ([`rows_of_part`]).
 pub fn modules(profile: &Profile, lower: impl Fn(&Case) -> Result<Lowered, Refused>) {
     record(profile, &lower_all(&read_cases(&profile.language), lower));
 }
@@ -241,14 +262,29 @@ fn lower_all<'a>(
         .map(|case| {
             let lowered = lower(case).unwrap_or_else(|e| panic!("{}: {e}", case.name));
             assert_eq!(lowered.gave_up, None, "{}: {}", case.name, case.query);
+            assert!(
+                lowered.mended.is_empty(),
+                "{}: {:?}",
+                case.name,
+                lowered.mended
+            );
+            // A plan that nests too deep is pulled out with nothing in `mended`.
+            assert!(
+                lowered.as_drafted,
+                "{}: not as drafted: {}",
+                case.name, case.query
+            );
             (case, value(&lowered.module))
         })
         .collect()
 }
 
-/// Compares every case's module with its snapshot. The rows of the profile without a case are in one
-/// too: that list only shrinks.
+/// Runs every case on the proved evaluator, and compares its module with its snapshot. The rows of
+/// the profile without a case are in one too: that list only shrinks. So is the number of cases that
+/// the proved evaluator can't answer.
 fn record(profile: &Profile, lowered: &[(&Case, Value)]) {
+    let (wrong, tally) = evaluate::run(lowered);
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     let mut covered = BTreeSet::new();
     let mut modules = String::new();
     for (case, module) in lowered {
@@ -270,6 +306,7 @@ fn record(profile: &Profile, lowered: &[(&Case, Value)]) {
         .filter(|name| !covered.contains(name))
         .collect();
     let without: Vec<String> = without.into_iter().collect();
+    snapshot(&profile.language, "evaluated", &tally.table());
     snapshot(&profile.language, "modules", &modules);
     snapshot(
         &profile.language,
@@ -415,26 +452,37 @@ pub fn corpus(
     queries: &[(String, String)],
     lower: impl Fn(&str) -> Result<Lowered, Refused>,
 ) {
-    corpus_as(profile, "corpus", queries, lower);
+    let named: Vec<(&str, &str)> = queries
+        .iter()
+        .map(|(name, query)| (name.as_str(), query.as_str()))
+        .collect();
+    corpus_as(profile, "corpus", &named, |_, query| lower(query));
 }
 
-/// [`corpus`], whose snapshot has another name.
+/// [`corpus`], whose snapshot has another name, and whose lowering is told the
+/// name of the query it reads.
 pub fn corpus_as(
     profile: &Profile,
     name: &str,
-    queries: &[(String, String)],
-    lower: impl Fn(&str) -> Result<Lowered, Refused>,
+    queries: &[(&str, &str)],
+    lower: impl Fn(&str, &str) -> Result<Lowered, Refused>,
 ) {
     assert!(!queries.is_empty(), "no queries");
     let mut wrong = Vec::new();
     let mut parts: BTreeMap<String, usize> = BTreeMap::new();
     let (mut boxed, mut open, mut whole) = (0, 0, 0);
-    for (name, query) in queries {
-        match lower(query) {
+    for &(name, query) in queries {
+        match lower(name, query) {
             Err(refused) => wrong.push(format!("{name}: {refused}")),
             Ok(Lowered {
                 gave_up: Some(why), ..
             }) => wrong.push(format!("{name}: {why}")),
+            Ok(Lowered { mended, .. }) if !mended.is_empty() => {
+                wrong.push(format!("{name}: a module can't say it: {mended:?}"));
+            }
+            Ok(Lowered {
+                as_drafted: false, ..
+            }) => wrong.push(format!("{name}: not as drafted")),
             Ok(lowered) => {
                 let mut found = BTreeSet::new();
                 unknowns(&value(&lowered.module), &mut found);
@@ -449,7 +497,7 @@ pub fn corpus_as(
         for cut in cuts(query) {
             if let Ok(Lowered {
                 gave_up: Some(why), ..
-            }) = lower(cut)
+            }) = lower(name, cut)
             {
                 wrong.push(format!("{name}, cut to {} bytes: {why}", cut.len()));
             }

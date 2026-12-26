@@ -24,6 +24,7 @@ issue with every survivor nobody has reported yet. Nothing here runs on a pull r
             The `--exclude-re` arguments that keep the proved functions out of
             the night's mutants, one a line (below, "Proved code"); the plan
             and every shard pass them, so the plan counts what the shards run.
+            With `--diff`, those of the files the diff changes: the night's.
             With `--select`, the `--re` arguments that keep only them in: the
             spec-gap night (below).
     report  Reads the shards' `mutants.out` folders, drops the survivors whose
@@ -74,7 +75,7 @@ import subprocess
 import sys
 import tomllib
 from collections import Counter
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Container, Iterable, Mapping, Sequence
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
@@ -189,10 +190,15 @@ Run = Callable[..., str]
 
 
 def run(*argv: str, cwd: Path | None = None, stdin: str | None = None) -> str:
-    """Run a command and return its standard output."""
-    return subprocess.run(
-        list(argv), check=True, capture_output=True, text=True, cwd=cwd, input=stdin
-    ).stdout
+    """Run a command and return its standard output. One that fails says why in the log: the
+    exception names the command and its status alone."""
+    try:
+        return subprocess.run(
+            list(argv), check=True, capture_output=True, text=True, cwd=cwd, input=stdin
+        ).stdout
+    except subprocess.CalledProcessError as error:
+        sys.stderr.write(error.stderr)
+        raise
 
 
 def gh(*argv: str, cwd: Path | None = None, stdin: str | None = None) -> str:
@@ -891,8 +897,9 @@ def verified_crates(root: Path) -> list[str]:
     return [str(name) for name in table["crates"]["verified"]]
 
 
-def proved_exclusions(root: Path = ROOT) -> list[str]:
-    """One `--exclude-re` pattern per file with proved functions, from the sources.
+def proved_exclusions(root: Path = ROOT, files: Container[str] | None = None) -> list[str]:
+    """One `--exclude-re` pattern per file with proved functions, from the sources: of `files`
+    (paths from the root) when they are given, else of every file.
 
     Moving a proved function out of `verus!` into `#[verus_spec]` style (#4114) made it
     code cargo-mutants mutates, and a test cannot kill most of what it makes: the proof
@@ -900,6 +907,10 @@ def proved_exclusions(root: Path = ROOT) -> list[str]:
     not is a hole in the contract: #4122, where Verus becomes the oracle). So the night
     mutates none of them. The list is read from the sources, never kept by hand, so that
     a function that gains a proof leaves the night and one that loses it comes back.
+
+    cargo-mutants compiles all the patterns into one set of 10 MiB at most, and fails past it
+    (#5448, at 370 files). So a type is named once for all its methods, a digit is `[0-9]`
+    (`\\d` is every script's), and a night asks for the files of its diff alone.
     """
     patterns: list[str] = []
     for name in verified_crates(root):
@@ -907,43 +918,51 @@ def proved_exclusions(root: Path = ROOT) -> list[str]:
         if not crate.is_dir():
             raise ValueError(f"xtask/verus.toml lists {name}, which has no directory under crates/")
         for file in sorted((crate / "src").rglob("*.rs")):
+            path = file.relative_to(root).as_posix()
+            if files is not None and path not in files:
+                continue
             source = file.read_text(encoding="utf-8")
             if "verus_spec" not in source and "verus_verify" not in source:
                 continue  # Most files: reading their items took 20 s of each job.
             names = proved_functions(source)
             if not names:
                 continue
-            owned = sorted({fn for owner, fn in names if owner is None})
-            methods = sorted({(owner, fn) for owner, fn in names if owner is not None})
-            where = [re.escape(fn) for fn in owned]
-            where += [rf".*\b{re.escape(owner)}\b.*::{re.escape(fn)}" for owner, fn in methods]
+            where = [re.escape(fn) for owner, fn in names if owner is None]
+            methods: dict[str, list[str]] = {}
+            for owner, fn in names:
+                if owner is not None:
+                    methods.setdefault(owner, []).append(re.escape(fn))
+            where += [
+                rf".*\b{re.escape(owner)}\b.*::(?:{'|'.join(fns)})"
+                for owner, fns in methods.items()
+            ]
             group = "|".join(where)
-            relative = re.escape(file.relative_to(root).as_posix())
             # `replace f -> T with V` for a function with a result, `replace f with ()` for one
             # with none, and `.. in f` for what is mutated inside it.
             name = rf"(?:replace (?:{group})(?: -> | with \(\)$)|.* in (?:{group})$)"
-            patterns.append(rf"^{relative}:\d+:\d+: {name}")
+            patterns.append(rf"^{re.escape(path)}:[0-9]+:[0-9]+: {name}")
     return patterns
 
 
-def exclusion_args(root: Path = ROOT) -> list[str]:
-    """cargo-mutants' arguments that keep the proved functions out."""
-    return [arg for pattern in proved_exclusions(root) for arg in ("--exclude-re", pattern)]
+def exclusion_args(root: Path = ROOT, files: Container[str] | None = None) -> list[str]:
+    """cargo-mutants' arguments that keep the proved functions (of `files`) out."""
+    return [arg for pattern in proved_exclusions(root, files) for arg in ("--exclude-re", pattern)]
 
 
-def selection_args(root: Path = ROOT) -> list[str]:
-    """cargo-mutants' arguments that keep only the proved functions in (the spec-gap night).
+def selection_args(root: Path = ROOT, files: Container[str] | None = None) -> list[str]:
+    """cargo-mutants' arguments that keep only the proved functions (of `files`) in: the
+    spec-gap night.
 
     The same patterns as `exclusion_args`, passed as `--re`: cargo-mutants keeps a mutant
-    whose name matches any of them. Empty when nothing is proved, and an empty selection
+    whose name matches any of them. Empty when nothing there is proved, and an empty selection
     selects every mutant, so a caller must not run cargo-mutants on it.
     """
-    return [arg for pattern in proved_exclusions(root) for arg in ("--re", pattern)]
+    return [arg for pattern in proved_exclusions(root, files) for arg in ("--re", pattern)]
 
 
-def night_args(kind: Kind, root: Path = ROOT) -> list[str]:
-    """The arguments that keep a night to its own functions."""
-    return exclusion_args(root) if kind is TESTS else selection_args(root)
+def night_args(kind: Kind, root: Path = ROOT, files: Container[str] | None = None) -> list[str]:
+    """The arguments that keep a night to its own functions (of `files`)."""
+    return exclusion_args(root, files) if kind is TESTS else selection_args(root, files)
 
 
 def in_the_night(kind: Kind, arguments: Sequence[str]) -> Callable[[str], bool]:
@@ -1203,13 +1222,13 @@ def plan(
     counts: Counter[str] = Counter()
     seeds = SEED_SECONDS if kind is TESTS else spec_seeds(root)
     costs = costs_from((state or {}).get("costs", {}), seeds)
-    # The tests' night mutates all but the proved functions; the spec-gap night only those,
-    # and with none proved an empty `--re` would select everything: it lists nothing.
-    selection = night_args(kind, root)
     if base is not None:
         carried, dropped = carried_files((state or {}).get("pending", {}), base, head, git)
         diff = night_diff(base, head, carried, git)
         (out / "mutants.diff").write_text(diff, encoding="utf-8")
+        # The tests' night mutates all but the proved functions; the spec-gap night only those,
+        # and with none proved an empty `--re` would select everything: it lists nothing.
+        selection = night_args(kind, root, cut(diff))
         if diff.strip() and (selection or kind is TESTS):
             listed = json.loads(
                 cargo(
@@ -1871,6 +1890,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     excluding.add_argument(
         "--select", action="store_true", help="`--re` arguments that keep only the proved ones in"
     )
+    excluding.add_argument("--diff", type=Path, help="only those of the files this diff changes")
     arguing = commands.add_parser("shard-args", help="one shard's arguments, one a line")
     arguing.add_argument("--plan", type=Path, default=Path("mutants-plan"))
     arguing.add_argument("--shard", type=int, required=True)
@@ -1899,7 +1919,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.command == "shard-args":
         return shard_args(args)
     if args.command == "exclude-args":
-        chosen = selection_args(args.root) if args.select else exclusion_args(args.root)
+        files = cut(args.diff.read_text(encoding="utf-8")) if args.diff else None
+        chosen = night_args(SPEC if args.select else TESTS, args.root, files)
         print("".join(f"{arg}\n" for arg in chosen), end="")
         return 0
     if args.command == "file":

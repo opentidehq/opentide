@@ -263,6 +263,7 @@ pub use members::{coalesce, entries, get, list_concat, list_zip, most, to_json, 
 pub use missing::{InPlace, missing_in_place};
 pub use module::*;
 pub use moment::{duration, time};
+pub use numeral::read_number;
 pub use part::{Own, Part, parts, parts_of_alert};
 pub use pattern::is_pattern_read;
 pub use position::{MOST_POSITIONS, TooMany, position};
@@ -278,6 +279,7 @@ pub use source::Event;
 pub use stand::{same_key, stand};
 pub use sums::list_sum;
 pub use tested::{Testing, test};
+pub use unicode::category;
 pub use value::Value;
 pub use walk::{Found, all_parts};
 pub use worded::{Cut, Tokenizer, all_words};
