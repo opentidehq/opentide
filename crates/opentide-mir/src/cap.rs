@@ -3,13 +3,13 @@
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
-use crate::held::{all_held, are_parts, lemma_order};
+use crate::held::{all_held, are_parts, is_home, keys_opens, lemma_order};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::alert::{self as formal, History, alert_scope, first_row, order_stays};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::{Table, Tuple, taken};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::formed::well_formed;
+use opentide_semantics::formed::cap_opens;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::keys::{Placed, all_rows, ordered};
 #[cfg(verus_keep_ghost)]
@@ -24,9 +24,9 @@ use crate::alike::alone;
 use crate::by_order::{ways_by, written};
 #[cfg(verus_keep_ghost)]
 use crate::family::{agrees, is_here};
-#[cfg(verus_keep_ghost)]
-use crate::given::lacking;
 use crate::given::{Ended, Row};
+#[cfg(verus_keep_ghost)]
+use crate::given::{are_open, lacking, lemma_open_both, lemma_open_none};
 #[cfg(verus_keep_ghost)]
 use crate::grouping::{are_rows, ints_of};
 use crate::module::{Cap, OrderKey};
@@ -392,6 +392,7 @@ fn renumbered(of: &Vec<usize>, ranks: &Vec<Stood>) -> Vec<usize> {
 #[verus_spec(r =>
     requires
         all_held(*w, key_terms(order_of(*order))),
+        are_open(*w.env, keys_opens(*order)),
         all_below(of@, all@.len() as int),
     ensures
         forall|f: World| #[trigger] suits(*w, f) ==> agrees(
@@ -486,6 +487,8 @@ proof fn lemma_capped(
 #[verus_spec(r =>
     with
         Ghost(rule): Ghost<means::Alert>,
+    requires
+        are_open(*w.env, cap_opens(Some(cap_of(*cap)))),
     ensures
         match r {
             Ok(r) => forall|f: World, h: History| #[trigger] is_now(*w, *past, f, h, rule) ==> ({
@@ -498,6 +501,7 @@ proof fn lemma_capped(
         },
 )]
 fn left_of(w: &Here<'_>, cap: &Cap, past: &Past) -> Result<u64, Ended> {
+    proof! { broadcast use lemma_open_both; }
     let n = limit(w.env, &cap.n)?;
     let per = span_if(w.env, &cap.per)?;
     let had = match per {
@@ -624,7 +628,8 @@ fn shared_out(ranks: Vec<usize>, left: u64, past_it: PastCap) -> Capped {
     with
         Ghost(rule): Ghost<means::Alert>,
     requires
-        well_formed(module_of(*w.module)),
+        is_home(*w),
+        are_open(*w.env, cap_opens(Some(cap_of(*cap)))),
         cap.order matches Some(order) ==> all_held(*w, order_terms(ordering_of(order))),
         rule.cap == Some(cap_of(*cap)),
         all_below(of@, all@.len() as int),
@@ -643,6 +648,7 @@ pub(crate) fn capped(
     all: &Vec<Found>,
     of: &Vec<usize>,
 ) -> Result<Capped, Ended> {
+    proof! { broadcast use lemma_open_both; }
     proof_with! { Ghost(rule) }
     let left = left_of(w, cap, past);
     let left = left?;
@@ -657,6 +663,10 @@ pub(crate) fn capped(
                 // No key is a part of any module.
                 reveal(are_parts);
                 assert(key_terms(order_of(none)).len() == 0);
+                assert(keys_opens(none) =~= Seq::empty()) by {
+                    assert(order_of(none).len() == 0);
+                }
+                lemma_open_none(*w.env);
             }
             &none
         }

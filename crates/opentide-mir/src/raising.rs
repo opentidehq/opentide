@@ -5,7 +5,7 @@
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
-use crate::held::lemma_alert;
+use crate::held::{is_home, lemma_alert, lemma_rule_opens};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::alert::{
     self as formal, History, all_keyed, deduplicated, found_in, has_keys, let_through, waiting,
@@ -13,7 +13,7 @@ use opentide_semantics::alert::{
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::{Fate, Stop, Table, each, taken};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::formed::well_formed;
+use opentide_semantics::formed::{dedup_opens, suppression_opens};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::meaning::World;
 #[cfg(verus_keep_ghost)]
@@ -34,7 +34,7 @@ use crate::fresh::{_VERUS_VERIFIED_fresh, limit_in, span_as};
 use crate::fresh::{all_behind, fresh};
 use crate::given::Ended;
 #[cfg(verus_keep_ghost)]
-use crate::given::{ends, lacking};
+use crate::given::{are_open, ends, lacking, lemma_open_both};
 use crate::keyed::all_again;
 #[cfg(verus_keep_ghost)]
 use crate::keyed::row_keys_of;
@@ -194,7 +194,7 @@ pub open(crate) spec fn together(past: Past, now: Seq<Vec<Line>>) -> Seq<Table> 
 /// An alert with what it is known by.
 #[verus_spec(r =>
     requires
-        well_formed(module_of(*w.module)),
+        is_home(*w),
         module_of(*w.module).alert == Some(alert_of(*rule)),
     ensures
         forall|f: World| #[trigger] suits(*w, f) ==> ({
@@ -231,7 +231,7 @@ fn one_known(w: &Here<'_>, rule: &Alert, rows: &Vec<Line>) -> Result<Found, Ende
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
     requires
-        well_formed(module_of(*w.module)),
+        is_home(*w),
         module_of(*w.module).alert == Some(alert_of(*rule)),
     ensures
         forall|f: World| #[trigger] suits(*w, f) ==> ({
@@ -262,7 +262,7 @@ fn all_known(
     proof! { assert(all_rows_in(out@) =~= all.take(0)); }
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
-            well_formed(module_of(*w.module)),
+            is_home(*w),
             module_of(*w.module).alert == Some(alert_of(*rule)),
             waited == past.waiting@.len(),
             all == together(*past, now@),
@@ -365,6 +365,7 @@ fn same_numbers(of: &Vec<usize>) -> Vec<usize> {
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
     requires
+        are_open(*w.env, dedup_opens(alert_of(*rule).dedup)),
         are_known(*w, all@, alert_of(*rule)),
         waited <= all@.len(),
         all_rows_in(all@).take(waited as int) == tables_of(past.waiting@),
@@ -393,6 +394,7 @@ fn after_dedup(
     waited: usize,
 ) -> Result<(Option<Vec<Opened>>, Vec<usize>), Ended> {
     proof_decl! { let ghost formal_rule = alert_of(*rule); }
+    proof! { broadcast use lemma_open_both; }
     match &rule.dedup {
         None => {
             let kept = numbers(waited, all.len());
@@ -427,6 +429,7 @@ fn after_dedup(
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
     requires
+        are_open(*w.env, suppression_opens(alert_of(*rule).suppression)),
         are_known(*w, all@, alert_of(*rule)),
         all_below(of@, all@.len() as int),
     ensures
@@ -448,6 +451,7 @@ fn after_suppression(
     all: &Vec<Found>,
     of: Vec<usize>,
 ) -> Result<Vec<usize>, Ended> {
+    proof! { broadcast use lemma_open_both; }
     match &rule.suppression {
         Some((length, by, false)) => {
             let length = span(w.env, length)?;
@@ -544,6 +548,8 @@ pub open(crate) spec fn sorts(
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
     requires
+        are_open(*w.env, dedup_opens(alert_of(*rule).dedup)),
+        are_open(*w.env, suppression_opens(alert_of(*rule).suppression)),
         are_known(*w, all@, alert_of(*rule)),
         past.waiting@.len() <= all@.len(),
         all_rows_in(all@).take(past.waiting@.len() as int) == tables_of(past.waiting@),
@@ -593,7 +599,7 @@ fn after_both(
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
     requires
-        well_formed(module_of(*w.module)),
+        is_home(*w),
         module_of(*w.module).alert == Some(alert_of(*rule)),
         all_below(of@, all@.len() as int),
     ensures
@@ -613,7 +619,10 @@ fn after_cap(
 ) -> Result<Capped, Ended> {
     proof! { reveal(capping); }
     if let Some(cap) = &rule.cap {
-        proof! { lemma_alert(module_of(*w.module), *rule); }
+        proof! {
+            lemma_alert(module_of(*w.module), *rule);
+            lemma_rule_opens(*w.env, *rule);
+        }
         proof_with! { Ghost(alert_of(*rule)) }
         let out = capped(w, cap, past, all, &of);
         return out;
@@ -632,7 +641,7 @@ fn after_cap(
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
     requires
-        well_formed(module_of(*w.module)),
+        is_home(*w),
         module_of(*w.module).alert == Some(alert_of(*rule)),
     ensures
         forall|f: World, h: History| #[trigger] is_now(*w, *past, f, h, alert_of(*rule)) ==> sorts(
@@ -666,6 +675,7 @@ pub(crate) fn sort_out(
         assert(tables.skip(waited as int) =~= tables_of(now@));
         assert(tables.len() == all@.len());
     }
+    proof! { lemma_rule_opens(*w.env, *rule); }
     let (open, left) = after_both(w, rule, past, &all)?;
     let out = after_cap(w, rule, past, &all, left)?;
     Ok(Sorted { all, out, open })

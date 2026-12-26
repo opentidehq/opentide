@@ -26,9 +26,9 @@ use opentide_semantics::truth::Truth;
 
 #[cfg(verus_keep_ghost)]
 use crate::family::{Family, agrees, gives, is_here};
-use crate::given::{Ended, Environment};
+use crate::given::{Ended, Given};
 #[cfg(verus_keep_ghost)]
-use crate::given::{given_of, lacking};
+use crate::given::{given_by, lacking};
 #[cfg(verus_keep_ghost)]
 use crate::grouping::{are_rows, ints_of};
 use crate::module::Predicate;
@@ -282,7 +282,7 @@ fn times(rows: &Vec<usize>, n: usize) -> Vec<usize> {
     ensures
         match r {
             Ok(r) => are_rows(r@, n as int) && forall|e: Env, site: Site|
-                extends(e, given_of(*g)) ==> as_ordered(
+                extends(e, given_by(*g)) ==> as_ordered(
                     #[trigger] picked(e, site, n as nat),
                     ints_of(rows@),
                 ) == ints_of(r@),
@@ -290,7 +290,7 @@ fn times(rows: &Vec<usize>, n: usize) -> Vec<usize> {
             Err(_) => false,
         },
 )]
-pub(crate) fn as_picked(g: &Environment, rows: &Vec<usize>, n: usize) -> Result<Vec<usize>, Ended> {
+pub(crate) fn as_picked(g: &Given<'_>, rows: &Vec<usize>, n: usize) -> Result<Vec<usize>, Ended> {
     let all = order(g, n)?;
     let often = times(rows, n);
     let mut out: Vec<usize> = Vec::with_capacity(rows.len());

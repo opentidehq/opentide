@@ -2,7 +2,7 @@
 //! "Plans").
 
 #[cfg(verus_keep_ghost)]
-use crate::held::{all_held, lemma_plan};
+use crate::held::{all_held, lemma_plan, lemma_window_opens};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::part::plan;
 use vstd::prelude::*;
@@ -986,7 +986,10 @@ fn partition_rows(
     let Plan::Window { order, .. } = p else {
         return Err(Ended::Lacks(Lacks::Module));
     };
-    proof! { lemma_plan(module_of(*w.module), *p); }
+    proof! {
+        lemma_plan(module_of(*w.module), *p);
+        lemma_window_opens(*w, *p);
+    }
     let found = rows_ordered(w, order, how.0, table, rows, at);
     proof_decl! {
         let ghost given = to_stood(found);
@@ -1216,7 +1219,10 @@ fn window_made(
     else {
         return Err(Ended::Lacks(Lacks::Module));
     };
-    proof! { lemma_plan(module_of(*w.module), *p); }
+    proof! {
+        lemma_plan(module_of(*w.module), *p);
+        lemma_window_opens(*w, *p);
+    }
     let how = how_keyed(w, partition)?;
     let ways = ways(w, order)?;
     let names = columns_of_aggs(aggs);

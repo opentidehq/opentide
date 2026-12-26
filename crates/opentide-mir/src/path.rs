@@ -2,9 +2,9 @@
 //! "Plans").
 
 #[cfg(verus_keep_ghost)]
-use crate::held::{all_held, lemma_maybe_predicate, lemma_plan, lemma_well_formed};
+use crate::held::{all_held, lemma_maybe_predicate, lemma_opens, lemma_plan, lemma_well_formed};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::part::plan;
+use opentide_semantics::part::{Part, plan};
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
@@ -34,9 +34,9 @@ use crate::constant::set;
 use crate::family::{
     Family, agrees, all_give, gives, is_here, lemma_next, lemma_none, lemma_stops,
 };
-#[cfg(verus_keep_ghost)]
-use crate::given::given_of;
 use crate::given::{Ended, Lacks, Row};
+#[cfg(verus_keep_ghost)]
+use crate::given::{given_by, lemma_open_both};
 #[cfg(verus_keep_ghost)]
 use crate::grouping::{are_rows, ints_of};
 use crate::keyed::again;
@@ -714,6 +714,10 @@ fn path_made(w: &Here<'_>, p: &Plan, rows: &Vec<Line>, at: Scope<'_>) -> Result<
     let Plan::Path { min, max, .. } = p else {
         return Err(Ended::Lacks(Lacks::Module));
     };
+    proof! {
+        lemma_opens(*w, Part::Plan(plan_of(*p)), Seq::empty());
+        broadcast use lemma_open_both;
+    }
     let min = limit(w.env, min)?;
     let max = limit_if(w.env, max)?;
     let links = all_links(w, p, rows, at);
@@ -726,7 +730,7 @@ fn path_made(w: &Here<'_>, p: &Plan, rows: &Vec<Line>, at: Scope<'_>) -> Result<
             *w,
             given,
             each(table.len(), of_links(*p, table)(f, s.part(9))),
-        ) && extends(f.env, given_of(*w.env)) by {
+        ) && extends(f.env, given_by(*w.env)) by {
             assert(is_here(*w, at, f, s.part(9)));
         }
     }

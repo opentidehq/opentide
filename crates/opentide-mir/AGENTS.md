@@ -59,9 +59,9 @@ dependency: a crate that is not proved would be a hole in this one.
 | `compared`, `tested` | one value with one other: `compare`; a whole test, its options taken: `test` |
 | `check` | all of it together: `check`, `Fault` (M3) |
 | `evaluate` | what a module means over a trace, in an environment: `evaluate`, `RaisedAlert` (M9) |
-| `given`, `option`, `picks` | the environment as it is given: `Environment`, and `Lacks`, what a module asks of it that it does not say; options taken; the order the engine picks |
+| `given`, `option`, `picks` | the environment as it is given: `Environment`, `Given` (with the module it is given for), and `Lacks`, what a module asks of it that it does not say (`asked`); options taken; the order the engine picks |
 | `scope`, `family`, `rows` | what a term can read; and the statement every part below is proved by: what is computed here agrees with the definition in every world and scope that these are |
-| `held` | that what a function reads is a part of the module, which is well formed: `all_held`, and a lemma for each kind of part that opens it. This is why `Lacks::Module` is never the answer |
+| `held` | that what a function reads is a part of the module, which is well formed: `all_held`, and lemmas for each kind of part that open it, and give the open values it has (`lemma_opens`). This is why `Lacks::Module` is never the answer |
 | `terms`, `columns`, `taken`, `called`, `converted` | terms and predicates; what a term reads of a row; the options of a test; calls, those of digests, decodings and dates in a format in `converted` |
 | `boxed` | what the environment answers for a box |
 | `table`, `source`, `grouping`, `by_key`, `by_order`, `ordered`, `standing`, `chosen` | tables, and their rows by key, in order, or picked |
