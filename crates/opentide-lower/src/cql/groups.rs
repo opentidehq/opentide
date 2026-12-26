@@ -2,17 +2,16 @@
 //! keeps, a grouping beside the aggregates of an outer one, the row of the
 //! values `top()` leaves out, and `sankey()`.
 //!
-//! Verus: out of scope (rule 4): it is driven from `rowan` trees
+//! Verus: pending #5245
 
 use opentide_core::ByteSpan;
-use opentide_cql::ast;
 
 use crate::form::{Agg, Aggregate, Constant, Frame, Keys, Op, Order, Plan, Predicate, Term};
 use crate::words::{Clash, Dir, JoinKind, MissingKey, OnEmpty, Place, Truth};
 
-use super::args::Call;
 use super::stats::Folds;
 use super::{Columns, DEPTH, Flow, Lowerer};
+use opentide_cql::reading::{Arg, Call, Kind};
 
 /// The column that holds the place of a group, while `top()` tells the rest.
 const PLACE: &str = "$row";
@@ -21,27 +20,22 @@ impl Lowerer<'_> {
     /// `groupBy()` with `head()` or `tail()` as its function: the events of
     /// each group that it keeps. Whether it is that.
     pub(super) fn grouped_ends(&mut self, call: &Call, flow: &mut Flow, at: ByteSpan) -> bool {
-        let elements = call.get("function").map(super::args::Arg::elements);
+        let elements = call.get("function").map(Arg::elements);
         let Some([one]) = elements.as_deref() else {
             return false;
         };
-        let Some(ast::Expr::FunctionCall(inner)) = &one.expr else {
+        let Some(Kind::Call(inner)) = one.expr().map(|e| &e.is) else {
             return false;
         };
-        let inner = Call::read(self.query, inner);
         let tail = inner.name == "tail";
         if !tail && inner.name != "head" {
             return false;
         }
-        let keys: Option<Vec<String>> = call
-            .all("field")
-            .iter()
-            .map(|a| a.literal(self.query))
-            .collect();
+        let keys: Option<Vec<String>> = call.all("field").iter().map(|a| a.literal()).collect();
         let (Some(keys), Some(groups), Some(rows), true) = (
             keys.filter(|k| !k.is_empty()),
             self.group_limit(call),
-            self.rows(&inner),
+            self.rows(inner),
             call.only(&["field", "function", "limit"]) && inner.only(&["limit"]),
         ) else {
             return false;
@@ -68,10 +62,7 @@ impl Lowerer<'_> {
     /// aggregates: each row of the inner one has the columns of the outer
     /// group too. Whether it is that.
     pub(super) fn grouped_beside(&mut self, call: &Call, flow: &mut Flow, at: ByteSpan) -> bool {
-        let elements = call
-            .get("function")
-            .map(super::args::Arg::elements)
-            .unwrap_or_default();
+        let elements = call.get("function").map(Arg::elements).unwrap_or_default();
         if elements.len() < 2
             || self.depth >= DEPTH / 2
             || !call.only(&["field", "function", "limit"])
@@ -81,8 +72,8 @@ impl Lowerer<'_> {
         let mut inner = None;
         let mut others = Vec::new();
         for one in &elements {
-            let read = match &one.expr {
-                Some(ast::Expr::FunctionCall(of)) => Some(Call::read(self.query, of)),
+            let read = match one.expr().map(|e| &e.is) {
+                Some(Kind::Call(of)) => Some(of),
                 _ => None,
             };
             // `folded` refuses a function that gives several rows, a second
@@ -92,11 +83,7 @@ impl Lowerer<'_> {
                 _ => others.push(one),
             }
         }
-        let keys: Option<Vec<String>> = call
-            .all("field")
-            .iter()
-            .map(|a| a.literal(self.query))
-            .collect();
+        let keys: Option<Vec<String>> = call.all("field").iter().map(|a| a.literal()).collect();
         let (Some(inner), Some(keys), Some(limit)) = (inner, keys, self.group_limit(call)) else {
             return false;
         };
@@ -169,13 +156,13 @@ impl Lowerer<'_> {
         let Some(rest) = call.get("rest") else {
             return Some(None);
         };
-        let word = rest.literal(self.query)?;
+        let word = rest.literal()?;
         if word == "false" {
             return Some(None);
         }
         let most = match call.get("limit") {
             None => unless_told,
-            Some(limit) => limit.literal(self.query)?.parse().ok()?,
+            Some(limit) => limit.literal()?.parse().ok()?,
         };
         (word != "true" && !summed).then_some(Some((word, most)))
     }
@@ -235,8 +222,8 @@ impl Lowerer<'_> {
     /// `sankey()`: a count, or another aggregate, for each pair of a source
     /// and a target.
     pub(super) fn sankey(&mut self, call: &Call, flow: &mut Flow, at: ByteSpan) {
-        let source = call.literal(self.query, "source");
-        let target = call.literal(self.query, "target");
+        let source = call.literal("source");
+        let target = call.literal("target");
         let (Some(source), Some(target), true) =
             (source, target, call.only(&["source", "target", "weight"]))
         else {

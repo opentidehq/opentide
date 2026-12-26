@@ -1,13 +1,11 @@
 //! Aggregate functions: `groupBy()`, `stats()`, `top()`, `bucket()` and the
 //! functions that fold rows.
 //!
-//! Verus: out of scope (rule 4): it is driven from `rowan` trees
+//! Verus: pending #5245
 
 use opentide_core::ByteSpan;
-use opentide_cql::SyntaxKind;
-use opentide_cql::ast;
-use opentide_mir::Kind;
-use opentide_parse::ast::AstNode;
+use opentide_cql::reading::{Arg, Assignment, Call, Given, Kind, Pipeline, Stage, Step};
+use opentide_mir::Kind as Is;
 
 use crate::form::{
     Agg, Aggregate, Choice, Constant, From, Json, Keys, Limit, Op, Order, Plan, Predicate, Term,
@@ -17,9 +15,6 @@ use crate::words::{
     Clash, Dir, JoinKind, Method, MissingKey, OfOne, OnEmpty, Over, PastGroups, Place,
 };
 
-use super::args::{Arg, Call};
-use super::filter::parameter_default;
-use super::text;
 use super::{Columns, DEPTH, Event, Flow, Lowerer};
 
 /// The groups `groupBy()` keeps unless told, and the most it keeps.
@@ -37,6 +32,14 @@ pub(super) const NOTHING: &str = "nothing";
 
 /// The aggregate functions that give several rows.
 const SEVERAL: [&str; 6] = ["sort", "head", "tail", "table", "groupBy", "top"];
+
+/// The call an element is, where it gives several rows.
+fn several_rows(of: &Arg) -> Option<&Call> {
+    match of.expr().map(|e| &e.is) {
+        Some(Kind::Call(call)) => SEVERAL.contains(&call.name.as_str()).then_some(call),
+        _ => None,
+    }
+}
 
 /// The aggregates of one grouping.
 #[derive(Default)]
@@ -59,7 +62,7 @@ pub(super) struct Folds {
     /// The spans of time a `bucket()` groups by.
     pub(super) spans: Option<super::buckets::Spans>,
     /// The stages that follow inside a `{}` that is the whole function.
-    then: Vec<ast::Step>,
+    then: Vec<Step>,
     /// The span of the stage the next aggregate stands for.
     stage: Option<ByteSpan>,
     /// The keys that a parameter names, by its default.
@@ -137,20 +140,8 @@ impl Lowerer<'_> {
     }
 
     /// `[f(), g()]` as a stage.
-    pub(super) fn shorthand_stats(
-        &mut self,
-        shorthand: &ast::StatsShorthand,
-        flow: &mut Flow,
-        at: ByteSpan,
-    ) {
-        let functions: Vec<Arg> = shorthand
-            .array_elements()
-            .map(|element| match element {
-                ast::ArrayElement::AttributedExpr(of) => Arg::new(of.syntax().clone()),
-                ast::ArrayElement::Assignment(of) => Arg::new(of.syntax().clone()),
-            })
-            .collect();
-        if self.product(&functions, flow, at) {
+    pub(super) fn shorthand_stats(&mut self, functions: &[Arg], flow: &mut Flow, at: ByteSpan) {
+        if self.product(functions, flow, at) {
             return;
         }
         let mut folds = Folds::default();
@@ -171,25 +162,17 @@ impl Lowerer<'_> {
     /// has their columns, and without a row of its own theirs is left alone.
     /// Whether it is that.
     fn product(&mut self, functions: &[Arg], flow: &mut Flow, at: ByteSpan) -> bool {
-        let several = |of: &Self, arg: &Arg| match &arg.expr {
-            Some(ast::Expr::FunctionCall(call)) => {
-                let call = Call::read(of.query, call);
-                SEVERAL.contains(&call.name.as_str()).then_some(call)
-            }
-            _ => None,
-        };
-        let mut makers = functions.iter().filter_map(|f| several(self, f));
+        let mut makers = functions.iter().filter_map(several_rows);
         let (Some(maker), None) = (makers.next(), makers.next()) else {
             return false;
         };
-        drop(makers);
         if functions.len() == 1 {
-            self.run(&maker, flow, at);
+            self.run(maker, flow, at);
             return true;
         }
         let mut folds = Folds::default();
         for of in functions {
-            if several(self, of).is_some() {
+            if several_rows(of).is_some() {
                 continue;
             }
             let from = Source {
@@ -207,7 +190,7 @@ impl Lowerer<'_> {
         one.cols = flow.cols.clone();
         self.grouped(&mut one, at, Vec::new(), None, folds);
         flow.plan = self.at(input, at);
-        self.run(&maker, flow, maker.at);
+        self.run(maker, flow, maker.at);
         let several = std::mem::replace(&mut flow.plan, Plan::named(""));
         flow.plan = one.plan;
         // Two that give one column must give one value, or the search fails.
@@ -245,7 +228,7 @@ impl Lowerer<'_> {
     pub(super) fn group_limit(&self, call: &Call) -> Option<Limit<u32>> {
         Some(match call.get("limit") {
             None => Limit::by(From::Default, GROUPS.0),
-            Some(limit) => match limit.literal(self.query)?.as_str() {
+            Some(limit) => match limit.literal()?.as_str() {
                 "max" => Limit::stated(GROUPS.1),
                 n => Limit::stated(n.parse().ok()?),
             },
@@ -265,15 +248,15 @@ impl Lowerer<'_> {
             return None;
         }
         for field in call.all("field") {
-            let name = match &field.expr {
+            let name = match field.expr().map(|e| &e.is) {
                 // A parameter names the field its default does, until the one
                 // who runs the search says another.
-                Some(ast::Expr::QueryParameter(of)) => {
-                    let name = parameter_default(self.query, of).filter(|n| !n.contains('*'))?;
+                Some(Kind::Parameter(of)) => {
+                    let name = of.default.clone().filter(|n| !n.contains('*'))?;
                     folds.named_by_default.push(name.clone());
                     name
                 }
-                _ => field.literal(self.query)?,
+                _ => field.literal()?,
             };
             if name.is_empty() {
                 return None;
@@ -287,11 +270,10 @@ impl Lowerer<'_> {
             folds.counted("_count", count);
             return Some(limit);
         };
-        if let Some(ast::Expr::FunctionCall(inner)) = &function.expr {
-            let inner = Call::read(self.query, inner);
+        if let Some(Kind::Call(inner)) = function.expr().map(|e| &e.is) {
             if inner.name == "groupBy" {
                 self.depth += 1;
-                let inner = self.grouping(&inner, cols, keys, folds);
+                let inner = self.grouping(inner, cols, keys, folds);
                 self.depth -= 1;
                 return inner.map(|_| limit);
             }
@@ -337,45 +319,37 @@ impl Lowerer<'_> {
     }
 
     fn item(&mut self, of: &Arg, from: &Source<'_>, folds: &mut Folds, alone: bool) -> Option<()> {
-        if of.literal(self.query).is_some_and(|name| name == "count") {
-            return self.fold(&Call::bare("count", of.at()), from, folds);
+        if of.literal().is_some_and(|name| name == "count") {
+            return self.fold(&Call::bare("count", of.at), from, folds);
         }
-        match &of.expr {
-            Some(ast::Expr::Array(_)) => of
+        match of.expr().map(|e| &e.is) {
+            Some(Kind::Array(_)) => of
                 .elements()
                 .iter()
                 .try_for_each(|e| self.items(e, from, folds, false)),
-            Some(ast::Expr::ParenthesizedExpression(inner)) => match inner.expression() {
-                Some(inner) => {
-                    let inner = Arg::new(inner.syntax().clone());
-                    self.items(&inner, from, folds, alone)
+            Some(Kind::Paren(inner)) => self.items(inner, from, folds, alone),
+            Some(Kind::Call(call)) => self.fold(call, from, folds),
+            Some(Kind::Subquery(sub)) => self.subquery(sub.as_ref()?, from, folds, alone),
+            _ => match &of.is {
+                Given::Assign(assignment) => {
+                    let call = self.assigned(assignment)?;
+                    self.fold(&call, from, folds)
                 }
-                None => None,
+                _ => None,
             },
-            Some(ast::Expr::FunctionCall(call)) => {
-                let call = Call::read(self.query, call);
-                self.fold(&call, from, folds)
-            }
-            Some(ast::Expr::Subquery(sub)) => self.subquery(&sub.pipeline()?, from, folds, alone),
-            None if of.node.kind() == SyntaxKind::ASSIGNMENT => {
-                let assignment = ast::Assignment::cast(of.node.clone())?;
-                let call = self.assigned(&assignment)?;
-                self.fold(&call, from, folds)
-            }
-            _ => None,
         }
     }
 
     /// `name := f()` as the call with `as=name`.
-    fn assigned(&self, assignment: &ast::Assignment) -> Option<Call> {
-        let ast::Expr::FunctionCall(call) = assignment.value()? else {
+    fn assigned(&self, assignment: &Assignment) -> Option<Call> {
+        let Kind::Call(call) = &assignment.value.is else {
             return None;
         };
-        let mut call = Call::read(self.query, &call);
-        if call.get("as").is_some() || !call.function?.parameters.iter().any(|p| p.name == "as") {
+        let mut call = call.clone();
+        if call.get("as").is_some() || !call.function()?.parameters.iter().any(|p| p.name == "as") {
             return None;
         }
-        let name = Arg::new(assignment.field()?.syntax().clone());
+        let name = (*assignment.field).clone();
         call.args.push(("as".to_owned(), name));
         Some(call)
     }
@@ -383,23 +357,24 @@ impl Lowerer<'_> {
     /// `{ filters | aggregate | ... }`.
     fn subquery(
         &mut self,
-        pipeline: &ast::Pipeline,
+        pipeline: &Pipeline,
         from: &Source<'_>,
         folds: &mut Folds,
         alone: bool,
     ) -> Option<()> {
         let mut conditions = Vec::new();
-        let mut steps = pipeline.steps();
+        let mut steps = pipeline.steps.iter();
         let first = loop {
-            match steps.next()? {
-                ast::Step::Filter(filter) => {
-                    let cond = self.condition(&filter, from.cols);
+            let step = steps.next()?;
+            match &step.is {
+                Stage::Filter(filter) => {
+                    let cond = self.condition(filter, from.cols);
                     if !cond.extracts.is_empty() {
                         return None;
                     }
                     conditions.push(cond.test);
                 }
-                other => break other,
+                _ => break step,
             }
         };
         if let Some(only) = from.only {
@@ -408,35 +383,30 @@ impl Lowerer<'_> {
         let only = match conditions.len() {
             0 => None,
             1 => conditions.pop(),
-            _ => Some(self.at(Predicate::all(conditions), text::span(pipeline.syntax()))),
+            _ => Some(self.at(Predicate::all(conditions), pipeline.at)),
         };
         let inner = Source {
             cols: from.cols,
             only: only.as_ref(),
         };
-        folds.stage = Some(text::span(first.syntax()));
-        match first {
-            ast::Step::FunctionCall(call) => {
-                let call = Call::read(self.query, &call);
-                self.fold(&call, &inner, folds)?;
+        folds.stage = Some(first.at);
+        match &first.is {
+            Stage::Call(call) => {
+                self.fold(call, &inner, folds)?;
             }
-            ast::Step::StatsShorthand(list) => {
-                for element in list.array_elements() {
-                    let node = match element {
-                        ast::ArrayElement::AttributedExpr(of) => of.syntax().clone(),
-                        ast::ArrayElement::Assignment(of) => of.syntax().clone(),
-                    };
-                    self.items(&Arg::new(node), &inner, folds, false)?;
+            Stage::Stats(elements) => {
+                for element in elements {
+                    self.items(element, &inner, folds, false)?;
                 }
             }
-            ast::Step::Assignment(assignment) => {
-                let call = self.assigned(&assignment)?;
+            Stage::Assign(assignment) => {
+                let call = self.assigned(assignment)?;
                 self.fold(&call, &inner, folds)?;
             }
             _ => return None,
         }
         folds.stage = None;
-        let rest: Vec<ast::Step> = steps.collect();
+        let rest: Vec<Step> = steps.cloned().collect();
         if rest.is_empty() {
             return Some(());
         }
@@ -490,13 +460,13 @@ impl Lowerer<'_> {
         if !call.only(&["field", "distinct", "as"]) {
             return None;
         }
-        let name = call.output(self.query)?;
-        let distinct = call.flag(self.query, "distinct", false)?;
+        let name = call.output()?;
+        let distinct = call.flag("distinct", false)?;
         let aggregate = match call.get("field") {
             None if !distinct => Aggregate::new(&name, Agg::Rows),
             None => return None,
             Some(field) => {
-                let field = field.literal(self.query)?;
+                let field = field.literal()?;
                 if distinct {
                     let of = self.key(&field, from.cols, call.at);
                     // An estimate, within a small relative error.
@@ -516,7 +486,7 @@ impl Lowerer<'_> {
 
     /// The column named by `field`, as a number.
     fn number_of(&mut self, call: &Call, cols: &Columns) -> Option<Term> {
-        let field = call.literal(self.query, "field")?;
+        let field = call.literal("field")?;
         let (read, numeric) = self.read(&field, cols, call.at);
         Some(if numeric {
             read
@@ -542,7 +512,7 @@ impl Lowerer<'_> {
         if !call.only(&["field", "as"]) {
             return None;
         }
-        let name = call.output(self.query)?;
+        let name = call.output()?;
         let of = self.number_of(call, from.cols)?;
         match call.name.as_str() {
             "range" => {
@@ -612,13 +582,13 @@ impl Lowerer<'_> {
         }
         // The fields are `_50`, or `name_50` with `as=name`.
         let name = match call.get("as") {
-            Some(name) => name.literal(self.query)?,
+            Some(name) => name.literal()?,
             None => String::new(),
         };
         let mut wanted: Vec<String> = call
             .all("percentiles")
             .iter()
-            .map(|p| p.literal(self.query))
+            .map(|p| p.literal())
             .collect::<Option<_>>()?;
         if wanted.is_empty() {
             wanted = ["50", "75", "99"].map(str::to_owned).to_vec();
@@ -630,7 +600,7 @@ impl Lowerer<'_> {
                 Ok(whole) => int(whole),
                 Err(_) => Json {
                     at: 0,
-                    kind: Kind::Real(number.to_bits()),
+                    kind: Is::Real(number.to_bits()),
                 },
             };
             let column = format!("{name}_{percent}");
@@ -652,12 +622,12 @@ impl Lowerer<'_> {
     /// `collect()`: the different values, in one text.
     fn collect(&mut self, call: &Call, from: &Source<'_>, folds: &mut Folds) -> Option<()> {
         if !call.only(&["fields", "limit", "separator", "multival"])
-            || !call.flag(self.query, "multival", true)?
+            || !call.flag("multival", true)?
         {
             return None;
         }
         let separator = match call.get("separator") {
-            Some(separator) => separator.literal(self.query)?,
+            Some(separator) => separator.literal()?,
             None => "\n".to_owned(),
         };
         let fields = call.all("fields");
@@ -665,10 +635,10 @@ impl Lowerer<'_> {
             return None;
         }
         for field in fields {
-            let field = field.literal(self.query)?;
+            let field = field.literal()?;
             let limit = match call.get("limit") {
                 None => Limit::by(From::Default, COLLECTED),
-                Some(limit) => Limit::stated(limit.literal(self.query)?.parse().ok()?),
+                Some(limit) => Limit::stated(limit.literal()?.parse().ok()?),
             };
             let of = self.key(&field, from.cols, call.at);
             let values = self.name("values");
@@ -702,7 +672,7 @@ impl Lowerer<'_> {
             return None;
         }
         for field in fields {
-            let field = field.literal(self.query)?;
+            let field = field.literal()?;
             let (of, numeric) = self.read(&field, from.cols, call.at);
             let order = self.by_time(call.at);
             let aggregate = Aggregate::new(&field, Agg::Last(of, order.into()));
@@ -719,14 +689,14 @@ impl Lowerer<'_> {
         if !call.only(&["field", "include"]) {
             return None;
         }
-        let by = call.literal(self.query, "field")?;
+        let by = call.literal("field")?;
         let timestamp = by == "@timestamp" && !from.cols.made.contains(&by) && !from.cols.no_time;
         let include = call.all("include");
         if include.is_empty() {
             return None;
         }
         for field in include {
-            let field = field.literal(self.query)?;
+            let field = field.literal()?;
             let key = |of: &Self| {
                 if timestamp {
                     of.at(Term::field("$time", None), call.at)
@@ -864,15 +834,11 @@ impl Lowerer<'_> {
 
     /// `top()`: the values that occur most.
     pub(super) fn top(&mut self, call: &Call, flow: &mut Flow, at: ByteSpan) {
-        let keys: Option<Vec<String>> = call
-            .all("field")
-            .iter()
-            .map(|a| a.literal(self.query))
-            .collect();
+        let keys: Option<Vec<String>> = call.all("field").iter().map(|a| a.literal()).collect();
         let limit = match call.get("limit") {
             None => Some(Limit::by(From::Default, TOP)),
             Some(limit) => limit
-                .literal(self.query)
+                .literal()
                 .and_then(|n| n.parse().ok())
                 .map(Limit::stated),
         };
@@ -891,7 +857,7 @@ impl Lowerer<'_> {
             return self.box_call(call, flow, at);
         };
         let written = match call.get("as") {
-            Some(name) => match name.literal(self.query) {
+            Some(name) => match name.literal() {
                 Some(name) => Some(name),
                 None => return self.box_call(call, flow, at),
             },
@@ -905,7 +871,7 @@ impl Lowerer<'_> {
                 (column, count)
             }
             Some((column, field)) => {
-                let Some(field) = field.literal(self.query) else {
+                let Some(field) = field.literal() else {
                     return self.box_call(call, flow, at);
                 };
                 let (read, _) = self.read(&field, &flow.cols, at);

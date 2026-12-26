@@ -1,16 +1,16 @@
 //! `matchAsArray()`: `match()` that adds the rows it finds to the event, as an
 //! array of objects, where `match()` gives an event for each.
 //!
-//! Verus: out of scope (rule 4): it is driven from `rowan` trees
+//! Verus: pending #5245
 
 use opentide_core::ByteSpan;
 
 use crate::form::{Agg, Aggregate, Frame, Keys, Limit, Op, Order, Plan, Predicate, Term};
 use crate::words::OnEmpty;
 
-use super::args::Call;
 use super::array::flat;
 use super::{Flow, Lowerer};
+use opentide_cql::reading::Call;
 
 /// The most rows `nrows` may ask for.
 const ROWS: u32 = 10;
@@ -28,7 +28,7 @@ impl Lowerer<'_> {
         if negated.is_some() {
             let same = Call {
                 name: call.name.clone(),
-                function: call.function,
+                known: call.known,
                 at: call.at,
                 args: call
                     .args
@@ -62,10 +62,10 @@ impl Lowerer<'_> {
         }
         // The default the page gives for `asArray`, `_now`, is no array's name.
         let array = call
-            .literal(self.query, "asArray")
+            .literal("asArray")
             .and_then(|a| flat(&a).or_else(|| flat(&format!("{a}[]"))));
         let rows = call
-            .literal(self.query, "nrows")
+            .literal("nrows")
             .and_then(|n| n.parse::<u32>().ok())
             .filter(|n| (1..=ROWS).contains(n));
         let (
@@ -80,12 +80,12 @@ impl Lowerer<'_> {
         ) = (
             array,
             rows,
-            call.literal(self.query, "file"),
+            call.literal("file"),
             self.listed(call, "field"),
             self.listed(call, "column"),
             self.included(call),
-            call.flag(self.query, "strict", true),
-            call.flag(self.query, "ignoreCase", false),
+            call.flag("strict", true),
+            call.flag("ignoreCase", false),
         )
         else {
             return false;

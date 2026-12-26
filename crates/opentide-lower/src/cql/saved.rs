@@ -3,20 +3,23 @@
 //!
 //! Every call is written out before anything is lowered: the text of the saved
 //! search, with the arguments of the call in the place of its parameters. So
-//! each call has a text and a tree of its own.
+//! each call has a text and a tree of its own. The writing reads the parser's
+//! tree; what is lowered of the written text is its plain tree.
 //!
 //! Verus: out of scope (rule 4): it is driven from `rowan` trees
 
 use std::collections::BTreeMap;
 
+use opentide_core::ByteSpan;
 use opentide_cql::ast;
+use opentide_cql::reading::{self, Step, span, text, unquote};
 use opentide_cql::{SyntaxKind, SyntaxNode};
 use opentide_parse::ast::AstNode;
 
 use crate::form::{Predicate, Why};
 use crate::words::Truth;
 
-use super::{Flow, Lowerer, text};
+use super::{Flow, Lowerer};
 
 /// What a query is lowered with beside its text.
 #[derive(Debug, Clone, Default)]
@@ -42,8 +45,10 @@ pub(super) type Calls = BTreeMap<usize, Result<usize, Why>>;
 pub(super) struct Expansion {
     name: String,
     pub text: String,
-    pub steps: Vec<ast::Step>,
+    pub steps: Vec<Step>,
     pub calls: Calls,
+    /// Whether all its stages are `defineTable()`.
+    tables: bool,
     /// What tells a place in this text from one in another.
     base: usize,
 }
@@ -54,6 +59,9 @@ pub(super) struct Saved {
     pub all: Vec<Expansion>,
     /// The calls of the query itself.
     pub query: Calls,
+    /// The values each call gives, without their quotes, by the key of the
+    /// stage that would start where the call does.
+    pub given: BTreeMap<usize, Vec<String>>,
 }
 
 impl Saved {
@@ -66,11 +74,13 @@ impl Saved {
             calls: 0,
             written: 0,
             base: query.len() + 1,
+            given: BTreeMap::new(),
         };
-        let query = writer.calls(query, tree);
+        let query = writer.calls(query, tree, 0);
         Self {
             all: writer.all,
             query,
+            given: writer.given,
         }
     }
 
@@ -87,14 +97,24 @@ struct Writer<'d> {
     calls: usize,
     written: usize,
     base: usize,
+    given: BTreeMap<usize, Vec<String>>,
 }
 
 impl Writer<'_> {
-    fn calls(&mut self, of: &str, tree: &SyntaxNode) -> Calls {
+    /// The calls in a text, whose places [`Lowerer::stage_key`] tells from
+    /// those of another by `key`.
+    fn calls(&mut self, of: &str, tree: &SyntaxNode, key: usize) -> Calls {
         let calls = tree.descendants().filter_map(ast::SavedQuery::cast);
         let mut out = Calls::new();
         for call in calls {
-            let at = text::span(call.syntax()).start;
+            let at = span(call.syntax()).start;
+            let mut values = Vec::new();
+            for argument in call.saved_query_arguments() {
+                if let Some(value) = argument.value() {
+                    values.push(unquote(text(of, value.syntax())));
+                }
+            }
+            self.given.insert(key + at, values);
             out.insert(at, self.call(of, &call));
         }
         out
@@ -102,7 +122,7 @@ impl Writer<'_> {
 
     fn call(&mut self, of: &str, call: &ast::SavedQuery) -> Result<usize, Why> {
         let name = call.name().ok_or(Why::Unsupported)?;
-        let name = text::unquote(text::text(of, name.syntax()));
+        let name = unquote(text(of, name.syntax()));
         let definitions = self.definitions;
         let Some(definition) = definitions.saved_searches.get(&name) else {
             return Err(Why::Unresolved);
@@ -123,36 +143,50 @@ impl Writer<'_> {
         if !parse.errors.is_empty() {
             return Err(Why::Unsupported);
         }
-        let steps: Vec<ast::Step> = ast::SourceFile::cast(tree.clone())
-            .and_then(|f| f.pipeline())
-            .map(|p| p.steps().collect())
+        let steps = reading::pipeline(&written, &tree)
+            .map(|p| p.steps)
             .unwrap_or_default();
         if steps.is_empty() {
             return Err(Why::Unsupported);
         }
+        let tables = only_tables(&written, &tree);
         let base = self.base;
         self.base += written.len() + 1;
         self.calling.push(name.clone());
-        let calls = self.calls(&written, &tree);
+        let calls = self.calls(&written, &tree, base);
         self.calling.pop();
         self.all.push(Expansion {
             name,
             text: written,
             steps,
             calls,
+            tables,
             base,
         });
         Ok(self.all.len() - 1)
     }
 }
 
+/// Whether every stage of a text is a call written `defineTable`.
+fn only_tables(of: &str, tree: &SyntaxNode) -> bool {
+    let Some(pipeline) = ast::SourceFile::cast(tree.clone()).and_then(|f| f.pipeline()) else {
+        return false;
+    };
+    pipeline.steps().all(|step| match step {
+        ast::Step::FunctionCall(call) => call
+            .name()
+            .is_some_and(|n| text(of, n.syntax()) == "defineTable"),
+        _ => false,
+    })
+}
+
 /// The text each argument of a call gives its parameter.
 fn arguments(of: &str, call: &ast::SavedQuery) -> Option<BTreeMap<String, String>> {
     let mut out = BTreeMap::new();
     for argument in call.saved_query_arguments() {
-        let name = text::unquote(text::text(of, argument.name()?.syntax()));
+        let name = unquote(text(of, argument.name()?.syntax()));
         if out
-            .insert(name, value(text::text(of, argument.value()?.syntax())))
+            .insert(name, value(text(of, argument.value()?.syntax())))
             .is_some()
         {
             return None;
@@ -197,14 +231,10 @@ fn substitute(
         .collect();
     let name = |of: &ast::QueryParameter| {
         let name = of.name()?;
-        Some(text::unquote(text::text(definition, name.syntax())))
+        Some(unquote(text(definition, name.syntax())))
     };
-    let default = |of: &ast::QueryParameter| {
-        Some(value(text::text(
-            definition,
-            of.default()?.value()?.syntax(),
-        )))
-    };
+    let default =
+        |of: &ast::QueryParameter| Some(value(text(definition, of.default()?.value()?.syntax())));
     let mut defaults: BTreeMap<String, String> = BTreeMap::new();
     for parameter in &parameters {
         if let Some(value) = default(parameter) {
@@ -227,7 +257,7 @@ fn substitute(
             .or_else(|| default(parameter))
             .or_else(|| defaults.get(&name).cloned());
         let Some(with) = with else { continue };
-        let at = text::span(parameter.syntax());
+        let at = span(parameter.syntax());
         out.push_str(definition.get(from..at.start)?);
         out.push_str(&with);
         from = at.end;
@@ -241,8 +271,7 @@ fn substitute(
 
 impl Lowerer<'_> {
     /// A stage that calls a saved search: the stages of that search.
-    pub(super) fn saved_step(&mut self, call: &ast::SavedQuery, flow: &mut Flow) {
-        let at = text::span(call.syntax());
+    pub(super) fn saved_step(&mut self, at: ByteSpan, flow: &mut Flow) {
         let saved: &Saved = self.saved;
         let index = *self.calls.get(&at.start).unwrap_or(&Err(Why::Unsupported));
         let one = index.and_then(|i| saved.all.get(i).ok_or(Why::Unsupported));
@@ -259,17 +288,10 @@ impl Lowerer<'_> {
         self.base = one.base;
         self.depth += 1;
         self.stages(&one.steps, flow);
-        // A table makes no rows, and the call is a stage of the query.
-        let tables = |step: &ast::Step| match step {
-            ast::Step::FunctionCall(of) => of
-                .name()
-                .is_some_and(|n| text::text(&one.text, n.syntax()) == "defineTable"),
-            _ => false,
-        };
-        let only_tables = one.steps.iter().all(tables);
         self.depth -= 1;
         (self.query, self.calls, self.base) = outer;
-        if only_tables {
+        // A table makes no rows, and the call is a stage of the query.
+        if one.tables {
             let all = self.at(Predicate::literal(Truth::True), at);
             self.node(flow, at, |plan| plan.filter(all));
         }

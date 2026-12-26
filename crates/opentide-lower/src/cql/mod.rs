@@ -4,11 +4,12 @@
 //! the tree and makes the parts. A query is a pipeline over the events of the
 //! repositories it runs on, which the module reads as the source `events`.
 //!
-//! Verus: out of scope (rule 4): it is driven from `rowan` trees, and what it
-//! makes is checked by `crate::seal`
+//! What is lowered is the plain tree of `opentide_cql::reading`. Only
+//! [`outline`] walks the parser's tree, to tell the session what is there.
+//!
+//! Verus: pending #5245
 
 mod aggregate;
-mod args;
 mod array;
 mod branch;
 mod buckets;
@@ -39,6 +40,7 @@ use std::sync::LazyLock;
 
 use opentide_core::ByteSpan;
 use opentide_cql::ast;
+use opentide_cql::reading::{self, Pipeline, Stage, Step, span};
 use opentide_cql::{SyntaxKind, SyntaxNode};
 use opentide_mir::Kind as Is;
 use opentide_parse::ast::AstNode;
@@ -94,10 +96,10 @@ pub fn lower(query: &str, definitions: &Definitions) -> Result<Lowered, Refused>
         let at = ByteSpan::new(usize::from(error.gap.start()), usize::from(error.gap.end()));
         return Err(Refused::Syntax(Some(at), error.message.clone()));
     }
-    let Some(pipeline) = ast::SourceFile::cast(tree.clone()).and_then(|f| f.pipeline()) else {
+    let Some(pipeline) = reading::pipeline(query, &tree) else {
         return Err(Refused::Empty);
     };
-    if pipeline.steps().next().is_none() {
+    if pipeline.steps.is_empty() {
         return Err(Refused::Empty);
     }
     let profile = profile().map_err(|wrong| Refused::Syntax(None, wrong.to_string()))?;
@@ -139,24 +141,16 @@ fn deep(plan: &Json) -> bool {
 }
 
 /// Whether a stage makes rows of its own, which are then the events.
-fn makes_events(step: &ast::Step, query: &str) -> bool {
-    let ast::Step::FunctionCall(call) = step else {
+fn makes_events(step: &Step) -> bool {
+    let Stage::Call(call) = &step.is else {
         return false;
     };
-    let call = args::Call::read(query, call);
     matches!(call.name.as_str(), "createEvents" | "readFile")
 }
 
-/// Whether a filter adds columns: those of the named groups of an expression.
-fn names_groups(step: &ast::Step) -> bool {
-    let text = step.syntax().text().to_string();
-    text.contains("(?<") || text.contains("(?P<")
-}
-
-/// A text and the calls in it: the query's, or that of a saved search.
+/// The calls in a text: the query's, or that of a saved search.
 #[derive(Clone, Copy)]
 struct Written<'a> {
-    text: &'a str,
     calls: &'a saved::Calls,
     all: &'a [saved::Expansion],
 }
@@ -166,7 +160,6 @@ impl<'a> Written<'a> {
     fn called(self, at: usize) -> Option<(&'a saved::Expansion, Self)> {
         let one = self.all.get(*self.calls.get(&at)?.as_ref().ok()?)?;
         let inner = Self {
-            text: &one.text,
             calls: &one.calls,
             ..self
         };
@@ -175,30 +168,25 @@ impl<'a> Written<'a> {
 
     /// Whether a stage, or a saved search it calls, has a search that names no
     /// field.
-    fn searches(self, step: &ast::Step) -> bool {
-        step.syntax().descendants().any(|n| match n.kind() {
-            SyntaxKind::FREE_TEXT => true,
-            SyntaxKind::FUNCTION_CALL => ast::FunctionCall::cast(n).is_some_and(|c| {
-                let call = args::Call::read(self.text, &c);
-                call.name == "wildcard" && call.get("field").is_none()
-            }),
-            SyntaxKind::SAVED_QUERY => self
-                .called(text::span(&n).start)
-                .is_some_and(|(one, inner)| one.steps.iter().any(|s| inner.searches(s))),
-            _ => false,
-        })
+    fn searches(self, step: &Step) -> bool {
+        step.searches
+            || step.calls.iter().any(|&at| {
+                self.called(at)
+                    .is_some_and(|(one, inner)| one.steps.iter().any(|s| inner.searches(s)))
+            })
     }
 
     /// Whether a stage changes the rows, so that free text no longer searches
     /// them as they are.
-    fn changes(self, step: &ast::Step) -> bool {
-        match step {
-            ast::Step::Filter(_) => names_groups(step),
-            ast::Step::SavedQuery(call) => match self.called(text::span(call.syntax()).start) {
+    fn changes(self, step: &Step) -> bool {
+        match step.is {
+            // A filter adds the columns of the named groups of an expression.
+            Stage::Filter(_) => step.groups,
+            Stage::Saved => match self.called(step.at.start) {
                 Some((one, inner)) => one.steps.iter().any(|s| inner.changes(s)),
                 None => true,
             },
-            _ => !makes_events(step, self.text),
+            _ => !makes_events(step),
         }
     }
 }
@@ -219,9 +207,9 @@ fn outline(s: &mut Session<'_>, tree: &SyntaxNode) {
                         // In a subquery it is the list of an aggregation.
                         ast::Step::StatsShorthand(_) if nested => {}
                         ast::Step::Filter(f) => {
-                            s.stage(text::span(filter::unparen(f).syntax()));
+                            s.stage(span(reading::unparen(f).syntax()));
                         }
-                        other => s.stage(text::span(other.syntax())),
+                        other => s.stage(span(other.syntax())),
                     }
                 }
             }
@@ -234,32 +222,32 @@ fn outline(s: &mut Session<'_>, tree: &SyntaxNode) {
                 if above.is_some_and(|a| a.kind() == same) {
                     continue;
                 }
-                let at = text::span(&node);
+                let at = span(&node);
                 let what = if same == SyntaxKind::AND_FILTER {
                     Connective::All
                 } else {
                     Connective::Any
                 };
                 let parts: Vec<ByteSpan> = ast::Filter::cast(node)
-                    .map(|f| filter::flatten(&f))
+                    .map(|f| reading::flatten(&f))
                     .unwrap_or_default()
                     .iter()
-                    .map(|f| text::span(f.syntax()))
+                    .map(|f| span(f.syntax()))
                     .collect();
                 s.connective(at, what, &parts);
             }
             SyntaxKind::NOT_FILTER => {
-                let at = text::span(&node);
+                let at = span(&node);
                 if let Some(operand) = ast::NotFilter::cast(node).and_then(|n| n.operand()) {
-                    let of = text::span(filter::unparen(operand).syntax());
+                    let of = span(reading::unparen(operand).syntax());
                     s.connective(at, Connective::Not, &[of]);
                 }
             }
             SyntaxKind::NEGATED_FUNCTION_CALL => {
-                let at = text::span(&node);
+                let at = span(&node);
                 if let Some(call) = ast::NegatedFunctionCall::cast(node).and_then(|n| n.function())
                 {
-                    s.connective(at, Connective::Not, &[text::span(call.syntax())]);
+                    s.connective(at, Connective::Not, &[span(call.syntax())]);
                 }
             }
             _ => {}
@@ -429,11 +417,7 @@ impl<'q> Lowerer<'q> {
     }
 
     /// The whole query, once.
-    fn read_query(
-        &mut self,
-        tree: &SyntaxNode,
-        pipeline: &ast::Pipeline,
-    ) -> Result<Lowered, Refused> {
+    fn read_query(&mut self, tree: &SyntaxNode, pipeline: &Pipeline) -> Result<Lowered, Refused> {
         outline(&mut self.s, tree);
         let mut flow = Flow::new(Plan::source(&[SOURCE.to_owned()]));
         self.pipeline(pipeline, &mut flow);
@@ -454,7 +438,6 @@ impl<'q> Lowerer<'q> {
     /// The text being lowered and its calls.
     fn as_written(&self) -> Written<'q> {
         Written {
-            text: self.query,
             calls: self.calls,
             all: &self.saved.all,
         }
@@ -481,20 +464,19 @@ impl<'q> Lowerer<'q> {
         format!("{what}::{}", self.names)
     }
 
-    fn pipeline(&mut self, of: &ast::Pipeline, flow: &mut Flow) {
-        let steps: Vec<ast::Step> = of.steps().collect();
-        self.stages(&steps, flow);
+    fn pipeline(&mut self, of: &Pipeline, flow: &mut Flow) {
+        self.stages(&of.steps, flow);
     }
 
     /// The stages of a pipeline, one after another.
-    fn stages(&mut self, steps: &[ast::Step], flow: &mut Flow) {
+    fn stages(&mut self, steps: &[Step], flow: &mut Flow) {
         let written = self.as_written();
         for (i, step) in steps.iter().enumerate() {
             let changes = written.changes(step);
             if changes && flow.cols.event == Event::Row {
                 let after = steps.get(i + 1..).unwrap_or_default();
                 if after.iter().any(|s| written.searches(s)) {
-                    let at = text::span(step.syntax());
+                    let at = step.at;
                     self.everything(&flow.cols);
                     let row = self.at(Term::row(), at);
                     self.node(flow, at, |plan| plan.map(vec![(KEPT.to_owned(), row)]));
@@ -521,19 +503,20 @@ impl<'q> Lowerer<'q> {
         };
     }
 
-    fn step(&mut self, step: &ast::Step, flow: &mut Flow) {
-        let at = text::span(step.syntax());
-        match step {
-            ast::Step::Filter(f) => self.filter_step(f, flow),
-            ast::Step::FunctionCall(c) => self.call_step(c, None, flow, at),
-            ast::Step::NegatedFunctionCall(n) => self.negated_step(n, None, flow, at),
-            ast::Step::FieldShorthand(f) => self.shorthand_step(f, flow, at),
-            ast::Step::StatsShorthand(s) => self.shorthand_stats(s, flow, at),
-            ast::Step::CaseStatement(c) => self.case_step(c, flow, at),
-            ast::Step::MatchStatement(m) => self.match_step(m, flow, at),
-            ast::Step::Assignment(a) => self.assignment_step(a, flow, at),
-            ast::Step::SavedQuery(call) => self.saved_step(call, flow),
-            ast::Step::LinkConstraint(_) => self.opaque(flow, at, "link", Why::Unsupported),
+    fn step(&mut self, step: &Step, flow: &mut Flow) {
+        let at = step.at;
+        match &step.is {
+            Stage::Filter(f) => self.filter_step(f, flow),
+            Stage::Call(c) => self.call_step(c, None, flow, at),
+            Stage::Not(c) => self.negated_step(c, at, None, flow, at),
+            Stage::Into(field, called) => self.shorthand_step(field, called, flow, at),
+            Stage::Stats(elements) => self.shorthand_stats(elements, flow, at),
+            Stage::Case(branches) => self.case_step(branches, flow, at),
+            Stage::Match(field, branches) => self.match_step(field, branches, flow, at),
+            Stage::Assign(a) => self.assignment_step(a, flow, at),
+            Stage::Saved => self.saved_step(at, flow),
+            Stage::Link(..) => self.opaque(flow, at, "link", Why::Unsupported),
+            Stage::Deep | Stage::Broken => self.opaque(flow, at, "stage", Why::Unsupported),
         }
     }
 

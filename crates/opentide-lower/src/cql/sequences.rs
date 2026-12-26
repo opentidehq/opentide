@@ -6,10 +6,9 @@
 //! way. A partition or a session is a number too: how many rows up to this one
 //! start a new one.
 //!
-//! Verus: out of scope (rule 4): it is driven from `rowan` trees
+//! Verus: pending #5245
 
 use opentide_core::ByteSpan;
-use opentide_cql::ast;
 
 use crate::form::{
     Agg, Aggregate, Constant, Duration, Frame, From, Json, Keys, Limit, Op, Order, Predicate, Term,
@@ -17,10 +16,10 @@ use crate::form::{
 };
 use crate::words::{Dir, MissingKey, Place, Truth};
 
-use super::args::{Arg, Call};
 use super::stats::Folds;
 use super::text;
 use super::{Columns, DEPTH, Flow, Lowerer};
+use opentide_cql::reading::{Arg, Call, Kind};
 
 /// These functions.
 const SEQUENCES: [&str; 6] = [
@@ -69,11 +68,10 @@ impl Reads {
 }
 
 /// The call of one of these functions, where an argument is one.
-fn sequence(query: &str, arg: &Arg) -> Option<Call> {
-    let Some(ast::Expr::FunctionCall(call)) = &arg.expr else {
+fn sequence(arg: &Arg) -> Option<&Call> {
+    let Some(Kind::Call(call)) = arg.expr().map(|e| &e.is) else {
         return None;
     };
-    let call = Call::read(query, call);
     SEQUENCES.contains(&call.name.as_str()).then_some(call)
 }
 
@@ -94,12 +92,8 @@ impl Lowerer<'_> {
         at: ByteSpan,
         limit: Limit<u32>,
     ) -> bool {
-        let of = call.get("function").and_then(|f| sequence(self.query, f));
-        let keys: Option<Vec<String>> = call
-            .all("field")
-            .iter()
-            .map(|a| a.literal(self.query))
-            .collect();
+        let of = call.get("function").and_then(sequence);
+        let keys: Option<Vec<String>> = call.all("field").iter().map(|a| a.literal()).collect();
         let (Some(of), Some(keys)) = (of, keys.filter(|k| !k.is_empty())) else {
             return false;
         };
@@ -180,7 +174,7 @@ impl Lowerer<'_> {
         let (starts, last) = if call.name == "partition" {
             let starts = self.partition_starts(call, &flow.cols)?;
             // After the event, the next one starts the new partition.
-            let last = match call.literal(self.query, "split").as_deref() {
+            let last = match call.literal("split").as_deref() {
                 None if call.get("split").is_none() => 0,
                 Some("before") => 0,
                 Some("after") => -1,
@@ -196,7 +190,7 @@ impl Lowerer<'_> {
         keys.push(run.clone());
 
         let function = call.get("function").cloned();
-        if let Some(inner) = function.as_ref().and_then(|f| sequence(self.query, f)) {
+        if let Some(inner) = function.as_ref().and_then(sequence) {
             if inner.name == "session" {
                 return None;
             }
@@ -249,7 +243,7 @@ impl Lowerer<'_> {
         flow: &mut Flow,
         at: ByteSpan,
     ) -> Option<()> {
-        let current = match call.literal(self.query, "current").as_deref() {
+        let current = match call.literal("current").as_deref() {
             None if call.get("current").is_none() => true,
             Some("include") => true,
             Some("exclude") => false,
@@ -259,8 +253,8 @@ impl Lowerer<'_> {
         // The vendor shows what a window without an event gives for `sum()`.
         let counts = |call: &Call| matches!(call.name.as_str(), "count" | "sum");
         let each = function.elements();
-        let plain = each.iter().all(|f| match &f.expr {
-            Some(ast::Expr::FunctionCall(c)) => counts(&Call::read(self.query, c)),
+        let plain = each.iter().all(|f| match f.expr().map(|e| &e.is) {
+            Some(Kind::Call(c)) => counts(c),
             _ => false,
         });
         if !current && !plain {
@@ -268,7 +262,7 @@ impl Lowerer<'_> {
         }
         let before = match call.get("events") {
             Some(events) => {
-                let events: i64 = events.literal(self.query)?.parse().ok()?;
+                let events: i64 = events.literal()?.parse().ok()?;
                 if !(1..=i64::from(REACH)).contains(&events) {
                     return None;
                 }
@@ -312,9 +306,9 @@ impl Lowerer<'_> {
 
     /// The span of a `slidingTimeWindow()` and the time it is over.
     fn time_span(&mut self, call: &Call, flow: &Flow, at: ByteSpan) -> Option<(Duration, Term)> {
-        let span = text::seconds(&call.literal(self.query, "span")?)?;
+        let span = text::seconds(&call.literal("span")?)?;
         let field = match call.get("timestampfield") {
-            Some(field) => field.literal(self.query)?,
+            Some(field) => field.literal()?,
             None => "@timestamp".to_owned(),
         };
         // Rows that are not in the order of that time are an error.
@@ -353,9 +347,9 @@ impl Lowerer<'_> {
         }
         let distance: u32 = match call.get("distance") {
             None => 1,
-            Some(n) => n.literal(self.query)?.parse().ok()?,
+            Some(n) => n.literal()?.parse().ok()?,
         };
-        let back = match call.literal(self.query, "direction").as_deref() {
+        let back = match call.literal("direction").as_deref() {
             None if call.get("direction").is_none() => true,
             Some("preceding") => true,
             Some("succeeding") => false,
@@ -363,7 +357,7 @@ impl Lowerer<'_> {
         };
         let prefix = match call.get("prefix") {
             None => "_neighbor".to_owned(),
-            Some(prefix) => prefix.literal(self.query)?,
+            Some(prefix) => prefix.literal()?,
         };
         if !(1..=REACH).contains(&distance) {
             return None;
@@ -371,7 +365,7 @@ impl Lowerer<'_> {
         let mut aggs = Vec::new();
         let mut columns = Vec::new();
         for field in call.all("include") {
-            let name = field.literal(self.query)?;
+            let name = field.literal()?;
             let (read, numeric) = self.read(&name, &flow.cols, at);
             let of = if back {
                 Agg::Lag(read, distance)
@@ -398,19 +392,18 @@ impl Lowerer<'_> {
     /// Whether a row meets the condition of a `partition()`.
     fn partition_starts(&mut self, call: &Call, cols: &Columns) -> Option<Predicate> {
         let condition = call.get("condition")?.clone();
-        match &condition.expr {
-            Some(ast::Expr::Subquery(sub)) => {
-                let tests = self.filters(&sub.pipeline()?, cols)?;
+        match condition.expr().map(|e| &e.is) {
+            Some(Kind::Subquery(sub)) => {
+                let tests = self.filters(sub.as_ref()?, cols)?;
                 let mut tests: Vec<Predicate> = tests.into_iter().map(|(t, _)| t).collect();
                 Some(match tests.len() {
                     0 => return None,
                     1 => tests.remove(0),
-                    _ => self.at(Predicate::all(tests), condition.at()),
+                    _ => self.at(Predicate::all(tests), condition.at),
                 })
             }
-            Some(ast::Expr::FunctionCall(test)) => {
-                let test = Call::read(self.query, test);
-                let cond = self.call_test(&test, cols)?;
+            Some(Kind::Call(test)) => {
+                let cond = self.call_test(test, cols)?;
                 cond.extracts.is_empty().then_some(cond.test)
             }
             _ => None,
@@ -427,7 +420,7 @@ impl Lowerer<'_> {
     ) -> Option<Predicate> {
         let pause = match call.get("maxpause") {
             None => None,
-            Some(pause) => Some(text::seconds(&pause.literal(self.query)?)?),
+            Some(pause) => Some(text::seconds(&pause.literal()?)?),
         };
         let time = self.at(Term::field("$time", None), at);
         let before = self.at(Aggregate::new("$before", Agg::Lag(time.again(), 1)), at);

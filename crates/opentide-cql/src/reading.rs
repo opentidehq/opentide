@@ -903,15 +903,12 @@ impl Reader<'_> {
                 Stage::Case(branches)
             }
             ast::Step::MatchStatement(of) => self.matching(of),
-            ast::Step::Assignment(of) => self
-                .assignment(of)
-                .map_or(Stage::Broken, Stage::Assign),
+            ast::Step::Assignment(of) => self.assignment(of).map_or(Stage::Broken, Stage::Assign),
             ast::Step::SavedQuery(_) => Stage::Saved,
             ast::Step::LinkConstraint(link) => match (link.left(), link.right()) {
-                (Some(left), Some(right)) => Stage::Link(
-                    self.unquoted(left.syntax()),
-                    self.unquoted(right.syntax()),
-                ),
+                (Some(left), Some(right)) => {
+                    Stage::Link(self.unquoted(left.syntax()), self.unquoted(right.syntax()))
+                }
                 _ => Stage::Broken,
             },
         }
@@ -1026,7 +1023,12 @@ impl Reader<'_> {
     /// The node of a value given to a parameter, or of an element.
     fn arg(&mut self, node: &SyntaxNode) -> Arg {
         let at = span(node);
-        let broken = || Given::Expr(Expr { at, is: Kind::Broken });
+        let broken = || {
+            Given::Expr(Expr {
+                at,
+                is: Kind::Broken,
+            })
+        };
         let is = if let Some(expr) = ast::Expr::cast(node.clone()) {
             Given::Expr(self.expr(&expr))
         } else if node.kind() == SyntaxKind::ARGUMENT_NAME {

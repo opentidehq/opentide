@@ -5,20 +5,17 @@
 //! it reads the first [`ELEMENTS`] of them, and a bound says so. An array an
 //! earlier stage made is a list in one column.
 //!
-//! Verus: out of scope (rule 4): it is driven from `rowan` trees
+//! Verus: pending #5245
 
 use opentide_core::ByteSpan;
-use opentide_cql::ast;
-use opentide_parse::ast::AstNode;
+use opentide_cql::reading::{Arg, Call, Kind, Pipeline, Stage};
 
 use crate::form::{Choice, Constant, From, Limit, Op, Predicate, Term};
 use crate::words::{As, DropKeep, Maps, Truth};
 
-use super::args::{Arg, Call};
 use super::expr::Ty;
 use super::filter::regexp;
 use super::stats::Folds;
-use super::text;
 use super::{Columns, Flow, Lowerer};
 
 /// How many elements of an event's array the module reads.
@@ -37,7 +34,7 @@ pub(super) fn flat(written: &str) -> Option<String> {
 impl Lowerer<'_> {
     /// The array a parameter names.
     pub(super) fn array(&self, call: &Call, parameter: &str) -> Option<String> {
-        flat(&call.literal(self.query, parameter)?)
+        flat(&call.literal(parameter)?)
     }
 
     pub(super) fn whole(&self, of: i64, at: ByteSpan) -> Term {
@@ -116,10 +113,10 @@ impl Lowerer<'_> {
                 }
                 let value = call.get("value")?;
                 // The value is a text, and a parameter's is its answer.
-                let value = match value.literal(self.query) {
-                    Some(text) => self.at(Term::text(&text), value.at()),
-                    None => match &value.expr {
-                        Some(ast::Expr::QueryParameter(_)) => {
+                let value = match value.literal() {
+                    Some(text) => self.at(Term::text(&text), value.at),
+                    None => match value.expr().map(|e| &e.is) {
+                        Some(Kind::Parameter(_)) => {
                             let value = value.clone();
                             self.arg_value(&value, cols).0
                         }
@@ -134,10 +131,10 @@ impl Lowerer<'_> {
                     return None;
                 }
                 let flags = match call.get("flags") {
-                    Some(flags) => flags.literal(self.query)?,
+                    Some(flags) => flags.literal()?,
                     None => String::new(),
                 };
-                let re = regexp(&call.literal(self.query, "regex")?, &flags)?;
+                let re = regexp(&call.literal("regex")?, &flags)?;
                 if !re.groups.is_empty() {
                     return None;
                 }
@@ -165,7 +162,7 @@ impl Lowerer<'_> {
         element: &str,
         cols: &Columns,
     ) -> Option<Predicate> {
-        let var = call.literal(self.query, "var")?;
+        let var = call.literal("var")?;
         let mut cols = cols.clone();
         cols.elements.insert(var, element.to_owned());
         // Free text would search the element, or the event: it is not said.
@@ -175,11 +172,10 @@ impl Lowerer<'_> {
 
     /// Whether a row passes a pipeline of filters, or a function that is one.
     pub(super) fn passes(&mut self, of: &Arg, cols: &Columns) -> Option<Predicate> {
-        let test = match of.expr.as_ref()? {
-            ast::Expr::Subquery(sub) => {
-                let pipeline = sub.pipeline()?;
+        let test = match &of.expr()?.is {
+            Kind::Subquery(pipeline) => {
                 let mut tests: Vec<Predicate> = self
-                    .filters(&pipeline, cols)?
+                    .filters(pipeline.as_ref()?, cols)?
                     .into_iter()
                     .map(|(test, _)| test)
                     .collect();
@@ -189,9 +185,8 @@ impl Lowerer<'_> {
                     _ => Predicate::all(tests),
                 }
             }
-            ast::Expr::FunctionCall(call) => {
-                let call = Call::read(self.query, call);
-                let cond = self.call_test(&call, cols)?;
+            Kind::Call(call) => {
+                let cond = self.call_test(call, cols)?;
                 if !cond.extracts.is_empty() {
                     return None;
                 }
@@ -199,31 +194,23 @@ impl Lowerer<'_> {
             }
             _ => return None,
         };
-        Some(self.at(test, of.at()))
+        Some(self.at(test, of.at))
     }
 
     /// The filters of a pipeline that has nothing else, each with its place.
     pub(super) fn filters(
         &mut self,
-        pipeline: &ast::Pipeline,
+        pipeline: &Pipeline,
         cols: &Columns,
     ) -> Option<Vec<(Predicate, ByteSpan)>> {
         let mut out = Vec::new();
-        for step in pipeline.steps() {
-            let (cond, at) = match step {
-                ast::Step::Filter(filter) => {
-                    let at = text::span(super::filter::unparen(filter.clone()).syntax());
-                    (self.condition(&filter, cols), at)
-                }
-                ast::Step::FunctionCall(call) => {
-                    let at = text::span(call.syntax());
-                    let call = Call::read(self.query, &call);
-                    (self.call_test(&call, cols)?, at)
-                }
-                ast::Step::NegatedFunctionCall(negated) => {
-                    let at = text::span(negated.syntax());
-                    let call = Call::read(self.query, &negated.function()?);
-                    let cond = self.call_test(&call, cols)?;
+        for step in &pipeline.steps {
+            let (cond, at) = match &step.is {
+                Stage::Filter(filter) => (self.condition(filter, cols), filter.at),
+                Stage::Call(call) => (self.call_test(call, cols)?, step.at),
+                Stage::Not(call) => {
+                    let at = step.at;
+                    let cond = self.call_test(call, cols)?;
                     let settled = self.at(Predicate::settle(cond.test), call.at);
                     let not = self.at(Predicate::not(settled), at);
                     out.push((not, at));
@@ -307,11 +294,11 @@ impl Lowerer<'_> {
             return None;
         }
         let at = call.at;
-        let name = call.literal(self.query, "field")?;
+        let name = call.literal("field")?;
         let name = flat(&name).unwrap_or(name);
         let place = |parameter: &str| match call.get(parameter) {
             None => Some(None),
-            Some(a) => a.literal(self.query)?.parse::<u32>().ok().map(Some),
+            Some(a) => a.literal()?.parse::<u32>().ok().map(Some),
         };
         let (from, to) = (place("from")?.unwrap_or(0), place("to")?);
         if to.is_some_and(|to| to < from) || from > 1_000_000 {
@@ -319,7 +306,7 @@ impl Lowerer<'_> {
         }
         let written = |parameter: &str| match call.get(parameter) {
             None => Some(String::new()),
-            Some(a) => a.literal(self.query),
+            Some(a) => a.literal(),
         };
         let (by, prefix, suffix) = (
             written("separator")?,
@@ -360,13 +347,13 @@ impl Lowerer<'_> {
     /// `split()`: a row for each element, with its place in `_index`.
     pub(super) fn split(&mut self, call: &Call, flow: &mut Flow, at: ByteSpan) {
         let field = call
-            .literal(self.query, "field")
+            .literal("field")
             .unwrap_or_else(|| "_events".to_owned());
         if !call.only(&["field", "strip"])
-            || call.flag(self.query, "strip", false) != Some(false)
+            || call.flag("strip", false) != Some(false)
             || field.is_empty()
             // A field that is no name would be read as `_events`.
-            || (call.get("field").is_some() && call.literal(self.query, "field").is_none())
+            || (call.get("field").is_some() && call.literal("field").is_none())
             || self.of_objects(&field)
         {
             return self.box_call(call, flow, at);
@@ -416,7 +403,7 @@ impl Lowerer<'_> {
     pub(super) fn reduce_all(&mut self, call: &Call, flow: &mut Flow, at: ByteSpan) {
         let (Some(name), Some(var), Some(function), true) = (
             self.array(call, "array"),
-            call.literal(self.query, "var"),
+            call.literal("var"),
             call.get("function").cloned(),
             call.only(&["array", "var", "function"]),
         ) else {
@@ -425,16 +412,14 @@ impl Lowerer<'_> {
         // A `groupBy()` alone is a stage over the rows of the elements, each
         // of which is still its event.
         if let [one] = function.elements().as_slice()
-            && let Some(ast::Expr::FunctionCall(of)) = &one.expr
+            && let Some(Kind::Call(group)) = one.expr().map(|e| &e.is)
+            && group.name == "groupBy"
         {
-            let group = Call::read(self.query, of);
-            if group.name == "groupBy" {
-                let changed = flow.cols.changed;
-                let list = self.elements(&name, &flow.cols, (0, None), at);
-                self.expanded(flow, at, &var, list, DropKeep::Drop.into());
-                flow.cols.changed = changed;
-                return self.group_by(&group, flow, at);
-            }
+            let changed = flow.cols.changed;
+            let list = self.elements(&name, &flow.cols, (0, None), at);
+            self.expanded(flow, at, &var, list, DropKeep::Drop.into());
+            flow.cols.changed = changed;
+            return self.group_by(group, flow, at);
         }
         let mut inner = flow.cols.clone();
         inner.set(&var, false);

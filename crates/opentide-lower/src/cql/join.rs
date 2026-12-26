@@ -1,22 +1,20 @@
 //! `join()`, `selfJoinFilter()`, `match()` and `defineTable()`.
 //!
-//! Verus: out of scope (rule 4): it is driven from `rowan` trees
+//! Verus: pending #5245
 
 use std::collections::BTreeSet;
 
 use opentide_core::ByteSpan;
-use opentide_cql::ast;
-use opentide_parse::ast::AstNode;
 
 use crate::form::{
     Choice, Constant, Duration, From, Keys, Limit, Op, Order, Plan, Predicate, Reach, Term,
 };
 use crate::words::{Case, Clash, Dir, JoinKind, MissingKey, OnEmpty, Place, Truth, Wildcards};
 
-use super::args::{Arg, Call};
 use super::filter::text_test;
 use super::stats::Folds;
 use super::{Columns, DEPTH, Event, Flow, Lowerer, SOURCE};
+use opentide_cql::reading::{Arg, Call, Kind, Pipeline};
 
 /// The rows of a subquery `join()` reads unless told.
 const SUBQUERY_ROWS: u32 = 100_000;
@@ -37,9 +35,9 @@ pub(super) struct Table {
 }
 
 /// The pipeline of a `{ ... }` argument.
-fn subquery(arg: &Arg) -> Option<ast::Pipeline> {
-    match &arg.expr {
-        Some(ast::Expr::Subquery(sub)) => sub.pipeline(),
+fn subquery(arg: &Arg) -> Option<&Pipeline> {
+    match arg.expr().map(|e| &e.is) {
+        Some(Kind::Subquery(sub)) => sub.as_ref(),
         _ => None,
     }
 }
@@ -47,10 +45,7 @@ fn subquery(arg: &Arg) -> Option<ast::Pipeline> {
 impl Lowerer<'_> {
     /// The names written for a parameter.
     pub(super) fn listed(&self, call: &Call, parameter: &str) -> Option<Vec<String>> {
-        call.all(parameter)
-            .iter()
-            .map(|a| a.literal(self.query))
-            .collect()
+        call.all(parameter).iter().map(|a| a.literal()).collect()
     }
 
     /// The names in `include`, each once: a field asked for twice is one field.
@@ -76,18 +71,18 @@ impl Lowerer<'_> {
             let Some(arg) = call.get(name) else {
                 return Some(self.at(Term::edge(name == "start"), call.at));
             };
-            let seconds = super::text::seconds(&arg.literal(self.query)?)?;
-            let end = self.at(Term::edge(false), arg.at());
+            let seconds = super::text::seconds(&arg.literal()?)?;
+            let end = self.at(Term::edge(false), arg.at);
             let before = Term::constant(Constant::Duration(Duration::seconds(seconds)));
-            let before = self.at(before, arg.at());
-            Some(self.at(Term::call("subtract", vec![end, before]), arg.at()))
+            let before = self.at(before, arg.at);
+            Some(self.at(Term::call("subtract", vec![end, before]), arg.at))
         };
         Some(source.window_of(Reach::Between(edge("start")?, edge("end")?)))
     }
 
     /// A pipeline of its own over the events of a source.
-    fn inner(&mut self, pipeline: &ast::Pipeline, source: Plan) -> Flow {
-        let source = self.at(source, super::text::span(pipeline.syntax()));
+    fn inner(&mut self, pipeline: &Pipeline, source: Plan) -> Flow {
+        let source = self.at(source, pipeline.at);
         let mut flow = Flow::new(source);
         self.depth += 1;
         self.pipeline(pipeline, &mut flow);
@@ -120,17 +115,17 @@ impl Lowerer<'_> {
         let Some(source) = self.subquery_source(call) else {
             return false;
         };
-        let number = |of: &Self, parameter: &str, default: u32| match call.get(parameter) {
+        let number = |parameter: &str, default: u32| match call.get(parameter) {
             None => Some(Limit::by(From::Default, default)),
-            Some(a) => a.literal(of.query)?.parse().ok().map(Limit::stated),
+            Some(a) => a.literal()?.parse().ok().map(Limit::stated),
         };
         let (Some(pipeline), Some(fields), Some(keys), Some(include), Some(max), Some(rows)) = (
             call.get("query").and_then(subquery),
             self.listed(call, "field"),
             self.listed(call, "key"),
             self.included(call),
-            number(self, "max", 1),
-            number(self, "limit", SUBQUERY_ROWS),
+            number("max", 1),
+            number("limit", SUBQUERY_ROWS),
         ) else {
             return false;
         };
@@ -145,7 +140,7 @@ impl Lowerer<'_> {
         {
             return false;
         }
-        let left = match call.literal(self.query, "mode").as_deref() {
+        let left = match call.literal("mode").as_deref() {
             None if call.get("mode").is_none() => false,
             Some("inner") => false,
             Some("left") if negated.is_none() => true,
@@ -265,7 +260,7 @@ impl Lowerer<'_> {
         let limit = match call.get("limit") {
             None => Some(Limit::by(From::Default, KEYS)),
             Some(limit) => limit
-                .literal(self.query)
+                .literal()
                 .and_then(|n| n.parse().ok())
                 .map(Limit::stated),
         };
@@ -287,7 +282,7 @@ impl Lowerer<'_> {
         let (Some(limit), Some((name, fields)), Some(after), Some(keys), true) = (
             limit,
             fields,
-            call.flag(self.query, "postfilter", false),
+            call.flag("postfilter", false),
             self.listed(call, "field"),
             call.only(&known),
         ) else {
@@ -303,10 +298,9 @@ impl Lowerer<'_> {
         }
         self.grouped(flow, at, keys, Some(limit), folds);
         if after {
-            let clauses: Vec<ast::Pipeline> =
-                call.all("where").iter().filter_map(subquery).collect();
-            for clause in clauses {
-                for (test, step) in self.filters(&clause, &flow.cols).into_iter().flatten() {
+            let wheres = call.all("where");
+            for clause in wheres.iter().filter_map(subquery) {
+                for (test, step) in self.filters(clause, &flow.cols).into_iter().flatten() {
                     self.node(flow, step, |plan| plan.filter(test));
                 }
             }
@@ -323,11 +317,11 @@ impl Lowerer<'_> {
         at: ByteSpan,
         negated: Option<ByteSpan>,
     ) -> bool {
-        let pipelines: Option<Vec<ast::Pipeline>> =
-            call.all("where").iter().map(subquery).collect();
+        let wheres = call.all("where");
+        let pipelines: Option<Vec<&Pipeline>> = wheres.iter().map(subquery).collect();
         let (Some(fields), Some(prefilter), Some(pipelines)) = (
             self.listed(call, "field").filter(|f| !f.is_empty()),
-            call.flag(self.query, "prefilter", false),
+            call.flag("prefilter", false),
             pipelines.filter(|p| !p.is_empty() && p.len() <= 16),
         ) else {
             return false;
@@ -418,7 +412,7 @@ impl Lowerer<'_> {
 
     /// `defineTable()`: a table a later `match()` reads.
     pub(super) fn define_table(&mut self, call: &Call, flow: &mut Flow, at: ByteSpan) {
-        let name = call.literal(self.query, "name");
+        let name = call.literal("name");
         let include = self.included(call).filter(|i| !i.is_empty());
         let pipeline = call.get("query").and_then(subquery);
         let whole = include.iter().flatten().any(|column| column == "*");
@@ -513,7 +507,7 @@ impl Lowerer<'_> {
         let rows = match call.get("limit") {
             None => Some(None),
             Some(n) => n
-                .literal(self.query)
+                .literal()
                 .and_then(|n| n.parse().ok())
                 .map(|n| Some(Limit::stated(n))),
         };
@@ -642,11 +636,11 @@ impl Lowerer<'_> {
     fn match_rows(&self, call: &Call) -> Option<(String, Limit<u32>)> {
         let mode = match call.get("mode") {
             None => "string".to_owned(),
-            Some(mode) => mode.literal(self.query)?.to_ascii_lowercase(),
+            Some(mode) => mode.literal()?.to_ascii_lowercase(),
         };
         let rows = match call.get("nrows") {
             None => Limit::by(From::Default, 1),
-            Some(n) => match n.literal(self.query)?.as_str() {
+            Some(n) => match n.literal()?.as_str() {
                 "max" => Limit::stated(MATCHES),
                 n => Limit::stated(n.parse().ok()?),
             },
@@ -676,12 +670,12 @@ impl Lowerer<'_> {
             return false;
         }
         let (Some(file), Some(fields), Some(columns), Some(include), Some(strict), Some(ignore)) = (
-            call.literal(self.query, "file"),
+            call.literal("file"),
             self.listed(call, "field"),
             self.listed(call, "column"),
             self.included(call),
-            call.flag(self.query, "strict", true),
-            call.flag(self.query, "ignoreCase", false),
+            call.flag("strict", true),
+            call.flag("ignoreCase", false),
         ) else {
             return false;
         };

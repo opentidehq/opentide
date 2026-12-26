@@ -5,19 +5,17 @@
 //! Where a function's page says nothing of an input, or a module cannot
 //! compute what it says, that input gets a box and the others their value.
 //!
-//! Verus: out of scope (rule 4): it is driven from `rowan` trees
+//! Verus: pending #5245
 
 use opentide_core::ByteSpan;
-use opentide_cql::ast;
-use opentide_parse::ast::AstNode;
 
 use crate::form::{Choice, Constant, Op, Predicate, Term, Why};
 use crate::words::{Depends, Dialect, Repeats, Span, Truth};
 
-use super::args::{Arg, Call};
 use super::expr::Ty;
 use super::filter::text_test;
 use super::{Columns, Lowerer};
+use opentide_cql::reading::{Arg, Call};
 
 const WEEKDAYS: [&str; 7] = [
     "Monday",
@@ -185,7 +183,7 @@ impl Lowerer<'_> {
         let at = call.at;
         // Without one it is the query's.
         let written = match call.get("timezone") {
-            Some(zone) => Some(super::values::zone_of(&zone.literal(self.query)?)?),
+            Some(zone) => Some(super::values::zone_of(&zone.literal()?)?),
             None => None,
         };
         let time = self.time_of(call, cols)?;
@@ -242,7 +240,7 @@ impl Lowerer<'_> {
             return None;
         }
         let at = call.at;
-        let bits: u32 = call.literal(self.query, "bits")?.parse().ok()?;
+        let bits: u32 = call.literal("bits")?.parse().ok()?;
         if bits > 32 {
             return None;
         }
@@ -305,7 +303,7 @@ impl Lowerer<'_> {
             ("lon1", 180.0),
             ("lon2", 180.0),
         ] {
-            let name = call.literal(self.query, parameter)?;
+            let name = call.literal(parameter)?;
             let held = self.read(&name, cols, at).0;
             let value = Term::call("cast", vec![held.again()]).with("to", "real");
             let value = self.at(value, at);
@@ -352,14 +350,14 @@ impl Lowerer<'_> {
         let at = call.at;
         let letters = match call.get("precision") {
             None => 12,
-            Some(p) => p.literal(self.query)?.parse::<i64>().ok()?,
+            Some(p) => p.literal()?.parse::<i64>().ok()?,
         };
         if !(1..=12).contains(&letters) {
             return None;
         }
         let coordinate = |of: &mut Self, parameter: &str, default: &str| {
             let name = match call.get(parameter) {
-                Some(field) => field.literal(of.query)?,
+                Some(field) => field.literal()?,
                 None => default.to_owned(),
             };
             let read = of.read(&name, cols, at).0;
@@ -459,16 +457,8 @@ impl Lowerer<'_> {
         let mut flags = Flags::new();
         for pair in call.get(parameter)?.elements() {
             let [bit, name] = <[Arg; 2]>::try_from(pair.elements()).ok()?;
-            let written = |a: &Arg| {
-                a.literal(self.query).or_else(|| match &a.expr {
-                    Some(ast::Expr::Number(n)) => {
-                        Some(super::text::text(self.query, n.syntax()).to_owned())
-                    }
-                    _ => None,
-                })
-            };
-            let bit: u32 = written(&bit)?.parse().ok()?;
-            let name = written(&name)?;
+            let bit: u32 = bit.literal()?.parse().ok()?;
+            let name = name.literal()?;
             if bit > 63 || name.is_empty() || flags.iter().any(|(b, n)| *b == bit || *n == name) {
                 return None;
             }
@@ -535,7 +525,7 @@ impl Lowerer<'_> {
         let at = call.at;
         let flags = self.flags(call, "flagNames")?;
         let separator = match call.get("separator") {
-            Some(s) => s.literal(self.query)?,
+            Some(s) => s.literal()?,
             None => " ".to_owned(),
         };
         let bits = self.bit_field(call, cols)?;
