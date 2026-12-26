@@ -9,7 +9,14 @@ fn findings(source: &str) -> Vec<(String, u32, u32, String)> {
     analyze(source, Dialect::Core)
         .diagnostics
         .into_iter()
-        .map(|d| (d.code, d.range.start.character, d.range.end.character, d.message))
+        .map(|d| {
+            (
+                d.code,
+                d.range.start.character,
+                d.range.end.character,
+                d.message,
+            )
+        })
         .collect()
 }
 
@@ -47,7 +54,14 @@ fn a_parenthesis_inside_dynamic_leaves_the_json_open() {
         let kinds = token_kinds(source);
         assert_eq!(
             kinds[kinds.len() - 6..],
-            ["COMMA", "L_BRACKET", "STRING", "R_BRACKET", "R_BRACKET", "R_PAREN"],
+            [
+                "COMMA",
+                "L_BRACKET",
+                "STRING",
+                "R_BRACKET",
+                "R_BRACKET",
+                "R_PAREN"
+            ],
             "{source}"
         );
     }

@@ -507,8 +507,7 @@ mod tests {
     #[test]
     fn a_connective_in_more_than_the_bound_is_deep() {
         // `inner` in `n` negations, and what that reads as.
-        let negated =
-            |n: usize, inner: &str| format!("{}{inner}{}", "-(".repeat(n), ")".repeat(n));
+        let negated = |n: usize, inner: &str| format!("{}{inner}{}", "-(".repeat(n), ")".repeat(n));
         let nots = |n: usize, inner: &str| format!("{}{inner}", "not ".repeat(n));
         for (inner, is) in [
             ("a OR b", "(term a or term b)"),

@@ -735,7 +735,10 @@ mod tests {
     fn a_name_in_backquotes_is_copied_only_when_two_in_it_are_one() {
         for (text, name) in [("`a b`", "a b"), ("a", "a"), ("`a", "`a")] {
             let read = unquoted(text);
-            assert!(matches!(read, Cow::Borrowed(n) if n == name), "{text}: {read:?}");
+            assert!(
+                matches!(read, Cow::Borrowed(n) if n == name),
+                "{text}: {read:?}"
+            );
         }
         assert_eq!(unquoted("`a``b`"), "a`b");
     }

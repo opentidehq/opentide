@@ -10,7 +10,11 @@ fn slashes(source: &str) -> (usize, Vec<&str>) {
     for lexeme in lex(source) {
         match SyntaxKind::from_raw(lexeme.kind) {
             SyntaxKind::SLASH => divisions += 1,
-            SyntaxKind::REGEX_LIT => regexes.push(&source[lexeme.range]),
+            SyntaxKind::REGEX_LIT => regexes.push(
+                source
+                    .get(usize::from(lexeme.range.start())..usize::from(lexeme.range.end()))
+                    .unwrap_or(""),
+            ),
             _ => {}
         }
     }
