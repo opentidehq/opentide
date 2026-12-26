@@ -7,6 +7,7 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::Text;
 
+use super::is_letter;
 #[cfg(verus_keep_ghost)]
 use super::letter;
 #[cfg(verus_keep_ghost)]
@@ -214,3 +215,26 @@ pub closed spec fn word_expression(pieces: Seq<Text>) -> Text {
 }
 
 } // verus!
+
+/// What a character is to the analyzer; none for one that is not followed.
+#[verus_spec(r =>
+    ensures
+        r == kind_of(c),
+)]
+pub(crate) fn is(c: char) -> Option<Is> {
+    Some(match c {
+        '_' => Is::Under,
+        '.' | '\'' => Is::Joins(true, true),
+        ':' => Is::Joins(true, false),
+        ',' | ';' => Is::Joins(false, true),
+        c if c.is_ascii_digit() => Is::Digit,
+        c if c.is_ascii_alphabetic() => Is::Letter,
+        c if c.is_ascii() => Is::Apart,
+        // Dashes, and the quotes that join nothing.
+        '\u{a0}' | '\u{2010}'..='\u{2015}' | '“' | '”' => Is::Apart,
+        c if crate::kuery::words::folds_apart(c) => return None,
+        // Latin and Cyrillic.
+        c if c < '\u{530}' && is_letter(c) => Is::Letter,
+        _ => return None,
+    })
+}
