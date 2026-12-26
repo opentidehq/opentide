@@ -19,6 +19,7 @@ format-of-a-date-that-is-not-read: a date's format is expected, whose letters af
 format-of-nothing: a date's format is expected, whose letters after a `%` this function has: "%Y%"}]]}},"profile":"te
 format-that-is-not-read: a date's format is expected, whose letters after a `%` this function has: "%Y %U"}]]}},"profile":"
 from: a limit is set by rule, default or engine: "vendor","value":5},"nod
+hours-not-a-time: `active` hours start and end at a time of day, `00:00` to `23:59`: {"alert":{"active":[{"da
 join-one-name-twice: two columns of a `join` get one name: {"kind":"inner","left":{
 letter-case: a key is missing `case`: {"missing":false,"op":"c
 map-both-sides: what stays and what goes are not for one `map`: {"drop_like":["event.*"]

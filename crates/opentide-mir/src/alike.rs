@@ -4,11 +4,15 @@
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
+use crate::held::{all_held, lemma_alert, lemma_each_term};
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::alert::{
     alert_key, alert_scope, all_stay, first_row, has_keys, stays, suppressed_by, undropped,
 };
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::{Fate, RunId, Scope as Sees, Site, Stop, Table, each};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::formed::well_formed;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::keys::{KeyedBy, RowKey, as_keys, keys_of as formal_keys_of, read_all};
 #[cfg(verus_keep_ghost)]
@@ -17,6 +21,8 @@ use opentide_semantics::lineage::each_same;
 use opentide_semantics::meaning::{World, keyed, reads};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::module as means;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::part::some_terms;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::spelled::nth_term;
 #[cfg(verus_keep_ghost)]
@@ -52,7 +58,7 @@ use crate::value::Value;
 #[cfg(verus_keep_ghost)]
 use crate::value::{record_of, value_of, values_of};
 #[cfg(verus_keep_ghost)]
-use crate::view::{alert_of, keyed_of, term_of, terms_of};
+use crate::view::{alert_of, keyed_of, module_of, term_of, terms_of};
 
 /// What an alert is known by. `None` where the rule asks for none, or where
 /// nobody can compute it.
@@ -173,6 +179,8 @@ pub(crate) fn alone(row: &Row) -> Scope<'_> {
 
 /// The values of an alert's own terms.
 #[verus_spec(r =>
+    requires
+        all_held(*w, some_terms(terms_of(*xs))),
     ensures
         all_give(*w, at, of_staying(terms_of(*xs)), xs@.len(), to_values(r)),
         r matches Ok(r) ==> r@.len() == xs@.len(),
@@ -187,6 +195,7 @@ pub(crate) fn staying(w: &Here<'_>, xs: &Vec<Term>, at: Scope<'_>) -> Result<Vec
     }
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
+            all_held(*w, some_terms(terms_of(*xs))),
             i <= xs@.len(),
             out@.len() == i,
             each_one == of_staying(terms_of(*xs)),
@@ -194,6 +203,7 @@ pub(crate) fn staying(w: &Here<'_>, xs: &Vec<Term>, at: Scope<'_>) -> Result<Vec
         decreases xs@.len() - i,
     ))]
     while i < xs.len() {
+        proof! { lemma_each_term(module_of(*w.module), *xs, i as int); }
         let found = term(w, &xs[i], at);
         proof_decl! { let ghost given = to_value(found); }
         let made = match found {
@@ -234,6 +244,8 @@ pub(crate) fn staying(w: &Here<'_>, xs: &Vec<Term>, at: Scope<'_>) -> Result<Vec
 /// What an alert's rows give for some terms.
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
+    requires
+        all_held(*w, some_terms(terms_of(*of))),
     ensures
         forall|f: World| #![trigger alert_key(f, terms_of(*of), lines_of(rows@))] suits(*w, f)
             ==> agrees(*w, to_place(r), alert_key(f, terms_of(*of), lines_of(rows@))),
@@ -268,6 +280,8 @@ pub(crate) fn key_of(w: &Here<'_>, of: &Vec<Term>, rows: &Vec<Line>) -> Result<V
 /// The keys a suppression knows an alert by.
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
+    requires
+        all_held(*w, some_terms(terms_of(by.terms))),
     ensures
         forall|f: World| #![trigger keyed(f, keyed_of(*by))] suits(*w, f) ==> agrees(
             *w,
@@ -377,6 +391,9 @@ pub open(crate) spec fn all_known(
 
 /// What `dedup` knows an alert by.
 #[verus_spec(r =>
+    requires
+        well_formed(module_of(*w.module)),
+        module_of(*w.module).alert == Some(alert_of(*rule)),
     ensures
         match r {
             Ok((k, why)) => forall|f: World| #[trigger] suits(*w, f) ==> match alike_by(alert_of(*rule)) {
@@ -391,6 +408,7 @@ fn by_dedup(
     rule: &Alert,
     rows: &Vec<Line>,
 ) -> Result<(Option<Vec<Value>>, Option<Ended>), Ended> {
+    proof! { lemma_alert(module_of(*w.module), *rule); }
     match &rule.dedup {
         Some(Dedup::SameValues(of, _) | Dedup::Joins(_, _, of)) => {
             let found = key_of(w, of, rows);
@@ -408,6 +426,9 @@ fn by_dedup(
 
 /// What `suppression` does.
 #[verus_spec(r =>
+    requires
+        well_formed(module_of(*w.module)),
+        module_of(*w.module).alert == Some(alert_of(*rule)),
     ensures
         match r {
             Ok((k, why)) => forall|f: World| #[trigger] suits(*w, f) ==> match alert_of(*rule).suppression {
@@ -427,6 +448,7 @@ fn by_suppression(
     rule: &Alert,
     rows: &Vec<Line>,
 ) -> Result<(Option<Vec<Option<Vec<Value>>>>, Option<Ended>), Ended> {
+    proof! { lemma_alert(module_of(*w.module), *rule); }
     match &rule.suppression {
         Some((_, by, false)) => {
             let found = suppression_of(w, by, rows);
@@ -443,6 +465,9 @@ fn by_suppression(
 
 /// What `consumes` does.
 #[verus_spec(r =>
+    requires
+        well_formed(module_of(*w.module)),
+        module_of(*w.module).alert == Some(alert_of(*rule)),
     ensures
         match r {
             Ok((k, why)) => forall|f: World| #[trigger] suits(*w, f) ==> match alert_of(*rule).consumes {
@@ -457,6 +482,7 @@ fn by_consumes(
     rule: &Alert,
     rows: &Vec<Line>,
 ) -> Result<(Option<Vec<Value>>, Option<Ended>), Ended> {
+    proof! { lemma_alert(module_of(*w.module), *rule); }
     match &rule.consumes {
         Some(per) => {
             let found = key_of(w, per, rows);
@@ -475,6 +501,9 @@ fn by_consumes(
 /// compute.
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
+    requires
+        well_formed(module_of(*w.module)),
+        module_of(*w.module).alert == Some(alert_of(*rule)),
     ensures
         match r {
             Ok((k, why)) => all_known(*w, alert_of(*rule), lines_of(rows@), k, why),
