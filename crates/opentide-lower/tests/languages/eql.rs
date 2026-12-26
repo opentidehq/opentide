@@ -97,6 +97,10 @@ fn a_query_that_is_not_modelled_is_a_box() {
             "sequence",
         ),
         (
+            "sequence with maxspan=5s ![a where true] [b where true] [c where true] until [d where true]",
+            "sequence",
+        ),
+        (
             "sample by k [a where true] by j [b where true] by j [c where true] by s",
             "sample",
         ),
