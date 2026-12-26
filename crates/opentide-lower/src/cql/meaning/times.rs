@@ -5,9 +5,7 @@
 #[cfg(verus_keep_ghost)]
 use opentide_cql::reading::Arg;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::dated::{
-    Piece, day_name, month_name, parse_time, pieces, twelve,
-};
+use opentide_semantics::dated::{Piece, day_name, month_name, parse_time, pieces, twelve};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::function::date_part;
 #[cfg(verus_keep_ghost)]
@@ -67,8 +65,9 @@ pub open spec fn hours_minutes(s: Text) -> Option<(int, int)> {
         Some((digit_of(s[0])->0, 0int))
     } else if s.len() == 2 && digit_of(s[0]) is Some && digit_of(s[1]) is Some {
         Some((10 * digit_of(s[0])->0 + digit_of(s[1])->0, 0int))
-    } else if s.len() == 4 && digit_of(s[0]) is Some && digit_of(s[1]) is Some && digit_of(s[2])
-        is Some && digit_of(s[3]) is Some {
+    } else if s.len() == 4 && digit_of(s[0]) is Some && digit_of(s[1]) is Some && digit_of(
+        s[2],
+    ) is Some && digit_of(s[3]) is Some {
         Some(
             (
                 10 * digit_of(s[0])->0 + digit_of(s[1])->0,
@@ -682,13 +681,19 @@ pub open spec fn java_letter(c: char, many: nat) -> Option<Text> {
     } else if c == 's' && many == 2 {
         Some(seq!['%', 'S'])
     } else if c == 'S' && (many == 3 || many == 6 || many == 9) {
-        Some(seq!['%', if many == 3 {
-            '3'
-        } else if many == 6 {
-            '6'
-        } else {
-            '9'
-        }, 'f'])
+        Some(
+            seq![
+                '%',
+                if many == 3 {
+                    '3'
+                } else if many == 6 {
+                    '6'
+                } else {
+                    '9'
+                },
+                'f',
+            ],
+        )
     } else if (c == 'Z' && 1 <= many <= 3) || (c == 'x' && many == 2) {
         Some(seq!['%', 'z'])
     } else {
@@ -743,10 +748,7 @@ pub open spec fn java_formats(f: Text) -> Option<Seq<Text>>
     } else if f[0] == '[' {
         match find(f, seq![']'], 1) {
             Some(end) => if 1 <= end < f.len() && !f.subrange(1, end as int).contains('[') {
-                match (
-                    java_formats(f.subrange(1, end as int)),
-                    java_formats(f.skip(end + 1int)),
-                ) {
+                match (java_formats(f.subrange(1, end as int)), java_formats(f.skip(end + 1int))) {
                     (Some(inner), Some(rest)) => Some(
                         Seq::new(
                             inner.len() * rest.len(),
@@ -993,8 +995,8 @@ proof fn fact_zones_by_other_names()
     reveal_strlit("Z");
     reveal_strlit("UTC");
     reveal_strlit("GMT");
-    assert("EST"@[0] == 'E' && "PST"@[0] == 'P' && "MST"@[0] == 'M' && "UTC"@[0] == 'U'
-        && "GMT"@[0] == 'G');
+    assert("EST"@[0] == 'E' && "PST"@[0] == 'P' && "MST"@[0] == 'M' && "UTC"@[0] == 'U' && "GMT"@[0]
+        == 'G');
     reveal_with_fuel(last_digits, 3);
     let gmt = seq!['G', 'M', 'T', '-', '8'];
     assert(gmt.take(3) =~= "GMT"@);

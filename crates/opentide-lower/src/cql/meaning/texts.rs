@@ -9,11 +9,11 @@ use opentide_semantics::coded::{Coding, decoded, from_base64, from_hex, in_chars
 use opentide_semantics::digest::hash;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::function::{length, rewritten, trimmed_end, trimmed_start};
-use opentide_semantics::perl::number_of;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::json::as_text;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::number::whole;
+use opentide_semantics::perl::number_of;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::text::{
     Asks as Matches, Match, ascii_lower, ascii_upper, find, joined, regex_matches,
@@ -29,13 +29,9 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use super::numbers::unprefixed;
 #[cfg(verus_keep_ghost)]
-use super::values::{
-    field_value, listed_fields, literal_or, named_value, of_arg, text_or_empty,
-};
+use super::values::{field_value, listed_fields, literal_or, named_value, of_arg, text_or_empty};
 #[cfg(verus_keep_ghost)]
-use super::{
-    Asked, argument, dialect, literal_of, module_flags, other, regex_case, room,
-};
+use super::{Asked, argument, dialect, literal_of, module_flags, other, regex_case, room};
 
 verus! {
 
@@ -151,8 +147,8 @@ pub open spec fn plain_replacement(new: Text) -> bool {
     &&& !new.contains('\\')
     &&& forall|i: int|
         0 <= i < new.len() && #[trigger] new[i] == '$' ==> {
-            ||| i + 1 < new.len() && '0' <= new[i + 1] <= '9' && !(i + 2 < new.len() && '0'
-                <= new[i + 2] <= '9')
+            ||| i + 1 < new.len() && '0' <= new[i + 1] <= '9' && !(i + 2 < new.len() && '0' <= new[i
+                + 2] <= '9')
             ||| i + 1 < new.len() && new[i + 1] == '{' && group_name(braced(new, i + 1))
         }
 }
@@ -384,8 +380,8 @@ pub open spec fn hex_given(q: Asked, args: Seq<(Text, Arg)>) -> Option<Value> {
 /// up, where combining marks begin, and no carriage return before a line feed.
 pub open spec fn one_to_a_cluster(s: Text) -> bool {
     forall|i: int|
-        0 <= i < s.len() ==> (#[trigger] s[i] as u32) < 0x300 && !(s[i] == '\r' && i + 1
-            < s.len() && s[i + 1] == '\n')
+        0 <= i < s.len() ==> (#[trigger] s[i] as u32) < 0x300 && !(s[i] == '\r' && i + 1 < s.len()
+            && s[i + 1] == '\n')
 }
 
 /// The characters from `begin` up to `end` (functions-text-substring). `end`
@@ -643,8 +639,9 @@ proof fn fact_url_decoding_reads_a_plus_as_a_space()
 /// so is `abc` with a missing one.
 proof fn fact_a_digest_is_of_the_texts_in_turn(algorithm: Algorithm)
     ensures
-        digest_of(algorithm, seq![Value::Str(seq!['a', 'b']), Value::Str(seq!['c'])])
-            == Value::Str(hash(algorithm, seq!['a', 'b', 'c'])),
+        digest_of(algorithm, seq![Value::Str(seq!['a', 'b']), Value::Str(seq!['c'])]) == Value::Str(
+            hash(algorithm, seq!['a', 'b', 'c']),
+        ),
         digest_of(algorithm, seq![Value::Str(seq!['a', 'b', 'c']), Value::Missing]) == Value::Str(
             hash(algorithm, seq!['a', 'b', 'c']),
         ),

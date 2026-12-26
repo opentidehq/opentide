@@ -122,8 +122,9 @@ pub open spec fn is_said(c: Conversion) -> bool {
     let zero = c.flags.contains('0');
     let comma = c.flags.contains(',');
     &&& forall|i: int|
-        0 <= i < c.flags.len() ==> (#[trigger] c.flags[i] == '0' || c.flags[i] == ',')
-    // A width pads with zeros or not at all here: blanks are a box.
+        0 <= i < c.flags.len() ==> (#[trigger] c.flags[i] == '0' || c.flags[i]
+            == ',')
+        // A width pads with zeros or not at all here: blanks are a box.
     &&& zero == c.width is Some
     &&& if c.letter == 's' {
         c.flags.len() == 0

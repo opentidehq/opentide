@@ -12,7 +12,9 @@ use opentide_cql::reading::{Arg, Call, Expr, Given, Kind};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::json::as_text;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::text::{decimal, joined, read_number, regex_matches, Asks as Matches, Match};
+use opentide_semantics::text::{
+    Asks as Matches, Match, decimal, joined, read_number, regex_matches,
+};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Text, Value, column, listed, one};
 #[cfg(verus_keep_ghost)]
@@ -20,25 +22,25 @@ use opentide_semantics::words::Case;
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
+use super::format::format_given;
+#[cfg(verus_keep_ghost)]
+use super::numbers::{
+    bitfield_array_given, bitfield_given, distance_given, duration_given, entropy_given,
+    geohash_given, math_given, parse_int_given, round_given, subnet_given,
+};
+#[cfg(verus_keep_ghost)]
+use super::texts::{
+    base64_given, hash_given, hex_given, length_given, lower_given, replace_given, substring_given,
+    text_length_given, trim_given, url_given,
+};
+#[cfg(verus_keep_ghost)]
+use super::times::{format_time_given, parse_timestamp_given, time_given, time_part_of};
+#[cfg(verus_keep_ghost)]
 use super::{
     Asked, DEPTH, ELEMENTS, Ty, arg_truth, arg_value, args_of, argument, array_name, column_of,
     dialect, element, element_field, expr_arg, field, field_named, field_of, flag, items_of,
     literal, literal_of, millis, module_flags, open_name, room, unsaid_value,
 };
-#[cfg(verus_keep_ghost)]
-use super::format::format_given;
-#[cfg(verus_keep_ghost)]
-use super::numbers::{
-    bitfield_array_given, bitfield_given, distance_given, duration_given, entropy_given, geohash_given, math_given,
-    parse_int_given, round_given, subnet_given,
-};
-#[cfg(verus_keep_ghost)]
-use super::texts::{
-    base64_given, hash_given, hex_given, length_given, lower_given, replace_given,
-    substring_given, text_length_given, trim_given, url_given,
-};
-#[cfg(verus_keep_ghost)]
-use super::times::{format_time_given, parse_timestamp_given, time_given, time_part_of};
 #[cfg(verus_keep_ghost)]
 use crate::told::{answer, there};
 
@@ -259,8 +261,8 @@ pub open spec fn has_parameter(name: Text, of: Text) -> bool {
 /// The parameters that may be given several times.
 pub open spec fn repeats(name: Text, of: Text) -> bool {
     ||| name == "coalesce"@ && of == "expressions"@
-    ||| (name == "concat"@ || name == "format"@ || name == "crypto:md5"@ || name
-        == "crypto:sha1"@ || name == "crypto:sha256"@) && of == "field"@
+    ||| (name == "concat"@ || name == "format"@ || name == "crypto:md5"@ || name == "crypto:sha1"@
+        || name == "crypto:sha256"@) && of == "field"@
     ||| (name == "bitfield:extractFlagsAsString"@ || name == "bitfield:extractFlagsAsArray"@) && of
         == "flagNames"@
 }
@@ -384,9 +386,7 @@ pub open spec fn names_of(q: Asked, of: Seq<Arg>) -> Seq<Text> {
 
 /// The values of the fields of a list parameter; none where it has no item or
 /// one names no field.
-pub open spec fn listed_fields(q: Asked, args: Seq<(Text, Arg)>, name: Text) -> Option<
-    Seq<Value>,
-> {
+pub open spec fn listed_fields(q: Asked, args: Seq<(Text, Arg)>, name: Text) -> Option<Seq<Value>> {
     let of = all_items(args, name);
     if of.len() > 0 && super::fields(q, of) {
         Some(names_of(q, of).map_values(|at: Text| field(q, at)))
@@ -397,9 +397,12 @@ pub open spec fn listed_fields(q: Asked, args: Seq<(Text, Arg)>, name: Text) -> 
 
 /// The value of the field that a parameter names, or of the one it has when left
 /// out; none where the argument names no field.
-pub open spec fn field_value(q: Asked, args: Seq<(Text, Arg)>, name: Text, left_out: Text) -> Option<
-    Value,
-> {
+pub open spec fn field_value(
+    q: Asked,
+    args: Seq<(Text, Arg)>,
+    name: Text,
+    left_out: Text,
+) -> Option<Value> {
     match argument(args, name) {
         None => Some(field(q, left_out)),
         Some(arg) => match field_named(q, arg) {
@@ -475,7 +478,9 @@ pub open spec fn first_of(values: Seq<Value>, skip_empty: bool) -> Value
 {
     if values.len() == 0 {
         Value::Missing
-    } else if there(values[0]) && !(skip_empty && as_text(values[0]) == Some(Seq::<char>::empty())) {
+    } else if there(values[0]) && !(skip_empty && as_text(values[0]) == Some(
+        Seq::<char>::empty(),
+    )) {
         values[0]
     } else {
         first_of(values.skip(1), skip_empty)
@@ -607,10 +612,9 @@ pub open spec fn concat_array_given(q: Asked, args: Seq<(Text, Arg)>) -> Option<
         literal_or(q, args, "separator"@, empty),
         literal_or(q, args, "suffix"@, empty),
     ) {
-        (Some(array), Some(from), Some(prefix), Some(separator), Some(suffix)) => if (array.len() > 0
-            && array.last() == ']') || from < 0 || (argument(args, "to"@) is Some && !(to matches Some(
-            to,
-        ) && from <= to)) {
+        (Some(array), Some(from), Some(prefix), Some(separator), Some(suffix)) => if (array.len()
+            > 0 && array.last() == ']') || from < 0 || (argument(args, "to"@) is Some && !(
+        to matches Some(to) && from <= to)) {
             None
         } else {
             let last = match to {
@@ -627,9 +631,7 @@ pub open spec fn concat_array_given(q: Asked, args: Seq<(Text, Arg)>) -> Option<
 /// the first gap; 0 for no array. The array is named with `[]`.
 pub open spec fn array_length_given(q: Asked, args: Seq<(Text, Arg)>) -> Option<Value> {
     match array_name(q, args) {
-        Some(array) => Some(
-            Value::Int(run_from(q, array, 0, last_index(q, array)).len() as int),
-        ),
+        Some(array) => Some(Value::Int(run_from(q, array, 0, last_index(q, array)).len() as int)),
         None => None,
     }
 }

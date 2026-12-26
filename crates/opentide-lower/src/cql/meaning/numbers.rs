@@ -13,9 +13,7 @@ use opentide_semantics::number::{
     round, whole,
 };
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::text::{
-    decimal, is_number as writes_number, joined, leading, read_number,
-};
+use opentide_semantics::text::{decimal, is_number as writes_number, joined, leading, read_number};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Text, Value};
 #[cfg(verus_keep_ghost)]
@@ -25,9 +23,7 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use super::values::{all_items, field_value, literal_or, named_value, written_int};
 #[cfg(verus_keep_ghost)]
-use super::{
-    Asked, is_array, items_of, literal, literal_of, open_name, written_number,
-};
+use super::{Asked, is_array, items_of, literal, literal_of, open_name, written_number};
 
 verus! {
 
@@ -760,6 +756,7 @@ proof fn fact_a_power_of_whole_numbers()
     reveal(vstd::arithmetic::power::pow);
     reveal_with_fuel(vstd::arithmetic::power::pow, 3);
 }
+
 /// "a duration in milliseconds": `1m` is 60000; a space may stand before the
 /// unit.
 proof fn fact_a_minute_is_in_milliseconds()
