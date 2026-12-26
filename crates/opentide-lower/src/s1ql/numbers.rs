@@ -2146,6 +2146,42 @@ impl Lower<'_, '_> {
         r
     }
 
+    /// Whether the type of a value is `int` or `real`.
+    #[verus_spec(r =>
+        ensures
+            forall|w: World, here: Scope, v: Value| #[trigger] worth(w, of, here, v) ==> true_when(w, r, here, one(v) is Int || one(v) is Real),
+    )]
+    pub(super) fn typed_number(&self, of: Term, at: ByteSpan) -> Predicate {
+        proof_decl! { let ghost given = of; }
+        let args = vec![of];
+        proof_decl! { let ghost asked = args@; }
+        let call = Term::call("type_of", args);
+        proof_decl! { let ghost made_as = call; }
+        let read = term(self.s, call, at);
+        proof! {
+            assert(by_name(read, "type_of"@, asked)) by {
+                assert forall|x: means::Term| #[trigger] says_term(read.formal(), x) implies says_term(made_as.formal(), x) by {}
+            }
+        }
+        let kinds = vec![self.plain_text("int", at), self.plain_text("real", at)];
+        proof_decl! { let ghost words = kinds@; }
+        let test = Predicate::test(read, Op::Eq(None), kinds, Truth::False);
+        proof_decl! { let ghost tested = test; }
+        let r = put(self.s, test, at);
+        proof! {
+            assert forall|w: World, here: Scope, v: Value| #[trigger] worth(w, given, here, v) implies true_when(w, r, here, one(v) is Int || one(v) is Real) by {
+                lemma_type_of(w, read, asked, here, v);
+                let words_are = seq![Value::Str("int"@), Value::Str("real"@)];
+                lemma_is_one_of(w, tested, read, words, here, type_said(v), words_are);
+                lemma_typed_number(v);
+                assert forall|p: means::Predicate| #[trigger] says(r.formal(), p) implies tells(w, p, here, one(v) is Int || one(v) is Real) by {
+                    assert(says(tested.formal(), p));
+                }
+            }
+        }
+        r
+    }
+
     /// `NaN` where there is nothing.
     #[verus_spec(r =>
         ensures

@@ -1379,7 +1379,7 @@ proof fn lemma_mapped_made(first: Term, second: Term, r: Term, of: Term, name: T
 }
 
 /// `list_filter` as it is written.
-proof fn lemma_filtered_made(
+pub proof fn lemma_filtered_made(
     first: Term,
     second: Term,
     r: Term,
