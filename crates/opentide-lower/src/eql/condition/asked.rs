@@ -9,10 +9,11 @@ use crate::form::{Op, Predicate, Term};
 use crate::index::{Order, Val, any_of, equal, in_networks, negated, ordered, pure_of_event, test};
 use crate::words::{Case, Dialect, Span, Truth, Wildcards};
 use opentide_eql::reading::{Calc, Expr, How, Says, Sign};
+use opentide_lucene::regexp::collapse_quantifiers;
 
 use super::{
     Cond, Left, Lower, Nulls, constant, fields_in, has_null, is_arithmetic, is_field, is_one_text,
-    literal_of, mirrored, nulls_in, reads_a_field, written,
+    literal_of, mirrored, nulls_in, reads_a_field, real, written,
 };
 
 /// What Elasticsearch compares instead, where it takes a factor over.
@@ -43,16 +44,6 @@ fn factor(name: &str) -> Option<Calc> {
     } else {
         None
     }
-}
-
-/// A whole number as a double, as Java widens one.
-// unproved(pending #5241)
-#[expect(
-    clippy::cast_precision_loss,
-    reason = "Java rounds a long it widens in the same way"
-)]
-const fn real(n: i64) -> f64 {
-    n as f64
 }
 
 /// Whether it compares.
@@ -177,7 +168,8 @@ impl Lower<'_> {
                 test(of.term, order(sign).op(), vec![value])
             }
         };
-        self.answered(holds, true)
+        let of = self.answered(holds, true);
+        self.of_constants(of, &[left, right], false)
     }
 
     /// Elasticsearch takes a whole number that multiplies or divides a `double`
@@ -606,10 +598,17 @@ impl Lower<'_> {
             // One text alone is compared with it, in either case of ASCII.
             let one =
                 matches!(texts, [only] if opentide_lucene::regexp::the_one_text(only).is_some());
-            let (case, texts) = if matches!(case, Case::Exact) || one {
-                (case, texts.to_vec())
+            // It makes one operator of a run of `*`, `+` and `?` before it reads
+            // the pattern, so that `**` is the text `*`.
+            let read = if one {
+                texts.to_vec()
             } else {
-                match folded(texts)? {
+                texts.iter().map(|t| collapse_quantifiers(t)).collect()
+            };
+            let (case, texts) = if matches!(case, Case::Exact) || one {
+                (case, read)
+            } else {
+                match folded(&read)? {
                     Folded::Every(texts) => (Case::Simple, texts),
                     Folded::Written(texts) => (Case::Exact, texts),
                 }

@@ -22,6 +22,7 @@ use crate::session::Session;
 use crate::words::{Case, Truth};
 use opentide_core::ByteSpan;
 use opentide_eql::reading::{Calc, Expr, How, Says, Sign};
+use std::cmp::Ordering;
 
 /// What a condition is without an event to read.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -51,15 +52,37 @@ pub fn settled(node: &Expr) -> Settled {
             literal_of(left)
                 .zip(literal_of(right))
                 .map_or(Settled::Unsure, |(left, right)| {
-                    Settled::Is(match (&left, &right) {
-                        (Literal::Int(n), Literal::Real(x, _))
-                        | (Literal::Real(x, _), Literal::Int(n)) => n.to_string() == x.to_string(),
-                        _ => left == right,
+                    Settled::Is(match numbers_in_order(&left, &right) {
+                        Some(order) => order.is_eq(),
+                        None => left == right,
                     })
                 })
         }
         _ => Settled::Unsure,
     }
+}
+
+/// The order Java puts two numbers in: whole ones exactly, and any others as
+/// doubles, minus zero before zero. `None` where one is no number.
+// unproved(pending #5241)
+fn numbers_in_order(left: &Literal, right: &Literal) -> Option<Ordering> {
+    Some(match (left, right) {
+        (Literal::Int(a), Literal::Int(b)) => a.cmp(b),
+        (Literal::Int(a), Literal::Real(b, _)) => real(*a).total_cmp(b),
+        (Literal::Real(a, _), Literal::Int(b)) => a.total_cmp(&real(*b)),
+        (Literal::Real(a, _), Literal::Real(b, _)) => a.total_cmp(b),
+        _ => return None,
+    })
+}
+
+/// A whole number as a double, as Java widens one.
+// unproved(pending #5241)
+#[expect(
+    clippy::cast_precision_loss,
+    reason = "Java rounds a long it widens in the same way"
+)]
+const fn real(n: i64) -> f64 {
+    n as f64
 }
 
 /// The same of the parts of a connective, where a part that is `decides` decides
@@ -386,6 +409,24 @@ pub(super) const fn mirrored(sign: Sign) -> Sign {
     }
 }
 
+/// Whether a comparison holds of two values in an order.
+// unproved(pending #5241)
+const fn holds_of(sign: Sign, order: Ordering) -> bool {
+    match sign {
+        Sign::Eq => order.is_eq(),
+        Sign::Ne => order.is_ne(),
+        Sign::Lt => order.is_lt(),
+        Sign::Le => order.is_le(),
+        Sign::Gt => order.is_gt(),
+        Sign::Ge => order.is_ge(),
+    }
+}
+
+// unproved(pending #5241)
+const fn truth(is: bool) -> Truth {
+    if is { Truth::True } else { Truth::False }
+}
+
 /// An operator as the query writes it, for a box.
 // unproved(pending #5241)
 const fn sign_text(sign: Sign) -> &'static str {
@@ -613,11 +654,7 @@ impl<'q> Lower<'q> {
                 values,
             } => self.predicate(of, *negated, *how, values),
             Says::Call { name, folded, args } => self.called(name, *folded, args),
-            Says::Bool(is) => Cond::sure(Predicate::literal(if *is {
-                Truth::True
-            } else {
-                Truth::False
-            })),
+            Says::Bool(is) => Cond::sure(Predicate::literal(truth(*is))),
             Says::Null => Cond::none(),
             Says::Field { .. } | Says::Unnamed(_) => {
                 self.start(false);
@@ -671,6 +708,11 @@ impl<'q> Lower<'q> {
         } else {
             literal_of(right)
         };
+        if let (Some(a), Some(b)) = (literal_of(left), &literal)
+            && let Some(order) = numbers_in_order(&a, b)
+        {
+            return Cond::sure(Predicate::literal(truth(holds_of(sign, order))));
+        }
         if let (Sign::Eq | Sign::Ne, Some(literal)) = (sign, &literal)
             && is_condition(left)
         {
@@ -782,8 +824,39 @@ impl<'q> Lower<'q> {
         let equals = is_one_text(how, values);
         self.start(script);
         let holds = self.looked_up(left, how, values, literals, texts);
-        let of = self.answered(holds, !equals);
+        let mut of = self.answered(holds, !equals);
+        if !equals {
+            let null = values.iter().any(|n| matches!(n.says, Says::Null));
+            of = self.of_constants(of, &[left], null);
+        }
         Self::turned(of, negate)
+    }
+
+    /// The same condition where what it asks reads no field: it has no answer
+    /// where one of these is null, nor where it does not hold and is asked of a
+    /// list with `null` in it.
+    // unproved(pending #5241)
+    pub(super) fn of_constants(&mut self, cond: Cond, of: &[&Expr], null: bool) -> Cond {
+        if of.iter().any(|node| reads_a_field(node)) {
+            return cond;
+        }
+        let mut has = Vec::new();
+        for node in of {
+            match literal_of(node) {
+                Some(Literal::Null) => return Cond::none(),
+                Some(_) => {}
+                None => has.push(Predicate::settle(Predicate::present(self.value(node).term))),
+            }
+        }
+        let holds = Predicate::settle(cond.holds);
+        if null {
+            has.push(holds.again());
+        }
+        Cond {
+            holds,
+            has: (!has.is_empty()).then(|| Predicate::all(has)),
+            safe: true,
+        }
     }
 
     // Functions --------------------------------------------------------------
@@ -797,6 +870,7 @@ impl<'q> Lower<'q> {
         let script = !(first_is_field && args.iter().skip(1).all(|n| !reads_a_field(n)));
         self.start(script);
         let holds = self.call_holds(name, folded, args, texts.as_deref());
-        self.answered(holds, true)
+        let of = self.answered(holds, true);
+        self.of_constants(of, &args.iter().collect::<Vec<_>>(), false)
     }
 }
