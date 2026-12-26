@@ -1185,6 +1185,11 @@ fn listed(p: &mut Parser<'_>, search: bool) {
     ensures
         ready(*final(p)),
         tried(final(p)@, old(p)@, r, g::filter(old(p)@.toks, old(p)@.pos)),
+        r ==> final(p)@.left() < old(p)@.left(),
+        final(p)@.cut() || r == (g::on(old(p)@.toks, old(p)@.pos, K::L_PAREN) || g::filters(
+            old(p)@.toks,
+            old(p)@.pos,
+        )),
     decreases old(p)@.left(), 5nat,
 )]
 pub(super) fn filter_value(p: &mut Parser<'_>) -> bool {

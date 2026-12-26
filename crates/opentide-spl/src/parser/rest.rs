@@ -5,24 +5,44 @@
 //! arguments are permissive on purpose: a known command must never be a
 //! syntax error because its arguments are not modelled; command-specific
 //! checks belong to the analysis (`command-options.toml`).
+//!
+//! Each function reads the rule of [`crate::grammar::rest`] that its contract names.
 
 use super::expr;
-use super::leaf;
 use super::search;
 use super::stats::{
-    at_bare_boolean, at_call, at_field, at_option, at_quoted_name, at_stage_end, command_option,
-    commas, kw, name_leaf, option_name, option_value,
+    at_call, at_field, at_name, at_option, at_quoted_name, at_stage_end, command_option,
+    glued_rest, kw, name_leaf, named_field, option_name, option_value,
 };
+use super::{at_word, close, eat, is, kind, leaf, on, reserved};
+#[cfg(verus_keep_ghost)]
+use super::{eats, ready, tried};
+#[cfg(verus_keep_ghost)]
+use crate::grammar as g;
+#[cfg(verus_keep_ghost)]
+use crate::grammar::rest as gr;
+#[cfg(verus_keep_ghost)]
+use crate::grammar::stats as gs;
+#[cfg(verus_keep_ghost)]
+use crate::grammar::words as w;
 use crate::syntax::SyntaxKind as K;
 use opentide_parse::Parser;
+#[cfg(verus_keep_ghost)]
+use opentide_parse::group_follows;
+use vstd::prelude::*;
+
+verus! {
+
+broadcast use group_follows;
+
+} // verus!
 
 /// Whether `word` is a command: one with a rule anywhere, or one the catalog
 /// knows. Such a word starts a command, not a field, where both could.
 pub(super) fn is_known_command(word: &str) -> bool {
     is_rest_command(word)
         || super::table::is_table_command(word)
-        || CATALOG.contains(&word)
-        || CATALOG_WITH_ARGUMENTS.contains(&word)
+        || is_catalogued(word)
         || matches!(
             word,
             "search"
@@ -43,155 +63,477 @@ pub(super) fn is_known_command(word: &str) -> bool {
 }
 
 /// Whether `word` has a rule of its own in this module.
+#[verus_spec(r => ensures r == gr::named(word@))]
 pub(super) fn is_rest_command(word: &str) -> bool {
-    matches!(
-        word,
-        "join" | "lookup" | "inputlookup" | "outputlookup" | "foreach" | "spath" | "tojson"
-    )
+    is(word, "join")
+        || is(word, "lookup")
+        || is(word, "inputlookup")
+        || is(word, "outputlookup")
+        || is(word, "foreach")
+        || is(word, "spath")
+        || is(word, "tojson")
 }
 
-/// A name, quoted name or macro (a lookup table).
-fn table_name(p: &mut Parser<'_>) -> bool {
-    let kind = p.current();
+/// Whether `word` is a command of the catalog that has no rule of its own.
+#[verus_spec(r => ensures r == gr::catalogued(word@))]
+pub(super) fn is_catalogued(word: &str) -> bool {
+    is_optional(word) || is_needy(word)
+}
+
+/// `(option | ",")*`.
+#[verus_spec(
+    requires
+        ready(*old(p)),
+    ensures
+        ready(*final(p)),
+        final(p)@.reads(old(p)@, gr::options(old(p)@.toks, old(p)@.pos)),
+    decreases old(p)@.left(), 30nat,
+)]
+fn options(p: &mut Parser<'_>) {
+    proof_decl! {
+        let ghost begun = p@;
+        let ghost t = p@.toks;
+        let ghost whole = gr::options(t, p@.pos);
+    }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            ready(*p),
+            begun == old(p)@,
+            t == begun.toks,
+            whole == gr::options(t, begun.pos),
+            p@.follows(begun),
+            p@.level(begun),
+        invariant_except_break
+            p@.cut() || if p@.errors == begun.errors {
+                whole == gr::options(t, p@.pos)
+            } else {
+                p@.errors.len() > begun.errors.len() && whole is None
+            },
+        ensures
+            p@.cut() || if p@.errors == begun.errors {
+                whole == Some(p@.pos)
+            } else {
+                p@.errors.len() > begun.errors.len() && whole is None
+            },
+        decreases p@.left(),
+    ))]
+    loop {
+        if at_option(p) {
+            command_option(p);
+        } else if !eat(p, K::COMMA) {
+            break;
+        }
+    }
+}
+
+/// A table or a path: a name, a quoted name, a macro or a subsearch. `false`, with nothing read,
+/// when none starts here.
+#[verus_spec(r =>
+    requires
+        ready(*old(p)),
+    ensures
+        ready(*final(p)),
+        tried(final(p)@, old(p)@, r, gr::table(old(p)@.toks, old(p)@.pos)),
+        r ==> final(p)@.left() < old(p)@.left(),
+        final(p)@.cut() || r == gr::table_at(old(p)@.toks, old(p)@.pos),
+    decreases old(p)@.left(), 20nat,
+)]
+fn table(p: &mut Parser<'_>) -> bool {
     if at_field(p) {
         name_leaf(p);
-    } else if kind == K::STRING_TOKEN.raw() {
+    } else if on(p, 0, K::STRING_TOKEN) {
         leaf(p, K::STR, K::STRING_TOKEN);
-    } else if kind == K::MACRO_TOKEN.raw() {
+    } else if on(p, 0, K::MACRO_TOKEN) {
         search::macro_call(p);
+    } else if on(p, 0, K::L_BRACKET) {
+        search::subsearch(p);
     } else {
         return false;
     }
     true
 }
 
-/// A field list entry: a name, wildcard, quoted name or macro.
-fn field_entry(p: &mut Parser<'_>) -> bool {
-    if p.current() == K::GLOB_TOKEN.raw() {
-        leaf(p, K::GLOB, K::GLOB_TOKEN);
-        true
+/// A field of a lookup, `foreach` or `tojson`: a name, with the parenthesis that touches it, or a
+/// quoted name. `false`, with nothing read, when none starts here.
+#[verus_spec(r =>
+    requires
+        ready(*old(p)),
+    ensures
+        ready(*final(p)),
+        tried(final(p)@, old(p)@, r, gr::column(old(p)@.toks, old(p)@.pos)),
+        r ==> final(p)@.left() < old(p)@.left(),
+        final(p)@.cut() || r == gr::column_at(old(p)@.toks, old(p)@.pos),
+    decreases old(p)@.left(), 20nat,
+)]
+fn column(p: &mut Parser<'_>) -> bool {
+    if at_field(p) {
+        named_field(p);
+    } else if on(p, 0, K::STRING_TOKEN) {
+        leaf(p, K::STR, K::STRING_TOKEN);
     } else {
-        table_name(p)
+        return false;
     }
+    true
 }
 
-fn options(p: &mut Parser<'_>) {
-    while at_option(p) {
-        command_option(p);
-    }
+/// Whether `text`, a word or a string with its quotes, names a dataset: `lookup:users`. Trusted:
+/// Verus has no contract for the comparison.
+#[verus_verify(external_body)]
+#[verus_spec(r => ensures r == gr::names_dataset(text@))]
+fn names_dataset(text: &str) -> bool {
+    let name = text.strip_prefix('"').unwrap_or(text);
+    ["datamodel:", "lookup:", "inputlookup:", "savedsearch:"]
+        .iter()
+        .any(|of| name.starts_with(of))
 }
 
-/// `join [options and fields] [ subsearch ]`.
+/// Whether the dataset of a `join` starts here.
+#[verus_spec(r =>
+    requires
+        ready(*p),
+    ensures
+        r ==> p@.live(),
+        p@.cut() || r == gr::dataset_at(p@.toks, p@.pos),
+)]
+fn at_dataset(p: &Parser<'_>) -> bool {
+    (at_name(p) || on(p, 0, K::STRING_TOKEN)) && names_dataset(p.current_text())
+}
+
+/// `lookup:users`, `datamodel:"A.B"`, `"savedsearch:x"`.
+#[verus_spec(
+    requires
+        ready(*old(p)),
+        old(p)@.live(),
+    ensures
+        ready(*final(p)),
+        eats(final(p)@, old(p)@, Some(gr::dataset_end(old(p)@.toks, old(p)@.pos))),
+        final(p)@.left() < old(p)@.left(),
+)]
+fn dataset(p: &mut Parser<'_>) {
+    proof! {
+        w::lemma_name_end(p@.toks, p@.pos);
+    }
+    let m = p.start();
+    if on(p, 0, K::STRING_TOKEN) {
+        leaf(p, K::STR, K::STRING_TOKEN);
+    } else {
+        name_leaf(p);
+        if p.touches_previous() && on(p, 0, K::STRING_TOKEN) {
+            leaf(p, K::STR, K::STRING_TOKEN);
+        }
+    }
+    m.complete(p, K::JOIN_DATASET.raw());
+}
+
+/// `join [options and fields] (dataset | [ subsearch ])`.
+#[verus_spec(
+    requires
+        ready(*old(p)),
+        old(p)@.live(),
+    ensures
+        ready(*final(p)),
+        eats(final(p)@, old(p)@, gr::joined(old(p)@.toks, old(p)@.pos + 1, false)),
+        final(p)@.left() < old(p)@.left(),
+    decreases old(p)@.left(), 40nat,
+)]
 fn join(p: &mut Parser<'_>) {
     let m = p.start();
     p.bump_as(K::JOIN_KW.raw());
+    joined(p);
+    m.complete(p, K::JOIN_COMMAND.raw());
+}
+
+/// What follows `join`.
+#[verus_spec(
+    requires
+        ready(*old(p)),
+    ensures
+        ready(*final(p)),
+        final(p)@.reads(old(p)@, gr::joined(old(p)@.toks, old(p)@.pos, false)),
+    decreases old(p)@.left(), 30nat,
+)]
+fn joined(p: &mut Parser<'_>) {
+    let mut open = false;
+    proof_decl! {
+        let ghost begun = p@;
+        let ghost t = p@.toks;
+        let ghost whole = gr::joined(t, p@.pos, false);
+    }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            ready(*p),
+            begun == old(p)@,
+            t == begun.toks,
+            whole == gr::joined(t, begun.pos, false),
+            p@.follows(begun),
+            p@.level(begun),
+        invariant_except_break
+            p@.cut() || if p@.errors == begun.errors {
+                whole == gr::joined(t, p@.pos, open)
+            } else {
+                p@.errors.len() > begun.errors.len() && whole is None
+            },
+        ensures
+            p@.cut() || if p@.errors == begun.errors {
+                whole == gr::source(t, p@.pos, open)
+            } else {
+                p@.errors.len() > begun.errors.len() && whole is None
+            },
+        decreases p@.left(),
+    ))]
     loop {
         if at_option(p) {
             command_option(p);
-        } else if p.eat(K::COMMA.raw()) {
+        } else if eat(p, K::COMMA) {
+        } else if at_dataset(p) {
+            break;
+        } else if on(p, 0, K::MACRO_TOKEN) {
+            search::macro_call(p);
+            open = true;
         } else if at_field(p) {
-            name_leaf(p);
+            named_field(p);
         } else if at_quoted_name(p) {
             leaf(p, K::STR, K::STRING_TOKEN);
         } else {
             break;
         }
     }
-    if p.current() == K::L_BRACKET.raw() {
+    if at_dataset(p) {
+        dataset(p);
+    } else if on(p, 0, K::L_BRACKET) {
         search::subsearch(p);
-    } else {
+    } else if !open {
         p.error("expected a subsearch");
     }
-    m.complete(p, K::JOIN_COMMAND.raw());
+}
+
+/// Whether the `output` or `outputnew` of a `lookup` is here.
+#[verus_spec(r =>
+    requires
+        ready(*p),
+    ensures
+        r ==> p@.live(),
+        p@.cut() || r == gr::output_at(p@.toks, p@.pos),
+)]
+fn at_output(p: &Parser<'_>) -> bool {
+    kw(p, "output") || kw(p, "outputnew")
 }
 
 /// `lookup [options] table field [as alias], ... [output|outputnew fields]`:
 /// no argument at all keeps every row.
+#[verus_spec(
+    requires
+        ready(*old(p)),
+        old(p)@.live(),
+    ensures
+        ready(*final(p)),
+        eats(final(p)@, old(p)@, gr::lookup(old(p)@.toks, old(p)@.pos)),
+        final(p)@.left() < old(p)@.left(),
+    decreases old(p)@.left(), 40nat,
+)]
 fn lookup(p: &mut Parser<'_>) {
     let m = p.start();
     p.bump_as(K::LOOKUP_KW.raw());
     if !at_stage_end(p) {
         options(p);
-        if !table_name(p) {
+        // A macro or a subsearch may stand for the fields too.
+        let stands = on(p, 0, K::MACRO_TOKEN) || on(p, 0, K::L_BRACKET);
+        if !table(p) {
             p.error("expected a lookup table");
         }
-        if !lookup_fields(p, false) {
-            p.error("expected a lookup field");
-        }
-        if kw(p, "output") || kw(p, "outputnew") {
+        lookup_fields(p, false, stands);
+        if at_output(p) {
             let word = if kw(p, "output") {
                 K::OUTPUT_KW
             } else {
                 K::OUTPUTNEW_KW
             };
             p.bump_as(word.raw());
-            lookup_fields(p, true);
+            lookup_fields(p, true, false);
         }
     }
     m.complete(p, K::LOOKUP_COMMAND.raw());
 }
 
-/// `a as b, c`: lookup fields with commas anywhere; stops at `output`.
-fn lookup_fields(p: &mut Parser<'_>, outputs: bool) -> bool {
-    let mut any = false;
-    loop {
-        // Commas between fields, never before the first.
-        if any {
-            commas(p);
-        }
-        // After `output` a field may be called `output`.
-        if at_stage_end(p) || (!outputs && (kw(p, "output") || kw(p, "outputnew"))) {
-            break;
-        }
-        let kind = p.current();
-        if !(at_field(p) || kind == K::STRING_TOKEN.raw()) {
-            break;
-        }
-        let item = p.start();
-        if at_field(p) {
-            name_leaf(p);
-        } else {
-            leaf(p, K::STR, K::STRING_TOKEN);
-        }
-        if kw(p, "as") {
-            let alias = p.start();
-            p.bump_as(K::AS_KW.raw());
-            if at_field(p) {
-                name_leaf(p);
-            } else if p.current() == K::STRING_TOKEN.raw() {
-                leaf(p, K::STR, K::STRING_TOKEN);
-            } else {
-                p.error("expected a name after `as`");
-            }
-            alias.complete(p, K::LOOKUP_ALIAS.raw());
-        }
-        item.complete(p, K::LOOKUP_FIELD.raw());
-        any = true;
+/// `a as b, c`: lookup fields with commas and options anywhere; stops at `output`. Before it
+/// there must be a field, unless something stood for them.
+#[verus_spec(
+    requires
+        ready(*old(p)),
+    ensures
+        ready(*final(p)),
+        final(p)@.reads(old(p)@, gr::columns(old(p)@.toks, old(p)@.pos, outputs, stands)),
+    decreases old(p)@.left(), 30nat,
+)]
+fn lookup_fields(p: &mut Parser<'_>, outputs: bool, stands: bool) {
+    let mut any = stands;
+    proof_decl! {
+        let ghost begun = p@;
+        let ghost t = p@.toks;
+        let ghost whole = gr::columns(t, p@.pos, outputs, stands);
     }
-    any
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            ready(*p),
+            begun == old(p)@,
+            t == begun.toks,
+            whole == gr::columns(t, begun.pos, outputs, stands),
+            p@.follows(begun),
+            p@.level(begun),
+        invariant_except_break
+            p@.cut() || if p@.errors == begun.errors {
+                whole == gr::columns(t, p@.pos, outputs, any)
+            } else {
+                p@.errors.len() > begun.errors.len() && whole is None
+            },
+        ensures
+            p@.cut() || if p@.errors == begun.errors {
+                whole == if any || outputs { Some(p@.pos) } else { None }
+            } else {
+                p@.errors.len() > begun.errors.len() && whole is None
+            },
+        decreases p@.left(),
+    ))]
+    loop {
+        // After `output` a field may be called `output`.
+        if !outputs && at_output(p) {
+            break;
+        } else if eat(p, K::COMMA) {
+        } else if at_option(p) {
+            command_option(p);
+        } else if on(p, 0, K::MACRO_TOKEN) {
+            search::macro_call(p);
+            any = true;
+        } else if on(p, 0, K::L_BRACKET) {
+            search::subsearch(p);
+            any = true;
+        } else if at_field(p) || on(p, 0, K::STRING_TOKEN) {
+            lookup_field(p);
+            any = true;
+        } else {
+            break;
+        }
+    }
+    if !any && !outputs {
+        p.error("expected a lookup field");
+    }
+}
+
+/// `a as b`: a field of the table, and the event's.
+#[verus_spec(
+    requires
+        ready(*old(p)),
+        old(p)@.live(),
+        old(p)@.cut() || gr::column_at(old(p)@.toks, old(p)@.pos),
+    ensures
+        ready(*final(p)),
+        eats(final(p)@, old(p)@, gr::matched(old(p)@.toks, old(p)@.pos)),
+        final(p)@.left() < old(p)@.left(),
+    decreases old(p)@.left(), 21nat,
+)]
+fn lookup_field(p: &mut Parser<'_>) {
+    let item = p.start();
+    column(p);
+    if kw(p, "as") {
+        let alias = p.start();
+        p.bump_as(K::AS_KW.raw());
+        if on(p, 0, K::MACRO_TOKEN) {
+            search::macro_call(p);
+        } else if !column(p) {
+            p.error("expected a name after `as`");
+        }
+        alias.complete(p, K::LOOKUP_ALIAS.raw());
+    }
+    item.complete(p, K::LOOKUP_FIELD.raw());
 }
 
 /// `inputlookup [options] table [options|subsearch]* [where terms]`. With
 /// no table it is accepted only as the first stage of a search, and only
 /// when nothing follows it in the stage.
+#[verus_spec(
+    requires
+        ready(*old(p)),
+        old(p)@.live(),
+    ensures
+        ready(*final(p)),
+        eats(final(p)@, old(p)@, gr::inputlookup(old(p)@.toks, old(p)@.pos, first)),
+        final(p)@.left() < old(p)@.left(),
+    decreases old(p)@.left(), 40nat,
+)]
 fn inputlookup(p: &mut Parser<'_>, first: bool) {
     let m = p.start();
     p.bump_as(K::INPUTLOOKUP_KW.raw());
     // `inputlookup` alone, as the first stage, is the one form with no table.
-    let alone = at_stage_end(p);
-    options(p);
-    if !(table_name(p) || alone && first) {
-        p.error("expected a lookup table");
+    if !(first && at_stage_end(p)) {
+        options(p);
+        if !table(p) {
+            p.error("expected a lookup table");
+        }
+        limits(p);
+        filtered(p);
     }
+    m.complete(p, K::INPUTLOOKUP_COMMAND.raw());
+}
+
+/// The options and subsearches after the table of an `inputlookup`.
+#[verus_spec(
+    requires
+        ready(*old(p)),
+    ensures
+        ready(*final(p)),
+        final(p)@.reads(old(p)@, gr::limits(old(p)@.toks, old(p)@.pos)),
+    decreases old(p)@.left(), 30nat,
+)]
+fn limits(p: &mut Parser<'_>) {
+    proof_decl! {
+        let ghost begun = p@;
+        let ghost t = p@.toks;
+        let ghost whole = gr::limits(t, p@.pos);
+    }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            ready(*p),
+            begun == old(p)@,
+            t == begun.toks,
+            whole == gr::limits(t, begun.pos),
+            p@.follows(begun),
+            p@.level(begun),
+        invariant_except_break
+            p@.cut() || if p@.errors == begun.errors {
+                whole == gr::limits(t, p@.pos)
+            } else {
+                p@.errors.len() > begun.errors.len() && whole is None
+            },
+        ensures
+            p@.cut() || if p@.errors == begun.errors {
+                whole == Some(p@.pos)
+            } else {
+                p@.errors.len() > begun.errors.len() && whole is None
+            },
+        decreases p@.left(),
+    ))]
     loop {
         if at_option(p) && !kw(p, "where") {
             command_option(p);
-        } else if p.current() == K::L_BRACKET.raw() {
+        } else if eat(p, K::COMMA) {
+        } else if on(p, 0, K::L_BRACKET) {
             search::subsearch(p);
         } else {
             break;
         }
     }
+}
+
+/// `where` and the terms of a search, when `where` is here.
+#[verus_spec(
+    requires
+        ready(*old(p)),
+    ensures
+        ready(*final(p)),
+        final(p)@.reads(old(p)@, gr::filtered(old(p)@.toks, old(p)@.pos)),
+    decreases old(p)@.left(), 30nat,
+)]
+fn filtered(p: &mut Parser<'_>) {
     if kw(p, "where") {
         p.bump_as(K::WHERE_KW.raw());
         if !search::starts_expression(p) {
@@ -199,15 +541,24 @@ fn inputlookup(p: &mut Parser<'_>, first: bool) {
         }
         search::search_expression_of_lookup(p);
     }
-    m.complete(p, K::INPUTLOOKUP_COMMAND.raw());
 }
 
 /// `outputlookup [options] table [options]`.
+#[verus_spec(
+    requires
+        ready(*old(p)),
+        old(p)@.live(),
+    ensures
+        ready(*final(p)),
+        eats(final(p)@, old(p)@, gr::outputlookup(old(p)@.toks, old(p)@.pos)),
+        final(p)@.left() < old(p)@.left(),
+    decreases old(p)@.left(), 40nat,
+)]
 fn outputlookup(p: &mut Parser<'_>) {
     let m = p.start();
     p.bump_as(K::OUTPUTLOOKUP_KW.raw());
     options(p);
-    if !table_name(p) {
+    if !table(p) {
         p.error("expected a lookup table");
     }
     options(p);
@@ -215,238 +566,460 @@ fn outputlookup(p: &mut Parser<'_>) {
 }
 
 /// `foreach fields [options] [ body ]`.
+#[verus_spec(
+    requires
+        ready(*old(p)),
+        old(p)@.live(),
+    ensures
+        ready(*final(p)),
+        eats(final(p)@, old(p)@, gr::templated(old(p)@.toks, old(p)@.pos + 1, false, false)),
+        final(p)@.left() < old(p)@.left(),
+    decreases old(p)@.left(), 40nat,
+)]
 fn foreach(p: &mut Parser<'_>) {
     let m = p.start();
     p.bump_as(K::FOREACH_KW.raw());
+    templated(p);
+    m.complete(p, K::FOREACH_COMMAND.raw());
+}
+
+/// What follows `foreach`.
+#[verus_spec(
+    requires
+        ready(*old(p)),
+    ensures
+        ready(*final(p)),
+        final(p)@.reads(old(p)@, gr::templated(old(p)@.toks, old(p)@.pos, false, false)),
+    decreases old(p)@.left(), 30nat,
+)]
+fn templated(p: &mut Parser<'_>) {
     let mut any = false;
+    let mut open = false;
+    proof_decl! {
+        let ghost begun = p@;
+        let ghost t = p@.toks;
+        let ghost whole = gr::templated(t, p@.pos, false, false);
+    }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            ready(*p),
+            begun == old(p)@,
+            t == begun.toks,
+            whole == gr::templated(t, begun.pos, false, false),
+            p@.follows(begun),
+            p@.level(begun),
+        invariant_except_break
+            p@.cut() || if p@.errors == begun.errors {
+                whole == gr::templated(t, p@.pos, any, open)
+            } else {
+                p@.errors.len() > begun.errors.len() && whole is None
+            },
+        ensures
+            p@.cut() || if p@.errors == begun.errors {
+                whole == gr::body(t, p@.pos, any, open)
+            } else {
+                p@.errors.len() > begun.errors.len() && whole is None
+            },
+        decreases p@.left(),
+    ))]
     loop {
         if at_option(p) {
             command_option(p);
-        } else if p.eat(K::COMMA.raw()) || field_entry(p) {
+        } else if eat(p, K::COMMA) {
+        } else if on(p, 0, K::MACRO_TOKEN) {
+            search::macro_call(p);
+            any = true;
+            open = true;
+        } else if on(p, 0, K::GLOB_TOKEN) {
+            leaf(p, K::GLOB, K::GLOB_TOKEN);
+            any = true;
+        } else if column(p) {
+            any = true;
         } else {
             break;
         }
-        any = true;
     }
     if !any {
         p.error("expected a field");
     }
-    if p.current() == K::L_BRACKET.raw() {
+    if on(p, 0, K::L_BRACKET) {
         search::subsearch(p);
-    } else {
+    } else if !open {
         p.error("expected a subsearch");
     }
-    m.complete(p, K::FOREACH_COMMAND.raw());
 }
 
 /// `spath [options, paths, macros, subsearches]`.
+#[verus_spec(
+    requires
+        ready(*old(p)),
+        old(p)@.live(),
+    ensures
+        ready(*final(p)),
+        eats(final(p)@, old(p)@, gr::paths(old(p)@.toks, old(p)@.pos + 1)),
+        final(p)@.left() < old(p)@.left(),
+    decreases old(p)@.left(), 40nat,
+)]
 fn spath(p: &mut Parser<'_>) {
     let m = p.start();
     p.bump_as(K::SPATH_KW.raw());
-    loop {
-        if at_option(p) {
-            command_option(p);
-        } else if p.eat(K::COMMA.raw()) {
-        } else if p.current() == K::L_BRACKET.raw() {
-            search::subsearch(p);
-        } else if !table_name(p) {
-            break;
-        }
-    }
+    paths(p);
     m.complete(p, K::SPATH_COMMAND.raw());
 }
 
-/// `tojson [options, fields, calls]`.
-fn tojson(p: &mut Parser<'_>) {
-    let m = p.start();
-    p.bump_as(K::TOJSON_KW.raw());
+/// What follows `spath`.
+#[verus_spec(
+    requires
+        ready(*old(p)),
+    ensures
+        ready(*final(p)),
+        final(p)@.reads(old(p)@, gr::paths(old(p)@.toks, old(p)@.pos)),
+    decreases old(p)@.left(), 30nat,
+)]
+fn paths(p: &mut Parser<'_>) {
+    proof_decl! {
+        let ghost begun = p@;
+        let ghost t = p@.toks;
+        let ghost whole = gr::paths(t, p@.pos);
+    }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            ready(*p),
+            begun == old(p)@,
+            t == begun.toks,
+            whole == gr::paths(t, begun.pos),
+            p@.follows(begun),
+            p@.level(begun),
+        invariant_except_break
+            p@.cut() || if p@.errors == begun.errors {
+                whole == gr::paths(t, p@.pos)
+            } else {
+                p@.errors.len() > begun.errors.len() && whole is None
+            },
+        ensures
+            p@.cut() || if p@.errors == begun.errors {
+                whole == Some(p@.pos)
+            } else {
+                p@.errors.len() > begun.errors.len() && whole is None
+            },
+        decreases p@.left(),
+    ))]
     loop {
         if at_option(p) {
             command_option(p);
-        } else if p.eat(K::COMMA.raw()) {
-        } else if at_bare_boolean(p) {
-            p.err_and_bump("expected `(` after the name");
-        } else if at_call(p) {
-            typed_field(p);
-        } else if !field_entry(p) {
+        } else if eat(p, K::COMMA) {
+        } else if !table(p) {
             break;
         }
     }
+}
+
+/// `tojson [options, fields, calls]`.
+#[verus_spec(
+    requires
+        ready(*old(p)),
+        old(p)@.live(),
+    ensures
+        ready(*final(p)),
+        eats(final(p)@, old(p)@, gr::members(old(p)@.toks, old(p)@.pos + 1)),
+        final(p)@.left() < old(p)@.left(),
+    decreases old(p)@.left(), 40nat,
+)]
+fn tojson(p: &mut Parser<'_>) {
+    let m = p.start();
+    p.bump_as(K::TOJSON_KW.raw());
+    members(p);
     m.complete(p, K::TOJSON_COMMAND.raw());
 }
 
+/// What follows `tojson`.
+#[verus_spec(
+    requires
+        ready(*old(p)),
+    ensures
+        ready(*final(p)),
+        final(p)@.reads(old(p)@, gr::members(old(p)@.toks, old(p)@.pos)),
+    decreases old(p)@.left(), 30nat,
+)]
+fn members(p: &mut Parser<'_>) {
+    proof_decl! {
+        let ghost begun = p@;
+        let ghost t = p@.toks;
+        let ghost whole = gr::members(t, p@.pos);
+    }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            ready(*p),
+            begun == old(p)@,
+            t == begun.toks,
+            whole == gr::members(t, begun.pos),
+            p@.follows(begun),
+            p@.level(begun),
+        invariant_except_break
+            p@.cut() || if p@.errors == begun.errors {
+                whole == gr::members(t, p@.pos)
+            } else {
+                p@.errors.len() > begun.errors.len() && whole is None
+            },
+        ensures
+            p@.cut() || if p@.errors == begun.errors {
+                whole == Some(p@.pos)
+            } else {
+                p@.errors.len() > begun.errors.len() && whole is None
+            },
+        decreases p@.left(),
+    ))]
+    loop {
+        if at_option(p) {
+            command_option(p);
+        } else if at_call(p) {
+            typed_field(p);
+        } else if at_field(p) {
+            name_leaf(p);
+        } else if eat(p, K::COMMA) {
+        } else if on(p, 0, K::GLOB_TOKEN) {
+            leaf(p, K::GLOB, K::GLOB_TOKEN);
+        } else if on(p, 0, K::STRING_TOKEN) {
+            leaf(p, K::STR, K::STRING_TOKEN);
+        } else if on(p, 0, K::MACRO_TOKEN) {
+            search::macro_call(p);
+        } else {
+            break;
+        }
+    }
+}
+
 /// `auto(user*)`: the type of `tojson`'s one field, or of the fields a wildcard matches.
+#[verus_spec(
+    requires
+        ready(*old(p)),
+        old(p)@.live(),
+    ensures
+        ready(*final(p)),
+        eats(final(p)@, old(p)@, gr::typed(old(p)@.toks, old(p)@.pos)),
+        final(p)@.left() < old(p)@.left(),
+    decreases old(p)@.left(), 25nat,
+)]
 fn typed_field(p: &mut Parser<'_>) {
     let m = p.start();
-    name_leaf(p);
+    leaf(p, K::IDENTIFIER, K::IDENT);
     p.bump();
-    if at_quoted_name(p) {
-        leaf(p, K::STR, K::STRING_TOKEN);
-    } else {
-        field_entry(p);
+    if on(p, 0, K::GLOB_TOKEN) {
+        leaf(p, K::GLOB, K::GLOB_TOKEN);
+    } else if on(p, 0, K::MACRO_TOKEN) {
+        search::macro_call(p);
+    } else if !column(p) {
+        p.error("expected a field");
     }
-    if !p.eat(K::R_PAREN.raw()) {
-        p.error("missing `)`");
-    }
+    close(p, K::R_PAREN, "missing `)`");
     m.complete(p, K::FUNCTION_CALL.raw());
 }
 
 /// The commands with a rule of their own here.
+#[verus_spec(
+    requires
+        ready(*old(p)),
+        old(p)@.live(),
+        old(p)@.cut() || g::on(old(p)@.toks, old(p)@.pos, K::IDENT) && name@ == old(p)@.toks[old(p)@.pos].text,
+        gr::named(name@),
+    ensures
+        ready(*final(p)),
+        eats(final(p)@, old(p)@, gr::command(old(p)@.toks, old(p)@.pos, first)),
+        final(p)@.left() < old(p)@.left(),
+    decreases old(p)@.left(), 41nat,
+)]
 pub(super) fn command(p: &mut Parser<'_>, name: &str, first: bool) {
-    match name {
-        "join" => join(p),
-        "lookup" => lookup(p),
-        "inputlookup" => inputlookup(p, first),
-        "outputlookup" => outputlookup(p),
-        "foreach" => foreach(p),
-        "spath" => spath(p),
-        _ => tojson(p),
+    if is(name, "join") {
+        join(p);
+    } else if is(name, "lookup") {
+        lookup(p);
+    } else if is(name, "inputlookup") {
+        inputlookup(p, first);
+    } else if is(name, "outputlookup") {
+        outputlookup(p);
+    } else if is(name, "foreach") {
+        foreach(p);
+    } else if is(name, "spath") {
+        spath(p);
+    } else {
+        tojson(p);
     }
 }
 
 /// Whether the current token starts an argument of a command with no rule.
+#[verus_spec(r =>
+    requires
+        ready(*p),
+    ensures
+        r ==> p@.live(),
+        p@.cut() || r == gr::argument_at(p@.toks, p@.pos),
+)]
 fn at_argument(p: &Parser<'_>) -> bool {
-    let kind = p.current();
-    [
-        K::IDENT,
-        K::FIELD_WORD,
-        K::NUMBER_TOKEN,
-        K::STRING_TOKEN,
-        K::GLOB_TOKEN,
-        K::SEARCH_WORD_TOKEN,
-        K::CALL_WORD,
-        K::MACRO_TOKEN,
-        K::L_BRACKET,
-        K::COMMA,
-    ]
-    .iter()
-    .any(|k| k.raw() == kind)
+    on(p, 0, K::IDENT)
+        || on(p, 0, K::FIELD_WORD)
+        || on(p, 0, K::NUMBER_TOKEN)
+        || on(p, 0, K::STRING_TOKEN)
+        || on(p, 0, K::GLOB_TOKEN)
+        || on(p, 0, K::SEARCH_WORD_TOKEN)
+        || on(p, 0, K::CALL_WORD)
+        || on(p, 0, K::MACRO_TOKEN)
+        || on(p, 0, K::L_BRACKET)
+        || on(p, 0, K::COMMA)
 }
 
-fn at_comparison(p: &Parser<'_>) -> bool {
-    super::stats::at_name(p)
-        && [K::NE, K::LT, K::GT, K::LE, K::GE]
-            .iter()
-            .any(|k| k.raw() == p.nth(1))
+/// Whether the next token is a comparison's operator, and no `=`.
+#[verus_spec(r =>
+    requires
+        ready(*p),
+    ensures
+        r ==> p@.live(),
+        p@.cut() || r == gr::unequal(p@.toks, p@.pos + 1),
+)]
+fn before_unequal(p: &Parser<'_>) -> bool {
+    on(p, 1, K::NE) || on(p, 1, K::LT) || on(p, 1, K::GT) || on(p, 1, K::LE) || on(p, 1, K::GE)
 }
 
-/// The arguments of a command with no rule: any run of the loose forms, as
-/// one node. `false` when there are none. With *filters* (`transaction`),
-/// `startswith=` and `endswith=` take a search filter.
-///
-/// With *conversions* (`convert`), a call's key may be a wildcard pattern:
-/// `ctime(*ttime)` (ESCU's Okta searches, #4030).
-///
-/// With *quoted* (`regex`, `fieldformat`), the field before an `=` or a `!=` may be in double
-/// quotes (#5084).
-fn argument_list(p: &mut Parser<'_>, filters: bool, conversions: bool, quoted: bool) -> bool {
-    if !at_argument(p) {
-        return false;
+/// The arguments of a command with no rule: any run of the loose forms. With `filters`
+/// (`transaction`), `startswith=` and `endswith=` take a search filter. With `fields` (`convert`,
+/// `addtotals`), a call holds fields: `ctime(*ttime)` (ESCU's Okta searches, #4030), `sum(*)`.
+/// With `clause` (`inputcsv`), a `where` ends them.
+#[verus_spec(
+    requires
+        ready(*old(p)),
+    ensures
+        ready(*final(p)),
+        final(p)@.reads(old(p)@, gr::arguments(old(p)@.toks, old(p)@.pos, filters, fields, clause)),
+    decreases old(p)@.left(), 30nat,
+)]
+fn arguments(p: &mut Parser<'_>, filters: bool, fields: bool, clause: bool) {
+    proof_decl! {
+        let ghost begun = p@;
+        let ghost t = p@.toks;
+        let ghost whole = gr::arguments(t, p@.pos, filters, fields, clause);
     }
-    let m = p.start();
-    while at_argument(p) {
-        let kind = p.current();
-        if kind == K::L_BRACKET.raw() {
-            search::subsearch(p);
-        } else if kind == K::MACRO_TOKEN.raw() {
-            search::macro_call(p);
-        } else if kind == K::COMMA.raw() {
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            ready(*p),
+            begun == old(p)@,
+            t == begun.toks,
+            whole == gr::arguments(t, begun.pos, filters, fields, clause),
+            p@.follows(begun),
+            p@.level(begun),
+                p@.cut() || if p@.errors == begun.errors {
+                whole == gr::arguments(t, p@.pos, filters, fields, clause)
+            } else {
+                p@.errors.len() > begun.errors.len() && whole is None
+            },
+        ensures
+            p@.cut() || if p@.errors == begun.errors {
+                whole == Some(p@.pos)
+            } else {
+                p@.errors.len() > begun.errors.len() && whole is None
+            },
+        decreases p@.left(),
+    ))]
+    while at_argument(p) && !(clause && kw(p, "where")) {
+        argument(p, filters, fields);
+    }
+}
+
+/// One argument, in quotes too where a field is compared or set.
+#[verus_spec(
+    requires
+        ready(*old(p)),
+        old(p)@.live(),
+        old(p)@.cut() || gr::argument_at(old(p)@.toks, old(p)@.pos),
+    ensures
+        ready(*final(p)),
+        eats(final(p)@, old(p)@, gr::argument(old(p)@.toks, old(p)@.pos, filters, fields)),
+        final(p)@.left() < old(p)@.left(),
+    decreases old(p)@.left(), 25nat,
+)]
+fn argument(p: &mut Parser<'_>, filters: bool, fields: bool) {
+    let quoted = at_quoted_name(p);
+    if on(p, 0, K::L_BRACKET) {
+        search::subsearch(p);
+    } else if filters && at_option(p) && (at_word(p, "startswith") || at_word(p, "endswith")) {
+        filter_option(p);
+    } else if at_option(p) || (quoted && on(p, 1, K::EQ)) {
+        command_option(p);
+    } else if (quoted || at_name(p)) && before_unequal(p) {
+        comparison(p);
+    } else if at_call(p) {
+        if fields {
+            let call = p.start();
+            leaf(p, K::IDENTIFIER, K::IDENT);
             p.bump();
-        } else if filters
-            && at_option(p)
-            && (super::at_word(p, "startswith") || super::at_word(p, "endswith"))
-        {
-            filter_option(p);
-        } else if at_option(p) || (quoted && at_quoted_name(p) && p.nth(1) == K::EQ.raw()) {
-            command_option(p);
-        } else if at_comparison(p) || (quoted && at_quoted_name(p) && p.nth(1) == K::NE.raw()) {
-            comparison(p);
-        } else if at_bare_boolean(p) {
-            p.err_and_bump("expected `(` after the name");
-        } else if at_call(p) {
-            if conversions && wildcard_key(p) {
-                conversion(p);
-            } else {
-                expr::name_or_call(p);
-            }
-        } else if kind == K::STRING_TOKEN.raw() {
-            leaf(p, K::STR, K::STRING_TOKEN);
-        } else if kind == K::GLOB_TOKEN.raw() {
-            leaf(p, K::GLOB, K::GLOB_TOKEN);
-        } else if kind == K::NUMBER_TOKEN.raw() {
-            leaf(p, K::NUMBER, K::NUMBER_TOKEN);
-        } else if kind == K::IDENT.raw() && matches!(p.current_text(), "AND" | "OR" | "NOT") {
-            let word = match p.current_text() {
-                "AND" => K::AND_KW,
-                "OR" => K::OR_KW,
-                _ => K::NOT_KW,
-            };
-            leaf(p, K::SEARCH_BOOLEAN, word);
-        } else if kind == K::IDENT.raw() || kind == K::FIELD_WORD.raw() {
-            name_leaf(p);
+            glued_rest(p);
+            call.complete(p, K::FUNCTION_CALL.raw());
         } else {
-            let token = if kind == K::CALL_WORD.raw() {
-                K::CALL_WORD
-            } else {
-                K::SEARCH_WORD_TOKEN
-            };
-            leaf(p, K::SEARCH_WORD, token);
+            expr::name_or_call(p);
         }
+    } else {
+        word(p);
     }
-    m.complete(p, K::ARGUMENT_LIST.raw());
-    true
 }
 
-/// How many tokens of a call's key [`wildcard_key`] reads before it gives up.
-const KEY_TOKENS: usize = 12;
-
-/// Whether the call at the current token has a wildcard key: a `*` among the
-/// tokens before its `)`, or a key that starts with a `.`. The expression
-/// reader takes the rest (`ctime(_time)`, `ctime(a.b)`).
-fn wildcard_key(p: &Parser<'_>) -> bool {
-    p.nth(2) == K::DOT.raw()
-        || (2..KEY_TOKENS)
-            .map(|n| p.nth(n))
-            .take_while(|&kind| kind != K::R_PAREN.raw() && kind != K::EOF.raw())
-            .any(|kind| kind == K::STAR.raw())
-}
-
-/// `ctime(*ttime)`, `none(a*b)`: the type and a key of glued tokens, which
-/// Splunk reads as one wildcard pattern. The key is a `Glob`, whatever its
-/// pieces.
-fn conversion(p: &mut Parser<'_>) {
-    let call = p.start();
-    name_leaf(p);
-    p.bump();
-    let key = p.start();
-    let mut end = p.current_range().map(|range| range.start());
-    while end.is_some()
-        && p.current_range().map(|range| range.start()) == end
-        && [
-            K::STAR,
-            K::DOT,
-            K::IDENT,
-            K::NUMBER_TOKEN,
-            K::GLOB_TOKEN,
-            K::FIELD_WORD,
-            K::SEARCH_WORD_TOKEN,
-        ]
-        .iter()
-        .any(|k| k.raw() == p.current())
-    {
-        end = p.current_range().map(|range| range.end());
+/// An argument that is one word, a macro or a comma.
+#[verus_spec(
+    requires
+        ready(*old(p)),
+        old(p)@.live(),
+        old(p)@.cut() || gr::argument_at(old(p)@.toks, old(p)@.pos) && !g::on(
+            old(p)@.toks,
+            old(p)@.pos,
+            K::L_BRACKET,
+        ),
+    ensures
+        ready(*final(p)),
+        eats(final(p)@, old(p)@, Some(gr::word_argument_end(old(p)@.toks, old(p)@.pos))),
+        final(p)@.left() < old(p)@.left(),
+)]
+fn word(p: &mut Parser<'_>) {
+    proof! {
+        w::lemma_name_end(p@.toks, p@.pos);
+    }
+    if reserved(p) {
+        let word = match p.current_text() {
+            "AND" => K::AND_KW,
+            "OR" => K::OR_KW,
+            _ => K::NOT_KW,
+        };
+        leaf(p, K::SEARCH_BOOLEAN, word);
+    } else if on(p, 0, K::IDENT) || on(p, 0, K::FIELD_WORD) {
+        name_leaf(p);
+    } else if on(p, 0, K::MACRO_TOKEN) {
+        search::macro_call(p);
+    } else if on(p, 0, K::COMMA) {
         p.bump();
+    } else {
+        let (node, token) = match kind(p, 0) {
+            K::STRING_TOKEN => (K::STR, K::STRING_TOKEN),
+            K::GLOB_TOKEN => (K::GLOB, K::GLOB_TOKEN),
+            K::NUMBER_TOKEN => (K::NUMBER, K::NUMBER_TOKEN),
+            K::CALL_WORD => (K::SEARCH_WORD, K::CALL_WORD),
+            _ => (K::SEARCH_WORD, K::SEARCH_WORD_TOKEN),
+        };
+        leaf(p, node, token);
     }
-    key.complete(p, K::GLOB.raw());
-    if !p.eat(K::R_PAREN.raw()) {
-        p.error("missing `)`");
-    }
-    call.complete(p, K::FUNCTION_CALL.raw());
 }
 
 /// `startswith=(EventCode=4781)`, `endswith=event="create_user"`: a search
 /// filter, else any option's value (`startswith="text"`, `eval(...)`).
+#[verus_spec(
+    requires
+        ready(*old(p)),
+        old(p)@.live(),
+    ensures
+        ready(*final(p)),
+        eats(final(p)@, old(p)@, gr::filter_option(old(p)@.toks, old(p)@.pos)),
+        final(p)@.left() < old(p)@.left(),
+    decreases old(p)@.left(), 20nat,
+)]
 fn filter_option(p: &mut Parser<'_>) {
+    proof! {
+        w::lemma_name_end(p@.toks, p@.pos);
+    }
     let m = p.start();
     name_leaf(p);
     p.bump();
@@ -456,7 +1029,21 @@ fn filter_option(p: &mut Parser<'_>) {
     m.complete(p, K::COMMAND_OPTION.raw());
 }
 
+/// `x!=y`, `"a b">5`.
+#[verus_spec(
+    requires
+        ready(*old(p)),
+        old(p)@.live(),
+    ensures
+        ready(*final(p)),
+        eats(final(p)@, old(p)@, w::command_option(old(p)@.toks, old(p)@.pos)),
+        final(p)@.left() < old(p)@.left(),
+    decreases old(p)@.left(), 20nat,
+)]
 fn comparison(p: &mut Parser<'_>) {
+    proof! {
+        w::lemma_name_end(p@.toks, p@.pos);
+    }
     let m = p.start();
     option_name(p);
     p.bump();
@@ -468,24 +1055,41 @@ fn comparison(p: &mut Parser<'_>) {
 
 /// A command the catalog knows, or none it knows: the name and loose
 /// arguments. The commands that need arguments say so when there are none.
+#[verus_spec(
+    requires
+        ready(*old(p)),
+        old(p)@.live(),
+        old(p)@.cut() || g::on(old(p)@.toks, old(p)@.pos, K::IDENT) && name@ == old(p)@.toks[old(p)@.pos].text,
+    ensures
+        ready(*final(p)),
+        eats(final(p)@, old(p)@, gr::catalog(old(p)@.toks, old(p)@.pos)),
+        final(p)@.left() < old(p)@.left(),
+    decreases old(p)@.left(), 40nat,
+)]
 pub(super) fn catalog_or_unknown(p: &mut Parser<'_>, name: &str) {
-    let known = CATALOG.contains(&name);
-    let needs_arguments = CATALOG_WITH_ARGUMENTS.contains(&name);
+    let known = is_catalogued(name);
     let m = p.start();
-    if known || needs_arguments {
-        let n = p.start();
-        p.bump_as(K::CATALOG_COMMAND_WORD.raw());
-        n.complete(p, K::CATALOG_COMMAND_NAME.raw());
+    if known {
+        leaf(p, K::CATALOG_COMMAND_NAME, K::CATALOG_COMMAND_WORD);
     } else {
-        name_leaf(p);
+        leaf(p, K::IDENTIFIER, K::IDENT);
     }
-    let quoted = name == "regex" || name == "fieldformat";
-    if !argument_list(p, name == "transaction", name == "convert", quoted) && needs_arguments {
-        p.error("this command needs arguments");
+    if is(name, "metasearch") {
+        if search::starts_expression(p) {
+            let list = p.start();
+            search::search_expression_plain(p);
+            list.complete(p, K::ARGUMENT_LIST.raw());
+        }
+    } else if is(name, "fieldformat") {
+        let list = p.start();
+        expr::item(p);
+        list.complete(p, K::ARGUMENT_LIST.raw());
+    } else {
+        argument_list(p, name);
     }
     // What no argument takes (`| a=b`: a name, then `=`) is left to the
     // pipeline, which reports it once and skips to the next pipe.
-    let node = if known || needs_arguments {
+    let node = if known {
         K::CATALOG_COMMAND
     } else {
         K::UNKNOWN_COMMAND
@@ -493,125 +1097,162 @@ pub(super) fn catalog_or_unknown(p: &mut Parser<'_>, name: &str) {
     m.complete(p, node.raw());
 }
 
-const CATALOG: [&str; 71] = [
-    "makeresults",
-    "datamodel",
-    "loadjob",
-    "metasearch",
-    "mpreview",
-    "pivot",
-    "eventcount",
-    "dbinspect",
-    "walklex",
-    "searchtxn",
-    "addtotals",
-    "anomalydetection",
-    "filldown",
-    "convert",
-    "reltime",
-    "addinfo",
-    "xmlkv",
-    "extract",
-    "kv",
-    "erex",
-    "kvform",
-    "multikv",
-    "untable",
-    "tags",
-    "xpath",
-    "xmlunescape",
-    "format",
-    "union",
-    "reverse",
-    "cluster",
-    "outlier",
-    "fieldsummary",
-    "transpose",
-    "uniq",
-    "localop",
-    "noop",
-    "redistribute",
-    "require",
-    "collect",
-    "delete",
-    "sendemail",
-    "outputcsv",
-    "kmeans",
-    "highlight",
-    "history",
-    "geom",
-    "makecontinuous",
-    "localize",
-    "scrub",
-    "abstract",
-    "addcoltotals",
-    "anomalies",
-    "anomalousvalue",
-    "associate",
-    "bucketdir",
-    "correlate",
-    "diff",
-    "findtypes",
-    "folderize",
-    "geomfilter",
-    "iconify",
-    "meventcollect",
-    "msearch",
-    "outputtext",
-    "overlap",
-    "predict",
-    "rtorder",
-    "sendalert",
-    "tscollect",
-    "typelearner",
-    "typer",
-];
+/// The arguments of the command `name`, as one node when there are any.
+#[verus_spec(
+    requires
+        ready(*old(p)),
+    ensures
+        ready(*final(p)),
+        final(p)@.reads(old(p)@, gr::argument_list(old(p)@.toks, old(p)@.pos, name@)),
+    decreases old(p)@.left(), 35nat,
+)]
+fn argument_list(p: &mut Parser<'_>, name: &str) {
+    let clause = is(name, "inputcsv");
+    if at_argument(p) && !(clause && kw(p, "where")) {
+        let list = p.start();
+        arguments(p, is(name, "transaction"), is_of_fields(name), clause);
+        if clause {
+            filtered(p);
+        }
+        list.complete(p, K::ARGUMENT_LIST.raw());
+    } else if is_needy(name) {
+        p.error("this command needs arguments");
+    }
+}
 
-const CATALOG_WITH_ARGUMENTS: [&str; 46] = [
-    "metadata",
-    "from",
-    "rest",
-    "inputcsv",
-    "gentimes",
-    "savedsearch",
-    "multisearch",
-    "set",
-    "top",
-    "rare",
-    "transaction",
-    "xyseries",
-    "contingency",
-    "mvcombine",
-    "sitop",
-    "sirare",
-    "timewrap",
-    "regex",
-    "replace",
-    "setfields",
-    "fieldformat",
-    "nomv",
-    "strcat",
-    "bin",
-    "bucket",
-    "rangemap",
-    "iplocation",
-    "fromjson",
-    "append",
-    "appendcols",
-    "appendpipe",
-    "selfjoin",
-    "return",
-    "map",
-    "concurrency",
-    "script",
-    "mcollect",
-    "accum",
-    "analyzefields",
-    "arules",
-    "autoregress",
-    "cofilter",
-    "delta",
-    "gauge",
-    "trendline",
-    "typeahead",
-];
+/// Whether `word` is one of the commands whose arguments are fields, which may have a wildcard.
+#[verus_spec(r => ensures r == gr::of_fields(word@))]
+fn is_of_fields(word: &str) -> bool {
+    is(word, "convert")
+        || is(word, "addtotals")
+        || is(word, "addcoltotals")
+        || is(word, "filldown")
+        || is(word, "fieldsummary")
+}
+
+/// Whether `word` is one of the commands of the catalog that run with no argument.
+#[verus_spec(r => ensures r == gr::optional(word@))]
+fn is_optional(word: &str) -> bool {
+    is(word, "makeresults")
+        || is(word, "datamodel")
+        || is(word, "loadjob")
+        || is(word, "metasearch")
+        || is(word, "mpreview")
+        || is(word, "pivot")
+        || is(word, "eventcount")
+        || is(word, "dbinspect")
+        || is(word, "walklex")
+        || is(word, "searchtxn")
+        || is(word, "addtotals")
+        || is(word, "anomalydetection")
+        || is(word, "filldown")
+        || is(word, "convert")
+        || is(word, "reltime")
+        || is(word, "addinfo")
+        || is(word, "xmlkv")
+        || is(word, "extract")
+        || is(word, "kv")
+        || is(word, "erex")
+        || is(word, "kvform")
+        || is(word, "multikv")
+        || is(word, "untable")
+        || is(word, "tags")
+        || is(word, "xpath")
+        || is(word, "xmlunescape")
+        || is(word, "format")
+        || is(word, "union")
+        || is(word, "reverse")
+        || is(word, "cluster")
+        || is(word, "outlier")
+        || is(word, "fieldsummary")
+        || is(word, "transpose")
+        || is(word, "uniq")
+        || is(word, "localop")
+        || is(word, "noop")
+        || is(word, "redistribute")
+        || is(word, "require")
+        || is(word, "collect")
+        || is(word, "delete")
+        || is(word, "sendemail")
+        || is(word, "outputcsv")
+        || is(word, "kmeans")
+        || is(word, "highlight")
+        || is(word, "history")
+        || is(word, "geom")
+        || is(word, "makecontinuous")
+        || is(word, "localize")
+        || is(word, "scrub")
+        || is(word, "abstract")
+        || is(word, "addcoltotals")
+        || is(word, "anomalies")
+        || is(word, "anomalousvalue")
+        || is(word, "associate")
+        || is(word, "bucketdir")
+        || is(word, "correlate")
+        || is(word, "diff")
+        || is(word, "findtypes")
+        || is(word, "folderize")
+        || is(word, "geomfilter")
+        || is(word, "iconify")
+        || is(word, "meventcollect")
+        || is(word, "msearch")
+        || is(word, "outputtext")
+        || is(word, "overlap")
+        || is(word, "predict")
+        || is(word, "rtorder")
+        || is(word, "sendalert")
+        || is(word, "tscollect")
+        || is(word, "typelearner")
+        || is(word, "typer")
+}
+
+/// Whether `word` is one of those that need an argument.
+#[verus_spec(r => ensures r == gr::needy(word@))]
+fn is_needy(word: &str) -> bool {
+    is(word, "metadata")
+        || is(word, "from")
+        || is(word, "rest")
+        || is(word, "inputcsv")
+        || is(word, "gentimes")
+        || is(word, "savedsearch")
+        || is(word, "multisearch")
+        || is(word, "set")
+        || is(word, "top")
+        || is(word, "rare")
+        || is(word, "transaction")
+        || is(word, "xyseries")
+        || is(word, "contingency")
+        || is(word, "mvcombine")
+        || is(word, "sitop")
+        || is(word, "sirare")
+        || is(word, "timewrap")
+        || is(word, "regex")
+        || is(word, "replace")
+        || is(word, "setfields")
+        || is(word, "fieldformat")
+        || is(word, "nomv")
+        || is(word, "strcat")
+        || is(word, "bin")
+        || is(word, "bucket")
+        || is(word, "rangemap")
+        || is(word, "iplocation")
+        || is(word, "fromjson")
+        || is(word, "append")
+        || is(word, "appendcols")
+        || is(word, "appendpipe")
+        || is(word, "selfjoin")
+        || is(word, "return")
+        || is(word, "map")
+        || is(word, "concurrency")
+        || is(word, "script")
+        || is(word, "mcollect")
+        || is(word, "accum")
+        || is(word, "analyzefields")
+        || is(word, "arules")
+        || is(word, "autoregress")
+        || is(word, "cofilter")
+        || is(word, "delta")
+        || is(word, "gauge")
+        || is(word, "trendline")
+        || is(word, "typeahead")
+}

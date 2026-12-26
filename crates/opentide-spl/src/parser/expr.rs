@@ -702,19 +702,31 @@ pub(super) fn eval_command(p: &mut Parser<'_>) {
         decreases p@.left(),
     ))]
     loop {
-        if on(p, 0, K::MACRO_TOKEN) {
-            // A macro may stand for the whole assignment, for its name or for its start
-            // (`` eval `set_risk`, x=1 ``): only its expansion tells, so what it leads is read as
-            // an expression (#5018).
-            expression(p);
-        } else {
-            assignment(p);
-        }
+        item(p);
         if !eat(p, K::COMMA) {
             break;
         }
     }
     m.complete(p, K::EVAL_COMMAND.raw());
+}
+
+/// One assignment of `eval`, or `fieldformat`'s.
+#[verus_spec(
+    requires
+        ready(*old(p)),
+    ensures
+        ready(*final(p)),
+        eats(final(p)@, old(p)@, g::item(old(p)@.toks, old(p)@.pos)),
+)]
+pub(super) fn item(p: &mut Parser<'_>) {
+    if on(p, 0, K::MACRO_TOKEN) {
+        // A macro may stand for the whole assignment, for its name or for its start
+        // (`` eval `set_risk`, x=1 ``): only its expansion tells, so what it leads is read as
+        // an expression (#5018).
+        expression(p);
+    } else {
+        assignment(p);
+    }
 }
 
 #[verus_spec(

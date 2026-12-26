@@ -270,6 +270,7 @@ opentide_parse::kinds! {
         HEAD_COMMAND,
         TAIL_COMMAND,
         JOIN_COMMAND,
+        JOIN_DATASET,
         LOOKUP_COMMAND,
         LOOKUP_FIELD,
         LOOKUP_ALIAS,

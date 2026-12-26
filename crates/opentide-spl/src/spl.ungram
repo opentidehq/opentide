@@ -188,16 +188,23 @@ HeadCommand = 'head' (Expr | CommandOption | ',')*
 
 TailCommand = 'tail' (Number | CommandOption)?
 
-JoinCommand = 'join' (CommandOption | Identifier | Str | ',')* Subsearch
+// With a macro among the fields, the macro may stand for the dataset too.
+JoinCommand = 'join' (CommandOption | FieldName | FunctionCall | ',')* (JoinDataset | Subsearch)?
+
+// `lookup:users`, `datamodel:"A.B"`, `"savedsearch:x"`: what is joined, by its type and name.
+JoinDataset = (Identifier | Str)*
 
 LookupCommand = 'lookup' (CommandOption | LookupWord | LookupField | 'output' | 'outputnew' | ',')*
 
-// A table, a field or a macro of `lookup` and `inputlookup`, in order.
-LookupWord = Identifier | Str | MacroCall
+// The table of a lookup, or what stands for its fields, in order.
+LookupWord = Identifier | Str | MacroCall | Subsearch
 
-LookupField = field:NameOrString LookupAlias?
+// A parenthesis that touches a name is part of it: `sum(x) as total`.
+LookupField = field:LookupName LookupAlias?
 
-LookupAlias = 'as' NameOrString
+LookupAlias = 'as' (LookupName | MacroCall)
+
+LookupName = Identifier | Str | FunctionCall
 
 MakemvCommand = 'makemv' (CommandOption | 'delim' | '=' | Str | Identifier | ',')*
 
@@ -215,17 +222,18 @@ TstatsOption = name:('summariesonly' | 'prestats' | 'allow_old_summaries' | 'fil
 
 FillnullCommand = 'fillnull' (CommandOption | FieldName | ',')*
 
-ForeachCommand = 'foreach' (CommandOption | FieldName | ',')* body:Subsearch
+// With a macro among the fields, the macro may stand for the body too.
+ForeachCommand = 'foreach' (CommandOption | FieldName | FunctionCall | ',')* body:Subsearch?
 
 SpathCommand = 'spath' (CommandOption | Identifier | Str | MacroCall | Subsearch | ',')*
 
 TojsonCommand = 'tojson' (CommandOption | FieldName | FunctionCall | ',')*
 
 InputlookupCommand =
-  'inputlookup' (CommandOption | LookupWord | Subsearch)*
+  'inputlookup' (CommandOption | LookupWord | ',')*
   ('where' SearchExpression)?
 
-OutputlookupCommand = 'outputlookup' (CommandOption | Identifier | Str | MacroCall)*
+OutputlookupCommand = 'outputlookup' (CommandOption | LookupWord | ',')*
 
 // A command the catalog knows and the grammar has no rule for: any
 // arguments.
@@ -237,8 +245,11 @@ CatalogCommandName = 'catalog_command_word'
 // analysis.
 UnknownCommand = name:Identifier ArgumentList?
 
+// Of `fieldformat`, an assignment; of `metasearch`, a search; of `inputcsv`, arguments and a
+// `where` with a search.
 ArgumentList =
-  (MacroCall | Subsearch | SearchBoolean | CommandOption | Comparison | FunctionCall | Str
+  (Assignment | Expr | 'where' | SearchExpression
+  | MacroCall | Subsearch | SearchBoolean | CommandOption | Comparison | FunctionCall | Str
   | Identifier | Number | Glob | SearchWord | ',')*
 
 // `limit=0`, `span=1h`, `timeformat="%Y"`.

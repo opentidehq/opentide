@@ -634,7 +634,7 @@ fn glued_alias(p: &mut Parser<'_>, name: opentide_parse::CompletedMarker) {
         ready(*final(p)),
         final(p)@.reads(old(p)@, gs::glued_rest(old(p)@.toks, old(p)@.pos)),
 )]
-fn glued_rest(p: &mut Parser<'_>) {
+pub(super) fn glued_rest(p: &mut Parser<'_>) {
     proof_decl! {
         let ghost begun = p@;
         let ghost t = p@.toks;
@@ -712,7 +712,7 @@ fn by_field(p: &mut Parser<'_>) -> bool {
         eats(final(p)@, old(p)@, gs::named_field(old(p)@.toks, old(p)@.pos)),
         final(p)@.left() < old(p)@.left(),
 )]
-fn named_field(p: &mut Parser<'_>) {
+pub(super) fn named_field(p: &mut Parser<'_>) {
     proof! {
         if p@.live() {
             w::lemma_name_end(p@.toks, p@.pos);

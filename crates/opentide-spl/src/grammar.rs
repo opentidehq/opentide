@@ -13,6 +13,7 @@ use crate::syntax::SyntaxKind as K;
 use opentide_parse::{Tok, touching};
 use vstd::prelude::*;
 
+pub mod rest;
 pub mod stats;
 pub mod words;
 

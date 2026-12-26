@@ -1071,7 +1071,9 @@ fn command_class(word: &str) -> (Class, Spelling) {
     match crate::parser::folded(word).as_ref() {
         // `head`'s argument is an expression: `head (count > 5)`.
         "eval" | "where" | "head" => (Class::Expr, plain),
-        "search" => (Class::Search, plain),
+        // One assignment of `eval`.
+        "fieldformat" => (Class::Expr, plain),
+        "search" | "metasearch" => (Class::Search, plain),
         "stats" | "eventstats" | "streamstats" | "sistats" | "chart" | "timechart" | "sichart"
         | "sitimechart" | "geostats" => (Class::Agg, plain),
         "tstats" | "mstats" => (
@@ -1105,19 +1107,35 @@ fn command_class(word: &str) -> (Class, Spelling) {
                 ..plain
             },
         ),
-        "table" | "rex" | "fillnull" | "mvexpand" | "makemv" | "join" | "lookup"
-        | "outputlookup" | "foreach" | "spath" | "tail" => (
+        "table" | "rex" | "fillnull" | "mvexpand" | "makemv" | "outputlookup" | "spath"
+        | "tail" => (
             Class::Generic,
             Spelling {
                 narrow_words: true,
                 ..plain
             },
         ),
-        "tojson" => (
+        "tojson" | "join" | "lookup" | "foreach" => (
             Class::Generic,
             Spelling {
                 narrow_words: true,
                 field_calls: true,
+                ..plain
+            },
+        ),
+        "convert" | "addtotals" | "addcoltotals" | "filldown" | "fieldsummary" => (
+            Class::Generic,
+            Spelling {
+                call_words: true,
+                field_calls: true,
+                ..plain
+            },
+        ),
+        "inputcsv" => (
+            Class::Generic,
+            Spelling {
+                call_words: true,
+                search_where: true,
                 ..plain
             },
         ),
@@ -1148,7 +1166,7 @@ struct Spelling {
     narrow_words: bool,
     /// `where` starts a search (tstats, inputlookup); elsewhere it is a name.
     search_where: bool,
-    /// `tojson` takes a field in a call, where a wildcard may stand: `auto(user*)`.
+    /// What looks like a call holds fields, which may have a wildcard: `auto(user*)`, `sum(*)`.
     field_calls: bool,
 }
 
@@ -1577,7 +1595,12 @@ impl Frame {
                     Paren::Search
                 }
                 Class::Search => Paren::Search,
-                _ if f.spelling.field_calls => Paren::Search,
+                _ if f.spelling.field_calls
+                    && !f.name_after_operator
+                    && f.prev_word != "eval" =>
+                {
+                    Paren::Search
+                }
                 _ => Paren::Expr,
             }
         } else {
