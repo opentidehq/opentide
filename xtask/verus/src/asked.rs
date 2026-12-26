@@ -105,14 +105,28 @@ fn proved(function: &Function) -> bool {
 }
 
 /// Whether every function of a file that decides something is proved or says why not.
-#[must_use]
-pub fn each_answers(text: &str) -> bool {
-    functions::read(text, false).is_ok_and(|file| {
-        file.problems.is_empty()
-            && file
-                .functions
-                .iter()
-                .all(|function| !function.decides || proved(function) || function.reason.is_some())
+pub fn each_answers(text: &str) -> Result<bool> {
+    let read = || {
+        functions::read(text, false).is_ok_and(|file| {
+            file.problems.is_empty()
+                && file.functions.iter().all(|function| {
+                    !function.decides || proved(function) || function.reason.is_some()
+                })
+        })
+    };
+    on_a_wide_stack(read)
+}
+
+/// Runs what reads syntax on a thread of its own: a main thread has 1 MB of stack on Windows.
+fn on_a_wide_stack<T: Send>(read: impl FnOnce() -> T + Send) -> Result<T> {
+    std::thread::scope(|scope| {
+        let thread = std::thread::Builder::new()
+            .stack_size(STACK)
+            .spawn_scoped(scope, read)
+            .context("start a thread")?;
+        Ok(thread
+            .join()
+            .unwrap_or_else(|panic| std::panic::resume_unwind(panic)))
     })
 }
 
@@ -551,17 +565,9 @@ pub struct Outcome {
 }
 
 /// Reads the functions of the workspace, or with `--base` of the files that changed, and says
-/// where they are. On a thread of its own: more than one step here reads syntax, and a main thread
-/// has 1 MB of stack on Windows.
+/// where they are. More than one step here reads syntax.
 pub fn run(root: &Path, packages: &[Package], pin: &Pin, options: Options<'_>) -> Result<Outcome> {
-    std::thread::scope(|scope| {
-        std::thread::Builder::new()
-            .stack_size(STACK)
-            .spawn_scoped(scope, || ask(root, packages, pin, options))
-            .context("start a thread")?
-            .join()
-            .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
-    })
+    on_a_wide_stack(|| ask(root, packages, pin, options))?
 }
 
 /// [`run`], on the thread it starts.
@@ -838,15 +844,29 @@ mod tests {
 
     #[test]
     fn a_file_answers_when_each_of_its_functions_does() {
-        assert!(each_answers(
+        let answers = |text: &str| each_answers(text).unwrap();
+        assert!(answers(
             "//! Constants.\nconst A: u8 = 1;\nfn a() -> u8 { A }\n"
         ));
-        assert!(each_answers(&format!("// unproved(pending #1)\n{DECIDES}")));
-        assert!(!each_answers(&format!(
+        assert!(answers(&format!("// unproved(pending #1)\n{DECIDES}")));
+        assert!(!answers(&format!(
             "// unproved(pending #1)\n{DECIDES}{DECIDES}"
         )));
-        assert!(!each_answers(&format!("// unproved(soon)\n{DECIDES}")));
-        assert!(!each_answers("fn f( {"));
+        assert!(!answers(&format!("// unproved(soon)\n{DECIDES}")));
+        assert!(!answers("fn f( {"));
+    }
+
+    #[test]
+    fn a_file_that_nests_deep_is_read_from_a_narrow_stack() {
+        let deep = format!(
+            "// unproved(pending #1)\nfn f(a: bool) -> bool {{ {}a{} }}\n",
+            "if a { ".repeat(60),
+            " } else { a }".repeat(60)
+        );
+        let read = std::thread::Builder::new()
+            .stack_size(256 << 10)
+            .spawn(move || each_answers(&deep).unwrap());
+        assert!(read.unwrap().join().unwrap());
     }
 
     #[test]

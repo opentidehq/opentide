@@ -433,15 +433,17 @@ pub fn check_modules(baseline: &[String], sources: &[Source]) -> ModuleReport {
             }
         } else if in_baseline {
             report.grandfathered += 1;
-        } else if crate::asked::each_answers(&source.text) {
-            report.classified += 1;
         } else {
-            report.blocking.push(format!(
-                "{path}: no proof (`verus!`, `#[verus_spec]`, `#[verus_verify]`) and no `//! Verus:` \
-                 line in its first doc comment: prove it, or say above each function that decides \
-                 something `// unproved(<cause>): <reason>` or `// unproved(pending #N)` \
-                 (.agents/skills/verus/SKILL.md section 1); the baseline does not take new files"
-            ));
+            match crate::asked::each_answers(&source.text) {
+                Ok(true) => report.classified += 1,
+                Ok(false) => report.blocking.push(format!(
+                    "{path}: no proof (`verus!`, `#[verus_spec]`, `#[verus_verify]`) and no `//! Verus:` \
+                     line in its first doc comment: prove it, or say above each function that decides \
+                     something `// unproved(<cause>): <reason>` or `// unproved(pending #N)` \
+                     (.agents/skills/verus/SKILL.md section 1); the baseline does not take new files"
+                )),
+                Err(error) => report.blocking.push(format!("{path}: not read: {error:#}")),
+            }
         }
     }
     for path in baseline {
