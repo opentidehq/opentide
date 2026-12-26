@@ -154,7 +154,7 @@ impl<'q> Lowerer<'q> {
 
     /// Notes that all columns of a row are read.
     #[verus_verify(external_body)]
-    fn all_read(&self, cols: &Columns) {
+    pub(super) fn all_read(&self, cols: &Columns) {
         self.everything(cols);
     }
 

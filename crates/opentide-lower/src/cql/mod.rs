@@ -61,7 +61,7 @@ use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
-use crate::form::{Aggregate, From, Json, Limit, Plan, Predicate, Term, Why};
+use crate::form::{Aggregate, From, Json, Limit, Plan, Predicate, Term};
 use crate::profile::{Profile, Wrong};
 use crate::seal::Connective;
 use crate::session::{Lowered, Refused, Session};
@@ -336,6 +336,7 @@ enum Event {
 }
 
 /// The column that keeps the values of an event for a later free-text search.
+#[verus_verify]
 const KEPT: &str = "$event";
 
 /// A name of the query that stands for an element of a list.
@@ -882,52 +883,6 @@ impl<'q> Lowerer<'q> {
     /// The next node of a pipeline, at its place.
     fn node(&self, flow: &mut Flow, at: ByteSpan, make: impl FnOnce(Plan) -> Plan) {
         flow.then(|plan| self.at(make(plan), at));
-    }
-
-    fn pipeline(&mut self, of: &Pipeline, flow: &mut Flow) {
-        self.stages(&of.steps, flow);
-    }
-
-    /// The stages of a pipeline, one after another.
-    fn stages(&mut self, steps: &[Step], flow: &mut Flow) {
-        let written = self.as_written();
-        let ahead = self.ahead;
-        for (i, step) in steps.iter().enumerate() {
-            let after = steps.get(i + 1..).unwrap_or_default();
-            self.ahead = ahead || after.iter().any(|s| written.reads_order(self.query, s));
-            let changes = written.changes(step);
-            if changes && flow.cols.event == Event::Row && after.iter().any(|s| written.searches(s))
-            {
-                let at = step.at;
-                self.everything(&flow.cols);
-                let row = self.at(Term::row(), at);
-                self.node(flow, at, |plan| plan.map(vec![(KEPT.to_owned(), row)]));
-                flow.cols.event = Event::Kept;
-            }
-            self.step(step, flow);
-            if changes && flow.cols.event == Event::Row {
-                flow.cols.event = Event::Lost;
-            }
-            self.eased(flow);
-        }
-        self.ahead = ahead;
-    }
-
-    fn step(&mut self, step: &Step, flow: &mut Flow) {
-        let at = step.at;
-        match &step.is {
-            Stage::Filter(f) => self.filter_step(f, flow),
-            Stage::Call(c) => self.call_step(c, None, flow, at),
-            Stage::Not(c) => self.negated_step(c, at, None, flow, at),
-            Stage::Into(field, called) => self.shorthand_step(field, called, flow, at),
-            Stage::Stats(elements) => self.shorthand_stats(elements, flow, at),
-            Stage::Case(branches) => self.case_step(branches, flow, at),
-            Stage::Match(field, branches) => self.match_step(field, branches, flow, at),
-            Stage::Assign(a) => self.assignment_step(a, flow, at),
-            Stage::Saved => self.saved_step(at, flow),
-            Stage::Link(..) => self.opaque(flow, at, "link", Why::Unsupported),
-            Stage::Deep | Stage::Broken => self.opaque(flow, at, "stage", Why::Unsupported),
-        }
     }
 
     /// A search without an aggregate function shows its newest events, as if

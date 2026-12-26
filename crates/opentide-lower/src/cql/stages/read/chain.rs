@@ -2,6 +2,8 @@
 //!
 //! Only ghost code: a normal build has none of it.
 #[cfg(verus_keep_ghost)]
+use opentide_cql::reading::Step;
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::env::{Table, Tuple, is_order};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::meaning::time_or_missing;
@@ -17,7 +19,7 @@ use vstd::prelude::*;
 use crate::told::plans::Ground;
 
 #[cfg(verus_keep_ghost)]
-use super::super::super::flow::{May, all_alike, arranged, event_of};
+use super::super::super::flow::{May, Stage, all_alike, arranged, behind, event_of};
 #[cfg(verus_keep_ghost)]
 use super::super::super::meaning::Layout;
 #[cfg(verus_keep_ghost)]
@@ -62,6 +64,68 @@ pub open spec fn searched(query: Text, cols: Layout) -> May {
                 ),
                 after,
             )
+}
+
+// ---- One stage after another
+/// What a stage means: the columns before it, the stage as the query writes it, what
+/// it may make of the events, and the columns behind it.
+pub type Means = spec_fn(Layout, Step, Stage, Layout) -> bool;
+
+/// Whether a meaning holds of a stage.
+pub open spec fn means_at(
+    means: Means,
+    before: Layout,
+    step: Step,
+    stage: Stage,
+    after: Layout,
+) -> bool {
+    means(before, step, stage, after)
+}
+
+/// What the stages of the queries of a text mean. Each family of stages is to say its
+/// part; a stage that is a box leaves open what the box does
+/// ([`left_open`](super::boxes::left_open)).
+pub uninterp spec fn step_means(query: Text) -> Means;
+
+/// Whether two layouts differ at most in where the event is kept for free text.
+pub open spec fn same_columns(a: Layout, b: Layout) -> bool {
+    a == Layout { event: a.event, ..b }
+}
+
+/// What may be behind some stages, one after another.
+pub open spec fn one_after_another(may: May, stages: Seq<Stage>) -> May
+    decreases stages.len(),
+{
+    if stages.len() == 0 {
+        may
+    } else {
+        behind(one_after_another(may, stages.drop_last()), stages.last())
+    }
+}
+
+/// Whether these are what the stages of a pipeline may mean, each read with the columns
+/// that the ones before it leave.
+pub open spec fn reads_chain(
+    means: Means,
+    start: Layout,
+    steps: Seq<Step>,
+    stages: Seq<Stage>,
+    end: Layout,
+) -> bool
+    decreases steps.len(),
+{
+    if steps.len() == 0 {
+        stages.len() == 0 && same_columns(end, start)
+    } else {
+        stages.len() == steps.len() && exists|before: Layout, after: Layout| #[trigger]
+            means_at(means, before, steps.last(), stages.last(), after) && reads_chain(
+                means,
+                start,
+                steps.drop_last(),
+                stages.drop_last(),
+                before,
+            ) && same_columns(end, after)
+    }
 }
 
 } // verus!
