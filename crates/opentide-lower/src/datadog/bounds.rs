@@ -562,16 +562,18 @@ spec fn of_texts(q: Asked, name: Text, bounds: Seq<(Sign, Text)>) -> bool {
 
 /// The same as the facet of a field has it.
 spec fn faceted(q: Asked, name: Text, bounds: Seq<(Sign, Text)>) -> bool {
-    let nth = picks(q, field_name("facet_type"@, name), 3);
+    let nth = picks(q, field_name("facet_type"@, name), meaning::facet_answers(q));
     if nth == 0 {
         read_within(q, name, bounds, Reading::Number)
-    } else {
+    } else if nth == 1 || nth == 2 {
         read_within(q, name, bounds, Reading::AsItIs) || (nth == 2 && read_within(
             q,
             name,
             bounds,
             Reading::Text,
         ))
+    } else {
+        nth == 3 && read_within(q, name, bounds, Reading::AsText)
     }
 }
 
@@ -644,11 +646,12 @@ spec fn measured(q: Asked, name: Text, n: Value, unit: int) -> Value {
     }
 }
 
-/// A column in one reading, or in either of two.
+/// A column in one reading, in either of two, or in none.
 proof fn lemma_readings(q: Asked, name: Text, bounds: Seq<(Sign, Text)>)
     ensures
         ({
             let how = readings(q, name, bounds);
+            &&& how.len() == 0 ==> !column_within(q, name, bounds)
             &&& how.len() == 1 ==> column_within(q, name, bounds) == read_within(
                 q,
                 name,
@@ -1016,7 +1019,17 @@ impl Lower<'_, '_> {
         let two = vec![one, other];
         proof_decl! { let ghost both = two@; }
         let as_text = self.any(two, at);
-        let all = vec![as_number, numbers_only, as_text];
+        let mut all = vec![as_number, numbers_only, as_text];
+        proof_decl! { let ghost (three, mut more) = (all@, Seq::<Predicate>::empty()); }
+        // In a log search a number may compare as a text, or a field have no
+        // facet and nothing be found.
+        if matches!(self.surface, Surface::Search) {
+            let texts = self.within_all(name, bounds, Reads::AsText, at);
+            let nothing = self.literal(false, at);
+            proof! { more = seq![texts, nothing]; }
+            all.push(texts);
+            all.push(nothing);
+        }
         proof_decl! { let ghost given = all@; }
         let r = self.one_of(&why, all, at);
         proof! {
@@ -1027,8 +1040,13 @@ impl Lower<'_, '_> {
                 assert(each_when(w, both, s, seq![y, z]));
                 assert(seq![y, z][0] == y && seq![y, z][1] == z);
                 assert((exists|i: int| 0 <= i < seq![y, z].len() && seq![y, z][i]) == (y || z));
-                assert(given =~= seq![as_number, numbers_only, as_text]);
-                let hold = seq![x, y, y || z];
+                assert(three =~= seq![as_number, numbers_only, as_text]);
+                assert(given =~= three + more);
+                let hold = if q.surface is Search {
+                    seq![x, y, y || z, read_within(q, name@, b, Reading::AsText), false]
+                } else {
+                    seq![x, y, y || z]
+                };
                 assert(each_when(w, given, s, hold));
             }
         }

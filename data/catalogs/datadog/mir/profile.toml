@@ -24,7 +24,7 @@ source = 'https://docs.datadoghq.com/logs/explorer/search_syntax/'
 
 [[answer]]
 to = 'conversion'
-says = "An attribute's value is compared as text, so 200 matches `200`. Comparisons and ranges compare numbers. What they make of a value that is a text depends on the facet, and is open."
+says = "An attribute's value is compared as text, so 200 matches `200`. Comparisons and ranges compare numbers. What they make of a value that is a text depends on the facet, and is open. So are, in a log search, whether a number compares as one, and what a bound that is a text compares with."
 status = 'documented'
 source = 'https://docs.datadoghq.com/logs/explorer/facets/'
 
@@ -66,7 +66,7 @@ source = 'https://docs.datadoghq.com/logs/explorer/search_syntax/'
 
 [[open]]
 name = 'facet_type'
-reason = 'A number compares as a number. A value that is a text may be read as a number, match nothing, or compare as a text, as in the open source of Datadog for Observability Pipelines (vectordotdev/vrl, src/stdlib/match_datadog_query.rs): the facet decides, which the query does not say.'
+reason = 'In a detection rule a number compares as a number. A value that is a text may be read as a number, match nothing, or compare as a text, as in the open source of Datadog for Observability Pipelines (vectordotdev/vrl, src/stdlib/match_datadog_query.rs). A log search compares numbers on a numerical facet, so there a number may also compare as a text, or the field have no facet and nothing be found. The facet decides, which the query does not say.'
 
 [[open]]
 name = 'facet_unit'
@@ -271,14 +271,14 @@ source = 'https://docs.datadoghq.com/logs/explorer/search_syntax/'
 [[row]]
 of = 'syntax'
 names = ['comparison']
-code = 'A test as numbers.'
+code = 'A test as numbers. A bound that is a text leaves open how it compares, and so does the facet of the field, above all in a log search.'
 status = 'documented'
 source = 'https://docs.datadoghq.com/logs/explorer/search_syntax/'
 
 [[row]]
 of = 'syntax'
 names = ['range']
-code = 'A test of both bounds on one element; `[ ]` includes a bound, `{ }` excludes it, `*` leaves a side open.'
+code = 'A test of both bounds on one element; `[ ]` includes a bound, `{ }` excludes it, `*` leaves a side open. What it compares is that of a comparison.'
 status = 'documented'
 source = 'https://docs.datadoghq.com/logs/explorer/search_syntax/'
 
@@ -418,28 +418,28 @@ source = 'https://docs.datadoghq.com/logs/explorer/search_syntax/'
 [[row]]
 of = 'operator'
 names = ['>']
-code = 'Greater, as numbers.'
+code = 'Greater, as numbers; see `comparison` for what else it may be.'
 status = 'documented'
 source = 'https://docs.datadoghq.com/logs/explorer/search_syntax/'
 
 [[row]]
 of = 'operator'
 names = ['>=']
-code = 'Greater or equal, as numbers.'
+code = 'Greater or equal, as numbers; see `comparison` for what else it may be.'
 status = 'documented'
 source = 'https://docs.datadoghq.com/logs/explorer/search_syntax/'
 
 [[row]]
 of = 'operator'
 names = ['<']
-code = 'Less, as numbers.'
+code = 'Less, as numbers; see `comparison` for what else it may be.'
 status = 'documented'
 source = 'https://docs.datadoghq.com/logs/explorer/search_syntax/'
 
 [[row]]
 of = 'operator'
 names = ['<=']
-code = 'Less or equal, as numbers.'
+code = 'Less or equal, as numbers; see `comparison` for what else it may be.'
 status = 'documented'
 source = 'https://docs.datadoghq.com/logs/explorer/search_syntax/'
 

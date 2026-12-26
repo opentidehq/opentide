@@ -3872,5 +3872,155 @@
     "datadog:range_of_text": 2
    }
   }
+ },
+ {
+  "name": "a_number_compares_as_a_text_on_a_facet_of_texts",
+  "query": "@port:>400",
+  "covers": [
+   "operator::>"
+  ],
+  "says": "hand",
+  "source": "https://docs.datadoghq.com/logs/explorer/search_syntax/: to search on a numerical attribute, first add it as a facet",
+  "events": [
+   {
+    "fields": {
+     "@port": 5
+    }
+   },
+   {
+    "fields": {
+     "@port": 1000
+    }
+   },
+   {
+    "fields": {
+     "@port": "500"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a",
+   "c"
+  ],
+  "environment": {
+   "open": {
+    "datadog:facet_type:@port": 3
+   }
+  },
+  "with": {
+   "surface": "search"
+  }
+ },
+ {
+  "name": "no_range_without_a_facet_in_a_search",
+  "query": "@port:>400",
+  "covers": [
+   "operator::>"
+  ],
+  "says": "hand",
+  "source": "https://docs.datadoghq.com/logs/explorer/search_syntax/: to search on a numerical attribute, first add it as a facet",
+  "events": [
+   {
+    "fields": {
+     "@port": 5
+    }
+   },
+   {
+    "fields": {
+     "@port": 1000
+    }
+   },
+   {
+    "fields": {
+     "@port": "500"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [],
+  "environment": {
+   "open": {
+    "datadog:facet_type:@port": 4
+   }
+  },
+  "with": {
+   "surface": "search"
+  }
+ },
+ {
+  "name": "no_range_without_a_facet_under_a_negation",
+  "query": "-@port:[400 TO 600]",
+  "covers": [
+   "syntax::range",
+   "operator::-"
+  ],
+  "says": "hand",
+  "source": "https://docs.datadoghq.com/logs/explorer/search_syntax/: to search on a numerical attribute, first add it as a facet",
+  "events": [
+   {
+    "fields": {
+     "@port": 5
+    }
+   },
+   {
+    "fields": {
+     "@port": 1000
+    }
+   },
+   {
+    "fields": {
+     "@port": "500"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a",
+   "b",
+   "c",
+   "d"
+  ],
+  "environment": {
+   "open": {
+    "datadog:facet_type:@port": 4
+   }
+  },
+  "with": {
+   "surface": "search"
+  }
+ },
+ {
+  "name": "a_number_compares_as_a_number_in_a_rule",
+  "query": "@port:>400",
+  "covers": [
+   "operator::>"
+  ],
+  "says": "measured",
+  "source": "crates/testdata/oracles/datadog/expected.tsv: comparison_gte, on an attribute without a facet",
+  "events": [
+   {
+    "fields": {
+     "@port": 5
+    }
+   },
+   {
+    "fields": {
+     "@port": 1000
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "b"
+  ]
  }
 ]

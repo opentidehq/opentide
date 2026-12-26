@@ -1086,7 +1086,18 @@ pub open spec fn within(q: Asked, name: Text, bound: (Sign, Text), how: Reading,
     }
 }
 
-/// How the bounds of a clause are read: one way, or either of two.
+/// How many ways a facet may have a field. "To search on a numerical attribute,
+/// first add it as a facet": in a log search a number may not compare as one. In a
+/// rule it does, as was measured on attributes without a facet.
+pub open spec fn facet_answers(q: Asked) -> int {
+    if q.surface is Search {
+        5
+    } else {
+        3
+    }
+}
+
+/// How the bounds of a clause are read: one way, either of two, or none.
 pub open spec fn readings(q: Asked, name: Text, bounds: Seq<(Sign, Text)>) -> Seq<Reading> {
     if exists|i: int| 0 <= i < bounds.len() && operand((#[trigger] bounds[i]).1) is Other {
         // "Nothing says how a bound that is no number compares."
@@ -1100,13 +1111,19 @@ pub open spec fn readings(q: Asked, name: Text, bounds: Seq<(Sign, Text)>) -> Se
         }
     } else if exists|i: int| 0 <= i < bounds.len() && operand((#[trigger] bounds[i]).1) is Number {
         // "What becomes of a text is the facet's to say."
-        let nth = picks(q, field_name("facet_type"@, name), 3);
+        let nth = picks(q, field_name("facet_type"@, name), facet_answers(q));
         if nth == 0 {
             seq![Reading::Number]
         } else if nth == 1 {
             seq![Reading::AsItIs]
-        } else {
+        } else if nth == 2 {
             seq![Reading::AsItIs, Reading::Text]
+        } else if nth == 3 {
+            // A facet of texts compares texts.
+            seq![Reading::AsText]
+        } else {
+            // Without a facet nothing is found.
+            Seq::empty()
         }
     } else {
         seq![Reading::Number]
