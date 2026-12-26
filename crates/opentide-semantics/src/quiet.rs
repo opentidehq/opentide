@@ -10,18 +10,18 @@ use crate::formed::{admits, must_agree};
 #[cfg(verus_keep_ghost)]
 use crate::function::{call, function};
 #[cfg(verus_keep_ghost)]
+use crate::keys::Says;
+#[cfg(verus_keep_ghost)]
 use crate::lineage::{call_same, each_same};
 use crate::meaning::World;
 #[cfg(verus_keep_ghost)]
 use crate::meaning::*;
-#[cfg(verus_keep_ghost)]
-use crate::keys::Says;
 use crate::module::*;
 #[cfg(verus_keep_ghost)]
 use crate::near::*;
-use crate::part::{Part, Way};
 #[cfg(verus_keep_ghost)]
 use crate::part::*;
+use crate::part::{Part, Way};
 use crate::truth::Truth;
 use crate::value::*;
 use crate::words::*;
@@ -72,6 +72,21 @@ pub open spec fn all_quiet(of: Parts) -> bool {
 /// Whether the same can be read in two places.
 pub open spec fn reads_alike(a: Scope, b: Scope) -> bool {
     a.row == b.row && a.of == b.of && a.params == b.params && a.elements == b.elements
+}
+
+/// Whether a plan is a chain of filters over what is read, each with a quiet
+/// predicate: then their tests can be parted and put in another order.
+pub open spec fn comes_apart(p: Plan) -> bool
+    decreases p,
+{
+    match p {
+        Plan::Source { window, .. } => !(window is Between),
+        Plan::Reference { .. } => true,
+        Plan::Filter { input, condition } => quiet(Part::Predicate(condition)) && comes_apart(
+            *input,
+        ),
+        _ => false,
+    }
 }
 
 /// The parts of a quiet part are.
