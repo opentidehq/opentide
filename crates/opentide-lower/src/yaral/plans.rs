@@ -1,19 +1,18 @@
 //! The plan of a query made of what was read: zero value filters, joins,
 //! windows, the group and what comes after it.
 //!
-//! Verus: out of scope (rule 4): it is driven from `rowan` trees; what comes out
-//! of it is what `crate::seal` lets through
+//! Verus: pending #5246
 
 use std::collections::HashSet;
 
 use opentide_core::ByteSpan;
-use opentide_yaral::ast::{self, Expr};
+use opentide_yaral::reading::{Line, Query, Says, Sign};
 
 use super::exists::ROW;
 use super::fields::{self, Source};
 use super::funcs::duration;
 use super::query::{
-    Blocks, Conditions, Events, Outcomes, Parts, Rest, Window, WindowKind, bare_variable,
+    Blocks, Conditions, Events, Outcomes, Rest, Window, WindowKind, assignment, bare_variable,
 };
 use super::shape::{INPUTS, TALL, filtered, height, mapped, stages, too_tall};
 use super::tail::{column_name, is_true};
@@ -26,17 +25,15 @@ use crate::words::{BoxRows, JoinKind, MissingKey, OnEmpty, Truth};
 
 impl Lowering<'_, '_> {
     /// The zero value filters of the match variables.
-    pub(super) fn zero_filters(&mut self, parts: &Parts, events: &mut Events) {
+    // unproved(pending #5246)
+    pub(super) fn zero_filters(&mut self, parts: &Query, events: &mut Events) {
         if self.search {
             return;
         }
-        if self
-            .option(parts, "allow_zero_values")
-            .is_some_and(|v| is_true(&v))
-        {
+        if self.option(parts, "allow_zero_values").is_some_and(is_true) {
             return;
         }
-        let Some((at, _)) = parts.matched.first() else {
+        let Some(at) = parts.matched.first().map(|clause| &clause.at) else {
             return;
         };
         let place = self.session.place(*at);
@@ -361,6 +358,7 @@ impl Lowering<'_, '_> {
     }
 
     /// The inputs joined, in order.
+    // unproved(pending #5246)
     pub(super) fn joined(
         &mut self,
         events: &Events,
@@ -408,7 +406,7 @@ impl Lowering<'_, '_> {
                         .iter()
                         .all(|i| taken.contains(i) || *i == input)
                 {
-                    let made = self.truth(&conjunct.expr.clone(), Ctx::Where { right: input }, 0);
+                    let made = self.truth(conjunct.part, Ctx::Where { right: input }, 0);
                     wheres.push(made);
                     done_where[n] = true;
                 }
@@ -632,7 +630,8 @@ impl Lowering<'_, '_> {
     }
 
     /// The box a whole query is, where a part of it says what nothing here has.
-    fn refused(&self, parts: &Parts, events: &Events, window: Option<&Window>) -> Option<Plan> {
+    // unproved(pending #5246)
+    fn refused(&self, parts: &Query, events: &Events, window: Option<&Window>) -> Option<Plan> {
         let pivot = match window.map(|w| &w.kind) {
             Some(WindowKind::After(p) | WindowKind::Before(p)) => Some(*p),
             _ => None,
@@ -640,9 +639,9 @@ impl Lowering<'_, '_> {
         let of_events =
             |i: &&fields::Input| matches!(i.source, Source::Events | Source::Detections);
         let mut read = self.inputs.iter().filter(of_events);
-        let outer = |s: &ast::Statement| matches!(s, ast::Statement::OuterJoin(_));
+        let outer = |s: &Line| matches!(s.says, Says::Outer(_));
         // Outside the events a join is an error of the check: it is no inner join either.
-        let mut statements = (parts.statements.iter())
+        let mut statements = (parts.events.iter())
             .chain(&parts.outcome)
             .chain(&parts.condition);
         let (name, what) = if statements.any(outer) {
@@ -661,7 +660,7 @@ impl Lowering<'_, '_> {
         } else if parts
             .select
             .iter()
-            .any(|(_, of)| twice(of.iter().map(column_name)))
+            .any(|section| twice(section.of.iter().map(|e| column_name(self.session, e))))
         {
             ("yaral.select", "a column selected twice")
         } else if twice(parts.outcome.iter().filter_map(assigned)) {
@@ -686,9 +685,10 @@ impl Lowering<'_, '_> {
     }
 
     /// Puts the whole query together.
+    // unproved(pending #5246)
     pub(super) fn materialize(
         &mut self,
-        parts: &Parts,
+        parts: &Query,
         mut events: Events,
         rest: Rest,
         outcomes: Outcomes,
@@ -868,10 +868,9 @@ fn twice(mut names: impl Iterator<Item = String>) -> bool {
 }
 
 /// The variable an outcome statement assigns.
-fn assigned(statement: &ast::Statement) -> Option<String> {
-    let ast::Statement::Expr(Expr::Comparison(c)) = statement else {
-        return None;
-    };
-    c.op().filter(|op| op.text() == "=")?;
-    c.left().as_ref().and_then(bare_variable)
+// unproved(pending #5246)
+fn assigned(statement: &Line) -> Option<String> {
+    let (left, sign, _) = assignment(statement)?;
+    (sign == Sign::Eq).then_some(())?;
+    bare_variable(left)
 }

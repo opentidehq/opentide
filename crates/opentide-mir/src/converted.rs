@@ -15,6 +15,8 @@ use opentide_semantics::json::as_text as formal_text;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
+use opentide_semantics::part::function_opens;
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::text::fits;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Text, Value as Means};
@@ -29,9 +31,9 @@ use crate::called::{failed, zone_clock};
 use crate::dated::{format_time, parse_time};
 use crate::decoded::{base64_decoded, hex_decoded, url_decoded};
 use crate::digest::hash;
-use crate::given::{Ended, Environment};
+use crate::given::{Ended, Given};
 #[cfg(verus_keep_ghost)]
-use crate::given::{given_of, is_fate};
+use crate::given::{are_open, given_by, is_fate, lemma_open_both};
 use crate::module::Function;
 use crate::option::word;
 use crate::read::characters;
@@ -275,15 +277,16 @@ fn made_or(made: Option<String>, how: OnFail) -> Result<Value, Ended> {
 #[verus_verify(spinoff_prover, rlimit(20))]
 #[verus_spec(r =>
     requires
+        are_open(*g, function_opens(function_of(*f))),
         f is Hash || f is Base64Decode || f is HexDecode || f is UrlDecode,
         args@.len() > 0,
     ensures
         is_function(*g, *f, values_of(*args), None, r),
 )]
-pub(crate) fn decoding(g: &Environment, f: &Function, args: &Vec<Value>) -> Result<Value, Ended> {
+pub(crate) fn decoding(g: &Given<'_>, f: &Function, args: &Vec<Value>) -> Result<Value, Ended> {
     let text = text_of(&args[0]);
     proof! {
-        broadcast use {lemma_hash, lemma_base64, lemma_hex, lemma_url};
+        broadcast use {lemma_hash, lemma_base64, lemma_hex, lemma_url, lemma_open_both};
         assert(values_of(*args).len() == args@.len());
         assert(values_of(*args)[0] == value_of(args@[0]));
     }
@@ -322,15 +325,16 @@ pub(crate) fn decoding(g: &Environment, f: &Function, args: &Vec<Value>) -> Resu
 #[verus_verify(spinoff_prover, rlimit(20))]
 #[verus_spec(r =>
     requires
+        are_open(*g, function_opens(function_of(*f))),
         f is FormatTime || f is ParseTime,
         args@.len() > 0,
     ensures
         is_function(*g, *f, values_of(*args), None, r),
 )]
-pub(crate) fn formatted(g: &Environment, f: &Function, args: &Vec<Value>) -> Result<Value, Ended> {
+pub(crate) fn formatted(g: &Given<'_>, f: &Function, args: &Vec<Value>) -> Result<Value, Ended> {
     let v = &args[0];
     proof! {
-        broadcast use {lemma_format_time, lemma_parse_time};
+        broadcast use {lemma_format_time, lemma_parse_time, lemma_open_both};
         assert(values_of(*args).len() == args@.len());
         assert(values_of(*args)[0] == value_of(args@[0]));
     }

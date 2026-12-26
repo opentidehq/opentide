@@ -1,106 +1,91 @@
 //! `setup`: what a rule changes in the entity graph before it reads it.
 //!
-//! Verus: out of scope (rule 4): it is driven from `rowan` trees; what comes out
-//! of it is what `crate::seal` lets through
+//! Verus: pending #5246
 
 use opentide_core::ByteSpan;
-use opentide_parse::ast::AstNode;
-use opentide_yaral::SyntaxNode;
-use opentide_yaral::ast::{self, Expr, GraphOperation};
+use opentide_yaral::reading::{Change, Does, Kind, Part, Query, Sign};
 
-use super::expr::{accessors, chain, unparen};
+use super::Lowering;
+use super::expr::conjuncts_of;
 use super::fields::{self, Source, Step};
-use super::query::{Parts, counted};
-use super::{Lowering, span};
 use crate::form::{Argument, Boxed, Choice, Keys, Plan, Term, Why};
-use crate::seal::Connective;
 use crate::words::{BoxRows, JoinKind, ListKey, MissingKey};
 
-/// The entity variable an operation is about.
-fn variable(of: &SyntaxNode) -> Option<String> {
-    of.descendants()
-        .filter_map(ast::Variable::cast)
-        .find_map(|v| Some(counted(&Expr::Variable(v))?.0))
-}
-
 /// The table of `graph_exclude`, and the fields and columns that are equal.
-fn exclusion(of: &ast::GraphJoin) -> Option<(String, Vec<(String, String)>)> {
-    if of.name()?.text() != "graph_exclude" {
-        return None;
-    }
+// unproved(pending #5246)
+fn exclusion(join: &Part) -> Option<(String, Vec<(String, String)>)> {
     let mut keys = Vec::new();
     let mut tables = Vec::new();
-    for part in chain(&of.join()?, Connective::All) {
-        let Expr::Comparison(c) = part else {
+    for part in conjuncts_of(join) {
+        let Kind::Compare(left, Sign::Eq, right, false) = &part.is else {
             return None;
         };
-        if c.op()?.text() != "=" || c.nocase_token().is_some() {
-            return None;
-        }
-        let ((Expr::UdmField(field), Expr::DataTableColumn(column))
-        | (Expr::DataTableColumn(column), Expr::UdmField(field))) =
-            (unparen(c.left()?), unparen(c.right()?))
+        let ((Kind::Field(field), Kind::Column(table, column))
+        | (Kind::Column(table, column), Kind::Field(field))) = (&left.is, &right.is)
         else {
             return None;
         };
-        let raw = accessors(field.accessors());
-        let (root, raw) = fields::root_of(&raw);
+        // A field without a variable is no entity's.
+        if field.of.is_empty() {
+            return None;
+        }
+        let (root, raw) = fields::root_of(&field.steps);
         let steps = fields::walk(root, raw).steps;
         if !steps.iter().all(|s| matches!(s, Step::Field { .. })) {
             return None;
         }
-        let table = column.table()?.reference_list_token()?;
-        tables.push(table.text().trim_start_matches('%').to_owned());
-        keys.push((fields::written(&steps), column.column()?.text().to_owned()));
+        tables.push(table.clone());
+        keys.push((fields::written(&steps), column.clone()));
     }
     let table = tables.pop()?;
     tables.iter().all(|t| *t == table).then_some((table, keys))
 }
 
-impl Lowering<'_, '_> {
+impl<'a> Lowering<'a, '_> {
     /// Keeps the operations of `setup` for the entity variables they are about.
-    pub(super) fn read_setup(&mut self, parts: &Parts) {
-        for section in &parts.setup {
-            for operation in section.graph_operations() {
-                let input = variable(operation.syntax())
-                    .and_then(|name| self.input_named(&name))
-                    .filter(|i| {
-                        self.inputs
-                            .get(*i)
-                            .is_some_and(|i| i.source == Source::Graph)
-                    });
-                match input {
-                    Some(input) => {
-                        self.session.stage(span(operation.syntax()));
-                        self.setup.push((input, operation));
-                    }
-                    None => self.session.leave_out(
-                        span(operation.syntax()),
-                        "no event of the query is an entity of the graph this changes",
-                    ),
-                }
+    // unproved(pending #5246)
+    pub(super) fn read_setup(&mut self, parts: &'a Query) {
+        for operation in &parts.setup {
+            if operation.does == Does::Nothing {
+                self.session
+                    .leave_out(operation.at, "`setup` has operations on the graph alone");
+                continue;
             }
-            for statement in section.statements() {
-                self.session.leave_out(
-                    span(statement.syntax()),
-                    "`setup` has operations on the graph alone",
-                );
+            let input = operation
+                .variable
+                .as_ref()
+                .and_then(|name| self.input_named(name))
+                .filter(|i| {
+                    self.inputs
+                        .get(*i)
+                        .is_some_and(|i| i.source == Source::Graph)
+                });
+            match input {
+                Some(input) => {
+                    self.session.stage(operation.at);
+                    self.setup.push((input, operation));
+                }
+                None => self.session.leave_out(
+                    operation.at,
+                    "no event of the query is an entity of the graph this changes",
+                ),
             }
         }
     }
 
     /// The entity graph as an input reads it, after its operations, and the
     /// columns these need of it.
+    // unproved(pending #5246)
     pub(super) fn graph(&self, input: usize, mut columns: Vec<String>, at: ByteSpan) -> Plan {
-        let mine: Vec<&GraphOperation> = self
+        let mine: Vec<&Change> = self
             .setup
             .iter()
             .filter(|(of, _)| *of == input)
-            .map(|(_, operation)| operation)
+            .map(|(_, operation)| *operation)
             .collect();
-        let excluded = |operation: &GraphOperation| match operation {
-            GraphOperation::GraphJoin(join) => exclusion(join),
-            GraphOperation::GraphAppend(_) => None,
+        let excluded = |operation: &Change| match &operation.does {
+            Does::Exclude(Some(join)) => exclusion(join),
+            Does::Exclude(None) | Does::Override | Does::Append | Does::Nothing => None,
         };
         for operation in &mine {
             for (field, _) in excluded(operation).into_iter().flat_map(|(_, keys)| keys) {
@@ -111,7 +96,7 @@ impl Lowering<'_, '_> {
         }
         let mut plan = Plan::reference("graph", columns).at(at, &[]);
         for operation in mine {
-            let place = self.session.place(span(operation.syntax()));
+            let place = self.session.place(operation.at);
             plan = if let Some((table, keys)) = excluded(operation) {
                 let mut names: Vec<String> = keys.iter().map(|(_, c)| c.clone()).collect();
                 names.sort();
@@ -132,12 +117,14 @@ impl Lowering<'_, '_> {
                 );
                 Plan::join(JoinKind::Anti, plan, table, on)
             } else {
-                let name = match operation {
-                    GraphOperation::GraphAppend(_) => "graph_append",
-                    GraphOperation::GraphJoin(_) => "graph_override",
+                // A `graph_exclude` that is not read is named as an override is.
+                let name = if operation.does == Does::Append {
+                    "graph_append"
+                } else {
+                    "graph_override"
                 };
-                let text = operation.syntax().text().to_string();
-                let args = vec![Argument::Of(Term::text(&text).at(place, &[]))];
+                let text = self.session.written(operation.at);
+                let args = vec![Argument::Of(Term::text(text).at(place, &[]))];
                 Plan::boxed(
                     Boxed::new(name, Why::Unsupported, args),
                     vec![plan],

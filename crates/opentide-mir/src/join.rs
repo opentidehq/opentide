@@ -2,9 +2,9 @@
 //! true", "and the unmatched rows of their side" (specs/mir.md, "Plans").
 
 #[cfg(verus_keep_ghost)]
-use crate::held::{all_held, lemma_plan};
+use crate::held::{all_held, lemma_opens, lemma_plan};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::part::plan;
+use opentide_semantics::part::{Part, plan};
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
@@ -33,9 +33,9 @@ use crate::budget::Budget;
 use crate::by_key::how_missing;
 #[cfg(verus_keep_ghost)]
 use crate::family::{agrees, is_here};
-#[cfg(verus_keep_ghost)]
-use crate::given::given_of;
 use crate::given::{Ended, Lacks};
+#[cfg(verus_keep_ghost)]
+use crate::given::{given_by, lemma_open_both};
 #[cfg(verus_keep_ghost)]
 use crate::grouping::{are_rows, ints_of};
 use crate::merging::{both, renamed};
@@ -987,6 +987,7 @@ fn assembled(
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
     requires
+        all_held(*w, plan(plan_of(*p))),
         p is Join,
     ensures
         match r {
@@ -999,11 +1000,15 @@ fn how_sided(w: &Here<'_>, p: &Plan) -> Result<(MissingKey, ListKey), Ended> {
     let Plan::Join { missing, list, .. } = p else {
         return Err(Ended::Lacks(Lacks::Module));
     };
+    proof! {
+        lemma_opens(*w, Part::Plan(plan_of(*p)), Seq::empty());
+        broadcast use lemma_open_both;
+    }
     let missing = how_missing(w, missing)?;
     let list: ListKey = word(w.env, list)?;
     proof! {
         reveal(sides_by);
-        assert forall|f: World| #[trigger] suits(*w, f) implies extends(f.env, given_of(*w.env)) by {}
+        assert forall|f: World| #[trigger] suits(*w, f) implies extends(f.env, given_by(*w.env)) by {}
     }
     Ok((missing, list))
 }
@@ -1035,6 +1040,10 @@ fn join_made(
     else {
         return Err(Ended::Lacks(Lacks::Module));
     };
+    proof! {
+        lemma_opens(*w, Part::Plan(plan_of(*p)), Seq::empty());
+        broadcast use lemma_open_both;
+    }
     let how = how_sided(w, p)?;
     let clash: Clash = word(w.env, clash)?;
     let one = keys_of_side(w, p, how, true, left, at);
@@ -1049,7 +1058,7 @@ fn join_made(
             a,
             each(x.len(), of_side(*p, true, x)(f, s.part(9).part(0))),
         ) && agrees(*w, b, each(y.len(), of_side(*p, false, y)(f, s.part(9).part(1))))
-            && extends(f.env, given_of(*w.env)) by {
+            && extends(f.env, given_by(*w.env)) by {
             assert(is_here(*w, at, f, s.part(9).part(0)));
             assert(is_here(*w, at, f, s.part(9).part(1)));
         }

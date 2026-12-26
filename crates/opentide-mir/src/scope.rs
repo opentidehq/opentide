@@ -17,8 +17,8 @@ use crate::budget::Budget;
 use crate::columns::find;
 use crate::compared::same_text;
 #[cfg(verus_keep_ghost)]
-use crate::given::given_of;
-use crate::given::{Environment, Row};
+use crate::given::given_by;
+use crate::given::{Given, Row};
 use crate::module::Module;
 use crate::read::characters;
 use crate::source::Seen;
@@ -85,7 +85,7 @@ pub(crate) struct Here<'a> {
     /// The module.
     pub(crate) module: &'a Module,
     /// The environment.
-    pub(crate) env: &'a Environment,
+    pub(crate) env: &'a Given<'a>,
     /// The run's times.
     pub(crate) times: Times,
     /// The events the run sees.
@@ -148,7 +148,7 @@ pub open(crate) spec fn times_are(of: Times, run: formal::Run) -> bool {
 /// answer that is known here.
 pub open(crate) spec fn suits(w: Here, f: World) -> bool {
     &&& f.module == module_of(*w.module)
-    &&& extends(f.env, given_of(*w.env))
+    &&& extends(f.env, given_by(*w.env))
     &&& times_are(w.times, f.run)
     &&& f.run.events == seen_of(w.events@)
     &&& f.run.edges == w.edges
@@ -162,7 +162,7 @@ pub(crate) proof fn lemma_some_world(w: Here) -> (f: World)
 {
     World {
         module: module_of(*w.module),
-        env: crate::given::lemma_some_env(*w.env),
+        env: crate::given::lemma_some_env(*w.env.env),
         run: formal::Run {
             id: arbitrary(),
             now: w.times.now as int,
