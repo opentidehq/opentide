@@ -464,7 +464,7 @@ proof fn lemma_present_of(of: Seq<Value>, p: spec_fn(Value) -> bool)
 }
 
 /// Where each is there, those that are there are all.
-proof fn lemma_present_all(of: Seq<Value>)
+pub proof fn lemma_present_all(of: Seq<Value>)
     requires
         forall|i: int| 0 <= i < of.len() ==> !((#[trigger] of[i]) is Missing),
     ensures
