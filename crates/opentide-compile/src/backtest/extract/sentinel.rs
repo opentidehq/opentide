@@ -15,17 +15,29 @@
 //! ([`opentide_core::duration::SENTINEL`]). A value outside Sentinel's 5 minute
 //! to 14 day bounds, or a lookback shorter than the frequency, is `validate`'s
 //! to report: here the schedule is returned as written.
+//!
+//! Proved with Verus (#5252): [`level`] gives the alert level that
+//! `meaning::says` reads in the block, and refuses only what `meaning::refused`
+//! names. [`read`] adds what only a plan prints.
 
 use std::time::Duration;
 
 use opentide_core::duration::{Iso8601Error, SENTINEL};
+#[cfg(verus_keep_ghost)]
+use opentide_core::duration::{iso_from, iso8601_spec, run_from};
 use opentide_lower::alert::{
-    Alert, Cap as Most, Count, Schedule as Timing, Setting, Stops, Suppression as Quiet,
-    Unit as Of, When,
+    Cap as Most, Count, Setting, Stops, Suppression as Quiet, Unit as Of, When,
 };
+use opentide_lower::form::From as Who;
 use opentide_lower::words::{MissingKey, PastCap, TriggerOp};
+use vstd::prelude::*;
 
-use super::{Extracted, Read, Unsupported};
+#[cfg(verus_keep_ghost)]
+use opentide_core::json::{at, text_of, under};
+#[cfg(verus_keep_ghost)]
+use opentide_spec::std_specs::{nanos, trimmed};
+
+use super::{Extracted, Read, Unsupported, plain_alert, plain_schedule};
 use crate::Json;
 use crate::backtest::level::Level;
 use crate::backtest::schedule::Clock;
@@ -35,66 +47,33 @@ use crate::backtest::{
     schedule::Schedule,
 };
 
+pub mod meaning;
+
 /// The delay Sentinel puts between a scheduled run and the data it reads
 /// (RFC 0023 A.1; unverified).
+#[verus_spec(ensures nanos(SCHEDULED_DELAY) == 300_000_000_000)]
 const SCHEDULED_DELAY: Duration = Duration::from_mins(5);
 /// An NRT rule runs every minute, over the last minute.
+#[verus_spec(ensures nanos(NRT_EVERY) == 60_000_000_000)]
 const NRT_EVERY: Duration = Duration::from_mins(1);
 /// How late an NRT rule's run reads (A.1).
+#[verus_spec(ensures nanos(NRT_DELAY) == 120_000_000_000)]
 const NRT_DELAY: Duration = Duration::from_mins(2);
 /// Alerts one scheduled run raises, `AlertPerResult` (A.1; unverified).
+#[verus_verify]
 const RESULT_CAP: u32 = 150;
 /// Alerts one NRT run raises, `AlertPerResult` (A.1; unverified).
+#[verus_verify]
 const NRT_RESULT_CAP: u32 = 30;
 
 /// The schedule and alert model of `block`, a Microsoft Sentinel rule's block as
 /// `modifiers::rule_for_tenant` returns it for a tenant, with that tenant's
 /// `setup` (not read: Sentinel's schedule is the block's).
 pub(super) fn read(block: &Json, tenant_setup: &Json) -> Result<Read, Unsupported> {
-    let _ = tenant_setup;
-    let scheduling = block.get("scheduling");
-    let nrt = scheduling
-        .and_then(|scheduling| scheduling.get("nrt"))
-        .and_then(Json::as_bool)
-        == Some(true);
-
-    let (every, lookback, delay, clock) = if nrt {
-        let minute = Setting::engine(NRT_EVERY);
-        (minute.clone(), minute, NRT_DELAY, Clock::Ingest)
-    } else {
-        let every = required_duration(scheduling, "frequency")?;
-        let lookback = required_duration(scheduling, "lookback")?;
-        (
-            Setting::rule(every),
-            Setting::rule(lookback),
-            SCHEDULED_DELAY,
-            Clock::Event,
-        )
-    };
-    let mut timing = Timing::new(When::Every(every), Some(lookback));
-    timing.delay = Some(Setting::engine(delay));
-
-    let unit = match grouping_event(block)? {
-        "SingleAlert" => Of::Run,
-        "AlertPerResult" => Of::Row,
-        other => {
-            return Err(Unsupported::Kind(format!(
-                "grouping.event {other:?} is neither SingleAlert nor AlertPerResult"
-            )));
-        }
-    };
-    // The last of the alerts a run may raise is the summary, which a module
-    // does not count.
-    let cap = (unit == Of::Row).then_some(if nrt { NRT_RESULT_CAP } else { RESULT_CAP });
-    let mut alert = Alert::new(timing, unit);
-    alert.cap = cap.map(|n| Most {
-        n: Setting::engine(n - 1),
-        past: PastCap::All,
-    });
-    // NRT rules have no threshold: the block's `trigger` is ignored.
-    alert.trigger = if nrt { None } else { trigger(block)? };
-    alert.suppression = suppression(block)?;
-    let level = Level::new(alert, clock);
+    let level = level(block, tenant_setup)?;
+    let nrt = near_real_time(block);
+    let cap =
+        (level.alert.unit == Of::Row).then_some(if nrt { NRT_RESULT_CAP } else { RESULT_CAP });
 
     let mut unverified = Vec::new();
     if !nrt {
@@ -127,22 +106,122 @@ pub(super) fn read(block: &Json, tenant_setup: &Json) -> Result<Read, Unsupporte
     })
 }
 
+/// The alert level of `block`.
+#[verus_spec(r =>
+    ensures
+        r matches Ok(level) ==> meaning::says(*block, level),
+        r is Err ==> meaning::refused(*block),
+)]
+pub(super) fn level(block: &Json, tenant_setup: &Json) -> Result<Level, Unsupported> {
+    let _ = tenant_setup;
+    let nrt = near_real_time(block);
+    let (every, lookback, delay, clock) = if nrt {
+        (
+            Setting::Is(NRT_EVERY, Who::Engine),
+            Setting::Is(NRT_EVERY, Who::Engine),
+            NRT_DELAY,
+            Clock::Ingest,
+        )
+    } else {
+        let every = required_duration(block, "frequency")?;
+        let lookback = required_duration(block, "lookback")?;
+        (
+            Setting::Is(every, Who::Rule),
+            Setting::Is(lookback, Who::Rule),
+            SCHEDULED_DELAY,
+            Clock::Event,
+        )
+    };
+    let mut timing = plain_schedule(When::Every(every), Some(lookback));
+    timing.delay = Some(Setting::Is(delay, Who::Engine));
+
+    let event = grouping_event(block)?;
+    let unit = if event == "SingleAlert" {
+        Of::Run
+    } else if event == "AlertPerResult" {
+        Of::Row
+    } else {
+        return Err(Unsupported::Kind(format!(
+            "grouping.event {event:?} is neither SingleAlert nor AlertPerResult"
+        )));
+    };
+    // The last of the alerts a run may raise is the summary, which a module
+    // does not count.
+    let cap = match unit {
+        Of::Row => Some(Most {
+            n: Setting::Is(
+                if nrt { NRT_RESULT_CAP } else { RESULT_CAP } - 1,
+                Who::Engine,
+            ),
+            past: PastCap::All,
+        }),
+        _ => None,
+    };
+    let mut alert = plain_alert(timing, unit);
+    alert.cap = cap;
+    // NRT rules have no threshold: the block's `trigger` is ignored.
+    alert.trigger = if nrt { None } else { trigger(block)? };
+    alert.suppression = suppression(block)?;
+    Ok(Level::new(alert, clock))
+}
+
+/// Whether the block is a near-real-time rule's: `scheduling.nrt` is true.
+#[verus_spec(r => ensures r == meaning::near_real_time(*block))]
+fn near_real_time(block: &Json) -> bool {
+    match block.get("scheduling") {
+        Some(scheduling) => match scheduling.get("nrt") {
+            Some(nrt) => nrt.is_true(),
+            None => false,
+        },
+        None => false,
+    }
+}
+
 /// A `scheduling` duration the block must state, as a `Duration`.
-fn required_duration(scheduling: Option<&Json>, key: &str) -> Result<Duration, Unsupported> {
-    let text = scheduling
-        .and_then(|scheduling| scheduling.get(key))
-        .and_then(Json::as_str)
-        .map(str::trim)
-        .filter(|text| !text.is_empty())
-        .ok_or_else(|| {
-            Unsupported::Kind(format!(
-                "scheduling.{key} is required unless scheduling.nrt is true"
-            ))
-        })?;
+#[verus_spec(r =>
+    ensures
+        match r {
+            Ok(length) => meaning::written(under(at(*block, "scheduling"@), key@)) matches Some(s)
+                && nanos(length) == s * 1_000_000_000,
+            Err(_) => meaning::written(under(at(*block, "scheduling"@), key@)) is None,
+        },
+)]
+fn required_duration(block: &Json, key: &str) -> Result<Duration, Unsupported> {
+    let value = match block.get("scheduling") {
+        Some(scheduling) => scheduling.get(key),
+        None => None,
+    };
+    let text = match value {
+        Some(value) => value.as_str(),
+        None => None,
+    };
+    let text = match text {
+        Some(text) => text.trim(),
+        None => "",
+    };
+    proof! { reveal_strlit(""); }
+    if text.is_empty() {
+        proof! {
+            lemma_nothing_is_no_duration();
+            if let Some(written) = text_of(under(at(*block, "scheduling"@), key@)) {
+                assert(trimmed(written) =~= Seq::<char>::empty());
+            }
+        }
+        return Err(Unsupported::Kind(format!(
+            "scheduling.{key} is required unless scheduling.nrt is true"
+        )));
+    }
     duration(text, &format!("scheduling.{key}"))
 }
 
 /// `text`, a Sentinel duration, read as `path`'s value.
+#[verus_spec(r =>
+    ensures
+        match r {
+            Ok(length) => iso8601_of(text@) matches Ok(s) && nanos(length) == s * 1_000_000_000,
+            Err(_) => iso8601_of(text@) is Err,
+        },
+)]
 fn duration(text: &str, path: &str) -> Result<Duration, Unsupported> {
     match SENTINEL.seconds(text) {
         Ok(seconds) => Ok(Duration::from_secs(seconds)),
@@ -156,63 +235,142 @@ fn duration(text: &str, path: &str) -> Result<Duration, Unsupported> {
 }
 
 /// `grouping.event`, which deploy requires.
+#[verus_spec(r =>
+    ensures
+        match r {
+            Ok(event) => text_of(under(at(*block, "grouping"@), "event"@)) == Some(event@),
+            Err(_) => text_of(under(at(*block, "grouping"@), "event"@)) is None,
+        },
+)]
 fn grouping_event(block: &Json) -> Result<&str, Unsupported> {
-    block
-        .get("grouping")
-        .and_then(|grouping| grouping.get("event"))
-        .and_then(Json::as_str)
-        .ok_or_else(|| Unsupported::Kind("grouping.event is required".to_owned()))
+    let event = match block.get("grouping") {
+        Some(grouping) => grouping.get("event"),
+        None => None,
+    };
+    let event = match event {
+        Some(event) => event.as_str(),
+        None => None,
+    };
+    match event {
+        Some(event) => Ok(event),
+        None => Err(Unsupported::Kind("grouping.event is required".to_owned())),
+    }
 }
 
 /// `trigger.operator` and `threshold`, when the block has a `trigger`.
+#[verus_spec(r =>
+    requires
+        !meaning::near_real_time(*block),
+    ensures
+        match r {
+            Ok(None) => meaning::trigger(*block) == Some(None::<(TriggerOp, int)>),
+            Ok(Some((op, count))) => meaning::trigger(*block) matches Some(Some((said, n))) && op
+                == said && count == Setting::Is(Count(n as u64), Who::Rule),
+            Err(_) => meaning::trigger(*block) is None,
+        },
+)]
 fn trigger(block: &Json) -> Result<Option<(TriggerOp, Setting<Count>)>, Unsupported> {
-    let Some(trigger) = block.get("trigger").filter(|trigger| !trigger.is_null()) else {
-        return Ok(None);
+    let trigger = match block.get("trigger") {
+        Some(trigger) if !trigger.is_null() => trigger,
+        _ => return Ok(None),
     };
-    let operator = trigger
-        .get("operator")
-        .and_then(Json::as_str)
-        .ok_or_else(|| Unsupported::Kind("trigger.operator is required".to_owned()))?;
-    let comparator = match operator {
-        "GreaterThan" => TriggerOp::Gt,
-        "LessThan" => TriggerOp::Lt,
-        "Equal" => TriggerOp::Eq,
-        "NotEqual" => TriggerOp::Ne,
-        other => {
-            return Err(Unsupported::Kind(format!(
-                "trigger.operator {other:?} is not GreaterThan, LessThan, Equal or NotEqual"
-            )));
-        }
+    let operator = match trigger.get("operator") {
+        Some(operator) => operator.as_str(),
+        None => None,
     };
-    let threshold = trigger
-        .get("threshold")
-        .and_then(Json::as_i64)
-        .ok_or_else(|| Unsupported::Kind("trigger.threshold is required".to_owned()))?;
-    let threshold = u64::try_from(threshold)
-        .map_err(|_| Unsupported::Kind(format!("trigger.threshold {threshold} is below zero")))?;
-    Ok(Some((comparator, Setting::rule(Count(threshold)))))
+    let Some(operator) = operator else {
+        return Err(Unsupported::Kind("trigger.operator is required".to_owned()));
+    };
+    let comparator = if operator == "GreaterThan" {
+        TriggerOp::Gt
+    } else if operator == "LessThan" {
+        TriggerOp::Lt
+    } else if operator == "Equal" {
+        TriggerOp::Eq
+    } else if operator == "NotEqual" {
+        TriggerOp::Ne
+    } else {
+        return Err(Unsupported::Kind(format!(
+            "trigger.operator {operator:?} is not GreaterThan, LessThan, Equal or NotEqual"
+        )));
+    };
+    let threshold = match trigger.get("threshold") {
+        Some(threshold) => threshold.as_i64(),
+        None => None,
+    };
+    let Some(threshold) = threshold else {
+        return Err(Unsupported::Kind(
+            "trigger.threshold is required".to_owned(),
+        ));
+    };
+    let Ok(threshold) = u64::try_from(threshold) else {
+        return Err(Unsupported::Kind(format!(
+            "trigger.threshold {threshold} is below zero"
+        )));
+    };
+    Ok(Some((comparator, Setting::Is(Count(threshold), Who::Rule))))
 }
 
 /// `alert.suppression`: a duration suppresses the whole rule for it after an
 /// alert; `false` (the default) does not. `true` fails deploy.
+#[verus_spec(r =>
+    ensures
+        match r {
+            Ok(None) => meaning::suppression(*block) == Some(None::<u64>),
+            Ok(Some(quiet)) => meaning::suppression(*block) matches Some(Some(lasts))
+                && meaning::is_time(quiet.lasts, lasts, Who::Rule) && quiet.by@.len() == 0
+                && quiet.stops == Stops::Alert,
+            Err(_) => meaning::suppression(*block) is None,
+        },
+)]
 fn suppression(block: &Json) -> Result<Option<Quiet>, Unsupported> {
-    match block
-        .get("alert")
-        .and_then(|alert| alert.get("suppression"))
-    {
+    let value = match block.get("alert") {
+        Some(alert) => alert.get("suppression"),
+        None => None,
+    };
+    match value {
         None | Some(Json::Null | Json::Bool(false)) => Ok(None),
         Some(Json::Str(text)) => Ok(Some(Quiet {
-            lasts: Setting::rule(duration(text.trim(), "alert.suppression")?),
+            lasts: Setting::Is(
+                duration(text.as_str().trim(), "alert.suppression")?,
+                Who::Rule,
+            ),
             by: Vec::new(),
             missing_key: Ok(MissingKey::Same),
             stops: Stops::Alert,
         })),
-        Some(other) => Err(Unsupported::Kind(format!(
-            "alert.suppression {} is neither a duration nor false",
-            other.to_compact()
-        ))),
+        Some(other) => Err(not_a_suppression(other)),
     }
 }
+
+/// Why `value` is no `alert.suppression`.
+// unproved(no-promise): the wording of a message; `to_compact` writes the value.
+#[verus_verify(external_body)]
+fn not_a_suppression(value: &Json) -> Unsupported {
+    Unsupported::Kind(format!(
+        "alert.suppression {} is neither a duration nor false",
+        value.to_compact()
+    ))
+}
+
+// Ghost only, erased from a normal build.
+verus! {
+
+/// What the grammar reads of a text given without blanks: `SENTINEL`'s.
+spec fn iso8601_of(text: Seq<char>) -> Result<u64, Iso8601Error> {
+    iso8601_spec(true, true, true, 86_399_999_999_999, text)
+}
+
+/// An empty text is no duration.
+proof fn lemma_nothing_is_no_duration()
+    ensures
+        iso8601_of(Seq::empty()) is Err,
+{
+    reveal_with_fuel(run_from, 2);
+    reveal_with_fuel(iso_from, 2);
+}
+
+} // verus!
 
 /// The tables the query reads, where it parses.
 fn source_note(block: &Json) -> Option<String> {

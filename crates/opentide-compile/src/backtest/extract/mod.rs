@@ -19,7 +19,7 @@ pub use super::level::Level;
 use super::schedule::Clock;
 use super::schedule::Schedule;
 use crate::Json;
-use opentide_lower::alert::{Alert, Schedule as Timing, Unit as Of, When};
+use opentide_lower::alert::{Alert, Schedule as Timing, Setting, Unit as Of, When};
 use opentide_lower::form::Unknown;
 
 mod bitdefender;
@@ -126,6 +126,75 @@ pub enum Unsupported {
     Kind(String),
 }
 
+// Why a part is not filled in, opaque to the proofs: no platform's file that is
+// proved gives one. Ghost only, erased from a normal build.
+#[cfg(verus_keep_ghost)]
+verus! {
+
+/// [`NotModelled`].
+#[verifier::external_type_specification]
+#[verifier::external_body]
+#[expect(dead_code, reason = "the proxy only names the type to the verifier")]
+pub struct ExNotModelled(NotModelled);
+
+} // verus!
+
+/// A schedule with nothing but when it runs and how far back a run reads.
+/// `opentide_lower`'s constructor is not one that a proof can call.
+#[verus_spec(r =>
+    ensures
+        r.when == when,
+        r.lookback == lookback,
+        r.delay is None,
+        r.snap is None,
+        r.edges is None,
+        r.reruns@.len() == 0,
+        r.begins is None,
+        r.ends is None,
+)]
+fn plain_schedule(when: When, lookback: Option<Setting<Duration>>) -> Timing {
+    Timing {
+        when,
+        lookback,
+        delay: None,
+        snap: None,
+        edges: None,
+        reruns: Vec::new(),
+        begins: None,
+        ends: None,
+    }
+}
+
+/// An alert level with nothing but its schedule and what one alert is of, as
+/// [`plain_schedule`].
+#[verus_spec(r =>
+    ensures
+        r.schedule == schedule,
+        r.unit == unit,
+        r.active@.len() == 0,
+        r.trigger is None,
+        r.cap is None,
+        r.dedup is None,
+        r.consumes is None,
+        r.suppression is None,
+        r.guardrails@.len() == 0,
+        r.payload@.len() == 0,
+)]
+fn plain_alert(schedule: Timing, unit: Of) -> Alert {
+    Alert {
+        schedule,
+        active: Vec::new(),
+        unit,
+        trigger: None,
+        cap: None,
+        dedup: None,
+        consumes: None,
+        suppression: None,
+        guardrails: Vec::new(),
+        payload: Vec::new(),
+    }
+}
+
 /// The longest span, in seconds, a block's duration may name: the longest
 /// Graylog accepts (`MAX_DURATION_SECONDS`, whose milliseconds fit an `i64`),
 /// which is far past any vendor's own maximum. Past it deploy refuses the rule,
@@ -226,7 +295,7 @@ fn outside() -> Unsupported {
 /// matches.
 fn on_the_agent() -> Level {
     Level::new(
-        Alert::new(Timing::new(When::Stream, None), Of::Event),
+        plain_alert(plain_schedule(When::Stream, None), Of::Event),
         Clock::Event,
     )
 }
