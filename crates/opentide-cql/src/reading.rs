@@ -7,7 +7,12 @@
 //! Verus: out of scope (rule 4): it reads `rowan` trees
 
 use opentide_core::ByteSpan;
+use opentide_parse::ast::AstNode;
 use vstd::prelude::*;
+
+use crate::ast;
+use crate::catalog::{Catalog, Function};
+use crate::{SyntaxKind, SyntaxNode};
 
 /// How many stages, filters and expressions may be in each other. What is deeper is `Deep`, so
 /// that a reader of the parts may call itself for each one.
@@ -359,4 +364,888 @@ pub struct Call {
     pub stray: bool,
     /// Whether a `!` stands before it.
     pub negated: bool,
+}
+
+impl Sign {
+    /// As the query writes it, `like` in lower case.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Eq => "=",
+            Self::Ne => "!=",
+            Self::Like => "like",
+            Self::Lt => "<",
+            Self::Le => "<=",
+            Self::Gt => ">",
+            Self::Ge => ">=",
+        }
+    }
+
+    fn of(written: &str) -> Option<Self> {
+        [
+            Self::Eq,
+            Self::Ne,
+            Self::Like,
+            Self::Lt,
+            Self::Le,
+            Self::Gt,
+            Self::Ge,
+        ]
+        .into_iter()
+        .find(|sign| sign.as_str().eq_ignore_ascii_case(written))
+    }
+}
+
+impl Operator {
+    /// As the query writes it.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Eq => "==",
+            Self::Ne => "!=",
+            Self::Lt => "<",
+            Self::Le => "<=",
+            Self::Gt => ">",
+            Self::Ge => ">=",
+            Self::Link => "<=>",
+            Self::Add => "+",
+            Self::Subtract => "-",
+            Self::Multiply => "*",
+            Self::Divide => "/",
+            Self::Modulo => "%",
+        }
+    }
+
+    fn of(written: &str) -> Option<Self> {
+        [
+            Self::Eq,
+            Self::Ne,
+            Self::Lt,
+            Self::Le,
+            Self::Gt,
+            Self::Ge,
+            Self::Link,
+            Self::Add,
+            Self::Subtract,
+            Self::Multiply,
+            Self::Divide,
+            Self::Modulo,
+        ]
+        .into_iter()
+        .find(|operator| operator.as_str() == written)
+    }
+}
+
+impl Expr {
+    /// The text of a literal or a bare name.
+    #[must_use]
+    pub fn literal(&self) -> Option<String> {
+        match &self.is {
+            Kind::Text(of)
+            | Kind::Number(of)
+            | Kind::Bool(_, of)
+            | Kind::Name(of)
+            | Kind::Signed(of) => Some(of.clone()),
+            _ => None,
+        }
+    }
+}
+
+impl Arg {
+    /// An expression as a value.
+    #[must_use]
+    pub fn of(expr: Expr) -> Self {
+        Self {
+            at: expr.at,
+            is: Given::Expr(expr),
+        }
+    }
+
+    /// The expression it is, where it is one.
+    #[must_use]
+    pub fn expr(&self) -> Option<&Expr> {
+        match &self.is {
+            Given::Expr(expr) => Some(expr),
+            _ => None,
+        }
+    }
+
+    /// The text of a literal or a bare name.
+    #[must_use]
+    pub fn literal(&self) -> Option<String> {
+        match &self.is {
+            Given::Expr(expr) => expr.literal(),
+            Given::Word(_, word) => Some(word.clone()),
+            Given::With(..) | Given::Assign(_) => None,
+        }
+    }
+
+    /// The elements of an array, or the value itself.
+    #[must_use]
+    pub fn elements(&self) -> Vec<Arg> {
+        match self.expr().map(|expr| &expr.is) {
+            Some(Kind::Array(elements)) => elements.clone(),
+            _ => vec![self.clone()],
+        }
+    }
+}
+
+impl Call {
+    /// A function named without its parentheses, as `function=count` is.
+    #[must_use]
+    pub fn bare(name: &str, at: ByteSpan) -> Self {
+        let function = Catalog::cached().function(name);
+        Self {
+            at,
+            name: function.map_or_else(|| name.to_owned(), |f| f.name.clone()),
+            known: function.is_some(),
+            args: Vec::new(),
+            stray: false,
+            negated: false,
+        }
+    }
+
+    /// What the catalogue says of the function, where it has it.
+    #[must_use]
+    pub fn function(&self) -> Option<&'static Function> {
+        if self.known {
+            Catalog::cached().function(&self.name)
+        } else {
+            None
+        }
+    }
+
+    /// An argument without a name.
+    pub fn unnamed(&mut self, value: Arg) {
+        let parameter = self.function().and_then(Function::unnamed_parameter);
+        self.stray |= parameter.is_none();
+        let name = parameter.map(|p| p.name.clone()).unwrap_or_default();
+        self.args.push((name, value));
+    }
+
+    /// The first value of a parameter.
+    #[must_use]
+    pub fn get(&self, name: &str) -> Option<&Arg> {
+        self.args.iter().find(|(n, _)| n == name).map(|(_, a)| a)
+    }
+
+    /// Every value of a parameter, an array being its elements.
+    #[must_use]
+    pub fn all(&self, name: &str) -> Vec<Arg> {
+        self.args
+            .iter()
+            .filter(|(n, _)| n == name)
+            .flat_map(|(_, a)| a.elements())
+            .collect()
+    }
+
+    /// Whether only these parameters are given, each once.
+    #[must_use]
+    pub fn only(&self, names: &[&str]) -> bool {
+        !self.stray
+            && self.args.iter().enumerate().all(|(i, (name, _))| {
+                names.contains(&name.as_str()) && !self.args[..i].iter().any(|(n, _)| n == name)
+            })
+    }
+
+    /// The literal given to a parameter; `None` also where it is not one.
+    #[must_use]
+    pub fn literal(&self, name: &str) -> Option<String> {
+        self.get(name).and_then(Arg::literal)
+    }
+
+    /// A `true` or `false` parameter; `None` where something else is written.
+    #[must_use]
+    pub fn flag(&self, name: &str, default: bool) -> Option<bool> {
+        match self.get(name) {
+            None => Some(default),
+            Some(a) => match a.literal()?.to_ascii_lowercase().as_str() {
+                "true" => Some(true),
+                "false" => Some(false),
+                _ => None,
+            },
+        }
+    }
+
+    /// The column the result goes to: `as`, or the catalogue's default.
+    #[must_use]
+    pub fn output(&self) -> Option<String> {
+        if self.get("as").is_some() {
+            return self.literal("as").filter(|name| !name.is_empty());
+        }
+        let function = self.function()?;
+        function
+            .parameters
+            .iter()
+            .find(|p| p.name == "as")
+            .and_then(|p| p.default.clone())
+    }
+}
+
+/// Where a node is, without the space and comments around it.
+#[must_use]
+pub fn span(node: &SyntaxNode) -> ByteSpan {
+    let range = node.text_range();
+    let mut first = node.first_token();
+    while let Some(token) = first.as_ref().filter(|t| is_trivia(t.kind())) {
+        first = token.next_token();
+    }
+    let mut last = node.last_token();
+    while let Some(token) = last.as_ref().filter(|t| is_trivia(t.kind())) {
+        last = token.prev_token();
+    }
+    match (first, last) {
+        (Some(first), Some(last))
+            if first.text_range().start() < last.text_range().end()
+                && range.contains_range(first.text_range())
+                && range.contains_range(last.text_range()) =>
+        {
+            ByteSpan::new(
+                usize::from(first.text_range().start()),
+                usize::from(last.text_range().end()),
+            )
+        }
+        _ => ByteSpan::new(usize::from(range.start()), usize::from(range.end())),
+    }
+}
+
+fn is_trivia(kind: SyntaxKind) -> bool {
+    matches!(
+        kind,
+        SyntaxKind::WHITESPACE | SyntaxKind::LINE_COMMENT | SyntaxKind::BLOCK_COMMENT
+    )
+}
+
+/// The text of a node without the space and comments around it.
+#[must_use]
+pub fn text<'q>(query: &'q str, node: &SyntaxNode) -> &'q str {
+    let at = span(node);
+    query.get(at.start..at.end).unwrap_or_default()
+}
+
+/// A quoted string's value: `\"`, `\\`, `\n`, `\t`, `\uXXXX`, `\xHH` and a
+/// backslash at the end of a line are read; any other backslash stays with what
+/// follows it, which a regular expression needs. A text without quotes stays.
+#[must_use]
+pub fn unquote(of: &str) -> String {
+    let Some(inner) = of.strip_prefix('"').and_then(|s| s.strip_suffix('"')) else {
+        return of.to_owned();
+    };
+    let mut out = String::with_capacity(inner.len());
+    let mut chars = inner.chars();
+    while let Some(c) = chars.next() {
+        if c != '\\' {
+            out.push(c);
+            continue;
+        }
+        match chars.next() {
+            Some('"') => out.push('"'),
+            Some('\\') => out.push('\\'),
+            Some('n') => out.push('\n'),
+            Some('t') => out.push('\t'),
+            Some(kind @ ('u' | 'x')) => {
+                let width = if kind == 'u' { 4 } else { 2 };
+                let digits: String = chars.clone().take(width).collect();
+                let read = (digits.len() == width)
+                    .then(|| u32::from_str_radix(&digits, 16).ok())
+                    .flatten()
+                    .and_then(char::from_u32);
+                if let Some(read) = read {
+                    out.push(read);
+                    chars.by_ref().take(width).for_each(drop);
+                } else {
+                    out.push('\\');
+                    out.push(kind);
+                }
+            }
+            Some('\n' | '\r') => {}
+            Some(other) => {
+                out.push('\\');
+                out.push(other);
+            }
+            None => out.push('\\'),
+        }
+    }
+    out
+}
+
+/// The name a field is written with.
+#[must_use]
+pub fn field_name(query: &str, node: &SyntaxNode) -> String {
+    unquote(text(query, node))
+}
+
+/// Whether a text reads as a number: a sign, digits with a point at most, and
+/// an exponent.
+#[must_use]
+pub fn is_number(of: &str) -> bool {
+    let rest = of.strip_prefix(['+', '-']).unwrap_or(of);
+    let (mantissa, exponent) = match rest.split_once(['e', 'E']) {
+        Some((m, e)) => (m, Some(e.strip_prefix(['+', '-']).unwrap_or(e))),
+        None => (rest, None),
+    };
+    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    let whole = match mantissa.split_once('.') {
+        Some((a, b)) => digits(a) && digits(b),
+        None => digits(mantissa),
+    };
+    whole && exponent.is_none_or(digits)
+}
+
+/// A filter without the parentheses around it.
+#[must_use]
+pub fn unparen(mut filter: ast::Filter) -> ast::Filter {
+    while let ast::Filter::ParenthesizedFilter(around) = &filter {
+        let Some(inner) = around.filter() else { break };
+        filter = inner;
+    }
+    filter
+}
+
+/// The parts of a chain of one connective, whatever its parentheses.
+#[must_use]
+pub fn flatten(chain: &ast::Filter) -> Vec<ast::Filter> {
+    let same = chain.syntax().kind();
+    let mut out = Vec::new();
+    let mut todo = vec![chain.clone()];
+    while let Some(next) = todo.pop() {
+        let next = unparen(next);
+        let children: Option<Vec<ast::Filter>> = match &next {
+            ast::Filter::AndFilter(and) if same == SyntaxKind::AND_FILTER => {
+                Some(and.filters().collect())
+            }
+            ast::Filter::OrFilter(or) if same == SyntaxKind::OR_FILTER => {
+                Some(or.filters().collect())
+            }
+            _ => None,
+        };
+        match children {
+            Some(children) => todo.extend(children.into_iter().rev()),
+            None => out.push(next),
+        }
+    }
+    out
+}
+
+/// The stages of a query; `None` where it does not parse or has no pipeline.
+#[must_use]
+pub fn read(text: &str) -> Option<Pipeline> {
+    let (tree, parse) = crate::parser::parse(text);
+    if !parse.errors.is_empty() {
+        return None;
+    }
+    pipeline(text, &tree)
+}
+
+/// The stages of a text that is parsed already: `tree` is the root of the
+/// parse of `text`, which has no error.
+#[must_use]
+pub fn pipeline(text: &str, tree: &SyntaxNode) -> Option<Pipeline> {
+    let of = ast::SourceFile::cast(tree.clone())?.pipeline()?;
+    Some(Reader { text, depth: 0 }.pipeline(&of))
+}
+
+/// The name of the parameter that an argument of a call gives its value, and
+/// the node of that value. With it, whether the argument fits no parameter.
+fn argued(
+    text_of: &str,
+    function: Option<&Function>,
+    argument: &ast::CallArgument,
+) -> (Option<(String, SyntaxNode)>, bool) {
+    match argument {
+        ast::CallArgument::Argument(one) => {
+            let Some(value) = one.value() else {
+                return (None, false);
+            };
+            let parameter = function.and_then(Function::unnamed_parameter);
+            let name = parameter.map(|p| p.name.clone()).unwrap_or_default();
+            (Some((name, value.syntax().clone())), parameter.is_none())
+        }
+        ast::CallArgument::NamedArgument(one) => {
+            let name = one
+                .name()
+                .map(|n| unquote(text(text_of, n.syntax())))
+                .unwrap_or_default();
+            // `table` is another name of `file`, for a table the query
+            // defines.
+            let name = if name == "table" { "file" } else { &name };
+            let parameter = function.and_then(|f| {
+                f.parameters
+                    .iter()
+                    .find(|p| p.answers_to(name))
+                    .map(|p| p.name.clone())
+            });
+            let stray = parameter.is_none();
+            let name = parameter.unwrap_or_else(|| name.to_owned());
+            let value = one.value().map(|v| (name, v.syntax().clone()));
+            (value, stray)
+        }
+    }
+}
+
+/// Whether a call is `wildcard()` without a `field`.
+fn wildcard_of_the_event(text_of: &str, call: &ast::FunctionCall) -> bool {
+    let written = call.name().map_or("", |n| text(text_of, n.syntax()));
+    let Some(function) = Catalog::cached()
+        .function(written)
+        .filter(|f| f.name == "wildcard")
+    else {
+        return false;
+    };
+    !call.arguments().is_some_and(|list| {
+        list.call_arguments().any(|argument| {
+            argued(text_of, Some(function), &argument)
+                .0
+                .is_some_and(|(name, _)| name == "field")
+        })
+    })
+}
+
+/// What is found by walking all of a stage: whether a search that names no
+/// field is in it, and where the saved searches it calls start.
+fn walked(text_of: &str, step: &SyntaxNode) -> (bool, Vec<usize>) {
+    let mut searches = false;
+    let mut calls = Vec::new();
+    for node in step.descendants() {
+        match node.kind() {
+            SyntaxKind::FREE_TEXT => searches = true,
+            SyntaxKind::FUNCTION_CALL => {
+                searches = searches
+                    || ast::FunctionCall::cast(node)
+                        .is_some_and(|c| wildcard_of_the_event(text_of, &c));
+            }
+            SyntaxKind::SAVED_QUERY => calls.push(span(&node).start),
+            _ => {}
+        }
+    }
+    (searches, calls)
+}
+
+/// A text being read, and how many stages, filters and expressions the part
+/// at hand is in.
+struct Reader<'t> {
+    text: &'t str,
+    depth: usize,
+}
+
+// Loops and not iterator adapters below: a debug build has a frame for each
+// adapter, and a deep query has these functions many times on the stack.
+impl Reader<'_> {
+    fn written(&self, node: &SyntaxNode) -> &str {
+        text(self.text, node)
+    }
+
+    fn unquoted(&self, node: &SyntaxNode) -> String {
+        field_name(self.text, node)
+    }
+
+    fn pipeline(&mut self, of: &ast::Pipeline) -> Pipeline {
+        let mut steps = Vec::new();
+        for step in of.steps() {
+            steps.push(self.step(&step));
+        }
+        Pipeline {
+            at: span(of.syntax()),
+            steps,
+        }
+    }
+
+    fn step(&mut self, of: &ast::Step) -> Step {
+        let node = of.syntax();
+        let (searches, calls) = walked(self.text, node);
+        let range = std::ops::Range::<usize>::from(node.text_range());
+        let whole = self.text.get(range).unwrap_or_default();
+        let groups = whole.contains("(?<") || whole.contains("(?P<");
+        let is = if self.depth >= DEEPEST {
+            Stage::Deep
+        } else {
+            self.depth += 1;
+            let is = self.stage(of);
+            self.depth -= 1;
+            is
+        };
+        Step {
+            at: span(node),
+            is,
+            searches,
+            groups,
+            calls,
+        }
+    }
+
+    fn stage(&mut self, of: &ast::Step) -> Stage {
+        match of {
+            ast::Step::Filter(filter) => Stage::Filter(self.filter(filter)),
+            ast::Step::FunctionCall(call) => Stage::Call(self.call(call)),
+            ast::Step::NegatedFunctionCall(negated) => match self.negated(negated) {
+                Called::Not(_, call) => Stage::Not(call),
+                _ => Stage::Broken,
+            },
+            ast::Step::FieldShorthand(of) => match (of.field(), of.function()) {
+                (Some(field), Some(function)) => {
+                    Stage::Into(self.arg(field.syntax()), self.called(&function))
+                }
+                _ => Stage::Broken,
+            },
+            ast::Step::StatsShorthand(of) => {
+                let mut elements = Vec::new();
+                for element in of.array_elements() {
+                    elements.push(self.element(&element));
+                }
+                Stage::Stats(elements)
+            }
+            ast::Step::CaseStatement(of) => {
+                let mut branches = Vec::new();
+                for branch in of.case_branches() {
+                    let pipeline = branch.pipeline();
+                    branches.push(self.body(pipeline.as_ref(), branch.syntax()));
+                }
+                Stage::Case(branches)
+            }
+            ast::Step::MatchStatement(of) => self.matching(of),
+            ast::Step::Assignment(of) => self
+                .assignment(of)
+                .map_or(Stage::Broken, Stage::Assign),
+            ast::Step::SavedQuery(_) => Stage::Saved,
+            ast::Step::LinkConstraint(link) => match (link.left(), link.right()) {
+                (Some(left), Some(right)) => Stage::Link(
+                    self.unquoted(left.syntax()),
+                    self.unquoted(right.syntax()),
+                ),
+                _ => Stage::Broken,
+            },
+        }
+    }
+
+    /// The pipeline of a branch, which a query that parses has; else one of a
+    /// single broken stage.
+    fn body(&mut self, of: Option<&ast::Pipeline>, around: &SyntaxNode) -> Pipeline {
+        if let Some(of) = of {
+            return self.pipeline(of);
+        }
+        let at = span(around);
+        let broken = Step {
+            at,
+            is: Stage::Broken,
+            searches: false,
+            groups: false,
+            calls: Vec::new(),
+        };
+        Pipeline {
+            at,
+            steps: vec![broken],
+        }
+    }
+
+    fn matching(&mut self, of: &ast::MatchStatement) -> Stage {
+        let Some(field) = of.field() else {
+            return Stage::Broken;
+        };
+        let field = self.arg(field.syntax());
+        let mut branches = Vec::new();
+        for branch in of.match_branches() {
+            let guard = branch.guard();
+            let at = span(guard.as_ref().map_or(branch.syntax(), AstNode::syntax));
+            let guard = guard.map_or(Guard::Broken, |guard| self.guard(&guard));
+            let body = branch.body();
+            branches.push(Matched {
+                at,
+                guard,
+                body: self.body(body.as_ref(), branch.syntax()),
+            });
+        }
+        Stage::Match(field, branches)
+    }
+
+    fn guard(&mut self, of: &ast::MatchGuard) -> Guard {
+        match of {
+            ast::MatchGuard::UnquotedPattern(_) | ast::MatchGuard::String(_) => {
+                // A bare `*` is the branch for every value that is left.
+                match self.written(of.syntax()) {
+                    "*" => Guard::Rest,
+                    written => Guard::Pattern(unquote(written)),
+                }
+            }
+            ast::MatchGuard::Boolean(_) => Guard::Rest,
+            ast::MatchGuard::Regex(regex) => Guard::Regex(self.regex(regex)),
+            ast::MatchGuard::FunctionCall(call) => Guard::Call(Called::Plain(self.call(call))),
+            ast::MatchGuard::NegatedFunctionCall(negated) => Guard::Call(self.negated(negated)),
+            ast::MatchGuard::QueryParameter(of) => Guard::Parameter(self.parameter(of)),
+        }
+    }
+
+    fn called(&mut self, of: &ast::CallStep) -> Called {
+        match of {
+            ast::CallStep::FunctionCall(call) => Called::Plain(self.call(call)),
+            ast::CallStep::NegatedFunctionCall(negated) => self.negated(negated),
+        }
+    }
+
+    /// `!f()`.
+    fn negated(&mut self, of: &ast::NegatedFunctionCall) -> Called {
+        let Some(function) = of.function() else {
+            return Called::Broken;
+        };
+        let mut call = self.call(&function);
+        call.negated = true;
+        Called::Not(span(of.syntax()), call)
+    }
+
+    fn call(&mut self, of: &ast::FunctionCall) -> Call {
+        let written = of.name().map_or("", |n| self.written(n.syntax()));
+        let function = Catalog::cached().function(written);
+        let mut call = Call {
+            at: span(of.syntax()),
+            name: function.map_or_else(|| written.to_owned(), |f| f.name.clone()),
+            known: function.is_some(),
+            args: Vec::new(),
+            stray: false,
+            negated: false,
+        };
+        let Some(list) = of.arguments() else {
+            return call;
+        };
+        for argument in list.call_arguments() {
+            let (value, stray) = argued(self.text, function, &argument);
+            call.stray |= stray;
+            if let Some((name, value)) = value {
+                let value = self.arg(&value);
+                call.args.push((name, value));
+            }
+        }
+        call
+    }
+
+    fn element(&mut self, of: &ast::ArrayElement) -> Arg {
+        match of {
+            ast::ArrayElement::AttributedExpr(of) => self.arg(of.syntax()),
+            ast::ArrayElement::Assignment(of) => self.arg(of.syntax()),
+        }
+    }
+
+    /// The node of a value given to a parameter, or of an element.
+    fn arg(&mut self, node: &SyntaxNode) -> Arg {
+        let at = span(node);
+        let broken = || Given::Expr(Expr { at, is: Kind::Broken });
+        let is = if let Some(expr) = ast::Expr::cast(node.clone()) {
+            Given::Expr(self.expr(&expr))
+        } else if node.kind() == SyntaxKind::ARGUMENT_NAME {
+            let written = self.written(node);
+            Given::Word(written.to_owned(), unquote(written))
+        } else if let Some(of) = ast::Assignment::cast(node.clone()) {
+            self.assignment(&of).map_or_else(broken, Given::Assign)
+        } else if let Some(of) = ast::AttributedExpression::cast(node.clone()) {
+            self.with(&of)
+        } else {
+            broken()
+        };
+        Arg { at, is }
+    }
+
+    /// `{ … } include: [a, b]`.
+    fn with(&mut self, of: &ast::AttributedExpression) -> Given {
+        let mut attributes = Vec::new();
+        for attribute in of.expression_attributes() {
+            let name = attribute
+                .name()
+                .map(|n| self.written(n.syntax()).to_owned())
+                .unwrap_or_default();
+            let value = self.part(attribute.value(), attribute.syntax());
+            attributes.push((name, value));
+        }
+        let expr = self.part(of.expression(), of.syntax());
+        Given::With(expr, attributes)
+    }
+
+    /// An expression that another part has, which may lack it.
+    fn part(&mut self, of: Option<ast::Expr>, around: &SyntaxNode) -> Expr {
+        match of {
+            Some(of) => self.expr(&of),
+            None => Expr {
+                at: span(around),
+                is: Kind::Broken,
+            },
+        }
+    }
+
+    fn assignment(&mut self, of: &ast::Assignment) -> Option<Assignment> {
+        let (field, value) = (of.field()?, of.value()?);
+        Some(Assignment {
+            field: Box::new(self.arg(field.syntax())),
+            value: Box::new(self.expr(&value)),
+        })
+    }
+
+    fn filter(&mut self, of: &ast::Filter) -> Filter {
+        let of = unparen(of.clone());
+        let at = span(of.syntax());
+        if self.depth >= DEEPEST {
+            return Filter { at, is: Asks::Deep };
+        }
+        self.depth += 1;
+        let is = self.asks(&of);
+        self.depth -= 1;
+        Filter { at, is }
+    }
+
+    /// What a filter without parentheses asks.
+    fn asks(&mut self, of: &ast::Filter) -> Asks {
+        match of {
+            ast::Filter::AndFilter(_) | ast::Filter::OrFilter(_) => {
+                let mut parts = Vec::new();
+                for part in flatten(of) {
+                    parts.push(self.filter(&part));
+                }
+                if of.syntax().kind() == SyntaxKind::AND_FILTER {
+                    Asks::And(parts)
+                } else {
+                    Asks::Or(parts)
+                }
+            }
+            ast::Filter::NotFilter(not) => match not.operand() {
+                Some(operand) => Asks::Not(Box::new(self.filter(&operand))),
+                None => Asks::Broken,
+            },
+            ast::Filter::ParenthesizedFilter(_) => Asks::Broken,
+            ast::Filter::FieldFilter(of) => self.compared(of),
+            ast::Filter::FreeText(free) => match free.value() {
+                Some(value) => Asks::Free(self.free(&value)),
+                None => Asks::Broken,
+            },
+            ast::Filter::Boolean(of) => Asks::Bool(of.true_token().is_some()),
+        }
+    }
+
+    fn compared(&self, of: &ast::FieldFilter) -> Asks {
+        let (Some(field), Some(operator), Some(value)) = (of.field(), of.operator(), of.value())
+        else {
+            return Asks::Broken;
+        };
+        let Some(sign) = Sign::of(operator.text()) else {
+            return Asks::Broken;
+        };
+        let name = match &field {
+            ast::FilterOperand::Regex(_) | ast::FilterOperand::QueryParameter(_) => None,
+            _ => Some(self.unquoted(field.syntax())),
+        };
+        Asks::Field(Compared {
+            field: name,
+            field_at: span(field.syntax()),
+            sign,
+            value: match &value {
+                ast::FilterOperand::Regex(of) => Operand::Regex(self.regex(of)),
+                ast::FilterOperand::QueryParameter(of) => Operand::Parameter(self.parameter(of)),
+                _ => Operand::Text(self.unquoted(value.syntax())),
+            },
+            value_at: span(value.syntax()),
+        })
+    }
+
+    fn free(&self, of: &ast::FreeTextValue) -> Operand {
+        match of {
+            ast::FreeTextValue::Regex(of) => Operand::Regex(self.regex(of)),
+            ast::FreeTextValue::QueryParameter(of) => Operand::Parameter(self.parameter(of)),
+            _ => Operand::Text(self.unquoted(of.syntax())),
+        }
+    }
+
+    fn regex(&self, of: &ast::Regex) -> Regex {
+        let pattern = of.pattern().map_or("", |p| {
+            let range = std::ops::Range::<usize>::from(p.syntax().text_range());
+            self.text.get(range).unwrap_or_default()
+        });
+        let flags = of.flags().map_or("", |f| self.written(f.syntax()));
+        Regex {
+            pattern: pattern.to_owned(),
+            flags: flags.to_owned(),
+        }
+    }
+
+    fn parameter(&self, of: &ast::QueryParameter) -> Parameter {
+        let value = of.default().and_then(|d| d.value());
+        Parameter {
+            default: value.map(|v| self.unquoted(v.syntax())),
+        }
+    }
+
+    fn expr(&mut self, of: &ast::Expr) -> Expr {
+        let at = span(of.syntax());
+        if self.depth >= DEEPEST {
+            return Expr { at, is: Kind::Deep };
+        }
+        self.depth += 1;
+        let is = self.kind(of);
+        self.depth -= 1;
+        Expr { at, is }
+    }
+
+    fn kind(&mut self, of: &ast::Expr) -> Kind {
+        match of {
+            ast::Expr::String(_) => Kind::Text(self.unquoted(of.syntax())),
+            ast::Expr::Number(_) => Kind::Number(self.written(of.syntax()).to_owned()),
+            ast::Expr::Boolean(_) => {
+                let written = self.written(of.syntax());
+                Kind::Bool(written.eq_ignore_ascii_case("true"), written.to_owned())
+            }
+            ast::Expr::FieldName(_) | ast::Expr::Tag(_) | ast::Expr::UnquotedPattern(_) => {
+                Kind::Name(self.unquoted(of.syntax()))
+            }
+            ast::Expr::ParenthesizedExpression(of) => match of.expression() {
+                Some(inner) => Kind::Paren(Box::new(self.arg(inner.syntax()))),
+                None => Kind::Broken,
+            },
+            ast::Expr::UnaryExpression(of) => self.unary(of),
+            ast::Expr::BinaryExpression(of) => self.binary(of),
+            ast::Expr::FunctionCall(of) => Kind::Call(self.call(of)),
+            ast::Expr::QueryParameter(of) => Kind::Parameter(self.parameter(of)),
+            ast::Expr::Array(of) => {
+                let mut elements = Vec::new();
+                for element in of.array_elements() {
+                    elements.push(self.element(&element));
+                }
+                Kind::Array(elements)
+            }
+            ast::Expr::Subquery(of) => Kind::Subquery(self.subquery(Some(of))),
+            ast::Expr::NamedSubquery(of) => match of.name() {
+                Some(name) => {
+                    let name = self.written(name.syntax()).to_owned();
+                    Kind::Named(name, self.subquery(of.query().as_ref()))
+                }
+                None => Kind::Broken,
+            },
+        }
+    }
+
+    fn subquery(&mut self, of: Option<&ast::Subquery>) -> Option<Pipeline> {
+        let pipeline = of?.pipeline()?;
+        Some(self.pipeline(&pipeline))
+    }
+
+    fn unary(&mut self, of: &ast::UnaryExpression) -> Kind {
+        let all = self.written(of.syntax());
+        if is_number(all) {
+            return Kind::Signed(all.to_owned());
+        }
+        let not = all.starts_with('!');
+        match of.operand() {
+            Some(operand) if not => Kind::Not(Box::new(self.expr(&operand))),
+            Some(operand) => Kind::Minus(Box::new(self.expr(&operand))),
+            None => Kind::Broken,
+        }
+    }
+
+    /// The parts, and the operators between them.
+    fn binary(&mut self, of: &ast::BinaryExpression) -> Kind {
+        let mut operators = Vec::new();
+        for element in of.syntax().children_with_tokens() {
+            if let Some(token) = element.into_token() {
+                operators.extend(Operator::of(token.text()));
+            }
+        }
+        let mut operands = Vec::new();
+        for operand in of.exprs() {
+            operands.push(self.expr(&operand));
+        }
+        Kind::Binary(operands, operators)
+    }
 }
