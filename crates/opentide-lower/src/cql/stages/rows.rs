@@ -299,17 +299,15 @@ pub open spec fn not_newer(a: Event, b: Event) -> bool {
 }
 
 /// "Retrieves the oldest events first and returns a specified maximum number of
-/// events" (functions-head). Without times there is no answer.
+/// events" (functions-head). Of events without a time the page says nothing.
 pub open spec fn head(q: Asked, before: Events, limit: nat, after: Events) -> bool {
-    &&& all_timed(before)
-    &&& first_of(before, |a: Event, b: Event| not_newer(a, b), limit, after)
+    all_timed(before) ==> first_of(before, |a: Event, b: Event| not_newer(a, b), limit, after)
 }
 
 /// "Retrieves the most recent events and returns a specified maximum number"
 /// (functions-tail). It "sorts events by" time, and says not which way they come out.
 pub open spec fn tail(q: Asked, before: Events, limit: nat, after: Events) -> bool {
-    &&& all_timed(before)
-    &&& exists|newest: Events|
+    all_timed(before) ==> exists|newest: Events|
         {
             &&& #[trigger] newest_of(before, limit, newest)
             &&& after == newest || after == newest.reverse()
