@@ -16,9 +16,12 @@ use opentide_highlight::Capture;
 use opentide_parse::ast::AstNode;
 use opentide_parse::{Ancestors, walk_once};
 use rowan::{NodeOrToken, TextRange};
+use vstd::prelude::*;
 
 /// Where a query runs (RFC §6.1). Cloud SIEM rules and Logs Search do not take the same syntax
 /// (the probes of #1918): each profile follows its API.
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Profile {
     /// A detection rule's `queries[].query`: `*:term` is an error (Datadog refuses it in a
