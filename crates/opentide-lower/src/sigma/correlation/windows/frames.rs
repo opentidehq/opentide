@@ -27,7 +27,7 @@ use super::totals::{
     lemma_as_a_number, lemma_first_of, lemma_fresh_names, lemma_in_order_over, lemma_kept_field,
     lemma_kept_own, lemma_names_once, lemma_seen_kept, lemma_seen_new, plain_number, reads_as,
 };
-use crate::told::rows::{
+use crate::told::windowed::{
     Windowed, frame_of, frames, has_key, made_of, ones, row_with, values_of, windowed_row, windows,
 };
 
@@ -1094,7 +1094,7 @@ pub open spec fn frame_value(
     rows: Seq<Tuple>,
     order: Seq<int>,
 ) -> Value {
-    crate::told::rows::aggregate_of(w, a, says, rows, order)
+    crate::told::windowed::aggregate_of(w, a, says, rows, order)
 }
 
 /// A column that a window sets has what its count gives of the rows of the frame.
@@ -1525,7 +1525,7 @@ proof fn lemma_made(
     assert(set_of(w, aggs, reads, rows, order) =~= Seq::new(
         aggs.len(),
         |a: int|
-            (aggs[a].name, crate::told::rows::aggregate_of(w, aggs[a], reads[a], rows, order)),
+            (aggs[a].name, crate::told::windowed::aggregate_of(w, aggs[a], reads[a], rows, order)),
     ));
     assert forall|name: Text| kept(name) implies #[trigger] seen(out[k].row, name) == seen(
         rows[i].row,

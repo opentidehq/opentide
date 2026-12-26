@@ -42,7 +42,7 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use super::lemma_each;
 #[cfg(verus_keep_ghost)]
-use super::rows::{gathered, has_key, lemma_gathered_once, lemma_whole_keys, ones, values_of};
+use super::windowed::{gathered, has_key, lemma_gathered_once, lemma_whole_keys, ones, values_of};
 
 verus! {
 

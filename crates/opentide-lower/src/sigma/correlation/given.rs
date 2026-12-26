@@ -34,7 +34,7 @@ use crate::form::{Constant, Plan, Term, Value as _, Why, text};
 #[cfg(verus_keep_ghost)]
 use crate::made::{Reads as _, each as each_json, says_plan, says_term, written};
 #[cfg(verus_keep_ghost)]
-use crate::told::rows::reads_row;
+use crate::told::windowed::reads_row;
 use crate::words::{Case, Kind};
 #[cfg(verus_keep_ghost)]
 use rows::{

@@ -3,7 +3,7 @@
 //!
 //! What is proved: the module is the one that `book` says, whatever the rules are and however the
 //! correlations name each other.
-use opentide_sigma::rule::{Correlation, Document, File, What, Word};
+use opentide_sigma::rule::{Document, File, What, Word};
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
@@ -48,7 +48,7 @@ pub(super) struct Rules<'r> {
     dialect: Dialect,
     filters: &'r [Added<'r>],
     /// Every document, by its names.
-    pub(super) names: &'r Names<'r>,
+    names: &'r Names<'r>,
     /// Of each document, the name of the plan that has its rows.
     plans: Vec<Option<String>>,
     /// The correlations being lowered, outermost first.
@@ -98,10 +98,15 @@ pub(super) open spec fn all_lowered(
         }
 }
 
-impl Rules<'_> {
+impl<'r> Rules<'r> {
+    /// The documents by their names.
+    pub(super) closed spec fn by_names(self) -> Names<'r> {
+        *self.names
+    }
+
     /// The documents.
-    pub(super) closed spec fn documents(self) -> Seq<Document> {
-        self.names.documents()
+    pub(super) open spec fn documents(self) -> Seq<Document> {
+        self.by_names().documents()
     }
 
     /// Whose regular expressions they have.
@@ -112,6 +117,11 @@ impl Rules<'_> {
     /// The correlations being lowered, outermost first.
     pub(super) closed spec fn path(self) -> Seq<int> {
         self.open@.map_values(|n: usize| n as int)
+    }
+
+    /// Whether a plan of the session has the rows of a rule.
+    pub(super) closed spec fn has(self, n: int) -> bool {
+        0 <= n < self.plans@.len() && self.plans@[n] is Some
     }
 
     /// Whether it knows the plans that the session has names for, and each is what its rule finds.
@@ -132,6 +142,21 @@ impl Rules<'_> {
     }
 }
 
+/// Whether all of some documents are detection rules and filters.
+pub(super) open spec fn is_alone(of: Seq<Document>) -> bool {
+    forall|i: int| 0 <= i < of.len() ==> (#[trigger] of[i]).action is None && !(
+    of[i].what is Correlation)
+}
+
+/// Whether a word is one that the rule being lowered names, or no rule is.
+pub(super) open spec fn may_name(all: Seq<Document>, path: Seq<int>, word: Text) -> bool {
+    path.len() > 0 ==> (find_from(all, word, 0) matches Some(n) ==> super::book::names(
+        all,
+        path.last(),
+        n,
+    ))
+}
+
 /// Whether a session has what it had, and perhaps more plans; the rules are the same.
 pub(super) open spec fn goes_on(
     before: Rules<'_>,
@@ -140,10 +165,10 @@ pub(super) open spec fn goes_on(
     has: Seq<(Text, formal::Json)>,
 ) -> bool {
     &&& after.knows(has)
-    &&& after.documents() == before.documents()
     &&& after.regexes() == before.regexes()
     &&& after.path() == before.path()
-    &&& after.names == before.names
+    &&& after.by_names() == before.by_names()
+    &&& forall|n: int| #[trigger] before.path().contains(n) ==> after.has(n) == before.has(n)
     &&& had.is_prefix_of(has)
 }
 
@@ -159,14 +184,15 @@ pub(super) open spec fn goes_on(
     requires
         s.named().len() == 0,
     ensures
-        r matches Ok(it) ==> it.as_drafted && it.unread@.len() == 0 ==> {
-            ||| it.module@.plans.dom().contains("main"@) && is_file(
+        r matches Ok(it) ==> it.as_drafted && it.unread@.len() == 0 ==> if is_alone(own.documents@) {
+            it.module@.plans.dom().contains("main"@) && is_file(
                 it.module@.plans["main"@],
                 dialect,
                 own.documents@,
                 super::book::filters_among(all_documents(*own, files_of(others@))),
             )
-            ||| is_book(it.module@, dialect, *own, files_of(others@))
+        } else {
+            is_book(it.module@, dialect, *own, files_of(others@))
         },
 )]
 pub(super) fn file(
@@ -206,7 +232,7 @@ impl<'r> Rules<'r> {
             r.documents() == names.documents(),
             r.regexes() == dialect,
             r.path() == Seq::<int>::empty(),
-            r.names == names,
+            r.by_names() == *names,
     )]
     fn new(names: &'r Names<'r>, filters: &'r [Added<'r>], dialect: Dialect) -> Self {
         Self {
@@ -217,6 +243,15 @@ impl<'r> Rules<'r> {
             open: Vec::new(),
             used: vec![false; names.len()],
         }
+    }
+
+    /// The documents, by their names.
+    #[verus_spec(r =>
+        ensures
+            *r == self.by_names(),
+    )]
+    pub(super) fn names(&self) -> &'r Names<'r> {
+        self.names
     }
 
     /// The rows a rule of the file raises, with those of the rules it says raise theirs too.
@@ -279,10 +314,8 @@ impl<'r> Rules<'r> {
                     inner,
                     p,
                 ),
-            // No plan of this rule was made meanwhile.
-            !old(self).path().contains(n as int) ==> (final(self).has(n as int) == old(self).has(
-                n as int,
-            )),
+            // A rule that is being lowered gets no plan of its own meanwhile.
+            final(self).has(n as int) == old(self).has(n as int),
     )]
     fn rows(&mut self, session: &mut Session<'_>, n: usize, inner: bool) -> Plan {
         let Some((document, _)) = self.names.document(n) else {
@@ -313,9 +346,7 @@ impl<'r> Rules<'r> {
     #[verus_spec(r =>
         requires
             old(self).knows(old(session).named()),
-            old(self).path().len() > 0 ==> exists|of: Correlation, k: int|
-                correlation_of(*old(self), old(self).path().last(), of) && 0 <= k
-                    < of.rules@.len() && #[trigger] of.rules@[k] == *word,
+            may_name(old(self).documents(), old(self).path(), word.text@),
         ensures
             goes_on(*old(self), old(session).named(), *final(self), final(session).named()),
             forall|p: means::Plan| #[trigger]

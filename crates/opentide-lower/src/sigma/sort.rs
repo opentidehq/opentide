@@ -11,9 +11,9 @@ use super::column::as_one;
 use super::like::{lemma_shape, shape_holds};
 #[cfg(verus_keep_ghost)]
 use super::meaning::{
-    self, Asked, Says, Several, Sort, What, answer, any_case, any_case_of_one, as_syms, case_of,
-    compared, flags_of, has_case, is_like, itself, like, matching, number_of, of_sort, one_says,
-    some, sort_of, tested, within,
+    self, Asked, Says, Several, Sort, What, answer, any_case, any_case_of_one, as_syms, asks,
+    case_of, compared, flags_of, has_case, is_like, itself, like, matching, number_of, of_sort,
+    one_says, some, sort_of, tested, within,
 };
 use super::test::ask;
 #[cfg(verus_keep_ghost)]
@@ -54,7 +54,7 @@ use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::test::{compare, conversion, converted, folded, on_texts, said};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::text::{Asks, fold};
+use opentide_semantics::text::{Asks, fold, glob, pieces};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::truth::Truth;
 #[cfg(verus_keep_ghost)]
@@ -305,6 +305,12 @@ proof fn lemma_shape_says(
             on_texts(q.env, own, o, case, text, b)
         },
 {
+    // How a value and a glob are read is the lemmas' to say: in view here, both are unrolled.
+    hide(shown_as);
+    hide(shaped);
+    hide(asks);
+    hide(glob);
+    hide(pieces);
     reveal(on_texts);
     if shape is Glob {
         Wildcards::StarMark.lemma_reads();
@@ -1221,7 +1227,7 @@ pub(super) proof fn lemma_either(
 }
 
 /// What a predicate may come to is what whatever is read of it may.
-proof fn lemma_read_comes(
+pub(super) proof fn lemma_read_comes(
     w: World,
     of: Predicate,
     at: Scope,
@@ -1237,7 +1243,7 @@ proof fn lemma_read_comes(
 }
 
 /// And the other way about.
-proof fn lemma_all_come(w: World, of: Predicate, at: Scope, may: crate::told::exact::May)
+pub(super) proof fn lemma_all_come(w: World, of: Predicate, at: Scope, may: crate::told::exact::May)
     requires
         forall|p: means::Predicate| #[trigger] says(of.formal(), p) ==> comes_to(w, p, at, may),
     ensures

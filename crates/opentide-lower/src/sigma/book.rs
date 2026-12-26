@@ -183,6 +183,24 @@ pub(super) open spec fn asks_over(p: means::Plan, qs: Seq<means::Plan>) -> bool 
     }
 }
 
+/// Whether a plan is what a correlation finds in the rows of the rules it names, which was reached
+/// by `path`. Where it has no meaning, it is a question over those rows.
+pub(super) open spec fn is_of(
+    all: Seq<Document>,
+    named: Named,
+    path: Seq<int>,
+    of: Correlation,
+    inner: bool,
+    p: means::Plan,
+) -> bool {
+    exists|qs: Seq<means::Plan>| #[trigger]
+        stand_for(all, named, path, of, qs) && if has_meaning(rules_of(all), of) {
+            correlates(rules_of(all), of, inner, qs, p)
+        } else {
+            asks_over(p, qs)
+        }
+}
+
 /// Whether a plan is what the rule `n` finds, which was reached by `path`; `inner` where a
 /// correlation names it.
 pub(super) open spec fn is_lowered(
@@ -202,12 +220,7 @@ pub(super) open spec fn is_lowered(
     } else {
         match all[n].what {
             What::Detection(of) => is_rule(p, dialect, all[n], of, filters_among(all)),
-            What::Correlation(of) => exists|qs: Seq<means::Plan>| #[trigger]
-                stand_for(all, named, path, of, qs) && if has_meaning(rules_of(all), of) {
-                    correlates(rules_of(all), of, inner, qs, p)
-                } else {
-                    asks_over(p, qs)
-                },
+            What::Correlation(of) => is_of(all, named, path, of, inner, p),
             What::Filter(_) => false,
         }
     }

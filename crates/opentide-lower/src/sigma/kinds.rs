@@ -11,6 +11,8 @@ use super::meaning::{
     Asked, Several, Sort, What, by_sort, compared, is_one_of, some, sort_of, sorts_of,
 };
 use super::other::others;
+#[cfg(verus_keep_ghost)]
+use super::other::says_others;
 use super::sort::{Flags, Kind, is_a, networks, patterns, texts};
 #[cfg(verus_keep_ghost)]
 use super::sort::{all_sound, lemma_again, lemma_picked, picked, says_kind, sort};
@@ -282,6 +284,7 @@ fn of_kind(subject: Term, all: &[Made], kind: Kind, exact: bool, dialect: Dialec
     };
     proof! {
         reveal(for_kind);
+        reveal(says_others);
         if kind is Texts || kind is Patterns || kind is Networks {
             assert(says_kind(r, subject, all@, sort(kind), exact, dialect));
         }

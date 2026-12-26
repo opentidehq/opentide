@@ -27,7 +27,7 @@ use super::rows::{column_reading, is_lined, is_taken, lemma_found, readings, sho
 use crate::form::{Choice, Plan, Step, Term, Value as _};
 use crate::made::nodes::{is_node, lemma_map_says, says_step};
 use crate::made::{Reads as _, each_pair, lemma_under, pair, says_plan, says_term};
-use crate::told::rows::{lemma_map_rows, reads_row, reads_rows, row_with};
+use crate::told::windowed::{lemma_map_rows, reads_row, reads_rows, row_with};
 use crate::told::sequences::{
     is_plain, lemma_over_in_order, lemma_plain_sequence, names_apart, reads_steps, values,
 };
@@ -636,7 +636,7 @@ proof fn lemma_marked_row(
 {
     let n = keys.len() + 2;
     let names = Seq::new(n, |j: int| target(texts_of(keys), j));
-    let values = crate::told::rows::values_of(says, row);
+    let values = crate::told::windowed::values_of(says, row);
     let set = Seq::new(names.len(), |k: int| (names[k], values[k]));
     let made = row_with(names, says, row);
     let name = target(texts_of(keys), i);
@@ -779,7 +779,7 @@ proof fn lemma_marks_rows(
         assert(opentide_semantics::value::in_order(row));
         lemma_over_in_order(
             row,
-            Seq::new(names.len(), |i: int| (names[i], crate::told::rows::values_of(says, row)[i])),
+            Seq::new(names.len(), |i: int| (names[i], crate::told::windowed::values_of(says, row)[i])),
         );
         assert forall|g: int| 0 <= g < group.len() implies seen(
             marked[k].row,

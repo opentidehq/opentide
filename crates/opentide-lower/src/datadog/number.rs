@@ -204,7 +204,7 @@ fn has_digits(text: &str) -> bool {
     ensures
         r == is_finite(bits),
 )]
-fn finite(bits: u64) -> bool {
+pub fn finite(bits: u64) -> bool {
     let r = bits / 0x10_0000_0000_0000 % 2048 != 2047;
     proof! {
         assert(two_to(52) == 0x10_0000_0000_0000) by (compute);
@@ -219,7 +219,7 @@ fn finite(bits: u64) -> bool {
     ensures
         r.to_bits_spec() == bits,
 )]
-fn double(bits: u64) -> f64 {
+pub fn double(bits: u64) -> f64 {
     f64::from_bits(bits)
 }
 

@@ -44,7 +44,7 @@ use crate::made::{
     Reads as _, call_json, each_pair, lemma_absent, lemma_read_term, lemma_there, lemma_under,
     pair, says_function, says_plan, says_term, term_opens, terms_say, written,
 };
-use crate::told::rows::{
+use crate::told::windowed::{
     lemma_map_rows, lemma_reads_row, reads_row, reads_rows, row_with, values_of,
 };
 use crate::told::{gives, lemma_each};

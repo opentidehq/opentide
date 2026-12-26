@@ -25,7 +25,7 @@ use super::sequence::rows::{lemma_at, lemma_find, off};
 use crate::form::{Plan, Value as _};
 use crate::made::says_plan;
 use crate::told::lemma_each;
-use crate::told::rows::{input_at, lemma_union_rows};
+use crate::told::windowed::{input_at, lemma_union_rows};
 
 verus! {
 

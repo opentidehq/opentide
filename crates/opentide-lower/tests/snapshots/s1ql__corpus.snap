@@ -12,4 +12,5 @@ source: crates/opentide-lower/tests/languages/../common/mod.rs
      1  box contains (closed)
      1  box resources[0].name (closed)
      1  open s1ql:case-mapping
+     1  open s1ql:null-in-text
      1  open s1ql:remainder-sign

@@ -25,7 +25,7 @@ use crate::made::{
     call_json, cases_say, each, each_says, lemma_absent, lemma_read_term, lemma_there, open_json,
     says, says_function, says_term, terms_say,
 };
-use crate::told::rows::reads_row;
+use crate::told::windowed::reads_row;
 use crate::told::{gives, lemma_all_tells, lemma_each, lemma_present_tells, tells, there};
 
 /// The names of keys and of functions, letter by letter.

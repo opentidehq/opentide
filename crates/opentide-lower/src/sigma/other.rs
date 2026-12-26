@@ -26,11 +26,11 @@ use super::unknown;
 use super::what::Made;
 #[cfg(verus_keep_ghost)]
 use super::what::{are, what};
-#[cfg(verus_keep_ghost)]
-use crate::form::Value as _;
 use crate::form::{Op, Predicate, Term};
 #[cfg(verus_keep_ghost)]
-use crate::made::{case_says, op_says, says, says_term};
+use crate::form::{Unknown, Value as _};
+#[cfg(verus_keep_ghost)]
+use crate::made::{case_says, op_says, opens, says, says_term};
 #[cfg(verus_keep_ghost)]
 use crate::told::exact::{comes_to, lemma_test_comes, may_be, only};
 #[cfg(verus_keep_ghost)]
@@ -525,19 +525,226 @@ proof fn lemma_as_other(q: Asked, v: Value, all: Several, before: bool, after: b
 
 } // verus!
 
+verus! {
+
+/// Two tests, one for each answer of a product for two that are both absent, come to what the
+/// meaning says.
+proof fn lemma_others(
+    q: Asked,
+    w: World,
+    r: Predicate,
+    why: Unknown,
+    tests: (Predicate, Predicate),
+    subjects: (Term, Term),
+    ops: (Op, Op),
+    terms: (Seq<Term>, Seq<Term>),
+    at: Scope,
+    v: Value,
+    all: Seq<Made>,
+    set: Several,
+    places: (bool, bool),
+    exact: bool,
+)
+    requires
+        w.env == q.env,
+        at.row == q.row,
+        why.name() == "sigma:"@ + "fieldref"@,
+        subjects.0.formal() == subjects.1.formal(),
+        as_one(w, subjects.1, at, v),
+        are(all, set),
+        picked(all, Sort::Others(places.0, places.1)).len() > 0,
+        are_named(terms.0, picked(all, Sort::Others(places.0, places.1))),
+        are_named(terms.1, picked(all, Sort::Others(places.0, places.1))),
+        is_place(ops.0, places.0, places.1),
+        is_place(ops.1, places.0, places.1),
+        cased_as(q, ops.0, case_so(q, exact)),
+        cased_as(q, ops.1, case_so(q, exact)),
+        forall|p: means::Predicate| #[trigger]
+            says(tests.0.formal(), p) ==> asks_so(
+                p,
+                subjects.0,
+                ops.0,
+                terms.0,
+                Some(As::Str),
+                false,
+            ),
+        forall|p: means::Predicate| #[trigger]
+            says(tests.1.formal(), p) ==> asks_so(
+                p,
+                subjects.1,
+                ops.1,
+                terms.1,
+                Some(As::Str),
+                true,
+            ),
+        forall|p: means::Predicate| #[trigger]
+            says(r.formal(), p) ==> (p matches means::Predicate::Open(of) && opens(
+                of,
+                why,
+                tests.0.formal(),
+                tests.1.formal(),
+            )),
+    ensures
+        may_be(w, r, at, only(compared(q, v, set, Sort::Others(places.0, places.1), exact))),
+{
+    hide(may_be);
+    hide(compared);
+    hide(says_other);
+    hide(asks_so);
+    let (before, after) = places;
+    let sort = Sort::Others(before, after);
+    let (of, group, case) = (picked(all, sort), of_sort(set, sort), case_so(q, exact));
+    lemma_again(w, subjects.1, subjects.0, at, v);
+    lemma_set(all, set, sort);
+    assert forall|i: int| 0 <= i < of.len() implies (#[trigger] of[i]) is Other by {
+        assert(group(of[i]));
+        assert(sort_of(of[i]) == sort);
+    }
+    let say = |both: bool| says_other(q, v, group, case, before, after, both);
+    lemma_fields(
+        q,
+        w,
+        tests.0,
+        subjects.0,
+        ops.0,
+        terms.0,
+        false,
+        at,
+        v,
+        case,
+        before,
+        after,
+        of,
+        group,
+    );
+    lemma_fields(
+        q,
+        w,
+        tests.1,
+        subjects.1,
+        ops.1,
+        terms.1,
+        true,
+        at,
+        v,
+        case,
+        before,
+        after,
+        of,
+        group,
+    );
+    lemma_either(q, w, r, why, "fieldref"@, tests.0, tests.1, at, say(false), say(true));
+    lemma_as_other(q, v, set, before, after, exact);
+}
+
+/// Whether a test comes to what the meaning says of the other fields among some things.
+#[verifier::opaque]
+pub(super) open spec fn says_others(
+    r: Predicate,
+    subject: Term,
+    all: Seq<Made>,
+    places: (bool, bool),
+    exact: bool,
+) -> bool {
+    forall|q: Asked, w: World, at: Scope, v: Value, set: Several|
+        w.env == q.env && at.row == q.row && #[trigger] as_one(w, subject, at, v) && #[trigger] are(
+            all,
+            set,
+        ) ==> may_be(
+            w,
+            r,
+            at,
+            only(#[trigger] compared(q, v, set, Sort::Others(places.0, places.1), exact)),
+        )
+}
+
+/// So they do of every value and row.
+proof fn lemma_others_say(
+    r: Predicate,
+    why: Unknown,
+    tests: (Predicate, Predicate),
+    subjects: (Term, Term),
+    ops: (Op, Op),
+    terms: (Seq<Term>, Seq<Term>),
+    all: Seq<Made>,
+    places: (bool, bool),
+    exact: bool,
+)
+    requires
+        why.name() == "sigma:"@ + "fieldref"@,
+        subjects.0.formal() == subjects.1.formal(),
+        picked(all, Sort::Others(places.0, places.1)).len() > 0,
+        are_named(terms.0, picked(all, Sort::Others(places.0, places.1))),
+        are_named(terms.1, picked(all, Sort::Others(places.0, places.1))),
+        is_place(ops.0, places.0, places.1),
+        is_place(ops.1, places.0, places.1),
+        forall|q: Asked| #[trigger] cased_as(q, ops.0, case_so(q, exact)),
+        forall|q: Asked| #[trigger] cased_as(q, ops.1, case_so(q, exact)),
+        forall|p: means::Predicate| #[trigger]
+            says(tests.0.formal(), p) ==> asks_so(
+                p,
+                subjects.0,
+                ops.0,
+                terms.0,
+                Some(As::Str),
+                false,
+            ),
+        forall|p: means::Predicate| #[trigger]
+            says(tests.1.formal(), p) ==> asks_so(
+                p,
+                subjects.1,
+                ops.1,
+                terms.1,
+                Some(As::Str),
+                true,
+            ),
+        forall|p: means::Predicate| #[trigger]
+            says(r.formal(), p) ==> (p matches means::Predicate::Open(of) && opens(
+                of,
+                why,
+                tests.0.formal(),
+                tests.1.formal(),
+            )),
+    ensures
+        says_others(r, subjects.1, all, places, exact),
+{
+    hide(may_be);
+    hide(compared);
+    hide(asks_so);
+    hide(as_one);
+    hide(are);
+    hide(cased_as);
+    reveal(says_others);
+    let sort = Sort::Others(places.0, places.1);
+    assert forall|q: Asked, w: World, at: Scope, v: Value, set: Several|
+        w.env == q.env && at.row == q.row && #[trigger] as_one(w, subjects.1, at, v)
+            && #[trigger] are(all, set) implies may_be(
+        w,
+        r,
+        at,
+        only(#[trigger] compared(q, v, set, sort, exact)),
+    ) by {
+        assert(cased_as(q, ops.0, case_so(q, exact)));
+        assert(cased_as(q, ops.1, case_so(q, exact)));
+        lemma_others(q, w, r, why, tests, subjects, ops, terms, at, v, all, set, places, exact);
+    }
+}
+
+/// Whether some terms are the fields that some things name.
+spec fn are_named(terms: Seq<Term>, of: Seq<What>) -> bool {
+    &&& terms.len() == of.len()
+    &&& forall|i: int| 0 <= i < terms.len() ==> is_field(#[trigger] terms[i], name_of(of[i]))
+}
+
+} // verus!
+
 /// The test of the other fields.
 #[verus_spec(r =>
     requires
         all_sound(all@),
         picked(all@, Sort::Others(before, after)).len() > 0,
     ensures
-        forall|q: Asked, w: World, at: Scope, v: Value, set: Several|
-            w.env == q.env && at.row == q.row && #[trigger] as_one(w, subject, at, v) && #[trigger] are(all@, set) ==> may_be(
-                w,
-                r,
-                at,
-                only(#[trigger] compared(q, v, set, Sort::Others(before, after), exact)),
-            ),
+        says_others(r, subject, all@, (before, after), exact),
 )]
 pub(super) fn others(
     subject: Term,
@@ -556,22 +763,7 @@ pub(super) fn others(
     let why = unknown("fieldref");
     let r = Predicate::open(&why, first, other);
     proof! {
-        let sort = Sort::Others(before, after);
-        assert forall|q: Asked, w: World, at: Scope, v: Value, set: Several|
-            w.env == q.env && at.row == q.row && #[trigger] as_one(w, subject, at, v) && #[trigger] are(all@, set) implies may_be(w, r, at, only(#[trigger] compared(q, v, set, sort, exact))) by {
-            let (of, group, case) = (picked(all@, sort), of_sort(set, sort), case_so(q, exact));
-            lemma_again(w, subject, again, at, v);
-            lemma_set(all@, set, sort);
-            assert forall|i: int| 0 <= i < of.len() implies (#[trigger] of[i]) is Other by {
-                assert(group(of[i]));
-                assert(sort_of(of[i]) == sort);
-            }
-            assert(cased_as(q, op_a_is, case) && cased_as(q, op_b_is, case));
-            lemma_fields(q, w, first, again, op_a_is, a_is, false, at, v, case, before, after, of, group);
-            lemma_fields(q, w, other, subject, op_b_is, b_is, true, at, v, case, before, after, of, group);
-            lemma_either(q, w, r, why, "fieldref"@, first, other, at, says_other(q, v, group, case, before, after, false), says_other(q, v, group, case, before, after, true));
-            lemma_as_other(q, v, set, before, after, exact);
-        }
+        lemma_others_say(r, why, (first, other), (again, subject), (op_a_is, op_b_is), (a_is, b_is), all@, (before, after), exact);
     }
     r
 }

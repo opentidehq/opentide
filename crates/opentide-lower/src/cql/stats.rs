@@ -10,7 +10,8 @@ use opentide_mir::Kind;
 use opentide_parse::ast::AstNode;
 
 use crate::form::{
-    Agg, Aggregate, Choice, Constant, From, Json, Keys, Limit, Order, Plan, Predicate, Term, int,
+    Agg, Aggregate, Choice, Constant, From, Json, Keys, Limit, Op, Order, Plan, Predicate, Term,
+    int,
 };
 use crate::words::{
     Clash, Dir, JoinKind, Method, MissingKey, OfOne, OnEmpty, Over, PastGroups, Place,
@@ -30,6 +31,10 @@ const COLLECTED: u32 = 2_000;
 /// The values `top()` keeps unless told.
 const TOP: u32 = 10;
 
+/// What a sum that read no value gives, until the node after it puts the open
+/// value in its place. No sum gives a text of its own.
+pub(super) const NOTHING: &str = "nothing";
+
 /// The aggregate functions that give several rows.
 const SEVERAL: [&str; 6] = ["sort", "head", "tail", "table", "groupBy", "top"];
 
@@ -45,6 +50,8 @@ pub(super) struct Folds {
     pub(super) columns: Vec<(String, bool)>,
     /// Those every row of it has: counts.
     pub(super) always: Vec<String>,
+    /// The sums that say with [`NOTHING`] that they read no value.
+    nothings: Vec<String>,
     /// Whether anything but `min` and `max` is in it.
     pub(super) counts: bool,
     /// Those of its columns that hold a list: an array.
@@ -518,6 +525,19 @@ impl Lowerer<'_> {
         })
     }
 
+    /// The column `sum`, or what a sum of nothing is where it says that it
+    /// read none.
+    fn of_nothing(&self, sum: &str, at: ByteSpan) -> Term {
+        let read = |of: &Self| of.at(Term::field(sum, None), at);
+        let none = self.at(Term::text(NOTHING), at);
+        let none = self.holds(read(self), Op::Eq(None), none, at);
+        let zero = self.whole(0, at);
+        let missing = self.at(Term::constant(Constant::Missing), at);
+        let open = Term::open(&self.profile.unknown("sum_empty"), zero, missing);
+        let open = self.at(open, at);
+        self.at(Term::choose(vec![(none, open)], Some(read(self))), at)
+    }
+
     fn numbers(&mut self, call: &Call, from: &Source<'_>, folds: &mut Folds) -> Option<()> {
         if !call.only(&["field", "as"]) {
             return None;
@@ -546,22 +566,16 @@ impl Lowerer<'_> {
                         Aggregate::new(&name, Agg::Sum(of)).with("empty", int(0))
                     }
                     // What a sum of nothing is, is open. The `empty` of an
-                    // aggregate holds a constant only, so a term after it
-                    // says so.
+                    // aggregate holds a plain value only, so the sum says that
+                    // it read none, and a term after it puts the open value
+                    // there. A sum that does not fit stays missing.
                     "sum" => {
                         let sum = self.name("sum");
-                        let unknown = self.profile.unknown("sum_empty");
-                        let nothing = Term::open(
-                            &unknown,
-                            Term::constant(Constant::Int(0)),
-                            Term::constant(Constant::Missing),
-                        );
-                        let made = Term::field(&sum, None);
-                        let of_nothing = Term::call("coalesce", vec![made, nothing]);
-                        let of_nothing = self.at(of_nothing, call.at);
+                        let of_nothing = self.of_nothing(&sum, call.at);
                         folds.after.push((name.clone(), of_nothing));
                         folds.scratch.push(sum.clone());
-                        Aggregate::new(&sum, Agg::Sum(of))
+                        folds.nothings.push(sum.clone());
+                        Aggregate::new(&sum, Agg::Sum(of)).with("empty", NOTHING)
                     }
                     "avg" => Aggregate::new(&name, Agg::Avg(of)),
                     "min" => Aggregate::new(&name, Agg::Min(of)),
@@ -808,7 +822,7 @@ impl Lowerer<'_> {
             }
         });
         if let Some(spans) = &folds.spans {
-            self.spanned(flow, at, spans, &keys, &folds.always);
+            self.spanned(flow, at, spans, &keys, &folds.always, &folds.nothings);
         }
         let after = folds.after;
         if !after.is_empty() {

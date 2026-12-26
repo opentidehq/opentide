@@ -32,7 +32,7 @@ pub(super) open spec fn files_of(others: Seq<(&str, File)>) -> Seq<File> {
         r@ == key_of(text@),
 )]
 fn key(text: &str) -> String {
-    match detection::uuid(text) {
+    match uuid(text) {
         Some(digits) => digits,
         None => text.to_owned(),
     }

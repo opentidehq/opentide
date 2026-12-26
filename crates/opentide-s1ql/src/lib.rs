@@ -30,6 +30,7 @@ pub mod grammar;
 mod highlight;
 mod lexer;
 mod parser;
+pub mod reading;
 mod syntax;
 mod unreadable;
 

@@ -39,7 +39,7 @@ use crate::made::{
     lemma_absent, lemma_read_term, lemma_several, lemma_there, open_json, says_plan, says_term,
     several, term_opens,
 };
-use crate::told::rows::{
+use crate::told::windowed::{
     Windowed, is_window, lemma_map_rows, lemma_window_rows, reads_row, reads_rows, windows,
 };
 use crate::told::{alike, gives};
@@ -229,8 +229,8 @@ proof fn lemma_reads_once(
 {
     assert forall|row: Record| #[trigger] f(row) == g(row) by {
         let at = vstd::prelude::arbitrary::<Scope>().on(0nat, row);
-        crate::told::rows::lemma_reads_row(w, x, f, at);
-        crate::told::rows::lemma_reads_row(w, x, g, at);
+        crate::told::windowed::lemma_reads_row(w, x, f, at);
+        crate::told::windowed::lemma_reads_row(w, x, g, at);
     }
 }
 
@@ -622,7 +622,7 @@ proof fn lemma_bin_at(w: World, tc: Text, s: int, y: means::Term, at: Scope)
     let args = seq![y];
     let v = seen(at.row, tc);
     assert(at.part(0).row == at.row);
-    crate::told::rows::lemma_reads_row(w, y, read_of(Says::Column(tc)), at.part(0));
+    crate::told::windowed::lemma_reads_row(w, y, read_of(Says::Column(tc)), at.part(0));
     opentide_semantics::spelled::lemma_call(w, f, args, false, at);
     let h = opentide_semantics::spelled::nth_term(w, args, at);
     assert(h(0) == Ok::<Value, Stop>(v));
@@ -1622,7 +1622,7 @@ proof fn lemma_map_table(
         assert(names =~= seq!["sigma::first"@, "sigma::last"@]);
         if let Ok(rows) = opentide_semantics::meaning::table(w, grid, at.part(0)) {
             assert(rows.map_values(
-                |t: Tuple| Tuple { row: crate::told::rows::row_with(names, says, t.row), ..t },
+                |t: Tuple| Tuple { row: crate::told::windowed::row_with(names, says, t.row), ..t },
             ) =~= marked_rows(w.env, time_of(nested), rows));
         }
     }

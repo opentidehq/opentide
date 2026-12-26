@@ -23,6 +23,10 @@ use vstd::prelude::*;
 use super::correlated::{fields_of, has_meaning, looks_near, seconds, span};
 use super::detection::joined;
 use super::rules::Rules;
+#[cfg(verus_keep_ghost)]
+use super::rules::{goes_on, named_of};
+#[cfg(verus_keep_ghost)]
+use super::book::{correlation_at, is_of};
 use super::names::Names;
 use super::{boxed, everything, unknown};
 #[cfg(verus_keep_ghost)]
@@ -187,15 +191,38 @@ spec fn are_once(once: Seq<&Word>, of: Seq<Word>) -> bool {
 
 } // verus!
 
-/// The rows of a correlation.
-// unproved(pending #5248): the plans of the rules that it names have no contract yet
-pub(super) fn lower(rules: &mut Rules<'_>, session: &mut Session<'_>, of: &Correlation) -> Plan {
+/// The rows of a correlation; `inner` where another one names it.
+#[verus_verify(external_body)]
+#[verus_spec(r =>
+    requires
+        old(rules).knows(old(session).named()),
+        old(rules).path().len() > 0,
+        correlation_at(old(rules).documents(), old(rules).path().last()) == Some(*of),
+        old(rules).documents()[old(rules).path().last()].action is None,
+    ensures
+        goes_on(*old(rules), old(session).named(), *final(rules), final(session).named()),
+        forall|p: means::Plan| #[trigger]
+            says_plan(r.formal(), p) ==> is_of(
+                final(rules).documents(),
+                named_of(final(rules).documents(), final(session).named()),
+                final(rules).path(),
+                *of,
+                inner,
+                p,
+            ),
+)]
+pub(super) fn lower(
+    rules: &mut Rules<'_>,
+    session: &mut Session<'_>,
+    of: &Correlation,
+    inner: bool,
+) -> Plan {
     let mut inputs: Vec<Plan> = Vec::with_capacity(of.rules.len());
     for word in &of.rules {
         inputs.push(rules.reference(session, word));
     }
     let kept: Vec<Plan> = inputs.iter().map(Plan::again).collect();
-    let made = plan(rules, session, of, rules.open.len() > 1, inputs);
+    let made = plan(rules.names(), session, of, inner, inputs);
     let (at, via) = (session.place(of.at), session.via());
     match made {
         Ok(plan) => plan.at(at, via),
@@ -217,7 +244,7 @@ pub(super) fn lower(rules: &mut Rules<'_>, session: &mut Session<'_>, of: &Corre
         r matches Ok(made) ==> says::finds(rules.said(), *of, inner, inputs@, made),
 )]
 fn plan(
-    rules: &Rules<'_>,
+    rules: &Names<'_>,
     session: &Session<'_>,
     of: &Correlation,
     inner: bool,

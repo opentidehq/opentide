@@ -501,7 +501,7 @@ proof fn lemma_row(
     let row = tabs[n][i].row;
     lemma_key_values(e, rules, of, keys, hit, row);
     assert(values(s, r, n, i) =~= key_of(keys, row));
-    assert(crate::told::rows::ones(values(s, r, n, i)) =~= key_of(keys, row)) by {
+    assert(crate::told::windowed::ones(values(s, r, n, i)) =~= key_of(keys, row)) by {
         assert forall|j: int| 0 <= j < keys.len() implies #[trigger] one(key_of(keys, row)[j])
             == key_of(keys, row)[j] by {
             assert(key_of(keys, row)[j] is Str || key_of(keys, row)[j] is Missing);

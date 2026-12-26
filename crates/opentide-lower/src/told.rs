@@ -11,24 +11,35 @@
 use opentide_semantics::canonical::{get as canonical_get, member};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::{
-    Ask, Env, Fate, Reply, RunId, Scope, Site, Stop, Table, Tuple, each, each_row, taken,
+    Ask, Env, Fate, Reply, RunId, Scope, Site, Stop, Table, Tuple, each, each_row, is_order,
+    picked, taken,
 };
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::equation::{filter_is, saying};
+use opentide_semantics::equation::{filter_is, keep_is, saying};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::form;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::formed::{admits, must_agree};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::function::{call, function, get, some_list, some_missing, type_name};
+use opentide_semantics::function::{
+    call, function, get, some_list, some_missing, sorted, type_name,
+};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::json as formal;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::keys::{all_rows, passing, those};
+use opentide_semantics::keys::{
+    By, Group, Groups, KeyedBy, Placed, RowKey, all_rows, as_keys, as_ordered, choices,
+    different_keys, grouped_by, in_picked_order, joined_by, keys_of, lacks, ordered, passing,
+    place_of, places, product, read_all, row_keys, those, times_in, with_row,
+};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::meaning::{World, over_elements, pred, reply, table, term};
+use opentide_semantics::meaning::{
+    World, keyed, ordering, over_elements, pred, reads, reply, table, term,
+};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::module as means;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::nodes;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::number::{Operation, arithmetic};
 #[cfg(verus_keep_ghost)]
@@ -41,9 +52,13 @@ use opentide_semantics::test::{compare, compared_with, test};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::truth::{Truth, all, any};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::value::{Record, Text, Value, column, leaves, listed, one, own};
+use opentide_semantics::value::{
+    Key, Order, Record, Text, Value, column, leaves, listed, one, own,
+};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::words::{Case, Depends, Elements, OnFailure, Quantor, Repeats, WordPart};
+use opentide_semantics::words::{
+    Case, Depends, Elements, KeepTies, OnFailure, PastKeep, Quantor, Repeats, WordPart,
+};
 #[cfg(verus_keep_ghost)]
 use vstd::float::FloatBitsProperties;
 use vstd::prelude::*;
@@ -59,13 +74,23 @@ use crate::made::{
 };
 
 #[cfg(verus_keep_ghost)]
+pub mod applied;
+#[cfg(verus_keep_ghost)]
 pub mod exact;
+#[cfg(verus_keep_ghost)]
+pub mod fields;
+#[cfg(verus_keep_ghost)]
+pub mod groups;
+#[cfg(verus_keep_ghost)]
+pub mod lookup;
 #[cfg(verus_keep_ghost)]
 pub mod many;
 #[cfg(verus_keep_ghost)]
 pub mod rows;
 #[cfg(verus_keep_ghost)]
 pub mod sequences;
+#[cfg(verus_keep_ghost)]
+pub mod windowed;
 
 /// The names of functions, letter by letter.
 #[cfg(verus_keep_ghost)]
@@ -1219,7 +1244,7 @@ pub open spec fn value_in(of: Constant) -> Option<Value> {
 }
 
 /// What a constant with its type is written as.
-proof fn lemma_typed(of: formal::Json, kind: Text)
+pub proof fn lemma_typed(of: formal::Json, kind: Text)
     ensures
         ({
             let j = formal::Json::Object(seq![("const"@, of), ("type"@, formal::Json::Str(kind))]);
@@ -1565,6 +1590,306 @@ proof fn lemma_kept(
         } else {
             those(rows, before)
         });
+    }
+}
+
+} // verus!
+
+verus! {
+
+/// Rows that are kept twice are those that are so both times.
+pub proof fn lemma_kept_twice(
+    rows: Table,
+    first: spec_fn(Record) -> bool,
+    then: spec_fn(Record) -> bool,
+)
+    ensures
+        kept(kept(rows, first), then) == kept(rows, |row: Record| first(row) && then(row)),
+    decreases rows.len(),
+{
+    reveal(Seq::filter);
+    if rows.len() > 0 {
+        lemma_kept_twice(rows.drop_last(), first, then);
+        let so_far = kept(rows.drop_last(), first);
+        assert(so_far.push(rows.last()).drop_last() =~= so_far);
+    }
+}
+
+/// Where every row is so, all are kept.
+pub proof fn lemma_kept_all(rows: Table, holds: spec_fn(Record) -> bool)
+    requires
+        forall|row: Record| #[trigger] holds(row),
+    ensures
+        kept(rows, holds) == rows,
+    decreases rows.len(),
+{
+    reveal(Seq::filter);
+    if rows.len() > 0 {
+        lemma_kept_all(rows.drop_last(), holds);
+        assert(holds(rows.last().row));
+        assert(rows.drop_last().push(rows.last()) =~= rows);
+    }
+}
+
+/// The first `n` rows in an order, or all there are.
+pub open spec fn first_in(rows: Table, order: Seq<int>, n: nat) -> Table {
+    Seq::new(
+        if n < rows.len() {
+            n
+        } else {
+            rows.len()
+        },
+        |i: int| rows[order[i]],
+    )
+}
+
+/// "The first n rows": with no `per` and no order, a `keep` that lets no tie stay
+/// gives the first `n` rows of its input in an order that the engine picks, and
+/// stops only where its input does.
+pub proof fn lemma_keep_first_tells(w: World, p: means::Plan, at: Scope)
+    requires
+        p matches means::Plan::Keep { per, order, ties, past, .. } && per.terms.len() == 0 && order
+            == means::Choice::Set(Seq::<means::OrderKey>::empty()) && ties == means::Choice::Set(
+            KeepTies::Pick,
+        ) && past == means::Choice::Set(PastKeep::Cut),
+    ensures
+        p matches means::Plan::Keep { input, n, .. } && match table(w, *input, at.part(0)) {
+            Err(stop) => table(w, p, at) == Err::<Table, Stop>(stop),
+            Ok(rows) => table(w, p, at) matches Ok(out) && exists|order: Seq<int>| #[trigger]
+                is_order(order, rows.len()) && out == first_in(rows, order, taken(w.env, n)),
+        },
+{
+    keep_is(w, p, at);
+    if let means::Plan::Keep { input, n, per, order, ties, past } = p {
+        if let Ok(rows) = table(w, *input, at.part(0)) {
+            let (by, keys) = (ordering(w, order), keyed(w, per));
+            reveal(keyed);
+            reveal(ordering);
+            reveal(opentide_semantics::meaning::by);
+            reveal(reads);
+            assert(keys.terms =~= Seq::empty());
+            assert(by =~= Seq::empty());
+            lemma_first_rows(w.env, rows, taken(w.env, n), keys, at.part(9));
+        }
+    }
+}
+
+/// The same of the node's table.
+proof fn lemma_first_rows(e: Env, rows: Table, n: nat, per: KeyedBy, at: Scope)
+    requires
+        per.terms.len() == 0,
+    ensures
+        nodes::keep(e, rows, n, per, Seq::empty(), KeepTies::Pick, PastKeep::Cut, at) matches Ok(
+            out,
+        ) && exists|order: Seq<int>| #[trigger]
+            is_order(order, rows.len()) && out == first_in(rows, order, n),
+{
+    reveal(nodes::keep);
+    reveal_with_fuel(each_row, 2);
+    let len = rows.len();
+    lemma_one_group(per, rows, at.part(0), len);
+    let order = picked(e, at.part(1).site, len);
+    assert(is_order(order, len)) by {
+        assert(is_order(Seq::new(len, |i: int| i), len));
+    }
+    let want = first_in(rows, order, n);
+    let out = nodes::keep(e, rows, n, per, Seq::empty(), KeepTies::Pick, PastKeep::Cut, at);
+    if len == 0 {
+        assert(out->Ok_0 =~= want);
+    } else {
+        let all = Seq::new(len, |i: int| i);
+        lemma_ordered_by_nothing(e, rows, all, at.part(1));
+        assert(out->Ok_0 =~= want);
+    }
+    assert(is_order(order, len) && out->Ok_0 == want);
+}
+
+/// With no key, every row is in one group, in the input's order.
+proof fn lemma_one_group(by: KeyedBy, rows: Table, at: Scope, n: nat)
+    requires
+        by.terms.len() == 0,
+        n <= rows.len(),
+    ensures
+        grouped_by(by, rows, at, n) == Ok::<Groups, Stop>(
+            Groups {
+                groups: if n == 0 {
+                    Seq::empty()
+                } else {
+                    seq![Group { values: Seq::empty(), rows: Seq::new(n, |i: int| i) }]
+                },
+                alone: Seq::empty(),
+            },
+        ),
+    decreases n,
+{
+    if n > 0 {
+        let i = (n - 1) as nat;
+        lemma_one_group(by, rows, at, i);
+        lemma_no_keys(by, at.on(i, rows[i as int].row));
+        let one = seq![Some(Seq::<Value>::empty())];
+        assert(one.drop_last() =~= Seq::<RowKey>::empty());
+        reveal_with_fuel(with_row, 2);
+        reveal_with_fuel(joined_by, 2);
+        let empty = Groups { groups: Seq::empty(), alone: Seq::empty() };
+        if i == 0 {
+            assert(Seq::new(n, |i: int| i) =~= seq![0int]);
+            assert(with_row(empty, one, i as int).groups =~= seq![
+                Group { values: Seq::empty(), rows: Seq::new(n, |i: int| i) },
+            ]);
+        } else {
+            let group = Group { values: Seq::empty(), rows: Seq::new(i, |i: int| i) };
+            let before = Groups { groups: seq![group], alone: Seq::empty() };
+            assert(group.rows.push(i as int) =~= Seq::new(n, |i: int| i));
+            assert(with_row(before, one, i as int).groups =~= seq![
+                Group { values: Seq::empty(), rows: Seq::new(n, |i: int| i) },
+            ]);
+        }
+    }
+}
+
+/// A row with no key has the one key of no values.
+proof fn lemma_no_keys(by: KeyedBy, at: Scope)
+    requires
+        by.terms.len() == 0,
+    ensures
+        row_keys(by, at) == Ok::<Seq<RowKey>, Stop>(seq![Some(Seq::<Value>::empty())]),
+{
+    let none = Seq::<Value>::empty();
+    let each_one = seq![Some(none)];
+    assert(read_all(by.terms, at) == Ok::<Seq<Value>, Stop>(none));
+    let columns = none.map_values(|v: Value| choices(v, by.list));
+    assert(columns =~= Seq::<Seq<Value>>::empty());
+    let ways = product(columns);
+    assert(ways =~= seq![none]);
+    assert(ways.drop_last() =~= Seq::<Seq<Value>>::empty());
+    reveal_with_fuel(different_keys, 2);
+    assert(different_keys(ways) =~= seq![none]);
+    reveal_with_fuel(Seq::filter, 2);
+    assert(!lacks(none));
+    assert(seq![none].filter(|k: Seq<Value>| !lacks(k)) =~= seq![none]);
+    assert(keys_of(by, none) =~= each_one);
+}
+
+/// Rows in an order of no keys stand as the engine picks them.
+proof fn lemma_ordered_by_nothing(e: Env, rows: Table, all: Seq<int>, at: Scope)
+    requires
+        all == Seq::new(rows.len(), |i: int| i),
+    ensures
+        ordered(e, Seq::empty(), rows, all, at) == Ok::<Seq<Placed>, Stop>(
+            Seq::new(
+                rows.len(),
+                |k: int| Placed { row: picked(e, at.site, rows.len())[k], place: Seq::empty() },
+            ),
+        ),
+{
+    let len = rows.len();
+    let order = picked(e, at.site, len);
+    assert(is_order(order, len)) by {
+        assert(is_order(Seq::new(len, |i: int| i), len));
+    }
+    assert forall|i: int| 0 <= i < order.len() implies 0 <= #[trigger] order[i] < len by {}
+    lemma_as_ordered(order, len);
+    let by = Seq::<By>::empty();
+    let place = |k: int|
+        match place_of(by, at.on(order[k] as nat, rows[order[k]].row)) {
+            Ok(place) => Ok(seq![Placed { row: order[k], place }]),
+            Err(stop) => Err(stop),
+        };
+    let found = Seq::new(len, |k: int| Placed { row: order[k], place: Seq::empty() });
+    assert forall|k: int| 0 <= k < len implies #[trigger] place(k) == Ok::<Seq<Placed>, Stop>(
+        seq![found[k]],
+    ) by {
+        let here = at.on(order[k] as nat, rows[order[k]].row);
+        assert(by.map_values(|b: By| b.term) =~= Seq::empty());
+        assert(as_keys(Seq::<Value>::empty()) =~= Seq::empty());
+        assert(place_of(by, here) == Ok::<Seq<Key>, Stop>(Seq::empty()));
+    }
+    lemma_each_one(len, place, found);
+    let tied = |a: Placed, b: Placed| places(by, a.place, b.place, by.len());
+    assert forall|a: Placed, b: Placed| !(#[trigger] tied(a, b) is After) by {
+        reveal_with_fuel(places, 1);
+    }
+    lemma_sorted_tied(found, tied);
+    assert(found.take(len as int) =~= found);
+    assert(in_picked_order(e, rows, all, at) == order);
+    assert(each_row(len, place) == Ok::<Seq<Placed>, Stop>(found));
+    assert(sorted(found, tied) == found);
+}
+
+/// Where each number below `n` gives one row, the rows are those, in order.
+proof fn lemma_each_one<T>(n: nat, f: spec_fn(int) -> Fate<Seq<T>>, of: Seq<T>)
+    requires
+        n <= of.len(),
+        forall|k: int| 0 <= k < n ==> #[trigger] f(k) == Ok::<Seq<T>, Stop>(seq![of[k]]),
+    ensures
+        each_row(n, f) == Ok::<Seq<T>, Stop>(of.take(n as int)),
+    decreases n,
+{
+    if n == 0 {
+        assert(of.take(0) =~= Seq::<T>::empty());
+    } else {
+        let k = (n - 1) as nat;
+        lemma_each_one(k, f, of);
+        assert(f(k as int) == Ok::<Seq<T>, Stop>(seq![of[k as int]]));
+        assert(of.take(k as int) + seq![of[k as int]] =~= of.take(n as int));
+    }
+}
+
+/// Items of which none comes after another stay as they are.
+proof fn lemma_sorted_tied<T>(items: Seq<T>, by: spec_fn(T, T) -> Order)
+    requires
+        forall|a: T, b: T| !(#[trigger] by(a, b) is After),
+    ensures
+        sorted(items, by) == items,
+    decreases items.len(),
+{
+    if items.len() > 0 {
+        let rest = items.drop_last();
+        lemma_sorted_tied(rest, by);
+        assert(rest.len() > 0 ==> !(by(rest.last(), items.last()) is After));
+        assert(rest.push(items.last()) =~= items);
+    }
+}
+
+/// Where each of the numbers stands once among all rows, the rows in the picked
+/// order are that order.
+proof fn lemma_as_ordered(order: Seq<int>, len: nat)
+    requires
+        forall|i: int| 0 <= i < order.len() ==> 0 <= #[trigger] order[i] < len,
+    ensures
+        as_ordered(order, Seq::new(len, |i: int| i)) == order,
+    decreases order.len(),
+{
+    if order.len() > 0 {
+        let rest = order.drop_last();
+        assert forall|i: int| 0 <= i < rest.len() implies 0 <= #[trigger] rest[i] < len by {
+            assert(rest[i] == order[i]);
+        }
+        lemma_as_ordered(rest, len);
+        let last = order.last();
+        assert(last == order[order.len() - 1]);
+        lemma_once(len, last);
+        assert(Seq::new(1, |k: int| last) =~= seq![last]);
+        assert(rest + seq![last] =~= order);
+    }
+}
+
+/// A number below `n` stands once among the numbers below `n`.
+proof fn lemma_once(n: nat, x: int)
+    requires
+        0 <= x,
+    ensures
+        times_in(Seq::new(n, |i: int| i), x) == if x < n {
+            1nat
+        } else {
+            0nat
+        },
+    decreases n,
+{
+    if n > 0 {
+        let k = (n - 1) as nat;
+        assert(Seq::new(n, |i: int| i).drop_last() =~= Seq::new(k, |i: int| i));
+        lemma_once(k, x);
     }
 }
 
