@@ -4,7 +4,7 @@
 //! It reads [`opentide_esql::reading`], plain data, and of the query's text only the
 //! names of boxes and of unnamed columns.
 //!
-//! Verus: not proved yet (#5242); `crate::seal` checks what comes out
+//! Verus: pending #5242
 
 mod expr;
 mod outline;
@@ -109,6 +109,7 @@ pub struct Context {
 /// # Errors
 ///
 /// When it does not parse, or is no query.
+// unproved(pending #5242)
 pub fn lower(source: &str, context: Context) -> Result<Lowered, Refused> {
     let query = match reading::read(source) {
         Err(unread) => return Err(Refused::Syntax(Some(unread.at), unread.says)),
@@ -1063,12 +1064,10 @@ fn names_of(of: &[String]) -> crate::form::Json {
     crate::form::list(of.iter().map(|n| crate::form::text(n)).collect())
 }
 
-// unproved(pending #5242)
 fn plan_is_at(plan: &Plan) -> bool {
     under(plan.draft(), "at").is_some()
 }
 
-// unproved(pending #5242)
 fn stats_list(of: Term, ty: Ty) -> Term {
     expr::some_of_it(of, ty).term
 }

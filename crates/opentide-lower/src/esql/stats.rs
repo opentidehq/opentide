@@ -1,6 +1,6 @@
 //! `STATS` and `INLINE STATS`.
 //!
-//! Verus: not proved yet (#5242); `crate::seal` checks what comes out
+//! Verus: pending #5242
 
 use opentide_core::ByteSpan;
 use opentide_esql::reading::{Expr, Field, Pipeline, Says, Stats, Title};

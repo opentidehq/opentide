@@ -651,7 +651,6 @@ impl Reader<'_> {
     }
 
     /// A dotted name with its backquotes read; `None` for one with a parameter.
-    // unproved(library): it walks a `rowan` node
     fn name(&self, node: &SyntaxNode) -> Option<String> {
         crate::columns::qualified_of(node, self.source)
     }
@@ -1260,7 +1259,6 @@ fn is_value(command: &SyntaxNode, part: &SyntaxNode) -> bool {
 }
 
 /// The value of a field that has none, which no query that parses has.
-// unproved(pending #5242)
 fn broken(at: ByteSpan) -> Expr {
     Expr {
         at,

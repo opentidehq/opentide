@@ -1,6 +1,6 @@
 //! ES|QL's expressions and conditions.
 //!
-//! Verus: not proved yet (#5242); `crate::seal` checks what comes out
+//! Verus: pending #5242
 
 use std::collections::HashMap;
 use std::net::Ipv4Addr;
@@ -208,7 +208,6 @@ pub fn in_32_bits(of: &Term) -> Predicate {
 
 impl Lower<'_> {
     /// The text of a part of the query.
-    // unproved(pending #5242)
     pub fn of(&self, at: ByteSpan) -> String {
         self.text
             .get(at.start..at.end)

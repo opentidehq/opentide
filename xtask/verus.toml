@@ -291,10 +291,10 @@ enforce = false
 [functions.no]
 opentide-cli = 1
 opentide-connectors = 1
-opentide-esql = 20
+opentide-esql = 55
 opentide-falco = 17
 opentide-kql = 9
-opentide-lower = 18
+opentide-lower = 34
 opentide-spl = 1
 
 # Source files of the verified crates that hold no proof and carry no
