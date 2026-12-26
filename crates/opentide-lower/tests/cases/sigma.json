@@ -2663,6 +2663,33 @@
   ]
  },
  {
+  "name": "windash of a dash after a vowel's sign, as pySigma",
+  "query": "title: t\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f|windash|contains: 'की-x'\n  condition: s\n",
+  "covers": [
+   "modifier::windash"
+  ],
+  "says": "hand",
+  "source": "https://github.com/SigmaHQ/pySigma/tree/v2.5.0/sigma (modifiers)",
+  "events": [
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "की-x"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "की/x"
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "b"
+  ]
+ },
+ {
   "name": "windash of a dash within a word, as the specification",
   "query": "title: t\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f|windash|contains: 'a-b'\n  condition: s\n",
   "covers": [
@@ -4282,7 +4309,7 @@
   ]
  },
  {
-  "name": "a filter is above its rule",
+  "name": "a filter and its rule are one filter",
   "query": "title: r\nname: r\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: a\n  condition: s\n---\ntitle: f\nlogsource:\n  product: t\n  category: c\nfilter:\n  rules:\n    - r\n  s:\n    u: admin\n  condition: not s\n",
   "covers": [
    "filter::filter",
@@ -4672,6 +4699,1577 @@
   },
   "ids": [
    "a"
+  ]
+ },
+ {
+  "name": "windash of a field of several values",
+  "query": "title: t\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f|windash|contains: 'a-b'\n  condition: s\n",
+  "covers": [
+   "modifier::windash"
+  ],
+  "says": "hand",
+  "source": "One of the field's values has the text, with another dash.",
+  "events": [
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": [
+      "x",
+      "a/b"
+     ]
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": [
+      "x",
+      "ab"
+     ]
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "sigma:windash": 1,
+    "sigma:lists": 0
+   }
+  },
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "hour of a field of several values",
+  "query": "title: t\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f|hour: 5\n  condition: s\n",
+  "covers": [
+   "modifier::hour"
+  ],
+  "says": "hand",
+  "source": "One of the field's values is a time in that hour.",
+  "events": [
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": [
+      "2026-03-04T05:06:07Z",
+      "2026-03-04T06:06:07Z"
+     ]
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": [
+      "2026-03-04T06:06:07Z",
+      "x"
+     ]
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "sigma:time_zone": {
+     "value": "UTC"
+    },
+    "sigma:lists": 0
+   }
+  },
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "a regular expression matches a number",
+  "query": "title: t\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f|re: '^46'\n  condition: s\n",
+  "covers": [
+   "modifier::re"
+  ],
+  "says": "hand",
+  "source": "Sigma compares every value as a text.",
+  "events": [
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": 4624
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": 1462
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "sigma:regex_span": 0
+   }
+  },
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "a keyword that is a number, anywhere",
+  "query": "title: t\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    - 4624\n  condition: s\n",
+  "covers": [
+   "search::keywords"
+  ],
+  "says": "hand",
+  "source": "Sigma compares every value as a text.",
+  "events": [
+   {
+    "source": "t::c::s",
+    "fields": {
+     "m": 4624
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "m": 46240
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "m": "id 4624"
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "sigma:keywords": 0
+   }
+  },
+  "ids": [
+   "a",
+   "b",
+   "c"
+  ]
+ },
+ {
+  "name": "a keyword that is a number, as a word",
+  "query": "title: t\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    - 4624\n  condition: s\n",
+  "covers": [
+   "search::keywords"
+  ],
+  "says": "hand",
+  "source": "Sigma compares every value as a text.",
+  "events": [
+   {
+    "source": "t::c::s",
+    "fields": {
+     "m": 4624
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "m": 46240
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "m": "id 4624"
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "sigma:keywords": 1,
+    "sigma:keyword_words": {
+     "value": "letters_digits_underscore"
+    }
+   }
+  },
+  "ids": [
+   "a",
+   "c"
+  ]
+ },
+ {
+  "name": "windash of the name of a field, as the specification",
+  "query": "title: t\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f|windash|fieldref: 'a-b'\n  condition: s\n",
+  "covers": [
+   "modifier::windash",
+   "modifier::fieldref"
+  ],
+  "says": "hand",
+  "source": "Each permutation of the dash names a field; the values of the fields keep their dashes.",
+  "events": [
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "x",
+     "a/b": "x"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "1-2",
+     "a-b": "1/2"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "y",
+     "a/b": "x"
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "sigma:windash": 1
+   }
+  },
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "week and week with neq are two questions",
+  "query": "title: r\nname: r\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f|week: 5\n  n:\n    f|week|neq: 5\n  condition: s and not n\n",
+  "covers": [
+   "modifier::week",
+   "condition::and",
+   "condition::not"
+  ],
+  "says": "hand",
+  "source": "Each box says its modifiers, so an answer to one is none to the other.",
+  "events": [
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "2026-01-29T00:00:00Z"
+    }
+   }
+  ],
+  "environment": {
+   "boxes": {
+    "week": {
+     "cases": [
+      {
+       "args": [
+        "2026-01-29T00:00:00Z",
+        5,
+        "week"
+       ],
+       "gives": true
+      },
+      {
+       "args": [
+        "2026-01-29T00:00:00Z",
+        5,
+        "week",
+        "neq"
+       ],
+       "gives": false
+      }
+     ],
+     "else": false
+    }
+   }
+  },
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "the box of a faulty entry may answer anew each time",
+  "query": "title: r\nname: r\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f|week: monday\n  condition: s\n",
+  "covers": [
+   "modifier::week"
+  ],
+  "says": "hand",
+  "source": "A week is a number: the entry has an error, so the box has nothing of what the profile says of `week`.",
+  "events": [
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "2026-01-29T00:00:00Z"
+    }
+   }
+  ],
+  "environment": {
+   "boxes": {
+    "week": {
+     "else": true
+    }
+   }
+  },
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "an aggregation of Sigma 1 counts what a filter leaves",
+  "query": "title: r\nname: r\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: a\n  condition: s | count() > 0\n---\ntitle: f\nlogsource:\n  product: t\n  category: c\nfilter:\n  rules: any\n  u:\n    u: admin\n  condition: not u\n",
+  "covers": [
+   "condition::| count()",
+   "filter::filter"
+  ],
+  "says": "hand",
+  "source": "The box answers one row, whose events are those it is given: the one that the filter leaves.",
+  "events": [
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "a",
+     "u": "admin"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "a",
+     "u": "x"
+    }
+   }
+  ],
+  "environment": {
+   "boxes": {
+    "aggregation": {
+     "else": [
+      {}
+     ]
+    }
+   }
+  },
+  "ids": [
+   "b"
+  ]
+ },
+ {
+  "name": "an aggregation in the condition of a filter is a box",
+  "query": "title: r\nname: r\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: a\n  condition: s\n---\ntitle: f\nlogsource:\n  product: t\n  category: c\nfilter:\n  rules: any\n  u:\n    u: admin\n  condition: u | count() > 1\n",
+  "covers": [
+   "filter::filter.condition",
+   "condition::| count()"
+  ],
+  "says": "hand",
+  "source": "Nobody says what an aggregation is in a filter: the box is asked of each event.",
+  "events": [
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "a",
+     "u": "admin"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "a",
+     "u": "x"
+    }
+   }
+  ],
+  "environment": {
+   "boxes": {
+    "aggregation": {
+     "cases": [
+      {
+       "args": [
+        {
+         "f": "a",
+         "u": "x"
+        }
+       ],
+       "gives": true
+      }
+     ],
+     "else": false
+    }
+   }
+  },
+  "ids": [
+   "b"
+  ]
+ },
+ {
+  "name": "a filter is of every condition of its rule",
+  "query": "title: r\nname: r\nlogsource:\n  product: t\n  category: c\ndetection:\n  s1:\n    f: a\n  s2:\n    g: b\n  condition:\n    - s1\n    - s2\n---\ntitle: f\nlogsource:\n  product: t\n  category: c\nfilter:\n  rules: any\n  u:\n    u: admin\n  condition: not u\n",
+  "covers": [
+   "condition::list",
+   "filter::filter"
+  ],
+  "says": "documented",
+  "source": "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-filters-specification.md",
+  "events": [
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "a",
+     "g": "x",
+     "u": "admin"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "a",
+     "g": "x",
+     "u": "x"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "x",
+     "g": "b",
+     "u": "x"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "x",
+     "g": "b",
+     "u": "admin"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "a",
+     "g": "b",
+     "u": "x"
+    }
+   }
+  ],
+  "ids": [
+   "b",
+   "c",
+   "e",
+   "e"
+  ]
+ },
+ {
+  "name": "a filter with two conditions is a question to the product",
+  "query": "title: r\nname: r\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: a\n  condition: s\n---\ntitle: f\nlogsource:\n  product: t\n  category: c\nfilter:\n  rules: any\n  u:\n    u: admin\n  h:\n    h: cron\n  condition:\n    - not u\n    - not h\n",
+  "covers": [
+   "filter::filter.condition"
+  ],
+  "says": "hand",
+  "source": "No source says how a list of conditions of a filter joins, and pySigma refuses one.",
+  "events": [
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "a",
+     "u": "x",
+     "h": "x"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "a",
+     "u": "admin",
+     "h": "x"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "a",
+     "u": "x",
+     "h": "cron"
+    }
+   }
+  ],
+  "environment": {
+   "boxes": {
+    "filter::f": {
+     "cases": [
+      {
+       "args": [
+        {
+         "f": "a",
+         "u": "admin",
+         "h": "x"
+        }
+       ],
+       "gives": true
+      }
+     ],
+     "else": false
+    }
+   }
+  },
+  "ids": [
+   "b"
+  ]
+ },
+ {
+  "name": "a rule without a log source has a filter",
+  "query": "title: r\nname: r\ndetection:\n  s:\n    f: a\n  condition: s\n---\ntitle: f\nlogsource: {}\nfilter:\n  rules: any\n  u:\n    u: admin\n  condition: not u\n",
+  "covers": [
+   "detection::logsource",
+   "filter::logsource"
+  ],
+  "says": "hand",
+  "source": "Which events the rule reads is a box beside its condition and the filter, in one filter of every event.",
+  "events": [
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "a",
+     "u": "x"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "a",
+     "u": "admin"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "a",
+     "u": "y"
+    }
+   }
+  ],
+  "environment": {
+   "boxes": {
+    "logsource": {
+     "cases": [
+      {
+       "args": [
+        {
+         "f": "a",
+         "u": "x"
+        }
+       ],
+       "gives": true
+      },
+      {
+       "args": [
+        {
+         "f": "a",
+         "u": "admin"
+        }
+       ],
+       "gives": true
+      }
+     ],
+     "else": false
+    }
+   }
+  },
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "a condition nested past twelve operators is a box",
+  "query": "title: r\nname: r\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: a\n  condition: not not not not not not not not not not not not not s\n",
+  "covers": [
+   "condition::not"
+  ],
+  "says": "hand",
+  "source": "The thirteenth operator and what is in it is a box, whose answer the twelve around it keep.",
+  "events": [
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "a"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "b"
+    }
+   }
+  ],
+  "environment": {
+   "boxes": {
+    "condition": {
+     "cases": [
+      {
+       "args": [
+        {
+         "f": "a"
+        }
+       ],
+       "gives": true
+      }
+     ],
+     "else": false
+    }
+   }
+  },
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "1 of them where every name starts with an underscore is a box",
+  "query": "title: r\nname: r\nlogsource:\n  product: t\n  category: c\ndetection:\n  _x:\n    f: a\n  condition: 1 of them\n",
+  "covers": [
+   "condition::1 of",
+   "condition::them"
+  ],
+  "says": "hand",
+  "source": "`them` leaves such a name out, so it stands for no search here.",
+  "events": [
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "a"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "b"
+    }
+   }
+  ],
+  "environment": {
+   "boxes": {
+    "them": {
+     "cases": [
+      {
+       "args": [
+        {
+         "f": "b"
+        }
+       ],
+       "gives": true
+      }
+     ],
+     "else": false
+    }
+   }
+  },
+  "ids": [
+   "b"
+  ]
+ },
+ {
+  "name": "a file with two rules finds what either does",
+  "query": "title: one\nname: one\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: a\n  condition: s\n---\ntitle: two\nname: two\nlogsource:\n  product: t\n  category: d\ndetection:\n  s:\n    g: b\n  condition: s\n",
+  "covers": [
+   "detection::detection"
+  ],
+  "says": "hand",
+  "source": "Each rule of a file is a query of its own, over the events of its log source.",
+  "events": [
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "a",
+     "g": "x"
+    }
+   },
+   {
+    "source": "t::d::s",
+    "fields": {
+     "f": "x",
+     "g": "b"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "x",
+     "g": "b"
+    }
+   },
+   {
+    "source": "t::d::s",
+    "fields": {
+     "f": "a",
+     "g": "x"
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "b"
+  ]
+ },
+ {
+  "name": "a correlation counts what a filter leaves",
+  "query": "title: c\ncorrelation:\n  type: event_count\n  rules:\n    - r\n  group-by:\n    - u\n  timespan: 1m\n  condition:\n    gte: 2\n---\ntitle: r\nname: r\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: a\n  condition: s\n---\ntitle: f\nlogsource:\n  product: t\n  category: c\nfilter:\n  rules:\n    - r\n  s:\n    h: cron\n  condition: not s\n",
+  "covers": [
+   "filter::filter",
+   "filter::filter.rules",
+   "correlation type::event_count"
+  ],
+  "says": "hand",
+  "source": "The filter is added to the rule, so the correlation counts only what it leaves: the group x has one such event, and two without the filter. pySigma 2.5.0 writes the filter into the condition of the rule that the correlation reads.",
+  "events": [
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:00Z",
+    "fields": {
+     "f": "a",
+     "u": "x",
+     "h": "cron"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:10Z",
+    "fields": {
+     "f": "a",
+     "u": "x",
+     "h": "sh"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:20Z",
+    "fields": {
+     "f": "a",
+     "u": "y",
+     "h": "sh"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:30Z",
+    "fields": {
+     "f": "a",
+     "u": "y",
+     "h": "sh"
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "sigma:time_frame": 0
+   }
+  },
+  "ids": [
+   "d"
+  ]
+ },
+ {
+  "name": "a correlation counts what a filter of another file leaves",
+  "query": "title: c\ncorrelation:\n  type: event_count\n  rules:\n    - r\n  group-by:\n    - u\n  timespan: 1m\n  condition:\n    gte: 2\n---\ntitle: r\nname: r\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: a\n  condition: s\n",
+  "with": {
+   "files": [
+    [
+     "f.yml",
+     "title: f\nlogsource:\n  product: t\n  category: c\nfilter:\n  rules:\n    - r\n  s:\n    h: cron\n  condition: not s\n"
+    ]
+   ]
+  },
+  "covers": [
+   "filter::filter",
+   "filter::filter.rules",
+   "correlation type::event_count"
+  ],
+  "says": "hand",
+  "source": "The filter is added to the rule, so the correlation counts only what it leaves: the group x has one such event, and two without the filter. pySigma 2.5.0 writes the filter into the condition of the rule that the correlation reads.",
+  "events": [
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:00Z",
+    "fields": {
+     "f": "a",
+     "u": "x",
+     "h": "cron"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:10Z",
+    "fields": {
+     "f": "a",
+     "u": "x",
+     "h": "sh"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:20Z",
+    "fields": {
+     "f": "a",
+     "u": "y",
+     "h": "sh"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:30Z",
+    "fields": {
+     "f": "a",
+     "u": "y",
+     "h": "sh"
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "sigma:time_frame": 0
+   }
+  },
+  "ids": [
+   "d"
+  ]
+ },
+ {
+  "name": "a null in a list is one of its values",
+  "query": "title: t\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: ['a', null]\n  condition: s\n",
+  "covers": [
+   "value::list",
+   "value::null"
+  ],
+  "says": "hand",
+  "source": "pySigma 2.5.0 reads a list as one of its values, `null` among them. The specification says that `null` cannot be part of a list: opentide's language spec and pySigma take it.",
+  "events": [
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "a"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "b"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "g": 1
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": ""
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "null"
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "sigma:null": 0
+   }
+  },
+  "ids": [
+   "a",
+   "c"
+  ]
+ },
+ {
+  "name": "an empty text in a list is one of its values",
+  "query": "title: t\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: ['a', '']\n  condition: s\n",
+  "covers": [
+   "value::list",
+   "value::''"
+  ],
+  "says": "hand",
+  "source": "A list is one of its values, and `''` is a field that is there with an empty text where the product says so.",
+  "events": [
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "a"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": ""
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "g": 1
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "b"
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "sigma:empty": 0
+   }
+  },
+  "ids": [
+   "a",
+   "b"
+  ]
+ },
+ {
+  "name": "exists of two values is a question",
+  "query": "title: t\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f|exists: [true, false]\n  condition: s\n",
+  "covers": [
+   "modifier::exists"
+  ],
+  "says": "hand",
+  "source": "The specification gives `exists` one boolean. pySigma 2.5.0 loads two as either of them, which every event meets.",
+  "events": [
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "x"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "y"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "g": 1
+    }
+   }
+  ],
+  "environment": {
+   "boxes": {
+    "exists": {
+     "cases": [
+      {
+       "args": [
+        "x",
+        true,
+        false,
+        "exists"
+       ],
+       "gives": true
+      }
+     ],
+     "else": false
+    }
+   }
+  },
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "exists and neq",
+  "query": "title: t\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f|exists|neq: true\n  condition: s\n",
+  "covers": [
+   "modifier::exists",
+   "modifier::neq"
+  ],
+  "says": "hand",
+  "source": "`neq` is `not` of the test, as pySigma 2.5.0 converts it: the field is not there.",
+  "events": [
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "x"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "g": 1
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": ""
+    }
+   }
+  ],
+  "ids": [
+   "b"
+  ]
+ },
+ {
+  "name": "a fieldref that names no field is a question",
+  "query": "title: t\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f|fieldref: ''\n  condition: s\n",
+  "covers": [
+   "modifier::fieldref"
+  ],
+  "says": "hand",
+  "source": "`''` is the name of no field.",
+  "events": [
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "x"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": ""
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "g": 1
+    }
+   }
+  ],
+  "environment": {
+   "boxes": {
+    "fieldref": {
+     "cases": [
+      {
+       "args": [
+        "x",
+        "",
+        "fieldref"
+       ],
+       "gives": true
+      }
+     ],
+     "else": false
+    }
+   }
+  },
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "utf16be has the high byte first",
+  "query": "title: t\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f|utf16be|base64: ab\n  condition: s\n",
+  "covers": [
+   "modifier::utf16be",
+   "modifier::base64"
+  ],
+  "says": "documented",
+  "source": "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-appendix-modifiers.md#encoding",
+  "events": [
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "AGEAYg=="
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "YQBiAA=="
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "YWI="
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "windash before wide and base64offset",
+  "query": "title: t\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f|windash|wide|base64offset|contains: ' -x'\n  condition: s\n",
+  "covers": [
+   "modifier::windash",
+   "modifier::wide",
+   "modifier::base64offset",
+   "modifier::contains"
+  ],
+  "says": "documented",
+  "source": "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-appendix-modifiers.md#string-modifiers",
+  "events": [
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "YwBtAGQAIAAvAHgAIABhAA=="
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "YwBtAGQAIAATIHgA"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "YwBtAGQAIAB4ACAAYQA="
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "Y21kIC14IGE="
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "b"
+  ]
+ },
+ {
+  "name": "windash before utf16le alone is a question",
+  "query": "title: t\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f|windash|utf16le: 'a-b'\n  condition: s\n",
+  "covers": [
+   "modifier::windash",
+   "modifier::utf16le"
+  ],
+  "says": "hand",
+  "source": "A question: before UTF-16 that nothing encodes, the specification's `windash` makes dashes that no text of single bytes can write, and pySigma writes the value's own alone.",
+  "events": [
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "zz"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "a\u0000-\u0000b\u0000"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "a-b"
+    }
+   }
+  ],
+  "environment": {
+   "boxes": {
+    "utf16": {
+     "cases": [
+      {
+       "args": [
+        "zz",
+        "a-b",
+        "windash",
+        "utf16le"
+       ],
+       "gives": true
+      }
+     ],
+     "else": false
+    }
+   }
+  },
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "an empty list is null",
+  "query": "title: t\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: []\n  condition: s\n",
+  "covers": [
+   "value::null",
+   "value::list"
+  ],
+  "says": "hand",
+  "source": "pySigma 2.5.0 reads an empty list of values as `null`, whatever the modifiers: every backend is given that.",
+  "events": [
+   {
+    "source": "t::c::s",
+    "fields": {
+     "g": 1
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": ""
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "x"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": null
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "sigma:null": 0
+   }
+  },
+  "ids": [
+   "a",
+   "d"
+  ]
+ },
+ {
+  "name": "an empty list under contains is null",
+  "query": "title: t\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f|contains: []\n  condition: s\n",
+  "covers": [
+   "modifier::contains",
+   "value::null"
+  ],
+  "says": "hand",
+  "source": "pySigma 2.5.0 reads an empty list of values as `null`, whatever the modifiers: every backend is given that.",
+  "events": [
+   {
+    "source": "t::c::s",
+    "fields": {
+     "g": 1
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": ""
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "x"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": null
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "sigma:null": 0
+   }
+  },
+  "ids": [
+   "a",
+   "d"
+  ]
+ },
+ {
+  "name": "an empty list under neq is not null",
+  "query": "title: t\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f|neq: []\n  condition: s\n",
+  "covers": [
+   "modifier::neq",
+   "value::null"
+  ],
+  "says": "hand",
+  "source": "pySigma 2.5.0 reads an empty list of values as `null`, whatever the modifiers: every backend is given that.",
+  "events": [
+   {
+    "source": "t::c::s",
+    "fields": {
+     "g": 1
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": ""
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "x"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": null
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "sigma:null": 0
+   }
+  },
+  "ids": [
+   "b",
+   "c"
+  ]
+ },
+ {
+  "name": "windash twice is a question",
+  "query": "title: t\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f|windash|windash: ' -x'\n  condition: s\n",
+  "covers": [
+   "modifier::windash"
+  ],
+  "says": "hand",
+  "source": "pySigma 2.5.0: windash can only be applied once to a value.",
+  "events": [
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "zz"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": " -x"
+    }
+   }
+  ],
+  "environment": {
+   "boxes": {
+    "windash": {
+     "cases": [
+      {
+       "args": [
+        "zz",
+        " -x",
+        "windash",
+        "windash"
+       ],
+       "gives": true
+      }
+     ],
+     "else": false
+    }
+   }
+  },
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "base64offset twice is a question",
+  "query": "title: t\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f|base64offset|base64offset: ping\n  condition: s\n",
+  "covers": [
+   "modifier::base64offset"
+  ],
+  "says": "hand",
+  "source": "pySigma 2.5.0: base64offset can only be applied once to a value.",
+  "events": [
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "zz"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "Y0dsdV"
+    }
+   }
+  ],
+  "environment": {
+   "boxes": {
+    "base64offset": {
+     "cases": [
+      {
+       "args": [
+        "zz",
+        "ping",
+        "base64offset",
+        "base64offset"
+       ],
+       "gives": true
+      }
+     ],
+     "else": false
+    }
+   }
+  },
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "a filter names a rule by its id in upper case",
+  "query": "title: r\nid: 6f3e2987-db24-4c78-a860-b4f4095a7095\nname: r\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: a\n  condition: s\n---\ntitle: f\nlogsource:\n  product: t\n  category: c\nfilter:\n  rules:\n    - '6F3E2987-DB24-4C78-A860-B4F4095A7095'\n  u:\n    u: admin\n  condition: not u\n",
+  "covers": [
+   "filter::filter.rules",
+   "detection::id"
+  ],
+  "says": "hand",
+  "source": "pySigma 2.5.0 compares the ids of rules as UUIDs, so letter case and hyphens do not matter.",
+  "events": [
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "a",
+     "u": "admin"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "a",
+     "u": "x"
+    }
+   }
+  ],
+  "ids": [
+   "b"
+  ]
+ },
+ {
+  "name": "a filter names a rule by its id without hyphens",
+  "query": "title: r\nid: 6f3e2987-db24-4c78-a860-b4f4095a7095\nname: r\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: a\n  condition: s\n---\ntitle: f\nlogsource:\n  product: t\n  category: c\nfilter:\n  rules:\n    - '6f3e2987db244c78a860b4f4095a7095'\n  u:\n    u: admin\n  condition: not u\n",
+  "covers": [
+   "filter::filter.rules",
+   "detection::id"
+  ],
+  "says": "hand",
+  "source": "pySigma 2.5.0 compares the ids of rules as UUIDs, so letter case and hyphens do not matter.",
+  "events": [
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "a",
+     "u": "admin"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "a",
+     "u": "x"
+    }
+   }
+  ],
+  "ids": [
+   "b"
+  ]
+ },
+ {
+  "name": "a name of a rule keeps its letter case",
+  "query": "title: r\nid: 6f3e2987-db24-4c78-a860-b4f4095a7095\nname: r\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: a\n  condition: s\n---\ntitle: f\nlogsource:\n  product: t\n  category: c\nfilter:\n  rules:\n    - 'R'\n  u:\n    u: admin\n  condition: not u\n",
+  "covers": [
+   "filter::filter.rules",
+   "detection::name"
+  ],
+  "says": "hand",
+  "source": "A name is a text: pySigma 2.5.0 finds no rule `R` for the rule `r`.",
+  "events": [
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "a",
+     "u": "admin"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "a",
+     "u": "x"
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "b"
+  ]
+ },
+ {
+  "name": "a filter names a rule by its id in braces",
+  "query": "title: r\nid: 6f3e2987-db24-4c78-a860-b4f4095a7095\nname: r\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: a\n  condition: s\n---\ntitle: f\nlogsource:\n  product: t\n  category: c\nfilter:\n  rules:\n    - '{6f3e2987-db24-4c78-a860-b4f4095a7095}'\n  u:\n    u: admin\n  condition: not u\n",
+  "covers": [
+   "filter::filter.rules",
+   "detection::id"
+  ],
+  "says": "hand",
+  "source": "pySigma 2.5.0 compares the ids of rules as UUIDs, which may stand in braces.",
+  "events": [
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "a",
+     "u": "admin"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "f": "a",
+     "u": "x"
+    }
+   }
+  ],
+  "ids": [
+   "b"
+  ]
+ },
+ {
+  "name": "a correlation names a rule by its id in upper case",
+  "query": "title: c\ncorrelation:\n  type: event_count\n  rules:\n    - '6F3E2987-DB24-4C78-A860-B4F4095A7095'\n  group-by:\n    - u\n  timespan: 1m\n  condition:\n    gte: 2\n---\ntitle: r\nid: 6f3e2987-db24-4c78-a860-b4f4095a7095\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: a\n  condition: s\n",
+  "covers": [
+   "correlation::correlation.rules",
+   "detection::id"
+  ],
+  "says": "hand",
+  "source": "pySigma 2.5.0 compares the ids of rules as UUIDs, so letter case and hyphens do not matter.",
+  "events": [
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:00Z",
+    "fields": {
+     "f": "a",
+     "u": "x",
+     "h": "cron"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:10Z",
+    "fields": {
+     "f": "a",
+     "u": "x",
+     "h": "sh"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:20Z",
+    "fields": {
+     "f": "a",
+     "u": "y",
+     "h": "sh"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:30Z",
+    "fields": {
+     "f": "a",
+     "u": "y",
+     "h": "sh"
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "sigma:time_frame": 0
+   }
+  },
+  "ids": [
+   "b",
+   "d"
   ]
  }
 ]

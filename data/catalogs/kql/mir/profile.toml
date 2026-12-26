@@ -19,7 +19,7 @@ source = "Asked; https://learn.microsoft.com/kusto/query/scalar-data-types/null-
 
 [[answer]]
 to = "lists"
-says = "A `dynamic` list is one value to an operator, but `has`, `contains` and their like read its JSON text, `in` its elements, and `make_set` each element. No column has several values by itself."
+says = "A `dynamic` list is one value to an operator, but `has`, `contains` and their like read its JSON text, `in` its elements, and `make_set` each element. No column has several values by itself. A module can't tell a list of one in a column from its element: a number asks the list and a name the element, where Kusto gives null for the other; `mv-expand` of a column reads it as the event has it, and `mv-apply` as a list."
 status = "measured"
 source = "Asked; https://learn.microsoft.com/kusto/query/scalar-data-types/dynamic"
 

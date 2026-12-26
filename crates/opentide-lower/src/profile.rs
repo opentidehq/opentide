@@ -331,37 +331,49 @@ impl Profile {
     }
 }
 
+#[verus_verify]
 impl Signature {
     /// The box of a call.
     #[must_use]
+    #[verus_spec(r =>
+        ensures
+            r.name@ == name@,
+            r.args == args,
+    )]
     pub fn of(&self, name: &str, args: Vec<Argument>) -> Boxed {
-        let why = match self.why.as_str() {
-            "closed" => Why::Closed,
-            "dynamic" => Why::Dynamic,
-            "unresolved" => Why::Unresolved,
-            _ => Why::Unsupported,
+        // The prover takes no `match` on string literals.
+        let why = if self.why == "closed" {
+            Why::Closed
+        } else if self.why == "dynamic" {
+            Why::Dynamic
+        } else if self.why == "unresolved" {
+            Why::Unresolved
+        } else {
+            Why::Unsupported
         };
         let mut of = Boxed::new(name, why, args);
-        of.reads = match self.reads.as_deref() {
-            Some("args") => Some(Depends::Args),
-            Some("group") => Some(Depends::Group),
-            Some("table") => Some(Depends::Table),
+        of.reads = match &self.reads {
+            Some(reads) if reads == "args" => Some(Depends::Args),
+            Some(reads) if reads == "group" => Some(Depends::Group),
+            Some(reads) if reads == "table" => Some(Depends::Table),
             _ => None,
         };
-        of.same_answer = match self.same_answer.as_deref() {
-            Some("always") => Some(Repeats::Always),
-            Some("run") => Some(Repeats::Run),
+        of.same_answer = match &self.same_answer {
+            Some(same) if same == "always" => Some(Repeats::Always),
+            Some(same) if same == "run" => Some(Repeats::Run),
             _ => None,
         };
-        of.on_failure = match self.on_failure.as_deref() {
-            Some("missing") => Some(OnFailure::Missing),
-            Some("drop") => Some(OnFailure::Drop),
-            Some("fail") => Some(OnFailure::Fail),
+        of.on_failure = match &self.on_failure {
+            Some(failure) if failure == "missing" => Some(OnFailure::Missing),
+            Some(failure) if failure == "drop" => Some(OnFailure::Drop),
+            Some(failure) if failure == "fail" => Some(OnFailure::Fail),
             _ => None,
         };
         of
     }
+}
 
+impl Signature {
     /// What it says that no box has, which would otherwise be taken for the
     /// worst case.
     #[must_use]

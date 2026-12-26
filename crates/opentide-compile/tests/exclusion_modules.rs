@@ -426,15 +426,7 @@ fn every_exclusion_is_named() {
                 on_tests.extend(of);
             }
         });
-        // The lookup, the last entry, keeps every entry's test in the query's filter: only
-        // the engine's filter on its table is one of an exclusion.
-        let looks_up = LOOKUPS.contains(&case.name.as_str());
-        let expected_there = if looks_up {
-            expected.last().cloned().into_iter().collect()
-        } else {
-            expected.clone()
-        };
-        for (found, expected) in [(&mut on_filters, expected_there), (&mut on_tests, expected)] {
+        for found in [&mut on_filters, &mut on_tests] {
             found.sort();
             found.dedup();
             assert_eq!(*found, expected, "{}\n{module}", case.name);
@@ -443,9 +435,8 @@ fn every_exclusion_is_named() {
     }
 }
 
-/// The cases with an entry that looks a value up in a context table. Nobody gave the
-/// table's key column, a box that may fail the run, so its test stays in the query's
-/// filter.
+/// The cases with an entry that looks a value up in a context table: the engine has a
+/// filter of its own for it, and the module bounds that the author's query has not.
 const LOOKUPS: [&str; 2] = [
     "exabeam/\"raw\"",
     "exabeam/\"raw-context-table-beside-another\"",

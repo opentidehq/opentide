@@ -6,6 +6,9 @@
 # into a query of a product, whose own habits then decide the rest. So `documented` is what the
 # specification says, or, where it says nothing, what pySigma, its reference implementation, does to
 # every backend alike. What is left to the backend is an open value, never one backend's answer.
+# pySigma's own matcher (sigma/matching/compiler.py) is one more consumer that answers the open
+# values its own way: an absent field compares false, so `not` makes it true, a list is one of its
+# values, and a keyword is a part of the log's raw text. None of that is taken from it here.
 
 profile = "sigma/1"
 language = "sigma"
@@ -60,7 +63,7 @@ source = "https://github.com/SigmaHQ/pySigma/blob/v2.5.0/sigma/conversion/base.p
 
 [[answer]]
 to = "words"
-says = "A keyword is searched for in the whole event. Whether it may be part of a word, and whether the event is its values or the text of the log, is the open value `keywords`."
+says = "A keyword is applied to \"the full log message\" and searched for \"across an entire event\". Whether a product has that text or only the event's fields, and whether a keyword may be a part of a word, is the open value `keywords`."
 status = "open"
 source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-rules-specification.md#keywords-search"
 
@@ -104,7 +107,7 @@ reason = "The specification says that `windash` tries every permutation of its f
 
 [[open]]
 name = "keywords"
-reason = "Sigma searches for a keyword in the whole event and does not say whether it may be a part of a word, nor whether the event is the values of its fields or the text of the log."
+reason = "Sigma applies a keyword to the full log message and does not say what a product does that has an event's fields and not that text, nor whether a keyword may be a part of a word."
 
 [[open]]
 name = "keyword_words"
@@ -168,14 +171,14 @@ source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70d
 [[row]]
 of = "modifier"
 names = ["startswith"]
-code = "A `prefix` test, or a `glob` with `*` at its end. Of a regular expression, a match from the start of the text."
+code = "A `prefix` test, or a `glob` with `*` at its end. Of a regular expression, a match from the start of the text, as the specification has it: pySigma only adds `.*` where the end is open and leaves the start to the product's search. The specification wins."
 status = "documented"
 source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-appendix-modifiers.md#generic-modifiers"
 
 [[row]]
 of = "modifier"
 names = ["endswith"]
-code = "A `suffix` test, or a `glob` with `*` at its start. Of a regular expression, a match up to the end of the text."
+code = "A `suffix` test, or a `glob` with `*` at its start. Of a regular expression, a match up to the end of the text, as the specification has it: pySigma only adds `.*` where the start is open and leaves the end to the product's search. The specification wins."
 status = "documented"
 source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-appendix-modifiers.md#generic-modifiers"
 
@@ -189,7 +192,7 @@ source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70d
 [[row]]
 of = "modifier"
 names = ["exists"]
-code = "`present` of the field, or its `not`. The specification asks whether the field is there, be it empty or null; a log's null column is an absent one here, as in specs/mir.md."
+code = "`present` of the field, or its `not`. A deviation: the specification asks whether the field is there, \"be it empty or null\", and here a field that is there and null is not, as the MIR has one value for null and absent (#5454)."
 status = "documented"
 source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-appendix-modifiers.md#generic-modifiers"
 
@@ -210,7 +213,7 @@ source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70d
 [[row]]
 of = "modifier"
 names = ["windash"]
-code = "Open between what the specification says, any of `-`, `/`, `–`, `—` and `―` for any other, and the values pySigma makes. One test where the two are the same."
+code = "Open between what the specification says, any of `-`, `/`, `–`, `—` and `―` for any other, and the values pySigma makes. One test where the two are the same. Twice in one entry it is a box: pySigma refuses that."
 status = "open"
 source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-appendix-modifiers.md#string-modifiers"
 
@@ -245,7 +248,7 @@ source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70d
 [[row]]
 of = "modifier"
 names = ["base64offset"]
-code = "Three values, one for each place the text may start at in a group of three bytes, without the characters that also depend on what stands next to it."
+code = "Three values, one for each place the text may start at in a group of three bytes, without the characters that also depend on what stands next to it. Twice in one entry it is a box: pySigma refuses that."
 status = "documented"
 source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-appendix-modifiers.md#encoding"
 
@@ -336,6 +339,8 @@ source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70d
 [[row]]
 of = "modifier"
 names = ["week"]
+# The box has the field, each value, and each modifier of the entry by name: `f|week: 5` and
+# `f|week|neq: 5` are two questions. An entry with an error has a box that may answer anew.
 box = { why = "unsupported", reads = "args", same_answer = "always" }
 status = "open"
 source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-appendix-modifiers.md#time-modifiers"
@@ -364,6 +369,8 @@ source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70d
 [[row]]
 of = "modifier"
 names = ["version"]
+# The box has the field, each value, and each modifier of the entry by name: `f|version: 5` and
+# `f|version|neq: 5` are two questions. An entry with an error has a box that may answer anew.
 box = { why = "unsupported", reads = "args", same_answer = "always" }
 status = "open"
 source = "https://github.com/opentidehq/specifications/blob/main/specs/platforms/harfanglab-1.0.md#modifiers"
@@ -399,7 +406,7 @@ source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70d
 [[row]]
 of = "value"
 names = ["number"]
-code = "The number as a text."
+code = "The number as a text: the specification treats all values as strings. pySigma keeps it a number, which its matcher does not find in a field that holds the text. The specification wins."
 status = "documented"
 source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-rules-specification.md#general"
 
@@ -413,7 +420,7 @@ source = "https://github.com/SigmaHQ/pySigma/blob/v2.5.0/sigma/types.py"
 [[row]]
 of = "value"
 names = ["null"]
-code = "That the field is not there, or also that it is an empty text: open."
+code = "That the field is not there, or also that it is an empty text: open. A list without a value is the same, whatever its modifiers, and `neq` turns it."
 status = "open"
 source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-rules-specification.md#special-field-values"
 
@@ -490,7 +497,7 @@ source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70d
 [[row]]
 of = "condition"
 names = ["them"]
-code = "Every search identifier whose name does not start with `_`."
+code = "Every search identifier whose name does not start with `_`, within a filter too. There pySigma takes those that do as well: the specification wins."
 status = "documented"
 source = "https://github.com/opentidehq/specifications/blob/main/specs/languages/sigma-1.0.md#condition-grammar"
 
@@ -504,7 +511,7 @@ source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70d
 [[row]]
 of = "condition"
 names = ["| count()", "| near"]
-code = "A box around the events that the expression finds: Sigma 2 removed the aggregations of Sigma 1 and defines them no more."
+code = "A box `aggregation` around the events that the condition and every filter for the rule find, so it counts none that a filter leaves out: Sigma 2 removed the aggregations of Sigma 1 and defines them no more. In a condition of a filter it is a box `aggregation` that is asked of each event."
 status = "open"
 source = "https://github.com/opentidehq/specifications/blob/main/specs/languages/sigma-1.0.md#condition-grammar"
 
@@ -518,7 +525,7 @@ source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70d
 [[row]]
 of = "detection"
 names = ["id", "name"]
-code = "What a correlation or a filter calls the rule."
+code = "What a correlation or a filter calls the rule. A UUID also names a rule that has it as its `name`, where pySigma looks among the ids alone."
 status = "documented"
 source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-correlation-rules-specification.md#related-rules"
 
@@ -532,7 +539,7 @@ source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70d
 [[row]]
 of = "detection"
 names = ["logsource", "logsource.category", "logsource.product", "logsource.service"]
-code = "The `source` node: `product::category::service`, with `*` for a part the rule leaves out. The category `registry_event` of Windows is also the four that the taxonomy cuts it into. One that names none of the three is a box over every event, and the condition is above it."
+code = "The `source` node: `product::category::service`, with `*` for a part the rule leaves out. The category `registry_event` of Windows is also the four that the taxonomy cuts it into. One that names none of the three reads every event, and a box `logsource`, in one `all` with the condition, asks of each whether it is one of the rule's."
 status = "documented"
 source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-appendix-taxonomy.md"
 
@@ -553,7 +560,7 @@ source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70d
 [[row]]
 of = "detection"
 names = ["detection.condition"]
-code = "A `filter` over the source."
+code = "One `filter` over the source, of the condition and, in one `all` with it, every filter for the rule."
 status = "documented"
 source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-rules-specification.md#condition"
 
@@ -763,13 +770,13 @@ source = "https://github.com/SigmaHQ/pySigma/blob/v2.5.0/sigma/filters.py"
 [[row]]
 of = "filter"
 names = ["filter", "filter.selection", "filter.condition"]
-code = "A `filter` above that of the rule: both conditions hold."
+code = "In the one `filter` of the rule's source, one `all` with the condition of the rule: all of them have to hold. A filter without a condition, or with several, is a box."
 status = "documented"
 source = "https://github.com/SigmaHQ/pySigma/blob/v2.5.0/sigma/filters.py"
 
 [[row]]
 of = "filter"
 names = ["filter.rules"]
-code = "The rules it is for, by id or name, or `any`. A correlation is never one; the rules it names are."
+code = "The rules it is for, by id or name, or `any`. Two ids are one where they are one UUID, in any letter case, with or without hyphens. A correlation is never one; the rules it names are."
 status = "documented"
 source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-filters-specification.md#relative-rules"
