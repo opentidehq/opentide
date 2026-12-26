@@ -457,7 +457,6 @@ impl Expr {
 
 impl Arg {
     /// An expression as a value.
-    // unproved(pending #5245)
     #[must_use]
     pub fn of(expr: Expr) -> Self {
         Self {
@@ -563,7 +562,6 @@ impl Call {
     }
 
     /// The literal given to a parameter; `None` also where it is not one.
-    // unproved(pending #5245)
     #[must_use]
     pub fn literal(&self, name: &str) -> Option<String> {
         self.get(name).and_then(Arg::literal)
@@ -691,7 +689,6 @@ pub fn unquote(of: &str) -> String {
 }
 
 /// The name a field is written with.
-// unproved(library): it reads a rowan tree
 #[must_use]
 pub fn field_name(query: &str, node: &SyntaxNode) -> String {
     unquote(text(query, node))
@@ -871,12 +868,10 @@ struct Reader<'t> {
 // Loops and not iterator adapters below: a debug build has a frame for each
 // adapter, and a deep query has these functions many times on the stack.
 impl Reader<'_> {
-    // unproved(library): it reads a rowan tree
     fn written(&self, node: &SyntaxNode) -> &str {
         text(self.text, node)
     }
 
-    // unproved(library): it reads a rowan tree
     fn unquoted(&self, node: &SyntaxNode) -> String {
         field_name(self.text, node)
     }
