@@ -163,7 +163,8 @@ pub open spec fn stating(k: Known, of: Statement, at: ByteSpan, later: Seq<Stage
     Seq<Row>,
     Seq<Row>,
 ) -> bool {
-    |s: Setting, before: Seq<Row>, out: Seq<Row>| results::may_give(s, k, of, at, later, before, out)
+    |s: Setting, before: Seq<Row>, out: Seq<Row>|
+        results::may_give(s, k, of, at, later, before, out)
 }
 
 /// The step of a stage.

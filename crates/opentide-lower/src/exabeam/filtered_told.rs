@@ -259,10 +259,7 @@ pub(super) proof fn lemma_looks_one_more(
         0 <= i < filters.len(),
         forall|name: Text| #[trigger]
             lists(before, name) <==> lists(first, name) || exists|n: int|
-                0 <= n < filters.take(i).len() && looks_in(
-                    (#[trigger] filters.take(i)[n]).0,
-                    name,
-                ),
+                0 <= n < filters.take(i).len() && looks_in((#[trigger] filters.take(i)[n]).0, name),
         forall|name: Text| #[trigger]
             lists(after, name) <==> lists(before, name) || looks_in(filters[i].0, name),
     ensures
@@ -302,8 +299,8 @@ pub(super) proof fn lemma_placed(
     requires
         by.len() == fields.len(),
         forall|j: int, q: meaning::Asked|
-            0 <= j < by.len() && q.shown == k.shown && q.closed == k.closed && q.before == k.before ==> by[j].means()
-                == #[trigger] field_of(q, fields[j].0@),
+            0 <= j < by.len() && q.shown == k.shown && q.closed == k.closed && q.before == k.before
+                ==> by[j].means() == #[trigger] field_of(q, fields[j].0@),
     ensures
         place_of(s.env, sorts(by), row) == fields.map_values(
             |field: (String, Option<bool>)|

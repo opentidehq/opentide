@@ -402,7 +402,10 @@ pub open spec fn extracted_names(columns: Seq<Selected>) -> Seq<(Text, Named)>
         let before = extracted_names(columns.drop_last());
         match (columns.last().shows, columns.last().alias) {
             (Shows::Extract(..), Some(alias)) => before.push(
-                (lower(alias@), Named { name: alias@, holds: Holds::Text, unsaid: None, other: None }),
+                (
+                    lower(alias@),
+                    Named { name: alias@, holds: Holds::Text, unsaid: None, other: None },
+                ),
             ),
             _ => before,
         }
@@ -738,16 +741,7 @@ pub open spec fn is_shown_of_group(
     let q = asked(s, k, Seq::empty());
     match column.shows {
         Shows::Star => true,
-        Shows::Field(written) => key_value(
-            s,
-            k,
-            rows,
-            members,
-            keys,
-            of,
-            field_of(q, written@),
-            v,
-        ),
+        Shows::Field(written) => key_value(s, k, rows, members, keys, of, field_of(q, written@), v),
         Shows::Extract(..) => column.alias matches Some(alias) && key_value(
             s,
             k,
@@ -800,8 +794,10 @@ pub open spec fn has_nameless(
     values: Seq<Value>,
 ) -> bool {
     forall|i: int|
-        0 <= i < columns.len() && is_made(#[trigger] columns[i]) && names[i] is None
-            ==> exists|name: Text| #[trigger] hidden(name) && has(row, name, values[i])
+        0 <= i < columns.len() && is_made(#[trigger] columns[i]) && names[i] is None ==> exists|
+            name: Text,
+        | #[trigger]
+            hidden(name) && has(row, name, values[i])
 }
 
 /// The names of the columns of a result.
@@ -872,8 +868,11 @@ pub open spec fn is_made_of(
             &&& if star {
                 &&& has_all(after.row, names_of(q, columns), values)
                 &&& forall|name: Text|
-                    !hidden(name) && !is_named(names_of(q, columns), name)
-                        ==> #[trigger] same_at(after.row, before, name)
+                    !hidden(name) && !is_named(names_of(q, columns), name) ==> #[trigger] same_at(
+                        after.row,
+                        before,
+                        name,
+                    )
             } else {
                 has_only(after.row, names_of(q, columns), values)
             }
@@ -1010,8 +1009,7 @@ pub open spec fn is_grouped_by(
                     before[i].row,
                     keys,
                     v,
-                )
-                    ==> exists|g: int| 0 <= g < found.len() && same_key(v, #[trigger] found[g])
+                ) ==> exists|g: int| 0 <= g < found.len() && same_key(v, #[trigger] found[g])
             &&& if keys.len() == 0 && before.len() == 0 {
                 found.len() == if picks_second(s.env, "empty_aggregate"@) {
                     0nat
@@ -1303,7 +1301,8 @@ pub open spec fn unread(k: Known, of: Statement) -> bool {
 /// Whether some column is an extraction with no `AS`, which nothing names.
 pub open spec fn takes_nameless(columns: Seq<Selected>) -> bool {
     exists|i: int|
-        0 <= i < columns.len() && (#[trigger] columns[i]).shows is Extract && columns[i].alias is None
+        0 <= i < columns.len() && (#[trigger] columns[i]).shows is Extract
+            && columns[i].alias is None
 }
 
 /// Whether a column has a name as those that a module keeps for its own.
@@ -1479,7 +1478,14 @@ pub open spec fn may_give(
         gives(s, k, of, later, before, out)
     } else {
         exists|read: Seq<Row>|
-            is_boxed(s, from_at(of), before, read) && #[trigger] gives(s, as_events(), of, later, read, out)
+            is_boxed(s, from_at(of), before, read) && #[trigger] gives(
+                s,
+                as_events(),
+                of,
+                later,
+                read,
+                out,
+            )
     }
 }
 
@@ -1594,7 +1600,8 @@ pub open spec fn gives_each(
                 Limited::Rows(most, _) => Some(most as nat),
                 _ => None,
             },
-            |s: Setting, found: Seq<Row>| may_give(s, as_events(), inner, of.inner->0.at, Seq::empty(), s.events, found),
+            |s: Setting, found: Seq<Row>|
+                may_give(s, as_events(), inner, of.inner->0.at, Seq::empty(), s.events, found),
             before,
             out,
         ),
@@ -1687,7 +1694,11 @@ pub open spec fn stage_after(k: Known, of: Stage, preceded: bool, later: Seq<Sta
         match of.says {
             Stages::Statement(of) => after(k, of, later),
             Stages::Each(each) => match repeated(each) {
-                Some(inner) => Known { sorted: None, called: None, ..after(as_events(), inner, Seq::empty()) },
+                Some(inner) => Known {
+                    sorted: None,
+                    called: None,
+                    ..after(as_events(), inner, Seq::empty())
+                },
                 None => as_events(),
             },
             Stages::Unread => as_events(),

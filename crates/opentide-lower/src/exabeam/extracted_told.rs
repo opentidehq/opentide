@@ -146,8 +146,7 @@ pub open spec fn extracts_to(k: Known, columns: Seq<Selected>) -> spec_fn(
 /// A read of a column has its value.
 pub proof fn lemma_term_reads(w: World, s: Scope, of: Column, read: Term)
     requires
-        forall|w: World, at: Scope| #[trigger]
-            worth(w, read, at, raw(w.env, of.means(), at.row)),
+        forall|w: World, at: Scope| #[trigger] worth(w, read, at, raw(w.env, of.means(), at.row)),
     ensures
         worth(w, read, s, raw_read(w.env, s.row, of.means())),
         one(raw_read(w.env, s.row, of.means())) == value_of(row_alone(w.env, s.row), of.means()),
@@ -171,7 +170,12 @@ pub open spec fn takes_first_match(pattern: Text, case: Case, group: nat) -> mea
 }
 
 /// Whether a value writes that call.
-pub open spec fn writes_first_match(j: formal::Json, pattern: Text, case: Text, group: int) -> bool {
+pub open spec fn writes_first_match(
+    j: formal::Json,
+    pattern: Text,
+    case: Text,
+    group: int,
+) -> bool {
     &&& opentide_semantics::canonical::get(j, "call"@) == Some(formal::Json::Str("capture"@))
     &&& opentide_semantics::canonical::get(j, "pattern"@) == Some(formal::Json::Str(pattern))
     &&& opentide_semantics::canonical::get(j, "dialect"@) == Some(formal::Json::Str("re2"@))
@@ -511,8 +515,7 @@ pub open spec fn sets_all(
             &&& sets_column(of, columns, src[p], set[p].1)
         }
     &&& forall|p: int, r: int| 0 <= p < r < src.len() ==> #[trigger] src[p] < #[trigger] src[r]
-    &&& forall|j: int|
-        0 <= j < n && (#[trigger] columns[j]).shows is Extract ==> src.contains(j)
+    &&& forall|j: int| 0 <= j < n && (#[trigger] columns[j]).shows is Extract ==> src.contains(j)
 }
 
 /// A column that is no extraction is set by none.
@@ -569,8 +572,8 @@ pub proof fn lemma_sets_one(
             assert(more[r] == src[r]);
         }
     }
-    assert forall|j: int| 0 <= j < n + 1 && (#[trigger] columns[j]).shows is Extract implies
-        more.contains(j) by {
+    assert forall|j: int|
+        0 <= j < n + 1 && (#[trigger] columns[j]).shows is Extract implies more.contains(j) by {
         if j < n {
             assert(src.contains(j));
             let p = choose|p: int| 0 <= p < src.len() && src[p] == j;
@@ -616,13 +619,18 @@ pub proof fn lemma_sets_column(
             (Some(field), Some(column)) => {
                 &&& forall|q: Asked|
                     q.shown == super::column::names_of(of.shown.names@) && q.closed
-                        == of.shown.closed && q.before == super::column::before_of(of.shown.before) ==> column.means() == #[trigger] field_of(q, field@)
+                        == of.shown.closed && q.before == super::column::before_of(of.shown.before)
+                        ==> column.means() == #[trigger] field_of(q, field@)
                 &&& forall|w: World, s: Scope| #[trigger]
                     worth(
                         w,
                         own,
                         s,
-                        field_takes(w.env, written@, value_of(row_alone(w.env, s.row), column.means())),
+                        field_takes(
+                            w.env,
+                            written@,
+                            value_of(row_alone(w.env, s.row), column.means()),
+                        ),
                     )
             },
             (None, None) => forall|w: World, s: Scope|
@@ -758,11 +766,13 @@ pub proof fn lemma_adds_no_column(
 /// The column of each name in a record of columns of different names.
 pub proof fn lemma_each_set(of: Record)
     requires
-        forall|p: int, r: int| 0 <= p < r < of.len() ==> (#[trigger] of[p]).0 != (#[trigger] of[r]).0,
+        forall|p: int, r: int|
+            0 <= p < r < of.len() ==> (#[trigger] of[p]).0 != (#[trigger] of[r]).0,
     ensures
         forall|p: int|
-            0 <= p < of.len() ==> as_map(of).contains_key((#[trigger] of[p]).0) && as_map(of)[of[p].0]
-                == of[p].1,
+            0 <= p < of.len() ==> as_map(of).contains_key((#[trigger] of[p]).0) && as_map(
+                of,
+            )[of[p].0] == of[p].1,
         forall|name: Text| #[trigger]
             as_map(of).contains_key(name) ==> exists|p: int|
                 0 <= p < of.len() && (#[trigger] of[p]).0 == name,
@@ -776,8 +786,9 @@ pub proof fn lemma_each_set(of: Record)
         }
         lemma_each_set(rest);
         assert(as_map(of) == as_map(rest).insert(of.last().0, of.last().1));
-        assert forall|p: int| 0 <= p < of.len() implies as_map(of).contains_key((#[trigger] of[p]).0)
-            && as_map(of)[of[p].0] == of[p].1 by {
+        assert forall|p: int| 0 <= p < of.len() implies as_map(of).contains_key(
+            (#[trigger] of[p]).0,
+        ) && as_map(of)[of[p].0] == of[p].1 by {
             if p < rest.len() {
                 assert(rest[p] == of[p]);
                 assert(of[p].0 != of[of.len() - 1].0);
@@ -898,10 +909,9 @@ pub proof fn lemma_row_widened(
     lemma_each_set(pairs);
     lemma_over_map(q.row, pairs);
     lemma_over_in_order(q.row, pairs);
-    assert forall|i: int| 0 <= i < columns.len() implies ((#[trigger] columns[i]).shows matches Shows::Extract(
-        field,
-        written,
-    ) ==> (columns[i].alias matches Some(alias) ==> results::has(
+    assert forall|i: int| 0 <= i < columns.len() implies ((
+    #[trigger] columns[i]).shows matches Shows::Extract(field, written) ==> (
+    columns[i].alias matches Some(alias) ==> results::has(
         after,
         alias@,
         results::beside_star(q, columns, alias@, results::extracted(q, field, written@)),
@@ -918,11 +928,10 @@ pub proof fn lemma_row_widened(
         }
     }
     assert forall|name: Text|
-        !results::hidden(name) && !results::is_extracted(columns, name) implies #[trigger] results::same_at(
-        after,
-        q.row,
-        name,
-    ) by {
+        !results::hidden(name) && !results::is_extracted(
+            columns,
+            name,
+        ) implies #[trigger] results::same_at(after, q.row, name) by {
         if as_map(pairs).contains_key(name) {
             let p = choose|p: int| 0 <= p < pairs.len() && (#[trigger] pairs[p]).0 == name;
             let j = src[p];
@@ -972,8 +981,10 @@ pub proof fn lemma_reads_map(
         ("input"@, input),
         ("set"@, each_pair(set)),
     ];
-    assert(seq![("node"@, formal::Json::Str("map"@))] + seq![("input"@, input), ("set"@, each_pair(set))]
-        =~= members);
+    assert(seq![("node"@, formal::Json::Str("map"@))] + seq![
+        ("input"@, input),
+        ("set"@, each_pair(set)),
+    ] =~= members);
     assert(members.drop_last() =~= seq![members[0], members[1]]);
     assert(members.drop_last().drop_last() =~= seq![members[0]]);
     assert(members.drop_last().drop_last().drop_last() =~= Seq::empty());
@@ -1086,16 +1097,18 @@ pub proof fn lemma_map_steps(
         assert forall|i: int, row: Record| 0 <= i < set.len() implies {
             let x = #[trigger] chosen(i, row);
             &&& worth(w, set[i].1, place(row), x)
-            &&& (columns[src[i]].alias is Some && (
-            columns[src[i]].shows matches Shows::Extract(_, written) && results::extracts(written@)))
-                ==> one(x) == wanted(asked_at(row), columns, src[i])
+            &&& (columns[src[i]].alias is Some && (columns[src[i]].shows matches Shows::Extract(
+                _,
+                written,
+            ) && results::extracts(written@))) ==> one(x) == wanted(asked_at(row), columns, src[i])
         } by {
             assert(0 <= src[i] < columns.len());
             assert(sets_column(of, columns, src[i], set[i].1));
             lemma_fits_there(of, k, how, w, at, row);
             assert(of.on_row(asked_at(row), w, place(row)));
         }
-        assert forall|here: Scope, i: int| within(here, at) && 0 <= i < made.len() implies #[trigger] gives(
+        assert forall|here: Scope, i: int|
+            within(here, at) && 0 <= i < made.len() implies #[trigger] gives(
             w,
             made[i].1,
             here,

@@ -140,7 +140,11 @@ pub open spec fn reads_column(w: World, x: means::Term, here: Scope, of: Named) 
 }
 
 /// Whether a key of an order sorts by a column, this way.
-pub open spec fn key_is(k: (Term, Choice<Dir>, Choice<Place>), of: Named, down: Option<bool>) -> bool {
+pub open spec fn key_is(
+    k: (Term, Choice<Dir>, Choice<Place>),
+    of: Named,
+    down: Option<bool>,
+) -> bool {
     &&& forall|x: means::Term, w: World, here: Scope|
         says_term(k.0.formal(), x) ==> #[trigger] reads_column(w, x, here, of)
     &&& forall|c: means::Choice<Dir>, e: Env|
@@ -153,7 +157,10 @@ pub open spec fn key_is(k: (Term, Choice<Dir>, Choice<Place>), of: Named, down: 
 }
 
 /// Whether the keys of an order are those of the sort that waits.
-pub open spec fn keys_are(keys: Seq<(Term, Choice<Dir>, Choice<Place>)>, sorted: Option<Sorted>) -> bool {
+pub open spec fn keys_are(
+    keys: Seq<(Term, Choice<Dir>, Choice<Place>)>,
+    sorted: Option<Sorted>,
+) -> bool {
     match sorted {
         Some(of) => keys.len() == of.by@.len() && of.by@.len() == of.ways@.len() && forall|i: int|
             0 <= i < keys.len() ==> key_is(#[trigger] keys[i], of.by@[i].means(), of.ways@[i]),
@@ -196,12 +203,8 @@ proof fn lemma_order_keys(
     assert(by.len() == keys.len());
     assert(ways.len() == keys.len());
     assert forall|i: int| 0 <= i < of.len() implies #[trigger] directions(w.env, of)[i] == ways[i]
-        && forall|here: Scope| #[trigger] gives(
-        w,
-        of[i].by,
-        here,
-        values_of(w.env, by)(here.row)[i],
-    ) by {
+        && forall|here: Scope| #[trigger]
+        gives(w, of[i].by, here, values_of(w.env, by)(here.row)[i]) by {
         let column = sorted->0.by@[i];
         let down = sorted->0.ways@[i];
         nodes::lemma_order_key(keys[i], of[i]);
@@ -210,12 +213,8 @@ proof fn lemma_order_keys(
         assert(taken(w.env, of[i].dir) == way_of(w.env, down).0);
         assert(taken(w.env, of[i].missing) == way_of(w.env, down).1);
         assert(ways[i] == way_of(w.env, down));
-        assert forall|here: Scope| #[trigger] gives(
-            w,
-            of[i].by,
-            here,
-            values_of(w.env, by)(here.row)[i],
-        ) by {
+        assert forall|here: Scope| #[trigger]
+            gives(w, of[i].by, here, values_of(w.env, by)(here.row)[i]) by {
             assert(reads_column(w, of[i].by, here, column.means()));
         }
     }
@@ -255,9 +254,8 @@ proof fn lemma_sorted_places(
     hide(sorted_values);
     hide(place_of);
     let before = rows_of(s.env, by, t);
-    assert forall|i: int, j: int|
-        #![trigger found[i], found[j]]
-        0 <= i < j < found.len() implies !(stands(
+    assert forall|i: int, j: int| #![trigger found[i], found[j]] 0 <= i < j < found.len() implies !(
+    stands(
         ways,
         as_keys(before[found[i]].place),
         as_keys(before[found[j]].place),
@@ -334,9 +332,10 @@ proof fn lemma_first_step(
     k: Known,
 )
     requires
-        p matches means::Plan::Keep { n, per, order, ties, past, .. } && per.terms.len() == 0 && ties
-            == means::Choice::Set(KeepTies::Pick) && past == means::Choice::Set(PastKeep::Cut)
-            && n == means::Choice::Set(rows as nat) && order is Set && order->Set_0.len()
+        p matches means::Plan::Keep { n, per, order, ties, past, .. } && per.terms.len() == 0
+            && ties == means::Choice::Set(KeepTies::Pick) && past == means::Choice::Set(
+            PastKeep::Cut,
+        ) && n == means::Choice::Set(rows as nat) && order is Set && order->Set_0.len()
             == keys.len() && forall|i: int|
             0 <= i < keys.len() ==> nodes::says_order_key(
                 nodes::order_key(keys[i]),
@@ -360,7 +359,8 @@ proof fn lemma_first_step(
     let of = p->Keep_order->Set_0;
     let values = values_of(w.env, by);
     lemma_order_keys(w, keys, of, sorted);
-    assert forall|here: Scope, i: int| within(here, at) && 0 <= i < of.len() implies #[trigger] gives(
+    assert forall|here: Scope, i: int|
+        within(here, at) && 0 <= i < of.len() implies #[trigger] gives(
         w,
         of[i].by,
         here,
@@ -375,12 +375,8 @@ proof fn lemma_first_step(
         if all_in_order(t) {
             let out = table(w, p, at)->Ok_0;
             let found = choose|found: Seq<int>| #[trigger]
-                is_order(found, t.len()) && is_sorted(
-                    t,
-                    found,
-                    directions(w.env, of),
-                    values,
-                ) && out == first_in(t, found, rows as nat);
+                is_order(found, t.len()) && is_sorted(t, found, directions(w.env, of), values)
+                    && out == first_in(t, found, rows as nat);
             lemma_first_rows(by, t, found, rows, s, k);
         }
     }

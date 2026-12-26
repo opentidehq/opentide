@@ -114,17 +114,9 @@ pub(super) proof fn lemma_filter_steps(
                 finds(setting(how, w, at), here.row),
             ),
         forall|one: Row| #[trigger] of(one) == finds(setting(how, w, at), one.row),
-        forall|before: Seq<Row>| #[trigger]
-            kept_by(setting(how, w, at), before, before.filter(of)),
+        forall|before: Seq<Row>| #[trigger] kept_by(setting(how, w, at), before, before.filter(of)),
     ensures
-        steps(
-            (p, w, at),
-            (*p->Filter_input, w, at.part(0)),
-            by,
-            by,
-            setting(how, w, at),
-            kept_by,
-        ),
+        steps((p, w, at), (*p->Filter_input, w, at.part(0)), by, by, setting(how, w, at), kept_by),
 {
     let s = setting(how, w, at);
     let holds = |row: Record| finds(s, row);
@@ -210,11 +202,7 @@ pub(super) proof fn lemma_kept_rows(
 /// The inputs that a box is written with are under that name.
 pub(super) proof fn lemma_inputs_said(of: Boxed, inputs: Json, rows: Json, node: Json)
     requires
-        is_node(
-            node,
-            "box"@,
-            of.says().insert(1, ("inputs"@, inputs)).push(("rows"@, rows)),
-        ),
+        is_node(node, "box"@, of.says().insert(1, ("inputs"@, inputs)).push(("rows"@, rows))),
     ensures
         opentide_semantics::canonical::get(node, "inputs"@) == Some(inputs),
 {
@@ -401,7 +389,9 @@ pub(super) proof fn lemma_box_answers(
                     opentide_semantics::meaning::reply(w.env, ask),
                     inputs,
                 )->Ok_0;
-                assert forall|n: int| 0 <= n < out.len() implies in_order((#[trigger] out[n]).row) by {
+                assert forall|n: int| 0 <= n < out.len() implies in_order(
+                    (#[trigger] out[n]).row,
+                ) by {
                     assert(out[n].row == added(present_rows(v)[n], None));
                 }
             },

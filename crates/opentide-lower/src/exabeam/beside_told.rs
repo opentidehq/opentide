@@ -141,11 +141,16 @@ pub proof fn lemma_choose_between(
         worth(w, value, at, u),
         worth(w, otherwise, at, v),
     ensures
-        worth(w, made, at, if so {
-            u
-        } else {
-            v
-        }),
+        worth(
+            w,
+            made,
+            at,
+            if so {
+                u
+            } else {
+                v
+            },
+        ),
 {
     reveal(tells);
     reveal(gives);

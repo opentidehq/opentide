@@ -218,9 +218,9 @@ pub(super) proof fn lemma_shape(
             c < columns.len() && #[trigger] is_from(q, keys, columns, c, out[e].0, out[e].1);
         lemma_counted_plain(q, keys, columns, c);
     }
-    assert forall|j: int, n: int|
-        0 <= j < keys.len() && 0 <= n < counted.len() implies lower((#[trigger] keys[j]).name)
-        != lower(#[trigger] counted[n]) by {
+    assert forall|j: int, n: int| 0 <= j < keys.len() && 0 <= n < counted.len() implies lower(
+        (#[trigger] keys[j]).name,
+    ) != lower(#[trigger] counted[n]) by {
         let c = places[n];
         assert(columns[c].shows is Aggregate);
         assert(results::groups(of));
@@ -289,15 +289,7 @@ pub(super) proof fn lemma_keys_shown(
         results::listed_columns(statement) == Some(columns),
         keys == results::keys_of(q, statement, columns),
         is_shape(q, keys, columns, listed_names(out), counted),
-        projected(
-            of,
-            out,
-            none_beside(out.len()),
-            out.len() as int,
-            Seq::empty(),
-            wants,
-            keep,
-        ),
+        projected(of, out, none_beside(out.len()), out.len() as int, Seq::empty(), wants, keep),
     ensures
         forall|j: int|
             0 <= j < keys.len() ==> super::grouped_made::out_named(
@@ -311,9 +303,8 @@ pub(super) proof fn lemma_keys_shown(
         (#[trigger] keys[j]).name,
     ) by {
         if results::groups(statement) {
-            assert(results::group_fields(statement).map_values(
-                |field: String| field_of(q, field@),
-            ) =~= Seq::<Named>::empty());
+            assert(results::group_fields(statement).map_values(|field: String| field_of(q, field@))
+                =~= Seq::<Named>::empty());
             assert(keys =~= Seq::<Named>::empty());
         } else {
             lemma_key_shown(of, q, statement, columns, keys, out, counted, wants, keep, j);
@@ -341,15 +332,7 @@ pub(super) proof fn lemma_key_shown(
         results::listed_columns(statement) == Some(columns),
         keys == results::keys_of(q, statement, columns),
         is_shape(q, keys, columns, listed_names(out), counted),
-        projected(
-            of,
-            out,
-            none_beside(out.len()),
-            out.len() as int,
-            Seq::empty(),
-            wants,
-            keep,
-        ),
+        projected(of, out, none_beside(out.len()), out.len() as int, Seq::empty(), wants, keep),
     ensures
         super::grouped_made::out_named(listed_names(out), keys[j].name),
 {
@@ -392,23 +375,13 @@ pub(super) proof fn lemma_key_read(
         results::listed_columns(statement) == Some(columns),
         keys == results::keys_of(q, statement, columns),
         is_shape(q, keys, columns, listed_names(out), counted),
-        projected(
-            of,
-            out,
-            none_beside(out.len()),
-            out.len() as int,
-            Seq::empty(),
-            wants,
-            keep,
-        ),
+        projected(of, out, none_beside(out.len()), out.len() as int, Seq::empty(), wants, keep),
     ensures
         super::grouped_made::out_named(listed_names(out), keys[j].name),
 {
     let named = listed_names(out);
     let e = choose|e: int|
-        0 <= e < named.len() && lower((#[trigger] named[e]).0) == lower(
-            made_name(q, columns, c),
-        );
+        0 <= e < named.len() && lower((#[trigger] named[e]).0) == lower(made_name(q, columns, c));
     assert(has_source(q, keys, columns, columns.len() as int, named[e].0, named[e].1));
     let first = choose|first: int|
         first < columns.len() && #[trigger] is_from(
@@ -456,15 +429,7 @@ pub(super) proof fn lemma_all_kept(
     keep: Seq<String>,
 )
     requires
-        projected(
-            of,
-            out,
-            none_beside(out.len()),
-            out.len() as int,
-            Seq::empty(),
-            wants,
-            keep,
-        ),
+        projected(of, out, none_beside(out.len()), out.len() as int, Seq::empty(), wants, keep),
     ensures
         forall|e: int| 0 <= e < out.len() ==> #[trigger] keeps_entry(of, out, e),
 {
@@ -501,8 +466,8 @@ pub(super) proof fn lemma_from_key(
         c < columns.len() && #[trigger] is_from(q, keys, columns, c, out[e].0, out[e].1);
     let by = results::read_by(q, columns[c]);
     let j = choose|j: int|
-        0 <= j < keys.len() && lower((#[trigger] keys[j]).name) == lower(by.name) && out[e].1
-            == (Named { name: keys[j].name, holds: by.holds, unsaid: None, other: None });
+        0 <= j < keys.len() && lower((#[trigger] keys[j]).name) == lower(by.name) && out[e].1 == (
+        Named { name: keys[j].name, holds: by.holds, unsaid: None, other: None });
     assert(as_map(grouped).contains_key(keys[j].name));
 }
 
@@ -527,15 +492,7 @@ pub(super) proof fn lemma_plain_row(
         results::listed_columns(statement) == Some(columns),
         keys == results::keys_of(q, statement, columns),
         is_shape(q, keys, columns, listed_names(out), counted),
-        projected(
-            of,
-            out,
-            none_beside(out.len()),
-            out.len() as int,
-            Seq::empty(),
-            wants,
-            keep,
-        ),
+        projected(of, out, none_beside(out.len()), out.len() as int, Seq::empty(), wants, keep),
         holds_key(keys, key, grouped),
         said.len() == counted.len(),
         forall|n: int|
@@ -561,9 +518,9 @@ pub(super) proof fn lemma_plain_row(
         lemma_from_key(q, keys, columns, named, counted, key, grouped, i);
         lemma_column_there(grouped, named[i].1.name);
     }
-    assert forall|name: Seq<char>| #[trigger] as_map(grouped).contains_key(name) implies results::hidden(
-        name,
-    ) || super::grouped_made::out_named(named, name) || counted.contains(name) by {
+    assert forall|name: Seq<char>| #[trigger]
+        as_map(grouped).contains_key(name) implies results::hidden(name)
+        || super::grouped_made::out_named(named, name) || counted.contains(name) by {
         if names_in(keys).contains(name) {
             let j = choose|j: int| 0 <= j < names_in(keys).len() && names_in(keys)[j] == name;
             assert(keys[j].name == name);
@@ -609,7 +566,19 @@ pub(super) proof fn lemma_rows_of_groups(
     let names = names_in(keys);
     let values = groups[g].values;
     let row = grows[g].row;
-    assert(is_run_of(s, k, once, columns, keys, counted, before, groups[g], said[g], shown[g], row));
+    assert(is_run_of(
+        s,
+        k,
+        once,
+        columns,
+        keys,
+        counted,
+        before,
+        groups[g],
+        said[g],
+        shown[g],
+        row,
+    ));
     lemma_counted_apart(asked_names(k), keys, columns, out, counted);
     assert forall|a: int, b: int| 0 <= a < b < counted.len() implies counted[a] != counted[b] by {
         assert(lower(counted[a]) != lower(counted[b]));
@@ -739,7 +708,8 @@ proof fn lemma_keys_of_groups(
             before[i].row,
             keys,
             v,
-        ) implies exists|g: int| 0 <= g < found.len() && results::same_key(v, #[trigger] found[g]) by {
+        ) implies exists|g: int|
+        0 <= g < found.len() && results::same_key(v, #[trigger] found[g]) by {
         assert(has_group(groups, v));
         let g = choose|g: int|
             0 <= g < groups.len() && results::same_key(v, (#[trigger] groups[g]).values);
@@ -829,7 +799,15 @@ pub(super) proof fn lemma_selected(
                 set,
             ),
     ensures
-        results::is_selected(s, k, statement, columns, Seq::empty(), before, rows_of(s.env, by, after)),
+        results::is_selected(
+            s,
+            k,
+            statement,
+            columns,
+            Seq::empty(),
+            before,
+            rows_of(s.env, by, after),
+        ),
 {
     let once = statement.group is None;
     let rows = rows_of(s.env, by, after);
@@ -899,7 +877,20 @@ pub(super) proof fn lemma_selected(
             rows[g],
         );
     }
-    lemma_keys_of_groups(s, k, once, columns, keys, counted, before, groups, said, shown, grows, found);
+    lemma_keys_of_groups(
+        s,
+        k,
+        once,
+        columns,
+        keys,
+        counted,
+        before,
+        groups,
+        said,
+        shown,
+        grows,
+        found,
+    );
     if !(keys.len() == 0 && before.len() == 0) {
         assert forall|g: int| 0 <= g < found.len() implies exists|i: int|
             0 <= i < before.len() && results::is_in_group(

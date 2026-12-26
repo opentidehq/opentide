@@ -45,9 +45,14 @@ pub open spec fn column_reads(of: Selected, star: bool, name: Text) -> bool {
 pub open spec fn stage_reads(of: Stage, name: Text) -> bool {
     match of.says {
         Stages::Statement(of) => {
-            ||| exists|i: int| 0 <= i < of.filters@.len() && part_reads(#[trigger] of.filters@[i].0, name)
+            ||| exists|i: int|
+                0 <= i < of.filters@.len() && part_reads(#[trigger] of.filters@[i].0, name)
             ||| of.select matches Some(select) && exists|i: int|
-                0 <= i < select.columns@.len() && column_reads(#[trigger] select.columns@[i], results::shows_all(select.columns@), name)
+                0 <= i < select.columns@.len() && column_reads(
+                    #[trigger] select.columns@[i],
+                    results::shows_all(select.columns@),
+                    name,
+                )
             ||| of.group matches Some((fields, _)) && exists|i: int|
                 0 <= i < fields@.len() && (#[trigger] fields@[i])@ == name
             ||| of.order matches Some((fields, _)) && exists|i: int|
@@ -62,7 +67,9 @@ pub open spec fn stage_reads(of: Stage, name: Text) -> bool {
 /// can read what the rows before it have.
 pub open spec fn cuts_off(of: Stage) -> bool {
     match of.says {
-        Stages::Statement(of) => of.select matches Some(select) && !results::shows_all(select.columns@),
+        Stages::Statement(of) => of.select matches Some(select) && !results::shows_all(
+            select.columns@,
+        ),
         _ => true,
     }
 }
@@ -85,10 +92,11 @@ pub open spec fn among(of: Seq<String>, name: Text) -> bool {
 /// A name more is among them.
 proof fn lemma_among_push(of: Seq<String>, one: String)
     ensures
-        forall|name: Text| #[trigger] among(of.push(one), name) <==> among(of, name) || one@ == name,
+        forall|name: Text| #[trigger]
+            among(of.push(one), name) <==> among(of, name) || one@ == name,
 {
-    assert forall|name: Text| #[trigger] among(of.push(one), name) <==> among(of, name) || one@
-        == name by {
+    assert forall|name: Text| #[trigger]
+        among(of.push(one), name) <==> among(of, name) || one@ == name by {
         if among(of.push(one), name) {
             let i = choose|i: int|
                 0 <= i < of.push(one).len() && (#[trigger] of.push(one)[i])@ == name;

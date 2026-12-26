@@ -180,7 +180,12 @@ pub(super) proof fn lemma_lower_call(
                 if one(items[i]) is Missing || one(items[i]) is List {
                     Ok(Value::Missing)
                 } else {
-                    opentide_semantics::function::function(e, f, args.update(0, one(items[i])), inner)
+                    opentide_semantics::function::function(
+                        e,
+                        f,
+                        args.update(0, one(items[i])),
+                        inner,
+                    )
                 };
             let found = items.map_values(|x: Value| lowered_one(x));
             assert forall|i: int| 0 <= i < items.len() implies #[trigger] each_one(i) == Ok::<
@@ -231,11 +236,7 @@ pub(super) proof fn lemma_lower_one(
 }
 
 /// `lower` with the case and the lists written is read as that call.
-pub proof fn lemma_lower_term(
-    parts: Seq<formal::Json>,
-    of: Seq<Term>,
-    x: means::Term,
-)
+pub proof fn lemma_lower_term(parts: Seq<formal::Json>, of: Seq<Term>, x: means::Term)
     requires
         parts.len() == 3,
         parts[0] == call_json("lower"@, each(of)),
@@ -348,10 +349,12 @@ pub open spec fn is_group_of(
             taken(e, by.list) == list_taken(e, keys)
         &&& keys.len() > 0 ==> (by.missing matches Some(missing) && forall|
             e: opentide_semantics::env::Env,
-        | #[trigger] taken(e, missing) == missing_taken(e, once))
+        | #[trigger]
+            taken(e, missing) == missing_taken(e, once))
         &&& keys.len() == 0 ==> by.missing is None && (on_empty matches Some(empty) && forall|
             e: opentide_semantics::env::Env,
-        | #[trigger] taken(e, empty) == empty_taken(e))
+        | #[trigger]
+            taken(e, empty) == empty_taken(e))
         &&& made.len() == aggs.len() + shown_places(keys).len()
         &&& forall|k: int| 0 <= k < aggs.len() ==> says_aggregate(aggs[k], #[trigger] made[k])
         &&& forall|m: int|
@@ -541,7 +544,11 @@ pub proof fn lemma_read_all(
 }
 
 /// Names with terms are read as their names and what reads each term.
-pub(super) proof fn lemma_read_pairs(by: Seq<(String, Term)>, names: Seq<Seq<char>>, terms: Seq<means::Term>)
+pub(super) proof fn lemma_read_pairs(
+    by: Seq<(String, Term)>,
+    names: Seq<Seq<char>>,
+    terms: Seq<means::Term>,
+)
     requires
         names.len() == terms.len(),
         pairs_say(each_pair(by), names.zip_with(terms)),
@@ -582,8 +589,8 @@ pub open spec fn apart(of: Seq<Named>) -> bool {
 /// Whether each column of a `SELECT` reads a field or what an extraction named.
 pub open spec fn reads_fields(columns: Seq<Selected>) -> bool {
     forall|i: int|
-        0 <= i < columns.len() ==> (#[trigger] columns[i]).shows is Field || !(columns[i].shows
-            is Star) && columns[i].alias is Some
+        0 <= i < columns.len() ==> (#[trigger] columns[i]).shows is Field || !(
+        columns[i].shows is Star) && columns[i].alias is Some
 }
 
 /// What one more field adds to those each once.
@@ -609,7 +616,8 @@ pub proof fn lemma_one_more(of: Seq<Named>, i: int)
 pub proof fn lemma_new_key(keys: Seq<Column>, one: Column)
     requires
         apart(sorts(keys)),
-        forall|j: int| 0 <= j < keys.len() ==> lower((#[trigger] keys[j]).name@) != lower(one.name@),
+        forall|j: int|
+            0 <= j < keys.len() ==> lower((#[trigger] keys[j]).name@) != lower(one.name@),
     ensures
         apart(sorts(keys.push(one))),
         sorts(keys.push(one)) == sorts(keys).push(one.means()),
@@ -617,9 +625,8 @@ pub proof fn lemma_new_key(keys: Seq<Column>, one: Column)
 {
     let (before, after) = (sorts(keys), sorts(keys.push(one)));
     assert(after =~= before.push(one.means()));
-    assert forall|a: int, b: int| 0 <= a < b < after.len() implies lower(
-        (#[trigger] after[a]).name,
-    ) != lower((#[trigger] after[b]).name) by {
+    assert forall|a: int, b: int| 0 <= a < b < after.len() implies lower((#[trigger] after[a]).name)
+        != lower((#[trigger] after[b]).name) by {
         assert(after[a] == before[a]);
         assert(before[a] == keys[a].means());
         if b < keys.len() {
@@ -652,8 +659,8 @@ pub open spec fn read_of_group(keys: Seq<Named>, from: Named, of: Named) -> bool
         of == from
     } else {
         exists|j: int|
-            0 <= j < keys.len() && lower((#[trigger] keys[j]).name) == lower(from.name) && of
-                == (Named { name: keys[j].name, holds: from.holds, unsaid: None, other: None })
+            0 <= j < keys.len() && lower((#[trigger] keys[j]).name) == lower(from.name) && of == (
+            Named { name: keys[j].name, holds: from.holds, unsaid: None, other: None })
     }
 }
 
@@ -707,11 +714,9 @@ pub proof fn lemma_cased_key(
     requires
         key.holds is Text || key.holds is Unknown || key.holds is List,
         why.name() == open_name("group_case"@),
-        forall|w: World, s: Scope| #[trigger]
-            worth(w, read, s, raw(w.env, key.means(), s.row)),
+        forall|w: World, s: Scope| #[trigger] worth(w, read, s, raw(w.env, key.means(), s.row)),
         given.len() == 1,
-        forall|w: World, s: Scope| #[trigger]
-            worth(w, given[0], s, raw(w.env, key.means(), s.row)),
+        forall|w: World, s: Scope| #[trigger] worth(w, given[0], s, raw(w.env, key.means(), s.row)),
         parts.len() == 3,
         parts[0] == call_json("lower"@, each(given)),
         put_in(parts[0], "case"@, formal::Json::Str("simple"@), parts[1]),
@@ -725,8 +730,7 @@ pub proof fn lemma_cased_key(
                 lowered.formal(),
             )),
     ensures
-        forall|w: World, s: Scope| #[trigger]
-            worth(w, r, s, key_term(w.env, key.means(), s.row)),
+        forall|w: World, s: Scope| #[trigger] worth(w, r, s, key_term(w.env, key.means(), s.row)),
 {
     assert forall|w: World, s: Scope| #[trigger]
         worth(w, r, s, key_term(w.env, key.means(), s.row)) by {
@@ -778,8 +782,7 @@ pub proof fn lemma_group_made(
     requires
         says_plan(node, p),
         by.len() == keys.len(),
-        forall|j: int|
-            0 <= j < keys.len() ==> (#[trigger] by[j]).0@ == group_names(sorts(keys))[j],
+        forall|j: int| 0 <= j < keys.len() ==> (#[trigger] by[j]).0@ == group_names(sorts(keys))[j],
         forall|w: World, s: Scope, j: int|
             0 <= j < keys.len() ==> #[trigger] worth(
                 w,
@@ -943,10 +946,7 @@ pub(super) proof fn empty_why_taken(why: Unknown, c: means::Choice<OnEmpty>)
     requires
         why.name() == open_name("empty_aggregate"@),
         form::option::<OnEmpty>(
-            open_json(
-                why,
-                formal::Json::List(seq![OnEmpty::Row.formal(), OnEmpty::None.formal()]),
-            ),
+            open_json(why, formal::Json::List(seq![OnEmpty::Row.formal(), OnEmpty::None.formal()])),
         ) == Some(c),
     ensures
         forall|e: opentide_semantics::env::Env| #[trigger] taken(e, c) == empty_taken(e),

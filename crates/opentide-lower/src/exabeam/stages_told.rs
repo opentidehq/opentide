@@ -49,15 +49,7 @@ pub open spec fn choosing(
     later: Seq<Stage>,
 ) -> spec_fn(Setting, Seq<Row>, Seq<Row>) -> bool {
     |s: Setting, before: Seq<Row>, out: Seq<Row>|
-        results::is_selected(
-            s,
-            k,
-            of,
-            columns,
-            later,
-            before,
-            out,
-        )
+        results::is_selected(s, k, of, columns, later, before, out)
 }
 
 /// The step of a statement before its `LIMIT`.
@@ -66,8 +58,7 @@ pub open spec fn making(k: Known, of: Statement, later: Seq<Stage>) -> spec_fn(
     Seq<Row>,
     Seq<Row>,
 ) -> bool {
-    |s: Setting, before: Seq<Row>, out: Seq<Row>|
-        results::makes(s, k, of, later, before, out)
+    |s: Setting, before: Seq<Row>, out: Seq<Row>| results::makes(s, k, of, later, before, out)
 }
 
 /// The rows that a statement reads: those before it, or, where its `FROM` names no result
@@ -747,7 +738,15 @@ pub proof fn lemma_each(
     let events = |s: Setting, out: Seq<Row>| out == s.events;
     let own = then(events, stating(results::as_events(), inner, each.inner->0.at, Seq::empty()));
     let each_of = |s: Setting, found: Seq<Row>|
-        results::may_give(s, results::as_events(), inner, each.inner->0.at, Seq::empty(), s.events, found);
+        results::may_give(
+            s,
+            results::as_events(),
+            inner,
+            each.inner->0.at,
+            Seq::empty(),
+            s.events,
+            found,
+        );
     assert(own =~= each_of) by {
         assert forall|s: Setting, found: Seq<Row>| #[trigger]
             own(s, found) == each_of(s, found) by {

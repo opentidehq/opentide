@@ -97,10 +97,10 @@ proof fn lemma_listed_plain(q: Asked, columns: Seq<Selected>, out: Seq<Listed>, 
         plain_names(out),
 {
     assert forall|p: int|
-        0 <= p < out.len() && meaning::starts((#[trigger] out[p]).name@, "$"@) implies meaning::starts(
-        out[p].name@,
-        "$f"@,
-    ) by {
+        0 <= p < out.len() && meaning::starts(
+            (#[trigger] out[p]).name@,
+            "$"@,
+        ) implies meaning::starts(out[p].name@, "$f"@) by {
         let i = src[p];
         assert(out[p].name@ == listed_name(q, columns, i));
         match results::name_of(q, columns, i) {
@@ -372,7 +372,8 @@ pub proof fn lemma_columns_there(
                     assert(is_sort_name(set[p].0@, n));
                     lemma_sort_is_own(set[p].0@, n);
                     if set[p].0@ == name {
-                        let m = choose|m: nat| m < n && set[p].0@ == seq!['$', 's'] + #[trigger] decimal(m);
+                        let m = choose|m: nat|
+                            m < n && set[p].0@ == seq!['$', 's'] + #[trigger] decimal(m);
                         reveal_strlit("$f");
                         assert(meaning::starts(name, "$f"@));
                         assert(name.take(2)[1] == name[1]);
@@ -719,8 +720,8 @@ pub proof fn lemma_nameless_there(q: Asked, columns: Seq<Selected>, after: Recor
     let names = results::names_of(q, columns);
     let values = shown_values(q, columns, after);
     assert forall|i: int|
-        0 <= i < columns.len() && results::is_made(#[trigger] columns[i]) && names[i] is None
-            implies exists|name: Text| #[trigger]
+        0 <= i < columns.len() && results::is_made(#[trigger] columns[i])
+            && names[i] is None implies exists|name: Text| #[trigger]
         results::hidden(name) && results::has(after, name, values[i]) by {
         assert(names[i] == results::name_of(q, columns, i));
         assert(values[i] == Value::Missing);

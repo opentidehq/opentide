@@ -47,9 +47,8 @@ verus! {
 pub open spec fn key_read(e: Env, keys: Seq<Named>, key: Seq<Value>, field: Named) -> Value {
     match field.unsaid {
         Some(id) => one((e.opened)(id).value),
-        None => key[choose|j: int| 0 <= j < keys.len() && lower(#[trigger] keys[j].name) == lower(
-            field.name,
-        )],
+        None => key[choose|j: int|
+            0 <= j < keys.len() && lower(#[trigger] keys[j].name) == lower(field.name)],
     }
 }
 
@@ -99,11 +98,8 @@ pub open spec fn is_shape(
 ) -> bool {
     &&& !results::clash(q, columns)
     &&& forall|c: int|
-        0 <= c < columns.len() && !((#[trigger] columns[c]).shows is Aggregate) ==> results::name_of(
-            q,
-            columns,
-            c,
-        ) is Some
+        0 <= c < columns.len() && !((#[trigger] columns[c]).shows is Aggregate)
+            ==> results::name_of(q, columns, c) is Some
     &&& !results::has_own_name(q, columns)
     &&& forall|c: int| 0 <= c < columns.len() ==> !((#[trigger] columns[c]).shows is Star)
     &&& apart(keys)
@@ -121,12 +117,7 @@ pub open spec fn is_shape(
 
 /// A column that a page names has no name as the module's own, and a function of rows
 /// that has it is called so.
-pub(super) proof fn lemma_counted_plain(
-    q: Asked,
-    keys: Seq<Named>,
-    columns: Seq<Selected>,
-    c: int,
-)
+pub(super) proof fn lemma_counted_plain(q: Asked, keys: Seq<Named>, columns: Seq<Selected>, c: int)
     requires
         !results::has_own_name(q, columns),
         0 <= c < columns.len(),
@@ -163,13 +154,7 @@ proof fn lemma_own_apart(a: nat, b: nat, rest: Seq<char>)
 }
 
 /// A column that no page names is called as no other in any case.
-proof fn lemma_own_alone(
-    q: Asked,
-    keys: Seq<Named>,
-    columns: Seq<Selected>,
-    a: int,
-    b: int,
-)
+proof fn lemma_own_alone(q: Asked, keys: Seq<Named>, columns: Seq<Selected>, a: int, b: int)
     requires
         !results::has_own_name(q, columns),
         0 <= a < columns.len(),
@@ -254,9 +239,7 @@ pub(super) proof fn lemma_one_name(
     ensures
         columns[a].shows is Field,
         columns[b].shows is Field,
-        lower(results::read_by(q, columns[a]).name) == lower(
-            results::read_by(q, columns[b]).name,
-        ),
+        lower(results::read_by(q, columns[a]).name) == lower(results::read_by(q, columns[b]).name),
 {
     if results::name_of(q, columns, a) is None {
         lemma_own_alone(q, keys, columns, a, b);
@@ -472,9 +455,9 @@ pub(super) proof fn lemma_key_column(
             is_from(q, keys, columns, c, out[i].0, out[i].1) ==> one(as_map(after)[out[i].0])
                 == shown_of(e, q, keys, columns, key, said, c),
 {
-    assert forall|c: int| #[trigger]
-        is_from(q, keys, columns, c, out[i].0, out[i].1) implies one(as_map(after)[out[i].0])
-        == shown_of(e, q, keys, columns, key, said, c) by {
+    assert forall|c: int| #[trigger] is_from(q, keys, columns, c, out[i].0, out[i].1) implies one(
+        as_map(after)[out[i].0],
+    ) == shown_of(e, q, keys, columns, key, said, c) by {
         let read = results::read_by(q, columns[c]);
         let from = out[i].1;
         assert(as_map(after).contains_key(out[i].0));
@@ -525,9 +508,8 @@ pub(super) proof fn lemma_key_value(
         forall|holds: Holds|
             value_of(row_alone(e, grouped), #[trigger] read_as(keys[j].name, holds)) == key[j],
 {
-    let m = choose|m: int| 0 <= m < keys.len() && lower(#[trigger] keys[m].name) == lower(
-        field.name,
-    );
+    let m = choose|m: int|
+        0 <= m < keys.len() && lower(#[trigger] keys[m].name) == lower(field.name);
     if m < j {
         assert(lower(keys[m].name) != lower(keys[j].name));
     }
@@ -585,7 +567,14 @@ pub(super) proof fn lemma_shown_column(
             0 <= i < out.len() && lower((#[trigger] out[i]).0) == lower(made_name(q, columns, c));
         assert(has_source(q, keys, columns, columns.len() as int, out[i].0, out[i].1));
         let first = choose|first: int|
-            first < columns.len() && #[trigger] is_from(q, keys, columns, first, out[i].0, out[i].1);
+            first < columns.len() && #[trigger] is_from(
+                q,
+                keys,
+                columns,
+                first,
+                out[i].0,
+                out[i].1,
+            );
         if first < c {
             lemma_named(q, keys, columns, out, counted, first);
             let names = results::names_of(q, columns);
@@ -631,18 +620,16 @@ pub(super) proof fn lemma_has_only(
 {
     let names = results::names_of(q, columns);
     let values = shown_values(e, q, keys, columns, key, said);
-    assert forall|i: int|
-        0 <= i < names.len() && !results::is_again(names, i) implies ((#[trigger] names[i]) matches Some(
-        name,
-    ) ==> results::has(after, name, values[i])) by {
+    assert forall|i: int| 0 <= i < names.len() && !results::is_again(names, i) implies ((
+    #[trigger] names[i]) matches Some(name) ==> results::has(after, name, values[i])) by {
         assert(names[i] == results::name_of(q, columns, i));
         if names[i] is Some {
             lemma_shown_column(e, q, keys, columns, out, counted, key, said, grouped, after, i);
         }
     }
-    assert forall|name: Seq<char>| #[trigger] as_map(after).contains_key(name) implies results::hidden(
-        name,
-    ) || results::is_before(name) || results::is_named(names, name) by {
+    assert forall|name: Seq<char>| #[trigger]
+        as_map(after).contains_key(name) implies results::hidden(name) || results::is_before(name)
+        || results::is_named(names, name) by {
         if !results::hidden(name) {
             if super::grouped_made::out_named(out, name) {
                 let i = choose|i: int| 0 <= i < out.len() && (#[trigger] out[i]).0 == name;
@@ -760,8 +747,8 @@ pub(super) proof fn lemma_has_nameless(
     let places = agg_places(columns, columns.len() as int);
     lemma_agg_places(columns, columns.len() as int);
     assert forall|i: int|
-        0 <= i < columns.len() && results::is_made(#[trigger] columns[i]) && names[i] is None
-            implies exists|name: Seq<char>| #[trigger]
+        0 <= i < columns.len() && results::is_made(#[trigger] columns[i])
+            && names[i] is None implies exists|name: Seq<char>| #[trigger]
         results::hidden(name) && results::has(after, name, values[i]) by {
         assert(names[i] == results::name_of(q, columns, i));
         assert(columns[i].shows is Aggregate);

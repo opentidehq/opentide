@@ -108,7 +108,14 @@ pub open spec fn has_row(
     of: Seq<Value>,
 ) -> bool {
     exists|i: int|
-        0 <= i < before.len() && results::is_in_group(s, k, once, (#[trigger] before[i]).row, keys, of)
+        0 <= i < before.len() && results::is_in_group(
+            s,
+            k,
+            once,
+            (#[trigger] before[i]).row,
+            keys,
+            of,
+        )
 }
 
 /// Whether these are the groups of some rows, as `results` has them, with what the
@@ -159,7 +166,14 @@ pub open spec fn is_run(
         }
     } else {
         forall|g: int|
-            0 <= g < groups.len() ==> has_row(s, k, once, before, keys, (#[trigger] groups[g]).values)
+            0 <= g < groups.len() ==> has_row(
+                s,
+                k,
+                once,
+                before,
+                keys,
+                (#[trigger] groups[g]).values,
+            )
     }
 }
 
@@ -180,9 +194,9 @@ pub proof fn lemma_agg_places(columns: Seq<Selected>, m: int)
         lemma_agg_places(columns, m - 1);
         let before = agg_places(columns, m - 1);
         let now = agg_places(columns, m);
-        assert forall|c: int| 0 <= c < m && (#[trigger] columns[c]).shows is Aggregate implies exists|
-            n: int,
-        | 0 <= n < now.len() && #[trigger] now[n] == c by {
+        assert forall|c: int|
+            0 <= c < m && (#[trigger] columns[c]).shows is Aggregate implies exists|n: int|
+            0 <= n < now.len() && #[trigger] now[n] == c by {
             if c < m - 1 {
                 let n = choose|n: int| 0 <= n < before.len() && #[trigger] before[n] == c;
                 assert(now[n] == c);
@@ -200,11 +214,9 @@ pub proof fn lemma_agg_places(columns: Seq<Selected>, m: int)
 }
 
 /// What the functions of a group read of each row, one for each.
-pub open spec fn agg_values(
-    e: Env,
-    q: Asked,
-    columns: Seq<Selected>,
-) -> Seq<Option<spec_fn(Record) -> Value>> {
+pub open spec fn agg_values(e: Env, q: Asked, columns: Seq<Selected>) -> Seq<
+    Option<spec_fn(Record) -> Value>,
+> {
     let places = agg_places(columns, columns.len() as int);
     Seq::new(places.len(), |n: int| agg_value(e, q, columns[places[n]]))
 }
@@ -406,8 +418,14 @@ pub(super) proof fn lemma_covered(
         forall|i: int| 0 <= i < rows.len() ==> (#[trigger] before[i]).row == rows[i].row,
     ensures
         forall|i: int, v: Seq<Value>|
-            0 <= i < before.len() && #[trigger] results::is_in_group(s, k, once, before[i].row, keys, v)
-                ==> has_group(groups, v),
+            0 <= i < before.len() && #[trigger] results::is_in_group(
+                s,
+                k,
+                once,
+                before[i].row,
+                keys,
+                v,
+            ) ==> has_group(groups, v),
 {
     assert forall|i: int, v: Seq<Value>|
         0 <= i < before.len() && #[trigger] results::is_in_group(
@@ -572,7 +590,8 @@ pub(super) proof fn lemma_run_of_group(
         all_names.len(),
         |m: int| (all_names[m], all_said[m]),
     )) by {
-        assert forall|m: int| 0 <= m < made.len() implies #[trigger] made[m].name == all_names[m] by {
+        assert forall|m: int| 0 <= m < made.len() implies #[trigger] made[m].name
+            == all_names[m] by {
             assert(Seq::new(made.len(), |n: int| made[n].name)[m] == all_names[m]);
         }
     }
@@ -640,7 +659,8 @@ pub proof fn lemma_group_runs(
         assert(taken(w.env, by_keys.missing->0) == missing);
     }
     assert forall|here: Scope, j: int|
-        crate::told::rows::within(here, at) && 0 <= j < by_keys.terms.len() implies #[trigger] gives(
+        crate::told::rows::within(here, at) && 0 <= j
+            < by_keys.terms.len() implies #[trigger] gives(
         w,
         by_keys.terms[j],
         here,
@@ -864,7 +884,8 @@ pub open spec fn once_each(r: Record) -> bool {
 pub proof fn lemma_record_map(r: Record)
     ensures
         forall|n: Seq<char>| #[trigger]
-            as_map(r).contains_key(n) ==> exists|i: int| 0 <= i < r.len() && (#[trigger] r[i]).0 == n,
+            as_map(r).contains_key(n) ==> exists|i: int|
+                0 <= i < r.len() && (#[trigger] r[i]).0 == n,
         once_each(r) ==> forall|i: int|
             0 <= i < r.len() ==> as_map(r).contains_key((#[trigger] r[i]).0) && as_map(r)[r[i].0]
                 == r[i].1,
@@ -924,8 +945,9 @@ pub proof fn lemma_group_row(
             let row = group_row(names, values, counted, said);
             &&& in_order(row)
             &&& forall|j: int|
-                0 <= j < names.len() ==> as_map(row).contains_key(#[trigger] names[j])
-                    && as_map(row)[names[j]] == values[j]
+                0 <= j < names.len() ==> as_map(row).contains_key(#[trigger] names[j]) && as_map(
+                    row,
+                )[names[j]] == values[j]
             &&& forall|n: int|
                 0 <= n < counted.len() ==> as_map(row).contains_key(#[trigger] counted[n])
                     && as_map(row)[counted[n]] == said[n]
@@ -947,9 +969,8 @@ pub proof fn lemma_group_row(
     lemma_record_map(first);
     lemma_record_map(then);
     assert(as_map(inner) =~= as_map(first));
-    assert forall|j: int| 0 <= j < names.len() implies as_map(row).contains_key(
-        #[trigger] names[j],
-    ) && as_map(row)[names[j]] == values[j] by {
+    assert forall|j: int| 0 <= j < names.len() implies as_map(row).contains_key(#[trigger] names[j])
+        && as_map(row)[names[j]] == values[j] by {
         assert(first[j].0 == names[j]);
         if as_map(then).contains_key(names[j]) {
             let n = choose|n: int| 0 <= n < then.len() && (#[trigger] then[n]).0 == names[j];

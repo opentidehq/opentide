@@ -189,7 +189,10 @@ pub proof fn lemma_flat_same(a: Seq<Seq<Row>>, b: Seq<Seq<Row>>)
 {
     if a.len() > 0 {
         let (x, y) = (a.drop_last(), b.drop_last());
-        assert forall|n: int| 0 <= n < x.len() implies results::same_rows(#[trigger] x[n], y[n]) by {
+        assert forall|n: int| 0 <= n < x.len() implies results::same_rows(
+            #[trigger] x[n],
+            y[n],
+        ) by {
             assert(x[n] == a[n] && y[n] == b[n]);
         }
         lemma_flat_same(x, y);
@@ -256,7 +259,8 @@ proof fn lemma_filled(picks: Seq<int>, n: nat) -> (order: Seq<int>)
             before
         } else {
             let order = before.push(last);
-            assert forall|x: int| #[trigger] order.contains(x) <==> before.contains(x) || x == last by {
+            assert forall|x: int| #[trigger]
+                order.contains(x) <==> before.contains(x) || x == last by {
                 if before.contains(x) {
                     let i = choose|i: int| 0 <= i < before.len() && before[i] == x;
                     assert(order[i] == x);
@@ -445,7 +449,8 @@ proof fn lemma_left_by<A>(of: Seq<A>, pred: spec_fn(A) -> bool)
             0 <= i < of.filter(pred).len() ==> pred(#[trigger] of.filter(pred)[i]) && of.contains(
                 of.filter(pred)[i],
             ),
-        forall|j: int| 0 <= j < of.len() && pred(#[trigger] of[j]) ==> of.filter(pred).contains(of[j]),
+        forall|j: int|
+            0 <= j < of.len() && pred(#[trigger] of[j]) ==> of.filter(pred).contains(of[j]),
     decreases of.len(),
 {
     reveal(Seq::filter);
@@ -470,7 +475,9 @@ proof fn lemma_left_by<A>(of: Seq<A>, pred: spec_fn(A) -> bool)
                 assert(of[of.len() - 1] == now[i]);
             }
         }
-        assert forall|j: int| 0 <= j < of.len() && pred(#[trigger] of[j]) implies now.contains(of[j]) by {
+        assert forall|j: int| 0 <= j < of.len() && pred(#[trigger] of[j]) implies now.contains(
+            of[j],
+        ) by {
             if j < rest.len() {
                 assert(rest[j] == of[j]);
                 assert(before.contains(rest[j]));
@@ -504,8 +511,8 @@ proof fn lemma_each_keys(raw: Value)
             let found = keys_in(MissingKey::Drop, ListKey::Each, seq![raw]);
             let of = choices(raw, ListKey::Each);
             forall|i: int|
-                0 <= i < found.len() ==> (#[trigger] found[i]).len() == 1 && !(found[i][0] is Missing)
-                    && of.contains(found[i][0])
+                0 <= i < found.len() ==> (#[trigger] found[i]).len() == 1 && !(
+                found[i][0] is Missing) && of.contains(found[i][0])
         }),
 {
     let of = choices(raw, ListKey::Each);
@@ -607,8 +614,8 @@ pub open spec fn is_listing(
 ) -> bool {
     let values = values_of(out);
     &&& forall|n: int|
-        0 <= n < out.len() ==> (#[trigger] out[n]).row == alone(values[n]) && !(values[n] is Missing)
-            && one(values[n]) == values[n] && results::is_value_among(
+        0 <= n < out.len() ==> (#[trigger] out[n]).row == alone(values[n]) && !(
+        values[n] is Missing) && one(values[n]) == values[n] && results::is_value_among(
             s,
             k,
             field,
@@ -628,7 +635,12 @@ pub open spec fn listing(k: Known, field: Text) -> spec_fn(Setting, Seq<Row>, Se
 }
 
 /// What the `group` that lists the values is read as.
-proof fn lemma_group_names(of: Seq<(Text, formal::Json)>, term: formal::Json, j: formal::Json, p: means::Plan)
+proof fn lemma_group_names(
+    of: Seq<(Text, formal::Json)>,
+    term: formal::Json,
+    j: formal::Json,
+    p: means::Plan,
+)
     requires
         says_plan(j, p),
         is_node(j, "group"@, of),
@@ -636,21 +648,16 @@ proof fn lemma_group_names(of: Seq<(Text, formal::Json)>, term: formal::Json, j:
         of[0].0 == "input"@,
         of[1] == (
             "keys"@,
-            formal::Json::List(seq![formal::Json::List(seq![formal::Json::Str(each_name()), term])]),
+            formal::Json::List(
+                seq![formal::Json::List(seq![formal::Json::Str(each_name()), term])],
+            ),
         ),
         of[2] == ("missing_key"@, MissingKey::Drop.formal()),
         of[3] == ("list_key"@, ListKey::Each.formal()),
         of[4] == ("aggs"@, formal::Json::List(Seq::empty())),
     ensures
-        p matches means::Plan::Group {
-            input,
-            names,
-            keys,
-            aggs,
-            max_groups,
-            past,
-            on_empty,
-        } && says_plan(of[0].1, *input) && names == seq![each_name()] && keys.terms.len() == 1
+        p matches means::Plan::Group { input, names, keys, aggs, max_groups, past, on_empty }
+            && says_plan(of[0].1, *input) && names == seq![each_name()] && keys.terms.len() == 1
             && says_term(term, keys.terms[0]) && keys.missing == Some(
             means::Choice::Set(MissingKey::Drop),
         ) && keys.list == means::Choice::Set(ListKey::Each) && aggs.len() == 0 && max_groups is None
@@ -677,7 +684,8 @@ proof fn lemma_group_names(of: Seq<(Text, formal::Json)>, term: formal::Json, j:
         assert("node"@[0] != "past"@[0]);
         assert("aggs"@[0] != "past"@[0]);
     }
-    assert("input"@ != "node"@ && "input"@ != "keys"@ && "input"@ != "aggs"@ && "input"@ != "past"@);
+    assert("input"@ != "node"@ && "input"@ != "keys"@ && "input"@ != "aggs"@ && "input"@
+        != "past"@);
     lemma_there(all, 0);
     lemma_there(all, 1);
     lemma_there(all, 2);
@@ -814,7 +822,8 @@ pub proof fn lemma_listed(
                     )
             };
         let listed = rows_of(w.env, Seq::empty(), out);
-        assert forall|i: int| 0 <= i < rows.len() implies #[trigger] by_keys(rows[i].row) == keys_in(
+        assert forall|i: int| 0 <= i < rows.len() implies #[trigger] by_keys(rows[i].row)
+            == keys_in(
             MissingKey::Drop,
             ListKey::Each,
             seq![read_raw(w.env, of, rows[i].row)],
@@ -955,8 +964,9 @@ proof fn lemma_listing_of_groups(
         assert(listed[g].row == out[g].row);
         lemma_alone(groups[g].values[0]);
     }
-    assert forall|n: int| 0 <= n < listed.len() implies (#[trigger] listed[n]).row == alone(found[n])
-        && !(found[n] is Missing) && one(found[n]) == found[n] && results::is_value_among(
+    assert forall|n: int| 0 <= n < listed.len() implies (#[trigger] listed[n]).row == alone(
+        found[n],
+    ) && !(found[n] is Missing) && one(found[n]) == found[n] && results::is_value_among(
         s,
         k,
         field,

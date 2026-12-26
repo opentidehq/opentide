@@ -144,8 +144,7 @@ pub(super) proof fn lemma_flat_has(of: Seq<Seq<Seq<Value>>>, v: Seq<Value>)
             } else {
                 assert(rest[i - 1] == of[i]);
                 assert(rest.flatten().contains(v));
-                let n = choose|n: int|
-                    0 <= n < rest.flatten().len() && rest.flatten()[n] == v;
+                let n = choose|n: int| 0 <= n < rest.flatten().len() && rest.flatten()[n] == v;
                 assert(flat[of[0].len() + n] == v);
             }
         }
@@ -157,8 +156,7 @@ pub proof fn lemma_different_has(all: Seq<Seq<Value>>)
     ensures
         forall|i: int|
             0 <= i < different_keys(all).len() ==> all.contains(#[trigger] different_keys(all)[i]),
-        forall|m: int|
-            0 <= m < all.len() ==> has_key(different_keys(all), #[trigger] all[m]),
+        forall|m: int| 0 <= m < all.len() ==> has_key(different_keys(all), #[trigger] all[m]),
     decreases all.len(),
 {
     if all.len() > 0 {
@@ -217,7 +215,14 @@ pub(super) proof fn lemma_choices_settled(v: Value, list: ListKey)
 }
 
 /// What `results` says a key's value may be is what the node takes it from.
-pub(super) proof fn lemma_is_of(s: Setting, k: Known, row: Record, keys: Seq<Named>, j: int, v: Value)
+pub(super) proof fn lemma_is_of(
+    s: Setting,
+    k: Known,
+    row: Record,
+    keys: Seq<Named>,
+    j: int,
+    v: Value,
+)
     requires
         0 <= j < keys.len(),
     ensures
@@ -282,10 +287,16 @@ pub proof fn lemma_keys_of_row(s: Setting, k: Known, once: bool, row: Record, ke
                 key_terms(s.env, keys, row),
             );
             &&& forall|i: int|
-                0 <= i < all.len() ==> results::is_in_group(s, k, once, row, keys, #[trigger] all[i])
+                0 <= i < all.len() ==> results::is_in_group(
+                    s,
+                    k,
+                    once,
+                    row,
+                    keys,
+                    #[trigger] all[i],
+                )
             &&& forall|i: int, j: int|
-                0 <= i < all.len() && 0 <= j < keys.len() ==> one(#[trigger] all[i][j])
-                    == all[i][j]
+                0 <= i < all.len() && 0 <= j < keys.len() ==> one(#[trigger] all[i][j]) == all[i][j]
             &&& forall|v: Seq<Value>| #[trigger]
                 results::is_in_group(s, k, once, row, keys, v) ==> has_key(all, v)
         }),
@@ -351,8 +362,7 @@ pub proof fn lemma_keys_of_row(s: Setting, k: Known, once: bool, row: Record, ke
         lemma_product_has(cols, v);
         let m = choose|m: int| 0 <= m < ways.len() && ways[m] == v;
         assert(has_key(found, ways[m]));
-        let g = choose|g: int|
-            0 <= g < found.len() && as_keys(#[trigger] found[g]) == as_keys(v);
+        let g = choose|g: int| 0 <= g < found.len() && as_keys(#[trigger] found[g]) == as_keys(v);
         if missing is Drop {
             let of = found[g];
             assert(ways.contains(of));
@@ -461,9 +471,7 @@ pub(super) proof fn lemma_no_keys(a: MissingKey, b: MissingKey, list: ListKey)
 /// What the aggregate of a column reads of a row, where it reads something.
 pub open spec fn agg_value(e: Env, q: Asked, of: Selected) -> Option<spec_fn(Record) -> Value> {
     match of.shows {
-        Shows::Aggregate(_, Some(field)) => Some(
-            |row: Record| raw(e, field_of(q, field@), row),
-        ),
+        Shows::Aggregate(_, Some(field)) => Some(|row: Record| raw(e, field_of(q, field@), row)),
         _ => None,
     }
 }
@@ -574,11 +582,11 @@ pub proof fn lemma_agg_read(
             let of = agg.reads()->0;
             assert forall|w: World, here: Scope|
                 w.env == e && a.of is Some implies #[trigger] gives(
-                    w,
-                    a.of->0,
-                    here,
-                    (agg_value(e, q, column)->0)(here.row),
-                ) by {
+                w,
+                a.of->0,
+                here,
+                (agg_value(e, q, column)->0)(here.row),
+            ) by {
                 assert(says_term(of.formal(), a.of->0));
                 assert(worth(w, of, here, raw(w.env, named->0, here.row)));
             }

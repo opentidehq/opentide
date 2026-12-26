@@ -79,15 +79,7 @@ pub open spec fn made_rel(
     later: Seq<Stage>,
 ) -> spec_fn(Setting, Record, Row) -> bool {
     |s: Setting, row: Record, after: Row|
-        results::is_made_of(
-            s,
-            k,
-            stmt,
-            columns,
-            later,
-            row,
-            after,
-        )
+        results::is_made_of(s, k, stmt, columns, later, row, after)
 }
 
 /// Each row that the `map` of `each_row` makes is what the statement makes of its row.
@@ -286,7 +278,8 @@ proof fn lemma_made_renamed(
     assert(results::hidden("$names"@)) by {
         let n = "$names"@;
         assert(n[1] == 'n');
-        assert("$time"@[1] == 't' && "$arrived"@[1] == 'a' && "$id"@[1] == 'i' && "$source"@[1] == 's');
+        assert("$time"@[1] == 't' && "$arrived"@[1] == 'a' && "$id"@[1] == 'i' && "$source"@[1]
+            == 's');
         if results::is_before(n) {
             assert(n.take(7).len() == 7);
         }
@@ -343,18 +336,18 @@ proof fn lemma_made_renamed(
     }
     if star {
         assert forall|name: Text|
-            !results::hidden(name) && !results::is_named(names, name) implies #[trigger] results::same_at(
-            out.row,
-            row,
-            name,
-        ) by {
+            !results::hidden(name) && !results::is_named(
+                names,
+                name,
+            ) implies #[trigger] results::same_at(out.row, row, name) by {
             assert(results::same_at(mid.row, row, name));
             assert(results::same_at(mid.row, out.row, name));
         }
     } else {
-        assert forall|name: Text| #[trigger] as_map(out.row).contains_key(name) implies results::hidden(
+        assert forall|name: Text| #[trigger]
+            as_map(out.row).contains_key(name) implies results::hidden(name) || results::is_before(
             name,
-        ) || results::is_before(name) || results::is_named(names, name) by {
+        ) || results::is_named(names, name) by {
             if !results::hidden(name) {
                 assert(results::same_at(mid.row, out.row, name));
                 assert(as_map(mid.row).contains_key(name));
@@ -362,8 +355,8 @@ proof fn lemma_made_renamed(
         }
     }
     assert forall|i: int|
-        0 <= i < columns.len() && results::is_made(#[trigger] columns[i]) && names[i] is None
-            implies exists|name: Text| #[trigger]
+        0 <= i < columns.len() && results::is_made(#[trigger] columns[i])
+            && names[i] is None implies exists|name: Text| #[trigger]
         results::hidden(name) && results::has(out.row, name, values[i]) by {
         assert(!(columns[i].shows is Star));
         assert(values[i] == results::value_shown(q, columns, i));
@@ -373,8 +366,10 @@ proof fn lemma_made_renamed(
         let left = results::selected(k, columns, true);
         assert(results::has_before(out.row, row, k, left, later)) by {
             assert forall|name: Text| #[trigger]
-                reads_later(later, name) && meaning::last_named(left.shown, meaning::lower(name))
-                    is None implies {
+                reads_later(later, name) && meaning::last_named(
+                    left.shown,
+                    meaning::lower(name),
+                ) is None implies {
                 let of = meaning::field_among(k.shown, name);
                 results::has(
                     out.row,
@@ -454,39 +449,29 @@ pub proof fn lemma_each_wider(
             then(
                 may,
                 |s: Setting, before: Seq<Row>, rows: Seq<Row>|
-                    results::is_selected(
-                        s,
-                        k,
-                        stmt,
-                        columns,
-                        later,
-                        before,
-                        rows,
-                    ),
+                    results::is_selected(s, k, stmt, columns, later, before, rows),
             ),
         ),
 {
     let goal = |s: Setting, before: Seq<Row>, rows: Seq<Row>|
-        results::is_selected(
-            s,
-            k,
-            stmt,
-            columns,
-            later,
-            before,
-            rows,
-        );
+        results::is_selected(s, k, stmt, columns, later, before, rows);
     let rel = made_rel(k, stmt, columns, later);
     let made = then(may, each_of(rel));
     let got = then(made, renaming(sorts(by)));
     let wider = then(may, goal);
     lemma_no_function(stmt, columns);
     assert forall|s: Setting, rows: Seq<Row>| #[trigger] got(s, rows) implies wider(s, rows) by {
-        let mid = choose|mid: Seq<Row>| #[trigger] made(s, mid) && renaming(sorts(by))(s, mid, rows);
-        let before = choose|before: Seq<Row>| #[trigger] may(s, before) && each_of(rel)(s, before, mid);
+        let mid = choose|mid: Seq<Row>| #[trigger]
+            made(s, mid) && renaming(sorts(by))(s, mid, rows);
+        let before = choose|before: Seq<Row>| #[trigger]
+            may(s, before) && each_of(rel)(s, before, mid);
         assert(renamed(s.env, sorts(by), mid, rows));
         assert(mid.len() == before.len());
-        assert forall|i: int| 0 <= i < before.len() implies rel(s, before[i].row, #[trigger] rows[i]) by {
+        assert forall|i: int| 0 <= i < before.len() implies rel(
+            s,
+            before[i].row,
+            #[trigger] rows[i],
+        ) by {
             assert(rel(s, before[i].row, mid[i]));
             assert(same_but_names(mid[i].row, rows[i].row));
             lemma_made_renamed(
@@ -526,15 +511,7 @@ pub proof fn lemma_selected(
         (stmt.select matches Some(select) && select.distinct) ==> results::shows_all(columns),
         each_of(rel)(s, before, rows),
         forall|row: Record, after: Row| #[trigger]
-            rel(s, row, after) ==> results::is_made_of(
-                s,
-                k,
-                stmt,
-                columns,
-                later,
-                row,
-                after,
-            ),
+            rel(s, row, after) ==> results::is_made_of(s, k, stmt, columns, later, row, after),
     ensures
         results::is_selected(s, k, stmt, columns, later, before, rows),
 {
@@ -728,15 +705,7 @@ pub proof fn lemma_each_row(
             then(
                 may,
                 |s: Setting, before: Seq<Row>, rows: Seq<Row>|
-                    results::is_selected(
-                        s,
-                        k,
-                        stmt,
-                        columns,
-                        later,
-                        before,
-                        rows,
-                    ),
+                    results::is_selected(s, k, stmt, columns, later, before, rows),
             ),
         ),
 {
@@ -890,12 +859,7 @@ pub proof fn lemma_each_row_all(
             ),
         behind.len() == 0 ==> cols.len() == 0,
         behind.len() > 0 ==> !results::shows_all(columns) && forall|k: Known| #[trigger]
-            knows(*of.shown, k) ==> handed_on(
-                cols,
-                k,
-                results::selected(k, columns, true),
-                behind,
-            ),
+            knows(*of.shown, k) ==> handed_on(cols, k, results::selected(k, columns, true), behind),
         read(of, columns, out, aliased, src, columns.len() as int),
         projected(
             of,
@@ -934,11 +898,10 @@ pub proof fn lemma_each_row_all(
             #![trigger given(input, how, by_in, may), knows(*of.shown, k), results::carries(k, stmt, later)]
             given(input, how, by_in, may) && knows(*of.shown, k) && lowers(of, how)
                 && results::carries(k, stmt, later) == (behind.len() > 0) && (behind.len() > 0
-                ==> later == behind) && results::listed_columns(stmt)
-                == Some(columns) && results::order_fields(stmt) == order && !results::groups(stmt)
-                && ((stmt.select matches Some(select) && select.distinct) ==> results::shows_all(
-                columns,
-            )) && !results::clash(asked_names(k), columns) && !results::has_own_name(
+                ==> later == behind) && results::listed_columns(stmt) == Some(columns)
+                && results::order_fields(stmt) == order && !results::groups(stmt) && ((
+            stmt.select matches Some(select) && select.distinct) ==> results::shows_all(columns))
+                && !results::clash(asked_names(k), columns) && !results::has_own_name(
                 asked_names(k),
                 columns,
             ) ==> given(
@@ -948,28 +911,26 @@ pub proof fn lemma_each_row_all(
                 then(
                     may,
                     |s: Setting, before: Seq<Row>, rows: Seq<Row>|
-                        results::is_selected(
-                            s,
-                            k,
-                            stmt,
-                            columns,
-                            later,
-                            before,
-                            rows,
-                        ),
+                        results::is_selected(s, k, stmt, columns, later, before, rows),
                 ),
             ),
 {
-    assert forall|how: How, by_in: Seq<Named>, may: May, k: Known, stmt: Statement, later: Seq<Stage>|
+    assert forall|
+        how: How,
+        by_in: Seq<Named>,
+        may: May,
+        k: Known,
+        stmt: Statement,
+        later: Seq<Stage>,
+    |
         #![trigger given(input, how, by_in, may), knows(*of.shown, k), results::carries(k, stmt, later)]
         given(input, how, by_in, may) && knows(*of.shown, k) && lowers(of, how) && results::carries(
             k,
             stmt,
             later,
         ) == (behind.len() > 0) && (behind.len() > 0 ==> later == behind)
-            && results::listed_columns(stmt) == Some(columns) && results::order_fields(
-            stmt,
-        ) == order && !results::groups(stmt) && ((stmt.select matches Some(select)
+            && results::listed_columns(stmt) == Some(columns) && results::order_fields(stmt)
+            == order && !results::groups(stmt) && ((stmt.select matches Some(select)
             && select.distinct) ==> results::shows_all(columns)) && !results::clash(
             asked_names(k),
             columns,
@@ -980,15 +941,7 @@ pub proof fn lemma_each_row_all(
         then(
             may,
             |s: Setting, before: Seq<Row>, rows: Seq<Row>|
-                results::is_selected(
-                    s,
-                    k,
-                    stmt,
-                    columns,
-                    later,
-                    before,
-                    rows,
-                ),
+                results::is_selected(s, k, stmt, columns, later, before, rows),
         ),
     ) by {
         assert(knows(shown, results::selected(k, columns, false)));

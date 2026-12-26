@@ -39,12 +39,10 @@ pub open spec fn is_each(
             Setting { each: Some((field, values[n])), ..s },
             #[trigger] found[n],
         )
-    &&& forall|n: int|
-        0 <= n < values.len() ==> results::same_rows(#[trigger] marked[n], found[n])
+    &&& forall|n: int| 0 <= n < values.len() ==> results::same_rows(#[trigger] marked[n], found[n])
     &&& marks ==> forall|n: int, i: int|
-        0 <= n < values.len() && 0 <= i < marked[n].len() ==> each_at(
-            (#[trigger] marked[n][i]).row,
-        ) == values[n]
+        0 <= n < values.len() && 0 <= i < marked[n].len() ==> each_at((#[trigger] marked[n][i]).row)
+            == values[n]
 }
 
 /// The step that lists the values and runs the statement for each.
@@ -128,9 +126,8 @@ pub proof fn lemma_each_run(
             }
         }
     }
-    assert forall|n: int, m: int| 0 <= n < m < values.len() implies key(#[trigger] values[n]) != key(
-        #[trigger] values[m],
-    ) by {
+    assert forall|n: int, m: int| 0 <= n < m < values.len() implies key(#[trigger] values[n])
+        != key(#[trigger] values[m]) by {
         let (a, b) = (runs[n], runs[m]);
         assert(a != b);
         if a < b {
@@ -264,7 +261,8 @@ pub proof fn lemma_first_rows(
         lemma_flat_same(marked, found);
         let flat = found.flatten();
         let range = every_number(mid.len());
-        assert forall|i: int| 0 <= i < picked.len() implies 0 <= #[trigger] picked[i] < flat.len() by {
+        assert forall|i: int| 0 <= i < picked.len() implies 0 <= #[trigger] picked[i]
+            < flat.len() by {
             assert(range.contains(picked[i]));
         }
         let order = lemma_completed(picked, flat.len());
@@ -452,12 +450,7 @@ proof fn lemma_key_of_run(values: Seq<Value>, marked: Seq<Seq<Row>>, j: int)
 }
 
 /// A group by the value is the run of its first row.
-proof fn lemma_part_is_run(
-    values: Seq<Value>,
-    marked: Seq<Seq<Row>>,
-    groups: Seq<Seq<int>>,
-    g: int,
-)
+proof fn lemma_part_is_run(values: Seq<Value>, marked: Seq<Seq<Row>>, groups: Seq<Seq<int>>, g: int)
     requires
         marked.len() == values.len(),
         forall|n: int, i: int|
@@ -554,7 +547,10 @@ proof fn lemma_picks_of_run(
     assert(left =~= taken);
     assert(is_order(order, found.len()));
     let rows = picks.map_values(|j: int| mid[j]);
-    assert forall|i: int| 0 <= i < rows.len() implies results::same_row(#[trigger] rows[i], left[i]) by {
+    assert forall|i: int| 0 <= i < rows.len() implies results::same_row(
+        #[trigger] rows[i],
+        left[i],
+    ) by {
         let at = local[i];
         assert(0 <= at < found.len());
         lemma_flat_at(marked, n, at);
@@ -613,9 +609,7 @@ proof fn lemma_first_of_each(
     lemma_values_reordered(s, k, field, before, values, sigma);
     let mid_of = |j: int| mid[j];
     let parts = picked.map_values(|p: Seq<int>| p.map_values(mid_of));
-    assert forall|m: int|
-        #![trigger found_then[m]]
-        0 <= m < count implies exists|left: Seq<Row>|
+    assert forall|m: int| #![trigger found_then[m]] 0 <= m < count implies exists|left: Seq<Row>|
         {
             &&& #[trigger] results::is_some_of(most, found_then[m], left)
             &&& m < groups.len() ==> results::same_rows(parts[m], left)

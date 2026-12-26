@@ -72,7 +72,10 @@ pub proof fn lemma_extracted_step(of: Seq<Selected>, i: int)
     ensures
         results::extracted_names(of.take(i + 1)) == match (of[i].shows, of[i].alias) {
             (Shows::Extract(..), Some(alias)) => results::extracted_names(of.take(i)).push(
-                (lower(alias@), Named { name: alias@, holds: Holds::Text, unsaid: None, other: None }),
+                (
+                    lower(alias@),
+                    Named { name: alias@, holds: Holds::Text, unsaid: None, other: None },
+                ),
             ),
             _ => results::extracted_names(of.take(i)),
         },
@@ -137,8 +140,14 @@ pub proof fn lemma_shown_step(q: Asked, of: Seq<Selected>, i: int)
         0 <= i < of.len(),
     ensures
         results::shown_names(q, of, i + 1) == match results::name_of(q, of, i) {
-            Some(name) if last_named(results::shown_names(q, of, i), lower(name)) is None => results::shown_names(q, of, i).push(
-                (lower(name), Named { name, holds: holds_shown(q, of[i]), unsaid: None, other: None }),
+            Some(name) if last_named(
+                results::shown_names(q, of, i),
+                lower(name),
+            ) is None => results::shown_names(q, of, i).push(
+                (
+                    lower(name),
+                    Named { name, holds: holds_shown(q, of[i]), unsaid: None, other: None },
+                ),
             ),
             _ => results::shown_names(q, of, i),
         },

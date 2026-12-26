@@ -164,7 +164,11 @@ pub open spec fn is_made(
 
 /// What a statement needs for its groups to be read: what it lists, and that a page
 /// says what it means.
-pub open spec fn is_plainly_grouped(q: Asked, statement: Statement, columns: Seq<Selected>) -> bool {
+pub open spec fn is_plainly_grouped(
+    q: Asked,
+    statement: Statement,
+    columns: Seq<Selected>,
+) -> bool {
     &&& results::listed_columns(statement) == Some(columns)
     &&& results::groups(statement) || (statement.select matches Some(select) && select.distinct)
     &&& !results::clash(q, columns)
@@ -388,9 +392,9 @@ proof fn lemma_renamed_result(
         }
         assert(results::same_at(after, left, counted[n]));
     }
-    assert forall|name: Seq<char>| #[trigger] as_map(left).contains_key(name) implies results::hidden(
-        name,
-    ) || out_named(out, name) || counted.contains(name) by {
+    assert forall|name: Seq<char>| #[trigger]
+        as_map(left).contains_key(name) implies results::hidden(name) || out_named(out, name)
+        || counted.contains(name) by {
         if name == "$names"@ {
             lemma_names_hidden();
         } else {
@@ -604,7 +608,8 @@ pub(super) proof fn lemma_grouped_step(
                 assert(table(w, p, at) == Ok::<Table, opentide_semantics::env::Stop>(after));
                 let before = rows_of(w.env, by_in, rows);
                 assert(all_in_order(after)) by {
-                    assert forall|g: int| 0 <= g < after.len() implies opentide_semantics::value::in_order(
+                    assert forall|g: int|
+                        0 <= g < after.len() implies opentide_semantics::value::in_order(
                         (#[trigger] after[g]).row,
                     ) by {
                         let row = grows[g].row;
@@ -648,10 +653,10 @@ pub(super) proof fn lemma_grouped_step(
                         let there = results::asked(s, k, grouped);
                         assert(opentide_semantics::value::in_order(grows[g].row));
                         assert forall|e: int|
-                            0 <= e < made.out.len() && (#[trigger] made.out[e]).from.means().unsaid
-                                is None implies as_map(grouped).contains_key(
-                            made.out[e].from.means().name,
-                        ) by {
+                            0 <= e < made.out.len() && (
+                            #[trigger] made.out[e]).from.means().unsaid is None implies as_map(
+                            grouped,
+                        ).contains_key(made.out[e].from.means().name) by {
                             assert(named[e].1 == made.out[e].from.means());
                             lemma_from_key(
                                 q,
@@ -665,8 +670,8 @@ pub(super) proof fn lemma_grouped_step(
                             );
                         }
                         assert forall|e: int|
-                            0 <= e < made.out.len() && (#[trigger] made.out[e]).from.means().unsaid
-                                is None implies made.out[e].from.means().other is None by {
+                            0 <= e < made.out.len() && (
+                            #[trigger] made.out[e]).from.means().unsaid is None implies made.out[e].from.means().other is None by {
                             assert(named[e].1 == made.out[e].from.means());
                             lemma_from_key(
                                 q,

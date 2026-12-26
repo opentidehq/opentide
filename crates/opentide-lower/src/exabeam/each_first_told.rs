@@ -43,8 +43,7 @@ pub open spec fn is_parted(rows: Seq<Row>, groups: Seq<Seq<int>>) -> bool {
         0 <= g < h < groups.len() ==> key(each_at(rows[(#[trigger] groups[g])[0]].row)) != key(
             each_at(rows[(#[trigger] groups[h])[0]].row),
         )
-    &&& forall|i: int|
-        0 <= i < rows.len() ==> #[trigger] in_some(groups, i)
+    &&& forall|i: int| 0 <= i < rows.len() ==> #[trigger] in_some(groups, i)
 }
 
 /// Whether one of the groups has this number.
@@ -128,7 +127,9 @@ proof fn lemma_keep_names(
         ) && by.missing == Some(means::Choice::Set(MissingKey::Same)) && by.list
             == means::Choice::Set(ListKey::Whole) && order == means::Choice::Set(
             Seq::<means::OrderKey>::empty(),
-        ) && ties == means::Choice::Set(KeepTies::Pick) && past == means::Choice::Set(PastKeep::Cut),
+        ) && ties == means::Choice::Set(KeepTies::Pick) && past == means::Choice::Set(
+            PastKeep::Cut,
+        ),
 {
     reveal_strlit("node");
     reveal_strlit("input");
@@ -439,7 +440,9 @@ proof fn lemma_one_group(of: Seq<Value>, groups: Seq<Group>, picked: Seq<Seq<int
         assert(picked =~= seq![picked[0]]);
         assert(flat =~= picked[0]);
         assert(is_some_of(picked[0], members, most));
-        assert forall|i: int| 0 <= i < picked[0].len() implies all.contains(#[trigger] picked[0][i]) by {
+        assert forall|i: int| 0 <= i < picked[0].len() implies all.contains(
+            #[trigger] picked[0][i],
+        ) by {
             assert(members.contains(picked[0][i]));
             assert(all[picked[0][i]] == picked[0][i]);
         }
@@ -484,11 +487,12 @@ pub proof fn lemma_picked(
         let before = rows_of(w.env, Seq::empty(), rows);
         assert(may(s, before));
         let per_value = results::picks_second(w.env, "foreach_limit"@);
-        let value = |row: Record| if per_value {
-            each_at(row)
-        } else {
-            Value::Str("all"@)
-        };
+        let value = |row: Record|
+            if per_value {
+                each_at(row)
+            } else {
+                Value::Str("all"@)
+            };
         let values = |row: Record| seq![value(row)];
         assert forall|here: Scope, i: int|
             within(here, at) && 0 <= i < by.terms.len() implies #[trigger] gives(

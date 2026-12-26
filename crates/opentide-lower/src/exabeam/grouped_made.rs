@@ -73,11 +73,9 @@ pub open spec fn set_reads(of: Lower<'_, '_>, set: Term, from: Named) -> bool {
 }
 
 /// What the terms of a `map` give on a row.
-pub open spec fn set_values(
-    w: World,
-    set: Seq<(Seq<char>, means::Term)>,
-    at: Scope,
-) -> spec_fn(Record) -> Seq<Value> {
+pub open spec fn set_values(w: World, set: Seq<(Seq<char>, means::Term)>, at: Scope) -> spec_fn(
+    Record,
+) -> Seq<Value> {
     |row: Record| Seq::new(set.len(), |i: int| term(w, set[i].1, Scope { row, ..at })->Ok_0)
 }
 
@@ -144,7 +142,11 @@ pub(super) proof fn lemma_map_runs(
 )
     requires
         says_plan(node, p),
-        is_node(node, "map"@, seq![("input"@, input), ("set"@, each_pair(set)), ("keep"@, each(keep))]),
+        is_node(
+            node,
+            "map"@,
+            seq![("input"@, input), ("set"@, each_pair(set)), ("keep"@, each(keep))],
+        ),
         lowers(of, how),
         is_read(how, w, at),
         knows(*of.shown, k),
@@ -211,9 +213,11 @@ pub(super) proof fn lemma_map_runs(
         assert(kn.names =~= written) by {
             let list = each(keep)->List_0;
             assert(form::names(each(keep)) == Some(kn.names));
-            assert forall|i: int| 0 <= i < keep.len() implies #[trigger] form::a_name(list[i])
-                is Some by {}
-            assert forall|i: int| 0 <= i < keep.len() implies #[trigger] kn.names[i] == written[i] by {
+            assert forall|i: int| 0 <= i < keep.len() implies #[trigger] form::a_name(
+                list[i],
+            ) is Some by {}
+            assert forall|i: int| 0 <= i < keep.len() implies #[trigger] kn.names[i]
+                == written[i] by {
                 assert(list[i] == formal::Json::Str(keep[i]@));
                 assert(form::a_name(list[i]) is Some);
             }
@@ -236,8 +240,7 @@ pub(super) proof fn lemma_map_runs(
             values(here.row)[i],
         ) by {
             assert(has_want(of, set[i].1));
-            let want = choose|want: spec_fn(Asked) -> Value| #[trigger]
-                is_set(of, set[i].1, want);
+            let want = choose|want: spec_fn(Asked) -> Value| #[trigger] is_set(of, set[i].1, want);
             assert(ps[i].0 == set[i].0@);
             lemma_set_value(of, how, w, at, k, ps[i].1, set[i].1, want, here.row);
         }
@@ -301,7 +304,8 @@ proof fn lemma_set_on(
     super::grouped_runs::lemma_record_map(pairs);
     assert forall|name: Seq<char>| #[trigger] as_map(after).contains_key(name) implies (exists|
         i: int,
-    | 0 <= i < set.len() && (#[trigger] set[i]).0 == name) || (as_map(row).contains_key(name)
+    |
+        0 <= i < set.len() && (#[trigger] set[i]).0 == name) || (as_map(row).contains_key(name)
         && keep.names.contains(name)) by {
         if as_map(pairs).contains_key(name) {
             let i = choose|i: int| 0 <= i < pairs.len() && (#[trigger] pairs[i]).0 == name;
@@ -516,16 +520,21 @@ pub(super) proof fn lemma_projected_row(
         drop.like.len() == 0,
         values.len() == set.len(),
         forall|i: int, want: spec_fn(Asked) -> Value|
-            0 <= i < set.len() && #[trigger] is_set(of, set[i].1, want) ==> one(values[i]) == want(q),
+            0 <= i < set.len() && #[trigger] is_set(of, set[i].1, want) ==> one(values[i]) == want(
+                q,
+            ),
         q.row == grouped,
     ensures
         ({
             let after = set_on(grouped, ps, Some(kn), drop, values);
             &&& is_result_row(q.env, listed_names(out), counted, said, grouped, after)
             &&& forall|p: int, from: Named|
-                base.len() <= p < set.len() && #[trigger] set_reads(of, set[p].1, from)
-                    ==> as_map(after).contains_key(set[p].0@) && one(as_map(after)[set[p].0@])
-                    == value_of(super::given::row_alone(q.env, grouped), from)
+                base.len() <= p < set.len() && #[trigger] set_reads(of, set[p].1, from) ==> as_map(
+                    after,
+                ).contains_key(set[p].0@) && one(as_map(after)[set[p].0@]) == value_of(
+                    super::given::row_alone(q.env, grouped),
+                    from,
+                )
         }),
 {
     let after = set_on(grouped, ps, Some(kn), drop, values);
@@ -639,9 +648,9 @@ pub(super) proof fn lemma_projected_row(
         }
         assert(as_map(after).contains_key(name));
     }
-    assert forall|name: Seq<char>| #[trigger] as_map(after).contains_key(name) implies results::hidden(
-        name,
-    ) || out_named(named, name) || counted.contains(name) by {
+    assert forall|name: Seq<char>| #[trigger]
+        as_map(after).contains_key(name) implies results::hidden(name) || out_named(named, name)
+        || counted.contains(name) by {
         if exists|i: int| 0 <= i < ps.len() && (#[trigger] ps[i]).0 == name {
             let i = choose|i: int| 0 <= i < ps.len() && (#[trigger] ps[i]).0 == name;
             if i < base.len() {
@@ -657,8 +666,8 @@ pub(super) proof fn lemma_projected_row(
             assert(keep[j]@ == name);
             if j < keep0.len() {
                 assert(keep0[j]@ == name);
-                let k = choose|k: int| 0 <= k < out.len() && (#[trigger] keep0[j])@ == (
-                #[trigger] out[k]).name@;
+                let k = choose|k: int|
+                    0 <= k < out.len() && (#[trigger] keep0[j])@ == (#[trigger] out[k]).name@;
                 assert(named[k].0 == name);
             } else {
                 let n = j - keep0.len();
@@ -740,9 +749,9 @@ pub proof fn lemma_carried(
                     unsaid: None,
                     other: None,
                 })
-            ||| by == (Named { name: sort_name(n), holds: from.holds, unsaid: None, other: None }) && set.len()
-                == before.len() + 1 && set.drop_last() == before && set.last().0@ == by.name
-                && is_set(of, set.last().1, read_want(from))
+            ||| by == (Named { name: sort_name(n), holds: from.holds, unsaid: None, other: None })
+                && set.len() == before.len() + 1 && set.drop_last() == before && set.last().0@
+                == by.name && is_set(of, set.last().1, read_want(from))
         },
     ensures
         is_carried(of, listed_names(out), from, n, by, set),

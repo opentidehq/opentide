@@ -161,7 +161,11 @@ pub proof fn lemma_handed_more(
         }
     }
     assert forall|i: int| 0 <= i < more.len() implies (#[trigger] full[set.len() + i]).0@
-        == meaning::before_name(more[i]) && is_set(of, full[set.len() + i].1, want_column(more[i])) by {
+        == meaning::before_name(more[i]) && is_set(
+        of,
+        full[set.len() + i].1,
+        want_column(more[i]),
+    ) by {
         if i < cols.len() {
             assert(full.drop_last()[set.len() + i] == full[set.len() + i]);
         }
@@ -342,7 +346,9 @@ proof fn lemma_names_before(
     ensures
         forall|p: int| 0 <= p < set.len() ==> !results::is_before((#[trigger] set[p]).0@),
 {
-    assert forall|p: int| 0 <= p < set.len() implies !results::is_before((#[trigger] set[p]).0@) by {
+    assert forall|p: int| 0 <= p < set.len() implies !results::is_before(
+        (#[trigger] set[p]).0@,
+    ) by {
         if results::is_before(set[p].0@) {
             lemma_before_is_own(set[p].0@);
             if p < set0.len() {
@@ -354,9 +360,8 @@ proof fn lemma_names_before(
             } else {
                 assert(is_sort_name(set[p].0@, n));
                 let m = choose|m: nat|
-                    m < n && set[p].0@ == seq!['$', 's'] + #[trigger] opentide_semantics::text::decimal(
-                        m,
-                    );
+                    m < n && set[p].0@ == seq!['$', 's']
+                        + #[trigger] opentide_semantics::text::decimal(m);
                 reveal_strlit("$before");
                 assert(set[p].0@.take(7)[1] == 'b');
                 assert(set[p].0@[1] == 's');
@@ -465,8 +470,10 @@ proof fn lemma_made_carried(
     let left = results::selected(k, columns, true);
     assert(results::has_before(after, row, k, left, later)) by {
         assert forall|name: Text| #[trigger]
-            reads_later(later, name) && meaning::last_named(left.shown, meaning::lower(name))
-                is None implies {
+            reads_later(later, name) && meaning::last_named(
+                left.shown,
+                meaning::lower(name),
+            ) is None implies {
             let of = meaning::field_among(k.shown, name);
             results::has(
                 after,
@@ -525,8 +532,8 @@ proof fn lemma_made_carried(
         }
     }
     assert forall|i: int|
-        0 <= i < columns.len() && results::is_made(#[trigger] columns[i]) && names[i] is None
-            implies exists|name: Text| #[trigger]
+        0 <= i < columns.len() && results::is_made(#[trigger] columns[i])
+            && names[i] is None implies exists|name: Text| #[trigger]
         results::hidden(name) && results::has(after, name, values[i]) by {
         assert(!(columns[i].shows is Star));
         assert(values[i] == results::value_shown(q, columns, i));

@@ -546,7 +546,8 @@ proof fn lemma_longest(r: Record) -> (most: nat)
 /// A row lacks some column that no query can name.
 pub proof fn lemma_hidden_absent(r: Record)
     ensures
-        exists|name: Text| #[trigger] results::hidden(name) && results::has(r, name, Value::Missing),
+        exists|name: Text| #[trigger]
+            results::hidden(name) && results::has(r, name, Value::Missing),
 {
     let most = lemma_longest(r);
     let name = seq!['$'] + Seq::new(most + 20, |i: int| 'x');
@@ -704,7 +705,8 @@ proof fn lemma_has_column(r: Record, name: Text)
 {
     if r.last().0 != name {
         lemma_has_column(r.drop_last(), name);
-        let i = choose|i: int| 0 <= i < r.drop_last().len() && (#[trigger] r.drop_last()[i]).0 == name;
+        let i = choose|i: int|
+            0 <= i < r.drop_last().len() && (#[trigger] r.drop_last()[i]).0 == name;
         assert(r[i] == r.drop_last()[i]);
     } else {
         assert(r[r.len() - 1].0 == name);

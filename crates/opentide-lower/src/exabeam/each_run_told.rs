@@ -114,7 +114,8 @@ pub proof fn lemma_marked_plan(
                 ),
             ],
         ),
-        forall|x: means::Term| #[trigger] says_term(term, x) ==> x == means::Term::Param(param_name()),
+        forall|x: means::Term| #[trigger]
+            says_term(term, x) ==> x == means::Term::Param(param_name()),
     ensures
         given(node, how, Seq::empty(), marking(own)),
 {
@@ -160,9 +161,8 @@ pub proof fn lemma_marked_plan(
         lemma_map_tells(w, p, at, values);
         let out = table(w, p, at)->Ok_0;
         let made = rows_of(w.env, Seq::empty(), out);
-        assert forall|i: int| 0 <= i < out.len() implies in_order((#[trigger] out[i]).row) && as_map(
-            out[i].row,
-        ) == as_map(rows[i].row).insert(each_name(), v) by {
+        assert forall|i: int| 0 <= i < out.len() implies in_order((#[trigger] out[i]).row)
+            && as_map(out[i].row) == as_map(rows[i].row).insert(each_name(), v) by {
             assert(in_order(rows[i].row));
             lemma_set_each(rows[i].row, set, drop, v);
             assert(out[i].row == set_on(rows[i].row, set, None, drop, values(rows[i].row)));
@@ -285,11 +285,7 @@ proof fn lemma_beside(e: Env, v: Value, of: Tuple, found: Table)
         all_in_order(found),
     ensures
         all_in_order(beside(of, found)),
-        is_marked(
-            v,
-            rows_of(e, Seq::empty(), beside(of, found)),
-            rows_of(e, Seq::empty(), found),
-        ),
+        is_marked(v, rows_of(e, Seq::empty(), beside(of, found)), rows_of(e, Seq::empty(), found)),
 {
     let out = beside(of, found);
     let made = rows_of(e, Seq::empty(), out);
@@ -298,7 +294,10 @@ proof fn lemma_beside(e: Env, v: Value, of: Tuple, found: Table)
         assert(in_order(found[i].row));
         lemma_merged_alone(v, found[i].row);
     }
-    assert forall|i: int| 0 <= i < made.len() implies results::same_row(#[trigger] made[i], from[i]) by {
+    assert forall|i: int| 0 <= i < made.len() implies results::same_row(
+        #[trigger] made[i],
+        from[i],
+    ) by {
         assert(in_order(found[i].row));
         lemma_merged_alone(v, found[i].row);
         assert(made[i].row == merged(alone(v), found[i].row) && from[i].row == found[i].row);
@@ -525,8 +524,8 @@ pub proof fn lemma_run(
                 Setting { each: Some((field, each_at(row))), ..s },
                 rows_of(w.env, Seq::empty(), found),
             );
-        assert forall|i: int| 0 <= i < rows.len() implies among((#[trigger] rows[i]).row) && rows[i].row
-            == alone(each_at(rows[i].row)) by {
+        assert forall|i: int| 0 <= i < rows.len() implies among((#[trigger] rows[i]).row)
+            && rows[i].row == alone(each_at(rows[i].row)) by {
             assert(listed[i].row == rows[i].row);
             assert(is_listed(listed[i].row));
         }

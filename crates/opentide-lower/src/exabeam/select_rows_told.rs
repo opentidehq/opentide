@@ -121,7 +121,11 @@ pub proof fn lemma_tells_of(
     }
     assert forall|p: int| 0 <= p < out.len() implies {
         &&& out[p].name@ == listed_name(q, columns, #[trigger] src[p])
-        &&& results::name_of(q, columns, src[p]) is Some ==> results::value_shown(q, columns, src[p]) == shown_value(q, out[p], beside[p])
+        &&& results::name_of(q, columns, src[p]) is Some ==> results::value_shown(
+            q,
+            columns,
+            src[p],
+        ) == shown_value(q, out[p], beside[p])
     } by {
         lemma_tells_one(of, k, columns, out, aliased, src, q, p);
     }

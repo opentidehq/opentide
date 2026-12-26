@@ -131,13 +131,12 @@ pub proof fn lemma_group_names(keys: Seq<Named>)
             0 <= j < keys.len() && shows(keys, j) ==> (#[trigger] group_names(keys)[j]).len() >= 2
                 && group_names(keys)[j][0] == '$' && group_names(keys)[j][1] == 'g',
         forall|i: int, j: int|
-            0 <= i < keys.len() && 0 <= j < keys.len() && i != j && shows(keys, i) && shows(
-                keys,
-                j,
-            ) ==> #[trigger] group_names(keys)[i] != #[trigger] group_names(keys)[j],
+            0 <= i < keys.len() && 0 <= j < keys.len() && i != j && shows(keys, i) && shows(keys, j)
+                ==> #[trigger] group_names(keys)[i] != #[trigger] group_names(keys)[j],
         forall|i: int, j: int|
-            0 <= i < keys.len() && 0 <= j < keys.len() && shows(keys, i)
-                ==> #[trigger] group_names(keys)[i] != (#[trigger] keys[j]).name,
+            0 <= i < keys.len() && 0 <= j < keys.len() && shows(keys, i) ==> #[trigger] group_names(
+                keys,
+            )[i] != (#[trigger] keys[j]).name,
 {
     let names = group_names(keys);
     let end = name_end(keys);
@@ -186,8 +185,8 @@ pub proof fn lemma_group_names(keys: Seq<Named>)
         }
     }
     assert forall|i: int, j: int|
-        0 <= i < keys.len() && 0 <= j < keys.len() && shows(keys, i) implies #[trigger] names[i] != (
-    #[trigger] keys[j]).name by {
+        0 <= i < keys.len() && 0 <= j < keys.len() && shows(keys, i) implies #[trigger] names[i]
+        != (#[trigger] keys[j]).name by {
         lemma_decimal(i as nat);
         if has_such_name(keys) {
             lemma_joined_long(keys, keys.len() as int, j);
@@ -401,17 +400,15 @@ pub open spec fn is_any_agg(key: Named, a: means::Aggregate) -> bool {
     &&& is_simple(a)
     &&& a.agg is Any
     &&& a.of is Some
-    &&& forall|w: World, here: Scope| #[trigger]
-        gives(w, a.of->0, here, raw(w.env, key, here.row))
+    &&& forall|w: World, here: Scope| #[trigger] gives(w, a.of->0, here, raw(w.env, key, here.row))
 }
 
 /// Whether an aggregate, as made, is that one.
 pub open spec fn is_any_made(key: Named, made: formal::Json) -> bool {
-    exists|of: Term|
-        #[trigger] dressed(made, aggregate_json(key.name, Agg::Any(of))) && forall|
-            w: World,
-            here: Scope,
-        | #[trigger] worth(w, of, here, raw(w.env, key, here.row))
+    exists|of: Term| #[trigger]
+        dressed(made, aggregate_json(key.name, Agg::Any(of))) && forall|w: World, here: Scope|
+         #[trigger]
+            worth(w, of, here, raw(w.env, key, here.row))
 }
 
 /// An aggregate as made is read as one that picks a value of its key.
@@ -436,11 +433,10 @@ pub proof fn lemma_any_read(key: Named, made: formal::Json, a: means::Aggregate)
     reveal_strlit("via");
     reveal_strlit("written");
     reveal_strlit("any");
-    let of = choose|of: Term|
-        #[trigger] dressed(made, aggregate_json(key.name, Agg::Any(of))) && forall|
-            w: World,
-            here: Scope,
-        | #[trigger] worth(w, of, here, raw(w.env, key, here.row));
+    let of = choose|of: Term| #[trigger]
+        dressed(made, aggregate_json(key.name, Agg::Any(of))) && forall|w: World, here: Scope|
+         #[trigger]
+            worth(w, of, here, raw(w.env, key, here.row));
     let plain = aggregate_json(key.name, Agg::Any(of));
     let members = plain->Object_0;
     lemma_absent(members);
@@ -476,9 +472,7 @@ pub proof fn lemma_any_read(key: Named, made: formal::Json, a: means::Aggregate)
 pub open spec fn any_values(e: opentide_semantics::env::Env, keys: Seq<Named>) -> Seq<
     Option<spec_fn(Record) -> Value>,
 > {
-    shown_places(keys).map_values(
-        |j: int| Some(|row: Record| raw(e, keys[j], row)),
-    )
+    shown_places(keys).map_values(|j: int| Some(|row: Record| raw(e, keys[j], row)))
 }
 
 /// What one of them says of the rows of a group is the value of one of those.
@@ -581,7 +575,10 @@ pub(super) proof fn lemma_all_read(
 {
     let n = counted.len() as int;
     let first = made.take(n);
-    assert forall|k: int| 0 <= k < first.len() implies says_aggregate(aggs[k], #[trigger] first[k]) by {
+    assert forall|k: int| 0 <= k < first.len() implies says_aggregate(
+        aggs[k],
+        #[trigger] first[k],
+    ) by {
         assert(first[k] == made[k]);
     }
     lemma_aggs_read(w, at, q, keys, columns, counted, aggs, first);
@@ -729,17 +726,7 @@ pub(super) proof fn lemma_picked(
                 got[counted.len() + m],
             ));
             assert forall|row: Record| #[trigger] value(row) == raw(s.env, keys[j], row) by {}
-            lemma_any_said(
-                s,
-                k,
-                keys[j],
-                made[n + m],
-                rows,
-                before,
-                group.rows,
-                value,
-                anys[m],
-            );
+            lemma_any_said(s, k, keys[j], made[n + m], rows, before, group.rows, value, anys[m]);
         } else {
             assert(shown[j] == group.values[j]);
         }

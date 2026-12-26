@@ -111,12 +111,7 @@ pub open spec fn has_plans(m: means::Module, named: Seq<(Text, Json)>) -> bool {
 
 /// What a search is asked of where it is the whole query.
 pub open spec fn whole_setting(w: World, query: Text) -> Setting {
-    Setting {
-        env: w.env,
-        query,
-        events: rows_of(w.env, Seq::empty(), events_read(w)),
-        each: None,
-    }
+    Setting { env: w.env, query, events: rows_of(w.env, Seq::empty(), events_read(w)), each: None }
 }
 
 /// Whether a world is one that a module of the lowering is read in, and looked at. What a
@@ -145,7 +140,15 @@ pub open spec fn place_of(e: Env, by: Seq<Named>, row: Record) -> Seq<Value> {
 
 /// A row, of which nothing else is asked.
 pub open spec fn row_alone(e: Env, row: Record) -> Asked {
-    Asked { env: e, query: Seq::empty(), row, each: None, shown: Seq::empty(), closed: false, before: None }
+    Asked {
+        env: e,
+        query: Seq::empty(),
+        row,
+        each: None,
+        shown: Seq::empty(),
+        closed: false,
+        before: None,
+    }
 }
 
 /// The rows of a table, each with what these columns sort it by.
@@ -228,7 +231,13 @@ pub open spec fn known_by(
     sorted: Option<Seq<Option<bool>>>,
     called: Option<Text>,
 ) -> Known {
-    Known { shown: names_of(shown.names@), closed: shown.closed, before: super::column::before_of(shown.before), sorted, called }
+    Known {
+        shown: names_of(shown.names@),
+        closed: shown.closed,
+        before: super::column::before_of(shown.before),
+        sorted,
+        called,
+    }
 }
 
 // ---- What a step of the lowering needs of a plan
@@ -333,7 +342,14 @@ pub proof fn lemma_given_dressed(r: Json, node: Json, how: How, by: Seq<Named>, 
         given(r, how, by, may),
 {
     assert forall|p: means::Plan, w: World, at: Scope|
-        says_plan(r, p) && is_read(how, w, at) implies #[trigger] gives_so(p, how, w, at, by, may) by {
+        says_plan(r, p) && is_read(how, w, at) implies #[trigger] gives_so(
+        p,
+        how,
+        w,
+        at,
+        by,
+        may,
+    ) by {
         lemma_dressed_plan(r, node, p);
     }
 }
@@ -702,7 +718,9 @@ pub proof fn lemma_given_asked(
         into,
         both,
     ) by {
-        let members = of.says().insert(1, ("inputs"@, listed)).push(("rows"@, BoxRows::Any.formal()));
+        let members = of.says().insert(1, ("inputs"@, listed)).push(
+            ("rows"@, BoxRows::Any.formal()),
+        );
         assert(members + Seq::<(Text, Json)>::empty() =~= members);
         lemma_box_says(of, listed, BoxRows::Any.formal(), None, node, p);
         lemma_inputs_said(of, listed, BoxRows::Any.formal(), node);
@@ -782,7 +800,8 @@ pub proof fn lemma_same_names(a: Asked, b: Asked, columns: Seq<Selected>)
             results::shown_names(a, columns, n) == results::shown_names(b, columns, n),
 {
     assert forall|name: Text| #[trigger] field_of(a, name) == field_of(b, name) by {}
-    assert forall|name: Text| #[trigger] results::is_there(a, name) == results::is_there(b, name) by {
+    assert forall|name: Text| #[trigger]
+        results::is_there(a, name) == results::is_there(b, name) by {
         assert(field_of(a, name) == field_of(b, name));
     }
     assert forall|i: int| 0 <= i < columns.len() implies #[trigger] results::name_of(a, columns, i)
@@ -802,9 +821,12 @@ pub proof fn lemma_same_names(a: Asked, b: Asked, columns: Seq<Selected>)
         assert(columns.map_values(|column: Selected| results::read_by(a, column))
             =~= columns.map_values(|column: Selected| results::read_by(b, column)));
     }
-    assert forall|i: int, j: int|
-        0 <= i < j < columns.len() implies #[trigger] results::name_twice(a, columns, i, j)
-        == results::name_twice(b, columns, i, j) && results::field_at(a, columns[i])
+    assert forall|i: int, j: int| 0 <= i < j < columns.len() implies #[trigger] results::name_twice(
+        a,
+        columns,
+        i,
+        j,
+    ) == results::name_twice(b, columns, i, j) && results::field_at(a, columns[i])
         == results::field_at(b, columns[i]) && results::field_at(a, columns[j])
         == results::field_at(b, columns[j]) by {
         lemma_same_name(a, b, columns, i);

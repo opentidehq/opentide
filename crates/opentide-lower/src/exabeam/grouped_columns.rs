@@ -168,11 +168,9 @@ pub open spec fn is_made_agg(
 /// Whether each column that is no function of rows reads one of the keys.
 pub open spec fn all_keys(q: Asked, keys: Seq<Named>, columns: Seq<Selected>) -> bool {
     forall|c: int|
-        0 <= c < columns.len() && !((#[trigger] columns[c]).shows is Aggregate) ==> (columns[c].shows
-            is Field || !(columns[c].shows is Star) && columns[c].alias is Some) && results::is_among(
-            keys,
-            results::read_by(q, columns[c]),
-        )
+        0 <= c < columns.len() && !((#[trigger] columns[c]).shows is Aggregate) ==> (
+        columns[c].shows is Field || !(columns[c].shows is Star) && columns[c].alias is Some)
+            && results::is_among(keys, results::read_by(q, columns[c]))
 }
 
 /// Whether a column of the result of the group is the `c`th, the first of its name,
@@ -229,14 +227,7 @@ pub open spec fn is_listed(
     out: Seq<(Seq<char>, Named)>,
 ) -> bool {
     &&& forall|e: int|
-        0 <= e < out.len() ==> has_source(
-            q,
-            keys,
-            columns,
-            n,
-            (#[trigger] out[e]).0,
-            out[e].1,
-        )
+        0 <= e < out.len() ==> has_source(q, keys, columns, n, (#[trigger] out[e]).0, out[e].1)
     &&& forall|c: int|
         0 <= c < n && !((#[trigger] columns[c]).shows is Aggregate) ==> exists|e: int|
             0 <= e < out.len() && lower((#[trigger] out[e]).0) == lower(made_name(q, columns, c))
@@ -295,7 +286,8 @@ pub proof fn lemma_listed_new(
                 assert(is_from(q, keys, columns, c, more[e].0, more[e].1));
             } else {
                 assert forall|other: int|
-                    0 <= other < n && !((#[trigger] columns[other]).shows is Aggregate) implies lower(
+                    0 <= other < n && !((
+                    #[trigger] columns[other]).shows is Aggregate) implies lower(
                     made_name(q, columns, other),
                 ) != lower(name) by {
                     let e2 = choose|e2: int|
