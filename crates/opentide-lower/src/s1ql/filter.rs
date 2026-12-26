@@ -59,12 +59,14 @@ proof fn lemma_fits_element(
     let more = meaning::with(q, name, v);
     let there = at.element(n, name, v);
     assert(asked_of(more.elements, there.elements)) by {
-        assert forall|k: Seq<char>| #[trigger] more.elements.contains_key(k) <==> there.elements.contains_key(k) && !hidden(k) by {
+        assert forall|k: Seq<char>| #[trigger]
+            more.elements.contains_key(k) <==> there.elements.contains_key(k) && !hidden(k) by {
             if k != name {
                 assert(q.elements.contains_key(k) <==> here.elements.contains_key(k) && !hidden(k));
             }
         }
-        assert forall|k: Seq<char>| #[trigger] more.elements.contains_key(k) implies more.elements[k] == there.elements[k] by {
+        assert forall|k: Seq<char>| #[trigger]
+            more.elements.contains_key(k) implies more.elements[k] == there.elements[k] by {
             if k != name {
                 assert(q.elements.contains_key(k));
             }
@@ -73,7 +75,14 @@ proof fn lemma_fits_element(
 }
 
 /// The first elements, as the function makes each.
-proof fn lemma_made_of_each(q: Asked, all: Seq<Value>, name: Seq<char>, asked: Part, f: spec_fn(Value) -> Value, first: nat)
+proof fn lemma_made_of_each(
+    q: Asked,
+    all: Seq<Value>,
+    name: Seq<char>,
+    asked: Part,
+    f: spec_fn(Value) -> Value,
+    first: nat,
+)
     requires
         first <= all.len(),
         forall|e: Value| #[trigger] f(e) == meaning::value(meaning::with(q, name, e), asked),
@@ -100,18 +109,31 @@ proof fn lemma_made_of_each(q: Asked, all: Seq<Value>, name: Seq<char>, asked: P
     if first > 0 {
         let last = (first - 1) as nat;
         lemma_made_of_each(q, all, name, asked, f, last);
-        assert(all.take(first as int).map_values(f) =~= all.take(last as int).map_values(f).push(f(all[last as int])));
+        assert(all.take(first as int).map_values(f) =~= all.take(last as int).map_values(f).push(
+            f(all[last as int]),
+        ));
         assert(f(all[first - 1]) == meaning::value(meaning::with(q, name, all[first - 1]), asked));
     }
 }
 
 /// The first elements, as the condition holds for each.
-proof fn lemma_said_of_each(q: Asked, all: Seq<Value>, name: Seq<char>, asked: Part, hold: spec_fn(Value) -> bool, first: nat)
+proof fn lemma_said_of_each(
+    q: Asked,
+    all: Seq<Value>,
+    name: Seq<char>,
+    asked: Part,
+    hold: spec_fn(Value) -> bool,
+    first: nat,
+)
     requires
         first <= all.len(),
-        forall|e: Value| #[trigger] hold(e) == meaning::holds(meaning::with(q, name, e), asked, false),
+        forall|e: Value| #[trigger]
+            hold(e) == meaning::holds(meaning::with(q, name, e), asked, false),
     ensures
-        meaning::said_of_each(q, asked, name, all, first) =~= Seq::new(first, |i: int| Value::Bool(hold(all[i]))),
+        meaning::said_of_each(q, asked, name, all, first) =~= Seq::new(
+            first,
+            |i: int| Value::Bool(hold(all[i])),
+        ),
     decreases first,
 {
     hide(meaning::computed);
@@ -133,8 +155,15 @@ proof fn lemma_said_of_each(q: Asked, all: Seq<Value>, name: Seq<char>, asked: P
     if first > 0 {
         let last = (first - 1) as nat;
         lemma_said_of_each(q, all, name, asked, hold, last);
-        assert(Seq::new(first, |i: int| Value::Bool(hold(all[i]))) =~= Seq::new(last, |i: int| Value::Bool(hold(all[i]))).push(Value::Bool(hold(all[last as int]))));
-        assert(hold(all[first - 1]) == meaning::holds(meaning::with(q, name, all[first - 1]), asked, false));
+        assert(Seq::new(first, |i: int| Value::Bool(hold(all[i]))) =~= Seq::new(
+            last,
+            |i: int| Value::Bool(hold(all[i])),
+        ).push(Value::Bool(hold(all[last as int]))));
+        assert(hold(all[first - 1]) == meaning::holds(
+            meaning::with(q, name, all[first - 1]),
+            asked,
+            false,
+        ));
     }
 }
 
@@ -143,7 +172,13 @@ proof fn lemma_over(q: Asked, of: Part)
     requires
         of.says matches Says::Over(_, _, n, _) && !hidden(n@),
     ensures
-        of.says matches Says::Over(d, l, n, a) && meaning::made(q, of) == meaning::over_all(q, *a, n@, d, meaning::value(q, *l)),
+        of.says matches Says::Over(d, l, n, a) && meaning::made(q, of) == meaning::over_all(
+            q,
+            *a,
+            n@,
+            d,
+            meaning::value(q, *l),
+        ),
 {
     hide(meaning::computed);
     hide(meaning::kind_of);
@@ -194,9 +229,16 @@ proof fn lemma_each(q: Asked, v: Value, name: Seq<char>, asked: Part, f: spec_fn
 
 /// What is said of some element, of every one, and what is kept of them, is what
 /// `meaning` asks of them.
-proof fn lemma_answered(q: Asked, v: Value, name: Seq<char>, asked: Part, hold: spec_fn(Value) -> bool)
+proof fn lemma_answered(
+    q: Asked,
+    v: Value,
+    name: Seq<char>,
+    asked: Part,
+    hold: spec_fn(Value) -> bool,
+)
     requires
-        forall|e: Value| #[trigger] hold(e) == meaning::holds(meaning::with(q, name, e), asked, false),
+        forall|e: Value| #[trigger]
+            hold(e) == meaning::holds(meaning::with(q, name, e), asked, false),
     ensures
         meaning::over_all(q, asked, name, Over::All, v) == Value::Bool(answered(true, v, hold)),
         meaning::over_all(q, asked, name, Over::Any, v) == Value::Bool(answered(false, v, hold)),
@@ -223,7 +265,9 @@ proof fn lemma_answered(q: Asked, v: Value, name: Seq<char>, asked: Part, hold: 
     let told = Seq::new(all.len(), |i: int| Value::Bool(hold(all[i])));
     let said = meaning::said_of_each(q, asked, name, all, all.len());
     assert(said == told);
-    assert forall|i: int| 0 <= i < all.len() implies #[trigger] told[i] == Value::Bool(hold(all[i])) by {}
+    assert forall|i: int| 0 <= i < all.len() implies #[trigger] told[i] == Value::Bool(
+        hold(all[i]),
+    ) by {}
     if answered(true, v, hold) {
         assert(!said.contains(Value::Bool(false)));
     } else if !(v is Missing) {

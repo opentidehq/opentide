@@ -243,7 +243,13 @@ pub proof fn lemma_gives_throughout(
         throughout(w, r, here, v(q)),
         numbered(w, r, here, v(q)),
 {
-    assert forall|s: Scope| s.row == here.row && same_named(here.elements, s.elements) implies #[trigger] worth(w, r, s, v(q)) by {
+    assert forall|s: Scope|
+        s.row == here.row && same_named(here.elements, s.elements) implies #[trigger] worth(
+        w,
+        r,
+        s,
+        v(q),
+    ) by {
         lemma_same_named(q.elements, here.elements, s.elements);
         assert(lower.fits(q, w, s));
     }

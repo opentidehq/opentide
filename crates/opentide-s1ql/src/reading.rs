@@ -399,6 +399,7 @@ fn chain(of: &ast::Expr) -> Vec<ast::Expr> {
 }
 
 /// A part that so many levels of the module may still be made of.
+// unproved(library): it reads a `rowan` tree or the catalogue
 pub(crate) fn part(of: &ast::Expr, levels: u32, cx: &mut Cx) -> Part {
     let of = strip(of.clone());
     let at = spanned(of.syntax());
@@ -411,6 +412,7 @@ pub(crate) fn part(of: &ast::Expr, levels: u32, cx: &mut Cx) -> Part {
 }
 
 /// Whether an expression is an `and`, an `or` or a `not`.
+// unproved(library): it reads a `rowan` tree or the catalogue
 fn is_connective(of: &ast::Expr) -> bool {
     match of {
         ast::Expr::AndExpr(_) | ast::Expr::OrExpr(_) => true,
@@ -422,6 +424,7 @@ fn is_connective(of: &ast::Expr) -> bool {
 }
 
 /// `None` where the tree has not what the form has.
+// unproved(library): it reads a `rowan` tree or the catalogue
 fn says(of: &ast::Expr, at: ByteSpan, levels: u32, cx: &mut Cx, filter: bool) -> Option<Says> {
     // What is around a part, in levels of the module; a part that has none left is
     // deep.
@@ -536,6 +539,7 @@ fn is_predicate(of: &ast::Expr) -> bool {
 }
 
 /// `a + b - c`, `a * b / c`, from the left.
+// unproved(library): it reads a `rowan` tree or the catalogue
 fn math(of: &ast::Expr, at: ByteSpan, levels: u32, cx: &mut Cx) -> Option<Says> {
     let parts: Vec<ast::Expr> = match of {
         ast::Expr::AddExpr(add) => add.exprs().collect(),
@@ -612,6 +616,7 @@ fn compared(of: &ast::Comparison) -> u32 {
     }
 }
 
+// unproved(library): it reads a `rowan` tree or the catalogue
 fn compare(
     of: &ast::Comparison,
     at: ByteSpan,
@@ -683,6 +688,7 @@ fn compare(
 
 /// The left side of a comparison: in a hunt a shortcut is its fields, and the field of an
 /// `in` is converted for as the event's own.
+// unproved(library): it reads a `rowan` tree or the catalogue
 fn compared_side(
     lhs: &ast::Expr,
     rhs: &ast::Operand,
@@ -825,6 +831,7 @@ pub(crate) const fn around(of: Function) -> u32 {
     }
 }
 
+// unproved(library): it reads a `rowan` tree or the catalogue
 fn call(of: &ast::Call, at: ByteSpan, levels: u32, cx: &mut Cx) -> Option<Says> {
     let token = of.name()?;
     let written = token.text();
@@ -851,6 +858,7 @@ fn call(of: &ast::Call, at: ByteSpan, levels: u32, cx: &mut Cx) -> Option<Says> 
 }
 
 /// A call of a function: what it is called on is its first argument.
+// unproved(library): it reads a `rowan` tree or the catalogue
 fn called(
     name: String,
     at: ByteSpan,
@@ -878,6 +886,7 @@ fn called(
 }
 
 /// `receiver.name(…)`, or without arguments a path into the value.
+// unproved(library): it reads a `rowan` tree or the catalogue
 fn method(of: &ast::MethodCall, at: ByteSpan, levels: u32, cx: &mut Cx) -> Option<Says> {
     let (receiver, name) = (of.receiver()?, of.name()?);
     let written = name.text().trim_start_matches('.');
@@ -915,6 +924,7 @@ fn method(of: &ast::MethodCall, at: ByteSpan, levels: u32, cx: &mut Cx) -> Optio
     })
 }
 
+// unproved(library): it reads a `rowan` tree or the catalogue
 fn field_says(of: &ast::Field, at: ByteSpan, levels: u32, cx: &Cx) -> Says {
     field_name(of).map_or(Says::Refused, |name| cx.name(name, at, levels))
 }

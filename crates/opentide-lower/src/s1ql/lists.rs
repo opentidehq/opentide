@@ -82,7 +82,13 @@ pub open spec fn gave(w: World, r: Option<Term>, at: Scope, v: Option<Value>) ->
 
 /// Whether the list that the elements of `intersect` are looked for in is at hand
 /// where each element is read too.
-pub open spec fn lasting(w: World, f: Function, terms: Seq<Term>, here: Scope, vs: Seq<Value>) -> bool {
+pub open spec fn lasting(
+    w: World,
+    f: Function,
+    terms: Seq<Term>,
+    here: Scope,
+    vs: Seq<Value>,
+) -> bool {
     f is Intersect && terms.len() == 2 ==> throughout(w, terms[1], here, vs[1])
 }
 
@@ -215,14 +221,21 @@ proof fn lemma_hidden_added(of: Map<Seq<char>, Value>, name: Seq<char>, v: Value
 /// An element at its place is what has its name.
 proof fn lemma_element_named(w: World, written: Term, named: Term, at: Scope, v: Value)
     requires
-        forall|t: means::Term| #[trigger] says_term(named.formal(), t) ==> says_term(written.formal(), t),
-        forall|t: means::Term| #[trigger] says_term(written.formal(), t) ==> t == means::Term::Element("$element"@),
+        forall|t: means::Term| #[trigger]
+            says_term(named.formal(), t) ==> says_term(written.formal(), t),
+        forall|t: means::Term| #[trigger]
+            says_term(written.formal(), t) ==> t == means::Term::Element("$element"@),
         at.elements.contains_key("$element"@),
         at.elements["$element"@] == v,
     ensures
         worth(w, named, at, v),
 {
-    assert forall|t: means::Term| #[trigger] says_term(named.formal(), t) implies gives(w, t, at, v) by {
+    assert forall|t: means::Term| #[trigger] says_term(named.formal(), t) implies gives(
+        w,
+        t,
+        at,
+        v,
+    ) by {
         assert(says_term(written.formal(), t));
         lemma_plain_gives(w, t, at, v);
     }
@@ -249,21 +262,31 @@ proof fn lemma_intersected(
         is_filtered(r, of, "$element"@, is_in),
         worth(w, of, at, u),
         throughout(w, set, at, v),
-        forall|t: means::Term| #[trigger] says_term(named.formal(), t) ==> says_term(written.formal(), t),
-        forall|t: means::Term| #[trigger] says_term(written.formal(), t) ==> t == means::Term::Element("$element"@),
+        forall|t: means::Term| #[trigger]
+            says_term(named.formal(), t) ==> says_term(written.formal(), t),
+        forall|t: means::Term| #[trigger]
+            says_term(written.formal(), t) ==> t == means::Term::Element("$element"@),
         forall|w: World, here: Scope, x: Value, these: Value|
             #![trigger worth(w, named, here, x), worth(w, set, here, these)]
             worth(w, named, here, x) && worth(w, set, here, these) ==> true_when(
                 w,
                 is_in,
                 here,
-                one_meets(w.env, w.module.tokenizers, means::Op::Eq, Case::Exact, x, listed(one(these))),
+                one_meets(
+                    w.env,
+                    w.module.tokenizers,
+                    means::Op::Eq,
+                    Case::Exact,
+                    x,
+                    listed(one(these)),
+                ),
             ),
     ensures
         worth(w, r, at, meaning::in_both(q, u, v)),
 {
     let hold = |x: Value| meaning::meets_one(q, means::Op::Eq, Case::Exact, x, listed(one(v)));
-    assert forall|i: int, here: Scope| 0 <= i < listed(u).len() && alike(here, at) implies true_when(
+    assert forall|i: int, here: Scope|
+        0 <= i < listed(u).len() && alike(here, at) implies true_when(
         w,
         is_in,
         #[trigger] here.element(i as nat, "$element"@, listed(u)[i]),
@@ -277,8 +300,12 @@ proof fn lemma_intersected(
         lemma_element_named(w, written, named, there_, e);
     }
     lemma_chosen_worth(w, r, of, "$element"@, is_in, at, u, hold);
-    assert(Seq::new(listed(u).len(), |i: int| Value::Bool(hold(listed(u)[i])))
-        =~= listed(u).map_values(|x: Value| Value::Bool(meaning::meets_one(q, means::Op::Eq, Case::Exact, x, listed(one(v))))));
+    assert(Seq::new(listed(u).len(), |i: int| Value::Bool(hold(listed(u)[i]))) =~= listed(
+        u,
+    ).map_values(
+        |x: Value|
+            Value::Bool(meaning::meets_one(q, means::Op::Eq, Case::Exact, x, listed(one(v)))),
+    ));
 }
 
 /// The same of every event, the list and the second one being read there.
@@ -297,15 +324,24 @@ proof fn lemma_intersection(
         is_filtered(r, of, "$element"@, is_in),
         of.formal() == list.formal(),
         set.formal() == others.formal(),
-        forall|t: means::Term| #[trigger] says_term(named.formal(), t) ==> says_term(written.formal(), t),
-        forall|t: means::Term| #[trigger] says_term(written.formal(), t) ==> t == means::Term::Element("$element"@),
+        forall|t: means::Term| #[trigger]
+            says_term(named.formal(), t) ==> says_term(written.formal(), t),
+        forall|t: means::Term| #[trigger]
+            says_term(written.formal(), t) ==> t == means::Term::Element("$element"@),
         forall|w: World, here: Scope, x: Value, these: Value|
             #![trigger worth(w, named, here, x), worth(w, set, here, these)]
             worth(w, named, here, x) && worth(w, set, here, these) ==> true_when(
                 w,
                 is_in,
                 here,
-                one_meets(w.env, w.module.tokenizers, means::Op::Eq, Case::Exact, x, listed(one(these))),
+                one_meets(
+                    w.env,
+                    w.module.tokenizers,
+                    means::Op::Eq,
+                    Case::Exact,
+                    x,
+                    listed(one(these)),
+                ),
             ),
     ensures
         forall|q: Asked, w: World, here: Scope, u: Value, v: Value|
@@ -315,11 +351,21 @@ proof fn lemma_intersection(
 {
     assert forall|q: Asked, w: World, here: Scope, u: Value, v: Value|
         #![trigger lower.fits(q, w, here), worth(w, list, here, u), throughout(w, others, here, v)]
-        lower.fits(q, w, here) && worth(w, list, here, u) && throughout(w, others, here, v)
-        implies worth(w, r, here, meaning::in_both(q, u, v)) by {
+        lower.fits(q, w, here) && worth(w, list, here, u) && throughout(
+            w,
+            others,
+            here,
+            v,
+        ) implies worth(w, r, here, meaning::in_both(q, u, v)) by {
         assert(worth(w, of, here, u));
         assert(throughout(w, set, here, v)) by {
-            assert forall|s: Scope| s.row == here.row && same_named(here.elements, s.elements) implies #[trigger] worth(w, set, s, v) by {
+            assert forall|s: Scope|
+                s.row == here.row && same_named(here.elements, s.elements) implies #[trigger] worth(
+                w,
+                set,
+                s,
+                v,
+            ) by {
                 assert(worth(w, others, s, v));
             }
         }
@@ -344,11 +390,19 @@ proof fn lemma_worth_alike(w: World, of: Term, a: Scope, b: Scope, v: Value)
     ensures
         worth(w, of, b, v),
 {
-    assert forall|x: means::Term| #[trigger] says_term(of.formal(), x) implies gives(w, x, b, v) by {
+    assert forall|x: means::Term| #[trigger] says_term(of.formal(), x) implies gives(
+        w,
+        x,
+        b,
+        v,
+    ) by {
         assert(gives(w, x, a, v));
         reveal(gives);
-        assert forall|here: Scope| #[trigger] alike(here, b) implies (value_of_term(w, x, here)
-            matches Ok(u) && u == v) by {
+        assert forall|here: Scope| #[trigger] alike(here, b) implies (value_of_term(
+            w,
+            x,
+            here,
+        ) matches Ok(u) && u == v) by {
             assert(alike(here, a));
         }
     }
@@ -394,7 +448,12 @@ spec fn real_quotient() -> means::Function {
 }
 
 /// The call of it, as it is written, is read as it.
-proof fn lemma_quotient_made(first: formal::Json, r: formal::Json, args: formal::Json, x: means::Term)
+proof fn lemma_quotient_made(
+    first: formal::Json,
+    r: formal::Json,
+    args: formal::Json,
+    x: means::Term,
+)
     requires
         first == call_json("divide"@, args),
         put_in(first, "result"@, formal::Json::Str("real"@), r),
@@ -570,7 +629,16 @@ proof fn lemma_open_no_match(why: Unknown, c: means::Choice<NoMatch>)
 /// A `capture` gives the same where its two open options are taken alike.
 proof fn lemma_capture_core(e: Env, f: means::Function, g: means::Function, values: Seq<Value>)
     requires
-        f matches means::Function::Capture { pattern, flags, dialect, case, group, no_match, all, max },
+        f matches means::Function::Capture {
+            pattern,
+            flags,
+            dialect,
+            case,
+            group,
+            no_match,
+            all,
+            max,
+        },
         g == (means::Function::Capture {
             pattern: f->Capture_pattern,
             flags: f->Capture_flags,
@@ -601,7 +669,9 @@ pub open spec fn filtered(v: Value, hold: spec_fn(Value) -> bool) -> Value {
     if v is Missing {
         Value::Missing
     } else {
-        Value::List(chosen(listed(v), Seq::new(listed(v).len(), |i: int| Value::Bool(hold(listed(v)[i])))))
+        Value::List(
+            chosen(listed(v), Seq::new(listed(v).len(), |i: int| Value::Bool(hold(listed(v)[i])))),
+        )
     }
 }
 
@@ -620,8 +690,10 @@ proof fn lemma_keeps(
                 Value::Bool(hold(listed(v)[i])),
             ),
     ensures
-        call(e, means::Function::ListFilter { name, condition }, seq![v], false, inner)
-            == Ok::<Value, Stop>(filtered(v, hold)),
+        call(e, means::Function::ListFilter { name, condition }, seq![v], false, inner) == Ok::<
+            Value,
+            Stop,
+        >(filtered(v, hold)),
 {
     reveal(call);
     reveal(opentide_semantics::function::function);
@@ -629,7 +701,9 @@ proof fn lemma_keeps(
     let g = |i: int| inner(i, listed(v)[i]);
     lemma_each(listed(v).len(), g);
     if let Ok(of) = each_fate(listed(v).len(), g) {
-        assert forall|i: int| 0 <= i < of.len() implies of[i] == Value::Bool(hold(listed(v)[i])) by {
+        assert forall|i: int| 0 <= i < of.len() implies of[i] == Value::Bool(
+            hold(listed(v)[i]),
+        ) by {
             assert(g(i) == Ok::<Value, Stop>(of[i]));
         }
         assert(of =~= Seq::new(listed(v).len(), |i: int| Value::Bool(hold(listed(v)[i]))));
@@ -661,7 +735,12 @@ pub proof fn lemma_chosen_worth(
         worth(w, r, at, filtered(v, hold)),
 {
     let kept = filtered(v, hold);
-    assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies gives(w, x, at, kept) by {
+    assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies gives(
+        w,
+        x,
+        at,
+        kept,
+    ) by {
         let (g, xs) = (x->Call_0, x->Call_1);
         let p = g->condition;
         lemma_arguments_give(w, seq![of], xs, at, seq![v]);
@@ -791,10 +870,10 @@ fn among_these(c: char, of: &[char]) -> bool {
 fn splits_as_written(of: &str) -> bool {
     let letters = characters(of);
     // The characters that have a meaning in a regular expression.
-    let signs = characters(".*+?()[]{}|^$\\");
+    let signs = characters("\\.*+?()[]{}|^$");
     proof! {
-        reveal_strlit(".*+?()[]{}|^$\\");
-        assert(signs@ == ".*+?()[]{}|^$\\"@);
+        reveal_strlit("\\.*+?()[]{}|^$");
+        assert(signs@ == "\\.*+?()[]{}|^$"@);
     }
     if letters.is_empty() {
         return false;
@@ -804,13 +883,13 @@ fn splits_as_written(of: &str) -> bool {
         invariant
             i <= letters@.len(),
             letters@ == of@,
-            signs@ == ".*+?()[]{}|^$\\"@,
-            forall|k: int| 0 <= k < i ==> !(".*+?()[]{}|^$\\"@.contains(#[trigger] of@[k])),
+            signs@ == "\\.*+?()[]{}|^$"@,
+            forall|k: int| 0 <= k < i ==> !("\\.*+?()[]{}|^$"@.contains(#[trigger] of@[k])),
         decreases letters@.len() - i,
     ))]
     while i < letters.len() {
         if among_these(letters[i], signs.as_slice()) {
-            proof! { assert(".*+?()[]{}|^$\\"@.contains(of@[i as int])); }
+            proof! { assert("\\.*+?()[]{}|^$"@.contains(of@[i as int])); }
             return false;
         }
         i += 1;
@@ -1895,6 +1974,18 @@ impl Lower<'_, '_> {
             Function::Slice => self.slice(args, terms, at),
             Function::Split(exact) => self.split(exact, args, terms, at),
             _ => None,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::has_letters;
+
+    #[test]
+    fn a_letter_is_of_any_alphabet() {
+        for (text, has) in [("", false), (", 0-9_", false), ("1a", true), ("é", true)] {
+            assert_eq!(has_letters(text), has, "{text}");
         }
     }
 }

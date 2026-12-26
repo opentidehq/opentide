@@ -1,10 +1,10 @@
 ---
 source: crates/opentide-lower/tests/languages/../common/mod.rs
 ---
-33 queries: 11 with neither, 12 with a box, 12 with an open value
+33 queries: 11 with neither, 12 with a box, 13 with an open value
      5  open powerquery:fold
+     4  open powerquery:null-in-text
      3  open powerquery:case-mapping
-     3  open powerquery:null-in-text
      2  box datasource (closed)
      2  box lookup (unsupported)
      2  open powerquery:length-unit

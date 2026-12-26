@@ -838,7 +838,8 @@ pub open spec fn over_numbers(e: Env, f: Function, v: Value) -> Value {
 /// is not one of them. A module says it where both are counted from the start, or where
 /// only the first is given.
 pub open spec fn sliced(e: Env, args: Seq<Part>, v: Value) -> Option<Value> {
-    let of = |count: Seq<Value>, from: int| core(e, means::Function::Slice, seq![v, Value::Int(from)] + count);
+    let of = |count: Seq<Value>, from: int|
+        core(e, means::Function::Slice, seq![v, Value::Int(from)] + count);
     if args.len() == 2 {
         match written_int(args[1]) {
             Some(from) => Some(of(Seq::empty(), from)),
@@ -872,11 +873,20 @@ pub open spec fn sliced(e: Env, args: Seq<Part>, v: Value) -> Option<Value> {
 pub open spec fn groups(pattern: Text, class: bool) -> nat
     decreases pattern.len(),
 {
-    let at = |i: int| if i < pattern.len() { pattern[i] } else { ' ' };
+    let at = |i: int|
+        if i < pattern.len() {
+            pattern[i]
+        } else {
+            ' '
+        };
     if pattern.len() == 0 {
         0
     } else if pattern[0] == '\\' {
-        if pattern.len() == 1 { 0 } else { groups(pattern.skip(2), class) }
+        if pattern.len() == 1 {
+            0
+        } else {
+            groups(pattern.skip(2), class)
+        }
     } else if pattern[0] == '[' {
         groups(pattern.skip(1), true)
     } else if pattern[0] == ']' {
@@ -940,11 +950,11 @@ pub open spec fn all_matches(q: Asked, exact: bool, args: Seq<Part>, v: Value) -
 
 /// Whether a text splits as it is written: with no sign of a regular expression.
 pub open spec fn plain_between(of: Text) -> bool {
-    of.len() > 0 && forall|i: int|
-        0 <= i < of.len() ==> !(".*+?()[]{}|^$\\"@.contains(#[trigger] of[i]))
+    let signs = "\\.*+?()[]{}|^$"@;
+    of.len() > 0 && forall|i: int| 0 <= i < of.len() ==> !signs.contains(#[trigger] of[i])
 }
 
-/// Whether a text has the letters a to z.
+/// Whether a text has a letter, of any alphabet.
 pub uninterp spec fn has_letters(of: Text) -> bool;
 
 /// "split at a delimiter with no character of a regular expression; else a box": one
@@ -985,7 +995,8 @@ pub open spec fn in_both(q: Asked, a: Value, b: Value) -> Value {
             chosen(
                 listed(a),
                 listed(a).map_values(
-                    |x: Value| Value::Bool(meets_one(q, means::Op::Eq, Case::Exact, x, listed(one(b)))),
+                    |x: Value|
+                        Value::Bool(meets_one(q, means::Op::Eq, Case::Exact, x, listed(one(b)))),
                 ),
             ),
         )
@@ -1010,8 +1021,9 @@ pub open spec fn of_array(q: Asked, f: Function, args: Seq<Part>, vs: Seq<Value>
         },
         // "The list of its literal values, none of them null; else a box."
         Function::List => if forall|i: int|
-            0 <= i < args.len() ==> ((#[trigger] args[i]).says matches Says::Literal(of)
-                && written(of) is Some && !(of is Null)) {
+            0 <= i < args.len() ==> ((#[trigger] args[i]).says matches Says::Literal(of) && written(
+                of,
+            ) is Some && !(of is Null)) {
             Some(core(e, means::Function::List, vs))
         } else {
             None
@@ -1019,8 +1031,10 @@ pub open spec fn of_array(q: Asked, f: Function, args: Seq<Part>, vs: Seq<Value>
         Function::Size => of(means::Function::Size, 1),
         Function::Distinct => of(means::Function::ListDistinct, 1),
         Function::Sorted => of(means::Function::ListSort, 1),
-        Function::ListSum | Function::ListMean | Function::ListMin | Function::ListMax => if args.len()
-            == 1 {
+        Function::ListSum
+        | Function::ListMean
+        | Function::ListMin
+        | Function::ListMax => if args.len() == 1 {
             Some(over_numbers(e, f, vs[0]))
         } else {
             None
@@ -1044,7 +1058,10 @@ pub open spec fn of_array(q: Asked, f: Function, args: Seq<Part>, vs: Seq<Value>
         Function::Slice => sliced(e, args, vs[0]),
         Function::Matches(exact) => all_matches(q, exact, args, vs[0]),
         Function::Split(exact) => parted(q, exact, args, vs[0]),
-        Function::FromJson => of(means::Function::ParseJson { on_fail: means::Choice::Set(OnFail::Missing) }, 1),
+        Function::FromJson => of(
+            means::Function::ParseJson { on_fail: means::Choice::Set(OnFail::Missing) },
+            1,
+        ),
         Function::ToJson => of(means::Function::ToJson, 1),
         _ => None,
     }

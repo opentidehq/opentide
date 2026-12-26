@@ -1517,7 +1517,14 @@ pub(super) proof fn lemma_core(e: Env, f: means::Function, g: means::Function, v
 }
 
 /// A call of terms with values is worth what its function gives.
-pub(super) proof fn lemma_comes(w: World, r: Term, args: Seq<Term>, at: Scope, values: Seq<Value>, v: Value)
+pub(super) proof fn lemma_comes(
+    w: World,
+    r: Term,
+    args: Seq<Term>,
+    at: Scope,
+    values: Seq<Value>,
+    v: Value,
+)
     requires
         args.len() == values.len(),
         forall|i: int| 0 <= i < args.len() ==> worth(w, #[trigger] args[i], at, values[i]),
@@ -2037,14 +2044,7 @@ proof fn lemma_in_value(
             w,
             r,
             at,
-            one_meets(
-                w.env,
-                w.module.tokenizers,
-                asked(op),
-                Case::Exact,
-                v,
-                listed(one(networks)),
-            ),
+            one_meets(w.env, w.module.tokenizers, asked(op), Case::Exact, v, listed(one(networks))),
         ),
 {
     hide(compare);
@@ -2144,14 +2144,7 @@ proof fn lemma_same_exists(
 
 /// A test that is false of nothing holds when an element of the value meets one of the
 /// others.
-proof fn lemma_met(
-    e: Env,
-    own: Map<Text, Text>,
-    t: means::Test,
-    op: Op,
-    v: Value,
-    vals: Seq<Value>,
-)
+proof fn lemma_met(e: Env, own: Map<Text, Text>, t: means::Test, op: Op, v: Value, vals: Seq<Value>)
     requires
         read_as(t, op, Truth::False),
     ensures

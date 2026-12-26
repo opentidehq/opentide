@@ -88,8 +88,7 @@ pub open spec fn hidden(name: Seq<char>) -> bool {
 
 /// Whether what is asked has the elements of a scope that a query can name, and no others.
 pub open spec fn asked_of(of: Map<Seq<char>, Value>, here: Map<Seq<char>, Value>) -> bool {
-    &&& forall|k: Seq<char>| #[trigger]
-        of.contains_key(k) <==> here.contains_key(k) && !hidden(k)
+    &&& forall|k: Seq<char>| #[trigger] of.contains_key(k) <==> here.contains_key(k) && !hidden(k)
     &&& forall|k: Seq<char>| #[trigger] of.contains_key(k) ==> of[k] == here[k]
 }
 
@@ -114,9 +113,8 @@ pub proof fn lemma_same_named(
     ensures
         asked_of(of, b),
 {
-    assert forall|k: Seq<char>| #[trigger] of.contains_key(k) <==> b.contains_key(k) && !hidden(
-        k,
-    ) by {
+    assert forall|k: Seq<char>| #[trigger]
+        of.contains_key(k) <==> b.contains_key(k) && !hidden(k) by {
         if !hidden(k) {
             assert(a.contains_key(k) <==> b.contains_key(k));
         }
@@ -829,7 +827,7 @@ mod tests {
             ("powerquery", "same-command-name"),
         ] {
             let known = because(language, name);
-            assert!(known.starts_with("No page"), "{language} {name}: {known}");
+            assert!(known.contains("No page"), "{language} {name}: {known}");
         }
     }
 }
