@@ -518,7 +518,8 @@ pub fn run(args: &ScopeArgs) -> Result<bool> {
     let packages = packages(&metadata, &root)?;
     let crate_problems = check_crates(&pin, &packages);
     let sources = read_sources(&root, &packages, &pin)?;
-    let report = check_modules(&pin.modules.baseline, &sources);
+    // It parses each file that is in no list.
+    let report = crate::asked::deep(|| check_modules(&pin.modules.baseline, &sources))?;
     let unsafe_problems =
         crate::unsafe_gate::check(&crate::unsafe_gate::read_all(&root, &packages)?);
     for problem in crate_problems

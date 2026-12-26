@@ -546,16 +546,21 @@ pub struct Outcome {
 }
 
 /// Reads the functions of the workspace, or with `--base` of the files that changed, and says
-/// where they are. On a thread of its own: more than one step here reads syntax, and a main thread
-/// has 1 MB of stack on Windows.
+/// where they are.
 pub fn run(root: &Path, packages: &[Package], pin: &Pin, options: Options<'_>) -> Result<Outcome> {
+    deep(|| ask(root, packages, pin, options))?
+}
+
+/// `work` on a thread with room for the syntax crate: a main thread has 1 MB of stack on Windows.
+pub fn deep<T: Send>(work: impl FnOnce() -> T + Send) -> Result<T> {
     std::thread::scope(|scope| {
-        std::thread::Builder::new()
+        let running = std::thread::Builder::new()
             .stack_size(STACK)
-            .spawn_scoped(scope, || ask(root, packages, pin, options))
-            .context("start a thread")?
+            .spawn_scoped(scope, work)
+            .context("start a thread")?;
+        Ok(running
             .join()
-            .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+            .unwrap_or_else(|panic| std::panic::resume_unwind(panic)))
     })
 }
 
