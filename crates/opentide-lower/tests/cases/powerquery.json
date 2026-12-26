@@ -8585,5 +8585,580 @@
       }
     ],
     "quiet": true
+  },
+  {
+    "name": "column-of-a-let-alone-searches-message",
+    "query": "| let x = src.process.name | filter x | columns message",
+    "covers": [
+      "command::filter"
+    ],
+    "says": "documented",
+    "source": "https://github.com/Sentinel-One/ai-siem/blob/f2bad1ab5a88544c4861f7a5da0fc3d11249cf1a/plugins/s1-secops-skills/skills/powerquery/references/pitfalls.md (\"read as a text search, not as a truthiness test\")",
+    "events": [
+      {
+        "fields": {
+          "src.process.name": "sh"
+        }
+      },
+      {
+        "fields": {
+          "src.process.name": "sh",
+          "message": "an X here"
+        }
+      }
+    ],
+    "rows": [
+      {
+        "message": "an X here"
+      }
+    ]
+  },
+  {
+    "name": "column-of-a-group-alone-searches-message",
+    "query": "| group n = count() by message | filter mimikatz",
+    "covers": [
+      "command::filter",
+      "command::group"
+    ],
+    "says": "documented",
+    "source": "https://github.com/Sentinel-One/ai-siem/blob/f2bad1ab5a88544c4861f7a5da0fc3d11249cf1a/plugins/s1-secops-skills/skills/powerquery/references/pitfalls.md",
+    "events": [
+      {
+        "fields": {
+          "message": "ran mimikatz"
+        }
+      },
+      {
+        "fields": {
+          "message": "ran sh"
+        }
+      }
+    ],
+    "rows": [
+      {
+        "message": "ran mimikatz",
+        "n": 1
+      }
+    ]
+  },
+  {
+    "name": "subquery-on-a-column-of-a-let-matches-nothing",
+    "query": "| let p = src.process.name | filter p in (| columns p = src.process.name) | columns p",
+    "covers": [
+      "command::filter"
+    ],
+    "says": "documented",
+    "source": "https://github.com/Sentinel-One/ai-siem/blob/f2bad1ab5a88544c4861f7a5da0fc3d11249cf1a/plugins/s1-secops-skills/skills/powerquery/references/pitfalls.md (\"on a field created by let it matches nothing\")",
+    "events": [
+      {
+        "fields": {
+          "src.process.name": "sh"
+        }
+      }
+    ],
+    "rows": []
+  },
+  {
+    "name": "subquery-of-times",
+    "query": "timestamp in (event.type = 'x' | columns timestamp)",
+    "covers": [
+      "command::columns"
+    ],
+    "says": "hand",
+    "source": "A time is found among the times that the query gives.",
+    "events": [
+      {
+        "fields": {
+          "event.type": "x"
+        }
+      },
+      {
+        "fields": {
+          "event.type": "y"
+        }
+      }
+    ],
+    "ids": [
+      "a"
+    ]
+  },
+  {
+    "name": "subquery-of-times-under-a-key",
+    "query": "timestamp in (event.type = 'x' | group count() by timestamp)",
+    "covers": [
+      "command::group"
+    ],
+    "says": "hand",
+    "source": "A time is found among the times that the query gives.",
+    "events": [
+      {
+        "fields": {
+          "event.type": "x"
+        }
+      },
+      {
+        "fields": {
+          "event.type": "y"
+        }
+      }
+    ],
+    "ids": [
+      "a"
+    ]
+  },
+  {
+    "name": "length-of-one-of-two-lists",
+    "query": "| let a = x ? array(1, 2, 3) : array(4) | columns n = len(a), m = len(x ? array('ab') : null)",
+    "covers": [
+      "array::len",
+      "operator::ternary"
+    ],
+    "says": "hand",
+    "source": "len of an array counts its elements, whichever of the two it is.",
+    "events": [
+      {
+        "fields": {
+          "x": true
+        }
+      }
+    ],
+    "rows": [
+      {
+        "n": 3,
+        "m": 1
+      }
+    ]
+  },
+  {
+    "name": "split-with-a-count-drops-the-rest",
+    "query": "| let a = message.split(' ', 2) | columns a",
+    "covers": [
+      "array::split"
+    ],
+    "says": "documented",
+    "source": "https://app.scalyr.com/help/power-queries#arrayfx ('three blind mice'.split(' ', 2) gives [\"three\", \"blind\"])",
+    "events": [
+      {
+        "fields": {
+          "message": "three blind mice"
+        }
+      }
+    ],
+    "rows": [
+      {
+        "a": [
+          "three",
+          "blind"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "bool-of-nan",
+    "query": "| let n = number('x') | let a = bool(n) | columns a",
+    "covers": [
+      "scalar::bool"
+    ],
+    "says": "documented",
+    "source": "https://app.scalyr.com/help/power-queries#functions (\"Numbers, strings, and NaN convert to true\")",
+    "events": [
+      {
+        "fields": {}
+      }
+    ],
+    "rows": [
+      {
+        "a": true
+      }
+    ]
+  },
+  {
+    "name": "aggregates-of-a-condition-on-two-fields",
+    "query": "| group c = sum(src.process.name = tgt.process.name ? 1 : 0), a = avg(src.process.name = tgt.process.name ? 4 : 2), m = max(src.process.name = tgt.process.name ? 7 : 5)",
+    "covers": [
+      "aggregate::sum",
+      "aggregate::avg",
+      "aggregate::max",
+      "operator::ternary"
+    ],
+    "says": "hand",
+    "source": "One of the two events meets the condition.",
+    "events": [
+      {
+        "fields": {
+          "src.process.name": "a",
+          "tgt.process.name": "a"
+        }
+      },
+      {
+        "fields": {
+          "src.process.name": "a",
+          "tgt.process.name": "b"
+        }
+      }
+    ],
+    "rows": [
+      {
+        "c": 1,
+        "a": 3.0,
+        "m": 7
+      }
+    ]
+  },
+  {
+    "name": "sort-by-a-condition-on-two-fields",
+    "query": "| sort -(src.process.name = tgt.process.name ? 'b' : v) | limit 1 | columns v",
+    "covers": [
+      "command::sort"
+    ],
+    "says": "hand",
+    "source": "'b' stands after 'a'.",
+    "events": [
+      {
+        "fields": {
+          "src.process.name": "a",
+          "tgt.process.name": "c",
+          "v": "a"
+        }
+      },
+      {
+        "fields": {
+          "src.process.name": "a",
+          "tgt.process.name": "a",
+          "v": "z"
+        }
+      }
+    ],
+    "rows": [
+      {
+        "v": "z"
+      }
+    ]
+  },
+  {
+    "name": "the-total-of-a-condition-on-two-fields",
+    "query": "| let n = overall_sum(src.process.name = tgt.process.name ? 1 : 0) | columns n | limit 1",
+    "covers": [
+      "window::overall_sum"
+    ],
+    "says": "hand",
+    "source": "One of the two events meets the condition.",
+    "events": [
+      {
+        "fields": {
+          "src.process.name": "a",
+          "tgt.process.name": "a"
+        }
+      },
+      {
+        "fields": {
+          "src.process.name": "a",
+          "tgt.process.name": "b"
+        }
+      }
+    ],
+    "rows": [
+      {
+        "n": 1
+      }
+    ]
+  },
+  {
+    "name": "array-match-of-no-array-is-null",
+    "query": "| columns x = a.match_any(func(x) -> x > 1), y = a.match_all(func(x) -> x > 1)",
+    "covers": [
+      "array::match_any",
+      "array::match_all"
+    ],
+    "says": "hand",
+    "source": "One candidate of the open value.",
+    "events": [
+      {
+        "fields": {}
+      }
+    ],
+    "environment": {
+      "open": {
+        "powerquery:no-array": 0
+      }
+    },
+    "rows": [
+      {}
+    ]
+  },
+  {
+    "name": "array-match-of-no-array-is-false",
+    "query": "| columns x = a.match_any(func(x) -> x > 1), y = a.match_all(func(x) -> x > 1)",
+    "covers": [
+      "array::match_any",
+      "array::match_all"
+    ],
+    "says": "hand",
+    "source": "The other candidate of the open value.",
+    "events": [
+      {
+        "fields": {}
+      }
+    ],
+    "environment": {
+      "open": {
+        "powerquery:no-array": 1
+      }
+    },
+    "rows": [
+      {
+        "x": false,
+        "y": false
+      }
+    ]
+  },
+  {
+    "name": "array-match-of-no-element",
+    "query": "| let a = array(1).filter(func(x) -> x > 1) | columns x = a.match_any(func(x) -> x > 1), y = a.match_all(func(x) -> x > 1)",
+    "covers": [
+      "array::match_any",
+      "array::match_all"
+    ],
+    "says": "documented",
+    "source": "https://app.scalyr.com/help/power-queries#arrayfx (\"If array is empty, returns true\", and false of match_any)",
+    "events": [
+      {
+        "fields": {}
+      }
+    ],
+    "rows": [
+      {
+        "x": false,
+        "y": true
+      }
+    ]
+  },
+  {
+    "name": "array-match-of-no-array-as-a-condition",
+    "query": "| filter !a.match_all(func(x) -> x > 1) | columns v",
+    "covers": [
+      "array::match_all"
+    ],
+    "says": "hand",
+    "source": "Null and false both fail a filter.",
+    "events": [
+      {
+        "fields": {
+          "v": 1
+        }
+      }
+    ],
+    "rows": [
+      {
+        "v": 1
+      }
+    ]
+  },
+  {
+    "name": "a-total-of-a-running-sum",
+    "query": "| sort w | let m = overall_max(running_sum(w)), r = running_sum(w) | columns w, r, m",
+    "covers": [
+      "window::overall_max",
+      "window::running_sum"
+    ],
+    "says": "hand",
+    "source": "The sums so far are 1, 3 and 6.",
+    "events": [
+      {
+        "fields": {
+          "w": 2
+        }
+      },
+      {
+        "fields": {
+          "w": 1
+        }
+      },
+      {
+        "fields": {
+          "w": 3
+        }
+      }
+    ],
+    "rows": [
+      {
+        "w": 1,
+        "r": 1,
+        "m": 6
+      },
+      {
+        "w": 2,
+        "r": 3,
+        "m": 6
+      },
+      {
+        "w": 3,
+        "r": 6,
+        "m": 6
+      }
+    ]
+  },
+  {
+    "name": "percentile-shorthands",
+    "query": "| group a = p90(v), b = p95(v)",
+    "covers": [
+      "aggregate::p90",
+      "aggregate::p95"
+    ],
+    "says": "hand",
+    "source": "The nearest rank of 20 values: the 18th and the 19th.",
+    "events": [
+      {
+        "fields": {
+          "v": 1
+        }
+      },
+      {
+        "fields": {
+          "v": 2
+        }
+      },
+      {
+        "fields": {
+          "v": 3
+        }
+      },
+      {
+        "fields": {
+          "v": 4
+        }
+      },
+      {
+        "fields": {
+          "v": 5
+        }
+      },
+      {
+        "fields": {
+          "v": 6
+        }
+      },
+      {
+        "fields": {
+          "v": 7
+        }
+      },
+      {
+        "fields": {
+          "v": 8
+        }
+      },
+      {
+        "fields": {
+          "v": 9
+        }
+      },
+      {
+        "fields": {
+          "v": 10
+        }
+      },
+      {
+        "fields": {
+          "v": 11
+        }
+      },
+      {
+        "fields": {
+          "v": 12
+        }
+      },
+      {
+        "fields": {
+          "v": 13
+        }
+      },
+      {
+        "fields": {
+          "v": 14
+        }
+      },
+      {
+        "fields": {
+          "v": 15
+        }
+      },
+      {
+        "fields": {
+          "v": 16
+        }
+      },
+      {
+        "fields": {
+          "v": 17
+        }
+      },
+      {
+        "fields": {
+          "v": 18
+        }
+      },
+      {
+        "fields": {
+          "v": 19
+        }
+      },
+      {
+        "fields": {
+          "v": 20
+        }
+      }
+    ],
+    "environment": {
+      "open": {
+        "powerquery:percentile-method": 0
+      }
+    },
+    "rows": [
+      {
+        "a": 18,
+        "b": 19
+      }
+    ]
+  },
+  {
+    "name": "the-greatest-and-least-of-an-array",
+    "query": "| let a = array(1, 3, 2) | columns hi = array_max(a), lo = array_min(a)",
+    "covers": [
+      "array::array_max",
+      "array::array_min"
+    ],
+    "says": "documented",
+    "source": "https://app.scalyr.com/help/power-queries#arrayfx",
+    "events": [
+      {
+        "fields": {}
+      }
+    ],
+    "rows": [
+      {
+        "hi": 3,
+        "lo": 1
+      }
+    ]
+  },
+  {
+    "name": "let-keeps-a-time-as-one",
+    "query": "| let t = timestamp | filter t = timestamp | columns same = t - timestamp",
+    "covers": [
+      "command::let"
+    ],
+    "says": "hand",
+    "source": "A copy of the event's time is that time.",
+    "events": [
+      {
+        "fields": {}
+      }
+    ],
+    "rows": [
+      {
+        "same": 0
+      }
+    ]
   }
 ]

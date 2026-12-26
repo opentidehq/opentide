@@ -12,6 +12,7 @@ source: crates/opentide-lower/tests/languages/../common/mod.rs
      2  open powerquery:number-against-text
      2  open powerquery:placeholder
      2  open powerquery:same-command-name
+     1  box array_map (closed)
      1  box array_map (unsupported)
      1  box command (closed)
      1  box compare (unsupported)
