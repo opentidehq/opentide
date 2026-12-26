@@ -597,3 +597,80 @@ fn an_eql_box_shows_all_that_is_asked() {
         assert!(module.contains(written), "{query}: {module}");
     }
 }
+
+/// Elasticsearch drops what else such a step asks, asks for minus zero, or goes by how a
+/// step is written: no module says so, so each is a box and never another answer.
+#[test]
+fn an_eql_part_no_module_says_is_a_box() {
+    let either = "(a == 1 or b == 2)";
+    let mut boxes = Vec::new();
+    for condition in [
+        format!("{either} == true"),
+        format!("{either} != false"),
+        format!("true == {either}"),
+        format!("not ({either} == false)"),
+        format!("(not {either}) == false"),
+        "(a == 1 and b == 2) == false".to_owned(),
+        "not ((a == 1 and b == 2) == true)".to_owned(),
+        format!("{either} and (a == 1 or n == 4)"),
+        format!("1 < 2 and {either}"),
+        format!("{either} and true"),
+    ] {
+        let query = format!("sequence [any where {condition}] [b where true]");
+        boxes.push((query, "sequence"));
+    }
+    for sample in [
+        "sample by ?event.category [a where true] [any where true]",
+        "sample by ?k [any where k == 1] [any where true]",
+        "sample by ?n [any where true] by ?j [any where true] by ?k",
+    ] {
+        boxes.push((sample.to_owned(), "sample"));
+    }
+    for (query, name) in boxes {
+        let lowered = lower("eql", &query);
+        assert_eq!(lowered.gave_up, None, "{query}");
+        let module = lowered.module.write();
+        let boxed = format!(r#""box":"{name}""#);
+        assert!(module.contains(&boxed), "{query}: {module}");
+    }
+    // Nobody says what type the field has.
+    let module = lower("eql", "any where string(s) < null").module.write();
+    assert!(module.contains(r#""box":"<""#), "{module}");
+}
+
+/// Of a `double` that a negative number takes a factor of, Elasticsearch asks for
+/// minus zero, and of one that divides, the wrong side: those are boxes.
+#[test]
+fn an_eql_factor_of_a_double_is_a_box_where_no_module_says_it() {
+    let context = opentide_lower::eql::Context {
+        indices: &["logs-*"],
+        ..Default::default()
+    };
+    for (condition, boxed) in [
+        ("event.risk_score * -1 == 0", true),
+        ("event.risk_score / -3 != 0", true),
+        ("-event.risk_score * 49 < 0", true),
+        ("2 / event.risk_score < 4", true),
+        ("event.risk_score * (48 + 1) == 1", true),
+        ("event.risk_score * 49 == 0", false),
+        ("event.risk_score * -1 == 1", false),
+        ("event.risk_score * 0 == 1", false),
+        ("event.risk_score * 1.0 == 1", false),
+        ("event.risk_score * 49 == 1.0", false),
+        ("string(message) < null", false),
+    ] {
+        let query = format!("any where {condition}");
+        let lowered = opentide_lower::eql::lower(&query, context).unwrap_or_else(|e| panic!("{e}"));
+        let module = lowered.module.write();
+        assert_eq!(module.contains(r#""box""#), boxed, "{query}: {module}");
+    }
+}
+
+/// Two samples that are not lowered are two questions.
+#[test]
+fn an_eql_sample_in_a_box_shows_its_text() {
+    let query = "sample [any where a == 1] by ?n [any where true] by ?j";
+    let module = lower("eql", query).module.write();
+    assert!(module.contains(r#""box":"sample""#), "{module}");
+    assert!(module.contains(query), "{module}");
+}

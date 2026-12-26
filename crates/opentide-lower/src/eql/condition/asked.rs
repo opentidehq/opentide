@@ -252,6 +252,10 @@ impl Lower<'_> {
             // Elasticsearch works out what reads no field before it does this.
             return Some(Over::Unsaid);
         };
+        // It asks for minus zero there, which no module tells from zero.
+        if *n == 0 && (k < 0 || matches!(of.says, Says::Signed { .. })) {
+            return Some(Over::Unsaid);
+        }
         let sign = if k < 0 { mirrored(sign) } else { sign };
         let to = if calc == Calc::Multiply {
             real(*n) / real(k)
@@ -321,7 +325,7 @@ impl Lower<'_> {
         }
         let left = self.moved(Left::One(of));
         if let Left::One(one) = left
-            && let Some(field) = self.asked_field(one)
+            && let Some(field) = self.asked_field(one, Ty::Text)
         {
             if !is_field(of) {
                 self.unasked(of);
@@ -330,7 +334,9 @@ impl Lower<'_> {
             let has = Predicate::present(self.value(field).term);
             return self.answered(has, true);
         }
-        if self.fails_with_null(left) {
+        // Of `string(f)` it goes by the type of `f`.
+        let open = matches!(left, Left::One(one) if self.asked_field(one, Ty::Unknown).is_some());
+        if open || self.fails_with_null(left) {
             return self.not_followed(of, null, sign);
         }
         self.unasked(of);
@@ -340,15 +346,15 @@ impl Lower<'_> {
     }
 
     /// The field that the index is asked about, where an expression is one: also
-    /// `+f`, and `string(f)` of a text field.
+    /// `+f`, and `string(f)` of a field of one type.
     // unproved(pending #5241)
-    fn asked_field<'e>(&self, node: &'e Expr) -> Option<&'e Expr> {
+    fn asked_field<'e>(&self, node: &'e Expr, texts: Ty) -> Option<&'e Expr> {
         match &node.says {
             Says::Field { .. } | Says::Unnamed(_) => Some(node),
-            Says::Signed { minus: false, of } => self.asked_field(of),
+            Says::Signed { minus: false, of } => self.asked_field(of, texts),
             Says::Call { name, args, .. } if name == "string" => match args.as_slice() {
-                [only] => self.asked_field(only).filter(
-                    |f| matches!(&f.says, Says::Field { name, .. } if self.ty(name) == Ty::Text),
+                [only] => self.asked_field(only, texts).filter(
+                    |f| matches!(&f.says, Says::Field { name, .. } if self.ty(name) == texts),
                 ),
                 _ => None,
             },
@@ -362,7 +368,7 @@ impl Lower<'_> {
     fn moved<'e>(&self, left: Left<'e>) -> Left<'e> {
         match left {
             Left::One(node) => match &node.says {
-                Says::Signed { of, .. } if self.asked_field(node).is_none() => {
+                Says::Signed { of, .. } if self.asked_field(node, Ty::Text).is_none() => {
                     self.moved(Left::One(of))
                 }
                 Says::Math(first, rest) => self.moved(Left::Run(first, rest)),

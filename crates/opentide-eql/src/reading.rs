@@ -8,11 +8,17 @@
 //! Verus: pending #5241
 
 use opentide_core::ByteSpan;
+use rowan::WalkEvent;
 use vstd::prelude::*;
 
 use crate::Catalog;
 use crate::parser;
 use crate::syntax::{SyntaxKind as K, SyntaxNode};
+
+/// How many parts a part may stand in, so that a reader of the tree may recurse on a small
+/// stack: Elasticsearch takes more. A condition with one in more is [`Says::Other`] as a
+/// whole.
+pub const DEEPEST: usize = 128;
 
 /// A query and its pipes.
 #[verus_verify]
@@ -88,6 +94,8 @@ pub struct Sequence {
 #[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Sample {
+    /// The text of the whole sample, without its pipes.
+    pub text: String,
     /// The keys every step has.
     pub by: Vec<Key>,
     /// The steps.
@@ -129,7 +137,7 @@ pub struct Term {
 pub struct Key {
     /// Where the query writes it, with its parentheses.
     pub at: ByteSpan,
-    /// The field it is; `None` for anything else, also a field in parentheses.
+    /// The field it is, also in parentheses; `None` for anything else.
     pub field: Option<FieldName>,
     /// Its text.
     pub text: String,
@@ -253,7 +261,8 @@ pub enum Says {
         /// What is between the brackets.
         of: Option<Box<Events>>,
     },
-    /// What no variant has, by its text: a string literal or a form Elasticsearch refuses.
+    /// What no variant has, by its text: a string literal or a form Elasticsearch refuses,
+    /// and a whole condition that nests deeper than [`DEEPEST`].
     Other(String),
 }
 
@@ -494,6 +503,41 @@ fn bare(node: &SyntaxNode) -> SyntaxNode {
     node
 }
 
+/// Whether a part stands in more than [`DEEPEST`] others. The parentheses around a part
+/// are no level, and a chain of one connective is one.
+// unproved(pending #5241)
+fn is_deep(node: &SyntaxNode) -> bool {
+    // The kinds of the parts around, without parentheses, and whether each is a level.
+    let mut around: Vec<(K, bool)> = Vec::new();
+    let mut levels = 0;
+    for event in node.preorder() {
+        match event {
+            WalkEvent::Enter(part) => {
+                let kind = part.kind();
+                let above = around.last().map(|(kind, _)| *kind);
+                let (kind, level) = match (kind, above) {
+                    (K::PARENTHESIZED_EXPRESSION, above) => (above.unwrap_or(kind), false),
+                    (K::AND_EXPRESSION | K::OR_EXPRESSION, Some(above)) if above == kind => {
+                        (kind, false)
+                    }
+                    _ => (kind, true),
+                };
+                levels += usize::from(level);
+                around.push((kind, level));
+                if levels > DEEPEST {
+                    return true;
+                }
+            }
+            WalkEvent::Leave(_) => {
+                if let Some((_, true)) = around.pop() {
+                    levels -= 1;
+                }
+            }
+        }
+    }
+    false
+}
+
 /// The first node of a kind in a node.
 // unproved(pending #5241)
 fn child(node: &SyntaxNode, kind: K) -> Option<SyntaxNode> {
@@ -534,7 +578,7 @@ impl Reader<'_> {
         Events {
             at: span(node),
             category,
-            condition: parts.next().map(|n| self.expr(&n)),
+            condition: parts.next().map(|n| self.whole(&n)),
         }
     }
 
@@ -562,6 +606,7 @@ impl Reader<'_> {
     // unproved(pending #5241)
     fn sample(&self, node: &SyntaxNode) -> Sample {
         Sample {
+            text: self.text(node).to_owned(),
             by: self.keys(node),
             terms: node
                 .children()
@@ -608,14 +653,15 @@ impl Reader<'_> {
         };
         keys.children()
             .map(|key| {
-                let named = (key.kind() == K::FIELD)
-                    .then(|| field(&key, self.source))
+                let of = bare(&key);
+                let named = (of.kind() == K::FIELD)
+                    .then(|| field(&of, self.source))
                     .flatten();
                 Key {
                     at: span(&key),
                     field: named.map(|(name, optional)| FieldName { name, optional }),
                     text: self.text(&key).to_owned(),
-                    of: self.expr(&key),
+                    of: self.whole(&key),
                 }
             })
             .collect()
@@ -634,10 +680,23 @@ impl Reader<'_> {
                 .skip(1)
                 .map(|n| Arg {
                     text: self.text(&n).to_owned(),
-                    of: self.expr(&n),
+                    of: self.whole(&n),
                 })
                 .collect(),
         }
+    }
+
+    /// A condition, a key or an argument; its text alone where it nests too deep.
+    // unproved(pending #5241)
+    fn whole(&self, node: &SyntaxNode) -> Expr {
+        let node = bare(node);
+        if is_deep(&node) {
+            return Expr {
+                at: span(&node),
+                says: Says::Other(self.text(&node).to_owned()),
+            };
+        }
+        self.expr(&node)
     }
 
     // unproved(pending #5241)
@@ -1012,6 +1071,32 @@ mod tests {
     }
 
     #[test]
+    fn a_condition_that_nests_too_deep_is_its_text() {
+        let nested = |open: &str, leaf: &str, close: &str, levels: usize| {
+            let (open, close) = (open.repeat(levels), close.repeat(levels));
+            condition(&format!("{open}{leaf}{close}"))
+        };
+        // The number is a level too.
+        let fits = nested("-(", "1", ")", DEEPEST - 1);
+        assert!(matches!(fits.says, Says::Signed { .. }));
+        let deep = nested("-(", "1", ")", DEEPEST);
+        let text = format!("{}1{}", "-(".repeat(DEEPEST), ")".repeat(DEEPEST));
+        assert_eq!(deep, at(10, 10 + text.len(), Says::Other(text)));
+        // Neither parentheses nor a longer chain nest.
+        assert_eq!(nested("(", "a", ")", 300).says, named(0, 0, "a").says);
+        let Says::And(parts) = nested("a and (", "b", ")", 300).says else {
+            panic!("no chain")
+        };
+        assert_eq!(parts.len(), 301);
+        assert!(matches!(
+            says(&["-(-(a))"; 300].join(" + ")),
+            Says::Math(..)
+        ));
+        let mixed = nested("a and (b or (", "c", "))", DEEPEST / 2);
+        assert!(matches!(mixed.says, Says::Other(_)));
+    }
+
+    #[test]
     fn what_elasticsearch_refuses_is_kept_as_text() {
         assert_eq!(condition("'a'"), at(10, 13, Says::Other("'a'".to_owned())));
     }
@@ -1079,7 +1164,10 @@ mod tests {
         assert_eq!(sequence.within, Some(five));
         let in_parentheses = Key {
             at: ByteSpan::new(50, 53),
-            field: None,
+            field: Some(FieldName {
+                name: "b".to_owned(),
+                optional: false,
+            }),
             text: "(b)".to_owned(),
             of: named(51, 52, "b"),
         };
@@ -1125,6 +1213,7 @@ mod tests {
             optional: true,
         };
         assert_eq!(sample.by[0].field, Some(optional));
+        assert_eq!(sample.text, "sample by ?a [any where true] by b");
         assert_eq!(sample.terms.len(), 1);
         assert_eq!(sample.terms[0].at, ByteSpan::new(13, 34));
         assert_eq!(sample.terms[0].by[0].text, "b");

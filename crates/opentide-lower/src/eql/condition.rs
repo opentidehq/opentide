@@ -753,8 +753,9 @@ impl<'q> Lower<'q> {
             }
             if only {
                 self.s.leave_out(left.at, "nothing is equal to `null`");
-                // `in` is neither true nor false of `null` alone, and `not in` too.
-                return if how == How::In {
+                // `in` is neither true nor false of `null` alone, and `not in` too, and so
+                // is each of what reads no field.
+                return if how == How::In || !reads_a_field(left) {
                     Cond::none()
                 } else {
                     Self::turned(Cond::sure(Predicate::literal(Truth::False)), negate)

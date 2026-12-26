@@ -109,3 +109,39 @@ fn a_query_that_is_not_modelled_is_a_box() {
     let module = lower(kept, Context::default()).unwrap().module.write();
     assert!(!module.contains(r#""box""#), "{module}");
 }
+
+/// Elasticsearch takes a condition that nests deep, and a host may have a small stack.
+#[test]
+fn a_deep_query_lowers_on_a_small_stack() {
+    let deep = || {
+        for (start, open, leaf, close, end) in [
+            ("any where ", "not (", "a == 1", ")", ""),
+            ("any where ", "-(", "a", ")", " == 1"),
+            ("any where ", "length(", "a", ")", " == 1"),
+            ("any where ", "(", "a == 1", ") == true", ""),
+            ("any where ", "a in (", "1", ")", ""),
+            ("any where ", "a == 1 or (b == 1 and (", "c == 1", "))", ""),
+            ("any where ", "(1 + ", "a", ") * 2", " == 1"),
+            ("any where ", "child of [any where ", "a == 1", "]", ""),
+            (
+                "sample by k [any where true] [any where ",
+                "not (",
+                "a == 1",
+                ")",
+                "]",
+            ),
+        ] {
+            for levels in [60, 120, 130, 250] {
+                let (open, close) = (open.repeat(levels), close.repeat(levels));
+                let query = format!("{start}{open}{leaf}{close}{end}");
+                let lowered = lower(&query, Context::default()).unwrap();
+                assert_eq!(
+                    lowered.gave_up, None,
+                    "{levels} levels of {start}{leaf}{end}"
+                );
+            }
+        }
+    };
+    let small = std::thread::Builder::new().stack_size(1 << 20);
+    small.spawn(deep).unwrap().join().unwrap();
+}

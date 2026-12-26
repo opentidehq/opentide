@@ -484,10 +484,12 @@ impl Work<'_, '_> {
     }
 
     /// A sample that is not lowered: one whose steps read keys that are alike in
-    /// some and not in others, or unlike ones where one may be missing.
+    /// some and not in others, or unlike ones where one may be missing, or one that
+    /// asks something of its keys where each may be missing.
     // unproved(pending #5241)
-    fn unread_sample(&mut self, at: ByteSpan) -> Plan {
-        let of = Boxed::new("sample", Why::Unsupported, Vec::new());
+    fn unread_sample(&mut self, sample: &Sample, at: ByteSpan) -> Plan {
+        let of = Argument::Of(Term::text(&sample.text));
+        let of = Boxed::new("sample", Why::Unsupported, vec![of]);
         let plan = Plan::boxed(of, vec![self.source()], BoxRows::Any);
         self.placed(plan, at)
     }
@@ -656,7 +658,7 @@ impl Work<'_, '_> {
         let optional = may_be_missing(&sample.by, terms);
         let same = same_keys(sample);
         if !same && (optional || !unlike_keys(sample)) {
-            return self.unread_sample(at);
+            return self.unread_sample(sample, at);
         }
         let mut keys = Vec::new();
         for term in terms {
@@ -664,6 +666,12 @@ impl Work<'_, '_> {
         }
         let of_keys = of_keys(terms, &keys);
         let categories = self.category_keys(terms, &keys);
+        let given = !categories.is_empty() || !of_keys.is_empty();
+        if given && keys.iter().all(|by| by.needed.is_empty()) {
+            // Where every key may be missing, how each step is written decides whether
+            // Elasticsearch asks it what another asks of a key.
+            return self.unread_sample(sample, at);
+        }
         let mut steps = Vec::new();
         let mut keyed = false;
         for (n, (term, by)) in terms.iter().zip(keys).enumerate() {
@@ -913,21 +921,38 @@ fn is_one_in(arms: &[Expr]) -> bool {
     true
 }
 
+/// The condition that `== true` and the like stand beside, and whether it is to hold.
+// unproved(pending #5241)
+fn beside_truth<'e>(left: &'e Expr, sign: Sign, right: &'e Expr) -> Option<(&'e Expr, bool)> {
+    let (of, truth) = match (&left.says, &right.says) {
+        (_, Says::Bool(truth)) => (left, *truth),
+        (Says::Bool(truth), _) => (right, *truth),
+        _ => return None,
+    };
+    match sign {
+        Sign::Eq => Some((of, truth)),
+        Sign::Ne => Some((of, !truth)),
+        _ => None,
+    }
+}
+
 /// Whether Elasticsearch asks a condition as alternatives and nothing else.
 // unproved(pending #5241)
 fn bare_or(node: &Expr) -> bool {
     match &node.says {
         Says::Or(_) => alternative(node),
-        // A part that is always true goes.
+        // A part that is always true goes, and what each of the others allows may be
+        // taken out of them.
         Says::And(parts) => {
-            let mut left = parts.iter().filter(|p| settled(p) != Settled::Is(true));
-            match (left.next(), left.next()) {
-                (Some(only), None) => bare_or(only),
-                (None, _) => parts.iter().any(bare_or),
-                _ => false,
-            }
+            let mut left = parts.iter().filter(|p| settled(p) == Settled::No);
+            left.next().is_some_and(bare_or) && left.all(bare_or)
         }
         Says::Not(of) => negated_or(of),
+        Says::Compare(left, sign, right) => match beside_truth(left, *sign, right) {
+            Some((of, true)) => bare_or(of),
+            Some((of, false)) => negated_or(of),
+            None => false,
+        },
         Says::Among {
             negated: false,
             how,
@@ -947,6 +972,11 @@ fn negated_or(node: &Expr) -> bool {
             left.count() > 1
         }
         Says::Not(of) => bare_or(of),
+        Says::Compare(left, sign, right) => match beside_truth(left, *sign, right) {
+            Some((of, true)) => negated_or(of),
+            Some((of, false)) => bare_or(of),
+            None => false,
+        },
         Says::Among {
             negated: true,
             how,
