@@ -1552,6 +1552,7 @@ fn mv_expand_and_mv_apply_take_what_their_rules_say() {
     verdicts(
         &[
             "T | mvexpand a, x = b limit 1 + 2",
+            "T | mv-expand kind=array bagexpansion=bag with_itemindex=i a",
             "T | mv-expand kind",
             "T | mv-expand a to typeof(foo)",
             "T | mv-expand (a, b) = c",
