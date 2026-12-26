@@ -27,6 +27,7 @@ pub(super) enum Compare {
 }
 
 impl Compare {
+    // unproved(pending #5246)
     pub(super) const fn read(sign: Sign) -> Self {
         match sign {
             Sign::Eq => Self::Eq,
@@ -51,6 +52,7 @@ impl Compare {
 }
 
 impl Lowering<'_, '_> {
+    // unproved(pending #5246)
     pub(super) fn comparison(&mut self, expr: &Part, ctx: Ctx, depth: u32) -> Predicate {
         if Self::has_quantifier(expr) && self.quantified.is_none() {
             if let Some(made) = self.quantify(expr, ctx, depth) {
@@ -61,6 +63,7 @@ impl Lowering<'_, '_> {
         self.comparison_of(expr, ctx, depth)
     }
 
+    // unproved(pending #5246)
     pub(super) fn within_list(&mut self, expr: &Part, ctx: Ctx, depth: u32) -> Predicate {
         if Self::has_quantifier(expr) && self.quantified.is_none() {
             if let Some(made) = self.quantify(expr, ctx, depth) {
@@ -71,6 +74,7 @@ impl Lowering<'_, '_> {
         self.within_of(expr, ctx, depth)
     }
 
+    // unproved(pending #5246)
     pub(super) fn call_truth(&mut self, expr: &Part, of: &Call, ctx: Ctx, depth: u32) -> Predicate {
         if Self::has_quantifier(expr) && self.quantified.is_none() {
             if let Some(made) = self.quantify(expr, ctx, depth) {
@@ -81,6 +85,7 @@ impl Lowering<'_, '_> {
         self.call_truth_of(expr, of, ctx, depth)
     }
 
+    // unproved(pending #5246)
     pub(super) fn comparison_of(&mut self, expr: &Part, ctx: Ctx, depth: u32) -> Predicate {
         let at = expr.at;
         let Kind::Compare(left, sign, right, nocase) = &expr.is else {
@@ -184,6 +189,7 @@ impl Lowering<'_, '_> {
     }
 
     /// A grouped field of Search (`ip = "1.2.3.4"`): any of its fields.
+    // unproved(pending #5246)
     pub(super) fn grouped(
         &mut self,
         left: &Part,
@@ -251,6 +257,7 @@ impl Lowering<'_, '_> {
         })
     }
 
+    // unproved(pending #5246)
     pub(super) fn within_of(&mut self, expr: &Part, ctx: Ctx, depth: u32) -> Predicate {
         let at = expr.at;
         let Kind::In(left, within, right, nocase) = &expr.is else {

@@ -156,6 +156,7 @@ impl<'a, 'q> Lowering<'a, 'q> {
 /// The names of arguments and the variables of fields' paths are no parts of
 /// their own, and a column right under `in` is left out: `in` reads the column,
 /// not a row of its table. A loop, as a chain of `and` may be of any length.
+// unproved(pending #5246)
 pub(super) fn walk(part: &Part) -> impl Iterator<Item = &Part> {
     let mut todo = vec![part];
     std::iter::from_fn(move || {
@@ -171,6 +172,7 @@ pub(super) fn walk(part: &Part) -> impl Iterator<Item = &Part> {
 }
 
 /// Puts the parts right under a part at the end of `out`, in their order.
+// unproved(pending #5246)
 fn under<'p>(part: &'p Part, out: &mut Vec<&'p Part>) {
     match &part.is {
         Kind::And(of)
@@ -221,6 +223,7 @@ fn under<'p>(part: &'p Part, out: &mut Vec<&'p Part>) {
 /// # Errors
 ///
 /// When the text does not parse, has no query, or is too long.
+// unproved(pending #5246)
 pub fn lower(query: &str) -> Result<Lowered, Refused> {
     let Ok(profile) = profile() else {
         return Err(Refused::Empty);

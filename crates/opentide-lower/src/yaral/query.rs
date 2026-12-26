@@ -18,6 +18,7 @@ use super::{Ctx, Lowering, walk};
 use crate::form::{Aggregate, Plan, Predicate, Term};
 
 /// Whether there is nothing that reads or says what to read.
+// unproved(pending #5246)
 pub(super) fn is_empty(parts: &Query) -> bool {
     parts.events.is_empty()
         && parts.matched.is_empty()
@@ -30,6 +31,7 @@ pub(super) fn is_empty(parts: &Query) -> bool {
 }
 
 /// The expression a line says: of a `left join`, what it joins on.
+// unproved(pending #5246)
 pub(super) fn said(line: &Line) -> Option<&Part> {
     match &line.says {
         Says::Part(part) | Says::Outer(Some(part)) => Some(part),
@@ -38,6 +40,7 @@ pub(super) fn said(line: &Line) -> Option<&Part> {
 }
 
 /// The comparison a line is, where no parentheses stand around it.
+// unproved(pending #5246)
 pub(super) fn assignment(line: &Line) -> Option<(&Part, Sign, &Part)> {
     match &line.says {
         Says::Part(Part {
@@ -62,6 +65,7 @@ pub(super) struct Pair {
 }
 
 /// The variable an expression is about, and how.
+// unproved(pending #5246)
 pub(super) fn counted(part: &Part) -> Option<(String, bool)> {
     match &part.is {
         Kind::Variable(name) => Some((name.clone(), false)),
@@ -72,6 +76,7 @@ pub(super) fn counted(part: &Part) -> Option<(String, bool)> {
 
 /// Whether a condition also holds where its variable has no event, as `#e = 0`,
 /// `#e < 2` and `#e >= 0` do, and `$e` and `#e > 1` do not.
+// unproved(pending #5246)
 pub(super) fn part_of(part: &Part) -> Option<(String, bool)> {
     match &part.is {
         Kind::Variable(_) | Kind::Count(_) => Some((counted(part)?.0, false)),
@@ -84,6 +89,7 @@ pub(super) fn part_of(part: &Part) -> Option<(String, bool)> {
 
 /// The number that `named` finds the name of, in a comparison with a literal,
 /// and whether the comparison holds of 0.
+// unproved(pending #5246)
 pub(super) fn compared_to_none(
     left: &Part,
     sign: Sign,
@@ -111,6 +117,7 @@ pub(super) fn compared_to_none(
 }
 
 /// The event variables, tables and bare fields a part reads, in order.
+// unproved(pending #5246)
 pub(super) fn variables_of(part: &Part, out: &mut Vec<(String, Option<Root0>)>) {
     for found in walk(part) {
         match &found.is {
@@ -143,6 +150,7 @@ pub(super) fn root0(first: Option<&Raw>) -> Option<Root0> {
 
 impl Lowering<'_, '_> {
     /// Finds every event variable, table and bare field, and makes its input.
+    // unproved(pending #5246)
     pub(super) fn scan(&mut self, parts: &Query) {
         let mut found: Vec<(String, Option<Root0>)> = Vec::new();
         for part in parts.events.iter().filter_map(said) {
@@ -212,6 +220,7 @@ impl Lowering<'_, '_> {
     }
 
     /// The inputs an expression reads, through its placeholders.
+    // unproved(pending #5246)
     pub(super) fn reads_of(&mut self, part: &Part) -> BTreeSet<usize> {
         let mut found = Vec::new();
         variables_of(part, &mut found);
@@ -236,6 +245,7 @@ impl Lowering<'_, '_> {
 }
 
 /// The variables an expression names that are not fields.
+// unproved(pending #5246)
 pub(super) fn placeholder_names(part: &Part) -> Vec<String> {
     walk(part)
         .filter_map(|p| match &p.is {
@@ -246,6 +256,7 @@ pub(super) fn placeholder_names(part: &Part) -> Vec<String> {
 }
 
 /// The name of a bare `$x`.
+// unproved(pending #5246)
 pub(super) fn bare_variable(part: &Part) -> Option<String> {
     match &part.is {
         Kind::Variable(name) => Some(name.clone()),
@@ -282,6 +293,7 @@ impl Blocks {
 
 /// The plan of a query, whose parts `session` is told of as they are read, and
 /// what a later stage has to know of it.
+// unproved(pending #5246)
 pub(super) fn assemble<'a>(l: &mut Lowering<'a, '_>, parts: &'a Query) -> (Plan, Stage) {
     l.scan(parts);
     l.read_setup(parts);
@@ -378,6 +390,7 @@ pub(super) struct Conditions {
 
 impl Lowering<'_, '_> {
     /// The names `match` groups by, with the expression that reads each.
+    // unproved(pending #5246)
     pub(super) fn match_names<'p>(&mut self, parts: &'p Query) -> Vec<(String, Option<&'p Part>)> {
         let mut out: Vec<(String, Option<&Part>)> = Vec::new();
         for clause in &parts.matched {
@@ -396,6 +409,7 @@ impl Lowering<'_, '_> {
     }
 
     /// The conditions of `events`, sorted into filters, keys and the rest.
+    // unproved(pending #5246)
     pub(super) fn events<'p>(&mut self, parts: &'p Query) -> Events<'p> {
         let mut out = Events {
             filters: self.inputs.iter().map(|_| Vec::new()).collect(),
@@ -450,6 +464,7 @@ impl Lowering<'_, '_> {
     }
 
     /// Binds placeholders: `$x = $e.field`. Which conditions did that.
+    // unproved(pending #5246)
     pub(super) fn definitions(&mut self, conjuncts: &[&Part], out: &mut Events) -> Vec<bool> {
         let mut used = vec![false; conjuncts.len()];
         // What each may define, by what: read once, as a chain of definitions
@@ -526,6 +541,7 @@ impl Lowering<'_, '_> {
     }
 
     /// An equality between two inputs, which is a key of their join.
+    // unproved(pending #5246)
     pub(super) fn pair_of(&mut self, expr: &Part) -> Option<Pair> {
         let Kind::Compare(left, Sign::Eq, right, false) = &expr.is else {
             return None;

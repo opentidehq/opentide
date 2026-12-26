@@ -20,6 +20,7 @@ fn takes_list(name: &str) -> bool {
 }
 
 /// The arguments of a call that have a value, with the names of the named ones.
+// unproved(pending #5246)
 pub(super) fn arguments(call: &Call) -> Vec<(Option<&str>, &Part)> {
     call.args
         .iter()
@@ -28,11 +29,13 @@ pub(super) fn arguments(call: &Call) -> Vec<(Option<&str>, &Part)> {
 }
 
 /// Whether a call names an argument, which only a metric's does.
+// unproved(pending #5246)
 fn names_arguments(call: &Call) -> bool {
     call.args.iter().any(|a| a.name.is_some())
 }
 
 /// The text of a string literal, where the pages say what each escape of it is.
+// unproved(pending #5246)
 pub(super) fn string_of(part: &Part) -> Option<String> {
     let Kind::Text(readings) = &part.is else {
         return None;
@@ -44,6 +47,7 @@ pub(super) fn string_of(part: &Part) -> Option<String> {
 }
 
 /// The texts a pattern may be, written as a string or between slashes.
+// unproved(pending #5246)
 fn patterns_of(part: &Part) -> Option<Vec<String>> {
     if let Some(pattern) = regex_literal(part) {
         return Some(vec![pattern.clone()]);
@@ -117,6 +121,7 @@ fn replacement(text: &str) -> String {
 
 impl Lowering<'_, '_> {
     /// A call as a value.
+    // unproved(pending #5246)
     pub(super) fn call_value(&mut self, expr: &Part, call: &Call, ctx: Ctx, depth: u32) -> Term {
         let name = call.name.as_str();
         let at = expr.at;
@@ -157,6 +162,7 @@ impl Lowering<'_, '_> {
     }
 
     /// A call as a test.
+    // unproved(pending #5246)
     pub(super) fn call_truth_of(
         &mut self,
         expr: &Part,
@@ -173,6 +179,7 @@ impl Lowering<'_, '_> {
     }
 
     /// The test a row writes for a call, where it writes one.
+    // unproved(pending #5246)
     fn test_row(
         &mut self,
         expr: &Part,
@@ -210,6 +217,7 @@ impl Lowering<'_, '_> {
     }
 
     /// The arguments as terms, with the tests a row asks for.
+    // unproved(pending #5246)
     fn givens(
         &mut self,
         call: &Call,
@@ -238,6 +246,7 @@ impl Lowering<'_, '_> {
     }
 
     /// A list argument: a repeated field as one value.
+    // unproved(pending #5246)
     fn listed(&mut self, arg: &Part, ctx: Ctx, depth: u32) -> Term {
         if matches!(arg.is, Kind::Field(_)) {
             self.field(arg, ctx, true)
@@ -246,6 +255,7 @@ impl Lowering<'_, '_> {
         }
     }
 
+    // unproved(pending #5246)
     fn box_arguments(&mut self, call: &Call, ctx: Ctx, depth: u32) -> Vec<Argument> {
         let low = depth.max(NEST - 2) + 1;
         call.args
@@ -284,6 +294,7 @@ impl Lowering<'_, '_> {
             .collect()
     }
 
+    // unproved(pending #5246)
     pub(super) fn boxed_call(
         &mut self,
         expr: &Part,
@@ -300,6 +311,7 @@ impl Lowering<'_, '_> {
     }
 
     /// The functions that are not one expression with holes.
+    // unproved(pending #5246)
     #[expect(clippy::too_many_lines, reason = "one arm for each function")]
     fn coded(
         &mut self,
@@ -600,6 +612,7 @@ impl Lowering<'_, '_> {
     }
 
     /// The part, or the text, of a time given in seconds.
+    // unproved(pending #5246)
     fn of_time(
         &mut self,
         name: &str,

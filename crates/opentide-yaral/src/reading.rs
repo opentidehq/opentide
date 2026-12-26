@@ -475,13 +475,13 @@ fn rule(rule: &ast::RuleDeclaration) -> Query {
     query
 }
 
-/// A search and its stages, where it has any stage, statement or section.
+/// A search and its stages, where it has any statement or section. One with a
+/// stage has one of them, or the text has an error.
 // unproved(library): it reads a rowan tree
 fn search(search: &ast::SearchQuery) -> Option<Search> {
-    let written = search.stages().next().is_some()
-        || search
-            .search_events()
-            .is_some_and(|e| e.statements().next().is_some())
+    let written = search
+        .search_events()
+        .is_some_and(|e| e.statements().next().is_some())
         || search.sections().next().is_some();
     if !written {
         return None;
@@ -696,7 +696,8 @@ fn setting(option: &ast::OptionEntry) -> Setting {
     let name = option.option_key().map(|k| k.syntax().text().to_string());
     Setting {
         at: span(option.syntax()),
-        name: name.unwrap_or_default().trim().to_ascii_lowercase(),
+        // The key is one token, with no space around it.
+        name: name.unwrap_or_default().to_ascii_lowercase(),
         value: option
             .value()
             .map(|v| (span(v.syntax()), v.syntax().text().to_string())),
@@ -1213,14 +1214,14 @@ fn argument_of(at: ByteSpan, name: Option<String>, value: Option<Expr>, depth: u
 // unproved(library): it reads a rowan tree
 fn write(call: &ast::TableCall, depth: usize) -> Kind {
     let table = call.table().and_then(|t| t.reference_list_token());
-    let args = arguments(call.arguments(), depth);
     match (table, call.function()) {
         (Some(table), Some(function)) => Kind::Write(Write {
             table: unsigned(&table, '%'),
             function: function.text().to_owned(),
-            args,
+            args: arguments(call.arguments(), depth),
         }),
-        _ => Kind::Broken(args.into_iter().filter_map(|a| a.value).collect()),
+        // The parser makes this node of a list, a name and a `(` alone.
+        _ => Kind::Broken(Vec::new()),
     }
 }
 
@@ -1796,6 +1797,20 @@ mod tests {
     }
 
     #[test]
+    fn an_order_goes_down_for_desc_in_any_case() {
+        for written in ["desc", "DESC", "Desc"] {
+            let q = rule_of(&format!("order: $x {written}"));
+            assert!(q.order[0].by[0].1, "{written}");
+        }
+    }
+
+    #[test]
+    fn a_setup_line_is_named_after_its_first_variable() {
+        let q = rule_of("setup: graph_exclude($g.a = $h.b) events: $e");
+        assert_eq!(q.setup[0].variable.as_deref(), Some("g"));
+    }
+
+    #[test]
     fn a_match_without_a_clause_is_left_out() {
         assert!(rule_of("match:").matched.is_empty());
         let q = rule_of("match: $a");
@@ -2062,6 +2077,36 @@ mod tests {
         }
         // The field behind `any` is deeper than the `any`.
         assert_eq!(show(&under_nots(31, "any $e.b")), "any(deep($e.b))");
+    }
+
+    /// A list, an `if`, an `of` and a sum are each one more level, as `not` is.
+    #[test]
+    fn the_parts_of_a_list_an_if_an_of_and_a_sum_are_one_deeper() {
+        for (written, is) in [
+            ("[$a]", "[deep($a)]"),
+            ("if($a, $b)", "if(deep($a), deep($b))"),
+            ("any of [$a]", "Any of(deep($a))"),
+            ("$a + $b", "math(deep($a) Add deep($b))"),
+        ] {
+            assert_eq!(show(&under_nots(31, written)), is, "{written}");
+        }
+    }
+
+    #[test]
+    fn a_deep_test_or_window_bound_has_a_plain_type() {
+        for written in [
+            "($a and $b)",
+            "($a or $b)",
+            "(not $a)",
+            "($a in %l)",
+            "window_start",
+        ] {
+            let deep = under_nots(32, written);
+            assert!(
+                matches!(deep.is, Kind::Deep(_, Gives::Plain)),
+                "{written}: {deep:?}"
+            );
+        }
     }
 
     #[test]

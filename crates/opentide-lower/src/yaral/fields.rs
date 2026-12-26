@@ -96,6 +96,7 @@ pub(super) fn root_of(raw: &[Raw]) -> (Root, &[Raw]) {
 }
 
 /// The catalogue's types along a path.
+// unproved(pending #5246)
 pub(super) fn walk(root: Root, raw: &[Raw]) -> Path {
     let udm = Udm::cached();
     let (message, _) = udm.root_for(match root {

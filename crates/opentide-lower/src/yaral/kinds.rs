@@ -27,6 +27,7 @@ pub(super) enum Typed {
 }
 
 /// One argument of a call.
+// unproved(pending #5246)
 fn argument(call: &Call, n: usize) -> Option<&Part> {
     arguments(call).into_iter().nth(n).map(|(_, a)| a)
 }
@@ -108,6 +109,7 @@ impl Lowering<'_, '_> {
     }
 
     /// The type of a value.
+    // unproved(pending #5246)
     pub(super) fn typed(&mut self, expr: &Part) -> Typed {
         let mut expr = expr;
         // What these give has the type of what they read.
@@ -164,6 +166,7 @@ impl Lowering<'_, '_> {
         }
     }
 
+    // unproved(pending #5246)
     fn typed_field(&mut self, expr: &Part) -> Typed {
         let Some((input, path)) = self.locate(expr) else {
             return Typed::Text;
@@ -188,6 +191,7 @@ impl Lowering<'_, '_> {
     }
 
     /// The case an equality of two values ignores, where it may ignore one.
+    // unproved(pending #5246)
     pub(super) fn case_between(
         &mut self,
         nocase: bool,

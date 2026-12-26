@@ -12,6 +12,7 @@ use crate::form::{Argument, Boxed, Choice, Keys, Plan, Term, Why};
 use crate::words::{BoxRows, JoinKind, ListKey, MissingKey};
 
 /// The table of `graph_exclude`, and the fields and columns that are equal.
+// unproved(pending #5246)
 fn exclusion(join: &Part) -> Option<(String, Vec<(String, String)>)> {
     let mut keys = Vec::new();
     let mut tables = Vec::new();
@@ -42,6 +43,7 @@ fn exclusion(join: &Part) -> Option<(String, Vec<(String, String)>)> {
 
 impl<'a> Lowering<'a, '_> {
     /// Keeps the operations of `setup` for the entity variables they are about.
+    // unproved(pending #5246)
     pub(super) fn read_setup(&mut self, parts: &'a Query) {
         for operation in &parts.setup {
             if operation.does == Does::Nothing {
@@ -73,6 +75,7 @@ impl<'a> Lowering<'a, '_> {
 
     /// The entity graph as an input reads it, after its operations, and the
     /// columns these need of it.
+    // unproved(pending #5246)
     pub(super) fn graph(&self, input: usize, mut columns: Vec<String>, at: ByteSpan) -> Plan {
         let mine: Vec<&Change> = self
             .setup

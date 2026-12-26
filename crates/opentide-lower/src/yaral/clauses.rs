@@ -15,6 +15,7 @@ use crate::form::{Agg, Aggregate, Argument, Boxed, Term, Why};
 
 impl Lowering<'_, '_> {
     /// The keys of `match`, and what its window puts on each input.
+    // unproved(pending #5246)
     pub(super) fn group_keys(
         &mut self,
         parts: &Query,
@@ -103,6 +104,7 @@ impl Lowering<'_, '_> {
 
     /// Whether a query without `match` still makes groups: an outcome aggregates,
     /// or a rule's condition counts, which then goes by the event.
+    // unproved(pending #5246)
     pub(super) fn aggregates(&self, parts: &Query) -> bool {
         let aggregates = parts
             .outcome
@@ -112,6 +114,7 @@ impl Lowering<'_, '_> {
     }
 
     /// The outcome variables.
+    // unproved(pending #5246)
     pub(super) fn outcome(&mut self, parts: &Query, grouped: bool, aggregating: bool) -> Outcomes {
         let mut out = Outcomes {
             aggregates: Vec::new(),
@@ -172,6 +175,7 @@ impl Lowering<'_, '_> {
         out
     }
 
+    // unproved(pending #5246)
     pub(super) fn reads_outcome(&self, expr: &Part) -> bool {
         placeholder_names(expr)
             .iter()
@@ -179,6 +183,7 @@ impl Lowering<'_, '_> {
     }
 
     /// `condition`: what is above the group.
+    // unproved(pending #5246)
     pub(super) fn condition(&mut self, parts: &Query, grouped: bool) -> Conditions {
         let mut filters = Vec::new();
         for statement in &parts.condition {
@@ -211,6 +216,7 @@ impl Lowering<'_, '_> {
 }
 
 /// The text of a field expression, as a column's name.
+// unproved(pending #5246)
 pub(super) fn written_of(path: &Path) -> String {
     let (root, raw) = fields::root_of(&path.steps);
     fields::written(&fields::walk(root, raw).steps)

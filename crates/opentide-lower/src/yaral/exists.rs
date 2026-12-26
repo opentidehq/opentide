@@ -22,6 +22,7 @@ use crate::words::Truth;
 pub(super) const ROW: &str = "$row";
 
 /// The operand of `not x` and `!x`.
+// unproved(pending #5246)
 pub(super) fn denied(part: &Part) -> Option<&Part> {
     match &part.is {
         Kind::Not(of) => Some(of),
@@ -30,6 +31,7 @@ pub(super) fn denied(part: &Part) -> Option<&Part> {
 }
 
 /// The parts of `any of [..]`, and how many have to hold.
+// unproved(pending #5246)
 pub(super) fn some_of(of: &Part) -> Option<(usize, &[Part])> {
     let Kind::Of(least, parts) = &of.is else {
         return None;
@@ -70,6 +72,7 @@ impl Lowering<'_, '_> {
     }
 
     /// The inputs that have to have an event for `expr` to be `sense`.
+    // unproved(pending #5246)
     fn needed(&self, expr: &Part, sense: bool, depth: u32) -> BTreeSet<usize> {
         if depth >= NEST {
             return BTreeSet::new();
@@ -119,6 +122,7 @@ impl Lowering<'_, '_> {
     }
 
     /// Finds the inputs a detection may have no event of.
+    // unproved(pending #5246)
     pub(super) fn find_optional(&mut self, parts: &Query) {
         let mut named = BTreeSet::new();
         let mut needed = BTreeSet::new();
@@ -150,6 +154,7 @@ impl Lowering<'_, '_> {
 
     /// Whether a rule without `match` has to count, which makes its detections
     /// groups.
+    // unproved(pending #5246)
     pub(super) fn counts_in(&self, parts: &Query) -> bool {
         let counted =
             |v: &String| self.input_named(v).is_none() && self.placeholders.contains_key(v);
@@ -179,6 +184,7 @@ impl Lowering<'_, '_> {
 
     /// `$e` as a test of how many there are, or nothing where a part says
     /// something else.
+    // unproved(pending #5246)
     pub(super) fn existence(&mut self, part: &Part, ctx: Ctx) -> Option<Predicate> {
         let at = part.at;
         let place = self.session.place(at);
@@ -225,6 +231,7 @@ impl Lowering<'_, '_> {
     }
 
     /// `any of [..]`, `all of [..]` and `2 of [..]`.
+    // unproved(pending #5246)
     pub(super) fn of_truth(&mut self, expr: &Part, ctx: Ctx, depth: u32) -> Predicate {
         let Some((least, parts)) = some_of(expr) else {
             return self.boxed_truth(expr, ctx);
@@ -259,6 +266,7 @@ impl Lowering<'_, '_> {
 
     /// Whether the condition may hold of a window without events, whose counts
     /// and sums are 0. What is not known may.
+    // unproved(pending #5246)
     pub(super) fn may_hold_of_none(&self, parts: &Query) -> bool {
         let zero: BTreeSet<String> = parts
             .outcome
@@ -291,6 +299,7 @@ impl Lowering<'_, '_> {
 
 /// What a condition says of a window without events, if that is known. `zero`
 /// has the outcome variables that are 0 there.
+// unproved(pending #5246)
 fn holds_of_none(expr: &Part, zero: &BTreeSet<String>, depth: u32) -> Option<bool> {
     if depth >= NEST {
         return None;

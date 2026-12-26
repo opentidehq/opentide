@@ -25,6 +25,7 @@ use crate::words::{BoxRows, JoinKind, MissingKey, OnEmpty, Truth};
 
 impl Lowering<'_, '_> {
     /// The zero value filters of the match variables.
+    // unproved(pending #5246)
     pub(super) fn zero_filters(&mut self, parts: &Query, events: &mut Events) {
         if self.search {
             return;
@@ -357,6 +358,7 @@ impl Lowering<'_, '_> {
     }
 
     /// The inputs joined, in order.
+    // unproved(pending #5246)
     pub(super) fn joined(
         &mut self,
         events: &Events,
@@ -628,6 +630,7 @@ impl Lowering<'_, '_> {
     }
 
     /// The box a whole query is, where a part of it says what nothing here has.
+    // unproved(pending #5246)
     fn refused(&self, parts: &Query, events: &Events, window: Option<&Window>) -> Option<Plan> {
         let pivot = match window.map(|w| &w.kind) {
             Some(WindowKind::After(p) | WindowKind::Before(p)) => Some(*p),
@@ -682,6 +685,7 @@ impl Lowering<'_, '_> {
     }
 
     /// Puts the whole query together.
+    // unproved(pending #5246)
     pub(super) fn materialize(
         &mut self,
         parts: &Query,
@@ -864,6 +868,7 @@ fn twice(mut names: impl Iterator<Item = String>) -> bool {
 }
 
 /// The variable an outcome statement assigns.
+// unproved(pending #5246)
 fn assigned(statement: &Line) -> Option<String> {
     let (left, sign, _) = assignment(statement)?;
     (sign == Sign::Eq).then_some(())?;

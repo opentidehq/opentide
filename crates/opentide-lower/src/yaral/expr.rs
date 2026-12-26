@@ -17,6 +17,7 @@ use crate::seal::Connective;
 use crate::words::Truth;
 
 /// The parts of a chain of `and`, or the part itself where it is none.
+// unproved(pending #5246)
 pub(super) fn conjuncts_of(part: &Part) -> &[Part] {
     match &part.is {
         Kind::And(parts) => parts,
@@ -28,6 +29,7 @@ pub(super) fn conjuncts_of(part: &Part) -> &[Part] {
 /// [`Kind::Deep`] for being in [`opentide_yaral::reading::DEEPEST`] others: that has it alone,
 /// where the query writes it. The path of an `any` can be so deep where the
 /// `any` is not.
+// unproved(pending #5246)
 pub(super) fn itself(part: &Part) -> &Part {
     match &part.is {
         Kind::Deep(parts, _) => parts
@@ -38,6 +40,7 @@ pub(super) fn itself(part: &Part) -> &Part {
     }
 }
 
+// unproved(pending #5246)
 pub(super) fn regex_literal(part: &Part) -> Option<&String> {
     match &part.is {
         Kind::Regex(pattern) => Some(pattern),
@@ -46,6 +49,7 @@ pub(super) fn regex_literal(part: &Part) -> Option<&String> {
 }
 
 /// Whether the text of `part` is a constant.
+// unproved(pending #5246)
 pub(super) fn is_literal(part: &Part) -> bool {
     match &part.is {
         Kind::Text(_)
@@ -63,6 +67,7 @@ pub(super) fn is_literal(part: &Part) -> bool {
 impl Lowering<'_, '_> {
     /// Says of every `and`, `or` and `not` in an expression where it is and
     /// where its parts are, before anything is made of it.
+    // unproved(pending #5246)
     pub(super) fn tell(&mut self, expr: &Part, depth: u32) {
         if depth >= NEST {
             return;
@@ -134,6 +139,7 @@ impl Lowering<'_, '_> {
     }
 
     /// A predicate.
+    // unproved(pending #5246)
     pub(super) fn truth(&mut self, expr: &Part, ctx: Ctx, depth: u32) -> Predicate {
         let at = expr.at;
         if depth >= NEST {
@@ -185,6 +191,7 @@ impl Lowering<'_, '_> {
     }
 
     /// A test nobody here lowers, whose reason has a name.
+    // unproved(pending #5246)
     pub(super) fn boxed_as(&mut self, expr: &Part, name: &str, ctx: Ctx) -> Predicate {
         let at = expr.at;
         let term = self.boxed_term(expr, name, Why::Unsupported, ctx);
@@ -192,6 +199,7 @@ impl Lowering<'_, '_> {
     }
 
     /// A part nobody here lowers, with the fields it reads as its arguments.
+    // unproved(pending #5246)
     pub(super) fn boxed_term(&mut self, expr: &Part, name: &str, why: Why, ctx: Ctx) -> Term {
         let at = expr.at;
         let mut args = Vec::new();
@@ -218,6 +226,7 @@ impl Lowering<'_, '_> {
     }
 
     /// A value.
+    // unproved(pending #5246)
     pub(super) fn value(&mut self, expr: &Part, ctx: Ctx, depth: u32) -> Term {
         let at = expr.at;
         if depth >= NEST {
@@ -287,6 +296,7 @@ impl Lowering<'_, '_> {
         made.at(self.session.place(at), self.session.via())
     }
 
+    // unproved(pending #5246)
     pub(super) fn literal(&mut self, expr: &Part, ctx: Ctx) -> Term {
         let at = expr.at;
         let constant = match &expr.is {
@@ -307,6 +317,7 @@ impl Lowering<'_, '_> {
     }
 
     /// A field read, or a data table's column.
+    // unproved(pending #5246)
     pub(super) fn field(&mut self, expr: &Part, ctx: Ctx, whole: bool) -> Term {
         let at = expr.at;
         match self.locate(expr) {
@@ -316,6 +327,7 @@ impl Lowering<'_, '_> {
     }
 
     /// The input and the typed path a field expression reads.
+    // unproved(pending #5246)
     pub(super) fn locate(&mut self, expr: &Part) -> Option<(usize, fields::Path)> {
         match &expr.is {
             Kind::Field(Path { of, steps, known }) => {
@@ -453,6 +465,7 @@ impl Lowering<'_, '_> {
         Term::field(&prefixed, side)
     }
 
+    // unproved(pending #5246)
     pub(super) fn variable(&mut self, expr: &Part, name: &str, ctx: Ctx) -> Term {
         let at = expr.at;
         let place = self.session.place(at);
@@ -486,6 +499,7 @@ impl Lowering<'_, '_> {
         self.boxed_term(expr, "yaral", Why::Unresolved, ctx)
     }
 
+    // unproved(pending #5246)
     pub(super) fn conditional(
         &mut self,
         expr: &Part,
@@ -511,6 +525,7 @@ impl Lowering<'_, '_> {
             .at(self.session.place(at), self.session.via())
     }
 
+    // unproved(pending #5246)
     pub(super) fn arithmetic(
         &mut self,
         expr: &Part,
@@ -551,6 +566,7 @@ impl Lowering<'_, '_> {
 
     /// `any` or `all` of a path around the test that reads it, over every
     /// repeated level.
+    // unproved(pending #5246)
     pub(super) fn quantify(&mut self, expr: &Part, ctx: Ctx, depth: u32) -> Option<Predicate> {
         let (at, all, path) = walk(expr).find_map(|p| match &p.is {
             Kind::Each(all, path) => Some((p.at, *all, path)),
@@ -643,6 +659,7 @@ impl Lowering<'_, '_> {
 
     /// The test a comparison, a list test or a call makes, with the quantified
     /// path standing for one element.
+    // unproved(pending #5246)
     pub(super) fn test_of(&mut self, expr: &Part, ctx: Ctx, depth: u32) -> Predicate {
         match &expr.is {
             Kind::Compare(..) => self.comparison_of(expr, ctx, depth),
@@ -652,6 +669,7 @@ impl Lowering<'_, '_> {
         }
     }
 
+    // unproved(pending #5246)
     pub(super) fn has_quantifier(expr: &Part) -> bool {
         walk(expr).any(|p| matches!(p.is, Kind::Each(..)))
     }
@@ -666,6 +684,7 @@ fn epoch_seconds(time: Term) -> Term {
 
 /// Whether a quantified test is `any … = "text"` or `all … != "text"`, of a
 /// text that is not empty.
+// unproved(pending #5246)
 fn asks_for_a_text(expr: &Part, all: bool) -> bool {
     let Kind::Compare(left, sign, right, _) = &expr.is else {
         return false;

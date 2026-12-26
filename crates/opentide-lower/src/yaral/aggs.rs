@@ -88,6 +88,7 @@ impl Lowering<'_, '_> {
     }
 
     /// A function of many rows, which only `outcome` has.
+    // unproved(pending #5246)
     pub(super) fn aggregate(&mut self, expr: &Part, name: &str, call: &Call, depth: u32) -> Term {
         let at = expr.at;
         let place = self.session.place(at);
@@ -205,6 +206,7 @@ impl Lowering<'_, '_> {
     }
 
     /// The greatest value, beside the least one.
+    // unproved(pending #5246)
     fn greatest(
         &mut self,
         args: &[(Option<&str>, &Part)],
@@ -226,6 +228,7 @@ impl Lowering<'_, '_> {
     }
 
     /// The other of the two middle values: the first past the half.
+    // unproved(pending #5246)
     fn upper_median(
         &mut self,
         args: &[(Option<&str>, &Part)],
@@ -252,6 +255,7 @@ impl Lowering<'_, '_> {
     }
 
     /// `window.avg(x, true)` and `window.median(x, true)` skip zeros.
+    // unproved(pending #5246)
     fn ignoring_zeros(
         &mut self,
         name: &str,
@@ -278,6 +282,7 @@ impl Lowering<'_, '_> {
         )
     }
 
+    // unproved(pending #5246)
     fn aggregate_of(
         &mut self,
         name: &str,
@@ -328,6 +333,7 @@ impl Lowering<'_, '_> {
     }
 
     /// Whether an expression calls a function of many rows.
+    // unproved(pending #5246)
     pub(super) fn aggregates_in(expr: &Part) -> bool {
         walk(expr).any(|p| matches!(&p.is, Kind::Call(c) if AGGREGATES.contains(&c.name.as_str())))
     }

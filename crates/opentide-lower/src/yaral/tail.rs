@@ -18,6 +18,7 @@ pub(super) fn is_true((_, value): &(ByteSpan, String)) -> bool {
 }
 
 impl Lowering<'_, '_> {
+    // unproved(pending #5246)
     pub(super) fn option<'p>(
         &self,
         parts: &'p Query,
@@ -32,6 +33,7 @@ impl Lowering<'_, '_> {
     }
 
     /// `dedup`, `order`, `limit`, `select`, `export`, `setup` and suppression.
+    // unproved(pending #5246)
     pub(super) fn tail(&mut self, parts: &Query, mut plan: Plan, grouped: bool) -> Plan {
         let ctx = if grouped { Ctx::Grouped } else { Ctx::Above };
         for section in &parts.dedup {
@@ -63,6 +65,7 @@ impl Lowering<'_, '_> {
     }
 
     /// `order` and `limit`, then what is left of the tail.
+    // unproved(pending #5246)
     fn sorted(&mut self, parts: &Query, mut plan: Plan, ctx: Ctx) -> Plan {
         let mut order = Vec::new();
         for section in &parts.order {
@@ -144,6 +147,7 @@ impl Lowering<'_, '_> {
 
     /// `%table.write_row(column: value)`: the rows, with the values beside them
     /// under the table's names while they are sent.
+    // unproved(pending #5246)
     fn exported(&mut self, plan: Plan, statement: &Line, ctx: Ctx) -> Plan {
         let at = self.session.place(statement.at);
         // A call in parentheses is no write.
@@ -189,6 +193,7 @@ impl Lowering<'_, '_> {
 }
 
 /// The column `select` and `unselect` name.
+// unproved(pending #5246)
 pub(super) fn column_name(session: &Session<'_>, expr: &Part) -> String {
     match &expr.is {
         Kind::Field(path) => written_of(path),
