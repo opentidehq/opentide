@@ -425,7 +425,9 @@ const fn sign_text(sign: Sign) -> &'static str {
 verus! {
 
 /// The keys that stand in another's place, as the meaning has them.
-pub(super) open(super) spec fn renamed(of: Option<(String, String)>) -> Seq<(Seq<char>, Seq<char>)> {
+pub(super) open(super) spec fn renamed(of: Option<(String, String)>) -> Seq<
+    (Seq<char>, Seq<char>),
+> {
     match of {
         Some((from, to)) => seq![(from@, to@)],
         None => Seq::empty(),
@@ -440,15 +442,7 @@ pub(super) open(super) spec fn asked_of(
     renamed: Seq<(Seq<char>, Seq<char>)>,
     row: Record,
 ) -> Asked {
-    Asked {
-        env: w.env,
-        own: w.module.tokenizers,
-        now: w.run.now,
-        ecs,
-        query,
-        renamed,
-        row,
-    }
+    Asked { env: w.env, own: w.module.tokenizers, now: w.run.now, ecs, query, renamed, row }
 }
 
 impl Lower<'_> {
