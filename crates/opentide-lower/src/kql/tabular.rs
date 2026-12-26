@@ -325,7 +325,8 @@ impl Kql<'_> {
                     let term = term.again();
                     Self::not_a_table(name, term)
                 }
-                None => self.of_workspace(name),
+                // An `as` in a stage that is a box: nobody made its rows.
+                None => self.no_table(name, at),
             },
             Stands::Let(one) => match &one.of {
                 Of::Table(value) => self.made_table(one, value, at),

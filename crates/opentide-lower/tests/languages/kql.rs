@@ -214,6 +214,44 @@ fn the_two_thousandth_use_of_a_let_is_a_box() {
     assert_eq!(boxes(&uses(2000)), 2);
 }
 
+/// Kusto refuses the rows of an `as` where a value stands, so a name there is a
+/// column that nobody knew of.
+#[test]
+fn a_value_is_never_the_rows_that_an_as_names() {
+    for query in [
+        "T_CL | as X | where X == 1",
+        "T_CL | as X | mv-apply l on (where X == 1)",
+    ] {
+        let lowered = lower(query).unwrap();
+        assert_eq!(lowered.gave_up, None, "{query}");
+        let module = lowered.module.write();
+        assert!(module.contains(r#""field":"X""#), "{query}: {module}");
+        assert!(!module.contains("scalar::"), "{query}: {module}");
+    }
+}
+
+/// `X` is known after the `mv-apply` that names it, and where its rows are not
+/// made it is a box: never a table `X` of the workspace.
+#[test]
+fn the_rows_of_an_as_are_never_a_table_of_the_workspace() {
+    for (query, reads) in [
+        (
+            "T | mv-apply a on (where a > 1 | as X) | union X",
+            r#""plan":"as::X::1""#,
+        ),
+        (
+            "T | summarize c=toscalar(U | as X | count) by k=toscalar(X | count)",
+            r#""box":"X""#,
+        ),
+    ] {
+        let lowered = lower(query).unwrap();
+        assert_eq!(lowered.gave_up, None, "{query}");
+        let module = lowered.module.write();
+        assert!(module.contains(reads), "{query}: {module}");
+        assert!(!module.contains(r#""name":"X""#), "{query}: {module}");
+    }
+}
+
 /// An operator that makes the several columns of one function is a box, whose
 /// columns a later filter may read (#5200). In parentheses the function makes
 /// one column, which has a place.
