@@ -14,6 +14,8 @@
 mod asked;
 mod script;
 
+#[cfg(verus_keep_ghost)]
+use crate::eql::meaning::{self, Asked, column_of, kind, read_as, selects, source_at};
 use crate::eql::value::{Literal, wild};
 use crate::esql::value::{Ty, number, stored};
 use crate::form::{Argument, Boxed, Constant, Op, Predicate, Term, Unknown, Why};
@@ -22,6 +24,24 @@ use crate::session::Session;
 use crate::words::{Case, Truth};
 use opentide_core::ByteSpan;
 use opentide_eql::reading::{Calc, Expr, How, Says, Sign};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::env::Scope;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::formed::admits;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::meaning::World;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::module as means;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::value::Record;
+use vstd::prelude::*;
+
+#[cfg(verus_keep_ghost)]
+use crate::form::Value as _;
+#[cfg(verus_keep_ghost)]
+use crate::made::{plainly, says, says_term};
+#[cfg(verus_keep_ghost)]
+use crate::told::{gives, lemma_plain_gives, tells, worth};
 
 /// What a condition is without an event to read.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -115,19 +135,21 @@ impl Cond {
 }
 
 /// What a condition computes with, gathered while it is read.
+#[verus_verify]
 #[derive(Default)]
-struct Reads {
+pub(super) struct Reads {
     /// What a script goes through: the column of each field, one for each time
     /// it names one (`n - n` takes two values of `n`), and what it has come to
     /// in a long run. `None` where the index is asked instead.
-    script: Option<Vec<Bound>>,
+    pub(super) script: Option<Vec<Bound>>,
     /// The optional fields.
-    optional: Vec<String>,
+    pub(super) optional: Vec<String>,
     /// Whether it reads another field.
-    sure: bool,
+    pub(super) sure: bool,
 }
 
 /// What a script gives a name of its own.
+#[verus_verify]
 pub(super) enum Bound {
     /// Each value of a column.
     Value(String),
@@ -143,18 +165,19 @@ pub(super) enum Left<'e> {
 }
 
 /// One query's conditions at work.
-pub struct Lower<'q> {
+#[verus_verify]
+pub(super) struct Lower<'q> {
     /// What the query writes of the part that is asked.
-    asking: ByteSpan,
+    pub(super) asking: ByteSpan,
     /// The draft.
-    pub s: Session<'q>,
+    pub(super) s: Session<'q>,
     /// The query.
-    pub source: &'q str,
+    pub(super) source: &'q str,
     /// Whether every index holds documents of ECS.
-    ecs: bool,
-    reads: Reads,
+    pub(super) ecs: bool,
+    pub(super) reads: Reads,
     /// The key of a step, and that of the step whose condition is asked of it too.
-    pub renamed: Option<(String, String)>,
+    pub(super) renamed: Option<(String, String)>,
 }
 
 /// The name of the value of the `n`th field a script goes through.
@@ -399,9 +422,71 @@ const fn sign_text(sign: Sign) -> &'static str {
     }
 }
 
+verus! {
+
+/// The keys that stand in another's place, as the meaning has them.
+pub(super) open(super) spec fn renamed(of: Option<(String, String)>) -> Seq<(Seq<char>, Seq<char>)> {
+    match of {
+        Some((from, to)) => seq![(from@, to@)],
+        None => Seq::empty(),
+    }
+}
+
+/// What a condition is asked of where a module reads this row.
+pub(super) open(super) spec fn asked_of(
+    w: World,
+    ecs: bool,
+    query: Seq<char>,
+    renamed: Seq<(Seq<char>, Seq<char>)>,
+    row: Record,
+) -> Asked {
+    Asked {
+        env: w.env,
+        own: w.module.tokenizers,
+        now: w.run.now,
+        ecs,
+        query,
+        renamed,
+        row,
+    }
+}
+
+impl Lower<'_> {
+    /// Whether every index holds documents of ECS.
+    pub(super) open(super) spec fn of_ecs(self) -> bool {
+        self.ecs
+    }
+
+    /// Whether a condition is asked of what the module reads in a place of it.
+    pub(super) open(super) spec fn fits(self, q: Asked, w: World, at: Scope) -> bool {
+        &&& admits(w.module, w.env)
+        &&& q == asked_of(w, self.of_ecs(), self.source@, renamed(self.renamed), at.row)
+    }
+
+    /// Whether it lowers the same query as another, in the same way.
+    pub(super) open(super) spec fn goes_on(self, of: Self) -> bool {
+        &&& self.of_ecs() == of.of_ecs()
+        &&& self.source == of.source
+        &&& self.renamed == of.renamed
+        &&& self.s.named() == of.s.named()
+        &&& self.s.alone() == of.s.alone()
+        &&& self.s.cuts() == of.s.cuts()
+        &&& self.s.call() == of.s.call()
+    }
+}
+
+} // verus!
+#[verus_verify]
 impl<'q> Lower<'q> {
     /// One for a query.
-    pub fn new(s: Session<'q>, source: &'q str, ecs: bool) -> Self {
+    #[verus_spec(r =>
+        ensures
+            r.of_ecs() == ecs,
+            r.source == source,
+            r.renamed is None,
+            r.s == s,
+    )]
+    pub(super) fn new(s: Session<'q>, source: &'q str, ecs: bool) -> Self {
         Self {
             asking: ByteSpan { start: 0, end: 0 },
             s,
@@ -413,29 +498,58 @@ impl<'q> Lower<'q> {
     }
 
     /// The text of an expression.
-    // unproved(pending #5241)
-    pub fn text(&self, node: &Expr) -> &'q str {
+    // unproved(library): it cuts the text at bytes, which the parser gave
+    #[verus_verify(external_body)]
+    #[verus_spec(r => ensures r@ == source_at(self.source@, node.at))]
+    pub(super) fn text(&self, node: &Expr) -> &'q str {
         let at = node.at;
         self.source.get(at.start..at.end).unwrap_or_default()
     }
+}
 
+impl Lower<'_> {
     /// Why a value is open, for one field where the answer goes by it.
-    pub fn unknown(&self, name: &str, field: Option<&str>) -> Unknown {
+    pub(super) fn unknown(&self, name: &str, field: Option<&str>) -> Unknown {
         let mut of = self.s.profile.unknown(name);
         if let Some(field) = field {
             of.id = format!("{}:{field}", of.id);
         }
         of
     }
+}
 
+#[verus_verify]
+impl Lower<'_> {
     /// A field as a column of the event.
-    pub fn column(&self, name: &str) -> Term {
-        Term::field(&self.stored(name), None)
+    #[verus_spec(r =>
+        ensures
+            plainly(r.formal()),
+            forall|q: Asked, w: World, at: Scope|
+                #![trigger self.fits(q, w, at), worth(w, r, at, meaning::value_of(q, name@))]
+                self.fits(q, w, at) ==> worth(w, r, at, meaning::value_of(q, name@)),
+    )]
+    pub(super) fn column(&self, name: &str) -> Term {
+        let r = Term::field(&self.stored(name), None);
+        proof! {
+            assert forall|q: Asked, w: World, at: Scope|
+                #![trigger self.fits(q, w, at), worth(w, r, at, meaning::value_of(q, name@))]
+                self.fits(q, w, at) implies worth(w, r, at, meaning::value_of(q, name@)) by {
+                assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies gives(w, x, at, meaning::value_of(q, name@)) by {
+                    lemma_plain_gives(w, x, at, meaning::value_of(q, name@));
+                }
+            }
+        }
+        r
     }
 
+    #[verus_spec(r =>
+        ensures
+            r@ == column_of(read_as(renamed(self.renamed), name@)),
+    )]
     pub(super) fn stored(&self, name: &str) -> String {
+        proof! { reveal_with_fuel(read_as, 2); }
         let name = match &self.renamed {
-            Some((from, to)) if from == name => to,
+            Some((from, to)) if from.as_str() == name => to.as_str(),
             _ => name,
         };
         if name == "@timestamp" {
@@ -445,6 +559,9 @@ impl<'q> Lower<'q> {
         }
     }
 
+    // unproved(vendor): what ECS maps a name to is Elastic's data
+    #[verus_verify(external_body)]
+    #[verus_spec(r => ensures r == kind(name@, self.of_ecs()))]
     pub(super) fn ty(&self, name: &str) -> Ty {
         if name == "@timestamp" {
             return Ty::Time;
@@ -452,7 +569,9 @@ impl<'q> Lower<'q> {
         let known = self.ecs.then(|| opentide_ecs::field(name)).flatten();
         known.map_or(Ty::Unknown, |field| Ty::mapped(&field.type_name))
     }
+}
 
+impl Lower<'_> {
     /// Begins a condition the index is asked, or one a script computes from each
     /// combination of the values its fields have.
     pub(super) fn start(&mut self, script: bool) {
@@ -529,12 +648,26 @@ impl<'q> Lower<'q> {
             Case::Ascii
         }
     }
+}
 
+#[verus_verify]
+impl Lower<'_> {
     /// The condition of a `where`, as what it selects.
-    pub fn filter(&mut self, node: &Expr) -> Predicate {
+    // unproved(pending #5241)
+    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            final(self).goes_on(*old(self)),
+            forall|q: Asked, w: World, at: Scope, p: means::Predicate|
+                #![trigger old(self).fits(q, w, at), says(r.formal(), p)]
+                old(self).fits(q, w, at) && says(r.formal(), p) ==> tells(w, p, at, selects(q, *node)),
+    )]
+    pub(super) fn filter(&mut self, node: &Expr) -> Predicate {
         self.condition(node).selects()
     }
+}
 
+impl Lower<'_> {
     pub(super) fn placed(&self, of: Predicate, at: ByteSpan) -> Predicate {
         of.at(self.s.place(at), self.s.via())
     }
