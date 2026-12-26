@@ -90,7 +90,7 @@ impl Lower<'_, '_> {
             self.gives(r, |q: Asked| meaning::kept(q, *of)),
         decreases *of, 4nat,
     )]
-    fn kept(&self, of: &Part) -> Term {
+    pub fn kept(&self, of: &Part) -> Term {
         let condition = match &of.says {
             Says::Any(parts) => {
                 let mut every = true;
@@ -136,7 +136,7 @@ impl Lower<'_, '_> {
             self.gives(r, |q: Asked| meaning::value(q, *of)),
         decreases *of, 5nat,
     )]
-    fn value(&self, of: &Part) -> Term {
+    pub fn value(&self, of: &Part) -> Term {
         let kept = self.kept(of);
         let kind = kind_of(of);
         proof_decl! { let ghost given = kept; }
