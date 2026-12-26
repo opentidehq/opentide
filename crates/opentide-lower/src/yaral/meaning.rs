@@ -187,25 +187,52 @@ pub open spec fn labels(at: Type, done: Seq<Step>) -> bool {
     &&& under(at, "key"@) is Some && under(at, "value"@) is Some
 }
 
-/// The steps of a path typed one by one, from a value of the type `at`.
-pub open spec fn typed_from(at: Type, raw: Seq<Written>, done: Seq<Step>) -> (Seq<Step>, Type)
+/// The steps of a path typed one by one, from a value of the type `at`. Where
+/// a key was the last to be read (`keyed`), the path ends in a text: "Map
+/// syntax can only return a string value". A field behind a key of a label is
+/// still looked up in the type of the label's value.
+pub open spec fn typed_from(at: Type, raw: Seq<Written>, done: Seq<Step>, keyed: bool) -> (
+    Seq<Step>,
+    Type,
+)
     decreases raw.len(),
 {
     if raw.len() == 0 {
-        (done, at)
+        (
+            done,
+            if keyed {
+                Type::Text
+            } else {
+                at
+            },
+        )
     } else {
         let rest = raw.drop_first();
         match raw[0] {
             Written::Name(n) => match under(at, n) {
-                Some((ty, repeated)) => typed_from(ty, rest, done.push(Step::Field(n, repeated))),
-                None => typed_from(Type::Unknown, rest, done.push(Step::Field(n, false))),
+                Some((ty, repeated)) => typed_from(
+                    ty,
+                    rest,
+                    done.push(Step::Field(n, repeated)),
+                    false,
+                ),
+                None => typed_from(Type::Unknown, rest, done.push(Step::Field(n, false)), false),
             },
-            Written::Number(n) => typed_from(at, rest, last_unrepeated(done).push(Step::Index(n))),
-            // "Map syntax can only return a string value."
+            Written::Number(n) => typed_from(
+                at,
+                rest,
+                last_unrepeated(done).push(Step::Index(n)),
+                keyed,
+            ),
             Written::Key(k) => if labels(at, done) {
-                typed_from(Type::Text, rest, unrepeated(done).push(Step::Label(k)))
+                typed_from(
+                    under(at, "value"@)->Some_0.0,
+                    rest,
+                    unrepeated(done).push(Step::Label(k)),
+                    true,
+                )
             } else {
-                typed_from(Type::Text, rest, unrepeated(done).push(Step::Key(k)))
+                typed_from(Type::Unknown, rest, unrepeated(done).push(Step::Key(k)), true)
             },
         }
     }
@@ -227,7 +254,7 @@ pub open spec fn rooted(raw: Seq<Written>) -> (Root, Seq<Written>) {
 /// The path of an event variable, typed.
 pub open spec fn typed_path(of: Text, raw: Seq<Written>) -> Path {
     let (root, raw) = rooted(raw);
-    let (steps, ty) = typed_from(Type::Message(root_message(root)), raw, Seq::empty());
+    let (steps, ty) = typed_from(Type::Message(root_message(root)), raw, Seq::empty(), false);
     Path { of, root, steps, ty }
 }
 

@@ -281,7 +281,7 @@ fn because(name: &str) -> String {
     ensures
         r.name() == "yaral:"@ + name@,
 )]
-fn unknown(name: &str) -> Unknown {
+pub(super) fn unknown(name: &str) -> Unknown {
     let mut id = "yaral:".to_owned();
     id.push_str(name);
     Unknown::new(&id, &because(name))

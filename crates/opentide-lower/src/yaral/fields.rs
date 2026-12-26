@@ -2,20 +2,55 @@
 //! field has the zero value of that type, and each event variable's input,
 //! the source with those values and its repeated fields unnested.
 //!
+//! Proved: [`walk`] types a path as [`meaning::typed_path`](super::meaning)
+//! does, and [`written`] gives two paths that read differently two names
+//! ([`lemma_one_name`]). The catalogue is trusted: [`field_of`] looks a field
+//! up.
+//!
 //! Verus: pending #5246
 
 use std::collections::BTreeSet;
 
 use opentide_core::ByteSpan;
-use opentide_yaral::catalog::{TypeKind, Udm};
+use opentide_core::duration::decimal_of;
+use opentide_yaral::catalog::{Message, TypeKind, Udm};
 /// A step as the query writes it: `.name`, `["k"]` or `[0]`.
 pub(super) use opentide_yaral::reading::Step as Raw;
+use vstd::prelude::*;
 
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::env::Scope;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::meaning::World;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::module as means;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::text::{decimal, digit, int_text};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::value::Value;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::written::lemma_decimal;
+#[cfg(verus_keep_ghost)]
+use vstd::float::FloatBitsProperties;
+
+use super::kinds;
+#[cfg(verus_keep_ghost)]
+use super::meaning;
+#[cfg(verus_keep_ghost)]
+use crate::form::Value as _;
 use crate::form::{Constant, Plan, Predicate, Term};
+#[cfg(verus_keep_ghost)]
+use crate::made::says_term;
 use crate::profile::Profile;
+#[cfg(verus_keep_ghost)]
+use crate::told::fields::lemma_any_value;
+#[cfg(verus_keep_ghost)]
+use crate::told::{lemma_constant_worth, lemma_text_worth, value_in, worth};
 use crate::words::{DropKeep, Maps, Truth};
 
 /// One step of a path.
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Step {
     /// `.name`. `repeated` is what the catalogue says, unless an index or a
@@ -30,6 +65,8 @@ pub(super) enum Step {
 }
 
 /// What a path reads when the event does not have it.
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Zero {
     Text,
@@ -48,21 +85,9 @@ pub(super) enum Zero {
     Open,
 }
 
-impl Zero {
-    pub(super) fn term(&self, profile: &Profile) -> Option<Term> {
-        Some(match self {
-            Self::Text => Term::text(""),
-            Self::Int => Term::constant(Constant::Int(0)),
-            Self::Real => Term::constant(Constant::Real(0.0)),
-            Self::Bool => Term::constant(Constant::Bool(false)),
-            Self::Enum(names) => Term::text(names.first().map_or("", String::as_str)),
-            Self::Open => Term::any(&profile.unknown("uncatalogued_type")),
-            Self::Message | Self::EnumOpen(_) => return None,
-        })
-    }
-}
-
 /// A path as the query writes it, typed.
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 #[derive(Debug, Clone)]
 pub(super) struct Path {
     pub steps: Vec<Step>,
@@ -72,6 +97,8 @@ pub(super) struct Path {
 }
 
 /// The data source a path starts with, if it names one.
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Root {
     Event,
@@ -79,138 +106,1031 @@ pub(super) enum Root {
     Detection,
 }
 
-/// Which root a path reads, and the path below it.
-pub(super) fn root_of(raw: &[Raw]) -> (Root, &[Raw]) {
-    match raw.first() {
-        Some(Raw::Name(n)) if n == "udm" && raw.len() > 1 => {
-            (Root::Event, raw.get(1..).unwrap_or_default())
-        }
-        Some(Raw::Name(n)) if n == "graph" && raw.len() > 1 => {
-            (Root::Entity, raw.get(1..).unwrap_or_default())
-        }
-        Some(Raw::Name(n)) if n == "detection" && raw.len() > 1 => {
-            (Root::Detection, raw.get(1..).unwrap_or_default())
-        }
-        _ => (Root::Event, raw),
+/// A message of the catalogue, by which its fields are looked up.
+// unproved(library): the catalogue is data, read by `opentide-yaral`
+#[verus_verify(external_body)]
+pub(super) struct Held(&'static Message);
+
+/// The type of a field, as the catalogue says it.
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
+pub(super) enum Found {
+    Message(Held),
+    Text,
+    Int,
+    Real,
+    Bool,
+    /// An enum's values, and whether its first is the one numbered 0.
+    Enum(&'static [String], bool),
+    Free,
+}
+
+verus! {
+
+impl Held {
+    /// The message's name.
+    pub uninterp spec fn name(self) -> Seq<char>;
+}
+
+/// The names of an enum's values.
+pub open spec fn names_of(names: Seq<String>) -> Seq<Seq<char>> {
+    names.map_values(|n: String| n@)
+}
+
+/// The type of the meaning that a type of the catalogue is.
+pub(super) open spec fn type_of(of: Found) -> meaning::Type {
+    match of {
+        Found::Message(m) => meaning::Type::Message(m.name()),
+        Found::Text => meaning::Type::Text,
+        Found::Int => meaning::Type::Int,
+        Found::Real => meaning::Type::Real,
+        Found::Bool => meaning::Type::Bool,
+        Found::Enum(names, named) => meaning::Type::Enum(
+            names_of(names@),
+            if named && names@.len() > 0 {
+                Some(names@[0]@)
+            } else {
+                None
+            },
+        ),
+        Found::Free => meaning::Type::Unknown,
     }
 }
 
-/// The catalogue's types along a path.
-// unproved(pending #5246)
-pub(super) fn walk(root: Root, raw: &[Raw]) -> Path {
-    let udm = Udm::cached();
-    let (message, _) = udm.root_for(match root {
+/// The type a field is looked up in.
+pub(super) open spec fn type_at(current: Option<Found>) -> meaning::Type {
+    match current {
+        Some(of) => type_of(of),
+        None => meaning::Type::Unknown,
+    }
+}
+
+/// The schema of the meaning.
+pub(super) open spec fn schema(root: Root) -> meaning::Root {
+    match root {
+        Root::Event => meaning::Root::Event,
+        Root::Entity => meaning::Root::Entity,
+        Root::Detection => meaning::Root::Detection,
+    }
+}
+
+/// The step of the meaning that a step is.
+pub(super) open spec fn step_of(step: Step) -> meaning::Step {
+    match step {
+        Step::Field { name, repeated } => meaning::Step::Field(name@, repeated),
+        Step::Index(n) => meaning::Step::Index(n as int),
+        Step::Label(key) => meaning::Step::Label(key@),
+        Step::Key(key) => meaning::Step::Key(key@),
+    }
+}
+
+pub(super) open spec fn steps_of(steps: Seq<Step>) -> Seq<meaning::Step> {
+    steps.map_values(|s: Step| step_of(s))
+}
+
+/// The steps of a query, as written.
+pub(super) open spec fn raw_of(raw: Seq<Raw>) -> Seq<meaning::Written> {
+    raw.map_values(|s: Raw| meaning::written(s))
+}
+
+/// Whether a zero is that of a type of the meaning.
+pub(super) open spec fn zero_of(zero: Zero, ty: meaning::Type) -> bool {
+    match zero {
+        Zero::Text => ty == meaning::Type::Text,
+        Zero::Int => ty == meaning::Type::Int,
+        Zero::Real => ty == meaning::Type::Real,
+        Zero::Bool => ty == meaning::Type::Bool,
+        Zero::Enum(names) => names@.len() > 0 && ty == meaning::Type::Enum(
+            names_of(names@),
+            Some(names@[0]@),
+        ),
+        Zero::EnumOpen(names) => ty == meaning::Type::Enum(names_of(names@), None),
+        Zero::Message => ty is Message,
+        Zero::Open => ty == meaning::Type::Unknown,
+    }
+}
+
+/// Whether a term is worth a value; with no term, the value is missing.
+pub(super) open spec fn filled_with(w: World, term: Option<Term>, at: Scope, v: Value) -> bool {
+    match term {
+        Some(t) => worth(w, t, at, v),
+        None => v == Value::Missing,
+    }
+}
+
+/// Whether the last step is a field that repeats.
+pub(super) open spec fn ends_repeated(steps: Seq<meaning::Step>) -> bool {
+    steps.len() > 0 && (steps.last() matches meaning::Step::Field(_, true))
+}
+
+} // verus!
+#[verus_verify]
+impl Zero {
+    /// The value an absent field reads as; `None` where it stays missing.
+    #[verus_spec(r =>
+        ensures
+            forall|w: World, at: Scope, ty: meaning::Type|
+                zero_of(*self, ty) ==> #[trigger] filled_with(w, r, at, meaning::zero(w.env, ty)),
+    )]
+    pub(super) fn term(&self, _profile: &Profile) -> Option<Term> {
+        match self {
+            Self::Text => {
+                let t = Term::text("");
+                proof! {
+                    reveal_strlit("");
+                    assert forall|w: World, at: Scope| #[trigger]
+                        worth(w, t, at, Value::Str(Seq::empty())) by {
+                        assert(""@ =~= Seq::<char>::empty());
+                        lemma_text_worth(w, t, at, ""@);
+                    }
+                }
+                Some(t)
+            }
+            Self::Int => {
+                let of = Constant::Int(0);
+                proof_decl! { let ghost given = of; }
+                let t = Term::constant(of);
+                proof! {
+                    assert forall|w: World, at: Scope| #[trigger] worth(w, t, at, Value::Int(0)) by {
+                        lemma_constant_worth(w, given, t, at);
+                    }
+                }
+                Some(t)
+            }
+            Self::Real => {
+                let of = Constant::Real(0.0);
+                proof_decl! { let ghost given = of; }
+                let t = Term::constant(of);
+                proof! {
+                    assert((0.0f64).to_bits_spec() == 0) by (compute);
+                    assert forall|w: World, at: Scope| #[trigger] worth(w, t, at, Value::Real(0)) by {
+                        lemma_constant_worth(w, given, t, at);
+                    }
+                }
+                Some(t)
+            }
+            Self::Bool => {
+                let of = Constant::Bool(false);
+                proof_decl! { let ghost given = of; }
+                let t = Term::constant(of);
+                proof! {
+                    assert forall|w: World, at: Scope| #[trigger]
+                        worth(w, t, at, Value::Bool(false)) by {
+                        lemma_constant_worth(w, given, t, at);
+                    }
+                }
+                Some(t)
+            }
+            Self::Enum(names) => {
+                let t = if names.is_empty() {
+                    Term::text("")
+                } else {
+                    Term::text(names[0].as_str())
+                };
+                proof! {
+                    if names@.len() > 0 {
+                        assert forall|w: World, at: Scope| #[trigger]
+                            worth(w, t, at, Value::Str(names@[0]@)) by {
+                            lemma_text_worth(w, t, at, names@[0]@);
+                        }
+                    }
+                }
+                Some(t)
+            }
+            Self::Open => {
+                let why = kinds::unknown("uncatalogued_type");
+                let t = Term::any(&why);
+                proof! {
+                    reveal_strlit("yaral:");
+                    reveal_strlit("uncatalogued_type");
+                    reveal_strlit("yaral:uncatalogued_type");
+                    assert(why.name() =~= "yaral:uncatalogued_type"@);
+                    assert forall|w: World, at: Scope| #[trigger]
+                        worth(w, t, at, (w.env.opened)("yaral:uncatalogued_type"@).value) by {
+                        assert forall|x: means::Term| #[trigger] says_term(t.formal(), x) implies crate::told::gives(
+                            w,
+                            x,
+                            at,
+                            (w.env.opened)("yaral:uncatalogued_type"@).value,
+                        ) by {
+                            lemma_any_value(w, x->Open_0, at);
+                        }
+                    }
+                }
+                Some(t)
+            }
+            Self::Message | Self::EnumOpen(_) => None,
+        }
+    }
+}
+
+/// Which root a path reads, and the path below it.
+#[verus_spec(r =>
+    ensures
+        (schema(r.0), raw_of(r.1@)) == meaning::rooted(raw_of(raw@)),
+)]
+pub(super) fn root_of(raw: &[Raw]) -> (Root, &[Raw]) {
+    proof! {
+        reveal_strlit("udm");
+        reveal_strlit("graph");
+        reveal_strlit("detection");
+    }
+    if raw.len() <= 1 {
+        return (Root::Event, raw);
+    }
+    let Raw::Name(n) = &raw[0] else {
+        return (Root::Event, raw);
+    };
+    let root = if n.as_str() == "udm" {
+        Root::Event
+    } else if n.as_str() == "graph" {
+        Root::Entity
+    } else if n.as_str() == "detection" {
+        Root::Detection
+    } else {
+        return (Root::Event, raw);
+    };
+    let rest = raw.split_at(1).1;
+    proof! { assert(raw_of(rest@) =~= raw_of(raw@).drop_first()); }
+    (root, rest)
+}
+
+/// The message at the root of a schema.
+// unproved(library): the catalogue is data, read by `opentide-yaral`
+#[verus_verify(external_body)]
+#[verus_spec(r =>
+    ensures
+        r.name() == meaning::root_message(schema(root)),
+)]
+fn root_message(root: Root) -> Held {
+    let (message, _) = Udm::cached().root_for(match root {
         Root::Event => "udm",
         Root::Entity => "graph",
         Root::Detection => "detection",
     });
-    let mut current = Some(TypeKind::Message(message));
+    Held(message)
+}
+
+/// The field of this name: its type, and whether it repeats. What fields there
+/// are is the catalogue's to say.
+// unproved(library): the catalogue is data, read by `opentide-yaral`
+#[verus_verify(external_body)]
+#[verus_spec(r =>
+    ensures
+        meaning::member(of.name(), name@) == match r {
+            Some((found, repeated)) => Some((type_of(found), repeated)),
+            None => None,
+        },
+)]
+fn field_of(of: &Held, name: &str) -> Option<(Found, bool)> {
+    let field = of.0.fields.iter().find(|f| f.name == name)?;
+    let found = match Udm::cached().kind_of(field) {
+        TypeKind::Scalar("bool") => Found::Bool,
+        TypeKind::Scalar("double" | "float") => Found::Real,
+        TypeKind::Scalar("string" | "bytes") => Found::Text,
+        TypeKind::Scalar(_) => Found::Int,
+        TypeKind::Enum(_, values) => Found::Enum(
+            values,
+            values
+                .first()
+                .is_some_and(|v| v.contains("UNSPECIFIED") || v.contains("UNKNOWN")),
+        ),
+        TypeKind::Message(m) => Found::Message(Held(m)),
+        TypeKind::Free => Found::Free,
+    };
+    Some((found, field.repeated))
+}
+
+/// The catalogue's types along a path.
+#[verus_spec(r =>
+    ensures
+        ({
+            let typed = meaning::typed_from(
+                meaning::Type::Message(meaning::root_message(schema(root))),
+                raw_of(raw@),
+                Seq::empty(),
+                false,
+            );
+            &&& steps_of(r.steps@) == typed.0
+            &&& zero_of(r.zero, typed.1)
+            &&& r.list == ends_repeated(typed.0)
+        }),
+)]
+pub(super) fn walk(root: Root, raw: &[Raw]) -> Path {
+    let mut current = Some(Found::Message(root_message(root)));
     let mut steps: Vec<Step> = Vec::new();
     // Whether the value read is free text: a key of a map or of a label.
     let mut mapped = false;
-    for step in raw {
-        match step {
+    proof_decl! {
+        let ghost whole = meaning::typed_from(
+            meaning::Type::Message(meaning::root_message(schema(root))),
+            raw_of(raw@),
+            Seq::empty(),
+            false,
+        );
+    }
+    proof! {
+        assert(raw_of(raw@).skip(0) =~= raw_of(raw@));
+        assert(steps_of(steps@) =~= Seq::<meaning::Step>::empty());
+    }
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= raw@.len(),
+            whole == meaning::typed_from(
+                type_at(current),
+                raw_of(raw@).skip(i as int),
+                steps_of(steps@),
+                mapped,
+            ),
+        decreases raw@.len() - i,
+    ))]
+    while i < raw.len() {
+        proof_decl! {
+            let ghost done = steps_of(steps@);
+            let ghost at = type_at(current);
+        }
+        proof! {
+            let rest = raw_of(raw@).skip(i as int);
+            assert(rest.drop_first() =~= raw_of(raw@).skip(i + 1));
+            assert(rest[0] == meaning::written(raw@[i as int]));
+        }
+        match &raw[i] {
             Raw::Name(name) => {
-                mapped = false;
-                let field = match current {
-                    Some(TypeKind::Message(m)) => m.fields.iter().find(|f| f.name == *name),
+                let field = match &current {
+                    Some(Found::Message(m)) => field_of(m, name),
                     _ => None,
                 };
-                let repeated = field.is_some_and(|f| f.repeated);
+                mapped = false;
+                let repeated = match field {
+                    Some((found, repeated)) => {
+                        current = Some(found);
+                        repeated
+                    }
+                    None => {
+                        current = None;
+                        false
+                    }
+                };
                 steps.push(Step::Field {
                     name: name.clone(),
                     repeated,
                 });
-                current = field.map(|f| udm.kind_of(f));
+                proof! { assert(steps_of(steps@) =~= done.push(meaning::Step::Field(name@, repeated))); }
             }
             Raw::Key(key) => {
-                let label = match current {
-                    Some(TypeKind::Message(m))
-                        if m.fields.iter().any(|f| f.name == "key")
-                            && matches!(steps.last(), Some(Step::Field { repeated: true, .. })) =>
+                proof! {
+                    reveal_strlit("key");
+                    reveal_strlit("value");
+                }
+                let label = match &current {
+                    Some(Found::Message(m))
+                        if last_repeated(&steps) && field_of(m, "key").is_some() =>
                     {
-                        m.fields.iter().find(|f| f.name == "value")
+                        field_of(m, "value")
                     }
                     _ => None,
                 };
-                if let Some(value) = label {
-                    consume(&mut steps);
-                    steps.push(Step::Label(key.clone()));
-                    current = Some(udm.kind_of(value));
-                } else {
-                    steps.push(Step::Key(key.clone()));
-                    current = None;
-                }
+                proof! { assert(label is Some <==> meaning::labels(at, done)); }
                 // A map access gives the first value of its key in all the
                 // entries, so no list above it is unnested.
-                for step in &mut steps {
-                    if let Step::Field { repeated, .. } = step {
-                        *repeated = false;
-                    }
+                steps = unrepeated(steps);
+                if let Some((value, _)) = label {
+                    current = Some(value);
+                    steps.push(Step::Label(key.clone()));
+                    proof! { assert(steps_of(steps@) =~= meaning::unrepeated(done).push(meaning::Step::Label(key@))); }
+                } else {
+                    current = None;
+                    steps.push(Step::Key(key.clone()));
+                    proof! { assert(steps_of(steps@) =~= meaning::unrepeated(done).push(meaning::Step::Key(key@))); }
                 }
                 mapped = true;
             }
             Raw::Number(n) => {
                 consume(&mut steps);
+                proof_decl! { let ghost consumed = steps_of(steps@); }
                 steps.push(Step::Index(*n));
+                proof! { assert(steps_of(steps@) =~= consumed.push(meaning::Step::Index(*n as int))); }
             }
         }
+        i += 1;
     }
-    let list = matches!(steps.last(), Some(Step::Field { repeated: true, .. }));
-    let zero = match current {
-        _ if mapped => Zero::Text,
-        Some(TypeKind::Scalar("bool")) => Zero::Bool,
-        Some(TypeKind::Scalar("double" | "float")) => Zero::Real,
-        Some(TypeKind::Scalar("string" | "bytes")) => Zero::Text,
-        Some(TypeKind::Scalar(_)) => Zero::Int,
-        Some(TypeKind::Enum(_, values)) => match values.first() {
-            Some(first) if first.contains("UNSPECIFIED") || first.contains("UNKNOWN") => {
-                Zero::Enum(values)
-            }
-            _ => Zero::EnumOpen(values),
-        },
-        Some(TypeKind::Message(_)) => Zero::Message,
-        Some(TypeKind::Free) | None => Zero::Open,
-    };
+    proof! { assert(raw_of(raw@).skip(i as int) =~= Seq::<meaning::Written>::empty()); }
+    let list = last_repeated(&steps);
+    let zero = zero_at(current, mapped);
     Path { steps, zero, list }
 }
 
-/// The last field's elements are picked one of: it is no longer unnested.
-fn consume(steps: &mut [Step]) {
-    if let Some(Step::Field { repeated, .. }) = steps.last_mut() {
-        *repeated = false;
+/// The zero of what a path has come to.
+#[verus_spec(r =>
+    ensures
+        zero_of(r, if mapped { meaning::Type::Text } else { type_at(current) }),
+)]
+fn zero_at(current: Option<Found>, mapped: bool) -> Zero {
+    match current {
+        _ if mapped => Zero::Text,
+        Some(Found::Bool) => Zero::Bool,
+        Some(Found::Real) => Zero::Real,
+        Some(Found::Text) => Zero::Text,
+        Some(Found::Int) => Zero::Int,
+        Some(Found::Enum(values, true)) if !values.is_empty() => Zero::Enum(values),
+        Some(Found::Enum(values, _)) => Zero::EnumOpen(values),
+        Some(Found::Message(_)) => Zero::Message,
+        Some(Found::Free) | None => Zero::Open,
     }
 }
 
+/// Whether the last step is a field that repeats.
+#[verus_spec(r =>
+    ensures
+        r == ends_repeated(steps_of(steps@)),
+)]
+fn last_repeated(steps: &[Step]) -> bool {
+    if steps.is_empty() {
+        return false;
+    }
+    match &steps[steps.len() - 1] {
+        Step::Field { repeated, .. } => *repeated,
+        _ => false,
+    }
+}
+
+/// The same steps with no list to unnest.
+#[verus_spec(r =>
+    ensures
+        steps_of(r@) == meaning::unrepeated(steps_of(steps@)),
+)]
+fn unrepeated(steps: Vec<Step>) -> Vec<Step> {
+    proof_decl! { let ghost given = steps@; }
+    let mut out: Vec<Step> = Vec::new();
+    #[cfg_attr(verus_keep_ghost, verus_spec(it =>
+        invariant
+            it.seq() == given,
+            out@.len() == it.index(),
+            forall|k: int|
+                0 <= k < out@.len() ==> step_of(#[trigger] out@[k]) == meaning::unrepeated(
+                    steps_of(given),
+                )[k],
+    ))]
+    for step in steps {
+        out.push(match step {
+            Step::Field { name, .. } => Step::Field {
+                name,
+                repeated: false,
+            },
+            other => other,
+        });
+    }
+    proof! { assert(steps_of(out@) =~= meaning::unrepeated(steps_of(given))); }
+    out
+}
+
+/// The last field's elements are picked one of: it is no longer unnested.
+#[verus_spec(
+    ensures
+        steps_of(final(steps)@) == meaning::last_unrepeated(steps_of(old(steps)@)),
+)]
+fn consume(steps: &mut Vec<Step>) {
+    proof_decl! { let ghost given = steps@; }
+    match steps.pop() {
+        Some(Step::Field { name, .. }) => steps.push(Step::Field {
+            name,
+            repeated: false,
+        }),
+        Some(other) => steps.push(other),
+        None => {}
+    }
+    proof! { assert(steps_of(steps@) =~= meaning::last_unrepeated(steps_of(given))); }
+}
+
+verus! {
+
+/// A step as a query would write it again: what of it a column's name says.
+pub(super) open spec fn shape(step: Step) -> meaning::Written {
+    match step {
+        Step::Field { name, .. } => meaning::Written::Name(name@),
+        Step::Index(n) => meaning::Written::Number(n as int),
+        Step::Label(key) => meaning::Written::Key(key@),
+        Step::Key(key) => meaning::Written::Key(key@),
+    }
+}
+
+pub(super) open spec fn shapes(steps: Seq<Step>) -> Seq<meaning::Written> {
+    steps.map_values(|s: Step| shape(s))
+}
+
+/// A key with a backslash before each `"` and `\`.
+pub open spec fn escaped(key: Seq<char>) -> Seq<char>
+    decreases key.len(),
+{
+    if key.len() == 0 {
+        Seq::empty()
+    } else {
+        escape(key[0]) + escaped(key.drop_first())
+    }
+}
+
+pub open spec fn escape(c: char) -> Seq<char> {
+    if c == '"' || c == '\\' {
+        seq!['\\', c]
+    } else {
+        seq![c]
+    }
+}
+
+/// What a step adds to a name; `first` where it starts it.
+pub open spec fn piece(step: meaning::Written, first: bool) -> Seq<char> {
+    match step {
+        meaning::Written::Name(n) => if first {
+            n
+        } else {
+            seq!['.'] + n
+        },
+        meaning::Written::Number(n) => seq!['['] + int_text(n) + seq![']'],
+        meaning::Written::Key(k) => seq!['[', '"'] + escaped(k) + seq!['"', ']'],
+    }
+}
+
+/// The name of a column for a path.
+pub open spec fn spelled_path(steps: Seq<meaning::Written>) -> Seq<char>
+    decreases steps.len(),
+{
+    if steps.len() == 0 {
+        Seq::empty()
+    } else {
+        let before = spelled_path(steps.drop_last());
+        before + piece(steps.last(), before.len() == 0)
+    }
+}
+
+/// What the steps behind a first one add.
+pub open spec fn rest(steps: Seq<meaning::Written>) -> Seq<char>
+    decreases steps.len(),
+{
+    if steps.len() == 0 {
+        Seq::empty()
+    } else {
+        piece(steps[0], false) + rest(steps.drop_first())
+    }
+}
+
+/// Field names are names: not empty, and with no `.` and no `[`.
+pub open spec fn plain_names(steps: Seq<meaning::Written>) -> bool {
+    forall|i: int|
+        0 <= i < steps.len() ==> (#[trigger] steps[i] matches meaning::Written::Name(n) ==> n.len()
+            > 0 && !n.contains('.') && !n.contains('['))
+}
+
+/// A name, read from its front.
+proof fn lemma_from_the_front(steps: Seq<meaning::Written>)
+    requires
+        steps.len() > 0,
+        plain_names(steps),
+    ensures
+        spelled_path(steps) == piece(steps[0], true) + rest(steps.drop_first()),
+        spelled_path(steps).len() > 0,
+    decreases steps.len(),
+{
+    let before = steps.drop_last();
+    if steps.len() == 1 {
+        assert(spelled_path(before) =~= Seq::<char>::empty());
+        assert(rest(steps.drop_first()) =~= Seq::<char>::empty());
+        assert(spelled_path(steps) =~= piece(steps[0], true) + rest(steps.drop_first()));
+        assert(steps[0] == steps[0]);
+    } else {
+        assert(plain_names(before)) by {
+            assert forall|i: int| 0 <= i < before.len() implies (#[trigger] before[i]
+                matches meaning::Written::Name(n) ==> n.len() > 0 && !n.contains('.')
+                && !n.contains('[')) by {
+                assert(before[i] == steps[i]);
+            }
+        }
+        lemma_from_the_front(before);
+        lemma_rest_end(steps.drop_first());
+        assert(steps.drop_first().drop_last() =~= before.drop_first());
+        assert(spelled_path(steps) =~= piece(steps[0], true) + rest(steps.drop_first()));
+    }
+}
+
+/// What the last step adds is at the end.
+proof fn lemma_rest_end(steps: Seq<meaning::Written>)
+    requires
+        steps.len() > 0,
+    ensures
+        rest(steps) == rest(steps.drop_last()) + piece(steps.last(), false),
+    decreases steps.len(),
+{
+    if steps.len() == 1 {
+        assert(rest(steps.drop_first()) =~= Seq::<char>::empty());
+        assert(rest(steps.drop_last()) =~= Seq::<char>::empty());
+        assert(rest(steps) =~= piece(steps.last(), false));
+    } else {
+        lemma_rest_end(steps.drop_first());
+        assert(steps.drop_first().drop_last() =~= steps.drop_last().drop_first());
+        assert(rest(steps) =~= rest(steps.drop_last()) + piece(steps.last(), false));
+    }
+}
+
+/// Whether a text is empty or starts a further step.
+pub open spec fn at_a_step(t: Seq<char>) -> bool {
+    t.len() == 0 || t[0] == '.' || t[0] == '['
+}
+
+/// An escaped key ends where its `"]` stands: two keys with what follows them
+/// read alike only where they are one.
+proof fn lemma_key_end(a: Seq<char>, x: Seq<char>, b: Seq<char>, y: Seq<char>)
+    requires
+        escaped(a) + seq!['"', ']'] + x == escaped(b) + seq!['"', ']'] + y,
+    ensures
+        a == b,
+        x == y,
+    decreases a.len(),
+{
+    let l = escaped(a) + seq!['"', ']'] + x;
+    let r = escaped(b) + seq!['"', ']'] + y;
+    if a.len() > 0 {
+        assert(l[0] == escape(a[0])[0]);
+    } else {
+        assert(l[0] == '"');
+    }
+    if b.len() > 0 {
+        assert(r[0] == escape(b[0])[0]);
+    } else {
+        assert(r[0] == '"');
+    }
+    if a.len() == 0 {
+        assert(b.len() == 0);
+        assert(x =~= l.skip(2));
+        assert(y =~= r.skip(2));
+        assert(a =~= b);
+    } else {
+        assert(b.len() > 0);
+        let n = escape(a[0]).len() as int;
+        if n == 2 {
+            assert(l[1] == a[0]);
+            assert(r[1] == escape(b[0])[1]);
+        }
+        assert(a[0] == b[0]);
+        assert(escaped(a.drop_first()) + seq!['"', ']'] + x =~= l.skip(n));
+        assert(escaped(b.drop_first()) + seq!['"', ']'] + y =~= r.skip(n));
+        lemma_key_end(a.drop_first(), x, b.drop_first(), y);
+        assert(a =~= seq![a[0]] + a.drop_first());
+        assert(b =~= seq![b[0]] + b.drop_first());
+    }
+}
+
+/// A name ends where a further step starts.
+proof fn lemma_name_end(a: Seq<char>, x: Seq<char>, b: Seq<char>, y: Seq<char>)
+    requires
+        a + x == b + y,
+        !a.contains('.') && !a.contains('['),
+        !b.contains('.') && !b.contains('['),
+        at_a_step(x),
+        at_a_step(y),
+    ensures
+        a == b,
+        x == y,
+{
+    if a.len() < b.len() {
+        assert((a + x)[a.len() as int] == b[a.len() as int]);
+        assert(x[0] == b[a.len() as int]);
+        assert(b.contains(b[a.len() as int]));
+    } else if b.len() < a.len() {
+        assert((b + y)[b.len() as int] == a[b.len() as int]);
+        assert(y[0] == a[b.len() as int]);
+        assert(a.contains(a[b.len() as int]));
+    }
+    assert(a =~= (a + x).take(a.len() as int));
+    assert(b =~= (b + y).take(b.len() as int));
+    assert(x =~= (a + x).skip(a.len() as int));
+    assert(y =~= (b + y).skip(b.len() as int));
+}
+
+/// A number's digits, with its sign, are its own and hold no `]`.
+proof fn lemma_int(a: int, x: Seq<char>, b: int, y: Seq<char>)
+    requires
+        int_text(a) + seq![']'] + x == int_text(b) + seq![']'] + y,
+    ensures
+        a == b,
+        x == y,
+{
+    lemma_sign(a);
+    lemma_sign(b);
+    let (s, t) = (int_text(a), int_text(b));
+    let l = s + seq![']'] + x;
+    let r = t + seq![']'] + y;
+    if s.len() < t.len() {
+        assert(l[s.len() as int] == ']');
+        assert(r[s.len() as int] == t[s.len() as int]);
+    } else if t.len() < s.len() {
+        assert(r[t.len() as int] == ']');
+        assert(l[t.len() as int] == s[t.len() as int]);
+    }
+    assert(s =~= l.take(s.len() as int));
+    assert(t =~= r.take(t.len() as int));
+    assert(x =~= l.skip(s.len() + 1int));
+    assert(y =~= r.skip(t.len() + 1int));
+    let (p, q) = (if a < 0 { -a } else { a }, if b < 0 { -b } else { b });
+    lemma_decimal(p as nat);
+    lemma_decimal(q as nat);
+    assert(s[0] == if a < 0 { '-' } else { decimal(p as nat)[0] });
+    assert(t[0] == if b < 0 { '-' } else { decimal(q as nat)[0] });
+    assert((a < 0) == (b < 0));
+    if a < 0 {
+        assert(decimal(p as nat) =~= s.skip(1));
+        assert(decimal(q as nat) =~= t.skip(1));
+    }
+}
+
+proof fn lemma_sign(a: int)
+    ensures
+        int_text(a).len() > 0,
+        !int_text(a).contains(']'),
+        int_text(a)[0] != '"',
+        forall|i: int| 0 <= i < int_text(a).len() ==> #[trigger] int_text(a)[i] != ']',
+{
+    let p = if a < 0 { -a } else { a };
+    lemma_decimal(p as nat);
+    let t = int_text(a);
+    assert forall|i: int| 0 <= i < t.len() implies #[trigger] t[i] != ']' && t[i] != '"' by {
+        if a < 0 && i > 0 {
+            assert(t[i] == decimal(p as nat)[i - 1]);
+        }
+    }
+}
+
+/// What steps add reads back as those steps.
+proof fn lemma_rest_one(a: Seq<meaning::Written>, b: Seq<meaning::Written>)
+    requires
+        rest(a) == rest(b),
+        plain_names(a),
+        plain_names(b),
+    ensures
+        a == b,
+    decreases a.len(),
+{
+    if a.len() > 0 {
+        assert(rest(a)[0] == piece(a[0], false)[0]);
+    }
+    if b.len() > 0 {
+        assert(rest(b)[0] == piece(b[0], false)[0]);
+    }
+    if a.len() == 0 {
+        assert(b.len() == 0);
+        assert(a =~= b);
+    } else {
+        assert(b.len() > 0);
+        let (x, y) = (rest(a.drop_first()), rest(b.drop_first()));
+        lemma_piece(a, b);
+        assert(plain_names(a.drop_first())) by {
+            assert forall|i: int| 0 <= i < a.len() - 1 implies (#[trigger] a.drop_first()[i]
+                matches meaning::Written::Name(n) ==> n.len() > 0 && !n.contains('.')
+                && !n.contains('[')) by {
+                assert(a.drop_first()[i] == a[i + 1]);
+            }
+        }
+        assert(plain_names(b.drop_first())) by {
+            assert forall|i: int| 0 <= i < b.len() - 1 implies (#[trigger] b.drop_first()[i]
+                matches meaning::Written::Name(n) ==> n.len() > 0 && !n.contains('.')
+                && !n.contains('[')) by {
+                assert(b.drop_first()[i] == b[i + 1]);
+            }
+        }
+        lemma_rest_one(a.drop_first(), b.drop_first());
+        assert(a =~= seq![a[0]] + a.drop_first());
+        assert(b =~= seq![b[0]] + b.drop_first());
+    }
+}
+
+/// The first of them reads alike only where it is one.
+proof fn lemma_piece(a: Seq<meaning::Written>, b: Seq<meaning::Written>)
+    requires
+        a.len() > 0,
+        b.len() > 0,
+        rest(a) == rest(b),
+        plain_names(a),
+        plain_names(b),
+    ensures
+        a[0] == b[0],
+        rest(a.drop_first()) == rest(b.drop_first()),
+{
+    let (x, y) = (rest(a.drop_first()), rest(b.drop_first()));
+    let (l, r) = (rest(a), rest(b));
+    assert(l == piece(a[0], false) + x);
+    assert(r == piece(b[0], false) + y);
+    assert(at_a_step(x)) by {
+        if a.len() > 1 {
+            assert(x[0] == piece(a.drop_first()[0], false)[0]);
+        }
+    }
+    assert(at_a_step(y)) by {
+        if b.len() > 1 {
+            assert(y[0] == piece(b.drop_first()[0], false)[0]);
+        }
+    }
+    assert(l[0] == piece(a[0], false)[0]);
+    assert(r[0] == piece(b[0], false)[0]);
+    match a[0] {
+        meaning::Written::Name(n) => {
+            let m = b[0]->Name_0;
+            assert(b[0] is Name);
+            assert(n + x =~= l.skip(1));
+            assert(m + y =~= r.skip(1));
+            lemma_name_end(n, x, m, y);
+        },
+        meaning::Written::Number(n) => {
+            lemma_sign(n);
+            assert(l[1] == int_text(n)[0]);
+            if let meaning::Written::Key(_) = b[0] {
+                assert(r[1] == '"');
+            }
+            assert(b[0] is Number);
+            let m = b[0]->Number_0;
+            assert(int_text(n) + seq![']'] + x =~= l.skip(1));
+            assert(int_text(m) + seq![']'] + y =~= r.skip(1));
+            lemma_int(n, x, m, y);
+        },
+        meaning::Written::Key(k) => {
+            assert(l[1] == '"');
+            if let meaning::Written::Number(m) = b[0] {
+                lemma_sign(m);
+                assert(r[1] == int_text(m)[0]);
+            }
+            assert(b[0] is Key);
+            let m = b[0]->Key_0;
+            assert(escaped(k) + seq!['"', ']'] + x =~= l.skip(2));
+            assert(escaped(m) + seq!['"', ']'] + y =~= r.skip(2));
+            lemma_key_end(k, x, m, y);
+        },
+    }
+}
+
+/// Two paths of names that are written with one column's name are one path.
+pub proof fn lemma_one_name(a: Seq<meaning::Written>, b: Seq<meaning::Written>)
+    requires
+        spelled_path(a) == spelled_path(b),
+        plain_names(a),
+        plain_names(b),
+        a.len() > 0 ==> a[0] is Name,
+        b.len() > 0 ==> b[0] is Name,
+    ensures
+        a == b,
+{
+    if a.len() > 0 {
+        lemma_from_the_front(a);
+    }
+    if b.len() > 0 {
+        lemma_from_the_front(b);
+    }
+    if a.len() == 0 || b.len() == 0 {
+        assert(a =~= b);
+    } else {
+        let (n, m) = (a[0]->Name_0, b[0]->Name_0);
+        let (x, y) = (rest(a.drop_first()), rest(b.drop_first()));
+        assert(at_a_step(x)) by {
+            if a.len() > 1 {
+                assert(x[0] == piece(a.drop_first()[0], false)[0]);
+            }
+        }
+        assert(at_a_step(y)) by {
+            if b.len() > 1 {
+                assert(y[0] == piece(b.drop_first()[0], false)[0]);
+            }
+        }
+        lemma_name_end(n, x, m, y);
+        assert(plain_names(a.drop_first())) by {
+            assert forall|i: int| 0 <= i < a.len() - 1 implies (#[trigger] a.drop_first()[i]
+                matches meaning::Written::Name(n) ==> n.len() > 0 && !n.contains('.')
+                && !n.contains('[')) by {
+                assert(a.drop_first()[i] == a[i + 1]);
+            }
+        }
+        assert(plain_names(b.drop_first())) by {
+            assert forall|i: int| 0 <= i < b.len() - 1 implies (#[trigger] b.drop_first()[i]
+                matches meaning::Written::Name(n) ==> n.len() > 0 && !n.contains('.')
+                && !n.contains('[')) by {
+                assert(b.drop_first()[i] == b[i + 1]);
+            }
+        }
+        lemma_rest_one(a.drop_first(), b.drop_first());
+        assert(a =~= seq![a[0]] + a.drop_first());
+        assert(b =~= seq![b[0]] + b.drop_first());
+    }
+}
+
+/// The semantics' digits are `opentide-core`'s.
+proof fn lemma_digits(n: nat)
+    ensures
+        opentide_core::duration::decimal_text(n) == decimal(n),
+    decreases n,
+{
+    if n < 10 {
+        assert(opentide_core::duration::decimal_text(n) =~= decimal(n));
+    } else {
+        lemma_digits(n / 10);
+        assert(opentide_core::duration::decimal_text(n) =~= decimal(n));
+    }
+}
+
+/// An escaped key, one character longer.
+proof fn lemma_escaped_push(key: Seq<char>, c: char)
+    ensures
+        escaped(key.push(c)) == escaped(key) + escape(c),
+    decreases key.len(),
+{
+    if key.len() == 0 {
+        assert(key.push(c).drop_first() =~= Seq::<char>::empty());
+        assert(escaped(Seq::<char>::empty()) =~= Seq::<char>::empty());
+        assert(escaped(key.push(c)) =~= escape(c));
+    } else {
+        assert(key.push(c).drop_first() =~= key.drop_first().push(c));
+        lemma_escaped_push(key.drop_first(), c);
+        assert(escaped(key.push(c)) =~= escaped(key) + escape(c));
+    }
+}
+
+} // verus!
 /// The path as a column's name, a different one for each path: a key's `"` and
 /// `\` are escaped.
+#[verus_spec(r =>
+    ensures
+        r@ == spelled_path(shapes(steps@)),
+)]
 pub(super) fn written(steps: &[Step]) -> String {
     let mut out = String::new();
-    for step in steps {
-        match step {
+    let mut i = 0;
+    proof! { assert(shapes(steps@).take(0) =~= Seq::<meaning::Written>::empty()); }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= steps@.len(),
+            out@ == spelled_path(shapes(steps@).take(i as int)),
+        decreases steps@.len() - i,
+    ))]
+    while i < steps.len() {
+        proof_decl! { let ghost before = out@; }
+        proof! {
+            let done = shapes(steps@).take(i + 1);
+            assert(done.drop_last() =~= shapes(steps@).take(i as int));
+            assert(done.last() == shape(steps@[i as int]));
+        }
+        match &steps[i] {
             Step::Field { name, .. } => {
+                proof! { reveal_strlit("."); }
                 if !out.is_empty() {
                     out.push('.');
                 }
                 out.push_str(name);
+                proof! { assert(out@ =~= before + piece(shape(steps@[i as int]), before.len() == 0)); }
             }
             Step::Index(n) => {
                 out.push('[');
-                out.push_str(&n.to_string());
+                if *n < 0 {
+                    out.push('-');
+                }
+                // Its size, which for the least number no `i64` holds.
+                let size = match u64::try_from(if *n < 0 { -(*n + 1) } else { *n }) {
+                    Ok(size) if *n < 0 => size + 1,
+                    Ok(size) => size,
+                    // Not reached: the number is not negative.
+                    Err(_) => 0,
+                };
+                let digits = decimal_of(size);
+                out.push_str(digits.as_str());
                 out.push(']');
+                proof! {
+                    lemma_digits((if *n < 0 { -*n } else { *n as int }) as nat);
+                    assert(out@ =~= before + piece(shape(steps@[i as int]), before.len() == 0));
+                }
             }
             Step::Label(key) | Step::Key(key) => {
-                out.push_str("[\"");
+                out.push('[');
+                out.push('"');
+                proof_decl! { let ghost opened = out@; }
+                #[cfg_attr(verus_keep_ghost, verus_spec(it =>
+                    invariant
+                        it.seq() == key@,
+                        out@ == opened + escaped(key@.take(it.index() as int)),
+                ))]
                 for c in key.chars() {
-                    if matches!(c, '"' | '\\') {
+                    proof! {
+                        let n = it.index() as int;
+                        assert(key@.take(n + 1) =~= key@.take(n).push(c));
+                        lemma_escaped_push(key@.take(n), c);
+                    }
+                    if c == '"' || c == '\\' {
                         out.push('\\');
                     }
                     out.push(c);
                 }
-                out.push_str("\"]");
+                proof! { assert(key@.take(key@.len() as int) =~= key@); }
+                out.push('"');
+                out.push(']');
+                proof! { assert(out@ =~= before + piece(shape(steps@[i as int]), before.len() == 0)); }
             }
         }
+        i += 1;
     }
+    proof! { assert(shapes(steps@).take(i as int) =~= shapes(steps@)); }
     out
 }
 
@@ -557,5 +1477,33 @@ impl Input {
     /// several rows.
     pub(super) fn unnests(&self) -> bool {
         self.depths.iter().any(|(_, lists)| !lists.is_empty())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_field_is_the_catalogues() {
+        let event = root_message(Root::Event);
+        let under = |of: &Held, name: &str| field_of(of, name);
+        let Some((Found::Message(principal), false)) = under(&event, "principal") else {
+            panic!("`principal` is one message");
+        };
+        assert!(matches!(under(&principal, "ip"), Some((Found::Text, true))));
+        assert!(matches!(
+            under(&event, "about"),
+            Some((Found::Message(_), true))
+        ));
+        assert!(under(&event, "no_such_field").is_none());
+        assert_eq!(walk(Root::Entity, &[]).zero, Zero::Message);
+        let kind = |path: &[&str]| {
+            let raw: Vec<Raw> = path.iter().map(|n| Raw::Name((*n).to_owned())).collect();
+            walk(Root::Event, &raw).zero
+        };
+        assert!(matches!(kind(&["metadata", "event_type"]), Zero::Enum(_)));
+        assert_eq!(kind(&["principal", "port"]), Zero::Int);
+        assert_eq!(kind(&["no_such_field"]), Zero::Open);
     }
 }
