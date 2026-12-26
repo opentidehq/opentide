@@ -33,6 +33,8 @@ use super::rows::within;
 #[cfg(verus_keep_ghost)]
 use super::*;
 
+pub mod one;
+
 verus! {
 
 // ---- Keys
@@ -980,7 +982,7 @@ proof fn lemma_members(
 
 // ---- Some rows in the picked order
 /// Whether these are numbers of rows of a table of this length, each once.
-pub(super) open spec fn are_rows(members: Seq<int>, len: nat) -> bool {
+pub open spec fn are_rows(members: Seq<int>, len: nat) -> bool {
     &&& members.no_duplicates()
     &&& forall|i: int| 0 <= i < members.len() ==> 0 <= #[trigger] members[i] < len
 }

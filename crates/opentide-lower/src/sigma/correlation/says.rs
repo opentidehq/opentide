@@ -24,8 +24,9 @@ use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
 use super::super::correlated::{
-    Hit, Rules, alike, as_a_number, counted_for, counts, fields_of, finds_near, inner, is_grouped,
-    looks_near, meets_all, near, numbers, on_a_grid, read_for, span, under, when,
+    Hit, Rules, alike, are_read, as_a_number, counted_for, counts, fields_of, finds_near, ids,
+    inner, is_grouped, looks_near, meets_all, near, numbers, on_a_grid, once, read_for, some_of,
+    span, under, when,
 };
 #[cfg(verus_keep_ghost)]
 use crate::form::{Plan, Value as _};
@@ -236,6 +237,33 @@ pub open spec fn all_give_columns(
         0 <= n < made.len() && #[trigger] says_plan(made[n].formal(), p) ==> exists|q: means::Plan|
          #[trigger]
             says_plan(inputs[n].formal(), q) && gives_columns(rules, of, n, q, p)
+}
+
+// ---- the rows that are read: `once.rs` ----
+/// The ids of the events of some rows.
+pub open spec fn ids_of(rows: Table) -> Seq<Value> {
+    rows.map_values(|t: Tuple| seen(t.row, "$id"@))
+}
+
+/// Whether a table has the rows of `q` that a correlation reads.
+pub open spec fn has_once(
+    rules: Rules,
+    of: Correlation,
+    w: World,
+    q: means::Plan,
+    made: Fate<Table>,
+) -> bool {
+    exists|below: Scope|
+        match #[trigger] table(w, q, below) {
+            Err(stop) => made == Err::<Table, Stop>(stop),
+            Ok(rows) => made matches Ok(out) && exists|left: Seq<int>| #[trigger]
+                are_read(once(w.env, rules, of), ids_of(rows), left) && out == rows_of(rows, left),
+        }
+}
+
+/// Whether a plan has such a table, wherever it stands.
+pub open spec fn reads_once(rules: Rules, of: Correlation, q: means::Plan, p: means::Plan) -> bool {
+    forall|w: World, at: Scope| has_once(rules, of, w, q, #[trigger] table(w, p, at))
 }
 
 // ---- the aggregates beside each row: `windows.rs` ----
@@ -488,6 +516,19 @@ pub open spec fn is_counted(
         }
 }
 
+/// The same, whichever hits it finds.
+pub open spec fn is_counted_in(
+    e: Env,
+    rules: Rules,
+    of: Correlation,
+    inner: bool,
+    rows: Table,
+    hits: Seq<Hit>,
+    out: Table,
+) -> bool {
+    exists|found: Seq<int>| #[trigger] is_counted(e, rules, of, inner, rows, hits, out, found)
+}
+
 /// The rows of an occurrence.
 pub open spec fn rows_of(rows: Table, one: Seq<int>) -> Table {
     one.map_values(|i: int| rows[i])
@@ -591,7 +632,16 @@ pub open spec fn is_found(
         exists|found: Seq<Seq<int>>| #[trigger]
             is_near_each_other(e, rules, of, inner, rows, all, out, found)
     } else {
-        exists|found: Seq<int>| #[trigger] is_counted(e, rules, of, inner, rows, all, out, found)
+        exists|left: Seq<int>| #[trigger]
+            are_read(once(e, rules, of), ids(all), left) && is_counted_in(
+                e,
+                rules,
+                of,
+                inner,
+                rows_of(rows, left),
+                some_of(all, left),
+                out,
+            )
     }
 }
 

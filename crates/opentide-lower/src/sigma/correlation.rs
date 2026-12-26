@@ -9,6 +9,7 @@
 
 mod given;
 mod meets;
+mod once;
 #[cfg(verus_keep_ghost)]
 pub mod says;
 mod sequence;
@@ -480,6 +481,8 @@ fn plan(
         proof! { assert(false); }
         return Err(Not("correlation", Why::Unresolved));
     };
+    proof_decl! { let ghost joint = input; }
+    let input = whole.once(input);
     let rows = whole.numbers(input)?;
     proof_decl! { let ghost (with, names) = (rows.plan, names_of(rows.counts@)); }
     let r = whole.meets(session, rows)?;
@@ -490,9 +493,11 @@ fn plan(
             assert(is_whole(whole, said));
             let q = choose|q: means::Plan| #[trigger] says_plan(with.formal(), q)
                 && says::gives_what_passes(*of, q, p, names);
-            let all_rows = choose|one: means::Plan| #[trigger] says_plan(input.formal(), one)
+            let read = choose|one: means::Plan| #[trigger] says_plan(input.formal(), one)
                 && says::gives_numbers(said, *of, inner, one, q, names);
-            let qs = lemma_counting(said, *of, inner, given, all, all_rows, q, p, names);
+            let all_rows = choose|one: means::Plan| #[trigger] says_plan(joint.formal(), one)
+                && says::reads_once(said, *of, one, read);
+            let qs = lemma_counting(said, *of, inner, given, all, all_rows, read, q, p, names);
         }
     }
     Ok(r)

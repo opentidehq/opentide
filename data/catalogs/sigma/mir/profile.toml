@@ -142,6 +142,10 @@ name = "value_fields"
 reason = "The specification links several fields of a `value_count` by AND, and does not say whether that counts their combinations or each by itself."
 
 [[open]]
+name = "repeated_event"
+reason = "Sigma does not say whether an event that two rules match gives its value once or for each of them, where `value_sum`, `value_avg`, `value_median` or `value_percentile` takes the values of the events together."
+
+[[open]]
 name = "same_event"
 reason = "Sigma does not say whether one event that two rules of a `temporal_ordered` match fills both places."
 
@@ -700,14 +704,14 @@ source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70d
 [[row]]
 of = "correlation type"
 names = ["value_sum"]
-code = "The same with `sum` of the field as a number. An event that two of the rules match gives a value for each, as an alias can give each rule a field of its own."
+code = "The same with `sum` of the field as a number. An event that two of the rules match, or a rule with two conditions matches twice, has a row for each. Splunk's `multisearch` counts both and Elasticsearch's `OR` finds the event once, so `repeated_event` is open: `keep` leaves one row of each `$id`, or all."
 status = "documented"
 source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-correlation-rules-specification.md#value-sum-value_sum"
 
 [[row]]
 of = "correlation type"
 names = ["value_avg"]
-code = "The same with `avg` of the field as a number, with a value for each rule that an event matches."
+code = "The same with `avg` of the field as a number."
 status = "documented"
 source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-correlation-rules-specification.md#value-average-value_avg"
 

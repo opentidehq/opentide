@@ -523,6 +523,49 @@ pub open spec fn counts(
             read_for(e, rules, of, hits, i, order) && !holds_at(e, rules, of, hits, i, order)
 }
 
+/// Whether a type takes the values of a field together, rather than counts different things.
+pub open spec fn adds_up(kind: Text) -> bool {
+    kind == "value_sum"@ || kind == "value_avg"@ || kind == "value_median"@ || kind
+        == "value_percentile"@
+}
+
+/// Whether an event gives one value, however many rules of the correlation match it. "Sigma does
+/// not say whether an event that two rules match gives its value once or for each of them"
+/// (`repeated_event`). What another correlation found is no event, and always gives its own.
+pub open spec fn once(e: Env, rules: Rules, of: Correlation) -> bool {
+    &&& of.kind matches Some(kind) && adds_up(kind.text@)
+    &&& forall|n: int| 0 <= n < of.rules@.len() ==> #[trigger] inner(rules, of, n) is None
+    &&& choice(e, "repeated_event"@, 2) == 1
+}
+
+/// Whether two hits, by their ids, are of one event. One without an id is of none that is known.
+pub open spec fn one_event(a: Value, b: Value) -> bool {
+    !(a is Missing) && !(b is Missing) && key(a) == key(b)
+}
+
+/// Whether `left` are the hits that a correlation reads, in any order, by the ids of all: each of
+/// them, or one of each event. Nothing says which one of an event, and it matters only where an
+/// alias gives two rules a field each.
+pub open spec fn are_read(once: bool, ids: Seq<Value>, left: Seq<int>) -> bool {
+    &&& left.no_duplicates()
+    &&& forall|k: int| 0 <= k < left.len() ==> 0 <= #[trigger] left[k] < ids.len()
+    &&& forall|i: int|
+        0 <= i < ids.len() ==> left.contains(i) || once && exists|k: int|
+            0 <= k < left.len() && one_event(ids[i], #[trigger] ids[left[k]])
+    &&& once ==> forall|k: int, l: int|
+        0 <= k < l < left.len() ==> !one_event(ids[#[trigger] left[k]], ids[#[trigger] left[l]])
+}
+
+/// The ids of some hits.
+pub open spec fn ids(hits: Seq<Hit>) -> Seq<Value> {
+    hits.map_values(|hit: Hit| hit.id)
+}
+
+/// Some of the hits, by their places.
+pub open spec fn some_of(hits: Seq<Hit>, left: Seq<int>) -> Seq<Hit> {
+    left.map_values(|i: int| hits[i])
+}
+
 /// Whether two hits stand in the order of `rules`: "in addition […] the events appear in the order
 /// provided". "Sigma does not say whether two events of the same instant are in order"
 /// (`same_time`), nor "whether one event that two rules […] match fills both places"

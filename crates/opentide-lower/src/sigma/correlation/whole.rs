@@ -11,15 +11,17 @@ use opentide_sigma::rule::Correlation;
 use vstd::prelude::*;
 
 use super::super::correlated::{
-    Hit, Rules, counts, holds_at, is_grouped, looks_near, meets_all, numbers, read_for,
+    Hit, Rules, are_read, counts, holds_at, ids, is_grouped, looks_near, meets_all, numbers, once,
+    read_for, some_of,
 };
 use super::super::detection::{lemma_union_of, together};
 use super::says::{
     all_give_columns, all_happened, all_lined_up, all_prepared, are_plans, are_tables, can_compare,
     correlates, gives_columns, gives_numbers, gives_occurrences, gives_what_passes, happened,
-    has_all_numbers, has_columns, has_found, has_numbers, has_table, has_the_numbers,
-    has_what_passes, hits, hits_of, is_counted, is_found, is_near_each_other, keeps, one_stops,
-    passes, prepares, read_column, reading, readings, rows_of, same_fields, seen,
+    has_all_numbers, has_columns, has_found, has_numbers, has_once, has_table, has_the_numbers,
+    has_what_passes, hits, hits_of, ids_of, is_counted, is_counted_in, is_found,
+    is_near_each_other, keeps, one_stops, passes, prepares, read_column, reading, readings,
+    reads_once, rows_of, same_fields, seen,
 };
 use super::sequence::rows::{lemma_at, lemma_find, off};
 use crate::form::{Plan, Value as _};
@@ -802,6 +804,7 @@ pub(super) proof fn lemma_counting(
     inputs: Seq<Plan>,
     steps: Seq<Plan>,
     joined: means::Plan,
+    read: means::Plan,
     with: means::Plan,
     p: means::Plan,
     names: Seq<Seq<Text>>,
@@ -811,7 +814,8 @@ pub(super) proof fn lemma_counting(
         steps.len() > 0,
         all_give_columns(rules, of, inputs, steps),
         together(joined, steps),
-        gives_numbers(rules, of, inner, joined, with, names),
+        reads_once(rules, of, joined, read),
+        gives_numbers(rules, of, inner, read, with, names),
         gives_what_passes(of, with, p, names),
     ensures
         are_plans(inputs, qs),
@@ -821,7 +825,7 @@ pub(super) proof fn lemma_counting(
     let qs = lemma_below(rules, of, inputs, steps, ps);
     assert forall|w: World, at: Scope|
         has_found(rules, of, inner, w, qs, #[trigger] table(w, p, at)) by {
-        lemma_counted_at(rules, of, inner, qs, ps, joined, with, p, names, w, at);
+        lemma_counted_at(rules, of, inner, qs, ps, joined, read, with, p, names, w, at);
     }
     qs
 }
@@ -834,6 +838,7 @@ proof fn lemma_counted_at(
     qs: Seq<means::Plan>,
     ps: Seq<means::Plan>,
     joined: means::Plan,
+    read: means::Plan,
     with: means::Plan,
     p: means::Plan,
     names: Seq<Seq<Text>>,
@@ -849,7 +854,8 @@ proof fn lemma_counted_at(
                 Ok(rows) => exists|tabs: Seq<Table>| #[trigger]
                     are_tables(w, ps, tabs) && rows == tabs.flatten(),
             },
-        gives_numbers(rules, of, inner, joined, with, names),
+        reads_once(rules, of, joined, read),
+        gives_numbers(rules, of, inner, read, with, names),
         gives_what_passes(of, with, p, names),
     ensures
         has_found(rules, of, inner, w, qs, table(w, p, at)),
@@ -865,37 +871,101 @@ proof fn lemma_counted_at(
                 keeps(e, of, rows, out, kept, names)),
         };
     let numbered = table(w, with, below);
-    assert(has_the_numbers(rules, of, inner, w, joined, numbered, names));
-    let under = choose|under: Scope|
-        match #[trigger] table(w, joined, under) {
+    assert(has_the_numbers(rules, of, inner, w, read, numbered, names));
+    let here = choose|here: Scope|
+        match #[trigger] table(w, read, here) {
             Err(stop) => numbered == Err::<Table, Stop>(stop),
             Ok(rows) => numbered matches Ok(out) && forall|hits: Seq<Hit>| #[trigger]
                 all_prepared(e, rules, of, hits, rows) ==> exists|which: Seq<int>| #[trigger]
                     has_all_numbers(e, rules, of, inner, hits, rows, out, which, names),
         };
+    let left_over = table(w, read, here);
+    assert(has_once(rules, of, w, joined, left_over));
+    let under = choose|under: Scope|
+        match #[trigger] table(w, joined, under) {
+            Err(stop) => left_over == Err::<Table, Stop>(stop),
+            Ok(rows) => left_over matches Ok(out) && exists|left: Seq<int>| #[trigger]
+                are_read(once(e, rules, of), ids_of(rows), left) && out == rows_of(rows, left),
+        };
     match table(w, joined, under) {
         Err(stop) => lemma_stops(rules, of, qs, ps, w, stop),
-        Ok(b) => {
+        Ok(all) => {
             let to = choose|tabs: Seq<Table>| #[trigger]
-                are_tables(w, ps, tabs) && b == tabs.flatten();
+                are_tables(w, ps, tabs) && all == tabs.flatten();
             let from = lemma_tables_below(rules, of, qs, ps, w, to);
             if all_happened(rules, of, from) {
                 lemma_together(e, rules, of, from, to);
-                let h = hits(rules, of, from);
+                let every = hits(rules, of, from);
+                let left = choose|left: Seq<int>| #[trigger]
+                    are_read(once(e, rules, of), ids_of(all), left) && left_over->Ok_0 == rows_of(
+                        all,
+                        left,
+                    );
+                lemma_some_together(e, rules, of, from.flatten(), all, every, left);
+                let (a, b, h) = (
+                    rows_of(from.flatten(), left),
+                    rows_of(all, left),
+                    some_of(every, left),
+                );
                 let rows = numbered->Ok_0;
                 let which = choose|which: Seq<int>| #[trigger]
                     has_all_numbers(e, rules, of, inner, h, b, rows, which, names);
                 lemma_can_compare(e, rules, of, inner, h, b, rows, which, names);
                 let out = table(w, p, at)->Ok_0;
                 let kept = choose|kept: Seq<int>| #[trigger] keeps(e, of, rows, out, kept, names);
-                let a = from.flatten();
                 lemma_counts(e, rules, of, inner, a, b, h, rows, which, out, kept, names);
-                let found = choose|found: Seq<int>| #[trigger]
-                    is_counted(e, rules, of, inner, a, h, out, found);
-                assert(is_counted(e, rules, of, inner, from.flatten(), h, out, found));
+                assert(is_counted_in(e, rules, of, inner, a, h, out));
                 assert(is_found(e, rules, of, inner, from, out));
             }
         },
+    }
+}
+
+/// Some of the rows, by their places, are together with the hits at those places.
+proof fn lemma_some_together(
+    e: Env,
+    rules: Rules,
+    of: Correlation,
+    a: Table,
+    b: Table,
+    h: Seq<Hit>,
+    left: Seq<int>,
+)
+    requires
+        same_rows(a, b),
+        all_prepared(e, rules, of, h, b),
+        are_read(once(e, rules, of), ids_of(b), left),
+    ensures
+        are_read(once(e, rules, of), ids(h), left),
+        same_rows(rows_of(a, left), rows_of(b, left)),
+        all_prepared(e, rules, of, some_of(h, left), rows_of(b, left)),
+{
+    assert(ids(h) =~= ids_of(b)) by {
+        assert forall|i: int| 0 <= i < h.len() implies ids(h)[i] == ids_of(b)[i] by {
+            assert(super::says::prepared(e, rules, of, h[i], b[i].row));
+        }
+    }
+    assert forall|k: int| 0 <= k < left.len() implies {
+        &&& super::says::prepared(
+            e,
+            rules,
+            of,
+            #[trigger] some_of(h, left)[k],
+            rows_of(b, left)[k].row,
+        )
+        &&& super::says::is_time(of, some_of(h, left)[k].first)
+        &&& super::says::is_time(of, some_of(h, left)[k].last)
+    } by {
+        let i = left[k];
+        assert(super::says::prepared(e, rules, of, h[i], b[i].row));
+    }
+    assert forall|k: int| 0 <= k < left.len() implies (#[trigger] rows_of(a, left)[k]).behind == (
+    #[trigger] rows_of(b, left)[k]).behind && same_fields(
+        rows_of(a, left)[k].row,
+        rows_of(b, left)[k].row,
+    ) by {
+        let i = left[k];
+        assert(a[i].behind == b[i].behind && same_fields(a[i].row, b[i].row));
     }
 }
 
