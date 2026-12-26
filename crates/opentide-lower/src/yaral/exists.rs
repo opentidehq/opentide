@@ -65,13 +65,23 @@ impl Lowering<'_, '_> {
     }
 
     /// The inputs a variable of the condition stands for: a placeholder, all
-    /// those that bind it.
-    fn inputs_of(&self, name: &str) -> BTreeSet<usize> {
-        match (self.input_counted(name), self.placeholders.get(name)) {
-            (Some(input), _) => BTreeSet::from([input]),
-            (None, Some(found)) => found.inputs.iter().copied().collect(),
-            (None, None) => BTreeSet::new(),
+    /// those that have it or a variable that it is made of.
+    pub(super) fn inputs_of(&self, name: &str) -> BTreeSet<usize> {
+        if let Some(input) = self.input_counted(name) {
+            return BTreeSet::from([input]);
         }
+        let mut inputs = BTreeSet::new();
+        let mut seen = BTreeSet::new();
+        let mut names = vec![name];
+        while let Some(name) = names.pop() {
+            if let Some(found) = self.placeholders.get(name)
+                && seen.insert(name)
+            {
+                inputs.extend(&found.inputs);
+                names.extend(found.of.iter().map(String::as_str));
+            }
+        }
+        inputs
     }
 
     /// The inputs that have to have an event for `expr` to be `sense`.

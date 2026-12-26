@@ -71,9 +71,9 @@ impl Lowering<'_, '_> {
                 Agg::Distinct(of)
             };
             let mut made = Aggregate::new(&column, of).at(place, self.session.via());
-            let sharing = match (input, self.placeholders.get(name)) {
-                (None, Some(found)) => found.inputs.iter().copied().collect(),
-                _ => BTreeSet::new(),
+            let sharing = match input {
+                None => self.inputs_of(name),
+                Some(_) => BTreeSet::new(),
             };
             if let Some(there) = self.all_there(&sharing, place) {
                 made = made.only(Predicate::open(

@@ -11,7 +11,7 @@ use opentide_yaral::reading::{Kind, Line, Part, Path, Query, Says, Sign};
 
 use super::clauses::written_of;
 use super::compare::{Compare, grouped_fields};
-use super::expr::{conjuncts_of, is_literal};
+use super::expr::conjuncts_of;
 use super::fields::{self, Raw, Source};
 use super::kinds::Typed;
 use super::{Ctx, Lowering, Matched, walk};
@@ -219,26 +219,6 @@ impl Lowering<'_, '_> {
         }
     }
 
-    /// The inputs an expression reads, through its placeholders.
-    // unproved(pending #5246)
-    pub(super) fn reads_of(&mut self, part: &Part) -> BTreeSet<usize> {
-        let mut found = Vec::new();
-        variables_of(part, &mut found);
-        let mut reads: BTreeSet<usize> = found
-            .iter()
-            .filter_map(|(name, _)| self.input_named(name))
-            .collect();
-        for name in placeholder_names(part) {
-            if let Some(found) = self.placeholders.get(&name)
-                && !found.inputs.iter().any(|i| reads.contains(i))
-                && let Some(first) = found.inputs.first()
-            {
-                reads.insert(*first);
-            }
-        }
-        reads
-    }
-
     pub(super) fn is_event_variable(&self, name: &str) -> bool {
         self.input_named(name).is_some()
     }
@@ -305,7 +285,6 @@ pub(super) fn assemble<'a>(l: &mut Lowering<'a, '_>, parts: &'a Query) -> (Plan,
     }
     l.keys = match_names.iter().map(|(n, _)| n.clone()).collect();
     let events = l.events(parts);
-    l.find_optional(parts);
     let mut rest = Rest::default();
     l.group_keys(parts, &match_names, &mut rest);
     let grouped = !rest.keys.is_empty() || l.aggregates(parts);
@@ -473,22 +452,31 @@ impl Lowering<'_, '_> {
         for conjunct in &conjuncts {
             self.tell(conjunct, 0);
         }
-        let used = self.definitions(&conjuncts, &mut out);
+        let used = self.definitions(parts, &conjuncts, &mut out);
         for (expr, used) in conjuncts.into_iter().zip(used) {
             if used {
                 continue;
             }
-            let mut reads = self.reads_of(expr);
+            let mut fields = self.fields_of(expr);
             // `ip` and the like stand for fields without a variable.
             if walk(expr).any(|p| matches!(&p.is, Kind::Word(w) if grouped_fields(w).is_some())) {
-                reads.extend(self.input_named(""));
+                fields.extend(self.input_named(""));
             }
+            let mut reads = self.reads_of(expr);
+            reads.extend(&fields);
             match reads.len() {
                 0 | 1 => {
-                    let input = reads.first().copied().unwrap_or(0);
+                    let on = match fields.first() {
+                        Some(input) => vec![*input],
+                        None => self.said_of(expr),
+                    };
+                    let input = on.first().copied().unwrap_or(0);
                     let made = self.truth(expr, Ctx::Below(input), 0);
-                    if let Some(filters) = out.filters.get_mut(input) {
-                        filters.push(made);
+                    // A variable has one name on each input.
+                    for input in on {
+                        if let Some(filters) = out.filters.get_mut(input) {
+                            filters.push(made.again());
+                        }
                     }
                 }
                 _ => {
@@ -501,83 +489,6 @@ impl Lowering<'_, '_> {
             }
         }
         out
-    }
-
-    /// Binds placeholders: `$x = $e.field`. Which conditions did that.
-    // unproved(pending #5246)
-    pub(super) fn definitions(&mut self, conjuncts: &[&Part], out: &mut Events) -> Vec<bool> {
-        let mut used = vec![false; conjuncts.len()];
-        // What each may define, by what: read once, as a chain of definitions
-        // written backwards takes a turn for each.
-        let mut sides: Vec<(usize, String, &Part, Vec<String>)> = Vec::new();
-        for (n, conjunct) in conjuncts.iter().enumerate() {
-            let Kind::Compare(left, Sign::Eq, right, false) = &conjunct.is else {
-                continue;
-            };
-            for (side, other) in [(left, right), (right, left)] {
-                let Some(name) = bare_variable(side) else {
-                    continue;
-                };
-                let by = placeholder_names(other);
-                if self.is_event_variable(&name)
-                    || self.outcomes.contains(&name)
-                    || is_literal(other)
-                    || by.contains(&name)
-                {
-                    continue;
-                }
-                sides.push((n, name, other, by));
-            }
-        }
-        loop {
-            let mut progress = false;
-            for (n, name, other, by) in &sides {
-                let known =
-                    |x: &String| self.placeholders.contains_key(x) || self.outcomes.contains(x);
-                if used.get(*n).copied().unwrap_or(true) || !by.iter().all(known) {
-                    continue;
-                }
-                let reads = self.reads_of(other);
-                if reads.len() != 1 {
-                    continue;
-                }
-                let (Some(input), Some(conjunct)) = (reads.first().copied(), conjuncts.get(*n))
-                else {
-                    continue;
-                };
-                let held = self.placeholders.get(name).cloned().unwrap_or_default();
-                if held.inputs.contains(&input) {
-                    continue;
-                }
-                let made = !matches!(other.is, Kind::Field(_)) && bare_variable(other).is_none();
-                let zero = match &other.is {
-                    Kind::Field(_) => self.locate(other).map(|(_, p)| p.zero),
-                    _ => bare_variable(other)
-                        .and_then(|x| self.placeholders.get(&x))
-                        .and_then(|p| p.zero.clone()),
-                };
-                let typed = self.typed(other);
-                let value = self.value(other, Ctx::Below(input), 0);
-                let at = conjunct.at;
-                if let Some(bound) = out.bound.get_mut(input) {
-                    bound.push((format!("$ph.{name}"), value, at));
-                }
-                let entry = self.placeholders.entry(name.clone()).or_default();
-                entry.inputs.push(input);
-                entry.made |= made;
-                entry.typed.get_or_insert(typed);
-                if entry.zero.is_none() {
-                    entry.zero = zero;
-                }
-                if let Some(u) = used.get_mut(*n) {
-                    *u = true;
-                }
-                progress = true;
-            }
-            if !progress {
-                return used;
-            }
-        }
     }
 
     /// An equality between two inputs, which is a key of their join.
