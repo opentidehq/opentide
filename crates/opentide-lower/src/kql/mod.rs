@@ -16,12 +16,18 @@
 //! Verus: pending #5243
 
 mod aggregate;
+mod arithmetic;
+mod calling;
+mod calls;
+mod compared;
+mod convert;
 mod kinds;
 mod literal;
 mod outline;
 mod parse;
 mod read;
 mod scalar;
+mod searched;
 mod tabular;
 mod texts;
 mod tree;
