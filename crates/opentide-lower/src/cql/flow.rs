@@ -77,6 +77,8 @@ pub mod sort_ready;
 #[cfg(verus_keep_ghost)]
 pub mod sort_terms;
 #[cfg(verus_keep_ghost)]
+pub mod sort_texts;
+#[cfg(verus_keep_ghost)]
 pub mod sorts;
 #[cfg(verus_keep_ghost)]
 pub mod ways;
