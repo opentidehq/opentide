@@ -553,6 +553,52 @@ fn fs_with(generated: &Generated, files: &Files) -> Arc<MemoryFs> {
     with(generated, files).fs()
 }
 
+/// What a `validate` of the workspace met of exclusions: the entries its
+/// rules write, by the platform whose compiler is its own, the shared file, and
+/// the findings on them.
+fn mark_exclusions(generated: &Generated, diagnostics: &[&WorkspaceDiagnostic], reach: &mut Reach) {
+    if generated.config.text("exclusions.toml").is_some() {
+        reach.mark("shared-exclusion");
+    }
+    for entry in &generated.entries {
+        let Some(document) = std::str::from_utf8(&entry.bytes)
+            .ok()
+            .and_then(|text| opentide_schema::node::load(text).ok())
+        else {
+            continue;
+        };
+        let blocks = document
+            .root_node()
+            .and_then(|root| root.get("configurations"));
+        let Some(blocks) = blocks else {
+            continue;
+        };
+        for (platform, label) in [
+            ("sentinel", "own-exclusion"),
+            ("splunk", "own-exclusion"),
+            ("harfanglab", "sigma-exclusion"),
+            ("sysdig", "falco-exclusion"),
+            ("google_secops", "yaral-exclusion"),
+        ] {
+            if blocks
+                .get(platform)
+                .is_some_and(|block| block.get("exclusions").is_some())
+            {
+                reach.mark(label);
+            }
+        }
+    }
+    for diagnostic in diagnostics {
+        reach.mark(match diagnostic.code.as_str() {
+            "exclusion_expired" => "expired-exclusion",
+            "exclusion_invalid" => "invalid-exclusion",
+            "exclusion_field" | "exclusion_field_unknown" => "exclusion-field",
+            "exclusion_unsupported" => "exclusion-unsupported",
+            _ => continue,
+        });
+    }
+}
+
 /// `validate --fix` writes only the values it names, what it writes parses and
 /// reads back as the same objects but for them, a stale plan is not written,
 /// and fixing twice changes nothing; `lint --fix` renames files and changes no
@@ -570,6 +616,7 @@ pub fn fix_check(generated: &Generated, reach: &mut Reach) {
         .iter()
         .chain(&validation.report.warnings)
         .collect();
+    mark_exclusions(generated, &diagnostics, reach);
     safe_edits_check(&diagnostics);
     let offered: usize = diagnostics
         .iter()
@@ -1498,6 +1545,15 @@ mod tests {
                 "rename-skipped",
                 "planned-bom",
                 "planned-crlf",
+                "own-exclusion",
+                "shared-exclusion",
+                "expired-exclusion",
+                "invalid-exclusion",
+                "exclusion-field",
+                "exclusion-unsupported",
+                "sigma-exclusion",
+                "falco-exclusion",
+                "yaral-exclusion",
             ],
         ),
         (

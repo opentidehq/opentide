@@ -7,8 +7,8 @@ source: crates/opentide-lower/tests/languages/../common/mod.rs
      8  open exabeam:group_missing
      6  box key column (unresolved)
      6  open exabeam:regex_backslash
+     4  open exabeam:address
      4  open exabeam:order_nulls
-     4  open exabeam:unquoted_address
      2  open exabeam:extract_group
      2  open exabeam:foreach_limit
      2  open exabeam:text_underscore

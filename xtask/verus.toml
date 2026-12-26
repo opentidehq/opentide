@@ -291,10 +291,10 @@ enforce = false
 [functions.no]
 opentide-cli = 6
 opentide-connectors = 1
-opentide-esql = 20
-opentide-falco = 17
+opentide-esql = 55
+opentide-falco = 20
 opentide-kql = 9
-opentide-lower = 18
+opentide-lower = 36
 opentide-schema = 6
 opentide-spl = 1
 opentide-workspace = 2
@@ -822,7 +822,6 @@ baseline = [
   "crates/opentide-lucene/src/carbon_black.rs",
   "crates/opentide-lucene/src/highlight.rs",
   "crates/opentide-lucene/src/lexer_as_before.rs",
-  "crates/opentide-lucene/src/lib.rs",
   "crates/opentide-lucene/src/syntax.rs",
   "crates/opentide-lucene/src/tree.rs",
   "crates/opentide-parse/src/ast.rs",

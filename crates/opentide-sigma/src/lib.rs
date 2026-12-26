@@ -59,11 +59,14 @@ pub use syntax::{Lang, SyntaxKind, SyntaxNode, SyntaxToken};
 use opentide_core::platform::PlatformId;
 use opentide_core::{ByteSpan, Diagnostic, LineIndex};
 use opentide_highlight::{HighlightSpec, HighlightToken, tokens_in};
+use vstd::prelude::*;
 
 /// The dialect a Sigma file is read under: the same grammar with its own catalogues.
 ///
 /// A dialect never reaches the lexer or the parser (ADR 0015): it picks which log sources,
 /// fields and modifiers the checks accept.
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub enum Dialect {
     /// The SigmaHQ taxonomy: log sources and fields are open, advice is a hint.

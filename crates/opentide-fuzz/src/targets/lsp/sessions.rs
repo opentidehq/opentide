@@ -41,6 +41,8 @@ use opentide_core::{ByteSpan, Range, span_to_range};
 use opentide_lsp::MessageSession;
 use serde_json::{Value, json};
 
+use crate::generate::config::Config;
+use crate::generate::{Draw, exclusions, objects, render};
 use crate::{known, oracles};
 
 /// The files the operations use, each with the language id a client reports
@@ -53,6 +55,9 @@ const FILES: &[(&str, &str)] = &[
     ("queries/s.spl", "spl"),
     ("yara/r.yar", "yara"),
 ];
+
+/// The shared exclusions, from the workspace.
+const SHARED: &str = ".opentide/configurations/exclusions.toml";
 
 /// The most operations of a session: the server starts twice per input.
 const MAX_OPS: u32 = 20;
@@ -246,6 +251,16 @@ pub enum Op {
     Pull {
         file: Option<usize>,
     },
+    /// What an editor asks about exclusions (#5470): the first file opened,
+    /// if it is not, then a hover on its `exclusions`, a completion of a
+    /// condition's `field`, the lenses, the queries with the exclusions in
+    /// them and, when there is one, `exclusions.toml` opened and closed.
+    Exclusions {
+        /// The platform `opentide/compiledExclusions` is asked about.
+        platform: &'static str,
+        /// The tenant asked for, if one.
+        tenant: Option<String>,
+    },
 }
 
 /// Sysdig blocks that name the policies of `generate::sysdig`'s snapshots
@@ -408,6 +423,9 @@ pub struct Plan {
     /// the workspace and text. The server reads them for the policies and the
     /// names a Sysdig rule's block names.
     pub sysdig: Vec<(String, String)>,
+    /// The configuration files of a rule with exclusions, `exclusions.toml`
+    /// among them: path from the workspace and text.
+    pub exclusions: Vec<(String, String)>,
     pub ops: Vec<Op>,
 }
 
@@ -433,13 +451,52 @@ impl Plan {
         } else {
             Vec::new()
         };
-        Ok(Self {
+        let mut plan = Self {
             init,
             workspace,
             disk,
             sysdig,
+            exclusions: Vec::new(),
             ops,
-        })
+        };
+        // After every other choice, so that an input saved before this one reads as it did
+        // (#5470). No bytes left is `0`: none.
+        if u.int_in_range(0..=2)? == 2 {
+            plan.exclude(&mut Draw::new(u));
+        }
+        Ok(plan)
+    }
+}
+
+impl Plan {
+    /// Makes the first file a rule with exclusions, its own and shared ones,
+    /// over the configuration they name, and asks about them first and last.
+    fn exclude(&mut self, draw: &mut Draw<'_, '_>) {
+        let mut rule = objects::rule(draw, true);
+        let mut config = Config::default();
+        exclusions::add(draw, &mut [&mut rule], &mut config);
+        if let Some(first) = self.disk.first_mut() {
+            *first = Some(render::yaml(draw, &rule));
+        }
+        let tenants = exclusions::tenants_of(&config);
+        self.exclusions = config
+            .files
+            .into_iter()
+            .map(|file| {
+                let path = format!(".opentide/configurations/{}", file.path);
+                (path, file.text)
+            })
+            .collect();
+        let platform = draw.pick_ref(exclusions::DIALECTS).platform;
+        let tenant = draw.flip().then(|| {
+            tenants
+                .get(platform)
+                .and_then(|names| names.first())
+                .map_or_else(|| "nobody".to_owned(), Clone::clone)
+        });
+        let ask = Op::Exclusions { platform, tenant };
+        self.ops.insert(0, ask.clone());
+        self.ops.push(ask);
     }
 }
 
@@ -519,6 +576,8 @@ struct Model {
     /// The capabilities of the server for this client, as the request kinds
     /// that apply.
     advertised: Vec<&'static str>,
+    /// The text of `exclusions.toml`, when the plan has one.
+    shared: Option<String>,
 }
 
 impl Model {
@@ -586,8 +645,69 @@ impl Model {
         }
     }
 
+    /// The requests of [`Op::Exclusions`].
+    fn ask_exclusions(&mut self, platform: &str, tenant: Option<&str>) {
+        if !self.open.contains_key(&0) {
+            let text = self.disk[0].clone().unwrap_or_default();
+            self.apply(&Op::Open { file: 0, text });
+        }
+        let text = self.current_text(0);
+        let uri = self.uri(0);
+        let document = json!({ "uri": uri });
+        // Past the `after`th byte of the first `needle`, when the text has it.
+        for (method, needle, after) in [
+            ("textDocument/hover", "exclusions:", 1),
+            ("textDocument/completion", "field: ", 7),
+        ] {
+            if let Some(found) = text.find(needle) {
+                let at = u32::try_from(found + after).unwrap_or(0);
+                let (_, position) = self.position(0, at);
+                let params = json!({ "textDocument": document, "position": position });
+                self.request(method, params, Kind::Other);
+            }
+        }
+        self.request(
+            "textDocument/codeLens",
+            json!({ "textDocument": document }),
+            Kind::Other,
+        );
+        let mut params = json!({ "uri": uri, "platform": platform });
+        if let Some(tenant) = tenant {
+            params["tenant"] = json!(tenant);
+        }
+        self.request("opentide/compiledExclusions", params, Kind::Other);
+        self.request(
+            "opentide/compiledKql",
+            json!({ "query": "", "uri": uri, "tenant": tenant.unwrap_or_default() }),
+            Kind::Other,
+        );
+        if let Some(shared) = self.shared.clone() {
+            let uri = file_uri(&self.base.join(SHARED));
+            self.notify(
+                "textDocument/didOpen",
+                json!({ "textDocument": { "uri": uri, "languageId": "toml",
+                    "version": 1, "text": shared } }),
+                Vec::new(),
+            );
+            let document = json!({ "uri": uri });
+            self.request(
+                "textDocument/codeLens",
+                json!({ "textDocument": document }),
+                Kind::Other,
+            );
+            self.notify(
+                "textDocument/didClose",
+                json!({ "textDocument": document }),
+                Vec::new(),
+            );
+        }
+    }
+
     fn apply(&mut self, op: &Op) {
         match op {
+            Op::Exclusions { platform, tenant } => {
+                self.ask_exclusions(platform, tenant.as_deref());
+            }
             Op::Open { file, text } => {
                 let file = *file;
                 if let Some((open, version)) = self.open.get(&file).cloned() {
@@ -1014,6 +1134,11 @@ fn build(plan: &Plan, base: &Path) -> Model {
         next_id: 1,
         ids: Vec::new(),
         advertised: advertised(&plan.init),
+        shared: plan
+            .exclusions
+            .iter()
+            .find(|(path, _)| path == SHARED)
+            .map(|(_, text)| text.clone()),
     };
     let initialize = plan.init.initialize(0, root.as_deref(), base);
     model.sent.push(Sent {
@@ -1113,7 +1238,7 @@ fn prepare(base: &Path, plan: &Plan) {
             Effect::Write(base.join(FILES[file].0), text.clone()).apply();
         }
     }
-    for (path, text) in &plan.sysdig {
+    for (path, text) in plan.sysdig.iter().chain(&plan.exclusions) {
         Effect::Write(base.join(path), text.clone()).apply();
     }
 }
@@ -1504,6 +1629,7 @@ fn fresh_view(model: &Model, open: &BTreeSet<String>) -> Views {
         next_id: 1,
         ids: Vec::new(),
         advertised: model.advertised.clone(),
+        shared: model.shared.clone(),
     };
     let initialize = fresh.init.initialize(0, fresh.root.as_deref(), &fresh.base);
     fresh.sent.push(Sent {
@@ -1911,10 +2037,11 @@ mod tests {
             Op::RenameSymbol { .. } => "rename-symbol",
             Op::Request { .. } => "request",
             Op::Pull { .. } => "pull",
+            Op::Exclusions { .. } => "exclusions",
         }
     }
 
-    const KINDS: usize = 13;
+    const KINDS: usize = 14;
 
     #[test]
     fn the_seeds_of_the_two_targets_draw_every_kind_of_operation_and_client() {
@@ -1950,6 +2077,33 @@ mod tests {
                 clients.iter().any(|c| c.3),
                 "{target}: no supplied workspace"
             );
+        }
+    }
+
+    /// The seeds named for exclusions (#5470) draw the questions about them,
+    /// in a workspace that has the rule, an `exclusions.toml` over it and a
+    /// platform on, for a push client and a pull one.
+    #[test]
+    fn the_exclusion_seeds_ask_about_a_rule_with_shared_entries() {
+        for target in ["session", "message_session"] {
+            for (name, pull) in [("push", false), ("pull", true)] {
+                let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("seeds")
+                    .join(target)
+                    .join(format!("exclusions-workspace-{name}"));
+                let plan = plan_of(&std::fs::read(path).expect("a seed"));
+                assert_eq!((plan.workspace, plan.init.pull), (true, pull), "{name}");
+                assert!(matches!(plan.ops.first(), Some(Op::Exclusions { .. })));
+                let written = |end: &str| plan.exclusions.iter().any(|(path, _)| path == end);
+                assert!(written(SHARED), "{:?}", plan.exclusions);
+                assert!(
+                    plan.exclusions
+                        .iter()
+                        .any(|(path, _)| path.contains("/platforms/"))
+                );
+                let rule = plan.disk[0].as_deref().expect("the rule");
+                assert!(rule.contains("exclusions"), "{rule}");
+            }
         }
     }
 
@@ -2037,6 +2191,7 @@ mod tests {
             workspace: true,
             disk: vec![Some(rule), None, None, None, None, None],
             sysdig: Vec::new(),
+            exclusions: Vec::new(),
             ops: vec![
                 Op::Open {
                     file: 0,
@@ -2139,6 +2294,7 @@ mod tests {
             workspace: false,
             disk,
             sysdig: Vec::new(),
+            exclusions: Vec::new(),
             ops,
         };
         build(&plan, Path::new("/ws"))
@@ -2373,6 +2529,7 @@ mod tests {
                 Op::Pull { file } => assert!(file.is_none_or(|f| f < FILES.len())),
                 Op::Workspace { number, .. } => assert!(number <= 2),
                 Op::Cancel { back } => assert!(back <= 5),
+                Op::Exclusions { .. } => panic!("Op::draw draws none"),
             }
         }
         // The last file is reached as a rename's target.
@@ -2620,6 +2777,7 @@ mod tests {
             workspace: false,
             disk: vec![None; FILES.len()],
             sysdig: Vec::new(),
+            exclusions: Vec::new(),
             ops: Vec::new(),
         };
         check(&plan, Mode::Stepwise);
@@ -2777,6 +2935,7 @@ mod tests {
             workspace: false,
             disk,
             sysdig: Vec::new(),
+            exclusions: Vec::new(),
             ops: Vec::new(),
         };
         prepare(&base, &plan);
@@ -2848,6 +3007,7 @@ mod tests {
                 workspace: false,
                 disk,
                 sysdig: Vec::new(),
+                exclusions: Vec::new(),
                 ops,
             };
             prepare(&base, &plan);
@@ -2924,6 +3084,7 @@ mod tests {
             workspace: false,
             disk: vec![None; FILES.len()],
             sysdig: Vec::new(),
+            exclusions: Vec::new(),
             ops: Vec::new(),
         };
         for mode in [Mode::Batch, Mode::Stepwise] {
@@ -3026,6 +3187,7 @@ mod tests {
             workspace: false,
             disk,
             sysdig: Vec::new(),
+            exclusions: Vec::new(),
             ops,
         };
         build(&plan, Path::new("/ws"))
@@ -3178,6 +3340,7 @@ mod tests {
             workspace: false,
             disk,
             sysdig: Vec::new(),
+            exclusions: Vec::new(),
             ops,
         };
         build(&plan, Path::new("/ws"))

@@ -1,0 +1,2 @@
+#### `opentide-falco`
+- **The check of exceptions gives Falco's answers in five more places** ([#5458](https://github.com/opentidehq/opentide/issues/5458)). `exceptions::check` refuses `comps` given as one text beside a list of one field, an empty list of `fields`, and an empty text in `fields`, `comps` or `values`. It takes an empty list of `comps` as an absent one, and a list inside a list of values as Falco writes it.
