@@ -3,7 +3,7 @@
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::env::{Env, Fate, Pick, Site, Stop, taken};
+use opentide_semantics::env::{Ask, Env, Fate, Pick, Reply, Site, Stop, taken};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::formed::{PartialEnv, extends};
 #[cfg(verus_keep_ghost)]
@@ -123,6 +123,8 @@ pub enum Lacks {
     /// A time or a number that 64 bits hold: this one is past them.
     Range,
     /// A module that [`check`](crate::check) accepts: this is none.
+    /// [`evaluate`](crate::evaluate) takes only one that it accepts, so it never
+    /// answers this.
     Module,
 }
 
@@ -249,12 +251,41 @@ pub open spec fn lacking(of: Environment, what: Lacks) -> bool {
         Lacks::Estimate => !of.exact,
         Lacks::Zone(zone) => !crate::zone::is_known(zone@),
         Lacks::Pattern(p) => is_unread(p@),
-        Lacks::Order(_)
-        | Lacks::Function(_)
-        | Lacks::Depth
-        | Lacks::Budget
-        | Lacks::Range
-        | Lacks::Module => true,
+        Lacks::Order(_) | Lacks::Function(_) | Lacks::Depth | Lacks::Budget | Lacks::Range => true,
+        Lacks::Module => false,
+    }
+}
+
+/// An environment that gives what is given, and `missing` or nothing else.
+pub(crate) proof fn lemma_some_env(env: Environment) -> (e: Env)
+    ensures
+        extends(e, given_of(env)),
+{
+    let given = given_of(env);
+    Env {
+        references: |name: Text|
+            if given.references.contains_key(name) {
+                given.references[name]
+            } else {
+                Seq::empty()
+            },
+        opened: |id: Text|
+            if given.opened.contains_key(id) {
+                given.opened[id]
+            } else {
+                Pick { nth: 0, value: Means::Missing }
+            },
+        orders: |id: Text, row: Record| Means::Missing,
+        boxes: |a: Ask|
+            match (given.boxes)(a.call.name, a.args) {
+                Some(v) => Reply::Gives(v),
+                None => Reply::Gives(Means::Missing),
+            },
+        order: match given.order {
+            Some(order) => order,
+            None => |site: Site, n: nat| Seq::new(n, |i: int| i),
+        },
+        estimates: |site: Site, v: Means| v,
     }
 }
 

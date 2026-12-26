@@ -1,6 +1,10 @@
 //! `join`: "pairs of rows equal on every `on` pair for which `where` is
 //! true", "and the unmatched rows of their side" (specs/mir.md, "Plans").
 
+#[cfg(verus_keep_ghost)]
+use crate::held::{all_held, lemma_plan};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::part::plan;
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
@@ -58,7 +62,7 @@ use crate::table::{Line, same_line};
 #[cfg(verus_keep_ghost)]
 use crate::table::{line_of, lines_of};
 #[cfg(verus_keep_ghost)]
-use crate::view::{chosen, named, plan_of, renames_of};
+use crate::view::{chosen, module_of, named, plan_of, renames_of};
 
 verus! {
 
@@ -982,6 +986,8 @@ fn assembled(
 /// The key options of a node.
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
+    requires
+        p is Join,
     ensures
         match r {
             Ok(how) => sides_by(*w, *p, how),
@@ -1006,6 +1012,7 @@ fn how_sided(w: &Here<'_>, p: &Plan) -> Result<(MissingKey, ListKey), Ended> {
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
     requires
+        all_held(*w, plan(plan_of(*p))),
         p is Join,
     ensures
         forall|f: World, s: Sees| is_here(*w, at, f, s) ==> agrees(
@@ -1102,6 +1109,7 @@ fn join_made(
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
     requires
+        all_held(*w, plan(plan_of(*p))),
         p is Join,
     ensures
         is_table(*w, at, plan_of(*p), r),
@@ -1111,6 +1119,7 @@ pub(crate) fn join(w: &Here<'_>, p: &Plan, at: Scope<'_>) -> Result<Vec<Line>, E
     let Plan::Join { left, right, .. } = p else {
         return Err(Ended::Lacks(Lacks::Module));
     };
+    proof! { lemma_plan(module_of(*w.module), *p); }
     let one = table(w, left, at);
     let two = table(w, right, at);
     proof_decl! { let ghost (a, b) = (to_table(one), to_table(two)); }
