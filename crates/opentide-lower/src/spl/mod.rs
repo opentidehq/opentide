@@ -11,7 +11,12 @@
 //! where it is undecided.
 
 mod aggregates;
+mod columns;
 mod expression;
+#[cfg(verus_keep_ghost)]
+mod held;
+#[cfg(verus_keep_ghost)]
+pub mod meaning;
 mod place;
 mod plain;
 mod read;

@@ -1,0 +1,99 @@
+//! The contract between the parts of SPL's proof: when a row of the module is the
+//! row that a condition or a value is asked of.
+//!
+//! The proof of a condition starts from [`fits`] and gives `told::true_when` with
+//! [`holds`](super::meaning::terms::holds) or [`truth`](super::meaning::values::truth);
+//! that of a value gives `told::worth` with [`value`](super::meaning::values::value).
+//! The proof of a stage has to show that the rows it gives are laid out as the
+//! columns it leaves say. None unfolds the meaning of another.
+//!
+//! Only ghost code: a normal build has none of it.
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::env::Scope;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::meaning::World;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::value::{Record, Text, Value, listed};
+use vstd::prelude::*;
+
+#[cfg(verus_keep_ghost)]
+use super::meaning::{Layout, On, can_hold, column_of, is_arrival, may_have, read};
+
+verus! {
+
+/// What does not change in a whole search: the user's time zone, where it is known,
+/// and the text that was read.
+pub ghost struct Whole {
+    /// The time zone.
+    pub zone: Option<Text>,
+    /// The search with its macros expanded.
+    pub read: Text,
+}
+
+/// What is asked of a row that no list function looks into.
+pub open spec fn asked_of(w: World, of: Whole, cols: Layout, row: Record) -> On {
+    On {
+        env: w.env,
+        own: w.module.tokenizers,
+        now: w.run.now,
+        zone: of.zone,
+        read: of.read,
+        row,
+        cols,
+        held: Map::empty(),
+    }
+}
+
+/// Whether a value holds no other by a name. Splunk's fields hold texts and lists of
+/// them: "Fields are texts" (profile, "fields").
+pub open spec fn is_flat(v: Value) -> bool {
+    forall|i: int| 0 <= i < listed(v).len() ==> !(#[trigger] listed(v)[i] is Map)
+}
+
+/// Whether a row has what the layout says of its columns.
+pub open spec fn laid_out(on: On) -> bool {
+    &&& forall|at: Text| is_flat(#[trigger] read(on, at))
+    &&& forall|name: Text| #[trigger]
+        on.cols.known.contains_key(name) ==> can_hold(
+            on.cols.known[name],
+            read(on, column_of(name)),
+        )
+    &&& forall|name: Text| !#[trigger] may_have(on.cols, name) ==> read(on, column_of(name)) is Missing
+    &&& on.cols.clock is Own ==> read(on, "$time"@) is Time
+    &&& is_arrival(on.cols, "_indextime"@) ==> read(on, "$arrived"@) is Time || read(
+        on,
+        "$arrived"@,
+    ) is Missing
+}
+
+/// Whether a place of the module sees what `on` is asked of: the same answers, run
+/// and row, the elements that are looked at under their names, and columns that hold
+/// what the layout says.
+pub open spec fn fits(on: On, w: World, at: Scope) -> bool {
+    &&& on.env == w.env
+    &&& on.own == w.module.tokenizers
+    &&& on.now == w.run.now
+    &&& on.row == at.row
+    &&& forall|name: Text| #[trigger]
+        on.cols.elements.contains_key(name) ==> {
+            let element = on.cols.elements[name];
+            &&& on.held.contains_key(element)
+            &&& at.elements.contains_key(element)
+            &&& at.elements[element] == on.held[element]
+            &&& !(on.held[element] is List)
+        }
+    &&& laid_out(on)
+}
+
+/// A row that no list function looks into fits where its place has the row, and the
+/// columns hold what the layout says.
+pub proof fn lemma_a_row_fits(w: World, of: Whole, cols: Layout, at: Scope)
+    requires
+        cols.elements == Map::<Text, Text>::empty(),
+        laid_out(asked_of(w, of, cols, at.row)),
+    ensures
+        fits(asked_of(w, of, cols, at.row), w, at),
+{
+}
+
+} // verus!

@@ -1,7 +1,6 @@
 //! What is known of the rows between two stages.
 
-use std::collections::BTreeMap;
-
+use super::columns::Columns;
 use crate::form::{Choice, Constant, Order, Plan, Term};
 use crate::profile::Profile;
 use crate::words::{As, Dir, Place};
@@ -67,7 +66,7 @@ pub(super) enum Running {
 /// The rows after a stage.
 pub(super) struct Table {
     pub plan: Plan,
-    pub columns: BTreeMap<String, Column>,
+    pub columns: Columns,
     /// Whether it has no other column.
     pub closed: bool,
     pub clock: Clock,
@@ -79,7 +78,7 @@ impl Table {
     pub(super) fn nothing() -> Self {
         Self {
             plan: Plan::values(Vec::new(), Vec::new()),
-            columns: BTreeMap::new(),
+            columns: Columns::new(),
             closed: true,
             clock: Clock::Gone,
             order: Running::Unknown,
@@ -90,7 +89,7 @@ impl Table {
     pub(super) fn events(plan: Plan) -> Self {
         Self {
             plan,
-            columns: BTreeMap::new(),
+            columns: Columns::new(),
             closed: false,
             clock: Clock::Own,
             order: Running::By(vec![(Term::field("$time", None), true)]),
@@ -101,7 +100,7 @@ impl Table {
     pub(super) fn unknown(plan: Plan) -> Self {
         Self {
             plan,
-            columns: BTreeMap::new(),
+            columns: Columns::new(),
             closed: false,
             clock: Clock::Column,
             order: Running::Unknown,
@@ -110,7 +109,7 @@ impl Table {
 
     /// Rows with these columns.
     // unproved(pending #5244)
-    pub(super) fn of(plan: Plan, columns: BTreeMap<String, Column>, order: Running) -> Self {
+    pub(super) fn of(plan: Plan, columns: Columns, order: Running) -> Self {
         let clock = if columns.contains_key("_time") {
             Clock::Column
         } else {
@@ -143,7 +142,7 @@ impl Table {
             }
             _ => {}
         }
-        self.columns.get(name).copied().unwrap_or(Column::TEXT)
+        self.columns.get(name).unwrap_or(Column::TEXT)
     }
 
     /// Whether rows may have it.
@@ -185,7 +184,7 @@ impl Table {
         if name == "_time" {
             self.clock = Clock::Column;
         }
-        self.columns.insert(name.to_owned(), column);
+        self.columns.insert(name, column);
     }
 
     /// A column a stage takes away.
