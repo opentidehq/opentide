@@ -141,11 +141,24 @@ pub uninterp spec fn one_column(e: Env, now: int, of: Pipeline) -> Seq<Value>;
 /// What a query's text has at a place.
 pub uninterp spec fn source_at(query: Text, at: ByteSpan) -> Text;
 
+// What is asked and what a row gives -----------------------------------------------
+/// What the engine answers to a question, `Missing` where it gives none. Every
+/// question of this file is put here.
+pub open spec fn boxed(q: Asked, name: Text, args: Seq<Value>) -> Value {
+    answer(q.env, name, args)
+}
+
+/// What a row of the profile that is a term or a test gives, `of` a function or
+/// an operator. Every such row is read here.
+pub open spec fn of_row(q: Asked, of: Text, name: Text, args: Seq<Value>) -> Value {
+    by_row(q.env, q.now, of, name, args)
+}
+
 /// What the engine is asked of a part that has no meaning here: a part too deep
 /// to be read, a parameter, a name with a parameter, a text with an escape that
 /// is not read. It is asked by the text the part is written with, of the event.
 pub open spec fn opaque(q: Asked, of: Expr) -> Value {
-    answer(q.env, source_at(q.text, of.at), seq![Value::Map(visible(q.row))])
+    boxed(q, source_at(q.text, of.at), seq![Value::Map(visible(q.row))])
 }
 
 // Names ----------------------------------------------------------------------------
@@ -808,21 +821,21 @@ pub open spec fn compared(
 ) -> Truth {
     if ta is Vector || tb is Vector {
         // "== and != compare the whole vector, so they are a box too."
-        as_truth(answer(q.env, sign_of(op), seq![a, b]))
+        as_truth(boxed(q, sign_of(op), seq![a, b]))
     } else if (ta is Version || tb is Version) && !(op is Eq || op is Ne) {
         // "The order of a `version` is a box."
-        as_truth(answer(q.env, sign_of(op), seq![a, b]))
+        as_truth(boxed(q, sign_of(op), seq![a, b]))
     } else {
         match (a_text, b_text) {
             (None, Some(s)) if ta is Unknown => if dated(s) matches Some(at) && at != millis(at) {
                 // The column may be a `date`, which loses the rest, or a
                 // `date_nanos`, which does not: the engine says.
-                as_truth(answer(q.env, sign_of(op), seq![a, b]))
+                as_truth(boxed(q, sign_of(op), seq![a, b]))
             } else {
                 meet(q, op, a, beside_unknown(a, s))
             },
             (Some(s), None) if tb is Unknown => if dated(s) matches Some(at) && at != millis(at) {
-                as_truth(answer(q.env, sign_of(op), seq![a, b]))
+                as_truth(boxed(q, sign_of(op), seq![a, b]))
             } else {
                 meet(q, op, beside_unknown(b, s), b)
             },
@@ -930,13 +943,8 @@ pub open spec fn tests_another(part: Expr, of: (Seq<Text>, Text), text: Text) ->
 /// Whether the casing function leaves a text as it is, so that some value can
 /// be that text.
 pub open spec fn unchanged(q: Asked, casing: Expr, s: Text) -> bool {
-    casing.says matches Says::Call(c) && by_row(
-        q.env,
-        q.now,
-        "function"@,
-        c.name@,
-        seq![Value::Str(s)],
-    ) == Value::Str(s)
+    casing.says matches Says::Call(c) && of_row(q, "function"@, c.name@, seq![Value::Str(s)])
+        == Value::Str(s)
 }
 
 /// "`==` with TO_LOWER(x) or TO_UPPER(x) is written as the engine does it: x is
@@ -1029,7 +1037,7 @@ pub open spec fn matches_one(q: Asked, v: Value, pattern: Text, regex: bool, cas
         Value::Missing | Value::List(_) => Truth::Unknown,
         x => if regex && !pattern_read(pattern, case) {
             // "One whose automaton is too large is a box."
-            as_truth(answer(q.env, "RLIKE"@, seq![x, Value::Str(pattern)]))
+            as_truth(boxed(q, "RLIKE"@, seq![x, Value::Str(pattern)]))
         } else {
             match x {
                 Value::Str(s) => said(
@@ -1205,7 +1213,7 @@ pub open spec fn operate(
         Value::Missing
     } else if (a is Time && b is Str && tb is Other) || (b is Time && a is Str && ta is Other) {
         // "Months and years are a box."
-        answer(q.env, operator_sign(sign), seq![a, b])
+        boxed(q, operator_sign(sign), seq![a, b])
     } else {
         let t = joined_type(ta, tb);
         match sign {
@@ -1216,7 +1224,7 @@ pub open spec fn operate(
             // "By zero it is null."
             Sign::Over => narrow(t, divide(a, b, quotient(q.env, ta, tb, name_a, name_b))),
             // The row's term: "-7 % 2 is -1, n % 0 is null".
-            Sign::Modulo => narrow(t, by_row(q.env, q.now, "operator"@, "mod"@, seq![a, b])),
+            Sign::Modulo => narrow(t, of_row(q, "operator"@, "mod"@, seq![a, b])),
         }
     }
 }
@@ -1227,7 +1235,7 @@ pub open spec fn negated(q: Asked, t: Ty, x: Value) -> Value {
     match one(x) {
         Value::Missing | Value::List(_) => Value::Missing,
         Value::Duration(n) => Value::Duration(-n),
-        v => narrow(t, by_row(q.env, q.now, "operator"@, "neg"@, seq![v])),
+        v => narrow(t, of_row(q, "operator"@, "neg"@, seq![v])),
     }
 }
 
@@ -1286,9 +1294,10 @@ pub open spec fn upper(name: Text) -> Text {
     name.map_values(|c: char| ascii_upper(c))
 }
 
-/// What nobody here computes: the engine is asked, and no answer is null.
-pub open spec fn boxed(q: Asked, c: Call, args: Seq<Value>) -> Value {
-    answer(q.env, upper(c.name@), args)
+/// A function that nobody here computes: its question is its name in upper case
+/// and the values of its arguments.
+pub open spec fn call_box(q: Asked, c: Call, args: Seq<Value>) -> Value {
+    boxed(q, upper(c.name@), args)
 }
 
 /// The arguments of a row's function: a text the query writes where the row
@@ -1315,7 +1324,7 @@ pub open spec fn log(q: Asked, c: Call, args: Seq<Value>) -> Value {
     } else if args.len() == 2 && writes_number(c, 0) {
         real_call(RealFunction::Log, one(args[1]), one(args[0]))
     } else {
-        boxed(q, c, args)
+        call_box(q, c, args)
     }
 }
 
@@ -1347,7 +1356,7 @@ pub open spec fn rounded(q: Asked, c: Call, t: Ty, args: Seq<Value>) -> Value {
                 },
             }
         },
-        _ => boxed(q, c, args),
+        _ => call_box(q, c, args),
     }
 }
 
@@ -1371,7 +1380,7 @@ pub open spec fn furthest(
     if exists|i: int| 0 <= i < args.len() && !there(#[trigger] args[i]) {
         Value::Missing
     } else if boxes || (unknown matches Some(id) && second(q.env, id)) {
-        boxed(q, c, args)
+        call_box(q, c, args)
     } else {
         extreme(all_values(args), greatest)
     }
@@ -1405,7 +1414,7 @@ pub open spec fn substring(q: Asked, c: Call, args: Seq<Value>) -> Value {
             },
             _ => Value::Missing,
         },
-        None => boxed(q, c, args),
+        None => call_box(q, c, args),
     }
 }
 
@@ -1424,7 +1433,7 @@ pub open spec fn between_ends(at: int, len: int) -> int {
 /// start."
 pub open spec fn locate(q: Asked, c: Call, args: Seq<Value>) -> Value {
     if args.len() > 2 {
-        boxed(q, c, args)
+        call_box(q, c, args)
     } else {
         match (one(args[0]), one(args[1])) {
             (Value::Str(s), Value::Str(v)) => Value::Int(
@@ -1465,12 +1474,12 @@ pub open spec fn replace(q: Asked, c: Call, args: Seq<Value>) -> Value {
                     s,
                 );
                 if new.contains('\\') || found is None {
-                    boxed(q, c, args)
+                    call_box(q, c, args)
                 } else {
                     Value::Str(rewritten(s, found->0, new, 0, false))
                 }
             },
-            None => boxed(q, c, args),
+            None => call_box(q, c, args),
         },
         _ => Value::Missing,
     }
@@ -1499,7 +1508,7 @@ pub open spec fn hashed(q: Asked, c: Call, args: Seq<Value>) -> Value {
             Value::Str(s) => Value::Str(hash(algorithm(name)->0, s)),
             _ => Value::Missing,
         },
-        _ => boxed(q, c, args),
+        _ => call_box(q, c, args),
     }
 }
 
@@ -1516,7 +1525,7 @@ pub open spec fn flattened_text(q: Asked, c: Call, v: Value) -> Value {
                 "false"@
             },
         ),
-        Value::Real(_) => boxed(q, c, seq![v]),
+        Value::Real(_) => call_box(q, c, seq![v]),
         _ => Value::Missing,
     }
 }
@@ -1542,7 +1551,7 @@ pub open spec fn field_extract(q: Asked, c: Call, args: Seq<Value>) -> Value {
                 Value::List(each)
             }
         },
-        _ => boxed(q, c, args),
+        _ => call_box(q, c, args),
     }
 }
 
@@ -1588,11 +1597,11 @@ pub open spec fn date_difference(q: Asked, c: Call, args: Seq<Value>) -> Value {
         Some(unit) => match (one(args[1]), one(args[2])) {
             (Value::Time(a), Value::Time(b)) => match diff_count(unit, a, b) {
                 Some(n) => narrow(Ty::Int, Value::Int(n)),
-                None => boxed(q, c, args),
+                None => call_box(q, c, args),
             },
             _ => Value::Missing,
         },
-        None => boxed(q, c, args),
+        None => call_box(q, c, args),
     }
 }
 
@@ -1629,7 +1638,7 @@ pub open spec fn date_extract(q: Asked, c: Call, args: Seq<Value>) -> Value {
             Value::Time(at) => Value::Int(date_part(at, known_part(name)->0, "UTC"@)),
             _ => Value::Missing,
         },
-        _ => boxed(q, c, args),
+        _ => call_box(q, c, args),
     }
 }
 
@@ -1721,7 +1730,7 @@ pub open spec fn date_format(q: Asked, c: Call, args: Seq<Value>) -> Value {
             ),
             _ => Value::Missing,
         },
-        None => boxed(q, c, args),
+        None => call_box(q, c, args),
     }
 }
 
@@ -1747,7 +1756,7 @@ pub open spec fn date_parse(q: Asked, c: Call, args: Seq<Value>) -> Value {
             },
             _ => Value::Missing,
         },
-        _ => boxed(q, c, args),
+        _ => call_box(q, c, args),
     }
 }
 
@@ -1803,7 +1812,7 @@ pub open spec fn trunc_or_box(
             Value::Time(at) => truncated(span, at),
             _ => Value::Missing,
         },
-        _ => boxed(q, c, args),
+        _ => call_box(q, c, args),
     }
 }
 
@@ -1825,14 +1834,14 @@ pub open spec fn bucket(q: Asked, c: Call, t: Ty, args: Seq<Value>) -> Value {
         None => None,
     };
     if args.len() != 2 {
-        boxed(q, c, args)
+        call_box(q, c, args)
     } else if span is Some {
         trunc_or_box(q, c, span, args[0], args)
     } else {
         match (number(args[0]), number(args[1])) {
             (Some(v), Some(w)) if !(t is Time) => bin(v, w, Value::Int(0)),
             _ => if there(args[0]) && one(args[0]) !is List {
-                boxed(q, c, args)
+                call_box(q, c, args)
             } else {
                 Value::Missing
             },
@@ -1878,7 +1887,7 @@ pub open spec fn mv_sort(q: Asked, c: Call, t: Ty, id: Text, args: Seq<Value>) -
     if !there(args[0]) {
         Value::Missing
     } else if !ascending || t is Ip || t is Version || (t is Unknown && second(q.env, id)) {
-        boxed(q, c, args)
+        call_box(q, c, args)
     } else {
         match args[0] {
             Value::List(items) => Value::List(
@@ -1929,7 +1938,7 @@ pub open spec fn mv_slice(q: Asked, c: Call, args: Seq<Value>) -> Value {
                 Value::List(items.subrange(from, to))
             }
         },
-        _ => boxed(q, c, args),
+        _ => call_box(q, c, args),
     }
 }
 
@@ -1954,7 +1963,7 @@ pub open spec fn called(
         // Aggregates are not said here.
         Value::Missing
     } else if has_row(name) {
-        by_row(q.env, q.now, "function"@, name, args)
+        of_row(q, "function"@, name, args)
     } else if name == "log"@ {
         log(q, c, args)
     } else if name == "round"@ {
@@ -2008,12 +2017,12 @@ pub open spec fn called(
         match written(c, 0) {
             Some(x) => match span_of(x) {
                 Some(span) => span_value(span, written_words(x)),
-                None => boxed(q, c, args),
+                None => call_box(q, c, args),
             },
-            None => boxed(q, c, args),
+            None => call_box(q, c, args),
         }
     } else {
-        boxed(q, c, args)
+        call_box(q, c, args)
     }
 }
 
@@ -2134,19 +2143,19 @@ pub open spec fn full_text(q: Asked, c: Call, args: Seq<Value>) -> Value {
             Some(field) if !has_options(c) && args.len() == 2 => Value::Bool(
                 matched(q, field, args[1], name == "match_phrase"@),
             ),
-            _ => boxed(q, c, args),
+            _ => call_box(q, c, args),
         }
     } else if name == "kql"@ {
         match written_text(c, 0) {
             Some(text) if !has_options(c) && kql_reading(text) is Some => Value::Bool(
                 kql_holds(q, kql_reading(text)->0),
             ),
-            _ => boxed(q, c, args),
+            _ => call_box(q, c, args),
         }
     } else {
         match written_text(c, 0) {
             Some(text) if !has_options(c) => Value::Bool(lucene_holds(q.env, q.row, text)),
-            _ => boxed(q, c, args),
+            _ => call_box(q, c, args),
         }
     }
 }
@@ -2248,14 +2257,14 @@ pub open spec fn term_value(q: Asked, of: Expr) -> Value
             let v = value(q, *x);
             let function = cast_function(t@);
             if has_row(function) {
-                by_row(q.env, q.now, "function"@, function, seq![v])
+                of_row(q, "function"@, function, seq![v])
             } else if function == "to_dateperiod"@ || function == "to_timeduration"@ {
                 match span_of(of) {
                     Some(span) => span_value(span, written_words(*x)),
-                    None => answer(q.env, upper(function), seq![v]),
+                    None => boxed(q, upper(function), seq![v]),
                 }
             } else {
-                answer(q.env, upper(function), seq![v])
+                boxed(q, upper(function), seq![v])
             }
         },
         Says::Call(c) => {
@@ -2881,7 +2890,7 @@ proof fn rest_is_the_row(q: Asked, x: Value, y: Value)
     ensures
         operate(q, Sign::Modulo, x, Ty::Int, "n"@, y, Ty::Int, "?"@) == narrow(
             Ty::Int,
-            by_row(q.env, q.now, "operator"@, "mod"@, seq![x, y]),
+            of_row(q, "operator"@, "mod"@, seq![x, y]),
         ),
 {
     reveal(operate);
