@@ -322,6 +322,18 @@ fn check_answers(of: &Answers) -> Result<(), Ended> {
     Ok(())
 }
 
+/// The bytes of a row and its block.
+#[verus_spec(r =>
+    ensures
+        r matches Err(why) ==> why == Ended::Lacks(Lacks::Budget) || why == Ended::Lacks(Lacks::Depth),
+)]
+pub(crate) fn row_bytes(of: &Row) -> Result<u64, Ended> {
+    match bytes_of_row(of, MOST_NESTED) {
+        Some(bytes) => Ok(bytes.saturating_add(40)),
+        None => Err(Ended::Lacks(Lacks::Depth)),
+    }
+}
+
 /// Holds a row this many times more.
 #[verus_spec(r =>
     ensures
@@ -346,6 +358,19 @@ pub(crate) fn hold_read(budget: &Budget, of: &Vec<Value>, places: usize) -> Resu
     let rest = (of.len() as u64).saturating_mul(each);
     match bytes_of_all(of, MOST_NESTED) {
         Some(bytes) => budget.hold(bytes.saturating_mul(2).saturating_add(rest)),
+        None => Err(Ended::Lacks(Lacks::Depth)),
+    }
+}
+
+/// The same of one value, which stands in no list yet.
+#[verus_spec(r =>
+    ensures
+        r matches Err(why) ==> why == Ended::Lacks(Lacks::Budget) || why == Ended::Lacks(Lacks::Depth),
+)]
+pub(crate) fn hold_one(budget: &Budget, of: &Value, places: usize) -> Result<(), Ended> {
+    let each = (places as u64).saturating_mul(64).saturating_add(160);
+    match bytes(of, MOST_NESTED) {
+        Some(bytes) => budget.hold(bytes.saturating_mul(2).saturating_add(each)),
         None => Err(Ended::Lacks(Lacks::Depth)),
     }
 }

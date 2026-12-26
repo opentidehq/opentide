@@ -143,19 +143,12 @@ pub(crate) fn lay_columns(budget: &Budget, wide: u64, set: u64, long: u64) -> Re
 
 /// How many dots a name has.
 #[verus_spec]
-fn dots(all: &[char]) -> u64 {
+fn dots(name: &str) -> u64 {
     let mut sum: u64 = 0;
-    let mut i: usize = 0;
-    #[cfg_attr(verus_keep_ghost, verus_spec(
-        invariant
-            i <= all@.len(),
-        decreases all@.len() - i,
-    ))]
-    while i < all.len() {
-        if all[i] == '.' {
+    for c in name.chars() {
+        if c == '.' {
             sum = sum.saturating_add(1);
         }
-        i += 1;
     }
     sum
 }
@@ -192,9 +185,14 @@ fn goes_on(name: &[char], with: &str) -> bool {
         r matches Err(why) ==> why == Ended::Lacks(Lacks::Budget) || why == Ended::Lacks(Lacks::Depth),
 )]
 pub(crate) fn find_column(budget: &Budget, row: &Row, name: &str) -> Result<(), Ended> {
-    let name = characters(name);
     let long = name.len() as u64;
-    let dots = dots(name.as_slice());
+    let dots = dots(name);
+    // Only a name with a dot in it is read into its characters.
+    let name = if dots > 0 {
+        characters(name)
+    } else {
+        Vec::new()
+    };
     let mut inside: u64 = 0;
     let mut i: usize = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(

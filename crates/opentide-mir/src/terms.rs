@@ -314,7 +314,7 @@ fn scalar(w: &Here<'_>, x: &Term, at: Scope<'_>) -> Result<Value, Ended> {
             s.site.at(Crumb::Part(2)),
             rows@.len(),
         )[0] == first by {}
-        assert(lines_of(rows@)[first as int].row == record_of(rows@[first as int].row));
+        assert(lines_of(rows@)[first as int].row == record_of(*rows@[first as int].row));
     }
     Ok(again(one(&column_of_row(
         &rows[first].row,
