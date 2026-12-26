@@ -108,6 +108,7 @@ pub fn drawn(u: &mut Unstructured<'_>, stack: Option<&str>) -> (String, bool) {
         depth: Depth::new(3),
         flaws,
         unknown: false,
+        setting: false,
         stack: stack.and_then(StackTarget::parse),
         style,
         cat: catalog::esql(),
@@ -131,6 +132,8 @@ struct Esql<'u, 'a> {
     /// Whether a command the catalog does not have was written, or a query wrong
     /// inside its string.
     unknown: bool,
+    /// Whether a setting's value is being written: its numbers have no sign.
+    setting: bool,
     stack: Option<StackTarget>,
     style: Style,
     cat: &'static catalog::Esql,
@@ -258,14 +261,17 @@ impl Esql<'_, '_> {
         )
     }
 
-    /// `[1, 2]`, `["a", "b"]`, `[true]`: one kind, with signs on the numbers.
+    /// `[1, 2]`, `["a", "b"]`, `[true]`: one kind, with signs on the numbers outside a setting.
     fn array(&mut self) -> String {
         let count = length(&mut self.d, 1, 3);
         let kind = self.d.below(3);
         let items: Vec<String> = (0..count)
             .map(|_| match kind {
                 0 => {
-                    let sign = *self.d.pick_ref(&["", "-", "+"]);
+                    let mut sign = *self.d.pick_ref(&["", "-", "+"]);
+                    if self.setting {
+                        sign = "";
+                    }
                     format!("{sign}{}", self.d.below(100))
                 }
                 1 => self.string(),
@@ -641,11 +647,13 @@ impl Esql<'_, '_> {
         let count = length(&mut self.d, 1, 2);
         let mut out = String::new();
         for _ in 0..count {
+            self.setting = true;
             let value = if self.d.chance(1, 5) {
                 self.map()
             } else {
                 self.constant()
             };
+            self.setting = false;
             let set = self.kw("set");
             out.push_str(&format!("{set} {} = {value};\n", self.word()));
         }
@@ -1218,6 +1226,7 @@ mod tests {
                     depth: Depth::new(depth),
                     flaws: Flaws::none(),
                     unknown: false,
+                    setting: false,
                     stack: stack.and_then(StackTarget::parse),
                     style: Style::Lower,
                     cat: catalog::esql(),
@@ -1234,7 +1243,7 @@ mod tests {
         crate::generate::choose::census::assert_every_alternative(
             file!(),
             include_str!("esql.rs"),
-            0xf9c8_97b5_1c9b_7d27,
+            0xa70b_9f81_c5a8_7c03,
             |written| {
                 let stacks = [
                     None,
@@ -1349,6 +1358,7 @@ mod tests {
                 depth: Depth::new(3),
                 flaws: Flaws::none(),
                 unknown: false,
+                setting: false,
                 stack: None,
                 style: Style::Lower,
                 cat: catalog::esql(),

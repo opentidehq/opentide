@@ -907,9 +907,22 @@ fn an_index_name_elasticsearch_takes_is_no_finding() {
         r#""logs-*,-logs/a""#,
         "logs-*,-<logs-{now/d}/a",
         "remote:logs-*",
-        "remote:logs/a",
+        "a:b",
+        "*:logs-*",
         "remote:<logs-{now/d}>",
+        "remote:<logs-{now/d}>*",
+        "remote:-<logs-{now/d}>",
+        "remote:logs::data",
+        "remote:<logs-{now/d}>::data",
+        "<a-{now/d}>:logs",
+        "*/:logs",
+        "a*/:logs",
+        r#""remote:* <logs-{now/d}>""#,
+        "<logs-{now/d}>/a:logs",
+        r#""remote:<logs-{now/d}> *""#,
+        r#""remote:*-/""#,
         r#""remote:<logs-{now/d}>""#,
+        r#""remote:logs-*,<logs-{now/d}>""#,
         r#""logs-*, winlogbeat-* ""#,
         r#""logs-*,-logs-a""#,
         r#""this=that", """this[that""""#,
@@ -923,11 +936,94 @@ fn an_index_name_elasticsearch_takes_is_no_finding() {
             "{source}: {found:?}"
         );
     }
-    // Only the names `FROM` and `TS` read are checked.
-    assert!(
-        !codes_of("FROM a METADATA _id | LOOKUP JOIN t/a ON x")
-            .contains(&codes::ESQL_PARSE_ERROR.to_string())
-    );
+    for join in [
+        "idx",
+        r#""idx""#,
+        "<logs-{now/d}>",
+        r#""<logs-{now/d}>""#,
+        "idx/* a comment */",
+        "idx // a comment\n",
+    ] {
+        let source = format!("FROM a | LOOKUP JOIN {join} ON a");
+        let found = codes_of(&source);
+        assert!(
+            !found.contains(&codes::ESQL_PARSE_ERROR.to_string()),
+            "{source}: {found:?}"
+        );
+    }
+}
+
+/// #5359: a `/` takes the character after it into an index pattern, so one in
+/// a remote name or in `LOOKUP JOIN` must be reported where it is, as
+/// Elasticsearch refuses it.
+#[test]
+fn a_slash_in_a_remote_name_or_a_lookup_join_is_refused() {
+    const INDEX: &str = "an index name cannot contain `/`;";
+    const CLUSTER: &str = "a cluster name cannot contain `/`;";
+    const QUALIFIER: &str = "a `LOOKUP JOIN` qualifier cannot contain `/`";
+    for (source, message) in [
+        ("FROM a:b/ | LIMIT 1", INDEX),
+        ("FROM cluster_one:logs/\n| LIMIT 1", INDEX),
+        ("FROM logs-*, remote:logs-*/  METADATA _id", INDEX),
+        ("FROM a:/ | LIMIT 1", INDEX),
+        ("TS a:/ | LIMIT 1", INDEX),
+        ("FROM a:logs/a", INDEX),
+        ("FROM a:logs-{now/d}", INDEX),
+        ("FROM a:<logs-{now/d}>-*", INDEX),
+        ("FROM logs-*,-remote:logs/a", INDEX),
+        (r#"FROM "remote:logs/a""#, INDEX),
+        (r#"FROM "a:logs, b:x/y""#, INDEX),
+        ("FROM a,(FROM r:b/ )", INDEX),
+        ("FROM logs | LOOKUP JOIN -/a ON a", INDEX),
+        ("FROM a/: | LIMIT 1", CLUSTER),
+        ("FROM a/:b | LIMIT 1", CLUSTER),
+        ("FROM a/b:logs | LIMIT 1", CLUSTER),
+        (r#"FROM "a/b:logs" | LIMIT 1"#, CLUSTER),
+        ("FROM logs | LOOKUP JOIN b/  ON a", INDEX),
+        ("FROM logs | LOOKUP JOIN / lookup_idx ON a", INDEX),
+        ("FROM logs | LOOKUP JOIN/ lookup_idx ON a", INDEX),
+        ("FROM logs | LOOKUP JOIN i/dx ON a", INDEX),
+        (r#"FROM logs | LOOKUP JOIN "i/dx" ON a"#, INDEX),
+        ("FROM logs | LOOKUP JOIN b /  ON a", QUALIFIER),
+        ("FROM logs | LOOKUP JOIN b AS q/ ON a", QUALIFIER),
+    ] {
+        let found = analyze(source).diagnostics;
+        assert!(
+            found
+                .iter()
+                .any(|d| d.severity == Severity::Error && d.message.starts_with(message)),
+            "{source}: {found:?}"
+        );
+    }
+    // Other characters in these names are left to Elasticsearch.
+    for source in [
+        "FROM a:b? | LIMIT 1",
+        "FROM a:b# | LIMIT 1",
+        "FROM logs | LOOKUP JOIN b? ON a",
+        r#"FROM logs | LOOKUP JOIN "b c" ON a"#,
+    ] {
+        let found = analyze(source).diagnostics;
+        assert!(
+            !found.iter().any(|d| d.message.contains("cannot contain")),
+            "{source}: {found:?}"
+        );
+    }
+}
+
+/// #5359: a `"` that never closes is no part of a PromQL query's text.
+#[test]
+fn an_unclosed_string_of_promql_is_an_error() {
+    for source in [
+        "PROMQL \"",
+        "PROMQL \"abc",
+        "PROMQL rate(a{b=\"c}[5m]) | LIMIT 1",
+    ] {
+        let found = codes_of(source);
+        assert!(
+            found.contains(&codes::ESQL_PARSE_ERROR.to_string()),
+            "{source}: {found:?}"
+        );
+    }
 }
 
 #[test]
@@ -1407,4 +1503,110 @@ fn a_quoted_type_is_checked() {
         );
     }
     assert!(!codes("ROW a = 1::`foo`").is_empty());
+}
+
+/// #5359: Elasticsearch's grammar reads these and its `LogicalPlanBuilder` or its lexer refuses
+/// them, before it runs the query.
+#[test]
+fn a_value_elasticsearch_refuses_is_reported() {
+    let errors = |q: &str| -> Vec<String> {
+        analyze(q)
+            .diagnostics
+            .into_iter()
+            .filter(|d| d.code == codes::ESQL_PARSE_ERROR && d.severity == Severity::Error)
+            .map(|d| d.message)
+            .collect()
+    };
+    for (q, message) in [
+        ("FROM a | LIMIT 1.5", "whole number, not `1.5`"),
+        ("FROM a | LIMIT \"x\"", "whole number, not `\"x\"`"),
+        ("FROM a | LIMIT null", "whole number"),
+        ("FROM a | LIMIT 2147483648", "whole number"),
+        ("FROM a | LIMIT 1 day", "whole number"),
+        ("FROM a | SAMPLE 0", "between 0 and 1"),
+        ("FROM a | SAMPLE 1", "between 0 and 1"),
+        ("FROM a | SAMPLE 1.5", "between 0 and 1"),
+        ("FROM a | SAMPLE \"x\"", "between 0 and 1"),
+        ("FROM a | LIMIT -1", "whole number, not `-1`"),
+        ("FROM a | LIMIT +1.5", "whole number, not `+1.5`"),
+        ("FROM a | LIMIT +1 day", "whole number"),
+        ("FROM a | FORK (LIMIT 1.5) (LIMIT 2)", "whole number"),
+        ("FROM a | WHERE x IN (FROM b | SAMPLE 2)", "between 0 and 1"),
+        ("FROM a | SAMPLE - /* c */ 0.5", "between 0 and 1"),
+        ("FROM a | MMR f ON g LIMIT 0", "at least 1, not `0`"),
+        ("FROM a | MMR f ON g LIMIT -3", "at least 1, not `-3`"),
+        ("FROM a METADATA _id, ?p", "a field, not `?p`"),
+        ("FROM a METADATA ??p", "a field, not `??p`"),
+        ("SET a = {\"b\": -1}; FROM a", "has no sign"),
+        ("SET a = [1, +1]; FROM a", "has no sign"),
+        ("SET a = 1;", "a query must follow"),
+        ("SET a = 1; SET b = 2;", "a query must follow"),
+    ] {
+        let found = errors(q);
+        assert_eq!(found.len(), 1, "{q}: {found:?}");
+        assert!(found[0].contains(message), "{q}: {found:?}");
+    }
+    for q in [
+        "FROM a | LIMIT 0",
+        "FROM a | LIMIT 2147483647 BY b",
+        "FROM a | LIMIT +5 BY b",
+        "FROM a | LIMIT - /* c */ 0",
+        "FROM a | SAMPLE +0.5",
+        "FROM a | FORK (LIMIT +5) (SAMPLE .2)",
+        "FROM a | MMR f ON g LIMIT +3",
+        "FROM a | MMR 1 ON g LIMIT 10",
+        "FROM a | LIMIT ?n",
+        "FROM a | SAMPLE 0.5",
+        "FROM a | SAMPLE 1e-3",
+        "FROM a | SAMPLE ?p",
+        "FROM a METADATA _id, x?p",
+        "FROM a METADATA ?p-x",
+        "SET a = {\"b\": 1}; SET b = [1]; FROM a | WHERE b == -1",
+    ] {
+        assert_eq!(errors(q), Vec::<String>::new(), "{q}");
+    }
+}
+
+/// #5359: a query in `` `KQL`("…") `` is read as one in `KQL("…")`.
+#[test]
+fn a_query_in_a_quoted_function_is_checked() {
+    let codes =
+        |q: &str| -> Vec<String> { analyze(q).diagnostics.into_iter().map(|d| d.code).collect() };
+    for name in ["kql", "QSTR"] {
+        let quoted = codes(&format!("FROM a METADATA _id | WHERE `{name}`(\"a : (\")"));
+        assert_eq!(
+            quoted,
+            codes(&format!("FROM a METADATA _id | WHERE {name}(\"a : (\")"))
+        );
+        assert!(!quoted.is_empty(), "{name}");
+    }
+}
+
+/// The settings of a query are looked at once each: a walk of all of them at each one took 14 s
+/// on the 64,000 the review of #5359 tried.
+#[test]
+fn many_settings_are_checked_in_linear_time() {
+    let query = format!("{}FROM a", "SET a = 1;".repeat(64_000));
+    let start = std::time::Instant::now();
+    let found = analyze(&query).diagnostics;
+    let error = found.iter().find(|d| d.severity == Severity::Error);
+    assert_eq!(error, None);
+    assert!(start.elapsed().as_secs() < 10, "{:?}", start.elapsed());
+}
+
+/// #5359: a function in backquotes is the function it names.
+#[test]
+fn a_quoted_function_is_checked_as_the_one_it_names() {
+    let codes =
+        |q: &str| -> Vec<String> { analyze(q).diagnostics.into_iter().map(|d| d.code).collect() };
+    for name in ["abs", "nosuch", "count"] {
+        assert_eq!(
+            codes(&format!("FROM a | EVAL x = `{name}`(y)")),
+            codes(&format!("FROM a | EVAL x = {name}(y)")),
+            "{name}"
+        );
+    }
+    // Two backquotes in a quoted name are one of the name.
+    assert!(codes("FROM a | EVAL x = `abs```(y)").contains(&codes::ESQL_UNKNOWN_FUNCTION.into()));
+    assert!(codes("FROM a | EVAL x = `nosuch`(y)").contains(&codes::ESQL_UNKNOWN_FUNCTION.into()));
 }
