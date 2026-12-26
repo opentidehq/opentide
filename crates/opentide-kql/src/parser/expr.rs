@@ -506,6 +506,7 @@ fn is_string_operator(op: &str) -> bool {
         tries(final(p)@, old(p)@, r is Some, g::matched(old(p)@.toks, old(p)@.pos)),
     decreases old(p)@.left(), 10nat,
 )]
+#[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
 fn matched(p: &mut P<'_>) -> Option<CompletedMarker> {
     proof! { reveal(g::matched); reveal(g::signed); }
     let lhs = unary(p)?;

@@ -1,0 +1,434 @@
+//! The operators that reshape a table: `parse`, `mv-expand`, `make-series`,
+//! `fork`, `scan`, `render`, `reduce` and their like.
+
+use super::{
+    operator,
+    shared::{
+        Item, assignment_or_expr, at_named_option, declared_name, hint_options, list, mv_options,
+        nulls, option_after_name, options, paren_subquery, refuse_own_word, table_call,
+        typed_columns, with_options,
+    },
+    tabular_expression,
+};
+use crate::parser::reserved::Place;
+use crate::parser::{P, expr, statement};
+use crate::syntax::SyntaxKind as K;
+
+/// The options of `parse-kv`, which knows no other.
+const PARSE_KV_OPTIONS: &[&str] = &[
+    "pair_delimiter",
+    "kv_delimiter",
+    "quote",
+    "escape",
+    "greedy",
+    "regex",
+];
+
+/// `parse-kv`: the expression, the typed columns and the options.
+pub(super) fn parse_kv(p: &mut P<'_>) -> K {
+    p.bump();
+    expr::expr(p);
+    if p.expect(K::AS_KW) {
+        typed_columns(p);
+    }
+    with_options(p, PARSE_KV_OPTIONS);
+    K::PARSE_KV_OPERATOR
+}
+
+/// `render` and its legacy properties.
+pub(super) fn render_operator(p: &mut P<'_>) -> K {
+    p.bump();
+    // `3Dchart` is Kusto's one chart type that starts with a digit (#3440):
+    // it rejects `3dchart` as it does any other name of the kind.
+    let chart = p.nth_text(0);
+    if chart.starts_with(|c: char| c.is_ascii_digit()) && chart != "3Dchart" {
+        p.expected("a name");
+        if p.name_at(0) {
+            p.bump_as(K::IDENT);
+        }
+    } else {
+        p.expect_name();
+    }
+    // The legacy properties before `with`: `render barchart kind=stacked`.
+    // Kusto reads `kind` and `accumulate` as an option value,
+    // `title` as a primary expression with no operator after it.
+    loop {
+        if at_named_option(p, &["kind", "accumulate"]) {
+            option_after_name(p, K::OPERATOR_OPTION);
+        } else if at_named_option(p, &["title"]) {
+            let property = p.start();
+            p.bump_as(K::IDENT);
+            p.bump();
+            expr::postfix(p);
+            p.done(property, K::NAMED_ARGUMENT);
+        } else {
+            break;
+        }
+    }
+    if p.at(K::WITH_KW) {
+        render_with(p);
+    }
+    K::RENDER_OPERATOR
+}
+
+/// `fork` and its branches.
+pub(super) fn fork_operator(p: &mut P<'_>) -> K {
+    p.bump();
+    fork_branch(p);
+    while p.at(K::L_PAREN) || (p.nth(p.name_width(0)) == K::EQ && p.any_name_at(0)) {
+        fork_branch(p);
+    }
+    K::FORK_OPERATOR
+}
+
+pub(super) fn parse_operator(p: &mut P<'_>) -> K {
+    let kind = if p.current() == K::PARSE_KW {
+        K::PARSE_OPERATOR
+    } else {
+        K::PARSE_WHERE_OPERATOR
+    };
+    p.bump();
+    options(p);
+    expr::expr(p);
+    p.expect(K::WITH_KW);
+    let mut pieces = 0;
+    while matches!(p.current(), K::STRING | K::STAR) || p.any_name_at(0) {
+        parse_piece(p);
+        pieces += 1;
+    }
+    if pieces == 0 {
+        p.expected("a pattern");
+    }
+    kind
+}
+
+/// `"text"`, `*` or `name:type`.
+fn parse_piece(p: &mut P<'_>) {
+    let m = p.start();
+    if matches!(p.current(), K::STRING | K::STAR) {
+        p.bump();
+        p.done(m, K::PARSE_PIECE);
+    } else {
+        p.refuse_reserved(Place::Declared);
+        p.bump_any_name();
+        if p.eat(K::COLON) {
+            statement::type_(p);
+        }
+        p.done(m, K::PARSE_COLUMN);
+    }
+}
+
+pub(super) fn mv_expand(p: &mut P<'_>) -> K {
+    p.bump();
+    mv_options(p);
+    list(p, Item::MvExpand);
+    if p.eat(K::LIMIT_KW) {
+        expr::expr(p);
+    }
+    K::MV_EXPAND_OPERATOR
+}
+
+/// `col`, `x = col`, `col to typeof(int)`.
+pub(super) fn mv_expand_item(p: &mut P<'_>) {
+    refuse_own_word(p, &[K::LIMIT_KW, K::TO_KW]);
+    mv_item(p);
+}
+
+/// The same after `mv-apply`, which takes `limit = col` too.
+pub(super) fn mv_apply_item(p: &mut P<'_>) {
+    if p.nth(1) != K::EQ || p.current() != K::LIMIT_KW {
+        refuse_own_word(p, &[K::LIMIT_KW, K::TO_KW]);
+    }
+    mv_item(p);
+}
+
+fn mv_item(p: &mut P<'_>) {
+    let m = p.start();
+    assignment_or_expr(p);
+    if p.eat(K::TO_KW) {
+        p.expect(K::TYPEOF_KW);
+        p.expect(K::L_PAREN);
+        statement::typeof_type(p);
+        p.expect(K::R_PAREN);
+    }
+    p.done(m, K::MV_EXPAND_ITEM);
+}
+
+pub(super) fn mv_apply(p: &mut P<'_>) -> K {
+    p.bump();
+    mv_options(p);
+    if p.current() == K::ON_KW && p.nth(1) != K::EQ {
+        refuse_own_word(p, &[K::ON_KW]);
+    }
+    list(p, Item::MvApply);
+    if p.eat(K::LIMIT_KW) {
+        expr::expr(p);
+    }
+    p.expect(K::ON_KW);
+    paren_subquery(p);
+    K::MV_APPLY_OPERATOR
+}
+
+pub(super) fn make_series(p: &mut P<'_>) -> K {
+    p.bump();
+    mv_options(p);
+    list(p, Item::SeriesAggregate);
+    p.expect(K::ON_KW);
+    expr::expr(p);
+    if p.eat(K::IN_KW) {
+        if p.current() == K::RANGE_KW && p.nth(1) == K::L_PAREN {
+            expr::function_call(p);
+        } else {
+            p.expected("`range(start, stop, step)`");
+        }
+    } else {
+        if p.eat(K::FROM_KW) {
+            expr::expr(p);
+        }
+        if p.eat(K::TO_KW) {
+            expr::expr(p);
+        }
+        if p.expect(K::STEP_KW) {
+            expr::expr(p);
+        }
+    }
+    if p.eat(K::BY_KW) {
+        list(p, Item::AssignmentOrExpr);
+    }
+    K::MAKE_SERIES_OPERATOR
+}
+
+/// `x = avg(y) default = 0`
+pub(super) fn series_aggregate(p: &mut P<'_>) {
+    refuse_own_word(p, &[K::FROM_KW, K::IN_KW, K::ON_KW]);
+    let m = p.start();
+    assignment_or_expr(p);
+    if p.at(K::DEFAULT_KW) {
+        let d = p.start();
+        p.bump();
+        p.expect(K::EQ);
+        expr::expr(p);
+        p.done(d, K::SERIES_DEFAULT);
+    }
+    p.done(m, K::SERIES_AGGREGATE);
+}
+
+/// `top-nested 3 of x with others = "o" by count() desc nulls last`
+pub(super) fn top_nested_clause(p: &mut P<'_>) {
+    let m = p.start();
+    p.expect(K::TOP_NESTED_KW);
+    if !p.at(K::OF_KW) {
+        expr::expr(p);
+    }
+    let of = p.start();
+    p.expect(K::OF_KW);
+    assignment_or_expr(p);
+    p.done(of, K::TOP_NESTED_OF);
+    if p.at(K::WITH_KW) {
+        let others = p.start();
+        p.bump();
+        p.expect(K::OTHERS_KW);
+        p.expect(K::EQ);
+        expr::expr(p);
+        p.done(others, K::TOP_NESTED_OTHERS);
+    }
+    let by = p.start();
+    p.expect(K::BY_KW);
+    assignment_or_expr(p);
+    if matches!(p.current(), K::ASC_KW | K::DESC_KW) {
+        p.bump();
+    }
+    nulls(p);
+    p.done(by, K::TOP_NESTED_BY);
+    p.done(m, K::TOP_NESTED_CLAUSE);
+}
+
+/// `name = (subquery)` or `(subquery)`.
+fn fork_branch(p: &mut P<'_>) {
+    let m = p.start();
+    if p.nth(p.name_width(0)) == K::EQ && p.any_name_at(0) {
+        p.refuse_reserved(Place::Listed);
+        p.bump_any_name();
+        p.bump();
+    }
+    paren_subquery(p);
+    p.done(m, K::FORK_BRANCH);
+}
+
+pub(super) fn facet(p: &mut P<'_>) -> K {
+    p.bump();
+    p.expect(K::BY_KW);
+    list(p, Item::Ident);
+    if p.eat(K::WITH_KW) {
+        if p.at(K::L_PAREN) {
+            paren_subquery(p);
+        } else if p.enter() {
+            operator(p);
+            p.exit();
+        }
+    }
+    K::FACET_OPERATOR
+}
+
+pub(super) fn partition(p: &mut P<'_>) -> K {
+    p.bump();
+    hint_options(p);
+    p.expect(K::BY_KW);
+    p.expect_name_at(Place::Read);
+    if p.eat(K::IN_KW) {
+        if p.at(K::DYNAMIC_KW) {
+            expr::dynamic_literal(p);
+        } else if p.call_at(0) {
+            table_call(p, false);
+        } else {
+            p.expected("a call or a dynamic list");
+        }
+    }
+    if p.at(K::L_BRACE) {
+        p.bump();
+        tabular_expression(p);
+        p.expect(K::R_BRACE);
+    } else {
+        paren_subquery(p);
+    }
+    K::PARTITION_OPERATOR
+}
+
+pub(super) fn scan(p: &mut P<'_>) -> K {
+    p.bump();
+    options(p);
+    if p.at(K::ORDER_KW) {
+        p.bump();
+        p.expect(K::BY_KW);
+        list(p, Item::Sort);
+    }
+    if p.at(K::PARTITION_KW) {
+        p.bump();
+        p.expect(K::BY_KW);
+        list(p, Item::Expr);
+    }
+    if p.eat(K::DECLARE_KW) {
+        p.expect(K::L_PAREN);
+        if !p.at(K::R_PAREN) {
+            list(p, Item::Parameter);
+        }
+        p.expect(K::R_PAREN);
+    }
+    p.expect(K::WITH_KW);
+    p.expect(K::L_PAREN);
+    scan_step(p);
+    while p.at(K::STEP_KW) {
+        scan_step(p);
+    }
+    p.expect(K::R_PAREN);
+    K::SCAN_OPERATOR
+}
+
+/// `step s optional output = last: predicate => n = s.n + 1;`
+fn scan_step(p: &mut P<'_>) {
+    let m = p.start();
+    if !p.expect(K::STEP_KW) {
+        p.done(m, K::SCAN_STEP);
+        return;
+    }
+    p.expect_name_at(Place::Declared);
+    p.eat(K::OPTIONAL_KW);
+    if p.eat(K::OUTPUT_KW) {
+        p.expect(K::EQ);
+        if matches!(p.current(), K::ALL_KW | K::LAST_KW | K::NONE_KW) {
+            p.bump();
+        } else {
+            p.expected("`all`, `last` or `none`");
+        }
+    }
+    p.expect(K::COLON);
+    expr::expr(p);
+    if p.eat(K::FAT_ARROW) {
+        list(p, Item::Assignment);
+    }
+    p.expect(K::SEMICOLON);
+    p.done(m, K::SCAN_STEP);
+}
+
+/// The properties of `render`: after a list of columns, one of these names is
+/// no column but a property that misses its value.
+const RENDER_PROPERTIES: &[&str] = &[
+    "accumulate",
+    "anomalycolumns",
+    "legend",
+    "series",
+    "title",
+    "xaxis",
+    "xcolumn",
+    "xmax",
+    "xmin",
+    "xtitle",
+    "yaxis",
+    "ycolumns",
+    "ymax",
+    "ymin",
+    "ysplit",
+    "ytitle",
+];
+
+/// `with (title = "x", ycolumns = a, b)`: a property's value is a primary
+/// expression with no operator after it, or a list of columns' names.
+fn render_with(p: &mut P<'_>) {
+    let m = p.start();
+    p.bump();
+    p.expect(K::L_PAREN);
+    if !p.at(K::R_PAREN) {
+        // Whether a bare name may come: only after a property whose value is
+        // a list of columns, as Kusto reads them.
+        let mut in_list = false;
+        loop {
+            if p.name_at(0) && p.nth(1) == K::EQ {
+                in_list = matches!(p.nth_text(0), "ycolumns" | "series" | "anomalycolumns");
+                let property = p.start();
+                p.bump_as(K::IDENT);
+                p.bump();
+                if in_list {
+                    declared_name(p);
+                } else {
+                    expr::signed(p);
+                }
+                p.done(property, K::NAMED_ARGUMENT);
+            } else if in_list && p.any_name_at(0) && !RENDER_PROPERTIES.contains(&p.nth_text(0)) {
+                declared_name(p);
+            } else {
+                p.expected("`name = value`");
+                break;
+            }
+            if !p.eat(K::COMMA) {
+                break;
+            }
+        }
+    }
+    p.expect(K::R_PAREN);
+    p.done(m, K::RENDER_WITH);
+}
+
+/// `reduce kind=source by x with threshold=0.1, characters="ab"`
+pub(super) fn reduce(p: &mut P<'_>) -> K {
+    const WITH: &[&str] = &["kind", "threshold", "characters"];
+    p.bump();
+    while at_named_option(p, &["kind"]) {
+        option_after_name(p, K::OPERATOR_OPTION);
+    }
+    p.expect(K::BY_KW);
+    expr::expr(p);
+    // Kusto accepts a `with` that no option follows.
+    if p.eat(K::WITH_KW) && p.name_at(0) && p.nth(1) == K::EQ {
+        loop {
+            if !at_named_option(p, WITH) {
+                p.expected("`threshold`, `characters` or `kind`");
+                break;
+            }
+            option_after_name(p, K::OPERATOR_OPTION);
+            if !p.eat(K::COMMA) {
+                break;
+            }
+        }
+    }
+    K::REDUCE_OPERATOR
+}

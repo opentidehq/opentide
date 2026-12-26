@@ -1096,6 +1096,7 @@ impl P<'_> {
             r ==> self@.live() && self@.pos + n < self@.toks.len(),
             self@.cut() || r == g::table_group(self@.toks, self@.pos + n),
     )]
+    #[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
     pub(crate) fn paren_is_tabular(&self, n: usize) -> bool {
         proof! {
             self.0.lemma_length();
