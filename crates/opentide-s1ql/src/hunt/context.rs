@@ -3,7 +3,7 @@
 //!
 //! Verus: out of scope (rule 4): it reads `rowan` trees
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 
 use opentide_core::ByteSpan;
 use opentide_parse::ast::AstNode;
@@ -54,8 +54,8 @@ const fn of_what(what: What) -> Kind {
 pub(super) struct Scope {
     /// A command made the columns: no name is a field of the event any more.
     pub fresh: bool,
-    /// The names a command defined.
-    pub defined: BTreeSet<String>,
+    /// The names a command defined, in the order they were first defined.
+    pub defined: Vec<String>,
     /// Those of them that a `let` only copied from a field of the event.
     pub copied: HashSet<String>,
     /// `== null` is accepted in a filter.
@@ -69,7 +69,7 @@ pub(super) struct Scope {
 impl Scope {
     /// Whether a name is the event's own field.
     pub fn raw(&self, name: &str) -> bool {
-        !self.fresh && !self.defined.contains(name)
+        !self.fresh && !self.defined.iter().any(|defined| defined == name)
     }
 
     /// The columns a command made are all there are.
@@ -94,7 +94,9 @@ impl Scope {
             }
         }
         self.copied.remove(name);
-        self.defined.insert(name.to_owned());
+        if !self.defined.iter().any(|defined| defined == name) {
+            self.defined.push(name.to_owned());
+        }
     }
 }
 

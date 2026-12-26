@@ -425,8 +425,7 @@ pub(super) fn union(
 /// The columns a query of a `union` gives of events: what its commands defined, their
 /// time and their message.
 fn of_events(inner: &Cx, hunt: Hunt) -> Query {
-    let defined: Vec<String> = inner.scope.defined.iter().cloned().collect();
-    let mut query = named_query(inner, None, hunt, &defined);
+    let mut query = named_query(inner, None, hunt, &inner.scope.defined);
     if inner.scope.raw("timestamp") {
         query.gives("$time", "timestamp", Some(Kind::Time));
     }

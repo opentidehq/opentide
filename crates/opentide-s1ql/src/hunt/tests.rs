@@ -426,6 +426,16 @@ fn a_union_of_events_gives_their_time_message_and_what_was_defined() {
     assert_eq!(columns(&queries[0]), "x>x $time>timestamp# message>message");
     assert_eq!(columns(&queries[1]), "timestamp>timestamp");
     assert_eq!(last(query), "(Gt ~timestamp:Number ~x:Number)");
+
+    // What was defined keeps the order of its definition.
+    let query = "| union (a = 1 | let z = 2, b = 3 | let y = 4, z = 5), (| columns timestamp = 3)";
+    let Start::Union(_, queries) = hunt(query).start else {
+        panic!("{query}");
+    };
+    assert_eq!(
+        columns(&queries[0]),
+        "z>z b>b y>y $time>timestamp# message>message"
+    );
 }
 
 #[test]

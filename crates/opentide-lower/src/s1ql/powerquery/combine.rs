@@ -82,8 +82,6 @@ impl Making<'_, '_> {
                     set.push((given.name.clone(), read));
                 }
             }
-            // The reader lists what a query defines in no order.
-            keep.sort();
             plan = plan
                 .project(set, keep)
                 .at(self.session.place(at), self.session.via());
