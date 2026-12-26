@@ -46,6 +46,7 @@ mod chain;
 mod defaults;
 mod drops;
 mod filters;
+mod folds;
 mod keeps;
 mod renames;
 mod written;

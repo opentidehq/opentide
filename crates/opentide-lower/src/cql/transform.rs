@@ -899,7 +899,7 @@ impl Lowerer<'_> {
         ensures
             r.name() == "cql:"@ + name@,
     )]
-    fn open_value(&self, name: &str) -> Unknown {
+    pub(super) fn open_value(&self, name: &str) -> Unknown {
         let mut id = "cql:".to_owned();
         id.push_str(name);
         Unknown::new(&id, &because(self.profile, name))

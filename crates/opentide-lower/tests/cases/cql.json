@@ -16848,5 +16848,31 @@
   "ids": [
    "a"
   ]
+ },
+ {
+  "name": "a count under a name with a dollar is read by it",
+  "query": "count(as=\"$x\") | \"$x\">1",
+  "covers": [
+   "function::count"
+  ],
+  "says": "hand",
+  "source": "`as` names the field of the result, whatever it starts with; a module writes a `$` that starts a field twice; https://library.humio.com/crowdstrike-query-language/functions-count.html",
+  "events": [
+   {
+    "fields": {
+     "u": "a"
+    }
+   },
+   {
+    "fields": {
+     "u": "b"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "$$x": 2
+   }
+  ]
  }
 ]

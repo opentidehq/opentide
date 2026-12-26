@@ -120,6 +120,13 @@ impl Lowerer<'_> {
                 return;
             }
         }
+        if call.name == "count" {
+            let before = flow.cols.clone();
+            if self.count_step(call, flow, at) {
+                // The rows from here on have columns of their own.
+                return self.closes(&before);
+            }
+        }
         let mut folds = Folds::default();
         let from = Source {
             cols: &flow.cols,
