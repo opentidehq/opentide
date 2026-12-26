@@ -15,6 +15,8 @@ use opentide_semantics::env::is_order;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::text::{digits_value, fold, joined, leading, unsigned};
 #[cfg(verus_keep_ghost)]
+use opentide_semantics::unicode::unicode_lower;
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Order, Text, Value, key, keys, then, turned, two_to};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::words::Case;
@@ -412,16 +414,14 @@ pub open spec fn read_as(read: ReadAs, v: Value) -> Value {
 }
 
 /// A text as a sort sees it: "sorting as strings is case insensitive"
-/// (functions-array-sort). Which letters fold is the open `sort_case`.
+/// (functions-array-sort). Which letters fold is the open `sort_case`: all of them,
+/// as `lower` writes them small, or, second, only A to Z.
 pub open spec fn folded(q: Asked, v: Value) -> Text {
-    fold(
-        if crate::told::second(q.env, "cql:sort_case"@) {
-            Case::Simple
-        } else {
-            Case::Ascii
-        },
-        text_of(v),
-    )
+    if crate::told::second(q.env, "cql:sort_case"@) {
+        fold(Case::Ascii, text_of(v))
+    } else {
+        unicode_lower(text_of(v), false)
+    }
 }
 
 /// The group a value falls in: without a value at one end, and numbers and the
@@ -2044,7 +2044,7 @@ mod sane {
     #[verifier::spinoff_prover]
     proof fn an_array_of_texts_sorts_without_case(q: Asked)
         requires
-            !crate::told::second(q.env, "cql:sort_case"@),
+            crate::told::second(q.env, "cql:sort_case"@),
             text_of(txt('b')) == seq!['b'],
             text_of(txt('A')) == seq!['A'],
     {
