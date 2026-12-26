@@ -6,6 +6,7 @@
 
 use opentide_falco::exceptions::{Exception, Item, Strs};
 use opentide_falco::expr::{LIST_OPERATORS, MODIFIERS, OPERATORS, TRANSFORMERS};
+use opentide_lower::exclusions::Entry;
 use opentide_lower::falco::{Definitions, lower, profile};
 use opentide_lower::session::Refused;
 use serde_json::{Value, json};
@@ -606,6 +607,170 @@ fn a_condition_that_its_lists_break_is_refused() {
         &definitions(&json!({"lists": doubling})),
     );
     assert!(matches!(refused, Err(Refused::Syntax(..))));
+}
+
+/// The box that a whole rule is, over the event.
+fn whole_rule(query: &str, with: &Value) -> String {
+    let all = boxes_of(query, with);
+    assert_eq!(all.len(), 1, "{query} {with}: {all:?}");
+    assert_eq!(all[0]["args"], json!([{"row": true}]), "{query} {with}");
+    let module = lower(query, &definitions(with)).expect("a module");
+    let module = module.module.write();
+    assert!(!module.contains("proc.name\""), "{query} {with}: {module}");
+    all[0]["box"].as_str().expect("a name").to_owned()
+}
+
+/// Falco joins the condition and its exceptions into one text before it puts
+/// the items of the lists in the places of their names, so a list whose name
+/// stands in what joins them changes what the text says: an empty list `not`
+/// turns an exception round.
+#[test]
+fn a_list_named_as_what_joins_the_parts_makes_the_rule_a_box() {
+    let exception = json!([{"name": "e", "fields": "proc.name", "values": ["sh"]}]);
+    for (name, items) in [
+        ("not", json!([])),
+        ("and", json!(["or"])),
+        ("or", json!(["a"])),
+        ("a b", json!(["a"])),
+        ("a(b", json!(["a"])),
+        ("", json!(["a"])),
+    ] {
+        let with = json!({"lists": [[name, items]], "exceptions": exception});
+        assert_eq!(whole_rule("evt.type = execve", &with), "lists", "{name:?}");
+    }
+    // Also without an exception, and for a list that nothing names.
+    let with = json!({"lists": {"a b": ["sh"]}});
+    assert_eq!(whole_rule("proc.name in (a b)", &with), "lists");
+}
+
+/// Ordinary names of lists change nothing.
+#[test]
+fn a_list_of_an_ordinary_name_is_read_where_it_stands() {
+    let with = json!({
+        "lists": {"my-list.v2": ["sh"], "shell_binaries": ["bash"], "a,b=c": ["x"], "android": []},
+        "exceptions": [{"name": "e", "fields": "proc.name", "values": ["my-list.v2"]}],
+    });
+    let query = "evt.type = execve and proc.name in (shell_binaries)";
+    assert!(boxes_of(query, &with).is_empty());
+    let module = lower(query, &definitions(&with)).expect("a module");
+    let module = module.module.write();
+    for part in [
+        "list::my-list.v2",
+        "list::shell_binaries",
+        "\"sh\"",
+        "\"bash\"",
+    ] {
+        assert!(module.contains(part), "{part}: {module}");
+    }
+}
+
+/// An exception whose value ends the parentheses that Falco writes around it
+/// changes the whole condition: Falco 0.45.2 alerts on every `execve` for the
+/// first of these.
+#[test]
+fn an_exception_that_leaves_its_parentheses_makes_the_rule_a_box() {
+    let one = |values: Value| json!({"exceptions": [{"name": "e", "fields": "proc.name", "values": values}]});
+    let rows = |values: Value| json!({"exceptions": [{"name": "e", "fields": ["proc.name"], "values": values}]});
+    let quoted = json!({"exceptions": [
+        {"name": "a", "fields": ["proc.name"], "values": [["\"x"]]},
+        {"name": "b", "fields": ["proc.name"], "values": [["sh"]]},
+        {"name": "c", "fields": ["proc.cmdline"], "values": [["y\""]]},
+    ]});
+    let in_a_list = json!({
+        "lists": {"odd": ["sh))or((evt.type=execve"]},
+        "exceptions": [{"name": "e", "fields": "proc.name", "values": ["odd"]}],
+    });
+    for with in [
+        one(json!(["sh))or((evt.type=execve"])),
+        rows(json!([["sh))or((evt.type=execve"]])),
+        rows(json!([["sh)or(evt.type=execve)and(proc.name=x"]])),
+        quoted,
+        in_a_list,
+    ] {
+        assert_eq!(whole_rule("proc.name = zzz", &with), "exceptions", "{with}");
+    }
+    // Parentheses in quotes, or around a whole list, stay where they are.
+    for with in [
+        one(json!(["sh", "a (b)"])),
+        one(json!(["\"sh))or((\""])),
+        json!({"exceptions": [
+            {"name": "e", "fields": ["proc.name"], "comps": ["in"], "values": [["(a, b)"]]}
+        ]}),
+    ] {
+        let all = boxes_of("evt.type = execve", &with);
+        assert!(all.is_empty(), "{with}: {all:?}");
+    }
+}
+
+/// Deploy adds each exclusion as an exception of its own.
+fn excluded(with: &Value, entries: &[(&str, &str)]) -> String {
+    let definitions = definitions(with);
+    let entries: Vec<(Entry, Exception)> = entries
+        .iter()
+        .map(|(name, value)| {
+            let entry = Entry {
+                name: (*name).to_owned(),
+                home: "rule".to_owned(),
+            };
+            let exception = Exception {
+                name: (*name).to_owned(),
+                fields: Some(Strs::One("proc.name".to_owned())),
+                comps: None,
+                values: vec![Item::Scalar((*value).to_owned())],
+            };
+            (entry, exception)
+        })
+        .collect();
+    let lowered = lower("evt.type = execve", &definitions).expect("a module");
+    let with = opentide_lower::exclusions::excepted(lowered, &entries, &definitions);
+    with.expect("a module").module.write()
+}
+
+#[test]
+fn every_exclusion_that_deploy_adds_is_written() {
+    let module = excluded(&json!({}), &[("first", "sh"), ("second", "bash")]);
+    for part in [
+        "exclusion::first",
+        "exclusion::second",
+        "\"sh\"",
+        "\"bash\"",
+    ] {
+        assert!(module.contains(part), "{part}: {module}");
+    }
+}
+
+/// An exclusion that cannot be read apart from the rule is a box.
+#[test]
+fn an_exclusion_of_a_rule_with_a_list_named_as_a_connective_is_a_box() {
+    let with = json!({"lists": {"and": ["or"]}});
+    let module = excluded(&with, &[("first", "sh")]);
+    assert!(module.contains(r#""box":"lists""#), "{module}");
+    assert!(module.contains("exclusion::first"), "{module}");
+    assert!(!module.contains(r#""sh""#), "{module}");
+    let module = excluded(&json!({}), &[("first", "sh))or((evt.num>0")]);
+    assert!(module.contains(r#""box":"exceptions""#), "{module}");
+}
+
+/// Falco's `default_rules` are not loaded before the lists of a rule that has
+/// none: a name of theirs is then no list.
+#[test]
+fn a_rule_without_the_default_rules_has_none_of_their_lists() {
+    let query = "proc.name in (shell_binaries)";
+    let with = lower(query, &definitions(&json!({}))).expect("a module");
+    assert!(with.module.write().contains("list::shell_binaries"));
+    let none = json!({"default_rules": false});
+    let without = lower(query, &definitions(&none)).expect("a module");
+    assert!(!without.module.write().contains("list::shell_binaries"));
+}
+
+/// A macro is a condition of its own: Falco refuses one that starts with `and`.
+#[test]
+fn a_macro_that_is_a_fragment_is_a_box() {
+    let with = json!({"macros": {"m": "and proc.name = sh"}});
+    let all = boxes_of("evt.type = execve and m", &with);
+    assert_eq!(all.len(), 1, "{all:?}");
+    assert_eq!(all[0]["box"], "m");
+    assert_eq!(all[0]["why"], "closed");
 }
 
 /// The module says which lists were read: those of the condition and of each

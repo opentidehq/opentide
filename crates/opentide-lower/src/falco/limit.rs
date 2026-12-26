@@ -11,30 +11,49 @@ use opentide_falco::expr::Expr;
 use opentide_semantics::value::Text;
 use vstd::prelude::*;
 
-use super::meaning::{Wrote, condition_in, exception_text, is_letter, macro_text, stays_whole};
+use super::meaning::{Wrote, condition_in, exception_text, is_blank, macro_text, stays_whole};
 use super::{Definitions, Exception, MAX_EXPANSIONS, MAX_NEST};
 
 verus! {
 
-/// Whether a text writes `not` twice with no letter between, from `i` on.
-/// `pending` says that one stands before `i` with no letter since.
-pub(super) open spec fn twice_from(s: Text, i: int, pending: bool) -> bool
+/// Whether, from `i` on, a text writes `not`, blanks and `not` with a blank or
+/// `(` after it, outside quoted texts. `quote` is the mark of the quoted text
+/// that `i` is in, and `pending` says that `not` and a blank stand before `i`
+/// with only blanks since.
+pub(super) open spec fn twice_from(s: Text, i: int, quote: Option<char>, pending: bool) -> bool
     decreases s.len() - i,
 {
     if i < 0 || i >= s.len() {
         false
-    } else if i + 3 <= s.len() && s[i] == 'n' && s[i + 1] == 'o' && s[i + 2] == 't' {
-        pending || twice_from(s, i + 3, true)
+    } else if quote is Some {
+        // `lex_quoted_str`: the mark that no backslash comes before closes it.
+        let closed = s[i] == quote->0 && s[i - 1] != '\\';
+        twice_from(
+            s,
+            i + 1,
+            if closed {
+                None
+            } else {
+                quote
+            },
+            false,
+        )
+    } else if s[i] == '"' || s[i] == '\'' {
+        twice_from(s, i + 1, Some(s[i]), false)
+    } else if i + 3 < s.len() && s[i] == 'n' && s[i + 1] == 'o' && s[i + 2] == 't' && (is_blank(
+        s[i + 3],
+    ) || s[i + 3] == '(') {
+        pending || twice_from(s, i + 3, None, is_blank(s[i + 3]))
     } else {
-        twice_from(s, i + 1, pending && !is_letter(s[i]))
+        twice_from(s, i + 1, None, pending && is_blank(s[i]))
     }
 }
 
-/// Whether a text writes `not not`. libsinsp's tree keeps one `not` or none of
-/// those, and a module keeps each, so how deep such a condition is, its tree does
-/// not say.
+/// Whether a text writes `not not`: two `not`s with only blanks between.
+/// libsinsp's tree keeps one `not` or none of those, and a module keeps each,
+/// so how deep such a condition is, its tree does not say.
 pub(super) open spec fn writes_not_twice(s: Text) -> bool {
-    twice_from(s, 0, false)
+    twice_from(s, 0, None, false)
 }
 
 /// The `not`s a part of the tree starts with.
