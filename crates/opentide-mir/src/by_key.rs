@@ -1,6 +1,10 @@
 //! The keys of rows and the rows of a table by key, in every world and scope
 //! that these are (specs/mir.md, "Keys, order and frames").
 
+#[cfg(verus_keep_ghost)]
+use crate::held::all_held;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::part::some_terms;
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
@@ -239,6 +243,8 @@ pub(crate) fn how_keyed(w: &Here<'_>, by: &Keyed) -> Result<(MissingKey, ListKey
 /// The keys of a row, by some terms.
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
+    requires
+        all_held(*w, some_terms(terms_of(*of))),
     ensures
         forall|f: World, s: Sees| is_here(*w, at, f, s) ==> agrees(
             *w,
@@ -279,6 +285,7 @@ fn keys_on(
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
     requires
+        all_held(*w, some_terms(keyed_of(*by).terms)),
         is_how(*w, keyed_of(*by), how),
     ensures
         forall|f: World, s: Sees| is_here(*w, at, f, s) ==> agrees(
@@ -312,6 +319,8 @@ pub(crate) fn grouped(
 /// The rows of a table by the key of some terms.
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
+    requires
+        all_held(*w, some_terms(terms_of(*of))),
     ensures
         forall|f: World, s: Sees| is_here(*w, at, f, s) ==> agrees(
             *w,
@@ -332,6 +341,7 @@ pub(crate) fn grouped_on(
     let mut i: usize = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
+            all_held(*w, some_terms(terms_of(*of))),
             i <= rows@.len(),
             within(out, i as int),
             findable(out),
