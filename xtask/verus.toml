@@ -293,7 +293,7 @@ opentide-cli = 1
 opentide-connectors = 1
 opentide-esql = 20
 opentide-falco = 17
-opentide-kql = 4
+opentide-kql = 9
 opentide-lower = 18
 opentide-spl = 1
 

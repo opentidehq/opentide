@@ -40,9 +40,7 @@ SOURCE_FILE@0..154
               R_PAREN@104..105 ")"
             DOT@105..106 "."
             TABLE_REF@106..122
-              L_BRACKET@106..107 "["
-              STRING@107..121 "'Sign-in Logs'"
-              R_BRACKET@121..122 "]"
+              QUOTED_IDENT@106..122 "['Sign-in Logs']"
           COMMA@122..123 ","
           WHITESPACE@123..124 " "
           QUALIFIED_TABLE@124..143
