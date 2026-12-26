@@ -4305,5 +4305,85 @@
     }
    }
   }
+ },
+ {
+  "name": "a_star_may_stand_for_digits_after_a_dot",
+  "query": "192.168.*",
+  "covers": [
+   "text::wildcard",
+   "operator::*"
+  ],
+  "says": "hand",
+  "source": "the profile's rows",
+  "events": [
+   {
+    "fields": {
+     "message": "from 192.168.1.1"
+    }
+   },
+   {
+    "fields": {
+     "message": "192.168"
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "a_star_may_stand_for_digits_before_a_dot",
+  "query": "*.168.1.1",
+  "covers": [
+   "text::wildcard",
+   "operator::*"
+  ],
+  "says": "hand",
+  "source": "the profile's rows",
+  "events": [
+   {
+    "fields": {
+     "message": "from 192.168.1.1"
+    }
+   },
+   {
+    "fields": {
+     "message": "168.1.1"
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "a_question_mark_may_stand_for_a_digit_after_a_dot",
+  "query": "10.0.0.?",
+  "covers": [
+   "text::wildcard",
+   "operator::?"
+  ],
+  "says": "hand",
+  "source": "the profile's rows",
+  "events": [
+   {
+    "fields": {
+     "message": "from 10.0.0.5"
+    }
+   },
+   {
+    "fields": {
+     "message": "10.0.0 5"
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ],
+  "environment": {
+   "open": {
+    "datadog:question_mark": 0
+   }
+  }
  }
 ]

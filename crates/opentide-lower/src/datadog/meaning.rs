@@ -527,7 +527,7 @@ pub open spec fn words_in(s: Text) -> Seq<Text> {
 }
 
 /// Whether a character of a term is a letter, a mark, a digit or `_`, as
-/// [`word`] has it. A wildcard stands for a letter.
+/// [`word`] has it. A wildcard stands for a letter or a digit.
 pub open spec fn in_word(of: Letter) -> bool {
     match of {
         Letter::Quote => false,
@@ -551,11 +551,12 @@ pub open spec fn is_letter(of: Letter) -> bool {
     }
 }
 
-/// Whether it is a decimal digit.
+/// Whether it is a decimal digit, or a wildcard: `192.168.*` is one word, as
+/// `192.168.1.1` is.
 pub open spec fn is_digit(of: Letter) -> bool {
     match of {
         Letter::Quote => false,
-        Letter::Plain('*') | Letter::Plain('?') => false,
+        Letter::Plain('*') | Letter::Plain('?') => true,
         Letter::Escaped(c) | Letter::Quoted(c) | Letter::Plain(c) => category(c) == ('N', 'd'),
     }
 }

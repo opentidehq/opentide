@@ -512,3 +512,15 @@ te?t&&x
 ## both_words_beside_two_stars_in_a_value_is_a_box
 *:a**b&&c
 {"alert":null,"language":"datadog","mir":"1.0","plans":{"main":{"at":[0,9],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,9],"settle":{"truth":{"args":[{"row":true},{"at":[0,9],"const":"*:a**b&&c"},{"at":[0,9],"const":"$*"}],"at":[0,9],"box":"value","on_failure":"missing","reads":"args","same_answer":"always","why":"closed"}}}}},"profile":"datadog/1"}
+
+## a_star_may_stand_for_digits_after_a_dot
+192.168.*
+{"alert":null,"language":"datadog","mir":"1.0","plans":{"main":{"at":[0,9],"input":{"name":"events","node":"source"},"node":"filter","where":{"as":"string","at":[0,9],"case":"simple","missing":false,"op":"glob","test":{"all":true,"args":[{"at":[0,9],"field":"message"}],"at":[0,9],"call":"capture","case":"exact","dialect":"pcre","lists":"each","pattern":"(?:[\\p{L}\\p{M}\\p{N}_]|(?<=[\\p{L}\\p{M}])[.:'’·](?=[\\p{L}\\p{M}])|(?<=\\p{Nd})[.,;'’](?=\\p{Nd}))+"},"values":[{"at":[0,9],"const":"192.168.*"}],"wildcards":"*?"}}},"profile":"datadog/1"}
+
+## a_star_may_stand_for_digits_before_a_dot
+*.168.1.1
+{"alert":null,"language":"datadog","mir":"1.0","plans":{"main":{"at":[0,9],"input":{"name":"events","node":"source"},"node":"filter","where":{"as":"string","at":[0,9],"case":"simple","missing":false,"op":"glob","test":{"all":true,"args":[{"at":[0,9],"field":"message"}],"at":[0,9],"call":"capture","case":"exact","dialect":"pcre","lists":"each","pattern":"(?:[\\p{L}\\p{M}\\p{N}_]|(?<=[\\p{L}\\p{M}])[.:'’·](?=[\\p{L}\\p{M}])|(?<=\\p{Nd})[.,;'’](?=\\p{Nd}))+"},"values":[{"at":[0,9],"const":"*.168.1.1"}],"wildcards":"*?"}}},"profile":"datadog/1"}
+
+## a_question_mark_may_stand_for_a_digit_after_a_dot
+10.0.0.?
+{"alert":null,"language":"datadog","mir":"1.0","plans":{"main":{"at":[0,8],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,8],"id":"datadog:question_mark","open":[{"as":"string","at":[0,8],"case":"simple","missing":false,"op":"glob","test":{"all":true,"args":[{"at":[0,8],"field":"message"}],"at":[0,8],"call":"capture","case":"exact","dialect":"pcre","lists":"each","pattern":"(?:[\\p{L}\\p{M}\\p{N}_]|(?<=[\\p{L}\\p{M}])[.:'’·](?=[\\p{L}\\p{M}])|(?<=\\p{Nd})[.,;'’](?=\\p{Nd}))+"},"values":[{"at":[0,8],"const":"10.0.0.?"}],"wildcards":"*?"},{"as":"string","at":[0,8],"case":"simple","dialect":"re2","flags":"s","missing":false,"op":"regex","span":"part","test":{"at":[0,8],"field":"message"},"values":[{"at":[0,8],"const":"(?:^|(?-i:[^\\p{L}\\p{M}\\p{N}_]))10\\.0\\.0\\.(?-i:[^\\p{L}\\p{M}\\p{N}])(?:(?-i:[^\\p{L}\\p{M}\\p{N}_])|$)"}]}],"reason":"`?` is documented for one special character or space. Nothing says whether it also matches a letter or a digit."}}},"profile":"datadog/1"}

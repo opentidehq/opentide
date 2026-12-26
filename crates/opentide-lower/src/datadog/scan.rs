@@ -652,14 +652,14 @@ fn is_letter(of: Letter) -> bool {
     }
 }
 
-/// Whether it is a decimal digit.
+/// Whether it is a decimal digit, or a wildcard.
 #[verus_spec(r =>
     ensures
         r == meaning::is_digit(of),
 )]
 fn is_digit(of: Letter) -> bool {
     if is(of, '*') || is(of, '?') {
-        return false;
+        return true;
     }
     match shown(of) {
         None => false,
