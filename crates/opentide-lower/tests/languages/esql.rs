@@ -272,3 +272,31 @@ fn a_subquery_keeps_to_itself() {
     let eval = "FROM t | WHERE a IN (FROM u | EVAL z = (null AND n == 7) | KEEP z)";
     assert_eq!(nulled(eval), 0);
 }
+
+/// A box of a call says that its arguments decide it, unless the function reads
+/// more: then it says so, or has the event's row among its arguments.
+#[test]
+fn a_box_of_a_call_says_what_it_reads() {
+    let module = |value: &str| {
+        let query = format!("FROM t | EVAL x = {value}");
+        lower(&query, Context::default()).unwrap().module.write()
+    };
+    for (value, says) in [
+        (
+            "DECAY(a, 1, 2)",
+            r#""reads":"args","same_answer":"always","on_failure":"missing""#,
+        ),
+        (
+            "FIELD_EXTRACT(f, \"k\")",
+            r#""reads":"args","same_answer":"always","on_failure":"missing""#,
+        ),
+        // Nothing said of what it reads is all that it may.
+        ("SCORE(a)", r#""why":"closed","same_answer":"run""#),
+        ("TRANGE(1 hour)", r#""why":"unsupported","same_answer":"run""#),
+        ("KQL(\"a:1\", {\"o\": 1})", r#""args":[{"row":true}"#),
+        ("TBUCKET(a)", r#""args":[{"row":true}"#),
+    ] {
+        let of = module(value);
+        assert!(of.contains(says), "{value}: {of}");
+    }
+}

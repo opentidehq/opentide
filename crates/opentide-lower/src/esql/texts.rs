@@ -5,9 +5,9 @@
 
 use opentide_esql::reading::Expr;
 
-use super::expr::{Lower, Stands, joined, lowercase, some_of_it, whole};
+use super::expr::{Lower, Stands, joined, lowercase, pure, some_of_it, whole};
 use super::value::{Ty, Val};
-use crate::form::{Argument, Boxed, Op, Predicate, Term, Why};
+use crate::form::{Op, Predicate, Term};
 use crate::words::{Case, Dialect, Truth};
 
 impl Lower<'_> {
@@ -104,8 +104,7 @@ impl Lower<'_> {
         let values = Term::call("list_filter", vec![column])
             .with("as", "v")
             .with("where", Predicate::not(element_is("map")));
-        let written = vec![Argument::Of(Term::element("v"))];
-        let written = Boxed::new("FIELD_EXTRACT", Why::Unsupported, written);
+        let written = pure("FIELD_EXTRACT", vec![Term::element("v")]);
         let odd = vec![(element_is("real"), Term::boxed(written))];
         let text = Term::call("cast", vec![Term::element("v")]).with("to", "string");
         let text = Term::choose(odd, Some(text));

@@ -7,7 +7,7 @@ use opentide_esql::reading::{Call, Expr, Kind, Says};
 use opentide_mir::Kind as Is;
 
 use super::compared::converted;
-use super::expr::{Lower, Stands, constant, pure, some_of_it, terms, uppercase, whole};
+use super::expr::{Lower, Stands, constant, pure, pure_of, some_of_it, terms, uppercase, whole};
 use super::value::{Ty, Val, has_every_ipv4};
 use crate::form::{Argument, Boxed, Choice, Constant, Op, Predicate, Term, Why, under};
 use crate::profile::{Given, Lowers, Row, Signature, Template, asks};
@@ -18,7 +18,7 @@ impl Lower<'_> {
     // unproved(pending #5242)
     pub(super) fn call(&mut self, call: &Call, at: ByteSpan, stands: Stands) -> Val {
         if matches!(call.kind, Kind::Unknown) {
-            let args = self.arguments(&call.args, stands);
+            let args = self.arguments(&call.args, stands, Vec::new());
             let of = Boxed::new(&uppercase(&call.name), Why::Unresolved, args);
             return boxed_value(of);
         }
@@ -28,10 +28,14 @@ impl Lower<'_> {
         self.function(&call.name, &call.args, at, stands)
     }
 
-    /// The arguments of a box, in order.
+    /// The arguments of a box, in order, after those it already has.
     // unproved(pending #5242)
-    fn arguments(&mut self, of: &[Expr], stands: Stands) -> Vec<Argument> {
-        let mut arguments = Vec::with_capacity(of.len());
+    fn arguments(
+        &mut self,
+        of: &[Expr],
+        stands: Stands,
+        mut arguments: Vec<Argument>,
+    ) -> Vec<Argument> {
         let mut i = 0;
         while i < of.len() {
             arguments.push(self.argument(&of[i], stands));
@@ -49,7 +53,8 @@ impl Lower<'_> {
         }
     }
 
-    /// A box of a call, with what its row says of it.
+    /// A box of a call: with what its row says of it, or, where the row is not
+    /// of a box, as a function of what it reads that gives null where it fails.
     // unproved(pending #5242)
     pub(super) fn boxed(
         &mut self,
@@ -59,10 +64,14 @@ impl Lower<'_> {
         stands: Stands,
     ) -> Val {
         let name = uppercase(function);
-        let args = self.arguments(args, stands);
+        let mut given = Vec::new();
+        if says.is_none() && reads_the_event(function) {
+            given.push(Argument::Row);
+        }
+        let args = self.arguments(args, stands, given);
         let of = match says {
             Some(says) => says.of(&name, args),
-            None => Boxed::new(&name, Why::Unsupported, args),
+            None => pure_of(&name, args),
         };
         boxed_value(of)
     }
@@ -87,7 +96,7 @@ impl Lower<'_> {
             }
             Lowers::Code(_) if !options => match self.coded(function, args, at, stands) {
                 Some(of) => of,
-                None => unwritten(self.boxed(function, args, None, stands)),
+                None => self.boxed(function, args, None, stands),
             },
             Lowers::Test(_) if function == "cidr_match" => match self.in_networks(args, stands) {
                 Some(of) => of,
@@ -258,6 +267,12 @@ fn has_options(args: &[Expr]) -> bool {
     false
 }
 
+/// Whether a function reads more of the event than its arguments.
+// unproved(pending #5242)
+fn reads_the_event(function: &str) -> bool {
+    function == "kql" || function == "qstr" || function == "tbucket"
+}
+
 /// What a row says it gives, or nothing.
 // unproved(pending #5242)
 fn gives_of(row: &Row) -> &str {
@@ -289,22 +304,6 @@ fn as_given(of: Val, gives: &str) -> Val {
         term: of.term,
         ty: Ty::read(type_word(gives)),
         one: !gives.is_empty() && !may_be_list(gives),
-    }
-}
-
-/// The box of a call that the code does not read: still a function of its
-/// arguments.
-// unproved(pending #5242)
-fn unwritten(of: Val) -> Val {
-    let term = of
-        .term
-        .with("reads", "args")
-        .with("same_answer", "always")
-        .with("on_failure", "missing");
-    Val {
-        term,
-        ty: of.ty,
-        one: of.one,
     }
 }
 

@@ -230,7 +230,13 @@ pub fn pure(name: &str, args: Vec<Term>) -> Boxed {
     for arg in args {
         given.push(Argument::Of(arg));
     }
-    let mut of = Boxed::new(name, Why::Unsupported, given);
+    pure_of(name, given)
+}
+
+/// A box of a call that nothing but its arguments decides, each already said.
+// unproved(pending #5242)
+pub fn pure_of(name: &str, args: Vec<Argument>) -> Boxed {
+    let mut of = Boxed::new(name, Why::Unsupported, args);
     of.reads = Some(Depends::Args);
     of.same_answer = Some(Repeats::Always);
     of.on_failure = Some(OnFailure::Missing);
