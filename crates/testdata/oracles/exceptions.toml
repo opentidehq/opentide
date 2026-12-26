@@ -745,6 +745,18 @@ reason = "HarfangLab's tenant reads an upper-case `AND` or `OR` between two oper
 paths = ["crates/testdata/conformance/sigma/valid/upper-case-keywords.harfanglab.sigma"]
 
 [[spl]]
+id = "spl-short-number-zero"
+reason = "Kept on purpose. Where an operand starts, Splunk reads `.e5` as the number 0 (and `.e` or `.x` as a number that is none). Nobody writes it; ours takes no point there but before a digit."
+ours = "rejects"
+short = ['((=|\+) *\.|\.\.)e\+?[0-9]']
+
+[[spl]]
+id = "spl-short-number-after-name"
+reason = "A gap (#5291). After a name's point, Splunk reads `b.1.` as `b . 1.`, with the number's final point. Ours takes that point for a join with nothing after it."
+ours = "rejects"
+short = ['=(b|e|e5)\.1\.$']
+
+[[spl]]
 id = "spl-short-sort"
 reason = "Kept on purpose. Splunk reads a wildcard in `sort` as a field of that name, and a sign with no field after it as nothing. Neither sorts by what its author meant."
 ours = "rejects"
