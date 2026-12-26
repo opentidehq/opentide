@@ -2281,6 +2281,11 @@
   ],
   "with": {
    "surface": "search"
+  },
+  "environment": {
+   "open": {
+    "datadog:full_text_tags": 0
+   }
   }
  },
  {
@@ -2310,6 +2315,11 @@
   ],
   "with": {
    "surface": "search"
+  },
+  "environment": {
+   "open": {
+    "datadog:full_text_tags": 0
+   }
   }
  },
  {
@@ -3455,6 +3465,11 @@
   ],
   "with": {
    "surface": "search"
+  },
+  "environment": {
+   "open": {
+    "datadog:full_text_tags": 0
+   }
   }
  },
  {
@@ -3491,6 +3506,11 @@
   ],
   "with": {
    "surface": "search"
+  },
+  "environment": {
+   "open": {
+    "datadog:full_text_tags": 0
+   }
   }
  },
  {
@@ -3944,6 +3964,256 @@
   "environment": {
    "open": {
     "datadog:tag_case": 1
+   }
+  }
+ },
+ {
+  "name": "star_field_reads_a_tag",
+  "query": "*:prod",
+  "covers": [
+   "syntax::all_attributes",
+   "text::all_attributes"
+  ],
+  "says": "hand",
+  "source": "the page searches all log attributes and the message and does not say tags: https://docs.datadoghq.com/logs/explorer/search_syntax/",
+  "with": {
+   "surface": "search"
+  },
+  "events": [
+   {
+    "fields": {
+     "env": "prod"
+    }
+   },
+   {
+    "fields": {
+     "message": "bye"
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ],
+  "environment": {
+   "open": {
+    "datadog:full_text_tags": 0
+   }
+  }
+ },
+ {
+  "name": "star_field_may_ask_of_a_tag_and_hear_yes",
+  "query": "*:prod",
+  "covers": [
+   "syntax::all_attributes",
+   "text::all_attributes"
+  ],
+  "says": "hand",
+  "source": "the page searches all log attributes and the message and does not say tags: https://docs.datadoghq.com/logs/explorer/search_syntax/",
+  "with": {
+   "surface": "search"
+  },
+  "events": [
+   {
+    "fields": {
+     "env": "prod"
+    }
+   },
+   {
+    "fields": {
+     "message": "bye"
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ],
+  "environment": {
+   "open": {
+    "datadog:full_text_tags": 1
+   },
+   "boxes": {
+    "*:": {
+     "else": true
+    }
+   }
+  }
+ },
+ {
+  "name": "star_field_may_ask_of_a_tag_and_hear_no",
+  "query": "*:prod",
+  "covers": [
+   "syntax::all_attributes",
+   "text::all_attributes"
+  ],
+  "says": "hand",
+  "source": "the page searches all log attributes and the message and does not say tags: https://docs.datadoghq.com/logs/explorer/search_syntax/",
+  "with": {
+   "surface": "search"
+  },
+  "events": [
+   {
+    "fields": {
+     "env": "prod"
+    }
+   },
+   {
+    "fields": {
+     "message": "bye"
+    }
+   }
+  ],
+  "ids": [],
+  "environment": {
+   "open": {
+    "datadog:full_text_tags": 1
+   },
+   "boxes": {
+    "*:": {
+     "else": false
+    }
+   }
+  }
+ },
+ {
+  "name": "star_field_reads_an_attribute",
+  "query": "*:prod",
+  "covers": [
+   "syntax::all_attributes",
+   "text::all_attributes"
+  ],
+  "says": "hand",
+  "source": "the page searches all log attributes and the message and does not say tags: https://docs.datadoghq.com/logs/explorer/search_syntax/",
+  "with": {
+   "surface": "search"
+  },
+  "events": [
+   {
+    "fields": {
+     "@env": "prod"
+    }
+   },
+   {
+    "fields": {
+     "@env": "test"
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ],
+  "environment": {
+   "open": {
+    "datadog:full_text_tags": 0
+   }
+  }
+ },
+ {
+  "name": "minus_star_field_leaves_out_a_tag",
+  "query": "-*:prod",
+  "covers": [
+   "syntax::all_attributes",
+   "text::all_attributes"
+  ],
+  "says": "hand",
+  "source": "the page searches all log attributes and the message and does not say tags: https://docs.datadoghq.com/logs/explorer/search_syntax/",
+  "with": {
+   "surface": "search"
+  },
+  "events": [
+   {
+    "fields": {
+     "env": "prod"
+    }
+   },
+   {
+    "fields": {
+     "message": "bye"
+    }
+   }
+  ],
+  "ids": [
+   "b"
+  ],
+  "environment": {
+   "open": {
+    "datadog:full_text_tags": 0
+   }
+  }
+ },
+ {
+  "name": "minus_star_field_may_keep_a_tag",
+  "query": "-*:prod",
+  "covers": [
+   "syntax::all_attributes",
+   "text::all_attributes"
+  ],
+  "says": "hand",
+  "source": "the page searches all log attributes and the message and does not say tags: https://docs.datadoghq.com/logs/explorer/search_syntax/",
+  "with": {
+   "surface": "search"
+  },
+  "events": [
+   {
+    "fields": {
+     "env": "prod"
+    }
+   },
+   {
+    "fields": {
+     "message": "bye"
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "b"
+  ],
+  "environment": {
+   "open": {
+    "datadog:full_text_tags": 1
+   },
+   "boxes": {
+    "*:": {
+     "else": false
+    }
+   }
+  }
+ },
+ {
+  "name": "minus_star_field_may_leave_a_tag_out",
+  "query": "-*:prod",
+  "covers": [
+   "syntax::all_attributes",
+   "text::all_attributes"
+  ],
+  "says": "hand",
+  "source": "the page searches all log attributes and the message and does not say tags: https://docs.datadoghq.com/logs/explorer/search_syntax/",
+  "with": {
+   "surface": "search"
+  },
+  "events": [
+   {
+    "fields": {
+     "env": "prod"
+    }
+   },
+   {
+    "fields": {
+     "message": "bye"
+    }
+   }
+  ],
+  "ids": [
+   "b"
+  ],
+  "environment": {
+   "open": {
+    "datadog:full_text_tags": 1
+   },
+   "boxes": {
+    "*:": {
+     "else": true
+    }
    }
   }
  }

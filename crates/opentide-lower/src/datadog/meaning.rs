@@ -813,11 +813,22 @@ pub open spec fn free_letters(q: Asked, term: Seq<Letter>, at: ByteSpan) -> bool
 }
 
 // ---- Values of a field
-/// Whether what a clause reads is one of some texts.
-pub open spec fn matched(q: Asked, field: Option<Text>, values: Seq<Seq<Letter>>) -> bool {
+/// Whether what a clause reads is one of some texts. `at` is where the query
+/// writes them: the term, or the group of values.
+pub open spec fn matched(
+    q: Asked,
+    field: Option<Text>,
+    values: Seq<Seq<Letter>>,
+    at: ByteSpan,
+) -> bool {
     let values = values.map_values(|one: Seq<Letter>| unglued(q, one));
     match field {
-        None => some_search(q, Searched::All, values),
+        // `*:` searches "all log attributes, including the log message", and no
+        // page says whether tags are among them. A module cannot name the columns
+        // that are tags, so where they are not, it is for Datadog to say. What no
+        // value of the event has is not found in either.
+        None => some_search(q, Searched::All, values) && (other(q, "full_text_tags"@)
+            ==> unsaid_in(q, None, "*:"@, at)),
         // "Nothing says whether `message:` searches the words of the message, as
         // free text does, or compares its whole value, as an attribute does."
         Some(name) => if name == "message"@ && !other(q, "message_search"@) {
@@ -869,7 +880,7 @@ pub open spec fn has_value(q: Asked, field: Option<Text>, source: Text, at: Byte
     let term = read(source);
     match leaf(field, term) {
         Leaf::Presence => is_there(q, field),
-        Leaf::Plain => matched(q, field, seq![term]),
+        Leaf::Plain => matched(q, field, seq![term], at),
         Leaf::Odd => unsaid_in(q, field, "value"@, at),
         // `value!rest`: the value, and not the free text behind the `!`; or it
         // finds nothing, which the pages allow as well.
@@ -878,7 +889,7 @@ pub open spec fn has_value(q: Asked, field: Option<Text>, source: Text, at: Byte
             !other(q, "bang_in_value"@) && (if starred(value) {
                 is_there(q, field)
             } else {
-                matched(q, field, seq![value])
+                matched(q, field, seq![value], at)
             }) && !free_letters(q, term.skip(bang(term) + 1), at)
         } else {
             unsaid_in(q, field, "!"@, at)
@@ -1158,7 +1169,7 @@ pub open spec fn value_holds(q: Asked, field: Option<Text>, of: Written, depth: 
         Asks::Or(parts) => if depth >= deep() {
             unsaid_in(q, field, "group"@, of.at)
         } else if all_plain(field, parts@) {
-            matched(q, field, parts@.map_values(|one: Written| read(text_in(one)->0)))
+            matched(q, field, parts@.map_values(|one: Written| read(text_in(one)->0)), of.at)
         } else {
             exists|i: int|
                 0 <= i < parts@.len() && value_holds(q, field, #[trigger] parts@[i], depth + 1)

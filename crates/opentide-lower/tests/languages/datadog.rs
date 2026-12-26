@@ -234,7 +234,9 @@ fn a_box_in_a_group_of_values_names_its_field() {
         &mut of,
     );
     let asked = |field: &str| ("value".to_owned(), vec!["x~".to_owned(), field.to_owned()]);
-    assert_eq!(of, [asked("@a"), asked("@b"), asked("$*")]);
+    // Under `*:` what is searched is asked of too, since it may be in a tag.
+    let tags = ("*:".to_owned(), vec!["zz".to_owned(), "$*".to_owned()]);
+    assert_eq!(of, [asked("@a"), asked("@b"), asked("$*"), tags]);
 
     // A term with two `!` in it, and a group that is deeper than is lowered.
     let deep = "(-(-(-(-(-(-(-(-zz))))))))";

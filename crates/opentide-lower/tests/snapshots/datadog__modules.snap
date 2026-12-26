@@ -283,11 +283,11 @@ te?t
 
 ## star_field_searches_every_value
 *:hello
-{"alert":null,"language":"datadog","mir":"1.0","plans":{"main":{"at":[0,7],"input":{"name":"events","node":"source"},"node":"filter","where":{"as":"string","at":[0,7],"case":"simple","missing":false,"op":"word","part":"phrase","test":{"at":[0,7],"row":"values"},"tokenizer":"uax29","values":[{"at":[0,7],"const":"hello"}]}}},"profile":"datadog/1"}
+{"alert":null,"language":"datadog","mir":"1.0","plans":{"main":{"at":[0,7],"input":{"name":"events","node":"source"},"node":"filter","where":{"all":[{"as":"string","at":[0,7],"case":"simple","missing":false,"op":"word","part":"phrase","test":{"at":[0,7],"row":"values"},"tokenizer":"uax29","values":[{"at":[0,7],"const":"hello"}]},{"at":[0,7],"id":"datadog:full_text_tags","open":[{"at":[0,7],"lit":true},{"at":[0,7],"settle":{"truth":{"args":[{"row":true},{"at":[0,7],"const":"*:hello"},{"at":[0,7],"const":"$*"}],"at":[0,7],"box":"*:","on_failure":"missing","reads":"args","same_answer":"always","why":"closed"}}}],"reason":"`*:` searches all log attributes, the message among them. Nothing says whether it reads the tags."}],"at":[0,7]}}},"profile":"datadog/1"}
 
 ## star_field_with_a_wildcard
 *:hello*
-{"alert":null,"language":"datadog","mir":"1.0","plans":{"main":{"at":[0,8],"input":{"name":"events","node":"source"},"node":"filter","where":{"as":"string","at":[0,8],"case":"simple","missing":false,"op":"glob","test":{"all":true,"args":[{"at":[0,8],"row":"values"}],"at":[0,8],"call":"capture","case":"exact","dialect":"pcre","lists":"each","pattern":"(?:[\\p{L}\\p{M}\\p{N}_]|(?<=[\\p{L}\\p{M}])[.:'’·](?=[\\p{L}\\p{M}])|(?<=\\p{Nd})[.,;'’](?=\\p{Nd}))+"},"values":[{"at":[0,8],"const":"hello*"}],"wildcards":"*?"}}},"profile":"datadog/1"}
+{"alert":null,"language":"datadog","mir":"1.0","plans":{"main":{"at":[0,8],"input":{"name":"events","node":"source"},"node":"filter","where":{"all":[{"as":"string","at":[0,8],"case":"simple","missing":false,"op":"glob","test":{"all":true,"args":[{"at":[0,8],"row":"values"}],"at":[0,8],"call":"capture","case":"exact","dialect":"pcre","lists":"each","pattern":"(?:[\\p{L}\\p{M}\\p{N}_]|(?<=[\\p{L}\\p{M}])[.:'’·](?=[\\p{L}\\p{M}])|(?<=\\p{Nd})[.,;'’](?=\\p{Nd}))+"},"values":[{"at":[0,8],"const":"hello*"}],"wildcards":"*?"},{"at":[0,8],"id":"datadog:full_text_tags","open":[{"at":[0,8],"lit":true},{"at":[0,8],"settle":{"truth":{"args":[{"row":true},{"at":[0,8],"const":"*:hello*"},{"at":[0,8],"const":"$*"}],"at":[0,8],"box":"*:","on_failure":"missing","reads":"args","same_answer":"always","why":"closed"}}}],"reason":"`*:` searches all log attributes, the message among them. Nothing says whether it reads the tags."}],"at":[0,8]}}},"profile":"datadog/1"}
 
 ## message_as_words
 message:Failed
@@ -407,11 +407,11 @@ tags:service\:"web-store"
 
 ## star_field_reads_numbers_as_text
 *:8443
-{"alert":null,"language":"datadog","mir":"1.0","plans":{"main":{"at":[0,6],"input":{"name":"events","node":"source"},"node":"filter","where":{"as":"string","at":[0,6],"case":"simple","missing":false,"op":"word","part":"phrase","test":{"at":[0,6],"row":"values"},"tokenizer":"uax29","values":[{"at":[0,6],"const":"8443"}]}}},"profile":"datadog/1"}
+{"alert":null,"language":"datadog","mir":"1.0","plans":{"main":{"at":[0,6],"input":{"name":"events","node":"source"},"node":"filter","where":{"all":[{"as":"string","at":[0,6],"case":"simple","missing":false,"op":"word","part":"phrase","test":{"at":[0,6],"row":"values"},"tokenizer":"uax29","values":[{"at":[0,6],"const":"8443"}]},{"at":[0,6],"id":"datadog:full_text_tags","open":[{"at":[0,6],"lit":true},{"at":[0,6],"settle":{"truth":{"args":[{"row":true},{"at":[0,6],"const":"*:8443"},{"at":[0,6],"const":"$*"}],"at":[0,6],"box":"*:","on_failure":"missing","reads":"args","same_answer":"always","why":"closed"}}}],"reason":"`*:` searches all log attributes, the message among them. Nothing says whether it reads the tags."}],"at":[0,6]}}},"profile":"datadog/1"}
 
 ## star_field_wildcard_reads_numbers
 *:844*
-{"alert":null,"language":"datadog","mir":"1.0","plans":{"main":{"at":[0,6],"input":{"name":"events","node":"source"},"node":"filter","where":{"as":"string","at":[0,6],"case":"simple","missing":false,"op":"glob","test":{"all":true,"args":[{"at":[0,6],"row":"values"}],"at":[0,6],"call":"capture","case":"exact","dialect":"pcre","lists":"each","pattern":"(?:[\\p{L}\\p{M}\\p{N}_]|(?<=[\\p{L}\\p{M}])[.:'’·](?=[\\p{L}\\p{M}])|(?<=\\p{Nd})[.,;'’](?=\\p{Nd}))+"},"values":[{"at":[0,6],"const":"844*"}],"wildcards":"*?"}}},"profile":"datadog/1"}
+{"alert":null,"language":"datadog","mir":"1.0","plans":{"main":{"at":[0,6],"input":{"name":"events","node":"source"},"node":"filter","where":{"all":[{"as":"string","at":[0,6],"case":"simple","missing":false,"op":"glob","test":{"all":true,"args":[{"at":[0,6],"row":"values"}],"at":[0,6],"call":"capture","case":"exact","dialect":"pcre","lists":"each","pattern":"(?:[\\p{L}\\p{M}\\p{N}_]|(?<=[\\p{L}\\p{M}])[.:'’·](?=[\\p{L}\\p{M}])|(?<=\\p{Nd})[.,;'’](?=\\p{Nd}))+"},"values":[{"at":[0,6],"const":"844*"}],"wildcards":"*?"},{"at":[0,6],"id":"datadog:full_text_tags","open":[{"at":[0,6],"lit":true},{"at":[0,6],"settle":{"truth":{"args":[{"row":true},{"at":[0,6],"const":"*:844*"},{"at":[0,6],"const":"$*"}],"at":[0,6],"box":"*:","on_failure":"missing","reads":"args","same_answer":"always","why":"closed"}}}],"reason":"`*:` searches all log attributes, the message among them. Nothing says whether it reads the tags."}],"at":[0,6]}}},"profile":"datadog/1"}
 
 ## minus_before_a_group
 -(source:a OR @x:1) -(source:b @x:2)
@@ -464,3 +464,31 @@ device:sda1
 ## device_is_a_tag_that_ignores_case
 device:sda1
 {"alert":null,"language":"datadog","mir":"1.0","plans":{"main":{"at":[0,11],"input":{"name":"events","node":"source"},"node":"filter","where":{"as":"string","at":[0,11],"case":{"id":"datadog:tag_case","open":["exact","simple"],"reason":"The page says that searches of attributes are case-sensitive, and does not say it of tags."},"missing":false,"op":"eq","test":{"at":[0,11],"field":"device"},"values":[{"at":[0,11],"const":"sda1"}]}}},"profile":"datadog/1"}
+
+## star_field_reads_a_tag
+*:prod
+{"alert":null,"language":"datadog","mir":"1.0","plans":{"main":{"at":[0,6],"input":{"name":"events","node":"source"},"node":"filter","where":{"all":[{"as":"string","at":[0,6],"case":"simple","missing":false,"op":"word","part":"phrase","test":{"at":[0,6],"row":"values"},"tokenizer":"uax29","values":[{"at":[0,6],"const":"prod"}]},{"at":[0,6],"id":"datadog:full_text_tags","open":[{"at":[0,6],"lit":true},{"at":[0,6],"settle":{"truth":{"args":[{"row":true},{"at":[0,6],"const":"*:prod"},{"at":[0,6],"const":"$*"}],"at":[0,6],"box":"*:","on_failure":"missing","reads":"args","same_answer":"always","why":"closed"}}}],"reason":"`*:` searches all log attributes, the message among them. Nothing says whether it reads the tags."}],"at":[0,6]}}},"profile":"datadog/1"}
+
+## star_field_may_ask_of_a_tag_and_hear_yes
+*:prod
+{"alert":null,"language":"datadog","mir":"1.0","plans":{"main":{"at":[0,6],"input":{"name":"events","node":"source"},"node":"filter","where":{"all":[{"as":"string","at":[0,6],"case":"simple","missing":false,"op":"word","part":"phrase","test":{"at":[0,6],"row":"values"},"tokenizer":"uax29","values":[{"at":[0,6],"const":"prod"}]},{"at":[0,6],"id":"datadog:full_text_tags","open":[{"at":[0,6],"lit":true},{"at":[0,6],"settle":{"truth":{"args":[{"row":true},{"at":[0,6],"const":"*:prod"},{"at":[0,6],"const":"$*"}],"at":[0,6],"box":"*:","on_failure":"missing","reads":"args","same_answer":"always","why":"closed"}}}],"reason":"`*:` searches all log attributes, the message among them. Nothing says whether it reads the tags."}],"at":[0,6]}}},"profile":"datadog/1"}
+
+## star_field_may_ask_of_a_tag_and_hear_no
+*:prod
+{"alert":null,"language":"datadog","mir":"1.0","plans":{"main":{"at":[0,6],"input":{"name":"events","node":"source"},"node":"filter","where":{"all":[{"as":"string","at":[0,6],"case":"simple","missing":false,"op":"word","part":"phrase","test":{"at":[0,6],"row":"values"},"tokenizer":"uax29","values":[{"at":[0,6],"const":"prod"}]},{"at":[0,6],"id":"datadog:full_text_tags","open":[{"at":[0,6],"lit":true},{"at":[0,6],"settle":{"truth":{"args":[{"row":true},{"at":[0,6],"const":"*:prod"},{"at":[0,6],"const":"$*"}],"at":[0,6],"box":"*:","on_failure":"missing","reads":"args","same_answer":"always","why":"closed"}}}],"reason":"`*:` searches all log attributes, the message among them. Nothing says whether it reads the tags."}],"at":[0,6]}}},"profile":"datadog/1"}
+
+## star_field_reads_an_attribute
+*:prod
+{"alert":null,"language":"datadog","mir":"1.0","plans":{"main":{"at":[0,6],"input":{"name":"events","node":"source"},"node":"filter","where":{"all":[{"as":"string","at":[0,6],"case":"simple","missing":false,"op":"word","part":"phrase","test":{"at":[0,6],"row":"values"},"tokenizer":"uax29","values":[{"at":[0,6],"const":"prod"}]},{"at":[0,6],"id":"datadog:full_text_tags","open":[{"at":[0,6],"lit":true},{"at":[0,6],"settle":{"truth":{"args":[{"row":true},{"at":[0,6],"const":"*:prod"},{"at":[0,6],"const":"$*"}],"at":[0,6],"box":"*:","on_failure":"missing","reads":"args","same_answer":"always","why":"closed"}}}],"reason":"`*:` searches all log attributes, the message among them. Nothing says whether it reads the tags."}],"at":[0,6]}}},"profile":"datadog/1"}
+
+## minus_star_field_leaves_out_a_tag
+-*:prod
+{"alert":null,"language":"datadog","mir":"1.0","plans":{"main":{"at":[0,7],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,7],"not":{"at":[0,7],"settle":{"all":[{"as":"string","at":[1,7],"case":"simple","missing":false,"op":"word","part":"phrase","test":{"at":[1,7],"row":"values"},"tokenizer":"uax29","values":[{"at":[1,7],"const":"prod"}]},{"at":[1,7],"id":"datadog:full_text_tags","open":[{"at":[1,7],"lit":true},{"at":[1,7],"settle":{"truth":{"args":[{"row":true},{"at":[1,7],"const":"*:prod"},{"at":[1,7],"const":"$*"}],"at":[1,7],"box":"*:","on_failure":"missing","reads":"args","same_answer":"always","why":"closed"}}}],"reason":"`*:` searches all log attributes, the message among them. Nothing says whether it reads the tags."}],"at":[1,7]}}}}},"profile":"datadog/1"}
+
+## minus_star_field_may_keep_a_tag
+-*:prod
+{"alert":null,"language":"datadog","mir":"1.0","plans":{"main":{"at":[0,7],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,7],"not":{"at":[0,7],"settle":{"all":[{"as":"string","at":[1,7],"case":"simple","missing":false,"op":"word","part":"phrase","test":{"at":[1,7],"row":"values"},"tokenizer":"uax29","values":[{"at":[1,7],"const":"prod"}]},{"at":[1,7],"id":"datadog:full_text_tags","open":[{"at":[1,7],"lit":true},{"at":[1,7],"settle":{"truth":{"args":[{"row":true},{"at":[1,7],"const":"*:prod"},{"at":[1,7],"const":"$*"}],"at":[1,7],"box":"*:","on_failure":"missing","reads":"args","same_answer":"always","why":"closed"}}}],"reason":"`*:` searches all log attributes, the message among them. Nothing says whether it reads the tags."}],"at":[1,7]}}}}},"profile":"datadog/1"}
+
+## minus_star_field_may_leave_a_tag_out
+-*:prod
+{"alert":null,"language":"datadog","mir":"1.0","plans":{"main":{"at":[0,7],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[0,7],"not":{"at":[0,7],"settle":{"all":[{"as":"string","at":[1,7],"case":"simple","missing":false,"op":"word","part":"phrase","test":{"at":[1,7],"row":"values"},"tokenizer":"uax29","values":[{"at":[1,7],"const":"prod"}]},{"at":[1,7],"id":"datadog:full_text_tags","open":[{"at":[1,7],"lit":true},{"at":[1,7],"settle":{"truth":{"args":[{"row":true},{"at":[1,7],"const":"*:prod"},{"at":[1,7],"const":"$*"}],"at":[1,7],"box":"*:","on_failure":"missing","reads":"args","same_answer":"always","why":"closed"}}}],"reason":"`*:` searches all log attributes, the message among them. Nothing says whether it reads the tags."}],"at":[1,7]}}}}},"profile":"datadog/1"}

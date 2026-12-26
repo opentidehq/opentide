@@ -60,7 +60,7 @@ source = 'https://docs.datadoghq.com/logs/explorer/search_syntax/'
 
 [[answer]]
 to = 'fields'
-says = "`@a.b` is an attribute, read into maps at the dots. A bare key is a reserved attribute or a tag. `tags` is the list of an event's tags. `#name` is a calculated field. Free text reads `message`, `@title`, `@error.message` and `@error.stack`; `*:` reads every value: the page says every attribute and the message, and does not say whether tags are among them, which a module cannot leave open; here they are. A template variable (`$x`, `{{x}}`) is not expanded: opentide sends the query as written."
+says = "`@a.b` is an attribute, read into maps at the dots. A bare key is a reserved attribute or a tag. `tags` is the list of an event's tags. `#name` is a calculated field. Free text reads `message`, `@title`, `@error.message` and `@error.stack`; `*:` reads every value: the page says every attribute and the message. Whether tags are among them is open: they are read, or Datadog is asked of what was found. A template variable (`$x`, `{{x}}`) is not expanded: opentide sends the query as written."
 status = 'documented'
 source = 'https://docs.datadoghq.com/logs/explorer/search_syntax/'
 
@@ -119,6 +119,10 @@ reason = 'The page lists `!` among the characters that need a `\` and says no mo
 [[open]]
 name = 'bang_in_text'
 reason = 'The page lists `!` among the characters that need a `\` and says no more. Inside free text it may negate the rest, the term may find nothing, or it may separate words as other punctuation does.'
+
+[[open]]
+name = 'full_text_tags'
+reason = '`*:` searches all log attributes, the message among them. Nothing says whether it reads the tags.'
 
 [[open]]
 name = 'question_mark'
@@ -223,7 +227,7 @@ source = 'https://docs.datadoghq.com/getting_started/tagging/'
 [[row]]
 of = 'syntax'
 names = ['all_attributes']
-code = 'A search of the words of every value of the event.'
+code = 'A search of the words of every value of the event. Whether it reads the tags is open.'
 status = 'documented'
 source = 'https://docs.datadoghq.com/logs/explorer/search_syntax/'
 

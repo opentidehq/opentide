@@ -408,11 +408,11 @@ impl Lower<'_, '_> {
     /// Whether what a clause reads is one of some texts, whose quotes are settled.
     #[verus_spec(r =>
         ensures
-            forall|q: Asked, w: World, s: Scope| #[trigger] self.fits(q, w, s) ==> true_when(w, r, s, matched_text(q, named(name), terms(values@))),
+            forall|q: Asked, w: World, s: Scope| #[trigger] self.fits(q, w, s) ==> true_when(w, r, s, matched_text(q, named(name), terms(values@), at)),
     )]
     fn matched_text(&self, name: Option<&str>, values: &[Vec<Letter>], at: ByteSpan) -> Predicate {
         let Some(name) = name else {
-            return self.search(Searched::All, values, at);
+            return self.full_text(values, at);
         };
         let whole = self.attribute(name, values, at);
         if !same(name, "message") {
@@ -423,17 +423,42 @@ impl Lower<'_, '_> {
         self.either("message_search", words, whole, at)
     }
 
+    /// `*:`: a search of every value, the tags among them, or what Datadog says
+    /// where they are not.
+    #[verus_spec(r =>
+        ensures
+            forall|q: Asked, w: World, s: Scope| #[trigger] self.fits(q, w, s) ==> true_when(w, r, s, matched_text(q, None, terms(values@), at)),
+    )]
+    fn full_text(&self, values: &[Vec<Letter>], at: ByteSpan) -> Predicate {
+        let found = self.search(Searched::All, values, at);
+        let read = self.literal(true, at);
+        let asked = self.boxed_in(None, "*:", Why::Closed, at);
+        let tags = self.either("full_text_tags", read, asked, at);
+        let r = self.both(found, tags, at);
+        proof! {
+            assert forall|q: Asked, w: World, s: Scope| #[trigger] self.fits(q, w, s) implies true_when(w, r, s, matched_text(q, None, terms(values@), at)) by {
+                let there = meaning::unsaid_in(q, None, "*:"@, at);
+                let is = if other(q, "full_text_tags"@) { there } else { true };
+                assert(true_when(w, read, s, true));
+                assert(true_when(w, asked, s, there));
+                assert(true_when(w, tags, s, is));
+                assert(true_when(w, found, s, meaning::some_search(q, Searched::All, terms(values@))));
+            }
+        }
+        r
+    }
+
     /// Whether what a clause reads is one of some texts.
     #[verus_spec(r =>
         ensures
-            forall|q: Asked, w: World, s: Scope| #[trigger] self.fits(q, w, s) ==> true_when(w, r, s, meaning::matched(q, named(name), terms(values@))),
+            forall|q: Asked, w: World, s: Scope| #[trigger] self.fits(q, w, s) ==> true_when(w, r, s, meaning::matched(q, named(name), terms(values@), at)),
     )]
     pub fn matched(&self, name: Option<&str>, values: &[Vec<Letter>], at: ByteSpan) -> Predicate {
         let (grouped, kept, glued) = both_ways(values);
         let without = self.matched_text(name, &grouped, at);
         if !glued {
             proof! {
-                assert forall|q: Asked| #[trigger] meaning::matched(q, named(name), terms(values@)) == matched_text(q, named(name), terms(grouped@)) by {
+                assert forall|q: Asked| #[trigger] meaning::matched(q, named(name), terms(values@), at) == matched_text(q, named(name), terms(grouped@), at) by {
                     lemma_unglued(q, values@, grouped@, kept@);
                 }
             }
@@ -443,7 +468,7 @@ impl Lower<'_, '_> {
         let with = self.matched_text(name, &kept, at);
         let r = self.either("glued_quotes", without, with, at);
         proof! {
-            assert forall|q: Asked, w: World, s: Scope| #[trigger] self.fits(q, w, s) implies true_when(w, r, s, meaning::matched(q, named(name), terms(values@))) by {
+            assert forall|q: Asked, w: World, s: Scope| #[trigger] self.fits(q, w, s) implies true_when(w, r, s, meaning::matched(q, named(name), terms(values@), at)) by {
                 lemma_unglued(q, values@, grouped@, kept@);
             }
         }
@@ -489,7 +514,7 @@ impl Lower<'_, '_> {
                             let is = if meaning::starred(value) {
                                 meaning::is_there(q, named(name))
                             } else {
-                                meaning::matched(q, named(name), seq![value])
+                                meaning::matched(q, named(name), seq![value], at)
                             };
                             let behind = meaning::free_letters(q, term.skip(meaning::bang(term) + 1), at);
                             assert(true_when(w, free, s, behind));
@@ -611,9 +636,15 @@ pub open spec fn found(q: Asked, of: Searched, value: Seq<Letter>) -> bool {
 }
 
 /// `matched` behind what the quotes are.
-pub open spec fn matched_text(q: Asked, field: Option<Text>, values: Seq<Seq<Letter>>) -> bool {
+pub open spec fn matched_text(
+    q: Asked,
+    field: Option<Text>,
+    values: Seq<Seq<Letter>>,
+    at: ByteSpan,
+) -> bool {
     match field {
-        None => meaning::some_search(q, Searched::All, values),
+        None => meaning::some_search(q, Searched::All, values) && (other(q, "full_text_tags"@)
+            ==> meaning::unsaid_in(q, None, "*:"@, at)),
         Some(name) => if name == "message"@ && !other(q, "message_search"@) {
             meaning::some_search(q, Searched::Message, values)
         } else {
