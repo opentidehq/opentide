@@ -186,6 +186,9 @@ fn unwrapped(term: &Term) -> Option<Predicate> {
     under(term.draft(), "bool").map(|p| Predicate::from_json(copy(p)))
 }
 
+/// Why what `TO_LOWER` or `TO_UPPER` reads is left out.
+const IN_THE_OTHER_CASE: &str = "no text in one letter case is equal to one in the other";
+
 /// Whether `LIKE` of this pattern asks only for a value.
 fn any_text(pattern: &str) -> bool {
     !pattern.is_empty() && pattern.bytes().all(|b| b == b'*')
@@ -623,13 +626,16 @@ impl Lower<'_> {
         {
             return since_1970(of, name == "to_long");
         }
+        // A template that leaves an argument out does not stand for the call.
+        let takes_all = |template| {
+            let asks = asks(template);
+            asks.rest || asks.least == holes.len()
+        };
         let term = match (&row.lowers, row.fill(&holes)) {
-            (Lowers::Test(_), Some(of)) => Term::bool(Predicate::from_json(of)),
-            (Lowers::Term(template), Some(of))
-                if asks(template).rest || asks(template).least == holes.len() =>
-            {
-                Term::from_json(of)
+            (Lowers::Test(template), Some(of)) if takes_all(template) => {
+                Term::bool(Predicate::from_json(of))
             }
+            (Lowers::Term(template), Some(of)) if takes_all(template) => Term::from_json(of),
             _ => boxed(args),
         };
         // A conversion that fails gives no element, and an empty list is null.
@@ -915,7 +921,7 @@ impl Lower<'_> {
                 let all = Term::call("list_concat", given.into_iter().map(|v| v.term).collect());
                 some_of_it(Term::call("list_distinct", vec![all]), ty)
             }
-            "mv_sort" => {
+            "mv_sort" if args.len() < 3 => {
                 let descending = args.get(1).map(|order| self.string(order));
                 match descending {
                     None => {}
@@ -1404,8 +1410,7 @@ impl Lower<'_> {
                 (true, false) => Predicate::present(read.term),
                 (false, true) => Predicate::not(Predicate::present(read.term)),
                 (differ, _) => {
-                    let because = "no text in one letter case is equal to one in the other";
-                    self.s.leave_out(place, because);
+                    self.s.leave_out(place, IN_THE_OTHER_CASE);
                     Predicate::literal(if differ { Truth::True } else { Truth::False })
                 }
             };
@@ -1635,6 +1640,8 @@ impl Lower<'_> {
             {
                 return Some(self.equal_in_case(read, lower, only, negated, under_not));
             }
+            // Nothing reads what the letters are changed of.
+            self.s.leave_out(read.outer, IN_THE_OTHER_CASE);
             let none = Predicate::literal(Truth::False);
             return Some(if negated { Predicate::not(none) } else { none });
         }

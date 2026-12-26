@@ -199,6 +199,7 @@ fn stages_that_nest_too_deep_are_plans_of_their_own() {
 /// answer, and the argument is said to be left out. Before, it was gone without
 /// a word, and a condition in it made the whole query a box.
 #[test]
+#[expect(clippy::too_many_lines, reason = "one case after another")]
 fn an_argument_that_the_answer_does_not_depend_on_is_said() {
     let queries = [
         (
@@ -217,6 +218,36 @@ fn an_argument_that_the_answer_does_not_depend_on_is_said() {
             "esql",
             r#"FROM t | WHERE TO_UPPER(TO_STRING(NOT b)) == "x""#,
             "TO_STRING(NOT b)",
+            "no text in one letter case is equal to one in the other",
+        ),
+        (
+            "esql",
+            r#"FROM t | WHERE TO_LOWER(CASE(a == 1 AND b == 2, c, d)) LIKE "X*""#,
+            "CASE(a == 1 AND b == 2, c, d)",
+            "no text in one letter case is equal to one in the other",
+        ),
+        (
+            "esql",
+            r#"FROM t | WHERE TO_LOWER(CASE(a == 1 AND b == 2, c, d)) RLIKE "X.*""#,
+            "CASE(a == 1 AND b == 2, c, d)",
+            "no text in one letter case is equal to one in the other",
+        ),
+        (
+            "esql",
+            r#"FROM t | WHERE TO_LOWER(CASE(a == 1 AND b == 2, c, d)) NOT LIKE "X*""#,
+            "CASE(a == 1 AND b == 2, c, d)",
+            "no text in one letter case is equal to one in the other",
+        ),
+        (
+            "esql",
+            r#"FROM t | WHERE TO_LOWER(CASE(a == 1 AND b == 2, c, d)) LIKE ("X*", "Y?")"#,
+            "CASE(a == 1 AND b == 2, c, d)",
+            "no text in one letter case is equal to one in the other",
+        ),
+        (
+            "esql",
+            r#"FROM t | WHERE TO_LOWER(a) LIKE "X*""#,
+            "a",
             "no text in one letter case is equal to one in the other",
         ),
         (
@@ -275,6 +306,8 @@ fn an_argument_that_the_answer_does_not_depend_on_is_said() {
             "esql",
             r#"FROM t | WHERE TO_UPPER(TO_STRING(NOT b)) == "X""#,
         ),
+        ("esql", r#"FROM t | WHERE TO_LOWER(a) LIKE "x*""#),
+        ("esql", r#"FROM t | WHERE TO_LOWER(a) LIKE ("X*", "y*")"#),
         (
             "spl",
             r#"index=a | eval y=if(cidrmatch("10.0.0.0/8", tostring(NOT b=1)), 1, 2)"#,
@@ -321,6 +354,36 @@ fn a_call_with_an_argument_too_many_is_a_box() {
             "esql",
             "FROM t | EVAL x = MV_SLICE(a, 0, 1, NOT b)",
             "MV_SLICE",
+        ),
+        (
+            "esql",
+            r#"FROM t | EVAL x = MV_SORT(a, "asc", NOT b)"#,
+            "MV_SORT",
+        ),
+        (
+            "esql",
+            r#"FROM t | EVAL x = CONTAINS(a, "x", NOT b)"#,
+            "CONTAINS",
+        ),
+        (
+            "esql",
+            r#"FROM t | EVAL x = STARTS_WITH(a, "x", NOT b)"#,
+            "STARTS_WITH",
+        ),
+        (
+            "esql",
+            r#"FROM t | EVAL x = ENDS_WITH(a, "x", NOT b)"#,
+            "ENDS_WITH",
+        ),
+        (
+            "esql",
+            r#"FROM t | EVAL x = MV_CONTAINS(a, "x", NOT b)"#,
+            "MV_CONTAINS",
+        ),
+        (
+            "esql",
+            r#"FROM t | EVAL x = MV_INTERSECTS(a, "x", NOT b)"#,
+            "MV_INTERSECTS",
         ),
     ] {
         let lowered = lower(language, query);
