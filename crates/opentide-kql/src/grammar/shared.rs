@@ -411,6 +411,25 @@ pub open spec fn named_option(t: Seq<Tok>, i: int, names: Seq<&str>) -> bool {
     name(t, i) && on(t, i + 1, K::EQ) && among(names, text(t, i))
 }
 
+/// `option*`, each of `names`: any other is left to what follows.
+#[verifier::opaque]
+pub open spec fn named_options(t: Seq<Tok>, i: int, names: Seq<&str>) -> Option<int>
+    decreases left(t, i),
+{
+    if !named_option(t, i, names) {
+        Some(i)
+    } else {
+        match option_after_name(t, i) {
+            Some(e) => if ahead(t, i, e) {
+                named_options(t, e, names)
+            } else {
+                None
+            },
+            None => None,
+        }
+    }
+}
+
 /// `option ("," option)*`, of `names`, or any where there is none.
 #[verifier::opaque]
 pub open spec fn option_list(t: Seq<Tok>, i: int, names: Seq<&str>) -> Option<int>

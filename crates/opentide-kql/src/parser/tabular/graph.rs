@@ -2,7 +2,7 @@
 
 use super::{
     at_scalar_source,
-    shared::{Item, at_named_option, list, option_after_name, paren_subquery},
+    shared::{Item, at_named_option, list, named_options, option_after_name, paren_subquery},
     source,
 };
 #[cfg(verus_keep_ghost)]
@@ -15,8 +15,6 @@ use crate::syntax::SyntaxKind as K;
 use vstd::prelude::*;
 
 /// `graph-mark-components` and its options.
-// unproved(pending #5185)
-#[verus_verify(external_body)]
 #[verus_spec(
     requires
         ready(*old(p)),
@@ -28,10 +26,11 @@ use vstd::prelude::*;
     decreases old(p)@.left(), 28nat,
 )]
 pub(super) fn graph_mark_components(p: &mut P<'_>) -> K {
+    proof! { reveal(g::graph_mark_components_); }
     p.bump();
-    while at_named_option(p, &["kind", "with_component_id"]) {
-        option_after_name(p, K::OPERATOR_OPTION);
-    }
+    let names = ["kind", "with_component_id"];
+    proof! { assert(names@ =~= seq!["kind", "with_component_id"]); }
+    named_options(p, &names);
     K::GRAPH_MARK_COMPONENTS_OPERATOR
 }
 

@@ -881,6 +881,34 @@ pub(super) fn with_options(p: &mut P<'_>, names: &[&str]) {
     }
 }
 
+/// `name = value` as long as the name is one of `names`, with no commas.
+#[verus_spec(
+    requires
+        ready(*old(p)),
+    ensures
+        ready(*final(p)),
+        within(final(p)@, old(p)@, g::named_options(old(p)@.toks, old(p)@.pos, names@), Some(final(p)@.pos)),
+)]
+pub(super) fn named_options(p: &mut P<'_>, names: &[&str]) {
+    proof_decl! { let ghost whole = g::named_options(old(p)@.toks, old(p)@.pos, names@); }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant_except_break
+            ready(*p),
+            within(p@, old(p)@, whole, g::named_options(p@.toks, p@.pos, names@)),
+        ensures
+            ready(*p),
+            within(p@, old(p)@, whole, Some(p@.pos)),
+        decreases p@.left(),
+    ))]
+    loop {
+        proof! { reveal(g::named_options); }
+        if !at_named_option(p, names) {
+            break;
+        }
+        option_after_name(p, K::OPERATOR_OPTION);
+    }
+}
+
 /// Whether `word` is one of `names`.
 #[verus_spec(r => ensures r == g::among(names@, word@))]
 pub(super) fn listed(names: &[&str], word: &str) -> bool {
