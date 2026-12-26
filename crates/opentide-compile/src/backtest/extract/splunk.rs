@@ -1658,4 +1658,38 @@ mod tests {
             assert_eq!(got.not_counted, None);
         }
     }
+
+    /// One real-time bound makes the search real-time.
+    #[test]
+    fn either_real_time_bound_makes_the_search_streaming() {
+        for timerange in [
+            r#"{"earliest":"rt-5m","latest":"now"}"#,
+            r#"{"earliest":"-5m","latest":"rt"}"#,
+        ] {
+            let got = schedule(&format!(r#"{{"timerange":{timerange}}}"#));
+            assert!(got.is_streaming(), "{timerange}: {got:?}");
+        }
+    }
+
+    /// An hourly frequency holds the send's minute and no hour, and is said
+    /// to be modelled from 00:00 all the same.
+    #[test]
+    fn a_cron_with_only_the_sends_minute_is_said_to_be_the_deploys() {
+        let got = run_with(
+            &block(
+                r#"{"schedule":{"frequency":"1h"},"timerange":{"lookback":"1h"}}"#,
+                "{}",
+            ),
+            r#"{"frequency_scheduling":"current"}"#,
+        )
+        .unwrap();
+        assert_eq!(got.schedule, cron("0 */1 * * *", HOUR, Duration::ZERO));
+        assert!(
+            got.unverified
+                .iter()
+                .any(|line| line.starts_with("frequency_scheduling is current")),
+            "{:?}",
+            got.unverified
+        );
+    }
 }
