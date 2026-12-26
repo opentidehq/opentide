@@ -12,6 +12,8 @@ use crate::parser::{P, expr};
 #[cfg(verus_keep_ghost)]
 use crate::parser::{bad, reads, ready};
 use crate::syntax::SyntaxKind as K;
+#[cfg(verus_keep_ghost)]
+use opentide_parse::group_follows;
 use vstd::prelude::*;
 
 /// `count`, or `count as Total`: the name a bare word.
@@ -41,8 +43,6 @@ pub(super) fn count_operator(p: &mut P<'_>) -> K {
 }
 
 /// `top n by x`.
-// unproved(pending #5185)
-#[verus_verify(external_body)]
 #[verus_spec(
     requires
         ready(*old(p)),
@@ -54,6 +54,7 @@ pub(super) fn count_operator(p: &mut P<'_>) -> K {
     decreases old(p)@.left(), 28nat,
 )]
 pub(super) fn top_operator(p: &mut P<'_>) -> K {
+    proof! { reveal(g::top_); reveal(g::expr); }
     p.bump();
     hint_options(p);
     // `top by x`: the count is missing, not a column named `by`.
@@ -112,8 +113,6 @@ fn evaluate_schema(p: &mut P<'_>) {
 }
 
 /// `distinct` and its columns, `*` among them.
-// unproved(pending #5185)
-#[verus_verify(external_body)]
 #[verus_spec(
     requires
         ready(*old(p)),
@@ -125,6 +124,7 @@ fn evaluate_schema(p: &mut P<'_>) {
     decreases old(p)@.left(), 28nat,
 )]
 pub(super) fn distinct_operator(p: &mut P<'_>) -> K {
+    proof! { reveal(g::distinct_); }
     p.bump();
     hint_options(p);
     list(p, Item::Distinct);
@@ -132,8 +132,6 @@ pub(super) fn distinct_operator(p: &mut P<'_>) -> K {
 }
 
 /// A column, or `*` for all of them.
-// unproved(pending #5185)
-#[verus_verify(external_body)]
 #[verus_spec(
     requires
         ready(*old(p)),
@@ -143,6 +141,7 @@ pub(super) fn distinct_operator(p: &mut P<'_>) -> K {
     decreases old(p)@.left(), 26nat,
 )]
 pub(super) fn distinct_item(p: &mut P<'_>) {
+    proof! { reveal(g::distinct_item); reveal(g::assignment_or_expr); }
     if p.at(K::STAR) {
         let star = p.start();
         p.bump();
@@ -176,8 +175,6 @@ pub(super) fn as_operator(p: &mut P<'_>) -> K {
 }
 
 /// `top-hitters n of x by y`.
-// unproved(pending #5185)
-#[verus_verify(external_body)]
 #[verus_spec(
     requires
         ready(*old(p)),
@@ -189,6 +186,7 @@ pub(super) fn as_operator(p: &mut P<'_>) -> K {
     decreases old(p)@.left(), 28nat,
 )]
 pub(super) fn top_hitters_operator(p: &mut P<'_>) -> K {
+    proof! { reveal(g::top_hitters_); reveal(g::expr); }
     p.bump();
     expr::expr(p);
     p.expect(K::OF_KW);
@@ -203,8 +201,6 @@ pub(super) fn top_hitters_operator(p: &mut P<'_>) -> K {
 }
 
 /// `sample-distinct n of x`.
-// unproved(pending #5185)
-#[verus_verify(external_body)]
 #[verus_spec(
     requires
         ready(*old(p)),
@@ -216,6 +212,7 @@ pub(super) fn top_hitters_operator(p: &mut P<'_>) -> K {
     decreases old(p)@.left(), 28nat,
 )]
 pub(super) fn sample_distinct_operator(p: &mut P<'_>) -> K {
+    proof! { reveal(g::sample_distinct_); reveal(g::expr); }
     p.bump();
     hint_options(p);
     expr::expr(p);
@@ -327,8 +324,6 @@ pub(super) fn project_rename(p: &mut P<'_>) -> K {
 }
 
 /// `take n` and `limit n`.
-// unproved(pending #5185)
-#[verus_verify(external_body)]
 #[verus_spec(
     requires
         ready(*old(p)),
@@ -340,7 +335,8 @@ pub(super) fn project_rename(p: &mut P<'_>) -> K {
     decreases old(p)@.left(), 28nat,
 )]
 pub(super) fn take_limit(p: &mut P<'_>) -> K {
-    let kind = if p.current() == K::TAKE_KW {
+    proof! { reveal(g::take_); reveal(g::expr); }
+    let kind = if matches!(p.current(), K::TAKE_KW) {
         K::TAKE_OPERATOR
     } else {
         K::LIMIT_OPERATOR
@@ -354,8 +350,6 @@ pub(super) fn take_limit(p: &mut P<'_>) -> K {
 }
 
 /// `extend` and its columns.
-// unproved(pending #5185)
-#[verus_verify(external_body)]
 #[verus_spec(
     requires
         ready(*old(p)),
@@ -367,6 +361,7 @@ pub(super) fn take_limit(p: &mut P<'_>) -> K {
     decreases old(p)@.left(), 28nat,
 )]
 pub(super) fn extend(p: &mut P<'_>) -> K {
+    proof! { reveal(g::extend_); }
     p.bump();
     list(p, Item::AssignmentOrExpr);
     K::EXTEND_OPERATOR
@@ -491,8 +486,6 @@ fn at_calls(p: &P<'_>) -> bool {
 }
 
 /// `sort by` and `order by`.
-// unproved(pending #5185)
-#[verus_verify(external_body)]
 #[verus_spec(
     requires
         ready(*old(p)),
@@ -504,6 +497,7 @@ fn at_calls(p: &P<'_>) -> bool {
     decreases old(p)@.left(), 28nat,
 )]
 pub(super) fn sort_operator(p: &mut P<'_>) -> K {
+    proof! { reveal(g::sort_); }
     p.bump();
     hint_options(p);
     p.expect(K::BY_KW);
@@ -523,7 +517,7 @@ pub(super) fn sort_operator(p: &mut P<'_>) -> K {
     decreases old(p)@.left(), 28nat,
 )]
 pub(super) fn predicate(p: &mut P<'_>, kind: K) -> K {
-    proof! { reveal(g::where_); }
+    proof! { reveal(g::where_); reveal(g::expr); }
     p.bump();
     expr::expr(p);
     kind
@@ -552,3 +546,10 @@ pub(super) fn summarize(p: &mut P<'_>) -> K {
     }
     K::SUMMARIZE_OPERATOR
 }
+
+#[cfg(verus_keep_ghost)]
+verus! {
+
+broadcast use group_follows;
+
+} // verus!
