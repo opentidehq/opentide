@@ -1069,7 +1069,7 @@ pub(super) open spec fn are_rows(members: Seq<int>, len: nat) -> bool {
 }
 
 /// An order of all rows has each of them.
-proof fn lemma_order_has(order: Seq<int>, len: nat, x: int)
+pub(super) proof fn lemma_order_has(order: Seq<int>, len: nat, x: int)
     requires
         is_order(order, len),
         0 <= x < len,
