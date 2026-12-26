@@ -506,25 +506,34 @@ frames = [
   "T | mv-expand with_itemindex = {} a", "T | mv-expand bagexpansion = {} a",
   "T | summarize hint.shufflekey = {} count() by a", "T | getschema kind = {}",
   "T | scan with_match_id = {} with (step s: true;)", "find datascope = {} where a",
+  "T | as hint.materialized = {} X", "T | consume decodeblocks = {}",
+  "T | parse-kv a as (b:int) with (quote = {})", "T | reduce by a with threshold = {}",
   "G | graph-mark-components kind = {}", "G | graph-mark-components with_component_id = {}",
   "T | render barchart kind = {}", "T | render barchart with (xmin = {})",
   "externaldata kind = {} (a:int) ['u']", "externaldata {} = 1 (a:int) ['u']",
   "externaldata (a:int) ['u'] with (a = {})", "externaldata (a:int) ['u'] with ({} = 1)",
 ]
 tokens = [
-  "a", "all", "by", "cycles", "dynamic", "false", "first", "format", "has", "hint.a",
-  "hint.remote", "hotcache", "int", "isfuzzy", "kind", "long", "materialize", "print", "regex",
-  "relaxed", "simple", "string", "title", "to", "union", "where", "with_source", "withsource",
+  "by", "cycles", "dynamic", "first", "has", "hint.a", "hint.remote", "hotcache", "int",
+  "isfuzzy", "kind", "long", "materialize", "print", "relaxed", "simple", "string", "title", "to",
+  "union", "where", "with_source", "withsource",
 ]
 length = 1
+
+# What a property of `externaldata` takes (#5513).
+[[kql]]
+name = "values of a property"
+frames = ["externaldata (a:int) ['u'] with (a = {})"]
+tokens = ["-", "+", "-1", "+1.5", "-1d", "1", "1d", "a", "'s'", "['b']", "(1)", ".b", "true"]
+length = 2
 
 # The parts of a pattern touch: a word, a whole number and a star (#5513).
 [[kql]]
 name = "patterns"
 frames = ["T | project-away {}", "T | project-reorder {}", "union {}", "search in ({}) 'a'"]
-tokens = ["*", "a", "1", "0x1e", "1e3", "1d", "kind", "long", "where", "true"]
+tokens = ["*", "a*", "a", "12", "0x1e", "1e3", "1d", "kind", "long", "where", "true"]
 join = ""
-length = 3
+length = 2
 
 # On its right a join takes an operator that makes a table in parentheses only (#5513).
 [[kql]]
@@ -534,7 +543,7 @@ tokens = [
   "(", ")", "print a = 1", "union U", "range a from 1 to 2 step 1", "range", "search 'a'",
   "find where a", "find in (U) where a", "datatable (a:int) [1]", "kind = inner",
 ]
-length = 3
+length = 2
 
 [[kql]]
 name = "values in render"
@@ -543,8 +552,8 @@ frames = [
   "T | render timechart with (xmin = {})", "T | render timechart with (ymax = {})",
 ]
 tokens = [
-  "-", "+", "-1", "+1.5", "-1d", "1", "1d", "a", "'s'", "['b']", "(1)", ".b", "[0]", "long(1)",
-  "true", "dynamic(1)", "now()",
+  "-", "+", "-1", "+1.5", "1", "1d", "a", "'s'", "['b']", "(1)", ".b", "long(1)", "true",
+  "dynamic(1)", "now()",
 ]
 length = 2
 

@@ -239,6 +239,44 @@ const CASES: &[(&str, &str)] = &[
         "`foo` is not an option of `externaldata`",
     ),
     (
+        "externaldata flags=1 (a:int)['x']",
+        "`flags` is not an option of `externaldata`",
+    ),
+    (
+        "externaldata (a:int)['x'] with (format=-1)",
+        "KQL syntax error: expected a name, a string or a number with no sign",
+    ),
+    // A keyword as a value is one mistake and one error: what the option takes.
+    (
+        "T | join kind=relaxed T on A",
+        "`relaxed` is not a value of `join kind`: it takes one of",
+    ),
+    (
+        "union isfuzzy=where T",
+        "`union isfuzzy` takes `true` or `false`, not `where`",
+    ),
+    (
+        "T | mv-expand kind=long d",
+        "`long` is not a value of `mv-expand kind`",
+    ),
+    (
+        "T | getschema kind=where",
+        "KQL syntax error: `where` is a keyword of KQL and no value of an option",
+    ),
+    // Where the option names a column, brackets make it one.
+    (
+        "T | summarize hint.shufflekey=long count() by A",
+        "KQL syntax error: `long` is a keyword; to use it as a name, bracket it as ['long']",
+    ),
+    (
+        "T | mv-expand with_itemindex=long d",
+        "KQL syntax error: `long` is a keyword; to use it as a name, bracket it as ['long']",
+    ),
+    (
+        "T | project-away time*",
+        "KQL syntax error: `time` is a keyword of KQL and starts no pattern",
+    ),
+    (
         "externaldata format=1 (a:int)['x']",
         "`format` is not an option of `externaldata`",
     ),
@@ -571,6 +609,7 @@ fn externaldata_takes_the_options_kustos_parser_takes() {
         "__packedColumn",
         "__sourceColumnIndex",
         "bagexpansion",
+        "bin_legacy",
         "cycles",
         "decodeblocks",
         "expandoutput",

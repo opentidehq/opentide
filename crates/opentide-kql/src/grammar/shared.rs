@@ -285,8 +285,11 @@ pub open spec fn value_refused(t: Seq<Tok>, i: int, kind: bool, values: Values) 
         Values::Free => reserved(t, i, Place::Listed),
         Values::Parse => reserved(t, i, Place::Listed) && !(kind && (text(t, i) == "relaxed"@
             || text(t, i) == "simple"@)),
-        Values::Property => reserved(t, i, Place::Declared) || on(t, i, K::MINUS) || on(t, i, K::PLUS)
-            || on(t, i, K::TIMESPAN),
+        Values::Property => reserved(t, i, Place::Declared) || on(t, i, K::MINUS) || on(
+            t,
+            i,
+            K::PLUS,
+        ) || on(t, i, K::TIMESPAN),
         Values::Checked => false,
     }
 }
