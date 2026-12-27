@@ -1243,8 +1243,6 @@ pub(in super::super) proof fn lemma_splits(
         if let Ok(a) = table(w, q, below) {
             let b = table(w, mid, at.part(0))->Ok_0;
             let split = choose|split: Split| #[trigger] is_split(less, a, b, split);
-            assert(table(w, mid, at.part(0)) == Ok::<Table, Stop>(b));
-            assert(is_split(less, a, b, split));
             let more = lemma_split_more(less, part, a, b, split);
             assert(less.push(part) =~= parts);
             let each = |t: Tuple|
@@ -1257,18 +1255,7 @@ pub(in super::super) proof fn lemma_splits(
                     taken(w.env, p->Expand_maps),
                 );
             assert(b.map_values(each) =~= b.map_values(opened(part)));
-            let c = b.map_values(opened(part)).flatten();
-            assert(p is Expand);
-            assert(table(w, p, at) == Ok::<Table, Stop>(b.map_values(each).flatten()));
-            assert(table(w, p, at) == Ok::<Table, Stop>(c));
-            assert(is_split(parts, a, c, more));
-            assert(table(w, q, below) == Ok::<Table, Stop>(a));
-            lemma_has_split(parts, a, c, more);
-        } else {
-            let stop = table(w, q, below)->Err_0;
-            assert(table(w, q, below) == Err::<Table, Stop>(stop));
-            assert(table(w, mid, at.part(0)) == Err::<Table, Stop>(stop));
-            assert(table(w, p, at) == Err::<Table, Stop>(stop));
+            lemma_has_split(parts, a, b.map_values(opened(part)).flatten(), more);
         }
         below
     }
