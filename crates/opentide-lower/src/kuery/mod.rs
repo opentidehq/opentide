@@ -55,6 +55,8 @@ use crate::pattern::{is_like, views};
 use crate::profile::Profile;
 use crate::seal::Connective;
 use crate::session::{Lowered, Refused, Session};
+use crate::texts::address::{is_odd_address, odd_network};
+use crate::texts::number::{is_no_number, is_past, milliseconds, whole};
 #[cfg(verus_keep_ghost)]
 use crate::told::exact::{
     as_known, comes_to, lemma_literal_comes, lemma_only_tells, lemma_settle_exact, may_be, only,
@@ -1885,7 +1887,7 @@ impl Lower<'_, '_> {
                     && words
                     && (!ascii(text)
                         || matches!(order, Order::Gt | Order::Ge) && is_wildcard(&field.name))
-                    || matches!(ty, Ty::Int | Ty::Long) && beyond(text)
+                    || matches!(ty, Ty::Int | Ty::Long) && is_past(text)
                     || matches!(ty, Ty::Double) && many_digits(text)
                 {
                     self.bound(field, order, value)
@@ -1893,7 +1895,9 @@ impl Lower<'_, '_> {
                     self.compared(field, ty, order, text, value.quoted)
                 }
             }
-            Mapped::Unknown if beyond(text) || odd_address(text) => self.bound(field, order, value),
+            Mapped::Unknown if is_past(text) || is_odd_address(text) => {
+                self.bound(field, order, value)
+            }
             Mapped::Unknown => {
                 let why = unknown("mapping", &field.name);
                 let (one, other) = (
@@ -2372,7 +2376,7 @@ impl Lower<'_, '_> {
         match field.mapped {
             Mapped::Words => words::found(&field.of, text, value.quoted),
             Mapped::Value(ty, words) => {
-                if matches!(ty, Ty::Int | Ty::Long) && beyond(text) {
+                if matches!(ty, Ty::Int | Ty::Long) && is_past(text) {
                     // No whole number is.
                     let r = Predicate::literal(Truth::False);
                     proof! {
@@ -2392,7 +2396,7 @@ impl Lower<'_, '_> {
                     return self.asked(field, value);
                 }
                 // A `float` keeps 24 bits of a number.
-                if matches!(ty, Ty::Double) && many_digits(text) && !no_number(text) {
+                if matches!(ty, Ty::Double) && many_digits(text) && !is_no_number(text) {
                     return self.asked(field, value);
                 }
                 let drops = matches!(self.reader, Reader::Elasticsearch)
@@ -2402,7 +2406,7 @@ impl Lower<'_, '_> {
             }
             _ => {
                 let why = unknown("mapping", &field.name);
-                let exact = if odd_address(text) {
+                let exact = if is_odd_address(text) {
                     self.asked(field, value)
                 } else {
                     self.equals(field, Ty::Unknown, text, value.quoted, false)
@@ -2619,39 +2623,6 @@ pub(crate) fn literal(text: &str, quoted: bool, ty: Ty) -> (Literal, Vec<Reading
     (is, readings)
 }
 
-/// The milliseconds a text is: a whole number of five digits or more.
-// unproved(pending #5358)
-#[verus_verify(external_body)]
-#[verus_spec(r =>
-    ensures
-        match r {
-            Some(n) => meaning::milliseconds_in(text@) == Some(n as int),
-            None => meaning::milliseconds_in(text@) is None,
-        },
-)]
-fn milliseconds(text: &str) -> Option<i64> {
-    let digits = text.trim_start_matches('-').len() > 4 && !text.starts_with(['0', '+']);
-    text.parse().ok().filter(|_| digits)
-}
-
-/// A whole number with its fraction, all zeros: as a real it may be another.
-// unproved(pending #5358)
-#[verus_verify(external_body)]
-#[verus_spec(r =>
-    ensures
-        match r {
-            Some(n) => meaning::whole_in(text@) == Some(n as int),
-            None => meaning::whole_in(text@) is None,
-        },
-)]
-fn whole(text: &str) -> Option<i64> {
-    let (whole, part) = text.split_once('.')?;
-    if part.is_empty() || !part.bytes().all(|b| b == b'0') {
-        return None;
-    }
-    whole.parse().ok()
-}
-
 /// Whether an unquoted text is no value of a type, by which `KQL()` finds nothing
 /// where Kibana's query fails.
 #[verus_spec(r =>
@@ -2660,46 +2631,11 @@ fn whole(text: &str) -> Option<i64> {
 )]
 fn never(text: &str, ty: Ty) -> bool {
     match ty {
-        Ty::Int | Ty::Long | Ty::Double => no_number(text),
+        Ty::Int | Ty::Long | Ty::Double => is_no_number(text),
         Ty::Bool => true,
         Ty::Ip => !has_char(text, '/') && !has_char(text, '%'),
         _ => false,
     }
-}
-
-/// Whether a text begins as no number does. Java reads more as one than digits:
-/// `7d`, `.5` and `NaN`.
-// unproved(pending #5358)
-#[verus_verify(external_body)]
-#[verus_spec(r =>
-    ensures
-        r == meaning::no_number(text@),
-)]
-fn no_number(text: &str) -> bool {
-    text.starts_with(char::is_alphabetic) && !matches!(text, "NaN" | "Infinity")
-}
-
-/// Whether a number is past those of 64 bits.
-// unproved(pending #5358)
-#[verus_verify(external_body)]
-#[verus_spec(r =>
-    ensures
-        r == meaning::past_all(text@),
-)]
-pub(crate) fn beyond(text: &str) -> bool {
-    const PAST: f64 = 9_223_372_036_854_775_808.0;
-    let digits = text.ends_with(|c: char| c.is_ascii_digit() || c == '.');
-    // As a real, the last of them is one past them.
-    if text
-        .split('.')
-        .next()
-        .is_some_and(|whole| whole.parse::<i64>().is_ok())
-    {
-        return false;
-    }
-    let of = text.parse::<f64>().ok().filter(|_| digits);
-    of.is_some_and(|of| !(-PAST..PAST).contains(&of))
-        || text.parse::<i64>().is_err() && of == Some(-PAST)
 }
 
 /// Whether a text is digits alone: a version of one part.
@@ -2720,21 +2656,6 @@ pub(crate) fn one_part(text: &str) -> bool {
         }
     }
     text.chars().next().is_some()
-}
-
-/// Whether a text is an odd network that begins with an address. A path has a
-/// `/` too.
-// unproved(library): an address as std reads it
-#[verus_verify(external_body)]
-#[verus_spec(r =>
-    ensures
-        r == meaning::odd_address(text@),
-)]
-pub(crate) fn odd_address(text: &str) -> bool {
-    odd_network(text)
-        && text
-            .split_once('/')
-            .is_some_and(|(at, _)| at.parse::<std::net::IpAddr>().is_ok())
 }
 
 /// The words of a pattern as `KQL()` asks for them: those without a `*` that
@@ -2812,27 +2733,6 @@ fn grouped(words: Vec<Vec<String>>) -> Vec<Vec<String>> {
         proof! { assert(deep(out@) =~= before.push(seq![one])); }
     }
     out
-}
-
-/// Whether a network is of IPv4 addresses as IPv6 ones, or has a length that is
-/// not written plainly or is too long.
-// unproved(pending #5358)
-#[verus_verify(external_body)]
-#[verus_spec(r =>
-    ensures
-        r == meaning::odd(text@),
-)]
-pub(crate) fn odd_network(text: &str) -> bool {
-    text.split_once('/').is_some_and(|(at, length)| {
-        let four = !at.contains(':');
-        let plain = length
-            .parse::<u8>()
-            .is_ok_and(|n| n.to_string() == length && n <= if four { 32 } else { 128 });
-        let mapped = at
-            .parse::<std::net::Ipv6Addr>()
-            .is_ok_and(|at| at.to_ipv4_mapped().is_some());
-        !plain || mapped
-    })
 }
 
 /// What parts the words of a pattern.
@@ -3273,10 +3173,7 @@ mod tests {
             .collect()
     }
 
-    use super::{
-        Mapped, Ty, beyond, chunks, mapped, milliseconds, no_number, odd_address, odd_network,
-        whole,
-    };
+    use super::{Mapped, Ty, chunks, mapped};
 
     #[test]
     fn a_pattern_is_cut_at_its_spaces() {
@@ -3292,82 +3189,6 @@ mod tests {
     }
 
     // The proof takes what follows as it is.
-
-    #[test]
-    fn a_whole_number_of_five_digits_is_milliseconds() {
-        assert_eq!(milliseconds("12345"), Some(12345));
-        assert_eq!(milliseconds("-12345"), Some(-12345));
-        for not in [
-            "1234", "-1234", "012345", "+12345", "12345.0", "2024-01", "",
-        ] {
-            assert_eq!(milliseconds(not), None, "{not}");
-        }
-    }
-
-    #[test]
-    fn a_fraction_of_zeros_is_a_whole_number() {
-        assert_eq!(whole("9007199254740993.0"), Some(9_007_199_254_740_993));
-        assert_eq!(whole("-1.00"), Some(-1));
-        for not in ["1", "1.", "1.5", ".0", "a.0", "1.0.0"] {
-            assert_eq!(whole(not), None, "{not}");
-        }
-    }
-
-    #[test]
-    fn a_text_that_begins_with_a_letter_is_no_number() {
-        for not in ["abc", "Nan", "é1"] {
-            assert!(no_number(not), "{not}");
-        }
-        for may in ["NaN", "Infinity", "7d", ".5", "-a", ""] {
-            assert!(!no_number(may), "{may}");
-        }
-    }
-
-    #[test]
-    fn a_number_past_those_of_64_bits_is_beyond() {
-        for past in [
-            "9223372036854775808",
-            "-9223372036854775809",
-            "10000000000000000000",
-        ] {
-            assert!(beyond(past), "{past}");
-        }
-        for not in [
-            "9223372036854775807",
-            "-9223372036854775808",
-            "9223372036854775807.5",
-            "inf",
-            "abc",
-        ] {
-            assert!(!beyond(not), "{not}");
-        }
-    }
-
-    #[test]
-    fn a_network_is_odd_by_its_length_or_its_kind() {
-        for odd in [
-            "10.0.0.0/33",
-            "10.0.0.0/08",
-            "::/129",
-            "::ffff:10.0.0.0/104",
-            "a/b",
-        ] {
-            assert!(odd_network(odd), "{odd}");
-        }
-        for not in ["10.0.0.0/8", "::/0", "::1/128", "10.0.0.1"] {
-            assert!(!odd_network(not), "{not}");
-        }
-    }
-
-    #[test]
-    fn an_odd_network_begins_with_an_address() {
-        for odd in ["10.0.0.0/33", "::/129", "::ffff:10.0.0.0/104"] {
-            assert!(odd_address(odd), "{odd}");
-        }
-        for not in ["a/b", "/usr/bin", "10.0.0.0/8", "10.0.0.1"] {
-            assert!(!odd_address(not), "{not}");
-        }
-    }
 
     #[test]
     fn a_field_is_mapped_as_ecs_maps_it() {

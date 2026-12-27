@@ -69,8 +69,17 @@ def alike(gives, says, close):
     return key(gives) == key(says)
 
 
+def as_shown(mir, environment):
+    """An environment whose boxes are asked of texts: the reference shows an address or a time as its text, and the proved evaluator keeps its type."""
+    boxes = {
+        name: {**box, "cases": [{**one, "args": mir.shown(mir.read(one["args"]))} for one in box["cases"]]} if "cases" in box else box
+        for name, box in environment.get("boxes", {}).items()
+    }
+    return {**environment, "boxes": boxes} if boxes else environment
+
+
 def wrong(mir, case):
-    module, trace, environment = case["module"], case["trace"], case["environment"]
+    module, trace, environment = case["module"], case["trace"], as_shown(mir, case["environment"])
     # The reference gives the double nearest to the exact value of these. A case holds what its vendor's
     # library gives, which may be a few of the last digits away.
     rounded = mir.TRIGONOMETRY | {"sqrt", "log", "exp", "pow"}

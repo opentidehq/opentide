@@ -235,6 +235,88 @@ const CASES: &[(&str, &str)] = &[
         "`['auto']` is a column, and `hint.strategy` takes none",
     ),
     (
+        "externaldata foo=1 (a:int)['x']",
+        "`foo` is not an option of `externaldata`",
+    ),
+    (
+        "externaldata flags=1 (a:int)['x']",
+        "`flags` is not an option of `externaldata`",
+    ),
+    (
+        "externaldata (a:int)['x'] with (format=-1)",
+        "KQL syntax error: expected a name, a string or a number with no sign",
+    ),
+    // A keyword as a value is one mistake and one error: what the option takes.
+    (
+        "T | join kind=relaxed T on A",
+        "`relaxed` is not a value of `join kind`: it takes one of",
+    ),
+    (
+        "union isfuzzy=where T",
+        "`union isfuzzy` takes `true` or `false`, not `where`",
+    ),
+    (
+        "T | mv-expand kind=long d",
+        "`long` is not a value of `mv-expand kind`",
+    ),
+    (
+        "T | getschema kind=where",
+        "KQL syntax error: `where` is a keyword of KQL and no value of an option",
+    ),
+    // Where the option names a column, brackets make it one.
+    (
+        "T | summarize hint.shufflekey=long count() by A",
+        "KQL syntax error: `long` is a keyword; to use it as a name, bracket it as ['long']",
+    ),
+    (
+        "T | mv-expand with_itemindex=long d",
+        "KQL syntax error: `long` is a keyword; to use it as a name, bracket it as ['long']",
+    ),
+    (
+        "T | project-away time*",
+        "KQL syntax error: `time` is a keyword of KQL and starts no pattern",
+    ),
+    (
+        "externaldata format=1 (a:int)['x']",
+        "`format` is not an option of `externaldata`",
+    ),
+    (
+        "externaldata foo=['a'] (a:int)['x']",
+        "`foo` is not an option of `externaldata`",
+    ),
+    (
+        "externaldata hint.foo=1 (a:int)['x']",
+        "KQL syntax error: `hint.foo` is no hint Kusto knows",
+    ),
+    (
+        "externaldata (a:int)['x'] with (kind=1)",
+        "KQL syntax error: expected an option",
+    ),
+    (
+        "T | join union T on A",
+        "KQL syntax error: a `join` or a `lookup` takes `print`, `union`",
+    ),
+    (
+        "T | lookup print A='a' on A",
+        "KQL syntax error: a `join` or a `lookup` takes `print`, `union`",
+    ),
+    (
+        "T | render timechart with (title=-1)",
+        "KQL syntax error: expected a value with no sign",
+    ),
+    (
+        "T | render timechart with (xmin=(1))",
+        "KQL syntax error: expected a literal or a name",
+    ),
+    (
+        "T | parse A with a:(x:long)",
+        "KQL syntax error: expected a scalar type",
+    ),
+    (
+        "T | mv-expand hint.foo=1 d",
+        "KQL syntax error: `hint.foo` is no hint Kusto knows",
+    ),
+    (
         "externaldata kind=['csv'] (a:int)['x']",
         "`['csv']` is a column, and `kind` takes none",
     ),
@@ -346,6 +428,15 @@ const CASES: &[(&str, &str)] = &[
     (
         "T | render timechart kind=bogus",
         "`bogus` is not a value of `render kind`",
+    ),
+    // The check of `render` finds something before the option: the error stays.
+    (
+        "T | render timechart kind=by",
+        "`by` is not a value of `render kind`",
+    ),
+    (
+        "T | render timechart accumulate=by",
+        "`render accumulate` takes `true` or `false`, not `by`",
     ),
     ("T | render timechart accumulate=true", ""),
     (
@@ -512,6 +603,38 @@ fn operator_options_are_held_as_kusto_holds_them() {
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// The options before the columns of `externaldata`: Kusto's parser takes each
+/// of these, and no other.
+#[test]
+fn externaldata_takes_the_options_kustos_parser_takes() {
+    for name in [
+        "__crossCluster",
+        "__crossDB",
+        "__id",
+        "__isFuzzy",
+        "__noWithSource",
+        "__packedColumn",
+        "__sourceColumnIndex",
+        "bagexpansion",
+        "bin_legacy",
+        "cycles",
+        "decodeblocks",
+        "expandoutput",
+        "force_remote",
+        "hint.remote",
+        "isfuzzy",
+        "kind",
+        "with_itemindex",
+        "with_match_id",
+        "with_source",
+        "with_step_name",
+        "withsource",
+    ] {
+        let query = format!("externaldata {name}=1 (a:int)['x']");
+        assert_eq!(parse_errors(&query), [], "{query}");
+    }
 }
 
 /// The fix each error offers: the spelling when only the case differs, else
