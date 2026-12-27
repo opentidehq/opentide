@@ -14,16 +14,17 @@
 //!
 //! [`meaning`]: super::meaning
 
-use opentide_esql::reading::{Compare, Expr, Says, Sign};
+use opentide_esql::reading::{Call, Compare, Expr, Kind, Says, Sign};
 use opentide_semantics::canonical::get;
 use opentide_semantics::env::{Env, Scope};
 use opentide_semantics::formed::admits;
 use opentide_semantics::json as formal;
 use opentide_semantics::meaning::World;
 use opentide_semantics::number::{Operation, arithmetic, divide};
-use opentide_semantics::text::{digits_value, leading, read_number};
+use opentide_semantics::text::{Asks, digits_value, leading, read_number, regex_matches, starts};
 use opentide_semantics::truth::{Truth, not};
 use opentide_semantics::value::{Text, Value, column, one};
+use opentide_semantics::words::{Case, Dialect};
 use vstd::prelude::*;
 
 use super::expr;
@@ -427,6 +428,7 @@ pub(super) open spec fn covered(q: Asked, choosing: bool, of: Expr) -> bool {
                 &&& agrees_number(e)
                 &&& agrees_call(q, e)
                 &&& agrees_any(e)
+                &&& agrees_functions(q, e)
                 &&& choosing ==> agrees_choosing(q, e)
             },
     )
@@ -936,6 +938,74 @@ pub(super) open spec fn filled_row(
             q.env,
             mapping_of(args[0]),
         ))) ==> stays_worth(w, r.term, at, meaning::of_row(q, of, name, values))
+}
+
+// Where the two differ: the functions of texts, lists and dates ---------------------
+/// Whether a value is a text, or none, to a function of texts.
+pub(super) open spec fn textual(v: Value) -> bool {
+    one(v) is Missing || one(v) is List || (one(v) matches Value::Str(s) && fits_64(
+        s.len() as int,
+    ))
+}
+
+/// Whether the values of a call of these functions are read alike.
+pub(super) open spec fn agrees_functions(q: Asked, of: Expr) -> bool {
+    of.says matches Says::Call(c) ==> {
+        &&& has_code(c.name@) ==> !(c.kind is Aggregate)
+        &&& agrees_text_functions(q, c)
+    }
+}
+
+/// The functions of one row that are lowered by code of their own. The reader
+/// takes the kind of a function from the catalogue by its name, so no query has
+/// one of them as an aggregate, of which `meaning` says nothing.
+pub(super) open spec fn has_code(name: Text) -> bool {
+    name == "substring"@ || name == "locate"@ || name == "replace"@ || name == "hash"@
+}
+
+/// The lowering's functions of texts read a number, a truth value or a time as
+/// the text it prints, where `meaning` has no value: `SUBSTRING(x, 1)` of a
+/// number. The engine takes a `keyword` only. Further:
+///
+/// - `SUBSTRING(s, 1, -1)` is an empty text to the module and null here, as is
+///   a length that is no whole number.
+/// - `REPLACE` of a pattern that is not read is null in the module as drafted
+///   and a box here; the lowering's last step makes a box of it.
+pub(super) open spec fn agrees_text_functions(q: Asked, c: Call) -> bool {
+    let arg = |i: int| meaning::value(q, c.args@[i]);
+    &&& c.name@ == "substring"@ && c.args@.len() >= 1 ==> textual(#[trigger] arg(0))
+    &&& c.name@ == "substring"@ && c.args@.len() == 3 ==> (match one(arg(2)) {
+        Value::Int(n) => 0 <= n && fits_64(n),
+        v => v is Missing || v is List,
+    })
+    &&& c.name@ == "locate"@ && c.args@.len() == 2 ==> textual(arg(0)) && textual(arg(1))
+    &&& c.name@ == "hash"@ && c.args@.len() == 2 ==> textual(arg(1))
+    &&& c.name@ == "replace"@ && c.args@.len() == 3 ==> textual(arg(0)) && pattern_is_read(
+        q,
+        c,
+        arg(0),
+    )
+}
+
+/// Whether the pattern of a `REPLACE` is read, over this text.
+pub(super) open spec fn pattern_is_read(q: Asked, c: Call, of: Value) -> bool {
+    one(of) matches Value::Str(s) ==> (meaning::written_text(c, 1) matches Some(written)
+        ==> regex_matches(
+        Dialect::Java,
+        if starts(written, "(?i)"@) {
+            written.skip(4)
+        } else {
+            written
+        },
+        Seq::empty(),
+        if starts(written, "(?i)"@) {
+            Case::Ascii
+        } else {
+            Case::Exact
+        },
+        Asks::Groups,
+        s,
+    ) is Some)
 }
 
 } // verus!

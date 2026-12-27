@@ -36,6 +36,8 @@ use vstd::prelude::*;
 use super::value::Val;
 use crate::fill::{MOST_COPIED, is_small};
 #[cfg(verus_keep_ghost)]
+use crate::called::lemma_calls;
+#[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
 use crate::form::{Constant, Term};
 #[cfg(verus_keep_ghost)]
@@ -915,6 +917,10 @@ proof fn lemma_one_of(of: Val, again: Val, r: Seq<Val>, held: Seq<(String, Term)
 #[verus_spec(r =>
     ensures
         plainly(body.formal()) ==> plainly(r.formal()),
+        // What is written around a result is a call, so it is no constant and
+        // no column where the result is none.
+        get(body.formal(), "const"@) is None && get(body.formal(), "field"@) is None
+            ==> get(r.formal(), "const"@) is None && get(r.formal(), "field"@) is None,
         forall|w: World, at: Scope, kept: Seq<Value>, v: Value|
             #[trigger] premises(w, body, held@, at, kept, v) ==> stays_worth(w, r, at, v),
 )]
@@ -937,6 +943,9 @@ pub(super) fn bound(body: Term, held: Held) -> Term {
                 held@.len() <= all.len(),
                 held@ == all.take(held@.len() as int),
                 plainly(first_body.formal()) ==> plainly(body.formal()),
+                get(first_body.formal(), "const"@) is None && get(first_body.formal(), "field"@)
+                    is None ==> get(body.formal(), "const"@) is None && get(body.formal(), "field"@)
+                    is None,
                 wraps(first_body, body, all, held@.len() as int),
             decreases held@.len(),
         )
@@ -1006,6 +1015,11 @@ pub(super) fn bound(body: Term, held: Held) -> Term {
                 );
                 assert(held@ =~= all.take(held@.len() as int));
                 lemma_call_plain(body, "get"@, two_of);
+                reveal_strlit("const");
+                reveal_strlit("field");
+                reveal_strlit("call");
+                reveal_strlit("args");
+                lemma_calls("get"@, two_of);
             }
         }
     }

@@ -4,21 +4,44 @@
 //! Verus: pending #5242
 
 use opentide_esql::reading::Expr;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::canonical::get;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::env::Scope;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::meaning::World;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::module as means;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::value::Value;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::words::TextUnit as Unit;
 
 use super::expr::{Lower, Stands, joined, lowercase, pure, some_of_it, whole};
 #[cfg(verus_keep_ghost)]
-use super::fits::{gives_call, keeps};
+use super::fits::{gives_call, keeps, textual};
 use super::once::{bound, held, held_one};
+#[cfg(verus_keep_ghost)]
+use super::texts_proof::{
+    begins, lemma_add_call, lemma_by_chars, lemma_from_the_end,
+    lemma_greatest_call, lemma_held_nothing, lemma_substring,
+};
 use super::value::{Ty, Val};
-use crate::form::{Op, Predicate, Term};
+#[cfg(verus_keep_ghost)]
+use crate::called::made_call;
+use crate::form::{Constant, Op, Predicate, Term};
+#[cfg(verus_keep_ghost)]
+use crate::form::Value as _;
+#[cfg(verus_keep_ghost)]
+use crate::made::plainly;
+#[cfg(verus_keep_ghost)]
+use crate::told::{lemma_constant_worth, worth};
 use crate::words::{Case, Dialect, Truth};
 use vstd::prelude::*;
 
 #[verus_verify]
 impl Lower<'_> {
     /// `SUBSTRING`.
-    // unproved(pending #5242)
-    #[verus_verify(external_body)]
     #[verus_spec(r =>
         ensures
             keeps(*old(self), *final(self)),
@@ -28,31 +51,108 @@ impl Lower<'_> {
         if args.is_empty() || args.len() > 3 {
             return None;
         }
+        proof_decl! { let ghost before = *self; }
         let of = self.value(&args[0], stands);
         if args.len() < 2 {
             return None;
         }
-        let start = self.value(&args[1], stands).int()?;
+        proof_decl! { let ghost second = *self; }
+        let at = self.value(&args[1], stands);
+        let start = at.int()?;
+        proof_decl! { let ghost first = of; }
         // Counting from the end writes the text twice.
         let (of, held) = if start >= 0 {
-            (of, Vec::new())
+            proof_decl! { let ghost same = of; }
+            let held: Vec<(String, Term)> = Vec::new();
+            proof! { lemma_held_nothing(same); }
+            (of, held)
         } else {
             held_one(&of)
         };
+        proof_decl! { let ghost cut_from = of; }
         let of = of.term;
         let from = if start >= 0 {
-            whole(if start > 1 { start - 1 } else { 0 })
+            number_term(if start > 1 { start - 1 } else { 0 })
         } else {
-            let end = by_chars("length", vec![of.again()]);
-            let from = Term::call("add", vec![end, whole(start)]);
-            Term::call("greatest", vec![whole(0), from])
+            let same = of.again();
+            proof_decl! { let ghost copy = same; }
+            let again = vec![same];
+            proof_decl! { let ghost given = again@; }
+            let end = by_chars("length", again);
+            let moved_by = number_term(start);
+            let two = vec![end, moved_by];
+            proof_decl! { let ghost sides = two@; }
+            let moved = Term::call("add", two);
+            let zero = number_term(0);
+            let two = vec![zero, moved];
+            proof_decl! { let ghost ends = two@; }
+            let from = Term::call("greatest", two);
+            proof! {
+                assert forall|w: World, here: Scope, v: Value|
+                    #![trigger worth(w, cut_from.term, here, v)]
+                    textual(v) && worth(w, cut_from.term, here, v) implies worth(
+                    w,
+                    from,
+                    here,
+                    Value::Int(begins(v, start as int)),
+                ) by {
+                    lemma_add_call(moved, sides);
+                    lemma_greatest_call(from, ends);
+                    assert(given =~= seq![copy]);
+                    assert(sides =~= seq![end, moved_by]);
+                    assert(ends =~= seq![zero, moved]);
+                    assert(worth(w, of, here, v));
+                    assert(worth(w, copy, here, v));
+                    lemma_from_the_end(
+                        w, here, copy, end, moved, moved_by, zero, from, start as int, v,
+                    );
+                }
+            }
+            from
         };
-        let mut given = vec![of, from];
-        if args.len() > 2 {
-            given.push(self.value(&args[2], stands).term);
+        proof! {
+            if start >= 0 {
+                assert forall|w: World, here: Scope, v: Value|
+                    #![trigger worth(w, cut_from.term, here, v)]
+                    textual(v) && worth(w, cut_from.term, here, v) implies worth(
+                    w,
+                    from,
+                    here,
+                    Value::Int(begins(v, start as int)),
+                ) by {}
+            }
         }
-        let term = bound(by_chars("substring", given), held);
-        Some(Val::one(term, Ty::Text))
+        proof_decl! { let ghost place = from; }
+        let mut given = vec![of, from];
+        proof_decl! {
+            let ghost mut count: Option<Val> = None;
+            let ghost mut third = *self;
+        }
+        if args.len() > 2 {
+            proof! { third = *self; }
+            let n = self.value(&args[2], stands);
+            proof! { count = Some(n); }
+            given.push(n.term);
+        }
+        proof_decl! { let ghost all = given@; }
+        let inside = by_chars("substring", given);
+        proof_decl! {
+            let ghost made = inside;
+            let ghost kept = held@;
+        }
+        let term = bound(inside, held);
+        let r = Val::one(term, Ty::Text);
+        proof! {
+            assert(all =~= match count {
+                Some(n) => seq![cut_from.term, place, n.term],
+                None => seq![cut_from.term, place],
+            });
+            lemma_substring(
+                before, second, third, args@, first, at, count, cut_from, kept, place, start as int, made, r,
+                stands,
+            );
+        }
+        Some(r)
     }
 
     /// `LOCATE` without a start.
@@ -161,9 +261,45 @@ impl Lower<'_> {
     }
 }
 
+/// A whole number as a term.
+#[verus_spec(r =>
+    ensures
+        forall|w: World, at: Scope| #[trigger] worth(w, r, at, Value::Int(n as int)),
+)]
+fn number_term(n: i64) -> Term {
+    let r = Term::constant(Constant::Int(n));
+    proof! {
+        assert forall|w: World, at: Scope| #[trigger] worth(w, r, at, Value::Int(n as int)) by {
+            lemma_constant_worth(w, Constant::Int(n), r, at);
+        }
+    }
+    r
+}
+
 /// A call that counts in code points.
+#[verus_spec(r =>
+    ensures
+        plainly(r.formal()),
+        get(r.formal(), "const"@) is None,
+        get(r.formal(), "field"@) is None,
+        name@ == "substring"@ ==> made_call(
+            r,
+            means::Function::Substring { unit: means::Choice::Set(Unit::Char) },
+            args@,
+        ),
+        name@ == "length"@ ==> made_call(
+            r,
+            means::Function::Length { unit: means::Choice::Set(Unit::Char) },
+            args@,
+        ),
+)]
 fn by_chars(name: &str, args: Vec<Term>) -> Term {
-    Term::call(name, args).with("unit", "char")
+    proof_decl! { let ghost given = args@; }
+    let call = Term::call(name, args);
+    proof_decl! { let ghost first = call; }
+    let r = call.with("unit", "char");
+    proof! { lemma_by_chars(first, r, name@, given); }
+    r
 }
 
 /// Whether a value is there and is one: a list has no place in it that a text

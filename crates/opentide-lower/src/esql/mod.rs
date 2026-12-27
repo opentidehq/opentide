@@ -25,6 +25,7 @@ mod outline;
 mod same;
 mod stats;
 mod texts;
+mod texts_proof;
 pub(crate) mod value;
 
 use std::sync::LazyLock;
