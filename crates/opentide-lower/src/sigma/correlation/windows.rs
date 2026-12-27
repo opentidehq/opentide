@@ -40,7 +40,7 @@ pub(super) mod frames;
 #[cfg(verus_keep_ghost)]
 pub(super) mod rows;
 #[cfg(verus_keep_ghost)]
-mod totals;
+pub(super) mod totals;
 
 /// The time of the first event in the time frame of a grid.
 #[verus_verify]

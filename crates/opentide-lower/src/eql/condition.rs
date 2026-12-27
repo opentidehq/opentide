@@ -14,7 +14,7 @@
 mod asked;
 mod script;
 
-use crate::eql::value::{Literal, wild};
+use crate::eql::value::{Literal, java_double, wild};
 use crate::esql::value::{Ty, number, stored};
 use crate::form::{Argument, Boxed, Constant, Op, Predicate, Term, Unknown, Why};
 use crate::index::{any_of, negated, test};
@@ -325,7 +325,7 @@ fn any_text(pattern: &str) -> bool {
 pub(super) fn written(raw: &str) -> Option<Literal> {
     Some(match number(raw)?.0 {
         Constant::Int(n) => Literal::Int(n),
-        Constant::Real(x) => Literal::Real(x, raw.to_owned()),
+        Constant::Real(x) => Literal::Real(x, java_double(x)),
         _ => return None,
     })
 }

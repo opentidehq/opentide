@@ -3,7 +3,7 @@
 //!
 //! Verus: pending #5241
 
-use crate::eql::value::{Folded, Literal, Reading, expression, folded, glob, wild};
+use crate::eql::value::{Folded, Literal, Reading, expression, folded, glob, java_double, wild};
 use crate::esql::value::Ty;
 use crate::form::{Op, Predicate, Term};
 use crate::index::{Order, Val, any_of, equal, in_networks, negated, ordered, pure_of_event, test};
@@ -420,7 +420,7 @@ impl Lower<'_> {
         } else {
             real(*n) * real(k)
         };
-        Some(Over::Compared(of, sign, Literal::Real(to, to.to_string())))
+        Some(Over::Compared(of, sign, Literal::Real(to, java_double(to))))
     }
 
     /// The kind of number an expression gives.
