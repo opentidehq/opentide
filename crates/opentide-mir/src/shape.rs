@@ -765,9 +765,8 @@ pub(crate) fn number_or_length(j: &Json) -> Result<Value, Problem> {
     match length(j) {
         Ok(n) => Ok(Value::Duration(n)),
         Err(problem) => {
-            let v = match number(j) {
-                Ok(v) => v,
-                Err(_) => return Err(problem),
+            let Ok(v) = number(j) else {
+                return Err(problem);
             };
             if from_nothing(&v) {
                 Ok(v)
