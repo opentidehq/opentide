@@ -1280,8 +1280,9 @@ pub(in crate::spl) open spec fn has_time_column(on: On, of: plain::Asked) -> boo
 }
 
 /// Whether the window is not said here: a word that is not read, a value that is not,
-/// such a word among the conditions, or a subsearch that may give one. "A box has to stand for the whole window"
-/// (#5530), and what it takes from the other terms no page says.
+/// such a word among the conditions, or a subsearch that may give one. "A box has to
+/// stand for the whole window" (#5530), and what it takes from the other terms no
+/// page says.
 pub(in crate::spl) open spec fn window_unsaid(on: On, of: plain::Search) -> bool {
     ||| exists|i: int|
         0 <= i < of.times@.len() && {
