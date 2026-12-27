@@ -357,6 +357,30 @@ fn calls_inside_each_other_do_not_double() {
     }
 }
 
+/// Calls inside each other are no box up to about as many levels as a module has
+/// room for: a small argument is written out, and a held one that is itself a
+/// held result costs few levels more.
+#[test]
+fn usual_nesting_is_no_box() {
+    for (open, close, levels) in [
+        ("", " / b", 8),
+        ("EXP(", ")", 9),
+        ("MV_APPEND(", ", b)", 10),
+        ("MV_SORT(", ")", 13),
+        ("MV_AVG(", ")", 13),
+        ("SIGNUM(", ")", 13),
+        ("MV_MIN(", ")", 10),
+        ("MV_UNION(", ", b)", 7),
+        ("GREATEST(", ", b)", 7),
+    ] {
+        let (open, close) = (open.repeat(levels), close.repeat(levels));
+        let query = format!("FROM t | EVAL x = {open}a{close}");
+        let lowered = lower(&query, Context::default()).unwrap();
+        assert_eq!(lowered.gave_up, None, "{query}");
+        assert!(lowered.mended.is_empty(), "{query}: {:?}", lowered.mended);
+    }
+}
+
 /// The last place of a slice may be the greatest whole number there is.
 #[test]
 fn a_slice_to_the_greatest_place_lowers() {
