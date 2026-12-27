@@ -1,0 +1,43 @@
+{
+  "about": "a session whose first row has no `time` still closes at `max_gap` for the later ones",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "map",
+        "input": {
+          "node": "session",
+          "input": {"node": "source", "name": "events"},
+          "partition": [],
+          "order": [{"by": {"field": "n"}, "dir": "asc", "missing": "first"}],
+          "time": {"field": "at"},
+          "max_gap": 5,
+          "edge": "stays",
+          "as": "s"
+        },
+        "set": [],
+        "keep": ["n", "s"]
+      }
+    },
+    "alert": null
+  },
+  "trace": {
+    "now": "2026-01-01T12:00:00Z",
+    "events": [
+      {"id": "e1", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"n": 1}},
+      {"id": "e2", "source": "events", "time": "2026-01-01T11:01:00Z", "fields": {"n": 2, "at": 0}},
+      {"id": "e3", "source": "events", "time": "2026-01-01T11:02:00Z", "fields": {"n": 3, "at": 100}}
+    ]
+  },
+  "expect": [
+    {
+      "rows": [
+        {"events": ["e1"], "columns": {"n": 1, "s": 1}},
+        {"events": ["e2"], "columns": {"n": 2, "s": 1}},
+        {"events": ["e3"], "columns": {"n": 3, "s": 2}}
+      ]
+    }
+  ]
+}

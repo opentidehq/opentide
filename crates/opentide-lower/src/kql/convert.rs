@@ -12,7 +12,7 @@ use crate::form::{
     Agg, Aggregate, Argument, Boxed, Constant, Json, Op, Plan, Predicate, Term, Why, list, under,
 };
 use crate::profile::{Given, Lowers, Profile, Row};
-use crate::words::Truth;
+use crate::words::{Case, Truth};
 
 /// A name in two parts: `string::long`.
 pub(super) fn joined_name(one: &str, other: &str) -> String {
@@ -363,14 +363,17 @@ pub(super) fn elements_of(of: Term) -> Term {
     if !is_exact(of.draft()) {
         return Term::choose(vec![(empty, none)], Some(of));
     }
-    // A bag has no element with a number, and nothing else has entries.
-    let first = Term::call("get", vec![of.again(), Term::constant(Constant::Int(0))]);
+    // A list stays as it is, also one of a single bag, which `entries` may read
+    // as the bag. A list's text begins with a bracket, and a text's with a quote.
+    let is_list = Predicate::test(
+        Term::call("to_json", vec![of.again()]),
+        Op::Prefix(Case::Exact.into()),
+        vec![Term::text("[")],
+        Truth::False,
+    );
     let entries = Term::call("entries", vec![of.again()]);
     let entries = Term::call("coalesce", vec![entries, of.again()]);
-    Term::choose(
-        vec![(Predicate::present(first), of), (empty, none)],
-        Some(entries),
-    )
+    Term::choose(vec![(is_list, of), (empty, none)], Some(entries))
 }
 
 /// Whether a list of one is told from its element: what makes a list or takes a
