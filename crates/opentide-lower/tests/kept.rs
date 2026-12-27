@@ -727,6 +727,9 @@ fn an_eql_part_no_module_says_is_a_box() {
         ("s regex~ \"İ.?\"".to_owned(), true),
         ("s regex~ (\"\", \"zz[q-r]\")".to_owned(), true),
         ("s regex~ (\"y\", \"zz[q-r]\")".to_owned(), false),
+        ("a / 0 == 1".to_owned(), true),
+        ("a / 0.0 == 1".to_owned(), true),
+        ("a / 2 == 1".to_owned(), false),
         (sum(32), false),
         (sum(33), true),
     ] {
