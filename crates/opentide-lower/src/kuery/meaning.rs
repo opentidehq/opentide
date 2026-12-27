@@ -18,6 +18,12 @@ use crate::lucene::meaning::{digit, digits_in, of_wildcards};
 #[cfg(verus_keep_ghost)]
 use crate::pattern::{is_like, views};
 #[cfg(verus_keep_ghost)]
+pub use crate::texts::address::{odd, odd_address};
+#[cfg(verus_keep_ghost)]
+pub use crate::texts::number::{milliseconds_in, no_number, past_all, whole_in};
+#[cfg(verus_keep_ghost)]
+pub use crate::texts::words::{never_in_a_word, unsure, word_expression, words_of};
+#[cfg(verus_keep_ghost)]
 use crate::told::{child, one_meets, says_so, second, there};
 #[cfg(verus_keep_ghost)]
 use opentide_kuery::reading::{Literal, Order, Part, Reader, Says};
@@ -390,25 +396,6 @@ pub open spec fn ascii(text: Text) -> bool {
     forall|i: int| 0 <= i < text.len() ==> (#[trigger] text[i]) as u32 <= 0x7f
 }
 
-/// The milliseconds a text is: a whole number of five digits or more.
-pub uninterp spec fn milliseconds_in(text: Text) -> Option<int>;
-
-/// The whole number that a text is whose fraction is only zeros.
-pub uninterp spec fn whole_in(text: Text) -> Option<int>;
-
-/// Whether a text is a number past those of 64 bits.
-pub uninterp spec fn past_all(text: Text) -> bool;
-
-/// Whether a text is a network that Elasticsearch refuses, or reads its own way.
-pub uninterp spec fn odd(text: Text) -> bool;
-
-/// The same of one that begins with an address: a field of unknown mapping may
-/// hold paths, which have a `/` too.
-pub uninterp spec fn odd_address(text: Text) -> bool;
-
-/// Whether a text begins as no number does.
-pub uninterp spec fn no_number(text: Text) -> bool;
-
 /// The literal that a text is beside a field of a type.
 pub open spec fn literal_of(text: Text, quoted: bool, ty: Ty) -> Written {
     if !quoted && (text == "true"@ || text == "false"@) {
@@ -579,14 +566,6 @@ pub open spec fn matched(e: Env, own: Map<Text, Text>, v: Value, pattern: Text) 
         seq![Value::Str(pattern)],
     )
 }
-
-/// The words the analyzer cuts a text of the query into; none where it has a
-/// character that is not followed. Measured (`_analyze`), and not stated here.
-pub uninterp spec fn words_of(text: Text) -> Option<Seq<Text>>;
-
-/// Whether a text may have no word, by its characters: none of them is surely in
-/// one.
-pub uninterp spec fn unsure(text: Text) -> bool;
 
 /// Whether a character is "a letter that has two lower-case forms": the index
 /// lowers a text letter by letter, which keeps `ς` and `σ` apart.
@@ -798,14 +777,6 @@ pub open spec fn like(q: Asked, name: Text, v: Value, kind: Mapped, value: Liter
         }
     }
 }
-
-/// Whether a character of a pattern is one that no word has; none where one is not
-/// followed. Measured, as the analyzer's cut is, and not stated here.
-pub uninterp spec fn never_in_a_word(pieces: Seq<Text>) -> Option<bool>;
-
-/// A regular expression of a word like a pattern: trusted, for the definition
-/// names regular expressions and does not say what they match.
-pub uninterp spec fn word_expression(pieces: Seq<Text>) -> Text;
 
 /// Whether a word of a pattern is one `*` and nothing else.
 pub open spec fn one_star(word: Seq<Text>) -> bool {
