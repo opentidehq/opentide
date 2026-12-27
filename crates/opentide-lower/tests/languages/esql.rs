@@ -408,6 +408,35 @@ fn a_key_with_parameters_is_repeated_beside_the_aggregates() {
     assert!(module.contains(&key), "{module}");
 }
 
+/// The engine makes one `IN` of the comparisons of one operand in an `OR`, so a
+/// comparison in such an operand is not read in another letter case, however it
+/// is written there.
+#[test]
+fn a_comparison_within_one_of_several_of_an_operand_is_not_recased() {
+    for asked in [
+        "TO_LOWER(y) == \"A\"",
+        "NOT TO_LOWER(y) == \"A\"",
+        "TO_LOWER(y) IN (\"A\")",
+    ] {
+        let of = format!("CASE({asked}, 1, 0)");
+        let query = format!("FROM t | WHERE {of} == 1 OR {of} == 2");
+        let module = lower(&query, Context::default()).unwrap().module.write();
+        assert!(module.contains(r#""call":"lower""#), "{query}: {module}");
+    }
+}
+
+/// A cast to a type that has no conversion is a box of its text, which has the
+/// event's row, as the text names a column.
+#[test]
+fn an_unknown_cast_of_a_column_takes_the_row() {
+    let query = "FROM t | EVAL x = a::nope";
+    let module = lower(query, Context::default()).unwrap().module.write();
+    assert!(
+        module.contains(r#""box":"a::nope","args":[{"row":true}]"#),
+        "{module}"
+    );
+}
+
 /// The last place of a slice may be the greatest whole number there is.
 #[test]
 fn a_slice_to_the_greatest_place_lowers() {

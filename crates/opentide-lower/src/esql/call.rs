@@ -161,8 +161,7 @@ impl Lower<'_> {
         let ty = type_given(gives, &args);
         let one = !is_list(gives) && (!may_be_list(gives) || all_one(&args));
         // Arguments that are written again, where the row or the code here does.
-        let again = (name == "to_long" || name == "to_double")
-            || matches!(&row.lowers, Lowers::Term(template) | Lowers::Test(template) if writes_again(template, args.len(), one));
+        let again = matches!(&row.lowers, Lowers::Term(template) | Lowers::Test(template) if writes_again(template, args.len(), one));
         let (args, held) = if again {
             held(args)
         } else {

@@ -167,6 +167,9 @@ mod tests {
     #[test]
     fn it_is_no_other_that_is_written_otherwise() {
         for (a, b) in [
+            ("a::integer", "a::long"),
+            ("a - 1", "a + 1"),
+            ("a < 1", "a > 1"),
             ("?_tstart", "?_tend"),
             ("??one", "??two"),
             (
