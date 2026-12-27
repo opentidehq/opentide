@@ -273,8 +273,7 @@ fn an_argument_that_only_an_unread_let_names_is_left_out() {
             "let f = (p:bool) {{ {body} }}; T | where f(a or b)"
         ))
     };
-    let because = "(a or b): the function does not read this argument".to_owned();
-    let because = [because.clone(), because[1..].replacen(')', "", 1)];
+    let because = "a or b: the function does not read this argument".to_owned();
     for (body, unread) in [
         ("let q = p; true", true),
         ("let q = p; let r = q; true", true),
@@ -284,11 +283,7 @@ fn an_argument_that_only_an_unread_let_names_is_left_out() {
         ("let q = () { p }; q()", false),
     ] {
         let out = left(body);
-        assert_eq!(
-            because.iter().any(|b| out.contains(b)),
-            unread,
-            "{body}: {out:?}"
-        );
+        assert_eq!(out.contains(&because), unread, "{body}: {out:?}");
     }
 }
 
