@@ -14,15 +14,87 @@ use crate::form::{
 };
 use crate::words::{As, Case, Elements, OnEmpty, Truth, Wildcards, WordPart};
 
-/// What cuts an event into words, and those words into smaller ones
-/// (`segmenters.conf`).
-const MAJOR: &str = r#"\s\[\]<>(){}|!;,'"*&?+"#;
-const MINOR: &str = r"/:=@.$#%\\_-";
+/// The minor breakers of `segmenters.conf`. Every other character is a major one, but for those
+/// of [`in_word`]: `[ ] < > ( ) { } | ! ; , ' " * & ? +`, white space, control characters and
+/// all beyond ASCII (measured).
+const MINOR: &str = r"/:=@.$#%\_-";
 
-/// Whether a character is a major breaker, but for the two wildcards.
-// unproved(pending #5237)
-fn breaks(c: char) -> bool {
-    c.is_whitespace() || r#"[]<>(){}|!;,'"&+"#.contains(c)
+/// Whether a character is no breaker.
+// unproved(pending #5244)
+fn in_word(c: char) -> bool {
+    c.is_ascii_alphanumeric() || "^`~".contains(c)
+}
+
+/// Whether a text has a major breaker, so that no term of an event has it. A `*` is a wildcard.
+// unproved(pending #5244)
+fn is_cut(of: &str) -> bool {
+    let coded = |(at, _)| {
+        let rest = of.get(at..).unwrap_or_default().to_ascii_lowercase();
+        CODES.iter().any(|code| rest.starts_with(code))
+    };
+    of.contains("--")
+        || of.contains(|c| !(in_word(c) || MINOR.contains(c) || c == '*'))
+        || of.match_indices('%').any(coded)
+}
+
+/// The major breakers of several characters, but for `--`. Each is one thing, in either letter
+/// case: `20` is no word of `a%20b`, and `b` is one.
+const CODES: [&str; 16] = [
+    "%2520", "%2526", "%20", "%21", "%26", "%28", "%29", "%2b", "%2c", "%3a", "%3b", "%3d", "%5b",
+    "%5d", "%7c", "%0a",
+];
+
+/// What a word of an event is, by what is looked for.
+#[derive(Clone, Copy)]
+enum Cut {
+    /// Words with a breaker between them, a phrase: the text is compared, where one of
+    /// [`CODES`] is no more than its characters. `cmd.exe` is not in `%20cmd.exe`.
+    Written,
+    /// One word: the index has it, where [`CODES`] part words.
+    Indexed,
+    /// `TERM(x)` with a minor breaker: what stands between two major breakers. A word right
+    /// after one of [`CODES`] is glued to it, as the text is compared too.
+    Term,
+}
+
+impl Cut {
+    // unproved(pending #5244)
+    fn name(self) -> &'static str {
+        match self {
+            Self::Written => "spl::word",
+            Self::Indexed => "spl::indexed",
+            Self::Term => "spl::term",
+        }
+    }
+
+    /// The pattern of one word.
+    // unproved(pending #5244)
+    fn pattern(self) -> String {
+        let word = "0-9A-Za-z^`~";
+        let codes = format!("(?i:{})", CODES.join("|"));
+        match self {
+            Self::Written => format!("[{word}]+"),
+            Self::Indexed => format!("{codes}|[{word}]+"),
+            Self::Term => format!(
+                r"(?:{codes}(?=[{word}]))?(?:(?!{codes}|--)[{word}/:=@.$#%\\_-])+|{codes}|--"
+            ),
+        }
+    }
+}
+
+/// A text without the backslashes that Splunk drops: each takes the character after it.
+// unproved(pending #5244)
+fn spoken(written: &str) -> String {
+    let mut out = String::new();
+    let mut rest = written.chars();
+    while let Some(c) = rest.next() {
+        out.push(if c == '\\' {
+            rest.next().unwrap_or(c)
+        } else {
+            c
+        });
+    }
+    out
 }
 
 /// A value of a search, as Splunk reads it.
@@ -32,8 +104,8 @@ enum Value {
     /// A text.
     Text(String),
     /// A text with `*`, as the module writes one: `\` before what is no
-    /// wildcard.
-    Glob(String),
+    /// wildcard. And as it is, for an order, where a `*` is a character.
+    Glob(String, String),
     /// A network.
     Network(String),
 }
@@ -53,6 +125,7 @@ fn value(written: &str) -> Value {
     while let Some(c) = rest.next() {
         if c == '*' {
             wild = true;
+            plain.push('*');
             glob.push('*');
             continue;
         }
@@ -71,7 +144,7 @@ fn value(written: &str) -> Value {
         glob.push(c);
     }
     if wild {
-        return Value::Glob(glob);
+        return Value::Glob(glob, plain);
     }
     if bare {
         let of = super::expression::constant(&plain);
@@ -112,8 +185,8 @@ fn equal(of: Term, value: &Value) -> Predicate {
     match value {
         Value::Number(n) => is(of, Op::Eq(Some(any_case())), n.again()).converted(As::Auto),
         Value::Text(t) => is(of, Op::Eq(Some(any_case())), Term::text(t)).converted(As::Str),
-        Value::Glob(g) if g == "*" => Predicate::present(of),
-        Value::Glob(g) => glob(of, Term::text(g)),
+        Value::Glob(g, _) if g == "*" => Predicate::present(of),
+        Value::Glob(g, _) => glob(of, Term::text(g)),
         Value::Network(net) => Predicate::some_of(vec![
             is(of.again(), Op::Cidr, Term::text(net)),
             is(of, Op::Eq(Some(any_case())), Term::text(net)).converted(As::Str),
@@ -125,7 +198,7 @@ fn equal(of: Term, value: &Value) -> Predicate {
 // unproved(pending #5244)
 fn unequal(of: Term, value: &Value) -> Predicate {
     match value {
-        Value::Glob(g) if g == "*" => glob(of, Term::text(g)).negated(),
+        Value::Glob(g, _) if g == "*" => glob(of, Term::text(g)).negated(),
         Value::Network(_) => Predicate::all(vec![
             Predicate::present(of.again()),
             Predicate::not(Predicate::settle(equal(of, value))),
@@ -199,8 +272,7 @@ impl Lowering<'_> {
             }
             Asks::Word(written) => {
                 let word = quoted(written).map_or(written.as_str(), |(inside, _)| inside);
-                let word = word.replace("\\\"", "\"").replace("\\\\", "\\");
-                self.words(&word, table, false, Case::Ascii)
+                self.words(&spoken(word), table, false, Case::Ascii)
             }
         };
         made.at(of.at.span, &of.at.via)
@@ -213,10 +285,22 @@ impl Lowering<'_> {
         match Self::inside(of) {
             // No word of an event has a major breaker in it, so Splunk finds nothing; `NOT TERM(a b)`
             // drops what has the phrase all the same (measured). Neither is a test of a word.
-            Some(inside) if !(whole && inside.contains(breaks)) => {
-                let small = whole && inside.contains(|c: char| "/:=@.$#%\\_-".contains(c));
-                let case = if whole { Case::Ascii } else { Case::Exact };
-                self.words(&inside, table, small, case)
+            Some(inside) if !(whole && is_cut(&inside)) => {
+                if !whole {
+                    return self.words(&inside, table, false, Case::Exact);
+                }
+                if !inside.contains(|c| MINOR.contains(c)) {
+                    return self.words(&inside, table, false, Case::Ascii);
+                }
+                let term = self.words(&inside, table, true, Case::Ascii);
+                if !self.later {
+                    return term;
+                }
+                // Further down it finds what the phrase does (measured), unless Splunk moves it
+                // into the search that reads the index.
+                let phrase = self.words(&inside, table, false, Case::Ascii);
+                let moved = self.unread(&of.text, at);
+                Predicate::some_of(vec![term, Predicate::all(vec![phrase, moved])])
             }
             _ => self.unread(&of.text, at),
         }
@@ -231,15 +315,15 @@ impl Lowering<'_> {
     }
 
     /// The text of a directive, without the quotes around it; `None` where a macro, a search, a
-    /// quoted part or a backslash, which Splunk drops, makes it one that is not known here.
-    // unproved(pending #5237)
+    /// quoted part makes it one that is not known here.
+    // unproved(pending #5244)
     fn inside(of: &Directive) -> Option<String> {
         let written = of.inside.as_deref()?;
         let bare = written
             .strip_prefix('"')
             .and_then(|rest| rest.strip_suffix('"'))
             .unwrap_or(written);
-        (!bare.contains(['"', '\\', '`'])).then(|| bare.to_owned())
+        (!bare.contains(['"', '`'])).then(|| spoken(bare))
     }
 
     /// Words of the event's text.
@@ -279,17 +363,17 @@ impl Lowering<'_> {
             (_, true) => WordPart::Prefix,
             _ => WordPart::Whole,
         };
-        let name = if large {
-            self.session.tokenizer("spl::term", &format!("[^{MAJOR}]+"));
-            "spl::term"
+        let cut = if large {
+            Cut::Term
+        } else if inner.chars().all(in_word) {
+            Cut::Indexed
         } else {
-            self.session
-                .tokenizer("spl::word", &format!("[^{MAJOR}{MINOR}]+"));
-            "spl::word"
+            Cut::Written
         };
+        self.session.tokenizer(cut.name(), &cut.pattern());
         is(
             table.read("_raw"),
-            Op::Word(Choice::of(case), Choice::of(name), part),
+            Op::Word(Choice::of(case), Choice::of(cut.name()), part),
             Term::text(inner),
         )
     }
@@ -333,7 +417,7 @@ impl Lowering<'_> {
         let order = |op: Op| {
             let (of, to) = match &value {
                 Value::Number(n) => (As::Auto, n.again()),
-                Value::Text(t) | Value::Glob(t) | Value::Network(t) => (As::Str, Term::text(t)),
+                Value::Text(t) | Value::Glob(_, t) | Value::Network(t) => (As::Str, Term::text(t)),
             };
             let test = is(field.again(), op, to)
                 .converted(of)
@@ -395,7 +479,7 @@ impl Lowering<'_> {
             match value(written) {
                 Value::Number(n) => numbers.push(n),
                 Value::Text(t) => texts.push(Term::text(&t)),
-                Value::Glob(g) if g != "*" => globs.push(Term::text(&g)),
+                Value::Glob(g, _) if g != "*" => globs.push(Term::text(&g)),
                 other => rest.push(equal(field.again(), &other)),
             }
         }

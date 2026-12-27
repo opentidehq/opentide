@@ -176,8 +176,8 @@ fn a_field_named_by_a_value_is_a_box() {
     }
 }
 
-/// A test the lowering does not know is a box, never a test of something else: Splunk drops a backslash
-/// in a directive, and what it makes of the rest was not measured.
+/// A test the lowering does not know is a box, never a test of something else: no term of an
+/// event has a major breaker, and what `NOT` of such a term drops is something else.
 #[test]
 fn a_word_that_is_not_known_is_a_box() {
     let boxed = |query: &str| {
@@ -186,7 +186,10 @@ fn a_word_that_is_not_known_is_a_box() {
     };
     for query in [
         "index=a TERM(b\\)c)",
-        "index=a CASE(b\\.c)",
+        "index=a TERM(b?c)",
+        "index=a TERM(b--c)",
+        "index=a TERM(b%2Cc)",
+        "index=a TERM(b\u{e9}c)",
         "index=a TERM(b```c```)",
         "index=a TERM(\"b\"c)",
         "index=a \"f\"()",
@@ -197,9 +200,41 @@ fn a_word_that_is_not_known_is_a_box() {
     ] {
         assert!(boxed(query), "{query}");
     }
-    for query in ["index=a TERM(b)", "index=a \"f\"", "index=a x=\"f\""] {
+    for query in [
+        "index=a TERM(b)",
+        "index=a TERM(b%2Dc-*)",
+        "index=a CASE(b\\.c)",
+        "index=a \"f\"",
+        "index=a x=\"f\"",
+    ] {
         assert!(!boxed(query), "{query}");
     }
+}
+
+/// Splunk may move a `search` further down into the one that reads the index, where a `TERM` is no
+/// phrase. Where the two differ, only Splunk can say.
+#[test]
+fn a_term_further_down_is_a_box_where_it_is_no_phrase() {
+    let module = |query: &str| {
+        let lowered = lower(query, &Context::default()).unwrap();
+        lowered.module.write()
+    };
+    let later = module("index=a | search TERM(b.c)");
+    for part in ["\"unsupported\"", "\"spl::term\"", "\"spl::word\""] {
+        assert!(later.contains(part), "{part}: {later}");
+    }
+    for query in [
+        "index=a TERM(b.c)",
+        "index=a | search TERM(b)",
+        "index=a | search CASE(b.c)",
+        "index=a | search x=1 [ search index=c TERM(b.c) | table y ]",
+        "index=a | search x=1 [ tstats count where index=c TERM(b.c) by y | table y ]",
+    ] {
+        assert!(!module(query).contains("\"unsupported\""), "{query}");
+    }
+    // The subsearch does not say what the search around it is.
+    let after = module("index=a | search [ search index=c d | table y ] TERM(b.c)");
+    assert!(after.contains("\"unsupported\""), "{after}");
 }
 
 /// The last node of a search's module.
