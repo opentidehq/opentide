@@ -802,6 +802,10 @@ class Run:
             return options[0]
         return options[-1] if self.pick_by == "last" else self.random.choice(options)
 
+    def one_of(self, values: list, like: Any) -> Any:
+        """The engine's pick among the values that are the same key as this one, such as `0` and `0.0`."""
+        return self.choose([v for v in values if key(v) == key(like)])
+
     def option(self, value: Any, default: Any = None) -> Any:
         """An option or limit without its wrapping: a set value, or the candidate chosen."""
         if value is None:
@@ -1549,7 +1553,7 @@ class Run:
         if kind == "any":
             return self.choose(values)
         if kind in ("min", "max"):
-            return (min if kind == "min" else max)(values, key=key)
+            return self.one_of(values, (min if kind == "min" else max)(values, key=key))
         clock, mixed = type(values[0]) if isinstance(values[0], (Time, Duration)) else None, sort_of(values) is MISSING
         if kind == "sum":
             return total(values)
@@ -1560,7 +1564,7 @@ class Run:
             values.sort(key=key)
             part = Fraction(agg["p"]) / 100
             if self.option(agg["method"]) == "nearest":
-                return values[max(0, math.ceil(part * len(values)) - 1)]
+                return self.one_of(values, values[max(0, math.ceil(part * len(values)) - 1)])
             low = math.floor(at := part * (len(values) - 1))
             below, above = Fraction(values[low]), Fraction(values[min(low + 1, len(values) - 1)])
             between = below + (above - below) * (at - low)
