@@ -653,6 +653,7 @@ fn an_eql_part_no_module_says_is_a_box() {
         "not ((a == 1 and b == 2) == true)".to_owned(),
         format!("{either} and (a == 1 or n == 4)"),
         format!("1 < 2 and {either}"),
+        format!("1.50 == 1.5 and {either}"),
         format!("{either} and true"),
         format!("{either} and ?z != 1"),
         format!("{either} and not ?z == 1"),
