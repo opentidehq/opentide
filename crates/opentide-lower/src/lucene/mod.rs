@@ -2342,7 +2342,9 @@ impl Lower<'_, '_> {
                 self.is_read(field, Ty::Time, read)
             }
             Kept::Whole(ty) => {
-                if matches!(ty, Ty::Unknown) && is_left_to_index(text) {
+                if matches!(ty, Ty::Unknown) && is_left_to_index(text)
+                    || matches!(ty, Ty::Int | Ty::Long) && matches!(cut(text), Cutting::End(_))
+                {
                     return self.asked(":", field, text);
                 }
                 let read = reads(text, quoted, *ty);
@@ -3951,9 +3953,6 @@ fn reads(text: &str, quoted: bool, ty: Ty) -> Read {
         Ty::Int | Ty::Long => {
             if is_past(text) || number(text).is_none() {
                 return None;
-            }
-            if matches!(cut(text), Cutting::End) {
-                return index_reads(text);
             }
             plainly_read(text, quoted, ty)
         }

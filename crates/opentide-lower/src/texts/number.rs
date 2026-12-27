@@ -461,7 +461,7 @@ fn first_digits(all: &[char], at: usize, count: usize) -> u64 {
 pub(crate) enum Cutting {
     Nearest,
     Whole(i64),
-    End,
+    End(i64),
 }
 
 /// How a field of whole numbers reads a text that is a number with a fraction or an
@@ -471,7 +471,7 @@ pub(crate) enum Cutting {
         cut_in(text@) == match r {
             Cutting::Nearest => Cut::Nearest,
             Cutting::Whole(n) => Cut::Whole(n as int),
-            Cutting::End => Cut::End,
+            Cutting::End(n) => Cut::End(n as int),
         },
 )]
 #[expect(
@@ -496,7 +496,7 @@ pub(crate) fn cut(text: &str) -> Cutting {
     };
     proof! { assert(n == cut_digits(text@)); }
     if (n == i64::MIN || n == i64::MAX) && whole(text).is_none() {
-        return Cutting::End;
+        return Cutting::End(n);
     }
     // The double has no fraction, so the whole number below it is the double.
     let below = floor(&Read::Real(bits));
@@ -762,9 +762,9 @@ pub ghost enum Cut {
     /// As another whole number: the nearest double has no fraction and is not what the
     /// digits write.
     Whole(int),
-    /// It is at an end of 64 bits, where the index looks at the fraction for a value and
-    /// not for a range.
-    End,
+    /// As this one, an end of 64 bits, which the digits and zeros do not write: a range
+    /// cuts the fraction there, and `:` looks at it.
+    End(int),
 }
 
 /// How such a field reads a text. Elasticsearch looks at the nearest double for a
@@ -777,7 +777,7 @@ pub closed spec fn cut_in(text: Text) -> Cut {
         ) as int) == 0 => {
             let n = cut_digits(text);
             if whole_in(text) is None && (n == i64::MIN || n == i64::MAX) {
-                Cut::End
+                Cut::End(n)
             } else if scaled(bits) == n * two_to(1074) {
                 Cut::Nearest
             } else {
@@ -1503,6 +1503,7 @@ mod tests {
     #[test]
     fn how_a_whole_number_field_cuts() {
         use Cutting::{End, Nearest, Whole};
+        let (least, most) = (i64::MIN, i64::MAX);
         let cases = [
             // The nearest double has no fraction and is not what the digits write.
             ("9007199254740993e0", Whole(9_007_199_254_740_993)),
@@ -1534,10 +1535,10 @@ mod tests {
             ("9223372036854775806.5", Whole(i64::MAX - 1)),
             ("-9223372036854775807.0", Whole(-i64::MAX)),
             // At an end of 64 bits, and not written as that number and zeros.
-            ("9223372036854775807.5", End),
-            ("9223372036854775807e0", End),
-            ("-9223372036854775808.5", End),
-            ("-92233720368547758080e-1", End),
+            ("9223372036854775807.5", End(most)),
+            ("9223372036854775807e0", End(most)),
+            ("-9223372036854775808.5", End(least)),
+            ("-92233720368547758080e-1", End(least)),
             // The double has a fraction, or is what the digits write.
             ("4.5", Nearest),
             (".5", Nearest),

@@ -595,8 +595,10 @@ pub open spec fn equals(
         Kept::Stamp => is_read(q, v, Ty::Time, stamped(text)),
         // "A network that the index refuses" is a box where the field may be of any
         // type, as in Kibana's language; so is a number that a `long` field may not
-        // read as its nearest double.
-        Kept::Whole(ty) if ty is Unknown && left_to_index(text) => boxed(q, ":"@, v, text),
+        // read as its nearest double. At an end of 64 bits `:` looks at a fraction,
+        // which a range cuts.
+        Kept::Whole(ty) if ty is Unknown && left_to_index(text) || (ty is Int || ty is Long)
+            && cut_in(text) is End => boxed(q, ":"@, v, text),
         Kept::Whole(ty) => is_read(q, v, ty, read(text, quoted, ty)),
         Kept::Rounded | Kept::Other => if quoted {
             phrased(q, v, text, near)
@@ -656,9 +658,6 @@ pub open spec fn read(text: Text, quoted: bool, ty: Ty) -> Reads {
         // `integer` or `short`, which take more texts than `long` does.
         Ty::Int | Ty::Long => if past_all(text) || number_in(text) is None {
             None
-        } else if cut_in(text) is End {
-            // `:` and a range do not cut it alike there.
-            index_reads(text)
         } else {
             plainly_read(text, quoted, ty)
         },

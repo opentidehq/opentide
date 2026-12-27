@@ -315,11 +315,8 @@ pub open spec fn ranges(
             ) => asked,
             // "One past the numbers of its type fails the search", and a `float`
             // "keeps 24 bits" of one of more than six digits.
-            // At an end of 64 bits a range cuts a fraction that `:` does not: the index is
-            // asked.
-            Mapped::Value(ty, _) => if (ty is Int || ty is Long) && (past_all(text) || cut_in(
-                text,
-            ) is End) || ty is Double && digits_in(text) > 6 {
+            Mapped::Value(ty, _) => if (ty is Int || ty is Long) && past_all(text) || ty is Double
+                && digits_in(text) > 6 {
                 asked
             } else {
                 ordered(q, name, v, ty, order, text, value.quoted)
@@ -416,7 +413,7 @@ pub open spec fn literal_of(text: Text, quoted: bool, ty: Ty) -> Written {
             // A fraction or an exponent that the nearest double does not show is cut by
             // the digits.
             Ty::Int | Ty::Long => match cut_in(text) {
-                Cut::Whole(n) => Some(n),
+                Cut::Whole(n) | Cut::End(n) => Some(n),
                 _ => whole_in(text),
             },
             _ => None,
@@ -859,7 +856,7 @@ pub open spec fn same(q: Asked, name: Text, v: Value, kind: Mapped, value: Liter
             // No whole number is.
             false
         } else if (ty is Int || ty is Long) && cut_in(text) is End {
-            // `:` and a range do not cut it alike there.
+            // A range cuts the fraction there, `:` looks at it: the index is asked.
             asked(q, v, value)
         } else if constant(name, kind) && text.contains('*') {
             // "A `constant_keyword` field takes a `*` as a wildcard", also between

@@ -1887,8 +1887,7 @@ impl Lower<'_, '_> {
                     && words
                     && (!ascii(text)
                         || matches!(order, Order::Gt | Order::Ge) && is_wildcard(&field.name))
-                    || matches!(ty, Ty::Int | Ty::Long)
-                        && (is_past(text) || matches!(cut(text), Cutting::End))
+                    || matches!(ty, Ty::Int | Ty::Long) && is_past(text)
                     || matches!(ty, Ty::Double) && many_digits(text)
                 {
                     self.bound(field, order, value)
@@ -2387,7 +2386,7 @@ impl Lower<'_, '_> {
                     }
                     return r;
                 }
-                if matches!(ty, Ty::Int | Ty::Long) && matches!(cut(text), Cutting::End) {
+                if matches!(ty, Ty::Int | Ty::Long) && matches!(cut(text), Cutting::End(_)) {
                     return self.asked(field, value);
                 }
                 // A `constant_keyword` field takes a `*` as a wildcard, also between
@@ -2616,7 +2615,7 @@ pub(crate) fn literal(text: &str, quoted: bool, ty: Ty) -> (Literal, Vec<Reading
     let number = match ty {
         Ty::Time | Ty::Unknown => milliseconds(text),
         Ty::Int | Ty::Long => match cut(text) {
-            Cutting::Whole(n) => Some(n),
+            Cutting::Whole(n) | Cutting::End(n) => Some(n),
             _ => whole(text),
         },
         _ => None,
