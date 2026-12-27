@@ -19,7 +19,8 @@ use vstd::layout::{layout_of_primitives, layout_of_slices, size_of, spec_size_of
 
 #[cfg(verus_keep_ghost)]
 use super::super::correlated::{
-    self, alias_from, are_fields, counts_values, entry_from, fields_of, inner, near, resolved, under,
+    self, alias_from, are_fields, counts_values, entry_from, fields_of, inner, near, resolved,
+    under,
 };
 use super::super::names::Names;
 use super::super::unknown;

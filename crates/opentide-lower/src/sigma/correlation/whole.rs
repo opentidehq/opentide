@@ -13,21 +13,20 @@ use vstd::prelude::*;
 
 use super::super::correlated::{
     Hit, Rules, are_read, as_a_number, as_key, counted_for, counts, counts_values, fields_of,
-    give_the_same,
-    has_same, holds_at,
-    is_first_part, is_grouped, is_part, looks_near, meets_all, numbers, once, one_value, read_for,
-    same_hits, some_of, under,
+    give_the_same, has_same, holds_at, is_first_part, is_grouped, is_part, looks_near, meets_all,
+    numbers, once, one_value, read_for, same_hits, some_of, under,
 };
 use super::super::detection::{lemma_union_of, together};
 use super::says::{
-    Cut, all_give_columns, all_happened, all_lined_up, all_prepared, are_cut, are_plans, are_tables,
-    by_column, can_compare, correlates, cut_hits, cut_rows, gives_columns, gives_firsts,
-    gives_numbers, gives_occurrences, gives_what_passes, happened, have_the_same, has_all_numbers, has_columns,
-    has_firsts, has_found, has_numbers, has_once, has_table, has_the_numbers, has_what_passes, held,
-    hit_of, hits_of, is_counted, is_counted_in, is_cut, is_first_row, is_found, is_found_in,
-    is_made, is_near_each_other, is_numbered, is_own, is_time, keeps, keeps_first, nth_column,
-    one_stops, passes, prepared, prepares, prepares_as, read_column, reading, readings, reads_once,
-    rows_of, same_but_made, same_fields, same_rows_of, same_under, seen, value_column,
+    Cut, all_give_columns, all_happened, all_lined_up, all_prepared, are_cut, are_plans,
+    are_tables, by_column, can_compare, correlates, cut_hits, cut_rows, gives_columns,
+    gives_firsts, gives_numbers, gives_occurrences, gives_what_passes, happened, has_all_numbers,
+    has_columns, has_firsts, has_found, has_numbers, has_once, has_table, has_the_numbers,
+    has_what_passes, have_the_same, held, hit_of, hits_of, is_counted, is_counted_in, is_cut,
+    is_first_row, is_found, is_found_in, is_made, is_near_each_other, is_numbered, is_own, is_time,
+    keeps, keeps_first, nth_column, one_stops, passes, prepared, prepares, prepares_as,
+    read_column, reading, readings, reads_once, rows_of, same_but_made, same_fields, same_rows_of,
+    same_under, seen, value_column,
 };
 use super::sequence::rows::{lemma_at, lemma_find, off};
 use super::windows::totals::{lemma_as_a_number, lemma_key_text};
@@ -374,14 +373,7 @@ proof fn lemma_cuts(
     ) by {
         assert(prepares(e, rules, of, n, from[n], to[n]));
         let cut = choose|cut: Cut| #[trigger]
-            is_cut(e, rules, of, n, from[n], cut) && prepares_as(
-                e,
-                rules,
-                of,
-                from[n],
-                to[n],
-                cut,
-            );
+            is_cut(e, rules, of, n, from[n], cut) && prepares_as(e, rules, of, from[n], to[n], cut);
         assert(has_cut(e, rules, of, from, to, n, cut));
     }
     let (a, h) = (cut_rows(from, cuts), cut_hits(cuts));
@@ -858,12 +850,8 @@ proof fn lemma_kept_twice(
     ) by {
         assert(b.contains(b[k]));
     }
-    assert forall|j: int| #[trigger] kept.contains(j) <==> 0 <= j < rows.len() && is_kept(
-        e,
-        of,
-        rows[j].row,
-        names,
-    ) by {
+    assert forall|j: int| #[trigger]
+        kept.contains(j) <==> 0 <= j < rows.len() && is_kept(e, of, rows[j].row, names) by {
         if kept.contains(j) {
             let k = choose|k: int| 0 <= k < kept.len() && kept[k] == j;
             assert(a.contains(a[b[k]]));
@@ -992,12 +980,7 @@ proof fn lemma_count_other(
         hits.len() == b.len(),
         0 <= i < hits.len(),
         forall|j: int|
-            0 <= j < with.len() && #[trigger] which[j] == i ==> !is_kept(
-                e,
-                of,
-                with[j].row,
-                names,
-            ),
+            0 <= j < with.len() && #[trigger] which[j] == i ==> !is_kept(e, of, with[j].row, names),
         counts_values(of) ==> forall|j: int|
             0 <= j < with.len() ==> (is_first_row(of, (#[trigger] with[j]).row) <==> is_first_part(
                 of,
@@ -1017,14 +1000,8 @@ proof fn lemma_count_other(
         assert(!passes(e, of, with[j].row, names));
     } else {
         let order = lemma_some_order(e, rules, of, hits, i, hits.len());
-        assert forall|j: int| #[trigger] order.contains(j) <==> counted_for(
-            e,
-            rules,
-            of,
-            hits,
-            i,
-            j,
-        ) by {}
+        assert forall|j: int| #[trigger]
+            order.contains(j) <==> counted_for(e, rules, of, hits, i, j) by {}
         assert(read_for(e, rules, of, hits, i, order));
     }
 }
@@ -1198,8 +1175,10 @@ proof fn lemma_count_rows(
         assert(out[k] == with[j]);
         assert(which.contains(i));
         assert(a[i].behind == b[i].behind);
-        assert forall|name: Text| !is_own(name) implies #[trigger] seen(a[i].row, name)
-            == seen(out[k].row, name) by {
+        assert forall|name: Text| !is_own(name) implies #[trigger] seen(a[i].row, name) == seen(
+            out[k].row,
+            name,
+        ) by {
             lemma_own(name);
             assert(seen(a[i].row, name) == seen(b[i].row, name));
             assert(seen(b[i].row, name) == seen(with[j].row, name));
@@ -1602,13 +1581,7 @@ proof fn lemma_some_together(
         }
     }
     assert forall|k: int| 0 <= k < left.len() implies {
-        &&& prepared(
-            e,
-            rules,
-            of,
-            #[trigger] some_of(h, left)[k],
-            rows_of(b, left)[k].row,
-        )
+        &&& prepared(e, rules, of, #[trigger] some_of(h, left)[k], rows_of(b, left)[k].row)
         &&& is_time(of, some_of(h, left)[k].first)
         &&& is_time(of, some_of(h, left)[k].last)
     } by {

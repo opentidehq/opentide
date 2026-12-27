@@ -31,8 +31,8 @@ use super::book::{
     is_of, is_path, names, reads_all, rules_of, stand_for, stands_for,
 };
 use super::correlated::{
-    Hit, Rules, are_read, counted_for, has_meaning, inner, is_part, looks_near, occurs, once, same_hits,
-    some_of, span, when,
+    Hit, Rules, are_read, counted_for, has_meaning, inner, is_part, looks_near, occurs, once,
+    same_hits, some_of, span, when,
 };
 use super::correlation::says::{
     Cut, all_happened, are_cut, are_tables, correlates, cut_hits, cut_rows, happened, has_found,
@@ -292,13 +292,7 @@ proof fn lemma_sound_hits(
         assert(by =~= by.drop_last().push(by[n]));
         rows.drop_last().lemma_flatten_push(rows[n]);
         by.drop_last().lemma_flatten_push(by[n]);
-        lemma_sound_add(
-            rows.drop_last().flatten(),
-            by.drop_last().flatten(),
-            rows[n],
-            by[n],
-            s,
-        );
+        lemma_sound_add(rows.drop_last().flatten(), by.drop_last().flatten(), rows[n], by[n], s);
     }
 }
 

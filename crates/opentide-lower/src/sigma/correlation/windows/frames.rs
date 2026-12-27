@@ -12,8 +12,9 @@ use opentide_sigma::rule::{Correlation, Word};
 use vstd::prelude::*;
 
 use super::super::super::correlated::{
-    Hit, Rules, as_a_number, as_counted, as_key, choice, counted_for, fields_of, group_of, holds_both_ends,
-    is_grouped, near, numbers, on_a_grid, percent, read_for, span, under, value_below, when,
+    Hit, Rules, as_a_number, as_counted, as_key, choice, counted_for, fields_of, group_of,
+    holds_both_ends, is_grouped, near, numbers, on_a_grid, percent, read_for, span, under,
+    value_below, when,
 };
 use super::super::are_once;
 use super::super::says::{
@@ -23,9 +24,10 @@ use super::super::says::{
 use super::can_count;
 use super::rows::{Count, How, Says, count_name, distinct_plan, fixed_name, plan_of, read_of};
 use super::totals::{
-    counted_value, fresh, kept, lemma_a_number, lemma_aggregated, lemma_counted_text, lemma_key_text,
-    lemma_as_a_number, lemma_first_of, lemma_fresh_names, lemma_in_order_over, lemma_kept_field,
-    lemma_kept_own, lemma_names_once, lemma_seen_kept, lemma_seen_new, plain_number, reads_as,
+    counted_value, fresh, kept, lemma_a_number, lemma_aggregated, lemma_as_a_number,
+    lemma_counted_text, lemma_first_of, lemma_fresh_names, lemma_in_order_over, lemma_kept_field,
+    lemma_kept_own, lemma_key_text, lemma_names_once, lemma_seen_kept, lemma_seen_new,
+    plain_number, reads_as,
 };
 use crate::told::windowed::{
     Windowed, frame_of, frames, has_key, made_of, ones, row_with, values_of, windowed_row, windows,
@@ -489,13 +491,7 @@ pub(in super::super) proof fn lemma_bin(row: Record, tc: Text, t: int, s: int)
 }
 
 /// A time behind the keys compares with them, and makes no key miss a part.
-proof fn lemma_pushed_time(
-    vi: Seq<Value>,
-    vj: Seq<Value>,
-    x: Value,
-    y: Value,
-    missing: MissingKey,
-)
+proof fn lemma_pushed_time(vi: Seq<Value>, vj: Seq<Value>, x: Value, y: Value, missing: MissingKey)
     requires
         x is Time,
         y is Time,
@@ -2371,13 +2367,8 @@ proof fn lemma_marked_times(
     ) == as_key(e, rules, of, of.group_by@[g], hits[i]) by {
         let field = of.group_by@[g].text@;
         lemma_marked_key(e, tc, before, row, field);
-        assert(seen(before, by_column(field)) == as_key(
-            e,
-            rules,
-            of,
-            of.group_by@[g],
-            hits[i],
-        )) by {
+        assert(seen(before, by_column(field)) == as_key(e, rules, of, of.group_by@[g], hits[i]))
+            by {
             reveal(all_prepared);
             let h = hits[i];
         }

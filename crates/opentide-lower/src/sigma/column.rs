@@ -57,7 +57,8 @@ verus! {
 
 /// A function of one value that is asked of each value of a list.
 pub(super) open spec fn reads_one(f: means::Function) -> bool {
-    f is Replace || f is DatePart || f is Lower || (f matches means::Function::Cast { to, .. } && !(to is List))
+    f is Replace || f is DatePart || f is Lower || (f matches means::Function::Cast { to, .. } && !(
+    to is List))
 }
 
 /// What a function gives for one value beside its other arguments.
@@ -211,7 +212,11 @@ proof fn lemma_reads_each(
 }
 
 /// The JSON of a call that reads each value of a list.
-pub(super) open spec fn each_json(name: Text, args: formal::Json, more: Seq<(Text, formal::Json)>) -> formal::Json {
+pub(super) open spec fn each_json(
+    name: Text,
+    args: formal::Json,
+    more: Seq<(Text, formal::Json)>,
+) -> formal::Json {
     formal::Json::Object(
         seq![
             ("call"@, formal::Json::Str(name)),

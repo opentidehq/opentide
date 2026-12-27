@@ -35,11 +35,11 @@ use super::super::super::correlated::{
     read_as_number, resolved, under, when,
 };
 use super::super::are_once;
-use super::super::split::rows::several_read;
 use super::super::says::{
     by_column, gives_columns, happened, has_columns, hit_of, is_named, is_own, nests, prepared,
     prepares, same_fields, seen, time_column, value_column,
 };
+use super::super::split::rows::several_read;
 use crate::form::Unknown;
 use crate::form::{Op, Predicate, Term, Value as _};
 use crate::made::nodes::{is_node, lemma_map_says};
@@ -66,7 +66,11 @@ verus! {
 
 // ---- what the columns are to read ----
 /// Whether a term, however the definition reads it, reads this of a row.
-pub(in super::super) open spec fn reads_term(w: World, of: Term, says: spec_fn(Record) -> Means) -> bool {
+pub(in super::super) open spec fn reads_term(
+    w: World,
+    of: Term,
+    says: spec_fn(Record) -> Means,
+) -> bool {
     forall|x: means::Term| #[trigger] says_term(of.formal(), x) ==> reads_row(w, x, says)
 }
 
@@ -317,7 +321,11 @@ pub(in super::super) proof fn lemma_fields(
 
 // ---- what a term reads ----
 /// A term that has a value at each place reads it.
-pub(in super::super) proof fn lemma_rows_read(w: World, x: means::Term, says: spec_fn(Record) -> Means)
+pub(in super::super) proof fn lemma_rows_read(
+    w: World,
+    x: means::Term,
+    says: spec_fn(Record) -> Means,
+)
     requires
         forall|at: Scope| #[trigger] term(w, x, at) == Ok::<Means, Stop>(says(at.row)),
     ensures
@@ -555,7 +563,9 @@ pub(in super::super) proof fn lemma_read_call(
 }
 
 /// The options of a conversion.
-pub(in super::super) open spec fn cast_options(to: Kind, how: Fraction) -> Seq<(Text, formal::Json)> {
+pub(in super::super) open spec fn cast_options(to: Kind, how: Fraction) -> Seq<
+    (Text, formal::Json),
+> {
     if how is Missing {
         seq![("to"@, to.formal()), ("fraction"@, formal::Json::Str("missing"@))]
     } else {
@@ -1147,7 +1157,9 @@ pub(in super::super) proof fn lemma_alike(
 }
 
 /// A value as a text in small letters.
-pub(in super::super) open spec fn lowered_read(says: spec_fn(Record) -> Means) -> spec_fn(Record) -> Means {
+pub(in super::super) open spec fn lowered_read(says: spec_fn(Record) -> Means) -> spec_fn(
+    Record,
+) -> Means {
     |row: Record| lowered(converted(says(row), Kind::Str, Fraction::Cut))
 }
 
@@ -1202,7 +1214,11 @@ pub(in super::super) proof fn lemma_lower(
 }
 
 /// What `lower` gives of a text or of nothing.
-pub(in super::super) proof fn lemma_lower_value(e: Env, v: Means, inner: spec_fn(int, Means) -> Fate<Means>)
+pub(in super::super) proof fn lemma_lower_value(
+    e: Env,
+    v: Means,
+    inner: spec_fn(int, Means) -> Fate<Means>,
+)
     requires
         v is Str || v is Missing,
     ensures
@@ -1503,8 +1519,10 @@ pub(in super::super) proof fn lemma_set_row(
     let made = row_with(names, says, row);
     assert(made == over(row, cols));
     lemma_over_ordered(row, cols);
-    assert forall|k: int| 0 <= k < names.len() implies holds(made, #[trigger] names[k])
-        && value_at(made, names[k]) == says[k](row) by {
+    assert forall|k: int| 0 <= k < names.len() implies holds(made, #[trigger] names[k]) && value_at(
+        made,
+        names[k],
+    ) == says[k](row) by {
         let name = names[k];
         assert forall|i: int| k < i < cols.len() implies (#[trigger] cols[i]).0 != cols[k].0 by {
             assert(names[k] != names[i]);

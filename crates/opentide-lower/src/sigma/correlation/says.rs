@@ -1,5 +1,5 @@
 //! What each part of the lowering of a correlation says of the rows that a plan has, in the words
-//! of `correlated`: which hit a row is, what the columns named `sigma::…` have, and what the plan
+//! of `correlated`: which hit a row is, what the columns named `sigma:…` have, and what the plan
 //! of a whole correlation finds.
 //!
 //! The rows of the rules come as tables, one for each entry of `rules`. Each table is read as its
@@ -26,8 +26,8 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use super::super::correlated::{
     Hit, Rules, are_parts, are_read, as_a_number, as_counted, as_key, counted_for, counts,
-    counts_values, fields_of, finds_near, inner, is_grouped, looks_near, meets_all, near, numbers, on_a_grid, once, one_event, one_value,
-    read_for, same_hits, some_of, span, under, when,
+    counts_values, fields_of, finds_near, inner, is_grouped, looks_near, meets_all, near, numbers,
+    on_a_grid, once, one_event, one_value, read_for, same_hits, some_of, span, under, when,
 };
 #[cfg(verus_keep_ghost)]
 use crate::form::{Plan, Value as _};
@@ -51,7 +51,8 @@ pub open spec fn value_column(field: Text) -> Text {
     "sigma::value::"@ + field
 }
 
-/// The column with the number of an element of a counted value. A window sets none that starts so.
+/// The column with the number of an element of a counted value. A window may set any column named
+/// `sigma::…`. This one has a single colon there, so it is still the same after the window.
 pub open spec fn nth_column(field: Text) -> Text {
     "sigma:nth::"@ + field
 }
@@ -182,10 +183,8 @@ pub open spec fn prepared(e: Env, rules: Rules, of: Correlation, hit: Hit, row: 
             as_a_number(e, under(rules, of, fields_of(of)[i], hit))
         }
     &&& counts_values(of) ==> forall|i: int|
-        0 <= i < fields_of(of).len() ==> seen(
-            row,
-            nth_column((#[trigger] fields_of(of)[i]).text@),
-        ) == Value::Int((hit.counted)(fields_of(of)[i].text@))
+        0 <= i < fields_of(of).len() ==> seen(row, nth_column((#[trigger] fields_of(of)[i]).text@))
+            == Value::Int((hit.counted)(fields_of(of)[i].text@))
     &&& near(kind) ==> seen(row, "sigma::rule"@) == Value::Int(hit.rule)
     &&& seen(row, "$id"@) == hit.id
     &&& seen(row, time_column(rules, of)) == when(e, hit)
@@ -573,14 +572,12 @@ pub open spec fn gives_what_passes(
     forall|w: World, at: Scope| has_what_passes(of, w, q, #[trigger] table(w, p, at), names)
 }
 
-// ---- the rows of the first element: `split.rs` ----
+// ---- the rows of the first element: `firsts` in `meets.rs` ----
 /// Whether a row is one of the first element of each counted value.
 pub open spec fn is_first_row(of: Correlation, row: Record) -> bool {
     forall|i: int|
-        0 <= i < fields_of(of).len() ==> seen(
-            row,
-            nth_column((#[trigger] fields_of(of)[i]).text@),
-        ) == Value::Int(0)
+        0 <= i < fields_of(of).len() ==> seen(row, nth_column((#[trigger] fields_of(of)[i]).text@))
+            == Value::Int(0)
 }
 
 /// Whether the columns that number the elements have numbers.
@@ -602,12 +599,7 @@ pub open spec fn keeps_first(of: Correlation, rows: Table, out: Table, kept: Seq
 }
 
 /// Whether a table has the rows of `q` that are.
-pub open spec fn has_firsts(
-    of: Correlation,
-    w: World,
-    q: means::Plan,
-    made: Fate<Table>,
-) -> bool {
+pub open spec fn has_firsts(of: Correlation, w: World, q: means::Plan, made: Fate<Table>) -> bool {
     exists|below: Scope|
         match #[trigger] table(w, q, below) {
             Err(stop) => made == Err::<Table, Stop>(stop),

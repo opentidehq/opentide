@@ -93,7 +93,8 @@ proof fn lemma_parts_apart(of: Correlation, keys: Seq<&Word>, fields: Seq<&Word>
     letters!["sigma:" "sigma::by::" "sigma::value::" "sigma:nth::"];
     let parts = parts_of(keys, fields, as_value);
     let k = keys.len() as int;
-    assert forall|i: int, name: Text| 0 <= i < parts.len() && #[trigger] sets(parts[i], name) implies {
+    assert forall|i: int, name: Text|
+        0 <= i < parts.len() && #[trigger] sets(parts[i], name) implies {
         &&& is_own(name)
         &&& i < k ==> name == by_column(keys[i].text@) && name[6] == ':' && name[7] == 'b'
         &&& i >= k ==> name == value_column(fields[i - k].text@) && name[6] == ':' && name[7] == 'v'
@@ -225,14 +226,12 @@ spec fn key_pick(keys: Seq<&Word>, pick: Seq<int>) -> spec_fn(Text) -> int {
 }
 
 /// And which of a counted value.
-spec fn value_pick(
-    keys: Seq<&Word>,
-    fields: Seq<&Word>,
-    as_value: bool,
-    pick: Seq<int>,
-) -> spec_fn(Text) -> int {
+spec fn value_pick(keys: Seq<&Word>, fields: Seq<&Word>, as_value: bool, pick: Seq<int>) -> spec_fn(
+    Text,
+) -> int {
     |name: Text|
-        if as_value && exists|k: int| 0 <= k < fields.len() && (#[trigger] fields[k]).text@ == name {
+        if as_value && exists|k: int|
+            0 <= k < fields.len() && (#[trigger] fields[k]).text@ == name {
             pick[keys.len() + choose|k: int|
                 0 <= k < fields.len() && (#[trigger] fields[k]).text@ == name]
         } else {
@@ -302,8 +301,7 @@ proof fn lemma_kept_word(once: Seq<&Word>, of: Seq<Word>, i: int) -> (j: int)
         0 <= j < once.len(),
         once[j].text@ == of[i].text@,
 {
-    choose|j: int|
-        0 <= j < once.len() && (#[trigger] once[j]).text@ == (#[trigger] of[i]).text@
+    choose|j: int| 0 <= j < once.len() && (#[trigger] once[j]).text@ == (#[trigger] of[i]).text@
 }
 
 /// The element that a split takes at a place is the one of the key.
@@ -515,10 +513,11 @@ proof fn lemma_split_other(
             let parts = parts_of(keys, fields, counts_values(of));
             &&& in_order(made)
             &&& same_fields(t.row, made)
-            &&& (forall|m: int| 0 <= m < parts.len() ==> !sets(#[trigger] parts[m], name)) ==> holds(
-                made,
+            &&& (forall|m: int| 0 <= m < parts.len() ==> !sets(#[trigger] parts[m], name))
+                ==> holds(made, name) == holds(set, name) && value_at(made, name) == value_at(
+                set,
                 name,
-            ) == holds(set, name) && value_at(made, name) == value_at(set, name)
+            )
         }),
 {
     let parts = parts_of(keys, fields, counts_values(of));
@@ -563,10 +562,8 @@ proof fn lemma_split_key(
         ),
         0 <= i < of.group_by@.len(),
     ensures
-        seen(
-            made_row(e, rules, of, keys, fields, n, t, pick),
-            by_column(of.group_by@[i].text@),
-        ) == as_key(
+        seen(made_row(e, rules, of, keys, fields, n, t, pick), by_column(of.group_by@[i].text@))
+            == as_key(
             e,
             rules,
             of,
@@ -660,10 +657,8 @@ proof fn lemma_split_number(
         !counts_values(of),
         0 <= i < fields_of(of).len(),
     ensures
-        seen(
-            made_row(e, rules, of, keys, fields, n, t, pick),
-            value_column(fields_of(of)[i].text@),
-        ) == as_a_number(
+        seen(made_row(e, rules, of, keys, fields, n, t, pick), value_column(fields_of(of)[i].text@))
+            == as_a_number(
             e,
             under(rules, of, fields_of(of)[i], picked_hit(rules, of, keys, fields, n, t, pick)),
         ),
@@ -888,10 +883,8 @@ proof fn lemma_split_prepared(
         }
     }
     assert(counts_values(of) ==> forall|i: int|
-        0 <= i < fields_of(of).len() ==> seen(
-            made,
-            nth_column((#[trigger] fields_of(of)[i]).text@),
-        ) == Means::Int((picked.counted)(fields_of(of)[i].text@))) by {
+        0 <= i < fields_of(of).len() ==> seen(made, nth_column((#[trigger] fields_of(of)[i]).text@))
+            == Means::Int((picked.counted)(fields_of(of)[i].text@))) by {
         if counts_values(of) {
             assert forall|i: int| 0 <= i < fields_of(of).len() implies seen(
                 made,
@@ -949,10 +942,7 @@ proof fn lemma_picked_keys(
     ensures
         forall|i: int|
             0 <= i < of.group_by@.len() ==> is_place(
-                elements(
-                    e,
-                    under(rules, of, #[trigger] of.group_by@[i], hit_of(rules, of, n, t)),
-                ),
+                elements(e, under(rules, of, #[trigger] of.group_by@[i], hit_of(rules, of, n, t))),
                 key_pick(keys, pick)(of.group_by@[i].text@),
             ),
 {
@@ -997,10 +987,7 @@ proof fn lemma_picked_values(
     ensures
         forall|i: int|
             0 <= i < fields_of(of).len() ==> is_place(
-                elements(
-                    e,
-                    under(rules, of, #[trigger] fields_of(of)[i], hit_of(rules, of, n, t)),
-                ),
+                elements(e, under(rules, of, #[trigger] fields_of(of)[i], hit_of(rules, of, n, t))),
                 value_pick(keys, fields, true, pick)(fields_of(of)[i].text@),
             ),
 {
@@ -1483,7 +1470,8 @@ pub(in super::super) proof fn lemma_given(
 {
     let parts = parts_of(keys, fields, counts_values(of));
     assert forall|p: means::Plan| #[trigger] says_plan(made, p) implies exists|q: means::Plan|
-     #[trigger] says_plan(from, q) && gives_columns(rules, of, n, q, p) by {
+     #[trigger]
+        says_plan(from, q) && gives_columns(rules, of, n, q, p) by {
         let m = choose|m: means::Plan| #[trigger] says_plan(mid, m) && splits(m, p, parts);
         let q = lemma_set_plan(rules, of, keys, fields, n, from, mid, set, m);
         assert forall|w: World, at: Scope|
@@ -1501,7 +1489,8 @@ pub(in super::super) proof fn lemma_given(
                 let out = table(w, p, at)->Ok_0;
                 let split = choose|split: Split| #[trigger]
                     is_split(parts, rows.map_values(set_one), out, split);
-                if forall|i: int| 0 <= i < rows.len() ==> happened(rules, of, n, #[trigger] rows[i]) {
+                if forall|i: int|
+                    0 <= i < rows.len() ==> happened(rules, of, n, #[trigger] rows[i]) {
                     lemma_prepares(w.env, rules, of, keys, fields, n, rows, out, split);
                 }
             }

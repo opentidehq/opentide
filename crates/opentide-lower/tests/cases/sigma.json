@@ -8898,9 +8898,53 @@
     "time": "2026-01-01T00:00:00Z",
     "fields": {
      "f": "a",
+     "User": "u"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:01Z",
+    "fields": {
+     "f": "a",
      "User": [
       "u",
       "u"
+     ]
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "sigma:time_frame": 0,
+    "sigma:key_lists": 0,
+    "sigma:missing_key": 0
+   }
+  },
+  "ids": [
+   "b"
+  ]
+ },
+ {
+  "name": "two keys with several values put an event in the group of each pair",
+  "query": "title: c\ncorrelation:\n  type: event_count\n  rules:\n    - p\n  group-by:\n    - User\n    - Host\n  timespan: 1m\n  condition:\n    gte: 2\n---\ntitle: p\nname: p\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: a\n  condition: s\n",
+  "covers": [
+   "correlation type::event_count"
+  ],
+  "says": "hand",
+  "source": "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-correlation-rules-specification.md",
+  "events": [
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:00Z",
+    "fields": {
+     "f": "a",
+     "User": [
+      "x",
+      "y"
+     ],
+     "Host": [
+      "1",
+      "2"
      ]
     }
    },
@@ -8909,13 +8953,139 @@
     "time": "2026-01-01T00:00:01Z",
     "fields": {
      "f": "a",
-     "User": "u"
+     "User": "y",
+     "Host": "2"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:02Z",
+    "fields": {
+     "f": "a",
+     "User": "x",
+     "Host": "3"
     }
    }
   ],
   "environment": {
    "open": {
     "sigma:time_frame": 0,
+    "sigma:key_lists": 0,
+    "sigma:missing_key": 0
+   }
+  },
+  "ids": [
+   "b"
+  ]
+ },
+ {
+  "name": "temporal_ordered finds rules that share one of several values of a key",
+  "query": "title: c\ncorrelation:\n  type: temporal_ordered\n  rules:\n    - p\n    - q\n  group-by:\n    - User\n  timespan: 1m\n---\ntitle: p\nname: p\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: a\n  condition: s\n---\ntitle: q\nname: q\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: b\n  condition: s\n",
+  "covers": [
+   "correlation type::temporal_ordered"
+  ],
+  "says": "hand",
+  "source": "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-correlation-rules-specification.md#ordered-temporal-proximity-temporal_ordered",
+  "events": [
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:00Z",
+    "fields": {
+     "f": "a",
+     "User": [
+      "u",
+      "v"
+     ]
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:01Z",
+    "fields": {
+     "f": "b",
+     "User": [
+      "v",
+      "w"
+     ]
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "sigma:time_frame": 0,
+    "sigma:key_lists": 0,
+    "sigma:missing_key": 0,
+    "sigma:occurrences": 0
+   }
+  },
+  "rows": [
+   {
+    "1.f": "a",
+    "1.User": [
+     "u",
+     "v"
+    ],
+    "1.sigma::by::User": "v",
+    "1.sigma::rule": 0,
+    "2.f": "b",
+    "2.User": [
+     "v",
+     "w"
+    ],
+    "2.sigma::by::User": "v",
+    "2.sigma::rule": 1,
+    "first": "2026-01-01T00:00:00Z",
+    "last": "2026-01-01T00:00:01Z"
+   }
+  ]
+ },
+ {
+  "name": "value_sum counts an event once in the group of each value of its key",
+  "query": "title: c\ncorrelation:\n  type: value_sum\n  rules:\n    - p\n    - q\n  group-by:\n    - User\n  timespan: 1m\n  condition:\n    gt: 1000\n    field: n\n---\ntitle: p\nname: p\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: a\n  condition: s\n---\ntitle: q\nname: q\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    v: x\n  condition: s\n",
+  "covers": [
+   "correlation type::value_sum"
+  ],
+  "says": "hand",
+  "source": "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-correlation-rules-specification.md#value-sum-value_sum",
+  "events": [
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:00Z",
+    "fields": {
+     "f": "a",
+     "v": "x",
+     "User": [
+      "u",
+      "w"
+     ],
+     "n": 600
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:01Z",
+    "fields": {
+     "f": "a",
+     "v": "y",
+     "User": "w",
+     "n": 500
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:02Z",
+    "fields": {
+     "f": "a",
+     "v": "y",
+     "User": "z",
+     "n": 500
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "sigma:time_frame": 0,
+    "sigma:repeated_event": 1,
     "sigma:key_lists": 0,
     "sigma:missing_key": 0
    }

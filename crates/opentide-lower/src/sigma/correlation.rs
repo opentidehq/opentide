@@ -1,8 +1,9 @@
 //! A correlation, as a count over a time frame or as a sequence.
 //!
-//! Each rule that it names gives rows. A `map` over them sets the columns a node here reads, all
-//! named `sigma::…` so that none is a field of an event: the keys, the counted values, the rule's
-//! number and, over another correlation, the time.
+//! Each rule that it names gives rows. A `map` over them sets the columns a node here reads: the
+//! keys, the counted values, the rule's number and, over another correlation, the time. An `expand`
+//! for each key and each counted value then gives a row for each element of a list. All these
+//! columns have names that start with `sigma:`, so that none is a field of an event.
 //!
 //! What a correlation means is `correlated`; what each part here says of the rows is `says`, and
 //! that the whole finds what the correlation means is proved in [`plan`].
@@ -25,7 +26,8 @@ use vstd::prelude::*;
 use super::book::{correlation_at, deep, is_of};
 #[cfg(verus_keep_ghost)]
 use super::correlated::{
-    asks_in_order, counts_values, fields_of, has_meaning, is_unsure, looks_near, seconds, span, wants_all,
+    asks_in_order, counts_values, fields_of, has_meaning, is_unsure, looks_near, seconds, span,
+    wants_all,
 };
 use super::detection::joined;
 use super::names::Names;
@@ -363,9 +365,10 @@ proof fn lemma_plan_near(
 {
     assert forall|p: means::Plan| #[trigger] says_plan(r.formal(), p) implies exists|
         qs: Seq<means::Plan>,
-    | #[trigger] says::are_plans(given, qs) && says::correlates(said, of, inner, qs, p) by {
-        let ps = choose|ps: Seq<means::Plan>| #[trigger] says::are_plans(all, ps)
-            && says::gives_occurrences(said, of, inner, ps, p);
+    | #[trigger]
+        says::are_plans(given, qs) && says::correlates(said, of, inner, qs, p) by {
+        let ps = choose|ps: Seq<means::Plan>| #[trigger]
+            says::are_plans(all, ps) && says::gives_occurrences(said, of, inner, ps, p);
         let qs = lemma_below(said, of, given, all, ps);
         lemma_near(said, of, inner, qs, ps, p);
     }
@@ -389,7 +392,8 @@ proof fn lemma_plan_counting(
         !looks_near(of),
         all.len() > 0,
         says::all_give_columns(said, of, given, all),
-        forall|p: means::Plan| #[trigger] says_plan(joint.formal(), p) ==> super::detection::together(p, all),
+        forall|p: means::Plan| #[trigger]
+            says_plan(joint.formal(), p) ==> super::detection::together(p, all),
         forall|p: means::Plan| #[trigger]
             says_plan(input.formal(), p) ==> exists|q: means::Plan| #[trigger]
                 says_plan(joint.formal(), q) && says::reads_once(said, of, q, p),
@@ -410,19 +414,20 @@ proof fn lemma_plan_counting(
 {
     assert forall|p: means::Plan| #[trigger] says_plan(r.formal(), p) implies exists|
         qs: Seq<means::Plan>,
-    | #[trigger] says::are_plans(given, qs) && says::correlates(said, of, inner, qs, p) by {
+    | #[trigger]
+        says::are_plans(given, qs) && says::correlates(said, of, inner, qs, p) by {
         let passed = if counts_values(of) {
-            choose|one: means::Plan| #[trigger] says_plan(passing.formal(), one)
-                && says::gives_firsts(of, one, p)
+            choose|one: means::Plan| #[trigger]
+                says_plan(passing.formal(), one) && says::gives_firsts(of, one, p)
         } else {
             p
         };
-        let q = choose|q: means::Plan| #[trigger] says_plan(with.formal(), q)
-            && says::gives_what_passes(of, q, passed, names);
-        let read = choose|one: means::Plan| #[trigger] says_plan(input.formal(), one)
-            && says::gives_numbers(said, of, inner, one, q, names);
-        let all_rows = choose|one: means::Plan| #[trigger] says_plan(joint.formal(), one)
-            && says::reads_once(said, of, one, read);
+        let q = choose|q: means::Plan| #[trigger]
+            says_plan(with.formal(), q) && says::gives_what_passes(of, q, passed, names);
+        let read = choose|one: means::Plan| #[trigger]
+            says_plan(input.formal(), one) && says::gives_numbers(said, of, inner, one, q, names);
+        let all_rows = choose|one: means::Plan| #[trigger]
+            says_plan(joint.formal(), one) && says::reads_once(said, of, one, read);
         let qs = lemma_counting(said, of, inner, given, all, all_rows, read, q, passed, p, names);
     }
 }

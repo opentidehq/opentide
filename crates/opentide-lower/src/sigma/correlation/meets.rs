@@ -4,8 +4,8 @@ use std::cmp::Ordering;
 use opentide_core::ByteSpan;
 use opentide_mir::{Value as Number, stand};
 #[cfg(verus_keep_ghost)]
-use opentide_sigma::rule::Correlation;
-use opentide_sigma::rule::{Scalar, Threshold, Word};
+use opentide_sigma::rule::{Correlation, Word};
+use opentide_sigma::rule::{Scalar, Threshold};
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]

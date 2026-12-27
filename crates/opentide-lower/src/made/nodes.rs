@@ -399,7 +399,10 @@ pub proof fn lemma_two_names(of: Seq<(String, String)>)
 {
     let written = each_two(of)->List_0;
     if let Some(read) = form::two_names(each_two(of)) {
-        assert forall|i: int| 0 <= i < of.len() implies #[trigger] read[i] == (of[i].0@, of[i].1@) by {
+        assert forall|i: int| 0 <= i < of.len() implies #[trigger] read[i] == (
+            of[i].0@,
+            of[i].1@,
+        ) by {
             assert(written[i] == two(of[i]));
         }
         assert(read =~= of.map_values(|n: (String, String)| (n.0@, n.1@)));

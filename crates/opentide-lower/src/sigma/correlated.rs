@@ -323,8 +323,8 @@ pub open spec fn same_part(of: Correlation, a: Hit, b: Hit) -> bool {
             of.group_by@[i].text@,
         )
     &&& counts_values(of) ==> forall|i: int|
-        0 <= i < fields_of(of).len() ==> (a.counted)((#[trigger] fields_of(of)[i]).text@)
-            == (b.counted)(fields_of(of)[i].text@)
+        0 <= i < fields_of(of).len() ==> (a.counted)((#[trigger] fields_of(of)[i]).text@) == (
+        b.counted)(fields_of(of)[i].text@)
 }
 
 /// Whether one of some parts, each of the hit at its place in `from`, is this part of the hit `i`.
@@ -603,8 +603,7 @@ pub open spec fn numbers(
         let how = choice(e, "value_fields"@, 3);
         if fields.len() == 1 || how == 2 {
             fields.map_values(
-                |name: Word|
-                    how_many(hits, order, |hit: Hit| as_counted(e, rules, of, name, hit)),
+                |name: Word| how_many(hits, order, |hit: Hit| as_counted(e, rules, of, name, hit)),
             )
         } else {
             seq![how_many(hits, order, |hit: Hit| combined(e, rules, of, fields, how == 1, hit))]

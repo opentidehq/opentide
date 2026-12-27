@@ -710,8 +710,13 @@ pub proof fn lemma_key_text(e: Env, rules: Rules, of: Correlation, name: Word, h
 /// And as a value that is counted.
 pub proof fn lemma_counted_text(e: Env, rules: Rules, of: Correlation, name: Word, hit: Hit)
     ensures
-        as_counted(e, rules, of, name, hit) is Str || as_counted(e, rules, of, name, hit)
-            is Missing,
+        as_counted(e, rules, of, name, hit) is Str || as_counted(
+            e,
+            rules,
+            of,
+            name,
+            hit,
+        ) is Missing,
         one(as_counted(e, rules, of, name, hit)) == as_counted(e, rules, of, name, hit),
 {
     lemma_element_text(e, under(rules, of, name, hit), (hit.counted)(name.text@));

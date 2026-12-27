@@ -39,8 +39,8 @@ use crate::made::{
     Reads as _, call_json, each as each_term, lemma_absent, lemma_read_term, lemma_there,
     lemma_under, says_function, says_plan, says_term, term_opens, terms_say,
 };
-use crate::told::windowed::{lemma_reads_row, reads_row, row_with, values_of};
 use crate::told::lemma_each;
+use crate::told::windowed::{lemma_reads_row, reads_row, row_with, values_of};
 use crate::words::{Case, Kind};
 
 /// The names of keys, letter by letter.
@@ -87,8 +87,11 @@ pub(in super::super) open spec fn spread(v: Means) -> Seq<Means> {
 pub(in super::super) proof fn lemma_spread(e: Env, v: Means)
     ensures
         spread(several(e, v)) == elements(e, v),
-        forall|k: int| 0 <= k < elements(e, v).len() ==> one(#[trigger] elements(e, v)[k])
-            == elements(e, v)[k],
+        forall|k: int|
+            0 <= k < elements(e, v).len() ==> one(#[trigger] elements(e, v)[k]) == elements(
+                e,
+                v,
+            )[k],
 {
     let x = alike(e, v);
     reveal_with_fuel(Seq::filter, 3);
@@ -652,10 +655,7 @@ pub(in super::super) proof fn lemma_several(
             seq![
                 ("call"@, formal::Json::Str("lower"@)),
                 ("args"@, formal::Json::List(seq![texts.1])),
-            ] + seq![
-                ("lists"@, formal::Json::Str("each"@)),
-                ("case"@, Case::Ascii.formal()),
-            ],
+            ] + seq![("lists"@, formal::Json::Str("each"@)), ("case"@, Case::Ascii.formal())],
         ),
         made.0.len() == 1,
         forall|y: means::Term| #[trigger]
@@ -671,12 +671,7 @@ pub(in super::super) proof fn lemma_several(
                 call_json("list_distinct"@, each_term(made.0)),
                 f,
             )),
-        x matches means::Term::Open(o) && term_opens(
-            o,
-            whys.1,
-            made.1.formal(),
-            made.2.formal(),
-        ),
+        x matches means::Term::Open(o) && term_opens(o, whys.1, made.1.formal(), made.2.formal()),
         forall|y: means::Term| #[trigger] says_term(of, y) ==> reads_row(w, y, says),
         forall|y: means::Term| #[trigger]
             says_term(made.2.formal(), y) ==> reads_row(w, y, alike_read(w.env, says)),
@@ -742,16 +737,7 @@ pub(in super::super) proof fn lemma_several(
         lemma_distinct(w, a, y->Call_0, each_term(made.0), read, split);
     }
     let alone = alike_read(e, says);
-    lemma_open_reads(
-        w,
-        whys.1,
-        "key_lists"@,
-        made.1.formal(),
-        made.2.formal(),
-        split,
-        alone,
-        x,
-    );
+    lemma_open_reads(w, whys.1, "key_lists"@, made.1.formal(), made.2.formal(), split, alone, x);
     let out = picked(e, "key_lists"@, split, alone);
     assert forall|row: Record| #[trigger] out(row) == several_read(e, says)(row) by {
         let v = says(row);
@@ -847,7 +833,15 @@ pub(in super::super) proof fn lemma_node(
     lemma_under(members, "node"@, 0);
     lemma_under(members, "input"@, 1);
     lemma_under(members, "columns"@, 2);
-    lemma_under(members, "index"@, if n == 1 { 3 } else { -1 });
+    lemma_under(
+        members,
+        "index"@,
+        if n == 1 {
+            3
+        } else {
+            -1
+        },
+    );
     lemma_under(members, "missing"@, 3 + n);
     lemma_under(members, "empty"@, 4 + n);
     lemma_under(members, "maps"@, 5 + n);
@@ -1026,8 +1020,7 @@ pub(in super::super) open spec fn is_split(
 
 /// Whether one of the rows is of that row with those elements.
 pub(in super::super) open spec fn has_pick(split: Split, i: int, pick: Seq<int>) -> bool {
-    exists|j: int|
-        0 <= j < split.at.len() && split.from[j] == i && #[trigger] split.at[j] == pick
+    exists|j: int| 0 <= j < split.at.len() && split.from[j] == i && #[trigger] split.at[j] == pick
 }
 
 /// No split leaves the rows as they are.
@@ -1037,7 +1030,10 @@ proof fn lemma_no_split(a: Table)
             Seq::empty(),
             a,
             a,
-            Split { from: Seq::new(a.len(), |j: int| j), at: Seq::new(a.len(), |j: int| Seq::empty()) },
+            Split {
+                from: Seq::new(a.len(), |j: int| j),
+                at: Seq::new(a.len(), |j: int| Seq::empty()),
+            },
         ),
 {
     let split = Split {
@@ -1069,13 +1065,8 @@ spec fn opened(part: Part) -> spec_fn(Tuple) -> Table {
 
 /// One split more.
 #[verifier::spinoff_prover]
-proof fn lemma_split_more(
-    parts: Seq<Part>,
-    part: Part,
-    a: Table,
-    b: Table,
-    split: Split,
-) -> (more: Split)
+proof fn lemma_split_more(parts: Seq<Part>, part: Part, a: Table, b: Table, split: Split) -> (more:
+    Split)
     requires
         is_split(parts, a, b, split),
     ensures
@@ -1289,7 +1280,8 @@ pub(in super::super) proof fn lemma_unsplit(from: formal::Json)
         split_from(from, from, Seq::empty()),
 {
     assert forall|p: means::Plan| #[trigger] says_plan(from, p) implies exists|q: means::Plan|
-     #[trigger] says_plan(from, q) && splits(q, p, Seq::empty()) by {
+     #[trigger]
+        says_plan(from, q) && splits(q, p, Seq::empty()) by {
         assert(says_plan(from, p) && splits(p, p, Seq::empty()));
     }
 }
@@ -1311,7 +1303,8 @@ pub(in super::super) proof fn lemma_split_from(
     let all = parts.push(part);
     assert(all.drop_last() =~= parts);
     assert forall|p: means::Plan| #[trigger] says_plan(made, p) implies exists|q: means::Plan|
-     #[trigger] says_plan(from, q) && splits(q, p, all) by {
+     #[trigger]
+        says_plan(from, q) && splits(q, p, all) by {
         let m = choose|m: means::Plan| #[trigger] says_plan(mid, m) && splits_one(m, p, part);
         let q = choose|q: means::Plan| #[trigger] says_plan(from, q) && splits(q, m, parts);
         assert(says_plan(from, q) && splits(q, p, all));
@@ -1351,8 +1344,7 @@ pub(in super::super) proof fn lemma_own_set(row: Record, name: Text, v: Means)
     ensures
         in_order(with(row, name, v)),
         same_fields(row, with(row, name, v)),
-        forall|c: Text| #[trigger]
-            holds(with(row, name, v), c) == (c == name || holds(row, c)),
+        forall|c: Text| #[trigger] holds(with(row, name, v), c) == (c == name || holds(row, c)),
         forall|c: Text| #[trigger]
             value_at(with(row, name, v), c) == if c == name {
                 v
@@ -1366,12 +1358,15 @@ pub(in super::super) proof fn lemma_own_set(row: Record, name: Text, v: Means)
     assert(cols =~= seq![(name, v)]);
     lemma_over_one(row, name, v);
     assert(row_with(seq![name], says, row) == with(row, name, v));
-    assert forall|c: Text| #[trigger] holds(with(row, name, v), c) == (c == name || holds(row, c))
-        && value_at(with(row, name, v), c) == if c == name {
-        v
-    } else {
-        value_at(row, c)
-    } by {
+    assert forall|c: Text| #[trigger]
+        holds(with(row, name, v), c) == (c == name || holds(row, c)) && value_at(
+            with(row, name, v),
+            c,
+        ) == if c == name {
+            v
+        } else {
+            value_at(row, c)
+        } by {
         lemma_over(row, cols, c);
         opentide_semantics::kept_columns::lemma_listed(cols, c);
         assert(cols[0] == (name, v));
@@ -1380,11 +1375,12 @@ pub(in super::super) proof fn lemma_own_set(row: Record, name: Text, v: Means)
             assert(holds(cols, c));
         }
     }
-    assert forall|c: Text| #[trigger] value_at(with(row, name, v), c) == if c == name {
-        v
-    } else {
-        value_at(row, c)
-    } by {
+    assert forall|c: Text| #[trigger]
+        value_at(with(row, name, v), c) == if c == name {
+            v
+        } else {
+            value_at(row, c)
+        } by {
         assert(holds(with(row, name, v), c) == (c == name || holds(row, c)));
     }
 }
@@ -1415,8 +1411,10 @@ proof fn lemma_apart_less(parts: Seq<Part>)
             && #[trigger] sets(less[j], name) implies i == j by {
         assert(sets(parts[i], name) && sets(parts[j], name));
     }
-    assert forall|k: int, name: Text|
-        0 <= k < n && #[trigger] sets(parts[k], name) implies !sets(parts.last(), name) by {
+    assert forall|k: int, name: Text| 0 <= k < n && #[trigger] sets(parts[k], name) implies !sets(
+        parts.last(),
+        name,
+    ) by {
         if sets(parts.last(), name) {
             assert(sets(parts[n], name));
         }
@@ -1508,8 +1506,11 @@ proof fn lemma_split_kept(parts: Seq<Part>, row: Record, pick: Seq<int>)
             assert(seen(row, c) == seen(mid, c));
         }
         assert forall|c: Text|
-            (forall|k: int| 0 <= k < parts.len() ==> !sets(#[trigger] parts[k], c)) implies
-        #[trigger] holds(made, c) == holds(row, c) && value_at(made, c) == value_at(row, c) by {
+            (forall|k: int|
+                0 <= k < parts.len() ==> !sets(#[trigger] parts[k], c)) implies #[trigger] holds(
+            made,
+            c,
+        ) == holds(row, c) && value_at(made, c) == value_at(row, c) by {
             assert(!sets(parts[n], c));
             assert forall|k: int| 0 <= k < less.len() implies !sets(#[trigger] less[k], c) by {
                 assert(less[k] == parts[k]);

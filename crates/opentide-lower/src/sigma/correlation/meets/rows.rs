@@ -907,15 +907,14 @@ pub(super) proof fn lemma_firsts(
                 let kept = kept_places(rows.len(), keep);
                 let out = kept.map_values(|i: int| rows[i]);
                 assert(table(w, p, at) == Ok::<Table, Stop>(out));
-                assert forall|i: int| #[trigger] kept.contains(i) <==> 0 <= i < rows.len()
-                    && is_first_row(of, rows[i].row) by {
+                assert forall|i: int| #[trigger]
+                    kept.contains(i) <==> 0 <= i < rows.len() && is_first_row(of, rows[i].row) by {
                     assert(kept.contains(i) <==> 0 <= i < rows.len() && keep(i));
                 }
                 assert(keeps_first(of, rows, out, kept));
                 let made = table(w, p, at);
                 assert(made matches Ok(got) && got == out);
-                assert(exists|some: Seq<int>| #[trigger]
-                    keeps_first(of, rows, made->Ok_0, some));
+                assert(exists|some: Seq<int>| #[trigger] keeps_first(of, rows, made->Ok_0, some));
             }
         }
         assert(table(w, q, below) == table(w, q, below));
