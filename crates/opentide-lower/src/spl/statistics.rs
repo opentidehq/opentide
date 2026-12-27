@@ -405,7 +405,7 @@ impl Lowering<'_> {
         let test = terms.and_then(|t| t.terms.as_ref());
         let test = test.map(|t| self.search_test(t, &events));
         let times = terms.map(|t| t.times.as_slice()).unwrap_or_default();
-        events.plan = self.window(events.plan, times);
+        events = self.window(events, times);
         if summaries {
             // What is summarised lags behind what is indexed, by nobody's rule.
             let args = vec![crate::form::Argument::Row];

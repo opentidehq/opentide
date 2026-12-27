@@ -201,8 +201,8 @@ impl Lowering<'_> {
         self.loose = !first;
         let test = search.terms.as_ref().map(|t| self.search_test(t, &table));
         let test = test.unwrap_or_else(|| Predicate::literal(Truth::True));
-        let plan = self.window(table.plan, &search.times).filter(test);
-        Table { plan, ..table }
+        self.window(table, &search.times)
+            .with(|plan| plan.filter(test))
     }
 
     // unproved(pending #5244)

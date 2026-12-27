@@ -1040,3 +1040,75 @@ index=main *b
 ## words: a tilde and a caret are part of a word
 index=main a~b^c
 {"alert":null,"context":["zone::UTC"],"language":"spl","mir":"1.0","plans":{"main":{"at":[0,16],"input":{"name":"events","node":"source"},"node":"filter","where":{"all":[{"as":"string","at":[0,10],"case":"ascii","missing":false,"op":"eq","test":{"field":"index"},"values":[{"const":"main"}],"written":"="},{"as":"string","at":[11,16],"case":"ascii","missing":false,"op":"word","part":"whole","test":{"field":"_raw"},"tokenizer":"spl::indexed","values":[{"const":"a~b^c"}]}],"at":[0,16]}}},"profile":"spl/1","tokenizers":{"spl::indexed":"(?i:%2520|%2526|%20|%21|%26|%28|%29|%2b|%2c|%3a|%3b|%3d|%5b|%5d|%7c|%0a)|[0-9A-Za-z^`~]+"}}
+
+## window: the older of two hours is read
+index=main earliest=-2h earliest=-1h
+{"alert":null,"context":["zone::UTC"],"language":"spl","mir":"1.0","plans":{"main":{"at":[0,36],"input":{"name":"events","node":"source","window":{"from":{"args":[{"run":"now"},{"const":"2h","type":"duration"}],"at":[11,23],"call":"subtract"},"to":{"run":"now"}}},"node":"filter","where":{"as":"string","at":[0,10],"case":"ascii","missing":false,"op":"eq","test":{"field":"index"},"values":[{"const":"main"}],"written":"="}}},"profile":"spl/1"}
+
+## window: -9m counts before -10h
+index=main earliest=-9m earliest=-10h
+{"alert":null,"context":["zone::UTC"],"language":"spl","mir":"1.0","plans":{"main":{"at":[0,37],"input":{"name":"events","node":"source","window":{"from":{"args":[{"run":"now"},{"const":"9m","type":"duration"}],"at":[11,23],"call":"subtract"},"to":{"run":"now"}}},"node":"filter","where":{"as":"string","at":[0,10],"case":"ascii","missing":false,"op":"eq","test":{"field":"index"},"values":[{"const":"main"}],"written":"="}}},"profile":"spl/1"}
+
+## window: now counts before -2h
+index=main latest=now latest=-2h
+{"alert":null,"context":["zone::UTC"],"language":"spl","mir":"1.0","plans":{"main":{"at":[0,32],"input":{"name":"events","node":"source","window":{"from":{"run":"start"},"to":{"at":[11,21],"run":"now"}}},"node":"filter","where":{"as":"string","at":[0,10],"case":"ascii","missing":false,"op":"eq","test":{"field":"index"},"values":[{"const":"main"}],"written":"="}}},"profile":"spl/1"}
+
+## window: a number without a unit is seconds
+index=main earliest=-600
+{"alert":null,"context":["zone::UTC"],"language":"spl","mir":"1.0","plans":{"main":{"at":[0,24],"input":{"name":"events","node":"source","window":{"from":{"args":[{"run":"now"},{"const":"10m","type":"duration"}],"at":[11,24],"call":"subtract"},"to":{"run":"now"}}},"node":"filter","where":{"as":"string","at":[0,10],"case":"ascii","missing":false,"op":"eq","test":{"field":"index"},"values":[{"const":"main"}],"written":"="}}},"profile":"spl/1"}
+
+## window: Earliest is a field
+index=main Earliest=-1h
+{"alert":null,"context":["zone::UTC"],"language":"spl","mir":"1.0","plans":{"main":{"at":[0,23],"input":{"name":"events","node":"source"},"node":"filter","where":{"all":[{"as":"string","at":[0,10],"case":"ascii","missing":false,"op":"eq","test":{"field":"index"},"values":[{"const":"main"}],"written":"="},{"as":"string","at":[11,23],"case":"ascii","missing":false,"op":"eq","test":{"field":"Earliest"},"values":[{"const":"-1h"}],"written":"="}],"at":[0,23]}}},"profile":"spl/1"}
+
+## window: hoursago sets the start
+index=main hoursago=2
+{"alert":null,"context":["zone::UTC"],"language":"spl","mir":"1.0","plans":{"main":{"at":[0,21],"input":{"name":"events","node":"source","window":{"from":{"args":[["hoursago",{"const":"2"}]],"box":"earliest","same_answer":"run","why":"unsupported"},"to":{"args":[["hoursago",{"const":"2"}]],"box":"latest","same_answer":"run","why":"unsupported"}}},"node":"filter","where":{"as":"string","at":[0,10],"case":"ascii","missing":false,"op":"eq","test":{"field":"index"},"values":[{"const":"main"}],"written":"="}}},"profile":"spl/1"}
+
+## window: != sets the window as = does
+index=main earliest!=-1h
+{"alert":null,"context":["zone::UTC"],"language":"spl","mir":"1.0","plans":{"main":{"at":[0,24],"input":{"name":"events","node":"source","window":{"from":{"args":[["earliest!=",{"const":"-1h"}]],"box":"earliest","same_answer":"run","why":"unsupported"},"to":{"args":[["earliest!=",{"const":"-1h"}]],"box":"latest","same_answer":"run","why":"unsupported"}}},"node":"filter","where":{"as":"string","at":[0,10],"case":"ascii","missing":false,"op":"eq","test":{"field":"index"},"values":[{"const":"main"}],"written":"="}}},"profile":"spl/1"}
+
+## window: a signed number is before now
+index=main latest=-3600
+{"alert":null,"context":["zone::UTC"],"language":"spl","mir":"1.0","plans":{"main":{"at":[0,23],"input":{"name":"events","node":"source","window":{"from":{"run":"start"},"to":{"args":[{"run":"now"},{"const":"1h","type":"duration"}],"at":[11,23],"call":"subtract"}}},"node":"filter","where":{"as":"string","at":[0,10],"case":"ascii","missing":false,"op":"eq","test":{"field":"index"},"values":[{"const":"main"}],"written":"="}}},"profile":"spl/1"}
+
+## window: a word of the window in quotes
+index=main "earliest"=-1h
+{"alert":null,"context":["zone::UTC"],"language":"spl","mir":"1.0","plans":{"main":{"at":[0,25],"input":{"name":"events","node":"source","window":{"from":{"args":[{"run":"now"},{"const":"1h","type":"duration"}],"at":[11,25],"call":"subtract"},"to":{"run":"now"}}},"node":"filter","where":{"as":"string","at":[0,10],"case":"ascii","missing":false,"op":"eq","test":{"field":"index"},"values":[{"const":"main"}],"written":"="}}},"profile":"spl/1"}
+
+## window: the terms hold beside an older word
+index=main hoursago=2 age=70
+{"alert":null,"context":["zone::UTC"],"language":"spl","mir":"1.0","plans":{"main":{"at":[0,28],"input":{"name":"events","node":"source","window":{"from":{"args":[["hoursago",{"const":"2"}]],"box":"earliest","same_answer":"run","why":"unsupported"},"to":{"args":[["hoursago",{"const":"2"}]],"box":"latest","same_answer":"run","why":"unsupported"}}},"node":"filter","where":{"all":[{"as":"string","at":[0,10],"case":"ascii","missing":false,"op":"eq","test":{"field":"index"},"values":[{"const":"main"}],"written":"="},{"as":"auto","at":[22,28],"case":"ascii","missing":false,"op":"eq","test":{"field":"age"},"values":[{"const":70}],"written":"="}],"at":[0,28]}}},"profile":"spl/1"}
+
+## window: a branch of OR has the window for itself
+index=main earliest=-1h OR age=300
+{"alert":null,"context":["zone::UTC"],"language":"spl","mir":"1.0","plans":{"main":{"at":[0,34],"input":{"name":"events","node":"source"},"node":"filter","where":{"all":[{"as":"string","at":[0,10],"case":"ascii","missing":false,"op":"eq","test":{"field":"index"},"values":[{"const":"main"}],"written":"="},{"any":[{"at":[11,23],"truth":{"args":[{"const":"earliest=-1h"},{"row":true}],"box":"search","why":"unsupported"}},{"as":"auto","at":[27,34],"case":"ascii","missing":false,"op":"eq","test":{"field":"age"},"values":[{"const":300}],"written":"="}],"at":[11,34]}],"at":[0,34]}}},"profile":"spl/1"}
+
+## window: a branch of OR, after it
+index=main age=300 OR earliest=-1h
+{"alert":null,"context":["zone::UTC"],"language":"spl","mir":"1.0","plans":{"main":{"at":[0,34],"input":{"name":"events","node":"source"},"node":"filter","where":{"all":[{"as":"string","at":[0,10],"case":"ascii","missing":false,"op":"eq","test":{"field":"index"},"values":[{"const":"main"}],"written":"="},{"any":[{"as":"auto","at":[11,18],"case":"ascii","missing":false,"op":"eq","test":{"field":"age"},"values":[{"const":300}],"written":"="},{"at":[22,34],"truth":{"args":[{"const":"earliest=-1h"},{"row":true}],"box":"search","why":"unsupported"}}],"at":[11,34]}],"at":[0,34]}}},"profile":"spl/1"}
+
+## window: IN sets it too
+index=main earliest IN (-2h) age=70
+{"alert":null,"context":["zone::UTC"],"language":"spl","mir":"1.0","plans":{"main":{"at":[0,35],"input":{"name":"events","node":"source","window":{"from":{"args":[["earliestIN",{"const":"(-2h)"}]],"box":"earliest","same_answer":"run","why":"unsupported"},"to":{"args":[["earliestIN",{"const":"(-2h)"}]],"box":"latest","same_answer":"run","why":"unsupported"}}},"node":"filter","where":{"all":[{"as":"string","at":[0,10],"case":"ascii","missing":false,"op":"eq","test":{"field":"index"},"values":[{"const":"main"}],"written":"="},{"as":"auto","at":[29,35],"case":"ascii","missing":false,"op":"eq","test":{"field":"age"},"values":[{"const":70}],"written":"="}],"at":[0,35]}}},"profile":"spl/1"}
+
+## window: when it happened and when it was indexed
+index=main earliest=-1h _index_earliest=-1h
+{"alert":null,"context":["zone::UTC"],"language":"spl","mir":"1.0","plans":{"main":{"at":[0,43],"input":{"input":{"name":"events","node":"source","window":{"from":{"args":[{"run":"now"},{"const":"1h","type":"duration"}],"at":[11,23],"call":"subtract"},"to":{"run":"now"}}},"node":"filter","where":{"all":[{"at":[24,43],"missing":false,"op":"ge","test":{"field":"$arrived"},"values":[{"args":[{"run":"now"},{"const":"1h","type":"duration"}],"at":[24,43],"call":"subtract"}]}]}},"node":"filter","where":{"as":"string","at":[0,10],"case":"ascii","missing":false,"op":"eq","test":{"field":"index"},"values":[{"const":"main"}],"written":"="}}},"profile":"spl/1"}
+
+## window: two starts of indexing both hold
+index=main _index_earliest=-30m _index_earliest=-10m
+{"alert":null,"context":["zone::UTC"],"language":"spl","mir":"1.0","plans":{"main":{"at":[0,52],"input":{"input":{"name":"events","node":"source"},"node":"filter","where":{"all":[{"at":[11,31],"missing":false,"op":"ge","test":{"field":"$arrived"},"values":[{"args":[{"run":"now"},{"const":"30m","type":"duration"}],"at":[11,31],"call":"subtract"}]},{"at":[32,52],"missing":false,"op":"ge","test":{"field":"$arrived"},"values":[{"args":[{"run":"now"},{"const":"10m","type":"duration"}],"at":[32,52],"call":"subtract"}]}]}},"node":"filter","where":{"as":"string","at":[0,10],"case":"ascii","missing":false,"op":"eq","test":{"field":"index"},"values":[{"const":"main"}],"written":"="}}},"profile":"spl/1"}
+
+## window: an end of indexing beside a start
+index=main _index_earliest=-1h _index_latest=-10m
+{"alert":null,"context":["zone::UTC"],"language":"spl","mir":"1.0","plans":{"main":{"at":[0,49],"input":{"input":{"name":"events","node":"source"},"node":"filter","where":{"all":[{"at":[11,30],"missing":false,"op":"ge","test":{"field":"$arrived"},"values":[{"args":[{"run":"now"},{"const":"1h","type":"duration"}],"at":[11,30],"call":"subtract"}]},{"at":[31,49],"missing":false,"op":"lt","test":{"field":"$arrived"},"values":[{"args":[{"run":"now"},{"const":"10m","type":"duration"}],"at":[31,49],"call":"subtract"}]}]}},"node":"filter","where":{"as":"string","at":[0,10],"case":"ascii","missing":false,"op":"eq","test":{"field":"index"},"values":[{"const":"main"}],"written":"="}}},"profile":"spl/1"}
+
+## window: a start of indexing alone
+index=main _index_earliest=-1h
+{"alert":null,"context":["zone::UTC"],"language":"spl","mir":"1.0","plans":{"main":{"at":[0,30],"input":{"clock":"arrived","name":"events","node":"source","window":{"from":{"args":[{"run":"now"},{"const":"1h","type":"duration"}],"at":[11,30],"call":"subtract"},"to":{"run":"now"}}},"node":"filter","where":{"as":"string","at":[0,10],"case":"ascii","missing":false,"op":"eq","test":{"field":"index"},"values":[{"const":"main"}],"written":"="}}},"profile":"spl/1"}
+
+## window: an end of indexing alone
+index=main _index_latest=-30m
+{"alert":null,"context":["zone::UTC"],"language":"spl","mir":"1.0","plans":{"main":{"at":[0,29],"input":{"clock":"arrived","name":"events","node":"source","window":{"from":{"run":"start"},"to":{"args":[{"run":"now"},{"const":"30m","type":"duration"}],"at":[11,29],"call":"subtract"}}},"node":"filter","where":{"as":"string","at":[0,10],"case":"ascii","missing":false,"op":"eq","test":{"field":"index"},"values":[{"const":"main"}],"written":"="}}},"profile":"spl/1"}

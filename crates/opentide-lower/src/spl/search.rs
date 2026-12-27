@@ -9,8 +9,8 @@ use super::read::quoted;
 use super::stages::MOST_OF_A_SUBSEARCH;
 use super::table::{Kind, Table, own, whole};
 use crate::form::{
-    Agg, Aggregate, Argument, Boxed, Choice, From as Who, Keys, Limit, Op, Order, Plan, Predicate,
-    Reach, Term, Why,
+    Agg, Aggregate, Argument, Boxed, Choice, From as Who, Keys, Limit, Op, Order, Predicate, Reach,
+    Term, Why,
 };
 use crate::words::{As, Case, Elements, OnEmpty, Truth, Wildcards, WordPart};
 
@@ -207,39 +207,95 @@ fn unequal(of: Term, value: &Value) -> Predicate {
     }
 }
 
+/// Whether a term of the window says from when events were indexed, or until when. `None` for
+/// another one.
+// unproved(pending #5244)
+fn arrival(of: &When) -> Option<bool> {
+    match of.word.as_str() {
+        "_index_earliest" => Some(true),
+        "_index_latest" => Some(false),
+        _ => None,
+    }
+}
+
 impl Lowering<'_> {
-    /// The source, with the window that `earliest=` and `latest=` set.
+    /// The events in the window that `earliest=` and `latest=` set.
     // unproved(pending #5244)
-    pub(super) fn window(&mut self, plan: Plan, times: &[When]) -> Plan {
-        let mut from = None;
-        let mut to = None;
-        let mut arrived = false;
-        for time in times {
-            let name = time.word.as_str();
-            arrived |= name.starts_with("_index");
-            let at = self.moment(&time.value).unwrap_or_else(|| {
-                let args = vec![Argument::Of(Term::text(&time.value))];
-                let mut of = Boxed::new(name, Why::Unsupported, args);
-                of.same_answer = Some(crate::words::Repeats::Run);
-                Term::boxed(of)
-            });
-            let at = at.at(time.at.span, &time.at.via);
-            if matches!(name, "latest" | "_index_latest" | "endtimeu") {
-                to = Some(at);
-            } else {
-                from = Some(at);
-            }
-        }
-        if from.is_none() && to.is_none() {
-            return plan;
-        }
-        let from = from.unwrap_or_else(|| Term::edge(true));
-        let plan = plan.window_of(Reach::Between(from, to.unwrap_or_else(Term::now)));
-        if arrived {
-            plan.clock(crate::words::Clock::Arrived)
+    pub(super) fn window(&mut self, table: Table, times: &[When]) -> Table {
+        let (indexed, times): (Vec<&When>, Vec<&When>) =
+            times.iter().partition(|t| t.word.starts_with("_index_"));
+        // Of several with one word, the value that is greatest as a text counts (measured).
+        let counts = |word: &str| {
+            let same = times.iter().filter(|t| t.word == word);
+            same.max_by(|a, b| a.value.cmp(&b.value)).copied()
+        };
+        let known = |t: &&When| matches!(t.word.as_str(), "earliest" | "latest");
+        let (from, to) = if times.iter().all(known) {
+            let mut end = |word| counts(word).map(|t| self.end(t));
+            (end("earliest"), end("latest"))
         } else {
-            plan
+            // What the others set, and what they leave of these two, only Splunk can say.
+            let end = |name| Some(Self::unsaid(name, &times));
+            (end("earliest"), end("latest"))
+        };
+        let between = |from: Option<Term>, to: Option<Term>| {
+            let from = from.unwrap_or_else(|| Term::edge(true));
+            Reach::Between(from, to.unwrap_or_else(Term::now))
+        };
+        if let [one] = indexed.as_slice()
+            && times.is_empty()
+            && let Some(starts) = arrival(one)
+        {
+            let at = Some(self.end(one));
+            let reach = if starts {
+                between(at, None)
+            } else {
+                between(None, at)
+            };
+            let by = crate::words::Clock::Arrived;
+            return table.with(|plan| plan.window_of(reach).clock(by));
         }
+        let table = if from.is_some() || to.is_some() {
+            table.with(|plan| plan.window_of(between(from, to)))
+        } else {
+            table
+        };
+        // Those of the time an event was indexed hold beside it, each of them (measured).
+        let mut all = Vec::new();
+        for one in indexed {
+            let test = match arrival(one) {
+                Some(starts) => {
+                    let op = if starts { Op::Ge } else { Op::Lt };
+                    is(table.read("_indextime"), op, self.end(one))
+                }
+                None => self.unread(&format!("{}{}", one.word, one.value), &one.at),
+            };
+            all.push(test.at(one.at.span, &one.at.via));
+        }
+        if all.is_empty() {
+            return table;
+        }
+        table.with(|plan| plan.filter(Predicate::all(all)))
+    }
+
+    /// The time that a term of the window gives.
+    // unproved(pending #5244)
+    fn end(&mut self, of: &When) -> Term {
+        let at = self.moment(&of.value);
+        let at = at.unwrap_or_else(|| Self::unsaid(&of.word, &[of]));
+        at.at(of.at.span, &of.at.via)
+    }
+
+    /// An end of the window that is Splunk's to say, by the terms that set it.
+    // unproved(pending #5244)
+    fn unsaid(name: &str, by: &[&When]) -> Term {
+        let written = |t: &&When| match t.word.as_str() {
+            word if word == name => Argument::Of(Term::text(&t.value)),
+            word => Argument::Named(word.to_owned(), Term::text(&t.value)),
+        };
+        let mut of = Boxed::new(name, Why::Unsupported, by.iter().map(written).collect());
+        of.same_answer = Some(crate::words::Repeats::Run);
+        Term::boxed(of)
     }
 
     /// A condition of `search`, at its place. What a search keeps is one.
@@ -455,7 +511,10 @@ impl Lowering<'_> {
     /// `field IN (a, b*)`.
     // unproved(pending #5237)
     fn among(&mut self, of: &Among, table: &Table) -> Predicate {
-        let field = of.field.as_deref();
+        let field = of
+            .field
+            .as_deref()
+            .filter(|name| !super::read::is_when(name));
         let (Some(field), Some(list)) = (
             field.and_then(|name| self.compared_field(name, table)),
             &of.values,
@@ -540,7 +599,7 @@ impl Lowering<'_> {
             .columns
             .names()
             .iter()
-            .any(|n| matches!(n.as_str(), "search" | "query"));
+            .any(|n| matches!(n.as_str(), "search" | "query") || super::read::is_when(n));
         if !inner.closed || text || names.is_empty() {
             // Its fields are the condition's, and the search does not say them.
             let mut unknown = Boxed::new(

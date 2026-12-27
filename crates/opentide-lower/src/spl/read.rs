@@ -1255,32 +1255,70 @@ fn is_or(k: K) -> bool {
     matches!(k, K::OR_KW | K::OR_LOWER_KW | K::XOR_KW)
 }
 
-/// The words of a search that say when, and are no condition.
-const WHEN: [&str; 6] = [
+/// The words of a search that say when, and are no field. In small letters only: `Earliest` is one.
+const WHEN: [&str; 25] = [
     "earliest",
     "latest",
     "_index_earliest",
     "_index_latest",
+    // The older ones.
+    "starttime",
+    "endtime",
+    "timeformat",
     "starttimeu",
     "endtimeu",
+    "daysago",
+    "hoursago",
+    "minutesago",
+    "monthsago",
+    "startdaysago",
+    "starthoursago",
+    "startminutesago",
+    "startmonthsago",
+    "enddaysago",
+    "endhoursago",
+    "endminutesago",
+    "endmonthsago",
+    "searchtimespandays",
+    "searchtimespanhours",
+    "searchtimespanminutes",
+    "searchtimespanmonths",
 ];
 
-// unproved(library): it walks the parser's tree
-fn when(of: &Node) -> Option<(String, String)> {
-    (of.kind() == K::FIELD_VALUE)
-        .then(|| text(of))
-        .and_then(|written| timed(&written))
+/// Whether a name of a search says when, and is no field.
+// unproved(pending #5244)
+pub(super) fn is_when(name: &str) -> bool {
+    WHEN.contains(&name)
 }
 
-/// `earliest=-1h`: the word and its value.
+/// `earliest=-1h`: the word and its value. A sign that is not `=`, and `IN`, set the window too.
+// unproved(library): it walks the parser's tree
+fn when(of: &Node) -> Option<(String, String)> {
+    if !matches!(of.kind(), K::FIELD_VALUE | K::IN_CLAUSE) {
+        return None;
+    }
+    let field = child(of, K::FIELD_REF)?;
+    let word = name(&field);
+    if !is_when(&word) {
+        return None;
+    }
+    let written = text(of);
+    let rest = written.get(text(&field).len()..)?.trim();
+    Some(match rest.strip_prefix('=') {
+        Some(value) => (word, timed(value)),
+        None => {
+            let end = rest.find(|c| !"!<>=IN".contains(c)).unwrap_or(rest.len());
+            let (sign, value) = rest.split_at(end);
+            (format!("{word}{sign}"), timed(value))
+        }
+    })
+}
+
+/// The value of a term that sets the window, without its quotes.
 // unproved(pending #5244)
-fn timed(written: &str) -> Option<(String, String)> {
-    let (name, value) = written.split_once('=')?;
-    let name = name.trim().to_lowercase();
+fn timed(value: &str) -> String {
     let value = value.trim();
-    let value = quoted(value).map_or(value, |(inside, _)| inside);
-    WHEN.contains(&name.as_str())
-        .then(|| (name, value.to_owned()))
+    quoted(value).map_or(value, |(inside, _)| inside).to_owned()
 }
 
 /// The terms of a search as a condition, `NOT` before `OR` before `AND`, and
@@ -1292,7 +1330,8 @@ fn search(of: &Node, generates: bool) -> (Option<Cond>, Vec<Node>) {
     let mut or: Vec<Cond> = Vec::new();
     let mut nots: Vec<usize> = Vec::new();
     let mut joined = false;
-    for item in of.children() {
+    let mut items = of.children().peekable();
+    while let Some(item) = items.next() {
         let start = usize::from(item.text_range().start());
         if item.kind() == K::SEARCH_BOOLEAN {
             match text(&item).as_str() {
@@ -1302,7 +1341,12 @@ fn search(of: &Node, generates: bool) -> (Option<Cond>, Vec<Node>) {
             }
             continue;
         }
-        if generates && nots.is_empty() && !joined && when(&item).is_some() {
+        // One of the branches of an `OR` is asked of the events of that branch alone.
+        let branch = joined
+            || items
+                .peek()
+                .is_some_and(|n| n.kind() == K::SEARCH_BOOLEAN && text(n) == "OR");
+        if generates && nots.is_empty() && !branch && when(&item).is_some() {
             times.push(item);
             continue;
         }
