@@ -528,31 +528,87 @@ pub open spec fn name_of(column: Text) -> Text {
 }
 
 /// Whether a column of a subsearch's row makes a term: it has a value, and its name
-/// does not begin with `_`, which the command `format` leaves out.
+/// does not begin with `_`, which the command `format` leaves out (page "Change the
+/// format of subsearch results"), `_index_earliest` too.
 pub open spec fn makes_term(c: (Text, Value)) -> bool {
+    // not measured: what an empty text in a row asks.
     !(c.0.len() > 0 && c.0[0] == '_') && there(c.1)
 }
 
-/// The term that a column makes: `name="value"`, one of them for a list. A column
-/// named `search` or `query` gives its value as words (page "About subsearches",
-/// `format` and `return`).
+/// Whether a column gives its value as search text, without its name: one named
+/// `search` or `query` (page "Change the format of subsearch results").
+pub open spec fn gives_text(name: Text) -> bool {
+    name == "search"@ || name == "query"@
+}
+
+/// A character of a plain word of a search.
+pub open spec fn plain_mark(c: char) -> bool {
+    ||| 'a' <= c && c <= 'z'
+    ||| 'A' <= c && c <= 'Z'
+    ||| '0' <= c && c <= '9'
+    ||| c == '_' || c == '.' || c == '-'
+}
+
+/// A text that is one plain word of a search, and no connective.
+pub open spec fn plain_word(t: Text) -> bool {
+    &&& t.len() > 0
+    &&& forall|i: int| 0 <= i < t.len() ==> plain_mark(#[trigger] t[i])
+    &&& t != "AND"@ && t != "OR"@ && t != "NOT"@
+}
+
+/// The word that such a column puts into the search, where it is one plain word.
+/// "For multivalue fields, when you use the search field name, the first value of the
+/// field is used" (the same page), which says nothing of the kind for `query`.
+pub open spec fn word_given(name: Text, v: Value) -> Option<Text> {
+    let all = listed(one(v));
+    if all.len() == 0 || (name != "search"@ && all.len() != 1) {
+        None
+    } else {
+        match text_of(all[0]) {
+            Some(t) => if plain_word(t) {
+                Some(t)
+            } else {
+                None
+            },
+            None => None,
+        }
+    }
+}
+
+/// The term that a column makes: `name="value"`, one of them for a list, or its plain
+/// word. A name that is no field, a word of the window, and search text that is more
+/// than a plain word are Splunk's to say.
 pub open spec fn column_holds(on: On, c: (Text, Value)) -> bool {
     let name = name_of(c.0);
-    some_value(
-        c.1,
-        |x: Value|
-            text_of(x) matches Some(t) && if name == "search"@ || name == "query"@ {
-                t.len() == 0 || in_event(on, t, Case::Ascii, false)
-            } else {
-                equals(on, name, t, true)
-            },
-    )
+    if gives_text(name) && word_given(name, c.1) is Some {
+        in_event(on, word_given(name, c.1)->0, Case::Ascii, false)
+    } else if gives_text(name) || window_word(name) || no_field(name) {
+        says_so(on.env, "search"@, seq![whole_row(on), Value::Str(name), c.1])
+    } else {
+        some_value(c.1, |x: Value| text_of(x) matches Some(t) && equals(on, name, t, true))
+    }
 }
 
 /// A row is all of its terms: none where it has no column.
 pub open spec fn row_holds(on: On, row: Record) -> bool {
     let of = visible(row).filter(|c: (Text, Value)| makes_term(c));
     of.len() > 0 && forall|i: int| 0 <= i < of.len() ==> column_holds(on, #[trigger] of[i])
+}
+
+/// Whether a column of a subsearch may set the window: its name is a word of the
+/// window, which `format` writes as `earliest="…"` (#5530), or it gives search text
+/// that is more than a plain word, which may hold such a word.
+pub open spec fn may_set_window(c: (Text, Value)) -> bool {
+    let name = name_of(c.0);
+    window_word(name) || (gives_text(name) && word_given(name, c.1) is None)
+}
+
+/// Whether one of a subsearch's first 10000 rows has such a column.
+pub open spec fn rows_set_window(rows: Seq<Record>) -> bool {
+    exists|i: int, j: int|
+        0 <= i < rows.len() && i < 10000 && 0 <= j < visible(rows[i]).len() && makes_term(
+            #[trigger] visible(rows[i])[j],
+        ) && may_set_window(visible(rows[i])[j])
 }
 
 /// The condition that a subsearch is: one of its rows. None where it gives no row.
@@ -996,8 +1052,23 @@ pub(in crate::spl) open spec fn has_time_word(of: plain::Asked) -> bool
     }
 }
 
+/// Whether a condition has a subsearch that may set the window.
+pub(in crate::spl) open spec fn has_time_column(on: On, of: plain::Asked) -> bool
+    decreases of,
+{
+    match of.asks {
+        plain::Asks::All(parts) => exists|i: int|
+            0 <= i < parts@.len() && has_time_column(on, #[trigger] parts@[i]),
+        plain::Asks::Any(parts) => exists|i: int|
+            0 <= i < parts@.len() && has_time_column(on, #[trigger] parts@[i]),
+        plain::Asks::Not(part) => has_time_column(on, *part),
+        plain::Asks::Rows(Some(p), _) => rows_set_window(results(on, p)),
+        _ => false,
+    }
+}
+
 /// Whether the window is not said here: a word that is not read, a value that is not,
-/// or such a word among the conditions. "A box has to stand for the whole window"
+/// such a word among the conditions, or a subsearch that may give one. "A box has to stand for the whole window"
 /// (#5530), and what it takes from the other terms no page says.
 pub(in crate::spl) open spec fn window_unsaid(on: On, of: plain::Search) -> bool {
     ||| exists|i: int|
@@ -1005,7 +1076,7 @@ pub(in crate::spl) open spec fn window_unsaid(on: On, of: plain::Search) -> bool
             let w = #[trigger] of.times@[i];
             !known_word(w.word@) || moment(on, w.value@) is None
         }
-    ||| of.terms matches Some(terms) && has_time_word(terms)
+    ||| of.terms matches Some(terms) && (has_time_word(terms) || has_time_column(on, terms))
 }
 
 /// What the whole command `search` asks of an event, where it reads the index: its
