@@ -237,10 +237,32 @@ pub open spec fn are_fields(rules: Rules, of: Correlation, names: Seq<Word>) -> 
     forall|i: int| 0 <= i < names.len() ==> is_field(rules, of, #[trigger] names[i])
 }
 
+/// What a hit has of a field. What another correlation found has the fields that it groups by.
+/// "Sigma does not say what a correlation that counts has for one that names it besides the fields
+/// it groups by: those of the event at which the count holds, or nothing" (`nested_fields`).
+pub open spec fn field_of_hit(
+    e: Env,
+    rules: Rules,
+    of: Correlation,
+    field: Text,
+    hit: Hit,
+) -> Value {
+    if (inner(rules, of, hit.rule) matches Some(inner) && !exists|i: int|
+        0 <= i < inner.group_by@.len() && (#[trigger] inner.group_by@[i]).text@ == field) && choice(
+        e,
+        "nested_fields"@,
+        2,
+    ) == 1 {
+        Value::Missing
+    } else {
+        (hit.fields)(field)
+    }
+}
+
 /// What a hit has under a name of the correlation.
-pub open spec fn under(rules: Rules, of: Correlation, name: Word, hit: Hit) -> Value {
+pub open spec fn under(e: Env, rules: Rules, of: Correlation, name: Word, hit: Hit) -> Value {
     match resolved(rules, of, name.text@, hit.rule) {
-        Some(field) => (hit.fields)(field),
+        Some(field) => field_of_hit(e, rules, of, field, hit),
         None => Value::Missing,
     }
 }
@@ -283,12 +305,12 @@ pub open spec fn element(of: Seq<Value>, place: int) -> Value {
 
 /// What a hit has as a key under a name of the correlation.
 pub open spec fn as_key(e: Env, rules: Rules, of: Correlation, name: Word, hit: Hit) -> Value {
-    element(elements(e, under(rules, of, name, hit)), (hit.key)(name.text@))
+    element(elements(e, under(e, rules, of, name, hit)), (hit.key)(name.text@))
 }
 
 /// What it has as a value that is counted.
 pub open spec fn as_counted(e: Env, rules: Rules, of: Correlation, name: Word, hit: Hit) -> Value {
-    element(elements(e, under(rules, of, name, hit)), (hit.counted)(name.text@))
+    element(elements(e, under(e, rules, of, name, hit)), (hit.counted)(name.text@))
 }
 
 /// Whether a type counts the different values of its fields.
@@ -306,12 +328,12 @@ pub open spec fn is_part(e: Env, rules: Rules, of: Correlation, whole: Hit, part
     &&& part == Hit { key: part.key, counted: part.counted, ..whole }
     &&& forall|i: int|
         0 <= i < of.group_by@.len() ==> is_place(
-            elements(e, under(rules, of, #[trigger] of.group_by@[i], whole)),
+            elements(e, under(e, rules, of, #[trigger] of.group_by@[i], whole)),
             (part.key)(of.group_by@[i].text@),
         )
     &&& counts_values(of) ==> forall|i: int|
         0 <= i < fields_of(of).len() ==> is_place(
-            elements(e, under(rules, of, #[trigger] fields_of(of)[i], whole)),
+            elements(e, under(e, rules, of, #[trigger] fields_of(of)[i], whole)),
             (part.counted)(fields_of(of)[i].text@),
         )
 }
@@ -581,7 +603,7 @@ pub open spec fn numbers(
     let values = values_in(
         hits,
         order,
-        |hit: Hit| as_a_number(e, under(rules, of, fields[0], hit)),
+        |hit: Hit| as_a_number(e, under(e, rules, of, fields[0], hit)),
     );
     let of_values = |v: Value|
         if values.len() == 0 {
@@ -730,8 +752,8 @@ pub open spec fn give_the_same(e: Env, rules: Rules, of: Correlation, a: Hit, b:
         )
     &&& forall|i: int|
         0 <= i < fields_of(of).len() ==> one_value(
-            as_a_number(e, under(rules, of, #[trigger] fields_of(of)[i], a)),
-            as_a_number(e, under(rules, of, fields_of(of)[i], b)),
+            as_a_number(e, under(e, rules, of, #[trigger] fields_of(of)[i], a)),
+            as_a_number(e, under(e, rules, of, fields_of(of)[i], b)),
         )
 }
 

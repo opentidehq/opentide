@@ -1490,14 +1490,14 @@ proof fn lemma_same_pair(
         x,
         y,
     ) == one_value(
-        as_a_number(e, under(rules, of, fields_of(of)[k], a)),
-        as_a_number(e, under(rules, of, fields_of(of)[k], b)),
+        as_a_number(e, under(e, rules, of, fields_of(of)[k], a)),
+        as_a_number(e, under(e, rules, of, fields_of(of)[k], b)),
     ) by {
-        lemma_as_a_number(e, under(rules, of, fields_of(of)[k], a));
-        lemma_as_a_number(e, under(rules, of, fields_of(of)[k], b));
+        lemma_as_a_number(e, under(e, rules, of, fields_of(of)[k], a));
+        lemma_as_a_number(e, under(e, rules, of, fields_of(of)[k], b));
         lemma_held(
-            as_a_number(e, under(rules, of, fields_of(of)[k], a)),
-            as_a_number(e, under(rules, of, fields_of(of)[k], b)),
+            as_a_number(e, under(e, rules, of, fields_of(of)[k], a)),
+            as_a_number(e, under(e, rules, of, fields_of(of)[k], b)),
         );
     }
 }
