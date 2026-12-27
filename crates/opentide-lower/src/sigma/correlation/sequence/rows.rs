@@ -28,8 +28,9 @@ use super::node::texts_of;
 use crate::form::{Duration, Value as _};
 use crate::made::Reads as _;
 use crate::told::sequences::{
-    Reading, entry, fit, has_row, in_turn, is_plain, lemma_end_time, lemma_occurrence_ends, lemma_occurrence_reads,
-    names_apart, occurrence, pair_at, pair_fits, reads_steps, rows_at, times_at, turn_at, values,
+    Reading, entry, fit, has_row, in_turn, is_plain, lemma_end_time, lemma_occurrence_ends,
+    lemma_occurrence_reads, names_apart, occurrence, pair_at, pair_fits, reads_steps, rows_at,
+    times_at, turn_at, values,
 };
 
 verus! {

@@ -319,9 +319,7 @@ pub open spec fn came_at(came: Seq<Text>, behind: Set<Text>) -> nat
 pub proof fn lemma_came_at(came: Seq<Text>, behind: Set<Text>)
     ensures
         came_at(came, behind) <= came.len(),
-        came_at(came, behind) < came.len() ==> behind.contains(
-            came[came_at(came, behind) as int],
-        ),
+        came_at(came, behind) < came.len() ==> behind.contains(came[came_at(came, behind) as int]),
         forall|i: int| 0 <= i < came_at(came, behind) ==> !behind.contains(#[trigger] came[i]),
     decreases came.len(),
 {

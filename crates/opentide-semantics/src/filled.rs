@@ -285,10 +285,11 @@ pub proof fn sequence_backed(e: Env, s: SequenceOf, run: Run, at: Scope, ids: IS
         let numbers = Seq::new(of.len(), |i: int| i);
         let wanted = numbers.filter(want);
         assert forall|x: Search|
-            x.slots == of && x.wanted == wanted && are_rows(e, x, tables) implies #[trigger] filled_by(
-            x,
-            ids,
-        ) by {
+            x.slots == of && x.wanted == wanted && are_rows(
+                e,
+                x,
+                tables,
+            ) implies #[trigger] filled_by(x, ids) by {
             assert forall|c: int| 0 <= c < wanted.len() implies all(
                 x.tables[of[#[trigger] wanted[c]].step],
                 entry_of(ids),
@@ -322,10 +323,8 @@ pub proof fn sequence_backed(e: Env, s: SequenceOf, run: Run, at: Scope, ids: IS
             lemma_every(x, Seq::empty(), ids);
         }
         assert forall|x: Search, rows: Seq<Entry>|
-            x.slots == of && x.wanted == wanted && are_rows(e, x, tables) implies (#[trigger] pending(
-            x,
-            rows,
-        ) matches Ok((_, done)) ==> all(done, found_of(ids))) by {
+            x.slots == of && x.wanted == wanted && are_rows(e, x, tables) implies (
+        #[trigger] pending(x, rows) matches Ok((_, done)) ==> all(done, found_of(ids))) by {
             assert(filled_by(x, ids));
             lemma_pending(x, rows, ids);
         }

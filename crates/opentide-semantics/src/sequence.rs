@@ -230,10 +230,7 @@ pub open spec fn once_each(rows: Seq<Entry>) -> Seq<Entry>
 /// How two rows stand by the events behind them.
 pub open spec fn by_event(came: Seq<Text>) -> spec_fn(Entry, Entry) -> Order {
     |a: Entry, b: Entry|
-        numbers(
-            came_at(came, a.tuple.behind) as int,
-            came_at(came, b.tuple.behind) as int,
-        )
+        numbers(came_at(came, a.tuple.behind) as int, came_at(came, b.tuple.behind) as int)
 }
 
 /// How two rows stand under a way to treat ties.
@@ -321,12 +318,7 @@ pub open spec fn extends(x: Search, found: Found, row: Entry) -> bool {
             &&& same_step(i) ==> near(other, row, step.within, step.edge)
         }
     &&& n > 0 && same_step(n - 1) ==> next_alike(x, found[n - 1], row)
-    &&& n > 0 && x.seq.in_order ==> before(
-        x,
-        x.seq.ties,
-        found[n - 1],
-        row,
-    )
+    &&& n > 0 && x.seq.in_order ==> before(x, x.seq.ties, found[n - 1], row)
 }
 
 /// "The first and the last row are those in `order`, also when `in_order` is
@@ -537,10 +529,8 @@ pub open spec fn first_of(rows: Seq<Entry>, row: Entry) -> Option<Entry>
 /// It is one of them.
 pub proof fn lemma_first_of(rows: Seq<Entry>, row: Entry)
     ensures
-        first_of(rows, row) matches Some(one) ==> one.who == row.who && one.key == row.key && exists|
-            k: int,
-        |
-            0 <= k < rows.len() && #[trigger] rows[k] == one,
+        first_of(rows, row) matches Some(one) ==> one.who == row.who && one.key == row.key
+            && exists|k: int| 0 <= k < rows.len() && #[trigger] rows[k] == one,
     decreases rows.len(),
 {
     if rows.len() > 0 {

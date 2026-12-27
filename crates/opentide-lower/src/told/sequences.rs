@@ -26,14 +26,14 @@ use opentide_semantics::nodes::{prefixed, under};
 use opentide_semantics::records::{lemma_texts, lemma_texts_go_on};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::sequence::{
-    Entry, Found, Search, SequenceOf, Shared, Slot, StepOf, allowed, cut_off, end_of, entries, every,
-    extends, fits, has_settled, near, none_forbidden, one_per_key, output, rows_of, sequence,
-    slots, who,
+    Entry, Found, Search, SequenceOf, Shared, Slot, StepOf, allowed, cut_off, end_of, entries,
+    every, extends, fits, has_settled, near, none_forbidden, one_per_key, output, rows_of,
+    sequence, slots, who,
 };
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{
-    Key, Order, Record, Text, Value, below, column, holds, in_order, key, lemma_one_is_the_same_key, one, over, place, texts,
-    value_at, with,
+    Key, Order, Record, Text, Value, below, column, holds, in_order, key,
+    lemma_one_is_the_same_key, one, over, place, texts, value_at, with,
 };
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::words::{Dir, ListKey, MissingKey, PickKind, StepTies};
@@ -1976,7 +1976,11 @@ pub proof fn lemma_occurrence_ends(s: SequenceOf, r: Reading, at: Seq<int>)
             times_at(s, r, at),
             false,
         ),
-        column(Value::Map(occurrence(s, r, at).row), "last"@) == end_time(s, times_at(s, r, at), true),
+        column(Value::Map(occurrence(s, r, at).row), "last"@) == end_time(
+            s,
+            times_at(s, r, at),
+            true,
+        ),
 {
     reveal_strlit("first");
     reveal_strlit("last");
