@@ -5,16 +5,24 @@
 
 use opentide_core::duration::decimal_of;
 use opentide_mir::Kind as Is;
+use vstd::prelude::*;
 
 use super::literal;
+#[cfg(verus_keep_ghost)]
+use super::meaning::values::counted;
+use super::rows::{given, made, of_row};
 use super::types::Type;
 use crate::form::{
     Agg, Aggregate, Argument, Boxed, Constant, Json, Op, Plan, Predicate, Term, Why, list, under,
 };
-use crate::profile::{Given, Lowers, Profile, Row};
+use crate::profile::Profile;
 use crate::words::{Case, Truth};
 
 /// A name in two parts: `string::long`.
+#[verus_spec(r =>
+    ensures
+        r@ == one@ + "::"@ + other@,
+)]
 pub(super) fn joined_name(one: &str, other: &str) -> String {
     let mut out = String::new();
     out.push_str(one);
@@ -24,6 +32,10 @@ pub(super) fn joined_name(one: &str, other: &str) -> String {
 }
 
 /// A name with a number: `window::1`.
+#[verus_spec(r =>
+    ensures
+        r@ == counted(of@, number as nat),
+)]
 pub(super) fn numbered(of: &str, number: usize) -> String {
     joined_name(of, &decimal_of(number as u64))
 }
@@ -199,11 +211,11 @@ fn element_as(profile: &Profile, of: &Json, to: Type) -> Option<Term> {
 
 /// A value of a list as one of a type: a constant where that can be told here.
 fn one_as(profile: &Profile, term: Term, from: Type, to: Type) -> Term {
-    let real = matches!((from, to), (Type::Real, Type::Str)) && term.as_constant().is_some();
+    let is_real = matches!((from, to), (Type::Real, Type::Str)) && term.as_constant().is_some();
     match cast_constant(&term, to) {
         Some(made) => Term::constant(made),
         // Kusto writes an exponent where the row of the pair does not.
-        None if real => of_row(None, "tostring", vec![given(term)], Why::Unsupported),
+        None if is_real => of_row(None, "tostring", vec![given(term)], Why::Unsupported),
         None if matches!((from, to), (Type::Real, Type::Bool)) => {
             let whole = converted(profile, term, from, Type::Long);
             converted(profile, whole, Type::Long, to)
@@ -299,78 +311,6 @@ fn holds_null(of: &Term) -> bool {
         Is::List(all) => all.iter().any(|one| matches!(one.kind, Is::Null)),
         _ => false,
     }
-}
-
-/// A term as an argument of a row.
-pub(super) fn given(term: Term) -> Given {
-    Given { term, test: None }
-}
-
-/// A test as an argument of a row that asks for one.
-pub(super) fn tested(test: Predicate) -> Given {
-    Given {
-        term: Term::constant(Constant::Missing),
-        test: Some(test),
-    }
-}
-
-/// The arguments of a box.
-pub(super) fn argued(given: Vec<Given>) -> Vec<Argument> {
-    let mut out = Vec::with_capacity(given.len());
-    for one in given {
-        out.push(Argument::Of(match one.test {
-            Some(test) => Term::bool(test),
-            None => one.term,
-        }));
-    }
-    out
-}
-
-/// The row for a name that takes a number of arguments, else the name's row.
-pub(super) fn row_of<'p>(
-    profile: &'p Profile,
-    of: &str,
-    name: &str,
-    count: usize,
-) -> Option<&'p Row> {
-    match profile.row(of, &numbered(name, count)) {
-        Some(row) => Some(row),
-        None => profile.row(of, name),
-    }
-}
-
-/// Whether the row of a function splices in all it is given.
-fn splices(name: &str) -> bool {
-    name == "min_of" || name == "max_of" || name == "array_concat" || name == "set_union"
-}
-
-/// What a row of the profile makes of arguments; a box of them where it makes
-/// nothing, which says `why`.
-pub(super) fn of_row(row: Option<&Row>, name: &str, given: Vec<Given>, why: Why) -> Term {
-    // These would make a call of nothing.
-    let empty = given.is_empty() && splices(name);
-    let filled = match row {
-        Some(row) if !empty => Some(row),
-        _ => None,
-    };
-    if let Some(row) = filled {
-        match (&row.lowers, row.fill(&given)) {
-            (Lowers::Term(_), Some(made)) => return Term::from_json(made),
-            (Lowers::Test(_), Some(made)) => return Term::bool(Predicate::from_json(made)),
-            (Lowers::Box(signature), _) => {
-                return Term::boxed(signature.of(name, argued(given)));
-            }
-            _ => {}
-        }
-    }
-    Term::boxed(Boxed::new(name, why, argued(given)))
-}
-
-/// The term a row of the profile makes of arguments, for a name that the profile
-/// or the catalogue has.
-pub(super) fn made(profile: &Profile, of: &str, name: &str, given: Vec<Given>) -> Term {
-    let row = row_of(profile, of, name, given.len());
-    of_row(row, name, given, Why::Unsupported)
 }
 
 /// `-x`.

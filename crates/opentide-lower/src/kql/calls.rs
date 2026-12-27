@@ -12,10 +12,10 @@ use vstd::prelude::*;
 
 use super::compared::settled;
 use super::convert::{
-    as_text, converted, given, is_plain_value, lowercased, made, negated_test, numbered, text_of,
-    whole_of,
+    as_text, converted, is_plain_value, lowercased, negated_test, numbered, text_of, whole_of,
 };
 use super::literal;
+use super::rows::{given, made};
 use super::scalar::Expressed;
 use super::types::Type;
 use crate::form::{

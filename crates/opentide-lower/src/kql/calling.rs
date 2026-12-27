@@ -12,7 +12,7 @@ use super::scalar::{Expressed, Row, unlabelled};
 use super::texts;
 use super::tree::{Argument, Body, Call, Expr, Function, Parameter, Says, Stands};
 use super::types::{Table, Type};
-use super::{Held, Ignored, Kql};
+use super::{Held, Ignored, Kql, rows};
 use crate::form::{Agg, Boxed, Predicate, Term, Why};
 use crate::profile::{Given, Lowers, Row as ProfileRow, asks};
 
@@ -693,7 +693,7 @@ impl Kql<'_> {
         let mut n = 0;
         while n < args.len() {
             if has_number(tests, n) {
-                passed.push(convert::tested(self.test(args[n], row)));
+                passed.push(rows::tested(self.test(args[n], row)));
                 types.push(Type::Bool);
             } else {
                 let (term, ty) = self.term(args[n], row);
@@ -703,7 +703,7 @@ impl Kql<'_> {
                     return Passed::Itself(term, ty);
                 }
                 let to = calls::passed_as(takes, n, ty);
-                passed.push(convert::given(self.converted(term, ty, to)));
+                passed.push(rows::given(self.converted(term, ty, to)));
                 types.push(to);
             }
             n += 1;
@@ -714,7 +714,7 @@ impl Kql<'_> {
     /// A call by the profile's row of the name, or a box.
     fn by_row(&mut self, name: &str, args: &[&Expr], row: &mut Row<'_>) -> Expressed {
         let profile = self.s.profile;
-        let found = convert::row_of(profile, "function", name, args.len());
+        let found = rows::row_of(profile, "function", name, args.len());
         let takes: &[String] = match found {
             Some(of) => &of.takes,
             None => &[],
@@ -736,14 +736,14 @@ impl Kql<'_> {
     /// The term that the profile's row of a function makes of arguments. A name
     /// that neither the profile nor the catalogue has is not resolved.
     fn function_row(&mut self, name: &str, given: Vec<Given>) -> Term {
-        let found = convert::row_of(self.s.profile, "function", name, given.len());
+        let found = rows::row_of(self.s.profile, "function", name, given.len());
         let why = if found.is_some() || self.in_catalogue(name) {
             Why::Unsupported
         } else {
             self.s.used(convert::joined_name("function", name));
             Why::Unresolved
         };
-        convert::of_row(found, name, given, why)
+        rows::of_row(found, name, given, why)
     }
 
     /// Whether the catalogue of the language has a function.

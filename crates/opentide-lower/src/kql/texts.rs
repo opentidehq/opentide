@@ -10,7 +10,8 @@
 
 use opentide_core::ByteSpan;
 
-use super::convert::{converted, given, made, member, nth, text_of, whole_of, without_flag};
+use super::convert::{converted, member, nth, text_of, whole_of, without_flag};
+use super::rows::{given, made};
 use super::tree::{Argument, Expr, Says};
 use super::types::Type;
 use crate::form::{Constant, Op, Predicate, Term, int, list};

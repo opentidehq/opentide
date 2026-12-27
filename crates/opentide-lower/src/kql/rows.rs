@@ -1,10 +1,5 @@
 //! What the rows of KQL's profile make of arguments that are terms already,
 //! proved: the row that the profile names, filled, or a box of its name.
-//!
-//! Unfinished, and no part of the crate yet: `mod.rs` doesn't name it, and Verus
-//! hasn't read it. `given`, `tested`, `of_row`, `row_of` and `made` are to move here
-//! from `convert.rs`, whose `numbered` has to say that it gives `counted(of, number)`.
-
 #[cfg(verus_keep_ghost)]
 use opentide_mir::json;
 use opentide_mir::{Json, Kind as Is};
@@ -30,11 +25,11 @@ use super::meaning::values::{
 };
 #[cfg(verus_keep_ghost)]
 use crate::fill::row_gives;
+#[cfg(verus_keep_ghost)]
+use crate::form::Value as _;
 use crate::form::{Argument, Boxed, Constant, Predicate, Term, Why, under};
 #[cfg(verus_keep_ghost)]
-use crate::form::{Value as _, lemma_json};
-#[cfg(verus_keep_ghost)]
-use crate::made::{box_says, plainly, says, says_term};
+use crate::made::{box_says, lemma_json, plainly, says, says_term};
 use crate::profile::{Given, Lowers, Profile, Row};
 #[cfg(verus_keep_ghost)]
 use crate::told::alike;
@@ -209,7 +204,8 @@ pub(super) fn row_of<'p>(
 }
 
 /// Whether the row of a function splices in all it is given.
-// unproved(no-promise): where it is wrong a box stands for the call
+// It promises nothing: where it is wrong a box stands for the call.
+#[verus_verify]
 fn splices(name: &str) -> bool {
     name == "min_of" || name == "max_of" || name == "array_concat" || name == "set_union"
 }

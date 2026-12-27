@@ -29,6 +29,7 @@ pub(super) mod meaning;
 mod outline;
 mod parse;
 mod read;
+mod rows;
 mod scalar;
 mod searched;
 mod tabular;
