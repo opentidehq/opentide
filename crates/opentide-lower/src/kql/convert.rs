@@ -128,6 +128,179 @@ fn bool_text(of: bool) -> String {
     }
 }
 
+/// Whether a value of one type has to be converted to stand beside one of
+/// another: one of several types stays, and a whole number is a number of
+/// either kind.
+pub(super) fn converts(from: Type, to: Type) -> bool {
+    !(from.is_loose() || from.is(to) || from.is_whole() && to.is_number())
+}
+
+/// The values of a list as Kusto compares them with a value of a type: each
+/// element of a constant list, and each value of another type, as one of that
+/// type. Beside a text a null is left out; `has_any` reads it as "" instead,
+/// which every text has. (To `has_all`, "" is as if it were not there.)
+pub(super) fn elements_as(
+    profile: &Profile,
+    values: Vec<(Term, Type)>,
+    to: Type,
+    any: bool,
+) -> Vec<(Term, Type)> {
+    let drops = matches!(to, Type::Str) && !any;
+    let mut out = Vec::with_capacity(values.len());
+    for (value, ty) in values {
+        if let Some(list) = elements_of_list(profile, &value, to, drops) {
+            put_list(list, to, &mut out);
+        } else if drops && is_null(&value) {
+            // A string is in no list for a null in it.
+        } else if converts(ty, to) {
+            out.push((one_as(profile, value, ty, to), to));
+        } else {
+            out.push((value, ty));
+        }
+    }
+    out
+}
+
+/// The elements of a constant list, each converted; `None` for any other value,
+/// and for a list that is of that type already.
+fn elements_of_list(profile: &Profile, of: &Term, to: Type, drops: bool) -> Option<Vec<Term>> {
+    let (value, None) = of.as_constant()? else {
+        return None;
+    };
+    let Is::List(all) = &value.kind else {
+        return None;
+    };
+    let mut elements = Vec::with_capacity(all.len());
+    let mut changed = false;
+    let mut i = 0;
+    while i < all.len() {
+        if drops && matches!(all[i].kind, Is::Null) {
+            changed = true;
+        } else if let Some(made) = element_as(profile, &all[i], to) {
+            elements.push(made);
+            changed = true;
+        } else {
+            elements.push(Term::constant(Constant::Json(crate::form::copy(&all[i]))));
+        }
+        i += 1;
+    }
+    changed.then_some(elements)
+}
+
+/// An element of a constant list as a value of a type; `None` where it stays.
+fn element_as(profile: &Profile, of: &Json, to: Type) -> Option<Term> {
+    let (term, from) = match &of.kind {
+        // Where a null is not left out, it is "" beside a text.
+        Is::Null if matches!(to, Type::Str) => return Some(Term::text("")),
+        Is::Str(text) => (Term::text(text), Type::Str),
+        Is::Int(n) => (Term::constant(Constant::Int(*n)), Type::Long),
+        Is::Bool(b) => (Term::constant(Constant::Bool(*b)), Type::Bool),
+        Is::Real(bits) => (Term::constant(Constant::Real(real_of(*bits))), Type::Real),
+        _ => return None,
+    };
+    converts(from, to).then(|| one_as(profile, term, from, to))
+}
+
+/// A value of a list as one of a type: a constant where that can be told here.
+fn one_as(profile: &Profile, term: Term, from: Type, to: Type) -> Term {
+    let real = matches!((from, to), (Type::Real, Type::Str)) && term.as_constant().is_some();
+    match cast_constant(&term, to) {
+        Some(made) => Term::constant(made),
+        // Kusto writes an exponent where the row of the pair does not.
+        None if real => of_row(None, "tostring", vec![given(term)], Why::Unsupported),
+        None => converted(profile, term, from, to),
+    }
+}
+
+/// The constant that a number or a `bool` is as another type, where the row of
+/// the pair would write an expression.
+fn cast_constant(of: &Term, to: Type) -> Option<Constant> {
+    // A time and a duration are texts in a constant, which nothing here casts.
+    let (value, _) = of.as_constant()?;
+    match (&value.kind, to) {
+        (Is::Real(bits), Type::Str) => Some(Constant::Text(real_text(*bits)?)),
+        (Is::Real(bits), Type::Int | Type::Long) => Some(Constant::Int(whole_part(*bits)?)),
+        (Is::Real(bits), Type::Bool) => Some(Constant::Bool(real_of(*bits) != 0.0)),
+        (Is::Bool(b), Type::Int | Type::Long | Type::Real) => Some(Constant::Int(i64::from(*b))),
+        (Is::Int(n), Type::Bool) => Some(Constant::Bool(*n != 0)),
+        _ => None,
+    }
+}
+
+/// The number that bits are.
+fn real_of(bits: u64) -> f64 {
+    f64::from_bits(bits)
+}
+
+/// A real number without its fraction, as far as the row `real::long` casts one.
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "cutting the fraction is the conversion, and the bounds hold the rest"
+)]
+fn whole_part(bits: u64) -> Option<i64> {
+    let of = real_of(bits);
+    let fits = of > -2_147_483_649.0 && of < 2_147_483_648.0;
+    fits.then_some(of as i64)
+}
+
+/// A real number as KQL writes it as a text, where Rust writes it the same: with
+/// an exponent they differ.
+fn real_text(bits: u64) -> Option<String> {
+    let of = real_of(bits);
+    let plain = of == 0.0 || (1e-4..1e15).contains(&of.abs());
+    plain.then(|| format!("{of:?}"))
+}
+
+/// Adds the converted elements of a list: one constant list where they all are
+/// constants, else each a value.
+fn put_list(elements: Vec<Term>, to: Type, out: &mut Vec<(Term, Type)>) {
+    let mut constants = Vec::with_capacity(elements.len());
+    let mut i = 0;
+    while i < elements.len() {
+        let Some((value, None)) = elements[i].as_constant() else {
+            break;
+        };
+        constants.push(crate::form::copy(value));
+        i += 1;
+    }
+    if constants.len() == elements.len() {
+        let all = Term::constant(Constant::Json(list(constants)));
+        out.push((all, Type::Dyn));
+    } else {
+        for element in elements {
+            out.push((element, to));
+        }
+    }
+}
+
+/// Whether a term is the constant null.
+fn is_null(of: &Term) -> bool {
+    matches!(of.as_constant(), Some((value, None)) if matches!(value.kind, Is::Null))
+}
+
+/// Whether a value of a list, or an element of a constant one, is null.
+pub(super) fn has_null(values: &[Term]) -> bool {
+    let mut i = 0;
+    while i < values.len() {
+        if is_null(&values[i]) {
+            return true;
+        }
+        if let Some((value, None)) = values[i].as_constant()
+            && let Is::List(all) = &value.kind
+        {
+            let mut n = 0;
+            while n < all.len() {
+                if matches!(all[n].kind, Is::Null) {
+                    return true;
+                }
+                n += 1;
+            }
+        }
+        i += 1;
+    }
+    false
+}
+
 /// A term as an argument of a row.
 pub(super) fn given(term: Term) -> Given {
     Given { term, test: None }
@@ -341,9 +514,21 @@ pub(super) fn element(profile: &Profile, object: Term, index: (Term, Type)) -> T
     }
 }
 
+/// A column as the values of a list: converted where its type is another than
+/// the tested value's. A null stays none, also as a text.
+pub(super) fn column(profile: &Profile, name: &str, ty: Type, to: Option<Type>) -> (Term, Type) {
+    let field = Term::field(name, None);
+    let Some(to) = to.filter(|to| converts(ty, *to)) else {
+        return (field, ty);
+    };
+    let there = Predicate::present(field.again());
+    let made = converted(profile, field, ty, to);
+    (Term::choose(vec![(there, made)], None), to)
+}
+
 /// The aggregate that makes a list of a column's values.
-pub(super) fn set_of(name: &str, ty: Type) -> Aggregate {
-    let of = Aggregate::new(name, Agg::Set(Term::field(name, None)));
+pub(super) fn set_of(name: &str, of: Term, ty: Type) -> Aggregate {
+    let of = Aggregate::new(name, Agg::Set(of));
     if ty.is_loose() {
         of.with("elements", "each")
     } else {
@@ -531,4 +716,38 @@ pub(super) fn one_row() -> Plan {
 /// A pattern without the `(?i)` before it.
 pub(super) fn without_flag(pattern: &str) -> Option<&str> {
     pattern.strip_prefix("(?i)")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{real_text, whole_part};
+
+    #[test]
+    fn a_real_is_written_without_an_exponent_where_kql_writes_none() {
+        for (of, written) in [
+            (0.0, Some("0.0")),
+            (-0.0, Some("-0.0")),
+            (0.0001, Some("0.0001")),
+            (-1.5, Some("-1.5")),
+            (999_999_999_999_999.9, Some("999999999999999.9")),
+            (1e15, None),
+            (-1e15, None),
+            (0.000_099, None),
+        ] {
+            assert_eq!(real_text(f64::to_bits(of)).as_deref(), written, "{of}");
+        }
+    }
+
+    #[test]
+    fn a_real_is_cut_to_a_whole_number_as_far_as_an_int_goes() {
+        for (of, whole) in [
+            (-1.9, Some(-1)),
+            (2_147_483_647.9, Some(2_147_483_647)),
+            (-2_147_483_648.9, Some(-2_147_483_648)),
+            (2_147_483_648.0, None),
+            (-2_147_483_649.0, None),
+        ] {
+            assert_eq!(whole_part(f64::to_bits(of)), whole, "{of}");
+        }
+    }
 }
