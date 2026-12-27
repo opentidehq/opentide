@@ -2,7 +2,7 @@
 //! of one that asks a test of the query and one of an exclusion. Read as the definition
 //! reads them, the two plans give the same rows.
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::canonical::{canonical, get, member};
+use opentide_semantics::canonical::{canonical, canonical_items, get, member};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::Scope;
 #[cfg(verus_keep_ghost)]
@@ -61,6 +61,72 @@ pub open spec fn gathers(test: Json, of: Seq<Json>) -> bool {
 /// Whether the values of one list are those of two others.
 pub open spec fn divides(all: Seq<Json>, a: Seq<Json>, b: Seq<Json>) -> bool {
     forall|j: Json| #[trigger] all.contains(j) <==> a.contains(j) || b.contains(j)
+}
+
+/// Nothing is divided into nothing.
+pub proof fn lemma_divides_none()
+    ensures
+        divides(Seq::empty(), Seq::empty(), Seq::empty()),
+{
+}
+
+/// One more value, in one of the two.
+pub proof fn lemma_divides_one(all: Seq<Json>, a: Seq<Json>, b: Seq<Json>, one: Json)
+    requires
+        divides(all, a, b),
+    ensures
+        divides(all.push(one), a.push(one), b),
+        divides(all.push(one), a, b.push(one)),
+{
+    assert forall|j: Json| all.push(one).contains(j) <==> #[trigger] all.contains(j) || j == one by {
+        lemma_pushed(all, one, j);
+    }
+    assert forall|j: Json| a.push(one).contains(j) <==> #[trigger] a.contains(j) || j == one by {
+        lemma_pushed(a, one, j);
+    }
+    assert forall|j: Json| b.push(one).contains(j) <==> #[trigger] b.contains(j) || j == one by {
+        lemma_pushed(b, one, j);
+    }
+}
+
+/// What a list has with one more.
+proof fn lemma_pushed(of: Seq<Json>, one: Json, j: Json)
+    ensures
+        of.push(one).contains(j) <==> of.contains(j) || j == one,
+{
+    let more = of.push(one);
+    if of.contains(j) {
+        let i = choose|i: int| 0 <= i < of.len() && of[i] == j;
+        assert(more[i] == j);
+    }
+    assert(more[of.len() as int] == one);
+    if more.contains(j) && j != one {
+        let i = choose|i: int| 0 <= i < more.len() && more[i] == j;
+        assert(of[i] == j);
+    }
+}
+
+/// A test that says what another says gathers what it gathers.
+pub proof fn lemma_gathers_said(a: Json, b: Json, of: Seq<Json>)
+    requires
+        gathers(a, of),
+        same_said(a, b),
+    ensures
+        gathers(b, of),
+{
+    letters!["all" "at" "via" "written" "reason" "plans" "tokenizers" "names" "const" "example" "empty"];
+    if !(of.len() == 1 && canonical(a) == canonical(of[0])) {
+        lemma_get_says(a->Object_0, b->Object_0, "all"@);
+        let (x, y) = (get(a, "all"@)->0, get(b, "all"@)->0);
+        reveal_with_fuel(canonical, 1);
+        reveal_with_fuel(canonical_items, 1);
+        assert(canonical(x) == canonical(y));
+        let (all, more) = (x->List_0, y->List_0);
+        assert forall|i: int| 0 <= i < of.len() implies canonical(#[trigger] more[i]) == canonical(of[i]) by {
+            assert(canonical(x)->List_0[i] == canonical(all[i]));
+            assert(canonical(y)->List_0[i] == canonical(more[i]));
+        }
+    }
 }
 
 /// Whether two tests share out what a third asks.
@@ -351,15 +417,19 @@ pub open spec fn same_rows(m: Module, n: Module) -> bool {
             ==> #[trigger] table(w, m.plans[name], a) == table(w, n.plans[name], b)
 }
 
+/// Whether some plans by their names are others, one for one.
+pub open spec fn plans_say(a: Json, b: Json) -> bool {
+    a matches Json::Object(x) ==> (b matches Json::Object(y) && x.len() == y.len() && forall|i: int|
+        0 <= i < x.len() ==> (#[trigger] x[i]).0 == y[i].0 && related(x[i].1, y[i].1))
+}
+
 /// Whether the plans of one module are those of another, by name.
 pub open spec fn plans_related(a: Json, b: Json) -> bool {
-    get(a, "plans"@) matches Some(Json::Object(x)) ==> (get(b, "plans"@) matches Some(
-        Json::Object(y),
-    ) && {
-        &&& x.len() == y.len()
-        &&& forall|i: int|
-            0 <= i < x.len() ==> (#[trigger] x[i]).0 == y[i].0 && related(x[i].1, y[i].1)
-    })
+    match (get(a, "plans"@), get(b, "plans"@)) {
+        (Some(x), Some(y)) => plans_say(x, y),
+        (None, None) => true,
+        _ => false,
+    }
 }
 
 /// What a name stands for in both.

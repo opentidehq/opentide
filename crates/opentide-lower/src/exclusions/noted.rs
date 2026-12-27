@@ -306,4 +306,44 @@ pub proof fn lemma_one_list(a: Seq<Json>, b: Seq<Json>)
     assert(canonical(Json::List(a))->List_0 =~= canonical(Json::List(b))->List_0);
 }
 
+/// No members say what none say.
+pub proof fn lemma_nothing()
+    ensures
+        members_say(Seq::empty(), Seq::empty()),
+{
+}
+
+/// A note more, in the second.
+pub proof fn lemma_note(a: Seq<(Seq<char>, Json)>, b: Seq<(Seq<char>, Json)>, note: (Seq<char>, Json))
+    requires
+        members_say(a, b),
+        says_nothing(note.0),
+    ensures
+        members_say(a, b.push(note)),
+{
+    assert(b.push(note).drop_last() =~= b);
+}
+
+/// A note more, in the first.
+pub proof fn lemma_note_gone(a: Seq<(Seq<char>, Json)>, b: Seq<(Seq<char>, Json)>, note: (Seq<char>, Json))
+    requires
+        members_say(a, b),
+    ensures
+        says_nothing(note.0) ==> members_say(a.push(note), b),
+{
+    assert(a.push(note).drop_last() =~= a);
+}
+
+/// A member more in both that says the same.
+pub proof fn lemma_said(a: Seq<(Seq<char>, Json)>, b: Seq<(Seq<char>, Json)>, name: Seq<char>, x: Json, y: Json)
+    requires
+        members_say(a, b),
+        value_says(name, x, y),
+    ensures
+        members_say(a.push((name, x)), b.push((name, y))),
+{
+    assert(a.push((name, x)).drop_last() =~= a);
+    assert(b.push((name, y)).drop_last() =~= b);
+}
+
 } // verus!
