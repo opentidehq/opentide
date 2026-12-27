@@ -221,12 +221,14 @@ pub open spec fn list_of(q: Asked, name: Text) -> Option<Text> {
     }
 }
 
-/// The number between the last `[` and the `]` that ends a name.
+/// The number between the last `[` and the `]` that ends a name. No list is that long
+/// that a number above `i64::MAX` would be in it.
 pub open spec fn index_of(name: Text) -> Option<nat> {
     let at = last_open(name);
     let digits = name.subrange(at + 1, name.len() - 1);
     if 0 <= at < name.len() - 1 && name.last() == ']' && digits.len() > 0 && (forall|i: int|
-        0 <= i < digits.len() ==> '0' <= #[trigger] digits[i] <= '9') {
+        0 <= i < digits.len() ==> '0' <= #[trigger] digits[i] <= '9') && digits_value(digits)
+        <= i64::MAX {
         Some(digits_value(digits))
     } else {
         None

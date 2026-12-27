@@ -1,14 +1,18 @@
 //! The names that the lowering keeps of a pipeline's columns: a set, whose names are
 //! gone through in the order in which they came.
 //!
-//! What is proved: it has the names that were put in and not taken out, each once.
+//! What is proved: it has the names that were put in and not taken out, each once, and
+//! the index of an element is read from its name as `meaning` says.
 //!
 //! Only `Names` itself reads its parts. Beside it, what is read of one name.
 use vstd::hash_set::StringHashSet;
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
-use super::meaning::last_open;
+use opentide_semantics::text::digits_value;
+
+#[cfg(verus_keep_ghost)]
+use super::meaning::{self, last_open};
 
 /// Some names, each once.
 #[verus_verify]
@@ -426,6 +430,111 @@ pub(super) fn before_open(name: &str) -> Option<String> {
     None
 }
 
+verus! {
+
+/// What the digits at the start of a text say is at most what all of them say.
+proof fn lemma_digits_grow(all: Seq<char>, to: int)
+    requires
+        0 <= to <= all.len(),
+    ensures
+        digits_value(all.take(to)) <= digits_value(all),
+    decreases all.len(),
+{
+    if to == all.len() {
+        assert(all.take(to) =~= all);
+    } else {
+        lemma_digits_grow(all.drop_last(), to);
+        assert(all.drop_last().take(to) =~= all.take(to));
+    }
+}
+
+} // verus!
+/// The number between the last `[` of a name and the `]` that ends it: which element
+/// of a list the name is of. Digits alone are one, up to the largest `i64`.
+#[verus_spec(r =>
+    ensures
+        match meaning::index_of(name@) {
+            Some(n) => r matches Some(k) && k == n,
+            None => r is None,
+        },
+)]
+#[expect(
+    clippy::manual_range_contains,
+    reason = "Verus reads the two comparisons"
+)]
+pub(super) fn index_of(name: &str) -> Option<i64> {
+    let all = chars_of(name);
+    let end = all.len();
+    if end == 0 || all[end - 1] != ']' {
+        return None;
+    }
+    let mut at = end - 1;
+    proof! {
+        assert(name@.take(end - 1) =~= name@.drop_last());
+    }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            at < end == all@.len(),
+            all@ == name@,
+            last_open(name@) == last_open(name@.take(at as int)),
+        decreases at,
+    ))]
+    while at > 0 && all[at - 1] != '[' {
+        at -= 1;
+        proof! {
+            assert(name@.take(at + 1).drop_last() =~= name@.take(at as int));
+            assert(name@.take(at + 1).last() == name@[at as int]);
+        }
+    }
+    if at == 0 {
+        proof! { assert(name@.take(0).len() == 0); }
+        return None;
+    }
+    proof! {
+        assert(name@.take(at as int).last() == name@[at - 1]);
+        assert(last_open(name@) == at - 1);
+    }
+    // No digit at all is no number.
+    if at == end - 1 {
+        return None;
+    }
+    let mut value: i64 = 0;
+    let mut next = at;
+    proof_decl! { let ghost digits = name@.subrange(at as int, end - 1); }
+    proof! { assert(digits.take(0) =~= Seq::empty()); }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            0 < at <= next <= end - 1,
+            end == all@.len(),
+            all@ == name@,
+            name@.last() == ']',
+            last_open(name@) == at - 1,
+            digits == name@.subrange(at as int, end - 1),
+            forall|i: int| 0 <= i < next - at ==> '0' <= #[trigger] digits[i] <= '9',
+            0 <= value,
+            value == digits_value(digits.take(next - at)),
+        decreases end - next,
+    ))]
+    while next < end - 1 {
+        let c = all[next];
+        proof! { assert(digits[next - at] == c); }
+        if c < '0' || c > '9' {
+            return None;
+        }
+        let digit = i64::from(c as u32 - '0' as u32);
+        proof! {
+            let more = digits.take(next - at + 1);
+            assert(more.drop_last() =~= digits.take(next - at));
+            assert(more.last() == c);
+            lemma_digits_grow(digits, next - at + 1);
+        }
+        value = value.checked_mul(10)?.checked_add(digit)?;
+        next += 1;
+    }
+    proof! { assert(digits.take(next - at) =~= digits); }
+    Some(value)
+}
+
 #[verus_verify]
 impl Clone for Names {
     #[verus_spec(r =>
@@ -456,7 +565,30 @@ impl std::fmt::Debug for Names {
 
 #[cfg(test)]
 mod tests {
-    use super::Names;
+    use super::{Names, index_of};
+
+    #[test]
+    fn an_index_is_digits_alone_between_the_last_bracket_and_the_end() {
+        for (name, index) in [
+            ("a[0]", Some(0)),
+            ("a[12]", Some(12)),
+            ("a[007]", Some(7)),
+            ("a[b[2]", Some(2)),
+            ("a[9223372036854775807]", Some(i64::MAX)),
+            ("a[9223372036854775808]", None),
+            ("a[92233720368547758070]", None),
+            ("a[]", None),
+            ("a[-1]", None),
+            ("a[+1]", None),
+            ("a[0]x", None),
+            ("a", None),
+            ("a[1", None),
+            ("a1]", None),
+            ("", None),
+        ] {
+            assert_eq!(index_of(name), index, "{name}");
+        }
+    }
 
     fn names(of: &[&str]) -> Names {
         let of: Vec<String> = of.iter().map(|one| (*one).to_owned()).collect();
