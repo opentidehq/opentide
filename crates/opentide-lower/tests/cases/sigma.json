@@ -3641,6 +3641,193 @@
   ]
  },
  {
+  "name": "value_sum reads a number in a text",
+  "query": "title: c\ncorrelation:\n  type: value_sum\n  rules:\n    - r\n  timespan: 1m\n  condition:\n    gte: 5\n    lte: 6\n    field: n\n---\ntitle: r\nname: r\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: a\n  condition: s\n",
+  "covers": [
+   "correlation type::value_sum"
+  ],
+  "says": "hand",
+  "source": "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-correlation-rules-specification.md#value-sum-value_sum",
+  "events": [
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:00Z",
+    "fields": {
+     "f": "a",
+     "v": "x",
+     "n": 1
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:01Z",
+    "fields": {
+     "f": "a",
+     "v": "x",
+     "n": 4.5
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:02Z",
+    "fields": {
+     "f": "a",
+     "v": "y",
+     "n": "9"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:03Z",
+    "fields": {
+     "f": "a"
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "sigma:time_frame": 0,
+    "sigma:conversion": 1
+   }
+  },
+  "ids": [
+   "b"
+  ]
+ },
+ {
+  "name": "value_sum of numbers alone, not of a text",
+  "query": "title: c\ncorrelation:\n  type: value_sum\n  rules:\n    - r\n  timespan: 1m\n  condition:\n    gte: 5\n    lte: 6\n    field: n\n---\ntitle: r\nname: r\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: a\n  condition: s\n",
+  "covers": [
+   "correlation type::value_sum"
+  ],
+  "says": "hand",
+  "source": "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-correlation-rules-specification.md#value-sum-value_sum",
+  "events": [
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:00Z",
+    "fields": {
+     "f": "a",
+     "v": "x",
+     "n": 1
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:01Z",
+    "fields": {
+     "f": "a",
+     "v": "x",
+     "n": 4.5
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:02Z",
+    "fields": {
+     "f": "a",
+     "v": "y",
+     "n": "9"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:03Z",
+    "fields": {
+     "f": "a",
+     "n": true
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "sigma:time_frame": 0,
+    "sigma:conversion": 2
+   }
+  },
+  "ids": [
+   "b",
+   "c",
+   "d"
+  ]
+ },
+ {
+  "name": "value_sum reads a yes as 1 where all is a number",
+  "query": "title: c\ncorrelation:\n  type: value_sum\n  rules:\n    - r\n  timespan: 1m\n  condition:\n    eq: 5\n    field: n\n---\ntitle: r\nname: r\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: a\n  condition: s\n",
+  "covers": [
+   "correlation type::value_sum"
+  ],
+  "says": "hand",
+  "source": "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-correlation-rules-specification.md#value-sum-value_sum",
+  "events": [
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:00Z",
+    "fields": {
+     "f": "a",
+     "v": "x",
+     "n": true
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:01Z",
+    "fields": {
+     "f": "a",
+     "v": "x",
+     "n": 4
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "sigma:time_frame": 0,
+    "sigma:conversion": 0
+   }
+  },
+  "ids": [
+   "b"
+  ]
+ },
+ {
+  "name": "value_sum reads no yes beside a number",
+  "query": "title: c\ncorrelation:\n  type: value_sum\n  rules:\n    - r\n  timespan: 1m\n  condition:\n    eq: 4\n    field: n\n---\ntitle: r\nname: r\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: a\n  condition: s\n",
+  "covers": [
+   "correlation type::value_sum"
+  ],
+  "says": "hand",
+  "source": "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-correlation-rules-specification.md#value-sum-value_sum",
+  "events": [
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:00Z",
+    "fields": {
+     "f": "a",
+     "v": "x",
+     "n": true
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:01Z",
+    "fields": {
+     "f": "a",
+     "v": "x",
+     "n": 4
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "sigma:time_frame": 0,
+    "sigma:conversion": 1
+   }
+  },
+  "ids": [
+   "b"
+  ]
+ },
+ {
   "name": "value_avg",
   "query": "title: c\ncorrelation:\n  type: value_avg\n  rules:\n    - r\n  timespan: 1m\n  condition:\n    eq: 3\n    field: n\n---\ntitle: r\nname: r\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: a\n  condition: s\n",
   "covers": [
@@ -3686,7 +3873,8 @@
   ],
   "environment": {
    "open": {
-    "sigma:time_frame": 0
+    "sigma:time_frame": 0,
+    "sigma:conversion": 0
    }
   },
   "ids": [
@@ -3739,7 +3927,8 @@
   ],
   "environment": {
    "open": {
-    "sigma:time_frame": 0
+    "sigma:time_frame": 0,
+    "sigma:conversion": 0
    }
   },
   "ids": [
@@ -3793,7 +3982,8 @@
   ],
   "environment": {
    "open": {
-    "sigma:time_frame": 0
+    "sigma:time_frame": 0,
+    "sigma:conversion": 0
    }
   },
   "ids": [

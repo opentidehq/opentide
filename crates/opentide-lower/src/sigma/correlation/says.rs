@@ -163,7 +163,7 @@ pub open spec fn prepared(e: Env, rules: Rules, of: Correlation, hit: Hit, row: 
         ) == if kind == "value_count"@ {
             alike(e, under(rules, of, fields_of(of)[i], hit))
         } else {
-            as_a_number(under(rules, of, fields_of(of)[i], hit))
+            as_a_number(e, under(rules, of, fields_of(of)[i], hit))
         }
     &&& near(kind) ==> seen(row, "sigma::rule"@) == Value::Int(hit.rule)
     &&& seen(row, "$id"@) == hit.id
