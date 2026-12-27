@@ -2,6 +2,7 @@
 //!
 //! Verus: pending #5243
 
+use std::collections::BTreeSet;
 use std::rc::Rc;
 
 use opentide_core::ByteSpan;
@@ -440,7 +441,7 @@ impl Kql<'_> {
             _ => "TimeGenerated",
         };
         let mut set = Vec::new();
-        let has = |columns: &Columns, name: &str| columns.iter().any(|(n, _)| n == name);
+        let has = |columns: &[(String, Type)], name: &str| columns.iter().any(|(n, _)| n == name);
         for (own, of, ty) in [(clock, "$time", Type::Time), ("Type", "$source", Type::Str)] {
             if self.names.contains(own) && (open || has(&columns, own)) {
                 set.push((own.to_owned(), Term::field(of, None)));
@@ -450,9 +451,12 @@ impl Kql<'_> {
             }
         }
         if open {
+            // The names differ from each other, so each is looked for only among
+            // the columns from before them, not among all that they add.
+            let before = columns.len();
             for name in &self.names {
                 let ty = custom(name);
-                if ty != Type::Unknown && !has(&columns, name) && name.contains('_') {
+                if ty != Type::Unknown && !has(&columns[..before], name) && name.contains('_') {
                     columns.push((name.clone(), ty));
                 }
             }
@@ -1585,12 +1589,18 @@ impl Kql<'_> {
         let inner = of.inner;
         let open = legs.iter().any(|(_, t)| t.open);
         let mut all: Vec<(String, Vec<Type>)> = Vec::new();
-        for (name, ty) in legs.iter().flat_map(|(_, t)| &t.columns) {
-            match all.iter_mut().find(|(n, _)| n == name) {
-                Some((_, types)) if types.contains(ty) || *ty == Type::Unknown => {}
-                Some((_, types)) if *types == [Type::Unknown] => *types = vec![*ty],
-                Some((_, types)) => types.push(*ty),
-                None => all.push((name.clone(), vec![*ty])),
+        for (_, leg) in &legs {
+            self.takes_looked_up(leg.columns.len(), all.len());
+            if self.is_too_much() {
+                return Self::nowhere(Plan::values(Vec::new(), Vec::new()));
+            }
+            for (name, ty) in &leg.columns {
+                match all.iter_mut().find(|(n, _)| n == name) {
+                    Some((_, types)) if types.contains(ty) || *ty == Type::Unknown => {}
+                    Some((_, types)) if *types == [Type::Unknown] => *types = vec![*ty],
+                    Some((_, types)) => types.push(*ty),
+                    None => all.push((name.clone(), vec![*ty])),
+                }
             }
         }
         if inner && !open {
@@ -1744,6 +1754,9 @@ impl Kql<'_> {
                 columns.push((l.clone(), Type::Unknown));
             }
         }
+        // The names in use, as a set: `n` joins of one table try `n` names for
+        // each of its columns.
+        let mut taken: BTreeSet<String> = columns.iter().map(|(c, _)| c.clone()).collect();
         let mut names = Vec::new();
         let mut gone = Vec::new();
         for (name, ty) in rights {
@@ -1760,13 +1773,15 @@ impl Kql<'_> {
                 }
                 continue;
             }
-            if on_left(&name) {
-                let new = fresh(&name, |n| columns.iter().any(|(c, _)| c == n));
+            let new = if on_left(&name) {
+                let new = fresh(&name, |n| taken.contains(n));
                 names.push((name, new.clone()));
-                columns.push((new, ty));
+                new
             } else {
-                columns.push((name, ty));
-            }
+                name
+            };
+            taken.insert(new.clone());
+            columns.push((new, ty));
         }
         // A column of two tables nobody knows the columns of, by the name it has
         // after a join.
@@ -1947,6 +1962,10 @@ impl Kql<'_> {
                 self.events(name, &table.text)
             };
             let table = tag(Self::unordered(table), of);
+            self.takes_looked_up(table.columns.len(), columns.len());
+            if self.is_too_much() {
+                return Self::nowhere(Plan::values(Vec::new(), Vec::new()));
+            }
             for (name, ty) in table.columns {
                 if !columns.iter().any(|(n, _)| *n == name) {
                     columns.push((name, ty));

@@ -450,6 +450,12 @@ impl<'q> Kql<'q> {
         self.work = self.work.saturating_add(parts);
     }
 
+    /// Counts the columns of a table that are looked for, one after another,
+    /// among those found before it and its own.
+    fn takes_looked_up(&mut self, columns: usize, found: usize) {
+        self.takes(columns * found.max(columns).div_ceil(64));
+    }
+
     /// Counts the parts of what a name stands for.
     fn takes_all_of(&mut self, made: &Json) {
         self.takes_plans();
@@ -708,6 +714,16 @@ mod tests {
             let columns: Vec<String> = (0..n).map(|n| format!("c{n}")).collect();
             format!("T | project x, {} | as X | join X on x", columns.join(", "))
         });
+        // The columns of each leg of a union, and of each table of a search.
+        let wide = |n: usize| {
+            let columns: Vec<String> = (0..n).map(|n| format!("c{n}:string")).collect();
+            format!("let X = datatable({})[];\n", columns.join(", "))
+        };
+        // One table alone: its columns are looked for among its own.
+        more(200, &|n| format!("{}search in (X) 'b'", wide(n)));
+        let often = ["X"; 40].join(", ");
+        more(8_000, &|n| format!("{}union {often}", wide(n)));
+        more(8_000, &|n| format!("{}search in ({often}) 'b'", wide(n)));
     }
 
     /// A plan is counted once, however many come after it.
