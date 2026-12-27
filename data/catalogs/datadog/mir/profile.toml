@@ -60,7 +60,7 @@ source = 'https://docs.datadoghq.com/logs/explorer/search_syntax/'
 
 [[answer]]
 to = 'fields'
-says = "`@a.b` is an attribute, read into maps at the dots. A bare key is a reserved attribute or a tag. `tags` is the list of an event's tags. `#name` is a calculated field. Free text reads `message`, `@title`, `@error.message` and `@error.stack`; `*:` reads every value: the page says every attribute and the message, and does not say whether tags are among them, which a module cannot leave open; here they are. A template variable (`$x`, `{{x}}`) is not expanded: opentide sends the query as written."
+says = "`@a.b` is an attribute, read into maps at the dots. A bare key is a reserved attribute or a tag. `tags` is the list of an event's tags, each as `key:value`, also when the tag is a column of its own, so a search for `env\\:prod` finds it there. `#name` is a calculated field. Free text reads `message`, `@title`, `@error.message` and `@error.stack`; `*:` reads every value: the page says every attribute and the message. Whether tags are among them is open: they are read, or what the message has is found and Datadog is asked of the rest. A template variable (`$x`, `{{x}}`) is not expanded: opentide sends the query as written."
 status = 'documented'
 source = 'https://docs.datadoghq.com/logs/explorer/search_syntax/'
 
@@ -102,7 +102,7 @@ reason = 'A wildcard term that holds a separator of words, also right beside a w
 
 [[open]]
 name = 'tag_case'
-reason = 'The page says that searches of attributes are case-sensitive, and does not say it of tags.'
+reason = 'The search page says that searches of attributes are case-sensitive and does not say it of tags. The tagging page says "Unlike tags, span attributes and log attributes are case-sensitive", but beside span and metric tags, which it says are put in lower case. It does not say what a tag of a log does.'
 
 [[open]]
 name = 'tag_key_case'
@@ -111,6 +111,18 @@ reason = 'Datadog writes some tags in lower case. Nothing says whether a key wit
 [[open]]
 name = 'glued_quotes'
 reason = 'Quotes that touch the text before them are in the pages of Observability Pipelines (`tags:service\:"web-store"` finds the tag `service:web-store`), and in none of the log search syntax: they may group the text, or be characters of it, which in free text separate words.'
+
+[[open]]
+name = 'bang_in_value'
+reason = 'The page lists `!` among the characters that need a `\` and says no more. Inside the value of a field other than `message` it may negate the rest as free text, or the term may find nothing. A test of Datadog showed that `@a:foo!bar` finds neither the value `foo!bar` nor `foo` with the free word `bar`.'
+
+[[open]]
+name = 'bang_in_text'
+reason = 'The page lists `!` among the characters that need a `\` and says no more. Inside free text, or a value of `*:` or `message:`, it may negate the rest, the term may find nothing, or it may separate words as other punctuation does. A test of Datadog showed that the value of an attribute is not read so: `@a:foo!bar` finds neither the value `foo!bar` nor `foo` with the free word `bar`.'
+
+[[open]]
+name = 'full_text_tags'
+reason = '`*:` searches all log attributes, the message among them. Nothing says whether it reads the tags.'
 
 [[open]]
 name = 'question_mark'
@@ -215,7 +227,7 @@ source = 'https://docs.datadoghq.com/getting_started/tagging/'
 [[row]]
 of = 'syntax'
 names = ['all_attributes']
-code = 'A search of the words of every value of the event.'
+code = 'A search of the words of every value of the event. Whether it reads the tags is open.'
 status = 'documented'
 source = 'https://docs.datadoghq.com/logs/explorer/search_syntax/'
 
@@ -257,7 +269,7 @@ source = 'https://docs.datadoghq.com/logs/explorer/search_syntax/'
 [[row]]
 of = 'syntax'
 names = ['term']
-code = 'A value of a field, or free text where no field is written. Quotes glued to it are open.'
+code = 'A value of a field, or free text where no field is written. Quotes glued to it are open. A term with `~` or `^` is a box: the search page does not list them among the special characters, while the grammar of VRL (vectordotdev/vrl) takes neither in a term without a `\`.'
 status = 'documented'
 source = 'https://docs.datadoghq.com/logs/explorer/search_syntax/'
 
@@ -390,7 +402,7 @@ source = 'https://docs.datadoghq.com/logs/explorer/search_syntax/'
 [[row]]
 of = 'operator'
 names = ['!']
-code = '`not(settle(p))`; glued inside a term it negates the rest as free text.'
+code = '`not(settle(p))`. What one glued inside a term does is open.'
 status = 'measured'
 source = 'crates/testdata/oracles/datadog/expected.tsv'
 
@@ -474,9 +486,9 @@ source = 'https://docs.datadoghq.com/logs/explorer/search_syntax/'
 [[row]]
 of = 'attribute'
 names = ['device']
-code = 'The column of that name, compared with its case.'
+code = 'The tag of that name. The letter case of its values is open, as that of every tag.'
 status = 'documented'
-source = 'https://docs.datadoghq.com/logs/explorer/search_syntax/'
+source = 'https://docs.datadoghq.com/getting_started/tagging/'
 
 [[row]]
 of = 'attribute'
