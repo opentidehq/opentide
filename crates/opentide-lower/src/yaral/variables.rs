@@ -181,8 +181,9 @@ impl Lowering<'_, '_> {
     }
 
     /// What the variables hold: their type, their zero value and whether a
-    /// function makes them. Variables that a condition says are equal hold the
-    /// same.
+    /// function makes them. Variables that a condition says are equal have one
+    /// type and one zero value. Which of them drops it is said of each alone, as
+    /// the page has it: one that is assigned to a function does not.
     // unproved(pending #5246)
     fn kinds_of(&mut self, sides: &[Side]) {
         let mut equal: BTreeMap<String, Vec<String>> = BTreeMap::new();
@@ -194,12 +195,12 @@ impl Lowering<'_, '_> {
             let field = matches!(side.other.is, Kind::Field(_));
             let located = if field { self.locate(side.other) } else { None };
             let one = Placeholder {
-                made: !field,
                 zero: located.map(|(_, path)| path.zero),
                 typed: Some(self.typed(side.other)),
                 ..Placeholder::default()
             };
             if let Some(found) = self.placeholders.get_mut(&side.name) {
+                found.made |= !field;
                 found.holds(&one);
             }
         }
@@ -318,9 +319,8 @@ impl Lowering<'_, '_> {
 }
 
 impl Placeholder {
-    /// Takes over what another definition says that it holds.
+    /// Takes over the type and the zero value of another definition.
     fn holds(&mut self, other: &Self) {
-        self.made |= other.made;
         self.zero = least(self.zero.take(), other.zero.clone());
         self.typed = least(self.typed, other.typed);
     }

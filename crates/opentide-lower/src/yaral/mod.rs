@@ -80,10 +80,10 @@ pub(super) struct Placeholder {
     inputs: Vec<usize>,
     /// The condition that gave it to each of them.
     by: BTreeMap<usize, usize>,
-    /// Whether a function makes it, or a variable that it equals, so that its
-    /// zero value is not dropped.
+    /// Whether a function makes it, so that its zero value is not dropped.
     made: bool,
-    /// The zero value of the field that it is, where a test can name it.
+    /// The zero value of the field that it or an equal variable is, where a test
+    /// can name it.
     zero: Option<fields::Zero>,
     /// Its type. Of several, the first of [`Typed`]: the order of the lines has
     /// no meaning.

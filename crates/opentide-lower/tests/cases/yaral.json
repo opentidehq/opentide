@@ -11747,7 +11747,7 @@
    "operator::placeholder"
   ],
   "says": "hand",
-  "source": "By hand: the page drops the zero value of a field and not that of a function; what a copy equals is as much a function's, in any order of the lines.",
+  "source": "By hand: the page drops the zero value of a match variable, and not of one that is assigned to a function; `$x` is, and `$y` is not, in any order of the lines.",
   "events": [
    {
     "fields": {
@@ -11765,13 +11765,13 @@
   "quiet": true
  },
  {
-  "name": "a copy of a function's zero value is kept",
+  "name": "a field's zero value is dropped beside a copy of a function",
   "query": "rule r {\n  events:\n    $a.metadata.event_type = \"A\"\n    $x = strings.to_lower($a.target.hostname)\n    $y = $a.target.hostname\n    $y = $x\n  match:\n    $y by 5m\n  condition:\n    $a\n}",
   "covers": [
    "operator::placeholder"
   ],
   "says": "hand",
-  "source": "By hand: the page drops the zero value of a field and not that of a function; what a copy equals is as much a function's, in any order of the lines.",
+  "source": "By hand: the page drops the zero value of a match variable, and not of one that is assigned to a function; `$x` is, and `$y` is not, in any order of the lines.",
   "events": [
    {
     "fields": {
@@ -11779,13 +11779,7 @@
     }
    }
   ],
-  "rows": [
-   {
-    "y": "",
-    "window_start": "2026-01-01T00:00:00Z",
-    "window_end": "2026-01-01T00:05:00Z"
-   }
-  ],
+  "rows": [],
   "quiet": true
  },
  {
