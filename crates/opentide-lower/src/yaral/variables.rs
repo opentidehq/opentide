@@ -88,8 +88,7 @@ impl Lowering<'_, '_> {
         used
     }
 
-    /// What each condition may define, by what: read once, as a chain of
-    /// definitions written backwards takes a turn for each.
+    /// What each condition may define, and by what.
     // unproved(pending #5246)
     fn sides<'p>(&self, conditions: &[&'p Part]) -> Vec<Side<'p>> {
         let mut sides = Vec::new();
