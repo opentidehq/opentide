@@ -2196,3 +2196,7 @@ message:foo *
 ## message:foo ** asks for a word
 message:foo **
 {"alert":null,"context":["index"],"language":"kuery","mir":"1.0","plans":{"main":{"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"any":[{"case":"simple","missing":false,"op":"word","part":"whole","test":{"field":"message"},"tokenizer":"uax29","values":[{"const":"foo"}]},{"case":"simple","dialect":"pcre","missing":false,"op":"regex","span":"part","test":{"field":"message"},"values":[{"const":"[^\\W_²³¹¼½¾]"}]}],"at":[0,14]}}},"profile":"kuery/1"}
+
+## a time from now past what a module reads is asked
+event.created < now+100000d
+{"alert":null,"context":["index"],"language":"kuery","mir":"1.0","plans":{"main":{"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[0,27],"settle":{"truth":{"args":[{"field":"event.created"},{"const":"now+100000d"}],"box":"<","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}}},"profile":"kuery/1"}

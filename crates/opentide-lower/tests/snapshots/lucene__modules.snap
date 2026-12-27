@@ -3050,3 +3050,15 @@ f:"10.0.0.0/08"
 ## the host fails on a regular expression that is not read
 b:/x{2000}y*/ OR a:k
 {"alert":null,"language":"lucene","mir":"1.0","plans":{"main":{"input":{"name":"events","node":"source"},"node":"filter","where":{"any":[{"at":[0,13],"id":"lucene:mapping:b","open":[{"missing":false,"op":"eq","test":{"args":[{"field":"b"},{"const":"x{2000}y*"},["case",{"const":"exact"}],["dialect",{"const":"lucene"}],["flags",{"const":"s"}],["span",{"const":"whole"}]],"box":"regex","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"},"values":[{"const":true}]},{"settle":{"truth":{"args":[{"field":"b"},{"const":"x{2000}y*"}],"box":"regexp","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}],"reason":"The index says whether the field keeps its values whole or is cut into words, and nobody gave its mapping."},{"at":[17,20],"id":"lucene:mapping:a","open":[{"missing":false,"op":"eq","test":{"field":"a"},"values":[{"const":"k"}]},{"case":"simple","missing":false,"op":"word","part":"whole","test":{"field":"a"},"tokenizer":"uax29","values":[{"const":"k"}]}],"reason":"The index says whether the field keeps its values whole or is cut into words, and nobody gave its mapping."}],"at":[0,20]}}},"profile":"lucene/1"}
+
+## a time from now past what a module reads is asked
+event.created:<now+100000d
+{"alert":null,"context":["index"],"language":"lucene","mir":"1.0","plans":{"main":{"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[0,26],"settle":{"truth":{"args":[{"field":"event.created"},{"const":"now+100000d"}],"box":"<","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}}},"profile":"lucene/1"}
+
+## event.risk_score:<1e400 is asked, which every number is below
+event.risk_score:<1e400
+{"alert":null,"context":["index"],"language":"lucene","mir":"1.0","plans":{"main":{"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[0,23],"settle":{"truth":{"args":[{"field":"event.risk_score"},{"const":"1e400"}],"box":"<","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}}},"profile":"lucene/1"}
+
+## an address written with more zeros is asked
+source.ip:"00001::1"
+{"alert":null,"context":["index"],"language":"lucene","mir":"1.0","plans":{"main":{"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[0,20],"settle":{"truth":{"args":[{"field":"source.ip"},{"const":"00001::1"}],"box":"==","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}}},"profile":"lucene/1"}

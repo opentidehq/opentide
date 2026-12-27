@@ -114,6 +114,25 @@ fn without_bang(written: &str) -> &str {
     written.trim_start_matches('!')
 }
 
+/// The type that Kusto converts each element of a list or a table to: the
+/// tested value's, and a text beside a value of several types, but with `in`.
+/// Beside a guid they stay as they are.
+fn element_type(how: &Membership, tested: Type) -> Option<Type> {
+    match tested {
+        Type::Dyn | Type::Unknown => (!matches!(how, Membership::Among)).then_some(Type::Str),
+        Type::Guid => None,
+        other => Some(other),
+    }
+}
+
+/// Whether `in~` of a value of a type is `in`: its values have no letters.
+fn is_caseless(of: Type) -> bool {
+    matches!(
+        of,
+        Type::Int | Type::Long | Type::Real | Type::Bool | Type::Time | Type::Span
+    )
+}
+
 /// The name that the query writes, from the name of an expansion.
 pub(super) fn unlabelled(name: &str) -> &str {
     name.trim_start_matches("let::")
@@ -200,6 +219,9 @@ impl Kql<'_> {
 
     /// An expression, as far as a module has room for it.
     pub(super) fn expr(&mut self, of: &Expr, row: &mut Row<'_>) -> Expressed {
+        if self.is_too_much() {
+            return Expressed::Value(Term::constant(Constant::Missing), Type::Unknown);
+        }
         let at = self.s.place(of.at);
         if self.level >= super::MOST_LEVELS {
             return self
@@ -359,9 +381,26 @@ impl Kql<'_> {
         row: &mut Row<'_>,
     ) -> Expressed {
         let left = self.term(lhs, row);
-        let values = self.set(set, row);
+        let how = membership_of(without_bang(written));
+        let to = element_type(&how, left.1);
+        let mut values = self.set(set, to, row);
         let profile = self.s.profile;
-        match membership_of(without_bang(written)) {
+        let any = matches!(how, Membership::Texts(TextOp::Listed, Quantor::Any));
+        if any && convert::has_null_among(&values) {
+            // `has_any` finds a null in every value, also in one that is null.
+            let values = values.into_iter().map(|(value, _)| value).collect();
+            let test = compared::settled(profile, left, values, true);
+            return Expressed::Test(test.written(written));
+        }
+        if let Some(to) = to {
+            values = convert::elements_as(profile, values, to);
+        }
+        // `in~` of what has no letter case is `in`.
+        let how = match how {
+            Membership::Texts(TextOp::Caseless, _) if is_caseless(left.1) => Membership::Among,
+            other => other,
+        };
+        match how {
             Membership::Texts(op, how) => {
                 let test = searched::on_text(profile, op, written, left, values, how);
                 Expressed::Test(test)
@@ -371,8 +410,9 @@ impl Kql<'_> {
         }
     }
 
-    /// The values of a list: those written, or a table's first column.
-    fn set(&mut self, of: &Set, row: &mut Row<'_>) -> Vec<(Term, Type)> {
+    /// The values of a list: those written, or a table's first column, as a
+    /// value of the type `to` where there is one.
+    fn set(&mut self, of: &Set, to: Option<Type>, row: &mut Row<'_>) -> Vec<(Term, Type)> {
         match of {
             Set::Table(table) => {
                 if let Some(value) = self.value_of(table, row) {
@@ -380,13 +420,13 @@ impl Kql<'_> {
                 }
                 let at = table.at;
                 let table = self.tabular(table);
-                vec![self.column_as_list(table, at)]
+                vec![self.column_as_list(table, to, at)]
             }
             Set::Listed(values) => {
                 let mut listed = Vec::with_capacity(values.len());
                 let mut i = 0;
                 while i < values.len() {
-                    listed.push(self.listed(&values[i], row));
+                    listed.push(self.listed(&values[i], to, row));
                     i += 1;
                 }
                 listed
@@ -395,13 +435,13 @@ impl Kql<'_> {
     }
 
     /// A value of a list, or a table that a name in it stands for.
-    fn listed(&mut self, one: &Expr, row: &mut Row<'_>) -> (Term, Type) {
+    fn listed(&mut self, one: &Expr, to: Option<Type>, row: &mut Row<'_>) -> (Term, Type) {
         match &one.says {
             Says::Name(name)
                 if row.find(&name.text).is_none() && self.is_table(&name.text, &name.stands) =>
             {
                 let table = self.table_named(&name.text, name.at, &name.stands);
-                self.column_as_list(table, name.at)
+                self.column_as_list(table, to, name.at)
             }
             _ => self.term(one, row),
         }
@@ -466,7 +506,11 @@ impl Kql<'_> {
         }
         match &of.stands {
             Stands::Given(number) => match self.held(*number) {
-                Some(Held::Value(term, ty)) => Expressed::Value(term.again(), *ty),
+                Some(Held::Value(term, ty)) => {
+                    let (term, ty) = (term.again(), *ty);
+                    self.takes_all_of(term.draft());
+                    Expressed::Value(term, ty)
+                }
                 _ => self.table_value(of),
             },
             Stands::Let(one) => match &one.of {
@@ -498,7 +542,16 @@ impl Kql<'_> {
         self.enter(&convert::joined_name("let", name), at);
         let made = self.expr(value, &mut Row::nothing());
         self.s.leave();
+        self.takes_value(&made);
         made
+    }
+
+    /// Counts what an expansion made, as every part of it stands in the module.
+    pub(super) fn takes_value(&mut self, made: &Expressed) {
+        self.takes_all_of(match made {
+            Expressed::Value(term, _) => term.draft(),
+            Expressed::Test(test) => test.draft(),
+        });
     }
 
     /// The name of a table where a value stands: its first column.
@@ -551,7 +604,7 @@ impl Kql<'_> {
     }
 
     /// Every value of a table's first column, as one list.
-    fn column_as_list(&mut self, table: Table, at: ByteSpan) -> (Term, Type) {
+    fn column_as_list(&mut self, table: Table, to: Option<Type>, at: ByteSpan) -> (Term, Type) {
         if table.columns.is_empty() {
             // No plan reads the table, so the box says what is in it.
             let text = self.whole_text(at);
@@ -559,7 +612,8 @@ impl Kql<'_> {
             return (of.at(self.s.place(at), self.s.via()), Type::Dyn);
         }
         let name = table.columns[0].0.clone();
-        let of = convert::set_of(&name, table.columns[0].1);
+        let (of, ty) = convert::column(self.s.profile, &name, table.columns[0].1, to);
+        let of = convert::set_of(&name, of, ty);
         let plan = table.plan.group(Keys::None, vec![of], OnEmpty::Row);
         let plan_name = convert::numbered("set", self.number());
         let plan = self.s.plan(&plan_name, plan, true);

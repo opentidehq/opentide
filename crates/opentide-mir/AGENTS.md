@@ -51,6 +51,7 @@ dependency: a crate that is not proved would be a hole in this one.
 | `sums`, `lists` | sums and means, exact in any order; order, repeats, extremes and slices of lists |
 | `texts`, `wording` | lengths, parts, joins, splits and replacements of characters, and the functions of values on them |
 | `sized` | whole numbers from others: `absolute`, `floor`, `ceil`, `round`, `power` of whole numbers, `bits` |
+| `spelled` | the characters, digits and parts of a text and the days of the calendar, open to `opentide-lower`'s `texts`: names of `read` and `moment` |
 | `unicode` | what a character is in Unicode's tables, and the letter case of texts |
 | `worded` | texts cut into words by each tokenizer the specification names or a module defines, and the parts a `word` test asks for: `Cut`, `Tokenizer`, `all_words` |
 | `matching` | texts that start with, end with or contain another, or match a pattern with wildcards, in time that grows with the text's length times the pattern's |
@@ -112,3 +113,11 @@ dependency: a crate that is not proved would be a hole in this one.
 cargo xtask verify -p opentide-mir
 cargo test -p opentide-mir   # with the specification's fixtures, crates/testdata/conformance/specifications-mir
 ```
+
+`tests/differential.rs` compares `evaluate` with the specification's reference evaluator (#4516):
+`tests/differential/fixed.jsonl` in pull requests, thousands of fresh modules of
+`differential/generate.py` in the nightly. A new node, function or option goes into the generator,
+and its census list; then write the fixed set again (the test's header has the commands). A
+nightly failure prints the seed, the smallest case that differs and the command that runs it. A
+difference is listed in `KNOWN` only where the reference is wrong, the text is silent or the engine's
+fix has its own issue, with a smallest case in `differential/known.jsonl` and a narrow predicate.

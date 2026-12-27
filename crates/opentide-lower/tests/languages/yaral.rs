@@ -374,6 +374,89 @@ fn a_write_has_the_columns_that_select_leaves_out() {
     }
 }
 
+/// The columns that a join with the table made stand aside for a write to it:
+/// where there is no such column, nothing does.
+#[test]
+fn a_write_puts_aside_what_a_join_made_alone() {
+    let aside = |query: &str| module_of(query).to_string().contains("$joined.");
+    let write = "export: %t.write_row(c: $p)\nselect: $p";
+    let joined = "$e.principal.hostname = %t.a\noutcome: $p = $e.principal.port\n";
+    assert!(aside(&format!("{joined}{write}, %t.c")));
+    let module = module_of(&format!("{joined}{write}, %t.c"));
+    let dropped = having(&module, "drop");
+    assert!(
+        dropped
+            .iter()
+            .any(|o| o["drop"] == serde_json::json!(["$joined.%t.c"])),
+        "{module}"
+    );
+    // Nothing reads the column, so the join does not have it.
+    assert!(!aside(&format!("{joined}{write}")));
+    // The table that is joined is another one.
+    let other = joined.replace("%t", "%u");
+    assert!(!aside(&format!("{other}{write}, %u.c")));
+    // The groups have no column of the table.
+    let grouped = "$e.principal.hostname = %t.a\n$e.principal.ip = %t.c\n\
+                   match: $e.principal.port\noutcome: $p = count($e.metadata.id)\n";
+    assert!(!aside(&format!("{grouped}{write}")));
+}
+
+/// `dedup` reads each copy of an event, and the event is there once before
+/// `limit` counts, in the order that it cuts, and before a write.
+#[test]
+fn a_search_gives_an_event_once_between_dedup_and_limit() {
+    let module = module_of(
+        "principal.ip != \"\"\ndedup: target.hostname\norder: principal.ip desc\nlimit: 2\n\
+         export: %t.write_row(a: principal.hostname)",
+    );
+    let nodes = having(&module, "node");
+    let steps: Vec<(&str, usize)> = nodes
+        .iter()
+        .filter(|o| o["node"] == "keep" || o["node"] == "write")
+        .map(|o| {
+            let sorted = o.get("order").and_then(Value::as_array).map_or(0, Vec::len);
+            let by = match o.get("per").and_then(|per| per.get(0)) {
+                Some(key) if key["field"] == "$id" => "event",
+                Some(_) => "dedup",
+                None if o["node"] == "write" => "write",
+                None => "limit",
+            };
+            (by, sorted)
+        })
+        .collect();
+    let last_first = [("write", 0), ("limit", 1), ("event", 1), ("dedup", 0)];
+    assert_eq!(steps, last_first, "{module}");
+    // What unnests nothing has each event once already.
+    let module =
+        module_of("$e.principal.hostname = $f.principal.hostname\nall $e.principal.ip != \"\"");
+    let nodes = having(&module, "node");
+    assert!(nodes.iter().all(|o| o["node"] != "keep"), "{module}");
+}
+
+/// A condition on a variable that several events have is said of one of them,
+/// and a variable made of an outcome, which is of no event, is still defined.
+#[test]
+fn a_condition_on_a_shared_variable_is_said_once() {
+    let rule = |line: &str| {
+        module_of(&format!(
+            "rule r {{\n events:\n $x = $a.principal.hostname\n $x = $b.principal.hostname\n {line}\n \
+             match:\n $x by 5m\n outcome:\n $o = \"q\"\n condition:\n $a and $b\n}}"
+        ))
+    };
+    let module = rule("$x != \"h\"");
+    let nodes = having(&module, "node");
+    let said = nodes
+        .iter()
+        .filter(|o| o["node"] == "filter" && o["where"]["values"][0]["const"] == "h");
+    assert_eq!(said.count(), 1, "{module}");
+    let module = rule("$y = strings.concat($o, $b.target.hostname)\n $y != \"k\"");
+    let unread = having(&module, "box");
+    assert!(
+        !unread.is_empty() && unread.iter().all(|o| o["args"][0]["const"] == "$o"),
+        "{module}"
+    );
+}
+
 /// `unselect` leaves out the column of the event that it names, not that of
 /// another one.
 #[test]
@@ -402,6 +485,11 @@ fn unselect_leaves_out_the_columns_of_its_event() {
         module["plans"]["main"]["drop"],
         serde_json::json!(["principal.hostname"])
     );
+    // A field of an event that `match` does not name is no column there.
+    let module = module_of(&format!(
+        "$f.principal.hostname = {grouped}\nunselect: $f.principal.hostname"
+    ));
+    assert_eq!(module["plans"]["main"]["drop"], serde_json::json!([]));
     // A bracket in a key ends no place, and a place may stand inside a path.
     for (of, whole) in [
         (r#"additional.fields["a]b[c"]"#, "additional.fields"),
@@ -421,6 +509,9 @@ fn unselect_leaves_out_the_columns_of_its_event() {
 fn a_column_selected_twice_makes_the_query_a_box() {
     let two = "$e.principal.hostname = $f.principal.hostname";
     let twice = "a column selected twice";
+    // An outcome variable and a field of one name are two columns.
+    let named = "$e.b = 1\noutcome: $intermediary = $e.a\nselect: $intermediary, intermediary[0]";
+    assert_boxed_whole(&named.replace("$e.", ""), "yaral.select", twice);
     let several = "several `select` or `unselect` sections";
     let boxed = [
         ("select: $e.a, $e.a", twice),
@@ -1240,6 +1331,9 @@ fn select_reads_an_entity_and_a_detection() {
     let graph = having(&module, "columns");
     let columns = graph[0]["columns"].as_array().unwrap();
     assert!(columns.iter().any(|c| c == "entity.ip"), "{module}");
+    // Also where nothing else says that it is the graph that is searched.
+    let module = module_of("select:\n graph.entity.ip\n");
+    assert_eq!(having(&module, "name")[0]["name"], "graph", "{module}");
     // A detection's `detection` is repeated, and an event has none.
     let module = module_of("detection.id = \"d\"\nselect:\n detection.detection.rule_name\n");
     assert_eq!(reads_of(&module, "$whole.detection.rule_name"), 1);
@@ -1276,6 +1370,16 @@ fn a_stage_says_that_what_it_shows_is_left_out() {
     assert_eq!(of(""), 0);
     assert_eq!(of("select: principal.port"), 1);
     assert_eq!(of("unselect: principal.port"), 1);
+    // So nothing in them makes the stage a box.
+    for shown in [
+        "select: principal.port select: principal.ip",
+        "select: principal.port, principal.port",
+    ] {
+        let query = format!(
+            "stage s {{ principal.port = 1 match: principal.port {shown} }}\n$s.principal.port = 1"
+        );
+        assert_eq!(boxes(&module_of(&query)), [""; 0], "{query}");
+    }
 }
 
 /// A field without a variable is named by its path, also beside the same path
@@ -1289,4 +1393,33 @@ fn a_bare_field_beside_one_of_a_variable_keeps_its_name() {
     let by = group["keys"].as_array().unwrap();
     let names: Vec<&str> = by.iter().filter_map(|b| b[0].as_str()).collect();
     assert_eq!(names, [of, "g.metadata.product_name"], "{module}");
+}
+
+/// An outcome variable is a column of the groups, which `unselect` leaves out.
+#[test]
+fn unselect_leaves_out_an_outcome_variable() {
+    let module = module_of(
+        "target.port = 1\nmatch: principal.port\noutcome: $n = count(metadata.id)\nunselect: $n",
+    );
+    assert_eq!(
+        module["plans"]["main"]["drop"],
+        serde_json::json!(["n"]),
+        "{module}"
+    );
+}
+
+/// Each column is left out once, however many keys of its map are named.
+#[test]
+fn unselect_of_many_keys_names_each_column_once() {
+    let keys: Vec<String> = (0..50)
+        .map(|n| format!("additional.fields[\"k{n}\"]"))
+        .collect();
+    let tests: Vec<String> = keys.iter().map(|key| format!("{key} = \"1\"")).collect();
+    let module = module_of(&format!(
+        "{}\nunselect: {}",
+        tests.join("\n"),
+        keys.join(", ")
+    ));
+    let dropped = module["plans"]["main"]["drop"].as_array().unwrap();
+    assert_eq!(dropped.len(), 51, "{dropped:?}");
 }

@@ -4,6 +4,8 @@
 //! that the event has it.
 use opentide_core::ByteSpan;
 #[cfg(verus_keep_ghost)]
+use opentide_semantics::breaks::uax29;
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::env::Scope;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::json::{self as formal, as_text};
@@ -12,7 +14,7 @@ use opentide_semantics::meaning::World;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::text::{Piece, fold, glob, joined, pieces};
+use opentide_semantics::text::{Piece, cut, fold, glob, joined, pieces};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Text, Value, column, listed, one};
 #[cfg(verus_keep_ghost)]
@@ -33,6 +35,7 @@ use super::place::{Lower, unknown};
 use super::scan::{self, Letter};
 #[cfg(verus_keep_ghost)]
 use super::scan::{lemma_glob_alone, lemma_glob_between, terms};
+use super::word::WORD;
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
 use crate::form::{Predicate, Term, Why};
@@ -119,13 +122,16 @@ pub proof fn lemma_field_worth(w: World, of: Term, s: Scope, name: Text)
 }
 
 } // verus!
-/// The pattern of a word.
+/// What a wildcard reads: of free text, the message alone.
 #[verus_spec(r =>
     ensures
-        r@ == word(),
+        r == meaning::for_wildcards(of),
 )]
-const fn word_pattern() -> &'static str {
-    r"(?:[\p{L}\p{M}\p{N}_]|(?<=[\p{L}\p{M}])[.:'’·](?=[\p{L}\p{M}])|(?<=\p{Nd})[.,;'’](?=\p{Nd}))+"
+const fn for_wildcards(of: Searched) -> Searched {
+    match of {
+        Searched::Text => Searched::Message,
+        of => of,
+    }
 }
 
 /// The letter case of a search: ignored, beyond ASCII as far as nobody says.
@@ -317,7 +323,7 @@ impl Lower<'_, '_> {
         proof_decl! { let ghost given = args@; }
         let mut made = Term::call("capture", args);
         proof_decl! { let ghost call = made.formal(); }
-        made = made.with("pattern", word_pattern());
+        made = made.with("pattern", WORD);
         proof_decl! { let ghost first = made.formal(); }
         made = made.with("dialect", "pcre");
         proof_decl! { let ghost second = made.formal(); }
@@ -458,6 +464,31 @@ proof fn lemma_captures(parts: Seq<formal::Json>, given: Seq<Term>, lists: bool)
 } // verus!
 #[verus_verify]
 impl Lower<'_, '_> {
+    /// A word that matches a pattern.
+    #[verus_spec(r =>
+        requires
+            !(of is Text),
+        ensures
+            forall|q: Asked, w: World, s: Scope| #[trigger] self.fits(q, w, s) ==> true_when(w, r, s, meaning::in_a_row(q, of, seq![part@], case.case(q))),
+    )]
+    fn one_word(&self, of: Searched, part: &[Letter], case: Letters, at: ByteSpan) -> Predicate {
+        let read = self.reads(of, at);
+        let each = self.each_word(read, true, at);
+        let one = scan::glob(part);
+        let patterns = vec![one];
+        let r = self.takes(each, Asking::Glob, case, &patterns, at);
+        proof! {
+            assert forall|q: Asked, w: World, s: Scope| #[trigger] self.fits(q, w, s) implies true_when(w, r, s, meaning::in_a_row(q, of, seq![part@], case.case(q))) by {
+                let v = searched(q, of);
+                assert(worth(w, read, s, v));
+                assert(worth(w, each, s, all_matches(word(), v)));
+                assert(patterns@ =~= seq![one]);
+                lemma_one_word(q, of, part@, case.case(q), patterns@);
+            }
+        }
+        r
+    }
+
     /// Words that follow each other, each matching its pattern.
     #[verus_spec(r =>
         requires
@@ -473,21 +504,8 @@ impl Lower<'_, '_> {
         at: ByteSpan,
     ) -> Predicate {
         if parts.len() == 1 {
-            let read = self.reads(of, at);
-            let each = self.each_word(read, true, at);
-            let one = scan::glob(&parts[0]);
-            let patterns = vec![one];
-            let r = self.takes(each, Asking::Glob, case, &patterns, at);
-            proof! {
-                assert forall|q: Asked, w: World, s: Scope| #[trigger] self.fits(q, w, s) implies true_when(w, r, s, meaning::in_a_row(q, of, terms(parts@), case.case(q))) by {
-                    let v = searched(q, of);
-                    assert(worth(w, read, s, v));
-                    assert(worth(w, each, s, all_matches(word(), v)));
-                    assert(patterns@ =~= seq![one]);
-                    lemma_one_word(q, of, parts@, case.case(q), patterns@);
-                }
-            }
-            return r;
+            proof! { assert(terms(parts@) =~= seq![parts@[0]@]); }
+            return self.one_word(of, &parts[0], case, at);
         }
         let element = self.element(at);
         let each = self.each_word(element, false, at);
@@ -621,6 +639,65 @@ impl Lower<'_, '_> {
         r
     }
 
+    /// A word for each pattern, each in any of the texts that are searched.
+    #[verus_spec(r =>
+        requires
+            !(of is Text),
+        ensures
+            forall|q: Asked, w: World, s: Scope| #[trigger] self.fits(q, w, s) ==> true_when(w, r, s, meaning::in_any_text(q, of, terms(parts@), case.case(q))),
+    )]
+    fn in_any_text(
+        &self,
+        of: Searched,
+        parts: &[Vec<Letter>],
+        case: Letters,
+        at: ByteSpan,
+    ) -> Predicate {
+        let mut tests: Vec<Predicate> = Vec::new();
+        let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                !(of is Text),
+                i <= parts.len(),
+                tests.len() == i,
+                forall|q: Asked, w: World, s: Scope, k: int| #![trigger self.fits(q, w, s), tests@[k]]
+                    self.fits(q, w, s) && 0 <= k < i ==> true_when(w, tests@[k], s, meaning::in_a_row(q, of, seq![parts@[k]@], case.case(q))),
+            decreases parts.len() - i
+        ))]
+        while i < parts.len() {
+            let test = self.one_word(of, &parts[i], case, at);
+            proof_decl! { let ghost before = tests@; }
+            tests.push(test);
+            proof! {
+                assert forall|q: Asked, w: World, s: Scope, k: int| #![trigger self.fits(q, w, s), tests@[k]]
+                    self.fits(q, w, s) && 0 <= k < i + 1 implies true_when(w, tests@[k], s, meaning::in_a_row(q, of, seq![parts@[k]@], case.case(q))) by {
+                    if k < i {
+                        assert(tests@[k] == before[k]);
+                    }
+                }
+            }
+            i += 1;
+        }
+        proof_decl! { let ghost given = tests@; }
+        let r = self.all(tests, at);
+        proof! {
+            assert forall|q: Asked, w: World, s: Scope| #[trigger] self.fits(q, w, s) implies true_when(w, r, s, meaning::in_any_text(q, of, terms(parts@), case.case(q))) by {
+                let k = case.case(q);
+                let all = terms(parts@);
+                let each = Seq::new(parts@.len(), |n: int| meaning::in_a_row(q, of, seq![all[n]], k));
+                assert(each_when(w, given, s, each));
+                assert((forall|n: int| 0 <= n < each.len() ==> each[n]) == meaning::in_any_text(q, of, all, k)) by {
+                    if forall|n: int| 0 <= n < each.len() ==> each[n] {
+                        assert forall|n: int| 0 <= n < all.len() implies meaning::in_a_row(q, of, seq![#[trigger] all[n]], k) by {
+                            assert(each[n]);
+                        }
+                    }
+                }
+            }
+        }
+        r
+    }
+
     /// A term with wildcards anywhere in what a search reads.
     #[verus_spec(r =>
         ensures
@@ -723,7 +800,7 @@ impl Lower<'_, '_> {
         }
         // The pattern is one of a word as it stands, or is cut at its separators as
         // the page says of a query, or is one of the whole text, or asks for the
-        // words between its separators wherever they are.
+        // words between its separators wherever one text has them, or the event.
         let cut = scan::cut(&parts);
         let first = self.in_a_row(of, &parts, case, at);
         let second = if cut.is_empty() {
@@ -737,8 +814,13 @@ impl Lower<'_, '_> {
         } else {
             self.in_any_order(of, &cut, case, at)
         };
+        let fifth = if cut.is_empty() {
+            self.in_a_row(of, &parts, case, at)
+        } else {
+            self.in_any_text(of, &cut, case, at)
+        };
         let why = unknown("wildcard_separators");
-        let all = vec![first, second, third, fourth];
+        let all = vec![first, second, third, fourth, fifth];
         proof_decl! { let ghost given = all@; }
         let r = self.one_of(&why, all, at);
         proof! {
@@ -749,8 +831,9 @@ impl Lower<'_, '_> {
                     if cut@.len() == 0 { meaning::in_a_row(q, of, terms(parts@), k) } else { meaning::in_a_row(q, of, terms(cut@), k) },
                     meaning::anywhere(q, of, term@, k),
                     if cut@.len() == 0 { meaning::in_a_row(q, of, terms(parts@), k) } else { meaning::in_any_order(q, of, terms(cut@), k) },
+                    if cut@.len() == 0 { meaning::in_a_row(q, of, terms(parts@), k) } else { meaning::in_any_text(q, of, terms(cut@), k) },
                 ];
-                assert(given =~= seq![first, second, third, fourth]);
+                assert(given =~= seq![first, second, third, fourth, fifth]);
                 assert(each_when(w, given, s, hold));
             }
         }
@@ -803,6 +886,62 @@ impl Lower<'_, '_> {
         r
     }
 
+    /// Each word of a text, each in any of the texts that are searched.
+    #[verus_spec(r =>
+        ensures
+            forall|q: Asked, w: World, s: Scope| #[trigger] self.fits(q, w, s) ==> true_when(w, r, s, meaning::each_word(q, of, text@)),
+    )]
+    fn each_of(&self, of: Searched, text: &str, at: ByteSpan) -> Predicate {
+        let own = scan::own_words(text);
+        let mut tests: Vec<Predicate> = Vec::new();
+        let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= own.len(),
+                tests.len() == i,
+                forall|q: Asked, w: World, s: Scope, k: int| #![trigger self.fits(q, w, s), tests@[k]]
+                    self.fits(q, w, s) && 0 <= k < i ==> true_when(w, tests@[k], s, meaning::has_words(q, of, own@[k]@, WordPart::Phrase)),
+            decreases own.len() - i
+        ))]
+        while i < own.len() {
+            let found = self.words(of, &own[i], WordPart::Phrase, at);
+            proof_decl! { let ghost before = tests@; }
+            tests.push(found);
+            proof! {
+                assert forall|q: Asked, w: World, s: Scope, k: int| #![trigger self.fits(q, w, s), tests@[k]]
+                    self.fits(q, w, s) && 0 <= k < i + 1 implies true_when(w, tests@[k], s, meaning::has_words(q, of, own@[k]@, WordPart::Phrase)) by {
+                    if k < i {
+                        assert(tests@[k] == before[k]);
+                    }
+                }
+            }
+            i += 1;
+        }
+        proof_decl! { let ghost given = tests@; }
+        let r = self.all(tests, at);
+        proof! {
+            assert forall|q: Asked, w: World, s: Scope| #[trigger] self.fits(q, w, s) implies true_when(w, r, s, meaning::each_word(q, of, text@)) by {
+                let all = cut(text@, uax29(text@));
+                let each = Seq::new(own@.len(), |n: int| meaning::has_words(q, of, own@[n]@, WordPart::Phrase));
+                assert(each_when(w, given, s, each));
+                assert((forall|n: int| 0 <= n < each.len() ==> each[n]) == meaning::each_word(q, of, text@)) by {
+                    if forall|n: int| 0 <= n < each.len() ==> each[n] {
+                        assert forall|n: int| 0 <= n < all.len() implies meaning::has_words(q, of, #[trigger] all[n], WordPart::Phrase) by {
+                            assert(own@[n]@ == all[n]);
+                            assert(each[n]);
+                        }
+                    }
+                    if meaning::each_word(q, of, text@) {
+                        assert forall|n: int| 0 <= n < each.len() implies each[n] by {
+                            assert(own@[n]@ == all[n]);
+                        }
+                    }
+                }
+            }
+        }
+        r
+    }
+
     /// A search of a term without wildcards.
     #[verus_spec(r =>
         ensures
@@ -810,45 +949,283 @@ impl Lower<'_, '_> {
     )]
     pub fn several(&self, of: Searched, term: &[Letter], phrase: bool, at: ByteSpan) -> Predicate {
         let text = scan::text(term);
-        // In free text `a&&b` asks for both words, wherever they are.
-        if matches!(of, Searched::Text) && scan::twice(term, '&') {
-            return self.words(of, &text, WordPart::AllWords, at);
-        }
         let row = self.words(of, &text, WordPart::Phrase, at);
-        // Words that escaped spaces join follow each other.
-        if phrase || scan::count_words(&text) < 2 || scan::in_row(term) {
+        if scan::settled(term, phrase) {
             return row;
         }
-        // Several words without quotes: side by side, or anywhere.
-        let all = self.words(of, &text, WordPart::AllWords, at);
-        self.either("term_words", row, all, at)
+        // Several words without quotes: side by side, or anywhere in one text, or
+        // in the event.
+        let one = self.words(of, &text, WordPart::AllWords, at);
+        let any = self.each_of(of, &text, at);
+        let all = vec![row, one, any];
+        proof_decl! { let ghost given = all@; }
+        let r = self.one_of(&unknown("term_words"), all, at);
+        proof! {
+            assert forall|q: Asked, w: World, s: Scope| #[trigger] self.fits(q, w, s) implies true_when(w, r, s, meaning::has_several(q, of, term@, phrase)) by {
+                let hold = seq![
+                    meaning::has_words(q, of, text@, WordPart::Phrase),
+                    meaning::has_words(q, of, text@, WordPart::AllWords),
+                    meaning::each_word(q, of, text@),
+                ];
+                assert(given =~= seq![row, one, any]);
+                assert(each_when(w, given, s, hold));
+            }
+        }
+        r
+    }
+
+    /// Whether the element `e` has some words.
+    #[verus_spec(r =>
+        ensures
+            forall|q: Asked, w: World, s: Scope| #[trigger] self.fits(q, w, s) && s.elements.contains_key("e"@) ==> true_when(w, r, s, words_of_value(q, part, text@, s.elements["e"@])),
+    )]
+    fn element_has(&self, text: &str, part: WordPart, at: ByteSpan) -> Predicate {
+        let element = self.element(at);
+        let case = case_of(text);
+        let given = vec![text.to_owned()];
+        let r = self.takes(element, Asking::Words(part), case, &given, at);
+        proof! {
+            assert forall|q: Asked, w: World, s: Scope| #[trigger] self.fits(q, w, s) && s.elements.contains_key("e"@) implies true_when(w, r, s, words_of_value(q, part, text@, s.elements["e"@])) by {
+                let v = s.elements["e"@];
+                assert(worth(w, element, s, v));
+                let k = text_case(q, text@);
+                assert(case.case(q) == k);
+                assert(given@.len() == 1 && given@[0]@ == text@);
+                lemma_one_pattern(q, Asking::Words(part), k, given@, v);
+                lemma_same(v, |t: Text| Asking::Words(part).takes(q, k, t, given@[0]@), |t: Text| opentide_semantics::text::has_word(q.own, "uax29"@, part, fold(k, t), fold(k, text@)));
+            }
+        }
+        r
+    }
+
+    /// Whether the element `e` has what a side of `&&` asks for.
+    #[verus_spec(r =>
+        ensures
+            forall|q: Asked, w: World, s: Scope| #[trigger] self.fits(q, w, s) && s.elements.contains_key("e"@) ==> true_when(w, r, s, meaning::side_in(q, side@, s.elements["e"@])),
+    )]
+    fn side_in(&self, side: &[Letter], at: ByteSpan) -> Predicate {
+        let text = scan::text(side);
+        if scan::count_words(&text) == 0 {
+            let nothing = self.literal(false, at);
+            let any = self.literal(true, at);
+            let r = self.either("no_words", nothing, any, at);
+            proof! {
+                assert forall|q: Asked, w: World, s: Scope| #[trigger] self.fits(q, w, s) && s.elements.contains_key("e"@) implies true_when(w, r, s, meaning::side_in(q, side@, s.elements["e"@])) by {
+                    assert(true_when(w, nothing, s, false));
+                    assert(true_when(w, any, s, true));
+                }
+            }
+            return r;
+        }
+        let row = self.element_has(&text, WordPart::Phrase, at);
+        if scan::settled(side, scan::quoted(side)) {
+            return row;
+        }
+        // In one text, "anywhere in the event" is anywhere in it.
+        let one = self.element_has(&text, WordPart::AllWords, at);
+        let any = self.element_has(&text, WordPart::AllWords, at);
+        let all = vec![row, one, any];
+        proof_decl! { let ghost given = all@; }
+        let r = self.one_of(&unknown("term_words"), all, at);
+        proof! {
+            assert forall|q: Asked, w: World, s: Scope| #[trigger] self.fits(q, w, s) && s.elements.contains_key("e"@) implies true_when(w, r, s, meaning::side_in(q, side@, s.elements["e"@])) by {
+                let v = s.elements["e"@];
+                let hold = seq![
+                    words_of_value(q, WordPart::Phrase, text@, v),
+                    words_of_value(q, WordPart::AllWords, text@, v),
+                    words_of_value(q, WordPart::AllWords, text@, v),
+                ];
+                assert(given =~= seq![row, one, any]);
+                assert(each_when(w, given, s, hold));
+            }
+        }
+        r
+    }
+
+    /// Whether one value that is searched has every side.
+    #[verus_spec(r =>
+        ensures
+            forall|q: Asked, w: World, s: Scope| #[trigger] self.fits(q, w, s) ==> true_when(w, r, s, meaning::in_one_value(q, of, terms(sides@))),
+    )]
+    fn in_one_value(&self, of: Searched, sides: &[Vec<Letter>], at: ByteSpan) -> Predicate {
+        let mut tests: Vec<Predicate> = Vec::new();
+        let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= sides.len(),
+                tests.len() == i,
+                forall|q: Asked, w: World, s: Scope, k: int| #![trigger self.fits(q, w, s), tests@[k]]
+                    self.fits(q, w, s) && s.elements.contains_key("e"@) && 0 <= k < i ==> true_when(w, tests@[k], s, meaning::side_in(q, sides@[k]@, s.elements["e"@])),
+            decreases sides.len() - i
+        ))]
+        while i < sides.len() {
+            let test = self.side_in(&sides[i], at);
+            proof_decl! { let ghost before = tests@; }
+            tests.push(test);
+            proof! {
+                assert forall|q: Asked, w: World, s: Scope, k: int| #![trigger self.fits(q, w, s), tests@[k]]
+                    self.fits(q, w, s) && s.elements.contains_key("e"@) && 0 <= k < i + 1 implies true_when(w, tests@[k], s, meaning::side_in(q, sides@[k]@, s.elements["e"@])) by {
+                    if k < i {
+                        assert(tests@[k] == before[k]);
+                    }
+                }
+            }
+            i += 1;
+        }
+        proof_decl! { let ghost given = tests@; }
+        let meets = self.all(tests, at);
+        let read = self.reads(of, at);
+        let r = self.some(read, meets, at);
+        proof! {
+            assert forall|q: Asked, w: World, s: Scope| #[trigger] self.fits(q, w, s) implies true_when(w, r, s, meaning::in_one_value(q, of, terms(sides@))) by {
+                let v = searched(q, of);
+                let all = terms(sides@);
+                let hold = |one: Value| meaning::has_sides(q, all, one);
+                assert(worth(w, read, s, v));
+                assert forall|i: int, here: Scope| 0 <= i < listed(v).len() && alike(here, s) implies true_when(w, meets, #[trigger] here.element(i as nat, "e"@, listed(v)[i]), hold(listed(v)[i])) by {
+                    let there = here.element(i as nat, "e"@, listed(v)[i]);
+                    let one = listed(v)[i];
+                    assert(self.fits(q, w, there));
+                    let each = Seq::new(sides@.len(), |n: int| meaning::side_in(q, all[n], one));
+                    assert(each_when(w, given, there, each)) by {
+                        assert forall|n: int| 0 <= n < given.len() implies true_when(w, #[trigger] given[n], there, each[n]) by {
+                            assert(all[n] == sides@[n]@);
+                        }
+                    }
+                    assert((forall|n: int| 0 <= n < each.len() ==> each[n]) == hold(one)) by {
+                        if forall|n: int| 0 <= n < each.len() ==> each[n] {
+                            assert forall|n: int| 0 <= n < all.len() implies meaning::side_in(q, #[trigger] all[n], one) by {
+                                assert(each[n]);
+                            }
+                        }
+                    }
+                }
+                assert(each_meets(w, meets, s, v, hold));
+                assert((!(v is Missing) && exists|i: int| 0 <= i < listed(v).len() && hold(#[trigger] listed(v)[i])) == meaning::in_one_value(q, of, all)) by {
+                    if meaning::in_one_value(q, of, all) {
+                        let i = choose|i: int| 0 <= i < listed(v).len() && meaning::has_sides(q, all, #[trigger] listed(v)[i]);
+                        assert(hold(listed(v)[i]));
+                    }
+                }
+            }
+        }
+        r
     }
 
     /// A term without an operator in it.
     #[verus_spec(r =>
         ensures
+            forall|q: Asked, w: World, s: Scope| #[trigger] self.fits(q, w, s) ==> true_when(w, r, s, meaning::has_one(q, of, term@, phrase)),
+    )]
+    fn one(&self, of: Searched, term: &[Letter], phrase: bool, at: ByteSpan) -> Predicate {
+        if scan::starred(term) {
+            return if matches!(of, Searched::Message) {
+                self.presence(Some("message"), at)
+            } else {
+                self.literal(true, at)
+            };
+        }
+        if scan::wild(term) {
+            return self.pattern(for_wildcards(of), term, at);
+        }
+        self.several(of, term, phrase, at)
+    }
+
+    /// A term without a field or a `!` in it.
+    #[verus_spec(r =>
+        ensures
             forall|q: Asked, w: World, s: Scope| #[trigger] self.fits(q, w, s) ==> true_when(w, r, s, meaning::has_term(q, term@, phrase)),
     )]
     fn term(&self, term: &[Letter], phrase: bool, at: ByteSpan) -> Predicate {
-        if scan::starred(term) {
-            return self.literal(true, at);
+        match scan::around_and(term) {
+            Some(sides) => self.both_sides(Searched::Text, term, &sides, at),
+            None => self.one(Searched::Text, term, phrase, at),
         }
-        if scan::wild(term) {
-            return self.pattern(Searched::Message, term, at);
+    }
+
+    /// `a&&b`, cut into its sides.
+    #[verus_spec(r =>
+        requires
+            terms(sides@) == meaning::sides(term@, term@.len()),
+            sides.len() > 0,
+        ensures
+            forall|q: Asked, w: World, s: Scope| #[trigger] self.fits(q, w, s) ==> true_when(w, r, s, meaning::has_both(q, of, term@)),
+    )]
+    pub fn both_sides(
+        &self,
+        of: Searched,
+        term: &[Letter],
+        sides: &[Vec<Letter>],
+        at: ByteSpan,
+    ) -> Predicate {
+        let mut tests: Vec<Predicate> = Vec::new();
+        let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= sides.len(),
+                tests.len() == i,
+                forall|q: Asked, w: World, s: Scope, k: int| #![trigger self.fits(q, w, s), tests@[k]]
+                    self.fits(q, w, s) && 0 <= k < i ==> true_when(w, tests@[k], s, meaning::has_one(q, of, sides@[k]@, meaning::quoted(sides@[k]@))),
+            decreases sides.len() - i
+        ))]
+        while i < sides.len() {
+            let side = &sides[i];
+            let test = self.one(of, side, scan::quoted(side), at);
+            proof_decl! { let ghost before = tests@; }
+            tests.push(test);
+            proof! {
+                assert forall|q: Asked, w: World, s: Scope, k: int| #![trigger self.fits(q, w, s), tests@[k]]
+                    self.fits(q, w, s) && 0 <= k < i + 1 implies true_when(w, tests@[k], s, meaning::has_one(q, of, sides@[k]@, meaning::quoted(sides@[k]@))) by {
+                    if k < i {
+                        assert(tests@[k] == before[k]);
+                    }
+                }
+            }
+            i += 1;
         }
-        self.several(Searched::Text, term, phrase, at)
+        proof_decl! { let ghost given = tests@; }
+        let apart = self.all(tests, at);
+        // `&&` is AND, or asks that one text has both.
+        let together = if scan::wild(term) {
+            let case = case_of(&scan::text(term));
+            self.in_any_order(for_wildcards(of), sides, case, at)
+        } else {
+            self.in_one_value(of, sides, at)
+        };
+        let r = self.either("glued_and", apart, together, at);
+        proof! {
+            assert forall|q: Asked, w: World, s: Scope| #[trigger] self.fits(q, w, s) implies true_when(w, r, s, meaning::has_both(q, of, term@)) by {
+                let all = terms(sides@);
+                let each = Seq::new(sides@.len(), |n: int| meaning::has_one(q, of, all[n], meaning::quoted(all[n])));
+                assert(each_when(w, given, s, each)) by {
+                    assert forall|n: int| 0 <= n < given.len() implies true_when(w, #[trigger] given[n], s, each[n]) by {
+                        assert(all[n] == sides@[n]@);
+                    }
+                }
+                let so = forall|n: int| 0 <= n < each.len() ==> each[n];
+                assert(true_when(w, apart, s, so));
+                assert(so == (forall|k: int| 0 <= k < all.len() ==> meaning::has_one(q, of, #[trigger] all[k], meaning::quoted(all[k])))) by {
+                    if so {
+                        assert forall|k: int| 0 <= k < all.len() implies meaning::has_one(q, of, #[trigger] all[k], meaning::quoted(all[k])) by {
+                            assert(each[k]);
+                        }
+                    }
+                }
+            }
+        }
+        r
     }
 
     /// Free text whose quotes are settled.
     #[verus_spec(r =>
         ensures
-            forall|q: Asked, w: World, s: Scope| #[trigger] self.fits(q, w, s) ==> true_when(w, r, s, free_of(q, term@, phrase, at)),
+            forall|q: Asked, w: World, s: Scope| #[trigger] self.fits(q, w, s) ==> true_when(w, r, s, free_of(q, term@, phrase, at, negated)),
     )]
-    fn settled(&self, term: &[Letter], phrase: bool, at: ByteSpan) -> Predicate {
+    fn settled(&self, term: &[Letter], phrase: bool, at: ByteSpan, negated: bool) -> Predicate {
         if scan::has(term, '~') || scan::has(term, '^') {
             return self.boxed("~", Why::Closed, at);
         }
-        if scan::crossed(term) {
+        if scan::crossed(term, negated) {
             return self.boxed("&&", Why::Closed, at);
         }
         if !scan::has(term, '!') {
@@ -859,25 +1236,47 @@ impl Lower<'_, '_> {
                 let has = self.term(&value, false, at);
                 let other = self.term(&rest, false, at);
                 let not = self.not(other, at);
-                self.both(has, not, at)
+                let split = self.both(has, not, at);
+                // Or it finds nothing, or the `!` only separates words.
+                let nothing = self.literal(false, at);
+                let whole = self.term(term, false, at);
+                let why = unknown("bang_in_text");
+                let all = vec![split, nothing, whole];
+                proof_decl! { let ghost given = all@; }
+                let r = self.one_of(&why, all, at);
+                proof! {
+                    assert forall|q: Asked, w: World, s: Scope| #[trigger] self.fits(q, w, s) implies true_when(w, r, s, free_of(q, term@, phrase, at, negated)) by {
+                        let a = meaning::has_term(q, value@, false);
+                        let b = meaning::has_term(q, rest@, false);
+                        assert(true_when(w, has, s, a));
+                        assert(true_when(w, other, s, b));
+                        assert(true_when(w, not, s, !b));
+                        assert(true_when(w, split, s, a && !b));
+                        let hold = seq![a && !b, false, meaning::has_term(q, term@, false)];
+                        assert(given =~= seq![split, nothing, whole]);
+                        assert(each_when(w, given, s, hold));
+                    }
+                }
+                r
             }
             None => self.boxed("!", Why::Closed, at),
         }
     }
 
-    /// Free text: a term or a phrase that no field stands before.
+    /// Free text: a term or a phrase that no field stands before. `negated` says
+    /// whether a negation does.
     #[verus_spec(r =>
         ensures
-            forall|q: Asked, w: World, s: Scope| #[trigger] self.fits(q, w, s) ==> true_when(w, r, s, meaning::free_letters(q, term@, at)),
+            forall|q: Asked, w: World, s: Scope| #[trigger] self.fits(q, w, s) ==> true_when(w, r, s, meaning::free_letters(q, term@, at, negated)),
     )]
-    pub fn free(&self, term: &[Letter], at: ByteSpan) -> Predicate {
+    pub fn free(&self, term: &[Letter], at: ByteSpan, negated: bool) -> Predicate {
         let phrase = scan::alone(term);
-        let grouped = self.settled(&scan::grouped(term), phrase, at);
+        let grouped = self.settled(&scan::grouped(term), phrase, at, negated);
         if !scan::glued(term) {
             return grouped;
         }
         // Quotes glued to a term group its text, or are characters of it.
-        let kept = self.settled(&scan::as_characters(term), phrase, at);
+        let kept = self.settled(&scan::as_characters(term), phrase, at, negated);
         self.either("glued_quotes", grouped, kept, at)
     }
 }
@@ -893,33 +1292,64 @@ pub open spec fn by_words(q: Asked, of: Searched, term: Seq<Letter>, case: Case)
         meaning::in_a_row(q, of, parts, case)
     } else {
         let cut = meaning::begun(meaning::ended(meaning::all_words(parts)));
-        let nth = meaning::picks(q, meaning::open_name("wildcard_separators"@), 4);
-        if nth == 0 || ((nth == 1 || nth == 3) && cut.len() == 0) {
+        let nth = meaning::picks(q, meaning::open_name("wildcard_separators"@), 5);
+        if nth == 0 || (nth != 2 && cut.len() == 0) {
             meaning::in_a_row(q, of, parts, case)
         } else if nth == 1 {
             meaning::in_a_row(q, of, cut, case)
         } else if nth == 2 {
             meaning::anywhere(q, of, term, case)
-        } else {
+        } else if nth == 3 {
             meaning::in_any_order(q, of, cut, case)
+        } else {
+            meaning::in_any_text(q, of, cut, case)
         }
     }
 }
 
 /// `free_letters` behind what its quotes are.
-pub open spec fn free_of(q: Asked, term: Seq<Letter>, phrase: bool, at: ByteSpan) -> bool {
+pub open spec fn free_of(
+    q: Asked,
+    term: Seq<Letter>,
+    phrase: bool,
+    at: ByteSpan,
+    negated: bool,
+) -> bool {
     if meaning::has(term, '~') || meaning::has(term, '^') {
         meaning::unsaid(q, "~"@, at)
-    } else if meaning::crossed(term) {
+    } else if meaning::crossed(term, negated) {
         meaning::unsaid(q, "&&"@, at)
     } else if !meaning::has(term, '!') {
         meaning::has_term(q, term, phrase)
     } else if meaning::one_bang(term) {
         let not = meaning::has_term(q, term.skip(meaning::bang(term) + 1), false);
-        meaning::has_term(q, term.take(meaning::bang(term)), false) && !not
+        let nth = meaning::picks(q, meaning::open_name("bang_in_text"@), 3);
+        if nth == 0 {
+            meaning::has_term(q, term.take(meaning::bang(term)), false) && !not
+        } else if nth == 1 {
+            false
+        } else {
+            meaning::has_term(q, term, false)
+        }
     } else {
         meaning::unsaid(q, "!"@, at)
     }
+}
+
+/// Whether a value has some words.
+spec fn words_of_value(q: Asked, part: WordPart, text: Text, v: Value) -> bool {
+    let case = text_case(q, text);
+    some_text(
+        v,
+        |s: Text|
+            opentide_semantics::text::has_word(
+                q.own,
+                "uax29"@,
+                part,
+                fold(case, s),
+                fold(case, text),
+            ),
+    )
 }
 
 /// Whether the words of one value match a row.
@@ -960,25 +1390,24 @@ proof fn lemma_words_in(s: Text)
 proof fn lemma_one_word(
     q: Asked,
     of: Searched,
-    parts: Seq<Vec<Letter>>,
+    part: Seq<Letter>,
     case: Case,
     patterns: Seq<String>,
 )
     requires
-        parts.len() == 1,
         patterns.len() == 1,
-        patterns[0]@ == scan::glob_of(parts[0]@),
+        patterns[0]@ == scan::glob_of(part),
     ensures
         some_text(
             all_matches(word(), searched(q, of)),
             |t: Text| one_takes(q, Asking::Glob, case, patterns, t),
-        ) == meaning::in_a_row(q, of, terms(parts), case),
+        ) == meaning::in_a_row(q, of, seq![part], case),
 {
     let v = searched(q, of);
     let is = |t: Text| one_takes(q, Asking::Glob, case, patterns, t);
-    let all = terms(parts);
+    let all = seq![part];
     let fits = |t: Text| glob(fold(case, t), meaning::pattern(all[0], case));
-    lemma_glob_alone(parts[0]@, case);
+    lemma_glob_alone(part, case);
     assert forall|t: Text| #[trigger] is(t) == fits(t) by {
         assert(Asking::Glob.takes(q, case, t, patterns[0]@) == fits(t));
     }
