@@ -730,8 +730,6 @@ pub(super) fn one_dash(of: Term) -> Term {
 }
 
 /// A part of the time that a field holds, on the clock of the log.
-// Its proof is near the limit: a solver of its own keeps other modules out of it.
-#[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
     ensures
         forall|q: Asked, w: World, at: Scope, v: Value| w.env == q.env && #[trigger] as_one(w, of, at, v) ==> as_one(w, r, at, #[trigger] each_read(v, part_read(q, part))),

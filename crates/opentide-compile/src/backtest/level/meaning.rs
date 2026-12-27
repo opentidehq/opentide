@@ -1,7 +1,7 @@
 //! What a backtest replays of a rule, against what the rule's module says.
 //!
-//! [`shows_runs`] and [`shows_alerts`] say what the view of a level has, from the
-//! level. [`replays_runs`] and [`replays_alerts`] say it from the module's alert
+//! `shows_runs` and `shows_alerts` say what the view of a level has, from the
+//! level. `replays_runs` and `replays_alerts` say it from the module's alert
 //! level, in the words of `opentide-semantics`, and the theorems at the end that the
 //! one gives the other: whatever the module sets, the replay goes by the same.
 //!

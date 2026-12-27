@@ -3,7 +3,7 @@
 //!
 //! A platform's block says it and not the query, so it is typed here and
 //! filled by whoever reads blocks (`opentide-compile`). It stays typed until
-//! [`Alert::json`]: a backtest reads the same value that a module is made of.
+//! `Alert::json`: a backtest reads the same value that a module is made of.
 //!
 //! Verus: out of scope (rule 1): each function writes the one key its name says;
 //! `opentide_mir::check`, which is proved, refuses whatever is wrong

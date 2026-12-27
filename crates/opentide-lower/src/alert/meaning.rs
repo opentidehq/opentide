@@ -1,12 +1,12 @@
 //! What a rule's alert level means: the module's alert level, in the words of
-//! `opentide-semantics`, for each thing an [`Alert`] says.
+//! `opentide-semantics`, for each thing an `Alert` says.
 //!
 //! It is written from `specs/mir.md` ("The alert level"), key by key. It names no
 //! JSON and no function that writes one, so that the proof in [`super`] is not a
-//! copy of the code: [`is_alert`] is what somebody who reads the two side by side
+//! copy of the code: `is_alert` is what somebody who reads the two side by side
 //! has to agree with.
 //!
-//! Who set a value ([`crate::form::From`]) is not here, because a module means the
+//! Who set a value (`form::From`) is not here, because a module means the
 //! same whoever set it.
 
 #[cfg(verus_keep_ghost)]
