@@ -10489,5 +10489,39 @@
    }
   ],
   "quiet": true
+ },
+ {
+  "name": "a second write of a repeated field is made for each value",
+  "query": "principal.hostname = \"h\"\nexport:\n  %t.write_row(host: principal.hostname)\n  %u.write_row(ip: principal.ip)",
+  "covers": [
+   "section::export"
+  ],
+  "says": "hand",
+  "source": "By hand: the data table page writes a field of one value; each of several is written, as none is said to be dropped.",
+  "events": [
+   {
+    "fields": {
+     "principal.ip": [
+      "1",
+      "2"
+     ],
+     "principal.hostname": "h",
+     "network.sent_bytes": 5,
+     "about": [
+      {
+       "ip": [
+        "7",
+        "8"
+       ]
+      }
+     ]
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "a"
+  ],
+  "quiet": true
  }
 ]
