@@ -1607,7 +1607,10 @@ proof fn lemma_split_fits(parts: Seq<Part>, row: Record, pick: Seq<int>)
         let (before, at) = (pick.drop_last(), pick.last());
         assert(parts[n] == part);
         lemma_apart_less(parts);
-        assert forall|k: int| 0 <= k < less.len() implies holds(row, (#[trigger] less[k]).column) by {
+        assert forall|k: int| 0 <= k < less.len() implies holds(
+            row,
+            (#[trigger] less[k]).column,
+        ) by {
             assert(less[k] == parts[k]);
         }
         lemma_split_fits(less, row, before);
