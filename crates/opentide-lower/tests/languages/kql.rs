@@ -405,3 +405,15 @@ fn a_typed_value_in_a_dynamic_is_no_null() {
     let nested = written("[dynamic({'a': 1})]");
     assert!(nested.contains(r#""const":[{"a":1}]"#), "{nested}");
 }
+
+#[test]
+fn a_union_fills_the_texts_that_the_query_names() {
+    // `LogonType` is a number in one table and a text in the other.
+    let filled = |rest: &str| {
+        let query = format!("union SecurityEvent, DeviceLogonEvents | where {rest}");
+        let module = lower(&query).unwrap().module.write();
+        module.matches(r#"["LogonType_string",{"call""#).count()
+    };
+    assert_eq!(filled(r#"Computer == "x""#), 0);
+    assert_eq!(filled(r#"LogonType_string == "x""#), 1);
+}
