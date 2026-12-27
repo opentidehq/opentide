@@ -61,6 +61,123 @@ pub(in crate::spl) open spec fn macro_says(on: On, of: plain::Called) -> bool {
     )
 }
 
+// ---- What tells one box from another
+/// A macro's call as a box is given it.
+pub(in crate::spl) open spec fn call_shown(of: plain::Called) -> Value {
+    Value::List(
+        seq![
+            Value::Str(of.name@),
+            match of.given {
+                Some(given) => Value::Str(given@),
+                None => Value::Missing,
+            },
+        ],
+    )
+}
+
+/// Where a part is written, for one whose text the tree does not have.
+pub(in crate::spl) open spec fn place(at: plain::At) -> Value {
+    Value::List(seq![Value::Int(at.span.start as int), Value::Int(at.span.end as int)])
+}
+
+/// One value of the list of `IN` as a box is given it.
+pub(in crate::spl) open spec fn given_shown(value: plain::Given, at: plain::At) -> Value {
+    match value {
+        plain::Given::Written(w) => Value::Str(w@),
+        plain::Given::Macro(called) => call_shown(called),
+        plain::Given::Unread(written) => Value::Str(written@),
+        plain::Given::List => place(at),
+    }
+}
+
+/// A whole `IN` as a box is given it: its field and its values, or its place where a
+/// macro stands for the list.
+pub(in crate::spl) open spec fn among_shown(of: plain::Among, at: plain::At) -> Value {
+    Value::List(
+        seq![
+            match of.field {
+                Some(name) => Value::Str(name@),
+                None => Value::Missing,
+            },
+            match of.values {
+                Some(values) => Value::List(
+                    Seq::new(values@.len(), |i: int| given_shown(values@[i].0, values@[i].1)),
+                ),
+                None => place(at),
+            },
+        ],
+    )
+}
+
+/// What a condition says, as a box of a whole search is given it.
+pub(in crate::spl) open spec fn condition_shown(of: plain::Asked) -> Value
+    decreases of,
+{
+    match of.asks {
+        plain::Asks::All(parts) => Value::List(
+            seq![
+                Value::Str("AND"@),
+                Value::List(
+                    Seq::new(
+                        parts@.len(),
+                        |i: int|
+                            if 0 <= i < parts@.len() {
+                                condition_shown(parts@[i])
+                            } else {
+                                Value::Missing
+                            },
+                    ),
+                ),
+            ],
+        ),
+        plain::Asks::Any(parts) => Value::List(
+            seq![
+                Value::Str("OR"@),
+                Value::List(
+                    Seq::new(
+                        parts@.len(),
+                        |i: int|
+                            if 0 <= i < parts@.len() {
+                                condition_shown(parts@[i])
+                            } else {
+                                Value::Missing
+                            },
+                    ),
+                ),
+            ],
+        ),
+        plain::Asks::Not(part) => Value::List(seq![Value::Str("NOT"@), condition_shown(*part)]),
+        plain::Asks::Compare(c) => Value::Str(c.text@),
+        plain::Asks::Among(a) => among_shown(a, of.at),
+        plain::Asks::Word(written) => Value::Str(written@),
+        plain::Asks::Directive(d) => Value::Str(d.text@),
+        plain::Asks::Macro(called) => call_shown(called),
+        plain::Asks::Rows(_, written) => Value::Str(written@),
+        plain::Asks::Unread(written) => Value::Str(written@),
+    }
+}
+
+/// A search as a box of it is given it: the words of its window, and its condition.
+pub(in crate::spl) open spec fn search_shown(of: plain::Search) -> Value {
+    Value::List(
+        seq![
+            Value::List(
+                Seq::new(
+                    of.times@.len(),
+                    |i: int|
+                        Value::List(
+                            seq![Value::Str(of.times@[i].word@), Value::Str(of.times@[i].value@)],
+                        ),
+                ),
+            ),
+            match of.terms {
+                Some(terms) => condition_shown(terms),
+                None => Value::Missing,
+            },
+        ],
+    )
+}
+
 // ---- What a text of the search says
 /// A text as Splunk reads it: without the quotes around its parts, `\\` and `\"` as
 /// one character, and "a backslash before anything but `\` and `"` is dropped, in a
@@ -260,7 +377,7 @@ pub(in crate::spl) open spec fn comparison(on: On, of: plain::Compare) -> Truth 
         } else {
             match value {
                 plain::Given::Written(w) => compared(on, name@, sign, w@),
-                plain::Given::Macro(called) => said(macro_says(on, called)),
+                // A macro as a value is asked with its field, by the whole comparison.
                 _ => said(splunk_says(on, "search"@, of.text@)),
             }
         },
@@ -268,23 +385,31 @@ pub(in crate::spl) open spec fn comparison(on: On, of: plain::Compare) -> Truth 
     }
 }
 
-/// One value of the list of `IN`.
-pub(in crate::spl) open spec fn listed_is(on: On, name: Text, value: plain::Given) -> bool {
+/// One value of the list of `IN`. What is not written is asked with its field.
+pub(in crate::spl) open spec fn listed_is(
+    on: On,
+    name: Text,
+    value: plain::Given,
+    at: plain::At,
+) -> bool {
     match value {
         plain::Given::Written(w) => equals(on, name, spoken(w@), quoted(w@)),
-        plain::Given::Macro(called) => macro_says(on, called),
-        plain::Given::Unread(written) => splunk_says(on, "search"@, written@),
-        plain::Given::List => splunk_says(on, "IN"@, on.read),
+        _ => says_so(
+            on.env,
+            "IN value"@,
+            seq![whole_row(on), Value::Str(name), given_shown(value, at)],
+        ),
     }
 }
 
 /// `field IN (a, b)` is `field=a OR field=b` (page of `search`, "Filter using the IN
 /// operator", with wildcards). A list that a macro stands for is Splunk's to say.
-pub(in crate::spl) open spec fn among(on: On, of: plain::Among) -> bool {
+/// `at` is where the term is.
+pub(in crate::spl) open spec fn among(on: On, of: plain::Among, at: plain::At) -> bool {
     match (of.field, of.values) {
         (Some(name), Some(values)) if !no_field(name@) && !window_word(name@) => exists|i: int|
-            0 <= i < values@.len() && listed_is(on, name@, (#[trigger] values@[i]).0),
-        _ => splunk_says(on, "IN"@, on.read),
+            0 <= i < values@.len() && listed_is(on, name@, (#[trigger] values@[i]).0, values@[i].1),
+        _ => says_so(on.env, "IN"@, seq![whole_row(on), among_shown(of, at)]),
     }
 }
 
@@ -646,7 +771,7 @@ pub(in crate::spl) open spec fn truth_of(on: On, of: plain::Asked, later: bool) 
         },
         plain::Asks::Not(part) => not(truth_of(on, *part, later)),
         plain::Asks::Compare(c) => comparison(on, c),
-        plain::Asks::Among(a) => said(among(on, a)),
+        plain::Asks::Among(a) => said(among(on, a, of.at)),
         plain::Asks::Word(written) => said(word(on, written@)),
         plain::Asks::Directive(d) => said(directive(on, d, later)),
         plain::Asks::Macro(called) => said(macro_says(on, called)),
@@ -1090,10 +1215,12 @@ pub(in crate::spl) open spec fn search_holds(on: On, of: plain::Search) -> bool 
     }
 }
 
-/// The same of a `search` further down.
+/// The same of a `search` further down. Its box is asked by what it says, not by the
+/// whole text, so that two stages do not share an answer.
 pub(in crate::spl) open spec fn later_search_holds(on: On, of: plain::Search) -> bool {
+    // not measured: a time modifier in a `search` further down.
     if window_unsaid(on, of) {
-        splunk_says(on, "search"@, on.read)
+        says_so(on.env, "search"@, seq![whole_row(on), search_shown(of)])
     } else {
         in_window(on, of.times@) && (of.terms matches Some(terms) ==> later_holds(on, terms))
     }
