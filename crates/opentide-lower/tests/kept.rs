@@ -764,10 +764,7 @@ fn an_eql_list_that_may_be_no_list_is_a_box() {
             "(length(s) != 1.5 and n == 9) == false or length(s) == 9",
             true,
         ),
-        (
-            "(length(s) != 1.5 and length(s) != 9) == false",
-            true,
-        ),
+        ("(length(s) != 1.5 and length(s) != 9) == false", true),
         ("n * 1 == 1.5 or n * 1 == 9", true),
         ("-(length(s)) == 0 * 0.3", true),
         ("-(length(s)) == 1 * 0.3", false),

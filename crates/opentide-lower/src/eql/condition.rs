@@ -51,8 +51,9 @@ pub fn settled(node: &Expr) -> Settled {
         Says::Compare(left, sign, right) => match (literal_of(left), literal_of(right)) {
             (Some(left), Some(right)) => match (numbers_in_order(&left, &right), sign) {
                 (Some(order), _) => Settled::Is(holds_of(*sign, order)),
-                (None, Sign::Eq) if left.is_like(&right) => Settled::Is(left == right),
-                (None, Sign::Ne) if left.is_like(&right) => Settled::Is(left != right),
+                (None, Sign::Eq | Sign::Ne) if left.is_like(&right) => {
+                    Settled::Is((left == right) == (*sign == Sign::Eq))
+                }
                 _ => Settled::Unsure,
             },
             _ => Settled::Unsure,
