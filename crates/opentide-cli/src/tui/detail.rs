@@ -19,24 +19,28 @@ use super::text::{WHITE, assemble, cells, inside, slashed};
 const FRAME: Color = Color::Blue;
 
 /// The style a severity is shown in: bold, and red for an error, yellow for a
-/// warning, blue for a note.
+/// warning, magenta for an advisory, blue for a note.
+// unproved(no-promise): the colour a word is shown in
 pub fn severity_style(severity: &str) -> Style {
     let bold = Style::new().add_modifier(Modifier::BOLD);
     match severity {
         "error" => bold.fg(Color::Red),
         "warning" => bold.fg(Color::Yellow),
+        "advisory" => bold.fg(Color::Magenta),
         "note" => bold.fg(Color::Blue),
         _ => bold,
     }
 }
 
 /// A severity's rank: errors first.
+// unproved(pending #5285)
 fn rank(severity: &str) -> u8 {
     match severity {
         "error" => 0,
         "warning" => 1,
-        "note" => 2,
-        _ => 3,
+        "advisory" => 2,
+        "note" => 3,
+        _ => 4,
     }
 }
 
@@ -269,6 +273,7 @@ pub fn diagnostic_text(finding: &Finding, root: &Path, cwd: &Path) -> Vec<Line<'
 
 /// `✗ 1  ! 2  on lines 8, 28 · n next finding, p previous`; a finding with
 /// no line is shown in full.
+// unproved(pending #5285)
 pub fn findings_summary(findings: &[&Finding], root: &Path, cwd: &Path) -> Vec<Line<'static>> {
     let placed: Vec<&&Finding> = findings.iter().filter(|item| item.line.is_some()).collect();
     let mut lines = Vec::new();
@@ -281,11 +286,16 @@ pub fn findings_summary(findings: &[&Finding], root: &Path, cwd: &Path) -> Vec<L
             .iter()
             .filter(|item| item.severity == "warning")
             .count();
-        let notes = placed.len() - errors - warnings;
+        let advisories = placed
+            .iter()
+            .filter(|item| item.severity == "advisory")
+            .count();
+        let notes = placed.len() - errors - warnings - advisories;
         let mut spans = Vec::new();
         for (count, mark, severity) in [
             (errors, "✗", "error"),
             (warnings, "!", "warning"),
+            (advisories, "!", "advisory"),
             (notes, "·", "note"),
         ] {
             if count > 0 {
@@ -951,6 +961,37 @@ mod tests {
             "✗ 1  ! 1  on lines 8, 28  · n next finding, p previous"
         );
         assert!(lines[1].starts_with("error[vocab_unknown]"));
+    }
+
+    #[test]
+    fn each_severity_has_its_place_its_colour_and_its_count() {
+        let order = ["error", "warning", "advisory", "note", "other"];
+        assert_eq!(order.map(rank), [0, 1, 2, 3, 4]);
+        let colours = order.map(|severity| severity_style(severity).fg);
+        assert_eq!(
+            colours,
+            [
+                Some(Color::Red),
+                Some(Color::Yellow),
+                Some(Color::Magenta),
+                Some(Color::Blue),
+                None
+            ]
+        );
+        let findings: Vec<Finding> = [(1, "error"), (2, "warning"), (3, "advisory"), (4, "note")]
+            .into_iter()
+            .flat_map(|(count, severity)| std::iter::repeat_n(severity, count))
+            .map(|severity| Finding {
+                severity: severity.into(),
+                ..finding(Some(8), None, From::LanguageServer)
+            })
+            .collect();
+        let shown: Vec<&Finding> = findings.iter().collect();
+        let lines = findings_summary(&shown, Path::new("ws"), Path::new("ws"));
+        assert_eq!(
+            plain(&lines[0]),
+            "✗ 1  ! 2  ! 3  · 4  on line 8  · n next finding, p previous"
+        );
     }
 
     #[test]

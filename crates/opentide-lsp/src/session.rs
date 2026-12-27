@@ -3,7 +3,7 @@
 //! analyses already run, and the messages waiting to be written.
 
 use crate::checks::{
-    Buffers, Findings, RootChecks, Stub, configuration_issues, engine_diagnostics,
+    Buffers, Findings, RootChecks, Stub, at_levels, configuration_issues, engine_diagnostics,
     object_diagnostics, validate_files,
 };
 use crate::server::{collect_objects, workspace_root};
@@ -14,7 +14,8 @@ use opentide_analysis::{
     VISIBILITY_CONFIGURATION, WorkspaceHost, analyze, install_visibility, is_configuration_path,
     place_configuration_issues, tide_diagnostics,
 };
-use opentide_core::LanguageId;
+use opentide_core::{LanguageId, Severity};
+use opentide_workspace::lint::Levels;
 use rayon::prelude::*;
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -44,6 +45,36 @@ struct EngineAnalysis {
     root: Option<usize>,
     epoch: u64,
     response: Arc<AnalyzeResponse>,
+}
+
+/// What the checks of a workspace say of one object.
+struct Checked {
+    /// The findings of every file checked with it.
+    found: Findings,
+    /// Its file, resolved.
+    key: PathBuf,
+    /// Why the configuration does not resolve, when it does not.
+    failure: Option<String>,
+    /// The levels of its lints.
+    levels: Levels,
+}
+
+impl Checked {
+    /// Its findings and the engine's `analysis` of it, placed in `text`
+    /// ([`object_diagnostics`]).
+    fn diagnostics(
+        &self,
+        text: &str,
+        analysis: &[opentide_core::Diagnostic],
+    ) -> Vec<opentide_core::Diagnostic> {
+        object_diagnostics(
+            text,
+            self.found.get(&self.key),
+            analysis,
+            &self.levels,
+            Some(&self.key),
+        )
+    }
 }
 
 /// What the client said it can do, read once at `initialize`.
@@ -202,6 +233,25 @@ struct ClosedMemo {
 }
 
 impl Root {
+    /// Whether the level of a finding on a rule can change with its objective,
+    /// another file ([`Levels::follows_objectives`]): also when the settings
+    /// cannot be read now, so that nothing stale is kept.
+    // unproved(pending #5284)
+    fn follows_objectives(&self) -> bool {
+        self.checks
+            .try_borrow()
+            .map_or(true, |checks| checks.query_levels().follows_objectives())
+    }
+
+    /// The levels of `lint.toml` on every object of the root.
+    // unproved(pending #5284)
+    fn object_levels(&self) -> Levels {
+        self.checks
+            .try_borrow()
+            .map(|checks| checks.levels(None))
+            .unwrap_or_default()
+    }
+
     /// A file under `.opentide/catalogs/sysdig/` changed: the tenants are
     /// read again on the next request.
     pub(crate) fn drop_sysdig(&self) {
@@ -861,6 +911,16 @@ impl DiskFile {
             .as_ref()
             .filter(|(at, from, _)| *at == epoch && *from == stamp)
             .map(|(_, _, entry)| Arc::clone(entry))
+    }
+
+    /// Keeps `entry`, made at `epoch` from findings stamped `stamp`, for
+    /// [`kept_entry`](Self::kept_entry).
+    fn keep_entry(&self, epoch: u64, stamp: u64, entry: &ReportEntry) {
+        *self
+            .reported
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) =
+            Some((epoch, stamp, Arc::clone(entry)));
     }
 
     /// Its entry's [`object_digest`], made once; `digested` counts it.
@@ -2468,6 +2528,7 @@ impl Session {
     /// The analysis of an open document, run once per document state and
     /// shared by publish, pull, semantic tokens, code actions, symbols,
     /// lenses and links.
+    // unproved(pending #5284)
     pub(crate) fn analysis(&self, uri: &str) -> Option<Arc<AnalyzeResponse>> {
         let doc = self.docs.get(uri)?;
         let host = self.host(doc.root);
@@ -2504,7 +2565,17 @@ impl Session {
                 }
                 Arc::new(response)
             }
-            _ => engine,
+            _ => {
+                let diagnostics = self.query_findings(doc.root, &engine.diagnostics);
+                if diagnostics == engine.diagnostics {
+                    engine
+                } else {
+                    Arc::new(AnalyzeResponse {
+                        diagnostics,
+                        ..AnalyzeResponse::clone(&engine)
+                    })
+                }
+            }
         };
         self.analyses.set(self.analyses.get() + 1);
         self.cache
@@ -2553,6 +2624,31 @@ impl Session {
         response
     }
 
+    /// The engine's `analysis` of a query that is in no object, each lint at the
+    /// level the `lint.toml` of `root` gives its code.
+    // unproved(pending #5284)
+    pub(crate) fn query_findings(
+        &self,
+        root: Option<usize>,
+        analysis: &[opentide_core::Diagnostic],
+    ) -> Vec<opentide_core::Diagnostic> {
+        // Errors alone have no level to look up: the workspace is not loaded
+        // for them.
+        let errors = |found: &opentide_core::Diagnostic| found.severity == Severity::Error;
+        let root = root.filter(|_| !analysis.iter().all(errors));
+        let levels = root
+            .and_then(|at| self.roots.get(at))
+            .and_then(|r| {
+                let buffers = self.buffers(root);
+                let mut checks = r.checks.borrow_mut();
+                checks
+                    .workspace(&r.path, buffers)
+                    .map(Levels::of_configuration)
+            })
+            .unwrap_or_default();
+        at_levels(analysis, &levels, None)
+    }
+
     /// What `validate` reports on an open Tide document, placed in its text:
     /// the root's workspace, with the open buffers (and what a host
     /// supplied) in place of their files, checked for every open Tide
@@ -2560,6 +2656,7 @@ impl Session {
     /// outside the root's object folders, has none (`validate` checks no such
     /// file either). The engine's `analysis` of the document follows, a
     /// fault both find once ([`object_diagnostics`]).
+    // unproved(pending #5284)
     fn object_findings(
         &self,
         uri: &str,
@@ -2581,12 +2678,19 @@ impl Session {
         let (generation, epoch) = self.state_key();
         let run = |root: &Path, checks: &mut RootChecks| {
             let found = checks.findings(root, buffers, files, generation, epoch);
-            (found, checks.resolve(&path), checks.failure.clone())
+            let key = checks.resolve(&path);
+            let levels = checks.levels(Some(std::slice::from_ref(&key)));
+            Checked {
+                found,
+                key,
+                failure: checks.failure.clone(),
+                levels,
+            }
         };
-        let (found, key, failure, root) = match doc.root.and_then(|i| self.roots.get(i)) {
+        let (checked, root) = match doc.root.and_then(|i| self.roots.get(i)) {
             Some(r) => {
-                let (found, key, failure) = run(&r.path, &mut r.checks.borrow_mut());
-                (found, key, failure, r.path.clone())
+                let checked = run(&r.path, &mut r.checks.borrow_mut());
+                (checked, r.path.clone())
             }
             None => {
                 // A document outside every root is checked in the workspace
@@ -2595,39 +2699,36 @@ impl Session {
                 // of its own ([`Self::standalone_findings`]).
                 if let Some(root) = objects_root(&path) {
                     let mut loose = self.loose_checks.borrow_mut();
-                    let (found, key, failure) = run(&root, loose.entry(root.clone()).or_default());
-                    (found, key, failure, root)
+                    let checked = run(&root, loose.entry(root.clone()).or_default());
+                    (checked, root)
                 } else {
-                    let Some((found, key, failure)) = self.standalone_findings(uri, None) else {
-                        return analysis.to_vec();
+                    let Some(checked) = self.standalone_findings(uri, None) else {
+                        return self.query_findings(None, analysis);
                     };
-                    (found, key, failure, PathBuf::from(VIRTUAL_ROOT))
+                    (checked, PathBuf::from(VIRTUAL_ROOT))
                 }
             }
         };
-        if let Some(failure) = failure {
+        if let Some(failure) = &checked.failure {
             self.warn_once(&format!(
                 "{}: the configuration does not resolve, so objects are not checked: {failure}",
                 root.display()
             ));
-            return analysis.to_vec();
+            return self.query_findings(None, analysis);
         }
-        object_diagnostics(&doc.text, found.get(&key), analysis)
+        checked.diagnostics(&doc.text, analysis)
     }
 
     /// `validate`'s findings for the Tide documents outside every root that
     /// no `objects/` folder holds (an unsaved buffer, a file opened on its
-    /// own), and the key of `uri`'s among them. Each is checked as a file of
+    /// own), and which of them are `uri`'s. Each is checked as a file of
     /// its family's folder in the virtual root, with what the host supplied
     /// ([`RootChecks::standalone_path`]), so a reference to an object
     /// neither holds is `invalid_ref`, as in any workspace. `text`, when
     /// given, is `uri`'s text (an `opentide/analyze` request's), in place of
     /// an open document's. `None` when `uri` names no family.
-    fn standalone_findings(
-        &self,
-        uri: &str,
-        text: Option<&str>,
-    ) -> Option<(Findings, PathBuf, Option<String>)> {
+    // unproved(pending #5284)
+    fn standalone_findings(&self, uri: &str, text: Option<&str>) -> Option<Checked> {
         let root = PathBuf::from(VIRTUAL_ROOT);
         let mut buffers = self.buffers(None);
         let mut standalone: BTreeMap<&str, &str> = self
@@ -2667,7 +2768,13 @@ impl Session {
             Some(workspace) => Arc::new(validate_files(workspace, &files)),
             None => Findings::default(),
         };
-        Some((found, checks.resolve(&this), checks.failure.clone()))
+        let key = checks.resolve(&this);
+        Some(Checked {
+            found,
+            levels: checks.levels(Some(std::slice::from_ref(&key))),
+            key,
+            failure: checks.failure.clone(),
+        })
     }
 
     /// `validate`'s findings on the Tide text of an `opentide/analyze`
@@ -2675,6 +2782,7 @@ impl Session {
     /// it: an open document's, when the text is the document's; a text
     /// outside every root and `objects/` folder, checked on its own
     /// ([`Self::standalone_findings`]); none for another text of a workspace.
+    // unproved(pending #5284)
     pub(crate) fn analyze_findings(
         &self,
         uri: &str,
@@ -2685,20 +2793,18 @@ impl Session {
             return if doc.language == LanguageId::TideYaml && doc.text == text {
                 self.object_findings(uri, doc, analysis)
             } else {
-                analysis.to_vec()
+                self.query_findings(doc.root, analysis)
             };
         }
         let path = workspace_path(&uri_to_path(uri));
-        if self.root_for(&path.display().to_string()).is_some() || objects_root(&path).is_some() {
-            return analysis.to_vec();
+        let root = self.root_for(&path.display().to_string());
+        if root.is_some() || objects_root(&path).is_some() {
+            return self.query_findings(root, analysis);
         }
-        let Some((found, key, failure)) = self.standalone_findings(uri, Some(text)) else {
-            return analysis.to_vec();
-        };
-        if failure.is_some() {
-            return analysis.to_vec();
+        match self.standalone_findings(uri, Some(text)) {
+            Some(checked) => checked.diagnostics(text, analysis),
+            None => self.query_findings(None, analysis),
         }
-        object_diagnostics(text, found.get(&key), analysis)
     }
 
     /// What `validate` reports on every object of root `root`, or `None`
@@ -2729,6 +2835,7 @@ impl Session {
     ///
     /// `ready` is given the entries of each batch of files once they are
     /// made: a file's is then what the whole pull says of it.
+    // unproved(pending #5284)
     pub(crate) fn closed_entries(
         &self,
         root: usize,
@@ -2752,7 +2859,10 @@ impl Session {
         };
         // A client that does not watch files is not told what changed on
         // disk: nothing is kept for it.
-        let keeps = self.caps.watch_files;
+        // Nor is anything where a rule's levels follow its objective: a change
+        // to one would leave the other's entry as it was.
+        let keeps = self.caps.watch_files && !r.follows_objectives();
+        let levels: std::cell::OnceCell<Levels> = std::cell::OnceCell::new();
         // Named once for the index and the analyses, when either needs them.
         let held: std::cell::OnceCell<Arc<Parses>> = std::cell::OnceCell::new();
         let parses = || {
@@ -2813,7 +2923,9 @@ impl Session {
                     continue;
                 }
                 let analysis = self.closed_analysis(root, path, &file.text, host);
-                let diagnostics = object_diagnostics(&file.text, found.get(key), &analysis);
+                let levels = levels.get_or_init(|| r.object_levels());
+                let diagnostics =
+                    object_diagnostics(&file.text, found.get(key), &analysis, levels, Some(key));
                 // A duplicate's finding points at the other file's lines: not kept.
                 let stable = !diagnostics
                     .iter()
@@ -2822,11 +2934,7 @@ impl Session {
                     continue;
                 };
                 if keeps && stable {
-                    *file
-                        .reported
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner) =
-                        Some((epoch, stamp, Arc::clone(&entry)));
+                    file.keep_entry(epoch, stamp, &entry);
                 }
                 entries.push(entry);
             }
@@ -4808,5 +4916,28 @@ mod tests {
         let other =
             session.configuration_findings("file:///w/.opentide/configurations/paths.toml", &doc);
         assert!(other.iter().any(|d| d.code == "config_parse"), "{other:?}");
+    }
+
+    /// A closed file's report is used again for the epoch and the findings it
+    /// was made from, and for no others.
+    #[test]
+    fn a_files_kept_report_is_of_one_epoch_and_stamp() {
+        let file = super::DiskFile {
+            path: "/ws/objects/rules/r.yaml".into(),
+            text: String::new(),
+            indexed: super::OnceLock::new(),
+            digest: super::OnceLock::new(),
+            analysis: super::Mutex::new(None),
+            reported: super::Mutex::new(None),
+            resolved: super::OnceLock::new(),
+            link: None,
+        };
+        let uri = "file:///ws/objects/rules/r.yaml".parse().unwrap();
+        let entry: super::ReportEntry = Arc::new((uri, "1".into(), Vec::new()));
+        assert!(file.kept_entry(1, 2).is_none());
+        file.keep_entry(1, 2, &entry);
+        assert!(Arc::ptr_eq(&file.kept_entry(1, 2).unwrap(), &entry));
+        assert!(file.kept_entry(2, 2).is_none());
+        assert!(file.kept_entry(1, 3).is_none());
     }
 }

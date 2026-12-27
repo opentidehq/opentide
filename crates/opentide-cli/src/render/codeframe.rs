@@ -70,10 +70,12 @@ pub fn engine_reference(code: &str) -> Option<(&'static str, &'static str)> {
 }
 
 /// The style of a severity's header and underline.
+// unproved(no-promise): the colour a word is shown in
 fn severity_style(severity: Severity) -> Style {
     match severity {
         Severity::Error => AnsiColor::Red.on_default().bold(),
         Severity::Warning => AnsiColor::Yellow.on_default().bold(),
+        Severity::Advisory => AnsiColor::Magenta.on_default().bold(),
         Severity::Note => AnsiColor::Blue.on_default().bold(),
     }
 }

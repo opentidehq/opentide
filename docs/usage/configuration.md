@@ -609,7 +609,7 @@ kql_join_summarize_before_project = "info"
 kql_unknown_table = "error"
 ```
 
-- Each check table takes `enabled`, `severity` and a `codes` table ([severity per code](../cli/lint.md#severity-per-code)).
+- Each check table takes `enabled`, `severity` and a `codes` table ([level per code](../cli/lint.md#level-per-code)), and `[[overrides]]` set levels for some objects only.
 - `style` is `slug` (default), `name` or `none`. Set it per object kind too ([file names](../cli/lint.md#filename-convention)).
 - Generated templates leave required metadata keys uncommented.
 

@@ -17,6 +17,7 @@ exit: 0
   "failure": null,
   "findings": [
     {
+      "assumes": [],
       "check": "queries",
       "code": "microsoft_defender_unprojected_output",
       "column": 9,
@@ -29,7 +30,9 @@ exit: 0
         "query"
       ],
       "fix": null,
+      "group": "triage",
       "help": "try: | project Timestamp, InitiatingProcessAccountUpn",
+      "level_from": "default",
       "line": 18,
       "message": "the query returns 1 column nothing in the block uses (FileName): Defender derives entity mappings from result columns, beyond the ones the block declares; project the columns the rule uses",
       "path": "objects/rules/defender-columns-not-returned.yaml",
@@ -38,6 +41,7 @@ exit: 0
       "yaml_line": 17
     },
     {
+      "assumes": [],
       "check": "queries",
       "code": "microsoft_defender_unprojected_output",
       "column": 9,
@@ -50,7 +54,9 @@ exit: 0
         "query"
       ],
       "fix": null,
+      "group": "triage",
       "help": "try: | project Timestamp, DeviceId, ReportId, InitiatingProcessAccountUpn",
+      "level_from": "default",
       "line": 17,
       "message": "the query ends without a project, so it returns every column of its tables, 62 of which nothing in the block uses (DeviceName, ActionType, AccountName, AccountDomain, AccountSid and 57 more): Defender derives entity mappings from result columns, beyond the ones the block declares; project the columns the rule uses",
       "path": "objects/rules/defender-columns-unprojected.yaml",
@@ -65,8 +71,10 @@ exit: 0
   "ok": true,
   "path": "<WS>",
   "schema_version": 1,
+  "skipped": [],
   "status": "issues",
   "summary": {
+    "advisories": 0,
     "errors": 0,
     "files": 3,
     "findings": 2,

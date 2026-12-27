@@ -1009,22 +1009,22 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
     "error": "lint.toml [metadata].required must be a list of metadata keys"
   },
   "lint-severity": {
-    "error": "lint.toml [queries].severity must be one of error, warning, info, got \"loud\""
+    "error": "lint.toml [queries].severity must be one of error, warning, advisory, info, got \"loud\""
   },
   "lint-severity-type": {
-    "error": "lint.toml [queries].severity must be one of error, warning, info, got 5"
+    "error": "lint.toml [queries].severity must be one of error, warning, advisory, info, got 5"
   },
   "lint-style": {
     "error": "lint.toml [filenames].style must be one of slug, name, none, got \"camel\""
   },
   "lint-unknown-check": {
-    "error": "lint.toml: unknown check(s) \"alpha\", \"zeta\". Known checks: filenames, metadata, recommended, placeholders, queries"
+    "error": "lint.toml: unknown table \"zeta\". Known tables: filenames, metadata, recommended, placeholders, queries, rules, tests, codes, overrides (and 1 more)"
   },
   "lint-unknown-key": {
-    "error": "lint.toml [queries]: unknown key(s) \"colour\", \"shade\". Known keys: codes, enabled, severity"
+    "error": "lint.toml [queries]: unknown key \"colour\". Known keys: codes, enabled, max_runtime, severity (and 1 more)"
   },
   "lint-unknown-kind": {
-    "error": "lint.toml [filenames.widgets]: unknown object kind(s) \"widgets\". Known kinds: threats, objectives, rules"
+    "error": "lint.toml [filenames.widgets]: unknown object kind \"widgets\". Known kinds: threats, objectives, rules"
   },
   "modifiers": [
     {
@@ -2737,12 +2737,14 @@ expression: "serde_json::to_string_pretty(&results).unwrap()"
   ],
   "unmodelled-lint": [
     {
-      "code": "not_a_configuration_file",
+      "code": "lint_unknown_key",
       "context": {},
-      "field_path": [],
+      "field_path": [
+        "x"
+      ],
       "file_path": "/w/.opentide/configurations/lint.toml",
-      "message": "lint.toml has no configuration model; it is not checked.",
-      "severity": "warning"
+      "message": "lint.toml: unknown table \"x\". Known tables: filenames, metadata, recommended, placeholders, queries, rules, tests, codes, overrides",
+      "severity": "error"
     }
   ],
   "unmodelled-resources": [

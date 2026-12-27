@@ -33,6 +33,7 @@ exit: 1
   "ok": false,
   "path": "<WS>",
   "schema_version": 1,
+  "skipped": [],
   "status": "failed",
   "summary": {},
   "unmatched": [

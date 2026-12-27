@@ -322,6 +322,96 @@ fn carbon_black_dialect() {
     );
 }
 
+/// #5399: following the advice of `lucene_kuery_syntax` gives no new finding, on any platform.
+#[test]
+fn the_advice_on_a_kql_range_is_clean_where_it_is_given() {
+    for (dialect, field, op, advice) in [
+        (Dialect::Elastic, "a", ">=", "a:>=value"),
+        (Dialect::Elastic, "a", "<", "a:<value"),
+        (Dialect::Graylog, "a", ">=", "a:>=value"),
+        (Dialect::Graylog, "a", "<", "a:<value"),
+        (
+            Dialect::CarbonBlack,
+            "netconn_count",
+            ">=",
+            "netconn_count:[5 TO *]",
+        ),
+        (
+            Dialect::CarbonBlack,
+            "netconn_count",
+            ">",
+            "netconn_count:{5 TO *}",
+        ),
+        (
+            Dialect::CarbonBlack,
+            "netconn_count",
+            "<=",
+            "netconn_count:[* TO 5]",
+        ),
+        (
+            Dialect::CarbonBlack,
+            "netconn_count",
+            "<",
+            "netconn_count:{* TO 5}",
+        ),
+    ] {
+        let found =
+            analyze_with(&format!("process_name:cmd.exe AND {field} {op} 5"), dialect).diagnostics;
+        let message = &found
+            .iter()
+            .find(|d| d.code == codes::LUCENE_KUERY_SYNTAX)
+            .expect("a KQL range")
+            .message;
+        assert!(
+            message.ends_with(&format!("Write `{advice}`")),
+            "{dialect:?}: {message}"
+        );
+        let followed = format!("process_name:cmd.exe AND {}", advice.replace("value", "5"));
+        assert_eq!(
+            analyze_with(&followed, dialect).diagnostics,
+            [],
+            "{dialect:?}: {followed}"
+        );
+    }
+    // No value to quote: the operator ends the query, or a phrase follows it.
+    for src in ["netconn_count >=", "netconn_count >= \"5\""] {
+        let found = analyze_with(src, Dialect::CarbonBlack).diagnostics;
+        assert!(
+            found
+                .iter()
+                .any(|d| d.message.ends_with("Write `netconn_count:[value TO *]`")),
+            "{src}: {found:?}"
+        );
+    }
+}
+
+/// #5399: `not` before the first field is as much a term as one between two.
+#[test]
+fn a_leading_lower_case_not_is_a_term() {
+    for (src, word) in [
+        ("not status:error", "not"),
+        ("Not status:error", "Not"),
+        ("a:1 OR (not status:error)", "not"),
+    ] {
+        let d = find(src, codes::LUCENE_LOWERCASE_OPERATOR).expect(src);
+        assert!(d.message.starts_with(&format!("`{word}` is")), "{src}");
+        // One word is one sign of KQL, not two.
+        assert!(find(src, codes::LUCENE_LOOKS_LIKE_KUERY).is_none(), "{src}");
+    }
+    for src in [
+        "NOT status:error",
+        "not found",
+        "or status:error",
+        "x status:error",
+        "\"not\" status:error",
+    ] {
+        assert!(
+            find(src, codes::LUCENE_LOWERCASE_OPERATOR).is_none(),
+            "{src}"
+        );
+    }
+}
+
 fn gl(src: &str) -> Vec<Diagnostic> {
     analyze_with(src, Dialect::Graylog).diagnostics
 }
@@ -1720,7 +1810,7 @@ const A_ONE_SIDED_RANGE_WITH_A_SPACE_IS_SEARCHED_AS_TEXT: &[Case] = &[
         "a:>10",
         Dialect::CarbonBlack,
         &[
-            "lucene_elasticsearch_only Warning 0:2-0:5 `a:>10` is Elasticsearch's one-sided range; Carbon Black searches `>10` as text. Use `[a TO *]`",
+            "lucene_elasticsearch_only Warning 0:2-0:5 `a:>10` is Elasticsearch's one-sided range; Carbon Black searches `>10` as text. Use `{10 TO *}`",
         ],
     ),
     ("a:>", Dialect::CarbonBlack, &[]),
@@ -1728,7 +1818,7 @@ const A_ONE_SIDED_RANGE_WITH_A_SPACE_IS_SEARCHED_AS_TEXT: &[Case] = &[
         "a:<=5",
         Dialect::CarbonBlack,
         &[
-            "lucene_elasticsearch_only Warning 0:2-0:5 `a:<=5` is Elasticsearch's one-sided range; Carbon Black searches `<=5` as text. Use `[a TO *]`",
+            "lucene_elasticsearch_only Warning 0:2-0:5 `a:<=5` is Elasticsearch's one-sided range; Carbon Black searches `<=5` as text. Use `[* TO 5]`",
         ],
     ),
     ("a:5", Dialect::CarbonBlack, &[]),
@@ -1738,7 +1828,7 @@ const A_ONE_SIDED_RANGE_WITH_A_SPACE_IS_SEARCHED_AS_TEXT: &[Case] = &[
         Dialect::CarbonBlack,
         &[
             "lucene_bare_term Warning 0:5-0:7 `10` has no field, so Carbon Black searches its default fields and requires it; to search `a` for both, write `a:(>= 10)`",
-            "lucene_elasticsearch_only Warning 0:2-0:4 `a:>=` is Elasticsearch's one-sided range; Carbon Black searches `>=` as text. Use `[a TO *]`",
+            "lucene_elasticsearch_only Warning 0:2-0:4 `a:>=` is Elasticsearch's one-sided range; Carbon Black searches `>=` as text. Use `[value TO *]`",
         ],
     ),
     (
@@ -1746,7 +1836,7 @@ const A_ONE_SIDED_RANGE_WITH_A_SPACE_IS_SEARCHED_AS_TEXT: &[Case] = &[
         Dialect::CarbonBlack,
         &[
             "lucene_bare_term Warning 0:5-0:6 `b` has no field, so Carbon Black searches its default fields and requires it; to search `a` for both, write `a:(<5 b)`",
-            "lucene_elasticsearch_only Warning 0:2-0:4 `a:<5` is Elasticsearch's one-sided range; Carbon Black searches `<5` as text. Use `[a TO *]`",
+            "lucene_elasticsearch_only Warning 0:2-0:4 `a:<5` is Elasticsearch's one-sided range; Carbon Black searches `<5` as text. Use `{* TO 5}`",
         ],
     ),
 ];
@@ -2968,7 +3058,7 @@ const A_QUERY_THAT_READS_LIKE_KQL_IS_FLAGGED_ON_TWO_SIGNS: &[Case] = &[
         Dialect::CarbonBlack,
         &[
             "lucene_lowercase_operator Warning 0:2-0:5 `and` is a search term in Lucene, not an operator; operators are upper case (`AND`) => AND",
-            "lucene_kuery_syntax Warning 0:8-0:10 `b >=` is KQL; Lucene searches `>=` as a term. Write `b:>=value`",
+            "lucene_kuery_syntax Warning 0:8-0:10 `b >=` is KQL; Lucene searches `>=` as a term. Write `b:[1 TO *]`",
         ],
     ),
     (

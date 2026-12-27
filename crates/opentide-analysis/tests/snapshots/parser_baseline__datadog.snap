@@ -517,6 +517,7 @@ datadog_lowercase_operator warning 0:6-0:9 `and` is searched as a word, not as a
 13..14 operator
 14..15 string
 == oracles/datadog/lowercase_not.datadog
+datadog_lowercase_operator warning 0:0-0:3 `not` is searched as a word, not as an operator: operators are upper case (`NOT`)
 0..3 string
 4..7 property
 7..8 operator

@@ -68,7 +68,7 @@ findings: 208
   microsoft_defender_unprojected_output | info | objects/rules/hidden-downgrade-rule-0394.yaml | 45 | 9
   microsoft_defender_unprojected_output | info | objects/rules/hidden-dropper-rule-0172.yaml | 63 | 9
   microsoft_defender_unprojected_output | info | objects/rules/hidden-exfiltration-rule-0352.yaml | 40 | 9
-  eql_case_sensitive | warning | objects/rules/hidden-exfiltration-rule-0352.yaml | 55 | 7
+  eql_case_sensitive | info | objects/rules/hidden-exfiltration-rule-0352.yaml | 55 | 7
   microsoft_defender_unprojected_output | info | objects/rules/hidden-exfiltration-rule-0424.yaml | 68 | 9
   microsoft_defender_unprojected_output | info | objects/rules/hidden-exfiltration-rule-0557.yaml | 54 | 9
   microsoft_defender_unprojected_output | info | objects/rules/hidden-harvest-rule-0086.yaml | 50 | 9
@@ -220,15 +220,17 @@ count: 207
 exit_code: 1
 fixed: 0
 schema_version: 1
+summary.advisories: 0
 summary.errors: 5
 summary.files: 879
 summary.findings: 207
 summary.fixed: 0
-summary.notes: 132
-summary.warnings: 70
+summary.notes: 133
+summary.warnings: 69
 checks[]: 4 items
 findings[]: 207 items
 next_actions[]: 1 items
+skipped[]: 0 items
 ok: false x1
 status: failed x1
 

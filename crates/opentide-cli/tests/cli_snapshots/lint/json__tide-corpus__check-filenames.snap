@@ -17,6 +17,7 @@ exit: 0
   "failure": null,
   "findings": [
     {
+      "assumes": [],
       "check": "filenames",
       "code": "filename_mismatch",
       "column": null,
@@ -26,7 +27,9 @@ exit: 0
       "explain": "opentide explain filename_mismatch",
       "field_path": [],
       "fix": null,
+      "group": "hygiene",
       "help": "rename it to objects/threats/simulated-actor.yaml",
+      "level_from": "default",
       "line": null,
       "message": "Filename \"threat-0001-simulated-actor.yaml\" does not match slugify(name)=\"simulated-actor\"",
       "path": "objects/threats/threat-0001-simulated-actor.yaml",
@@ -35,6 +38,7 @@ exit: 0
       "yaml_line": null
     },
     {
+      "assumes": [],
       "check": "filenames",
       "code": "filename_mismatch",
       "column": null,
@@ -44,7 +48,9 @@ exit: 0
       "explain": "opentide explain filename_mismatch",
       "field_path": [],
       "fix": null,
+      "group": "hygiene",
       "help": "rename it to objects/objectives/credential-access-objective.yaml",
+      "level_from": "default",
       "line": null,
       "message": "Filename \"objective-0001-credential-access.yaml\" does not match slugify(name)=\"credential-access-objective\"",
       "path": "objects/objectives/objective-0001-credential-access.yaml",
@@ -53,6 +59,7 @@ exit: 0
       "yaml_line": null
     },
     {
+      "assumes": [],
       "check": "filenames",
       "code": "filename_mismatch",
       "column": null,
@@ -62,7 +69,9 @@ exit: 0
       "explain": "opentide explain filename_mismatch",
       "field_path": [],
       "fix": null,
+      "group": "hygiene",
       "help": "rename it to objects/rules/sentinel-kql-rule.yaml",
+      "level_from": "default",
       "line": null,
       "message": "Filename \"rule-0001-sentinel-kql.yaml\" does not match slugify(name)=\"sentinel-kql-rule\"",
       "path": "objects/rules/rule-0001-sentinel-kql.yaml",
@@ -71,6 +80,7 @@ exit: 0
       "yaml_line": null
     },
     {
+      "assumes": [],
       "check": "filenames",
       "code": "filename_mismatch",
       "column": null,
@@ -80,7 +90,9 @@ exit: 0
       "explain": "opentide explain filename_mismatch",
       "field_path": [],
       "fix": null,
+      "group": "hygiene",
       "help": "rename it to objects/rules/defender-kql-rule.yaml",
+      "level_from": "default",
       "line": null,
       "message": "Filename \"rule-0002-defender-kql.yaml\" does not match slugify(name)=\"defender-kql-rule\"",
       "path": "objects/rules/rule-0002-defender-kql.yaml",
@@ -89,6 +101,7 @@ exit: 0
       "yaml_line": null
     },
     {
+      "assumes": [],
       "check": "filenames",
       "code": "filename_mismatch",
       "column": null,
@@ -98,7 +111,9 @@ exit: 0
       "explain": "opentide explain filename_mismatch",
       "field_path": [],
       "fix": null,
+      "group": "hygiene",
       "help": "rename it to objects/rules/splunk-spl-rule.yaml",
+      "level_from": "default",
       "line": null,
       "message": "Filename \"rule-0003-splunk-spl.yaml\" does not match slugify(name)=\"splunk-spl-rule\"",
       "path": "objects/rules/rule-0003-splunk-spl.yaml",
@@ -107,6 +122,7 @@ exit: 0
       "yaml_line": null
     },
     {
+      "assumes": [],
       "check": "filenames",
       "code": "filename_mismatch",
       "column": null,
@@ -116,7 +132,9 @@ exit: 0
       "explain": "opentide explain filename_mismatch",
       "field_path": [],
       "fix": null,
+      "group": "hygiene",
       "help": "rename it to objects/rules/sentinelone-s1ql-rule.yaml",
+      "level_from": "default",
       "line": null,
       "message": "Filename \"rule-0004-sentinel-one-s1ql.yaml\" does not match slugify(name)=\"sentinelone-s1ql-rule\"",
       "path": "objects/rules/rule-0004-sentinel-one-s1ql.yaml",
@@ -125,6 +143,7 @@ exit: 0
       "yaml_line": null
     },
     {
+      "assumes": [],
       "check": "filenames",
       "code": "filename_mismatch",
       "column": null,
@@ -134,7 +153,9 @@ exit: 0
       "explain": "opentide explain filename_mismatch",
       "field_path": [],
       "fix": null,
+      "group": "hygiene",
       "help": "rename it to objects/rules/carbon-black-lucene-rule.yaml",
+      "level_from": "default",
       "line": null,
       "message": "Filename \"rule-0005-carbon-black-lucene.yaml\" does not match slugify(name)=\"carbon-black-lucene-rule\"",
       "path": "objects/rules/rule-0005-carbon-black-lucene.yaml",
@@ -143,6 +164,7 @@ exit: 0
       "yaml_line": null
     },
     {
+      "assumes": [],
       "check": "filenames",
       "code": "filename_mismatch",
       "column": null,
@@ -152,7 +174,9 @@ exit: 0
       "explain": "opentide explain filename_mismatch",
       "field_path": [],
       "fix": null,
+      "group": "hygiene",
       "help": "rename it to objects/rules/crowdstrike-deploy-rule.yaml",
+      "level_from": "default",
       "line": null,
       "message": "Filename \"rule-0006-crowdstrike-deploy-only.yaml\" does not match slugify(name)=\"crowdstrike-deploy-rule\"",
       "path": "objects/rules/rule-0006-crowdstrike-deploy-only.yaml",
@@ -161,6 +185,7 @@ exit: 0
       "yaml_line": null
     },
     {
+      "assumes": [],
       "check": "filenames",
       "code": "filename_mismatch",
       "column": null,
@@ -170,7 +195,9 @@ exit: 0
       "explain": "opentide explain filename_mismatch",
       "field_path": [],
       "fix": null,
+      "group": "hygiene",
       "help": "rename it to objects/rules/harfanglab-deploy-rule.yaml",
+      "level_from": "default",
       "line": null,
       "message": "Filename \"rule-0007-harfanglab-deploy-only.yaml\" does not match slugify(name)=\"harfanglab-deploy-rule\"",
       "path": "objects/rules/rule-0007-harfanglab-deploy-only.yaml",
@@ -179,6 +206,7 @@ exit: 0
       "yaml_line": null
     },
     {
+      "assumes": [],
       "check": "filenames",
       "code": "filename_mismatch",
       "column": null,
@@ -188,7 +216,9 @@ exit: 0
       "explain": "opentide explain filename_mismatch",
       "field_path": [],
       "fix": null,
+      "group": "hygiene",
       "help": "rename it to objects/rules/staging-promote-rule.yaml",
+      "level_from": "default",
       "line": null,
       "message": "Filename \"rule-0008-staging-promote.yaml\" does not match slugify(name)=\"staging-promote-rule\"",
       "path": "objects/rules/rule-0008-staging-promote.yaml",
@@ -197,6 +227,7 @@ exit: 0
       "yaml_line": null
     },
     {
+      "assumes": [],
       "check": "filenames",
       "code": "filename_mismatch",
       "column": null,
@@ -206,7 +237,9 @@ exit: 0
       "explain": "opentide explain filename_mismatch",
       "field_path": [],
       "fix": null,
+      "group": "hygiene",
       "help": "rename it to objects/rules/elastic-kql-rule.yaml",
+      "level_from": "default",
       "line": null,
       "message": "Filename \"rule-0009-elastic-kql.yaml\" does not match slugify(name)=\"elastic-kql-rule\"",
       "path": "objects/rules/rule-0009-elastic-kql.yaml",
@@ -215,6 +248,7 @@ exit: 0
       "yaml_line": null
     },
     {
+      "assumes": [],
       "check": "filenames",
       "code": "filename_mismatch",
       "column": null,
@@ -224,7 +258,9 @@ exit: 0
       "explain": "opentide explain filename_mismatch",
       "field_path": [],
       "fix": null,
+      "group": "hygiene",
       "help": "rename it to objects/rules/sysdig-falco-rule.yaml",
+      "level_from": "default",
       "line": null,
       "message": "Filename \"rule-0013-sysdig-falco.yaml\" does not match slugify(name)=\"sysdig-falco-rule\"",
       "path": "objects/rules/rule-0013-sysdig-falco.yaml",
@@ -244,8 +280,10 @@ exit: 0
   "ok": true,
   "path": "<WS>",
   "schema_version": 1,
+  "skipped": [],
   "status": "issues",
   "summary": {
+    "advisories": 0,
     "errors": 0,
     "files": 12,
     "findings": 12,

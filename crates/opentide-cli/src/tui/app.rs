@@ -407,12 +407,13 @@ impl App {
 
     /// `  ✗ 2  ! 1` after an object with errors or warnings; notes are not
     /// counted.
+    // unproved(pending #5285)
     fn counts(&self, entry: &Entry) -> Vec<Span<'static>> {
         let (live, validated) = self.findings_of(entry);
         let found: Vec<&&Finding> = live
             .iter()
             .chain(&validated)
-            .filter(|item| item.severity != "note")
+            .filter(|item| !matches!(item.severity.as_str(), "advisory" | "note"))
             .collect();
         let errors = found.iter().filter(|item| item.severity == "error").count();
         let warnings = found.len() - errors;

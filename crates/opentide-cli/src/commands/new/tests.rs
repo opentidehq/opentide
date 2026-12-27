@@ -931,7 +931,7 @@ fn a_scaffold_that_cannot_be_loaded_says_why() {
     let convention = || {
         parse_lint_config(None)
             .map(|lint| lint.filenames)
-            .map_err(|error| error.0)
+            .map_err(|error| error.message)
     };
     let message = |loaded: Result<Loaded, Box<Report>>| {
         let Err(report) = loaded else {

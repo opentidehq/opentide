@@ -59,6 +59,7 @@ pub mod google_secops;
 pub mod graylog;
 pub mod harfanglab;
 pub mod json;
+pub mod lint;
 pub mod marker;
 pub mod microsoft_defender;
 pub mod modifiers;

@@ -109,6 +109,16 @@ impl Node {
             .unwrap_or("")
     }
 
+    /// Whether the text is `word` in any letter case. The blanks around it are read off the
+    /// text: trimming the range would build the children (ADR 0014 §5a).
+    // unproved(pending #5283)
+    pub(crate) fn is_word(&self, source: &str, word: &str) -> bool {
+        let range = self.0.text_range();
+        source
+            .get(usize::from(range.start())..usize::from(range.end()))
+            .is_some_and(|text| text.trim().eq_ignore_ascii_case(word))
+    }
+
     /// The named children, in order.
     pub(crate) fn children(&self) -> Vec<Node> {
         self.named_children().collect()

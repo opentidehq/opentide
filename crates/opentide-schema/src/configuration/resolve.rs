@@ -18,7 +18,7 @@
 //! [`Resolved`] tree.
 
 use super::merge::{empty, merge_layers};
-use super::{bundled, checks, exclusions, toml};
+use super::{bundled, checks, exclusions, lint, toml};
 use crate::node::Mark;
 use crate::platforms::PlatformId;
 use crate::tree::{Builder, Node, NodeRef, Scalar, Value};
@@ -113,8 +113,12 @@ impl ResolveError {
     /// The diagnostic code; a retired proxy setting and a merge that failed
     /// have none (the configuration is invalid), and the message says what
     /// is wrong.
+    // unproved(pending #5282)
     pub fn code(&self) -> Option<&'static str> {
         match self {
+            Self::Parse { path, .. } if path.ends_with("/lint.toml") => {
+                Some(super::codes::LINT_INVALID_VALUE)
+            }
             Self::Parse { .. } => Some(super::codes::CONFIG_PARSE),
             Self::Retired { .. } => Some(super::codes::RETIRED_CONFIGURATION_FILE),
             Self::Proxy(_) | Self::Merge(_) => None,
@@ -153,6 +157,10 @@ pub struct Resolved {
     /// is not in the tree. A fault in it never stops resolution; `validate`
     /// and the compile report it.
     pub exclusions: std::sync::Arc<exclusions::WorkspaceExclusions>,
+    /// The `lint` table of each folder that has one, in order: `lint.toml` is
+    /// checked file by file, and its `[[overrides]]` merge by name, which the
+    /// tree does not show.
+    pub lint_layers: std::sync::Arc<lint::Layers>,
     /// The event source of each rule in the Sysdig tenants' snapshots, which
     /// says what the exclusions of a tuning can compile to. Resolution reads
     /// no snapshot: the workspace that has the files sets it.
@@ -163,6 +171,37 @@ impl Resolved {
     /// The table of `key` (`deployment`, `platforms`), if any.
     pub fn get(&self, key: &str) -> Option<Node<'_>> {
         self.tree.node().get(key)
+    }
+
+    /// `lint.toml` across the folders, its conditions checked against the
+    /// workspace's tenants and statuses.
+    ///
+    /// # Errors
+    ///
+    /// The first fault of a layer.
+    pub fn lint_config(&self) -> Result<lint::LintConfig, lint::LintConfigError> {
+        self.lint_layers
+            .config(self.get("lint"), &self.lint_names())
+    }
+
+    /// The names of this configuration that `lint.toml` may use.
+    // unproved(pending #5282)
+    pub fn lint_names(&self) -> lint::Names {
+        let tenants = self.platforms().map(|platforms| {
+            let Value::Map(entries) = platforms.value() else {
+                return std::collections::BTreeSet::new();
+            };
+            entries
+                .iter()
+                .filter_map(|entry| entry.value.get("tenants")?.items())
+                .flatten()
+                .filter_map(|tenant| Some(tenant.get("name")?.as_str()?.to_owned()))
+                .collect()
+        });
+        let statuses = self
+            .get("deployment")
+            .map(|deployment| checks::status_names(deployment).into_iter().collect());
+        lint::Names { tenants, statuses }
     }
 
     /// The tree as JSON ([`super::merge::to_json`]).
@@ -389,21 +428,31 @@ fn layer_tables(layer: Node<'_>, into: &mut Vec<NodeRef>) {
 ///
 /// A [`ResolveError`]: a file that is not TOML, a retired file or folder, a
 /// retired proxy setting.
+// unproved(pending #5282)
 pub fn resolve(instance: &Instance<'_>) -> Result<Resolved, ResolveError> {
     let mut parsed = 0;
     let bundled = fetch(&Folder::bundled(), &mut parsed)?;
     let mut layers = Vec::new();
+    let mut lint_layers = lint::Layers::default();
+    let mut keep_lint = |layer: &NodeRef| {
+        lint_layers
+            .0
+            .extend(layer.node().get("lint").map(|table| table.to_ref()));
+    };
+    keep_lint(&bundled);
     if bundled.node().get("platforms").is_none() {
         layers.push(table(&[("platforms".to_owned(), empty())]));
     }
     if let Some(workspace) = instance.workspace {
         reject_retired(workspace)?;
         let layer = fetch(workspace, &mut parsed)?;
+        keep_lint(&layer);
         layer_tables(layer.node(), &mut layers);
     }
     if let Some(parent) = instance.parent.filter(|_| !instance.skip_parent) {
         reject_retired(parent)?;
         let layer = fetch(parent, &mut parsed)?;
+        keep_lint(&layer);
         layer_tables(layer.node(), &mut layers);
     }
     let unified =
@@ -420,6 +469,7 @@ pub fn resolve(instance: &Instance<'_>) -> Result<Resolved, ResolveError> {
         tree: unified,
         parsed,
         exclusions: std::sync::Arc::new(exclusions),
+        lint_layers: std::sync::Arc::new(lint_layers),
         sysdig_rule_sources: std::sync::Arc::default(),
     })
 }
@@ -728,6 +778,22 @@ mod tests {
             }),
             Err(ResolveError::Parse { line: Some(1), .. })
         ));
+    }
+
+    #[test]
+    fn a_lint_toml_that_does_not_parse_has_its_own_code() {
+        for (file, code) in [
+            ("lint.toml", "lint_invalid_value"),
+            ("paths.toml", super::super::codes::CONFIG_PARSE),
+        ] {
+            let broken = folder(&[(file, "x = = 1\n")], &[]);
+            let error = resolve(&Instance {
+                workspace: Some(&broken),
+                ..Instance::default()
+            })
+            .unwrap_err();
+            assert_eq!(error.code(), Some(code), "{file}");
+        }
     }
 
     #[test]

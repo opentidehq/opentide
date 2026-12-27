@@ -22,8 +22,10 @@ exit: 0
   "ok": true,
   "path": "<WS>",
   "schema_version": 1,
+  "skipped": [],
   "status": "completed",
   "summary": {
+    "advisories": 0,
     "errors": 0,
     "files": 12,
     "findings": 0,

@@ -21,6 +21,7 @@ count: 9
 exit_code: 0
 fixed: 0
 schema_version: 1
+summary.advisories: 0
 summary.errors: 0
 summary.files: 110
 summary.findings: 9
@@ -30,6 +31,7 @@ summary.warnings: 0
 checks[]: 5 items
 findings[]: 9 items
 next_actions[]: 0 items
+skipped[]: 0 items
 ok: true x1
 status: issues x1
 

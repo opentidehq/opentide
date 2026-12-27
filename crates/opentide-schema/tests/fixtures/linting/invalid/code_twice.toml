@@ -1,0 +1,6 @@
+# expect: lint_code_twice
+[codes]
+kql_unknown_table = "off"
+
+[queries.codes]
+kql_unknown_table = "error"

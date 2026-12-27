@@ -1,0 +1,6 @@
+# expect: lint_unknown_key
+[[overrides]]
+name = "x"
+when = { status = ["PRODUCTION"] }
+conditions = { status = ["PRODUCTION"] }
+codes = { tests = "error" }

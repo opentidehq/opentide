@@ -1,0 +1,5 @@
+# A priority is free text: no value of it is unknown.
+[[overrides]]
+name = "crown-jewels"
+conditions = { objective_priority = ["P0 - crown jewels"] }
+codes = { reliability = "error" }

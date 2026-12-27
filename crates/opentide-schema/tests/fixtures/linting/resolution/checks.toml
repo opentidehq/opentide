@@ -1,0 +1,41 @@
+# The settings from before this spec, and the unknown table.
+[config.queries]
+severity = "info"
+codes = { kql_unknown_table = "error" }
+
+[rules.severe]
+kinds = "rule"
+paths = "objects/rules/severe.yaml"
+objective_priority = "High"
+blocks = [
+  { platforms = "sentinel", severity = "High", status = "PRODUCTION", tenants = ["soc"], flags = [], uses = ["join"] },
+  { platforms = "splunk", severity = "High", status = "DEVELOPMENT", tenants = ["soc"], flags = [], uses = [] },
+]
+
+[rules.low]
+kinds = "rule"
+paths = "objects/rules/imported-low.yaml"
+blocks = [{ platforms = "sentinel", severity = "Low", status = "PRODUCTION", tenants = ["soc"], flags = [], uses = [] }]
+
+[rules.threat]
+kinds = "threat"
+paths = "objects/threats/a-threat.yaml"
+blocks = []
+
+[[case]]
+name = "a code beats the severity of its check"
+rule = "low"
+code = "kql_unknown_table"
+platform = "sentinel"
+expect = { level = "error", from = "[codes] kql_unknown_table", allow = true }
+[[case]]
+name = "the severity of a check replaces the default"
+rule = "low"
+code = "result_recomputed"
+platform = "sentinel"
+expect = { level = "info", from = "[queries] severity", allow = true }
+[[case]]
+name = "and leaves the other checks alone"
+rule = "low"
+code = "technique_removed"
+expect = { level = "advisory", from = "default", allow = true }

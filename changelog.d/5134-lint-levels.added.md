@@ -1,0 +1,5 @@
+- **Lint levels for a group of codes, or for some objects only** ([#5134](https://github.com/opentidehq/opentide/issues/5134)). `[codes]` in `.opentide/configurations/lint.toml` sets the level of a code or of a whole group (`reliability`, `evasion`, `performance`, `noise`, `triage`, `tests`, `hygiene`, `portability`), and an `[[overrides]]` entry sets levels where its `conditions` match: kind, path, priority of the objective, platform, tenant, severity, status or flag. The last entry that matches decides. A file written before this keeps its meaning.
+  - The new level `advisory` is shown like a warning and never fails `--strict`. SARIF has it as a `note` with the property `opentide.level`.
+  - `opentide lint --plan <file>` prints the level of every lint on one object, and the setting it comes from.
+  - `opentide lint --json` adds `group`, `level_from` and `assumes` to a finding, `advisories` to the summary, and `skipped`.
+  - The editor and the MCP server's `validate_query` give a finding the level `opentide lint` gives it.

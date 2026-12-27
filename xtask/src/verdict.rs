@@ -46,7 +46,9 @@ impl Instances {
         let label = format!("{source}:{path}");
         let path = path.replace('\\', "/");
         if let Some(relative) = path.strip_prefix(".opentide/configurations/") {
-            if let (Some(key), Some(value)) = (file_key(relative), toml_instance(text)) {
+            // `lint.toml` has a reader of its own and no schema to compare with.
+            let key = file_key(relative).filter(|key| key != "lint.toml");
+            if let (Some(key), Some(value)) = (key, toml_instance(text)) {
                 self.configurations.push((key, Instance { label, value }));
             }
             return;

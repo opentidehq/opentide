@@ -1,0 +1,2948 @@
+# The lints: every code `opentide lint` reports, with its group, its check and its default level, and the codes that only
+# `opentide validate` reports (specs/linting.md, "The catalogue").
+#
+# The first part is `lints/catalogue.toml` of opentidehq/specifications as it stands, with `replaces` from the lints'
+# pages. A lint of it that is still to be built is listed too, so a setting on it is accepted. The second part is the
+# remaining codes of opentide's analysis engines; `opentide explain` has the sentence of each, so none is repeated here.
+#
+# A test fails for a code of `opentide explain` that is in no part of this file, and for one that is in two.
+
+# Reported by `opentide validate`: a setting on one has no effect (`lint_code_without_effect`).
+validate_only = [
+    "analysis_engine",
+    "api_key_literal",
+    "api_key_unset",
+    "asset_unknown",
+    "authentication_failed",
+    "backtest_duplicate_name",
+    "backtest_empty_conditions",
+    "backtest_exception_expired",
+    "backtest_exception_incomplete",
+    "backtest_exception_overlap",
+    "backtest_exception_stale",
+    "backtest_exception_too_long",
+    "backtest_invalid_value",
+    "backtest_missing_key",
+    "backtest_peak_below_mean",
+    "backtest_unknown_key",
+    "backtest_unknown_selector",
+    "binding_requires_1_1",
+    "bitdefender_action_scope",
+    "bitdefender_actions_unsupported",
+    "bitdefender_create_no_id",
+    "bitdefender_create_unconfirmed",
+    "bitdefender_criteria_combination",
+    "bitdefender_criterion_relation",
+    "bitdefender_criterion_shape",
+    "bitdefender_criterion_value",
+    "bitdefender_incidents_api_unavailable",
+    "bitdefender_kind_changed",
+    "bitdefender_name_conflict",
+    "bitdefender_name_duplicate",
+    "bitdefender_request_failed",
+    "bitdefender_rule_adopted",
+    "bitdefender_rule_duplicated",
+    "bitdefender_rule_kind",
+    "bitdefender_rule_lookup_failed",
+    "bitdefender_rule_missing",
+    "bitdefender_rule_recreated",
+    "bitdefender_severity",
+    "bitdefender_target",
+    "bitdefender_target_unknown",
+    "bitdefender_targets_shape",
+    "bitdefender_tenant_unauthorized",
+    "bitdefender_tenant_unreachable",
+    "bitdefender_yara_ascii",
+    "bitdefender_yara_size",
+    "carbon_black_report_collision",
+    "carbon_black_report_removed",
+    "carbon_black_tenant_watchlist_shared",
+    "chaining_relation_deprecated",
+    "chaining_relation_unknown",
+    "changed_diff",
+    "changed_on_pull_request",
+    "changed_outside_ci",
+    "command_failed",
+    "compile_empty_block",
+    "compile_failed",
+    "compile_invalid_rule",
+    "compile_invalid_value",
+    "compile_missing_field",
+    "config_check_failed",
+    "config_enum_unknown",
+    "config_parse",
+    "configuration",
+    "cql_assignment_as",
+    "cql_correlate_aggregate",
+    "cql_correlate_placement",
+    "cql_duplicate_parameter",
+    "cql_event_function_after_aggregate",
+    "cql_free_text_after_aggregate",
+    "cql_link_outside_correlate",
+    "cql_match_guard",
+    "cql_missing_parameter",
+    "cql_parameter_value",
+    "cql_parse_error",
+    "cql_regex_flag",
+    "cql_removed_function",
+    "cql_unknown_function",
+    "cql_unknown_parameter",
+    "cql_unnamed_argument",
+    "credential_unset",
+    "credentials",
+    "crowdstrike_rule_adopted",
+    "crowdstrike_rule_duplicated",
+    "crowdstrike_rule_lookup_failed",
+    "cve_lookup_unavailable",
+    "datadog_calculated_field",
+    "datadog_case_name",
+    "datadog_cidr",
+    "datadog_comparison_without_colon",
+    "datadog_concurrent_modification",
+    "datadog_condition",
+    "datadog_create_confirmed",
+    "datadog_create_unconfirmed",
+    "datadog_detection_option",
+    "datadog_duration",
+    "datadog_full_text_in_rule",
+    "datadog_measure",
+    "datadog_method_unsupported",
+    "datadog_notification_alias",
+    "datadog_parse_error",
+    "datadog_query_name",
+    "datadog_rate_limited",
+    "datadog_regex",
+    "datadog_request_failed",
+    "datadog_rule_adopted",
+    "datadog_rule_default",
+    "datadog_rule_duplicated",
+    "datadog_rule_invalid",
+    "datadog_rule_lookup_failed",
+    "datadog_rule_missing",
+    "datadog_rule_recreated",
+    "datadog_rule_reference",
+    "datadog_schedule",
+    "datadog_sequence",
+    "datadog_severity",
+    "datadog_signal_group_by",
+    "datadog_site",
+    "datadog_tag",
+    "datadog_tenant_unauthorized",
+    "datadog_tenant_unreachable",
+    "datadog_third_party",
+    "datadog_third_party_cases_kept",
+    "datadog_unescaped_colon",
+    "datadog_unescaped_special",
+    "datadog_window_order",
+    "defender_output_columns",
+    "deploy_bulk_refused",
+    "deployment_state_platform",
+    "deployment_state_shape",
+    "deployment_state_uuid_mismatch",
+    "deprecated_field",
+    "doctor_checks_failed",
+    "drift_policy_invalid",
+    "duplicate_id",
+    "duplicate_name",
+    "duplicate_signal",
+    "engine_unavailable",
+    "eql_function_arity",
+    "eql_maxspan_unit",
+    "eql_not_boolean",
+    "eql_parse_error",
+    "eql_unknown_function",
+    "eql_unsupported",
+    "esql_unknown_command",
+    "esql_unknown_function",
+    "esql_unknown_type",
+    "exabeam_advanced_in_rule",
+    "exabeam_bare_wildcard",
+    "exabeam_clause_order",
+    "exabeam_context_table_limit",
+    "exabeam_context_table_or",
+    "exabeam_context_table_trigger",
+    "exabeam_correlation",
+    "exabeam_create_no_id",
+    "exabeam_create_unconfirmed",
+    "exabeam_duration",
+    "exabeam_email",
+    "exabeam_feature_unavailable",
+    "exabeam_foreach_clause",
+    "exabeam_foreach_position",
+    "exabeam_foreach_reference",
+    "exabeam_free_text_special",
+    "exabeam_function_arity",
+    "exabeam_group_by",
+    "exabeam_group_by_column",
+    "exabeam_group_by_select_star",
+    "exabeam_implicit_operator",
+    "exabeam_ipv6_range",
+    "exabeam_keyword_case",
+    "exabeam_leading_slash",
+    "exabeam_name_conflict",
+    "exabeam_name_duplicate",
+    "exabeam_name_length",
+    "exabeam_not_equal",
+    "exabeam_outcome",
+    "exabeam_parse_error",
+    "exabeam_pipe_limit",
+    "exabeam_range",
+    "exabeam_regex",
+    "exabeam_request_failed",
+    "exabeam_request_rejected",
+    "exabeam_reserved_alias",
+    "exabeam_rgx_extract_limit",
+    "exabeam_rule_adopted",
+    "exabeam_rule_auto_disabled",
+    "exabeam_rule_duplicated",
+    "exabeam_rule_lookup_failed",
+    "exabeam_rule_missing",
+    "exabeam_rule_recreated",
+    "exabeam_schedule",
+    "exabeam_schedule_retained",
+    "exabeam_sequences",
+    "exabeam_severity",
+    "exabeam_tenant_unauthorized",
+    "exabeam_tenant_unreachable",
+    "exabeam_threshold_function",
+    "exabeam_threshold_operator",
+    "exabeam_threshold_value",
+    "exabeam_time_exact",
+    "exabeam_unknown_function",
+    "exclusion_adds_alerts",
+    "exclusion_duplicate",
+    "exclusion_expired",
+    "exclusion_expiring",
+    "exclusion_field",
+    "exclusion_field_unknown",
+    "exclusion_invalid",
+    "exclusion_let",
+    "exclusion_lifetime",
+    "exclusion_missing_expiry",
+    "exclusion_not_a_filter",
+    "exclusion_operator_unsupported",
+    "exclusion_query",
+    "exclusion_state_unreadable",
+    "exclusion_targets",
+    "exclusion_unknown_tenant",
+    "exclusion_unsupported",
+    "exclusion_unused",
+    "external_id_in_rule",
+    "external_id_shape",
+    "falco_append_condition",
+    "falco_bare_list_operand",
+    "falco_definition_cycle",
+    "falco_definition_name",
+    "falco_field_argument",
+    "falco_invalid_regex",
+    "falco_misplaced_list",
+    "falco_modifier_unsupported",
+    "falco_operator_type",
+    "falco_parse_error",
+    "falco_rhs_field",
+    "falco_transformer",
+    "falco_unknown_source",
+    "file_not_found",
+    "git",
+    "git_repository",
+    "google_secops_compile_error",
+    "google_secops_compile_warning",
+    "google_secops_create_no_id",
+    "google_secops_create_unconfirmed",
+    "google_secops_credentials_missing",
+    "google_secops_delete_refused",
+    "google_secops_deployment_failed",
+    "google_secops_meta_key",
+    "google_secops_name_duplicate",
+    "google_secops_request_failed",
+    "google_secops_rule_adopted",
+    "google_secops_rule_compilation_failed",
+    "google_secops_rule_conflict",
+    "google_secops_rule_duplicated",
+    "google_secops_rule_execution_limited",
+    "google_secops_rule_lookup_failed",
+    "google_secops_rule_missing",
+    "google_secops_rule_name",
+    "google_secops_rule_recreated",
+    "google_secops_run_frequency",
+    "google_secops_run_frequency_not_allowed",
+    "google_secops_schedule",
+    "google_secops_severity",
+    "google_secops_tenant_unauthorized",
+    "google_secops_tenant_unreachable",
+    "google_secops_verify_failed",
+    "graylog_aggregation",
+    "graylog_alias_unknown",
+    "graylog_create_unconfirmed",
+    "graylog_definition_immutable",
+    "graylog_definition_in_use",
+    "graylog_definition_invalid",
+    "graylog_definition_missing",
+    "graylog_definition_recreated",
+    "graylog_event_field",
+    "graylog_event_key",
+    "graylog_event_limit",
+    "graylog_field_name",
+    "graylog_field_unsupported_version",
+    "graylog_forbidden",
+    "graylog_leading_wildcard",
+    "graylog_list_shape",
+    "graylog_notification_unchecked",
+    "graylog_open_range",
+    "graylog_priority",
+    "graylog_priority_collapsed",
+    "graylog_query_blank",
+    "graylog_query_invalid",
+    "graylog_query_warning",
+    "graylog_regex_unsupported",
+    "graylog_request_failed",
+    "graylog_rule_adopted",
+    "graylog_rule_duplicated",
+    "graylog_rule_lookup_failed",
+    "graylog_schedule",
+    "graylog_tenant_unauthorized",
+    "graylog_tenant_unreachable",
+    "graylog_title_duplicate",
+    "graylog_unknown_field",
+    "graylog_value_type",
+    "graylog_version_unsupported",
+    "graylog_version_vulnerable",
+    "harfanglab_rule_adopted",
+    "harfanglab_rule_duplicated",
+    "harfanglab_rule_kind",
+    "harfanglab_rule_leftover",
+    "harfanglab_rule_lookup_failed",
+    "harfanglab_rule_name_duplicate",
+    "harfanglab_sigma_empty",
+    "harfanglab_sigma_group_mixed",
+    "harfanglab_sigma_name",
+    "harfanglab_source_id_deprecated",
+    "harfanglab_source_missing",
+    "harfanglab_source_unchecked",
+    "harfanglab_write_unconfirmed",
+    "harfanglab_yara_form",
+    "harfanglab_yara_import",
+    "harfanglab_yara_os",
+    "harfanglab_yara_rule_name",
+    "harfanglab_yara_score",
+    "harfanglab_yara_section_header",
+    "harfanglab_yara_unreadable",
+    "internal",
+    "interrupted",
+    "invalid_cve",
+    "invalid_ref",
+    "invalid_uuid",
+    "invalid_value",
+    "issues_found",
+    "kql_asim_parameter",
+    "kql_control_command_unsupported",
+    "kql_parse_error",
+    "kql_rule_search_star",
+    "kql_rule_too_long",
+    "kql_rule_union_star",
+    "kql_table_misspelt",
+    "kql_type_mismatch",
+    "kql_unknown_column",
+    "kql_unknown_function",
+    "kql_unknown_operator",
+    "lint_code_twice",
+    "lint_code_without_effect",
+    "lint_duplicate_name",
+    "lint_empty_conditions",
+    "lint_invalid_value",
+    "lint_missing_key",
+    "lint_unknown_code",
+    "lint_unknown_key",
+    "lint_unknown_selector",
+    "lsp_catalog",
+    "lucene_parse_error",
+    "max_tlp_unknown",
+    "mcp_config",
+    "microsoft_defender_action_kind",
+    "microsoft_defender_action_target",
+    "microsoft_defender_column",
+    "microsoft_defender_custom_details",
+    "microsoft_defender_custom_details_limit",
+    "microsoft_defender_entity_identifier",
+    "microsoft_defender_entity_kind",
+    "microsoft_defender_entity_mapping",
+    "microsoft_defender_frequency",
+    "microsoft_defender_grouping",
+    "microsoft_defender_incident",
+    "microsoft_defender_isolation_type",
+    "microsoft_defender_lookback",
+    "microsoft_defender_placeholder_limit",
+    "microsoft_defender_required_columns",
+    "microsoft_defender_route_not_found",
+    "microsoft_defender_rule_absent",
+    "microsoft_defender_rule_conflict",
+    "microsoft_defender_schema",
+    "microsoft_defender_scope",
+    "microsoft_defender_severity",
+    "missing_field",
+    "missing_uuid",
+    "modifier_invalid",
+    "modifier_invalid_block",
+    "modifier_legacy_syntax",
+    "name_invalid",
+    "needs_human_decision",
+    "no_tenant_reached",
+    "not_a_configuration_file",
+    "not_implemented",
+    "not_run",
+    "object_type_unknown",
+    "opentide_latest",
+    "opentide_version",
+    "organisation_uuid_invalid",
+    "organisation_uuid_mismatch",
+    "path_exists",
+    "path_not_writable",
+    "platform_not_enabled",
+    "platform_sdk",
+    "platforms_enabled",
+    "promotion_target_unknown",
+    "proxy",
+    "python_version",
+    "query_check_timeout",
+    "query_folded_comment",
+    "query_position_needs_platform",
+    "query_rejected",
+    "query_unverified",
+    "reference_not_found",
+    "retired_configuration_file",
+    "retract_unconfirmed",
+    "rule_status_unknown",
+    "s1ql_ambiguous_hyphen",
+    "s1ql_any_quoted_field",
+    "s1ql_anycase_eq",
+    "s1ql_backtick",
+    "s1ql_bare_star",
+    "s1ql_bracket_key",
+    "s1ql_columns_star",
+    "s1ql_command_position",
+    "s1ql_contradiction",
+    "s1ql_dot_quote",
+    "s1ql_duplicate_let",
+    "s1ql_first_last_without_sort",
+    "s1ql_indexed_array",
+    "s1ql_named_subquery",
+    "s1ql_nolimit_subquery",
+    "s1ql_not_star",
+    "s1ql_null_comparison",
+    "s1ql_parse_error",
+    "s1ql_pipe_in_rule",
+    "s1ql_presence_in_expression",
+    "s1ql_regex_too_long",
+    "s1ql_shortcut_field",
+    "s1ql_sort_direction",
+    "s1ql_subquery_position",
+    "s1ql_subquery_too_long",
+    "s1ql_unknown_command",
+    "s1ql_unknown_function",
+    "s1ql_unparenthesised_negation",
+    "schema_missing",
+    "schema_validation",
+    "schemas_fresh",
+    "scope_no_match",
+    "search_language",
+    "self_signal",
+    "sentinel_custom_details_limit",
+    "sentinel_entity_mapping_limit",
+    "sentinel_frequency",
+    "sentinel_lookback",
+    "sentinel_one_rule_adopted",
+    "sentinel_one_rule_duplicated",
+    "sentinel_one_rule_lookup_failed",
+    "share_failed",
+    "share_partial",
+    "share_unreachable",
+    "sharing_config",
+    "sharing_directory",
+    "sigma_comparison_decimal",
+    "sigma_duplicate_key",
+    "sigma_invalid_cidr",
+    "sigma_modifier_unsupported",
+    "sigma_parse_error",
+    "sigma_pattern_matches_none",
+    "sigma_unknown_identifier",
+    "sigma_unknown_modifier",
+    "signal_entry_mixed",
+    "signal_tlp",
+    "spl_command_arguments",
+    "spl_command_without_pipe",
+    "spl_function_arguments",
+    "spl_parse_error",
+    "spl_type_mismatch",
+    "spl_unknown_datamodel",
+    "splunk_frequency",
+    "splunk_macro_adopted",
+    "splunk_macro_args",
+    "splunk_macro_arity",
+    "splunk_macro_call",
+    "splunk_macro_changed",
+    "splunk_macro_config",
+    "splunk_macro_cycle",
+    "splunk_macro_definition",
+    "splunk_macro_depth",
+    "splunk_macro_duplicate",
+    "splunk_macro_expansion",
+    "splunk_macro_failed",
+    "splunk_macro_in_use",
+    "splunk_macro_lookup_failed",
+    "splunk_macro_managed",
+    "splunk_macro_name",
+    "splunk_macro_name_taken",
+    "splunk_macro_not_deployed",
+    "splunk_macro_not_visible",
+    "splunk_macro_overwritten",
+    "splunk_macro_recreated",
+    "splunk_macro_retirable",
+    "splunk_macro_retire_skipped",
+    "splunk_macro_tenant",
+    "splunk_macro_unconfirmed",
+    "splunk_macro_unknown",
+    "splunk_macro_unverified",
+    "splunk_snapshot_drift",
+    "splunk_sync_failed",
+    "sysdig_create_unconfirmed",
+    "sysdig_definition_duplicate",
+    "sysdig_definition_name",
+    "sysdig_definition_order",
+    "sysdig_deploy_partial",
+    "sysdig_exception_shape",
+    "sysdig_falco_base_missing",
+    "sysdig_falco_changed",
+    "sysdig_falco_config",
+    "sysdig_falco_duplicate",
+    "sysdig_falco_entry_adopted",
+    "sysdig_falco_entry_duplicated",
+    "sysdig_falco_entry_lookup_failed",
+    "sysdig_falco_failed",
+    "sysdig_falco_file_moved",
+    "sysdig_falco_in_use",
+    "sysdig_falco_managed",
+    "sysdig_falco_name_taken",
+    "sysdig_falco_not_deployed",
+    "sysdig_falco_overwritten",
+    "sysdig_falco_recreated",
+    "sysdig_falco_retirable",
+    "sysdig_falco_retire_skipped",
+    "sysdig_falco_tenant",
+    "sysdig_falco_unverified",
+    "sysdig_list_in_value",
+    "sysdig_policy_disabled",
+    "sysdig_policy_id",
+    "sysdig_policy_managed",
+    "sysdig_policy_missing",
+    "sysdig_policy_renamed",
+    "sysdig_policy_required",
+    "sysdig_policy_type_mismatch",
+    "sysdig_policy_unrecorded",
+    "sysdig_policy_write_conflict",
+    "sysdig_priority",
+    "sysdig_rate_limited",
+    "sysdig_request_failed",
+    "sysdig_rule_adopted",
+    "sysdig_rule_duplicated",
+    "sysdig_rule_in_use",
+    "sysdig_rule_invalid",
+    "sysdig_rule_lookup_failed",
+    "sysdig_rule_name_taken",
+    "sysdig_rule_shape",
+    "sysdig_rule_write_dropped",
+    "sysdig_snapshot_drift",
+    "sysdig_source_managed_only",
+    "sysdig_source_unknown",
+    "sysdig_sync_failed",
+    "sysdig_tenant_policies",
+    "sysdig_tenant_unauthorized",
+    "sysdig_tenant_unreachable",
+    "sysdig_tuning_keys",
+    "template_missing",
+    "templates_fresh",
+    "tenant_duplicate_name",
+    "tenant_name_padded",
+    "tenant_unreachable",
+    "unknown_connector",
+    "unknown_key",
+    "url_invalid",
+    "usage_error",
+    "usage_invalid_choice",
+    "usage_invalid_value",
+    "usage_missing_option",
+    "usage_needs_input",
+    "usage_tui_needs_tty",
+    "usage_unknown_command",
+    "usage_unknown_option",
+    "usage_watch_needs_tty",
+    "vocab_unknown",
+    "vscode_settings",
+    "vscode_snippets",
+    "workspace",
+    "workspace_not_found",
+    "yara_duplicate_rule",
+    "yara_duplicate_string",
+    "yara_duplicate_tag",
+    "yara_empty_signature",
+    "yara_hex_string",
+    "yara_include",
+    "yara_module_not_imported",
+    "yara_number_out_of_range",
+    "yara_parse_error",
+    "yara_regexp",
+    "yara_rule_identifier_conflict",
+    "yara_signature_alias",
+    "yara_string_modifier",
+    "yara_type",
+    "yara_undefined_identifier",
+    "yara_undefined_string",
+    "yara_unknown_module",
+    "yara_unknown_module_member",
+    "yara_unreferenced_string",
+    "yara_x_only_syntax",
+    "yaral_condition_shape",
+    "yaral_enum_value",
+    "yaral_export_value",
+    "yaral_function_unavailable",
+    "yaral_match_shape",
+    "yaral_match_variable",
+    "yaral_match_window",
+    "yaral_meta_duplicate",
+    "yaral_multi_event_match",
+    "yaral_nocase_on_enum",
+    "yaral_option",
+    "yaral_outcome_aggregation",
+    "yaral_outcome_limit",
+    "yaral_parse_error",
+    "yaral_reference_list_limit",
+    "yaral_regex",
+    "yaral_reserved_identifier",
+    "yaral_section_alias",
+    "yaral_section_empty",
+    "yaral_section_header",
+    "yaral_section_missing",
+    "yaral_section_order",
+    "yaral_section_unavailable",
+    "yaral_type",
+    "yaral_undefined_variable",
+    "yaral_unknown_function",
+    "yaral_unknown_udm_field",
+    "yaral_window_bound",
+]
+
+# Every lint: its group, its default level, and what it is judged by (specs/linting.md, "The catalogue").
+# `rfc` is the RFC that defines the lint, or "shipped" when opentide reports the code today.
+# `cases` gives a kind of finding its own level. `yields_to` names the codes that are reported instead at the same place.
+
+# --- reliability ---
+
+[[lints]]
+code = "baseline_includes_row"
+group = "reliability"
+check = "queries"
+level = "warning"
+judged = "block"
+needs = ["mir"]
+rfc = "0048"
+summary = "The set of known values already holds the event it is compared with."
+cases = [{ when = "the set keeps a limited number of values", level = "info" }]
+
+[[lints]]
+code = "window_past_lookback"
+group = "reliability"
+check = "queries"
+level = "warning"
+judged = "block"
+needs = ["rule", "mir"]
+rfc = "0048"
+summary = "The query asks for more time than the rule's schedule lets it read."
+
+[[lints]]
+code = "schedule_gap"
+replaces = { eql = ["eql_maxspan_lookback", "eql_maxspan_window"], splunk = ["splunk_coverage_gap"] }
+group = "reliability"
+check = "queries"
+level = "warning"
+judged = "block"
+needs = ["rule", "mir"]
+rfc = "0040"
+summary = "The look-back is shorter than the interval plus the query's window and the arrival delay, so events between runs are missed."
+
+[[lints]]
+code = "query_never_matches"
+group = "reliability"
+check = "queries"
+level = "error"
+judged = "block"
+needs = ["mir"]
+rfc = "0040"
+summary = "The query can never alert."
+
+[[lints]]
+code = "query_dead_branch"
+group = "reliability"
+check = "queries"
+level = "info"
+judged = "block"
+needs = ["mir"]
+rfc = "0040"
+summary = "A branch or search never changes the result."
+yields_to = ["query_never_matches"]
+
+[[lints]]
+code = "test_always_true"
+group = "reliability"
+check = "queries"
+level = "warning"
+judged = "block"
+needs = ["mir"]
+rfc = "0048"
+summary = "A test holds for every event that has the field."
+
+[[lints]]
+code = "join_drops_rows"
+group = "reliability"
+check = "queries"
+level = "info"
+judged = "block"
+needs = ["mir"]
+rfc = "0048"
+summary = "A join keeps one left row per key, and a later test needs the ones it dropped."
+
+[[lints]]
+code = "name_unused"
+group = "reliability"
+check = "queries"
+level = "info"
+judged = "block"
+needs = ["query"]
+rfc = "0048"
+summary = "The query defines a name that nothing reads."
+
+[[lints]]
+code = "alert_column_missing"
+group = "reliability"
+check = "queries"
+level = "error"
+judged = "block"
+needs = ["mir"]
+rfc = "0040"
+summary = "An entity mapping or custom detail names a column the query does not output."
+yields_to = ["microsoft_defender_column_not_in_output"]
+
+[[lints]]
+code = "latency_over_budget"
+group = "reliability"
+check = "queries"
+level = "warning"
+judged = "block"
+needs = ["mir"]
+rfc = "0040"
+summary = "The alert can come later than the workspace's latency budget."
+
+[[lints]]
+code = "suppression_hides_key"
+group = "reliability"
+check = "queries"
+level = "warning"
+judged = "block"
+needs = ["mir"]
+rfc = "0040"
+summary = "Suppression or grouping can merge alerts for two values of an entity."
+
+[[lints]]
+code = "logsource_undeclared"
+group = "reliability"
+check = "queries"
+level = "warning"
+judged = "block"
+needs = ["query", "visibility"]
+rfc = "0040"
+summary = "The query reads a source visibility.toml does not declare."
+yields_to = ["kql_table_not_declared", "spl_dataset_not_declared", "elastic_dataset_not_declared"]
+
+[[lints]]
+code = "join_on_time_bucket"
+group = "reliability"
+check = "queries"
+level = "warning"
+judged = "block"
+needs = ["mir"]
+rfc = "0040"
+summary = "Two sources are joined on equal time buckets instead of a time difference."
+
+[[lints]]
+code = "time_never_read"
+group = "reliability"
+check = "queries"
+level = "warning"
+judged = "block"
+needs = ["mir"]
+rfc = "0040"
+summary = "The query's own time filters skip hours that no run ever reads."
+
+[[lints]]
+code = "limit_before_box"
+group = "reliability"
+check = "queries"
+level = "warning"
+judged = "block"
+needs = ["mir"]
+rfc = "0040"
+summary = "A limit with no order picks which rows a model judges."
+
+[[lints]]
+code = "box_failure_silent"
+group = "reliability"
+check = "queries"
+level = "warning"
+judged = "block"
+needs = ["mir"]
+rfc = "0040"
+summary = "A failed or empty answer of a closed box drops the row."
+
+[[lints]]
+code = "estimate_threshold"
+group = "reliability"
+check = "queries"
+level = "warning"
+judged = "block"
+needs = ["mir"]
+rfc = "0040"
+summary = "An estimate is compared with a number it cannot be told apart from."
+
+[[lints]]
+code = "flood_disables_rule"
+group = "reliability"
+check = "queries"
+level = "warning"
+judged = "block"
+needs = ["mir"]
+rfc = "0040"
+summary = "More matches than the platform allows turn the rule off."
+
+[[lints]]
+code = "subquery_unordered"
+group = "reliability"
+check = "queries"
+level = "info"
+judged = "block"
+needs = ["mir"]
+rfc = "0040"
+summary = "A join relates two events with no order or time bound between them."
+
+[[lints]]
+code = "kql_unknown_table"
+group = "reliability"
+check = "queries"
+level = "warning"
+judged = "workspace"
+needs = ["query"]
+rfc = "shipped"
+summary = "A table is neither known to the engine nor declared in visibility.toml."
+cases = [{ when = "the workspace has no visibility.toml", level = "info" }]
+
+[[lints]]
+code = "kql_table_not_declared"
+group = "reliability"
+check = "queries"
+level = "warning"
+judged = "workspace"
+needs = ["query", "visibility"]
+rfc = "shipped"
+summary = "A known table is not declared in visibility.toml."
+
+[[lints]]
+code = "spl_dataset_not_declared"
+group = "reliability"
+check = "queries"
+level = "warning"
+judged = "workspace"
+needs = ["query", "visibility"]
+rfc = "shipped"
+summary = "A known Splunk dataset is not declared in visibility.toml."
+
+[[lints]]
+code = "elastic_dataset_not_declared"
+group = "reliability"
+check = "queries"
+level = "warning"
+judged = "workspace"
+needs = ["query", "visibility"]
+rfc = "shipped"
+summary = "A known Elastic dataset is not declared in visibility.toml."
+
+[[lints]]
+code = "microsoft_defender_column_not_in_output"
+group = "reliability"
+check = "queries"
+level = "error"
+judged = "block"
+needs = ["rule", "query"]
+rfc = "shipped"
+summary = "Microsoft Defender: a mapped column is not in the query's output."
+
+[[lints]]
+code = "lookback_zero"
+group = "reliability"
+check = "queries"
+level = "warning"
+judged = "block"
+needs = ["rule"]
+rfc = "shipped"
+summary = "Elastic: the look-back is zero."
+
+[[lints]]
+code = "eql_maxspan_window"
+group = "reliability"
+check = "queries"
+level = "warning"
+judged = "block"
+needs = ["query"]
+rfc = "shipped"
+summary = "Elastic: a sequence is longer than the interval plus the look-back."
+
+[[lints]]
+code = "eql_maxspan_lookback"
+group = "reliability"
+check = "queries"
+level = "warning"
+judged = "block"
+needs = ["query"]
+rfc = "shipped"
+summary = "Elastic: a sequence is longer than the look-back."
+
+[[lints]]
+code = "splunk_coverage_gap"
+group = "reliability"
+check = "queries"
+level = "warning"
+judged = "block"
+needs = ["rule"]
+rfc = "0030"
+summary = "Splunk: the window is shorter than the time between runs."
+
+[[lints]]
+code = "splunk_latest_now"
+group = "reliability"
+check = "queries"
+level = "info"
+judged = "block"
+needs = ["rule"]
+rfc = "0030"
+summary = "Splunk: the window ends now, so late events are missed."
+
+# --- evasion ---
+
+[[lints]]
+code = "alternative_missing"
+group = "evasion"
+check = "queries"
+level = "info"
+judged = "block"
+needs = ["mir"]
+rfc = "0044"
+summary = "The rule names a program but not the one that does the same under another name."
+
+[[lints]]
+code = "alternative_to_review"
+group = "evasion"
+check = "queries"
+level = "info"
+judged = "block"
+needs = ["mir"]
+rfc = "0044"
+summary = "Another program, call, place or file type does the same job."
+yields_to = ["alternative_missing"]
+
+[[lints]]
+code = "threshold_in_fixed_bins"
+group = "evasion"
+check = "queries"
+level = "warning"
+judged = "block"
+needs = ["mir"]
+rfc = "0044"
+summary = "A burst that crosses the edge of a fixed time bin is counted in two halves."
+
+[[lints]]
+code = "limit_fillable"
+group = "evasion"
+check = "queries"
+level = "warning"
+judged = "block"
+needs = ["mir"]
+rfc = "0040"
+summary = "One sender can fill a limit past which the engine drops rows."
+
+[[lints]]
+code = "spl_subsearch_truncation"
+group = "evasion"
+check = "queries"
+level = "warning"
+judged = "block"
+needs = ["query"]
+rfc = "shipped"
+summary = "SPL: a subsearch is cut at its result or time limit without a word."
+
+[[lints]]
+code = "limit_not_written"
+group = "evasion"
+check = "queries"
+level = "info"
+judged = "block"
+needs = ["mir"]
+rfc = "0044"
+summary = "A limit the engine applies is not written in the query."
+yields_to = ["limit_fillable", "spl_subsearch_truncation"]
+
+[[lints]]
+code = "exclusion_attacker_controlled"
+group = "evasion"
+check = "queries"
+level = "warning"
+judged = "block"
+needs = ["mir"]
+rfc = "0044"
+summary = "An exclusion rests on a value the attacker chooses."
+
+[[lints]]
+code = "exclusion_to_review"
+group = "evasion"
+check = "queries"
+level = "info"
+judged = "block"
+needs = ["mir"]
+rfc = "0044"
+summary = "An exclusion rests on a value the attacker may be able to set."
+yields_to = ["exclusion_attacker_controlled"]
+
+[[lints]]
+code = "command_text_exact_spacing"
+group = "evasion"
+check = "queries"
+level = "info"
+judged = "block"
+needs = ["mir"]
+rfc = "0044"
+summary = "A command is matched with exact spacing."
+
+[[lints]]
+code = "join_keys_cleaned_differently"
+group = "evasion"
+check = "queries"
+level = "info"
+judged = "block"
+needs = ["mir"]
+rfc = "0044"
+summary = "The two sides of a join clean the key in different ways."
+
+[[lints]]
+code = "program_name_only"
+group = "evasion"
+check = "queries"
+level = "info"
+judged = "block"
+needs = ["mir"]
+rfc = "0044"
+summary = "A program is recognised by its file name alone."
+
+[[lints]]
+code = "one_event_needs_two_programs"
+group = "evasion"
+check = "queries"
+level = "info"
+judged = "block"
+needs = ["mir"]
+rfc = "0044"
+summary = "One event has to name two programs that start separately."
+
+[[lints]]
+code = "count_has_upper_bound"
+group = "evasion"
+check = "queries"
+level = "info"
+judged = "block"
+needs = ["mir"]
+rfc = "0044"
+summary = "Sending more events than an upper bound stops the alert."
+
+[[lints]]
+code = "eql_case_sensitive"
+group = "evasion"
+check = "queries"
+level = "info"
+judged = "block"
+needs = ["query"]
+rfc = "shipped"
+summary = "EQL: the comparison heeds letter case, and the form that ignores it may be meant."
+
+# --- performance ---
+
+[[lints]]
+code = "result_recomputed"
+group = "performance"
+check = "queries"
+level = "advisory"
+judged = "block"
+needs = ["mir"]
+rfc = "0048"
+summary = "The same part of the query is computed more than once."
+
+[[lints]]
+code = "case_folded_compare"
+group = "performance"
+check = "queries"
+level = "info"
+judged = "block"
+needs = ["mir"]
+rfc = "0048"
+summary = "A column is lower-cased only to compare it."
+
+[[lints]]
+code = "query_slow_measured"
+group = "performance"
+check = "queries"
+level = "advisory"
+judged = "block"
+needs = ["tenant"]
+rfc = "0048"
+summary = "The platform measured a run longer than the budget."
+
+[[lints]]
+code = "kql_join_summarize_before_project"
+group = "performance"
+check = "queries"
+level = "warning"
+judged = "block"
+needs = ["query"]
+rfc = "shipped"
+summary = "KQL: a join carries every column."
+
+[[lints]]
+code = "kql_wildcard_table"
+group = "performance"
+check = "queries"
+level = "warning"
+judged = "block"
+needs = ["query"]
+rfc = "shipped"
+summary = "KQL: a wildcard table name reads every matching table."
+
+[[lints]]
+code = "kql_unscoped_search"
+group = "performance"
+check = "queries"
+level = "warning"
+judged = "block"
+needs = ["query"]
+rfc = "shipped"
+summary = "KQL: search without a table scans the workspace."
+
+[[lints]]
+code = "kql_unscoped_union"
+group = "performance"
+check = "queries"
+level = "warning"
+judged = "block"
+needs = ["query"]
+rfc = "shipped"
+summary = "KQL: an unscoped union reads every table."
+
+[[lints]]
+code = "spl_leading_not"
+group = "performance"
+check = "queries"
+level = "warning"
+judged = "block"
+needs = ["query"]
+rfc = "shipped"
+summary = "SPL: a base search starts with NOT."
+
+[[lints]]
+code = "spl_wildcard"
+group = "performance"
+check = "queries"
+level = "warning"
+judged = "block"
+needs = ["query"]
+rfc = "shipped"
+summary = "SPL: a wildcard in a base search that nothing else narrows."
+
+[[lints]]
+code = "splunk_schedule_hotspot"
+group = "performance"
+check = "queries"
+level = "warning"
+judged = "workspace"
+needs = ["rule"]
+rfc = "0030"
+summary = "Splunk: more than ten rules start on one tenant in one minute."
+
+[[lints]]
+code = "splunk_realtime"
+group = "performance"
+check = "queries"
+level = "info"
+judged = "block"
+needs = ["rule"]
+rfc = "0030"
+summary = "Splunk: a real-time search holds a search slot."
+
+# --- noise ---
+
+[[lints]]
+code = "indicators_undated"
+group = "noise"
+check = "queries"
+level = "info"
+judged = "block"
+needs = ["mir"]
+rfc = "0048"
+summary = "Hashes or addresses are written into the query with no review date."
+
+[[lints]]
+code = "exclusion_no_effect"
+group = "noise"
+check = "queries"
+level = "warning"
+judged = "block"
+needs = ["mir"]
+rfc = "0040"
+summary = "An exclusion removes nothing the query matches."
+
+[[lints]]
+code = "threshold_lookback"
+group = "noise"
+check = "queries"
+level = "warning"
+judged = "block"
+needs = ["rule"]
+rfc = "shipped"
+summary = "Elastic: a threshold rule's windows overlap, so alerts repeat."
+
+[[lints]]
+code = "lookback_long"
+group = "noise"
+check = "queries"
+level = "warning"
+judged = "block"
+needs = ["rule"]
+rfc = "shipped"
+summary = "Elastic: the overlap added to the interval is longer than an hour, so alerts repeat."
+
+[[lints]]
+code = "splunk_frequency_uneven"
+group = "noise"
+check = "queries"
+level = "warning"
+judged = "block"
+needs = ["rule"]
+rfc = "shipped"
+summary = "Splunk: the runs are not the frequency apart."
+
+[[lints]]
+code = "splunk_real_time_bounds"
+group = "reliability"
+check = "queries"
+level = "warning"
+judged = "block"
+needs = ["rule"]
+rfc = "shipped"
+summary = "Splunk: a real-time rule with an ordinary time never runs."
+
+[[lints]]
+code = "graylog_overlapping_window"
+group = "noise"
+check = "queries"
+level = "warning"
+judged = "block"
+needs = ["rule"]
+rfc = "shipped"
+summary = "Graylog: overlapping windows alert once per run."
+
+[[lints]]
+code = "graylog_all_streams"
+group = "noise"
+check = "queries"
+level = "warning"
+judged = "block"
+needs = ["rule"]
+rfc = "shipped"
+summary = "Graylog: no stream narrows the rule."
+
+[[lints]]
+code = "splunk_coverage_overlap"
+group = "noise"
+check = "queries"
+level = "info"
+judged = "block"
+needs = ["rule"]
+rfc = "0030"
+summary = "Splunk: windows overlap and nothing throttles."
+
+# --- triage ---
+
+[[lints]]
+code = "entities_missing"
+replaces = { microsoft_defender = ["microsoft_defender_no_entities"] }
+group = "triage"
+check = "rules"
+level = "advisory"
+judged = "block"
+needs = ["rule", "mir"]
+rfc = "0048"
+summary = "The alert names no user, host or address, and the query returns one."
+
+[[lints]]
+code = "false_positives_empty"
+group = "triage"
+check = "rules"
+level = "info"
+judged = "object"
+needs = ["rule"]
+rfc = "0048"
+summary = "The rule says nothing about its false alarms."
+
+[[lints]]
+code = "microsoft_defender_no_entities"
+group = "triage"
+check = "queries"
+level = "warning"
+judged = "block"
+needs = ["rule"]
+rfc = "shipped"
+summary = "Microsoft Defender: the block maps no entity."
+
+[[lints]]
+code = "risk_band"
+group = "triage"
+check = "queries"
+level = "warning"
+judged = "block"
+needs = ["rule"]
+rfc = "shipped"
+summary = "Elastic: the risk score is outside its severity's band."
+
+[[lints]]
+code = "google_secops_risk_score_missing"
+group = "triage"
+check = "queries"
+level = "warning"
+judged = "block"
+needs = ["query"]
+rfc = "shipped"
+summary = "Google SecOps: the outcome assigns no risk score."
+
+# --- tests ---
+
+[[lints]]
+code = "rule_tests_missing"
+group = "tests"
+check = "tests"
+level = "advisory"
+judged = "block"
+needs = ["rule"]
+rfc = "0046"
+summary = "A block with a query has no tests."
+
+[[lints]]
+code = "rule_tests_one_sided"
+group = "tests"
+check = "tests"
+level = "advisory"
+judged = "block"
+needs = ["rule"]
+rfc = "0046"
+summary = "The tests only alert, or only stay silent."
+
+# --- hygiene ---
+
+[[lints]]
+code = "technique_removed"
+group = "hygiene"
+check = "rules"
+level = "advisory"
+judged = "object"
+needs = ["rule"]
+rfc = "0048"
+summary = "The rule names an ATT&CK technique that has been removed."
+
+[[lints]]
+code = "query_copied"
+group = "hygiene"
+check = "queries"
+level = "warning"
+judged = "workspace"
+needs = ["query"]
+rfc = "0048"
+summary = "Two rules on one platform run the same query."
+
+[[lints]]
+code = "fidelity_expired"
+group = "hygiene"
+check = "rules"
+level = "warning"
+judged = "object"
+needs = ["rule"]
+rfc = "0040"
+summary = "A dated fidelity entry is past its date."
+
+[[lints]]
+code = "yaml_parse"
+group = "hygiene"
+check = "filenames"
+level = "error"
+judged = "object"
+needs = ["rule"]
+rfc = "shipped"
+summary = "The file does not parse."
+
+[[lints]]
+code = "name_missing"
+group = "hygiene"
+check = "filenames"
+level = "error"
+judged = "object"
+needs = ["rule"]
+rfc = "shipped"
+summary = "The object has no name."
+
+[[lints]]
+code = "filename_mismatch"
+group = "hygiene"
+check = "filenames"
+level = "warning"
+judged = "object"
+needs = ["rule"]
+rfc = "shipped"
+summary = "The file name does not follow the convention."
+
+[[lints]]
+code = "filename_pattern"
+group = "hygiene"
+check = "filenames"
+level = "warning"
+judged = "object"
+needs = ["rule"]
+rfc = "shipped"
+summary = "The file name does not match the configured pattern."
+
+[[lints]]
+code = "nested_object_file"
+group = "hygiene"
+check = "filenames"
+level = "warning"
+judged = "object"
+needs = ["rule"]
+rfc = "shipped"
+summary = "An object file is in a subfolder."
+
+[[lints]]
+code = "metadata_recommended"
+group = "hygiene"
+check = "metadata"
+level = "info"
+judged = "object"
+needs = ["rule"]
+rfc = "shipped"
+summary = "A recommended metadata key is empty."
+
+[[lints]]
+code = "reviewed_before_modified"
+group = "hygiene"
+check = "metadata"
+level = "warning"
+judged = "object"
+needs = ["rule"]
+rfc = "shipped"
+summary = "The review is older than the last change."
+
+[[lints]]
+code = "recommended_field_missing"
+group = "hygiene"
+check = "recommended"
+level = "info"
+judged = "object"
+needs = ["rule"]
+rfc = "shipped"
+summary = "A field the templates ask for is missing."
+
+[[lints]]
+code = "placeholder"
+group = "hygiene"
+check = "placeholders"
+level = "warning"
+judged = "object"
+needs = ["rule"]
+rfc = "shipped"
+summary = "A value opentide new filled in is still there."
+
+[[lints]]
+code = "allow_reason_missing"
+group = "hygiene"
+check = "rules"
+level = "warning"
+judged = "object"
+needs = ["rule"]
+rfc = "0048"
+summary = "An allow comment gives no reason."
+
+[[lints]]
+code = "allow_code_unknown"
+group = "hygiene"
+check = "rules"
+level = "warning"
+judged = "object"
+needs = ["rule"]
+rfc = "0048"
+summary = "An allow comment names a code that does not exist."
+
+[[lints]]
+code = "allow_unused"
+group = "hygiene"
+check = "rules"
+level = "info"
+judged = "object"
+needs = ["rule"]
+rfc = "0048"
+summary = "An allow comment matches no finding."
+
+# --- portability ---
+
+[[lints]]
+code = "platform_queries_disagree"
+group = "portability"
+check = "queries"
+level = "info"
+judged = "object"
+needs = ["mir"]
+rfc = "0040"
+summary = "Two blocks of one rule alert on different traces."
+
+[[lints]]
+code = "kql_deprecated_function"
+group = "portability"
+check = "queries"
+level = "warning"
+judged = "block"
+needs = ["query"]
+rfc = "shipped"
+summary = "KQL: a function has a newer name."
+
+[[lints]]
+code = "kql_deprecated_operator"
+group = "portability"
+check = "queries"
+level = "warning"
+judged = "block"
+needs = ["query"]
+rfc = "shipped"
+summary = "KQL: an operator has a newer spelling."
+
+[[lints]]
+code = "technique_not_enterprise"
+group = "portability"
+check = "queries"
+level = "warning"
+judged = "object"
+needs = ["rule"]
+rfc = "shipped"
+summary = "Elastic: the technique is not in the Enterprise matrix, so deploy skips it."
+
+[[lints]]
+code = "splunk_action_deprecated"
+group = "portability"
+check = "queries"
+level = "warning"
+judged = "block"
+needs = ["rule"]
+rfc = "0030"
+summary = "Splunk: the script action is deprecated."
+
+# --- the remaining codes of the engines ---
+
+# `engine_note` marks the findings that an engine reports as a note.
+
+[[lints]]
+code = "kql_function_unavailable"
+group = "reliability"
+check = "queries"
+level = "warning"
+judged = "block"
+needs = ["query"]
+rfc = "shipped"
+
+[[lints]]
+code = "kql_unknown_value"
+group = "reliability"
+check = "queries"
+level = "warning"
+judged = "block"
+needs = ["query"]
+rfc = "shipped"
+
+[[lints]]
+code = "spl_unknown_command"
+group = "reliability"
+check = "queries"
+level = "warning"
+judged = "block"
+needs = ["query"]
+rfc = "shipped"
+
+[[lints]]
+code = "spl_unknown_function"
+group = "reliability"
+check = "queries"
+level = "warning"
+judged = "block"
+needs = ["query"]
+rfc = "shipped"
+
+[[lints]]
+code = "spl_search_operator"
+group = "reliability"
+check = "queries"
+level = "warning"
+judged = "block"
+needs = ["query"]
+rfc = "shipped"
+
+[[lints]]
+code = "spl_empty_command"
+group = "reliability"
+check = "queries"
+level = "warning"
+judged = "block"
+needs = ["query"]
+rfc = "shipped"
+
+[[lints]]
+code = "spl_unknown_datamodel_field"
+group = "reliability"
+check = "queries"
+level = "warning"
+judged = "block"
+needs = ["query"]
+rfc = "shipped"
+
+[[lints]]
+code = "spl_datamodel_value"
+group = "reliability"
+check = "queries"
+level = "info"
+judged = "block"
+needs = ["query"]
+rfc = "shipped"
+
+[[lints]]
+code = "esql_parse_error"
+group = "reliability"
+check = "queries"
+level = "warning"
+judged = "block"
+needs = ["query"]
+rfc = "shipped"
+
+[[lints]]
+code = "esql_group_by_column"
+group = "reliability"
+check = "queries"
+level = "warning"
+judged = "block"
+needs = ["query"]
+rfc = "shipped"
+
+[[lints]]
+code = "esql_pattern"
+group = "reliability"
+check = "queries"
+level = "warning"
+judged = "block"
+needs = ["query"]
+rfc = "shipped"
+
+[[lints]]
+code = "esql_expression_depth"
+group = "reliability"
+check = "queries"
+level = "warning"
+judged = "block"
+needs = ["query"]
+rfc = "shipped"
+
+[[lints]]
+code = "eql_literal_wildcard"
+group = "reliability"
+check = "queries"
+level = "warning"
+judged = "block"
+needs = ["query"]
+rfc = "shipped"
+
+[[lints]]
+code = "eql_expression_depth"
+group = "reliability"
+check = "queries"
+level = "warning"
+judged = "block"
+needs = ["query"]
+rfc = "shipped"
+
+[[lints]]
+code = "eql_argument_type"
+group = "reliability"
+check = "queries"
+level = "info"
+judged = "block"
+needs = ["query"]
+rfc = "shipped"
+
+[[lints]]
+code = "eql_field_comparison"
+group = "reliability"
+check = "queries"
+level = "warning"
+judged = "block"
+needs = ["query"]
+rfc = "shipped"
+
+[[lints]]
+code = "eql_runs_ignored"
+group = "reliability"
+check = "queries"
+level = "warning"
+judged = "block"
+needs = ["query"]
+rfc = "shipped"
+
+[[lints]]
+code = "eql_until_term"
+group = "reliability"
+check = "queries"
+level = "warning"
+judged = "block"
+needs = ["query"]
+rfc = "shipped"
+
+[[lints]]
+code = "eql_regex"
+group = "reliability"
+check = "queries"
+level = "warning"
+judged = "block"
+needs = ["query"]
+rfc = "shipped"
+
+[[lints]]
+code = "kuery_parse_error"
+group = "reliability"
+check = "queries"
+level = "warning"
+judged = "block"
+needs = ["query"]
+rfc = "shipped"
+
+[[lints]]
+code = "kuery_lucene_syntax"
+group = "reliability"
+check = "queries"
+level = "warning"
+cases = [{ when = "a value holds a regular expression, a fuzzy or a boost operator", level = "info", engine_note = true }]
+judged = "block"
+needs = ["query"]
+rfc = "shipped"
+
+[[lints]]
+code = "kuery_escape"
+group = "reliability"
+check = "queries"
+level = "warning"
+judged = "block"
+needs = ["query"]
+rfc = "shipped"
+
+[[lints]]
+code = "kuery_quoted_wildcard"
+group = "reliability"
+check = "queries"
+level = "info"
+judged = "block"
+needs = ["query"]
+rfc = "shipped"
+
+[[lints]]
+code = "kuery_question_mark"
+group = "reliability"
+check = "queries"
+level = "info"
+judged = "block"
+needs = ["query"]
+rfc = "shipped"
+
+[[lints]]
+code = "kuery_looks_like_lucene"
+group = "reliability"
+check = "queries"
+level = "warning"
+judged = "block"
+needs = ["query"]
+rfc = "shipped"
+
+[[lints]]
+code = "kuery_range_type"
+group = "reliability"
+check = "queries"
+level = "info"
+judged = "block"
+needs = ["query"]
+rfc = "shipped"
+
+[[lints]]
+code = "lucene_lowercase_operator"
+group = "reliability"
+check = "queries"
+level = "warning"
+judged = "block"
+needs = ["query"]
+rfc = "shipped"
+
+[[lints]]
+code = "lucene_mixed_operators"
+group = "reliability"
+check = "queries"
+level = "warning"
+judged = "block"
+needs = ["query"]
+rfc = "shipped"
+
+[[lints]]
+code = "lucene_escape"
+group = "reliability"
+check = "queries"
+level = "warning"
+judged = "block"
+needs = ["query"]
+rfc = "shipped"
+
+[[lints]]
+code = "lucene_kuery_syntax"
+group = "reliability"
+check = "queries"
+level = "warning"
+judged = "block"
+needs = ["query"]
+rfc = "shipped"
+
+[[lints]]
+code = "lucene_regexp"
+group = "reliability"
+check = "queries"
+level = "warning"
+cases = [{ when = "an upper-case letter in a pattern on a lower-cased field", level = "info", engine_note = true }]
+judged = "block"
+needs = ["query"]
+rfc = "shipped"
+
+[[lints]]
+code = "lucene_fuzzy"
+group = "reliability"
+check = "queries"
+level = "warning"
+judged = "block"
+needs = ["query"]
+rfc = "shipped"
+
+[[lints]]
+code = "lucene_range_operator"
+group = "reliability"
+check = "queries"
+level = "warning"
+judged = "block"
+needs = ["query"]
+rfc = "shipped"
+
+[[lints]]
+code = "lucene_unescaped_slash"
+group = "reliability"
+check = "queries"
+level = "warning"
+judged = "block"
+needs = ["query"]
+rfc = "shipped"
+
+[[lints]]
+code = "lucene_looks_like_kuery"
+group = "reliability"
+check = "queries"
+level = "warning"
+judged = "block"
+needs = ["query"]
+rfc = "shipped"
+
+[[lints]]
+code = "lucene_elasticsearch_only"
+group = "reliability"
+check = "queries"
+level = "warning"
+judged = "block"
+needs = ["query"]
+rfc = "shipped"
+
+[[lints]]
+code = "graylog_regex_operator"
+group = "reliability"
+check = "queries"
+level = "warning"
+judged = "block"
+needs = ["query"]
+rfc = "shipped"
+
+[[lints]]
+code = "graylog_regex_quote"
+group = "reliability"
+check = "queries"
+level = "warning"
+judged = "block"
+needs = ["query"]
+rfc = "shipped"
+
+[[lints]]
+code = "graylog_double_backslash"
+group = "reliability"
+check = "queries"
+level = "warning"
+judged = "block"
+needs = ["query"]
+rfc = "shipped"
+
+[[lints]]
+code = "graylog_analyzed_field"
+group = "reliability"
+check = "queries"
+level = "warning"
+judged = "block"
+needs = ["query"]
+rfc = "shipped"
+
+[[lints]]
+code = "graylog_schema_field"
+group = "reliability"
+check = "queries"
+level = "warning"
+judged = "block"
+needs = ["query"]
+rfc = "shipped"
+
+[[lints]]
+code = "ecs_type_mismatch"
+group = "reliability"
+check = "queries"
+level = "warning"
+judged = "block"
+needs = ["query"]
+rfc = "shipped"
+
+[[lints]]
+code = "ecs_unknown_field"
+group = "reliability"
+check = "queries"
+level = "warning"
+judged = "block"
+needs = ["query"]
+rfc = "shipped"
+
+[[lints]]
+code = "ecs_unknown_value"
+group = "reliability"
+check = "queries"
+level = "warning"
+judged = "block"
+needs = ["query"]
+rfc = "shipped"
+
+[[lints]]
+code = "ecs_unexpected_event_type"
+group = "reliability"
+check = "queries"
+level = "info"
+judged = "block"
+needs = ["query"]
+rfc = "shipped"
+
+[[lints]]
+code = "cbc_unknown_field"
+group = "reliability"
+check = "queries"
+level = "warning"
+judged = "block"
+needs = ["query"]
+rfc = "shipped"
+
+[[lints]]
+code = "falco_unknown_field"
+group = "reliability"
+check = "queries"
+level = "warning"
+judged = "block"
+needs = ["query"]
+rfc = "shipped"
+
+[[lints]]
+code = "falco_unknown_macro"
+group = "reliability"
+check = "queries"
+level = "warning"
+judged = "block"
+needs = ["query"]
+rfc = "shipped"
+
+[[lints]]
+code = "falco_unknown_list"
+group = "reliability"
+check = "queries"
+level = "warning"
+judged = "block"
+needs = ["query"]
+rfc = "shipped"
+
+[[lints]]
+code = "falco_value_type"
+group = "reliability"
+check = "queries"
+level = "warning"
+judged = "block"
+needs = ["query"]
+rfc = "shipped"
+
+[[lints]]
+code = "falco_field_as_value"
+group = "reliability"
+check = "queries"
+level = "warning"
+judged = "block"
+needs = ["query"]
+rfc = "shipped"
+
+[[lints]]
+code = "falco_transformer_as_value"
+group = "reliability"
+check = "queries"
+level = "warning"
+judged = "block"
+needs = ["query"]
+rfc = "shipped"
+
+[[lints]]
+code = "falco_unsafe_na_check"
+group = "reliability"
+check = "queries"
+level = "warning"
+judged = "block"
+needs = ["query"]
+rfc = "shipped"
+
+[[lints]]
+code = "falco_output_syntax"
+group = "reliability"
+check = "queries"
+level = "warning"
+judged = "block"
+needs = ["query"]
+rfc = "shipped"
+
+[[lints]]
+code = "falco_exception"
+group = "reliability"
+check = "queries"
+level = "warning"
+judged = "block"
+needs = ["query"]
+rfc = "shipped"
+
+[[lints]]
+code = "falco_unknown_event"
+group = "reliability"
+check = "queries"
+level = "warning"
+judged = "block"
+needs = ["query"]
+rfc = "shipped"
+
+[[lints]]
+code = "falco_unknown_rule"
+group = "reliability"
+check = "queries"
+level = "warning"
+judged = "block"
+needs = ["query"]
+rfc = "shipped"
+
+[[lints]]
+code = "sysdig_list_self_reference"
+group = "reliability"
+check = "queries"
+level = "warning"
+judged = "block"
+needs = ["query"]
+rfc = "shipped"
+
+[[lints]]
+code = "bitdefender_criterion_field"
+group = "reliability"
+check = "queries"
+level = "warning"
+judged = "block"
+needs = ["rule"]
+rfc = "shipped"
+
+[[lints]]
+code = "bitdefender_registry_full_hive"
+group = "reliability"
+check = "queries"
+level = "warning"
+judged = "block"
+needs = ["rule"]
+rfc = "shipped"
+
+[[lints]]
+code = "bitdefender_contains_no_wildcard"
+group = "reliability"
+check = "queries"
+level = "warning"
+judged = "block"
+needs = ["rule"]
+rfc = "shipped"
+
+[[lints]]
+code = "cql_string_escape"
+group = "reliability"
+check = "queries"
+level = "warning"
+judged = "block"
+needs = ["query"]
+rfc = "shipped"
+
+[[lints]]
+code = "cql_unknown_event"
+group = "reliability"
+check = "queries"
+level = "warning"
+judged = "block"
+needs = ["query"]
+rfc = "shipped"
+
+[[lints]]
+code = "cql_unknown_field"
+group = "reliability"
+check = "queries"
+level = "warning"
+judged = "block"
+needs = ["query"]
+rfc = "shipped"
+
+[[lints]]
+code = "cql_event_field_near_miss"
+group = "reliability"
+check = "queries"
+level = "info"
+judged = "block"
+needs = ["query"]
+rfc = "shipped"
+
+[[lints]]
+code = "cql_regex_group_under_or"
+group = "reliability"
+check = "queries"
+level = "warning"
+judged = "block"
+needs = ["query"]
+rfc = "shipped"
+
+[[lints]]
+code = "yara_suspicious_expression"
+group = "reliability"
+check = "queries"
+level = "warning"
+judged = "block"
+needs = ["query"]
+rfc = "shipped"
+
+[[lints]]
+code = "harfanglab_yara_context"
+group = "reliability"
+check = "queries"
+level = "warning"
+judged = "block"
+needs = ["rule"]
+rfc = "shipped"
+
+[[lints]]
+code = "harfanglab_unknown_setting"
+group = "reliability"
+check = "queries"
+level = "warning"
+judged = "block"
+needs = ["rule"]
+rfc = "shipped"
+
+[[lints]]
+code = "harfanglab_block_not_stable"
+group = "reliability"
+check = "queries"
+level = "warning"
+judged = "block"
+needs = ["rule"]
+rfc = "shipped"
+
+[[lints]]
+code = "exabeam_mixed_boolean"
+group = "reliability"
+check = "queries"
+level = "warning"
+judged = "block"
+needs = ["query"]
+rfc = "shipped"
+
+[[lints]]
+code = "exabeam_implicit_and"
+group = "reliability"
+check = "queries"
+level = "warning"
+judged = "block"
+needs = ["query"]
+rfc = "shipped"
+
+[[lints]]
+code = "exabeam_pipe_misuse"
+group = "reliability"
+check = "queries"
+level = "warning"
+judged = "block"
+needs = ["query"]
+rfc = "shipped"
+
+[[lints]]
+code = "exabeam_wildcard_in_phrase"
+group = "reliability"
+check = "queries"
+level = "warning"
+judged = "block"
+needs = ["query"]
+rfc = "shipped"
+
+[[lints]]
+code = "exabeam_unquoted_value"
+group = "reliability"
+check = "queries"
+level = "warning"
+judged = "block"
+needs = ["query"]
+rfc = "shipped"
+
+[[lints]]
+code = "exabeam_legacy_regex"
+group = "reliability"
+check = "queries"
+level = "warning"
+judged = "block"
+needs = ["query"]
+rfc = "shipped"
+
+[[lints]]
+code = "exabeam_unknown_field"
+group = "reliability"
+check = "queries"
+level = "warning"
+judged = "block"
+needs = ["query"]
+rfc = "shipped"
+
+[[lints]]
+code = "exabeam_string_field_number"
+group = "reliability"
+check = "queries"
+level = "warning"
+judged = "block"
+needs = ["query"]
+rfc = "shipped"
+
+[[lints]]
+code = "exabeam_unknown_value"
+group = "reliability"
+check = "queries"
+level = "warning"
+judged = "block"
+needs = ["query"]
+rfc = "shipped"
+
+[[lints]]
+code = "exabeam_correlation_window"
+group = "reliability"
+check = "queries"
+level = "warning"
+judged = "block"
+needs = ["rule"]
+rfc = "shipped"
+
+[[lints]]
+code = "microsoft_defender_column_type"
+group = "reliability"
+check = "queries"
+level = "warning"
+judged = "block"
+needs = ["query"]
+rfc = "shipped"
+
+[[lints]]
+code = "microsoft_defender_nrt_query"
+group = "reliability"
+check = "queries"
+level = "warning"
+judged = "block"
+needs = ["query"]
+rfc = "shipped"
+
+[[lints]]
+code = "datadog_range"
+group = "reliability"
+check = "queries"
+level = "warning"
+judged = "block"
+needs = ["query"]
+rfc = "shipped"
+
+[[lints]]
+code = "datadog_mixed_boolean"
+group = "reliability"
+check = "queries"
+level = "warning"
+judged = "block"
+needs = ["query"]
+rfc = "shipped"
+
+[[lints]]
+code = "datadog_lowercase_operator"
+group = "reliability"
+check = "queries"
+level = "warning"
+judged = "block"
+needs = ["query"]
+rfc = "shipped"
+
+[[lints]]
+code = "datadog_curly_quote"
+group = "reliability"
+check = "queries"
+level = "warning"
+judged = "block"
+needs = ["query"]
+rfc = "shipped"
+
+[[lints]]
+code = "datadog_wildcard_in_phrase"
+group = "reliability"
+check = "queries"
+level = "warning"
+judged = "block"
+needs = ["query"]
+rfc = "shipped"
+
+[[lints]]
+code = "datadog_detached_operator"
+group = "reliability"
+check = "queries"
+level = "warning"
+judged = "block"
+needs = ["query"]
+rfc = "shipped"
+
+[[lints]]
+code = "datadog_calculated_field_in_rule"
+group = "reliability"
+check = "queries"
+level = "warning"
+judged = "block"
+needs = ["query"]
+rfc = "shipped"
+
+[[lints]]
+code = "datadog_pipelines_only"
+group = "reliability"
+check = "queries"
+level = "warning"
+judged = "block"
+needs = ["query"]
+rfc = "shipped"
+
+[[lints]]
+code = "datadog_unknown_attribute"
+group = "reliability"
+check = "queries"
+level = "info"
+judged = "block"
+needs = ["query"]
+rfc = "shipped"
+
+[[lints]]
+code = "datadog_duration_in_rule"
+group = "reliability"
+check = "queries"
+level = "warning"
+judged = "block"
+needs = ["query"]
+rfc = "shipped"
+
+[[lints]]
+code = "datadog_cidr_as_value"
+group = "reliability"
+check = "queries"
+level = "warning"
+judged = "block"
+needs = ["query"]
+rfc = "shipped"
+
+[[lints]]
+code = "datadog_slash_regex"
+group = "reliability"
+check = "queries"
+level = "warning"
+judged = "block"
+needs = ["query"]
+rfc = "shipped"
+
+[[lints]]
+code = "datadog_ocsf_attribute"
+group = "reliability"
+check = "queries"
+level = "warning"
+judged = "block"
+needs = ["query"]
+rfc = "shipped"
+
+[[lints]]
+code = "datadog_ocsf_value"
+group = "reliability"
+check = "queries"
+level = "warning"
+judged = "block"
+needs = ["query"]
+rfc = "shipped"
+
+[[lints]]
+code = "datadog_condition_mixed"
+group = "reliability"
+check = "queries"
+level = "warning"
+judged = "block"
+needs = ["rule"]
+rfc = "shipped"
+
+[[lints]]
+code = "s1ql_regex_backslash"
+group = "reliability"
+check = "queries"
+level = "warning"
+judged = "block"
+needs = ["query"]
+rfc = "shipped"
+
+[[lints]]
+code = "s1ql_literal_backslash"
+group = "reliability"
+check = "queries"
+level = "warning"
+judged = "block"
+needs = ["query"]
+rfc = "shipped"
+
+[[lints]]
+code = "s1ql_hyphen_field"
+group = "reliability"
+check = "queries"
+level = "warning"
+judged = "block"
+needs = ["query"]
+rfc = "shipped"
+
+[[lints]]
+code = "s1ql_event_type_case"
+group = "reliability"
+check = "queries"
+level = "warning"
+judged = "block"
+needs = ["query"]
+rfc = "shipped"
+
+[[lints]]
+code = "s1ql_subquery_leading_not"
+group = "reliability"
+check = "queries"
+level = "warning"
+judged = "block"
+needs = ["query"]
+rfc = "shipped"
+
+[[lints]]
+code = "s1ql_field_near_miss"
+group = "reliability"
+check = "queries"
+level = "info"
+judged = "block"
+needs = ["query"]
+rfc = "shipped"
+
+[[lints]]
+code = "s1ql_ocsf_field"
+group = "reliability"
+check = "queries"
+level = "info"
+judged = "block"
+needs = ["query"]
+rfc = "shipped"
+
+[[lints]]
+code = "s1ql_ocsf_value"
+group = "reliability"
+check = "queries"
+level = "info"
+judged = "block"
+needs = ["query"]
+rfc = "shipped"
+
+[[lints]]
+code = "sigma_modifier_combination"
+group = "reliability"
+check = "queries"
+level = "warning"
+judged = "block"
+needs = ["query"]
+rfc = "shipped"
+
+[[lints]]
+code = "sigma_invalid_regex"
+group = "reliability"
+check = "queries"
+level = "warning"
+judged = "block"
+needs = ["query"]
+rfc = "shipped"
+
+[[lints]]
+code = "sigma_unknown_logsource"
+group = "reliability"
+check = "queries"
+level = "warning"
+cases = [{ when = "the rule is in the standard Sigma dialect", level = "info", engine_note = true }]
+judged = "block"
+needs = ["query"]
+rfc = "shipped"
+
+[[lints]]
+code = "sigma_unknown_field"
+group = "reliability"
+check = "queries"
+level = "warning"
+cases = [{ when = "the rule is in the standard Sigma dialect", level = "info", engine_note = true }]
+judged = "block"
+needs = ["query"]
+rfc = "shipped"
+
+[[lints]]
+code = "kql_where_not_first"
+group = "performance"
+check = "queries"
+level = "warning"
+judged = "block"
+needs = ["query"]
+rfc = "shipped"
+
+[[lints]]
+code = "eql_maxspan_missing"
+group = "performance"
+check = "queries"
+level = "info"
+judged = "block"
+needs = ["query"]
+rfc = "shipped"
+
+[[lints]]
+code = "kuery_free_text"
+group = "performance"
+check = "queries"
+level = "info"
+judged = "block"
+needs = ["query"]
+rfc = "shipped"
+
+[[lints]]
+code = "falco_regex_simple"
+group = "performance"
+check = "queries"
+level = "warning"
+judged = "block"
+needs = ["query"]
+rfc = "shipped"
+
+[[lints]]
+code = "falco_no_evttype"
+group = "performance"
+check = "queries"
+level = "warning"
+judged = "block"
+needs = ["query"]
+rfc = "shipped"
+
+[[lints]]
+code = "yara_slow_pattern"
+group = "performance"
+check = "queries"
+level = "warning"
+judged = "block"
+needs = ["query"]
+rfc = "shipped"
+
+[[lints]]
+code = "yaral_unfiltered_event"
+group = "performance"
+check = "queries"
+level = "warning"
+judged = "block"
+needs = ["query"]
+rfc = "shipped"
+
+[[lints]]
+code = "yaral_leading_wildcard_regex"
+group = "performance"
+check = "queries"
+level = "warning"
+judged = "block"
+needs = ["query"]
+rfc = "shipped"
+
+[[lints]]
+code = "s1ql_all_field_search"
+group = "performance"
+check = "queries"
+level = "warning"
+judged = "block"
+needs = ["query"]
+rfc = "shipped"
+
+[[lints]]
+code = "esql_metadata_id"
+group = "noise"
+check = "queries"
+level = "warning"
+judged = "block"
+needs = ["query"]
+rfc = "shipped"
+
+[[lints]]
+code = "lucene_bare_term"
+group = "noise"
+check = "queries"
+level = "warning"
+cases = [{ when = "the search covers every field, outside Carbon Black Cloud", level = "info", engine_note = true }]
+judged = "block"
+needs = ["query"]
+rfc = "shipped"
+
+[[lints]]
+code = "datadog_or_free_text"
+group = "noise"
+check = "queries"
+level = "warning"
+judged = "block"
+needs = ["query"]
+rfc = "shipped"
+
+[[lints]]
+code = "s1ql_regex_dot"
+group = "noise"
+check = "queries"
+level = "warning"
+judged = "block"
+needs = ["query"]
+rfc = "shipped"
+
+[[lints]]
+code = "bitdefender_severity_collapsed"
+group = "triage"
+check = "queries"
+level = "warning"
+judged = "block"
+needs = ["rule"]
+rfc = "shipped"
+
+[[lints]]
+code = "exabeam_outcome_silent"
+group = "triage"
+check = "queries"
+level = "warning"
+judged = "block"
+needs = ["rule"]
+rfc = "shipped"
+
+[[lints]]
+code = "microsoft_defender_unprojected_output"
+group = "triage"
+check = "queries"
+level = "info"
+judged = "block"
+needs = ["query"]
+rfc = "shipped"
+
+[[lints]]
+code = "microsoft_defender_impacted_asset_identifier"
+group = "triage"
+check = "queries"
+level = "warning"
+judged = "block"
+needs = ["rule"]
+rfc = "shipped"
+
+[[lints]]
+code = "datadog_message_template"
+group = "triage"
+check = "queries"
+level = "warning"
+judged = "block"
+needs = ["rule"]
+rfc = "shipped"
+
+[[lints]]
+code = "kql_render_not_valid"
+group = "hygiene"
+check = "queries"
+level = "warning"
+judged = "block"
+needs = ["query"]
+rfc = "shipped"
+
+[[lints]]
+code = "spl_empty_stage"
+group = "hygiene"
+check = "queries"
+level = "warning"
+judged = "block"
+needs = ["query"]
+rfc = "shipped"
+
+[[lints]]
+code = "eql_nested_comment"
+group = "hygiene"
+check = "queries"
+level = "warning"
+judged = "block"
+needs = ["query"]
+rfc = "shipped"
+
+[[lints]]
+code = "yara_meta_missing"
+group = "hygiene"
+check = "queries"
+level = "warning"
+judged = "block"
+needs = ["rule"]
+rfc = "shipped"
+
+[[lints]]
+code = "exabeam_single_group"
+group = "hygiene"
+check = "queries"
+level = "warning"
+judged = "block"
+needs = ["query"]
+rfc = "shipped"
+
+[[lints]]
+code = "sigma_missing_attribute"
+group = "hygiene"
+check = "queries"
+level = "warning"
+judged = "block"
+needs = ["query"]
+rfc = "shipped"
+
+[[lints]]
+code = "sigma_attribute_type"
+group = "hygiene"
+check = "queries"
+level = "warning"
+judged = "block"
+needs = ["query"]
+rfc = "shipped"
+
+[[lints]]
+code = "sigma_unused_identifier"
+group = "hygiene"
+check = "queries"
+level = "warning"
+judged = "block"
+needs = ["query"]
+rfc = "shipped"
+
+[[lints]]
+code = "sigma_all_of_them"
+group = "hygiene"
+check = "queries"
+level = "info"
+judged = "block"
+needs = ["query"]
+rfc = "shipped"
+
+[[lints]]
+code = "sigma_unknown_attribute"
+group = "hygiene"
+check = "queries"
+level = "info"
+judged = "block"
+needs = ["query"]
+rfc = "shipped"
+
+[[lints]]
+code = "esql_unavailable"
+group = "portability"
+check = "queries"
+level = "warning"
+cases = [{ when = "only an older stack lacks the form, or it is in technical preview", level = "info", engine_note = true }]
+judged = "block"
+needs = ["query"]
+rfc = "shipped"
+
+[[lints]]
+code = "kuery_mixed_operators"
+group = "portability"
+check = "queries"
+level = "warning"
+judged = "block"
+needs = ["query"]
+rfc = "shipped"
+
+[[lints]]
+code = "falco_deprecated_field"
+group = "portability"
+check = "queries"
+level = "warning"
+judged = "block"
+needs = ["query"]
+rfc = "shipped"
+
+[[lints]]
+code = "falco_newer_syntax"
+group = "portability"
+check = "queries"
+level = "warning"
+judged = "block"
+needs = ["query"]
+rfc = "shipped"
+
+[[lints]]
+code = "cql_deprecated_function"
+group = "portability"
+check = "queries"
+level = "warning"
+judged = "block"
+needs = ["query"]
+rfc = "shipped"
+
+[[lints]]
+code = "yara_entrypoint_deprecated"
+group = "portability"
+check = "queries"
+level = "warning"
+judged = "block"
+needs = ["query"]
+rfc = "shipped"
+
+[[lints]]
+code = "yara_module_unconfirmed"
+group = "portability"
+check = "queries"
+level = "warning"
+judged = "block"
+needs = ["query"]
+rfc = "shipped"
+
+[[lints]]
+code = "yara_engine_version"
+group = "portability"
+check = "queries"
+level = "warning"
+judged = "block"
+needs = ["query"]
+rfc = "shipped"
+
+[[lints]]
+code = "yaral_string_escape"
+group = "portability"
+check = "queries"
+level = "warning"
+judged = "block"
+needs = ["query"]
+rfc = "shipped"
+
+[[lints]]
+code = "yaral_deprecated_field"
+group = "portability"
+check = "queries"
+level = "warning"
+judged = "block"
+needs = ["query"]
+rfc = "shipped"
+
+[[lints]]
+code = "yaral_reference_list_deprecated"
+group = "portability"
+check = "queries"
+level = "warning"
+judged = "block"
+needs = ["query"]
+rfc = "shipped"
+
+[[lints]]
+code = "google_secops_rule_id_literal"
+group = "portability"
+check = "queries"
+level = "warning"
+judged = "block"
+needs = ["rule"]
+rfc = "shipped"
+
+[[lints]]
+code = "google_secops_live_frequency_unavailable"
+group = "portability"
+check = "queries"
+level = "warning"
+judged = "block"
+needs = ["rule"]
+rfc = "shipped"
+
+[[lints]]
+code = "datadog_symbol_operator"
+group = "portability"
+check = "queries"
+level = "warning"
+judged = "block"
+needs = ["query"]
+rfc = "shipped"
+
+[[lints]]
+code = "s1ql_legacy_operator"
+group = "portability"
+check = "queries"
+level = "warning"
+judged = "block"
+needs = ["query"]
+rfc = "shipped"
+
+[[lints]]
+code = "sigma_aggregation"
+group = "portability"
+check = "queries"
+level = "warning"
+judged = "block"
+needs = ["query"]
+rfc = "shipped"

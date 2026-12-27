@@ -2192,7 +2192,7 @@ pub struct LintArgs {
     pub fix: bool,
     #[arg(
         long = "strict",
-        help = "Exit non-zero when errors or warnings are left (CI gate). Notes never fail it"
+        help = "Exit non-zero when errors or warnings are left (CI gate). Advisories and notes never fail it"
     )]
     pub strict: bool,
     #[arg(long = "check", help = "Limit to one check: filenames, metadata, recommended, placeholders or queries (repeatable). Runs it even when lint.toml disables it", action = clap::ArgAction::Append, value_name = "CHECK")]
@@ -2204,6 +2204,13 @@ pub struct LintArgs {
     pub changed: bool,
     #[arg(long = "file", help = "Lint only this object file (repeatable)", action = clap::ArgAction::Append)]
     pub file: Vec<String>,
+    #[arg(
+        long = "plan",
+        help = "Lint nothing: print the level of each lint on this object file, and the lint.toml setting it comes from",
+        value_name = "FILE",
+        conflicts_with_all = ["fix", "strict", "check", "changed", "file", "report_format", "output"]
+    )]
+    pub plan: Option<String>,
     #[arg(
         long = "format",
         help = "text: code frames. sarif: SARIF 2.1.0 for code scanning. codequality: GitLab Code Quality (Code Climate JSON). A report goes to --output, or to stdout instead of the text",

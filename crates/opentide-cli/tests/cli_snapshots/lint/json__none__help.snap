@@ -18,7 +18,7 @@ Options:
           Apply safe filename renames
 
       --strict
-          Exit non-zero when errors or warnings are left (CI gate). Notes never fail it
+          Exit non-zero when errors or warnings are left (CI gate). Advisories and notes never fail it
 
       --check <CHECK>
           Limit to one check: filenames, metadata, recommended, placeholders or queries (repeatable). Runs it even when lint.toml disables it
@@ -30,6 +30,9 @@ Options:
 
       --file <FILE>
           Lint only this object file (repeatable)
+
+      --plan <FILE>
+          Lint nothing: print the level of each lint on this object file, and the lint.toml setting it comes from
 
       --format <REPORT_FORMAT>
           text: code frames. sarif: SARIF 2.1.0 for code scanning. codequality: GitLab Code Quality (Code Climate JSON). A report goes to --output, or to stdout instead of the text

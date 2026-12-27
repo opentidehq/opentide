@@ -16935,7 +16935,7 @@ exit: 0
           "flags": [
             "--strict"
           ],
-          "help": "Exit non-zero when errors or warnings are left (CI gate). Notes never fail it",
+          "help": "Exit non-zero when errors or warnings are left (CI gate). Advisories and notes never fail it",
           "is_flag": true,
           "multiple": false,
           "name": "strict",
@@ -16990,6 +16990,21 @@ exit: 0
           "is_flag": false,
           "multiple": true,
           "name": "file",
+          "required": false,
+          "secondary_flags": [],
+          "type": "string"
+        },
+        {
+          "choices": null,
+          "default": null,
+          "envvars": [],
+          "flags": [
+            "--plan"
+          ],
+          "help": "Lint nothing: print the level of each lint on this object file, and the lint.toml setting it comes from",
+          "is_flag": false,
+          "multiple": false,
+          "name": "plan",
           "required": false,
           "secondary_flags": [],
           "type": "string"

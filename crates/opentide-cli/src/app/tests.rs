@@ -2298,7 +2298,7 @@ fn a_configuration_file_that_does_not_parse_is_config_parse_on_every_command() {
     let ran = dispatched(&format!("--repo {repo} --json lint"), &[], false);
     assert_eq!(ran.code, 2, "{}{}", ran.stdout, ran.stderr);
     assert!(
-        ran.stdout.contains("\"code\":\"config_parse\"")
+        ran.stdout.contains("\"code\":\"lint_invalid_value\"")
             && ran.stdout.contains("configurations/lint.toml:2:"),
         "{}",
         ran.stdout

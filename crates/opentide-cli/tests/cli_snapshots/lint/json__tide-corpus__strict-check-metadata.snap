@@ -17,6 +17,7 @@ exit: 0
   "failure": null,
   "findings": [
     {
+      "assumes": [],
       "check": "metadata",
       "code": "metadata_recommended",
       "column": 1,
@@ -27,7 +28,9 @@ exit: 0
         "metadata"
       ],
       "fix": null,
+      "group": "hygiene",
       "help": "add the missing keys under metadata",
+      "level_from": "default",
       "line": 4,
       "message": "Recommended metadata missing: author, organisation",
       "path": "objects/threats/threat-0001-simulated-actor.yaml",
@@ -36,6 +39,7 @@ exit: 0
       "yaml_line": 3
     },
     {
+      "assumes": [],
       "check": "metadata",
       "code": "metadata_recommended",
       "column": 1,
@@ -46,7 +50,9 @@ exit: 0
         "metadata"
       ],
       "fix": null,
+      "group": "hygiene",
       "help": "add the missing keys under metadata",
+      "level_from": "default",
       "line": 3,
       "message": "Recommended metadata missing: author, organisation",
       "path": "objects/objectives/objective-0001-credential-access.yaml",
@@ -55,6 +61,7 @@ exit: 0
       "yaml_line": 2
     },
     {
+      "assumes": [],
       "check": "metadata",
       "code": "metadata_recommended",
       "column": 1,
@@ -65,7 +72,9 @@ exit: 0
         "metadata"
       ],
       "fix": null,
+      "group": "hygiene",
       "help": "add the missing keys under metadata",
+      "level_from": "default",
       "line": 3,
       "message": "Recommended metadata missing: author, organisation",
       "path": "objects/rules/rule-0001-sentinel-kql.yaml",
@@ -74,6 +83,7 @@ exit: 0
       "yaml_line": 2
     },
     {
+      "assumes": [],
       "check": "metadata",
       "code": "metadata_recommended",
       "column": 1,
@@ -84,7 +94,9 @@ exit: 0
         "metadata"
       ],
       "fix": null,
+      "group": "hygiene",
       "help": "add the missing keys under metadata",
+      "level_from": "default",
       "line": 3,
       "message": "Recommended metadata missing: author, organisation",
       "path": "objects/rules/rule-0002-defender-kql.yaml",
@@ -93,6 +105,7 @@ exit: 0
       "yaml_line": 2
     },
     {
+      "assumes": [],
       "check": "metadata",
       "code": "metadata_recommended",
       "column": 1,
@@ -103,7 +116,9 @@ exit: 0
         "metadata"
       ],
       "fix": null,
+      "group": "hygiene",
       "help": "add the missing keys under metadata",
+      "level_from": "default",
       "line": 3,
       "message": "Recommended metadata missing: author, organisation",
       "path": "objects/rules/rule-0003-splunk-spl.yaml",
@@ -112,6 +127,7 @@ exit: 0
       "yaml_line": 2
     },
     {
+      "assumes": [],
       "check": "metadata",
       "code": "metadata_recommended",
       "column": 1,
@@ -122,7 +138,9 @@ exit: 0
         "metadata"
       ],
       "fix": null,
+      "group": "hygiene",
       "help": "add the missing keys under metadata",
+      "level_from": "default",
       "line": 3,
       "message": "Recommended metadata missing: author, organisation",
       "path": "objects/rules/rule-0004-sentinel-one-s1ql.yaml",
@@ -131,6 +149,7 @@ exit: 0
       "yaml_line": 2
     },
     {
+      "assumes": [],
       "check": "metadata",
       "code": "metadata_recommended",
       "column": 1,
@@ -141,7 +160,9 @@ exit: 0
         "metadata"
       ],
       "fix": null,
+      "group": "hygiene",
       "help": "add the missing keys under metadata",
+      "level_from": "default",
       "line": 3,
       "message": "Recommended metadata missing: author, organisation",
       "path": "objects/rules/rule-0005-carbon-black-lucene.yaml",
@@ -150,6 +171,7 @@ exit: 0
       "yaml_line": 2
     },
     {
+      "assumes": [],
       "check": "metadata",
       "code": "metadata_recommended",
       "column": 1,
@@ -160,7 +182,9 @@ exit: 0
         "metadata"
       ],
       "fix": null,
+      "group": "hygiene",
       "help": "add the missing keys under metadata",
+      "level_from": "default",
       "line": 3,
       "message": "Recommended metadata missing: author, organisation",
       "path": "objects/rules/rule-0006-crowdstrike-deploy-only.yaml",
@@ -169,6 +193,7 @@ exit: 0
       "yaml_line": 2
     },
     {
+      "assumes": [],
       "check": "metadata",
       "code": "metadata_recommended",
       "column": 1,
@@ -179,7 +204,9 @@ exit: 0
         "metadata"
       ],
       "fix": null,
+      "group": "hygiene",
       "help": "add the missing keys under metadata",
+      "level_from": "default",
       "line": 3,
       "message": "Recommended metadata missing: author, organisation",
       "path": "objects/rules/rule-0007-harfanglab-deploy-only.yaml",
@@ -188,6 +215,7 @@ exit: 0
       "yaml_line": 2
     },
     {
+      "assumes": [],
       "check": "metadata",
       "code": "metadata_recommended",
       "column": 1,
@@ -198,7 +226,9 @@ exit: 0
         "metadata"
       ],
       "fix": null,
+      "group": "hygiene",
       "help": "add the missing keys under metadata",
+      "level_from": "default",
       "line": 3,
       "message": "Recommended metadata missing: author, organisation",
       "path": "objects/rules/rule-0008-staging-promote.yaml",
@@ -207,6 +237,7 @@ exit: 0
       "yaml_line": 2
     },
     {
+      "assumes": [],
       "check": "metadata",
       "code": "metadata_recommended",
       "column": 1,
@@ -217,7 +248,9 @@ exit: 0
         "metadata"
       ],
       "fix": null,
+      "group": "hygiene",
       "help": "add the missing keys under metadata",
+      "level_from": "default",
       "line": 3,
       "message": "Recommended metadata missing: author, organisation",
       "path": "objects/rules/rule-0009-elastic-kql.yaml",
@@ -226,6 +259,7 @@ exit: 0
       "yaml_line": 2
     },
     {
+      "assumes": [],
       "check": "metadata",
       "code": "metadata_recommended",
       "column": 1,
@@ -236,7 +270,9 @@ exit: 0
         "metadata"
       ],
       "fix": null,
+      "group": "hygiene",
       "help": "add the missing keys under metadata",
+      "level_from": "default",
       "line": 3,
       "message": "Recommended metadata missing: author, organisation",
       "path": "objects/rules/rule-0013-sysdig-falco.yaml",
@@ -251,8 +287,10 @@ exit: 0
   "ok": true,
   "path": "<WS>",
   "schema_version": 1,
+  "skipped": [],
   "status": "issues",
   "summary": {
+    "advisories": 0,
     "errors": 0,
     "files": 12,
     "findings": 12,

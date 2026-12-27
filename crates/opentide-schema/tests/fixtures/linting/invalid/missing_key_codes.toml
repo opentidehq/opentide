@@ -1,0 +1,5 @@
+# expect: lint_missing_key
+[[overrides]]
+name = "x"
+conditions = { severity = ["High"] }
+codes = {}

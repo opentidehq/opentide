@@ -1,0 +1,72 @@
+# The complete file, resolved for three objects.
+config_file = "../valid/complete.toml"
+
+[rules.severe]
+kinds = "rule"
+paths = "objects/rules/severe.yaml"
+objective_priority = "High"
+blocks = [
+  { platforms = "sentinel", severity = "High", status = "PRODUCTION", tenants = ["soc"], flags = [], uses = ["join"] },
+  { platforms = "splunk", severity = "High", status = "DEVELOPMENT", tenants = ["soc"], flags = [], uses = [] },
+]
+
+[rules.low]
+kinds = "rule"
+paths = "objects/rules/imported-low.yaml"
+blocks = [{ platforms = "sentinel", severity = "Low", status = "PRODUCTION", tenants = ["soc"], flags = [], uses = [] }]
+
+[rules.threat]
+kinds = "threat"
+paths = "objects/threats/a-threat.yaml"
+blocks = []
+
+[[case]]
+name = "a high rule in production needs tests"
+rule = "severe"
+code = "rule_tests_missing"
+platform = "sentinel"
+expect = { level = "error", from = "override severe-in-production", allow = false }
+[[case]]
+name = "the block still in development does not: a finding is judged by its own block"
+rule = "severe"
+code = "rule_tests_missing"
+platform = "splunk"
+expect = { level = "off", from = "override drafts", allow = true }
+[[case]]
+name = "a group set for the entry"
+rule = "severe"
+code = "program_name_only"
+platform = "sentinel"
+expect = { level = "warning", from = "override severe-in-production", allow = false }
+[[case]]
+name = "a finding on the whole rule needs one block that meets every condition"
+rule = "severe"
+code = "false_positives_empty"
+expect = { level = "warning", from = "override severe-in-production", allow = false }
+[[case]]
+name = "a code beats its group in one table"
+rule = "low"
+code = "false_positives_empty"
+expect = { level = "info", from = "override imported", allow = true }
+[[case]]
+name = "off in [codes], and no entry matches"
+rule = "threat"
+code = "false_positives_empty"
+expect = { level = "off", from = "[codes] false_positives_empty", allow = true }
+[[case]]
+name = "a group in [codes] replaces every default in it"
+rule = "low"
+code = "kql_join_summarize_before_project"
+platform = "sentinel"
+expect = { level = "advisory", from = "[codes] performance", allow = true }
+[[case]]
+name = "nothing sets it"
+rule = "low"
+code = "baseline_includes_row"
+platform = "sentinel"
+expect = { level = "warning", from = "default", allow = true }
+[[case]]
+name = "a threat has no severity, so the entry does not match"
+rule = "threat"
+code = "technique_removed"
+expect = { level = "advisory", from = "default", allow = true }

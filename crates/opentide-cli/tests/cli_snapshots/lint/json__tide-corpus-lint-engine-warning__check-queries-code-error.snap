@@ -17,6 +17,7 @@ exit: 0
   "failure": null,
   "findings": [
     {
+      "assumes": [],
       "check": "queries",
       "code": "kql_unscoped_search",
       "column": 7,
@@ -29,7 +30,9 @@ exit: 0
         "query"
       ],
       "fix": null,
+      "group": "performance",
       "help": "the KQL reference: https://learn.microsoft.com/kusto/query/",
+      "level_from": "[codes] kql_unscoped_search",
       "line": 28,
       "message": "unscoped `search` reads every table; scope it with `in (Table, ...)` or start from a table (https://learn.microsoft.com/en-us/kusto/query/best-practices)",
       "path": "objects/rules/rule-0001-sentinel-kql.yaml",
@@ -44,8 +47,10 @@ exit: 0
   "ok": true,
   "path": "<WS>",
   "schema_version": 1,
+  "skipped": [],
   "status": "issues",
   "summary": {
+    "advisories": 0,
     "errors": 1,
     "files": 12,
     "findings": 1,

@@ -21,6 +21,7 @@ exit: 0
   "failure": null,
   "findings": [
     {
+      "assumes": [],
       "check": "metadata",
       "code": "metadata_recommended",
       "column": 1,
@@ -31,7 +32,9 @@ exit: 0
         "metadata"
       ],
       "fix": null,
+      "group": "hygiene",
       "help": "add the missing keys under metadata",
+      "level_from": "default",
       "line": 2,
       "message": "Recommended metadata missing: author, organisation",
       "path": "objects/objectives/detect-lsass-access.yaml",
@@ -40,6 +43,7 @@ exit: 0
       "yaml_line": 1
     },
     {
+      "assumes": [],
       "check": "metadata",
       "code": "metadata_recommended",
       "column": 1,
@@ -50,7 +54,9 @@ exit: 0
         "metadata"
       ],
       "fix": null,
+      "group": "hygiene",
       "help": "add the missing keys under metadata",
+      "level_from": "default",
       "line": 2,
       "message": "Recommended metadata missing: author, organisation",
       "path": "detections/rules/custom-folder-rule.yaml",
@@ -59,6 +65,7 @@ exit: 0
       "yaml_line": 1
     },
     {
+      "assumes": [],
       "check": "metadata",
       "code": "metadata_recommended",
       "column": 1,
@@ -69,7 +76,9 @@ exit: 0
         "metadata"
       ],
       "fix": null,
+      "group": "hygiene",
       "help": "add the missing keys under metadata",
+      "level_from": "default",
       "line": 2,
       "message": "Recommended metadata missing: author, organisation",
       "path": "detections/rules/misspelled-tlp.yaml",
@@ -78,6 +87,7 @@ exit: 0
       "yaml_line": 1
     },
     {
+      "assumes": [],
       "check": "recommended",
       "code": "recommended_field_missing",
       "column": 1,
@@ -88,7 +98,9 @@ exit: 0
         "response"
       ],
       "fix": null,
+      "group": "hygiene",
       "help": null,
+      "level_from": "default",
       "line": 1,
       "message": "Recommended field missing: response",
       "path": "detections/rules/custom-folder-rule.yaml",
@@ -97,6 +109,7 @@ exit: 0
       "yaml_line": 0
     },
     {
+      "assumes": [],
       "check": "recommended",
       "code": "recommended_field_missing",
       "column": 1,
@@ -107,7 +120,9 @@ exit: 0
         "response"
       ],
       "fix": null,
+      "group": "hygiene",
       "help": null,
+      "level_from": "default",
       "line": 1,
       "message": "Recommended field missing: response",
       "path": "detections/rules/misspelled-tlp.yaml",
@@ -116,6 +131,7 @@ exit: 0
       "yaml_line": 0
     },
     {
+      "assumes": [],
       "check": "filenames",
       "code": "filename_mismatch",
       "column": null,
@@ -125,7 +141,9 @@ exit: 0
       "explain": "opentide explain filename_mismatch",
       "field_path": [],
       "fix": null,
+      "group": "hygiene",
       "help": "rename it to detections/rules/suspicious-lsass-access.yaml",
+      "level_from": "default",
       "line": null,
       "message": "Filename \"custom-folder-rule.yaml\" does not match slugify(name)=\"suspicious-lsass-access\"",
       "path": "detections/rules/custom-folder-rule.yaml",
@@ -145,8 +163,10 @@ exit: 0
   "ok": true,
   "path": "<WS>",
   "schema_version": 1,
+  "skipped": [],
   "status": "issues",
   "summary": {
+    "advisories": 0,
     "errors": 0,
     "files": 3,
     "findings": 6,

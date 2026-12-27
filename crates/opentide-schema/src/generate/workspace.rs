@@ -235,10 +235,11 @@ pub fn enabled_platforms(config: Node<'_>) -> Vec<(String, String)> {
 /// The `generate templates` phase: every registered revision of each
 /// configured family, the family's configured template when it is another
 /// file, and every enabled platform's block.
+// unproved(pending #5282)
 pub fn templates(config: Node<'_>) -> Result<Vec<Artifact>, GenerateError> {
     let settings = Settings::of(config);
-    let lint =
-        parse_lint_config(config.get("lint")).map_err(|error| GenerateError::Lint(error.0))?;
+    let lint = parse_lint_config(config.get("lint"))
+        .map_err(|error| GenerateError::Lint(error.message))?;
     let options = Options {
         required_metadata: lint.required_metadata,
         indent: 0,

@@ -2426,6 +2426,13 @@ variant = "retired-code"
 args = ["lint"]
 fixtures = ["tide-corpus-lint-retired-code"]
 
+# #5134: the level of each lint on one object, and where it comes from.
+[[case]]
+command = "lint"
+variant = "plan"
+args = ["lint", "--plan", "objects/rules/rule-0003-splunk-spl.yaml"]
+fixtures = ["tide-corpus-lint-code-note"]
+
 # UC-3.4 (#826): lint's report files and CI sinks on the fault workspace.
 [[case]]
 command = "lint"

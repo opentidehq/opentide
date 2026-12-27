@@ -28,7 +28,9 @@ use serde::ser::{SerializeStruct, Serializer};
 use serde::{Deserialize, Serialize};
 
 /// How much a finding matters.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+/// Ordered by weight, the heaviest first: an advisory is between a warning
+/// and a note, wherever it is declared.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 #[non_exhaustive]
 pub enum Severity {
@@ -40,19 +42,47 @@ pub enum Severity {
     /// advice), which fails no run. Its JSON says `info`; its frame says
     /// `note` ([`Severity::frame_label`]).
     Info,
+    /// Worth doing, and the team's to decide: shown wherever a warning is, and
+    /// fails no run.
+    Advisory,
+}
+
+impl Ord for Severity {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.rank().cmp(&other.rank())
+    }
+}
+
+impl PartialOrd for Severity {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
 }
 
 impl Severity {
-    /// `error`, `warning` or `info`: the JSON value.
+    /// Its place among the severities, the heaviest first.
+    // unproved(pending #5360)
+    const fn rank(self) -> u8 {
+        match self {
+            Self::Error => 0,
+            Self::Warning => 1,
+            Self::Advisory => 2,
+            Self::Info => 3,
+        }
+    }
+
+    /// `error`, `warning`, `advisory` or `info`: the JSON value.
+    // unproved(no-decision): the name of each severity, one row each
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Error => "error",
             Self::Warning => "warning",
+            Self::Advisory => "advisory",
             Self::Info => "info",
         }
     }
 
-    /// The word a code frame starts with: `error`, `warning`, or `note` for
+    /// The word a code frame starts with: `error`, `warning`, `advisory`, or `note` for
     /// [`Severity::Info`] (`error[code]:`, `note[code]:`).
     pub const fn frame_label(self) -> &'static str {
         match self {
@@ -62,10 +92,12 @@ impl Severity {
     }
 
     /// A lint severity as `lint.toml` and lint's JSON write it.
+    // unproved(pending #5360)
     pub fn parse(text: &str) -> Option<Self> {
         match text {
             "error" => Some(Self::Error),
             "warning" => Some(Self::Warning),
+            "advisory" => Some(Self::Advisory),
             "info" => Some(Self::Info),
             _ => None,
         }
@@ -480,14 +512,19 @@ mod tests {
         assert_eq!(Severity::Info.frame_label(), "note");
         assert_eq!(Severity::Error.frame_label(), "error");
         assert_eq!(Severity::Warning.frame_label(), "warning");
-        for word in ["error", "warning", "info"] {
+        for word in ["error", "warning", "advisory", "info"] {
             assert_eq!(Severity::parse(word).unwrap().as_str(), word);
         }
         assert_eq!(Severity::parse("note"), None);
         let back: Severity = serde_json::from_str("\"info\"").unwrap();
         assert_eq!(back, Severity::Info);
         // #1614: a severity prints as its JSON value.
-        for severity in [Severity::Error, Severity::Warning, Severity::Info] {
+        for severity in [
+            Severity::Error,
+            Severity::Warning,
+            Severity::Advisory,
+            Severity::Info,
+        ] {
             assert_eq!(severity.to_string(), severity.as_str());
         }
     }
@@ -503,5 +540,21 @@ mod tests {
         assert!(Diagnostic::error("c", "m").is_error());
         assert!(!Diagnostic::warning("c", "m").is_error());
         assert!(!Diagnostic::new("c", Severity::Info, "m").is_error());
+    }
+
+    #[test]
+    fn severities_go_from_the_heaviest_to_a_note() {
+        use Severity::{Advisory, Error, Info, Warning};
+        let order = [Error, Warning, Advisory, Info];
+        for (at, one) in order.iter().enumerate() {
+            for (to, other) in order.iter().enumerate() {
+                assert_eq!(one.cmp(other), at.cmp(&to), "{one:?} {other:?}");
+                assert_eq!(one.partial_cmp(other), Some(at.cmp(&to)));
+            }
+            assert_eq!(Severity::parse(one.as_str()), Some(*one));
+        }
+        let names = order.map(Severity::as_str);
+        assert_eq!(names, ["error", "warning", "advisory", "info"]);
+        assert_eq!(Severity::parse("loud"), None);
     }
 }

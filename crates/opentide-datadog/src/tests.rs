@@ -364,6 +364,22 @@ fn a_lowercase_operator_is_a_whole_word_between_two_fields() {
     ] {
         assert_eq!(at(free), [], "{free}");
     }
+    // #5399: `not` takes one operand, so it may also start the clauses.
+    assert_eq!(at("not @a:1"), [(0, 3, "not".to_owned())]);
+    assert_eq!(at("Not @a:1 @b:2"), [(0, 3, "Not".to_owned())]);
+    assert_eq!(at("@a:1 AND not @b:2"), [(9, 12, "not".to_owned())]);
+    assert_eq!(at("@a:1 OR not @b:2"), [(8, 11, "not".to_owned())]);
+    assert_eq!(at("(not @a:1)"), [(1, 4, "not".to_owned())]);
+    for free in [
+        "not",
+        "not b",
+        "not \"p\"",
+        "NOT @a:1",
+        "b not @a:1",
+        "or @a:1",
+    ] {
+        assert_eq!(at(free), [], "{free}");
+    }
     // In a value group every operand is a word: one of them is enough.
     assert_eq!(at("@a:(x  or y)"), [(7, 9, "or".to_owned())]);
 }
