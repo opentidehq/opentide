@@ -1,5 +1,6 @@
 //! A regular expression that the index reads with no regard to the case of
-//! letters: it ignores that of a letter and not that of a range of them.
+//! letters: it ignores that of a letter and not that of a range of them. Lucene
+//! folds a letter by Unicode there: `s` is `ſ` too, and `k` the Kelvin sign.
 //!
 //! Verus: pending #5242
 
@@ -12,7 +13,7 @@ pub fn letters_folded(pattern: &str) -> Option<String> {
     differs.then_some(out)
 }
 
-/// A pattern with both cases of each letter, and whether a range has only one.
+/// A pattern with every case of each letter, and whether a range has only one.
 // unproved(pending #5242)
 fn spelled(pattern: &str) -> (String, bool) {
     let mut out = String::new();
@@ -22,6 +23,7 @@ fn spelled(pattern: &str) -> (String, bool) {
     let (mut within_quotes, mut differs) = (false, false);
     let both = |out: &mut String, c: char| {
         out.extend([c.to_ascii_lowercase(), c.to_ascii_uppercase()]);
+        out.extend(beyond_ascii(c));
     };
     while let Some(c) = chars.next() {
         match (c, &mut class) {
@@ -79,6 +81,16 @@ fn spelled(pattern: &str) -> (String, bool) {
     (out, differs)
 }
 
+/// The letter past ASCII that an ASCII letter folds with, where it has one.
+// unproved(pending #5242)
+fn beyond_ascii(of: char) -> Option<char> {
+    match of {
+        's' | 'S' => Some('\u{17f}'),
+        'k' | 'K' => Some('\u{212a}'),
+        _ => None,
+    }
+}
+
 /// The same where no range differs, for a pattern beside one where some does.
 pub fn in_both_cases(pattern: &str) -> String {
     spelled(pattern).0
@@ -102,6 +114,15 @@ mod tests {
     #[test]
     fn both_cases_are_written_where_a_pattern_has_one_letter() {
         assert_eq!(in_both_cases(r#""<1"-"9>"[a-c]"#), r"\<1-9\>[a-c]");
+    }
+
+    #[test]
+    fn s_and_k_fold_with_a_letter_past_ascii() {
+        assert_eq!(
+            letters_folded("[a-c]s[K]t").as_deref(),
+            Some("[a-c][sS\u{17f}][kK\u{212a}][tT]")
+        );
+        assert_eq!(in_both_cases("[^s]"), "[^sS\u{17f}]");
     }
 
     #[test]

@@ -145,6 +145,10 @@ any where s regex "foo.*"
 any where s regex~ "foo.*"
 {"alert":null,"language":"eql","mir":"1.0","plans":{"main":{"at":[0,26],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[10,26],"case":"ascii","dialect":"lucene","flags":"s","missing":false,"op":"regex","span":"whole","test":{"at":[10,11],"field":"s"},"values":[{"const":"foo.*"}]}}},"profile":"eql/1"}
 
+## a letter beside a range folds with a letter past ASCII
+any where s regex~ "[sk][a-f]"
+{"alert":null,"language":"eql","mir":"1.0","plans":{"main":{"at":[0,30],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[10,30],"case":"exact","dialect":"lucene","flags":"s","missing":false,"op":"regex","span":"whole","test":{"at":[10,11],"field":"s"},"values":[{"const":"[sSſkKK][a-f]"}]}}},"profile":"eql/1"}
+
 ## s regex "Foo.*"
 any where s regex "Foo.*"
 {"alert":null,"language":"eql","mir":"1.0","plans":{"main":{"at":[0,25],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[10,25],"case":"exact","dialect":"lucene","flags":"s","missing":false,"op":"regex","span":"whole","test":{"at":[10,11],"field":"s"},"values":[{"const":"Foo.*"}]}}},"profile":"eql/1"}
