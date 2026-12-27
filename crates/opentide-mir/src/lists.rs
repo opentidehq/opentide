@@ -39,7 +39,7 @@ use crate::value::{value_of, values_of};
         values_of(r) == formal::present(values_of(*of)),
 )]
 pub fn present(of: &Vec<Value>) -> Vec<Value> {
-    let mut out: Vec<Value> = Vec::new();
+    let mut out: Vec<Value> = Vec::with_capacity(of.len());
     let mut i: usize = 0;
     proof_decl! { let ghost all = values_of(*of); }
     proof! {
@@ -70,6 +70,44 @@ pub fn present(of: &Vec<Value>) -> Vec<Value> {
     }
     proof! { assert(all.take(i as int) =~= all); }
     out
+}
+
+/// How many values are there, without a copy of them.
+#[verus_spec(r =>
+    ensures
+        r == formal::present(values_of(*of)).len(),
+)]
+pub(crate) fn how_many_present(of: &Vec<Value>) -> usize {
+    let mut many: usize = 0;
+    let mut i: usize = 0;
+    proof_decl! { let ghost all = values_of(*of); }
+    proof! {
+        reveal(Seq::filter);
+        assert(formal::present(all.take(0)).len() == 0);
+    }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= of@.len(),
+            many <= i,
+            all == values_of(*of),
+            all.len() == of@.len(),
+            many == formal::present(all.take(i as int)).len(),
+        decreases of@.len() - i,
+    ))]
+    while i < of.len() {
+        proof! {
+            reveal(Seq::filter);
+            let next = all.take(i + 1);
+            assert(next.drop_last() =~= all.take(i as int));
+            assert(next.last() == value_of(of@[i as int]));
+        }
+        if !matches!(of[i], Value::Missing) {
+            many += 1;
+        }
+        i += 1;
+    }
+    proof! { assert(all.take(i as int) =~= all); }
+    many
 }
 
 /// Where a value first stands among some, as a key.
