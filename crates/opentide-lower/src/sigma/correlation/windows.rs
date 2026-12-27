@@ -62,6 +62,7 @@ pub(super) open spec fn can_count(of: Correlation, nested: bool) -> bool {
         &&& fields == 1
         &&& kind == "value_sum"@ || kind == "value_avg"@ || kind == "value_median"@ || (kind
             == "value_percentile"@ && percent(of) is Some)
+        &&& !nested
     }
 }
 
@@ -103,6 +104,21 @@ impl Whole<'_> {
             || self.kind == "value_percentile"
             || self.kind == "value_median"
         {
+            // Nobody says how many rows a correlation is, so not what their values add up to.
+            if self.nested {
+                return Err(Not(
+                    if self.kind == "value_sum" {
+                        "value_sum"
+                    } else if self.kind == "value_avg" {
+                        "value_avg"
+                    } else if self.kind == "value_median" {
+                        "value_median"
+                    } else {
+                        "value_percentile"
+                    },
+                    Why::Unsupported,
+                ));
+            }
             self.number(fields)?
         } else {
             return Err(Not("correlation.type", Why::Unsupported));

@@ -810,7 +810,7 @@ proof fn lemma_of_numbers(
             let values = super::super::super::correlated::values_in(
                 hits,
                 order,
-                |hit: Hit| as_a_number(e, under(rules, of, fields_of(of)[0], hit)),
+                |hit: Hit| as_a_number(e, under(e, rules, of, fields_of(of)[0], hit)),
             );
             given_by(
                 e,
@@ -832,11 +832,11 @@ proof fn lemma_of_numbers(
 {
     let name = fields_of(of)[0];
     let says = Says::Column(value_column(name.text@));
-    let value = |hit: Hit| as_a_number(e, under(rules, of, name, hit));
+    let value = |hit: Hit| as_a_number(e, under(e, rules, of, name, hit));
     assert forall|t: int| 0 <= t < order.len() implies #[trigger] every_of(says, rows, order)[t]
         == value(hits[order[t]]) && plain_number(value(hits[order[t]])) by {
         lemma_field_value(e, rules, of, hits, rows, order[t], 0);
-        lemma_as_a_number(e, under(rules, of, name, hits[order[t]]));
+        lemma_as_a_number(e, under(e, rules, of, name, hits[order[t]]));
     }
     assert(every_of(says, rows, order) =~= order.map_values(|j: int| value(hits[j])));
 }
@@ -907,7 +907,7 @@ proof fn lemma_field_value(
             &&& v == if of.kind->0.text@ == "value_count"@ {
                 as_counted(e, rules, of, name, hits[i])
             } else {
-                as_a_number(e, under(rules, of, name, hits[i]))
+                as_a_number(e, under(e, rules, of, name, hits[i]))
             }
         }),
 {
