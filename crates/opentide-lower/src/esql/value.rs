@@ -5,9 +5,9 @@
 //! tables of the vendor's words, and the texts it takes are the narrow ones
 //! `opentide_mir` reads too.
 
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+use std::net::IpAddr;
 
-use opentide_mir::{Kind as Is, Value as Known, as_text};
+use opentide_mir::Kind as Is;
 use vstd::prelude::*;
 
 use crate::form::{Constant, Term, under};
@@ -268,89 +268,6 @@ pub fn length_of(text: &str) -> Option<Length> {
     length(count, unit)
 }
 
-/// The instant a text is by `strict_date_optional_time`: a date, or a part of
-/// one, with or without a time and an offset.
-pub fn instant(text: &str) -> Option<i64> {
-    let (date, time) = match text.split_once('T') {
-        Some((date, time)) => (date, Some(time)),
-        None => (text, None),
-    };
-    let digits = |part: &str, width: usize| -> Option<i64> {
-        (part.len() == width && part.bytes().all(|b| b.is_ascii_digit()))
-            .then(|| part.parse().ok())
-            .flatten()
-    };
-    let mut parts = date.split('-');
-    let year = digits(parts.next()?, 4)?;
-    let month = parts.next().map_or(Some(1), |p| digits(p, 2))?;
-    let day = parts.next().map_or(Some(1), |p| digits(p, 2))?;
-    let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
-    let last = match month {
-        2 if leap => 29,
-        2 => 28,
-        4 | 6 | 9 | 11 => 30,
-        1..=12 => 31,
-        _ => return None,
-    };
-    if parts.next().is_some() || !(1..=last).contains(&day) {
-        return None;
-    }
-    let mut at = days(year, month, day).checked_mul(DAY)?;
-    let Some(time) = time.filter(|time| !time.is_empty()) else {
-        return Some(at);
-    };
-    let (clock, offset) = match time.find(['Z', '+', '-']) {
-        Some(cut) => time.split_at(cut),
-        None => (time, ""),
-    };
-    let (clock, fraction) = clock.split_once(['.', ',']).unwrap_or((clock, "0"));
-    let mut parts = clock.split(':');
-    let hour = digits(parts.next()?, 2)?;
-    let minute = parts.next().map_or(Some(0), |p| digits(p, 2))?;
-    let second = parts.next().map_or(Some(0), |p| digits(p, 2))?;
-    if parts.next().is_some() || hour > 23 || minute > 59 || second > 59 {
-        return None;
-    }
-    if fraction.is_empty() || fraction.len() > 9 || !fraction.bytes().all(|b| b.is_ascii_digit()) {
-        return None;
-    }
-    let nanos: i64 = format!("{fraction:0<9}").parse().ok()?;
-    at = at.checked_add((hour * 3600 + minute * 60 + second) * 1_000_000_000 + nanos)?;
-    let away = match offset {
-        "" | "Z" => 0,
-        _ => {
-            let away = offset.split_at(1).1;
-            let mut seconds = 0;
-            let (hours, minutes) = match away.split_once(':') {
-                Some((h, rest)) => {
-                    let (m, s) = rest.split_once(':').unwrap_or((rest, "0"));
-                    seconds = if s == "0" { 0 } else { digits(s, 2)? };
-                    (digits(h, 2)?, digits(m, 2)?)
-                }
-                None if away.len() == 4 => {
-                    let away = digits(away, 4)?;
-                    (away / 100, away % 100)
-                }
-                None => (digits(away, 2)?, 0),
-            };
-            let away = (hours * 3600 + minutes * 60 + seconds) * 1_000_000_000;
-            if offset.starts_with('-') { -away } else { away }
-        }
-    };
-    let at = at.checked_sub(away)?;
-    // What a module cannot write as a time is no constant of one.
-    as_text(&Known::Time(at)).map(|_| at)
-}
-
-/// The days from the epoch to a date of the Gregorian calendar.
-const fn days(year: i64, month: i64, day: i64) -> i64 {
-    let year = if month <= 2 { year - 1 } else { year };
-    let era = year.div_euclid(400);
-    let of_era = year - era * 400;
-    let of_year = (153 * ((month + 9) % 12) + 2) / 5 + day - 1;
-    era * 146_097 + of_era * 365 + of_era / 4 - of_era / 100 + of_year - 719_468
-}
-
 /// The address a text is.
 pub fn address(text: &str) -> Option<String> {
     let found = text.parse::<IpAddr>().ok()?;
@@ -366,19 +283,6 @@ pub fn network(text: &str) -> bool {
     text.split_once('/').is_some_and(|(at, bits)| {
         address(at).is_some() && bits.parse::<u8>().is_ok_and(|bits| bits <= 128)
     })
-}
-
-/// Whether a network of IPv6 has every address of IPv4, each as the one it maps
-/// to.
-pub fn has_every_ipv4(text: &str) -> bool {
-    let Some((at, bits)) = text.split_once('/') else {
-        return false;
-    };
-    let (Ok(at), Ok(bits)) = (at.parse::<Ipv6Addr>(), bits.parse::<u32>()) else {
-        return false;
-    };
-    let mapped = Ipv4Addr::UNSPECIFIED.to_ipv6_mapped().to_bits();
-    bits <= 96 && (at.to_bits() ^ mapped).checked_shr(128 - bits).unwrap_or(0) == 0
 }
 
 /// Whether a text could be a version: `10`, `1.2.3`.
@@ -607,34 +511,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn an_instant_is_read_as_elasticsearch_reads_it() {
-        let second = 1_000_000_000;
-        assert_eq!(instant("1970"), Some(0));
-        assert_eq!(instant("1970-02"), Some(31 * DAY));
-        assert_eq!(instant("2024-03-06"), Some(1_709_683_200 * second));
-        assert_eq!(
-            instant("2024-03-06T10:17:36.123+01:00"),
-            Some(1_709_716_656_123_000_000)
-        );
-        let hour = instant("2024-03-06T09:00:00.5Z");
-        assert_eq!(instant("2024-03-06T10:00:00,5+0100"), hour);
-        assert_eq!(instant("2024-03-06T"), instant("2024-03-06"));
-        assert_eq!(instant("2024-02-29"), Some(1_709_164_800 * second));
-        for no in [
-            "2024-03-06 10:17:36",
-            "now-1d",
-            "24-03-06",
-            "2023-02-29",
-            "2024-13",
-            "2024-03-06T24:00",
-            "1709720256",
-            "",
-        ] {
-            assert_eq!(instant(no), None, "{no}");
-        }
-    }
-
-    #[test]
     fn a_grok_pattern_is_one_expression_with_plain_groups() {
         let it = grok("%{WORD:user.name}: (?<n>[0-9]+) %{INT:x:int}%{SPACE}$").unwrap();
         assert_eq!(
@@ -646,21 +522,6 @@ mod tests {
         assert!(grok("%{IP:a}").is_none(), "its text needs others");
         assert!(grok("%{WORD:a} %{WORD:a}").is_none(), "a list of both");
         assert_eq!(grok("(?<=a)b(?<!c)").unwrap().pattern, "(?<=a)b(?<!c)");
-    }
-
-    #[test]
-    fn a_network_has_ipv4_where_it_has_the_addresses_it_maps_to() {
-        for (network, all) in [
-            ("::/0", true),
-            ("::/80", true),
-            ("::/81", false),
-            ("::/90", false),
-            ("::ffff:0:0/96", true),
-            ("fe80::/10", false),
-            ("10.0.0.0/8", false),
-        ] {
-            assert_eq!(has_every_ipv4(network), all, "{network}");
-        }
     }
 
     #[test]

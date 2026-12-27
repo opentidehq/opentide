@@ -48,8 +48,17 @@ def alike(gives, says):
     return key(gives) == key(says)
 
 
+def as_shown(mir, environment):
+    """An environment whose boxes are asked of texts: the reference shows an address or a time as its text, and the proved evaluator keeps its type."""
+    boxes = {
+        name: {**box, "cases": [{**one, "args": mir.shown(mir.read(one["args"]))} for one in box["cases"]]} if "cases" in box else box
+        for name, box in environment.get("boxes", {}).items()
+    }
+    return {**environment, "boxes": boxes} if boxes else environment
+
+
 def wrong(mir, case):
-    module, trace, environment = case["module"], case["trace"], case["environment"]
+    module, trace, environment = case["module"], case["trace"], as_shown(mir, case["environment"])
     # Each system's C library rounds the last digit of these its own way. The cases hold what Linux
     # gives, which is compared digit for digit there.
     rounded = mir.TRIGONOMETRY | {"log", "pow"}
