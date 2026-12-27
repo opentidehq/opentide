@@ -459,8 +459,8 @@ pub open spec fn grouped_holds(
 /// Whether a path stands without a variable where the query has event variables:
 /// the profile's box "bare field beside an event variable".
 pub open spec fn bare_beside_events(q: Asked, path: Path) -> bool {
-    path.of@.len() == 0 && exists|name: Text|
-        #[trigger] q.of.dom().contains(name) && name.len() > 0 && (q.of[name].from is Events
+    path.of@.len() == 0 && exists|name: Text| #[trigger]
+        q.of.dom().contains(name) && name.len() > 0 && (q.of[name].from is Events
             || q.of[name].from is Graph || q.of[name].from is Detections)
 }
 

@@ -337,7 +337,8 @@ proof fn lemma_first_at<V>(all: Seq<(String, V)>, name: Seq<char>, i: int)
 {
     if i > 0 {
         assert(all[0].0@ != name);
-        assert forall|k: int| 0 <= k < i - 1 implies (#[trigger] all.drop_first()[k]).0@ != name by {
+        assert forall|k: int| 0 <= k < i - 1 implies (#[trigger] all.drop_first()[k]).0@
+            != name by {
             assert(all.drop_first()[k] == all[k + 1]);
         }
         lemma_first_at(all.drop_first(), name, i - 1);

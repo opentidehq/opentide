@@ -249,12 +249,7 @@ pub open spec fn reached(of: Typing, value: Value, before: Text, steps: Seq<Step
                     }
                 }
             },
-            Step::Key(key) => reached(
-                next,
-                keyed(looked(value, before), key),
-                Seq::empty(),
-                rest,
-            ),
+            Step::Key(key) => reached(next, keyed(looked(value, before), key), Seq::empty(), rest),
             Step::Place(at) => reached(
                 next,
                 item(elements(looked(value, before)), at),
@@ -353,8 +348,10 @@ pub open spec fn zero(q: Asked, of: Typing) -> Value {
 /// Whether an enum's name is one of no value: it has `UNSPECIFIED` or `UNKNOWN`
 /// in it.
 pub open spec fn unspecified(name: Text) -> bool {
-    opentide_semantics::text::contains(name, "UNSPECIFIED"@)
-        || opentide_semantics::text::contains(name, "UNKNOWN"@)
+    opentide_semantics::text::contains(name, "UNSPECIFIED"@) || opentide_semantics::text::contains(
+        name,
+        "UNKNOWN"@,
+    )
 }
 
 /// A value, or the zero value of its type where there is none.

@@ -42,8 +42,8 @@ pub open spec fn root_of(steps: Seq<Written>) -> Root {
 
 /// The steps behind the source.
 pub open spec fn behind_root(steps: Seq<Written>) -> Seq<Written> {
-    if steps.len() > 0 && (steps[0] matches Written::Name(n) && (n@ == "udm"@ || n@ == "graph"@ || n@
-        == "detection"@)) {
+    if steps.len() > 0 && (steps[0] matches Written::Name(n) && (n@ == "udm"@ || n@ == "graph"@
+        || n@ == "detection"@)) {
         steps.skip(1)
     } else {
         steps
@@ -466,12 +466,9 @@ pub open spec fn sharers_in(query: Query, x: Text, fuel: nat, parts: Seq<Part>) 
 }
 
 /// The same, of the two ways of one part.
-pub open spec fn sharers_of_sides(
-    query: Query,
-    x: Text,
-    fuel: nat,
-    ways: Seq<(Text, Part)>,
-) -> Set<Text>
+pub open spec fn sharers_of_sides(query: Query, x: Text, fuel: nat, ways: Seq<(Text, Part)>) -> Set<
+    Text,
+>
     decreases fuel, 1nat, ways.len(),
 {
     if ways.len() == 0 {

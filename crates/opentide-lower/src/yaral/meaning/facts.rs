@@ -106,13 +106,7 @@ proof fn lemma_field_to_text(
 // ----- Absent fields and letter case -----
 /// "an absent text is empty": `$e.principal.hostname = ""` holds where the event
 /// has no host name.
-proof fn absent_text_is_empty(
-    q: Asked,
-    part: Part,
-    field: Part,
-    path: Path,
-    other: Part,
-)
+proof fn absent_text_is_empty(q: Asked, part: Part, field: Part, path: Path, other: Part)
     requires
         rule_event(q),
         field_to_text(part, field, path, Sign::Eq, other, Seq::empty(), false),
@@ -290,8 +284,14 @@ proof fn a_field_the_event_lacks_reads_as_empty(
 
 /// "a plain test holds if some element does": the copy that has the second
 /// element of a repeated field reads it.
-proof fn a_copy_reads_its_element(copy: Map<Seq<Seq<char>>, nat>, event: Value, name: Seq<char>,
-    message: Seq<char>, x: Value, y: Value)
+proof fn a_copy_reads_its_element(
+    copy: Map<Seq<Seq<char>>, nat>,
+    event: Value,
+    name: Seq<char>,
+    message: Seq<char>,
+    x: Value,
+    y: Value,
+)
     requires
         name.len() > 0,
         field_typing(message, name) == (Typing::Text, true),
@@ -488,8 +488,8 @@ proof fn lemma_each(
                     Some(#[trigger] each_list(q, path)[i]),
                 )
         }),
-        forall|element: Value|
-            #[trigger] atom(q, part, 0, Some(element)) == (if sign == Sign::Eq {
+        forall|element: Value| #[trigger]
+            atom(q, part, 0, Some(element)) == (if sign == Sign::Eq {
                 equal(q, element, Value::Str(text), false)
             } else {
                 !equal(q, element, Value::Str(text), false)
@@ -673,8 +673,12 @@ proof fn an_unknown_escape_has_two_readings(q: Asked, part: Part)
 proof fn only_a_search_ignores_case_by_setting(q: Asked)
     ensures
         !q.search ==> !ignores_case(q, false, Typing::Text, Typing::Text),
-        q.search && !q.grouped && crate::told::second(q.env, "yaral:search_case"@)
-            ==> ignores_case(q, false, Typing::Text, Typing::Text),
+        q.search && !q.grouped && crate::told::second(q.env, "yaral:search_case"@) ==> ignores_case(
+            q,
+            false,
+            Typing::Text,
+            Typing::Text,
+        ),
 {
 }
 

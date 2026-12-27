@@ -172,10 +172,7 @@ pub open spec fn typing_of(ctx: Ctx, other: Part) -> Typing {
         Kind::Field(path) => if source_of(ctx, path.of@) is Stage {
             Typing::Unknown
         } else {
-            typing_at(
-                root_message(root_of(path.steps@)),
-                names_of(behind_root(path.steps@)),
-            )
+            typing_at(root_message(root_of(path.steps@)), names_of(behind_root(path.steps@)))
         },
         _ => Typing::Unknown,
     }
@@ -216,7 +213,11 @@ pub open spec fn group_values(ctx: Ctx, picks: Picks, args: Seq<Option<Part>>) -
 
 /// With a placeholder assigned by the line at `line`.
 pub open spec fn assigned(held: Held, x: Text, v: Value, of: Typing, line: int) -> Held {
-    Held { values: held.values.insert(x, v), typed: held.typed.insert(x, of), by: held.by.insert(line) }
+    Held {
+        values: held.values.insert(x, v),
+        typed: held.typed.insert(x, of),
+        by: held.by.insert(line),
+    }
 }
 
 /// What the line at `line` makes of what the placeholders hold, by the first of its ways that
@@ -282,7 +283,12 @@ pub open spec fn bind_rounds(ctx: Ctx, picks: Picks, rounds: nat) -> Seq<Held>
     if rounds == 0 {
         seq![Held { values: Map::empty(), typed: Map::empty(), by: Set::empty() }]
     } else {
-        bind_lines(ctx, picks, bind_rounds(ctx, picks, (rounds - 1) as nat), ctx.query.events@.len())
+        bind_lines(
+            ctx,
+            picks,
+            bind_rounds(ctx, picks, (rounds - 1) as nat),
+            ctx.query.events@.len(),
+        )
     }
 }
 
@@ -361,7 +367,8 @@ pub open spec fn excluded_by(ctx: Ctx, var: Text, row: Record, part: Part) -> bo
             exists|c: int, t: int|
                 0 <= c < copies.len() && 0 <= t < rows.len() && holds(
                     Asked {
-                        of: map![
+                        of:
+                            map![
                             var => Seen {
                                 from: From::Graph,
                                 event: row,
@@ -416,11 +423,9 @@ pub open spec fn options(ctx: Ctx, var: Text, keep: spec_fn(Source) -> bool) -> 
 }
 
 /// Every way to give each variable one of its options, or none where it may lack one.
-pub open spec fn picks_of(
-    vars: Seq<Text>,
-    of: spec_fn(Text) -> Seq<Bound>,
-    lack: Set<Text>,
-) -> Seq<Picks>
+pub open spec fn picks_of(vars: Seq<Text>, of: spec_fn(Text) -> Seq<Bound>, lack: Set<Text>) -> Seq<
+    Picks,
+>
     decreases vars.len(),
 {
     if vars.len() == 0 {
@@ -468,11 +473,7 @@ pub open spec fn joined(ctx: Ctx, keep: spec_fn(Source) -> bool) -> Seq<Member> 
     unextended(
         meeting(
             ctx,
-            picks_of(
-                variables(ctx.query),
-                |v: Text| options(ctx, v, keep),
-                may_lack(ctx.query),
-            ),
+            picks_of(variables(ctx.query), |v: Text| options(ctx, v, keep), may_lack(ctx.query)),
         ),
     )
 }

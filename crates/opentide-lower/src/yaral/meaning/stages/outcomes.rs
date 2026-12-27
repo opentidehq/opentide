@@ -163,8 +163,8 @@ pub open spec fn counted(ctx: Ctx, m: Member, arg: Part) -> bool {
         named(arg),
         ctx.query.events@.len() + 1,
     );
-    let lacking = !read.is_empty() && forall|v: Text|
-        #[trigger] read.contains(v) ==> !m.picks.contains_key(v);
+    let lacking = !read.is_empty() && forall|v: Text| #[trigger]
+        read.contains(v) ==> !m.picks.contains_key(v);
     !lacking || (!(forall|v: Text| #[trigger] read.contains(v) ==> is_table(v)) && !second(
         ctx.base.env,
         "yaral:absent_values"@,

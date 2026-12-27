@@ -205,11 +205,7 @@ pub open spec fn found_of(ctx: Ctx, g: Group, totals: Map<ByteSpan, Value>) -> F
     let q = group_asked(ctx, g, totals);
     let held = assign_all(q, ctx.query.outcome@);
     let by = match_by(ctx.query);
-    let grouped = outcome_columns(
-        match_columns(by, g.values, by.len()),
-        held,
-        ctx.query.outcome@,
-    );
+    let grouped = outcome_columns(match_columns(by, g.values, by.len()), held, ctx.query.outcome@);
     let columns = match g.key.span {
         Some(s) => with(
             with(grouped, "window_start"@, Value::Time(s.start)),
@@ -295,8 +291,8 @@ pub open spec fn is_deduped(ctx: Ctx, before: Seq<Found>, after: Seq<Found>) -> 
         after == before
     } else {
         let found = before.map_values(|f: Found| key_on(ctx, f, parts));
-        exists|at: Seq<int>|
-            #[trigger] one_of_each(found, at) && after == at.map_values(|i: int| before[i])
+        exists|at: Seq<int>| #[trigger]
+            one_of_each(found, at) && after == at.map_values(|i: int| before[i])
     }
 }
 
@@ -339,9 +335,10 @@ pub open spec fn is_in_order(ctx: Ctx, before: Seq<Found>, after: Seq<Found>) ->
     let parts = by.map_values(|s: (Part, bool)| s.0);
     let down = by.map_values(|s: (Part, bool)| s.1);
     let found = before.map_values(|f: Found| key_on(ctx, f, parts));
-    exists|at: Seq<int>|
-        #[trigger] is_order(at, before.len()) && is_sorted_by(found, down, at) && after
-            == at.map_values(|i: int| before[i])
+    exists|at: Seq<int>| #[trigger]
+        is_order(at, before.len()) && is_sorted_by(found, down, at) && after == at.map_values(
+            |i: int| before[i],
+        )
 }
 
 /// The first rows that each `limit` leaves.
@@ -364,8 +361,7 @@ pub open spec fn limited<T>(rows: Seq<T>, limits: Seq<opentide_yaral::reading::L
 /// `right join`, `graph_append` or `graph_override`, `suppression_window`, or a window that no
 /// page has.
 pub open spec fn is_vendors(query: Query) -> bool {
-    ||| exists|i: int|
-        0 <= i < query.events@.len() && (#[trigger] query.events@[i]).says is Outer
+    ||| exists|i: int| 0 <= i < query.events@.len() && (#[trigger] query.events@[i]).says is Outer
     ||| exists|i: int|
         0 <= i < query.setup@.len() && ((#[trigger] query.setup@[i]).does is Override
             || query.setup@[i].does is Append)
@@ -416,7 +412,9 @@ pub open spec fn without(r: Record, names: Seq<Text>) -> Record
     let path = dotted(names);
     r.filter(
         |c: (Text, Value)|
-            names.len() == 0 || !(c.0 == path || starts(c.0, path + seq!['.'])) || is_mandatory(c.0),
+            names.len() == 0 || !(c.0 == path || starts(c.0, path + seq!['.'])) || is_mandatory(
+                c.0,
+            ),
     ).map_values(
         |c: (Text, Value)|
             match prefix_named(c.0, names, 1) {
@@ -594,8 +592,8 @@ pub open spec fn shown(ctx: Ctx, f: Found) -> Shown {
 /// Whether these may be the rows of the result.
 pub open spec fn gives(ctx: Ctx, rows: Seq<Shown>) -> bool {
     ||| is_vendors(ctx.query)
-    ||| exists|found: Seq<Found>|
-        #[trigger] is_found(ctx, found) && rows == found.map_values(|f: Found| shown(ctx, f))
+    ||| exists|found: Seq<Found>| #[trigger]
+        is_found(ctx, found) && rows == found.map_values(|f: Found| shown(ctx, f))
 }
 
 /// Whether a rule may give these rows. `base` says what it is asked with.
@@ -662,19 +660,13 @@ pub open spec fn search_gives(
     rows: Seq<Shown>,
 ) -> bool {
     let base = Asked { search: true, ..base };
-    exists|staged: Data|
-        #[trigger] is_staged(base, data, stages, staged) && gives(
-            Ctx { base, data: staged, query },
-            rows,
-        )
+    exists|staged: Data| #[trigger]
+        is_staged(base, data, stages, staged) && gives(Ctx { base, data: staged, query }, rows)
 }
 
 /// The row that a `write_row` writes of a row of the result: each column of the table with its
 /// value ("this results in the outcome variables being written to the data table").
-pub open spec fn written(
-    f: Found,
-    args: Seq<opentide_yaral::reading::Argument>,
-) -> Record
+pub open spec fn written(f: Found, args: Seq<opentide_yaral::reading::Argument>) -> Record
     decreases args.len(),
 {
     if args.len() == 0 {
