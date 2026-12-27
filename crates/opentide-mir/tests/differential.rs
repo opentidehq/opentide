@@ -102,18 +102,6 @@ const KNOWN: &[Known] = &[
         },
     },
     Known {
-        name: "sequence-ends-by-order",
-        issue: "#4928",
-        why: "the first and the last row of an occurrence \"are those in `order`\", and \
-              `evaluate` takes the earliest and the latest time",
-        holds: |case, _| {
-            any_object(&case["module"], &|o| {
-                o.get("node").is_some_and(|n| n == "sequence")
-                    && says(&answered(&o["order"], case)[0]["dir"], "desc")
-            })
-        },
-    },
-    Known {
         name: "fill-step-of-the-other-kind",
         issue: "#4928",
         why: "a `step` that is no distance between `from` and `to` \"measures nothing\", so a \
