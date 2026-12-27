@@ -743,7 +743,7 @@ source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70d
 [[row]]
 of = "correlation type"
 names = ["temporal_ordered"]
-code = "A `sequence` in the order of `rules`, of all of them also where the `condition` holds for fewer: pySigma's matcher and its backends for Splunk and EQL ask for each rule before the next. With a `condition` that does not hold for all of them, or that one rule meets by itself, it is a box: `a or b` says the latter, and the matcher finds either."
+code = "A `sequence` in the order of `rules`, of all of them also where the `condition` holds for fewer: pySigma's matcher and its backends for Splunk and EQL ask for each rule before the next. The time frame and the occurrences are those of a `temporal`. With a `condition` that does not hold for all of them, or that one rule meets by itself, it is a box: `a or b` says the latter, and the matcher finds either."
 status = "documented"
 source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-correlation-rules-specification.md#ordered-temporal-proximity-temporal_ordered"
 
