@@ -1,6 +1,8 @@
 //! The clauses of a filter that deploy sends, each as a test of an event.
 //!
 //! What they mean is `meaning`.
+//!
+//! Verus: pending #5252
 
 use opentide_core::json::Json as Filter;
 
