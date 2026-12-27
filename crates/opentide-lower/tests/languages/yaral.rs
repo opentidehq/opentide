@@ -374,6 +374,33 @@ fn a_write_has_the_columns_that_select_leaves_out() {
     }
 }
 
+/// The columns that a join with the table made stand aside for a write to it:
+/// where there is no such column, nothing does.
+#[test]
+fn a_write_puts_aside_what_a_join_made_alone() {
+    let aside = |query: &str| module_of(query).to_string().contains("$joined.");
+    let write = "export: %t.write_row(c: $p)\nselect: $p";
+    let joined = "$e.principal.hostname = %t.a\noutcome: $p = $e.principal.port\n";
+    assert!(aside(&format!("{joined}{write}, %t.c")));
+    let module = module_of(&format!("{joined}{write}, %t.c"));
+    let dropped = having(&module, "drop");
+    assert!(
+        dropped
+            .iter()
+            .any(|o| o["drop"] == serde_json::json!(["$joined.%t.c"])),
+        "{module}"
+    );
+    // Nothing reads the column, so the join does not have it.
+    assert!(!aside(&format!("{joined}{write}")));
+    // The table that is joined is another one.
+    let other = joined.replace("%t", "%u");
+    assert!(!aside(&format!("{other}{write}, %u.c")));
+    // The groups have no column of the table.
+    let grouped = "$e.principal.hostname = %t.a\n$e.principal.ip = %t.c\n\
+                   match: $e.principal.port\noutcome: $p = count($e.metadata.id)\n";
+    assert!(!aside(&format!("{grouped}{write}")));
+}
+
 /// `unselect` leaves out the column of the event that it names, not that of
 /// another one.
 #[test]
