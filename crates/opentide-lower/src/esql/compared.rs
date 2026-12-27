@@ -10,8 +10,9 @@ use opentide_mir::Kind as Is;
 
 use super::condition::turned;
 use super::expr::{Lower, Stands, constant, pure, terms};
-use super::value::{Ty, Val, address, instant, versioned};
+use super::value::{Ty, Val, address, versioned};
 use crate::form::{Constant, Op, Predicate, Term};
+use crate::texts::time::instant;
 use crate::words::{Elements, Truth};
 
 impl Lower<'_> {

@@ -322,6 +322,7 @@ pull request runs its release check before it is queued.
 | `elastic-sweep` | Every public Elastic rule at a pinned commit: an engine error is an engine bug |
 | `lsp-parity` | Every fault kind: the command line's expected codes, and the same findings in the editor |
 | `lsp-differential` | 10,000 random edit sequences in the language server |
+| `mir-differential` | 20,000 generated modules of the day's seed: opentide-mir's `evaluate` against the specification's reference evaluator |
 | `deploy-histories` | 300 random histories of deploys a platform and layout; a pull request plays three |
 | `clients` | Real editors' clients. Informational: never fails the run |
 | `coverage` | [`coverage.yml`](workflows/coverage.yml): each crate's line coverage ([`test-strength.md`](../docs/internal/test-strength.md)) |

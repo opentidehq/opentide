@@ -13,6 +13,7 @@ use opentide_spec as _;
 
 pub mod alert;
 pub mod called;
+pub mod cast;
 #[cfg(verus_keep_ghost)]
 pub mod clock;
 pub mod cql;
@@ -32,7 +33,6 @@ pub mod indexed;
 pub mod kql;
 pub mod kuery;
 pub mod language;
-mod letters;
 pub mod lucene;
 pub mod made;
 mod mend;
@@ -45,6 +45,7 @@ pub mod session;
 pub mod sigma;
 pub mod spl;
 pub mod tested;
+pub mod texts;
 pub mod told;
 mod unread;
 pub mod words;

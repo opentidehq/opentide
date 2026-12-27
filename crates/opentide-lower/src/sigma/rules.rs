@@ -12,8 +12,9 @@ pub(super) mod read;
 
 #[cfg(verus_keep_ghost)]
 use super::book::{
-    Named, all_documents, are_mains, are_raised, asks_every_event, deep, find_from, is_a_question,
-    is_book, is_lowered, is_own_rule, is_path, stands_for, without_a_rule,
+    Named, all_documents, are_mains, are_raised, asks_every_event, deep, find_from,
+    finds_what_it_says, is_a_question, is_book, is_lowered, is_own_rule, is_path, stands_for,
+    without_a_rule,
 };
 use super::correlation;
 use super::detection::{self, Added};
@@ -22,8 +23,8 @@ use super::detection::{bare, is_file};
 #[cfg(verus_keep_ghost)]
 use super::names::files_of;
 use super::names::{Names, filters, nones};
-use super::notes::{Note, left_out, tell_all};
-use super::{boxed, everything};
+use super::notes::{Note, left_out, tell_all, unread_of};
+use super::{boxed, everything, once};
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
 use crate::form::{Boxed, Plan, Why};
@@ -60,6 +61,8 @@ pub(super) struct Rules<'r> {
     open: Vec<usize>,
     /// Of each document, whether it was lowered.
     used: Vec<bool>,
+    /// The correlations that have a plan which is no box.
+    read: Vec<usize>,
 }
 
 verus! {
@@ -228,25 +231,51 @@ pub(super) open spec fn goes_on(
                 it.module@.plans["main"@],
                 dialect,
                 own.documents@,
-                super::book::filters_among(all_documents(*own, files_of(others@))),
+                super::book::filters_among(all_documents(own, files_of(others@))),
             )
         } else {
-            is_book(it.module@, dialect, *own, files_of(others@))
+            finds_what_it_says(it.module@, dialect, own, files_of(others@))
         },
 )]
 pub(super) fn file(
     s: Session<'_>,
     dialect: Dialect,
-    own: &File,
-    others: &[(&str, File)],
+    own: File,
+    others: Vec<(&str, File)>,
 ) -> Result<Lowered, Refused> {
-    let mut s = s;
-    let filters = filters(own, others);
     if detection::alone(&own.documents) {
+        let mut s = s;
+        let filters = filters(&own, &others);
         let all = each_of(&own.documents);
         tell_all(&mut s, left_out(&own.documents, &all, &filters));
         return detection::rules(s, dialect, &own.documents, &filters);
     }
+    let once = once::files(own, others);
+    book(s, dialect, &once.own, &once.others, &once.left)
+}
+
+/// The module of a file with a correlation, where each names a rule once. `left` is the places that
+/// name one again.
+#[verus_spec(r =>
+    requires
+        s.named().len() == 0,
+    ensures
+        r matches Ok(it) ==> it.as_drafted && it.unread@.len() == 0 ==> is_book(
+            it.module@,
+            dialect,
+            *own,
+            files_of(others@),
+        ),
+)]
+fn book(
+    s: Session<'_>,
+    dialect: Dialect,
+    own: &File,
+    others: &[(&str, File)],
+    left: &[(usize, ByteSpan)],
+) -> Result<Lowered, Refused> {
+    let mut s = s;
+    let filters = filters(own, others);
     let names = Names::new(own, others);
     let mut rules = Rules::new(&names, &filters, dialect);
     let mains = names.mains();
@@ -273,7 +302,7 @@ pub(super) fn file(
     let Some(main) = detection::joined(plans) else {
         return Err(Refused::Empty);
     };
-    tell_all(&mut s, rules.left_out(&own.documents));
+    tell_all(&mut s, rules.left_out(&own.documents, left));
     proof_decl! { let ghost last = main.formal(); }
     let r = s.finish_boxing(main);
     proof! {
@@ -317,6 +346,7 @@ impl<'r> Rules<'r> {
             plans: nones(names.len()),
             open: Vec::new(),
             used: vec![false; names.len()],
+            read: Vec::new(),
         };
         proof! {
             assert(r.path() =~= Seq::<int>::empty());
@@ -332,6 +362,22 @@ impl<'r> Rules<'r> {
     )]
     pub(super) fn names(&self) -> &'r Names<'r> {
         self.names
+    }
+
+    /// The correlation being lowered has a plan which is no box.
+    #[verus_spec(
+        ensures
+            final(self).by_names() == old(self).by_names(),
+            final(self).regexes() == old(self).regexes(),
+            final(self).path() == old(self).path(),
+            forall|n: int| #[trigger] final(self).has(n) == old(self).has(n),
+            forall|plans: Seq<(Text, formal::Json)>|
+                old(self).knows(plans) ==> #[trigger] final(self).knows(plans),
+    )]
+    pub(super) fn has_read(&mut self) {
+        if let Some(&n) = self.open.last() {
+            self.read.push(n);
+        }
     }
 
     /// The parts of `main`: the rows of the mains, then the rows of each rule that `generate`
@@ -746,10 +792,11 @@ impl<'r> Rules<'r> {
         r
     }
 
-    /// What the module leaves out of the file, and why.
+    /// What the module leaves out of the file, and why. `left` is the places in its `rules` that
+    /// name a rule again, each with the number of its document.
     // unproved(pending #5454)
     #[verus_verify(external_body)]
-    fn left_out(&self, own: &[Document]) -> Vec<Note> {
+    fn left_out(&self, own: &[Document], left: &[(usize, ByteSpan)]) -> Vec<Note> {
         let mut used = Vec::new();
         for n in 0..self.names.len() {
             if let Some((document, _)) = self.names.document(n)
@@ -763,6 +810,18 @@ impl<'r> Rules<'r> {
             if !used && !matches!(document.what, What::Filter(_)) {
                 let why = "only a rule that is a box names this rule";
                 notes.push(Note::Left(document.at, why));
+            }
+        }
+        // Of a box the whole correlation is asked.
+        for &n in &self.read {
+            if let Some(What::Correlation(of)) = own.get(n).map(|document| &document.what) {
+                let more = correlation::asks_for_more(self.names, of);
+                notes.extend(unread_of(of, more));
+            }
+        }
+        for &(n, at) in left {
+            if self.read.contains(&n) {
+                notes.push(Note::Left(at, "`rules` names this rule before"));
             }
         }
         notes

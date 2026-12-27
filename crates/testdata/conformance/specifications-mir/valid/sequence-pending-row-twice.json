@@ -1,0 +1,41 @@
+{
+  "about": "`pending` reads one of the copies of a row that a step has twice, the one the engine picks",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "map",
+        "input": {
+          "node": "sequence",
+          "steps": [
+            {
+              "name": "x",
+              "input": {
+                "node": "union",
+                "tag": "tag",
+                "inputs": [{"node": "source", "name": "events"}, {"node": "source", "name": "events"}]
+              },
+              "by": []
+            }
+          ],
+          "order": [{"by": {"field": "$time"}, "dir": "asc", "missing": "first"}],
+          "ties": "pick",
+          "within": "1h",
+          "edge": "stays",
+          "pick": "pending"
+        },
+        "set": [],
+        "keep": ["x.tag"]
+      }
+    },
+    "alert": null
+  },
+  "trace": {
+    "now": "2026-01-01T12:00:00Z",
+    "events": [{"id": "e1", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {}}]
+  },
+  "environment": {"pick": "first"},
+  "expect": [{"rows": [{"events": ["e1"], "columns": {"x.tag": 0}}]}]
+}

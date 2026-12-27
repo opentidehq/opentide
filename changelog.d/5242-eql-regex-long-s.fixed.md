@@ -1,1 +1,0 @@
-- **EQL reads `regex~` with a range as Elasticsearch does for `s` and `k`** ([#5242](https://github.com/opentidehq/opentide/issues/5242)). Beside a range that has one case of its letters, `s` also matches `ſ`, and `k` the Kelvin sign.
