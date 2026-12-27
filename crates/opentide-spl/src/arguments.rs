@@ -383,13 +383,16 @@ const TSTATS_OPTIONS: &[&str] = &[
     "local",
     "prestats",
     "summariesonly",
+    "use_summary_index_values",
 ];
 
 /// The options `mstats` takes.
 const MSTATS_OPTIONS: &[&str] = &[
     "append",
     "backfill",
+    "chart",
     "chunk_size",
+    "every",
     "fillnull_value",
     "prestats",
     "span",
@@ -428,6 +431,7 @@ const BOOLEANS: &[&str] = &[
     "append",
     "avoidgaps",
     "backfill",
+    "chart",
     "cont",
     "convert_to_nums",
     "current",
@@ -444,6 +448,7 @@ const BOOLEANS: &[&str] = &[
     "reset_on_change",
     "summariesonly",
     "translatetoxy",
+    "use_summary_index_values",
     "usenull",
     "useother",
 ];
@@ -466,7 +471,13 @@ fn stats_options(children: &[SyntaxNode], clauses: &Clauses, word: &str) -> Opti
             "timechart" | "sitimechart" => has(CHART_OPTIONS) || has(AXIS_OPTIONS),
             "geostats" => has(GEOSTATS_OPTIONS),
             "tstats" => has(TSTATS_OPTIONS) || on_axis && name == "span",
-            "mstats" => has(MSTATS_OPTIONS),
+            // `chart.<option>` hands an option of `chart` to `mstats chart=t`.
+            "mstats" => {
+                has(MSTATS_OPTIONS)
+                    || name
+                        .strip_prefix("chart.")
+                        .is_some_and(|of| CHART_OPTIONS.contains(&of) || AXIS_OPTIONS.contains(&of))
+            }
             _ => return None,
         };
         if templated(&name) {
@@ -499,7 +510,7 @@ fn stats_options(children: &[SyntaxNode], clauses: &Clauses, word: &str) -> Opti
             "update_period",
             "window",
         ]) || has(&["limit"]) && !charts)
-            && let Some(found) = not_whole(option, 0)
+            && let Some(found) = not_a_count(option)
         {
             return Some(found);
         }
@@ -573,7 +584,7 @@ fn repeated(children: &[SyntaxNode], clauses: &Clauses, family: Family) -> Optio
 }
 
 /// `reset_after=a=0 AND b=1`, `reset_after = (a=1)`: Splunk reads the condition
-/// as one word, which a blank ends unless a parenthesis or a quote holds it.
+/// as one word, which a blank ends unless a parenthesis or the whole word's quotes hold it.
 /// A field alone is no condition.
 // unproved(pending #5394)
 fn spread(option: &SyntaxNode) -> Option<Finding> {
@@ -584,7 +595,7 @@ fn spread(option: &SyntaxNode) -> Option<Finding> {
         .strip_suffix(own.as_str())
         .is_some_and(|head| head.ends_with('=') && !head.contains(char::is_whitespace));
     let held = matches!(value.kind(), K::PAREN_EXPR | K::STR | K::MACRO_CALL);
-    let cut = !held && value.kind() != K::FUNCTION_CALL && own.contains(char::is_whitespace);
+    let cut = (!held).then(|| cut_at_a_blank(&value)).flatten();
     let name = quoted(&option_name(option));
     // `(a=1)count`: Splunk reads on, to a blank or a comma.
     let runs_on = option.next_sibling_or_token().is_some_and(|next| {
@@ -595,7 +606,11 @@ fn spread(option: &SyntaxNode) -> Option<Finding> {
     });
     let message = if runs_on {
         format!("leave a blank after the condition of `{name}`")
-    } else if !glued || cut {
+    } else if glued && cut == Some(true) {
+        format!(
+            "it drops the quotes and cuts the condition of `{name}` at the blank; quote the whole condition: `{name}=\"...\"`"
+        )
+    } else if !glued || cut.is_some() {
         format!(
             "write the condition of `{name}` in parentheses, right after the `=`: `{name}=(...)`"
         )
@@ -612,12 +627,11 @@ fn spread(option: &SyntaxNode) -> Option<Finding> {
 fn not_a_limit(option: &SyntaxNode) -> Option<Finding> {
     let value = value_of(option)?;
     let count = value.trim_matches('"').to_ascii_lowercase();
-    let digits = count
+    let number = count
         .strip_prefix("top")
         .or_else(|| count.strip_prefix("bottom"))
-        .or_else(|| count.strip_prefix('+'))
         .unwrap_or(&count);
-    (digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit())).then(|| {
+    (!is_count(number)).then(|| {
         Finding::new(
             format!(
                 "`limit` must be a whole number, `top<n>` or `bottom<n>`, not `{}`",
@@ -626,6 +640,51 @@ fn not_a_limit(option: &SyntaxNode) -> Option<Finding> {
             option.text_range(),
         )
     })
+}
+
+/// Whether Splunk reads `value` as a whole number: blanks and a `+` may lead it.
+fn is_count(value: &str) -> bool {
+    let value = value.trim_start();
+    let digits = value.strip_prefix('+').unwrap_or(value);
+    !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit())
+}
+
+/// A stats command's count, such as `limit` of `stats`, that is no whole number.
+// unproved(pending #5394)
+fn not_a_count(option: &SyntaxNode) -> Option<Finding> {
+    let value = value_of(option)?;
+    (!is_count(&value)).then(|| {
+        Finding::new(
+            format!(
+                "`{}` must be a whole number from 0, not `{}`",
+                option_name(option),
+                quoted(&value)
+            ),
+            option.text_range(),
+        )
+    })
+}
+
+/// Where Splunk cuts a reset's condition short: at a blank outside parentheses. It drops the
+/// quotes of a value, so a blank between them cuts too: `Some(true)`.
+// unproved(pending #5394)
+fn cut_at_a_blank(value: &SyntaxNode) -> Option<bool> {
+    let mut depth = 0_usize;
+    for token in value
+        .descendants_with_tokens()
+        .filter_map(NodeOrToken::into_token)
+    {
+        match token.kind() {
+            K::L_PAREN => depth += 1,
+            K::R_PAREN => depth = depth.saturating_sub(1),
+            K::WHITESPACE if depth == 0 => return Some(false),
+            K::STRING_TOKEN if depth == 0 && token.text().contains(char::is_whitespace) => {
+                return Some(true);
+            }
+            _ => {}
+        }
+    }
+    None
 }
 
 /// `by"host"`, which Splunk reads as one word, and a `PREFIX(` that is never closed. `tstats`
@@ -658,14 +717,27 @@ fn run_together(children: &[SyntaxNode]) -> Option<Finding> {
 }
 
 /// What a chart's `where` cannot read: it ranks or cuts the series of a
-/// split-by field by one of their aggregates.
+/// split-by field by their aggregate. Splunk reads it only where it splits by one and computes one.
 // unproved(pending #5394)
-fn filtered(clauses: &Clauses, word: &str) -> Option<Finding> {
+fn filtered(
+    children: &[SyntaxNode],
+    clauses: &Clauses,
+    family: Family,
+    word: &str,
+) -> Option<Finding> {
     let filter = clauses.filter.as_ref()?;
     if clauses.by.is_none() {
-        let message =
-            format!("`where` picks among the series of `by`; `{word}` has no `by` before it");
-        return Some(Finding::new(message, filter.range));
+        // A macro may hold the `by`.
+        return (!children.iter().any(unknown_arguments)).then(|| {
+            Finding::new(
+                format!("`where` picks among the series of `by`; `{word}` has no `by` before it"),
+                filter.range,
+            )
+        });
+    }
+    // `chart` splits its series by a second field only.
+    if family == Family::Chart && clauses.fields().len() != 2 || !one_aggregate(children) {
+        return None;
     }
     let mut parts = filter
         .children
@@ -685,7 +757,7 @@ fn filtered(clauses: &Clauses, word: &str) -> Option<Finding> {
     }
     let limit = parts.next()?;
     let written = plain(limit);
-    let value = written.trim_matches('"');
+    let value = written.trim_matches('"').trim();
     if templated(value) {
         return None;
     }
@@ -707,6 +779,30 @@ fn filtered(clauses: &Clauses, word: &str) -> Option<Finding> {
         format!("`where` compares with a number, not `{}`", quoted(value))
     };
     Some(Finding::new(message, limit.text_range()))
+}
+
+/// Whether `node` stands for arguments that are not written.
+fn unknown_arguments(node: &SyntaxNode) -> bool {
+    matches!(node.kind(), K::MACRO_CALL | K::SUBSEARCH)
+}
+
+/// Whether the command's aggregates are known to make one result for each series. With several,
+/// Splunk does not read a chart's `where`: two aggregates, a wildcard, or a bare `sparkline`.
+// unproved(pending #5394)
+fn one_aggregate(children: &[SyntaxNode]) -> bool {
+    let mut items = children.iter().filter(|n| n.kind() == K::AGGREGATE_ITEM);
+    let (Some(only), None) = (items.next(), items.next()) else {
+        return false;
+    };
+    if children.iter().any(unknown_arguments) || only.descendants().any(|n| unknown_arguments(&n)) {
+        return false;
+    }
+    only.first_child().is_some_and(|spec| {
+        let text = plain(&spec);
+        !templated(&text)
+            && !text.eq_ignore_ascii_case("sparkline")
+            && !spec.children().any(|n| n.kind() == K::GLOB)
+    })
 }
 
 /// `tstats ... by host span=1h`: the span is one of `_time`.
@@ -881,7 +977,7 @@ fn stats(node: &SyntaxNode) -> Option<Finding> {
     }
     if let Some(found) = repeated(&children, &clauses, family)
         .or_else(|| stats_options(&children, &clauses, &word))
-        .or_else(|| filtered(&clauses, &word))
+        .or_else(|| filtered(&children, &clauses, family, &word))
         .or_else(|| {
             (family != Family::Tstats)
                 .then(|| run_together(&children))
