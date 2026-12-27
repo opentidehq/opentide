@@ -271,3 +271,64 @@ fn an_answer_that_names_no_tokenizer_does_not_fit() {
     assert_eq!(rows(&json!({"value": "words"})), Err("fit cut".to_owned()));
     assert_eq!(rows(&json!({"value": 3})), Err("fit cut".to_owned()));
 }
+
+/// "`pick`: the engine breaks each tie once", and nothing else: a row that is
+/// not tied stands where `order` puts it, also one of an event that has more
+/// than one, as after an `expand`.
+#[test]
+fn each_row_of_an_event_has_its_own_place_in_a_sequence() {
+    let step = |who: &str| {
+        json!({
+            "name": who, "by": [],
+            "input": {
+                "node": "expand", "columns": [["at", "at"]], "missing": "drop", "empty": "drop",
+                "input": {
+                    "node": "filter", "input": {"node": "source", "name": "events"},
+                    "where": {"test": {"field": "who"}, "op": "eq", "values": [{"const": who}],
+                        "missing": false},
+                },
+            },
+        })
+    };
+    let sequence = |steps: &[&str], ties: &str, pick: &str| {
+        json!({
+            "mir": "1.0", "language": "test", "profile": "test/1", "alert": null,
+            "plans": {"main": {
+                "node": "map", "set": [], "keep": ["a.at", "b.at", "first", "last"],
+                "input": {
+                    "node": "sequence", "steps": steps.iter().map(|s| step(s)).collect::<Vec<_>>(),
+                    "order": [{"by": {"field": "at"}, "dir": "asc", "missing": "first"}],
+                    "ties": ties, "within": null, "missing_key": "drop", "pick": pick,
+                },
+            }},
+        })
+    };
+    let fixture = json!({"trace": {
+        "now": "2026-01-01T12:00:00Z",
+        "events": [
+            {"id": "e1", "source": "events", "time": "2026-01-01T11:00:00Z",
+                "fields": {"who": "a", "at": [1, 5]}},
+            {"id": "e2", "source": "events", "time": "2026-01-01T11:00:00Z",
+                "fields": {"who": "b", "at": 3}},
+        ],
+    }});
+    let gives = |module: &Json, want: &Json, pick: Picks| {
+        let env = environment(&json!({}), &json!({}), pick);
+        assert_eq!(wrong(module, &fixture, want, true, &env), None, "{module}");
+    };
+    // Of the rows at 1 and 5, only the one at 1 comes before the one at 3.
+    let before = json!([{"events": ["e1", "e2"],
+        "columns": {"a.at": 1, "b.at": 3, "first": 1, "last": 3}}]);
+    let after = json!([{"events": ["e1", "e2"],
+        "columns": {"a.at": 5, "b.at": 3, "first": 3, "last": 5}}]);
+    for pick in [Picks::First, Picks::Last, Picks::Shuffled(3)] {
+        gives(&sequence(&["a", "b"], "pick", "every"), &before, pick);
+        gives(&sequence(&["b", "a"], "pick", "every"), &after, pick);
+    }
+    // `pending` reads one row of an event, the one the engine picks, at its place.
+    for ties in ["apart", "pick"] {
+        let pending = sequence(&["b", "a"], ties, "pending");
+        gives(&pending, &json!([]), Picks::First);
+        gives(&pending, &after, Picks::Last);
+    }
+}

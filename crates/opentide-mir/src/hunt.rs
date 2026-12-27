@@ -297,6 +297,17 @@ pub(crate) proof fn lemma_alike_stands(x: Search, y: Search)
     }
 }
 
+/// And a state machine reads them in the same order.
+pub(crate) proof fn lemma_alike_turns(x: Search, y: Search)
+    requires
+        alike(x, y),
+    ensures
+        formal::in_turn(x) == formal::in_turn(y),
+{
+    lemma_alike_stands(x, y);
+    assert(formal::in_turn(x) =~= formal::in_turn(y));
+}
+
 /// The same rows can fill the next slot.
 #[verifier::spinoff_prover]
 pub(crate) proof fn lemma_alike_extends(x: Search, y: Search, found: Found, row: Entry)
@@ -386,17 +397,15 @@ pub(crate) proof fn lemma_alike_rules(x: Search, y: Search, found: Found)
     ensures
         r == ordering(formal::stands(plain(*h), ties, met_of(a), met_of(b))),
 )]
-fn stands(h: &Hunt<'_>, ties: StepTies, a: Met<'_>, b: Met<'_>) -> Ordering {
-    match ties {
-        StepTies::Pick => lengths(a.turn, b.turn),
-        _ => {
-            proof! {
-                let order = plain(*h).seq.order;
-                assert(runs(order, h.ways@));
-                lemma_stands(order, h.ways@, met_of(a).place, met_of(b).place, order.len());
-            }
-            stand_places(h.ways, &a.of.place, &b.of.place)
-        }
+pub(crate) fn stands(h: &Hunt<'_>, ties: StepTies, a: Met<'_>, b: Met<'_>) -> Ordering {
+    proof! {
+        let order = plain(*h).seq.order;
+        assert(runs(order, h.ways@));
+        lemma_stands(order, h.ways@, met_of(a).place, met_of(b).place, order.len());
+    }
+    match stand_places(h.ways, &a.of.place, &b.of.place) {
+        Ordering::Equal if matches!(ties, StepTies::Pick) => lengths(a.turn, b.turn),
+        found => found,
     }
 }
 

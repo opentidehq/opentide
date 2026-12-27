@@ -1522,15 +1522,16 @@ class Run:
         if kind in ("first", "last"):
             rows = sorted(rows, key=lambda x: turn[id(x[0])]) if turn else rows
             rows = sorted(rows, key=lambda x: self.sort_key(agg["order"], Scope(x[0], outer)))
-            values = [one_value(self.term(agg["of"], Scope(r, outer))) for r, _ in rows]
-            if agg.get("elements") == "each":
-                values = [one_value(x) for v in values for x in listed(v)]
+            values = [self.term(agg["of"], Scope(r, outer)) for r, _ in rows]
+            if agg.get("elements") == "each":  # a made list as it is, as a function of lists reads it
+                values = [x for v in values for x in listed(v)]
+            values = [one_value(v) for v in values]
             values = [v for v in values if v is not MISSING] if agg.get("skip_missing", True) else values
             return values[0 if kind == "first" else -1] if values else MISSING
-        pairs = [(one_value(self.term(agg["of"], Scope(r, outer))), r) for r, _ in rows]
+        pairs = [(self.term(agg["of"], Scope(r, outer)), r) for r, _ in rows]
         if agg.get("elements") == "each":
-            pairs = [(one_value(v), r) for value, r in pairs for v in listed(value)]
-        pairs = [(v, r) for v, r in pairs if v is not MISSING]
+            pairs = [(v, r) for value, r in pairs for v in listed(value)]
+        pairs = [(v, r) for v, r in ((one_value(v), r) for v, r in pairs) if v is not MISSING]
         if kind in ("list", "set"):
             place = lambda pair: self.sort_key(agg.get("order", []), Scope(pair[1], outer, elements={"value": pair[0]}))  # noqa: E731
             pairs = sorted(self.in_turn(pairs), key=place)

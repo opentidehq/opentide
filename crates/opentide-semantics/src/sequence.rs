@@ -233,13 +233,22 @@ pub open spec fn by_event(came: Seq<Text>) -> spec_fn(Entry, Entry) -> Order {
         numbers(came_at(came, a.tuple.behind) as int, came_at(came, b.tuple.behind) as int)
 }
 
-/// How two rows stand under a way to treat ties.
+/// How two rows stand under a way to treat ties: in `order`, and those tied as
+/// the engine broke the tie, where it does.
 pub open spec fn stands(x: Search, ties: StepTies, a: Entry, b: Entry) -> Order {
-    if ties is Pick {
-        numbers(turn(x.broken, a.who), turn(x.broken, b.who))
-    } else {
-        places(x.seq.order, a.place, b.place, x.seq.order.len())
+    match places(x.seq.order, a.place, b.place, x.seq.order.len()) {
+        Order::Tied => if ties is Pick {
+            numbers(turn(x.broken, a.who), turn(x.broken, b.who))
+        } else {
+            Order::Tied
+        },
+        apart => apart,
     }
+}
+
+/// How two rows stand for "a state machine that reads rows once, in order".
+pub open spec fn in_turn(x: Search) -> spec_fn(Entry, Entry) -> Order {
+    |a: Entry, b: Entry| stands(x, StepTies::Pick, a, b)
 }
 
 /// Whether `a` comes before `b`: "tied rows are never in order", "in every
@@ -780,10 +789,7 @@ pub open spec fn sequence(e: Env, s: SequenceOf, run: Run, at: Scope) -> Fate<Ta
                 at: at.part(3),
             };
             let found = if s.pick is Pending {
-                let read = sorted(
-                    once_by_key(x.tables.flatten()),
-                    |a: Entry, b: Entry| numbers(turn(broken, a.who), turn(broken, b.who)),
-                );
+                let read = sorted(once_by_key(x.tables.flatten()), in_turn(x));
                 match pending(x, read) {
                     Err(stop) => Err(stop),
                     Ok((_, found)) => Ok(found),

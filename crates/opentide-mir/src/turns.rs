@@ -1,6 +1,8 @@
 //! "The engine breaks each tie once": one order of all the different rows of a
 //! `sequence`, and each row's turn in it (specs/mir.md, "Sequences").
 
+use std::cmp::Ordering;
+
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
@@ -15,6 +17,7 @@ use opentide_semantics::keys::{By, places};
 use opentide_semantics::sequence::{self as formal, Entry, Who};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Order, Text, numbers};
+use opentide_semantics::words::StepTies;
 
 #[cfg(verus_keep_ghost)]
 use crate::among::{is_among, lemma_all_among};
@@ -26,7 +29,7 @@ use crate::given::{Ended, Given, Lacks};
 use crate::given::{given_by, lacking, lemma_some_env};
 #[cfg(verus_keep_ghost)]
 use crate::grouping::ints_of;
-use crate::hunt::{Hunt, Met, one_key};
+use crate::hunt::{Hunt, Met, one_key, stands};
 #[cfg(verus_keep_ghost)]
 use crate::hunt::{
     all_met, found_of, has_turn, is_met, is_sound, met_of, plain, steps_of, turns_of,
@@ -35,12 +38,12 @@ use crate::keyed::all_again;
 #[cfg(verus_keep_ghost)]
 use crate::picks::numbers_of;
 use crate::picks::order;
-use crate::sorting::sizes_in_order;
+use crate::sorting::{Stands, numbers_in_order, sizes_in_order};
 #[cfg(verus_keep_ghost)]
 use crate::sorting::{below, by_size, first};
 use crate::standing::{Way, in_order};
 #[cfg(verus_keep_ghost)]
-use crate::standing::{by_place, lemma_sorted, lemma_stands, places_of, runs};
+use crate::standing::{by_place, lemma_places_order, lemma_sorted, lemma_stands, places_of, runs};
 use crate::value::Value;
 #[cfg(verus_keep_ghost)]
 use crate::value::values_of;
@@ -56,11 +59,6 @@ spec fn at_numbers(of: Seq<Entry>, numbers: Seq<int>) -> Seq<Entry> {
 /// How two rows stand in an order.
 pub open(crate) spec fn entry_order(order: Seq<By>) -> spec_fn(Entry, Entry) -> Order {
     |a: Entry, b: Entry| places(order, a.place, b.place, order.len())
-}
-
-/// How two rows stand by their turns.
-pub open(crate) spec fn turn_order(broken: Seq<Entry>) -> spec_fn(Entry, Entry) -> Order {
-    |a: Entry, b: Entry| numbers(formal::turn(broken, a.who), formal::turn(broken, b.who))
 }
 
 /// "The engine breaks each tie once": some different rows in the one order,
@@ -895,6 +893,49 @@ proof fn lemma_by_size<T>(items: Seq<T>, by: spec_fn(T, T) -> Order, sizes: Seq<
 
 } // verus!
 
+verus! {
+
+/// The rows that a state machine reads.
+struct Reading<'a, 'h> {
+    /// The search.
+    h: &'h Hunt<'a>,
+    /// The rows.
+    rows: &'h Vec<Met<'a>>,
+}
+
+impl Stands for Reading<'_, '_> {
+    closed spec fn by(&self) -> spec_fn(int, int) -> Order {
+        |i: int, j: int|
+            formal::in_turn(plain(*self.h))(found_of(self.rows@)[i], found_of(self.rows@)[j])
+    }
+
+    closed spec fn many(&self) -> nat {
+        self.rows@.len()
+    }
+
+    closed spec fn whole(&self) -> bool {
+        all_met(*self.h, self.rows@)
+    }
+
+    proof fn lemma_order(&self, i: int, j: int, k: int) {
+        let (order, ways) = (plain(*self.h).seq.order, self.h.ways@);
+        let all = found_of(self.rows@);
+        let (a, b, c) = (all[i].place, all[j].place, all[k].place);
+        assert(runs(order, ways));
+        lemma_stands(order, ways, a, b, order.len());
+        lemma_stands(order, ways, b, c, order.len());
+        lemma_stands(order, ways, a, c, order.len());
+        lemma_stands(order, ways, b, a, order.len());
+        lemma_places_order(ways, a, b, c, ways.len());
+    }
+
+    fn stands(&self, i: usize, j: usize) -> Ordering {
+        stands(self.h, StepTies::Pick, self.rows[i], self.rows[j])
+    }
+}
+
+} // verus!
+
 /// The rows a state machine reads, in the order it reads them.
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
@@ -904,25 +945,13 @@ proof fn lemma_by_size<T>(items: Seq<T>, by: spec_fn(T, T) -> Order, sizes: Seq<
         all_met(*h, r@),
         found_of(r@) == sorted(
             formal::once_by_key(steps_of(h.tables@).flatten()),
-            turn_order(turns_of(h.broken@)),
+            formal::in_turn(plain(*h)),
         ),
 )]
 pub(crate) fn read_once<'a>(h: &Hunt<'a>) -> Vec<Met<'a>> {
     let all = once_by_key(h);
-    let mut turns: Vec<usize> = Vec::with_capacity(all.len());
-    let mut i: usize = 0;
-    #[cfg_attr(verus_keep_ghost, verus_spec(
-        invariant
-            i <= all@.len(),
-            turns@.len() == i,
-            forall|k: int| 0 <= k < i ==> #[trigger] turns@[k] == all@[k].turn,
-        decreases all@.len() - i,
-    ))]
-    while i < all.len() {
-        turns.push(all[i].turn);
-        i += 1;
-    }
-    let found = sizes_in_order(&turns);
+    let reading = Reading { h, rows: &all };
+    let found = numbers_in_order(&reading, all.len());
     let mut out: Vec<Met<'a>> = Vec::with_capacity(found.len());
     let mut k: usize = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
@@ -942,19 +971,13 @@ pub(crate) fn read_once<'a>(h: &Hunt<'a>) -> Vec<Met<'a>> {
     }
     proof! {
         let items = found_of(all@);
-        let broken = turns_of(h.broken@);
-        assert forall|i: int, j: int| 0 <= i < items.len() && 0 <= j < items.len() implies
-            #[trigger] turn_order(broken)(items[i], items[j]) == numbers(
-                turns@[i] as int,
-                turns@[j] as int,
-            ) by {
-            assert(items[i] == met_of(all@[i]) && items[j] == met_of(all@[j]));
-        }
-        lemma_by_size(items, turn_order(broken), turns@);
+        let by = formal::in_turn(plain(*h));
+        lemma_sorted(items, by, reading.by(), items.len());
+        assert(items.take(items.len() as int) =~= items);
         assert forall|j: int| 0 <= j < out@.len() implies #[trigger] found_of(out@)[j] == items[found@[j] as int] by {
             assert(ints_of(found@)[j] == found@[j]);
         }
-        assert(found_of(out@) =~= sorted(items, turn_order(broken)));
+        assert(found_of(out@) =~= sorted(items, by));
     }
     out
 }

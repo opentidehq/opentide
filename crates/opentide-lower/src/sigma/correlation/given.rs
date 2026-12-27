@@ -19,7 +19,8 @@ use vstd::layout::{layout_of_primitives, layout_of_slices, size_of, spec_size_of
 
 #[cfg(verus_keep_ghost)]
 use super::super::correlated::{
-    self, alias_from, are_fields, entry_from, fields_of, inner, near, resolved, under,
+    self, alias_from, are_fields, counts_values, entry_from, fields_of, inner, near, resolved,
+    under,
 };
 use super::super::names::Names;
 use super::super::unknown;
@@ -28,25 +29,34 @@ use super::are_once;
 #[cfg(verus_keep_ghost)]
 use super::is_whole;
 #[cfg(verus_keep_ghost)]
-use super::says::{all_give_columns, by_column, gives_columns, is_named, value_column};
-use super::{FIRST, LAST, Not, RULE, Read, TIME, Whole, by, counted, once_each};
-use crate::form::{Constant, Plan, Term, Value as _, Why, text};
+use super::says::{all_give_columns, by_column, gives_columns, is_named, nth_column, value_column};
+#[cfg(verus_keep_ghost)]
+use super::split::rows::{Part, lemma_split_from, lemma_unsplit, several_read, split_from};
+use super::split::{by_element, several};
+use super::{FIRST, LAST, Not, RULE, Read, TIME, Whole, by, counted, nth, once_each};
+use crate::form::{Constant, Op, Plan, Predicate, Term, Value as _, Why, text};
+use crate::index::test;
 #[cfg(verus_keep_ghost)]
 use crate::made::{Reads as _, each as each_json, says_plan, says_term, written};
 #[cfg(verus_keep_ghost)]
 use crate::told::windowed::reads_row;
-use crate::words::{Case, Kind};
+use crate::words::{Case, Kind, Truth};
+#[cfg(verus_keep_ghost)]
+use cuts::{key_parts, lemma_given, parts_of, value_parts};
 #[cfg(verus_keep_ghost)]
 use rows::{
-    alike_read, all_there, called, converted_read, field_read, given_right, is_there, lemma_alike,
-    lemma_all_there, lemma_cast, lemma_fields, lemma_given, lemma_nested_time, lemma_number,
-    lemma_plain_time, lemma_reads_field, lemma_rule_number, means_str, names_set, number_read,
-    readings, reads_term, right_at, rule_read, sets_right, time_read, under_row,
+    alike_read, all_there, any_number_read, called, converted_read, field_read, given_right,
+    is_there, lemma_alike, lemma_all_there, lemma_as_number, lemma_cast, lemma_fields,
+    lemma_nested_time, lemma_number, lemma_plain_time, lemma_reads_field, lemma_rule_number,
+    means_str, names_set, number_read, readings, reads_term, right_at, rule_read, sets_right,
+    time_read, under_row,
 };
 
 // The proof: what the columns read, and what the plan with them has.
 #[cfg(verus_keep_ghost)]
-mod rows;
+mod cuts;
+#[cfg(verus_keep_ghost)]
+pub(super) mod rows;
 
 impl Whole<'_> {
     /// The field of a rule that a name of the correlation is: an alias, or itself. `of` is the
@@ -246,13 +256,14 @@ impl Whole<'_> {
                 }
             };
             let name = by(&key.text);
-            let read = value(&of_key);
+            let alone = value(&of_key);
+            let read = several(&of_key, alone);
             proof! {
                 assert forall|w: World| #[trigger]
                     reads_term(w, read, readings(w.env, said, of, keys@, fields@, n)[i as int]) by {
                     assert(reads_term(w, of_key, under_row(said, of, *key, n)));
-                    assert(reads_term(w, read, alike_read(w.env, under_row(said, of, *key, n))));
-                    assert(readings(w.env, said, of, keys@, fields@, n)[i as int] == alike_read(
+                    assert(reads_term(w, alone, alike_read(w.env, under_row(said, of, *key, n))));
+                    assert(readings(w.env, said, of, keys@, fields@, n)[i as int] == several_read(
                         w.env,
                         under_row(said, of, *key, n),
                     ));
@@ -301,7 +312,7 @@ impl Whole<'_> {
                 }
             };
             let read = if as_value {
-                value(&of_field)
+                several(&of_field, value(&of_field))
             } else {
                 number(&of_field)
             };
@@ -434,8 +445,13 @@ impl Whole<'_> {
                 let ghost from = plan.formal();
                 let ghost sets = set@;
             }
-            let next = if set.is_empty() { plan } else { plan.map(set) };
-            proof! { lemma_given(said, *of, keys@, fields@, n, from, next.formal(), sets); }
+            let with = if set.is_empty() { plan } else { plan.map(set) };
+            proof_decl! { let ghost mid = with.formal(); }
+            let next = each_element(with, &keys, &fields, self.kind == "value_count");
+            proof! {
+                assert((self.kind@ == "value_count"@) == counts_values(*of));
+                lemma_given(said, *of, keys@, fields@, n, from, mid, next.formal(), sets);
+            }
             made.push(next);
         }
         proof! {
@@ -451,6 +467,71 @@ impl Whole<'_> {
         }
         Ok(made)
     }
+}
+
+/// A row for each element of the keys and, where they are counted as values, of the fields.
+#[verus_spec(r =>
+    ensures
+        split_from(plan.formal(), r.formal(), parts_of(keys@, fields@, as_value)),
+)]
+fn each_element(plan: Plan, keys: &[&Word], fields: &[&Word], as_value: bool) -> Plan {
+    proof_decl! { let ghost from = plan.formal(); }
+    proof! {
+        lemma_unsplit(from);
+        assert(key_parts(keys@.take(0)) =~= Seq::empty());
+    }
+    let mut next = plan;
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= keys@.len(),
+            split_from(from, next.formal(), key_parts(keys@.take(i as int))),
+        decreases keys@.len() - i,
+    ))]
+    while i < keys.len() {
+        proof_decl! { let ghost before = next.formal(); }
+        next = by_element(next, &by(&keys[i].text), None);
+        proof! {
+            let part = Part { column: by_column(keys@[i as int].text@), index: None };
+            let parts = key_parts(keys@.take(i as int));
+            lemma_split_from(from, before, next.formal(), parts, part);
+            assert(parts.push(part) =~= key_parts(keys@.take(i + 1)));
+        }
+        i += 1;
+    }
+    proof! { assert(keys@.take(keys@.len() as int) =~= keys@); }
+    if !as_value {
+        proof! { assert(parts_of(keys@, fields@, false) =~= key_parts(keys@)); }
+        return next;
+    }
+    proof! {
+        assert(key_parts(keys@) + value_parts(fields@.take(0)) =~= key_parts(keys@));
+    }
+    let mut j = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            j <= fields@.len(),
+            split_from(
+                from,
+                next.formal(),
+                key_parts(keys@) + value_parts(fields@.take(j as int)),
+            ),
+        decreases fields@.len() - j,
+    ))]
+    while j < fields.len() {
+        proof_decl! { let ghost before = next.formal(); }
+        let field = &fields[j].text;
+        next = by_element(next, &counted(field), Some(&nth(field)));
+        proof! {
+            let part = Part { column: value_column(field@), index: Some(nth_column(field@)) };
+            let parts = key_parts(keys@) + value_parts(fields@.take(j as int));
+            lemma_split_from(from, before, next.formal(), parts, part);
+            assert(parts.push(part) =~= key_parts(keys@) + value_parts(fields@.take(j + 1)));
+        }
+        j += 1;
+    }
+    proof! { assert(fields@.take(fields@.len() as int) =~= fields@); }
+    next
 }
 
 /// A field, where it has a name. `of` is the entry that says it.
@@ -555,13 +636,13 @@ fn looks_near(kind: &str) -> bool {
     kind == "temporal" || kind == "temporal_ordered"
 }
 
-/// A value as a number: a whole one where it is that, so that a large one keeps every digit.
+/// A value read as a number, also a text: a whole one where it is that, so that a large one keeps every digit.
 #[verus_spec(r =>
     ensures
         forall|w: World, says: spec_fn(Record) -> Means|
-            #[trigger] reads_term(w, *of, says) ==> reads_term(w, r, number_read(says)),
+            #[trigger] reads_term(w, *of, says) ==> reads_term(w, r, any_number_read(says)),
 )]
-fn number(of: &Term) -> Term {
+fn any_number(of: &Term) -> Term {
     let to_int = vec![("to", Kind::Int.json()), ("fraction", text("missing"))];
     let to_real = vec![("to", Kind::Real.json())];
     proof_decl! { let ghost (first, second) = (written(to_int@), written(to_real@)); }
@@ -580,15 +661,58 @@ fn number(of: &Term) -> Term {
         assert(each_json(b)->List_0 =~= seq![of.formal()]);
         assert(each_json(all)->List_0 =~= seq![all[0].formal(), all[1].formal()]);
         assert forall|w: World, says: spec_fn(Record) -> Means|
-            #[trigger] reads_term(w, *of, says) implies reads_term(w, r, number_read(says)) by {
+            #[trigger] reads_term(w, *of, says) implies reads_term(w, r, any_number_read(says)) by {
             assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies reads_row(
                 w,
                 x,
-                number_read(says),
+                any_number_read(says),
             ) by {
                 assert(all[0].formal() == called("cast"@, each_json(a), first));
                 assert(all[1].formal() == called("cast"@, each_json(b), second));
                 lemma_number(w, of.formal(), all[0].formal(), all[1].formal(), says, x);
+            }
+        }
+    }
+    r
+}
+
+/// A value as a number, where the product reads it as one: a text is one, or numbers are alone.
+#[verus_spec(r =>
+    ensures
+        forall|w: World, says: spec_fn(Record) -> Means|
+            #[trigger] reads_term(w, *of, says) ==> reads_term(w, r, number_read(w.env, says)),
+)]
+fn number(of: &Term) -> Term {
+    let why = unknown("conversion");
+    let (one, other) = (vec![of.again()], vec![of.again()]);
+    proof_decl! { let ghost (a, b) = (one@[0], other@[0]); }
+    proof! { assert(one@ =~= seq![a] && other@ =~= seq![b]); }
+    let (beside, alone) = (Term::call("type_of", one), Term::call("type_of", other));
+    let texts = vec![Term::text("int"), Term::text("real"), Term::text("string")];
+    let numbers = vec![Term::text("int"), Term::text("real")];
+    proof_decl! { let ghost (kinds, words) = ((beside, alone), (texts@, numbers@)); }
+    // To add a value up is to read it beside other numbers, where a yes or no is a text.
+    let ways = vec![
+        Predicate::literal(Truth::True),
+        test(beside, Op::Eq(None), texts),
+        test(alone, Op::Eq(None), numbers),
+    ];
+    proof_decl! { let ghost ways_are = ways@; }
+    let is_one = Predicate::one_of(&why, ways);
+    let read = any_number(of);
+    let cases = vec![(is_one, read)];
+    proof! { assert(cases@ =~= seq![(is_one, read)]); }
+    let r = Term::choose(cases, None);
+    proof! {
+        assert forall|w: World, says: spec_fn(Record) -> Means|
+            #[trigger] reads_term(w, *of, says) implies reads_term(w, r, number_read(w.env, says)) by {
+            assert(reads_term(w, a, says) && reads_term(w, b, says));
+            assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies reads_row(
+                w,
+                x,
+                number_read(w.env, says),
+            ) by {
+                lemma_as_number(w, is_one, why, kinds, (a, b), words, ways_are, read, says, x);
             }
         }
     }

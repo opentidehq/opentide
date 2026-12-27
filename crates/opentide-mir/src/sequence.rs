@@ -53,7 +53,8 @@ use crate::given::{given_by, lacking};
 use crate::hunt::{Hunt, Met};
 #[cfg(verus_keep_ghost)]
 use crate::hunt::{
-    alike, all_met, found_of, has_turn, is_sound, plain, slots_of, steps_of as met_steps, turns_of,
+    alike, all_met, found_of, has_turn, is_sound, lemma_alike_turns, plain, slots_of,
+    steps_of as met_steps, turns_of,
 };
 use crate::module::{Plan, Step};
 use crate::occurred::{self, one_per_key};
@@ -75,7 +76,7 @@ use crate::told::{Told, slots, told, wanted};
 use crate::told::{has_told, is_told, not_forbidden};
 use crate::turns::{self, broken, read_once};
 #[cfg(verus_keep_ghost)]
-use crate::turns::{all_entries, entry_order, one_order, turn_order};
+use crate::turns::{all_entries, entry_order, one_order};
 #[cfg(verus_keep_ghost)]
 use crate::view::{module_of, ordering_of, plan_of, step_of, steps_of, until_of};
 #[cfg(verus_keep_ghost)]
@@ -557,7 +558,7 @@ spec fn looked(e: Env, x: Search, s: Sees) -> Fate<Seq<Found>> {
         output_of(
             formal::pending(
                 x,
-                sorted(formal::once_by_key(x.tables.flatten()), turn_order(x.broken)),
+                sorted(formal::once_by_key(x.tables.flatten()), formal::in_turn(x)),
             ),
         )
     } else {
@@ -644,14 +645,7 @@ proof fn lemma_searched(
 proof fn lemma_looked(e: Env, x: Search, s: Sees)
     ensures
         looked(e, x, s) == if x.seq.pick is Pending {
-            let read = sorted(
-                formal::once_by_key(x.tables.flatten()),
-                |a: Entry, b: Entry|
-                    opentide_semantics::value::numbers(
-                        formal::turn(x.broken, a.who),
-                        formal::turn(x.broken, b.who),
-                    ),
-            );
+            let read = sorted(formal::once_by_key(x.tables.flatten()), formal::in_turn(x));
             match formal::pending(x, read) {
                 Err(stop) => Err(stop),
                 Ok((_, found)) => Ok(found),
@@ -667,12 +661,6 @@ proof fn lemma_looked(e: Env, x: Search, s: Sees)
             }
         },
 {
-    let by_turn = |a: Entry, b: Entry|
-        opentide_semantics::value::numbers(
-            formal::turn(x.broken, a.who),
-            formal::turn(x.broken, b.who),
-        );
-    assert(by_turn =~= turn_order(x.broken));
 }
 
 /// A `sequence` as it is computed here.
@@ -738,6 +726,18 @@ proof fn lemma_read(
     }
 }
 
+/// A state machine reads the rows in the order the definition says.
+proof fn lemma_ready_turns(w: Here, h: Hunt, p: Plan, f: World, s: Sees)
+    requires
+        is_ready(w, h, p),
+        suits(w, f),
+    ensures
+        formal::in_turn(search(h, p, f, s)) == formal::in_turn(plain(h)),
+{
+    reveal(is_hunt);
+    lemma_alike_turns(search(h, p, f, s), plain(h));
+}
+
 /// What a state machine finds is what is looked for, where that is pending.
 #[verifier::spinoff_prover]
 proof fn lemma_waits(
@@ -752,7 +752,7 @@ proof fn lemma_waits(
         is_ready(w, h, p),
         found_of(read) == sorted(
             formal::once_by_key(crate::hunt::steps_of(h.tables@).flatten()),
-            turn_order(turns_of(h.broken@)),
+            formal::in_turn(plain(h)),
         ),
         forall|f: World, s: Sees|
             suits(w, f) ==> (#[trigger] search(h, p, f, s)).seq.pick is Pending,
@@ -773,6 +773,7 @@ proof fn lemma_waits(
     ) by {
         assert(is_here(w, at, f, s.part(3)));
         let x = search(h, p, f, s.part(3));
+        lemma_ready_turns(w, h, p, f, s.part(3));
         assert(agrees(w, r, output_of(formal::pending(x, found_of(read)))));
     }
 }
