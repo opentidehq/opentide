@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::parser::reserved::Place;
-use crate::parser::tabular::Item;
+use crate::parser::tabular::{Item, Values};
 use crate::syntax::SyntaxKind as K;
 
 verus! {
@@ -218,7 +218,7 @@ pub open spec fn scan_(t: Seq<Tok>, i: int) -> Option<int>
     decreases left(t, i), 28nat,
 {
     if on(t, i, K::SCAN_KW) {
-        match options(t, i + 1) {
+        match options(t, i + 1, Values::Free) {
             Some(o) => if ahead(t, i, o) {
                 match scan_order(t, o) {
                     Some(a) => if ahead(t, i, a) {
@@ -429,7 +429,7 @@ pub open spec fn render_legacy(t: Seq<Tok>, i: int) -> Option<int>
     decreases left(t, i), 27nat,
 {
     if named_option(t, i, legacy_options()) {
-        match option_after_name(t, i) {
+        match option_after_name(t, i, Values::Free) {
             Some(e) => if ahead(t, i, e) {
                 render_legacy(t, e)
             } else {
@@ -495,9 +495,61 @@ pub open spec fn render_property_words() -> Seq<&'static str> {
     ]
 }
 
+/// The properties whose value is an expression with no operator.
+pub open spec fn title_property(word: Seq<char>) -> bool {
+    word == "title"@ || word == "xtitle"@ || word == "ytitle"@
+}
+
+/// Whether what starts at `i` is no value of a property but a title: a group,
+/// a call, or a word that Kusto keeps.
+pub open spec fn render_refused(t: Seq<Tok>, i: int) -> bool {
+    on(t, i, K::L_PAREN) || !on(t, i, K::DYNAMIC_KW) && !on(t, i, K::TYPEOF_KW) && (any_name(t, i)
+        && on(t, past_name(t, i), K::L_PAREN) || !on(t, i, K::BOOLEAN) && reserved(
+        t,
+        i,
+        Place::Listed,
+    ))
+}
+
+/// The properties whose signed value is a number and no timespan.
+pub open spec fn bound_property(word: Seq<char>) -> bool {
+    word == "ymin"@ || word == "ymax"@
+}
+
+/// Whether the sign at `i` stands before a number that a property takes: it
+/// touches the number, which is no timespan for a `bound`, and no member or
+/// index follows.
+pub open spec fn render_signed(t: Seq<Tok>, i: int, bound: bool) -> bool {
+    touching(t, i) && (on(t, i + 1, K::NUMBER) || on(t, i + 1, K::TIMESPAN) && !bound) && !(on(
+        t,
+        i + 2,
+        K::DOT,
+    ) || on(t, i + 2, K::L_BRACKET) || on(t, i + 2, K::QUOTED_IDENT))
+}
+
+/// `render_value: value | ("-" | "+") (NUMBER | TIMESPAN) | primary`: the first
+/// for a `title`, the others for any other property.
+pub open spec fn render_value(t: Seq<Tok>, i: int, title: bool, bound: bool) -> Option<int>
+    decreases left(t, i), 10nat,
+{
+    if title {
+        value(t, i)
+    } else if on(t, i, K::MINUS) || on(t, i, K::PLUS) {
+        if render_signed(t, i, bound) {
+            signed(t, i)
+        } else {
+            None
+        }
+    } else if render_refused(t, i) {
+        None
+    } else {
+        primary(t, i)
+    }
+}
+
 /// `render_property ("," render_property)*`, where
-/// `render_property: NAME "=" (column | signed) | column`: the value is a column
-/// for [`column_property`], else a value or a signed one. A column alone goes on
+/// `render_property: NAME "=" (column | render_value) | column`: the value is a
+/// column for [`column_property`]. A column alone goes on
 /// the list of the property before it, so it comes where `listing`: after such a
 /// property and its other columns.
 #[verifier::opaque]
@@ -514,7 +566,7 @@ pub open spec fn render_properties(t: Seq<Tok>, i: int, listing: bool) -> Option
         if columns {
             declared_name(t, i + 2)
         } else {
-            signed(t, i + 2)
+            render_value(t, i + 2, title_property(text(t, i)), bound_property(text(t, i)))
         }
     } else if listing && any_name(t, i) && !among(render_property_words(), text(t, i)) {
         declared_name(t, i)
@@ -877,7 +929,7 @@ pub open spec fn parse_(t: Seq<Tok>, i: int) -> Option<int>
     decreases left(t, i), 28nat,
 {
     if on(t, i, K::PARSE_KW) || on(t, i, K::PARSE_WHERE_KW) {
-        match options(t, i + 1) {
+        match options(t, i + 1, Values::Parse) {
             Some(o) => if ahead(t, i, o) {
                 match then(t, expr(t, o), K::WITH_KW) {
                     Some(w) => if ahead(t, i, w) {
@@ -920,7 +972,7 @@ pub open spec fn parse_piece_starts(t: Seq<Tok>, i: int) -> bool {
     on(t, i, K::STRING) || on(t, i, K::STAR) || any_name(t, i)
 }
 
-/// `parse_piece: STRING | "*" | NAME (":" type)?`: one string, not a run of
+/// `parse_piece: STRING | "*" | NAME (":" scalar)?`: one string, not a run of
 /// them, and a name that an assignment may give.
 pub open spec fn parse_piece(t: Seq<Tok>, i: int) -> Option<int>
     decreases left(t, i), 1nat,
@@ -930,7 +982,7 @@ pub open spec fn parse_piece(t: Seq<Tok>, i: int) -> Option<int>
     } else if !named(t, i, Place::Declared) {
         None
     } else if on(t, past_name(t, i), K::COLON) {
-        type_(t, past_name(t, i) + 1)
+        scalar(t, past_name(t, i) + 1)
     } else {
         Some(past_name(t, i))
     }
