@@ -15,6 +15,8 @@ mod array;
 mod branch;
 mod buckets;
 mod call;
+#[cfg(verus_keep_ghost)]
+pub mod columns;
 mod compute;
 mod correlate;
 mod expr;
@@ -29,6 +31,7 @@ mod json;
 mod matches;
 #[cfg(verus_keep_ghost)]
 pub mod meaning;
+mod names;
 mod reshape;
 mod saved;
 mod sequences;
@@ -39,8 +42,7 @@ mod transform;
 mod values;
 mod wide;
 
-use std::cell::RefCell;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::sync::LazyLock;
 
 use opentide_core::ByteSpan;
@@ -49,6 +51,9 @@ use opentide_cql::reading::{self, Pipeline, Stage, Step, span};
 use opentide_cql::{SyntaxKind, SyntaxNode};
 use opentide_mir::Kind as Is;
 use opentide_parse::ast::AstNode;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::value::Text;
+use vstd::prelude::*;
 
 use crate::form::{Aggregate, Argument, Boxed, From, Json, Limit, Plan, Predicate, Term, Why};
 use crate::profile::{Profile, Wrong};
@@ -56,11 +61,13 @@ use crate::seal::Connective;
 use crate::session::{Lowered, Refused, Session};
 use crate::words::BoxRows;
 
+use names::Names;
 pub use saved::Definitions;
 
 /// How deep filters, expressions, branches and subqueries are read before the
 /// rest is one box. A module may nest 400 deep, but a debug build checks a
 /// deep one only on a large stack: at this depth a 1 MiB stack holds it.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 const DEPTH: usize = 16;
 /// The most plans that nest in one before it gets a name.
 const PLANS: usize = 20;
@@ -113,7 +120,7 @@ pub fn lower(query: &str, definitions: &Definitions) -> Result<Lowered, Refused>
     let done = of.read_query(&tree, &pipeline);
     // A stage that adds all columns of a file was met. What the query reads of
     // them is known now, so it is lowered again with that.
-    let files = match of.reads.into_inner() {
+    let files = match of.reads.into_reads() {
         reads if reads.open.is_empty() => return done,
         reads => reads.files(),
     };
@@ -261,6 +268,7 @@ fn outline(s: &mut Session<'_>, tree: &SyntaxNode) {
 }
 
 /// What a lowering keeps as it goes.
+#[verus_verify]
 struct Lowerer<'q> {
     s: Session<'q>,
     /// The text being lowered: the query's, or a saved search's.
@@ -283,13 +291,15 @@ struct Lowerer<'q> {
     /// Whether the module says how many elements of an array it reads.
     arrays: bool,
     /// What is read after each stage that adds all columns of a file.
-    reads: RefCell<wide::Reads>,
+    reads: wide::Kept,
     /// The columns of those files that the query reads, once that is known.
     files: Option<wide::Files>,
 }
 
 /// Where the event a row was made from is: a free-text search reads no field
 /// that the pipeline added, and those it removed.
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 enum Event {
     /// The row is still the event.
@@ -302,18 +312,45 @@ enum Event {
 }
 
 /// The column that keeps the values of an event for a later free-text search.
+#[verus_verify]
 const KEPT: &str = "$event";
 
+/// A name of the query that stands for an element of a list.
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
+#[derive(Debug)]
+struct Element {
+    name: String,
+    /// The element's name in the module.
+    element: String,
+}
+
+#[verus_verify]
+impl Clone for Element {
+    #[verus_spec(r =>
+        ensures
+            r == *self,
+    )]
+    fn clone(&self) -> Self {
+        Self {
+            name: self.name.clone(),
+            element: self.element.clone(),
+        }
+    }
+}
+
 /// What the lowering knows of the columns a pipeline has made.
-#[derive(Debug, Clone, Default)]
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
+#[derive(Debug, Default)]
 struct Columns {
     /// Those the query wrote: a name among them is read as it is, also
     /// `@timestamp`.
-    made: BTreeSet<String>,
+    made: Names,
     /// Those that hold a number.
-    numbers: BTreeSet<String>,
+    numbers: Names,
     /// Those that hold a list: the elements of an array of the vendor's.
-    lists: BTreeSet<String>,
+    lists: Names,
     /// Whether the rows are no longer the events of the search.
     changed: bool,
     /// Whether the query dropped `@timestamp`.
@@ -321,14 +358,230 @@ struct Columns {
     /// Where the event is as it was sent, which free text searches.
     event: Event,
     /// Those that every row has.
-    present: BTreeSet<String>,
-    /// The names that stand for the element a list function looks at.
-    elements: BTreeMap<String, String>,
+    present: Names,
+    /// The names that stand for the element a list function looks at. The last of
+    /// a name counts.
+    elements: Vec<Element>,
     /// What the rows are ordered by.
     sorted: Vec<transform::SortKey>,
-    /// The stages that added all columns of a file, by where they start, and
-    /// the columns set since.
-    open: BTreeMap<usize, BTreeSet<String>>,
+    /// The stages that added all columns of a file.
+    open: Vec<wide::Since>,
+}
+
+verus! {
+
+/// Where the event is, as the meaning says it.
+spec fn event_of(event: Event) -> meaning::Event {
+    match event {
+        Event::Row => meaning::Event::Row,
+        Event::Kept => meaning::Event::Kept,
+        Event::Lost => meaning::Event::Lost,
+    }
+}
+
+/// The columns that some names have in a module.
+spec fn columns_of(names: Set<Text>) -> Set<Text> {
+    names.map(|name: Text| meaning::column_of(name))
+}
+
+/// The columns of some names with one more, and with one less.
+proof fn lemma_columns_of(names: Set<Text>, one: Text)
+    ensures
+        columns_of(names.insert(one)) == columns_of(names).insert(meaning::column_of(one)),
+        columns_of(names.remove(one)) == columns_of(names).remove(meaning::column_of(one)),
+        columns_of(names).contains(meaning::column_of(one)) == names.contains(one),
+{
+    let of = |name: Text| meaning::column_of(name);
+    assert forall|a: Text, b: Text| #[trigger] of(a) == #[trigger] of(b) implies a == b by {
+        columns::lemma_columns_apart(a, b);
+    }
+    let (more, less) = (names.insert(one), names.remove(one));
+    assert forall|c: Text| #[trigger]
+        columns_of(more).contains(c) <==> columns_of(names).insert(of(one)).contains(c) by {
+        if columns_of(names).contains(c) {
+            let a = choose|a: Text| names.contains(a) && of(a) == c;
+            assert(more.contains(a));
+        }
+        if columns_of(more).contains(c) {
+            let a = choose|a: Text| more.contains(a) && of(a) == c;
+            assert(a == one || names.contains(a));
+        }
+        assert(more.contains(one));
+    }
+    assert(columns_of(more) =~= columns_of(names).insert(of(one)));
+    assert forall|c: Text| #[trigger]
+        columns_of(less).contains(c) <==> columns_of(names).remove(of(one)).contains(c) by {
+        if columns_of(names).contains(c) && c != of(one) {
+            let a = choose|a: Text| names.contains(a) && of(a) == c;
+            assert(less.contains(a));
+        }
+    }
+    assert(columns_of(less) =~= columns_of(names).remove(of(one)));
+}
+
+/// The element that each name stands for: the last one of a name counts.
+spec fn elements_of(all: Seq<Element>) -> Map<Text, Text>
+    decreases all.len(),
+{
+    if all.len() == 0 {
+        Map::empty()
+    } else {
+        elements_of(all.drop_last()).insert(all.last().name@, all.last().element@)
+    }
+}
+
+/// The names that stand for elements are those that are gone through.
+proof fn lemma_around(cols: Columns, at: int)
+    requires
+        0 <= at < cols.elements@.len(),
+    ensures
+        cols.layout().around[at] == cols.elements@[at].name@,
+        cols.layout().elements.contains_key(cols.elements@[at].name@),
+{
+    lemma_named_element(cols.elements@, at);
+}
+
+/// Each of some names stands for an element.
+proof fn lemma_named_element(all: Seq<Element>, at: int)
+    requires
+        0 <= at < all.len(),
+    ensures
+        elements_of(all).contains_key(all[at].name@),
+    decreases all.len(),
+{
+    if at < all.len() - 1 {
+        lemma_named_element(all.drop_last(), at);
+        assert(all.drop_last()[at] == all[at]);
+    }
+}
+
+/// Where no name stands for an element, none is gone through.
+proof fn lemma_none_around(cols: Columns)
+    requires
+        cols.layout().elements == Map::<Text, Text>::empty(),
+    ensures
+        cols.layout().around.len() == 0,
+{
+    if cols.elements@.len() > 0 {
+        lemma_named_element(cols.elements@, 0);
+    }
+}
+
+/// The same names stand for the same elements.
+proof fn lemma_same_elements(a: Seq<Element>, b: Seq<Element>)
+    requires
+        a.len() == b.len(),
+        forall|i: int|
+            0 <= i < a.len() ==> (#[trigger] a[i]).name@ == b[i].name@ && a[i].element@
+                == b[i].element@,
+    ensures
+        elements_of(a) == elements_of(b),
+    decreases a.len(),
+{
+    if a.len() > 0 {
+        lemma_same_elements(a.drop_last(), b.drop_last());
+        assert(a[a.len() - 1].name@ == b[a.len() - 1].name@);
+    }
+}
+
+impl Columns {
+    /// What the meaning calls the layout of the columns.
+    pub closed spec fn layout(self) -> meaning::Layout {
+        meaning::Layout {
+            made: columns_of(self.made.of()),
+            numbers: columns_of(self.numbers.of()),
+            lists: columns_of(self.lists.of()),
+            changed: self.changed,
+            no_time: self.no_time,
+            event: event_of(self.event),
+            elements: elements_of(self.elements@),
+            around: self.elements@.map_values(|one: Element| one.name@),
+        }
+    }
+}
+
+} // verus!
+
+#[verus_verify]
+impl Clone for Columns {
+    #[verus_spec(r =>
+        ensures
+            r.layout() == self.layout(),
+    )]
+    fn clone(&self) -> Self {
+        let elements = self.elements.clone();
+        proof! {
+            lemma_same_elements(self.elements@, elements@);
+            assert(elements@.map_values(|one: Element| one.name@)
+                =~= self.elements@.map_values(|one: Element| one.name@));
+        }
+        Self {
+            made: self.made.clone(),
+            numbers: self.numbers.clone(),
+            lists: self.lists.clone(),
+            changed: self.changed,
+            no_time: self.no_time,
+            event: self.event,
+            present: self.present.clone(),
+            elements,
+            sorted: self.sorted.clone(),
+            open: self.open.clone(),
+        }
+    }
+}
+
+#[verus_verify]
+impl Columns {
+    /// The element of the module that a name stands for.
+    #[verus_spec(r =>
+        ensures
+            r matches Some(element) ==> self.layout().elements.contains_key(name@)
+                && self.layout().elements[name@] == element@,
+            r is None ==> !self.layout().elements.contains_key(name@),
+    )]
+    fn element(&self, name: &str) -> Option<&str> {
+        let mut left = self.elements.len();
+        proof! { assert(self.elements@.take(left as int) =~= self.elements@); }
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                left <= self.elements@.len(),
+                elements_of(self.elements@).contains_key(name@)
+                    == elements_of(self.elements@.take(left as int)).contains_key(name@),
+                elements_of(self.elements@).contains_key(name@) ==> elements_of(self.elements@)[name@]
+                    == elements_of(self.elements@.take(left as int))[name@],
+            decreases left
+        ))]
+        while left > 0 {
+            left -= 1;
+            proof! {
+                let to = self.elements@.take(left + 1);
+                assert(to.drop_last() =~= self.elements@.take(left as int));
+            }
+            if self.elements[left].name.as_str() == name {
+                return Some(self.elements[left].element.as_str());
+            }
+        }
+        None
+    }
+
+    /// Inside a list function, a name stands for the element it looks at.
+    #[verus_spec(
+        ensures
+            final(self).layout() == (meaning::Layout {
+                elements: old(self).layout().elements.insert(name@, element@),
+                around: old(self).layout().around.push(name@),
+                ..old(self).layout()
+            }),
+    )]
+    fn stands(&mut self, name: String, element: String) {
+        proof_decl! { let ghost was = self.elements@; }
+        self.elements.push(Element { name, element });
+        proof! {
+            assert(self.elements@.drop_last() =~= was);
+            assert(self.elements@.map_values(|one: Element| one.name@)
+                =~= was.map_values(|one: Element| one.name@).push(name@));
+        }
+    }
 }
 
 impl Columns {
@@ -343,9 +596,7 @@ impl Columns {
     /// A column the query writes.
     fn set(&mut self, name: &str, numeric: bool) {
         self.made.insert(name.to_owned());
-        for since in self.open.values_mut() {
-            since.insert(name.to_owned());
-        }
+        wide::set(&mut self.open, name);
         self.lists.remove(name);
         self.present.remove(name);
         if numeric {
@@ -416,7 +667,7 @@ impl<'q> Lowerer<'q> {
             tables: BTreeMap::new(),
             names: 0,
             arrays: false,
-            reads: RefCell::default(),
+            reads: wide::Kept::default(),
             files,
         }
     }

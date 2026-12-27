@@ -131,7 +131,7 @@ impl Lowerer<'_> {
             Plan::join(JoinKind::Left, plan, right, keys).clash(Clash::Right)
         });
         let mut cols = many.cols;
-        for name in &one.cols.made {
+        for name in one.cols.made.list() {
             cols.set(name, one.cols.numbers.contains(name));
         }
         flow.cols = cols;

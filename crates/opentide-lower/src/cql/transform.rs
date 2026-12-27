@@ -3,12 +3,14 @@
 //! Verus: pending #5245
 
 use opentide_core::ByteSpan;
+use vstd::prelude::verus_verify;
 
 use crate::form::{Choice, From, Keys, Limit, Order, Term, Why};
 use crate::words::{Dir, Place};
 
 use super::expr::Ty;
 use super::filter::RAW;
+use super::names::Names;
 use super::values::plain_pattern;
 use super::{Event, Flow, KEPT, Lowerer};
 use opentide_cql::reading::{Arg, Assignment, Call, Kind};
@@ -26,6 +28,9 @@ const ROWS: u32 = 200;
 const MOST_ROWS: u32 = 200_000;
 
 /// A column that rows are ordered by.
+// Verus only carries it: no proof here reads it.
+#[verus_verify(external_body)]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
 #[derive(Debug, Clone)]
 pub(super) struct SortKey {
     pub column: String,
@@ -161,7 +166,7 @@ impl Lowerer<'_> {
         }
         self.closes(&flow.cols);
         flow.cols.open.clear();
-        flow.cols.made.retain(|n| names.contains(n));
+        flow.cols.made.keep(&Names::of_all(&names));
         // An element of an array that is one column becomes a column. The
         // array has no field of its own name.
         let set: Vec<(String, Term)> = names
@@ -173,7 +178,7 @@ impl Lowerer<'_> {
             .into_iter()
             .filter(|n| !flow.cols.lists.contains(n) && !flow.cols.in_list(n))
             .collect();
-        flow.cols.lists.clear();
+        flow.cols.lists = Names::new();
         for (name, _) in &set {
             flow.cols.set(name, false);
         }

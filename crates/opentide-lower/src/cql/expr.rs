@@ -34,7 +34,7 @@ impl Lowerer<'_> {
                 .with("to", "int")
                 .with("unit", "1ms")
         };
-        if let Some(element) = cols.elements.get(name) {
+        if let Some(element) = cols.element(name) {
             return (self.at(Term::element(element), at), false);
         }
         let made = cols.made.contains(name);
