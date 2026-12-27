@@ -21,21 +21,6 @@ from terms import Scope, constant, made, predicate, term
 from values import FIELDS, KEYS, TIMES, Gen, clock, references
 
 OWN = {"$time": "time", "$arrived": "time", "$id": "str", "$source": "str"}
-# The nodes after which a row may have no `$time`.
-MAY_LOSE_TIME = (
-    "join",
-    "union",
-    "values",
-    "fill",
-    "group",
-    "ref",
-    "box",
-    "sequence",
-    "path",
-    "apply",
-)
-
-
 @dataclass
 class Table:
     """What the rows of a plan hold, and which columns tell them apart."""
@@ -294,8 +279,7 @@ class Plans:
                 wanted = "int"
             agg["of"] = term(g, scope, wanted, g.pick([0, 0, 0, 1]))
             gives = gives if gives != "any" else wanted
-            # Of `first` and `last` the reference does not read `elements` (the engine does).
-            if kind not in ("first", "last") and g.chance(0.15):
+            if g.chance(0.15):
                 agg["elements"] = "each"
         if kind in ("sum", "avg", "min", "max") and g.chance(0.2):
             agg["empty"] = g.pick(["missing", 0, -1, 1.5, "none", True])
@@ -584,17 +568,6 @@ class Plans:
         }
         if g.chance(0.5):
             out["max_gap"] = g.limit(g.pick(lengths), lengths[1])
-            # The reference takes no distance from the row before once a
-            # session's first row has no time, though that is only for
-            # `max_span`: where a time may be missing, it is made never to be.
-            if not timed or any(f'"node": "{n}"' in json.dumps(node) for n in MAY_LOSE_TIME):
-                if timed:
-                    zero = {"const": "2026-01-01T00:00:00Z", "type": "time"}
-                elif kind in ("time", "dur"):
-                    zero = {"const": "0s", "type": "duration"}
-                else:
-                    zero = {"const": 0}
-                out["time"] = {"call": "coalesce", "args": [time, zero]}
         if g.chance(0.3):
             out["max_span"] = g.limit(g.pick(lengths), lengths[2])
         if g.chance(0.25):

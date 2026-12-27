@@ -390,6 +390,25 @@ pub open spec fn each_two(of: Seq<(String, String)>) -> formal::Json {
     formal::Json::List(of.map_values(|n: (String, String)| two(n)))
 }
 
+/// Pairs of names are read as they are.
+pub proof fn lemma_two_names(of: Seq<(String, String)>)
+    ensures
+        form::two_names(each_two(of)) matches Some(read) ==> read == of.map_values(
+            |n: (String, String)| (n.0@, n.1@),
+        ),
+{
+    let written = each_two(of)->List_0;
+    if let Some(read) = form::two_names(each_two(of)) {
+        assert forall|i: int| 0 <= i < of.len() implies #[trigger] read[i] == (
+            of[i].0@,
+            of[i].1@,
+        ) by {
+            assert(written[i] == two(of[i]));
+        }
+        assert(read =~= of.map_values(|n: (String, String)| (n.0@, n.1@)));
+    }
+}
+
 /// Names by name.
 pub open spec fn by_name(of: Seq<(String, String)>) -> formal::Json {
     formal::Json::Object(of.map_values(|n: (String, String)| (n.0@, formal::Json::Str(n.1@))))

@@ -25,8 +25,9 @@ pub(super) enum After {
     /// All columns but these.
     Unselect(Vec<String>),
     /// The rows sent to a table, which gets these columns beside theirs. The
-    /// rows after it do not have them.
-    Write(String, Vec<(String, Term)>),
+    /// rows after it do not have them. The last are the columns of that name
+    /// that a join with the table made, which they still have.
+    Write(String, Vec<(String, Term)>, Vec<String>),
     /// A statement of `export` that is no write.
     Export(Boxed),
     /// An option that no page has.
@@ -46,11 +47,22 @@ impl After {
                 plan.project(set, names)
             }
             Self::Unselect(names) => plan.without(names),
-            Self::Write(table, set) if set.is_empty() => plan.write(&table),
-            Self::Write(table, set) => {
-                let names = set.iter().map(|(name, _)| name.clone()).collect();
+            Self::Write(table, set, _) if set.is_empty() => plan.write(&table),
+            Self::Write(table, mut set, joined) => {
+                let field = |name: &str| Term::field(name, None).at(at, &[]);
+                let aside = |name: &str| format!("$joined.{name}");
+                let mut names: Vec<String> = set.iter().map(|(name, _)| name.clone()).collect();
+                names.retain(|name| !joined.contains(name));
+                names.extend(joined.iter().map(|name| aside(name)));
+                set.extend(joined.iter().map(|name| (aside(name), field(name))));
                 let plan = plan.map(set).at(at, &[]).write(&table).at(at, &[]);
-                plan.without(names)
+                if joined.is_empty() {
+                    return plan.without(names).at(at, &[]);
+                }
+                let back = joined
+                    .iter()
+                    .map(|name| (name.clone(), field(&aside(name))));
+                plan.map(back.collect()).at(at, &[]).without(names)
             }
             Self::Export(of) => Plan::boxed(of, vec![plan], BoxRows::Each).sets(Vec::new()),
             Self::Option(of) => Plan::boxed(of, vec![plan], BoxRows::Any),
@@ -127,6 +139,9 @@ impl Lowering<'_, '_> {
             let once = After::Keep(1, Keys::by(per, MissingKey::Same), order);
             steps.insert(deduplicated, (once, place));
         }
+        if ctx == Ctx::Above {
+            self.keep_joined(&mut steps);
+        }
         steps
     }
 
@@ -159,6 +174,24 @@ impl Lowering<'_, '_> {
             per.push(self.value(part, ctx, 0));
         }
         per
+    }
+
+    /// Says of each write which of its columns a join has made: after all that
+    /// the query reads is read.
+    // unproved(pending #5246)
+    fn keep_joined(&self, steps: &mut [(After, ByteSpan)]) {
+        let made: BTreeSet<String> = (self.inputs.iter().enumerate())
+            .flat_map(|(input, one)| {
+                let columns = one.columns().into_iter();
+                columns.map(move |name| self.carried(input, &name))
+            })
+            .collect();
+        for (step, _) in steps {
+            if let After::Write(_, set, joined) = step {
+                let names = set.iter().map(|(name, _)| name);
+                joined.extend(names.filter(|name| made.contains(*name)).cloned());
+            }
+        }
     }
 
     /// `select` and `unselect`.
@@ -412,7 +445,7 @@ impl Lowering<'_, '_> {
                 (format!("%{table}.{name}"), self.value(value, ctx, 0))
             })
             .collect();
-        After::Write(table.clone(), set)
+        After::Write(table.clone(), set, Vec::new())
     }
 }
 
