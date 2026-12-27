@@ -24,6 +24,7 @@ mod query;
 mod setup;
 mod shape;
 mod tail;
+mod variables;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::LazyLock;
@@ -74,13 +75,18 @@ pub(super) enum Ctx {
 /// A placeholder variable of `events`.
 #[derive(Debug, Clone, Default)]
 pub(super) struct Placeholder {
-    /// The inputs that bind it, in the order the query does.
+    /// The inputs that have it, in the order the query gives it to them, but
+    /// those that may have no event last.
     inputs: Vec<usize>,
-    /// Whether a function made it, so that its zero value is not dropped.
+    /// The condition that gave it to each of them.
+    by: BTreeMap<usize, usize>,
+    /// Whether a function makes it, so that its zero value is not dropped.
     made: bool,
-    /// The zero value of what binds it, where a test can name it.
+    /// The zero value of the field that it or an equal variable is, where a test
+    /// can name it.
     zero: Option<fields::Zero>,
-    /// Its type, once something binds it.
+    /// Its type. Of several, the first of [`Typed`]: the order of the lines has
+    /// no meaning.
     typed: Option<Typed>,
 }
 

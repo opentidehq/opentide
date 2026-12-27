@@ -3,6 +3,7 @@
 //!
 //! Only ghost code: a normal build has none of it.
 use opentide_semantics::env::Env;
+use opentide_semantics::function::{different, present};
 use opentide_semantics::module as means;
 use opentide_semantics::records::{lemma_texts, lemma_texts_go_on};
 use opentide_semantics::value::{
@@ -13,7 +14,8 @@ use opentide_sigma::rule::{Correlation, Word};
 use vstd::prelude::*;
 
 use super::super::super::correlated::{
-    Hit, Rules, alike, as_a_number, between, choice, fields_of, numbers, percent, value_below,
+    Hit, Rules, alike, as_a_number, as_counted, as_key, between, choice, element, elements,
+    fields_of, numbers, percent, under, value_below,
 };
 use super::super::says::seen;
 use super::can_count;
@@ -650,11 +652,74 @@ pub proof fn lemma_as_a_number(e: Env, v: Value)
 {
 }
 
-/// A value as it is compared is a text, or none.
-pub proof fn lemma_alike_text(e: Env, v: Value)
+/// The different ones of some values are among them.
+proof fn lemma_different_among(items: Seq<Value>, k: int)
+    requires
+        0 <= k < different(items).len(),
     ensures
-        alike(e, v) is Str || alike(e, v) is Missing,
+        items.contains(different(items)[k]),
+    decreases items.len(),
 {
+    if items.len() > 0 {
+        let less = items.drop_last();
+        let before = different(less);
+        if k < before.len() {
+            lemma_different_among(less, k);
+            let i = choose|i: int| 0 <= i < less.len() && less[i] == before[k];
+            assert(items[i] == before[k]);
+        } else {
+            assert(items[items.len() - 1] == items.last());
+        }
+    }
+}
+
+/// A key or a counted value is a text, or none.
+pub proof fn lemma_element_text(e: Env, v: Value, k: int)
+    ensures
+        element(elements(e, v), k) is Str || element(elements(e, v), k) is Missing,
+        one(element(elements(e, v), k)) == element(elements(e, v), k),
+{
+    let all = elements(e, v);
+    if 0 <= k < all.len() {
+        let there = |x: Value| !(x is Missing);
+        if let Value::List(items) = one(v) {
+            let texts = items.map_values(|x: Value| alike(e, x));
+            lemma_different_among(present(texts), k);
+            let x = all[k];
+            assert(present(texts).contains(x));
+            texts.lemma_filter_contains_rev(there, x);
+            let i = choose|i: int| 0 <= i < texts.len() && texts[i] == x;
+            assert(texts[i] == alike(e, items[i]));
+        } else {
+            let texts = seq![alike(e, v)];
+            assert(present(texts).contains(all[k]));
+            texts.lemma_filter_contains_rev(there, all[k]);
+        }
+    }
+}
+
+/// So is what a hit has as a key.
+pub proof fn lemma_key_text(e: Env, rules: Rules, of: Correlation, name: Word, hit: Hit)
+    ensures
+        as_key(e, rules, of, name, hit) is Str || as_key(e, rules, of, name, hit) is Missing,
+        one(as_key(e, rules, of, name, hit)) == as_key(e, rules, of, name, hit),
+{
+    lemma_element_text(e, under(rules, of, name, hit), (hit.key)(name.text@));
+}
+
+/// And as a value that is counted.
+pub proof fn lemma_counted_text(e: Env, rules: Rules, of: Correlation, name: Word, hit: Hit)
+    ensures
+        as_counted(e, rules, of, name, hit) is Str || as_counted(
+            e,
+            rules,
+            of,
+            name,
+            hit,
+        ) is Missing,
+        one(as_counted(e, rules, of, name, hit)) == as_counted(e, rules, of, name, hit),
+{
+    lemma_element_text(e, under(rules, of, name, hit), (hit.counted)(name.text@));
 }
 
 } // verus!

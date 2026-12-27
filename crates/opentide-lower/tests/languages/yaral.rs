@@ -433,6 +433,30 @@ fn a_search_gives_an_event_once_between_dedup_and_limit() {
     assert!(nodes.iter().all(|o| o["node"] != "keep"), "{module}");
 }
 
+/// A condition on a variable that several events have is said of one of them,
+/// and a variable made of an outcome, which is of no event, is still defined.
+#[test]
+fn a_condition_on_a_shared_variable_is_said_once() {
+    let rule = |line: &str| {
+        module_of(&format!(
+            "rule r {{\n events:\n $x = $a.principal.hostname\n $x = $b.principal.hostname\n {line}\n \
+             match:\n $x by 5m\n outcome:\n $o = \"q\"\n condition:\n $a and $b\n}}"
+        ))
+    };
+    let module = rule("$x != \"h\"");
+    let nodes = having(&module, "node");
+    let said = nodes
+        .iter()
+        .filter(|o| o["node"] == "filter" && o["where"]["values"][0]["const"] == "h");
+    assert_eq!(said.count(), 1, "{module}");
+    let module = rule("$y = strings.concat($o, $b.target.hostname)\n $y != \"k\"");
+    let unread = having(&module, "box");
+    assert!(
+        !unread.is_empty() && unread.iter().all(|o| o["args"][0]["const"] == "$o"),
+        "{module}"
+    );
+}
+
 /// `unselect` leaves out the column of the event that it names, not that of
 /// another one.
 #[test]
