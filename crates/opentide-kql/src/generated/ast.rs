@@ -2660,7 +2660,7 @@ impl ScalarSource {
     }
 }
 
-/// `TablePattern = pieces:('ident' | 'number' | 'timespan' | '*')*`
+/// `TablePattern = pieces:('ident' | 'number' | '*')*`
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct TablePattern {
     syntax: SyntaxNode,
@@ -2684,17 +2684,12 @@ impl TablePattern {
         probe.tokens(
             "pieces",
             self.pieces(),
-            &[
-                T![ident] as u16,
-                T![number] as u16,
-                T![timespan] as u16,
-                T![*] as u16,
-            ],
+            &[T![ident] as u16, T![number] as u16, T![*] as u16],
         );
     }
     /// The token children, in order.
     pub fn pieces(&self) -> Vec<SyntaxToken> {
-        support::tokens_in(&self.syntax, &[T![ident], T![number], T![timespan], T![*]])
+        support::tokens_in(&self.syntax, &[T![ident], T![number], T![*]])
     }
 }
 
@@ -6727,7 +6722,7 @@ impl NameRef {
     }
 }
 
-/// `ColumnPattern = pieces:('ident' | 'number' | 'timespan' | '*')*`
+/// `ColumnPattern = pieces:('ident' | 'number' | '*')*`
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct ColumnPattern {
     syntax: SyntaxNode,
@@ -6751,17 +6746,12 @@ impl ColumnPattern {
         probe.tokens(
             "pieces",
             self.pieces(),
-            &[
-                T![ident] as u16,
-                T![number] as u16,
-                T![timespan] as u16,
-                T![*] as u16,
-            ],
+            &[T![ident] as u16, T![number] as u16, T![*] as u16],
         );
     }
     /// The token children, in order.
     pub fn pieces(&self) -> Vec<SyntaxToken> {
-        support::tokens_in(&self.syntax, &[T![ident], T![number], T![timespan], T![*]])
+        support::tokens_in(&self.syntax, &[T![ident], T![number], T![*]])
     }
 }
 
@@ -12700,11 +12690,10 @@ pub static RULES: &[NodeRule] = &[
     NodeRule {
         kind: SyntaxKind::TABLE_PATTERN as u16,
         name: "TablePattern",
-        text: "pieces:('ident' | 'number' | 'timespan' | '*')*",
+        text: "pieces:('ident' | 'number' | '*')*",
         rule: Rule::Rep(&Rule::Alt(&[
             Rule::Kind(T![ident] as u16),
             Rule::Kind(T![number] as u16),
-            Rule::Kind(T![timespan] as u16),
             Rule::Kind(T![*] as u16),
         ])),
     },
@@ -14801,11 +14790,10 @@ pub static RULES: &[NodeRule] = &[
     NodeRule {
         kind: SyntaxKind::COLUMN_PATTERN as u16,
         name: "ColumnPattern",
-        text: "pieces:('ident' | 'number' | 'timespan' | '*')*",
+        text: "pieces:('ident' | 'number' | '*')*",
         rule: Rule::Rep(&Rule::Alt(&[
             Rule::Kind(T![ident] as u16),
             Rule::Kind(T![number] as u16),
-            Rule::Kind(T![timespan] as u16),
             Rule::Kind(T![*] as u16),
         ])),
     },

@@ -9479,5 +9479,148 @@
    }
   },
   "quiet": true
+ },
+ {
+  "name": "select in a stage reads no other event",
+  "query": "stage s {\n  $e.principal.hostname = \"h\"\n  match:\n    $e.principal.port\n  outcome:\n    $n = count($e.metadata.id)\n  select:\n    $f.principal.port\n}\n$s.n > 0\nselect:\n  $s.n",
+  "covers": [
+   "section::select",
+   "section::stage"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/investigation/select-unselect",
+  "events": [
+   {
+    "fields": {
+     "principal.hostname": "h",
+     "principal.port": 1,
+     "metadata.id": "1"
+    }
+   },
+   {
+    "fields": {
+     "principal.hostname": "h",
+     "principal.port": 2,
+     "metadata.id": "2"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "n": 1
+   },
+   {
+    "n": 1
+   }
+  ],
+  "quiet": true
+ },
+ {
+  "name": "unselect in a stage reads no other event",
+  "query": "stage s {\n  $e.principal.hostname = \"h\"\n  match:\n    $e.principal.port\n  outcome:\n    $n = count($e.metadata.id)\n  unselect:\n    $f.principal.port\n}\n$s.n > 0\nselect:\n  $s.n",
+  "covers": [
+   "section::unselect",
+   "section::stage"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/investigation/select-unselect",
+  "events": [
+   {
+    "fields": {
+     "principal.hostname": "h",
+     "principal.port": 1,
+     "metadata.id": "1"
+    }
+   },
+   {
+    "fields": {
+     "principal.hostname": "h",
+     "principal.port": 2,
+     "metadata.id": "2"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "n": 1
+   },
+   {
+    "n": 1
+   }
+  ],
+  "quiet": true
+ },
+ {
+  "name": "select of table columns named as a repeated field of an event",
+  "query": "$e.principal.hostname = %t.a\n$e.principal.hostname = %u.a\nselect:\n  %t.intermediary, %u.intermediary",
+  "covers": [
+   "section::select"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/investigation/data-tables",
+  "events": [
+   {
+    "fields": {
+     "principal.hostname": "h"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "%t.intermediary": "x",
+    "%u.intermediary": "y"
+   }
+  ],
+  "environment": {
+   "references": {
+    "t": [
+     {
+      "a": "h",
+      "intermediary": "x"
+     }
+    ],
+    "u": [
+     {
+      "a": "h",
+      "intermediary": "y"
+     }
+    ]
+   }
+  },
+  "quiet": true
+ },
+ {
+  "name": "unselect reads no other event",
+  "query": "$e.principal.hostname = \"h\"\nunselect:\n  $f.principal.port",
+  "covers": [
+   "section::unselect"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/investigation/select-unselect",
+  "events": [
+   {
+    "fields": {
+     "principal.hostname": "h",
+     "principal.port": 1
+    }
+   },
+   {
+    "fields": {
+     "principal.hostname": "h",
+     "principal.port": 2
+    }
+   }
+  ],
+  "rows": [
+   {
+    "principal.hostname": "h",
+    "principal.port": 1
+   },
+   {
+    "principal.hostname": "h",
+    "principal.port": 2
+   }
+  ],
+  "quiet": true
  }
 ]
