@@ -162,8 +162,9 @@ impl Lowering<'_, '_> {
                 (Some((input, path)), _) if ctx == Ctx::Above => {
                     fields.insert((input, fields::written(&path.steps)));
                 }
-                // A field that no group has is no column of theirs.
-                (_, Kind::Field(path)) if ctx == Ctx::Grouped => {
+                // A field that no group has is no column of theirs, and one of an
+                // event that nothing reads is none at all.
+                (_, Kind::Field(path)) => {
                     names.extend(self.grouped_by(path).map(str::to_owned));
                 }
                 _ => names.push(self.column_name(e)),
@@ -300,8 +301,9 @@ impl Lowering<'_, '_> {
     fn container(&mut self, e: &Part) -> Option<(usize, fields::Path)> {
         let (input, path) = self.locate(e)?;
         let source = &self.inputs.get(input)?.source;
-        // A stage's column is no list, whatever an event has by that name.
-        if matches!(source, Source::Stage(_)) {
+        // A column of a stage or a table is no list, whatever an event has by
+        // that name.
+        if matches!(source, Source::Stage(_) | Source::Table(_)) {
             return None;
         }
         let names: Vec<Raw> = path

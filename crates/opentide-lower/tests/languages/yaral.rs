@@ -1248,6 +1248,9 @@ fn select_reads_an_entity_and_a_detection() {
     let graph = having(&module, "columns");
     let columns = graph[0]["columns"].as_array().unwrap();
     assert!(columns.iter().any(|c| c == "entity.ip"), "{module}");
+    // Also where nothing else says that it is the graph that is searched.
+    let module = module_of("select:\n graph.entity.ip\n");
+    assert_eq!(having(&module, "name")[0]["name"], "graph", "{module}");
     // A detection's `detection` is repeated, and an event has none.
     let module = module_of("detection.id = \"d\"\nselect:\n detection.detection.rule_name\n");
     assert_eq!(reads_of(&module, "$whole.detection.rule_name"), 1);
@@ -1307,6 +1310,19 @@ fn a_bare_field_beside_one_of_a_variable_keeps_its_name() {
     let by = group["keys"].as_array().unwrap();
     let names: Vec<&str> = by.iter().filter_map(|b| b[0].as_str()).collect();
     assert_eq!(names, [of, "g.metadata.product_name"], "{module}");
+}
+
+/// An outcome variable is a column of the groups, which `unselect` leaves out.
+#[test]
+fn unselect_leaves_out_an_outcome_variable() {
+    let module = module_of(
+        "target.port = 1\nmatch: principal.port\noutcome: $n = count(metadata.id)\nunselect: $n",
+    );
+    assert_eq!(
+        module["plans"]["main"]["drop"],
+        serde_json::json!(["n"]),
+        "{module}"
+    );
 }
 
 /// Each column is left out once, however many keys of its map are named.
