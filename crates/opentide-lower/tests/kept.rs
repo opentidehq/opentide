@@ -117,6 +117,44 @@ fn what_a_call_or_a_stage_does_not_read_is_in_its_box() {
     }
 }
 
+/// A YARA-L part that a module would say wrongly is a box with its text.
+#[test]
+fn what_yaral_would_say_wrongly_is_in_its_box() {
+    let queries = [
+        // An aggregate reads an `any` over the rows of its group, where no
+        // element of the test around it stands.
+        (
+            r#"rule r { events: $e.principal.hostname = $h $x = $e.b $f.a = $h match: $h over 5m outcome: $o = (count_distinct((math.abs(strings.to_lower(any $e.principal.ip)) and not $e.d = 1)) = true) condition: $e and #f >= 0 }"#,
+            vec![r#""box":"yaral""#, "any $e.principal.ip"],
+        ),
+        // The `any` is of the test in the `if`: around the whole test it would
+        // ask for an element that is not `a`, where the query asks for none
+        // that is.
+        (
+            r#"rule r { events: $e.principal.hostname = $h match: $h over 5m outcome: $o = (if(any $e.principal.ip = "a", 1, 0) = 0) condition: $e }"#,
+            vec![r#""box":"yaral""#, "any $e.principal.ip"],
+        ),
+        (
+            r#"rule r { events: (any $e.principal.ip = "a") = false condition: $e }"#,
+            vec![r#""box":"yaral""#, "any $e.principal.ip"],
+        ),
+        // No page has `ms` for a window: it is not minutes.
+        (
+            "$h = principal.hostname match: $h by 1 ms",
+            vec![r#""box":"yaral.window""#, "by 1 ms"],
+        ),
+    ];
+    for (query, says) in queries {
+        let lowered = lower("yaral", query);
+        assert_eq!(lowered.gave_up, None, "{query}");
+        assert!(lowered.mended.is_empty(), "{query}: {:?}", lowered.mended);
+        let module = lowered.module.write();
+        for part in says {
+            assert!(module.contains(part), "{query}: no {part} in {module}");
+        }
+    }
+}
+
 /// KQL finds a column without a name itself: nothing is mended, only that stage
 /// is a box, and what `k` is stays in it.
 #[test]
@@ -529,5 +567,37 @@ fn a_cql_value_with_a_name_for_a_column_is_a_box() {
         let module = lower("cql", query).module.write();
         assert!(!module.contains(r#""box""#), "{query}: {module}");
         assert!(module.contains(r#"["zzq","#), "{query}: {module}");
+    }
+}
+
+/// CQL is read to a depth. What is deeper is in a box, and the parts around it
+/// are lowered: a column that is set never loses its name to it.
+#[test]
+fn a_deep_cql_query_is_lowered_as_drafted() {
+    let nested = |s: &str| format!("{}{s}{}", "(".repeat(7), ")".repeat(7));
+    let mut stages = "{count() | y := 1}".to_owned();
+    for _ in 0..6 {
+        let function = nested(&stages);
+        stages = format!("{{count() | groupBy(_count, function={function})}}");
+    }
+    let query = format!("groupBy(x, function={})", nested(&stages));
+    let lowered = lower("cql", &query);
+    assert!(lowered.as_drafted, "{:?}", lowered.mended);
+    assert!(!lowered.module.write().contains("\"box\""));
+
+    for depth in [30, 31, 32, 33] {
+        let query = |inner: &str| {
+            (0..depth).fold(inner.to_owned(), |inner, _| {
+                format!("groupBy(x, function={{count() | {inner}}})")
+            })
+        };
+        for inner in [
+            "y := 1",
+            "case { a=1 | y := 1 ; * }",
+            "a match { * => y := 1 }",
+        ] {
+            let lowered = lower("cql", &query(inner));
+            assert!(lowered.as_drafted, "{depth} {inner}: {:?}", lowered.mended);
+        }
     }
 }

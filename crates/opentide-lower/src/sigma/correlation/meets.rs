@@ -7,7 +7,9 @@ use opentide_sigma::rule::{Scalar, Threshold};
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
-use super::super::correlated::{choice, compares, is_compared, meets_all, wants_all};
+use super::super::correlated::{
+    asks_in_order, choice, compares, is_compared, meets_all, takes_all, wants_all,
+};
 use super::super::field::constant;
 #[cfg(verus_keep_ghost)]
 use super::super::meaning::{as_given, number_of};
@@ -389,17 +391,39 @@ fn meets_each(condition: &Threshold, count: usize) -> bool {
     true
 }
 
+/// Whether a condition holds when every rule matched.
+#[verus_spec(r =>
+    ensures
+        r == takes_all(*condition, rules as int),
+)]
+fn also_all(condition: &Threshold, rules: usize) -> bool {
+    if condition.compare.is_empty() {
+        return false;
+    }
+    proof! { lemma_count_meets(*condition, rules as int); }
+    meets_each(condition, rules)
+}
+
+/// Whether the condition of a `temporal_ordered` asks for every rule, one after the other.
+#[verus_spec(r =>
+    ensures
+        r == asks_in_order(*condition, rules as int),
+)]
+pub(super) fn in_order(condition: &Threshold, rules: usize) -> bool {
+    if !also_all(condition, rules) {
+        return false;
+    }
+    proof! { lemma_count_meets(*condition, 1); }
+    rules <= 1 || !meets_each(condition, 1)
+}
+
 /// Whether a condition holds when every rule matched, and at no smaller number.
 #[verus_spec(r =>
     ensures
         r == wants_all(*condition, rules as int),
 )]
 pub(super) fn only_all(condition: &Threshold, rules: usize) -> bool {
-    if condition.compare.is_empty() {
-        return false;
-    }
-    proof! { lemma_count_meets(*condition, rules as int); }
-    if !meets_each(condition, rules) {
+    if !also_all(condition, rules) {
         return false;
     }
     let mut count = 1;
@@ -516,6 +540,30 @@ mod tests {
         assert!(!all(&[("near", Scalar::Int(3))]));
         assert!(!all(&[("gte", Scalar::Null)]));
         assert!(!all(&[]));
+    }
+
+    #[test]
+    fn also_all_is_true_for_all_the_rules_whatever_fewer_do() {
+        let all = |compare: &[(&str, Scalar)]| also_all(&condition(compare), 3);
+        assert!(all(&[("gte", Scalar::Int(3))]));
+        assert!(all(&[("gte", Scalar::Int(2))]));
+        assert!(all(&[("lte", Scalar::Int(3))]));
+        assert!(!all(&[("gt", Scalar::Int(3))]));
+        assert!(!all(&[("gte", Scalar::Int(2)), ("lt", Scalar::Int(3))]));
+        assert!(!all(&[("near", Scalar::Int(3))]));
+        assert!(!all(&[]));
+    }
+
+    #[test]
+    fn an_order_is_asked_for_where_one_rule_is_not_enough() {
+        let asks = |compare: &[(&str, Scalar)], rules| in_order(&condition(compare), rules);
+        assert!(asks(&[("gte", Scalar::Int(2))], 3));
+        assert!(asks(&[("gt", Scalar::Int(1))], 3));
+        assert!(!asks(&[("gte", Scalar::Int(1))], 2));
+        assert!(!asks(&[("lte", Scalar::Int(3))], 3));
+        assert!(!asks(&[("eq", Scalar::Int(2))], 3));
+        assert!(asks(&[("gte", Scalar::Int(1))], 1));
+        assert!(!asks(&[], 1));
     }
 
     /// Beyond the greatest `i64` a number of rules still stands to a double exactly.

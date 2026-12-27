@@ -9,10 +9,16 @@ use crate::common;
 /// The module of a query, which is just what the lowering drafted: the proof is of
 /// that.
 fn lower(query: &str) -> Result<Lowered, Refused> {
+    let lowered = drafted(query)?;
+    assert!(lowered.unread.is_empty(), "{query}: {:?}", lowered.unread);
+    Ok(lowered)
+}
+
+/// The same, which may have a regular expression that a module does not read.
+fn drafted(query: &str) -> Result<Lowered, Refused> {
     let lowered = s1ql::lower(query)?;
     assert!(lowered.as_drafted, "{query}: {:?}", lowered.gave_up);
     assert!(lowered.mended.is_empty(), "{query}: {:?}", lowered.mended);
-    assert!(lowered.unread.is_empty(), "{query}: {:?}", lowered.unread);
     Ok(lowered)
 }
 
@@ -41,7 +47,13 @@ fn census() {
 
 #[test]
 fn cases() {
-    common::cases(profile().unwrap(), |case| lower(&case.query));
+    common::cases(profile().unwrap(), |case| {
+        if case.fails.is_empty() {
+            lower(&case.query)
+        } else {
+            drafted(&case.query)
+        }
+    });
 }
 
 #[test]

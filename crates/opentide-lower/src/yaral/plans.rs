@@ -15,7 +15,7 @@ use super::query::{
     Blocks, Conditions, Events, Outcomes, Rest, Window, WindowKind, assignment, bare_variable,
 };
 use super::shape::{INPUTS, TALL, filtered, height, mapped, stages, too_tall};
-use super::tail::{column_name, is_true};
+use super::tail::is_true;
 use super::{Ctx, Lowering, Placeholder};
 use crate::form::{
     Aggregate, Argument, Boxed, Choice, Constant, Duration, From, Keys, Limit, Op, Order, Plan,
@@ -357,13 +357,34 @@ impl Lowering<'_, '_> {
         plan.project(set, Vec::new()).at(at, &[])
     }
 
-    /// The inputs joined, in order.
+    /// The conditions on several inputs, each in the join that has the last of
+    /// those it reads: for each input of `order`, those of the join that adds it.
+    // unproved(pending #5246)
+    fn wheres(&mut self, events: &Events, order: &[usize]) -> Vec<Vec<Predicate>> {
+        let mut out = Vec::new();
+        for (n, &input) in order.iter().enumerate() {
+            let there = order.get(..=n).unwrap_or_default();
+            let mut wheres = Vec::new();
+            for conjunct in &events.wheres {
+                let reads = &conjunct.reads;
+                if reads.contains(&input) && reads.iter().all(|i| there.contains(i)) {
+                    wheres.push(self.truth(conjunct.part, Ctx::Where { right: input }, 0));
+                }
+            }
+            out.push(wheres);
+        }
+        out
+    }
+
+    /// The inputs joined, in order, each with the conditions of its join. An
+    /// input's columns are those that something read before this.
     // unproved(pending #5246)
     pub(super) fn joined(
         &mut self,
         events: &Events,
         window: Option<&Window>,
         order: &[usize],
+        wheres: Vec<Vec<Predicate>>,
     ) -> Plan {
         let at = self
             .session
@@ -374,9 +395,8 @@ impl Lowering<'_, '_> {
             plans.push(Some(self.projected(input, plan, events, at)));
         }
         let mut taken: Vec<usize> = Vec::new();
-        let mut done_where = vec![false; events.wheres.len()];
         let mut result: Option<Plan> = None;
-        for &input in order {
+        for (&input, mut wheres) in order.iter().zip(wheres) {
             let Some(plan) = plans.get_mut(input).and_then(Option::take) else {
                 continue;
             };
@@ -386,7 +406,7 @@ impl Lowering<'_, '_> {
                 continue;
             };
             let mut keys = self.placeholder_keys(input, &taken, at);
-            keys.extend(self.pair_keys(events, input, &taken));
+            keys.extend(Self::pair_keys(events, input, &taken));
             if let Some(window) = window
                 && matches!(window.kind, WindowKind::Tumbling | WindowKind::Hop)
                 && let (Some(&first), true) = (
@@ -397,19 +417,6 @@ impl Lowering<'_, '_> {
                 let l = self.named(first, "$ws", Ctx::Above).at(at, &[]);
                 let r = self.named(input, "$ws", Ctx::Above).at(at, &[]);
                 keys.push((l, r));
-            }
-            let mut wheres: Vec<Predicate> = Vec::new();
-            for (n, conjunct) in events.wheres.iter().enumerate() {
-                if !done_where[n]
-                    && conjunct
-                        .reads
-                        .iter()
-                        .all(|i| taken.contains(i) || *i == input)
-                {
-                    let made = self.truth(conjunct.part, Ctx::Where { right: input }, 0);
-                    wheres.push(made);
-                    done_where[n] = true;
-                }
             }
             if let Some(window) = window
                 && let WindowKind::After(pivot) | WindowKind::Before(pivot) = window.kind
@@ -464,21 +471,18 @@ impl Lowering<'_, '_> {
     }
 
     /// The equalities between `input` and what is already joined.
-    fn pair_keys(&self, events: &Events, input: usize, taken: &[usize]) -> Vec<(Term, Term)> {
+    fn pair_keys(events: &Events, input: usize, taken: &[usize]) -> Vec<(Term, Term)> {
         let mut keys = Vec::new();
         for pair in &events.pairs {
             let (a, b) = (pair.left, pair.right);
-            let (l, r, from) = if b == input && taken.contains(&a) {
-                (&pair.terms.0, &pair.terms.1, a)
+            let (l, r) = if b == input && taken.contains(&a) {
+                (&pair.terms.0, &pair.terms.1)
             } else if a == input && taken.contains(&b) {
-                (&pair.terms.1, &pair.terms.0, b)
+                (&pair.terms.1, &pair.terms.0)
             } else {
                 continue;
             };
-            keys.push((
-                self.renamed_for_join(from, l.again()),
-                self.renamed_for_join(input, r.again()),
-            ));
+            keys.push((l.again(), r.again()));
         }
         keys
     }
@@ -532,19 +536,6 @@ impl Lowering<'_, '_> {
         match &input.source {
             Source::Stage(name) => self.stages.get(name)?.window,
             _ => None,
-        }
-    }
-
-    /// A key read over an input's own columns, under the variable's name.
-    pub(super) fn renamed_for_join(&self, input: usize, term: Term) -> Term {
-        let name = crate::form::under(term.draft(), "field").and_then(|f| match &f.kind {
-            opentide_mir::Kind::Str(name) => Some(name.clone()),
-            _ => None,
-        });
-        let at = crate::form::under(term.draft(), "at").and_then(places);
-        match (name, at) {
-            (Some(name), Some(at)) => self.named(input, &name, Ctx::Above).at(at, &[]),
-            _ => term,
         }
     }
 
@@ -631,7 +622,13 @@ impl Lowering<'_, '_> {
 
     /// The box a whole query is, where a part of it says what nothing here has.
     // unproved(pending #5246)
-    fn refused(&self, parts: &Query, events: &Events, window: Option<&Window>) -> Option<Plan> {
+    fn refused(
+        &mut self,
+        parts: &Query,
+        events: &Events,
+        window: Option<&Window>,
+        grouped: bool,
+    ) -> Option<Plan> {
         let pivot = match window.map(|w| &w.kind) {
             Some(WindowKind::After(p) | WindowKind::Before(p)) => Some(*p),
             _ => None,
@@ -657,14 +654,23 @@ impl Lowering<'_, '_> {
             ("yaral.bare_field", "fields with and without a variable")
         } else if parts.matched.len() > 1 {
             ("yaral.match", "several `match` sections")
-        } else if parts
-            .select
-            .iter()
-            .any(|section| twice(section.of.iter().map(|e| column_name(self.session, e))))
-        {
+        } else if parts.select.len() + parts.unselect.len() > 1 {
+            ("yaral.select", "several `select` or `unselect` sections")
+        } else if (parts.select.iter()).any(|section| self.selects_twice(&section.of, grouped)) {
             ("yaral.select", "a column selected twice")
         } else if twice(parts.outcome.iter().filter_map(assigned)) {
             ("yaral.outcome", "an outcome variable assigned twice")
+        } else if parts
+            .outcome
+            .iter()
+            .filter_map(assigned)
+            .any(|name| self.keys.contains(&name) || window.is_some() && is_bound(&name))
+        {
+            // The result would have two columns of one name.
+            (
+                "yaral.outcome",
+                "an outcome variable named as another column",
+            )
         } else {
             return None;
         };
@@ -697,18 +703,22 @@ impl Lowering<'_, '_> {
     ) -> Plan {
         let at = self.session.place(parts.at);
         let window = rest.window.clone();
-        if let Some(whole) = self.refused(parts, &events, window.as_ref()) {
+        if let Some(whole) = self.refused(parts, &events, window.as_ref(), grouped) {
             return whole.at(at, &[]);
         }
         if self.inputs.len() > INPUTS {
             return too_tall(at);
         }
         self.zero_filters(parts, &mut events);
+        // All that the query reads is read before the plan of an input is made,
+        // which has the columns that were read and no other.
+        let order = self.join_order(&events, window.as_ref());
+        let wheres = self.wheres(&events, &order);
+        let tail = self.tail(parts, grouped);
         let mut plan = if self.inputs.len() == 1 {
             self.input_plan(0, &events, window.as_ref())
         } else {
-            let order = self.join_order(&events, window.as_ref());
-            self.joined(&events, window.as_ref(), &order)
+            self.joined(&events, window.as_ref(), &order, wheres)
         };
         let (counted, mut counts): (Vec<String>, Vec<Aggregate>) = std::mem::take(&mut self.counts)
             .into_iter()
@@ -766,10 +776,6 @@ impl Lowering<'_, '_> {
         plan = mapped(plan, after);
         let conditions = self.above(condition.filters);
         plan = filtered(plan, conditions);
-        // What only `condition` counted is not a column of the result.
-        if grouped && !counted.is_empty() {
-            plan = plan.without(counted).at(at, &[]);
-        }
         // Copies of an event, or several rows of a table that match it, are
         // one detection of the event.
         if !grouped
@@ -788,7 +794,13 @@ impl Lowering<'_, '_> {
                 )
                 .at(at, &[]);
         }
-        let plan = self.tail(parts, plan, grouped);
+        for (step, at) in tail {
+            plan = step.over(plan, at);
+        }
+        // A count that is no outcome is not a column of the result.
+        if grouped && !counted.is_empty() {
+            plan = plan.without(counted).at(at, &[]);
+        }
         if height(plan.draft()) > TALL {
             return too_tall(at);
         }
@@ -861,8 +873,15 @@ pub(super) fn places(of: &crate::form::Json) -> Option<ByteSpan> {
     }
 }
 
+/// Whether a name is that of a column a window adds.
+// unproved(pending #5246)
+fn is_bound(name: &str) -> bool {
+    name == "window_start" || name == "window_end"
+}
+
 /// Whether a name stands twice.
-fn twice(mut names: impl Iterator<Item = String>) -> bool {
+// unproved(pending #5246)
+pub(super) fn twice(mut names: impl Iterator<Item = String>) -> bool {
     let mut seen = HashSet::new();
     !names.all(|name| seen.insert(name))
 }
