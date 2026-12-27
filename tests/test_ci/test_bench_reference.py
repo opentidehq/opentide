@@ -292,7 +292,14 @@ def test_no_undecided_slow_time_passes_and_becomes_a_reference() -> None:
 
     # xtask writes both outputs, or neither when nothing is left to the second machine.
     check = next(step for step in first["steps"] if step.get("id") == "check")
-    assert '--over "$GITHUB_OUTPUT"' in check["run"]
+    # The check is the step's last command, so its failure is the job's.
+    assert check["run"].endswith(
+        """bench.json "${previous[@]}" \\
+  --require-reference \\
+  --over "$GITHUB_OUTPUT" \\
+  --summary "$GITHUB_STEP_SUMMARY"
+"""
+    )
     steps = {step.get("name"): step for step in second["steps"]}
     measure = steps["Measure both commits"]
     assert measure["env"] == {
@@ -302,6 +309,11 @@ def test_no_undecided_slow_time_passes_and_becomes_a_reference() -> None:
     lines = [line.strip() for line in measure["run"].splitlines()]
     assert 'git worktree add --detach ../base "$BASE"' in lines
     assert 'measure=(cargo xtask bench --engine "$ENGINE" --scale 1 --only "$OVER")' in lines
+    assert not any(line.startswith("set ") for line in lines)
+    assert lines[-4:-2] == [
+        '(cd ../base && "${measure[@]}" --out "$GITHUB_WORKSPACE/base.json" > /dev/null)',
+        '"${measure[@]}" --out head.json > /dev/null',
+    ]
     # Last, and nothing after a failure: each result is of the commit it is taken for.
     assert lines[-2:] == [
         """jq -e --arg sha "$BASE" '.git_sha == $sha' base.json""",

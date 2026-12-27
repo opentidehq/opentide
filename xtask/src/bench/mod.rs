@@ -5,6 +5,7 @@
 //!                   [--warmup N] [--only ID,...] [--workspace DIR]
 //!                   [--opentide PATH] [--lsp PATH] [--launcher PATH]
 //! cargo xtask bench --check BUDGETS BENCH.json [--previous LAST.json] [--summary FILE]
+//!                   [--over FILE]
 //! cargo xtask bench --growth SMALL.json LARGE.json
 //! cargo xtask bench --beside BUDGETS BASE.json BENCH.json
 //! ```
