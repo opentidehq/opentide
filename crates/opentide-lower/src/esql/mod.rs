@@ -12,6 +12,8 @@ mod cased;
 mod coded;
 mod compared;
 mod condition;
+#[cfg(verus_keep_ghost)]
+mod condition_proof;
 mod dates;
 mod expr;
 #[cfg(verus_keep_ghost)]
