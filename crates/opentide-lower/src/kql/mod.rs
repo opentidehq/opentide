@@ -16,6 +16,7 @@
 //! Verus: pending #5243
 
 mod aggregate;
+mod copies;
 mod kinds;
 mod literal;
 mod outline;
@@ -39,6 +40,7 @@ use crate::form::{Argument as BoxArgument, Boxed, Plan, Term, Why, under};
 use crate::profile::{Profile, Wrong};
 use crate::session::{Lowered, Refused, Session};
 use crate::words::{BoxRows, Dir, Place};
+use copies::Copies;
 use kinds::Kinds;
 use tree::{Expr, Let};
 use types::{Columns, Table, Type};
@@ -232,6 +234,7 @@ struct Made {
     columns: Columns,
     open: bool,
     order: Vec<(String, Dir, Place)>,
+    copies: Copies,
 }
 
 impl<'q> Kql<'q> {
