@@ -454,6 +454,46 @@ proof fn lemma_near_happened(
     }
 }
 
+/// What a correlation finds in rows that are sound beside their hits happened.
+proof fn lemma_found_in_happened(
+    e: Env,
+    rules: Rules,
+    of: Correlation,
+    rows: Table,
+    all: Seq<Hit>,
+    out: Table,
+    s: int,
+)
+    requires
+        is_found_in(e, rules, of, true, rows, all, out),
+        of.rules@.len() > 0,
+        are_sound(rows, all, s),
+    ensures
+        all_timed(out, "sigma::first"@, "sigma::last"@, s),
+{
+    if looks_near(of) {
+        let found = choose|found: Seq<Seq<int>>| #[trigger]
+            is_near_each_other(e, rules, of, true, rows, all, out, found);
+        lemma_near_happened(e, rules, of, rows, all, out, found, s);
+    } else {
+        let left = choose|left: Seq<int>| #[trigger]
+            are_read(once(e, rules, of), all.len(), same_hits(e, rules, of, all), left)
+                && is_counted_in(e, rules, of, true, rows_of(rows, left), some_of(all, left), out);
+        let (some, theirs) = (rows_of(rows, left), some_of(all, left));
+        assert forall|k: int| 0 <= k < some.len() implies #[trigger] is_sound_at(
+            some,
+            theirs,
+            k,
+            s,
+        ) by {
+            assert(is_sound_at(rows, all, left[k], s));
+        }
+        let found = choose|found: Seq<int>| #[trigger]
+            is_counted(e, rules, of, true, some, theirs, out, found);
+        lemma_counted_happened(e, rules, of, some, theirs, out, found, s);
+    }
+}
+
 /// What a correlation finds that another one names, in rows that happened, happened: the other
 /// one reads its times from `sigma::first` and `sigma::last`.
 pub(super) proof fn lemma_found_happened(
@@ -482,28 +522,15 @@ pub(super) proof fn lemma_found_happened(
             out,
         );
     lemma_sound_hits(e, rules, of, tabs, cuts, s);
-    let (rows, all) = (cut_rows(tabs, cuts).flatten(), cut_hits(cuts).flatten());
-    if looks_near(of) {
-        let found = choose|found: Seq<Seq<int>>| #[trigger]
-            is_near_each_other(e, rules, of, true, rows, all, out, found);
-        lemma_near_happened(e, rules, of, rows, all, out, found, s);
-    } else {
-        let left = choose|left: Seq<int>| #[trigger]
-            are_read(once(e, rules, of), all.len(), same_hits(e, rules, of, all), left)
-                && is_counted_in(e, rules, of, true, rows_of(rows, left), some_of(all, left), out);
-        let (some, theirs) = (rows_of(rows, left), some_of(all, left));
-        assert forall|k: int| 0 <= k < some.len() implies #[trigger] is_sound_at(
-            some,
-            theirs,
-            k,
-            s,
-        ) by {
-            assert(is_sound_at(rows, all, left[k], s));
-        }
-        let found = choose|found: Seq<int>| #[trigger]
-            is_counted(e, rules, of, true, some, theirs, out, found);
-        lemma_counted_happened(e, rules, of, some, theirs, out, found, s);
-    }
+    lemma_found_in_happened(
+        e,
+        rules,
+        of,
+        cut_rows(tabs, cuts).flatten(),
+        cut_hits(cuts).flatten(),
+        out,
+        s,
+    );
 }
 
 // ---- rows of events ----
