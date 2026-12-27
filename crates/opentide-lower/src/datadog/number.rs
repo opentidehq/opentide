@@ -22,6 +22,7 @@ use super::fields::same;
 use super::meaning;
 use super::scan;
 use crate::form::Constant;
+pub(crate) use crate::texts::number::{double, finite};
 #[cfg(verus_keep_ghost)]
 use crate::told::value_in;
 
@@ -199,30 +200,6 @@ fn has_digits(text: &str) -> bool {
         i += 1;
     }
     true
-}
-
-/// Whether a double is a number, and no infinity.
-#[verus_spec(r =>
-    ensures
-        r == is_finite(bits),
-)]
-pub fn finite(bits: u64) -> bool {
-    let r = bits / 0x10_0000_0000_0000 % 2048 != 2047;
-    proof! {
-        assert(two_to(52) == 0x10_0000_0000_0000) by (compute);
-    }
-    r
-}
-
-/// The double of some bits.
-// unproved(library): the standard library's own
-#[verus_verify(external_body)]
-#[verus_spec(r =>
-    ensures
-        r.to_bits_spec() == bits,
-)]
-pub fn double(bits: u64) -> f64 {
-    f64::from_bits(bits)
 }
 
 /// The number a text is.
