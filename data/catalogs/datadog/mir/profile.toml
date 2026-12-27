@@ -106,7 +106,7 @@ reason = '`**` matches across words. Nothing says whether what it matches starts
 
 [[open]]
 name = 'wildcard_separators'
-reason = 'A wildcard term that holds a separator of words, also right beside a wildcard, may be a pattern of one word, or be cut into words that follow each other, as the page says of a query, or match across the message, or ask for those words wherever they are in one attribute, or each in any attribute that is searched.'
+reason = 'A wildcard term that holds a separator of words, also right beside a wildcard, or letters that are a word each, as `日本*` does, may be a pattern of one word, or be cut into words that follow each other, as the page says of a query, or match across the message, or ask for those words wherever they are in one attribute, or each in any attribute that is searched.'
 
 [[open]]
 name = 'tag_case'
@@ -134,7 +134,7 @@ reason = '`*:` searches all log attributes, the message among them. Nothing says
 
 [[open]]
 name = 'question_mark'
-reason = '`?` is documented for one special character or space. Nothing says whether it also matches a letter or a digit.'
+reason = '`?` is documented for one special character or space. Nothing says whether it also matches a letter or a digit. Where it does, it stays in one word, as `*` does.'
 
 [[open]]
 name = 'missing_word'
@@ -375,7 +375,7 @@ source = 'https://docs.datadoghq.com/logs/explorer/search_syntax/'
 [[row]]
 of = 'text'
 names = ['wildcard']
-code = 'A pattern of one word matches a word of the message; escaped spaces join words that follow each other. A wildcard stays in the word that it touches. What it stands for may or may not join a separator beside it, so what `192.168.*` or `*.exe` matches is open, as it is for any other separator.'
+code = 'A pattern of one word matches a word of the message, by the word boundary rules of Unicode without a tailoring: `日*語` does not match `日本語`, which is three words. Escaped spaces join words that follow each other. A wildcard stays in the word that it touches. What it stands for may or may not join a separator beside it, so what `192.168.*` or `*.exe` matches is open, as it is for a pattern of several words, and for one of signs without a word, as `_*`.'
 status = 'documented'
 source = 'https://docs.datadoghq.com/logs/explorer/search_syntax/'
 

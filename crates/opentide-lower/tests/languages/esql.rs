@@ -255,3 +255,192 @@ fn deep_and_long_queries_lower_on_a_small_stack() {
         );
     }
 }
+
+/// `null AND x` is null in the condition that chooses rows, and only there. A
+/// query after `IN` is read by itself: what it has changes nothing of the
+/// condition around it, and it takes nothing from there.
+#[test]
+fn a_subquery_keeps_to_itself() {
+    let nulled = |query: &str| {
+        let module = lower(query, Context::default()).unwrap().module.write();
+        module.matches(r#"{"lit":true}"#).count()
+    };
+    let sub = "a IN (FROM u | WHERE b == 1 | KEEP b)";
+    let null = "NOT (null AND c == 1)";
+    assert_eq!(nulled(&format!("FROM t | WHERE {null} OR {sub}")), 1);
+    assert_eq!(nulled(&format!("FROM t | WHERE {sub} OR {null}")), 1);
+    let eval = "FROM t | WHERE a IN (FROM u | EVAL z = (null AND n == 7) | KEEP z)";
+    assert_eq!(nulled(eval), 0);
+}
+
+/// A box of a call says that its arguments decide it, unless the function reads
+/// more: then it says so, or has the event's row among its arguments.
+#[test]
+fn a_box_of_a_call_says_what_it_reads() {
+    let module = |value: &str| {
+        let query = format!("FROM t | EVAL x = {value}");
+        lower(&query, Context::default()).unwrap().module.write()
+    };
+    for (value, says) in [
+        (
+            "DECAY(a, 1, 2)",
+            r#""reads":"args","same_answer":"always","on_failure":"missing""#,
+        ),
+        (
+            "FIELD_EXTRACT(f, \"k\")",
+            r#""reads":"args","same_answer":"always","on_failure":"missing""#,
+        ),
+        // An inference error fails the query. What a box does not say of its
+        // answer is the worst case.
+        (
+            "TEXT_EMBEDDING(a, \"m\")",
+            r#""why":"closed","on_failure":"fail""#,
+        ),
+        (
+            "EMBEDDING(a, \"m\")",
+            r#""why":"closed","on_failure":"fail""#,
+        ),
+        // Nothing said of what it reads is all that it may.
+        ("SCORE(a)", r#""why":"closed","same_answer":"run""#),
+        (
+            "TRANGE(1 hour)",
+            r#""why":"unsupported","same_answer":"run""#,
+        ),
+        ("KQL(\"a:1\", {\"o\": 1})", r#""args":[{"row":true}"#),
+        ("TBUCKET(a)", r#""args":[{"row":true}"#),
+        // Each may read the time of the run: `now-1d`.
+        ("KQL(\"a:1\", {\"o\": 1})", r#""same_answer":"run""#),
+        ("QSTR(\"a:1\", {\"o\": 1})", r#""same_answer":"run""#),
+        ("TBUCKET(a)", r#""same_answer":"run""#),
+    ] {
+        let of = module(value);
+        assert!(of.contains(says), "{value}: {of}");
+    }
+}
+
+/// A part whose value the text does not give is a box of its text, which has
+/// the event's row where the part names a column.
+#[test]
+fn a_part_that_is_not_read_takes_the_row_where_it_names_a_column() {
+    let module = |value: &str| {
+        let query = format!("FROM t | EVAL x = {value}");
+        lower(&query, Context::default()).unwrap().module.write()
+    };
+    let said = r#""why":"unresolved","reads":"args","same_answer":"always","on_failure":"missing""#;
+    for (value, args) in [("?p", r#""args":[]"#), ("a.?p", r#""args":[{"row":true}]"#)] {
+        let of = module(value);
+        assert!(of.contains(&format!("{args},{said}")), "{value}: {of}");
+    }
+}
+
+/// A function that writes an argument several times writes a large one once: a
+/// query with such calls inside each other stays small, and does not double with
+/// each.
+#[test]
+fn calls_inside_each_other_do_not_double() {
+    for (open, close, levels) in [
+        ("EXP(", ")", 9),
+        ("GREATEST(", ", b)", 7),
+        ("LEAST(b, ", ")", 7),
+        ("LOCATE(", ", \"a\")", 8),
+        ("MV_SORT(", ")", 12),
+        ("MV_UNION(", ", b)", 7),
+        ("MV_SLICE(", ", 0, 1)", 9),
+        ("SUBSTRING(", ", -2)", 8),
+        ("TO_LONG(", ")", 10),
+        ("TO_LONG(TO_DATETIME(", "))", 4),
+        ("TO_STRING(", ")", 9),
+        ("MV_MIN(", ")", 10),
+        ("MV_MAX(", ")", 10),
+        ("RIGHT(", ", 2)", 9),
+        ("MV_APPEND(", ", b)", 10),
+        ("CLAMP(", ", 1, 2)", 9),
+        ("SIGNUM(", ")", 13),
+        ("MV_AVG(", ")", 13),
+        ("TO_DOUBLE(TO_DATETIME(", "))", 4),
+        ("DATE_DIFF(\"s\", ", ", b)", 10),
+        ("DATE_PARSE(\"yyyy\", ", ")", 11),
+        ("1 / (", ")", 12),
+    ] {
+        let (open, close) = (open.repeat(levels), close.repeat(levels));
+        let query = format!("FROM t | EVAL x = {open}a{close}");
+        let lowered = lower(&query, Context::default()).unwrap();
+        assert!(lowered.mended.is_empty(), "{query}: {:?}", lowered.mended);
+        let module = lowered.module.write();
+        // The box that a call becomes where its row does not fit.
+        assert!(!module.contains(r#""set":[["x",{"box""#), "{query}");
+        assert!(module.len() < 60_000, "{query}: {} bytes", module.len());
+    }
+}
+
+/// Calls inside each other are no box up to about as many levels as a module has
+/// room for: a small argument is written out, and a held one that is itself a
+/// held result costs few levels more.
+#[test]
+fn usual_nesting_is_no_box() {
+    for (open, close, levels) in [
+        ("", " / b", 8),
+        ("EXP(", ")", 9),
+        ("MV_APPEND(", ", b)", 10),
+        ("MV_SORT(", ")", 13),
+        ("MV_AVG(", ")", 13),
+        ("SIGNUM(", ")", 13),
+        ("MV_MIN(", ")", 10),
+        ("MV_UNION(", ", b)", 7),
+        ("GREATEST(", ", b)", 7),
+    ] {
+        let (open, close) = (open.repeat(levels), close.repeat(levels));
+        let query = format!("FROM t | EVAL x = {open}a{close}");
+        let lowered = lower(&query, Context::default()).unwrap();
+        assert_eq!(lowered.gave_up, None, "{query}");
+        assert!(lowered.mended.is_empty(), "{query}: {:?}", lowered.mended);
+    }
+}
+
+/// Kibana writes a bucket of the time picker's range twice: beside the
+/// aggregates it is the key.
+#[test]
+fn a_key_with_parameters_is_repeated_beside_the_aggregates() {
+    let bucket = "BUCKET(ts, 100, ?_tstart, ?_tend)";
+    let query = format!("FROM t | STATS c = COUNT(*), b = {bucket} BY {bucket}");
+    let module = lower(&query, Context::default()).unwrap().module.write();
+    let key = format!(r#"["b",{{"field":"{bucket}""#);
+    assert!(module.contains(&key), "{module}");
+}
+
+/// The engine makes one `IN` of the comparisons of one operand in an `OR`, so a
+/// comparison in such an operand is not read in another letter case, however it
+/// is written there.
+#[test]
+fn a_comparison_within_one_of_several_of_an_operand_is_not_recased() {
+    for asked in [
+        "TO_LOWER(y) == \"A\"",
+        "NOT TO_LOWER(y) == \"A\"",
+        "TO_LOWER(y) IN (\"A\")",
+    ] {
+        let of = format!("CASE({asked}, 1, 0)");
+        let query = format!("FROM t | WHERE {of} == 1 OR {of} == 2");
+        let module = lower(&query, Context::default()).unwrap().module.write();
+        assert!(module.contains(r#""call":"lower""#), "{query}: {module}");
+    }
+}
+
+/// A cast to a type that has no conversion is a box of its text, which has the
+/// event's row, as the text names a column.
+#[test]
+fn an_unknown_cast_of_a_column_takes_the_row() {
+    let query = "FROM t | EVAL x = a::nope";
+    let module = lower(query, Context::default()).unwrap().module.write();
+    assert!(
+        module.contains(r#""box":"a::nope","args":[{"row":true}]"#),
+        "{module}"
+    );
+}
+
+/// The last place of a slice may be the greatest whole number there is.
+#[test]
+fn a_slice_to_the_greatest_place_lowers() {
+    let query = "FROM t | EVAL r = MV_SLICE(x, 0, 9223372036854775807)";
+    let module = lower(query, Context::default()).unwrap().module.write();
+    assert!(module.contains(r#""call":"slice""#), "{module}");
+}

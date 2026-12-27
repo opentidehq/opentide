@@ -1,0 +1,25 @@
+{
+  "about": "a case whose `args` hold a typed value matches an argument of that type",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "filter",
+        "input": {"node": "source", "name": "events"},
+        "where": {"truth": {"box": "is_listed", "why": "closed", "reads": "args", "args": [{"field": "$time"}]}}
+      }
+    },
+    "alert": null
+  },
+  "trace": {
+    "now": "2026-01-01T12:00:00Z",
+    "events": [
+      {"id": "e1", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {}},
+      {"id": "e2", "source": "events", "time": "2026-01-01T11:05:00Z", "fields": {}}
+    ]
+  },
+  "environment": {"boxes": {"is_listed": {"cases": [{"args": [{"type": "time", "value": "2026-01-01T12:00:00+01:00"}], "gives": true}], "else": false}}},
+  "expect": [{"rows": [{"events": ["e1"]}]}]
+}

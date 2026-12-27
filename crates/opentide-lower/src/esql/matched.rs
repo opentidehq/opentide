@@ -1,0 +1,187 @@
+//! The operator `:`, `MATCH` and `MATCH_PHRASE`, and `KQL` and `QSTR`, whose
+//! query a string holds.
+//!
+//! Verus: pending #5242
+
+use opentide_core::ByteSpan;
+use opentide_esql::reading::{Expr, Says};
+
+use super::compared::{converted, readings};
+use super::expr::{Lower, Stands, ecs_type, is_bare, pure};
+use super::value::{Ty, Val, address, network, number};
+use crate::form::{Choice, Op, Predicate, Term};
+use crate::texts::time::instant;
+use crate::words::{Case, Truth, WordPart};
+use crate::{kuery, lucene};
+
+impl Lower<'_> {
+    /// The operator `:`, `MATCH` and `MATCH_PHRASE`: whether any value of a field
+    /// matches, by the field's mapping.
+    // unproved(pending #5242)
+    pub(super) fn matches(
+        &mut self,
+        field: &Expr,
+        query: &Expr,
+        phrase: bool,
+        stands: Stands,
+    ) -> Predicate {
+        // `field::type` reads the same field.
+        let (field, direct) = match &field.says {
+            Says::Cast(of, _) => (&**of, is_bare(of)),
+            _ => (field, true),
+        };
+        let mapped = match &field.says {
+            Says::Name(Some(name)) if direct && self.env.open && self.env.ecs => ecs_type(name),
+            _ => None,
+        };
+        let of = self.value(field, stands);
+        let query = self.value(query, stands);
+        if !query.literal() {
+            return boxed_match(&of, &query, phrase);
+        }
+        let Some(says) = query.text() else {
+            return any(&of, Op::Eq(None), vec![query.term.again()]);
+        };
+        if is_text_mapping(mapped) {
+            return words(&of, &query, says, phrase);
+        }
+        match of.ty {
+            Ty::Text => any(&of, Op::Eq(None), vec![query.term.again()]),
+            Ty::Ip if network(says) => any(&of, Op::Cidr, vec![query.term.again()]),
+            Ty::Ip if address(says).is_some() => {
+                any(&of, Op::Eq(None), vec![converted(&query, Ty::Ip).term])
+            }
+            // The engine finds the whole second, minute or day it names.
+            Ty::Time if has_fraction(says) && instant(says).is_some() => {
+                any(&of, Op::Eq(None), vec![converted(&query, Ty::Time).term])
+            }
+            Ty::Int | Ty::Long | Ty::Double => match number(says) {
+                Some((n, _)) => any(&of, Op::Eq(None), vec![Term::constant(n)]),
+                None => boxed_match(&of, &query, phrase),
+            },
+            Ty::Unknown if !network(says) && instant(says).is_none() => {
+                self.either(&of, &query, says, phrase)
+            }
+            _ => boxed_match(&of, &query, phrase),
+        }
+    }
+
+    /// A match of a field whose mapping nobody gave: any of the values the text
+    /// may stand for, or its words.
+    // unproved(pending #5242)
+    fn either(&self, of: &Val, query: &Val, says: &str, phrase: bool) -> Predicate {
+        let mut values = readings(query);
+        if let Some((n, _)) = number(says) {
+            values.push(Term::constant(n));
+        }
+        let why = self.unknown("mapping", of.column());
+        let equal = any(of, Op::Eq(None), values);
+        Predicate::open(&why, equal, words(of, query, says, phrase))
+    }
+
+    /// `KQL("…")` and `QSTR("…")`, whose query reads the fields of the index. The
+    /// engine takes them only where nothing has changed those yet.
+    // unproved(pending #5242)
+    pub(super) fn held(&mut self, function: &str, args: &[Expr], at: ByteSpan) -> Option<Val> {
+        if args.len() != 1 {
+            return None;
+        }
+        let held = &args[0];
+        // A string that stands by itself, with nothing around it.
+        if !self.env.open || !is_bare(held) {
+            return None;
+        }
+        let says = self.string(held)?;
+        let from = held.at.start.saturating_add(quotes(&self.of(held.at)));
+        let written = if stands_at(self.text, from, &says) {
+            Some(from)
+        } else {
+            None
+        };
+        let ecs = self.env.ecs;
+        let of = if function == "kql" {
+            kuery::held(&mut self.s, &says, at, written, ecs)?
+        } else {
+            lucene::held(&mut self.s, &says, at, written, ecs)?
+        };
+        Some(Val::one(Term::bool(of), Ty::Bool))
+    }
+}
+
+/// Whether any value of a field passes a test: false where it has none.
+fn any(of: &Val, op: Op, values: Vec<Term>) -> Predicate {
+    Predicate::test(of.term.again(), op, values, Truth::False)
+}
+
+/// A match no node says, as a box.
+// unproved(pending #5242)
+fn boxed_match(of: &Val, query: &Val, phrase: bool) -> Predicate {
+    let called = if phrase { "MATCH_PHRASE" } else { "MATCH" };
+    let args = vec![of.term.again(), query.term.again()];
+    Predicate::truth(Term::boxed(pure(called, args)))
+}
+
+/// Whether a text field holds the words of a query, where those are plain
+/// words.
+// unproved(pending #5242)
+fn words(of: &Val, query: &Val, says: &str, phrase: bool) -> Predicate {
+    if !is_plain_words(says) {
+        return boxed_match(of, query, phrase);
+    }
+    let (part, values) = if phrase {
+        (WordPart::Phrase, vec![Term::text(says)])
+    } else {
+        let each = words_of(says);
+        let mut values = Vec::new();
+        let mut i = 0;
+        while i < each.len() {
+            values.push(Term::text(&each[i]));
+            i += 1;
+        }
+        (WordPart::Whole, values)
+    };
+    let op = Op::Word(Choice::of(Case::Simple), Choice::of("uax29"), part);
+    any(of, op, values)
+}
+
+/// Whether a mapping is one whose values are read as words.
+// unproved(pending #5242)
+fn is_text_mapping(mapped: Option<&str>) -> bool {
+    match mapped {
+        Some(mapped) => mapped == "text" || mapped == "match_only_text",
+        None => false,
+    }
+}
+
+/// Whether a text is words of ASCII letters and digits, with `_` in them and
+/// spaces between.
+// unproved(pending #5242)
+fn is_plain_words(says: &str) -> bool {
+    let plain = says
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || b" _".contains(&b));
+    plain && !says.trim().is_empty()
+}
+
+/// The words of a text, between its spaces.
+fn words_of(says: &str) -> Vec<String> {
+    says.split_ascii_whitespace().map(str::to_owned).collect()
+}
+
+/// Whether a text writes a part of a second.
+fn has_fraction(says: &str) -> bool {
+    says.contains(['.', ','])
+}
+
+/// How many quotes a string opens with.
+// unproved(pending #5242)
+fn quotes(raw: &str) -> usize {
+    if raw.starts_with("\"\"\"") { 3 } else { 1 }
+}
+
+/// Whether the query's text is what a string says from a place on, as it is
+/// where the string has no escape.
+// unproved(pending #5242)
+fn stands_at(text: &str, from: usize, says: &str) -> bool {
+    text.get(from..from.saturating_add(says.len())) == Some(says)
+}

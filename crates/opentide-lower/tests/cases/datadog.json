@@ -4378,6 +4378,867 @@
   ]
  },
  {
+  "name": "a_wildcard_does_not_cross_ideographs",
+  "query": "日*語",
+  "covers": [
+   "text::wildcard"
+  ],
+  "says": "documented",
+  "source": "https://docs.datadoghq.com/logs/explorer/search_syntax/",
+  "events": [
+   {
+    "fields": {
+     "message": "日本語"
+    }
+   },
+   {
+    "fields": {
+     "message": "日語"
+    }
+   },
+   {
+    "fields": {
+     "message": "日"
+    }
+   }
+  ],
+  "ids": []
+ },
+ {
+  "name": "a_wildcard_stays_beside_an_ideograph",
+  "query": "a*b",
+  "covers": [
+   "text::wildcard"
+  ],
+  "says": "documented",
+  "source": "https://docs.datadoghq.com/logs/explorer/search_syntax/",
+  "events": [
+   {
+    "fields": {
+     "message": "a日b"
+    }
+   },
+   {
+    "fields": {
+     "message": "axb"
+    }
+   },
+   {
+    "fields": {
+     "message": "aカb"
+    }
+   },
+   {
+    "fields": {
+     "message": "a.b"
+    }
+   }
+  ],
+  "ids": [
+   "b",
+   "d"
+  ]
+ },
+ {
+  "name": "a_wildcard_reads_katakana_as_one_word",
+  "query": "ログ*",
+  "covers": [
+   "text::wildcard"
+  ],
+  "says": "documented",
+  "source": "https://docs.datadoghq.com/logs/explorer/search_syntax/",
+  "events": [
+   {
+    "fields": {
+     "message": "ログ_2024.txt"
+    }
+   },
+   {
+    "fields": {
+     "message": "カタログ"
+    }
+   },
+   {
+    "fields": {
+     "message": "ログイン"
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "c"
+  ]
+ },
+ {
+  "name": "ideographs_and_a_wildcard_in_one_word",
+  "query": "日本*",
+  "covers": [
+   "text::wildcard"
+  ],
+  "says": "hand",
+  "source": "the profile's rows",
+  "events": [
+   {
+    "fields": {
+     "message": "日本語"
+    }
+   },
+   {
+    "fields": {
+     "message": "日 本x"
+    }
+   },
+   {
+    "fields": {
+     "message": "本日"
+    }
+   },
+   {
+    "fields": {
+     "message": "日x本"
+    }
+   }
+  ],
+  "ids": [],
+  "environment": {
+   "open": {
+    "datadog:wildcard_separators": 0
+   }
+  }
+ },
+ {
+  "name": "ideographs_and_a_wildcard_word_by_word",
+  "query": "日本*",
+  "covers": [
+   "text::wildcard"
+  ],
+  "says": "hand",
+  "source": "the profile's rows",
+  "events": [
+   {
+    "fields": {
+     "message": "日本語"
+    }
+   },
+   {
+    "fields": {
+     "message": "日 本x"
+    }
+   },
+   {
+    "fields": {
+     "message": "本日"
+    }
+   },
+   {
+    "fields": {
+     "message": "日x本"
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "b"
+  ],
+  "environment": {
+   "open": {
+    "datadog:wildcard_separators": 1
+   }
+  }
+ },
+ {
+  "name": "ideographs_and_a_wildcard_across_the_message",
+  "query": "日本*",
+  "covers": [
+   "text::wildcard"
+  ],
+  "says": "hand",
+  "source": "the profile's rows",
+  "events": [
+   {
+    "fields": {
+     "message": "日本語"
+    }
+   },
+   {
+    "fields": {
+     "message": "日 本x"
+    }
+   },
+   {
+    "fields": {
+     "message": "本日"
+    }
+   },
+   {
+    "fields": {
+     "message": "日x本"
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ],
+  "environment": {
+   "open": {
+    "datadog:wildcard_separators": 2
+   }
+  }
+ },
+ {
+  "name": "ideographs_and_a_wildcard_in_any_order",
+  "query": "日本*",
+  "covers": [
+   "text::wildcard"
+  ],
+  "says": "hand",
+  "source": "the profile's rows",
+  "events": [
+   {
+    "fields": {
+     "message": "日本語"
+    }
+   },
+   {
+    "fields": {
+     "message": "日 本x"
+    }
+   },
+   {
+    "fields": {
+     "message": "本日"
+    }
+   },
+   {
+    "fields": {
+     "message": "日x本"
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "b",
+   "c",
+   "d"
+  ],
+  "environment": {
+   "open": {
+    "datadog:wildcard_separators": 3
+   }
+  }
+ },
+ {
+  "name": "a_question_mark_beside_an_ideograph_in_one_word",
+  "query": "日?語",
+  "covers": [
+   "text::wildcard"
+  ],
+  "says": "hand",
+  "source": "the profile's rows",
+  "events": [
+   {
+    "fields": {
+     "message": "日本語"
+    }
+   },
+   {
+    "fields": {
+     "message": "日x語"
+    }
+   },
+   {
+    "fields": {
+     "message": "日語"
+    }
+   }
+  ],
+  "ids": [],
+  "environment": {
+   "open": {
+    "datadog:wildcard_separators": 0
+   }
+  }
+ },
+ {
+  "name": "a_question_mark_beside_an_ideograph_across_the_message",
+  "query": "日?語",
+  "covers": [
+   "text::wildcard"
+  ],
+  "says": "hand",
+  "source": "the profile's rows",
+  "events": [
+   {
+    "fields": {
+     "message": "日本語"
+    }
+   },
+   {
+    "fields": {
+     "message": "日x語"
+    }
+   },
+   {
+    "fields": {
+     "message": "日語"
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "b"
+  ],
+  "environment": {
+   "open": {
+    "datadog:question_mark": 0,
+    "datadog:wildcard_separators": 2
+   }
+  }
+ },
+ {
+  "name": "a_wildcard_reads_hebrew_with_a_quote_as_one_word",
+  "query": "צה\\\"ל*",
+  "covers": [
+   "text::wildcard"
+  ],
+  "says": "documented",
+  "source": "https://docs.datadoghq.com/logs/explorer/search_syntax/",
+  "events": [
+   {
+    "fields": {
+     "message": "דובר צה\"ל"
+    }
+   },
+   {
+    "fields": {
+     "message": "צה\"לי"
+    }
+   },
+   {
+    "fields": {
+     "message": "צה ל"
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "b"
+  ]
+ },
+ {
+  "name": "a_wildcard_behind_a_line_beside_an_ideograph",
+  "query": "失*",
+  "covers": [
+   "text::wildcard"
+  ],
+  "says": "documented",
+  "source": "https://docs.datadoghq.com/logs/explorer/search_syntax/",
+  "events": [
+   {
+    "fields": {
+     "message": "登录_失败"
+    }
+   },
+   {
+    "fields": {
+     "message": "登录_败"
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "a_wildcard_before_a_name_with_a_dot",
+  "query": "*.exe",
+  "covers": [
+   "text::wildcard"
+  ],
+  "says": "hand",
+  "source": "the profile's rows",
+  "events": [
+   {
+    "fields": {
+     "message": "run cmd.exe now"
+    }
+   },
+   {
+    "fields": {
+     "message": "cmd.dll"
+    }
+   },
+   {
+    "fields": {
+     "message": "cmd exe"
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ],
+  "environment": {
+   "open": {
+    "datadog:wildcard_separators": 0
+   }
+  }
+ },
+ {
+  "name": "a_star_may_stand_for_the_last_number",
+  "query": "192.168.1.*",
+  "covers": [
+   "text::wildcard"
+  ],
+  "says": "hand",
+  "source": "the profile's rows",
+  "events": [
+   {
+    "fields": {
+     "message": "from 192.168.1.77"
+    }
+   },
+   {
+    "fields": {
+     "message": "192.168.2.1"
+    }
+   },
+   {
+    "fields": {
+     "message": "192.168.1"
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ],
+  "environment": {
+   "open": {
+    "datadog:wildcard_separators": 0
+   }
+  }
+ },
+ {
+  "name": "a_wildcard_behind_a_slash_in_one_word",
+  "query": "/tmp*",
+  "covers": [
+   "text::wildcard"
+  ],
+  "says": "hand",
+  "source": "the profile's rows",
+  "events": [
+   {
+    "fields": {
+     "message": "/tmp"
+    }
+   },
+   {
+    "fields": {
+     "message": "tmp1 x"
+    }
+   },
+   {
+    "fields": {
+     "message": "/ tmp"
+    }
+   }
+  ],
+  "ids": [],
+  "environment": {
+   "open": {
+    "datadog:wildcard_separators": 0
+   }
+  }
+ },
+ {
+  "name": "a_wildcard_behind_a_slash_word_by_word",
+  "query": "/tmp*",
+  "covers": [
+   "text::wildcard"
+  ],
+  "says": "hand",
+  "source": "the profile's rows",
+  "events": [
+   {
+    "fields": {
+     "message": "/tmp"
+    }
+   },
+   {
+    "fields": {
+     "message": "tmp1 x"
+    }
+   },
+   {
+    "fields": {
+     "message": "/ tmp"
+    }
+   },
+   {
+    "fields": {
+     "message": "xtmp"
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "b",
+   "c"
+  ],
+  "environment": {
+   "open": {
+    "datadog:wildcard_separators": 1
+   }
+  }
+ },
+ {
+  "name": "a_wildcard_behind_a_hyphen_word_by_word",
+  "query": "foo\\-*",
+  "covers": [
+   "text::wildcard"
+  ],
+  "says": "hand",
+  "source": "the profile's rows",
+  "events": [
+   {
+    "fields": {
+     "message": "foo-bar"
+    }
+   },
+   {
+    "fields": {
+     "message": "foo bar"
+    }
+   },
+   {
+    "fields": {
+     "message": "foo"
+    }
+   },
+   {
+    "fields": {
+     "message": "barfoo x"
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "b",
+   "c"
+  ],
+  "environment": {
+   "open": {
+    "datadog:wildcard_separators": 1
+   }
+  }
+ },
+ {
+  "name": "a_dot_between_two_stars_in_one_word",
+  "query": "server*.*",
+  "covers": [
+   "text::wildcard"
+  ],
+  "says": "hand",
+  "source": "the profile's rows",
+  "events": [
+   {
+    "fields": {
+     "message": "server1.example.com"
+    }
+   },
+   {
+    "fields": {
+     "message": "servera.example.com"
+    }
+   },
+   {
+    "fields": {
+     "message": "a.server"
+    }
+   }
+  ],
+  "ids": [
+   "b"
+  ],
+  "environment": {
+   "open": {
+    "datadog:wildcard_separators": 0
+   }
+  }
+ },
+ {
+  "name": "a_dot_between_two_stars_across_the_message",
+  "query": "server*.*",
+  "covers": [
+   "text::wildcard"
+  ],
+  "says": "hand",
+  "source": "the profile's rows",
+  "events": [
+   {
+    "fields": {
+     "message": "server1.example.com"
+    }
+   },
+   {
+    "fields": {
+     "message": "servera.example.com"
+    }
+   },
+   {
+    "fields": {
+     "message": "a.server"
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "b"
+  ],
+  "environment": {
+   "open": {
+    "datadog:wildcard_separators": 2
+   }
+  }
+ },
+ {
+  "name": "a_quote_before_a_question_mark_in_hebrew",
+  "query": "מח'?",
+  "covers": [
+   "text::wildcard"
+  ],
+  "says": "hand",
+  "source": "the profile's rows",
+  "events": [
+   {
+    "fields": {
+     "message": "מח'א"
+    }
+   },
+   {
+    "fields": {
+     "message": "מח'5"
+    }
+   },
+   {
+    "fields": {
+     "message": "מח א"
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "b"
+  ],
+  "environment": {
+   "open": {
+    "datadog:question_mark": 0,
+    "datadog:wildcard_separators": 2
+   }
+  }
+ },
+ {
+  "name": "a_question_mark_alone_is_a_word",
+  "query": "?*",
+  "covers": [
+   "text::wildcard"
+  ],
+  "says": "hand",
+  "source": "the profile's rows",
+  "events": [
+   {
+    "fields": {
+     "message": "a"
+    }
+   },
+   {
+    "fields": {
+     "message": "ab c"
+    }
+   },
+   {
+    "fields": {
+     "message": "- -"
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "b"
+  ],
+  "environment": {
+   "open": {
+    "datadog:question_mark": 0
+   }
+  }
+ },
+ {
+  "name": "a_question_mark_in_one_word_stays_in_it",
+  "query": "a?b",
+  "covers": [
+   "text::wildcard"
+  ],
+  "says": "hand",
+  "source": "the profile's rows",
+  "events": [
+   {
+    "fields": {
+     "message": "a日b"
+    }
+   },
+   {
+    "fields": {
+     "message": "axb"
+    }
+   },
+   {
+    "fields": {
+     "message": "a1b"
+    }
+   }
+  ],
+  "ids": [
+   "b",
+   "c"
+  ],
+  "environment": {
+   "open": {
+    "datadog:question_mark": 0
+   }
+  }
+ },
+ {
+  "name": "a_wildcard_before_a_dot_in_one_word",
+  "query": "web*.exe",
+  "covers": [
+   "text::wildcard"
+  ],
+  "says": "hand",
+  "source": "the profile's rows",
+  "events": [
+   {
+    "fields": {
+     "message": "web1.exe"
+    }
+   },
+   {
+    "fields": {
+     "message": "web.exe"
+    }
+   },
+   {
+    "fields": {
+     "message": "web exe"
+    }
+   }
+  ],
+  "ids": [
+   "b"
+  ],
+  "environment": {
+   "open": {
+    "datadog:wildcard_separators": 0
+   }
+  }
+ },
+ {
+  "name": "a_wildcard_before_a_dot_across_the_message",
+  "query": "version*.2",
+  "covers": [
+   "text::wildcard"
+  ],
+  "says": "hand",
+  "source": "the profile's rows",
+  "events": [
+   {
+    "fields": {
+     "message": "version.2"
+    }
+   },
+   {
+    "fields": {
+     "message": "version 2"
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ],
+  "environment": {
+   "open": {
+    "datadog:wildcard_separators": 2
+   }
+  }
+ },
+ {
+  "name": "a_sign_and_a_wildcard_across_the_message",
+  "query": "_*",
+  "covers": [
+   "text::wildcard"
+  ],
+  "says": "hand",
+  "source": "the profile's rows",
+  "events": [
+   {
+    "fields": {
+     "message": "a _ b"
+    }
+   },
+   {
+    "fields": {
+     "message": "_a"
+    }
+   },
+   {
+    "fields": {
+     "message": "a"
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "b"
+  ],
+  "environment": {
+   "open": {
+    "datadog:wildcard_separators": 2
+   }
+  }
+ },
+ {
+  "name": "a_sign_and_a_wildcard_in_one_word",
+  "query": "_*",
+  "covers": [
+   "text::wildcard"
+  ],
+  "says": "hand",
+  "source": "the profile's rows",
+  "events": [
+   {
+    "fields": {
+     "message": "a _ b"
+    }
+   },
+   {
+    "fields": {
+     "message": "_a"
+    }
+   },
+   {
+    "fields": {
+     "message": "a"
+    }
+   }
+  ],
+  "ids": [
+   "b"
+  ],
+  "environment": {
+   "open": {
+    "datadog:wildcard_separators": 0
+   }
+  }
+ },
+ {
   "name": "free_text_with_glued_quotes_as_a_group",
   "query": "foo\"bar baz\"",
   "covers": [
