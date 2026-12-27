@@ -191,7 +191,7 @@ proof fn lemma_elements(
                     value_at(made, parts[k].column),
                 ) == elements(
                     e,
-                    under(rules, of, name_at(keys, fields, k), hit_of(rules, of, n, t)),
+                    under(e, rules, of, name_at(keys, fields, k), hit_of(rules, of, n, t)),
                 )
         }),
 {
@@ -203,14 +203,14 @@ proof fn lemma_elements(
     assert forall|k: int| 0 <= k < parts.len() implies holds(made, (#[trigger] parts[k]).column)
         && spread(value_at(made, parts[k].column)) == elements(
         e,
-        under(rules, of, name_at(keys, fields, k), hit_of(rules, of, n, t)),
+        under(e, rules, of, name_at(keys, fields, k), hit_of(rules, of, n, t)),
     ) by {
         let name = name_at(keys, fields, k);
         lemma_name(rules, of, keys, fields, k);
         assert(names[k] == parts[k].column);
-        assert(says[k] == several_read(e, under_row(rules, of, name, n)));
-        lemma_under_row(rules, of, name, name, n, t);
-        lemma_spread(e, under_row(rules, of, name, n)(t.row));
+        assert(says[k] == several_read(e, under_row(e, rules, of, name, n)));
+        lemma_under_row(e, rules, of, name, name, n, t);
+        lemma_spread(e, under_row(e, rules, of, name, n)(t.row));
     }
 }
 
@@ -361,7 +361,13 @@ proof fn lemma_fits(
             0 <= k < pick.len() ==> is_place(
                 elements(
                     e,
-                    under(rules, of, #[trigger] name_at(keys, fields, k), hit_of(rules, of, n, t)),
+                    under(
+                        e,
+                        rules,
+                        of,
+                        #[trigger] name_at(keys, fields, k),
+                        hit_of(rules, of, n, t),
+                    ),
                 ),
                 pick[k],
             ),
@@ -375,7 +381,7 @@ proof fn lemma_fits(
     let hit = hit_of(rules, of, n, t);
     if fits(parts, set, pick) {
         assert forall|k: int| 0 <= k < pick.len() implies is_place(
-            elements(e, under(rules, of, #[trigger] name_at(keys, fields, k), hit)),
+            elements(e, under(e, rules, of, #[trigger] name_at(keys, fields, k), hit)),
             pick[k],
         ) by {
             let column = parts[k].column;
@@ -384,7 +390,7 @@ proof fn lemma_fits(
     }
     if forall|k: int|
         0 <= k < pick.len() ==> is_place(
-            elements(e, under(rules, of, #[trigger] name_at(keys, fields, k), hit)),
+            elements(e, under(e, rules, of, #[trigger] name_at(keys, fields, k), hit)),
             pick[k],
         ) {
         assert forall|k: int| 0 <= k < parts.len() implies is_place(
@@ -392,7 +398,7 @@ proof fn lemma_fits(
             pick[k],
         ) by {
             let name = name_at(keys, fields, k);
-            assert(is_place(elements(e, under(rules, of, name, hit)), pick[k]));
+            assert(is_place(elements(e, under(e, rules, of, name, hit)), pick[k]));
         }
     }
 }
@@ -453,7 +459,7 @@ proof fn lemma_split_column(
         ({
             let made = made_row(e, rules, of, keys, fields, n, t, pick);
             let part = parts_of(keys, fields, counts_values(of))[k];
-            let v = under(rules, of, name_at(keys, fields, k), hit_of(rules, of, n, t));
+            let v = under(e, rules, of, name_at(keys, fields, k), hit_of(rules, of, n, t));
             &&& is_place(elements(e, v), pick[k])
             &&& seen(made, part.column) == element(elements(e, v), pick[k])
             &&& part.index matches Some(index) ==> seen(made, index) == Means::Int(pick[k])
@@ -462,7 +468,7 @@ proof fn lemma_split_column(
     let parts = parts_of(keys, fields, counts_values(of));
     let set = set_row(e, rules, of, keys, fields, n, t.row);
     let made = made_row(e, rules, of, keys, fields, n, t, pick);
-    let v = under(rules, of, name_at(keys, fields, k), hit_of(rules, of, n, t));
+    let v = under(e, rules, of, name_at(keys, fields, k), hit_of(rules, of, n, t));
     let column = parts[k].column;
     assert(is_place(elements(e, v), pick[k])) by {
         lemma_fits(e, rules, of, keys, fields, n, t, pick);
@@ -577,7 +583,7 @@ proof fn lemma_split_key(
     let j = lemma_kept_word(keys, of.group_by@, i);
     lemma_key_pick(keys, of.group_by@, pick);
     assert(parts_of(keys, fields, counts_values(of))[j].column == by_column(word.text@));
-    assert(under(rules, of, word, picked) == under(rules, of, name_at(keys, fields, j), hit));
+    assert(under(e, rules, of, word, picked) == under(e, rules, of, name_at(keys, fields, j), hit));
     assert((picked.key)(word.text@) == pick[j]) by {
         assert(key_pick(keys, pick)(keys[j].text@) == pick[j]);
     }
@@ -629,7 +635,7 @@ proof fn lemma_split_counted(
     assert(part.column == value_column(word.text@));
     assert(part.index == Some(nth_column(word.text@)));
     assert(name_at(keys, fields, k) == *fields[j]);
-    assert(under(rules, of, word, picked) == under(rules, of, *fields[j], hit));
+    assert(under(e, rules, of, word, picked) == under(e, rules, of, *fields[j], hit));
     assert((picked.counted)(word.text@) == pick[k]) by {
         assert(value_pick(keys, fields, true, pick)(fields[j].text@) == pick[keys.len() + j]);
     }
@@ -660,7 +666,7 @@ proof fn lemma_split_number(
         seen(made_row(e, rules, of, keys, fields, n, t, pick), value_column(fields_of(of)[i].text@))
             == as_a_number(
             e,
-            under(rules, of, fields_of(of)[i], picked_hit(rules, of, keys, fields, n, t, pick)),
+            under(e, rules, of, fields_of(of)[i], picked_hit(rules, of, keys, fields, n, t, pick)),
         ),
 {
     let word = fields_of(of)[i];
@@ -672,8 +678,8 @@ proof fn lemma_split_number(
     let set = set_row(e, rules, of, keys, fields, n, t.row);
     let made = made_row(e, rules, of, keys, fields, n, t, pick);
     let parts = parts_of(keys, fields, counts_values(of));
-    let v = under(rules, of, *fields[j], hit);
-    assert(under(rules, of, word, picked) == v);
+    let v = under(e, rules, of, *fields[j], hit);
+    assert(under(e, rules, of, word, picked) == v);
     assert(holds(set, column) && value_at(set, column) == as_a_number(e, v)) by {
         let names = names_set(rules, of, keys, fields);
         assert(k < names.len());
@@ -682,9 +688,9 @@ proof fn lemma_split_number(
         assert(readings(e, rules, of, keys, fields, n)[k] == field_read(
             e,
             of,
-            under_row(rules, of, *fields[j], n),
+            under_row(e, rules, of, *fields[j], n),
         ));
-        lemma_under_row(rules, of, *fields[j], word, n, t);
+        lemma_under_row(e, rules, of, *fields[j], word, n, t);
         lemma_set(e, rules, of, keys, fields, n, t.row);
     }
     assert forall|m: int| 0 <= m < parts.len() implies !sets(#[trigger] parts[m], column) by {
@@ -874,7 +880,7 @@ proof fn lemma_split_prepared(
     ) == if of.kind->0.text@ == "value_count"@ {
         as_counted(e, rules, of, fields_of(of)[i], picked)
     } else {
-        as_a_number(e, under(rules, of, fields_of(of)[i], picked))
+        as_a_number(e, under(e, rules, of, fields_of(of)[i], picked))
     } by {
         if counts_values(of) {
             lemma_split_counted(e, rules, of, keys, fields, n, t, pick, i);
@@ -942,7 +948,10 @@ proof fn lemma_picked_keys(
     ensures
         forall|i: int|
             0 <= i < of.group_by@.len() ==> is_place(
-                elements(e, under(rules, of, #[trigger] of.group_by@[i], hit_of(rules, of, n, t))),
+                elements(
+                    e,
+                    under(e, rules, of, #[trigger] of.group_by@[i], hit_of(rules, of, n, t)),
+                ),
                 key_pick(keys, pick)(of.group_by@[i].text@),
             ),
 {
@@ -950,13 +959,13 @@ proof fn lemma_picked_keys(
     lemma_fits(e, rules, of, keys, fields, n, t, pick);
     lemma_key_pick(keys, of.group_by@, pick);
     assert forall|i: int| 0 <= i < of.group_by@.len() implies is_place(
-        elements(e, under(rules, of, #[trigger] of.group_by@[i], whole)),
+        elements(e, under(e, rules, of, #[trigger] of.group_by@[i], whole)),
         key_pick(keys, pick)(of.group_by@[i].text@),
     ) by {
         let j = lemma_kept_word(keys, of.group_by@, i);
         let name = name_at(keys, fields, j);
-        assert(under(rules, of, of.group_by@[i], whole) == under(rules, of, name, whole));
-        assert(is_place(elements(e, under(rules, of, name, whole)), pick[j]));
+        assert(under(e, rules, of, of.group_by@[i], whole) == under(e, rules, of, name, whole));
+        assert(is_place(elements(e, under(e, rules, of, name, whole)), pick[j]));
         assert(key_pick(keys, pick)(keys[j].text@) == pick[j]);
     }
 }
@@ -987,7 +996,10 @@ proof fn lemma_picked_values(
     ensures
         forall|i: int|
             0 <= i < fields_of(of).len() ==> is_place(
-                elements(e, under(rules, of, #[trigger] fields_of(of)[i], hit_of(rules, of, n, t))),
+                elements(
+                    e,
+                    under(e, rules, of, #[trigger] fields_of(of)[i], hit_of(rules, of, n, t)),
+                ),
                 value_pick(keys, fields, true, pick)(fields_of(of)[i].text@),
             ),
 {
@@ -995,15 +1007,15 @@ proof fn lemma_picked_values(
     lemma_fits(e, rules, of, keys, fields, n, t, pick);
     lemma_value_pick(keys, fields, fields_of(of), pick);
     assert forall|i: int| 0 <= i < fields_of(of).len() implies is_place(
-        elements(e, under(rules, of, #[trigger] fields_of(of)[i], whole)),
+        elements(e, under(e, rules, of, #[trigger] fields_of(of)[i], whole)),
         value_pick(keys, fields, true, pick)(fields_of(of)[i].text@),
     ) by {
         let j = lemma_kept_word(fields, fields_of(of), i);
         let k = keys.len() + j;
         let name = name_at(keys, fields, k);
         assert(name == *fields[j]);
-        assert(under(rules, of, fields_of(of)[i], whole) == under(rules, of, name, whole));
-        assert(is_place(elements(e, under(rules, of, name, whole)), pick[k]));
+        assert(under(e, rules, of, fields_of(of)[i], whole) == under(e, rules, of, name, whole));
+        assert(is_place(elements(e, under(e, rules, of, name, whole)), pick[k]));
         assert(value_pick(keys, fields, true, pick)(fields[j].text@) == pick[keys.len() + j]);
     }
 }
@@ -1075,7 +1087,7 @@ proof fn lemma_part_picks(
     let whole = hit_of(rules, of, n, t);
     let picked = picked_hit(rules, of, keys, fields, n, t, pick);
     assert forall|k: int| 0 <= k < pick.len() implies is_place(
-        elements(e, under(rules, of, #[trigger] name_at(keys, fields, k), whole)),
+        elements(e, under(e, rules, of, #[trigger] name_at(keys, fields, k), whole)),
         pick[k],
     ) by {
         let name = name_at(keys, fields, k);
@@ -1083,7 +1095,7 @@ proof fn lemma_part_picks(
             assert(of.group_by@.contains(*keys[k]));
             let i = choose|i: int| 0 <= i < of.group_by@.len() && of.group_by@[i] == *keys[k];
             assert(is_place(
-                elements(e, under(rules, of, of.group_by@[i], whole)),
+                elements(e, under(e, rules, of, of.group_by@[i], whole)),
                 (part.key)(of.group_by@[i].text@),
             ));
         } else {
@@ -1092,7 +1104,7 @@ proof fn lemma_part_picks(
             let i = choose|i: int|
                 0 <= i < fields_of(of).len() && fields_of(of)[i] == *fields[k - keys.len()];
             assert(is_place(
-                elements(e, under(rules, of, fields_of(of)[i], whole)),
+                elements(e, under(e, rules, of, fields_of(of)[i], whole)),
                 (part.counted)(fields_of(of)[i].text@),
             ));
         }
