@@ -7,10 +7,11 @@
 //!
 //! What is proved: a part becomes a box exactly when `unread_in` holds of it, and
 //! the box is the one `box_of` writes out; no other part is changed, nor what a
-//! constant holds. Where there is no box, every pattern the part writes is read
-//! (`lemma_none_missed`), and two parts that ask different questions have boxes
-//! that ask different questions (`lemma_boxes_differ`). Trusted: what
-//! `opentide-mir` answers of a pattern is what `mir_reads` names (`ask_mir`).
+//! constant holds. Where a part that states its dialect has no box, every pattern
+//! it writes is read (`lemma_none_missed`), and two parts that ask different
+//! questions have boxes that ask different questions (`lemma_boxes_differ`).
+//! Each lemma says what it leaves out. Trusted: what `opentide-mir` answers of a
+//! pattern is what `mir_reads` names (`ask_mir`).
 
 #[cfg(verus_keep_ghost)]
 use opentide_mir::json;
