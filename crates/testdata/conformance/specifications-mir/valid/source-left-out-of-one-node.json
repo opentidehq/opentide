@@ -1,0 +1,20 @@
+{
+  "about": "a `-` name leaves a source out of its own node: the rule still reads it through the other",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "union",
+        "inputs": [{"node": "source", "name": ["events", "other"]}, {"node": "source", "name": ["events", "-other"]}]
+      }
+    },
+    "alert": {"schedule": {"stream": true}, "unit": "row"}
+  },
+  "trace": {
+    "now": "2026-01-01T12:00:00Z",
+    "events": [{"id": "e1", "source": "other", "time": "2026-01-01T11:00:00Z", "fields": {}}]
+  },
+  "expect": [{"rows": [{"events": ["e1"]}], "alerts": [{"events": ["e1"]}]}]
+}

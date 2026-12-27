@@ -1,0 +1,22 @@
+{
+  "about": "a length is never negative, among the candidates of an open value too",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "session",
+        "input": {"node": "source", "name": "events"},
+        "partition": [],
+        "order": [{"by": {"field": "$time"}, "dir": "asc", "missing": "first"}],
+        "time": {"field": "$time"},
+        "as": "s",
+        "edge": "stays",
+        "max_gap": {"open": ["1m", "-1m"], "id": "gap", "reason": "r"}
+      }
+    },
+    "alert": null
+  },
+  "says": "is not valid under any of the given schemas"
+}
