@@ -122,8 +122,9 @@ const LARGEST: usize = 20_000;
 
 /// How much may be made while the names of a query are followed, in parts of a
 /// module. Each use of a name makes what it stands for again, so thirty `let`s
-/// that each read the one before twice are a thousand million parts. Past this
-/// the query is one box. The largest of the corpora makes 8,080.
+/// that each read the one before twice are a thousand million parts. What goes
+/// through several functions counts in each. Past this the query is one box. The
+/// largest of the corpora makes 8,080.
 const MOST_WORK: usize = 2_000_000;
 
 /// How many parts something has, a long text counted as several.
