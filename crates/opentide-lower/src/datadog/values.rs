@@ -32,7 +32,9 @@ use super::words::lemma_same;
 use crate::form::{Predicate, Why};
 #[cfg(verus_keep_ghost)]
 use crate::told::{true_when, worth};
-use crate::words::{Case, WordPart};
+use crate::words::Case;
+#[cfg(verus_keep_ghost)]
+use crate::words::WordPart;
 
 /// How a value is written beside others.
 #[verus_verify]
@@ -322,17 +324,24 @@ impl Lower<'_, '_> {
     #[verus_spec(r =>
         requires
             !(of is Text),
+            phrases.len() == values.len(),
         ensures
-            forall|q: Asked, w: World, s: Scope| #[trigger] self.fits(q, w, s) ==> true_when(w, r, s, meaning::some_search(q, of, terms(values@))),
+            forall|q: Asked, w: World, s: Scope| #[trigger] self.fits(q, w, s) ==> true_when(w, r, s, meaning::some_search(q, of, terms(values@), phrases@)),
     )]
-    fn search(&self, of: Searched, values: &[Vec<Letter>], at: ByteSpan) -> Predicate {
+    fn search(
+        &self,
+        of: Searched,
+        values: &[Vec<Letter>],
+        phrases: &[bool],
+        at: ByteSpan,
+    ) -> Predicate {
         if values.len() == 1 {
-            let r = self.search_one(of, &values[0], at);
+            let r = self.search_one(of, &values[0], phrases[0], at);
             proof! {
-                assert forall|q: Asked, w: World, s: Scope| #[trigger] self.fits(q, w, s) implies true_when(w, r, s, meaning::some_search(q, of, terms(values@))) by {
+                assert forall|q: Asked, w: World, s: Scope| #[trigger] self.fits(q, w, s) implies true_when(w, r, s, meaning::some_search(q, of, terms(values@), phrases@)) by {
                     let all = terms(values@);
                     assert(all[0] == values@[0]@);
-                    assert(meaning::some_search(q, of, all) == found(q, of, all[0]));
+                    assert(meaning::some_search(q, of, all, phrases@) == found(q, of, all[0], phrases@[0]));
                 }
             }
             return r;
@@ -342,19 +351,20 @@ impl Lower<'_, '_> {
         #[cfg_attr(verus_keep_ghost, verus_spec(
             invariant
                 !(of is Text),
+                phrases.len() == values.len(),
                 i <= values.len(),
                 tests.len() == i,
                 forall|q: Asked, w: World, s: Scope, k: int| #![trigger self.fits(q, w, s), tests@[k]]
-                    self.fits(q, w, s) && 0 <= k < i ==> true_when(w, tests@[k], s, found(q, of, terms(values@)[k])),
+                    self.fits(q, w, s) && 0 <= k < i ==> true_when(w, tests@[k], s, found(q, of, terms(values@)[k], phrases@[k])),
             decreases values.len() - i
         ))]
         while i < values.len() {
-            let one = self.search_one(of, &values[i], at);
+            let one = self.search_one(of, &values[i], phrases[i], at);
             proof_decl! { let ghost before = tests@; }
             tests.push(one);
             proof! {
                 assert forall|q: Asked, w: World, s: Scope, k: int| #![trigger self.fits(q, w, s), tests@[k]]
-                    self.fits(q, w, s) && 0 <= k < i + 1 implies true_when(w, tests@[k], s, found(q, of, terms(values@)[k])) by {
+                    self.fits(q, w, s) && 0 <= k < i + 1 implies true_when(w, tests@[k], s, found(q, of, terms(values@)[k], phrases@[k])) by {
                     if k < i {
                         assert(tests@[k] == before[k]);
                     } else {
@@ -367,22 +377,22 @@ impl Lower<'_, '_> {
         proof_decl! { let ghost given = tests@; }
         let r = self.any(tests, at);
         proof! {
-            assert forall|q: Asked, w: World, s: Scope| #[trigger] self.fits(q, w, s) implies true_when(w, r, s, meaning::some_search(q, of, terms(values@))) by {
+            assert forall|q: Asked, w: World, s: Scope| #[trigger] self.fits(q, w, s) implies true_when(w, r, s, meaning::some_search(q, of, terms(values@), phrases@)) by {
                 let all = terms(values@);
-                let hold = Seq::new(all.len(), |k: int| found(q, of, all[k]));
+                let hold = Seq::new(all.len(), |k: int| found(q, of, all[k], phrases@[k]));
                 assert(each_when(w, given, s, hold));
-                assert((exists|k: int| 0 <= k < hold.len() && hold[k]) == meaning::some_search(q, of, all)) by {
-                    if meaning::some_search(q, of, all) {
+                assert((exists|k: int| 0 <= k < hold.len() && hold[k]) == meaning::some_search(q, of, all, phrases@)) by {
+                    if meaning::some_search(q, of, all, phrases@) {
                         let k = choose|k: int| 0 <= k < all.len() && if meaning::wild(#[trigger] all[k]) {
                             meaning::has_pattern(q, of, all[k])
                         } else {
-                            meaning::has_words(q, of, meaning::text_of(all[k]), WordPart::Phrase)
+                            meaning::has_several(q, of, all[k], phrases@[k])
                         };
                         assert(hold[k]);
                     }
                     if exists|k: int| 0 <= k < hold.len() && hold[k] {
                         let k = choose|k: int| 0 <= k < hold.len() && hold[k];
-                        assert(found(q, of, all[k]));
+                        assert(found(q, of, all[k], phrases@[k]));
                     }
                 }
             }
@@ -395,31 +405,39 @@ impl Lower<'_, '_> {
         requires
             !(of is Text),
         ensures
-            forall|q: Asked, w: World, s: Scope| #[trigger] self.fits(q, w, s) ==> true_when(w, r, s, found(q, of, value@)),
+            forall|q: Asked, w: World, s: Scope| #[trigger] self.fits(q, w, s) ==> true_when(w, r, s, found(q, of, value@, phrase)),
     )]
-    fn search_one(&self, of: Searched, value: &[Letter], at: ByteSpan) -> Predicate {
+    fn search_one(&self, of: Searched, value: &[Letter], phrase: bool, at: ByteSpan) -> Predicate {
         if scan::wild(value) {
             self.pattern(of, value, at)
         } else {
-            self.words(of, &scan::text(value), WordPart::Phrase, at)
+            self.several(of, value, phrase, at)
         }
     }
 
     /// Whether what a clause reads is one of some texts, whose quotes are settled.
     #[verus_spec(r =>
+        requires
+            phrases.len() == values.len(),
         ensures
-            forall|q: Asked, w: World, s: Scope| #[trigger] self.fits(q, w, s) ==> true_when(w, r, s, matched_text(q, named(name), terms(values@))),
+            forall|q: Asked, w: World, s: Scope| #[trigger] self.fits(q, w, s) ==> true_when(w, r, s, matched_text(q, named(name), terms(values@), phrases@)),
     )]
-    fn matched_text(&self, name: Option<&str>, values: &[Vec<Letter>], at: ByteSpan) -> Predicate {
+    fn matched_text(
+        &self,
+        name: Option<&str>,
+        values: &[Vec<Letter>],
+        phrases: &[bool],
+        at: ByteSpan,
+    ) -> Predicate {
         let Some(name) = name else {
-            return self.search(Searched::All, values, at);
+            return self.search(Searched::All, values, phrases, at);
         };
         let whole = self.attribute(name, values, at);
         if !same(name, "message") {
             return whole;
         }
         // Nobody says whether this searches words or compares.
-        let words = self.search(Searched::Message, values, at);
+        let words = self.search(Searched::Message, values, phrases, at);
         self.either("message_search", words, whole, at)
     }
 
@@ -430,17 +448,25 @@ impl Lower<'_, '_> {
     )]
     pub fn matched(&self, name: Option<&str>, values: &[Vec<Letter>], at: ByteSpan) -> Predicate {
         let (grouped, kept, glued) = both_ways(values);
-        let without = self.matched_text(name, &grouped, at);
+        let phrases = as_phrases(values);
+        proof! {
+            assert(phrases@ =~= terms(values@).map_values(|one: Seq<Letter>| meaning::alone(one))) by {
+                assert forall|i: int| 0 <= i < values.len() implies #[trigger] terms(values@)[i] == values@[i]@ by {}
+            }
+            assert(terms(grouped@).len() == terms(values@).len());
+            assert(terms(kept@).len() == terms(values@).len());
+        }
+        let without = self.matched_text(name, &grouped, &phrases, at);
         if !glued {
             proof! {
-                assert forall|q: Asked| #[trigger] meaning::matched(q, named(name), terms(values@)) == matched_text(q, named(name), terms(grouped@)) by {
+                assert forall|q: Asked| #[trigger] meaning::matched(q, named(name), terms(values@)) == matched_text(q, named(name), terms(grouped@), phrases@) by {
                     lemma_unglued(q, values@, grouped@, kept@);
                 }
             }
             return without;
         }
         // Quotes glued to a term group its text, or are characters of it.
-        let with = self.matched_text(name, &kept, at);
+        let with = self.matched_text(name, &kept, &phrases, at);
         let r = self.either("glued_quotes", without, with, at);
         proof! {
             assert forall|q: Asked, w: World, s: Scope| #[trigger] self.fits(q, w, s) implies true_when(w, r, s, meaning::matched(q, named(name), terms(values@))) by {
@@ -529,8 +555,18 @@ pub fn leaf(name: Option<&str>, term: &[Letter]) -> Leaf {
         Some(name) => same(name, "tags"),
         None => false,
     };
+    // `*:` and `message:` may search words.
+    let words = match name {
+        Some(name) => same(name, "message"),
+        None => true,
+    };
     let first = !term.is_empty() && matches!(term[0], Letter::Plain('-' | '!'));
-    if scan::has(term, '~') || scan::has(term, '^') || (scan::has(term, ':') && !tags) || first {
+    if scan::has(term, '~')
+        || scan::has(term, '^')
+        || (scan::has(term, ':') && !tags)
+        || first
+        || (words && scan::crossed(term))
+    {
         Leaf::Odd
     } else if scan::has(term, '!') {
         Leaf::Bang
@@ -578,23 +614,51 @@ fn both_ways(of: &[Vec<Letter>]) -> (Vec<Vec<Letter>>, Vec<Vec<Letter>>, bool) {
     (without, with, glued)
 }
 
+/// Which of some values are phrases, as written.
+#[verus_spec(r =>
+    ensures
+        r.len() == of.len(),
+        forall|i: int| 0 <= i < of.len() ==> #[trigger] r[i] == meaning::alone(of[i]@),
+)]
+fn as_phrases(of: &[Vec<Letter>]) -> Vec<bool> {
+    let mut out: Vec<bool> = Vec::new();
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= of.len(),
+            out.len() == i,
+            forall|k: int| 0 <= k < i ==> #[trigger] out[k] == meaning::alone(of[k]@),
+        decreases of.len() - i
+    ))]
+    while i < of.len() {
+        out.push(scan::alone(&of[i]));
+        i += 1;
+    }
+    out
+}
+
 verus! {
 
 /// A search for one text.
-pub open spec fn found(q: Asked, of: Searched, value: Seq<Letter>) -> bool {
+pub open spec fn found(q: Asked, of: Searched, value: Seq<Letter>, phrase: bool) -> bool {
     if meaning::wild(value) {
         meaning::has_pattern(q, of, value)
     } else {
-        meaning::has_words(q, of, meaning::text_of(value), WordPart::Phrase)
+        meaning::has_several(q, of, value, phrase)
     }
 }
 
 /// `matched` behind what the quotes are.
-pub open spec fn matched_text(q: Asked, field: Option<Text>, values: Seq<Seq<Letter>>) -> bool {
+pub open spec fn matched_text(
+    q: Asked,
+    field: Option<Text>,
+    values: Seq<Seq<Letter>>,
+    phrases: Seq<bool>,
+) -> bool {
     match field {
-        None => meaning::some_search(q, Searched::All, values),
+        None => meaning::some_search(q, Searched::All, values, phrases),
         Some(name) => if name == "message"@ && !other(q, "message_search"@) {
-            meaning::some_search(q, Searched::Message, values)
+            meaning::some_search(q, Searched::Message, values, phrases)
         } else {
             meaning::attribute(q, name, values)
         },
