@@ -51,7 +51,7 @@ source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70d
 
 [[answer]]
 to = "time"
-says = "A rule has no window of its own: whoever schedules it sets one. A correlation's `timespan` is a time frame around the events themselves. Whether it slides or lies on a grid is, for a correlation that counts, the open value `time_frame`, and whether two events exactly that far apart are in it is `edge`. The time modifiers read a clock without a zone (`time_zone`)."
+says = "A rule has no window of its own: whoever schedules it sets one. A correlation's `timespan` is a time frame around the events themselves. Whether it slides or lies on a grid is the open value `time_frame`, for every type of correlation; where it slides, whether two events exactly that far apart are in it is `edge`. The time modifiers read a clock without a zone (`time_zone`)."
 status = "open"
 source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-correlation-rules-specification.md#time-selection"
 
@@ -123,7 +123,7 @@ reason = "Sigma does not say whether two fields that are both absent are equal."
 
 [[open]]
 name = "time_frame"
-reason = "The specification counts events in a time frame and leaves to the backend whether that slides with the events or lies on a fixed grid."
+reason = "The specification looks for events in a time frame and leaves to the backend whether that slides with the events or lies on a fixed grid."
 
 [[open]]
 name = "edge"
@@ -151,7 +151,7 @@ reason = "Sigma does not say whether two events of the same instant are in order
 
 [[open]]
 name = "occurrences"
-reason = "Sigma does not say whether a `temporal` correlation gives every combination of events, or one for each group."
+reason = "Sigma does not say whether a `temporal` correlation gives every combination of events, or one for each group and time frame."
 
 [[open]]
 name = "nested_time"
@@ -728,14 +728,14 @@ source = "https://github.com/SigmaHQ/pySigma/blob/v2.5.0/sigma/correlations.py"
 [[row]]
 of = "correlation type"
 names = ["temporal"]
-code = "A `sequence` in any order with a step for each rule, in which one event may stand for several. Its time frame slides, as the specification asks where a backend can: one that has only static boundaries finds less. With a `condition` that less than all rules meet, the number of different rules in the time frame of each event, which `time_frame` puts on a grid or not."
+code = "A `sequence` in any order with a step for each rule, in which one event may stand for several. The events are in one time frame, which slides or is a part of a grid (`time_frame`): the time's part of the grid is one more key of each step. A `keep` over it has every combination, or one for each group and time frame (`occurrences`); a time frame that slides is the one that ends at the last event. pySigma's backends for Databricks and ClickHouse give one row for each group of a whole search, which is neither answer; opentide deploys to neither product. With a `condition` that less than all rules meet, the number of different rules in the time frame of each event, which `time_frame` puts on a grid or not as well."
 status = "documented"
 source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-correlation-rules-specification.md#temporal-proximity-temporal"
 
 [[row]]
 of = "correlation type"
 names = ["temporal_ordered"]
-code = "A `sequence` in the order of `rules`, of all of them also where the `condition` holds for fewer: pySigma's matcher and its backends for Splunk and EQL ask for each rule before the next. With a `condition` that does not hold for all of them, or that one rule meets by itself, it is a box: `a or b` says the latter, and the matcher finds either."
+code = "A `sequence` in the order of `rules`, of all of them also where the `condition` holds for fewer: pySigma's matcher and its backends for Splunk and EQL ask for each rule before the next. The time frame and the occurrences are those of a `temporal`. With a `condition` that does not hold for all of them, or that one rule meets by itself, it is a box: `a or b` says the latter, and the matcher finds either."
 status = "documented"
 source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-correlation-rules-specification.md#ordered-temporal-proximity-temporal_ordered"
 
