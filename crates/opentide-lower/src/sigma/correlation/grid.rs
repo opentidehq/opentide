@@ -30,8 +30,6 @@ use super::says::seen;
 use super::windows::drafted::{bin_json, lemma_bin_form};
 #[cfg(verus_keep_ghost)]
 use super::windows::rows::{Says, read_of};
-#[cfg(verus_keep_ghost)]
-use crate::form::Value as _;
 use crate::form::{Constant, Term, Value as _, int};
 #[cfg(verus_keep_ghost)]
 use crate::made::Reads as _;

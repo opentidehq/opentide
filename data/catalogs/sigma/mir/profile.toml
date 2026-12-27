@@ -624,7 +624,7 @@ source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70d
 [[row]]
 of = "correlation"
 names = ["correlation.timespan"]
-code = "The time frame. pySigma also takes `w`, `M` and `y`: a week, and a mean month and year of 2,629,746 and 31,556,952 seconds. On a grid, `M` and `y` are calendar months in UTC, as in the queries that pySigma writes for Splunk and ES|QL. Several are grouped from January of the year 1, as Elasticsearch does; where Splunk starts them is not documented."
+code = "The time frame. pySigma also takes `w`, `M` and `y`: a week, and a mean month and year of 2,629,746 and 31,556,952 seconds. On a grid, `M` and `y` are the calendar's, as in the queries that pySigma writes for Splunk (`bin _time span=1mon`) and ES|QL (`date_trunc`). They are cut in UTC, as in ES|QL. Splunk cuts days, months and years at the midnight of the user who searches, which is not among the answers. Several are grouped from January of the year 1, as Elasticsearch does (https://github.com/elastic/elasticsearch/blob/main/server/src/main/java/org/elasticsearch/common/time/DateUtils.java); where Splunk starts them is not documented."
 status = "documented"
 source = "https://github.com/SigmaHQ/pySigma/blob/v2.5.0/sigma/correlations.py"
 
