@@ -131,7 +131,7 @@ fn rounded(x: f64) -> Option<i64> {
     let below = x.floor();
     // `x + 0.5` may be rounded itself.
     let up = if x - below < 0.5 { 0.0 } else { 1.0 };
-    (-bound < x && x < bound).then(|| (below + up) as i64)
+    (-bound < x && x < bound).then_some((below + up) as i64)
 }
 
 /// Whether a list with a literal finds another number than `==` does.

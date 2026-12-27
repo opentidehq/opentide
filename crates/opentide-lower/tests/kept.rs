@@ -744,8 +744,14 @@ fn an_eql_part_no_module_says_is_a_box() {
         ("length(s) == 1.5 and length(s) == 9".to_owned(), false),
         ("length(s) == 2 or length(s) == 9".to_owned(), false),
         ("not (length(s) != 1.5 and length(s) != 9)".to_owned(), true),
-        ("(length(s) != 1.5 and n == 9) == false or length(s) == 9".to_owned(), true),
-        ("(length(s) != 1.5 and length(s) != 9) == false".to_owned(), true),
+        (
+            "(length(s) != 1.5 and n == 9) == false or length(s) == 9".to_owned(),
+            true,
+        ),
+        (
+            "(length(s) != 1.5 and length(s) != 9) == false".to_owned(),
+            true,
+        ),
         ("n * 1 == 1.5 or n * 1 == 9".to_owned(), true),
         ("-(length(s)) == 0 * 0.3".to_owned(), true),
         ("-(length(s)) == 1 * 0.3".to_owned(), false),
