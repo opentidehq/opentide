@@ -474,7 +474,7 @@ fn all_combined(names: &Vec<String>, table: &Vec<Line>) -> Vec<Vec<Value>> {
             out@.len() == i,
             forall|k: int| 0 <= k < i ==> values_of(#[trigger] out@[k]) == combination(
                 names_of(*names),
-                record_of(table@[k].row),
+                record_of(*table@[k].row),
             ),
         decreases table@.len() - i,
     ))]
@@ -648,10 +648,7 @@ fn add_point(
     }
     let row = made?;
     let mut out: Vec<Line> = Vec::with_capacity(1);
-    out.push(Line {
-        row,
-        behind: Behind::none(),
-    });
+    out.push(Line::new(row, Behind::none()));
     proof! { assert(lines_of(out@) =~= seq![line_of(out@[0])]); }
     Ok(out)
 }

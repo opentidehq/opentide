@@ -13,7 +13,7 @@ use std::fmt::Write as _;
 
 use super::tree::Piece;
 use super::types::Type;
-use crate::form::{Choice, Op, Predicate, Term, int};
+use crate::form::{Choice, Op, Predicate, Term};
 use crate::words::{Case, Dialect, Span, Truth};
 
 /// A pattern, with the column each of its groups gives.
@@ -105,5 +105,5 @@ pub(super) fn matches(of: &Written, text: Term) -> Predicate {
 
 /// What one group takes, `""` where nothing matches.
 pub(super) fn group(of: &Written, n: i64, text: Term) -> Term {
-    super::scalar::captured_by(&of.text, of.case, &int(n), text)
+    super::texts::captured_by(&of.text, of.case, n, text)
 }
