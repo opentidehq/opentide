@@ -790,7 +790,7 @@ proof fn lemma_with_options(
 }
 
 /// A call with an option has only the keys of terms.
-pub proof fn lemma_plain_option(
+proof fn lemma_plain_option(
     j: formal::Json,
     name: Seq<char>,
     args: formal::Json,

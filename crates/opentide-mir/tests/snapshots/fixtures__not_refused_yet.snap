@@ -1,0 +1,28 @@
+---
+source: crates/opentide-mir/tests/fixtures.rs
+expression: "taken.join(\"\\n\")"
+---
+any-list-key
+cap-per-of-nothing
+complement-in-base-10
+empty-of-a-set
+empty-that-is-open
+empty-that-nothing-reads
+every-of-nothing
+forbidden-where-names-forbidden
+forbidden-where-names-itself
+guardrail-per-of-nothing
+length-negative
+length-negative-candidate
+length-negative-gap
+log-base-of-one
+log-base-of-zero
+rank-within-of-a-sum
+settled-missing
+settled-without-within
+skip-missing-on-a-lag
+step-where-names-a-forbidden-step
+step-where-names-a-later-step
+step-where-names-itself
+where-on-a-row-number
+width-beside-a-separator

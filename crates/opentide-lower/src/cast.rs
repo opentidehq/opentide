@@ -1,8 +1,8 @@
-//! Calls of `cast`, which every language shares: a value as another type, the
-//! whole steps of a time or a duration, and the time a number of steps is.
+//! Casts that any language can use: a value as a number, a text or a time, and
+//! the whole units of a time or a duration. SPL's and CQL's translations do.
 //!
-//! What is proved: each call has the value that the definition's `cast` gives
-//! with these options, for every value of its argument, wherever it stands.
+//! What is proved: each has the value that `opentide_semantics::number::cast`
+//! gives, for every value, wherever it stands. What has none is `missing`.
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::canonical::get;
 #[cfg(verus_keep_ghost)]
@@ -10,7 +10,7 @@ use opentide_semantics::env::{Env, Fate, Scope, Stop};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::form;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::function::{call, function, some_missing};
+use opentide_semantics::function::{call, function, some_list, some_missing};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::json as formal;
 #[cfg(verus_keep_ghost)]
@@ -20,7 +20,7 @@ use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::number;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::text::{decimal, duration_text, in_units, int_text, units};
+use opentide_semantics::number::cast;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Value, one};
 #[cfg(verus_keep_ghost)]
@@ -29,16 +29,14 @@ use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
 use crate::called::{
-    calls, lemma_call_worth, lemma_called, lemma_calls, lemma_one_again, lemma_option,
-    lemma_plain_option, made_call,
+    calls, comes_out, lemma_call_worth, lemma_called, lemma_calls, lemma_one_again, made_call,
+    of_calls,
 };
 #[cfg(verus_keep_ghost)]
-use crate::clock::lemma_length;
-use crate::form::Term;
-#[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
+use crate::form::{Duration, Term};
 #[cfg(verus_keep_ghost)]
-use crate::made::{Reads as _, call_json, each, plainly, says_term, terms_say};
+use crate::made::{Reads as _, each, plainly, put_in, says_term, terms_say};
 #[cfg(verus_keep_ghost)]
 use crate::told::worth;
 use crate::words::{Fraction, Kind};
@@ -49,84 +47,14 @@ macro_rules! letters {
     ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
 }
 
-/// The names of a `cast`, and of the functions that are read before it.
-#[cfg(verus_keep_ghost)]
-macro_rules! names {
-    () => { letters!["lower" "upper" "length" "substring" "concat" "trim" "replace" "capture" "split" "join" "truncate" "cast" "call" "args" "lists" "field" "const" "row" "to" "on_fail" "unit" "fraction"] };
-}
-
-/// How much one step of a count is.
-#[verus_verify]
-#[derive(Clone, Copy)]
-pub enum Per {
-    /// A second.
-    Second,
-    /// A thousandth of a second.
-    Millisecond,
-}
-
 verus! {
 
-impl Per {
-    /// How long one step is.
-    pub open spec fn nanoseconds(self) -> int {
-        match self {
-            Per::Second => 1_000_000_000,
-            Per::Millisecond => 1_000_000,
-        }
-    }
-
-    /// The duration that a module writes for one step.
-    pub open spec fn word(self) -> Seq<char> {
-        match self {
-            Per::Second => "1s"@,
-            Per::Millisecond => "1ms"@,
-        }
-    }
+/// `cast` to a type, with the length that a number is counted in.
+pub open spec fn casts(to: Kind, unit: Option<int>) -> means::Function {
+    casting(to, unit, Fraction::Cut)
 }
 
-/// The duration that is written for a step is read back as its length.
-proof fn lemma_step(per: Per)
-    ensures
-        form::a_duration(formal::Json::Str(per.word())) == Some(per.nanoseconds()),
-{
-    letters!["1s" "1ms" "s" "ms"];
-    lemma_length(per.nanoseconds());
-    reveal_with_fuel(in_units, 8);
-    reveal_with_fuel(decimal, 2);
-    assert(units().len() == 7);
-    assert(units()[0].1 == 86_400_000_000_000int) by (compute);
-    assert(units()[1].1 == 3_600_000_000_000int) by (compute);
-    assert(units()[2].1 == 60_000_000_000int) by (compute);
-    assert(units()[3].1 == 1_000_000_000int) by (compute);
-    assert(units()[4].1 == 1_000_000int) by (compute);
-    assert(units()[5].1 == 1_000int) by (compute);
-    assert(units()[6].1 == 1int) by (compute);
-    assert(int_text(1) =~= seq!['1']);
-    assert(in_units(0, 7) =~= Seq::empty());
-    assert(in_units(0, 6) =~= Seq::empty());
-    assert(in_units(0, 5) =~= Seq::empty());
-    assert(in_units(0, 4) =~= Seq::empty());
-    match per {
-        Per::Second => {
-            assert(in_units(1_000_000_000, 3) =~= "1s"@);
-            assert(in_units(1_000_000_000, 2) =~= "1s"@);
-            assert(in_units(1_000_000_000, 1) =~= "1s"@);
-            assert(in_units(1_000_000_000, 0) =~= "1s"@);
-        },
-        Per::Millisecond => {
-            assert(in_units(1_000_000, 4) =~= "1ms"@);
-            assert(in_units(1_000_000, 3) =~= "1ms"@);
-            assert(in_units(1_000_000, 2) =~= "1ms"@);
-            assert(in_units(1_000_000, 1) =~= "1ms"@);
-            assert(in_units(1_000_000, 0) =~= "1ms"@);
-        },
-    }
-    assert(duration_text(per.nanoseconds()) =~= per.word());
-    reveal(form::a_duration);
-}
-
-/// `cast` with these options, which gives `missing` where it fails.
+/// `cast` with what becomes of a fraction.
 pub open spec fn casting(to: Kind, unit: Option<int>, how: Fraction) -> means::Function {
     means::Function::Cast {
         to,
@@ -136,16 +64,13 @@ pub open spec fn casting(to: Kind, unit: Option<int>, how: Fraction) -> means::F
     }
 }
 
-/// The length of one step, where a count has one.
-pub open spec fn length_of(per: Option<Per>) -> Option<int> {
-    match per {
-        Some(per) => Some(per.nanoseconds()),
-        None => None,
-    }
+/// What a value is as another type; a fraction is cut off a whole number.
+pub open spec fn as_kind(v: Value, to: Kind, unit: Option<int>) -> Value {
+    cast(v, to, unit, Fraction::Cut)
 }
 
-/// What the function gives of a value.
-proof fn lemma_casting(
+/// A call of `cast` gives that.
+proof fn lemma_cast(
     e: Env,
     to: Kind,
     unit: Option<int>,
@@ -153,6 +78,8 @@ proof fn lemma_casting(
     v: Value,
     inner: spec_fn(int, Value) -> Fate<Value>,
 )
+    requires
+        !(to is List),
     ensures
         call(e, casting(to, unit, how), seq![v], false, inner) == Ok::<Value, Stop>(
             number::cast(v, to, unit, how),
@@ -164,206 +91,222 @@ proof fn lemma_casting(
     let own = seq![v].map_values(|v: Value| one(v));
     assert(own =~= seq![one(v)]);
     assert(own[0] == one(v));
-    if one(v) is Missing {
-        assert(some_missing(own));
-    }
-    if v is Missing {
-        assert(some_missing(seq![v]));
-    }
+    assert(some_missing(own) <==> one(v) is Missing);
+    assert(some_list(own, 0) <==> one(v) is List);
 }
 
-/// A call of `cast` with these keys is read as that function.
-proof fn lemma_cast_read(r: Term, of: Term, to: Kind, per: Option<Per>, how: Fraction)
+/// What is read of a `cast` with its options.
+proof fn lemma_read(
+    j: formal::Json,
+    args: formal::Json,
+    to: Kind,
+    unit: Option<i64>,
+    how: Fraction,
+    deep: nat,
+    f: means::Function,
+)
     requires
-        calls(r.formal(), "cast"@, each(seq![of])),
-        get(r.formal(), "to"@) == Some(to.formal()),
-        get(r.formal(), "on_fail"@) is None,
-        get(r.formal(), "unit"@) == (match per {
-            Some(per) => Some(formal::Json::Str(per.word())),
-            None => None,
-        }),
-        get(r.formal(), "fraction"@) == Some(how.formal()) || (get(r.formal(), "fraction"@) is None
-            && how is Cut),
+        calls(j, "cast"@, args),
+        get(j, "to"@) == Some(to.formal()),
+        get(j, "on_fail"@) is None,
+        get(j, "fraction"@) == Some(how.formal()) || (get(j, "fraction"@) is None && how is Cut),
+        get(j, "unit"@) == match unit {
+            Some(n) => Some(Duration(n).formal()),
+            None => None::<formal::Json>,
+        },
+        form::function_form(form::readers(deep), j) == Some(f),
     ensures
-        made_call(r, casting(to, length_of(per), how), seq![of]),
+        f == casting(
+            to,
+            match unit {
+                Some(n) => Some(n as int),
+                None => None,
+            },
+            how,
+        ),
 {
-    names!();
+    letters!["lower" "upper" "length" "substring" "concat" "trim" "replace" "capture" "split" "join" "truncate" "cast"];
     to.lemma_reads();
     how.lemma_reads();
-    if let Some(per) = per {
-        lemma_step(per);
+    reveal(form::function_form);
+    reveal(form::cast_form);
+    if let Some(n) = unit {
+        crate::clock::lemma_length(n as int);
+        reveal(form::a_duration);
+        assert(form::a_duration(Duration(n).formal()) == Some(n as int));
     }
-    let args = each(seq![of]);
-    assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies (
-    x matches means::Term::Call(g, xs, false) && g == casting(to, length_of(per), how) && terms_say(
-        args,
-        xs,
-    )) by {
-        let deep = lemma_called(r.formal(), "cast"@, args, x);
-        reveal(form::function_form);
-        reveal(form::cast_form);
-    }
+    assert(form::word_of::<Kind>(to.formal()) == Some(to));
 }
 
-/// A term that is read so has the value of its argument, made the other type.
-proof fn lemma_cast_worth(r: Term, of: Term, to: Kind, unit: Option<int>, how: Fraction)
+/// Such a draft is that call.
+proof fn lemma_made(
+    bare: Term,
+    typed: Term,
+    sized: Term,
+    r: Term,
+    args: Seq<Term>,
+    to: Kind,
+    unit: Option<i64>,
+    how: Option<Fraction>,
+)
     requires
-        made_call(r, casting(to, unit, how), seq![of]),
+        bare.formal() == crate::made::call_json("cast"@, each(args)),
+        put_in(bare.formal(), "to"@, to.formal(), typed.formal()),
+        match unit {
+            Some(n) => put_in(typed.formal(), "unit"@, Duration(n).formal(), sized.formal()),
+            None => sized == typed,
+        },
+        match how {
+            Some(how) => put_in(sized.formal(), "fraction"@, how.formal(), r.formal()),
+            None => r == sized,
+        },
     ensures
-        forall|w: World, at: Scope, v: Value| #[trigger]
-            worth(w, of, at, v) ==> worth(w, r, at, number::cast(v, to, unit, how)),
+        plainly(r.formal()),
+        made_call(
+            r,
+            casting(
+                to,
+                match unit {
+                    Some(n) => Some(n as int),
+                    None => None,
+                },
+                match how {
+                    Some(how) => how,
+                    None => Fraction::Cut,
+                },
+            ),
+            args,
+        ),
 {
-    assert forall|w: World, at: Scope, v: Value| #[trigger] worth(w, of, at, v) implies worth(
-        w,
-        r,
-        at,
-        number::cast(v, to, unit, how),
-    ) by {
-        let f = casting(to, unit, how);
-        let u = number::cast(v, to, unit, how);
-        let values = seq![v];
-        assert forall|inner: spec_fn(int, Value) -> Fate<Value>| #[trigger]
-            call(w.env, f, values, false, inner) == Ok::<Value, Stop>(u) by {
-            lemma_casting(w.env, to, unit, how, v, inner);
-        }
-        lemma_call_worth(w, r, f, seq![of], at, values, u);
+    letters!["call" "args" "lists" "field" "const" "row" "to" "unit" "on_fail" "fraction"];
+    lemma_calls("cast"@, each(args));
+    assert(calls(typed.formal(), "cast"@, each(args)));
+    assert(calls(sized.formal(), "cast"@, each(args)));
+    assert(calls(r.formal(), "cast"@, each(args)));
+    assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies (
+    x matches means::Term::Call(g, xs, false) && g == casting(
+        to,
+        match unit {
+            Some(n) => Some(n as int),
+            None => None,
+        },
+        match how {
+            Some(how) => how,
+            None => Fraction::Cut,
+        },
+    ) && terms_say(each(args), xs)) by {
+        let deep = lemma_called(r.formal(), "cast"@, each(args), x);
+        let read = match how {
+            Some(how) => how,
+            None => Fraction::Cut,
+        };
+        lemma_read(r.formal(), each(args), to, unit, read, deep, x->Call_0);
     }
 }
 
 } // verus!
 
-#[verus_verify]
-impl Per {
-    /// One step, as a module writes it.
-    #[verus_spec(r => ensures r@ == self.word())]
-    fn written(self) -> &'static str {
-        match self {
-            Self::Second => "1s",
-            Self::Millisecond => "1ms",
+/// A value as another type, a time or a duration counted in `unit`; `missing`
+/// where it is none.
+#[verus_spec(r =>
+    requires
+        !(to is List),
+    ensures
+        plainly(r.formal()),
+        forall|w: World, at: Scope, v: Value| #[trigger] worth(w, of, at, v) ==> worth(w, r, at, as_kind(v, to, match unit { Some(n) => Some(n.0 as int), None => None })),
+)]
+pub fn as_a(of: Term, to: Kind, unit: Option<Duration>) -> Term {
+    let args = vec![of];
+    proof_decl! { let ghost given = args@; }
+    let bare = Term::call("cast", args);
+    proof_decl! { let ghost first = bare; }
+    let typed = bare.with("to", to);
+    proof_decl! { let ghost second = typed; }
+    proof_decl! { let ghost per = match unit { Some(n) => Some(n.0), None => None }; }
+    let r = match unit {
+        Some(unit) => typed.with("unit", unit),
+        None => typed,
+    };
+    proof! {
+        lemma_made(first, second, r, r, given, to, per, None);
+        let per = match per { Some(n) => Some(n as int), None => None };
+        assert forall|w: World, at: Scope, v: Value| #[trigger] worth(w, of, at, v) implies worth(w, r, at, as_kind(v, to, per)) by {
+            let values = seq![v];
+            assert forall|inner: spec_fn(int, Value) -> Fate<Value>| #[trigger] call(w.env, casts(to, per), values, false, inner) == Ok::<Value, Stop>(as_kind(v, to, per)) by {
+                lemma_cast(w.env, to, per, Fraction::Cut, v, inner);
+            }
+            assert(comes_out(w.env, casts(to, per), values, as_kind(v, to, per)));
+            lemma_call_worth(w, r, casts(to, per), given, at, values, as_kind(v, to, per));
         }
     }
-}
-
-/// A value as a text, a number or a bool; `missing` where it is none.
-#[must_use]
-#[verus_spec(r =>
-    requires
-        to is Str || to is Int || to is Real || to is Bool,
-    ensures
-        plainly(r.formal()),
-        forall|w: World, at: Scope, v: Value| #[trigger] worth(w, of, at, v) ==> worth(w, r, at, number::cast(v, to, None, Fraction::Cut)),
-)]
-pub fn cast(of: Term, to: Kind) -> Term {
-    let args = vec![of];
-    proof! { assert(args@ =~= seq![of]); }
-    let first = Term::call("cast", args);
-    proof_decl! { let ghost called = first; }
-    let r = first.with("to", to);
-    proof! {
-        names!();
-        let args = each(seq![of]);
-        lemma_calls("cast"@, args);
-        lemma_option(called.formal(), "cast"@, args, "to"@, to.formal(), r.formal());
-        lemma_plain_option(called.formal(), "cast"@, args, "to"@, to.formal(), r.formal());
-        lemma_cast_read(r, of, to, None, Fraction::Cut);
-        lemma_cast_worth(r, of, to, None, Fraction::Cut);
-    }
     r
 }
 
-/// A value as a whole number, and what becomes of a fraction.
+/// How many whole units a time or a duration has, and what becomes of a fraction.
 #[must_use]
 #[verus_spec(r =>
-    requires
-        to is Int,
     ensures
         plainly(r.formal()),
-        forall|w: World, at: Scope, v: Value| #[trigger] worth(w, of, at, v) ==> worth(w, r, at, number::cast(v, to, None, how)),
+        forall|w: World, at: Scope, v: Value| #[trigger] worth(w, of, at, v) ==> worth(w, r, at, number::cast(v, Kind::Int, Some(unit.0 as int), how)),
 )]
-pub fn cast_by(of: Term, to: Kind, how: Fraction) -> Term {
+pub fn count(of: Term, unit: Duration, how: Fraction) -> Term {
     let args = vec![of];
-    proof! { assert(args@ =~= seq![of]); }
-    let first = Term::call("cast", args);
-    proof_decl! { let ghost called = first; }
-    let typed = first.with("to", to);
+    proof_decl! { let ghost given = args@; }
+    let bare = Term::call("cast", args);
+    proof_decl! { let ghost first = bare; }
+    let typed = bare.with("to", Kind::Int);
     proof_decl! { let ghost second = typed; }
-    let r = typed.with("fraction", how);
+    let sized = typed.with("unit", unit);
+    proof_decl! { let ghost third = sized; }
+    let r = sized.with("fraction", how);
     proof! {
-        names!();
-        let args = each(seq![of]);
-        lemma_calls("cast"@, args);
-        lemma_option(called.formal(), "cast"@, args, "to"@, to.formal(), second.formal());
-        lemma_option(second.formal(), "cast"@, args, "fraction"@, how.formal(), r.formal());
-        assert(get(second.formal(), "row"@) is None);
-        lemma_plain_option(second.formal(), "cast"@, args, "fraction"@, how.formal(), r.formal());
-        lemma_cast_read(r, of, to, None, how);
-        lemma_cast_worth(r, of, to, None, how);
+        let per = unit.0 as int;
+        lemma_made(first, second, third, r, given, Kind::Int, Some(unit.0), Some(how));
+        assert forall|w: World, at: Scope, v: Value| #[trigger] worth(w, of, at, v) implies worth(w, r, at, number::cast(v, Kind::Int, Some(per), how)) by {
+            let f = casting(Kind::Int, Some(per), how);
+            let u = number::cast(v, Kind::Int, Some(per), how);
+            let values = seq![v];
+            assert forall|inner: spec_fn(int, Value) -> Fate<Value>| #[trigger] call(w.env, f, values, false, inner) == Ok::<Value, Stop>(u) by {
+                lemma_cast(w.env, Kind::Int, Some(per), how, v, inner);
+            }
+            assert(comes_out(w.env, f, values, u));
+            lemma_call_worth(w, r, f, given, at, values, u);
+        }
     }
     r
 }
 
-/// How many whole steps a time or a duration has.
+/// The time so many seconds since the epoch are.
 #[must_use]
 #[verus_spec(r =>
     ensures
         plainly(r.formal()),
-        forall|w: World, at: Scope, v: Value| #[trigger] worth(w, of, at, v) ==> worth(w, r, at, number::cast(v, Kind::Int, Some(per.nanoseconds()), how)),
+        forall|w: World, at: Scope, v: Value| #[trigger] worth(w, of, at, v) ==> worth(w, r, at, as_kind(v, Kind::Time, Some(1_000_000_000int))),
 )]
-pub fn count(of: Term, per: Per, how: Fraction) -> Term {
-    let args = vec![of];
-    proof! { assert(args@ =~= seq![of]); }
-    let first = Term::call("cast", args);
-    proof_decl! { let ghost called = first; }
-    let typed = first.with("to", Kind::Int);
-    proof_decl! { let ghost second = typed; }
-    let stepped = typed.with("unit", per.written());
-    proof_decl! { let ghost third = stepped; }
-    let r = stepped.with("fraction", how);
-    proof! {
-        names!();
-        let args = each(seq![of]);
-        let step = formal::Json::Str(per.word());
-        lemma_calls("cast"@, args);
-        lemma_option(called.formal(), "cast"@, args, "to"@, Kind::Int.formal(), second.formal());
-        lemma_option(second.formal(), "cast"@, args, "unit"@, step, third.formal());
-        lemma_option(third.formal(), "cast"@, args, "fraction"@, how.formal(), r.formal());
-        assert(get(third.formal(), "row"@) is None);
-        lemma_plain_option(third.formal(), "cast"@, args, "fraction"@, how.formal(), r.formal());
-        lemma_cast_read(r, of, Kind::Int, Some(per), how);
-        lemma_cast_worth(r, of, Kind::Int, Some(per.nanoseconds()), how);
-    }
-    r
+pub fn moment(of: Term) -> Term {
+    as_a(of, Kind::Time, Some(Duration(1_000_000_000)))
 }
 
-/// The time that a number of steps is, counted from the epoch. A time stays as
-/// it is, and a text is read as a time.
+/// The seconds since the epoch that a time is, with a fraction.
 #[must_use]
 #[verus_spec(r =>
     ensures
         plainly(r.formal()),
-        forall|w: World, at: Scope, v: Value| #[trigger] worth(w, of, at, v) ==> worth(w, r, at, number::cast(v, Kind::Time, Some(per.nanoseconds()), Fraction::Cut)),
+        forall|w: World, at: Scope, v: Value| #[trigger] worth(w, of, at, v) ==> worth(w, r, at, as_kind(v, Kind::Real, Some(1_000_000_000int))),
 )]
-pub fn time_of(of: Term, per: Per) -> Term {
-    let args = vec![of];
-    proof! { assert(args@ =~= seq![of]); }
-    let first = Term::call("cast", args);
-    proof_decl! { let ghost called = first; }
-    let typed = first.with("to", Kind::Time);
-    proof_decl! { let ghost second = typed; }
-    let r = typed.with("unit", per.written());
-    proof! {
-        names!();
-        let args = each(seq![of]);
-        let step = formal::Json::Str(per.word());
-        lemma_calls("cast"@, args);
-        lemma_option(called.formal(), "cast"@, args, "to"@, Kind::Time.formal(), second.formal());
-        lemma_option(second.formal(), "cast"@, args, "unit"@, step, r.formal());
-        assert(get(second.formal(), "row"@) is None);
-        lemma_plain_option(second.formal(), "cast"@, args, "unit"@, step, r.formal());
-        lemma_cast_read(r, of, Kind::Time, Some(per), Fraction::Cut);
-        lemma_cast_worth(r, of, Kind::Time, Some(per.nanoseconds()), Fraction::Cut);
-    }
-    r
+pub fn seconds(of: Term) -> Term {
+    as_a(of, Kind::Real, Some(Duration(1_000_000_000)))
+}
+
+/// A number, or nothing.
+#[must_use]
+#[verus_spec(r =>
+    ensures
+        plainly(r.formal()),
+        forall|w: World, at: Scope, v: Value| #[trigger] worth(w, of, at, v) ==> worth(w, r, at, as_kind(v, Kind::Real, None)),
+)]
+pub fn number(of: Term) -> Term {
+    as_a(of, Kind::Real, None)
 }
 
 #[cfg(test)]
@@ -373,45 +316,65 @@ mod tests {
     use crate::words::Truth;
     use opentide_mir::{Environment, Event, Json, Kind as Is, Trace, evaluate, read};
 
-    /// A draft as a text, its keys in their order.
-    fn text(of: &Json) -> String {
+    /// The options of a cast, each with its text.
+    fn options(of: &Term) -> Vec<(&str, &str)> {
+        let Is::Object(all) = &of.draft().kind else {
+            return Vec::new();
+        };
+        all.iter()
+            .filter_map(|(key, value)| match &value.kind {
+                Is::Str(text) => Some((key.as_str(), text.as_str())),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_cast_writes_its_options() {
+        let field = || Term::field("a", None);
+        let to_real = [("call", "cast"), ("to", "real")];
+        assert_eq!(options(&number(field())), to_real);
+        assert_eq!(
+            options(&seconds(field())),
+            [to_real[0], to_real[1], ("unit", "1s")]
+        );
+        assert_eq!(
+            options(&moment(field())),
+            [to_real[0], ("to", "time"), ("unit", "1s")]
+        );
+        assert_eq!(
+            options(&as_a(field(), Kind::Str, None)),
+            [to_real[0], ("to", "string")]
+        );
+    }
+
+    #[test]
+    fn a_count_says_its_options_in_order() {
+        let made = count(Term::field("a", None), Duration(1_000_000), Fraction::Cut);
+        assert_eq!(
+            options(&made),
+            [
+                ("call", "cast"),
+                ("to", "int"),
+                ("unit", "1ms"),
+                ("fraction", "cut")
+            ]
+        );
+    }
+
+    /// A draft as the text of a module.
+    fn json(of: &Json) -> String {
         match &of.kind {
             Is::Object(all) => {
-                let one = |(k, v): &(String, Json)| format!("{k:?}:{}", text(v));
+                let one = |(k, v): &(String, Json)| format!("{k:?}:{}", json(v));
                 format!("{{{}}}", all.iter().map(one).collect::<Vec<_>>().join(","))
             }
-            Is::List(all) => format!("[{}]", all.iter().map(text).collect::<Vec<_>>().join(",")),
+            Is::List(all) => format!("[{}]", all.iter().map(json).collect::<Vec<_>>().join(",")),
             Is::Str(of) => format!("{of:?}"),
             Is::Int(n) => n.to_string(),
             Is::Bool(is) => is.to_string(),
             _ => "null".to_owned(),
         }
-    }
-
-    fn a() -> Term {
-        Term::field("a", None)
-    }
-
-    #[test]
-    fn a_cast_says_its_options_in_order() {
-        let made = |of: &Term| text(of.draft());
-        let of_a = r#""call":"cast","args":[{"field":"a"}]"#;
-        assert_eq!(
-            made(&cast(a(), Kind::Str)),
-            format!(r#"{{{of_a},"to":"string"}}"#)
-        );
-        assert_eq!(
-            made(&cast_by(a(), Kind::Int, Fraction::Floor)),
-            format!(r#"{{{of_a},"to":"int","fraction":"floor"}}"#)
-        );
-        assert_eq!(
-            made(&count(a(), Per::Millisecond, Fraction::Cut)),
-            format!(r#"{{{of_a},"to":"int","unit":"1ms","fraction":"cut"}}"#)
-        );
-        assert_eq!(
-            made(&time_of(a(), Per::Second)),
-            format!(r#"{{{of_a},"to":"time","unit":"1s"}}"#)
-        );
     }
 
     /// Whether the evaluator finds a term, of an event with no fields, equal to a
@@ -422,7 +385,7 @@ mod tests {
         let module = format!(
             r#"{{"mir":"1.0","language":"test","profile":"test/1","alert":null,"plans":{{"main":
             {{"node":"filter","input":{{"node":"source","name":"events"}},"where":{}}}}}}}"#,
-            text(test.draft())
+            json(test.draft())
         );
         let module = read(&module).unwrap();
         let event = Event {
@@ -448,48 +411,31 @@ mod tests {
         alerts.unwrap().iter().any(|alert| !alert.rows.is_empty())
     }
 
-    fn word(of: &str) -> Term {
-        Term::text(of)
-    }
-
-    fn int(of: i64) -> Constant {
-        Constant::Int(of)
-    }
-
-    #[test]
-    fn the_evaluator_casts_to_each_type() {
-        assert!(gives(cast(word("12"), Kind::Int), int(12)));
-        assert!(gives(cast(word("TRUE"), Kind::Bool), Constant::Bool(true)));
-        assert!(gives(
-            cast(Term::constant(int(12)), Kind::Str),
-            Constant::Text("12".to_owned())
-        ));
-        assert!(gives(cast(cast(word("3"), Kind::Real), Kind::Int), int(3)));
+    /// The time so many thousandths of a second since the epoch are.
+    fn at(millis: i64) -> Term {
+        let of = Term::constant(Constant::Int(millis));
+        as_a(of, Kind::Time, Some(Duration(1_000_000)))
     }
 
     #[test]
     fn the_evaluator_does_what_is_said_of_a_fraction() {
-        let by = |how| cast_by(word("-1.5"), Kind::Int, how);
-        assert!(gives(by(Fraction::Cut), int(-1)));
-        assert!(gives(by(Fraction::Floor), int(-2)));
-        assert!(gives(by(Fraction::Round), int(-2)));
-        assert!(!gives(by(Fraction::Missing), int(-1)));
-        assert!(!gives(by(Fraction::Missing), int(-2)));
+        let by = |how| count(at(-1500), Duration(1_000_000_000), how);
+        assert!(gives(by(Fraction::Cut), Constant::Int(-1)));
+        assert!(gives(by(Fraction::Floor), Constant::Int(-2)));
+        assert!(gives(by(Fraction::Round), Constant::Int(-2)));
+        assert!(!gives(by(Fraction::Missing), Constant::Int(-1)));
+        assert!(!gives(by(Fraction::Missing), Constant::Int(-2)));
     }
 
     #[test]
-    fn the_evaluator_counts_the_steps_of_a_time() {
-        let at = || time_of(Term::constant(int(1500)), Per::Millisecond);
-        assert!(gives(
-            count(at(), Per::Millisecond, Fraction::Cut),
-            int(1500)
-        ));
-        assert!(gives(count(at(), Per::Second, Fraction::Floor), int(1)));
-        assert!(gives(count(at(), Per::Second, Fraction::Round), int(2)));
-        let at = time_of(Term::constant(int(2)), Per::Second);
-        assert!(gives(
-            count(at, Per::Millisecond, Fraction::Missing),
-            int(2000)
-        ));
+    fn the_evaluator_counts_the_units_of_a_time() {
+        let millis = count(at(1500), Duration(1_000_000), Fraction::Cut);
+        assert!(gives(millis, Constant::Int(1500)));
+        let whole = count(
+            moment(Term::constant(Constant::Int(2))),
+            Duration(1_000_000),
+            Fraction::Missing,
+        );
+        assert!(gives(whole, Constant::Int(2000)));
     }
 }

@@ -20,11 +20,11 @@ use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
 use crate::called::{comes_out, lemma_call_worth, made_call};
-use crate::cast::{Per, cast, count};
+use crate::cast::{as_a, count};
 use crate::esql::value::stored;
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
-use crate::form::{Constant, Term};
+use crate::form::{Constant, Duration, Term};
 #[cfg(verus_keep_ghost)]
 use crate::made::{each, says_term, terms_say};
 use crate::placed::{plain_term, term};
@@ -257,7 +257,7 @@ impl Lowerer<'_> {
                 return (self.no_value(name, cols, at), numbered);
             }
             let from = self.column_of_row("$time", at);
-            let made = count(from, Per::Millisecond, Fraction::Floor);
+            let made = count(from, Duration(1_000_000), Fraction::Floor);
             let r = term(&self.s, made, at);
             proof! {
                 assert forall|q: Asked, w: World, s: Scope| #[trigger] self.place(*cols).sees(q, w, s)
@@ -271,7 +271,7 @@ impl Lowerer<'_> {
         }
         if name == "@ingesttimestamp" && !cols.changed {
             let from = self.column_of_row("$arrived", at);
-            let made = count(from, Per::Millisecond, Fraction::Floor);
+            let made = count(from, Duration(1_000_000), Fraction::Floor);
             let r = term(&self.s, made, at);
             proof! {
                 assert forall|q: Asked, w: World, s: Scope| #[trigger] self.place(*cols).sees(q, w, s)
@@ -456,6 +456,6 @@ impl Lowerer<'_> {
                 worth(w, r, s, number::cast(v, Kind::Str, None, Fraction::Cut)),
     )]
     pub(super) fn text_of(&self, of: Term, at: ByteSpan) -> Term {
-        term(&self.s, cast(of, Kind::Str), at)
+        term(&self.s, as_a(of, Kind::Str, None), at)
     }
 }
