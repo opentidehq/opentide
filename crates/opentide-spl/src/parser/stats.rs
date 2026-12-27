@@ -372,7 +372,7 @@ fn at_word_token(p: &Parser<'_>) -> bool {
             kind.0
         },
 )]
-fn name_kind(kind: rowan::SyntaxKind) -> rowan::SyntaxKind {
+pub(super) fn name_kind(kind: rowan::SyntaxKind) -> rowan::SyntaxKind {
     if kind.0 == K::SEARCH_WORD_TOKEN.raw().0 {
         K::FIELD_WORD.raw()
     } else {

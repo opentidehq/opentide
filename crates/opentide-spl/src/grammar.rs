@@ -14,6 +14,7 @@ use opentide_parse::{Tok, touching};
 use vstd::prelude::*;
 
 pub mod stats;
+pub mod table;
 pub mod words;
 
 verus! {

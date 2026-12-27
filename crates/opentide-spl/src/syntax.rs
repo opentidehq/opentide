@@ -335,6 +335,8 @@ opentide_parse::kind_plumbing! {
 pub type SyntaxNode = rowan::SyntaxNode<Lang>;
 /// A token of the tree.
 pub type SyntaxToken = rowan::SyntaxToken<Lang>;
+/// A node or a token of the SPL tree.
+pub(crate) type SyntaxElement = rowan::SyntaxElement<Lang>;
 
 /// The kind of each token of `spl.ungram`: `T![where]`, `T!['(']`.
 #[macro_export]

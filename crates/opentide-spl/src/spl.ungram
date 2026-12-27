@@ -162,31 +162,33 @@ AliasName = Identifier | Glob | Str
 // The first child is the name; the rest are the arguments.
 FunctionCall = (Expr | PrefixClause | Glob | '(' | ')' | ',')*
 
-RexCommand = 'rex' (CommandOption | 'field' | ',' | Str)*
+// The pattern is a string, or a word of nearly any characters: `rex (?<user>\w+)`.
+RexCommand = 'rex' (CommandOption | 'field' | ',' | Str | SearchWord)*
 
 TableCommand = 'table' (FieldName | ',')*
 
 FieldName = Identifier | Glob | Str | MacroCall
 
-RenameCommand = 'rename' (RenameItem | ',')*
+RenameCommand = 'rename' (RenameItem | MacroCall | ',')*
 
-RenameItem = (Identifier | Glob | Str | FunctionCall | ',' | 'as')*
+// `a as b`, `a to b` and `a -> b`: `to` and both tokens of the arrow are the keyword `as`.
+RenameItem = (Identifier | Glob | Str | MacroCall | ',' | 'as')*
 
-RenameOld = Identifier | Glob | Str | FunctionCall
+RenameOld = Identifier | Glob | Str | MacroCall
 
 FieldsCommand = 'fields' ('-' | '+')? (FieldName | ',')*
 
-DedupCommand = 'dedup' Number? (DedupOption | FieldName | ',')* ('sortby' (SortItem | DedupOption | ',')*)?
+DedupCommand = 'dedup' (Number | DedupOption | FieldName | ',')* ('sortby' (SortItem | DedupOption | ',')*)?
 
 DedupOption = ('keepevents' | 'keepempty' | 'consecutive') '=' (Boolean | Identifier | Number | Str)
 
-SortCommand = 'sort' Number? (CommandOption | SortItem | ',')* ('desc' | 'd')?
+SortCommand = 'sort' (Number | CommandOption | SortItem | ',' | 'desc' | 'd')*
 
-SortItem = ('+' | '-')? (Identifier | Str | FunctionCall)
+SortItem = ('+' | '-')? ','* (Identifier | Glob | Str | FunctionCall)
 
 HeadCommand = 'head' (Expr | CommandOption | ',')*
 
-TailCommand = 'tail' (Number | CommandOption)?
+TailCommand = 'tail' (Number | CommandOption | ',')*
 
 JoinCommand = 'join' (CommandOption | Identifier | Str | ',')* Subsearch
 
@@ -199,7 +201,7 @@ LookupField = field:NameOrString LookupAlias?
 
 LookupAlias = 'as' NameOrString
 
-MakemvCommand = 'makemv' (CommandOption | 'delim' | '=' | Str | Identifier | ',')*
+MakemvCommand = 'makemv' (CommandOption | 'delim' | '=' | OptionValue | ',')*
 
 MvexpandCommand = 'mvexpand' (CommandOption | Identifier | Str | '(' | ')' | ',')*
 

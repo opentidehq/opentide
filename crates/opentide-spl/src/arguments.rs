@@ -19,7 +19,7 @@ use opentide_core::{Diagnostic, LineIndex, codes};
 use opentide_parse::rowan::{GreenNodeData, GreenTokenData, Language as _, NodeOrToken, TextRange};
 
 use crate::check::{quoted, shown};
-use crate::syntax::{Lang, SyntaxKind as K, SyntaxNode};
+use crate::syntax::{Lang, SyntaxElement, SyntaxKind as K, SyntaxNode};
 
 /// What is wrong with a command, and where.
 struct Finding {
@@ -70,6 +70,9 @@ pub(crate) fn collect(
             K::HEAD_COMMAND | K::TAIL_COMMAND => head(node),
             K::CATALOG_COMMAND => catalog(node),
             K::REX_COMMAND => rex(node),
+            K::FILLNULL_COMMAND => fillnull(node),
+            K::MVEXPAND_COMMAND => mvexpand(node),
+            K::MAKEMV_COMMAND => makemv(node),
             K::FIELD_VALUE | K::IN_CLAUSE => {
                 let before = term.replace(node);
                 before.and_then(|before| joined_by_a_blank(before, node))
@@ -1442,79 +1445,214 @@ fn twice(items: &[Item], word: &str, family: Family) -> Option<Finding> {
 
 // ------------------------------------------------------- the other commands
 
-/// `dedup a a`: a field twice; `dedup 0 a`: a number that keeps nothing.
-fn dedup(node: &SyntaxNode) -> Option<Finding> {
-    let children: Vec<SyntaxNode> = node.children().collect();
-    let mut seen = Vec::new();
-    let after_comma = number_after_comma(node);
-    for child in &children {
-        let is_number =
-            child.kind() == K::NUMBER || after_comma.as_ref().is_some_and(|n| n == child);
-        match child.kind() {
-            _ if is_number => {
-                if !is_positive(&plain(child)) {
-                    return Some(Finding::new(
-                        format!(
-                            "`dedup {}` keeps nothing: the number must be 1 or more",
-                            plain(child)
-                        ),
-                        child.text_range(),
-                    ));
-                }
+/// The options of a command that takes fields: `name`, its parts, and where it is. `delim` of
+/// `makemv` is a keyword, with no node of its own.
+// unproved(pending #5394)
+fn own_options(node: &SyntaxNode) -> Vec<(String, TextRange, Vec<SyntaxElement>)> {
+    let mut found = Vec::new();
+    for child in node.children_with_tokens() {
+        match child {
+            NodeOrToken::Node(option)
+                if matches!(option.kind(), K::COMMAND_OPTION | K::DEDUP_OPTION) =>
+            {
+                found.push((
+                    option_name(&option).to_ascii_lowercase(),
+                    option.text_range(),
+                    option.children_with_tokens().collect(),
+                ));
             }
-            K::IDENTIFIER | K::STR | K::GLOB => {
-                let name = plain(child);
-                if seen.contains(&name) {
-                    return Some(Finding::new(
-                        format!("`dedup` has the field `{name}` twice"),
-                        child.text_range(),
-                    ));
+            NodeOrToken::Token(word) if word.kind() == K::DELIM_KW => {
+                let mut end = word.text_range().end();
+                let mut parts = Vec::new();
+                for part in std::iter::successors(word.next_sibling_or_token(), |part| {
+                    part.next_sibling_or_token()
+                }) {
+                    let is_value = part.as_node().is_some();
+                    end = part.text_range().end();
+                    parts.push(part);
+                    if is_value {
+                        break;
+                    }
                 }
-                seen.push(name);
-            }
-            K::DEDUP_OPTION => {
-                if let Some(found) = not_boolean(child) {
-                    return Some(found);
-                }
+                let range = TextRange::new(word.text_range().start(), end);
+                found.push((word.text().to_ascii_lowercase(), range, parts));
             }
             _ => {}
         }
     }
-    after_comma
-        .filter(|_| seen.is_empty())
-        .map(|number| no_field("dedup", &number))
+    found
 }
 
-/// `dedup , 2` and `sort , 2`: commas before a number do not make it a field.
-fn number_after_comma(command: &SyntaxNode) -> Option<SyntaxNode> {
-    let first = command
-        .children_with_tokens()
-        .skip(1)
-        .find(|part| !matches!(part.kind(), K::WHITESPACE | K::COMMENT | K::COMMA))?;
-    let first = first.into_node()?;
-    let is_number = plain(&first).bytes().all(|b| b.is_ascii_digit());
-    (is_number && first.kind() != K::NUMBER).then_some(first)
+/// What Splunk refuses of an option whatever it is: one the command does not `take` (all of them,
+/// where that is empty), one given twice, and one with a blank beside its `=`, which Splunk reads
+/// as several words.
+// unproved(pending #5394)
+fn wrong_option(node: &SyntaxNode, takes: &[&str]) -> Option<Finding> {
+    let mut seen = Vec::new();
+    for (name, range, parts) in own_options(node) {
+        if templated(&name) {
+            continue;
+        }
+        let shown_name = quoted(&name);
+        let spaced = parts
+            .windows(2)
+            .any(|pair| pair.iter().any(|p| p.kind() == K::EQ) && pair.iter().any(is_blank));
+        let message = if !takes.is_empty() && !takes.contains(&name.as_str()) {
+            format!("`{}` takes no option `{shown_name}`", command_word(node))
+        } else if spaced {
+            format!("leave no blank beside the `=` of `{shown_name}`")
+        } else if seen.contains(&name) {
+            format!("write the option `{shown_name}` once")
+        } else {
+            seen.push(name);
+            continue;
+        };
+        return Some(Finding::new(message, range));
+    }
+    None
 }
 
-fn no_field(word: &str, number: &SyntaxNode) -> Finding {
-    Finding::new(
-        format!("`{word}` needs a field after the number of results"),
-        number.text_range(),
-    )
+/// Whether an element separates two words.
+fn is_blank(element: &SyntaxElement) -> bool {
+    matches!(element.kind(), K::WHITESPACE | K::COMMENT)
 }
 
-/// `sort limit=x a`.
-fn sort(node: &SyntaxNode) -> Option<Finding> {
-    node.children()
-        .filter(|n| n.kind() == K::COMMAND_OPTION && option_name(n).eq_ignore_ascii_case("limit"))
-        .find_map(|n| not_whole(&n, 0))
+/// `dedup a a` and `fillnull a a`: a field twice.
+// unproved(pending #5394)
+fn field_twice(node: &SyntaxNode) -> Option<Finding> {
+    let mut seen = BTreeSet::new();
+    for child in node.children() {
+        if !matches!(child.kind(), K::IDENTIFIER | K::STR | K::GLOB) {
+            continue;
+        }
+        let name = plain(&child).into_owned();
+        if seen.contains(&name) {
+            return Some(Finding::new(
+                format!(
+                    "`{}` has the field `{}` twice",
+                    command_word(node),
+                    quoted(&name)
+                ),
+                child.text_range(),
+            ));
+        }
+        seen.insert(name);
+    }
+    None
+}
+
+/// `dedup a a`: a field twice; `dedup 0 a`: a number that keeps nothing.
+fn dedup(node: &SyntaxNode) -> Option<Finding> {
+    if let Some(number) = node.children().find(|n| n.kind() == K::NUMBER)
+        && !is_positive(&plain(&number))
+    {
+        return Some(Finding::new(
+            format!(
+                "`dedup {}` keeps nothing: the number must be 1 or more",
+                plain(&number)
+            ),
+            number.text_range(),
+        ));
+    }
+    field_twice(node)
+        .or_else(|| wrong_option(node, &[]))
         .or_else(|| {
-            let number = number_after_comma(node)?;
-            let items = node
-                .children()
-                .filter(|n| matches!(n.kind(), K::SORT_ITEM | K::MACRO_CALL));
-            (items.count() == 1).then(|| no_field("sort", &number))
+            node.children()
+                .filter(|n| n.kind() == K::DEDUP_OPTION)
+                .find_map(|n| not_boolean(&n))
         })
+}
+
+/// `sort limit=x a`, and `sort num( a)`, where the blank ends the key.
+fn sort(node: &SyntaxNode) -> Option<Finding> {
+    wrong_option(node, &[])
+        .or_else(|| {
+            node.children()
+                .filter(|n| {
+                    n.kind() == K::COMMAND_OPTION && option_name(n).eq_ignore_ascii_case("limit")
+                })
+                .find_map(|n| not_whole(&n, 0))
+        })
+        .or_else(|| {
+            node.children()
+                .filter(|n| n.kind() == K::SORT_ITEM)
+                .filter_map(|item| item.children().find(|n| n.kind() == K::FUNCTION_CALL))
+                .find_map(|key| several_words(&key))
+        })
+}
+
+/// A key's type with no field, `num()`, or with a blank or a comma in its parentheses: they end the
+/// word there.
+// unproved(pending #5394)
+fn several_words(key: &SyntaxNode) -> Option<Finding> {
+    let split = key
+        .descendants_with_tokens()
+        .any(|part| is_blank(&part) || part.kind() == K::COMMA);
+    let empty = key.children().count() < 2;
+    (split || empty).then(|| {
+        Finding::new(
+            format!(
+                "`{}` needs one field in its parentheses, with no blank and no comma",
+                quoted(&key.text().to_string())
+            ),
+            key.text_range(),
+        )
+    })
+}
+
+/// `fillnull k=v`, `fillnull a a`.
+// unproved(pending #5394)
+fn fillnull(node: &SyntaxNode) -> Option<Finding> {
+    wrong_option(node, &["value"]).or_else(|| field_twice(node))
+}
+
+/// `mvexpand k=v a`, `mvexpand a limit=x`, `mvexpand 'a b'`.
+// unproved(pending #5394)
+fn mvexpand(node: &SyntaxNode) -> Option<Finding> {
+    wrong_option(node, &["limit"]).or_else(|| {
+        node.children().find_map(|child| match child.kind() {
+            K::COMMAND_OPTION => not_whole(&child, 0),
+            K::STR if plain(&child).starts_with('\'') => {
+                let name = plain(&child);
+                name.contains(char::is_whitespace).then(|| {
+                    Finding::new(
+                        format!(
+                            "`mvexpand` reads `{}` as several names; write it in double quotes",
+                            quoted(&name)
+                        ),
+                        child.text_range(),
+                    )
+                })
+            }
+            _ => None,
+        })
+    })
+}
+
+/// `makemv k=v a`, `makemv delim="," tokenizer="(.)" a`.
+// unproved(pending #5394)
+fn makemv(node: &SyntaxNode) -> Option<Finding> {
+    if let Some(found) = wrong_option(node, &["delim", "tokenizer", "allowempty", "setsv"]) {
+        return Some(found);
+    }
+    let options = own_options(node);
+    let has = |name: &str| options.iter().find(|(n, ..)| n == name);
+    if has("delim").is_some()
+        && let Some((_, range, _)) = has("tokenizer")
+    {
+        return Some(Finding::new(
+            "`makemv` splits by `delim` or by `tokenizer`, not by both".to_owned(),
+            *range,
+        ));
+    }
+    node.children()
+        .filter(|n| {
+            n.kind() == K::COMMAND_OPTION
+                && ["allowempty", "setsv"]
+                    .iter()
+                    .any(|name| option_name(n).eq_ignore_ascii_case(name))
+        })
+        .find_map(|n| not_boolean(&n))
 }
 
 /// A whole number from 1.
@@ -1540,7 +1678,8 @@ fn rename(node: &SyntaxNode) -> Option<Finding> {
             }
         }
         let [old, new] = names;
-        if part == 0 || templated(&old) || templated(&new) {
+        let unknown = |name: &str| templated(name) || name.contains('`');
+        if part == 0 || unknown(&old) || unknown(&new) {
             continue;
         }
         if old.is_empty() || new.is_empty() {
@@ -1575,6 +1714,9 @@ fn rename(node: &SyntaxNode) -> Option<Finding> {
 
 /// `head 0`, `tail 1.5`, `head limit=x`; and `head x > 5`, which needs its parentheses.
 fn head(node: &SyntaxNode) -> Option<Finding> {
+    if let Some(found) = wrong_option(node, &[]) {
+        return Some(found);
+    }
     let word = command_word(node);
     let mut limit = false;
     for child in node.children() {
@@ -1804,17 +1946,35 @@ fn twice_escaped(word: &str) -> String {
 
 /// `rex "a(b)"`: a pattern that sets no field; `rex mode=sed "a"`: no `sed` command.
 fn rex(node: &SyntaxNode) -> Option<Finding> {
+    if let Some(found) = wrong_option(node, &[]) {
+        return Some(found);
+    }
     let mut pattern = None;
     let mut sed = false;
+    let mut offset = None;
     for child in node.children() {
         match child.kind() {
-            K::STR => pattern = Some(child),
+            K::STR | K::SEARCH_WORD => pattern = Some(child),
             K::COMMAND_OPTION if option_name(&child).eq_ignore_ascii_case("mode") => {
                 // Splunk takes any other word, `SED` too, for no mode at all.
                 sed = value_of(&child)? == "sed";
             }
+            K::COMMAND_OPTION if option_name(&child).eq_ignore_ascii_case("max_match") => {
+                if let Some(found) = not_whole(&child, 0) {
+                    return Some(found);
+                }
+            }
+            K::COMMAND_OPTION if option_name(&child).eq_ignore_ascii_case("offset_field") => {
+                offset = Some(child.text_range());
+            }
             _ => {}
         }
+    }
+    if let Some(offset) = offset.filter(|_| sed) {
+        return Some(Finding::new(
+            "`rex mode=sed` takes no `offset_field`: it replaces text and extracts none".to_owned(),
+            offset,
+        ));
     }
     let pattern = pattern?;
     let written = plain(&pattern);
