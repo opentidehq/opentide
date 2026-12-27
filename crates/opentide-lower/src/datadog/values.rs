@@ -20,9 +20,9 @@ use super::fields::{a_tag, other_key, same};
 use super::letters::{is_lower, is_upper};
 #[cfg(verus_keep_ghost)]
 use super::meaning::{self, Asked, found, is_tag, key_of, other, some_text, value_case, value_of};
-use super::place::Lower;
 #[cfg(verus_keep_ghost)]
 use super::place::each_when;
+use super::place::{Lower, unknown};
 use super::scan::{self, Letter};
 #[cfg(verus_keep_ghost)]
 use super::scan::{glob_of, lemma_glob_alone, terms};
@@ -422,7 +422,7 @@ impl Lower<'_, '_> {
         requires
             phrases.len() == values.len(),
         ensures
-            forall|q: Asked, w: World, s: Scope| #[trigger] self.fits(q, w, s) ==> true_when(w, r, s, matched_text(q, named(name), terms(values@), phrases@)),
+            forall|q: Asked, w: World, s: Scope| #[trigger] self.fits(q, w, s) ==> true_when(w, r, s, matched_text(q, named(name), terms(values@), phrases@, at)),
     )]
     fn matched_text(
         &self,
@@ -432,7 +432,7 @@ impl Lower<'_, '_> {
         at: ByteSpan,
     ) -> Predicate {
         let Some(name) = name else {
-            return self.search(Searched::All, values, phrases, at);
+            return self.full_text(values, phrases, at);
         };
         let whole = self.attribute(name, values, at);
         if !same(name, "message") {
@@ -443,10 +443,50 @@ impl Lower<'_, '_> {
         self.either("message_search", words, whole, at)
     }
 
+    /// `*:`: a search of every value. Where the tags are not among them, what
+    /// the message has is found, and Datadog is asked of the rest.
+    #[verus_spec(r =>
+        requires
+            phrases.len() == values.len(),
+        ensures
+            forall|q: Asked, w: World, s: Scope| #[trigger] self.fits(q, w, s) ==> true_when(w, r, s, matched_text(q, None, terms(values@), phrases@, at)),
+    )]
+    fn full_text(&self, values: &[Vec<Letter>], phrases: &[bool], at: ByteSpan) -> Predicate {
+        let found = self.search(Searched::All, values, phrases, at);
+        let read = self.literal(true, at);
+        let message = self.search(Searched::Message, values, phrases, at);
+        let asked = self.boxed_in(None, "*:", Why::Closed, at);
+        let either = vec![message, asked];
+        proof_decl! { let ghost given = either@; }
+        let certain = self.any(either, at);
+        let tags = self.either("full_text_tags", read, certain, at);
+        let r = self.both(found, tags, at);
+        proof! {
+            assert forall|q: Asked, w: World, s: Scope| #[trigger] self.fits(q, w, s) implies true_when(w, r, s, matched_text(q, None, terms(values@), phrases@, at)) by {
+                let there = meaning::unsaid_in(q, None, "*:"@, at);
+                let in_message = meaning::some_search(q, Searched::Message, terms(values@), phrases@);
+                let hold = seq![in_message, there];
+                assert(true_when(w, message, s, in_message));
+                assert(true_when(w, asked, s, there));
+                assert(given =~= seq![message, asked]);
+                assert(each_when(w, given, s, hold));
+                assert((exists|k: int| 0 <= k < hold.len() && hold[k]) == (in_message || there)) by {
+                    assert(hold[0] == in_message && hold[1] == there);
+                }
+                let is = if other(q, "full_text_tags"@) { in_message || there } else { true };
+                assert(true_when(w, read, s, true));
+                assert(true_when(w, certain, s, in_message || there));
+                assert(true_when(w, tags, s, is));
+                assert(true_when(w, found, s, meaning::some_search(q, Searched::All, terms(values@), phrases@)));
+            }
+        }
+        r
+    }
+
     /// Whether what a clause reads is one of some texts.
     #[verus_spec(r =>
         ensures
-            forall|q: Asked, w: World, s: Scope| #[trigger] self.fits(q, w, s) ==> true_when(w, r, s, meaning::matched(q, named(name), terms(values@))),
+            forall|q: Asked, w: World, s: Scope| #[trigger] self.fits(q, w, s) ==> true_when(w, r, s, meaning::matched(q, named(name), terms(values@), at)),
     )]
     pub fn matched(&self, name: Option<&str>, values: &[Vec<Letter>], at: ByteSpan) -> Predicate {
         let (grouped, kept, glued) = both_ways(values);
@@ -461,7 +501,7 @@ impl Lower<'_, '_> {
         let without = self.matched_text(name, &grouped, &phrases, at);
         if !glued {
             proof! {
-                assert forall|q: Asked| #[trigger] meaning::matched(q, named(name), terms(values@)) == matched_text(q, named(name), terms(grouped@), phrases@) by {
+                assert forall|q: Asked| #[trigger] meaning::matched(q, named(name), terms(values@), at) == matched_text(q, named(name), terms(grouped@), phrases@, at) by {
                     lemma_unglued(q, values@, grouped@, kept@);
                 }
             }
@@ -471,7 +511,7 @@ impl Lower<'_, '_> {
         let with = self.matched_text(name, &kept, &phrases, at);
         let r = self.either("glued_quotes", without, with, at);
         proof! {
-            assert forall|q: Asked, w: World, s: Scope| #[trigger] self.fits(q, w, s) implies true_when(w, r, s, meaning::matched(q, named(name), terms(values@))) by {
+            assert forall|q: Asked, w: World, s: Scope| #[trigger] self.fits(q, w, s) implies true_when(w, r, s, meaning::matched(q, named(name), terms(values@), at)) by {
                 lemma_unglued(q, values@, grouped@, kept@);
             }
         }
@@ -512,7 +552,65 @@ impl Lower<'_, '_> {
                         proof! { assert(terms(values@) =~= seq![meaning::read(source@).take(meaning::bang(meaning::read(source@)))]); }
                         self.matched(name, &values, at)
                     };
-                    self.both(has, not, at)
+                    let split = self.both(has, not, at);
+                    // Or it finds nothing.
+                    let nothing = self.literal(false, at);
+                    let words = match name {
+                        Some(name) => same(name, "message"),
+                        None => true,
+                    };
+                    if !words {
+                        let r = self.either("bang_in_value", split, nothing, at);
+                        proof! {
+                            assert forall|q: Asked, w: World, s: Scope| #[trigger] self.fits(q, w, s) implies true_when(w, r, s, meaning::has_value(q, named(name), source@, at, negated)) by {
+                                let term = meaning::read(source@);
+                                let value = term.take(meaning::bang(term));
+                                let is = if meaning::starred(value) {
+                                    meaning::is_there(q, named(name))
+                                } else {
+                                    meaning::matched(q, named(name), seq![value], at)
+                                };
+                                let behind = meaning::free_letters(q, term.skip(meaning::bang(term) + 1), at, true);
+                                assert(true_when(w, free, s, behind));
+                                assert(true_when(w, not, s, !behind));
+                                assert(true_when(w, has, s, is));
+                                assert(true_when(w, split, s, is && !behind));
+                                assert(true_when(w, nothing, s, false));
+                            }
+                        }
+                        return r;
+                    }
+                    // Or the `!` only separates words, where they are searched.
+                    let values = vec![term];
+                    proof! { assert(terms(values@) =~= seq![meaning::read(source@)]); }
+                    let whole = self.matched(name, &values, at);
+                    let why = unknown("bang_in_text");
+                    let all = vec![split, nothing, whole];
+                    proof_decl! { let ghost given = all@; }
+                    let r = self.one_of(&why, all, at);
+                    proof! {
+                        assert forall|q: Asked, w: World, s: Scope| #[trigger] self.fits(q, w, s) implies true_when(w, r, s, meaning::has_value(q, named(name), source@, at, negated)) by {
+                            let term = meaning::read(source@);
+                            let value = term.take(meaning::bang(term));
+                            let is = if meaning::starred(value) {
+                                meaning::is_there(q, named(name))
+                            } else {
+                                meaning::matched(q, named(name), seq![value], at)
+                            };
+                            let behind = meaning::free_letters(q, term.skip(meaning::bang(term) + 1), at, true);
+                            let as_one = meaning::matched(q, named(name), seq![term], at);
+                            assert(true_when(w, free, s, behind));
+                            assert(true_when(w, not, s, !behind));
+                            assert(true_when(w, has, s, is));
+                            assert(true_when(w, split, s, is && !behind));
+                            assert(true_when(w, nothing, s, false));
+                            assert(true_when(w, whole, s, as_one));
+                            let hold = seq![is && !behind, false, as_one];
+                            assert(given =~= seq![split, nothing, whole]);
+                            assert(each_when(w, given, s, hold));
+                        }
+                    }
+                    r
                 }
             },
         }
@@ -528,7 +626,7 @@ pub enum Leaf {
     Plain,
     /// `*`: the field is there.
     Presence,
-    /// A value, then `!` and more, which Datadog reads as NOT.
+    /// A text, then `!` and more. What that does is open.
     Bang,
     /// A form that the APIs refuse, or that no page describes.
     Odd,
@@ -654,9 +752,18 @@ pub open spec fn matched_text(
     field: Option<Text>,
     values: Seq<Seq<Letter>>,
     phrases: Seq<bool>,
+    at: ByteSpan,
 ) -> bool {
     match field {
-        None => meaning::some_search(q, Searched::All, values, phrases),
+        None => meaning::some_search(q, Searched::All, values, phrases) && (other(
+            q,
+            "full_text_tags"@,
+        ) ==> (meaning::some_search(q, Searched::Message, values, phrases) || meaning::unsaid_in(
+            q,
+            None,
+            "*:"@,
+            at,
+        ))),
         Some(name) => if name == "message"@ && !other(q, "message_search"@) {
             meaning::some_search(q, Searched::Message, values, phrases)
         } else {

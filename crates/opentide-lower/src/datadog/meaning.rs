@@ -391,8 +391,8 @@ pub open spec fn odd_name(of: Seq<Letter>) -> bool {
 
 /// The reserved attributes.
 pub open spec fn reserved(name: Text) -> bool {
-    name == "device"@ || name == "host"@ || name == "message"@ || name == "service"@ || name
-        == "source"@ || name == "status"@ || name == "trace_id"@
+    name == "host"@ || name == "message"@ || name == "service"@ || name == "source"@ || name
+        == "status"@ || name == "trace_id"@
 }
 
 /// "A bare key is a reserved attribute or a tag."
@@ -959,8 +959,8 @@ pub open spec fn has_term(q: Asked, term: Seq<Letter>, phrase: bool) -> bool {
     }
 }
 
-/// Free text: a term or a phrase that no field stands before. "`a!b`" is `a`
-/// and not `b`. `negated` says whether a negation stands before it.
+/// Free text: a term or a phrase that no field stands before. `negated`
+/// says whether a negation does.
 pub open spec fn free(q: Asked, source: Text, at: ByteSpan, negated: bool) -> bool {
     free_letters(q, read(source), at, negated)
 }
@@ -976,24 +976,49 @@ pub open spec fn free_letters(q: Asked, term: Seq<Letter>, at: ByteSpan, negated
     } else if !self::has(term, '!') {
         has_term(q, term, phrase)
     } else if one_bang(term) {
-        has_term(q, term.take(bang(term)), false) && !self::has_term(
-            q,
-            term.skip(bang(term) + 1),
-            false,
-        )
+        // "`!` is one of the characters that need a `\`", and no page says what
+        // one inside a term does: `a!b` is `a` and not `b`, finds nothing, or has
+        // a separator like other punctuation.
+        let nth = picks(q, open_name("bang_in_text"@), 3);
+        if nth == 0 {
+            has_term(q, term.take(bang(term)), false) && !self::has_term(
+                q,
+                term.skip(bang(term) + 1),
+                false,
+            )
+        } else if nth == 1 {
+            false
+        } else {
+            self::has_term(q, term, false)
+        }
     } else {
         unsaid(q, "!"@, at)
     }
 }
 
 // ---- Values of a field
-/// Whether what a clause reads is one of some texts, as the query writes them.
-pub open spec fn matched(q: Asked, field: Option<Text>, written: Seq<Seq<Letter>>) -> bool {
+/// Whether what a clause reads is one of some texts, as the query writes them. `at` is
+/// where it writes them, and what a box is asked of: the whole clause where one value or
+/// one group is all that the field has, as in `*:prod`, and else the place of the
+/// term or the group inside the outer group. Before a `!` it is the place of the
+/// whole term, though the texts are only what stands before the `!`.
+pub open spec fn matched(
+    q: Asked,
+    field: Option<Text>,
+    written: Seq<Seq<Letter>>,
+    at: ByteSpan,
+) -> bool {
     let values = written.map_values(|one: Seq<Letter>| unglued(q, one));
     // Which are phrases, as written: without their quotes none is.
     let phrases = written.map_values(|one: Seq<Letter>| alone(one));
     match field {
-        None => some_search(q, Searched::All, values, phrases),
+        // `*:` searches "all log attributes, including the log message", and no
+        // page says whether tags are among them. So what the message has is found.
+        // Where tags are not read, what only another column has is for Datadog to
+        // say: a module cannot tell the columns apart, so it is asked of the
+        // attributes too. What no value of the event has is not found.
+        None => some_search(q, Searched::All, values, phrases) && (other(q, "full_text_tags"@) ==> (
+        some_search(q, Searched::Message, values, phrases) || unsaid_in(q, None, "*:"@, at))),
         // "Nothing says whether `message:` searches the words of the message, as
         // free text does, or compares its whole value, as an attribute does."
         Some(name) => if name == "message"@ && !other(q, "message_search"@) {
@@ -1033,7 +1058,7 @@ pub ghost enum Leaf {
     Plain,
     /// `*`: "the field is there".
     Presence,
-    /// A text, then `!` and more, "which Datadog reads as NOT".
+    /// A text, then `!` and more. What that does is open.
     Bang,
     /// A form that the APIs refuse, or that no page describes.
     Odd,
@@ -1062,6 +1087,15 @@ pub open spec fn leaf(field: Option<Text>, term: Seq<Letter>, negated: bool) -> 
     }
 }
 
+/// Whether a field's values may be searched by words: those of `*:` and of
+/// `message:`.
+pub open spec fn may_read_words(field: Option<Text>) -> bool {
+    match field {
+        Some(name) => name == "message"@,
+        None => true,
+    }
+}
+
 /// A term or a phrase as a value of a field.
 pub open spec fn has_value(
     q: Asked,
@@ -1073,16 +1107,31 @@ pub open spec fn has_value(
     let term = read(source);
     match leaf(field, term, negated) {
         Leaf::Presence => is_there(q, field),
-        Leaf::Plain => matched(q, field, seq![term]),
+        Leaf::Plain => matched(q, field, seq![term], at),
         Leaf::Odd => unsaid_in(q, field, "value"@, at),
-        // `value!rest`: the value, and not the free text behind the `!`.
+        // `value!rest`: the value, and not the free text behind the `!`; or it
+        // finds nothing, which the pages allow as well. Where words are searched
+        // the `!` may also separate them, as other punctuation does: the whole
+        // term is then the value.
         Leaf::Bang => if one_bang(term) {
             let value = term.take(bang(term));
-            (if starred(value) {
+            let apart = (if starred(value) {
                 is_there(q, field)
             } else {
-                matched(q, field, seq![value])
-            }) && !free_letters(q, term.skip(bang(term) + 1), at, true)
+                matched(q, field, seq![value], at)
+            }) && !free_letters(q, term.skip(bang(term) + 1), at, true);
+            if may_read_words(field) {
+                let nth = picks(q, open_name("bang_in_text"@), 3);
+                if nth == 0 {
+                    apart
+                } else if nth == 1 {
+                    false
+                } else {
+                    matched(q, field, seq![term], at)
+                }
+            } else {
+                !other(q, "bang_in_value"@) && apart
+            }
         } else {
             unsaid_in(q, field, "!"@, at)
         },
@@ -1218,6 +1267,40 @@ pub open spec fn operand(text: Text) -> Operand {
     }
 }
 
+/// Whether a character may stand at a place before a unit: it is of a number,
+/// or a sign at its start.
+pub open spec fn before_unit(c: char, at: int) -> bool {
+    '0' <= c <= '9' || c == '.' || c == ',' || c == ' ' || (at == 0 && (c == '+' || c == '-'))
+}
+
+/// Whether a unit may begin with a character: a letter, `%` or either mu.
+pub open spec fn begins_unit(c: char) -> bool {
+    'a' <= c <= 'z' || 'A' <= c <= 'Z' || c == '%' || c == 'µ' || c == 'μ'
+}
+
+/// Whether a text begins as a number and goes on as a unit, and is neither a
+/// number nor a time that is read here. "Measures support units in time or
+/// size": no page says how a size is written, nor a unit's whole name.
+pub open spec fn odd_unit(text: Text) -> bool {
+    operand(text) is Other && exists|i: int|
+        0 < i < text.len() && begins_unit(#[trigger] text[i]) && (forall|k: int|
+            0 <= k < i ==> before_unit(#[trigger] text[k], k)) && exists|k: int|
+            0 <= k < i && '0' <= #[trigger] text[k] <= '9'
+}
+
+/// Whether a comparison or an end of a range writes what no page gives a
+/// meaning: a `!`, `~`, `^`, `*` or `?` by itself, or such a unit, between
+/// quotes and escaped as well.
+pub open spec fn odd_bound(text: Text) -> bool {
+    let of = read(text);
+    has(of, '!') || has(of, '~') || has(of, '^') || wild(of) || odd_unit(text_of(of))
+}
+
+/// The same of an end of a range, where `*` alone leaves the side open.
+pub open spec fn odd_end(text: Text) -> bool {
+    text != "*"@ && odd_bound(text)
+}
+
 /// A number of one unit in another, as a double.
 pub uninterp spec fn quotient(n: Value, unit: int, measure: int) -> Value;
 
@@ -1239,6 +1322,11 @@ pub ghost enum Reading {
     AsItIs,
     /// The bound as a text, which only a text compares with.
     Text,
+    /// Both as their texts.
+    AsText,
+    /// Each bound by its own kind: a number bound compares a number as a number,
+    /// and every other value as a text.
+    ByKind,
 }
 
 /// How a value stands to another: they compare where they are of one kind.
@@ -1260,6 +1348,15 @@ pub open spec fn stands_as_number(sign: Sign, a: Value, b: Value) -> bool {
     }
 }
 
+/// The same of the text a value has and a text: a value with no text stands in no
+/// way to it.
+pub open spec fn stands_as_text(sign: Sign, a: Value, b: Text) -> bool {
+    match as_text(a) {
+        Some(a) => stands(sign, Value::Str(a), Value::Str(b)),
+        None => false,
+    }
+}
+
 /// Whether one value is within one bound.
 pub open spec fn within(q: Asked, name: Text, bound: (Sign, Text), how: Reading, v: Value) -> bool {
     let (sign, text) = bound;
@@ -1269,42 +1366,78 @@ pub open spec fn within(q: Asked, name: Text, bound: (Sign, Text), how: Reading,
             Reading::Number => stands_as_number(sign, v, n),
             Reading::AsItIs => stands(sign, v, n),
             Reading::Text => stands(sign, v, Value::Str(text)),
+            Reading::AsText => stands_as_text(sign, v, text),
+            Reading::ByKind => if v is Int || v is Real {
+                stands(sign, v, n)
+            } else {
+                stands_as_text(sign, v, text)
+            },
         },
         // "A search reads the unit" in that of the field's measure, which "nothing
-        // in a query says", or the field has none. "A rule does not": there the
-        // text is compared as a number, which it is not.
+        // in a query says", or the field has none. On a facet of texts it
+        // compares what is written. "A rule does not": there the text is
+        // compared as a number, which it is not.
         Operand::Duration(n, unit) => match q.surface {
             Surface::Rule => stands_as_number(sign, v, Value::Str(text)),
-            Surface::Search => {
+            Surface::Search => if how is AsText {
+                stands_as_text(sign, v, text)
+            } else {
                 let nth = picks(q, field_name("facet_unit"@, name), 9);
                 nth < 8 && stands_as_number(sign, v, in_measure(n, unit, measures()[nth]))
             },
         },
         Operand::Other => match how {
             Reading::Number => stands_as_number(sign, v, Value::Str(text)),
+            Reading::AsText | Reading::ByKind => stands_as_text(sign, v, text),
             _ => stands(sign, v, Value::Str(text)),
         },
     }
 }
 
-/// How the bounds of a clause are read: one way, or either of two.
+/// How many ways a facet may have a field. "To search on a numerical attribute,
+/// first add it as a facet": in a log search a number may not compare as one. In a
+/// rule it does, as the recorded probes show.
+pub open spec fn facet_answers(q: Asked) -> int {
+    if q.surface is Search {
+        5
+    } else {
+        3
+    }
+}
+
+/// How the bounds of a clause are read: one way, either of two, or none.
 pub open spec fn readings(q: Asked, name: Text, bounds: Seq<(Sign, Text)>) -> Seq<Reading> {
     if exists|i: int| 0 <= i < bounds.len() && operand((#[trigger] bounds[i]).1) is Other {
         // "Nothing says how a bound that is no number compares."
-        if other(q, "range_of_text"@) {
+        let nth = picks(q, open_name("range_of_text"@), 4);
+        if nth == 1 {
             seq![Reading::Number]
+        } else if nth == 2 {
+            seq![Reading::AsText]
+        } else if nth == 3 {
+            // As the open source of Observability Pipelines has a range.
+            seq![Reading::ByKind]
         } else {
             seq![Reading::Text]
         }
-    } else if exists|i: int| 0 <= i < bounds.len() && operand((#[trigger] bounds[i]).1) is Number {
-        // "What becomes of a text is the facet's to say."
-        let nth = picks(q, field_name("facet_type"@, name), 3);
+    } else if exists|i: int|
+        0 <= i < bounds.len() && (operand((#[trigger] bounds[i]).1) is Number || (
+        q.surface is Search && operand(bounds[i].1) is Duration)) {
+        // "What becomes of a text is the facet's to say." In a search the facet
+        // says what a time unit is as well.
+        let nth = picks(q, field_name("facet_type"@, name), facet_answers(q));
         if nth == 0 {
             seq![Reading::Number]
         } else if nth == 1 {
             seq![Reading::AsItIs]
-        } else {
+        } else if nth == 2 {
             seq![Reading::AsItIs, Reading::Text]
+        } else if nth == 3 {
+            // That a facet of texts compares texts is assumed: no page says it.
+            seq![Reading::AsText]
+        } else {
+            // Without a facet nothing is found.
+            Seq::empty()
         }
     } else {
         seq![Reading::Number]
@@ -1362,7 +1495,7 @@ pub open spec fn value_holds(q: Asked, field: Option<Text>, of: Written, depth: 
         Asks::Or(parts) => if depth >= deep() {
             unsaid_in(q, field, "group"@, of.at)
         } else if all_plain(field, parts@) {
-            matched(q, field, parts@.map_values(|one: Written| read(text_in(one)->0)))
+            matched(q, field, parts@.map_values(|one: Written| read(text_in(one)->0)), of.at)
         } else {
             exists|i: int|
                 0 <= i < parts@.len() && value_holds(q, field, #[trigger] parts@[i], depth + 1)
@@ -1389,13 +1522,19 @@ pub open spec fn value_holds(q: Asked, field: Option<Text>, of: Written, depth: 
         },
         Asks::Comparison(sign, than) => match field {
             None => unsaid_in(q, field, "comparison"@, of.at),
-            Some(name) => bounded(q, name, seq![(sign, text_of(read(than.text@)))]),
+            Some(name) => if odd_bound(than.text@) {
+                unsaid_in(q, field, "comparison"@, of.at)
+            } else {
+                bounded(q, name, seq![(sign, text_of(read(than.text@)))])
+            },
         },
         Asks::Range(low, from, high, to) => match field {
             None => unsaid_in(q, field, "range"@, of.at),
             Some(name) => {
                 let bounds = bound(low, from) + bound(high, to);
-                if bounds.len() == 0 {
+                if odd_end(from.text@) || odd_end(to.text@) {
+                    unsaid_in(q, field, "range"@, of.at)
+                } else if bounds.len() == 0 {
                     is_there(q, field)
                 } else {
                     bounded(q, name, bounds)
