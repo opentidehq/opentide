@@ -63,6 +63,8 @@ pub struct Subject {
     pub kind: Option<Kind>,
     /// Whether it is a field of the event, which a quoted number is converted for.
     pub own: bool,
+    /// Whether it may be `NaN`.
+    pub nan: bool,
 }
 
 verus! {
@@ -70,7 +72,7 @@ verus! {
 impl Subject {
     /// The subject it is, with this value.
     pub open spec fn of(self, v: Value) -> meaning::Subject {
-        meaning::Subject { v, kind: self.kind, own: self.own }
+        meaning::Subject { v, kind: self.kind, own: self.own, nan: self.nan }
     }
 }
 
@@ -676,10 +678,41 @@ impl Lower<'_, '_> {
                 }
             }
         }
-        if !matches!(sign, Sign::Eq | Sign::Ne) {
+        // `NaN` is equal to nothing, and neither before nor after it.
+        let test = if of.nan {
+            let again = left.again();
+            proof_decl! { let ghost read = again; }
+            let sure = self.is_no_nan(again, at);
+            proof_decl! { let ghost is_sure = sure; }
+            let r = both(self.s, test, sure, at);
+            proof! {
+                assert forall|w: World, here: Scope, a: Value, x: bool|
+                    #![trigger worth(w, a_term, here, a), true_when(w, met, here, x)]
+                    worth(w, a_term, here, a) && true_when(w, met, here, x) implies true_when(w, r, here, x && meaning::compares(of.nan, a)) by {
+                    assert(worth(w, read, here, a));
+                    assert(true_when(w, is_sure, here, meaning::compares(true, a)));
+                }
+            }
+            r
+        } else {
+            test
+        };
+        proof_decl! { let ghost surely = test; }
+        proof! {
+            assert forall|q: Asked, w: World, here: Scope, v: Value, u: Value|
+                #![trigger self.fits(q, w, here), worth(w, of.term, here, v), worth(w, other_side, here, u)]
+                self.fits(q, w, here) && worth(w, of.term, here, v) && worth(w, other_side, here, u) implies true_when(
+                    w, surely, here, met_by(q, of.nan, sign, sides(w.env, of.kind, v, kind, u)),
+                ) by {
+                let (a, b) = sides(w.env, of.kind, v, kind, u);
+                assert(worth(w, a_term, here, a));
+                assert(true_when(w, met, here, meaning::meets_one(q, meaning::op_of(sign), meaning::sign_case(q, sign), a, listed(one(b)))));
+            }
+        }
+        if !matches!(sign, Sign::Eq | Sign::Ne | Sign::Le | Sign::Ge) {
             return test;
         }
-        // "Two absent ones are equal."
+        // "If both inputs are null, then they are treated as equal."
         let a_absent = self.absent(left, at);
         let b_absent = self.absent(value, at);
         proof_decl! { let ghost (no_a, no_b) = (a_absent, b_absent); }
@@ -693,19 +726,20 @@ impl Lower<'_, '_> {
             assert forall|q: Asked, w: World, here: Scope, v: Value, u: Value|
                 #![trigger self.fits(q, w, here), worth(w, of.term, here, v), worth(w, other_side, here, u)]
                 self.fits(q, w, here) && worth(w, of.term, here, v) && worth(w, other_side, here, u) implies true_when(
-                    w, same, here, equals(q, sign, sides(w.env, of.kind, v, kind, u)),
+                    w, same, here, equals(q, of.nan, sign, sides(w.env, of.kind, v, kind, u)),
                 ) by {
                 let (a, b) = sides(w.env, of.kind, v, kind, u);
-                let found = meaning::meets_one(q, meaning::op_of(sign), meaning::sign_case(q, sign), a, listed(one(b)));
+                let found = met_by(q, of.nan, sign, (a, b));
                 assert(worth(w, a_term, here, a));
                 assert(worth(w, b_term, here, b));
+                assert(true_when(w, surely, here, found));
                 assert(true_when(w, no_a, here, !there(a)));
                 assert(true_when(w, no_b, here, !there(b)));
                 assert(true_when(w, none, here, !there(a) && !there(b)));
                 let hold = seq![found, !there(a) && !there(b)];
                 assert(each_when(w, ways, here, hold));
                 assert(hold[0] == found && hold[1] == (!there(a) && !there(b)));
-                assert((exists|i: int| 0 <= i < hold.len() && hold[i]) == equals(q, sign, (a, b)));
+                assert((exists|i: int| 0 <= i < hold.len() && hold[i]) == equals(q, of.nan, sign, (a, b)));
             }
         }
         if matches!(sign, Sign::Ne) {
@@ -714,9 +748,9 @@ impl Lower<'_, '_> {
                 assert forall|q: Asked, w: World, here: Scope, v: Value, u: Value|
                     #![trigger self.fits(q, w, here), worth(w, of.term, here, v), worth(w, other_side, here, u)]
                     self.fits(q, w, here) && worth(w, of.term, here, v) && worth(w, other_side, here, u) implies true_when(
-                        w, r, here, !equals(q, sign, sides(w.env, of.kind, v, kind, u)),
+                        w, r, here, !equals(q, of.nan, sign, sides(w.env, of.kind, v, kind, u)),
                     ) by {
-                    assert(true_when(w, same, here, equals(q, sign, sides(w.env, of.kind, v, kind, u))));
+                    assert(true_when(w, same, here, equals(q, of.nan, sign, sides(w.env, of.kind, v, kind, u))));
                 }
             }
             return r;
@@ -1421,15 +1455,20 @@ spec fn sides(e: Env, of: Option<Kind>, v: Value, kind: Option<Kind>, u: Value) 
     }
 }
 
-/// Whether two sides are equal: one of the values is met, or both are absent.
-spec fn equals(q: Asked, sign: Sign, of: (Value, Value)) -> bool {
+/// Whether one of the values of the second side is met by the first, which is not `NaN`.
+spec fn met_by(q: Asked, nan: bool, sign: Sign, of: (Value, Value)) -> bool {
     meaning::meets_one(
         q,
         meaning::op_of(sign),
         meaning::sign_case(q, sign),
         of.0,
         listed(one(of.1)),
-    ) || !there(of.0) && !there(of.1)
+    ) && meaning::compares(nan, of.0)
+}
+
+/// Whether two sides are equal: one of the values is met, or both are absent.
+spec fn equals(q: Asked, nan: bool, sign: Sign, of: (Value, Value)) -> bool {
+    met_by(q, nan, sign, of) || !there(of.0) && !there(of.1)
 }
 
 /// What one value says beside the values of another.

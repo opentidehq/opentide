@@ -793,30 +793,51 @@ pub open spec fn edge(q: Asked, f: Function, args: Seq<Part>) -> Option<Value> {
     }
 }
 
-/// Whether every element of a list is a number: a list of one number is that number.
-pub open spec fn all_numbers(of: Seq<Value>) -> bool {
-    forall|i: int| 0 <= i < of.len() ==> one(#[trigger] of[i]) is Int || one(of[i]) is Real
+/// Whether an element of a list is a number: a list of one number is that number.
+pub open spec fn is_number(v: Value) -> bool {
+    one(v) is Int || one(v) is Real
 }
 
-/// "Over the numbers of the list, NaN where one is no number"; the sum of none is 0, and
-/// nothing is said of what is no list.
+/// Whether every element of a list is a number, or, where that is allowed, null.
+pub open spec fn all_numbers(or_null: bool, of: Seq<Value>) -> bool {
+    forall|i: int| 0 <= i < of.len() ==> is_number(#[trigger] of[i]) || or_null && !there(of[i])
+}
+
+/// The numbers of a list.
+pub open spec fn numbers_in(v: Value) -> Value {
+    Value::List(
+        chosen(listed(v), Seq::new(listed(v).len(), |i: int| Value::Bool(is_number(listed(v)[i])))),
+    )
+}
+
+/// "Over the numbers of the list, NaN where one is no number"; the sum of nulls and of
+/// none is 0, and nothing is said of what is no list.
 pub open spec fn over_numbers(e: Env, f: Function, v: Value) -> Value {
-    let sum = core(e, means::Function::ListSum, seq![v]);
     if f is ListSum && v == Value::List(Seq::empty()) {
         Value::Int(0)
     } else if !there(v) {
         Value::Missing
+    } else if !all_numbers(f is ListSum, listed(v)) {
+        Value::Str("NaN"@)
     } else if f is ListSum {
-        or_nan(sum)
+        let sum = core(e, means::Function::ListSum, seq![numbers_in(v)]);
+        if sum is Missing {
+            Value::Int(0)
+        } else {
+            sum
+        }
     } else if f is ListMean {
         or_nan(
             core(
                 e,
                 means::Function::Divide { result: means::Choice::Set(Quotient::Real) },
-                seq![sum, core(e, means::Function::Size, seq![v])],
+                seq![
+                    core(e, means::Function::ListSum, seq![v]),
+                    core(e, means::Function::Size, seq![v]),
+                ],
             ),
         )
-    } else if all_numbers(listed(v)) {
+    } else {
         let end = if f is ListMin {
             0
         } else {
@@ -829,8 +850,24 @@ pub open spec fn over_numbers(e: Env, f: Function, v: Value) -> Value {
                 seq![core(e, means::Function::ListSort, seq![v]), Value::Int(end)],
             ),
         )
+    }
+}
+
+/// The place that an index says: a computed one is a whole number, its fraction cut.
+pub open spec fn index(e: Env, of: Part, v: Value) -> Value {
+    if written_int(of) is Some {
+        v
     } else {
-        Value::Str("NaN"@)
+        core(
+            e,
+            means::Function::Cast {
+                to: Type::Int,
+                on_fail: means::Choice::Set(OnFail::Missing),
+                unit: None,
+                fraction: means::Choice::Set(Fraction::Cut),
+            },
+            seq![v],
+        )
     }
 }
 
@@ -1073,7 +1110,11 @@ pub open spec fn of_array(q: Asked, f: Function, args: Seq<Part>, vs: Seq<Value>
         } else {
             None
         },
-        Function::Get => of(means::Function::Get, 2),
+        Function::Get => if args.len() == 2 {
+            Some(core(e, means::Function::Get, seq![vs[0], index(e, args[1], vs[1])]))
+        } else {
+            None
+        },
         Function::Concat => of(means::Function::ListConcat, 2),
         // "The elements in both."
         Function::Intersect => if args.len() == 2 {
@@ -1096,7 +1137,18 @@ pub open spec fn of_array(q: Asked, f: Function, args: Seq<Part>, vs: Seq<Value>
             means::Function::ParseJson { on_fail: means::Choice::Set(OnFail::Missing) },
             1,
         ),
-        Function::ToJson => of(means::Function::ToJson, 1),
+        // An array of one element, read from a column, is that element.
+        Function::ToJson => if args.len() == 1 {
+            Some(
+                core(
+                    e,
+                    means::Function::ToJson,
+                    seq![core(e, means::Function::Slice, seq![vs[0], Value::Int(0)])],
+                ),
+            )
+        } else {
+            None
+        },
         _ => None,
     }
 }
@@ -1272,6 +1324,8 @@ pub ghost struct Subject {
     pub kind: Option<Kind>,
     /// Whether it is a field of the event, which a quoted number is converted for.
     pub own: bool,
+    /// Whether it may be `NaN`.
+    pub nan: bool,
 }
 
 /// The subject that an expression is.
@@ -1284,7 +1338,14 @@ pub open spec fn subject(of: Part, v: Value) -> Subject {
             Says::Column(_, is) => is.own,
             _ => false,
         },
+        nan: maybe_nan(of),
     }
+}
+
+/// Whether a value stands in an order, and is equal to itself: `NaN` is not. "64-bit IEEE
+/// floating-point numbers."
+pub open spec fn compares(nan: bool, v: Value) -> bool {
+    nan ==> there(one(v)) && key(v) != key(Value::Str("NaN"@))
 }
 
 /// The time that a number of nanoseconds is.
@@ -1457,7 +1518,8 @@ pub open spec fn literal_meets(
     }
 }
 
-/// A comparison with an expression, whose value is `v`. "Two absent ones are equal."
+/// A comparison with an expression, whose value is `v`. "If both inputs are null, then
+/// they are treated as equal", which `<=` and `>=` hold for too.
 /// Two times are compared as they are, and one with anything else as the number it is.
 pub open spec fn value_meets(
     q: Asked,
@@ -1473,11 +1535,14 @@ pub open spec fn value_meets(
     } else {
         (computed(q.env, s.kind, s.v), computed(q.env, kind, v))
     };
-    let meets = meets_one(q, op_of(sign), sign_case(q, sign), a, listed(one(b)));
+    let meets = meets_one(q, op_of(sign), sign_case(q, sign), a, listed(one(b))) && compares(
+        s.nan,
+        a,
+    );
     match sign {
         // The pattern of a field.
         Sign::Matches(_) => unsaid_so(q, "matches"@, at),
-        Sign::Eq => meets || !there(a) && !there(b),
+        Sign::Eq | Sign::Le | Sign::Ge => meets || !there(a) && !there(b),
         Sign::Ne => !(meets || !there(a) && !there(b)),
         _ => meets,
     }
@@ -1854,7 +1919,7 @@ pub open spec fn holds(q: Asked, of: Part, alone: bool) -> bool
                     Says::Shortcut => unsaid_so(q, source_at(q.query, of.at), at),
                     // "* contains or * matches: the test of every value of the row."
                     Says::Star => if sign is Contains || sign is Matches {
-                        let all = Subject { v: everything(q), kind: None, own: false };
+                        let all = Subject { v: everything(q), kind: None, own: false, nan: false };
                         meets(q, all, sign, with, v, at)
                     } else {
                         unsaid_so(q, "*"@, at)

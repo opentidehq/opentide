@@ -1412,6 +1412,7 @@ impl Lower<'_, '_> {
                     term: row,
                     kind: None,
                     own: false,
+                    nan: false,
                 };
                 let r = self.meets(&subject, sign, with, &value, at);
                 proof! {
@@ -1420,7 +1421,7 @@ impl Lower<'_, '_> {
                         lemma_row_gives(w, here);
                         assert(worth(w, subject.term, here, v));
                         assert(worth(w, value, here, held(q, *with)));
-                        assert(subject.of(v) == meaning::Subject { v, kind: None, own: false });
+                        assert(subject.of(v) == meaning::Subject { v, kind: None, own: false, nan: false });
                     }
                 }
                 r
@@ -1458,6 +1459,7 @@ impl Lower<'_, '_> {
                 Says::Column(_, is) => is.own,
                 _ => false,
             },
+            nan: maybe_nan(of),
         }
     }
 }

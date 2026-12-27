@@ -316,6 +316,41 @@ fn as_text(terms: &[Term]) -> Term {
     made
 }
 
+/// A value as a whole number.
+#[verus_spec(r =>
+    ensures
+        forall|w: World, here: Scope, v: Value|
+            #[trigger] worth(w, *of, here, v)
+                ==> worth(w, r, here, meaning::core(w.env, casting(Type::Int), seq![v])),
+)]
+pub(super) fn as_whole(of: &Term) -> Term {
+    let own = vec![of.again()];
+    proof_decl! { let ghost given = own@; }
+    let first = Term::call("cast", own);
+    proof_decl! { let ghost before = first; }
+    let made = first.with("to", "int");
+    proof! {
+        spelled!["int"];
+        assert forall|w: World, here: Scope, v: Value|
+            #[trigger] worth(w, *of, here, v)
+            implies worth(w, made, here, meaning::core(w.env, casting(Type::Int), seq![v])) by {
+            let g = casting(Type::Int);
+            let vs = seq![v];
+            let u = meaning::core(w.env, g, vs);
+            assert(worth(w, given[0], here, vs[0]));
+            assert forall|x: means::Term| #[trigger] says_term(made.formal(), x) implies (
+            x matches means::Term::Call(f, xs, false) && terms_say(each(given), xs) && comes(w.env, f, vs, u)) by {
+                lemma_calls("cast"@, each(given));
+                Type::Int.lemma_reads();
+                lemma_cast_made(before.formal(), made.formal(), each(given), Type::Int, x);
+                lemma_core(w.env, g, g, vs);
+            }
+            lemma_comes(w, made, given, here, vs, u);
+        }
+    }
+    made
+}
+
 /// The start of a bucket of this width.
 #[verus_spec(r =>
     ensures
@@ -1446,7 +1481,7 @@ spec fn replacing(case: Case) -> means::Function {
 }
 
 /// The cast that gives nothing for what does not convert.
-spec fn casting(to: Type) -> means::Function {
+pub(super) open spec fn casting(to: Type) -> means::Function {
     means::Function::Cast {
         to,
         on_fail: means::Choice::Set(OnFail::Missing),
