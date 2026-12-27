@@ -12161,5 +12161,89 @@
    }
   ],
   "quiet": true
+ },
+ {
+  "name": "a value of a variable of two types, read last",
+  "query": "$x = $a.metadata.event_type\n$x = $a.metadata.product_event_type\n$y = if($x != \"\", $x, \"none\")\nmatch:\n  $y",
+  "covers": [
+   "operator::placeholder"
+  ],
+  "says": "hand",
+  "source": "By hand: a variable of an enum and of a text compares as a text, so does what is made of it, and the order of the lines has no meaning. Where a search ignores case, the group of a text is in lower case.",
+  "events": [
+   {
+    "fields": {
+     "metadata.event_type": "USER_LOGIN",
+     "metadata.product_event_type": "USER_LOGIN"
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "yaral:search_case": 1
+   }
+  },
+  "rows": [
+   {
+    "y": "user_login"
+   }
+  ],
+  "quiet": true
+ },
+ {
+  "name": "a value of a variable of two types, read between",
+  "query": "$x = $a.metadata.event_type\n$y = if($x != \"\", $x, \"none\")\n$x = $a.metadata.product_event_type\nmatch:\n  $y",
+  "covers": [
+   "operator::placeholder"
+  ],
+  "says": "hand",
+  "source": "By hand: a variable of an enum and of a text compares as a text, so does what is made of it, and the order of the lines has no meaning. Where a search ignores case, the group of a text is in lower case.",
+  "events": [
+   {
+    "fields": {
+     "metadata.event_type": "USER_LOGIN",
+     "metadata.product_event_type": "USER_LOGIN"
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "yaral:search_case": 1
+   }
+  },
+  "rows": [
+   {
+    "y": "user_login"
+   }
+  ],
+  "quiet": true
+ },
+ {
+  "name": "a function of a later variable gives its type to what reads it",
+  "query": "$x = $a.metadata.event_type\n$x = strings.to_upper($w)\n$y = if($x != \"\", $x, \"none\")\n$w = $a.metadata.product_event_type\nmatch:\n  $y",
+  "covers": [
+   "operator::placeholder"
+  ],
+  "says": "hand",
+  "source": "By hand: a variable of an enum and of a text compares as a text, so does what is made of it, and the order of the lines has no meaning. Where a search ignores case, the group of a text is in lower case.",
+  "events": [
+   {
+    "fields": {
+     "metadata.event_type": "USER_LOGIN",
+     "metadata.product_event_type": "user_login"
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "yaral:search_case": 1
+   }
+  },
+  "rows": [
+   {
+    "y": "user_login"
+   }
+  ],
+  "quiet": true
  }
 ]

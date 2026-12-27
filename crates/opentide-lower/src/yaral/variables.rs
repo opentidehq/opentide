@@ -63,7 +63,7 @@ impl Lowering<'_, '_> {
                 found.by.insert(step.input, side.condition);
             }
         }
-        self.kinds_of(&sides, &steps);
+        self.kinds_of(&sides);
         self.find_optional(parts);
         let optional = &self.optional;
         for found in self.placeholders.values_mut() {
@@ -185,55 +185,36 @@ impl Lowering<'_, '_> {
     /// type and one zero value. Which of them drops it is said of each alone, as
     /// the page has it: one that is assigned to a function does not.
     // unproved(pending #5246)
-    fn kinds_of(&mut self, sides: &[Side], steps: &[Step]) {
-        // The type of `if($x > 1, $x, 0)` is that of `$x`, so a side comes after
-        // those that give what it reads.
-        let mut order: Vec<usize> = steps.iter().map(|step| step.side).collect();
-        order.extend(0..sides.len());
-        let mut seen = BTreeSet::new();
-        order.retain(|side| seen.insert(*side));
-        let mut equal: BTreeMap<String, Vec<String>> = BTreeMap::new();
-        for side in order.into_iter().filter_map(|side| sides.get(side)) {
-            if let Some(other) = bare_variable(side.other) {
-                let held = self.placeholders.get(&other).cloned();
-                if let (Some(held), Some(found)) = (held, self.placeholders.get_mut(&side.name)) {
-                    found.holds(&held);
-                }
-                equal.entry(side.name.clone()).or_default().push(other);
-                continue;
-            }
-            let field = matches!(side.other.is, Kind::Field(_));
-            let located = if field { self.locate(side.other) } else { None };
-            let one = Placeholder {
-                zero: located.map(|(_, path)| path.zero),
-                typed: Some(self.typed(side.other)),
-                ..Placeholder::default()
-            };
-            if let Some(found) = self.placeholders.get_mut(&side.name) {
-                found.made |= !field;
-                found.holds(&one);
+    fn kinds_of(&mut self, sides: &[Side]) {
+        let mut readers: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
+        for (n, side) in sides.iter().enumerate() {
+            for name in &side.by {
+                readers.entry(name).or_default().push(n);
             }
         }
-        let mut left: BTreeSet<String> = equal.keys().cloned().collect();
-        while let Some(name) = left.pop_first() {
-            let mut same = vec![name];
-            let mut all = Placeholder::default();
-            let mut n = 0;
-            while let Some(name) = same.get(n).cloned() {
-                n += 1;
-                if let Some(found) = self.placeholders.get(&name) {
-                    all.holds(found);
-                }
-                for other in equal.get(&name).into_iter().flatten() {
-                    if left.remove(other) {
-                        same.push(other.clone());
+        // A side is looked at again once what it reads holds something else, so
+        // the order of the lines has no part in it.
+        let mut open: BTreeSet<usize> = (0..sides.len()).collect();
+        while let Some(side) = open.pop_first().and_then(|n| sides.get(n)) {
+            let field = matches!(side.other.is, Kind::Field(_));
+            let copied = bare_variable(side.other);
+            let one = match &copied {
+                Some(other) => self.placeholders.get(other).cloned().unwrap_or_default(),
+                None => {
+                    let located = if field { self.locate(side.other) } else { None };
+                    Placeholder {
+                        zero: located.map(|(_, path)| path.zero),
+                        typed: self.typed_so_far(side.other),
+                        ..Placeholder::default()
                     }
                 }
-            }
-            for name in &same {
-                if let Some(found) = self.placeholders.get_mut(name) {
-                    found.holds(&all);
-                }
+            };
+            let Some(found) = self.placeholders.get_mut(&side.name) else {
+                continue;
+            };
+            found.made |= !field && copied.is_none();
+            if found.holds(&one) {
+                open.extend(readers.get(side.name.as_str()).into_iter().flatten());
             }
         }
     }
@@ -329,10 +310,15 @@ impl Lowering<'_, '_> {
 }
 
 impl Placeholder {
-    /// Takes over the type and the zero value of another definition.
-    fn holds(&mut self, other: &Self) {
-        self.zero = least(self.zero.take(), other.zero.clone());
-        self.typed = least(self.typed, other.typed);
+    /// Takes over the type and the zero value of another definition. Whether
+    /// that changes them.
+    fn holds(&mut self, other: &Self) -> bool {
+        let zero = least(self.zero.clone(), other.zero.clone());
+        let typed = least(self.typed, other.typed);
+        let changes = zero != self.zero || typed != self.typed;
+        self.zero = zero;
+        self.typed = typed;
+        changes
     }
 }
 
