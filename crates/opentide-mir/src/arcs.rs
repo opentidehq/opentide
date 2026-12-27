@@ -331,10 +331,7 @@ proof fn lemma_everywhere(x: real, v: real)
     requires
         v >= 0real,
     ensures
-        at_angle(
-            x,
-            |p: Point| p.across <= 0real || p.up * p.up * v >= p.across * p.across * 0real,
-        ),
+        at_angle(x, |p: Point| p.across <= 0real || p.up * p.up * v >= p.across * p.across * 0real),
 {
     let is = |p: Point| p.across <= 0real || p.up * p.up * v >= p.across * p.across * 0real;
     let k = lemma_enough_steps(x * x);
@@ -416,7 +413,7 @@ fn is_before(of: &Sought, n: &Big, scale: u32, bits: u32) -> bool {
             }
             r
         }
-        Sought::Slope { twice, u, v } => {
+        Sought::Slope { u, v, .. } => {
             if matches!(
                 n.times_digit(4, 0).cmp(&one.times_digit(7, 0)),
                 Ordering::Greater
@@ -485,7 +482,7 @@ fn is_behind(of: &Sought, n: &Big, scale: u32, bits: u32) -> bool {
             }
             r
         }
-        Sought::Slope { twice, u, v } => {
+        Sought::Slope { u, v, .. } => {
             proof_decl! {
                 let ghost (ur, vr) = (u.is() as real, v.is() as real);
                 let ghost is = |p: Point| p.across <= 0real || p.up * p.up * vr >= p.across * p.across * ur;

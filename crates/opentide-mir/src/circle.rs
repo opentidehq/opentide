@@ -301,10 +301,7 @@ proof fn lemma_squared(p: Point, s: Spot, r: Spot, far: int, some: bool, lost: b
         }),
         ({
             let (c, u, e) = (signed_of(s.across), signed_of(s.up), s.off.is() as int);
-            let (unit, half) = (
-                two_to(s.scale as nat) as int,
-                two_to((s.scale - 1) as nat) as int,
-            );
+            let (unit, half) = (two_to(s.scale as nat) as int, two_to((s.scale - 1) as nat) as int);
             let (a, b) = ((c + u) * (c - u), c * u);
             let (m, n) = (signed_of(r.across), signed_of(r.up));
             let all = e * (s.across.size.is() + s.up.size.is() + e);

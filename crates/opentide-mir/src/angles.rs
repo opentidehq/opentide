@@ -88,8 +88,9 @@ proof fn lemma_read(s: Spot, by: Bounds, part: Part, x: real)
             lies_in(p, s) ==> match part {
                 Part::Sine => real_of(by.low) <= p.up <= real_of(by.high),
                 Part::Cosine => real_of(by.low) <= p.across <= real_of(by.high),
-                Part::Tangent => p.across != 0real && real_of(by.low) <= p.up / p.across
-                    <= real_of(by.high),
+                Part::Tangent => p.across != 0real && real_of(by.low) <= p.up / p.across <= real_of(
+                    by.high,
+                ),
             },
     ensures
         around(by, part_of(part, x)),
