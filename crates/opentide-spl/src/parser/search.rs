@@ -6,7 +6,7 @@
 //! Proved (docs/internal/proofs.md): each function reads the rule of [`crate::grammar`] its
 //! contract names, but for a parse that hits a limit and says so.
 
-use super::{Context, SUBSEARCH_WEIGHT_LEVELS, close, eat, is, kind, leaf, on, pipeline, reserved};
+use super::{Context, SUBSEARCH_WEIGHT_LEVELS, close, eat, end, is, kind, leaf, on, pipeline, reserved};
 #[cfg(verus_keep_ghost)]
 use super::{eats, lemma_kinds, ready, tried};
 #[cfg(verus_keep_ghost)]
@@ -827,28 +827,24 @@ fn glued(p: &mut Parser<'_>) -> bool {
         },
 )]
 fn after_field(p: &mut Parser<'_>, field: CompletedMarker, stop_by: bool, called: bool) -> Term {
-    proof! { reveal_with_fuel(g::after_field, 2); }
     if called && !at_loose(p) && compared_at(p, 0) {
         p.error("a word that ends in `()` is no field: expected a name");
     }
     if compares(p, 0) {
-        let m = compared(p, field);
-        p.bump();
+        let m = compared(p, field, kind(p, 0));
         let read = comparison_value(p, stop_by);
-        m.complete(p, K::FIELD_VALUE.raw());
+        end(p, m, K::FIELD_VALUE);
         return read;
     }
     if at_loose(p) {
-        let m = compared(p, field);
-        p.bump();
+        let m = compared(p, field, kind(p, 0));
         let read = optional_value(p, stop_by);
-        m.complete(p, K::FIELD_VALUE.raw());
+        end(p, m, K::FIELD_VALUE);
         return read;
     }
     if at_in(p) {
         // After a word that can be a field, `IN` is a keyword: it wants its list.
-        let m = compared(p, field);
-        p.bump_as(K::IN_KW.raw());
+        let m = compared(p, field, K::IN_KW);
         if on(p, 0, K::L_PAREN) {
             value_list_with(p, true);
         } else if on(p, 0, K::MACRO_TOKEN) {
@@ -858,22 +854,25 @@ fn after_field(p: &mut Parser<'_>, field: CompletedMarker, stop_by: bool, called
         } else {
             p.error("expected `(` after `IN`");
         }
-        m.complete(p, K::IN_CLAUSE.raw());
+        end(p, m, K::IN_CLAUSE);
     }
     Term::Other
 }
 
-/// The word that is compared, as a `FIELD_REF`, and the node of the comparison opened before it.
+/// The word that is compared, as a `FIELD_REF`, the node of the comparison opened before it, and
+/// the operator, which is read as `kind`.
 #[verus_spec(
     requires
         ready(*old(p)),
     ensures
         ready(*final(p)),
-        final(p)@.opened(old(p)@),
+        final(p)@.steps(old(p)@),
 )]
-fn compared(p: &mut Parser<'_>, field: CompletedMarker) -> Marker {
+fn compared(p: &mut Parser<'_>, field: CompletedMarker, kind: K) -> Marker {
     let field = field.precede(p);
-    field.complete(p, K::FIELD_REF.raw()).precede(p)
+    let m = field.complete(p, K::FIELD_REF.raw()).precede(p);
+    p.bump_as(kind.raw());
+    m
 }
 
 verus! {

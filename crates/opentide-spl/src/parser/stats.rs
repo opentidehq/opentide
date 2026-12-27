@@ -51,6 +51,7 @@ pub(super) fn kw(p: &Parser<'_>, word: &str) -> bool {
         p@.cut() || r == w::stage_end(p@.toks, p@.pos),
 )]
 pub(super) fn at_stage_end(p: &Parser<'_>) -> bool {
+    proof! { reveal(super::lexed); }
     p.at_eof() || on(p, 0, K::PIPE) || on(p, 0, K::R_BRACKET) || on(p, 0, K::R_PAREN)
 }
 
@@ -851,23 +852,46 @@ fn by_rest(p: &mut Parser<'_>, chart: bool) {
             },
         decreases p@.left(),
     ))]
-    loop {
-        if at_stats_option(p) {
-            stats_option(p);
-        } else if on(p, 0, K::COMMA) {
-            // The first comma by itself: the loop goes on because it was read.
-            proof! {
-                w::lemma_comma_run(t, p@.pos + 1);
-            }
-            p.bump();
-            commas(p);
-            // In a chart a `where` ends the fields.
-            if !(chart && kw(p, "where")) {
-                by_field(p);
-            }
-        } else if (chart && kw(p, "where")) || !by_field(p) {
-            break;
+    while by_next(p, chart) {}
+}
+
+/// One more option, run of commas or field of `by`; whether there was one.
+#[verus_spec(r =>
+    requires
+        ready(*old(p)),
+    ensures
+        ready(*final(p)),
+        r ==> final(p)@.left() < old(p)@.left(),
+        tried(
+            final(p)@,
+            old(p)@,
+            gs::by_goes_on(old(p)@.toks, old(p)@.pos, chart),
+            if gs::by_goes_on(old(p)@.toks, old(p)@.pos, chart) {
+                gs::by_next(old(p)@.toks, old(p)@.pos, chart)
+            } else {
+                None
+            },
+        ),
+        final(p)@.cut() || r == gs::by_goes_on(old(p)@.toks, old(p)@.pos, chart),
+)]
+fn by_next(p: &mut Parser<'_>, chart: bool) -> bool {
+    if at_stats_option(p) {
+        stats_option(p);
+        true
+    } else if on(p, 0, K::COMMA) {
+        // The first comma by itself: the list goes on because it was read.
+        proof! {
+            w::lemma_comma_run(p@.toks, p@.pos + 1);
         }
+        p.bump();
+        commas(p);
+        // In a chart a `where` ends the fields.
+        if !(chart && kw(p, "where")) {
+            by_field(p);
+        }
+        true
+    } else {
+        !(chart && kw(p, "where")) && by_field(p)
     }
 }
 
@@ -1244,19 +1268,45 @@ fn aggregates(p: &mut Parser<'_>, family: Family) -> (bool, bool) {
         {
             break;
         }
-        if at_stats_option(p) {
-            stats_option(p);
-            options = true;
-        } else if on(p, 0, K::MACRO_TOKEN) {
-            search::macro_call(p);
-            any = true;
-        } else if aggregate_item(p) {
-            any = true;
-        } else {
+        let option = at_stats_option(p);
+        if !aggregate(p) {
             break;
         }
+        any = any || !option;
+        options = options || option;
     }
     (any, options)
+}
+
+/// One option, macro or aggregate; whether there was one.
+#[verus_spec(r =>
+    requires
+        ready(*old(p)),
+    ensures
+        ready(*final(p)),
+        r ==> final(p)@.left() < old(p)@.left(),
+        tried(
+            final(p)@,
+            old(p)@,
+            gs::aggregate_at(old(p)@.toks, old(p)@.pos),
+            if gs::aggregate_at(old(p)@.toks, old(p)@.pos) {
+                gs::aggregate(old(p)@.toks, old(p)@.pos)
+            } else {
+                None
+            },
+        ),
+        final(p)@.cut() || r == gs::aggregate_at(old(p)@.toks, old(p)@.pos),
+)]
+fn aggregate(p: &mut Parser<'_>) -> bool {
+    if at_stats_option(p) {
+        stats_option(p);
+        true
+    } else if on(p, 0, K::MACRO_TOKEN) {
+        search::macro_call(p);
+        true
+    } else {
+        aggregate_item(p)
+    }
 }
 
 #[cfg(verus_keep_ghost)]

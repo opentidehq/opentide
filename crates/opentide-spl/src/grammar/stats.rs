@@ -247,11 +247,16 @@ pub open spec fn more_field_at(t: Seq<Tok>, i: int, chart: bool) -> bool {
     by_field_at(t, i) && !(chart && keyword(t, i, "where"@))
 }
 
-/// `(option | "," | by_field)*`, after the first field of `by`.
-pub open spec fn by_rest(t: Seq<Tok>, i: int, chart: bool) -> Option<int>
+/// Whether something more of `by` starts at token `i`: an option, a comma or a field.
+pub open spec fn by_goes_on(t: Seq<Tok>, i: int, chart: bool) -> bool {
+    stats_option_at(t, i) || on(t, i, K::COMMA) || more_field_at(t, i, chart)
+}
+
+/// `option | ","+ by_field? | by_field`.
+pub open spec fn by_next(t: Seq<Tok>, i: int, chart: bool) -> Option<int>
     decreases left(t, i), 22nat,
 {
-    let next = if stats_option_at(t, i) {
+    if stats_option_at(t, i) {
         stats_option(t, i)
     } else if on(t, i, K::COMMA) {
         let c = comma_run(t, i);
@@ -262,11 +267,17 @@ pub open spec fn by_rest(t: Seq<Tok>, i: int, chart: bool) -> Option<int>
         }
     } else {
         by_field(t, i)
-    };
-    if !stats_option_at(t, i) && !on(t, i, K::COMMA) && !more_field_at(t, i, chart) {
+    }
+}
+
+/// `(option | "," | by_field)*`, after the first field of `by`.
+pub open spec fn by_rest(t: Seq<Tok>, i: int, chart: bool) -> Option<int>
+    decreases left(t, i), 23nat,
+{
+    if !by_goes_on(t, i, chart) {
         Some(i)
     } else {
-        match next {
+        match by_next(t, i, chart) {
             Some(e) => if ahead(t, i, e) {
                 by_rest(t, e, chart)
             } else {
@@ -304,7 +315,7 @@ pub open spec fn leading(t: Seq<Tok>, i: int) -> Option<int>
 
 /// `","* by_field by_rest`, what `by` groups by.
 pub open spec fn by_fields(t: Seq<Tok>, i: int, chart: bool) -> Option<int>
-    decreases left(t, i), 23nat,
+    decreases left(t, i), 24nat,
 {
     let c = comma_run(t, i);
     if c < i {
@@ -319,7 +330,7 @@ pub open spec fn by_fields(t: Seq<Tok>, i: int, chart: bool) -> Option<int>
 
 /// `"by" leading? by_fields`, at the `by`; `tstats` has the options that lead.
 pub open spec fn by_clause(t: Seq<Tok>, i: int, chart: bool, options_lead: bool) -> Option<int>
-    decreases left(t, i), 24nat,
+    decreases left(t, i), 25nat,
 {
     let start = if options_lead {
         leading(t, i + 1)
@@ -334,7 +345,7 @@ pub open spec fn by_clause(t: Seq<Tok>, i: int, chart: bool, options_lead: bool)
 
 /// `("by" ...)?`.
 pub open spec fn grouped(t: Seq<Tok>, i: int, chart: bool) -> Option<int>
-    decreases left(t, i), 25nat,
+    decreases left(t, i), 26nat,
 {
     if keyword(t, i, "by"@) {
         by_clause(t, i, chart, false)
@@ -363,7 +374,7 @@ pub open spec fn over_clause(t: Seq<Tok>, i: int) -> Option<int>
 
 /// `over_clause? ("by" ...)?`.
 pub open spec fn clauses(t: Seq<Tok>, i: int, chart: bool) -> Option<int>
-    decreases left(t, i), 26nat,
+    decreases left(t, i), 27nat,
 {
     if keyword(t, i, "over"@) {
         match onward(i, over_clause(t, i)) {
@@ -442,6 +453,24 @@ pub open spec fn chart_where(t: Seq<Tok>, i: int) -> Option<int>
     }
 }
 
+/// Whether an option, a macro or an aggregate starts at token `i`.
+pub open spec fn aggregate_at(t: Seq<Tok>, i: int) -> bool {
+    stats_option_at(t, i) || on(t, i, K::MACRO_TOKEN) || item_at(t, i)
+}
+
+/// `option | MACRO | item`.
+pub open spec fn aggregate(t: Seq<Tok>, i: int) -> Option<int>
+    decreases left(t, i), 22nat,
+{
+    if stats_option_at(t, i) {
+        stats_option(t, i)
+    } else if on(t, i, K::MACRO_TOKEN) {
+        Some(i + 1)
+    } else {
+        item(t, i)
+    }
+}
+
 // ---- The commands
 /// `(","* (option | MACRO | item))* ","*`, up to the clauses: where it ends, and whether it read an
 /// aggregate and an option, `any` and `some` of which were before. A `chart` needs an aggregate
@@ -462,25 +491,11 @@ pub open spec fn aggregates(
     } else if stage_end(t, j) || any && keyword(t, j, "over"@) || (any || groups) && keyword(t, j, "by"@)
         || any && chart && keyword(t, j, "where"@) {
         Some((j, any, some))
-    } else if stats_option_at(t, j) {
-        match stats_option(t, j) {
+    } else if aggregate_at(t, j) {
+        match aggregate(t, j) {
             Some(e) => if ahead(t, i, e) {
-                aggregates(t, e, chart, groups, any, true)
-            } else {
-                None
-            },
-            None => None,
-        }
-    } else if on(t, j, K::MACRO_TOKEN) {
-        if ahead(t, i, j + 1) {
-            aggregates(t, j + 1, chart, groups, true, some)
-        } else {
-            None
-        }
-    } else if item_at(t, j) {
-        match item(t, j) {
-            Some(e) => if ahead(t, i, e) {
-                aggregates(t, e, chart, groups, true, some)
+                let option = stats_option_at(t, j);
+                aggregates(t, e, chart, groups, any || !option, some || option)
             } else {
                 None
             },
@@ -649,7 +664,7 @@ pub open spec fn filtered(t: Seq<Tok>, i: int) -> Option<int>
 
 /// `("by" ...)?`, with the options that may lead in `tstats`.
 pub open spec fn tstats_by(t: Seq<Tok>, i: int) -> Option<int>
-    decreases left(t, i), 25nat,
+    decreases left(t, i), 26nat,
 {
     if keyword(t, i, "by"@) {
         by_clause(t, i, false, true)
