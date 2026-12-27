@@ -18,15 +18,13 @@ use super::super::super::correlated::{
     span, together, under, when, within,
 };
 use super::super::are_once;
+use super::super::grid::{Grid, grid, lemma_far, lemma_part, lemma_places, lemma_width, part_of};
 use super::super::says::{
     all_lined_up, all_prepared, by_column, is_time, rows_of, seen, time_column, times_of,
 };
 use super::super::windows::drafted::lemma_span;
 use super::super::windows::frames::lemma_steps;
 use super::super::windows::totals::lemma_key_text;
-use super::super::grid::{
-    Grid, grid, lemma_far, lemma_part, lemma_places, lemma_width, part_of,
-};
 use super::frame::frame_read;
 use super::node::{far, texts_of};
 use crate::form::{Duration, Value as _};

@@ -15,7 +15,9 @@ use vstd::prelude::*;
 
 use super::super::super::correlated::{Rules, between, choice, seconds, span};
 use super::super::are_once;
-use super::super::grid::{Grid, is_term, is_width, lemma_part_reads, lemma_width, part_read, part_term};
+use super::super::grid::{
+    Grid, is_term, is_width, lemma_part_reads, lemma_width, part_read, part_term,
+};
 use super::super::says::{
     all_prepared, by_column, gives_numbers, has_all_numbers, has_the_numbers, reading, seen,
     time_column,

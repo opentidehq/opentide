@@ -19,8 +19,8 @@ use super::super::says::by_column;
 use super::frame::step_frame;
 use crate::form::{Choice, Order, Plan, Step, Term, Value as _};
 use crate::made::nodes::{
-    is_node, lemma_order, lemma_order_key, lemma_sequence_says, lemma_step_says,
-    says_step, steps_say,
+    is_node, lemma_order, lemma_order_key, lemma_sequence_says, lemma_step_says, says_step,
+    steps_say,
 };
 use crate::made::{Reads as _, lemma_under, open_json, says_plan, says_term, terms_say};
 
@@ -624,10 +624,8 @@ pub proof fn lemma_looked_for(
         of[1] == order.formal(),
         of[4] == longest,
         !(longest is Null),
-        forall|c: means::Choice<int>| #[trigger] form::lasting(longest) == Some(c) ==> c == reach(
-            span,
-            g,
-        ),
+        forall|c: means::Choice<int>| #[trigger]
+            form::lasting(longest) == Some(c) ==> c == reach(span, g),
         order.0@.len() == 1,
         forall|x: means::Term| #[trigger] says_term(order.0@[0].0.formal(), x) ==> x == field(time),
         order.0@[0].1.formal() == Dir::Asc.formal(),

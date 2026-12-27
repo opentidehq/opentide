@@ -15,9 +15,9 @@ use opentide_semantics::meaning::{World, term};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::value::{Record, Text, Value, key, one};
-#[cfg(verus_keep_ghost)]
 use opentide_semantics::number::{Operation, arithmetic};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::value::{Record, Text, Value, key, one};
 #[cfg(verus_keep_ghost)]
 use opentide_sigma::rule::Correlation;
 
@@ -32,9 +32,9 @@ use super::windows::drafted::{bin_json, lemma_bin_form};
 use super::windows::rows::{Says, read_of};
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
+use crate::form::{Constant, Term, Value as _, int};
 #[cfg(verus_keep_ghost)]
 use crate::made::Reads as _;
-use crate::form::{Constant, Term, Value as _, int};
 #[cfg(verus_keep_ghost)]
 use crate::made::{
     call_json, constant_says, lemma_absent, lemma_read_term, lemma_there, says_function, says_term,
@@ -89,10 +89,7 @@ pub proof fn lemma_width(of: Correlation)
 /// A part of the date of a time, in UTC.
 pub open spec fn dated(part: DatePart, y: means::Term) -> means::Term {
     means::Term::Call(
-        means::Function::DatePart {
-            part,
-            zone: means::Choice::Set("UTC"@),
-        },
+        means::Function::DatePart { part, zone: means::Choice::Set("UTC"@) },
         seq![y],
         false,
     )
@@ -314,17 +311,16 @@ pub proof fn lemma_far(of: Correlation, a: int, b: int)
 
 // ---- how it is evaluated ----
 /// A part of the date of one value.
-proof fn lemma_call_dated(e: Env, part: DatePart, v: Value, inner: spec_fn(int, Value) -> Fate<Value>)
+proof fn lemma_call_dated(
+    e: Env,
+    part: DatePart,
+    v: Value,
+    inner: spec_fn(int, Value) -> Fate<Value>,
+)
     requires
         one(v) == v,
     ensures
-        call(
-            e,
-            dated(part, number(0))->Call_0,
-            seq![v],
-            false,
-            inner,
-        ) == Ok::<Value, Stop>(
+        call(e, dated(part, number(0))->Call_0, seq![v], false, inner) == Ok::<Value, Stop>(
             match v {
                 Value::Time(t) => Value::Int(date_part(t, part, "UTC"@)),
                 _ => Value::Missing,
@@ -664,12 +660,10 @@ spec fn months_json(n: int, of: formal::Json, origin: formal::Json) -> formal::J
 }
 
 /// It reads as that `bin`, from what the origin is read as.
-proof fn lemma_months_form(
-    n: int,
-    of: formal::Json,
-    origin: formal::Json,
-    x: means::Term,
-) -> (r: (means::Term, means::Term))
+proof fn lemma_months_form(n: int, of: formal::Json, origin: formal::Json, x: means::Term) -> (r: (
+    means::Term,
+    means::Term,
+))
     requires
         0 < n <= i64::MAX,
         origin is Object,
@@ -699,8 +693,10 @@ proof fn lemma_months_form(
     reveal(opentide_semantics::form::function_form);
     reveal(opentide_semantics::form::bin_form);
     let r = opentide_semantics::form::readers(deep);
-    assert(opentide_semantics::form::function_form(r, j)
-        == opentide_semantics::form::bin_form(r, j));
+    assert(opentide_semantics::form::function_form(r, j) == opentide_semantics::form::bin_form(
+        r,
+        j,
+    ));
     let width = formal::Json::Int(n);
     assert(opentide_semantics::form::amount(width) == Some(means::Choice::Set(Value::Int(n)))) by {
         reveal(opentide_semantics::form::amount);

@@ -1544,7 +1544,12 @@ proof fn lemma_grid_order(
         forall|x: int|
             0 <= x < out1.len() ==> same_kept((#[trigger] out1[x]).row, rows[which1[x]].row),
         0 <= m < out1.len(),
-        frame_of(grid_of(e, once, time_column(rules, of), super::super::grid::grid(of)), out1, m, order2),
+        frame_of(
+            grid_of(e, once, time_column(rules, of), super::super::grid::grid(of)),
+            out1,
+            m,
+            order2,
+        ),
     ensures
         read_for(e, rules, of, hits, which1[m], order2.map_values(|x: int| which1[x])),
         forall|t: int|
@@ -1922,8 +1927,13 @@ proof fn lemma_same_keys(
     requires
         0 <= i < rows.len() ==> same_kept(row, rows[i].row),
     ensures
-        0 <= i < rows.len() ==> values_of(grid_of(e, once, time_column(rules, of), super::super::grid::grid(of)).by, row)
-            == values_of(grid_of(e, once, time_column(rules, of), super::super::grid::grid(of)).by, rows[i].row),
+        0 <= i < rows.len() ==> values_of(
+            grid_of(e, once, time_column(rules, of), super::super::grid::grid(of)).by,
+            row,
+        ) == values_of(
+            grid_of(e, once, time_column(rules, of), super::super::grid::grid(of)).by,
+            rows[i].row,
+        ),
 {
     if 0 <= i < rows.len() {
         let tc = time_column(rules, of);

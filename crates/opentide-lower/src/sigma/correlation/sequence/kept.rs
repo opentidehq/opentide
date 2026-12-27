@@ -7,9 +7,9 @@ use vstd::prelude::*;
 use super::super::super::unknown;
 use super::super::Whole;
 #[cfg(verus_keep_ghost)]
-use super::frame::is_term;
-#[cfg(verus_keep_ghost)]
 use super::super::grid::{is_width, width_of};
+#[cfg(verus_keep_ghost)]
+use super::frame::is_term;
 #[cfg(verus_keep_ghost)]
 use super::node::{field, lemma_reads_open, texts_of};
 use super::of_first;

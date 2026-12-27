@@ -20,13 +20,13 @@ use super::super::super::correlated::{
     Hit, Rules, as_key, choice, ends_at, finds_near, in_frame, is_grouped as is_grouped_hit,
     occurs, on_a_grid, one_frame, span, together, under, when,
 };
+use super::super::grid::{
+    Grid, grid, is_width, lemma_part, lemma_places, lemma_width, part_of, width_of,
+};
 use super::super::says::{
     all_lined_up, all_prepared, are_tables, by_column, is_time, one_stops, seen, times_of,
 };
 use super::super::windows::drafted::lemma_span;
-use super::super::grid::{
-    Grid, grid, is_width, lemma_part, lemma_places, lemma_width, part_of, width_of,
-};
 use super::super::{Whole, are_once, is_whole};
 use super::frame::{frame_read, framed, is_term, lemma_framed_reads};
 use super::node::{field, open_of, reads_only, texts_of};

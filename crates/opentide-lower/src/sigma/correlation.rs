@@ -646,7 +646,8 @@ const fn seconds_in(unit: char) -> Option<i64> {
         'h' => 3_600,
         'd' => 86_400,
         'w' => 604_800,
-        // A twelfth of a mean year of the Gregorian calendar, and the year, as pySigma has them.
+        // A twelfth of a mean year of the Gregorian calendar, and the year, as pySigma has them:
+        // the length of a time frame that slides. A grid counts the calendar's (`months_of`).
         'M' => 2_629_746,
         'y' => 31_556_952,
         _ => return None,

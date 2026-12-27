@@ -17,11 +17,11 @@ use opentide_sigma::rule::{Correlation, Word as Named};
 use vstd::prelude::*;
 
 use super::super::super::correlated::{Hit, Rules, as_key, finds_near, near};
+use super::super::grid::{Grid, width_of};
 use super::super::says::{
     all_lined_up, are_plans, are_tables, by_column, gives_occurrences, has_table,
     is_near_each_other, one_stops, rows_of, seen, time_column, times_of,
 };
-use super::super::grid::{Grid, width_of};
 use super::super::windows::drafted::time_of;
 use super::super::{Whole, are_once, is_whole};
 use super::frame::lemma_framed_reads;
