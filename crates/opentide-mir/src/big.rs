@@ -592,6 +592,34 @@ impl Big {
         Big { digits }
     }
 
+    /// The same number without the zeros at its end. Sums and products add
+    /// some, which would add up over many steps.
+    #[verus_spec(r =>
+        ensures
+            r.is() == self.is(),
+    )]
+    fn short(self) -> Big {
+        let mut digits = self.digits;
+        let mut many = digits.len();
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                many == digits@.len(),
+                number_of(digits@) == self.is(),
+            decreases many,
+        ))]
+        while many > 0 && digits[many - 1] == 0 {
+            proof! {
+                let less = digits@.drop_last();
+                assert(digits@ =~= less.push(0u32));
+                lemma_more(less, 0);
+                assert(0 * weight(less.len()) == 0);
+            }
+            digits.pop();
+            many -= 1;
+        }
+        Big { digits }
+    }
+
     /// Without its lowest digits, and whether they said anything.
     #[verus_spec(r =>
         ensures
@@ -623,7 +651,7 @@ impl Big {
                 assert(digits@ =~= Seq::empty());
             }
         }
-        let out = Big { digits };
+        let out = Big { digits }.short();
         let mut more = false;
         let mut i: usize = 0;
         proof_decl! { let ghost low = self.digits@; }
