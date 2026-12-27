@@ -938,20 +938,52 @@ fn options_and_commas(p: &mut Parser<'_>) -> bool {
         decreases p@.left(),
     ))]
     loop {
-        if at_stats_option(p) {
-            stats_option(p);
-            options = true;
-        } else if on(p, 0, K::COMMA) {
-            proof! {
-                w::lemma_comma_run(t, p@.pos + 1);
-            }
-            p.bump();
-            commas(p);
-        } else {
+        let option = at_stats_option(p);
+        if !option_or_commas(p) {
             break;
         }
+        options = options || option;
     }
     options
+}
+
+/// One option, or the commas here; whether there was one.
+#[verus_spec(r =>
+    requires
+        ready(*old(p)),
+    ensures
+        ready(*final(p)),
+        r ==> final(p)@.left() < old(p)@.left(),
+        tried(
+            final(p)@,
+            old(p)@,
+            r,
+            if r {
+                gs::option_or_commas(old(p)@.toks, old(p)@.pos)
+            } else {
+                None
+            },
+        ),
+        final(p)@.cut() || r == (gs::stats_option_at(old(p)@.toks, old(p)@.pos) || g::on(
+            old(p)@.toks,
+            old(p)@.pos,
+            K::COMMA,
+        )),
+)]
+fn option_or_commas(p: &mut Parser<'_>) -> bool {
+    if at_stats_option(p) {
+        stats_option(p);
+        true
+    } else if on(p, 0, K::COMMA) {
+        proof! {
+            w::lemma_comma_run(p@.toks, p@.pos + 1);
+        }
+        p.bump();
+        commas(p);
+        true
+    } else {
+        false
+    }
 }
 
 /// `over` and `by`, after the aggregates.

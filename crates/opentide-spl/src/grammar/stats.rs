@@ -42,24 +42,29 @@ pub open spec fn stats_option(t: Seq<Tok>, i: int) -> Option<int>
     }
 }
 
-/// `(option | ",")*`: where they end, and whether there was an option, `any` of them before.
-pub open spec fn options(t: Seq<Tok>, i: int, any: bool) -> Option<(int, bool)>
+/// `option | ","+`, where one of them starts.
+pub open spec fn option_or_commas(t: Seq<Tok>, i: int) -> Option<int>
     decreases left(t, i), 22nat,
 {
     if stats_option_at(t, i) {
-        match stats_option(t, i) {
+        stats_option(t, i)
+    } else {
+        Some(comma_run(t, i))
+    }
+}
+
+/// `(option | ",")*`: where they end, and whether there was an option, `any` of them before.
+pub open spec fn options(t: Seq<Tok>, i: int, any: bool) -> Option<(int, bool)>
+    decreases left(t, i), 23nat,
+{
+    if stats_option_at(t, i) || on(t, i, K::COMMA) {
+        match option_or_commas(t, i) {
             Some(e) => if ahead(t, i, e) {
-                options(t, e, true)
+                options(t, e, any || stats_option_at(t, i))
             } else {
                 None
             },
             None => None,
-        }
-    } else if on(t, i, K::COMMA) {
-        if ahead(t, i, comma_run(t, i)) {
-            options(t, comma_run(t, i), any)
-        } else {
-            None
         }
     } else {
         Some((i, any))
@@ -423,7 +428,7 @@ pub open spec fn limit(t: Seq<Tok>, i: int) -> Option<int> {
 
 /// `aggregate limit options`.
 pub open spec fn picked(t: Seq<Tok>, i: int) -> Option<int>
-    decreases left(t, i), 23nat,
+    decreases left(t, i), 24nat,
 {
     match onward(i, subject(t, i)) {
         Some(s) => match onward(i, limit(t, s)) {
@@ -439,7 +444,7 @@ pub open spec fn picked(t: Seq<Tok>, i: int) -> Option<int>
 
 /// `"where" options picked?`, at the `where`: options alone will do.
 pub open spec fn chart_where(t: Seq<Tok>, i: int) -> Option<int>
-    decreases left(t, i), 24nat,
+    decreases left(t, i), 25nat,
 {
     match options(t, i + 1, false) {
         Some((j, any)) => if j < i {
