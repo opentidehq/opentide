@@ -47,6 +47,13 @@ threads-required = 2
 filter = 'binary_id(opentide-fuzz::replay) and test(/^(index|fix|sysdig_falco)_random$/)'
 threads-required = 2
 
+# Compares two wall-clock times, a long list against ten short ones. Among seven other tests
+# on four cores one side was slowed five times and the other not (runs 52153671028 and
+# 52155298135, where the same code takes 1.2 times as long by itself). So it runs alone.
+[[profile.default.overrides]]
+filter = 'binary_id(opentide-lower::languages) and test(=datadog::a_long_list_is_linear)'
+threads-required = "num-test-threads"
+
 [profile.fast]
 # Leaves out what spawns a server, runs Python or walks a long corpus: the
 # language server over stdio, its randomised differential test (about half a

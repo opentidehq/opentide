@@ -644,9 +644,9 @@ pub proof fn lemma_first_of(of: Seq<Value>)
 
 // ---- the numbers of a hit ----
 /// A value as a number is a number, or none.
-pub proof fn lemma_as_a_number(v: Value)
+pub proof fn lemma_as_a_number(e: Env, v: Value)
     ensures
-        plain_number(as_a_number(v)),
+        plain_number(as_a_number(e, v)),
 {
 }
 

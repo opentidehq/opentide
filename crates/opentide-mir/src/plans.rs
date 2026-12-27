@@ -53,7 +53,7 @@ use crate::given::{given_by, lemma_open_both, lemma_place};
 use crate::group::group;
 use crate::join::join;
 use crate::keep::keep;
-use crate::keyed::one;
+use crate::keyed::{map_again, one};
 use crate::module::{Module, Naming, Plan, Predicate, Reach, Term};
 use crate::option::{span, word};
 use crate::path::path;
@@ -718,10 +718,7 @@ fn read_reference(rows: &Vec<Row>) -> Vec<Line> {
     while i < rows.len() {
         let behind = Behind::none();
         proof! { assert(behind.ids() == Set::<Text>::empty()); }
-        out.push(Line {
-            row: kept_fields(&rows[i]),
-            behind,
-        });
+        out.push(Line::new(kept_fields(&rows[i]), behind));
         i += 1;
     }
     proof! {
@@ -1310,7 +1307,7 @@ fn hop_rows(
                 to_table(made),
                 #[trigger] each_one(f, s)(i as int),
             ) by {
-                let own = s.part(9).part(1).on(i as nat, record_of(rows@[i as int].row));
+                let own = s.part(9).part(1).on(i as nat, record_of(*rows@[i as int].row));
                 assert(is_here(*w, on, f, own));
                 assert(agrees(*w, given, formal::term(f, term_of(*time), own)));
             }
@@ -1375,7 +1372,7 @@ fn filter(
                 to_table(made),
                 #[trigger] each_one(f, s)(i as int),
             ) by {
-                let own = s.part(9).on(i as nat, record_of(rows@[i as int].row));
+                let own = s.part(9).on(i as nat, record_of(*rows@[i as int].row));
                 assert(is_here(*w, on, f, own));
                 assert(agrees(*w, said, formal::pred(f, predicate_of(*p), own)));
             }
@@ -1530,7 +1527,7 @@ fn map(
                 lay(&mut row, &names, &values);
                 let mut some: Vec<Line> = Vec::new();
                 let behind = rows[i].behind.again();
-                some.push(Line { row, behind });
+                some.push(Line::new(row, behind));
                 proof! { assert(lines_of(some@) =~= seq![line_of(some@[0])]); }
                 Ok(some)
             }
@@ -1543,7 +1540,7 @@ fn map(
                 to_table(made),
                 #[trigger] each_one(f, s)(i as int),
             ) by {
-                let own = s.part(9).on(i as nat, record_of(rows@[i as int].row));
+                let own = s.part(9).on(i as nat, record_of(*rows@[i as int].row));
                 assert(is_here(*w, on, f, own));
                 assert(of_sets(of)(f, own) == nth_set(f, of, own));
                 assert(agrees(*w, given, each(set@.len(), of_sets(of)(f, own))));
@@ -1621,7 +1618,7 @@ fn values(w: &Here<'_>, p: &Plan, at: Scope<'_>) -> Result<Vec<Line>, Ended> {
                 let mut some: Vec<Line> = Vec::new();
                 let behind = Behind::none();
                 proof! { assert(behind.ids() == Set::<Text>::empty()); }
-                some.push(Line { row, behind });
+                some.push(Line::new(row, behind));
                 proof! { assert(lines_of(some@) =~= seq![line_of(some@[0])]); }
                 Ok(some)
             }
@@ -1827,11 +1824,15 @@ fn tag_rows(rows: &Vec<Line>, nth: i64, tag: &Option<String>) -> Vec<Line> {
         decreases rows@.len() - i,
     ))]
     while i < rows.len() {
-        let mut one = same_line(&rows[i]);
-        if let Some(name) = tag {
-            set(&mut one.row, name.clone(), Value::Int(nth));
-        }
-        out.push(one);
+        let one = &rows[i];
+        out.push(match tag {
+            Some(name) => {
+                let mut row = map_again(&one.row);
+                set(&mut row, name.clone(), Value::Int(nth));
+                Line::new(row, one.behind.again())
+            }
+            None => same_line(one),
+        });
         i += 1;
     }
     proof! { assert(lines_of(out@) =~= tagged(lines_of(rows@), nth as int, tag_of(*tag))); }
