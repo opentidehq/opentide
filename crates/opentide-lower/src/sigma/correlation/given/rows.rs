@@ -107,7 +107,7 @@ pub(in super::super) open spec fn field_read(
     says: spec_fn(Record) -> Means,
 ) -> spec_fn(Record) -> Means {
     if of.kind->0.text@ == "value_count"@ {
-        alike_read(e, says)
+        several_read(e, says)
     } else {
         number_read(e, says)
     }
@@ -158,7 +158,7 @@ pub(in super::super) open spec fn readings(
     fields: Seq<&Word>,
     n: int,
 ) -> Seq<spec_fn(Record) -> Means> {
-    Seq::new(keys.len(), |i: int| alike_read(e, under_row(rules, of, *keys[i], n))) + Seq::new(
+    Seq::new(keys.len(), |i: int| several_read(e, under_row(rules, of, *keys[i], n))) + Seq::new(
         fields.len(),
         |i: int| field_read(e, of, under_row(rules, of, *fields[i], n)),
     ) + (if near(of.kind->0.text@) {
@@ -1491,21 +1491,19 @@ pub(in super::super) proof fn lemma_set_row(
         forall|i: int, j: int|
             0 <= i < j < names.len() ==> #[trigger] names[i] != #[trigger] names[j],
         forall|i: int| 0 <= i < names.len() ==> is_own(#[trigger] names[i]),
-        forall|i: int| 0 <= i < says.len() ==> one((#[trigger] says[i])(row)) == says[i](row),
     ensures
         in_order(row_with(names, says, row)),
         same_fields(row, row_with(names, says, row)),
         forall|k: int|
-            0 <= k < names.len() ==> seen(row_with(names, says, row), #[trigger] names[k])
-                == says[k](row),
+            0 <= k < names.len() ==> holds(row_with(names, says, row), #[trigger] names[k])
+                && value_at(row_with(names, says, row), names[k]) == says[k](row),
 {
     let cols = Seq::new(names.len(), |k: int| (names[k], values_of(says, row)[k]));
     let made = row_with(names, says, row);
     assert(made == over(row, cols));
     lemma_over_ordered(row, cols);
-    assert forall|k: int| 0 <= k < names.len() implies seen(made, #[trigger] names[k]) == says[k](
-        row,
-    ) by {
+    assert forall|k: int| 0 <= k < names.len() implies holds(made, #[trigger] names[k])
+        && value_at(made, names[k]) == says[k](row) by {
         let name = names[k];
         assert forall|i: int| k < i < cols.len() implies (#[trigger] cols[i]).0 != cols[k].0 by {
             assert(names[k] != names[i]);
@@ -1514,8 +1512,6 @@ pub(in super::super) proof fn lemma_set_row(
         lemma_over(row, cols, name);
         assert(holds(cols, name));
         assert(value_at(cols, name) == says[k](row));
-        reveal(column);
-        assert(column(Means::Map(made), name) == value_at(made, name));
     }
     assert forall|name: Text| !is_own(name) implies #[trigger] seen(row, name) == seen(
         made,
@@ -1531,10 +1527,10 @@ pub(in super::super) proof fn lemma_set_row(
             if holds(cols, c) {
                 let i = choose|i: int| 0 <= i < cols.len() && (#[trigger] cols[i]).0 == c;
                 assert(is_own(names[i]));
-                reveal_strlit("sigma::");
+                reveal_strlit("sigma:");
                 assert(c.len() <= name.len());
                 assert(c =~= name.subrange(0, c.len() as int));
-                assert("sigma::"@ =~= name.subrange(0, "sigma::"@.len() as int));
+                assert("sigma:"@ =~= name.subrange(0, "sigma:"@.len() as int));
                 assert(is_own(name));
             }
             lemma_over(row, cols, c);
@@ -1633,9 +1629,9 @@ pub(in super::super) proof fn lemma_name(
         keys.len() <= i < keys.len() + fields.len() ==> names_set(rules, of, keys, fields)[i]
             == value_column(fields[i - keys.len()].text@),
 {
-    letters!["sigma::" "sigma::by::" "sigma::value::" "sigma::rule" "sigma::time"];
+    letters!["sigma:" "sigma::by::" "sigma::value::" "sigma::rule" "sigma::time"];
     let name = names_set(rules, of, keys, fields)[i];
-    assert("sigma::"@ =~= name.subrange(0, 7));
+    assert("sigma:"@ =~= name.subrange(0, 6));
 }
 
 /// What is put after the same is told apart.
@@ -1649,15 +1645,7 @@ pub(in super::super) proof fn lemma_after(first: Text, a: Text, b: Text)
     }
 }
 
-/// A value as it is compared is one value.
-pub(in super::super) proof fn lemma_alike_one(e: Env, v: Means)
-    ensures
-        one(alike(e, v)) == alike(e, v),
-{
-    opentide_semantics::value::lemma_one_is_settled(v);
-}
-
-/// So is a value as a number.
+/// A value as a number is one value.
 pub(in super::super) proof fn lemma_number_one(e: Env, v: Means)
     ensures
         one(as_a_number(e, v)) == as_a_number(e, v),
@@ -1684,339 +1672,6 @@ pub(in super::super) proof fn lemma_under_row(
             hit_of(rules, of, n, t),
         ),
 {
-}
-
-/// Whether a row is one of `row` with the columns set: they read what they are to.
-pub(in super::super) open spec fn reads_as_set(
-    e: Env,
-    rules: correlated::Rules,
-    of: Correlation,
-    keys: Seq<&Word>,
-    fields: Seq<&Word>,
-    n: int,
-    row: Record,
-    made: Record,
-) -> bool {
-    &&& in_order(made)
-    &&& same_fields(row, made)
-    &&& forall|k: int|
-        0 <= k < names_set(rules, of, keys, fields).len() ==> seen(
-            made,
-            #[trigger] names_set(rules, of, keys, fields)[k],
-        ) == readings(e, rules, of, keys, fields, n)[k](row)
-}
-
-/// What each column reads is one value, never a list of one.
-pub(in super::super) proof fn lemma_readings_one(
-    e: Env,
-    rules: correlated::Rules,
-    of: Correlation,
-    keys: Seq<&Word>,
-    fields: Seq<&Word>,
-    n: int,
-    row: Record,
-    i: int,
-)
-    requires
-        0 <= i < readings(e, rules, of, keys, fields, n).len(),
-    ensures
-        one(readings(e, rules, of, keys, fields, n)[i](row)) == readings(
-            e,
-            rules,
-            of,
-            keys,
-            fields,
-            n,
-        )[i](row),
-{
-    let says = readings(e, rules, of, keys, fields, n);
-    let k = keys.len() as int;
-    let f = fields.len() as int;
-    if i < k {
-        assert(says[i] == alike_read(e, under_row(rules, of, *keys[i], n)));
-        lemma_alike_one(e, under_row(rules, of, *keys[i], n)(row));
-    } else if i < k + f {
-        let under = under_row(rules, of, *fields[i - k], n);
-        assert(says[i] == field_read(e, of, under));
-        lemma_alike_one(e, under(row));
-        lemma_number_one(e, under(row));
-    } else if i == k + f && near(of.kind->0.text@) {
-        assert(says[i] == rule_read(n));
-    } else {
-        assert(says[i] == time_read(e, rules, of, n));
-        let hit = hit_of(rules, of, n, Tuple { row, behind: Set::empty() });
-        opentide_semantics::value::lemma_one_is_settled(hit.last);
-        opentide_semantics::value::lemma_one_is_settled(hit.first);
-    }
-}
-
-/// The columns that are set read what they are to, and a field as before.
-pub(in super::super) proof fn lemma_reads_as_set(
-    e: Env,
-    rules: correlated::Rules,
-    of: Correlation,
-    keys: Seq<&Word>,
-    fields: Seq<&Word>,
-    n: int,
-    row: Record,
-)
-    requires
-        are_once(keys, of.group_by@),
-        are_once(fields, fields_of(of)),
-        in_order(row),
-    ensures
-        reads_as_set(
-            e,
-            rules,
-            of,
-            keys,
-            fields,
-            n,
-            row,
-            row_with(
-                names_set(rules, of, keys, fields),
-                readings(e, rules, of, keys, fields, n),
-                row,
-            ),
-        ),
-{
-    let names = names_set(rules, of, keys, fields);
-    let says = readings(e, rules, of, keys, fields, n);
-    lemma_names(rules, of, keys, fields);
-    assert(names.len() == says.len());
-    assert forall|i: int| 0 <= i < says.len() implies one((#[trigger] says[i])(row)) == says[i](
-        row,
-    ) by {
-        lemma_readings_one(e, rules, of, keys, fields, n, row, i);
-    }
-    lemma_set_row(row, names, says);
-}
-
-/// The columns of the keys have what the hit is grouped by.
-pub(in super::super) proof fn lemma_keys_prepared(
-    e: Env,
-    rules: correlated::Rules,
-    of: Correlation,
-    keys: Seq<&Word>,
-    fields: Seq<&Word>,
-    n: int,
-    t: Tuple,
-    made: Record,
-)
-    requires
-        are_once(keys, of.group_by@),
-        reads_as_set(e, rules, of, keys, fields, n, t.row, made),
-    ensures
-        forall|i: int|
-            0 <= i < of.group_by@.len() ==> seen(
-                made,
-                by_column((#[trigger] of.group_by@[i]).text@),
-            ) == alike(e, under(rules, of, of.group_by@[i], hit_of(rules, of, n, t))),
-{
-    assert forall|i: int| 0 <= i < of.group_by@.len() implies seen(
-        made,
-        by_column((#[trigger] of.group_by@[i]).text@),
-    ) == alike(e, under(rules, of, of.group_by@[i], hit_of(rules, of, n, t))) by {
-        let j = choose|j: int|
-            0 <= j < keys.len() && (#[trigger] keys[j]).text@ == (#[trigger] of.group_by@[i]).text@;
-        lemma_name(rules, of, keys, fields, j);
-        assert(seen(made, names_set(rules, of, keys, fields)[j]) == readings(
-            e,
-            rules,
-            of,
-            keys,
-            fields,
-            n,
-        )[j](t.row));
-        assert(readings(e, rules, of, keys, fields, n)[j] == alike_read(
-            e,
-            under_row(rules, of, *keys[j], n),
-        ));
-        lemma_under_row(rules, of, *keys[j], of.group_by@[i], n, t);
-    }
-}
-
-/// The columns of the counted values have them.
-pub(in super::super) proof fn lemma_values_prepared(
-    e: Env,
-    rules: correlated::Rules,
-    of: Correlation,
-    keys: Seq<&Word>,
-    fields: Seq<&Word>,
-    n: int,
-    t: Tuple,
-    made: Record,
-)
-    requires
-        are_once(fields, fields_of(of)),
-        reads_as_set(e, rules, of, keys, fields, n, t.row, made),
-    ensures
-        forall|i: int|
-            0 <= i < fields_of(of).len() ==> seen(
-                made,
-                value_column((#[trigger] fields_of(of)[i]).text@),
-            ) == if of.kind->0.text@ == "value_count"@ {
-                alike(e, under(rules, of, fields_of(of)[i], hit_of(rules, of, n, t)))
-            } else {
-                as_a_number(e, under(rules, of, fields_of(of)[i], hit_of(rules, of, n, t)))
-            },
-{
-    let k = keys.len() as int;
-    assert forall|i: int| 0 <= i < fields_of(of).len() implies seen(
-        made,
-        value_column((#[trigger] fields_of(of)[i]).text@),
-    ) == if of.kind->0.text@ == "value_count"@ {
-        alike(e, under(rules, of, fields_of(of)[i], hit_of(rules, of, n, t)))
-    } else {
-        as_a_number(e, under(rules, of, fields_of(of)[i], hit_of(rules, of, n, t)))
-    } by {
-        let j = choose|j: int|
-            0 <= j < fields.len() && (#[trigger] fields[j]).text@ == (#[trigger] fields_of(
-                of,
-            )[i]).text@;
-        lemma_name(rules, of, keys, fields, k + j);
-        assert(seen(made, names_set(rules, of, keys, fields)[k + j]) == readings(
-            e,
-            rules,
-            of,
-            keys,
-            fields,
-            n,
-        )[k + j](t.row));
-        assert(readings(e, rules, of, keys, fields, n)[k + j] == field_read(
-            e,
-            of,
-            under_row(rules, of, *fields[j], n),
-        ));
-        lemma_under_row(rules, of, *fields[j], fields_of(of)[i], n, t);
-    }
-}
-
-/// The rule's number, the event and the time are where the nodes read them.
-pub(in super::super) proof fn lemma_marks_prepared(
-    e: Env,
-    rules: correlated::Rules,
-    of: Correlation,
-    keys: Seq<&Word>,
-    fields: Seq<&Word>,
-    n: int,
-    t: Tuple,
-    made: Record,
-)
-    requires
-        0 <= n < of.rules@.len(),
-        reads_as_set(e, rules, of, keys, fields, n, t.row, made),
-    ensures
-        near(of.kind->0.text@) ==> seen(made, "sigma::rule"@) == Means::Int(n),
-        seen(made, "$id"@) == hit_of(rules, of, n, t).id,
-        seen(made, time_column(rules, of)) == when(e, hit_of(rules, of, n, t)),
-{
-    let names = names_set(rules, of, keys, fields);
-    let says = readings(e, rules, of, keys, fields, n);
-    let row = t.row;
-    let at = keys.len() + fields.len() as int;
-    if near(of.kind->0.text@) {
-        assert(names[at] == "sigma::rule"@);
-        assert(says[at] == rule_read(n));
-        assert(seen(made, names[at]) == says[at](row));
-    }
-    letters!["sigma::" "$id" "$time"];
-    assert(!is_own("$id"@)) by {
-        assert("$id"@.len() == 3);
-    }
-    assert(seen(row, "$id"@) == seen(made, "$id"@));
-    if nests(rules, of) {
-        let last = names.len() - 1;
-        assert(names[last] == "sigma::time"@);
-        assert(says[last] == time_read(e, rules, of, n));
-        assert(seen(made, names[last]) == says[last](row));
-    } else {
-        assert(!is_own("$time"@)) by {
-            assert("$time"@.len() == 5);
-        }
-        assert(seen(row, "$time"@) == seen(made, "$time"@));
-        assert(inner(rules, of, n) is None);
-        opentide_semantics::value::lemma_one_is_settled(column(Means::Map(row), "$time"@));
-    }
-}
-
-/// A row of a rule with the columns set has what the nodes of the correlation read of its hit.
-pub(in super::super) proof fn lemma_row_prepared(
-    e: Env,
-    rules: correlated::Rules,
-    of: Correlation,
-    keys: Seq<&Word>,
-    fields: Seq<&Word>,
-    n: int,
-    t: Tuple,
-)
-    requires
-        are_once(keys, of.group_by@),
-        are_once(fields, fields_of(of)),
-        0 <= n < of.rules@.len(),
-        happened(rules, of, n, t),
-    ensures
-        ({
-            let made = row_with(
-                names_set(rules, of, keys, fields),
-                readings(e, rules, of, keys, fields, n),
-                t.row,
-            );
-            &&& same_fields(t.row, made)
-            &&& prepared(e, rules, of, hit_of(rules, of, n, t), made)
-        }),
-{
-    let made = row_with(
-        names_set(rules, of, keys, fields),
-        readings(e, rules, of, keys, fields, n),
-        t.row,
-    );
-    lemma_reads_as_set(e, rules, of, keys, fields, n, t.row);
-    lemma_keys_prepared(e, rules, of, keys, fields, n, t, made);
-    lemma_values_prepared(e, rules, of, keys, fields, n, t, made);
-    lemma_marks_prepared(e, rules, of, keys, fields, n, t, made);
-}
-
-/// Where nothing is set, the rows of a rule are prepared as they are.
-pub(in super::super) proof fn lemma_as_they_are(
-    rules: correlated::Rules,
-    of: Correlation,
-    keys: Seq<&Word>,
-    fields: Seq<&Word>,
-    n: int,
-    w: World,
-    p: means::Plan,
-    at: Scope,
-)
-    requires
-        are_once(keys, of.group_by@),
-        are_once(fields, fields_of(of)),
-        0 <= n < of.rules@.len(),
-        names_set(rules, of, keys, fields).len() == 0,
-    ensures
-        has_columns(rules, of, n, w, p, table(w, p, at)),
-{
-    if let Ok(rows) = table(w, p, at) {
-        if forall|i: int| 0 <= i < rows.len() ==> happened(rules, of, n, #[trigger] rows[i]) {
-            let names = names_set(rules, of, keys, fields);
-            assert forall|i: int| 0 <= i < rows.len() implies {
-                &&& (#[trigger] rows[i]).behind == rows[i].behind
-                &&& same_fields(rows[i].row, rows[i].row)
-                &&& prepared(w.env, rules, of, hit_of(rules, of, n, rows[i]), rows[i].row)
-            } by {
-                let says = readings(w.env, rules, of, keys, fields, n);
-                lemma_row_prepared(w.env, rules, of, keys, fields, n, rows[i]);
-                let cols = Seq::new(
-                    names.len(),
-                    |k: int| (names[k], values_of(says, rows[i].row)[k]),
-                );
-                assert(cols.len() == 0);
-                assert(row_with(names, says, rows[i].row) == over(rows[i].row, cols));
-            }
-            assert(prepares(w.env, rules, of, n, rows, rows));
-        }
-    }
-    assert(table(w, p, at) == table(w, p, at));
 }
 
 /// What a `map` that was made to set these is read as.
@@ -2064,122 +1719,6 @@ pub(in super::super) proof fn lemma_map_read(
     assert forall|i: int| 0 <= i < set.len() implies (#[trigger] read[i]).0 == set[i].0@
         && says_term(set[i].1.formal(), read[i].1) by {
         assert(written[i] == pair(set[i]));
-    }
-}
-
-/// The rows of a `map` that sets the columns of a rule are prepared.
-pub(in super::super) proof fn lemma_mapped(
-    rules: correlated::Rules,
-    of: Correlation,
-    keys: Seq<&Word>,
-    fields: Seq<&Word>,
-    n: int,
-    set: Seq<(String, Term)>,
-    w: World,
-    p: means::Plan,
-    at: Scope,
-)
-    requires
-        are_once(keys, of.group_by@),
-        are_once(fields, fields_of(of)),
-        0 <= n < of.rules@.len(),
-        sets_right(rules, of, keys, fields, n, set),
-        p matches means::Plan::Map { set: read, keep, drop, .. } && keep is None && drop.names.len()
-            == 0 && drop.like.len() == 0 && read.len() == set.len() && forall|i: int|
-            0 <= i < set.len() ==> (#[trigger] read[i]).0 == set[i].0@ && says_term(
-                set[i].1.formal(),
-                read[i].1,
-            ),
-    ensures
-        p matches means::Plan::Map { input, .. } && has_columns(
-            rules,
-            of,
-            n,
-            w,
-            *input,
-            table(w, p, at),
-        ),
-{
-    let read = p->Map_set;
-    let input = *p->Map_input;
-    let names = names_set(rules, of, keys, fields);
-    let says = readings(w.env, rules, of, keys, fields, n);
-    assert(names.len() == says.len());
-    let terms = read.map_values(|s: (Text, means::Term)| s.1);
-    assert forall|i: int| 0 <= i < terms.len() implies reads_row(
-        w,
-        #[trigger] terms[i],
-        says[i],
-    ) by {
-        assert(right_at(rules, of, keys, fields, n, i, set[i]));
-        assert(reads_term(w, set[i].1, says[i]));
-        assert(says_term(set[i].1.formal(), read[i].1));
-    }
-    assert(reads_rows(w, terms, says));
-    lemma_map_rows(w, p, at, says);
-    let set_names = read.map_values(|s: (Text, means::Term)| s.0);
-    assert forall|i: int| 0 <= i < set_names.len() implies #[trigger] set_names[i] == names[i] by {
-        assert(read[i].0 == set[i].0@);
-        assert(right_at(rules, of, keys, fields, n, i, set[i]));
-    }
-    assert(set_names =~= names);
-    let below = at.part(0);
-    if let Ok(rows) = table(w, input, below) {
-        let out = rows.map_values(|t: Tuple| Tuple { row: row_with(names, says, t.row), ..t });
-        assert(table(w, p, at) == Ok::<Table, Stop>(out));
-        if forall|i: int| 0 <= i < rows.len() ==> happened(rules, of, n, #[trigger] rows[i]) {
-            assert forall|i: int| 0 <= i < rows.len() implies {
-                &&& (#[trigger] out[i]).behind == rows[i].behind
-                &&& same_fields(rows[i].row, out[i].row)
-                &&& prepared(w.env, rules, of, hit_of(rules, of, n, rows[i]), out[i].row)
-            } by {
-                lemma_row_prepared(w.env, rules, of, keys, fields, n, rows[i]);
-            }
-            assert(prepares(w.env, rules, of, n, rows, out));
-        }
-    }
-    assert(table(w, input, below) == table(w, input, below));
-}
-
-/// The draft that is made of a rule's: its plan with the columns, or itself where there are none.
-pub(in super::super) proof fn lemma_given(
-    rules: correlated::Rules,
-    of: Correlation,
-    keys: Seq<&Word>,
-    fields: Seq<&Word>,
-    n: int,
-    from: formal::Json,
-    made: formal::Json,
-    set: Seq<(String, Term)>,
-)
-    requires
-        are_once(keys, of.group_by@),
-        are_once(fields, fields_of(of)),
-        0 <= n < of.rules@.len(),
-        sets_right(rules, of, keys, fields, n, set),
-        set.len() == 0 ==> made == from,
-        set.len() > 0 ==> is_node(made, "map"@, seq![("input"@, from), ("set"@, each_pair(set))]),
-    ensures
-        given_right(rules, of, from, made, n),
-{
-    assert forall|p: means::Plan| #[trigger] says_plan(made, p) implies exists|q: means::Plan|
-     #[trigger]
-        says_plan(from, q) && gives_columns(rules, of, n, q, p) by {
-        if set.len() == 0 {
-            assert forall|w: World, at: Scope|
-                has_columns(rules, of, n, w, p, #[trigger] table(w, p, at)) by {
-                lemma_as_they_are(rules, of, keys, fields, n, w, p, at);
-            }
-            assert(says_plan(from, p) && gives_columns(rules, of, n, p, p));
-        } else {
-            lemma_map_read(made, from, set, p);
-            let q = *p->Map_input;
-            assert forall|w: World, at: Scope|
-                has_columns(rules, of, n, w, q, #[trigger] table(w, p, at)) by {
-                lemma_mapped(rules, of, keys, fields, n, set, w, p, at);
-            }
-            assert(says_plan(from, q) && gives_columns(rules, of, n, q, p));
-        }
     }
 }
 

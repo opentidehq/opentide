@@ -31,12 +31,13 @@ use super::book::{
     is_of, is_path, names, reads_all, rules_of, stand_for, stands_for,
 };
 use super::correlated::{
-    Hit, Rules, are_read, counted_for, has_meaning, inner, looks_near, occurs, once, same_hits,
+    Hit, Rules, are_read, counted_for, has_meaning, inner, is_part, looks_near, occurs, once, same_hits,
     some_of, span, when,
 };
 use super::correlation::says::{
-    all_happened, are_tables, correlates, happened, has_found, has_table, hit_of, hits, hits_of,
-    is_counted, is_counted_in, is_found, is_near_each_other, one_stops, rows_of, seen, times_of,
+    Cut, all_happened, are_cut, are_tables, correlates, cut_hits, cut_rows, happened, has_found,
+    has_table, hit_of, hits_of, is_counted, is_counted_in, is_cut, is_found, is_found_in,
+    is_near_each_other, one_stops, rows_of, seen, times_of,
 };
 use super::detection;
 use super::meaning::filters_for;
@@ -208,36 +209,58 @@ proof fn lemma_sound_add(a: Table, x: Seq<Hit>, b: Table, y: Seq<Hit>, s: int)
     }
 }
 
-/// The rows of one rule are sound beside their hits.
-proof fn lemma_sound_rule(rules: Rules, of: Correlation, n: int, rows: Table, s: int)
+/// The rows of one rule, one for each hit that they are read as, are sound beside those.
+proof fn lemma_sound_rule(
+    e: Env,
+    rules: Rules,
+    of: Correlation,
+    n: int,
+    rows: Table,
+    cut: Cut,
+    s: int,
+)
     requires
         forall|i: int| 0 <= i < rows.len() ==> happened_by(rules, of, n, #[trigger] rows[i], s),
+        is_cut(e, rules, of, n, rows, cut),
     ensures
-        are_sound(rows, hits_of(rules, of, n, rows), s),
+        are_sound(rows_of(rows, cut.from), cut.parts, s),
 {
-    let out = hits_of(rules, of, n, rows);
-    assert forall|i: int| 0 <= i < rows.len() implies #[trigger] is_sound_at(rows, out, i, s) by {
+    let (some, hits) = (rows_of(rows, cut.from), hits_of(rules, of, n, rows));
+    assert forall|j: int| 0 <= j < some.len() implies #[trigger] is_sound_at(
+        some,
+        cut.parts,
+        j,
+        s,
+    ) by {
+        let i = cut.from[j];
+        assert(is_part(e, rules, of, hits[i], cut.parts[j]));
         assert(happened_by(rules, of, n, rows[i], s));
     }
 }
 
 /// The rows of all rules are sound beside the hits, which stand in the same order.
-proof fn lemma_sound_hits(rules: Rules, of: Correlation, tabs: Seq<Table>, s: int)
+proof fn lemma_sound_hits(
+    e: Env,
+    rules: Rules,
+    of: Correlation,
+    tabs: Seq<Table>,
+    cuts: Seq<Cut>,
+    s: int,
+)
     requires
         all_happened_by(rules, of, tabs, s),
+        are_cut(e, rules, of, tabs, cuts),
     ensures
-        are_sound(tabs.flatten(), hits(rules, of, tabs), s),
+        are_sound(cut_rows(tabs, cuts).flatten(), cut_hits(cuts).flatten(), s),
     decreases tabs.len(),
 {
-    let by = Seq::new(tabs.len(), |n: int| hits_of(rules, of, n, tabs[n]));
+    let (rows, by) = (cut_rows(tabs, cuts), cut_hits(cuts));
     if tabs.len() == 0 {
-        assert(tabs.flatten() =~= Seq::empty());
+        assert(rows.flatten() =~= Seq::empty());
         assert(by.flatten() =~= Seq::empty());
     } else {
         let n = tabs.len() - 1;
-        let less = tabs.drop_last();
-        let before = Seq::new(less.len(), |n: int| hits_of(rules, of, n, less[n]));
-        let last = hits_of(rules, of, n, tabs.last());
+        let (less, some) = (tabs.drop_last(), cuts.drop_last());
         assert(all_happened_by(rules, of, less, s)) by {
             assert forall|m: int, i: int|
                 0 <= m < less.len() && 0 <= i < less[m].len() implies happened_by(
@@ -250,22 +273,32 @@ proof fn lemma_sound_hits(rules: Rules, of: Correlation, tabs: Seq<Table>, s: in
                 assert(less[m][i] == tabs[m][i]);
             }
         }
-        lemma_sound_hits(rules, of, less, s);
-        assert forall|i: int| 0 <= i < tabs.last().len() implies happened_by(
+        assert forall|m: int| 0 <= m < less.len() implies is_cut(
+            e,
             rules,
             of,
-            n,
-            #[trigger] tabs.last()[i],
-            s,
+            m,
+            less[m],
+            #[trigger] some[m],
         ) by {
-            assert(tabs.last()[i] == tabs[n][i]);
+            assert(some[m] == cuts[m]);
         }
-        lemma_sound_rule(rules, of, n, tabs.last(), s);
-        assert(tabs =~= less.push(tabs.last()));
-        assert(by =~= before.push(last));
-        less.lemma_flatten_push(tabs.last());
-        before.lemma_flatten_push(last);
-        lemma_sound_add(less.flatten(), before.flatten(), tabs.last(), last, s);
+        lemma_sound_hits(e, rules, of, less, some, s);
+        assert(is_cut(e, rules, of, n, tabs[n], cuts[n]));
+        lemma_sound_rule(e, rules, of, n, tabs[n], cuts[n], s);
+        assert(rows.drop_last() =~= cut_rows(less, some));
+        assert(by.drop_last() =~= cut_hits(some));
+        assert(rows =~= rows.drop_last().push(rows[n]));
+        assert(by =~= by.drop_last().push(by[n]));
+        rows.drop_last().lemma_flatten_push(rows[n]);
+        by.drop_last().lemma_flatten_push(by[n]);
+        lemma_sound_add(
+            rows.drop_last().flatten(),
+            by.drop_last().flatten(),
+            rows[n],
+            by[n],
+            s,
+        );
     }
 }
 
@@ -438,8 +471,18 @@ pub(super) proof fn lemma_found_happened(
     ensures
         all_timed(out, "sigma::first"@, "sigma::last"@, s),
 {
-    lemma_sound_hits(rules, of, tabs, s);
-    let (rows, all) = (tabs.flatten(), hits(rules, of, tabs));
+    let cuts = choose|cuts: Seq<Cut>| #[trigger]
+        are_cut(e, rules, of, tabs, cuts) && is_found_in(
+            e,
+            rules,
+            of,
+            true,
+            cut_rows(tabs, cuts).flatten(),
+            cut_hits(cuts).flatten(),
+            out,
+        );
+    lemma_sound_hits(e, rules, of, tabs, cuts, s);
+    let (rows, all) = (cut_rows(tabs, cuts).flatten(), cut_hits(cuts).flatten());
     if looks_near(of) {
         let found = choose|found: Seq<Seq<int>>| #[trigger]
             is_near_each_other(e, rules, of, true, rows, all, out, found);

@@ -25,7 +25,7 @@ use vstd::prelude::*;
 use super::book::{correlation_at, deep, is_of};
 #[cfg(verus_keep_ghost)]
 use super::correlated::{
-    asks_in_order, fields_of, has_meaning, is_unsure, looks_near, seconds, span, wants_all,
+    asks_in_order, counts_values, fields_of, has_meaning, is_unsure, looks_near, seconds, span, wants_all,
 };
 use super::detection::joined;
 use super::names::Names;
@@ -46,7 +46,7 @@ use crate::form::{Boxed, Choice, Duration, Plan, Term, Why};
 use crate::made::{says_plan, says_term};
 use crate::session::Session;
 use crate::words::{BoxRows, MissingKey};
-use meets::{in_order, only_all};
+use meets::{firsts, in_order, only_all};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::form;
 #[cfg(verus_keep_ghost)]
@@ -504,24 +504,34 @@ fn plan(
     let input = whole.once(input);
     let rows = whole.numbers(input)?;
     proof_decl! { let ghost (with, names) = (rows.plan, names_of(rows.counts@)); }
-    let r = whole.meets(session, rows)?;
+    let kept = whole.meets(session, rows)?;
+    proof_decl! { let ghost passing = kept; }
     let r = if whole.kind == "value_count" {
-        split::firsts(r, &once_each(whole.fields()))
+        let fields = once_each(whole.fields());
+        proof_with!(Ghost(*of));
+        firsts(kept, &fields)?
     } else {
-        r
+        kept
     };
     proof! {
         assert forall|p: means::Plan| #[trigger] says_plan(r.formal(), p) implies exists|
             qs: Seq<means::Plan>,
         | #[trigger] says::are_plans(given, qs) && says::correlates(said, *of, inner, qs, p) by {
             assert(is_whole(whole, said));
+            assert((whole.kind@ == "value_count"@) == counts_values(*of));
+            let passed = if counts_values(*of) {
+                choose|one: means::Plan| #[trigger] says_plan(passing.formal(), one)
+                    && says::gives_firsts(*of, one, p)
+            } else {
+                p
+            };
             let q = choose|q: means::Plan| #[trigger] says_plan(with.formal(), q)
-                && says::gives_what_passes(*of, q, p, names);
+                && says::gives_what_passes(*of, q, passed, names);
             let read = choose|one: means::Plan| #[trigger] says_plan(input.formal(), one)
                 && says::gives_numbers(said, *of, inner, one, q, names);
             let all_rows = choose|one: means::Plan| #[trigger] says_plan(joint.formal(), one)
                 && says::reads_once(said, *of, one, read);
-            let qs = lemma_counting(said, *of, inner, given, all, all_rows, read, q, p, names);
+            let qs = lemma_counting(said, *of, inner, given, all, all_rows, read, q, passed, p, names);
         }
     }
     Ok(r)
