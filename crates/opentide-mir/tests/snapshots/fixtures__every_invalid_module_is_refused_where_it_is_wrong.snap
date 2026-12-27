@@ -22,6 +22,8 @@ from: a limit is set by rule, default or engine: "vendor","value":5},"nod
 hours-not-a-time: `active` hours start and end at a time of day, `00:00` to `23:59`: {"alert":{"active":[{"da
 join-one-name-twice: two columns of a `join` get one name: {"kind":"inner","left":{
 letter-case: a key is missing `case`: {"missing":false,"op":"c
+log-base-of-one: the base of a logarithm is above 0 and not 1: {"input":{"name":"events
+log-base-of-zero: the base of a logarithm is above 0 and not 1: {"input":{"name":"events
 map-both-sides: what stays and what goes are not for one `map`: {"drop_like":["event.*"]
 missing-key: a key without `missing_key`: {"aggs":[],"input":{"nam
 missing-outcome: a key is missing `missing`: {"op":"eq","test":{"fiel

@@ -69,6 +69,8 @@ use crate::wording::{
 use crate::zone::is_clock;
 use crate::zone::{Clocks, clock_of};
 #[cfg(verus_keep_ghost)]
+use opentide_semantics::exact::RealFunction;
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::part::{function_opens, open_in};
 
 verus! {
@@ -607,6 +609,101 @@ fn as_json(v: &Value) -> Option<Value> {
     }
 }
 
+verus! {
+
+/// The functions whose value often no fraction writes.
+pub open(crate) spec fn is_real(f: Function) -> bool {
+    f is Pow || f is Sqrt || f is Log || f is Exp || f is Sin || f is Cos || f is Tan || f is Asin
+        || f is Acos || f is Atan || f is Atan2
+}
+
+/// What each of them gives.
+spec fn real_given(f: means::Function, args: Seq<Means>) -> Means {
+    match f {
+        means::Function::Pow => number::power(args[0], args[1]),
+        means::Function::Sqrt => number::real_call(RealFunction::Sqrt, args[0], args[0]),
+        means::Function::Log { base: None } => number::real_call(RealFunction::Ln, args[0], args[0]),
+        means::Function::Log { base: Some(base) } => number::real_call(
+            RealFunction::Log,
+            args[0],
+            base,
+        ),
+        means::Function::Exp => number::real_call(RealFunction::Exp, args[0], args[0]),
+        means::Function::Sin => number::real_call(RealFunction::Sin, args[0], args[0]),
+        means::Function::Cos => number::real_call(RealFunction::Cos, args[0], args[0]),
+        means::Function::Tan => number::real_call(RealFunction::Tan, args[0], args[0]),
+        means::Function::Asin => number::real_call(RealFunction::Asin, args[0], args[0]),
+        means::Function::Acos => number::real_call(RealFunction::Acos, args[0], args[0]),
+        means::Function::Atan => number::real_call(RealFunction::Atan, args[0], args[0]),
+        _ => number::real_call(RealFunction::Atan2, args[0], args[1]),
+    }
+}
+
+/// It is what the definition gives.
+broadcast proof fn lemma_real_given(
+    e: Env,
+    f: means::Function,
+    args: Seq<Means>,
+    inner: spec_fn(int, Means) -> Fate<Means>,
+)
+    requires
+        f is Pow || f is Sqrt || f is Log || f is Exp || f is Sin || f is Cos || f is Tan
+            || f is Asin || f is Acos || f is Atan || f is Atan2,
+    ensures
+        #[trigger] formal::function(e, f, args, inner) == Ok::<Means, Stop>(real_given(f, args)),
+{
+    reveal(formal::function);
+}
+
+} // verus!
+
+/// Roots, logarithms, powers and angles.
+#[verus_verify(spinoff_prover)]
+#[verus_spec(r =>
+    requires
+        is_real(*f),
+        fits_arity(*f, args@.len()),
+        args@.len() > 0,
+    ensures
+        is_function(*g, *f, values_of(*args), None, r),
+)]
+fn of_real(
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        expect(unused_variables, reason = "only the proof reads it")
+    )]
+    g: &Given<'_>,
+    f: &Function,
+    args: &Vec<Value>,
+) -> Result<Value, Ended> {
+    let v = &args[0];
+    proof! {
+        broadcast use lemma_real_given;
+        assert(values_of(*args).len() == args@.len());
+        assert(values_of(*args)[0] == value_of(args@[0]));
+        assert(args@.len() > 1 ==> values_of(*args)[1] == value_of(args@[1]));
+    }
+    match f {
+        Function::Pow => match power(v, &args[1]) {
+            Some(v) => Ok(v),
+            None => real(Real::Pow, v, &args[1]),
+        },
+        Function::Sqrt => real(Real::Sqrt, v, v),
+        Function::Log { base: None } => real(Real::Ln, v, v),
+        Function::Log { base: Some(base) } => real(Real::Log, v, base),
+        Function::Exp => real(Real::Exp, v, v),
+        Function::Sin => real(Real::Sin, v, v),
+        Function::Cos => real(Real::Cos, v, v),
+        Function::Tan => real(Real::Tan, v, v),
+        Function::Asin => real(Real::Asin, v, v),
+        Function::Acos => real(Real::Acos, v, v),
+        Function::Atan => real(Real::Atan, v, v),
+        Function::Atan2 => real(Real::Atan2, v, &args[1]),
+        // `is_real` has no other.
+        _ => Err(Ended::Lacks(Lacks::Module)),
+    }
+}
+
 /// The functions of numbers.
 #[verus_verify(spinoff_prover, rlimit(60))]
 #[verus_spec(r =>
@@ -636,21 +733,6 @@ fn of_number(g: &Given<'_>, f: &Function, args: &Vec<Value>) -> Result<Value, En
         Function::Abs => Ok(absolute(v)),
         Function::Floor => Ok(floor(v)),
         Function::Ceil => Ok(ceil(v)),
-        Function::Pow => match power(v, &args[1]) {
-            Some(v) => Ok(v),
-            None => real(Real::Pow, v, &args[1]),
-        },
-        Function::Sqrt => real(Real::Sqrt, v, v),
-        Function::Log { base: None } => real(Real::Ln, v, v),
-        Function::Log { base: Some(base) } => real(Real::Log, v, base),
-        Function::Exp => real(Real::Exp, v, v),
-        Function::Sin => real(Real::Sin, v, v),
-        Function::Cos => real(Real::Cos, v, v),
-        Function::Tan => real(Real::Tan, v, v),
-        Function::Asin => real(Real::Asin, v, v),
-        Function::Acos => real(Real::Acos, v, v),
-        Function::Atan => real(Real::Atan, v, v),
-        Function::Atan2 => real(Real::Atan2, v, &args[1]),
         Function::Round { half, digits } => Ok(round(v, word(g, half)?, *digits)),
         Function::BitAnd => Ok(bits(Bits::And, v, &args[1])),
         Function::BitOr => Ok(bits(Bits::Or, v, &args[1])),
@@ -682,8 +764,7 @@ fn of_number(g: &Given<'_>, f: &Function, args: &Vec<Value>) -> Result<Value, En
             };
             Ok(format_number(v, &how))
         }
-        // `is_number` has no other.
-        _ => Err(Ended::Lacks(Lacks::Module)),
+        _ => of_real(g, f, args),
     }
 }
 
