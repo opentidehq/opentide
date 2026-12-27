@@ -372,7 +372,7 @@ pub open spec fn breaks_at(s: Text, at: int) -> bool {
 
 /// Where a word or a phrase may be found from: "where no word crosses its ends"
 /// (profile, "words"), and "a word may begin just after" a breaker of several
-/// characters (#5529). A term (`TERM`) begins after a major breaker.
+/// characters (#5529). With `term`, only after a major breaker.
 pub open spec fn may_begin(s: Text, at: int, term: bool) -> bool {
     &&& !within(s, at)
     &&& {
@@ -401,8 +401,8 @@ pub open spec fn may_end(s: Text, at: int, term: bool) -> bool {
 }
 
 /// Whether a pattern stands in a text from a place on, to where a word may end. A `*`
-/// is any run of characters of no major breaker, for a word of the index has none. A
-/// term has none at all.
+/// is any run of characters of no major breaker, for a word of the index has none.
+/// With `term`, the pattern has no major breaker and ends before one.
 pub open spec fn stands_from(s: Text, at: int, pattern: Text, term: bool) -> bool
     decreases pattern.len(), s.len() - at,
 {
@@ -423,10 +423,42 @@ pub open spec fn stands_from(s: Text, at: int, pattern: Text, term: bool) -> boo
     }
 }
 
-/// Whether a text has a word, a phrase or a term.
+/// Whether a pattern is one of the pieces that the minor breakers cut a word into,
+/// from a place on: no breaker of either kind is in it.
+pub open spec fn piece_from(s: Text, at: int, pattern: Text) -> bool
+    decreases pattern.len(), s.len() - at,
+{
+    if at < 0 || at > s.len() {
+        false
+    } else if pattern.len() == 0 {
+        may_end(s, at, false)
+    } else {
+        let free = at < s.len() && !is_major(s, at) && !minor_mark(s[at]);
+        if pattern[0] == '*' {
+            piece_from(s, at, pattern.skip(1)) || (free && piece_from(s, at + 1, pattern))
+        } else {
+            free && s[at] == pattern[0] && piece_from(s, at + 1, pattern.skip(1))
+        }
+    }
+}
+
+/// Whether a text has a word, a phrase or a term. A term with a minor breaker is
+/// bounded by major breakers alone: that is what was measured. One without "only
+/// works for terms that are bounded by major or minor breakers" (page "Use CASE() and
+/// TERM() to match phrases"), so it is also one of the pieces of a word.
 pub open spec fn found(s: Text, pattern: Text, term: bool) -> bool {
-    exists|at: int|
-        0 <= at <= s.len() && may_begin(s, at, term) && #[trigger] stands_from(s, at, pattern, term)
+    ||| exists|at: int|
+        0 <= at <= s.len() && may_begin(s, at, term) && #[trigger] stands_from(
+            s,
+            at,
+            pattern,
+            term,
+        )
+    // not measured: a term without a minor breaker inside a longer word. The page of
+    // `search` says that "TERM does not work for terms that are not bounded by major
+    // breakers", where it speaks of terms with minor ones.
+    ||| term && !has_minor(pattern) && exists|at: int|
+        0 <= at <= s.len() && may_begin(s, at, false) && #[trigger] piece_from(s, at, pattern)
 }
 
 /// Whether the event's text has it. "When searching for strings and quoted strings
@@ -455,11 +487,11 @@ pub open spec fn has_minor(t: Text) -> bool {
     exists|i: int| 0 <= i < t.len() && minor_mark(#[trigger] t[i])
 }
 
-/// `TERM(x)` and `CASE(x)`. "`TERM(x)` goes by the major ones alone" and "`TERM()`
-/// and `CASE()` ask nothing" (profile, "words"); "`CASE(x)` is exact" (profile,
-/// "letter case"). In a `search` further down a `TERM` with a minor breaker "is a
-/// phrase", and Splunk may move it into the first search, "so there it is best a box"
-/// (#5529): where the two readings differ there, Splunk says.
+/// `TERM(x)` and `CASE(x)`. What bounds a term is said at [`found`]. "`TERM()` and
+/// `CASE()` ask nothing" (profile, "words"); "`CASE(x)` is exact" (profile, "letter
+/// case"). In a `search` further down a `TERM` with a minor breaker "is a phrase",
+/// and Splunk may move it into the first search, "so there it is best a box"
+/// (#5529): where a term and a phrase differ there, Splunk says.
 pub(in crate::spl) open spec fn directive(on: On, of: plain::Directive, later: bool) -> bool {
     match of.inside {
         None => splunk_says(on, "search"@, of.text@),
@@ -469,7 +501,8 @@ pub(in crate::spl) open spec fn directive(on: On, of: plain::Directive, later: b
                 true
             } else if of.is_term {
                 let apart = in_event(on, w, Case::Ascii, true);
-                if later && has_minor(w) && apart != in_event(on, w, Case::Ascii, false) {
+                // not measured: a later `TERM` with a major breaker, which differs too.
+                if later && apart != in_event(on, w, Case::Ascii, false) {
                     splunk_says(on, "search"@, of.text@)
                 } else {
                     apart
