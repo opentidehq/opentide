@@ -55,6 +55,8 @@ pub(super) fn assignment(line: &Line) -> Option<(&Part, Sign, &Part)> {
 pub(super) struct Conjunct<'p> {
     pub(super) part: &'p Part,
     pub(super) reads: BTreeSet<usize>,
+    /// The inputs of which it needs an event, one of each set.
+    pub(super) needs: Vec<BTreeSet<usize>>,
 }
 
 /// An equality between two inputs, the key of a join.
@@ -482,10 +484,22 @@ impl Lowering<'_, '_> {
                     }
                 }
                 _ => {
-                    if let Some(pair) = self.pair_of(expr) {
-                        out.pairs.push(pair);
-                    } else {
-                        out.wheres.push(Conjunct { part: expr, reads });
+                    let mut needs = self.needs_of(expr);
+                    needs.extend(fields.iter().map(|input| BTreeSet::from([*input])));
+                    needs.sort();
+                    needs.dedup();
+                    let one = Conjunct {
+                        part: expr,
+                        reads,
+                        needs,
+                    };
+                    // A key of a join says nothing of an input that may be absent,
+                    // but of the one it is joined by.
+                    let absent: Vec<_> = one.open(&self.optional).collect();
+                    let plain = absent.is_empty() || matches!(absent[..], [set] if set.len() == 1);
+                    match self.pair_of(expr).filter(|_| plain) {
+                        Some(pair) => out.pairs.push(pair),
+                        None => out.wheres.push(one),
                     }
                 }
             }
