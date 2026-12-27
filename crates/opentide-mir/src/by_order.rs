@@ -2,9 +2,12 @@
 //! that these are (specs/mir.md, "Keys, order and frames").
 
 #[cfg(verus_keep_ghost)]
-use crate::held::{all_held, are_parts, lemma_each_key, lemma_order, order_opened};
+use crate::held::{
+    all_held, are_parts, keys_opens, lemma_each_key, lemma_key_opens, lemma_order,
+    lemma_order_opens, order_opened,
+};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::part::{key_terms, order_terms as ordering_parts};
+use opentide_semantics::part::{key_terms, open_in, order_opens, order_terms as ordering_parts};
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
@@ -24,9 +27,9 @@ use opentide_semantics::value::{Key, Value as Means};
 
 #[cfg(verus_keep_ghost)]
 use crate::family::{agrees, all_give, gives, is_here, lemma_next, lemma_none, lemma_stops};
-#[cfg(verus_keep_ghost)]
-use crate::given::lacking;
 use crate::given::{Ended, Lacks};
+#[cfg(verus_keep_ghost)]
+use crate::given::{are_open, lacking};
 use crate::module::{Choice, OrderKey};
 use crate::option::word;
 use crate::scope::{Here, Scope};
@@ -43,7 +46,7 @@ use crate::value::Value;
 #[cfg(verus_keep_ghost)]
 use crate::value::{value_of, values_of};
 #[cfg(verus_keep_ghost)]
-use crate::view::{module_of, open_ordering_of, order_of, ordering_of, term_of};
+use crate::view::{chosen, module_of, open_ordering_of, order_of, ordering_of, term_of};
 
 verus! {
 
@@ -254,6 +257,7 @@ proof fn lemma_as_many(w: Here, order: Choice<Vec<OrderKey>>, keys: Vec<OrderKey
 #[verus_spec(r =>
     requires
         all_held(*w, ordering_parts(ordering_of(*order))),
+        are_open(*w.env, order_opens(ordering_of(*order))),
         all_run(*w, ordering_of(*order), ways@),
     ensures
         forall|f: World, s: Sees| is_here(*w, at, f, s) ==> agrees(
@@ -276,6 +280,7 @@ pub(crate) fn place(
 ) -> Result<Vec<Value>, Ended> {
     proof! {
         lemma_order(module_of(*w.module), *order);
+        lemma_order_opens(*w.env, *order);
         reveal(ordering);
     }
     match order {
@@ -325,6 +330,7 @@ fn first_by(w: &Here<'_>, order: &Vec<OrderKey>, at: Scope<'_>) -> Result<Value,
 #[verus_spec(r =>
     requires
         all_held(*w, ordering_parts(ordering_of(*order))),
+        are_open(*w.env, order_opens(ordering_of(*order))),
     ensures
         forall|f: World, s: Sees| is_here(*w, at, f, s) ==> agrees(
             *w,
@@ -340,6 +346,7 @@ pub(crate) fn first_value(
 ) -> Result<Value, Ended> {
     proof! {
         lemma_order(module_of(*w.module), *order);
+        lemma_order_opens(*w.env, *order);
         reveal(ordering);
     }
     match order {
@@ -356,6 +363,8 @@ pub(crate) fn first_value(
 
 /// The ways an order's keys run.
 #[verus_spec(r =>
+    requires
+        are_open(*w.env, keys_opens(*order)),
     ensures
         match r {
             Ok(r) => r@.len() == order@.len() && forall|f: World| #[trigger] suits(*w, f) ==> runs(
@@ -371,6 +380,7 @@ pub(crate) fn ways_by(w: &Here<'_>, order: &Vec<OrderKey>) -> Result<Vec<Way>, E
     let mut i: usize = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
+            are_open(*w.env, keys_opens(*order)),
             i <= order@.len(),
             out@.len() == i,
             forall|f: World, k: int| #[trigger] suits(*w, f) && 0 <= k < i ==> taken(
@@ -380,6 +390,7 @@ pub(crate) fn ways_by(w: &Here<'_>, order: &Vec<OrderKey>) -> Result<Vec<Way>, E
         decreases order@.len() - i,
     ))]
     while i < order.len() {
+        proof! { lemma_key_opens(*w.env, *order, i as int); }
         let (dir, missing) = (word(w.env, &order[i].dir)?, word(w.env, &order[i].missing)?);
         out.push((dir, missing));
         i += 1;
@@ -398,6 +409,8 @@ pub(crate) fn ways_by(w: &Here<'_>, order: &Vec<OrderKey>) -> Result<Vec<Way>, E
 
 /// The keys an order is written with, or those of the candidate that is taken.
 #[verus_spec(r =>
+    requires
+        are_open(*w.env, order_opens(ordering_of(*order))),
     ensures
         match r {
             Ok(r) => forall|f: World| #[trigger] suits(*w, f) ==> ordering(f, ordering_of(*order))
@@ -409,11 +422,13 @@ pub(crate) fn ways_by(w: &Here<'_>, order: &Vec<OrderKey>) -> Result<Vec<Way>, E
             module_of(*w.module),
             key_terms(order_of(*r)),
         )),
+        r matches Ok(r) ==> are_open(*w.env, keys_opens(*r)),
 )]
 pub(crate) fn written<'a>(
     w: &Here<'_>,
     order: &'a Choice<Vec<OrderKey>>,
 ) -> Result<&'a Vec<OrderKey>, Ended> {
+    proof! { lemma_order_opens(*w.env, *order); }
     match order {
         Choice::Set(of) => {
             proof! { lemma_written(*w, *order, *of); }
@@ -432,6 +447,8 @@ pub(crate) fn written<'a>(
 
 /// The ways an order runs.
 #[verus_spec(r =>
+    requires
+        are_open(*w.env, order_opens(ordering_of(*order))),
     ensures
         match r {
             Ok(r) => all_run(*w, ordering_of(*order), r@),

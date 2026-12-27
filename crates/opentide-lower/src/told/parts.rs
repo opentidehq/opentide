@@ -49,7 +49,7 @@ use super::groups::{
 };
 #[cfg(verus_keep_ghost)]
 use super::rows::{
-    by_places, directions, is_sorted, lemma_places_order, lemma_places_sorted, lemma_places_stand,
+    by_places, directions, is_sorted, lemma_placed_sorted, lemma_places_order, lemma_places_stand,
     lemma_read_values, lemma_sorted_order, stands, within,
 };
 #[cfg(verus_keep_ghost)]
@@ -406,7 +406,7 @@ proof fn lemma_group_turn(
         != #[trigger] found[j] by {
         assert(row(out[i]) != row(out[j]));
     }
-    lemma_places_sorted(w, of, rows, values, out, found);
+    lemma_placed_sorted(w, of, rows, values, out, found);
 }
 
 /// Where each number below `n` gives a list, the rows are those of the lists, one

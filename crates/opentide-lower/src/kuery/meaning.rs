@@ -14,6 +14,8 @@ use crate::indexed::{Stands, Written, beside, is_literal, is_ranged, itself, sig
 #[cfg(verus_keep_ghost)]
 use crate::kuery::Mapped;
 #[cfg(verus_keep_ghost)]
+use crate::lucene::meaning::{digit, digits_in, of_wildcards};
+#[cfg(verus_keep_ghost)]
 use crate::pattern::{is_like, views};
 #[cfg(verus_keep_ghost)]
 use crate::told::{child, one_meets, says_so, second, there};
@@ -22,11 +24,13 @@ use opentide_kuery::reading::{Literal, Order, Part, Reader, Says};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::Env;
 #[cfg(verus_keep_ghost)]
+use opentide_semantics::meaning::visible;
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::module::{Choice, Op};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::text::fold;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::value::{Record, Text, Value, column, leaves, listed, one, own};
+use opentide_semantics::value::{Record, Text, Value, column, listed, one};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::words::{Case, Dialect, Span, WordPart};
 use vstd::prelude::*;
@@ -164,16 +168,55 @@ pub open spec fn value_of(q: Asked, name: Text) -> Value {
     }
 }
 
-/// A text with a wildcard, as the query writes it but for its escapes.
-pub open spec fn starred(pieces: Seq<String>) -> Text
+/// Whether a character of a literal is written after a `\\`, for the query reads
+/// it as itself only so. A `?` is one where the literal has an escape, which
+/// tells it from a wildcard of `KQL()`.
+pub open spec fn marked_off(c: char, quoted: bool, escaped: bool) -> bool {
+    c == '\\' || c == '"' || !quoted && (c == '*' || c == '(' || c == ')' || c == ':' || c == '<'
+        || c == '>' || c == '{' || c == '}' || c == '?' && escaped)
+}
+
+/// A text of a literal as the query writes it.
+pub open spec fn written(text: Text, quoted: bool, escaped: bool) -> Text
+    decreases text.len(),
+{
+    if text.len() == 0 {
+        Seq::empty()
+    } else {
+        let before = written(text.drop_last(), quoted, escaped);
+        if marked_off(text.last(), quoted, escaped) {
+            before.push('\\').push(text.last())
+        } else {
+            before.push(text.last())
+        }
+    }
+}
+
+/// The texts of a literal, each as written, with its wildcards between them.
+pub open spec fn starred(pieces: Seq<String>, quoted: bool, escaped: bool) -> Text
     decreases pieces.len(),
 {
     if pieces.len() == 0 {
         Seq::empty()
     } else if pieces.len() == 1 {
-        pieces[0]@
+        written(pieces[0]@, quoted, escaped)
     } else {
-        starred(pieces.drop_last()) + seq!['*'] + pieces.last()@
+        starred(pieces.drop_last(), quoted, escaped) + seq!['*'] + written(
+            pieces.last()@,
+            quoted,
+            escaped,
+        )
+    }
+}
+
+/// A literal as a box has it: as the query would write it, so that `"a b"` is
+/// not `a b`, and `foo\*` not `foo*`.
+pub open spec fn shown(of: Literal) -> Text {
+    let text = starred(of.pieces@, of.quoted, of.escaped);
+    if of.quoted {
+        seq!['"'] + text + seq!['"']
+    } else {
+        text
     }
 }
 
@@ -182,10 +225,31 @@ pub open spec fn index_says(q: Asked, name: Text, args: Seq<Value>) -> bool {
     says_so(q.env, name, args)
 }
 
-/// "A path with a wildcard": the index finds the fields, and is told whether the
-/// clauses hold.
+/// The event as a box is given it: each column by its name.
+pub open spec fn event(row: Record) -> Value {
+    Value::Map(visible(row))
+}
+
+/// The element that a clause of a nested field is asked of; nothing for the
+/// document.
+pub open spec fn element(q: Asked) -> Seq<Value> {
+    if q.path is None {
+        Seq::empty()
+    } else {
+        seq![q.of]
+    }
+}
+
+/// What only the index can say of the document: it is asked of the event, then
+/// of what the query writes, and of the element where the clause is in one.
+pub open spec fn event_says(q: Asked, name: Text, args: Seq<Value>) -> bool {
+    index_says(q, name, seq![event(q.row)] + (args + element(q)))
+}
+
+/// "A path with a wildcard": the index finds the fields in the document, and is
+/// told whether the clauses hold.
 pub open spec fn answered_nested(q: Asked, path: Literal, of: bool) -> bool {
-    index_says(q, "nested"@, seq![Value::Str(starred(path.pieces@)), Value::Bool(of)])
+    event_says(q, "nested"@, seq![Value::Str(shown(path)), Value::Bool(of)])
 }
 
 /// How the index is asked for an order.
@@ -210,10 +274,10 @@ pub open spec fn in_range(q: Asked, name: Literal, order: Order, value: Literal)
             value,
         ),
         // A name or a value with a wildcard.
-        _ => index_says(
+        _ => event_says(
             q,
             sign_of(order_of(order)),
-            seq![Value::Str(starred(name.pieces@)), Value::Str(starred(value.pieces@))],
+            seq![Value::Str(shown(name)), Value::Str(shown(value))],
         ),
     }
 }
@@ -228,22 +292,34 @@ pub open spec fn ranges(
     value: Literal,
 ) -> bool {
     let text = value.pieces@[0]@;
-    let asked = index_says(q, sign_of(order), seq![v, Value::Str(text)]);
-    if text == "null"@ && !value.quoted && q.reader is Kibana {
+    let asked = index_says(q, sign_of(order), seq![v, Value::Str(shown(value))]);
+    if kind is Other {
+        // "A field that holds others", and one of the index, which the event has
+        // no column for.
+        event_says(q, sign_of(order), seq![Value::Str(name), Value::Str(shown(value))])
+    } else if text == "null"@ && !value.quoted && q.reader is Kibana {
         // "A range without an end", which every value is in.
         asked
     } else {
         match kind {
-            // "A `wildcard` field leaves out the bound itself" where it is not of
-            // ASCII.
-            Mapped::Value(Ty::Text, true) if !ascii(text) => asked,
-            // "One past the numbers of its type fails the search."
-            Mapped::Value(ty, _) => if (ty is Int || ty is Long) && past_all(text) {
+            // "A `wildcard` field mistakes the bound itself" where it is not of
+            // ASCII, and where no end is above it.
+            Mapped::Value(Ty::Text, true) if !ascii(text) || of_wildcards(name) && above(
+                order,
+            ) => asked,
+            // "One past the numbers of its type fails the search", and a `float`
+            // "keeps 24 bits" of one of more than six digits.
+            Mapped::Value(ty, _) => if (ty is Int || ty is Long) && past_all(text) || ty is Double
+                && digits_in(text) > 6 {
                 asked
             } else {
                 ordered(q, name, v, ty, order, text, value.quoted)
             },
-            Mapped::Unknown => if second(q.env, undecided("mapping"@, name)) {
+            // "Past 64 bits, and an odd network", as beside a type.
+            Mapped::Unknown => if past_all(text) || odd_address(text) || second(
+                q.env,
+                undecided("mapping"@, name),
+            ) {
                 asked
             } else {
                 ordered(q, name, v, Ty::Unknown, order, text, value.quoted)
@@ -251,6 +327,23 @@ pub open spec fn ranges(
             _ => asked,
         }
     }
+}
+
+/// Whether an order has a lower end and no upper one.
+pub open spec fn above(order: crate::index::Order) -> bool {
+    order is Gt || order is Ge
+}
+
+/// Whether a field is a `constant_keyword` one, by how it is mapped: of the two
+/// whose patterns are of the whole value, the one that is no `wildcard`.
+pub open spec fn constant(name: Text, kind: Mapped) -> bool {
+    kind matches Mapped::Value(Ty::Text, true) && !of_wildcards(name)
+}
+
+/// Whether some text of a pattern has a `*`.
+pub open spec fn has_star(pieces: Seq<Text>) -> bool {
+    exists|i: int, j: int|
+        0 <= i < pieces.len() && 0 <= j < pieces[i].len() && #[trigger] pieces[i][j] == '*'
 }
 
 /// The same beside a field of a type.
@@ -272,9 +365,24 @@ pub open spec fn ordered(
         ty,
         order,
         itself(of),
-        stands_for(of, ty),
+        bound_of(of, ty, text),
         second(q.env, undecided("version"@, name)),
     )
+}
+
+/// What a bound stands for. "A version bound of one part" is a number also where
+/// a field may be a version.
+pub open spec fn bound_of(of: Written, ty: Ty, text: Text) -> Seq<Stands> {
+    if ty is Unknown && one_part(text) {
+        stands_for(of, ty).push(Stands::Version)
+    } else {
+        stands_for(of, ty)
+    }
+}
+
+/// Whether a text is digits alone.
+pub open spec fn one_part(text: Text) -> bool {
+    text.len() > 0 && forall|i: int| 0 <= i < text.len() ==> digit(#[trigger] text[i])
 }
 
 /// Whether every character of a text is of ASCII.
@@ -293,6 +401,10 @@ pub uninterp spec fn past_all(text: Text) -> bool;
 
 /// Whether a text is a network that Elasticsearch refuses, or reads its own way.
 pub uninterp spec fn odd(text: Text) -> bool;
+
+/// The same of one that begins with an address: a field of unknown mapping may
+/// hold paths, which have a `/` too.
+pub uninterp spec fn odd_address(text: Text) -> bool;
 
 /// Whether a text begins as no number does.
 pub uninterp spec fn no_number(text: Text) -> bool;
@@ -378,19 +490,15 @@ pub open spec fn found(q: Asked, name: Option<Literal>, value: Literal) -> bool 
         if any && value.pieces@.len() == 2 && (q.path is None || !(q.reader is Kibana)) {
             true
         } else {
-            index_says(
-                q,
-                "multi_match"@,
-                seq![every_value(q.row), Value::Str(starred(value.pieces@))],
-            )
+            event_says(q, "multi_match"@, seq![Value::Str(shown(value))])
         }
     } else {
         match one_field(q.reader, name->0) {
             // "A name with a wildcard goes by the fields of the data view."
-            None => index_says(
+            None => event_says(
                 q,
                 "fields"@,
-                seq![Value::Str(starred(name->0.pieces@)), Value::Str(starred(value.pieces@))],
+                seq![Value::Str(shown(name->0)), Value::Str(shown(value))],
             ),
             Some(name) => has(
                 q,
@@ -401,11 +509,6 @@ pub open spec fn found(q: Asked, name: Option<Literal>, value: Literal) -> bool 
             ),
         }
     }
-}
-
-/// Every value of the document, a module's own columns left out.
-pub open spec fn every_value(row: Record) -> Value {
-    Value::List(leaves(Value::Map(row.filter(|c: (Text, Value)| !own(c.0)))))
 }
 
 /// How ECS maps a field of this name, where the indices hold its documents:
@@ -420,9 +523,13 @@ pub open spec fn undecided(name: Text, field: Text) -> Text {
 /// Whether a field has a value that is asked for.
 pub open spec fn has(q: Asked, name: Text, v: Value, kind: Mapped, value: Literal) -> bool {
     let any = !value.quoted && anything(value);
-    let asked = index_says(q, ":"@, seq![v, Value::Str(starred(value.pieces@))]);
-    if kind is Other || kind is Rounded && !any {
-        // "A field that holds others", and one "which the index rounds".
+    let asked = asked(q, v, value);
+    if kind is Other {
+        // "A field that holds others", and one of the index: the event has no
+        // column for it, so the index is told its name.
+        event_says(q, ":"@, seq![Value::Str(name), Value::Str(shown(value))])
+    } else if kind is Rounded && !any {
+        // One "which the index rounds".
         asked
     } else if any {
         // "`present` for `*` alone". More than one asks a field cut into words
@@ -476,6 +583,19 @@ pub open spec fn matched(e: Env, own: Map<Text, Text>, v: Value, pattern: Text) 
 /// The words the analyzer cuts a text of the query into; none where it has a
 /// character that is not followed. Measured (`_analyze`), and not stated here.
 pub uninterp spec fn words_of(text: Text) -> Option<Seq<Text>>;
+
+/// Whether a text may have no word, by its characters: none of them is surely in
+/// one.
+pub uninterp spec fn unsure(text: Text) -> bool;
+
+/// Whether a character is "a letter that has two lower-case forms": the index
+/// lowers a text letter by letter, which keeps `ς` and `σ` apart.
+pub open spec fn folds_apart(c: char) -> bool {
+    ||| c == 'İ' || c == 'ı' || c == 'ſ' || c == 'µ' || c == 'ẞ'
+    ||| c == '\u{212a}' || c == '\u{212b}'
+    ||| '\u{370}' <= c <= '\u{3ff}'
+    ||| '\u{1f00}' <= c <= '\u{1fff}'
+}
 
 /// Some words with a space between them.
 pub open spec fn in_a_row(words: Seq<Text>) -> Text
@@ -603,16 +723,36 @@ pub open spec fn marked(pieces: Seq<Text>) -> bool {
 
 /// What the index is asked whole.
 pub open spec fn asked(q: Asked, v: Value, value: Literal) -> bool {
-    index_says(q, ":"@, seq![v, Value::Str(starred(value.pieces@))])
+    index_says(q, ":"@, seq![v, Value::Str(shown(value))])
 }
 
-/// "Of a `wildcard` field each part between spaces is a pattern of its own."
+/// "Words without `*` that follow each other are one", with a space between
+/// them.
+pub open spec fn grouped(words: Seq<Seq<Text>>) -> Seq<Seq<Text>>
+    decreases words.len(),
+{
+    if words.len() == 0 {
+        Seq::empty()
+    } else {
+        let before = grouped(words.drop_last());
+        let word = words.last();
+        if word.len() == 1 && words.len() > 1 && words[words.len() - 2].len() == 1 {
+            before.drop_last().push(seq![before.last()[0] + seq![' '] + word[0]])
+        } else {
+            before.push(word)
+        }
+    }
+}
+
+/// "From `KQL()`, of a `wildcard` field each part between spaces is a pattern of
+/// its own", and the words between two of them are one.
 pub open spec fn like_each(q: Asked, v: Value, value: Literal) -> bool {
     let words = apart(views(value.pieces@));
+    let each = grouped(words);
     if has_operator(words) {
         asked(q, v, value)
     } else {
-        exists|i: int| 0 <= i < words.len() && is_like(v, #[trigger] words[i])
+        exists|i: int| 0 <= i < each.len() && is_like(v, #[trigger] each[i])
     }
 }
 
@@ -635,8 +775,13 @@ pub open spec fn like(q: Asked, name: Text, v: Value, kind: Mapped, value: Liter
     if q.reader is Elasticsearch && (value.escaped || marked(pieces)) {
         asked(q, v, value)
     } else {
+        // "Kibana asks for the whole pattern": only `KQL()` cuts it.
+        let cut = q.reader is Elasticsearch && spaced(pieces);
         match kind {
-            Mapped::Value(Ty::Text, words) => if words && spaced(pieces) {
+            Mapped::Value(Ty::Text, words) => if constant(name, kind) && has_star(pieces) {
+                // A `*` that is escaped is a wildcard to it too.
+                asked(q, v, value)
+            } else if words && cut {
                 like_each(q, v, value)
             } else {
                 is_like(v, pieces)
@@ -644,7 +789,7 @@ pub open spec fn like(q: Asked, name: Text, v: Value, kind: Mapped, value: Liter
             Mapped::Words => like_words(q, v, value),
             Mapped::Unknown => if second(q.env, undecided("mapping"@, name)) {
                 like_words(q, v, value)
-            } else if spaced(pieces) && second(q.env, undecided("patterns"@, name)) {
+            } else if cut && second(q.env, undecided("patterns"@, name)) {
                 like_each(q, v, value)
             } else {
                 is_like(v, pieces)
@@ -662,10 +807,15 @@ pub uninterp spec fn never_in_a_word(pieces: Seq<Text>) -> Option<bool>;
 /// names regular expressions and does not say what they match.
 pub uninterp spec fn word_expression(pieces: Seq<Text>) -> Text;
 
+/// Whether a word of a pattern is one `*` and nothing else.
+pub open spec fn one_star(word: Seq<Text>) -> bool {
+    word.len() == 2 && word[0].len() == 0 && word[1].len() == 0
+}
+
 /// Whether every character of a word of a pattern is followed. A word without a
 /// wildcard is a text, whose words are asked for.
 pub open spec fn followed(word: Seq<Text>) -> bool {
-    word.len() == 1 || never_in_a_word(word) is Some
+    word.len() == 1 || one_star(word) || never_in_a_word(word) is Some
 }
 
 /// Whether a text is one word by itself.
@@ -680,10 +830,13 @@ pub open spec fn middle(pieces: Seq<Text>) -> Seq<Text> {
 
 /// Whether a value has a word like a word of a pattern: "`word` where the pattern
 /// begins or ends one or both, a `regex` of a word else, `false` where it has a
-/// character no word has".
+/// character no word has". A part that is one `*` asks for a value, with a word
+/// or without one.
 pub open spec fn word_like(e: Env, own: Map<Text, Text>, v: Value, word: Seq<Text>) -> bool {
     if word.len() == 1 {
         worded(e, own, v, word[0], false)
+    } else if one_star(word) {
+        there(v)
     } else {
         like_word(e, own, v, word)
     }
@@ -719,12 +872,22 @@ pub open spec fn same(q: Asked, name: Text, v: Value, kind: Mapped, value: Liter
         Mapped::Value(ty, _) => if (ty is Int || ty is Long) && past_all(text) {
             // No whole number is.
             false
+        } else if constant(name, kind) && text.contains('*') {
+            // "A `constant_keyword` field takes a `*` as a wildcard", also between
+            // quotes.
+            asked(q, v, value)
         } else {
             let drops = q.reader is Elasticsearch && !value.quoted && never_a(text, ty);
-            equals(q, v, ty, text, value.quoted, drops)
+            if ty is Double && digits_in(text) > 6 && !no_number(text) {
+                asked(q, v, value)
+            } else {
+                equals(q, v, ty, text, value.quoted, drops)
+            }
         },
         _ => if second(q.env, undecided("mapping"@, name)) {
             words
+        } else if odd_address(text) {
+            asked(q, v, value)
         } else {
             equals(q, v, Ty::Unknown, text, value.quoted, false)
         },
@@ -773,7 +936,7 @@ pub open spec fn upto(q: Asked, part: Part, all: bool, n: nat) -> Seq<bool>
 }
 
 /// What a connective says of its parts.
-proof fn lemma_and(q: Asked, part: Part)
+pub proof fn lemma_and(q: Asked, part: Part)
     requires
         part.says is And,
     ensures

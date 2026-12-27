@@ -51,7 +51,7 @@ source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70d
 
 [[answer]]
 to = "time"
-says = "A rule has no window of its own: whoever schedules it sets one. A correlation's `timespan` is a time frame around the events themselves. Whether it slides or lies on a grid is the open value `time_frame`, and whether two events exactly that far apart are in it is `edge`. The time modifiers read a clock without a zone (`time_zone`)."
+says = "A rule has no window of its own: whoever schedules it sets one. A correlation's `timespan` is a time frame around the events themselves. Whether it slides or lies on a grid is, for a correlation that counts, the open value `time_frame`, and whether two events exactly that far apart are in it is `edge`. The time modifiers read a clock without a zone (`time_zone`)."
 status = "open"
 source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-correlation-rules-specification.md#time-selection"
 
@@ -595,7 +595,7 @@ source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70d
 [[row]]
 of = "correlation"
 names = ["correlation.rules"]
-code = "A plan with a name for each rule, `rule::<name>`. One that nobody supplied is a box of that name over every event."
+code = "A plan with a name for each rule, `rule::<name>`. One that nobody supplied is a box of that name over every event. A name is unique by the specification; of two rules that have it the first is meant, where pySigma takes the last."
 status = "documented"
 source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-correlation-rules-specification.md#related-rules"
 
@@ -679,7 +679,7 @@ source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70d
 [[row]]
 of = "correlation"
 names = ["generate"]
-code = "When true, the rows of the rules it names are rows of the module as well."
+code = "When true, the rows of the rules it names are rows of the module as well, each rule's once, also where another correlation names this one. That a correlation without it names the same rule takes none away, as pySigma has it: the specification does not say so."
 status = "documented"
 source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-correlation-rules-specification.md#generate"
 
@@ -700,14 +700,14 @@ source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70d
 [[row]]
 of = "correlation type"
 names = ["value_sum"]
-code = "The same with `sum` of the field as a number."
+code = "The same with `sum` of the field as a number. An event that two of the rules match gives a value for each, as an alias can give each rule a field of its own."
 status = "documented"
 source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-correlation-rules-specification.md#value-sum-value_sum"
 
 [[row]]
 of = "correlation type"
 names = ["value_avg"]
-code = "The same with `avg` of the field as a number."
+code = "The same with `avg` of the field as a number, with a value for each rule that an event matches."
 status = "documented"
 source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-correlation-rules-specification.md#value-average-value_avg"
 
@@ -728,7 +728,7 @@ source = "https://github.com/SigmaHQ/pySigma/blob/v2.5.0/sigma/correlations.py"
 [[row]]
 of = "correlation type"
 names = ["temporal"]
-code = "A `sequence` in any order with a step for each rule, in which one event may stand for several. With a `condition` that less than all rules meet, the number of different rules in the time frame before each event."
+code = "A `sequence` in any order with a step for each rule, in which one event may stand for several. Its time frame slides, as the specification asks where a backend can: one that has only static boundaries finds less. With a `condition` that less than all rules meet, the number of different rules in the time frame of each event, which `time_frame` puts on a grid or not."
 status = "documented"
 source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-correlation-rules-specification.md#temporal-proximity-temporal"
 

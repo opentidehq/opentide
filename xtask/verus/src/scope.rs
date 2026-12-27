@@ -518,7 +518,8 @@ pub fn run(args: &ScopeArgs) -> Result<bool> {
     let packages = packages(&metadata, &root)?;
     let crate_problems = check_crates(&pin, &packages);
     let sources = read_sources(&root, &packages, &pin)?;
-    let report = check_modules(&pin.modules.baseline, &sources);
+    // It parses each file that is in no list.
+    let report = crate::asked::deep(|| check_modules(&pin.modules.baseline, &sources))?;
     let unsafe_problems =
         crate::unsafe_gate::check(&crate::unsafe_gate::read_all(&root, &packages)?);
     for problem in crate_problems
@@ -892,6 +893,40 @@ baseline = [
         ] {
             assert!(classification(line).is_err(), "{line}");
         }
+    }
+
+    #[test]
+    fn a_marker_after_two_slashes_in_a_string_is_still_code() {
+        assert!(has_proof("fn f() { g(\"http://x\"); } verus! {}\n"));
+    }
+
+    #[test]
+    fn each_file_is_counted_and_each_problem_listed_the_unfixable_first() {
+        let sources = [
+            source("crates/a/src/lib.rs", "verus! { }\n"),
+            source("crates/a/src/x.rs", "//! Verus: pending #5\nfn f() {}\n"),
+            source("crates/a/src/y.rs", "//! Verus: soon\n"),
+        ];
+        let report = check_modules(&baseline(&["crates/a/src/gone.rs"]), &sources);
+        assert_eq!((report.files, report.proved, report.classified), (3, 1, 1));
+        assert_eq!(
+            report.problems(),
+            [
+                "crates/a/src/y.rs: `//! Verus: soon` is not a classification: write `//! Verus: \
+                 proved in #N`, `//! Verus: pending #N` or `//! Verus: out of scope (rule K): \
+                 <reason>` (K from 1 to 5)",
+                "crates/a/src/gone.rs: in [modules] baseline, but no such file is checked (gone, a \
+                 test or generated file, or in a crate that is not verified): remove it",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_folder_that_is_not_there_holds_nothing_and_a_file_in_its_place_is_an_error() {
+        let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
+        assert!(sources_of(manifest, "no-such-folder").unwrap().is_empty());
+        let error = sources_of(manifest, "Cargo.toml").unwrap_err();
+        assert_eq!(error.to_string(), "read Cargo.toml");
     }
 
     #[test]

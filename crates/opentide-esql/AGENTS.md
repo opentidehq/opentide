@@ -20,6 +20,7 @@ and the leaves' highlight), `src/assist.rs` (hover, completion, signature help),
   checks share (`parts`, `tree_children`, `span_of`).
 - `src/tree.rs`: the parse memo and the tree-sitter names the analysis reads the tree by.
 - `src/version.rs`: the stack versions and release lines.
+- `src/reading.rs`: a query as plain data, for the lowering to the detection MIR.
 - `src/columns.rs`: the output columns.
 - `src/ecs.rs`: the indices `FROM` reads and their ECS checks.
 - `src/embedded.rs`: the query inside `KQL("…")` and `QSTR("…")`, its findings and tokens put back at their place in the string, and `query_at` for hover and completion.

@@ -2,13 +2,14 @@
 //! field has the zero value of that type, and each event variable's input,
 //! the source with those values and its repeated fields unnested.
 //!
-//! Verus: out of scope (rule 4): it is driven from `rowan` trees; what comes out
-//! of it is what `crate::seal` lets through
+//! Verus: pending #5246
 
 use std::collections::BTreeSet;
 
 use opentide_core::ByteSpan;
 use opentide_yaral::catalog::{TypeKind, Udm};
+/// A step as the query writes it: `.name`, `["k"]` or `[0]`.
+pub(super) use opentide_yaral::reading::Step as Raw;
 
 use crate::form::{Constant, Plan, Predicate, Term};
 use crate::profile::Profile;
@@ -70,14 +71,6 @@ pub(super) struct Path {
     pub list: bool,
 }
 
-/// The step of the raw accessors: `.name`, `["k"]` or `[0]`.
-#[derive(Debug, Clone)]
-pub(super) enum Raw {
-    Name(String),
-    Text(String),
-    Number(i64),
-}
-
 /// The data source a path starts with, if it names one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Root {
@@ -103,6 +96,7 @@ pub(super) fn root_of(raw: &[Raw]) -> (Root, &[Raw]) {
 }
 
 /// The catalogue's types along a path.
+// unproved(pending #5246)
 pub(super) fn walk(root: Root, raw: &[Raw]) -> Path {
     let udm = Udm::cached();
     let (message, _) = udm.root_for(match root {
@@ -129,7 +123,7 @@ pub(super) fn walk(root: Root, raw: &[Raw]) -> Path {
                 });
                 current = field.map(|f| udm.kind_of(f));
             }
-            Raw::Text(key) => {
+            Raw::Key(key) => {
                 let label = match current {
                     Some(TypeKind::Message(m))
                         if m.fields.iter().any(|f| f.name == "key")
@@ -188,7 +182,8 @@ fn consume(steps: &mut [Step]) {
     }
 }
 
-/// The path as a column's name.
+/// The path as a column's name, a different one for each path: a key's `"` and
+/// `\` are escaped.
 pub(super) fn written(steps: &[Step]) -> String {
     let mut out = String::new();
     for step in steps {
@@ -206,7 +201,12 @@ pub(super) fn written(steps: &[Step]) -> String {
             }
             Step::Label(key) | Step::Key(key) => {
                 out.push_str("[\"");
-                out.push_str(key);
+                for c in key.chars() {
+                    if matches!(c, '"' | '\\') {
+                        out.push('\\');
+                    }
+                    out.push(c);
+                }
                 out.push_str("\"]");
             }
         }
@@ -227,8 +227,18 @@ fn step_into(base: Term, step: &Step, at: ByteSpan) -> Term {
     let got = |base: Term, key: Term| call("get", vec![base, key]).at(at, &[]);
     match step {
         Step::Field { name, .. } => got(base, Term::text(name)),
-        Step::Index(n) => got(base, Term::constant(Constant::Int(*n))),
-        Step::Key(key) => got(base, Term::text(key)),
+        // As a list: a column with one message is that message, of which `get`
+        // of a number would read a key.
+        Step::Index(n) => {
+            let all = call("list_concat", vec![base]).at(at, &[]);
+            got(all, Term::constant(Constant::Int(*n)))
+        }
+        // "Map access refers to multiple values" under a repeated field, and
+        // "will deterministic return the first value".
+        Step::Key(key) => {
+            let all = call("list_concat", vec![got(base, Term::text(key))]).at(at, &[]);
+            got(all, Term::constant(Constant::Int(0)))
+        }
         Step::Label(key) => {
             let entry = Term::element("$label");
             let is_key = Predicate::test(

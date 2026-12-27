@@ -803,7 +803,7 @@ proof fn lemma_keep_takes(
 }
 
 /// Places in their order are rows in the order that the directions say.
-pub(super) proof fn lemma_places_sorted(
+pub(super) proof fn lemma_placed_sorted(
     w: World,
     of: Seq<means::OrderKey>,
     rows: Table,
@@ -839,6 +839,172 @@ pub(super) proof fn lemma_places_sorted(
             assert(!(cmp(out[i], out[j]) is After));
             lemma_places_stand(order, ways, out[i].place, out[j].place, ways.len());
         }
+    }
+}
+
+/// The numbers of rows as they are placed.
+spec fn numbers(out: Seq<Placed>) -> Seq<int> {
+    out.map_values(|p: Placed| p.row)
+}
+
+/// Rows that their numbers tell apart, sorted by their places, are the same rows,
+/// each once, and none before one that it stands after.
+proof fn lemma_sort_places(order: Seq<By>, read: Seq<Placed>)
+    requires
+        forall|i: int, j: int|
+            0 <= i < j < read.len() ==> (#[trigger] read[i]).row != (#[trigger] read[j]).row,
+    ensures
+        sorted(read, by_places(order)).len() == read.len(),
+        forall|i: int|
+            0 <= i < read.len() ==> read.contains(#[trigger] sorted(read, by_places(order))[i]),
+        forall|i: int, j: int|
+            0 <= i < j < read.len() ==> (#[trigger] sorted(read, by_places(order))[i]).row != (
+            #[trigger] sorted(read, by_places(order))[j]).row,
+        forall|i: int, j: int|
+            0 <= i < j < read.len() ==> !(places(
+                order,
+                (#[trigger] sorted(read, by_places(order))[i]).place,
+                (#[trigger] sorted(read, by_places(order))[j]).place,
+                order.len(),
+            ) is After),
+{
+    hide(places);
+    let cmp = by_places(order);
+    assert forall|a: Placed, b: Placed| #[trigger] cmp(b, a) == turned(cmp(a, b)) by {
+        lemma_places_order(order, a.place, b.place, a.place, order.len());
+    }
+    assert forall|a: Placed, b: Placed, c: Placed|
+        !(#[trigger] cmp(a, b) is After) && !(#[trigger] cmp(b, c) is After) implies !(cmp(
+        a,
+        c,
+    ) is After) by {
+        lemma_places_order(order, a.place, b.place, c.place, order.len());
+    }
+    let row = |p: Placed| p.row;
+    assert forall|i: int, j: int| 0 <= i < j < read.len() implies row(#[trigger] read[i]) != row(
+        #[trigger] read[j],
+    ) by {}
+    lemma_sorted_order(read, cmp, row);
+    let out = sorted(read, cmp);
+    assert forall|i: int, j: int| 0 <= i < j < read.len() implies (#[trigger] out[i]).row != (
+    #[trigger] out[j]).row && !(places(
+        order,
+        out[i].place,
+        out[j].place,
+        order.len(),
+    ) is After) by {
+        assert(row(out[i]) != row(out[j]));
+        assert(!(cmp(out[i], out[j]) is After));
+    }
+}
+
+/// The rows as the engine picks them, sorted: their numbers are an order of the
+/// rows, and each has the place that the row of its number gives.
+proof fn lemma_sorted_reads(
+    e: Env,
+    rows: Table,
+    here: Scope,
+    values: spec_fn(Record) -> Seq<Value>,
+    order: Seq<By>,
+)
+    ensures
+        sorted(read_places(e, rows, here, values), by_places(order)).len() == rows.len(),
+        is_order(numbers(sorted(read_places(e, rows, here, values), by_places(order))), rows.len()),
+        forall|i: int|
+            0 <= i < rows.len() ==> (#[trigger] sorted(
+                read_places(e, rows, here, values),
+                by_places(order),
+            )[i]).place == as_keys(
+                values(
+                    rows[sorted(read_places(e, rows, here, values), by_places(order))[i].row].row,
+                ),
+            ),
+        forall|i: int, j: int|
+            0 <= i < j < rows.len() ==> !(places(
+                order,
+                (#[trigger] sorted(read_places(e, rows, here, values), by_places(order))[i]).place,
+                (#[trigger] sorted(read_places(e, rows, here, values), by_places(order))[j]).place,
+                order.len(),
+            ) is After),
+{
+    hide(places);
+    hide(opentide_semantics::function::sorted);
+    let len = rows.len();
+    let read = read_places(e, rows, here, values);
+    let chosen = picked(e, here.site, len);
+    assert(is_order(chosen, len)) by {
+        assert(is_order(Seq::new(len, |i: int| i), len));
+    }
+    assert forall|i: int, j: int| 0 <= i < j < read.len() implies (#[trigger] read[i]).row != (
+    #[trigger] read[j]).row by {
+        assert(chosen[i] != chosen[j]);
+    }
+    lemma_sort_places(order, read);
+    let out = sorted(read, by_places(order));
+    let found = numbers(out);
+    // Each row that is sorted is one that was read, with that row's place.
+    assert forall|i: int| 0 <= i < len implies 0 <= #[trigger] found[i] < len && (
+    #[trigger] out[i]).place == as_keys(values(rows[out[i].row].row)) by {
+        assert(read.contains(out[i]));
+        let m = choose|m: int| 0 <= m < read.len() && read[m] == out[i];
+        assert(0 <= chosen[m] < len);
+    }
+    assert forall|i: int, j: int| 0 <= i < j < len implies #[trigger] found[i]
+        != #[trigger] found[j] by {
+        assert(out[i].row != out[j].row);
+    }
+}
+
+/// The parts of an order have the directions that the environment settles.
+proof fn lemma_by_directions(w: World, of: Seq<means::OrderKey>)
+    ensures
+        opentide_semantics::meaning::by(w, of).len() == directions(w.env, of).len(),
+        forall|k: int|
+            0 <= k < of.len() ==> (#[trigger] opentide_semantics::meaning::by(w, of)[k]).dir
+                == directions(w.env, of)[k].0 && opentide_semantics::meaning::by(w, of)[k].missing
+                == directions(w.env, of)[k].1,
+{
+    reveal(opentide_semantics::meaning::by);
+}
+
+/// Rows whose places stand in no wrong order are sorted, as the directions say.
+proof fn lemma_places_sorted(
+    rows: Table,
+    out: Seq<Placed>,
+    order: Seq<By>,
+    ways: Seq<(Dir, Place)>,
+    values: spec_fn(Record) -> Seq<Value>,
+)
+    requires
+        order.len() == ways.len(),
+        forall|k: int|
+            0 <= k < order.len() ==> (#[trigger] order[k]).dir == ways[k].0 && order[k].missing
+                == ways[k].1,
+        forall|i: int|
+            0 <= i < out.len() ==> (#[trigger] out[i]).place == as_keys(
+                values(rows[out[i].row].row),
+            ),
+        forall|i: int, j: int|
+            0 <= i < j < out.len() ==> !(places(
+                order,
+                (#[trigger] out[i]).place,
+                (#[trigger] out[j]).place,
+                order.len(),
+            ) is After),
+    ensures
+        is_sorted(rows, numbers(out), ways, values),
+{
+    hide(places);
+    hide(stands);
+    let found = numbers(out);
+    assert forall|i: int, j: int| 0 <= i < j < found.len() implies !(stands(
+        ways,
+        as_keys(values(rows[#[trigger] found[i]].row)),
+        as_keys(values(rows[#[trigger] found[j]].row)),
+        ways.len(),
+    ) is After) by {
+        assert(!(places(order, out[i].place, out[j].place, order.len()) is After));
+        lemma_places_stand(order, ways, out[i].place, out[j].place, ways.len());
     }
 }
 
@@ -880,50 +1046,20 @@ proof fn lemma_sorted_rows(
             is_order(found, rows.len()) && is_sorted(rows, found, directions(w.env, of), values)
                 && out == first_in(rows, found, n),
 {
-    let len = rows.len();
+    // How places stand, and how the rows are sorted, are the steps' own to read.
+    hide(places);
+    hide(stands);
+    hide(opentide_semantics::function::sorted);
     let order = opentide_semantics::meaning::by(w, of);
     let here = at.part(9).part(1);
     lemma_ordered_places(w, of, rows, at, here, values, good);
-    let read = read_places(w.env, rows, here, values);
-    let cmp = by_places(order);
-    assert forall|a: Placed, b: Placed| #[trigger] cmp(b, a) == turned(cmp(a, b)) by {
-        lemma_places_order(order, a.place, b.place, a.place, order.len());
-    }
-    assert forall|a: Placed, b: Placed, c: Placed|
-        !(#[trigger] cmp(a, b) is After) && !(#[trigger] cmp(b, c) is After) implies !(cmp(
-        a,
-        c,
-    ) is After) by {
-        lemma_places_order(order, a.place, b.place, c.place, order.len());
-    }
-    let chosen = picked(w.env, here.site, len);
-    assert(is_order(chosen, len)) by {
-        assert(is_order(Seq::new(len, |i: int| i), len));
-    }
-    let row = |p: Placed| p.row;
-    assert forall|i: int, j: int| 0 <= i < j < read.len() implies row(#[trigger] read[i]) != row(
-        #[trigger] read[j],
-    ) by {
-        assert(chosen[i] != chosen[j]);
-    }
-    lemma_sorted_order(read, cmp, row);
-    let out = sorted(read, cmp);
+    let out = sorted(read_places(w.env, rows, here, values), by_places(order));
+    lemma_sorted_reads(w.env, rows, here, values, order);
     lemma_keep_takes(w.env, rows, n, per, order, at.part(9), out);
-    let found = out.map_values(row);
-    // Each row that is sorted is one that was read, with that row's place.
-    assert forall|i: int| 0 <= i < len implies 0 <= #[trigger] found[i] < len && out[i].place
-        == as_keys(values(rows[found[i]].row)) by {
-        assert(read.contains(out[i]));
-        let m = choose|m: int| 0 <= m < read.len() && read[m] == out[i];
-        assert(0 <= chosen[m] < len);
-    }
-    assert(is_order(found, len)) by {
-        assert forall|i: int, j: int| 0 <= i < j < len implies #[trigger] found[i]
-            != #[trigger] found[j] by {
-            assert(row(out[i]) != row(out[j]));
-        }
-    }
-    lemma_places_sorted(w, of, rows, values, out, found);
+    let found = numbers(out);
+    let ways = directions(w.env, of);
+    lemma_by_directions(w, of);
+    lemma_places_sorted(rows, out, order, ways, values);
     let got = nodes::keep(w.env, rows, n, per, order, KeepTies::Pick, PastKeep::Cut, at.part(9));
     assert(got->Ok_0 =~= first_in(rows, found, n));
 }

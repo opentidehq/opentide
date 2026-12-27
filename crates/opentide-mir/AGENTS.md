@@ -55,13 +55,13 @@ dependency: a crate that is not proved would be a hole in this one.
 | `worded` | texts cut into words by each tokenizer the specification names or a module defines, and the parts a `word` test asks for: `Cut`, `Tokenizer`, `all_words` |
 | `matching` | texts that start with, end with or contain another, or match a pattern with wildcards, in time that grows with the text's length times the pattern's |
 | `tree`, `built`, `facts`, `perl`, `groups`, `lucene`, `pattern` | regular expressions as they are read: a pattern's parts in one list, each behind those it is made of; the dialects that descend from Perl's, and Lucene's; whole, `needed` |
-| `place`, `leads`, `matches`, `captures` | where they match: `^`, `$`, `\b` and the others; the first wanted outcome of a pattern from a place, `search`; the matches one behind the other; `replace` and `capture`, `find_matches` |
+| `place`, `leads`, `matches`, `captures` | where they match: `^`, `$`, `\b` and the others; the first wanted outcome of a pattern from a place, `search`, with what is known to lead nowhere (`leads/memory.rs`, `leads/alike.rs`); the matches one behind the other; `replace` and `capture`, `find_matches` |
 | `compared`, `tested` | one value with one other: `compare`; a whole test, its options taken: `test` |
 | `check` | all of it together: `check`, `Fault` (M3) |
 | `evaluate` | what a module means over a trace, in an environment: `evaluate`, `RaisedAlert` (M9) |
-| `given`, `option`, `picks` | the environment as it is given: `Environment`, and `Lacks`, what a module asks of it that it does not say; options taken; the order the engine picks |
+| `given`, `option`, `picks` | the environment as it is given: `Environment`, `Given` (with the module it is given for), and `Lacks`, what a module asks of it that it does not say (`asked`); options taken; the order the engine picks |
 | `scope`, `family`, `rows` | what a term can read; and the statement every part below is proved by: what is computed here agrees with the definition in every world and scope that these are |
-| `held` | that what a function reads is a part of the module, which is well formed: `all_held`, and a lemma for each kind of part that opens it. This is why `Lacks::Module` is never the answer |
+| `held` | that what a function reads is a part of the module, which is well formed: `all_held`, and lemmas for each kind of part that open it, and give the open values it has (`lemma_opens`). This is why `Lacks::Module` is never the answer |
 | `terms`, `columns`, `taken`, `called`, `converted` | terms and predicates; what a term reads of a row; the options of a test; calls, those of digests, decodings and dates in a format in `converted` |
 | `boxed` | what the environment answers for a box |
 | `table`, `source`, `grouping`, `by_key`, `by_order`, `ordered`, `standing`, `chosen` | tables, and their rows by key, in order, or picked |
@@ -97,8 +97,14 @@ dependency: a crate that is not proved would be a hole in this one.
   with `Lacks::Function` and its name. It never guesses. A zone that the database does not have is
   `Lacks::Zone`, and a regular expression that is not read `Lacks::Pattern`: the specification refuses
   one that is written wrong, and one that engines of the dialect read differently.
-- A search for a regular expression takes a step of the budget for every eight states it tries, and
-  remembers none: some patterns try more than the budget has, and then the evaluation says so.
+- A search for a regular expression takes a step of the budget for every eight states it tries. One
+  that tries many states for the length of its text (`after_of`) remembers from then on what led
+  nowhere, by what is left to do and the place. What it keeps takes no steps, and has room of its own
+  beside the bytes that may be held (`MOST_REMEMBERED`), so it never takes an answer away. A
+  pattern with a back reference or with no choice remembers nothing, a search inside another only its
+  own, and a memory that saves nothing from many places, or that has no room, is given up: these can
+  try more than the budget has, and then the evaluation says so. No answer depends on when it remembers
+  (`leads/memory.rs`'s tests compare with it on from the first state).
 
 ## Test
 

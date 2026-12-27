@@ -87,7 +87,9 @@ pub open spec fn itself(of: Written) -> Value {
     }
 }
 
-/// The number a text is.
+/// The number a text is: digits with a sign, a point and an exponent, or none of
+/// them. `Infinity`, `NaN` and a hexadecimal number are none here, though a field
+/// of fractions reads them.
 pub uninterp spec fn number_in(text: Text) -> Option<Value>;
 
 /// The times a text stands for: a date is all of its day, a month its first, and a

@@ -522,7 +522,7 @@ spec fn held(of: spec_fn(int) -> Seq<Seq<Value>>, n: int, groups: Seq<Group>) ->
 
 /// What [`joined_by`] does where no two groups have one key: a row joins the group
 /// of its key, or starts one.
-proof fn lemma_joined(groups: Seq<Group>, values: Seq<Value>, row: int)
+pub(super) proof fn lemma_joined(groups: Seq<Group>, values: Seq<Value>, row: int)
     ensures
         (forall|g: int|
             0 <= g < groups.len() ==> as_keys((#[trigger] groups[g]).values) != as_keys(values))
@@ -1172,6 +1172,7 @@ pub(super) proof fn lemma_picked_rows(e: Env, table: Table, members: Seq<int>, a
             &&& got.len() == members.len()
             &&& got.no_duplicates()
             &&& forall|i: int| 0 <= i < got.len() ==> members.contains(#[trigger] got[i])
+            &&& forall|x: int| #[trigger] got.contains(x) <==> members.contains(x)
         }),
 {
     let len = table.len();
@@ -1179,18 +1180,18 @@ pub(super) proof fn lemma_picked_rows(e: Env, table: Table, members: Seq<int>, a
     assert(is_order(order, len)) by {
         assert(is_order(Seq::new(len, |i: int| i), len));
     }
-    assert(order.no_duplicates());
+    super::lemma_is_order(order, len);
     lemma_in_order_of(order, members);
     let got = in_picked_order(e, table, members, at);
     assert forall|i: int| 0 <= i < got.len() implies members.contains(#[trigger] got[i]) by {
         assert(got.contains(got[i]));
     }
-    assert forall|x: int| got.to_set().contains(x) <==> members.to_set().contains(x) by {
+    assert forall|x: int| #[trigger] got.contains(x) <==> members.contains(x) by {
         assert(got.contains(x) <==> order.contains(x) && members.contains(x));
         if members.contains(x) {
             let k = choose|k: int| 0 <= k < members.len() && members[k] == x;
             assert(0 <= members[k] < len);
-            lemma_order_has(order, len, x);
+            assert(order.contains(x));
         }
     }
     assert(got.to_set() =~= members.to_set());
@@ -2346,7 +2347,7 @@ pub proof fn lemma_keep_each_on(
 
 // ---- A `keep` as a whole
 /// Some rows in an order of no keys stand as the engine picks them.
-proof fn lemma_unordered(e: Env, table: Table, members: Seq<int>, at: Scope)
+pub(super) proof fn lemma_unordered(e: Env, table: Table, members: Seq<int>, at: Scope)
     ensures
         ordered(e, Seq::empty(), table, members, at) == Ok::<Seq<Placed>, Stop>(
             in_picked_order(e, table, members, at).map_values(
