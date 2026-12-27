@@ -115,6 +115,56 @@ pub open spec fn sized(j: Json) -> bool
     }
 }
 
+/// Whether every value in a value starts before this character.
+pub open spec fn within(j: Json, end: nat) -> bool
+    decreases j,
+{
+    &&& j.at < end
+    &&& match j.kind {
+        Kind::List(of) => forall|i: int| 0 <= i < of@.len() ==> within(#[trigger] of@[i], end),
+        Kind::Object(of) => forall|i: int|
+            0 <= i < of@.len() ==> within((#[trigger] of@[i]).1, end),
+        _ => true,
+    }
+}
+
+/// Whether a value starts at this character, or one that it holds does.
+pub open spec fn starts_at(j: Json, at: usize) -> bool
+    decreases j,
+{
+    ||| j.at == at
+    ||| match j.kind {
+        Kind::List(of) => exists|i: int| 0 <= i < of@.len() && starts_at(#[trigger] of@[i], at),
+        Kind::Object(of) => exists|i: int|
+            0 <= i < of@.len() && starts_at((#[trigger] of@[i]).1, at),
+        _ => false,
+    }
+}
+
+/// Where a value starts is within what all of them are within.
+pub proof fn lemma_starts_within(j: Json, at: usize, end: nat)
+    requires
+        within(j, end),
+        starts_at(j, at),
+    ensures
+        at < end,
+    decreases j,
+{
+    if j.at != at {
+        match j.kind {
+            Kind::List(of) => {
+                let i = choose|i: int| 0 <= i < of@.len() && starts_at(#[trigger] of@[i], at);
+                lemma_starts_within(of@[i], at, end);
+            },
+            Kind::Object(of) => {
+                let i = choose|i: int| 0 <= i < of@.len() && starts_at((#[trigger] of@[i]).1, at);
+                lemma_starts_within(of@[i].1, at, end);
+            },
+            _ => {},
+        }
+    }
+}
+
 /// Lists and objects are those of their values and members.
 pub proof fn lemma_json(j: Json)
     ensures

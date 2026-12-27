@@ -31,11 +31,13 @@ use crate::check::check;
 use crate::check::named_once;
 use crate::json::{Json, Kind};
 #[cfg(verus_keep_ghost)]
-use crate::json::{json, jsons, lemma_json, members, sized};
+use crate::json::{
+    json, jsons, lemma_json, lemma_starts_within, members, sized, starts_at, within,
+};
 use crate::module::Module;
 #[cfg(verus_keep_ghost)]
 use crate::read::lemma_deepest;
-use crate::read::{DEEPEST, finite, read_text};
+use crate::read::{DEEPEST, Why, finite, read_text};
 use crate::shape::{Problem, wrong};
 #[cfg(verus_keep_ghost)]
 use crate::view::module_of;
@@ -137,7 +139,8 @@ impl Checked {
     ///
     /// # Errors
     ///
-    /// What is wrong, and where: at least one problem. A value is refused only
+    /// What is wrong, and where: at least one problem, each at the place of the
+    /// value or of one that it holds. A value is refused only
     /// when it is the form of no well-formed module, when it nests deeper than
     /// [`DEEPEST`], or when it holds a number that no text writes: an infinity,
     /// say.
@@ -145,24 +148,22 @@ impl Checked {
         ensures
             match r {
                 Ok(it) => it.form() == json(j) && is_form(it.form(), it@),
-                Err(all) => all@.len() > 0 && !(is_bounded(j, DEEPEST as nat)
+                Err(all) => all@.len() > 0 && (forall|i: int| 0 <= i < all@.len() ==> starts_at(j, (#[trigger] all@[i]).at))
+                    && !(is_bounded(j, DEEPEST as nat)
                     && exists|m: means::Module| #[trigger] is_form(json(j), m)),
             },
     )]
     pub fn of(j: Json) -> Result<Self, Vec<Problem>> {
         proof! { lemma_forms(); }
-        if !bounded(&j, DEEPEST) {
-            return Err(only(wrong(
-                &j,
-                "this nests too deep, or holds a number that no text writes",
-            )));
+        if let Err(problem) = bounded(&j, DEEPEST) {
+            return Err(only(problem));
         }
         match made(&j) {
             Ok(it) => Ok(Self {
                 form: j,
                 module: it,
             }),
-            Err(problem) => Err(only(problem)),
+            Err(problem) => Err(only(placed(&j, problem))),
         }
     }
 
@@ -281,12 +282,14 @@ fn made(j: &Json) -> Result<Module, Problem> {
 ///
 /// # Errors
 ///
-/// What is wrong, and where in the text: at least one problem.
+/// What is wrong, and where: at least one problem, each at a character of the
+/// text, or at its end where more of it is expected.
 #[verus_spec(r =>
     ensures
         match r {
             Ok(it) => read_json(text@) == Some(it.form()) && is_form(it.form(), it@),
-            Err(all) => all@.len() > 0 && !(read_json(text@) matches Some(j)
+            Err(all) => all@.len() > 0 && (forall|i: int| 0 <= i < all@.len() ==> (#[trigger] all@[i]).at <= text@.len())
+                && !(read_json(text@) matches Some(j)
                 && exists|m: means::Module| #[trigger] is_form(j, m)),
         },
 )]
@@ -296,12 +299,96 @@ pub fn read(text: &str) -> Result<Checked, Vec<Problem>> {
         lemma_forms();
     }
     match read_text(text) {
-        Ok(j) => Checked::of(j),
-        Err(at) => Err(only(Problem {
-            at,
-            says: "this is no JSON",
+        Ok(j) => {
+            proof! {
+                assert forall|at: usize| #[trigger] starts_at(j, at) implies at <= text@.len() by {
+                    lemma_starts_within(j, at, text@.len());
+                }
+            }
+            Checked::of(j)
+        }
+        Err(wrong) => Err(only(Problem {
+            at: wrong.at,
+            says: match wrong.why {
+                Why::NoJson => "this is no JSON",
+                Why::TooDeep => TOO_DEEP,
+                Why::TooLarge => "this number is too large for a double",
+            },
             name: None,
         })),
+    }
+}
+
+/// What is said of a value past [`DEEPEST`].
+#[verus_verify]
+const TOO_DEEP: &str = "this nests deeper than 64 levels";
+
+/// A problem, at the start of the whole when its place is that of no value in
+/// it. The functions that read a part give the place of what they read, which
+/// their contracts don't say.
+#[verus_spec(r =>
+    ensures
+        starts_at(*j, r.at),
+        starts_at(*j, problem.at) ==> r == problem,
+)]
+fn placed(j: &Json, problem: Problem) -> Problem {
+    if is_place(j, problem.at) {
+        problem
+    } else {
+        Problem {
+            at: j.at,
+            says: problem.says,
+            name: problem.name,
+        }
+    }
+}
+
+/// Whether a value starts at this character, or one that it holds does.
+#[verus_spec(r =>
+    ensures
+        r == starts_at(*j, at),
+    decreases *j,
+)]
+fn is_place(j: &Json, at: usize) -> bool {
+    if j.at == at {
+        return true;
+    }
+    match &j.kind {
+        Kind::List(of) => {
+            let mut i: usize = 0;
+            #[cfg_attr(verus_keep_ghost, verus_spec(
+                invariant
+                    i <= of@.len(),
+                    j.kind == Kind::List(*of),
+                    forall|k: int| 0 <= k < i ==> !starts_at(#[trigger] of@[k], at),
+                decreases of@.len() - i,
+            ))]
+            while i < of.len() {
+                if is_place(&of[i], at) {
+                    return true;
+                }
+                i += 1;
+            }
+            false
+        }
+        Kind::Object(of) => {
+            let mut i: usize = 0;
+            #[cfg_attr(verus_keep_ghost, verus_spec(
+                invariant
+                    i <= of@.len(),
+                    j.kind == Kind::Object(*of),
+                    forall|k: int| 0 <= k < i ==> !starts_at((#[trigger] of@[k]).1, at),
+                decreases of@.len() - i,
+            ))]
+            while i < of.len() {
+                if is_place(&of[i].1, at) {
+                    return true;
+                }
+                i += 1;
+            }
+            false
+        }
+        _ => false,
     }
 }
 
@@ -309,7 +396,7 @@ pub fn read(text: &str) -> Result<Checked, Vec<Problem>> {
 #[expect(clippy::vec_init_then_push, reason = "`vec!` has no specification")]
 #[verus_spec(r =>
     ensures
-        r@.len() == 1,
+        r@ == seq![problem],
 )]
 fn only(problem: Problem) -> Vec<Problem> {
     let mut all = Vec::new();
@@ -419,22 +506,26 @@ proof fn lemma_legible(j: formal::Json)
 
 } // verus!
 
-/// Whether a value is within its bounds; one with a whole number past 64 bits
-/// is not, for no module holds one.
+/// Whether a value is within its bounds, or the first in it that is not; one
+/// with a whole number past 64 bits is not, for no module holds one.
 #[verus_spec(r =>
     ensures
-        r ==> is_bounded(*j, deep as nat),
-        !r ==> !(is_bounded(*j, deep as nat) && is_plain(json(*j))),
+        match r {
+            Ok(()) => is_bounded(*j, deep as nat),
+            Err(problem) => starts_at(*j, problem.at) && !(is_bounded(*j, deep as nat) && is_plain(json(*j))),
+        },
     decreases deep,
 )]
-fn bounded(j: &Json, deep: usize) -> bool {
+fn bounded(j: &Json, deep: usize) -> Result<(), Problem> {
     proof! { lemma_bounded(*j, deep as nat); }
     if deep == 0 {
-        return false;
+        return Err(wrong(j, TOO_DEEP));
     }
     match &j.kind {
-        Kind::Huge(..) => false,
-        Kind::Real(bits) => finite(*bits),
+        Kind::Huge(..) => Err(wrong(j, "a whole number of 64 bits is expected")),
+        Kind::Real(bits) if !finite(*bits) => {
+            Err(wrong(j, "no text writes this double: it is no number"))
+        }
         Kind::List(of) => {
             let mut i: usize = 0;
             #[cfg_attr(verus_keep_ghost, verus_spec(
@@ -446,13 +537,13 @@ fn bounded(j: &Json, deep: usize) -> bool {
                 decreases of@.len() - i,
             ))]
             while i < of.len() {
-                if !bounded(&of[i], deep - 1) {
+                if let Err(problem) = bounded(&of[i], deep - 1) {
                     proof! { lemma_unbounded(*j, deep as nat, i as int); }
-                    return false;
+                    return Err(problem);
                 }
                 i += 1;
             }
-            true
+            Ok(())
         }
         Kind::Object(of) => {
             let mut i: usize = 0;
@@ -465,15 +556,15 @@ fn bounded(j: &Json, deep: usize) -> bool {
                 decreases of@.len() - i,
             ))]
             while i < of.len() {
-                if !bounded(&of[i].1, deep - 1) {
+                if let Err(problem) = bounded(&of[i].1, deep - 1) {
                     proof! { lemma_unbounded(*j, deep as nat, i as int); }
-                    return false;
+                    return Err(problem);
                 }
                 i += 1;
             }
-            true
+            Ok(())
         }
-        _ => true,
+        _ => Ok(()),
     }
 }
 

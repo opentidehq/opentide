@@ -47,7 +47,10 @@ pub struct Problem {
 }
 
 /// A problem of a value.
-#[verus_spec]
+#[verus_spec(r =>
+    ensures
+        r.at == j.at,
+)]
 pub(crate) fn wrong(j: &Json, says: &'static str) -> Problem {
     Problem {
         at: j.at,

@@ -269,7 +269,7 @@ pub use pattern::is_pattern_read;
 pub use position::{MOST_POSITIONS, TooMany, position};
 pub use printed::{Layout, format_number};
 pub use provenance::{Origin, provenance};
-pub use read::{DEEPEST, read_text};
+pub use read::{DEEPEST, Misread, Why, read_text};
 pub use reads::{decides, lineage, reads};
 pub use remains::{bin, modulo};
 pub use schedule::Trace;
