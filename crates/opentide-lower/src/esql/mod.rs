@@ -27,6 +27,8 @@ mod outline;
 mod same;
 mod stats;
 mod texts;
+#[cfg(verus_keep_ghost)]
+mod texts_proof;
 pub(crate) mod value;
 
 use std::sync::LazyLock;

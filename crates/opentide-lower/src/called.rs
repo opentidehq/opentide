@@ -822,7 +822,7 @@ pub open spec fn comes_out(e: Env, f: means::Function, values: Seq<Value>, v: Va
 }
 
 /// Such a call is worth what its function gives.
-proof fn lemma_call_worth(
+pub proof fn lemma_call_worth(
     w: World,
     r: Term,
     f: means::Function,

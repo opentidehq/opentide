@@ -11,7 +11,7 @@ use opentide_mir::{Kind as Is, Value as Known, as_text};
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
-use super::fits::{number_says, refused, with_type};
+use super::fits::{int_of, number_says, refused, text_of, with_type};
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
 use crate::form::{Constant, Term, under};
@@ -192,11 +192,16 @@ impl Val {
     }
 
     /// The text it is, where the query writes one.
-    #[cfg_attr(verus_keep_ghost, verifier::external)]
-    pub fn text(&self) -> Option<&str> {
+    #[verus_verify]
+    #[verus_spec(r =>
+        ensures
+            r matches Some(s) ==> text_of(*self) == Some(s@),
+            r is None ==> text_of(*self) is None,
+    )]
+    pub(super) fn text(&self) -> Option<&str> {
         match (self.ty, self.term.as_constant()?.0) {
             (Ty::Text, json) => match &json.kind {
-                Is::Str(s) => Some(s),
+                Is::Str(s) => Some(s.as_str()),
                 _ => None,
             },
             _ => None,
@@ -204,8 +209,12 @@ impl Val {
     }
 
     /// The whole number it is, where the query writes one.
-    #[cfg_attr(verus_keep_ghost, verifier::external)]
-    pub fn int(&self) -> Option<i64> {
+    #[verus_verify]
+    #[verus_spec(r =>
+        ensures
+            r matches Some(n) ==> int_of(*self) == Some(n as int),
+    )]
+    pub(super) fn int(&self) -> Option<i64> {
         match self.term.as_constant()?.0.kind {
             Is::Int(n) => Some(n),
             _ => None,
