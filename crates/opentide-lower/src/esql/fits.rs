@@ -943,9 +943,7 @@ pub(super) open spec fn filled_row(
 // Where the two differ: the functions of texts, lists and dates ---------------------
 /// Whether a value is a text, or none, to a function of texts.
 pub(super) open spec fn textual(v: Value) -> bool {
-    one(v) is Missing || one(v) is List || (one(v) matches Value::Str(s) && fits_64(
-        s.len() as int,
-    ))
+    one(v) is Missing || one(v) is List || (one(v) matches Value::Str(s) && fits_64(s.len() as int))
 }
 
 /// Whether the values of a call of these functions are read alike.
@@ -979,12 +977,19 @@ pub(super) open spec fn agrees_text_functions(q: Asked, c: Call) -> bool {
         v => v is Missing || v is List,
     })
     &&& c.name@ == "locate"@ && c.args@.len() == 2 ==> textual(arg(0)) && textual(arg(1))
+        && text_in_list(arg(0)) && text_in_list(arg(1))
     &&& c.name@ == "hash"@ && c.args@.len() == 2 ==> textual(arg(1))
     &&& c.name@ == "replace"@ && c.args@.len() == 3 ==> textual(arg(0)) && pattern_is_read(
         q,
         c,
         arg(0),
     )
+}
+
+/// A list of one value has a text in it: a column holds no `null` in its list,
+/// and no list in a list.
+pub(super) open spec fn text_in_list(v: Value) -> bool {
+    v matches Value::List(items) ==> (items.len() == 1 ==> items[0] is Str)
 }
 
 /// Whether the pattern of a `REPLACE` is read, over this text.

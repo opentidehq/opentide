@@ -34,9 +34,9 @@ use opentide_semantics::written::lemma_decimal;
 use vstd::prelude::*;
 
 use super::value::Val;
-use crate::fill::{MOST_COPIED, is_small};
 #[cfg(verus_keep_ghost)]
 use crate::called::lemma_calls;
+use crate::fill::{MOST_COPIED, is_small};
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
 use crate::form::{Constant, Term};

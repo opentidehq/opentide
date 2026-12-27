@@ -19,26 +19,34 @@ use opentide_semantics::value::Value;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::words::TextUnit as Unit;
 
-use super::expr::{Lower, Stands, joined, lowercase, pure, some_of_it, whole};
+use super::expr::{Lower, Stands, joined, pure, some_of_it};
 #[cfg(verus_keep_ghost)]
 use super::fits::{gives_call, keeps, textual};
 use super::once::{bound, held, held_one};
 #[cfg(verus_keep_ghost)]
 use super::texts_proof::{
-    algorithm_of, lemma_hash, lemma_hash_made, begins, lemma_add_call, lemma_by_chars, lemma_from_the_end,
-    lemma_greatest_call, lemma_held_nothing, lemma_substring,
+    Located, algorithm_of, begins, is_one, lemma_add_call, lemma_by_chars, lemma_coalesce_call,
+    lemma_from_the_end, lemma_greatest_call, lemma_hash, lemma_hash_made, lemma_held_nothing,
+    lemma_index_call, lemma_locate, lemma_sized_one, lemma_substring, located,
 };
 use super::value::{Ty, Val};
 #[cfg(verus_keep_ghost)]
+use crate::called::how_many;
+#[cfg(verus_keep_ghost)]
 use crate::called::made_call;
-use crate::form::{Constant, Op, Predicate, Term};
+use crate::called::size;
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
+use crate::form::{Constant, Op, Predicate, Term};
 #[cfg(verus_keep_ghost)]
-use crate::made::plainly;
+use crate::made::{plainly, says};
 #[cfg(verus_keep_ghost)]
 use crate::told::{lemma_constant_worth, worth};
+#[cfg(verus_keep_ghost)]
+use crate::told::{lemma_present_tells, tells};
 use crate::words::{Case, Dialect, Truth};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::value::listed;
 use vstd::prelude::*;
 
 #[verus_verify]
@@ -158,8 +166,6 @@ impl Lower<'_> {
     }
 
     /// `LOCATE` without a start.
-    // unproved(pending #5242)
-    #[verus_verify(external_body)]
     #[verus_spec(r =>
         ensures
             keeps(*old(self), *final(self)),
@@ -169,16 +175,85 @@ impl Lower<'_> {
         if args.len() != 2 {
             return None;
         }
+        proof_decl! { let ghost before = *self; }
         let of = self.value(&args[0], stands);
+        proof_decl! { let ghost second_state = *self; }
         let what = self.value(&args[1], stands);
-        let (values, held) = held(vec![of, what]);
+        proof_decl! {
+            let ghost first_value = of;
+            let ghost second_value = what;
+        }
+        let given = vec![of, what];
+        proof_decl! { let ghost both = given@; }
+        let (values, held) = held(given);
         let (of, what) = (&values[0], &values[1]);
-        let there = Predicate::all(vec![single(of), single(what)]);
-        let found = Term::call("index_of", vec![of.term.again(), what.term.again()]);
-        let found = Term::call("add", vec![found, whole(1)]);
-        let found = Term::call("coalesce", vec![found, whole(0)]);
-        let term = bound(Term::choose(vec![(there, found)], None), held);
-        Some(Val::one(term, Ty::Int))
+        let first = single(of);
+        let second = single(what);
+        proof_decl! {
+            let ghost one_first = first;
+            let ghost one_second = second;
+        }
+        let sides = vec![first, second];
+        proof_decl! { let ghost parts = sides@; }
+        let there = Predicate::all(sides);
+        proof_decl! { let ghost asked = there; }
+        let a = of.term.again();
+        let b = what.term.again();
+        proof_decl! {
+            let ghost left = a;
+            let ghost right = b;
+        }
+        let taken = vec![a, b];
+        proof_decl! { let ghost index_of = taken@; }
+        let index = Term::call("index_of", taken);
+        proof_decl! { let ghost index_term = index; }
+        let one_term = number_term(1);
+        proof_decl! { let ghost by_one = one_term; }
+        let taken = vec![index, one_term];
+        proof_decl! { let ghost added = taken@; }
+        let next = Term::call("add", taken);
+        proof_decl! { let ghost next_term = next; }
+        let zero_term = number_term(0);
+        proof_decl! { let ghost by_zero = zero_term; }
+        let taken = vec![next, zero_term];
+        proof_decl! { let ghost kept_of = taken@; }
+        let found = Term::call("coalesce", taken);
+        proof_decl! { let ghost found_term = found; }
+        let cases = vec![(there, found)];
+        proof_decl! { let ghost all_cases = cases@; }
+        let made = Term::choose(cases, None);
+        proof_decl! { let ghost made_term = made; }
+        proof_decl! { let ghost kept = held@; }
+        let term = bound(made, held);
+        let r = Val::one(term, Ty::Int);
+        proof! {
+            let t = Located {
+                there: asked,
+                first: one_first,
+                second: one_second,
+                index: index_term,
+                next: next_term,
+                found: found_term,
+                made: made_term,
+                one_term: by_one,
+                zero_term: by_zero,
+            };
+            assert(both =~= seq![first_value, second_value]);
+            assert(parts =~= seq![one_first, one_second]);
+            assert(index_of =~= seq![left, right]);
+            assert(added =~= seq![index_term, by_one]);
+            assert(kept_of =~= seq![next_term, by_zero]);
+            assert(all_cases =~= seq![(asked, found_term)]);
+            lemma_index_call(index_term, index_of);
+            lemma_add_call(next_term, added);
+            lemma_coalesce_call(found_term, kept_of);
+            assert(located(t, values@[0], values@[1], left, right));
+            lemma_locate(
+                before, second_state, args@, first_value, second_value, values@, kept, t, left,
+                right, r, stands,
+            );
+        }
+        Some(r)
     }
 
     /// `REPLACE`, whose pattern the query writes.
@@ -324,13 +399,53 @@ fn by_chars(name: &str, args: Vec<Term>) -> Term {
 
 /// Whether a value is there and is one: a list has no place in it that a text
 /// would have.
-// unproved(pending #5242)
+#[verus_spec(r =>
+    ensures
+        forall|w: World, at: Scope, v: Value, p: means::Predicate|
+            #![trigger worth(w, of.term, at, v), says(r.formal(), p)]
+            worth(w, of.term, at, v) && (of.one ==> !(v is List)) && says(r.formal(), p) ==> tells(
+                w,
+                p,
+                at,
+                is_one(of.one, v),
+            ),
+)]
 fn single(of: &Val) -> Predicate {
     if of.one {
-        Predicate::present(of.term.again())
+        let same = of.term.again();
+        proof_decl! { let ghost copy = same; }
+        let r = Predicate::present(same);
+        proof! {
+            assert forall|w: World, at: Scope, v: Value, p: means::Predicate|
+                #![trigger worth(w, of.term, at, v), says(r.formal(), p)]
+                worth(w, of.term, at, v) && (of.one ==> !(v is List)) && says(r.formal(), p)
+                implies tells(w, p, at, is_one(of.one, v)) by {
+                let x = p->Present_0;
+                assert(worth(w, copy, at, v));
+                lemma_present_tells(w, x, at, v);
+            }
+        }
+        r
     } else {
-        let size = Term::call("size", vec![of.term.again()]);
-        Predicate::test(size, Op::Eq(None), vec![whole(1)], Truth::False)
+        let same = of.term.again();
+        proof_decl! { let ghost copy = same; }
+        let size = size(same);
+        proof_decl! { let ghost counted = size; }
+        let one_term = number_term(1);
+        proof_decl! { let ghost by_one = one_term; }
+        let values = vec![one_term];
+        proof_decl! { let ghost given = values@; }
+        let r = Predicate::test(size, Op::Eq(None), values, Truth::False);
+        proof! {
+            assert forall|w: World, at: Scope, v: Value, p: means::Predicate|
+                #![trigger worth(w, of.term, at, v), says(r.formal(), p)]
+                worth(w, of.term, at, v) && says(r.formal(), p) implies tells(w, p, at, !(v is Missing) && listed(v).len() == 1) by {
+                assert(worth(w, copy, at, v));
+                assert(given =~= seq![by_one]);
+                lemma_sized_one(w, at, r, counted, by_one, v, p);
+            }
+        }
+        r
     }
 }
 
