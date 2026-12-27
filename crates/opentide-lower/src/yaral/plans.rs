@@ -654,9 +654,11 @@ impl Lowering<'_, '_> {
             ("yaral.bare_field", "fields with and without a variable")
         } else if parts.matched.len() > 1 {
             ("yaral.match", "several `match` sections")
-        } else if parts.select.len() + parts.unselect.len() > 1 {
+        } else if !self.staged && parts.select.len() + parts.unselect.len() > 1 {
             ("yaral.select", "several `select` or `unselect` sections")
-        } else if (parts.select.iter()).any(|section| self.selects_twice(&section.of, grouped)) {
+        } else if !self.staged
+            && (parts.select.iter()).any(|section| self.selects_twice(&section.of, grouped))
+        {
             ("yaral.select", "a column selected twice")
         } else if twice(parts.outcome.iter().filter_map(assigned)) {
             ("yaral.outcome", "an outcome variable assigned twice")
