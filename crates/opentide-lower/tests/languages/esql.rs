@@ -320,40 +320,42 @@ fn a_part_that_is_not_read_takes_the_row_where_it_names_a_column() {
 }
 
 /// A function that writes an argument several times writes a large one once: a
-/// query with such calls inside each other grows with their number, and does not
-/// double with each.
+/// query with such calls inside each other stays small, and does not double with
+/// each.
 #[test]
 fn calls_inside_each_other_do_not_double() {
-    let size = |open: &str, close: &str, n: usize| {
-        let query = format!("FROM t | EVAL x = {}a{}", open.repeat(n), close.repeat(n));
-        lower(&query, Context::default())
-            .unwrap()
-            .module
-            .write()
-            .len()
-    };
-    for (open, close) in [
-        ("EXP(", ")"),
-        ("GREATEST(", ", b)"),
-        ("LEAST(b, ", ")"),
-        ("LOCATE(", ", \"a\")"),
-        ("MV_SORT(", ")"),
-        ("MV_UNION(", ", b)"),
-        ("MV_SLICE(", ", 0, 1)"),
-        ("SUBSTRING(", ", -2)"),
-        ("TO_LONG(", ")"),
-        ("TO_STRING(", ")"),
-        ("MV_MIN(", ")"),
-        ("RIGHT(", ", 2)"),
-        ("MV_APPEND(", ", b)"),
-        ("CLAMP(", ", 1, 2)"),
-        ("SIGNUM(", ")"),
-        ("MV_AVG(", ")"),
-        ("TO_DOUBLE(TO_DATETIME(", "))"),
-        ("1 / (", ")"),
+    for (open, close, levels) in [
+        ("EXP(", ")", 9),
+        ("GREATEST(", ", b)", 7),
+        ("LEAST(b, ", ")", 7),
+        ("LOCATE(", ", \"a\")", 8),
+        ("MV_SORT(", ")", 12),
+        ("MV_UNION(", ", b)", 7),
+        ("MV_SLICE(", ", 0, 1)", 9),
+        ("SUBSTRING(", ", -2)", 8),
+        ("TO_LONG(", ")", 10),
+        ("TO_LONG(TO_DATETIME(", "))", 4),
+        ("TO_STRING(", ")", 9),
+        ("MV_MIN(", ")", 10),
+        ("MV_MAX(", ")", 10),
+        ("RIGHT(", ", 2)", 9),
+        ("MV_APPEND(", ", b)", 10),
+        ("CLAMP(", ", 1, 2)", 9),
+        ("SIGNUM(", ")", 13),
+        ("MV_AVG(", ")", 13),
+        ("TO_DOUBLE(TO_DATETIME(", "))", 4),
+        ("DATE_DIFF(\"s\", ", ", b)", 10),
+        ("DATE_PARSE(\"yyyy\", ", ")", 11),
+        ("1 / (", ")", 12),
     ] {
-        let (four, eight) = (size(open, close, 4), size(open, close, 8));
-        assert!(eight < 3 * four, "{open}: {four} then {eight}");
+        let (open, close) = (open.repeat(levels), close.repeat(levels));
+        let query = format!("FROM t | EVAL x = {open}a{close}");
+        let lowered = lower(&query, Context::default()).unwrap();
+        assert!(lowered.mended.is_empty(), "{query}: {:?}", lowered.mended);
+        let module = lowered.module.write();
+        // The box that a call becomes where its row does not fit.
+        assert!(!module.contains(r#""set":[["x",{"box""#), "{query}");
+        assert!(module.len() < 60_000, "{query}: {} bytes", module.len());
     }
 }
 
