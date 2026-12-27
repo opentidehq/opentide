@@ -1,0 +1,22 @@
+{
+  "about": "an example of an open value that stands for a term is a value",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "map",
+        "input": {"node": "source", "name": "events"},
+        "set": [["n", {"open": "any", "id": "n", "reason": "only an example is documented", "example": 5}]],
+        "keep": []
+      }
+    },
+    "alert": null
+  },
+  "trace": {
+    "now": "2026-01-01T12:00:00Z",
+    "events": [{"id": "e1", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {}}]
+  },
+  "expect": [{"rows": [{"events": ["e1"], "columns": {"n": 5}}]}]
+}

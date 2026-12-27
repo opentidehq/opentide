@@ -26,9 +26,6 @@ use opentide_semantics::value::{Record, Text, Value, column, one};
 use opentide_semantics::words::Case;
 use vstd::prelude::*;
 
-pub mod conditions;
-pub mod values;
-
 verus! {
 
 /// What a condition is asked of.
@@ -104,6 +101,9 @@ pub open spec fn is_mapped(q: Asked, name: Text) -> bool {
 /// has the type ECS gives it".
 pub uninterp spec fn kind(name: Text, ecs: bool) -> Ty;
 
+/// Whether that type is `float`, which holds a number with 24 bits of it.
+pub uninterp spec fn is_float(name: Text, ecs: bool) -> bool;
+
 /// The name a field is read by: that of this step's key, where it is a key of the
 /// step whose condition is asked.
 pub open spec fn read_as(renamed: Seq<(Text, Text)>, name: Text) -> Text
@@ -138,9 +138,7 @@ pub open spec fn selects(q: Asked, condition: Expr) -> bool {
 }
 
 /// Whether a condition holds, and `None` where it "has no answer".
-pub open spec fn answer(q: Asked, condition: Expr) -> Option<bool> {
-    conditions::answer(q, condition)
-}
+pub uninterp spec fn answer(q: Asked, condition: Expr) -> Option<bool>;
 
 /// Whether the event is of a category, by the field that holds it: "exact".
 pub open spec fn is_of(q: Asked, field: Text, category: Text) -> bool {

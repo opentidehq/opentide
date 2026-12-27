@@ -1,0 +1,25 @@
+{
+  "about": "with `rows: any` an answer also keeps the columns that a row of an input has",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "box",
+        "box": "score",
+        "why": "closed",
+        "rows": "any",
+        "inputs": [{"node": "source", "name": "events"}],
+        "sets": ["risk"]
+      }
+    },
+    "alert": null
+  },
+  "trace": {
+    "now": "2026-01-01T12:00:00Z",
+    "events": [{"id": "e1", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"a": 1}}]
+  },
+  "environment": {"boxes": {"score": {"else": [{"risk": 9, "a": 2, "other": 3}]}}},
+  "expect": [{"rows": [{"events": ["e1"], "columns": {"a": 2, "risk": 9}}]}]
+}

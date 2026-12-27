@@ -2,7 +2,8 @@
 
     python3 -I run_cases.py mir_reference.py < cases.json
 
-Reads a list of `{"name", "module", "trace", "environment", "ids" or "rows", "any_order"}` and prints one line for
+Reads a list of `{"name", "module", "trace", "environment", "ids" or "rows", "any_order",
+"last_digits", "stops"}` and prints one line for
 each case whose module does not give what the case says, with every choice of the open values that
 the case does not answer. Prints `ran <n>` last, so that a run that stopped early is not taken for one that
 found nothing. The same cases run on `opentide_mir::evaluate` (`evaluate.rs`). This goes when no case needs it.
@@ -25,6 +26,8 @@ def load(path):
     module = importlib.util.module_from_spec(spec)
     sys.modules["mir_reference"] = module
     spec.loader.exec_module(module)
+    # What an answer to an `any` may be it asks the schema, with a package that is not Python's.
+    module.refuse_answers = lambda *_: None
     return module
 
 
@@ -37,31 +40,46 @@ def without_order(rows, names):
     return [{name: sorted(v, key=key) if name in names and isinstance(v, list) else v for name, v in row.items()} for row in rows]
 
 
-def alike(gives, says):
-    """Whether two values are the same but for the last digits of their fractions."""
+def stated(value):
+    """What a case says, where a whole number that no 64-bit signed `int` holds is a `real` (specs/mir.md)."""
+    if isinstance(value, dict):
+        return {name: stated(v) for name, v in value.items()}
+    if isinstance(value, list):
+        return [stated(v) for v in value]
+    if type(value) is int and not -(2**63) <= value < 2**63:
+        return float(value)
+    return value
+
+
+def alike(gives, says, last_digits):
+    """Whether two values have the same JSON text. `last_digits` lets two fractions differ in theirs."""
     if isinstance(gives, dict) and isinstance(says, dict):
-        return gives.keys() == says.keys() and all(alike(gives[name], says[name]) for name in gives)
+        return gives.keys() == says.keys() and all(alike(gives[name], says[name], last_digits) for name in gives)
     if isinstance(gives, list) and isinstance(says, list):
-        return len(gives) == len(says) and all(map(alike, gives, says))
-    if isinstance(gives, float) and isinstance(says, float):
+        return len(gives) == len(says) and all(alike(*pair, last_digits) for pair in zip(gives, says))
+    if last_digits and isinstance(gives, float) and isinstance(says, float):
         return math.isclose(gives, says, rel_tol=1e-15)
     return key(gives) == key(says)
 
 
+def as_shown(mir, environment):
+    """An environment whose boxes are asked of texts: the reference shows an address or a time as its text, and the proved evaluator keeps its type."""
+    boxes = {
+        name: {**box, "cases": [{**one, "args": mir.shown(mir.read(one["args"]))} for one in box["cases"]]} if "cases" in box else box
+        for name, box in environment.get("boxes", {}).items()
+    }
+    return {**environment, "boxes": boxes} if boxes else environment
+
+
 def wrong(mir, case):
-    module, trace, environment = case["module"], case["trace"], case["environment"]
-    # Each system's C library rounds the last digit of these its own way. The cases hold what Linux
-    # gives, which is compared digit for digit there.
-    rounded = mir.TRIGONOMETRY | {"log", "pow"}
-    by_library = sys.platform != "linux" and any(
-        part.get("call") in rounded for part in mir.nodes(module)
-    )
+    module, trace, environment = case["module"], case["trace"], as_shown(mir, case["environment"])
     unknown = set(environment) - {"references", "boxes", "open", "pick"}
     ids = {part["id"] for part in mir.nodes(module) if "open" in part and "id" in part}
     unknown |= set(environment.get("open", {})) - ids
     if unknown:
         yield f"its environment answers what nothing asks: {', '.join(sorted(unknown))}"
         return
+    last_digits, needed = case.get("last_digits", False), False
     ran = 0
     for given in mir.environments(module, environment):
         ran += 1
@@ -82,15 +100,18 @@ def wrong(mir, case):
         if case.get("ids") is not None:
             gives, says = [sorted(row["events"]) for row in result["rows"]], [[one] for one in case["ids"]]
         else:
-            gives, says = [row["columns"] for row in result["rows"]], case["rows"]
+            gives, says = [row["columns"] for row in result["rows"]], stated(case["rows"])
             names = case.get("any_order", [])
             idle = [name for name in names if not any(isinstance(row.get(name), list) for row in says)]
             if idle:
                 yield f"it lets the order of {', '.join(idle)} go, where no row has a list"
             gives, says = without_order(gives, names), without_order(says, names)
         gives, says = sorted(gives, key=key), sorted(says, key=key)
-        if key(gives) != key(says) and not (by_library and alike(gives, says)):
+        needed |= not alike(gives, says, False)
+        if not alike(gives, says, last_digits):
             yield f"{said}gives {key(gives)}, and the case says {key(says)}"
+    if last_digits and not needed:
+        yield "it has `last_digits`, and does not need it"
     if not ran:
         yield "it ran in no environment: an open value has no candidate, so the case has to answer it"
 

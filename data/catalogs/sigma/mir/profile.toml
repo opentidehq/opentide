@@ -27,13 +27,13 @@ source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70d
 
 [[answer]]
 to = "lists"
-says = "A field with several values is not in the specification: the open value `lists`. The entries of a map are tests of their own, so nothing says that two of them see the same value."
+says = "A field with several values is not in the specification: the open value `lists`. The entries of a map are tests of their own, so nothing says that two of them see the same value. What a key of a correlation, or a value that it counts, is there is a value of its own (`key_lists`)."
 status = "open"
 source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-rules-specification.md#detection"
 
 [[answer]]
 to = "conversion"
-says = "Every value is a text: both sides of a comparison are read as one. The comparisons of size take numbers, and whether a field that holds the text `10` is one is the open value `conversion`."
+says = "Every value is a text: both sides of a comparison are read as one. The comparisons of size take numbers, and whether a field that holds the text `10` is one is the open value `conversion`, also where a correlation takes the sum, the average or a percentile of the field."
 status = "documented"
 source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-rules-specification.md#general"
 
@@ -51,7 +51,7 @@ source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70d
 
 [[answer]]
 to = "time"
-says = "A rule has no window of its own: whoever schedules it sets one. A correlation's `timespan` is a time frame around the events themselves. Whether it slides or lies on a grid is, for a correlation that counts, the open value `time_frame`, and whether two events exactly that far apart are in it is `edge`. The time modifiers read a clock without a zone (`time_zone`)."
+says = "A rule has no window of its own: whoever schedules it sets one. A correlation's `timespan` is a time frame around the events themselves. Whether it slides or lies on a grid is the open value `time_frame`, for every type of correlation; where it slides, whether two events exactly that far apart are in it is `edge`. The time modifiers read a clock without a zone (`time_zone`)."
 status = "open"
 source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-correlation-rules-specification.md#time-selection"
 
@@ -95,7 +95,7 @@ reason = "Sigma says that the meaning of `''` depends on the system the rule is 
 
 [[open]]
 name = "conversion"
-reason = "Sigma compares sizes of numbers and does not say what a field does that holds a number as a text."
+reason = "Sigma compares sizes of numbers and takes their sums, averages and percentiles, and does not say what a field does that holds a number as a text."
 
 [[open]]
 name = "regex_span"
@@ -123,7 +123,7 @@ reason = "Sigma does not say whether two fields that are both absent are equal."
 
 [[open]]
 name = "time_frame"
-reason = "The specification counts events in a time frame and leaves to the backend whether that slides with the events or lies on a fixed grid."
+reason = "The specification looks for events in a time frame and leaves to the backend whether that slides with the events or lies on a fixed grid."
 
 [[open]]
 name = "edge"
@@ -134,12 +134,20 @@ name = "missing_key"
 reason = "Sigma does not say whether events without a field of `group-by` are a group of their own, or in none."
 
 [[open]]
+name = "key_lists"
+reason = "Sigma does not say what a key of `group-by`, or a field that `value_count` counts, is where it holds several values: each different one, so that the event is in several groups or gives several values, or nothing."
+
+[[open]]
 name = "key_case"
 reason = "Sigma does not say whether two values of a key, or two counted values, that differ only in letter case are one."
 
 [[open]]
 name = "value_fields"
 reason = "The specification links several fields of a `value_count` by AND, and does not say whether that counts their combinations or each by itself."
+
+[[open]]
+name = "repeated_event"
+reason = "Sigma does not say whether an event that two rules match, or two conditions of one rule, gives its value once for each group and value, or each time, where `value_sum`, `value_avg`, `value_median` or `value_percentile` takes the values of the events together."
 
 [[open]]
 name = "same_event"
@@ -151,7 +159,7 @@ reason = "Sigma does not say whether two events of the same instant are in order
 
 [[open]]
 name = "occurrences"
-reason = "Sigma does not say whether a `temporal` correlation gives every combination of events, or one for each group."
+reason = "Sigma does not say whether a `temporal` correlation gives every combination of events, or one for each group and time frame."
 
 [[open]]
 name = "nested_time"
@@ -595,21 +603,21 @@ source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70d
 [[row]]
 of = "correlation"
 names = ["correlation.rules"]
-code = "A plan with a name for each rule, `rule::<name>`. One that nobody supplied is a box of that name over every event. A name is unique by the specification; of two rules that have it the first is meant, where pySigma takes the last."
+code = "A plan with a name for each rule, `rule::<name>`. One that nobody supplied is a box of that name over every event. A name is unique by the specification; of two rules that have it the first is meant, where pySigma takes the last. A rule that the list names twice, by its id and its name say, counts once: the condition is of \"different event types\", and the schema has the items unique. Without a `condition` as many rules are asked for as differ, where pySigma's queries count the entries. Only `temporal_ordered`, whose order says something, asks for an event of it again, as pySigma's matcher and its backend for EQL do; one event can stand for both where the product lets one event be two rules' (`sigma:same_event`). A `condition` beside such a list makes it a box, for nobody says whether it counts the rules or their places."
 status = "documented"
 source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-correlation-rules-specification.md#related-rules"
 
 [[row]]
 of = "correlation"
 names = ["correlation.aliases"]
-code = "The key is the field the alias gives for each rule. A rule that an alias of the key leaves out makes the correlation a box."
+code = "The key is the field the alias gives for each rule. A rule that an alias of the key leaves out has the field of the alias's own name, as pySigma renames a field of the rules the alias has and then groups by that name. A rule that nobody supplied, beside an entry for such a one, may be that by its other name, and the correlation is a box. Of two entries for one rule the first is meant."
 status = "documented"
 source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-correlation-rules-specification.md#aliases"
 
 [[row]]
 of = "correlation"
 names = ["correlation.group-by"]
-code = "The keys, as texts. Without it all events are together."
+code = "The keys, as texts. A list stands for each of its different elements, with a row for each, or for no key: `key_lists` is open. Splunk's `by` and `dc` and ES|QL's `BY` and `COUNT_DISTINCT` (https://www.elastic.co/docs/reference/query-languages/esql/commands/stats-by) take each element, and Loki's `json` leaves lists out. An element that a list repeats counts its event once, as the specification \"counts events\"; Splunk's `stats count by` counts it again. That a list is one value as a whole, as an array is in the queries that pySigma writes for Databricks and ClickHouse, is not among the answers. Without it all events are together. A key whose field has no name makes the correlation a box."
 status = "documented"
 source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-correlation-rules-specification.md#grouping"
 
@@ -672,7 +680,7 @@ source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70d
 [[row]]
 of = "correlation"
 names = ["correlation.condition.field"]
-code = "The field whose values are counted or added up."
+code = "The field whose values are counted or added up. The types that count events or rules do not read it, as in pySigma's matcher and its backends, but for EQL's `temporal_ordered`, which ends its last step with `by` and the field."
 status = "documented"
 source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-correlation-rules-specification.md#value-count-value_count"
 
@@ -686,28 +694,28 @@ source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70d
 [[row]]
 of = "correlation type"
 names = ["event_count"]
-code = "The number of different events (`distinct` of `$id`) of the rules in the time frame around each event, and a filter on it. The rows are the events at which it holds. Over a rule that is a correlation itself it is a box: nobody says what one event of it is."
+code = "The number of different events (`distinct` of `$id`) of the rules in the time frame around each event, and a filter on it. The rows are the events at which it holds. An event that two rules match counts once, as the specification \"counts events\"; the query that pySigma writes for Splunk counts it for each. Over a rule that is a correlation itself it is a box: nobody says what one event of it is."
 status = "documented"
 source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-correlation-rules-specification.md#event-count-event_count"
 
 [[row]]
 of = "correlation type"
 names = ["value_count"]
-code = "The same with `distinct` of the field."
+code = "The same with `distinct` of the field. A list is read as in `correlation.group-by`, each element counted; the event is found once, at the row of the first."
 status = "documented"
 source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-correlation-rules-specification.md#value-count-value_count"
 
 [[row]]
 of = "correlation type"
 names = ["value_sum"]
-code = "The same with `sum` of the field as a number. An event that two of the rules match gives a value for each, as an alias can give each rule a field of its own."
+code = "The same with `sum` of the field as a number. An event that two of the rules match, or a rule with two conditions matches twice, has a row for each. Sigma does not say whether it counts once, so `repeated_event` is open: `keep` leaves all rows, or one of each `$id` with its group and its value. A list is no number and adds nothing: of pySigma's backends for Splunk, Elasticsearch and Loki only Loki's converts a sum, and Loki never sees a list. None of the three converts such a sum over several rules or conditions. For an `event_count` they differ: Splunk's `multisearch` has the event twice, and Elasticsearch's `OR` once."
 status = "documented"
 source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-correlation-rules-specification.md#value-sum-value_sum"
 
 [[row]]
 of = "correlation type"
 names = ["value_avg"]
-code = "The same with `avg` of the field as a number, with a value for each rule that an event matches."
+code = "The same with `avg` of the field as a number."
 status = "documented"
 source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-correlation-rules-specification.md#value-average-value_avg"
 
@@ -728,14 +736,14 @@ source = "https://github.com/SigmaHQ/pySigma/blob/v2.5.0/sigma/correlations.py"
 [[row]]
 of = "correlation type"
 names = ["temporal"]
-code = "A `sequence` in any order with a step for each rule, in which one event may stand for several. Its time frame slides, as the specification asks where a backend can: one that has only static boundaries finds less. With a `condition` that less than all rules meet, the number of different rules in the time frame of each event, which `time_frame` puts on a grid or not."
+code = "A `sequence` in any order with a step for each rule, in which one event may stand for several. The events are in one time frame, which slides or is a part of a grid (`time_frame`): the time's part of the grid is one more key of each step. A `keep` over it has every combination, or one for each group and time frame (`occurrences`); a time frame that slides is the one that ends at the last event. pySigma's backends for Databricks and ClickHouse give one row for each group of a whole search, which is neither answer; opentide deploys to neither product. With a `condition` that less than all rules meet, the number of different rules in the time frame of each event, which `time_frame` puts on a grid or not as well."
 status = "documented"
 source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-correlation-rules-specification.md#temporal-proximity-temporal"
 
 [[row]]
 of = "correlation type"
 names = ["temporal_ordered"]
-code = "A `sequence` in the order of `rules`. With a `condition` that less than all rules meet it is a box: nobody says which order is left."
+code = "A `sequence` in the order of `rules`, of all of them also where the `condition` holds for fewer: pySigma's matcher and its backends for Splunk and EQL ask for each rule before the next. The time frame and the occurrences are those of a `temporal`. With a `condition` that does not hold for all of them, or that one rule meets by itself, it is a box: `a or b` says the latter, and the matcher finds either."
 status = "documented"
 source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-correlation-rules-specification.md#ordered-temporal-proximity-temporal_ordered"
 

@@ -68,7 +68,7 @@ use crate::told::{
 #[cfg(verus_keep_ghost)]
 use crate::words::Case;
 use crate::words::{
-    BoxRows, Dir, Edge, Edges, ListKey, MissingKey, PickKind, Place, StepTies, Truth,
+    BoxRows, Dir, Edge, Edges, JoinKind, ListKey, MissingKey, PickKind, Place, StepTies, Truth,
 };
 
 /// What EQL means.
@@ -307,7 +307,13 @@ impl Work<'_, '_> {
     spec fn met(self, events: Events) -> read::Asks {
         |w: World, row: Record|
             matches(
-                asked_of(w, self.lower.of_ecs(), self.lower.source@, renamed(self.lower.renamed), row),
+                asked_of(
+                    w,
+                    self.lower.of_ecs(),
+                    self.lower.source@,
+                    renamed(self.lower.renamed),
+                    row,
+                ),
                 category_field(self.context),
                 events,
             )
@@ -317,7 +323,13 @@ impl Work<'_, '_> {
     spec fn in_category(self, name: Text) -> read::Asks {
         |w: World, row: Record|
             is_of(
-                asked_of(w, self.lower.of_ecs(), self.lower.source@, renamed(self.lower.renamed), row),
+                asked_of(
+                    w,
+                    self.lower.of_ecs(),
+                    self.lower.source@,
+                    renamed(self.lower.renamed),
+                    row,
+                ),
                 category_field(self.context),
                 name,
             )
@@ -327,7 +339,13 @@ impl Work<'_, '_> {
     spec fn selected(self, condition: Expr) -> read::Asks {
         |w: World, row: Record|
             selects(
-                asked_of(w, self.lower.of_ecs(), self.lower.source@, renamed(self.lower.renamed), row),
+                asked_of(
+                    w,
+                    self.lower.of_ecs(),
+                    self.lower.source@,
+                    renamed(self.lower.renamed),
+                    row,
+                ),
                 condition,
             )
     }
@@ -346,7 +364,7 @@ struct Work<'q, 'c> {
     context: Context<'c>,
 }
 
-/// A condition of a step that reads nothing but one of its keys.
+/// A condition of a step that reads nothing but its keys: the first it names.
 struct KeyAsked<'e> {
     step: usize,
     place: usize,
@@ -559,10 +577,10 @@ impl Work<'_, '_> {
         }
     }
 
-    /// The order of the events: their time, and the field that breaks ties. One
-    /// without a value is before the others.
+    /// The order of the events: their time, and the field that breaks ties. The events
+    /// that lack that field are first or last among those of their time.
     // unproved(pending #5241)
-    fn order(&self) -> Order {
+    fn ordered(&self, untied: Place) -> Order {
         let mut keys = vec![(
             Term::field(&self.time(), None),
             Dir::Asc.into(),
@@ -570,9 +588,26 @@ impl Work<'_, '_> {
         )];
         if let Some(name) = self.context.tiebreaker {
             let by = Term::field(&stored(name), None);
-            keys.push((by, Dir::Asc.into(), Place::First.into()));
+            keys.push((by, Dir::Asc.into(), untied.into()));
         }
         Order(keys)
+    }
+
+    /// Whether a row can follow that of the step before it: of two events of one
+    /// time of which one lacks the field that breaks ties, Elasticsearch may miss
+    /// the second. `None` where no field breaks ties, or no step is before it.
+    // unproved(pending #5241)
+    fn follows(&self, before: Option<usize>) -> Option<Predicate> {
+        let (name, n) = (self.context.tiebreaker?, before?);
+        let step = (n + 1).to_string();
+        let has = |side| Predicate::present(Term::field(&stored(name), side));
+        let found = Predicate::literal(Truth::True);
+        let missed = Predicate::literal(Truth::False);
+        Some(Predicate::some_of(vec![
+            self.at_other_times(&[before]),
+            Predicate::all(vec![has(None), has(Some(&step))]),
+            Predicate::open(&self.lower.unknown("tiebreaker", None), found, missed),
+        ]))
     }
 
     /// The keys of a step: those of the whole query first, then its own.
@@ -651,9 +686,10 @@ impl Work<'_, '_> {
     }
 
     /// A sequence that is not lowered, whole: one that only both ends rule out,
-    /// one whose steps have keys that do not pair up, which Elasticsearch refuses,
-    /// one with a step that nests too deep or loses its `or`, or one with a tiebreaker
-    /// and a missing event before several runs.
+    /// one with `until` after a missing event, one whose steps have keys that do not
+    /// pair up, which Elasticsearch refuses, one with a step that nests too deep or
+    /// loses its `or`, or one with a tiebreaker and a missing event before several
+    /// runs.
     // unproved(pending #5241)
     fn unread_sequence(&mut self, sequence: &Matched, at: ByteSpan) -> Plan {
         let of = Argument::Of(Term::text(&sequence.text));
@@ -705,6 +741,38 @@ impl Work<'_, '_> {
             })
     }
 
+    /// The events of the first step, by a name, and the first of all that have its
+    /// keys: Elasticsearch looks for `until` after that one.
+    // unproved(pending #5241)
+    fn first_of(&mut self, events: Plan, by: &By) -> (Plan, Option<Plan>) {
+        let events = self.lower.s.plan("first_step", events, false);
+        let mut keyed = events.again();
+        for key in &by.needed {
+            keyed = keyed.filter(Predicate::present(key.again()));
+        }
+        let first = keyed.keep(Limit::stated(1), Keys::None, self.ordered(Place::Last));
+        (events, Some(first))
+    }
+
+    /// Whether no sequence of a module says what a sequence finds.
+    // unproved(pending #5241)
+    fn not_said(&self, sequence: &Matched, terms: &[Written]) -> bool {
+        let first_missing = sequence.terms.first().is_some_and(|term| term.missing);
+        // Only a missing event at each end rules out such a sequence together, which
+        // no forbidden step says.
+        let ends = sequence.terms.last().is_some_and(|t| t.missing);
+        // After a missing event, Elasticsearch forgets each `until` event that comes before
+        // the last event of the first step that finds one.
+        (first_missing && (ends || sequence.until.is_some()))
+            // A forbidden step reads the last row of a step of several, and the time
+            // of its first is what a missing event before it is told apart by.
+            || (self.context.tiebreaker.is_some() && missing_before_runs(terms))
+            // What a step that nests too deep asks of its keys is not known.
+            || terms.iter().chain(&sequence.until).any(too_deep)
+            // A step that loses its alternatives reads every event.
+            || self.loses_or(sequence, terms)
+    }
+
     /// The step of a missing event. It is looked for by time alone, so one at
     /// the time of an event beside it is not between them.
     // unproved(pending #5241)
@@ -724,28 +792,11 @@ impl Work<'_, '_> {
 
     // unproved(pending #5241)
     fn sequence(&mut self, sequence: &Matched, at: ByteSpan) -> Plan {
-        let written = sequence.terms.as_slice();
         let all = stages_of(sequence);
         let terms = all.as_slice();
         let optional = may_be_missing(&sequence.by, terms)
             || sequence.until.iter().any(|term| any_optional(&term.by));
-        if let [first, .., last] = written
-            && first.missing
-            && last.missing
-        {
-            // Only both events together rule such a sequence out, which no
-            // forbidden step says.
-            return self.unread_sequence(sequence, at);
-        }
-        // A forbidden step reads the last row of a step of several, and the time
-        // of its first is what a missing event before it is told apart by.
-        if self.context.tiebreaker.is_some() && missing_before_runs(terms) {
-            return self.unread_sequence(sequence, at);
-        }
-        // A step that loses its alternatives reads every event. What a step that nests
-        // too deep asks of its keys is not known.
-        let deep = terms.iter().chain(&sequence.until).any(too_deep);
-        if deep || self.loses_or(sequence, terms) {
+        if self.not_said(sequence, terms) {
             return self.unread_sequence(sequence, at);
         }
         let mut keys = Vec::new();
@@ -763,6 +814,7 @@ impl Work<'_, '_> {
         let categories = self.category_keys(terms, &keys);
         let mut steps = Vec::new();
         let mut keyed = false;
+        let mut first = None;
         for (n, (term, by)) in terms.iter().zip(keys).enumerate() {
             keyed |= !by.terms.is_empty();
             let events = self.step(term, &by, optional, true);
@@ -773,14 +825,20 @@ impl Work<'_, '_> {
                 let events = self.with_categories(events, n, &by, &categories);
                 self.with_keys(events, n, &by, &of_keys)
             };
-            let events = self.placed(events, term.at);
+            let mut events = self.placed(events, term.at);
+            if n == 0 && sequence.until.is_some() {
+                (events, first) = self.first_of(events, &by);
+            }
             let step = Step::new(&(n + 1).to_string(), events, by.terms);
             let step = match term.runs {
                 Some(runs) if runs > 1 => step.with("times", int(runs)),
                 _ => step,
             };
+            let before = terms[..n].iter().rposition(|t| !t.missing);
             let step = if term.missing {
                 self.forbidden(step, terms, n)
+            } else if let Some(follows) = self.follows(before) {
+                step.only(follows)
             } else {
                 step
             };
@@ -798,7 +856,7 @@ impl Work<'_, '_> {
         let mut plan = Plan::sequence(
             steps,
             Sequence {
-                order: self.order(),
+                order: self.ordered(Place::Last),
                 ties: Choice::open(&ties, StepTies::Pick, StepTies::Apart),
                 within,
                 pick: PickKind::Pending.into(),
@@ -815,14 +873,16 @@ impl Work<'_, '_> {
             // `until` is read without a value of a key too.
             let events = self.step(term, &by, false, true);
             let events = self.placed(events, term.at);
+            let events = match first {
+                Some(first) => but_for(events, first),
+                None => events,
+            };
             let by =
                 crate::form::list(by.terms.into_iter().map(crate::form::Value::json).collect());
-            let edge = self.lower.unknown("until", None);
-            let edges = Choice::open(&edge, Edges::Open, Edges::RightOpen);
             let until = object(vec![
                 ("input", crate::form::Value::json(events)),
                 ("by", by),
-                ("edges", crate::form::Value::json(edges)),
+                ("edges", crate::form::Value::json(Edges::RightOpen)),
             ]);
             plan = plan.with("until", until);
         }
@@ -935,7 +995,7 @@ impl Work<'_, '_> {
     /// The order of events, or the same from the latest.
     // unproved(pending #5241)
     fn towards(&self, latest: bool) -> Order {
-        let mut order = self.order();
+        let mut order = self.ordered(Place::First);
         for (_, dir, place) in &mut order.0 {
             *dir = towards(latest).into();
             *place = if latest { Place::Last } else { Place::First }.into();
@@ -1013,13 +1073,45 @@ fn unlike_keys(sample: &Sample) -> bool {
 /// The parts of a step's condition that `and` joins.
 // unproved(pending #5241)
 fn conjuncts(events: Option<&Events>) -> Vec<&Expr> {
-    let condition = events.and_then(|e| e.condition.as_ref());
-    match condition {
-        Some(condition) => match &condition.says {
-            Says::And(parts) => parts.iter().collect(),
-            _ => vec![condition],
-        },
-        None => Vec::new(),
+    let mut all = Vec::new();
+    if let Some(condition) = events.and_then(|e| e.condition.as_ref()) {
+        gather_conjuncts(condition, &mut all);
+    }
+    all
+}
+
+/// Adds the parts of a condition that `and` joins, also those of a part.
+// unproved(pending #5241)
+fn gather_conjuncts<'e>(node: &'e Expr, all: &mut Vec<&'e Expr>) {
+    let node = unwrapped(node);
+    if let Says::And(parts) = &node.says {
+        for part in parts {
+            gather_conjuncts(part, all);
+        }
+    } else {
+        all.push(node);
+    }
+}
+
+/// What a condition is without the `== true` and the like that stand beside it, and
+/// without a `not` of a `not`.
+// unproved(pending #5241)
+fn unwrapped(node: &Expr) -> &Expr {
+    let (mut same, mut at, mut holds) = (node, node, true);
+    loop {
+        let (of, truth) = match &at.says {
+            Says::Not(of) => (&**of, false),
+            Says::Compare(left, sign, right) => match beside_truth(left, *sign, right) {
+                Some(inner) => inner,
+                None => return same,
+            },
+            _ => return same,
+        };
+        at = of;
+        holds = holds == truth;
+        if holds {
+            same = at;
+        }
     }
 }
 
@@ -1166,11 +1258,12 @@ fn may_go(part: &Expr, hold: bool) -> bool {
         Settled::Unsure => match &part.says {
             Says::Not(of) => may_go(of, !hold),
             Says::And(parts) | Says::Or(parts) => {
-                if matches!(part.says, Says::Or(_)) == hold {
-                    parts.iter().any(|part| may_go(part, hold))
-                } else {
-                    parts.iter().all(|part| may_go(part, hold))
-                }
+                let unsure = parts.iter().filter(|p| settled(p) == Settled::Unsure);
+                let or = matches!(part.says, Says::Or(_)) == hold;
+                // What two such parts make together is not said by either.
+                unsure.count() > 1
+                    || (or && parts.iter().any(|part| may_go(part, hold)))
+                    || parts.iter().all(|part| may_go(part, hold))
             }
             _ => may_hold_unread(part, hold),
         },
@@ -1237,9 +1330,19 @@ impl Arm {
             Says::Field { name, .. } => {
                 self.fields.insert(name.clone());
             }
-            Says::Text(text) | Says::Number(text) => {
-                if let Some(literals) = &mut self.literals {
-                    literals.insert(text.clone());
+            Says::Text(_) | Says::Number(_) => {
+                // `01` is 1 and `1.50` is 1.5.
+                let value = match literal_of(node) {
+                    Some(Literal::Text(text)) => Some(text),
+                    Some(Literal::Int(n)) => Some(n.to_string()),
+                    Some(Literal::Real(x, _)) => Some(x.to_string()),
+                    _ => None,
+                };
+                match (&mut self.literals, value) {
+                    (Some(literals), Some(value)) => {
+                        literals.insert(value);
+                    }
+                    _ => self.literals = None,
                 }
             }
             // `a == 1 + 1` is `a == 2`.
@@ -1253,14 +1356,15 @@ impl Arm {
         }
     }
 
-    /// Whether the two may be one condition for Elasticsearch.
+    /// Whether the two may be one condition for Elasticsearch, once it has left out what is
+    /// always so and what another part says: then they read a field and a literal in common.
     // unproved(pending #5241)
     fn may_be(&self, other: &Self) -> bool {
-        let same = match (&self.literals, &other.literals) {
-            (Some(one), Some(two)) => one == two,
+        let one = match (&self.literals, &other.literals) {
+            (Some(one), Some(two)) => one.is_empty() || two.is_empty() || !one.is_disjoint(two),
             _ => true,
         };
-        same && self.fields == other.fields
+        one && !self.fields.is_disjoint(&other.fields)
     }
 }
 
@@ -1308,9 +1412,10 @@ fn too_deep(term: &Written) -> bool {
     condition.is_some_and(|c| matches!(c.says, Says::Other(_)))
 }
 
-/// What the steps ask of nothing but a key. Elasticsearch asks each of every
-/// step, which matters where an event has several values of the key. A missing
-/// event asks nothing.
+/// What the steps ask of nothing but their keys. Elasticsearch asks each of every
+/// step, which matters where an event has several values of a key. Where it reads
+/// several keys, the first it names is the other step's own there, and the others
+/// keep their names. A missing event asks nothing.
 // unproved(pending #5241)
 fn of_keys<'e>(terms: &'e [Written], keys: &[By]) -> Vec<KeyAsked<'e>> {
     let mut all = Vec::new();
@@ -1324,10 +1429,14 @@ fn of_keys<'e>(terms: &'e [Written], keys: &[By]) -> Vec<KeyAsked<'e>> {
                 continue;
             }
             let fields = fields_in(part);
-            let [(name, _)] = fields.as_slice() else {
+            let place_of = |name: &String| by.names.iter().position(|n| n.as_ref() == Some(name));
+            if fields.iter().any(|(name, _)| place_of(name).is_none()) {
+                continue;
+            }
+            let Some((name, _)) = fields.first() else {
                 continue;
             };
-            let place = by.names.iter().position(|n| n.as_ref() == Some(name));
+            let place = place_of(name);
             all.extend(place.map(|place| KeyAsked {
                 step,
                 place,
@@ -1337,6 +1446,14 @@ fn of_keys<'e>(terms: &'e [Written], keys: &[By]) -> Vec<KeyAsked<'e>> {
         }
     }
     all
+}
+
+/// Some events but for one.
+// unproved(pending #5241)
+fn but_for(events: Plan, one: Plan) -> Plan {
+    let id = || Term::field("$id", None);
+    let same = Keys::by(vec![(id(), id())], MissingKey::Drop);
+    Plan::join(JoinKind::Anti, events, one, same)
 }
 
 /// A pipe that is not lowered.

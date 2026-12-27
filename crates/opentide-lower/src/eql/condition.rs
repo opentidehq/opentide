@@ -15,8 +15,8 @@ mod asked;
 mod script;
 
 #[cfg(verus_keep_ghost)]
-use crate::eql::meaning::{self, Asked, column_of, kind, read_as, selects, source_at};
-use crate::eql::value::{Literal, wild};
+use crate::eql::meaning::{self, Asked, column_of, is_float, kind, read_as, selects, source_at};
+use crate::eql::value::{Literal, java_double, wild};
 use crate::esql::value::{Ty, number, stored};
 use crate::form::{Argument, Boxed, Constant, Op, Predicate, Term, Unknown, Why};
 use crate::index::{any_of, negated, test};
@@ -34,6 +34,7 @@ use opentide_semantics::meaning::World;
 use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::Record;
+use std::cmp::Ordering;
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
@@ -67,19 +68,41 @@ pub fn settled(node: &Expr) -> Settled {
         Says::And(parts) => joined(parts, false),
         Says::Or(parts) => joined(parts, true),
         _ if reads_a_sure_field(node) => Settled::No,
-        Says::Compare(left, Sign::Eq, right) => {
-            literal_of(left)
-                .zip(literal_of(right))
-                .map_or(Settled::Unsure, |(left, right)| {
-                    Settled::Is(match (&left, &right) {
-                        (Literal::Int(n), Literal::Real(x, _))
-                        | (Literal::Real(x, _), Literal::Int(n)) => n.to_string() == x.to_string(),
-                        _ => left == right,
-                    })
-                })
-        }
+        Says::Compare(left, sign, right) => match (literal_of(left), literal_of(right)) {
+            (Some(left), Some(right)) => match (numbers_in_order(&left, &right), sign) {
+                (Some(order), _) => Settled::Is(holds_of(*sign, order)),
+                (None, Sign::Eq | Sign::Ne) if left.is_like(&right) => {
+                    Settled::Is((left == right) == (*sign == Sign::Eq))
+                }
+                _ => Settled::Unsure,
+            },
+            _ => Settled::Unsure,
+        },
         _ => Settled::Unsure,
     }
+}
+
+/// The order Java puts two numbers in: whole ones exactly, and any others as
+/// doubles, minus zero before zero. `None` where one is no number.
+// unproved(pending #5241)
+fn numbers_in_order(left: &Literal, right: &Literal) -> Option<Ordering> {
+    Some(match (left, right) {
+        (Literal::Int(a), Literal::Int(b)) => a.cmp(b),
+        (Literal::Int(a), Literal::Real(b, _)) => real(*a).total_cmp(b),
+        (Literal::Real(a, _), Literal::Int(b)) => a.total_cmp(&real(*b)),
+        (Literal::Real(a, _), Literal::Real(b, _)) => a.total_cmp(b),
+        _ => return None,
+    })
+}
+
+/// A whole number as a double, as Java widens one.
+// unproved(pending #5241)
+#[expect(
+    clippy::cast_precision_loss,
+    reason = "Java rounds a long it widens in the same way"
+)]
+const fn real(n: i64) -> f64 {
+    n as f64
 }
 
 /// The same of the parts of a connective, where a part that is `decides` decides
@@ -146,6 +169,8 @@ pub(super) struct Reads {
     pub(super) optional: Vec<String>,
     /// Whether it reads another field.
     pub(super) sure: bool,
+    /// Whether which of the two zeros a number is matters.
+    pub(super) signs: bool,
 }
 
 /// What a script gives a name of its own.
@@ -176,8 +201,87 @@ pub(super) struct Lower<'q> {
     /// Whether every index holds documents of ECS.
     pub(super) ecs: bool,
     pub(super) reads: Reads,
+    /// Whether an `or` is in the condition, and what is compared in it more than once.
+    pub(super) merged: Merged,
     /// The key of a step, and that of the step whose condition is asked of it too.
     pub(super) renamed: Option<(String, String)>,
+}
+
+/// Where Elasticsearch makes `==` of `in` and the other way round: of `x in (1.5)` in an
+/// `or`, and of `x == 1.5 or x == 7`. What a script computes is rounded beside a list alone.
+#[verus_verify]
+#[derive(Default)]
+pub(super) struct Merged {
+    /// Whether it has an `or`, also one that it makes of the negation of an `and`.
+    ored: bool,
+    /// What a script computes and is looked for more than once.
+    twice: Vec<Expr>,
+}
+
+impl Merged {
+    // unproved(pending #5241)
+    fn of(node: &Expr) -> Self {
+        if !may_be_ored(node, false) {
+            return Self::default();
+        }
+        let mut all = Vec::new();
+        gather_looked_for(node, &mut all);
+        let mut twice: Vec<Expr> = Vec::new();
+        for (n, one) in all.iter().enumerate() {
+            let again = all[..n].iter().any(|before| before.same(one));
+            if again && !twice.iter().any(|known| known.same(one)) {
+                twice.push((*one).clone());
+            }
+        }
+        Self { ored: true, twice }
+    }
+}
+
+/// Whether a condition has an `or`, or a negation of an `and`.
+// unproved(pending #5241)
+fn may_be_ored(node: &Expr, negated: bool) -> bool {
+    let negated = match &node.says {
+        Says::Or(_) => return true,
+        Says::And(_) if negated => return true,
+        // `(a and b) == false` is a negation too.
+        Says::Not(_) | Says::Compare(..) => true,
+        _ => negated,
+    };
+    node.parts()
+        .into_iter()
+        .any(|part| may_be_ored(part, negated))
+}
+
+/// An expression without a `+` before it, which Elasticsearch drops.
+// unproved(pending #5241)
+fn without_plus(node: &Expr) -> &Expr {
+    match &node.says {
+        Says::Signed { minus: false, of } => without_plus(of),
+        _ => node,
+    }
+}
+
+/// Adds what a script computes and compares with a number, or looks for in a list.
+// unproved(pending #5241)
+fn gather_looked_for<'e>(node: &'e Expr, all: &mut Vec<&'e Expr>) {
+    let number = |e: &Expr| matches!(literal_of(e), Some(Literal::Real(..) | Literal::Int(_)));
+    let computed = |e: &Expr| reads_a_field(e) && !is_field(e);
+    match &node.says {
+        Says::Compare(left, _, right) if computed(left) && number(right) => {
+            all.push(without_plus(left));
+        }
+        Says::Compare(left, _, right) if computed(right) && number(left) => {
+            all.push(without_plus(right));
+        }
+        Says::Among {
+            of, how: How::In, ..
+        } if computed(of) => all.push(without_plus(of)),
+        _ => {
+            for part in node.parts() {
+                gather_looked_for(part, all);
+            }
+        }
+    }
 }
 
 /// The name of the value of the `n`th field a script goes through.
@@ -188,11 +292,31 @@ pub(super) fn element(n: usize) -> String {
 /// Whether a function is one of arithmetic.
 // unproved(pending #5241)
 pub(super) fn is_arithmetic(name: &str) -> bool {
-    name == "add"
-        || name == "subtract"
-        || name == "multiply"
-        || name == "divide"
-        || name == "modulo"
+    calculation(name).is_some()
+}
+
+/// The operator of a function of arithmetic.
+// unproved(pending #5241)
+fn calculation(name: &str) -> Option<Calc> {
+    if name == "add" {
+        Some(Calc::Add)
+    } else if name == "subtract" {
+        Some(Calc::Subtract)
+    } else if name == "multiply" {
+        Some(Calc::Multiply)
+    } else if name == "divide" {
+        Some(Calc::Divide)
+    } else if name == "modulo" {
+        Some(Calc::Modulo)
+    } else {
+        None
+    }
+}
+
+/// Whether a literal is the number -0.0, which Java tells from 0.
+// unproved(pending #5241)
+fn is_minus_zero(literal: &Literal) -> bool {
+    matches!(literal, Literal::Real(x, _) if *x == 0.0 && x.is_sign_negative())
 }
 
 /// The literal an expression is.
@@ -303,7 +427,7 @@ fn any_text(pattern: &str) -> bool {
 pub(super) fn written(raw: &str) -> Option<Literal> {
     Some(match number(raw)?.0 {
         Constant::Int(n) => Literal::Int(n),
-        Constant::Real(x) => Literal::Real(x, raw.to_owned()),
+        Constant::Real(x) => Literal::Real(x, java_double(x)),
         _ => return None,
     })
 }
@@ -409,6 +533,24 @@ pub(super) const fn mirrored(sign: Sign) -> Sign {
     }
 }
 
+/// Whether a comparison holds of two values in an order.
+// unproved(pending #5241)
+const fn holds_of(sign: Sign, order: Ordering) -> bool {
+    match sign {
+        Sign::Eq => order.is_eq(),
+        Sign::Ne => order.is_ne(),
+        Sign::Lt => order.is_lt(),
+        Sign::Le => order.is_le(),
+        Sign::Gt => order.is_gt(),
+        Sign::Ge => order.is_ge(),
+    }
+}
+
+// unproved(pending #5241)
+const fn truth(is: bool) -> Truth {
+    if is { Truth::True } else { Truth::False }
+}
+
 /// An operator as the query writes it, for a box.
 // unproved(pending #5241)
 const fn sign_text(sign: Sign) -> &'static str {
@@ -425,7 +567,9 @@ const fn sign_text(sign: Sign) -> &'static str {
 verus! {
 
 /// The keys that stand in another's place, as the meaning has them.
-pub(super) open(super) spec fn renamed(of: Option<(String, String)>) -> Seq<(Seq<char>, Seq<char>)> {
+pub(super) open(super) spec fn renamed(of: Option<(String, String)>) -> Seq<
+    (Seq<char>, Seq<char>),
+> {
     match of {
         Some((from, to)) => seq![(from@, to@)],
         None => Seq::empty(),
@@ -440,15 +584,7 @@ pub(super) open(super) spec fn asked_of(
     renamed: Seq<(Seq<char>, Seq<char>)>,
     row: Record,
 ) -> Asked {
-    Asked {
-        env: w.env,
-        own: w.module.tokenizers,
-        now: w.run.now,
-        ecs,
-        query,
-        renamed,
-        row,
-    }
+    Asked { env: w.env, own: w.module.tokenizers, now: w.run.now, ecs, query, renamed, row }
 }
 
 impl Lower<'_> {
@@ -493,6 +629,7 @@ impl<'q> Lower<'q> {
             source,
             ecs,
             reads: Reads::default(),
+            merged: Merged::default(),
             renamed: None,
         }
     }
@@ -557,6 +694,15 @@ impl Lower<'_> {
         } else {
             stored(name)
         }
+    }
+
+    /// Whether the index holds a field as a `float`.
+    // unproved(vendor): what ECS maps a name to is Elastic's data
+    #[verus_verify(external_body)]
+    #[verus_spec(r => ensures r == is_float(name@, self.of_ecs()))]
+    pub(super) fn is_float(&self, name: &str) -> bool {
+        let known = self.ecs.then(|| opentide_ecs::field(name)).flatten();
+        known.is_some_and(|field| field.type_name == "float")
     }
 
     // unproved(vendor): what ECS maps a name to is Elastic's data
@@ -663,6 +809,7 @@ impl Lower<'_> {
                 old(self).fits(q, w, at) && says(r.formal(), p) ==> tells(w, p, at, selects(q, *node)),
     )]
     pub(super) fn filter(&mut self, node: &Expr) -> Predicate {
+        self.merged = Merged::of(node);
         self.condition(node).selects()
     }
 }
@@ -706,6 +853,10 @@ impl Lower<'_> {
             holds.push(part.holds);
             has.extend(part.has);
         }
+        // Elasticsearch asks nothing where one is false for every event.
+        if parts.iter().any(|part| settled(part) == Settled::Is(false)) {
+            return Cond::sure(Predicate::all(holds));
+        }
         Cond {
             holds: Predicate::all(holds),
             has: (!has.is_empty()).then(|| Predicate::all(has)),
@@ -720,8 +871,15 @@ impl Lower<'_> {
         for part in parts {
             conds.push(self.condition(part));
         }
-        let has: Option<Vec<_>> = conds
+        // Elasticsearch leaves out what is false for every event.
+        let left = |part: &Expr| settled(part) != Settled::Is(false);
+        let some = parts.iter().any(left);
+        let asked = conds
             .iter()
+            .zip(parts)
+            .filter(|(_, part)| !some || left(part));
+        let has: Option<Vec<_>> = asked
+            .map(|(cond, _)| cond)
             .map(|p| p.has.as_ref().map(Predicate::again))
             .collect();
         let each = conds.into_iter().zip(parts);
@@ -746,11 +904,7 @@ impl Lower<'_> {
                 values,
             } => self.predicate(of, *negated, *how, values),
             Says::Call { name, folded, args } => self.called(name, *folded, args),
-            Says::Bool(is) => Cond::sure(Predicate::literal(if *is {
-                Truth::True
-            } else {
-                Truth::False
-            })),
+            Says::Bool(is) => Cond::sure(Predicate::literal(truth(*is))),
             Says::Null => Cond::none(),
             Says::Field { .. } | Says::Unnamed(_) => {
                 self.start(false);
@@ -804,6 +958,20 @@ impl Lower<'_> {
         } else {
             literal_of(right)
         };
+        if let (Some(a), Some(b)) = (literal_of(left), &literal)
+            && let Some(order) = numbers_in_order(&a, b)
+        {
+            return Cond::sure(Predicate::literal(truth(holds_of(sign, order))));
+        }
+        // A text and a number are in no order, and are not unequal either.
+        if let (Some(a), Some(b)) = (literal_of(left), &literal)
+            && !a.is_like(b)
+            && !matches!((&a, b), (Literal::Null, _) | (_, Literal::Null))
+        {
+            self.unasked(left);
+            self.unasked(right);
+            return Cond::none();
+        }
         if let (Sign::Eq | Sign::Ne, Some(literal)) = (sign, &literal)
             && is_condition(left)
         {
@@ -824,6 +992,13 @@ impl Lower<'_> {
         let nulls = nulls_in(left);
         if !matches!(nulls, Nulls::None) {
             return self.around_null(&nulls, left, right, sign);
+        }
+        // Another `==` may make a list of it.
+        if matches!(sign, Sign::Eq | Sign::Ne)
+            && (self.merged.twice.iter()).any(|one| one.same(without_plus(left)))
+            && self.is_another_in_a_list(left, right)
+        {
+            return self.not_followed(left, right, sign);
         }
         self.compared(left, right, sign, literal)
     }
@@ -869,6 +1044,12 @@ impl Lower<'_> {
 
     // unproved(pending #5241)
     fn predicate(&mut self, left: &Expr, negate: bool, how: How, values: &[Expr]) -> Cond {
+        // Elasticsearch drops a `+` before a field.
+        if let Says::Signed { minus: false, of } = &left.says
+            && reads_a_field(of)
+        {
+            return self.predicate(of, negate, how, values);
+        }
         let script = !is_field(left);
         let literals = literals_of(values);
         let texts = literals.as_deref().and_then(texts_but_null);
@@ -890,6 +1071,11 @@ impl Lower<'_> {
                 // is each of what reads no field.
                 return if how == How::In || !reads_a_field(left) {
                     Cond::none()
+                } else if !reads_a_sure_field(left) {
+                    self.start(true);
+                    self.value(left);
+                    let of = self.answered(Predicate::literal(Truth::False), true);
+                    Self::turned(of, negate)
                 } else {
                     Self::turned(Cond::sure(Predicate::literal(Truth::False)), negate)
                 };
@@ -901,8 +1087,11 @@ impl Lower<'_> {
             if regex {
                 opentide_lucene::regexp::matches_everything(&texts.join("|")) == Some(true)
             } else {
-                // The index is asked for each pattern of a list.
-                pattern && (script || texts.len() == 1) && texts.iter().any(|t| any_text(t))
+                // The index is asked for each pattern of a list, and so is a constant
+                // but by `like`.
+                let joined = script && (reads_a_field(left) || how == How::Like);
+                let any = joined || texts.len() == 1;
+                pattern && any && texts.iter().any(|t| any_text(t))
             }
         });
         if every {
@@ -915,8 +1104,39 @@ impl Lower<'_> {
         let equals = is_one_text(how, values);
         self.start(script);
         let holds = self.looked_up(left, how, values, literals, texts);
-        let of = self.answered(holds, !equals);
+        let mut of = self.answered(holds, !equals);
+        if !equals {
+            let null = values.iter().any(|n| matches!(n.says, Says::Null));
+            of = self.of_constants(of, &[left], null);
+        }
         Self::turned(of, negate)
+    }
+
+    /// The same condition where what it asks reads no field: it has no answer
+    /// where one of these is null, nor where it does not hold and is asked of a
+    /// list with `null` in it.
+    // unproved(pending #5241)
+    pub(super) fn of_constants(&mut self, cond: Cond, of: &[&Expr], null: bool) -> Cond {
+        if of.iter().any(|node| reads_a_field(node)) {
+            return cond;
+        }
+        let mut has = Vec::new();
+        for node in of {
+            match literal_of(node) {
+                Some(Literal::Null) => return Cond::none(),
+                Some(_) => {}
+                None => has.push(Predicate::settle(Predicate::present(self.value(node).term))),
+            }
+        }
+        let holds = Predicate::settle(cond.holds);
+        if null {
+            has.push(holds.again());
+        }
+        Cond {
+            holds,
+            has: (!has.is_empty()).then(|| Predicate::all(has)),
+            safe: true,
+        }
     }
 
     // Functions --------------------------------------------------------------
@@ -930,6 +1150,56 @@ impl Lower<'_> {
         let script = !(first_is_field && args.iter().skip(1).all(|n| !reads_a_field(n)));
         self.start(script);
         let holds = self.call_holds(name, folded, args, texts.as_deref());
-        self.answered(holds, true)
+        let of = self.answered(holds, true);
+        self.of_constants(of, &args.iter().collect::<Vec<_>>(), false)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Expr, Lower, Ty};
+    use crate::session::Session;
+    use opentide_eql::reading::{Asks, Says};
+
+    fn over(query: &str, ecs: bool) -> Lower<'_> {
+        Lower::new(Session::new(crate::eql::profile(), query), query, ecs)
+    }
+
+    #[test]
+    fn the_text_of_a_part_is_what_the_query_writes_there() {
+        let query = "any where s == \"é\" and n > 5";
+        let read = opentide_eql::reading::read(query).ok().flatten().unwrap();
+        let Asks::Events(events) = read.asks else {
+            panic!("an event query");
+        };
+        let of = over(query, false);
+        let all: Expr = events.condition.unwrap();
+        assert_eq!(of.text(&all), "s == \"é\" and n > 5");
+        let Says::And(parts) = &all.says else {
+            panic!("an `and`");
+        };
+        assert_eq!(of.text(&parts[0]), "s == \"é\"");
+        assert_eq!(of.text(&parts[1]), "n > 5");
+    }
+
+    #[test]
+    fn a_type_is_that_of_ecs_where_the_indices_hold_it() {
+        let (known, not) = (over("", true), over("", false));
+        assert_eq!(known.ty("process.pid"), Ty::mapped("long"));
+        assert_eq!(known.ty("source.ip"), Ty::mapped("ip"));
+        assert_ne!(known.ty("process.pid"), known.ty("source.ip"));
+        assert_eq!(known.ty("no.such.field"), Ty::Unknown);
+        assert_eq!(not.ty("process.pid"), Ty::Unknown);
+        assert_eq!(known.ty("@timestamp"), Ty::Time);
+        assert_eq!(not.ty("@timestamp"), Ty::Time);
+    }
+
+    #[test]
+    fn a_float_is_one_that_ecs_holds_as_a_float() {
+        let float = "host.risk.calculated_score_norm";
+        assert!(over("", true).is_float(float));
+        assert!(!over("", false).is_float(float));
+        assert!(!over("", true).is_float("process.pid"));
+        assert!(!over("", true).is_float("no.such.field"));
     }
 }
