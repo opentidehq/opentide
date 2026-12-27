@@ -23,6 +23,7 @@ schemas and definitions are given to it, never fetched.
 | `told::fields` | ghost only: a test whose options a language leaves open, every match of a pattern, and the words of a row as one text |
 | `told::lookup` | ghost only: a scalar that counts the rows of a reference, or those a predicate passes |
 | `called` | calls of the functions that languages share (letter case, length, last part, join, a list's elements), each with the value it has, proved |
+| `cast` | the casts and counts of units that languages share, each with the value it has, proved |
 | `placed` | predicates and terms each at its place, and the connectives of two truth values, proved |
 | `clock` | ghost only: a time or a duration that a module writes is read back as the same |
 | `texts` | what the texts of a query are read as, proved, one definition for every language of Elasticsearch: numbers, dates and moves of `now`, addresses and networks, versions, words, and Lucene's lenient reading |
