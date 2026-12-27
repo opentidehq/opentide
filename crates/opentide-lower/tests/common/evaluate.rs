@@ -99,10 +99,6 @@ fn one(case: &Case, module: &Json, wrong: &mut Vec<String>) -> BTreeSet<String> 
         return lacked;
     }
     let log = trace(case);
-    if past_64_bits(&log) {
-        lacked.insert("a whole number past 64 bits".to_owned());
-        return lacked;
-    }
     let checked = match read(&module.to_string()) {
         Ok(checked) => checked,
         Err(problems) => {
@@ -212,29 +208,16 @@ fn choices(
     }
 }
 
-/// Whether a value holds a whole number that an `int` can't be. The reference
-/// holds any.
-fn past_64_bits(of: &Json) -> bool {
-    match of {
-        Json::Number(n) => n.is_u64() && !n.is_i64(),
-        Json::Array(all) => all.iter().any(past_64_bits),
-        Json::Object(members) => members.values().any(past_64_bits),
-        _ => false,
-    }
-}
-
 /// A value of a trace or an environment: "`{\"type\": \"time\", \"value\": …}`
 /// is a value of a type JSON does not have".
 fn value(of: &Json) -> Value {
     match of {
         Json::Null => Value::Missing,
         Json::Bool(b) => Value::Bool(*b),
-        Json::Number(n) => {
-            // The reference holds any whole number: none is rounded here.
-            assert!(!n.is_u64() || n.is_i64(), "{n} is past 64 bits");
-            n.as_i64()
-                .map_or_else(|| Value::Real(n.as_f64().unwrap().to_bits()), Value::Int)
-        }
+        // "A whole number that does not fit an `int` is a `real`."
+        Json::Number(n) => n
+            .as_i64()
+            .map_or_else(|| Value::Real(n.as_f64().unwrap().to_bits()), Value::Int),
         Json::String(s) => Value::Str(s.clone()),
         Json::Array(all) => Value::List(all.iter().map(value).collect()),
         Json::Object(members)
@@ -414,13 +397,59 @@ fn differs(case: &Case, alerts: &[RaisedAlert]) -> Option<String> {
             without_order(says, &case.any_order),
         )
     };
-    let sorted = |of: Vec<Json>| {
-        let mut of: Vec<String> = of.iter().map(Json::to_string).collect();
-        of.sort();
-        format!("[{}]", of.join(","))
+    let sorted = |mut of: Vec<Json>| {
+        of.sort_by_cached_key(|row| number(row).to_string());
+        Json::Array(of)
     };
     let (gives, says) = (sorted(gives), sorted(says));
-    (gives != says).then(|| format!("gives {gives}, and the case says {says}"))
+    (!alike(&gives, &says)).then(|| format!("gives {gives}, and the case says {says}"))
+}
+
+/// The numbers of a case as a module holds them: a whole one that no `int`
+/// holds is a `real`, and a key of a group shows a whole `real` as the `int`.
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "the real is whole and an i64 holds it"
+)]
+fn number(of: &Json) -> Json {
+    match of {
+        Json::Number(n) if !n.is_i64() => {
+            let real = n.as_f64().unwrap();
+            // Every double from -2^63 up to 2^63 that is whole is an `i64`.
+            if real.fract() == 0.0 && (-TWO_TO_63..TWO_TO_63).contains(&real) {
+                json!(real as i64)
+            } else {
+                json!(real)
+            }
+        }
+        Json::Array(all) => all.iter().map(number).collect(),
+        Json::Object(members) => members
+            .iter()
+            .map(|(name, value)| (name.clone(), number(value)))
+            .collect::<Map<_, _>>()
+            .into(),
+        _ => of.clone(),
+    }
+}
+
+const TWO_TO_63: f64 = 9_223_372_036_854_775_808.0;
+
+/// Whether a value is the one that the case says. A case may write `5.0` where
+/// the module gives `5`, and not the other way round.
+fn alike(gives: &Json, says: &Json) -> bool {
+    match (gives, says) {
+        (Json::Array(gives), Json::Array(says)) => {
+            gives.len() == says.len() && gives.iter().zip(says).all(|(a, b)| alike(a, b))
+        }
+        (Json::Object(gives), Json::Object(says)) => {
+            gives.len() == says.len()
+                && gives
+                    .iter()
+                    .all(|(name, a)| says.get(name).is_some_and(|b| alike(a, b)))
+        }
+        (Json::Number(a), Json::Number(b)) if a.is_f64() && b.is_i64() => false,
+        _ => number(gives) == number(says),
+    }
 }
 
 /// The name of what an evaluation lacks.

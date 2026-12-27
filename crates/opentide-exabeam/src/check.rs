@@ -1232,6 +1232,19 @@ pub fn re2_refusal(pattern: &str) -> Option<String> {
     }
 }
 
+/// How many groups a pattern captures, of one that [`re2_refusal`] refuses nothing of;
+/// 0 of the others.
+pub fn re2_groups(pattern: &str) -> usize {
+    let Ok(rewritten) = re2_rewrite(pattern) else {
+        return 0;
+    };
+    regex_syntax::ParserBuilder::new()
+        .nest_limit(4 * RE2_MAX_DEPTH)
+        .build()
+        .parse(&re2::negations_flipped(&rewritten))
+        .map_or(0, |of| of.properties().explicit_captures_len())
+}
+
 /// Why RE2 refuses a pattern, before the `regex` crate's parser reads it
 /// ([`re2_rewrite`]). The text is the reference checker's.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -3902,6 +3915,24 @@ mod unit {
                 findings.iter().all(|f| f.code != codes::EXABEAM_REGEX),
                 "{clean}: {findings:?}"
             );
+        }
+    }
+
+    #[test]
+    fn the_groups_of_a_pattern_are_those_that_capture() {
+        for (pattern, groups) in [
+            ("a", 0),
+            ("(?i)a", 0),
+            ("(a)", 1),
+            ("(?P<n>a)|(?<m>b)(?:c)", 2),
+            (r"\((a)", 1),
+            // A `(` in a class is a letter.
+            ("[](](a)", 1),
+            ("[[:alpha:](]", 0),
+            (r"\Q(\E(a)", 1),
+            ("(a", 0),
+        ] {
+            assert_eq!(re2_groups(pattern), groups, "{pattern}");
         }
     }
 
