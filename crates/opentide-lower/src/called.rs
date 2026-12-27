@@ -212,7 +212,7 @@ pub open spec fn holding(values: Seq<Value>, hold: spec_fn(Value) -> bool) -> in
 }
 
 /// The one element of a list of one, however deep, is itself.
-proof fn lemma_one_again(v: Value)
+pub proof fn lemma_one_again(v: Value)
     ensures
         one(one(v)) == one(v),
     decreases v,
@@ -790,7 +790,7 @@ proof fn lemma_with_options(
 }
 
 /// A call with an option has only the keys of terms.
-proof fn lemma_plain_option(
+pub proof fn lemma_plain_option(
     j: formal::Json,
     name: Seq<char>,
     args: formal::Json,
@@ -822,7 +822,7 @@ pub open spec fn comes_out(e: Env, f: means::Function, values: Seq<Value>, v: Va
 }
 
 /// Such a call is worth what its function gives.
-proof fn lemma_call_worth(
+pub proof fn lemma_call_worth(
     w: World,
     r: Term,
     f: means::Function,
