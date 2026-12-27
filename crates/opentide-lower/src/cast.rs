@@ -125,14 +125,7 @@ proof fn lemma_read(
 }
 
 /// Such a draft is that call.
-proof fn lemma_made(
-    bare: Term,
-    typed: Term,
-    r: Term,
-    args: Seq<Term>,
-    to: Kind,
-    unit: Option<i64>,
-)
+proof fn lemma_made(bare: Term, typed: Term, r: Term, args: Seq<Term>, to: Kind, unit: Option<i64>)
     requires
         bare.formal() == crate::made::call_json("cast"@, each(args)),
         put_in(bare.formal(), "to"@, to.formal(), typed.formal()),

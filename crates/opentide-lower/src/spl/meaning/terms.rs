@@ -160,7 +160,13 @@ pub(in crate::spl) open spec fn stands(sign: plain::Sign, of: Order) -> bool {
 /// are compared as numbers, and other values as texts (page of `search`,
 /// "comparison-operator"), "without the case of A to Z" (profile, "letter case"). A
 /// `*` is a character here (#5529).
-pub(in crate::spl) open spec fn ordered(on: On, name: Text, sign: plain::Sign, t: Text, in_quotes: bool) -> Truth {
+pub(in crate::spl) open spec fn ordered(
+    on: On,
+    name: Text,
+    sign: plain::Sign,
+    t: Text,
+    in_quotes: bool,
+) -> Truth {
     let v = field(on, name);
     if !there(v) {
         Truth::Unknown
@@ -228,7 +234,12 @@ pub open spec fn window_word(name: Text) -> bool {
 /// `field sign value` where the value is written. "`search`: a test of a field that
 /// is not there is false, written `=` or `!=`" (profile, "missing"), so `!=` wants
 /// the field, and is true "when none" of its values matches (profile, "lists").
-pub(in crate::spl) open spec fn compared(on: On, name: Text, sign: plain::Sign, value: Text) -> Truth {
+pub(in crate::spl) open spec fn compared(
+    on: On,
+    name: Text,
+    sign: plain::Sign,
+    value: Text,
+) -> Truth {
     let (t, in_quotes) = (spoken(value), quoted(value));
     match sign {
         plain::Sign::Eq => said(equals(on, name, t, in_quotes)),
@@ -415,12 +426,7 @@ pub open spec fn stands_from(s: Text, at: int, pattern: Text, term: bool) -> boo
 /// Whether a text has a word, a phrase or a term.
 pub open spec fn found(s: Text, pattern: Text, term: bool) -> bool {
     exists|at: int|
-        0 <= at <= s.len() && may_begin(s, at, term) && #[trigger] stands_from(
-            s,
-            at,
-            pattern,
-            term,
-        )
+        0 <= at <= s.len() && may_begin(s, at, term) && #[trigger] stands_from(s, at, pattern, term)
 }
 
 /// Whether the event's text has it. "When searching for strings and quoted strings
@@ -428,8 +434,7 @@ pub open spec fn found(s: Text, pattern: Text, term: bool) -> bool {
 pub open spec fn in_event(on: On, pattern: Text, case: Case, term: bool) -> bool {
     some_value(
         field(on, "_raw"@),
-        |x: Value|
-            text_of(x) matches Some(s) && found(fold(case, s), fold(case, pattern), term),
+        |x: Value| text_of(x) matches Some(s) && found(fold(case, s), fold(case, pattern), term),
     )
 }
 

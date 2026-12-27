@@ -58,7 +58,8 @@ pub open spec fn laid_out(on: On) -> bool {
             on.cols.known[name],
             read(on, column_of(name)),
         )
-    &&& forall|name: Text| !#[trigger] may_have(on.cols, name) ==> read(on, column_of(name)) is Missing
+    &&& forall|name: Text|
+        !#[trigger] may_have(on.cols, name) ==> read(on, column_of(name)) is Missing
     &&& on.cols.clock is Own ==> read(on, "$time"@) is Time
     &&& is_arrival(on.cols, "_indextime"@) ==> read(on, "$arrived"@) is Time || read(
         on,
