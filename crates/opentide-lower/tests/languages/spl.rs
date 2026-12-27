@@ -202,7 +202,7 @@ fn a_word_that_is_not_known_is_a_box() {
     }
     for query in [
         "index=a TERM(b)",
-        "index=a TERM(b%2Dc-*)",
+        "index=a TERM(b%2Dc-)",
         "index=a CASE(b\\.c)",
         "index=a \"f\"",
         "index=a x=\"f\"",
@@ -211,20 +211,30 @@ fn a_word_that_is_not_known_is_a_box() {
     }
 }
 
-/// Splunk may move a `search` further down into the one that reads the index, where a `TERM` is no
-/// phrase. Where the two differ, only Splunk can say.
+/// A `TERM` is a phrase under a `NOT` or an `OR`, and further down, where Splunk may also move it into
+/// the search that reads the index. Where term and phrase differ, only Splunk can say.
 #[test]
-fn a_term_further_down_is_a_box_where_it_is_no_phrase() {
+fn a_term_that_may_be_a_phrase_is_a_box_where_it_is_none() {
     let module = |query: &str| {
         let lowered = lower(query, &Context::default()).unwrap();
         lowered.module.write()
     };
-    let later = module("index=a | search TERM(b.c)");
-    for part in ["\"unsupported\"", "\"spl::term\"", "\"spl::word\""] {
-        assert!(later.contains(part), "{part}: {later}");
+    for query in [
+        "index=a | search TERM(b.c)",
+        "index=a NOT TERM(b.c)",
+        "index=a (d OR TERM(b.c))",
+        "index=a TERM(b.*)",
+        "index=a TERM(*.c)",
+    ] {
+        let loose = module(query);
+        for part in ["\"unsupported\"", "\"spl::term\"", "\"spl::word\""] {
+            assert!(loose.contains(part), "{query}: {part}: {loose}");
+        }
     }
     for query in [
         "index=a TERM(b.c)",
+        "index=a TERM(*b.c*)",
+        "index=a (d OR e) NOT f TERM(b.c)",
         "index=a | search TERM(b)",
         "index=a | search CASE(b.c)",
         "index=a | search x=1 [ search index=c TERM(b.c) | table y ]",

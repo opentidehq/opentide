@@ -137,7 +137,7 @@ fn whole<'q>(
         element: None,
         noted: Vec::new(),
         negated: false,
-        later: false,
+        loose: false,
     };
     let table = lowering.pipeline(&pipeline);
     lowering.session.finish_boxing(table.plan)
@@ -157,8 +157,9 @@ pub struct Lowering<'q> {
     noted: Vec<&'static str>,
     /// Whether an odd number of `NOT` stand around the terms being read.
     negated: bool,
-    /// Whether the terms being read are of a stage after the first.
-    later: bool,
+    /// Whether a `TERM` read here may find what the phrase does: one of a stage after the
+    /// first, or under a `NOT` or an `OR`.
+    loose: bool,
 }
 
 verus! {
@@ -200,7 +201,7 @@ impl Lowering<'_> {
     // unproved(pending #5244)
     fn pipeline(&mut self, of: &Pipeline) -> Table {
         let negated = std::mem::take(&mut self.negated);
-        let later = std::mem::take(&mut self.later);
+        let loose = std::mem::take(&mut self.loose);
         let mut table = Table::nothing();
         for (i, stage) in of.stages.iter().enumerate() {
             let made = self.stage(stage, table, i == 0);
@@ -213,7 +214,7 @@ impl Lowering<'_> {
             table.plan = self.session.eased(table.plan);
         }
         self.negated = negated;
-        self.later = later;
+        self.loose = loose;
         table
     }
 

@@ -1028,3 +1028,15 @@ index=main CASE(a\sb)
 ## search: an order takes a pattern as a text
 index=main n<a\\b*
 {"alert":null,"context":["zone::UTC"],"language":"spl","mir":"1.0","plans":{"main":{"at":[0,18],"input":{"name":"events","node":"source"},"node":"filter","where":{"all":[{"as":"string","at":[0,10],"case":"ascii","missing":false,"op":"eq","test":{"field":"index"},"values":[{"const":"main"}],"written":"="},{"as":"string","at":[11,18],"case":"ascii","elements":"single","missing":false,"op":"lt","test":{"field":"n"},"values":[{"const":"a\\b*"}]}],"at":[0,18]}}},"profile":"spl/1"}
+
+## words: a wildcard before a word does not reach into %20
+index=main *20
+{"alert":null,"context":["zone::UTC"],"language":"spl","mir":"1.0","plans":{"main":{"at":[0,14],"input":{"name":"events","node":"source"},"node":"filter","where":{"all":[{"as":"string","at":[0,10],"case":"ascii","missing":false,"op":"eq","test":{"field":"index"},"values":[{"const":"main"}],"written":"="},{"as":"string","at":[11,14],"case":"ascii","missing":false,"op":"word","part":"suffix","test":{"field":"_raw"},"tokenizer":"spl::word","values":[{"const":"20"}]}],"at":[0,14]}}},"profile":"spl/1","tokenizers":{"spl::word":"[0-9A-Za-z^`~]+"}}
+
+## words: a wildcard before a word does not reach into %2B
+index=main *b
+{"alert":null,"context":["zone::UTC"],"language":"spl","mir":"1.0","plans":{"main":{"at":[0,13],"input":{"name":"events","node":"source"},"node":"filter","where":{"all":[{"as":"string","at":[0,10],"case":"ascii","missing":false,"op":"eq","test":{"field":"index"},"values":[{"const":"main"}],"written":"="},{"as":"string","at":[11,13],"case":"ascii","missing":false,"op":"word","part":"suffix","test":{"field":"_raw"},"tokenizer":"spl::word","values":[{"const":"b"}]}],"at":[0,13]}}},"profile":"spl/1","tokenizers":{"spl::word":"[0-9A-Za-z^`~]+"}}
+
+## words: a tilde and a caret are part of a word
+index=main a~b^c
+{"alert":null,"context":["zone::UTC"],"language":"spl","mir":"1.0","plans":{"main":{"at":[0,16],"input":{"name":"events","node":"source"},"node":"filter","where":{"all":[{"as":"string","at":[0,10],"case":"ascii","missing":false,"op":"eq","test":{"field":"index"},"values":[{"const":"main"}],"written":"="},{"as":"string","at":[11,16],"case":"ascii","missing":false,"op":"word","part":"whole","test":{"field":"_raw"},"tokenizer":"spl::indexed","values":[{"const":"a~b^c"}]}],"at":[0,16]}}},"profile":"spl/1","tokenizers":{"spl::indexed":"(?i:%2520|%2526|%20|%21|%26|%28|%29|%2b|%2c|%3a|%3b|%3d|%5b|%5d|%7c|%0a)|[0-9A-Za-z^`~]+"}}

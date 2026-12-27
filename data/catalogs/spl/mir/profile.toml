@@ -90,7 +90,7 @@ The event is cut by the major breakers of segmenters.conf (white space, brackets
 `| ! ; , * & ? +`, `--`, codes as `%20` and `%3D`, control characters and all beyond ASCII) and those words again by \\
 the minor ones (`/ : = @ . - $ # % \\\\ _`). A code is one breaker: `b` is a word of `a%20b`, and `20b` is none. A word, \\
 or a phrase with a breaker in it, is found where no letter or digit goes on at its ends, in any case, so `cmd.exe` is \\
-not in `%20cmd.exe`. `TERM(x)` goes by the major breakers alone, and is a phrase in a later `search`. A backslash is \\
+not in `%20cmd.exe`. `TERM(x)` goes by the major breakers alone, and is a phrase under `NOT` or `OR` and in a later `search`. A backslash is \\
 dropped, and takes the character after it. \\
 `""`, `TERM()` and `CASE()` ask nothing: every event has them."""
 status = "measured"

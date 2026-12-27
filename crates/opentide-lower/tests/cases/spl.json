@@ -5477,5 +5477,43 @@
       {"fields": {"index": "main", "n": "a\\b!x"}}
     ],
     "ids": ["a", "c"]
+  },
+  {
+    "name": "words: a wildcard before a word does not reach into %20",
+    "query": "index=main *20",
+    "covers": ["command::search"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "events": [
+      {"fields": {"index": "main", "_raw": "q %20b.c"}},
+      {"fields": {"index": "main", "_raw": "q x20 y"}},
+      {"fields": {"index": "main", "_raw": "q sha256=ab%20cd%7Cef"}}
+    ],
+    "ids": ["b"]
+  },
+  {
+    "name": "words: a wildcard before a word does not reach into %2B",
+    "query": "index=main *b",
+    "covers": ["command::search"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "events": [
+      {"fields": {"index": "main", "_raw": "q x%2Bfoo"}},
+      {"fields": {"index": "main", "_raw": "q xb y"}}
+    ],
+    "ids": ["b"]
+  },
+  {
+    "name": "words: a tilde and a caret are part of a word",
+    "query": "index=main a~b^c",
+    "covers": ["command::search"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "events": [
+      {"fields": {"index": "main", "_raw": "q x%20a~b^c"}},
+      {"fields": {"index": "main", "_raw": "q a~b c"}},
+      {"fields": {"index": "main", "_raw": "q xa~b^c"}}
+    ],
+    "ids": ["a"]
   }
 ]

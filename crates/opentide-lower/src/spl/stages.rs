@@ -198,7 +198,7 @@ impl Lowering<'_> {
         let Some(search) = search else {
             return table.with(|plan| plan.filter(Predicate::literal(Truth::True)));
         };
-        self.later = !first;
+        self.loose = !first;
         let test = search.terms.as_ref().map(|t| self.search_test(t, &table));
         let test = test.unwrap_or_else(|| Predicate::literal(Truth::True));
         let plan = self.window(table.plan, &search.times).filter(test);

@@ -250,11 +250,16 @@ impl Lowering<'_> {
                 Predicate::all(all.iter().map(|c| self.search_test(c, table)).collect())
             }
             Asks::Any(any) => {
-                Predicate::some_of(any.iter().map(|c| self.search_test(c, table)).collect())
+                let loose = std::mem::replace(&mut self.loose, true);
+                let any = any.iter().map(|c| self.search_test(c, table)).collect();
+                self.loose = loose;
+                Predicate::some_of(any)
             }
             Asks::Not(one) => {
                 self.negated = !self.negated;
+                let loose = std::mem::replace(&mut self.loose, true);
                 let one = self.search_test(one, table);
+                self.loose = loose;
                 self.negated = !self.negated;
                 Predicate::not(Predicate::settle(one))
             }
@@ -293,14 +298,16 @@ impl Lowering<'_> {
                     return self.words(&inside, table, false, Case::Ascii);
                 }
                 let term = self.words(&inside, table, true, Case::Ascii);
-                if !self.later {
+                // With a `*` it finds one or the other, by how the events were indexed (measured).
+                let (start, end) = (inside.starts_with('*'), inside.ends_with('*'));
+                if start && end || !(self.loose || start || end) {
                     return term;
                 }
-                // Further down it finds what the phrase does (measured), unless Splunk moves it
-                // into the search that reads the index.
+                // Under a `NOT` or an `OR` it finds what the phrase does (measured), and further
+                // down too, unless Splunk moves it into the search that reads the index.
                 let phrase = self.words(&inside, table, false, Case::Ascii);
-                let moved = self.unread(&of.text, at);
-                Predicate::some_of(vec![term, Predicate::all(vec![phrase, moved])])
+                let only_splunk = self.unread(&of.text, at);
+                Predicate::some_of(vec![term, Predicate::all(vec![phrase, only_splunk])])
             }
             _ => self.unread(&of.text, at),
         }
@@ -365,7 +372,8 @@ impl Lowering<'_> {
         };
         let cut = if large {
             Cut::Term
-        } else if inner.chars().all(in_word) {
+        } else if !start && inner.chars().all(in_word) {
+            // With a `*` before it, a word would be found at the end of a code.
             Cut::Indexed
         } else {
             Cut::Written
