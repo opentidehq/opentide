@@ -237,6 +237,7 @@ pub open spec fn is_network(t: Text) -> bool {
 
 /// Whether one value of a field is the value of the search, which is no `*` alone.
 pub open spec fn one_is(x: Value, t: Text, in_quotes: bool) -> bool {
+    // not measured: `u=""`.
     if is_network(t) {
         // Page of `search`, "CIDR matching": `ip="10.10.10.0/24"`, also in quotes.
         in_network(as_splunk_has(x), Value::Str(t)) is True
@@ -332,6 +333,7 @@ pub(in crate::spl) open spec fn ordered(
     in_quotes: bool,
 ) -> Truth {
     let v = field(on, name);
+    // not measured: `n<"5"`, `u<5` on an empty value, and the letter case of an order.
     if !there(v) {
         Truth::Unknown
     } else if listed(one(v)).len() != 1 {
@@ -965,6 +967,7 @@ pub open spec fn snapped(zone: Text, at: int, to: Text) -> Option<int> {
         Some(on_the_clock(zone, day - back, 0, 0))
     } else {
         match unit(to) {
+            // not measured: `@h` and `@m` where the zone is a half hour off.
             Some(Unit::Fixed(size)) => Some(at - at % size),
             Some(Unit::Days(_)) => Some(on_the_clock(zone, day, 0, 0)),
             Some(Unit::Months(size)) => {
@@ -1109,6 +1112,7 @@ pub open spec fn piece(s: Text, mark: Option<char>) -> Option<(int, Text)> {
 
 /// An exact time, `%m/%d/%Y:%H:%M:%S`, on the user's clocks (page "Time modifiers").
 pub open spec fn exact(zone: Text, s: Text) -> Option<int> {
+    // not measured: a year of two digits.
     match piece(s, Some('/')) {
         Some((month, s)) => match piece(s, Some('/')) {
             Some((day, s)) => match piece(s, Some(':')) {
@@ -1144,6 +1148,13 @@ pub open spec fn exact(zone: Text, s: Text) -> Option<int> {
     }
 }
 
+/// An instant cut back to its second. "If you do not specify a snap to time unit, the
+/// search uses seconds as the snap to time unit" (page "Specify time modifiers in your
+/// search").
+pub open spec fn to_second(at: int) -> int {
+    at - at % nanos()
+}
+
 /// The instant, in nanoseconds, that the value of a word of the window stands for;
 /// none for one that is not read here, as `1h`, which Splunk refuses (#5530).
 /// "`now()` is the time the search started" (profile, "time").
@@ -1153,9 +1164,14 @@ pub open spec fn moment(on: On, s: Text) -> Option<int> {
     } else if epoch(s) is Some {
         epoch(s)
     } else if seconds_off(s) is Some {
-        Some(on.now + seconds_off(s)->0 * nanos())
+        // not measured: an offset without a snap, which the page cuts to its second.
+        Some(to_second(on.now + seconds_off(s)->0 * nanos()))
     } else if s.len() > 0 && (s[0] == '+' || s[0] == '-' || s[0] == '@') {
-        relative(zone_of(on), s, on.now, false)
+        // A snap is to a whole second or more, so this changes only a time without one.
+        match relative(zone_of(on), s, on.now, false) {
+            Some(at) => Some(to_second(at)),
+            None => None,
+        }
     } else {
         exact(zone_of(on), s)
     }
