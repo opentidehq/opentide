@@ -1155,6 +1155,7 @@ impl Lower<'_, '_> {
     #[verus_spec(r =>
         requires
             terms(sides@) == meaning::sides(term@, term@.len()),
+            sides.len() > 0,
         ensures
             forall|q: Asked, w: World, s: Scope| #[trigger] self.fits(q, w, s) ==> true_when(w, r, s, meaning::has_both(q, of, term@)),
     )]
@@ -1194,7 +1195,8 @@ impl Lower<'_, '_> {
         let apart = self.all(tests, at);
         // `&&` is AND, or asks that one text has both.
         let together = if scan::wild(term) {
-            self.pattern(for_wildcards(of), term, at)
+            let case = case_of(&scan::text(term));
+            self.in_any_order(for_wildcards(of), sides, case, at)
         } else {
             self.in_one_value(of, sides, at)
         };

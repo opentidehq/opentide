@@ -196,7 +196,13 @@ pub fn twice(of: &[Letter], c: char) -> bool {
         r == meaning::crossed(of@, negated),
 )]
 pub fn crossed(of: &[Letter], negated: bool) -> bool {
-    twice(of, '&') && (twice(of, '*') || has(of, '?') || negated || denied(of) || touched(of))
+    twice(of, '&')
+        && (twice(of, '*')
+            || has(of, '?')
+            || negated
+            || denied(of)
+            || touched(of)
+            || (has(of, '*') && !each_one_word(&sides(of))))
 }
 
 /// Whether a `&&` stands behind a `!`.

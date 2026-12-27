@@ -188,11 +188,18 @@ pub open spec fn twice(of: Seq<Letter>, c: char) -> bool {
 }
 
 /// Whether a term has `&&` together with something that no page combines with it:
-/// `**` or `?`, a `-`, a `+` or an escaped space that touches it, or a negation in
-/// front of it, which may be of the first side or of both. `negated` says whether
-/// the term stands behind one.
+/// `**` or `?`, or `*` where a side is more than one word; a `-` or a `+` behind it,
+/// or an escaped space on either side; or a negation in front of it, which may be of
+/// the first side or of both. `negated` says whether the term stands behind one.
 pub open spec fn crossed(of: Seq<Letter>, negated: bool) -> bool {
-    twice(of, '&') && (twice(of, '*') || has(of, '?') || negated || denied(of) || touched(of))
+    twice(of, '&') && (twice(of, '*') || has(of, '?') || negated || denied(of) || touched(of) || (
+    has(of, '*') && !each_side_a_word(of)))
+}
+
+/// Whether each side of `&&` is one word, which may have a wildcard.
+pub open spec fn each_side_a_word(of: Seq<Letter>) -> bool {
+    let sides = sides(of, of.len());
+    forall|k: int| 0 <= k < sides.len() ==> one_word(#[trigger] sides[k])
 }
 
 /// Whether a `&&` stands behind a `!`.
@@ -930,7 +937,8 @@ pub open spec fn has_both(q: Asked, of: Searched, term: Seq<Letter>) -> bool {
         forall|k: int|
             0 <= k < sides.len() ==> has_one(q, of, #[trigger] sides[k], quoted(sides[k]))
     } else if wild(term) {
-        has_pattern(q, for_wildcards(of), term)
+        // Each side is one word here: what is not is a box.
+        in_any_order(q, for_wildcards(of), sides, text_case(q, text_of(term)))
     } else {
         in_one_value(q, of, sides)
     }

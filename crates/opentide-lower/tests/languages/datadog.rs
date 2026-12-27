@@ -150,6 +150,11 @@ fn a_long_list_is_linear() {
         let of: Vec<String> = (0..parts).map(|n| n.to_string()).collect();
         format!("@a:(-x OR {})", of.join(" OR "))
     };
+    // A glued term: its sides, its words, and sides that a value searches.
+    let glued = |of: &str, by: &str, parts: usize| {
+        let all: Vec<String> = (0..parts).map(|n| format!("w{n}")).collect();
+        format!("{of}{}", all.join(by))
+    };
     let takes = |query: String| {
         (0..3)
             .map(|_| {
@@ -160,7 +165,13 @@ fn a_long_list_is_linear() {
             .min()
             .unwrap()
     };
-    for (short, long) in [(clauses(300), clauses(3000)), (values(300), values(3000))] {
+    for (short, long) in [
+        (clauses(300), clauses(3000)),
+        (values(300), values(3000)),
+        (glued("", "&&", 300), glued("", "&&", 3000)),
+        (glued("", "-", 300), glued("", "-", 3000)),
+        (glued("*:", "&&", 300), glued("*:", "&&", 3000)),
+    ] {
         let (short, long) = (takes(short), takes(long));
         assert!(long < short * 40, "300: {short:?}, 3000: {long:?}");
     }
@@ -277,7 +288,8 @@ fn a_field_that_no_page_describes_is_a_box() {
     }
 }
 
-/// No page says what `&&` finds beside `**` or `?`, behind a negation, or beside a
+/// No page says what `&&` finds beside `**` or `?`, beside `*` and a side of more
+/// than one word, behind a negation, or beside a
 /// sign or an escaped space. So such a term is a box in free text, and under `*:`
 /// and `message:` where the `&&` is written outside quotes: a value's signs are
 /// read before its quotes are settled.
@@ -299,7 +311,11 @@ fn both_words_beside_what_no_page_combines_with_them_is_a_box() {
         ("a&&+b", "&&"),
         (r"a\ &&b", "&&"),
         (r"a&&\ b", "&&"),
+        (r"a*&&b\ c", "&&"),
+        ("a*&&b-c", "&&"),
+        ("-(a&&b)", "&&"),
         ("*:a&&-b", "value"),
+        ("*:a*&&b-c", "value"),
         ("*:(x -a&&b)", "value"),
         ("message:(x -a&&b)", "value"),
     ] {
@@ -318,6 +334,10 @@ fn both_words_beside_what_no_page_combines_with_them_is_a_box() {
         "a&&b",
         "a&&!b",
         "a&&b!c",
+        "a-&&b",
+        "a*&&b&&c*",
+        "a&&*",
+        "-(a&&b OR c)",
         "-*:a&&b",
         "-@x:a&&b",
         "@x:(y -a&&b)",

@@ -405,7 +405,7 @@ source = 'crates/testdata/oracles/datadog/expected.tsv'
 [[row]]
 of = 'operator'
 names = ['&&']
-code = '`all` when it stands alone; glued between free words, both words: whether each side is a search by itself, or both are in one attribute, is open. So is whether it does the same in a value of `*:` or `message:`, or separates words there. A box where words are searched (under `*:` and `message:`, only where the `&&` is written outside quotes) and the term has `**` or `?`, a negation before it (`-a&&b`, `a!b&&c`), or a `-`, a `+` or an escaped space that touches it: no page says what those find.'
+code = '`all` when it stands alone; glued between free words, both words: whether each side is a search by itself, or both are in one attribute, is open. So is whether it does the same in a value of `*:` or `message:`, or separates words there. A box where words are searched (under `*:` and `message:`, only where the `&&` is written outside quotes) and the term has `**` or `?`, or `*` where a side is more than one word, a negation before it (`-a&&b`, `a!b&&c`), a `-` or a `+` right behind it, or an escaped space on either side: no page says what those find.'
 status = 'measured'
 source = 'crates/testdata/oracles/datadog/expected.tsv'
 
