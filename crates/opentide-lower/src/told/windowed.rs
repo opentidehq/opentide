@@ -167,7 +167,7 @@ broadcast proof fn lemma_each_row_single<T>(n: nat, f: spec_fn(int) -> Fate<Seq<
 }
 
 /// A filter that everything passes changes nothing.
-broadcast proof fn lemma_filter_all<T>(of: Seq<T>, p: spec_fn(T) -> bool)
+pub(super) broadcast proof fn lemma_filter_all<T>(of: Seq<T>, p: spec_fn(T) -> bool)
     requires
         forall|x: T| #[trigger] p(x),
     ensures
@@ -679,7 +679,7 @@ pub open spec fn whole_keys(missing: MissingKey, values: Seq<Value>) -> Seq<RowK
 }
 
 /// Read whole, the values of a row are taken one way.
-proof fn lemma_whole_ways(list: ListKey, values: Seq<Value>)
+pub proof fn lemma_whole_ways(list: ListKey, values: Seq<Value>)
     requires
         list is Whole,
     ensures
@@ -694,7 +694,7 @@ proof fn lemma_whole_ways(list: ListKey, values: Seq<Value>)
 }
 
 /// One key is all the different ones.
-proof fn lemma_one_key(row: Seq<Value>)
+pub proof fn lemma_one_key(row: Seq<Value>)
     ensures
         different_keys(seq![row]) == seq![row],
 {
@@ -704,7 +704,7 @@ proof fn lemma_one_key(row: Seq<Value>)
 }
 
 /// Of one key, a `drop` leaves it where no value is missing.
-proof fn lemma_one_present(row: Seq<Value>, stays: spec_fn(Seq<Value>) -> bool)
+pub proof fn lemma_one_present(row: Seq<Value>, stays: spec_fn(Seq<Value>) -> bool)
     ensures
         seq![row].filter(stays) == if stays(row) {
             seq![row]

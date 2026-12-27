@@ -294,7 +294,7 @@ opentide-connectors = 1
 opentide-cql = 34
 opentide-esql = 55
 opentide-falco = 20
-opentide-kql = 12
+opentide-kql = 13
 opentide-lower = 95
 opentide-spl = 2
 

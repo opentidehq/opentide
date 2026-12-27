@@ -203,7 +203,7 @@ impl Lowering<'_, '_> {
         ctx: Ctx,
         at: ByteSpan,
     ) -> Option<Predicate> {
-        if !self.search {
+        if !self.search || ctx == Ctx::Grouped {
             return None;
         }
         let Kind::Word(name) = &left.is else {
@@ -224,12 +224,8 @@ impl Lowering<'_, '_> {
         for field in fields {
             let raw: Vec<Raw> = field.split('.').map(|n| Raw::Name(n.to_owned())).collect();
             let path = fields::walk(fields::Root::Event, &raw);
-            let column = if path
-                .steps
-                .iter()
-                .any(|s| matches!(s, fields::Step::Field { repeated: true, .. }))
-            {
-                let made = self.inputs[input].quantified(self.profile, &path, place);
+            let column = if path.repeats() {
+                let made = self.levels(input, &path, place, ctx)?;
                 let mut body = Predicate::test(
                     made.leaf,
                     Op::Eq(self.case_of(nocase, Some(&value))),
