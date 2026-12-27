@@ -911,6 +911,277 @@ proof fn lemma_split_prepared(
     }
 }
 
+/// The picks that a part of a hit is read with.
+spec fn picks_of(keys: Seq<&Word>, fields: Seq<&Word>, len: nat, part: Hit) -> Seq<int> {
+    Seq::new(
+        len,
+        |k: int|
+            if k < keys.len() {
+                (part.key)(keys[k].text@)
+            } else {
+                (part.counted)(fields[k - keys.len()].text@)
+            },
+    )
+}
+
+/// Picks that fit are a place of the elements of each key.
+proof fn lemma_picked_keys(
+    e: Env,
+    rules: correlated::Rules,
+    of: Correlation,
+    keys: Seq<&Word>,
+    fields: Seq<&Word>,
+    n: int,
+    t: Tuple,
+    pick: Seq<int>,
+)
+    requires
+        of.kind is Some,
+        are_once(keys, of.group_by@),
+        are_once(fields, fields_of(of)),
+        in_order(t.row),
+        pick.len() == parts_of(keys, fields, counts_values(of)).len(),
+        fits(
+            parts_of(keys, fields, counts_values(of)),
+            set_row(e, rules, of, keys, fields, n, t.row),
+            pick,
+        ),
+    ensures
+        forall|i: int|
+            0 <= i < of.group_by@.len() ==> is_place(
+                elements(
+                    e,
+                    under(rules, of, #[trigger] of.group_by@[i], hit_of(rules, of, n, t)),
+                ),
+                key_pick(keys, pick)(of.group_by@[i].text@),
+            ),
+{
+    let whole = hit_of(rules, of, n, t);
+    lemma_fits(e, rules, of, keys, fields, n, t, pick);
+    lemma_key_pick(keys, of.group_by@, pick);
+    assert forall|i: int| 0 <= i < of.group_by@.len() implies is_place(
+        elements(e, under(rules, of, #[trigger] of.group_by@[i], whole)),
+        key_pick(keys, pick)(of.group_by@[i].text@),
+    ) by {
+        let j = lemma_kept_word(keys, of.group_by@, i);
+        let name = name_at(keys, fields, j);
+        assert(under(rules, of, of.group_by@[i], whole) == under(rules, of, name, whole));
+        assert(is_place(elements(e, under(rules, of, name, whole)), pick[j]));
+        assert(key_pick(keys, pick)(keys[j].text@) == pick[j]);
+    }
+}
+
+/// And of each counted value.
+proof fn lemma_picked_values(
+    e: Env,
+    rules: correlated::Rules,
+    of: Correlation,
+    keys: Seq<&Word>,
+    fields: Seq<&Word>,
+    n: int,
+    t: Tuple,
+    pick: Seq<int>,
+)
+    requires
+        of.kind is Some,
+        are_once(keys, of.group_by@),
+        are_once(fields, fields_of(of)),
+        in_order(t.row),
+        pick.len() == parts_of(keys, fields, counts_values(of)).len(),
+        fits(
+            parts_of(keys, fields, counts_values(of)),
+            set_row(e, rules, of, keys, fields, n, t.row),
+            pick,
+        ),
+        counts_values(of),
+    ensures
+        forall|i: int|
+            0 <= i < fields_of(of).len() ==> is_place(
+                elements(
+                    e,
+                    under(rules, of, #[trigger] fields_of(of)[i], hit_of(rules, of, n, t)),
+                ),
+                value_pick(keys, fields, true, pick)(fields_of(of)[i].text@),
+            ),
+{
+    let whole = hit_of(rules, of, n, t);
+    lemma_fits(e, rules, of, keys, fields, n, t, pick);
+    lemma_value_pick(keys, fields, fields_of(of), pick);
+    assert forall|i: int| 0 <= i < fields_of(of).len() implies is_place(
+        elements(e, under(rules, of, #[trigger] fields_of(of)[i], whole)),
+        value_pick(keys, fields, true, pick)(fields_of(of)[i].text@),
+    ) by {
+        let j = lemma_kept_word(fields, fields_of(of), i);
+        let k = keys.len() + j;
+        let name = name_at(keys, fields, k);
+        assert(name == *fields[j]);
+        assert(under(rules, of, fields_of(of)[i], whole) == under(rules, of, name, whole));
+        assert(is_place(elements(e, under(rules, of, name, whole)), pick[k]));
+        assert(value_pick(keys, fields, true, pick)(fields[j].text@) == pick[keys.len() + j]);
+    }
+}
+
+/// A hit that is read with picks that fit is a part of its hit.
+proof fn lemma_picked_part(
+    e: Env,
+    rules: correlated::Rules,
+    of: Correlation,
+    keys: Seq<&Word>,
+    fields: Seq<&Word>,
+    n: int,
+    t: Tuple,
+    pick: Seq<int>,
+)
+    requires
+        of.kind is Some,
+        are_once(keys, of.group_by@),
+        are_once(fields, fields_of(of)),
+        in_order(t.row),
+        pick.len() == parts_of(keys, fields, counts_values(of)).len(),
+        fits(
+            parts_of(keys, fields, counts_values(of)),
+            set_row(e, rules, of, keys, fields, n, t.row),
+            pick,
+        ),
+    ensures
+        is_part(
+            e,
+            rules,
+            of,
+            hit_of(rules, of, n, t),
+            picked_hit(rules, of, keys, fields, n, t, pick),
+        ),
+{
+    lemma_picked_keys(e, rules, of, keys, fields, n, t, pick);
+    if counts_values(of) {
+        lemma_picked_values(e, rules, of, keys, fields, n, t, pick);
+    }
+}
+
+/// The picks of a part of a hit fit the row, and the hit read with them has the same elements.
+proof fn lemma_part_picks(
+    e: Env,
+    rules: correlated::Rules,
+    of: Correlation,
+    keys: Seq<&Word>,
+    fields: Seq<&Word>,
+    n: int,
+    t: Tuple,
+    part: Hit,
+)
+    requires
+        of.kind is Some,
+        are_once(keys, of.group_by@),
+        are_once(fields, fields_of(of)),
+        in_order(t.row),
+        is_part(e, rules, of, hit_of(rules, of, n, t), part),
+    ensures
+        ({
+            let parts = parts_of(keys, fields, counts_values(of));
+            let pick = picks_of(keys, fields, parts.len(), part);
+            &&& fits(parts, set_row(e, rules, of, keys, fields, n, t.row), pick)
+            &&& same_part(of, picked_hit(rules, of, keys, fields, n, t, pick), part)
+        }),
+{
+    let parts = parts_of(keys, fields, counts_values(of));
+    let pick = picks_of(keys, fields, parts.len(), part);
+    let whole = hit_of(rules, of, n, t);
+    let picked = picked_hit(rules, of, keys, fields, n, t, pick);
+    assert forall|k: int| 0 <= k < pick.len() implies is_place(
+        elements(e, under(rules, of, #[trigger] name_at(keys, fields, k), whole)),
+        pick[k],
+    ) by {
+        let name = name_at(keys, fields, k);
+        if k < keys.len() {
+            assert(of.group_by@.contains(*keys[k]));
+            let i = choose|i: int| 0 <= i < of.group_by@.len() && of.group_by@[i] == *keys[k];
+            assert(is_place(
+                elements(e, under(rules, of, of.group_by@[i], whole)),
+                (part.key)(of.group_by@[i].text@),
+            ));
+        } else {
+            assert(counts_values(of));
+            assert(fields_of(of).contains(*fields[k - keys.len()]));
+            let i = choose|i: int|
+                0 <= i < fields_of(of).len() && fields_of(of)[i] == *fields[k - keys.len()];
+            assert(is_place(
+                elements(e, under(rules, of, fields_of(of)[i], whole)),
+                (part.counted)(fields_of(of)[i].text@),
+            ));
+        }
+    }
+    lemma_fits(e, rules, of, keys, fields, n, t, pick);
+    lemma_key_pick(keys, of.group_by@, pick);
+    assert forall|i: int| 0 <= i < of.group_by@.len() implies (picked.key)(
+        (#[trigger] of.group_by@[i]).text@,
+    ) == (part.key)(of.group_by@[i].text@) by {
+        let j = lemma_kept_word(keys, of.group_by@, i);
+        assert(key_pick(keys, pick)(keys[j].text@) == pick[j]);
+    }
+    if counts_values(of) {
+        lemma_value_pick(keys, fields, fields_of(of), pick);
+        assert forall|i: int| 0 <= i < fields_of(of).len() implies (picked.counted)(
+            (#[trigger] fields_of(of)[i]).text@,
+        ) == (part.counted)(fields_of(of)[i].text@) by {
+            let j = lemma_kept_word(fields, fields_of(of), i);
+            assert(value_pick(keys, fields, true, pick)(fields[j].text@) == pick[keys.len() + j]);
+        }
+    }
+}
+
+/// Two hits with the same elements have been read with the same picks.
+proof fn lemma_same_picks(
+    rules: correlated::Rules,
+    of: Correlation,
+    keys: Seq<&Word>,
+    fields: Seq<&Word>,
+    n: int,
+    one_row: Tuple,
+    other_row: Tuple,
+    a: Seq<int>,
+    b: Seq<int>,
+)
+    requires
+        are_once(keys, of.group_by@),
+        are_once(fields, fields_of(of)),
+        a.len() == parts_of(keys, fields, counts_values(of)).len(),
+        b.len() == a.len(),
+        same_part(
+            of,
+            picked_hit(rules, of, keys, fields, n, one_row, a),
+            picked_hit(rules, of, keys, fields, n, other_row, b),
+        ),
+    ensures
+        a == b,
+{
+    let x = picked_hit(rules, of, keys, fields, n, one_row, a);
+    let y = picked_hit(rules, of, keys, fields, n, other_row, b);
+    lemma_key_pick(keys, of.group_by@, a);
+    lemma_key_pick(keys, of.group_by@, b);
+    if counts_values(of) {
+        lemma_value_pick(keys, fields, fields_of(of), a);
+        lemma_value_pick(keys, fields, fields_of(of), b);
+    }
+    assert forall|k: int| 0 <= k < a.len() implies a[k] == b[k] by {
+        if k < keys.len() {
+            assert(of.group_by@.contains(*keys[k]));
+            let i = choose|i: int| 0 <= i < of.group_by@.len() && of.group_by@[i] == *keys[k];
+            assert((x.key)(of.group_by@[i].text@) == (y.key)(of.group_by@[i].text@));
+            assert(key_pick(keys, a)(keys[k].text@) == a[k]);
+            assert(key_pick(keys, b)(keys[k].text@) == b[k]);
+        } else {
+            let j = k - keys.len();
+            assert(counts_values(of));
+            assert(fields_of(of).contains(*fields[j]));
+            let i = choose|i: int| 0 <= i < fields_of(of).len() && fields_of(of)[i] == *fields[j];
+            assert((x.counted)(fields_of(of)[i].text@) == (y.counted)(fields_of(of)[i].text@));
+            assert(value_pick(keys, fields, true, a)(fields[j].text@) == a[keys.len() + j]);
+            assert(value_pick(keys, fields, true, b)(fields[j].text@) == b[keys.len() + j]);
+        }
+    }
+    assert(a =~= b);
+}
+
 /// The rows of a rule with the columns set and then split are those of its hits, cut.
 #[verifier::spinoff_prover]
 proof fn lemma_prepares(
@@ -941,7 +1212,99 @@ proof fn lemma_prepares(
     ensures
         prepares(e, rules, of, n, rows, out),
 {
-    admit();
+    let parts = parts_of(keys, fields, counts_values(of));
+    let set = |t: Tuple| Tuple { row: set_row(e, rules, of, keys, fields, n, t.row), ..t };
+    let below = rows.map_values(set);
+    assert(is_split(parts, below, out, split));
+    let cut = Cut {
+        parts: Seq::new(
+            out.len(),
+            |j: int| picked_hit(rules, of, keys, fields, n, rows[split.from[j]], split.at[j]),
+        ),
+        from: split.from,
+    };
+    assert forall|j: int| 0 <= j < out.len() implies {
+        let i = #[trigger] split.from[j];
+        &&& 0 <= i < rows.len()
+        &&& split.at[j].len() == parts.len()
+        &&& fits(parts, set_row(e, rules, of, keys, fields, n, rows[i].row), split.at[j])
+        &&& out[j].behind == rows[i].behind
+        &&& out[j].row == split_row(
+            parts,
+            set_row(e, rules, of, keys, fields, n, rows[i].row),
+            split.at[j],
+        )
+    } by {
+        let i = split.from[j];
+        assert(out[j] == Tuple { row: split_row(parts, below[i].row, split.at[j]), ..below[i] });
+        assert(below[i] == set(rows[i]));
+    }
+    assert(prepares_as(e, rules, of, rows, out, cut)) by {
+        assert forall|j: int| 0 <= j < out.len() implies {
+            &&& (#[trigger] out[j]).behind == rows[cut.from[j]].behind
+            &&& same_fields(rows[cut.from[j]].row, out[j].row)
+            &&& prepared(e, rules, of, cut.parts[j], out[j].row)
+        } by {
+            let i = split.from[j];
+            assert(happened(rules, of, n, rows[i]));
+            lemma_split_prepared(e, rules, of, keys, fields, n, rows[i], split.at[j]);
+        }
+    }
+    let hits = hits_of(rules, of, n, rows);
+    assert forall|j: int| 0 <= j < cut.parts.len() implies 0 <= cut.from[j] < hits.len() && is_part(
+        e,
+        rules,
+        of,
+        hits[cut.from[j]],
+        #[trigger] cut.parts[j],
+    ) by {
+        let i = split.from[j];
+        assert(happened(rules, of, n, rows[i]));
+        assert(hits[i] == hit_of(rules, of, n, rows[i]));
+        lemma_picked_part(e, rules, of, keys, fields, n, rows[i], split.at[j]);
+    }
+    assert forall|i: int, part: Hit|
+        0 <= i < hits.len() && #[trigger] is_part(e, rules, of, hits[i], part) implies has_part(
+        of,
+        cut.parts,
+        cut.from,
+        i,
+        part,
+    ) by {
+        assert(happened(rules, of, n, rows[i]));
+        assert(hits[i] == hit_of(rules, of, n, rows[i]));
+        let pick = picks_of(keys, fields, parts.len(), part);
+        lemma_part_picks(e, rules, of, keys, fields, n, rows[i], part);
+        assert(below[i] == set(rows[i]));
+        assert(fits(parts, below[i].row, pick));
+        assert(has_pick(split, i, pick));
+        let j = choose|j: int|
+            0 <= j < split.at.len() && split.from[j] == i && #[trigger] split.at[j] == pick;
+        assert(same_part(of, cut.parts[j], part));
+    }
+    assert forall|j: int, k: int|
+        0 <= j < k < cut.parts.len() && cut.from[j] == cut.from[k] implies !same_part(
+        of,
+        #[trigger] cut.parts[j],
+        #[trigger] cut.parts[k],
+    ) by {
+        if same_part(of, cut.parts[j], cut.parts[k]) {
+            let (a, b) = (split.from[j], split.from[k]);
+            assert(split.at[j] != split.at[k]);
+            lemma_same_picks(
+                rules,
+                of,
+                keys,
+                fields,
+                n,
+                rows[a],
+                rows[b],
+                split.at[j],
+                split.at[k],
+            );
+        }
+    }
+    assert(is_cut(e, rules, of, n, rows, cut));
 }
 
 // ---- the plans ----
