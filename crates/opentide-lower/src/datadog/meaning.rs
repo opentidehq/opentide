@@ -363,8 +363,8 @@ pub open spec fn odd_name(of: Seq<Letter>) -> bool {
 
 /// The reserved attributes.
 pub open spec fn reserved(name: Text) -> bool {
-    name == "device"@ || name == "host"@ || name == "message"@ || name == "service"@ || name
-        == "source"@ || name == "status"@ || name == "trace_id"@
+    name == "host"@ || name == "message"@ || name == "service"@ || name == "source"@ || name
+        == "status"@ || name == "trace_id"@
 }
 
 /// "A bare key is a reserved attribute or a tag."
@@ -819,8 +819,7 @@ pub open spec fn has_term(q: Asked, term: Seq<Letter>, phrase: bool) -> bool {
     }
 }
 
-/// Free text: a term or a phrase that no field stands before. "`a!b`" is `a`
-/// and not `b`.
+/// Free text: a term or a phrase that no field stands before.
 pub open spec fn free(q: Asked, source: Text, at: ByteSpan) -> bool {
     free_letters(q, read(source), at)
 }
@@ -836,24 +835,49 @@ pub open spec fn free_letters(q: Asked, term: Seq<Letter>, at: ByteSpan) -> bool
     } else if !self::has(term, '!') {
         has_term(q, term, phrase)
     } else if one_bang(term) {
-        has_term(q, term.take(bang(term)), false) && !self::has_term(
-            q,
-            term.skip(bang(term) + 1),
-            false,
-        )
+        // "`!` is one of the characters that need a `\`", and no page says what
+        // one inside a term does: `a!b` is `a` and not `b`, finds nothing, or has
+        // a separator like other punctuation.
+        let nth = picks(q, open_name("bang_in_text"@), 3);
+        if nth == 0 {
+            has_term(q, term.take(bang(term)), false) && !self::has_term(
+                q,
+                term.skip(bang(term) + 1),
+                false,
+            )
+        } else if nth == 1 {
+            false
+        } else {
+            self::has_term(q, term, false)
+        }
     } else {
         unsaid(q, "!"@, at)
     }
 }
 
 // ---- Values of a field
-/// Whether what a clause reads is one of some texts, as the query writes them.
-pub open spec fn matched(q: Asked, field: Option<Text>, written: Seq<Seq<Letter>>) -> bool {
+/// Whether what a clause reads is one of some texts, as the query writes them. `at` is
+/// where it writes them, and what a box is asked of: the whole clause where one value or
+/// one group is all that the field has, as in `*:prod`, and else the place of the
+/// term or the group inside the outer group. Before a `!` it is the place of the
+/// whole term, though the texts are only what stands before the `!`.
+pub open spec fn matched(
+    q: Asked,
+    field: Option<Text>,
+    written: Seq<Seq<Letter>>,
+    at: ByteSpan,
+) -> bool {
     let values = written.map_values(|one: Seq<Letter>| unglued(q, one));
     // Which are phrases, as written: without their quotes none is.
     let phrases = written.map_values(|one: Seq<Letter>| alone(one));
     match field {
-        None => some_search(q, Searched::All, values, phrases),
+        // `*:` searches "all log attributes, including the log message", and no
+        // page says whether tags are among them. So what the message has is found.
+        // Where tags are not read, what only another column has is for Datadog to
+        // say: a module cannot tell the columns apart, so it is asked of the
+        // attributes too. What no value of the event has is not found.
+        None => some_search(q, Searched::All, values, phrases) && (other(q, "full_text_tags"@) ==> (
+        some_search(q, Searched::Message, values, phrases) || unsaid_in(q, None, "*:"@, at))),
         // "Nothing says whether `message:` searches the words of the message, as
         // free text does, or compares its whole value, as an attribute does."
         Some(name) => if name == "message"@ && !other(q, "message_search"@) {
@@ -886,7 +910,7 @@ pub ghost enum Leaf {
     Plain,
     /// `*`: "the field is there".
     Presence,
-    /// A text, then `!` and more, "which Datadog reads as NOT".
+    /// A text, then `!` and more. What that does is open.
     Bang,
     /// A form that the APIs refuse, or that no page describes.
     Odd,
@@ -913,21 +937,45 @@ pub open spec fn leaf(field: Option<Text>, term: Seq<Letter>) -> Leaf {
     }
 }
 
+/// Whether a field's values may be searched by words: those of `*:` and of
+/// `message:`.
+pub open spec fn may_read_words(field: Option<Text>) -> bool {
+    match field {
+        Some(name) => name == "message"@,
+        None => true,
+    }
+}
+
 /// A term or a phrase as a value of a field.
 pub open spec fn has_value(q: Asked, field: Option<Text>, source: Text, at: ByteSpan) -> bool {
     let term = read(source);
     match leaf(field, term) {
         Leaf::Presence => is_there(q, field),
-        Leaf::Plain => matched(q, field, seq![term]),
+        Leaf::Plain => matched(q, field, seq![term], at),
         Leaf::Odd => unsaid_in(q, field, "value"@, at),
-        // `value!rest`: the value, and not the free text behind the `!`.
+        // `value!rest`: the value, and not the free text behind the `!`; or it
+        // finds nothing, which the pages allow as well. Where words are searched
+        // the `!` may also separate them, as other punctuation does: the whole
+        // term is then the value.
         Leaf::Bang => if one_bang(term) {
             let value = term.take(bang(term));
-            (if starred(value) {
+            let apart = (if starred(value) {
                 is_there(q, field)
             } else {
-                matched(q, field, seq![value])
-            }) && !free_letters(q, term.skip(bang(term) + 1), at)
+                matched(q, field, seq![value], at)
+            }) && !free_letters(q, term.skip(bang(term) + 1), at);
+            if may_read_words(field) {
+                let nth = picks(q, open_name("bang_in_text"@), 3);
+                if nth == 0 {
+                    apart
+                } else if nth == 1 {
+                    false
+                } else {
+                    matched(q, field, seq![term], at)
+                }
+            } else {
+                !other(q, "bang_in_value"@) && apart
+            }
         } else {
             unsaid_in(q, field, "!"@, at)
         },
@@ -1290,7 +1338,7 @@ pub open spec fn value_holds(q: Asked, field: Option<Text>, of: Written, depth: 
         Asks::Or(parts) => if depth >= deep() {
             unsaid_in(q, field, "group"@, of.at)
         } else if all_plain(field, parts@) {
-            matched(q, field, parts@.map_values(|one: Written| read(text_in(one)->0)))
+            matched(q, field, parts@.map_values(|one: Written| read(text_in(one)->0)), of.at)
         } else {
             exists|i: int|
                 0 <= i < parts@.len() && value_holds(q, field, #[trigger] parts@[i], depth + 1)
