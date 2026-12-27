@@ -24,6 +24,7 @@ mod query;
 mod setup;
 mod shape;
 mod tail;
+mod variables;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::LazyLock;
@@ -74,14 +75,30 @@ pub(super) enum Ctx {
 /// A placeholder variable of `events`.
 #[derive(Debug, Clone, Default)]
 pub(super) struct Placeholder {
-    /// The inputs that bind it, in the order the query does.
+    /// The inputs that have it, in the order the query gives it to them, but
+    /// those that may have no event last.
     inputs: Vec<usize>,
-    /// Whether a function made it, so that its zero value is not dropped.
+    /// The condition that gave it to each of them.
+    by: BTreeMap<usize, usize>,
+    /// Whether a function makes it, so that its zero value is not dropped.
     made: bool,
-    /// The zero value of what binds it, where a test can name it.
+    /// The zero value of the field that it or an equal variable is, where a test
+    /// can name it.
     zero: Option<fields::Zero>,
-    /// Its type, once something binds it.
+    /// Its type. Of several, the first of [`Typed`]: the order of the lines has
+    /// no meaning.
     typed: Option<Typed>,
+}
+
+/// A field that `match` groups by.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Matched {
+    /// Its event variable, or `""`.
+    of: String,
+    /// Its path.
+    path: String,
+    /// The column of the groups that has its value.
+    column: String,
 }
 
 /// One query at work: a rule, a search, or a stage of one.
@@ -107,6 +124,10 @@ pub(super) struct Lowering<'a, 'q> {
     rows: bool,
     /// The names `match` groups by.
     keys: BTreeSet<String>,
+    /// Whether it is a named stage, whose rows a later one reads.
+    staged: bool,
+    /// The fields `match` groups by.
+    matched: Vec<Matched>,
     /// The aggregates of the outcome being lowered, when it has any.
     aggregating: Option<Vec<Aggregate>>,
     /// How many columns this has named for itself.
@@ -138,6 +159,8 @@ impl<'a, 'q> Lowering<'a, 'q> {
             setup: Vec::new(),
             rows: false,
             keys: BTreeSet::new(),
+            staged: false,
+            matched: Vec::new(),
             aggregating: None,
             made: 0,
             counts: Vec::new(),
@@ -251,6 +274,7 @@ pub fn lower(query: &str) -> Result<Lowered, Refused> {
         ([], Some(search)) => {
             for (name, parts) in &search.stages {
                 let mut lowering = Lowering::new(&mut session, true, &stages);
+                lowering.staged = true;
                 let (plan, made) = query::assemble(&mut lowering, parts);
                 let at = parts.at;
                 session.stage(at);

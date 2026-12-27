@@ -62,8 +62,17 @@ def alike(gives, says, last_digits):
     return key(gives) == key(says)
 
 
+def as_shown(mir, environment):
+    """An environment whose boxes are asked of texts: the reference shows an address or a time as its text, and the proved evaluator keeps its type."""
+    boxes = {
+        name: {**box, "cases": [{**one, "args": mir.shown(mir.read(one["args"]))} for one in box["cases"]]} if "cases" in box else box
+        for name, box in environment.get("boxes", {}).items()
+    }
+    return {**environment, "boxes": boxes} if boxes else environment
+
+
 def wrong(mir, case):
-    module, trace, environment = case["module"], case["trace"], case["environment"]
+    module, trace, environment = case["module"], case["trace"], as_shown(mir, case["environment"])
     unknown = set(environment) - {"references", "boxes", "open", "pick"}
     ids = {part["id"] for part in mir.nodes(module) if "open" in part and "id" in part}
     unknown |= set(environment.get("open", {})) - ids

@@ -275,29 +275,6 @@ const KNOWN: &[Known] = &[
         },
     },
     Known {
-        name: "aggregate-of-a-made-list-of-one",
-        issue: "#4928",
-        why: "\"a list of one value is that value\" in every aggregate: `evaluate` reads one that \
-              a function or a constant made as the list, so `elements: each` gives it the list \
-              in it",
-        holds: |case, got| {
-            // What an aggregate reads, unwrapped where it is such a list.
-            runs_as(case, got, &|mut o| {
-                if o.get("agg").is_some() && o.get("of").is_some() {
-                    let of = o["of"].clone();
-                    let is = |call: &str, value: Json| {
-                        json!({"test": {"call": call, "args": [of]}, "op": "eq",
-                            "values": [{"const": value}], "missing": false})
-                    };
-                    let one = json!({"all": [is("type_of", "list".into()), is("size", 1.into())]});
-                    let inner = json!({"call": "get", "args": [of, {"const": 0}]});
-                    o["of"] = json!({"choose": [[one, inner]], "else": of});
-                }
-                o
-            })
-        },
-    },
-    Known {
         name: "get-by-a-real",
         issue: "#4928",
         why: "\"a number is a list's index\", a `real` that is whole too: `evaluate` finds \

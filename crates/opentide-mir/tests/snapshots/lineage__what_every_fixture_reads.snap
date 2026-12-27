@@ -263,6 +263,9 @@ dates-in-a-format
 duration-as-text
   reads events: no column
   decides events: no column
+elements-of-a-made-list
+  reads events: a b
+  decides events: a b
 empty-list-of-values
   reads events: every column
   decides events: u

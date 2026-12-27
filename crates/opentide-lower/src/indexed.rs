@@ -3,8 +3,8 @@
 //! values, and a literal beside a field of a type that nobody gave is all that it
 //! could be.
 //!
-//! Which number, date, address or version a text is, is named here and not
-//! defined: the measured cases of the languages hold it.
+//! Which number, date, address or version a text is, is defined in
+//! [`crate::texts`].
 //!
 //! Only ghost code: a normal build has none of it.
 
@@ -28,6 +28,10 @@ use crate::form::{Constant, Term, Value as _};
 use crate::index::Order;
 use crate::made::plainly;
 use crate::told::{one_meets, says_so, worth};
+
+pub use crate::texts::address::{has_every_ipv4_in, is_address, odd, odd_address, own_address};
+pub use crate::texts::number::{is_version, number_in};
+pub use crate::texts::time::{date_in, is_dated, moves_in};
 
 verus! {
 
@@ -86,34 +90,6 @@ pub open spec fn itself(of: Written) -> Value {
         Written::Bool(is) => Value::Bool(is),
     }
 }
-
-/// The number a text is: digits with a sign, a point and an exponent, or none of
-/// them. `Infinity`, `NaN` and a hexadecimal number are none here, though a field
-/// of fractions reads them.
-pub uninterp spec fn number_in(text: Text) -> Option<Value>;
-
-/// The times a text stands for: a date is all of its day, a month its first, and a
-/// minute all of its seconds. A year that no module can write a time of is beyond.
-pub uninterp spec fn date_in(text: Text) -> Option<Stands>;
-
-/// What moves the time of the run in `now-5m-30s`. None for a text that does not
-/// begin so, and nothing in it where that is not read (`now/d`).
-pub uninterp spec fn moves_in(text: Text) -> Option<Option<Seq<(bool, int)>>>;
-
-/// Whether a text is an address or a network of them.
-pub uninterp spec fn is_address(text: Text) -> bool;
-
-/// Whether a text looks like a date, also one that is not read.
-pub uninterp spec fn is_dated(text: Text) -> bool;
-
-/// Whether a text could be a version with more than one part.
-pub uninterp spec fn is_version(text: Text) -> bool;
-
-/// How an address or a network of one kind is written: one of IPv4 as such.
-pub uninterp spec fn own_address(text: Text) -> Text;
-
-/// Whether a network of IPv6 has every address of IPv4, each as the one it maps to.
-pub uninterp spec fn has_every_ipv4_in(text: Text) -> bool;
 
 /// The text a literal is to a field.
 pub open spec fn text_of(of: Written) -> Text {
@@ -252,14 +228,26 @@ pub open spec fn unknown_beside(of: Written) -> Seq<Stands> {
                 Some(is) => Some(Stands::Value(Value::Bool(is))),
                 None => None,
             },
-        ) + when(is_dated(text), time_in(text)) + when(is_address(text), Stands::Network(text))
-            + when(is_version(text), Stands::Version),
+        ) + when(is_dated(text), time_in(text)) + network_beside(text) + when(
+            is_version(text),
+            Stands::Version,
+        ),
         _ => seq![Stands::Value(itself(of))] + some(
             match of {
                 Written::Int(n) if n >= 100_000_000_000 => millisecond(n),
                 _ => None,
             },
         ),
+    }
+}
+
+/// The addresses of a text beside a field whose type nobody gave. A network that the index
+/// reads as another than it is written, or refuses, only the index knows.
+pub open spec fn network_beside(text: Text) -> Seq<Stands> {
+    if is_address(text) {
+        seq![Stands::Network(text)]
+    } else {
+        when(odd_address(text), Stands::Unread)
     }
 }
 
@@ -358,11 +346,20 @@ pub open spec fn within(e: Env, own: Map<Text, Text>, from: int, to: int) -> spe
         )
 }
 
-/// What the index is asked of a field beside a literal it alone reads: a text that
-/// is some time is asked of the values that are times, where nobody gave the type.
+/// The values that a literal only the index reads is asked of, where nobody gave the
+/// type: addresses beside a network, and times beside any other.
+pub open spec fn asked_of(literal: Value) -> Text {
+    if literal matches Value::Str(text) && odd_address(text) {
+        "ip"@
+    } else {
+        "time"@
+    }
+}
+
+/// What the index is asked of a field beside a literal it alone reads.
 pub open spec fn index_asked(e: Env, sign: Text, v: Value, ty: Ty, literal: Value) -> bool {
     if ty is Unknown {
-        of_type(v, "time"@, asked(e, sign, literal))
+        of_type(v, asked_of(literal), asked(e, sign, literal))
     } else {
         says_so(e, sign, seq![v, literal])
     }

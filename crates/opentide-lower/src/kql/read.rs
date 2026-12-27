@@ -53,7 +53,7 @@ pub(super) fn query(
 }
 
 /// The parser's tree of a query.
-fn parsed(source: &str, dialect: Dialect) -> Result<ast::SourceFile, Refused> {
+pub(super) fn parsed(source: &str, dialect: Dialect) -> Result<ast::SourceFile, Refused> {
     let Some(root) = opentide_kql::inspect::syntax_tree(source) else {
         let first = opentide_kql::analyze(source, dialect)
             .diagnostics
@@ -447,7 +447,13 @@ impl Reader<'_> {
             Some(LetValue::FunctionDefinition(_)) | None => Body::Nothing,
         };
         self.reach = outer;
-        tree::Function { takes, lets, body }
+        let is_view = of.view().is_some();
+        tree::Function {
+            takes,
+            lets,
+            body,
+            is_view,
+        }
     }
 
     fn parameter(

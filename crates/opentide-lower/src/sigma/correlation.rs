@@ -1,17 +1,20 @@
 //! A correlation, as a count over a time frame or as a sequence.
 //!
-//! Each rule that it names gives rows. A `map` over them sets the columns a node here reads, all
-//! named `sigma::…` so that none is a field of an event: the keys, the counted values, the rule's
-//! number and, over another correlation, the time.
+//! Each rule that it names gives rows. A `map` over them sets the columns a node here reads: the
+//! keys, the counted values, the rule's number and, over another correlation, the time. An `expand`
+//! for each key and each counted value then gives a row for each element of a list. All these
+//! columns have names that start with `sigma:`, so that none is a field of an event.
 //!
 //! What a correlation means is `correlated`; what each part here says of the rows is `says`, and
 //! that the whole finds what the correlation means is proved in [`plan`].
 
 mod given;
 mod meets;
+mod once;
 #[cfg(verus_keep_ghost)]
 pub mod says;
 mod sequence;
+mod split;
 #[cfg(verus_keep_ghost)]
 mod whole;
 mod windows;
@@ -22,9 +25,13 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use super::book::{correlation_at, deep, is_of};
 #[cfg(verus_keep_ghost)]
-use super::correlated::{fields_of, has_meaning, looks_near, seconds, span};
+use super::correlated::{
+    asks_in_order, counts_values, fields_of, has_meaning, is_unsure, looks_near, seconds, span,
+    wants_all,
+};
 use super::detection::joined;
 use super::names::Names;
+use super::once::names_one_twice;
 #[cfg(verus_keep_ghost)]
 use super::rules::read::{
     lemma_boxed_is_of, lemma_found_is_of, lemma_named_here, lemma_none_is_of, lemma_one_more_input,
@@ -41,7 +48,7 @@ use crate::form::{Boxed, Choice, Duration, Plan, Term, Why};
 use crate::made::{says_plan, says_term};
 use crate::session::Session;
 use crate::words::{BoxRows, MissingKey};
-use meets::only_all;
+use meets::{in_order, only_all};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::form;
 #[cfg(verus_keep_ghost)]
@@ -73,6 +80,17 @@ fn by(field: &str) -> String {
 )]
 fn counted(field: &str) -> String {
     let mut name = "sigma::value::".to_owned();
+    name.push_str(field);
+    name
+}
+
+/// The column with the number of an element of a counted value.
+#[verus_spec(r =>
+    ensures
+        r@ == says::nth_column(field@),
+)]
+fn nth(field: &str) -> String {
+    let mut name = "sigma:nth::".to_owned();
     name.push_str(field);
     name
 }
@@ -325,6 +343,95 @@ proof fn lemma_all_once(once: Seq<&Word>, of: Seq<Word>)
     }
 }
 
+/// The occurrences that a plan finds are those of the rules.
+proof fn lemma_plan_near(
+    said: super::correlated::Rules,
+    of: Correlation,
+    inner: bool,
+    given: Seq<Plan>,
+    all: Seq<Plan>,
+    r: Plan,
+)
+    requires
+        looks_near(of),
+        says::all_give_columns(said, of, given, all),
+        forall|p: means::Plan| #[trigger]
+            says_plan(r.formal(), p) ==> exists|ps: Seq<means::Plan>| #[trigger]
+                says::are_plans(all, ps) && says::gives_occurrences(said, of, inner, ps, p),
+    ensures
+        forall|p: means::Plan| #[trigger]
+            says_plan(r.formal(), p) ==> exists|qs: Seq<means::Plan>| #[trigger]
+                says::are_plans(given, qs) && says::correlates(said, of, inner, qs, p),
+{
+    assert forall|p: means::Plan| #[trigger] says_plan(r.formal(), p) implies exists|
+        qs: Seq<means::Plan>,
+    | #[trigger]
+        says::are_plans(given, qs) && says::correlates(said, of, inner, qs, p) by {
+        let ps = choose|ps: Seq<means::Plan>| #[trigger]
+            says::are_plans(all, ps) && says::gives_occurrences(said, of, inner, ps, p);
+        let qs = lemma_below(said, of, given, all, ps);
+        lemma_near(said, of, inner, qs, ps, p);
+    }
+}
+
+/// The numbers that a plan finds, and the rows that pass, are those of the rules.
+proof fn lemma_plan_counting(
+    said: super::correlated::Rules,
+    of: Correlation,
+    inner: bool,
+    given: Seq<Plan>,
+    all: Seq<Plan>,
+    joint: Plan,
+    input: Plan,
+    with: Plan,
+    passing: Plan,
+    r: Plan,
+    names: Seq<Seq<opentide_semantics::value::Text>>,
+)
+    requires
+        !looks_near(of),
+        all.len() > 0,
+        says::all_give_columns(said, of, given, all),
+        forall|p: means::Plan| #[trigger]
+            says_plan(joint.formal(), p) ==> super::detection::together(p, all),
+        forall|p: means::Plan| #[trigger]
+            says_plan(input.formal(), p) ==> exists|q: means::Plan| #[trigger]
+                says_plan(joint.formal(), q) && says::reads_once(said, of, q, p),
+        forall|p: means::Plan| #[trigger]
+            says_plan(with.formal(), p) ==> exists|q: means::Plan| #[trigger]
+                says_plan(input.formal(), q) && says::gives_numbers(said, of, inner, q, p, names),
+        forall|p: means::Plan| #[trigger]
+            says_plan(passing.formal(), p) ==> exists|q: means::Plan| #[trigger]
+                says_plan(with.formal(), q) && says::gives_what_passes(of, q, p, names),
+        counts_values(of) ==> forall|p: means::Plan| #[trigger]
+            says_plan(r.formal(), p) ==> exists|q: means::Plan| #[trigger]
+                says_plan(passing.formal(), q) && says::gives_firsts(of, q, p),
+        !counts_values(of) ==> r == passing,
+    ensures
+        forall|p: means::Plan| #[trigger]
+            says_plan(r.formal(), p) ==> exists|qs: Seq<means::Plan>| #[trigger]
+                says::are_plans(given, qs) && says::correlates(said, of, inner, qs, p),
+{
+    assert forall|p: means::Plan| #[trigger] says_plan(r.formal(), p) implies exists|
+        qs: Seq<means::Plan>,
+    | #[trigger]
+        says::are_plans(given, qs) && says::correlates(said, of, inner, qs, p) by {
+        let passed = if counts_values(of) {
+            choose|one: means::Plan| #[trigger]
+                says_plan(passing.formal(), one) && says::gives_firsts(of, one, p)
+        } else {
+            p
+        };
+        let q = choose|q: means::Plan| #[trigger]
+            says_plan(with.formal(), q) && says::gives_what_passes(of, q, passed, names);
+        let read = choose|one: means::Plan| #[trigger]
+            says_plan(input.formal(), one) && says::gives_numbers(said, of, inner, one, q, names);
+        let all_rows = choose|one: means::Plan| #[trigger]
+            says_plan(joint.formal(), one) && says::reads_once(said, of, one, read);
+        let qs = lemma_counting(said, of, inner, given, all, all_rows, read, q, passed, p, names);
+    }
+}
+
 } // verus!
 
 /// The rows of a correlation; `inner` where another one names it.
@@ -412,6 +519,7 @@ pub(super) fn lower(
         Ok(plan) => {
             proof_decl! { let ghost bare = plan; }
             let r = plan.at(at, via);
+            rules.has_read();
             proof! {
                 lemma_found_is_of(docs, named, path, *of, inner, given, bare, r.formal());
             }
@@ -459,20 +567,16 @@ fn plan(
     }
     proof! { lemma_kinds(); }
     let whole = read(rules, of, inner)?;
+    if whole.is_unsure(rules) {
+        return Err(Not("correlation.condition", Why::Unresolved));
+    }
     let steps = whole.inputs(rules, inputs)?;
     proof_decl! { let ghost all = steps@; }
     if whole.looks_near() {
         let r = whole.sequence(steps);
         proof! {
-            assert forall|p: means::Plan| #[trigger] says_plan(r.formal(), p) implies exists|
-                qs: Seq<means::Plan>,
-            | #[trigger] says::are_plans(given, qs) && says::correlates(said, *of, inner, qs, p) by {
-                assert(is_whole(whole, said));
-                let ps = choose|ps: Seq<means::Plan>| #[trigger] says::are_plans(all, ps)
-                    && says::gives_occurrences(said, *of, inner, ps, p);
-                let qs = lemma_below(said, *of, given, all, ps);
-                lemma_near(said, *of, inner, qs, ps, p);
-            }
+            assert(is_whole(whole, said));
+            lemma_plan_near(said, *of, inner, given, all, r);
         }
         return Ok(r);
     }
@@ -480,22 +584,44 @@ fn plan(
         proof! { assert(false); }
         return Err(Not("correlation", Why::Unresolved));
     };
+    proof_decl! { let ghost joint = input; }
+    let input = whole.once(input);
     let rows = whole.numbers(input)?;
     proof_decl! { let ghost (with, names) = (rows.plan, names_of(rows.counts@)); }
-    let r = whole.meets(session, rows)?;
+    let kept = whole.meets(session, rows)?;
+    proof_decl! { let ghost passing = kept; }
+    let r = if whole.kind == "value_count" {
+        proof! { assert(is_whole(whole, said)); }
+        whole.firsts(kept)?
+    } else {
+        kept
+    };
     proof! {
-        assert forall|p: means::Plan| #[trigger] says_plan(r.formal(), p) implies exists|
-            qs: Seq<means::Plan>,
-        | #[trigger] says::are_plans(given, qs) && says::correlates(said, *of, inner, qs, p) by {
-            assert(is_whole(whole, said));
-            let q = choose|q: means::Plan| #[trigger] says_plan(with.formal(), q)
-                && says::gives_what_passes(*of, q, p, names);
-            let all_rows = choose|one: means::Plan| #[trigger] says_plan(input.formal(), one)
-                && says::gives_numbers(said, *of, inner, one, q, names);
-            let qs = lemma_counting(said, *of, inner, given, all, all_rows, q, p, names);
-        }
+        assert(is_whole(whole, said));
+        assert((whole.kind@ == "value_count"@) == counts_values(*of));
+        lemma_plan_counting(said, *of, inner, given, all, joint, input, with, passing, r, names);
     }
     Ok(r)
+}
+
+/// Whether a correlation asks for more than its condition does: for all of its rules, in order.
+#[verus_spec(r =>
+    ensures
+        r == {
+            &&& of.kind matches Some(kind) && kind.text@ == "temporal_ordered"@
+            &&& of.condition matches Some(c) && asks_in_order(c, of.rules@.len() as int)
+                && !wants_all(c, of.rules@.len() as int)
+            &&& !is_unsure(rules.said(), *of)
+        },
+)]
+pub(super) fn asks_for_more(rules: &Names<'_>, of: &Correlation) -> bool {
+    let (Some(kind), Some(condition)) = (&of.kind, &of.condition) else {
+        return false;
+    };
+    kind.text.as_str() == "temporal_ordered"
+        && in_order(condition, of.rules.len())
+        && !only_all(condition, of.rules.len())
+        && !names_one_twice(rules, &of.rules)
 }
 
 /// How many seconds a unit of a `timespan` is.
@@ -609,16 +735,50 @@ impl Whole<'_> {
     /// Whether it looks for events near each other rather than counts.
     #[verus_spec(r =>
         ensures
-            forall|rules: super::correlated::Rules| #[trigger] is_whole(*self, rules) ==> r == (
-                looks_near(*self.of) && fields_of(*self.of).len() == 0),
+            forall|rules: super::correlated::Rules| #[trigger] is_whole(*self, rules) ==> r
+                == looks_near(*self.of),
     )]
     fn looks_near(&self) -> bool {
-        if self.kind != "temporal" && self.kind != "temporal_ordered" {
+        let ordered = self.kind == "temporal_ordered";
+        if self.kind != "temporal" && !ordered {
             return false;
         }
         match &self.of.condition {
             None => true,
-            Some(of) => of.fields.is_empty() && only_all(of, self.of.rules.len()),
+            Some(of) if ordered => in_order(of, self.of.rules.len()),
+            Some(of) => only_all(of, self.of.rules.len()),
+        }
+    }
+
+    /// Whether nobody says what its condition counts, for its order names a rule twice.
+    #[verus_spec(r =>
+        requires
+            is_whole(*self, rules.said()),
+        ensures
+            r == is_unsure(rules.said(), *self.of),
+    )]
+    fn is_unsure(&self, rules: &Names<'_>) -> bool {
+        self.kind == "temporal_ordered"
+            && self.of.condition.is_some()
+            && names_one_twice(rules, &self.of.rules)
+    }
+
+    /// The fields that its condition is about, which not every type has.
+    #[verus_spec(r =>
+        ensures
+            forall|rules: super::correlated::Rules| #[trigger] is_whole(*self, rules) ==> r@
+                == fields_of(*self.of),
+    )]
+    fn fields(&self) -> &[Word] {
+        match &self.of.condition {
+            Some(of)
+                if self.kind != "event_count"
+                    && self.kind != "temporal"
+                    && self.kind != "temporal_ordered" =>
+            {
+                &of.fields
+            }
+            _ => &[],
         }
     }
 
