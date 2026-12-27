@@ -2,7 +2,9 @@
 
 use super::{
     at_scalar_source,
-    shared::{Item, at_named_option, list, named_options, option_after_name, paren_subquery},
+    shared::{
+        Item, Values, at_named_option, list, named_options, option_after_name, paren_subquery,
+    },
     source,
 };
 #[cfg(verus_keep_ghost)]
@@ -137,7 +139,7 @@ fn graph_nodes(p: &mut P<'_>) {
         ) {
             p.expected("a name");
         }
-        option_after_name(p, K::OPERATOR_OPTION);
+        option_after_name(p, K::OPERATOR_OPTION, Values::Free);
     }
 }
 

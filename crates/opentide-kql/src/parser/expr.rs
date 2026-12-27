@@ -587,6 +587,21 @@ pub(super) fn postfix(p: &mut P<'_>) {
     }
 }
 
+/// A primary expression alone, or an error: a property's value in `render`.
+#[verus_spec(
+    requires
+        ready(*old(p)),
+    ensures
+        ready(*final(p)),
+        reads(final(p)@, old(p)@, g::primary(old(p)@.toks, old(p)@.pos)),
+    decreases old(p)@.left(), 9nat,
+)]
+pub(super) fn plain_value(p: &mut P<'_>) {
+    if head(p).is_none() {
+        p.expected(AN_EXPRESSION);
+    }
+}
+
 /// A primary expression and the `.member` and `[index]` that follow it.
 #[verus_spec(r =>
     requires
