@@ -1,4 +1,4 @@
-//! Expressions, and how a column is read.
+//! Expressions.
 //!
 //! Verus: pending #5245
 
@@ -25,71 +25,6 @@ pub(super) enum Ty {
 }
 
 impl Lowerer<'_> {
-    /// A column by its name, and whether it holds a number.
-    pub(super) fn read(&self, name: &str, cols: &Columns, at: ByteSpan) -> (Term, bool) {
-        self.wants(name, cols);
-        let millis = |column: &str| {
-            let from = self.at(Term::field(column, None), at);
-            Term::call("cast", vec![from])
-                .with("to", "int")
-                .with("unit", "1ms")
-        };
-        if let Some(element) = cols.element(name) {
-            return (self.at(Term::element(element), at), false);
-        }
-        let made = cols.made.contains(name);
-        let element = name
-            .strip_suffix(']')
-            .and_then(|n| n.split_once('['))
-            .filter(|(base, _)| cols.lists.contains(base));
-        let (term, numeric) = if let Some((base, index)) = element {
-            match index.parse::<i64>() {
-                Ok(index) => {
-                    let list = self.at(Term::field(base, None), at);
-                    let index = self.at(Term::constant(Constant::Int(index)), at);
-                    (Term::call("get", vec![list, index]), false)
-                }
-                Err(_) => (Term::constant(Constant::Missing), false),
-            }
-        } else if cols.lists.contains(name) {
-            // The vendor has no field of the name, only its elements.
-            (Term::constant(Constant::Missing), false)
-        } else if made {
-            (Term::field(name, None), cols.numbers.contains(name))
-        } else if name == "@timestamp" && !cols.no_time {
-            (millis("$time"), true)
-        } else if name == "@ingesttimestamp" && !cols.changed {
-            (millis("$arrived"), true)
-        } else if name == "@id" && !cols.changed {
-            (Term::field("$id", None), false)
-        } else if name.starts_with('$') {
-            (Term::field(&format!("${name}"), None), false)
-        } else {
-            (Term::field(name, None), false)
-        };
-        (self.at(term, at), numeric)
-    }
-
-    /// A column as a key that puts rows together, or as a value that is told
-    /// from others. A field of LogScale holds a text, so 5 and "5" are one key;
-    /// what the query itself made as a number stays one.
-    pub(super) fn key(&self, name: &str, cols: &Columns, at: ByteSpan) -> Term {
-        match self.read(name, cols, at) {
-            (number, true) => number,
-            (read, false) => self.text_of(read, at),
-        }
-    }
-
-    /// A column as a key that is compared with one of other rows, where the same
-    /// field may hold something else: always its text.
-    pub(super) fn text_key(&self, name: &str, cols: &Columns, at: ByteSpan) -> Term {
-        self.text_of(self.read(name, cols, at).0, at)
-    }
-
-    pub(super) fn text_of(&self, of: Term, at: ByteSpan) -> Term {
-        self.at(Term::call("cast", vec![of]).with("to", "string"), at)
-    }
-
     /// The value given to a parameter.
     pub(super) fn arg_value(&mut self, arg: &Arg, cols: &Columns) -> (Term, Ty) {
         let at = arg.at;

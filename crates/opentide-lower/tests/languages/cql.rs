@@ -339,6 +339,13 @@ fn a_form_is_a_box_of_the_event_and_its_text() {
     }
 }
 
+/// A dropped `@timestamp` has no value. It is not read as a column of that name.
+#[test]
+fn a_dropped_timestamp_is_not_read_as_a_column() {
+    let made = module("drop(@timestamp) | x := @timestamp | table([x])");
+    assert!(!made.contains(r#""field":"@timestamp""#), "{made}");
+}
+
 /// The module of a query as text, which is lowered without giving up.
 #[expect(
     clippy::unwrap_used,

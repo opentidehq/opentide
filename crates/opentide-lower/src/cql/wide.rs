@@ -98,6 +98,13 @@ impl Lowerer<'_> {
     pub(super) fn all_read(&self, cols: &Columns) {
         self.everything(cols);
     }
+
+    /// Notes that a column is read by its name.
+    // unproved(library): it writes down in a `RefCell` what was read, and claims nothing
+    #[verus_verify(external_body)]
+    pub(super) fn read_by_name(&self, name: &str, cols: &Columns) {
+        self.wants(name, cols);
+    }
 }
 
 impl Lowerer<'_> {

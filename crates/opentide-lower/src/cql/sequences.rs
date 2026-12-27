@@ -210,6 +210,7 @@ impl Lowerer<'_> {
         }
         self.grouped(flow, at, keys, None, folds);
         flow.cols.made.remove(&run);
+        flow.cols.numbers.remove(&run);
         self.node(flow, at, |plan| plan.without(vec![run]));
         Some(())
     }

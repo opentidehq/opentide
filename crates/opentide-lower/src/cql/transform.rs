@@ -108,6 +108,7 @@ impl Lowerer<'_> {
             self.node(flow, at, |plan| plan.map(vec![(new, value)]));
             self.node(flow, at, |plan| plan.without(vec![dropped]));
             flow.cols.made.remove(&old);
+            flow.cols.numbers.remove(&old);
             flow.cols.no_time |= old == TIMESTAMP;
         }
     }
@@ -153,6 +154,7 @@ impl Lowerer<'_> {
         };
         for name in &names {
             flow.cols.made.remove(name);
+            flow.cols.numbers.remove(name);
             flow.cols.lists.remove(name);
             flow.cols.no_time |= name == TIMESTAMP;
         }
@@ -166,7 +168,9 @@ impl Lowerer<'_> {
         }
         self.closes(&flow.cols);
         flow.cols.open.clear();
-        flow.cols.made.keep(&Names::of_all(&names));
+        let kept = Names::of_all(&names);
+        flow.cols.made.keep(&kept);
+        flow.cols.numbers.keep(&kept);
         // An element of an array that is one column becomes a column. The
         // array has no field of its own name.
         let set: Vec<(String, Term)> = names

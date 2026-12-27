@@ -1,0 +1,461 @@
+//! How a column is read, by the name that the query gives it, and as a key or a text.
+//!
+//! What is proved: a read has the value that `meaning` says the field holds, wherever
+//! the row is `seen`, and says that it holds a number exactly when `meaning` does. A
+//! key and a text are that value cast to a text, or the number itself.
+use opentide_core::ByteSpan;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::env::{Env, Fate, Scope, Stop};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::function::{call, function, get, some_missing};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::meaning::World;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::module as means;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::number;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::value::{Text, Value, column, one, own, value_at};
+use vstd::prelude::*;
+
+#[cfg(verus_keep_ghost)]
+use crate::called::{comes_out, lemma_call_worth, made_call};
+use crate::cast::{Per, cast, count};
+use crate::esql::value::stored;
+#[cfg(verus_keep_ghost)]
+use crate::form::Value as _;
+use crate::form::{Constant, Term};
+#[cfg(verus_keep_ghost)]
+use crate::made::{each, says_term, terms_say};
+use crate::placed::{plain_term, term};
+#[cfg(verus_keep_ghost)]
+use crate::told::{lemma_constant_worth, lemma_get_named, lemma_plain_gives, worth};
+use crate::words::{Fraction, Kind};
+
+#[cfg(verus_keep_ghost)]
+use super::columns::{lemma_columns_apart, lemma_lists, lemma_own_columns, lemma_reads};
+#[cfg(verus_keep_ghost)]
+use super::lemma_columns_of;
+#[cfg(verus_keep_ghost)]
+use super::meaning::{
+    Asked, Layout, column_of, field, index_of, is_number, item, last_open, millis, read,
+};
+use super::names::{before_open, index_of as element_index};
+#[cfg(verus_keep_ghost)]
+use super::seen::{flat, lemma_element, lemma_seen, no_dollar_written};
+use super::{Columns, Lowerer};
+
+verus! {
+
+/// Whether a field is known to hold a number, from the layout and its name: the
+/// condition of `is_number`.
+pub closed spec fn known_number(cols: Layout, name: Text) -> bool {
+    let at = last_open(name);
+    &&& !cols.elements.contains_key(name)
+    &&& !(0 <= at && cols.lists.contains(column_of(name.take(at))))
+    &&& !cols.lists.contains(column_of(name))
+    &&& cols.numbers.contains(column_of(name)) || (!cols.made.contains(column_of(name)) && ((name
+        == "@timestamp"@ && !cols.no_time) || (name == "@ingesttimestamp"@ && !cols.changed)))
+}
+
+/// It is what `meaning` says of a row with that layout.
+pub proof fn lemma_known_number(q: Asked, name: Text)
+    ensures
+        known_number(q.cols, name) == is_number(q, name),
+{
+}
+
+/// The element of a list column, read after the list was made one value, is the
+/// element of the column, made one value.
+proof fn lemma_get_of_one(v: Value, n: int)
+    requires
+        flat(v),
+        0 <= n,
+    ensures
+        get(one(v), Value::Int(n)) == one(get(v, Value::Int(n))),
+        one(v) is Missing ==> one(get(v, Value::Int(n))) is Missing,
+{
+    reveal_with_fuel(one, 3);
+}
+
+/// `get` of a value and a number gives that element of it.
+proof fn lemma_get_at(e: Env, v: Value, n: int, inner: spec_fn(int, Value) -> Fate<Value>)
+    ensures
+        call(e, means::Function::Get, seq![v, Value::Int(n)], false, inner) == Ok::<Value, Stop>(
+            if v is Missing {
+                Value::Missing
+            } else {
+                get(v, Value::Int(n))
+            },
+        ),
+{
+    reveal(call);
+    reveal(function);
+    let of = seq![v, Value::Int(n)];
+    if v is Missing {
+        assert(of[0] is Missing);
+        assert(some_missing(of));
+    } else {
+        assert(!some_missing(of));
+    }
+}
+
+/// The names that begin with `@` are the columns of their own names, and no two of
+/// these are one.
+proof fn lemma_names_of_the_event()
+    ensures
+        column_of("@timestamp"@) == "@timestamp"@,
+        column_of("@ingesttimestamp"@) == "@ingesttimestamp"@,
+        column_of("@id"@) == "@id"@,
+        "@timestamp"@ != "@ingesttimestamp"@,
+        "@timestamp"@ != "@id"@,
+        "@ingesttimestamp"@ != "@id"@,
+{
+    reveal_strlit("@timestamp");
+    reveal_strlit("@ingesttimestamp");
+    reveal_strlit("@id");
+    assert("@timestamp"@.len() == 10);
+    assert("@ingesttimestamp"@.len() == 16);
+    assert("@id"@.len() == 3);
+}
+
+/// What the field of an element holds is that element of what its list is read as.
+proof fn lemma_list_item(q: Asked, name: Text, base: Text, n: int)
+    requires
+        forall|c: Text| !own(c) ==> flat(#[trigger] value_at(q.row, c)),
+        no_dollar_written(q.cols),
+        !q.cols.elements.contains_key(name),
+        last_open(name) >= 0,
+        base == name.take(last_open(name)),
+        q.cols.lists.contains(column_of(base)),
+        index_of(name) == Some(n as nat),
+        0 <= n,
+    ensures
+        field(q, name) == get(read(q, base), Value::Int(n)),
+        read(q, base) is Missing ==> field(q, name) is Missing,
+{
+    lemma_columns_apart(base, base);
+    // The query writes no name that begins with `$`.
+    assert(column_of(base) == base);
+    lemma_lists(q, base);
+    lemma_reads(q, base);
+    let held = column(Value::Map(q.row), base);
+    assert(flat(value_at(q.row, base)));
+    lemma_get_of_one(held, n);
+}
+
+/// A call of `get` on a value and a number is worth that element of the value.
+proof fn lemma_get_worth(
+    w: World,
+    r: Term,
+    args: Seq<Term>,
+    s: Scope,
+    list: Value,
+    n: int,
+    v: Value,
+)
+    requires
+        made_call(r, means::Function::Get, args),
+        args.len() == 2,
+        worth(w, args[0], s, list),
+        worth(w, args[1], s, Value::Int(n)),
+        v == (if list is Missing {
+            Value::Missing
+        } else {
+            get(list, Value::Int(n))
+        }),
+    ensures
+        worth(w, r, s, v),
+{
+    let values = seq![list, Value::Int(n)];
+    assert(comes_out(w.env, means::Function::Get, values, v)) by {
+        assert forall|inner: spec_fn(int, Value) -> Fate<Value>| #[trigger]
+            call(w.env, means::Function::Get, values, false, inner) == Ok::<Value, Stop>(v) by {
+            lemma_get_at(w.env, list, n, inner);
+        }
+    }
+    lemma_call_worth(w, r, means::Function::Get, args, s, values, v);
+}
+
+} // verus!
+
+/// `get` of a value and a key.
+#[verus_spec(r =>
+    ensures
+        made_call(r, means::Function::Get, seq![list, key]),
+)]
+fn get_of(list: Term, key: Term) -> Term {
+    let args = vec![list, key];
+    proof_decl! { let ghost given = args@; }
+    proof! { assert(given =~= seq![list, key]); }
+    let r = Term::call("get", args);
+    proof! {
+        assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies (x matches means::Term::Call(g, xs, false) && g == means::Function::Get && terms_say(each(given), xs)) by {
+            lemma_get_named(each(given), x->Call_0);
+        }
+    }
+    r
+}
+
+#[verus_verify]
+impl Lowerer<'_> {
+    /// A column by its name, and whether it holds a number. The branches are those of
+    /// `meaning`'s `field`, in its order.
+    #[verus_spec(r =>
+        ensures
+            forall|q: Asked, w: World, s: Scope| #[trigger] self.place(*cols).sees(q, w, s) ==> worth(w, r.0, s, field(q, name@)),
+            forall|q: Asked| #![trigger is_number(q, name@)] q.cols == cols.layout() ==> r.1 == is_number(q, name@),
+    )]
+    pub(super) fn read(&self, name: &str, cols: &Columns, at: ByteSpan) -> (Term, bool) {
+        self.read_by_name(name, cols);
+        proof! {
+            lemma_names_of_the_event();
+            lemma_columns_of(cols.made.of(), name@);
+            lemma_columns_of(cols.numbers.of(), name@);
+            lemma_columns_of(cols.lists.of(), name@);
+        }
+        if let Some(element) = cols.element(name) {
+            let r = plain_term(&self.s, Term::element(element), at);
+            proof! {
+                assert forall|q: Asked, w: World, s: Scope| #[trigger] self.place(*cols).sees(q, w, s)
+                    implies worth(w, r, s, field(q, name@)) by {
+                    lemma_element(self.place(*cols), q, w, s, name@);
+                    assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies crate::told::gives(w, x, s, field(q, name@)) by {
+                        lemma_plain_gives(w, x, s, field(q, name@));
+                    }
+                }
+            }
+            return (r, false);
+        }
+        // An array's name is what stands before the last `[`: it may have one in it.
+        if let Some(base) = before_open(name) {
+            proof! { lemma_columns_of(cols.lists.of(), base@); }
+            if cols.lists.contains(&base) {
+                return (self.element_of(name, &base, cols, at), false);
+            }
+        }
+        if cols.lists.contains(name) {
+            // The vendor has no field of the name, only its elements.
+            return (self.no_value(name, cols, at), false);
+        }
+        let numbered = cols.numbers.contains(name);
+        if cols.made.contains(name) {
+            let r = self.column_of_row(name, at);
+            proof! {
+                assert forall|q: Asked, w: World, s: Scope| #[trigger] self.place(*cols).sees(q, w, s)
+                    implies worth(w, r, s, field(q, name@)) by {
+                    lemma_seen(self.place(*cols), q, w, s);
+                    // The query writes no name that begins with `$`.
+                    assert(column_of(name@) == name@);
+                    assert(worth(w, r, s, read(q, name@)));
+                }
+            }
+            return (r, numbered);
+        }
+        if name == "@timestamp" {
+            if cols.no_time {
+                return (self.no_value(name, cols, at), numbered);
+            }
+            let from = self.column_of_row("$time", at);
+            let made = count(from, Per::Millisecond, Fraction::Floor);
+            let r = term(&self.s, made, at);
+            proof! {
+                assert forall|q: Asked, w: World, s: Scope| #[trigger] self.place(*cols).sees(q, w, s)
+                    implies worth(w, r, s, field(q, name@)) by {
+                    lemma_seen(self.place(*cols), q, w, s);
+                    assert(worth(w, from, s, read(q, "$time"@)));
+                    assert(worth(w, made, s, millis(read(q, "$time"@))));
+                }
+            }
+            return (r, true);
+        }
+        if name == "@ingesttimestamp" && !cols.changed {
+            let from = self.column_of_row("$arrived", at);
+            let made = count(from, Per::Millisecond, Fraction::Floor);
+            let r = term(&self.s, made, at);
+            proof! {
+                assert forall|q: Asked, w: World, s: Scope| #[trigger] self.place(*cols).sees(q, w, s)
+                    implies worth(w, r, s, field(q, name@)) by {
+                    lemma_seen(self.place(*cols), q, w, s);
+                    assert(worth(w, from, s, read(q, "$arrived"@)));
+                    assert(worth(w, made, s, millis(read(q, "$arrived"@))));
+                }
+            }
+            return (r, true);
+        }
+        if name == "@id" && !cols.changed {
+            let r = self.column_of_row("$id", at);
+            proof! {
+                assert forall|q: Asked, w: World, s: Scope| #[trigger] self.place(*cols).sees(q, w, s)
+                    implies worth(w, r, s, field(q, name@)) by {
+                    lemma_seen(self.place(*cols), q, w, s);
+                    assert(worth(w, r, s, read(q, "$id"@)));
+                }
+            }
+            return (r, numbered);
+        }
+        let stored = stored(name);
+        let r = self.column_of_row(&stored, at);
+        proof! {
+            assert forall|q: Asked, w: World, s: Scope| #[trigger] self.place(*cols).sees(q, w, s)
+                implies worth(w, r, s, field(q, name@)) by {
+                lemma_seen(self.place(*cols), q, w, s);
+                assert(worth(w, r, s, read(q, column_of(name@))));
+            }
+        }
+        (r, numbered)
+    }
+
+    /// No value: what a name holds that LogScale has no field for.
+    #[verus_spec(r =>
+        ensures
+            forall|w: World, s: Scope| #[trigger] worth(w, r, s, Value::Missing),
+    )]
+    fn missing_value(&self, at: ByteSpan) -> Term {
+        let made = Term::constant(Constant::Missing);
+        proof_decl! { let ghost constant = made; }
+        let r = plain_term(&self.s, made, at);
+        proof! {
+            assert forall|w: World, s: Scope| #[trigger] worth(w, r, s, Value::Missing) by {
+                lemma_constant_worth(w, Constant::Missing, constant, s);
+            }
+        }
+        r
+    }
+
+    /// No value, for a name that `meaning` says holds none.
+    #[verus_spec(r =>
+        requires
+            forall|q: Asked, w: World, s: Scope| #[trigger] self.place(*cols).sees(q, w, s) ==> field(q, name@) == Value::Missing,
+        ensures
+            forall|q: Asked, w: World, s: Scope| #[trigger] self.place(*cols).sees(q, w, s) ==> worth(w, r, s, field(q, name@)),
+    )]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        expect(unused_variables, reason = "the columns are what the proof speaks of")
+    )]
+    fn no_value(&self, name: &str, cols: &Columns, at: ByteSpan) -> Term {
+        self.missing_value(at)
+    }
+
+    /// A column of the row.
+    #[verus_spec(r =>
+        ensures
+            forall|q: Asked, w: World, s: Scope| #![trigger worth(w, r, s, read(q, name@))]
+                q.row == s.row ==> worth(w, r, s, read(q, name@)),
+    )]
+    fn column_of_row(&self, name: &str, at: ByteSpan) -> Term {
+        let made = Term::field(name, None);
+        proof_decl! { let ghost asked = made; }
+        let r = plain_term(&self.s, made, at);
+        proof! {
+            assert forall|q: Asked, w: World, s: Scope| #![trigger worth(w, r, s, read(q, name@))]
+                q.row == s.row implies worth(w, r, s, read(q, name@)) by {
+                assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies crate::told::gives(w, x, s, read(q, name@)) by {
+                    assert(says_term(asked.formal(), x));
+                    lemma_plain_gives(w, x, s, read(q, name@));
+                }
+            }
+        }
+        r
+    }
+
+    /// One element of an array that is one column, by the number after the last `[`.
+    #[verus_spec(r =>
+        requires
+            last_open(name@) >= 0,
+            base@ == name@.take(last_open(name@)),
+            cols.layout().lists.contains(column_of(base@)),
+            !cols.layout().elements.contains_key(name@),
+        ensures
+            forall|q: Asked, w: World, s: Scope| #[trigger] self.place(*cols).sees(q, w, s) ==> worth(w, r, s, field(q, name@)),
+    )]
+    fn element_of(&self, name: &str, base: &str, cols: &Columns, at: ByteSpan) -> Term {
+        let Some(index) = element_index(name) else {
+            return self.no_value(name, cols, at);
+        };
+        let list = self.column_of_row(base, at);
+        let number = self.number_value(index, at);
+        let made = get_of(list, number);
+        proof_decl! { let ghost called = made; }
+        let r = term(&self.s, made, at);
+        proof! {
+            let n = index as int;
+            assert forall|q: Asked, w: World, s: Scope| #[trigger] self.place(*cols).sees(q, w, s)
+                implies worth(w, r, s, field(q, name@)) by {
+                lemma_seen(self.place(*cols), q, w, s);
+                lemma_list_item(q, name@, base@, n);
+                assert(worth(w, list, s, read(q, base@)));
+                assert(worth(w, number, s, Value::Int(n)));
+                lemma_get_worth(w, called, seq![list, number], s, read(q, base@), n, field(q, name@));
+            }
+        }
+        r
+    }
+
+    /// A number as a constant.
+    #[verus_spec(r =>
+        ensures
+            forall|w: World, s: Scope| #[trigger] worth(w, r, s, Value::Int(of as int)),
+    )]
+    fn number_value(&self, of: i64, at: ByteSpan) -> Term {
+        let made = Term::constant(Constant::Int(of));
+        proof_decl! { let ghost constant = made; }
+        let r = plain_term(&self.s, made, at);
+        proof! {
+            assert forall|w: World, s: Scope| #[trigger] worth(w, r, s, Value::Int(of as int)) by {
+                lemma_constant_worth(w, Constant::Int(of), constant, s);
+            }
+        }
+        r
+    }
+
+    /// A column as a key that puts rows together, or as a value that is told
+    /// from others. A field of LogScale holds a text, so 5 and "5" are one key;
+    /// what the query itself made as a number stays one.
+    #[verus_spec(r =>
+        ensures
+            forall|q: Asked, w: World, s: Scope| #[trigger] self.place(*cols).sees(q, w, s) ==>
+                worth(w, r, s, if known_number(cols.layout(), name@) {
+                    field(q, name@)
+                } else {
+                    number::cast(field(q, name@), Kind::Str, None, Fraction::Cut)
+                }),
+    )]
+    pub(super) fn key(&self, name: &str, cols: &Columns, at: ByteSpan) -> Term {
+        let (read, numeric) = self.read(name, cols, at);
+        proof! {
+            assert forall|q: Asked, w: World, s: Scope| #[trigger] self.place(*cols).sees(q, w, s)
+                implies numeric == known_number(cols.layout(), name@) by {
+                lemma_known_number(q, name@);
+                assert(numeric == is_number(q, name@));
+            }
+        }
+        if numeric {
+            read
+        } else {
+            self.text_of(read, at)
+        }
+    }
+
+    /// A column as a key that is compared with one of other rows, where the same
+    /// field may hold something else: always its text.
+    #[verus_spec(r =>
+        ensures
+            forall|q: Asked, w: World, s: Scope| #[trigger] self.place(*cols).sees(q, w, s) ==>
+                worth(w, r, s, number::cast(field(q, name@), Kind::Str, None, Fraction::Cut)),
+    )]
+    pub(super) fn text_key(&self, name: &str, cols: &Columns, at: ByteSpan) -> Term {
+        self.text_of(self.read(name, cols, at).0, at)
+    }
+
+    /// A value as a text.
+    #[verus_spec(r =>
+        ensures
+            forall|w: World, s: Scope, v: Value| #[trigger] worth(w, of, s, v) ==>
+                worth(w, r, s, number::cast(v, Kind::Str, None, Fraction::Cut)),
+    )]
+    pub(super) fn text_of(&self, of: Term, at: ByteSpan) -> Term {
+        term(&self.s, cast(of, Kind::Str), at)
+    }
+}
