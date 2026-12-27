@@ -8,7 +8,9 @@
 //!
 //! The order of the lines has no meaning. So a definition made of variables
 //! alone is said of every event that has them all: it gives the variable where
-//! the event has it not, and is a test where it has.
+//! the event has it not, and is a test where it has. Where that is only an event
+//! that may be absent, and others have its variables too, it is also a test of
+//! those together.
 //!
 //! Verus: pending #5246
 
@@ -18,7 +20,7 @@ use opentide_yaral::reading::{Kind, Part, Query, Sign};
 
 use super::expr::is_literal;
 use super::query::{Events, bare_variable, placeholder_names, variables_of};
-use super::{Ctx, Lowering};
+use super::{Ctx, Lowering, Placeholder};
 
 /// A condition read as the definition of a variable: `$name = other`.
 struct Side<'p> {
@@ -58,8 +60,10 @@ impl Lowering<'_, '_> {
             if let Some(side) = sides.get(step.side) {
                 let found = self.placeholders.entry(side.name.clone()).or_default();
                 found.inputs.push(step.input);
+                found.by.insert(step.input, side.condition);
             }
         }
+        self.kinds_of(&sides);
         self.find_optional(parts);
         let optional = &self.optional;
         for found in self.placeholders.values_mut() {
@@ -74,7 +78,7 @@ impl Lowering<'_, '_> {
                 continue;
             };
             if let Some(used) = used.get_mut(side.condition) {
-                *used = true;
+                *used |= !side.fields.is_empty() || self.settles(step.input, condition);
             }
             if step.gives {
                 self.define(side, step.input, condition, out);
@@ -164,27 +168,71 @@ impl Lowering<'_, '_> {
         steps
     }
 
+    /// Whether a condition on variables that is said of `input` needs no other:
+    /// the input has to be there, or one of the variables is only of events that
+    /// may be absent.
+    // unproved(pending #5246)
+    fn settles(&self, input: usize, condition: &Part) -> bool {
+        !self.optional.contains(&input)
+            || placeholder_names(condition)
+                .iter()
+                .filter_map(|name| self.placeholders.get(name))
+                .any(|found| found.inputs.iter().all(|of| self.optional.contains(of)))
+    }
+
+    /// What the variables hold: their type, their zero value and whether a
+    /// function makes them. Variables that a condition says are equal hold the
+    /// same.
+    // unproved(pending #5246)
+    fn kinds_of(&mut self, sides: &[Side]) {
+        let mut equal: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        for side in sides {
+            if let Some(other) = bare_variable(side.other) {
+                equal.entry(side.name.clone()).or_default().push(other);
+                continue;
+            }
+            let field = matches!(side.other.is, Kind::Field(_));
+            let located = if field { self.locate(side.other) } else { None };
+            let one = Placeholder {
+                made: !field,
+                zero: located.map(|(_, path)| path.zero),
+                typed: Some(self.typed(side.other)),
+                ..Placeholder::default()
+            };
+            if let Some(found) = self.placeholders.get_mut(&side.name) {
+                found.holds(&one);
+            }
+        }
+        let mut left: BTreeSet<String> = equal.keys().cloned().collect();
+        while let Some(name) = left.pop_first() {
+            let mut same = vec![name];
+            let mut all = Placeholder::default();
+            let mut n = 0;
+            while let Some(name) = same.get(n).cloned() {
+                n += 1;
+                if let Some(found) = self.placeholders.get(&name) {
+                    all.holds(found);
+                }
+                for other in equal.get(&name).into_iter().flatten() {
+                    if left.remove(other) {
+                        same.push(other.clone());
+                    }
+                }
+            }
+            for name in &same {
+                if let Some(found) = self.placeholders.get_mut(name) {
+                    found.holds(&all);
+                }
+            }
+        }
+    }
+
     /// The column of an input that has the variable a condition defines.
     // unproved(pending #5246)
     fn define(&mut self, side: &Side, input: usize, condition: &Part, out: &mut Events) {
-        let other = side.other;
-        let made = !matches!(other.is, Kind::Field(_)) && bare_variable(other).is_none();
-        let zero = match &other.is {
-            Kind::Field(_) => self.locate(other).map(|(_, p)| p.zero),
-            _ => bare_variable(other)
-                .and_then(|x| self.placeholders.get(&x))
-                .and_then(|p| p.zero.clone()),
-        };
-        let typed = self.typed(other);
-        let value = self.value(other, Ctx::Below(input), 0);
+        let value = self.value(side.other, Ctx::Below(input), 0);
         if let Some(bound) = out.bound.get_mut(input) {
             bound.push((format!("$ph.{}", side.name), value, condition.at));
-        }
-        let found = self.placeholders.entry(side.name.clone()).or_default();
-        found.made |= made;
-        found.typed.get_or_insert(typed);
-        if found.zero.is_none() {
-            found.zero = zero;
         }
     }
 
@@ -218,24 +266,40 @@ impl Lowering<'_, '_> {
     }
 
     /// The inputs an expression reads: those of its fields, and one that has
-    /// each variable.
+    /// each variable: the same for all, but not one that may be absent where
+    /// each variable is also of one that has to be there.
     // unproved(pending #5246)
     pub(super) fn reads_of(&self, part: &Part) -> BTreeSet<usize> {
         let mut reads = self.fields_of(part);
         let names = placeholder_names(part);
-        let mut found = names
-            .iter()
-            .filter_map(|name| self.placeholders.get(name))
-            .peekable();
-        if reads.is_empty() && found.peek().is_some() {
-            reads.extend(self.having_all(part).first());
+        if reads.is_empty()
+            && names
+                .iter()
+                .any(|name| self.placeholders.contains_key(name))
+        {
+            let one = self.having_all(part).into_iter().next();
+            reads.extend(one.filter(|input| self.settles(*input, part)));
         }
-        for found in found {
+        for found in names.iter().filter_map(|name| self.placeholders.get(name)) {
             if !found.inputs.iter().any(|input| reads.contains(input)) {
                 reads.extend(found.inputs.first());
             }
         }
         reads
+    }
+
+    /// The inputs that a part has to have an event of to have a value, one of each
+    /// set: that of a field, and any that has the variable.
+    // unproved(pending #5246)
+    pub(super) fn needs_of(&self, part: &Part) -> Vec<BTreeSet<usize>> {
+        let fields = self.fields_of(part).into_iter();
+        let mut needs: Vec<_> = fields.map(|input| BTreeSet::from([input])).collect();
+        for name in placeholder_names(part) {
+            if let Some(found) = self.placeholders.get(&name) {
+                needs.push(found.inputs.iter().copied().collect());
+            }
+        }
+        needs
     }
 
     /// The inputs that a condition which reads no field is said of: one that has
@@ -251,4 +315,18 @@ impl Lowering<'_, '_> {
         }
         on
     }
+}
+
+impl Placeholder {
+    /// Takes over what another definition says that it holds.
+    fn holds(&mut self, other: &Self) {
+        self.made |= other.made;
+        self.zero = least(self.zero.take(), other.zero.clone());
+        self.typed = least(self.typed, other.typed);
+    }
+}
+
+/// The lesser of two, or the one that there is.
+fn least<T: Ord>(one: Option<T>, other: Option<T>) -> Option<T> {
+    one.into_iter().chain(other).min()
 }

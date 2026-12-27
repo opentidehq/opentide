@@ -10069,8 +10069,8 @@
   "covers": [
    "section::select"
   ],
-  "says": "documented",
-  "source": "https://docs.cloud.google.com/chronicle/docs/investigation/data-tables",
+  "says": "hand",
+  "source": "By hand: the data table page has this search without `select`, and says that it captures unique combinations; its addresses are one each.",
   "events": [
    {
     "fields": {
@@ -10155,6 +10155,358 @@
       "1",
       "2"
      ],
+     "about": [
+      {
+       "ip": [
+        "7",
+        "8"
+       ]
+      }
+     ]
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "a"
+  ],
+  "quiet": true
+ },
+ {
+  "name": "a write of a repeated field is made for each value",
+  "query": "principal.hostname = \"h\"\nexport:\n  %t.write_row(ip: principal.ip)",
+  "covers": [
+   "section::export"
+  ],
+  "says": "hand",
+  "source": "By hand: the data table page writes a field of one value; each of several is written, as none is said to be dropped.",
+  "events": [
+   {
+    "fields": {
+     "principal.ip": [
+      "1",
+      "2"
+     ],
+     "principal.hostname": "h",
+     "network.sent_bytes": 5,
+     "about": [
+      {
+       "ip": [
+        "7",
+        "8"
+       ]
+      }
+     ]
+    }
+   },
+   {
+    "fields": {
+     "principal.ip": [
+      "3"
+     ],
+     "principal.hostname": "h",
+     "network.sent_bytes": 7,
+     "about": [
+      {
+       "ip": [
+        "9"
+       ]
+      }
+     ]
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "a",
+   "b"
+  ],
+  "quiet": true
+ },
+ {
+  "name": "a write of a function of a repeated field is made for each value",
+  "query": "$ip = principal.ip\nexport:\n  %t.write_row(host: principal.hostname, ip: strings.concat($ip, \"x\"))",
+  "covers": [
+   "section::export"
+  ],
+  "says": "hand",
+  "source": "By hand: the data table page writes a field of one value; each of several is written, as none is said to be dropped.",
+  "events": [
+   {
+    "fields": {
+     "principal.ip": [
+      "1",
+      "2"
+     ],
+     "principal.hostname": "h",
+     "network.sent_bytes": 5,
+     "about": [
+      {
+       "ip": [
+        "7",
+        "8"
+       ]
+      }
+     ]
+    }
+   },
+   {
+    "fields": {
+     "principal.ip": [
+      "3"
+     ],
+     "principal.hostname": "h",
+     "network.sent_bytes": 7,
+     "about": [
+      {
+       "ip": [
+        "9"
+       ]
+      }
+     ]
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "a",
+   "b"
+  ],
+  "quiet": true
+ },
+ {
+  "name": "a write of two repeated fields is made for each pair",
+  "query": "$ip = principal.ip\nexport:\n  %t.write_row(ip: $ip, about: about.ip)",
+  "covers": [
+   "section::export"
+  ],
+  "says": "hand",
+  "source": "By hand: the data table page writes a field of one value; each of several is written, as none is said to be dropped.",
+  "events": [
+   {
+    "fields": {
+     "principal.ip": [
+      "1",
+      "2"
+     ],
+     "principal.hostname": "h",
+     "network.sent_bytes": 5,
+     "about": [
+      {
+       "ip": [
+        "7",
+        "8"
+       ]
+      }
+     ]
+    }
+   },
+   {
+    "fields": {
+     "principal.ip": [
+      "3"
+     ],
+     "principal.hostname": "h",
+     "network.sent_bytes": 7,
+     "about": [
+      {
+       "ip": [
+        "9"
+       ]
+      }
+     ]
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "a",
+   "a",
+   "a",
+   "b"
+  ],
+  "quiet": true
+ },
+ {
+  "name": "a function of a repeated field that select shows has a row for each value",
+  "query": "$ip = principal.ip\nabout.ip != \"0\"\nselect:\n  principal.hostname, strings.concat($ip, \"x\")",
+  "covers": [
+   "section::select"
+  ],
+  "says": "hand",
+  "source": "By hand: as for the variable itself.",
+  "events": [
+   {
+    "fields": {
+     "principal.ip": [
+      "1",
+      "2"
+     ],
+     "principal.hostname": "h",
+     "network.sent_bytes": 5,
+     "about": [
+      {
+       "ip": [
+        "7",
+        "8"
+       ]
+      }
+     ]
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "a"
+  ],
+  "quiet": true
+ },
+ {
+  "name": "a repeated field that select shows whole gives the event once",
+  "query": "principal.ip != \"9\"\nselect:\n  principal.ip",
+  "covers": [
+   "section::select"
+  ],
+  "says": "hand",
+  "source": "By hand: the list is shown whole, so its elements are no rows.",
+  "events": [
+   {
+    "fields": {
+     "principal.ip": [
+      "1",
+      "2"
+     ],
+     "principal.hostname": "h",
+     "network.sent_bytes": 5,
+     "about": [
+      {
+       "ip": [
+        "7",
+        "8"
+       ]
+      }
+     ]
+    }
+   }
+  ],
+  "rows": [
+   {
+    "principal.ip": [
+     "1",
+     "2"
+    ]
+   }
+  ],
+  "quiet": true
+ },
+ {
+  "name": "what a stage selects changes no row of it",
+  "query": "stage s {\n  $ip = principal.ip\n  outcome:\n    $b = network.sent_bytes\n  select:\n    $ip\n}\noutcome:\n  $sum = sum($s.b)",
+  "covers": [
+   "section::stage",
+   "section::select"
+  ],
+  "says": "hand",
+  "source": "By hand: the select page says that it only alters how data is displayed.",
+  "events": [
+   {
+    "fields": {
+     "principal.ip": [
+      "1",
+      "2"
+     ],
+     "principal.hostname": "h",
+     "network.sent_bytes": 5,
+     "about": [
+      {
+       "ip": [
+        "7",
+        "8"
+       ]
+      }
+     ]
+    }
+   },
+   {
+    "fields": {
+     "principal.ip": [
+      "3"
+     ],
+     "principal.hostname": "h",
+     "network.sent_bytes": 7,
+     "about": [
+      {
+       "ip": [
+        "9"
+       ]
+      }
+     ]
+    }
+   }
+  ],
+  "rows": [
+   {
+    "sum": 12
+   }
+  ],
+  "quiet": true
+ },
+ {
+  "name": "an outcome that select leaves out keeps its rows",
+  "query": "$ip = principal.ip\noutcome:\n  $o = $ip\n  $h = principal.hostname\nselect:\n  $h",
+  "covers": [
+   "section::outcome",
+   "section::select"
+  ],
+  "says": "hand",
+  "source": "By hand: the select page says that it only alters how data is displayed, so the rows are those without it.",
+  "events": [
+   {
+    "fields": {
+     "principal.ip": [
+      "1",
+      "2"
+     ],
+     "principal.hostname": "h",
+     "network.sent_bytes": 5,
+     "about": [
+      {
+       "ip": [
+        "7",
+        "8"
+       ]
+      }
+     ]
+    }
+   }
+  ],
+  "rows": [
+   {
+    "h": "h"
+   },
+   {
+    "h": "h"
+   }
+  ],
+  "quiet": true
+ },
+ {
+  "name": "a second write of a repeated field is made for each value",
+  "query": "principal.hostname = \"h\"\nexport:\n  %t.write_row(host: principal.hostname)\n  %u.write_row(ip: principal.ip)",
+  "covers": [
+   "section::export"
+  ],
+  "says": "hand",
+  "source": "By hand: the data table page writes a field of one value; each of several is written, as none is said to be dropped.",
+  "events": [
+   {
+    "fields": {
+     "principal.ip": [
+      "1",
+      "2"
+     ],
+     "principal.hostname": "h",
+     "network.sent_bytes": 5,
      "about": [
       {
        "ip": [
@@ -11196,6 +11548,277 @@
     "n": 1,
     "window_start": "2026-01-01T00:00:00Z",
     "window_end": "2026-01-01T00:05:00Z"
+   }
+  ],
+  "quiet": true
+ },
+ {
+  "name": "a count of a variable of either event",
+  "query": "rule r {\n  events:\n    $a.metadata.event_type = \"A\"\n    $b.metadata.event_type = \"B\"\n    $x = $a.principal.hostname\n    $x = $b.principal.hostname\n  match:\n    $x by 5m\n  outcome:\n    $n = count($x)\n  condition:\n    $a or $b\n}",
+  "covers": [
+   "operator::event exists",
+   "function::count"
+  ],
+  "says": "hand",
+  "source": "By hand: the event that is there has the variable, so it counts, in either order of the lines.",
+  "events": [
+   {
+    "fields": {
+     "metadata.event_type": "B",
+     "principal.hostname": "h"
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "A",
+     "principal.hostname": "k"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "x": "h",
+    "n": 1,
+    "window_start": "2026-01-01T00:00:00Z",
+    "window_end": "2026-01-01T00:05:00Z"
+   },
+   {
+    "x": "k",
+    "n": 1,
+    "window_start": "2026-01-01T00:00:00Z",
+    "window_end": "2026-01-01T00:05:00Z"
+   }
+  ],
+  "quiet": true
+ },
+ {
+  "name": "a count of a variable of either event, in either order",
+  "query": "rule r {\n  events:\n    $a.metadata.event_type = \"A\"\n    $b.metadata.event_type = \"B\"\n    $x = $b.principal.hostname\n    $x = $a.principal.hostname\n  match:\n    $x by 5m\n  outcome:\n    $n = count($x)\n  condition:\n    $a or $b\n}",
+  "covers": [
+   "operator::event exists",
+   "function::count"
+  ],
+  "says": "hand",
+  "source": "By hand: the event that is there has the variable, so it counts, in either order of the lines.",
+  "events": [
+   {
+    "fields": {
+     "metadata.event_type": "B",
+     "principal.hostname": "h"
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "A",
+     "principal.hostname": "k"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "x": "h",
+    "n": 1,
+    "window_start": "2026-01-01T00:00:00Z",
+    "window_end": "2026-01-01T00:05:00Z"
+   },
+   {
+    "x": "k",
+    "n": 1,
+    "window_start": "2026-01-01T00:00:00Z",
+    "window_end": "2026-01-01T00:05:00Z"
+   }
+  ],
+  "quiet": true
+ },
+ {
+  "name": "a condition on two variables of two events and of an absent one",
+  "query": "rule r {\n  events:\n    $a.metadata.event_type = \"A\"\n    $b.metadata.event_type = \"B\"\n    $c.metadata.event_type = \"C\"\n    $x = $a.principal.hostname\n    $y = $c.principal.hostname\n    $x = $b.principal.hostname\n    $y = $b.target.hostname\n    $x != $y\n  match:\n    $x by 5m\n  condition:\n    $a and $c and !$b\n}",
+  "covers": [
+   "operator::event absent",
+   "operator::placeholder"
+  ],
+  "says": "hand",
+  "source": "By hand: the two events that are there have the variables, so it is a condition on both, and the absent event decides nothing.",
+  "events": [
+   {
+    "fields": {
+     "metadata.event_type": "A",
+     "principal.hostname": "h"
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "C",
+     "principal.hostname": "h"
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "A",
+     "principal.hostname": "k"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "x": "k",
+    "window_start": "2026-01-01T00:00:00Z",
+    "window_end": "2026-01-01T00:05:00Z"
+   }
+  ],
+  "quiet": true
+ },
+ {
+  "name": "a function of two variables of two events and of an absent one",
+  "query": "rule r {\n  events:\n    $a.metadata.event_type = \"A\"\n    $b.metadata.event_type = \"B\"\n    $c.metadata.event_type = \"C\"\n    $x = $a.principal.hostname\n    $y = $c.principal.hostname\n    $x = $b.principal.hostname\n    $y = $b.target.hostname\n    $z = strings.concat($x, $y)\n    $z = $c.src.hostname\n  match:\n    $x by 5m\n  condition:\n    $a and $c and !$b\n}",
+  "covers": [
+   "operator::event absent",
+   "operator::placeholder"
+  ],
+  "says": "hand",
+  "source": "By hand: the two events that are there have the variables, so it is a condition on both, and the absent event decides nothing.",
+  "events": [
+   {
+    "fields": {
+     "metadata.event_type": "A",
+     "principal.hostname": "h"
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "A",
+     "principal.hostname": "k"
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "C",
+     "src.hostname": "hh",
+     "principal.hostname": "h"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "x": "h",
+    "window_start": "2026-01-01T00:00:00Z",
+    "window_end": "2026-01-01T00:05:00Z"
+   }
+  ],
+  "quiet": true
+ },
+ {
+  "name": "a count of two variables of two events and of an absent one",
+  "query": "rule r {\n  events:\n    $a.metadata.event_type = \"A\"\n    $b.metadata.event_type = \"B\"\n    $c.metadata.event_type = \"C\"\n    $x = $a.principal.hostname\n    $y = $c.principal.hostname\n    $x = $b.principal.hostname\n    $y = $b.target.hostname\n  match:\n    $x by 5m\n  outcome:\n    $n = count(strings.concat($x, $y))\n  condition:\n    $a and $c and !$b\n}",
+  "covers": [
+   "operator::event absent",
+   "operator::placeholder"
+  ],
+  "says": "hand",
+  "source": "By hand: the two events that are there have the variables, so it is a condition on both, and the absent event decides nothing.",
+  "events": [
+   {
+    "fields": {
+     "metadata.event_type": "A",
+     "principal.hostname": "h"
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "C",
+     "principal.hostname": "h"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "x": "h",
+    "n": 1,
+    "window_start": "2026-01-01T00:00:00Z",
+    "window_end": "2026-01-01T00:05:00Z"
+   }
+  ],
+  "quiet": true
+ },
+ {
+  "name": "a function's zero value is kept beside a copy",
+  "query": "rule r {\n  events:\n    $a.metadata.event_type = \"A\"\n    $y = $x\n    $y = $a.target.hostname\n    $x = strings.to_lower($a.target.hostname)\n  match:\n    $x by 5m\n  condition:\n    $a\n}",
+  "covers": [
+   "operator::placeholder"
+  ],
+  "says": "hand",
+  "source": "By hand: the page drops the zero value of a field and not that of a function; what a copy equals is as much a function's, in any order of the lines.",
+  "events": [
+   {
+    "fields": {
+     "metadata.event_type": "A"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "x": "",
+    "window_start": "2026-01-01T00:00:00Z",
+    "window_end": "2026-01-01T00:05:00Z"
+   }
+  ],
+  "quiet": true
+ },
+ {
+  "name": "a copy of a function's zero value is kept",
+  "query": "rule r {\n  events:\n    $a.metadata.event_type = \"A\"\n    $x = strings.to_lower($a.target.hostname)\n    $y = $a.target.hostname\n    $y = $x\n  match:\n    $y by 5m\n  condition:\n    $a\n}",
+  "covers": [
+   "operator::placeholder"
+  ],
+  "says": "hand",
+  "source": "By hand: the page drops the zero value of a field and not that of a function; what a copy equals is as much a function's, in any order of the lines.",
+  "events": [
+   {
+    "fields": {
+     "metadata.event_type": "A"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "y": "",
+    "window_start": "2026-01-01T00:00:00Z",
+    "window_end": "2026-01-01T00:05:00Z"
+   }
+  ],
+  "quiet": true
+ },
+ {
+  "name": "a function of a variable is no key of a search's join",
+  "query": "$a.metadata.event_type = \"A\"\n$b.metadata.event_type = \"B\"\n$x = $a.principal.hostname\n$x = $b.principal.hostname\n$y = hash.sha256($x)\nmatch:\n  $x\noutcome:\n  $n = count($a.metadata.event_type)",
+  "covers": [
+   "function::hash.sha256"
+  ],
+  "says": "hand",
+  "source": "By hand: where a search ignores case the two hosts are equal, though their hashes are not.",
+  "events": [
+   {
+    "fields": {
+     "metadata.event_type": "A",
+     "principal.hostname": "H"
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "B",
+     "principal.hostname": "h"
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "yaral:search_case": 1
+   }
+  },
+  "rows": [
+   {
+    "x": "h",
+    "n": 1
    }
   ],
   "quiet": true

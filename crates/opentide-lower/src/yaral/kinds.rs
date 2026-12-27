@@ -16,7 +16,7 @@ use crate::form::{Choice, Json, Term, copy, under};
 use crate::words::Case;
 
 /// A value's type, as far as the query and the catalogue say it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum Typed {
     /// Text, or something nobody says is not.
     Text,
