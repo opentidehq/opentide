@@ -11,13 +11,13 @@ language = "eql"
 
 [[answer]]
 to = "letter case"
-says = "Exact for `==`, `!=`, `in`, `like`, `regex`, the functions, the event category and join keys. `:`, `in~`, `like~`, `regex~` and a function with `~` ignore it: of ASCII letters alone where a field is compared with a literal, which the index answers, and of every letter where a script compares a computed value with a text. A pattern beside a computed value ignores it of ASCII letters alone, and beside a constant not at all. `regex~` minds it in a range: `[a-z]` finds no capital."
+says = "Exact for `==`, `!=`, `in`, `like`, `regex`, the functions, the event category and join keys. `:`, `in~`, `like~`, `regex~` and a function with `~` ignore it: of ASCII letters alone where a field is compared with a literal, which the index answers, but of every letter for a `regex~` expression there, and of every letter where a script compares a computed value with a text. A pattern beside a computed value ignores it of ASCII letters alone, and beside a constant not at all. `regex~` minds it in a range: `[a-z]` finds no capital."
 status = "measured"
-source = 'https://www.elastic.co/docs/reference/query-languages/eql/eql-syntax#eql-syntax-comparison-operators and Elasticsearch 9.5.6: `s : "é"` does not find `É`, and `concat(s, "") : "é"` does; `s regex~ "[a-z]oo"` finds `fOO` and not `FOO`'
+source = 'https://www.elastic.co/docs/reference/query-languages/eql/eql-syntax#eql-syntax-comparison-operators and Elasticsearch 9.5.6: `s : "é"` does not find `É`, and `concat(s, "") : "é"` and `s regex~ "é+"` do; `s regex~ "[a-z]oo"` finds `fOO` and not `FOO`'
 
 [[answer]]
 to = "missing"
-says = 'Every condition is true or false. A comparison with a missing value is false, and `!=`, `not in` and `not` turn that to true. `== null` asks whether there is no value, `!= null` whether there is one; `""` is a value. A function of a missing value gives null. An optional field (`?user.id`) that no index has is null when the query is planned: a comparison other than `==` and `!=` then has no answer, `and` with one has none, `or` leaves it out, `not` of one has none, and what has none selects nothing. A comparison that also reads a field that is not optional has an answer, but for a sum of the two. `x < null` and its like ask of a field whether it has a value, and have no answer for a computed value.'
+says = 'Every condition is true or false. A comparison with a missing value is false, and `!=`, `not in` and `not` turn that to true. `== null` asks whether there is no value, `!= null` whether there is one; `""` is a value. A function of a missing value gives null. An optional field (`?user.id`) that no index has is null when the query is planned: a comparison other than `==` and `!=` then has no answer, `and` with one has none, `or` leaves it out, `not` of one has none, and what has none selects nothing. A comparison that also reads a field that is not optional has an answer. `x < null` and its like ask of a field whether it has a value, also of one that whole numbers are added to or taken from or that a sign stands before, and are false of what else is computed. Elasticsearch takes such numbers to the other side of a comparison, `?user.id` among them: `?id + n > 1` asks whether `n` has a value.'
 status = "measured"
 source = 'https://www.elastic.co/docs/reference/query-languages/eql/eql-syntax#eql-syntax-optional-fields and Elasticsearch 9.5.6: `not s == "x"` and `s != "x"` keep an event with no s; `not ?nope : "a"` keeps none and `not ?nope == "a"` all'
 
@@ -216,14 +216,14 @@ of = "operator"
 names = ["in", "in~"]
 code = "`eq` with each value, `not in` its `not`."
 status = "measured"
-source = "https://www.elastic.co/docs/reference/query-languages/eql/eql-syntax#eql-syntax-lookup-operators and Elasticsearch 9.5.6: `null` in the list matches nothing, and with nothing else in it `not in` does not either"
+source = "https://www.elastic.co/docs/reference/query-languages/eql/eql-syntax#eql-syntax-lookup-operators and Elasticsearch 9.5.6: `null` in the list matches nothing, and with nothing else in it `not in` does not either; `in~` of a field fails the query on a `null`, and of a computed value `not in~ (null)` holds"
 
 [[row]]
 of = "operator"
 names = ["+", "-", "*", "/", "%"]
 code = "The functions add, subtract, multiply, divide and modulo."
 status = "measured"
-source = "https://www.elastic.co/docs/reference/query-languages/eql/eql-syntax#eql-syntax-math-operators and Elasticsearch 9.5.6: `n / 0` fails the query"
+source = "https://www.elastic.co/docs/reference/query-languages/eql/eql-syntax#eql-syntax-math-operators and Elasticsearch 9.5.6: `n / 0` fails the query; of a `double` field `d`, `d * 49 == 1` finds 1.0 / 49, which it asks as `d == 1.0 / 49`"
 
 [[row]]
 of = "operator"
