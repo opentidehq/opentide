@@ -46,7 +46,7 @@ use crate::form::{Boxed, Choice, Duration, Plan, Term, Why};
 use crate::made::{says_plan, says_term};
 use crate::session::Session;
 use crate::words::{BoxRows, MissingKey};
-use meets::{firsts, in_order, only_all};
+use meets::{in_order, only_all};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::form;
 #[cfg(verus_keep_ghost)]
@@ -507,9 +507,8 @@ fn plan(
     let kept = whole.meets(session, rows)?;
     proof_decl! { let ghost passing = kept; }
     let r = if whole.kind == "value_count" {
-        let fields = once_each(whole.fields());
-        proof_with!(Ghost(*of));
-        firsts(kept, &fields)?
+        proof! { assert(is_whole(whole, said)); }
+        whole.firsts(kept)?
     } else {
         kept
     };

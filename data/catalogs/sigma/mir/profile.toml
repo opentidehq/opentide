@@ -27,7 +27,7 @@ source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70d
 
 [[answer]]
 to = "lists"
-says = "A field with several values is not in the specification: the open value `lists`. The entries of a map are tests of their own, so nothing says that two of them see the same value."
+says = "A field with several values is not in the specification: the open value `lists`. The entries of a map are tests of their own, so nothing says that two of them see the same value. What a key of a correlation, or a value that it counts, is there is a value of its own (`key_lists`)."
 status = "open"
 source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-rules-specification.md#detection"
 
@@ -617,7 +617,7 @@ source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70d
 [[row]]
 of = "correlation"
 names = ["correlation.group-by"]
-code = "The keys, as texts. Without it all events are together. A key whose field has no name makes the correlation a box."
+code = "The keys, as texts. A list stands for each of its different elements, with a row for each, or for no key: `key_lists` is open. Splunk's `by` and `dc` and ES|QL's `BY` and `COUNT_DISTINCT` take each element, and Loki's `json` leaves lists out. Without it all events are together. A key whose field has no name makes the correlation a box."
 status = "documented"
 source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-correlation-rules-specification.md#grouping"
 
@@ -701,14 +701,14 @@ source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70d
 [[row]]
 of = "correlation type"
 names = ["value_count"]
-code = "The same with `distinct` of the field."
+code = "The same with `distinct` of the field. A list is read as in `correlation.group-by`, each element counted; the event is found once, at the row of the first."
 status = "documented"
 source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-correlation-rules-specification.md#value-count-value_count"
 
 [[row]]
 of = "correlation type"
 names = ["value_sum"]
-code = "The same with `sum` of the field as a number. An event that two of the rules match, or a rule with two conditions matches twice, has a row for each. Sigma does not say whether it counts once, so `repeated_event` is open: `keep` leaves all rows, or one of each `$id` with its group and its value. pySigma's backends convert no such sum over several rules or conditions. For an `event_count` they differ: Splunk's `multisearch` has the event twice, and Elasticsearch's `OR` once."
+code = "The same with `sum` of the field as a number. An event that two of the rules match, or a rule with two conditions matches twice, has a row for each. Sigma does not say whether it counts once, so `repeated_event` is open: `keep` leaves all rows, or one of each `$id` with its group and its value. A list is no number and adds nothing: only pySigma's backend for Loki converts a sum, and Loki never sees a list. pySigma's backends convert no such sum over several rules or conditions. For an `event_count` they differ: Splunk's `multisearch` has the event twice, and Elasticsearch's `OR` once."
 status = "documented"
 source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-correlation-rules-specification.md#value-sum-value_sum"
 

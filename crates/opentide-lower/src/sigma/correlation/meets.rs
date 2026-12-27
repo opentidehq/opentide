@@ -10,7 +10,7 @@ use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
 use super::super::correlated::{
-    asks_in_order, choice, compares, fields_of, is_compared, meets_all, takes_all, wants_all,
+    Rules, asks_in_order, choice, compares, fields_of, is_compared, meets_all, takes_all, wants_all,
 };
 use super::super::field::constant;
 #[cfg(verus_keep_ghost)]
@@ -18,9 +18,9 @@ use super::super::meaning::{as_given, number_of};
 use super::super::unknown;
 #[cfg(verus_keep_ghost)]
 use super::says::{gives_firsts, gives_what_passes, nth_column, readings};
-use super::{Not, Read, Rows, Whole, nth};
+use super::{Not, Read, Rows, Whole, nth, once_each};
 #[cfg(verus_keep_ghost)]
-use super::{are_once, names_of};
+use super::{is_whole, names_of};
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
 use crate::form::{Op, Plan, Predicate, Term, Why};
@@ -116,6 +116,63 @@ impl Whole<'_> {
                 let open = holds->Open_0;
                 lemma_condition(holds, a, b, open, *self.of, *condition, counts, why.name());
                 lemma_what_passes(*condition, *self.of, q, p, names_of(counts));
+                assert(says_plan(from, q));
+            }
+        }
+        Ok(made)
+    }
+
+    /// The rows of the first element of each field. A correlation finds an event, and not each value
+    /// that it gives.
+    #[verus_spec(r =>
+        requires
+            exists|rules: Rules| #[trigger] is_whole(*self, rules),
+        ensures
+            r matches Ok(made) && forall|p: means::Plan| #[trigger] says_plan(made.formal(), p)
+                ==> exists|q: means::Plan| #[trigger] says_plan(plan.formal(), q)
+                    && gives_firsts(*self.of, q, p),
+    )]
+    pub(super) fn firsts(&self, plan: Plan) -> Read<Plan> {
+        let fields = once_each(self.fields());
+        proof! {
+            reveal_strlit("eq");
+            reveal_strlit("gt");
+            reveal_strlit("gte");
+            reveal_strlit("lt");
+            reveal_strlit("lte");
+            reveal_strlit("neq");
+        }
+        let mut all: Vec<Predicate> = Vec::with_capacity(fields.len());
+        let mut n = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                compares("eq"@),
+                n <= fields@.len(),
+                all@.len() == n,
+                forall|i: int|
+                    0 <= i < n ==> compared_to(
+                        #[trigger] all@[i],
+                        nth_column(fields@[i].text@),
+                        "eq"@,
+                        Scalar::Int(0),
+                    ),
+            decreases fields@.len() - n,
+        ))]
+        while n < fields.len() {
+            all.push(compare(&nth(&fields[n].text), "eq", &Scalar::Int(0))?);
+            n += 1;
+        }
+        proof_decl! {
+            let ghost tests = all@;
+            let ghost from = plan.formal();
+        }
+        let made = plan.filter(Predicate::all(all));
+        proof! {
+            assert forall|p: means::Plan| #[trigger] says_plan(made.formal(), p) implies exists|
+                q: means::Plan,
+            | #[trigger] says_plan(from, q) && gives_firsts(*self.of, q, p) by {
+                let q = *p->Filter_input;
+                lemma_firsts(*self.of, fields@, tests, q, p);
                 assert(says_plan(from, q));
             }
         }
@@ -447,64 +504,6 @@ pub(super) fn only_all(condition: &Threshold, rules: usize) -> bool {
         count += 1;
     }
     true
-}
-
-/// The rows of the first element of each field. A correlation finds an event, and not each value
-/// that it gives.
-#[verus_spec(r =>
-    with
-        Ghost(of): Ghost<Correlation>,
-    requires
-        are_once(fields@, fields_of(of)),
-    ensures
-        r matches Ok(made) && forall|p: means::Plan| #[trigger] says_plan(made.formal(), p)
-            ==> exists|q: means::Plan| #[trigger] says_plan(plan.formal(), q)
-                && gives_firsts(of, q, p),
-)]
-pub(super) fn firsts(plan: Plan, fields: &[&Word]) -> Read<Plan> {
-    proof! {
-        reveal_strlit("eq");
-        reveal_strlit("gt");
-        reveal_strlit("gte");
-        reveal_strlit("lt");
-        reveal_strlit("lte");
-        reveal_strlit("neq");
-    }
-    let mut all: Vec<Predicate> = Vec::with_capacity(fields.len());
-    let mut n = 0;
-    #[cfg_attr(verus_keep_ghost, verus_spec(
-        invariant
-            compares("eq"@),
-            n <= fields@.len(),
-            all@.len() == n,
-            forall|i: int|
-                0 <= i < n ==> compared_to(
-                    #[trigger] all@[i],
-                    nth_column(fields@[i].text@),
-                    "eq"@,
-                    Scalar::Int(0),
-                ),
-        decreases fields@.len() - n,
-    ))]
-    while n < fields.len() {
-        all.push(compare(&nth(&fields[n].text), "eq", &Scalar::Int(0))?);
-        n += 1;
-    }
-    proof_decl! {
-        let ghost tests = all@;
-        let ghost from = plan.formal();
-    }
-    let made = plan.filter(Predicate::all(all));
-    proof! {
-        assert forall|p: means::Plan| #[trigger] says_plan(made.formal(), p) implies exists|
-            q: means::Plan,
-        | #[trigger] says_plan(from, q) && gives_firsts(of, q, p) by {
-            let q = *p->Filter_input;
-            lemma_firsts(of, fields@, tests, q, p);
-            assert(says_plan(from, q));
-        }
-    }
-    Ok(made)
 }
 
 /// A test of a column against a number, as a comparison of a condition writes it.

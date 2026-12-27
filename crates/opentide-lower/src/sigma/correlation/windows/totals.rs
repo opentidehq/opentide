@@ -3,6 +3,7 @@
 //!
 //! Only ghost code: a normal build has none of it.
 use opentide_semantics::env::Env;
+use opentide_semantics::function::{different, present};
 use opentide_semantics::module as means;
 use opentide_semantics::records::{lemma_texts, lemma_texts_go_on};
 use opentide_semantics::value::{
@@ -13,7 +14,8 @@ use opentide_sigma::rule::{Correlation, Word};
 use vstd::prelude::*;
 
 use super::super::super::correlated::{
-    Hit, Rules, alike, as_a_number, as_counted, as_key, between, choice, element, elements, fields_of, numbers, percent, value_below,
+    Hit, Rules, alike, as_a_number, as_counted, as_key, between, choice, element, elements,
+    fields_of, numbers, percent, under, value_below,
 };
 use super::super::says::seen;
 use super::can_count;
