@@ -1062,6 +1062,40 @@ pub open spec fn operand(text: Text) -> Operand {
     }
 }
 
+/// Whether a character may stand at a place before a unit: it is of a number,
+/// or a sign at its start.
+pub open spec fn before_unit(c: char, at: int) -> bool {
+    '0' <= c <= '9' || c == '.' || c == ',' || c == ' ' || (at == 0 && (c == '+' || c == '-'))
+}
+
+/// Whether a unit may begin with a character: a letter, `%` or either mu.
+pub open spec fn begins_unit(c: char) -> bool {
+    'a' <= c <= 'z' || 'A' <= c <= 'Z' || c == '%' || c == 'µ' || c == 'μ'
+}
+
+/// Whether a text begins as a number and goes on as a unit, and is neither a
+/// number nor a time that is read here. "Measures support units in time or
+/// size": no page says how a size is written, nor a unit's whole name.
+pub open spec fn odd_unit(text: Text) -> bool {
+    operand(text) is Other && exists|i: int|
+        0 < i < text.len() && begins_unit(#[trigger] text[i]) && (forall|k: int|
+            0 <= k < i ==> before_unit(#[trigger] text[k], k)) && exists|k: int|
+            0 <= k < i && '0' <= #[trigger] text[k] <= '9'
+}
+
+/// Whether a comparison or an end of a range writes what no page gives a
+/// meaning: a `!`, `~`, `^`, `*` or `?` by itself, or such a unit, between
+/// quotes and escaped as well.
+pub open spec fn odd_bound(text: Text) -> bool {
+    let of = read(text);
+    has(of, '!') || has(of, '~') || has(of, '^') || wild(of) || odd_unit(text_of(of))
+}
+
+/// The same of an end of a range, where `*` alone leaves the side open.
+pub open spec fn odd_end(text: Text) -> bool {
+    text != "*"@ && odd_bound(text)
+}
+
 /// A number of one unit in another, as a double.
 pub uninterp spec fn quotient(n: Value, unit: int, measure: int) -> Value;
 
@@ -1083,6 +1117,11 @@ pub ghost enum Reading {
     AsItIs,
     /// The bound as a text, which only a text compares with.
     Text,
+    /// Both as their texts.
+    AsText,
+    /// Each bound by its own kind: a number bound compares a number as a number,
+    /// and every other value as a text.
+    ByKind,
 }
 
 /// How a value stands to another: they compare where they are of one kind.
@@ -1104,6 +1143,15 @@ pub open spec fn stands_as_number(sign: Sign, a: Value, b: Value) -> bool {
     }
 }
 
+/// The same of the text a value has and a text: a value with no text stands in no
+/// way to it.
+pub open spec fn stands_as_text(sign: Sign, a: Value, b: Text) -> bool {
+    match as_text(a) {
+        Some(a) => stands(sign, Value::Str(a), Value::Str(b)),
+        None => false,
+    }
+}
+
 /// Whether one value is within one bound.
 pub open spec fn within(q: Asked, name: Text, bound: (Sign, Text), how: Reading, v: Value) -> bool {
     let (sign, text) = bound;
@@ -1113,42 +1161,78 @@ pub open spec fn within(q: Asked, name: Text, bound: (Sign, Text), how: Reading,
             Reading::Number => stands_as_number(sign, v, n),
             Reading::AsItIs => stands(sign, v, n),
             Reading::Text => stands(sign, v, Value::Str(text)),
+            Reading::AsText => stands_as_text(sign, v, text),
+            Reading::ByKind => if v is Int || v is Real {
+                stands(sign, v, n)
+            } else {
+                stands_as_text(sign, v, text)
+            },
         },
         // "A search reads the unit" in that of the field's measure, which "nothing
-        // in a query says", or the field has none. "A rule does not": there the
-        // text is compared as a number, which it is not.
+        // in a query says", or the field has none. On a facet of texts it
+        // compares what is written. "A rule does not": there the text is
+        // compared as a number, which it is not.
         Operand::Duration(n, unit) => match q.surface {
             Surface::Rule => stands_as_number(sign, v, Value::Str(text)),
-            Surface::Search => {
+            Surface::Search => if how is AsText {
+                stands_as_text(sign, v, text)
+            } else {
                 let nth = picks(q, field_name("facet_unit"@, name), 9);
                 nth < 8 && stands_as_number(sign, v, in_measure(n, unit, measures()[nth]))
             },
         },
         Operand::Other => match how {
             Reading::Number => stands_as_number(sign, v, Value::Str(text)),
+            Reading::AsText | Reading::ByKind => stands_as_text(sign, v, text),
             _ => stands(sign, v, Value::Str(text)),
         },
     }
 }
 
-/// How the bounds of a clause are read: one way, or either of two.
+/// How many ways a facet may have a field. "To search on a numerical attribute,
+/// first add it as a facet": in a log search a number may not compare as one. In a
+/// rule it does, as the recorded probes show.
+pub open spec fn facet_answers(q: Asked) -> int {
+    if q.surface is Search {
+        5
+    } else {
+        3
+    }
+}
+
+/// How the bounds of a clause are read: one way, either of two, or none.
 pub open spec fn readings(q: Asked, name: Text, bounds: Seq<(Sign, Text)>) -> Seq<Reading> {
     if exists|i: int| 0 <= i < bounds.len() && operand((#[trigger] bounds[i]).1) is Other {
         // "Nothing says how a bound that is no number compares."
-        if other(q, "range_of_text"@) {
+        let nth = picks(q, open_name("range_of_text"@), 4);
+        if nth == 1 {
             seq![Reading::Number]
+        } else if nth == 2 {
+            seq![Reading::AsText]
+        } else if nth == 3 {
+            // As the open source of Observability Pipelines has a range.
+            seq![Reading::ByKind]
         } else {
             seq![Reading::Text]
         }
-    } else if exists|i: int| 0 <= i < bounds.len() && operand((#[trigger] bounds[i]).1) is Number {
-        // "What becomes of a text is the facet's to say."
-        let nth = picks(q, field_name("facet_type"@, name), 3);
+    } else if exists|i: int|
+        0 <= i < bounds.len() && (operand((#[trigger] bounds[i]).1) is Number || (
+        q.surface is Search && operand(bounds[i].1) is Duration)) {
+        // "What becomes of a text is the facet's to say." In a search the facet
+        // says what a time unit is as well.
+        let nth = picks(q, field_name("facet_type"@, name), facet_answers(q));
         if nth == 0 {
             seq![Reading::Number]
         } else if nth == 1 {
             seq![Reading::AsItIs]
-        } else {
+        } else if nth == 2 {
             seq![Reading::AsItIs, Reading::Text]
+        } else if nth == 3 {
+            // That a facet of texts compares texts is assumed: no page says it.
+            seq![Reading::AsText]
+        } else {
+            // Without a facet nothing is found.
+            Seq::empty()
         }
     } else {
         seq![Reading::Number]
@@ -1224,13 +1308,19 @@ pub open spec fn value_holds(q: Asked, field: Option<Text>, of: Written, depth: 
         },
         Asks::Comparison(sign, than) => match field {
             None => unsaid_in(q, field, "comparison"@, of.at),
-            Some(name) => bounded(q, name, seq![(sign, text_of(read(than.text@)))]),
+            Some(name) => if odd_bound(than.text@) {
+                unsaid_in(q, field, "comparison"@, of.at)
+            } else {
+                bounded(q, name, seq![(sign, text_of(read(than.text@)))])
+            },
         },
         Asks::Range(low, from, high, to) => match field {
             None => unsaid_in(q, field, "range"@, of.at),
             Some(name) => {
                 let bounds = bound(low, from) + bound(high, to);
-                if bounds.len() == 0 {
+                if odd_end(from.text@) || odd_end(to.text@) {
+                    unsaid_in(q, field, "range"@, of.at)
+                } else if bounds.len() == 0 {
                     is_there(q, field)
                 } else {
                     bounded(q, name, bounds)
