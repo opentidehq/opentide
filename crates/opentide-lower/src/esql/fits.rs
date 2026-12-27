@@ -185,6 +185,13 @@ pub(super) open spec fn everywhere(of: Expr, f: spec_fn(Expr) -> bool) -> bool
     }
 }
 
+/// A step of a chain. What is said of each step is asked for under this name:
+/// the type of a chain reads the steps themselves, and a fact about each step
+/// that reads that type would else ask for itself without end.
+pub(super) open spec fn step_at(rest: Seq<(Sign, Expr)>, i: int) -> (Sign, Expr) {
+    rest[i]
+}
+
 // Where the two differ: types -----------------------------------------------------
 /// The type of a sum of two as the lowering has it, `Ty::with`.
 pub open spec fn with_type(a: Ty, b: Ty) -> Ty {
@@ -225,7 +232,7 @@ pub(super) open spec fn lowered_sum(before: Ty, next: Ty) -> Ty {
 pub(super) open spec fn agrees_chain_types(cols: meaning::Columns, of: Expr) -> bool {
     of.says matches Says::Chain(first, rest) ==> forall|i: int|
         0 <= i < rest@.len() ==> {
-            let next = (#[trigger] rest@[i]).1;
+            let next = (#[trigger] step_at(rest@, i)).1;
             let before = meaning::chain_type(cols, of, i as nat);
             let added = meaning::type_of(cols, next);
             &&& lowered_sum(before, added) == meaning::joined_type(before, added)
@@ -252,6 +259,33 @@ pub(super) open spec fn agrees_case_types(of: Expr) -> bool {
     of.says matches Says::Call(c) ==> (c.name@ == "case"@ ==> c.args@.len() > 1)
 }
 
+/// `*` and a map of options, which are written for a box as they are.
+pub(super) open spec fn written_only(of: Expr) -> bool {
+    of.says is Star || of.says is Options
+}
+
+/// What Elasticsearch refuses and the lowering asks the engine of: a query that
+/// does not parse, a text with an escape that is not read (`EVAL a = "\q"`),
+/// and `*` or a map as an operand (`EVAL a = -*`).
+pub(super) open spec fn agrees_read(of: Expr) -> bool {
+    &&& !(of.says is Broken)
+    &&& !(of.says matches Says::Text(None))
+    &&& of.says matches Says::Minus(x) ==> !written_only(*x)
+    &&& of.says matches Says::Cast(x, _) ==> !written_only(*x)
+    &&& of.says matches Says::Chain(first, rest) ==> rest@.len() > 0 && !written_only(*first)
+        && forall|i: int|
+        0 <= i < rest@.len() ==> !written_only((#[trigger] rest@[i]).1)
+}
+
+/// Whether a name after `::` is one of the conversions' types.
+pub uninterp spec fn cast_named(name: Text) -> bool;
+
+/// `::` before a name that is no type, which Elasticsearch refuses
+/// (`EVAL a = x::nothing`).
+pub(super) open spec fn agrees_cast(of: Expr) -> bool {
+    of.says matches Says::Cast(_, t) ==> cast_named(t@)
+}
+
 /// Whether the lowering gives an expression the type that `meaning` does.
 pub(super) open spec fn typed(cols: meaning::Columns, of: Expr) -> bool {
     everywhere(
@@ -262,6 +296,10 @@ pub(super) open spec fn typed(cols: meaning::Columns, of: Expr) -> bool {
                 &&& agrees_minus_types(e)
                 &&& agrees_written_types(e)
                 &&& agrees_case_types(e)
+                &&& agrees_read(e)
+                &&& agrees_interval(e)
+                &&& agrees_number(e)
+                &&& agrees_cast(e)
             },
     )
 }
@@ -277,7 +315,7 @@ pub(super) open spec fn uncomputed(t: Ty) -> bool {
 pub(super) open spec fn agrees_chain(q: Asked, of: Expr) -> bool {
     of.says matches Says::Chain(first, rest) ==> forall|i: int|
         0 <= i < rest@.len() ==> {
-            let (sign, next) = #[trigger] rest@[i];
+            let (sign, next) = #[trigger] step_at(rest@, i);
             let added = meaning::type_of(q.cols, next);
             let joined = meaning::joined_type(meaning::chain_type(q.cols, of, i as nat), added);
             &&& !uncomputed(added)
@@ -310,12 +348,14 @@ pub(super) open spec fn fits_64(n: int) -> bool {
     -0x8000_0000_0000_0000 <= n <= 0x7fff_ffff_ffff_ffff
 }
 
-/// A span of months or years is a text here and a box to the lowering, and one
-/// that is too long has no length there.
+/// A span of months or years is a text here and a box to the lowering, one that
+/// is too long has no length there, and one of no unit is refused by the engine.
 pub(super) open spec fn agrees_interval(of: Expr) -> bool {
-    of.says is Interval ==> !calendar(meaning::span_literal(of)) && representable(
-        meaning::span_literal(of),
-    )
+    of.says is Interval ==> {
+        &&& meaning::span_literal(of) is Some
+        &&& !calendar(meaning::span_literal(of))
+        &&& representable(meaning::span_literal(of))
+    }
 }
 
 // Where the two differ: the range of `integer` -------------------------------------
@@ -345,7 +385,7 @@ pub(super) open spec fn unnarrowed(
 pub(super) open spec fn agrees_range(q: Asked, of: Expr) -> bool {
     &&& of.says matches Says::Chain(first, rest) ==> forall|i: int|
         0 <= i < rest@.len() ==> {
-            let (sign, next) = #[trigger] rest@[i];
+            let (sign, next) = #[trigger] step_at(rest@, i);
             let ta = meaning::chain_type(q.cols, of, i as nat);
             let tb = meaning::type_of(q.cols, next);
             let t = meaning::joined_type(ta, tb);
@@ -456,6 +496,9 @@ pub(super) open spec fn steady(q: Asked, stands: Stands, of: Expr) -> bool {
                 &&& stands.choosing ==> meaning::filtered(q, e) == meaning::holds(q, e)
                 &&& stands.several && e.says is Compare ==> meaning::computed_equals(q, e)
                     == meaning::holds(q, e)
+                &&& stands.several && (e.says is In || e.says is Like) && meaning::cased_test(
+                    e,
+                ) is Some ==> meaning::computed_equals(q, e) == meaning::holds(q, e)
             },
     )
 }
@@ -688,9 +731,15 @@ pub(super) open spec fn worth_of(l: Lower<'_>, r: Val, of: Expr, stands: Stands)
 
 /// The contract of a function that gives the value of an expression.
 pub(super) open spec fn gives_expr(l: Lower<'_>, r: Val, of: Expr, stands: Stands) -> bool {
-    &&& typed(cols_of(l.env), of) ==> shaped(cols_of(l.env), r, of)
+    // Beside aggregates a column that is no key is asked of the engine, and
+    // `*` and a map of options are no values.
+    &&& l.aggs is None && !written_only(of) && typed(cols_of(l.env), of) ==> shaped(
+        cols_of(l.env),
+        r,
+        of,
+    )
     &&& plainly(r.term.formal())
-    &&& worth_of(l, r, of, stands)
+    &&& !written_only(of) ==> worth_of(l, r, of, stands)
 }
 
 /// The contract of a function that gives the predicate of a condition.
@@ -739,15 +788,12 @@ pub(super) open spec fn gives_chain(
     stands: Stands,
 ) -> bool {
     let cols = cols_of(l.env);
-    &&& typed(cols, of) ==> {
+    &&& l.aggs is None && typed(cols, of) ==> {
         &&& r.ty == meaning::chain_type(cols, of, n as nat)
-        &&& n > 0 && r.ty is Unknown ==> column_in(r.term) is None
+        &&& n > 0 ==> column_in(r.term) is None && const_of(r.term) is None
     }
-    &&& typed(cols, of) && n == 0 ==> (of.says matches Says::Chain(first, _) ==> shaped(
-        cols,
-        r,
-        *first,
-    ))
+    &&& l.aggs is None && typed(cols, of) && n == 0 ==> (of.says matches Says::Chain(first, _)
+        ==> shaped(cols, r, *first))
     &&& plainly(r.term.formal())
     &&& forall|q: Asked, w: World, at: Scope|
         #![trigger stays_worth(w, r.term, at, meaning::chain_value(q, of, n as nat))]

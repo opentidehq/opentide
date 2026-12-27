@@ -15,11 +15,11 @@ use opentide_semantics::value::{Value, one};
 use super::expr::{Lower, Stands, constant, pure, whole};
 #[cfg(verus_keep_ghost)]
 use super::fits::{
-    agrees_interval, agrees_minus, agrees_minus_types, agrees_range, agrees_written_types,
+    agrees_chain_types, agrees_interval, agrees_minus, agrees_minus_types, agrees_read, agrees_range, agrees_written_types,
     calendar, chain_step, cols_of, column_in, const_of, covered, everywhere, filled_row, fits,
     gives_call, gives_chain, gives_constant, gives_expr, holds_values, int_of, keeps,
     lemma_leading, negates, negation_row, number_says, refused, representable, rows_hold, shaped,
-    steady, text_of, typed, whole_literal,
+    steady, text_of, typed, whole_literal, written_only,
 };
 #[cfg(verus_keep_ghost)]
 use super::meaning::{self, Asked};
@@ -35,6 +35,7 @@ use vstd::prelude::*;
 #[verus_verify]
 impl Lower<'_> {
     /// `-a`.
+    #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
     #[verus_spec(r =>
         ensures
             keeps(*old(self), *final(self)),
@@ -329,6 +330,7 @@ proof fn lemma_negative_span(l: Lower<'_>, r: Val, of: i64, operand: Expr, stand
 /// What is known of `-x` beside its term is what is known of `x`.
 proof fn lemma_negative_shape(
     cols: meaning::Columns,
+    aggregated: bool,
     of: Val,
     negated: Val,
     r: Val,
@@ -337,7 +339,7 @@ proof fn lemma_negative_shape(
 )
     requires
         negates(e, operand),
-        typed(cols, operand) ==> shaped(cols, of, operand),
+        aggregated || written_only(operand) || !typed(cols, operand) || shaped(cols, of, operand),
         const_of(negated.term) is None,
         column_in(negated.term) is None,
         r.term == negated.term,
@@ -347,9 +349,11 @@ proof fn lemma_negative_shape(
             seq!['-'] + s@,
         ) matches Some(Value::Int(_))),
     ensures
-        typed(cols, e) ==> shaped(cols, r, e),
+        !aggregated && typed(cols, e) ==> shaped(cols, r, e),
 {
-    if typed(cols, e) {
+    hide(agrees_chain_types);
+    if !aggregated && typed(cols, e) {
+        assert(agrees_read(e));
         assert(typed(cols, operand));
         assert(meaning::type_of(cols, e) == meaning::type_of(cols, operand));
         assert(meaning::single(cols, e));
@@ -438,7 +442,7 @@ proof fn lemma_negative_row(
 {
     let cols = cols_of(l.env);
     assert forall|e: Expr| #[trigger] negates(e, operand) implies gives_expr(l, r, e, stands) by {
-        lemma_negative_shape(cols, of, negated, r, operand, e);
+        lemma_negative_shape(cols, l.aggs is Some, of, negated, r, operand, e);
         assert forall|q: Asked, w: World, at: Scope|
             fits(l, q, w, at) && covered(q, stands.choosing, e) && steady(q, stands, e) implies {
             &&& #[trigger] stays_worth(w, r.term, at, meaning::value(q, e))

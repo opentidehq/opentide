@@ -1297,6 +1297,8 @@ impl Term {
     #[verus_spec(r =>
         ensures
             plainly(r.formal()),
+            get(r.formal(), "const"@) is None,
+            get(r.formal(), "field"@) is None,
             forall|x: means::Term| #[trigger] says_term(r.formal(), x) ==> (
                 x matches means::Term::Bool(p) && says(of.formal(), *p)),
     )]
@@ -1304,6 +1306,11 @@ impl Term {
         let r = object(vec![("bool", of.0)]);
         proof! {
             assert(json(r)->Object_0 =~= seq![("bool"@, of.formal())]);
+            reveal_strlit("bool");
+            reveal_strlit("const");
+            reveal_strlit("field");
+            lemma_under(seq![("bool"@, of.formal())], "const"@, -1);
+            lemma_under(seq![("bool"@, of.formal())], "field"@, -1);
             lemma_plainly(json(r));
             assert forall|x: means::Term| #[trigger] says_term(json(r), x) implies (
                 x matches means::Term::Bool(p) && says(of.formal(), *p)) by {

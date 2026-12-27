@@ -4,7 +4,7 @@
 
 use opentide_core::ByteSpan;
 use opentide_esql::Catalog;
-use opentide_esql::reading::{Expr, Says};
+use opentide_esql::reading::{Expr, Says, Sign};
 use opentide_mir::Kind as Is;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::Scope;
@@ -20,7 +20,14 @@ use vstd::prelude::*;
 
 use super::arithmetic::negated_number;
 #[cfg(verus_keep_ghost)]
+use super::expr_proof::{
+    lemma_beside_aggregates, lemma_chain_end, lemma_chain_start, lemma_condition_value,
+    chain_so_far, lemma_chain_next, lemma_opaque, lemma_placed, lemma_same_chain,
+    lemma_same_state, lemma_span, lemma_unread, lemma_untyped,
+};
+#[cfg(verus_keep_ghost)]
 use super::fits::{
+    agrees_cast, cast_named, negates, refused, chain_step, everywhere, gives_chain, typed,
     calendar, casts, cols_of, column_of, fits, gives_column, gives_constant, gives_each,
     gives_expr, gives_opaque, gives_some, keeps, known_of, lemma_absent, lemma_first,
     lemma_leading, named_type, representable, said_single, spans,
@@ -156,7 +163,6 @@ impl Columns {
     }
 
     /// Whether a name is one of them.
-    #[cfg_attr(verus_keep_ghost, verifier::external)]
     pub fn has(&self, name: &str) -> bool {
         self.find(name).is_some()
     }
@@ -341,6 +347,9 @@ pub(super) fn constant(of: Constant, ty: Ty) -> Val {
     ensures
         r matches Some(v) ==> forall|l: Lower<'_>, stands: Stands|
             #[trigger] gives_expr(l, v, *expr, stands),
+        r is None && (expr.says is Number || expr.says is Null || expr.says is Bool
+            || expr.says matches Says::Text(Some(_))) ==> (expr.says matches Says::Number(s)
+            && refused(s@)),
 )]
 fn literal(expr: &Expr) -> Option<Val> {
     match &expr.says {
@@ -483,26 +492,38 @@ impl Lower<'_> {
     }
 
     /// The values of some expressions, in order.
-    // unproved(pending #5242)
-    #[verus_verify(external_body)]
+    #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
     #[verus_spec(r =>
         ensures
             keeps(*old(self), *final(self)),
             gives_each(*old(self), r@, of@, stands),
     )]
     pub(super) fn values(&mut self, of: &[Expr], stands: Stands) -> Vec<Val> {
-        let mut values = Vec::with_capacity(of.len());
+        let mut values: Vec<Val> = Vec::with_capacity(of.len());
         let mut i = 0;
+        #[cfg_attr(
+            verus_keep_ghost,
+            verus_spec(
+                invariant
+                    i <= of@.len(),
+                    keeps(*old(self), *self),
+                    gives_each(*old(self), values@, of@.take(i as int), stands),
+                decreases of@.len() - i,
+            )
+        )]
         while i < of.len() {
-            values.push(self.value(&of[i], stands));
+            proof_decl! { let ghost before = *self; }
+            let value = self.value(&of[i], stands);
+            proof! { lemma_same_state(*old(self), before, value, of@[i as int], stands); }
+            values.push(value);
             i += 1;
         }
+        proof! { assert(of@.take(of@.len() as int) =~= of@); }
         values
     }
 
     /// An expression as a value.
-    // unproved(pending #5242)
-    #[verus_verify(external_body)]
+    #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
     #[verus_spec(r =>
         ensures
             keeps(*old(self), *final(self)),
@@ -510,20 +531,31 @@ impl Lower<'_> {
     )]
     pub(super) fn value(&mut self, expr: &Expr, stands: Stands) -> Val {
         let key = self.key(expr);
-        let mut of = match key {
-            Some(key) => key,
+        let of = match key {
+            Some(key) => {
+                proof! { lemma_beside_aggregates(*old(self), key, *expr, stands); }
+                key
+            }
             None => self.value_of(expr, stands),
         };
+        proof_decl! { let ghost before = of; }
+        let mut of = of;
         of.term = of.term.at(self.s.place(expr.at), self.s.via());
+        proof! {
+            if old(self).aggs is None {
+                lemma_placed(*old(self), before, of, *expr, stands);
+            } else {
+                lemma_beside_aggregates(*old(self), of, *expr, stands);
+            }
+        }
         of
     }
 
     /// The key of a `STATS` that an expression beside its aggregates repeats.
-    // unproved(pending #5242)
-    #[verus_verify(external_body)]
     #[verus_spec(r =>
         ensures
             self.aggs is None ==> r is None,
+            r matches Some(v) ==> plainly(v.term.formal()),
     )]
     fn key(&self, expr: &Expr) -> Option<Val> {
         let aggs = self.aggs.as_ref()?;
@@ -531,6 +563,15 @@ impl Lower<'_> {
             return None;
         }
         let mut i = 0;
+        #[cfg_attr(
+            verus_keep_ghost,
+            verus_spec(
+                invariant
+                    i <= aggs.keys@.len(),
+                    self.aggs is Some,
+                decreases aggs.keys@.len() - i,
+            )
+        )]
         while i < aggs.keys.len() {
             let (asked, key) = &aggs.keys[i];
             if same(asked, expr) {
@@ -541,8 +582,7 @@ impl Lower<'_> {
         None
     }
 
-    // unproved(pending #5242)
-    #[verus_verify(external_body)]
+    #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
     #[verus_spec(r =>
         ensures
             keeps(*old(self), *final(self)),
@@ -553,29 +593,45 @@ impl Lower<'_> {
             Says::Null | Says::Bool(_) | Says::Number(_) | Says::Text(Some(_)) => {
                 match literal(expr) {
                     Some(value) => value,
-                    None => self.opaque(expr),
+                    None => {
+                        let r = self.opaque(expr);
+                        proof! {
+                            lemma_untyped(cols_of(old(self).env), *expr);
+                            lemma_opaque(*old(self), r, *expr, stands);
+                        }
+                        r
+                    }
                 }
             }
             Says::Interval(..) => match self.fixed_span(expr) {
-                Some(of) => constant(Constant::Duration(Duration(of)), Ty::Span),
-                None => self.opaque(expr),
+                Some(of) => {
+                    let r = constant(Constant::Duration(Duration(of)), Ty::Span);
+                    proof! { lemma_span(*old(self), r, of, *expr, stands); }
+                    r
+                }
+                None => {
+                    let r = self.opaque(expr);
+                    proof! {
+                        lemma_untyped(cols_of(old(self).env), *expr);
+                        lemma_opaque(*old(self), r, *expr, stands);
+                    }
+                    r
+                }
             },
             Says::List(items) => self.array(expr, items, stands),
             // Beside aggregates only the keys are columns.
             Says::Name(Some(name)) if self.aggs.is_some() && !self.env.columns.has(name) => {
-                self.opaque(expr)
+                let r = self.opaque(expr);
+                proof! { lemma_opaque(*old(self), r, *expr, stands); }
+                r
             }
             Says::Name(Some(name)) => named(&self.env, name),
-            Says::Minus(of) => self.negative(of, stands),
-            Says::Chain(first, rest) => {
-                let mut left = self.value(first, stands);
-                let mut i = 0;
-                while i < rest.len() {
-                    left = self.computed(left, rest[i].0, &rest[i].1, stands);
-                    i += 1;
-                }
-                left
+            Says::Minus(of) => {
+                let r = self.negative(of, stands);
+                proof! { assert(negates(*expr, **of)); }
+                r
             }
+            Says::Chain(first, rest) => self.chained(expr, first, rest, stands),
             Says::Cast(of, to) => self.cast(expr, of, to, stands),
             Says::Call(call) => self.call(call, expr.at, stands),
             Says::Compare(..)
@@ -587,20 +643,105 @@ impl Lower<'_> {
             | Says::InTuples(..)
             | Says::IsNull(..)
             | Says::Like(_)
-            | Says::Match(..) => Val::one(Term::bool(self.condition(expr, stands)), Ty::Bool),
+            | Says::Match(..) => {
+                // What a `NOT` right over it is told stays with the condition.
+                let stands = Stands {
+                    choosing: stands.choosing,
+                    several: stands.several,
+                    under_not: false,
+                };
+                let of = self.condition(expr, stands);
+                proof_decl! { let ghost condition = of; }
+                let r = Val::one(Term::bool(of), Ty::Bool);
+                proof! { lemma_condition_value(*old(self), condition, r, *expr, stands); }
+                r
+            }
             Says::Text(None)
             | Says::Name(None)
             | Says::Parameter
             | Says::Star
             | Says::Options
             | Says::Deep
-            | Says::Broken => self.opaque(expr),
+            | Says::Broken => {
+                let r = self.opaque(expr);
+                proof! {
+                    if expr.says is Broken || expr.says matches Says::Text(None) {
+                        lemma_unread(cols_of(old(self).env), *expr);
+                    }
+                    lemma_opaque(*old(self), r, *expr, stands);
+                }
+                r
+            }
         }
     }
 
+    /// A chain of one level's operators, from the left.
+    #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
+    #[verus_spec(r =>
+        requires
+            expr.says matches Says::Chain(of, steps) && *of == *first && steps@ == rest@,
+        ensures
+            keeps(*old(self), *final(self)),
+            gives_expr(*old(self), r, *expr, stands),
+    )]
+    fn chained(
+        &mut self,
+        expr: &Expr,
+        first: &Expr,
+        rest: &[(Sign, Expr)],
+        stands: Stands,
+    ) -> Val {
+        let mut left = self.value(first, stands);
+        proof! {
+            lemma_chain_start(*old(self), left, *expr, stands);
+            reveal(chain_so_far);
+        }
+        let mut i = 0;
+        #[cfg_attr(
+            verus_keep_ghost,
+            verus_spec(
+                invariant
+                    i <= rest@.len(),
+                    keeps(*old(self), *self),
+                    expr.says matches Says::Chain(_, steps) && steps@ == rest@,
+                    chain_so_far(*old(self), left, *expr, i as int, stands),
+                decreases rest@.len() - i,
+            )
+        )]
+        while i < rest.len() {
+            proof_decl! {
+                let ghost before = *self;
+                let ghost so_far = left;
+            }
+            proof! {
+                reveal(chain_so_far);
+                lemma_same_chain(before, *old(self), so_far, *expr, i as int, stands);
+            }
+            left = self.computed(left, rest[i].0, &rest[i].1, stands);
+            proof! {
+                lemma_chain_next(
+                    *old(self),
+                    before,
+                    so_far,
+                    left,
+                    *expr,
+                    i as int,
+                    rest@[i as int].0,
+                    rest@[i as int].1,
+                    stands,
+                );
+            }
+            i += 1;
+        }
+        proof! {
+            reveal(chain_so_far);
+            lemma_chain_end(*old(self), left, *expr, stands);
+        }
+        left
+    }
+
     /// `::` and the conversions it stands for.
-    // unproved(pending #5242)
-    #[verus_verify(external_body)]
+    #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
     #[verus_spec(r =>
         ensures
             keeps(*old(self), *final(self)),
@@ -608,7 +749,15 @@ impl Lower<'_> {
     )]
     pub(super) fn cast(&mut self, expr: &Expr, of: &Expr, to: &str, stands: Stands) -> Val {
         let Some(function) = cast_function(to) else {
-            return self.opaque(expr);
+            let r = self.opaque(expr);
+            proof! {
+                if casts(*expr, *of, to@) {
+                    reveal_with_fuel(everywhere, 1);
+                    assert(!agrees_cast(*expr));
+                    assert(!typed(cols_of(old(self).env), *expr));
+                }
+            }
+            return r;
         };
         self.function(&function, alone(of), expr.at, stands)
     }
@@ -730,7 +879,15 @@ impl Lower<'_> {
 }
 
 /// The function that a conversion's type stands for.
-// unproved(pending #5242)
+// unproved(library): the catalog of the types.
+#[verus_verify(external_body)]
+#[verus_spec(r =>
+    ensures
+        match r {
+            Some(f) => f@ == meaning::cast_function(to@),
+            None => !cast_named(to@),
+        },
+)]
 fn cast_function(to: &str) -> Option<String> {
     Catalog::cached()
         .cast_type(to)
@@ -738,6 +895,12 @@ fn cast_function(to: &str) -> Option<String> {
 }
 
 /// One expression as a call's arguments.
+// unproved(library): `std::slice::from_ref`.
+#[verus_verify(external_body)]
+#[verus_spec(r =>
+    ensures
+        r@ == seq![*of],
+)]
 fn alone(of: &Expr) -> &[Expr] {
     std::slice::from_ref(of)
 }
@@ -871,5 +1034,24 @@ fn type_of_items(items: &[Json], ty: Ty) -> Ty {
         Is::Str(_) => Ty::Text,
         Is::Bool(_) => Ty::Bool,
         _ => ty,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::alone;
+    use opentide_core::ByteSpan;
+    use opentide_esql::reading::{Expr, Says, Sign};
+
+    #[test]
+    fn one_expression_is_a_list_of_it() {
+        let of = Expr {
+            at: ByteSpan::new(0, 1),
+            outer: ByteSpan::new(0, 1),
+            says: Says::Null,
+            has_name: false,
+            has_parameter: false,
+        };
+        assert_eq!(alone(&of), std::slice::from_ref(&of));
     }
 }
