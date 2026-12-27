@@ -598,7 +598,7 @@ fn empty_fits(v: &Json, agg: &Agg) -> bool {
     match agg {
         Agg::Sum | Agg::Avg | Agg::Min | Agg::Max => matches!(
             v.kind,
-            Kind::Str(_) | Kind::Int(_) | Kind::Real(_) | Kind::Bool(_)
+            Kind::Str(_) | Kind::Int(_) | Kind::Huge(..) | Kind::Real(_) | Kind::Bool(_)
         ),
         Agg::List | Agg::Distincts => says(v, "list") || says(v, "missing"),
         _ => false,
