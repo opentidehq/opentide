@@ -9,6 +9,8 @@ use super::super::Whole;
 #[cfg(verus_keep_ghost)]
 use super::frame::is_term;
 #[cfg(verus_keep_ghost)]
+use super::super::grid::{is_width, width_of};
+#[cfg(verus_keep_ghost)]
 use super::node::{field, lemma_reads_open, texts_of};
 use super::of_first;
 #[cfg(verus_keep_ghost)]
@@ -26,8 +28,8 @@ impl Whole<'_> {
     /// event. Without an order all rows of a key are tied, so a `keep` with its ties has each.
     #[verus_spec(r =>
         ensures
-            0 < self.within.0 ==> forall|p: means::Plan| #[trigger]
-                says_plan(r.formal(), p) ==> is_kept(p, all, texts_of(keys@), self.within.0 as int),
+            is_width(width_of(*self)) ==> forall|p: means::Plan| #[trigger]
+                says_plan(r.formal(), p) ==> is_kept(p, all, texts_of(keys@), width_of(*self)),
     )]
     pub(super) fn kept(&self, all: Plan, keys: &[&Word]) -> Plan {
         proof_decl! { let ghost (names, every) = (texts_of(keys@), all); }
@@ -63,11 +65,11 @@ impl Whole<'_> {
         proof_decl! { let ghost first = one.formal(); }
         let r = one.with("ties", ties);
         proof! {
-            if 0 < self.within.0 {
+            if is_width(width_of(*self)) {
                 assert forall|p: means::Plan| #[trigger] says_plan(r.formal(), p) implies is_kept(
-                    p, every, names, self.within.0 as int) by {
+                    p, every, names, width_of(*self)) by {
                     lemma_kept_reads(first, r.formal(), p, every, terms, ties_are, names,
-                        self.within.0 as int);
+                        width_of(*self));
                 }
             }
         }

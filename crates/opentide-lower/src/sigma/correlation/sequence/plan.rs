@@ -21,10 +21,11 @@ use super::super::says::{
     all_lined_up, are_plans, are_tables, by_column, gives_occurrences, has_table,
     is_near_each_other, one_stops, rows_of, seen, time_column, times_of,
 };
+use super::super::grid::{Grid, width_of};
 use super::super::windows::drafted::time_of;
 use super::super::{Whole, are_once, is_whole};
 use super::frame::lemma_framed_reads;
-use super::node::{field, is_looked_for, is_mark, is_step, source, target, texts_of};
+use super::node::{field, is_looked_for, is_mark, is_step, lemma_reach, source, target, texts_of};
 use super::picked::{has_right, is_kept, is_right, lemma_kept_table};
 use super::rows::{
     are_shown, column_reading, finds_every, is_lined, is_taken, lemma_found, places_of, readings,
@@ -153,6 +154,7 @@ proof fn lemma_taken(
     names: Seq<Text>,
     time: Text,
     longest: int,
+    g: Grid,
     ordered: bool,
 ) -> (s: SequenceOf)
     requires
@@ -165,9 +167,9 @@ proof fn lemma_taken(
                 inputs[n],
                 names,
                 time,
-                longest,
+                g,
             ),
-        is_looked_for(q, steps, time, longest, names.len() > 0, ordered),
+        is_looked_for(q, steps, time, longest, g, names.len() > 0, ordered),
         q matches means::Plan::Sequence { steps: of, .. } && are_steps(w, of, at.part(0), found)
             && opentide_semantics::meaning::steps(w, of, at.part(0)) == Ok::<Seq<StepOf>, Stop>(
             found,
@@ -176,11 +178,12 @@ proof fn lemma_taken(
         is_taken(
             w.env,
             s,
-            readings(w.env, inputs.len(), names, time, longest),
+            readings(w.env, inputs.len(), names, time, g),
             inputs.len(),
             names,
             time,
             longest,
+            g,
             ordered,
         ),
         forall|n: int| 0 <= n < inputs.len() ==> (#[trigger] s.steps[n]).table == found[n].table,
@@ -192,8 +195,9 @@ proof fn lemma_taken(
         ),
 {
     let n = inputs.len();
-    let r = readings(w.env, n, names, time, longest);
+    let r = readings(w.env, n, names, time, g);
     sequence_is(w, q, at);
+    lemma_reach(w.env, longest, g);
     if let means::Plan::Sequence { steps: of, order, until, missing, .. } = q {
         let ways = opentide_semantics::meaning::ordering(w, order);
         let lacking = opentide_semantics::meaning::missing_key(w, missing);
@@ -213,20 +217,20 @@ proof fn lemma_taken(
             inputs[i],
             names,
             time,
-            longest,
+            g,
         ) by {
             assert(says_step(steps[i].formal(), of[i]));
         }
         assert forall|i: int| 0 <= i < n implies s.times[i] == 1 && crate::told::sequences::is_bare(
             #[trigger] s.steps[i],
         ) by {
-            assert(is_step(of[i], i, inputs[i], names, time, longest));
+            assert(is_step(of[i], i, inputs[i], names, time, g));
             assert(found[i].name == of[i].name);
             reveal(opentide_semantics::meaning::says);
         }
         assert(is_plain(s));
-        lemma_taken_names(s, of, inputs, names, time, longest, found);
-        lemma_taken_reads(w, q, s, of, inputs, names, time, longest, found);
+        lemma_taken_names(s, of, inputs, names, time, g, found);
+        lemma_taken_reads(w, q, s, of, inputs, names, time, g, found);
         s
     } else {
         arbitrary()
@@ -240,7 +244,7 @@ proof fn lemma_taken_names(
     inputs: Seq<Plan>,
     names: Seq<Text>,
     time: Text,
-    longest: int,
+    g: Grid,
     found: Seq<StepOf>,
 )
     requires
@@ -249,7 +253,7 @@ proof fn lemma_taken_names(
         found.len() == inputs.len(),
         of.len() == inputs.len(),
         forall|i: int|
-            0 <= i < of.len() ==> is_step(#[trigger] of[i], i, inputs[i], names, time, longest),
+            0 <= i < of.len() ==> is_step(#[trigger] of[i], i, inputs[i], names, time, g),
         forall|i: int| 0 <= i < of.len() ==> (#[trigger] found[i]).name == of[i].name,
     ensures
         names_apart(s),
@@ -258,17 +262,17 @@ proof fn lemma_taken_names(
     assert forall|i: int| 0 <= i < s.steps.len() implies crate::told::sequences::is_plain_name(
         (#[trigger] s.steps[i]).name,
     ) by {
-        assert(is_step(of[i], i, inputs[i], names, time, longest));
+        assert(is_step(of[i], i, inputs[i], names, time, g));
         lemma_step_name((i + 1) as nat);
     }
     assert forall|i: int, k: int| 0 <= i < k < s.steps.len() implies (#[trigger] s.steps[i]).name
         != (#[trigger] s.steps[k]).name by {
-        assert(is_step(of[i], i, inputs[i], names, time, longest));
-        assert(is_step(of[k], k, inputs[k], names, time, longest));
+        assert(is_step(of[i], i, inputs[i], names, time, g));
+        assert(is_step(of[k], k, inputs[k], names, time, g));
         lemma_step_name((i + 1) as nat);
         lemma_step_name((k + 1) as nat);
     }
-    assert(is_step(of[0], 0, inputs[0], names, time, longest));
+    assert(is_step(of[0], 0, inputs[0], names, time, g));
 }
 
 /// And its terms read the columns of the keys and of the time.
@@ -280,7 +284,7 @@ proof fn lemma_taken_reads(
     inputs: Seq<Plan>,
     names: Seq<Text>,
     time: Text,
-    longest: int,
+    g: Grid,
     found: Seq<StepOf>,
 )
     requires
@@ -288,7 +292,7 @@ proof fn lemma_taken_reads(
         found.len() == inputs.len(),
         of.len() == inputs.len(),
         forall|i: int|
-            0 <= i < of.len() ==> is_step(#[trigger] of[i], i, inputs[i], names, time, longest),
+            0 <= i < of.len() ==> is_step(#[trigger] of[i], i, inputs[i], names, time, g),
         forall|i: int|
             0 <= i < of.len() ==> (#[trigger] found[i]).by == opentide_semantics::meaning::reads(
                 w,
@@ -297,25 +301,25 @@ proof fn lemma_taken_reads(
         q matches means::Plan::Sequence { order: means::Choice::Set(keys), .. } && keys.len() == 1
             && keys[0].by == field(time) && s.order == opentide_semantics::meaning::by(w, keys),
     ensures
-        reads_steps(s, readings(w.env, inputs.len(), names, time, longest)),
+        reads_steps(s, readings(w.env, inputs.len(), names, time, g)),
 {
-    let r = readings(w.env, inputs.len(), names, time, longest);
+    let r = readings(w.env, inputs.len(), names, time, g);
     assert forall|n: int| 0 <= n < s.steps.len() implies (#[trigger] r.keys[n]).len()
         == s.steps[n].by.len() by {
-        assert(is_step(of[n], n, inputs[n], names, time, longest));
+        assert(is_step(of[n], n, inputs[n], names, time, g));
         reveal(opentide_semantics::meaning::reads);
     }
     assert forall|n: int, j: int, here: Scope|
         0 <= n < s.steps.len() && 0 <= j < s.steps[n].by.len() implies #[trigger] (
     s.steps[n].by[j])(here) == Ok::<Value, Stop>((r.keys[n][j])(here.row)) by {
-        assert(is_step(of[n], n, inputs[n], names, time, longest));
+        assert(is_step(of[n], n, inputs[n], names, time, g));
         reveal(opentide_semantics::meaning::reads);
         if j < names.len() {
             lemma_field(w, by_column(names[j]), None, here);
         } else {
             let none = means::Term::Const(Value::Int(0));
             opentide_semantics::spelled::lemma_const(w, Value::Int(0), here);
-            lemma_framed_reads(w, none, |row: Record| Value::Int(0), time, longest, here);
+            lemma_framed_reads(w, none, |row: Record| Value::Int(0), time, g, here);
         }
     }
     assert forall|here: Scope| #[trigger]
@@ -348,6 +352,7 @@ pub(super) open spec fn all_looked_for(
             steps,
             time_of(of.nested),
             of.within.0 as int,
+            width_of(of),
             keys.len() > 0,
             ordered,
         )
@@ -374,7 +379,7 @@ pub(super) open spec fn is_drafted(
             inputs[n],
             texts_of(keys),
             time_of(of.nested),
-            of.within.0 as int,
+            width_of(of),
         )
     &&& are_once(keys, of.of.group_by@)
     &&& ordered == (of.kind@ == "temporal_ordered"@)
@@ -399,6 +404,7 @@ proof fn lemma_node(
             steps,
             time_column(rules, *of.of),
             of.within.0 as int,
+            width_of(of),
             keys.len() > 0,
             ordered,
         ),
@@ -436,9 +442,10 @@ proof fn lemma_node(
                     names,
                     time,
                     of.within.0 as int,
+                    width_of(of),
                     ordered,
                 );
-                let r = readings(w.env, n, names, time, of.within.0 as int);
+                let r = readings(w.env, n, names, time, width_of(of));
                 let kept = lemma_plain_sequence(w.env, s, r, w.run.times(), at.part(9));
                 let out = table(w, q, at)->Ok_0;
                 let tabs = Seq::new(n, |i: int| found[i].table);
@@ -490,14 +497,14 @@ pub(super) proof fn lemma_correlation(
         is_drafted(of, rules, inputs, steps, keys, ordered),
         !of.inner,
         all_looked_for(of, every, steps, keys, ordered),
-        is_kept(p, every, texts_of(keys), of.within.0 as int),
+        is_kept(p, every, texts_of(keys), width_of(of)),
     ensures
         exists|qs: Seq<means::Plan>| #[trigger]
             are_plans(inputs, qs) && gives_occurrences(rules, *of.of, of.inner, qs, p),
 {
     let q = *p->Keep_input;
     let qs = inputs_of(q);
-    lemma_plans(q, inputs, steps, texts_of(keys), time_of(of.nested), of.within.0 as int);
+    lemma_plans(q, inputs, steps, texts_of(keys), time_of(of.nested), width_of(of));
     assert forall|w: World, at: Scope|
         match #[trigger] table(w, p, at) {
             Err(stop) => one_stops(w, qs, stop),
@@ -617,7 +624,7 @@ proof fn lemma_plans(
     steps: Seq<Step>,
     names: Seq<Text>,
     time: Text,
-    longest: int,
+    g: Grid,
 )
     requires
         q matches means::Plan::Sequence { steps: of, .. } && of.len() == steps.len() && forall|
@@ -632,7 +639,7 @@ proof fn lemma_plans(
                 inputs[n],
                 names,
                 time,
-                longest,
+                g,
             ),
     ensures
         are_plans(inputs, inputs_of(q)),
@@ -644,7 +651,7 @@ proof fn lemma_plans(
             qs[n],
         ) by {
             assert(says_step(steps[n].formal(), of[n]));
-            assert(is_step(of[n], n, inputs[n], names, time, longest));
+            assert(is_step(of[n], n, inputs[n], names, time, g));
         }
     }
 }
@@ -895,7 +902,7 @@ pub(super) proof fn lemma_mapped(
         of.inner,
         all_looked_for(of, every, steps, keys, ordered),
         forall|q: means::Plan| #[trigger]
-            says_plan(below.formal(), q) ==> is_kept(q, every, texts_of(keys), of.within.0 as int),
+            says_plan(below.formal(), q) ==> is_kept(q, every, texts_of(keys), width_of(of)),
         says_plan(j, p),
         is_node(j, "map"@, seq![("input"@, below.formal()), ("set"@, each_pair(set))]),
         set.len() == keys.len() + 2,
@@ -907,7 +914,7 @@ pub(super) proof fn lemma_mapped(
     let (q, sets) = lemma_map_of(p, j, below, set, keys);
     let of_every = *q->Keep_input;
     let qs = inputs_of(of_every);
-    lemma_plans(of_every, inputs, steps, texts_of(keys), time_of(of.nested), of.within.0 as int);
+    lemma_plans(of_every, inputs, steps, texts_of(keys), time_of(of.nested), width_of(of));
     assert forall|w: World, at: Scope|
         match #[trigger] table(w, p, at) {
             Err(stop) => one_stops(w, qs, stop),

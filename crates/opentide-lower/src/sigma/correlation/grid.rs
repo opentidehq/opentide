@@ -7,7 +7,7 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::{Env, Fate, Scope, Stop};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::function::{arithmetic, call, date_part, function};
+use opentide_semantics::function::{call, date_part, function, some_list, some_missing};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::json as formal;
 #[cfg(verus_keep_ghost)]
@@ -17,7 +17,7 @@ use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Record, Text, Value, key, one};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::words::Operation;
+use opentide_semantics::number::{Operation, arithmetic};
 #[cfg(verus_keep_ghost)]
 use opentide_sigma::rule::Correlation;
 
@@ -32,6 +32,8 @@ use super::windows::drafted::{bin_json, lemma_bin_form};
 use super::windows::rows::{Says, read_of};
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
+#[cfg(verus_keep_ghost)]
+use crate::made::Reads as _;
 use crate::form::{Constant, Term, Value as _, int};
 #[cfg(verus_keep_ghost)]
 use crate::made::{
@@ -44,6 +46,7 @@ verus! {
 
 // ---- the widths of a grid ----
 /// What a grid is made of: a length of time, or so many months.
+#[cfg(verus_keep_ghost)]
 pub ghost enum Grid {
     Length(int),
     Months(int),
@@ -87,7 +90,7 @@ pub proof fn lemma_width(of: Correlation)
 pub open spec fn dated(part: DatePart, y: means::Term) -> means::Term {
     means::Term::Call(
         means::Function::DatePart {
-            part: means::Choice::Set(part),
+            part,
             zone: means::Choice::Set("UTC"@),
         },
         seq![y],
@@ -220,6 +223,17 @@ pub proof fn lemma_part(row: Record, tc: Text, t: int, g: Grid)
     }
 }
 
+/// The unit of a number's key is one that tells numbers apart.
+proof fn lemma_unit(n: nat)
+    ensures
+        opentide_semantics::value::two_to(n) > 0,
+    decreases n,
+{
+    if n > 0 {
+        lemma_unit((n - 1) as nat);
+    }
+}
+
 /// Two times have one key exactly where they lie in one part of the grid.
 pub proof fn lemma_places(of: Correlation, a: int, b: int)
     requires
@@ -240,6 +254,15 @@ pub proof fn lemma_places(of: Correlation, a: int, b: int)
             super::windows::frames::lemma_steps(x, y, n);
             assert(place(of, a) == x / n);
             assert(place(of, b) == y / n);
+            let (p, q) = (13 + (x / n) * n, 13 + (y / n) * n);
+            let unit = opentide_semantics::value::two_to(1074) as int;
+            lemma_unit(1074);
+            assert(p * unit == q * unit <==> p == q) by (nonlinear_arith)
+                requires
+                    unit > 0,
+            ;
+            assert(key(part_of(a, grid(of))) == opentide_semantics::value::Key::Number(p * unit));
+            assert(key(part_of(b, grid(of))) == opentide_semantics::value::Key::Number(q * unit));
         },
     }
 }
@@ -341,10 +364,44 @@ proof fn lemma_call_both(
         ),
 {
     reveal(call);
-    reveal(function);
     let of = seq![a, b];
     assert(of.map_values(|v: Value| one(v)) =~= of);
     assert(of[0] == a && of[1] == b);
+    if a is Missing || b is Missing {
+        assert(some_missing(of)) by {
+            assert(of[0] is Missing || of[1] is Missing);
+        }
+    } else {
+        assert(!some_missing(of));
+        assert(!some_list(of, 0));
+        if f == means::Function::Add {
+            lemma_sum(e, of, inner);
+        } else {
+            lemma_product(e, of, inner);
+        }
+    }
+}
+
+/// What the sum of two is.
+proof fn lemma_sum(e: Env, of: Seq<Value>, inner: spec_fn(int, Value) -> Fate<Value>)
+    ensures
+        function(e, means::Function::Add, of, inner) == Ok::<Value, Stop>(
+            arithmetic(Operation::Add, of[0], of[1]),
+        ),
+{
+    hide(arithmetic);
+    reveal(function);
+}
+
+/// And their product.
+proof fn lemma_product(e: Env, of: Seq<Value>, inner: spec_fn(int, Value) -> Fate<Value>)
+    ensures
+        function(e, means::Function::Multiply, of, inner) == Ok::<Value, Stop>(
+            arithmetic(Operation::Multiply, of[0], of[1]),
+        ),
+{
+    hide(arithmetic);
+    reveal(function);
 }
 
 /// A call of one argument is worth what it is of that one's value.
@@ -500,9 +557,9 @@ pub proof fn lemma_part_reads(w: World, tc: Text, g: Grid, y: means::Term)
 {
     let x = part_term(g, y);
     let read = part_read(tc, g);
-    reveal(crate::told::windowed::gives);
-    assert forall|at: Scope| #[trigger] crate::told::windowed::gives(w, x, at, read(at.row)) by {
-        assert forall|here: Scope| #[trigger] crate::told::windowed::alike(here, at) implies (term(
+    reveal(crate::told::gives);
+    assert forall|at: Scope| #[trigger] crate::told::gives(w, x, at, read(at.row)) by {
+        assert forall|here: Scope| #[trigger] crate::told::alike(here, at) implies (term(
             w,
             x,
             here,

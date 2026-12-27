@@ -14,8 +14,8 @@ use opentide_sigma::rule::Word as Named;
 use vstd::prelude::*;
 
 use super::super::super::correlated::{
-    Hit, Rules, as_key, choice, holds_both_ends, in_order, is_grouped, occurs, on_a_grid, span,
-    together, under, when, within,
+    Hit, Rules, as_key, choice, holds_both_ends, in_order, is_grouped, months, occurs, on_a_grid,
+    span, together, under, when, within,
 };
 use super::super::are_once;
 use super::super::says::{
@@ -24,8 +24,11 @@ use super::super::says::{
 use super::super::windows::drafted::lemma_span;
 use super::super::windows::frames::lemma_steps;
 use super::super::windows::totals::lemma_key_text;
-use super::frame::{frame_read, lemma_part, part_of};
-use super::node::texts_of;
+use super::super::grid::{
+    Grid, grid, lemma_far, lemma_part, lemma_places, lemma_width, part_of,
+};
+use super::frame::frame_read;
+use super::node::{far, texts_of};
 use crate::form::{Duration, Value as _};
 use crate::made::Reads as _;
 use crate::told::sequences::{
@@ -47,10 +50,10 @@ pub(in super::super) open spec fn column_reading(name: Text) -> spec_fn(Record) 
 }
 
 /// What the time frame of a step reads of a row.
-pub(in super::super) open spec fn frame_reading(e: Env, time: Text, s: int) -> spec_fn(
+pub(in super::super) open spec fn frame_reading(e: Env, time: Text, g: Grid) -> spec_fn(
     Record,
 ) -> Value {
-    frame_read(e, |row: Record| Value::Int(0), time, s)
+    frame_read(e, |row: Record| Value::Int(0), time, g)
 }
 
 /// What the terms of the node read of the rows of `n` rules.
@@ -59,12 +62,12 @@ pub(in super::super) open spec fn readings(
     n: nat,
     names: Seq<Text>,
     time: Text,
-    s: int,
+    g: Grid,
 ) -> Reading {
     Reading {
         keys: Seq::new(
             n,
-            |i: int| names.map_values(|f: Text| key_reading(f)).push(frame_reading(e, time, s)),
+            |i: int| names.map_values(|f: Text| key_reading(f)).push(frame_reading(e, time, g)),
         ),
         time: column_reading(time),
     }
@@ -79,6 +82,7 @@ pub(in super::super) open spec fn is_taken(
     names: Seq<Text>,
     time: Text,
     longest: int,
+    g: Grid,
     ordered: bool,
 ) -> bool {
     &&& is_plain(s)
@@ -86,7 +90,7 @@ pub(in super::super) open spec fn is_taken(
     &&& names_apart(s)
     &&& s.steps.len() == n
     &&& s.steps[0].name == decimal(1)
-    &&& r == readings(e, n, names, time, longest)
+    &&& r == readings(e, n, names, time, g)
     &&& s.in_order == ordered
     &&& s.reuse == (ordered ==> choice(e, "same_event"@, 2) == 1)
     &&& s.ties == if ordered && choice(e, "same_time"@, 2) != 1 {
@@ -94,7 +98,7 @@ pub(in super::super) open spec fn is_taken(
     } else {
         StepTies::Together
     }
-    &&& s.within == Some(Value::Duration(longest))
+    &&& s.within == Some(Value::Duration(far(e, longest, g)))
     &&& s.edge == Some(
         if choice(e, "edge"@, 2) == 0 {
             Edge::Stays
@@ -239,6 +243,7 @@ pub(in super::super) open spec fn is_lined(
         texts_of(keys),
         time_column(rules, of),
         span(of)->0,
+        grid(of),
         of.kind->0.text@ == "temporal_ordered"@,
     )
     &&& forall|n: int| 0 <= n < tabs.len() ==> (#[trigger] s.steps[n]).table == tabs[n]
@@ -250,9 +255,9 @@ pub(super) open spec fn key_of(keys: Seq<&Named>, row: Record) -> Seq<Value> {
 }
 
 /// The time frame of a step that a row of this hit is in.
-spec fn frame_of(e: Env, hit: Hit, s: int) -> Value {
+spec fn frame_of(e: Env, hit: Hit, g: Grid) -> Value {
     if on_a_grid(e) {
-        part_of(when(e, hit)->Time_0, s)
+        part_of(when(e, hit)->Time_0, g)
     } else {
         Value::Int(0)
     }
@@ -391,7 +396,7 @@ spec fn is_row(
     row: Record,
 ) -> bool {
     let x = entry(s, r, n, i);
-    let all = key_of(keys, row).push(frame_of(e, hit, span(of)->0));
+    let all = key_of(keys, row).push(frame_of(e, hit, grid(of)));
     &&& when(e, hit) is Time
     &&& x.who == hit.who
     &&& x.at == when(e, hit)
@@ -430,7 +435,7 @@ proof fn lemma_lined(
         } else {
             StepTies::Together
         },
-        s.within == Some(Value::Duration(span(of)->0)),
+        s.within == Some(Value::Duration(far(e, span(of)->0, grid(of)))),
         s.edge == Some(
             if choice(e, "edge"@, 2) == 0 {
                 Edge::Stays
@@ -476,17 +481,18 @@ proof fn lemma_prepared(
         hits[n][i].who == Who::Events(tabs[n][i].behind),
         tabs[n][i].behind != Set::<Text>::empty(),
         (when(e, hits[n][i])) is Time,
+        i64::MIN <= (when(e, hits[n][i]))->Time_0 <= i64::MAX,
         one(when(e, hits[n][i])) == when(e, hits[n][i]),
         has_group(e, rules, of, hits[n][i], tabs[n][i].row),
         seen(tabs[n][i].row, time_column(rules, of)) == when(e, hits[n][i]),
         (r.time)(tabs[n][i].row) == when(e, hits[n][i]),
         r.keys[n] == texts_of(keys).map_values(|f: Text| key_reading(f)).push(
-            frame_reading(e, time_column(rules, of), span(of)->0),
+            frame_reading(e, time_column(rules, of), grid(of)),
         ),
-        (frame_reading(e, time_column(rules, of), span(of)->0))(tabs[n][i].row) == frame_of(
+        (frame_reading(e, time_column(rules, of), grid(of)))(tabs[n][i].row) == frame_of(
             e,
             hits[n][i],
-            span(of)->0,
+            grid(of),
         ),
         s.steps[n].table == tabs[n],
 {
@@ -499,8 +505,9 @@ proof fn lemma_prepared(
     assert(when(e, hit) is Time);
     assert((r.time)(t.row) == seen(t.row, time_column(rules, of)));
     lemma_span(of);
+    lemma_width(of);
     let at = when(e, hit)->Time_0;
-    lemma_part(t.row, time_column(rules, of), at, at, span(of)->0);
+    lemma_part(t.row, time_column(rules, of), at, grid(of));
     assert(s.steps[n].table == tabs[n]);
 }
 
@@ -536,7 +543,7 @@ proof fn lemma_row(
     let hit = hits[n][i];
     let row = tabs[n][i].row;
     lemma_key_values(e, rules, of, keys, hit, row);
-    let frame = frame_of(e, hit, span(of)->0);
+    let frame = frame_of(e, hit, grid(of));
     let all = key_of(keys, row).push(frame);
     assert(values(s, r, n, i) =~= all);
     assert(crate::told::windowed::ones(values(s, r, n, i)) =~= all) by {
@@ -694,9 +701,19 @@ pub(super) proof fn lemma_same_group(
 }
 
 /// Two rows of one time frame are near each other where their hits are within it.
-proof fn lemma_near(e: Env, a: Entry, b: Entry, x: Hit, y: Hit, longest: int, edge: Edge)
+proof fn lemma_near(
+    e: Env,
+    of: opentide_sigma::rule::Correlation,
+    a: Entry,
+    b: Entry,
+    x: Hit,
+    y: Hit,
+    edge: Edge,
+)
     requires
-        0 < longest,
+        span(of) is Some,
+        i64::MIN <= (when(e, x))->Time_0 <= i64::MAX,
+        i64::MIN <= (when(e, y))->Time_0 <= i64::MAX,
         (when(e, x)) is Time,
         (when(e, y)) is Time,
         a.at == when(e, x),
@@ -707,9 +724,17 @@ proof fn lemma_near(e: Env, a: Entry, b: Entry, x: Hit, y: Hit, longest: int, ed
             Edge::Splits
         },
     ensures
-        within(e, longest, x, y) <==> key(frame_of(e, x, longest)) == key(frame_of(e, y, longest))
-            && opentide_semantics::sequence::near(a, b, Some(Value::Duration(longest)), Some(edge)),
+        within(e, of, x, y) <==> key(frame_of(e, x, grid(of))) == key(frame_of(e, y, grid(of)))
+            && opentide_semantics::sequence::near(
+            a,
+            b,
+            Some(Value::Duration(far(e, span(of)->0, grid(of)))),
+            Some(edge),
+        ),
 {
+    lemma_span(of);
+    lemma_width(of);
+    let longest = far(e, span(of)->0, grid(of));
     let (s, t) = (a.at->Time_0, b.at->Time_0);
     assert(one(a.at) == a.at);
     assert(one(b.at) == b.at);
@@ -726,10 +751,18 @@ proof fn lemma_near(e: Env, a: Entry, b: Entry, x: Hit, y: Hit, longest: int, ed
         == opentide_semantics::value::numbers(apart * 1, longest * 1));
     assert(holds_both_ends(e) == (edge == Edge::Stays));
     if on_a_grid(e) {
-        lemma_steps(s, t, longest);
-        lemma_steps(t, s, longest);
-        assert(key(part_of(s, longest)) == Key::Time((s / longest) * longest));
-        assert(key(part_of(t, longest)) == Key::Time((t / longest) * longest));
+        lemma_places(of, s, t);
+        lemma_places(of, t, s);
+        if crate::sigma::correlated::place(of, s) == crate::sigma::correlated::place(of, t) {
+            // Two times of one part are nearer than the limit that is read.
+            if months(of) is Some {
+                lemma_far(of, s, t);
+            } else {
+                lemma_steps(s, t, longest);
+                lemma_steps(t, s, longest);
+            }
+            assert(apart < longest);
+        }
     }
 }
 
@@ -774,7 +807,7 @@ spec fn may_both(
     b: Hit,
 ) -> bool {
     &&& together(e, rules, of, a, b)
-    &&& within(e, span(of)->0, a, b)
+    &&& within(e, of, a, b)
     &&& of.kind->0.text@ == "temporal_ordered"@ && a.who == b.who ==> choice(e, "same_event"@, 2)
         == 1
 }
@@ -817,14 +850,15 @@ proof fn lemma_pair(
     let (a, b) = (entry(s, r, m, i), entry(s, r, n, j));
     let (x, y) = (hits[m][i], hits[n][j]);
     lemma_same_group(e, rules, of, keys, x, tabs[m][i].row, y, tabs[n][j].row);
-    let long = span(of)->0;
     lemma_keys_with(
         key_of(keys, tabs[m][i].row),
-        frame_of(e, x, long),
+        frame_of(e, x, grid(of)),
         key_of(keys, tabs[n][j].row),
-        frame_of(e, y, long),
+        frame_of(e, y, grid(of)),
     );
-    lemma_near(e, a, b, x, y, long, s.edge->0);
+    lemma_prepared(e, rules, of, keys, s, r, tabs, hits, m, i);
+    lemma_prepared(e, rules, of, keys, s, r, tabs, hits, n, j);
+    lemma_near(e, of, a, b, x, y, s.edge->0);
 }
 
 /// And come in turn where they do.
@@ -920,7 +954,7 @@ proof fn lemma_fit_occurs(
     assert forall|m: int, n: int| 0 <= m < n < one.len() implies {
         let (a, b) = (all[#[trigger] one[m]], all[#[trigger] one[n]]);
         &&& together(e, rules, of, a, b)
-        &&& within(e, span(of)->0, a, b)
+        &&& within(e, of, a, b)
         &&& ordered && a.who == b.who ==> choice(e, "same_event"@, 2) == 1
     } by {
         assert(has_row(s, r, m, at[m]));

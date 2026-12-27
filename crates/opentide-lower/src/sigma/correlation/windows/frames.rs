@@ -17,6 +17,9 @@ use super::super::super::correlated::{
     value_below, when,
 };
 use super::super::are_once;
+use super::super::grid::{
+    Grid, lemma_part, lemma_places as lemma_grid_places, lemma_width, part_of, part_read,
+};
 use super::super::says::{
     all_prepared, by_column, has_all_numbers, has_numbers, is_first, read_column, reading,
     same_but_made, seen, time_column, value_column,
@@ -73,23 +76,6 @@ pub open spec fn key_reads(once: Seq<&Word>) -> Seq<spec_fn(Record) -> Value> {
     once.map_values(|w: &Word| read_of(Says::Column(by_column(w.text@))))
 }
 
-/// The part of a grid that a row lies in.
-pub open spec fn bin_read(tc: Text, s: int) -> spec_fn(Record) -> Value {
-    |row: Record|
-        {
-            let v = seen(row, tc);
-            opentide_semantics::number::bin(
-                v,
-                Value::Duration(s),
-                match one(v) {
-                    Value::Time(_) => Value::Time(0),
-                    Value::Duration(_) => Value::Duration(0),
-                    _ => Value::Int(0),
-                },
-            )
-        }
-}
-
 /// The window over the time frame that ends at each row.
 pub open spec fn sliding_of(e: Env, once: Seq<&Word>, tc: Text, s: int) -> Windowed {
     Windowed {
@@ -102,8 +88,8 @@ pub open spec fn sliding_of(e: Env, once: Seq<&Word>, tc: Text, s: int) -> Windo
 }
 
 /// The window over the part of a grid that each row lies in.
-pub open spec fn grid_of(e: Env, once: Seq<&Word>, tc: Text, s: int) -> Windowed {
-    Windowed { by: key_reads(once).push(bin_read(tc, s)), missing: missing_keys(e), frame: None }
+pub open spec fn grid_of(e: Env, once: Seq<&Word>, tc: Text, g: Grid) -> Windowed {
+    Windowed { by: key_reads(once).push(part_read(tc, g)), missing: missing_keys(e), frame: None }
 }
 
 // ---- what their aggregates are ----
@@ -478,23 +464,11 @@ pub(in super::super) proof fn lemma_steps(a: int, b: int, s: int)
     ;
 }
 
-/// The bin of a row's time.
-pub(in super::super) proof fn lemma_bin(row: Record, tc: Text, t: int, s: int)
-    requires
-        seen(row, tc) == Value::Time(t),
-        s > 0,
-        i64::MIN + s <= t <= i64::MAX,
-    ensures
-        (bin_read(tc, s))(row) == Value::Time((t / s) * s),
-{
-    lemma_steps(t, t, s);
-}
-
 /// A time behind the keys compares with them, and makes no key miss a part.
 proof fn lemma_pushed_time(vi: Seq<Value>, vj: Seq<Value>, x: Value, y: Value, missing: MissingKey)
     requires
-        x is Time,
-        y is Time,
+        x is Time || x is Int,
+        y is Time || y is Int,
     ensures
         as_keys(vi.push(x)) == as_keys(vj.push(y)) <==> as_keys(vi) == as_keys(vj) && key(x) == key(
             y,
@@ -548,14 +522,15 @@ proof fn lemma_gridded(
         is_grouped(e, rules, of, hits[i]),
     ensures
         ({
-            let by = grid_of(e, once, time_column(rules, of), s).by;
+            let by = grid_of(e, once, time_column(rules, of), super::super::grid::grid(of)).by;
             let missing = missing_keys(e);
             (has_key(missing, values_of(by, rows[j].row)) && as_keys(values_of(by, rows[i].row))
                 == as_keys(values_of(by, rows[j].row))) <==> counted_for(e, rules, of, hits, i, j)
         }),
 {
     let tc = time_column(rules, of);
-    let by = grid_of(e, once, tc, s).by;
+    let g = super::super::grid::grid(of);
+    let by = grid_of(e, once, tc, g).by;
     let vi = values_of(key_reads(once), rows[i].row);
     let vj = values_of(key_reads(once), rows[j].row);
     lemma_grouping(e, rules, of, once, hits, rows, i, j);
@@ -564,11 +539,12 @@ proof fn lemma_gridded(
     lemma_when(e, rules, of, hits, rows, j, s);
     let a = when(e, hits[i])->Time_0;
     let b = when(e, hits[j])->Time_0;
-    lemma_bin(rows[i].row, tc, a, s);
-    lemma_bin(rows[j].row, tc, b, s);
-    lemma_steps(a, b, s);
-    lemma_steps(b, a, s);
-    let (x, y) = (Value::Time((a / s) * s), Value::Time((b / s) * s));
+    lemma_width(of);
+    lemma_part(rows[i].row, tc, a, g);
+    lemma_part(rows[j].row, tc, b, g);
+    lemma_grid_places(of, a, b);
+    lemma_grid_places(of, b, a);
+    let (x, y) = (part_of(a, g), part_of(b, g));
     assert(values_of(by, rows[i].row) =~= vi.push(x));
     assert(values_of(by, rows[j].row) =~= vj.push(y));
     lemma_pushed_time(vi, vj, x, y, missing_keys(e));
@@ -1568,7 +1544,7 @@ proof fn lemma_grid_order(
         forall|x: int|
             0 <= x < out1.len() ==> same_kept((#[trigger] out1[x]).row, rows[which1[x]].row),
         0 <= m < out1.len(),
-        frame_of(grid_of(e, once, time_column(rules, of), s), out1, m, order2),
+        frame_of(grid_of(e, once, time_column(rules, of), super::super::grid::grid(of)), out1, m, order2),
     ensures
         read_for(e, rules, of, hits, which1[m], order2.map_values(|x: int| which1[x])),
         forall|t: int|
@@ -1579,7 +1555,7 @@ proof fn lemma_grid_order(
             },
 {
     let tc = time_column(rules, of);
-    let grid = grid_of(e, once, tc, s);
+    let grid = grid_of(e, once, tc, super::super::grid::grid(of));
     let order = order2.map_values(|x: int| which1[x]);
     let i = which1[m];
     assert(which1.contains(i));
@@ -1757,7 +1733,7 @@ proof fn lemma_row(
         windows(
             w,
             both.a2,
-            grid_of(w.env, once, time_column(rules, of), s),
+            grid_of(w.env, once, time_column(rules, of), super::super::grid::grid(of)),
             both.r2,
             out1,
             out2,
@@ -1776,7 +1752,7 @@ proof fn lemma_row(
     let e = w.env;
     let tc = time_column(rules, of);
     let sliding = sliding_of(e, once, tc, s);
-    let grid = grid_of(e, once, tc, s);
+    let grid = grid_of(e, once, tc, super::super::grid::grid(of));
     lemma_all_fresh(both);
     let order2 = lemma_made(w, both.a2, grid, both.r2, out1, out2, which2, k);
     let m = which2[k];
@@ -1946,12 +1922,12 @@ proof fn lemma_same_keys(
     requires
         0 <= i < rows.len() ==> same_kept(row, rows[i].row),
     ensures
-        0 <= i < rows.len() ==> values_of(grid_of(e, once, time_column(rules, of), s).by, row)
-            == values_of(grid_of(e, once, time_column(rules, of), s).by, rows[i].row),
+        0 <= i < rows.len() ==> values_of(grid_of(e, once, time_column(rules, of), super::super::grid::grid(of)).by, row)
+            == values_of(grid_of(e, once, time_column(rules, of), super::super::grid::grid(of)).by, rows[i].row),
 {
     if 0 <= i < rows.len() {
         let tc = time_column(rules, of);
-        let by = grid_of(e, once, tc, s).by;
+        let by = grid_of(e, once, tc, super::super::grid::grid(of)).by;
         let a = values_of(by, row);
         let b = values_of(by, rows[i].row);
         assert forall|k: int| 0 <= k < by.len() implies #[trigger] a[k] == b[k] by {
@@ -2007,7 +1983,7 @@ pub(super) proof fn lemma_two_windows(
         windows(
             w,
             both.a2,
-            grid_of(w.env, once, time_column(rules, of), s),
+            grid_of(w.env, once, time_column(rules, of), super::super::grid::grid(of)),
             both.r2,
             out1,
             out2,
@@ -2035,7 +2011,7 @@ pub(super) proof fn lemma_two_windows(
     let e = w.env;
     let tc = time_column(rules, of);
     let sliding = sliding_of(e, once, tc, s);
-    let grid = grid_of(e, once, tc, s);
+    let grid = grid_of(e, once, tc, super::super::grid::grid(of));
     let which = which2.map_values(|m: int| which1[m]);
     lemma_all_fresh(both);
     lemma_first_of_two(e, rules, of, once, hits, rows, s, w, both, out1, which1);
@@ -2133,17 +2109,22 @@ proof fn lemma_has_grid_key(
     ensures
         has_key(
             missing_keys(e),
-            values_of(grid_of(e, once, time_column(rules, of), s).by, rows[i].row),
+            values_of(
+                grid_of(e, once, time_column(rules, of), super::super::grid::grid(of)).by,
+                rows[i].row,
+            ),
         ),
 {
     let tc = time_column(rules, of);
-    let by = grid_of(e, once, tc, s).by;
+    let g = super::super::grid::grid(of);
+    let by = grid_of(e, once, tc, g).by;
     let v = values_of(key_reads(once), rows[i].row);
     lemma_grouping(e, rules, of, once, hits, rows, i, i);
     lemma_when(e, rules, of, hits, rows, i, s);
     let a = when(e, hits[i])->Time_0;
-    lemma_bin(rows[i].row, tc, a, s);
-    let x = Value::Time((a / s) * s);
+    lemma_width(of);
+    lemma_part(rows[i].row, tc, a, g);
+    let x = part_of(a, g);
     assert(values_of(by, rows[i].row) =~= v.push(x));
     if missing_keys(e) == MissingKey::Drop {
         let before = ones(v);

@@ -24,9 +24,11 @@ use super::super::says::{
     all_lined_up, all_prepared, are_tables, by_column, is_time, one_stops, seen, times_of,
 };
 use super::super::windows::drafted::lemma_span;
-use super::super::windows::frames::lemma_steps;
+use super::super::grid::{
+    Grid, grid, is_width, lemma_part, lemma_places, lemma_width, part_of, width_of,
+};
 use super::super::{Whole, are_once, is_whole};
-use super::frame::{frame_read, framed, is_term, lemma_framed_reads, lemma_part, part_of};
+use super::frame::{frame_read, framed, is_term, lemma_framed_reads};
 use super::node::{field, open_of, reads_only, texts_of};
 use super::rows::{
     are_shown, at_group, finds_every, has_group, key_of, lemma_at, lemma_find, lemma_indexes,
@@ -56,18 +58,18 @@ pub(super) open spec fn of_occurrence(names: Seq<Text>, j: int) -> Text {
 }
 
 /// What the key terms of the `keep` are read as: the group, and the time frame of the last event.
-pub(super) open spec fn key_of_one(names: Seq<Text>, s: int) -> Seq<means::Term> {
+pub(super) open spec fn key_of_one(names: Seq<Text>, g: Grid) -> Seq<means::Term> {
     Seq::new(names.len(), |j: int| field(of_occurrence(names, j))).push(
-        framed(field("last"@), "last"@, s),
+        framed(field("last"@), "last"@, g),
     )
 }
 
 /// Whether a plan is the `keep` over what `all` drafts.
-pub(super) open spec fn is_kept(p: means::Plan, all: Plan, names: Seq<Text>, s: int) -> bool {
+pub(super) open spec fn is_kept(p: means::Plan, all: Plan, names: Seq<Text>, g: Grid) -> bool {
     p matches means::Plan::Keep { input, n, per, order, ties, past } && {
         &&& says_plan(all.formal(), *input)
         &&& n == means::Choice::Set(1nat)
-        &&& per.terms == key_of_one(names, s)
+        &&& per.terms == key_of_one(names, g)
         &&& per.missing == Some(means::Choice::Set(MissingKey::Same))
         &&& per.list == means::Choice::Set(ListKey::Whole)
         &&& order == means::Choice::Set(Seq::<means::OrderKey>::empty())
@@ -85,7 +87,7 @@ pub(super) proof fn lemma_kept_reads(
     terms: Seq<Term>,
     ties: formal::Json,
     names: Seq<Text>,
-    s: int,
+    g: Grid,
 )
     requires
         is_node(
@@ -107,10 +109,10 @@ pub(super) proof fn lemma_kept_reads(
                 (#[trigger] terms[i]).formal(),
                 field(of_occurrence(names, i)),
             ),
-        is_term(terms[names.len() as int].formal(), framed(field("last"@), "last"@, s)),
+        is_term(terms[names.len() as int].formal(), framed(field("last"@), "last"@, g)),
         reads_only::<KeepTies>(ties, open_of("occurrences"@, seq![KeepTies::All, KeepTies::Pick])),
     ensures
-        is_kept(p, all, names, s),
+        is_kept(p, all, names, g),
 {
     letters!["node" "input" "n" "per" "order" "past" "ties" "keep" "missing_key" "list_key"];
     let each = crate::made::each(terms);
@@ -149,7 +151,7 @@ pub(super) proof fn lemma_kept_reads(
         lemma_count(1, n);
         lemma_set::<MissingKey>(MissingKey::Same, per.missing->0);
         lemma_empty_order(order);
-        let keys = key_of_one(names, s);
+        let keys = key_of_one(names, g);
         let written = each->List_0;
         assert(per.terms =~= keys) by {
             assert forall|i: int| 0 <= i < per.terms.len() implies #[trigger] per.terms[i]
@@ -224,10 +226,10 @@ pub(super) open spec fn is_right(
 }
 
 /// What the key terms read of an occurrence.
-spec fn values_of_one(e: Env, names: Seq<Text>, s: int) -> spec_fn(Record) -> Seq<Value> {
+spec fn values_of_one(e: Env, names: Seq<Text>, g: Grid) -> spec_fn(Record) -> Seq<Value> {
     |row: Record|
         Seq::new(names.len(), |j: int| seen(row, of_occurrence(names, j))).push(
-            (frame_read(e, |r: Record| seen(r, "last"@), "last"@, s))(row),
+            (frame_read(e, |r: Record| seen(r, "last"@), "last"@, g))(row),
         )
 }
 
@@ -236,18 +238,18 @@ proof fn lemma_values_read(
     w: World,
     terms: Seq<means::Term>,
     names: Seq<Text>,
-    s: int,
+    g: Grid,
     here: Scope,
     k: int,
 )
     requires
-        terms == key_of_one(names, s),
+        terms == key_of_one(names, g),
         0 <= k < terms.len(),
     ensures
-        gives(w, terms[k], here, (values_of_one(w.env, names, s))(here.row)[k]),
+        gives(w, terms[k], here, (values_of_one(w.env, names, g))(here.row)[k]),
 {
     reveal(gives);
-    let v = (values_of_one(w.env, names, s))(here.row)[k];
+    let v = (values_of_one(w.env, names, g))(here.row)[k];
     assert forall|there: Scope| #[trigger] same_scope(there, here) implies (term(
         w,
         terms[k],
@@ -257,7 +259,7 @@ proof fn lemma_values_read(
             lemma_field(w, of_occurrence(names, k), None, there);
         } else {
             lemma_field(w, "last"@, None, there);
-            lemma_framed_reads(w, field("last"@), |r: Record| seen(r, "last"@), "last"@, s, there);
+            lemma_framed_reads(w, field("last"@), |r: Record| seen(r, "last"@), "last"@, g, there);
         }
     }
 }
@@ -276,7 +278,7 @@ pub(super) proof fn lemma_kept_table(
     requires
         is_whole(of, rules),
         are_once(keys, of.of.group_by@),
-        is_kept(p, every, texts_of(keys), of.within.0 as int),
+        is_kept(p, every, texts_of(keys), width_of(of)),
         is_right(*of.of, rules, false, w, qs, table(w, *p->Keep_input, at.part(0))),
     ensures
         is_right(*of.of, rules, true, w, qs, table(w, p, at)),
@@ -284,7 +286,9 @@ pub(super) proof fn lemma_kept_table(
     let e = w.env;
     let names = texts_of(keys);
     let s = of.within.0 as int;
-    let values = values_of_one(e, names, s);
+    let g = width_of(of);
+    assert(g == grid(*of.of));
+    let values = values_of_one(e, names, g);
     if let means::Plan::Keep { input, n, per, ties, .. } = p {
         assert forall|here: Scope, k: int| 0 <= k < per.terms.len() implies #[trigger] gives(
             w,
@@ -292,7 +296,7 @@ pub(super) proof fn lemma_kept_table(
             here,
             values(here.row)[k],
         ) by {
-            lemma_values_read(w, per.terms, names, s, here, k);
+            lemma_values_read(w, per.terms, names, g, here, k);
         }
         lemma_keep_ties_tells(w, p, at, values);
         if let Ok(rows) = table(w, *input, at.part(0)) {
@@ -385,7 +389,7 @@ proof fn lemma_kept_right(
                 most_of(e, rows),
             ),
         forall|row: Record| #[trigger]
-            by(row) == seq![ones(values_of_one(e, texts_of(keys), s)(row))],
+            by(row) == seq![ones(values_of_one(e, texts_of(keys), grid(of))(row))],
     ensures
         has_right(e, rules, of, true, tabs, hits, those(rows, picked.flatten())),
 {
@@ -693,9 +697,9 @@ proof fn lemma_last(items: Seq<Value>)
 }
 
 /// The time frame of an occurrence whose last event is at `t`.
-spec fn frame_at(e: Env, t: int, s: int) -> Value {
+spec fn frame_at(e: Env, t: int, g: Grid) -> Value {
     if on_a_grid(e) {
-        part_of(t, s)
+        part_of(t, g)
     } else {
         Value::Time(t)
     }
@@ -739,7 +743,7 @@ proof fn lemma_one_frame(
         0 <= i < rows.len(),
         0 <= j < rows.len(),
         forall|row: Record| #[trigger]
-            by(row) == seq![ones(values_of_one(e, texts_of(keys), s)(row))],
+            by(row) == seq![ones(values_of_one(e, texts_of(keys), grid(of))(row))],
     ensures
         has_one_key(rows, by, i, j) == one_frame(e, rules, of, hits.flatten(), found[i], found[j]),
 {
@@ -752,11 +756,11 @@ proof fn lemma_one_frame(
     let (g, h) = (all[a[0]], all[b[0]]);
     lemma_same_group(e, rules, of, keys, g, x.0, h, y.0);
     let (t, u) = (x.1, y.1);
-    let (f, k) = (frame_at(e, t, s), frame_at(e, u, s));
+    let (f, k) = (frame_at(e, t, grid(of)), frame_at(e, u, grid(of)));
     lemma_keys_with(key_of(keys, x.0), f, key_of(keys, y.0), k);
-    lemma_steps(t, u, s);
+    lemma_places(of, t, u);
     let near = if on_a_grid(e) {
-        in_frame(e, s, Value::Time(t), Value::Time(u))
+        in_frame(e, of, Value::Time(t), Value::Time(u))
     } else {
         Value::Time(t) == Value::Time(u)
     };
@@ -766,7 +770,7 @@ proof fn lemma_one_frame(
     if one_frame(e, rules, of, all, a, b) {
         let (v, z) = choose|v: Value, z: Value| #[trigger]
             ends_at(e, all, a, v) && #[trigger] ends_at(e, all, b, z) && if on_a_grid(e) {
-                in_frame(e, span(of)->0, v, z)
+                in_frame(e, of, v, z)
             } else {
                 v == z
             };
@@ -832,11 +836,11 @@ proof fn lemma_one_row(
         0 <= i < rows.len(),
         occurs(e, rules, of, hits.flatten(), found[i]),
         forall|row: Record| #[trigger]
-            by(row) == seq![ones(values_of_one(e, texts_of(keys), s)(row))],
+            by(row) == seq![ones(values_of_one(e, texts_of(keys), grid(of))(row))],
     ensures
         has_group(e, rules, of, hits.flatten()[found[i][0]], r.0),
         ends_at(e, hits.flatten(), found[i], Value::Time(r.1)),
-        by(rows[i].row)[0] == key_of(keys, r.0).push(frame_at(e, r.1, s)),
+        by(rows[i].row)[0] == key_of(keys, r.0).push(frame_at(e, r.1, grid(of))),
 {
     let all = hits.flatten();
     let one = found[i];
@@ -866,13 +870,14 @@ proof fn lemma_one_row(
     assert(ends_at(e, all, one, Value::Time(t)));
     assert(shows(e, rules, of, all, rows, found));
     assert(seen(row, "last"@) == Value::Time(t));
-    lemma_part(row, "last"@, t, t, s);
+    lemma_width(of);
+    lemma_part(row, "last"@, t, grid(of));
     // The values of the key.
     let names = texts_of(keys);
     lemma_indexes(of, keys);
     lemma_key_values(e, rules, of, keys, hit, first);
-    let values = values_of_one(e, names, s)(row);
-    let want = key_of(keys, first).push(frame_at(e, t, s));
+    let values = values_of_one(e, names, grid(of))(row);
+    let want = key_of(keys, first).push(frame_at(e, t, grid(of)));
     assert forall|j: int| 0 <= j < names.len() implies one_of(#[trigger] values[j]) == key_of(
         keys,
         first,
