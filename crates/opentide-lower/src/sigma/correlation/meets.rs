@@ -3,22 +3,24 @@ use std::cmp::Ordering;
 
 use opentide_core::ByteSpan;
 use opentide_mir::{Value as Number, stand};
+#[cfg(verus_keep_ghost)]
+use opentide_sigma::rule::{Correlation, Word};
 use opentide_sigma::rule::{Scalar, Threshold};
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
 use super::super::correlated::{
-    asks_in_order, choice, compares, is_compared, meets_all, takes_all, wants_all,
+    Rules, asks_in_order, choice, compares, fields_of, is_compared, meets_all, takes_all, wants_all,
 };
 use super::super::field::constant;
 #[cfg(verus_keep_ghost)]
 use super::super::meaning::{as_given, number_of};
 use super::super::unknown;
 #[cfg(verus_keep_ghost)]
-use super::names_of;
+use super::says::{gives_firsts, gives_what_passes, nth_column, readings};
+use super::{Not, Read, Rows, Whole, nth, once_each};
 #[cfg(verus_keep_ghost)]
-use super::says::{gives_what_passes, readings};
-use super::{Not, Read, Rows, Whole};
+use super::{is_whole, names_of};
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
 use crate::form::{Op, Plan, Predicate, Term, Why};
@@ -38,8 +40,8 @@ use opentide_semantics::module as means;
 use opentide_semantics::value::{Value, key, keys, two_to};
 #[cfg(verus_keep_ghost)]
 use rows::{
-    asks_each, compared, count_meets, is_one, lemma_compared_so, lemma_condition,
-    lemma_count_meets, lemma_halved, lemma_one_reading, lemma_powers, lemma_readings,
+    asks_each, compared, compared_to, count_meets, is_one, lemma_compared_so, lemma_condition,
+    lemma_count_meets, lemma_firsts, lemma_halved, lemma_one_reading, lemma_powers, lemma_readings,
     lemma_what_passes, reads, reads_taken, texts_of,
 };
 
@@ -114,6 +116,63 @@ impl Whole<'_> {
                 let open = holds->Open_0;
                 lemma_condition(holds, a, b, open, *self.of, *condition, counts, why.name());
                 lemma_what_passes(*condition, *self.of, q, p, names_of(counts));
+                assert(says_plan(from, q));
+            }
+        }
+        Ok(made)
+    }
+
+    /// The rows of the first element of each field. A correlation finds an event, and not each value
+    /// that it gives.
+    #[verus_spec(r =>
+        requires
+            exists|rules: Rules| #[trigger] is_whole(*self, rules),
+        ensures
+            r matches Ok(made) && forall|p: means::Plan| #[trigger] says_plan(made.formal(), p)
+                ==> exists|q: means::Plan| #[trigger] says_plan(plan.formal(), q)
+                    && gives_firsts(*self.of, q, p),
+    )]
+    pub(super) fn firsts(&self, plan: Plan) -> Read<Plan> {
+        let fields = once_each(self.fields());
+        proof! {
+            reveal_strlit("eq");
+            reveal_strlit("gt");
+            reveal_strlit("gte");
+            reveal_strlit("lt");
+            reveal_strlit("lte");
+            reveal_strlit("neq");
+        }
+        let mut all: Vec<Predicate> = Vec::with_capacity(fields.len());
+        let mut n = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                compares("eq"@),
+                n <= fields@.len(),
+                all@.len() == n,
+                forall|i: int|
+                    0 <= i < n ==> compared_to(
+                        #[trigger] all@[i],
+                        nth_column(fields@[i].text@),
+                        "eq"@,
+                        Scalar::Int(0),
+                    ),
+            decreases fields@.len() - n,
+        ))]
+        while n < fields.len() {
+            all.push(compare(&nth(&fields[n].text), "eq", &Scalar::Int(0))?);
+            n += 1;
+        }
+        proof_decl! {
+            let ghost tests = all@;
+            let ghost from = plan.formal();
+        }
+        let made = plan.filter(Predicate::all(all));
+        proof! {
+            assert forall|p: means::Plan| #[trigger] says_plan(made.formal(), p) implies exists|
+                q: means::Plan,
+            | #[trigger] says_plan(from, q) && gives_firsts(*self.of, q, p) by {
+                let q = *p->Filter_input;
+                lemma_firsts(*self.of, fields@, tests, q, p);
                 assert(says_plan(from, q));
             }
         }
@@ -451,8 +510,7 @@ pub(super) fn only_all(condition: &Threshold, rules: usize) -> bool {
 #[verus_spec(r =>
     ensures
         r is Ok <==> (compares(op@) && !(number_of(*than) is Missing)),
-        r matches Ok(made) ==> forall|c: (opentide_sigma::rule::Word, opentide_sigma::rule::Value)|
-            c.0.text@ == op@ && c.1.of == *than ==> #[trigger] compared(made, column@, c),
+        r matches Ok(made) ==> compared_to(made, column@, op@, *than),
 )]
 fn compare(column: &str, op: &str, than: &Scalar) -> Read<Predicate> {
     proof! {
@@ -495,15 +553,12 @@ fn compare(column: &str, op: &str, than: &Scalar) -> Read<Predicate> {
     proof_decl! { let ghost first = test.formal(); }
     let made = if negated { test.negated() } else { test };
     proof! {
-        assert forall|c: (opentide_sigma::rule::Word, opentide_sigma::rule::Value)|
-            c.0.text@ == op@ && c.1.of == *than implies #[trigger] compared(made, column@, c) by {
-            assert(given[0] == value);
-            assert(as_given(*than) == Some(number_of(c.1.of)));
-            assert forall|w: World, at: Scope| #[trigger] worth(w, given[0], at, number_of(c.1.of)) by {
-                assert(worth(w, value, at, as_given(*than)->0));
-            }
-            lemma_compared_so(made, first, subject, op_is, given, negated, column@, c);
+        assert(given[0] == value);
+        assert(as_given(*than) == Some(number_of(*than)));
+        assert forall|w: World, at: Scope| #[trigger] worth(w, given[0], at, number_of(*than)) by {
+            assert(worth(w, value, at, as_given(*than)->0));
         }
+        lemma_compared_so(made, first, subject, op_is, given, negated, column@, op@, *than);
     }
     Ok(made)
 }
