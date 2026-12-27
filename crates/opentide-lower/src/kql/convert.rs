@@ -375,7 +375,7 @@ pub(super) fn elements_of(of: Term) -> Term {
 
 /// Whether a list of one is told from its element: what makes a list or takes a
 /// part of a value gives it as it is, and a column does not.
-fn is_exact(of: &Json) -> bool {
+pub(super) fn is_exact(of: &Json) -> bool {
     if let Some(cases) = under(of, "choose") {
         return cases_are_exact(cases) && else_is_exact(of);
     }

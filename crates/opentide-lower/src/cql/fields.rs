@@ -1,15 +1,15 @@
 //! The stages that write fields of each row: `lowercase()`,
 //! `parseFixedWidth()`, the flags of a number, and the two beta functions.
 //!
-//! Verus: out of scope (rule 4): it is driven from `rowan` trees
+//! Verus: pending #5245
 
 use opentide_core::ByteSpan;
 
 use crate::form::{Choice, Op, Predicate, Term};
 
-use super::args::Call;
 use super::filter::RAW;
 use super::{Columns, Flow, Lowerer};
+use opentide_cql::reading::Call;
 
 /// Whether a name is one the query may write a column of: not one of the
 /// event's own.
@@ -49,7 +49,7 @@ impl Lowerer<'_> {
         let names: Vec<String> = call
             .all(parameter)
             .iter()
-            .map(|a| a.literal(self.query).filter(|n| own(n)))
+            .map(|a| a.literal().filter(|n| own(n)))
             .collect::<Option<_>>()?;
         let twice = names
             .iter()
@@ -65,7 +65,7 @@ impl Lowerer<'_> {
             return None;
         }
         if let Some(include) = call.get("include")
-            && include.literal(self.query)? != "values"
+            && include.literal()? != "values"
         {
             return None;
         }
@@ -93,14 +93,14 @@ impl Lowerer<'_> {
         let widths: Vec<i64> = call
             .all("widths")
             .iter()
-            .map(|a| a.literal(self.query)?.parse().ok().filter(|w| *w > 0))
+            .map(|a| a.literal()?.parse().ok().filter(|w| *w > 0))
             .collect::<Option<_>>()?;
         if widths.len() != names.len() {
             return None;
         }
-        let trim = call.flag(self.query, "trim", true)?;
+        let trim = call.flag("trim", true)?;
         let field = match call.get("field") {
-            Some(field) => field.literal(self.query)?,
+            Some(field) => field.literal()?,
             None => RAW.to_owned(),
         };
         let unit =
@@ -136,7 +136,7 @@ impl Lowerer<'_> {
         if !flags.iter().all(|(_, name)| own(name)) {
             return None;
         }
-        let only_true = call.flag(self.query, "onlyTrue", false)?;
+        let only_true = call.flag("onlyTrue", false)?;
         let mut set = Vec::new();
         for (bit, name) in flags {
             let bits = self.bit_field(call, &flow.cols)?;
@@ -202,9 +202,9 @@ impl Lowerer<'_> {
         if !call.only(&["as", "parameter"]) {
             return None;
         }
-        let name = call.literal(self.query, "as").filter(|n| own(n))?;
-        call.literal(self.query, "parameter")?;
-        let parameter = call.get("parameter")?.at();
+        let name = call.literal("as").filter(|n| own(n))?;
+        call.literal("parameter")?;
+        let parameter = call.get("parameter")?.at;
         self.s.leave_out(
             parameter,
             "the value of a parameter is open, whatever it is called",
