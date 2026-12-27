@@ -728,7 +728,7 @@ fn long_constants_lack_budget() {
     let list = json!({"main": {"node": "map", "input": source(), "set": [["l",
         {"call": "coalesce", "args": vec![json!({"const": vec!["a"; 1_000]}); 5]}]]}});
     assert!(matches!(
-        given(&list, &trace, Some(100_000)),
+        given(&list, &trace, Some(500_000)),
         Err(Lacks::Budget)
     ));
 }
