@@ -290,6 +290,16 @@ fn a_box_of_a_call_says_what_it_reads() {
             "FIELD_EXTRACT(f, \"k\")",
             r#""reads":"args","same_answer":"always","on_failure":"missing""#,
         ),
+        // An inference error fails the query. What a box does not say of its
+        // answer is the worst case.
+        (
+            "TEXT_EMBEDDING(a, \"m\")",
+            r#""why":"closed","on_failure":"fail""#,
+        ),
+        (
+            "EMBEDDING(a, \"m\")",
+            r#""why":"closed","on_failure":"fail""#,
+        ),
         // Nothing said of what it reads is all that it may.
         ("SCORE(a)", r#""why":"closed","same_answer":"run""#),
         (
