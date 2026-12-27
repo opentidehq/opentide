@@ -12,9 +12,9 @@ use opentide_semantics::function::sorted;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::keys::{By, as_keys, places};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::sequence::{self as formal, Entry};
+use opentide_semantics::sequence::{self as formal, Entry, Who};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::value::{Key, Order, Value as Means, key, keys, numbers};
+use opentide_semantics::value::{Key, Order, Text, Value as Means, key, keys, numbers};
 use opentide_semantics::words::{Dir, Place};
 
 use crate::aggregated::how_many;
@@ -23,9 +23,9 @@ use crate::among::{is_among, lemma_all_among};
 use crate::entered::{Entered, same_who};
 #[cfg(verus_keep_ghost)]
 use crate::entered::{all_placed, entries_of, entry_of};
-use crate::given::{Ended, Environment, Lacks};
+use crate::given::{Ended, Given, Lacks};
 #[cfg(verus_keep_ghost)]
-use crate::given::{given_of, lacking, lemma_some_env};
+use crate::given::{given_by, lacking, lemma_some_env};
 #[cfg(verus_keep_ghost)]
 use crate::grouping::ints_of;
 use crate::hunt::{Hunt, Met, one_key};
@@ -45,6 +45,7 @@ use crate::standing::{by_place, lemma_sorted, lemma_stands, places_of, runs, sta
 use crate::value::Value;
 #[cfg(verus_keep_ghost)]
 use crate::value::{value_of, values_of};
+use vstd::hash_map::StringHashMap;
 
 verus! {
 
@@ -70,29 +71,6 @@ pub open(crate) spec fn refs_placed(of: Seq<&Entered>, many: nat) -> bool {
 
 } // verus!
 
-/// Whether a row is among some.
-#[verus_spec(r =>
-    ensures
-        r == exists|i: int| 0 <= i < all@.len() && (#[trigger] turns_of(all@)[i]).who == entry_of(*one).who,
-)]
-fn has_who(all: &Vec<&Entered>, one: &Entered) -> bool {
-    let mut i: usize = 0;
-    #[cfg_attr(verus_keep_ghost, verus_spec(
-        invariant
-            i <= all@.len(),
-            forall|k: int| 0 <= k < i ==> (#[trigger] turns_of(all@)[k]).who != entry_of(*one).who,
-        decreases all@.len() - i,
-    ))]
-    while i < all.len() {
-        proof! { assert(turns_of(all@)[i as int] == entry_of(*all@[i as int])); }
-        if same_who(&all[i].line, &one.line) {
-            return true;
-        }
-        i += 1;
-    }
-    false
-}
-
 /// Adds the rows that are not there yet.
 #[verus_verify(spinoff_prover)]
 #[verus_spec(
@@ -103,11 +81,13 @@ fn has_who(all: &Vec<&Entered>, one: &Entered) -> bool {
         turns_of(old(out)@) == formal::once_each(before),
         refs_placed(old(out)@, many),
         all_placed(rows@, many),
+        indexes(*old(index), turns_of(old(out)@)),
     ensures
         turns_of(final(out)@) == formal::once_each(before + entries_of(rows@)),
         refs_placed(final(out)@, many),
+        indexes(*final(index), turns_of(final(out)@)),
 )]
-fn add_different<'a>(out: &mut Vec<&'a Entered>, rows: &'a Vec<Entered>) {
+fn add_different<'a>(out: &mut Vec<&'a Entered>, index: &mut Index, rows: &'a Vec<Entered>) {
     let mut i: usize = 0;
     proof_decl! { let ghost all = entries_of(rows@); }
     proof! { assert(before + all.take(0) =~= before); }
@@ -118,6 +98,7 @@ fn add_different<'a>(out: &mut Vec<&'a Entered>, rows: &'a Vec<Entered>) {
             all_placed(rows@, many),
             refs_placed(out@, many),
             turns_of(out@) == formal::once_each(before + all.take(i as int)),
+            indexes(*index, turns_of(out@)),
         decreases rows@.len() - i,
     ))]
     while i < rows.len() {
@@ -127,7 +108,9 @@ fn add_different<'a>(out: &mut Vec<&'a Entered>, rows: &'a Vec<Entered>) {
             assert(some.drop_last() =~= before + all.take(i as int));
             assert(some.last() == entry_of(rows@[i as int]));
         }
-        if !has_who(out, &rows[i]) {
+        if turn(index, out, &rows[i]).is_none() {
+            proof_with! { Ghost(was) }
+            note(index, &rows[i], out.len());
             out.push(&rows[i]);
             proof! { assert(turns_of(out@) =~= was.push(entry_of(rows@[i as int]))); }
         }
@@ -144,7 +127,7 @@ fn add_different<'a>(out: &mut Vec<&'a Entered>, rows: &'a Vec<Entered>) {
     ensures
         match r {
             Ok(r) => forall|e: Env, site: Site, order: Seq<By>|
-                extends(e, given_of(*g)) && runs(order, ways@) ==> #[trigger] sorted(
+                extends(e, given_by(*g)) && runs(order, ways@) ==> #[trigger] sorted(
                     shuffled(e, site, turns_of(rows@)),
                     entry_order(order),
                 ) == turns_of(r@),
@@ -153,7 +136,7 @@ fn add_different<'a>(out: &mut Vec<&'a Entered>, rows: &'a Vec<Entered>) {
         },
 )]
 fn in_one_order<'a>(
-    g: &Environment,
+    g: &Given<'_>,
     ways: &Vec<Way>,
     rows: &Vec<&'a Entered>,
 ) -> Result<Vec<&'a Entered>, Ended> {
@@ -206,7 +189,7 @@ fn in_one_order<'a>(
             assert(values_of(places@[i]) == values_of(rows@[picks@[i] as int].place));
         }
         assert forall|e: Env, site: Site, order: Seq<By>|
-            extends(e, given_of(*g)) && runs(order, ways@) implies #[trigger] sorted(
+            extends(e, given_by(*g)) && runs(order, ways@) implies #[trigger] sorted(
                 shuffled(e, site, all),
                 entry_order(order),
             ) == turns_of(out@) by {
@@ -237,7 +220,7 @@ fn in_one_order<'a>(
     ensures
         match r {
             Ok(r) => forall|e: Env, site: Site, order: Seq<By>|
-                extends(e, given_of(*g)) && runs(order, ways@) ==> #[trigger] sorted(
+                extends(e, given_by(*g)) && runs(order, ways@) ==> #[trigger] sorted(
                     shuffled(
                         e,
                         site,
@@ -251,12 +234,13 @@ fn in_one_order<'a>(
         r matches Ok(r) ==> all_among(r@, tables@, until@),
 )]
 pub(crate) fn broken<'a>(
-    g: &Environment,
+    g: &Given<'_>,
     ways: &Vec<Way>,
     tables: &'a Vec<Vec<Entered>>,
     until: &'a Vec<Entered>,
 ) -> Result<Vec<&'a Entered>, Ended> {
     let mut out: Vec<&'a Entered> = Vec::new();
+    let mut index = no_index();
     let mut i: usize = 0;
     proof_decl! { let ghost all = all_entries(tables@); }
     proof! {
@@ -270,17 +254,18 @@ pub(crate) fn broken<'a>(
             forall|i: int| 0 <= i < tables@.len() ==> all_placed((#[trigger] tables@[i])@, ways@.len()),
             refs_placed(out@, ways@.len()),
             turns_of(out@) == formal::once_each(all.take(i as int).flatten()),
+            indexes(index, turns_of(out@)),
         decreases tables@.len() - i,
     ))]
     while i < tables.len() {
         proof_with! { Ghost(all.take(i as int).flatten()), Ghost(ways@.len()) }
-        add_different(&mut out, &tables[i]);
+        add_different(&mut out, &mut index, &tables[i]);
         proof! { lemma_flat_more(all, i as int); }
         i += 1;
     }
     proof! { assert(all.take(i as int) =~= all); }
     proof_with! { Ghost(all.flatten()), Ghost(ways@.len()) }
-    add_different(&mut out, until);
+    add_different(&mut out, &mut index, until);
     let r = in_one_order(g, ways, &out);
     proof! {
         if let Ok(ref r) = r {
@@ -310,7 +295,7 @@ pub open(crate) spec fn rows_among(broken: Seq<&Entered>, rows: Seq<Entered>) ->
 /// The one order of all rows has each of them.
 #[verifier::spinoff_prover]
 proof fn lemma_among(
-    g: Environment,
+    g: Given,
     ways: Seq<Way>,
     tables: Seq<Vec<Entered>>,
     until: Seq<Entered>,
@@ -318,7 +303,7 @@ proof fn lemma_among(
 )
     requires
         forall|e: Env, site: Site, order: Seq<By>|
-            extends(e, given_of(g)) && runs(order, ways) ==> #[trigger] sorted(
+            extends(e, given_by(g)) && runs(order, ways) ==> #[trigger] sorted(
                 shuffled(
                     e,
                     site,
@@ -331,7 +316,7 @@ proof fn lemma_among(
 {
     let steps = all_entries(tables);
     let all = steps.flatten() + entries_of(until);
-    let e = lemma_some_env(g);
+    let e = lemma_some_env(*g.env);
     let site: Site = arbitrary();
     let order = Seq::new(
         ways.len(),
@@ -397,16 +382,171 @@ proof fn lemma_flat_more<T>(of: Seq<Seq<T>>, i: int)
 
 } // verus!
 
+/// Where the rows that have one event behind them stand, by its identity.
+/// Without this each row is looked for among all the others, which takes the
+/// square of their number.
+#[verus_verify]
+struct Index {
+    /// The last row of each.
+    at: StringHashMap<usize>,
+    /// Whether every row with events behind it is in `at`; when not, it is
+    /// empty and the rows are gone through.
+    whole: bool,
+}
+
+verus! {
+
+/// The row that one event stands behind.
+spec fn of_event(id: Text) -> Who {
+    Who::Events(Set::<Text>::empty().insert(id))
+}
+
+/// Two events give two rows.
+proof fn lemma_of_event(a: Text, b: Text)
+    ensures
+        of_event(a) == of_event(b) <==> a == b,
+        !(of_event(a) is Values),
+{
+    if of_event(a) == of_event(b) {
+        assert(Set::<Text>::empty().insert(a).contains(a));
+        assert(Set::<Text>::empty().insert(b).contains(a));
+    }
+}
+
+/// Whether an index is of these rows.
+spec fn indexes(x: Index, rows: Seq<Entry>) -> bool {
+    &&& x.at.well_formed()
+    &&& !x.whole ==> x.at@ == Map::<Text, usize>::empty()
+    &&& forall|id: Text| #[trigger]
+        x.at@.contains_key(id) ==> x.at@[id] < rows.len() && rows[x.at@[id] as int].who == of_event(
+            id,
+        ) && formal::turn(rows, of_event(id)) == x.at@[id]
+    &&& x.whole ==> forall|k: int, id: Text|
+        0 <= k < rows.len() && (#[trigger] rows[k]).who == #[trigger] of_event(id)
+            ==> x.at@.contains_key(id)
+}
+
+} // verus!
+
+/// The index of no rows.
+#[verus_spec(r =>
+    ensures
+        indexes(r, Seq::empty()),
+)]
+fn no_index() -> Index {
+    Index {
+        at: StringHashMap::new(),
+        whole: true,
+    }
+}
+
+/// Adds the row that comes behind those of an index.
+#[verus_verify(spinoff_prover)]
+#[verus_spec(
+    with
+        Ghost(rows): Ghost<Seq<Entry>>,
+    requires
+        indexes(*old(index), rows),
+        n == rows.len(),
+    ensures
+        indexes(*final(index), rows.push(entry_of(*one))),
+)]
+fn note(index: &mut Index, one: &Entered, n: usize) {
+    proof_decl! {
+        let ghost now = rows.push(entry_of(*one));
+        let ghost own = entry_of(*one).who;
+    }
+    proof! {
+        assert(now.drop_last() =~= rows);
+        assert(now.last() == entry_of(*one));
+        assert forall|a: Text, b: Text| #[trigger] of_event(a) == #[trigger] of_event(b) implies a
+            == b by { lemma_of_event(a, b); }
+    }
+    if let Some(id) = one.line.behind.only() {
+        proof! {
+            assert(Set::<Text>::empty().insert(id@).contains(id@));
+            assert(own == of_event(id@));
+        }
+        if index.whole {
+            index.at.insert(id.clone(), n);
+            proof! {
+                assert forall|i: Text| #[trigger] index.at@.contains_key(i) implies index.at@[i]
+                    < now.len() && now[index.at@[i] as int].who == of_event(i) && formal::turn(
+                    now,
+                    of_event(i),
+                ) == index.at@[i] by {
+                    if i != id@ {
+                        lemma_of_event(i, id@);
+                    }
+                }
+                assert forall|k: int, i: Text|
+                    0 <= k < now.len() && (#[trigger] now[k]).who == #[trigger] of_event(i)
+                        implies index.at@.contains_key(i) by {
+                    if k < rows.len() {
+                        assert(now[k] == rows[k]);
+                    }
+                }
+            }
+        }
+    } else if one.line.behind.is_empty() {
+        proof! {
+            assert(own is Values);
+            assert forall|i: Text| #[trigger] of_event(i) != own by { lemma_of_event(i, i); }
+            assert forall|i: Text| #[trigger] index.at@.contains_key(i) implies index.at@[i]
+                < now.len() && now[index.at@[i] as int].who == of_event(i) && formal::turn(
+                now,
+                of_event(i),
+            ) == index.at@[i] by {}
+            assert(index.whole ==> forall|k: int, i: Text|
+                0 <= k < now.len() && (#[trigger] now[k]).who == #[trigger] of_event(i)
+                    ==> index.at@.contains_key(i)) by {
+                assert forall|k: int, i: Text|
+                    index.whole && 0 <= k < now.len() && (#[trigger] now[k]).who
+                        == #[trigger] of_event(i) implies index.at@.contains_key(i) by {
+                    assert(now[k] == rows[k]);
+                }
+            }
+        }
+    } else {
+        index.at = StringHashMap::new();
+        index.whole = false;
+    }
+}
+
 /// A row's turn; none if it is not among them.
 #[verus_spec(r =>
+    requires
+        indexes(*index, turns_of(broken@)),
     ensures
         r matches Some(r) ==> r < broken@.len() && turns_of(broken@)[r as int].who == entry_of(*one).who
             && formal::turn(turns_of(broken@), entry_of(*one).who) == r,
         r is None ==> !is_among(turns_of(broken@), entry_of(*one)),
 )]
-fn turn(broken: &Vec<&Entered>, one: &Entered) -> Option<usize> {
-    let mut n = broken.len();
+fn turn(index: &Index, broken: &Vec<&Entered>, one: &Entered) -> Option<usize> {
     proof_decl! { let ghost all = turns_of(broken@); }
+    if index.whole {
+        if let Some(id) = one.line.behind.only() {
+            proof! {
+                assert(Set::<Text>::empty().insert(id@).contains(id@));
+                assert(entry_of(*one).who == of_event(id@));
+            }
+            return match index.at.get(id.as_str()) {
+                Some(found) => Some(*found),
+                None => {
+                    proof! {
+                        assert forall|k: int| 0 <= k < all.len() implies (#[trigger] all[k]).who
+                            != entry_of(*one).who by {
+                            if all[k].who == of_event(id@) {
+                                assert(index.at@.contains_key(id@));
+                            }
+                        }
+                    }
+                    None
+                }
+            };
+        }
+    }
+    let mut n = broken.len();
     proof! { assert(all.take(n as int) =~= all); }
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
@@ -429,6 +569,33 @@ fn turn(broken: &Vec<&Entered>, one: &Entered) -> Option<usize> {
     None
 }
 
+/// The index of some rows.
+#[verus_spec(r =>
+    ensures
+        indexes(r, turns_of(broken@)),
+)]
+fn index_of(broken: &Vec<&Entered>) -> Index {
+    let mut index = no_index();
+    let mut k: usize = 0;
+    proof_decl! { let ghost all = turns_of(broken@); }
+    proof! { assert(all.take(0) =~= Seq::empty()); }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            k <= broken@.len(),
+            all == turns_of(broken@),
+            indexes(index, all.take(k as int)),
+        decreases broken@.len() - k,
+    ))]
+    while k < broken.len() {
+        proof! { assert(all.take(k + 1) =~= all.take(k as int).push(entry_of(*broken@[k as int]))); }
+        proof_with! { Ghost(all.take(k as int)) }
+        note(&mut index, broken[k], k);
+        k += 1;
+    }
+    proof! { assert(all.take(k as int) =~= all); }
+    index
+}
+
 /// Rows with their turns.
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
@@ -449,11 +616,13 @@ pub(crate) fn with_turns<'a>(
     rows: &'a Vec<Entered>,
 ) -> Result<Vec<Met<'a>>, Ended> {
     let mut out: Vec<Met<'a>> = Vec::with_capacity(rows.len());
+    let index = index_of(broken);
     let mut i: usize = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             i <= rows@.len(),
             out@.len() == i,
+            indexes(index, turns_of(broken@)),
             all_placed(rows@, many),
             rows_among(broken@, rows@),
             forall|k: int| 0 <= k < i ==> has_turn(broken@, many, #[trigger] out@[k])
@@ -462,7 +631,7 @@ pub(crate) fn with_turns<'a>(
     ))]
     while i < rows.len() {
         // Every row is among them, so this never happens.
-        let Some(turn) = turn(broken, &rows[i]) else {
+        let Some(turn) = turn(&index, broken, &rows[i]) else {
             return Err(Ended::Lacks(Lacks::Module));
         };
         out.push(Met { of: &rows[i], turn });

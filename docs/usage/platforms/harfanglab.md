@@ -279,7 +279,7 @@ With no recorded id, deploy looks for the `id` meta in the files of your YARA so
 
 ### Change a rule from Sigma to YARA
 
-When you change a rule's kind, the old one stays live on the tenant. Delete it in the console. Deploy warns `harfanglab_rule_leftover` when it can see the old one.
+When you change a rule's kind, the old one stays live on the tenant, also when you retire or disable the rule in the same merge. Delete it in the console. Deploy warns `harfanglab_rule_leftover` when it can see the old one.
 
 ## Search telemetry
 

@@ -127,10 +127,7 @@ impl Lowerer<'_> {
             let time = self.at(Term::field("$time", None), at);
             Order(vec![(time, Dir::Asc.into(), Place::Last.into())])
         } else if flow.aggregated {
-            match self.order_of(flow, at, false) {
-                Some(order) => order,
-                None => return false,
-            }
+            self.order_of(flow, at, false)
         } else {
             return false;
         };
@@ -298,11 +295,11 @@ impl Lowerer<'_> {
         for (name, number) in &folds.columns {
             flow.cols.set(name, *number);
         }
-        flow.cols.lists.extend(&folds.lists);
-        flow.cols.present.extend(&folds.always);
+        flow.cols.lists.extend(folds.lists);
+        flow.cols.present.extend(folds.always);
         // The groups come one after another, in an order no page says.
         if !keys.is_empty() {
-            flow.cols.unsorted();
+            flow.cols.sorted.clear();
         }
         Some(())
     }
@@ -316,7 +313,7 @@ impl Lowerer<'_> {
         };
         // Rows that are not in the order of that time are an error.
         let sorted = flow.cols.sorted.first();
-        if sorted.is_none_or(|key| key.field != field || key.descending) {
+        if sorted.is_none_or(|key| key.column != field || key.descending) {
             return None;
         }
         let made = flow.cols.made.contains(&field);
@@ -387,7 +384,7 @@ impl Lowerer<'_> {
             flow.cols.set(&name, numeric);
         }
         if !keys.is_empty() {
-            flow.cols.unsorted();
+            flow.cols.sorted.clear();
         }
         Some(())
     }

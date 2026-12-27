@@ -19,7 +19,7 @@ source = "Asked; https://learn.microsoft.com/kusto/query/scalar-data-types/null-
 
 [[answer]]
 to = "lists"
-says = "A `dynamic` list is one value to an operator, but `has`, `contains` and their like read its JSON text, `in` its elements, and `make_set` each element. No column has several values by itself."
+says = "A `dynamic` list is one value to an operator, but `has`, `contains` and their like read its JSON text, `in` its elements, and `make_list` and `make_set` each element; a `make_set` has 1 and 1.0 once, and a bag once whatever the order of its keys, where Kusto has both, and neither takes a `dynamic(null)`, which Kusto does. No column has several values by itself. A module can't tell a list of one in a column from its element: a number asks the list and a name the element, where Kusto gives null for the other; `make_list` and `make_set` of a column that holds `[[1,2]]` take 1 and 2, where Kusto takes the list `[1,2]`, and of `[[]]` nothing, where Kusto takes the empty list; `mv-expand` of a column, or of a copy of one, reads it as the event has it, and of another value as its element. So does `mv-apply` when its pipeline is `where`, `extend` and one `project`, which read no other element. Before another pipeline, or where the column lost a list of one on its way (`iff`, `arg_max`, a join, a union, an element of another list), `mv-apply` reads a list: a list of one list is the inner one, and a bag is one element. Two columns that swap their names, and a copy that a `let` hands on without its column, lose it too."
 status = "measured"
 source = "Asked; https://learn.microsoft.com/kusto/query/scalar-data-types/dynamic"
 
@@ -213,7 +213,7 @@ source = "Asked"
 [[row]]
 of = "stage"
 names = ["mv-apply"]
-code = "`apply` of a pipeline over an `expand` of the row's lists"
+code = "an `expand` and the stages after it, where the pipeline reads one element at a time; else `apply` of the pipeline over an `expand` of the row's lists"
 status = "measured"
 source = "Asked"
 

@@ -411,7 +411,7 @@ proof fn fact_an_array_ends_at_its_first_gap(q: Asked)
 /// Past our limit a filter is a box.
 proof fn fact_too_deep_is_a_box(q: Asked, filter: Filter)
     ensures
-        holds(q, filter, DEPTH as nat) == unsaid(q, "filter"@, filter.at),
+        holds(q, filter, DEPTH as nat) == unsaid(q, "deep"@, filter.at),
 {
 }
 

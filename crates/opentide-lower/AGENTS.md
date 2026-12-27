@@ -19,16 +19,19 @@ schemas and definitions are given to it, never fetched.
 | `told` | ghost only: what a predicate tells of a row, the lemmas a language's proof is made of |
 | `told::exact` | ghost only: which outcomes a predicate may have, for a bare `not` and for a box that can stop its row |
 | `told::many` | ghost only: what is one of several nobody chooses between, every match in a text, and a box that reads the whole event |
+| `told::outcomes` | ghost only: the values a term may have, where a box or the vendor leaves more than one open |
 | `told::fields` | ghost only: a test whose options a language leaves open, every match of a pattern, and the words of a row as one text |
 | `told::lookup` | ghost only: a scalar that counts the rows of a reference, or those a predicate passes |
 | `called` | calls of the functions that languages share (letter case, length, last part, join, a list's elements), each with the value it has, proved |
 | `placed` | predicates and terms each at its place, and the connectives of two truth values, proved |
 | `clock` | ghost only: a time or a duration that a module writes is read back as the same |
+| `texts` | what the texts of a query are read as, proved, one definition for every language of Elasticsearch: numbers, dates and moves of `now`, addresses and networks, versions, words, and Lucene's lenient reading |
 | `indexed` | ghost only: what Elasticsearch finds for a literal beside a field, for Kibana KQL, Lucene and EQL |
+| `lucene` | Lucene, for Elasticsearch, Graylog and Carbon Black: `meaning` (ghost) is what a query means, `tree` reads its lists of clauses, `mod` and `carbon_black` lower each clause |
 | `pattern` | a pattern with `*` as a test of a whole value, proved |
 | `glob` | the same with `*` and `?`, in any letter case, proved |
 | `words` | the text of every option's word; the words are `opentide-semantics`'s own types |
-| `profile` | a language's profile, read from TOML: the ten answers, the open values, and a row for each operator and function, whose expression is JSON with holes |
+| `profile` | a language's profile, read from TOML: the ten answers, the open values, and a row for each operator and function, whose expression is JSON with holes; `profile_of` is what its text says, and reading it is proved to give that |
 | `fill` | the holes of a row's expression, filled, proved: each argument stands where the row asks for it (`filling`), or a large one is written once (`once`) |
 | `session` | one lowering at work: named plans, places, expansions, and what the query's tree says must be kept |
 | `unread` | a part whose regular expression a module does not read becomes a box, and nothing else changes, proved |
@@ -115,9 +118,9 @@ read the modules in them.
   them first. `true_when` takes false and unknown as one: under a bare `not`, in a language with
   three truth values, or with a box that can stop, say which outcomes there may be
   (`told::exact::may_be`). `lemma_settled` is how the two relate.
-- `kuery` is the example to follow: `kuery/meaning.rs` is the meaning, and `alerting` has the
-  theorem of a whole query, down to the events its module gives. Keep nothing but the parser outside
-  that function: what stands around a theorem can be wrong and no proof says so.
+- `kuery` is the example to follow: `kuery/meaning.rs` is the meaning, and `lower` has the
+  theorem of a whole query, from its text down to the events its module gives. Keep nothing but the
+  parser outside that function: what stands around a theorem can be wrong and no proof says so.
 - What cannot be proved is `#[verus_verify(external_body)]`. It claims nothing, or only that its answer is
   the one an `uninterp spec fn` names, which the meaning names too. It has a unit test, and is
   listed in [`docs/internal/proofs.md`](../../docs/internal/proofs.md).

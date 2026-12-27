@@ -6,10 +6,12 @@
 //! the joins between them, `match` as a group, and `condition` as a filter
 //! above it. A rule's schedule is not in it.
 //!
-//! Verus: out of scope (rule 4): it is driven from `rowan` trees; what comes out
-//! of it is what `crate::seal` lets through
+//! What the query says is read from the plain tree of [`opentide_yaral::reading`].
+//!
+//! Verus: pending #5246
 
 mod aggs;
+mod boxes;
 mod clauses;
 mod compare;
 mod exists;
@@ -27,9 +29,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::LazyLock;
 
 use opentide_core::ByteSpan;
-use opentide_parse::ast::AstNode;
-use opentide_yaral::ast;
-use opentide_yaral::{SyntaxKind as K, SyntaxNode};
+use opentide_yaral::reading::{self, Change, File, Kind, Part};
 
 use kinds::Typed;
 use query::Stage;
@@ -84,6 +84,17 @@ pub(super) struct Placeholder {
     typed: Option<Typed>,
 }
 
+/// A field that `match` groups by.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Matched {
+    /// Its event variable, or `""`.
+    of: String,
+    /// Its path.
+    path: String,
+    /// The column of the groups that has its value.
+    column: String,
+}
+
 /// One query at work: a rule, a search, or a stage of one.
 pub(super) struct Lowering<'a, 'q> {
     session: &'a mut Session<'q>,
@@ -101,20 +112,25 @@ pub(super) struct Lowering<'a, 'q> {
     /// The inputs a detection may have no event of.
     optional: BTreeSet<usize>,
     /// What `setup` does to the graph that an input reads.
-    setup: Vec<(usize, ast::GraphOperation)>,
+    setup: Vec<(usize, &'a Change)>,
     /// Whether the result has a row for each event, with its outcomes, and no
     /// groups.
     rows: bool,
     /// The names `match` groups by.
     keys: BTreeSet<String>,
+    /// Whether it is a named stage, whose rows a later one reads.
+    staged: bool,
+    /// The fields `match` groups by.
+    matched: Vec<Matched>,
     /// The aggregates of the outcome being lowered, when it has any.
     aggregating: Option<Vec<Aggregate>>,
     /// How many columns this has named for itself.
     made: usize,
     /// The counts `condition` reads, by the variable counted.
     counts: Vec<(String, Aggregate)>,
-    /// The path `any` or `all` is over, and the element that stands for it.
-    quantified: Option<(SyntaxNode, Term)>,
+    /// Where the `any` or `all` of a path stands, and the element that stands
+    /// for the path.
+    quantified: Option<(ByteSpan, Term)>,
 }
 
 impl<'a, 'q> Lowering<'a, 'q> {
@@ -137,6 +153,8 @@ impl<'a, 'q> Lowering<'a, 'q> {
             setup: Vec::new(),
             rows: false,
             keys: BTreeSet::new(),
+            staged: false,
+            matched: Vec::new(),
             aggregating: None,
             made: 0,
             counts: Vec::new(),
@@ -151,60 +169,70 @@ impl<'a, 'q> Lowering<'a, 'q> {
     }
 }
 
-/// The bytes a node covers.
-pub(super) fn span(node: &SyntaxNode) -> ByteSpan {
-    let range = node.text_range();
-    ByteSpan::new(usize::from(range.start()), usize::from(range.end()))
+/// A part and the parts in it: each before what is in it, in the query's order.
+///
+/// The names of arguments and the variables of fields' paths are no parts of
+/// their own, and a column right under `in` is left out: `in` reads the column,
+/// not a row of its table. A loop, as a chain of `and` may be of any length.
+// unproved(pending #5246)
+pub(super) fn walk(part: &Part) -> impl Iterator<Item = &Part> {
+    let mut todo = vec![part];
+    std::iter::from_fn(move || {
+        let one = todo.pop()?;
+        let from = todo.len();
+        under(one, &mut todo);
+        // The first of them is taken next.
+        if let Some(new) = todo.get_mut(from..) {
+            new.reverse();
+        }
+        Some(one)
+    })
 }
 
-/// The text of a string or raw string literal, where the pages say what each
-/// escape of it is.
-pub(super) fn decode(kind: K, raw: &str) -> Option<String> {
-    let mut read = readings(kind, raw);
-    if read.len() > 1 {
-        return None;
-    }
-    read.pop()
-}
-
-/// The texts a string literal may be: one, or two where it has an escape that
-/// no page has, without its backslash and with it.
-pub(super) fn readings(kind: K, raw: &str) -> Vec<String> {
-    let inner = raw.len().checked_sub(1).and_then(|end| raw.get(1..end));
-    let Some(inner) = inner else {
-        return Vec::new();
-    };
-    match kind {
-        K::RAW_STRING => vec![inner.to_owned()],
-        K::STRING => {
-            let mut short = String::with_capacity(inner.len());
-            let mut long = String::with_capacity(inner.len());
-            let mut chars = inner.chars();
-            while let Some(c) = chars.next() {
-                let read = match c {
-                    '\\' => match chars.next() {
-                        Some('n') => '\n',
-                        Some('r') => '\r',
-                        Some('t') => '\t',
-                        Some(known @ ('"' | '\\')) => known,
-                        Some(other) => {
-                            long.push('\\');
-                            other
-                        }
-                        None => '\\',
-                    },
-                    other => other,
-                };
-                short.push(read);
-                long.push(read);
+/// Puts the parts right under a part at the end of `out`, in their order.
+// unproved(pending #5246)
+fn under<'p>(part: &'p Part, out: &mut Vec<&'p Part>) {
+    match &part.is {
+        Kind::And(of)
+        | Kind::Or(of)
+        | Kind::If(of)
+        | Kind::Of(_, of)
+        | Kind::Array(of)
+        | Kind::Broken(of)
+        | Kind::Deep(of, _) => out.extend(of),
+        Kind::Not(of) | Kind::Minus(of) | Kind::Each(_, of) => out.push(of),
+        Kind::Compare(left, _, right, _) => out.extend([left.as_ref(), right.as_ref()]),
+        Kind::In(left, _, right, _) => {
+            let column = |side: &Part| matches!(side.is, Kind::Column(..));
+            // `(%t.c) in %l`: a column in parentheses is not right under `in`.
+            // What is right under it begins where it does.
+            if !(column(left) && left.at.start == part.at.start) {
+                out.push(left);
             }
-            if short == long {
-                vec![short]
-            } else {
-                vec![short, long]
+            // The parser takes no parentheses on the right.
+            if !column(right) {
+                out.push(right);
             }
         }
-        _ => Vec::new(),
+        Kind::Math(first, rest) => {
+            out.push(first);
+            out.extend(rest.iter().map(|(_, part)| part));
+        }
+        Kind::Call(call) => out.extend(call.args.iter().filter_map(|a| a.value.as_ref())),
+        Kind::Write(write) => out.extend(write.args.iter().filter_map(|a| a.value.as_ref())),
+        Kind::Field(_)
+        | Kind::Column(..)
+        | Kind::Variable(_)
+        | Kind::Count(_)
+        | Kind::Bound(_)
+        | Kind::Word(_)
+        | Kind::List(_)
+        | Kind::Text(_)
+        | Kind::Regex(_)
+        | Kind::Int(_)
+        | Kind::Real(_)
+        | Kind::Duration(_)
+        | Kind::Bool(_) => {}
     }
 }
 
@@ -213,6 +241,7 @@ pub(super) fn readings(kind: K, raw: &str) -> Vec<String> {
 /// # Errors
 ///
 /// When the text does not parse, has no query, or is too long.
+// unproved(pending #5246)
 pub fn lower(query: &str) -> Result<Lowered, Refused> {
     let Ok(profile) = profile() else {
         return Err(Refused::Empty);
@@ -221,58 +250,47 @@ pub fn lower(query: &str) -> Result<Lowered, Refused> {
     if let Some(((start, end), says)) = error {
         return Err(Refused::Syntax(Some(ByteSpan::new(start, end)), says));
     }
-    let Some(file) = ast::SourceFile::cast(root) else {
-        return Err(Refused::Empty);
-    };
-    let rules: Vec<ast::RuleDeclaration> = file.rule_declarations().collect();
-    let search = file.search_query().filter(|s| {
-        s.stages().next().is_some()
-            || s.search_events()
-                .is_some_and(|e| e.statements().next().is_some())
-            || s.sections().next().is_some()
-    });
+    let File { rules, search } = reading::read(root);
     let mut session = Session::new(profile, query);
     let mut stages: BTreeMap<String, Stage> = BTreeMap::new();
     let main = match (rules.as_slice(), &search) {
         ([], None) => return Err(Refused::Empty),
-        ([rule], None) => {
-            let parts = query::Parts::of_rule(rule);
-            if parts.is_empty() {
+        // `$name` of a later stage, or of the query, would name either.
+        ([], Some(search)) if plans::twice(search.stages.iter().map(|(name, _)| name.clone())) => {
+            whole("yaral.stage", "two stages of one name", query.len())
+        }
+        ([parts], None) => {
+            if query::is_empty(parts) {
                 return Err(Refused::Empty);
             }
-            query::assemble(&mut Lowering::new(&mut session, false, &stages), &parts).0
+            query::assemble(&mut Lowering::new(&mut session, false, &stages), parts).0
         }
         ([], Some(search)) => {
-            for stage in search.stages() {
-                let Some(name) = stage.stage_name().and_then(|n| n.ident_token()) else {
-                    continue;
-                };
-                let name = name.text().to_owned();
-                let parts = query::Parts::of_stage(&stage);
+            for (name, parts) in &search.stages {
                 let mut lowering = Lowering::new(&mut session, true, &stages);
-                let (plan, made) = query::assemble(&mut lowering, &parts);
-                let at = span(stage.syntax());
+                lowering.staged = true;
+                let (plan, made) = query::assemble(&mut lowering, parts);
+                let at = parts.at;
                 session.stage(at);
                 let plan = plan.at(session.place(at), session.via());
                 session.plan(&format!("stage::{name}"), plan, false);
-                stages.insert(name, made);
+                stages.insert(name.clone(), made);
             }
-            let parts = query::Parts::of_search(search);
-            if parts.is_empty() {
+            let parts = &search.query;
+            if query::is_empty(parts) {
                 return Err(Refused::Empty);
             }
-            query::assemble(&mut Lowering::new(&mut session, true, &stages), &parts).0
+            query::assemble(&mut Lowering::new(&mut session, true, &stages), parts).0
         }
         // Several rules, or a rule with a search beside it, are not one query.
-        _ => {
-            let at = ByteSpan::new(0, query.len());
-            let of = Boxed::new(
-                "yaral",
-                Why::Unsupported,
-                vec![Argument::Of(Term::text(query))],
-            );
-            Plan::boxed(of, Vec::new(), BoxRows::Any).at(at, &[])
-        }
+        _ => whole("yaral", query, query.len()),
     };
     session.finish_boxing(main)
+}
+
+/// The box a whole text of `length` bytes is, with what it says of it.
+// unproved(pending #5246)
+fn whole(name: &str, says: &str, length: usize) -> Plan {
+    let of = Boxed::new(name, Why::Unsupported, vec![Argument::Of(Term::text(says))]);
+    Plan::boxed(of, Vec::new(), BoxRows::Any).at(ByteSpan::new(0, length), &[])
 }

@@ -1312,8 +1312,13 @@ fn no_grammar_site_words_an_expected_error_itself() {
     for (file, text) in [
         ("mod.rs", include_str!("mod.rs")),
         ("expr.rs", include_str!("expr.rs")),
-        ("tabular.rs", include_str!("tabular.rs")),
         ("statement.rs", include_str!("statement.rs")),
+        ("tabular.rs", include_str!("tabular.rs")),
+        ("graph.rs", include_str!("tabular/graph.rs")),
+        ("rows.rs", include_str!("tabular/rows.rs")),
+        ("shapes.rs", include_str!("tabular/shapes.rs")),
+        ("shared.rs", include_str!("tabular/shared.rs")),
+        ("sources.rs", include_str!("tabular/sources.rs")),
     ] {
         for (n, line) in text.lines().enumerate() {
             let code = line.split("//").next().unwrap_or_default();
@@ -1483,6 +1488,170 @@ fn verdicts(accepted: &[&str], refused: &[&str]) {
     for source in refused {
         assert!(!errors(source).is_empty(), "{source} parses");
     }
+}
+
+/// The edges of `parse-kv`, `facet` and `fork`, with the verdicts of Kusto's
+/// parser: `as`, `by` and each `(` are needed, and each list has its `,` or
+/// none.
+#[test]
+fn parse_kv_facet_and_fork_take_what_their_rules_say() {
+    verdicts(
+        &[
+            "T | parse-kv x as () with (escape=\"a\", regex=\"a\")",
+            "T | facet by a, b with take 1",
+            "T | facet by a with (take 1 | count)",
+            "T | facet by a with take 1 | count",
+            "T | fork a=(count) (take 1) ['b']=(count)",
+        ],
+        &[
+            "T | parse-kv x (a: string)",
+            "T | parse-kv x as (a: string) with (quote=\"a\" escape=\"b\")",
+            "T | parse-kv x as (a: string) with (quote=\"a\",)",
+            "T | facet a",
+            "T | facet by a,",
+            "T | facet by a with",
+            "T | facet by a, with",
+            "T | fork",
+            "T | fork count",
+            "T | fork a (count)",
+            "T | fork a=count",
+            "T | fork (count), (take 1)",
+            "T | fork (count) a",
+            "T | fork kind=(count)",
+        ],
+    );
+}
+
+/// The edges of `reduce`, with the verdicts of Kusto's parser: `by` is needed,
+/// `with` may bring nothing, and its options have their names and their `,`.
+#[test]
+fn reduce_takes_what_its_rule_says() {
+    verdicts(
+        &[
+            "T | reduce by x",
+            "T | reduce kind=source kind=mining by x",
+            "T | reduce by x with",
+            "T | reduce by x with | take 1",
+            "T | reduce by x with threshold=0.1, characters=\"ab\", kind=a",
+        ],
+        &[
+            "T | reduce x",
+            "T | reduce by",
+            "T | reduce by x, y",
+            "T | reduce foo=1 by x",
+            "T | reduce by x with (threshold=0.1)",
+            "T | reduce by x with threshold=0.1 characters=\"ab\"",
+            "T | reduce by x with threshold=0.1,",
+            "T | reduce by x with foo=1",
+            "T | reduce by x with threshold=0.1, foo=1",
+            "T | reduce by x with threshold",
+        ],
+    );
+}
+
+/// The edges of `mv-expand` and `mv-apply`, with the verdicts of Kusto's
+/// parser: `limit` is no column, but `mv-apply` takes `limit =`; `to` takes a
+/// `typeof(...)`; and `mv-apply` needs its `on (...)`.
+#[test]
+fn mv_expand_and_mv_apply_take_what_their_rules_say() {
+    verdicts(
+        &[
+            "T | mvexpand a, x = b limit 1 + 2",
+            "T | mv-expand kind=array bagexpansion=bag with_itemindex=i a",
+            "T | mv-expand kind",
+            "T | mv-expand a to typeof(foo)",
+            "T | mv-expand (a, b) = c",
+            "T | mv-apply a limit 2 on (take 1)",
+            "T | mv-apply x = a to typeof(int), b on (take 1 | count) | count",
+            "T | mv-apply on = a on (take 1)",
+            "T | mv-apply limit = a on (take 1)",
+        ],
+        &[
+            "T | mv-expand",
+            "T | mv-expand a,",
+            "T | mv-expand a b",
+            "T | mv-expand a limit",
+            "T | mv-expand a limit 1, b",
+            "T | mv-expand limit = a",
+            "T | mv-expand to = a",
+            "T | mv-expand a to int",
+            "T | mv-expand a to typeof int",
+            "T | mv-expand a to typeof(int, int)",
+            "T | mv-expand bagexpansion a",
+            "T | mv-expand with_itemindex = kind a",
+            "T | mv-apply a",
+            "T | mv-apply a, on (take 1)",
+            "T | mv-apply on (take 1)",
+            "T | mv-apply limit on (take 1)",
+            "T | mv-apply to = a on (take 1)",
+            "T | mv-apply a limit 2 (take 1)",
+            "T | mv-apply a on take 1",
+            "T | mv-apply a on ()",
+        ],
+    );
+}
+
+/// The edges of `partition`, with the verdicts of Kusto's parser: `by` and one
+/// name, `in` with a list or a call, and a table in braces or operators in
+/// parentheses.
+#[test]
+fn partition_takes_what_its_rule_says() {
+    verdicts(
+        &[
+            "T | partition by a (take 1 | count)",
+            "T | partition by ['a'] (take 1)",
+            "T | partition hint.strategy=native by a { U | take 1 } | count",
+            "T | partition by k in dynamic([1]) { U }",
+            "T | partition by k in f(1) (take 1)",
+        ],
+        &[
+            "T | partition a (take 1)",
+            "T | partition by (take 1)",
+            "T | partition by where (take 1)",
+            "T | partition by a, b (take 1)",
+            "T | partition hint.x=1 by a (take 1)",
+            "T | partition by a",
+            "T | partition by a take 1",
+            "T | partition by a ()",
+            "T | partition by a {}",
+            "T | partition by a { U",
+            "T | partition by k in U (take 1)",
+            "T | partition by k in (1, 2) (take 1)",
+            "T | partition by k in materialize(U) (take 1)",
+            "T | partition by k in dynamic([1])",
+        ],
+    );
+}
+
+/// The edges of `parse`, with the verdicts of Kusto's parser: `with` is needed,
+/// each piece is a string, a `*` or a name an assignment may give, with no `,`
+/// between them, and only a name takes a type.
+#[test]
+fn parse_takes_what_its_rule_says() {
+    verdicts(
+        &[
+            "T | parse x with *",
+            "T | parse x with * \"a\" b:long \"c\" *",
+            "T | parse-where x with \"a\" \"b\" c",
+            "T | parse kind=regex flags=i x with a | count",
+            "T | parse x with ['where']:long title",
+            "T | parse x with a:dynamic",
+        ],
+        &[
+            "T | parse x \"a\"",
+            "T | parse with \"a\"",
+            "T | parse x with \"a\", b",
+            "T | parse x with a:",
+            "T | parse x with a:foo",
+            "T | parse x with \"a\":long",
+            "T | parse x with *:long",
+            "T | parse x with project",
+            "T | parse x with kind",
+            "T | parse x with a, *",
+            "T | parse x with 1",
+            "T | parse hint.x=1 x with a",
+        ],
+    );
 }
 
 #[test]
@@ -1871,6 +2040,148 @@ fn a_function_takes_a_piped_table_in_parentheses() {
     }
 }
 
+/// How many tables `source` reads inside its first one, and where its first
+/// error starts, with its message.
+fn tables_and_error(source: &str) -> (usize, Option<(usize, String)>) {
+    let parsed = parse(source);
+    let tree = SyntaxNode::new_root(parsed.green);
+    let tables = tree
+        .descendants()
+        .filter(|n| n.kind() == K::TABULAR_EXPRESSION)
+        .count();
+    let error = parsed
+        .errors
+        .first()
+        .map(|e| (usize::from(e.gap.start()), e.message.clone()));
+    (tables.saturating_sub(1), error)
+}
+
+/// `cluster("c")` is followed by a `database(...)`, bracketed or not, and by no other
+/// scope.
+#[test]
+fn the_scope_after_a_cluster_is_a_database() {
+    for database in ["database", "['database']", "[\"database\"]"] {
+        let source = format!("cluster('c').{database}('d').T");
+        assert_eq!(parse(&source).errors, [], "{source}");
+    }
+    for other in [
+        "cluster",
+        "workspace",
+        "app",
+        "Database",
+        "databases",
+        "['databas']",
+        "f",
+    ] {
+        let source = format!("cluster('c').{other}('d').T");
+        let errors = parse(&source).errors;
+        assert_eq!(errors.len(), 1, "{source}");
+        assert_eq!(
+            errors[0].message, "expected `database(...)` after `cluster(...)`",
+            "{source}"
+        );
+    }
+}
+
+/// The list of `partition by a in` opens with a `(` (#5480). The verdicts are Kusto's.
+#[test]
+fn a_dynamic_list_of_partition_opens() {
+    for source in [
+        "T | partition by k in dynamic([1]) (take 1)",
+        "T | partition by k in dynamic(null) (take 1)",
+        "T | partition by k in f(1) (take 1)",
+    ] {
+        assert_eq!(parse(source).errors, [], "{source}");
+    }
+    for source in [
+        "T | partition by k in dynamic x 5) (take 1)",
+        "T | partition by k in dynamic [ 5) (take 1)",
+        "T | partition by k in dynamic (take 1)",
+        "T | partition by k in dynamic",
+    ] {
+        assert!(!parse(source).errors.is_empty(), "{source}");
+    }
+    let kinds = |source: &str| {
+        let tree = SyntaxNode::new_root(parse(source).green);
+        let nodes = tree.descendants().map(|node| node.kind());
+        nodes
+            .filter(|kind| matches!(kind, K::DYNAMIC_LITERAL | K::FUNCTION_CALL))
+            .collect::<Vec<_>>()
+    };
+    let list = "T | partition by k in dynamic([1]) (take 1)";
+    assert_eq!(kinds(list), [K::DYNAMIC_LITERAL]);
+    let call = "T | partition by k in f(1) (take 1)";
+    assert_eq!(kinds(call), [K::FUNCTION_CALL]);
+}
+
+/// `g::table_group` and `g::query_group` on their corner cases (#5185). The
+/// proof says that the parser reads them; this says what they are.
+#[test]
+fn a_group_is_a_table_or_a_value() {
+    let ok = None::<(usize, &str)>;
+    let paren = |at| Some((at, "expected `)`"));
+    let name = |at| Some((at, "expected a name"));
+    for (source, tables, error) in [
+        // A `|` of the group's own, and only its own.
+        ("T | where a in (b | take 1)", 1, ok),
+        ("T | where a in (a + 1) | take 1", 0, ok),
+        ("T | where a in (f(a | b))", 1, paren(19)),
+        // Never closed: a list of values before the first `|` misses its `)`,
+        // though the last token closes an inner group.
+        ("T | where a in (1 | f(x)", 0, paren(17)),
+        ("T | where a in (1 | take 1", 0, paren(17)),
+        // Brackets of other kinds close a group too, so this one is closed.
+        ("T | where a in (1 | take 1]", 1, paren(26)),
+        // A `,` of the group's own before the first `|` makes a list; one
+        // after it, or in an inner group, does not.
+        ("T | where a in (b, c | project d", 0, paren(20)),
+        ("T | where a in (b | project c, d", 1, paren(32)),
+        ("T | where a in (f(x, y) | take 1", 1, paren(32)),
+        // A source operator or a group at the start is no list, `,` or not.
+        ("T | where a in (range, b | take 1", 1, name(21)),
+        ("T | where a in ((S), b | take 1", 2, paren(19)),
+        // `((`: the inner group is all of the outer one, and a table itself.
+        ("T | where a in ((T))", 2, ok),
+        ("T | where a in (((T)))", 3, ok),
+        ("T | where a in ((T) | take 1)", 2, ok),
+        ("T | where a in ((T), 1)", 0, ok),
+        ("T | where a in ((T) (U))", 0, paren(19)),
+        ("T | where a in ((1))", 0, ok),
+        // One source: a lone name or call that ends at the `)`.
+        ("T | where a in (b]", 1, paren(17)),
+        ("T | where a in (b, c]", 0, paren(20)),
+        ("T | where a in (f(1))", 1, ok),
+        ("T | where a in (f(1) + 1)", 0, ok),
+        ("T | where a in (range)", 1, ok),
+        ("T | where a in (range + 1)", 0, ok),
+        ("T | where a in (print 1)", 1, ok),
+        ("T | where a in (dynamic([1]))", 0, ok),
+        ("T | where a in (true)", 0, ok),
+        // `toscalar(T)` is a value that holds a table.
+        ("T | where a in (toscalar(T))", 1, ok),
+        // As a function's argument, a group that can be a value is one.
+        ("f((T))", 0, ok),
+        ("f(((T)))", 0, ok),
+        ("f((g(1)))", 0, ok),
+        ("f((['a b']))", 0, ok),
+        // More than a name or a call, however many `(` stand before it (#5450).
+        ("f(((a) | count))", 2, ok),
+        ("f((((a)) | count))", 3, ok),
+        ("f((((g(1)) | count)))", 3, ok),
+        ("f(((a) | count), 1)", 2, ok),
+        ("f(1, ((['a b']) | count))", 2, ok),
+        // Still being typed: a pipe after the name makes the group a table.
+        ("f((T | ", 1, Some((6, "expected an operator"))),
+        ("f(((T) | ", 2, Some((8, "expected an operator"))),
+        ("f((T | count))", 1, ok),
+        ("f((print 1))", 1, ok),
+    ] {
+        let (found, first) = tables_and_error(source);
+        let first = first.as_ref().map(|(at, message)| (*at, message.as_str()));
+        assert_eq!((found, first), (tables, error), "{source}");
+    }
+}
+
 /// Kusto's three levels of comparisons, each used once, and the `*` of each
 /// (#5346). Verdicts are Microsoft's own parser's.
 #[test]
@@ -1963,7 +2274,6 @@ fn the_trusted_reads_of_a_text_are_as_stated() {
         assert!(!expr::literal_of(other, "long"), "{other}");
     }
     let scopes = ["cluster", "database", "workspace", "app", "arg", "adx"];
-    assert_eq!(tabular::SCOPES, scopes);
     for scope in scopes {
         for name in [
             scope.to_owned(),

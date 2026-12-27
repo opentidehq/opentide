@@ -1417,33 +1417,71 @@ fn a_name_pattern_starts_with_an_at_sign() {
 /// What `opentide-lower` reads of a query: each value exactly, and `None` where
 /// the text does not say one.
 #[test]
-fn the_lowerings_readers_say_what_the_text_says() {
-    use crate::reading::{dissect_keys, grok_names, name, string_value};
+fn the_reader_says_what_the_text_says() {
+    use crate::reading::{Does, Says, Title, read};
 
-    assert_eq!(string_value(r#""a\tb""#), Some("a\tb".to_string()));
-    assert_eq!(string_value(r#""x\q""#), None);
+    let steps = |source: &str| {
+        let query = read(source).expect("it parses").expect("a query");
+        query.main.steps.into_iter().map(|s| s.does)
+    };
+    let owned = |names: &[&str]| Some(names.iter().map(|n| (*n).to_owned()).collect::<Vec<_>>());
 
-    let source = "FROM i | EVAL a = host.`odd``name`, b = c.?p";
-    let names: Vec<Option<String>> = syntax_tree(source)
-        .descendants()
-        .filter(|n| n.kind() == SyntaxKind::QUALIFIED_NAME)
-        .map(|n| name(&n, source))
-        .collect();
-    assert_eq!(
-        names,
-        [Some("a"), Some("host.odd`name"), Some("b"), None].map(|n| n.map(str::to_string))
-    );
+    let source = r#"FROM i | EVAL a = "a\tb", b = "x\q", host.`odd``name`, d = c.?p, ?e = 1"#;
+    let Some(Does::Eval(fields)) = steps(source).nth(1) else {
+        panic!("an EVAL");
+    };
+    let says: Vec<&Says> = fields.iter().map(|f| &f.value.says).collect();
+    assert_eq!(says[0], &Says::Text(Some("a\tb".to_owned())));
+    assert_eq!(says[1], &Says::Text(None));
+    assert_eq!(says[2], &Says::Name(Some("host.odd`name".to_owned())));
+    assert_eq!(says[3], &Says::Name(None));
+    assert!(fields[3].value.has_parameter);
+    assert_eq!(fields[2].name, Title::Name("host.odd`name".to_owned()));
+    assert_eq!(fields[4].name, Title::Parameter);
 
-    assert_eq!(
-        dissect_keys("%{ip} - %{user}"),
-        Some(vec!["ip".to_string(), "user".to_string()])
-    );
-    assert_eq!(dissect_keys("%{*key}"), None);
-    assert_eq!(
-        grok_names("%{IP:src} %{NUMBER:bytes}"),
-        Some(vec!["src".to_string(), "bytes".to_string()])
-    );
-    assert_eq!(grok_names("%{UNNAMED}"), None);
+    for (pattern, sets) in [
+        ("%{ip} - %{user}", owned(&["ip", "user"])),
+        ("%{*key}", None),
+    ] {
+        let source = format!("FROM i | DISSECT a \"{pattern}\"");
+        let Some(Does::Other(other)) = steps(&source).nth(1) else {
+            panic!("a DISSECT");
+        };
+        assert_eq!(other.sets, sets, "{pattern}");
+    }
+    for (pattern, sets) in [
+        ("%{IP:src} %{NUMBER:bytes}", owned(&["src", "bytes"])),
+        ("%{UNNAMED}", None),
+    ] {
+        let source = format!("FROM i | GROK a \"{pattern}\"");
+        let Some(Does::Grok(grok)) = steps(&source).nth(1) else {
+            panic!("a GROK");
+        };
+        assert_eq!(grok.sets, sets, "{pattern}");
+    }
+}
+
+/// A part of a pattern with a backquoted name in it is the name those pieces spell; a part
+/// without one is as the query writes it, a space in a `HIGHLIGHT` pattern too.
+#[test]
+fn a_patterns_name_reads_its_backquoted_pieces() {
+    use crate::columns::qualified_of;
+
+    for (source, expected) in [
+        ("ROW x = 1 | RENAME x AS `a``b`c", "a`bc"),
+        ("ROW x = 1 | RENAME x AS a`b`.c", "ab.c"),
+        ("FROM i | HIGHLIGHT q ON a *", "a *"),
+    ] {
+        let names: Vec<Option<String>> = syntax_tree(source)
+            .descendants()
+            .filter(|n| n.kind() == SyntaxKind::NAME_PATTERN)
+            .map(|n| qualified_of(&n, source))
+            .collect();
+        assert_eq!(names.last(), Some(&Some(expected.to_string())), "{source}");
+    }
+    let source = "ROW x = 1 | RENAME x AS `a`b";
+    assert!(crate::columns::redefines_column(source, "ab"));
+    assert!(!crate::columns::redefines_column(source, "`a`b"));
 }
 
 /// #5221: Elasticsearch lexes the name after `MV_EXPAND` and the names of `CHANGE_POINT` in modes
@@ -1609,4 +1647,149 @@ fn a_quoted_function_is_checked_as_the_one_it_names() {
     // Two backquotes in a quoted name are one of the name.
     assert!(codes("FROM a | EVAL x = `abs```(y)").contains(&codes::ESQL_UNKNOWN_FUNCTION.into()));
     assert!(codes("FROM a | EVAL x = `nosuch`(y)").contains(&codes::ESQL_UNKNOWN_FUNCTION.into()));
+}
+
+/// Each part that the lowering tells apart, as [`crate::reading::read`] gives it: the text
+/// after each query stands in what `Debug` writes of it.
+#[test]
+#[expect(clippy::too_many_lines, reason = "a table of cases")]
+fn the_reader_loses_no_part_of_a_query() {
+    let span = |start: usize, end: usize| format!("ByteSpan {{ start: {start}, end: {end} }}");
+    for (query, parts) in [
+        ("ROW x = `to_lower`(a)", vec!["is_quoted: true".to_owned()]),
+        ("ROW x = to_lower(a)", vec!["is_quoted: false".to_owned()]),
+        (
+            "ROW x = @timestamp - (1 month)",
+            vec![format!("at: {}, outer: {}", span(22, 29), span(21, 30))],
+        ),
+        (
+            "ROW x = [-1, 2]",
+            vec!["List([(true, ".to_owned(), "(false, ".to_owned()],
+        ),
+        (
+            "FROM t | LIMIT 5 BY a, b",
+            vec![
+                r#"Name(Some("b")) }])"#.to_owned(),
+                "is_limited: false".to_owned(),
+            ],
+        ),
+        (
+            "FROM (FROM a | LIMIT 1) | LIMIT 2 BY x",
+            vec!["is_limited: true".to_owned()],
+        ),
+        (
+            "FROM t | LOOKUP JOIN u ON k | KEEP x, y",
+            vec![
+                r#"on: ["k"]"#.to_owned(),
+                "names: (0, 1)".to_owned(),
+                "names: (1, 3)".to_owned(),
+                r#"names: ["k", "x", "y"]"#.to_owned(),
+            ],
+        ),
+        (
+            "FROM t | LEFT JOIN u ON a",
+            vec![r#"name: "left join""#.to_owned(), "lookup: None".to_owned()],
+        ),
+        (
+            "FROM t | STATS a WHERE b > 1",
+            vec!["name: Text,".to_owned()],
+        ),
+        ("FROM t | STATS a", vec![r#"name: Name("a")"#.to_owned()]),
+        (
+            "FROM t | CHANGE_POINT v ON k AS t, p",
+            vec!["is_assigned: false, has_as: true, has_options: false".to_owned()],
+        ),
+        (
+            r#"FROM t | USER_AGENT p = a WITH {"x": true}"#,
+            vec![
+                format!("kind: UserAgent, parts: [Text({})", span(20, 21)),
+                r#"target: Some("p"), is_assigned: true, has_as: false, has_options: true"#
+                    .to_owned(),
+            ],
+        ),
+        (
+            r#"FROM t | RERANK s = "q" ON a WITH {"inference_id": "m"}"#,
+            vec![format!(
+                "kind: Else, parts: [Text({}), Value(",
+                span(16, 17)
+            )],
+        ),
+        (
+            r#"FROM t | COMPLETION x = a WITH {"inference_id": "m"}"#,
+            vec!["kind: Completion".to_owned()],
+        ),
+        (
+            "FROM t | IP_LOCATION x = a",
+            vec!["kind: IpLocation".to_owned()],
+        ),
+        (
+            "FROM t | URI_PARTS x = a",
+            vec!["kind: UriParts".to_owned()],
+        ),
+        (
+            "FROM t | REGISTERED_DOMAIN x = a",
+            vec!["kind: RegisteredDomain".to_owned()],
+        ),
+        (
+            "FROM t | ENRICH p ON a WITH x = y, z",
+            vec![r#"sets: Some(["x", "z"])"#.to_owned()],
+        ),
+        (
+            r#"FROM t | GROK a::keyword "%{FOO:x}""#,
+            vec!["is_value: false".to_owned()],
+        ),
+        (
+            r#"FROM t | GROK a "%{FOO:x}""#,
+            vec!["is_value: true".to_owned()],
+        ),
+        (
+            "FROM t | WHERE (a, b) NOT IN (FROM c | KEEP x, y)",
+            vec![r#"Name(Some("b")) }], true)"#.to_owned()],
+        ),
+        (
+            "FROM t | WHERE (a, b) IN (FROM c | KEEP x, y)",
+            vec![r#"Name(Some("b")) }], false)"#.to_owned()],
+        ),
+        (
+            r#"FROM "logs-a, logs-b""#,
+            vec![r#"indices: ["logs-a", "logs-b"]"#.to_owned()],
+        ),
+        (
+            "SET a = 1; SET b = 2; FROM t",
+            vec![format!("settings: [{}, {}]", span(0, 10), span(11, 21))],
+        ),
+        (
+            "FROM t | FORK (WHERE a) (WHERE b) (WHERE c)",
+            vec![r#"Name(Some("c"))"#.to_owned()],
+        ),
+        ("ROW x = a::`keyword`", vec![r#"}, "keyword")"#.to_owned()]),
+        (
+            "ROW x = TRUE, y = FALSE",
+            vec!["Bool(true)".to_owned(), "Bool(false)".to_owned()],
+        ),
+        (
+            r#"ROW x = concat(b, "b")"#,
+            vec![format!(
+                "outer: {}, has_parameter: false, has_name: true",
+                span(8, 22)
+            )],
+        ),
+        (
+            r#"ROW x = concat("a", "b")"#,
+            vec![format!(
+                "outer: {}, has_parameter: false, has_name: false",
+                span(8, 24)
+            )],
+        ),
+        (
+            "FROM t | KEEP `a``b`*",
+            vec![r#"name: Some("a`b*"), pieces: ["a`b", ""]"#.to_owned()],
+        ),
+        ("FROM t | WHERE a == ", vec![span(19, 20)]),
+    ] {
+        let read = format!("{:?}", crate::reading::read(query));
+        for part in parts {
+            assert!(read.contains(&part), "{query}: {part} is not in {read}");
+        }
+    }
 }

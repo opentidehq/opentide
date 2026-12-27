@@ -466,12 +466,12 @@ pub open spec fn text_filter(q: Asked, name: Text, sign: Sign, p: Text) -> bool 
 /// `field = /regex/`: "the only specified field" (syntax-filters).
 pub open spec fn regex_filter(q: Asked, name: Text, sign: Sign, r: Regex, at: ByteSpan) -> bool {
     if !known_flags(r.flags@) {
-        unsaid(q, "regex"@, at)
+        unsaid(q, "flags"@, at)
     } else {
         match sign {
             Sign::Eq | Sign::Like => found(q, field(q, name), r.pattern@, r.flags@),
             Sign::Ne => !found(q, field(q, name), r.pattern@, r.flags@),
-            _ => unsaid(q, "regex"@, at),
+            _ => unsaid(q, "order"@, at),
         }
     }
 }
@@ -481,7 +481,7 @@ pub open spec fn compared(q: Asked, of: Compared, at: ByteSpan) -> bool {
     match of.field {
         // A regular expression or a parameter in the place of a field: the
         // grammar has a name there.
-        None => unsaid(q, "filter"@, at),
+        None => unsaid(q, "field"@, at),
         Some(name) => match of.value {
             Operand::Text(p) => text_filter(q, name@, of.sign, p@),
             Operand::Regex(r) => regex_filter(q, name@, of.sign, r, at),
@@ -529,7 +529,7 @@ pub open spec fn free_text(q: Asked, p: Text, case: Case, at: ByteSpan) -> bool 
     // fields" (syntax-grammar-guide-subset).
     all_stars(p) || match sent(q) {
         Some(values) => some_matches(values, anywhere(p), case),
-        None => unsaid(q, "free text"@, at),
+        None => unsaid(q, "lost_event"@, at),
     }
 }
 
@@ -540,11 +540,11 @@ pub open spec fn free(q: Asked, of: Operand, at: ByteSpan) -> bool {
         Operand::Parameter(p) => free_text(q, parameter_text(q, p), Case::Exact, at),
         // "A free regex looks in any field".
         Operand::Regex(r) => if !known_flags(r.flags@) {
-            unsaid(q, "regex"@, at)
+            unsaid(q, "flags"@, at)
         } else {
             match sent(q) {
                 Some(values) => some_found(q, values, r),
-                None => unsaid(q, "free text"@, at),
+                None => unsaid(q, "lost_event"@, at),
             }
         },
     }
@@ -556,7 +556,7 @@ pub open spec fn holds(q: Asked, filter: Filter, depth: nat) -> bool
     decreases room(depth), 6nat, 0nat,
 {
     if depth >= DEPTH {
-        unsaid(q, "filter"@, filter.at)
+        unsaid(q, "deep"@, filter.at)
     } else {
         match filter.is {
             // "OR binds closer than AND" (syntax-operators): the tree has it so.
@@ -570,8 +570,8 @@ pub open spec fn holds(q: Asked, filter: Filter, depth: nat) -> bool
             Asks::Field(of) => compared(q, of, filter.at),
             Asks::Free(of) => free(q, of, filter.at),
             Asks::Bool(of) => of,
-            Asks::Deep => unsaid(q, "filter"@, filter.at),
-            Asks::Broken => unsaid(q, "filter"@, filter.at),
+            Asks::Deep => unsaid(q, "deep"@, filter.at),
+            Asks::Broken => unsaid(q, "broken"@, filter.at),
         }
     }
 }
@@ -733,7 +733,7 @@ pub open spec fn value(q: Asked, expr: Expr, depth: nat) -> Value
     decreases room(depth), 4nat, 0nat,
 {
     if depth >= DEPTH {
-        unsaid_value(q, "expression"@, expr.at)
+        unsaid_value(q, "deep"@, expr.at)
     } else {
         match expr.is {
             Kind::Text(s) => Value::Str(s@),
@@ -742,7 +742,7 @@ pub open spec fn value(q: Asked, expr: Expr, depth: nat) -> Value
             Kind::Bool(b, _) => Value::Bool(b),
             // A pattern in the place of a field names no one field.
             Kind::Name(name) => if name@.contains('*') {
-                unsaid_value(q, "expression"@, expr.at)
+                unsaid_value(q, "pattern"@, expr.at)
             } else {
                 field(q, name@)
             },
@@ -755,11 +755,11 @@ pub open spec fn value(q: Asked, expr: Expr, depth: nat) -> Value
             // A `!` counts twice towards our limit, as `not` does.
             Kind::Not(of) => negation(value(q, *of, depth + 2)),
             Kind::Binary(parts, ops) => if ops@.contains(Operator::Link) {
-                unsaid_value(q, "expression"@, expr.at)
+                unsaid_value(q, "link"@, expr.at)
             } else if ops@.len() > 0 && parts@.len() == ops@.len() + 1 {
                 folded(q, parts@, ops@, ops@.len(), depth)
             } else {
-                unsaid_value(q, "expression"@, expr.at)
+                unsaid_value(q, "broken"@, expr.at)
             },
             // "Filter functions … evaluate to … true or false"
             // (syntax-expressions).
@@ -784,8 +784,8 @@ pub open spec fn value(q: Asked, expr: Expr, depth: nat) -> Value
                 "expression"@,
                 expr.at,
             ),
-            Kind::Deep => unsaid_value(q, "expression"@, expr.at),
-            Kind::Broken => unsaid_value(q, "expression"@, expr.at),
+            Kind::Deep => unsaid_value(q, "deep"@, expr.at),
+            Kind::Broken => unsaid_value(q, "broken"@, expr.at),
         }
     }
 }
@@ -842,7 +842,7 @@ pub open spec fn truth(q: Asked, expr: Expr, depth: nat) -> bool
     decreases room(depth), 5nat, 0nat,
 {
     if depth >= DEPTH {
-        unsaid(q, "expression"@, expr.at)
+        unsaid(q, "deep"@, expr.at)
     } else {
         match expr.is {
             Kind::Paren(of) => match of.is {
@@ -871,7 +871,7 @@ pub open spec fn arg_value(q: Asked, arg: Arg, depth: nat) -> Value
     decreases room(depth), 6nat, 0nat,
 {
     if depth >= DEPTH {
-        unsaid_value(q, "expression"@, arg.at)
+        unsaid_value(q, "deep"@, arg.at)
     } else {
         match arg.is {
             Given::Expr(x) => match x.is {
@@ -903,7 +903,7 @@ pub open spec fn expr_arg(q: Asked, arg: Arg, depth: nat) -> Value
 {
     match arg.is {
         Given::Word(raw, s) => if depth >= DEPTH {
-            unsaid_value(q, "expression"@, arg.at)
+            unsaid_value(q, "deep"@, arg.at)
         } else if writes_number(raw@) {
             written_number(raw@)
         } else if raw@ == "true"@ {
@@ -1489,7 +1489,7 @@ pub open spec fn filtered(
     decreases room(depth), 2nat, 0nat,
 {
     if depth >= DEPTH {
-        unsaid(q, "filter"@, at) != negated
+        unsaid(q, "deep"@, at) != negated
     } else {
         let of = if !stray && binds(name, args) {
             said(q, name, args, negated, at, depth)

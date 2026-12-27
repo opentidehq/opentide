@@ -478,6 +478,7 @@ fn body(p: &mut P<'_>) {
     ensures
         ready(*final(p)),
         reads(final(p)@, old(p)@, g::parameter(old(p)@.toks, old(p)@.pos)),
+    decreases old(p)@.left(), 26nat,
 )]
 pub(super) fn parameter(p: &mut P<'_>) {
     let m = p.start();
@@ -509,12 +510,26 @@ pub(super) fn type_(p: &mut P<'_>) {
         }
         p.expect(K::R_PAREN);
         p.done(table, K::TABLE_TYPE);
-    } else if matches!(p.current(), K::DYNAMIC_KW) {
+    } else {
+        scalar(p);
+    }
+    p.done(m, K::TYPE);
+}
+
+/// A scalar type, `dynamic` one of them.
+#[verus_spec(
+    requires
+        ready(*old(p)),
+    ensures
+        ready(*final(p)),
+        reads(final(p)@, old(p)@, g::scalar(old(p)@.toks, old(p)@.pos)),
+)]
+pub(super) fn scalar(p: &mut P<'_>) {
+    if matches!(p.current(), K::DYNAMIC_KW) {
         p.bump();
     } else {
         scalar_type_name(p, false);
     }
-    p.done(m, K::TYPE);
 }
 
 /// `col: type, ...`: at least one column.
@@ -584,6 +599,13 @@ pub(super) fn scalar_type_name(p: &mut P<'_>, find: bool) {
 }
 
 /// The type in `mv-expand x to typeof(t)`: any name, as Kusto parses it.
+#[verus_spec(
+    requires
+        ready(*old(p)),
+    ensures
+        ready(*final(p)),
+        reads(final(p)@, old(p)@, g::typeof_name(old(p)@.toks, old(p)@.pos)),
+)]
 pub(super) fn typeof_type(p: &mut P<'_>) {
     let m = p.start();
     if !p.eat(K::DYNAMIC_KW) {

@@ -15,8 +15,6 @@ use crate::words::{
     Clash, Dir, JoinKind, Method, MissingKey, OfOne, OnEmpty, Over, PastGroups, Place,
 };
 
-use super::names::Names;
-use super::transform::By;
 use super::{Columns, DEPTH, Event, Flow, Lowerer};
 
 /// The groups `groupBy()` keeps unless told, and the most it keeps.
@@ -120,13 +118,6 @@ impl Lowerer<'_> {
                 return;
             }
         }
-        if call.name == "count" {
-            let before = flow.cols.clone();
-            if self.count_step(call, flow, at) {
-                // The rows from here on have columns of their own.
-                return self.closes(&before);
-            }
-        }
         let mut folds = Folds::default();
         let from = Source {
             cols: &flow.cols,
@@ -207,10 +198,11 @@ impl Lowerer<'_> {
             let keys = Keys::by(Vec::new(), MissingKey::Same);
             Plan::join(JoinKind::Left, plan, several, keys).clash(Clash::Right)
         });
-        for name in one.cols.made.list() {
-            flow.cols.set(name, one.cols.numbers.contains(name));
+        let own = |name: &&String| one.cols.numbers.contains(*name);
+        for name in &one.cols.made {
+            flow.cols.set(name, own(&name));
         }
-        flow.cols.lists.extend(one.cols.lists.list());
+        flow.cols.lists.extend(one.cols.lists);
         true
     }
 
@@ -824,26 +816,20 @@ impl Lowerer<'_> {
         for (name, number) in &folds.columns {
             flow.cols.set(name, *number);
         }
-        flow.cols.lists.extend(&folds.lists);
-        flow.cols.present = Names::of_all(&folds.always);
-        let ahead = self.ahead;
-        let written = self.as_written();
-        self.ahead |= folds
-            .then
-            .iter()
-            .any(|s| written.reads_order(self.query, s));
+        flow.cols.lists.extend(folds.lists);
         if spans {
             // The spans come in the order of time.
-            let by = By {
-                field: "_bucket".to_owned(),
+            flow.cols.sorted = vec![super::transform::SortKey {
+                column: "_bucket".to_owned(),
                 descending: false,
                 number: true,
-            };
-            self.order_by(flow, at, vec![by], false);
+            }];
         }
+        flow.cols.present = folds.always.into_iter().collect();
         flow.aggregated = true;
-        self.stages(&folds.then, flow);
-        self.ahead = ahead;
+        for step in folds.then {
+            self.step(&step, flow);
+        }
     }
 
     /// `top()`: the values that occur most.
@@ -930,24 +916,21 @@ impl Lowerer<'_> {
             changed: true,
             no_time: true,
             event: Event::Lost,
+            sorted: vec![super::transform::SortKey {
+                column: column.clone(),
+                descending: true,
+                number: true,
+            }],
             ..Columns::default()
         };
+        // No page says where the row of the rest stands.
+        if rest.is_some() {
+            flow.cols.sorted.clear();
+        }
         for name in &keys {
             flow.cols.set(name, false);
         }
         flow.cols.set(&column, true);
-        if folded.is_none() {
-            flow.cols.present.insert(column.clone());
-        }
-        // No page says where the row of the rest stands.
-        if rest.is_none() {
-            let by = By {
-                field: column,
-                descending: true,
-                number: true,
-            };
-            self.order_by(flow, at, vec![by], false);
-        }
         flow.aggregated = true;
     }
 }

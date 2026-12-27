@@ -40,9 +40,7 @@ impl Lowerer<'_> {
         ) else {
             return false;
         };
-        let Some(order) = self.ends_order(flow, at, tail) else {
-            return false;
-        };
+        let order = self.ends_order(flow, at, tail);
         let by = keys
             .iter()
             .map(|name| self.key(name, &flow.cols, at))
@@ -55,7 +53,7 @@ impl Lowerer<'_> {
             groups,
             "groupBy() keeps this many groups; with head() or tail() in it the module says how many events of each it keeps, and not how many groups.",
         );
-        flow.cols.unsorted();
+        flow.cols.sorted.clear();
         flow.aggregated = true;
         true
     }
@@ -133,7 +131,7 @@ impl Lowerer<'_> {
             Plan::join(JoinKind::Left, plan, right, keys).clash(Clash::Right)
         });
         let mut cols = many.cols;
-        for name in one.cols.made.list() {
+        for name in &one.cols.made {
             cols.set(name, one.cols.numbers.contains(name));
         }
         flow.cols = cols;

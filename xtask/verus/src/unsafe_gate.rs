@@ -76,8 +76,9 @@ pub fn code_only(text: &str) -> String {
                     i += 1;
                 }
             }
-        } else if c == 'r' && matches!(at(i + 1), '"' | '#') && raw_start(&chars, i).is_some() {
-            let (hashes, body) = raw_start(&chars, i).unwrap_or((0, i + 1));
+        } else if c == 'r'
+            && let Some((hashes, body)) = raw_start(&chars, i)
+        {
             out.extend(std::iter::repeat_n(' ', body - i));
             i = body;
             while i < chars.len() {
@@ -426,6 +427,29 @@ mod tests {
         ] {
             assert_eq!(code_only(text), code, "{text:?}");
         }
+    }
+
+    #[test]
+    fn a_quote_in_a_character_literal_opens_no_string() {
+        assert_eq!(code_only("ab '\"' d"), "ab     d");
+        assert_eq!(bad("fn f() { let q = '\"'; unsafe { g() } }\n").len(), 1);
+    }
+
+    #[test]
+    fn a_folder_that_cannot_be_listed_is_an_error_and_a_missing_one_holds_nothing() {
+        let root = std::env::temp_dir().join(format!("unsafe-gate-list-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("p")).unwrap();
+        let package = || Package {
+            name: "p".to_owned(),
+            src: "p/src".to_owned(),
+        };
+        assert!(read_all(&root, &[package()]).unwrap().is_empty());
+        // The file is `src` itself: Windows says of a folder below a file that it is not there.
+        std::fs::write(root.join("p/src"), "").unwrap();
+        let error = read_all(&root, &[package()]).unwrap_err();
+        assert_eq!(error.to_string(), "read p/src");
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]

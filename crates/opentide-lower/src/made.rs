@@ -25,8 +25,8 @@ use opentide_semantics::truth::Truth;
 use opentide_semantics::value::Value as Means;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::words::{
-    As, Case, Clock, Depends, Dialect, Elements, KeepTies, OnFailure, PastKeep, Quantor, Repeats,
-    Span, Wildcards, Word, WordPart,
+    As, Case, Clock, Depends, Dialect, Elements, KeepTies, ListKey, MissingKey, OnFailure,
+    PastKeep, Quantor, Repeats, Span, Wildcards, Word, WordPart,
 };
 use vstd::prelude::*;
 
@@ -590,16 +590,6 @@ term_reads! {
     lemma_choose_else(of: Seq<(Predicate, Term)>, other: formal::Json)
         ["choose" (each_case(of)), "else" (other)] []
         |x| { (x matches means::Term::Choose(ps, Some(o)) && cases_say(of, ps) && says_term(other, *o)) };
-    /// One of two terms.
-    lemma_open_term(why: Unknown, a: formal::Json, b: formal::Json)
-        ["open" (formal::Json::List(seq![a, b])), "id" (formal::Json::Str(why.name())), "reason" (formal::Json::Str(why.because()))]
-        ["any" "id" "reason"]
-        |x| { (x matches means::Term::Open(of) && term_opens(of, why, a, b)) };
-    /// Any value at all.
-    lemma_any_term(why: Unknown)
-        ["open" (formal::Json::Str("any"@)), "id" (formal::Json::Str(why.name())), "reason" (formal::Json::Str(why.because()))]
-        ["any" "id" "reason"]
-        |x| { (x matches means::Term::Open(of) && of.id == why.name() && of.candidates is None) };
     /// A predicate as a value.
     lemma_bool(of: formal::Json) ["bool" (of)] []
         |x| { (x matches means::Term::Bool(p) && says(of, *p)) };
@@ -629,6 +619,66 @@ term_reads! {
 }
 
 verus! {
+
+/// An open term as an object: what it is one of, and why nobody states which.
+pub open spec fn open_object(of: formal::Json, why: Unknown) -> formal::Json {
+    formal::Json::Object(
+        seq![
+            ("open"@, of),
+            ("id"@, formal::Json::Str(why.name())),
+            ("reason"@, formal::Json::Str(why.because())),
+        ],
+    )
+}
+
+/// An open term is read as one: it has no key of another kind of term. Both
+/// lemmas below share this, so that the chain of kinds is walked once, with no
+/// reader but that of terms revealed.
+proof fn lemma_open_read(r: form::Readers, of: formal::Json, why: Unknown, x: means::Term)
+    requires
+        form::term_form(r, open_object(of, why)) == Some(x),
+    ensures
+        form::open_form(open_object(of, why), r.term) matches Some(open) && x == means::Term::Open(
+            open,
+        ),
+        get(open_object(of, why), "open"@) == Some(of),
+        get(open_object(of, why), "id"@) == Some(formal::Json::Str(why.name())),
+{
+    letters!["field" "const" "call" "choose" "bool" "scalar" "run" "param" "element" "row"
+        "box" "open" "id" "reason"];
+    let members = open_object(of, why)->Object_0;
+    lemma_absent(members);
+    lemma_there(members, 0);
+    lemma_there(members, 1);
+    reveal(form::term_form);
+}
+
+/// One of two terms.
+pub proof fn lemma_open_term(why: Unknown, a: formal::Json, b: formal::Json, x: means::Term)
+    requires
+        says_term(open_object(formal::Json::List(seq![a, b]), why), x),
+    ensures
+        x matches means::Term::Open(of) && term_opens(of, why, a, b),
+{
+    let both = seq![a, b];
+    let of = formal::Json::List(both);
+    let deep = lemma_read_term(open_object(of, why), x);
+    lemma_open_read(readers(deep), of, why, x);
+    reveal(says_term);
+    assert(both[0] == a && both[1] == b);
+}
+
+/// Any value at all.
+pub proof fn lemma_any_term(why: Unknown, x: means::Term)
+    requires
+        says_term(open_object(formal::Json::Str("any"@), why), x),
+    ensures
+        x matches means::Term::Open(of) && of.id == why.name() && of.candidates is None,
+{
+    let of = formal::Json::Str("any"@);
+    let deep = lemma_read_term(open_object(of, why), x);
+    lemma_open_read(readers(deep), of, why, x);
+}
 
 /// Whether a list is read as these terms.
 pub open spec fn terms_say(of: formal::Json, xs: Seq<means::Term>) -> bool {
@@ -1210,6 +1260,36 @@ pub open spec fn box_says(of: Boxed, call: means::Opaque) -> bool {
     &&& call.holds is None
 }
 
+/// The names a box is written with.
+pub open spec fn box_name(name: Seq<char>) -> bool {
+    name == "box"@ || name == "args"@ || name == "why"@ || name == "reads"@ || name
+        == "same_answer"@ || name == "on_failure"@
+}
+
+/// A box is written with no other name.
+proof fn lemma_box_names(of: Boxed)
+    ensures
+        forall|i: int| 0 <= i < of.says().len() ==> box_name((#[trigger] of.says()[i]).0),
+{
+}
+
+/// A box has no key of another kind of term, so it is read by the call it is.
+proof fn lemma_box_read(of: Boxed, r: form::Readers, x: means::Term)
+    requires
+        form::term_form(r, formal::Json::Object(of.says())) == Some(x),
+    ensures
+        form::opaque(r, formal::Json::Object(of.says())) matches Some(call) && x
+            == means::Term::Opaque(call),
+{
+    letters!["field" "const" "call" "choose" "bool" "scalar" "run" "param" "element" "row"
+        "box" "args" "why" "reads" "same_answer" "on_failure"];
+    let all = of.says();
+    lemma_box_names(of);
+    lemma_absent(all);
+    lemma_there(all, 0);
+    reveal(form::term_form);
+}
+
 /// A box is read as the call it was made of.
 pub proof fn lemma_boxed(of: Boxed, x: means::Term)
     requires
@@ -1217,28 +1297,33 @@ pub proof fn lemma_boxed(of: Boxed, x: means::Term)
     ensures
         x matches means::Term::Opaque(call) && box_says(of, call),
 {
-    letters!["field" "const" "call" "choose" "bool" "scalar" "run" "param" "element" "row"
-        "box" "args" "why" "reads" "same_answer" "on_failure" "holds"];
-    let all = of.says();
-    let j = formal::Json::Object(all);
+    let j = formal::Json::Object(of.says());
     let deep = lemma_read_term(j, x);
-    lemma_absent(all);
-    lemma_there(all, 0);
-    reveal(form::term_form);
+    lemma_box_read(of, readers(deep), x);
     lemma_called(of, readers(deep), form::opaque(readers(deep), j)->0);
 }
 
-/// So is the call by itself, of a term and of a plan.
-#[verifier::spinoff_prover]
-pub proof fn lemma_called(of: Boxed, r: form::Readers, call: means::Opaque)
-    requires
-        form::opaque(r, formal::Json::Object(of.says())) == Some(call),
-        exists|deep: nat| r == readers(deep),
+/// What is under each name a box may have, in the object it is written as.
+proof fn lemma_box_members(of: Boxed)
     ensures
-        box_says(of, call),
+        member(of.says(), "box"@) == Some(formal::Json::Str(of.name@)),
+        member(of.says(), "args"@) == Some(each_argument(of.args@)),
+        member(of.says(), "why"@) == Some(of.why.formal()),
+        member(of.says(), "reads"@) == match of.reads {
+            Some(reads) => Some(reads.formal()),
+            None => None,
+        },
+        member(of.says(), "same_answer"@) == match of.same_answer {
+            Some(same) => Some(same.formal()),
+            None => None,
+        },
+        member(of.says(), "on_failure"@) == match of.on_failure {
+            Some(failure) => Some(failure.formal()),
+            None => None,
+        },
+        member(of.says(), "holds"@) is None,
 {
-    letters!["box" "args" "why" "reads" "same_answer" "on_failure" "holds"
-        "args" "group" "table" "outside" "always" "never" "missing" "drop" "fail"];
+    letters!["box" "args" "why" "reads" "same_answer" "on_failure" "holds"];
     let all = of.says();
     lemma_absent(all);
     lemma_there(all, 0);
@@ -1253,6 +1338,28 @@ pub proof fn lemma_called(of: Boxed, r: form::Readers, call: means::Opaque)
     if all.len() > 5 {
         lemma_there(all, 5);
     }
+}
+
+/// No two words of a box's options are written alike.
+proof fn lemma_box_words()
+    ensures
+        forall|a: Depends, b: Depends| #[trigger] a.word() == #[trigger] b.word() ==> a == b,
+        forall|a: Repeats, b: Repeats| #[trigger] a.word() == #[trigger] b.word() ==> a == b,
+        forall|a: OnFailure, b: OnFailure| #[trigger] a.word() == #[trigger] b.word() ==> a == b,
+{
+    letters!["group" "args" "table" "outside" "always" "never" "missing" "drop" "fail"];
+}
+
+/// So is the call by itself, of a term and of a plan.
+pub proof fn lemma_called(of: Boxed, r: form::Readers, call: means::Opaque)
+    requires
+        form::opaque(r, formal::Json::Object(of.says())) == Some(call),
+        exists|deep: nat| r == readers(deep),
+    ensures
+        box_says(of, call),
+{
+    lemma_box_members(of);
+    lemma_box_words();
     reveal(form::opaque);
     let args = each_argument(of.args@);
     assert(form::arguments(r, args) == Some(call.args));
@@ -1263,12 +1370,6 @@ pub proof fn lemma_called(of: Boxed, r: form::Readers, call: means::Opaque)
         assert(args->List_0[i] == argument(of.args@[i]));
         lemma_argument(r, of.args@[i], call.args[i]);
     }
-    assert forall|a: Depends, b: Depends| #[trigger] a.word() == #[trigger] b.word() implies a
-        == b by {}
-    assert forall|a: Repeats, b: Repeats| #[trigger] a.word() == #[trigger] b.word() implies a
-        == b by {}
-    assert forall|a: OnFailure, b: OnFailure| #[trigger] a.word() == #[trigger] b.word() implies a
-        == b by {}
 }
 
 /// An argument is read as what it is made of.
@@ -1494,6 +1595,69 @@ pub proof fn lemma_keep_first(
     nodes::lemma_set::<PastKeep>(past, p->Keep_past);
     nodes::lemma_set::<KeepTies>(ties, p->Keep_ties);
     // An empty list is an order of no keys.
+    let order = p->Keep_order;
+    let empty = formal::Json::List(Seq::empty());
+    reveal(nodes::says_order);
+    let deep = choose|deep: nat| #[trigger] form::order(readers(deep), empty) == Some(order);
+    reveal(form::order);
+    assert(!has_key(empty, "open"@));
+    assert(order->Set_0 =~= Seq::<means::OrderKey>::empty());
+}
+
+/// The first row of each key that some terms are, where a row without one stands alone.
+pub proof fn lemma_keep_one(j: formal::Json, input: formal::Json, per: Seq<Term>, p: means::Plan)
+    requires
+        says_plan(j, p),
+        nodes::is_node(
+            j,
+            "keep"@,
+            seq![
+                ("input"@, input),
+                ("n"@, 1u32.formal()),
+                ("per"@, each(per)),
+                ("missing_key"@, MissingKey::Alone.formal()),
+                ("order"@, formal::Json::List(Seq::empty())),
+            ],
+        ),
+    ensures
+        p matches means::Plan::Keep { input: q, n, per: by, order, ties, past } && says_plan(
+            input,
+            *q,
+        ) && n == means::Choice::Set(1nat) && terms_say(each(per), by.terms) && by.list
+            == means::Choice::Set(ListKey::Whole) && by.missing == Some(
+            means::Choice::Set(MissingKey::Alone),
+        ) && order == means::Choice::Set(Seq::<means::OrderKey>::empty()) && ties
+            == means::Choice::Set(KeepTies::Pick) && past == means::Choice::Set(PastKeep::Cut),
+{
+    letters!["node" "input" "n" "per" "order" "past" "ties" "keep" "missing_key" "list_key" "open"];
+    let of = seq![
+        ("input"@, input),
+        ("n"@, 1u32.formal()),
+        ("per"@, each(per)),
+        ("missing_key"@, MissingKey::Alone.formal()),
+        ("order"@, formal::Json::List(Seq::empty())),
+    ];
+    let all = seq![("node"@, formal::Json::Str("keep"@))] + of;
+    lemma_there(all, 0);
+    lemma_there(all, 1);
+    lemma_there(all, 2);
+    lemma_there(all, 3);
+    lemma_there(all, 4);
+    lemma_there(all, 5);
+    lemma_absent(all);
+    assert(get(j, "node"@) == member(all, "node"@));
+    assert(get(j, "input"@) == member(all, "input"@));
+    assert(get(j, "n"@) == member(all, "n"@));
+    assert(get(j, "per"@) == member(all, "per"@));
+    assert(get(j, "order"@) == member(all, "order"@));
+    assert(get(j, "past"@) == member(all, "past"@));
+    assert(get(j, "ties"@) == member(all, "ties"@));
+    assert(get(j, "missing_key"@) == member(all, "missing_key"@));
+    assert(get(j, "list_key"@) == member(all, "list_key"@));
+    nodes::lemma_keep_says(j, p);
+    nodes::lemma_count(1, p->Keep_n);
+    let by = p->Keep_per;
+    nodes::lemma_set::<MissingKey>(MissingKey::Alone, by.missing->0);
     let order = p->Keep_order;
     let empty = formal::Json::List(Seq::empty());
     reveal(nodes::says_order);

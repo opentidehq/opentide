@@ -169,31 +169,14 @@ pub proof fn lemma_event_box_gives(w: World, call: means::Opaque, at: Scope, v: 
             answer(w.env, call.name, seq![Value::Map(visible(at.row)), v]),
         ),
 {
-    reveal(gives);
-    let x = means::Term::Opaque(call);
     let args = seq![Value::Map(visible(at.row)), v];
-    assert forall|here: Scope| #[trigger] alike(here, at) implies (term(w, x, here) matches Ok(u)
-        && u == answer(w.env, call.name, args)) by {
-        let f = nth_argument(w, call.args, here);
-        lemma_box(w, call, here);
-        lemma_each(2, f);
-        reveal(term);
-        reveal(reply);
-        lemma_arguments(w, call.args, here);
-        assert(alike(here.part(1), at));
-        assert(f(0) is Ok && f(1) is Ok);
-        if let Ok(of) = each(2, f) {
-            assert(f(0) == Ok::<Value, Stop>(of[0]));
-            assert(f(1) == Ok::<Value, Stop>(of[1]));
-            assert(of =~= args);
-            let plain = means::Opaque { args: Seq::empty(), ..call };
-            let site = Site { run: RunId::Nth(0), way: Seq::empty() };
-            let a = Ask { call, args, inputs: Seq::empty(), site: here.site };
-            let b = Ask { call: plain, args, inputs: Seq::empty(), site };
-            assert(must_agree(a, b));
-            assert((w.env.boxes)(a) == (w.env.boxes)(b));
-        }
-    }
+    assert forall|i: int| 0 <= i < args.len() implies argument_gives(
+        w,
+        #[trigger] call.args[i],
+        at,
+        args[i],
+    ) by {}
+    lemma_box_gives(w, call, at, args);
 }
 
 /// The same of a box that reads the event and two terms: it has the vendor's answer for them.
@@ -216,84 +199,14 @@ pub proof fn lemma_field_box_gives(w: World, call: means::Opaque, at: Scope, v: 
             answer(w.env, call.name, seq![Value::Map(visible(at.row)), v, u]),
         ),
 {
-    reveal(gives);
-    let x = means::Term::Opaque(call);
     let args = seq![Value::Map(visible(at.row)), v, u];
-    assert forall|here: Scope| #[trigger] alike(here, at) implies (term(w, x, here) matches Ok(got)
-        && got == answer(w.env, call.name, args)) by {
-        let f = nth_argument(w, call.args, here);
-        lemma_box(w, call, here);
-        lemma_each(3, f);
-        reveal(term);
-        reveal(reply);
-        lemma_arguments(w, call.args, here);
-        assert(alike(here.part(1), at));
-        assert(alike(here.part(2), at));
-        assert(f(0) is Ok && f(1) is Ok && f(2) is Ok);
-        if let Ok(of) = each(3, f) {
-            assert(f(0) == Ok::<Value, Stop>(of[0]));
-            assert(f(1) == Ok::<Value, Stop>(of[1]));
-            assert(f(2) == Ok::<Value, Stop>(of[2]));
-            assert(of =~= args);
-            let plain = means::Opaque { args: Seq::empty(), ..call };
-            let site = Site { run: RunId::Nth(0), way: Seq::empty() };
-            let a = Ask { call, args, inputs: Seq::empty(), site: here.site };
-            let b = Ask { call: plain, args, inputs: Seq::empty(), site };
-            assert(must_agree(a, b));
-            assert((w.env.boxes)(a) == (w.env.boxes)(b));
-        }
-    }
-}
-
-/// The same of a box that reads the event and any number of terms.
-pub proof fn lemma_form_box_gives(w: World, call: means::Opaque, at: Scope, args: Seq<Value>)
-    requires
-        admits(w.module, w.env),
-        call.reads is Args,
-        call.repeats is Always,
-        call.on_failure == Some(OnFailure::Missing),
-        call.holds is None,
-        call.args.len() == args.len(),
-        args.len() > 0,
-        call.args[0] is Row,
-        args[0] == Value::Map(visible(at.row)),
-        forall|i: int|
-            1 <= i < args.len() ==> ((#[trigger] call.args[i]) matches means::Argument::Term(_, x)
-                && gives(w, x, at, args[i])),
-    ensures
-        gives(w, means::Term::Opaque(call), at, answer(w.env, call.name, args)),
-{
-    reveal(gives);
-    let x = means::Term::Opaque(call);
-    assert forall|here: Scope| #[trigger] alike(here, at) implies (term(w, x, here) matches Ok(u)
-        && u == answer(w.env, call.name, args)) by {
-        let f = nth_argument(w, call.args, here);
-        lemma_box(w, call, here);
-        lemma_each(args.len(), f);
-        reveal(term);
-        reveal(reply);
-        lemma_arguments(w, call.args, here);
-        assert forall|i: int| 0 <= i < args.len() implies (#[trigger] f(i)) == Ok::<Value, Stop>(
-            args[i],
-        ) by {
-            if i > 0 {
-                assert(call.args[i] is Term);
-                assert(alike(here.part(i as nat), at));
-            }
-        }
-        if let Ok(of) = each(args.len(), f) {
-            assert forall|i: int| 0 <= i < of.len() implies of[i] == args[i] by {
-                assert(f(i) == Ok::<Value, Stop>(of[i]));
-            }
-            assert(of =~= args);
-            let plain = means::Opaque { args: Seq::empty(), ..call };
-            let site = Site { run: RunId::Nth(0), way: Seq::empty() };
-            let a = Ask { call, args, inputs: Seq::empty(), site: here.site };
-            let b = Ask { call: plain, args, inputs: Seq::empty(), site };
-            assert(must_agree(a, b));
-            assert((w.env.boxes)(a) == (w.env.boxes)(b));
-        }
-    }
+    assert forall|i: int| 0 <= i < args.len() implies argument_gives(
+        w,
+        #[trigger] call.args[i],
+        at,
+        args[i],
+    ) by {}
+    lemma_box_gives(w, call, at, args);
 }
 
 // ---- Calls
@@ -656,6 +569,7 @@ proof fn lemma_all_texts(of: Seq<Value>)
 }
 
 /// What `join` gives for them.
+#[verifier::spinoff_prover]
 pub proof fn lemma_joined(e: Env, pattern: Text, v: Value, by: Text, args: Seq<Value>)
     requires
         args == seq![own_matches(pattern, v), Value::Str(by)],
@@ -665,16 +579,22 @@ pub proof fn lemma_joined(e: Env, pattern: Text, v: Value, by: Text, args: Seq<V
                 matches_joined(pattern, v, by),
             ),
 {
-    reveal(call);
-    reveal(function);
     let own = own_matches(pattern, v);
     assert(args[0] == own && args[1] == Value::Str(by));
     if own is Missing {
         assert(some_missing(args));
+        reveal(call);
     } else {
         assert(!some_missing(args));
         lemma_matches_are_texts(pattern, as_text(v)->0);
         lemma_all_texts(own->List_0);
+        assert forall|inner: spec_fn(int, Value) -> Fate<Value>| #[trigger]
+            function(e, means::Function::Join, args, inner) == Ok::<Value, Stop>(
+                matches_joined(pattern, v, by),
+            ) by {
+            reveal(function);
+        }
+        reveal(call);
     }
 }
 

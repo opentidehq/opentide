@@ -4,7 +4,7 @@
 #[cfg(verus_keep_ghost)]
 use crate::held::all_held;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::part::{frame_terms, one_term};
+use opentide_semantics::part::{frame_opens, frame_terms, one_term};
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
@@ -30,6 +30,8 @@ use crate::apart::{between, distance};
 use crate::chosen::to_ints;
 #[cfg(verus_keep_ghost)]
 use crate::family::{Family, agrees, gives, is_here};
+#[cfg(verus_keep_ghost)]
+use crate::given::are_open;
 use crate::given::{Ended, Lacks};
 #[cfg(verus_keep_ghost)]
 use crate::grouping::{are_rows, ints_of};
@@ -247,6 +249,7 @@ fn around(from: Option<i64>, to: Option<i64>, part: &Vec<Stood>, i: usize) -> Ve
 #[verus_spec(r =>
     requires
         all_held(*w, frame_terms(frame_of(*p))),
+        are_open(*w.env, frame_opens(frame_of(*p))),
         p is Span,
         are_rows(near@, table@.len() as int),
     ensures
@@ -400,9 +403,9 @@ fn apart_from(
         assert forall|f: World, s: Sees| #[trigger] is_here(*w, at, f, s) implies agrees(
             *w,
             given,
-            formal_term(f, term_of(*of), s.on(n as nat, record_of(table@[n as int].row))),
+            formal_term(f, term_of(*of), s.on(n as nat, record_of(*table@[n as int].row))),
         ) by {
-            assert(is_here(*w, on, f, s.on(n as nat, record_of(table@[n as int].row))));
+            assert(is_here(*w, on, f, s.on(n as nat, record_of(*table@[n as int].row))));
         }
     }
     match there {
@@ -421,6 +424,7 @@ fn apart_from(
         Ghost(many): Ghost<nat>,
     requires
         all_held(*w, frame_terms(frame_of(*p))),
+        are_open(*w.env, frame_opens(frame_of(*p))),
         i < part@.len(),
         all_stand(part@, table@.len() as int, many),
     ensures
@@ -487,9 +491,9 @@ pub(crate) fn framed(
         assert forall|f: World, s: Sees| #[trigger] is_here(*w, at, f, s) implies agrees(
             *w,
             given,
-            formal_term(f, term_of(*of), s.on(n as nat, record_of(table@[n as int].row))),
+            formal_term(f, term_of(*of), s.on(n as nat, record_of(*table@[n as int].row))),
         ) by {
-            assert(is_here(*w, on, f, s.on(n as nat, record_of(table@[n as int].row))));
+            assert(is_here(*w, on, f, s.on(n as nat, record_of(*table@[n as int].row))));
         }
     }
     let here = here?;

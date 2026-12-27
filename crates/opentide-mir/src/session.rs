@@ -2,9 +2,9 @@
 //! the `time` of the session's first row" (specs/mir.md, "Plans").
 
 #[cfg(verus_keep_ghost)]
-use crate::held::{all_held, lemma_plan};
+use crate::held::{all_held, lemma_opens, lemma_plan};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::part::plan;
+use opentide_semantics::part::{Part, plan};
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
@@ -34,13 +34,13 @@ use crate::by_order::ways;
 use crate::constant::set;
 #[cfg(verus_keep_ghost)]
 use crate::family::{agrees, is_here};
-#[cfg(verus_keep_ghost)]
-use crate::given::given_of;
 use crate::given::{Ended, Lacks};
+#[cfg(verus_keep_ghost)]
+use crate::given::{given_by, lemma_open_both};
 use crate::grouping::Gathered;
 #[cfg(verus_keep_ghost)]
 use crate::grouping::{all_within, group_of, grouping_of, ints_of};
-use crate::keyed::again;
+use crate::keyed::{again, map_again};
 use crate::module::Plan;
 use crate::option::{amount_if, limit_if, word_if};
 use crate::ordered::rows_ordered;
@@ -63,7 +63,7 @@ use crate::some_groups::{all_groups, picked_groups};
 #[cfg(verus_keep_ghost)]
 use crate::some_groups::{every_group, plain_of};
 use crate::standing::Way;
-use crate::table::{Line, same_line};
+use crate::table::Line;
 #[cfg(verus_keep_ghost)]
 use crate::table::{line_of, lines_of, tag_of};
 #[cfg(verus_keep_ghost)]
@@ -293,6 +293,10 @@ fn one_partition(
         return Err(Ended::Lacks(Lacks::Module));
     };
     proof! { lemma_plan(module_of(*w.module), *p); }
+    proof! {
+        lemma_opens(*w, Part::Plan(plan_of(*p)), Seq::empty());
+        broadcast use lemma_open_both;
+    }
     let found = rows_ordered(w, order, how.0, table, rows, at);
     proof_decl! {
         let ghost given = to_stood(found);
@@ -449,17 +453,18 @@ fn tell(p: &Plan, table: &Vec<Line>, seats: &Vec<Seated>) -> Result<Vec<Line>, E
     ))]
     while i < seats.len() {
         let seat = &seats[i];
-        let mut line = same_line(&table[seat.row]);
+        let line = &table[seat.row];
+        let mut row = map_again(&line.row);
         let nth = how_many(seat.nth)?;
-        set(&mut line.row, name.clone(), nth);
+        set(&mut row, name.clone(), nth);
         if let Some(first) = first {
-            set(&mut line.row, first.clone(), again(&seat.first));
+            set(&mut row, first.clone(), again(&seat.first));
         }
         proof! {
             assert(lines_of(table@)[seat.row as int] == line_of(table@[seat.row as int]));
             assert(seats_of(seats@)[i as int] == seat_of(*seat));
         }
-        out.push(line);
+        out.push(Line::new(row, line.behind.again()));
         i += 1;
     }
     proof! { assert(lines_of(out@) =~= all); }
@@ -470,6 +475,7 @@ fn tell(p: &Plan, table: &Vec<Line>, seats: &Vec<Seated>) -> Result<Vec<Line>, E
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
     requires
+        all_held(*w, plan(plan_of(*p))),
         p is Session,
     ensures
         match r {
@@ -489,6 +495,10 @@ fn breaks(w: &Here<'_>, p: &Plan) -> Result<Breaks, Ended> {
     else {
         return Err(Ended::Lacks(Lacks::Module));
     };
+    proof! {
+        lemma_opens(*w, Part::Plan(plan_of(*p)), Seq::empty());
+        broadcast use lemma_open_both;
+    }
     let r = Breaks {
         max_gap: amount_if(w.env, max_gap)?,
         max_span: amount_if(w.env, max_span)?,
@@ -497,7 +507,7 @@ fn breaks(w: &Here<'_>, p: &Plan) -> Result<Breaks, Ended> {
     };
     proof! {
         reveal(breaks_by);
-        assert forall|f: World| #[trigger] suits(*w, f) implies extends(f.env, given_of(*w.env)) by {}
+        assert forall|f: World| #[trigger] suits(*w, f) implies extends(f.env, given_by(*w.env)) by {}
     }
     Ok(r)
 }
@@ -525,6 +535,10 @@ fn session_made(
         return Err(Ended::Lacks(Lacks::Module));
     };
     proof! { lemma_plan(module_of(*w.module), *p); }
+    proof! {
+        lemma_opens(*w, Part::Plan(plan_of(*p)), Seq::empty());
+        broadcast use lemma_open_both;
+    }
     let how = how_keyed(w, partition)?;
     let ways = ways(w, order)?;
     let breaks = breaks(w, p)?;
@@ -578,7 +592,7 @@ fn session_made(
         ) by {
             assert(is_here(*w, at, f, s.part(9).part(2)));
             let turned = shuffled(f.env, s.part(9).site.at(Crumb::Part(1)), plain_of(all@));
-            assert(extends(f.env, given_of(*w.env)));
+            assert(extends(f.env, given_by(*w.env)));
             assert(turned.len() == all@.len());
             assert(turned.take(all@.len() as int) =~= turned);
         }

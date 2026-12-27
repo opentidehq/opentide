@@ -1305,6 +1305,27 @@ fn a_retired_yara_rule_names_the_sigma_rule_it_left() {
     );
 }
 
+/// #5506: a rule turned from Sigma to YARA and disabled in one merge leaves its Sigma rule
+/// running. The disable reads it and says so, and turns off the YARA file alone.
+#[test]
+fn a_disabled_yara_rule_names_the_sigma_rule_it_left() {
+    let own = held_sigma(Some("sigma-src"));
+    let (outcome, requests) =
+        deploy_beside_a_sigma_rule("YARA", Operation::Disable, OWN, (200, own.as_str()));
+    let warned: Vec<&str> = outcome.warnings.iter().map(|w| w.code.as_str()).collect();
+    assert_eq!(warned, ["harfanglab_rule_leftover"]);
+    let message = &outcome.warnings[0].message;
+    assert!(message.contains(RULE_ID), "{message}");
+    assert!(message.contains("the rule is disabled"), "{message}");
+    assert!(message.contains("Delete it on the tenant too"), "{message}");
+    assert!(
+        requests
+            .iter()
+            .all(|(verb, path)| verb == "GET" || !path.contains("SigmaRule")),
+        "{requests:?}"
+    );
+}
+
 /// The notes drift reads beside a verdict (drift 1.18): the YARA rule `kind`, expected
 /// `expect`, beside a Sigma rule of its uuid answered `held` on the tenant [`OWN`] sets up;
 /// and the requests the tenant received.

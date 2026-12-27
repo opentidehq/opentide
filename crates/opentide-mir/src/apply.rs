@@ -2,9 +2,9 @@
 //! parameters, joined to the row" (specs/mir.md, "Plans").
 
 #[cfg(verus_keep_ghost)]
-use crate::held::{all_held, lemma_plan};
+use crate::held::{all_held, lemma_opens, lemma_plan};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::part::plan;
+use opentide_semantics::part::{Part, plan};
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
@@ -28,9 +28,9 @@ use opentide_semantics::words::PastApply;
 use crate::budget::Budget;
 #[cfg(verus_keep_ghost)]
 use crate::family::{Family, agrees, gives, is_here};
-#[cfg(verus_keep_ghost)]
-use crate::given::given_of;
 use crate::given::{Ended, Lacks, Row};
+#[cfg(verus_keep_ghost)]
+use crate::given::{given_by, lemma_open_both};
 use crate::merging::merged;
 use crate::module::Plan;
 #[cfg(verus_keep_ghost)]
@@ -244,10 +244,7 @@ fn all_joined(line: &Line, found: &Vec<Line>, budget: &Budget) -> Result<Vec<Lin
     while i < found.len() {
         proof! { assert(lines_of(found@)[i as int] == line_of(found@[i as int])); }
         let behind = line.behind.with(&found[i].behind, budget)?;
-        out.push(Line {
-            row: merged(&line.row, &found[i].row),
-            behind,
-        });
+        out.push(Line::new(merged(&line.row, &found[i].row), behind));
         i += 1;
     }
     proof! { assert(lines_of(out@) =~= all); }
@@ -287,17 +284,17 @@ fn apply_row(w: &Here<'_>, p: &Plan, line: &Line, at: Scope<'_>) -> Result<Vec<L
     proof! {
         assert(record_of(empty) =~= Seq::empty());
         assert forall|f: World, s: Sees, n: int|
-            #![trigger is_here(*w, at, f, s), s.on(n as nat, record_of(line.row))]
+            #![trigger is_here(*w, at, f, s), s.on(n as nat, record_of(*line.row))]
             is_here(*w, at, f, s) implies agrees(
             *w,
             first,
             formal_set(
                 Seq::empty(),
                 sets(f, columns_of(*params)),
-                s.on(n as nat, record_of(line.row)).part(0),
+                s.on(n as nat, record_of(*line.row)).part(0),
             ),
         ) by {
-            assert(is_here(*w, on, f, s.on(n as nat, record_of(line.row)).part(0)));
+            assert(is_here(*w, on, f, s.on(n as nat, record_of(*line.row)).part(0)));
         }
     }
     let given = given?;
@@ -311,7 +308,7 @@ fn apply_row(w: &Here<'_>, p: &Plan, line: &Line, at: Scope<'_>) -> Result<Vec<L
     proof_decl! { let ghost then = to_table(found); }
     proof! {
         assert forall|f: World, s: Sees, n: int|
-            #![trigger is_here(*w, at, f, s), s.on(n as nat, record_of(line.row))]
+            #![trigger is_here(*w, at, f, s), s.on(n as nat, record_of(*line.row))]
             is_here(*w, at, f, s) implies agrees(
             *w,
             then,
@@ -320,7 +317,7 @@ fn apply_row(w: &Here<'_>, p: &Plan, line: &Line, at: Scope<'_>) -> Result<Vec<L
                 plan_of(**plan),
                 Sees {
                     row: Seq::empty(),
-                    ..s.on(n as nat, record_of(line.row)).part(1).given(
+                    ..s.on(n as nat, record_of(*line.row)).part(1).given(
                         record_of(given),
                     )
                 },
@@ -328,7 +325,7 @@ fn apply_row(w: &Here<'_>, p: &Plan, line: &Line, at: Scope<'_>) -> Result<Vec<L
         ) by {
             let own = Sees {
                 row: Seq::empty(),
-                ..s.on(n as nat, record_of(line.row)).part(1).given(record_of(given))
+                ..s.on(n as nat, record_of(*line.row)).part(1).given(record_of(given))
             };
             assert(own.params == bound_of(bound));
             assert(is_here(*w, inside, f, own));
@@ -431,6 +428,10 @@ fn apply_made(w: &Here<'_>, p: &Plan, rows: &Vec<Line>, at: Scope<'_>) -> Result
     let Plan::Apply { max, past, .. } = p else {
         return Err(Ended::Lacks(Lacks::Module));
     };
+    proof! {
+        lemma_opens(*w, Part::Plan(plan_of(*p)), Seq::empty());
+        broadcast use lemma_open_both;
+    }
     let max = limit_if(w.env, max)?;
     let past: Option<PastApply> = word_if(w.env, past)?;
     let over = match max {
@@ -447,7 +448,7 @@ fn apply_made(w: &Here<'_>, p: &Plan, rows: &Vec<Line>, at: Scope<'_>) -> Result
     proof! {
         assert forall|f: World, s: Sees| #[trigger] is_here(*w, at, f, s) implies extends(
             f.env,
-            given_of(*w.env),
+            given_by(*w.env),
         ) by {}
     }
     if over && matches!(past, Some(PastApply::Fail)) {

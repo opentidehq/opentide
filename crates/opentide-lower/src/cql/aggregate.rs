@@ -189,19 +189,17 @@ impl Lowerer<'_> {
         let done = self.aggregation(&function, &mut inner);
         self.depth -= 1;
         // A column that one side reads in a way of its own cannot be both.
-        let new = |name: &&String| !flow.cols.made.contains(name);
+        let new = |name: &&String| !flow.cols.made.contains(*name);
         let alike = !inner
             .cols
             .made
-            .list()
             .iter()
             .filter(new)
             .any(|n| n.starts_with('@'))
-            && inner.cols.lists.all_in(&flow.cols.lists)
+            && inner.cols.lists.is_subset(&flow.cols.lists)
             && !flow
                 .cols
                 .lists
-                .list()
                 .iter()
                 .any(|n| inner.cols.made.contains(n) && !inner.cols.lists.contains(n));
         if done.is_none() || !inner.aggregated || !alike {
@@ -209,10 +207,10 @@ impl Lowerer<'_> {
         }
         let appended = inner.plan;
         self.node(flow, at, |plan| Plan::union(vec![plan, appended]));
-        flow.cols.made.extend(inner.cols.made.list());
-        flow.cols.numbers.keep(&inner.cols.numbers);
-        flow.cols.present.keep(&inner.cols.present);
-        flow.cols.unsorted();
+        flow.cols.made.extend(inner.cols.made);
+        flow.cols.numbers.retain(|n| inner.cols.numbers.contains(n));
+        flow.cols.present.retain(|n| inner.cols.present.contains(n));
+        flow.cols.sorted.clear();
         flow.cols.changed = true;
         flow.cols.event = Event::Lost;
         flow.aggregated = true;

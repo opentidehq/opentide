@@ -2,7 +2,7 @@
 //! "Plans").
 
 #[cfg(verus_keep_ghost)]
-use crate::held::{all_held, lemma_plan};
+use crate::held::{all_held, lemma_plan, lemma_window_opens};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::part::plan;
 use vstd::prelude::*;
@@ -45,6 +45,7 @@ use crate::given::{Ended, Lacks};
 use crate::grouping::{Gathered, Grouping};
 #[cfg(verus_keep_ghost)]
 use crate::grouping::{all_within, are_rows, group_of, grouping_of, groups_of, ints_of};
+use crate::keyed::map_again;
 use crate::module::Plan;
 use crate::ordered::{Stood, rows_ordered};
 #[cfg(verus_keep_ghost)]
@@ -63,7 +64,7 @@ use crate::size::hold_line;
 #[cfg(verus_keep_ghost)]
 use crate::some_groups::plain_of;
 use crate::standing::Way;
-use crate::table::{Line, lay, same_line};
+use crate::table::{Line, lay};
 #[cfg(verus_keep_ghost)]
 use crate::table::{line_of, lines_of, paired};
 #[cfg(verus_keep_ghost)]
@@ -812,11 +813,12 @@ fn one_row(
     let r = match found {
         Err(why) => Err(why),
         Ok(values) => {
-            hold_line(w.budget, &table[part[i].row], 1)?;
-            let mut line = same_line(&table[part[i].row]);
-            lay(&mut line.row, names, &values);
+            let line = &table[part[i].row];
+            hold_line(w.budget, line, 1)?;
+            let mut row = map_again(&line.row);
+            lay(&mut row, names, &values);
             let mut out: Vec<Line> = Vec::new();
-            out.push(line);
+            out.push(Line::new(row, line.behind.again()));
             proof! { assert(lines_of(out@) =~= seq![line_of(out@[0])]); }
             Ok(out)
         }
@@ -986,7 +988,10 @@ fn partition_rows(
     let Plan::Window { order, .. } = p else {
         return Err(Ended::Lacks(Lacks::Module));
     };
-    proof! { lemma_plan(module_of(*w.module), *p); }
+    proof! {
+        lemma_plan(module_of(*w.module), *p);
+        lemma_window_opens(*w, *p);
+    }
     let found = rows_ordered(w, order, how.0, table, rows, at);
     proof_decl! {
         let ghost given = to_stood(found);
@@ -1176,15 +1181,16 @@ fn lonely_rows(names: &Vec<String>, table: &Vec<Line>, alone: &Vec<usize>) -> Ve
         decreases alone@.len() - i,
     ))]
     while i < alone.len() {
-        let mut line = same_line(&table[alone[i]]);
-        lay(&mut line.row, names, &values);
+        let line = &table[alone[i]];
+        let mut row = map_again(&line.row);
+        lay(&mut row, names, &values);
         proof! {
             assert(lines_of(table@)[alone@[i as int] as int] == line_of(
                 table@[alone@[i as int] as int],
             ));
             assert(ints_of(alone@)[i as int] == alone@[i as int]);
         }
-        out.push(line);
+        out.push(Line::new(row, line.behind.again()));
         i += 1;
     }
     proof! { assert(lines_of(out@) =~= all); }
@@ -1216,7 +1222,10 @@ fn window_made(
     else {
         return Err(Ended::Lacks(Lacks::Module));
     };
-    proof! { lemma_plan(module_of(*w.module), *p); }
+    proof! {
+        lemma_plan(module_of(*w.module), *p);
+        lemma_window_opens(*w, *p);
+    }
     let how = how_keyed(w, partition)?;
     let ways = ways(w, order)?;
     let names = columns_of_aggs(aggs);

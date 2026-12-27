@@ -53,7 +53,7 @@ pub open spec fn call_value(q: Asked, call: Call, depth: nat) -> Value
     decreases room(depth), 3nat, 0nat,
 {
     if depth >= DEPTH {
-        unsaid_value(q, "expression"@, call.at)
+        unsaid_value(q, "deep"@, call.at)
     } else {
         let name = call.name@;
         let args = args_of(call);

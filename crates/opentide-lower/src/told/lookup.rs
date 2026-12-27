@@ -189,7 +189,7 @@ pub proof fn lemma_passing_rows(
 }
 
 /// With no keys, the first `n` rows are one group.
-pub(super) proof fn lemma_one_group(by: KeyedBy, rows: Table, at: Scope, n: nat)
+proof fn lemma_one_group(by: KeyedBy, rows: Table, at: Scope, n: nat)
     requires
         by.terms.len() == 0,
         n <= rows.len(),

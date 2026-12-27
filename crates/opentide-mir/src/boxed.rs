@@ -2,9 +2,9 @@
 //! (specs/mir.md, "Boxes").
 
 #[cfg(verus_keep_ghost)]
-use crate::held::{all_held, lemma_both, lemma_plan};
+use crate::held::{all_held, lemma_both, lemma_box_asked, lemma_plan};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::part::{call_parts, each_argument, one_predicate, plan};
+use opentide_semantics::part::{Part, call_parts, each_argument, one_predicate, plan};
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
@@ -29,9 +29,9 @@ use crate::budget::Budget;
 use crate::constant::set;
 #[cfg(verus_keep_ghost)]
 use crate::family::{Family, agrees, gives, is_here};
-#[cfg(verus_keep_ghost)]
-use crate::given::given_of;
 use crate::given::{Ended, Lacks, Row};
+#[cfg(verus_keep_ghost)]
+use crate::given::{asks_box, given_by};
 use crate::keyed::{again, map_again, one};
 use crate::members::elements;
 use crate::module::{Opaque, Plan};
@@ -44,7 +44,7 @@ use crate::rows;
 #[cfg(verus_keep_ghost)]
 use crate::rows::{lemma_no_rows, rows_give, to_table};
 use crate::scope::{Here, Scope};
-use crate::table::{Line, picked, same_line};
+use crate::table::{Line, picked};
 #[cfg(verus_keep_ghost)]
 use crate::table::{ids_of, line_of, lines_of, names_if};
 use crate::terms::arguments;
@@ -124,7 +124,7 @@ proof fn lemma_each_row(
 proof fn lemma_reply(w: Here, f: World, ask: Ask, v: Means)
     requires
         crate::scope::suits(w, f),
-        (given_of(*w.env).boxes)(ask.call.name, ask.args) == Some(v),
+        (given_by(*w.env).boxes)(ask.call.name, ask.args) == Some(v),
     ensures
         reply(f.env, ask) == Reply::Gives(v),
 {
@@ -207,18 +207,20 @@ proof fn lemma_all_stay(r: Record)
         line_of(r) == (Tuple { row: over(line_of(*of).row, record_of(*more)), ..line_of(*of) }),
 )]
 fn with_more(of: &Line, more: &Row) -> Line {
-    let mut r = same_line(of);
+    let mut row = map_again(&of.row);
     let mut i: usize = 0;
-    proof_decl! { let ghost (was, new) = (record_of(of.row), record_of(*more)); }
+    proof_decl! {
+        let ghost was = line_of(*of).row;
+        let ghost new = record_of(*more);
+    }
     proof! { assert(over(was, new.take(0)) == was); }
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             i <= more@.len(),
-            was == record_of(of.row),
+            was == record_of(*of.row),
             new == record_of(*more),
             new.len() == more@.len(),
-            record_of(r.row) == over(was, new.take(i as int)),
-            r.behind.ids() == of.behind.ids(),
+            record_of(row) == over(was, new.take(i as int)),
         decreases more@.len() - i,
     ))]
     while i < more.len() {
@@ -228,11 +230,11 @@ fn with_more(of: &Line, more: &Row) -> Line {
             assert(upto.last() == new[i as int]);
             assert(new[i as int] == (more@[i as int].0@, value_of(more@[i as int].1)));
         }
-        set(&mut r.row, more[i].0.clone(), again(&more[i].1));
+        set(&mut row, more[i].0.clone(), again(&more[i].1));
         i += 1;
     }
     proof! { assert(new.take(i as int) =~= new); }
-    r
+    Line::new(row, of.behind.again())
 }
 
 /// The events behind all rows of some tables.
@@ -351,10 +353,7 @@ fn answer_rows(v: &Value, inputs: &Vec<Vec<Line>>, budget: &Budget) -> Result<Ve
             assert(upto.last() == value_of(all@[i as int]));
         }
         if matches!(one(&all[i]), Value::Map(_)) {
-            let line = Line {
-                row: answer_row(&all[i], &none),
-                behind: behind_all.again(),
-            };
+            let line = Line::new(answer_row(&all[i], &none), behind_all.again());
             proof! { assert(line_of(line) == as_row(value_of(all@[i as int]))); }
             out.push(line);
             proof! {
@@ -399,6 +398,7 @@ fn answer_to(v: &Value, may_drop: bool, names: &Option<Vec<String>>, line: &Line
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
     requires
+        asks_box(*w.env, call.name@),
         all_held(*w, call_parts(opaque_of(*call))),
         inputs@.len() > 0,
         i < inputs@[0]@.len(),
@@ -487,6 +487,7 @@ fn answer_nth(
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
     requires
+        asks_box(*w.env, call.name@),
         all_held(*w, call_parts(opaque_of(*call))),
     ensures
         forall|f: World, s: Sees| #[trigger] is_here(*w, at, f, s) ==> agrees(
@@ -587,6 +588,7 @@ fn answer_all(
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
     requires
+        asks_box(*w.env, call.name@),
         all_held(*w, call_parts(opaque_of(*call))),
     ensures
         forall|f: World, s: Sees| is_here(*w, at, f, s) ==> agrees(
@@ -645,6 +647,7 @@ fn answers(
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             all_held(*w, call_parts(opaque_of(*call))),
+            asks_box(*w.env, call.name@),
             i <= many,
             inputs@.len() > 0,
             many == inputs@[0]@.len(),
@@ -696,6 +699,7 @@ pub(crate) fn boxed(w: &Here<'_>, p: &Plan, at: Scope<'_>) -> Result<Vec<Line>, 
         return Err(Ended::Lacks(Lacks::Module));
     };
     proof! { lemma_plan(module_of(*w.module), *p); }
+    proof! { lemma_box_asked(*w, Part::Plan(plan_of(*p)), Seq::empty()); }
     let found = tables(w, inputs, at);
     proof_decl! { let ghost given = to_tables(found); }
     let r = match found {

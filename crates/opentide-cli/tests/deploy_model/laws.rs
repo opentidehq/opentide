@@ -263,7 +263,9 @@ fn production_copies<'r>(
 /// Law 3. Between jobs a tenant holds at most one copy of a rule for the
 /// default branch and one for the pull requests that change it, or that
 /// merged and wait for a production job to finish, beside the copies the state
-/// lists for a later job to delete and those a lost state no longer names. A
+/// lists for a later job to delete and those a lost state no longer names. The
+/// copy of a rule whose file the branch deleted stays beside an open pull
+/// request's while the job that deletes it has not finished. A
 /// closed pull request's copy waits for the daily cleanup only when its own
 /// cleanup met trouble ([`World::uncleaned`]).
 fn a_rule_has_one_copy_per_holder(world: &World, ran: &Ran) -> Verdict {
@@ -273,11 +275,8 @@ fn a_rule_has_one_copy_per_holder(world: &World, ran: &Ran) -> Verdict {
     for tenant in world.pipeline.tenants {
         let mut listed = world.left_to_the_cleanup(*tenant);
         let replaced = world.replaced(*tenant);
-        listed.extend(
-            replaced
-                .difference(&world.bound_by_shards(*tenant))
-                .cloned(),
-        );
+        let bound = world.bound_by_shards(*tenant);
+        listed.extend(replaced.difference(&bound).cloned());
         for letter in Letter::ALL {
             let mut copies = of(&ran.after[tenant.host], letter);
             copies.retain(|copy| {
@@ -288,8 +287,13 @@ fn a_rule_has_one_copy_per_holder(world: &World, ran: &Ran) -> Verdict {
                     && !world.second_reports.contains(&outkinded)
                     && !world.outkinded.contains(&outkinded)
             });
-            let production = tenant.takes_releases() && world.main.contains_key(&letter);
-            let previews = world.is_being_changed(letter) || world.unfinished.contains(&letter);
+            let changed = world.is_being_changed(letter);
+            let unfinished = world.unfinished.contains(&letter);
+            let undeleted =
+                changed && unfinished && copies.iter().any(|copy| bound.contains(&copy.id));
+            let kept = world.main.contains_key(&letter) || undeleted;
+            let production = tenant.takes_releases() && kept;
+            let previews = changed || unfinished;
             let holders = usize::from(production) + usize::from(previews);
             require!(
                 copies.len() <= holders.max(1),
@@ -592,11 +596,12 @@ fn staging_holds_the_open_pull_requests(world: &World, ran: &Ran) -> Verdict {
         require!(
             copies.iter().any(|copy| {
                 let productions = world.policies_of_production(tenant, &copy.id);
-                // Production's own copy: what a preview may not take off it
-                // stays there until the merge.
+                // A copy that is production's, or that may be, since the
+                // branch has the rule, on or off: what a preview may not take
+                // off it stays there until the merge.
                 let kept = tenant.takes_releases()
                     && (world.bound_by_shards(tenant).contains(&copy.id)
-                        || world.production_deploys(rule.letter));
+                        || world.keeps(rule.letter));
                 let platform = world.pipeline.platform;
                 let cut = kept.then(|| without_kept(platform, copy, &expected));
                 is_as(

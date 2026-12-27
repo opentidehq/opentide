@@ -14,13 +14,15 @@ use opentide_semantics::json as formal;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
+use opentide_semantics::part::{open_if, open_in};
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Text, Value as Means};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::words::Word;
 
-use crate::given::{Ended, Environment, Lacks};
+use crate::given::{Ended, Given, Lacks};
 #[cfg(verus_keep_ghost)]
-use crate::given::{given_of, is_taken, lacking};
+use crate::given::{are_open, given_by, is_taken, lacking, lemma_asks_open};
 use crate::json::{Json, Kind};
 #[cfg(verus_keep_ghost)]
 use crate::json::{json, sized};
@@ -37,14 +39,17 @@ use crate::words::Worded;
 
 /// One of an option's words.
 #[verus_spec(r =>
+    requires
+        are_open(*of, open_in(chosen(*c))),
     ensures
         is_taken(*of, chosen(*c), r),
 )]
-pub(crate) fn word<T: Worded>(of: &Environment, c: &Choice<T>) -> Result<T, Ended> {
+pub(crate) fn word<T: Worded>(of: &Given<'_>, c: &Choice<T>) -> Result<T, Ended> {
     let open = match c {
         Choice::Set(v) => return Ok(*v),
         Choice::Open(open) => open,
     };
+    proof! { broadcast use lemma_asks_open; }
     if let Some(all) = &open.candidates {
         let i = of.nth(&open.id, all.len())?;
         return Ok(all[i]);
@@ -88,23 +93,23 @@ pub open(crate) spec fn as_name(s: String) -> Text {
 /// Whether an option was taken as every environment takes it, the value being
 /// this one to the definition.
 pub open(crate) spec fn is_as<T: Word, X>(
-    of: Environment,
+    of: Given,
     c: means::Choice<T>,
     r: Result<X, Ended>,
     is: spec_fn(X) -> T,
 ) -> bool {
     match r {
-        Ok(v) => forall|e: Env| #[trigger] extends(e, given_of(of)) ==> taken(e, c) == is(v),
+        Ok(v) => forall|e: Env| #[trigger] extends(e, given_by(of)) ==> taken(e, c) == is(v),
         Err(Ended::Lacks(what)) => lacking(of, what),
         Err(_) => false,
     }
 }
 
 /// Whether an open option has a candidate, or an answer.
-pub open(crate) spec fn is_answered<T>(of: Environment, c: Choice<T>) -> bool {
+pub open(crate) spec fn is_answered<T>(of: Given, c: Choice<T>) -> bool {
     c matches Choice::Open(open) ==> match open.candidates {
         Some(all) => all@.len() > 0,
-        None => given_of(of).opened.contains_key(open.id@),
+        None => given_by(of).opened.contains_key(open.id@),
     }
 }
 
@@ -137,15 +142,18 @@ macro_rules! valued {
     ($(#[$doc:meta])+ $name:ident($of:ty) -> $formal:ty, $view:ident, $c:ident => $copy:expr, $is:ident, $pat:pat $(if $only:expr)? => $out:expr) => {
         $(#[$doc])+
         #[verus_spec(r =>
+            requires
+                are_open(*of, open_in($view(*c))),
             ensures
                 is_as(*of, $view(*c), r, |v: $of| $is(v)),
                 match r { Ok(_) => is_answered(*of, *c), Err(_) => true },
         )]
-        pub(crate) fn $name(of: &Environment, c: &Choice<$of>) -> Result<$of, Ended> {
+        pub(crate) fn $name(of: &Given<'_>, c: &Choice<$of>) -> Result<$of, Ended> {
             let open = match c {
                 Choice::Set($c) => return Ok($copy),
                 Choice::Open(open) => open,
             };
+            proof! { broadcast use lemma_asks_open; }
             if let Some(all) = &open.candidates {
                 let i = of.nth(&open.id, all.len())?;
                 let $c = &all[i];
@@ -192,14 +200,14 @@ verus! {
 /// Whether an option that may be left out was taken as every environment takes
 /// it.
 pub open(crate) spec fn is_if<T: Word, X>(
-    of: Environment,
+    of: Given,
     c: Option<means::Choice<T>>,
     r: Result<Option<X>, Ended>,
     is: spec_fn(X) -> T,
 ) -> bool {
     match r {
         Ok(v) => forall|e: Env| #[trigger]
-            extends(e, given_of(of)) ==> taken_if(e, c) == match v {
+            extends(e, given_by(of)) ==> taken_if(e, c) == match v {
                 Some(v) => Some(is(v)),
                 None => None,
             },
@@ -236,11 +244,13 @@ pub open(crate) spec fn limit_of_if(c: Option<Choice<u64>>) -> Option<means::Cho
 
 /// One of an option's words, where it is not left out.
 #[verus_spec(r =>
+    requires
+        are_open(*of, open_if(chosen_if(*c))),
     ensures
         is_if(*of, chosen_if(*c), r, |v: T| v),
 )]
 pub(crate) fn word_if<T: Worded>(
-    of: &Environment,
+    of: &Given<'_>,
     c: &Option<Choice<T>>,
 ) -> Result<Option<T>, Ended> {
     match c {
@@ -251,10 +261,12 @@ pub(crate) fn word_if<T: Worded>(
 
 /// A limit, where it is not left out.
 #[verus_spec(r =>
+    requires
+        are_open(*of, open_if(limit_of_if(*c))),
     ensures
         is_if(*of, limit_of_if(*c), r, |v: u64| as_nat(v)),
 )]
-pub(crate) fn limit_if(of: &Environment, c: &Option<Choice<u64>>) -> Result<Option<u64>, Ended> {
+pub(crate) fn limit_if(of: &Given<'_>, c: &Option<Choice<u64>>) -> Result<Option<u64>, Ended> {
     match c {
         Some(c) => Ok(Some(limit(of, c)?)),
         None => Ok(None),
@@ -263,13 +275,12 @@ pub(crate) fn limit_if(of: &Environment, c: &Option<Choice<u64>>) -> Result<Opti
 
 /// A value, where it is not left out.
 #[verus_spec(r =>
+    requires
+        are_open(*of, open_if(amount_of_if(*c))),
     ensures
         is_if(*of, amount_of_if(*c), r, |v: Value| value_of(v)),
 )]
-pub(crate) fn amount_if(
-    of: &Environment,
-    c: &Option<Choice<Value>>,
-) -> Result<Option<Value>, Ended> {
+pub(crate) fn amount_if(of: &Given<'_>, c: &Option<Choice<Value>>) -> Result<Option<Value>, Ended> {
     match c {
         Some(c) => Ok(Some(amount(of, c)?)),
         None => Ok(None),
@@ -290,10 +301,12 @@ pub open(crate) spec fn span_of_if(c: Option<Choice<i64>>) -> Option<means::Choi
 
 /// A duration, where it is not left out.
 #[verus_spec(r =>
+    requires
+        are_open(*of, open_if(span_of_if(*c))),
     ensures
         is_if(*of, span_of_if(*c), r, |v: i64| as_whole(v)),
 )]
-pub(crate) fn span_if(of: &Environment, c: &Option<Choice<i64>>) -> Result<Option<i64>, Ended> {
+pub(crate) fn span_if(of: &Given<'_>, c: &Option<Choice<i64>>) -> Result<Option<i64>, Ended> {
     match c {
         Some(c) => Ok(Some(span(of, c)?)),
         None => Ok(None),

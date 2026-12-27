@@ -2,9 +2,9 @@
 //! `keys` in the input has no row for" (specs/mir.md, "Plans").
 
 #[cfg(verus_keep_ghost)]
-use crate::held::{all_held, lemma_plan};
+use crate::held::{all_held, lemma_opens, lemma_plan};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::part::plan;
+use opentide_semantics::part::{Part, plan};
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
@@ -34,9 +34,9 @@ use crate::columns::own_value;
 use crate::constant::set;
 #[cfg(verus_keep_ghost)]
 use crate::family::{Family, agrees, gives, is_here};
-#[cfg(verus_keep_ghost)]
-use crate::given::given_of;
 use crate::given::{Ended, Lacks, Row};
+#[cfg(verus_keep_ghost)]
+use crate::given::{given_by, lemma_open_both};
 use crate::grid::{count, point};
 #[cfg(verus_keep_ghost)]
 use crate::keyed::lists_of;
@@ -474,7 +474,7 @@ fn all_combined(names: &Vec<String>, table: &Vec<Line>) -> Vec<Vec<Value>> {
             out@.len() == i,
             forall|k: int| 0 <= k < i ==> values_of(#[trigger] out@[k]) == combination(
                 names_of(*names),
-                record_of(table@[k].row),
+                record_of(*table@[k].row),
             ),
         decreases table@.len() - i,
     ))]
@@ -648,10 +648,7 @@ fn add_point(
     }
     let row = made?;
     let mut out: Vec<Line> = Vec::with_capacity(1);
-    out.push(Line {
-        row,
-        behind: Behind::none(),
-    });
+    out.push(Line::new(row, Behind::none()));
     proof! { assert(lines_of(out@) =~= seq![line_of(out@[0])]); }
     Ok(out)
 }
@@ -894,6 +891,10 @@ fn added_rows(
     else {
         return Err(Ended::Lacks(Lacks::Module));
     };
+    proof! {
+        lemma_opens(*w, Part::Plan(plan_of(*p)), Seq::empty());
+        broadcast use lemma_open_both;
+    }
     let step = amount(w.env, step)?;
     let on_empty = word_if(w.env, on_empty)?;
     let found = all_combined(keys, rows);
@@ -917,7 +918,7 @@ fn added_rows(
             #[trigger] all_added(*p, lines, f, value_of(*from), value_of(*to), s),
         ) by {
             assert(is_here(*w, at, f, s.part(9).part(2)));
-            assert(extends(f.env, given_of(*w.env)));
+            assert(extends(f.env, given_by(*w.env)));
             assert(agrees(
                 *w,
                 to_table(r),

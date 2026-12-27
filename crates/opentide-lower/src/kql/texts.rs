@@ -1,409 +1,425 @@
-//! The functions whose lowering depends on the constants they are called with:
-//! patterns, formats, units and the parts of a list or a bag.
+//! The functions of texts and JSON whose lowering depends on the constants they
+//! are called with: patterns, formats and the parts of a list or a bag. Each is
+//! given its arguments as terms already made.
 //!
 //! Every rule here was asked of Kusto on 2026-12-24
 //! (`tests/cases/kql.json`). Where an argument that shapes the answer is no
 //! constant, or has a form nobody asked about, the call is a box.
 //!
-//! Verus: out of scope (rule 4): it puts terms together; the cases hold them to
-//! what Kusto gave
+//! Verus: pending #5243
 
-use opentide_kql::ast::Expr;
-use opentide_parse::ast::AstNode as _;
+use opentide_core::ByteSpan;
 
-use super::scalar::{Expressed, Row, captured, text_of, whole_of};
+use super::convert::{converted, given, made, member, nth, text_of, whole_of, without_flag};
+use super::tree::{Argument, Expr, Says};
 use super::types::Type;
-use super::{Kql, Scope, name_of, span};
-use crate::form::{Constant, Duration, Op, Predicate, Term, int, list};
+use crate::form::{Constant, Op, Predicate, Term, int, list};
+use crate::profile::Profile;
+use crate::session::is_among;
 use crate::words::{Case, Dialect, Truth};
 
 /// The most points of a `range` that are written out.
 const MOST_POINTS: i64 = 10_000;
 
-impl Kql<'_> {
-    /// A call of one of them. `None` where it is a box.
-    #[expect(
-        clippy::too_many_lines,
-        reason = "one arm for each thing the language writes here"
-    )]
-    pub(super) fn shaped(
-        &mut self,
-        name: &str,
-        args: &[Expr],
-        env: &Scope,
-        row: &mut Row<'_>,
-    ) -> Option<Expressed> {
-        let text = |term: Term| Some(Expressed::Value(or_empty(term), Type::Str));
-        match (name, args) {
-            ("substring", [of, start, count @ ..]) if count.len() < 2 => {
-                let of = self.typed(of, Type::Str, env, row);
-                let start = self.typed(start, Type::Long, env, row);
-                let mut given = vec![of, start.again()];
-                if let Some(count) = count.first() {
-                    let count = self.typed(count, Type::Long, env, row);
-                    // No text is as long as less than nothing.
-                    given.push(match whole_of(&count) {
-                        Some(n) => Term::constant(Constant::Int(n.max(0))),
-                        None => {
-                            Term::call("greatest", vec![count, Term::constant(Constant::Int(0))])
-                        }
-                    });
-                } else {
-                    given.push(Term::constant(Constant::Int(i64::from(i32::MAX))));
-                }
-                let args = given.iter().map(|t| (t.again(), None)).collect();
-                let cut = Term::call("substring", given).with("unit", "char");
-                match whole_of(&start) {
-                    Some(n) if n >= 0 => text(cut),
-                    Some(_) => None,
-                    // From the end when the start is below 0.
-                    None => {
-                        let boxed = self.made("function", name, args);
-                        let from_start = Predicate::test(
-                            start,
-                            Op::Ge,
-                            vec![Term::constant(Constant::Int(0))],
-                            Truth::False,
-                        );
-                        text(Term::choose(vec![(from_start, cut)], Some(boxed)))
-                    }
-                }
-            }
-            ("array_slice", [of, from, to]) => {
-                let of = self.typed(of, Type::Dyn, env, row);
-                let from = self.typed(from, Type::Long, env, row);
-                let to = self.typed(to, Type::Long, env, row);
-                // The end is in the slice, and -1 is the last.
-                let count = match (whole_of(&from)?, whole_of(&to)?) {
-                    (_, -1) => i64::from(i32::MAX),
-                    (from, to) if (from < 0) == (to < 0) => to.checked_sub(from)?.checked_add(1)?,
-                    _ => return None,
-                };
-                if count <= 0 {
-                    return None;
-                }
-                let given = vec![of, from, Term::constant(Constant::Int(count))];
-                Some(Expressed::Value(Term::call("slice", given), Type::Dyn))
-            }
-            ("split", [of, by, which @ ..]) if which.len() < 2 => {
-                let of = self.typed(of, Type::Str, env, row);
-                let by = self.typed(by, Type::Str, env, row);
-                if text_of(&by).is_none_or(str::is_empty) {
-                    return None;
-                }
-                let parts = Term::call("split", vec![of, by]);
-                let Some(which) = which.first() else {
-                    return Some(Expressed::Value(parts, Type::Dyn));
-                };
-                let which = self.typed(which, Type::Long, env, row);
-                if whole_of(&which)? < 0 {
-                    return Some(Expressed::Value(parts, Type::Dyn));
-                }
-                let one = Term::call("get", vec![parts, which]);
-                let there = Predicate::present(one.again());
-                let one = Term::call("list", vec![one]);
-                Some(Expressed::Value(
-                    Term::choose(vec![(there, one)], None),
-                    Type::Dyn,
-                ))
-            }
-            ("replace_string", [of, what, by]) => {
-                let of = self.typed(of, Type::Str, env, row);
-                let what = self.typed(what, Type::Str, env, row);
-                let new = self.typed(by, Type::Str, env, row);
-                match text_of(&what) {
-                    Some("") => {
-                        let because = "it replaces an empty text, which is in none";
-                        self.s.leave_out(span(by.syntax()), because);
-                        return text(of);
-                    }
-                    Some(_) => {}
-                    None => return None,
-                }
-                text(Term::call("replace", vec![of, what, new]).with("case", Case::Exact))
-            }
-            ("replace_regex", [of, what, new]) | ("replace", [what, new, of]) => {
-                let of = self.typed(of, Type::Str, env, row);
-                let what = self.typed(what, Type::Str, env, row);
-                let new = self.typed(new, Type::Str, env, row);
-                let new = rewritten(text_of(&new)?)?;
-                text(replaced(of, text_of(&what)?, &new))
-            }
-            ("trim" | "trim_start" | "trim_end", [what, of]) => {
-                let what = self.typed(what, Type::Str, env, row);
-                let mut of = self.typed(of, Type::Str, env, row);
-                let what = text_of(&what)?;
-                let (flags, what) = match what.strip_prefix("(?i)") {
-                    Some(rest) => ("(?i)", rest),
-                    None => ("", what),
-                };
-                // One match at each end, not as many as there are.
-                if name != "trim_end" {
-                    of = replaced(of, &format!("{flags}\\A(?:{what})"), "");
-                }
-                if name != "trim_start" {
-                    of = replaced(of, &format!("{flags}(?:{what})$"), "");
-                }
-                text(of)
-            }
-            ("extract", [pattern, group, from, rest @ ..]) => {
-                let pattern = self.typed(pattern, Type::Str, env, row);
-                let (group, _) = self.term(group, env, row);
-                let of = self.typed(from, Type::Str, env, row);
-                let pattern = text_of(&pattern)?;
-                let group = whole_of(&group)?;
-                let to = match rest {
-                    [] => Type::Str,
-                    [Expr::FunctionCall(of)]
-                        if of.name().is_some_and(|t| name_of(&t) == "typeof") =>
-                    {
-                        Type::named(self.text(of.arguments().next()?.syntax()))
-                    }
-                    _ => return None,
-                };
-                if group > i64::try_from(groups(pattern)).unwrap_or(0) {
-                    let because = "the pattern has no such group, whatever the text is";
-                    self.s.leave_out(span(from.syntax()), because);
-                    return Some(match to {
-                        Type::Str => Expressed::Value(Term::text(""), to),
-                        _ => Expressed::Value(Term::constant(Constant::Missing), to),
-                    });
-                }
-                let term = captured(pattern, &int(group), of);
-                Some(Expressed::Value(self.converted(term, Type::Str, to), to))
-            }
-            ("extract_all" | "extractall", [pattern, of]) => {
-                let pattern = self.typed(pattern, Type::Str, env, row);
-                let of = self.typed(of, Type::Str, env, row);
-                let pattern = text_of(&pattern)?;
-                // A group that takes no part gives "", which a list of matches
-                // does not say; and several give lists of lists.
-                if groups(pattern) != 1 || pattern.contains(['|', '?', '*', '{']) {
-                    return None;
-                }
-                let (case, pattern) = match pattern.strip_prefix("(?i)") {
-                    Some(rest) => (Case::Simple, rest),
-                    None => (Case::Exact, pattern),
-                };
-                let of = Term::call("capture", vec![of])
-                    .with("pattern", pattern)
-                    .with("dialect", Dialect::Re2)
-                    .with("case", case)
-                    .with("group", int(1))
-                    .with("all", true);
-                Some(Expressed::Value(of, Type::Dyn))
-            }
-            ("extract_json" | "extractjson", [path, of]) => {
-                let path = self.typed(path, Type::Str, env, row);
-                let of = self.typed(of, Type::Str, env, row);
-                let steps = steps(text_of(&path)?)?;
-                let mut of = Term::call("parse_json", vec![of]);
-                for step in steps {
-                    of = Term::call("get", vec![of, Term::constant(step)]);
-                }
-                text(self.converted(of, Type::Dyn, Type::Str))
-            }
-            ("format_datetime", [of, format]) => {
-                let of = self.typed(of, Type::Time, env, row);
-                let format = self.typed(format, Type::Str, env, row);
-                let format = strftime(text_of(&format)?)?;
-                text(Term::call("format_time", vec![of]).with("format", format.as_str()))
-            }
-            ("datetime_add", [unit, n, of]) => {
-                let unit = self.typed(unit, Type::Str, env, row);
-                let n = self.typed(n, Type::Long, env, row);
-                let of = self.typed(of, Type::Time, env, row);
-                let one = seconds(&text_of(&unit)?.to_ascii_lowercase())?;
-                let by = match whole_of(&n) {
-                    Some(n) => {
-                        Term::constant(Constant::Duration(Duration::seconds(one.checked_mul(n)?)))
-                    }
-                    None => Term::call(
-                        "multiply",
-                        vec![
-                            Term::constant(Constant::Duration(Duration::seconds(one))),
-                            n,
-                        ],
-                    ),
-                };
-                Some(Expressed::Value(
-                    Term::call("add", vec![of, by]),
-                    Type::Time,
-                ))
-            }
-            ("datetime_diff", [unit, to, from]) => {
-                let unit = self.typed(unit, Type::Str, env, row);
-                let to = self.typed(to, Type::Time, env, row);
-                let from = self.typed(from, Type::Time, env, row);
-                let unit = text_of(&unit)?.to_ascii_lowercase();
-                if !matches!(
-                    unit.as_str(),
-                    "year" | "month" | "week" | "day" | "hour" | "minute" | "second"
-                ) {
-                    return None;
-                }
-                // Kusto's week starts on a Sunday, a module's on a Monday.
-                let moved = |of: Term| {
-                    if unit == "week" {
-                        let day = Term::constant(Constant::Duration(Duration::seconds(86_400)));
-                        Term::call("add", vec![of, day])
-                    } else {
-                        of
-                    }
-                };
-                let of = Term::call("date_diff", vec![moved(from), moved(to)])
-                    .with("unit", unit.as_str())
-                    .with("count", "boundaries");
-                Some(Expressed::Value(of, Type::Long))
-            }
-            ("datetime_part" | "datepart", [part, of]) => {
-                let part = self.typed(part, Type::Str, env, row);
-                let of = self.typed(of, Type::Time, env, row);
-                let part = text_of(&part)?.to_ascii_lowercase();
-                let part = match part.as_str() {
-                    "year" | "month" | "day" | "hour" | "minute" | "second" => part.as_str(),
-                    "dayofyear" => "yearday",
-                    _ => return None,
-                };
-                let of = Term::call("date_part", vec![of]).with("part", part);
-                Some(Expressed::Value(of, Type::Long))
-            }
-            ("bag_pack" | "pack" | "pack_dictionary", all) if all.len() % 2 == 0 => {
-                let mut names: Vec<String> = Vec::new();
-                let mut parts = vec![Term::text("{")];
-                for pair in all.as_chunks::<2>().0 {
-                    let [key, value] = pair;
-                    let key = self.typed(key, Type::Str, env, row);
-                    let key = text_of(&key)?.to_owned();
-                    if names.contains(&key) {
-                        return None;
-                    }
-                    let comma = if names.is_empty() { "" } else { "," };
-                    parts.push(Term::text(&format!("{comma}{}:", quoted(&key))));
-                    names.push(key);
-                    let (value, ty) = self.term(value, env, row);
-                    parts.push(self.as_json(value, ty));
-                }
-                parts.push(Term::text("}"));
-                let of = Term::call("parse_json", vec![Term::call("concat", parts)]);
-                Some(Expressed::Value(of, Type::Dyn))
-            }
-            ("pack_array", all) if !all.is_empty() => {
-                let mut parts = vec![Term::text("[")];
-                for (n, value) in all.iter().enumerate() {
-                    if n > 0 {
-                        parts.push(Term::text(","));
-                    }
-                    let (value, ty) = self.term(value, env, row);
-                    parts.push(self.as_json(value, ty));
-                }
-                parts.push(Term::text("]"));
-                let of = Term::call("parse_json", vec![Term::call("concat", parts)]);
-                Some(Expressed::Value(of, Type::Dyn))
-            }
-            ("range", [from, to, step @ ..]) if step.len() < 2 => {
-                let mut whole = |of: &Expr| whole_of(&self.term(of, env, row).0);
-                let (from, to) = (whole(from)?, whole(to)?);
-                let step = match step.first() {
-                    Some(step) => whole(step)?,
-                    None => 1,
-                };
-                if step <= 0 || from > to || to.checked_sub(from)? / step >= MOST_POINTS {
-                    return None;
-                }
-                let mut points = Vec::new();
-                let mut at = Some(from);
-                while let Some(n) = at.filter(|n| *n <= to) {
-                    points.push(int(n));
-                    at = n.checked_add(step);
-                }
-                Some(Expressed::Value(
-                    Term::constant(Constant::Json(list(points))),
-                    Type::Dyn,
-                ))
-            }
-            _ => None,
-        }
-    }
+/// A text that is `""` where it has none.
+pub(super) fn or_empty(of: Term) -> Term {
+    Term::call("coalesce", vec![of, Term::text("")])
+}
 
-    /// A value as the JSON a bag has of it: a time is a text.
-    fn as_json(&mut self, value: Term, ty: Type) -> Term {
-        let value = if matches!(ty, Type::Time | Type::Span) {
-            let there = Predicate::present(value.again());
-            let text = self.converted(value, ty, Type::Str);
-            Term::choose(vec![(there, text)], None)
-        } else {
-            value
-        };
-        Term::call(
-            "coalesce",
-            vec![Term::call("to_json", vec![value]), Term::text("null")],
-        )
+/// `substring(of, start, count)`; `None` for a start below 0.
+pub(super) fn substring(
+    profile: &Profile,
+    name: &str,
+    of: Term,
+    start: Term,
+    count: Option<Term>,
+) -> Option<Term> {
+    let count = match count {
+        Some(count) => not_below_0(count),
+        None => Term::constant(Constant::Int(i64::from(i32::MAX))),
+    };
+    match whole_of(&start) {
+        Some(n) if n >= 0 => Some(characters_of(of, start, count)),
+        Some(_) => None,
+        // From the end when the start is below 0.
+        None => {
+            let args = vec![
+                given(of.again()),
+                given(start.again()),
+                given(count.again()),
+            ];
+            let boxed = made(profile, "function", name, args);
+            let cut = characters_of(of, start.again(), count);
+            let zero = vec![Term::constant(Constant::Int(0))];
+            let from_start = Predicate::test(start, Op::Ge, zero, Truth::False);
+            Some(Term::choose(vec![(from_start, cut)], Some(boxed)))
+        }
     }
 }
 
-fn or_empty(of: Term) -> Term {
-    Term::call("coalesce", vec![of, Term::text("")])
+/// So many characters from a place.
+fn characters_of(of: Term, start: Term, count: Term) -> Term {
+    Term::call("substring", vec![of, start, count]).with("unit", "char")
+}
+
+/// No text is as long as less than nothing.
+fn not_below_0(count: Term) -> Term {
+    match whole_of(&count) {
+        Some(n) => Term::constant(Constant::Int(if n > 0 { n } else { 0 })),
+        None => Term::call("greatest", vec![count, Term::constant(Constant::Int(0))]),
+    }
+}
+
+/// `array_slice(of, from, to)`: the end is in the slice, and -1 is the last.
+pub(super) fn array_slice(of: Term, from: Term, to: &Term) -> Option<Term> {
+    let count = slice_length(whole_of(&from)?, whole_of(to)?)?;
+    if count <= 0 {
+        return None;
+    }
+    let args = vec![of, from, Term::constant(Constant::Int(count))];
+    Some(Term::call("slice", args))
+}
+
+/// How many elements a slice has, where both its ends count from one side.
+fn slice_length(from: i64, to: i64) -> Option<i64> {
+    if to == -1 {
+        Some(i64::from(i32::MAX))
+    } else if (from < 0) == (to < 0) {
+        to.checked_sub(from)?.checked_add(1)
+    } else {
+        None
+    }
+}
+
+/// `split(of, by)`, by a text that the query writes and that is not empty.
+pub(super) fn split(of: Term, by: Term) -> Option<Term> {
+    if text_of(&by)?.is_empty() {
+        return None;
+    }
+    Some(Term::call("split", vec![of, by]))
+}
+
+/// `split(of, by, which)`: one of the parts, as a list.
+pub(super) fn split_part(parts: Term, which: Term) -> Option<Term> {
+    if whole_of(&which)? < 0 {
+        // All parts, as in rows. (Of a `print` below -1, Kusto gives null.)
+        return Some(parts);
+    }
+    let one = Term::call("get", vec![parts, which]);
+    let there = Predicate::present(one.again());
+    let one = Term::call("list", vec![one]);
+    Some(Term::choose(vec![(there, one)], None))
+}
+
+/// Whether what `replace_string` replaces is an empty text, which is in none.
+pub(super) fn replaces_nothing(what: &Term) -> Option<bool> {
+    Some(text_of(what)?.is_empty())
+}
+
+/// `replace_string(of, what, by)`.
+pub(super) fn replace_string(of: Term, what: Term, by: Term) -> Term {
+    Term::call("replace", vec![of, what, by]).with("case", Case::Exact)
+}
+
+/// `replace_regex(of, what, new)` and `replace(what, new, of)`.
+pub(super) fn replace_regex(of: Term, what: &Term, new: &Term) -> Option<Term> {
+    let new = rewritten(text_of(new)?)?;
+    Some(replaced(of, text_of(what)?, &new))
+}
+
+/// `trim`, `trim_start` and `trim_end`: one match at each end, not as many as
+/// there are.
+pub(super) fn trim(what: &Term, mut of: Term, start: bool, end: bool) -> Option<Term> {
+    let what = text_of(what)?;
+    let (flags, what) = match without_flag(what) {
+        Some(rest) => ("(?i)", rest),
+        None => ("", what),
+    };
+    if start {
+        of = replaced(of, &at_the_start(flags, what), "");
+    }
+    if end {
+        of = replaced(of, &at_the_end(flags, what), "");
+    }
+    Some(of)
+}
+
+/// The pattern that matches at the start of a text only.
+fn at_the_start(flags: &str, what: &str) -> String {
+    let mut out = String::new();
+    out.push_str(flags);
+    out.push_str("\\A(?:");
+    out.push_str(what);
+    out.push(')');
+    out
+}
+
+/// The pattern that matches at the end of a text only.
+fn at_the_end(flags: &str, what: &str) -> String {
+    let mut out = String::new();
+    out.push_str(flags);
+    out.push_str("(?:");
+    out.push_str(what);
+    out.push_str(")$");
+    out
 }
 
 /// Every match of a pattern replaced; `new` as a module writes it.
 fn replaced(of: Term, pattern: &str, new: &str) -> Term {
-    let (case, pattern) = match pattern.strip_prefix("(?i)") {
-        Some(rest) => (Case::Simple, rest),
-        None => (Case::Exact, pattern),
-    };
+    let (case, pattern) = split_flag(pattern);
     Term::call("replace", vec![of, Term::text(pattern), Term::text(new)])
         .with("dialect", Dialect::Re2)
         .with("case", case)
 }
 
+/// The letter case that a pattern's flag asks for, and the pattern without it.
+fn split_flag(pattern: &str) -> (Case, &str) {
+    match without_flag(pattern) {
+        Some(rest) => (Case::Simple, rest),
+        None => (Case::Exact, pattern),
+    }
+}
+
+/// One group of a pattern's first match, `""` without one.
+pub(super) fn captured(pattern: &str, group: i64, text: Term) -> Term {
+    let (case, pattern) = split_flag(pattern);
+    captured_by(pattern, case, group, text)
+}
+
+/// The same, its letter case given.
+pub(super) fn captured_by(pattern: &str, case: Case, group: i64, text: Term) -> Term {
+    let of = Term::call("capture", vec![text])
+        .with("pattern", pattern)
+        .with("dialect", Dialect::Re2)
+        .with("case", case)
+        .with("group", int(group));
+    Term::call("coalesce", vec![of, Term::text("")])
+}
+
+/// Whether a pattern has no group of a number.
+pub(super) fn past_groups(pattern: &str, group: i64) -> bool {
+    let count = groups(pattern);
+    i128::from(group) > i128::from(count)
+}
+
+/// What a group that no pattern has gives, as a type.
+pub(super) fn nothing_of(to: Type) -> Term {
+    if matches!(to, Type::Str) {
+        Term::text("")
+    } else {
+        Term::constant(Constant::Missing)
+    }
+}
+
+/// `extract_all(pattern, of)`. A group that takes no part gives "", which a list
+/// of matches does not say; and several give lists of lists.
+pub(super) fn extract_all(pattern: &Term, of: Term) -> Option<Term> {
+    let pattern = text_of(pattern)?;
+    if groups(pattern) != 1 || may_skip_the_group(pattern) {
+        return None;
+    }
+    let (case, pattern) = split_flag(pattern);
+    let of = Term::call("capture", vec![of])
+        .with("pattern", pattern)
+        .with("dialect", Dialect::Re2)
+        .with("case", case)
+        .with("group", int(1))
+        .with("all", true);
+    Some(of)
+}
+
+/// Whether a pattern has what may leave a group out of a match.
+fn may_skip_the_group(pattern: &str) -> bool {
+    for c in pattern.chars() {
+        if c == '|' || c == '?' || c == '*' || c == '{' {
+            return true;
+        }
+    }
+    false
+}
+
+/// `extract_json(path, of)`.
+pub(super) fn extract_json(profile: &Profile, path: &Term, of: Term) -> Option<Term> {
+    let steps = steps(text_of(path)?)?;
+    let mut of = Term::call("parse_json", vec![of]);
+    for step in steps {
+        of = if matches!(step, Constant::Text(_)) {
+            member(of, Term::constant(step))
+        } else {
+            nth(of, Term::constant(step))
+        };
+    }
+    Some(converted(profile, of, Type::Dyn, Type::Str))
+}
+
+/// `format_datetime(of, format)`.
+pub(super) fn format_datetime(of: Term, format: &Term) -> Option<Term> {
+    let format = strftime(text_of(format)?)?;
+    Some(Term::call("format_time", vec![of]).with("format", format.as_str()))
+}
+
+/// The next name of a bag, as JSON writes it before its value; `None` for one
+/// that the bag has already, or one that is not written.
+pub(super) fn bag_key(names: &mut Vec<String>, key: &Term) -> Option<Term> {
+    let key = text_of(key)?.to_owned();
+    if is_among(names, &key) {
+        return None;
+    }
+    let mut part = String::new();
+    if !names.is_empty() {
+        part.push(',');
+    }
+    part.push_str(&quoted(&key));
+    part.push(':');
+    names.push(key);
+    Some(Term::text(&part))
+}
+
+/// A value as the JSON a bag has of it: a time is a text.
+pub(super) fn as_json(profile: &Profile, value: Term, ty: Type) -> Term {
+    let value = if matches!(ty, Type::Time | Type::Span) {
+        let there = Predicate::present(value.again());
+        let text = converted(profile, value, ty, Type::Str);
+        Term::choose(vec![(there, text)], None)
+    } else {
+        value
+    };
+    Term::call(
+        "coalesce",
+        vec![Term::call("to_json", vec![value]), Term::text("null")],
+    )
+}
+
+/// The value that the parts of a JSON text write.
+pub(super) fn from_parts(parts: Vec<Term>) -> Term {
+    Term::call("parse_json", vec![Term::call("concat", parts)])
+}
+
+/// `range(from, to, step)` of constants, written out.
+pub(super) fn range(from: i64, to: i64, step: i64) -> Option<Term> {
+    if step <= 0 || from > to || to.checked_sub(from)? / step >= MOST_POINTS {
+        return None;
+    }
+    let mut points = Vec::new();
+    let mut n = from;
+    while n <= to {
+        points.push(int(n));
+        let Some(next) = n.checked_add(step) else {
+            break;
+        };
+        n = next;
+    }
+    Some(Term::constant(Constant::Json(list(points))))
+}
+
+/// Where the type of `typeof(…)` is written, when an argument is one.
+pub(super) fn typeof_argument(of: &Expr) -> Option<ByteSpan> {
+    match &of.says {
+        Says::Call(call)
+            if call.name.as_str() == "typeof"
+                && !of.is_in_parentheses()
+                && !call.args.is_empty() =>
+        {
+            Some(Argument::at(&call.args[0]))
+        }
+        _ => None,
+    }
+}
+
+/// The characters of a text.
+fn characters(text: &str) -> Vec<char> {
+    let mut out = Vec::new();
+    for c in text.chars() {
+        out.push(c);
+    }
+    out
+}
+
+/// The text of the characters from one place to another.
+fn text_between(of: &[char], from: usize, to: usize) -> String {
+    let mut out = String::new();
+    let mut i = from;
+    while i < to && i < of.len() {
+        out.push(of[i]);
+        i += 1;
+    }
+    out
+}
+
+/// Whether the character at a place is this one.
+fn is_at(of: &[char], at: usize, c: char) -> bool {
+    at < of.len() && of[at] == c
+}
+
 /// What replaces a match, `\1` being a group, as a module writes it.
 fn rewritten(of: &str) -> Option<String> {
+    let chars = characters(of);
     let mut out = String::new();
-    let mut rest = of.chars();
-    while let Some(c) = rest.next() {
-        match c {
-            '$' => out.push_str("$$"),
-            '\\' => match rest.next()? {
-                n if n.is_ascii_digit() => {
-                    out.push_str("${");
-                    out.push(n);
-                    out.push('}');
-                }
-                '\\' => out.push('\\'),
-                _ => return None,
-            },
-            c => out.push(c),
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        i += 1;
+        if c == '$' {
+            out.push_str("$$");
+        } else if c == '\\' {
+            if i >= chars.len() {
+                return None;
+            }
+            let n = chars[i];
+            i += 1;
+            if n.is_ascii_digit() {
+                out.push_str("${");
+                out.push(n);
+                out.push('}');
+            } else if n == '\\' {
+                out.push('\\');
+            } else {
+                return None;
+            }
+        } else {
+            out.push(c);
         }
     }
     Some(out)
 }
 
 /// How many groups of a pattern take a part of the text.
-fn groups(pattern: &str) -> usize {
+fn groups(pattern: &str) -> u64 {
+    let chars = characters(pattern);
     let mut count = 0;
     let mut in_class = false;
-    let mut rest = pattern.chars().peekable();
-    while let Some(c) = rest.next() {
-        match c {
-            '\\' => {
-                rest.next();
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        i += 1;
+        if c == '\\' {
+            if i < chars.len() {
+                i += 1;
             }
-            '[' if !in_class => {
-                in_class = true;
-                // `[]` and `[^]` begin with a bracket of their own.
-                rest.next_if_eq(&'^');
-                rest.next_if_eq(&']');
+        } else if c == '[' && !in_class {
+            in_class = true;
+            // `[]` and `[^]` begin with a bracket of their own.
+            if is_at(&chars, i, '^') {
+                i += 1;
             }
-            ']' => in_class = false,
-            '(' if !in_class => {
-                // `(?P<name>` and `(?<name>` are groups, as `(` is; `(?:` and flags are not.
-                let special = rest.next_if_eq(&'?').is_some();
-                if !special || rest.next_if_eq(&'P').is_some() || rest.peek() == Some(&'<') {
+            if is_at(&chars, i, ']') {
+                i += 1;
+            }
+        } else if c == ']' {
+            in_class = false;
+        } else if c == '(' && !in_class {
+            // `(?P<name>` and `(?<name>` are groups, as `(` is; `(?:` and flags are not.
+            if !is_at(&chars, i, '?') {
+                count += 1;
+            } else if is_at(&chars, i + 1, 'P') {
+                i += 2;
+                count += 1;
+            } else {
+                i += 1;
+                if is_at(&chars, i, '<') {
                     count += 1;
                 }
             }
-            _ => {}
         }
     }
     count
@@ -411,70 +427,124 @@ fn groups(pattern: &str) -> usize {
 
 /// The steps of a plain path: `$.a[0]['b']`.
 fn steps(path: &str) -> Option<Vec<Constant>> {
-    let mut rest = path.strip_prefix('$')?;
+    let chars = characters(path);
+    if !is_at(&chars, 0, '$') {
+        return None;
+    }
     let mut out = Vec::new();
-    while !rest.is_empty() {
-        if let Some(after) = rest.strip_prefix('.') {
-            let end = after.find(['.', '[']).unwrap_or(after.len());
-            let (name, more) = after.split_at(end);
-            if name.is_empty() || name.contains(['*', '?', '@', ' ']) {
+    let mut i = 1;
+    while i < chars.len() {
+        if chars[i] == '.' {
+            let end = name_end(&chars, i + 1);
+            if end == i + 1 || !is_plain_name(&chars, i + 1, end) {
                 return None;
             }
-            out.push(Constant::Text(name.to_owned()));
-            rest = more;
+            out.push(Constant::Text(text_between(&chars, i + 1, end)));
+            i = end;
+        } else if chars[i] == '[' {
+            let end = bracket_end(&chars, i + 1)?;
+            out.push(in_brackets(&chars, i + 1, end)?);
+            i = end + 1;
         } else {
-            let (inner, more) = rest.strip_prefix('[')?.split_once(']')?;
-            out.push(
-                match inner.strip_prefix('\'').and_then(|t| t.strip_suffix('\'')) {
-                    Some(name) => Constant::Text(name.to_owned()),
-                    None => Constant::Int(inner.parse().ok().filter(|n| *n >= 0)?),
-                },
-            );
-            rest = more;
+            return None;
         }
     }
     Some(out)
 }
 
+/// Where a name after a `.` ends: before the next `.` or `[`.
+fn name_end(of: &[char], from: usize) -> usize {
+    let mut i = from;
+    while i < of.len() && of[i] != '.' && of[i] != '[' {
+        i += 1;
+    }
+    i
+}
+
+/// Whether a name has none of the characters that a path reads.
+fn is_plain_name(of: &[char], from: usize, to: usize) -> bool {
+    let mut i = from;
+    while i < to && i < of.len() {
+        let c = of[i];
+        if c == '*' || c == '?' || c == '@' || c == ' ' {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+/// Where the `]` that closes a step is.
+fn bracket_end(of: &[char], from: usize) -> Option<usize> {
+    let mut i = from;
+    while i < of.len() {
+        if of[i] == ']' {
+            return Some(i);
+        }
+        i += 1;
+    }
+    None
+}
+
+/// The step between brackets: a name in `'`, or a number that is 0 at least.
+fn in_brackets(of: &[char], from: usize, to: usize) -> Option<Constant> {
+    if from + 1 < to && is_at(of, from, '\'') && is_at(of, to - 1, '\'') {
+        return Some(Constant::Text(text_between(of, from + 1, to - 1)));
+    }
+    let n = element_number(&text_between(of, from, to))?;
+    if n >= 0 { Some(Constant::Int(n)) } else { None }
+}
+
+/// The number that a text writes.
+fn element_number(text: &str) -> Option<i64> {
+    text.parse().ok()
+}
+
 /// A format of `format_datetime` in strftime's letters; `None` for one with a
 /// specifier those do not have.
 fn strftime(format: &str) -> Option<String> {
+    let chars = characters(format);
     let mut out = String::new();
-    let mut rest = format;
-    while let Some(c) = rest.chars().next() {
-        let run = rest.len() - rest.trim_start_matches(c).len();
-        let (word, more) = rest.split_at(run);
-        match word {
-            "yyyy" => out.push_str("%Y"),
-            "yy" => out.push_str("%y"),
-            "MM" => out.push_str("%m"),
-            "dd" => out.push_str("%d"),
-            "HH" => out.push_str("%H"),
-            "hh" => out.push_str("%I"),
-            "mm" => out.push_str("%M"),
-            "ss" => out.push_str("%S"),
-            "tt" => out.push_str("%p"),
-            "fff" => out.push_str("%3f"),
-            "ffffff" => out.push_str("%6f"),
-            _ if matches!(c, ' ' | '/' | '-' | ':' | ',' | '.' | '_' | '[' | ']') => {
-                out.push_str(word);
-            }
-            _ => return None,
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        let mut end = i + 1;
+        while end < chars.len() && chars[end] == c {
+            end += 1;
         }
-        rest = more;
+        if let Some(letters) = specifier(c, end - i) {
+            out.push_str(letters);
+        } else if stands_for_itself(c) {
+            out.push_str(&text_between(&chars, i, end));
+        } else {
+            return None;
+        }
+        i = end;
     }
-    Some(out).filter(|out| !out.is_empty())
+    if out.is_empty() { None } else { Some(out) }
 }
 
-const fn seconds(unit: &str) -> Option<i64> {
-    match unit.as_bytes() {
-        b"second" => Some(1),
-        b"minute" => Some(60),
-        b"hour" => Some(3600),
-        b"day" => Some(86_400),
-        b"week" => Some(604_800),
-        _ => None,
-    }
+/// The letters of strftime for a run of one letter.
+fn specifier(letter: char, run: usize) -> Option<&'static str> {
+    Some(match (letter, run) {
+        ('y', 4) => "%Y",
+        ('y', 2) => "%y",
+        ('M', 2) => "%m",
+        ('d', 2) => "%d",
+        ('H', 2) => "%H",
+        ('h', 2) => "%I",
+        ('m', 2) => "%M",
+        ('s', 2) => "%S",
+        ('t', 2) => "%p",
+        ('f', 3) => "%3f",
+        ('f', 6) => "%6f",
+        _ => return None,
+    })
+}
+
+/// Whether a format gives a character as it is.
+fn stands_for_itself(c: char) -> bool {
+    matches!(c, ' ' | '/' | '-' | ':' | ',' | '.' | '_' | '[' | ']')
 }
 
 /// A text as JSON writes it.

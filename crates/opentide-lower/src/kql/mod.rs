@@ -10,37 +10,45 @@
 //! again above each node that can make a value missing; every function that gives a
 //! string gives `""` where it has none. A test on a string so has no missing side.
 //!
-//! Verus: out of scope (rule 4): it reads `rowan` trees; `crate::seal` checks
-//! what comes out
+//! `read` makes the parser's tree into plain data (`tree`), and the lowering
+//! reads that and the text alone.
+//!
+//! Verus: pending #5243
 
 mod aggregate;
+mod arithmetic;
+mod calling;
+mod calls;
+mod compared;
+mod convert;
+mod copies;
+mod kinds;
 mod literal;
 mod outline;
 mod parse;
+mod read;
 mod scalar;
+mod searched;
 mod tabular;
 mod texts;
+mod tree;
 mod types;
 
-use std::cell::OnceCell;
 use std::collections::BTreeSet;
 use std::rc::Rc;
 use std::sync::OnceLock;
 
 use opentide_core::ByteSpan;
-use opentide_kql::ast::{
-    Expr, FunctionDefinition, LetStatement, LetValue, Query, QueryParametersStatement, SourceFile,
-    TabularExpression, TabularPrimary,
-};
-use opentide_kql::{CatalogRef, Dialect, SyntaxKind, SyntaxNode, SyntaxToken};
+use opentide_kql::{Catalog, CatalogRef, Dialect};
 use opentide_mir::{Json, Kind as Is};
-use opentide_parse::ast::AstNode as _;
-use rowan::{NodeOrToken, WalkEvent};
 
-use crate::form::{Argument as BoxArgument, Boxed, Plan, Term, Why};
+use crate::form::{Argument as BoxArgument, Boxed, Plan, Term, Why, under};
 use crate::profile::{Profile, Wrong};
 use crate::session::{Lowered, Refused, Session};
-use crate::words::{Dir, Place};
+use crate::words::{BoxRows, Dir, Place};
+use copies::Copies;
+use kinds::Kinds;
+use tree::{Expr, Let};
 use types::{Columns, Table, Type};
 
 /// The most expansions inside one another: Kusto's functions do not call
@@ -91,89 +99,25 @@ pub fn lower(source: &str, dialect: Dialect) -> Result<Lowered, Refused> {
 /// As [`lower`].
 pub fn lower_for(source: &str, dialect: Dialect, reads: &[&str]) -> Result<Lowered, Refused> {
     let profile = profile().map_err(|wrong| Refused::Syntax(None, wrong.to_string()))?;
-    let Some(root) = opentide_kql::inspect::syntax_tree(source) else {
-        let first = opentide_kql::analyze(source, dialect)
-            .diagnostics
-            .into_iter()
-            .find(|d| d.severity == opentide_core::Severity::Error);
-        return Err(Refused::Syntax(
-            None,
-            first.map_or_else(|| "a syntax error".to_owned(), |d| d.message),
-        ));
-    };
-    if deeper(&root, DEEPEST_TREE) {
-        let why = format!("nested deeper than {DEEPEST_TREE} levels");
-        return Err(Refused::Syntax(None, why));
-    }
-    let file = SourceFile::cast(root).ok_or(Refused::Empty)?;
-    let queries: Vec<Query> = file.queries().collect();
-    let Some(last) = queries.last() else {
-        return Err(Refused::Empty);
-    };
-    let mut names: BTreeSet<String> = reads.iter().map(|name| (*name).to_owned()).collect();
-    for token in file
-        .syntax()
-        .descendants_with_tokens()
-        .filter_map(NodeOrToken::into_token)
-    {
-        if matches!(token.text(), "take" | "limit" | "scan") {
-            names.insert(token.text().to_owned());
-        }
-        if matches!(token.kind(), SyntaxKind::IDENT | SyntaxKind::QUOTED_IDENT) {
-            names.insert(name_of(&token));
-        }
-    }
+    let catalog = Catalog::for_workspace(dialect, source);
     let mut session = Session::new(profile, source);
-    outline::draw(&mut session, &file);
-    let mut kql = Kql {
-        s: session,
-        source,
-        catalog: opentide_kql::Catalog::for_workspace(dialect, source),
-        ordered: reads_order(&names),
-        names,
-        bound: BTreeSet::new(),
-        calls: 0,
-        level: 0,
-        plans: 0,
-        used: BTreeSet::new(),
-        lets: Vec::new(),
-    };
-    let mut env = Env::root();
-    for part in file.syntax().children() {
-        if let Some(of) = LetStatement::cast(part.clone()) {
-            env = kql.bind(&of, &env, 0);
-        } else if let Some(of) = QueryParametersStatement::cast(part.clone()) {
-            env = kql.parameters(&of, env);
-        } else if let Some(query) = Query::cast(part)
-            && query != *last
-        {
-            kql.s.leave_out(
-                span(query.syntax()),
-                "a rule's rows are those of its last query",
-            );
-        }
+    let query = read::query(&mut session, source, dialect, &catalog)?;
+    let mut names = query.names.clone();
+    names.extend(reads.iter().map(|name| (*name).to_owned()));
+    match Kql::new(session, source, catalog, names).lower(&query) {
+        Some(lowered) => lowered,
+        None => one_box(profile, source, dialect),
     }
-    let body = last.body().ok_or(Refused::Empty)?;
-    let table = kql.tabular(&body, &env);
-    let table = Kql::unordered(table);
-    kql.unused();
-    kql.s.finish_boxing(table.plan)
 }
 
-/// How deep the tree of a query may be. The parser counts brackets, and not the
-/// members of `a.b.c`, each of which is a level too.
-const DEEPEST_TREE: usize = 600;
-
-/// Whether a tree has more levels than this.
-fn deeper(root: &SyntaxNode, most: usize) -> bool {
-    let mut level = 0_usize;
-    root.preorder().any(|event| {
-        match event {
-            WalkEvent::Enter(_) => level += 1,
-            WalkEvent::Leave(_) => level = level.saturating_sub(1),
-        }
-        level > most
-    })
+/// A query whose names stand for too much ([`MOST_WORK`]), as one box with its text.
+fn one_box(profile: &'static Profile, source: &str, dialect: Dialect) -> Result<Lowered, Refused> {
+    let mut session = Session::new(profile, source);
+    outline::draw(&mut session, &read::parsed(source, dialect)?);
+    let text = vec![BoxArgument::Of(Term::text(source))];
+    let of = Boxed::new("kql", Why::Unsupported, text);
+    let at = ByteSpan::new(0, source.len());
+    session.finish(Plan::boxed(of, Vec::new(), BoxRows::Any).at(at, &[]))
 }
 
 /// How deep an expression may nest, and how much of one there may be: what is
@@ -182,7 +126,30 @@ fn deeper(root: &SyntaxNode, most: usize) -> bool {
 const DEEPEST: usize = 45;
 const LARGEST: usize = 20_000;
 
-/// Whether an expression is within both.
+/// How much may be made while the names of a query are followed, in parts of a
+/// module. Each use of a name makes what it stands for again, so thirty `let`s
+/// that each read the one before twice are a thousand million parts. What goes
+/// through several functions counts in each. Past this the query is one box. The
+/// largest of the corpora makes 8,080.
+const MOST_WORK: usize = 2_000_000;
+
+/// How many parts something has, a long text counted as several.
+fn parts_in(of: &Json) -> usize {
+    let mut seen = 0;
+    let mut next = vec![of];
+    while let Some(one) = next.pop() {
+        seen += 1;
+        match &one.kind {
+            Is::List(items) => next.extend(items),
+            Is::Object(members) => next.extend(members.iter().map(|(_, item)| item)),
+            Is::Str(text) => seen += text.len() / 64,
+            _ => {}
+        }
+    }
+    seen
+}
+
+/// Whether an expression is within [`DEEPEST`] and [`LARGEST`].
 fn fits(of: &Json) -> bool {
     let mut left = LARGEST;
     let mut level = vec![of];
@@ -228,6 +195,10 @@ struct Kql<'q> {
     /// Whether something may read the order of the rows.
     ordered: bool,
     calls: usize,
+    /// The parts made for the names followed so far ([`MOST_WORK`]).
+    work: usize,
+    /// How many of the plans with a name are counted in it.
+    counted: usize,
     /// How many expressions and tables this one is inside.
     level: usize,
     plans: usize,
@@ -235,31 +206,33 @@ struct Kql<'q> {
     used: BTreeSet<usize>,
     /// Every `let`, by the name it binds.
     lets: Vec<(String, ByteSpan)>,
+    /// What the numbers of the query stand for now ([`tree::Stands::Given`]).
+    given: Vec<(usize, Held)>,
+    /// In how many expansions a `let` of a function stands, by where it is
+    /// written; the query's own stand in none.
+    depths: Vec<(usize, usize)>,
+    /// What a `let` of a table became at its first use, by where it is written.
+    made: Vec<(usize, Made)>,
+    /// The values that an answer did not depend on where they were read.
+    ignored: Vec<Ignored>,
 }
 
-/// The names in reach, the innermost first.
-struct Env {
-    parent: Option<Rc<Self>>,
-    name: String,
-    bound: Bound,
+/// A value that an answer does not depend on. Another call of the function it
+/// is in may read it, which only the whole module says.
+struct Ignored {
+    /// The place that its part of a module has.
+    at: ByteSpan,
+    /// The same with the parentheses around it.
+    outer: ByteSpan,
+    because: &'static str,
 }
-type Scope = Rc<Env>;
 
-/// What a name stands for.
-enum Bound {
-    /// Nothing: the outermost.
-    Root,
-    /// A `let` of a value, read where its names are.
-    Scalar(Expr, Scope, ByteSpan),
-    /// A `let` of a table, in how many expansions it stands, and what was made of
-    /// it at its first use.
-    Tabular(TabularExpression, Scope, ByteSpan, usize, OnceCell<Made>),
-    /// A `let` of a function.
-    Function(FunctionDefinition, Scope, ByteSpan),
-    /// An argument, or a name a stage gives.
+/// What a parameter of a function, or a name that `as` gives, stands for.
+enum Held {
+    /// An argument.
     Value(Term, Type),
     /// A table that is made already.
-    Plan(Plan, Vec<(String, Type)>, bool),
+    Rows(Plan, Columns, bool),
 }
 
 /// What a `let` of a table became.
@@ -268,121 +241,102 @@ struct Made {
     columns: Columns,
     open: bool,
     order: Vec<(String, Dir, Place)>,
+    split: Vec<(String, String)>,
+    copies: Copies,
 }
 
-impl Env {
-    fn root() -> Scope {
-        Rc::new(Self {
-            parent: None,
-            name: String::new(),
-            bound: Bound::Root,
-        })
-    }
-
-    fn with(name: &str, bound: Bound, parent: &Scope) -> Scope {
-        Rc::new(Self {
-            parent: Some(Rc::clone(parent)),
-            name: name.to_owned(),
-            bound,
-        })
-    }
-
-    fn find<'e>(self: &'e Rc<Self>, name: &str) -> Option<&'e Bound> {
-        let mut at = Some(self);
-        while let Some(env) = at {
-            if env.name == name && !matches!(env.bound, Bound::Root) {
-                return Some(&env.bound);
-            }
-            at = env.parent.as_ref();
-        }
-        None
-    }
-}
-
-impl Drop for Env {
-    /// One after another: a query of ten thousand `let`s would else run out of
-    /// stack.
-    fn drop(&mut self) {
-        let mut next = self.parent.take();
-        while let Some(env) = next {
-            match Rc::try_unwrap(env) {
-                Ok(mut env) => next = env.parent.take(),
-                Err(_) => break,
-            }
+impl<'q> Kql<'q> {
+    fn new(s: Session<'q>, source: &'q str, catalog: CatalogRef, names: BTreeSet<String>) -> Self {
+        Self {
+            s,
+            source,
+            catalog,
+            ordered: reads_order(&names),
+            names,
+            bound: BTreeSet::new(),
+            calls: 0,
+            work: 0,
+            counted: 0,
+            level: 0,
+            plans: 0,
+            used: BTreeSet::new(),
+            lets: Vec::new(),
+            given: Vec::new(),
+            depths: Vec::new(),
+            made: Vec::new(),
+            ignored: Vec::new(),
         }
     }
-}
 
-impl Kql<'_> {
-    /// The names in reach after `declare query_parameters`. A rule gives none, so
-    /// each has its default; one without a default is a box.
-    fn parameters(&mut self, of: &QueryParametersStatement, env: Scope) -> Scope {
-        let mut env = env;
-        for parameter in of.parameters() {
-            let Some(name) = parameter.name().map(|t| name_of(&t)) else {
-                continue;
-            };
-            let at = span(parameter.syntax());
-            let bound = match parameter.default() {
-                Some(value) => Bound::Scalar(value, Rc::clone(&env), at),
-                None => {
-                    let ty = parameter.r#type().map_or(Type::Unknown, |ty| {
-                        Type::named(ty.syntax().text().to_string().trim())
-                    });
-                    let of = Boxed::new(
-                        "a parameter of the query",
-                        Why::Unresolved,
-                        vec![BoxArgument::Of(Term::text(&name))],
-                    );
-                    Bound::Value(Term::boxed(of), ty)
-                }
-            };
-            env = Env::with(&name, bound, &env);
-            self.bound.insert(name);
+    /// The query's module; none where its names stand for too much.
+    fn lower(mut self, query: &tree::Query) -> Option<Result<Lowered, Refused>> {
+        self.bound.extend(query.parameters.iter().cloned());
+        self.declare(&query.own, 0);
+        for at in &query.before {
+            self.s
+                .leave_out(*at, "a rule's rows are those of its last query");
         }
-        env
-    }
-
-    /// The names in reach after a `let` that stands in so many expansions.
-    fn bind(&mut self, of: &LetStatement, env: &Scope, depth: usize) -> Scope {
-        let (Some(name), Some(value)) = (of.name(), of.value()) else {
-            return Rc::clone(env);
-        };
-        let at = span(of.syntax());
-        self.lets.push((name_of(&name), at));
-        let bound = match value {
-            LetValue::Expr(value) => Bound::Scalar(value, Rc::clone(env), at),
-            // The grammar reads `ago(1d)` as a table: a call may give one.
-            LetValue::TabularExpression(value) if self.alone(&value, env).is_some() => {
-                match self.alone(&value, env) {
-                    Some(value) => Bound::Scalar(value, Rc::clone(env), at),
-                    None => return Rc::clone(env),
-                }
-            }
-            LetValue::TabularExpression(value) => {
-                Bound::Tabular(value, Rc::clone(env), at, depth, OnceCell::new())
-            }
-            LetValue::FunctionDefinition(value) => Bound::Function(value, Rc::clone(env), at),
-        };
-        let name = name_of(&name);
-        let env = Env::with(&name, bound, env);
-        self.bound.insert(name);
-        env
-    }
-
-    /// The call that a `let`'s table is only by the grammar. A value in brackets
-    /// parses as a value: no `let` is read as a table of one.
-    fn alone(&self, of: &TabularExpression, env: &Scope) -> Option<Expr> {
-        if of.tabular_operators().next().is_some() {
+        let table = self.tabular(&query.body);
+        let table = Self::unordered(table);
+        if self.is_too_much() {
             return None;
         }
-        match of.tabular_source()?.tabular_primary()? {
-            TabularPrimary::FunctionCall(call) if !self.may_be_table(&call, env) => {
-                Some(Expr::from(call))
+        self.unused();
+        self.say_ignored(&table.plan);
+        Some(self.s.finish_boxing(table.plan))
+    }
+
+    /// The `let`s of the query, or of a function that is entered, which stand in
+    /// so many expansions. None of them is made yet.
+    fn declare(&mut self, lets: &[Rc<Let>], depth: usize) {
+        // Each looks for itself among those before it.
+        let among = self.depths.len() + lets.len();
+        self.takes(lets.len() * (1 + among / 8));
+        for one in lets {
+            let at = one.at.start;
+            self.lets.push((one.name.clone(), one.at));
+            self.bound.insert(one.name.clone());
+            self.made.retain(|(of, _)| *of != at);
+            if depth > 0 {
+                match self.depths.iter_mut().find(|(of, _)| *of == at) {
+                    Some(entry) => entry.1 = depth,
+                    None => self.depths.push((at, depth)),
+                }
             }
-            TabularPrimary::ParenTabular(of) => self.alone(&of.tabular_expression()?, env),
-            _ => None,
         }
+    }
+
+    fn depth(&self, of: &Let) -> usize {
+        let at = of.at.start;
+        let found = self.depths.iter().find(|(one, _)| *one == at);
+        found.map_or(0, |(_, depth)| *depth)
+    }
+
+    fn made_of(&self, of: &Let) -> Option<&Made> {
+        let at = of.at.start;
+        let found = self.made.iter().find(|(one, _)| *one == at);
+        found.map(|(_, made)| made)
+    }
+
+    fn held(&self, number: usize) -> Option<&Held> {
+        let found = self.given.iter().find(|(one, _)| *one == number);
+        found.map(|(_, held)| held)
+    }
+
+    fn give(&mut self, number: usize, held: Held) {
+        match self.given.iter_mut().find(|(one, _)| *one == number) {
+            Some(entry) => entry.1 = held,
+            None => self.given.push((number, held)),
+        }
+    }
+
+    /// What answers whether a name or a call is of a table.
+    fn kinds<R>(&self, ask: impl FnOnce(Kinds<'_>) -> R) -> R {
+        let is_table_given = |number| matches!(self.held(number), Some(Held::Rows(..)));
+        ask(Kinds {
+            catalog: &self.catalog,
+            is_table_given: &is_table_given,
+        })
     }
 
     /// Says that a `let` is used.
@@ -393,11 +347,11 @@ impl Kql<'_> {
     /// The arguments of a box for a part that is not lowered: its text, the
     /// `let`s it reads, of which its text has the names alone, and in the body of
     /// a function the calls, which say what its parameters are.
-    fn whole_text(&mut self, node: &SyntaxNode) -> Vec<BoxArgument> {
-        let text = self.source.get(span(node).start..span(node).end);
+    fn whole_text(&mut self, at: ByteSpan) -> Vec<BoxArgument> {
+        let text = self.source.get(at.start..at.end);
         let text = text.unwrap_or_default();
         let mut of = vec![BoxArgument::Of(Term::text(text))];
-        of.extend(self.definitions(text, span(node).start));
+        of.extend(self.definitions(text, at.start));
         for call in self.s.via() {
             let Some(at) = call.at else { continue };
             let text = self.called(at);
@@ -422,6 +376,9 @@ impl Kql<'_> {
     /// The `let`s that a text reads, of those that end before a place, and the
     /// ones that these read: each a box with its text.
     fn definitions(&mut self, text: &str, before: usize) -> Vec<BoxArgument> {
+        if self.is_too_much() {
+            return Vec::new();
+        }
         let source = self.source;
         let word = |c: char| c.is_alphanumeric() || c == '_';
         let mut found: Vec<ByteSpan> = Vec::new();
@@ -438,6 +395,12 @@ impl Kql<'_> {
             }
         }
         found.sort_by_key(|at| at.start);
+        // Each is a box of nine parts and one of six for each expansion it is in,
+        // and all `let`s were looked through for its text.
+        let each = 9 + 6 * self.s.expansions() + self.lets.len() / 8;
+        self.takes(found.len() * each);
+        let long: usize = found.iter().map(|at| (at.end - at.start) / 64).sum();
+        self.takes(long);
         let of = found.into_iter().map(|at| {
             self.uses(at);
             let text = source.get(at.start..at.end).unwrap_or_default();
@@ -457,6 +420,72 @@ impl Kql<'_> {
         }
     }
 
+    /// An answer does not depend on a value, whatever is in it: the expression,
+    /// and the arguments and `let`s that its names stand for.
+    fn ignore(&mut self, of: &Expr, value: &Term, because: &'static str) {
+        let mut others = Vec::new();
+        places_outside(value.draft(), of.outer, &mut others);
+        self.ignored.push(Ignored {
+            at: of.at,
+            outer: of.outer,
+            because,
+        });
+        self.ignored.extend(others.into_iter().map(|at| Ignored {
+            at,
+            outer: at,
+            because,
+        }));
+    }
+
+    /// Says which of the ignored values no part of the module has.
+    fn say_ignored(&mut self, main: &Plan) {
+        if self.ignored.is_empty() {
+            return;
+        }
+        let mut kept = BTreeSet::new();
+        for plan in self.s.drafts().chain([main.draft()]) {
+            places(plan, &mut kept);
+        }
+        for one in std::mem::take(&mut self.ignored) {
+            if !kept.contains(&(one.at.start, one.at.end)) {
+                self.s.leave_out(one.outer, one.because);
+            }
+        }
+    }
+
+    /// Counts what is made for a name.
+    fn takes(&mut self, parts: usize) {
+        self.work = self.work.saturating_add(parts);
+    }
+
+    /// Counts the columns of a table that are looked for, one after another,
+    /// among those found before it and its own.
+    fn takes_looked_up(&mut self, columns: usize, found: usize) {
+        self.takes(columns * found.max(columns).div_ceil(64));
+    }
+
+    /// Counts the parts of what a name stands for.
+    fn takes_all_of(&mut self, made: &Json) {
+        self.takes_plans();
+        if !self.is_too_much() {
+            self.takes(parts_in(made));
+        }
+    }
+
+    /// Counts the plans that got a name since the last time. What reads one has
+    /// only its name.
+    fn takes_plans(&mut self) {
+        let parts: Vec<usize> = self.s.drafts().skip(self.counted).map(parts_in).collect();
+        self.counted += parts.len();
+        self.takes(parts.into_iter().sum());
+    }
+
+    /// Whether too much was made. Nothing of the module is kept then, so what is
+    /// left of the query is not lowered.
+    const fn is_too_much(&self) -> bool {
+        self.work >= MOST_WORK
+    }
+
     /// Whether one more expansion fits.
     fn may_expand(&mut self) -> bool {
         self.calls += 1;
@@ -469,15 +498,68 @@ impl Kql<'_> {
         self.plans
     }
 
-    /// The text of a node.
-    fn text(&self, node: &SyntaxNode) -> &str {
-        let at = span(node);
+    /// The text of a part.
+    fn text(&self, at: ByteSpan) -> &str {
         self.source.get(at.start..at.end).unwrap_or_default()
     }
 
     /// A table with no columns known.
     fn nowhere(plan: Plan) -> Table {
         Table::new(plan, Vec::new(), true)
+    }
+}
+
+/// The parts of a part of a module: neither the value of a constant nor the
+/// expansions around it, whose places are those of names.
+fn parts(of: &Json) -> Vec<&Json> {
+    match &of.kind {
+        Is::List(items) => items.iter().collect(),
+        Is::Object(members) => {
+            let members = members
+                .iter()
+                .filter(|(key, _)| key != "const" && key != "via");
+            members.map(|(_, item)| item).collect()
+        }
+        _ => Vec::new(),
+    }
+}
+
+/// Where a part of a module says it is.
+fn place_of(of: &Json) -> Option<(usize, usize)> {
+    let Is::List(at) = &under(of, "at")?.kind else {
+        return None;
+    };
+    match at.as_slice() {
+        [from, to] => match (&from.kind, &to.kind) {
+            (Is::Int(from), Is::Int(to)) => {
+                Some((usize::try_from(*from).ok()?, usize::try_from(*to).ok()?))
+            }
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// Every place that a part of a plan says it is at.
+fn places(of: &Json, into: &mut BTreeSet<(usize, usize)>) {
+    into.extend(place_of(of));
+    for part in parts(of) {
+        places(part, into);
+    }
+}
+
+/// The places in a value that are not inside this one, nor inside each other.
+fn places_outside(of: &Json, inside: ByteSpan, into: &mut Vec<ByteSpan>) {
+    let within = match place_of(of) {
+        Some((from, to)) if from < inside.start || inside.end < to => {
+            let at = ByteSpan::new(from, to);
+            into.push(at);
+            at
+        }
+        _ => inside,
+    };
+    for part in parts(of) {
+        places_outside(part, within, into);
     }
 }
 
@@ -488,52 +570,13 @@ const fn has_room(calls: usize, expansions: usize) -> bool {
     calls < MOST_CALLS && expansions < MOST_EXPANSIONS
 }
 
-/// Where a node is, without the white space and the comments at its ends.
-fn span(node: &SyntaxNode) -> ByteSpan {
-    let mut tokens = node
-        .descendants_with_tokens()
-        .filter_map(NodeOrToken::into_token)
-        .filter(|t| !matches!(t.kind(), SyntaxKind::WHITESPACE | SyntaxKind::COMMENT));
-    let Some(first) = tokens.next() else {
-        let at = usize::from(node.text_range().start());
-        return ByteSpan::new(at, at);
-    };
-    let last = tokens.last().unwrap_or_else(|| first.clone());
-    ByteSpan::new(
-        first.text_range().start().into(),
-        last.text_range().end().into(),
-    )
-}
-
-/// The name a token writes: `['my col']` is `my col`.
-fn name_of(token: &SyntaxToken) -> String {
-    let text = token.text();
-    let inner = text
-        .strip_prefix('[')
-        .and_then(|t| t.strip_suffix(']'))
-        .map_or(text, str::trim);
-    if inner.starts_with(['"', '\'', '@']) {
-        opentide_kql::string_token_value(inner)
-    } else {
-        inner.to_owned()
-    }
-}
-
-/// An expression without the parentheses around it.
-fn bare(of: &Expr) -> Expr {
-    let mut of = of.clone();
-    while let Expr::ParenExpr(paren) = &of {
-        match paren.expr() {
-            Some(inner) => of = inner,
-            None => break,
-        }
-    }
-    of
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{Bound, Env, MOST_CALLS, MOST_EXPANSIONS, deeper, has_room};
+    use super::{
+        Catalog, DEEPEST, Dialect, Kql, LARGEST, MOST_CALLS, MOST_EXPANSIONS, MOST_WORK, Session,
+        fits, has_room, lower, parts_in, profile, read,
+    };
+    use crate::form::{int, list, object, text};
 
     #[test]
     fn an_expansion_has_room_below_both_limits_only() {
@@ -543,25 +586,204 @@ mod tests {
     }
 
     #[test]
-    fn a_tree_is_too_deep_only_past_the_most_levels() {
-        let tree = opentide_kql::inspect::syntax_tree("T | where a == 1").unwrap();
-        let levels = tree.descendants().map(|node| node.ancestors().count());
-        let levels = levels.max().unwrap();
-        assert!(deeper(&tree, levels - 1));
-        assert!(!deeper(&tree, levels));
-        assert!(!deeper(&tree, levels + 1));
+    fn an_expression_fits_up_to_both_limits_only() {
+        let wide = |parts: usize| list((1..parts).map(|_| int(1)).collect());
+        assert!(fits(&wide(LARGEST)));
+        assert!(!fits(&wide(LARGEST + 1)));
+        let deep = |levels: usize| (0..levels).fold(int(1), |of, _| list(vec![of]));
+        assert!(fits(&deep(DEEPEST)));
+        assert!(!fits(&deep(DEEPEST + 1)));
+        let members = |levels: usize| (0..levels).fold(int(1), |of, _| object(vec![("a", of)]));
+        assert!(fits(&members(DEEPEST)));
+        assert!(!fits(&members(DEEPEST + 1)));
     }
 
-    /// A chain that is dropped by recursion would overflow this stack.
     #[test]
-    fn a_long_chain_of_lets_is_dropped_on_a_small_stack() {
-        let thread = std::thread::Builder::new().stack_size(128 * 1024);
-        let done = thread.spawn(|| {
-            let mut env = Env::root();
-            for _ in 0..100_000 {
-                env = Env::with("a", Bound::Root, &env);
-            }
+    fn the_parts_of_lists_objects_and_long_texts_are_counted() {
+        assert_eq!(parts_in(&int(1)), 1);
+        assert_eq!(parts_in(&list(vec![int(1), list(vec![int(2)])])), 4);
+        assert_eq!(parts_in(&object(vec![("a", int(1)), ("b", int(2))])), 3);
+        assert_eq!(parts_in(&text(&"x".repeat(63))), 1);
+        assert_eq!(parts_in(&text(&"x".repeat(640))), 11);
+    }
+
+    /// The parts made for the names of a query.
+    fn work(query: &str) -> usize {
+        let mut session = Session::new(profile().unwrap(), query);
+        let catalog = Catalog::for_workspace(Dialect::Sentinel, query);
+        let tree = read::query(&mut session, query, Dialect::Sentinel, &catalog).unwrap();
+        let mut kql = Kql::new(session, query, catalog, tree.names.clone());
+        kql.declare(&tree.own, 0);
+        kql.tabular(&tree.body);
+        kql.work
+    }
+
+    /// Sixty names that each read the one before twice (#5492).
+    #[test]
+    fn names_that_double_are_one_box() {
+        let chain = |first: &str, next: &dyn Fn(usize) -> String, last: &str| {
+            let names: String = (1..60).map(next).collect();
+            format!("{first}\n{names}{last}")
+        };
+        for query in [
+            chain(
+                "let a0 = 'x';",
+                &|n| format!("let a{n} = strcat(a{0}, a{0});\n", n - 1),
+                "T | where s == a59",
+            ),
+            chain(
+                "let a0 = (x:long) { x };",
+                &|n| format!("let a{n} = (x:long) {{ a{0}(x) + a{0}(x) }};\n", n - 1),
+                "T | where n == a59(1)",
+            ),
+            chain(
+                "let a0 = () { T };",
+                &|n| format!("let a{n} = () {{ union a{0}(), a{0}() }};\n", n - 1),
+                "a59()",
+            ),
+            chain(
+                "let a0 = T;",
+                &|n| format!("let a{n} = a{0} | join a{0} on x;\n", n - 1),
+                "a59",
+            ),
+            chain(
+                "let a0 = () { toscalar(T | where x == 1 | project z) };",
+                &|n| format!("let a{n} = () {{ a{0}() + a{0}() }};\n", n - 1),
+                "T | where q == a59()",
+            ),
+        ] {
+            let work = work(&query);
+            assert!(
+                (MOST_WORK..4 * MOST_WORK).contains(&work),
+                "{work}: {query}"
+            );
+            let lowered = lower(&query, Dialect::Sentinel).unwrap();
+            assert_eq!(lowered.gave_up, None, "{query}");
+            let module = lowered.module.write();
+            let boxes = module.matches("\"why\":\"unsupported\"").count();
+            assert_eq!(boxes, 1, "{module}");
+            let whole = format!("\"args\":[{{\"const\":{query:?}}}]");
+            assert!(module.contains(&whole), "{module}");
+        }
+    }
+
+    /// Each is counted when it is made, and not only with what it ends in: past the
+    /// limit nothing more is made.
+    #[test]
+    fn what_a_name_stands_for_is_counted_where_it_is_made() {
+        let more = |least: usize, query: &dyn Fn(usize) -> String| {
+            let (few, many) = (work(&query(1)), work(&query(101)));
+            assert!(many >= few + least, "{few}, {many}: {}", query(1));
+        };
+        // A parameter at each use, and what the function gives.
+        let items = vec!["1"; 50].join(", ");
+        more(2 * 100 * 50, &|n| {
+            let each = vec!["array_length(x)"; n].join(", ");
+            format!("let f = (x:dynamic) {{ max_of(0, {each}) }};\nprint f(dynamic([{items}]))")
         });
-        done.unwrap().join().unwrap();
+        // A condition.
+        more(100 * 4, &|n| {
+            format!("let c = {};\nT | where c", vec!["a == 1"; n].join(" or "))
+        });
+        // A table.
+        more(100 * 4, &|n| {
+            let each = vec!["a == 1"; n].join(" or ");
+            format!("let f = () {{ T | where {each} }};\nf()")
+        });
+        // The `let`s of a function, also those that nothing reads.
+        more(100 * 10, &|n| {
+            format!("let f = () {{ {} T }};\nf()", "let a = 1; ".repeat(n))
+        });
+        // The `let`s that a box has with its text: 21 parts each when they are
+        // made, and the 13 of the plan they are in.
+        let boxed = |n: usize| {
+            let lets: String =
+                (0..n).fold(String::new(), |of, n| of + &format!("let a{n} = {n};\n"));
+            let names: Vec<String> = (0..n).map(|n| format!("a{n}")).collect();
+            (lets, format!("T | evaluate unknown({})", names.join(", ")))
+        };
+        more(3_300, &|n| boxed(n).0 + &boxed(n).1);
+        // In an expansion each has six more, and what the function gives counts too.
+        more(5_500, &|n| {
+            let (lets, stage) = boxed(n);
+            format!("{lets}let f = () {{ {stage} }};\nf()")
+        });
+        // And their text.
+        more(100, &|n| {
+            format!("let a = '{}';\nT | evaluate unknown(a)", "x".repeat(64 * n))
+        });
+        // A plan that only its name is read of.
+        more(100 * 4, &|n| {
+            let stages = " | where a == 1".repeat(n);
+            format!("let f = () {{ toscalar(T{stages} | count) }};\nprint f()")
+        });
+        // The columns of a table that is joined with itself.
+        more(100 * 100 / 64, &|n| {
+            let columns: Vec<String> = (0..n).map(|n| format!("c{n}")).collect();
+            format!("T | project x, {} | as X | join X on x", columns.join(", "))
+        });
+        // The columns of each leg of a union, and of each table of a search.
+        let wide = |n: usize| {
+            let columns: Vec<String> = (0..n).map(|n| format!("c{n}:string")).collect();
+            format!("let X = datatable({})[];\n", columns.join(", "))
+        };
+        // One table alone: its columns are looked for among its own.
+        more(200, &|n| format!("{}search in (X) 'b'", wide(n)));
+        let often = ["X"; 40].join(", ");
+        more(8_000, &|n| format!("{}union {often}", wide(n)));
+        more(8_000, &|n| format!("{}search in ({often}) 'b'", wide(n)));
+    }
+
+    /// A plan is counted once, however many come after it.
+    #[test]
+    fn a_plan_with_a_name_is_counted_once() {
+        let lets: Vec<String> = (0..200)
+            .map(|n| format!("let t{n} = T | where a == {n};"))
+            .collect();
+        let names: Vec<String> = (0..200).map(|n| format!("t{n}")).collect();
+        let work = work(&format!("{}\nunion {}", lets.join("\n"), names.join(", ")));
+        assert!((200 * 10..200 * 500).contains(&work), "{work}");
+    }
+
+    /// Long rules that name a thing once and use it often are translated in full.
+    #[test]
+    fn a_long_rule_has_no_box() {
+        let arms: Vec<String> = (0..100)
+            .map(|n| format!("s has 'tool{n}', 'tool{n}'"))
+            .collect();
+        let columns = [
+            "FileName",
+            "ProcessCommandLine",
+            "ProcessVersionInfoOriginalFileName",
+            "InitiatingProcessFileName",
+            "InitiatingProcessCommandLine",
+            "InitiatingProcessParentFileName",
+        ];
+        let uses: Vec<String> = (0..18)
+            .map(|n| format!("in{n} = tool({})", columns[n % columns.len()]))
+            .collect();
+        let named = format!(
+            "let tool = (x:string) {{ let s = tolower(x); case({}, '') }};\nDeviceProcessEvents | extend {}",
+            arms.join(", "),
+            uses.join(", ")
+        );
+        let addresses: Vec<String> = (0..1000)
+            .map(|n| format!("'10.0.{}.{}'", n / 250, n % 250))
+            .collect();
+        let tables: Vec<String> = (0..20)
+            .map(|n| format!("(T{n} | where ip in (bad))"))
+            .collect();
+        let listed = format!(
+            "let bad = dynamic([{}]);\nunion {}",
+            addresses.join(", "),
+            tables.join(", ")
+        );
+        for (query, least) in [(named, 200_000), (listed, 20_000)] {
+            let start: String = query.chars().take(60).collect();
+            assert!(work(&query) > least, "{start}");
+            let lowered = lower(&query, Dialect::Sentinel).unwrap();
+            assert_eq!(lowered.gave_up, None, "{start}");
+            assert!(!lowered.module.write().contains("\"why\""), "{start}");
+        }
     }
 }

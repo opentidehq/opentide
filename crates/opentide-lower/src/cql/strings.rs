@@ -3,6 +3,8 @@
 //!
 //! Verus: pending #5245
 
+use std::collections::BTreeSet;
+
 use opentide_core::ByteSpan;
 
 use crate::form::{Constant, Op, Predicate, Term};
@@ -10,7 +12,6 @@ use crate::words::{Case, Dialect, Span, Truth};
 
 use super::filter::RAW;
 use super::filter::text_test;
-use super::names::Names;
 use super::{Columns, Flow, Lowerer};
 use opentide_cql::reading::Call;
 
@@ -361,16 +362,13 @@ impl Lowerer<'_> {
                 (column.clone(), self.at(Term::call("coalesce", both), at))
             })
             .collect::<Vec<_>>();
-        if set.is_empty() {
-            self.s
-                .leave_out(at, "no later stage reads a field that it writes");
-        } else {
+        if !set.is_empty() {
             self.node(flow, at, |plan| plan.map(set));
         }
         for (column, _) in &keys {
             flow.cols.set(column, false);
         }
-        super::wide::open(&mut flow.cols.open, self.stage_key(at), Names::new());
+        flow.cols.open.insert(self.stage_key(at), BTreeSet::new());
         true
     }
 

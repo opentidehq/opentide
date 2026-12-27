@@ -57,11 +57,12 @@ verus! {
 
 /// A function of one value that is asked of each value of a list.
 pub(super) open spec fn reads_one(f: means::Function) -> bool {
-    f is Replace || f is DatePart || (f matches means::Function::Cast { to, .. } && !(to is List))
+    f is Replace || f is DatePart || f is Lower || (f matches means::Function::Cast { to, .. } && !(
+    to is List))
 }
 
 /// What a function gives for one value beside its other arguments.
-spec fn of_one(
+pub(super) open spec fn of_one(
     e: Env,
     f: means::Function,
     args: Seq<Value>,
@@ -100,7 +101,7 @@ pub(super) proof fn lemma_flat(of: Seq<Value>)
 }
 
 /// A call that reads each value of a list by itself.
-proof fn lemma_call_each(
+pub(super) proof fn lemma_call_each(
     e: Env,
     f: means::Function,
     args: Seq<Value>,
@@ -211,7 +212,11 @@ proof fn lemma_reads_each(
 }
 
 /// The JSON of a call that reads each value of a list.
-spec fn each_json(name: Text, args: formal::Json, more: Seq<(Text, formal::Json)>) -> formal::Json {
+pub(super) open spec fn each_json(
+    name: Text,
+    args: formal::Json,
+    more: Seq<(Text, formal::Json)>,
+) -> formal::Json {
     formal::Json::Object(
         seq![
             ("call"@, formal::Json::Str(name)),
@@ -382,7 +387,7 @@ proof fn lemma_swaps(e: Env, dash: char, v: Value, inner: spec_fn(int, Value) ->
 }
 
 /// Two readings of each value, one after the other.
-proof fn lemma_read_twice(
+pub(super) proof fn lemma_read_twice(
     v: Value,
     one_way: spec_fn(Value) -> Value,
     other: spec_fn(Value) -> Value,
@@ -734,7 +739,6 @@ pub(super) fn one_dash(of: Term) -> Term {
     ensures
         forall|q: Asked, w: World, at: Scope, v: Value| w.env == q.env && #[trigger] as_one(w, of, at, v) ==> as_one(w, r, at, #[trigger] each_read(v, part_read(q, part))),
 )]
-#[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
 pub(super) fn part_in(of: Term, part: DatePart) -> Term {
     let time = as_time(of);
     let zone = Choice::<&str>::any(&unknown("time_zone"));
@@ -745,20 +749,7 @@ pub(super) fn part_in(of: Term, part: DatePart) -> Term {
     proof! {
         assert(options =~= seq![("part"@, part.formal()), ("zone"@, zone.formal())]);
         assert forall|q: Asked, w: World, at: Scope, v: Value| w.env == q.env && #[trigger] as_one(w, of, at, v) implies as_one(w, r, at, #[trigger] each_read(v, part_read(q, part))) by {
-            let had = v;
-            let v = choose|u: Value| #[trigger] worth(w, of, at, u) && one(u) == one(had) && is_there(u) == is_there(had);
-            lemma_read_one(had, v, part_read(q, part));
-            let t = each_read(v, to_time());
-            assert(worth(w, time, at, t));
-            let u = each_read(t, of_time(q, part));
-            assert(worth(w, r, at, u)) by {
-                assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies gives(w, x, at, u) by {
-                    lemma_part_gives(q, w, all, part, zone, at, t, x);
-                }
-            }
-            lemma_part_twice(q, part, v);
-            lemma_read_there(t, of_time(q, part));
-            lemma_read_there(v, part_read(q, part));
+            lemma_part_worth(q, w, of, all, part, zone, at, v, r);
         }
     }
     r
@@ -830,6 +821,70 @@ proof fn lemma_part_twice(q: Asked, part: DatePart, v: Value)
         lemma_cast(a);
     }
     lemma_read_twice(v, to_time(), of_time(q, part), part_read(q, part));
+}
+
+/// The part of the time of a value that is one with another is the part that the other's time has.
+proof fn lemma_part_of(q: Asked, part: DatePart, v: Value, u: Value)
+    requires
+        one(u) == one(v),
+    ensures
+        ({
+            let out = each_read(each_read(u, to_time()), of_time(q, part));
+            let read = each_read(v, part_read(q, part));
+            one(out) == one(read) && is_there(out) == is_there(read)
+        }),
+{
+    lemma_read_one(v, u, part_read(q, part));
+    lemma_part_twice(q, part, u);
+    lemma_read_there(each_read(u, to_time()), of_time(q, part));
+    lemma_read_there(u, part_read(q, part));
+}
+
+/// The call of `date_part` is worth the part of the time that its field holds.
+proof fn lemma_part_worth(
+    q: Asked,
+    w: World,
+    of: Term,
+    all: Seq<Term>,
+    part: DatePart,
+    zone: Choice<&str>,
+    at: Scope,
+    v: Value,
+    r: Term,
+)
+    requires
+        w.env == q.env,
+        as_one(w, of, at, v),
+        all.len() == 1,
+        forall|u: Value| #[trigger]
+            worth(w, of, at, u) ==> worth(w, all[0], at, each_read(u, to_time())),
+        exists|why: crate::form::Unknown|
+            zone.formal() == #[trigger] made::open_json(why, formal::Json::Str("any"@))
+                && why.name() == "sigma:"@ + "time_zone"@,
+        r.formal() == each_json(
+            "date_part"@,
+            made::each(all),
+            seq![("part"@, part.formal()), ("zone"@, zone.formal())],
+        ),
+    ensures
+        as_one(w, r, at, each_read(v, part_read(q, part))),
+{
+    let u = choose|u: Value| #[trigger]
+        worth(w, of, at, u) && one(u) == one(v) && is_there(u) == is_there(v);
+    let t = each_read(u, to_time());
+    assert(worth(w, all[0], at, t));
+    let out = each_read(t, of_time(q, part));
+    assert(worth(w, r, at, out)) by {
+        assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies gives(
+            w,
+            x,
+            at,
+            out,
+        ) by {
+            lemma_part_gives(q, w, all, part, zone, at, t, x);
+        }
+    }
+    lemma_part_of(q, part, v, u);
 }
 
 /// What `cast` gives.

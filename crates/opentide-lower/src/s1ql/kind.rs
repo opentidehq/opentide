@@ -15,6 +15,7 @@ use vstd::string::StringSliceAdditionalSpecFns;
 #[cfg(verus_keep_ghost)]
 use super::meaning;
 use crate::form::{Constant, Duration};
+use crate::texts::number::{double, finite};
 #[cfg(verus_keep_ghost)]
 use crate::told::value_in;
 
@@ -290,30 +291,6 @@ pub const fn is_condition(of: &Part) -> bool {
         of.says,
         Says::All(_) | Says::Not(_) | Says::Compare(..) | Says::Pattern(_)
     )
-}
-
-/// Whether a double is a number, and no infinity.
-#[verus_spec(r =>
-    ensures
-        r == opentide_semantics::number::is_finite(bits),
-)]
-fn finite(bits: u64) -> bool {
-    let r = bits / 0x10_0000_0000_0000 % 2048 != 2047;
-    proof! {
-        assert(opentide_semantics::value::two_to(52) == 0x10_0000_0000_0000) by (compute);
-    }
-    r
-}
-
-/// The double of these bits.
-// unproved(library): the standard library's own
-#[verus_verify(external_body)]
-#[verus_spec(r =>
-    ensures
-        r.to_bits_spec() == bits,
-)]
-const fn double(bits: u64) -> f64 {
-    f64::from_bits(bits)
 }
 
 /// The number that digits write; `None` for one that no double holds.

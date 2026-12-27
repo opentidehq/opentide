@@ -5,13 +5,14 @@
 //!
 //! Verus: pending #5245
 
+use std::collections::BTreeSet;
+
 use opentide_core::ByteSpan;
 
 use crate::form::{Constant, Op, Predicate, Term};
 use crate::words::{Case, Truth};
 
 use super::filter::RAW;
-use super::names::Names;
 use super::{Flow, Lowerer};
 use opentide_cql::reading::Call;
 
@@ -128,7 +129,7 @@ impl Lowerer<'_> {
         for (name, _) in &names {
             flow.cols.set(name, name == "@timestamp");
         }
-        super::wide::open(&mut flow.cols.open, self.stage_key(at), Names::new());
+        flow.cols.open.insert(self.stage_key(at), BTreeSet::new());
         true
     }
 

@@ -3,11 +3,11 @@
 #[cfg(verus_keep_ghost)]
 use crate::held::{
     all_held, lemma_both, lemma_each_column, lemma_each_plan, lemma_each_row, lemma_named,
-    lemma_plan, lemma_well_formed,
+    lemma_opens, lemma_plan, lemma_table, lemma_well_formed,
 };
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::part::{
-    one_predicate, one_term, plan, plans_under, reach_terms, set_terms,
+    Part, one_predicate, one_term, plan, plans_under, reach_terms, set_terms,
 };
 use vstd::prelude::*;
 
@@ -49,11 +49,11 @@ use crate::family::{
 use crate::fill::fill;
 use crate::given::{Ended, Lacks, Row, place_of};
 #[cfg(verus_keep_ghost)]
-use crate::given::{given_of, lemma_place};
+use crate::given::{given_by, lemma_open_both, lemma_place};
 use crate::group::group;
 use crate::join::join;
 use crate::keep::keep;
-use crate::keyed::one;
+use crate::keyed::{map_again, one};
 use crate::module::{Module, Naming, Plan, Predicate, Reach, Term};
 use crate::option::{span, word};
 use crate::path::path;
@@ -607,6 +607,10 @@ fn window_of(w: &Here<'_>, window: &Reach, at: Scope<'_>) -> Result<(Value, Valu
 )]
 fn events(w: &Here<'_>, p: &Plan, at: Scope<'_>) -> Result<Vec<Line>, Ended> {
     proof! { lemma_plan(module_of(*w.module), *p); }
+    proof! {
+        lemma_opens(*w, Part::Plan(plan_of(*p)), Seq::empty());
+        broadcast use lemma_open_both;
+    }
     let mut one: Vec<String> = Vec::new();
     let (names, clock, window) = match p {
         Plan::Source {
@@ -665,6 +669,7 @@ fn events(w: &Here<'_>, p: &Plan, at: Scope<'_>) -> Result<Vec<Line>, Ended> {
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
     requires
+        all_held(*w, plan(plan_of(*p))),
         p is Reference,
     ensures
         is_table(*w, at, plan_of(*p), r),
@@ -674,6 +679,7 @@ fn reference(w: &Here<'_>, p: &Plan, at: Scope<'_>) -> Result<Vec<Line>, Ended> 
         return Err(Ended::Lacks(Lacks::Module));
     };
     let _ = at;
+    proof! { lemma_table(*w, *p); }
     let rows = w.env.reference(name)?;
     let r = read_reference(rows);
     proof! {
@@ -683,7 +689,7 @@ fn reference(w: &Here<'_>, p: &Plan, at: Scope<'_>) -> Result<Vec<Line>, Ended> 
             #[trigger] formal::table(f, plan_of(*p), s),
         ) by {
             reference_is(f, plan_of(*p), s);
-            assert(given_of(*w.env).references.contains_key(name@));
+            assert(given_by(*w.env).references.contains_key(name@));
         }
     }
     Ok(r)
@@ -712,10 +718,7 @@ fn read_reference(rows: &Vec<Row>) -> Vec<Line> {
     while i < rows.len() {
         let behind = Behind::none();
         proof! { assert(behind.ids() == Set::<Text>::empty()); }
-        out.push(Line {
-            row: kept_fields(&rows[i]),
-            behind,
-        });
+        out.push(Line::new(kept_fields(&rows[i]), behind));
         i += 1;
     }
     proof! {
@@ -1055,6 +1058,10 @@ fn expand(w: &Here<'_>, p: &Plan, at: Scope<'_>) -> Result<Vec<Line>, Ended> {
         return Err(Ended::Lacks(Lacks::Module));
     };
     proof! { lemma_plan(module_of(*w.module), *p); }
+    proof! {
+        lemma_opens(*w, Part::Plan(plan_of(*p)), Seq::empty());
+        broadcast use lemma_open_both;
+    }
     proof! { lemma_expand_node(*w, at, plan_of(*p)); }
     proof_decl! {
         let ghost of = Expands {
@@ -1166,6 +1173,10 @@ fn hop(w: &Here<'_>, p: &Plan, at: Scope<'_>) -> Result<Vec<Line>, Ended> {
         return Err(Ended::Lacks(Lacks::Module));
     };
     proof! { lemma_plan(module_of(*w.module), *p); }
+    proof! {
+        lemma_opens(*w, Part::Plan(plan_of(*p)), Seq::empty());
+        broadcast use lemma_open_both;
+    }
     proof! { lemma_hop_node(*w, at, plan_of(*p)); }
     proof_decl! {
         let ghost of = Hops {
@@ -1296,7 +1307,7 @@ fn hop_rows(
                 to_table(made),
                 #[trigger] each_one(f, s)(i as int),
             ) by {
-                let own = s.part(9).part(1).on(i as nat, record_of(rows@[i as int].row));
+                let own = s.part(9).part(1).on(i as nat, record_of(*rows@[i as int].row));
                 assert(is_here(*w, on, f, own));
                 assert(agrees(*w, given, formal::term(f, term_of(*time), own)));
             }
@@ -1361,7 +1372,7 @@ fn filter(
                 to_table(made),
                 #[trigger] each_one(f, s)(i as int),
             ) by {
-                let own = s.part(9).on(i as nat, record_of(rows@[i as int].row));
+                let own = s.part(9).on(i as nat, record_of(*rows@[i as int].row));
                 assert(is_here(*w, on, f, own));
                 assert(agrees(*w, said, formal::pred(f, predicate_of(*p), own)));
             }
@@ -1516,7 +1527,7 @@ fn map(
                 lay(&mut row, &names, &values);
                 let mut some: Vec<Line> = Vec::new();
                 let behind = rows[i].behind.again();
-                some.push(Line { row, behind });
+                some.push(Line::new(row, behind));
                 proof! { assert(lines_of(some@) =~= seq![line_of(some@[0])]); }
                 Ok(some)
             }
@@ -1529,7 +1540,7 @@ fn map(
                 to_table(made),
                 #[trigger] each_one(f, s)(i as int),
             ) by {
-                let own = s.part(9).on(i as nat, record_of(rows@[i as int].row));
+                let own = s.part(9).on(i as nat, record_of(*rows@[i as int].row));
                 assert(is_here(*w, on, f, own));
                 assert(of_sets(of)(f, own) == nth_set(f, of, own));
                 assert(agrees(*w, given, each(set@.len(), of_sets(of)(f, own))));
@@ -1607,7 +1618,7 @@ fn values(w: &Here<'_>, p: &Plan, at: Scope<'_>) -> Result<Vec<Line>, Ended> {
                 let mut some: Vec<Line> = Vec::new();
                 let behind = Behind::none();
                 proof! { assert(behind.ids() == Set::<Text>::empty()); }
-                some.push(Line { row, behind });
+                some.push(Line::new(row, behind));
                 proof! { assert(lines_of(some@) =~= seq![line_of(some@[0])]); }
                 Ok(some)
             }
@@ -1813,11 +1824,15 @@ fn tag_rows(rows: &Vec<Line>, nth: i64, tag: &Option<String>) -> Vec<Line> {
         decreases rows@.len() - i,
     ))]
     while i < rows.len() {
-        let mut one = same_line(&rows[i]);
-        if let Some(name) = tag {
-            set(&mut one.row, name.clone(), Value::Int(nth));
-        }
-        out.push(one);
+        let one = &rows[i];
+        out.push(match tag {
+            Some(name) => {
+                let mut row = map_again(&one.row);
+                set(&mut row, name.clone(), Value::Int(nth));
+                Line::new(row, one.behind.again())
+            }
+            None => same_line(one),
+        });
         i += 1;
     }
     proof! { assert(lines_of(out@) =~= tagged(lines_of(rows@), nth as int, tag_of(*tag))); }

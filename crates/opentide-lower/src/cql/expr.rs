@@ -5,8 +5,7 @@
 use opentide_core::ByteSpan;
 use opentide_cql::reading::{Arg, Expr, Given, Kind, Operator};
 
-use crate::esql::value::stored;
-use crate::form::{Choice, Constant, Op, Predicate, Term, Why};
+use crate::form::{Argument, Boxed, Choice, Constant, Op, Predicate, Term, Why};
 use crate::words::{As, Truth};
 
 use super::filter::number;
@@ -35,42 +34,38 @@ impl Lowerer<'_> {
                 .with("to", "int")
                 .with("unit", "1ms")
         };
-        if let Some(element) = cols.element(name) {
+        if let Some(element) = cols.elements.get(name) {
             return (self.at(Term::element(element), at), false);
         }
         let made = cols.made.contains(name);
-        // The last `[` is the one that counts: the array may have one in its name.
         let element = name
-            .rsplit_once('[')
-            .filter(|(base, _)| cols.lists.contains(base));
-        let (term, numeric) = if let Some((base, rest)) = element {
-            // A number of digits alone and then `]`: `a[-1]` and `a[0]x` are no elements.
-            let index = rest.strip_suffix(']').unwrap_or_default();
-            let digits = index.bytes().all(|b| b.is_ascii_digit());
+            .strip_suffix(']')
+            .and_then(|n| n.split_once('['))
+            .filter(|(base, _)| cols.lists.contains(*base));
+        let (term, numeric) = if let Some((base, index)) = element {
             match index.parse::<i64>() {
-                Ok(index) if digits => {
-                    let list = self.at(Term::field(&stored(base), None), at);
+                Ok(index) => {
+                    let list = self.at(Term::field(base, None), at);
                     let index = self.at(Term::constant(Constant::Int(index)), at);
                     (Term::call("get", vec![list, index]), false)
                 }
-                _ => (Term::constant(Constant::Missing), false),
+                Err(_) => (Term::constant(Constant::Missing), false),
             }
         } else if cols.lists.contains(name) {
             // The vendor has no field of the name, only its elements.
             (Term::constant(Constant::Missing), false)
         } else if made {
-            (
-                Term::field(&stored(name), None),
-                cols.numbers.contains(name),
-            )
+            (Term::field(name, None), cols.numbers.contains(name))
         } else if name == "@timestamp" && !cols.no_time {
             (millis("$time"), true)
         } else if name == "@ingesttimestamp" && !cols.changed {
             (millis("$arrived"), true)
         } else if name == "@id" && !cols.changed {
             (Term::field("$id", None), false)
+        } else if name.starts_with('$') {
+            (Term::field(&format!("${name}"), None), false)
         } else {
-            (Term::field(&stored(name), None), false)
+            (Term::field(name, None), false)
         };
         (self.at(term, at), numeric)
     }
@@ -95,6 +90,13 @@ impl Lowerer<'_> {
         self.at(Term::call("cast", vec![of]).with("to", "string"), at)
     }
 
+    /// An expression of which only the text is known.
+    pub(super) fn boxed_term(&self, at: ByteSpan, name: &str, why: Why) -> Term {
+        let text = self.query.get(at.start..at.end).unwrap_or_default();
+        let of = Boxed::new(name, why, vec![Argument::Of(Term::text(text))]);
+        self.at(Term::boxed(of), at)
+    }
+
     /// The value given to a parameter.
     pub(super) fn arg_value(&mut self, arg: &Arg, cols: &Columns) -> (Term, Ty) {
         let at = arg.at;
@@ -108,10 +110,9 @@ impl Lowerer<'_> {
                     (term, if numeric { Ty::Num } else { Ty::Any })
                 }
             }
-            Given::With(..) | Given::Assign(_) => (
-                self.boxed_term(at, "expression", Why::Unsupported, cols),
-                Ty::Any,
-            ),
+            Given::With(..) | Given::Assign(_) => {
+                (self.boxed_term(at, "expression", Why::Unsupported), Ty::Any)
+            }
         }
     }
 
@@ -119,10 +120,7 @@ impl Lowerer<'_> {
     pub(super) fn value(&mut self, expr: &Expr, cols: &Columns) -> (Term, Ty) {
         let at = expr.at;
         if self.depth >= DEPTH {
-            return (
-                self.boxed_term(at, "expression", Why::Unsupported, cols),
-                Ty::Any,
-            );
+            return (self.boxed_term(at, "expression", Why::Unsupported), Ty::Any);
         }
         self.depth += 1;
         let (term, ty) = match &expr.is {
@@ -135,10 +133,7 @@ impl Lowerer<'_> {
             }
             Kind::Paren(inner) => match inner.expr() {
                 Some(inner) => self.value(inner, cols),
-                None => (
-                    self.boxed_term(at, "expression", Why::Unsupported, cols),
-                    Ty::Any,
-                ),
+                None => (self.boxed_term(at, "expression", Why::Unsupported), Ty::Any),
             },
             Kind::Not(operand) => {
                 let inner = self.predicate(operand, cols);
@@ -150,20 +145,19 @@ impl Lowerer<'_> {
             Kind::Binary(operands, operators) => self.binary(operands, operators, cols, at),
             Kind::Call(call) => self.call_value(call, cols),
             Kind::Parameter(of) => {
-                let any = self.at(Term::any(&self.unknown("parameter_value")), at);
+                let any = self.at(Term::any(&self.profile.unknown("parameter_value")), at);
                 let term = match &of.default {
                     Some(default) => {
                         let stated = self.at(Term::text(default), at);
-                        Term::open(&self.unknown("parameter_default"), stated, any)
+                        Term::open(&self.profile.unknown("parameter_default"), stated, any)
                     }
                     None => any,
                 };
                 (term, Ty::Any)
             }
-            Kind::Array(_) | Kind::Subquery(_) | Kind::Named(..) | Kind::Deep | Kind::Broken => (
-                self.boxed_term(at, "expression", Why::Unsupported, cols),
-                Ty::Any,
-            ),
+            Kind::Array(_) | Kind::Subquery(_) | Kind::Named(..) | Kind::Deep | Kind::Broken => {
+                (self.boxed_term(at, "expression", Why::Unsupported), Ty::Any)
+            }
         };
         self.depth -= 1;
         (self.at(term, at), ty)
@@ -194,10 +188,7 @@ impl Lowerer<'_> {
         at: ByteSpan,
     ) -> (Term, Ty) {
         if operands.len() != operators.len() + 1 || operands.len() > CHAIN {
-            return (
-                self.boxed_term(at, "expression", Why::Unsupported, cols),
-                Ty::Any,
-            );
+            return (self.boxed_term(at, "expression", Why::Unsupported), Ty::Any);
         }
         if operands.len() == 2 && is_comparison(operators[0]) {
             let test = self.comparison(operands, operators[0], cols, at);
@@ -205,10 +196,7 @@ impl Lowerer<'_> {
         }
         let mut operands = operands.iter();
         let Some(first) = operands.next() else {
-            return (
-                self.boxed_term(at, "expression", Why::Unsupported, cols),
-                Ty::Any,
-            );
+            return (self.boxed_term(at, "expression", Why::Unsupported), Ty::Any);
         };
         let (mut left, mut ty) = self.value(first, cols);
         for (operator, next) in operators.iter().zip(operands) {
@@ -219,10 +207,7 @@ impl Lowerer<'_> {
                 Operator::Divide => "divide",
                 Operator::Modulo => "modulo",
                 _ => {
-                    return (
-                        self.boxed_term(at, "expression", Why::Unsupported, cols),
-                        Ty::Any,
-                    );
+                    return (self.boxed_term(at, "expression", Why::Unsupported), Ty::Any);
                 }
             };
             let (right, right_ty) = self.value(next, cols);
@@ -233,7 +218,7 @@ impl Lowerer<'_> {
                 "divide" => term.with("result", "real"),
                 "modulo" => term.with(
                     "result",
-                    Choice::open(&self.unknown("remainder_sign"), "truncate", "floor"),
+                    Choice::open(&self.profile.unknown("remainder_sign"), "truncate", "floor"),
                 ),
                 _ => term,
             };
@@ -260,7 +245,7 @@ impl Lowerer<'_> {
             Operator::Le => Op::Le,
             Operator::Gt => Op::Gt,
             Operator::Ge => Op::Ge,
-            _ => return self.boxed_test(at, "expression", Why::Unsupported, cols),
+            _ => return self.boxed_test(at, "expression", Why::Unsupported),
         };
         let test = Predicate::test(left, op, vec![right], Truth::False);
         let test = if matches!(operator, Operator::Eq | Operator::Ne) {
@@ -272,7 +257,7 @@ impl Lowerer<'_> {
                 test.converted(As::Str)
             } else {
                 test.converted(Choice::open(
-                    &self.unknown("expression_equality"),
+                    &self.profile.unknown("expression_equality"),
                     As::Auto,
                     As::Str,
                 ))
@@ -288,7 +273,7 @@ impl Lowerer<'_> {
     pub(super) fn predicate(&mut self, expr: &Expr, cols: &Columns) -> Predicate {
         let at = expr.at;
         if self.depth >= DEPTH {
-            return self.boxed_test(at, "expression", Why::Unsupported, cols);
+            return self.boxed_test(at, "expression", Why::Unsupported);
         }
         self.depth += 1;
         let test = match &expr.is {
@@ -300,7 +285,7 @@ impl Lowerer<'_> {
             },
             Kind::Paren(inner) => match inner.expr() {
                 Some(inner) => self.predicate(inner, cols),
-                None => self.boxed_test(at, "expression", Why::Unsupported, cols),
+                None => self.boxed_test(at, "expression", Why::Unsupported),
             },
             Kind::Not(operand) => {
                 let inner = self.predicate(operand, cols);

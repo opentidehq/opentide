@@ -28,9 +28,9 @@ use crate::checked::is_form;
 use crate::columns::columns;
 #[cfg(verus_keep_ghost)]
 use crate::columns::outside;
-use crate::given::{Ended, Environment, Lacks, Row};
+use crate::given::{Ended, Environment, Given, Lacks, Row};
 #[cfg(verus_keep_ghost)]
-use crate::given::{given_of, lacking, lemma_some_env};
+use crate::given::{asked, given_by, given_of, lacking, lemma_asked, lemma_some_env};
 use crate::history::history;
 use crate::keyed::map_again;
 use crate::module::{Alert, Module};
@@ -47,7 +47,8 @@ use crate::schedule::{Trace, Turn, all_runs, arrived};
 use crate::schedule::{all_started, run_of, runs_of, trace_of};
 use crate::scope::Here;
 use crate::size::check_given;
-use crate::source::identities;
+use crate::size::hold_lines;
+use crate::source::shared;
 use crate::table::Line;
 #[cfg(verus_keep_ghost)]
 use crate::table::{ids_of, line_of, lines_of};
@@ -187,9 +188,9 @@ fn shown(rows: &Vec<Line>) -> Vec<AlertRow> {
             assert forall|c: Text| value_at(record_of(one.row), c) == if own(c) {
                 Means::Missing
             } else {
-                #[trigger] value_at(record_of(line.row), c)
+                #[trigger] value_at(record_of(*line.row), c)
             } by {
-                lemma_outside(record_of(line.row), c);
+                lemma_outside(record_of(*line.row), c);
             }
             assert(shown_of(one).row =~= formal::shown(line_of(*line)).row);
         }
@@ -224,11 +225,12 @@ proof fn lemma_few(one: formal::Alert)
     requires
         well_formed(module_of(*m)),
         m.alert is None,
+        env.module == Some(m),
         m.plans@.len() == module_of(*m).plans.dom().len(),
         all_started(*t, turns@),
     ensures
         match r {
-            Ok(r) => forall|e: Env| #[trigger] extends(e, given_of(*env)) && formal::runs(
+            Ok(r) => forall|e: Env| #[trigger] extends(e, given_by(*env)) && formal::runs(
                 module_of(*m), trace_of(*t), e) == runs_of(*t, turns@) ==> meaning(
                 module_of(*m), trace_of(*t), e) == alerts_of(r@).to_multiset(),
             Err(Ended::Lacks(what)) => lacking(*env, what),
@@ -237,7 +239,7 @@ proof fn lemma_few(one: formal::Alert)
 )]
 fn of_query(
     m: &Module,
-    env: &Environment,
+    env: &Given<'_>,
     t: &Trace,
     turns: &Vec<Turn>,
 ) -> Result<Vec<RaisedAlert>, Ended> {
@@ -249,11 +251,11 @@ fn of_query(
     if turns.is_empty() {
         return Ok(out);
     }
-    check_given(t, env)?;
+    check_given(t, env.env)?;
     let turn = &turns[0];
-    let behind = identities(t);
-    let events = arrived(t, &behind, turn.times.now);
-    let budget = budget::of(env);
+    let budget = budget::of(env.env);
+    let shared = shared(t, 1, &budget)?;
+    let events = arrived(t, &shared, turn.times.now);
     let w = Here {
         module: m,
         env,
@@ -269,18 +271,20 @@ fn of_query(
     };
     let rows = rows_given(&w, "main", by);
     proof! {
-        assert forall|e: Env| #[trigger] extends(e, given_of(*env)) implies starts(
+        assert forall|e: Env| #[trigger] extends(e, given_by(*env)) implies starts(
             w, by, world(module_of(*m), e, run_of(*t, 0, turns@[0]))) by {}
     }
     let rows = match rows {
         Ok(rows) => rows,
         Err(Ended::Lacks(what)) => {
-            proof! { let _e = lemma_some_env(*env); }
+            proof! { let _e = lemma_some_env(*env.env); }
             return Err(Ended::Lacks(what));
         }
         Err(_) => return Ok(out),
     };
     look_behind(w.budget, &rows)?;
+    // The rows are copied for the caller while the evaluation still has them.
+    hold_lines(w.budget, &rows)?;
     let one = RaisedAlert {
         at: turn.times.now,
         rows: shown(&rows),
@@ -351,12 +355,13 @@ proof fn lemma_shows(x: Raised, h: formal::Raised, f: World, rule: means::Alert)
     requires
         module_of(*m).alert == Some(alert_of(*rule)),
         well_formed(module_of(*m)),
+        env.module == Some(m),
         m.plans@.len() == module_of(*m).plans.dom().len(),
         reads_for(*m, readers@),
         all_started(*t, turns@),
     ensures
         match r {
-            Ok(r) => forall|e: Env| #[trigger] extends(e, given_of(*env)) && formal::runs(
+            Ok(r) => forall|e: Env| #[trigger] extends(e, given_by(*env)) && formal::runs(
                 module_of(*m), trace_of(*t), e) == runs_of(*t, turns@) ==> meaning(
                 module_of(*m), trace_of(*t), e) == alerts_of(r@).to_multiset(),
             Err(Ended::Lacks(what)) => lacking(*env, what),
@@ -366,26 +371,26 @@ proof fn lemma_shows(x: Raised, h: formal::Raised, f: World, rule: means::Alert)
 fn of_rule(
     m: &Module,
     rule: &Alert,
-    env: &Environment,
+    env: &Given<'_>,
     readers: &Vec<Reader>,
     t: &Trace,
     turns: &Vec<Turn>,
 ) -> Result<Vec<RaisedAlert>, Ended> {
     let past = history(m, rule, env, readers, t, turns);
     proof! {
-        let e = lemma_some_env(*env);
+        let e = lemma_some_env(*env.env);
         let f = world(module_of(*m), e, arbitrary());
-        assert(extends(f.env, given_of(*env)));
+        assert(extends(f.env, given_by(*env)));
     }
     let past = past?;
     let out = all_shown(&past.raised);
     proof! {
-        assert forall|e: Env| #[trigger] extends(e, given_of(*env)) && formal::runs(
+        assert forall|e: Env| #[trigger] extends(e, given_by(*env)) && formal::runs(
             module_of(*m), trace_of(*t), e) == runs_of(*t, turns@) implies meaning(
             module_of(*m), trace_of(*t), e) == alerts_of(out@).to_multiset() by {
             let (module, formal_rule) = (module_of(*m), alert_of(*rule));
             let f = world(module, e, arbitrary());
-            assert(extends(f.env, given_of(*env)));
+            assert(extends(f.env, given_by(*env)));
             let raised = formal::history(module, formal_rule, e, runs_of(*t, turns@), turns@.len()).raised;
             let all = raised.map_values(|r: formal::Raised| as_alert(module, formal_rule, e, r));
             assert forall|k: int| 0 <= k < all.len() implies all[k] == #[trigger] alerts_of(out@)[k] by {
@@ -410,7 +415,7 @@ fn of_rule(
         match r {
             Ok(alerts) => forall|e: Env| #[trigger] extends(e, given_of(*given)) ==> meaning(
                 m@, trace_of(*t), e) == alerts_of(alerts@).to_multiset(),
-            Err(what) => lacking(*given, what),
+            Err(what) => asked(m@, *given, what),
         },
 )]
 pub fn evaluate(m: &Checked, t: &Trace, given: &Environment) -> Result<Vec<RaisedAlert>, Lacks> {
@@ -420,16 +425,23 @@ pub fn evaluate(m: &Checked, t: &Trace, given: &Environment) -> Result<Vec<Raise
         lemma_named(named_plans_of(module.plans));
         reveal(is_form);
     }
-    let r = match all_runs(module, given, &reads, t) {
+    let of = Given {
+        env: given,
+        module: Some(module),
+    };
+    let r = match all_runs(module, &of, &reads, t) {
         Err(why) => Err(why),
         Ok(turns) => match &module.alert {
-            None => of_query(module, given, t, &turns),
-            Some(rule) => of_rule(module, rule, given, &reads, t, &turns),
+            None => of_query(module, &of, t, &turns),
+            Some(rule) => of_rule(module, rule, &of, &reads, t, &turns),
         },
     };
     match r {
         Ok(alerts) => Ok(alerts),
-        Err(Ended::Lacks(what)) => Err(what),
+        Err(Ended::Lacks(what)) => {
+            proof! { lemma_asked(of, what); }
+            Err(what)
+        }
         // The contracts rule these out.
         Err(Ended::Row | Ended::Run | Ended::Off) => Err(Lacks::Module),
     }

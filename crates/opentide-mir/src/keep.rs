@@ -4,9 +4,9 @@
 use std::cmp::Ordering;
 
 #[cfg(verus_keep_ghost)]
-use crate::held::{all_held, lemma_plan};
+use crate::held::{all_held, lemma_opens, lemma_plan};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::part::plan;
+use opentide_semantics::part::{Part, plan};
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
@@ -37,9 +37,9 @@ use crate::by_order::all_run;
 use crate::by_order::ways;
 #[cfg(verus_keep_ghost)]
 use crate::family::{Family, agrees, gives, is_here};
-#[cfg(verus_keep_ghost)]
-use crate::given::given_of;
 use crate::given::{Ended, Lacks};
+#[cfg(verus_keep_ghost)]
+use crate::given::{given_by, lemma_open_both};
 use crate::grouping::{Gathered, Grouping};
 #[cfg(verus_keep_ghost)]
 use crate::grouping::{all_within, are_rows, group_of, grouping_of, groups_of, ints_of};
@@ -413,6 +413,10 @@ fn of_group(
         return Err(Ended::Lacks(Lacks::Module));
     };
     proof! { lemma_plan(module_of(*w.module), *p); }
+    proof! {
+        lemma_opens(*w, Part::Plan(plan_of(*p)), Seq::empty());
+        broadcast use lemma_open_both;
+    }
     let found = rows_ordered(w, order, ways, table, rows, at);
     proof_decl! { let ghost given = to_stood(found); }
     proof! {
@@ -567,6 +571,7 @@ fn both(table: &Vec<Line>, alone: &Vec<usize>, rows: &Vec<Stood>) -> Vec<Line> {
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
     requires
+        all_held(*w, plan(plan_of(*p))),
         p is Keep,
     ensures
         match r {
@@ -579,6 +584,10 @@ fn cut(w: &Here<'_>, p: &Plan) -> Result<Cut, Ended> {
     let Plan::Keep { n, ties, past, .. } = p else {
         return Err(Ended::Lacks(Lacks::Module));
     };
+    proof! {
+        lemma_opens(*w, Part::Plan(plan_of(*p)), Seq::empty());
+        broadcast use lemma_open_both;
+    }
     let r = Cut {
         most: limit(w.env, n)?,
         ties: word(w.env, ties)?,
@@ -586,7 +595,7 @@ fn cut(w: &Here<'_>, p: &Plan) -> Result<Cut, Ended> {
     };
     proof! {
         reveal(cuts_by);
-        assert forall|f: World| #[trigger] suits(*w, f) implies extends(f.env, given_of(*w.env)) by {}
+        assert forall|f: World| #[trigger] suits(*w, f) implies extends(f.env, given_by(*w.env)) by {}
     }
     Ok(r)
 }
@@ -606,6 +615,10 @@ fn keep_made(w: &Here<'_>, p: &Plan, rows: &Vec<Line>, at: Scope<'_>) -> Result<
         return Err(Ended::Lacks(Lacks::Module));
     };
     proof! { lemma_plan(module_of(*w.module), *p); }
+    proof! {
+        lemma_opens(*w, Part::Plan(plan_of(*p)), Seq::empty());
+        broadcast use lemma_open_both;
+    }
     let how = how_keyed(w, per)?;
     let ways = ways(w, order)?;
     let of = cut(w, p)?;
