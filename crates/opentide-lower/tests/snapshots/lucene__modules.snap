@@ -3067,9 +3067,9 @@ source.ip:"00001::1"
 process.pid:9007199254740993e0
 {"alert":null,"context":["index"],"language":"lucene","mir":"1.0","plans":{"main":{"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[0,30],"missing":false,"op":"eq","test":{"field":"process.pid"},"values":[{"const":9007199254740993}]}}},"profile":"lucene/1"}
 
-## a range at an end of 64 bits with a fraction is asked
+## a range at an end of 64 bits with a fraction cuts it
 process.pid:>=9223372036854775807.5
-{"alert":null,"context":["index"],"language":"lucene","mir":"1.0","plans":{"main":{"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[0,35],"settle":{"truth":{"args":[{"field":"process.pid"},{"const":"9223372036854775807.5"}],"box":">=","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}}},"profile":"lucene/1"}
+{"alert":null,"context":["index"],"language":"lucene","mir":"1.0","plans":{"main":{"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[0,35],"missing":false,"op":"ge","test":{"field":"process.pid"},"values":[{"const":9223372036854775807}]}}},"profile":"lucene/1"}
 
 ## a number a long field may read as another is asked of a field of unknown type
 n:9007199254740993.0

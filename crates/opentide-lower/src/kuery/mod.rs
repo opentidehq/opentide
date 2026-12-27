@@ -2616,7 +2616,7 @@ pub(crate) fn literal(text: &str, quoted: bool, ty: Ty) -> (Literal, Vec<Reading
         Ty::Time | Ty::Unknown => milliseconds(text),
         Ty::Int | Ty::Long => match cut(text) {
             Cutting::Whole(n) | Cutting::End(n) => Some(n),
-            _ => whole(text),
+            Cutting::Nearest => whole(text),
         },
         _ => None,
     };
