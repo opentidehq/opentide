@@ -456,7 +456,8 @@ fn other_end(name: &str) -> String {
         "last" => "first",
         _ => last,
     };
-    format!("{}{other}", &name[..name.len() - last.len()])
+    let prefix = name.strip_suffix(last).unwrap_or_default();
+    format!("{prefix}{other}")
 }
 
 /// A JSON value with `change` made of each object, the innermost first.
@@ -567,10 +568,11 @@ fn whole(of: &Json) -> Json {
         Json::Object(all) if all.len() == 1 && all.contains_key("$real") => {
             let bits = all["$real"].as_str().unwrap_or_default();
             let real = f64::from_bits(u64::from_str_radix(bits, 16).unwrap_or_default());
-            #[expect(clippy::cast_possible_truncation, reason = "it is whole and small")]
             let ints = -9_223_372_036_854_775_808.0..9_223_372_036_854_775_808.0;
             if real.fract() == 0.0 && ints.contains(&real) {
-                json!(real as i64)
+                #[expect(clippy::cast_possible_truncation, reason = "it is whole and fits")]
+                let shown = real as i64;
+                json!(shown)
             } else {
                 of.clone()
             }
