@@ -31,6 +31,7 @@ mod lexer;
 mod parser;
 pub mod reading;
 mod scan;
+pub mod statements;
 mod syntax;
 mod tiling;
 mod tree;
