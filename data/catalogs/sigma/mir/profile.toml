@@ -708,7 +708,7 @@ source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70d
 [[row]]
 of = "correlation type"
 names = ["value_sum"]
-code = "The same with `sum` of the field as a number. An event that two of the rules match, or a rule with two conditions matches twice, has a row for each. Sigma does not say whether it counts once, so `repeated_event` is open: `keep` leaves all rows, or one of each `$id` with its group and its value. A list is no number and adds nothing: of pySigma's backends for Splunk, Elasticsearch and Loki only Loki's converts a sum, and Loki never sees a list. None of the three converts such a sum over several rules or conditions. For an `event_count` they differ: Splunk's `multisearch` has the event twice, and Elasticsearch's `OR` once."
+code = "The same with `sum` of the field as a number. An event that two of the rules match, or a rule with two conditions matches twice, has a row for each. Sigma does not say whether it counts once, so `repeated_event` is open: `keep` leaves all rows, or one of each `$id` with its group and its value. A list is no number and adds nothing: of pySigma's backends for Splunk, Elasticsearch and Loki only Loki's converts a sum, and Loki never sees a list. None of the three converts such a sum over several rules or conditions. For an `event_count` they differ: Splunk's `multisearch` has the event twice, and Elasticsearch's `OR` once. Over a rule that is a correlation itself it is a box, as an `event_count` is: nobody says how many rows one is."
 status = "documented"
 source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-correlation-rules-specification.md#value-sum-value_sum"
 

@@ -9414,5 +9414,50 @@
    }
   },
   "ids": []
+ },
+ {
+  "name": "a sum over what another correlation counts is a box",
+  "query": "title: c\ncorrelation:\n  type: value_sum\n  rules:\n    - many\n  group-by:\n    - u\n  timespan: 10m\n  condition:\n    field: n\n    gte: 1\n---\ntitle: many\nname: many\ncorrelation:\n  type: event_count\n  rules:\n    - r\n  group-by:\n    - u\n  timespan: 1m\n  condition:\n    gte: 2\n---\ntitle: r\nname: r\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: a\n  condition: s\n",
+  "covers": [
+   "correlation type::value_sum"
+  ],
+  "says": "hand",
+  "source": "The specification does not say how many rows a correlation is, so not what the values of its rows add up to: the box answers for the whole correlation.",
+  "events": [
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:00Z",
+    "fields": {
+     "f": "a",
+     "u": "x",
+     "n": 5
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:30Z",
+    "fields": {
+     "f": "a",
+     "u": "x",
+     "n": 7
+    }
+   }
+  ],
+  "environment": {
+   "boxes": {
+    "value_sum": {
+     "else": [
+      {
+       "u": "box"
+      }
+     ]
+    }
+   }
+  },
+  "rows": [
+   {
+    "u": "box"
+   }
+  ]
  }
 ]

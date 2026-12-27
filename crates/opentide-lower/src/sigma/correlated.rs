@@ -702,12 +702,9 @@ pub open spec fn adds_up(kind: Text) -> bool {
 
 /// Whether an event gives a value once, however often the rules of the correlation match it. "Sigma
 /// does not say whether an event that two rules match, or two conditions of one rule, gives its
-/// value once for each group and value, or each time" (`repeated_event`). What another correlation
-/// found is no event, and always gives its own. Where one of the rules is a correlation this is not
-/// asked, so there an event that two plain rules match gives its value for each.
-pub open spec fn once(e: Env, rules: Rules, of: Correlation) -> bool {
+/// value once for each group and value, or each time" (`repeated_event`).
+pub open spec fn once(e: Env, of: Correlation) -> bool {
     &&& of.kind matches Some(kind) && adds_up(kind.text@)
-    &&& forall|n: int| 0 <= n < of.rules@.len() ==> #[trigger] inner(rules, of, n) is None
     &&& choice(e, "repeated_event"@, 2) == 1
 }
 
@@ -928,8 +925,8 @@ pub open spec fn is_compared(condition: Threshold) -> bool {
 
 /// Whether a correlation has a meaning. What nobody says anything of is a question to the product:
 /// a type that Sigma does not have, no rules, no `timespan`, a field without a name or that what
-/// another correlation finds does not have, how many events a correlation is (`event_count` of
-/// one), a `temporal_ordered` whose condition does not hold where all rules match, holds where one
+/// another correlation finds does not have, how many rows a correlation is (`event_count` of one,
+/// and the sum, average, median or percentile of its rows' values), a `temporal_ordered` whose condition does not hold where all rules match, holds where one
 /// does, or is there while `rules` names a rule twice, and a condition without what its type needs.
 pub open spec fn has_meaning(rules: Rules, of: Correlation) -> bool {
     &&& of.unread is None
@@ -954,6 +951,8 @@ pub open spec fn has_meaning(rules: Rules, of: Correlation) -> bool {
                 &&& fields == 1
                 &&& kind == "value_sum"@ || kind == "value_avg"@ || kind == "value_median"@ || (kind
                     == "value_percentile"@ && percent(of) is Some)
+                &&& forall|rule: int|
+                    0 <= rule < of.rules@.len() ==> #[trigger] inner(rules, of, rule) is None
             }
         }
     }
