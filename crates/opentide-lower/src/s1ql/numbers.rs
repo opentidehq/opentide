@@ -1183,6 +1183,7 @@ proof fn lemma_times_zero(v: Value)
         assert(number(v) == opentide_semantics::text::read_number(s));
     }
     // Said of each kind of value: of all at once the solver does not find it.
+
     match operand(v) {
         Some(a) => {
             let (n, d) = opentide_semantics::number::fraction(a);
@@ -1190,13 +1191,17 @@ proof fn lemma_times_zero(v: Value)
             match a {
                 Value::Int(x) => {
                     assert(x * 0 == 0);
-                    assert((key(arithmetic(Operation::Multiply, v, zero)) == key(zero)) == (number(v) is Some));
+                    assert((key(arithmetic(Operation::Multiply, v, zero)) == key(zero)) == (number(
+                        v,
+                    ) is Some));
                 },
                 Value::Real(bits) => {
                     assert(d == t);
                     assert(d * 1 == d);
                     lemma_nought_real(d);
-                    assert((key(arithmetic(Operation::Multiply, v, zero)) == key(zero)) == (number(v) is Some));
+                    assert((key(arithmetic(Operation::Multiply, v, zero)) == key(zero)) == (number(
+                        v,
+                    ) is Some));
                 },
                 Value::Duration(x) => {
                     assert(opentide_semantics::number::rounded(
@@ -1206,15 +1211,21 @@ proof fn lemma_times_zero(v: Value)
                     ) == 0) by {
                         assert(x * 0 == 0);
                     }
-                    assert((key(arithmetic(Operation::Multiply, v, zero)) == key(zero)) == (number(v) is Some));
+                    assert((key(arithmetic(Operation::Multiply, v, zero)) == key(zero)) == (number(
+                        v,
+                    ) is Some));
                 },
                 _ => {
-                    assert((key(arithmetic(Operation::Multiply, v, zero)) == key(zero)) == (number(v) is Some));
+                    assert((key(arithmetic(Operation::Multiply, v, zero)) == key(zero)) == (number(
+                        v,
+                    ) is Some));
                 },
             }
         },
         None => {
-            assert((key(arithmetic(Operation::Multiply, v, zero)) == key(zero)) == (number(v) is Some));
+            assert((key(arithmetic(Operation::Multiply, v, zero)) == key(zero)) == (number(
+                v,
+            ) is Some));
         },
     }
 }
@@ -2033,7 +2044,6 @@ proof fn lemma_math_sum(q: Asked, ka: Side, u: Value, op: Math, kb: Side, v: Val
 }
 
 } // verus!
-
 #[verus_verify]
 impl Lower<'_, '_> {
     /// A text, which is that in every world.

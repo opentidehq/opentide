@@ -622,7 +622,11 @@ spec fn real_given(f: means::Function, args: Seq<Means>) -> Means {
     match f {
         means::Function::Pow => number::power(args[0], args[1]),
         means::Function::Sqrt => number::real_call(RealFunction::Sqrt, args[0], args[0]),
-        means::Function::Log { base: None } => number::real_call(RealFunction::Ln, args[0], args[0]),
+        means::Function::Log { base: None } => number::real_call(
+            RealFunction::Ln,
+            args[0],
+            args[0],
+        ),
         means::Function::Log { base: Some(base) } => number::real_call(
             RealFunction::Log,
             args[0],
@@ -656,7 +660,6 @@ broadcast proof fn lemma_real_given(
 }
 
 } // verus!
-
 /// Roots, logarithms, powers and angles.
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
