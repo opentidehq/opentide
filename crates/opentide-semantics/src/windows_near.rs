@@ -4,7 +4,7 @@ use vstd::prelude::*;
 
 use crate::aggregate::AggregateOf;
 #[cfg(verus_keep_ghost)]
-use crate::aggregate::aggregate;
+use crate::aggregate::{aggregate, own_scope};
 #[cfg(verus_keep_ghost)]
 use crate::backed::lemma_parts;
 use crate::demand::Columns;
@@ -178,6 +178,7 @@ proof fn windowed_near(
     b: Table,
     part: Seq<Placed>,
     i: int,
+    turn: Site,
     at: Scope,
 )
     requires
@@ -187,7 +188,7 @@ proof fn windowed_near(
         all(part, stand_below(a.len())),
         0 <= i < part.len(),
     ensures
-        windowed(e, agg, frame, order, a, part, i, at) == windowed(
+        windowed(e, agg, frame, order, a, part, i, turn, at) == windowed(
             e,
             agg,
             frame,
@@ -195,6 +196,7 @@ proof fn windowed_near(
             b,
             part,
             i,
+            turn,
             at,
         ),
 {
@@ -203,14 +205,15 @@ proof fn windowed_near(
     hide(aggregate);
     framed_near(own, frame, a, b, part, i, at.part(0));
     if let Ok(rows) = framed(frame, a, part, i, at.part(0)) {
-        aggregate_near(e, agg, own, a, b, rows, at.part(1));
+        aggregate_near(e, agg, own, a, b, rows, turn, at.part(1));
     }
     if let Some(of) = agg.of {
+        let here = own_scope(agg.agg, at.part(1));
         assert forall|j: int| 0 <= j < part.len() implies of(
-            at.on(part[j].row as nat, a[(#[trigger] part[j]).row].row),
-        ) == of(at.on(part[j].row as nat, b[part[j].row].row)) by {
+            here.on(part[j].row as nat, a[(#[trigger] part[j]).row].row),
+        ) == of(here.on(part[j].row as nat, b[part[j].row].row)) by {
             lemma_one(part, stand_below(a.len()), j);
-            read_row(of, own, a, b, part[j].row, at);
+            read_row(of, own, a, b, part[j].row, here);
         }
     }
 }
@@ -229,7 +232,7 @@ spec fn window_row(
     match each(
         aggs.len(),
         |a: int|
-            windowed(e, aggs[a], frame, order, table, part, i, at.part(3).part(part[i].row as nat)),
+            windowed(e, aggs[a], frame, order, table, part, i, at.part(1).site, at.part(3).part(part[i].row as nat)),
     ) {
         Err(stop) => Err(stop),
         Ok(values) => {
@@ -375,11 +378,12 @@ proof fn window_row_near(
     hide(frame_heeds);
     let some = columns.but(agg_names(aggs));
     fewer_near(a, b, some.and(own), own);
+    let turn = at.part(1).site;
     let here = at.part(3).part(part[i].row as nat);
-    let f = |k: int| windowed(e, aggs[k], frame, order, a, part, i, here);
-    let g = |k: int| windowed(e, aggs[k], frame, order, b, part, i, here);
+    let f = |k: int| windowed(e, aggs[k], frame, order, a, part, i, turn, here);
+    let g = |k: int| windowed(e, aggs[k], frame, order, b, part, i, turn, here);
     assert forall|k: int| 0 <= k < aggs.len() implies #[trigger] f(k) == g(k) by {
-        windowed_near(e, own, aggs[k], frame, order, a, b, part, i, here);
+        windowed_near(e, own, aggs[k], frame, order, a, b, part, i, turn, here);
     }
     each_same(aggs.len(), f, g);
     lemma_one(part, stand_below(a.len()), i);

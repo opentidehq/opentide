@@ -345,6 +345,7 @@ pub proof fn aggregate_near(
     s: Table,
     t: Table,
     rows: Seq<int>,
+    turn: Site,
     at: Scope,
 )
     requires
@@ -352,41 +353,36 @@ pub proof fn aggregate_near(
         tables_near(s, t, columns),
         all(rows, below(s.len())),
     ensures
-        aggregate(e, a, s, rows, at) == aggregate(e, a, t, rows, at),
+        aggregate(e, a, s, rows, turn, at) == aggregate(e, a, t, rows, turn, at),
 {
     hide(near);
     hide(items_of);
     hide(passing);
-    hide(in_picked_order);
+    let own = own_scope(a.agg, at);
     assert forall|k: int| 0 <= k < rows.len() implies 0 <= #[trigger] rows[k] < s.len() by {
         lemma_one(rows, below(s.len()), k);
     }
     if let Some(says) = a.condition {
-        passing_near(says, columns, s, t, rows, at.part(1));
-        crate::nodes_near::passing_below(says, s, rows, at.part(1));
+        passing_near(says, columns, s, t, rows, own.part(1));
+        crate::nodes_near::passing_below(says, s, rows, own.part(1));
     }
-    assert forall|some: Seq<int>|
-        items_of(a, s, #[trigger] in_picked_order(e, s, some, at), at) == items_of(
-            a,
-            t,
-            in_picked_order(e, t, some, at),
-            at,
-        ) by {
-        in_picked_near(e, s, t, some, at);
-        items_near(a, columns, s, t, in_picked_order(e, s, some, at), at);
-    }
+    let order = picked(e, turn, s.len());
     assert forall|some: Seq<int>| all(some, below(s.len())) implies #[trigger] items_of(
         a,
         s,
         some,
-        at,
-    ) == items_of(a, t, some, at) by {
+        own,
+    ) == items_of(a, t, some, own) by {
         assert forall|k: int| 0 <= k < some.len() implies 0 <= #[trigger] some[k] < s.len() by {
             lemma_one(some, below(s.len()), k);
         }
-        items_near(a, columns, s, t, some, at);
+        items_near(a, columns, s, t, some, own);
     }
-    assert(exact(e, a, s, rows, at) == exact(e, a, t, rows, at));
+    assert forall|some: Seq<int>| all(#[trigger] as_ordered(order, some), below(s.len())) by {
+        reveal(all);
+        lemma_as_ordered(order, some, s.len() as int);
+    }
+    assert(exact(e, a, s, rows, turn, own) == exact(e, a, t, rows, turn, own));
 }
 
 } // verus!
