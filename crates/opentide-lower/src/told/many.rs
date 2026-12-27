@@ -209,6 +209,33 @@ pub proof fn lemma_field_box_gives(w: World, call: means::Opaque, at: Scope, v: 
     lemma_box_gives(w, call, at, args);
 }
 
+/// The same of a box that reads the event and any number of terms.
+pub proof fn lemma_form_box_gives(w: World, call: means::Opaque, at: Scope, args: Seq<Value>)
+    requires
+        admits(w.module, w.env),
+        call.reads is Args,
+        call.repeats is Always,
+        call.on_failure == Some(OnFailure::Missing),
+        call.holds is None,
+        call.args.len() == args.len(),
+        args.len() > 0,
+        call.args[0] is Row,
+        args[0] == Value::Map(visible(at.row)),
+        forall|i: int|
+            1 <= i < args.len() ==> ((#[trigger] call.args[i]) matches means::Argument::Term(_, x)
+                && gives(w, x, at, args[i])),
+    ensures
+        gives(w, means::Term::Opaque(call), at, answer(w.env, call.name, args)),
+{
+    assert forall|i: int| 0 <= i < args.len() implies argument_gives(
+        w,
+        #[trigger] call.args[i],
+        at,
+        args[i],
+    ) by {}
+    lemma_box_gives(w, call, at, args);
+}
+
 // ---- Calls
 /// Whether a value is a call: of a name, on these arguments, and on each element
 /// of the first where `lists`.

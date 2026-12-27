@@ -90,6 +90,16 @@ impl Reads {
     }
 }
 
+#[verus_verify]
+impl Lowerer<'_> {
+    /// Notes that all columns of a row are read.
+    // unproved(library): it writes down in a `RefCell` what was read, and claims nothing
+    #[verus_verify(external_body)]
+    pub(super) fn all_read(&self, cols: &Columns) {
+        self.everything(cols);
+    }
+}
+
 impl Lowerer<'_> {
     /// The columns of the file that a stage adds, as far as the query reads
     /// them; `None` where they cannot be told.

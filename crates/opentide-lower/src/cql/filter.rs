@@ -5,7 +5,7 @@
 use opentide_core::ByteSpan;
 use opentide_cql::reading::{self, Asks, Compared, Operand, Sign};
 
-use crate::form::{Argument, Boxed, Choice, Constant, From, Op, Predicate, Term, Why};
+use crate::form::{Choice, Constant, From, Op, Predicate, Term, Why};
 use crate::words::{As, Case, Dialect, Span, Truth, Wildcards};
 
 use super::text::{self, Pattern};
@@ -155,19 +155,11 @@ impl Lowerer<'_> {
         self.node(flow, at, |plan| plan.map(set));
     }
 
-    /// A predicate of which only the text is known.
-    pub(super) fn boxed_test(&self, at: ByteSpan, name: &str, why: Why) -> Predicate {
-        let text = self.query.get(at.start..at.end).unwrap_or_default();
-        let of = Boxed::new(name, why, vec![Argument::Of(Term::text(text))]);
-        let term = self.at(Term::boxed(of), at);
-        self.at(Predicate::truth(term), at)
-    }
-
     /// A filter as a predicate.
     pub(super) fn condition(&mut self, filter: &reading::Filter, cols: &Columns) -> Cond {
         let at = filter.at;
         if self.depth >= DEPTH {
-            return Cond::of(self.boxed_test(at, "filter", Why::Unsupported));
+            return Cond::of(self.boxed_test(at, "filter", Why::Unsupported, cols));
         }
         self.depth += 1;
         let cond = match &filter.is {
@@ -209,7 +201,9 @@ impl Lowerer<'_> {
             } else {
                 Truth::False
             })),
-            Asks::Deep | Asks::Broken => Cond::of(self.boxed_test(at, "filter", Why::Unsupported)),
+            Asks::Deep | Asks::Broken => {
+                Cond::of(self.boxed_test(at, "filter", Why::Unsupported, cols))
+            }
         };
         self.depth -= 1;
         Cond {
@@ -221,7 +215,7 @@ impl Lowerer<'_> {
     /// Whether ignoring case folds A to Z or all of Unicode.
     pub(super) fn case(&self, insensitive: bool, unknown: &str) -> Choice<Case> {
         if insensitive {
-            Choice::open(&self.profile.unknown(unknown), Case::Ascii, Case::Simple)
+            Choice::open(&self.unknown(unknown), Case::Ascii, Case::Simple)
         } else {
             Case::Exact.into()
         }
@@ -275,7 +269,7 @@ impl Lowerer<'_> {
 
     fn field_filter(&mut self, filter: &Compared, cols: &Columns, at: ByteSpan) -> Cond {
         let Some(name) = &filter.field else {
-            return Cond::of(self.boxed_test(at, "filter", Why::Dynamic));
+            return Cond::of(self.boxed_test(at, "filter", Why::Dynamic, cols));
         };
         let name_at = filter.field_at;
         let value_at = filter.value_at;
@@ -285,7 +279,7 @@ impl Lowerer<'_> {
             Operand::Regex(of) => {
                 let regex = literal_regexp(of);
                 let (Some(re), Sign::Eq | Sign::Ne) = (regex, sign) else {
-                    return Cond::of(self.boxed_test(at, "regex", Why::Unsupported));
+                    return Cond::of(self.boxed_test(at, "regex", Why::Unsupported, cols));
                 };
                 let read = self.read(name, cols, name_at).0;
                 let missing = if negated { Truth::True } else { Truth::False };
@@ -413,7 +407,7 @@ impl Lowerer<'_> {
         match (as_number, numeric) {
             (true, true) => test.converted(As::Number),
             (true, false) => test.converted(Choice::open(
-                &self.profile.unknown("number_equality"),
+                &self.unknown("number_equality"),
                 As::Str,
                 As::Number,
             )),
@@ -449,7 +443,7 @@ impl Lowerer<'_> {
                     Some(default) if default != "*" => {
                         let stated = self.compare(name, sign, default, cols, (at, at, at));
                         let stated = self.at(stated.from(From::Default), at);
-                        Predicate::open(&self.profile.unknown("parameter_default"), stated, any)
+                        self.either_test("parameter_default", stated, any, cols, at)
                     }
                     _ => any,
                 }
@@ -462,7 +456,7 @@ impl Lowerer<'_> {
                     _ => Op::Ge,
                 };
                 let read = self.read(name, cols, at).0;
-                let value = self.at(Term::any(&self.profile.unknown("parameter_value")), at);
+                let value = self.at(Term::any(&self.unknown("parameter_value")), at);
                 Predicate::test(read, op, vec![value], Truth::False)
                     .converted(As::Number)
                     .written(sign.as_str())
@@ -513,12 +507,12 @@ impl Lowerer<'_> {
         }
         // After a stage that makes other rows there is no event to search.
         let Some(row) = self.event(cols, at) else {
-            return Cond::of(self.boxed_test(at, "free text", Why::Unsupported));
+            return Cond::of(self.boxed_test(at, "free text", Why::Unsupported, cols));
         };
         match value {
             Operand::Regex(of) => {
                 let Some(re) = literal_regexp(of) else {
-                    return Cond::of(self.boxed_test(at, "regex", Why::Unsupported));
+                    return Cond::of(self.boxed_test(at, "regex", Why::Unsupported, cols));
                 };
                 let test = self.regex_test(row, &re, Truth::False);
                 let extracts = self.free_captures(&re, at);
@@ -530,7 +524,7 @@ impl Lowerer<'_> {
                     Some(default) if default != "*" => {
                         let stated = self.contains_row(row, default, at);
                         let stated = self.at(stated.from(From::Default), at);
-                        Predicate::open(&self.profile.unknown("parameter_default"), stated, any)
+                        self.either_test("parameter_default", stated, any, cols, at)
                     }
                     _ => any,
                 })
@@ -548,7 +542,7 @@ impl Lowerer<'_> {
             .map(|(name, captured)| {
                 let test = self.regex_test(self.at(raw(), at), re, Truth::False);
                 let test = self.at(test, at);
-                let elsewhere = self.at(Term::any(&self.profile.unknown("free_text_capture")), at);
+                let elsewhere = self.at(Term::any(&self.unknown("free_text_capture")), at);
                 let term = Term::choose(vec![(test, captured)], Some(elsewhere));
                 (name, self.at(term, at))
             })

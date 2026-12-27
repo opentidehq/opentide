@@ -314,6 +314,31 @@ fn what_would_be_ignored_is_a_box() {
     }
 }
 
+/// A filter or a value that no page gives a meaning is a box of the event and of its
+/// own text, so it has one answer for an event and no value where it fails.
+#[test]
+fn a_form_is_a_box_of_the_event_and_its_text() {
+    fn boxed<'a>(of: &'a Value, name: &str) -> Option<&'a Value> {
+        match of {
+            Value::Object(_) if of["box"] == name => Some(of),
+            Value::Object(members) => members.values().find_map(|v| boxed(v, name)),
+            Value::Array(all) => all.iter().find_map(|v| boxed(v, name)),
+            _ => None,
+        }
+    }
+    for (query, name, text) in [
+        (r"a=/(?<n>x)\k<n>/", "regex", r"a=/(?<n>x)\k<n>/"),
+        ("b := [1]", "expression", "[1]"),
+    ] {
+        let made: Value = serde_json::from_str(&module(query)).unwrap_or_default();
+        let found = boxed(&made, name).cloned().unwrap_or_default();
+        assert_eq!(found["reads"], "args", "{found}");
+        assert_eq!(found["same_answer"], "always", "{found}");
+        assert_eq!(found["on_failure"], "missing", "{found}");
+        assert_eq!(found["args"][1]["const"], text, "{found}");
+    }
+}
+
 /// The module of a query as text, which is lowered without giving up.
 #[expect(
     clippy::unwrap_used,
