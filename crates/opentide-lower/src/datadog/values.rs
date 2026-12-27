@@ -755,8 +755,10 @@ pub open spec fn matched_text(
     at: ByteSpan,
 ) -> bool {
     match field {
-        None => meaning::some_search(q, Searched::All, values, phrases) && (other(q, "full_text_tags"@) ==> (
-        meaning::some_search(q, Searched::Message, values, phrases) || meaning::unsaid_in(
+        None => meaning::some_search(q, Searched::All, values, phrases) && (other(
+            q,
+            "full_text_tags"@,
+        ) ==> (meaning::some_search(q, Searched::Message, values, phrases) || meaning::unsaid_in(
             q,
             None,
             "*:"@,
