@@ -608,6 +608,7 @@ proof fn lemma_grouped(
         ),
         keys.len() == 0 ==> is_grouped(e, rules, of, hit),
 {
+    hide(are_once);
     let group = super::super::super::correlated::group_of(e, rules, of, hit);
     let values = key_of(keys, row);
     lemma_indexes(of, keys);
