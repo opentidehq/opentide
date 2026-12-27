@@ -5,13 +5,23 @@
 //! level, in the words of `opentide-semantics`, and the theorems at the end that the
 //! one gives the other: whatever the module sets, the replay goes by the same.
 //!
-//! The view does not have, and so these say nothing of: a window that is cut to a
-//! multiple (`snap`), one that is open at its start (it is read from its start to
-//! before its end, which gives each row to one run as well), a window read again (`reruns`), hours in which a rule may
-//! alert (`active`), for how long an alert is not raised again (`dedup`'s `for`), the
-//! columns an open alert is open for, `consumes`, what a suppression does without a
-//! key or to a notification alone, and every guardrail but the first. A platform's
-//! file changes the view, or says so, where its rules have one.
+//! What is open in a module has no value there. `shows_runs` and `shows_alerts` say
+//! what the view has for it: what the vendor shows, and else 0 or nothing.
+//!
+//! Not said of a module, and so not claimed:
+//! - `begins`, `ends` and the start of a recurrence are what `jiff` reads in the
+//!   rule's texts. A run at the very instant of `ends` is not replayed, and with a
+//!   calendar or a stream neither is.
+//! - Only a window with both ends (`[]`) of a rule with a period is read with its
+//!   end. Any other is read from its start to before its end.
+//! - A calendar does not say which of the two cron grammars its text is in.
+//! - The view has no place for `snap`, `reruns`, `active`, the `lookback` of a
+//!   stream, the `for` of a deduplication, the columns an open alert is open for,
+//!   `consumes`, what a suppression does with a key that is missing, and every
+//!   guardrail but the first.
+//!
+//! A platform's file changes the view afterwards where its rules need it, and says so
+//! there. These say nothing of that.
 
 #[cfg(verus_keep_ghost)]
 use opentide_lower::alert::meaning::{are_columns, at_most, is_alert, is_schedule, is_time, shown};
@@ -149,17 +159,24 @@ pub open spec fn compares(op: TriggerOp, r: Comparator) -> bool {
     }
 }
 
+/// What happens to the alerts past the most. Where one more stands for them, it is
+/// the last.
+pub open spec fn is_past(past: PastCap, r: Past) -> bool {
+    match past {
+        PastCap::Drop => r is Drop,
+        PastCap::Fold => r is Fold,
+        PastCap::Rest | PastCap::All => r is Summary,
+    }
+}
+
 /// The most alerts of a run. One that stands for the rest is not counted in a
 /// module's `n`, and is in the model's.
 pub open spec fn is_most(n: int, past: PastCap, r: Cap) -> bool {
-    match past {
-        PastCap::Drop => r.n == n && r.past is Drop,
-        PastCap::Fold => r.n == n && r.past is Fold,
-        PastCap::Rest | PastCap::All => r.past is Summary && r.n == if n < u32::MAX {
-            n + 1
-        } else {
-            n
-        },
+    &&& is_past(past, r.past)
+    &&& r.n == if (past is Rest || past is All) && n < u32::MAX {
+        n + 1
+    } else {
+        n
     }
 }
 
@@ -210,12 +227,16 @@ pub open spec fn shows_dedup(of: Option<Same>, r: Dedup) -> bool {
     }
 }
 
-/// How long no other alert follows, and for which, if a number is there.
+/// How long no other alert follows, and for which, if a number is there. One that
+/// holds back notifications alone holds back no alert.
 pub open spec fn shows_suppression(of: Option<Quiet>, r: Option<Suppression>) -> bool {
     match (of, r) {
-        (Some(it), Some(got)) => shown(it.lasts) == Some(got.duration) && texts(got.group_by@)
-            == texts(it.by@),
-        (Some(it), None) => shown(it.lasts) is None,
+        (Some(it), Some(got)) => {
+            &&& it.stops is Alert
+            &&& shown(it.lasts) == Some(got.duration)
+            &&& texts(got.group_by@) == texts(it.by@)
+        },
+        (Some(it), None) => it.stops is Notification || shown(it.lasts) is None,
         (None, r) => r is None,
     }
 }
@@ -317,8 +338,10 @@ pub open spec fn replays_alerts(m: means::Alert, r: AlertModel) -> bool {
     &&& match (m.cap, r.cap) {
         (None, None) => true,
         (Some(cap), None) => cap.n is Open,
-        (Some(cap), Some(it)) => cap.past matches means::Choice::Set(past) && (
-        cap.n matches means::Choice::Set(n) ==> is_most(n as int, past, it)),
+        (Some(cap), Some(it)) => cap.past matches means::Choice::Set(past) && {
+            &&& is_past(past, it.past)
+            &&& cap.n matches means::Choice::Set(n) ==> is_most(n as int, past, it)
+        },
         _ => false,
     }
     &&& match m.dedup {
@@ -336,11 +359,12 @@ pub open spec fn replays_alerts(m: means::Alert, r: AlertModel) -> bool {
     }
     &&& match (m.suppression, r.suppression) {
         (None, None) => true,
-        (Some(it), None) => it.0 is Open,
-        (Some(it), Some(got)) => as_set(it.0, got.duration) && columns_of(
-            it.1.terms,
-            got.group_by@,
-        ),
+        (Some(it), None) => it.2 || it.0 is Open,
+        (Some(it), Some(got)) => {
+            &&& !it.2
+            &&& as_set(it.0, got.duration)
+            &&& columns_of(it.1.terms, got.group_by@)
+        },
         _ => false,
     }
     &&& match r.guardrail {

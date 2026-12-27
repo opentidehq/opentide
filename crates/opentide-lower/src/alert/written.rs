@@ -310,8 +310,7 @@ open spec fn formal(self) -> formal::Json {
 }
 
 } // verus!
-    /// The longest a module can write where it is more: no two times of a trace
-    /// are further apart.
+    /// The longest a module can hold, where it is more.
     #[verus_spec]
     fn json(self) -> Json {
         let all = self.as_nanos();

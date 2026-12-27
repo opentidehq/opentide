@@ -2260,7 +2260,6 @@ fn note_tenant(named: &mut StringHashMap<Vec<usize>>, tenant: &String, h: usize)
     reason = "the proof's invariants and steps are most of its lines"
 )]
 // The routing proofs beside it (#2937) give the solver more to read.
-#[verus_verify(rlimit(30))]
 #[verus_spec(r =>
     ensures
         limit == 0 ==> r@.len() == 0,
@@ -2585,8 +2584,6 @@ pub fn walk_folders_logged<F: Folders>(
         assert(listings =~= listings_of(folders, listed));
         assert(*log =~= *old(log) + listed);
     }
-    // Near its limit: a solver of its own keeps the rest of the crate out of it.
-    #[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             0 <= k <= entries@.len(),

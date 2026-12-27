@@ -14,7 +14,7 @@ use std::time::Duration;
 use jiff::Timestamp;
 use jiff::civil::DateTime;
 use opentide_lower::alert::{
-    Alert, Calendar, Dedup as Same, Grammar, Schedule as Timing, Setting, Unit as Of, When,
+    Alert, Calendar, Dedup as Same, Grammar, Schedule as Timing, Setting, Stops, Unit as Of, When,
 };
 use opentide_lower::words::{Edges, PastCap, TriggerOp};
 use vstd::prelude::*;
@@ -291,7 +291,8 @@ fn cap(of: &Alert) -> Option<Cap> {
     })
 }
 
-/// How long no other alert follows, and for which.
+/// How long no other alert follows, and for which. One that holds back
+/// notifications alone holds back no alert.
 #[verus_spec(r =>
     ensures
         shows_suppression(of.suppression, r),
@@ -300,6 +301,9 @@ fn suppression(of: &Alert) -> Option<Suppression> {
     let Some(of) = &of.suppression else {
         return None;
     };
+    if matches!(of.stops, Stops::Notification) {
+        return None;
+    }
     Some(Suppression {
         duration: *of.lasts.value()?,
         group_by: names(&of.by),
@@ -358,6 +362,8 @@ pub fn operator(of: Comparator) -> TriggerOp {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use opentide_lower::alert::Suppression as Quiet;
+    use opentide_lower::words::MissingKey;
 
     #[test]
     fn an_instant_and_a_clock_are_read_as_written() {
@@ -370,5 +376,21 @@ mod tests {
             Some(jiff::civil::date(2027, 3, 28).at(2, 30, 0, 0))
         );
         assert_eq!(read_clock("noon"), None);
+    }
+
+    #[test]
+    fn a_suppression_of_notifications_holds_back_no_alert() {
+        let hour = || Setting::rule(Duration::from_secs(3_600));
+        let mut alert = Alert::new(Timing::new(When::Every(hour()), None), Of::Run);
+        for (stops, held) in [(Stops::Alert, true), (Stops::Notification, false)] {
+            alert.suppression = Some(Quiet {
+                lasts: hour(),
+                by: Vec::new(),
+                missing_key: Ok(MissingKey::Alone),
+                stops,
+            });
+            let model = Level::new(alert.clone(), Clock::Event).model();
+            assert_eq!(model.suppression.is_some(), held);
+        }
     }
 }

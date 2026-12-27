@@ -33,8 +33,9 @@ use crate::form::Unknown;
 
 verus! {
 
-/// The longest time and the largest count that a module writes. What is more is
-/// this: "no two times of a trace are further apart", and no run has more rows.
+/// The longest time and the largest count that a module is given. A module can hold
+/// no more: the specification refuses one that does. What a rule says beyond it is
+/// taken as this, 292 years or as many rows, which is opentide's choice.
 pub open spec fn most() -> int {
     i64::MAX as int
 }
