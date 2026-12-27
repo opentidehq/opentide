@@ -53,6 +53,8 @@ SHARED = random.Random()
 FIRST_SHUFFLES = 6
 SHUFFLES = 80
 CONFIRM_SHUFFLES = 3000
+# A case with one result after the first runs rarely has another.
+ONE_RESULT_SHUFFLES = 200
 # A case with more results than this leaves the engine's picks more orders than shuffles find:
 # 6! orders are 720.
 WIDE = 750
@@ -340,7 +342,8 @@ def confirm(mir: Any, path: str) -> None:
             case = json.loads(line)
             wanted = normal(case["result"])
             seen = set()
-            for pick in range(1, CONFIRM_SHUFFLES + 1):
+            several = len(case["outcomes"]) > 1
+            for pick in range(1, (CONFIRM_SHUFFLES if several else ONE_RESULT_SHUFFLES) + 1):
                 result = run(mir, case, pick)[0]
                 if result == wanted:
                     print("found", case["name"])  # noqa: T201
