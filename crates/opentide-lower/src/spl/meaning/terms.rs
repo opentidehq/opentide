@@ -250,6 +250,41 @@ pub open spec fn one_is(x: Value, t: Text, in_quotes: bool) -> bool {
     }
 }
 
+// ---- A `*` inside a text
+/// Whether a pattern has more than `*`s.
+pub open spec fn more_than_stars(t: Text) -> bool {
+    exists|i: int| 0 <= i < t.len() && #[trigger] t[i] != '*'
+}
+
+/// Whether a whole text fits a pattern where no `*` inside the pattern runs over a
+/// breaker. A `*` at its start or end runs over anything. `after` says that a character
+/// other than `*` is behind.
+pub open spec fn lined_up(s: Text, t: Text, after: bool) -> bool
+    decreases s.len() + t.len(),
+{
+    if t.len() == 0 {
+        s.len() == 0
+    } else if t[0] == '*' {
+        lined_up(s, t.skip(1), after) || (s.len() > 0 && !(after && more_than_stars(t) && (
+        major_mark(s[0]) || minor_mark(s[0]))) && lined_up(s.skip(1), t, after))
+    } else {
+        s.len() > 0 && s[0] == t[0] && lined_up(s.skip(1), t.skip(1), true)
+    }
+}
+
+/// Whether a value fits the value of the search only where a `*` inside it runs over
+/// punctuation. The page "Wildcards" says that such a search "might cause inconsistent
+/// results. This is especially true if the string contains punctuation", and that
+/// `productID=S*G01` finds no `SC-MG-G01`, since no segment of it starts with S and
+/// ends with G01. What it finds hangs on how the event was indexed, so it is Splunk's
+/// to say.
+pub open spec fn across(x: Value, t: Text, in_quotes: bool) -> bool {
+    &&& t.contains('*')
+    &&& one_is(x, t, in_quotes)
+    // not measured: `S*G01` on `SC-MG-G01`.
+    &&& text_of(x) matches Some(s) && !lined_up(fold(Case::Ascii, s), fold(Case::Ascii, t), false)
+}
+
 /// `field=value`. `field=*` is true of any value, also an empty text: "`""` is a
 /// value: `u=*` keeps it" (profile, "missing").
 pub open spec fn equals(on: On, name: Text, t: Text, in_quotes: bool) -> bool {
@@ -257,7 +292,19 @@ pub open spec fn equals(on: On, name: Text, t: Text, in_quotes: bool) -> bool {
     if t == seq!['*'] {
         there(v)
     } else {
-        some_value(v, |x: Value| one_is(x, t, in_quotes))
+        some_value(
+            v,
+            |x: Value|
+                if across(x, t, in_quotes) {
+                    says_so(
+                        on.env,
+                        "search"@,
+                        seq![whole_row(on), Value::Str(name), Value::Str(t), x],
+                    )
+                } else {
+                    one_is(x, t, in_quotes)
+                },
+        )
     }
 }
 
@@ -548,23 +595,37 @@ pub open spec fn stands_from(s: Text, at: int, pattern: Text, term: bool) -> boo
     }
 }
 
-/// Whether a pattern is one of the pieces that the minor breakers cut a word into,
-/// from a place on: no breaker of either kind is in it.
-pub open spec fn piece_from(s: Text, at: int, pattern: Text) -> bool
+/// Whether a pattern stands from a place on with the pieces between its breakers kept
+/// whole: a `*` does not run over a minor breaker. With `piece`, the pattern is one
+/// such piece: no breaker is in it, and no `*` of it runs over one. Without, a `*` at
+/// the start or the end runs as in [`stands_from`].
+pub open spec fn held_from(s: Text, at: int, pattern: Text, after: bool, piece: bool) -> bool
     decreases pattern.len(), s.len() - at,
 {
     if at < 0 || at > s.len() {
         false
     } else if pattern.len() == 0 {
         may_end(s, at, false)
+    } else if pattern[0] == '*' {
+        let held = piece || (after && more_than_stars(pattern));
+        held_from(s, at, pattern.skip(1), after, piece) || (at < s.len() && !is_major(s, at) && !(
+        held && minor_mark(s[at])) && held_from(s, at + 1, pattern, after, piece))
     } else {
-        let free = at < s.len() && !is_major(s, at) && !minor_mark(s[at]);
-        if pattern[0] == '*' {
-            piece_from(s, at, pattern.skip(1)) || (free && piece_from(s, at + 1, pattern))
-        } else {
-            free && s[at] == pattern[0] && piece_from(s, at + 1, pattern.skip(1))
-        }
+        at < s.len() && s[at] == pattern[0] && !(piece && (is_major(s, at) || minor_mark(s[at])))
+            && held_from(s, at + 1, pattern.skip(1), true, piece)
     }
+}
+
+/// Whether a text has a pattern so, from where a word may begin.
+pub open spec fn held_in(s: Text, pattern: Text, piece: bool) -> bool {
+    exists|at: int|
+        0 <= at <= s.len() && may_begin(s, at, false) && #[trigger] held_from(
+            s,
+            at,
+            pattern,
+            false,
+            piece,
+        )
 }
 
 /// Whether a text has a word, a phrase or a term. A term with a minor breaker is
@@ -582,8 +643,7 @@ pub open spec fn found(s: Text, pattern: Text, term: bool) -> bool {
     // not measured: a term without a minor breaker inside a longer word. The page of
     // `search` says that "TERM does not work for terms that are not bounded by major
     // breakers", where it speaks of terms with minor ones.
-    ||| term && !has_minor(pattern) && exists|at: int|
-        0 <= at <= s.len() && may_begin(s, at, false) && #[trigger] piece_from(s, at, pattern)
+    ||| term && !has_minor(pattern) && held_in(s, pattern, true)
 }
 
 /// Whether the event's text has it. "When searching for strings and quoted strings
@@ -595,16 +655,27 @@ pub open spec fn in_event(on: On, pattern: Text, case: Case, term: bool) -> bool
     )
 }
 
+/// A word or a phrase, or what `CASE` holds. Where it is found only with a `*` inside
+/// it running over a minor breaker, it is Splunk's to say, as for a value: the page
+/// speaks of "the middle of a word or string" (see [`across`]).
+pub open spec fn worded(on: On, pattern: Text, case: Case, written: Text) -> bool {
+    let plainly = in_event(on, pattern, case, false);
+    let held = some_value(
+        field(on, "_raw"@),
+        |x: Value| text_of(x) matches Some(s) && held_in(fold(case, s), fold(case, pattern), false),
+    );
+    if plainly && !held {
+        splunk_says(on, "search"@, written)
+    } else {
+        plainly
+    }
+}
+
 /// A word or a phrase, in any case. `""` asks nothing: "every event has" it (profile,
 /// "words"). `*` alone asks nothing either.
 pub open spec fn word(on: On, written: Text) -> bool {
     let w = spoken(written);
-    (forall|i: int| 0 <= i < w.len() ==> #[trigger] w[i] == '*') || in_event(
-        on,
-        w,
-        Case::Ascii,
-        false,
-    )
+    !more_than_stars(w) || worded(on, w, Case::Ascii, written)
 }
 
 /// Whether a text has a minor breaker.
@@ -633,7 +704,7 @@ pub(in crate::spl) open spec fn directive(on: On, of: plain::Directive, later: b
                     apart
                 }
             } else {
-                in_event(on, w, Case::Exact, false)
+                worded(on, w, Case::Exact, of.text@)
             }
         },
     }
