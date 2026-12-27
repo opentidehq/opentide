@@ -293,6 +293,7 @@ fn bounds(of: &Sought, bits: u32) -> Option<Bounds> {
         around(r, told_of(*of)),
 )]
 fn about_none(of: &Sought) -> Bounds {
+    let _ = of;
     let by = Bounds {
         low: Ratio {
             top: Signed {
@@ -808,6 +809,13 @@ fn guess(of: &Sought, bits: u32) -> Option<(Big, u32)> {
         binary_digits(&all)?.saturating_sub(binary_digits(&uu)?) / 2
     };
     let scale = bits + 12 + small;
+    // More digits than the result can tell only make the division slow.
+    let needless = binary_digits(&all)?.saturating_sub(2 * scale);
+    let (uu, vv) = (uu.halved(needless).0, vv.halved(needless).0);
+    let all = uu.plus(&vv);
+    if matches!(all.cmp(&Big::of(0)), Ordering::Equal) {
+        return None;
+    }
     let (up, _) = whole_root(&whole_part(&uu.doubled(2 * scale), &all).0)?;
     let (across, _) = whole_root(&whole_part(&vv.doubled(2 * scale), &all).0)?;
     // 201/128 is about pi/2

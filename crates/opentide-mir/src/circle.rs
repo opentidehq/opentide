@@ -19,9 +19,9 @@ use opentide_semantics::turns::{lemma_repeated_twice, step};
 use opentide_semantics::value::two_to;
 
 use crate::big::Big;
+use crate::bounds::whole_part;
 #[cfg(verus_keep_ghost)]
-use crate::bounds::real_of;
-use crate::bounds::{MOST_BITS, whole_part};
+use crate::bounds::{MOST_BITS, real_of};
 #[cfg(verus_keep_ghost)]
 use crate::ratio::signed_of;
 use crate::ratio::{Ratio, Signed};
