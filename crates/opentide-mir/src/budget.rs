@@ -33,6 +33,12 @@ pub const DEFAULT_BUDGET: u64 = 20_000_000;
 #[verus_verify]
 const MOST_HELD: u64 = 1 << 30;
 
+/// The bytes that searches for regular expressions may remember at one time
+/// beside those. They have room of their own, so that what one remembers never
+/// takes away an answer: a search that finds none left goes on without.
+#[verus_verify]
+pub(crate) const MOST_REMEMBERED: u64 = 1 << 28;
+
 /// How many plans, terms and tests may stand inside each other. That many fit in
 /// the stack of a thread that Rust starts, which is 2 MiB. A value
 /// nests no deeper either.
@@ -50,13 +56,15 @@ impl Predicate<u64> for Anything {
     }
 }
 
-/// The steps that are left, and the bytes that are held. All that is evaluated
-/// for one call shares it, in one thread: every term takes some of each, so
-/// they are plain cells and not atomic numbers, which take longer than a term.
+/// The steps that are left, and the bytes that are held and remembered. All that
+/// is evaluated for one call shares it, in one thread: every term takes some of
+/// each, so they are plain cells and not atomic numbers, which take longer than
+/// a term.
 pub(crate) struct Budget {
     left: InvCell<u64, Anything>,
     held: InvCell<u64, Anything>,
     stays: InvCell<u64, Anything>,
+    remembered: InvCell<u64, Anything>,
 }
 
 impl Budget {
@@ -66,6 +74,7 @@ impl Budget {
             left: InvCell::new(steps, Ghost(Anything)),
             held: InvCell::new(0, Ghost(Anything)),
             stays: InvCell::new(0, Ghost(Anything)),
+            remembered: InvCell::new(0, Ghost(Anything)),
         }
     }
 
@@ -117,6 +126,23 @@ impl Budget {
         let all = self.stays.get().saturating_add(bytes);
         self.stays.set(all);
         self.leave(self.held())
+    }
+
+    /// Takes room for this many bytes more of what a search remembers, and says
+    /// whether there was. It takes no steps.
+    pub(crate) fn remember(&self, bytes: u64) -> bool {
+        let all = self.remembered.get().saturating_add(bytes);
+        if all > MOST_REMEMBERED {
+            return false;
+        }
+        self.remembered.set(all);
+        true
+    }
+
+    /// Gives back the room of this many bytes that a search remembered.
+    pub(crate) fn forget(&self, bytes: u64) {
+        let all = self.remembered.get().saturating_sub(bytes);
+        self.remembered.set(all);
     }
 
     /// Takes the steps of making this many rows, which take memory too.

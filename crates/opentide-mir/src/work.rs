@@ -17,8 +17,9 @@ use crate::given::{Ended, Lacks, Row};
 use crate::module::{Alert, Dedup, Naming};
 use crate::past::{Found, Known, Past};
 use crate::read::characters;
-use crate::size::{bytes_of_all, parts, row_bytes};
+use crate::size::{bytes_of_all, parts};
 use crate::source::{Seen, begun, not_over};
+use crate::stand::same_key;
 use crate::table::Line;
 use crate::value::Value;
 
@@ -266,7 +267,8 @@ pub(crate) fn read_json(budget: &Budget, of: &Value) -> Result<(), Ended> {
 }
 
 /// What comparing a key with another costs, 1024 of them a step. A comparison
-/// goes on for as long as two are the same: that of a short key is never long.
+/// goes on for as long as two are the same: that of a short key is never long,
+/// but each value of it is one more to compare.
 #[verus_spec(r =>
     ensures
         r matches Err(why) ==> why == Ended::Lacks(Lacks::Budget) || why == Ended::Lacks(Lacks::Depth),
@@ -275,7 +277,14 @@ fn weight(of: &Option<Vec<Value>>) -> Result<u64, Ended> {
     match of {
         None => Ok(16),
         Some(key) => match bytes_of_all(key, MOST_NESTED) {
-            Some(bytes) => Ok(bytes.saturating_sub(176).saturating_add(16)),
+            Some(bytes) => {
+                let many = key.len() as u64;
+                let free = many.saturating_mul(40).max(176);
+                Ok(bytes
+                    .saturating_sub(free)
+                    .saturating_add(many.saturating_sub(1).saturating_mul(4))
+                    .saturating_add(16))
+            }
             None => Err(Ended::Lacks(Lacks::Depth)),
         },
     }
@@ -386,7 +395,7 @@ pub(crate) fn search_rows(
     let mut sum = weigh_rows(until)?;
     let mut rows = until.len();
     let mut events = more_events(until);
-    let (mut bare, mut read_bare) = weigh_bare(until)?;
+    let (mut bare, mut read_bare) = weigh_bare(until);
     let mut i: usize = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
@@ -396,7 +405,7 @@ pub(crate) fn search_rows(
     while i < tables.len() {
         sum = sum.saturating_add(weigh_rows(&tables[i])?);
         events = events.saturating_add(more_events(&tables[i]));
-        let (more, read) = weigh_bare(&tables[i])?;
+        let (more, read) = weigh_bare(&tables[i]);
         bare = bare.saturating_add(more);
         read_bare = read_bare.saturating_add(read);
         rows = rows.saturating_add(tables[i].len());
@@ -412,31 +421,66 @@ pub(crate) fn search_rows(
 }
 
 /// How many of these rows have no event behind them, and what comparing them
-/// reads: two of those are the same when all their columns are.
-#[verus_spec(r =>
-    ensures
-        r matches Err(why) ==> why == Ended::Lacks(Lacks::Budget) || why == Ended::Lacks(Lacks::Depth),
-)]
-fn weigh_bare(of: &Vec<Entered>) -> Result<(u64, u64), Ended> {
-    let mut many: u64 = 0;
+/// reads. Two of those are the same when all their columns are, and are gone
+/// through until one differs: how far, the first of them and the two before each
+/// tell.
+#[verus_spec]
+fn weigh_bare(of: &Vec<Entered>) -> (u64, u64) {
+    let mut bare: Vec<usize> = Vec::new();
     let mut sum: u64 = 0;
     let mut i: usize = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             i <= of@.len(),
+            forall|k: int| 0 <= k < bare@.len() ==> (#[trigger] bare@[k]) < of@.len(),
         decreases of@.len() - i,
     ))]
     while i < of.len() {
         if of[i].line.behind.is_empty() {
-            many = many.saturating_add(1);
-            // Of what a column takes in memory, some is not read.
-            let row = &of[i].line.row;
-            let unread = (row.len() as u64).saturating_mul(48);
-            sum = sum.saturating_add(row_bytes(row)?.saturating_sub(unread));
+            let own = &of[i].line.row;
+            let many = bare.len();
+            let mut most: u64 = 0;
+            if many > 0 {
+                most = alike(own, &of[bare[0]].line.row);
+            }
+            if many > 1 {
+                most = most.max(alike(own, &of[bare[many - 1]].line.row));
+            }
+            if many > 2 {
+                most = most.max(alike(own, &of[bare[many - 2]].line.row));
+            }
+            sum = sum.saturating_add(most).saturating_add(16);
+            bare.push(i);
         }
         i += 1;
     }
-    Ok((many, sum))
+    (bare.len() as u64, sum)
+}
+
+/// What comparing two rows reads, 1024 of it a step: their columns up to the
+/// first that differs, and that one.
+#[verus_spec]
+fn alike(a: &Row, b: &Row) -> u64 {
+    let mut sum: u64 = 0;
+    let mut i: usize = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= a@.len(),
+            i <= b@.len(),
+        decreases a@.len() - i,
+    ))]
+    while i < a.len() && i < b.len() {
+        let name = a[i].0.as_str().len() as u64;
+        sum = sum
+            .saturating_add(name)
+            .saturating_add(16)
+            .saturating_add(parts(&a[i].1).saturating_mul(32));
+        if a[i].0 != b[i].0 || !same_key(&a[i].1, &b[i].1) {
+            return sum;
+        }
+        i += 1;
+    }
+    sum
 }
 
 /// How many events stand behind those of these rows that have several.
