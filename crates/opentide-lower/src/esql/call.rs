@@ -243,8 +243,6 @@ impl Lower<'_> {
 
     /// A value that `CEIL`, `FLOOR` and `ROUND` leave as it is: a whole number,
     /// or a list of them.
-    // unproved(pending #5242)
-    #[verus_verify(external_body)]
     #[verus_spec(r =>
         ensures
             match r {
@@ -339,9 +337,18 @@ fn boxed_value(of: Boxed) -> Val {
 }
 
 /// Whether a call names an option.
-// unproved(pending #5242)
+#[verus_spec(r =>
+    ensures
+        r == exists|i: int| 0 <= i < args@.len() && (#[trigger] args@[i]).says is Options,
+)]
 fn has_options(args: &[Expr]) -> bool {
     let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= args@.len(),
+            forall|j: int| 0 <= j < i ==> !((#[trigger] args@[j]).says is Options),
+        decreases args@.len() - i,
+    ))]
     while i < args.len() {
         if matches!(args[i].says, Says::Options) {
             return true;
@@ -352,7 +359,10 @@ fn has_options(args: &[Expr]) -> bool {
 }
 
 /// Whether a function reads more of the event than its arguments.
-// unproved(pending #5242)
+#[verus_spec(r =>
+    ensures
+        r == (function@ == "kql"@ || function@ == "qstr"@ || function@ == "tbucket"@),
+)]
 fn reads_the_event(function: &str) -> bool {
     function == "kql" || function == "qstr" || function == "tbucket"
 }
