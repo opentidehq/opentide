@@ -171,10 +171,17 @@ impl Reach {
     }
 
     /// What a name stands for here.
+    // unproved(pending #5243)
     pub(super) fn find(&self, name: &str) -> &Stands {
+        self.find_but(name, |_| false)
+    }
+
+    /// The same, passing over some of what it could be.
+    // unproved(pending #5243)
+    pub(super) fn find_but(&self, name: &str, over: impl Fn(&Stands) -> bool) -> &Stands {
         let mut at = self;
         while let Some(one) = &at.0 {
-            if one.name == name {
+            if one.name == name && !over(&one.stands) {
                 return &one.stands;
             }
             at = &one.before;
