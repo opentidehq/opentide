@@ -326,15 +326,17 @@ pub open spec fn union(tables: Seq<Table>, tag: Option<Text>) -> Table {
     ).flatten()
 }
 
-/// The aggregates over some rows, as columns.
+/// The aggregates over some rows, as columns. The node's one order of its rows
+/// is picked at `turn`.
 pub open spec fn aggregates(
     e: Env,
     aggs: Seq<AggregateOf>,
     table: Table,
     rows: Seq<int>,
+    turn: Site,
     at: Scope,
 ) -> Fate<Record> {
-    match each(aggs.len(), |i: int| aggregate(e, aggs[i], table, rows, at)) {
+    match each(aggs.len(), |i: int| aggregate(e, aggs[i], table, rows, turn, at)) {
         Err(stop) => Err(stop),
         Ok(values) => Ok(Seq::new(aggs.len(), |i: int| (aggs[i].agg.name, values[i]))),
     }
@@ -396,10 +398,10 @@ pub open spec fn group(
                         } else {
                             Ok(g.values)
                         };
-                        match (values, aggregates(e, aggs, table, rows, at.part(3))) {
-                            (Err(stop), _) => Err(stop),
-                            (_, Err(stop)) => Err(stop),
-                            (Ok(values), Ok(more)) => Ok(
+                        let own = at.part(3).part(k as nat);
+                        match both(values, aggregates(e, aggs, table, rows, at.part(3).site, own)) {
+                            Err(stop) => Err(stop),
+                            Ok((values, more)) => Ok(
                                 seq![
                                     Tuple {
                                         row: over(
@@ -448,7 +450,8 @@ pub open spec fn holds_on(says: Option<Says>, table: Table, row: int, at: Scope)
 }
 
 /// The parts a partition falls into: it "starts again before a row for which
-/// `before` is true, and after one for which `after` is".
+/// `before` is true, and after one for which `after` is". "A `window` whose
+/// `reset` it stops for a row leaves out that row alone."
 pub open spec fn parts(
     table: Table,
     rows: Seq<Placed>,
@@ -462,28 +465,29 @@ pub open spec fn parts(
         Ok(seq![Seq::empty()])
     } else {
         let last = rows.last();
-        match (
-            parts(table, rows.drop_last(), before, after, at),
-            holds_on(before, table, last.row, at.part(0)),
-            holds_on(after, table, last.row, at.part(1)),
-        ) {
-            (Ok(done), Ok(b), Ok(a)) => {
-                let open = if b {
-                    done.push(seq![last])
-                } else {
-                    done.drop_last().push(done.last().push(last))
-                };
-                Ok(
-                    if a {
-                        open.push(Seq::empty())
+        match parts(table, rows.drop_last(), before, after, at) {
+            Err(stop) => Err(stop),
+            Ok(done) => match both(
+                holds_on(before, table, last.row, at.part(0)),
+                holds_on(after, table, last.row, at.part(1)),
+            ) {
+                Err(Stop::Row) => Ok(done),
+                Err(stop) => Err(stop),
+                Ok((b, a)) => {
+                    let open = if b {
+                        done.push(seq![last])
                     } else {
-                        open
-                    },
-                )
+                        done.drop_last().push(done.last().push(last))
+                    };
+                    Ok(
+                        if a {
+                            open.push(Seq::empty())
+                        } else {
+                            open
+                        },
+                    )
+                },
             },
-            (Err(stop), _, _) => Err(stop),
-            (_, Err(stop), _) => Err(stop),
-            (_, _, Err(stop)) => Err(stop),
         }
     }
 }
@@ -495,6 +499,38 @@ pub ghost struct FrameOf {
     pub rows: (Option<int>, Option<int>),
     /// "Rows whose term is from a to b away from this row's."
     pub span: Option<(Reads, Option<Value>, Option<Value>, Edges)>,
+}
+
+/// Whether a value is from `low` to `high` away from another. Of a row that a
+/// limit of the other kind measures, "none is in its frame".
+pub open spec fn near_by(
+    from: Value,
+    to: Value,
+    low: Option<Value>,
+    high: Option<Value>,
+    edges: Edges,
+) -> bool {
+    match distance(from, to) {
+        None => false,
+        Some(away) => {
+            &&& match low {
+                None => true,
+                Some(low) => measures(low, from) && match against(away, low) {
+                    Order::Before => false,
+                    Order::Tied => first_in(edges),
+                    Order::After => true,
+                },
+            }
+            &&& match high {
+                None => true,
+                Some(high) => measures(high, from) && match against(away, high) {
+                    Order::Before => true,
+                    Order::Tied => last_in(edges),
+                    Order::After => false,
+                },
+            }
+        },
+    }
 }
 
 /// The rows of a part that the frame of its row `i` holds.
@@ -533,41 +569,21 @@ pub open spec fn framed(frame: FrameOf, table: Table, part: Seq<Placed>, i: int,
                 |k: int|
                     match of(at.on(near[k] as nat, table[near[k]].row)) {
                         Err(stop) => Err(stop),
-                        Ok(there) => match distance(here, there) {
-                            None => Ok(Seq::empty()),
-                            Some(away) => {
-                                let after = match low {
-                                    None => true,
-                                    Some(low) => match against(away, low) {
-                                        Order::Before => false,
-                                        Order::Tied => first_in(edges),
-                                        Order::After => true,
-                                    },
-                                };
-                                let early = match high {
-                                    None => true,
-                                    Some(high) => match against(away, high) {
-                                        Order::Before => true,
-                                        Order::Tied => last_in(edges),
-                                        Order::After => false,
-                                    },
-                                };
-                                Ok(
-                                    if after && early {
-                                        seq![near[k]]
-                                    } else {
-                                        Seq::empty()
-                                    },
-                                )
+                        Ok(there) => Ok(
+                            if near_by(here, there, low, high, edges) {
+                                seq![near[k]]
+                            } else {
+                                Seq::empty()
                             },
-                        },
+                        ),
                     },
             ),
         },
     }
 }
 
-/// An aggregate of a `window`, for the row `i` of a part.
+/// An aggregate of a `window`, for the row `i` of a part. The node's one order
+/// of its rows is picked at `turn`.
 pub open spec fn windowed(
     e: Env,
     a: AggregateOf,
@@ -576,13 +592,19 @@ pub open spec fn windowed(
     table: Table,
     part: Seq<Placed>,
     i: int,
+    turn: Site,
     at: Scope,
 ) -> Fate<Value> {
+    // "`missing` where there is no such row, where its `of` is `missing`, and
+    // where a box dropped it."
     let there = |j: int|
         match a.of {
-            Some(of) if 0 <= j < part.len() => of(
-                at.on(part[j].row as nat, table[part[j].row].row),
-            ),
+            Some(of) if 0 <= j < part.len() => match of(
+                own_scope(a.agg, at.part(1)).on(part[j].row as nat, table[part[j].row].row),
+            ) {
+                Err(Stop::Row) => Ok(Value::Missing),
+                found => found,
+            },
             _ => Ok(Value::Missing),
         };
     match a.agg.agg {
@@ -598,7 +620,7 @@ pub open spec fn windowed(
         Agg::Lead(n) => there(i + n),
         _ => match framed(frame, table, part, i, at.part(0)) {
             Err(stop) => Err(stop),
-            Ok(rows) => aggregate(e, a, table, rows, at.part(1)),
+            Ok(rows) => aggregate(e, a, table, rows, turn, at.part(1)),
         },
     }
 }
@@ -652,6 +674,7 @@ pub open spec fn window(
                                                     table,
                                                     parts[p],
                                                     i,
+                                                    at.part(1).site,
                                                     at.part(3).part(parts[p][i].row as nat),
                                                 ),
                                         ) {
@@ -741,7 +764,8 @@ pub open spec fn far(from: Value, to: Value, limit: Option<Value>, edge: Option<
 }
 
 /// The rows of a partition so far, with their session's number and its first
-/// time, and where the reading stands.
+/// time, and where the reading stands. It is read "as if" a row that a box
+/// drops "were not there".
 pub open spec fn sessions(
     s: Sessions,
     table: Table,
@@ -766,43 +790,45 @@ pub open spec fn sessions(
         )
     } else {
         let row = rows.last().row;
-        match (
-            sessions(s, table, rows.drop_last(), start, at),
-            holds_on(s.starts, table, row, at.part(0)),
-            holds_on(s.ends, table, row, at.part(1)),
-            (s.time)(at.part(2).on(row as nat, table[row].row)),
-        ) {
-            (Err(stop), _, _, _) => Err(stop),
-            (_, Err(stop), _, _) => Err(stop),
-            (_, _, Err(stop), _) => Err(stop),
-            (_, _, _, Err(stop)) => Err(stop),
-            (Ok((was, done)), Ok(starts), Ok(ends), Ok(time)) => {
-                let opens = was.ended || starts || s.max_rows == Some(was.held) || far(
-                    was.before,
-                    time,
-                    s.max_gap,
-                    s.edge,
-                ) || far(was.first, time, s.max_span, s.edge);
-                let now = Session {
-                    nth: if opens {
-                        was.nth + 1
-                    } else {
-                        was.nth
-                    },
-                    held: if opens {
-                        1
-                    } else {
-                        was.held + 1
-                    },
-                    first: if opens {
-                        time
-                    } else {
-                        was.first
-                    },
-                    before: time,
-                    ended: ends,
-                };
-                Ok((now, done.push((row, now.nth, now.first))))
+        match sessions(s, table, rows.drop_last(), start, at) {
+            Err(stop) => Err(stop),
+            Ok((was, done)) => match both(
+                both(
+                    holds_on(s.starts, table, row, at.part(0)),
+                    holds_on(s.ends, table, row, at.part(1)),
+                ),
+                (s.time)(at.part(2).on(row as nat, table[row].row)),
+            ) {
+                Err(Stop::Row) => Ok((was, done)),
+                Err(stop) => Err(stop),
+                Ok(((starts, ends), time)) => {
+                    let opens = was.ended || starts || s.max_rows == Some(was.held) || far(
+                        was.before,
+                        time,
+                        s.max_gap,
+                        s.edge,
+                    ) || far(was.first, time, s.max_span, s.edge);
+                    let now = Session {
+                        nth: if opens {
+                            was.nth + 1
+                        } else {
+                            was.nth
+                        },
+                        held: if opens {
+                            1
+                        } else {
+                            was.held + 1
+                        },
+                        first: if opens {
+                            time
+                        } else {
+                            was.first
+                        },
+                        before: time,
+                        ended: ends,
+                    };
+                    Ok((now, done.push((row, now.nth, now.first))))
+                },
             },
         }
     }
@@ -1333,6 +1359,8 @@ pub open spec fn prefixed(prefix: Text, row: Record) -> Record {
 
 /// What a `path` knows of a link row.
 pub ghost struct Link {
+    /// Its number.
+    pub row: int,
     /// Its `from`.
     pub from: Key,
     /// Its `to`.
@@ -1388,7 +1416,8 @@ pub open spec fn longer(
     }
 }
 
-/// "One row per chain of min to max link rows."
+/// "One row per chain of min to max link rows", read "as if" a row that a box
+/// drops "were not there".
 #[verifier::opaque_outside_module]
 pub open spec fn path(
     table: Table,
@@ -1402,47 +1431,49 @@ pub open spec fn path(
     names: (Text, Text, Text),
     at: Scope,
 ) -> Fate<Table> {
-    let read = each(
+    let read = each_row(
         table.len(),
         |i: int|
             {
                 let here = |n: nat| at.part(n).on(i as nat, table[i].row);
-                match (
-                    from(here(0)),
-                    to(here(1)),
-                    match time {
-                        Some(time) => time(here(2)),
-                        None => Ok(Value::Missing),
-                    },
-                    holds_on(start, table, i, at.part(3)),
-                    holds_on(end, table, i, at.part(4)),
-                ) {
-                    (Ok(f), Ok(t), Ok(when), Ok(starts), Ok(ends)) => Ok(
-                        Link {
-                            from: key(f),
-                            to: key(t),
-                            time: match time {
-                                Some(_) => Some(key(when)),
-                                None => None,
-                            },
-                            // "`start` is a test on the first row, `end` on the
-                            // last."
-                            starts: starts || start is None,
-                            ends: ends || end is None,
+                match both(
+                    both(from(here(0)), to(here(1))),
+                    both(
+                        match time {
+                            Some(time) => time(here(2)),
+                            None => Ok(Value::Missing),
                         },
+                        both(
+                            holds_on(start, table, i, at.part(3)),
+                            holds_on(end, table, i, at.part(4)),
+                        ),
                     ),
-                    (Err(stop), _, _, _, _) => Err(stop),
-                    (_, Err(stop), _, _, _) => Err(stop),
-                    (_, _, Err(stop), _, _) => Err(stop),
-                    (_, _, _, Err(stop), _) => Err(stop),
-                    (_, _, _, _, Err(stop)) => Err(stop),
+                ) {
+                    Err(stop) => Err(stop),
+                    Ok(((f, t), (when, (starts, ends)))) => Ok(
+                        seq![
+                            Link {
+                                row: i,
+                                from: key(f),
+                                to: key(t),
+                                time: match time {
+                                    Some(_) => Some(key(when)),
+                                    None => None,
+                                },
+                                // "`start` is a test on the first row, `end` on
+                                // the last."
+                                starts: starts || start is None,
+                                ends: ends || end is None,
+                            },
+                        ],
+                    ),
                 }
             },
     );
     match read {
         Err(stop) => Err(stop),
         Ok(links) => {
-            let all = all_rows(table).filter(
+            let all = Seq::new(links.len(), |i: int| i).filter(
                 |i: int| links[i].starts && max != Some(0nat),
             ).map_values(|i: int| chains(links, seq![i], max, links.len())).flatten();
             Ok(
@@ -1451,13 +1482,13 @@ pub open spec fn path(
                         Tuple {
                             row: with(
                                 over(
-                                    prefixed(names.0, table[c[0]].row),
-                                    prefixed(names.1, table[c.last()].row),
+                                    prefixed(names.0, table[links[c[0]].row].row),
+                                    prefixed(names.1, table[links[c.last()].row].row),
                                 ),
                                 names.2,
                                 Value::Int(c.len() as int),
                             ),
-                            behind: behind(those(table, c)),
+                            behind: behind(those(table, c.map_values(|i: int| links[i].row))),
                         },
                 ),
             )

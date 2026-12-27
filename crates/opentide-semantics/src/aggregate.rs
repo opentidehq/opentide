@@ -9,7 +9,7 @@ use crate::env::*;
 #[cfg(verus_keep_ghost)]
 use crate::function::{different, extreme, present, sorted};
 use crate::keys::*;
-use crate::module::{Agg, Aggregate};
+use crate::module::{Agg, Aggregate, Estimate};
 use crate::number::*;
 use crate::value::*;
 use crate::words::*;
@@ -144,7 +144,12 @@ pub open spec fn variance(items: Seq<Value>, over: Over, of_one: OfOne) -> Value
 
 /// The value below which p in a hundred of them lie, of values in order.
 pub open spec fn percentile(items: Seq<Value>, p: Value, method: Method) -> Value {
-    let (n, d) = fraction(p);
+    percentile_at(items, fraction(p), method)
+}
+
+/// The same for a p that is a fraction.
+pub open spec fn percentile_at(items: Seq<Value>, p: (int, int), method: Method) -> Value {
+    let (n, d) = p;
     let many = items.len() as int;
     if method is Nearest {
         let nth = -down(-(n * many), 100 * d) - 1;
@@ -230,35 +235,66 @@ pub open spec fn items_of(a: AggregateOf, table: Table, rows: Seq<int>, at: Scop
     )
 }
 
-/// Whether an aggregate reads the elements of lists as values of their own.
-/// `first` and `last` read a row: "aggregates of one node with the same `order`
-/// and `where` read the same row".
-pub open spec fn by_element(a: Aggregate) -> bool {
-    a.each && !(a.agg is First) && !(a.agg is Last)
+/// Whether an aggregate reads a row, and not a value: "aggregates of one node
+/// with the same `order` and `where` read the same row".
+pub open spec fn by_row(a: Aggregate) -> bool {
+    a.agg is First || a.agg is Last
 }
 
-/// Where the engine picks the order of the values an aggregate reads.
-pub open spec fn values_site(a: Aggregate, at: Scope) -> Site {
-    at.site.at(Crumb::Values(a.name))
-}
-
-/// The values an aggregate reads, in the order the engine picks: of the rows,
-/// "the same throughout the node", or of the elements it takes out of their
-/// lists, which no row holds together.
+/// The values an aggregate reads, in the order the engine picks. That of
+/// `first` and `last` is the node's one order of its rows, picked at `turn`;
+/// "what the engine picks for `any`, `list` and `set` is an order of the
+/// values, for each aggregate on its own".
 pub open spec fn items_in_turn(
     e: Env,
     a: AggregateOf,
     table: Table,
     rows: Seq<int>,
+    turn: Site,
     at: Scope,
 ) -> Fate<Seq<Item>> {
-    if by_element(a.agg) {
+    if by_row(a.agg) {
+        items_of(a, table, as_ordered(picked(e, turn, table.len()), rows), at)
+    } else {
         match items_of(a, table, rows, at) {
             Err(stop) => Err(stop),
-            Ok(items) => Ok(shuffled(e, values_site(a.agg, at), items)),
+            Ok(items) => Ok(shuffled(e, at.site, items)),
         }
-    } else {
-        items_of(a, table, in_picked_order(e, table, rows, at), at)
+    }
+}
+
+/// The values an aggregate reads, in its `order` and with those that are
+/// `missing`.
+pub open spec fn values_in_turn(
+    e: Env,
+    a: AggregateOf,
+    table: Table,
+    rows: Seq<int>,
+    turn: Site,
+    at: Scope,
+) -> Fate<Seq<Value>> {
+    match items_in_turn(e, a, table, rows, turn, at) {
+        Err(stop) => Err(stop),
+        Ok(items) => {
+            let items = match a.order {
+                Some(order) => sorted(
+                    items,
+                    |x: Item, y: Item| places(order, x.place, y.place, order.len()),
+                ),
+                None => items,
+            };
+            Ok(items.map_values(|i: Item| i.value))
+        },
+    }
+}
+
+/// The rows an aggregate reads: "`where` limits the rows it reads".
+pub open spec fn rows_in(a: AggregateOf, table: Table, rows: Seq<int>, at: Scope) -> Fate<
+    Seq<int>,
+> {
+    match a.condition {
+        Some(says) => passing(says, table, rows, at.part(1)),
+        None => Ok(rows),
     }
 }
 
@@ -271,13 +307,15 @@ pub open spec fn when_empty(a: Aggregate) -> Value {
 }
 
 /// An aggregate over some rows of a table, and how many values it read.
-pub open spec fn exact(e: Env, a: AggregateOf, table: Table, rows: Seq<int>, at: Scope) -> Fate<
-    (Value, nat),
-> {
-    match match a.condition {
-        Some(says) => passing(says, table, rows, at.part(1)),
-        None => Ok(rows),
-    } {
+pub open spec fn exact(
+    e: Env,
+    a: AggregateOf,
+    table: Table,
+    rows: Seq<int>,
+    turn: Site,
+    at: Scope,
+) -> Fate<(Value, nat)> {
+    match rows_in(a, table, rows, at) {
         Err(stop) => Err(stop),
         Ok(rows) => if a.of is None {
             // "How many rows."
@@ -292,17 +330,9 @@ pub open spec fn exact(e: Env, a: AggregateOf, table: Table, rows: Seq<int>, at:
                 ),
             )
         } else {
-            match items_in_turn(e, a, table, rows, at) {
+            match values_in_turn(e, a, table, rows, turn, at) {
                 Err(stop) => Err(stop),
-                Ok(items) => {
-                    let items = match a.order {
-                        Some(order) => sorted(
-                            items,
-                            |x: Item, y: Item| places(order, x.place, y.place, order.len()),
-                        ),
-                        None => items,
-                    };
-                    let every = items.map_values(|i: Item| i.value);
+                Ok(every) => {
                     let read = present(every);
                     Ok((aggregated(e, a.agg, every, read), read.len()))
                 },
@@ -311,11 +341,10 @@ pub open spec fn exact(e: Env, a: AggregateOf, table: Table, rows: Seq<int>, at:
     }
 }
 
-/// An aggregate's value: of `read`, the values in order without `missing`, or
-/// of `every`, with it.
-pub open spec fn aggregated(e: Env, a: Aggregate, every: Seq<Value>, read: Seq<Value>) -> Value {
-    // What a sum, a mean or a spread is of.
-    let sums = present(
+/// What a sum, a mean or a spread is of: the numbers, times and durations
+/// among some values.
+pub open spec fn summed(read: Seq<Value>) -> Seq<Value> {
+    present(
         read.map_values(
             |v: Value|
                 match operand(v) {
@@ -323,7 +352,13 @@ pub open spec fn aggregated(e: Env, a: Aggregate, every: Seq<Value>, read: Seq<V
                     None => Value::Missing,
                 },
         ),
-    );
+    )
+}
+
+/// An aggregate's value: of `read`, the values in order without `missing`, or
+/// of `every`, with it.
+pub open spec fn aggregated(e: Env, a: Aggregate, every: Seq<Value>, read: Seq<Value>) -> Value {
+    let sums = summed(read);
     let or_empty = |items: Seq<Value>, v: Value|
         if items.len() == 0 {
             when_empty(a)
@@ -397,25 +432,102 @@ pub open spec fn aggregated(e: Env, a: Aggregate, every: Seq<Value>, read: Seq<V
     }
 }
 
-/// What an engine gives for it. "The value is any that a guarantee allows, and
-/// any at all without one": exact up to so many values, and only too low, or
-/// too high, where the vendor says so.
-pub open spec fn aggregate(e: Env, a: AggregateOf, table: Table, rows: Seq<int>, at: Scope) -> Fate<
-    Value,
-> {
-    match exact(e, a, table, rows, at) {
+/// So many points of a hundred more than p, or fewer, and still from 0 to 100.
+pub open spec fn points_off(p: (int, int), by: (int, int), more: bool) -> (int, int) {
+    let (n, d) = (
+        if more {
+            p.0 * by.1 + by.0 * p.1
+        } else {
+            p.0 * by.1 - by.0 * p.1
+        },
+        p.1 * by.1,
+    );
+    if n < 0 {
+        (0, 1)
+    } else if n > 100 * d {
+        (100, 1)
+    } else {
+        (n, d)
+    }
+}
+
+/// "A value between the exact percentiles that many points of `p` below and
+/// above." It says nothing of an aggregate that is no `percentile`.
+pub open spec fn in_rank(e: Env, a: Aggregate, read: Seq<Value>, within: Value, v: Value) -> bool {
+    match a.agg {
+        Agg::Percentile(p, method) => {
+            let sums = sorted(summed(read), |x: Value, y: Value| keys(key(x), key(y)));
+            let end = |more: bool|
+                percentile_at(
+                    sums,
+                    points_off(fraction(p), fraction(within), more),
+                    taken(e, method),
+                );
+            // "With no value to read" it is `missing`, and nothing is estimated.
+            &&& sums.len() > 0
+            &&& !(keys(key(v), key(end(false))) is Before)
+            &&& !(keys(key(v), key(end(true))) is After)
+        },
+        _ => true,
+    }
+}
+
+/// Whether a vendor's words allow this value for an aggregate that is `v` over
+/// `many` values: "the value is any that a guarantee allows, and any at all
+/// without one".
+pub open spec fn allows(
+    e: Env,
+    a: Aggregate,
+    said: Estimate,
+    read: Seq<Value>,
+    v: Value,
+    many: nat,
+    given: Value,
+) -> bool {
+    let stands = keys(key(given), key(v));
+    &&& !(said.exact_up_to matches Some(n) && many <= n)
+    &&& !(said.low == Some(true) && stands is After)
+    &&& !(said.low == Some(false) && stands is Before)
+    &&& said.rank_within matches Some(within) ==> in_rank(e, a, read, within, given)
+}
+
+/// The scope an aggregate is computed in, which is its own: two of one node
+/// share no answer, no estimate and no order of values.
+pub open spec fn own_scope(a: Aggregate, at: Scope) -> Scope {
+    Scope { site: at.site.at(Crumb::Aggregate(a.name)), ..at }
+}
+
+/// What an engine gives for an aggregate over some rows. `turn` is where the
+/// node's one order of its rows is picked.
+pub open spec fn aggregate(
+    e: Env,
+    a: AggregateOf,
+    table: Table,
+    rows: Seq<int>,
+    turn: Site,
+    at: Scope,
+) -> Fate<Value> {
+    let own = own_scope(a.agg, at);
+    match exact(e, a, table, rows, turn, own) {
         Err(stop) => Err(stop),
         Ok((v, many)) => match a.agg.estimate {
             None => Ok(v),
             Some(said) => {
-                let given = (e.estimates)(at.site, v);
-                let stands = keys(key(given), key(v));
-                if (said.exact_up_to matches Some(n) && many <= n) || (said.low == Some(true)
-                    && stands is After) || (said.low == Some(false) && stands is Before) {
-                    Ok(v)
-                } else {
-                    Ok(given)
-                }
+                let given = (e.estimates)(own.site, v);
+                let read = match rows_in(a, table, rows, own) {
+                    Ok(rows) => match values_in_turn(e, a, table, rows, turn, own) {
+                        Ok(every) => present(every),
+                        Err(_) => Seq::empty(),
+                    },
+                    Err(_) => Seq::empty(),
+                };
+                Ok(
+                    if allows(e, a.agg, said, read, v, many, given) {
+                        given
+                    } else {
+                        v
+                    },
+                )
             },
         },
     }

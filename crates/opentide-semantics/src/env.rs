@@ -57,8 +57,9 @@ pub ghost enum Crumb {
     /// The named plan. One in `once` starts a way of its own, so that "every
     /// `ref` reads that table".
     Plan(Text),
-    /// The values that the aggregate of this name takes out of lists.
-    Values(Text),
+    /// The aggregate of this name: what it is asked, the order of its values and
+    /// its estimate are its own.
+    Aggregate(Text),
 }
 
 /// Which run it is. One that an event starts goes by the event, so that an
@@ -337,6 +338,17 @@ pub open spec fn and_then<T, U>(a: Fate<T>, f: spec_fn(T) -> Fate<U>) -> Fate<U>
     match a {
         Ok(v) => f(v),
         Err(stop) => Err(stop),
+    }
+}
+
+/// Both of two parts of one row. A failure of the run wins over a row that
+/// goes, whichever is written first.
+pub open spec fn both<T, U>(a: Fate<T>, b: Fate<U>) -> Fate<(T, U)> {
+    match (a, b) {
+        (Ok(a), Ok(b)) => Ok((a, b)),
+        (Err(Stop::Row), Err(stop)) => Err(stop),
+        (Err(stop), _) => Err(stop),
+        (_, Err(stop)) => Err(stop),
     }
 }
 
