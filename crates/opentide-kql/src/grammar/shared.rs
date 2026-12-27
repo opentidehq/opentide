@@ -7,7 +7,7 @@
 //! rule between an item and one or an expression takes (24, 1).
 
 use super::*;
-use crate::parser::tabular::Item;
+use crate::parser::tabular::{Item, Values};
 
 verus! {
 
@@ -141,18 +141,36 @@ pub open spec fn assignment_or_expr(t: Seq<Tok>, i: int) -> Option<int>
 }
 
 // ---- Column patterns
-/// Whether a word that Kusto refuses at `place` stands where a pattern may: a
-/// pattern may start with a word of the language (`where*`), but not with a
-/// boolean, nor, for a column, with an option's name (`kind*`). Kusto refuses
-/// that of a table too (#5513).
-pub open spec fn pattern_refused(t: Seq<Tok>, i: int, place: Place) -> bool {
-    reserved(t, i, place) && (!(on(t, i + 1, K::STAR) && touching(t, i)) || on(t, i, K::BOOLEAN)
-        || !kept(text(t, i)))
+/// Whether the number `text` may be part of a pattern: its digits, or a
+/// hexadecimal one (`0x1e3`), and no `1.5` or `1e3`.
+pub open spec fn whole(text: Seq<char>) -> bool {
+    text.len() > 1 && (text[1] == 'x' || text[1] == 'X') || forall|j: int|
+        0 <= j < text.len() ==> '0' <= #[trigger] text[j] <= '9'
 }
 
-/// Whether token `i` can be part of a column pattern.
+/// Whether the word at `i`, which may start a pattern, is one Kusto refuses: a
+/// word before its star as one an assignment gives (`where*` is a pattern, and
+/// `kind*`, `long*` and `true*` are none), and a word alone as `place` has it.
+pub open spec fn pattern_refused(t: Seq<Tok>, i: int, place: Place) -> bool {
+    reserved(
+        t,
+        i,
+        if on(t, i + 1, K::STAR) && touching(t, i) {
+            Place::Declared
+        } else {
+            place
+        },
+    )
+}
+
+/// Whether token `i` can go on with a pattern: a star, a whole number, or a
+/// word that an assignment may give (`*Id`, not `*long`).
 pub open spec fn gluable(t: Seq<Tok>, i: int) -> bool {
-    on(t, i, K::NUMBER) || on(t, i, K::TIMESPAN) || on(t, i, K::STAR) || name(t, i)
+    on(t, i, K::NUMBER) && whole(text(t, i)) || on(t, i, K::STAR) || name(t, i) && !reserved(
+        t,
+        i,
+        Place::Declared,
+    )
 }
 
 /// Where a run of words, numbers and stars that has reached `end` ends: it
@@ -258,11 +276,22 @@ pub open spec fn ident(t: Seq<Tok>, i: int) -> Option<int> {
 }
 
 // ---- Options
-/// The options where a word that Kusto keeps is no value. Kusto refuses one for
-/// every option: an open difference (#5513).
-pub open spec fn naming(word: Seq<char>) -> bool {
-    word == "with_itemindex"@ || word == "with_node_id"@ || word == "with_source"@ || word
-        == "with_source_id"@ || word == "with_target_id"@ || word == "withsource"@
+/// Whether the option's value at `i` is one that Kusto refuses there: a word,
+/// where `values` says which it takes and `kind` whether the option is a
+/// `kind`, or the sign or the timespan of a property. `true` and `false` are
+/// values anywhere.
+pub open spec fn value_refused(t: Seq<Tok>, i: int, kind: bool, values: Values) -> bool {
+    !on(t, i, K::BOOLEAN) && match values {
+        Values::Free => reserved(t, i, Place::Listed),
+        Values::Parse => reserved(t, i, Place::Listed) && !(kind && (text(t, i) == "relaxed"@
+            || text(t, i) == "simple"@)),
+        Values::Property => reserved(t, i, Place::Declared) || on(t, i, K::MINUS) || on(
+            t,
+            i,
+            K::PLUS,
+        ) || on(t, i, K::TIMESPAN),
+        Values::Checked => false,
+    }
 }
 
 /// The `hint.*` names Kusto's parser knows, spelt as it spells them: it
@@ -300,12 +329,8 @@ pub open spec fn option_value(t: Seq<Tok>, i: int) -> Option<int> {
 }
 
 /// `option: NAME "=" value`, from its name, whatever that is.
-pub open spec fn option_after_name(t: Seq<Tok>, i: int) -> Option<int> {
-    if !on(t, i + 1, K::EQ) || naming(text(t, i)) && !on(t, i + 2, K::BOOLEAN) && reserved(
-        t,
-        i + 2,
-        Place::Listed,
-    ) {
+pub open spec fn option_after_name(t: Seq<Tok>, i: int, values: Values) -> Option<int> {
+    if !on(t, i + 1, K::EQ) || value_refused(t, i + 2, text(t, i) == "kind"@, values) {
         None
     } else {
         option_value(t, i + 2)
@@ -317,9 +342,10 @@ pub open spec fn at_option(t: Seq<Tok>, i: int) -> bool {
     (name(t, i) || on(t, i, K::HINT_NAME)) && on(t, i + 1, K::EQ)
 }
 
-/// `option*`: any name, of the hints those Kusto knows.
+/// `option*`: any name, of the hints those Kusto knows. `values` says which
+/// words they take.
 #[verifier::opaque]
-pub open spec fn options(t: Seq<Tok>, i: int) -> Option<int>
+pub open spec fn options(t: Seq<Tok>, i: int, values: Values) -> Option<int>
     decreases left(t, i),
 {
     if !at_option(t, i) {
@@ -327,9 +353,9 @@ pub open spec fn options(t: Seq<Tok>, i: int) -> Option<int>
     } else if on(t, i, K::HINT_NAME) && !hint(text(t, i)) {
         None
     } else {
-        match option_after_name(t, i) {
+        match option_after_name(t, i, values) {
             Some(e) => if ahead(t, i, e) {
-                options(t, e)
+                options(t, e, values)
             } else {
                 None
             },
@@ -351,7 +377,7 @@ pub open spec fn hint_options(t: Seq<Tok>, i: int) -> Option<int>
     if !known_hint(t, i) {
         Some(i)
     } else {
-        match option_after_name(t, i) {
+        match option_after_name(t, i, Values::Free) {
             Some(e) => if ahead(t, i, e) {
                 hint_options(t, e)
             } else {
@@ -372,22 +398,17 @@ pub open spec fn mv_option_starts(t: Seq<Tok>, i: int) -> bool {
     ) || on(t, i, K::HINT_NAME)
 }
 
-/// `mv_option*`.
+/// `mv_option*`, of the hints those Kusto knows.
 #[verifier::opaque]
 pub open spec fn mv_options(t: Seq<Tok>, i: int) -> Option<int>
     decreases left(t, i),
 {
-    let names_column = on(t, i, K::WITH_ITEMINDEX_KW);
     if !mv_option_starts(t, i) {
         Some(i)
-    } else if !on(t, i + 1, K::EQ) || names_column && !on(t, i + 2, K::BOOLEAN) && reserved(
-        t,
-        i + 2,
-        Place::Listed,
-    ) {
+    } else if on(t, i, K::HINT_NAME) && !hint(text(t, i)) {
         None
     } else {
-        match option_value(t, i + 2) {
+        match option_after_name(t, i, Values::Free) {
             Some(e) => if ahead(t, i, e) {
                 mv_options(t, e)
             } else {
@@ -411,7 +432,7 @@ pub open spec fn named_options(t: Seq<Tok>, i: int, names: Seq<&str>) -> Option<
     if !named_option(t, i, names) {
         Some(i)
     } else {
-        match option_after_name(t, i) {
+        match option_after_name(t, i, Values::Free) {
             Some(e) => if ahead(t, i, e) {
                 named_options(t, e, names)
             } else {
@@ -422,13 +443,28 @@ pub open spec fn named_options(t: Seq<Tok>, i: int, names: Seq<&str>) -> Option<
     }
 }
 
-/// `option ("," option)*`, of `names`, or any where there is none.
+/// Whether an option of the `with` list of `externaldata` starts at `i`: its
+/// name any that an assignment may give.
+pub open spec fn property(t: Seq<Tok>, i: int) -> bool {
+    name(t, i) && on(t, i + 1, K::EQ) && !reserved(t, i, Place::Declared)
+}
+
+/// `option ("," option)*`, of `names`, or any [`property`] where there is none.
 #[verifier::opaque]
 pub open spec fn option_list(t: Seq<Tok>, i: int, names: Seq<&str>) -> Option<int>
     decreases left(t, i),
 {
-    if (names.len() == 0 || named_option(t, i, names)) && at_option(t, i) {
-        match option_after_name(t, i) {
+    let any = names.len() == 0;
+    if any && property(t, i) || !any && named_option(t, i, names) {
+        match option_after_name(
+            t,
+            i,
+            if any {
+                Values::Property
+            } else {
+                Values::Free
+            },
+        ) {
             Some(e) => if ahead(t, i, e) && on(t, e, K::COMMA) {
                 option_list(t, e + 1, names)
             } else {

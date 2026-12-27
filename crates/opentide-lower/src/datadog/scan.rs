@@ -189,6 +189,15 @@ pub fn twice(of: &[Letter], c: char) -> bool {
     false
 }
 
+/// Whether it has `&&` and also `**` or `?`.
+#[verus_spec(r =>
+    ensures
+        r == meaning::crossed(of@),
+)]
+pub fn crossed(of: &[Letter]) -> bool {
+    twice(of, '&') && (twice(of, '*') || has(of, '?'))
+}
+
 /// Whether it has a wildcard.
 #[verus_spec(r =>
     ensures
@@ -625,14 +634,14 @@ fn in_word(of: Letter) -> bool {
     }
 }
 
-/// Whether it is a letter or a mark, or a wildcard.
+/// Whether it is a letter or a mark for certain: a wildcard is none.
 #[verus_spec(r =>
     ensures
         r == meaning::is_letter(of),
 )]
 fn is_letter(of: Letter) -> bool {
     if is(of, '*') || is(of, '?') {
-        return true;
+        return false;
     }
     match shown(of) {
         None => false,
@@ -643,7 +652,7 @@ fn is_letter(of: Letter) -> bool {
     }
 }
 
-/// Whether it is a decimal digit.
+/// Whether it is a decimal digit for certain: a wildcard is none.
 #[verus_spec(r =>
     ensures
         r == meaning::is_digit(of),
@@ -833,6 +842,37 @@ pub fn segments(of: &[Letter]) -> Vec<Vec<Letter>> {
         i += 1;
     }
     out
+}
+
+/// Whether a term is words that escaped spaces, or spaces in quotes that group,
+/// join: one in each part.
+#[verus_spec(r =>
+    ensures
+        r == meaning::in_row(of@),
+)]
+pub fn in_row(of: &[Letter]) -> bool {
+    let parts = segments(of);
+    if parts.len() < 2 {
+        return false;
+    }
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= parts.len(),
+            parts.len() >= 2,
+            terms(parts@) == meaning::segments(of@, of@.len()),
+            forall|k: int| 0 <= k < i ==> uax29(meaning::text_of(#[trigger] terms(parts@)[k])).len() == 1,
+        decreases parts.len() - i
+    ))]
+    while i < parts.len() {
+        proof! { assert(terms(parts@)[i as int] == parts@[i as int]@); }
+        if count_words(&text(&parts[i])) != 1 {
+            proof! { assert(uax29(meaning::text_of(terms(parts@)[i as int])).len() != 1); }
+            return false;
+        }
+        i += 1;
+    }
+    true
 }
 
 /// Whether a term is `*` alone.

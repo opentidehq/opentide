@@ -1,5 +1,5 @@
 //! What a comparison or an end of a range compares with: a number, a number with
-//! a unit of time, or a text.
+//! a unit of time, or a text. And whether it writes what no page gives a meaning.
 //!
 //! What is proved: each function gives what `meaning` calls by the same name, for
 //! every text. Dividing one double by another is the standard library's.
@@ -10,15 +10,17 @@ use opentide_semantics::json::value_of;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::number::is_finite;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::value::{Value, two_to};
+use opentide_semantics::value::{Text, Value, two_to};
 #[cfg(verus_keep_ghost)]
 use vstd::arithmetic::div_mod::{lemma_fundamental_div_mod, lemma_fundamental_div_mod_converse};
 #[cfg(verus_keep_ghost)]
 use vstd::float::FloatBitsProperties;
 use vstd::prelude::*;
 
+use super::fields::same;
 #[cfg(verus_keep_ghost)]
 use super::meaning;
+use super::scan;
 use crate::form::Constant;
 #[cfg(verus_keep_ghost)]
 use crate::told::value_in;
@@ -324,6 +326,80 @@ pub fn operand(text: &str) -> Operand {
         i += 1;
     }
     Operand::Other
+}
+
+/// Whether a text begins as a number and goes on as a unit that is not read.
+#[verus_spec(r =>
+    ensures
+        r == meaning::odd_unit(text@),
+)]
+fn odd_unit(text: &str) -> bool {
+    let all = characters(text);
+    let mut digits = false;
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            all@ == text@,
+            i <= all.len(),
+            forall|k: int| 0 <= k < i ==> meaning::before_unit(#[trigger] text@[k], k),
+            digits == exists|k: int| 0 <= k < i && '0' <= #[trigger] text@[k] <= '9',
+        ensures
+            i <= all.len(),
+            i < all.len() ==> !meaning::before_unit(text@[i as int], i as int),
+        decreases all.len() - i
+    ))]
+    while i < all.len() {
+        let c = all[i];
+        let sign = i == 0 && (c == '+' || c == '-');
+        if !(c.is_ascii_digit() || c == '.' || c == ',' || c == ' ' || sign) {
+            break;
+        }
+        digits = digits || c.is_ascii_digit();
+        i += 1;
+    }
+    let unit = i < all.len()
+        && (all[i].is_ascii_alphabetic() || all[i] == '%' || all[i] == 'µ' || all[i] == 'μ');
+    let odd = digits && unit && matches!(operand(text), Operand::Other);
+    proof! {
+        // Where a unit begins is the first character that is of no number.
+        assert forall|at: int| 0 < at < text@.len() && meaning::begins_unit(#[trigger] text@[at]) && (forall|k: int| 0 <= k < at ==> meaning::before_unit(#[trigger] text@[k], k)) implies at == i by {
+            if at < i {
+                assert(meaning::before_unit(text@[at], at));
+            }
+            if at > i {
+                assert(meaning::before_unit(text@[i as int], i as int));
+            }
+        }
+        if odd {
+            assert(meaning::begins_unit(text@[i as int]));
+        }
+    }
+    odd
+}
+
+/// Whether a comparison or an end of a range writes what no page gives a
+/// meaning.
+#[verus_spec(r =>
+    ensures
+        r == meaning::odd_bound(text@),
+)]
+pub fn odd_bound(text: &str) -> bool {
+    let of = scan::read(text);
+    scan::has(&of, '!')
+        || scan::has(&of, '~')
+        || scan::has(&of, '^')
+        || scan::has(&of, '*')
+        || scan::has(&of, '?')
+        || odd_unit(&scan::text(&of))
+}
+
+/// The same of an end of a range, where `*` alone leaves the side open.
+#[verus_spec(r =>
+    ensures
+        r == meaning::odd_end(text@),
+)]
+pub fn odd_end(text: &str) -> bool {
+    !same(text, "*") && odd_bound(text)
 }
 
 /// A number of one unit in another, as a double.
