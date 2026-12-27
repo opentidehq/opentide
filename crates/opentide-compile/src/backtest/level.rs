@@ -354,3 +354,21 @@ pub fn operator(of: Comparator) -> TriggerOp {
         Comparator::Ne => TriggerOp::Ne,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_instant_and_a_clock_are_read_as_written() {
+        let noon = Timestamp::from_second(1_767_182_400).unwrap();
+        assert_eq!(read_instant("2025-12-31T12:00:00Z"), Some(noon));
+        assert_eq!(read_instant("2025-12-31T14:00:00+02:00"), Some(noon));
+        assert_eq!(read_instant("noon"), None);
+        assert_eq!(
+            read_clock("2027-03-28T02:30:00"),
+            Some(jiff::civil::date(2027, 3, 28).at(2, 30, 0, 0))
+        );
+        assert_eq!(read_clock("noon"), None);
+    }
+}
