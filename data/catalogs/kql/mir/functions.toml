@@ -268,7 +268,7 @@ source = "Asked: `1.02:03:04.5000000`, which no core function writes"
 [[row]]
 of = "conversion"
 names = ["dynamic::element"]
-term = '{"call": "get", "args": [{"call": "list_map", "args": [{"call": "list", "args": [{"arg": 0}]}], "as": "it", "do": {"choose": [[{"test": {"call": "to_json", "args": [{"element": "it"}]}, "op": "prefix", "values": [{"const": "["}], "case": "exact", "missing": false}, {"call": "get", "args": [{"element": "it"}, {"arg": 1}]}]]}}, {"const": 0}]}'
+term = '{"call": "get", "args": [{"call": "list_map", "args": [{"arg": 0}], "as": "it", "do": {"choose": [[{"test": {"call": "to_json", "args": [{"element": "it"}]}, "op": "prefix", "values": [{"const": "["}], "case": "exact", "missing": false}, {"call": "get", "args": [{"element": "it"}, {"arg": 1}]}]]}}, {"const": 0}]}'
 status = "measured"
 source = "Asked: `[n]` of a number, a text or a bag is null, the first and the last too"
 

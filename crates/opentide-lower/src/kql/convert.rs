@@ -137,15 +137,13 @@ pub(super) fn converts(from: Type, to: Type) -> bool {
 
 /// The values of a list as Kusto compares them with a value of a type: each
 /// element of a constant list, and each value of another type, as one of that
-/// type. Beside a text a null is left out; `has_any` reads it as "" instead,
-/// which every text has. (To `has_all`, "" is as if it were not there.)
+/// type. Beside a text a null is left out.
 pub(super) fn elements_as(
     profile: &Profile,
     values: Vec<(Term, Type)>,
     to: Type,
-    any: bool,
 ) -> Vec<(Term, Type)> {
-    let drops = matches!(to, Type::Str) && !any;
+    let drops = matches!(to, Type::Str);
     let mut out = Vec::with_capacity(values.len());
     for (value, ty) in values {
         if let Some(list) = elements_of_list(profile, &value, to, drops) {
@@ -190,8 +188,6 @@ fn elements_of_list(profile: &Profile, of: &Term, to: Type, drops: bool) -> Opti
 /// An element of a constant list as a value of a type; `None` where it stays.
 fn element_as(profile: &Profile, of: &Json, to: Type) -> Option<Term> {
     let (term, from) = match &of.kind {
-        // Where a null is not left out, it is "" beside a text.
-        Is::Null if matches!(to, Type::Str) => return Some(Term::text("")),
         Is::Str(text) => (Term::text(text), Type::Str),
         Is::Int(n) => (Term::constant(Constant::Int(*n)), Type::Long),
         Is::Bool(b) => (Term::constant(Constant::Bool(*b)), Type::Bool),
@@ -208,6 +204,10 @@ fn one_as(profile: &Profile, term: Term, from: Type, to: Type) -> Term {
         Some(made) => Term::constant(made),
         // Kusto writes an exponent where the row of the pair does not.
         None if real => of_row(None, "tostring", vec![given(term)], Why::Unsupported),
+        None if matches!((from, to), (Type::Real, Type::Bool)) => {
+            let whole = converted(profile, term, from, Type::Long);
+            converted(profile, whole, Type::Long, to)
+        }
         None => converted(profile, term, from, to),
     }
 }
@@ -220,7 +220,8 @@ fn cast_constant(of: &Term, to: Type) -> Option<Constant> {
     match (&value.kind, to) {
         (Is::Real(bits), Type::Str) => Some(Constant::Text(real_text(*bits)?)),
         (Is::Real(bits), Type::Int | Type::Long) => Some(Constant::Int(whole_part(*bits)?)),
-        (Is::Real(bits), Type::Bool) => Some(Constant::Bool(real_of(*bits) != 0.0)),
+        // The fraction is cut first, which `tobool` does not do.
+        (Is::Real(bits), Type::Bool) => Some(Constant::Bool(real_of(*bits).abs() >= 1.0)),
         (Is::Bool(b), Type::Int | Type::Long | Type::Real) => Some(Constant::Int(i64::from(*b))),
         (Is::Int(n), Type::Bool) => Some(Constant::Bool(*n != 0)),
         _ => None,
@@ -243,8 +244,8 @@ fn whole_part(bits: u64) -> Option<i64> {
     fits.then_some(of as i64)
 }
 
-/// A real number as KQL writes it as a text, where Rust writes it the same: with
-/// an exponent they differ.
+/// A real number as KQL writes it as a text, where Rust is known to write it the
+/// same: a smaller one has an exponent in KQL, and of a larger one it is not known.
 fn real_text(bits: u64) -> Option<String> {
     let of = real_of(bits);
     let plain = of == 0.0 || (1e-4..1e15).contains(&of.abs());
@@ -278,27 +279,26 @@ fn is_null(of: &Term) -> bool {
     matches!(of.as_constant(), Some((value, None)) if matches!(value.kind, Is::Null))
 }
 
+/// [`has_null`] of values with their types.
+pub(super) fn has_null_among(values: &[(Term, Type)]) -> bool {
+    values.iter().any(|(value, _)| holds_null(value))
+}
+
 /// Whether a value of a list, or an element of a constant one, is null.
 pub(super) fn has_null(values: &[Term]) -> bool {
-    let mut i = 0;
-    while i < values.len() {
-        if is_null(&values[i]) {
-            return true;
-        }
-        if let Some((value, None)) = values[i].as_constant()
-            && let Is::List(all) = &value.kind
-        {
-            let mut n = 0;
-            while n < all.len() {
-                if matches!(all[n].kind, Is::Null) {
-                    return true;
-                }
-                n += 1;
-            }
-        }
-        i += 1;
+    values.iter().any(holds_null)
+}
+
+/// Whether a term is the constant null or a constant list with one in it.
+fn holds_null(of: &Term) -> bool {
+    let Some((value, None)) = of.as_constant() else {
+        return false;
+    };
+    match &value.kind {
+        Is::Null => true,
+        Is::List(all) => all.iter().any(|one| matches!(one.kind, Is::Null)),
+        _ => false,
     }
-    false
 }
 
 /// A term as an argument of a row.
@@ -479,15 +479,58 @@ pub(super) fn member(of: Term, name: Term) -> Term {
 /// its element, so a call that is of a list makes it one again; no module can tell
 /// the two, and an array is what a query means that asks for its first element.
 /// Where they can be told apart it is a list or nothing: `get` alone would give a
-/// value that is no list for the numbers 0 and -1.
+/// value that is no list for the numbers 0 and -1. What `split` gives is always a list
+/// and is not asked, as each question takes room that a module has little of.
 pub(super) fn nth(profile: &Profile, of: Term, number: Term) -> Term {
     if !is_exact(of.draft()) {
         Term::call("get", vec![whole_list(of), number])
-    } else if is_past_one(&number) {
+    } else if is_past_one(&number) || calls(of.draft(), "split") {
         Term::call("get", vec![of, number])
     } else {
-        let given = vec![given(of), given(number)];
+        let given = vec![given(in_a_list(of)), given(number)];
         made(profile, "conversion", "dynamic::element", given)
+    }
+}
+
+/// The list of one value. What a row wrote once is already the first of a list of
+/// one ([`crate::fill::once`]), and that list is taken as it is.
+fn in_a_list(of: Term) -> Term {
+    match list_it_is_first_of(of.draft()) {
+        Some(all) => Term::from_json(crate::form::copy(all)),
+        None => Term::call("list", vec![of]),
+    }
+}
+
+/// The list of one that a value is the first element of: `get(all, 0)`, where
+/// `all` maps a list of one.
+fn list_it_is_first_of(of: &Json) -> Option<&Json> {
+    let [all, number] = arguments(of, "get")? else {
+        return None;
+    };
+    if !matches!(under(number, "const")?.kind, Is::Int(0)) {
+        return None;
+    }
+    let [mapped] = arguments(all, "list_map")? else {
+        return None;
+    };
+    let mut mapped = mapped;
+    while let Some([inner]) = arguments(mapped, "list_map") {
+        mapped = inner;
+    }
+    let [_] = arguments(mapped, "list")? else {
+        return None;
+    };
+    Some(all)
+}
+
+/// The arguments of a draft that is a call of this function.
+fn arguments<'j>(of: &'j Json, name: &str) -> Option<&'j [Json]> {
+    if !calls(of, name) {
+        return None;
+    }
+    match &under(of, "args")?.kind {
+        Is::List(args) => Some(args),
+        _ => None,
     }
 }
 
@@ -522,7 +565,7 @@ pub(super) fn column(profile: &Profile, name: &str, ty: Type, to: Option<Type>) 
         return (field, ty);
     };
     let there = Predicate::present(field.again());
-    let made = converted(profile, field, ty, to);
+    let made = one_as(profile, field, ty, to);
     (Term::choose(vec![(there, made)], None), to)
 }
 

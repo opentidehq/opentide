@@ -385,9 +385,15 @@ impl Kql<'_> {
         let to = element_type(&how, left.1);
         let mut values = self.set(set, to, row);
         let profile = self.s.profile;
+        let any = matches!(how, Membership::Texts(TextOp::Listed, Quantor::Any));
+        if any && convert::has_null_among(&values) {
+            // `has_any` finds a null in every value, also in one that is null.
+            let values = values.into_iter().map(|(value, _)| value).collect();
+            let test = compared::settled(profile, left, values, true);
+            return Expressed::Test(test.written(written));
+        }
         if let Some(to) = to {
-            let any = matches!(how, Membership::Texts(TextOp::Listed, Quantor::Any));
-            values = convert::elements_as(profile, values, to, any);
+            values = convert::elements_as(profile, values, to);
         }
         // `in~` of what has no letter case is `in`.
         let how = match how {
