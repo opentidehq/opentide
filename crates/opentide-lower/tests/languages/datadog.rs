@@ -140,7 +140,8 @@ fn oracle() {
 /// A list with ten times the parts takes some ten times as long. The shorter one
 /// is lowered ten times, so that both sides run as long and a busy machine
 /// interrupts them alike: they take about the same, and a quadratic one would
-/// take ten times as long.
+/// take ten times as long. The two take turns, so that a machine that is busy
+/// for a while is busy for both.
 #[test]
 fn a_long_list_is_linear() {
     let clauses = |parts: usize| {
@@ -157,17 +158,12 @@ fn a_long_list_is_linear() {
         let all: Vec<String> = (0..parts).map(|n| format!("w{n}")).collect();
         format!("{of}{}", all.join(by))
     };
-    let takes = |query: String, times: usize| {
-        (0..3)
-            .map(|_| {
-                let start = std::time::Instant::now();
-                for _ in 0..times {
-                    assert_eq!(lower(&query, Surface::Rule).unwrap().gave_up, None);
-                }
-                start.elapsed()
-            })
-            .min()
-            .unwrap()
+    let takes = |query: &str, times: usize| {
+        let start = std::time::Instant::now();
+        for _ in 0..times {
+            assert_eq!(lower(query, Surface::Rule).unwrap().gave_up, None);
+        }
+        start.elapsed()
     };
     let bounds = |parts: usize| {
         let of: Vec<String> = (0..parts).map(|n| format!(">{n}")).collect();
@@ -181,7 +177,10 @@ fn a_long_list_is_linear() {
         (glued("", "-", 300), glued("", "-", 3000)),
         (glued("*:", "&&", 300), glued("*:", "&&", 3000)),
     ] {
-        let (short, long) = (takes(short, 10), takes(long, 1));
+        let (short, long) = (0..8)
+            .map(|_| (takes(&short, 10), takes(&long, 1)))
+            .reduce(|(short, long), (s, l)| (short.min(s), long.min(l)))
+            .unwrap();
         assert!(long < short * 4, "ten short: {short:?}, one long: {long:?}");
     }
 }
