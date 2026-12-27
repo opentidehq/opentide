@@ -631,10 +631,10 @@ fn key_values(
                 to_values(r),
                 read_all(
                     keyed(f, keyed_of(*keys)).terms,
-                    s.part(9).part(0).on(n as nat, record_of(table@[n as int].row)),
+                    s.part(9).part(0).on(n as nat, record_of(*table@[n as int].row)),
                 ),
             ) by {
-                let own = s.part(9).part(0).on(n as nat, record_of(table@[n as int].row));
+                let own = s.part(9).part(0).on(n as nat, record_of(*table@[n as int].row));
                 assert(is_here(*w, on, f, own));
                 lemma_key_values(f, keyed_of(*keys), own);
                 assert(agrees(
@@ -737,10 +737,7 @@ fn one_group(
     lay(&mut row, names, &values);
     lay(&mut row, &columns_of_aggs(aggs), &more);
     let mut out: Vec<Line> = Vec::new();
-    out.push(Line {
-        row,
-        behind: events_behind(table, &some, w.budget)?,
-    });
+    out.push(Line::new(row, events_behind(table, &some, w.budget)?));
     proof! { assert(lines_of(out@) =~= seq![line_of(out@[0])]); }
     Ok(out)
 }

@@ -25,12 +25,13 @@ schemas and definitions are given to it, never fetched.
 | `called` | calls of the functions that languages share (letter case, length, last part, join, a list's elements), each with the value it has, proved |
 | `placed` | predicates and terms each at its place, and the connectives of two truth values, proved |
 | `clock` | ghost only: a time or a duration that a module writes is read back as the same |
+| `texts` | what the texts of a query are read as, proved, one definition for every language of Elasticsearch: numbers, dates and moves of `now`, addresses and networks, versions, words, and Lucene's lenient reading |
 | `indexed` | ghost only: what Elasticsearch finds for a literal beside a field, for Kibana KQL, Lucene and EQL |
 | `lucene` | Lucene, for Elasticsearch, Graylog and Carbon Black: `meaning` (ghost) is what a query means, `tree` reads its lists of clauses, `mod` and `carbon_black` lower each clause |
 | `pattern` | a pattern with `*` as a test of a whole value, proved |
 | `glob` | the same with `*` and `?`, in any letter case, proved |
 | `words` | the text of every option's word; the words are `opentide-semantics`'s own types |
-| `profile` | a language's profile, read from TOML: the ten answers, the open values, and a row for each operator and function, whose expression is JSON with holes |
+| `profile` | a language's profile, read from TOML: the ten answers, the open values, and a row for each operator and function, whose expression is JSON with holes; `profile_of` is what its text says, and reading it is proved to give that |
 | `fill` | the holes of a row's expression, filled, proved: each argument stands where the row asks for it (`filling`), or a large one is written once (`once`) |
 | `alert` | the alert level a rule's block says, and its columns: `meaning` (ghost) is what a module's has to be for it, `written` writes the JSON, proved |
 | `session` | one lowering at work: named plans, places, expansions, and what the query's tree says must be kept |

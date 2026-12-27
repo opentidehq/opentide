@@ -34,6 +34,7 @@ pub mod ast;
 pub mod lexer;
 #[doc(hidden)]
 pub mod parser;
+pub mod reading;
 #[doc(hidden)]
 pub mod syntax;
 // The typed AST and `T!` name the kinds from the crate root.

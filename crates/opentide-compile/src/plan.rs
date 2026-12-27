@@ -2585,6 +2585,8 @@ pub fn walk_folders_logged<F: Folders>(
         assert(listings =~= listings_of(folders, listed));
         assert(*log =~= *old(log) + listed);
     }
+    // Near its limit: a solver of its own keeps the rest of the crate out of it.
+    #[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             0 <= k <= entries@.len(),

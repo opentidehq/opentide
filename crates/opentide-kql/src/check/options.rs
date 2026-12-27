@@ -6,6 +6,7 @@
 //! `hint.*` value and a boolean are not, as in Kusto.
 
 use super::in_other_case;
+use crate::parser::reserved::names_column;
 use crate::syntax::{Lang, SyntaxKind as K, SyntaxNode};
 use crate::{Catalog, OperatorOption};
 use opentide_core::{Diagnostic, LineIndex, Range, codes, suggest};
@@ -16,18 +17,29 @@ use rowan::{GreenNodeData, NodeOrToken, TextRange, TextSize};
 /// `__` names (`__isFuzzy`) Kusto takes too.
 const NAMED: &[&str] = &["join", "lookup", "union", "parse", "parse-where", "scan"];
 
-/// The options whose value names a column, which brackets may hold.
-const COLUMNS: &[&str] = &[
-    "hint.pass_filters_column",
-    "hint.shufflekey",
-    "with_component_id",
+/// The options Kusto's parser takes after `externaldata`, beside the hints:
+/// any other is an error. None is documented, and `with (...)` holds the
+/// operator's properties.
+const EXTERNALDATA: &[&str] = &[
+    "__crossCluster",
+    "__crossDB",
+    "__id",
+    "__isFuzzy",
+    "__noWithSource",
+    "__packedColumn",
+    "__sourceColumnIndex",
+    "bagexpansion",
+    "bin_legacy",
+    "cycles",
+    "decodeblocks",
+    "expandoutput",
+    "force_remote",
+    "isfuzzy",
+    "kind",
     "with_itemindex",
     "with_match_id",
-    "with_node_id",
     "with_source",
-    "with_source_id",
     "with_step_name",
-    "with_target_id",
     "withsource",
 ];
 
@@ -164,7 +176,8 @@ pub(super) fn check(
             render_property(green, start, name, &query, out);
         } else if let Some(op) = operator_name(parent.kind()) {
             option(green, start, name, op, &query, out);
-        } else if !unchecked(node, &parent, name.1) {
+        } else if !unchecked(node, &parent, name.1) && !of_externaldata(&parent, name, &query, out)
+        {
             word_in_brackets(green, start, name.1, &query, out);
         }
     }
@@ -181,6 +194,30 @@ fn unchecked(node: &SyntaxNode, parent: &SyntaxNode, name: &str) -> bool {
         || parent.kind() == K::EXTERNALDATA_EXPRESSION
             && (parent.green().children().take(node.index()))
                 .any(|c| <Lang as rowan::Language>::kind_from_raw(c.kind()) == K::WITH_KW)
+}
+
+/// An error for the option `name`, before the columns of an `externaldata`,
+/// that Kusto does not know, and whether there is one. A wrong hint the parser
+/// reports.
+// unproved(vendor): which options it takes is Kusto's to say; the cases of
+// tests/operator_options.rs have its verdicts
+fn of_externaldata(
+    parent: &SyntaxNode,
+    (kind, text, range): (K, &str, TextRange),
+    query: &Query<'_>,
+    out: &mut Vec<Diagnostic>,
+) -> bool {
+    let wrong = parent.kind() == K::EXTERNALDATA_EXPRESSION
+        && kind != K::HINT_NAME
+        && !EXTERNALDATA.contains(&text);
+    if wrong {
+        out.push(Diagnostic::error(
+            codes::KQL_PARSE_ERROR,
+            format!("`{text}` is not an option of `externaldata`: write a property in `with (...)`, after the source"),
+            query.range(range),
+        ));
+    }
+    wrong
 }
 
 /// An error when the options just before `node`, in the same list of
@@ -282,7 +319,7 @@ fn word_in_brackets(
     };
     let bracketed = first_token(value, range.start())
         .is_some_and(|(kind, ..)| matches!(kind, K::QUOTED_IDENT | K::L_BRACKET));
-    let wrong = bracketed && !COLUMNS.contains(&name);
+    let wrong = bracketed && !names_column(name);
     if wrong {
         out.push(Diagnostic::error(
             codes::KQL_PARSE_ERROR,
@@ -329,6 +366,16 @@ fn check_value(
     };
     let text = query.text(range);
     let name = &row.name;
+    // A keyword (`kind=where`) the parser has refused already, in general terms:
+    // what the option takes says more, in the same place of the list, whose
+    // first is the syntax error.
+    let mut wrong = |d: Diagnostic| {
+        let refused = |o: &&mut Diagnostic| o.code == codes::KQL_PARSE_ERROR && o.range == d.range;
+        match out.iter_mut().find(refused) {
+            Some(o) => *o = d,
+            None => out.push(d),
+        }
+    };
     let what = match row.kind.as_deref() {
         Some("enum") => {
             if row.numbers && number(text)
@@ -344,7 +391,7 @@ fn check_value(
                 expected(&row.values)
             );
             let values = row.values.iter().map(String::as_str);
-            out.push(named(what, text, values, query.range(range)));
+            wrong(named(what, text, values, query.range(range)));
             return;
         }
         Some("boolean") if first != K::BOOLEAN => {
@@ -355,7 +402,7 @@ fn check_value(
         }
         _ => return,
     };
-    out.push(Diagnostic::error(
+    wrong(Diagnostic::error(
         codes::KQL_PARSE_ERROR,
         what,
         query.range(range),

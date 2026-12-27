@@ -5,7 +5,8 @@
 use opentide_mir::Kind;
 
 use super::Kql;
-use super::scalar::{Expressed, Row, whole_of};
+use super::convert::whole_of;
+use super::scalar::{Expressed, Row};
 use super::tree::{Argument, Call, Expr, Says};
 use super::types::{Type, order_of};
 use crate::form::{
