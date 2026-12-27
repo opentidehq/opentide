@@ -74,7 +74,7 @@ pub open(crate) spec fn around(by: Bounds, of: Told) -> bool {
     ensures
         r == formal::near(ratio_of(*of).0, ratio_of(*of).1),
 )]
-fn near(of: &Ratio) -> Option<u64> {
+pub(crate) fn near(of: &Ratio) -> Option<u64> {
     match nearest(of.top.minus, &of.top.size, &of.under) {
         Some(0x8000_0000_0000_0000) => Some(0),
         r => r,
