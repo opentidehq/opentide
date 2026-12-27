@@ -339,33 +339,52 @@ proof fn lemma_first(u: int, v: int, falls: bool, part: int, g: int, k: int, t: 
     ;
 }
 
-/// One squaring, rounded down.
-proof fn lemma_squared(c: int, d: int, t: int, b: real, i: nat)
+/// One squaring in units of 2^-q, rounded down to units of 2^h more.
+proof fn lemma_squared(c: int, d: int, q: nat, h: nat, b: real, i: nat)
     requires
-        t > 0,
+        h <= 2 * q,
         c >= 0,
         d >= 0,
-        d * t <= c * c,
-        over(c, t) <= raised(b, two_to(i)),
+        d * two_to(h) <= c * c,
+        over(c, two_to(q) as int) <= raised(b, two_to(i)),
     ensures
-        over(d, t) <= raised(b, two_to(i + 1)),
+        over(d, two_to((2 * q - h) as nat) as int) <= raised(b, two_to(i + 1)),
 {
-    let (x, y, p) = (over(c, t), over(d, t), raised(b, two_to(i)));
+    let (t, u, w) = (two_to(q) as int, two_to((2 * q - h) as nat) as int, two_to(h) as int);
+    lemma_two_to(q, q);
+    lemma_two_to((2 * q - h) as nat, h);
+    lemma_two_to(h, 0);
+    let (x, y, p) = (over(c, t), over(d, u), raised(b, two_to(i)));
     lemma_raised_sum(b, two_to(i), two_to(i));
     assert(two_to(i + 1) == two_to(i) + two_to(i));
-    lemma_product(d, t);
+    lemma_product(d, w);
     lemma_product(c, c);
+    lemma_product(t, t);
+    lemma_product(u, w);
     lemma_over(c, t, 0, 1);
     lemma_over(0, 1, c, t);
-    lemma_over(d, t, 0, 1);
+    lemma_over(d, u, 0, 1);
     assert(over(0, 1) == 0real);
-    let (cr, dr, tr) = (c as real, d as real, t as real);
+    let (cr, dr, tr, ur, wr) = (c as real, d as real, t as real, u as real, w as real);
+    let uw = ur * wr;
+    assert(uw > 0real) by (nonlinear_arith)
+        requires
+            uw == ur * wr,
+            ur > 0real,
+            wr > 0real,
+    ;
+    assert(y * uw <= (x * x) * uw) by (nonlinear_arith)
+        requires
+            y * ur == dr,
+            x * tr == cr,
+            dr * wr <= cr * cr,
+            uw == ur * wr,
+            uw == tr * tr,
+    ;
     assert(y <= x * x) by (nonlinear_arith)
         requires
-            y * tr == dr,
-            x * tr == cr,
-            dr * tr <= cr * cr,
-            tr > 0real,
+            y * uw <= (x * x) * uw,
+            uw > 0real,
     ;
     assert(x * x <= p * p) by (nonlinear_arith)
         requires
@@ -407,21 +426,23 @@ proof fn lemma_last(c: int, t: int, x: real, n: nat)
 
 } // verus!
 
-/// `(1 + x/n)^n` for `x = u / v`, or for its opposite, and `n = 2^k`, in units
-/// of 2^-q and rounded down; nothing where that leaves nothing.
+/// `(1 + x/n)^n` for `x = u / v`, or for its opposite, and `n = 2^k`, rounded
+/// down, and its units: 2^-q for the second number. Each step keeps some
+/// `keep` bits. Nothing where rounding leaves nothing.
 #[verus_spec(r =>
     requires
         v.is() > 0,
-        k <= q,
+        k <= keep <= 2 * MOST_LONG,
     ensures
-        r matches Some(r) ==> {
+        r matches Some((r, q)) ==> {
             let x = if falls { -over(u.is() as int, v.is() as int) } else { over(u.is() as int, v.is() as int) };
             &&& r.is() > 0
             &&& below_exp(x, over(r.is() as int, two_to(q as nat) as int))
             &&& above_exp(-x, over(two_to(q as nat) as int, r.is() as int))
         },
 )]
-pub(crate) fn climbed(u: &Big, v: &Big, falls: bool, k: u32, q: u32) -> Option<Big> {
+pub(crate) fn climbed(u: &Big, v: &Big, falls: bool, k: u32, keep: u32) -> Option<(Big, u32)> {
+    let mut q = keep;
     let (part, more) = whole_part(&u.doubled(q - k), v);
     let one = Big::of(1).doubled(q);
     let part = if falls && more {
@@ -458,22 +479,30 @@ pub(crate) fn climbed(u: &Big, v: &Big, falls: bool, k: u32, q: u32) -> Option<B
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             i <= k,
-            t == two_to(q as nat),
-            t > 0,
-            over(c.is() as int, t as int) <= raised(b, two_to(i as nat)),
+            q <= 2 * MOST_LONG,
+            over(c.is() as int, two_to(q as nat) as int) <= raised(b, two_to(i as nat)),
         decreases k - i,
     ))]
     while i < k {
-        let (next, _) = c.times(&c).halved(q);
-        proof! { lemma_squared(c.is() as int, next.is() as int, t as int, b, i as nat); }
+        let square = c.times(&c);
+        let more = long(&square).saturating_sub(keep).min(2 * q);
+        let (next, _) = square.halved(more);
+        proof! { lemma_squared(c.is() as int, next.is() as int, q as nat, more as nat, b, i as nat); }
         c = next;
+        q = 2 * q - more;
+        if q > 2 * MOST_LONG {
+            return None;
+        }
         i += 1;
     }
     if matches!(c.cmp(&Big::of(0)), Ordering::Equal) {
         return None;
     }
-    proof! { lemma_last(c.is() as int, t as int, x, n); }
-    Some(c)
+    proof! {
+        lemma_two_to(q as nat, 0);
+        lemma_last(c.is() as int, two_to(q as nat) as int, x, n);
+    }
+    Some((c, q))
 }
 
 // --- Far from 0 --------------------------------------------------------------
@@ -566,6 +595,7 @@ proof fn lemma_some_above(u: int, v: int) -> (r: int)
     lemma_raised_one(n);
     lemma_raised_grows(1real, wr * s, n);
     lemma_raised_sign(wr, n);
+    assert(r as real > 0real);
     r
 }
 
@@ -712,12 +742,12 @@ pub(crate) fn e_to(low: &Ratio, high: &Ratio, bits: u32) -> Result<Option<u64>, 
         }
         return settled(&by);
     }
-    let (k, q) = steps(low, bits);
-    let Some(under) = climbed(&low.top.size, &low.under, falls, k, q) else {
+    let (k, keep) = steps(low, bits);
+    let Some((under, q)) = climbed(&low.top.size, &low.under, falls, k, keep) else {
         return Err(Unsettled);
     };
-    let (j, p) = steps(high, bits);
-    let Some(least) = climbed(&high.top.size, &high.under, !sinks, j, p) else {
+    let (k, keep) = steps(high, bits);
+    let Some((least, p)) = climbed(&high.top.size, &high.under, !sinks, k, keep) else {
         return Err(Unsettled);
     };
     let by = Bounds {
@@ -788,17 +818,17 @@ fn past(low: &Ratio, high: &Ratio, far: Big) -> Result<Option<u64>, Unsettled> {
     Ok(None)
 }
 
-/// How often to square for so many bits of e to a power, and in which units: a
-/// choice that no proof rests on.
+/// How often to square for so many bits of e to a power, and how many bits to
+/// keep: a choice that no proof rests on.
 #[verus_spec(r =>
     ensures
-        r.0 <= r.1,
+        r.0 <= r.1 <= MOST_LONG,
 )]
 fn steps(of: &Ratio, bits: u32) -> (u32, u32) {
-    let whole = most_whole(of);
-    let k = bits.min(0x1_0000) + 2 * bits_of(whole) + 2;
-    // Each squaring doubles the error of rounding, and e^-x is small.
-    (k, k + bits.min(0x1_0000) + whole + whole / 2 + 8)
+    let bits = bits.min(0x1_0000);
+    let k = bits + 2 * bits_of(most_whole(of)) + 2;
+    // Each squaring doubles the error of rounding.
+    (k, k + bits + 8)
 }
 
 /// The whole part of the size of a fraction, or `FAR` when it is that far.
@@ -848,4 +878,26 @@ pub(crate) fn bits_of(n: u32) -> u32 {
         many += 1;
     }
     many
+}
+
+/// The most bits that a fraction is read to have.
+#[verus_verify]
+pub(crate) const MOST_LONG: u32 = 0x10_0000;
+
+/// How many bits a number has, or `MOST_LONG`.
+#[verus_spec(r =>
+    ensures
+        r <= MOST_LONG,
+)]
+pub(crate) fn long(of: &Big) -> u32 {
+    let many = of.length();
+    if many == 0 {
+        return 0;
+    }
+    if many > 0x7fff {
+        return MOST_LONG;
+    }
+    #[expect(clippy::cast_possible_truncation, reason = "it is small")]
+    let below = (many - 1) as u32 * 32;
+    below + bits_of(of.digit(many - 1))
 }

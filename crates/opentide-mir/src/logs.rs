@@ -21,7 +21,7 @@ use crate::big::Big;
 use crate::bounds::{Bounds, whole_part};
 #[cfg(verus_keep_ghost)]
 use crate::bounds::{MOST_BITS, around};
-use crate::limit::{bits_of, climbed};
+use crate::limit::{MOST_LONG, bits_of, climbed, long};
 #[cfg(verus_keep_ghost)]
 use crate::limit::{lemma_no_power, lemma_turned_over, lemma_whole};
 use crate::ratio::{Ratio, Signed};
@@ -132,7 +132,7 @@ pub(crate) proof fn lemma_over_turned(n: int, d: int)
 )]
 fn log_above(n: &Big, d: &Big, bits: u32) -> Option<Log> {
     let guess = guessed(n, d, bits)?;
-    let (k, q) = steps(&guess, bits + 4);
+    let (k, keep) = steps(&guess, bits + 4);
     let one = Big::of(1).doubled(guess.places);
     let width = guess.of.halved(bits).0.plus(&Big::of(1));
     let low = less(&guess.of, &width);
@@ -143,20 +143,22 @@ fn log_above(n: &Big, d: &Big, bits: u32) -> Option<Log> {
     }
     proof! {
         lemma_two_to(guess.places as nat, 0);
-        lemma_two_to(q as nat, 0);
         assert(1 * two_to(guess.places as nat) == two_to(guess.places as nat));
     }
-    let falling = climbed(&low, &one, true, k, q)?;
-    let rising = climbed(&high, &one, false, k, q)?;
-    if matches!(n.times(&falling).cmp(&d.doubled(q)), Ordering::Less)
-        || matches!(n.doubled(q).cmp(&rising.times(d)), Ordering::Greater)
+    let (falling, p) = climbed(&low, &one, true, k, keep)?;
+    let (rising, q) = climbed(&high, &one, false, k, keep)?;
+    if matches!(n.times(&falling).cmp(&d.doubled(p)), Ordering::Less)
+        || matches!(n.doubled(q).cmp(&d.times(&rising)), Ordering::Greater)
     {
         return None;
     }
     proof! {
-        let (t, s) = (two_to(q as nat) as int, two_to(guess.places as nat) as int);
+        let (t, u) = (two_to(p as nat) as int, two_to(q as nat) as int);
+        let s = two_to(guess.places as nat) as int;
+        lemma_two_to(p as nat, 0);
+        lemma_two_to(q as nat, 0);
         lemma_checked(over(low.is() as int, s), n.is() as int, d.is() as int, falling.is() as int, t);
-        lemma_checked(over(high.is() as int, s), n.is() as int, d.is() as int, rising.is() as int, t);
+        lemma_checked(over(high.is() as int, s), n.is() as int, d.is() as int, rising.is() as int, u);
         assert(--over(low.is() as int, s) == over(low.is() as int, s));
     }
     Some(Log {
@@ -177,28 +179,6 @@ struct Guess {
     zeros: u32,
 }
 
-/// The most bits that a fraction is read to have, for a guess.
-#[verus_verify]
-pub(crate) const MOST_LONG: u32 = 0x10_0000;
-
-/// How many bits a number has, or `MOST_LONG`.
-#[verus_spec(r =>
-    ensures
-        r <= MOST_LONG,
-)]
-pub(crate) fn long(of: &Big) -> u32 {
-    let many = of.length();
-    if many == 0 {
-        return 0;
-    }
-    if many > 0x7fff {
-        return MOST_LONG;
-    }
-    #[expect(clippy::cast_possible_truncation, reason = "it is small")]
-    let below = (many - 1) as u32 * 32;
-    below + bits_of(of.digit(many - 1))
-}
-
 /// What is left of a number without another, or 0.
 #[verus_spec(r =>
     ensures
@@ -212,14 +192,14 @@ fn less(a: &Big, b: &Big) -> Big {
     }
 }
 
-/// How often to square, and in which units, for so many bits of a guess: a
-/// choice that no proof rests on.
+/// How often to square, and how many bits to keep, for so many bits of a guess:
+/// a choice that no proof rests on.
 #[verus_spec(r =>
     requires
         need <= 3 * MOST_BITS,
         of.zeros <= MOST_LONG,
     ensures
-        r.0 <= r.1,
+        r.0 <= r.1 <= 2 * MOST_LONG,
 )]
 fn steps(of: &Guess, need: u32) -> (u32, u32) {
     let whole = of.of.halved(of.places).0;
@@ -230,7 +210,27 @@ fn steps(of: &Guess, need: u32) -> (u32, u32) {
     };
     // The two powers are apart by c^2/n, which is to be less than c 2^-need.
     let k = (need + bits_of(whole) + 2).saturating_sub(of.zeros) + 1;
-    (k, k + need + of.zeros + whole + whole / 2 + 8)
+    (k, (k + need + of.zeros + 8).min(MOST_LONG).max(k))
+}
+
+/// A quotient of at most 1 in units of 2^-places, or one or two units off:
+/// for a guess, no proof rests on it. 0 where the divisor is 0.
+#[verus_spec(r =>
+    ensures
+        b.is() == 0 ==> r.is() == 0,
+)]
+fn share(a: &Big, b: &Big, places: u32) -> Big {
+    let far = long(b).saturating_sub(places.min(MOST_LONG) + 8);
+    let (above, below) = (a.halved(far).0, b.halved(far).0);
+    if matches!(below.cmp(&Big::of(0)), Ordering::Equal) {
+        return Big::of(0);
+    }
+    proof! {
+        lemma_two_to(far as nat, 0);
+        assert(b.is() > 0) by (nonlinear_arith)
+            requires below.is() * two_to(far as nat) <= b.is(), below.is() > 0, two_to(far as nat) >= 1;
+    }
+    whole_part(&above.doubled(places), &below).0
 }
 
 /// The logarithm of `n / d` to some more than so many bits; nothing when it is
@@ -257,7 +257,7 @@ fn guessed(n: &Big, d: &Big, bits: u32) -> Option<Guess> {
     let near = d.doubled(e);
     let rest = less(&near, n).plus(&less(n, &near));
     // log m = 2 (z + z^3/3 + ..), where z = (m - 1)/(m + 1)
-    let z = whole_part(&rest.doubled(places), &n.plus(&near)).0;
+    let z = share(&rest, &n.plus(&near), places);
     let cube = z.times(&z).halved(places).0.times(&z).halved(places).0;
     let part = z.plus(&whole_part(&cube, &Big::of(3)).0).doubled(1);
     let twos = Big::of(LOG_OF_TWO)
@@ -287,19 +287,16 @@ fn guessed(n: &Big, d: &Big, bits: u32) -> Option<Guess> {
     ))]
     while have < bits + 6 {
         have = (have * 3 + 3).min(bits + 6);
-        let (k, q) = steps(&guess, have);
+        let (k, keep) = steps(&guess, have);
         proof! {
             lemma_two_to(places as nat, 0);
             assert(1 * two_to(places as nat) == two_to(places as nat));
         }
-        let power = climbed(&guess.of, &Big::of(1).doubled(places), false, k, q)?;
-        let (wanted, got) = (n.doubled(q), power.times(d));
+        let (power, q) = climbed(&guess.of, &Big::of(1).doubled(places), false, k, keep)?;
+        let (wanted, got) = (n.doubled(q), d.times(&power));
         let both = wanted.plus(&got);
-        if matches!(both.cmp(&Big::of(0)), Ordering::Equal) {
-            return None;
-        }
-        let up = whole_part(&less(&wanted, &got).doubled(places + 1), &both).0;
-        let down = whole_part(&less(&got, &wanted).doubled(places + 1), &both).0;
+        let up = share(&less(&wanted, &got), &both, places + 1);
+        let down = share(&less(&got, &wanted), &both, places + 1);
         guess = Guess {
             of: less(&guess.of.plus(&up), &down),
             places,

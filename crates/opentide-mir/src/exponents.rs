@@ -37,12 +37,12 @@ use crate::big::Big;
 #[cfg(verus_keep_ghost)]
 use crate::bounds::real_of;
 use crate::bounds::{Bounds, FIRST_BITS, MOST_BITS, Unsettled, settled, whole_part};
-use crate::limit::e_to;
 #[cfg(verus_keep_ghost)]
 use crate::limit::{between_powers, lemma_opposite, lemma_powers, lemma_whole};
+use crate::limit::{e_to, long};
 #[cfg(verus_keep_ghost)]
 use crate::logs::{is_log, lemma_over_turned};
-use crate::logs::{log_of, log_size, long};
+use crate::logs::{log_of, log_size};
 use crate::ratio::{Ratio, Signed};
 #[cfg(verus_keep_ghost)]
 use crate::ratio::{ratio_of, signed_of};
