@@ -12,7 +12,9 @@ use opentide_sigma::rule::Correlation;
 use vstd::prelude::*;
 
 use super::super::correlated::{
-    Hit, Rules, are_read, as_a_number, as_key, counts, counts_values, fields_of, has_same, holds_at,
+    Hit, Rules, are_read, as_a_number, as_key, counted_for, counts, counts_values, fields_of,
+    give_the_same,
+    has_same, holds_at,
     is_first_part, is_grouped, is_part, looks_near, meets_all, numbers, once, one_value, read_for,
     same_hits, some_of, under,
 };
@@ -20,7 +22,7 @@ use super::super::detection::{lemma_union_of, together};
 use super::says::{
     Cut, all_give_columns, all_happened, all_lined_up, all_prepared, are_cut, are_plans, are_tables,
     by_column, can_compare, correlates, cut_hits, cut_rows, gives_columns, gives_firsts,
-    gives_numbers, gives_occurrences, gives_what_passes, happened, has_all_numbers, has_columns,
+    gives_numbers, gives_occurrences, gives_what_passes, happened, have_the_same, has_all_numbers, has_columns,
     has_firsts, has_found, has_numbers, has_once, has_table, has_the_numbers, has_what_passes, held,
     hit_of, hits_of, is_counted, is_counted_in, is_cut, is_first_row, is_found, is_found_in,
     is_made, is_near_each_other, is_numbered, is_own, is_time, keeps, keeps_first, nth_column,
@@ -28,6 +30,7 @@ use super::says::{
     rows_of, same_but_made, same_fields, same_rows_of, same_under, seen, value_column,
 };
 use super::sequence::rows::{lemma_at, lemma_find, off};
+use super::windows::totals::{lemma_as_a_number, lemma_key_text};
 use crate::form::{Plan, Value as _};
 use crate::made::says_plan;
 use crate::told::lemma_each;
@@ -302,6 +305,45 @@ spec fn has_cut(
     is_cut(e, rules, of, n, from[n], cut) && prepares_as(e, rules, of, from[n], to[n], cut)
 }
 
+/// The rows of one rule, cut and prepared, belong together with their hits.
+proof fn lemma_cut_lines(
+    e: Env,
+    rules: Rules,
+    of: Correlation,
+    n: int,
+    from: Table,
+    to: Table,
+    cut: Cut,
+)
+    requires
+        is_cut(e, rules, of, n, from, cut),
+        prepares_as(e, rules, of, from, to, cut),
+        forall|k: int| 0 <= k < from.len() ==> happened(rules, of, n, #[trigger] from[k]),
+    ensures
+        are_lines(e, rules, of, n, rows_of(from, cut.from), cut.parts, to),
+{
+    let hits = hits_of(rules, of, n, from);
+    let a = rows_of(from, cut.from);
+    assert(a.len() == to.len());
+    assert forall|i: int| 0 <= i < to.len() implies #[trigger] is_line(
+        e,
+        rules,
+        of,
+        n,
+        a[i],
+        cut.parts[i],
+        to[i],
+    ) by {
+        let k = cut.from[i];
+        assert(is_part(e, rules, of, hits[k], cut.parts[i]));
+        assert(hits[k] == hit_of(rules, of, n, from[k]));
+        assert(happened(rules, of, n, from[k]));
+        assert(a[i] == from[k]);
+        assert(to[i].behind == from[k].behind);
+        assert(prepared(e, rules, of, cut.parts[i], to[i].row));
+    }
+}
+
 /// The cuts of the rows of all rules, and what they give.
 proof fn lemma_cuts(
     e: Env,
@@ -343,6 +385,16 @@ proof fn lemma_cuts(
         assert(has_cut(e, rules, of, from, to, n, cut));
     }
     let (a, h) = (cut_rows(from, cuts), cut_hits(cuts));
+    assert forall|n: int| 0 <= n < from.len() implies is_cut(
+        e,
+        rules,
+        of,
+        n,
+        from[n],
+        #[trigger] cuts[n],
+    ) by {
+        assert(has_cut(e, rules, of, from, to, n, cuts[n]));
+    }
     assert forall|n: int| 0 <= n < to.len() implies #[trigger] are_lines(
         e,
         rules,
@@ -352,24 +404,16 @@ proof fn lemma_cuts(
         h[n],
         to[n],
     ) by {
-        let cut = cuts[n];
-        assert(has_cut(e, rules, of, from, to, n, cut));
-        let hits = hits_of(rules, of, n, from[n]);
-        assert forall|i: int| 0 <= i < to[n].len() implies #[trigger] is_line(
-            e,
+        assert(has_cut(e, rules, of, from, to, n, cuts[n]));
+        assert forall|k: int| 0 <= k < from[n].len() implies happened(
             rules,
             of,
             n,
-            a[n][i],
-            h[n][i],
-            to[n][i],
-        ) by {
-            let k = cut.from[i];
-            assert(is_part(e, rules, of, hits[k], cut.parts[i]));
-            assert(hits[k] == hit_of(rules, of, n, from[n][k]));
-            assert(happened(rules, of, n, from[n][k]));
-            assert(to[n][i].behind == from[n][k].behind);
-        }
+            #[trigger] from[n][k],
+        ) by {}
+        lemma_cut_lines(e, rules, of, n, from[n], to[n], cuts[n]);
+        assert(a[n] == rows_of(from[n], cuts[n].from));
+        assert(h[n] == cuts[n].parts);
     }
     cuts
 }
@@ -889,6 +933,159 @@ proof fn lemma_numbered(
     }
 }
 
+/// The condition holds at the hit of a row that is kept.
+proof fn lemma_count_kept(
+    e: Env,
+    rules: Rules,
+    of: Correlation,
+    inner: bool,
+    b: Table,
+    hits: Seq<Hit>,
+    with: Table,
+    which: Seq<int>,
+    names: Seq<Seq<Text>>,
+    j: int,
+)
+    requires
+        has_all_numbers(e, rules, of, inner, hits, b, with, which, names),
+        hits.len() == b.len(),
+        0 <= j < with.len(),
+        is_kept(e, of, with[j].row, names),
+        counts_values(of) ==> (is_first_row(of, with[j].row) <==> is_first_part(
+            of,
+            hits[which[j]],
+        )),
+    ensures
+        0 <= which[j] < hits.len(),
+        exists|order: Seq<int>| #[trigger]
+            read_for(e, rules, of, hits, which[j], order) && holds_at(
+                e,
+                rules,
+                of,
+                hits,
+                which[j],
+                order,
+            ),
+{
+    let i = which[j];
+    assert(which.contains(i));
+    assert(has_numbers(e, rules, of, hits, i, with[j].row, names));
+    assert(is_first_part(of, hits[i]));
+    lemma_holds(e, rules, of, hits, i, with[j].row, names);
+}
+
+/// The condition does not hold at a hit whose rows are all left out.
+proof fn lemma_count_other(
+    e: Env,
+    rules: Rules,
+    of: Correlation,
+    inner: bool,
+    b: Table,
+    hits: Seq<Hit>,
+    with: Table,
+    which: Seq<int>,
+    names: Seq<Seq<Text>>,
+    i: int,
+)
+    requires
+        has_all_numbers(e, rules, of, inner, hits, b, with, which, names),
+        hits.len() == b.len(),
+        0 <= i < hits.len(),
+        forall|j: int|
+            0 <= j < with.len() && #[trigger] which[j] == i ==> !is_kept(
+                e,
+                of,
+                with[j].row,
+                names,
+            ),
+        counts_values(of) ==> forall|j: int|
+            0 <= j < with.len() ==> (is_first_row(of, (#[trigger] with[j]).row) <==> is_first_part(
+                of,
+                hits[which[j]],
+            )),
+    ensures
+        exists|order: Seq<int>| #[trigger]
+            read_for(e, rules, of, hits, i, order) && !holds_at(e, rules, of, hits, i, order),
+{
+    if is_grouped(e, rules, of, hits[i]) && is_first_part(of, hits[i]) {
+        assert(which.contains(i));
+        let j = choose|j: int| 0 <= j < which.len() && which[j] == i;
+        assert(which[j] == i);
+        assert(has_numbers(e, rules, of, hits, i, with[j].row, names));
+        lemma_holds(e, rules, of, hits, i, with[j].row, names);
+        assert(!is_kept(e, of, with[j].row, names));
+        assert(!passes(e, of, with[j].row, names));
+    } else {
+        let order = lemma_some_order(e, rules, of, hits, i, hits.len());
+        assert forall|j: int| #[trigger] order.contains(j) <==> counted_for(
+            e,
+            rules,
+            of,
+            hits,
+            i,
+            j,
+        ) by {}
+        assert(read_for(e, rules, of, hits, i, order));
+    }
+}
+
+/// Some order of those below `n` that are counted for one.
+proof fn lemma_some_order(
+    e: Env,
+    rules: Rules,
+    of: Correlation,
+    hits: Seq<Hit>,
+    i: int,
+    n: nat,
+) -> (order: Seq<int>)
+    ensures
+        order.no_duplicates(),
+        forall|j: int| #[trigger]
+            order.contains(j) <==> 0 <= j < n && counted_for(e, rules, of, hits, i, j),
+    decreases n,
+{
+    if n == 0 {
+        Seq::empty()
+    } else {
+        let less = lemma_some_order(e, rules, of, hits, i, (n - 1) as nat);
+        let last = n - 1;
+        if counted_for(e, rules, of, hits, i, last) {
+            let order = less.push(last);
+            assert(!less.contains(last));
+            assert forall|j: int| #[trigger]
+                order.contains(j) <==> 0 <= j < n && counted_for(e, rules, of, hits, i, j) by {
+                if order.contains(j) {
+                    let k = choose|k: int| 0 <= k < order.len() && order[k] == j;
+                    if k < less.len() {
+                        assert(less[k] == j);
+                        assert(less.contains(j));
+                    }
+                }
+                if less.contains(j) {
+                    let k = choose|k: int| 0 <= k < less.len() && less[k] == j;
+                    assert(order[k] == j);
+                }
+                if j == last {
+                    assert(order[less.len() as int] == j);
+                }
+            }
+            assert forall|x: int, y: int|
+                0 <= x < order.len() && 0 <= y < order.len() && x != y implies order[x]
+                != order[y] by {
+                if x < less.len() {
+                    assert(less.contains(less[x]));
+                }
+                if y < less.len() {
+                    assert(less.contains(less[y]));
+                }
+            }
+            order
+        } else {
+            less
+        }
+    }
+}
+
 /// The hits at which the condition holds: the rows with numbers that pass.
 proof fn lemma_counts(
     e: Env,
@@ -923,6 +1120,7 @@ proof fn lemma_counts(
         assert(kept[k] != kept[l]);
         assert(which[kept[k]] != which[kept[l]]);
     }
+    assert(found.no_duplicates());
     assert forall|i: int| #[trigger] found.contains(i) implies 0 <= i < hits.len() && exists|
         order: Seq<int>,
     | #[trigger]
@@ -931,33 +1129,62 @@ proof fn lemma_counts(
         let j = kept[k];
         assert(kept.contains(j));
         assert(which[j] == i);
-        assert(which.contains(i));
-        assert(passes(e, of, with[j].row, names));
-        assert(has_numbers(e, rules, of, hits, i, with[j].row, names));
-        lemma_holds(e, rules, of, hits, i, with[j].row, names);
+        lemma_count_kept(e, rules, of, inner, b, hits, with, which, names, j);
     }
     assert forall|i: int| 0 <= i < hits.len() && !(#[trigger] found.contains(i)) implies exists|
         order: Seq<int>,
     | #[trigger]
         read_for(e, rules, of, hits, i, order) && !holds_at(e, rules, of, hits, i, order) by {
-        if is_grouped(e, rules, of, hits[i]) && is_first_part(of, hits[i]) {
-            assert(which.contains(i));
-            let j = choose|j: int| 0 <= j < which.len() && which[j] == i;
-            assert(which[j] == i);
+        assert forall|j: int| 0 <= j < with.len() && #[trigger] which[j] == i implies !is_kept(
+            e,
+            of,
+            with[j].row,
+            names,
+        ) by {
             if is_kept(e, of, with[j].row, names) {
                 assert(kept.contains(j));
                 let k = choose|k: int| 0 <= k < kept.len() && kept[k] == j;
                 assert(found[k] == i);
-                assert(false);
             }
-            assert(has_numbers(e, rules, of, hits, i, with[j].row, names));
-            lemma_holds(e, rules, of, hits, i, with[j].row, names);
-        } else {
-            let order = Seq::<int>::empty();
-            assert(read_for(e, rules, of, hits, i, order));
         }
+        lemma_count_other(e, rules, of, inner, b, hits, with, which, names, i);
     }
     assert(counts(e, rules, of, hits, found));
+    lemma_count_rows(e, rules, of, inner, a, b, hits, with, which, out, kept, names, found);
+    assert(is_counted(e, rules, of, inner, a, hits, out, found));
+}
+
+/// The rows that are kept are those of the hits, with their events and fields.
+proof fn lemma_count_rows(
+    e: Env,
+    rules: Rules,
+    of: Correlation,
+    inner: bool,
+    a: Table,
+    b: Table,
+    hits: Seq<Hit>,
+    with: Table,
+    which: Seq<int>,
+    out: Table,
+    kept: Seq<int>,
+    names: Seq<Seq<Text>>,
+    found: Seq<int>,
+)
+    requires
+        same_rows(a, b),
+        has_all_numbers(e, rules, of, inner, hits, b, with, which, names),
+        keeps_both(e, of, with, out, kept, names),
+        found == kept.map_values(|j: int| which[j]),
+    ensures
+        forall|k: int|
+            0 <= k < out.len() ==> {
+                let i = #[trigger] found[k];
+                &&& out[k].behind == a[i].behind
+                &&& opentide_semantics::value::in_order(out[k].row)
+                &&& same_fields(a[i].row, out[k].row)
+                &&& inner ==> super::says::is_marked(e, rules, of, hits, i, out[k].row)
+            },
+{
     assert forall|k: int| 0 <= k < out.len() implies {
         let i = #[trigger] found[k];
         &&& out[k].behind == a[i].behind
@@ -966,6 +1193,7 @@ proof fn lemma_counts(
         &&& inner ==> super::says::is_marked(e, rules, of, hits, i, out[k].row)
     } by {
         let j = kept[k];
+        assert(kept.contains(j));
         let i = which[j];
         assert(out[k] == with[j]);
         assert(which.contains(i));
@@ -977,7 +1205,6 @@ proof fn lemma_counts(
             assert(seen(b[i].row, name) == seen(with[j].row, name));
         }
     }
-    assert(is_counted(e, rules, of, inner, a, hits, out, found));
 }
 
 /// A field is no column of a window either.
@@ -1245,6 +1472,55 @@ proof fn lemma_counted_at(
     }
 }
 
+/// Two rows with the columns of their hits have the same where the hits give it.
+proof fn lemma_same_pair(
+    e: Env,
+    rules: Rules,
+    of: Correlation,
+    x: Record,
+    y: Record,
+    a: Hit,
+    b: Hit,
+)
+    requires
+        prepared(e, rules, of, a, x),
+        prepared(e, rules, of, b, y),
+        of.kind->0.text@ != "value_count"@,
+    ensures
+        have_the_same(of, x, y) == give_the_same(e, rules, of, a, b),
+{
+    assert forall|k: int| 0 <= k < of.group_by@.len() implies same_under(
+        by_column((#[trigger] of.group_by@[k]).text@),
+        x,
+        y,
+    ) == one_value(
+        as_key(e, rules, of, of.group_by@[k], a),
+        as_key(e, rules, of, of.group_by@[k], b),
+    ) by {
+        lemma_key_text(e, rules, of, of.group_by@[k], a);
+        lemma_key_text(e, rules, of, of.group_by@[k], b);
+        lemma_held(
+            as_key(e, rules, of, of.group_by@[k], a),
+            as_key(e, rules, of, of.group_by@[k], b),
+        );
+    }
+    assert forall|k: int| 0 <= k < fields_of(of).len() implies same_under(
+        value_column((#[trigger] fields_of(of)[k]).text@),
+        x,
+        y,
+    ) == one_value(
+        as_a_number(e, under(rules, of, fields_of(of)[k], a)),
+        as_a_number(e, under(rules, of, fields_of(of)[k], b)),
+    ) by {
+        lemma_as_a_number(e, under(rules, of, fields_of(of)[k], a));
+        lemma_as_a_number(e, under(rules, of, fields_of(of)[k], b));
+        lemma_held(
+            as_a_number(e, under(rules, of, fields_of(of)[k], a)),
+            as_a_number(e, under(rules, of, fields_of(of)[k], b)),
+        );
+    }
+}
+
 /// Two rows have the same where their hits give it.
 proof fn lemma_same_hits(e: Env, rules: Rules, of: Correlation, b: Table, h: Seq<Hit>)
     requires
@@ -1255,38 +1531,19 @@ proof fn lemma_same_hits(e: Env, rules: Rules, of: Correlation, b: Table, h: Seq
             0 <= i < h.len() && 0 <= j < h.len() ==> #[trigger] same_rows_of(of, b)(i, j)
                 == same_hits(e, rules, of, h)(i, j),
 {
+    assert(of.kind->0.text@ != "value_count"@) by {
+        reveal_strlit("value_count");
+        reveal_strlit("value_sum");
+        reveal_strlit("value_avg");
+        reveal_strlit("value_median");
+        reveal_strlit("value_percentile");
+    }
     assert forall|i: int, j: int|
         0 <= i < h.len() && 0 <= j < h.len() implies #[trigger] same_rows_of(of, b)(i, j)
         == same_hits(e, rules, of, h)(i, j) by {
-        let (x, y) = (b[i].row, b[j].row);
-        assert(prepared(e, rules, of, h[i], x));
-        assert(prepared(e, rules, of, h[j], y));
-        assert forall|k: int| 0 <= k < of.group_by@.len() implies same_under(
-            by_column((#[trigger] of.group_by@[k]).text@),
-            x,
-            y,
-        ) == one_value(
-            as_key(e, rules, of, of.group_by@[k], h[i]),
-            as_key(e, rules, of, of.group_by@[k], h[j]),
-        ) by {
-            lemma_held(
-                as_key(e, rules, of, of.group_by@[k], h[i]),
-                as_key(e, rules, of, of.group_by@[k], h[j]),
-            );
-        }
-        assert forall|k: int| 0 <= k < fields_of(of).len() implies same_under(
-            value_column((#[trigger] fields_of(of)[k]).text@),
-            x,
-            y,
-        ) == one_value(
-            as_a_number(e, under(rules, of, fields_of(of)[k], h[i])),
-            as_a_number(e, under(rules, of, fields_of(of)[k], h[j])),
-        ) by {
-            lemma_held(
-                as_a_number(e, under(rules, of, fields_of(of)[k], h[i])),
-                as_a_number(e, under(rules, of, fields_of(of)[k], h[j])),
-            );
-        }
+        assert(prepared(e, rules, of, h[i], b[i].row));
+        assert(prepared(e, rules, of, h[j], b[j].row));
+        lemma_same_pair(e, rules, of, b[i].row, b[j].row, h[i], h[j]);
     }
 }
 
