@@ -7,6 +7,7 @@ use crate::eql::value::{Folded, Literal, Reading, expression, folded, glob, java
 use crate::esql::value::Ty;
 use crate::form::{Op, Predicate, Term};
 use crate::index::{Order, Val, any_of, equal, in_networks, negated, ordered, pure_of_event, test};
+use crate::texts::address::{addressed, as_own};
 use crate::words::{Case, Dialect, Span, Truth, Wildcards};
 use opentide_eql::reading::{Calc, Expr, How, Says, Sign};
 
@@ -692,9 +693,11 @@ impl Lower<'_> {
                 .leave_out(of.at, "a script finds an empty text in none");
             return Predicate::literal(Truth::False);
         }
+        // The index reads more networks than a module, `fe80::1%eth0`, and is asked.
         if name == "cidrMatch"
             && let ([of, ..], Some(networks)) = (args, texts)
             && !networks.is_empty()
+            && networks.iter().all(|n| addressed(&as_own(n)))
         {
             let of = self.value(of).term;
             return in_networks(&of, networks.to_vec(), true);

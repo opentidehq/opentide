@@ -170,9 +170,11 @@ impl Lowering<'_, '_> {
         for part in parts.dedup.iter().flat_map(|section| &section.of) {
             variables_of(part, &mut found);
         }
-        for section in parts.select.iter().chain(&parts.unselect) {
-            for e in &section.of {
-                variables_of(e, &mut found);
+        // What a stage shows is left out, and `unselect` reads nothing: an event
+        // that is named only there is none that the query reads.
+        if !self.staged {
+            for part in parts.select.iter().flat_map(|section| &section.of) {
+                variables_of(part, &mut found);
             }
         }
         for (part, _) in parts.order.iter().flat_map(|order| &order.by) {

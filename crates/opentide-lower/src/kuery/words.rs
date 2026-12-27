@@ -2,7 +2,7 @@
 //!
 //! What is proved: `found`, `any` and `like` ask what the analyzer finds, given the
 //! words it cuts the query's text into. That cut, and the regular expression of a
-//! word, are held to the tests below and the measured cases.
+//! word, are `crate::texts::words`.
 
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::Scope;
@@ -30,45 +30,14 @@ use crate::index::test;
 use crate::made::{Reads as _, case_says, op_says, plainly, says};
 #[cfg(verus_keep_ghost)]
 use crate::pattern::views;
+pub(crate) use crate::texts::words::doubtful;
+use crate::texts::words::{each_word, never, word};
 #[cfg(verus_keep_ghost)]
 use crate::told::{
     lemma_box_of, lemma_literal_tells, lemma_regex_op, lemma_tests_tell, lemma_text_worth,
     lemma_word_op, one_meets, says_so, tells, true_when, worth,
 };
 use crate::words::{Case, Dialect, Span, Truth, WordPart};
-
-/// What a character is to the analyzer.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Is {
-    Letter,
-    Digit,
-    /// `_`, which joins and is no word alone.
-    Under,
-    /// Part of a word between two letters, or two digits: which of them.
-    Joins(bool, bool),
-    /// Never in a word.
-    Apart,
-}
-
-/// `None` for a character that is not followed: whether it is a word of its own,
-/// or how its case folds.
-fn is(c: char) -> Option<Is> {
-    Some(match c {
-        '_' => Is::Under,
-        '.' | '\'' => Is::Joins(true, true),
-        ':' => Is::Joins(true, false),
-        ',' | ';' => Is::Joins(false, true),
-        c if c.is_ascii_digit() => Is::Digit,
-        c if c.is_ascii_alphabetic() => Is::Letter,
-        c if c.is_ascii() => Is::Apart,
-        // Dashes, and the quotes that join nothing.
-        '\u{a0}' | '\u{2010}'..='\u{2015}' | '“' | '”' => Is::Apart,
-        c if folds_apart(c) => return None,
-        // Latin and Cyrillic.
-        c if c < '\u{530}' && c.is_alphabetic() => Is::Letter,
-        _ => return None,
-    })
-}
 
 /// Whether a letter is another's in some case that the index keeps apart: it lowers
 /// a text letter by letter, which makes `ς` and `σ`, or `µ` and `μ`, two.
@@ -79,38 +48,6 @@ fn is(c: char) -> Option<Is> {
 pub fn folds_apart(c: char) -> bool {
     matches!(c, 'İ' | 'ı' | 'ſ' | 'µ' | 'ẞ' | '\u{212a}' | '\u{212b}')
         || matches!(c, '\u{370}'..='\u{3ff}' | '\u{1f00}'..='\u{1fff}')
-}
-
-/// The words of a text. `None` where it has a character that is not followed.
-fn cut(text: &str) -> Option<Vec<&str>> {
-    let of: Option<Vec<(usize, Is)>> = text
-        .char_indices()
-        .map(|(n, c)| Some((n, is(c)?)))
-        .collect();
-    let of = of?;
-    let within = |n: usize| match of.get(n).map(|(_, is)| *is) {
-        Some(Is::Letter | Is::Digit | Is::Under) => true,
-        Some(Is::Joins(letters, digits)) => {
-            let beside = |n: usize| of.get(n).map(|(_, is)| *is);
-            let around = (n.checked_sub(1).and_then(beside), beside(n + 1));
-            letters && around == (Some(Is::Letter), Some(Is::Letter))
-                || digits && around == (Some(Is::Digit), Some(Is::Digit))
-        }
-        _ => false,
-    };
-    let mut words = Vec::new();
-    let mut from = None;
-    for (n, (at, _)) in of.iter().enumerate() {
-        if within(n) {
-            from.get_or_insert(*at);
-        } else if let Some(from) = from.take() {
-            words.extend(text.get(from..*at));
-        }
-    }
-    words.extend(from.and_then(|from| text.get(from..)));
-    // `_` joins words and is none.
-    words.retain(|word| word.bytes().any(|b| b != b'_'));
-    Some(words)
 }
 
 /// Whether a text surely has no word.
@@ -134,19 +71,6 @@ pub fn none(text: &str) -> bool {
     }
 }
 
-/// Whether a text may have no word: no character of it is surely in one.
-// unproved(library): what Unicode calls a letter
-#[verus_verify(external_body)]
-#[verus_spec(r =>
-    ensures
-        r == meaning::unsure(text@),
-)]
-pub fn doubtful(text: &str) -> bool {
-    !text
-        .chars()
-        .any(|c| c.is_alphabetic() || c.is_ascii_digit())
-}
-
 /// Whether a text is one word, or nothing, by itself.
 #[verus_spec(r =>
     ensures
@@ -154,20 +78,6 @@ pub fn doubtful(text: &str) -> bool {
 )]
 pub fn plain(text: &str) -> bool {
     text.chars().next().is_none() || whole(text)
-}
-
-/// The words of a text, each by itself.
-// unproved(pending #5358)
-#[verus_verify(external_body)]
-#[verus_spec(r =>
-    ensures
-        match r {
-            Some(all) => words_of(text@) == Some(all@.map_values(|word: String| word@)),
-            None => words_of(text@) is None,
-        },
-)]
-fn each_word(text: &str) -> Option<Vec<String>> {
-    Some(cut(text)?.into_iter().map(str::to_owned).collect())
 }
 
 /// Whether every character of a text is followed: then its words are known.
@@ -363,19 +273,6 @@ fn matches(of: &Term, pattern: &str) -> Predicate {
         }
     }
     r
-}
-
-/// Whether a character of a pattern is one that no word has. `None` where one is
-/// not followed.
-// unproved(pending #5358)
-#[verus_verify(external_body)]
-#[verus_spec(r =>
-    ensures
-        r == never_in_a_word(views(pieces@)),
-)]
-fn never(pieces: &[String]) -> Option<bool> {
-    let kinds: Option<Vec<Is>> = pieces.iter().flat_map(|p| p.chars()).map(is).collect();
-    Some(kinds?.contains(&Is::Apart))
 }
 
 /// Whether a text is one word by itself.
@@ -583,88 +480,4 @@ pub fn like(of: &Term, pieces: &[String]) -> Option<Predicate> {
         }
     }
     Some(matches(of, &word(pieces)))
-}
-
-/// A regular expression of a word like a pattern, for where a part of the pattern
-/// is no word by itself: `.exe` is in the word `a.exe` and not in `1.exe`.
-// unproved(pending #5358)
-#[verus_verify(external_body)]
-#[verus_spec(r =>
-    ensures
-        r@ == word_expression(views(pieces@)),
-)]
-fn word(pieces: &[String]) -> String {
-    const JOINT: &str = r"(?<=[^\W\d_])[.:'’·](?=[^\W\d_])|(?<=\d)[.,;'’](?=\d)";
-    // It begins where no word goes on, and has a letter or digit.
-    let mut out = format!(
-        r"(?<!\w)(?!(?<=[^\W\d_][.:'’·])(?=[^\W\d_])|(?<=\d[.,;'’])(?=\d))(?=(?:\w|{JOINT})*[^\W_])"
-    );
-    for (n, piece) in pieces.iter().enumerate() {
-        if n > 0 {
-            out.push_str(&format!(r"(?:\w|{JOINT})*"));
-        }
-        for c in piece.chars() {
-            match is(c) {
-                Some(Is::Joins(letters, digits)) => {
-                    let mut ways = Vec::new();
-                    if letters {
-                        ways.push(format!(r"(?<=[^\W\d_])\{c}(?=[^\W\d_])"));
-                    }
-                    if digits {
-                        ways.push(format!(r"(?<=\d)\{c}(?=\d)"));
-                    }
-                    out.push_str(&format!("(?:{})", ways.join("|")));
-                }
-                _ => out.push(c),
-            }
-        }
-    }
-    out.push_str(&format!(r"(?!\w|{JOINT})"));
-    out
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{cut, doubtful, never};
-
-    #[test]
-    fn a_text_without_a_letter_or_a_digit_may_have_no_word() {
-        for may in ["-", "", " _ ", "\u{1f600}"] {
-            assert!(doubtful(may), "{may}");
-        }
-        for not in ["a", "- 1", "é", "日"] {
-            assert!(!doubtful(not), "{not}");
-        }
-    }
-
-    /// As `_analyze` of Elasticsearch 9.5.6 cuts them.
-    #[test]
-    fn a_text_is_cut_as_the_index_cuts_it() {
-        for (text, words) in [
-            ("The quick Brown-fox", vec!["The", "quick", "Brown", "fox"]),
-            ("foo_bar foo.bar a'b", vec!["foo_bar", "foo.bar", "a'b"]),
-            (
-                "10.0.0.1 1,5 a.1 1.a",
-                vec!["10.0.0.1", "1,5", "a", "1", "1", "a"],
-            ),
-            (r"C:\Windows a:b", vec!["C", "Windows", "a:b"]),
-            ("_ __ a_ .a. '", vec!["a_", "a"]),
-            ("", vec![]),
-        ] {
-            assert_eq!(cut(text), Some(words), "{text}");
-        }
-        assert_eq!(cut("été – x"), Some(vec!["été", "x"]));
-        assert_eq!(cut("日本"), None);
-    }
-
-    #[test]
-    fn a_character_no_word_has_is_known() {
-        let never = |pieces: &[&str]| {
-            let pieces: Vec<String> = pieces.iter().map(|&p| p.to_owned()).collect();
-            never(&pieces)
-        };
-        assert_eq!(never(&["ab", "c_1"]), Some(false));
-        assert_eq!(never(&["a-", ""]), Some(true));
-        assert_eq!(never(&["日", ""]), None);
-    }
 }

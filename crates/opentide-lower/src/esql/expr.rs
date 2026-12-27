@@ -11,8 +11,8 @@ use opentide_esql::reading::{Call, Compare, Expr, Kind, Like, Says, Sign};
 use opentide_mir::Kind as Is;
 
 use super::value::{
-    DAY, Length, Ty, Val, address, digits_of, has_every_ipv4, instant, java_format, length,
-    length_of, network, number, stored, versioned,
+    DAY, Length, Ty, Val, address, digits_of, java_format, length, length_of, network, number,
+    stored, versioned,
 };
 use crate::form::{
     Aggregate, Argument, Boxed, Constant, Duration, Json, Op, Predicate, Term, Unknown, Why, copy,
@@ -20,6 +20,8 @@ use crate::form::{
 };
 use crate::profile::{Given, Lowers, Signature, asks};
 use crate::session::Session;
+use crate::texts::address::{addressed, as_own, every_ipv4};
+use crate::texts::time::instant;
 use crate::words::{
     Case, Depends, Dialect, Elements, OnFailure, Repeats, Span, Truth, Wildcards, WordPart,
 };
@@ -544,19 +546,12 @@ impl Lower<'_> {
                     ..of
                 }
             }
-            Lowers::Code(_) if !options => self.coded(function, args, at).unwrap_or_else(|| {
-                let of = self.boxed(function, args, None);
-                // What is not read here is still a function of its arguments.
-                let term = of
-                    .term
-                    .with("reads", "args")
-                    .with("same_answer", "always")
-                    .with("on_failure", "missing");
-                Val { term, ..of }
-            }),
+            Lowers::Code(_) if !options => self
+                .coded(function, args, at)
+                .unwrap_or_else(|| self.boxed_by_arguments(function, args)),
             Lowers::Test(_) if function == "cidr_match" => self
                 .in_networks(args)
-                .unwrap_or_else(|| self.boxed(function, args, None)),
+                .unwrap_or_else(|| self.boxed_by_arguments(function, args)),
             Lowers::Term(_) if function == "exp" => self
                 .power_of_e(args)
                 .unwrap_or_else(|| self.boxed(function, args, None)),
@@ -670,8 +665,21 @@ impl Lower<'_> {
         }
     }
 
+    /// The box of a function that is not read here, and still one of its arguments.
+    // unproved(pending #5242)
+    fn boxed_by_arguments(&mut self, function: &str, args: &[Expr]) -> Val {
+        let of = self.boxed(function, args, None);
+        let term = of
+            .term
+            .with("reads", "args")
+            .with("same_answer", "always")
+            .with("on_failure", "missing");
+        Val { term, ..of }
+    }
+
     /// `CIDR_MATCH`. An IPv4 address is the IPv6 one it maps to, and a null
-    /// network leaves the answer unknown.
+    /// network leaves the answer unknown. `None` for a network that only the engine
+    /// reads, `fe80::1%eth0`.
     // unproved(pending #5242)
     fn in_networks(&mut self, args: &[Expr]) -> Option<Val> {
         let (of, blocks) = args.split_first()?;
@@ -686,10 +694,21 @@ impl Lower<'_> {
                 }
                 return Some(constant(Constant::Missing, Ty::Null));
             }
-            if block.text().is_some_and(has_every_ipv4) {
+            let Some(own) = block.text().map(as_own) else {
+                networks.push(block);
+                continue;
+            };
+            if !addressed(&own) {
+                return None;
+            }
+            if every_ipv4(&own) {
                 networks.push(constant(Constant::Text("0.0.0.0/0".to_owned()), Ty::Text));
             }
-            networks.push(block);
+            if block.text() == Some(own.as_str()) {
+                networks.push(block);
+            } else {
+                networks.push(constant(Constant::Text(own), Ty::Text));
+            }
         }
         let mut given = vec![of];
         given.extend(networks);

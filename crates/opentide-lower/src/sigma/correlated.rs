@@ -337,14 +337,27 @@ pub open spec fn read_for(
     &&& forall|j: int| #[trigger] order.contains(j) <==> counted_for(e, rules, of, hits, i, j)
 }
 
-/// A value as a number: a whole one where it is that, so that a large one keeps every digit.
-pub open spec fn as_a_number(v: Value) -> Value {
+/// A value read as a number: a whole one where it is that, so that a large one keeps every digit.
+pub open spec fn read_as_number(v: Value) -> Value {
     match one(v) {
         Value::List(_) => Value::Missing,
         v => match cast(v, Kind::Int, None, Fraction::Missing) {
             Value::Missing => cast(v, Kind::Real, None, Fraction::Cut),
             whole => whole,
         },
+    }
+}
+
+/// A value as a number. "Sigma […] does not say what a field does that holds a number as a text"
+/// (`conversion`): a product reads it as the number, always or beside another number, or takes
+/// numbers alone. To add it up is to read it beside others, so the first two read one number in a
+/// text. A yes or no is 1 or 0 where all is read as a number, and a text beside another number.
+pub open spec fn as_a_number(e: Env, v: Value) -> Value {
+    let how = choice(e, "conversion"@, 3);
+    if how == 1 && one(v) is Bool || how == 2 && !(one(v) is Int || one(v) is Real) {
+        Value::Missing
+    } else {
+        read_as_number(v)
     }
 }
 
@@ -439,7 +452,11 @@ pub open spec fn numbers(
 ) -> Seq<Value> {
     let kind = of.kind->0.text@;
     let fields = fields_of(of);
-    let values = values_in(hits, order, |hit: Hit| as_a_number(under(rules, of, fields[0], hit)));
+    let values = values_in(
+        hits,
+        order,
+        |hit: Hit| as_a_number(e, under(rules, of, fields[0], hit)),
+    );
     let of_values = |v: Value|
         if values.len() == 0 {
             Value::Missing
@@ -549,6 +566,83 @@ pub open spec fn counts(
         0 <= i < hits.len() && !(#[trigger] found.contains(i)) ==> exists|order: Seq<int>|
          #[trigger]
             read_for(e, rules, of, hits, i, order) && !holds_at(e, rules, of, hits, i, order)
+}
+
+/// Whether a type takes the values of a field together, rather than counts different things.
+pub open spec fn adds_up(kind: Text) -> bool {
+    kind == "value_sum"@ || kind == "value_avg"@ || kind == "value_median"@ || kind
+        == "value_percentile"@
+}
+
+/// Whether an event gives a value once, however often the rules of the correlation match it. "Sigma
+/// does not say whether an event that two rules match, or two conditions of one rule, gives its
+/// value once for each group and value, or each time" (`repeated_event`). What another correlation
+/// found is no event, and always gives its own. Where one of the rules is a correlation this is not
+/// asked, so there an event that two plain rules match gives its value for each.
+pub open spec fn once(e: Env, rules: Rules, of: Correlation) -> bool {
+    &&& of.kind matches Some(kind) && adds_up(kind.text@)
+    &&& forall|n: int| 0 <= n < of.rules@.len() ==> #[trigger] inner(rules, of, n) is None
+    &&& choice(e, "repeated_event"@, 2) == 1
+}
+
+/// Whether two values are one.
+pub open spec fn one_value(a: Value, b: Value) -> bool {
+    key(a) == key(b)
+}
+
+/// Whether two hits, by their ids, are of one event. One without an id is of none that is known.
+pub open spec fn one_event(a: Value, b: Value) -> bool {
+    !(a is Missing) && !(b is Missing) && one_value(a, b)
+}
+
+/// Whether two hits give a sum the same: one event, in one group, with one value. An alias can give
+/// two rules a field each, and then one event gives two groups its value, or one group two values.
+/// Two fields that hold one value give it once: nobody says so, but it is the value that repeats.
+pub open spec fn give_the_same(e: Env, rules: Rules, of: Correlation, a: Hit, b: Hit) -> bool {
+    &&& one_event(a.id, b.id)
+    &&& forall|i: int|
+        0 <= i < of.group_by@.len() ==> one_value(
+            alike(e, under(rules, of, #[trigger] of.group_by@[i], a)),
+            alike(e, under(rules, of, of.group_by@[i], b)),
+        )
+    &&& forall|i: int|
+        0 <= i < fields_of(of).len() ==> one_value(
+            as_a_number(e, under(rules, of, #[trigger] fields_of(of)[i], a)),
+            as_a_number(e, under(rules, of, fields_of(of)[i], b)),
+        )
+}
+
+/// Which of some hits do.
+pub open spec fn same_hits(e: Env, rules: Rules, of: Correlation, hits: Seq<Hit>) -> spec_fn(
+    int,
+    int,
+) -> bool {
+    |i: int, j: int| give_the_same(e, rules, of, hits[i], hits[j])
+}
+
+/// Whether `left` are those of `n` hits that a correlation reads, in any order: each of them, or
+/// one of those that give the same.
+pub open spec fn are_read(
+    once: bool,
+    n: nat,
+    same: spec_fn(int, int) -> bool,
+    left: Seq<int>,
+) -> bool {
+    &&& left.no_duplicates()
+    &&& forall|k: int| 0 <= k < left.len() ==> 0 <= #[trigger] left[k] < n
+    &&& forall|i: int| 0 <= i < n ==> #[trigger] left.contains(i) || once && has_same(same, left, i)
+    &&& once ==> forall|k: int, l: int|
+        0 <= k < l < left.len() ==> !same(#[trigger] left[k], #[trigger] left[l])
+}
+
+/// Whether one of some hits gives the same as another one.
+pub open spec fn has_same(same: spec_fn(int, int) -> bool, left: Seq<int>, i: int) -> bool {
+    exists|k: int| 0 <= k < left.len() && same(i, #[trigger] left[k])
+}
+
+/// Some of the hits, by their places.
+pub open spec fn some_of(hits: Seq<Hit>, left: Seq<int>) -> Seq<Hit> {
+    left.map_values(|i: int| hits[i])
 }
 
 /// Whether two hits stand in the order of `rules`: "in addition […] the events appear in the order

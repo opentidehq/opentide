@@ -33,7 +33,7 @@ source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70d
 
 [[answer]]
 to = "conversion"
-says = "Every value is a text: both sides of a comparison are read as one. The comparisons of size take numbers, and whether a field that holds the text `10` is one is the open value `conversion`."
+says = "Every value is a text: both sides of a comparison are read as one. The comparisons of size take numbers, and whether a field that holds the text `10` is one is the open value `conversion`, also where a correlation takes the sum, the average or a percentile of the field."
 status = "documented"
 source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-rules-specification.md#general"
 
@@ -95,7 +95,7 @@ reason = "Sigma says that the meaning of `''` depends on the system the rule is 
 
 [[open]]
 name = "conversion"
-reason = "Sigma compares sizes of numbers and does not say what a field does that holds a number as a text."
+reason = "Sigma compares sizes of numbers and takes their sums, averages and percentiles, and does not say what a field does that holds a number as a text."
 
 [[open]]
 name = "regex_span"
@@ -140,6 +140,10 @@ reason = "Sigma does not say whether two values of a key, or two counted values,
 [[open]]
 name = "value_fields"
 reason = "The specification links several fields of a `value_count` by AND, and does not say whether that counts their combinations or each by itself."
+
+[[open]]
+name = "repeated_event"
+reason = "Sigma does not say whether an event that two rules match, or two conditions of one rule, gives its value once for each group and value, or each time, where `value_sum`, `value_avg`, `value_median` or `value_percentile` takes the values of the events together."
 
 [[open]]
 name = "same_event"
@@ -686,7 +690,7 @@ source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70d
 [[row]]
 of = "correlation type"
 names = ["event_count"]
-code = "The number of different events (`distinct` of `$id`) of the rules in the time frame around each event, and a filter on it. The rows are the events at which it holds. Over a rule that is a correlation itself it is a box: nobody says what one event of it is."
+code = "The number of different events (`distinct` of `$id`) of the rules in the time frame around each event, and a filter on it. The rows are the events at which it holds. An event that two rules match counts once, as the specification \"counts events\"; the query that pySigma writes for Splunk counts it for each. Over a rule that is a correlation itself it is a box: nobody says what one event of it is."
 status = "documented"
 source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-correlation-rules-specification.md#event-count-event_count"
 
@@ -700,14 +704,14 @@ source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70d
 [[row]]
 of = "correlation type"
 names = ["value_sum"]
-code = "The same with `sum` of the field as a number. An event that two of the rules match gives a value for each, as an alias can give each rule a field of its own."
+code = "The same with `sum` of the field as a number. An event that two of the rules match, or a rule with two conditions matches twice, has a row for each. Sigma does not say whether it counts once, so `repeated_event` is open: `keep` leaves all rows, or one of each `$id` with its group and its value. pySigma's backends convert no such sum over several rules or conditions. For an `event_count` they differ: Splunk's `multisearch` has the event twice, and Elasticsearch's `OR` once."
 status = "documented"
 source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-correlation-rules-specification.md#value-sum-value_sum"
 
 [[row]]
 of = "correlation type"
 names = ["value_avg"]
-code = "The same with `avg` of the field as a number, with a value for each rule that an event matches."
+code = "The same with `avg` of the field as a number."
 status = "documented"
 source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-correlation-rules-specification.md#value-average-value_avg"
 
