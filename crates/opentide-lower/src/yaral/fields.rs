@@ -30,7 +30,7 @@ pub(super) enum Step {
 }
 
 /// What a path reads when the event does not have it.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum Zero {
     Text,
     Int,
