@@ -167,6 +167,9 @@ mod tests {
     #[test]
     fn it_is_no_other_that_is_written_otherwise() {
         for (a, b) in [
+            // A column's name has its letter case.
+            ("Foo", "foo"),
+            ("BUCKET(Foo, 10)", "BUCKET(foo, 10)"),
             ("a::integer", "a::long"),
             ("a - 1", "a + 1"),
             ("a < 1", "a > 1"),
