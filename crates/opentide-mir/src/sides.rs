@@ -380,7 +380,7 @@ pub(crate) fn keys_of_side(
                 to_keys(made),
                 #[trigger] each_one(f, s)(i as int),
             ) by {
-                let own = s.on(i as nat, record_of(rows@[i as int].row));
+                let own = s.on(i as nat, record_of(*rows@[i as int].row));
                 assert(is_here(*w, on, f, own));
                 assert(agrees(*w, given, formal::row_keys(side_by(f, *p, first), own)));
             }

@@ -1,6 +1,8 @@
 //! Tables and their rows, and the columns a row is given (specs/mir.md,
 //! "Traces, rows and environments").
 
+use std::sync::Arc;
+
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
@@ -19,7 +21,7 @@ use crate::behind::Behind;
 use crate::columns::is_own;
 use crate::constant::set;
 use crate::given::Row;
-use crate::keyed::{again, map_again};
+use crate::keyed::again;
 use crate::module::Naming;
 use crate::source::like;
 use crate::value::Value;
@@ -31,8 +33,8 @@ use crate::view::{names_of, naming_of};
 /// A row, and "the events behind" it.
 #[verus_verify]
 pub(crate) struct Line {
-    /// Its columns.
-    pub(crate) row: Row,
+    /// Its columns. Rows that are the same share them.
+    pub(crate) row: Arc<Row>,
     /// The identities of the events.
     pub(crate) behind: Behind,
 }
@@ -52,7 +54,7 @@ pub open(crate) spec fn ids_of(of: Seq<String>) -> Set<Text>
 
 /// A row, to the definition.
 pub open(crate) spec fn line_of(of: Line) -> Tuple {
-    Tuple { row: record_of(of.row), behind: of.behind.ids() }
+    Tuple { row: record_of(*of.row), behind: of.behind.ids() }
 }
 
 /// Some rows, likewise.
@@ -283,14 +285,29 @@ pub(crate) fn stay(row: &Row, keep: &Option<Naming>, drop: &Naming) -> Row {
     out
 }
 
-/// A row again.
+#[verus_verify]
+impl Line {
+    /// A row of these columns, and these events behind it.
+    #[verus_spec(r =>
+        ensures
+            line_of(r) == (Tuple { row: record_of(row), behind: behind.ids() }),
+    )]
+    pub(crate) fn new(row: Row, behind: Behind) -> Self {
+        Self {
+            row: Arc::new(row),
+            behind,
+        }
+    }
+}
+
+/// A row again: its columns are shared, not copied.
 #[verus_spec(r =>
     ensures
         line_of(r) == line_of(*of),
 )]
 pub(crate) fn same_line(of: &Line) -> Line {
     Line {
-        row: map_again(&of.row),
+        row: Arc::clone(&of.row),
         behind: of.behind.again(),
     }
 }
