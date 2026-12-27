@@ -154,7 +154,15 @@ pub open spec fn matches_of(pattern: Text, value: Value, asks: Asks) -> Option<S
 /// two or more capture groups returns a compiler error", so there is no meaning.
 /// `re.capture_all` gives "every non-overlapping match".
 pub open spec fn capture(value: Value, pattern: Text, every: bool, unknown: Value) -> Value {
-    match matches_of(pattern, value, if every { Asks::Every } else { Asks::First }) {
+    match matches_of(
+        pattern,
+        value,
+        if every {
+            Asks::Every
+        } else {
+            Asks::First
+        },
+    ) {
         Some(found) => if found.len() > 0 && found[0].groups.len() > 2 {
             unknown
         } else if every {
@@ -226,9 +234,7 @@ pub open spec fn smallest(args: Seq<Value>) -> Value {
 /// string is used." A null element is left out, as the page's example does.
 pub open spec fn join(args: Seq<Value>) -> Value {
     let items = elements(item(args, 0)).filter(|v: Value| !(v is Missing));
-    Value::Str(
-        joined(items.map_values(|v: Value| text_of(v)), text_or(args, 1, Seq::empty())),
-    )
+    Value::Str(joined(items.map_values(|v: Value| text_of(v)), text_or(args, 1, Seq::empty())))
 }
 
 /// Whether `strings.trim` takes a character: those of the second argument, and

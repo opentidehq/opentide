@@ -65,7 +65,11 @@ pub open spec fn stands_for(query: Query, name: Text, var: Text) -> bool {
 /// other.
 pub open spec fn count_forces(query: Query, a: Part, sign: Sign, b: Part, var: Text) -> bool {
     match (a.is, b.is) {
-        (Kind::Count(x), Kind::Int(k)) => bounds_count(sign, k as int) && stands_for(query, x@, var),
+        (Kind::Count(x), Kind::Int(k)) => bounds_count(sign, k as int) && stands_for(
+            query,
+            x@,
+            var,
+        ),
         (Kind::Int(k), Kind::Count(x)) => bounds_count(turned(sign), k as int) && stands_for(
             query,
             x@,
@@ -271,10 +275,8 @@ pub open spec fn met(q: Asked, part: Part, depth: nat) -> bool
     decreases part,
 {
     match part.is {
-        Kind::And(of) => forall|i: int|
-            0 <= i < of@.len() ==> met(q, #[trigger] of@[i], depth + 1),
-        Kind::Or(of) => exists|i: int|
-            0 <= i < of@.len() && met(q, #[trigger] of@[i], depth + 1),
+        Kind::And(of) => forall|i: int| 0 <= i < of@.len() ==> met(q, #[trigger] of@[i], depth + 1),
+        Kind::Or(of) => exists|i: int| 0 <= i < of@.len() && met(q, #[trigger] of@[i], depth + 1),
         Kind::Not(of) => !met(q, *of, depth + 1),
         // "`0 of` is always true, and more than there are parts never" (profile).
         Kind::Of(least, of) => Seq::new(

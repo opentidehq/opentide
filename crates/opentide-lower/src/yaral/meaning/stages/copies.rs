@@ -85,9 +85,7 @@ pub open spec fn copies_of(r: Record, paths: Seq<Seq<Text>>) -> Seq<Copy>
     if paths.len() == 0 {
         seq![Map::empty()]
     } else {
-        copies_of(r, paths.drop_last()).map_values(
-            |c: Copy| along(r, paths.last(), 0, c),
-        ).flatten()
+        copies_of(r, paths.drop_last()).map_values(|c: Copy| along(r, paths.last(), 0, c)).flatten()
     }
 }
 

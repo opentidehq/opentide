@@ -194,11 +194,7 @@ pub open spec fn spans_of(ctx: Ctx, window: Window) -> Seq<Span> {
     match (window.kind, window.seconds) {
         (WindowKind::Tumbling, Some(s)) => {
             let size = nanos(s as int);
-            once(
-                all_times(ctx).map_values(
-                    |at: int| block(at, size, tumbling_origin(env, size)),
-                ),
-            )
+            once(all_times(ctx).map_values(|at: int| block(at, size, tumbling_origin(env, size))))
         },
         // A month is the one word with no length.
         (WindowKind::Tumbling, None) => once(all_times(ctx).map_values(|at: int| month_of(at))),
