@@ -1803,6 +1803,14 @@ mod tests {
     }
 
     #[test]
+    fn no_key_is_unknown() {
+        let body = row("function", "\"f\"", "code = 'c'");
+        assert!(one(&body).is_ok());
+        assert!(one(&format!("{body}\nnotes = \"n\"\n")).is_err());
+        assert!(one(&format!("[unknown]\na = 1\n{body}")).is_err());
+    }
+
+    #[test]
     fn no_entry_has_two_rows() {
         let first = row("function", "\"f\"", "code = 'c'");
         let two = "two rows are of `f` (function)";

@@ -180,16 +180,50 @@ fn plain_length(s: &[char], from: usize) -> Option<u64> {
     Some(whole(s, from, end).unwrap_or(u64::MAX))
 }
 
-/// Whether a text is an odd network that begins with an address.
+/// Whether a text is written like an address of IPv6.
+#[verus_spec(r =>
+    ensures
+        r == like_six(s@),
+)]
+fn written_like_six(s: &[char]) -> bool {
+    let (zone, length) = (place_of(s, '%'), place_of(s, '/'));
+    let end = if zone < length { zone } else { length };
+    let mut gap = false;
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= end <= s@.len(),
+            end == six_end(s@),
+            gap == exists|k: int| 0 < k < i && #[trigger] s@[k] == ':' && s@[k - 1] == ':',
+            forall|k: int| 0 <= k < i ==> in_six(#[trigger] s@[k]),
+        decreases end - i,
+    ))]
+    while i < end {
+        if !matches!(s[i], '0'..='9' | 'a'..='f' | 'A'..='F' | ':' | '.') {
+            return false;
+        }
+        if i > 0 && s[i] == ':' && s[i - 1] == ':' {
+            gap = true;
+        }
+        i += 1;
+    }
+    gap
+}
+
+/// Whether a text may be an address or a network that only the index reads, as
+/// `odd_address` says.
 #[verus_spec(r =>
     ensures
         r == odd_address(text@),
 )]
 pub(crate) fn is_odd_address(text: &str) -> bool {
+    let s = characters(text);
+    if written_like_six(s.as_slice()) && !addressed(text) {
+        return true;
+    }
     if !odd_network(text) {
         return false;
     }
-    let s = characters(text);
     let at = place_of(s.as_slice(), '/');
     let of = part(s.as_slice(), 0, at);
     proof! { assert(s@.subrange(0, at as int) =~= s@.take(at as int)); }
@@ -278,10 +312,33 @@ pub closed spec fn odd(text: Text) -> bool {
     }
 }
 
-/// The same of one that begins with an address: a field of unknown mapping may hold paths,
-/// which have a `/` too.
+/// Where an address of IPv6 ends: before its zone and the length of a network.
+pub open spec fn six_end(text: Text) -> int {
+    if place(text, '%') < place(text, '/') {
+        place(text, '%') as int
+    } else {
+        place(text, '/') as int
+    }
+}
+
+/// Whether an address of IPv6 may have this character.
+pub open spec fn in_six(c: char) -> bool {
+    '0' <= c <= '9' || 'a' <= c <= 'f' || 'A' <= c <= 'F' || c == ':' || c == '.'
+}
+
+/// Whether a text is written like an address of IPv6: with a `::`, and nothing that one
+/// can't have.
+pub open spec fn like_six(text: Text) -> bool {
+    &&& exists|k: int| 0 < k < six_end(text) && #[trigger] text[k] == ':' && text[k - 1] == ':'
+    &&& forall|k: int| 0 <= k < six_end(text) ==> in_six(#[trigger] text[k])
+}
+
+/// The same beside a field of unknown mapping, which may hold paths too: one that begins
+/// with an address, or is written like one that a module does not read. Measured,
+/// `fe80::1%eth0` is `fe80::1` and `00001::1` is `1::1`.
 pub closed spec fn odd_address(text: Text) -> bool {
-    odd(text) && read_address(text.take(place(text, '/') as int)) is Some
+    ||| odd(text) && read_address(text.take(place(text, '/') as int)) is Some
+    ||| like_six(text) && !is_address(text)
 }
 
 /// A number without the zeros it begins with; its last digit stays.
@@ -573,6 +630,19 @@ mod tests {
             ("10.0.0.1", false, false),
             ("::ffff:10.0.0.1", false, false),
             ("", false, false),
+            ("fe80::1%eth0", false, true),
+            ("fe80::1%eth0/64", false, true),
+            ("00001::1", false, true),
+            ("00001::/16", false, true),
+            ("::%/", true, true),
+            ("::1", false, false),
+            ("2001:DB8::1", false, false),
+            ("std::string", false, false),
+            ("::g", false, false),
+            ("10:17:36", false, false),
+            ("a:b", false, false),
+            ("a%::", false, false),
+            ("a/::", true, false),
         ];
         for (text, odd, address) in cases {
             assert_eq!(odd_network(text), odd, "{text}");

@@ -3637,6 +3637,10 @@ any where b regex "x{2000}y*" or a == "k"
 any where f == "10.0.0.0/08"
 {"alert":null,"language":"eql","mir":"1.0","plans":{"main":{"at":[0,28],"input":{"name":"events","node":"source"},"node":"filter","where":{"any":[{"missing":false,"op":"eq","test":{"at":[10,11],"field":"f"},"values":[{"const":"10.0.0.0/08"}]},{"settle":{"as":"t","some":{"at":[10,11],"field":"f"},"where":{"all":[{"missing":false,"op":"eq","test":{"args":[{"element":"t"}],"call":"type_of"},"values":[{"const":"ip"}]},{"truth":{"args":[{"element":"t"},{"const":"10.0.0.0/08"}],"box":"==","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}]}}}],"at":[10,28]}}},"profile":"eql/1"}
 
+## an address with a zone beside a field of any type is asked
+any where f == "fe80::1%eth0"
+{"alert":null,"language":"eql","mir":"1.0","plans":{"main":{"at":[0,29],"input":{"name":"events","node":"source"},"node":"filter","where":{"any":[{"missing":false,"op":"eq","test":{"at":[10,11],"field":"f"},"values":[{"const":"fe80::1%eth0"}]},{"settle":{"as":"t","some":{"at":[10,11],"field":"f"},"where":{"all":[{"missing":false,"op":"eq","test":{"args":[{"element":"t"}],"call":"type_of"},"values":[{"const":"ip"}]},{"truth":{"args":[{"element":"t"},{"const":"fe80::1%eth0"}],"box":"==","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}]}}}],"at":[10,29]}}},"profile":"eql/1"}
+
 ## an address with a zone is asked
 any where cidrMatch(source.ip, "fe80::1%eth0")
 {"alert":null,"language":"eql","mir":"1.0","plans":{"main":{"at":[0,46],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[10,46],"settle":{"truth":{"args":[{"at":[20,29],"field":"source.ip"},{"at":[31,45],"const":"fe80::1%eth0"}],"box":"cidrMatch","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}}},"profile":"eql/1"}
