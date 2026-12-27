@@ -153,6 +153,11 @@ fn a_long_list_is_linear() {
         let of: Vec<String> = (0..parts).map(|n| n.to_string()).collect();
         format!("@a:(-x OR {})", of.join(" OR "))
     };
+    // A glued term: its sides, its words, and sides that a value searches.
+    let glued = |of: &str, by: &str, parts: usize| {
+        let all: Vec<String> = (0..parts).map(|n| format!("w{n}")).collect();
+        format!("{of}{}", all.join(by))
+    };
     let takes = |query: &str, times: usize| {
         let start = std::time::Instant::now();
         for _ in 0..times {
@@ -168,6 +173,9 @@ fn a_long_list_is_linear() {
         (clauses(300), clauses(3000)),
         (values(300), values(3000)),
         (bounds(100), bounds(1000)),
+        (glued("", "&&", 300), glued("", "&&", 3000)),
+        (glued("", "-", 300), glued("", "-", 3000)),
+        (glued("*:", "&&", 300), glued("*:", "&&", 3000)),
     ] {
         let (short, long) = (0..8)
             .map(|_| (takes(&short, 10), takes(&long, 1)))
@@ -356,11 +364,12 @@ fn a_bound_that_no_page_describes_is_a_box() {
     }
 }
 
-/// No page says what `&&` finds beside `**` or `?`, so such a term is a box in
-/// free text, and under `*:` and `message:` where the `&&` is written outside
-/// quotes: a value's signs are read before its quotes are settled.
+/// No page says what `&&` finds beside `**` or `?`, beside `*` and a side of more
+/// than one word, behind a negation, or beside a sign or an escaped space. So such
+/// a term is a box in free text, and under `*:` and `message:` where the `&&` is
+/// written outside quotes: a value's signs are read before its quotes are settled.
 #[test]
-fn both_words_beside_a_wildcard_that_crosses_words_is_a_box() {
+fn both_words_beside_what_no_page_combines_with_them_is_a_box() {
     for (query, name) in [
         ("a**b&&c", "&&"),
         ("-te?t&&x", "&&"),
@@ -368,14 +377,53 @@ fn both_words_beside_a_wildcard_that_crosses_words_is_a_box() {
         ("*:a**b&&c", "value"),
         ("*:te?t&&x", "value"),
         ("-message:a**b&&c", "value"),
+        ("-a&&b", "&&"),
+        ("NOT a&&b", "&&"),
+        ("a!b&&c", "&&"),
+        ("a&&!b&&c", "&&"),
+        ("@x:y!b&&c", "&&"),
+        ("a&&-b", "&&"),
+        ("a&&+b", "&&"),
+        (r"a\ &&b", "&&"),
+        (r"a&&\ b", "&&"),
+        (r"a*&&b\ c", "&&"),
+        ("a*&&b-c", "&&"),
+        ("-(a&&b)", "&&"),
+        ("*:a&&-b", "value"),
+        ("*:a*&&b-c", "value"),
+        ("*:(x -a&&b)", "value"),
+        ("message:(x -a&&b)", "value"),
     ] {
         let mut of = Vec::new();
         boxes(&module(query), &mut of);
+        // `*:` has a box of its own, for the tags.
+        of.retain(|(name, _)| name != "*:");
         let names: Vec<&str> = of.iter().map(|(name, _)| name.as_str()).collect();
         assert_eq!(names, [name], "{query}");
     }
-    // One `*` stays within a word, and an attribute is compared whole.
-    for query in ["alpha&&bet*", "*:alpha&&bet*", "@a:te?t&&x", "a**b", "a&&b"] {
+    // One `*` stays within a word, an attribute is compared whole, a field's
+    // negation is of the whole value, and what is escaped or quoted is no sign.
+    for query in [
+        "alpha&&bet*",
+        "*:alpha&&bet*",
+        "@a:te?t&&x",
+        "a**b",
+        "a&&b",
+        "a&&!b",
+        "a&&b!c",
+        "a-&&b",
+        "a*&&b&&c*",
+        "a&&*",
+        "-(a&&b OR c)",
+        "-*:a&&b",
+        "-@x:a&&b",
+        "@x:(y -a&&b)",
+        "@x:a&&-b",
+        r"a&&\-b",
+        r"a&&b\ c",
+        r#"-"a&&b""#,
+        r#"a&&"-b""#,
+    ] {
         let mut of = Vec::new();
         boxes(&module(query), &mut of);
         // `*:` has a box of its own, for the tags.
