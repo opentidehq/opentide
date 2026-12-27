@@ -4,6 +4,7 @@
 //! Verus: pending #5241
 
 use opentide_eql::reading::{Expr, Key, Term as Written};
+use vstd::prelude::*;
 
 use super::condition::fields_in;
 use super::parts::{alternative, conjuncts};
@@ -248,10 +249,16 @@ pub(super) fn of_keys<'e>(terms: &'e [Written], keys: &[By]) -> Vec<KeyAsked<'e>
     all
 }
 
-/// The field a key is.
-// unproved(pending #5241)
+/// The field a key is, or its text where it is none.
+#[verus_spec(r =>
+    ensures
+        r@ == name_is(*key),
+)]
 pub(super) fn name_of(key: &Key) -> &str {
-    key.field.as_ref().map_or(&key.text, |field| &field.name)
+    match &key.field {
+        Some(field) => &field.name,
+        None => &key.text,
+    }
 }
 
 /// `?field`: a key that an event may be without.
@@ -281,3 +288,15 @@ pub(super) fn missing_key(optional: bool) -> Choice<MissingKey> {
         MissingKey::Drop.into()
     }
 }
+
+verus! {
+
+/// The field a key is, or its text where it is none.
+pub(super) open(super) spec fn name_is(key: Key) -> Seq<char> {
+    match key.field {
+        Some(field) => field.name@,
+        None => key.text@,
+    }
+}
+
+} // verus!
