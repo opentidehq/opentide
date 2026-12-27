@@ -1387,7 +1387,7 @@ FROM rv | WHERE TO_LOWER(s) IN ("k","foo") | KEEP id
 
 ## FROM rv | WHERE TO_LOWER(s) LIKE ("k*","foo") | KEEP id
 FROM rv | WHERE TO_LOWER(s) LIKE ("k*","foo") | KEEP id
-{"alert":null,"language":"esql","mir":"1.0","plans":{"main":{"input":{"at":[48,55],"input":{"at":[10,45],"input":{"at":[0,7],"name":"rv","node":"source"},"node":"filter","where":{"at":[16,45],"case":"exact","elements":"single","missing":"unknown","op":"glob","test":{"args":[{"at":[25,26],"field":"s"}],"at":[16,27],"call":"lower","case":"full","lists":"each"},"values":[{"const":"k*"},{"const":"foo"}],"wildcards":"*?"}},"keep":["id"],"node":"map","set":[]},"n":{"from":"default","value":1000},"node":"keep","order":[],"per":[]}},"profile":"esql/1"}
+{"alert":null,"language":"esql","mir":"1.0","plans":{"main":{"input":{"at":[48,55],"input":{"at":[10,45],"input":{"at":[0,7],"name":"rv","node":"source"},"node":"filter","where":{"at":[16,45],"case":"simple","elements":"single","missing":"unknown","op":"glob","test":{"at":[25,26],"field":"s"},"values":[{"const":"k*"},{"const":"foo"}],"wildcards":"*?"}},"keep":["id"],"node":"map","set":[]},"n":{"from":"default","value":1000},"node":"keep","order":[],"per":[]}},"profile":"esql/1"}
 
 ## FROM rv | WHERE NOT TO_LOWER(s) IN ("FOO","k") | KEEP id
 FROM rv | WHERE NOT TO_LOWER(s) IN ("FOO","k") | KEEP id
@@ -1399,7 +1399,7 @@ FROM rv | WHERE NOT TO_LOWER(s) IN ("FOO","BAR") | KEEP id
 
 ## FROM rv | WHERE NOT TO_LOWER(s) LIKE ("FOO","foo") | KEEP id
 FROM rv | WHERE NOT TO_LOWER(s) LIKE ("FOO","foo") | KEEP id
-{"alert":null,"language":"esql","mir":"1.0","plans":{"main":{"input":{"at":[53,60],"input":{"at":[10,50],"input":{"at":[0,7],"name":"rv","node":"source"},"node":"filter","where":{"at":[16,50],"not":{"at":[20,50],"case":"exact","elements":"single","missing":"unknown","op":"glob","test":{"args":[{"at":[29,30],"field":"s"}],"at":[20,31],"call":"lower","case":"full","lists":"each"},"values":[{"const":"FOO"},{"const":"foo"}],"wildcards":"*?"}}},"keep":["id"],"node":"map","set":[]},"n":{"from":"default","value":1000},"node":"keep","order":[],"per":[]}},"profile":"esql/1"}
+{"alert":null,"language":"esql","mir":"1.0","plans":{"main":{"input":{"at":[53,60],"input":{"at":[10,50],"input":{"at":[0,7],"name":"rv","node":"source"},"node":"filter","where":{"at":[16,50],"not":{"at":[20,50],"case":"simple","elements":"single","missing":"unknown","op":"glob","test":{"at":[29,30],"field":"s"},"values":[{"const":"foo"}],"wildcards":"*?"}}},"keep":["id"],"node":"map","set":[]},"n":{"from":"default","value":1000},"node":"keep","order":[],"per":[]}},"profile":"esql/1"}
 
 ## FROM rv | WHERE NOT TO_LOWER(s) LIKE ("FOO","BAR") | KEEP id
 FROM rv | WHERE NOT TO_LOWER(s) LIKE ("FOO","BAR") | KEEP id
@@ -2464,6 +2464,14 @@ FROM t | WHERE TO_LOWER(x) RLIKE "z[a-f0-9]{2}" | KEEP id
 ## a letter beside a range folds with a letter past ASCII
 FROM t | WHERE TO_LOWER(x) RLIKE "s[a-f]" OR TO_LOWER(x) RLIKE "k[a-f]" | KEEP id
 {"alert":null,"language":"esql","mir":"1.0","plans":{"main":{"input":{"at":[74,81],"input":{"at":[9,71],"input":{"at":[0,6],"name":"t","node":"source"},"node":"filter","where":{"any":[{"at":[15,41],"case":"exact","dialect":"lucene","elements":"single","flags":"s","missing":"unknown","op":"regex","span":"whole","test":{"at":[24,25],"field":"x"},"values":[{"const":"[sSſ][a-f]"}]},{"at":[45,71],"case":"exact","dialect":"lucene","elements":"single","flags":"s","missing":"unknown","op":"regex","span":"whole","test":{"at":[54,55],"field":"x"},"values":[{"const":"[kKK][a-f]"}]}],"at":[15,71]}},"keep":["id"],"node":"map","set":[]},"n":{"from":"default","value":1000},"node":"keep","order":[],"per":[]}},"profile":"esql/1"}
+
+## each pattern of a list of RLIKE is folded like one
+FROM t | WHERE TO_LOWER(x) RLIKE ("a[a-f]", "B") | KEEP id
+{"alert":null,"language":"esql","mir":"1.0","plans":{"main":{"input":{"at":[51,58],"input":{"at":[9,48],"input":{"at":[0,6],"name":"t","node":"source"},"node":"filter","where":{"at":[15,48],"case":"exact","dialect":"lucene","elements":"single","flags":"s","missing":"unknown","op":"regex","span":"whole","test":{"at":[24,25],"field":"x"},"values":[{"const":"[aA][a-f]"}]}},"keep":["id"],"node":"map","set":[]},"n":{"from":"default","value":1000},"node":"keep","order":[],"per":[]}},"profile":"esql/1"}
+
+## each pattern of a list of LIKE is folded like a regular expression
+FROM t | WHERE TO_LOWER(x) LIKE ("s*", "B") | KEEP id
+{"alert":null,"language":"esql","mir":"1.0","plans":{"main":{"input":{"at":[46,53],"input":{"at":[9,43],"input":{"at":[0,6],"name":"t","node":"source"},"node":"filter","where":{"at":[15,43],"case":"simple","elements":"single","missing":"unknown","op":"glob","test":{"at":[24,25],"field":"x"},"values":[{"const":"s*"}],"wildcards":"*?"}},"keep":["id"],"node":"map","set":[]},"n":{"from":"default","value":1000},"node":"keep","order":[],"per":[]}},"profile":"esql/1"}
 
 ## the only value of a list of one, by each function that takes one out of a list
 FROM t | EVAL a = MV_MIN(n), b = MV_MAX(n), c = MV_FIRST(n), d = MV_LAST(n), e = GREATEST(n, 3), f = LEAST(n, 3) | KEEP id, a, b, c, d, e, f
