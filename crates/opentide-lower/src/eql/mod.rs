@@ -381,14 +381,8 @@ impl Work<'_, '_> {
         }
     }
 
-    /// The order of the events: their time, and the field that breaks ties. One
-    /// without a value is before the others.
-    fn order(&self) -> Order {
-        self.ordered(Place::First)
-    }
-
-    /// The same, with the events that lack the field that breaks ties first or last
-    /// among those of their time.
+    /// The order of the events: their time, and the field that breaks ties. The events
+    /// that lack that field are first or last among those of their time.
     // unproved(pending #5241)
     fn ordered(&self, untied: Place) -> Order {
         let mut keys = vec![(
@@ -576,8 +570,8 @@ impl Work<'_, '_> {
         // Only a missing event at each end rules out such a sequence together, which
         // no forbidden step says.
         let ends = sequence.terms.last().is_some_and(|t| t.missing);
-        // Of `until`, Elasticsearch forgets the events before the last one of the first
-        // step that finds one.
+        // After a missing event, Elasticsearch forgets each `until` event that comes before
+        // the last event of the first step that finds one.
         (first_missing && (ends || sequence.until.is_some()))
             // A forbidden step reads the last row of a step of several, and the time
             // of its first is what a missing event before it is told apart by.
@@ -810,7 +804,7 @@ impl Work<'_, '_> {
     /// The order of events, or the same from the latest.
     // unproved(pending #5241)
     fn towards(&self, latest: bool) -> Order {
-        let mut order = self.order();
+        let mut order = self.ordered(Place::First);
         for (_, dir, place) in &mut order.0 {
             *dir = towards(latest).into();
             *place = if latest { Place::Last } else { Place::First }.into();
@@ -895,6 +889,7 @@ fn conjuncts(events: Option<&Events>) -> Vec<&Expr> {
     all
 }
 
+/// Adds the parts of a condition that `and` joins, also those of a part.
 // unproved(pending #5241)
 fn gather_conjuncts<'e>(node: &'e Expr, all: &mut Vec<&'e Expr>) {
     let node = unwrapped(node);
@@ -1072,33 +1067,36 @@ fn may_go(part: &Expr, hold: bool) -> bool {
         Settled::Unsure => match &part.says {
             Says::Not(of) => may_go(of, !hold),
             Says::And(parts) | Says::Or(parts) => {
-                if matches!(part.says, Says::Or(_)) == hold {
-                    parts.iter().any(|part| may_go(part, hold))
-                } else {
-                    parts.iter().all(|part| may_go(part, hold))
-                }
+                let unsure = parts.iter().filter(|p| settled(p) == Settled::Unsure);
+                let or = matches!(part.says, Says::Or(_)) == hold;
+                // What two such parts make together is not said by either.
+                unsure.count() > 1
+                    || (or && parts.iter().any(|part| may_go(part, hold)))
+                    || parts.iter().all(|part| may_go(part, hold))
             }
-            _ => !(hold && fails_unread(part)),
+            _ => may_hold_unread(part, hold),
         },
     }
 }
 
-/// Whether a condition cannot be true where a field it compares has no mapping.
+/// Whether a condition, or where it is not to `hold` its negation, may be true for every
+/// event where the field it compares has no mapping: of a field and a literal only `!=` is.
 // unproved(pending #5241)
-fn fails_unread(node: &Expr) -> bool {
+fn may_hold_unread(node: &Expr, hold: bool) -> bool {
     let field = |e: &Expr| matches!(e.says, Says::Field { .. });
     let literal = |e: &Expr| literal_of(e).is_some_and(|l| l != Literal::Null);
     match &node.says {
-        Says::Compare(left, sign, right) => {
-            *sign != Sign::Ne && (field(left) && literal(right) || literal(left) && field(right))
+        Says::Compare(left, sign, right)
+            if field(left) && literal(right) || literal(left) && field(right) =>
+        {
+            match sign {
+                Sign::Ne => hold,
+                Sign::Eq => !hold,
+                _ => false,
+            }
         }
-        Says::Among {
-            of,
-            negated,
-            values,
-            ..
-        } => !negated && field(of) && values.iter().all(literal),
-        _ => false,
+        Says::Among { of, values, .. } if field(of) && values.iter().all(literal) => false,
+        _ => true,
     }
 }
 
@@ -1141,9 +1139,19 @@ impl Arm {
             Says::Field { name, .. } => {
                 self.fields.insert(name.clone());
             }
-            Says::Text(text) | Says::Number(text) => {
-                if let Some(literals) = &mut self.literals {
-                    literals.insert(text.clone());
+            Says::Text(_) | Says::Number(_) => {
+                // `01` is 1 and `1.50` is 1.5.
+                let value = match literal_of(node) {
+                    Some(Literal::Text(text)) => Some(text),
+                    Some(Literal::Int(n)) => Some(n.to_string()),
+                    Some(Literal::Real(x, _)) => Some(x.to_string()),
+                    _ => None,
+                };
+                match (&mut self.literals, value) {
+                    (Some(literals), Some(value)) => {
+                        literals.insert(value);
+                    }
+                    _ => self.literals = None,
                 }
             }
             // `a == 1 + 1` is `a == 2`.
@@ -1157,14 +1165,15 @@ impl Arm {
         }
     }
 
-    /// Whether the two may be one condition for Elasticsearch.
+    /// Whether the two may be one condition for Elasticsearch, once it has left out what is
+    /// always so and what another part says: then they read a field and a literal in common.
     // unproved(pending #5241)
     fn may_be(&self, other: &Self) -> bool {
-        let same = match (&self.literals, &other.literals) {
-            (Some(one), Some(two)) => one == two,
+        let one = match (&self.literals, &other.literals) {
+            (Some(one), Some(two)) => one.is_empty() || two.is_empty() || !one.is_disjoint(two),
             _ => true,
         };
-        same && self.fields == other.fields
+        one && !self.fields.is_disjoint(&other.fields)
     }
 }
 

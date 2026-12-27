@@ -31,11 +31,12 @@ use super::book::{
     is_of, is_path, names, reads_all, rules_of, stand_for, stands_for,
 };
 use super::correlated::{
-    Hit, Rules, counted_for, has_meaning, inner, looks_near, occurs, span, when,
+    Hit, Rules, are_read, counted_for, has_meaning, inner, looks_near, occurs, once, same_hits,
+    some_of, span, when,
 };
 use super::correlation::says::{
     all_happened, are_tables, correlates, happened, has_found, has_table, hit_of, hits, hits_of,
-    is_counted, is_found, is_near_each_other, one_stops, rows_of, seen, times_of,
+    is_counted, is_counted_in, is_found, is_near_each_other, one_stops, rows_of, seen, times_of,
 };
 use super::detection;
 use super::meaning::filters_for;
@@ -444,9 +445,21 @@ pub(super) proof fn lemma_found_happened(
             is_near_each_other(e, rules, of, true, rows, all, out, found);
         lemma_near_happened(e, rules, of, rows, all, out, found, s);
     } else {
+        let left = choose|left: Seq<int>| #[trigger]
+            are_read(once(e, rules, of), all.len(), same_hits(e, rules, of, all), left)
+                && is_counted_in(e, rules, of, true, rows_of(rows, left), some_of(all, left), out);
+        let (some, theirs) = (rows_of(rows, left), some_of(all, left));
+        assert forall|k: int| 0 <= k < some.len() implies #[trigger] is_sound_at(
+            some,
+            theirs,
+            k,
+            s,
+        ) by {
+            assert(is_sound_at(rows, all, left[k], s));
+        }
         let found = choose|found: Seq<int>| #[trigger]
-            is_counted(e, rules, of, true, rows, all, out, found);
-        lemma_counted_happened(e, rules, of, rows, all, out, found, s);
+            is_counted(e, rules, of, true, some, theirs, out, found);
+        lemma_counted_happened(e, rules, of, some, theirs, out, found, s);
     }
 }
 

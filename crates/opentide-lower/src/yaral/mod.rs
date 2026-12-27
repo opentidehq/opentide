@@ -11,6 +11,7 @@
 //! Verus: pending #5246
 
 mod aggs;
+mod boxes;
 mod clauses;
 mod compare;
 mod exists;
@@ -83,6 +84,17 @@ pub(super) struct Placeholder {
     typed: Option<Typed>,
 }
 
+/// A field that `match` groups by.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Matched {
+    /// Its event variable, or `""`.
+    of: String,
+    /// Its path.
+    path: String,
+    /// The column of the groups that has its value.
+    column: String,
+}
+
 /// One query at work: a rule, a search, or a stage of one.
 pub(super) struct Lowering<'a, 'q> {
     session: &'a mut Session<'q>,
@@ -106,6 +118,10 @@ pub(super) struct Lowering<'a, 'q> {
     rows: bool,
     /// The names `match` groups by.
     keys: BTreeSet<String>,
+    /// Whether it is a named stage, whose rows a later one reads.
+    staged: bool,
+    /// The fields `match` groups by.
+    matched: Vec<Matched>,
     /// The aggregates of the outcome being lowered, when it has any.
     aggregating: Option<Vec<Aggregate>>,
     /// How many columns this has named for itself.
@@ -137,6 +153,8 @@ impl<'a, 'q> Lowering<'a, 'q> {
             setup: Vec::new(),
             rows: false,
             keys: BTreeSet::new(),
+            staged: false,
+            matched: Vec::new(),
             aggregating: None,
             made: 0,
             counts: Vec::new(),
@@ -237,6 +255,10 @@ pub fn lower(query: &str) -> Result<Lowered, Refused> {
     let mut stages: BTreeMap<String, Stage> = BTreeMap::new();
     let main = match (rules.as_slice(), &search) {
         ([], None) => return Err(Refused::Empty),
+        // `$name` of a later stage, or of the query, would name either.
+        ([], Some(search)) if plans::twice(search.stages.iter().map(|(name, _)| name.clone())) => {
+            whole("yaral.stage", "two stages of one name", query.len())
+        }
         ([parts], None) => {
             if query::is_empty(parts) {
                 return Err(Refused::Empty);
@@ -246,6 +268,7 @@ pub fn lower(query: &str) -> Result<Lowered, Refused> {
         ([], Some(search)) => {
             for (name, parts) in &search.stages {
                 let mut lowering = Lowering::new(&mut session, true, &stages);
+                lowering.staged = true;
                 let (plan, made) = query::assemble(&mut lowering, parts);
                 let at = parts.at;
                 session.stage(at);
@@ -260,15 +283,14 @@ pub fn lower(query: &str) -> Result<Lowered, Refused> {
             query::assemble(&mut Lowering::new(&mut session, true, &stages), parts).0
         }
         // Several rules, or a rule with a search beside it, are not one query.
-        _ => {
-            let at = ByteSpan::new(0, query.len());
-            let of = Boxed::new(
-                "yaral",
-                Why::Unsupported,
-                vec![Argument::Of(Term::text(query))],
-            );
-            Plan::boxed(of, Vec::new(), BoxRows::Any).at(at, &[])
-        }
+        _ => whole("yaral", query, query.len()),
     };
     session.finish_boxing(main)
+}
+
+/// The box a whole text of `length` bytes is, with what it says of it.
+// unproved(pending #5246)
+fn whole(name: &str, says: &str, length: usize) -> Plan {
+    let of = Boxed::new(name, Why::Unsupported, vec![Argument::Of(Term::text(says))]);
+    Plan::boxed(of, Vec::new(), BoxRows::Any).at(ByteSpan::new(0, length), &[])
 }

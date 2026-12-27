@@ -47,7 +47,8 @@ use crate::schedule::{Trace, Turn, all_runs, arrived};
 use crate::schedule::{all_started, run_of, runs_of, trace_of};
 use crate::scope::Here;
 use crate::size::check_given;
-use crate::source::identities;
+use crate::size::hold_lines;
+use crate::source::shared;
 use crate::table::Line;
 #[cfg(verus_keep_ghost)]
 use crate::table::{ids_of, line_of, lines_of};
@@ -187,9 +188,9 @@ fn shown(rows: &Vec<Line>) -> Vec<AlertRow> {
             assert forall|c: Text| value_at(record_of(one.row), c) == if own(c) {
                 Means::Missing
             } else {
-                #[trigger] value_at(record_of(line.row), c)
+                #[trigger] value_at(record_of(*line.row), c)
             } by {
-                lemma_outside(record_of(line.row), c);
+                lemma_outside(record_of(*line.row), c);
             }
             assert(shown_of(one).row =~= formal::shown(line_of(*line)).row);
         }
@@ -252,9 +253,9 @@ fn of_query(
     }
     check_given(t, env.env)?;
     let turn = &turns[0];
-    let behind = identities(t);
-    let events = arrived(t, &behind, turn.times.now);
     let budget = budget::of(env.env);
+    let shared = shared(t, 1, &budget)?;
+    let events = arrived(t, &shared, turn.times.now);
     let w = Here {
         module: m,
         env,
@@ -282,6 +283,8 @@ fn of_query(
         Err(_) => return Ok(out),
     };
     look_behind(w.budget, &rows)?;
+    // The rows are copied for the caller while the evaluation still has them.
+    hold_lines(w.budget, &rows)?;
     let one = RaisedAlert {
         at: turn.times.now,
         rows: shown(&rows),
