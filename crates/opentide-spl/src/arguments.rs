@@ -88,8 +88,17 @@ pub(crate) fn collect(
     }
 }
 
+/// `text` in lower case, which allocates only where it is not.
+fn lowercase(text: &str) -> Cow<'_, str> {
+    if text.bytes().any(|b| b.is_ascii_uppercase()) {
+        Cow::Owned(text.to_ascii_lowercase())
+    } else {
+        Cow::Borrowed(text)
+    }
+}
+
 /// The command's own word, in lower case.
-fn command_word(node: &SyntaxNode) -> String {
+fn command_word(node: &SyntaxNode) -> Cow<'_, str> {
     let green = node.green();
     let mut first = green.children().next();
     // A command the grammar has no rule of its own for has its word in a node.
@@ -98,7 +107,7 @@ fn command_word(node: &SyntaxNode) -> String {
     }
     first
         .and_then(NodeOrToken::into_token)
-        .map(|t| t.text().to_ascii_lowercase())
+        .map(|t| lowercase(t.text()))
         .unwrap_or_default()
 }
 
@@ -294,7 +303,7 @@ pub(crate) fn is_aggregate_eval(node: &SyntaxNode) -> bool {
                     .is_some_and(|a| {
                         a.kind() == K::AGGREGATE_ITEM
                             // `geostats` does not check the types.
-                            && a.parent().is_none_or(|c| command_word(&c) != "geostats")
+                            && a.parent().is_none_or(|c| *command_word(&c) != *"geostats")
                     })
         })
 }
@@ -455,13 +464,14 @@ const BOOLEANS: &[&str] = &[
 
 /// An option a command of the stats family does not take, or a value that is no boolean.
 // unproved(pending #5394)
-fn stats_options(children: &[SyntaxNode], clauses: &Clauses, word: &str) -> Option<Finding> {
+fn stats_options(options: &[Given<'_>], clauses: &Clauses, word: &str) -> Option<Finding> {
     let over = clauses.over.is_some();
-    for (option, place) in options(children, clauses) {
+    let charts = matches!(word, "chart" | "sichart" | "timechart" | "sitimechart");
+    for given in options {
+        let (option, place) = (given.node, given.place);
         let on_axis = place == Place::Axis;
-        let name = option_name(option).to_ascii_lowercase();
-        let has = |names: &[&str]| names.contains(&name.as_str());
-        let charts = matches!(word, "chart" | "sichart" | "timechart" | "sitimechart");
+        let name: &str = &given.name;
+        let has = |names: &[&str]| names.contains(&name);
         let taken = match word {
             // A chart's `where` takes no option of the axis.
             _ if place == Place::Where => has(CHART_OPTIONS),
@@ -480,11 +490,11 @@ fn stats_options(children: &[SyntaxNode], clauses: &Clauses, word: &str) -> Opti
             }
             _ => return None,
         };
-        if templated(&name) {
+        if templated(name) {
             continue;
         }
         if !taken {
-            let hint = match (name.as_str(), word) {
+            let hint = match (name, word) {
                 (_, "chart" | "sichart") if has(AXIS_OPTIONS) => {
                     "; write it after the field that `by` names"
                 }
@@ -492,7 +502,7 @@ fn stats_options(children: &[SyntaxNode], clauses: &Clauses, word: &str) -> Opti
                 _ => "",
             };
             return Some(Finding::new(
-                format!("`{word}` takes no option `{}` here{hint}", quoted(&name)),
+                format!("`{word}` takes no option `{}` here{hint}", quoted(name)),
                 option.text_range(),
             ));
         }
@@ -541,44 +551,65 @@ enum Place {
     Where,
 }
 
-/// The options of a command, those of its clauses among them.
+/// One option of a stats command.
+struct Given<'n> {
+    node: &'n SyntaxNode,
+    place: Place,
+    /// Its name, in lower case.
+    name: Cow<'n, str>,
+}
+
+/// The options of a command, those of its clauses among them: read once, and nothing is allocated
+/// for a command without one.
 // unproved(pending #5394)
-fn options<'n>(
-    children: &'n [SyntaxNode],
-    clauses: &'n Clauses,
-) -> impl Iterator<Item = (&'n SyntaxNode, Place)> {
-    let own = children.iter().map(|n| (n, Place::Command));
-    let after = [
-        (&clauses.over, Place::Axis),
-        (&clauses.by, Place::Axis),
-        (&clauses.filter, Place::Where),
-    ]
-    .into_iter()
-    .filter_map(|(clause, place)| Some((clause.as_ref()?, place)))
-    .flat_map(|(clause, place)| clause.children.iter().map(move |n| (n, place)));
-    own.chain(after).filter(|(n, _)| {
-        // What is glued to `PREFIX(...)` is no option to Splunk, which takes the search.
-        matches!(n.kind(), K::COMMAND_OPTION | K::TSTATS_OPTION)
-            && n.prev_sibling_or_token()
-                .is_none_or(|before| before.kind() != K::PREFIX_CLAUSE)
-    })
+fn options<'n>(children: &'n [SyntaxNode], clauses: &'n Clauses) -> Vec<Given<'n>> {
+    let mut found = Vec::new();
+    let of = |clause: &'n Option<Clause>| clause.as_ref().map_or(&[][..], |c| &c.children);
+    for (nodes, place) in [
+        (children, Place::Command),
+        (of(&clauses.over), Place::Axis),
+        (of(&clauses.by), Place::Axis),
+        (of(&clauses.filter), Place::Where),
+    ] {
+        let mut after_prefix = false;
+        for node in nodes {
+            let kind = node.kind();
+            // What is glued to `PREFIX(...)` is no option to Splunk, which takes the search.
+            if matches!(kind, K::COMMAND_OPTION | K::TSTATS_OPTION)
+                && !(after_prefix
+                    && node
+                        .prev_sibling_or_token()
+                        .is_some_and(|before| before.kind() == K::PREFIX_CLAUSE))
+            {
+                let mut name = option_name(node);
+                if name.bytes().any(|b| b.is_ascii_uppercase()) {
+                    name.to_mut().make_ascii_lowercase();
+                }
+                found.push(Given { node, place, name });
+            }
+            after_prefix = kind == K::PREFIX_CLAUSE;
+        }
+    }
+    found
 }
 
 /// An option given twice. A chart's options of the axis are each field's own.
 // unproved(pending #5394)
-fn repeated(children: &[SyntaxNode], clauses: &Clauses, family: Family) -> Option<Finding> {
+fn repeated(options: &[Given<'_>], family: Family) -> Option<Finding> {
+    if options.len() < 2 {
+        return None;
+    }
     let charts = matches!(family, Family::Chart | Family::Time);
     let mut seen = BTreeSet::new();
-    for (option, _) in options(children, clauses) {
-        let name = option_name(option).to_ascii_lowercase();
-        if templated(&name) || charts && AXIS_OPTIONS.contains(&name.as_str()) {
+    for given in options {
+        let name: &str = &given.name;
+        if templated(name) || charts && AXIS_OPTIONS.contains(&name) {
             continue;
         }
-        if seen.contains(&name) {
-            let message = format!("write the option `{}` once", quoted(&name));
-            return Some(Finding::new(message, option.text_range()));
+        if !seen.insert(name) {
+            let message = format!("write the option `{}` once", quoted(name));
+            return Some(Finding::new(message, given.node.text_range()));
         }
-        seen.insert(name);
     }
     None
 }
@@ -687,12 +718,40 @@ fn cut_at_a_blank(value: &SyntaxNode) -> Option<bool> {
     None
 }
 
+/// Whether a part may be an open `PREFIX(`, or hold a word with no blank after it.
+// unproved(pending #5394)
+fn may_run_together(part: &GreenNodeData) -> bool {
+    let kind = |raw| Lang::kind_from_raw(raw);
+    if kind(part.kind()) == K::PREFIX_CLAUSE
+        && !part.children().any(|c| kind(c.kind()) == K::R_PAREN)
+    {
+        return true;
+    }
+    let mut after_word = false;
+    part.children().any(|c| {
+        let kind = kind(c.kind());
+        let glued = after_word && kind != K::WHITESPACE;
+        after_word = matches!(kind, K::AS_KW | K::BY_KW | K::OVER_KW);
+        glued
+    })
+}
+
 /// `by"host"`, which Splunk reads as one word, and a `PREFIX(` that is never closed. `tstats`
 /// takes both.
 // unproved(pending #5394)
 fn run_together(children: &[SyntaxNode]) -> Option<Finding> {
+    // Looked for in the green tree first, which makes no cursor for a part.
+    let suspect = |child: &&SyntaxNode| {
+        let green = child.green();
+        may_run_together(green)
+            || green
+                .children()
+                .filter_map(NodeOrToken::into_node)
+                .any(may_run_together)
+    };
     let parts = children
         .iter()
+        .filter(suspect)
         .flat_map(|child| std::iter::once(child.clone()).chain(child.children()));
     for part in parts {
         if part.kind() == K::PREFIX_CLAUSE
@@ -731,7 +790,7 @@ fn filtered(
         return (!children.iter().any(unknown_arguments)).then(|| {
             Finding::new(
                 format!("`where` picks among the series of `by`; `{word}` has no `by` before it"),
-                filter.range,
+                filter.node.text_range(),
             )
         });
     }
@@ -761,7 +820,13 @@ fn filtered(
     if templated(value) {
         return None;
     }
-    let message = if filter.ranks {
+    let ranks = filter.node.green().children().any(|part| {
+        matches!(
+            Lang::kind_from_raw(part.kind()),
+            K::IN_LOWER_KW | K::NOTIN_KW
+        )
+    });
+    let message = if ranks {
         let rank = value.to_ascii_lowercase();
         let rank = rank
             .strip_prefix("top")
@@ -807,10 +872,10 @@ fn one_aggregate(children: &[SyntaxNode]) -> bool {
 
 /// `tstats ... by host span=1h`: the span is one of `_time`.
 // unproved(pending #5394)
-fn spans_no_time(children: &[SyntaxNode], clauses: &Clauses) -> Option<Finding> {
-    let span = options(children, clauses).find(|(option, place)| {
-        *place == Place::Axis && option_name(option).eq_ignore_ascii_case("span")
-    })?;
+fn spans_no_time(options: &[Given<'_>], clauses: &Clauses) -> Option<Finding> {
+    let span = options
+        .iter()
+        .find(|given| given.place == Place::Axis && given.name == "span")?;
     let by = clauses.by.as_ref()?;
     // What a macro or a `$token$` gives is not known.
     let timed = by.children.iter().any(|n| {
@@ -822,7 +887,7 @@ fn spans_no_time(children: &[SyntaxNode], clauses: &Clauses) -> Option<Finding> 
     (!timed).then(|| {
         Finding::new(
             "`span` cuts `_time` into buckets; `by` names no `_time`".to_owned(),
-            span.0.text_range(),
+            span.node.text_range(),
         )
     })
 }
@@ -831,8 +896,9 @@ fn spans_no_time(children: &[SyntaxNode], clauses: &Clauses) -> Option<Finding> 
 // unproved(pending #5394)
 fn metrics(children: &[SyntaxNode]) -> Option<Finding> {
     let clauses = Clauses::of(children);
-    if let Some(found) = repeated(children, &clauses, Family::Tstats)
-        .or_else(|| stats_options(children, &clauses, "mstats"))
+    let given = options(children, &clauses);
+    if let Some(found) =
+        repeated(&given, Family::Tstats).or_else(|| stats_options(&given, &clauses, "mstats"))
     {
         return Some(found);
     }
@@ -944,7 +1010,7 @@ impl Item {
 // unproved(pending #5394)
 fn stats(node: &SyntaxNode) -> Option<Finding> {
     let word = command_word(node);
-    let family = match word.as_str() {
+    let family = match &*word {
         "stats" | "eventstats" | "streamstats" | "sistats" | "geostats" => Family::Stats,
         "chart" | "sichart" => Family::Chart,
         "timechart" | "sitimechart" => Family::Time,
@@ -972,11 +1038,12 @@ fn stats(node: &SyntaxNode) -> Option<Finding> {
     {
         return Some(Finding::new(
             format!("`over` belongs to `chart`; group `{word}` with `by`"),
-            over.range,
+            over.node.text_range(),
         ));
     }
-    if let Some(found) = repeated(&children, &clauses, family)
-        .or_else(|| stats_options(&children, &clauses, &word))
+    let given = options(&children, &clauses);
+    if let Some(found) = repeated(&given, family)
+        .or_else(|| stats_options(&given, &clauses, &word))
         .or_else(|| filtered(&children, &clauses, family, &word))
         .or_else(|| {
             (family != Family::Tstats)
@@ -985,7 +1052,7 @@ fn stats(node: &SyntaxNode) -> Option<Finding> {
         })
         .or_else(|| {
             (family == Family::Tstats)
-                .then(|| spans_no_time(&children, &clauses))
+                .then(|| spans_no_time(&given, &clauses))
                 .flatten()
         })
     {
@@ -1010,24 +1077,15 @@ fn stats(node: &SyntaxNode) -> Option<Finding> {
         },
     );
     wrong
-        .or_else(|| {
-            groups(
-                &word,
-                family,
-                &fields,
-                one_split(&word, &children, &clauses),
-            )
-        })
+        .or_else(|| groups(&word, family, &fields, one_split(&word, &given)))
         .or_else(|| grouped_output(&items, &word, family, &fields))
         .or_else(|| twice(&items, &word, family))
 }
 
 /// `over a` or `by a, b`.
 struct Clause {
+    node: SyntaxNode,
     children: Vec<SyntaxNode>,
-    range: TextRange,
-    /// Whether a chart's `where` has `in` or `notin`.
-    ranks: bool,
 }
 
 /// What a command of the stats family groups by.
@@ -1045,11 +1103,8 @@ impl Clauses {
         let clause = |kind| {
             let node = children.iter().find(|n| n.kind() == kind)?;
             Some(Clause {
+                node: node.clone(),
                 children: node.children().collect(),
-                range: node.text_range(),
-                ranks: node
-                    .children_with_tokens()
-                    .any(|part| matches!(part.kind(), K::IN_LOWER_KW | K::NOTIN_KW)),
             })
         };
         Self {
@@ -1095,7 +1150,7 @@ fn aggregate(
     let text = plain(&spec);
     let called = spec.first_child().filter(|_| is_call);
     let written = called.as_ref().map_or(Cow::Borrowed(&*text), plain);
-    let name = written.to_ascii_lowercase();
+    let name = lowercase(&written);
     let of = text
         .get(written.len()..)
         .and_then(|rest| rest.strip_prefix('('))
@@ -1106,7 +1161,7 @@ fn aggregate(
     let function = if known {
         function(&spec, &written, &name, word, family, is_call)?
     } else {
-        Cow::Owned(name.clone())
+        Cow::Owned(name.to_string())
     };
     if let Some(found) = spaced(node, &spec, &text) {
         return Err(found);
@@ -1124,7 +1179,7 @@ fn aggregate(
     {
         return Err(found);
     }
-    let bare_count = BARE.contains(&name.as_str());
+    let bare_count = BARE.contains(&&*name);
     if known
         && of.is_empty()
         && !templated(&text)
@@ -1146,7 +1201,7 @@ fn aggregate(
     let output = match &alias {
         Some(alias) => {
             let new = plain(alias);
-            if known && SEVERAL.contains(&name.as_str()) {
+            if known && SEVERAL.contains(&&*name) {
                 let message =
                     format!("`{written}` is several aggregates, which one name cannot stand for");
                 return Err(Finding::new(message, alias.text_range()));
@@ -1376,11 +1431,11 @@ fn alias_finding(
 /// Whether `geostats` draws its pie charts, which take one field to split by: not with
 /// `translatetoxy=f`.
 // unproved(pending #5394)
-fn one_split(word: &str, children: &[SyntaxNode], clauses: &Clauses) -> bool {
+fn one_split(word: &str, options: &[Given<'_>]) -> bool {
     word == "geostats"
-        && !options(children, clauses).any(|(option, _)| {
-            option_name(option).eq_ignore_ascii_case("translatetoxy")
-                && value_of(option).is_none_or(|value| {
+        && !options.iter().any(|given| {
+            given.name == "translatetoxy"
+                && value_of(given.node).is_none_or(|value| {
                     ["f", "false", "0", "no"]
                         .iter()
                         .any(|no| value.eq_ignore_ascii_case(no))
@@ -1506,6 +1561,9 @@ fn own_name_grouped(
 
 /// Two results of one name; in a chart also one aggregate with two names.
 fn twice(items: &[Item], word: &str, family: Family) -> Option<Finding> {
+    if items.len() < 2 {
+        return None;
+    }
     let charts = matches!(family, Family::Chart | Family::Time);
     let mut outputs = BTreeSet::new();
     let mut specs: BTreeMap<&(Cow<'static, str>, String), &str> = BTreeMap::new();
@@ -1747,7 +1805,7 @@ fn loose_space(node: &SyntaxNode) -> bool {
 /// `reverse`, `accum`, `delta` and `autoregress`, which have no grammar of their own.
 fn catalog(node: &SyntaxNode) -> Option<Finding> {
     let word = command_word(node);
-    let takes_step = match word.as_str() {
+    let takes_step = match &*word {
         "reverse" | "accum" => false,
         "delta" | "autoregress" => true,
         _ => return None,
@@ -1829,10 +1887,34 @@ fn catalog(node: &SyntaxNode) -> Option<Finding> {
     })
 }
 
-fn option_name(option: &SyntaxNode) -> String {
-    let text = plain(option);
-    text.split_once('=')
-        .map_or_else(String::new, |(name, _)| name.to_owned())
+fn option_name(option: &SyntaxNode) -> Cow<'_, str> {
+    let mut parts = option.green().children();
+    let only = match parts.next() {
+        Some(NodeOrToken::Node(name)) => {
+            let mut tokens = name.children();
+            match (tokens.next(), tokens.next()) {
+                (Some(NodeOrToken::Token(only)), None) => Some(only),
+                _ => None,
+            }
+        }
+        Some(NodeOrToken::Token(only)) => Some(only),
+        None => None,
+    };
+    // Nearly always one token and its `=`, which no text is made for.
+    match only {
+        Some(only)
+            if parts
+                .next()
+                .is_some_and(|p| Lang::kind_from_raw(p.kind()) == K::EQ) =>
+        {
+            Cow::Borrowed(shown_part(only))
+        }
+        _ => Cow::Owned(
+            plain(option)
+                .split_once('=')
+                .map_or_else(String::new, |(name, _)| name.to_owned()),
+        ),
+    }
 }
 
 /// `p=2`, and for `autoregress` a range that does not go down: `p=1-3`.
