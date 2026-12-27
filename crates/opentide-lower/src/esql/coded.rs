@@ -1,23 +1,44 @@
 //! The functions whose lowering goes by what the query writes, and `CASE`.
 //!
-//! Verus: pending #5242
+//! Verus: pending #5242 for `case` and `either`.
 
 use opentide_core::ByteSpan;
 use opentide_esql::reading::Expr;
 
 use super::expr::{Lower, Stands};
 #[cfg(verus_keep_ghost)]
-use super::fits::{gives_call, keeps};
+use super::fits::{agrees_case_types, calls, cols_of, gives_box, gives_call, gives_expr, keeps, typed};
 use super::value::{Ty, Val};
 use crate::form::Term;
 use vstd::prelude::*;
 
+verus! {
+
+/// What the box of a `CASE` of one argument is: no `CASE` that is compared.
+proof fn lemma_case_alone(l: Lower<'_>, r: Val, args: Seq<Expr>, stands: Stands)
+    requires
+        args.len() <= 1,
+        gives_box(l, r, "case"@, args, stands),
+    ensures
+        gives_call(l, r, "case"@, args, stands),
+{
+    assert forall|of: Expr| #[trigger] calls(of, "case"@, args) implies gives_expr(
+        l,
+        r,
+        of,
+        stands,
+    ) by {
+        reveal_with_fuel(super::fits::everywhere, 1);
+        assert(!agrees_case_types(of));
+        assert(!typed(cols_of(l.env), of));
+    }
+}
+
+} // verus!
 #[verus_verify]
 impl Lower<'_> {
     /// The functions whose lowering goes by what the query writes. `None` where
     /// it does not write what one needs: a box.
-    // unproved(pending #5242)
-    #[verus_verify(external_body)]
     #[verus_spec(r =>
         ensures
             keeps(*old(self), *final(self)),
@@ -34,7 +55,9 @@ impl Lower<'_> {
             if args.len() > 1 {
                 Some(self.case(args, stands))
             } else {
-                Some(self.boxed(function, args, None, stands))
+                let r = self.boxed(function, args, None, stands);
+                proof! { lemma_case_alone(*old(self), r, args@, stands); }
+                Some(r)
             }
         } else if function == "match" || function == "match_phrase" {
             self.match_called(args, function == "match_phrase", stands)

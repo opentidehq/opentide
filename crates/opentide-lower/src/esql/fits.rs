@@ -246,11 +246,23 @@ pub(super) open spec fn agrees_written_types(of: Expr) -> bool {
     of.says matches Says::Number(s) ==> s@.len() > 0 ==> s@[0] != '-' && s@[0] != '+'
 }
 
+/// `CASE` of one argument: Elasticsearch takes none, and the lowering asks the
+/// engine (`EVAL a = CASE(x)`).
+pub(super) open spec fn agrees_case_types(of: Expr) -> bool {
+    of.says matches Says::Call(c) ==> (c.name@ == "case"@ ==> c.args@.len() > 1)
+}
+
 /// Whether the lowering gives an expression the type that `meaning` does.
 pub(super) open spec fn typed(cols: meaning::Columns, of: Expr) -> bool {
     everywhere(
         of,
-        |e: Expr| agrees_chain_types(cols, e) && agrees_minus_types(e) && agrees_written_types(e),
+        |e: Expr|
+            {
+                &&& agrees_chain_types(cols, e)
+                &&& agrees_minus_types(e)
+                &&& agrees_written_types(e)
+                &&& agrees_case_types(e)
+            },
     )
 }
 
