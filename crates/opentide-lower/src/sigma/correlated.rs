@@ -211,8 +211,9 @@ pub open spec fn near(kind: Text) -> bool {
     kind == "temporal"@ || kind == "temporal_ordered"@
 }
 
-/// Whether what a rule finds has a field: an event has each; what a correlation found has the
-/// fields it groups by, and, where it counts, those of the event at which it does.
+/// Whether what a rule finds can have a field: an event has each; what a correlation found has the
+/// fields it groups by, and, where it counts, may have those of the event at which it does
+/// ([`field_of_hit`]).
 pub open spec fn has_field(rules: Rules, of: Correlation, field: Text, rule: int) -> bool {
     inner(rules, of, rule) matches Some(inner) ==> {
         ||| exists|i: int|
