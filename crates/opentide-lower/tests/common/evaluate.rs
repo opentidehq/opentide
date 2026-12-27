@@ -17,6 +17,14 @@ use serde_json::{Map, Value as Json, json};
 
 use super::{Case, as_run, trace};
 
+/// The cases whose group keys the specification shows as an `int` where they are
+/// whole, and the proved evaluator still shows as the `real` (group D of #4928).
+/// A case here that no longer differs fails, so that this goes with the fix.
+const SHOWN_AS_READ: [&str; 2] = [
+    "FROM t | STATS c=COUNT(*) BY b=BUCKET(n, 5) | SORT b",
+    "FROM rv | STATS x=BUCKET( n2 , 5 )+2 BY b=bucket(n2,5) | SORT b",
+];
+
 /// How many cases ran on both evaluators, and what the others lack.
 #[derive(Debug, Default)]
 pub struct Tally {
@@ -111,6 +119,8 @@ fn one(case: &Case, module: &Json, wrong: &mut Vec<String>) -> BTreeSet<String> 
     if environments.is_empty() {
         wrong.push("it ran in no environment".to_owned());
     }
+    let mut needed = false;
+    let before = wrong.len();
     for open in environments {
         let said = if open.is_empty() {
             String::new()
@@ -123,12 +133,15 @@ fn one(case: &Case, module: &Json, wrong: &mut Vec<String>) -> BTreeSet<String> 
             Err(what) => {
                 lacked.insert(lacks(&what));
             }
-            Ok(alerts) => {
-                if let Some(what) = differs(case, &alerts) {
-                    wrong.push(format!("{said}{what}"));
-                }
-            }
+            Ok(alerts) => match differs(case, &alerts) {
+                Ok(by_allowance) => needed |= by_allowance,
+                Err(what) => wrong.push(format!("{said}{what}")),
+            },
         }
+    }
+    let allowed = case.last_digits || SHOWN_AS_READ.contains(&case.name.as_str());
+    if allowed && !needed && lacked.is_empty() && wrong.len() == before {
+        wrong.push("it needs no `last_digits` or `SHOWN_AS_READ` any more".to_owned());
     }
     lacked
 }
@@ -358,8 +371,9 @@ fn without_order(rows: &[Json], names: &[String]) -> Vec<Json> {
     rows
 }
 
-/// How the alerts of a case's run differ from what it says.
-fn differs(case: &Case, alerts: &[RaisedAlert]) -> Option<String> {
+/// How the alerts of a case's run differ from what it says, or else whether they
+/// are alike only by what the case is allowed: `last_digits`, [`SHOWN_AS_READ`].
+fn differs(case: &Case, alerts: &[RaisedAlert]) -> Result<bool, String> {
     // A run that fails raises no alert, and one that does not raises one, with
     // or without rows.
     let stopped = alerts.is_empty();
@@ -369,7 +383,11 @@ fn differs(case: &Case, alerts: &[RaisedAlert]) -> Option<String> {
             "{}: with a `window`, a run without rows raises no alert either",
             case.name
         );
-        return (!stopped).then(|| "the run was to fail, and did not".to_owned());
+        return if stopped {
+            Ok(false)
+        } else {
+            Err("the run was to fail, and did not".to_owned())
+        };
     }
     // An alert for each row: a run without rows raises none either, so such a
     // case has rows to miss.
@@ -380,7 +398,7 @@ fn differs(case: &Case, alerts: &[RaisedAlert]) -> Option<String> {
             case.name
         );
     } else if stopped {
-        return Some("the run stopped".to_owned());
+        return Err("the run stopped".to_owned());
     }
     let rows = alerts.iter().flat_map(|alert| &alert.rows);
     let (gives, says): (Vec<Json>, Vec<Json>) = if let Some(ids) = &case.ids {
@@ -398,57 +416,77 @@ fn differs(case: &Case, alerts: &[RaisedAlert]) -> Option<String> {
         )
     };
     let sorted = |mut of: Vec<Json>| {
-        of.sort_by_cached_key(|row| number(row).to_string());
+        of.sort_by_cached_key(Json::to_string);
         Json::Array(of)
     };
-    let (gives, says) = (sorted(gives), sorted(says));
-    (!alike(&gives, &says)).then(|| format!("gives {gives}, and the case says {says}"))
+    let (gives, says) = (sorted(gives), sorted(says.iter().map(said).collect()));
+    let allowed = if SHOWN_AS_READ.contains(&case.name.as_str()) {
+        whole_as_int(&gives)
+    } else {
+        gives.clone()
+    };
+    if alike(&allowed, &says, case.last_digits) {
+        Ok(!alike(&gives, &says, false))
+    } else {
+        Err(format!("gives {gives}, and the case says {says}"))
+    }
 }
 
-/// The numbers of a case as a module holds them: a whole one that no `int`
-/// holds is a `real`, and a key of a group shows a whole `real` as the `int`.
-#[expect(
-    clippy::cast_possible_truncation,
-    reason = "the real is whole and an i64 holds it"
-)]
-fn number(of: &Json) -> Json {
+/// What a case says, where a whole number that no 64-bit signed `int` holds is a
+/// `real` (specs/mir.md).
+fn said(of: &Json) -> Json {
     match of {
-        Json::Number(n) if !n.is_i64() => {
-            let real = n.as_f64().unwrap();
-            // Every double from -2^63 up to 2^63 that is whole is an `i64`.
-            if real.fract() == 0.0 && (-TWO_TO_63..TWO_TO_63).contains(&real) {
-                json!(real as i64)
-            } else {
-                json!(real)
-            }
-        }
-        Json::Array(all) => all.iter().map(number).collect(),
+        Json::Number(n) if n.is_u64() && !n.is_i64() => json!(n.as_f64()),
+        Json::Array(all) => all.iter().map(said).collect(),
         Json::Object(members) => members
             .iter()
-            .map(|(name, value)| (name.clone(), number(value)))
+            .map(|(name, v)| (name.clone(), said(v)))
             .collect::<Map<_, _>>()
             .into(),
         _ => of.clone(),
     }
 }
 
-const TWO_TO_63: f64 = 9_223_372_036_854_775_808.0;
+/// A row's value with each whole `real` as the `int` ([`SHOWN_AS_READ`]).
+fn whole_as_int(of: &Json) -> Json {
+    match of {
+        Json::Number(n) if n.is_f64() => {
+            let text = of.to_string();
+            let int = text.strip_suffix(".0").and_then(|t| t.parse::<i64>().ok());
+            int.map_or_else(|| of.clone(), Json::from)
+        }
+        Json::Array(all) => all.iter().map(whole_as_int).collect(),
+        Json::Object(members) => members
+            .iter()
+            .map(|(name, v)| (name.clone(), whole_as_int(v)))
+            .collect::<Map<_, _>>()
+            .into(),
+        _ => of.clone(),
+    }
+}
 
-/// Whether a value is the one that the case says. A case may write `5.0` where
-/// the module gives `5`, and not the other way round.
-fn alike(gives: &Json, says: &Json) -> bool {
+/// Whether two values have the same JSON text. `last_digits` lets two fractions
+/// differ in theirs.
+fn alike(gives: &Json, says: &Json, last_digits: bool) -> bool {
     match (gives, says) {
         (Json::Array(gives), Json::Array(says)) => {
-            gives.len() == says.len() && gives.iter().zip(says).all(|(a, b)| alike(a, b))
+            gives.len() == says.len()
+                && gives
+                    .iter()
+                    .zip(says)
+                    .all(|(a, b)| alike(a, b, last_digits))
         }
         (Json::Object(gives), Json::Object(says)) => {
             gives.len() == says.len()
                 && gives
                     .iter()
-                    .all(|(name, a)| says.get(name).is_some_and(|b| alike(a, b)))
+                    .all(|(name, a)| says.get(name).is_some_and(|b| alike(a, b, last_digits)))
         }
-        (Json::Number(a), Json::Number(b)) if a.is_f64() && b.is_i64() => false,
-        _ => number(gives) == number(says),
+        (Json::Number(a), Json::Number(b)) if last_digits && a.is_f64() && b.is_f64() => {
+            let (a, b) = (a.as_f64().unwrap(), b.as_f64().unwrap());
+            (a - b).abs() <= 1e-15 * a.abs().max(b.abs())
+        }
+        _ => gives.to_string().eq(&says.to_string()),
     }
 }
 
