@@ -11959,5 +11959,207 @@
    }
   ],
   "quiet": true
+ },
+ {
+  "name": "a number that `if` gives of a variable stays a number",
+  "query": "$y = if($x > 1, $x, 0)\n$x = $a.network.sent_bytes\n$a.metadata.event_type = \"A\"\nmatch:\n  $y\noutcome:\n  $n = count($a.metadata.event_type)",
+  "covers": [
+   "operator::if"
+  ],
+  "says": "hand",
+  "source": "By hand: `if` gives what the variable holds, a number, in any order of the lines.",
+  "events": [
+   {
+    "fields": {
+     "metadata.event_type": "A",
+     "network.sent_bytes": 5
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "A",
+     "network.sent_bytes": 7
+    }
+   }
+  ],
+  "rows": [
+   {
+    "y": 5,
+    "n": 1
+   },
+   {
+    "y": 7,
+    "n": 1
+   }
+  ],
+  "quiet": true
+ },
+ {
+  "name": "a number that `if` gives of a variable stays a number, in either order",
+  "query": "$a.metadata.event_type = \"A\"\n$x = $a.network.sent_bytes\n$y = if($x > 1, $x, 0)\nmatch:\n  $y\noutcome:\n  $n = count($a.metadata.event_type)",
+  "covers": [
+   "operator::if"
+  ],
+  "says": "hand",
+  "source": "By hand: `if` gives what the variable holds, a number, in any order of the lines.",
+  "events": [
+   {
+    "fields": {
+     "metadata.event_type": "A",
+     "network.sent_bytes": 5
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "A",
+     "network.sent_bytes": 7
+    }
+   }
+  ],
+  "rows": [
+   {
+    "y": 5,
+    "n": 1
+   },
+   {
+    "y": 7,
+    "n": 1
+   }
+  ],
+  "quiet": true
+ },
+ {
+  "name": "a number that `if` gives of a copy stays a number",
+  "query": "$y = if($z > 1, $z, 0)\n$z = $x\n$x = $a.network.sent_bytes\n$a.metadata.event_type = \"A\"\nmatch:\n  $y\noutcome:\n  $n = count($a.metadata.event_type)",
+  "covers": [
+   "operator::if"
+  ],
+  "says": "hand",
+  "source": "By hand: `if` gives what the variable holds, a number, in any order of the lines.",
+  "events": [
+   {
+    "fields": {
+     "metadata.event_type": "A",
+     "network.sent_bytes": 5
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "A",
+     "network.sent_bytes": 7
+    }
+   }
+  ],
+  "rows": [
+   {
+    "y": 5,
+    "n": 1
+   },
+   {
+    "y": 7,
+    "n": 1
+   }
+  ],
+  "quiet": true
+ },
+ {
+  "name": "a value of two absent events is there when both are",
+  "query": "rule r {\n  events:\n    $a.metadata.event_type = \"A\"\n    $u = $a.principal.user.userid\n    $u = $b.principal.user.userid\n    $u = $c.principal.user.userid\n    $b.metadata.event_type = \"B\"\n    $c.metadata.event_type = \"C\"\n  match:\n    $u by 5m\n  outcome:\n    $n = count(strings.concat($b.principal.hostname, $c.principal.hostname))\n  condition:\n    $a and #b >= 0 and #c >= 0\n}",
+  "covers": [
+   "operator::event absent",
+   "operator::placeholder"
+  ],
+  "says": "hand",
+  "source": "By hand: where a count of the values of an event that is not there is 0, a value made of two events needs both; here there is no `$c`.",
+  "events": [
+   {
+    "fields": {
+     "metadata.event_type": "A",
+     "principal.user.userid": "u"
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "B",
+     "principal.user.userid": "u",
+     "principal.hostname": "h"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "u": "u",
+    "n": 0,
+    "window_start": "2026-01-01T00:00:00Z",
+    "window_end": "2026-01-01T00:05:00Z"
+   }
+  ],
+  "environment": {
+   "open": {
+    "yaral:absent_values": 1
+   }
+  },
+  "quiet": true
+ },
+ {
+  "name": "a value of a variable of an absent event is not counted",
+  "query": "rule r {\n  events:\n    $a.metadata.event_type = \"A\"\n    $u = $a.principal.user.userid\n    $u = $c.principal.user.userid\n    $h = $c.principal.hostname\n    $c.metadata.event_type = \"C\"\n  match:\n    $u by 5m\n  outcome:\n    $n = count(strings.concat($h, \"x\"))\n  condition:\n    $a and #c >= 0\n}",
+  "covers": [
+   "operator::event absent",
+   "operator::placeholder"
+  ],
+  "says": "hand",
+  "source": "By hand: where a count of the values of an event that is not there is 0, so is a count of a value made of its variable; there is no `$c`.",
+  "events": [
+   {
+    "fields": {
+     "metadata.event_type": "A",
+     "principal.user.userid": "u"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "u": "u",
+    "n": 0,
+    "window_start": "2026-01-01T00:00:00Z",
+    "window_end": "2026-01-01T00:05:00Z"
+   }
+  ],
+  "environment": {
+   "open": {
+    "yaral:absent_values": 1
+   }
+  },
+  "quiet": true
+ },
+ {
+  "name": "a function of two events keeps the zero value of its variable",
+  "query": "rule r {\n  events:\n    $a.metadata.event_type = \"A\"\n    $b.metadata.event_type = \"B\"\n    $z = $a.src.hostname\n    $x = $a.principal.hostname\n    $z = strings.concat($x, $b.target.hostname)\n  match:\n    $z by 5m\n  condition:\n    $a and $b\n}",
+  "covers": [
+   "operator::placeholder"
+  ],
+  "says": "hand",
+  "source": "By hand: the page keeps the zero value of a variable that is assigned to a function.",
+  "events": [
+   {
+    "fields": {
+     "metadata.event_type": "A"
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "B"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "z": "",
+    "window_start": "2026-01-01T00:00:00Z",
+    "window_end": "2026-01-01T00:05:00Z"
+   }
+  ],
+  "quiet": true
  }
 ]

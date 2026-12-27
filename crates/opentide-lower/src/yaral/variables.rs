@@ -63,7 +63,7 @@ impl Lowering<'_, '_> {
                 found.by.insert(step.input, side.condition);
             }
         }
-        self.kinds_of(&sides);
+        self.kinds_of(&sides, &steps);
         self.find_optional(parts);
         let optional = &self.optional;
         for found in self.placeholders.values_mut() {
@@ -185,10 +185,20 @@ impl Lowering<'_, '_> {
     /// type and one zero value. Which of them drops it is said of each alone, as
     /// the page has it: one that is assigned to a function does not.
     // unproved(pending #5246)
-    fn kinds_of(&mut self, sides: &[Side]) {
+    fn kinds_of(&mut self, sides: &[Side], steps: &[Step]) {
+        // The type of `if($x > 1, $x, 0)` is that of `$x`, so a side comes after
+        // those that give what it reads.
+        let mut order: Vec<usize> = steps.iter().map(|step| step.side).collect();
+        order.extend(0..sides.len());
+        let mut seen = BTreeSet::new();
+        order.retain(|side| seen.insert(*side));
         let mut equal: BTreeMap<String, Vec<String>> = BTreeMap::new();
-        for side in sides {
+        for side in order.into_iter().filter_map(|side| sides.get(side)) {
             if let Some(other) = bare_variable(side.other) {
+                let held = self.placeholders.get(&other).cloned();
+                if let (Some(held), Some(found)) = (held, self.placeholders.get_mut(&side.name)) {
+                    found.holds(&held);
+                }
                 equal.entry(side.name.clone()).or_default().push(other);
                 continue;
             }
