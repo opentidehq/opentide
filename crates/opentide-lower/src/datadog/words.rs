@@ -45,8 +45,9 @@ use crate::made::{
 use crate::told::many::{
     all_matches, every_match, has_text, is_call, lemma_call_gives, lemma_each_matched,
     lemma_every_match, lemma_flat, lemma_is_call, lemma_joined, lemma_leaves_are_flat,
-    lemma_one_matched, lemma_plain_names, lemma_some_match, lemma_together, matches_in,
-    matches_joined, own_matches, some_match, together, writes_every_match,
+    lemma_matches_are_texts, lemma_one_matched, lemma_plain_names, lemma_some_match,
+    lemma_together, matches_in, matches_joined, own_matches, some_match, together,
+    writes_every_match,
 };
 #[cfg(verus_keep_ghost)]
 use crate::told::{
@@ -524,6 +525,102 @@ impl Lower<'_, '_> {
         r
     }
 
+    /// Words of one text that is searched, one for each pattern, wherever they
+    /// stand in it.
+    #[verus_spec(r =>
+        requires
+            !(of is Text),
+            parts.len() > 0,
+        ensures
+            forall|q: Asked, w: World, s: Scope| #[trigger] self.fits(q, w, s) ==> true_when(w, r, s, meaning::in_any_order(q, of, terms(parts@), case.case(q))),
+    )]
+    fn in_any_order(
+        &self,
+        of: Searched,
+        parts: &[Vec<Letter>],
+        case: Letters,
+        at: ByteSpan,
+    ) -> Predicate {
+        let mut tests: Vec<Predicate> = Vec::new();
+        let mut i = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                i <= parts.len(),
+                tests.len() == i,
+                forall|q: Asked, w: World, s: Scope, k: int| #![trigger self.fits(q, w, s), tests@[k]]
+                    self.fits(q, w, s) && s.elements.contains_key("e"@) && 0 <= k < i ==> true_when(w, tests@[k], s, word_of(parts@[k]@, case.case(q), s.elements["e"@])),
+            decreases parts.len() - i
+        ))]
+        while i < parts.len() {
+            let element = self.element(at);
+            let each = self.each_word(element, false, at);
+            let one = scan::glob(&parts[i]);
+            let patterns = vec![one];
+            let test = self.takes(each, Asking::Glob, case, &patterns, at);
+            proof_decl! { let ghost (before, new) = (tests@, test); }
+            tests.push(test);
+            proof! {
+                assert forall|q: Asked, w: World, s: Scope, k: int| #![trigger self.fits(q, w, s), tests@[k]]
+                    self.fits(q, w, s) && s.elements.contains_key("e"@) && 0 <= k < i + 1 implies true_when(w, tests@[k], s, word_of(parts@[k]@, case.case(q), s.elements["e"@])) by {
+                    if k < i {
+                        assert(tests@[k] == before[k]);
+                    } else {
+                        let v = s.elements["e"@];
+                        assert(worth(w, element, s, v));
+                        assert(worth(w, each, s, own_matches(word(), v)));
+                        assert(patterns@ =~= seq![one]);
+                        lemma_word_of(q, parts@[k]@, case.case(q), v, patterns@);
+                    }
+                }
+            }
+            i += 1;
+        }
+        proof_decl! { let ghost given = tests@; }
+        let meets = self.all(tests, at);
+        let read = self.reads(of, at);
+        let r = self.some(read, meets, at);
+        proof! {
+            assert forall|q: Asked, w: World, s: Scope| #[trigger] self.fits(q, w, s) implies true_when(w, r, s, meaning::in_any_order(q, of, terms(parts@), case.case(q))) by {
+                let v = searched(q, of);
+                let k = case.case(q);
+                let all = terms(parts@);
+                let hold = |one: Value| forall|n: int| 0 <= n < parts@.len() ==> word_of((#[trigger] parts@[n])@, k, one);
+                assert(worth(w, read, s, v));
+                assert forall|i: int, here: Scope| 0 <= i < listed(v).len() && alike(here, s) implies true_when(w, meets, #[trigger] here.element(i as nat, "e"@, listed(v)[i]), hold(listed(v)[i])) by {
+                    let there = here.element(i as nat, "e"@, listed(v)[i]);
+                    let one = listed(v)[i];
+                    assert(self.fits(q, w, there));
+                    let each = Seq::new(parts@.len(), |n: int| word_of(parts@[n]@, k, one));
+                    assert(each_when(w, given, there, each));
+                    assert((forall|n: int| 0 <= n < each.len() ==> each[n]) == hold(one)) by {
+                        if forall|n: int| 0 <= n < each.len() ==> each[n] {
+                            assert forall|n: int| 0 <= n < parts@.len() implies word_of((#[trigger] parts@[n])@, k, one) by {
+                                assert(each[n]);
+                            }
+                        }
+                    }
+                }
+                assert(each_meets(w, meets, s, v, hold));
+                let is = |t: Text| forall|n: int| 0 <= n < all.len() ==> meaning::a_word(t, #[trigger] all[n], k);
+                assert forall|one: Value| #[trigger] hold(one) == (as_text(one) matches Some(t) && is(t)) by {
+                    if hold(one) {
+                        assert(word_of(parts@[0]@, k, one));
+                        assert forall|n: int| 0 <= n < all.len() implies meaning::a_word(as_text(one)->0, #[trigger] all[n], k) by {
+                            assert(word_of(parts@[n]@, k, one));
+                        }
+                    }
+                    if as_text(one) matches Some(t) && is(t) {
+                        assert forall|n: int| 0 <= n < parts@.len() implies word_of((#[trigger] parts@[n])@, k, one) by {
+                            assert(meaning::a_word(as_text(one)->0, all[n], k));
+                        }
+                    }
+                }
+                lemma_some_value(q, of, is, hold);
+            }
+        }
+        r
+    }
+
     /// A term with wildcards anywhere in what a search reads.
     #[verus_spec(r =>
         ensures
@@ -625,7 +722,8 @@ impl Lower<'_, '_> {
             return self.in_a_row(of, &parts, case, at);
         }
         // The pattern is one of a word as it stands, or is cut at its separators as
-        // the page says of a query, or is one of the whole text.
+        // the page says of a query, or is one of the whole text, or asks for the
+        // words between its separators wherever they are.
         let cut = scan::cut(&parts);
         let first = self.in_a_row(of, &parts, case, at);
         let second = if cut.is_empty() {
@@ -634,8 +732,13 @@ impl Lower<'_, '_> {
             self.in_a_row(of, &cut, case, at)
         };
         let third = self.anywhere(of, term, case, at);
+        let fourth = if cut.is_empty() {
+            self.in_a_row(of, &parts, case, at)
+        } else {
+            self.in_any_order(of, &cut, case, at)
+        };
         let why = unknown("wildcard_separators");
-        let all = vec![first, second, third];
+        let all = vec![first, second, third, fourth];
         proof_decl! { let ghost given = all@; }
         let r = self.one_of(&why, all, at);
         proof! {
@@ -645,8 +748,9 @@ impl Lower<'_, '_> {
                     meaning::in_a_row(q, of, terms(parts@), k),
                     if cut@.len() == 0 { meaning::in_a_row(q, of, terms(parts@), k) } else { meaning::in_a_row(q, of, terms(cut@), k) },
                     meaning::anywhere(q, of, term@, k),
+                    if cut@.len() == 0 { meaning::in_a_row(q, of, terms(parts@), k) } else { meaning::in_any_order(q, of, terms(cut@), k) },
                 ];
-                assert(given =~= seq![first, second, third]);
+                assert(given =~= seq![first, second, third, fourth]);
                 assert(each_when(w, given, s, hold));
             }
         }
@@ -699,6 +803,27 @@ impl Lower<'_, '_> {
         r
     }
 
+    /// A search of a term without wildcards.
+    #[verus_spec(r =>
+        ensures
+            forall|q: Asked, w: World, s: Scope| #[trigger] self.fits(q, w, s) ==> true_when(w, r, s, meaning::has_several(q, of, term@, phrase)),
+    )]
+    pub fn several(&self, of: Searched, term: &[Letter], phrase: bool, at: ByteSpan) -> Predicate {
+        let text = scan::text(term);
+        // In free text `a&&b` asks for both words, wherever they are.
+        if matches!(of, Searched::Text) && scan::twice(term, '&') {
+            return self.words(of, &text, WordPart::AllWords, at);
+        }
+        let row = self.words(of, &text, WordPart::Phrase, at);
+        // Words that escaped spaces join follow each other.
+        if phrase || scan::count_words(&text) < 2 || scan::in_row(term) {
+            return row;
+        }
+        // Several words without quotes: side by side, or anywhere.
+        let all = self.words(of, &text, WordPart::AllWords, at);
+        self.either("term_words", row, all, at)
+    }
+
     /// A term without an operator in it.
     #[verus_spec(r =>
         ensures
@@ -711,18 +836,7 @@ impl Lower<'_, '_> {
         if scan::wild(term) {
             return self.pattern(Searched::Message, term, at);
         }
-        let text = scan::text(term);
-        // `a&&b` asks for both words, wherever they are.
-        if scan::twice(term, '&') {
-            return self.words(Searched::Text, &text, WordPart::AllWords, at);
-        }
-        let row = self.words(Searched::Text, &text, WordPart::Phrase, at);
-        if phrase || scan::count_words(&text) < 2 {
-            return row;
-        }
-        // Several words without quotes: side by side, or anywhere.
-        let all = self.words(Searched::Text, &text, WordPart::AllWords, at);
-        self.either("term_words", row, all, at)
+        self.several(Searched::Text, term, phrase, at)
     }
 
     /// Free text whose quotes are settled.
@@ -733,6 +847,9 @@ impl Lower<'_, '_> {
     fn settled(&self, term: &[Letter], phrase: bool, at: ByteSpan) -> Predicate {
         if scan::has(term, '~') || scan::has(term, '^') {
             return self.boxed("~", Why::Closed, at);
+        }
+        if scan::crossed(term) {
+            return self.boxed("&&", Why::Closed, at);
         }
         if !scan::has(term, '!') {
             return self.term(term, phrase, at);
@@ -797,13 +914,15 @@ pub open spec fn by_words(q: Asked, of: Searched, term: Seq<Letter>, case: Case)
         meaning::in_a_row(q, of, parts, case)
     } else {
         let cut = meaning::begun(meaning::ended(meaning::all_words(parts)));
-        let nth = meaning::picks(q, meaning::open_name("wildcard_separators"@), 3);
-        if nth == 0 || (nth == 1 && cut.len() == 0) {
+        let nth = meaning::picks(q, meaning::open_name("wildcard_separators"@), 4);
+        if nth == 0 || ((nth == 1 || nth == 3) && cut.len() == 0) {
             meaning::in_a_row(q, of, parts, case)
         } else if nth == 1 {
             meaning::in_a_row(q, of, cut, case)
-        } else {
+        } else if nth == 2 {
             meaning::anywhere(q, of, term, case)
+        } else {
+            meaning::in_any_order(q, of, cut, case)
         }
     }
 }
@@ -812,6 +931,8 @@ pub open spec fn by_words(q: Asked, of: Searched, term: Seq<Letter>, case: Case)
 pub open spec fn free_of(q: Asked, term: Seq<Letter>, phrase: bool, at: ByteSpan) -> bool {
     if meaning::has(term, '~') || meaning::has(term, '^') {
         meaning::unsaid(q, "~"@, at)
+    } else if meaning::crossed(term) {
+        meaning::unsaid(q, "&&"@, at)
     } else if !meaning::has(term, '!') {
         meaning::has_term(q, term, phrase)
     } else if meaning::one_bang(term) {
@@ -927,6 +1048,63 @@ proof fn lemma_one_word(
     lemma_same(v, inner, asked);
 }
 
+/// Whether a value is a text with a word that matches a pattern.
+spec fn word_of(part: Seq<Letter>, case: Case, v: Value) -> bool {
+    as_text(v) matches Some(s) && meaning::a_word(s, part, case)
+}
+
+/// What is asked of the words of one value.
+proof fn lemma_word_of(q: Asked, part: Seq<Letter>, case: Case, v: Value, patterns: Seq<String>)
+    requires
+        patterns.len() == 1,
+        patterns[0]@ == scan::glob_of(part),
+    ensures
+        some_text(own_matches(word(), v), |t: Text| one_takes(q, Asking::Glob, case, patterns, t))
+            == word_of(part, case, v),
+{
+    let all = own_matches(word(), v);
+    lemma_one_pattern(q, Asking::Glob, case, patterns, all);
+    lemma_glob_alone(part, case);
+    let is = |t: Text| Asking::Glob.takes(q, case, t, patterns[0]@);
+    let fits = |t: Text| glob(fold(case, t), meaning::pattern(part, case));
+    assert forall|t: Text| #[trigger] is(t) == fits(t) by {}
+    lemma_same(all, is, fits);
+    match as_text(v) {
+        None => {
+            assert(all is Missing);
+        },
+        Some(s) => {
+            lemma_words_in(s);
+            let found = matches_in(word(), s);
+            if found.len() > 0 {
+                lemma_matches_are_texts(word(), s);
+                assert(all == Value::List(found));
+                lemma_flat(found);
+                assert(listed(one(all)) =~= found);
+                if some_text(all, fits) {
+                    let i = choose|i: int|
+                        0 <= i < listed(one(all)).len() && (as_text(
+                            #[trigger] listed(one(all))[i],
+                        ) matches Some(t) && fits(t));
+                    assert(fits(words_in(s)[i]));
+                }
+                if meaning::a_word(s, part, case) {
+                    let i = choose|i: int|
+                        0 <= i < words_in(s).len() && glob(
+                            fold(case, #[trigger] words_in(s)[i]),
+                            meaning::pattern(part, case),
+                        );
+                    assert(found[i] is Str);
+                    assert(as_text(listed(one(all))[i]) == Some(words_in(s)[i]));
+                }
+            } else {
+                assert(all is Missing);
+                assert(words_in(s).len() == 0);
+            }
+        },
+    }
+}
+
 /// The words of a value with a space between them.
 proof fn lemma_joined_worth(w: World, call: Term, given: Seq<Term>, at: Scope, v: Value)
     requires
@@ -1006,6 +1184,54 @@ proof fn lemma_in_order(
     }
 }
 
+/// A search of each value that is read is true when one of them is a text that
+/// is so.
+proof fn lemma_some_value(
+    q: Asked,
+    of: Searched,
+    is: spec_fn(Text) -> bool,
+    hold: spec_fn(Value) -> bool,
+)
+    requires
+        !(of is Text),
+        forall|v: Value| #[trigger] hold(v) == (as_text(v) matches Some(s) && is(s)),
+    ensures
+        ({
+            let v = searched(q, of);
+            !(v is Missing) && exists|i: int|
+                0 <= i < listed(v).len() && hold(#[trigger] listed(v)[i])
+        }) == some_text(searched(q, of), is),
+{
+    let v = searched(q, of);
+    match of {
+        Searched::All => {
+            let row = Value::Map(
+                q.row.filter(|c: (Text, Value)| !opentide_semantics::value::own(c.0)),
+            );
+            lemma_leaves_are_flat(row);
+            lemma_flat(opentide_semantics::value::leaves(row));
+            assert(listed(one(v)) =~= listed(v));
+        },
+        _ => {
+            opentide_semantics::value::lemma_one_is_settled(column(Value::Map(q.row), "message"@));
+        },
+    }
+    let all = listed(v);
+    if some_text(v, is) {
+        let i = choose|i: int|
+            0 <= i < listed(one(v)).len() && (as_text(#[trigger] listed(one(v))[i]) matches Some(s)
+                && is(s));
+        assert(hold(all[i]));
+        if v is Missing {
+            assert(as_text(all[i]) is None);
+        }
+    }
+    if exists|i: int| 0 <= i < all.len() && hold(#[trigger] all[i]) {
+        let i = choose|i: int| 0 <= i < all.len() && hold(#[trigger] all[i]);
+        assert(as_text(listed(one(v))[i]) matches Some(s) && is(s));
+    }
+}
+
 /// Several words in a row are so in one of the values.
 proof fn lemma_row(
     q: Asked,
@@ -1025,21 +1251,6 @@ proof fn lemma_row(
                 0 <= i < listed(v).len() && hold(#[trigger] listed(v)[i])
         }) == meaning::in_a_row(q, of, parts, case),
 {
-    let v = searched(q, of);
-    match of {
-        Searched::All => {
-            let row = Value::Map(
-                q.row.filter(|c: (Text, Value)| !opentide_semantics::value::own(c.0)),
-            );
-            lemma_leaves_are_flat(row);
-            lemma_flat(opentide_semantics::value::leaves(row));
-            assert(listed(one(v)) =~= listed(v));
-        },
-        _ => {
-            opentide_semantics::value::lemma_one_is_settled(column(Value::Map(q.row), "message"@));
-        },
-    }
-    let all = listed(v);
     let is = |s: Text|
         if parts.len() == 1 {
             exists|i: int|
@@ -1055,20 +1266,11 @@ proof fn lemma_row(
                 joined(words_in(s), " "@),
             )
         };
-    assert(meaning::in_a_row(q, of, parts, case) == some_text(v, is));
-    if some_text(v, is) {
-        let i = choose|i: int|
-            0 <= i < listed(one(v)).len() && (as_text(#[trigger] listed(one(v))[i]) matches Some(s)
-                && is(s));
-        assert(hold(all[i]));
-        if v is Missing {
-            assert(as_text(all[i]) is None);
-        }
+    assert(meaning::in_a_row(q, of, parts, case) == some_text(searched(q, of), is));
+    assert forall|v: Value| #[trigger] hold(v) == (as_text(v) matches Some(s) && is(s)) by {
+        assert(hold(v) == in_order(q, parts, case, v));
     }
-    if exists|i: int| 0 <= i < all.len() && hold(#[trigger] all[i]) {
-        let i = choose|i: int| 0 <= i < all.len() && hold(#[trigger] all[i]);
-        assert(as_text(listed(one(v))[i]) matches Some(s) && is(s));
-    }
+    lemma_some_value(q, of, is, hold);
 }
 
 } // verus!
