@@ -302,9 +302,25 @@ pub(super) fn member(of: Term, name: Term) -> Term {
     Term::call("get", vec![Term::call("least", vec![of]), name])
 }
 
-/// The element of a list with a number.
-pub(super) fn nth(of: Term, number: Term) -> Term {
-    Term::call("get", vec![listed(of), number])
+/// The element of a list with a number. A column that has a list of one reads as
+/// its element, so a call that is of a list makes it one again; no module can tell
+/// the two, and an array is what a query means that asks for its first element.
+/// Where they can be told apart it is a list or nothing: `get` alone would give a
+/// value that is no list for the numbers 0 and -1.
+pub(super) fn nth(profile: &Profile, of: Term, number: Term) -> Term {
+    if !is_exact(of.draft()) {
+        Term::call("get", vec![whole_list(of), number])
+    } else if is_past_one(&number) {
+        Term::call("get", vec![of, number])
+    } else {
+        let given = vec![given(of), given(number)];
+        made(profile, "conversion", "dynamic::element", given)
+    }
+}
+
+/// Whether a number is one that a value that is no list has nothing for.
+fn is_past_one(number: &Term) -> bool {
+    matches!(whole_of(number), Some(n) if n != 0 && n != -1)
 }
 
 /// `a[b]`: a member of a bag or an element of a list, by what the index is.
@@ -315,9 +331,11 @@ pub(super) fn element(profile: &Profile, object: Term, index: (Term, Type)) -> T
         let text = vec![Term::text("string")];
         let is_text = Predicate::test(is_text, Op::Eq(None), text, Truth::False);
         let named = member(object.again(), index.again());
-        Term::choose(vec![(is_text, named)], Some(nth(object, index)))
+        let numbered = nth(profile, object, index);
+        Term::choose(vec![(is_text, named)], Some(numbered))
     } else if ty.is_whole() {
-        nth(object, converted(profile, index, ty, Type::Long))
+        let index = converted(profile, index, ty, Type::Long);
+        nth(profile, object, index)
     } else {
         member(object, converted(profile, index, ty, Type::Str))
     }
@@ -330,17 +348,6 @@ pub(super) fn set_of(name: &str, ty: Type) -> Aggregate {
         of.with("elements", "each")
     } else {
         of
-    }
-}
-
-/// A value as the list it may be. A column that has a list of one reads as its
-/// element, so a call that is of a list makes it one again; no module can tell the
-/// two, and an array is what a query means that asks for its first element.
-fn listed(of: Term) -> Term {
-    if is_exact(of.draft()) {
-        of
-    } else {
-        whole_list(of)
     }
 }
 

@@ -246,7 +246,7 @@ pub(super) fn extract_json(profile: &Profile, path: &Term, of: Term) -> Option<T
         of = if matches!(step, Constant::Text(_)) {
             member(of, Term::constant(step))
         } else {
-            nth(of, Term::constant(step))
+            nth(profile, of, Term::constant(step))
         };
     }
     Some(converted(profile, of, Type::Dyn, Type::Str))
