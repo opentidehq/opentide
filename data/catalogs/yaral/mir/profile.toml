@@ -335,7 +335,7 @@ source = "https://docs.cloud.google.com/chronicle/docs/yara-l/events-syntax"
 [[row]]
 of = "section"
 names = ["match"]
-code = "A group by the match variables and the window."
+code = "A group by the match variables and the window. A field has its path as its column, after its event variable where the same path of another event is one too, which no page names. Above the group, a field that `match` does not name is a box."
 status = "documented"
 source = "https://docs.cloud.google.com/chronicle/docs/yara-l/match-syntax"
 
@@ -391,9 +391,9 @@ source = "https://docs.cloud.google.com/chronicle/docs/investigation/statistics-
 [[row]]
 of = "section"
 names = ["select", "unselect"]
-code = "The columns of the result."
+code = "The columns of the result, which change no row. Of a map and of a repeated field it is the whole, also where one key or place is written."
 status = "documented"
-source = "https://docs.cloud.google.com/chronicle/docs/yara-l/getting-started"
+source = "https://docs.cloud.google.com/chronicle/docs/investigation/select-unselect; https://docs.cloud.google.com/chronicle/docs/investigation/udm-search"
 
 [[row]]
 of = "section"
