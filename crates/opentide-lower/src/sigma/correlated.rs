@@ -337,14 +337,27 @@ pub open spec fn read_for(
     &&& forall|j: int| #[trigger] order.contains(j) <==> counted_for(e, rules, of, hits, i, j)
 }
 
-/// A value as a number: a whole one where it is that, so that a large one keeps every digit.
-pub open spec fn as_a_number(v: Value) -> Value {
+/// A value read as a number: a whole one where it is that, so that a large one keeps every digit.
+pub open spec fn read_as_number(v: Value) -> Value {
     match one(v) {
         Value::List(_) => Value::Missing,
         v => match cast(v, Kind::Int, None, Fraction::Missing) {
             Value::Missing => cast(v, Kind::Real, None, Fraction::Cut),
             whole => whole,
         },
+    }
+}
+
+/// A value as a number. "Sigma […] does not say what a field does that holds a number as a text"
+/// (`conversion`): a product reads it as the number, always or beside another number, or takes
+/// numbers alone. To add it up is to read it beside others, so the first two read one number in a
+/// text. A yes or no is 1 or 0 where all is read as a number, and a text beside another number.
+pub open spec fn as_a_number(e: Env, v: Value) -> Value {
+    let how = choice(e, "conversion"@, 3);
+    if how == 1 && one(v) is Bool || how == 2 && !(one(v) is Int || one(v) is Real) {
+        Value::Missing
+    } else {
+        read_as_number(v)
     }
 }
 
@@ -439,7 +452,11 @@ pub open spec fn numbers(
 ) -> Seq<Value> {
     let kind = of.kind->0.text@;
     let fields = fields_of(of);
-    let values = values_in(hits, order, |hit: Hit| as_a_number(under(rules, of, fields[0], hit)));
+    let values = values_in(
+        hits,
+        order,
+        |hit: Hit| as_a_number(e, under(rules, of, fields[0], hit)),
+    );
     let of_values = |v: Value|
         if values.len() == 0 {
             Value::Missing
