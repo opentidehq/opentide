@@ -141,6 +141,62 @@ source = "Asked: a list, a bag or a number is null"
 
 [[row]]
 of = "conversion"
+names = ["typeof::long"]
+absent = "missing"
+term = '{"choose": [[{"test": {"call": "type_of", "args": [{"arg": 0}]}, "op": "eq", "values": [{"const": "int"}, {"const": "real"}], "missing": false}, {"choose": [[{"present": {"call": "cast", "args": [{"arg": 0}], "to": "int"}}, {"call": "cast", "args": [{"arg": 0}], "to": "int"}]], "else": {"box": "typeof(long)", "args": [{"arg": 0}], "why": "unsupported", "reads": "args", "same_answer": "always", "on_failure": "missing"}}]]}'
+status = "measured"
+source = "Asked: `to typeof(…)` of `mv-expand` and `mv-apply` converts nothing, so \"5\", true, a list and a bag are null. 5.7 is 5; a number past 64 bits is the greatest long, which is a box"
+
+[[row]]
+of = "conversion"
+names = ["typeof::int"]
+absent = "missing"
+term = '{"choose": [[{"test": {"call": "type_of", "args": [{"arg": 0}]}, "op": "eq", "values": [{"const": "int"}, {"const": "real"}], "missing": false}, {"choose": [[{"all": [{"test": {"call": "cast", "args": [{"arg": 0}], "to": "int"}, "op": "ge", "values": [{"const": -2147483648}], "missing": false}, {"test": {"call": "cast", "args": [{"arg": 0}], "to": "int"}, "op": "le", "values": [{"const": 2147483647}], "missing": false}]}, {"call": "cast", "args": [{"arg": 0}], "to": "int"}]], "else": {"box": "typeof(int)", "args": [{"arg": 0}], "why": "unsupported", "reads": "args", "same_answer": "always", "on_failure": "missing"}}]]}'
+status = "measured"
+source = "Asked: as `typeof(long)`. A number past 32 bits is wrapped or cut, which is a box"
+
+[[row]]
+of = "conversion"
+names = ["typeof::real"]
+absent = "missing"
+term = '{"choose": [[{"test": {"call": "type_of", "args": [{"arg": 0}]}, "op": "eq", "values": [{"const": "int"}, {"const": "real"}], "missing": false}, {"call": "cast", "args": [{"arg": 0}], "to": "real"}]]}'
+status = "measured"
+source = "Asked: 5 is 5.0, \"5.7\" and true are null. A `decimal` is read as this too, where Kusto gives null for a number that is no decimal"
+
+[[row]]
+of = "conversion"
+names = ["typeof::bool"]
+absent = "missing"
+term = '{"choose": [[{"test": {"call": "type_of", "args": [{"arg": 0}]}, "op": "eq", "values": [{"const": "bool"}], "missing": false}, {"arg": 0}], [{"test": {"call": "type_of", "args": [{"arg": 0}]}, "op": "eq", "values": [{"const": "int"}], "missing": false}, {"bool": {"test": {"arg": 0}, "op": "eq", "values": [{"const": 0}], "negated": true, "missing": "unknown"}}]]}'
+status = "measured"
+source = "Asked: a whole number is whether it is not 0; 5.7, 1.0 and \"true\" are null"
+
+[[row]]
+of = "conversion"
+names = ["typeof::datetime"]
+absent = "missing"
+term = '{"choose": [[{"test": {"call": "type_of", "args": [{"arg": 0}]}, "op": "eq", "values": [{"const": "time"}], "missing": false}, {"arg": 0}], [{"test": {"call": "type_of", "args": [{"arg": 0}]}, "op": "eq", "values": [{"const": "string"}], "missing": false}, {"choose": [[{"test": {"arg": 0}, "op": "regex", "values": [{"const": "^[0-9]{4}-[0-9]{2}-[0-9]{2}[T ][0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,7})?([Zz]|[+-][0-9]{2}:[0-9]{2})$"}], "case": "exact", "dialect": "re2", "span": "part", "missing": false}, {"call": "cast", "args": [{"arg": 0}], "to": "time"}], [{"test": {"arg": 0}, "op": "regex", "values": [{"const": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"}], "case": "exact", "dialect": "re2", "span": "part", "missing": false}, {"call": "cast", "args": [{"call": "concat", "args": [{"arg": 0}, {"const": "T00:00:00Z"}]}], "to": "time"}], [{"test": {"arg": 0}, "op": "regex", "values": [{"const": "^[0-9]{4}-[0-9]{2}-[0-9]{2}[T ]"}], "case": "exact", "dialect": "re2", "span": "part", "missing": false}, {"box": "typeof(datetime)", "args": [{"arg": 0}], "why": "unsupported", "reads": "args", "same_answer": "always", "on_failure": "missing"}]]}]]}'
+status = "measured"
+source = "Asked: a time in JSON is one, as `2020-01-01`, and `1/2/2020` and `2020` are null. A text that `split` or `make_list` gave is null too, which no module tells from one in JSON"
+
+[[row]]
+of = "conversion"
+names = ["typeof::timespan"]
+absent = "missing"
+term = '{"choose": [[{"test": {"call": "type_of", "args": [{"arg": 0}]}, "op": "eq", "values": [{"const": "duration"}], "missing": false}, {"arg": 0}]]}'
+status = "measured"
+source = "Asked: `01:00:00` in JSON is null"
+
+[[row]]
+of = "conversion"
+names = ["typeof::guid"]
+absent = "missing"
+term = '{"choose": [[{"test": {"call": "type_of", "args": [{"arg": 0}]}, "op": "eq", "values": [{"const": "string"}], "missing": false}, {"choose": [[{"test": {"arg": 0}, "op": "regex", "values": [{"const": "^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$"}], "case": "exact", "dialect": "re2", "span": "part", "missing": false}, {"call": "lower", "args": [{"arg": 0}], "case": "ascii"}]]}]]}'
+status = "measured"
+source = "Asked: one in JSON with its dashes, and without them null. A text that `split` or `make_list` gave is null too, which no module tells from one in JSON"
+
+[[row]]
+of = "conversion"
 names = ["guid::string"]
 term = '{"call": "coalesce", "args": [{"call": "cast", "args": [{"arg": 0}], "to": "string"}, {"const": ""}]}'
 status = "measured"

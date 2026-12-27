@@ -1,11 +1,9 @@
 //! Filters: field filters, free text, regular expressions and the connectives.
 //!
-//! Verus: out of scope (rule 4): it is driven from `rowan` trees
+//! Verus: pending #5245
 
 use opentide_core::ByteSpan;
-use opentide_cql::SyntaxKind;
-use opentide_cql::ast;
-use opentide_parse::ast::AstNode;
+use opentide_cql::reading::{self, Asks, Compared, Operand, Sign};
 
 use crate::form::{Argument, Boxed, Choice, Constant, From, Op, Predicate, Term, Why};
 use crate::words::{As, Case, Dialect, Span, Truth, Wildcards};
@@ -35,39 +33,6 @@ impl Cond {
 /// sent with a number, so a value of another type is read as its text.
 pub(super) fn text_test(of: Term, op: Op, values: Vec<Term>, missing: Truth) -> Predicate {
     Predicate::test(of, op, values, missing).converted(As::Str)
-}
-
-/// A filter without the parentheses around it.
-pub(super) fn unparen(mut filter: ast::Filter) -> ast::Filter {
-    while let ast::Filter::ParenthesizedFilter(around) = &filter {
-        let Some(inner) = around.filter() else { break };
-        filter = inner;
-    }
-    filter
-}
-
-/// The parts of a chain of one connective, whatever its parentheses.
-pub(super) fn flatten(chain: &ast::Filter) -> Vec<ast::Filter> {
-    let same = chain.syntax().kind();
-    let mut out = Vec::new();
-    let mut todo = vec![chain.clone()];
-    while let Some(next) = todo.pop() {
-        let next = unparen(next);
-        let children: Option<Vec<ast::Filter>> = match &next {
-            ast::Filter::AndFilter(and) if same == SyntaxKind::AND_FILTER => {
-                Some(and.filters().collect())
-            }
-            ast::Filter::OrFilter(or) if same == SyntaxKind::OR_FILTER => {
-                Some(or.filters().collect())
-            }
-            _ => None,
-        };
-        match children {
-            Some(children) => todo.extend(children.into_iter().rev()),
-            None => out.push(next),
-        }
-    }
-    out
 }
 
 /// A regular expression as the module writes it.
@@ -144,15 +109,8 @@ fn named_groups(source: &str) -> Option<(String, Vec<(String, u32)>)> {
 }
 
 /// The pattern and flags of a regex literal.
-pub(super) fn literal_regexp(query: &str, of: &ast::Regex) -> Option<Regexp> {
-    let pattern = of.pattern().map_or("", |p| {
-        query
-            .get(usize::from(p.syntax().text_range().start())..)
-            .and_then(|r| r.get(..usize::from(p.syntax().text_range().len())))
-            .unwrap_or_default()
-    });
-    let flags = of.flags().map_or("", |f| text::text(query, f.syntax()));
-    regexp(pattern, flags)
+pub(super) fn literal_regexp(of: &reading::Regex) -> Option<Regexp> {
+    regexp(&of.pattern, &of.flags)
 }
 
 /// A number as a constant, or the text where it is none.
@@ -166,16 +124,10 @@ pub(super) fn number(of: &str) -> Term {
     }
 }
 
-/// The default of `?{name=default}`.
-pub(super) fn parameter_default(query: &str, of: &ast::QueryParameter) -> Option<String> {
-    let value = of.default()?.value()?;
-    Some(text::unquote(text::text(query, value.syntax())))
-}
-
 impl Lowerer<'_> {
     /// A stage that is a filter.
-    pub(super) fn filter_step(&mut self, filter: &ast::Filter, flow: &mut Flow) {
-        let at = text::span(unparen(filter.clone()).syntax());
+    pub(super) fn filter_step(&mut self, filter: &reading::Filter, flow: &mut Flow) {
+        let at = filter.at;
         let cond = self.condition(filter, &flow.cols);
         self.node(flow, at, |plan| plan.filter(cond.test));
         self.extract(flow, cond.extracts, at);
@@ -212,61 +164,52 @@ impl Lowerer<'_> {
     }
 
     /// A filter as a predicate.
-    pub(super) fn condition(&mut self, filter: &ast::Filter, cols: &Columns) -> Cond {
-        let filter = unparen(filter.clone());
-        let at = text::span(filter.syntax());
+    pub(super) fn condition(&mut self, filter: &reading::Filter, cols: &Columns) -> Cond {
+        let at = filter.at;
         if self.depth >= DEPTH {
             return Cond::of(self.boxed_test(at, "filter", Why::Unsupported));
         }
         self.depth += 1;
-        let cond = match &filter {
-            ast::Filter::AndFilter(_) | ast::Filter::OrFilter(_) => {
+        let cond = match &filter.is {
+            Asks::And(parts) | Asks::Or(parts) => {
                 let mut tests = Vec::new();
                 let mut extracts = Vec::new();
-                for part in flatten(&filter) {
-                    let cond = self.condition(&part, cols);
+                for part in parts {
+                    let cond = self.condition(part, cols);
                     tests.push(cond.test);
                     extracts.extend(cond.extracts);
                 }
-                let test = if filter.syntax().kind() == SyntaxKind::AND_FILTER {
+                let test = if matches!(filter.is, Asks::And(_)) {
                     Predicate::all(tests)
                 } else {
                     Predicate::some_of(tests)
                 };
                 Cond { test, extracts }
             }
-            ast::Filter::NotFilter(not) => match not.operand() {
-                // A test that is negated adds no column.
-                Some(operand) => {
-                    let bare = unparen(operand.clone());
-                    let of = text::span(bare.syntax());
-                    // It is two nodes, so it counts for two.
-                    self.depth += 1;
-                    let inner = self.condition(&operand, cols).test;
-                    self.depth -= 1;
-                    // A `not` under a `not` has two values already, and one
-                    // node less keeps a long chain of them shallow.
-                    let inner = if matches!(bare, ast::Filter::NotFilter(_)) {
-                        inner
-                    } else {
-                        self.at(Predicate::settle(inner), of)
-                    };
-                    Cond::of(Predicate::not(inner))
-                }
-                None => Cond::of(self.boxed_test(at, "not", Why::Unsupported)),
-            },
-            ast::Filter::ParenthesizedFilter(_) => {
-                Cond::of(self.boxed_test(at, "filter", Why::Unsupported))
-            }
-            ast::Filter::FieldFilter(field) => self.field_filter(field, cols, at),
-            ast::Filter::FreeText(free) => self.free_text(free, cols, at),
-            ast::Filter::Boolean(of) => {
-                Cond::of(Predicate::literal(if of.true_token().is_some() {
-                    Truth::True
+            // A test that is negated adds no column.
+            Asks::Not(operand) => {
+                let of = operand.at;
+                // It is two nodes, so it counts for two.
+                self.depth += 1;
+                let inner = self.condition(operand, cols).test;
+                self.depth -= 1;
+                // A `not` under a `not` has two values already, and one
+                // node less keeps a long chain of them shallow.
+                let inner = if matches!(operand.is, Asks::Not(_)) {
+                    inner
                 } else {
-                    Truth::False
-                }))
+                    self.at(Predicate::settle(inner), of)
+                };
+                Cond::of(Predicate::not(inner))
             }
+            Asks::Field(field) => self.field_filter(field, cols, at),
+            Asks::Free(value) => self.free_text(value, cols, at),
+            Asks::Bool(is) => Cond::of(Predicate::literal(if *is {
+                Truth::True
+            } else {
+                Truth::False
+            })),
+            Asks::Deep | Asks::Broken => Cond::of(self.boxed_test(at, "filter", Why::Unsupported)),
         };
         self.depth -= 1;
         Cond {
@@ -330,30 +273,21 @@ impl Lowerer<'_> {
             .collect()
     }
 
-    fn field_filter(&mut self, filter: &ast::FieldFilter, cols: &Columns, at: ByteSpan) -> Cond {
-        let (Some(field), Some(operator), Some(value)) =
-            (filter.field(), filter.operator(), filter.value())
-        else {
-            return Cond::of(self.boxed_test(at, "filter", Why::Unsupported));
-        };
-        if matches!(
-            field,
-            ast::FilterOperand::Regex(_) | ast::FilterOperand::QueryParameter(_)
-        ) {
+    fn field_filter(&mut self, filter: &Compared, cols: &Columns, at: ByteSpan) -> Cond {
+        let Some(name) = &filter.field else {
             return Cond::of(self.boxed_test(at, "filter", Why::Dynamic));
-        }
-        let name = text::field_name(self.query, field.syntax());
-        let name_at = text::span(field.syntax());
-        let value_at = text::span(value.syntax());
-        let operator = operator.text().to_ascii_lowercase();
-        let negated = operator == "!=";
-        match value {
-            ast::FilterOperand::Regex(of) => {
-                let regex = literal_regexp(self.query, &of);
-                let (Some(re), "=" | "!=") = (regex, operator.as_str()) else {
+        };
+        let name_at = filter.field_at;
+        let value_at = filter.value_at;
+        let sign = filter.sign;
+        let negated = sign == Sign::Ne;
+        match &filter.value {
+            Operand::Regex(of) => {
+                let regex = literal_regexp(of);
+                let (Some(re), Sign::Eq | Sign::Ne) = (regex, sign) else {
                     return Cond::of(self.boxed_test(at, "regex", Why::Unsupported));
                 };
-                let read = self.read(&name, cols, name_at).0;
+                let read = self.read(name, cols, name_at).0;
                 let missing = if negated { Truth::True } else { Truth::False };
                 let mut test = self.regex_test(read, &re, missing);
                 if negated {
@@ -362,20 +296,17 @@ impl Lowerer<'_> {
                 let extracts = if negated {
                     Vec::new()
                 } else {
-                    let source = |of: &Self| of.read(&name, cols, name_at).0;
+                    let source = |of: &Self| of.read(name, cols, name_at).0;
                     self.captures(&|| source(self), &re, at)
                 };
                 Cond {
-                    test: test.written(&operator),
+                    test: test.written(sign.as_str()),
                     extracts,
                 }
             }
-            ast::FilterOperand::QueryParameter(of) => {
-                Cond::of(self.parameter_filter(&name, &operator, &of, cols, at))
-            }
-            _ => {
-                let value = text::unquote(text::text(self.query, value.syntax()));
-                Cond::of(self.compare(&name, &operator, &value, cols, (at, name_at, value_at)))
+            Operand::Parameter(of) => Cond::of(self.parameter_filter(name, sign, of, cols, at)),
+            Operand::Text(value) => {
+                Cond::of(self.compare(name, sign, value, cols, (at, name_at, value_at)))
             }
         }
     }
@@ -384,29 +315,29 @@ impl Lowerer<'_> {
     pub(super) fn compare(
         &mut self,
         name: &str,
-        operator: &str,
+        sign: Sign,
         value: &str,
         cols: &Columns,
         (at, name_at, value_at): (ByteSpan, ByteSpan, ByteSpan),
     ) -> Predicate {
-        let negated = operator == "!=";
+        let negated = sign == Sign::Ne;
         let (read, numeric) = self.read(name, cols, name_at);
         let missing = if negated { Truth::True } else { Truth::False };
         let constant = |of: Term| self.at(of, value_at);
-        let test = match operator {
-            "=" | "!=" => {
+        let test = match sign {
+            Sign::Eq | Sign::Ne => {
                 let pattern = text::pattern(value);
                 if pattern == Pattern::Any {
                     let there = self.at(Predicate::present(read), at);
                     return if negated {
-                        Predicate::not(there).written(operator)
+                        Predicate::not(there).written(sign.as_str())
                     } else {
-                        there.written(operator)
+                        there.written(sign.as_str())
                     };
                 }
                 self.equals(read, numeric, pattern, value_at, missing)
             }
-            "like" => {
+            Sign::Like => {
                 if value.contains('*') {
                     let glob = text::glob(&format!("*{value}*"));
                     text_test(
@@ -424,20 +355,19 @@ impl Lowerer<'_> {
                     )
                 }
             }
-            "<" | "<=" | ">" | ">=" => {
-                let op = match operator {
-                    "<" => Op::Lt,
-                    "<=" => Op::Le,
-                    ">" => Op::Gt,
+            Sign::Lt | Sign::Le | Sign::Gt | Sign::Ge => {
+                let op = match sign {
+                    Sign::Lt => Op::Lt,
+                    Sign::Le => Op::Le,
+                    Sign::Gt => Op::Gt,
                     _ => Op::Ge,
                 };
                 Predicate::test(read, op, vec![constant(number(value))], Truth::False)
                     .converted(As::Number)
             }
-            _ => return self.boxed_test(at, "filter", Why::Unsupported),
         };
         let test = if negated { test.negated() } else { test };
-        test.written(operator)
+        test.written(sign.as_str())
     }
 
     /// A value against a pattern that asks more than that there is one.
@@ -495,16 +425,16 @@ impl Lowerer<'_> {
     fn parameter_filter(
         &mut self,
         name: &str,
-        operator: &str,
-        parameter: &ast::QueryParameter,
+        sign: Sign,
+        parameter: &reading::Parameter,
         cols: &Columns,
         at: ByteSpan,
     ) -> Predicate {
-        let default = parameter_default(self.query, parameter);
-        match operator {
-            "=" | "!=" | "like" => {
+        let default = parameter.default.as_deref();
+        match sign {
+            Sign::Eq | Sign::Ne | Sign::Like => {
                 // Without a value the parameter is `*`.
-                let negated = operator == "!=";
+                let negated = sign == Sign::Ne;
                 let read = self.read(name, cols, at).0;
                 let star = self.at(Term::text("*"), at);
                 let any = text_test(
@@ -517,27 +447,26 @@ impl Lowerer<'_> {
                 let any = self.at(if negated { any.negated() } else { any }, at);
                 match default {
                     Some(default) if default != "*" => {
-                        let stated = self.compare(name, operator, &default, cols, (at, at, at));
+                        let stated = self.compare(name, sign, default, cols, (at, at, at));
                         let stated = self.at(stated.from(From::Default), at);
                         Predicate::open(&self.profile.unknown("parameter_default"), stated, any)
                     }
                     _ => any,
                 }
             }
-            "<" | "<=" | ">" | ">=" => {
-                let op = match operator {
-                    "<" => Op::Lt,
-                    "<=" => Op::Le,
-                    ">" => Op::Gt,
+            Sign::Lt | Sign::Le | Sign::Gt | Sign::Ge => {
+                let op = match sign {
+                    Sign::Lt => Op::Lt,
+                    Sign::Le => Op::Le,
+                    Sign::Gt => Op::Gt,
                     _ => Op::Ge,
                 };
                 let read = self.read(name, cols, at).0;
                 let value = self.at(Term::any(&self.profile.unknown("parameter_value")), at);
                 Predicate::test(read, op, vec![value], Truth::False)
                     .converted(As::Number)
-                    .written(operator)
+                    .written(sign.as_str())
             }
-            _ => self.boxed_test(at, "filter", Why::Unsupported),
         }
     }
 
@@ -572,49 +501,41 @@ impl Lowerer<'_> {
         text_test(row, op, vec![value], Truth::False)
     }
 
-    fn free_text(&mut self, free: &ast::FreeText, cols: &Columns, at: ByteSpan) -> Cond {
+    fn free_text(&mut self, value: &Operand, cols: &Columns, at: ByteSpan) -> Cond {
         // A search for anything is met by every row, whatever it holds.
-        if let Some(value) = free.value() {
-            let written = match &value {
-                ast::FreeTextValue::QueryParameter(of) => {
-                    parameter_default(self.query, of).unwrap_or_else(|| "*".to_owned())
-                }
-                ast::FreeTextValue::Regex(_) => String::new(),
-                other => text::unquote(text::text(self.query, other.syntax())),
-            };
-            if !written.is_empty() && written.trim_matches('*').is_empty() {
-                return Cond::of(Predicate::literal(Truth::True));
-            }
+        let written = match value {
+            Operand::Parameter(of) => of.default.as_deref().unwrap_or("*"),
+            Operand::Regex(_) => "",
+            Operand::Text(other) => other,
+        };
+        if !written.is_empty() && written.trim_matches('*').is_empty() {
+            return Cond::of(Predicate::literal(Truth::True));
         }
         // After a stage that makes other rows there is no event to search.
         let Some(row) = self.event(cols, at) else {
             return Cond::of(self.boxed_test(at, "free text", Why::Unsupported));
         };
-        match free.value() {
-            Some(ast::FreeTextValue::Regex(of)) => {
-                let Some(re) = literal_regexp(self.query, &of) else {
+        match value {
+            Operand::Regex(of) => {
+                let Some(re) = literal_regexp(of) else {
                     return Cond::of(self.boxed_test(at, "regex", Why::Unsupported));
                 };
                 let test = self.regex_test(row, &re, Truth::False);
                 let extracts = self.free_captures(&re, at);
                 Cond { test, extracts }
             }
-            Some(ast::FreeTextValue::QueryParameter(of)) => {
+            Operand::Parameter(of) => {
                 let any = self.at(Predicate::literal(Truth::True), at);
-                Cond::of(match parameter_default(self.query, &of) {
+                Cond::of(match of.default.as_deref() {
                     Some(default) if default != "*" => {
-                        let stated = self.contains_row(row, &default, at);
+                        let stated = self.contains_row(row, default, at);
                         let stated = self.at(stated.from(From::Default), at);
                         Predicate::open(&self.profile.unknown("parameter_default"), stated, any)
                     }
                     _ => any,
                 })
             }
-            Some(value) => {
-                let value = text::unquote(text::text(self.query, value.syntax()));
-                Cond::of(self.contains_row(row, &value, at))
-            }
-            None => Cond::of(self.boxed_test(at, "free text", Why::Unsupported)),
+            Operand::Text(value) => Cond::of(self.contains_row(row, value, at)),
         }
     }
 

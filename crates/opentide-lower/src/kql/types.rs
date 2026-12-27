@@ -4,6 +4,7 @@
 
 use vstd::prelude::*;
 
+use super::copies::Copies;
 use crate::form::{Choice, Order, Plan, Term};
 use crate::words::{Dir, Place};
 
@@ -96,16 +97,25 @@ pub(super) struct Table {
     /// What its rows are sorted by, as hidden columns, where something reads
     /// that. Empty when nothing sorted them.
     pub(super) order: Vec<(String, Dir, Place)>,
+    /// Which of its columns have their lists, and which are copies of another.
+    pub(super) copies: Copies,
 }
 
 impl Table {
-    pub(super) const fn new(plan: Plan, columns: Columns, open: bool) -> Self {
+    pub(super) fn new(plan: Plan, columns: Columns, open: bool) -> Self {
         Self {
             plan,
             columns,
             open,
             order: Vec::new(),
+            copies: Copies::default(),
         }
+    }
+
+    /// The same, as a source gives it: each list is there as it came.
+    pub(super) fn sourced(mut self) -> Self {
+        self.copies = Copies::of_source();
+        self
     }
 
     pub(super) fn find(&self, name: &str) -> Option<Type> {
@@ -117,6 +127,12 @@ impl Table {
 
     /// Sets a column: in its place where it is there, else at the end.
     pub(super) fn set(&mut self, name: &str, ty: Type) {
+        self.copies.forget(name);
+        self.typed(name, ty);
+    }
+
+    /// Says the type of a column, whose value stays.
+    pub(super) fn typed(&mut self, name: &str, ty: Type) {
         match self.columns.iter_mut().find(|(n, _)| n == name) {
             Some(column) => column.1 = ty,
             None => self.columns.push((name.to_owned(), ty)),
