@@ -401,6 +401,38 @@ fn a_write_puts_aside_what_a_join_made_alone() {
     assert!(!aside(&format!("{grouped}{write}")));
 }
 
+/// `dedup` reads each copy of an event, and the event is there once before
+/// `limit` counts, in the order that it cuts, and before a write.
+#[test]
+fn a_search_gives_an_event_once_between_dedup_and_limit() {
+    let module = module_of(
+        "principal.ip != \"\"\ndedup: target.hostname\norder: principal.ip desc\nlimit: 2\n\
+         export: %t.write_row(a: principal.hostname)",
+    );
+    let nodes = having(&module, "node");
+    let steps: Vec<(&str, usize)> = nodes
+        .iter()
+        .filter(|o| o["node"] == "keep" || o["node"] == "write")
+        .map(|o| {
+            let sorted = o.get("order").and_then(Value::as_array).map_or(0, Vec::len);
+            let by = match o.get("per").and_then(|per| per.get(0)) {
+                Some(key) if key["field"] == "$id" => "event",
+                Some(_) => "dedup",
+                None if o["node"] == "write" => "write",
+                None => "limit",
+            };
+            (by, sorted)
+        })
+        .collect();
+    let last_first = [("write", 0), ("limit", 1), ("event", 1), ("dedup", 0)];
+    assert_eq!(steps, last_first, "{module}");
+    // What unnests nothing has each event once already.
+    let module =
+        module_of("$e.principal.hostname = $f.principal.hostname\nall $e.principal.ip != \"\"");
+    let nodes = having(&module, "node");
+    assert!(nodes.iter().all(|o| o["node"] != "keep"), "{module}");
+}
+
 /// `unselect` leaves out the column of the event that it names, not that of
 /// another one.
 #[test]
