@@ -10284,8 +10284,8 @@
    "operator::event absent",
    "operator::placeholder"
   ],
-  "says": "documented",
-  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/condition-syntax",
+  "says": "hand",
+  "source": "By hand: a function of a variable is of the events of the variable, so of the one that is there.",
   "events": [
    {
     "fields": {
@@ -10322,8 +10322,8 @@
    "operator::event absent",
    "operator::placeholder"
   ],
-  "says": "documented",
-  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/condition-syntax",
+  "says": "hand",
+  "source": "By hand: a function of a variable is of the events of the variable, so of the one that is there.",
   "events": [
    {
     "fields": {
@@ -10354,8 +10354,8 @@
    "operator::event absent",
    "operator::placeholder"
   ],
-  "says": "documented",
-  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/condition-syntax",
+  "says": "hand",
+  "source": "By hand: the order of the lines has no meaning.",
   "events": [
    {
     "fields": {
@@ -10386,8 +10386,8 @@
    "operator::event absent",
    "operator::placeholder"
   ],
-  "says": "documented",
-  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/condition-syntax",
+  "says": "hand",
+  "source": "By hand: an absent event has no value, so the count is of the events that are there.",
   "events": [
    {
     "fields": {
@@ -10419,8 +10419,8 @@
    "operator::event absent",
    "operator::placeholder"
   ],
-  "says": "documented",
-  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/condition-syntax",
+  "says": "hand",
+  "source": "By hand: a false condition leaves no row, whichever events are absent.",
   "events": [
    {
     "fields": {
@@ -10439,8 +10439,8 @@
    "operator::event exists",
    "operator::placeholder"
   ],
-  "says": "documented",
-  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/multievent-or",
+  "says": "hand",
+  "source": "By hand: the page of `or` wants a hop window; `by 5m` is ours, to have one window.",
   "events": [
    {
     "fields": {
@@ -10488,8 +10488,8 @@
    "operator::event exists",
    "operator::placeholder"
   ],
-  "says": "documented",
-  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/multievent-or",
+  "says": "hand",
+  "source": "By hand: the page of `or` wants a hop window; `by 5m` is ours, to have one window.",
   "events": [
    {
     "fields": {
@@ -10537,8 +10537,8 @@
    "operator::event exists",
    "operator::placeholder"
   ],
-  "says": "documented",
-  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/multievent-or",
+  "says": "hand",
+  "source": "By hand: the page of `or` wants a hop window; `by 5m` is ours, to have one window.",
   "events": [
    {
     "fields": {
@@ -10582,8 +10582,8 @@
    "operator::event exists",
    "operator::placeholder"
   ],
-  "says": "documented",
-  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/multievent-or",
+  "says": "hand",
+  "source": "By hand: the page of `or` wants a hop window; `by 5m` is ours, to have one window.",
   "events": [
    {
     "fields": {
@@ -10631,8 +10631,8 @@
    "operator::event absent",
    "operator::placeholder"
   ],
-  "says": "documented",
-  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/condition-syntax",
+  "says": "hand",
+  "source": "By hand: a function of a variable of one event is absent where that event is.",
   "events": [
    {
     "fields": {
@@ -10670,8 +10670,8 @@
    "operator::event exists",
    "operator::placeholder"
   ],
-  "says": "documented",
-  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/multievent-or",
+  "says": "hand",
+  "source": "By hand: the page of `or` wants a hop window; `by 5m` is ours, to have one window.",
   "events": [
    {
     "fields": {
@@ -10715,8 +10715,8 @@
    "operator::event exists",
    "operator::placeholder"
   ],
-  "says": "documented",
-  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/multievent-or",
+  "says": "hand",
+  "source": "By hand: the page of `or` wants a hop window; `by 5m` is ours, to have one window.",
   "events": [
    {
     "fields": {
@@ -10759,8 +10759,8 @@
   "covers": [
    "operator::placeholder"
   ],
-  "says": "documented",
-  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/events-syntax",
+  "says": "hand",
+  "source": "By hand: a function of a variable and a field reads both events, so it joins them.",
   "events": [
    {
     "fields": {
@@ -10867,6 +10867,158 @@
   "rows": [
    {
     "x": "k",
+    "window_start": "2026-01-01T00:00:00Z",
+    "window_end": "2026-01-01T00:05:00Z"
+   }
+  ],
+  "quiet": true
+ },
+ {
+  "name": "a copy of a variable is a test of the event that has both",
+  "query": "rule r {\n  events:\n    $a.metadata.event_type = \"A\"\n    $b.metadata.event_type = \"B\"\n    $x = $b.principal.hostname\n    $y = $x\n    $y = $a.target.hostname\n    $x = $a.principal.hostname\n  match:\n    $x by 5m\n  condition:\n    $a and !$b\n}",
+  "covers": [
+   "operator::event absent",
+   "operator::placeholder"
+  ],
+  "says": "hand",
+  "source": "By hand: the order of the lines has no meaning, and `$y = $x` is false of the event that is there.",
+  "events": [
+   {
+    "fields": {
+     "metadata.event_type": "A",
+     "principal.hostname": "K",
+     "target.hostname": "m"
+    }
+   }
+  ],
+  "rows": [],
+  "quiet": true
+ },
+ {
+  "name": "a function of a variable is a test of the event that has both",
+  "query": "rule r {\n  events:\n    $a.metadata.event_type = \"A\"\n    $b.metadata.event_type = \"B\"\n    $x = $b.principal.hostname\n    $z = strings.to_lower($x)\n    $x = $a.principal.hostname\n    $z = $a.target.hostname\n  match:\n    $x by 5m\n  condition:\n    $a and !$b\n}",
+  "covers": [
+   "operator::event absent",
+   "operator::placeholder"
+  ],
+  "says": "hand",
+  "source": "By hand: the order of the lines has no meaning, and `$z` is not the lower case of `$x` on the event that is there.",
+  "events": [
+   {
+    "fields": {
+     "metadata.event_type": "A",
+     "principal.hostname": "K",
+     "target.hostname": "m"
+    }
+   }
+  ],
+  "rows": [],
+  "quiet": true
+ },
+ {
+  "name": "a function of a variable keeps the event that it is true of",
+  "query": "rule r {\n  events:\n    $a.metadata.event_type = \"A\"\n    $b.metadata.event_type = \"B\"\n    $x = $b.principal.hostname\n    $z = strings.to_lower($x)\n    $x = $a.principal.hostname\n    $z = $a.target.hostname\n  match:\n    $x by 5m\n  condition:\n    $a and !$b\n}",
+  "covers": [
+   "operator::event absent",
+   "operator::placeholder"
+  ],
+  "says": "hand",
+  "source": "By hand: `$z` is the lower case of `$x` on one of the two events only.",
+  "events": [
+   {
+    "fields": {
+     "metadata.event_type": "A",
+     "principal.hostname": "K",
+     "target.hostname": "m"
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "A",
+     "principal.hostname": "H",
+     "target.hostname": "h"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "x": "H",
+    "window_start": "2026-01-01T00:00:00Z",
+    "window_end": "2026-01-01T00:05:00Z"
+   }
+  ],
+  "quiet": true
+ },
+ {
+  "name": "a function of a variable is of every event of the variable",
+  "query": "rule r {\n  events:\n    $a.metadata.event_type = \"A\"\n    $b.metadata.event_type = \"B\"\n    $x = $a.principal.hostname\n    $x = $b.principal.hostname\n    $y = $b.target.hostname\n    $y = strings.to_lower($x)\n  match:\n    $x by 5m\n  condition:\n    $b and #a >= 0 and #y > 0\n}",
+  "covers": [
+   "operator::event exists",
+   "operator::placeholder"
+  ],
+  "says": "hand",
+  "source": "By hand: a function of a variable needs every event of the variable, and `$y` is not the lower case of `$x`.",
+  "events": [
+   {
+    "fields": {
+     "metadata.event_type": "B",
+     "principal.hostname": "K",
+     "target.hostname": "k"
+    }
+   }
+  ],
+  "rows": [],
+  "quiet": true
+ },
+ {
+  "name": "a function of a variable is of every event of the variable, in either order",
+  "query": "rule r {\n  events:\n    $a.metadata.event_type = \"A\"\n    $b.metadata.event_type = \"B\"\n    $x = $b.principal.hostname\n    $x = $a.principal.hostname\n    $y = $b.target.hostname\n    $y = strings.to_lower($x)\n  match:\n    $x by 5m\n  condition:\n    $b and #a >= 0 and #y > 0\n}",
+  "covers": [
+   "operator::event exists",
+   "operator::placeholder"
+  ],
+  "says": "hand",
+  "source": "By hand: a function of a variable needs every event of the variable, and `$y` is not the lower case of `$x`.",
+  "events": [
+   {
+    "fields": {
+     "metadata.event_type": "B",
+     "principal.hostname": "K",
+     "target.hostname": "k"
+    }
+   }
+  ],
+  "rows": [],
+  "quiet": true
+ },
+ {
+  "name": "a function of a copy and a field is said of the event of the field",
+  "query": "rule r {\n  events:\n    $a.metadata.event_type = \"A\"\n    $b.metadata.event_type = \"B\"\n    $x = $b.principal.hostname\n    $x = $a.principal.hostname\n    $y = $x\n    $q = strings.concat($y, $b.target.hostname)\n  match:\n    $x by 5m\n  condition:\n    $a and #b >= 0\n}",
+  "covers": [
+   "operator::event exists",
+   "operator::placeholder"
+  ],
+  "says": "hand",
+  "source": "By hand: the copy is of every event of the variable, so the function is of the event of its field.",
+  "events": [
+   {
+    "fields": {
+     "metadata.event_type": "A",
+     "principal.hostname": "K",
+     "target.hostname": "z"
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "B",
+     "principal.hostname": "K",
+     "target.hostname": "k"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "x": "K",
     "window_start": "2026-01-01T00:00:00Z",
     "window_end": "2026-01-01T00:05:00Z"
    }
