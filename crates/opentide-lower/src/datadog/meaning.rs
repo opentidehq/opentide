@@ -584,8 +584,8 @@ pub open spec fn goes_on(cut: Seq<(nat, nat)>, i: int) -> bool {
 /// Whether a character of a term is inside a word, whatever a wildcard stands
 /// for: "Datadog splits both the log message and your query into words", and
 /// `my.friend` is one. `my.*` may be one, as `my.friend` is, or two, as `my.2` is:
-/// no page says which, so a separator beside a wildcard is outside. Between two
-/// it is as well, since one may be a letter and the other a digit.
+/// no page says which, so a separator beside a wildcard is outside. Alone
+/// between two it is as well, since one may be a letter and the other a digit.
 pub open spec fn inside(of: Seq<Letter>, i: int) -> bool {
     &&& has_place(uax29(stand_in(of, 'a', 'a')), i)
     &&& has_place(uax29(stand_in(of, '1', '1')), i)
