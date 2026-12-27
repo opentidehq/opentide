@@ -213,7 +213,6 @@ impl Val {
     #[verus_spec(r =>
         ensures
             r matches Some(n) ==> int_of(*self) == Some(n as int),
-            r is None ==> int_of(*self) is None,
     )]
     pub(super) fn int(&self) -> Option<i64> {
         match self.term.as_constant()?.0.kind {

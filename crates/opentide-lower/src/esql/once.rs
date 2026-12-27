@@ -217,6 +217,7 @@ pub proof fn lemma_held(
 }
 
 /// The first of the element is the value in its list, `missing` of none.
+#[verifier::spinoff_prover]
 proof fn lemma_element_get(w: World, name: Text, r: Term, at: Scope, v: Value)
     requires
         got(r, name),
