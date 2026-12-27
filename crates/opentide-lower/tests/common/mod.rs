@@ -68,9 +68,13 @@ pub struct Case {
     /// 2026-01-01T00:00:00Z.
     events: Vec<BTreeMap<String, Value>>,
     /// The answers of an environment: `references`, `boxes`, `open`, `pick`. An
-    /// open value without one has to give the same rows for each candidate.
+    /// open value without one has to give the same rows for each candidate. A box
+    /// whose answer is `"fails"` is one that the host fails on ([`fail_boxes`]).
     #[serde(default)]
     environment: BTreeMap<String, Value>,
+    /// The boxes that the host fails on.
+    #[serde(skip)]
+    pub fails: Vec<String>,
     /// The events whose rows it gives, when no row is made of several.
     ids: Option<Vec<String>>,
     /// Else the columns of the rows it gives.
@@ -92,8 +96,9 @@ pub struct Case {
 fn read_cases(language: &str) -> Vec<Case> {
     let path = root().join(format!("crates/opentide-lower/tests/cases/{language}.json"));
     let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-    let cases: Vec<Case> =
+    let mut cases: Vec<Case> =
         serde_json::from_str(&text).unwrap_or_else(|e| panic!("{language}: {e}"));
+    cases.iter_mut().for_each(fail_boxes);
     let mut names = BTreeSet::new();
     for case in &cases {
         assert!(names.insert(&case.name), "two cases are `{}`", case.name);
@@ -111,6 +116,22 @@ fn read_cases(language: &str) -> Vec<Case> {
         );
     }
     cases
+}
+
+/// The boxes of a case that the host fails on give nothing, as `on_failure:
+/// missing` has it. No evaluator is told of a failure, so [`lower_all`] holds that
+/// each of them says so.
+fn fail_boxes(case: &mut Case) {
+    let boxes = case
+        .environment
+        .get_mut("boxes")
+        .and_then(Value::as_object_mut);
+    for (name, answer) in boxes.into_iter().flatten() {
+        if answer == "fails" {
+            case.fails.push(name.clone());
+            *answer = json!({ "else": null });
+        }
+    }
 }
 
 /// A case's log as a trace.
@@ -274,7 +295,17 @@ fn lower_all<'a>(
                 "{}: not as drafted: {}",
                 case.name, case.query
             );
-            (case, value(&lowered.module))
+            let module = value(&lowered.module);
+            for name in &case.fails {
+                let all = each_box(&module);
+                let named: Vec<_> = all.iter().filter(|b| b["box"] == **name).collect();
+                assert!(!named.is_empty(), "{}: no box is `{name}`", case.name);
+                for of in named {
+                    let then = &of["on_failure"];
+                    assert_eq!(then, "missing", "{}: the host fails on {of}", case.name);
+                }
+            }
+            (case, module)
         })
         .collect()
 }
