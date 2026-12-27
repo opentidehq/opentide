@@ -97,6 +97,10 @@ pub(super) struct Table {
     /// What its rows are sorted by, as hidden columns, where something reads
     /// that. Empty when nothing sorted them.
     pub(super) order: Vec<(String, Dir, Place)>,
+    /// The columns that a `union` named by their types, `a_long` for `a`, each with
+    /// the name before. The next `union` reads the names before: to Kusto, two
+    /// with no stage between them are one.
+    pub(super) split: Vec<(String, String)>,
     /// Which of its columns have their lists, and which are copies of another.
     pub(super) copies: Copies,
 }
@@ -108,8 +112,15 @@ impl Table {
             columns,
             open,
             order: Vec::new(),
+            split: Vec::new(),
             copies: Copies::default(),
         }
+    }
+
+    /// The name a column had before a `union` named it by its type.
+    pub(super) fn before<'n>(&'n self, name: &'n str) -> &'n str {
+        let found = self.split.iter().find(|(now, _)| now == name);
+        found.map_or(name, |(_, before)| before)
     }
 
     /// The same, as a source gives it: each list is there as it came.
@@ -123,6 +134,11 @@ impl Table {
             .iter()
             .find(|(n, _)| n == name)
             .map(|(_, ty)| *ty)
+    }
+
+    /// Its columns by the names before.
+    pub(super) fn named_before(&self) -> impl Iterator<Item = (&str, Type)> {
+        self.columns.iter().map(|(n, ty)| (self.before(n), *ty))
     }
 
     /// Sets a column: in its place where it is there, else at the end.
