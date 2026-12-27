@@ -1,0 +1,53 @@
+{
+  "about": "`pick: first` breaks a tie by the order of the trace, not of the steps: `b` stands first there",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "map",
+        "input": {
+          "node": "sequence",
+          "steps": [
+            {
+              "name": "x",
+              "input": {
+                "node": "filter",
+                "input": {"node": "source", "name": "events"},
+                "where": {"test": {"field": "k"}, "op": "eq", "values": [{"const": "a"}], "missing": false}
+              },
+              "by": []
+            },
+            {
+              "name": "y",
+              "input": {
+                "node": "filter",
+                "input": {"node": "source", "name": "events"},
+                "where": {"test": {"field": "k"}, "op": "eq", "values": [{"const": "b"}], "missing": false}
+              },
+              "by": []
+            }
+          ],
+          "order": [{"by": {"field": "$time"}, "dir": "asc", "missing": "first"}],
+          "ties": "pick",
+          "within": "1h",
+          "edge": "stays",
+          "pick": "every"
+        },
+        "set": [],
+        "keep": ["x.k"]
+      }
+    },
+    "alert": null
+  },
+  "trace": {
+    "now": "2026-01-01T12:00:00Z",
+    "events": [
+      {"id": "e1", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"k": "b"}},
+      {"id": "e2", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"k": "a"}}
+    ]
+  },
+  "environment": {"pick": "first"},
+  "expect": [{"rows": []}]
+}

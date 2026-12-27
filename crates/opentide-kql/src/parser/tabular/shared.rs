@@ -74,6 +74,21 @@ pub enum Item {
     DatatableValue,
 }
 
+/// Which words that Kusto keeps the value of an option may be. A bracketed
+/// name, `true` and `false` it may always be.
+#[verus_verify]
+#[derive(Clone, Copy)]
+pub enum Values {
+    /// None: only a free word (`kind=inner`, not `with_source=where`).
+    Free,
+    /// None but `kind=relaxed` and `kind=simple`, of a `parse`.
+    Parse,
+    /// Those an assignment may give: a property of `externaldata`.
+    Property,
+    /// Any: the operator checks the value itself.
+    Checked,
+}
+
 /// One item of a list.
 #[verus_spec(
     requires
@@ -311,9 +326,9 @@ pub(super) fn declared_name(p: &mut P<'_>) {
     name_ref(p);
 }
 
-/// Reports a reserved word where a pattern may stand. A pattern may start
-/// with a word of the language (`where*`), but not with a boolean, nor, for a
-/// column, with an option's name (`kind*`).
+/// Reports a reserved word where a pattern may stand. Before its star a word
+/// is one an assignment may give (`where*`, not `kind*` or `long*`), and alone
+/// one that `place` takes.
 #[verus_spec(
     requires
         ready(*old(p)),
@@ -325,13 +340,46 @@ pub(super) fn declared_name(p: &mut P<'_>) {
         bad(old(p)@) || final(p)@.cut() || final(p)@.failed() == g::pattern_refused(old(p)@.toks, old(p)@.pos, place),
 )]
 pub(super) fn refuse_unless_pattern(p: &mut P<'_>, place: Place) {
-    let alone = !matches!(p.nth(1), K::STAR) || !p.touches(0);
-    if alone || matches!(p.current(), K::BOOLEAN) || !reserved::at(Place::Read, p.nth_text(0)) {
+    let pattern = matches!(p.nth(1), K::STAR) && p.touches(0);
+    if !pattern {
         p.refuse_reserved(place);
+    } else if p.name_at(0)
+        && (matches!(p.current(), K::BOOLEAN) || reserved::at(Place::Declared, p.nth_text(0)))
+    {
+        let message = reserved::pattern_message(p.nth_text(0));
+        p.error(&message);
     }
 }
 
-/// Whether the current token can be part of a column pattern.
+/// Whether the number `text` may be part of a pattern: its digits, or a
+/// hexadecimal one (`0x1e3`), and no `1.5` or `1e3`.
+#[verus_spec(r => ensures r == g::whole(text@))]
+fn whole(text: &str) -> bool {
+    let length = text.unicode_len();
+    if length > 1 && matches!(text.get_char(1), 'x' | 'X') {
+        return true;
+    }
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= length,
+            length == text@.len(),
+            !(length > 1 && (text@[1] == 'x' || text@[1] == 'X')),
+            forall|j: int| 0 <= j < i ==> '0' <= #[trigger] text@[j] <= '9',
+        decreases length - i,
+    ))]
+    while i < length {
+        if !text.get_char(i).is_ascii_digit() {
+            proof! { assert(!('0' <= text@[i as int] <= '9')); }
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+/// Whether the current token can go on with a pattern: a star, a whole number,
+/// or a word that an assignment may give (`*Id`, not `*long`).
 #[verus_spec(r =>
     requires
         ready(*p),
@@ -340,7 +388,12 @@ pub(super) fn refuse_unless_pattern(p: &mut P<'_>, place: Place) {
         p@.cut() || r == g::gluable(p@.toks, p@.pos),
 )]
 pub(super) fn gluable(p: &P<'_>) -> bool {
-    matches!(p.current(), K::NUMBER | K::TIMESPAN | K::STAR) || p.name_at(0)
+    match p.current() {
+        K::STAR => true,
+        K::NUMBER => whole(p.nth_text(0)),
+        K::BOOLEAN => false,
+        _ => p.name_at(0) && !reserved::at(Place::Declared, p.nth_text(0)),
+    }
 }
 
 /// A name, or a pattern (`User*`, `3p*`, `*Id`, `*`): a run of touching
@@ -358,7 +411,7 @@ fn column_ref(p: &mut P<'_>) {
         return;
     }
     // A number starts neither (`project-away 3*`).
-    if !gluable(p) || matches!(p.current(), K::NUMBER | K::TIMESPAN) {
+    if !(matches!(p.current(), K::STAR) || p.name_at(0)) {
         name_ref(p);
         return;
     }
@@ -387,7 +440,7 @@ fn column_ref(p: &mut P<'_>) {
                 star = true;
                 p.bump();
             }
-            K::NUMBER | K::TIMESPAN => p.bump(),
+            K::NUMBER => p.bump(),
             _ => p.bump_as(K::IDENT),
         }
         if !(touches && gluable(p)) {
@@ -485,19 +538,48 @@ fn at_option(p: &P<'_>) -> bool {
     (p.name_at(0) || matches!(p.current(), K::HINT_NAME)) && matches!(p.nth(1), K::EQ)
 }
 
-/// Whether the option `word` names a column.
-#[verus_spec(r => ensures r == g::naming(word@))]
-fn names_column(word: &str) -> bool {
-    reserved::same(word, "with_itemindex")
-        || reserved::same(word, "with_node_id")
-        || reserved::same(word, "with_source")
-        || reserved::same(word, "with_source_id")
-        || reserved::same(word, "with_target_id")
-        || reserved::same(word, "withsource")
+/// Reports the value at the front of an option when it is one that Kusto
+/// refuses there: `kind` says whether the option is a `kind`, and `column`
+/// whether it names a column, for the message. Consumes nothing.
+#[verus_spec(
+    requires
+        ready(*old(p)),
+    ensures
+        ready(*final(p)),
+        final(p)@.follows(old(p)@),
+        final(p)@.level(old(p)@),
+        final(p)@.pos == old(p)@.pos,
+        bad(old(p)@) || final(p)@.cut() || final(p)@.failed() == g::value_refused(old(p)@.toks, old(p)@.pos, kind, values),
+)]
+fn refuse_value(p: &mut P<'_>, kind: bool, column: bool, values: Values) {
+    let place = match values {
+        Values::Free | Values::Parse => Place::Listed,
+        Values::Property => {
+            if matches!(p.current(), K::MINUS | K::PLUS | K::TIMESPAN) {
+                p.expected("a name, a string or a number with no sign");
+                return;
+            }
+            Place::Declared
+        }
+        Values::Checked => return,
+    };
+    let word = p.nth_text(0);
+    let own = matches!(values, Values::Parse)
+        && kind
+        && (reserved::same(word, "relaxed") || reserved::same(word, "simple"));
+    if own || matches!(p.current(), K::BOOLEAN) || !p.name_at(0) || !reserved::at(place, word) {
+        return;
+    }
+    if column {
+        p.keyword_error();
+    } else {
+        let message = reserved::value_message(word);
+        p.error(&message);
+    }
 }
 
-/// `name = value`: the value is a word, a boolean, a number or a run of
-/// strings.
+/// `name = value`: the value is a name, bracketed or not, a boolean, a number
+/// or a run of strings.
 #[verus_spec(
     requires
         ready(*old(p)),
@@ -522,7 +604,7 @@ fn option_value(p: &mut P<'_>) {
         }
         K::BOOLEAN | K::NUMBER | K::TIMESPAN => p.bump(),
         K::STRING => expr::string_run(p),
-        _ if p.name_at(0) => p.bump_as(K::IDENT),
+        _ if p.any_name_at(0) => p.bump_any_name(),
         _ => p.expected("an option value"),
     }
     p.done(v, K::OPTION_VALUE);
@@ -534,11 +616,13 @@ fn option_value(p: &mut P<'_>) {
         ready(*old(p)),
     ensures
         ready(*final(p)),
-        reads(final(p)@, old(p)@, g::option_after_name(old(p)@.toks, old(p)@.pos)),
+        reads(final(p)@, old(p)@, g::option_after_name(old(p)@.toks, old(p)@.pos, values)),
         old(p)@.live() ==> final(p)@.left() < old(p)@.left(),
 )]
-pub(super) fn option_after_name(p: &mut P<'_>, kind: K) {
-    let naming = names_column(p.nth_text(0));
+pub(super) fn option_after_name(p: &mut P<'_>, node: K, values: Values) {
+    let name = p.nth_text(0);
+    let kind = reserved::same(name, "kind");
+    let column = reserved::names_column(name);
     let m = p.start();
     if p.at(K::HINT_NAME) {
         p.bump();
@@ -546,30 +630,9 @@ pub(super) fn option_after_name(p: &mut P<'_>, kind: K) {
         p.bump_as(K::IDENT);
     }
     p.expect(K::EQ);
-    if naming && !matches!(p.current(), K::BOOLEAN) {
-        p.refuse_reserved(Place::Listed);
-    }
-    named_option_value(p, naming);
-    p.done(m, kind);
-}
-
-/// An option's value, which may be bracketed when it names a column
-/// (`naming`), as `kind=['inner']` does not.
-#[verus_spec(
-    requires
-        ready(*old(p)),
-    ensures
-        ready(*final(p)),
-        reads(final(p)@, old(p)@, g::named_option_value(old(p)@.toks, old(p)@.pos, naming)),
-)]
-fn named_option_value(p: &mut P<'_>, naming: bool) {
-    if naming && (matches!(p.current(), K::QUOTED_IDENT) || p.open_name_at(0)) {
-        let v = p.start();
-        p.bump_any_name();
-        p.done(v, K::OPTION_VALUE);
-    } else {
-        option_value(p);
-    }
+    refuse_value(p, kind, column, values);
+    option_value(p);
+    p.done(m, node);
 }
 
 /// The message for a `hint.*` name Kusto does not know.
@@ -578,20 +641,40 @@ fn no_hint(name: &str) -> String {
     format!("`{name}` is no hint Kusto knows")
 }
 
+/// Reports a `hint.*` name at the front that Kusto does not know. Consumes
+/// nothing.
+#[verus_spec(
+    requires
+        ready(*old(p)),
+    ensures
+        ready(*final(p)),
+        final(p)@.follows(old(p)@),
+        final(p)@.level(old(p)@),
+        final(p)@.pos == old(p)@.pos,
+        bad(old(p)@) || final(p)@.cut() || final(p)@.failed() == (g::on(old(p)@.toks, old(p)@.pos, K::HINT_NAME)
+            && !g::hint(g::text(old(p)@.toks, old(p)@.pos))),
+)]
+fn refuse_unknown_hint(p: &mut P<'_>) {
+    if matches!(p.current(), K::HINT_NAME) && !is_hint(p.nth_text(0)) {
+        let message = no_hint(p.nth_text(0));
+        p.error(&message);
+    }
+}
+
 /// `kind=inner isfuzzy=true hint.strategy=shuffle`: any name.
 #[verus_spec(
     requires
         ready(*old(p)),
     ensures
         ready(*final(p)),
-        within(final(p)@, old(p)@, g::options(old(p)@.toks, old(p)@.pos), Some(final(p)@.pos)),
+        within(final(p)@, old(p)@, g::options(old(p)@.toks, old(p)@.pos, values), Some(final(p)@.pos)),
 )]
-pub(super) fn options(p: &mut P<'_>) {
-    proof_decl! { let ghost whole = g::options(old(p)@.toks, old(p)@.pos); }
+pub(super) fn options(p: &mut P<'_>, values: Values) {
+    proof_decl! { let ghost whole = g::options(old(p)@.toks, old(p)@.pos, values); }
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant_except_break
             ready(*p),
-            within(p@, old(p)@, whole, g::options(p@.toks, p@.pos)),
+            within(p@, old(p)@, whole, g::options(p@.toks, p@.pos, values)),
         ensures
             ready(*p),
             within(p@, old(p)@, whole, Some(p@.pos)),
@@ -602,11 +685,8 @@ pub(super) fn options(p: &mut P<'_>) {
         if !at_option(p) {
             break;
         }
-        if matches!(p.current(), K::HINT_NAME) && !is_hint(p.nth_text(0)) {
-            let message = no_hint(p.nth_text(0));
-            p.error(&message);
-        }
-        option_after_name(p, K::OPERATOR_OPTION);
+        refuse_unknown_hint(p);
+        option_after_name(p, K::OPERATOR_OPTION, values);
     }
 }
 
@@ -643,14 +723,14 @@ pub(super) fn mv_options(p: &mut P<'_>) {
         if matches!(p.current(), K::KIND_KW) && !matches!(p.nth(1), K::EQ) {
             break;
         }
-        let naming = matches!(p.current(), K::WITH_ITEMINDEX_KW);
+        refuse_unknown_hint(p);
+        let kind = matches!(p.current(), K::KIND_KW);
+        let column = matches!(p.current(), K::WITH_ITEMINDEX_KW);
         let m = p.start();
         p.bump();
         p.expect(K::EQ);
-        if naming && !matches!(p.current(), K::BOOLEAN) {
-            p.refuse_reserved(Place::Listed);
-        }
-        named_option_value(p, naming);
+        refuse_value(p, kind, column, Values::Free);
+        option_value(p);
         p.done(m, K::MV_OPTION);
     }
 }
@@ -681,7 +761,7 @@ pub(super) fn hint_options(p: &mut P<'_>) {
         if !at_known_hint(p) {
             break;
         }
-        option_after_name(p, K::HINT_OPTION);
+        option_after_name(p, K::HINT_OPTION, Values::Free);
     }
 }
 
@@ -835,8 +915,24 @@ pub(super) fn column_types(p: &mut P<'_>) {
     }
 }
 
+/// Whether a property of the `with` list of `externaldata` starts here: its
+/// name any that an assignment may give.
+#[verus_spec(r =>
+    requires
+        ready(*p),
+    ensures
+        r ==> p@.live(),
+        p@.cut() || r == g::property(p@.toks, p@.pos),
+)]
+fn at_property(p: &P<'_>) -> bool {
+    p.name_at(0)
+        && matches!(p.nth(1), K::EQ)
+        && !matches!(p.current(), K::BOOLEAN)
+        && !reserved::at(Place::Declared, p.nth_text(0))
+}
+
 /// `with (format = "csv", ignoreFirstRecord = true)`, when `with` comes: the
-/// options of `names`, or any where there is none. `with ()` has none.
+/// options of `names`, or any property where there is none. `with ()` has none.
 #[verus_spec(
     requires
         ready(*old(p)),
@@ -868,9 +964,15 @@ pub(super) fn with_options(p: &mut P<'_>, names: &[&str]) {
         ))]
         loop {
             proof! { reveal(g::option_list); }
-            let known = names.is_empty() || at_named_option(p, names);
-            if known && at_option(p) {
-                option_after_name(p, K::OPERATOR_OPTION);
+            let any = names.is_empty();
+            let found = if any {
+                at_property(p)
+            } else {
+                at_named_option(p, names)
+            };
+            if found {
+                let values = if any { Values::Property } else { Values::Free };
+                option_after_name(p, K::OPERATOR_OPTION, values);
             } else {
                 p.expected("an option");
                 break;
@@ -907,7 +1009,7 @@ pub(super) fn named_options(p: &mut P<'_>, names: &[&str]) {
         if !at_named_option(p, names) {
             break;
         }
-        option_after_name(p, K::OPERATOR_OPTION);
+        option_after_name(p, K::OPERATOR_OPTION, Values::Free);
     }
 }
 

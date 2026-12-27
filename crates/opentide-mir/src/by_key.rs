@@ -383,7 +383,7 @@ pub(crate) fn grouped_on(
                 ),
             ) by {
                 assert(lines_of(rows@)[i as int] == line_of(rows@[i as int]));
-                assert(is_here(*w, on, f, s.on(i as nat, record_of(rows@[i as int].row))));
+                assert(is_here(*w, on, f, s.on(i as nat, record_of(*rows@[i as int].row))));
             }
         }
         match keys {

@@ -18,6 +18,7 @@ use super::fits::{
 };
 use super::meaning::{self, Asked};
 use super::value::Val;
+use crate::form::Chosen as _;
 use crate::form::{Constant, Op, Predicate, Term, Value as _};
 use crate::made::{compares, dressed, each, lemma_plain_options, lemma_test, put_in, says, says_term, Reads as _};
 use crate::told::exact::{

@@ -39,6 +39,23 @@ fn a_row_that_reads_more_than_its_arguments_is_not_tidy() {
         let template = Template::read(text).expect("the text is JSON");
         assert!(!is_tidy(&template), "{text}");
     }
+    // A box that its arguments alone answer, and that gives null where it
+    // fails, is tidy; one that says anything else is not.
+    let asks = |of: &str| {
+        let text = format!(r#"{{"box": "f", "args": [{{"arg": 0}}], "why": "closed", {of}}}"#);
+        is_tidy(&Template::read(&text).expect("the text is JSON"))
+    };
+    let pure = r#""reads": "args", "same_answer": "always", "on_failure": "missing""#;
+    assert!(asks(pure));
+    let holds = format!(r#"{pure}, "holds": {{"present": {{"param": "answer"}}}}"#);
+    assert!(!asks(&holds));
+    let reads = r#""reads": "group", "same_answer": "always", "on_failure": "missing""#;
+    assert!(!asks(reads));
+
+    // The names of the arguments begin with a NUL.
+    let nul = r#"{"call": "list_map", "args": [{"arg": 0}], "as": "\u0000x", "do": {"element": "\u0000x"}}"#;
+    assert!(!is_tidy(&Template::read(nul).expect("the text is JSON")));
+
     let test = Template::read(r#"{"test": {"row": "values"}, "op": "eq", "values": [{"arg": 0}]}"#)
         .expect("the text is JSON");
     assert!(!is_tidy_test(&test));

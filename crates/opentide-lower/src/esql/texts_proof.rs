@@ -28,16 +28,16 @@ use opentide_semantics::words::{Algorithm, Case, Dialect, TextUnit as Unit};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::function::rewritten;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::regex::{Asks, regex_matches};
+use opentide_semantics::text::{Asks, regex_matches};
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
 use super::expr::{Lower, Stands};
 #[cfg(verus_keep_ghost)]
 use super::fits::{
-    agrees_functions, agrees_text_functions, calls, cols_of, column_in, const_of, covered, fits,
-    fits_64, gives_expr, has_code, int_of, keeps, shaped, steady, text_in_list, textual, typed,
-    whole_literal,
+    agrees_functions, agrees_substring, agrees_text_functions, calls, cols_of, column_in, const_of,
+    covered, fits, fits_64, gives_expr, has_code, int_of, keeps, pattern_is_read, shaped, steady,
+    text_in_list, text_of, textual, typed, whole_literal,
 };
 #[cfg(verus_keep_ghost)]
 use super::meaning::{self, Asked};
@@ -358,10 +358,10 @@ pub(super) proof fn lemma_between(s: Text, start: int, stop: int)
     }
 }
 
-/// Nothing is held of one argument that is written as it is.
-pub(super) proof fn lemma_held_nothing(of: Val)
+/// Nothing is held of arguments that are written as they are.
+pub(super) proof fn lemma_held_nothing(of: Seq<Val>)
     ensures
-        held_as(seq![of], seq![of], Seq::empty()),
+        held_as(of, of, Seq::empty()),
 {
 }
 
@@ -817,6 +817,459 @@ pub(super) proof fn lemma_greatest(e: Env, x: Value, inner: spec_fn(int, Value) 
     }
 }
 
+/// The arguments of a `SUBSTRING` that it writes more than once, where it holds
+/// them: the text and the length.
+pub(super) open spec fn cut_args(of: Val, count: Option<Val>) -> Seq<Val> {
+    match count {
+        Some(n) => seq![of, n],
+        None => seq![of],
+    }
+}
+
+/// A length that a covered `SUBSTRING` has: a whole number, a null or several.
+pub(super) open spec fn counted_ok(n: Value) -> bool {
+    &&& one(n) matches Value::Int(n) ==> fits_64(n)
+    &&& one(n) is Int || one(n) is Missing || one(n) is List
+}
+
+/// What `SUBSTRING` gives: the module's cut, and nothing of a negative length.
+pub(super) open spec fn cut_kept(v: Value, from: int, count: Option<Value>) -> Value {
+    if count matches Some(n) && one(n) matches Value::Int(n) && n < 0 {
+        Value::Missing
+    } else {
+        cut(v, from, count)
+    }
+}
+
+/// Whether the result over the arguments, as `held` gives them, is what
+/// `SUBSTRING` gives of their values. `written` is the length that the query
+/// writes out, `counted` whether it has a length.
+pub(super) open spec fn cuts_so(
+    body: Term,
+    now: Seq<Val>,
+    start: int,
+    counted: bool,
+    written: Option<int>,
+) -> bool {
+    forall|w: World, here: Scope, v: Value, n: Value|
+        #![trigger worth(w, body, here, cut_kept(v, begins(v, start), if counted {
+            Some(n)
+        } else {
+            None
+        }))]
+        {
+            &&& textual(v)
+            &&& counted ==> counted_ok(n) && worth(w, now[1].term, here, n)
+            &&& written matches Some(k) ==> n == Value::Int(k)
+            &&& worth(w, now[0].term, here, v)
+        } ==> worth(
+            w,
+            body,
+            here,
+            cut_kept(v, begins(v, start), if counted {
+                Some(n)
+            } else {
+                None
+            }),
+        )
+}
+
+/// Without a guard: the length is one that the query writes, or there is none.
+pub(super) proof fn lemma_substring_plain(
+    body: Term,
+    now: Seq<Val>,
+    from: Term,
+    start: int,
+    counted: bool,
+    written: Option<int>,
+)
+    requires
+        fits_64(start),
+        counted <==> written is Some,
+        written matches Some(k) ==> 0 <= k,
+        forall|w: World, here: Scope, v: Value|
+            #![trigger worth(w, now[0].term, here, v)]
+            textual(v) && worth(w, now[0].term, here, v) ==> worth(
+                w,
+                from,
+                here,
+                Value::Int(begins(v, start)),
+            ),
+        made_call(
+            body,
+            means::Function::Substring { unit: means::Choice::Set(Unit::Char) },
+            if counted {
+                seq![now[0].term, from, now[1].term]
+            } else {
+                seq![now[0].term, from]
+            },
+        ),
+    ensures
+        cuts_so(body, now, start, counted, written),
+{
+    assert forall|w: World, here: Scope, v: Value, n: Value|
+        #![trigger worth(w, body, here, cut_kept(v, begins(v, start), if counted {
+            Some(n)
+        } else {
+            None
+        }))]
+        {
+            &&& textual(v)
+            &&& counted ==> counted_ok(n) && worth(w, now[1].term, here, n)
+            &&& written matches Some(k) ==> n == Value::Int(k)
+            &&& worth(w, now[0].term, here, v)
+        } implies worth(
+        w,
+        body,
+        here,
+        cut_kept(v, begins(v, start), if counted {
+            Some(n)
+        } else {
+            None
+        }),
+    ) by {
+        let count = if counted {
+            Some(n)
+        } else {
+            None
+        };
+        lemma_substring_call(w, here, body, now, from, start, v, count);
+        assert(cut_kept(v, begins(v, start), count) == cut(v, begins(v, start), count));
+    }
+}
+
+/// The module's `substring` of the arguments has its cut.
+pub(super) proof fn lemma_substring_call(
+    w: World,
+    here: Scope,
+    r: Term,
+    now: Seq<Val>,
+    from: Term,
+    start: int,
+    v: Value,
+    count: Option<Value>,
+)
+    requires
+        fits_64(start),
+        textual(v),
+        count matches Some(n) ==> counted_ok(n) && worth(w, now[1].term, here, n),
+        worth(w, now[0].term, here, v),
+        worth(w, from, here, Value::Int(begins(v, start))),
+        made_call(
+            r,
+            means::Function::Substring { unit: means::Choice::Set(Unit::Char) },
+            if count is Some {
+                seq![now[0].term, from, now[1].term]
+            } else {
+                seq![now[0].term, from]
+            },
+        ),
+    ensures
+        worth(w, r, here, cut(v, begins(v, start), count)),
+{
+    let b = begins(v, start);
+    assert(fits_64(b));
+    let values = cut_of(v, b, count);
+    lemma_substring_out(w.env, v, b, count);
+    let given = if count is Some {
+        seq![now[0].term, from, now[1].term]
+    } else {
+        seq![now[0].term, from]
+    };
+    lemma_call_worth(
+        w,
+        r,
+        means::Function::Substring { unit: means::Choice::Set(Unit::Char) },
+        given,
+        here,
+        values,
+        cut(v, b, count),
+    );
+}
+
+/// With a guard: the length is asked whether it is negative.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_substring_guarded(
+    body: Term,
+    fits: Predicate,
+    inside: Term,
+    now: Seq<Val>,
+    from: Term,
+    zero: Term,
+    start: int,
+)
+    requires
+        fits_64(start),
+        forall|w: World, here: Scope, v: Value|
+            #![trigger worth(w, now[0].term, here, v)]
+            textual(v) && worth(w, now[0].term, here, v) ==> worth(
+                w,
+                from,
+                here,
+                Value::Int(begins(v, start)),
+            ),
+        made_call(
+            inside,
+            means::Function::Substring { unit: means::Choice::Set(Unit::Char) },
+            seq![now[0].term, from, now[1].term],
+        ),
+        compares(
+            fits.formal(),
+            now[1].term.formal(),
+            Op::Ge,
+            each(seq![zero]),
+            Truth::False.formal(),
+        ),
+        forall|w: World, at: Scope| #[trigger] worth(w, zero, at, Value::Int(0)),
+        forall|x: means::Term| #[trigger]
+            says_term(body.formal(), x) ==> (x matches means::Term::Choose(ps, other) && cases_say(
+                seq![(fits, inside)],
+                ps,
+            ) && other is None),
+    ensures
+        cuts_so(body, now, start, true, None),
+{
+    assert forall|w: World, here: Scope, v: Value, n: Value|
+        #![trigger worth(w, body, here, cut_kept(v, begins(v, start), Some(n)))]
+        textual(v) && counted_ok(n) && worth(w, now[1].term, here, n) && worth(
+            w,
+            now[0].term,
+            here,
+            v,
+        ) implies worth(w, body, here, cut_kept(v, begins(v, start), Some(n))) by {
+        lemma_substring_guarded_at(w, here, body, fits, inside, now, from, zero, start, v, n);
+    }
+}
+
+/// [`lemma_substring_guarded`] of one reading.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_substring_guarded_at(
+    w: World,
+    here: Scope,
+    body: Term,
+    fits: Predicate,
+    inside: Term,
+    now: Seq<Val>,
+    from: Term,
+    zero: Term,
+    start: int,
+    v: Value,
+    n: Value,
+)
+    requires
+        fits_64(start),
+        textual(v),
+        counted_ok(n),
+        worth(w, now[0].term, here, v),
+        worth(w, now[1].term, here, n),
+        worth(w, from, here, Value::Int(begins(v, start))),
+        made_call(
+            inside,
+            means::Function::Substring { unit: means::Choice::Set(Unit::Char) },
+            seq![now[0].term, from, now[1].term],
+        ),
+        compares(
+            fits.formal(),
+            now[1].term.formal(),
+            Op::Ge,
+            each(seq![zero]),
+            Truth::False.formal(),
+        ),
+        forall|w: World, at: Scope| #[trigger] worth(w, zero, at, Value::Int(0)),
+        forall|x: means::Term| #[trigger]
+            says_term(body.formal(), x) ==> (x matches means::Term::Choose(ps, other) && cases_say(
+                seq![(fits, inside)],
+                ps,
+            ) && other is None),
+    ensures
+        worth(w, body, here, cut_kept(v, begins(v, start), Some(n))),
+{
+    let holds = one_meets(
+        w.env,
+        w.module.tokenizers,
+        means::Op::Ge,
+        Case::Exact,
+        n,
+        seq![Value::Int(0)],
+    );
+    assert forall|p: means::Predicate| #[trigger] says(fits.formal(), p) implies tells(
+        w,
+        p,
+        here,
+        holds,
+    ) by {
+        lemma_not_negative(w, here, fits, now[1].term, zero, n, p);
+    }
+    let found = cut(v, begins(v, start), Some(n));
+    lemma_substring_call(w, here, inside, now, from, start, v, Some(n));
+    lemma_choose_one(w, body, fits, inside, here, holds, found);
+    assert(cut_kept(v, begins(v, start), Some(n)) == if holds {
+        found
+    } else {
+        Value::Missing
+    }) by {
+        lemma_holds_of(w.env, w.module.tokenizers, n);
+    }
+}
+
+/// The test that a length is not negative tells whether a value of it meets 0.
+pub(super) proof fn lemma_not_negative(
+    w: World,
+    at: Scope,
+    r: Predicate,
+    of: Term,
+    zero: Term,
+    v: Value,
+    p: means::Predicate,
+)
+    requires
+        compares(r.formal(), of.formal(), Op::Ge, each(seq![zero]), Truth::False.formal()),
+        says(r.formal(), p),
+        worth(w, of, at, v),
+        forall|w: World, at: Scope| #[trigger] worth(w, zero, at, Value::Int(0)),
+    ensures
+        tells(
+            w,
+            p,
+            at,
+            one_meets(
+                w.env,
+                w.module.tokenizers,
+                means::Op::Ge,
+                Case::Exact,
+                v,
+                seq![Value::Int(0)],
+            ),
+        ),
+{
+    let values = each(seq![zero]);
+    lemma_usual(r.formal(), of.formal(), Op::Ge, values, Truth::False.formal(), p);
+    Truth::False.lemma_reads();
+    assert(values->List_0.len() == 1);
+    assert(values->List_0[0] == zero.formal());
+    assert(tests(p, of, Op::Ge, seq![zero]));
+    lemma_tests_tell(w, p, of, Op::Ge, seq![zero], at, v, seq![Value::Int(0)]);
+    let t = p->Test_0;
+    assert(t.op == means::Op::Ge);
+    assert(taken(w.env, t.case) == Case::Exact);
+}
+
+/// A whole number is at least 0 where it is not negative, and a null is not.
+pub(super) proof fn lemma_holds_of(e: Env, own: Map<Text, Text>, n: Value)
+    requires
+        counted_ok(n),
+    ensures
+        one(n) matches Value::Int(k) ==> (one_meets(
+            e,
+            own,
+            means::Op::Ge,
+            Case::Exact,
+            n,
+            seq![Value::Int(0)],
+        ) == (0 <= k)),
+{
+    if let Value::Int(k) = one(n) {
+        let same = plain(means::Op::Ge, Case::Exact);
+        assert(listed(one(n)) =~= seq![Value::Int(k)]);
+        lemma_two_to(1074);
+        let unit = two_to(1074) as int;
+        assert((k * unit >= 0 * unit) == (k >= 0)) by (nonlinear_arith)
+            requires
+                unit > 0,
+        ;
+        assert(compare(e, own, same, Value::Int(k), Value::Int(0)) is True == (0 <= k));
+        if 0 <= k {
+            assert(compare(e, own, same, listed(one(n))[0], seq![Value::Int(0)][0]) is True);
+        }
+    }
+}
+
+/// A negative length that the query writes: the lowering gives a `null` of no
+/// type, so the call is not `typed`, and nothing is said of it.
+pub(super) proof fn lemma_substring_refused(
+    before: Lower<'_>,
+    third: Lower<'_>,
+    args: Seq<Expr>,
+    n: Val,
+    k: int,
+    r: Val,
+    stands: Stands,
+)
+    requires
+        args.len() == 3,
+        keeps(before, third),
+        gives_expr(third, n, args[2], stands),
+        int_of(n) == Some(k),
+        k < 0,
+        plainly(r.term.formal()),
+    ensures
+        forall|e: Expr| #[trigger] calls(e, "substring"@, args) ==> gives_expr(before, r, e, stands),
+{
+    assert forall|e: Expr| #[trigger] calls(e, "substring"@, args) implies gives_expr(
+        before,
+        r,
+        e,
+        stands,
+    ) by {
+        let c = match e.says {
+            Says::Call(c) => c,
+            _ => arbitrary(),
+        };
+        if before.aggs is None && typed(cols_of(before.env), e) {
+            lemma_substring_length(before, third, n, k, e, c, stands);
+        }
+        assert forall|q: Asked, w: World, at: Scope|
+            #![trigger stays_worth(w, r.term, at, meaning::value(q, e))]
+            fits(before, q, w, at) && covered(q, stands.choosing, e) && steady(
+                q,
+                stands,
+                e,
+            ) implies false by {
+            assert(typed(cols_of(before.env), e));
+            lemma_substring_length(before, third, n, k, e, c, stands);
+        }
+    }
+}
+
+/// A `SUBSTRING` of a length that the lowering reads as negative is not `typed`.
+pub(super) proof fn lemma_substring_length(
+    before: Lower<'_>,
+    third: Lower<'_>,
+    n: Val,
+    k: int,
+    e: Expr,
+    c: Call,
+    stands: Stands,
+)
+    requires
+        e.says == Says::Call(c),
+        c.name@ == "substring"@,
+        c.args@.len() == 3,
+        keeps(before, third),
+        gives_expr(third, n, c.args@[2], stands),
+        int_of(n) == Some(k),
+        k < 0,
+        before.aggs is None,
+        typed(cols_of(before.env), e),
+    ensures
+        false,
+{
+    let cols = cols_of(before.env);
+    assert(agrees_substring(e));
+    assert(typed(cols, c.args@[2]));
+    assert(shaped(cols, n, c.args@[2]));
+}
+
+/// A whole number that the query writes out is the value of what writes it.
+pub(super) proof fn lemma_whole_value(q: Asked, of: Expr, k: int)
+    requires
+        whole_literal(of) == Some(k),
+    ensures
+        meaning::value(q, of) == Value::Int(k),
+{
+    reveal_with_fuel(meaning::value, 2);
+}
+
 /// `SUBSTRING` with a start that the query writes is the text from there.
 #[verifier::spinoff_prover]
 pub(super) proof fn lemma_substring(
@@ -827,11 +1280,10 @@ pub(super) proof fn lemma_substring(
     of: Val,
     at_start: Val,
     count: Option<Val>,
-    cut_from: Val,
+    now: Seq<Val>,
     held: Seq<(String, Term)>,
-    from: Term,
     start: int,
-    inside: Term,
+    body: Term,
     r: Val,
     stands: Stands,
 )
@@ -847,23 +1299,17 @@ pub(super) proof fn lemma_substring(
             n,
             args[2],
             stands,
-        ),
+        ) && (int_of(n) matches Some(k) ==> 0 <= k),
         count is None ==> args.len() == 2,
-        held_as(seq![of], seq![cut_from], held),
-        forall|w: World, here: Scope, v: Value|
-            #![trigger worth(w, cut_from.term, here, v)]
-            textual(v) && worth(w, cut_from.term, here, v) ==> worth(
-                w,
-                from,
-                here,
-                Value::Int(begins(v, start)),
-            ),
-        made_call(
-            inside,
-            means::Function::Substring { unit: means::Choice::Set(Unit::Char) },
+        held_as(cut_args(of, count), now, held),
+        cuts_so(
+            body,
+            now,
+            start,
+            count is Some,
             match count {
-                Some(n) => seq![cut_from.term, from, n.term],
-                None => seq![cut_from.term, from],
+                Some(n) => int_of(n),
+                None => None,
             },
         ),
         r.ty == Ty::Text,
@@ -872,7 +1318,7 @@ pub(super) proof fn lemma_substring(
         const_of(r.term) is None,
         column_in(r.term) is None,
         forall|w: World, at: Scope, kept: Seq<Value>, v: Value| #[trigger]
-            premises(w, inside, held, at, kept, v) ==> stays_worth(w, r.term, at, v),
+            premises(w, body, held, at, kept, v) ==> stays_worth(w, r.term, at, v),
     ensures
         forall|e: Expr| #[trigger] calls(e, "substring"@, args) ==> gives_expr(l, r, e, stands),
 {
@@ -906,11 +1352,10 @@ pub(super) proof fn lemma_substring(
                     of,
                     at_start,
                     count,
-                    cut_from,
+                    now,
                     held,
-                    from,
                     start,
-                    inside,
+                    body,
                     r,
                     stands,
                     e,
@@ -934,11 +1379,10 @@ pub(super) proof fn lemma_substring_at(
     of: Val,
     at_start: Val,
     count: Option<Val>,
-    cut_from: Val,
+    now: Seq<Val>,
     held: Seq<(String, Term)>,
-    from: Term,
     start: int,
-    inside: Term,
+    body: Term,
     r: Val,
     stands: Stands,
     e: Expr,
@@ -959,27 +1403,21 @@ pub(super) proof fn lemma_substring_at(
             n,
             args[2],
             stands,
-        ),
+        ) && (int_of(n) matches Some(k) ==> 0 <= k),
         count is None ==> args.len() == 2,
-        held_as(seq![of], seq![cut_from], held),
-        forall|w: World, here: Scope, v: Value|
-            #![trigger worth(w, cut_from.term, here, v)]
-            textual(v) && worth(w, cut_from.term, here, v) ==> worth(
-                w,
-                from,
-                here,
-                Value::Int(begins(v, start)),
-            ),
-        made_call(
-            inside,
-            means::Function::Substring { unit: means::Choice::Set(Unit::Char) },
+        held_as(cut_args(of, count), now, held),
+        cuts_so(
+            body,
+            now,
+            start,
+            count is Some,
             match count {
-                Some(n) => seq![cut_from.term, from, n.term],
-                None => seq![cut_from.term, from],
+                Some(n) => int_of(n),
+                None => None,
             },
         ),
         forall|w: World, at: Scope, kept: Seq<Value>, v: Value| #[trigger]
-            premises(w, inside, held, at, kept, v) ==> stays_worth(w, r.term, at, v),
+            premises(w, body, held, at, kept, v) ==> stays_worth(w, r.term, at, v),
         e.says == Says::Call(c),
         calls(e, "substring"@, args),
         fits(l, q, w, at),
@@ -1001,6 +1439,12 @@ pub(super) proof fn lemma_substring_at(
     let v2 = match count {
         Some(n) => {
             lemma_argument(l, third, n, e, c, 2, stands, q, w, at);
+            if let Some(k) = int_of(n) {
+                assert(int_of(n) == whole_literal(args[2])) by {
+                    reveal(shaped);
+                }
+                lemma_whole_value(q, args[2], k);
+            }
             Some(meaning::value(q, args[2]))
         },
         None => None,
@@ -1010,40 +1454,37 @@ pub(super) proof fn lemma_substring_at(
     }
     lemma_substring_covered(q, stands.choosing, e, c);
     lemma_substring_value(q, e, c, start);
-    let kept = lemma_held(w, at, seq![of], seq![cut_from], held, seq![v0]);
-    let out = cut(v0, begins(v0, start), v2);
+    let all = cut_args(of, count);
+    let values = match v2 {
+        Some(n) => seq![v0, n],
+        None => seq![v0],
+    };
+    assert forall|i: int| 0 <= i < all.len() implies plainly((#[trigger] all[i]).term.formal())
+        && stays_worth(w, all[i].term, at, values[i]) by {}
+    let kept = lemma_held(w, at, all, now, held, values);
+    let out = cut_kept(v0, begins(v0, start), v2);
     assert forall|here: Scope|
         elsewhere(here, at) && holding(here, held, kept) implies #[trigger] worth(
         w,
-        inside,
+        body,
         here,
         out,
     ) by {
-        assert(worth(w, seq![cut_from][0].term, here, seq![v0][0]));
-        let b = begins(v0, start);
-        assert(worth(w, from, here, Value::Int(b)));
-        let values = cut_of(v0, b, v2);
-        lemma_substring_out(w.env, v0, b, v2);
-        let given = match count {
-            Some(n) => seq![cut_from.term, from, n.term],
-            None => seq![cut_from.term, from],
+        assert(worth(w, now[0].term, here, values[0]));
+        let n = match v2 {
+            Some(n) => {
+                assert(worth(w, now[1].term, here, values[1]));
+                n
+            },
+            None => Value::Missing,
         };
-        if let Some(n) = count {
-            assert(worth(w, n.term, here, v2->Some_0)) by {
-                reveal(stays_worth);
-            }
-        }
-        lemma_call_worth(
-            w,
-            inside,
-            means::Function::Substring { unit: means::Choice::Set(Unit::Char) },
-            given,
-            here,
-            values,
-            out,
-        );
+        assert(out == cut_kept(v0, begins(v0, start), if count is Some {
+            Some(n)
+        } else {
+            None
+        }));
     }
-    assert(premises(w, inside, held, at, kept, out));
+    assert(premises(w, body, held, at, kept, out));
     lemma_substring_cut(q, c, v0, v2, start);
 }
 
@@ -1059,9 +1500,8 @@ pub(super) proof fn lemma_substring_covered(q: Asked, choosing: bool, e: Expr, c
         textual(meaning::value(q, c.args@[0])),
         c.args@.len() == 3 ==> {
             let n = meaning::value(q, c.args@[2]);
-            (one(n) matches Value::Int(n) ==> 0 <= n && fits_64(n)) && (one(n) is Int || one(
-                n,
-            ) is Missing || one(n) is List)
+            (one(n) matches Value::Int(n) ==> fits_64(n)) && (one(n) is Int || one(n) is Missing
+                || one(n) is List)
         },
 {
     hide(meaning::value);
@@ -1076,20 +1516,18 @@ pub(super) proof fn lemma_substring_cut(q: Asked, c: Call, v0: Value, v2: Option
         meaning::written_whole(c, 1) == Some(start),
         v2 is None <==> c.args@.len() == 2,
         2 <= c.args@.len() <= 3,
-        v2 matches Some(n) ==> (one(n) matches Value::Int(n) ==> 0 <= n) && (one(n) is Int || one(
-            n,
-        ) is Missing || one(n) is List),
+        v2 matches Some(n) ==> one(n) is Int || one(n) is Missing || one(n) is List,
     ensures
         forall|values: Seq<Value>|
             #![trigger meaning::substring(q, c, values)]
             values.len() == c.args@.len() && values[0] == v0 && (v2 matches Some(n) ==> values[2]
-                == n) ==> meaning::substring(q, c, values) == cut(v0, begins(v0, start), v2),
-        !(cut(v0, begins(v0, start), v2) is List),
+                == n) ==> meaning::substring(q, c, values) == cut_kept(v0, begins(v0, start), v2),
+        !(cut_kept(v0, begins(v0, start), v2) is List),
 {
     assert forall|values: Seq<Value>|
         #![trigger meaning::substring(q, c, values)]
         values.len() == c.args@.len() && values[0] == v0 && (v2 matches Some(n) ==> values[2]
-            == n) implies meaning::substring(q, c, values) == cut(v0, begins(v0, start), v2) by {
+            == n) implies meaning::substring(q, c, values) == cut_kept(v0, begins(v0, start), v2) by {
         match one(v0) {
             Value::Str(s) => {
                 let b = begins(v0, start);

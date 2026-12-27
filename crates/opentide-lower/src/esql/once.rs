@@ -6,17 +6,18 @@
 //! What is proved: [`bound`] over what [`held`] gives has the value that the
 //! result has over the arguments themselves, also for one without a value.
 //! [`held_as`] says what `held` gives and [`lemma_held`] what that is worth;
-//! `bound`'s own contract takes a result that is right wherever the elements
-//! hold what is held.
+//! `bound`'s own contract takes a result that is right wherever each element
+//! holds a list that begins with what is held. That the list of a held result
+//! begins with its value is trusted, at `mapped_one`.
 
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::canonical::{get, member};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::env::{Scope, Stop, each};
+use opentide_semantics::env::{Env, Fate, Scope, Stop, each};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::form;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::function::{call, function, present};
+use opentide_semantics::function::{call, function, get as item, present};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::json as formal;
 #[cfg(verus_keep_ghost)]
@@ -33,13 +34,17 @@ use opentide_semantics::value::{Text, Value};
 use opentide_semantics::written::lemma_decimal;
 use vstd::prelude::*;
 
+use opentide_mir::{Json, Kind as Is};
+
 use super::value::Val;
 #[cfg(verus_keep_ghost)]
 use crate::called::lemma_calls;
-use crate::fill::{MOST_COPIED, is_small};
+use crate::fill::is_small;
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
-use crate::form::{Constant, Term};
+#[cfg(verus_keep_ghost)]
+use opentide_mir::json;
+use crate::form::{Constant, Term, copy, under};
 #[cfg(verus_keep_ghost)]
 use crate::made::{
     call_json, each as each_formal, lemma_call, lemma_read_term, lemma_there, lemma_under, plainly,
@@ -49,6 +54,14 @@ use crate::made::{
 use crate::told::filled::{elsewhere, stays_worth};
 #[cfg(verus_keep_ghost)]
 use crate::told::{alike, gives, lemma_each, lemma_plain_gives, worth};
+
+/// An argument of more parts than this is held. One that is written out costs no
+/// level of nesting, and holding it costs several of the few that a module may
+/// nest, so that usual nesting is written out. As a held argument is one element
+/// however large it is, what calls inside each other give stays in proportion to
+/// their number.
+#[verus_verify]
+const MOST_WRITTEN_AGAIN: usize = 500;
 
 /// The large arguments of a call, each with the name of the element that holds it.
 pub(super) type Held = Vec<(String, Term)>;
@@ -71,10 +84,23 @@ pub open spec fn listed_one(v: Value) -> Value {
     Value::List(present(seq![v]))
 }
 
-/// The list that the element of a held argument holds, as JSON writes the term
-/// that is mapped over.
-pub open spec fn mapped_json(of: formal::Json) -> formal::Json {
-    call_json("list"@, formal::Json::List(seq![call_json("list"@, formal::Json::List(seq![of]))]))
+/// Whether a value is a list whose first value is `v`: where there is none, an
+/// empty list or one that begins with a `null`.
+pub open spec fn heads(of: Value, v: Value) -> bool {
+    of is List && item(of, Value::Int(0)) == v
+}
+
+/// Whether a term, as JSON writes it, has such a list wherever it stands.
+pub open spec fn stays_heads(w: World, of: formal::Json, at: Scope, v: Value) -> bool {
+    forall|here: Scope, x: means::Term|
+        #![trigger says_term(of, x), elsewhere(here, at)]
+        elsewhere(here, at) && says_term(of, x) ==> (term(w, x, here) matches Ok(u) && heads(u, v))
+}
+
+/// What is mapped over for a held argument, as JSON writes it: a list of the one
+/// list that the element then holds.
+pub open spec fn mapped_json(holds: formal::Json) -> formal::Json {
+    call_json("list"@, formal::Json::List(seq![holds]))
 }
 
 /// What a term reads that is the first of the element of a name.
@@ -87,11 +113,14 @@ pub open spec fn got(r: Term, name: Text) -> bool {
         ])
 }
 
-/// Whether a scope has what is held: under each name the list of its value.
+/// Whether a scope has what is held: under each name a list that begins with its
+/// value.
 pub open spec fn holding(here: Scope, held: Seq<(String, Term)>, values: Seq<Value>) -> bool {
     forall|k: int|
-        0 <= k < held.len() ==> here.elements.contains_key((#[trigger] held[k]).0@)
-            && here.elements[held[k].0@] == listed_one(values[k])
+        0 <= k < held.len() ==> here.elements.contains_key((#[trigger] held[k]).0@) && heads(
+            here.elements[held[k].0@],
+            values[k],
+        )
 }
 
 /// No name holds two arguments.
@@ -209,20 +238,20 @@ pub proof fn lemma_held(
             let n = place(k);
             assert(0 <= n < of.len() && held[k].0@ == once_name(n));
             lemma_names(i, n);
-            assert(here.elements[held[k].0@] == listed_one(values[i]));
+            assert(heads(here.elements[held[k].0@], values[i]));
             lemma_element_get(w, once_name(i), r[i].term, here, values[i]);
         }
     }
     kept
 }
 
-/// The first of the element is the value in its list, `missing` of none.
+/// The first of the element is the first of its list.
 #[verifier::spinoff_prover]
 proof fn lemma_element_get(w: World, name: Text, r: Term, at: Scope, v: Value)
     requires
         got(r, name),
         at.elements.contains_key(name),
-        at.elements[name] == listed_one(v),
+        heads(at.elements[name], v),
     ensures
         worth(w, r, at, v),
 {
@@ -242,16 +271,30 @@ proof fn lemma_element_get(w: World, name: Text, r: Term, at: Scope, v: Value)
             lemma_call_term(w, f, xs, false, here);
             let each_of = nth_term(w, xs, here);
             lemma_each(2, each_of);
-            lemma_read_plainly(w, xs[0], here.part(0), listed_one(v));
+            let list = at.elements[name];
+            lemma_read_plainly(w, xs[0], here.part(0), list);
             lemma_read_plainly(w, xs[1], here.part(1), Value::Int(0));
-            assert(each_of(0) == Ok::<Value, Stop>(listed_one(v)));
+            assert(each_of(0) == Ok::<Value, Stop>(list));
             assert(each_of(1) == Ok::<Value, Stop>(Value::Int(0)));
-            assert(each(2, each_of)->Ok_0 =~= seq![listed_one(v), Value::Int(0)]);
-            reveal(call);
-            reveal(function);
-            lemma_listed(v);
+            assert(each(2, each_of)->Ok_0 =~= seq![list, Value::Int(0)]);
+            let inner = inner_of(w, f, here.part(2));
+            lemma_get_call(w.env, list, inner);
         }
     }
+}
+
+/// `get` of a list and of 0 is the first of the list.
+#[verifier::spinoff_prover]
+proof fn lemma_get_call(e: Env, of: Value, inner: spec_fn(int, Value) -> Fate<Value>)
+    requires
+        of is List,
+    ensures
+        call(e, means::Function::Get, seq![of, Value::Int(0)], false, inner) == Ok::<Value, Stop>(
+            item(of, Value::Int(0)),
+        ),
+{
+    reveal(call);
+    reveal(function);
 }
 
 /// A constant or an element has its value.
@@ -281,6 +324,51 @@ proof fn lemma_listed(v: Value)
 {
     reveal_with_fuel(Seq::filter, 2);
     assert(seq![v].drop_last() =~= Seq::empty());
+}
+
+/// The list of one value begins with it.
+proof fn lemma_heads_one(v: Value)
+    ensures
+        heads(listed_one(v), v),
+{
+    lemma_listed(v);
+}
+
+/// `list` of a term has a list that begins with the term's value.
+proof fn lemma_list_heads(w: World, r: Term, of: Term, at: Scope, v: Value)
+    requires
+        r.formal() == call_json("list"@, formal::Json::List(seq![of.formal()])),
+        stays_worth(w, of, at, v),
+    ensures
+        stays_heads(w, r.formal(), at, v),
+{
+    assert forall|here: Scope, x: means::Term|
+        #![trigger says_term(r.formal(), x), elsewhere(here, at)]
+        elsewhere(here, at) && says_term(r.formal(), x) implies (term(w, x, here) matches Ok(u)
+        && heads(u, v)) by {
+        let args = seq![of.formal()];
+        lemma_named("list"@, args, x);
+        let xs = lemma_read_of("list"@, args, x);
+        assert(says_term(args[0], xs[0]));
+        let inside = here.part(0);
+        assert(elsewhere(inside, at));
+        assert(worth(w, of, inside, v));
+        assert(gives(w, xs[0], inside, v));
+        assert(term(w, xs[0], inside) == Ok::<Value, Stop>(v)) by {
+            reveal(gives);
+            assert(alike(inside, inside));
+        }
+        let list_of = means::Function::List;
+        assert(x == means::Term::Call(list_of, xs, false));
+        lemma_call_term(w, list_of, xs, false, here);
+        let each_of = nth_term(w, xs, here);
+        lemma_each(1, each_of);
+        assert(each_of(0) == Ok::<Value, Stop>(v));
+        assert(each(xs.len(), each_of)->Ok_0 =~= seq![v]);
+        reveal(call);
+        reveal(function);
+        lemma_heads_one(v);
+    }
 }
 
 /// A call without options is read as its function of its arguments.
@@ -346,10 +434,11 @@ proof fn lemma_named(name: Text, args: Seq<formal::Json>, x: means::Term)
 }
 
 /// What [`bound`] writes around a result for one held argument has the result's
-/// value, where the result has it with the list of the argument in the element.
+/// value, where the result has it with any list that begins with what is held in
+/// the element.
 proof fn lemma_wrap(
     w: World,
-    of: Term,
+    holds: Term,
     name: Text,
     body: Term,
     mapped: formal::Json,
@@ -361,11 +450,11 @@ proof fn lemma_wrap(
 )
     requires
         name.len() > 0,
-        stays_worth(w, of, at, kept),
+        stays_heads(w, holds.formal(), at, kept),
         exists|named: formal::Json|
             {
                 &&& #[trigger] put_in(
-                    call_json("list_map"@, formal::Json::List(seq![mapped_json(of.formal())])),
+                    call_json("list_map"@, formal::Json::List(seq![mapped_json(holds.formal())])),
                     "as"@,
                     formal::Json::Str(name),
                     named,
@@ -375,10 +464,12 @@ proof fn lemma_wrap(
         forall|x: means::Term| #[trigger]
             says_term(first.formal(), x) ==> x == means::Term::Const(Value::Int(0)),
         r.formal() == call_json("get"@, formal::Json::List(seq![mapped, first.formal()])),
-        forall|here: Scope|
-            #![trigger worth(w, body, here, v)]
-            elsewhere(here, at) && here.elements == at.elements.insert(name, listed_one(kept))
-                ==> worth(w, body, here, v),
+        forall|here: Scope, list: Value|
+            #![trigger worth(w, body, here, v), heads(list, kept)]
+            elsewhere(here, at) && heads(list, kept) && here.elements == at.elements.insert(
+                name,
+                list,
+            ) ==> worth(w, body, here, v),
     ensures
         worth(w, r, at, v),
 {
@@ -392,7 +483,7 @@ proof fn lemma_wrap(
         assert forall|here: Scope| #[trigger] alike(here, at) implies (term(w, x, here) matches Ok(
             u,
         ) && u == v) by {
-            lemma_wrap_at(w, of, name, body, mapped, first, x, at, here, kept, v, r);
+            lemma_wrap_at(w, holds, name, body, mapped, first, x, at, here, kept, v, r);
         }
     }
 }
@@ -401,7 +492,7 @@ proof fn lemma_wrap(
 #[verifier::spinoff_prover]
 proof fn lemma_wrap_at(
     w: World,
-    of: Term,
+    holds: Term,
     name: Text,
     body: Term,
     mapped: formal::Json,
@@ -415,11 +506,11 @@ proof fn lemma_wrap_at(
 )
     requires
         name.len() > 0,
-        stays_worth(w, of, at, kept),
+        stays_heads(w, holds.formal(), at, kept),
         exists|named: formal::Json|
             {
                 &&& #[trigger] put_in(
-                    call_json("list_map"@, formal::Json::List(seq![mapped_json(of.formal())])),
+                    call_json("list_map"@, formal::Json::List(seq![mapped_json(holds.formal())])),
                     "as"@,
                     formal::Json::Str(name),
                     named,
@@ -430,10 +521,12 @@ proof fn lemma_wrap_at(
             says_term(first.formal(), y) ==> y == means::Term::Const(Value::Int(0)),
         r.formal() == call_json("get"@, formal::Json::List(seq![mapped, first.formal()])),
         says_term(r.formal(), x),
-        forall|there: Scope|
-            #![trigger worth(w, body, there, v)]
-            elsewhere(there, at) && there.elements == at.elements.insert(name, listed_one(kept))
-                ==> worth(w, body, there, v),
+        forall|there: Scope, list: Value|
+            #![trigger worth(w, body, there, v), heads(list, kept)]
+            elsewhere(there, at) && heads(list, kept) && there.elements == at.elements.insert(
+                name,
+                list,
+            ) ==> worth(w, body, there, v),
         alike(here, at),
     ensures
         term(w, x, here) == Ok::<Value, Stop>(v),
@@ -446,19 +539,13 @@ proof fn lemma_wrap_at(
     assert(xs[1] == means::Term::Const(Value::Int(0)));
 
     // The list mapped over.
-    let holds = call_json("list"@, formal::Json::List(seq![of.formal()]));
-    let listed = mapped_json(of.formal());
+    let listed = mapped_json(holds.formal());
     let (make, ys) = lemma_map_read(name, listed, body.formal(), mapped, m);
     let y = ys[0];
-    assert(listed == call_json("list"@, formal::Json::List(seq![holds])));
-    lemma_named("list"@, seq![holds], y);
-    let zs = lemma_read_of("list"@, seq![holds], y);
+    lemma_named("list"@, seq![holds.formal()], y);
+    let zs = lemma_read_of("list"@, seq![holds.formal()], y);
     let z = zs[0];
-    assert(says_term(seq![holds][0], zs[0]));
-    lemma_named("list"@, seq![of.formal()], z);
-    let os = lemma_read_of("list"@, seq![of.formal()], z);
-    let o = os[0];
-    assert(says_term(seq![of.formal()][0], os[0]));
+    assert(says_term(seq![holds.formal()][0], zs[0]));
 
     let get_of = means::Function::Get;
     assert(x == means::Term::Call(get_of, xs, false));
@@ -466,22 +553,12 @@ proof fn lemma_wrap_at(
     assert(m == means::Term::Call(map_of, ys, false));
     let list_of = means::Function::List;
     assert(y == means::Term::Call(list_of, zs, false));
-    assert(z == means::Term::Call(list_of, os, false));
-
-    let get_of = means::Function::Get;
-    assert(x == means::Term::Call(get_of, xs, false));
-    let map_of = m->Call_0;
-    assert(m == means::Term::Call(map_of, ys, false));
-    let list_of = means::Function::List;
-    assert(y == means::Term::Call(list_of, zs, false));
-    assert(z == means::Term::Call(list_of, os, false));
 
     let in_m = here.part(0);
     let in_y = in_m.part(0);
-    assert(os =~= seq![o]);
     assert(zs =~= seq![z]);
-    lemma_lists_value(w, of, o, at, in_y, kept, y, z, zs, os);
-    lemma_map_value(w, name, body, m, ys, map_of, make, at, in_m, kept, v);
+    let list = lemma_lists_value(w, holds, z, at, in_y, kept, y, zs);
+    lemma_map_value(w, name, body, m, ys, map_of, make, at, in_m, list, kept, v);
 
     // Its first.
     lemma_call_term(w, get_of, xs, false, here);
@@ -501,54 +578,38 @@ proof fn lemma_wrap_at(
 #[verifier::spinoff_prover]
 proof fn lemma_lists_value(
     w: World,
-    of: Term,
-    o: means::Term,
+    holds: Term,
+    z: means::Term,
     at: Scope,
     in_y: Scope,
     kept: Value,
     y: means::Term,
-    z: means::Term,
     zs: Seq<means::Term>,
-    os: Seq<means::Term>,
-)
+) -> (list: Value)
     requires
-        stays_worth(w, of, at, kept),
-        says_term(of.formal(), o),
+        stays_heads(w, holds.formal(), at, kept),
+        says_term(holds.formal(), z),
         elsewhere(in_y, at),
-        os == seq![o],
         zs == seq![z],
         y == means::Term::Call(means::Function::List, zs, false),
-        z == means::Term::Call(means::Function::List, os, false),
     ensures
-        term(w, y, in_y) == Ok::<Value, Stop>(Value::List(seq![listed_one(kept)])),
+        heads(list, kept),
+        term(w, y, in_y) == Ok::<Value, Stop>(Value::List(seq![list])),
 {
     let list_of = means::Function::List;
     let in_z = in_y.part(0);
-    let in_o = in_z.part(0);
-    assert(elsewhere(in_o, at));
-    assert(worth(w, of, in_o, kept));
-    assert(gives(w, o, in_o, kept));
-    assert(term(w, o, in_o) == Ok::<Value, Stop>(kept)) by {
-        reveal(gives);
-        assert(alike(in_o, in_o));
-    }
-    lemma_call_term(w, list_of, os, false, in_z);
-    let at_o = nth_term(w, os, in_z);
-    lemma_each(1, at_o);
-    assert(at_o(0) == Ok::<Value, Stop>(kept));
-    assert(each(os.len(), at_o)->Ok_0 =~= seq![kept]);
-    assert(term(w, z, in_z) == Ok::<Value, Stop>(listed_one(kept))) by {
-        reveal(call);
-        reveal(function);
-    }
+    assert(elsewhere(in_z, at));
+    assert(term(w, z, in_z) matches Ok(u) && heads(u, kept));
+    let list = term(w, z, in_z)->Ok_0;
     lemma_call_term(w, list_of, zs, false, in_y);
     let at_z = nth_term(w, zs, in_y);
     lemma_each(1, at_z);
-    assert(at_z(0) == Ok::<Value, Stop>(listed_one(kept)));
-    assert(each(zs.len(), at_z)->Ok_0 =~= seq![listed_one(kept)]);
-    lemma_listed(listed_one(kept));
+    assert(at_z(0) == Ok::<Value, Stop>(list));
+    assert(each(zs.len(), at_z)->Ok_0 =~= seq![list]);
+    lemma_listed(list);
     reveal(call);
     reveal(function);
+    list
 }
 
 /// The result mapped over the one element is the list of its value, or of none.
@@ -563,41 +624,45 @@ proof fn lemma_map_value(
     make: Box<means::Term>,
     at: Scope,
     in_m: Scope,
+    list: Value,
     kept: Value,
     v: Value,
 )
     requires
+        heads(list, kept),
         ys.len() == 1,
         m == means::Term::Call(map_of, ys, false),
         map_of == (means::Function::ListMap { name, make }),
         says_term(body.formal(), *make),
         elsewhere(in_m, at),
         in_m.elements == at.elements,
-        term(w, ys[0], in_m.part(0)) == Ok::<Value, Stop>(Value::List(seq![listed_one(kept)])),
-        forall|there: Scope|
-            #![trigger worth(w, body, there, v)]
-            elsewhere(there, at) && there.elements == at.elements.insert(name, listed_one(kept))
-                ==> worth(w, body, there, v),
+        term(w, ys[0], in_m.part(0)) == Ok::<Value, Stop>(Value::List(seq![list])),
+        forall|there: Scope, held: Value|
+            #![trigger worth(w, body, there, v), heads(held, kept)]
+            elsewhere(there, at) && heads(held, kept) && there.elements == at.elements.insert(
+                name,
+                held,
+            ) ==> worth(w, body, there, v),
     ensures
         term(w, m, in_m) == Ok::<Value, Stop>(listed_one(v)),
 {
-    let items = seq![listed_one(kept)];
+    let items = seq![list];
     lemma_call_term(w, map_of, ys, false, in_m);
     let at_y = nth_term(w, ys, in_m);
     lemma_each(1, at_y);
     assert(at_y(0) == Ok::<Value, Stop>(Value::List(items)));
     assert(each(ys.len(), at_y)->Ok_0 =~= seq![Value::List(items)]);
     let inner = inner_of(w, map_of, in_m.part(1));
-    let bound_at = in_m.part(1).element(0, name, listed_one(kept));
+    let bound_at = in_m.part(1).element(0, name, list);
     assert(elsewhere(bound_at, at));
-    assert(bound_at.elements =~= at.elements.insert(name, listed_one(kept)));
+    assert(bound_at.elements =~= at.elements.insert(name, list));
     assert(worth(w, body, bound_at, v));
     assert(gives(w, *make, bound_at, v));
     assert(term(w, *make, bound_at) == Ok::<Value, Stop>(v)) by {
         reveal(gives);
         assert(alike(bound_at, bound_at));
     }
-    assert(inner(0, listed_one(kept)) == term(w, *make, bound_at));
+    assert(inner(0, list) == term(w, *make, bound_at));
     let over = |i: int| inner(i, Value::List(items)->List_0[i]);
     lemma_each(1, over);
     assert(over(0) == Ok::<Value, Stop>(v));
@@ -720,7 +785,7 @@ pub(super) fn held(of: Vec<Val>) -> (Vec<Val>, Held) {
             let ghost before = values@;
             let ghost kept = held@;
         }
-        if of[i].term.as_constant().is_none() && !is_small(of[i].term.draft(), MOST_COPIED) {
+        if of[i].term.as_constant().is_none() && !is_small(of[i].term.draft(), MOST_WRITTEN_AGAIN) {
             let name = name_of(i);
             let element = Term::element(&name);
             let zero = first();
@@ -982,9 +1047,7 @@ pub(super) fn bound(body: Term, held: Held) -> Term {
                 let ghost inside = body;
                 let ghost argument = of;
             }
-            let one = vec![of];
-            proof! { assert(one@ =~= seq![argument]); }
-            let holds = Term::call("list", one);
+            let holds = listed(of);
             proof_decl! { let ghost held_list = holds; }
             let one = vec![holds];
             proof! { assert(one@ =~= seq![held_list]); }
@@ -1008,17 +1071,16 @@ pub(super) fn bound(body: Term, held: Held) -> Term {
             proof! {
                 lemma_two(wrapping, index);
                 let two_of = formal::Json::List(seq![wrapping.formal(), index.formal()]);
-                lemma_one_of_them(argument);
                 lemma_one_of_them(held_list);
                 lemma_one_of_them(outer_list);
                 assert(mapped_first.formal() == call_json(
                     "list_map"@,
-                    formal::Json::List(seq![mapped_json(argument.formal())]),
+                    formal::Json::List(seq![mapped_json(held_list.formal())]),
                 ));
                 assert(put_in(
                     call_json(
                         "list_map"@,
-                        formal::Json::List(seq![mapped_json(argument.formal())]),
+                        formal::Json::List(seq![mapped_json(held_list.formal())]),
                     ),
                     "as"@,
                     formal::Json::Str(name@),
@@ -1031,6 +1093,7 @@ pub(super) fn bound(body: Term, held: Held) -> Term {
                 lemma_wraps(
                     first_body,
                     inside,
+                    held_list,
                     body,
                     all,
                     held@.len() as int,
@@ -1061,6 +1124,99 @@ pub(super) fn bound(body: Term, held: Held) -> Term {
         }
     }
     body
+}
+
+/// The list of an argument, empty where it has no value.
+///
+/// An argument that `bound` wrote is the first of a list of one value at most.
+/// Its list is then that list itself, which saves four levels of nesting on each
+/// call inside another: the list of the first of it has the same first value.
+#[verus_verify]
+#[verus_spec(r =>
+    ensures
+        forall|w: World, at: Scope, v: Value| #[trigger]
+            stays_worth(w, of, at, v) ==> stays_heads(w, r.formal(), at, v),
+)]
+fn listed(of: Term) -> Term {
+    match mapped_one(of.draft()) {
+        Some(list) => Term::from_json(list),
+        None => {
+            proof_decl! { let ghost argument = of; }
+            let one = vec![of];
+            proof! { assert(one@ =~= seq![argument]); }
+            let r = Term::call("list", one);
+            proof! {
+                lemma_one_of_them(argument);
+                assert forall|w: World, at: Scope, v: Value| #[trigger]
+                    stays_worth(w, argument, at, v) implies stays_heads(w, r.formal(), at, v) by {
+                    lemma_list_heads(w, r, argument, at, v);
+                }
+            }
+            r
+        },
+    }
+}
+
+/// The list that a term is the first of, where that list maps a list of one
+/// argument. It keeps what else the term says, such as its place.
+///
+/// The contract holds of a term that this crate writes: one with no `lists`,
+/// whose place is the constant 0 as `first` writes it.
+// unproved(pending #5242)
+#[verus_verify(external_body)]
+#[verus_spec(r =>
+    ensures
+        r matches Some(list) ==> forall|w: World, term: Term, at: Scope, v: Value|
+            term.formal() == json(*of) && #[trigger] stays_worth(w, term, at, v) ==> stays_heads(
+                w,
+                json(list),
+                at,
+                v,
+            ),
+)]
+fn mapped_one(of: &Json) -> Option<Json> {
+    let [list, place] = arguments(of, "get")? else {
+        return None;
+    };
+    let [source] = arguments(list, "list_map")? else {
+        return None;
+    };
+    let is_first = matches!(under(place, "const")?.kind, Is::Int(0));
+    if !is_first || arguments(source, "list")?.len() != 1 {
+        return None;
+    }
+    let mut list = copy(list);
+    let (Is::Object(members), Is::Object(said)) = (&mut list.kind, &of.kind) else {
+        return None;
+    };
+    let mut i = 0;
+    while i < said.len() {
+        if said[i].0 != "call" && said[i].0 != "args" {
+            // A key twice is no module.
+            if members.iter().any(|(key, _)| *key == said[i].0) {
+                return None;
+            }
+            members.push((said[i].0.clone(), copy(&said[i].1)));
+        }
+        i += 1;
+    }
+    Some(list)
+}
+
+/// The arguments of a term that calls a function.
+#[verus_verify]
+#[verus_spec(r =>
+    ensures
+        r matches Some(args) ==> get(json(*of), "call"@) == Some(formal::Json::Str(function@))
+            && (get(json(*of), "args"@) matches Some(formal::Json::List(written)) && written.len()
+            == args@.len() && forall|i: int|
+            0 <= i < args@.len() ==> #[trigger] written[i] == json(args@[i])),
+)]
+fn arguments<'j>(of: &'j Json, function: &str) -> Option<&'j [Json]> {
+    match (&under(of, "call")?.kind, &under(of, "args")?.kind) {
+        (Is::Str(call), Is::List(args)) if call.as_str() == function => Some(args),
+        _ => None,
+    }
 }
 
 verus! {
@@ -1137,6 +1293,7 @@ proof fn lemma_start(body: Term, held: Seq<(String, Term)>)
 proof fn lemma_wraps(
     body: Term,
     inside: Term,
+    holds: Term,
     r: Term,
     held: Seq<(String, Term)>,
     n: int,
@@ -1147,8 +1304,10 @@ proof fn lemma_wraps(
     requires
         0 <= n < held.len(),
         wraps(body, inside, held, n + 1),
+        forall|w: World, at: Scope, v: Value| #[trigger]
+            stays_worth(w, held[n].1, at, v) ==> stays_heads(w, holds.formal(), at, v),
         put_in(
-            call_json("list_map"@, formal::Json::List(seq![mapped_json(held[n].1.formal())])),
+            call_json("list_map"@, formal::Json::List(seq![mapped_json(holds.formal())])),
             "as"@,
             formal::Json::Str(held[n].0@),
             named,
@@ -1172,7 +1331,6 @@ proof fn lemma_wraps(
     ) by {
         assert(right_under(w, inside, held.take(n + 1), at, kept, v));
         let name = held[n].0@;
-        let of = held[n].1;
         assert forall|here: Scope|
             #![trigger worth(w, r, here, v)]
             elsewhere(here, at) && holding(here, held.take(n), kept) implies worth(
@@ -1182,25 +1340,27 @@ proof fn lemma_wraps(
             v,
         ) by {
             assert(stays_worth(w, held[n].1, at, kept[n]));
-            assert forall|there: Scope| #[trigger] elsewhere(there, here) implies worth(
-                w,
-                of,
-                there,
-                kept[n],
-            ) by {
-                assert(elsewhere(there, at));
+            assert(stays_heads(w, holds.formal(), at, kept[n]));
+            assert(stays_heads(w, holds.formal(), here, kept[n])) by {
+                assert forall|there: Scope, x: means::Term|
+                    #![trigger says_term(holds.formal(), x), elsewhere(there, here)]
+                    elsewhere(there, here) && says_term(holds.formal(), x) implies (term(
+                    w,
+                    x,
+                    there,
+                ) matches Ok(u) && heads(u, kept[n])) by {
+                    assert(elsewhere(there, at));
+                }
             }
-            assert forall|there: Scope|
-                #![trigger worth(w, inside, there, v)]
-                elsewhere(there, here) && there.elements == here.elements.insert(
-                    name,
-                    listed_one(kept[n]),
-                ) implies worth(w, inside, there, v) by {
+            assert forall|there: Scope, list: Value|
+                #![trigger worth(w, inside, there, v), heads(list, kept[n])]
+                elsewhere(there, here) && heads(list, kept[n]) && there.elements
+                    == here.elements.insert(name, list) implies worth(w, inside, there, v) by {
                 assert(elsewhere(there, at));
                 assert forall|k: int|
                     0 <= k < held.take(n + 1).len() implies there.elements.contains_key(
                     (#[trigger] held.take(n + 1)[k]).0@,
-                ) && there.elements[held.take(n + 1)[k].0@] == listed_one(kept[k]) by {
+                ) && heads(there.elements[held.take(n + 1)[k].0@], kept[k]) by {
                     if k < n {
                         assert(held.take(n)[k] == held[k]);
                         assert(held[k].0@ != held[n].0@);
@@ -1208,7 +1368,7 @@ proof fn lemma_wraps(
                 }
                 assert(holding(there, held.take(n + 1), kept));
             }
-            lemma_wrap(w, of, name, inside, mapped, first, r, here, kept[n], v);
+            lemma_wrap(w, holds, name, inside, mapped, first, r, here, kept[n], v);
         }
     }
 }
@@ -1280,11 +1440,29 @@ proof fn lemma_zero(r: Term)
 
 #[cfg(test)]
 mod tests {
-    use super::name_of;
+    use opentide_mir::Kind as Is;
+
+    use super::{first, mapped_one, name_of};
+    use crate::form::{Term, under};
 
     #[test]
     fn an_element_is_named_by_the_digits_of_its_place() {
         assert_eq!(name_of(0), "once0");
         assert_eq!(name_of(12), "once12");
+    }
+
+    /// The first of a list of one argument, mapped, is that list.
+    #[test]
+    fn the_list_of_a_held_result_is_the_one_it_is_the_first_of() {
+        let source = Term::call("list", vec![Term::text("a")]);
+        let mapped = Term::call("list_map", vec![source])
+            .with("as", "v")
+            .with("do", Term::element("v"));
+        let result = Term::call("get", vec![mapped, first()]);
+        let list = mapped_one(result.draft());
+        let call = list.as_ref().and_then(|list| under(list, "call"));
+        assert!(matches!(call.map(|call| &call.kind), Some(Is::Str(name)) if name == "list_map"));
+        let other = Term::call("get", vec![Term::element("v"), first()]);
+        assert!(mapped_one(other.draft()).is_none());
     }
 }

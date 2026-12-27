@@ -21,15 +21,17 @@ use opentide_semantics::value::Value;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::words::TextUnit as Unit;
 
-use super::expr::{Lower, Stands, joined, pure, some_of_it};
+use super::expr::{Lower, Stands, constant, joined, pure, some_of_it, whole};
 #[cfg(verus_keep_ghost)]
-use super::fits::{gives_call, keeps, textual};
-use super::once::{bound, held, held_one};
+use super::fits::{gives_call, int_of, keeps, textual};
+use super::once::{bound, held};
 #[cfg(verus_keep_ghost)]
 use super::texts_proof::{
-    Located, Replaced, algorithm_of, flag_of, lemma_replace, lemma_replace_made, unflagged, begins, is_one, lemma_add_call, lemma_by_chars, lemma_coalesce_call,
-    lemma_from_the_end, lemma_greatest_call, lemma_hash, lemma_hash_made, lemma_held_nothing,
-    lemma_index_call, lemma_locate, lemma_sized_one, lemma_substring, located,
+    Located, Replaced, algorithm_of, begins, cut_args, flag_of, is_one, lemma_add_call,
+    lemma_by_chars, lemma_coalesce_call, lemma_from_the_end, lemma_greatest_call, lemma_hash,
+    lemma_hash_made, lemma_held_nothing, lemma_index_call, lemma_locate, lemma_replace,
+    lemma_replace_made, lemma_sized_one, lemma_substring, lemma_substring_guarded,
+    lemma_substring_plain, lemma_substring_refused, located, unflagged,
 };
 use super::value::{Ty, Val};
 #[cfg(verus_keep_ghost)]
@@ -43,7 +45,7 @@ use crate::form::{Constant, Op, Predicate, Term};
 #[cfg(verus_keep_ghost)]
 use crate::made::{plainly, says};
 #[cfg(verus_keep_ghost)]
-use crate::told::{lemma_constant_worth, worth};
+use crate::told::worth;
 #[cfg(verus_keep_ghost)]
 use crate::told::{lemma_present_tells, tells};
 use crate::words::{Case, Dialect, Truth};
@@ -68,41 +70,77 @@ impl Lower<'_> {
         if args.len() < 2 {
             return None;
         }
+        proof_decl! { let ghost first = of; }
         proof_decl! { let ghost second = *self; }
         let at = self.value(&args[1], stands);
         let start = at.int()?;
-        proof_decl! { let ghost first = of; }
-        // Counting from the end writes the text twice.
-        let (of, held) = if start >= 0 {
-            proof_decl! { let ghost same = of; }
-            let held: Vec<(String, Term)> = Vec::new();
-            proof! { lemma_held_nothing(same); }
-            (of, held)
+        proof_decl! { let ghost third = *self; }
+        let length = if args.len() > 2 {
+            Some(self.value(&args[2], stands))
         } else {
-            held_one(&of)
+            None
         };
+        proof_decl! { let ghost count = length; }
+        // A negative length fails, which is null with a warning.
+        let written = length.as_ref().and_then(Val::int);
+        if matches!(written, Some(n) if n < 0) {
+            self.s
+                .leave_out(args[0].outer, "the answer is null whatever it says");
+            let r = constant(Constant::Missing, Ty::Null);
+            proof! {
+                lemma_substring_refused(
+                    before, third, args@, count->0, written->0 as int, r, stands,
+                );
+            }
+            return Some(r);
+        }
+        // A length that the text does not give is asked whether it is negative,
+        // which writes it twice. Counting from the end writes the text twice.
+        let guarded = length.is_some() && written.is_none();
+        let mut given = vec![of];
+        if let Some(length) = length {
+            given.push(length);
+        }
+        proof_decl! { let ghost all = given@; }
+        proof! { assert(all =~= cut_args(of, count)); }
+        let (mut given, held) = if start < 0 || guarded {
+            held(given)
+        } else {
+            (given, Vec::new())
+        };
+        proof_decl! {
+            let ghost now = given@;
+            let ghost kept = held@;
+        }
+        proof! {
+            if !(start < 0 || guarded) {
+                lemma_held_nothing(all);
+                assert(kept =~= Seq::empty());
+            }
+        }
+        let length = if given.len() > 1 { given.pop() } else { None };
+        let of = given.pop()?.term;
         proof_decl! { let ghost cut_from = of; }
-        let of = of.term;
         let from = if start >= 0 {
-            number_term(if start > 1 { start - 1 } else { 0 })
+            whole(if start > 1 { start - 1 } else { 0 })
         } else {
             let same = of.again();
             proof_decl! { let ghost copy = same; }
             let again = vec![same];
             proof_decl! { let ghost given = again@; }
             let end = by_chars("length", again);
-            let moved_by = number_term(start);
+            let moved_by = whole(start);
             let two = vec![end, moved_by];
             proof_decl! { let ghost sides = two@; }
             let moved = Term::call("add", two);
-            let zero = number_term(0);
+            let zero = whole(0);
             let two = vec![zero, moved];
             proof_decl! { let ghost ends = two@; }
             let from = Term::call("greatest", two);
             proof! {
                 assert forall|w: World, here: Scope, v: Value|
-                    #![trigger worth(w, cut_from.term, here, v)]
-                    textual(v) && worth(w, cut_from.term, here, v) implies worth(
+                    #![trigger worth(w, cut_from, here, v)]
+                    textual(v) && worth(w, cut_from, here, v) implies worth(
                     w,
                     from,
                     here,
@@ -113,7 +151,6 @@ impl Lower<'_> {
                     assert(given =~= seq![copy]);
                     assert(sides =~= seq![end, moved_by]);
                     assert(ends =~= seq![zero, moved]);
-                    assert(worth(w, of, here, v));
                     assert(worth(w, copy, here, v));
                     lemma_from_the_end(
                         w, here, copy, end, moved, moved_by, zero, from, start as int, v,
@@ -122,45 +159,65 @@ impl Lower<'_> {
             }
             from
         };
+        proof_decl! { let ghost place = from; }
+        let mut parts = vec![of, from];
+        let mut fits = None;
+        proof_decl! {
+            let ghost mut tested: Option<Predicate> = None;
+            let ghost mut none_of: Option<Term> = None;
+        }
+        if let Some(length) = length {
+            if guarded {
+                let zero = whole(0);
+                proof_decl! { let ghost least = zero; }
+                let none = vec![zero];
+                proof! { assert(none@ =~= seq![least]); }
+                let test = Predicate::test(length.term.again(), Op::Ge, none, Truth::False);
+                proof! {
+                    tested = Some(test);
+                    none_of = Some(least);
+                }
+                fits = Some(test);
+            }
+            parts.push(length.term);
+        }
+        proof_decl! { let ghost taken = parts@; }
+        let term = by_chars("substring", parts);
+        proof_decl! { let ghost inside = term; }
+        let term = match fits {
+            Some(fits) => {
+                let cases = vec![(fits, term)];
+                proof! { assert(cases@ =~= seq![(tested->0, inside)]); }
+                Term::choose(cases, None)
+            },
+            None => term,
+        };
+        proof_decl! { let ghost body = term; }
         proof! {
-            if start >= 0 {
-                assert forall|w: World, here: Scope, v: Value|
-                    #![trigger worth(w, cut_from.term, here, v)]
-                    textual(v) && worth(w, cut_from.term, here, v) implies worth(
-                    w,
-                    from,
-                    here,
-                    Value::Int(begins(v, start as int)),
-                ) by {}
+            assert(taken =~= if count is Some {
+                seq![now[0].term, place, now[1].term]
+            } else {
+                seq![now[0].term, place]
+            });
+            let length_written = match count {
+                Some(n) => int_of(n),
+                None => None,
+            };
+            if guarded {
+                lemma_substring_guarded(
+                    body, tested->0, inside, now, place, none_of->0, start as int,
+                );
+            } else {
+                lemma_substring_plain(
+                    body, now, place, start as int, count is Some, length_written,
+                );
             }
         }
-        proof_decl! { let ghost place = from; }
-        let mut given = vec![of, from];
-        proof_decl! {
-            let ghost mut count: Option<Val> = None;
-            let ghost mut third = *self;
-        }
-        if args.len() > 2 {
-            proof! { third = *self; }
-            let n = self.value(&args[2], stands);
-            proof! { count = Some(n); }
-            given.push(n.term);
-        }
-        proof_decl! { let ghost all = given@; }
-        let inside = by_chars("substring", given);
-        proof_decl! {
-            let ghost made = inside;
-            let ghost kept = held@;
-        }
-        let term = bound(inside, held);
+        let term = bound(term, held);
         let r = Val::one(term, Ty::Text);
         proof! {
-            assert(all =~= match count {
-                Some(n) => seq![cut_from.term, place, n.term],
-                None => seq![cut_from.term, place],
-            });
             lemma_substring(
-                before, second, third, args@, first, at, count, cut_from, kept, place, start as int, made, r,
+                before, second, third, args@, first, at, count, now, kept, start as int, body, r,
                 stands,
             );
         }
@@ -209,13 +266,13 @@ impl Lower<'_> {
         proof_decl! { let ghost index_of = taken@; }
         let index = Term::call("index_of", taken);
         proof_decl! { let ghost index_term = index; }
-        let one_term = number_term(1);
+        let one_term = whole(1);
         proof_decl! { let ghost by_one = one_term; }
         let taken = vec![index, one_term];
         proof_decl! { let ghost added = taken@; }
         let next = Term::call("add", taken);
         proof_decl! { let ghost next_term = next; }
-        let zero_term = number_term(0);
+        let zero_term = whole(0);
         proof_decl! { let ghost by_zero = zero_term; }
         let taken = vec![next, zero_term];
         proof_decl! { let ghost kept_of = taken@; }
@@ -385,21 +442,6 @@ impl Lower<'_> {
     }
 }
 
-/// A whole number as a term.
-#[verus_spec(r =>
-    ensures
-        forall|w: World, at: Scope| #[trigger] worth(w, r, at, Value::Int(n as int)),
-)]
-fn number_term(n: i64) -> Term {
-    let r = Term::constant(Constant::Int(n));
-    proof! {
-        assert forall|w: World, at: Scope| #[trigger] worth(w, r, at, Value::Int(n as int)) by {
-            lemma_constant_worth(w, Constant::Int(n), r, at);
-        }
-    }
-    r
-}
-
 /// A call that counts in code points.
 #[verus_spec(r =>
     ensures
@@ -460,7 +502,7 @@ fn single(of: &Val) -> Predicate {
         proof_decl! { let ghost copy = same; }
         let size = size(same);
         proof_decl! { let ghost counted = size; }
-        let one_term = number_term(1);
+        let one_term = whole(1);
         proof_decl! { let ghost by_one = one_term; }
         let values = vec![one_term];
         proof_decl! { let ghost given = values@; }
@@ -508,6 +550,10 @@ fn is_plain_replacement(new: &str) -> bool {
 }
 
 /// Whether a character is one of `0` to `9`.
+#[verus_spec(r =>
+    ensures
+        r == ('0' <= c <= '9'),
+)]
 #[expect(
     clippy::manual_is_ascii_check,
     reason = "`is_ascii_digit` has no specification"

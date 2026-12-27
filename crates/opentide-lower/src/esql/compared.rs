@@ -12,8 +12,9 @@ use super::condition::turned;
 use super::expr::{Lower, Stands, constant, pure, terms};
 #[cfg(verus_keep_ghost)]
 use super::fits::{compare_of, gives_converted, keeps, truth_of};
-use super::value::{Ty, Val, address, instant, versioned};
+use super::value::{Ty, Val, address, versioned};
 use crate::form::{Constant, Op, Predicate, Term};
+use crate::texts::time::instant;
 use crate::words::{Elements, Truth};
 use vstd::prelude::*;
 

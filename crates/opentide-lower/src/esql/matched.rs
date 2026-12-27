@@ -10,8 +10,9 @@ use super::compared::{converted, readings};
 use super::expr::{Lower, Stands, ecs_type, is_bare, pure};
 #[cfg(verus_keep_ghost)]
 use super::fits::{gives_call, keeps, truth_match};
-use super::value::{Ty, Val, address, instant, network, number};
+use super::value::{Ty, Val, address, network, number};
 use crate::form::{Choice, Op, Predicate, Term};
+use crate::texts::time::instant;
 use crate::words::{Case, Truth, WordPart};
 use crate::{kuery, lucene};
 use vstd::prelude::*;

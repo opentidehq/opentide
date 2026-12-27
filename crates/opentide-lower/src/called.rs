@@ -212,7 +212,7 @@ pub open spec fn holding(values: Seq<Value>, hold: spec_fn(Value) -> bool) -> in
 }
 
 /// The one element of a list of one, however deep, is itself.
-proof fn lemma_one_again(v: Value)
+pub proof fn lemma_one_again(v: Value)
     ensures
         one(one(v)) == one(v),
     decreases v,
@@ -1550,6 +1550,32 @@ pub fn mapped(of: Term, name: &str, make: Term) -> Term {
     proof! {
         assert(given =~= seq![of]);
         lemma_mapped_made(a, b, r, of, name@, make);
+    }
+    r
+}
+
+/// A value in a list, and the empty list where it is `missing`: a key that no row lacks.
+#[must_use]
+#[verus_spec(r =>
+    ensures
+        plainly(r.formal()),
+        forall|w: World, at: Scope, v: Value| #[trigger] worth(w, of, at, v) ==> worth(w, r, at, Value::List(present(seq![v]))),
+)]
+pub fn in_a_list(of: Term) -> Term {
+    proof! { names!(); }
+    let args = vec![of];
+    proof_decl! { let ghost given = args@; }
+    let r = plain_call("list", args);
+    proof! {
+        assert(given =~= seq![of]);
+        assert forall|w: World, at: Scope, v: Value| #[trigger] worth(w, of, at, v) implies worth(w, r, at, Value::List(present(seq![v]))) by {
+            let vs = seq![v];
+            let made = Value::List(present(vs));
+            assert forall|inner: spec_fn(int, Value) -> Fate<Value>| #[trigger] call(w.env, means::Function::List, vs, false, inner) == Ok::<Value, Stop>(made) by {
+                lemma_list(w.env, vs, inner);
+            }
+            lemma_call_worth(w, r, means::Function::List, given, at, vs, made);
+        }
     }
     r
 }

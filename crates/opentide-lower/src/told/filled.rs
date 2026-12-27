@@ -1,13 +1,14 @@
 //! What a profile's row means once its holes are filled: the row's own
-//! expression, evaluated on the values of its arguments ([`row_value`], and
-//! [`row_truth`] for a row that is a test).
+//! expression, evaluated on the values of its arguments (`row_value`, and
+//! `row_truth` for a row that is a test).
 //!
 //! [`crate::fill`] says which JSON a filled row is. What is proved here is that
 //! its value depends on nothing but the values of its arguments, for every tidy
-//! template ([`tidy`]) and every arguments: whatever terms fill the holes, the
-//! filled row has the value that the row has for their values
-//! ([`lemma_row_worth`], [`lemma_row_truth`], and [`lemma_once_worth`] for a
-//! large argument written once).
+//! template (`tidy`): whatever terms fill the holes, as long as none reads an
+//! element from outside it, the filled row has the value that the row has for
+//! their values (`lemma_row_worth`, `lemma_row_truth`, and `lemma_once_worth` for
+//! what [`crate::fill`] writes once). A row whose expression has no meaning by
+//! the semantics has no value here either, and nothing is said of it.
 //!
 //! It holds in every environment that the module admits. What a row's box
 //! answers, what an open option picks and how a module's own tokenizers cut a

@@ -11,8 +11,8 @@ use super::expr::{Lower, Stands, constant, pure};
 #[cfg(verus_keep_ghost)]
 use super::fits::{compare_of, keeps, truth_of};
 use super::value::{Ty, Val};
+use crate::eql::value::{Folded, folded};
 use crate::form::{Argument, Boxed, Choice, Constant, Op, Predicate, Term, Why};
-use crate::letters::letters_folded;
 use crate::words::{Case, Dialect, Span, Truth, Wildcards};
 use vstd::prelude::*;
 
@@ -169,13 +169,7 @@ impl Lower<'_> {
         } else {
             Op::Glob(Choice::of(Case::Exact), Wildcards::StarMark)
         };
-        let mut values = Vec::new();
-        let mut i = 0;
-        while i < patterns.len() {
-            values.push(constant(Constant::Text(patterns[i].clone()), Ty::Text));
-            i += 1;
-        }
-        let of = test(of, op, values);
+        let of = test(of, op, texts(&patterns));
         if like.is_not { of.negated() } else { of }
     }
 
@@ -247,28 +241,28 @@ impl Lower<'_> {
             self.s.leave_out(read.outer, IN_THE_OTHER_CASE);
             return Some(negated_if(negated, Predicate::literal(Truth::False)));
         }
-        if patterns.len() != 1 {
-            return None;
-        }
-        let only = &patterns[0];
-        if any_text(only) || regex && !matches!(every_of_regex(only), Some(false)) {
+        // The engine drops the patterns in the other case, and reads the rest
+        // with no regard to case.
+        let kept = in_the_case(patterns, lower);
+        if !matches!(every_text(&kept, regex), Some(false)) {
             return None;
         }
         let read = self.value(read, stands);
-        let of = if only.is_ascii() {
-            let (op, pattern) = if regex {
-                let (case, pattern) = ignoring_case(only);
-                let op = Op::Regex(Choice::of(case), Dialect::Lucene, "s", Span::Whole);
-                (op, pattern)
-            } else {
-                let op = Op::Glob(Choice::of(Case::Ascii), Wildcards::StarMark);
-                (op, only.clone())
-            };
-            let pattern = constant(Constant::Text(pattern), Ty::Text);
-            test(read, op, vec![pattern])
+        let said = if regex {
+            regex_ignoring_case(&kept)
+        } else {
+            glob_ignoring_case(kept.clone(), patterns.len() == 1)
+        };
+        let of = if let Some((op, kept)) = said {
+            test(read, op, texts(&kept))
         } else {
             let name = if regex { "RLIKE" } else { "LIKE" };
-            let args = vec![Argument::Of(read.term), Argument::Of(Term::text(only))];
+            let mut args = vec![Argument::Of(read.term)];
+            let mut i = 0;
+            while i < kept.len() {
+                args.push(Argument::Of(Term::text(&kept[i])));
+                i += 1;
+            }
             let of = Boxed::new(name, Why::Unsupported, args);
             Predicate::truth(Term::boxed(of))
         };
@@ -276,14 +270,67 @@ impl Lower<'_> {
     }
 }
 
-/// How a regular expression is said so that it ignores the case of its letters
-/// as the index does: not that of a range, which it then writes out.
+/// The patterns that are in the case that the call puts a text in.
 // unproved(pending #5242)
-fn ignoring_case(pattern: &str) -> (Case, String) {
-    match letters_folded(pattern) {
-        Some(folded) => (Case::Exact, folded),
-        None => (Case::Simple, String::from(pattern)),
+fn in_the_case(patterns: &[String], lower: bool) -> Vec<String> {
+    let mut kept = Vec::new();
+    let mut i = 0;
+    while i < patterns.len() {
+        if in_case(&patterns[i], lower) {
+            kept.push(patterns[i].clone());
+        }
+        i += 1;
     }
+    kept
+}
+
+/// Whether every pattern is of ASCII alone.
+// unproved(pending #5242)
+fn all_ascii(patterns: &[String]) -> bool {
+    let mut i = 0;
+    while i < patterns.len() {
+        if !patterns[i].is_ascii() {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+/// Each pattern as a constant.
+// unproved(pending #5242)
+fn texts(patterns: &[String]) -> Vec<Val> {
+    let mut values = Vec::new();
+    let mut i = 0;
+    while i < patterns.len() {
+        values.push(constant(Constant::Text(patterns[i].clone()), Ty::Text));
+        i += 1;
+    }
+    values
+}
+
+/// How regular expressions are said so that they ignore the case of their
+/// letters as the index does: not that of a range. `None` where nothing says it.
+// unproved(pending #5242)
+fn regex_ignoring_case(patterns: &[String]) -> Option<(Op, Vec<String>)> {
+    let (case, texts) = match folded(patterns)? {
+        Folded::Every(texts) => (Case::Simple, texts),
+        Folded::Written(texts) => (Case::Exact, texts),
+    };
+    let op = Op::Regex(Choice::of(case), Dialect::Lucene, "s", Span::Whole);
+    Some((op, texts))
+}
+
+/// The same of the patterns of `LIKE`, for ASCII alone. One pattern is a query of
+/// the index's own, which folds ASCII. A list is an automaton, which folds as a
+/// regular expression.
+// unproved(pending #5242)
+fn glob_ignoring_case(patterns: Vec<String>, alone: bool) -> Option<(Op, Vec<String>)> {
+    if !all_ascii(&patterns) {
+        return None;
+    }
+    let case = if alone { Case::Ascii } else { Case::Simple };
+    Some((Op::Glob(Choice::of(case), Wildcards::StarMark), patterns))
 }
 
 /// Whether one of some patterns asks only for a value; `None` where nobody

@@ -13,13 +13,14 @@ use super::fits::{casts, filled_row, gives_box, gives_call, gives_expr, keeps};
 #[cfg(verus_keep_ghost)]
 use super::meaning;
 use super::once::{bound, held, held_one};
-use super::value::{Ty, Val, has_every_ipv4};
+use super::value::{Ty, Val};
 use crate::fill::writes_again;
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
 use crate::form::{Argument, Boxed, Choice, Constant, Op, Predicate, Term, Why, under};
 use crate::profile::{Given, Lowers, Row, Signature, Template, asks};
-use crate::words::{Case, Dialect, Span, Truth};
+use crate::texts::address::{addressed, as_own, every_ipv4};
+use crate::words::{Case, Dialect, Repeats, Span, Truth};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::Text;
 use vstd::prelude::*;
@@ -98,7 +99,14 @@ impl Lower<'_> {
         let args = self.arguments(args, stands, given);
         let of = match says {
             Some(says) => says.of(&name, args),
-            None => pure_of(&name, args),
+            None => {
+                let mut of = pure_of(&name, args);
+                // It reads the time of the run as well, as `now-1d` does.
+                if reads_the_event(function) {
+                    of.same_answer = Some(Repeats::Run);
+                }
+                of
+            }
         };
         boxed_value(of)
     }
@@ -194,8 +202,7 @@ impl Lower<'_> {
         let ty = type_given(gives, &args);
         let one = !is_list(gives) && (!may_be_list(gives) || all_one(&args));
         // Arguments that are written again, where the row or the code here does.
-        let again = (name == "to_long" || name == "to_double")
-            || matches!(&row.lowers, Lowers::Term(template) | Lowers::Test(template) if writes_again(template, args.len(), one));
+        let again = matches!(&row.lowers, Lowers::Term(template) | Lowers::Test(template) if writes_again(template, args.len(), one));
         let (args, held) = if again {
             held(args)
         } else {
@@ -259,7 +266,8 @@ impl Lower<'_> {
     }
 
     /// `CIDR_MATCH`. An IPv4 address is the IPv6 one it maps to, and a null
-    /// network leaves the answer unknown.
+    /// network leaves the answer unknown. `None` for a network that only the engine
+    /// reads, `fe80::1%eth0`.
     // unproved(pending #5242)
     #[verus_verify(external_body)]
     #[verus_spec(r =>
@@ -279,11 +287,18 @@ impl Lower<'_> {
                 self.leave_all_out(args);
                 return Some(constant(Constant::Missing, Ty::Null));
             }
-            if is_every_ipv4(&block) {
+            i += 1;
+            let Some(own) = own_network(&block) else {
+                given.push(block);
+                continue;
+            };
+            if !addressed(&own) {
+                return None;
+            }
+            if every_ipv4(&own) {
                 given.push(constant(Constant::Text("0.0.0.0/0".to_owned()), Ty::Text));
             }
-            given.push(block);
-            i += 1;
+            given.push(constant(Constant::Text(own), Ty::Text));
         }
         Some(self.filled("function", "cidr_match", "cidr_match", given))
     }
@@ -358,7 +373,8 @@ fn has_options(args: &[Expr]) -> bool {
     false
 }
 
-/// Whether a function reads more of the event than its arguments.
+/// Whether a function reads more than its arguments: the event and the time of
+/// the run.
 #[verus_spec(r =>
     ensures
         r == (function@ == "kql"@ || function@ == "qstr"@ || function@ == "tbucket"@),
@@ -487,9 +503,9 @@ fn boxed_call(called: &str, args: Vec<Val>) -> Term {
     Term::boxed(pure(&uppercase(called), terms(args)))
 }
 
-/// Whether a network is every IPv4 address.
-fn is_every_ipv4(block: &Val) -> bool {
-    block.text().is_some_and(has_every_ipv4)
+/// A network that is a text, as a module writes it.
+fn own_network(block: &Val) -> Option<String> {
+    block.text().map(as_own)
 }
 
 /// Whether a term converts each element of a list.

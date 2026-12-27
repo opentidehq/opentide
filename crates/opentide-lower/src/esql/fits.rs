@@ -286,6 +286,17 @@ pub(super) open spec fn agrees_cast(of: Expr) -> bool {
     of.says matches Says::Cast(_, t) ==> cast_named(t@)
 }
 
+/// `SUBSTRING` of a negative length that the query writes: the lowering gives it
+/// as a `null` of no type, where Elasticsearch and `meaning` type it as text
+/// (`EVAL a = SUBSTRING(s, 1, -1)`). So it takes a length that is not `*` or a
+/// map of options, which Elasticsearch refuses there.
+pub(super) open spec fn agrees_substring(of: Expr) -> bool {
+    of.says matches Says::Call(c) ==> (c.name@ == "substring"@ && c.args@.len() == 3 ==> {
+        &&& !written_only(c.args@[2])
+        &&& !(whole_literal(c.args@[2]) matches Some(n) && n < 0)
+    })
+}
+
 /// Whether the lowering gives an expression the type that `meaning` does.
 pub(super) open spec fn typed(cols: meaning::Columns, of: Expr) -> bool {
     everywhere(
@@ -300,6 +311,7 @@ pub(super) open spec fn typed(cols: meaning::Columns, of: Expr) -> bool {
                 &&& agrees_interval(e)
                 &&& agrees_number(e)
                 &&& agrees_cast(e)
+                &&& agrees_substring(e)
             },
     )
 }
@@ -1024,15 +1036,14 @@ pub(super) open spec fn has_code(name: Text) -> bool {
 /// the text it prints, where `meaning` has no value: `SUBSTRING(x, 1)` of a
 /// number. The engine takes a `keyword` only. Further:
 ///
-/// - `SUBSTRING(s, 1, -1)` is an empty text to the module and null here, as is
-///   a length that is no whole number.
+/// - `SUBSTRING(s, 1, n)` of an `n` that is no whole number is null here.
 /// - `REPLACE` of a pattern that is not read is null in the module as drafted
 ///   and a box here; the lowering's last step makes a box of it.
 pub(super) open spec fn agrees_text_functions(q: Asked, c: Call) -> bool {
     let arg = |i: int| meaning::value(q, c.args@[i]);
     &&& c.name@ == "substring"@ && c.args@.len() >= 1 ==> textual(#[trigger] arg(0))
     &&& c.name@ == "substring"@ && c.args@.len() == 3 ==> (match one(arg(2)) {
-        Value::Int(n) => 0 <= n && fits_64(n),
+        Value::Int(n) => fits_64(n),
         v => v is Missing || v is List,
     })
     &&& c.name@ == "locate"@ && c.args@.len() == 2 ==> textual(arg(0)) && textual(arg(1))

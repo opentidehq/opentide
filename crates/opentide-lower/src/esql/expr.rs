@@ -371,8 +371,18 @@ fn literal(expr: &Expr) -> Option<Val> {
 }
 
 /// A whole number as a term.
+#[verus_spec(r =>
+    ensures
+        forall|w: World, at: Scope| #[trigger] worth(w, r, at, Value::Int(n as int)),
+)]
 pub fn whole(n: i64) -> Term {
-    Term::constant(Constant::Int(n))
+    let r = Term::constant(Constant::Int(n));
+    proof! {
+        assert forall|w: World, at: Scope| #[trigger] worth(w, r, at, Value::Int(n as int)) by {
+            lemma_constant_worth(w, Constant::Int(n), r, at);
+        }
+    }
+    r
 }
 
 /// A box of a call that nothing but its arguments decides.
@@ -574,7 +584,7 @@ impl Lower<'_> {
         )]
         while i < aggs.keys.len() {
             let (asked, key) = &aggs.keys[i];
-            if same(asked, expr) {
+            if same(self.text, asked, expr) {
                 return Some(column_value(key));
             }
             i += 1;
