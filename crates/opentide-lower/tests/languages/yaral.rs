@@ -350,6 +350,106 @@ fn a_write_in_parentheses_is_a_box() {
     let wrapped = module_of("$x = $e.a\nexport: (%t.write_row(a: $x))");
     assert!(!written(&wrapped));
     assert_eq!(boxes(&wrapped), ["export"]);
+    // It gives a row for each, and does not say that they are the same rows.
+    assert_eq!(having(&wrapped, "box")[0]["rows"], "each");
+}
+
+/// What is written to a table is not less for what the query shows, wherever
+/// the sections stand.
+#[test]
+fn a_write_has_the_columns_that_select_leaves_out() {
+    for query in [
+        "$x = $e.a\nexport: %t.write_row(a: $e.b)\nselect: $e.c",
+        "$x = $e.a\nselect: $e.c\nexport: %t.write_row(a: $e.b)",
+        "$x = $e.a\nexport: %t.write_row(a: $e.b)\nunselect: $e.b",
+    ] {
+        let module = module_of(query);
+        let nodes = having(&module, "node");
+        let write = nodes.iter().find(|o| o["node"] == "write").unwrap();
+        // The column that is sent, read where nothing is left out yet.
+        let input = write["input"].as_object().unwrap();
+        assert_eq!(input["set"][0][0], "%t.a", "{query}: {module}");
+        let before = Value::Object(input.clone()).to_string();
+        assert!(!before.contains("\"drop\""), "{query}: {module}");
+    }
+}
+
+/// `unselect` leaves out the column of the event that it names, not that of
+/// another one.
+#[test]
+fn unselect_leaves_out_the_columns_of_its_event() {
+    let dropped = |of: &str| {
+        let module = module_of(&format!(
+            "$e.principal.hostname = $f.principal.hostname\n$e.principal.ip[0] = \"1\"\n\
+             $f.principal.ip[0] = \"1\"\nunselect: {of}"
+        ));
+        module["plans"]["main"]["drop"].clone()
+    };
+    assert_eq!(
+        dropped("$e.principal.ip[0]"),
+        serde_json::json!(["e.principal.ip[0]", "e.principal.ip"])
+    );
+    assert_eq!(
+        dropped("$f.principal.hostname"),
+        serde_json::json!(["f.principal.hostname"])
+    );
+    // Above the groups it is the column that `match` made.
+    let grouped = "$e.principal.hostname\nmatch: $e.principal.hostname by 5m";
+    let module = module_of(&format!(
+        "$f.principal.hostname = {grouped}\nunselect: $e.principal.hostname"
+    ));
+    assert_eq!(
+        module["plans"]["main"]["drop"],
+        serde_json::json!(["principal.hostname"])
+    );
+    // A bracket in a key ends no place, and a place may stand inside a path.
+    for (of, whole) in [
+        (r#"additional.fields["a]b[c"]"#, "additional.fields"),
+        ("about[0].ip[1]", "about.ip"),
+    ] {
+        let module = module_of(&format!("{of} = \"1\"\nunselect: {of}"));
+        assert_eq!(
+            module["plans"]["main"]["drop"],
+            serde_json::json!([of, whole])
+        );
+    }
+}
+
+/// Two columns of one name would be one of them, and no page says what several
+/// sections show.
+#[test]
+fn a_column_selected_twice_makes_the_query_a_box() {
+    let two = "$e.principal.hostname = $f.principal.hostname";
+    let twice = "a column selected twice";
+    let several = "several `select` or `unselect` sections";
+    let boxed = [
+        ("select: $e.a, $e.a", twice),
+        ("select: $e.a, $f.a", twice),
+        (
+            r#"select: $e.additional.fields["a"], $f.additional.fields["b"]"#,
+            twice,
+        ),
+        ("select: $e.principal.ip, $f.principal.ip[0]", twice),
+        (
+            r#"select: $e.additional.fields["a"], $e.additional.fields["a"]"#,
+            twice,
+        ),
+        ("select: $e.a\nselect: $e.b", several),
+        ("select: $e.a\nunselect: $e.b", several),
+        ("unselect: $e.a\nunselect: $e.b", several),
+    ];
+    for (rest, why) in boxed {
+        assert_boxed_whole(&format!("{two}\n{rest}"), "yaral.select", why);
+    }
+    for rest in [
+        "select: $e.a, $f.b",
+        "select: $e.principal.ip, $f.target.ip",
+        r#"select: $e.additional.fields["a"], $e.additional.fields["b"]"#,
+        "match: $e.principal.ip, $f.principal.ip by 5m\nselect: $e.principal.ip, $f.principal.ip",
+    ] {
+        let module = module_of(&format!("{two}\n{rest}"));
+        assert_eq!(boxes(&module), [""; 0], "{rest}");
+    }
 }
 
 /// That the whole query is one box, which says why.
@@ -699,7 +799,7 @@ fn a_box_that_is_not_asked_of_all_it_reads_declares_nothing() {
          outcome: $o = {sum} condition: $e }}"
     );
     let grouped = box_in(&query, &sum);
-    let mut asked = vec!["target.port"; 42];
+    let mut asked = vec!["yaral.grouped_field"; 42];
     asked.push(&sum);
     assert_eq!(asked_of(&grouped), asked, "{query}");
     assert_eq!(declared(&grouped), [None; 3], "{query}");
@@ -862,7 +962,9 @@ fn an_any_of_a_test_inside_another_is_a_box() {
         "rule r {{ events: $e.principal.hostname = $h match: $h over 5m \
          outcome: $o = ({inner}) condition: $e }}"
     );
-    assert_eq!(boxes(&module_of(&query)), ["yaral"], "{query}");
+    // What it reads is a field that the group does not have, so a box too.
+    let both = ["yaral", "yaral.grouped_field"];
+    assert_eq!(boxes(&module_of(&query)), both, "{query}");
     box_in(&query, inner);
     // Of an `if` it is only the condition that is a test.
     let query = r#"if($e.d = 1, any $e.principal.ip, "x") = "y""#;
@@ -1042,4 +1144,149 @@ fn a_key_that_holds_brackets_has_a_column_of_its_own() {
         ],
         "{module}"
     );
+}
+
+/// Above the groups there are the fields that `match` names. Another one is
+/// a box, not a column that is never there.
+#[test]
+fn a_field_that_no_group_has_is_a_box_above_them() {
+    let of = |rest: &str| format!("target.port = 1\nmatch:\n principal.ip\n{rest}");
+    for rest in [
+        "outcome:\n $x = src.port\n",
+        "condition:\n src.port = 1\n",
+        "dedup:\n src.port\n",
+        "order:\n src.port\nlimit:\n 1\n",
+        "select:\n src.port\n",
+    ] {
+        let module = module_of(&of(rest));
+        assert_eq!(boxes(&module), ["yaral.grouped_field"], "{rest}");
+        let module = module_of(&of(&rest.replace("src.port", "principal.ip")));
+        assert_eq!(boxes(&module), [""; 0], "{rest}");
+    }
+    let rule = "rule r { events: $e.principal.hostname = $h match: $h by 5m condition: $e and $e.target.port = 1 }";
+    assert_eq!(boxes(&module_of(rule)), ["yaral.grouped_field"]);
+}
+
+/// A group has one value of the field it groups by, and no list of an event.
+#[test]
+fn a_list_of_an_event_is_a_box_above_the_groups() {
+    for (rest, name) in [
+        ("condition:\n any principal.ip = \"1\"", "yaral"),
+        ("condition:\n ip = \"1\"", "yaral"),
+        ("condition:\n namespace = \"1\"", "yaral"),
+        (
+            "condition:\n group(principal.ip, target.ip) = \"1\"",
+            "group",
+        ),
+        (
+            "outcome:\n $n = arrays.length(principal.ip)",
+            "yaral.grouped_field",
+        ),
+    ] {
+        let module = module_of(&format!("target.port = 1\nmatch:\n principal.ip\n{rest}\n"));
+        assert_eq!(boxes(&module)[0], name, "{rest}");
+    }
+}
+
+/// A stage has its match and outcome variables and its window. One that groups
+/// by one path of two events has a column for each, and the path alone names
+/// neither.
+#[test]
+fn a_field_that_a_stage_does_not_have_is_a_box() {
+    let of = |by: &str, read: &str| {
+        module_of(&format!(
+            "stage s {{\n $h = $e.principal.hostname\n $h = $f.principal.hostname\n match:\n {by}\n outcome:\n $n = count($e.metadata.id)\n}}\n$x = $s.{read}\nmatch:\n $x\n"
+        ))
+    };
+    let two = "$e.principal.port, $f.principal.port by 5m";
+    let one = "$e.principal.port, $f.target.port by 5m";
+    for (by, read, there) in [
+        (two, "principal.port", false),
+        (two, "n", true),
+        (two, "window_start", true),
+        (one, "principal.port", true),
+        (one, "port", false),
+        ("$h", "h", true),
+        ("$h", "window_start", false),
+    ] {
+        let module = of(by, read);
+        let boxed: &[&str] = if there { &[] } else { &["yaral.stage_field"] };
+        assert_eq!(boxes(&module), boxed, "{by}: {read}");
+    }
+}
+
+/// How many reads of the column `name` a module has.
+fn reads_of(of: &Value, name: &str) -> usize {
+    let fields = having(of, "field");
+    fields.iter().filter(|o| o["field"] == name).count()
+}
+
+/// Each condition on several events is in one join: the first that has them all.
+#[test]
+fn a_condition_on_two_of_three_events_is_tested_once() {
+    let module = module_of(
+        "rule r { events: $a.principal.port < $b.principal.port $b.target.port < $c.target.port condition: $a and $b and $c }",
+    );
+    for field in ["a.principal.port", "b.principal.port", "b.target.port"] {
+        assert_eq!(reads_of(&module, field), 1, "{field}");
+    }
+}
+
+/// `select` asks the entity graph for the column it shows, and reads a
+/// detection's field with the types of a detection.
+#[test]
+fn select_reads_an_entity_and_a_detection() {
+    let module = module_of("graph.entity.hostname = \"h\"\nselect:\n graph.entity.ip\n");
+    let graph = having(&module, "columns");
+    let columns = graph[0]["columns"].as_array().unwrap();
+    assert!(columns.iter().any(|c| c == "entity.ip"), "{module}");
+    // A detection's `detection` is repeated, and an event has none.
+    let module = module_of("detection.id = \"d\"\nselect:\n detection.detection.rule_name\n");
+    assert_eq!(reads_of(&module, "$whole.detection.rule_name"), 1);
+}
+
+/// A sort that is left out reads nothing: a repeated field read for it would
+/// be a row for each of its values.
+#[test]
+fn a_sort_that_nothing_cuts_reads_no_field() {
+    let query = "target.port = 1\norder:\n principal.ip\n";
+    let expands = |query: &str| {
+        let module = module_of(query);
+        having(&module, "node")
+            .iter()
+            .filter(|o| o["node"] == "expand")
+            .count()
+    };
+    // What a `limit` without a number keeps is not known, so nothing says that
+    // the sort changes no row.
+    let left_out = |query: &str| lower(query).unwrap().left_out.len();
+    assert_eq!(left_out(query), 1);
+    assert_eq!(left_out(&format!("{query}limit:\n")), 0);
+    assert_eq!(expands(query), 0);
+    assert_eq!(expands(&format!("{query}limit:\n 1\n")), 1);
+}
+
+/// What a stage shows is left out, and said so.
+#[test]
+fn a_stage_says_that_what_it_shows_is_left_out() {
+    let of = |rest: &str| {
+        let query = format!("stage s {{ principal.port = 1 {rest} }}\n$s.principal.port = 1");
+        lower(&query).unwrap().left_out.len()
+    };
+    assert_eq!(of(""), 0);
+    assert_eq!(of("select: principal.port"), 1);
+    assert_eq!(of("unselect: principal.port"), 1);
+}
+
+/// A field without a variable is named by its path, also beside the same path
+/// of a variable.
+#[test]
+fn a_bare_field_beside_one_of_a_variable_keeps_its_name() {
+    let of = "metadata.product_name";
+    let module = module_of(&format!("{of} = $g.graph.{of}\nmatch: {of}, $g.graph.{of}"));
+    let groups = having(&module, "node");
+    let group = groups.iter().find(|o| o["node"] == "group").unwrap();
+    let by = group["keys"].as_array().unwrap();
+    let names: Vec<&str> = by.iter().filter_map(|b| b[0].as_str()).collect();
+    assert_eq!(names, [of, "g.metadata.product_name"], "{module}");
 }
