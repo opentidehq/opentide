@@ -264,6 +264,34 @@ fn the_rows_of_an_as_are_never_a_table_of_the_workspace() {
     }
 }
 
+/// A `let` that nothing reads reads no parameter, so the argument is said to be
+/// left out, and its connective is no part that the module has lost (#5492).
+#[test]
+fn an_argument_that_only_an_unread_let_names_is_left_out() {
+    let left = |body: &str| {
+        left_out(&format!(
+            "let f = (p:bool) {{ {body} }}; T | where f(a or b)"
+        ))
+    };
+    let because = "(a or b): the function does not read this argument".to_owned();
+    let because = [because.clone(), because[1..].replacen(')', "", 1)];
+    for (body, unread) in [
+        ("let q = p; true", true),
+        ("let q = p; let r = q; true", true),
+        ("let q = () { p }; true", true),
+        ("let q = p; q", false),
+        ("let q = p; let r = q; r", false),
+        ("let q = () { p }; q()", false),
+    ] {
+        let out = left(body);
+        assert_eq!(
+            because.iter().any(|b| out.contains(b)),
+            unread,
+            "{body}: {out:?}"
+        );
+    }
+}
+
 /// A table that a function does not read is said with its parentheses.
 #[test]
 fn an_argument_that_an_as_names_is_left_out_whole() {

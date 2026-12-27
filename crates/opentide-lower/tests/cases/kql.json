@@ -874,5 +874,33 @@
 {"name": "datatable(a:guid)[guid(74be27de-1e4e-49d9-b579-fe0b331d3642),guid(00000000-0000-0000-0000-000000000000)] | where a in (guid(74be27de-1e4e-49d9-b579-fe0b331d3642))", "query": "datatable(a:guid)[guid(74be27de-1e4e-49d9-b579-fe0b331d3642),guid(00000000-0000-0000-0000-000000000000)] | where a in (guid(74be27de-1e4e-49d9-b579-fe0b331d3642))", "covers": [], "says": "measured", "source": "Kusto emulator 1.0.9855, 2026-12-27", "events": [], "rows": [{"a": "74be27de-1e4e-49d9-b579-fe0b331d3642"}]},
 {"name": "lists beside a column whose type nobody knows", "query": "Custom_CL | project k, i=x in (dynamic([5,6])), n=x !in (dynamic([null,\"a\"])), c=x in~ (\"ab\")", "covers": [], "says": "hand", "source": "`in` compares as the column's own type, `in~` as texts, and a string is never null", "events": [{"source": "Custom_CL", "fields": {"k": 1, "x": 5}}, {"source": "Custom_CL", "fields": {"k": 2, "x": "AB"}}, {"source": "Custom_CL", "fields": {"k": 3}}], "rows": [{"k": 1, "i": true, "n": true, "c": false}, {"k": 2, "i": false, "n": true, "c": true}, {"k": 3, "i": false, "n": true, "c": false}]},
 {"name": "a real that KQL writes with an exponent, beside a string", "query": "datatable(a:string)[\"1E-05\",\"0.00001\"] | where a in (dynamic([1e-5]))", "covers": [], "says": "measured", "source": "Kusto emulator 1.0.9855, 2026-12-27", "events": [], "environment": {"boxes": {"tostring": {"else": "1E-05"}}}, "rows": [{"a": "1E-05"}], "quiet": true},
-{"name": "datatable(a:int)[1,2] | where a in~ (dynamic([1]))", "query": "datatable(a:int)[1,2] | where a in~ (dynamic([1]))", "covers": [], "says": "measured", "source": "Kusto emulator 1.0.9855, 2026-12-27", "events": [], "rows": [{"a": 1}], "quiet": true}
+{"name": "datatable(a:int)[1,2] | where a in~ (dynamic([1]))", "query": "datatable(a:int)[1,2] | where a in~ (dynamic([1]))", "covers": [], "says": "measured", "source": "Kusto emulator 1.0.9855, 2026-12-27", "events": [], "rows": [{"a": 1}], "quiet": true},
+{
+ "name": "a function whose argument only a `let` that nothing reads has",
+ "query": "let g=(x:bool){ let y = x; 1 }; let f=(p:bool){ let q = p; let r = () { q }; g(p) }; datatable(a:bool,b:bool)[true,false] | where f(a or b) == 1",
+ "covers": [],
+ "says": "measured",
+ "source": "Kusto emulator 1.0.9855, 2026-12-27",
+ "events": [],
+ "rows": [
+  {
+   "a": true,
+   "b": false
+  }
+ ]
+},
+{
+ "name": "a function whose argument a `let` hands on to another",
+ "query": "let f=(p:bool){ let q = () { p }; let r = q(); r }; datatable(a:bool,b:bool)[true,false,false,false] | where f(a or b)",
+ "covers": [],
+ "says": "measured",
+ "source": "Kusto emulator 1.0.9855, 2026-12-27",
+ "events": [],
+ "rows": [
+  {
+   "a": true,
+   "b": false
+  }
+ ]
+}
 ]
