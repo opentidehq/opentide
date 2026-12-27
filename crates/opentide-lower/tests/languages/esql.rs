@@ -383,6 +383,17 @@ fn usual_nesting_is_no_box() {
     }
 }
 
+/// Kibana writes a bucket of the time picker's range twice: beside the
+/// aggregates it is the key.
+#[test]
+fn a_key_with_parameters_is_repeated_beside_the_aggregates() {
+    let bucket = "BUCKET(ts, 100, ?_tstart, ?_tend)";
+    let query = format!("FROM t | STATS c = COUNT(*), b = {bucket} BY {bucket}");
+    let module = lower(&query, Context::default()).unwrap().module.write();
+    let key = format!(r#"["b",{{"field":"{bucket}""#);
+    assert!(module.contains(&key), "{module}");
+}
+
 /// The last place of a slice may be the greatest whole number there is.
 #[test]
 fn a_slice_to_the_greatest_place_lowers() {

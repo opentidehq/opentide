@@ -347,7 +347,7 @@ impl Lower<'_> {
         let mut i = 0;
         while i < aggs.keys.len() {
             let (asked, key) = &aggs.keys[i];
-            if same(asked, expr) {
+            if same(self.text, asked, expr) {
                 return Some(column_value(key));
             }
             i += 1;
