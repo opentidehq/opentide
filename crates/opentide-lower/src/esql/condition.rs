@@ -11,11 +11,29 @@ use opentide_mir::Kind as Is;
 use super::compared::equal;
 use super::expr::{Lower, Stands};
 #[cfg(verus_keep_ghost)]
+use super::condition_proof::{
+    lemma_truth_as_value, lemma_truth_dressed, lemma_truth_is_null, lemma_truth_matched,
+    lemma_truth_negated, lemma_truth_same, lemma_stays_literal, lemma_stays_not,
+    lemma_stays_present, lemma_stays_test, lemma_stays_truth_of,
+};
+#[cfg(verus_keep_ghost)]
 use super::fits::{keeps, truth_of};
+#[cfg(verus_keep_ghost)]
+use super::meaning;
 use super::same::same;
 use super::value::Val;
+#[cfg(verus_keep_ghost)]
+use crate::form::Value as _;
 use crate::form::{Argument, Boxed, Constant, Op, Predicate, Term, Why, copy, under};
+#[cfg(verus_keep_ghost)]
+use crate::told::filled::{stays_truth, stays_worth};
 use crate::words::{Elements, Truth};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::env::Scope;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::meaning::World;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::value::{Value, one};
 use vstd::prelude::*;
 
 /// A literal, as far as one follows another.
@@ -28,14 +46,16 @@ enum Written {
 #[verus_verify]
 impl Lower<'_> {
     /// An expression as a condition.
-    // unproved(pending #5242)
-    #[verus_verify(external_body)]
     #[verus_spec(r =>
         ensures
             keeps(*old(self), *final(self)),
             truth_of(*old(self), r, *expr, stands),
     )]
     pub(super) fn condition(&mut self, expr: &Expr, stands: Stands) -> Predicate {
+        proof_decl! {
+            let ghost before = *self;
+            let ghost whole = stands;
+        }
         let under_not = stands.under_not;
         // Only the condition right under a `NOT` stands there.
         let stands = Stands {
@@ -44,9 +64,24 @@ impl Lower<'_> {
             under_not: false,
         };
         let of = match &expr.says {
-            Says::All(parts) => self.joined(expr, parts, true, stands),
-            Says::Any(parts) => self.joined(expr, parts, false, stands),
-            Says::Not(part) => self.negated(part, stands),
+            Says::All(parts) => {
+                let of = self.joined(expr, parts, true, stands);
+                proof! { lemma_truth_same(before, of, *expr, stands, whole); }
+                of
+            }
+            Says::Any(parts) => {
+                let of = self.joined(expr, parts, false, stands);
+                proof! { lemma_truth_same(before, of, *expr, stands, whole); }
+                of
+            }
+            Says::Not(part) => {
+                let of = self.negated(part, stands);
+                proof! {
+                    assert(truth_of(before, of, *expr, Stands { under_not: false, ..stands }));
+                    lemma_truth_same(before, of, *expr, stands, whole);
+                }
+                of
+            }
             Says::Compare(operator, left, right) => {
                 self.comparison(expr, *operator, left, right, under_not, stands)
             }
@@ -55,17 +90,33 @@ impl Lower<'_> {
             }
             Says::IsNull(operand, not) => {
                 let of = self.value(operand, stands);
+                proof_decl! { let ghost asked = of; }
                 let there = Predicate::present(of.term);
-                if *not { there } else { Predicate::not(there) }
+                proof_decl! { let ghost present = there; }
+                let of = if *not { there } else { Predicate::not(there) };
+                proof! {
+                    lemma_truth_is_null(before, asked, present, of, *expr, **operand, *not, stands, whole);
+                }
+                of
             }
             Says::Like(like) => self.like(expr, like, under_not, stands),
-            Says::Match(field, query) => self.matches(field, query, false, stands),
+            Says::Match(field, query) => {
+                let of = self.matches(field, query, false, stands);
+                proof! { lemma_truth_matched(before, of, *expr, **field, **query, stands, whole); }
+                of
+            }
             _ => {
                 let of = self.value(expr, stands);
-                as_condition(of)
+                proof_decl! { let ghost asked = of; }
+                let of = as_condition(of);
+                proof! { lemma_truth_as_value(before, asked, of, *expr, stands, whole); }
+                of
             }
         };
-        of.at(self.s.place(expr.at), self.s.via())
+        proof_decl! { let ghost made = of; }
+        let of = of.at(self.s.place(expr.at), self.s.via());
+        proof! { lemma_truth_dressed(before, of, made, *expr, whole); }
+        of
     }
 
     /// `AND` and `OR` of a chain.
@@ -110,8 +161,6 @@ impl Lower<'_> {
     }
 
     /// `NOT` of a condition. The engine turns `NOT a == b` into `a != b` first.
-    // unproved(pending #5242)
-    #[verus_verify(external_body)]
     #[verus_spec(r =>
         ensures
             keeps(*old(self), *final(self)),
@@ -124,8 +173,12 @@ impl Lower<'_> {
             several: stands.several,
             under_not: true,
         };
+        proof_decl! { let ghost before = *self; }
         let asked = self.condition(of, under);
-        Predicate::not(asked)
+        proof_decl! { let ghost given = asked; }
+        let r = Predicate::not(asked);
+        proof! { lemma_truth_negated(before, r, given, *of, stands); }
+        r
     }
 
     /// Whether another part of an `OR` compares the same operand with a literal.
@@ -251,15 +304,38 @@ impl Lower<'_> {
 }
 
 /// A predicate, or its `not`.
-// unproved(pending #5242)
+#[verus_spec(r =>
+    ensures
+        forall|w: World, at: Scope, t: opentide_semantics::truth::Truth|
+            #[trigger] stays_truth(w, of, at, t) ==> stays_truth(w, r, at, meaning::negate_if(negated, t)),
+)]
 pub(super) fn negated_if(negated: bool, of: Predicate) -> Predicate {
-    if negated { Predicate::not(of) } else { of }
+    proof_decl! { let ghost given = of; }
+    let r = if negated { Predicate::not(of) } else { of };
+    proof! {
+        assert forall|w: World, at: Scope, t: opentide_semantics::truth::Truth|
+            #[trigger] stays_truth(w, given, at, t) implies stays_truth(w, r, at, meaning::negate_if(negated, t)) by {
+            if negated {
+                lemma_stays_not(w, r, given, at, t);
+            }
+        }
+    }
+    r
 }
 
 /// Whether one of the parts is `null`.
-// unproved(pending #5242)
+#[verus_spec(r =>
+    ensures
+        r == exists|i: int| 0 <= i < parts@.len() && (#[trigger] parts@[i]).says is Null,
+)]
 fn has_null(parts: &[Expr]) -> bool {
     let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= parts@.len(),
+            forall|j: int| 0 <= j < i ==> !((#[trigger] parts@[j]).says is Null),
+        decreases parts@.len() - i,
+    ))]
     while i < parts.len() {
         if matches!(parts[i].says, Says::Null) {
             return true;
@@ -292,7 +368,10 @@ fn against(expr: &Expr) -> Option<(&Expr, Compare, &Expr)> {
 }
 
 /// The operator of the same comparison from the other side.
-// unproved(pending #5242)
+#[verus_spec(r =>
+    ensures
+        r == meaning::turned(operator),
+)]
 pub(super) fn turned(operator: Compare) -> Compare {
     match operator {
         Compare::Lt => Compare::Gt,
@@ -369,28 +448,76 @@ fn ruled_out(asked_for: &(&Expr, Compare, Written), all: &[(&Expr, Compare, Writ
 }
 
 /// The predicate a term is, where it is one.
-// unproved(pending #5242)
+// unproved(pending #5242): the proof needs that the definition reads the term,
+// which no contract of `value` says.
+#[verus_verify(external_body)]
+#[verus_spec(r =>
+    ensures
+        r matches Some(p) ==> forall|w: World, at: Scope, v: Value|
+            #![trigger stays_truth(w, p, at, meaning::as_truth(v))]
+            stays_worth(w, *term, at, v) ==> stays_truth(w, p, at, meaning::as_truth(v)),
+)]
 fn unwrapped(term: &Term) -> Option<Predicate> {
     let of = under(term.draft(), "bool")?;
     Some(Predicate::from_json(copy(of)))
 }
 
-/// A value as a condition: only `true` is one.
-// unproved(pending #5242)
+/// The predicate of a constant, where a term is one: `true` and `false`, and
+/// unknown for any other.
+// unproved(pending #5242): the proof needs that the definition reads the term,
+// which no contract of `value` says.
+#[verus_verify(external_body)]
+#[verus_spec(r =>
+    ensures
+        r matches Some(p) ==> forall|w: World, at: Scope, v: Value|
+            #![trigger stays_truth(w, p, at, meaning::as_truth(v))]
+            stays_worth(w, *term, at, v) ==> stays_truth(w, p, at, meaning::as_truth(v)),
+)]
+fn constant_condition(term: &Term) -> Option<Predicate> {
+    let (json, None) = term.as_constant()? else {
+        return None;
+    };
+    Some(Predicate::literal(match json.kind {
+        Is::Bool(true) => Truth::True,
+        Is::Bool(false) => Truth::False,
+        _ => Truth::Unknown,
+    }))
+}
+
+/// A value as a condition: only `true` is one. The value is a boolean, a null or
+/// a list.
+#[verus_spec(r =>
+    ensures
+        forall|w: World, at: Scope, v: Value|
+            #![trigger stays_truth(w, r, at, meaning::as_truth(v))]
+            stays_worth(w, of.term, at, v) && (of.one ==> !(v is List))
+                && (one(v) is Bool || one(v) is Missing || one(v) is List)
+                ==> stays_truth(w, r, at, meaning::as_truth(v)),
+)]
 fn as_condition(of: Val) -> Predicate {
+    proof_decl! { let ghost given = of; }
     if let Some(of) = unwrapped(&of.term) {
         return of;
     }
-    if let Some((json, None)) = of.term.as_constant() {
-        return Predicate::literal(match json.kind {
-            Is::Bool(true) => Truth::True,
-            Is::Bool(false) => Truth::False,
-            _ => Truth::Unknown,
-        });
+    if let Some(of) = constant_condition(&of.term) {
+        return of;
     }
     if of.one {
-        return Predicate::truth(of.term);
+        let r = Predicate::truth(of.term);
+        proof! {
+            assert forall|w: World, at: Scope, v: Value|
+                #![trigger stays_truth(w, r, at, meaning::as_truth(v))]
+                stays_worth(w, given.term, at, v) implies stays_truth(w, r, at, meaning::as_truth(v)) by {
+                lemma_stays_truth_of(w, r, given.term, at, v);
+            }
+        }
+        return r;
     }
     let yes = Term::constant(Constant::Bool(true));
-    Predicate::test(of.term, Op::Eq(None), vec![yes], Truth::Unknown).elements(Elements::Single)
+    proof_decl! { let ghost truth = yes; }
+    let test = Predicate::test(of.term, Op::Eq(None), vec![yes], Truth::Unknown);
+    proof_decl! { let ghost first = test; }
+    let r = test.elements(Elements::Single);
+    proof! { lemma_stays_test(first, r, given.term, truth); }
+    r
 }

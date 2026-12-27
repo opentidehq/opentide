@@ -480,6 +480,8 @@ pub(super) open spec fn covered(q: Asked, choosing: bool, of: Expr) -> bool {
                 &&& agrees_call(q, e)
                 &&& agrees_any(e)
                 &&& agrees_functions(q, e)
+                &&& agrees_conditions(q, e)
+                &&& agrees_twice(q, choosing, e)
                 &&& choosing ==> agrees_choosing(q, e)
             },
     )
@@ -748,7 +750,7 @@ pub(super) open spec fn truth_of(l: Lower<'_>, r: Predicate, of: Expr, stands: S
     forall|q: Asked, w: World, at: Scope|
         #![trigger stays_truth(w, r, at, said_of(q, of, stands))]
         fits(l, q, w, at) && covered(q, stands.choosing, of) && steady_under(q, stands, of)
-            ==> stays_truth(w, r, at, said_of(q, of, stands))
+            && agrees_condition(q, of) ==> stays_truth(w, r, at, said_of(q, of, stands))
 }
 
 /// Whether an expression is the call of a function with these arguments.
@@ -1068,6 +1070,36 @@ pub(super) open spec fn pattern_is_read(q: Asked, c: Call, of: Value) -> bool {
         Asks::Groups,
         s,
     ) is Some)
+}
+
+// Where the two differ: conditions ------------------------------------------------
+/// What stands as a condition is a boolean, a null or several. The lowering asks
+/// of anything else whether it is `true`, and says false where `meaning` says
+/// unknown: `WHERE NOT b` where the mapping says nothing of `b` and an event has
+/// `"yes"` there.
+pub(super) open spec fn agrees_condition(q: Asked, of: Expr) -> bool {
+    let v = one(meaning::value(q, of));
+    v is Bool || v is Missing || v is List
+}
+
+/// The same of each condition that an `AND`, an `OR` or a `NOT` is made of.
+pub(super) open spec fn agrees_conditions(q: Asked, of: Expr) -> bool {
+    &&& of.says matches Says::All(parts) ==> forall|i: int|
+        0 <= i < parts@.len() ==> agrees_condition(q, #[trigger] parts@[i])
+    &&& of.says matches Says::Any(parts) ==> forall|i: int|
+        0 <= i < parts@.len() ==> agrees_condition(q, #[trigger] parts@[i])
+    &&& of.says matches Says::Not(x) ==> agrees_condition(q, *x)
+}
+
+/// `NOT NOT x`: the lowering negates twice what it gives of `x`, so `NOT x` has
+/// to be the `not` of `x`, also where rows are chosen. It is not where `x`
+/// compares `TO_LOWER` or `TO_UPPER` with a text in the other case:
+/// `WHERE NOT NOT TO_LOWER(s) == "A"` keeps the rows without `s`.
+pub(super) open spec fn agrees_twice(q: Asked, choosing: bool, of: Expr) -> bool {
+    of.says matches Says::Not(x) ==> (x.says matches Says::Not(y) ==> {
+        &&& not(meaning::holds(q, *x)) == meaning::holds(q, *y)
+        &&& choosing ==> meaning::filtered(q, *x) == meaning::holds(q, *x)
+    })
 }
 
 } // verus!
