@@ -23,7 +23,7 @@ source = 'https://www.elastic.co/docs/reference/query-languages/eql/eql-syntax#e
 
 [[answer]]
 to = "lists"
-says = "A condition holds when one of the values meets it, so `!=` when none is equal. What a script computes, it computes from each combination of one value of each field it reads. Two conditions may be met by two values. As a join key each value is a key, and a condition that reads nothing but a key is asked of every step but `until`."
+says = "A condition holds when one of the values meets it, so `!=` when none is equal. What a script computes, it computes from each combination of one value of each field it reads. Two conditions may be met by two values. As a join key each value is a key, and a condition that reads nothing but keys, and has no `or`, is asked of every step but `until` and a missing event: the first key it names is then the other step's own, and any other keeps its name."
 status = "measured"
 source = 'Elasticsearch 9.5.6: for s = [aa, bbbb], `s == "aa" and s == "bbbb"` and `length(s) == 4` hold and `length(s) != 4` does not'
 
@@ -35,7 +35,7 @@ source = 'Elasticsearch 9.5.6: `ts == "2024-03-06"` finds each time of that day,
 
 [[answer]]
 to = "order"
-says = "Events are in the order of their time, then of the request's tiebreaker field, then of their place in the shard. An event without a value of either is before the others, and a sequence reads none without its time. Elasticsearch lets an event with a tiebreaker and one of the same time without it follow each other in neither order; the module puts the one without it first. Computed texts are in the order of their UTF-16 units. Sequences are in the order in which they ended, samples in none."
+says = "Events are in the order of their time, then of the request's tiebreaker field, then of their place in the shard. An event without a value of either is before the others in what `head` and `tail` count, and a sequence reads none without its time. In a sequence an event without the tiebreaker is after those of its time, and it is open whether Elasticsearch finds it there. Elasticsearch may also find one such event and miss another, or read one twice, as two steps, which the module does not say. Computed texts are in the order of their UTF-16 units. Sequences are in the order in which they ended, samples in none."
 status = "measured"
 source = "https://www.elastic.co/docs/explore-analyze/query-filter/languages/eql#eql-search-specify-a-sort-tiebreaker and Elasticsearch 9.5.6"
 
@@ -78,8 +78,8 @@ name = "ties"
 reason = "Events of one time and tiebreaker are in the order of their place in the shard, which the log does not say, and not in any order where both match the first step."
 
 [[open]]
-name = "until"
-reason = "Elasticsearch may drop a sequence whose first event is also the `until` event, and keeps it where no other event waited for that key."
+name = "tiebreaker"
+reason = "Of two events of one time, of which one lacks the tiebreaker's field, Elasticsearch may miss the second: it goes by which events it read before them."
 
 [[open]]
 name = "whole_numbers"
@@ -147,9 +147,9 @@ source = "https://www.elastic.co/docs/reference/query-languages/eql/eql-syntax#e
 [[row]]
 of = "clause"
 names = ["until"]
-code = "`until`, which the last event of a sequence never is. Whether the first one may be is open."
+code = "`until`, which the last event of a sequence never is, and the first may be. The first event of all that the first step finds, whatever its key, does not count as one. A box where a missing event is the first step."
 status = "measured"
-source = "https://www.elastic.co/docs/reference/query-languages/eql/eql-syntax#eql-until-keyword and Elasticsearch 9.5.6: an event that ends the sequence and is also the until event does not stop it; one that begins it stops it where another event waited before it, and not else"
+source = "https://www.elastic.co/docs/reference/query-languages/eql/eql-syntax#eql-until-keyword and Elasticsearch 9.5.6: an event that ends the sequence and is also the until event does not stop it; one that begins it does, but for the first event of the first step of any key, for `until` is looked for after that one (where the first step finds `fetch_size` events or more, 1,000 unless the request says so, the first of each page of them, which the module does not say). After a missing event it forgets each `until` event before the last one of the first step"
 
 [[row]]
 of = "clause"
