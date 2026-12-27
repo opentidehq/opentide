@@ -447,7 +447,7 @@ impl Added<'_> {
                 letters();
                 assert(before[i] == (name@, json(one)));
                 assert(before.take(i + 1) =~= first.push(before[i]));
-                assert(decreases_to!(whole => before[i].1));
+                assert(is_smaller_than_lexicographic((before[i].1,), (whole,)));
                 if still {
                     lemma_note_gone(first, members_of(was), before[i]);
                 }

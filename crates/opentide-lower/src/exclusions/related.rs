@@ -177,13 +177,13 @@ pub proof fn lemma_inside(j: Json, name: Seq<char>)
     requires
         get(j, name) is Some,
     ensures
-        decreases_to!(j => get(j, name)->0),
+        is_smaller_than_lexicographic((get(j, name)->0,), (j,)),
         is_plain(j) ==> is_plain(get(j, name)->0),
 {
     let of = j->Object_0;
     lemma_known_as(of, name);
     let i = choose|i: int| 0 <= i < of.len() && #[trigger] of[i] == (name, member(of, name)->0);
-    assert(decreases_to!(j => of[i].1));
+    assert(is_smaller_than_lexicographic((of[i].1,), (j,)));
     reveal_with_fuel(is_plain, 1);
 }
 
