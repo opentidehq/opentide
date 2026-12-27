@@ -1,21 +1,18 @@
 //! `array:eval()`, `array:sort()` and `array:reduceColumn()`, which make an
 //! array of an array.
 //!
-//! Verus: out of scope (rule 4): it is driven from `rowan` trees
+//! Verus: pending #5245
 
 use opentide_core::ByteSpan;
-use opentide_cql::ast;
-use opentide_parse::ast::AstNode;
+use opentide_cql::reading::{Call, Kind, Stage};
 
 use crate::form::{
     Agg, Aggregate, Frame, Keys, Op, Order, Plan, Predicate, Term, Value, list, text,
 };
 use crate::words::{Dir, DropKeep, Maps, MissingKey, OnEmpty, Place};
 
-use super::args::Call;
 use super::array::{ELEMENTS, flat};
 use super::stats::Folds;
-use super::text::{field_name, span};
 use super::{Columns, DEPTH, Event, Flow, Lowerer};
 
 /// The column that says which element of its array a row holds.
@@ -42,10 +39,10 @@ impl Lowerer<'_> {
         }
         let at = call.at;
         let var = match call.get("var") {
-            Some(var) => var.literal(self.query)?,
+            Some(var) => var.literal()?,
             None => name.to_owned(),
         };
-        let ast::Expr::Subquery(sub) = call.get("function")?.expr.clone()? else {
+        let Kind::Subquery(sub) = &call.get("function")?.expr()?.is else {
             return None;
         };
         let element = self.name("element");
@@ -53,21 +50,20 @@ impl Lowerer<'_> {
         inner.elements.insert(var.clone(), element.clone());
         // Free text would search the element, or the event: it is not said.
         inner.event = Event::Lost;
-        let mut steps: Vec<ast::Step> = sub.pipeline()?.steps().collect();
-        let ast::Step::Assignment(last) = steps.pop()? else {
+        let (last, steps) = sub.as_ref()?.steps.split_last()?;
+        let Stage::Assign(set) = &last.is else {
             return None;
         };
-        let (field, expr) = (last.field()?, last.value()?);
-        if field_name(self.query, field.syntax()) != out {
+        if set.field.literal().unwrap_or_default() != out {
             return None;
         }
         // All in one test, so that many filters do not nest.
         let mut tests = Vec::new();
         for step in steps {
-            let ast::Step::Filter(filter) = step else {
+            let Stage::Filter(filter) = &step.is else {
                 return None;
             };
-            let cond = self.condition(&filter, &inner);
+            let cond = self.condition(filter, &inner);
             if !cond.extracts.is_empty() {
                 return None;
             }
@@ -86,7 +82,7 @@ impl Lowerer<'_> {
             values = self.at(kept, at);
         }
         self.depth += 1;
-        let value = self.value(&expr, &inner).0;
+        let value = self.value(&set.value, &inner).0;
         self.depth -= 1;
         // As any `:=`, one without a value leaves the field as it was, which
         // under the name of the element is the element.
@@ -99,7 +95,7 @@ impl Lowerer<'_> {
         let made = Term::call("list_map", vec![values])
             .with("as", element.as_str())
             .with("do", value);
-        let made = self.at(made, span(last.syntax()));
+        let made = self.at(made, last.at);
         let there = self.name("element");
         let held = self.at(Term::element(&there), at);
         let present = self.at(Predicate::present(held), at);
@@ -184,7 +180,7 @@ impl Lowerer<'_> {
         };
         let written = |parameter: &str, default: &str| match call.get(parameter) {
             None => Some(default.to_owned()),
-            Some(a) => a.literal(self.query),
+            Some(a) => a.literal(),
         };
         let order = match written("order", "asc")?.as_str() {
             "asc" | "ascending" => Dir::Asc,
@@ -242,10 +238,10 @@ impl Lowerer<'_> {
     /// `array:reduceColumn()`: an aggregate of the elements at each place.
     pub(super) fn reduce_column(&mut self, call: &Call, flow: &mut Flow, at: ByteSpan) {
         let (Some(name), Some(var), Some(out), Some(function), true) = (
-            call.literal(self.query, "array")
+            call.literal("array")
                 .and_then(|a| flat(&a).or_else(|| flat(&format!("{a}[]")))),
-            call.literal(self.query, "var"),
-            call.output(self.query)
+            call.literal("var"),
+            call.output()
                 .and_then(|a| flat(&a).or_else(|| flat(&format!("{a}[]")))),
             call.get("function").cloned(),
             call.only(&["array", "var", "function", "as"]),

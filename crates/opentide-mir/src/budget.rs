@@ -8,8 +8,8 @@
 
 use vstd::prelude::*;
 
-use vstd::atomic_ghost::*;
-use vstd::atomic_with_ghost;
+use vstd::cell::invcell::InvCell;
+use vstd::predicate::Predicate;
 
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::Scope as Sees;
@@ -27,10 +27,17 @@ use crate::scope::{Here, Scope};
 pub const DEFAULT_BUDGET: u64 = 20_000_000;
 
 /// The bytes an evaluation may hold at one time, counted by the size of its
-/// values and rows. It is what the nodes are known to keep, not what the
-/// allocator gives out: a node may hold a copy more of what it is making.
+/// values and rows, their blocks included. It is what the nodes are known to
+/// keep, not what the allocator gives out: a node may hold a copy more of what
+/// it is making, and a list that grew may have room to spare.
 #[verus_verify]
 const MOST_HELD: u64 = 1 << 30;
+
+/// The bytes that searches for regular expressions may remember at one time
+/// beside those. They have room of their own, so that what one remembers never
+/// takes away an answer: a search that finds none left goes on without.
+#[verus_verify]
+pub(crate) const MOST_REMEMBERED: u64 = 1 << 28;
 
 /// How many plans, terms and tests may stand inside each other. That many fit in
 /// the stack of a thread that Rust starts, which is 2 MiB. A value
@@ -43,32 +50,31 @@ verus! {
 /// Any number may be left.
 pub(crate) struct Anything;
 
-impl AtomicInvariantPredicate<(), u64, ()> for Anything {
-    open(crate) spec fn atomic_inv(k: (), v: u64, g: ()) -> bool {
+impl Predicate<u64> for Anything {
+    open(crate) spec fn predicate(&self, v: u64) -> bool {
         true
     }
 }
 
-/// The steps that are left, and the bytes that are held. All that is evaluated
-/// for one call shares it.
+/// The steps that are left, and the bytes that are held and remembered. All that
+/// is evaluated for one call shares it, in one thread: every term takes some of
+/// each, so they are plain cells and not atomic numbers, which take longer than
+/// a term.
 pub(crate) struct Budget {
-    left: AtomicU64<(), (), Anything>,
-    held: AtomicU64<(), (), Anything>,
-    stays: AtomicU64<(), (), Anything>,
+    left: InvCell<u64, Anything>,
+    held: InvCell<u64, Anything>,
+    stays: InvCell<u64, Anything>,
+    remembered: InvCell<u64, Anything>,
 }
 
 impl Budget {
-    #[verifier::type_invariant]
-    spec fn wf(self) -> bool {
-        self.left.well_formed() && self.held.well_formed() && self.stays.well_formed()
-    }
-
     /// This many steps.
     pub(crate) fn new(steps: u64) -> Budget {
         Budget {
-            left: AtomicU64::new(Ghost(()), steps, Tracked(())),
-            held: AtomicU64::new(Ghost(()), 0, Tracked(())),
-            stays: AtomicU64::new(Ghost(()), 0, Tracked(())),
+            left: InvCell::new(steps, Ghost(Anything)),
+            held: InvCell::new(0, Ghost(Anything)),
+            stays: InvCell::new(0, Ghost(Anything)),
+            remembered: InvCell::new(0, Ghost(Anything)),
         }
     }
 
@@ -77,23 +83,17 @@ impl Budget {
         ensures
             r matches Err(why) ==> why == Ended::Lacks(Lacks::Budget),
     {
-        proof {
-            use_type_invariant(self);
-        }
-        let left = self.left.load();
+        let left = self.left.get();
         if left < steps {
             return Err(Ended::Lacks(Lacks::Budget));
         }
-        atomic_with_ghost!(&self.left => store(left - steps); ghost _g => {});
+        self.left.set(left - steps);
         Ok(())
     }
 
     /// The bytes that are held.
     pub(crate) fn held(&self) -> u64 {
-        proof {
-            use_type_invariant(self);
-        }
-        self.held.load()
+        self.held.get()
     }
 
     /// Holds this many bytes and no others: what was made since is gone.
@@ -101,13 +101,10 @@ impl Budget {
         ensures
             r matches Err(why) ==> why == Ended::Lacks(Lacks::Budget),
     {
-        proof {
-            use_type_invariant(self);
-        }
-        if bytes > MOST_HELD || self.stays.load() > MOST_HELD - bytes {
+        if bytes > MOST_HELD || self.stays.get() > MOST_HELD - bytes {
             return Err(Ended::Lacks(Lacks::Budget));
         }
-        atomic_with_ghost!(&self.held => store(bytes); ghost _g => {});
+        self.held.set(bytes);
         Ok(())
     }
 
@@ -126,12 +123,26 @@ impl Budget {
         ensures
             r matches Err(why) ==> why == Ended::Lacks(Lacks::Budget),
     {
-        proof {
-            use_type_invariant(self);
-        }
-        let all = self.stays.load().saturating_add(bytes);
-        atomic_with_ghost!(&self.stays => store(all); ghost _g => {});
+        let all = self.stays.get().saturating_add(bytes);
+        self.stays.set(all);
         self.leave(self.held())
+    }
+
+    /// Takes room for this many bytes more of what a search remembers, and says
+    /// whether there was. It takes no steps.
+    pub(crate) fn remember(&self, bytes: u64) -> bool {
+        let all = self.remembered.get().saturating_add(bytes);
+        if all > MOST_REMEMBERED {
+            return false;
+        }
+        self.remembered.set(all);
+        true
+    }
+
+    /// Gives back the room of this many bytes that a search remembered.
+    pub(crate) fn forget(&self, bytes: u64) {
+        let all = self.remembered.get().saturating_sub(bytes);
+        self.remembered.set(all);
     }
 
     /// Takes the steps of making this many rows, which take memory too.

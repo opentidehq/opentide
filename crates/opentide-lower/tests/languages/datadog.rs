@@ -140,7 +140,8 @@ fn oracle() {
 /// A list with ten times the parts takes some ten times as long. The shorter one
 /// is lowered ten times, so that both sides run as long and a busy machine
 /// interrupts them alike: they take about the same, and a quadratic one would
-/// take ten times as long.
+/// take ten times as long. The two take turns, so that a machine that is busy
+/// for a while is busy for both.
 #[test]
 fn a_long_list_is_linear() {
     let clauses = |parts: usize| {
@@ -152,17 +153,12 @@ fn a_long_list_is_linear() {
         let of: Vec<String> = (0..parts).map(|n| n.to_string()).collect();
         format!("@a:(-x OR {})", of.join(" OR "))
     };
-    let takes = |query: String, times: usize| {
-        (0..3)
-            .map(|_| {
-                let start = std::time::Instant::now();
-                for _ in 0..times {
-                    assert_eq!(lower(&query, Surface::Rule).unwrap().gave_up, None);
-                }
-                start.elapsed()
-            })
-            .min()
-            .unwrap()
+    let takes = |query: &str, times: usize| {
+        let start = std::time::Instant::now();
+        for _ in 0..times {
+            assert_eq!(lower(query, Surface::Rule).unwrap().gave_up, None);
+        }
+        start.elapsed()
     };
     let bounds = |parts: usize| {
         let of: Vec<String> = (0..parts).map(|n| format!(">{n}")).collect();
@@ -173,7 +169,10 @@ fn a_long_list_is_linear() {
         (values(300), values(3000)),
         (bounds(100), bounds(1000)),
     ] {
-        let (short, long) = (takes(short, 10), takes(long, 1));
+        let (short, long) = (0..8)
+            .map(|_| (takes(&short, 10), takes(&long, 1)))
+            .reduce(|(short, long), (s, l)| (short.min(s), long.min(l)))
+            .unwrap();
         assert!(long < short * 4, "ten short: {short:?}, one long: {long:?}");
     }
 }
@@ -246,7 +245,9 @@ fn a_box_in_a_group_of_values_names_its_field() {
         &mut of,
     );
     let asked = |field: &str| ("value".to_owned(), vec!["x~".to_owned(), field.to_owned()]);
-    assert_eq!(of, [asked("@a"), asked("@b"), asked("$*")]);
+    // Under `*:` what is searched is asked of too, since it may be in a tag.
+    let tags = ("*:".to_owned(), vec!["zz".to_owned(), "$*".to_owned()]);
+    assert_eq!(of, [asked("@a"), asked("@b"), asked("$*"), tags]);
 
     // A term with two `!` in it, and a group that is deeper than is lowered.
     let deep = "(-(-(-(-(-(-(-(-zz))))))))";
@@ -351,6 +352,34 @@ fn a_bound_that_no_page_describes_is_a_box() {
     ] {
         let mut of = Vec::new();
         boxes(&module(query), &mut of);
+        assert!(of.is_empty(), "{query}: {of:?}");
+    }
+}
+
+/// No page says what `&&` finds beside `**` or `?`, so such a term is a box in
+/// free text, and under `*:` and `message:` where the `&&` is written outside
+/// quotes: a value's signs are read before its quotes are settled.
+#[test]
+fn both_words_beside_a_wildcard_that_crosses_words_is_a_box() {
+    for (query, name) in [
+        ("a**b&&c", "&&"),
+        ("-te?t&&x", "&&"),
+        ("x!a**b&&c", "&&"),
+        ("*:a**b&&c", "value"),
+        ("*:te?t&&x", "value"),
+        ("-message:a**b&&c", "value"),
+    ] {
+        let mut of = Vec::new();
+        boxes(&module(query), &mut of);
+        let names: Vec<&str> = of.iter().map(|(name, _)| name.as_str()).collect();
+        assert_eq!(names, [name], "{query}");
+    }
+    // One `*` stays within a word, and an attribute is compared whole.
+    for query in ["alpha&&bet*", "*:alpha&&bet*", "@a:te?t&&x", "a**b", "a&&b"] {
+        let mut of = Vec::new();
+        boxes(&module(query), &mut of);
+        // `*:` has a box of its own, for the tags.
+        of.retain(|(name, _)| name != "*:");
         assert!(of.is_empty(), "{query}: {of:?}");
     }
 }

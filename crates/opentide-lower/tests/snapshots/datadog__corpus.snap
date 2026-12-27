@@ -1,7 +1,7 @@
 ---
 source: crates/opentide-lower/tests/languages/../common/mod.rs
 ---
-2907 queries: 2491 with neither, 0 with a box, 416 with an open value
+2907 queries: 2490 with neither, 1 with a box, 417 with an open value
    228  open datadog:tag_case
    161  open datadog:facet_type
     13  open datadog:message_search
@@ -11,7 +11,9 @@ source: crates/opentide-lower/tests/languages/../common/mod.rs
      4  open datadog:wildcard_separators
      3  open datadog:tag_key_case
      2  open datadog:quoted_field
+     1  box *: (closed)
      1  open datadog:double_star
+     1  open datadog:full_text_tags
      1  open datadog:glued_quotes
      1  open datadog:missing_word
      1  open datadog:range_of_text
