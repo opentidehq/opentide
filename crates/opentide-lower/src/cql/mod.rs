@@ -34,6 +34,8 @@ pub mod meaning;
 mod names;
 mod reshape;
 mod saved;
+#[cfg(verus_keep_ghost)]
+pub mod seen;
 mod sequences;
 mod stats;
 mod strings;
