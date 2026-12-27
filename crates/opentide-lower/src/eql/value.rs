@@ -56,6 +56,55 @@ pub enum Literal {
     Bool(bool),
 }
 
+impl Literal {
+    /// Whether both are numbers, or both of another kind: Java puts no others in an order.
+    // unproved(pending #5241)
+    pub const fn is_like(&self, other: &Self) -> bool {
+        matches!(
+            (self, other),
+            (Self::Int(_) | Self::Real(..), Self::Int(_) | Self::Real(..))
+                | (Self::Text(_), Self::Text(_))
+                | (Self::Bool(_), Self::Bool(_))
+                | (Self::Null, Self::Null)
+        )
+    }
+
+    /// Whether it is the number 0, with either sign.
+    // unproved(pending #5241)
+    pub fn is_zero(&self) -> bool {
+        match self {
+            Self::Int(n) => *n == 0,
+            Self::Real(x, _) => *x == 0.0,
+            _ => false,
+        }
+    }
+
+    /// Whether it is a number above 0.
+    // unproved(pending #5241)
+    pub fn is_above_zero(&self) -> bool {
+        match self {
+            Self::Int(n) => *n > 0,
+            Self::Real(x, _) => *x > 0.0,
+            _ => false,
+        }
+    }
+
+    /// The number with the other sign, where there is one.
+    // unproved(pending #5241)
+    pub fn negative(&self) -> Option<Self> {
+        match self {
+            Self::Int(n) => n.checked_neg().map(Self::Int),
+            Self::Real(x, text) => {
+                let text = text
+                    .strip_prefix('-')
+                    .map_or_else(|| format!("-{text}"), str::to_owned);
+                Some(Self::Real(-x, text))
+            }
+            _ => None,
+        }
+    }
+}
+
 /// What a literal may stand for.
 #[verus_verify]
 pub enum Reading {
