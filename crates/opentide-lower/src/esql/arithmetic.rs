@@ -15,11 +15,11 @@ use opentide_semantics::value::{Value, one};
 use super::expr::{Lower, Stands, constant, pure, whole};
 #[cfg(verus_keep_ghost)]
 use super::fits::{
-    agrees_chain_types, agrees_interval, agrees_minus, agrees_minus_types, agrees_read, agrees_range, agrees_written_types,
-    calendar, chain_step, cols_of, column_in, const_of, covered, everywhere, filled_row, fits,
-    gives_call, gives_chain, gives_constant, gives_expr, holds_values, int_of, keeps,
-    lemma_leading, negates, negation_row, number_says, refused, representable, rows_hold, shaped,
-    steady, text_of, typed, whole_literal, written_only,
+    agrees_chain_types, agrees_interval, agrees_minus, agrees_minus_types, agrees_range,
+    agrees_read, agrees_written_types, calendar, chain_step, cols_of, column_in, const_of, covered,
+    everywhere, filled_row, fits, gives_call, gives_chain, gives_constant, gives_expr,
+    holds_values, int_of, keeps, lemma_leading, negates, negation_row, number_says, refused,
+    representable, rows_hold, shaped, steady, text_of, typed, whole_literal, written_only,
 };
 #[cfg(verus_keep_ghost)]
 use super::meaning::{self, Asked};

@@ -7,7 +7,9 @@ use opentide_esql::reading::Expr;
 
 use super::expr::{Lower, Stands};
 #[cfg(verus_keep_ghost)]
-use super::fits::{agrees_case_types, calls, cols_of, gives_box, gives_call, gives_expr, keeps, typed};
+use super::fits::{
+    agrees_case_types, calls, cols_of, gives_box, gives_call, gives_expr, keeps, typed,
+};
 use super::value::{Ty, Val};
 use crate::form::Term;
 use vstd::prelude::*;

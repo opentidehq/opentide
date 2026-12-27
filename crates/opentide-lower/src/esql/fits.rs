@@ -273,8 +273,7 @@ pub(super) open spec fn agrees_read(of: Expr) -> bool {
     &&& of.says matches Says::Minus(x) ==> !written_only(*x)
     &&& of.says matches Says::Cast(x, _) ==> !written_only(*x)
     &&& of.says matches Says::Chain(first, rest) ==> rest@.len() > 0 && !written_only(*first)
-        && forall|i: int|
-        0 <= i < rest@.len() ==> !written_only((#[trigger] rest@[i]).1)
+        && forall|i: int| 0 <= i < rest@.len() ==> !written_only((#[trigger] rest@[i]).1)
 }
 
 /// Whether a name after `::` is one of the conversions' types.

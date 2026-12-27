@@ -21,16 +21,16 @@ use vstd::prelude::*;
 use super::arithmetic::negated_number;
 #[cfg(verus_keep_ghost)]
 use super::expr_proof::{
-    lemma_beside_aggregates, lemma_chain_end, lemma_chain_start, lemma_condition_value,
-    chain_so_far, lemma_chain_next, lemma_opaque, lemma_placed, lemma_same_chain,
-    lemma_same_state, lemma_span, lemma_unread, lemma_untyped,
+    chain_so_far, lemma_beside_aggregates, lemma_chain_end, lemma_chain_next, lemma_chain_start,
+    lemma_condition_value, lemma_opaque, lemma_placed, lemma_same_chain, lemma_same_state,
+    lemma_span, lemma_unread, lemma_untyped,
 };
 #[cfg(verus_keep_ghost)]
 use super::fits::{
-    agrees_cast, cast_named, negates, refused, chain_step, everywhere, gives_chain, typed,
-    calendar, casts, cols_of, column_of, fits, gives_column, gives_constant, gives_each,
-    gives_expr, gives_opaque, gives_some, keeps, known_of, lemma_absent, lemma_first,
-    lemma_leading, named_type, representable, said_single, spans,
+    agrees_cast, calendar, cast_named, casts, chain_step, cols_of, column_of, everywhere, fits,
+    gives_chain, gives_column, gives_constant, gives_each, gives_expr, gives_opaque, gives_some,
+    keeps, known_of, lemma_absent, lemma_first, lemma_leading, named_type, negates, refused,
+    representable, said_single, spans, typed,
 };
 #[cfg(verus_keep_ghost)]
 use super::meaning::{self, Asked};
@@ -676,6 +676,10 @@ impl Lower<'_> {
     }
 
     /// A chain of one level's operators, from the left.
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        expect(unused_variables, reason = "the contract is of the whole chain")
+    )]
     #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
     #[verus_spec(r =>
         requires
@@ -684,13 +688,7 @@ impl Lower<'_> {
             keeps(*old(self), *final(self)),
             gives_expr(*old(self), r, *expr, stands),
     )]
-    fn chained(
-        &mut self,
-        expr: &Expr,
-        first: &Expr,
-        rest: &[(Sign, Expr)],
-        stands: Stands,
-    ) -> Val {
+    fn chained(&mut self, expr: &Expr, first: &Expr, rest: &[(Sign, Expr)], stands: Stands) -> Val {
         let mut left = self.value(first, stands);
         proof! {
             lemma_chain_start(*old(self), left, *expr, stands);
@@ -1041,7 +1039,7 @@ fn type_of_items(items: &[Json], ty: Ty) -> Ty {
 mod tests {
     use super::alone;
     use opentide_core::ByteSpan;
-    use opentide_esql::reading::{Expr, Says, Sign};
+    use opentide_esql::reading::{Expr, Says};
 
     #[test]
     fn one_expression_is_a_list_of_it() {

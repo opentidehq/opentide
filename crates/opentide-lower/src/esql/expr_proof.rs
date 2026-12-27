@@ -8,23 +8,24 @@ use opentide_esql::reading::{Expr, Says, Sign};
 use opentide_semantics::env::Scope;
 use opentide_semantics::meaning::{World, pred, term};
 use opentide_semantics::module as means;
-use opentide_semantics::truth::Truth;
 use opentide_semantics::spelled::lemma_bool;
+use opentide_semantics::truth::Truth;
 use opentide_semantics::value::Value;
 use vstd::prelude::*;
 
 use super::expr::{Lower, Stands};
 use super::fits::{
     agrees_chain, agrees_chain_types, agrees_interval, agrees_number, agrees_range, agrees_read,
-    calendar, chain_step, gives_constant, gives_opaque, refused, representable, cols_of, column_in, const_of, covered, everywhere, fits, gives_chain, gives_expr,
-    keeps, worth_of, said_of, shaped, steady, steady_under, truth_of, typed, whole_literal, written_only,
+    calendar, chain_step, cols_of, column_in, const_of, covered, everywhere, fits, gives_chain,
+    gives_constant, gives_expr, gives_opaque, keeps, refused, representable, said_of, shaped,
+    steady, steady_under, truth_of, typed, whole_literal, worth_of, written_only,
 };
 use super::meaning::{self, Asked};
 use super::value::{Ty, Val};
 use crate::form::{Constant, Duration, Predicate, Term, Value as _};
 use crate::made::{dressed, lemma_dressed_term, plainly, says_term};
-use crate::told::filled::{elsewhere, stays_truth, stays_worth};
 use crate::told::exact::{comes_to, may_be, only};
+use crate::told::filled::{elsewhere, stays_truth, stays_worth};
 use crate::told::{alike, gives, worth};
 
 verus! {
@@ -51,11 +52,14 @@ pub(super) proof fn lemma_same_state(
         assert forall|q: Asked, w: World, at: Scope|
             #![trigger stays_worth(w, r.term, at, meaning::value(q, of))]
             #![trigger fits(before, q, w, at), meaning::value(q, of)]
-            fits(before, q, w, at) && covered(q, stands.choosing, of) && steady(q, stands, of)
-                implies {
-                &&& stays_worth(w, r.term, at, meaning::value(q, of))
-                &&& r.one ==> !(meaning::value(q, of) is List)
-            } by {
+            fits(before, q, w, at) && covered(q, stands.choosing, of) && steady(
+                q,
+                stands,
+                of,
+            ) implies {
+            &&& stays_worth(w, r.term, at, meaning::value(q, of))
+            &&& r.one ==> !(meaning::value(q, of) is List)
+        } by {
             assert(fits(after, q, w, at));
             assert(worth_of(after, r, of, stands));
             assert(stays_worth(w, r.term, at, meaning::value(q, of)));
@@ -106,9 +110,9 @@ pub(super) proof fn lemma_placed(l: Lower<'_>, before: Val, after: Val, of: Expr
             #![trigger stays_worth(w, after.term, at, meaning::value(q, of))]
             #![trigger fits(l, q, w, at), meaning::value(q, of)]
             fits(l, q, w, at) && covered(q, stands.choosing, of) && steady(q, stands, of) implies {
-                &&& stays_worth(w, after.term, at, meaning::value(q, of))
-                &&& after.one ==> !(meaning::value(q, of) is List)
-            } by {
+            &&& stays_worth(w, after.term, at, meaning::value(q, of))
+            &&& after.one ==> !(meaning::value(q, of) is List)
+        } by {
             assert(stays_worth(w, before.term, at, meaning::value(q, of)));
             lemma_placed_worth(w, before.term, after.term, at, meaning::value(q, of));
         }
@@ -137,13 +141,7 @@ proof fn lemma_placed_worth(w: World, before: Term, after: Term, at: Scope, v: V
 }
 
 /// A predicate as a value is its truth.
-pub(super) proof fn lemma_as_value(
-    w: World,
-    p: Predicate,
-    r: Term,
-    at: Scope,
-    truth: Truth,
-)
+pub(super) proof fn lemma_as_value(w: World, p: Predicate, r: Term, at: Scope, truth: Truth)
     requires
         stays_truth(w, p, at, truth),
         forall|x: means::Term| #[trigger]
@@ -171,8 +169,11 @@ pub(super) proof fn lemma_as_value(
             assert(comes_to(w, *q, here, only(truth)));
             reveal(comes_to);
             reveal(gives);
-            assert forall|there: Scope| #[trigger] alike(there, here) implies (term(w, x, there)
-                matches Ok(u) && u == meaning::as_value(truth)) by {
+            assert forall|there: Scope| #[trigger] alike(there, here) implies (term(
+                w,
+                x,
+                there,
+            ) matches Ok(u) && u == meaning::as_value(truth)) by {
                 assert(only(truth)(pred(w, *q, there)));
                 lemma_bool(w, q, there);
             }
@@ -216,9 +217,9 @@ pub(super) proof fn lemma_chain_start(l: Lower<'_>, r: Val, of: Expr, stands: St
         #![trigger stays_worth(w, r.term, at, meaning::chain_value(q, of, 0))]
         #![trigger fits(l, q, w, at), meaning::chain_value(q, of, 0)]
         fits(l, q, w, at) && covered(q, stands.choosing, of) && steady(q, stands, of) implies {
-            &&& stays_worth(w, r.term, at, meaning::chain_value(q, of, 0))
-            &&& r.one ==> !(meaning::chain_value(q, of, 0) is List)
-        } by {
+        &&& stays_worth(w, r.term, at, meaning::chain_value(q, of, 0))
+        &&& r.one ==> !(meaning::chain_value(q, of, 0) is List)
+    } by {
         assert(typed(q.cols, of));
         assert(typed(cols, of));
         assert(covered(q, stands.choosing, first));
@@ -257,9 +258,9 @@ pub(super) proof fn lemma_chain_end(l: Lower<'_>, r: Val, of: Expr, stands: Stan
         #![trigger stays_worth(w, r.term, at, meaning::value(q, of))]
         #![trigger fits(l, q, w, at), meaning::value(q, of)]
         fits(l, q, w, at) && covered(q, stands.choosing, of) && steady(q, stands, of) implies {
-            &&& stays_worth(w, r.term, at, meaning::value(q, of))
-            &&& r.one ==> !(meaning::value(q, of) is List)
-        } by {
+        &&& stays_worth(w, r.term, at, meaning::value(q, of))
+        &&& r.one ==> !(meaning::value(q, of) is List)
+    } by {
         assert(typed(q.cols, of));
         assert(meaning::value(q, of) == meaning::chain_value(q, of, n));
         assert(stays_worth(w, r.term, at, meaning::chain_value(q, of, n)));
@@ -354,9 +355,9 @@ pub(super) proof fn lemma_condition_value(
         #![trigger stays_worth(w, r.term, at, meaning::value(q, of))]
         #![trigger fits(l, q, w, at), meaning::value(q, of)]
         fits(l, q, w, at) && covered(q, stands.choosing, of) && steady(q, stands, of) implies {
-            &&& stays_worth(w, r.term, at, meaning::value(q, of))
-            &&& r.one ==> !(meaning::value(q, of) is List)
-        } by {
+        &&& stays_worth(w, r.term, at, meaning::value(q, of))
+        &&& r.one ==> !(meaning::value(q, of) is List)
+    } by {
         lemma_condition_question(l, p, r, of, stands, q, w, at);
     }
 }
@@ -478,7 +479,7 @@ pub(super) proof fn lemma_chain_next(
 pub(super) proof fn lemma_opaque(l: Lower<'_>, r: Val, of: Expr, stands: Stands)
     requires
         gives_opaque(l, r, of),
-        of.says matches Says::Name(None) || of.says is Parameter || of.says is Deep
+        (of.says matches Says::Name(None)) || of.says is Parameter || of.says is Deep
             || written_only(of) || !typed(cols_of(l.env), of) || l.aggs is Some,
     ensures
         gives_expr(l, r, of, stands),
@@ -498,9 +499,9 @@ pub(super) proof fn lemma_opaque(l: Lower<'_>, r: Val, of: Expr, stands: Stands)
             #![trigger stays_worth(w, r.term, at, meaning::value(q, of))]
             #![trigger fits(l, q, w, at), meaning::value(q, of)]
             fits(l, q, w, at) && covered(q, stands.choosing, of) && steady(q, stands, of) implies {
-                &&& stays_worth(w, r.term, at, meaning::value(q, of))
-                &&& r.one ==> !(meaning::value(q, of) is List)
-            } by {
+            &&& stays_worth(w, r.term, at, meaning::value(q, of))
+            &&& r.one ==> !(meaning::value(q, of) is List)
+        } by {
             assert(typed(q.cols, of));
             assert(meaning::value(q, of) == meaning::opaque(q, of));
         }
@@ -510,10 +511,9 @@ pub(super) proof fn lemma_opaque(l: Lower<'_>, r: Val, of: Expr, stands: Stands)
 /// What a lowering leaves to the engine is no expression that is compared.
 pub(super) proof fn lemma_untyped(cols: meaning::Columns, of: Expr)
     requires
-        of.says matches Says::Number(s) && refused(s@) || of.says is Interval && (
-        meaning::span_of(of) is None || calendar(meaning::span_of(of)) || !representable(
-            meaning::span_of(of),
-        )),
+        of.says matches Says::Number(s) && refused(s@) || of.says is Interval && (meaning::span_of(
+            of,
+        ) is None || calendar(meaning::span_of(of)) || !representable(meaning::span_of(of))),
     ensures
         !typed(cols, of),
 {
@@ -559,9 +559,9 @@ pub(super) proof fn lemma_span(l: Lower<'_>, r: Val, of: i64, expr: Expr, stands
         #![trigger stays_worth(w, r.term, at, meaning::value(q, expr))]
         #![trigger fits(l, q, w, at), meaning::value(q, expr)]
         fits(l, q, w, at) && covered(q, stands.choosing, expr) && steady(q, stands, expr) implies {
-            &&& stays_worth(w, r.term, at, meaning::value(q, expr))
-            &&& r.one ==> !(meaning::value(q, expr) is List)
-        } by {
+        &&& stays_worth(w, r.term, at, meaning::value(q, expr))
+        &&& r.one ==> !(meaning::value(q, expr) is List)
+    } by {
         assert(meaning::value(q, expr) == meaning::interval_value(expr));
     }
 }
