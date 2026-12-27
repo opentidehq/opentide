@@ -999,27 +999,29 @@ fn may_go(part: &Expr, hold: bool) -> bool {
                     parts.iter().all(|part| may_go(part, hold))
                 }
             }
-            _ => !(hold && fails_unread(part)),
+            _ => may_hold_unread(part, hold),
         },
     }
 }
 
-/// Whether a condition cannot be true where a field it compares has no mapping.
+/// Whether a condition, or where it is not to `hold` its negation, may be true for every
+/// event where the field it compares has no mapping: of a field and a literal only `!=` is.
 // unproved(pending #5241)
-fn fails_unread(node: &Expr) -> bool {
+fn may_hold_unread(node: &Expr, hold: bool) -> bool {
     let field = |e: &Expr| matches!(e.says, Says::Field { .. });
     let literal = |e: &Expr| literal_of(e).is_some_and(|l| l != Literal::Null);
     match &node.says {
-        Says::Compare(left, sign, right) => {
-            *sign != Sign::Ne && (field(left) && literal(right) || literal(left) && field(right))
+        Says::Compare(left, sign, right)
+            if field(left) && literal(right) || literal(left) && field(right) =>
+        {
+            match sign {
+                Sign::Ne => hold,
+                Sign::Eq => !hold,
+                _ => false,
+            }
         }
-        Says::Among {
-            of,
-            negated,
-            values,
-            ..
-        } => !negated && field(of) && values.iter().all(literal),
-        _ => false,
+        Says::Among { of, values, .. } if field(of) && values.iter().all(literal) => false,
+        _ => true,
     }
 }
 
