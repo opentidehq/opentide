@@ -2,3 +2,4 @@
 - **An explained KQL query no longer calls an empty list empty or null** ([#5492](https://github.com/opentidehq/opentide/issues/5492)). `isempty(dynamic([]))` and `isnull(dynamic([]))` were true, where Kusto gives false.
 - **An explained KQL query reads a `let` of a named value** ([#5492](https://github.com/opentidehq/opentide/issues/5492)). `let v2 = v;`, where `v` is a value, was taken for a table and nothing after it was explained.
 - **An explained KQL query converts the values of a list as Kusto does** ([#5492](https://github.com/opentidehq/opentide/issues/5492)). `in`, `in~`, `has_any` and `has_all` compared a text with the numbers of a list, or a number, `bool`, time or duration with its texts, and missed matches.
+- **Explaining a KQL `extract_json` with a very long path no longer crashes** ([#5492](https://github.com/opentidehq/opentide/issues/5492)). A path of thousands of steps ran out of stack; the call now stays as written.

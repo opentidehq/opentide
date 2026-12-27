@@ -241,6 +241,11 @@ fn may_skip_the_group(pattern: &str) -> bool {
 /// `extract_json(path, of)`.
 pub(super) fn extract_json(profile: &Profile, path: &Term, of: Term) -> Option<Term> {
     let steps = steps(text_of(path)?)?;
+    // Each step is one call inside the next: a longer path is deeper than a module
+    // may be, and building it runs out of stack. The row's box then keeps the text.
+    if steps.len() > super::DEEPEST {
+        return None;
+    }
     let mut of = Term::call("parse_json", vec![of]);
     for step in steps {
         of = if matches!(step, Constant::Text(_)) {

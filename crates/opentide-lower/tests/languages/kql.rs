@@ -109,6 +109,8 @@ fn a_hostile_query_gives_a_module_or_a_reason() {
         format!("{}T{}", "(".repeat(100), " | where a == 1)".repeat(100)),
         "let f = (x: long) { f(x) }; T | extend y = f(a)".to_owned(),
         format!("T | where a > {}d", "9".repeat(38)),
+        format!("print x = extract_json('${}', '1')", ".a".repeat(10_000)),
+        format!("print x = extract_json('${}', '1')", "[0]".repeat(20_000)),
     ];
     for query in queries {
         let start: String = query.chars().take(60).collect();
