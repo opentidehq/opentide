@@ -1,8 +1,8 @@
 //! Events that `condition` lets be absent, and how they are joined.
 //!
 //! An absent event has no values, so a condition on it says nothing. What is
-//! joined with the events that have to be there is thus tested against each
-//! other event that is there, and against no absent one.
+//! joined with the events that have to be there is thus tested against what it
+//! shares with the others that are there, and against no absent one.
 //!
 //! Where two that may be absent share nothing but what an event that has to be
 //! there has too, the joins may come in any order. Two that are also tested
@@ -130,8 +130,9 @@ impl Lowering<'_, '_> {
         }
         let groups = self.together(events, order);
         let mut several = groups.iter().filter(|group| group.len() > 1);
-        // The page has a rule with an absent event for invalid where that is
-        // associated with no event that has to be there.
+        // Where the other is absent, no page says which events this one is. For an
+        // entity or a variable the condition page asks for an event that has to
+        // be there.
         if several
             .clone()
             .flatten()
