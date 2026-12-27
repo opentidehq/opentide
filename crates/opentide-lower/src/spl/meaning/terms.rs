@@ -61,6 +61,123 @@ pub(in crate::spl) open spec fn macro_says(on: On, of: plain::Called) -> bool {
     )
 }
 
+// ---- What tells one box from another
+/// A macro's call as a box is given it.
+pub(in crate::spl) open spec fn call_shown(of: plain::Called) -> Value {
+    Value::List(
+        seq![
+            Value::Str(of.name@),
+            match of.given {
+                Some(given) => Value::Str(given@),
+                None => Value::Missing,
+            },
+        ],
+    )
+}
+
+/// Where a part is written, for one whose text the tree does not have.
+pub(in crate::spl) open spec fn place(at: plain::At) -> Value {
+    Value::List(seq![Value::Int(at.span.start as int), Value::Int(at.span.end as int)])
+}
+
+/// One value of the list of `IN` as a box is given it.
+pub(in crate::spl) open spec fn given_shown(value: plain::Given, at: plain::At) -> Value {
+    match value {
+        plain::Given::Written(w) => Value::Str(w@),
+        plain::Given::Macro(called) => call_shown(called),
+        plain::Given::Unread(written) => Value::Str(written@),
+        plain::Given::List => place(at),
+    }
+}
+
+/// A whole `IN` as a box is given it: its field and its values, or its place where a
+/// macro stands for the list.
+pub(in crate::spl) open spec fn among_shown(of: plain::Among, at: plain::At) -> Value {
+    Value::List(
+        seq![
+            match of.field {
+                Some(name) => Value::Str(name@),
+                None => Value::Missing,
+            },
+            match of.values {
+                Some(values) => Value::List(
+                    Seq::new(values@.len(), |i: int| given_shown(values@[i].0, values@[i].1)),
+                ),
+                None => place(at),
+            },
+        ],
+    )
+}
+
+/// What a condition says, as a box of a whole search is given it.
+pub(in crate::spl) open spec fn condition_shown(of: plain::Asked) -> Value
+    decreases of,
+{
+    match of.asks {
+        plain::Asks::All(parts) => Value::List(
+            seq![
+                Value::Str("AND"@),
+                Value::List(
+                    Seq::new(
+                        parts@.len(),
+                        |i: int|
+                            if 0 <= i < parts@.len() {
+                                condition_shown(parts@[i])
+                            } else {
+                                Value::Missing
+                            },
+                    ),
+                ),
+            ],
+        ),
+        plain::Asks::Any(parts) => Value::List(
+            seq![
+                Value::Str("OR"@),
+                Value::List(
+                    Seq::new(
+                        parts@.len(),
+                        |i: int|
+                            if 0 <= i < parts@.len() {
+                                condition_shown(parts@[i])
+                            } else {
+                                Value::Missing
+                            },
+                    ),
+                ),
+            ],
+        ),
+        plain::Asks::Not(part) => Value::List(seq![Value::Str("NOT"@), condition_shown(*part)]),
+        plain::Asks::Compare(c) => Value::Str(c.text@),
+        plain::Asks::Among(a) => among_shown(a, of.at),
+        plain::Asks::Word(written) => Value::Str(written@),
+        plain::Asks::Directive(d) => Value::Str(d.text@),
+        plain::Asks::Macro(called) => call_shown(called),
+        plain::Asks::Rows(_, written) => Value::Str(written@),
+        plain::Asks::Unread(written) => Value::Str(written@),
+    }
+}
+
+/// A search as a box of it is given it: the words of its window, and its condition.
+pub(in crate::spl) open spec fn search_shown(of: plain::Search) -> Value {
+    Value::List(
+        seq![
+            Value::List(
+                Seq::new(
+                    of.times@.len(),
+                    |i: int|
+                        Value::List(
+                            seq![Value::Str(of.times@[i].word@), Value::Str(of.times@[i].value@)],
+                        ),
+                ),
+            ),
+            match of.terms {
+                Some(terms) => condition_shown(terms),
+                None => Value::Missing,
+            },
+        ],
+    )
+}
+
 // ---- What a text of the search says
 /// A text as Splunk reads it: without the quotes around its parts, `\\` and `\"` as
 /// one character, and "a backslash before anything but `\` and `"` is dropped, in a
@@ -120,6 +237,7 @@ pub open spec fn is_network(t: Text) -> bool {
 
 /// Whether one value of a field is the value of the search, which is no `*` alone.
 pub open spec fn one_is(x: Value, t: Text, in_quotes: bool) -> bool {
+    // not measured: `u=""`.
     if is_network(t) {
         // Page of `search`, "CIDR matching": `ip="10.10.10.0/24"`, also in quotes.
         in_network(as_splunk_has(x), Value::Str(t)) is True
@@ -133,6 +251,41 @@ pub open spec fn one_is(x: Value, t: Text, in_quotes: bool) -> bool {
     }
 }
 
+// ---- A `*` inside a text
+/// Whether a pattern has more than `*`s.
+pub open spec fn more_than_stars(t: Text) -> bool {
+    exists|i: int| 0 <= i < t.len() && #[trigger] t[i] != '*'
+}
+
+/// Whether a whole text fits a pattern where no `*` inside the pattern runs over a
+/// breaker. A `*` at its start or end runs over anything. `after` says that a character
+/// other than `*` is behind.
+pub open spec fn lined_up(s: Text, t: Text, after: bool) -> bool
+    decreases s.len() + t.len(),
+{
+    if t.len() == 0 {
+        s.len() == 0
+    } else if t[0] == '*' {
+        lined_up(s, t.skip(1), after) || (s.len() > 0 && !(after && more_than_stars(t) && (
+        major_mark(s[0]) || minor_mark(s[0]))) && lined_up(s.skip(1), t, after))
+    } else {
+        s.len() > 0 && s[0] == t[0] && lined_up(s.skip(1), t.skip(1), true)
+    }
+}
+
+/// Whether a value fits the value of the search only where a `*` inside it runs over
+/// punctuation. The page "Wildcards" says that such a search "might cause inconsistent
+/// results. This is especially true if the string contains punctuation", and that
+/// `productID=S*G01` finds no `SC-MG-G01`, since no segment of it starts with S and
+/// ends with G01. What it finds hangs on how the event was indexed, so it is Splunk's
+/// to say.
+pub open spec fn across(x: Value, t: Text, in_quotes: bool) -> bool {
+    &&& t.contains('*')
+    &&& one_is(x, t, in_quotes)
+    // not measured: `S*G01` on `SC-MG-G01`.
+    &&& text_of(x) matches Some(s) && !lined_up(fold(Case::Ascii, s), fold(Case::Ascii, t), false)
+}
+
 /// `field=value`. `field=*` is true of any value, also an empty text: "`""` is a
 /// value: `u=*` keeps it" (profile, "missing").
 pub open spec fn equals(on: On, name: Text, t: Text, in_quotes: bool) -> bool {
@@ -140,7 +293,19 @@ pub open spec fn equals(on: On, name: Text, t: Text, in_quotes: bool) -> bool {
     if t == seq!['*'] {
         there(v)
     } else {
-        some_value(v, |x: Value| one_is(x, t, in_quotes))
+        some_value(
+            v,
+            |x: Value|
+                if across(x, t, in_quotes) {
+                    says_so(
+                        on.env,
+                        "search"@,
+                        seq![whole_row(on), Value::Str(name), Value::Str(t), x],
+                    )
+                } else {
+                    one_is(x, t, in_quotes)
+                },
+        )
     }
 }
 
@@ -168,6 +333,7 @@ pub(in crate::spl) open spec fn ordered(
     in_quotes: bool,
 ) -> Truth {
     let v = field(on, name);
+    // not measured: `n<"5"`, `u<5` on an empty value, and the letter case of an order.
     if !there(v) {
         Truth::Unknown
     } else if listed(one(v)).len() != 1 {
@@ -260,7 +426,7 @@ pub(in crate::spl) open spec fn comparison(on: On, of: plain::Compare) -> Truth 
         } else {
             match value {
                 plain::Given::Written(w) => compared(on, name@, sign, w@),
-                plain::Given::Macro(called) => said(macro_says(on, called)),
+                // A macro as a value is asked with its field, by the whole comparison.
                 _ => said(splunk_says(on, "search"@, of.text@)),
             }
         },
@@ -268,23 +434,31 @@ pub(in crate::spl) open spec fn comparison(on: On, of: plain::Compare) -> Truth 
     }
 }
 
-/// One value of the list of `IN`.
-pub(in crate::spl) open spec fn listed_is(on: On, name: Text, value: plain::Given) -> bool {
+/// One value of the list of `IN`. What is not written is asked with its field.
+pub(in crate::spl) open spec fn listed_is(
+    on: On,
+    name: Text,
+    value: plain::Given,
+    at: plain::At,
+) -> bool {
     match value {
         plain::Given::Written(w) => equals(on, name, spoken(w@), quoted(w@)),
-        plain::Given::Macro(called) => macro_says(on, called),
-        plain::Given::Unread(written) => splunk_says(on, "search"@, written@),
-        plain::Given::List => splunk_says(on, "IN"@, on.read),
+        _ => says_so(
+            on.env,
+            "IN value"@,
+            seq![whole_row(on), Value::Str(name), given_shown(value, at)],
+        ),
     }
 }
 
 /// `field IN (a, b)` is `field=a OR field=b` (page of `search`, "Filter using the IN
 /// operator", with wildcards). A list that a macro stands for is Splunk's to say.
-pub(in crate::spl) open spec fn among(on: On, of: plain::Among) -> bool {
+/// `at` is where the term is.
+pub(in crate::spl) open spec fn among(on: On, of: plain::Among, at: plain::At) -> bool {
     match (of.field, of.values) {
         (Some(name), Some(values)) if !no_field(name@) && !window_word(name@) => exists|i: int|
-            0 <= i < values@.len() && listed_is(on, name@, (#[trigger] values@[i]).0),
-        _ => splunk_says(on, "IN"@, on.read),
+            0 <= i < values@.len() && listed_is(on, name@, (#[trigger] values@[i]).0, values@[i].1),
+        _ => says_so(on.env, "IN"@, seq![whole_row(on), among_shown(of, at)]),
     }
 }
 
@@ -372,7 +546,7 @@ pub open spec fn breaks_at(s: Text, at: int) -> bool {
 
 /// Where a word or a phrase may be found from: "where no word crosses its ends"
 /// (profile, "words"), and "a word may begin just after" a breaker of several
-/// characters (#5529). A term (`TERM`) begins after a major breaker.
+/// characters (#5529). With `term`, only after a major breaker.
 pub open spec fn may_begin(s: Text, at: int, term: bool) -> bool {
     &&& !within(s, at)
     &&& {
@@ -401,8 +575,8 @@ pub open spec fn may_end(s: Text, at: int, term: bool) -> bool {
 }
 
 /// Whether a pattern stands in a text from a place on, to where a word may end. A `*`
-/// is any run of characters of no major breaker, for a word of the index has none. A
-/// term has none at all.
+/// is any run of characters of no major breaker, for a word of the index has none.
+/// With `term`, the pattern has no major breaker and ends before one.
 pub open spec fn stands_from(s: Text, at: int, pattern: Text, term: bool) -> bool
     decreases pattern.len(), s.len() - at,
 {
@@ -423,10 +597,55 @@ pub open spec fn stands_from(s: Text, at: int, pattern: Text, term: bool) -> boo
     }
 }
 
-/// Whether a text has a word, a phrase or a term.
-pub open spec fn found(s: Text, pattern: Text, term: bool) -> bool {
+/// Whether a pattern stands from a place on with the pieces between its breakers kept
+/// whole: a `*` does not run over a minor breaker. With `piece`, the pattern is one
+/// such piece: no breaker is in it, and no `*` of it runs over one. Without, a `*` at
+/// the start or the end runs as in [`stands_from`].
+pub open spec fn held_from(s: Text, at: int, pattern: Text, after: bool, piece: bool) -> bool
+    decreases pattern.len(), s.len() - at,
+{
+    if at < 0 || at > s.len() {
+        false
+    } else if pattern.len() == 0 {
+        may_end(s, at, false)
+    } else if pattern[0] == '*' {
+        let held = piece || (after && more_than_stars(pattern));
+        held_from(s, at, pattern.skip(1), after, piece) || (at < s.len() && !is_major(s, at) && !(
+        held && minor_mark(s[at])) && held_from(s, at + 1, pattern, after, piece))
+    } else {
+        at < s.len() && s[at] == pattern[0] && !(piece && (is_major(s, at) || minor_mark(s[at])))
+            && held_from(s, at + 1, pattern.skip(1), true, piece)
+    }
+}
+
+/// Whether a text has a pattern so, from where a word may begin.
+pub open spec fn held_in(s: Text, pattern: Text, piece: bool) -> bool {
     exists|at: int|
-        0 <= at <= s.len() && may_begin(s, at, term) && #[trigger] stands_from(s, at, pattern, term)
+        0 <= at <= s.len() && may_begin(s, at, false) && #[trigger] held_from(
+            s,
+            at,
+            pattern,
+            false,
+            piece,
+        )
+}
+
+/// Whether a text has a word, a phrase or a term. A term with a minor breaker is
+/// bounded by major breakers alone: that is what was measured. One without "only
+/// works for terms that are bounded by major or minor breakers" (page "Use CASE() and
+/// TERM() to match phrases"), so it is also one of the pieces of a word.
+pub open spec fn found(s: Text, pattern: Text, term: bool) -> bool {
+    ||| exists|at: int|
+        0 <= at <= s.len() && may_begin(s, at, term) && #[trigger] stands_from(
+            s,
+            at,
+            pattern,
+            term,
+        )
+    // not measured: a term without a minor breaker inside a longer word. The page of
+    // `search` says that "TERM does not work for terms that are not bounded by major
+    // breakers", where it speaks of terms with minor ones.
+    ||| term && !has_minor(pattern) && held_in(s, pattern, true)
 }
 
 /// Whether the event's text has it. "When searching for strings and quoted strings
@@ -438,16 +657,27 @@ pub open spec fn in_event(on: On, pattern: Text, case: Case, term: bool) -> bool
     )
 }
 
+/// A word or a phrase, or what `CASE` holds. Where it is found only with a `*` inside
+/// it running over a minor breaker, it is Splunk's to say, as for a value: the page
+/// speaks of "the middle of a word or string" (see [`across`]).
+pub open spec fn worded(on: On, pattern: Text, case: Case, written: Text) -> bool {
+    let plainly = in_event(on, pattern, case, false);
+    let held = some_value(
+        field(on, "_raw"@),
+        |x: Value| text_of(x) matches Some(s) && held_in(fold(case, s), fold(case, pattern), false),
+    );
+    if plainly && !held {
+        splunk_says(on, "search"@, written)
+    } else {
+        plainly
+    }
+}
+
 /// A word or a phrase, in any case. `""` asks nothing: "every event has" it (profile,
 /// "words"). `*` alone asks nothing either.
 pub open spec fn word(on: On, written: Text) -> bool {
     let w = spoken(written);
-    (forall|i: int| 0 <= i < w.len() ==> #[trigger] w[i] == '*') || in_event(
-        on,
-        w,
-        Case::Ascii,
-        false,
-    )
+    !more_than_stars(w) || worded(on, w, Case::Ascii, written)
 }
 
 /// Whether a text has a minor breaker.
@@ -455,11 +685,11 @@ pub open spec fn has_minor(t: Text) -> bool {
     exists|i: int| 0 <= i < t.len() && minor_mark(#[trigger] t[i])
 }
 
-/// `TERM(x)` and `CASE(x)`. "`TERM(x)` goes by the major ones alone" and "`TERM()`
-/// and `CASE()` ask nothing" (profile, "words"); "`CASE(x)` is exact" (profile,
-/// "letter case"). In a `search` further down a `TERM` with a minor breaker "is a
-/// phrase", and Splunk may move it into the first search, "so there it is best a box"
-/// (#5529): where the two readings differ there, Splunk says.
+/// `TERM(x)` and `CASE(x)`. What bounds a term is said at [`found`]. "`TERM()` and
+/// `CASE()` ask nothing" (profile, "words"); "`CASE(x)` is exact" (profile, "letter
+/// case"). In a `search` further down a `TERM` with a minor breaker "is a phrase",
+/// and Splunk may move it into the first search, "so there it is best a box"
+/// (#5529): where a term and a phrase differ there, Splunk says.
 pub(in crate::spl) open spec fn directive(on: On, of: plain::Directive, later: bool) -> bool {
     match of.inside {
         None => splunk_says(on, "search"@, of.text@),
@@ -469,13 +699,14 @@ pub(in crate::spl) open spec fn directive(on: On, of: plain::Directive, later: b
                 true
             } else if of.is_term {
                 let apart = in_event(on, w, Case::Ascii, true);
-                if later && has_minor(w) && apart != in_event(on, w, Case::Ascii, false) {
+                // not measured: a later `TERM` with a major breaker, which differs too.
+                if later && apart != in_event(on, w, Case::Ascii, false) {
                     splunk_says(on, "search"@, of.text@)
                 } else {
                     apart
                 }
             } else {
-                in_event(on, w, Case::Exact, false)
+                worded(on, w, Case::Exact, of.text@)
             }
         },
     }
@@ -495,31 +726,87 @@ pub open spec fn name_of(column: Text) -> Text {
 }
 
 /// Whether a column of a subsearch's row makes a term: it has a value, and its name
-/// does not begin with `_`, which the command `format` leaves out.
+/// does not begin with `_`, which the command `format` leaves out (page "Change the
+/// format of subsearch results"), `_index_earliest` too.
 pub open spec fn makes_term(c: (Text, Value)) -> bool {
+    // not measured: what an empty text in a row asks.
     !(c.0.len() > 0 && c.0[0] == '_') && there(c.1)
 }
 
-/// The term that a column makes: `name="value"`, one of them for a list. A column
-/// named `search` or `query` gives its value as words (page "About subsearches",
-/// `format` and `return`).
+/// Whether a column gives its value as search text, without its name: one named
+/// `search` or `query` (page "Change the format of subsearch results").
+pub open spec fn gives_text(name: Text) -> bool {
+    name == "search"@ || name == "query"@
+}
+
+/// A character of a plain word of a search.
+pub open spec fn plain_mark(c: char) -> bool {
+    ||| 'a' <= c && c <= 'z'
+    ||| 'A' <= c && c <= 'Z'
+    ||| '0' <= c && c <= '9'
+    ||| c == '_' || c == '.' || c == '-'
+}
+
+/// A text that is one plain word of a search, and no connective.
+pub open spec fn plain_word(t: Text) -> bool {
+    &&& t.len() > 0
+    &&& forall|i: int| 0 <= i < t.len() ==> plain_mark(#[trigger] t[i])
+    &&& t != "AND"@ && t != "OR"@ && t != "NOT"@
+}
+
+/// The word that such a column puts into the search, where it is one plain word.
+/// "For multivalue fields, when you use the search field name, the first value of the
+/// field is used" (the same page), which says nothing of the kind for `query`.
+pub open spec fn word_given(name: Text, v: Value) -> Option<Text> {
+    let all = listed(one(v));
+    if all.len() == 0 || (name != "search"@ && all.len() != 1) {
+        None
+    } else {
+        match text_of(all[0]) {
+            Some(t) => if plain_word(t) {
+                Some(t)
+            } else {
+                None
+            },
+            None => None,
+        }
+    }
+}
+
+/// The term that a column makes: `name="value"`, one of them for a list, or its plain
+/// word. A name that is no field, a word of the window, and search text that is more
+/// than a plain word are Splunk's to say.
 pub open spec fn column_holds(on: On, c: (Text, Value)) -> bool {
     let name = name_of(c.0);
-    some_value(
-        c.1,
-        |x: Value|
-            text_of(x) matches Some(t) && if name == "search"@ || name == "query"@ {
-                t.len() == 0 || in_event(on, t, Case::Ascii, false)
-            } else {
-                equals(on, name, t, true)
-            },
-    )
+    if gives_text(name) && word_given(name, c.1) is Some {
+        in_event(on, word_given(name, c.1)->0, Case::Ascii, false)
+    } else if gives_text(name) || window_word(name) || no_field(name) {
+        says_so(on.env, "search"@, seq![whole_row(on), Value::Str(name), c.1])
+    } else {
+        some_value(c.1, |x: Value| text_of(x) matches Some(t) && equals(on, name, t, true))
+    }
 }
 
 /// A row is all of its terms: none where it has no column.
 pub open spec fn row_holds(on: On, row: Record) -> bool {
     let of = visible(row).filter(|c: (Text, Value)| makes_term(c));
     of.len() > 0 && forall|i: int| 0 <= i < of.len() ==> column_holds(on, #[trigger] of[i])
+}
+
+/// Whether a column of a subsearch may set the window: its name is a word of the
+/// window, which `format` writes as `earliest="…"` (#5530), or it gives search text
+/// that is more than a plain word, which may hold such a word.
+pub open spec fn may_set_window(c: (Text, Value)) -> bool {
+    let name = name_of(c.0);
+    window_word(name) || (gives_text(name) && word_given(name, c.1) is None)
+}
+
+/// Whether one of a subsearch's first 10000 rows has such a column.
+pub open spec fn rows_set_window(rows: Seq<Record>) -> bool {
+    exists|i: int, j: int|
+        0 <= i < rows.len() && i < 10000 && 0 <= j < visible(rows[i]).len() && makes_term(
+            #[trigger] visible(rows[i])[j],
+        ) && may_set_window(visible(rows[i])[j])
 }
 
 /// The condition that a subsearch is: one of its rows. None where it gives no row.
@@ -557,7 +844,7 @@ pub(in crate::spl) open spec fn truth_of(on: On, of: plain::Asked, later: bool) 
         },
         plain::Asks::Not(part) => not(truth_of(on, *part, later)),
         plain::Asks::Compare(c) => comparison(on, c),
-        plain::Asks::Among(a) => said(among(on, a)),
+        plain::Asks::Among(a) => said(among(on, a, of.at)),
         plain::Asks::Word(written) => said(word(on, written@)),
         plain::Asks::Directive(d) => said(directive(on, d, later)),
         plain::Asks::Macro(called) => said(macro_says(on, called)),
@@ -680,6 +967,7 @@ pub open spec fn snapped(zone: Text, at: int, to: Text) -> Option<int> {
         Some(on_the_clock(zone, day - back, 0, 0))
     } else {
         match unit(to) {
+            // not measured: `@h` and `@m` where the zone is a half hour off.
             Some(Unit::Fixed(size)) => Some(at - at % size),
             Some(Unit::Days(_)) => Some(on_the_clock(zone, day, 0, 0)),
             Some(Unit::Months(size)) => {
@@ -824,6 +1112,7 @@ pub open spec fn piece(s: Text, mark: Option<char>) -> Option<(int, Text)> {
 
 /// An exact time, `%m/%d/%Y:%H:%M:%S`, on the user's clocks (page "Time modifiers").
 pub open spec fn exact(zone: Text, s: Text) -> Option<int> {
+    // not measured: a year of two digits.
     match piece(s, Some('/')) {
         Some((month, s)) => match piece(s, Some('/')) {
             Some((day, s)) => match piece(s, Some(':')) {
@@ -859,6 +1148,13 @@ pub open spec fn exact(zone: Text, s: Text) -> Option<int> {
     }
 }
 
+/// An instant cut back to its second. "If you do not specify a snap to time unit, the
+/// search uses seconds as the snap to time unit" (page "Specify time modifiers in your
+/// search").
+pub open spec fn to_second(at: int) -> int {
+    at - at % nanos()
+}
+
 /// The instant, in nanoseconds, that the value of a word of the window stands for;
 /// none for one that is not read here, as `1h`, which Splunk refuses (#5530).
 /// "`now()` is the time the search started" (profile, "time").
@@ -868,9 +1164,14 @@ pub open spec fn moment(on: On, s: Text) -> Option<int> {
     } else if epoch(s) is Some {
         epoch(s)
     } else if seconds_off(s) is Some {
-        Some(on.now + seconds_off(s)->0 * nanos())
+        // not measured: an offset without a snap, which the page cuts to its second.
+        Some(to_second(on.now + seconds_off(s)->0 * nanos()))
     } else if s.len() > 0 && (s[0] == '+' || s[0] == '-' || s[0] == '@') {
-        relative(zone_of(on), s, on.now, false)
+        // A snap is to a whole second or more, so this changes only a time without one.
+        match relative(zone_of(on), s, on.now, false) {
+            Some(at) => Some(to_second(at)),
+            None => None,
+        }
     } else {
         exact(zone_of(on), s)
     }
@@ -963,16 +1264,32 @@ pub(in crate::spl) open spec fn has_time_word(of: plain::Asked) -> bool
     }
 }
 
+/// Whether a condition has a subsearch that may set the window.
+pub(in crate::spl) open spec fn has_time_column(on: On, of: plain::Asked) -> bool
+    decreases of,
+{
+    match of.asks {
+        plain::Asks::All(parts) => exists|i: int|
+            0 <= i < parts@.len() && has_time_column(on, #[trigger] parts@[i]),
+        plain::Asks::Any(parts) => exists|i: int|
+            0 <= i < parts@.len() && has_time_column(on, #[trigger] parts@[i]),
+        plain::Asks::Not(part) => has_time_column(on, *part),
+        plain::Asks::Rows(Some(p), _) => rows_set_window(results(on, p)),
+        _ => false,
+    }
+}
+
 /// Whether the window is not said here: a word that is not read, a value that is not,
-/// or such a word among the conditions. "A box has to stand for the whole window"
-/// (#5530), and what it takes from the other terms no page says.
+/// such a word among the conditions, or a subsearch that may give one. "A box has to
+/// stand for the whole window" (#5530), and what it takes from the other terms no
+/// page says.
 pub(in crate::spl) open spec fn window_unsaid(on: On, of: plain::Search) -> bool {
     ||| exists|i: int|
         0 <= i < of.times@.len() && {
             let w = #[trigger] of.times@[i];
             !known_word(w.word@) || moment(on, w.value@) is None
         }
-    ||| of.terms matches Some(terms) && has_time_word(terms)
+    ||| of.terms matches Some(terms) && (has_time_word(terms) || has_time_column(on, terms))
 }
 
 /// What the whole command `search` asks of an event, where it reads the index: its
@@ -986,10 +1303,12 @@ pub(in crate::spl) open spec fn search_holds(on: On, of: plain::Search) -> bool 
     }
 }
 
-/// The same of a `search` further down.
+/// The same of a `search` further down. Its box is asked by what it says, not by the
+/// whole text, so that two stages do not share an answer.
 pub(in crate::spl) open spec fn later_search_holds(on: On, of: plain::Search) -> bool {
+    // not measured: a time modifier in a `search` further down.
     if window_unsaid(on, of) {
-        splunk_says(on, "search"@, on.read)
+        says_so(on.env, "search"@, seq![whole_row(on), search_shown(of)])
     } else {
         in_window(on, of.times@) && (of.terms matches Some(terms) ==> later_holds(on, terms))
     }
