@@ -11024,5 +11024,145 @@
    }
   ],
   "quiet": true
+ },
+ {
+  "name": "a second field of one event's variable is a test of that event",
+  "query": "rule r {\n  events:\n    $a.metadata.event_type = \"A\"\n    $b.metadata.event_type = \"B\"\n    $x = $a.principal.hostname\n    $x = $b.principal.hostname\n    $k = $b.target.hostname\n    $k = $b.principal.hostname\n  match:\n    $x by 5m\n  condition:\n    $a or $b\n}",
+  "covers": [
+   "operator::event exists",
+   "operator::placeholder"
+  ],
+  "says": "hand",
+  "source": "By hand: two fields of one variable on one event must be equal there; `by 5m` is ours, to have one window.",
+  "events": [
+   {
+    "fields": {
+     "metadata.event_type": "A",
+     "principal.hostname": "h"
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "B",
+     "principal.hostname": "m",
+     "target.hostname": "m"
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "B",
+     "principal.hostname": "n",
+     "target.hostname": "y"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "x": "h",
+    "window_start": "2026-01-01T00:00:00Z",
+    "window_end": "2026-01-01T00:05:00Z"
+   },
+   {
+    "x": "m",
+    "window_start": "2026-01-01T00:00:00Z",
+    "window_end": "2026-01-01T00:05:00Z"
+   }
+  ],
+  "quiet": true
+ },
+ {
+  "name": "an equality with nocase defines no variable",
+  "query": "rule r {\n  events:\n    $a.metadata.event_type = \"A\"\n    $b.metadata.event_type = \"B\"\n    $x = $b.principal.hostname\n    $x = $a.principal.hostname nocase\n  match:\n    $x by 5m\n  condition:\n    $a and $b\n}",
+  "covers": [
+   "operator::placeholder"
+  ],
+  "says": "hand",
+  "source": "By hand: `nocase` makes the line a comparison, so the hosts join whatever their case.",
+  "events": [
+   {
+    "fields": {
+     "metadata.event_type": "A",
+     "principal.hostname": "H"
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "B",
+     "principal.hostname": "h"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "x": "h",
+    "window_start": "2026-01-01T00:00:00Z",
+    "window_end": "2026-01-01T00:05:00Z"
+   }
+  ],
+  "quiet": true
+ },
+ {
+  "name": "a copy of a variable drops its zero value",
+  "query": "rule r {\n  events:\n    $a.metadata.event_type = \"A\"\n    $x = $a.principal.hostname\n    $y = $x\n  match:\n    $y by 5m\n  condition:\n    $a\n}",
+  "covers": [
+   "operator::placeholder"
+  ],
+  "says": "hand",
+  "source": "By hand: a match variable is never the zero value, also through a copy.",
+  "events": [
+   {
+    "fields": {
+     "metadata.event_type": "A",
+     "principal.hostname": ""
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "A",
+     "principal.hostname": "h"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "y": "h",
+    "window_start": "2026-01-01T00:00:00Z",
+    "window_end": "2026-01-01T00:05:00Z"
+   }
+  ],
+  "quiet": true
+ },
+ {
+  "name": "a test of a variable and a field of an event that may be absent is said of that event",
+  "query": "rule r {\n  events:\n    $a.metadata.event_type = \"A\"\n    $b.metadata.event_type = \"B\"\n    $x = $a.principal.hostname\n    $x = $b.principal.hostname\n    $x != $b.target.hostname\n  match:\n    $x by 5m\n  condition:\n    $a and #b >= 0\n}",
+  "covers": [
+   "operator::event exists",
+   "operator::placeholder"
+  ],
+  "says": "hand",
+  "source": "By hand: a line on `$b`'s field filters the `$b` events and keeps `$a`.",
+  "events": [
+   {
+    "fields": {
+     "metadata.event_type": "A",
+     "principal.hostname": "K"
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "B",
+     "principal.hostname": "K",
+     "target.hostname": "K"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "x": "K",
+    "window_start": "2026-01-01T00:00:00Z",
+    "window_end": "2026-01-01T00:05:00Z"
+   }
+  ],
+  "quiet": true
  }
 ]
