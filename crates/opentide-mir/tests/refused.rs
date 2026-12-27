@@ -353,6 +353,11 @@ fn a_percentile_is_from_0_to_100() {
             after(&text, r#""p": "#),
         );
     }
+    // Also where no aggregate reads it.
+    accepted(&aggregate("count", r#", "p": 5"#));
+    let text = aggregate("count", r#", "p": 500"#);
+    let at = after(&text, r#""p": "#);
+    refused(&text, "a percentile is from 0 to 100", at);
 }
 
 #[test]
@@ -418,6 +423,19 @@ fn the_candidates_of_an_open_list_key_are_listed() {
                 "steps": [{{"name": "a", "input": {SOURCE}, "by": [{{"field": "u"}}]}}],
                 "order": {BY_TIME}, "ties": "pick", "within": null, "pick": "every",
                 "missing_key": "drop", "list_key": @}}"#
+        ),
+        // Also where there is no key.
+        format!(
+            r#"{{"node": "keep", "input": {SOURCE}, "n": 1, "order": [], "per": [],
+                "list_key": @}}"#
+        ),
+        format!(
+            r#"{{"node": "window", "input": {SOURCE}, "partition": [], "order": [],
+                "frame": "all", "aggs": [{{"name": "x", "agg": "count"}}], "list_key": @}}"#
+        ),
+        format!(
+            r#"{{"node": "join", "kind": "inner", "left": {SOURCE}, "right": {SOURCE},
+                "on": [], "list_key": @}}"#
         ),
     ];
     for node in nodes {
@@ -491,6 +509,8 @@ fn settled_true_needs_within() {
         for settled in ["false".to_owned(), open("[false, false]")] {
             accepted(&with("null", &settled));
         }
+        // An `any` lists no `true`. The answer to it may still not be one.
+        accepted(&with("null", &open(r#""any""#)));
     }
 }
 
@@ -541,6 +561,15 @@ fn a_where_of_a_forbidden_step_names_any_step_that_finds_events() {
     no_row("no", "no");
     no_row("no", "never");
     no_row("never", "no");
+    // The first step too: no `never` before an `a`.
+    let first = |of: &str| {
+        let never = step("never", &format!(r#", "forbid": true{}"#, reads_row_of(of)));
+        sequence(&[never, step("a", ""), step("b", "")], r#""1h""#, "")
+    };
+    accepted(&first("a"));
+    accepted(&first("b"));
+    let text = first("never");
+    refused_about(&text, NOTHING_GIVES, Some("never"), main_plan(&text));
 }
 
 /// A `format_number` with these options.

@@ -742,12 +742,13 @@ pub(crate) fn number_or_duration(j: &Json) -> Result<Value, Problem> {
 )]
 pub(crate) fn length(j: &Json) -> Result<i64, Problem> {
     proof! { reveal(form::a_length); }
+    let n = duration(j)?;
     if let Kind::Str(s) = &j.kind {
         if moment::is_negative(s.as_str()) {
             return Err(wrong(j, "a length is not negative"));
         }
     }
-    duration(j)
+    Ok(n)
 }
 
 /// A number or a duration that is not negative.

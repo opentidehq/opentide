@@ -314,9 +314,7 @@ class Plans:
             agg["offset"] = g.pick([1, 1, 2, 5])
         if g.chance(0.03) and kind in ("distinct", "percentile", "count"):
             says = [{}, {"exact_up_to": 100}, {"close_up_to": 10}, {"side": "low"}, {"typical": 2}]
-            agg["estimate"] = g.pick(
-                [*says, {"rank_within": 1}] if kind == "percentile" else says
-            )
+            agg["estimate"] = g.pick([*says, {"rank_within": 1}] if kind == "percentile" else says)
         return agg, name, gives
 
     # Stages

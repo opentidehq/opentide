@@ -227,7 +227,7 @@ fn sum(s: &[char], from: usize) -> Option<u128> {
     }
 }
 
-/// Whether a text starts with a sign.
+/// Whether a text starts with a minus.
 #[verus_spec(r =>
     ensures
         r == (text@.len() > 0 && text@[0] == '-'),
