@@ -723,8 +723,74 @@ proof fn lemma_is_zero(n: int)
     reveal_strlit("lt");
     reveal_strlit("lte");
     reveal_strlit("eq");
+    assert("gt"@.len() == 2 && "gte"@.len() == 3 && "lt"@.len() == 2 && "lte"@.len() == 3
+        && "eq"@.len() == 2);
+    assert("gt"@[0] == 'g' && "lt"@[0] == 'l' && "eq"@[0] == 'e');
     reveal_with_fuel(key, 2);
     reveal(keys);
+    lemma_powers(1074, 0);
+    let unit = two_to(1074);
+    assert(n * unit == 0 <==> n == 0) by (nonlinear_arith)
+        requires
+            unit > 0,
+    ;
+    assert(0 * unit == 0);
+}
+
+/// One such test tells whether the number of its field is 0.
+proof fn lemma_first_test(
+    test: Predicate,
+    name: Text,
+    said: means::Predicate,
+    w: World,
+    here: Scope,
+)
+    requires
+        compared_to(test, name, "eq"@, Scalar::Int(0)),
+        says(test.formal(), said),
+        seen(here.row, name) is Int,
+    ensures
+        crate::told::tells(w, said, here, seen(here.row, name) == Value::Int(0)),
+{
+    let v = seen(here.row, name);
+    lemma_is_zero(v->Int_0);
+    assert(is_a_number(v));
+    assert(may_be(w, test, here, settled(meets(v, "eq"@, Scalar::Int(0)))));
+    lemma_settled(w, said, here, v == Value::Int(0));
+}
+
+/// The numbers of the fields, each once, are all 0 exactly in a row of the first element.
+proof fn lemma_first_fields(of: Correlation, fields: Seq<&Word>, row: Record)
+    requires
+        are_once(fields, fields_of(of)),
+    ensures
+        (forall|i: int|
+            0 <= i < fields.len() ==> seen(row, nth_column((#[trigger] fields[i]).text@))
+                == Value::Int(0)) <==> is_first_row(of, row),
+{
+    if forall|i: int|
+        0 <= i < fields.len() ==> seen(row, nth_column((#[trigger] fields[i]).text@)) == Value::Int(
+            0,
+        ) {
+        assert forall|k: int| 0 <= k < fields_of(of).len() implies seen(
+            row,
+            nth_column((#[trigger] fields_of(of)[k]).text@),
+        ) == Value::Int(0) by {
+            let i = choose|i: int|
+                0 <= i < fields.len() && (#[trigger] fields[i]).text@ == fields_of(of)[k].text@;
+            assert(seen(row, nth_column(fields[i].text@)) == Value::Int(0));
+        }
+    }
+    if is_first_row(of, row) {
+        assert forall|i: int| 0 <= i < fields.len() implies seen(
+            row,
+            nth_column((#[trigger] fields[i]).text@),
+        ) == Value::Int(0) by {
+            assert(fields_of(of).contains(*fields[i]));
+            let k = choose|k: int| 0 <= k < fields_of(of).len() && fields_of(of)[k] == *fields[i];
+            assert(seen(row, nth_column(fields_of(of)[k].text@)) == Value::Int(0));
+        }
+    }
 }
 
 /// `all` of the tests is true exactly for a row of the first element of each field.
@@ -765,35 +831,20 @@ proof fn lemma_first_tests(
         let name = nth_column(fields[i].text@);
         assert(fields_of(of).contains(*fields[i]));
         let k = choose|k: int| 0 <= k < fields_of(of).len() && fields_of(of)[k] == *fields[i];
-        let v = seen(here.row, name);
         assert(seen(here.row, nth_column(fields_of(of)[k].text@)) is Int);
-        lemma_is_zero(v->Int_0);
         assert(compared_to(tests[i], name, "eq"@, Scalar::Int(0)));
-        assert(is_a_number(v));
-        assert(may_be(w, tests[i], here, settled(meets(v, "eq"@, Scalar::Int(0)))));
         assert(says(tests[i].formal(), ps[i]));
-        lemma_settled(w, ps[i], here, hold[i]);
+        lemma_first_test(tests[i], name, ps[i], w, here);
     }
     lemma_all_tells(w, ps, here, hold);
+    lemma_first_fields(of, fields, here.row);
     assert((forall|i: int| 0 <= i < hold.len() ==> hold[i]) <==> is_first_row(of, here.row)) by {
         if forall|i: int| 0 <= i < hold.len() ==> hold[i] {
-            assert forall|k: int| 0 <= k < fields_of(of).len() implies seen(
+            assert forall|i: int| 0 <= i < fields.len() implies seen(
                 here.row,
-                nth_column((#[trigger] fields_of(of)[k]).text@),
+                nth_column((#[trigger] fields[i]).text@),
             ) == Value::Int(0) by {
-                let i = choose|i: int|
-                    0 <= i < fields.len() && (#[trigger] fields[i]).text@ == (#[trigger] fields_of(
-                        of,
-                    )[k]).text@;
                 assert(hold[i]);
-            }
-        }
-        if is_first_row(of, here.row) {
-            assert forall|i: int| 0 <= i < hold.len() implies hold[i] by {
-                assert(fields_of(of).contains(*fields[i]));
-                let k = choose|k: int|
-                    0 <= k < fields_of(of).len() && fields_of(of)[k] == *fields[i];
-                assert(seen(here.row, nth_column(fields_of(of)[k].text@)) == Value::Int(0));
             }
         }
     }
@@ -840,6 +891,9 @@ pub(super) proof fn lemma_firsts(
         }
         lemma_filter_comes(w, p, at, may);
         let below = at.part(0);
+        if let Err(stop) = table(w, q, below) {
+            assert(table(w, p, at) == Err::<Table, Stop>(stop));
+        }
         if let Ok(rows) = table(w, q, below) {
             if forall|i: int| 0 <= i < rows.len() ==> is_numbered(of, (#[trigger] rows[i]).row) {
                 let said = crate::told::exact::heard(w, condition, at.part(9), rows);
@@ -858,9 +912,14 @@ pub(super) proof fn lemma_firsts(
                     assert(kept.contains(i) <==> 0 <= i < rows.len() && keep(i));
                 }
                 assert(keeps_first(of, rows, out, kept));
+                let made = table(w, p, at);
+                assert(made matches Ok(got) && got == out);
+                assert(exists|some: Seq<int>| #[trigger]
+                    keeps_first(of, rows, made->Ok_0, some));
             }
         }
         assert(table(w, q, below) == table(w, q, below));
+        assert(has_firsts(of, w, q, table(w, p, at)));
     }
 }
 
