@@ -40,7 +40,7 @@ use crate::made::{
     lemma_under, says_function, says_plan, says_term, term_opens, terms_say,
 };
 use crate::told::windowed::{lemma_reads_row, reads_row, row_with, values_of};
-use crate::told::{lemma_each, lemma_known};
+use crate::told::lemma_each;
 use crate::words::{Case, Kind};
 
 /// The names of keys, letter by letter.
@@ -193,6 +193,40 @@ proof fn lemma_each_function(
     assert(seq![of][0] == of);
 }
 
+/// A call of one argument that reads a row so.
+proof fn lemma_called_term(
+    w: World,
+    f: means::Function,
+    a: means::Term,
+    says: spec_fn(Record) -> Means,
+    out: spec_fn(Record) -> Means,
+)
+    requires
+        reads_row(w, a, says),
+        forall|row: Record, inner: spec_fn(int, Means) -> Fate<Means>| #[trigger]
+            call(w.env, f, seq![says(row)], true, inner) == Ok::<Means, Stop>(out(row)),
+    ensures
+        reads_row(w, means::Term::Call(f, seq![a], true), out),
+{
+    let x = means::Term::Call(f, seq![a], true);
+    assert forall|at: Scope| #[trigger] term(w, x, at) == Ok::<Means, Stop>(out(at.row)) by {
+        let args = seq![a];
+        let v = says(at.row);
+        lemma_call(w, f, args, true, at);
+        let g = nth_term(w, args, at);
+        lemma_each(1, g);
+        lemma_reads_row(w, a, says, at.part(0));
+        assert(g(0) == Ok::<Means, Stop>(v));
+        if let Ok(of) = each(1, g) {
+            assert(g(0) == Ok::<Means, Stop>(of[0]));
+            assert(of =~= seq![v]);
+        }
+        let inner = inner_of(w, f, at.part(1));
+        assert(call(w.env, f, seq![says(at.row)], true, inner) == Ok::<Means, Stop>(out(at.row)));
+    }
+    lemma_rows_read(w, x, out);
+}
+
 /// A call of one argument that reads each of its elements.
 proof fn lemma_each_term(
     w: World,
@@ -209,25 +243,14 @@ proof fn lemma_each_term(
     ensures
         reads_row(w, means::Term::Call(f, seq![a], true), each_of(says, read)),
 {
-    let x = means::Term::Call(f, seq![a], true);
     let out = each_of(says, read);
-    assert forall|at: Scope| #[trigger] term(w, x, at) == Ok::<Means, Stop>(out(at.row)) by {
-        let args = seq![a];
-        let v = says(at.row);
-        lemma_call(w, f, args, true, at);
-        let g = nth_term(w, args, at);
-        lemma_each(1, g);
-        lemma_reads_row(w, a, says, at.part(0));
-        assert(g(0) == Ok::<Means, Stop>(v));
-        if let Ok(of) = each(1, g) {
-            assert(g(0) == Ok::<Means, Stop>(of[0]));
-            assert(of =~= seq![v]);
-        }
-        let inner = inner_of(w, f, at.part(1));
+    assert forall|row: Record, inner: spec_fn(int, Means) -> Fate<Means>| #[trigger]
+        call(w.env, f, seq![says(row)], true, inner) == Ok::<Means, Stop>(out(row)) by {
+        let v = says(row);
         assert(of_one(w.env, f, seq![v], inner, read));
         lemma_call_each(w.env, f, seq![v], inner, read);
     }
-    lemma_rows_read(w, x, out);
+    lemma_called_term(w, f, a, says, out);
 }
 
 /// `cast` reads one value so.
@@ -262,25 +285,138 @@ proof fn lemma_casts(e: Env, v: Means, inner: spec_fn(int, Means) -> Fate<Means>
     }
 }
 
-/// And `lower`.
-proof fn lemma_lowers(e: Env, v: Means, inner: spec_fn(int, Means) -> Fate<Means>)
+/// Two readings that agree on texts read a value of texts alike.
+proof fn lemma_read_same(v: Means, a: spec_fn(Means) -> Means, b: spec_fn(Means) -> Means)
+    requires
+        one(v) matches Means::List(items) ==> forall|i: int|
+            0 <= i < items.len() ==> #[trigger] items[i] is Str,
+        !(one(v) is List) ==> one(v) is Str || one(v) is Missing,
+        forall|x: Means| x is Str ==> #[trigger] a(x) == b(x),
     ensures
-        of_one(
+        each_read(v, a) == each_read(v, b),
+{
+    if let Means::List(items) = one(v) {
+        let first = items.map_values(
+            |item: Means|
+                if one(item) is Missing || one(item) is List {
+                    Means::Missing
+                } else {
+                    a(one(item))
+                },
+        );
+        let second = items.map_values(
+            |item: Means|
+                if one(item) is Missing || one(item) is List {
+                    Means::Missing
+                } else {
+                    b(one(item))
+                },
+        );
+        assert forall|i: int| 0 <= i < items.len() implies first[i] == #[trigger] second[i] by {
+            let x = items[i];
+            assert(x is Str);
+            assert(one(x) == x);
+        }
+        assert(first =~= second);
+        assert(each_read(v, a) == Means::List(present(first)));
+        assert(each_read(v, b) == Means::List(present(second)));
+    }
+}
+
+/// `lower` of each element of a value of texts.
+proof fn lemma_lowers(e: Env, v: Means, inner: spec_fn(int, Means) -> Fate<Means>)
+    requires
+        one(v) matches Means::List(items) ==> forall|i: int|
+            0 <= i < items.len() ==> #[trigger] items[i] is Str,
+        !(one(v) is List) ==> one(v) is Str || one(v) is Missing,
+    ensures
+        call(
             e,
             means::Function::Lower { case: means::Choice::Set(Case::Ascii) },
             seq![v],
+            true,
             inner,
-            as_small(),
-        ),
+        ) == Ok::<Means, Stop>(each_read(v, as_small())),
 {
     let f = means::Function::Lower { case: means::Choice::Set(Case::Ascii) };
-    assert forall|a: Means| !(a is Missing) && !(a is List) implies {
-        &&& function(e, f, #[trigger] seq![v].update(0, a), inner) == Ok::<Means, Stop>(
-            as_small()(a),
-        )
-        &&& !(as_small()(a) is List)
-    } by {
-        reveal(function);
+    let read = |a: Means| function(e, f, seq![a], inner)->Ok_0;
+    assert(of_one(e, f, seq![v], inner, read)) by {
+        assert forall|a: Means| !(a is Missing) && !(a is List) implies {
+            &&& function(e, f, #[trigger] seq![v].update(0, a), inner) == Ok::<Means, Stop>(read(a))
+            &&& !(read(a) is List)
+        } by {
+            assert(seq![v].update(0, a) =~= seq![a]);
+            lemma_lower_gives(e, a, inner);
+        }
+    }
+    lemma_call_each(e, f, seq![v], inner, read);
+    assert forall|x: Means| x is Str implies #[trigger] read(x) == as_small()(x) by {
+        lemma_lower_gives(e, x, inner);
+    }
+    lemma_read_same(v, read, as_small());
+}
+
+/// `lower` of one value gives a text, and that of a text is in small letters.
+proof fn lemma_lower_gives(e: Env, a: Means, inner: spec_fn(int, Means) -> Fate<Means>)
+    ensures
+        ({
+            let out = function(
+                e,
+                means::Function::Lower { case: means::Choice::Set(Case::Ascii) },
+                seq![a],
+                inner,
+            );
+            &&& out matches Ok(Means::Str(_))
+            &&& a is Str ==> out == Ok::<Means, Stop>(lowered(a))
+        }),
+{
+    reveal(function);
+}
+
+/// Each element of a value read as a text is a text.
+proof fn lemma_read_texts(v: Means)
+    ensures
+        ({
+            let out = one(each_read(v, as_str()));
+            &&& out matches Means::List(items) ==> forall|i: int|
+                0 <= i < items.len() ==> #[trigger] items[i] is Str
+            &&& !(out is List) ==> out is Str || out is Missing
+        }),
+{
+    reveal_with_fuel(one, 3);
+    opentide_semantics::value::lemma_one_is_settled(v);
+    let read = each_read(v, as_str());
+    match one(v) {
+        Means::List(items) => {
+            let texts = items.map_values(
+                |item: Means|
+                    if one(item) is Missing || one(item) is List {
+                        Means::Missing
+                    } else {
+                        as_str()(one(item))
+                    },
+            );
+            assert forall|i: int| 0 <= i < texts.len() implies #[trigger] texts[i] is Str
+                || texts[i] is Missing by {
+                let x = one(items[i]);
+                opentide_semantics::value::lemma_one_is_settled(items[i]);
+                lemma_no_list(x, Kind::Str, Fraction::Cut);
+            }
+            lemma_texts_there(texts);
+            let there = present(texts);
+            assert(read == Means::List(there));
+            if there.len() == 1 {
+                assert(there[0] is Str);
+                assert(one(read) == there[0]);
+            } else {
+                assert(one(read) == read);
+            }
+        },
+        Means::Missing => {},
+        a => {
+            lemma_no_list(a, Kind::Str, Fraction::Cut);
+            assert(read == as_str()(a));
+        },
     }
 }
 
@@ -417,6 +553,7 @@ proof fn lemma_small_texts(of: Seq<Means>)
         each_read(Means::List(of), as_small()) matches Means::List(ys) ==> forall|i: int|
             0 <= i < ys.len() ==> #[trigger] ys[i] is Str,
 {
+    reveal_with_fuel(one, 3);
     if of.len() == 1 {
         assert(of[0] is Str);
         assert(one(Means::List(of)) == of[0]);
@@ -436,6 +573,27 @@ proof fn lemma_small_texts(of: Seq<Means>)
         lemma_texts_there(made);
         assert(one(Means::List(of)) == Means::List(of));
     }
+}
+
+/// A call of `list_distinct` is one.
+proof fn lemma_distinct_function(args: formal::Json, f: means::Function)
+    requires
+        says_function(call_json("list_distinct"@, args), f),
+    ensures
+        f == means::Function::ListDistinct,
+{
+    letters!["lower" "upper" "length" "substring" "concat" "trim" "replace" "capture" "split" "join"
+        "truncate" "cast" "add" "subtract" "multiply" "divide" "modulo" "abs" "floor" "ceil" "sqrt"
+        "log" "pow" "round" "least" "greatest" "coalesce" "bin" "date_diff" "date_part"
+        "format_time" "parse_time" "format_number" "parse_json" "to_json" "get" "list" "size"
+        "list_distinct" "call" "args"];
+    reveal(says_function);
+    reveal(form::function_form);
+    reveal_with_fuel(opentide_semantics::canonical::member, 3);
+    let j = call_json("list_distinct"@, args);
+    let of = j->Object_0;
+    assert(of.drop_last().drop_last() =~= Seq::empty());
+    assert(get(j, "call"@) == Some(formal::Json::Str("list_distinct"@)));
 }
 
 /// The different elements of what a term reads.
@@ -459,8 +617,7 @@ proof fn lemma_distinct(
         reads_row(w, means::Term::Call(f, seq![a], false), out),
 {
     let x = means::Term::Call(f, seq![a], false);
-    lemma_known("list_distinct"@, args, f);
-    assert(f is ListDistinct);
+    lemma_distinct_function(args, f);
     assert forall|at: Scope| #[trigger] term(w, x, at) == Ok::<Means, Stop>(out(at.row)) by {
         let v = says(at.row);
         lemma_reads_row(w, a, says, at.part(0));
@@ -558,11 +715,12 @@ pub(in super::super) proof fn lemma_several(
         let a = (y->Call_1)[0];
         assert(y->Call_1 =~= seq![a]);
         assert(says_term(texts.0, a));
-        assert forall|v: Means, inner: spec_fn(int, Means) -> Fate<Means>| #[trigger]
-            of_one(e, y->Call_0, seq![v], inner, as_small()) by {
-            lemma_lowers(e, v, inner);
+        assert forall|row: Record, inner: spec_fn(int, Means) -> Fate<Means>| #[trigger]
+            call(e, y->Call_0, seq![plain(row)], true, inner) == Ok::<Means, Stop>(small(row)) by {
+            lemma_read_texts(says(row));
+            lemma_lowers(e, plain(row), inner);
         }
-        lemma_each_term(w, y->Call_0, a, plain, as_small());
+        lemma_called_term(w, y->Call_0, a, plain, small);
     }
     let read = picked(e, "key_case"@, plain, small);
     let split = |row: Record|

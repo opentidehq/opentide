@@ -145,6 +145,38 @@ pub(super) fn by_element(plan: Plan, column: &str, index: Option<&str>) -> Plan 
                 None => None,
             },
         };
+        let mid = match part.index {
+            Some(name) => seq![("index"@, formal::Json::Str(name))],
+            None => Seq::empty(),
+        };
+        let first = seq![("input"@, from), ("columns"@, crate::made::nodes::each_two(of))];
+        let last = seq![
+            ("missing"@, DropKeep::Keep.formal()),
+            ("empty"@, DropKeep::Keep.formal()),
+            ("maps"@, Maps::One.formal()),
+        ];
+        match index {
+            Some(name) => {
+                assert(first + mid + last =~= seq![
+                    ("input"@, from),
+                    ("columns"@, crate::made::nodes::each_two(of)),
+                    ("index"@, formal::Json::Str(name@)),
+                    ("missing"@, DropKeep::Keep.formal()),
+                    ("empty"@, DropKeep::Keep.formal()),
+                    ("maps"@, Maps::One.formal()),
+                ]);
+            },
+            None => {
+                assert(first + mid + last =~= seq![
+                    ("input"@, from),
+                    ("columns"@, crate::made::nodes::each_two(of)),
+                    ("missing"@, DropKeep::Keep.formal()),
+                    ("empty"@, DropKeep::Keep.formal()),
+                    ("maps"@, Maps::One.formal()),
+                ]);
+            },
+        }
+        assert(crate::made::nodes::is_node(r.formal(), "expand"@, first + mid + last));
         assert forall|p: means::Plan| #[trigger] says_plan(r.formal(), p) implies exists|
             q: means::Plan,
         | #[trigger] says_plan(from, q) && splits_one(q, p, part) by {
