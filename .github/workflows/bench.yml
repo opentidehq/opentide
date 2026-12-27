@@ -4,7 +4,8 @@
 #
 # One machine can be slower than another of the same CPU model. When all that fails is a
 # time over the last results, the first job passes and names the commands (`over`) and the
-# commit of the oldest of those results (`base`). A second job measures those commands at
+# commit of the oldest of those results (`base`); a time that the oldest result took too
+# fails at once, as that commit cannot tell. A second job measures those commands at
 # both commits on a second machine, and fails each that is slower than at `base`.
 #
 # When: in the nightly (nightly.yml's `benchmarks` job calls this workflow; the schedule
@@ -140,17 +141,11 @@ jobs:
           # --require-reference: a command no baseline, target or previous result
           # applies to fails, so a changed default cannot turn the
           # gate off silently (and that run never becomes the reference).
+          # --over: the step's outputs `over` and `base`, when `bench-again` decides.
           cargo xtask bench --check tests/bench/budgets.toml bench.json "${previous[@]}" \
             --require-reference \
-            --over over.txt \
+            --over "$GITHUB_OUTPUT" \
             --summary "$GITHUB_STEP_SUMMARY"
-          # Not empty: only times over the last results failed, so `bench-again`
-          # decides, beside the commit of the oldest of those results (the array
-          # is newest first).
-          if [ -s over.txt ]; then
-            echo "over=$(cat over.txt)" >> "$GITHUB_OUTPUT"
-            echo "base=$(jq -r '.[-1].git_sha' previous/bench.json)" >> "$GITHUB_OUTPUT"
-          fi
 
       # The budgets above are for 500 rules, where a scan of every object for
       # each object still fits: `generate docs` took 126 s on 5,000 rules in
@@ -186,7 +181,8 @@ jobs:
       group: bench-${{ github.run_id }}-rust-again
       cancel-in-progress: false
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    # Two release builds of up to three programs, about 45 minutes each on the slowest CPU.
+    timeout-minutes: 180
     permissions:
       contents: read
     env:
@@ -228,6 +224,8 @@ jobs:
           done
           (cd ../base && "${measure[@]}" --out "$GITHUB_WORKSPACE/base.json" > /dev/null)
           "${measure[@]}" --out head.json > /dev/null
+          jq -e --arg sha "$BASE" '.git_sha == $sha' base.json
+          jq -e --arg sha "$GITHUB_SHA" '.git_sha == $sha' head.json
 
       - name: Compare the two commits
         shell: bash

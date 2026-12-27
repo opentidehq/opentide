@@ -444,7 +444,8 @@ fn a_time_over_the_last_results_is_compared_on_a_second_machine() {
     )
     .unwrap();
     std::fs::write(&same, serde_json::json!([run, run, run]).to_string()).unwrap();
-    let over = dir.join("over.txt");
+    let outputs = dir.join("outputs");
+    std::fs::write(&outputs, "earlier=1\n").unwrap();
     let bench = |args: &[&str]| {
         let output = Command::new(env!("CARGO_BIN_EXE_xtask"))
             .current_dir(&fixtures)
@@ -470,7 +471,7 @@ fn a_time_over_the_last_results_is_compared_on_a_second_machine() {
         ];
         bench(&[&args, more].concat())
     };
-    let first = ["--over", over.to_str().unwrap()];
+    let first = ["--over", outputs.to_str().unwrap()];
 
     assert_eq!(check(&fast, &[]).0, Some(1));
     let (code, _, stderr) = check(&fast, &first);
@@ -479,10 +480,14 @@ fn a_time_over_the_last_results_is_compared_on_a_second_machine() {
         stderr.contains("a second machine decides: validate_clean"),
         "{stderr}"
     );
-    assert_eq!(std::fs::read_to_string(&over).unwrap(), "validate_clean");
-    // Nothing over: the file says so.
+    let written = format!(
+        "earlier=1\nover=validate_clean\nbase={}\n",
+        run["git_sha"].as_str().unwrap()
+    );
+    assert_eq!(std::fs::read_to_string(&outputs).unwrap(), written);
+    // Nothing over: nothing written.
     assert_eq!(check(&same, &first).0, Some(0));
-    assert_eq!(std::fs::read_to_string(&over).unwrap(), "");
+    assert_eq!(std::fs::read_to_string(&outputs).unwrap(), written);
 
     // The base commit was as slow there, was faster there, or has no such command.
     let base = |name: &str, report: &serde_json::Value| {

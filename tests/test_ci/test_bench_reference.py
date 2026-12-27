@@ -290,9 +290,31 @@ def test_no_undecided_slow_time_passes_and_becomes_a_reference() -> None:
     for job in (first, second):
         assert not any("continue-on-error" in part for part in [job, *job["steps"]])
 
-    runs = ["\n".join(str(s.get("run", "")) for s in job["steps"]) for job in (first, second)]
-    assert "--over over.txt" in runs[0]
-    assert "--beside " in runs[1] and "--previous" not in runs[1]
+    # xtask writes both outputs, or neither when nothing is left to the second machine.
+    check = next(step for step in first["steps"] if step.get("id") == "check")
+    assert '--over "$GITHUB_OUTPUT"' in check["run"]
+    steps = {step.get("name"): step for step in second["steps"]}
+    measure = steps["Measure both commits"]
+    assert measure["env"] == {
+        "BASE": "${{ needs.bench.outputs.base }}",
+        "OVER": "${{ needs.bench.outputs.over }}",
+    }
+    lines = [line.strip() for line in measure["run"].splitlines()]
+    assert 'git worktree add --detach ../base "$BASE"' in lines
+    assert 'measure=(cargo xtask bench --engine "$ENGINE" --scale 1 --only "$OVER")' in lines
+    # Last, and nothing after a failure: each result is of the commit it is taken for.
+    assert lines[-2:] == [
+        """jq -e --arg sha "$BASE" '.git_sha == $sha' base.json""",
+        """jq -e --arg sha "$GITHUB_SHA" '.git_sha == $sha' head.json""",
+    ]
+    compare = steps["Compare the two commits"]
+    assert compare["shell"] == "bash"  # pipefail: tee does not hide the comparison's failure
+    assert compare["run"] == (
+        "cargo xtask bench --beside tests/bench/budgets.toml base.json head.json"
+        ' | tee -a "$GITHUB_STEP_SUMMARY"'
+    )
+    for step in (measure, compare):
+        assert "if" not in step
 
     names = [
         step["with"]["name"]

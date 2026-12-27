@@ -113,7 +113,9 @@ pub struct BenchArgs {
     #[arg(long, requires = "check")]
     require_reference: bool,
     /// With --check: when all that fails are times over the base branch's last
-    /// results, pass and write the commands' ids to FILE: a second machine decides
+    /// results, pass and leave them to a second machine: append to FILE, as a
+    /// step's outputs, `over=` the commands' ids and `base=` the commit to
+    /// measure them beside (--beside)
     #[arg(long, value_name = "FILE", requires = "check")]
     over: Option<PathBuf>,
     /// The implementation to run: this workspace's, built --release: the
@@ -571,7 +573,7 @@ pub struct CheckOptions {
     pub summary: Option<PathBuf>,
     /// Fail every measured command no reference applies to (CI).
     pub require_reference: bool,
-    /// Where the ids of the commands left to a second machine go.
+    /// Where the outputs for a second machine go (`$GITHUB_OUTPUT`).
     pub over: Option<PathBuf>,
 }
 
@@ -658,6 +660,18 @@ pub fn main(args: BenchArgs) -> ExitCode {
     }
 }
 
+/// Appends `text` to the file at `path`, as a step writes to the files that
+/// GitHub gives it.
+fn append(path: &Path, text: &str) -> Result<()> {
+    std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+        .with_context(|| format!("open {}", path.display()))?
+        .write_all(text.as_bytes())
+        .with_context(|| format!("write {}", path.display()))
+}
+
 fn run_check(options: &CheckOptions) -> Result<bool> {
     let (mut outcome, report) = check::check_files(
         &options.budgets,
@@ -665,30 +679,29 @@ fn run_check(options: &CheckOptions) -> Result<bool> {
         options.previous.as_deref(),
         options.require_reference,
     )?;
-    let mut left = Vec::new();
-    if let Some(path) = &options.over {
-        left = outcome.leave_to_a_second_machine();
-        std::fs::write(path, left.join(","))
-            .with_context(|| format!("write {}", path.display()))?;
-    }
+    let left = match &options.over {
+        Some(path) => {
+            let left = outcome.leave_to_a_second_machine();
+            if let Some(left) = &left {
+                let outputs = format!("over={}\nbase={}\n", left.commands.join(","), left.base);
+                append(path, &outputs)?;
+            }
+            left
+        }
+        None => None,
+    };
     let summary = check::summary_markdown(&outcome, &report);
     print!("{summary}");
     if let Some(path) = &options.summary {
-        let mut file = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(path)
-            .with_context(|| format!("open {}", path.display()))?;
-        file.write_all(summary.as_bytes())
-            .with_context(|| format!("write {}", path.display()))?;
+        append(path, &summary)?;
     }
     for failure in &outcome.failures {
         eprintln!("error: {failure}");
     }
-    if !left.is_empty() {
+    if let Some(left) = left {
         eprintln!(
             "bench --check: slower than the last results, a second machine decides: {}",
-            left.join(", ")
+            left.commands.join(", ")
         );
     } else if outcome.passed() {
         eprintln!("bench --check: every command is within its budget");

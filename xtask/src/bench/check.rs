@@ -687,7 +687,9 @@ pub struct Row {
     /// noted, never failed ([`REFERENCE_RESULTS`]), so it is no reference
     /// that `--require-reference` can count.
     pub previous_advisory: bool,
-    /// Whether the median failed against the base branch's last results.
+    /// Whether the median failed against the base branch's last results, and
+    /// is over the oldest of them alone too: only then does that one's commit
+    /// tell a slow machine from a slower commit ([`Left::base`]).
     pub slower: bool,
     /// The verdict.
     pub verdict: Verdict,
@@ -710,6 +712,20 @@ pub struct Outcome {
     pub reference: String,
     /// What the previous column compares with, if anything.
     pub previous: Option<String>,
+    /// The commit of the oldest of the last [`REFERENCE_RESULTS`] results.
+    pub oldest: Option<String>,
+}
+
+/// What a second machine is asked ([`Outcome::leave_to_a_second_machine`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Left {
+    /// The slow commands' ids.
+    pub commands: Vec<String>,
+    /// The commit to measure them at beside this one: the oldest of the last
+    /// results'. A newer one may hold the regression already, let in by a fast
+    /// machine. Each command is over this one's own time, or a change that made
+    /// it faster since would hide the regression that undoes it.
+    pub base: String,
 }
 
 impl Outcome {
@@ -735,22 +751,23 @@ impl Outcome {
 
     /// Leaves the times over the base branch's last results to a second
     /// machine, when they are all that failed: they are failures no more, and
-    /// the ids of their commands are returned. With any other failure nothing
+    /// what that machine is asked is returned. With any other failure nothing
     /// changes: that one stands on every machine.
-    pub fn leave_to_a_second_machine(&mut self) -> Vec<String> {
+    pub fn leave_to_a_second_machine(&mut self) -> Option<Left> {
         let slower = self.rows.iter().filter(|row| row.slower).count();
-        if slower != self.failures.len() {
-            return Vec::new();
+        if slower == 0 || slower != self.failures.len() {
+            return None;
         }
+        let base = self.oldest.clone()?;
         self.failures.clear();
-        self.rows
-            .iter_mut()
-            .filter(|row| row.slower)
+        let left = self.rows.iter_mut().filter(|row| row.slower);
+        let commands = left
             .map(|row| {
                 row.verdict = Verdict::Undecided;
                 row.id.clone()
             })
-            .collect()
+            .collect();
+        Some(Left { commands, base })
     }
 }
 
@@ -909,6 +926,7 @@ fn check_against(budgets: &Budgets, report: &Report, previous: &[Report]) -> Out
     let reference = reference_label(budgets, report, baseline_applies, other_cpu, &mut notes);
     let prior = prior_results(policy, report, previous, &mut notes, &mut failures);
     let previous_label = prior.label();
+    let oldest = prior.oldest().and_then(|report| report.git_sha.clone());
 
     let mut rows = Vec::new();
     for result in &report.results {
@@ -930,6 +948,7 @@ fn check_against(budgets: &Budgets, report: &Report, previous: &[Report]) -> Out
         failures,
         reference,
         previous: previous_label,
+        oldest,
     }
 }
 
@@ -1017,6 +1036,11 @@ struct Prior<'a> {
 }
 
 impl Prior<'_> {
+    /// The oldest of the last [`REFERENCE_RESULTS`].
+    fn oldest(&self) -> Option<&Report> {
+        self.comparable.get(REFERENCE_RESULTS - 1).copied()
+    }
+
     /// What the previous column compares with, as the summary names it.
     fn label(&self) -> Option<String> {
         let commits = |reports: &[&Report]| {
@@ -1138,6 +1162,8 @@ struct PriorNumbers {
     /// Whether they are the median of the last [`REFERENCE_RESULTS`]
     /// results, which gate, not the last one alone, which is advisory.
     of_median: bool,
+    /// The oldest of those results' own time, where they gate.
+    oldest_s: Option<f64>,
 }
 
 /// One command's row: its budget, the last results and an accepted change
@@ -1184,6 +1210,10 @@ fn check_result(
                 Some(PriorNumbers {
                     numbers,
                     of_median: true,
+                    oldest_s: prior
+                        .oldest()
+                        .and_then(|oldest| measured_in(oldest, &result.id))
+                        .map(|oldest| oldest.median),
                 }),
                 None,
             )
@@ -1206,6 +1236,7 @@ fn check_result(
                 .map(|numbers| PriorNumbers {
                     numbers,
                     of_median: false,
+                    oldest_s: None,
                 });
             if held.is_some() && prior.comparable.len() >= REFERENCE_RESULTS {
                 notes.push(format!(
@@ -1679,13 +1710,9 @@ fn check_against_previous(
     check.row.delta_previous = fraction(median, prior_median);
     check.row.previous_advisory = !prior.of_median;
     let mut misses = Vec::new();
-    if regressed(
-        median,
-        prior_median,
-        policy.regression,
-        policy.noise_floor_s,
-    ) {
-        check.row.slower = prior.of_median;
+    let slower = |than: f64| regressed(median, than, policy.regression, policy.noise_floor_s);
+    if slower(prior_median) {
+        check.row.slower = prior.oldest_s.is_some_and(slower);
         misses.push(format!(
             "median {median:.3} s is {:+.1}% against {against} {prior_median:.3} s \
              (more than {:.0}%)",
@@ -3315,7 +3342,11 @@ target_s = 0.03
         let slow = rust_at(0.60, 80.0, AFTER);
         let mut outcome = check_with(&budgets(), &slow, &three_faster(), true);
         assert!(!outcome.passed());
-        assert_eq!(outcome.leave_to_a_second_machine(), ["validate_clean"]);
+        let left = Left {
+            commands: vec!["validate_clean".to_owned()],
+            base: "c".repeat(40),
+        };
+        assert_eq!(outcome.leave_to_a_second_machine(), Some(left));
         assert!(outcome.passed());
         assert_eq!(outcome.rows[0].verdict, Verdict::Undecided);
         let summary = summary_markdown(&outcome, &slow);
@@ -3345,26 +3376,56 @@ target_s = 0.03
             let mut outcome = check_with(&budgets(), &run, &three_faster(), true);
             let before = outcome.clone();
             assert_eq!(before.failures.len(), failures, "{:?}", before.failures);
-            assert!(outcome.leave_to_a_second_machine().is_empty());
+            assert_eq!(outcome.leave_to_a_second_machine(), None);
             assert_eq!(outcome, before);
         }
         // Nothing failed: nothing to leave.
         let run = rust_at(0.48, 80.0, AFTER);
         let mut outcome = check_with(&budgets(), &run, &three_faster(), true);
-        assert!(outcome.leave_to_a_second_machine().is_empty());
+        assert_eq!(outcome.leave_to_a_second_machine(), None);
         assert!(outcome.passed());
         // Over the target, and slower than one earlier result only: that result is
         // advice, so no second machine hears of the run.
         let run = rust_at(0.80, 80.0, AFTER);
         let mut outcome = check_with(&budgets(), &run, &three_faster()[..1], true);
         assert_eq!(outcome.failures.len(), 1, "{:?}", outcome.failures);
-        assert!(outcome.leave_to_a_second_machine().is_empty());
+        assert_eq!(outcome.leave_to_a_second_machine(), None);
         assert!(!outcome.passed());
         // Slower than the last result alone, which is advice.
         let run = rust_at(0.60, 80.0, AFTER);
         let mut outcome = check_with(&budgets(), &run, &three_faster()[..1], true);
-        assert!(outcome.leave_to_a_second_machine().is_empty());
+        assert_eq!(outcome.leave_to_a_second_machine(), None);
         assert_eq!(outcome.rows[0].verdict, Verdict::Pass);
+    }
+
+    /// The oldest result can be from before a change that made the command
+    /// faster. Beside that commit a regression that undoes the change is no
+    /// slower, so no second machine is asked.
+    #[test]
+    fn a_time_the_oldest_result_already_took_fails_at_once() {
+        let since = |oldest: f64| {
+            [
+                rust_of("a", 0.48, 80.0, AFTER - 1),
+                rust_of("b", 0.48, 80.0, AFTER - 2),
+                rust_of("c", oldest, 80.0, AFTER - 3),
+            ]
+        };
+        let run = rust_at(0.60, 80.0, AFTER);
+        for (oldest, asked) in [(0.48, true), (0.54, true), (0.55, false), (0.65, false)] {
+            let mut outcome = check_with(&budgets(), &run, &since(oldest), true);
+            assert_eq!(outcome.failures.len(), 1, "{:?}", outcome.failures);
+            let left = outcome.leave_to_a_second_machine();
+            assert_eq!(left.is_some(), asked, "{oldest}");
+            assert_eq!(outcome.passed(), asked, "{oldest}");
+        }
+        // Results of no known commit: nothing to measure beside.
+        let unnamed = since(0.48).map(|result| Report {
+            git_sha: None,
+            ..result
+        });
+        let mut outcome = check_with(&budgets(), &run, &unnamed, true);
+        assert_eq!(outcome.leave_to_a_second_machine(), None);
+        assert!(!outcome.passed());
     }
 
     /// `--require-reference` cannot be turned off by a thin history: where a

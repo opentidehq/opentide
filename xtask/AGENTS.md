@@ -119,7 +119,8 @@ every key.
   measures them at this commit and at the commit of the oldest of those results, and fails each that
   is more than 10% slower than there (`--beside`). It measures both commits because results of
   another day or CPU model cannot tell a slow machine from a slower commit. A peak RSS never goes to
-  a second machine.
+  a second machine, and neither does a time that the oldest result took too: beside that commit, a
+  regression that undoes a later gain would pass.
 - **`--growth`** fails a command that takes much more than 10 times as long on 5,000 rules as on 500:
   the limit is 12 times for `validate` and `lint`, 40 for `generate docs`, whose pages grow faster
   than the workspace, and 15 for the rest (`slack` in `src/bench/growth.rs`). It compares two runs of
