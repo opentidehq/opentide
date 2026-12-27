@@ -53,6 +53,18 @@ pub(crate) fn number(text: &str) -> Option<Number> {
     }
 }
 
+/// Whether a text is a number past every double.
+#[verus_spec(r =>
+    ensures
+        r == past_doubles(text@),
+)]
+pub(crate) fn is_past_doubles(text: &str) -> bool {
+    match read_number(text) {
+        Some(Read::Real(bits)) => !finite(bits),
+        _ => false,
+    }
+}
+
 /// Whether the bits of a double are those of a number.
 #[verus_spec(r =>
     ensures
@@ -480,6 +492,12 @@ pub closed spec fn number_in(text: Text) -> Option<Value> {
         Some(Value::Real(bits)) if !is_finite(bits) => None,
         of => of,
     }
+}
+
+/// Whether a text is a number past every double, `1e400`: Java reads it as infinite, so
+/// every number is before it.
+pub closed spec fn past_doubles(text: Text) -> bool {
+    formal_read(text) matches Some(Value::Real(bits)) && !is_finite(bits)
 }
 
 /// The whole number of 64 bits that a sign and digits write.
@@ -935,6 +953,12 @@ mod tests {
         ];
         for (text, is) in cases {
             assert_eq!(number(text), is, "{text}");
+        }
+        for text in ["1e400", "-1e400", "1.8e308"] {
+            assert!(is_past_doubles(text), "{text}");
+        }
+        for text in ["1.7e308", "5", "NaN", "Infinity", ""] {
+            assert!(!is_past_doubles(text), "{text}");
         }
     }
 

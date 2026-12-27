@@ -39,7 +39,7 @@ use crate::made::{
 };
 #[cfg(verus_keep_ghost)]
 use crate::pattern::views;
-use crate::texts::address::{as_own, every_ipv4};
+use crate::texts::address::{as_own, every_ipv4, is_odd_address};
 #[cfg(verus_keep_ghost)]
 use crate::told::{
     alike, answer, asks, asks_of_event, gives, lemma_all_tells, lemma_asks_worth,
@@ -450,8 +450,9 @@ fn answered(operator: &str, of: &Term, literal: &Literal) -> Predicate {
     r
 }
 
-/// A box of a comparison with a text that is some time, for the values that are
-/// times where the type of the field is not known.
+/// A box of a comparison with a text that only the index reads: where the type of the
+/// field is not known, for the values that are addresses beside a network, and for
+/// those that are times beside any other.
 #[verus_spec(r =>
     requires
         plainly(of.term.formal()),
@@ -459,9 +460,20 @@ fn answered(operator: &str, of: &Term, literal: &Literal) -> Predicate {
         forall|w: World, at: Scope, v: Value|
             admits(w.module, w.env) && #[trigger] worth(w, of.term, at, v) ==> true_when(w, r, at, index_asked(w.env, operator@, v, of.ty, itself(literal.means()))),
 )]
-pub fn boxed_at_times(operator: &str, of: &Val, literal: &Literal) -> Predicate {
+pub fn boxed_by_index(operator: &str, of: &Val, literal: &Literal) -> Predicate {
     if matches!(of.ty, Ty::Unknown) {
-        boxed_of(operator, of, "time", literal)
+        let network = match literal {
+            Literal::Text(text) => is_odd_address(text),
+            _ => false,
+        };
+        let word = if network { "ip" } else { "time" };
+        proof! {
+            reveal_strlit("ip");
+            reveal_strlit("time");
+            reveal_strlit("missing");
+            assert(word@ == indexed::asked_of(itself(literal.means())));
+        }
+        boxed_of(operator, of, word, literal)
     } else {
         boxed(operator, &of.term, literal)
     }
@@ -687,7 +699,7 @@ fn other(of: &Val, literal: &Literal, reading: Reading) -> Option<Predicate> {
             Some(in_networks(&of.term, all, matches!(of.ty, Ty::Ip)))
         }
         Reading::Span(from, to) => Some(during(&of.term, from, to)),
-        Reading::Moment(_) | Reading::Unread => Some(boxed_at_times("==", of, literal)),
+        Reading::Moment(_) | Reading::Unread => Some(boxed_by_index("==", of, literal)),
     }
 }
 
@@ -860,7 +872,7 @@ fn ranged(of: &Val, order: Order, literal: &Literal, reading: Reading) -> Option
             boxed_of(order.sign(), of, "ip", literal)
         }
         Reading::Network(_) => boxed(order.sign(), &of.term, literal),
-        Reading::Unread => boxed_at_times(order.sign(), of, literal),
+        Reading::Unread => boxed_by_index(order.sign(), of, literal),
     })
 }
 

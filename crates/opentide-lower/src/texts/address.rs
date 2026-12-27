@@ -559,6 +559,10 @@ mod tests {
             ("10.0.0.0/0", false, false),
             ("::/0", false, false),
             ("::/33", false, false),
+            // The one network of them whose own number is 0.
+            ("::ffff:0:0/96", true, true),
+            ("::ffff:0.0.0.0/8", true, true),
+            ("::/1280", true, true),
             ("::/128", false, false),
             ("fe80::/10", false, false),
             ("/usr/bin", true, false),
@@ -591,6 +595,7 @@ mod tests {
             "::/81",
             "::/96",
             "::ffff:0:0/97",
+            "1::/90",
             "1::/16",
             "::ffff:0:0",
             "10.0.0.0/8",

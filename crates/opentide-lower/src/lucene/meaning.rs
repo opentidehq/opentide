@@ -32,6 +32,7 @@ use crate::kuery::meaning::{
 pub use crate::texts::address::one_address;
 #[cfg(verus_keep_ghost)]
 pub use crate::texts::loose::{begins, has_maths, loose_in, unsuffixed};
+pub use crate::texts::number::past_doubles;
 pub use crate::texts::number::whole_number;
 #[cfg(verus_keep_ghost)]
 pub use crate::texts::time::iso_in;
@@ -661,7 +662,7 @@ pub open spec fn read(text: Text, quoted: bool, ty: Ty) -> Reads {
         } else {
             None
         },
-        Ty::Ip => if odd(text) || text.contains('%') {
+        Ty::Ip => if odd(text) || text.contains('%') || text.contains(':') && !is_address(text) {
             index_reads(text)
         } else if is_address(text) {
             plainly_read(text, true, ty)
@@ -682,8 +683,9 @@ pub open spec fn fraction(text: Text) -> Reads {
     } else if number_in(plain) is Some {
         let of = Written::Text(plain);
         Some((of, beside(of, Ty::Double)))
-    } else if java_word(text) {
-        // Java reads hexadecimal ones, `Infinity` and `NaN` too.
+    } else if java_word(text) || past_doubles(plain) {
+        // Java reads hexadecimal ones, `Infinity` and `NaN` too, and one past every
+        // double as infinite.
         index_reads(text)
     } else {
         None

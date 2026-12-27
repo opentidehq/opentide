@@ -67,9 +67,9 @@ use crate::made::{
 use crate::pattern::views;
 use crate::profile::{Profile, Wrong};
 use crate::session::{Lowered, Refused, Session};
-use crate::texts::address::{is_odd_address, odd_network};
+use crate::texts::address::{addressed, is_odd_address, odd_network};
 use crate::texts::loose::{Loose, begins_with, in_maths, loose, plain_number};
-use crate::texts::number::is_past;
+use crate::texts::number::{is_past, is_past_doubles};
 use crate::texts::time::iso;
 #[cfg(verus_keep_ghost)]
 use crate::told::exact::{
@@ -3962,7 +3962,8 @@ fn reads(text: &str, quoted: bool, ty: Ty) -> Read {
             plainly_read(text, quoted, ty)
         }
         Ty::Ip => {
-            if odd_network(text) || has_char(text, '%') {
+            // The index reads more texts with a `:` than a module, `00001::1`.
+            if odd_network(text) || has_char(text, '%') || has_char(text, ':') && !addressed(text) {
                 return index_reads(text);
             }
             let (is, readings) = literal(text, true, ty);
@@ -4002,6 +4003,7 @@ fn fraction(text: &str) -> Read {
                 || has_char(text, 'X')
                 || has_char(text, 'I')
                 || has_char(text, 'N')
+                || is_past_doubles(&plain)
             {
                 index_reads(text)
             } else {

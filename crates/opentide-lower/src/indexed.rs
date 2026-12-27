@@ -346,11 +346,20 @@ pub open spec fn within(e: Env, own: Map<Text, Text>, from: int, to: int) -> spe
         )
 }
 
-/// What the index is asked of a field beside a literal it alone reads: a text that
-/// is some time is asked of the values that are times, where nobody gave the type.
+/// The values that a literal only the index reads is asked of, where nobody gave the
+/// type: addresses beside a network, and times beside any other.
+pub open spec fn asked_of(literal: Value) -> Text {
+    if literal matches Value::Str(text) && odd_address(text) {
+        "ip"@
+    } else {
+        "time"@
+    }
+}
+
+/// What the index is asked of a field beside a literal it alone reads.
 pub open spec fn index_asked(e: Env, sign: Text, v: Value, ty: Ty, literal: Value) -> bool {
     if ty is Unknown {
-        of_type(v, "time"@, asked(e, sign, literal))
+        of_type(v, asked_of(literal), asked(e, sign, literal))
     } else {
         says_so(e, sign, seq![v, literal])
     }

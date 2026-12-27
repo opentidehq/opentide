@@ -267,6 +267,9 @@ mod tests {
             ("5e", "5e"),
             ("0x1f", "0x1f"),
             ("0xd", "0xd"),
+            // Only a small `x`.
+            ("0Xd", "0X"),
+            ("5L", "5L"),
             ("d", ""),
             ("", ""),
         ] {
@@ -291,6 +294,7 @@ mod tests {
             ("-12345", -12_345),
             ("5", 5),
             ("2024", 2024),
+            ("-5", -5),
         ] {
             assert_eq!(loose(text), Loose::Millis(millis), "{text}");
         }
@@ -299,6 +303,7 @@ mod tests {
             "-2024",
             "-abcd",
             "--5",
+            "---12345",
             "99999999999999999999",
             "2024-W10",
             "20240306T10",
@@ -311,7 +316,7 @@ mod tests {
         ] {
             assert_eq!(loose(index), Loose::Index, "{index}");
         }
-        for never in ["abc", "202a", "-abc", "-202a5", "yesterday", "1:2"] {
+        for never in ["abc", "202a", "-abc", "-202a5", "yesterday", "1:2", "1+2"] {
             assert_eq!(loose(never), Loose::Never, "{never}");
         }
     }

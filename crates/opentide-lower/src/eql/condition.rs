@@ -25,6 +25,7 @@ use crate::index::{Order, Val, any_of, equal, in_networks, negated, ordered, pur
 use crate::profile::{Given, Lowers};
 use crate::seal::Connective;
 use crate::session::Session;
+use crate::texts::address::{addressed, as_own};
 use crate::words::{Case, Dialect, Span, Truth, Wildcards};
 
 /// The nodes in a node.
@@ -987,7 +988,10 @@ impl<'q> Lower<'q> {
                         .leave_out(span(of), "a script finds an empty text in none");
                     Predicate::literal(Truth::False)
                 }
-                ("cidrMatch", [of, ..], Some(networks)) if !networks.is_empty() => {
+                // The index reads more networks than a module, `fe80::1%eth0`, and is asked.
+                ("cidrMatch", [of, ..], Some(networks))
+                    if !networks.is_empty() && networks.iter().all(|n| addressed(&as_own(n))) =>
+                {
                     let of = lower.value(of).term;
                     in_networks(&of, networks.clone(), true)
                 }

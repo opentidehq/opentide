@@ -624,6 +624,7 @@ mod tests {
             (' ', Some(Is::Apart)),
             ('-', Some(Is::Apart)),
             ('/', Some(Is::Apart)),
+            ('@', Some(Is::Apart)),
             ('\u{7f}', Some(Is::Apart)),
             ('\u{a0}', Some(Is::Apart)),
             ('\u{2010}', Some(Is::Apart)),
@@ -634,7 +635,9 @@ mod tests {
             ('Ł', Some(Is::Letter)),
             // The last letter before the scripts that are not followed, and a later one.
             ('\u{52f}', Some(Is::Letter)),
+            ('\u{530}', None),
             ('\u{531}', None),
+            ('\u{ab}', None),
             ('\u{80}', None),
             ('·', None),
             ('’', None),

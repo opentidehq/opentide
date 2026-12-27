@@ -285,11 +285,27 @@ pub open spec fn moves_after(text: Text) -> Option<Seq<(bool, int)>>
     }
 }
 
+/// How long some moves are together, whichever way each goes.
+pub open spec fn reach(by: Seq<(bool, int)>) -> int
+    decreases by.len(),
+{
+    if by.len() == 0 {
+        0
+    } else {
+        reach(by.drop_last()) + by.last().1
+    }
+}
+
 /// What moves the time of the run in `now-5m-30s`. None for a text that does not begin so,
-/// and nothing in it where that is not read: a calendar's months, and rounding (`now/d`).
+/// and nothing in it where that is not read: a calendar's months, rounding (`now/d`), and
+/// moves of more than 36,500 days together. A module's times end in 2262, and
+/// Elasticsearch's do not: measured, every date is before `now+100000d`.
 pub closed spec fn moves_in(text: Text) -> Option<Option<Seq<(bool, int)>>> {
     if text.len() >= 3 && text.take(3) == "now"@ {
-        Some(moves_after(text.skip(3)))
+        match moves_after(text.skip(3)) {
+            Some(by) if reach(by) <= 36_500 * 86_400 * second() => Some(Some(by)),
+            _ => Some(None),
+        }
     } else {
         None
     }
@@ -842,8 +858,36 @@ fn after_now(s: &[char]) -> Option<Vec<(bool, i64)>> {
     Some(by)
 }
 
+/// How long some moves are together.
+#[verus_spec(r =>
+    ensures
+        r == reach(steps(by@)),
+)]
+fn reached(by: &[(bool, i64)]) -> i128 {
+    let (mut all, mut i): (i128, usize) = (0, 0);
+    proof! { assert(steps(by@.take(0)) =~= Seq::empty()); }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= by@.len(),
+            all == reach(steps(by@.take(i as int))),
+            -0x8000_0000_0000_0000 * i <= all <= 0x8000_0000_0000_0000 * i,
+        decreases by@.len() - i,
+    ))]
+    while i < by.len() {
+        proof! {
+            let next = steps(by@.take(i + 1));
+            assert(next.drop_last() =~= steps(by@.take(i as int)));
+            assert(next.last().1 == by@[i as int].1);
+        }
+        all += i128::from(by[i].1);
+        i += 1;
+    }
+    proof! { assert(by@.take(by@.len() as int) =~= by@); }
+    all
+}
+
 /// What moves the time of the run in `now-5m-30s`. Months, years and rounding (`now/d`)
-/// follow a calendar and are not read.
+/// follow a calendar and are not read, nor are moves of more than 36,500 days.
 #[verus_spec(r =>
     ensures
         moves_in(text@) == match r {
@@ -859,8 +903,8 @@ pub(crate) fn moves(text: &str) -> Moves {
         return Moves::None;
     }
     match after_now(s) {
-        Some(by) => Moves::By(by),
-        None => Moves::Unread,
+        Some(by) if reached(by.as_slice()) <= 3_153_600_000_000_000_000 => Moves::By(by),
+        _ => Moves::Unread,
     }
 }
 
@@ -980,6 +1024,8 @@ mod tests {
             "2024-03-06T10.5",
             "2024-03-06T10:17.5",
             "2024-03-06T10:17:36x1",
+            "2024-03-06T10:17:36:1",
+            "2024-03-06T10:17:36 Z",
             "2024-03-06T10:17:36.",
             "2024-03-06T10:17:36.x",
             "2024-03-06T10:17:36.1234567890",
@@ -1057,6 +1103,7 @@ mod tests {
             ("1677-09-21", None),
             ("1677-09-21T00:12:43.145Z", None),
             ("1677-09-21T00:12:43.144Z", Some(Err(false))),
+            ("1677-09-21T00:12:43Z", None),
             ("1677-09-20", Some(Err(false))),
             ("0000-01-01T10:00:00Z", Some(Err(false))),
             ("9999-13-31", None),
@@ -1108,6 +1155,7 @@ mod tests {
                 vec![(false, 900 * SECOND), (true, 30 * SECOND)],
             ),
             ("now-2147483647s", vec![(false, 2_147_483_647 * SECOND)]),
+            ("now+36500d", vec![(true, 36_500 * DAY)]),
         ] {
             assert!(
                 matches!(moves(text), Moves::By(read) if read == by),
@@ -1134,6 +1182,12 @@ mod tests {
             "now-2147483648s",
             "now-99999999999999999999s",
             "now-2147483647w",
+            "now-1D",
+            // Past what a module's times hold, whichever way each goes.
+            "now+36501d",
+            "now+100000d",
+            "now+36500d+1s",
+            "now+36500d-36500d",
         ] {
             assert!(matches!(moves(text), Moves::Unread), "{text}");
         }
