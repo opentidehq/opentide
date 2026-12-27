@@ -36,6 +36,8 @@ use vstd::prelude::*;
 use super::value::Val;
 use crate::fill::{MOST_COPIED, is_small};
 #[cfg(verus_keep_ghost)]
+use crate::called::lemma_calls;
+#[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
 use crate::form::{Constant, Term};
 #[cfg(verus_keep_ghost)]
@@ -293,6 +295,26 @@ proof fn lemma_read_of(name: Text, args: Seq<formal::Json>, x: means::Term) -> (
 {
     lemma_call(name, formal::Json::List(args), x);
     x->Call_1
+}
+
+/// It is no constant and no column.
+pub(crate) open spec fn unvalued(of: Term) -> bool {
+    get(of.formal(), "const"@) is None && get(of.formal(), "field"@) is None
+}
+
+/// A call is no constant and no column.
+proof fn lemma_no_value(name: Text, args: formal::Json)
+    ensures
+        get(call_json(name, args), "const"@) is None,
+        get(call_json(name, args), "field"@) is None,
+{
+    reveal_strlit("const");
+    reveal_strlit("field");
+    reveal_strlit("call");
+    reveal_strlit("args");
+    lemma_calls(name, args);
+    assert("const"@[0] != "call"@[1] && "const"@.len() != "args"@.len());
+    assert("field"@[0] != "call"@[0] && "field"@[0] != "args"@[0]);
 }
 
 /// A call of `list` or `get` is that function.
@@ -915,6 +937,8 @@ proof fn lemma_one_of(of: Val, again: Val, r: Seq<Val>, held: Seq<(String, Term)
 #[verus_spec(r =>
     ensures
         plainly(body.formal()) ==> plainly(r.formal()),
+        held@.len() == 0 ==> r.formal() == body.formal(),
+        held@.len() > 0 ==> unvalued(r),
         forall|w: World, at: Scope, kept: Seq<Value>, v: Value|
             #[trigger] premises(w, body, held@, at, kept, v) ==> stays_worth(w, r, at, v),
 )]
@@ -938,6 +962,8 @@ pub(super) fn bound(body: Term, held: Held) -> Term {
                 held@ == all.take(held@.len() as int),
                 plainly(first_body.formal()) ==> plainly(body.formal()),
                 wraps(first_body, body, all, held@.len() as int),
+                held@.len() == all.len() ==> body == first_body,
+                held@.len() < all.len() ==> unvalued(body),
             decreases held@.len(),
         )
     )]
@@ -1006,6 +1032,7 @@ pub(super) fn bound(body: Term, held: Held) -> Term {
                 );
                 assert(held@ =~= all.take(held@.len() as int));
                 lemma_call_plain(body, "get"@, two_of);
+                lemma_no_value("get"@, two_of);
             }
         }
     }
