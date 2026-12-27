@@ -1200,6 +1200,20 @@ pub(in super::super) open spec fn has_split(
     }
 }
 
+/// A table that is split is one that has the split.
+proof fn lemma_has_split(parts: Seq<Part>, a: Table, b: Table, split: Split)
+    requires
+        is_split(parts, a, b, split),
+    ensures
+        has_split(parts, Ok::<Table, Stop>(a), Ok::<Table, Stop>(b)),
+{
+    let from = Ok::<Table, Stop>(a);
+    let made = Ok::<Table, Stop>(b);
+    assert(made matches Ok(found) && found == b);
+    assert(from matches Ok(found) && found == a);
+    assert(exists|s: Split| #[trigger] is_split(parts, a, b, s));
+}
+
 /// Such a plan has that table.
 pub(in super::super) proof fn lemma_splits(
     w: World,
@@ -1229,6 +1243,8 @@ pub(in super::super) proof fn lemma_splits(
         if let Ok(a) = table(w, q, below) {
             let b = table(w, mid, at.part(0))->Ok_0;
             let split = choose|split: Split| #[trigger] is_split(less, a, b, split);
+            assert(table(w, mid, at.part(0)) == Ok::<Table, Stop>(b));
+            assert(is_split(less, a, b, split));
             let more = lemma_split_more(less, part, a, b, split);
             assert(less.push(part) =~= parts);
             let each = |t: Tuple|
@@ -1241,6 +1257,18 @@ pub(in super::super) proof fn lemma_splits(
                     taken(w.env, p->Expand_maps),
                 );
             assert(b.map_values(each) =~= b.map_values(opened(part)));
+            let c = b.map_values(opened(part)).flatten();
+            assert(p is Expand);
+            assert(table(w, p, at) == Ok::<Table, Stop>(b.map_values(each).flatten()));
+            assert(table(w, p, at) == Ok::<Table, Stop>(c));
+            assert(is_split(parts, a, c, more));
+            assert(table(w, q, below) == Ok::<Table, Stop>(a));
+            lemma_has_split(parts, a, c, more);
+        } else {
+            let stop = table(w, q, below)->Err_0;
+            assert(table(w, q, below) == Err::<Table, Stop>(stop));
+            assert(table(w, mid, at.part(0)) == Err::<Table, Stop>(stop));
+            assert(table(w, p, at) == Err::<Table, Stop>(stop));
         }
         below
     }
@@ -1374,6 +1402,270 @@ pub(in super::super) proof fn lemma_own_set(row: Record, name: Text, v: Means)
     }
 }
 
+/// The splits before the last one are apart, and set none of its names.
+proof fn lemma_apart_less(parts: Seq<Part>)
+    requires
+        are_apart(parts),
+        parts.len() > 0,
+    ensures
+        are_apart(parts.drop_last()),
+        forall|k: int, name: Text|
+            0 <= k < parts.len() - 1 && #[trigger] sets(parts[k], name) ==> !sets(
+                parts.last(),
+                name,
+            ),
+{
+    let less = parts.drop_last();
+    let n = less.len() as int;
+    assert(parts[n] == parts.last());
+    assert forall|i: int| 0 <= i < n implies #[trigger] less[i] == parts[i] by {}
+    assert forall|i: int, name: Text|
+        0 <= i < less.len() && #[trigger] sets(less[i], name) implies is_own(name) by {
+        assert(sets(parts[i], name));
+    }
+    assert forall|i: int, j: int, name: Text|
+        0 <= i < less.len() && 0 <= j < less.len() && #[trigger] sets(less[i], name)
+            && #[trigger] sets(less[j], name) implies i == j by {
+        assert(sets(parts[i], name) && sets(parts[j], name));
+    }
+    assert forall|k: int, name: Text|
+        0 <= k < n && #[trigger] sets(parts[k], name) implies !sets(parts.last(), name) by {
+        if sets(parts.last(), name) {
+            assert(sets(parts[n], name));
+        }
+    }
+}
+
+/// What the row of one element has.
+proof fn lemma_one_row_sets(part: Part, row: Record, at: int)
+    requires
+        in_order(row),
+        forall|name: Text| #[trigger] sets(part, name) ==> is_own(name),
+        part.index != Some(part.column),
+    ensures
+        ({
+            let made = one_row(part, row, at);
+            &&& in_order(made)
+            &&& same_fields(row, made)
+            &&& holds(made, part.column)
+            &&& holds(row, part.column) ==> value_at(made, part.column) == taken_at(
+                spread(value_at(row, part.column)),
+                at,
+            )
+            &&& part.index matches Some(index) ==> holds(made, index) && value_at(made, index)
+                == Means::Int(at)
+            &&& forall|c: Text|
+                !sets(part, c) ==> #[trigger] holds(made, c) == holds(row, c) && value_at(made, c)
+                    == value_at(row, c)
+        }),
+{
+    reveal(column);
+    let name = part.column;
+    assert(sets(part, name));
+    let v = taken_at(spread(column(Means::Map(row), name)), at);
+    assert(holds(row, name) ==> column(Means::Map(row), name) == value_at(row, name));
+    lemma_own_set(row, name, v);
+    let set = with(row, name, v);
+    let made = one_row(part, row, at);
+    if let Some(index) = part.index {
+        assert(sets(part, index));
+        lemma_own_set(set, index, Means::Int(at));
+        assert(made == with(set, index, Means::Int(at)));
+        assert(holds(set, name));
+        assert(holds(made, name));
+        assert forall|c: Text| !is_own(c) implies #[trigger] seen(row, c) == seen(made, c) by {
+            assert(seen(row, c) == seen(set, c));
+        }
+    } else {
+        assert(made == set);
+    }
+    assert forall|c: Text| !sets(part, c) implies #[trigger] holds(made, c) == holds(row, c)
+        && value_at(made, c) == value_at(row, c) by {
+        assert(holds(set, c) == holds(row, c));
+    }
+}
+
+/// The names that no split sets are kept.
+proof fn lemma_split_kept(parts: Seq<Part>, row: Record, pick: Seq<int>)
+    requires
+        in_order(row),
+        are_apart(parts),
+        pick.len() == parts.len(),
+    ensures
+        in_order(split_row(parts, row, pick)),
+        same_fields(row, split_row(parts, row, pick)),
+        forall|name: Text|
+            (forall|k: int| 0 <= k < parts.len() ==> !sets(#[trigger] parts[k], name)) ==> (
+            #[trigger] holds(split_row(parts, row, pick), name) == holds(row, name) && value_at(
+                split_row(parts, row, pick),
+                name,
+            ) == value_at(row, name)),
+    decreases parts.len(),
+{
+    if parts.len() > 0 {
+        let less = parts.drop_last();
+        let part = parts.last();
+        let n = less.len() as int;
+        let (before, at) = (pick.drop_last(), pick.last());
+        assert(parts[n] == part);
+        lemma_apart_less(parts);
+        lemma_split_kept(less, row, before);
+        let mid = split_row(less, row, before);
+        assert forall|name: Text| #[trigger] sets(part, name) implies is_own(name) by {
+            assert(sets(parts[n], name));
+        }
+        lemma_one_row_sets(part, mid, at);
+        let made = one_row(part, mid, at);
+        assert(split_row(parts, row, pick) == made);
+        assert forall|c: Text| !is_own(c) implies #[trigger] seen(row, c) == seen(made, c) by {
+            assert(seen(row, c) == seen(mid, c));
+        }
+        assert forall|c: Text|
+            (forall|k: int| 0 <= k < parts.len() ==> !sets(#[trigger] parts[k], c)) implies
+        #[trigger] holds(made, c) == holds(row, c) && value_at(made, c) == value_at(row, c) by {
+            assert(!sets(parts[n], c));
+            assert forall|k: int| 0 <= k < less.len() implies !sets(#[trigger] less[k], c) by {
+                assert(less[k] == parts[k]);
+            }
+            assert(holds(mid, c) == holds(row, c));
+        }
+    }
+}
+
+/// One split column has the element picked of it, and its number.
+proof fn lemma_split_value(parts: Seq<Part>, row: Record, pick: Seq<int>, k: int)
+    requires
+        in_order(row),
+        are_apart(parts),
+        pick.len() == parts.len(),
+        0 <= k < parts.len(),
+        holds(row, parts[k].column),
+    ensures
+        ({
+            let made = split_row(parts, row, pick);
+            let name = parts[k].column;
+            &&& holds(made, name)
+            &&& value_at(made, name) == taken_at(spread(value_at(row, name)), pick[k])
+            &&& parts[k].index matches Some(index) ==> holds(made, index) && value_at(made, index)
+                == Means::Int(pick[k])
+        }),
+    decreases parts.len(),
+{
+    let less = parts.drop_last();
+    let part = parts.last();
+    let n = less.len() as int;
+    let (before, at) = (pick.drop_last(), pick.last());
+    let name = parts[k].column;
+    assert(parts[n] == part);
+    lemma_apart_less(parts);
+    lemma_split_kept(less, row, before);
+    let mid = split_row(less, row, before);
+    assert forall|c: Text| #[trigger] sets(part, c) implies is_own(c) by {
+        assert(sets(parts[n], c));
+    }
+    lemma_one_row_sets(part, mid, at);
+    let last = one_row(part, mid, at);
+    assert(split_row(parts, row, pick) == last);
+    assert(sets(parts[k], name));
+    if k == n {
+        lemma_split_keeps(less, row, before, name);
+    } else {
+        assert(less[k] == parts[k]);
+        assert(before[k] == pick[k]);
+        lemma_split_value(less, row, before, k);
+        assert(!sets(part, name));
+        assert(holds(last, name) == holds(mid, name));
+        if let Some(index) = parts[k].index {
+            assert(sets(parts[k], index));
+            assert(!sets(part, index));
+            assert(holds(last, index) == holds(mid, index));
+        }
+    }
+}
+
+/// The splits before the last one keep what the last one reads.
+proof fn lemma_split_keeps(less: Seq<Part>, row: Record, pick: Seq<int>, name: Text)
+    requires
+        in_order(row),
+        are_apart(less),
+        pick.len() == less.len(),
+        forall|k: int| 0 <= k < less.len() ==> !sets(#[trigger] less[k], name),
+    ensures
+        holds(split_row(less, row, pick), name) == holds(row, name),
+        value_at(split_row(less, row, pick), name) == value_at(row, name),
+{
+    lemma_split_kept(less, row, pick);
+    assert(holds(split_row(less, row, pick), name) == holds(row, name));
+}
+
+/// The picked elements are there when each is one of its column in the row.
+proof fn lemma_split_fits(parts: Seq<Part>, row: Record, pick: Seq<int>)
+    requires
+        in_order(row),
+        are_apart(parts),
+        pick.len() == parts.len(),
+        forall|k: int| 0 <= k < parts.len() ==> holds(row, (#[trigger] parts[k]).column),
+    ensures
+        fits(parts, row, pick) <==> forall|k: int|
+            0 <= k < parts.len() ==> is_place(
+                spread(value_at(row, (#[trigger] parts[k]).column)),
+                pick[k],
+            ),
+    decreases parts.len(),
+{
+    if parts.len() > 0 {
+        let less = parts.drop_last();
+        let part = parts.last();
+        let n = less.len() as int;
+        let (before, at) = (pick.drop_last(), pick.last());
+        assert(parts[n] == part);
+        lemma_apart_less(parts);
+        assert forall|k: int| 0 <= k < less.len() implies holds(row, (#[trigger] less[k]).column) by {
+            assert(less[k] == parts[k]);
+        }
+        lemma_split_fits(less, row, before);
+        let mid = split_row(less, row, before);
+        let name = part.column;
+        assert(sets(parts[n], name));
+        assert forall|k: int| 0 <= k < less.len() implies !sets(#[trigger] less[k], name) by {
+            assert(less[k] == parts[k]);
+            if sets(parts[k], name) {
+                assert(!sets(part, name));
+            }
+        }
+        lemma_split_keeps(less, row, before, name);
+        assert(column(Means::Map(mid), name) == value_at(mid, name)) by {
+            reveal(column);
+            assert(holds(row, parts[n].column));
+        }
+        let each = forall|k: int|
+            0 <= k < parts.len() ==> is_place(
+                spread(value_at(row, (#[trigger] parts[k]).column)),
+                pick[k],
+            );
+        if fits(parts, row, pick) {
+            assert forall|k: int| 0 <= k < parts.len() implies is_place(
+                spread(value_at(row, (#[trigger] parts[k]).column)),
+                pick[k],
+            ) by {
+                if k < n {
+                    assert(less[k] == parts[k]);
+                    assert(before[k] == pick[k]);
+                }
+            }
+        }
+        if each {
+            assert forall|k: int| 0 <= k < less.len() implies is_place(
+                spread(value_at(row, (#[trigger] less[k]).column)),
+                before[k],
+            ) by {
+                assert(less[k] == parts[k]);
+            }
+            assert(is_place(spread(value_at(row, parts[n].column)), pick[n]));
+        }
+    }
+}
+
 /// What a row has once it is split: the elements that were picked, their numbers, and the rest as
 /// before.
 pub(in super::super) proof fn lemma_split_row(parts: Seq<Part>, row: Record, pick: Seq<int>)
@@ -1407,116 +1699,19 @@ pub(in super::super) proof fn lemma_split_row(parts: Seq<Part>, row: Record, pic
                 spread(value_at(row, (#[trigger] parts[k]).column)),
                 pick[k],
             ),
-    decreases parts.len(),
 {
-    if parts.len() > 0 {
-        let less = parts.drop_last();
-        let part = parts.last();
-        let n = less.len() as int;
-        let (before, at) = (pick.drop_last(), pick.last());
-        assert(parts[n] == part);
-        assert forall|i: int| 0 <= i < n implies #[trigger] less[i] == parts[i] by {}
-        assert(are_apart(less)) by {
-            assert forall|i: int, name: Text|
-                0 <= i < less.len() && #[trigger] sets(less[i], name) implies is_own(name) by {
-                assert(sets(parts[i], name));
-            }
-            assert forall|i: int, j: int, name: Text|
-                0 <= i < less.len() && 0 <= j < less.len() && #[trigger] sets(less[i], name)
-                    && #[trigger] sets(less[j], name) implies i == j by {
-                assert(sets(parts[i], name) && sets(parts[j], name));
-            }
-        }
-        lemma_split_row(less, row, before);
-        let mid = split_row(less, row, before);
-        let name = part.column;
-        assert(sets(parts[n], name));
-        assert forall|k: int| 0 <= k < less.len() implies !sets(#[trigger] less[k], name) by {
-            if sets(less[k], name) {
-                assert(sets(parts[k], name));
-            }
-        }
-        assert(holds(mid, name) == holds(row, name));
-        let all = spread(value_at(row, name));
-        assert(column(Means::Map(mid), name) == value_at(mid, name));
-        let v = taken_at(all, at);
-        lemma_own_set(mid, name, v);
-        let made = with(mid, name, v);
-        let last = one_row(part, mid, at);
-        if let Some(index) = part.index {
-            assert(sets(parts[n], index));
-            lemma_own_set(made, index, Means::Int(at));
-        }
-        assert(split_row(parts, row, pick) == last);
-        assert(same_fields(row, last));
-        assert forall|c: Text| !sets(part, c) implies #[trigger] holds(last, c) == holds(mid, c)
-            && value_at(last, c) == value_at(mid, c) by {
-            assert(holds(made, c) == holds(mid, c));
-        }
-        assert forall|k: int| 0 <= k < parts.len() implies {
-            let name = (#[trigger] parts[k]).column;
-            &&& holds(last, name)
-            &&& value_at(last, name) == taken_at(spread(value_at(row, name)), pick[k])
-            &&& parts[k].index matches Some(index) ==> holds(last, index) && value_at(last, index)
-                == Means::Int(pick[k])
-        } by {
-            if k < n {
-                assert(less[k] == parts[k]);
-                assert(before[k] == pick[k]);
-                assert(sets(parts[k], parts[k].column));
-                assert(!sets(part, parts[k].column)) by {
-                    if sets(part, parts[k].column) {
-                        assert(sets(parts[n], parts[k].column));
-                    }
-                }
-                assert(holds(last, parts[k].column));
-                if let Some(index) = parts[k].index {
-                    assert(sets(parts[k], index));
-                    if sets(part, index) {
-                        assert(sets(parts[n], index));
-                    }
-                    assert(holds(last, index));
-                }
-            } else {
-                assert(holds(made, name));
-                assert(holds(last, name));
-            }
-        }
-        assert forall|c: Text|
-            (forall|k: int| 0 <= k < parts.len() ==> !sets(#[trigger] parts[k], c)) implies
-        #[trigger] holds(last, c) == holds(row, c) && value_at(last, c) == value_at(row, c) by {
-            assert(!sets(parts[n], c));
-            assert forall|k: int| 0 <= k < less.len() implies !sets(#[trigger] less[k], c) by {
-                assert(!sets(parts[k], c));
-            }
-            assert(holds(mid, c) == holds(row, c));
-        }
-        let each = forall|k: int|
-            0 <= k < parts.len() ==> is_place(
-                spread(value_at(row, (#[trigger] parts[k]).column)),
-                pick[k],
-            );
-        if fits(parts, row, pick) {
-            assert forall|k: int| 0 <= k < parts.len() implies is_place(
-                spread(value_at(row, (#[trigger] parts[k]).column)),
-                pick[k],
-            ) by {
-                if k < n {
-                    assert(less[k] == parts[k]);
-                    assert(before[k] == pick[k]);
-                }
-            }
-        }
-        if each {
-            assert forall|k: int| 0 <= k < less.len() implies is_place(
-                spread(value_at(row, (#[trigger] less[k]).column)),
-                before[k],
-            ) by {
-                assert(less[k] == parts[k]);
-            }
-            assert(is_place(spread(value_at(row, parts[n].column)), pick[n]));
-        }
+    lemma_split_kept(parts, row, pick);
+    assert forall|k: int| 0 <= k < parts.len() implies {
+        let made = split_row(parts, row, pick);
+        let name = (#[trigger] parts[k]).column;
+        &&& holds(made, name)
+        &&& value_at(made, name) == taken_at(spread(value_at(row, name)), pick[k])
+        &&& parts[k].index matches Some(index) ==> holds(made, index) && value_at(made, index)
+            == Means::Int(pick[k])
+    } by {
+        lemma_split_value(parts, row, pick, k);
     }
+    lemma_split_fits(parts, row, pick);
 }
 
 } // verus!
