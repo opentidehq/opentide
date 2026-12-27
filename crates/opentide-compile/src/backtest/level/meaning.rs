@@ -14,9 +14,7 @@
 //! file changes the view, or says so, where its rules have one.
 
 #[cfg(verus_keep_ghost)]
-use opentide_lower::alert::meaning::{
-    are_columns, at_most, is_alert, is_schedule, is_time, shown,
-};
+use opentide_lower::alert::meaning::{are_columns, at_most, is_alert, is_schedule, is_time, shown};
 #[cfg(verus_keep_ghost)]
 use opentide_lower::alert::{
     Alert, Cap as Most, Count, Dedup as Same, Grammar, Guardrail as Limit, Setting,
@@ -48,6 +46,14 @@ pub uninterp spec fn instant(of: Seq<char>) -> Option<jiff::Timestamp>;
 
 /// The time on a clock that `jiff` reads in a text, if any.
 pub uninterp spec fn on_a_clock(of: Seq<char>) -> Option<jiff::civil::DateTime>;
+
+/// What a reference is to.
+pub open spec fn own<T>(of: Option<&T>) -> Option<T> {
+    match of {
+        Some(of) => Some(*of),
+        None => None,
+    }
+}
 
 /// The names in their order.
 pub open spec fn texts(of: Seq<String>) -> Seq<Seq<char>> {
@@ -395,9 +401,11 @@ pub proof fn theorem_alerts(of: Alert, m: means::Alert, r: AlertModel)
     if let Of::Group(by) = of.unit {
         lemma_columns(by@, m.group_by, r.group_by@);
     }
-    if let (Some(Same::Columns(by, _)), Some(means::Dedup::SameValues(terms, _)), Dedup::ByColumns(
-        all,
-    )) = (of.dedup, m.dedup, r.dedup) {
+    if let (
+        Some(Same::Columns(by, _)),
+        Some(means::Dedup::SameValues(terms, _)),
+        Dedup::ByColumns(all),
+    ) = (of.dedup, m.dedup, r.dedup) {
         lemma_columns(by@, terms, all@);
     }
     if let (Some(it), Some(keys), Some(got)) = (of.suppression, m.suppression, r.suppression) {

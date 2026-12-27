@@ -44,7 +44,7 @@ use crate::made::nodes::{by_whom, lemma_count, lemma_lasting, lemma_set};
 use crate::made::{
     lemma_absent, lemma_there, listed, open_json, put_in, says_term, with_members, written,
 };
-use crate::words::{MissingKey, TriggerOp};
+use crate::words::{Edges, MissingKey, TriggerOp};
 
 /// The names of keys, letter by letter.
 #[cfg(verus_keep_ghost)]
@@ -119,11 +119,7 @@ proof fn lemma_open(why: Unknown)
 }
 
 /// Something open is read as what nobody states.
-proof fn lemma_unstated<T>(
-    why: Unknown,
-    j: formal::Json,
-    read: spec_fn(formal::Json) -> Option<T>,
-)
+proof fn lemma_unstated<T>(why: Unknown, j: formal::Json, read: spec_fn(formal::Json) -> Option<T>)
     requires
         is_open(why, j),
     ensures
@@ -192,6 +188,7 @@ proof fn lemma_rows(of: Setting<Count>, j: formal::Json, m: means::Choice<nat>)
 /// Whether some values are read as these columns' terms.
 spec fn are_written(of: Seq<String>, j: formal::Json) -> bool {
     &&& j matches formal::Json::List(all) && all.len() == of.len() && forall|i: int, x: means::Term|
+
         0 <= i < of.len() && #[trigger] says_term(all[i], x) ==> x == means::Term::Field(
             of[i]@,
             None,
@@ -258,10 +255,7 @@ impl<T: Value> Setting<T> {
         of matches Some(of) ==> r matches Some(j) && is_written(of, json(j)),
 )]
 fn maybe<T: Value>(of: Option<Setting<T>>) -> Option<Json> {
-    match of {
-        Some(of) => Some(of.limit()),
-        None => None,
-    }
+    of.map(Setting::limit)
 }
 
 #[verus_spec(r =>
@@ -269,6 +263,7 @@ fn maybe<T: Value>(of: Option<Setting<T>>) -> Option<Json> {
         of is None ==> r is None,
         of matches Some(of) ==> r matches Some(j) && json(j) == formal::Json::Str(of@),
 )]
+#[expect(clippy::manual_map, reason = "a closure would need a specification")]
 fn maybe_text(of: Option<&String>) -> Option<Json> {
     match of {
         Some(of) => Some(text(of)),
@@ -322,7 +317,6 @@ open spec fn formal(self) -> formal::Json {
         let all = self.as_nanos();
         #[expect(
             clippy::cast_possible_truncation,
-            clippy::cast_sign_loss,
             reason = "it is compared first, and a proof reads a cast"
         )]
         let kept = if all <= i64::MAX as u128 {
@@ -348,7 +342,7 @@ open spec fn formal(self) -> formal::Json {
     fn json(self) -> Json {
         #[expect(
             clippy::cast_possible_wrap,
-            clippy::cast_sign_loss,
+            clippy::checked_conversions,
             reason = "it is compared first, and a proof reads a cast"
         )]
         let kept = if self.0 <= i64::MAX as u64 {
@@ -466,14 +460,7 @@ impl Schedule {
         put(&mut of, "lookback", maybe(self.lookback));
         put(&mut of, "delay", maybe(self.delay));
         put(&mut of, "snap", maybe(self.snap));
-        put(
-            &mut of,
-            "edges",
-            match self.edges {
-                Some(edges) => Some(edges.json()),
-                None => None,
-            },
-        );
+        put(&mut of, "edges", self.edges.map(Edges::json));
         put(&mut of, "reruns", reruns(self.reruns));
         let r = object(of);
         proof! {
@@ -786,9 +773,10 @@ impl Cap {
 /// What the number of rows has to be.
 #[verus_spec(r =>
     ensures
-        form::trigger(json(r)) matches Some(m) ==> is_trigger(Some((op, count)), m),
+        form::trigger(json(r)) matches Some(m) ==> is_trigger(Some(of), m),
 )]
-fn trigger(op: TriggerOp, count: Setting<Count>) -> Json {
+fn trigger(of: (TriggerOp, Setting<Count>)) -> Json {
+    let (op, count) = of;
     let r = object(vec![("op", op.json()), ("count", count.limit())]);
     proof! {
         letters!["op" "count"];
@@ -809,8 +797,8 @@ fn trigger(op: TriggerOp, count: Setting<Count>) -> Json {
     ensures
         forall|deep: nat| (#[trigger] form::consumes(readers(deep), json(r))) matches Some(m) ==> are_columns(per@, m),
 )]
-fn consumes(per: &[String]) -> Json {
-    let r = object(vec![("per", columns(per))]);
+fn consumes(per: Vec<String>) -> Json {
+    let r = object(vec![("per", columns(&per))]);
     proof! {
             let j = json(r);
             lemma_there(j->Object_0, 0);
@@ -976,45 +964,14 @@ impl Alert {
         put(&mut of, "unit", Some(text(unit)));
         put(&mut of, "group_by", by);
         put(&mut of, "active", all_hours(self.active));
-        put(
-            &mut of,
-            "trigger",
-            match self.trigger {
-                Some((op, count)) => Some(trigger(op, count)),
-                None => None,
-            },
-        );
-        put(
-            &mut of,
-            "cap",
-            match self.cap {
-                Some(cap) => Some(cap.json()),
-                None => None,
-            },
-        );
-        put(
-            &mut of,
-            "dedup",
-            match self.dedup {
-                Some(dedup) => Some(dedup.json()),
-                None => None,
-            },
-        );
-        put(
-            &mut of,
-            "consumes",
-            match &self.consumes {
-                Some(per) => Some(consumes(per)),
-                None => None,
-            },
-        );
+        put(&mut of, "trigger", self.trigger.map(trigger));
+        put(&mut of, "cap", self.cap.map(Cap::json));
+        put(&mut of, "dedup", self.dedup.map(Dedup::json));
+        put(&mut of, "consumes", self.consumes.map(consumes));
         put(
             &mut of,
             "suppression",
-            match self.suppression {
-                Some(suppression) => Some(suppression.json()),
-                None => None,
-            },
+            self.suppression.map(Suppression::json),
         );
         put(&mut of, "guardrails", guardrails(self.guardrails));
         put(&mut of, "payload", payload(self.payload));
@@ -1063,12 +1020,7 @@ proof fn lemma_outside(j: formal::Json)
 
 /// A form that has, in place of what another has under `alert`, an object, is that
 /// of the same module but for its alert level, which the object is read as.
-pub proof fn lemma_rule_around(
-    j: formal::Json,
-    m: means::Module,
-    k: formal::Json,
-    n: means::Module,
-)
+pub proof fn lemma_rule_around(j: formal::Json, m: means::Module, k: formal::Json, n: means::Module)
     requires
         is_form(j, m),
         is_form(k, n),

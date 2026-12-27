@@ -14,8 +14,7 @@ use std::time::Duration;
 use jiff::Timestamp;
 use jiff::civil::DateTime;
 use opentide_lower::alert::{
-    Alert, Calendar, Cap as Most, Count, Dedup as Same, Grammar, Guardrail as Limit,
-    Schedule as Timing, Setting, Suppression as Quiet, Unit as Of, When,
+    Alert, Calendar, Dedup as Same, Grammar, Schedule as Timing, Setting, Unit as Of, When,
 };
 use opentide_lower::words::{Edges, PastCap, TriggerOp};
 use vstd::prelude::*;
@@ -26,8 +25,8 @@ use super::alert_model::{
 use super::schedule::{Active, Clock, Schedule};
 #[cfg(verus_keep_ghost)]
 use meaning::{
-    compares, instant, lasts, on_a_clock, shows_alerts, shows_cap, shows_guardrail, shows_runs,
-    shows_suppression, shows_trigger, texts,
+    compares, instant, lasts, on_a_clock, own, shows_alerts, shows_cap, shows_guardrail,
+    shows_runs, shows_suppression, shows_trigger, texts,
 };
 
 pub mod meaning;
@@ -81,8 +80,8 @@ impl Level {
             ends,
             ..
         } = &self.alert.schedule;
-        let lookback = maybe(lookback);
-        let delay = maybe(delay);
+        let lookback = maybe(lookback.as_ref());
+        let delay = maybe(delay.as_ref());
         let clock = self.clock;
         match when {
             When::Every(every) => {
@@ -160,8 +159,8 @@ impl Level {
         AlertModel {
             unit,
             group_by,
-            trigger: trigger(&of.trigger),
-            cap: cap(&of.cap),
+            trigger: trigger(of),
+            cap: cap(of),
             dedup: match &of.dedup {
                 None => Dedup::None,
                 Some(Same::Events) => Dedup::ByDocument,
@@ -173,8 +172,8 @@ impl Level {
                     max_duration: length(at_most),
                 },
             },
-            suppression: suppression(&of.suppression),
-            guardrail: guardrail(&of.guardrails),
+            suppression: suppression(of),
+            guardrail: guardrail(of),
             correlation: None,
         }
     }
@@ -195,9 +194,9 @@ fn length(of: &Setting<Duration>) -> Duration {
 /// One that a rule need not say; none is 0.
 #[verus_spec(r =>
     ensures
-        lasts(*of, r),
+        lasts(own(of), r),
 )]
-fn maybe(of: &Option<Setting<Duration>>) -> Duration {
+fn maybe(of: Option<&Setting<Duration>>) -> Duration {
     match of {
         Some(of) => length(of),
         None => Duration::from_secs(0),
@@ -252,10 +251,10 @@ fn names(of: &[String]) -> Vec<String> {
 /// What the number of rows has to be.
 #[verus_spec(r =>
     ensures
-        shows_trigger(*of, r),
+        shows_trigger(of.trigger, r),
 )]
-fn trigger(of: &Option<(TriggerOp, Setting<Count>)>) -> Option<Trigger> {
-    let Some((op, count)) = of else {
+fn trigger(of: &Alert) -> Option<Trigger> {
+    let Some((op, count)) = &of.trigger else {
         return None;
     };
     Some(Trigger {
@@ -267,10 +266,10 @@ fn trigger(of: &Option<(TriggerOp, Setting<Count>)>) -> Option<Trigger> {
 /// The most alerts of a run, and what happens to the rest.
 #[verus_spec(r =>
     ensures
-        shows_cap(*of, r),
+        shows_cap(of.cap, r),
 )]
-fn cap(of: &Option<Most>) -> Option<Cap> {
-    let Some(cap) = of else {
+fn cap(of: &Alert) -> Option<Cap> {
+    let Some(cap) = &of.cap else {
         return None;
     };
     let n = *cap.n.value()?;
@@ -295,10 +294,10 @@ fn cap(of: &Option<Most>) -> Option<Cap> {
 /// How long no other alert follows, and for which.
 #[verus_spec(r =>
     ensures
-        shows_suppression(*of, r),
+        shows_suppression(of.suppression, r),
 )]
-fn suppression(of: &Option<Quiet>) -> Option<Suppression> {
-    let Some(of) = of else {
+fn suppression(of: &Alert) -> Option<Suppression> {
+    let Some(of) = &of.suppression else {
         return None;
     };
     Some(Suppression {
@@ -310,20 +309,17 @@ fn suppression(of: &Option<Quiet>) -> Option<Suppression> {
 /// The first number that turns the rule off.
 #[verus_spec(r =>
     ensures
-        shows_guardrail(of@, r),
+        shows_guardrail(of.guardrails@, r),
 )]
-fn guardrail(of: &[Limit]) -> Option<Guardrail> {
-    if of.is_empty() {
+fn guardrail(of: &Alert) -> Option<Guardrail> {
+    if of.guardrails.is_empty() {
         return None;
     }
-    let first = &of[0];
+    let first = &of.guardrails[0];
     Some(Guardrail {
         outcomes: *first.n.value()?,
         per: *first.per.value()?,
-        verified: matches!(
-            (&first.n, &first.per),
-            (Setting::Is(..), Setting::Is(..))
-        ),
+        verified: matches!((&first.n, &first.per), (Setting::Is(..), Setting::Is(..))),
     })
 }
 

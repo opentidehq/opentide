@@ -162,8 +162,7 @@ pub open spec fn is_schedule(of: Schedule, m: means::Schedule) -> bool {
         },
     )
     &&& m.reruns.len() == of.reruns@.len()
-    &&& forall|i: int|
-        0 <= i < of.reruns@.len() ==> is_time(of.reruns@[i], #[trigger] m.reruns[i])
+    &&& forall|i: int| 0 <= i < of.reruns@.len() ==> is_time(of.reruns@[i], #[trigger] m.reruns[i])
     &&& maybe_instant(of.begins, m.begins)
     &&& maybe_instant(of.ends, m.ends)
 }
@@ -423,8 +422,7 @@ pub proof fn lemma_reads(of: Alert, m: means::Alert, name: Seq<char>)
     if let (Some(it), Some(keys)) = (of.suppression, m.suppression) {
         lemma_has_column(it.by@, keys.1.terms, name);
     }
-    if exists|i: int|
-        0 <= i < of.payload@.len() && is_column((#[trigger] of.payload@[i]).1, name) {
+    if exists|i: int| 0 <= i < of.payload@.len() && is_column((#[trigger] of.payload@[i]).1, name) {
         let i = choose|i: int|
             0 <= i < of.payload@.len() && is_column((#[trigger] of.payload@[i]).1, name);
         assert(is_shown(of.payload@[i].1, m.payload[i].1));

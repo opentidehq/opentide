@@ -760,8 +760,7 @@ proof fn lemma_has(of: Seq<(Text, Json)>, i: int)
         0 <= i < of.len(),
     ensures
         member(of, of[i].0) is Some,
-        exists|n: int|
-            0 <= n < of.len() && #[trigger] of[n] == (of[i].0, member(of, of[i].0)->0),
+        exists|n: int| 0 <= n < of.len() && #[trigger] of[n] == (of[i].0, member(of, of[i].0)->0),
     decreases of.len(),
 {
     if of.last().0 != of[i].0 {
