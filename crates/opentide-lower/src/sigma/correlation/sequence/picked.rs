@@ -17,8 +17,8 @@ use opentide_sigma::rule::{Correlation, Word as Named};
 use vstd::prelude::*;
 
 use super::super::super::correlated::{
-    Hit, Rules, alike, choice, ends_at, finds_near, in_frame, is_grouped as is_grouped_hit, occurs,
-    on_a_grid, one_frame, span, together, under, when,
+    Hit, Rules, as_key, choice, ends_at, finds_near, in_frame, is_grouped as is_grouped_hit,
+    occurs, on_a_grid, one_frame, span, together, under, when,
 };
 use super::super::says::{
     all_lined_up, all_prepared, are_tables, by_column, is_time, one_stops, seen, times_of,
@@ -879,7 +879,7 @@ proof fn lemma_one_row(
     )[j] by {
         let g = at_group(of, keys, j);
         assert(of.group_by@[g] == *keys[j]);
-        let said = alike(e, under(rules, of, of.group_by@[g], hit));
+        let said = as_key(e, rules, of, of.group_by@[g], hit);
         assert(seen(row, "1."@ + by_column(of.group_by@[g].text@)) == said);
         assert(seen(first, by_column(of.group_by@[g].text@)) == said);
     }

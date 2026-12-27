@@ -7809,45 +7809,6 @@
   ]
  },
  {
-  "name": "the host fails on a regular expression that is not read",
-  "query": "title: t\nlogsource:\n  product: t\n  category: c\ndetection:\n  s1:\n    b|re: '\\p{Greek}+'\n  s2:\n    a: k\n  condition: s1 or s2\n",
-  "covers": [
-   "modifier::re",
-   "condition::or"
-  ],
-  "says": "hand",
-  "source": "where the host has no answer the part beside it still finds the event: https://github.com/opentidehq/specifications/blob/main/specs/mir.md",
-  "events": [
-   {
-    "source": "t::c::s",
-    "fields": {
-     "a": "k",
-     "b": "v"
-    }
-   },
-   {
-    "source": "t::c::s",
-    "fields": {
-     "b": "v"
-    }
-   },
-   {
-    "source": "t::c::s",
-    "fields": {
-     "a": "z"
-    }
-   }
-  ],
-  "environment": {
-   "boxes": {
-    "regex": "fails"
-   }
-  },
-  "ids": [
-   "a"
-  ]
- },
- {
   "name": "a temporal counts a rule that it names twice once",
   "query": "title: c\ncorrelation:\n  type: temporal\n  rules:\n    - r1\n    - 5638f7c0-ac70-491d-8465-2a65075e0d86\n    - r2\n  group-by:\n    - u\n  timespan: 1m\n  condition:\n    gte: 2\n---\ntitle: r1\nid: 5638f7c0-ac70-491d-8465-2a65075e0d86\nname: r1\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: a\n  condition: s\n---\ntitle: r2\nname: r2\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: b\n  condition: s\n",
   "covers": [
@@ -8266,5 +8227,1192 @@
     "last": "2026-01-01T00:00:10Z"
    }
   ]
+ },
+ {
+  "name": "the host fails on a regular expression that is not read",
+  "query": "title: t\nlogsource:\n  product: t\n  category: c\ndetection:\n  s1:\n    b|re: '\\p{Greek}+'\n  s2:\n    a: k\n  condition: s1 or s2\n",
+  "covers": [
+   "modifier::re",
+   "condition::or"
+  ],
+  "says": "hand",
+  "source": "where the host has no answer the part beside it still finds the event: https://github.com/opentidehq/specifications/blob/main/specs/mir.md",
+  "events": [
+   {
+    "source": "t::c::s",
+    "fields": {
+     "a": "k",
+     "b": "v"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "b": "v"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "fields": {
+     "a": "z"
+    }
+   }
+  ],
+  "environment": {
+   "boxes": {
+    "regex": "fails"
+   }
+  },
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "value_count counts each element of a list",
+  "query": "title: c\ncorrelation:\n  type: value_count\n  rules:\n    - p\n  timespan: 1m\n  condition:\n    field: ip\n    gte: 3\n---\ntitle: p\nname: p\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: a\n  condition: s\n",
+  "covers": [
+   "correlation type::value_count"
+  ],
+  "says": "hand",
+  "source": "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-correlation-rules-specification.md#value-count-value_count",
+  "events": [
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:00Z",
+    "fields": {
+     "f": "a",
+     "ip": [
+      1,
+      2,
+      3
+     ]
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "sigma:time_frame": 0,
+    "sigma:key_lists": 0
+   }
+  },
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "value_count does not see a list",
+  "query": "title: c\ncorrelation:\n  type: value_count\n  rules:\n    - p\n  timespan: 1m\n  condition:\n    field: ip\n    gte: 3\n---\ntitle: p\nname: p\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: a\n  condition: s\n",
+  "covers": [
+   "correlation type::value_count"
+  ],
+  "says": "hand",
+  "source": "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-correlation-rules-specification.md#value-count-value_count",
+  "events": [
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:00Z",
+    "fields": {
+     "f": "a",
+     "ip": [
+      1,
+      2,
+      3
+     ]
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:01Z",
+    "fields": {
+     "f": "a",
+     "ip": 4
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:02Z",
+    "fields": {
+     "f": "a",
+     "ip": 5
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "sigma:time_frame": 0,
+    "sigma:key_lists": 1
+   }
+  },
+  "ids": []
+ },
+ {
+  "name": "value_count counts an element that repeats once",
+  "query": "title: c\ncorrelation:\n  type: value_count\n  rules:\n    - p\n  timespan: 1m\n  condition:\n    field: ip\n    gte: 3\n---\ntitle: p\nname: p\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: a\n  condition: s\n",
+  "covers": [
+   "correlation type::value_count"
+  ],
+  "says": "hand",
+  "source": "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-correlation-rules-specification.md#value-count-value_count",
+  "events": [
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:00Z",
+    "fields": {
+     "f": "a",
+     "ip": [
+      1,
+      1,
+      "1"
+     ]
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:01Z",
+    "fields": {
+     "f": "a",
+     "ip": [
+      1,
+      2
+     ]
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "sigma:time_frame": 0,
+    "sigma:key_lists": 0
+   }
+  },
+  "ids": []
+ },
+ {
+  "name": "value_count counts elements that differ in letter case as one",
+  "query": "title: c\ncorrelation:\n  type: value_count\n  rules:\n    - p\n  timespan: 1m\n  condition:\n    field: ip\n    gte: 2\n---\ntitle: p\nname: p\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: a\n  condition: s\n",
+  "covers": [
+   "correlation type::value_count"
+  ],
+  "says": "hand",
+  "source": "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-correlation-rules-specification.md#value-count-value_count",
+  "events": [
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:00Z",
+    "fields": {
+     "f": "a",
+     "ip": [
+      "a",
+      "A"
+     ]
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "sigma:time_frame": 0,
+    "sigma:key_lists": 0,
+    "sigma:key_case": 1
+   }
+  },
+  "ids": []
+ },
+ {
+  "name": "value_count counts elements that differ in letter case apart",
+  "query": "title: c\ncorrelation:\n  type: value_count\n  rules:\n    - p\n  timespan: 1m\n  condition:\n    field: ip\n    gte: 2\n---\ntitle: p\nname: p\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: a\n  condition: s\n",
+  "covers": [
+   "correlation type::value_count"
+  ],
+  "says": "hand",
+  "source": "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-correlation-rules-specification.md#value-count-value_count",
+  "events": [
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:00Z",
+    "fields": {
+     "f": "a",
+     "ip": [
+      "a",
+      "A"
+     ]
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "sigma:time_frame": 0,
+    "sigma:key_lists": 0,
+    "sigma:key_case": 0
+   }
+  },
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "value_count counts the elements of several events together",
+  "query": "title: c\ncorrelation:\n  type: value_count\n  rules:\n    - p\n  timespan: 1m\n  condition:\n    field: ip\n    gte: 3\n---\ntitle: p\nname: p\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: a\n  condition: s\n",
+  "covers": [
+   "correlation type::value_count"
+  ],
+  "says": "hand",
+  "source": "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-correlation-rules-specification.md#value-count-value_count",
+  "events": [
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:00Z",
+    "fields": {
+     "f": "a",
+     "ip": [
+      1,
+      2
+     ]
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:01Z",
+    "fields": {
+     "f": "a",
+     "ip": [
+      2,
+      3
+     ]
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:02Z",
+    "fields": {
+     "f": "a",
+     "ip": 4
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "sigma:time_frame": 0,
+    "sigma:key_lists": 0
+   }
+  },
+  "ids": [
+   "b",
+   "c"
+  ]
+ },
+ {
+  "name": "value_count finds an event with an empty list where others give the values",
+  "query": "title: c\ncorrelation:\n  type: value_count\n  rules:\n    - p\n  timespan: 1m\n  condition:\n    field: ip\n    gte: 2\n---\ntitle: p\nname: p\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: a\n  condition: s\n",
+  "covers": [
+   "correlation type::value_count"
+  ],
+  "says": "hand",
+  "source": "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-correlation-rules-specification.md#value-count-value_count",
+  "events": [
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:00Z",
+    "fields": {
+     "f": "a",
+     "ip": [
+      1,
+      2
+     ]
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:01Z",
+    "fields": {
+     "f": "a",
+     "ip": []
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:02Z",
+    "fields": {
+     "f": "a"
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "sigma:time_frame": 0,
+    "sigma:key_lists": 0
+   }
+  },
+  "ids": [
+   "a",
+   "b",
+   "c"
+  ]
+ },
+ {
+  "name": "value_count counts a list of one element as that value",
+  "query": "title: c\ncorrelation:\n  type: value_count\n  rules:\n    - p\n  timespan: 1m\n  condition:\n    field: ip\n    gte: 2\n---\ntitle: p\nname: p\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: a\n  condition: s\n",
+  "covers": [
+   "correlation type::value_count"
+  ],
+  "says": "hand",
+  "source": "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-correlation-rules-specification.md#value-count-value_count",
+  "events": [
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:00Z",
+    "fields": {
+     "f": "a",
+     "ip": [
+      1
+     ]
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:01Z",
+    "fields": {
+     "f": "a",
+     "ip": 1
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:02Z",
+    "fields": {
+     "f": "a",
+     "ip": [
+      2
+     ]
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "sigma:time_frame": 0,
+    "sigma:key_lists": 1
+   }
+  },
+  "ids": [
+   "c"
+  ]
+ },
+ {
+  "name": "value_count of two fields with lists counts each combination",
+  "query": "title: c\ncorrelation:\n  type: value_count\n  rules:\n    - p\n  timespan: 1m\n  condition:\n    field: [ip, port]\n    gte: 4\n---\ntitle: p\nname: p\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: a\n  condition: s\n",
+  "covers": [
+   "correlation type::value_count"
+  ],
+  "says": "hand",
+  "source": "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-correlation-rules-specification.md#value-count-value_count",
+  "events": [
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:00Z",
+    "fields": {
+     "f": "a",
+     "ip": [
+      1,
+      2
+     ],
+     "port": [
+      3,
+      4
+     ]
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "sigma:time_frame": 0,
+    "sigma:key_lists": 0,
+    "sigma:value_fields": 0
+   }
+  },
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "value_count of two fields with lists counts each field by itself",
+  "query": "title: c\ncorrelation:\n  type: value_count\n  rules:\n    - p\n  timespan: 1m\n  condition:\n    field: [ip, port]\n    gte: 2\n    lt: 3\n---\ntitle: p\nname: p\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: a\n  condition: s\n",
+  "covers": [
+   "correlation type::value_count"
+  ],
+  "says": "hand",
+  "source": "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-correlation-rules-specification.md#value-count-value_count",
+  "events": [
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:00Z",
+    "fields": {
+     "f": "a",
+     "ip": [
+      1,
+      2
+     ],
+     "port": [
+      3,
+      4
+     ]
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "sigma:time_frame": 0,
+    "sigma:key_lists": 0,
+    "sigma:value_fields": 2
+   }
+  },
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "value_count counts a field that it also groups by in each group",
+  "query": "title: c\ncorrelation:\n  type: value_count\n  rules:\n    - p\n  group-by:\n    - ip\n  timespan: 1m\n  condition:\n    field: ip\n    gte: 2\n---\ntitle: p\nname: p\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: a\n  condition: s\n",
+  "covers": [
+   "correlation type::value_count"
+  ],
+  "says": "hand",
+  "source": "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-correlation-rules-specification.md#value-count-value_count",
+  "events": [
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:00Z",
+    "fields": {
+     "f": "a",
+     "ip": [
+      1,
+      2
+     ]
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "sigma:time_frame": 0,
+    "sigma:key_lists": 0
+   }
+  },
+  "ids": [
+   "a",
+   "a"
+  ]
+ },
+ {
+  "name": "a key with several values puts an event in the group of each",
+  "query": "title: c\ncorrelation:\n  type: event_count\n  rules:\n    - p\n  group-by:\n    - User\n  timespan: 1m\n  condition:\n    gte: 2\n---\ntitle: p\nname: p\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: a\n  condition: s\n",
+  "covers": [
+   "correlation type::event_count"
+  ],
+  "says": "hand",
+  "source": "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-correlation-rules-specification.md",
+  "events": [
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:00Z",
+    "fields": {
+     "f": "a",
+     "User": [
+      "u",
+      "v"
+     ]
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:01Z",
+    "fields": {
+     "f": "a",
+     "User": "v"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:02Z",
+    "fields": {
+     "f": "a",
+     "User": "u"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:03Z",
+    "fields": {
+     "f": "a",
+     "User": "w"
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "sigma:time_frame": 0,
+    "sigma:key_lists": 0,
+    "sigma:missing_key": 0
+   }
+  },
+  "ids": [
+   "b",
+   "c"
+  ]
+ },
+ {
+  "name": "two different lists in a key are not one group",
+  "query": "title: c\ncorrelation:\n  type: event_count\n  rules:\n    - p\n  group-by:\n    - User\n  timespan: 1m\n  condition:\n    gte: 2\n---\ntitle: p\nname: p\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: a\n  condition: s\n",
+  "covers": [
+   "correlation type::event_count"
+  ],
+  "says": "hand",
+  "source": "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-correlation-rules-specification.md",
+  "events": [
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:00Z",
+    "fields": {
+     "f": "a",
+     "User": [
+      "u",
+      "v"
+     ]
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:01Z",
+    "fields": {
+     "f": "a",
+     "User": [
+      "x",
+      "y"
+     ]
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "sigma:time_frame": 0,
+    "sigma:key_lists": 0,
+    "sigma:missing_key": 1
+   }
+  },
+  "ids": []
+ },
+ {
+  "name": "a key with several values is a missing one",
+  "query": "title: c\ncorrelation:\n  type: event_count\n  rules:\n    - p\n  group-by:\n    - User\n  timespan: 1m\n  condition:\n    gte: 2\n---\ntitle: p\nname: p\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: a\n  condition: s\n",
+  "covers": [
+   "correlation type::event_count"
+  ],
+  "says": "hand",
+  "source": "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-correlation-rules-specification.md",
+  "events": [
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:00Z",
+    "fields": {
+     "f": "a",
+     "User": [
+      "u",
+      "v"
+     ]
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:01Z",
+    "fields": {
+     "f": "a",
+     "User": [
+      "x",
+      "y"
+     ]
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "sigma:time_frame": 0,
+    "sigma:key_lists": 1,
+    "sigma:missing_key": 1
+   }
+  },
+  "ids": [
+   "b"
+  ]
+ },
+ {
+  "name": "an event is found for each group that it is in",
+  "query": "title: c\ncorrelation:\n  type: event_count\n  rules:\n    - p\n  group-by:\n    - User\n  timespan: 1m\n  condition:\n    gte: 2\n---\ntitle: p\nname: p\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: a\n  condition: s\n",
+  "covers": [
+   "correlation type::event_count"
+  ],
+  "says": "hand",
+  "source": "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-correlation-rules-specification.md",
+  "events": [
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:00Z",
+    "fields": {
+     "f": "a",
+     "User": [
+      "u",
+      "v"
+     ]
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:01Z",
+    "fields": {
+     "f": "a",
+     "User": [
+      "v",
+      "u"
+     ]
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "sigma:time_frame": 0,
+    "sigma:key_lists": 0,
+    "sigma:missing_key": 0
+   }
+  },
+  "ids": [
+   "b",
+   "b"
+  ]
+ },
+ {
+  "name": "an element that a key repeats is one group",
+  "query": "title: c\ncorrelation:\n  type: event_count\n  rules:\n    - p\n  group-by:\n    - User\n  timespan: 1m\n  condition:\n    gte: 2\n---\ntitle: p\nname: p\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: a\n  condition: s\n",
+  "covers": [
+   "correlation type::event_count"
+  ],
+  "says": "hand",
+  "source": "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-correlation-rules-specification.md",
+  "events": [
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:00Z",
+    "fields": {
+     "f": "a",
+     "User": "u"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:01Z",
+    "fields": {
+     "f": "a",
+     "User": [
+      "u",
+      "u"
+     ]
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "sigma:time_frame": 0,
+    "sigma:key_lists": 0,
+    "sigma:missing_key": 0
+   }
+  },
+  "ids": [
+   "b"
+  ]
+ },
+ {
+  "name": "two keys with several values put an event in the group of each pair",
+  "query": "title: c\ncorrelation:\n  type: event_count\n  rules:\n    - p\n  group-by:\n    - User\n    - Host\n  timespan: 1m\n  condition:\n    gte: 2\n---\ntitle: p\nname: p\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: a\n  condition: s\n",
+  "covers": [
+   "correlation type::event_count"
+  ],
+  "says": "hand",
+  "source": "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-correlation-rules-specification.md",
+  "events": [
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:00Z",
+    "fields": {
+     "f": "a",
+     "User": [
+      "x",
+      "y"
+     ],
+     "Host": [
+      "1",
+      "2"
+     ]
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:01Z",
+    "fields": {
+     "f": "a",
+     "User": "y",
+     "Host": "2"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:02Z",
+    "fields": {
+     "f": "a",
+     "User": "x",
+     "Host": "3"
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "sigma:time_frame": 0,
+    "sigma:key_lists": 0,
+    "sigma:missing_key": 0
+   }
+  },
+  "ids": [
+   "b"
+  ]
+ },
+ {
+  "name": "temporal_ordered finds rules that share one of several values of a key",
+  "query": "title: c\ncorrelation:\n  type: temporal_ordered\n  rules:\n    - p\n    - q\n  group-by:\n    - User\n  timespan: 1m\n---\ntitle: p\nname: p\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: a\n  condition: s\n---\ntitle: q\nname: q\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: b\n  condition: s\n",
+  "covers": [
+   "correlation type::temporal_ordered"
+  ],
+  "says": "hand",
+  "source": "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-correlation-rules-specification.md#ordered-temporal-proximity-temporal_ordered",
+  "events": [
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:00Z",
+    "fields": {
+     "f": "a",
+     "User": [
+      "u",
+      "v"
+     ]
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:01Z",
+    "fields": {
+     "f": "b",
+     "User": [
+      "v",
+      "w"
+     ]
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "sigma:time_frame": 0,
+    "sigma:key_lists": 0,
+    "sigma:missing_key": 0,
+    "sigma:occurrences": 0
+   }
+  },
+  "rows": [
+   {
+    "1.f": "a",
+    "1.User": [
+     "u",
+     "v"
+    ],
+    "1.sigma::by::User": "v",
+    "1.sigma::rule": 0,
+    "2.f": "b",
+    "2.User": [
+     "v",
+     "w"
+    ],
+    "2.sigma::by::User": "v",
+    "2.sigma::rule": 1,
+    "first": "2026-01-01T00:00:00Z",
+    "last": "2026-01-01T00:00:01Z"
+   }
+  ]
+ },
+ {
+  "name": "value_sum counts an event once in the group of each value of its key",
+  "query": "title: c\ncorrelation:\n  type: value_sum\n  rules:\n    - p\n    - q\n  group-by:\n    - User\n  timespan: 1m\n  condition:\n    gt: 1000\n    field: n\n---\ntitle: p\nname: p\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: a\n  condition: s\n---\ntitle: q\nname: q\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    v: x\n  condition: s\n",
+  "covers": [
+   "correlation type::value_sum"
+  ],
+  "says": "hand",
+  "source": "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-correlation-rules-specification.md#value-sum-value_sum",
+  "events": [
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:00Z",
+    "fields": {
+     "f": "a",
+     "v": "x",
+     "User": [
+      "u",
+      "w"
+     ],
+     "n": 600
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:01Z",
+    "fields": {
+     "f": "a",
+     "v": "y",
+     "User": "w",
+     "n": 500
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:02Z",
+    "fields": {
+     "f": "a",
+     "v": "y",
+     "User": "z",
+     "n": 500
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "sigma:time_frame": 0,
+    "sigma:repeated_event": 1,
+    "sigma:key_lists": 0,
+    "sigma:missing_key": 0
+   }
+  },
+  "ids": [
+   "b"
+  ]
+ },
+ {
+  "name": "an empty list in a key is a missing one",
+  "query": "title: c\ncorrelation:\n  type: event_count\n  rules:\n    - p\n  group-by:\n    - User\n  timespan: 1m\n  condition:\n    gte: 2\n---\ntitle: p\nname: p\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: a\n  condition: s\n",
+  "covers": [
+   "correlation type::event_count"
+  ],
+  "says": "hand",
+  "source": "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-correlation-rules-specification.md",
+  "events": [
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:00Z",
+    "fields": {
+     "f": "a",
+     "User": []
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:01Z",
+    "fields": {
+     "f": "a"
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "sigma:time_frame": 0,
+    "sigma:key_lists": 0,
+    "sigma:missing_key": 1
+   }
+  },
+  "ids": [
+   "b"
+  ]
+ },
+ {
+  "name": "a key with several values under an alias is in the group of each",
+  "query": "title: c\ncorrelation:\n  type: event_count\n  rules:\n    - p\n    - q\n  group-by:\n    - who\n  aliases:\n    who:\n      p: User\n      q: Account\n  timespan: 1m\n  condition:\n    gte: 2\n---\ntitle: p\nname: p\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: a\n  condition: s\n---\ntitle: q\nname: q\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: b\n  condition: s\n",
+  "covers": [
+   "correlation type::event_count"
+  ],
+  "says": "hand",
+  "source": "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-correlation-rules-specification.md",
+  "events": [
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:00Z",
+    "fields": {
+     "f": "a",
+     "User": [
+      "u",
+      "v"
+     ]
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:01Z",
+    "fields": {
+     "f": "b",
+     "Account": [
+      "v",
+      "w"
+     ]
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:02Z",
+    "fields": {
+     "f": "b",
+     "Account": "u"
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "sigma:time_frame": 0,
+    "sigma:key_lists": 0,
+    "sigma:missing_key": 0
+   }
+  },
+  "ids": [
+   "b",
+   "c"
+  ]
+ },
+ {
+  "name": "a correlation over another one reads the group of each row, not the list",
+  "query": "title: o\ncorrelation:\n  type: value_count\n  rules:\n    - i\n  timespan: 1m\n  condition:\n    field: User\n    gte: 2\n---\ntitle: i\nname: i\ncorrelation:\n  type: event_count\n  rules:\n    - p\n  group-by:\n    - User\n  timespan: 1m\n  condition:\n    gte: 2\n---\ntitle: p\nname: p\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: a\n  condition: s\n",
+  "covers": [
+   "correlation type::value_count"
+  ],
+  "says": "hand",
+  "source": "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-correlation-rules-specification.md#value-count-value_count",
+  "events": [
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:00Z",
+    "fields": {
+     "f": "a",
+     "User": [
+      "u",
+      "v"
+     ]
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:01Z",
+    "fields": {
+     "f": "a",
+     "User": [
+      "v",
+      "w"
+     ]
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:02Z",
+    "fields": {
+     "f": "a",
+     "User": "u"
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "sigma:time_frame": 0,
+    "sigma:key_lists": 0,
+    "sigma:missing_key": 0,
+    "sigma:nested_time": 0
+   }
+  },
+  "ids": [
+   "c"
+  ]
+ },
+ {
+  "name": "value_sum adds an event with several groups to each",
+  "query": "title: c\ncorrelation:\n  type: value_sum\n  rules:\n    - p\n  group-by:\n    - User\n  timespan: 1m\n  condition:\n    field: n\n    gt: 1000\n---\ntitle: p\nname: p\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: a\n  condition: s\n",
+  "covers": [
+   "correlation type::value_sum"
+  ],
+  "says": "hand",
+  "source": "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-correlation-rules-specification.md#value-sum-value_sum",
+  "events": [
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:00Z",
+    "fields": {
+     "f": "a",
+     "User": [
+      "u",
+      "v"
+     ],
+     "n": 600
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:01Z",
+    "fields": {
+     "f": "a",
+     "User": "v",
+     "n": 600
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "sigma:time_frame": 0,
+    "sigma:key_lists": 0,
+    "sigma:missing_key": 0
+   }
+  },
+  "ids": [
+   "b"
+  ]
+ },
+ {
+  "name": "value_sum does not see a list",
+  "query": "title: c\ncorrelation:\n  type: value_sum\n  rules:\n    - p\n  timespan: 1m\n  condition:\n    field: n\n    gt: 1000\n---\ntitle: p\nname: p\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: a\n  condition: s\n",
+  "covers": [
+   "correlation type::value_sum"
+  ],
+  "says": "hand",
+  "source": "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-correlation-rules-specification.md#value-sum-value_sum",
+  "events": [
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:00Z",
+    "fields": {
+     "f": "a",
+     "n": [
+      600,
+      600
+     ]
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:01Z",
+    "fields": {
+     "f": "a",
+     "n": 600
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "sigma:time_frame": 0
+   }
+  },
+  "ids": []
+ },
+ {
+  "name": "temporal finds rules that share one of several values of a key",
+  "query": "title: c\ncorrelation:\n  type: temporal\n  rules:\n    - p\n    - q\n  group-by:\n    - User\n  timespan: 1m\n---\ntitle: p\nname: p\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: a\n  condition: s\n---\ntitle: q\nname: q\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: b\n  condition: s\n",
+  "covers": [
+   "correlation type::temporal"
+  ],
+  "says": "hand",
+  "source": "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-correlation-rules-specification.md#temporal-proximity-temporal",
+  "events": [
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:00Z",
+    "fields": {
+     "f": "a",
+     "User": [
+      "u",
+      "v"
+     ]
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:01Z",
+    "fields": {
+     "f": "b",
+     "User": [
+      "v",
+      "w"
+     ]
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "sigma:time_frame": 0,
+    "sigma:key_lists": 0,
+    "sigma:missing_key": 0,
+    "sigma:occurrences": 0
+   }
+  },
+  "rows": [
+   {
+    "1.f": "a",
+    "1.User": [
+     "u",
+     "v"
+    ],
+    "1.sigma::by::User": "v",
+    "1.sigma::rule": 0,
+    "2.f": "b",
+    "2.User": [
+     "v",
+     "w"
+    ],
+    "2.sigma::by::User": "v",
+    "2.sigma::rule": 1,
+    "first": "2026-01-01T00:00:00Z",
+    "last": "2026-01-01T00:00:01Z"
+   }
+  ]
+ },
+ {
+  "name": "temporal does not find rules that share no value of a key",
+  "query": "title: c\ncorrelation:\n  type: temporal\n  rules:\n    - p\n    - q\n  group-by:\n    - User\n  timespan: 1m\n---\ntitle: p\nname: p\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: a\n  condition: s\n---\ntitle: q\nname: q\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: b\n  condition: s\n",
+  "covers": [
+   "correlation type::temporal"
+  ],
+  "says": "hand",
+  "source": "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-correlation-rules-specification.md#temporal-proximity-temporal",
+  "events": [
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:00Z",
+    "fields": {
+     "f": "a",
+     "User": [
+      "u",
+      "v"
+     ]
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:01Z",
+    "fields": {
+     "f": "b",
+     "User": [
+      "w",
+      "x"
+     ]
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "sigma:time_frame": 0,
+    "sigma:key_lists": 0,
+    "sigma:missing_key": 0,
+    "sigma:occurrences": 0
+   }
+  },
+  "ids": []
  }
 ]
