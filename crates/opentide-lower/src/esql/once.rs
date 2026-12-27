@@ -34,9 +34,9 @@ use opentide_semantics::written::lemma_decimal;
 use vstd::prelude::*;
 
 use super::value::Val;
-use crate::fill::{MOST_COPIED, is_small};
 #[cfg(verus_keep_ghost)]
 use crate::called::lemma_calls;
+use crate::fill::{MOST_COPIED, is_small};
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
 use crate::form::{Constant, Term};
@@ -217,6 +217,7 @@ pub proof fn lemma_held(
 }
 
 /// The first of the element is the value in its list, `missing` of none.
+#[verifier::spinoff_prover]
 proof fn lemma_element_get(w: World, name: Text, r: Term, at: Scope, v: Value)
     requires
         got(r, name),
