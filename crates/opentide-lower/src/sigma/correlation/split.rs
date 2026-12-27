@@ -19,7 +19,7 @@ use crate::made::{each as each_json, says_plan, says_term, written};
 use crate::told::windowed::reads_row;
 use crate::words::{Case, DropKeep, Kind, Maps};
 #[cfg(verus_keep_ghost)]
-use rows::{Part, called_each, lemma_node, lemma_several, several_read, splits_one};
+use rows::{Part, called_each, lemma_node, lemma_several, one_more, several_read, splits_one};
 
 /// The proof that these rows are right.
 #[cfg(verus_keep_ghost)]
@@ -114,18 +114,17 @@ fn each_as_text(of: &Term) -> Term {
 /// that numbers them.
 #[verus_spec(r =>
     ensures
-        forall|p: means::Plan| #[trigger] says_plan(r.formal(), p) ==> exists|q: means::Plan|
-            #[trigger] says_plan(plan.formal(), q) && splits_one(
-                q,
-                p,
-                Part {
-                    column: column@,
-                    index: match index {
-                        Some(name) => Some(name@),
-                        None => None,
-                    },
+        one_more(
+            plan.formal(),
+            r.formal(),
+            Part {
+                column: column@,
+                index: match index {
+                    Some(name) => Some(name@),
+                    None => None,
                 },
-            ),
+            },
+        ),
 )]
 pub(super) fn by_element(plan: Plan, column: &str, index: Option<&str>) -> Plan {
     let columns = vec![(column.to_owned(), column.to_owned())];
