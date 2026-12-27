@@ -34,7 +34,7 @@ schemas and definitions are given to it, never fetched.
 | `profile` | a language's profile, read from TOML: the ten answers, the open values, and a row for each operator and function, whose expression is JSON with holes; `profile_of` is what its text says, and reading it is proved to give that |
 | `fill` | the holes of a row's expression, filled, proved: each argument stands where the row asks for it (`filling`), or a large one is written once (`once`) |
 | `session` | one lowering at work: named plans, places, expansions, and what the query's tree says must be kept |
-| `unread` | a part whose regular expression a module does not read becomes a box, and nothing else changes, proved |
+| `unread` | a part whose regular expression a module does not read becomes a box, and nothing else changes: which parts, and what each box says, proved |
 | `seal` | the last step, proved: no module leaves the crate unless it keeps the query |
 
 A language is a module of its own on these (`kql` is the first, #4518; `spl`, #4519), with its data
