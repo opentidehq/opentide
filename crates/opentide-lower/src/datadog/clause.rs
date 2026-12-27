@@ -135,12 +135,12 @@ pub fn plain(name: Option<&str>, of: &[Written]) -> Option<Vec<Vec<Letter>>> {
         proof! { assert(of@.take(i + 1).last() == of@[i as int]); }
         let source = source(&of[i])?;
         let term = scan::read(source);
-        if !matches!(leaf(name, &term), Leaf::Plain) {
+        if !matches!(leaf(name, &term, false), Leaf::Plain) {
             return None;
         }
         out.push(term);
         proof! {
-            assert forall|k: int| 0 <= k < i + 1 implies (text_in(#[trigger] of@.take(i + 1)[k]) matches Some(source) && meaning::leaf(named(name), meaning::read(source)) is Plain) by {
+            assert forall|k: int| 0 <= k < i + 1 implies (text_in(#[trigger] of@.take(i + 1)[k]) matches Some(source) && meaning::leaf(named(name), meaning::read(source), false) is Plain) by {
                 if k < i {
                     assert(of@.take(i as int)[k] == of@.take(i + 1)[k]);
                 }
@@ -300,7 +300,7 @@ impl Lower<'_, '_> {
             return self.boxed("_exists_", Why::Unsupported, at);
         };
         let term = scan::grouped(&scan::read(source));
-        if odd_name(&term) || !matches!(leaf(Some("_exists_"), &term), Leaf::Plain) {
+        if odd_name(&term) || !matches!(leaf(Some("_exists_"), &term, false), Leaf::Plain) {
             // Which fields that would be is in no page.
             return self.boxed("_exists_", Why::Closed, at);
         }
@@ -361,7 +361,12 @@ impl Lower<'_, '_> {
                 r
             }
             Asks::Not(part) => {
-                let meets = self.asks(name, part, depth + 2);
+                let meets = match &part.asks {
+                    Asks::Term(source) | Asks::Phrase(source) => {
+                        self.value(name, source, part.at, true)
+                    }
+                    _ => self.asks(name, part, depth + 2),
+                };
                 self.not(meets, at)
             }
             Asks::Comparison(sign, than) => match name {
@@ -390,7 +395,7 @@ impl Lower<'_, '_> {
                     self.bounded(column, &bounds, at)
                 }
             }
-            Asks::Term(source) | Asks::Phrase(source) => self.value(name, source, at),
+            Asks::Term(source) | Asks::Phrase(source) => self.value(name, source, at, false),
             Asks::Deep => self.boxed_in(name, "group", Why::Unsupported, at),
             Asks::Broken => self.boxed_in(name, "field", Why::Closed, at),
         }
@@ -528,7 +533,12 @@ impl Lower<'_, '_> {
                 r
             }
             Says::Not(part) => {
-                let meets = self.clause(part, depth + 2);
+                let meets = match &part.says {
+                    Says::Term(source) | Says::Phrase(source) => {
+                        self.free(&scan::read(source), part.at, true)
+                    }
+                    _ => self.clause(part, depth + 2),
+                };
                 self.not(meets, at)
             }
             // No page says what `+` does.
@@ -536,7 +546,7 @@ impl Lower<'_, '_> {
             Says::All => self.literal(true, at),
             Says::Cidr(field, blocks, places) => self.cidr(field, blocks, places, at),
             Says::Clause(field, value) => self.field_clause(field, value, depth, at),
-            Says::Term(source) | Says::Phrase(source) => self.free(&scan::read(source), at),
+            Says::Term(source) | Says::Phrase(source) => self.free(&scan::read(source), at, false),
             // Without a field there is nothing to compare.
             Says::Comparison => self.boxed("comparison", Why::Closed, at),
             Says::Range => self.boxed("range", Why::Closed, at),
