@@ -15,9 +15,13 @@ use crate::made::{says, says_term};
 #[cfg(verus_keep_ghost)]
 use crate::told::exact::{May, may_be, only};
 #[cfg(verus_keep_ghost)]
-use crate::told::outcomes::{Comes, as_value, just, of_each, told_truth, worth_any};
+use crate::told::outcomes::drafts::unknown_box;
+#[cfg(verus_keep_ghost)]
+use crate::told::outcomes::{Comes, as_value, just, of_each, told_truth, told_value, worth_any};
 #[cfg(verus_keep_ghost)]
 use crate::told::{plain, value_in};
+#[cfg(verus_keep_ghost)]
+use opentide_core::duration::decimal_text;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::{Fate, Scope, Stop};
 #[cfg(verus_keep_ghost)]
@@ -148,7 +152,12 @@ pub(in crate::kql) open spec fn reading(v: Value, as_list: bool, u: Value) -> bo
 
 /// The outcomes of a value of type `ty` as [`reading`] reads each; `written`
 /// when the query writes it.
-pub(in crate::kql) open spec fn readings(may: Comes, ty: Type, written: bool, as_list: bool) -> Comes {
+pub(in crate::kql) open spec fn readings(
+    may: Comes,
+    ty: Type,
+    written: bool,
+    as_list: bool,
+) -> Comes {
     if !loose(ty) || written {
         may
     } else {
@@ -180,8 +189,9 @@ pub(in crate::kql) open spec fn held_as(held: Value, ty: Type) -> Comes {
 // ------------------------------------------------------------------ rows
 /// A row of the profile, as far as its meaning reads it.
 pub(in crate::kql) ghost struct Rowed {
-    /// Its expression, with holes.
-    pub(in crate::kql) template: Template,
+    /// Its expression, with holes; none for a row that says no more than a name
+    /// for a box.
+    pub(in crate::kql) template: Option<Template>,
     /// Whether it is a test.
     pub(in crate::kql) test: bool,
     /// The types its arguments are converted to; the last one stays.
@@ -196,21 +206,26 @@ pub(in crate::kql) ghost struct Rowed {
 /// for an entry, by what it is of (`function`, `conversion`, `arithmetic`) and
 /// its name, or none where the profile has no row. It says nothing of any row:
 /// they are vendor data, held by the tests that read the profile. A proof takes
-/// from it only that the lowering fills the row this names, and the run-time
-/// lookup, `Profile::row`, is not proved to give it (#5358).
+/// from it only that the lowering fills the row this names (`rows::looked_up`).
 pub(in crate::kql) uninterp spec fn row_of(kind: Text, name: Text) -> Option<Rowed>;
 
-/// Whether these terms, in a world of this environment, are arguments of a row
-/// that come to what the query's do, and `j` is the row filled with them.
-pub(in crate::kql) open spec fn filled(
-    q: Asked,
-    row: Rowed,
-    args: Seq<Comes>,
-    w: World,
-    at: Scope,
-    given: Seq<Given>,
-    j: formal::Json,
-) -> bool {
+/// The name of the row that an entry has for this many arguments.
+pub(in crate::kql) open spec fn counted(name: Text, arguments: nat) -> Text {
+    name + "::"@ + decimal_text(arguments)
+}
+
+/// The row of an entry for this many arguments: that of their number, before
+/// the one for any.
+pub(in crate::kql) open spec fn row_for(kind: Text, name: Text, arguments: nat) -> Option<Rowed> {
+    match row_of(kind, counted(name, arguments)) {
+        Some(row) => Some(row),
+        None => row_of(kind, name),
+    }
+}
+
+/// Whether a term of a module in this world, at this place, is asked what the
+/// query is.
+pub(in crate::kql) open spec fn asks(q: Asked, w: World, at: Scope) -> bool {
     &&& w.env == q.env
     &&& w.module.tokenizers == q.own
     &&& w.run.now == q.now
@@ -221,25 +236,49 @@ pub(in crate::kql) open spec fn filled(
         elements: Map::empty(),
         site: at.site,
     })
+}
+
+/// Whether an argument of a row comes to this: as a term, or, where the row
+/// asks for a test, as that.
+pub(in crate::kql) open spec fn given_as(w: World, at: Scope, given: Given, may: Comes) -> bool {
+    match given.test {
+        Some(p) => may_be(w, p, at, told_truth(may)) && worth_any(
+            w,
+            given.term,
+            at,
+            just(Value::Missing),
+        ),
+        None => worth_any(w, given.term, at, may),
+    }
+}
+
+/// Whether these terms, in a world of this environment, are arguments of a row
+/// that come to what the query's do, and `j` is the row filled with them.
+pub(in crate::kql) open spec fn filled(
+    q: Asked,
+    template: Template,
+    absent: Option<Absent>,
+    args: Seq<Comes>,
+    w: World,
+    at: Scope,
+    given: Seq<Given>,
+    j: formal::Json,
+) -> bool {
+    &&& asks(q, w, at)
     &&& given.len() == args.len()
-    &&& forall|i: int|
-        0 <= i < args.len() ==> worth_any(w, (#[trigger] given[i]).term, at, args[i])
-            && match given[i].test {
-            Some(p) => may_be(w, p, at, told_truth(args[i])),
-            None => true,
-        }
-    &&& row_gives(row.template, row.absent, given, j)
+    &&& forall|i: int| 0 <= i < args.len() ==> given_as(w, at, #[trigger] given[i], args[i])
+    &&& row_gives(template, absent, given, j)
 }
 
 /// Whether the filled row, as a term or a predicate, may give this.
 pub(in crate::kql) open spec fn row_outcome(
-    row: Rowed,
+    test: bool,
     w: World,
     at: Scope,
     j: formal::Json,
     f: Fate<Value>,
 ) -> bool {
-    if row.test {
+    if test {
         exists|p: opentide_semantics::module::Predicate| #[trigger]
             says(j, p) && f == as_value(pred(w, p, at))
     } else {
@@ -248,19 +287,48 @@ pub(in crate::kql) open spec fn row_outcome(
     }
 }
 
-/// What a row of the profile gives: the outcomes of its own expression over any
-/// arguments that come to what the query's do. A name without a row is unsaid.
+/// What the expression of a row gives over any arguments that come to what the
+/// query's do.
+pub(in crate::kql) open spec fn expressed(q: Asked, row: Rowed, args: Seq<Comes>) -> Comes {
+    |f: Fate<Value>|
+        exists|w: World, at: Scope, given: Seq<Given>, j: formal::Json| #[trigger]
+            filled(q, row.template->0, row.absent, args, w, at, given, j) && row_outcome(
+                row.test,
+                w,
+                at,
+                j,
+                f,
+            )
+}
+
+/// An argument of a box: what it comes to, or that read as a truth value.
+pub(in crate::kql) open spec fn passed_on(may: Comes, as_: Comes) -> bool {
+    as_ == may || as_ == told_value(told_truth(may))
+}
+
+/// What a box of this name gives, which is asked of the arguments: whatever the
+/// environment answers for it. A module has one where nobody here says what the
+/// call gives, or where it has no room for what the row says. It is visible in
+/// the module and is never taken for an answer of KQL's.
+pub(in crate::kql) open spec fn by_box(q: Asked, name: Text, args: Seq<Comes>) -> Comes {
+    |f: Fate<Value>|
+        exists|terms: Seq<Comes>| #[trigger]
+            unknown_box(q.env, name, terms)(f) && terms.len() == args.len() && forall|i: int|
+                0 <= i < args.len() ==> passed_on(args[i], #[trigger] terms[i])
+}
+
+/// What an entry of the profile gives: the outcomes of its row's own expression,
+/// or of the box that stands for it. A name without such an expression is
+/// unsaid.
 pub(in crate::kql) open spec fn by_row(
     q: Asked,
     kind: Text,
     name: Text,
     args: Seq<Comes>,
 ) -> Comes {
-    match row_of(kind, name) {
-        Some(row) => |f: Fate<Value>|
-            exists|w: World, at: Scope, given: Seq<Given>, j: formal::Json| #[trigger]
-                filled(q, row, args, w, at, given, j) && row_outcome(row, w, at, j, f),
-        None => anything(),
+    match row_for(kind, name, args.len()) {
+        Some(row) if row.template is Some => either(expressed(q, row, args), by_box(q, name, args)),
+        _ => anything(),
     }
 }
 

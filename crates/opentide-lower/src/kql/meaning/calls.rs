@@ -11,7 +11,7 @@ use super::texts::text_of;
 use super::times::{moved, of_time, part_of, period_of, stamp};
 #[cfg(verus_keep_ghost)]
 use super::values::{
-    Rowed, anything, bind, by_row, converted, either, indexed, mapped, of_all, readings, row_of,
+    Rowed, anything, bind, by_row, converted, either, indexed, mapped, of_all, readings, row_for,
 };
 #[cfg(verus_keep_ghost)]
 use super::{Asked, either_type, found, loose, read, type_named};
@@ -29,7 +29,7 @@ use opentide_semantics::module::CaptureGroup;
 use opentide_semantics::number::{Operation, arithmetic, whole};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::text::{
-    Asks, decimal, digits_value, find, joined, read_pattern, regex_matches, second, split,
+    Asks, digits_value, find, joined, read_pattern, regex_matches, second, split,
 };
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Record, Text, Value, column, one, with};
@@ -102,17 +102,6 @@ pub(in crate::kql) open spec fn conversion_target(name: Text) -> Option<Type> {
         Some(Type::Guid)
     } else {
         None
-    }
-}
-
-/// The name of the row a function has for this many arguments: `name::2`
-/// before `name`.
-pub(in crate::kql) open spec fn row_name(name: Text, arguments: nat) -> Text {
-    let counted = name + "::"@ + decimal(arguments);
-    if row_of("function"@, counted) is Some {
-        counted
-    } else {
-        name
     }
 }
 
@@ -198,7 +187,7 @@ pub(in crate::kql) open spec fn builtin_type(
     } else if name == "datetime_diff"@ || name == "datetime_part"@ || name == "datepart"@ {
         Type::Long
     } else {
-        match row_of("function"@, row_name(name, types.len())) {
+        match row_for("function"@, name, types.len()) {
             Some(row) => match row.gives {
                 Some(gives) => if gives == "all"@ {
                     any_type(types)
@@ -248,7 +237,7 @@ pub(in crate::kql) open spec fn reparsed(q: Asked, x: Comes) -> Comes {
 /// both): the row says which.
 pub(in crate::kql) open spec fn parsed(q: Asked, a: Comes, from: Type) -> Comes {
     if from == Type::Str {
-        by_row(q, "function"@, row_name("parse_json"@, 1), seq![a])
+        by_row(q, "function"@, "parse_json"@, seq![a])
     } else if loose(from) {
         either(a, reparsed(q, a))
     } else {
@@ -801,12 +790,11 @@ pub(in crate::kql) open spec fn by_its_row(
     args: Seq<Comes>,
     types: Seq<Type>,
 ) -> Comes {
-    let row = row_name(name, args.len());
-    match row_of("function"@, row) {
+    match row_for("function"@, name, args.len()) {
         Some(of) => by_row(
             q,
             "function"@,
-            row,
+            name,
             Seq::new(
                 args.len(),
                 |i: int|
