@@ -13,7 +13,9 @@ use opentide_semantics::meaning::World;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::text::{ascii_lower, fold};
+use opentide_semantics::text::{ascii_lower, fold, starts};
+#[cfg(verus_keep_ghost)]
+use super::fits::text_of;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::Value;
 #[cfg(verus_keep_ghost)]
@@ -25,7 +27,7 @@ use super::fits::{gives_call, keeps, textual};
 use super::once::{bound, held, held_one};
 #[cfg(verus_keep_ghost)]
 use super::texts_proof::{
-    Located, algorithm_of, begins, is_one, lemma_add_call, lemma_by_chars, lemma_coalesce_call,
+    Located, Replaced, algorithm_of, flag_of, lemma_replace, lemma_replace_made, unflagged, begins, is_one, lemma_add_call, lemma_by_chars, lemma_coalesce_call,
     lemma_from_the_end, lemma_greatest_call, lemma_hash, lemma_hash_made, lemma_held_nothing,
     lemma_index_call, lemma_locate, lemma_sized_one, lemma_substring, located,
 };
@@ -257,8 +259,6 @@ impl Lower<'_> {
     }
 
     /// `REPLACE`, whose pattern the query writes.
-    // unproved(pending #5242)
-    #[verus_verify(external_body)]
     #[verus_spec(r =>
         ensures
             keeps(*old(self), *final(self)),
@@ -269,17 +269,46 @@ impl Lower<'_> {
             return None;
         }
         let what = self.string(&args[1])?;
+        proof_decl! { let ghost before = *self; }
         let new = self.value(&args[2], stands);
         match new.text() {
             Some(text) if is_plain_replacement(text) => {}
             _ => return None,
         }
-        let (what, case) = flagged(&what);
-        let of = self.value(&args[0], stands).term;
-        let term = Term::call("replace", vec![of, Term::text(what), new.term])
-            .with("dialect", Dialect::Java)
-            .with("case", case);
-        Some(Val::one(term, Ty::Text))
+        let (pattern, case) = flagged(&what);
+        proof_decl! { let ghost second = *self; }
+        let of = self.value(&args[0], stands);
+        proof_decl! {
+            let ghost written = what@;
+            let ghost by = new;
+            let ghost first_value = of;
+        }
+        let of = of.term;
+        let pattern = Term::text(pattern);
+        proof_decl! { let ghost text_term = pattern; }
+        let given = vec![of, pattern, new.term];
+        proof_decl! { let ghost all = given@; }
+        let call = Term::call("replace", given);
+        proof_decl! { let ghost first = call; }
+        let call = call.with("dialect", Dialect::Java);
+        proof_decl! { let ghost middle = call; }
+        let term = call.with("case", case);
+        proof_decl! { let ghost made = term; }
+        let r = Val::one(term, Ty::Text);
+        proof! {
+            let t = Replaced {
+                written,
+                new: text_of(by)->0,
+                of: first_value,
+                by,
+                pattern: text_term,
+                made,
+            };
+            lemma_replace_made(first, middle, made, all, case);
+            assert(all =~= seq![first_value.term, text_term, by.term]);
+            lemma_replace(before, second, args@, t, r, stands);
+        }
+        Some(r)
     }
 
     /// `HASH` by an algorithm the query writes.
@@ -458,21 +487,64 @@ fn element_is(ty: &str) -> Predicate {
 
 /// Whether a new text says its groups and nothing else: `$1` is a group, and any
 /// other `$` an error.
-// unproved(pending #5242)
+#[verus_spec(r =>
+    ensures
+        r ==> !new@.contains('\\'),
+)]
 fn is_plain_replacement(new: &str) -> bool {
-    !new.contains('\\')
-        && new
-            .split('$')
-            .skip(1)
-            .all(|rest| rest.starts_with(|c: char| c.is_ascii_digit()))
+    let mut after_dollar = false;
+    #[cfg_attr(verus_keep_ghost, verus_spec(iter =>
+        invariant
+            iter.seq() == new@,
+            forall|i: int| 0 <= i < iter.index() ==> #[trigger] new@[i] != '\\',
+    ))]
+    for c in new.chars() {
+        if c == '\\' || (after_dollar && !is_digit(c)) {
+            return false;
+        }
+        after_dollar = c == '$';
+    }
+    !after_dollar
+}
+
+/// Whether a character is one of `0` to `9`.
+#[expect(
+    clippy::manual_is_ascii_check,
+    reason = "`is_ascii_digit` has no specification"
+)]
+fn is_digit(c: char) -> bool {
+    matches!(c, '0'..='9')
 }
 
 /// A pattern without its leading `(?i)`, and how it compares letters.
-// unproved(pending #5242)
+#[verus_spec(r =>
+    ensures
+        r.0@ == unflagged(pattern@),
+        r.1 == flag_of(pattern@),
+)]
 fn flagged(pattern: &str) -> (&str, Case) {
-    match pattern.strip_prefix("(?i)") {
-        Some(pattern) => (pattern, Case::Ascii),
-        None => (pattern, Case::Exact),
+    proof! { reveal_strlit("(?i)"); }
+    let len = pattern.unicode_len();
+    let folds = len >= 4
+        && pattern.get_char(0) == '('
+        && pattern.get_char(1) == '?'
+        && pattern.get_char(2) == 'i'
+        && pattern.get_char(3) == ')';
+    proof! {
+        if folds {
+            assert(pattern@.take(4) =~= "(?i)"@);
+            assert(pattern@.subrange(4, len as int) =~= pattern@.skip(4));
+        } else if starts(pattern@, "(?i)"@) {
+            assert(pattern@.take(4)[0] == '(');
+            assert(pattern@.take(4)[1] == '?');
+            assert(pattern@.take(4)[2] == 'i');
+            assert(pattern@.take(4)[3] == ')');
+        }
+    }
+    if folds {
+        (pattern.substring_char(4, len), Case::Ascii)
+    } else {
+        (pattern, Case::Exact)
     }
 }
 

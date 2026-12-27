@@ -24,7 +24,11 @@ use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Text, Value, key, keys, one, two_to};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::words::{Algorithm, TextUnit as Unit};
+use opentide_semantics::words::{Algorithm, Case, Dialect, TextUnit as Unit};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::function::rewritten;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::regex::{Asks, regex_matches};
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
@@ -2109,6 +2113,359 @@ pub(super) proof fn lemma_locate_at(
         lemma_located_worth(w, here, t, values[0], values[1], a, b, v, u);
     }
     assert(premises(w, t.made, held, at, kept, out));
+}
+
+// `REPLACE` --------------------------------------------------------------------------
+/// The pattern of a `REPLACE` as the module has it, without its leading `(?i)`.
+pub(super) open spec fn unflagged(written: Text) -> Text {
+    if starts(written, "(?i)"@) {
+        written.skip(4)
+    } else {
+        written
+    }
+}
+
+/// How the letters of such a pattern compare.
+pub(super) open spec fn flag_of(written: Text) -> Case {
+    if starts(written, "(?i)"@) {
+        Case::Ascii
+    } else {
+        Case::Exact
+    }
+}
+
+/// The function that a module writes for a `REPLACE`.
+pub(super) open spec fn swapping(case: Case) -> means::Function {
+    means::Function::Replace {
+        dialect: Some((means::Choice::Set(Dialect::Java), Seq::empty())),
+        case: means::Choice::Set(case),
+        first: means::Choice::Set(false),
+    }
+}
+
+/// What `REPLACE` gives of a value.
+pub(super) open spec fn swapped_in(v: Value, what: Text, case: Case, new: Text) -> Value {
+    match one(v) {
+        Value::Str(s) => match regex_matches(
+            Dialect::Java,
+            what,
+            Seq::empty(),
+            case,
+            Asks::Groups,
+            s,
+        ) {
+            Some(found) => Value::Str(rewritten(s, found, new, 0, false)),
+            None => Value::Missing,
+        },
+        _ => Value::Missing,
+    }
+}
+
+/// A call of `replace` with its dialect and letter case is read as such.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_replace_made(
+    first: Term,
+    second: Term,
+    r: Term,
+    args: Seq<Term>,
+    case: Case,
+)
+    requires
+        first.formal() == call_json("replace"@, each(args)),
+        plainly(first.formal()),
+        put_in(first.formal(), "dialect"@, Dialect::Java.formal(), second.formal()),
+        put_in(second.formal(), "case"@, case.formal(), r.formal()),
+    ensures
+        plainly(r.formal()),
+        opentide_semantics::canonical::get(r.formal(), "const"@) is None,
+        opentide_semantics::canonical::get(r.formal(), "field"@) is None,
+        made_call(r, swapping(case), args),
+{
+    function_names!();
+    reveal_strlit("dialect");
+    reveal_strlit("case");
+    reveal_strlit("flags");
+    reveal_strlit("first");
+    reveal_strlit("call");
+    reveal_strlit("args");
+    reveal_strlit("lists");
+    reveal_strlit("field");
+    reveal_strlit("const");
+    reveal_strlit("row");
+    let args_json = each(args);
+    lemma_calls("replace"@, args_json);
+    lemma_one_option(
+        first.formal(),
+        "replace"@,
+        args_json,
+        "dialect"@,
+        Dialect::Java.formal(),
+        second.formal(),
+    );
+    lemma_option(
+        second.formal(),
+        "replace"@,
+        args_json,
+        "case"@,
+        case.formal(),
+        r.formal(),
+    );
+    assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies (
+    x matches means::Term::Call(g, xs, false) && g == swapping(case) && terms_say(args_json, xs)) by {
+        let deep = lemma_called(r.formal(), "replace"@, args_json, x);
+        Dialect::Java.lemma_reads();
+        case.lemma_reads();
+        reveal(form::function_form);
+        reveal(form::replace_form);
+    }
+}
+
+/// A text the lowering writes is worth that text.
+pub(super) proof fn lemma_text_worth(w: World, r: Term, at: Scope, of: Text)
+    requires
+        forall|x: means::Term| #[trigger]
+            says_term(r.formal(), x) ==> x == means::Term::Const(Value::Str(of)),
+    ensures
+        worth(w, r, at, Value::Str(of)),
+{
+    assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies gives(
+        w,
+        x,
+        at,
+        Value::Str(of),
+    ) by {
+        reveal(gives);
+        reveal(term);
+    }
+}
+
+/// `replace` of a module by a pattern in Java's dialect.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_replace_call(
+    e: Env,
+    case: Case,
+    v: Value,
+    what: Text,
+    new: Text,
+    inner: spec_fn(int, Value) -> Fate<Value>,
+)
+    requires
+        textual(v),
+    ensures
+        call(e, swapping(case), seq![v, Value::Str(what), Value::Str(new)], false, inner) == Ok::<
+            Value,
+            Stop,
+        >(swapped_in(v, what, case, new)),
+{
+    reveal(call);
+    reveal(function);
+    let values = seq![v, Value::Str(what), Value::Str(new)];
+    let ones = values.map_values(|x: Value| one(x));
+    assert(ones =~= seq![one(v), Value::Str(what), Value::Str(new)]);
+    assert(ones[0] == one(v));
+    assert(ones[1] == Value::Str(what));
+    assert(ones[2] == Value::Str(new));
+}
+
+/// What `meaning` says of a `REPLACE` whose pattern and new text are written.
+pub(super) proof fn lemma_replace_value(
+    q: Asked,
+    of: Expr,
+    c: Call,
+    written: Text,
+    new: Text,
+)
+    requires
+        of.says == Says::Call(c),
+        c.name@ == "replace"@,
+        c.args@.len() == 3,
+        !(c.kind is Aggregate),
+        meaning::text_literal(c.args@[1]) == Some(written),
+        meaning::text_literal(c.args@[2]) == Some(new),
+        !new.contains('\\'),
+        pattern_is_read(q, c, meaning::value(q, c.args@[0])),
+    ensures
+        meaning::value(q, of) == swapped_in(
+            meaning::value(q, c.args@[0]),
+            unflagged(written),
+            flag_of(written),
+            new,
+        ),
+        meaning::value(q, c.args@[2]) == Value::Str(new),
+{
+    function_names!();
+    lemma_call_value(q, of, c);
+    reveal(meaning::called);
+}
+
+/// The type of a `REPLACE`.
+pub(super) proof fn lemma_replace_typed(cols: meaning::Columns, of: Expr, c: Call)
+    requires
+        of.says == Says::Call(c),
+        c.name@ == "replace"@,
+    ensures
+        meaning::type_of(cols, of) == Ty::Text,
+        meaning::single(cols, of),
+{
+    function_names!();
+}
+
+/// What is known of the arguments of a `REPLACE` and of its term.
+pub(super) struct Replaced {
+    pub(super) written: Text,
+    pub(super) new: Text,
+    pub(super) of: Val,
+    pub(super) by: Val,
+    pub(super) pattern: Term,
+    pub(super) made: Term,
+}
+
+/// The terms are those of a `REPLACE` with these arguments.
+pub(super) open spec fn replaced(
+    l: Lower<'_>,
+    second: Lower<'_>,
+    args: Seq<Expr>,
+    t: Replaced,
+    stands: Stands,
+) -> bool {
+    &&& args.len() == 3
+    &&& meaning::text_literal(args[1]) == Some(t.written)
+    &&& gives_expr(l, t.by, args[2], stands)
+    &&& text_of(t.by) == Some(t.new)
+    &&& !t.new.contains('\\')
+    &&& keeps(l, second)
+    &&& gives_expr(second, t.of, args[0], stands)
+    &&& forall|x: means::Term| #[trigger]
+        says_term(t.pattern.formal(), x) ==> x == means::Term::Const(
+            Value::Str(unflagged(t.written)),
+        )
+    &&& made_call(t.made, swapping(flag_of(t.written)), seq![t.of.term, t.pattern, t.by.term])
+}
+
+/// `REPLACE` by a pattern the query writes rewrites what it finds.
+pub(super) proof fn lemma_replace(
+    l: Lower<'_>,
+    second: Lower<'_>,
+    args: Seq<Expr>,
+    t: Replaced,
+    r: Val,
+    stands: Stands,
+)
+    requires
+        replaced(l, second, args, t, stands),
+        r.term == t.made,
+        r.ty == Ty::Text,
+        r.one,
+        plainly(t.made.formal()),
+        const_of(t.made) is None,
+        column_in(t.made) is None,
+    ensures
+        forall|e: Expr| #[trigger] calls(e, "replace"@, args) ==> gives_expr(l, r, e, stands),
+{
+    let cols = cols_of(l.env);
+    assert forall|e: Expr| #[trigger] calls(e, "replace"@, args) implies gives_expr(
+        l,
+        r,
+        e,
+        stands,
+    ) by {
+        let c = match e.says {
+            Says::Call(c) => c,
+            _ => arbitrary(),
+        };
+        if typed(cols, e) {
+            lemma_replace_typed(cols, e, c);
+            lemma_shaped_call(cols, r, e, c);
+        }
+        assert forall|q: Asked, w: World, at: Scope|
+            #![trigger stays_worth(w, r.term, at, meaning::value(q, e))]
+            fits(l, q, w, at) && covered(q, stands.choosing, e) && steady(q, stands, e) ==> {
+                &&& stays_worth(w, r.term, at, meaning::value(q, e))
+                &&& r.one ==> !(meaning::value(q, e) is List)
+            } by {
+            if fits(l, q, w, at) && covered(q, stands.choosing, e) && steady(q, stands, e) {
+                lemma_replace_at(l, second, args, t, stands, e, c, q, w, at);
+            }
+        }
+    }
+}
+
+/// [`lemma_replace`] where the call is asked.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_replace_at(
+    l: Lower<'_>,
+    second: Lower<'_>,
+    args: Seq<Expr>,
+    t: Replaced,
+    stands: Stands,
+    e: Expr,
+    c: Call,
+    q: Asked,
+    w: World,
+    at: Scope,
+)
+    requires
+        replaced(l, second, args, t, stands),
+        e.says == Says::Call(c),
+        calls(e, "replace"@, args),
+        fits(l, q, w, at),
+        covered(q, stands.choosing, e),
+        steady(q, stands, e),
+    ensures
+        stays_worth(w, t.made, at, meaning::value(q, e)),
+        !(meaning::value(q, e) is List),
+{
+    hide(covered);
+    hide(steady);
+    hide(typed);
+    hide(shaped);
+    hide(meaning::value);
+    function_names!();
+    lemma_argument(l, second, t.of, e, c, 0, stands, q, w, at);
+    lemma_argument(l, l, t.by, e, c, 2, stands, q, w, at);
+    let v = meaning::value(q, args[0]);
+    lemma_covered_call(q, stands.choosing, e, c);
+    assert(textual(v) && pattern_is_read(q, c, v)) by {
+        let arg = |i: int| meaning::value(q, c.args@[i]);
+        assert(arg(0) == v);
+    }
+    assert(meaning::text_literal(args[2]) == Some(t.new)) by {
+        reveal(shaped);
+    }
+    lemma_replace_value(q, e, c, t.written, t.new);
+    let what = unflagged(t.written);
+    let case = flag_of(t.written);
+    let out = swapped_in(v, what, case, t.new);
+    assert forall|here: Scope| #[trigger] elsewhere(here, at) implies worth(
+        w,
+        t.made,
+        here,
+        out,
+    ) by {
+        assert(worth(w, t.of.term, here, v));
+        assert(worth(w, t.by.term, here, Value::Str(t.new)));
+        lemma_text_worth(w, t.pattern, here, what);
+        let f = swapping(case);
+        let values = seq![v, Value::Str(what), Value::Str(t.new)];
+        assert forall|inner: spec_fn(int, Value) -> Fate<Value>| #[trigger]
+            call(w.env, f, values, false, inner) == Ok::<Value, Stop>(out) by {
+            lemma_replace_call(w.env, case, v, what, t.new, inner);
+        }
+        let given = seq![t.of.term, t.pattern, t.by.term];
+        assert forall|i: int| 0 <= i < given.len() implies worth(
+            w,
+            #[trigger] given[i],
+            here,
+            values[i],
+        ) by {
+            if i == 0 {
+            } else if i == 1 {
+            } else {
+                assert(i == 2);
+            }
+        }
+        lemma_call_worth(w, t.made, f, given, here, values, out);
+    }
 }
 
 } // verus!
