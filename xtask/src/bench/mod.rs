@@ -92,6 +92,20 @@ pub struct BenchArgs {
     /// With --check: fail every measured command no reference applies to (CI)
     #[arg(long, requires = "check")]
     require_reference: bool,
+    /// With --check: when all that fails are times over the base branch's last
+    /// results, pass and write the commands' ids to FILE: a second machine decides
+    #[arg(long, value_name = "FILE", requires = "check")]
+    over: Option<PathBuf>,
+    /// With --check: this is the second machine for these commands: fail each one
+    /// that three last results on its CPU do not hold
+    #[arg(
+        long,
+        value_name = "ID",
+        value_delimiter = ',',
+        requires = "check",
+        conflicts_with = "over"
+    )]
+    decide: Vec<String>,
     /// The implementation to run: this workspace's, built --release: the
     /// opentide binary for every command, the language server, and `load`,
     /// with startup and explain through the console script, opentide._cli:main
@@ -172,6 +186,8 @@ impl BenchArgs {
                 previous: self.previous,
                 summary: self.summary,
                 require_reference: self.require_reference,
+                over: self.over,
+                decide: self.decide,
             });
         }
         if let Some(files) = self.growth
@@ -541,6 +557,10 @@ pub struct CheckOptions {
     pub summary: Option<PathBuf>,
     /// Fail every measured command no reference applies to (CI).
     pub require_reference: bool,
+    /// Where the ids of the commands left to a second machine go.
+    pub over: Option<PathBuf>,
+    /// The commands a first machine left to this one.
+    pub decide: Vec<String>,
 }
 
 /// What the arguments ask for.
@@ -616,12 +636,19 @@ pub fn main(args: BenchArgs) -> ExitCode {
 }
 
 fn run_check(options: &CheckOptions) -> Result<bool> {
-    let (outcome, report) = check::check_files(
+    let (mut outcome, report) = check::check_files(
         &options.budgets,
         &options.report,
         options.previous.as_deref(),
         options.require_reference,
     )?;
+    outcome.decide(&options.decide);
+    let mut left = Vec::new();
+    if let Some(path) = &options.over {
+        left = outcome.leave_to_a_second_machine();
+        std::fs::write(path, left.join(","))
+            .with_context(|| format!("write {}", path.display()))?;
+    }
     let summary = check::summary_markdown(&outcome, &report);
     print!("{summary}");
     if let Some(path) = &options.summary {
@@ -636,7 +663,12 @@ fn run_check(options: &CheckOptions) -> Result<bool> {
     for failure in &outcome.failures {
         eprintln!("error: {failure}");
     }
-    if outcome.passed() {
+    if !left.is_empty() {
+        eprintln!(
+            "bench --check: slower than the last results, a second machine decides: {}",
+            left.join(", ")
+        );
+    } else if outcome.passed() {
         eprintln!("bench --check: every command is within its budget");
     } else {
         eprintln!(
