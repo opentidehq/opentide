@@ -1,0 +1,23 @@
+{
+  "about": "the `step` of a `fill` is above 0: a step of 0 never reaches `to`",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "fill",
+        "input": {"node": "source", "name": "events"},
+        "keys": [],
+        "axis": "t",
+        "from": {"const": 0},
+        "to": {"const": 1},
+        "step": 0,
+        "set": [],
+        "on_empty": "row"
+      }
+    },
+    "alert": null
+  },
+  "says": "is not valid under any of the given schemas"
+}

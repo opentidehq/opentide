@@ -374,6 +374,89 @@ fn a_write_has_the_columns_that_select_leaves_out() {
     }
 }
 
+/// The columns that a join with the table made stand aside for a write to it:
+/// where there is no such column, nothing does.
+#[test]
+fn a_write_puts_aside_what_a_join_made_alone() {
+    let aside = |query: &str| module_of(query).to_string().contains("$joined.");
+    let write = "export: %t.write_row(c: $p)\nselect: $p";
+    let joined = "$e.principal.hostname = %t.a\noutcome: $p = $e.principal.port\n";
+    assert!(aside(&format!("{joined}{write}, %t.c")));
+    let module = module_of(&format!("{joined}{write}, %t.c"));
+    let dropped = having(&module, "drop");
+    assert!(
+        dropped
+            .iter()
+            .any(|o| o["drop"] == serde_json::json!(["$joined.%t.c"])),
+        "{module}"
+    );
+    // Nothing reads the column, so the join does not have it.
+    assert!(!aside(&format!("{joined}{write}")));
+    // The table that is joined is another one.
+    let other = joined.replace("%t", "%u");
+    assert!(!aside(&format!("{other}{write}, %u.c")));
+    // The groups have no column of the table.
+    let grouped = "$e.principal.hostname = %t.a\n$e.principal.ip = %t.c\n\
+                   match: $e.principal.port\noutcome: $p = count($e.metadata.id)\n";
+    assert!(!aside(&format!("{grouped}{write}")));
+}
+
+/// `dedup` reads each copy of an event, and the event is there once before
+/// `limit` counts, in the order that it cuts, and before a write.
+#[test]
+fn a_search_gives_an_event_once_between_dedup_and_limit() {
+    let module = module_of(
+        "principal.ip != \"\"\ndedup: target.hostname\norder: principal.ip desc\nlimit: 2\n\
+         export: %t.write_row(a: principal.hostname)",
+    );
+    let nodes = having(&module, "node");
+    let steps: Vec<(&str, usize)> = nodes
+        .iter()
+        .filter(|o| o["node"] == "keep" || o["node"] == "write")
+        .map(|o| {
+            let sorted = o.get("order").and_then(Value::as_array).map_or(0, Vec::len);
+            let by = match o.get("per").and_then(|per| per.get(0)) {
+                Some(key) if key["field"] == "$id" => "event",
+                Some(_) => "dedup",
+                None if o["node"] == "write" => "write",
+                None => "limit",
+            };
+            (by, sorted)
+        })
+        .collect();
+    let last_first = [("write", 0), ("limit", 1), ("event", 1), ("dedup", 0)];
+    assert_eq!(steps, last_first, "{module}");
+    // What unnests nothing has each event once already.
+    let module =
+        module_of("$e.principal.hostname = $f.principal.hostname\nall $e.principal.ip != \"\"");
+    let nodes = having(&module, "node");
+    assert!(nodes.iter().all(|o| o["node"] != "keep"), "{module}");
+}
+
+/// A condition on a variable that several events have is said of one of them,
+/// and a variable made of an outcome, which is of no event, is still defined.
+#[test]
+fn a_condition_on_a_shared_variable_is_said_once() {
+    let rule = |line: &str| {
+        module_of(&format!(
+            "rule r {{\n events:\n $x = $a.principal.hostname\n $x = $b.principal.hostname\n {line}\n \
+             match:\n $x by 5m\n outcome:\n $o = \"q\"\n condition:\n $a and $b\n}}"
+        ))
+    };
+    let module = rule("$x != \"h\"");
+    let nodes = having(&module, "node");
+    let said = nodes
+        .iter()
+        .filter(|o| o["node"] == "filter" && o["where"]["values"][0]["const"] == "h");
+    assert_eq!(said.count(), 1, "{module}");
+    let module = rule("$y = strings.concat($o, $b.target.hostname)\n $y != \"k\"");
+    let unread = having(&module, "box");
+    assert!(
+        !unread.is_empty() && unread.iter().all(|o| o["args"][0]["const"] == "$o"),
+        "{module}"
+    );
+}
+
 /// `unselect` leaves out the column of the event that it names, not that of
 /// another one.
 #[test]

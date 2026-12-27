@@ -1,0 +1,13 @@
+{
+  "about": "`begins` is a time as every other: one past 64 bits of nanoseconds is refused",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {"node": "source", "name": "events"}
+    },
+    "alert": {"schedule": {"every": "1h", "lookback": "1h", "begins": "9999-12-31T23:59:59Z"}, "unit": "row"}
+  },
+  "says": "not a time: '9999-12-31T23:59:59Z'"
+}
