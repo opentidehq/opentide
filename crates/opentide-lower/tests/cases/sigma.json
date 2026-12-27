@@ -8548,6 +8548,54 @@
   ]
  },
  {
+  "name": "value_count counts a list of one element as that value",
+  "query": "title: c\ncorrelation:\n  type: value_count\n  rules:\n    - p\n  timespan: 1m\n  condition:\n    field: ip\n    gte: 2\n---\ntitle: p\nname: p\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: a\n  condition: s\n",
+  "covers": [
+   "correlation type::value_count"
+  ],
+  "says": "hand",
+  "source": "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-correlation-rules-specification.md#value-count-value_count",
+  "events": [
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:00Z",
+    "fields": {
+     "f": "a",
+     "ip": [
+      1
+     ]
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:01Z",
+    "fields": {
+     "f": "a",
+     "ip": 1
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:02Z",
+    "fields": {
+     "f": "a",
+     "ip": [
+      2
+     ]
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "sigma:time_frame": 0,
+    "sigma:key_lists": 1
+   }
+  },
+  "ids": [
+   "c"
+  ]
+ },
+ {
   "name": "value_count of two fields with lists counts each combination",
   "query": "title: c\ncorrelation:\n  type: value_count\n  rules:\n    - p\n  timespan: 1m\n  condition:\n    field: [ip, port]\n    gte: 4\n---\ntitle: p\nname: p\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: a\n  condition: s\n",
   "covers": [
@@ -8910,6 +8958,110 @@
   },
   "ids": [
    "b"
+  ]
+ },
+ {
+  "name": "a key with several values under an alias is in the group of each",
+  "query": "title: c\ncorrelation:\n  type: event_count\n  rules:\n    - p\n    - q\n  group-by:\n    - who\n  aliases:\n    who:\n      p: User\n      q: Account\n  timespan: 1m\n  condition:\n    gte: 2\n---\ntitle: p\nname: p\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: a\n  condition: s\n---\ntitle: q\nname: q\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: b\n  condition: s\n",
+  "covers": [
+   "correlation type::event_count"
+  ],
+  "says": "hand",
+  "source": "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-correlation-rules-specification.md",
+  "events": [
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:00Z",
+    "fields": {
+     "f": "a",
+     "User": [
+      "u",
+      "v"
+     ]
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:01Z",
+    "fields": {
+     "f": "b",
+     "Account": [
+      "v",
+      "w"
+     ]
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:02Z",
+    "fields": {
+     "f": "b",
+     "Account": "u"
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "sigma:time_frame": 0,
+    "sigma:key_lists": 0,
+    "sigma:missing_key": 0
+   }
+  },
+  "ids": [
+   "b",
+   "c"
+  ]
+ },
+ {
+  "name": "a correlation over another one reads the group of each row, not the list",
+  "query": "title: o\ncorrelation:\n  type: value_count\n  rules:\n    - i\n  timespan: 1m\n  condition:\n    field: User\n    gte: 2\n---\ntitle: i\nname: i\ncorrelation:\n  type: event_count\n  rules:\n    - p\n  group-by:\n    - User\n  timespan: 1m\n  condition:\n    gte: 2\n---\ntitle: p\nname: p\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: a\n  condition: s\n",
+  "covers": [
+   "correlation type::value_count"
+  ],
+  "says": "hand",
+  "source": "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-correlation-rules-specification.md#value-count-value_count",
+  "events": [
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:00Z",
+    "fields": {
+     "f": "a",
+     "User": [
+      "u",
+      "v"
+     ]
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:01Z",
+    "fields": {
+     "f": "a",
+     "User": [
+      "v",
+      "w"
+     ]
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:02Z",
+    "fields": {
+     "f": "a",
+     "User": "u"
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "sigma:time_frame": 0,
+    "sigma:key_lists": 0,
+    "sigma:missing_key": 0,
+    "sigma:nested_time": 0
+   }
+  },
+  "ids": [
+   "c"
   ]
  },
  {
