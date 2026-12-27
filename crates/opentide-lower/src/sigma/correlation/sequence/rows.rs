@@ -28,7 +28,7 @@ use super::node::texts_of;
 use crate::form::{Duration, Value as _};
 use crate::made::Reads as _;
 use crate::told::sequences::{
-    Reading, entry, fit, has_row, in_turn, is_plain, lemma_occurrence_ends, lemma_occurrence_reads,
+    Reading, entry, fit, has_row, in_turn, is_plain, lemma_end_time, lemma_occurrence_ends, lemma_occurrence_reads,
     names_apart, occurrence, pair_at, pair_fits, reads_steps, rows_at, times_at, turn_at, values,
 };
 
@@ -1279,6 +1279,8 @@ proof fn lemma_out_times(
     assert(times_of(e, all, one) =~= times_at(s, r, at));
     lemma_extreme_time(times_of(e, all, one), false);
     lemma_extreme_time(times_of(e, all, one), true);
+    lemma_end_time(s, times_at(s, r, at), false);
+    lemma_end_time(s, times_at(s, r, at), true);
     lemma_occurrence_ends(s, r, at);
 }
 
