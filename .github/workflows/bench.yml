@@ -2,6 +2,10 @@
 # (xtask/src/bench/) on the heavy workspace, held by `cargo xtask bench --check` to
 # tests/bench/budgets.toml and to the last result of the comparison base.
 #
+# One machine can be slower than another of the same CPU model. When all that fails is a
+# time over the last results, the first job passes and names the commands (`over`), and a
+# second job measures on a second machine and decides.
+#
 # When: in the nightly (nightly.yml's `benchmarks` job calls this workflow; the schedule
 # runs on the default branch, and Run workflow on nightly.yml runs it on another) and on
 # demand (Run workflow on this one, which on a branch is how a
@@ -13,8 +17,10 @@
 # artifact of the newest run there, of the nightly or of this workflow alone, whose job
 # succeeded on the same CPU model (scripts/ci/bench_reference.py). A job that failed its
 # check is never the reference, so a regression stays red until it is fixed or the
-# budgets are re-recorded on purpose. Each run keeps its own results as the bench-rust
-# artifact for 90 days.
+# budgets are re-recorded on purpose.
+# Each run keeps its results for 90 days as the bench-rust artifact, and what is never a
+# reference under another name: bench-rust-over is left to the second machine, and
+# bench-rust-again failed there.
 #
 # Safety: no `pull_request_target`; a run has a read-only token and no secrets.
 # The benchmarks reach no tenant: `deploy` runs with --dry-run, and every measured
@@ -47,6 +53,8 @@ jobs:
       cancel-in-progress: false
     runs-on: ubuntu-24.04
     timeout-minutes: 90
+    outputs:
+      over: ${{ steps.check.outputs.over }}
     permissions:
       contents: read
       actions: read # gh run list and gh run download: the base branch's last result
@@ -64,51 +72,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Set up Rust
-        run: rustup toolchain install --profile minimal --no-self-update
-
-      # Restore-only: the full set's compiler cache for Linux, which ci.yml's
-      # `conformance` saves (its RUSTFLAGS and dev debug level, set above, so
-      # that the crates both build hit). This workflow saves none: its two
-      # target trees evicted the caches pull requests restore (the 10 GB
-      # GitHub keeps per repository).
-      - uses: taiki-e/install-action@cb21635faa06ceaf680d847699fdb2eecaf38b39 # v2.91.6
-        with:
-          tool: sccache@0.19.0
-      # The compiler cache's week: a family's copies are keyed on the toolchain,
-      # the ISO week and the run that saved them (.github/actions/rust-setup):
-      # the newest of this week, else the newest.
-      - name: Compiler cache week
-        id: week
-        shell: bash
-        run: echo "week=$(date -u +%G-W%V)" >> "$GITHUB_OUTPUT"
-      - name: Restore the compiler cache
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ env.SCCACHE_DIR }}
-          key: sccache-full-set-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-${{ steps.week.outputs.week }}-${{ github.run_id }}
-          restore-keys: |
-            sccache-full-set-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-${{ steps.week.outputs.week }}-
-            sccache-full-set-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-
-
-      # One uv release: the oracle's Python (ORACLE_PYTHON in xtask/src/bench/oracle.rs) is
-      # a uv-managed download this release knows.
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-        with:
-          version: "0.11.32"
-          enable-cache: false
-
-      - name: Build xtask
-        run: cargo build --locked --package xtask
-
-      # The rust engine measures startup (`opentide --version`) and `explain` through
-      # the console script, opentide._cli:main (UC-3.8b, #960): `uv sync` installs it
-      # in .venv, with the engine built in the develop profile (release without LTO).
-      - name: Install the console script
-        run: uv sync --locked --no-dev
-
-      - name: Run the benchmarks
-        run: cargo xtask bench --engine "$ENGINE" --scale 1 --json --out bench.json > /dev/null
+      - uses: ./.github/actions/bench-rust
 
       # `deploy --dry-run` and `generate docs` on the heavy workspace (which declares
       # tenants for five platforms) under strace, with the release binary the
@@ -153,6 +117,7 @@ jobs:
         run: python3 scripts/ci/bench_reference.py bench.json previous
 
       - name: Check against the budgets
+        id: check
         run: |
           previous=()
           if [ -f previous/bench.json ]; then
@@ -163,7 +128,12 @@ jobs:
           # gate off silently (and that run never becomes the reference).
           cargo xtask bench --check tests/bench/budgets.toml bench.json "${previous[@]}" \
             --require-reference \
+            --over over.txt \
             --summary "$GITHUB_STEP_SUMMARY"
+          # Not empty: only times over the last results failed; `bench-again` decides.
+          if [ -s over.txt ]; then
+            echo "over=$(cat over.txt)" >> "$GITHUB_OUTPUT"
+          fi
 
       # The budgets above are for 500 rules, where a scan of every object for
       # each object still fits: `generate docs` took 126 s on 5,000 rules in
@@ -181,7 +151,65 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}
         with:
-          name: bench-rust
+          # bench_reference.py downloads `bench-rust`: never an undecided result.
+          name: ${{ steps.check.outputs.over != '' && 'bench-rust-over' || 'bench-rust' }}
+          path: bench.json
+          if-no-files-found: ignore
+          retention-days: 90
+
+  # The same measurement on a second machine, checked in full: its result stands. It
+  # also fails a command of `over` that this CPU model has too few results to decide.
+  bench-again:
+    name: Benchmarks (rust, second machine)
+    needs: bench
+    if: needs.bench.outputs.over != ''
+    concurrency:
+      group: bench-${{ github.run_id }}-rust-again
+      cancel-in-progress: false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      actions: read # gh run list and gh run download: the base branch's last result
+    env:
+      RUSTFLAGS: "-Dwarnings"
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+      RUSTC_WRAPPER: sccache
+      SCCACHE_DIR: ${{ github.workspace }}/.sccache
+      SCCACHE_CACHE_SIZE: 2G
+      # The Rust command line (the opentide binary), the language server and the
+      # workspace load.
+      ENGINE: rust
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: ./.github/actions/bench-rust
+
+      - name: Find the base branch's last result
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/ci/bench_reference.py bench.json previous
+
+      - name: Check against the budgets
+        env:
+          OVER: ${{ needs.bench.outputs.over }}
+        run: |
+          previous=()
+          if [ -f previous/bench.json ]; then
+            previous=(--previous previous/bench.json)
+          fi
+          cargo xtask bench --check tests/bench/budgets.toml bench.json "${previous[@]}" \
+            --require-reference \
+            --decide "$OVER" \
+            --summary "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          # `bench-rust` is the reference of later runs: only a result that passed.
+          name: ${{ job.status == 'success' && 'bench-rust' || 'bench-rust-again' }}
           path: bench.json
           if-no-files-found: ignore
           retention-days: 90

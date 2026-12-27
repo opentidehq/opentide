@@ -424,3 +424,67 @@ fn a_regression_names_the_base_branch() {
         "{unnamed}"
     );
 }
+
+/// `--over` and `--decide`, as bench.yml's two jobs pass a slow time from one
+/// machine to another: the exit code, the file, and the refusal of both at once.
+#[test]
+fn a_time_over_the_last_results_is_decided_by_a_second_machine() {
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/cmd/bench.in");
+    let dir = scratch("second-machine");
+    let run: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(fixtures.join("pass.json")).unwrap())
+            .unwrap();
+    // Three results as this run's, but `validate` took 2.5 s and not 3.1 s.
+    let mut faster = run.clone();
+    faster["results"][0]["median_s"] = 2.5.into();
+    let (fast, same) = (dir.join("fast.json"), dir.join("same.json"));
+    std::fs::write(
+        &fast,
+        serde_json::json!([faster, faster, faster]).to_string(),
+    )
+    .unwrap();
+    std::fs::write(&same, serde_json::json!([run, run, run]).to_string()).unwrap();
+    let over = dir.join("over.txt");
+    let check = |previous: &Path, more: &[&str]| {
+        let output = Command::new(env!("CARGO_BIN_EXE_xtask"))
+            .current_dir(&fixtures)
+            .args([
+                "bench",
+                "--check",
+                "budgets.toml",
+                "pass.json",
+                "--previous",
+            ])
+            .arg(previous)
+            .args(more)
+            .output()
+            .expect("run xtask");
+        let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+        (output.status.code(), stderr)
+    };
+    let first = ["--over", over.to_str().unwrap()];
+
+    assert_eq!(check(&fast, &[]).0, Some(1));
+    let (code, stderr) = check(&fast, &first);
+    assert_eq!(code, Some(0), "{stderr}");
+    assert!(
+        stderr.contains("a second machine decides: validate_clean"),
+        "{stderr}"
+    );
+    assert_eq!(std::fs::read_to_string(&over).unwrap(), "validate_clean");
+
+    // Slower there too, as fast as the last results there, and no results there.
+    let second = ["--decide", "validate_clean"];
+    assert_eq!(check(&fast, &second).0, Some(1));
+    assert_eq!(check(&same, &second).0, Some(0));
+    let alone = fixtures.join("development.json");
+    let (code, stderr) = check(&alone, &second);
+    assert_eq!(code, Some(1), "{stderr}");
+    assert!(stderr.contains("fewer than 3 on its CPU"), "{stderr}");
+
+    // Nothing over: the file says so.
+    assert_eq!(check(&same, &first).0, Some(0));
+    assert_eq!(std::fs::read_to_string(&over).unwrap(), "");
+    assert_eq!(check(&same, &[first, second].concat()).0, Some(2));
+    std::fs::remove_dir_all(dir).unwrap();
+}

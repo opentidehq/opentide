@@ -72,7 +72,8 @@ class FakeGh:
             run_id, target = args[2], Path(args[args.index("--dir") + 1])
             self.downloads.append(run_id)
             cpu = self.runs[run_id].get("cpu")
-            if cpu is None:
+            artifacts = self.runs[run_id].get("artifacts", ["bench-rust"])
+            if cpu is None or args[args.index("--name") + 1] not in artifacts:
                 raise subprocess.CalledProcessError(1, args)
             target.mkdir(parents=True)
             (target / "bench.json").write_text(
@@ -169,10 +170,13 @@ def test_a_failed_job_another_cpu_a_lost_artifact_this_run_or_a_pr_is_never_the_
         "2": ci_nightly("2026-11-11T00:00:00Z", conclusion="failure"),
         "3": ci_nightly("2026-11-12T00:00:00Z", cpu="Intel Xeon Platinum 8573C"),
         "4": bench_alone("2026-11-13T00:00:00Z", cpu=None),
+        # Its job passed and left a time to a second machine, which failed it.
+        "6": bench_alone("2026-11-14T00:00:00Z"),
     }
+    runs["6"]["artifacts"] = ["bench-rust-over", "bench-rust-again"]
     found, fake = find(tmp_path, runs)
     assert found == ["1"]
-    assert fake.downloads == ["4", "3", "1"]
+    assert fake.downloads == ["6", "4", "3", "1"]
     # This run (900) and a pull request's never are either.
     runs = {"900": ci_nightly("2026-11-15T00:00:00Z"), "5": bench_alone("2026-11-14T00:00:00Z")}
     runs["5"]["event"] = "pull_request"
@@ -265,3 +269,38 @@ def test_the_workflows_agree_with_the_names_it_looks_for() -> None:
     # The nightly runs on its own schedule; the events the reference reads include it.
     on = yaml.safe_load((workflows / "nightly.yml").read_text(encoding="utf-8"))[True]
     assert "schedule" in on and "schedule" in bench_reference.EVENTS
+
+
+def test_only_a_second_machine_turns_an_undecided_result_into_a_reference() -> None:
+    """Each of these, broken, leaves the workflow green: a time over the last results would
+    pass unchecked, or an undecided or failed result would become a reference."""
+    import yaml
+
+    path = Path(__file__).resolve().parents[2] / ".github" / "workflows" / "bench.yml"
+    jobs = yaml.safe_load(path.read_text(encoding="utf-8"))["jobs"]
+    first, second = jobs["bench"], jobs["bench-again"]
+    assert bench_reference.is_bench_job(first["name"], "rust")
+    assert not bench_reference.is_bench_job(second["name"], "rust")
+    assert first["outputs"]["over"] == "${{ steps.check.outputs.over }}"
+    assert second["needs"] == "bench"
+    assert second["if"] == "needs.bench.outputs.over != ''"
+
+    def step(job: dict[str, Any], part: str) -> dict[str, Any]:
+        return next(s for s in job["steps"] if part in f"{s.get('name')} {s.get('uses')}")
+
+    checks = [step(job, "Check against the budgets") for job in (first, second)]
+    for check in checks:
+        assert "--require-reference" in check["run"]
+        assert "--previous" in check["run"]
+    assert checks[0]["id"] == "check"
+    assert "--over over.txt" in checks[0]["run"] and "--decide" not in checks[0]["run"]
+    assert 'echo "over=$(cat over.txt)" >> "$GITHUB_OUTPUT"' in checks[0]["run"]
+    assert '--decide "$OVER"' in checks[1]["run"] and "--over " not in checks[1]["run"]
+    assert checks[1]["env"]["OVER"] == "${{ needs.bench.outputs.over }}"
+
+    uploads = [step(job, "actions/upload-artifact@") for job in (first, second)]
+    assert [upload["with"]["name"] for upload in uploads] == [
+        "${{ steps.check.outputs.over != '' && 'bench-rust-over' || 'bench-rust' }}",
+        "${{ job.status == 'success' && 'bench-rust' || 'bench-rust-again' }}",
+    ]
+    assert all(upload["if"] == "${{ !cancelled() }}" for upload in uploads)

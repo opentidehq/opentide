@@ -47,7 +47,9 @@
 # sets the reference alone: with fewer than three, the last one alone is reported in the Δ
 # column and noted as advisory, and never fails the run). A difference within
 # the noise floor never does. A last result measured before the recorded reference
-# (policy.reference_unix) is not compared with.
+# (policy.reference_unix) is not compared with. One machine can be slower than another of
+# its CPU model, so when all that fails are times over these results, a second machine
+# decides (--over, --decide; .github/workflows/bench.yml).
 # To re-record the baseline: run the Benchmarks workflow on development, check the run's
 # runner and numbers, and copy its medians here in a change of its own that says why.
 

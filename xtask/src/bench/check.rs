@@ -718,6 +718,21 @@ impl Outcome {
         self.failures.is_empty()
     }
 
+    /// The run's verdict, as the summary's heading says it.
+    fn verdict(&self) -> &'static str {
+        if !self.passed() {
+            "FAILED"
+        } else if self
+            .rows
+            .iter()
+            .any(|row| row.verdict == Verdict::Undecided)
+        {
+            "slower than the last results, a second machine decides"
+        } else {
+            "passed"
+        }
+    }
+
     /// Leaves the times over the base branch's last results to a second
     /// machine, when they are all that failed: they are failures no more, and
     /// the ids of their commands are returned. With any other failure nothing
@@ -1750,14 +1765,7 @@ fn percent(value: Option<f64>) -> String {
 /// deltas), the failures, and a chart of the medians against their budgets.
 pub fn summary_markdown(outcome: &Outcome, report: &Report) -> String {
     let mut out = String::new();
-    let undecided = |row: &Row| row.verdict == Verdict::Undecided;
-    let verdict = if !outcome.passed() {
-        "FAILED"
-    } else if outcome.rows.iter().any(undecided) {
-        "slower than the last results, a second machine decides"
-    } else {
-        "passed"
-    };
+    let verdict = outcome.verdict();
     let base = base_branch();
     let _ = writeln!(
         out,

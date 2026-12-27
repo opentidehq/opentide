@@ -114,6 +114,9 @@ every key.
 - **What fails a run:** more than 10% over the median of `development`'s last three results on the
   same CPU model, or over an absolute budget. With fewer than three results the last one is advice.
   A difference inside the noise floor (20 ms, 2 MiB) never fails.
+- **A second machine** decides when all that fails are times over those results: one machine can be
+  slower than another of its model. The first passes and names the commands (`--over`). The second
+  checks in full, and fails each named command that three results on its CPU do not hold (`--decide`).
 - **`--growth`** fails a command that takes much more than 10 times as long on 5,000 rules as on 500:
   the limit is 12 times for `validate` and `lint`, 40 for `generate docs`, whose pages grow faster
   than the workspace, and 15 for the rest (`slack` in `src/bench/growth.rs`). It compares two runs of

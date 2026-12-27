@@ -14,6 +14,11 @@ runner's result is never the reference on its own (#3733). A job that
 failed its check is never a reference, so a regression stays red until it
 is fixed or the budgets are re-recorded on purpose.
 
+A run's reference is its ``bench-<engine>`` artifact. When the job leaves a
+time to a second machine, it uploads ``bench-<engine>-over`` instead, and the
+second job uploads ``bench-<engine>`` only if it passes: a run without that
+artifact is passed over.
+
 Usage (bench.yml sets the environment)::
 
     python scripts/ci/bench_reference.py bench.json previous

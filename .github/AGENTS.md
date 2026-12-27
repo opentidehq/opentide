@@ -325,7 +325,7 @@ pull request runs its release check before it is queued.
 | `deploy-histories` | 300 random histories of deploys a platform and layout; a pull request plays three |
 | `clients` | Real editors' clients. Informational: never fails the run |
 | `coverage` | [`coverage.yml`](workflows/coverage.yml): each crate's line coverage ([`test-strength.md`](../docs/internal/test-strength.md)) |
-| `benchmarks` | [`bench.yml`](workflows/bench.yml): each command against its budgets, and its growth from 500 to 5,000 rules ([`xtask/AGENTS.md`](../xtask/AGENTS.md), "bench") |
+| `benchmarks` | [`bench.yml`](workflows/bench.yml): each command against its budgets, and its growth from 500 to 5,000 rules; a second machine decides a run whose only failures are times over the last results ([`xtask/AGENTS.md`](../xtask/AGENTS.md), "bench") |
 | `throughput-drift` | Fails on a count off its budget, over or under and past the gate's band, in each of the last three pushes: a gain nobody recorded hides the next regression. Then [the slow tests](#the-slow-tests)' list against the last pushes |
 | `shard-anchor` | The anchor of [the Rust shards](#the-rust-shards) holds the workspace's features; opentide-analysis's tests without `queries`, which the anchor turns on |
 | `oracle` | [`oracle.yml`](workflows/oracle.yml): the vendors' own parsers ([README](../scripts/engine/oracles/README.md)) |
