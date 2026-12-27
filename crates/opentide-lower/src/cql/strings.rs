@@ -1,7 +1,7 @@
 //! Functions that take a text apart: `shannonEntropy()`, `parseCsv()`, and the
 //! date and time patterns with the name of a month.
 //!
-//! Verus: out of scope (rule 4): it is driven from `rowan` trees
+//! Verus: pending #5245
 
 use std::collections::BTreeSet;
 
@@ -10,10 +10,10 @@ use opentide_core::ByteSpan;
 use crate::form::{Constant, Op, Predicate, Term};
 use crate::words::{Case, Dialect, Span, Truth};
 
-use super::args::Call;
 use super::filter::RAW;
 use super::filter::text_test;
 use super::{Columns, Flow, Lowerer};
+use opentide_cql::reading::Call;
 
 /// The most columns a `parseCsv()` names.
 const COLUMNS: usize = 64;
@@ -90,7 +90,7 @@ impl Lowerer<'_> {
             return None;
         }
         let at = call.at;
-        let field = call.literal(self.query, "field")?;
+        let field = call.literal("field")?;
         let read = self.read(&field, cols, at).0;
         let text = self.at(Term::call("cast", vec![read]).with("to", "string"), at);
         let characters = Term::call("capture", vec![text.again()])
@@ -139,26 +139,23 @@ impl Lowerer<'_> {
 
     /// `parseCsv()`: a column for each part of a line. Whether it is lowered.
     pub(super) fn parse_csv(&mut self, call: &Call, flow: &mut Flow, at: ByteSpan) -> bool {
-        let columns: Option<Vec<String>> = call.get("columns").and_then(|of| {
-            of.elements()
-                .iter()
-                .map(|a| a.literal(self.query))
-                .collect()
-        });
+        let columns: Option<Vec<String>> = call
+            .get("columns")
+            .and_then(|of| of.elements().iter().map(|a| a.literal()).collect());
         let delimiter = match call.get("delimiter") {
-            Some(delimiter) => delimiter.literal(self.query),
+            Some(delimiter) => delimiter.literal(),
             None => Some(",".to_owned()),
         };
         let field = match call.get("field") {
-            Some(field) => field.literal(self.query),
+            Some(field) => field.literal(),
             None => Some(RAW.to_owned()),
         };
         let (Some(columns), Some(delimiter), Some(field), Some(no_empty), Some(trim), true) = (
             columns,
             delimiter,
             field,
-            call.flag(self.query, "excludeEmpty", false),
-            call.flag(self.query, "trim", false),
+            call.flag("excludeEmpty", false),
+            call.flag("trim", false),
             call.only(&["columns", "delimiter", "field", "excludeEmpty", "trim"]),
         ) else {
             return false;
@@ -275,7 +272,7 @@ impl Lowerer<'_> {
     /// Whether it is lowered.
     pub(super) fn kv_parse(&mut self, call: &Call, flow: &mut Flow, at: ByteSpan) -> bool {
         let field = match call.get("field") {
-            Some(field) => field.literal(self.query),
+            Some(field) => field.literal(),
             None => Some(RAW.to_owned()),
         };
         // Two names of one parameter. A dot follows the prefix, and no page
@@ -283,12 +280,12 @@ impl Lowerer<'_> {
         let prefix = match (call.get("as"), call.get("prefix")) {
             (None, None) => Some(String::new()),
             (Some(prefix), None) | (None, Some(prefix)) => prefix
-                .literal(self.query)
+                .literal()
                 .filter(|p| !p.is_empty() && !p.ends_with('.'))
                 .map(|p| p + "."),
             _ => None,
         };
-        let first = match call.literal(self.query, "onDuplicate").as_deref() {
+        let first = match call.literal("onDuplicate").as_deref() {
             None if call.get("onDuplicate").is_none() => Some(false),
             Some("keepLast") => Some(false),
             Some("keepFirst") => Some(true),
@@ -296,7 +293,7 @@ impl Lowerer<'_> {
         };
         let pairs = match call.get("separatorPadding") {
             None => Some(Pairs::new(true)),
-            Some(padding) => match padding.literal(self.query).as_deref() {
+            Some(padding) => match padding.literal().as_deref() {
                 Some("unknown") => Some(Pairs::new(true)),
                 Some("no") => Some(Pairs::new(false)),
                 _ => None,
@@ -306,8 +303,8 @@ impl Lowerer<'_> {
             field,
             prefix,
             first,
-            call.flag(self.query, "override", false),
-            call.flag(self.query, "excludeEmpty", false),
+            call.flag("override", false),
+            call.flag("excludeEmpty", false),
             pairs,
             call.only(&[
                 "field",
