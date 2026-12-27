@@ -200,6 +200,9 @@ impl Kql<'_> {
 
     /// An expression, as far as a module has room for it.
     pub(super) fn expr(&mut self, of: &Expr, row: &mut Row<'_>) -> Expressed {
+        if self.is_too_much() {
+            return Expressed::Value(Term::constant(Constant::Missing), Type::Unknown);
+        }
         let at = self.s.place(of.at);
         if self.level >= super::MOST_LEVELS {
             return self
@@ -466,7 +469,11 @@ impl Kql<'_> {
         }
         match &of.stands {
             Stands::Given(number) => match self.held(*number) {
-                Some(Held::Value(term, ty)) => Expressed::Value(term.again(), *ty),
+                Some(Held::Value(term, ty)) => {
+                    let (term, ty) = (term.again(), *ty);
+                    self.takes_all_of(term.draft());
+                    Expressed::Value(term, ty)
+                }
                 _ => self.table_value(of),
             },
             Stands::Let(one) => match &one.of {
@@ -498,7 +505,16 @@ impl Kql<'_> {
         self.enter(&convert::joined_name("let", name), at);
         let made = self.expr(value, &mut Row::nothing());
         self.s.leave();
+        self.takes_value(&made);
         made
+    }
+
+    /// Counts what an expansion made, as every part of it stands in the module.
+    pub(super) fn takes_value(&mut self, made: &Expressed) {
+        self.takes_all_of(match made {
+            Expressed::Value(term, _) => term.draft(),
+            Expressed::Test(test) => test.draft(),
+        });
     }
 
     /// The name of a table where a value stands: its first column.
