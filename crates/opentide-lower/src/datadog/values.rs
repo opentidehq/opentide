@@ -19,7 +19,7 @@ use super::compared::{Asking, Letters};
 use super::fields::{a_tag, other_key, same};
 use super::letters::{is_lower, is_upper};
 #[cfg(verus_keep_ghost)]
-use super::meaning::{self, Asked, is_tag, key_of, other, some_text, value_case, value_of};
+use super::meaning::{self, Asked, found, is_tag, key_of, other, some_text, value_case, value_of};
 #[cfg(verus_keep_ghost)]
 use super::place::each_when;
 use super::place::{Lower, unknown};
@@ -383,11 +383,7 @@ impl Lower<'_, '_> {
                 assert(each_when(w, given, s, hold));
                 assert((exists|k: int| 0 <= k < hold.len() && hold[k]) == meaning::some_search(q, of, all, phrases@)) by {
                     if meaning::some_search(q, of, all, phrases@) {
-                        let k = choose|k: int| 0 <= k < all.len() && if meaning::wild(#[trigger] all[k]) {
-                            meaning::has_pattern(q, of, all[k])
-                        } else {
-                            meaning::has_several(q, of, all[k], phrases@[k])
-                        };
+                        let k = choose|k: int| 0 <= k < all.len() && found(q, of, #[trigger] all[k], phrases@[k]);
                         assert(hold[k]);
                     }
                     if exists|k: int| 0 <= k < hold.len() && hold[k] {
@@ -408,11 +404,17 @@ impl Lower<'_, '_> {
             forall|q: Asked, w: World, s: Scope| #[trigger] self.fits(q, w, s) ==> true_when(w, r, s, found(q, of, value@, phrase)),
     )]
     fn search_one(&self, of: Searched, value: &[Letter], phrase: bool, at: ByteSpan) -> Predicate {
-        if scan::wild(value) {
+        let whole = if scan::wild(value) {
             self.pattern(of, value, at)
         } else {
             self.several(of, value, phrase, at)
-        }
+        };
+        let Some(sides) = scan::around_and(value) else {
+            return whole;
+        };
+        // Nobody says whether `&&` separates words here, or is as in free text.
+        let both = self.both_sides(of, value, &sides, at);
+        self.either("searched_and", whole, both, at)
     }
 
     /// Whether what a clause reads is one of some texts, whose quotes are settled.
@@ -519,11 +521,17 @@ impl Lower<'_, '_> {
     /// A term or a phrase as a value of a field.
     #[verus_spec(r =>
         ensures
-            forall|q: Asked, w: World, s: Scope| #[trigger] self.fits(q, w, s) ==> true_when(w, r, s, meaning::has_value(q, named(name), source@, at)),
+            forall|q: Asked, w: World, s: Scope| #[trigger] self.fits(q, w, s) ==> true_when(w, r, s, meaning::has_value(q, named(name), source@, at, negated)),
     )]
-    pub fn value(&self, name: Option<&str>, source: &str, at: ByteSpan) -> Predicate {
+    pub fn value(
+        &self,
+        name: Option<&str>,
+        source: &str,
+        at: ByteSpan,
+        negated: bool,
+    ) -> Predicate {
         let term = scan::read(source);
-        match leaf(name, &term) {
+        match leaf(name, &term, negated) {
             Leaf::Presence => self.presence(name, at),
             Leaf::Odd => self.boxed_in(name, "value", Why::Closed, at),
             Leaf::Plain => {
@@ -535,7 +543,7 @@ impl Lower<'_, '_> {
             Leaf::Bang => match scan::around_bang(&term) {
                 None => self.boxed_in(name, "!", Why::Closed, at),
                 Some((value, rest)) => {
-                    let free = self.free(&rest, at);
+                    let free = self.free(&rest, at, true);
                     let not = self.not(free, at);
                     let has = if scan::starred(&value) {
                         self.presence(name, at)
@@ -554,7 +562,7 @@ impl Lower<'_, '_> {
                     if !words {
                         let r = self.either("bang_in_value", split, nothing, at);
                         proof! {
-                            assert forall|q: Asked, w: World, s: Scope| #[trigger] self.fits(q, w, s) implies true_when(w, r, s, meaning::has_value(q, named(name), source@, at)) by {
+                            assert forall|q: Asked, w: World, s: Scope| #[trigger] self.fits(q, w, s) implies true_when(w, r, s, meaning::has_value(q, named(name), source@, at, negated)) by {
                                 let term = meaning::read(source@);
                                 let value = term.take(meaning::bang(term));
                                 let is = if meaning::starred(value) {
@@ -562,7 +570,7 @@ impl Lower<'_, '_> {
                                 } else {
                                     meaning::matched(q, named(name), seq![value], at)
                                 };
-                                let behind = meaning::free_letters(q, term.skip(meaning::bang(term) + 1), at);
+                                let behind = meaning::free_letters(q, term.skip(meaning::bang(term) + 1), at, true);
                                 assert(true_when(w, free, s, behind));
                                 assert(true_when(w, not, s, !behind));
                                 assert(true_when(w, has, s, is));
@@ -581,7 +589,7 @@ impl Lower<'_, '_> {
                     proof_decl! { let ghost given = all@; }
                     let r = self.one_of(&why, all, at);
                     proof! {
-                        assert forall|q: Asked, w: World, s: Scope| #[trigger] self.fits(q, w, s) implies true_when(w, r, s, meaning::has_value(q, named(name), source@, at)) by {
+                        assert forall|q: Asked, w: World, s: Scope| #[trigger] self.fits(q, w, s) implies true_when(w, r, s, meaning::has_value(q, named(name), source@, at, negated)) by {
                             let term = meaning::read(source@);
                             let value = term.take(meaning::bang(term));
                             let is = if meaning::starred(value) {
@@ -589,7 +597,7 @@ impl Lower<'_, '_> {
                             } else {
                                 meaning::matched(q, named(name), seq![value], at)
                             };
-                            let behind = meaning::free_letters(q, term.skip(meaning::bang(term) + 1), at);
+                            let behind = meaning::free_letters(q, term.skip(meaning::bang(term) + 1), at, true);
                             let as_one = meaning::matched(q, named(name), seq![term], at);
                             assert(true_when(w, free, s, behind));
                             assert(true_when(w, not, s, !behind));
@@ -639,12 +647,13 @@ impl Leaf {
 }
 
 } // verus!
-/// Which one a term is.
+/// Which one a term is. `negated` says whether a negation stands before it, inside
+/// the field's parentheses.
 #[verus_spec(r =>
     ensures
-        r.means() == meaning::leaf(named(name), term@),
+        r.means() == meaning::leaf(named(name), term@, negated),
 )]
-pub fn leaf(name: Option<&str>, term: &[Letter]) -> Leaf {
+pub fn leaf(name: Option<&str>, term: &[Letter], negated: bool) -> Leaf {
     if scan::starred(term) {
         return Leaf::Presence;
     }
@@ -663,7 +672,7 @@ pub fn leaf(name: Option<&str>, term: &[Letter]) -> Leaf {
         || scan::has(term, '^')
         || (scan::has(term, ':') && !tags)
         || first
-        || (words && scan::crossed(term))
+        || (words && scan::crossed(term, negated))
     {
         Leaf::Odd
     } else if scan::has(term, '!') {
@@ -736,15 +745,6 @@ fn as_phrases(of: &[Vec<Letter>]) -> Vec<bool> {
 }
 
 verus! {
-
-/// A search for one text.
-pub open spec fn found(q: Asked, of: Searched, value: Seq<Letter>, phrase: bool) -> bool {
-    if meaning::wild(value) {
-        meaning::has_pattern(q, of, value)
-    } else {
-        meaning::has_several(q, of, value, phrase)
-    }
-}
 
 /// `matched` behind what the quotes are.
 pub open spec fn matched_text(
