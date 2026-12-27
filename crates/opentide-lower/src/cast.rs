@@ -365,3 +365,131 @@ pub fn time_of(of: Term, per: Per) -> Term {
     }
     r
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::form::{Constant, Op, Predicate};
+    use crate::words::Truth;
+    use opentide_mir::{Environment, Event, Json, Kind as Is, Trace, evaluate, read};
+
+    /// A draft as a text, its keys in their order.
+    fn text(of: &Json) -> String {
+        match &of.kind {
+            Is::Object(all) => {
+                let one = |(k, v): &(String, Json)| format!("{k:?}:{}", text(v));
+                format!("{{{}}}", all.iter().map(one).collect::<Vec<_>>().join(","))
+            }
+            Is::List(all) => format!("[{}]", all.iter().map(text).collect::<Vec<_>>().join(",")),
+            Is::Str(of) => format!("{of:?}"),
+            Is::Int(n) => n.to_string(),
+            Is::Bool(is) => is.to_string(),
+            _ => "null".to_owned(),
+        }
+    }
+
+    fn a() -> Term {
+        Term::field("a", None)
+    }
+
+    #[test]
+    fn a_cast_says_its_options_in_order() {
+        let made = |of: &Term| text(of.draft());
+        let of_a = r#""call":"cast","args":[{"field":"a"}]"#;
+        assert_eq!(
+            made(&cast(a(), Kind::Str)),
+            format!(r#"{{{of_a},"to":"string"}}"#)
+        );
+        assert_eq!(
+            made(&cast_by(a(), Kind::Int, Fraction::Floor)),
+            format!(r#"{{{of_a},"to":"int","fraction":"floor"}}"#)
+        );
+        assert_eq!(
+            made(&count(a(), Per::Millisecond, Fraction::Cut)),
+            format!(r#"{{{of_a},"to":"int","unit":"1ms","fraction":"cut"}}"#)
+        );
+        assert_eq!(
+            made(&time_of(a(), Per::Second)),
+            format!(r#"{{{of_a},"to":"time","unit":"1s"}}"#)
+        );
+    }
+
+    /// Whether the evaluator finds a term, of an event with no fields, equal to a
+    /// constant.
+    fn gives(term: Term, want: Constant) -> bool {
+        let want = Term::constant(want);
+        let test = Predicate::test(term, Op::Eq(None), vec![want], Truth::False);
+        let module = format!(
+            r#"{{"mir":"1.0","language":"test","profile":"test/1","alert":null,"plans":{{"main":
+            {{"node":"filter","input":{{"node":"source","name":"events"}},"where":{}}}}}}}"#,
+            text(test.draft())
+        );
+        let module = read(&module).unwrap();
+        let event = Event {
+            id: "e".to_owned(),
+            source: "events".to_owned(),
+            time: 0,
+            arrived: 0,
+            fields: Vec::new(),
+        };
+        let trace = Trace {
+            times: vec![1],
+            events: vec![event],
+        };
+        let given = Environment {
+            references: Vec::new(),
+            boxes: Vec::new(),
+            open: Vec::new(),
+            pick: None,
+            exact: true,
+            budget: None,
+        };
+        let alerts = evaluate(&module, &trace, &given).map_err(|_| "no answer");
+        alerts.unwrap().iter().any(|alert| !alert.rows.is_empty())
+    }
+
+    fn word(of: &str) -> Term {
+        Term::text(of)
+    }
+
+    fn int(of: i64) -> Constant {
+        Constant::Int(of)
+    }
+
+    #[test]
+    fn the_evaluator_casts_to_each_type() {
+        assert!(gives(cast(word("12"), Kind::Int), int(12)));
+        assert!(gives(cast(word("TRUE"), Kind::Bool), Constant::Bool(true)));
+        assert!(gives(
+            cast(Term::constant(int(12)), Kind::Str),
+            Constant::Text("12".to_owned())
+        ));
+        assert!(gives(cast(cast(word("3"), Kind::Real), Kind::Int), int(3)));
+    }
+
+    #[test]
+    fn the_evaluator_does_what_is_said_of_a_fraction() {
+        let by = |how| cast_by(word("-1.5"), Kind::Int, how);
+        assert!(gives(by(Fraction::Cut), int(-1)));
+        assert!(gives(by(Fraction::Floor), int(-2)));
+        assert!(gives(by(Fraction::Round), int(-2)));
+        assert!(!gives(by(Fraction::Missing), int(-1)));
+        assert!(!gives(by(Fraction::Missing), int(-2)));
+    }
+
+    #[test]
+    fn the_evaluator_counts_the_steps_of_a_time() {
+        let at = || time_of(Term::constant(int(1500)), Per::Millisecond);
+        assert!(gives(
+            count(at(), Per::Millisecond, Fraction::Cut),
+            int(1500)
+        ));
+        assert!(gives(count(at(), Per::Second, Fraction::Floor), int(1)));
+        assert!(gives(count(at(), Per::Second, Fraction::Round), int(2)));
+        let at = time_of(Term::constant(int(2)), Per::Second);
+        assert!(gives(
+            count(at, Per::Millisecond, Fraction::Missing),
+            int(2000)
+        ));
+    }
+}
