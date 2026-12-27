@@ -30,7 +30,7 @@ use super::rows::{
     lemma_number_one, lemma_set_row, lemma_under_row, names_set, number_read, readings, reads_term,
     right_at, rule_read, sets_right, time_read, under_row,
 };
-use crate::form::Term;
+use crate::form::{Term, Value as _};
 use crate::made::nodes::is_node;
 use crate::made::{each_pair, says_plan, says_term};
 use crate::told::windowed::{lemma_map_rows, reads_row, reads_rows, row_with, values_of};
@@ -1318,6 +1318,92 @@ pub(in super::super) open spec fn is_set(
     &&& set.len() > 0 ==> is_node(made, "map"@, seq![("input"@, from), ("set"@, each_pair(set))])
 }
 
+/// A `map` that sets the columns of a rule gives its input's rows with them.
+proof fn lemma_set_mapped(
+    rules: correlated::Rules,
+    of: Correlation,
+    keys: Seq<&Word>,
+    fields: Seq<&Word>,
+    n: int,
+    set: Seq<(String, Term)>,
+    w: World,
+    p: means::Plan,
+    at: Scope,
+)
+    requires
+        sets_right(rules, of, keys, fields, n, set),
+        p matches means::Plan::Map { set: read, keep, drop, .. } && keep is None && drop.names.len()
+            == 0 && drop.like.len() == 0 && read.len() == set.len() && forall|i: int|
+            0 <= i < set.len() ==> (#[trigger] read[i]).0 == set[i].0@ && says_term(
+                set[i].1.formal(),
+                read[i].1,
+            ),
+    ensures
+        match table(w, *p->Map_input, at.part(0)) {
+            Err(stop) => table(w, p, at) == Err::<Table, Stop>(stop),
+            Ok(rows) => table(w, p, at) == Ok::<Table, Stop>(
+                rows.map_values(
+                    |t: Tuple|
+                        Tuple { row: set_row(w.env, rules, of, keys, fields, n, t.row), ..t },
+                ),
+            ),
+        },
+{
+    let read = p->Map_set;
+    let names = names_set(rules, of, keys, fields);
+    let says = readings(w.env, rules, of, keys, fields, n);
+    assert(names.len() == says.len());
+    let terms = read.map_values(|s: (Text, means::Term)| s.1);
+    assert forall|i: int| 0 <= i < terms.len() implies reads_row(
+        w,
+        #[trigger] terms[i],
+        says[i],
+    ) by {
+        assert(right_at(rules, of, keys, fields, n, i, set[i]));
+        assert(reads_term(w, set[i].1, says[i]));
+        assert(says_term(set[i].1.formal(), read[i].1));
+    }
+    assert(reads_rows(w, terms, says));
+    lemma_map_rows(w, p, at, says);
+    let set_names = read.map_values(|s: (Text, means::Term)| s.0);
+    assert forall|i: int| 0 <= i < set_names.len() implies #[trigger] set_names[i] == names[i] by {
+        assert(read[i].0 == set[i].0@);
+        assert(right_at(rules, of, keys, fields, n, i, set[i]));
+    }
+    assert(set_names =~= names);
+    if let Ok(rows) = table(w, *p->Map_input, at.part(0)) {
+        let out = rows.map_values(|t: Tuple| Tuple { row: row_with(names, says, t.row), ..t });
+        assert(table(w, p, at) == Ok::<Table, Stop>(out));
+        assert(out =~= rows.map_values(
+            |t: Tuple| Tuple { row: set_row(w.env, rules, of, keys, fields, n, t.row), ..t },
+        ));
+    }
+}
+
+/// Whether one scope gives rows below that are the plan's rows before the columns are set.
+spec fn set_below(
+    rules: correlated::Rules,
+    of: Correlation,
+    keys: Seq<&Word>,
+    fields: Seq<&Word>,
+    n: int,
+    w: World,
+    q: means::Plan,
+    p: means::Plan,
+    at: Scope,
+) -> bool {
+    exists|below: Scope|
+        match #[trigger] table(w, q, below) {
+            Err(stop) => table(w, p, at) == Err::<Table, Stop>(stop),
+            Ok(rows) => table(w, p, at) == Ok::<Table, Stop>(
+                rows.map_values(
+                    |t: Tuple|
+                        Tuple { row: set_row(w.env, rules, of, keys, fields, n, t.row), ..t },
+                ),
+            ),
+        }
+}
+
 /// The plan with the columns set has the rows of the one below with them.
 proof fn lemma_set_plan(
     rules: correlated::Rules,
@@ -1336,23 +1422,39 @@ proof fn lemma_set_plan(
         says_plan(made, p),
     ensures
         says_plan(from, q),
-        forall|w: World, at: Scope|
-            exists|below: Scope|
-                match #[trigger] table(w, q, below) {
-                    Err(stop) => #[trigger] table(w, p, at) == Err::<Table, Stop>(stop),
-                    Ok(rows) => table(w, p, at) == Ok::<Table, Stop>(
-                        rows.map_values(
-                            |t: Tuple|
-                                Tuple {
-                                    row: set_row(w.env, rules, of, keys, fields, n, t.row),
-                                    ..t
-                                },
-                        ),
-                    ),
-                },
+        forall|w: World, at: Scope| #[trigger] set_below(rules, of, keys, fields, n, w, q, p, at),
 {
-    admit();
-    p
+    let names = names_set(rules, of, keys, fields);
+    let q = if set.len() == 0 {
+        p
+    } else {
+        lemma_map_read(made, from, set, p);
+        *p->Map_input
+    };
+    assert(says_plan(from, q));
+    assert forall|w: World, at: Scope| #[trigger]
+        set_below(rules, of, keys, fields, n, w, q, p, at) by {
+        if set.len() == 0 {
+            if let Ok(rows) = table(w, p, at) {
+                let set_one = |t: Tuple|
+                    Tuple { row: set_row(w.env, rules, of, keys, fields, n, t.row), ..t };
+                assert forall|i: int| 0 <= i < rows.len() implies #[trigger] set_one(rows[i])
+                    == rows[i] by {
+                    let says = readings(w.env, rules, of, keys, fields, n);
+                    let row = rows[i].row;
+                    let cols = Seq::new(names.len(), |k: int| (names[k], values_of(says, row)[k]));
+                    assert(cols.len() == 0);
+                    assert(row_with(names, says, row) == over(row, cols));
+                }
+                assert(rows.map_values(set_one) =~= rows);
+            }
+            assert(table(w, q, at) == table(w, p, at));
+        } else {
+            lemma_set_mapped(rules, of, keys, fields, n, set, w, p, at);
+            assert(table(w, q, at.part(0)) == table(w, q, at.part(0)));
+        }
+    }
+    q
 }
 
 /// The draft that is made of a rule's: its plan with the columns, split by the keys and the counted
@@ -1387,7 +1489,7 @@ pub(in super::super) proof fn lemma_given(
         assert forall|w: World, at: Scope|
             has_columns(rules, of, n, w, q, #[trigger] table(w, p, at)) by {
             let here = lemma_splits(w, m, p, parts, at);
-            assert(table(w, m, here) == table(w, m, here));
+            assert(set_below(rules, of, keys, fields, n, w, q, m, here));
             let set_one = |t: Tuple|
                 Tuple { row: set_row(w.env, rules, of, keys, fields, n, t.row), ..t };
             let below = choose|below: Scope|
