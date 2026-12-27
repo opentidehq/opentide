@@ -25,6 +25,8 @@ use crate::kuery::{self, Mapped, beyond, literal, mapped, words};
 use crate::lucene;
 use crate::session::Lowered;
 use crate::words::{Case, Truth, Wildcards};
+#[cfg(verus_keep_ghost)]
+pub mod meaning;
 
 /// The module `lowered` of an Elastic rule's query with its exclusions: each entry, and
 /// the clause that deploy sends for it. `indices` are the rule's.

@@ -48,15 +48,19 @@ impl Object {
     }
 }
 
+#[verus_verify]
 impl Deref for Object {
     type Target = IndexMap<String, Json>;
 
+    #[verus_verify(external_body)]
     fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 
+#[verus_verify]
 impl DerefMut for Object {
+    #[verus_verify(external_body)]
     fn deref_mut(&mut self) -> &mut Self::Target {
         &mut self.0
     }
@@ -566,6 +570,14 @@ pub struct Object(Box<IndexMap<String, Json>>);
 
 // The contract: what the code above is proved against. Ghost only, erased from a normal build.
 verus! {
+
+/// The map an object holds, which Verus reads as opaque.
+#[verifier::external_type_specification]
+#[verifier::external_body]
+#[verifier::reject_recursive_types(K)]
+#[verifier::reject_recursive_types(V)]
+#[verifier::reject_recursive_types(S)]
+pub struct ExIndexMap<K, V, S>(IndexMap<K, V, S>);
 
 /// The whole number a value holds: an [`Json::Int`]'s or a [`Json::UInt`]'s.
 pub open spec fn whole(json: Json) -> Option<int> {
