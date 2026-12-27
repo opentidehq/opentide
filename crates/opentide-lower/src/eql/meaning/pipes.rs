@@ -13,7 +13,7 @@ use super::column_of;
 #[cfg(verus_keep_ghost)]
 use crate::told::rows::{is_sorted, stands};
 #[cfg(verus_keep_ghost)]
-use opentide_eql::reading::{Asks, Expr, Pipe, Says};
+use opentide_eql::reading::{Asks, Expr, Pipe, Says, Sign};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::{Ask, Env, Fate, Table, is_order};
 #[cfg(verus_keep_ghost)]
@@ -53,7 +53,7 @@ pub ghost enum Fixed {
     /// It reads the events.
     Never,
     /// Not said here: it takes the index mapping (an optional field), or computing
-    /// what Elasticsearch computes (a part that reads no field, such as `1 == 1`).
+    /// what Elasticsearch computes (such as `1 == 1.0` or `length("ab") == 2`).
     Unsaid,
 }
 
@@ -89,6 +89,69 @@ pub open spec fn reads(e: Expr) -> bool
         Says::Call { name, folded, args } => exists|i: int|
             0 <= i < args@.len() && reads(#[trigger] args@[i]),
         _ => false,
+    }
+}
+
+/// The number that a text of digits writes; `None` for any other text.
+pub open spec fn whole(text: Text) -> Option<nat>
+    decreases text.len(),
+{
+    if text.len() == 0 || !('0' <= text.last() <= '9') {
+        None
+    } else if text.len() == 1 {
+        Some((text.last() as int - '0' as int) as nat)
+    } else {
+        match whole(text.drop_last()) {
+            Some(before) => Some((before * 10 + (text.last() as int - '0' as int)) as nat),
+            None => None,
+        }
+    }
+}
+
+/// Whether what is written is a literal that is compared here.
+pub open spec fn literal(says: Says) -> bool {
+    says is Null || says is Bool || says is Text || says is Number
+}
+
+/// Whether two equal or two unequal values meet a comparison, `below` where the
+/// first is the lesser one.
+pub open spec fn meets(sign: Sign, equal: bool, below: bool) -> Settled {
+    let holds = match sign {
+        Sign::Eq => equal,
+        Sign::Ne => !equal,
+        Sign::Lt => below,
+        Sign::Le => below || equal,
+        Sign::Gt => !below && !equal,
+        Sign::Ge => !below,
+    };
+    if holds {
+        Settled::True
+    } else {
+        Settled::False
+    }
+}
+
+/// A comparison of two literals. Measured: `null == null` is true and `null == 1`
+/// false; `<` and its like with `null` have no answer; texts differ by letter case.
+/// Which of two texts comes first, and numbers that aren't whole, are not said here.
+pub open spec fn compared(left: Says, sign: Sign, right: Says) -> Settled {
+    let equality = sign is Eq || sign is Ne;
+    if left is Null || right is Null {
+        if equality {
+            meets(sign, left is Null && right is Null, false)
+        } else {
+            Settled::Null
+        }
+    } else {
+        match (left, right) {
+            (Says::Bool(a), Says::Bool(b)) if equality => meets(sign, a == b, false),
+            (Says::Text(a), Says::Text(b)) if equality => meets(sign, a@ == b@, false),
+            (Says::Number(a), Says::Number(b)) => match (whole(a@), whole(b@)) {
+                (Some(x), Some(y)) => meets(sign, x == y, x < y),
+                _ => Settled::Unsaid,
+            },
+            _ => Settled::Unsaid,
+        }
     }
 }
 
@@ -136,6 +199,11 @@ pub open spec fn settled(e: Expr) -> Settled
         } else {
             Settled::False
         },
+        Says::Compare(left, sign, right) if literal(left.says) && literal(right.says) => compared(
+            left.says,
+            sign,
+            right.says,
+        ),
         _ => if reads(e) {
             Settled::Reads
         } else {
