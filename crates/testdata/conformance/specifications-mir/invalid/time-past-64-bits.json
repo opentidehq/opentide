@@ -1,0 +1,17 @@
+{
+  "about": "a time that does not fit 64 bits of nanoseconds is refused",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "filter",
+        "input": {"node": "source", "name": "events"},
+        "where": {"test": {"field": "a"}, "op": "lt", "values": [{"const": "9999-12-31T23:59:59Z", "type": "time"}], "missing": false}
+      }
+    },
+    "alert": null
+  },
+  "says": "a constant is not of type time"
+}

@@ -1,0 +1,25 @@
+{
+  "about": "an answer of `null` from a box with `rows: each` keeps the row, with the columns of `sets` missing",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "box",
+        "box": "score",
+        "why": "closed",
+        "rows": "each",
+        "inputs": [{"node": "source", "name": "events"}],
+        "sets": ["n", "risk"]
+      }
+    },
+    "alert": null
+  },
+  "trace": {
+    "now": "2026-01-01T12:00:00Z",
+    "events": [{"id": "e1", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"a": 1, "n": 2}}]
+  },
+  "environment": {"boxes": {"score": {"else": null}}},
+  "expect": [{"rows": [{"events": ["e1"], "columns": {"a": 1}}]}]
+}

@@ -1,0 +1,32 @@
+{
+  "about": "a map as text is what to_json writes, and a list of several has no text",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "map",
+        "input": {"node": "source", "name": "events"},
+        "keep": [],
+        "set": [
+          ["zero", {"call": "concat", "args": [{"const": -0.0, "type": "real"}]}],
+          ["map", {"call": "concat", "args": [{"const": {"b": 1.0, "a": -0.0}}]}],
+          [
+            "map_compared",
+            {"bool": {"test": {"const": {"b": 1, "a": 2}}, "op": "eq", "values": [{"const": "{\"a\":2,\"b\":1}"}], "missing": "unknown", "as": "string"}}
+          ],
+          [
+            "list_as_string",
+            {"bool": {"test": {"field": "l"}, "op": "eq", "values": [{"const": "[\"a\",\"b\"]"}], "missing": "unknown", "elements": "whole", "as": "string"}}
+          ],
+          ["list_as_auto", {"bool": {"test": {"field": "l"}, "op": "eq", "values": [{"field": "l"}], "missing": "unknown", "elements": "whole", "as": "auto"}}],
+          ["list_as_number", {"bool": {"test": {"field": "l"}, "op": "eq", "values": [{"field": "l"}], "missing": false, "elements": "whole", "as": "number"}}]
+        ]
+      }
+    },
+    "alert": null
+  },
+  "trace": {"now": "2026-01-01T12:00:00Z", "events": [{"id": "a", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"l": ["a", "b"]}}]},
+  "expect": [{"rows": [{"events": ["a"], "columns": {"zero": "0", "map": "{\"a\":-0.0,\"b\":1.0}", "map_compared": true, "list_as_number": false}}]}]
+}

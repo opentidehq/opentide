@@ -1,0 +1,38 @@
+{
+  "about": "a time or a duration is cut, floored and rounded from all its nanoseconds, and one past 64 bits of them is no time",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "map",
+        "input": {"node": "source", "name": "events"},
+        "keep": [],
+        "set": [
+          ["cut", {"call": "cast", "args": [{"const": "2026-01-01T00:59:59.999999999Z", "type": "time"}], "to": "int", "unit": "1ms"}],
+          ["floor", {"call": "cast", "args": [{"const": "2026-01-01T00:59:59.999999999Z", "type": "time"}], "to": "int", "unit": "1s", "fraction": "floor"}],
+          ["round", {"call": "cast", "args": [{"const": "2026-01-01T00:59:59.999999999Z", "type": "time"}], "to": "int", "unit": "1ms", "fraction": "round"}],
+          ["whole", {"call": "cast", "args": [{"const": "2026-01-01T00:59:59.999999999Z", "type": "time"}], "to": "int", "unit": "1ms", "fraction": "missing"}],
+          ["far", {"call": "cast", "args": [{"const": "2262-05-01T00:00:00Z"}], "to": "time"}],
+          [
+            "far_compared",
+            {
+              "bool": {
+                "test": {"const": "2262-05-01T00:00:00Z"},
+                "op": "gt",
+                "values": [{"const": "2026-01-01T00:00:00Z", "type": "time"}],
+                "missing": "unknown",
+                "as": "time"
+              }
+            }
+          ],
+          ["long", {"call": "cast", "args": [{"const": "200000000d"}], "to": "duration"}]
+        ]
+      }
+    },
+    "alert": null
+  },
+  "trace": {"now": "2026-01-01T12:00:00Z", "events": [{"id": "a", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {}}]},
+  "expect": [{"rows": [{"events": ["a"], "columns": {"cut": 1767229199999, "floor": 1767229199, "round": 1767229200000}}]}]
+}

@@ -1,0 +1,38 @@
+{
+  "about": "a `window` breaks the ties of an aggregate's own `order` as those of its own, not by the node's `order`",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "window",
+        "input": {"node": "source", "name": "events"},
+        "partition": [],
+        "order": [{"by": {"field": "$time"}, "dir": "asc", "missing": "first"}],
+        "frame": "all",
+        "aggs": [
+          {"name": "f", "agg": "first", "of": {"field": "v"}, "order": [{"by": {"field": "x"}, "dir": "asc", "missing": "first"}]},
+          {"name": "l", "agg": "last", "of": {"field": "v"}, "order": [{"by": {"field": "x"}, "dir": "asc", "missing": "first"}]}
+        ]
+      }
+    },
+    "alert": null
+  },
+  "trace": {
+    "now": "2026-01-01T12:00:00Z",
+    "events": [
+      {"id": "e1", "source": "events", "time": "2026-01-01T11:05:00Z", "fields": {"x": 1, "v": "e1"}},
+      {"id": "e2", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"x": 1, "v": "e2"}}
+    ]
+  },
+  "environment": {"pick": "first"},
+  "expect": [
+    {
+      "rows": [
+        {"events": ["e1"], "columns": {"x": 1, "v": "e1", "f": "e1", "l": "e2"}},
+        {"events": ["e2"], "columns": {"x": 1, "v": "e2", "f": "e1", "l": "e2"}}
+      ]
+    }
+  ]
+}

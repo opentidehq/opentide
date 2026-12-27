@@ -1,0 +1,19 @@
+{
+  "about": "two aggregates of one name: nothing says whose value stays",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "group",
+        "input": {"node": "source", "name": "events"},
+        "keys": [],
+        "aggs": [{"name": "n", "agg": "count"}, {"name": "n", "agg": "count"}],
+        "on_empty": "row"
+      }
+    },
+    "alert": null
+  },
+  "says": "a name twice in aggs"
+}

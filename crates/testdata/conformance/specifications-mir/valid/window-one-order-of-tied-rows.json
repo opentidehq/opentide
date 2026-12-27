@@ -1,0 +1,41 @@
+{
+  "about": "a `window` has one order of tied rows, in every output row",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "group",
+        "input": {
+          "node": "window",
+          "input": {"node": "source", "name": "events"},
+          "partition": [],
+          "order": [{"by": {"field": "$time"}, "dir": "asc", "missing": "first"}],
+          "frame": "all",
+          "aggs": [
+            {"name": "x", "agg": "first", "of": {"field": "a"}, "order": [{"by": {"field": "$time"}, "dir": "asc", "missing": "first"}]}
+          ]
+        },
+        "keys": [],
+        "aggs": [{"name": "n", "agg": "distinct", "of": {"field": "x"}}],
+        "on_empty": "row"
+      }
+    },
+    "alert": null
+  },
+  "trace": {
+    "now": "2026-01-01T12:00:00Z",
+    "events": [
+      {"id": "e0", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"a": 0}},
+      {"id": "e1", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"a": 1}},
+      {"id": "e2", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"a": 2}},
+      {"id": "e3", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"a": 3}},
+      {"id": "e4", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"a": 4}},
+      {"id": "e5", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"a": 5}},
+      {"id": "e6", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"a": 6}},
+      {"id": "e7", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"a": 7}}
+    ]
+  },
+  "expect": [{"rows": [{"events": ["e0", "e1", "e2", "e3", "e4", "e5", "e6", "e7"], "columns": {"n": 1}}]}]
+}
