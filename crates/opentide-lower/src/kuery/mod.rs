@@ -56,7 +56,7 @@ use crate::profile::Profile;
 use crate::seal::Connective;
 use crate::session::{Lowered, Refused, Session};
 use crate::texts::address::{is_odd_address, odd_network};
-use crate::texts::number::{is_no_number, is_past, milliseconds, whole};
+use crate::texts::number::{Cutting, cut, is_no_number, is_past, milliseconds, whole};
 #[cfg(verus_keep_ghost)]
 use crate::told::exact::{
     as_known, comes_to, lemma_literal_comes, lemma_only_tells, lemma_settle_exact, may_be, only,
@@ -1887,7 +1887,8 @@ impl Lower<'_, '_> {
                     && words
                     && (!ascii(text)
                         || matches!(order, Order::Gt | Order::Ge) && is_wildcard(&field.name))
-                    || matches!(ty, Ty::Int | Ty::Long) && is_past(text)
+                    || matches!(ty, Ty::Int | Ty::Long)
+                        && (is_past(text) || matches!(cut(text), Cutting::End))
                     || matches!(ty, Ty::Double) && many_digits(text)
                 {
                     self.bound(field, order, value)
@@ -1895,7 +1896,7 @@ impl Lower<'_, '_> {
                     self.compared(field, ty, order, text, value.quoted)
                 }
             }
-            Mapped::Unknown if is_past(text) || is_odd_address(text) => {
+            Mapped::Unknown if is_past(text) || is_left_to_index(text) => {
                 self.bound(field, order, value)
             }
             Mapped::Unknown => {
@@ -2386,6 +2387,9 @@ impl Lower<'_, '_> {
                     }
                     return r;
                 }
+                if matches!(ty, Ty::Int | Ty::Long) && matches!(cut(text), Cutting::End) {
+                    return self.asked(field, value);
+                }
                 // A `constant_keyword` field takes a `*` as a wildcard, also between
                 // quotes.
                 if matches!(ty, Ty::Text)
@@ -2406,7 +2410,7 @@ impl Lower<'_, '_> {
             }
             _ => {
                 let why = unknown("mapping", &field.name);
-                let exact = if is_odd_address(text) {
+                let exact = if is_left_to_index(text) {
                     self.asked(field, value)
                 } else {
                     self.equals(field, Ty::Unknown, text, value.quoted, false)
@@ -2417,7 +2421,7 @@ impl Lower<'_, '_> {
                     assert forall|q: Asked, w: World, at: Scope, v: Value|
                         #![trigger self.reads(q, w), worth(w, field.of, at, v)]
                         self.reads(q, w) && worth(w, field.of, at, v) implies true_when(w, r, at, meaning::same(q, field.name@, v, field.mapped, *value)) by {
-                        let one = if meaning::odd_address(text@) { meaning::asked(q, v, *value) } else { meaning::equals(q, v, Ty::Unknown, text@, value.quoted, false) };
+                        let one = if meaning::left_to_index(text@) { meaning::asked(q, v, *value) } else { meaning::equals(q, v, Ty::Unknown, text@, value.quoted, false) };
                         lemma_either(w, r, at, why, exact, words, one, worded(q.env, q.own, v, text@, value.quoted));
                     }
                 }
@@ -2592,6 +2596,15 @@ pub(crate) fn mapped(name: &str, ecs: bool) -> Mapped {
     }
 }
 
+/// Whether only the index can say what a text is beside a field whose type is not known.
+#[verus_spec(r =>
+    ensures
+        r == meaning::left_to_index(text@),
+)]
+pub(crate) fn is_left_to_index(text: &str) -> bool {
+    is_odd_address(text) || !matches!(cut(text), Cutting::Nearest)
+}
+
 /// What a value stands for beside a field of a type.
 #[verus_spec(r =>
     ensures
@@ -2602,7 +2615,10 @@ pub(crate) fn literal(text: &str, quoted: bool, ty: Ty) -> (Literal, Vec<Reading
     let (yes, no) = (same(text, "true"), same(text, "false"));
     let number = match ty {
         Ty::Time | Ty::Unknown => milliseconds(text),
-        Ty::Int | Ty::Long => whole(text),
+        Ty::Int | Ty::Long => match cut(text) {
+            Cutting::Whole(n) => Some(n),
+            _ => whole(text),
+        },
         _ => None,
     };
     let is = if !quoted && (yes || no) {

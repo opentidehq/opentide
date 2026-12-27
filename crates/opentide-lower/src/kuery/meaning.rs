@@ -20,7 +20,7 @@ use crate::pattern::{is_like, views};
 #[cfg(verus_keep_ghost)]
 pub use crate::texts::address::{odd, odd_address};
 #[cfg(verus_keep_ghost)]
-pub use crate::texts::number::{milliseconds_in, no_number, past_all, whole_in};
+pub use crate::texts::number::{Cut, cut_in, milliseconds_in, no_number, past_all, whole_in};
 #[cfg(verus_keep_ghost)]
 pub use crate::texts::words::{never_in_a_word, unsure, word_expression, words_of};
 #[cfg(verus_keep_ghost)]
@@ -315,14 +315,17 @@ pub open spec fn ranges(
             ) => asked,
             // "One past the numbers of its type fails the search", and a `float`
             // "keeps 24 bits" of one of more than six digits.
-            Mapped::Value(ty, _) => if (ty is Int || ty is Long) && past_all(text) || ty is Double
-                && digits_in(text) > 6 {
+            // At an end of 64 bits a range cuts a fraction that `:` does not: the index is
+            // asked.
+            Mapped::Value(ty, _) => if (ty is Int || ty is Long) && (past_all(text) || cut_in(
+                text,
+            ) is End) || ty is Double && digits_in(text) > 6 {
                 asked
             } else {
                 ordered(q, name, v, ty, order, text, value.quoted)
             },
             // "Past 64 bits, and an odd network", as beside a type.
-            Mapped::Unknown => if past_all(text) || odd_address(text) || second(
+            Mapped::Unknown => if past_all(text) || left_to_index(text) || second(
                 q.env,
                 undecided("mapping"@, name),
             ) {
@@ -333,6 +336,13 @@ pub open spec fn ranges(
             _ => asked,
         }
     }
+}
+
+/// Whether only the index can say what a text is beside a field whose type is not known:
+/// a network that it refuses, or a number that a `long` field may not read as the
+/// double nearest to it.
+pub open spec fn left_to_index(text: Text) -> bool {
+    odd_address(text) || !(cut_in(text) is Nearest)
 }
 
 /// Whether an order has a lower end and no upper one.
@@ -403,7 +413,12 @@ pub open spec fn literal_of(text: Text, quoted: bool, ty: Ty) -> Written {
     } else {
         let number = match ty {
             Ty::Time | Ty::Unknown => milliseconds_in(text),
-            Ty::Int | Ty::Long => whole_in(text),
+            // A fraction or an exponent that the nearest double does not show is cut by
+            // the digits.
+            Ty::Int | Ty::Long => match cut_in(text) {
+                Cut::Whole(n) => Some(n),
+                _ => whole_in(text),
+            },
             _ => None,
         };
         match number {
@@ -843,6 +858,9 @@ pub open spec fn same(q: Asked, name: Text, v: Value, kind: Mapped, value: Liter
         Mapped::Value(ty, _) => if (ty is Int || ty is Long) && past_all(text) {
             // No whole number is.
             false
+        } else if (ty is Int || ty is Long) && cut_in(text) is End {
+            // `:` and a range do not cut it alike there.
+            asked(q, v, value)
         } else if constant(name, kind) && text.contains('*') {
             // "A `constant_keyword` field takes a `*` as a wildcard", also between
             // quotes.
@@ -857,7 +875,7 @@ pub open spec fn same(q: Asked, name: Text, v: Value, kind: Mapped, value: Liter
         },
         _ => if second(q.env, undecided("mapping"@, name)) {
             words
-        } else if odd_address(text) {
+        } else if left_to_index(text) {
             asked(q, v, value)
         } else {
             equals(q, v, Ty::Unknown, text, value.quoted, false)

@@ -25,8 +25,8 @@ use crate::indexed::{
 use crate::kuery::Mapped;
 #[cfg(verus_keep_ghost)]
 use crate::kuery::meaning::{
-    a_word, ascii, bound_of, event, folds_apart, kind, like_word, literal_of, never_in_a_word, odd,
-    odd_address, one_part, past_all, stands_for, unsure, whole_word, worded, words_of,
+    a_word, ascii, bound_of, event, folds_apart, kind, left_to_index, like_word, literal_of,
+    never_in_a_word, odd, one_part, past_all, stands_for, unsure, whole_word, worded, words_of,
 };
 #[cfg(verus_keep_ghost)]
 pub use crate::texts::address::one_address;
@@ -34,6 +34,8 @@ pub use crate::texts::address::one_address;
 pub use crate::texts::loose::{begins, has_maths, loose_in, unsuffixed};
 pub use crate::texts::number::past_doubles;
 pub use crate::texts::number::whole_number;
+#[cfg(verus_keep_ghost)]
+use crate::texts::number::{Cut, cut_in};
 #[cfg(verus_keep_ghost)]
 pub use crate::texts::time::iso_in;
 #[cfg(verus_keep_ghost)]
@@ -592,8 +594,9 @@ pub open spec fn equals(
         Kept::Wildcard | Kept::Constant => is_read(q, v, Ty::Text, read(text, quoted, Ty::Text)),
         Kept::Stamp => is_read(q, v, Ty::Time, stamped(text)),
         // "A network that the index refuses" is a box where the field may be of any
-        // type, as in Kibana's language.
-        Kept::Whole(ty) if ty is Unknown && odd_address(text) => boxed(q, ":"@, v, text),
+        // type, as in Kibana's language; so is a number that a `long` field may not
+        // read as its nearest double.
+        Kept::Whole(ty) if ty is Unknown && left_to_index(text) => boxed(q, ":"@, v, text),
         Kept::Whole(ty) => is_read(q, v, ty, read(text, quoted, ty)),
         Kept::Rounded | Kept::Other => if quoted {
             phrased(q, v, text, near)
@@ -653,6 +656,9 @@ pub open spec fn read(text: Text, quoted: bool, ty: Ty) -> Reads {
         // `integer` or `short`, which take more texts than `long` does.
         Ty::Int | Ty::Long => if past_all(text) || number_in(text) is None {
             None
+        } else if cut_in(text) is End {
+            // `:` and a range do not cut it alike there.
+            index_reads(text)
         } else {
             plainly_read(text, quoted, ty)
         },
@@ -1077,9 +1083,9 @@ pub open spec fn end_of(bound: Bound) -> End {
     }
 }
 
-/// Whether an end is a network that the index refuses.
+/// Whether an end is one that only the index reads beside a field of unknown type.
 pub open spec fn odd_end(end: End) -> bool {
-    end.text matches Some(text) && odd_address(text)
+    end.text matches Some(text) && left_to_index(text)
 }
 
 /// Whether an end is none, or of ASCII.
