@@ -647,6 +647,41 @@ proof fn lemma_by_kind(q: Asked, name: Text, own: (Sign, Text), n: Value, v: Val
     opentide_semantics::value::lemma_one_is_settled(v);
 }
 
+/// Whether a column is within bounds that are no texts, for each way a facet may
+/// have its field.
+spec fn faceted(q: Asked, name: Text, bounds: Seq<(Sign, Text)>) -> Seq<bool> {
+    let first = seq![
+        read_within(q, name, bounds, Reading::Number),
+        read_within(q, name, bounds, Reading::AsItIs),
+        read_within(q, name, bounds, Reading::ByKind),
+    ];
+    if q.surface is Search {
+        first + seq![read_within(q, name, bounds, Reading::AsText), false]
+    } else {
+        first
+    }
+}
+
+/// The one that is the case is the answer.
+proof fn lemma_faceted(q: Asked, name: Text, bounds: Seq<(Sign, Text)>)
+    requires
+        !has_text(bounds),
+    ensures
+        faceted(q, name, bounds).len() == meaning::facet_answers(q),
+        column_within(q, name, bounds) == faceted(q, name, bounds)[picks(
+            q,
+            field_name("facet_type"@, name),
+            meaning::facet_answers(q),
+        )],
+{
+    hide(read_within);
+    hide(picks);
+    assert(0 <= picks(q, field_name("facet_type"@, name), meaning::facet_answers(q))
+        < meaning::facet_answers(q)) by {
+        reveal(picks);
+    }
+}
+
 /// How many nanoseconds a unit may be.
 proof fn lemma_unit(text: Text, i: int)
     ensures
@@ -1162,29 +1197,18 @@ impl Lower<'_, '_> {
         let numbers_only = self.within_all(name, bounds, Reads::AsItIs, at);
         let by_kind = self.within_all(name, bounds, Reads::ByKind, at);
         let mut all = vec![as_number, numbers_only, by_kind];
-        proof_decl! { let ghost (three, mut more) = (all@, Seq::<Predicate>::empty()); }
         // In a log search a number may compare as a text, or a field have no
         // facet and nothing be found.
         if matches!(self.surface, Surface::Search) {
-            let texts = self.within_all(name, bounds, Reads::AsText, at);
-            let nothing = self.literal(false, at);
-            proof! { more = seq![texts, nothing]; }
-            all.push(texts);
-            all.push(nothing);
+            all.push(self.within_all(name, bounds, Reads::AsText, at));
+            all.push(self.literal(false, at));
         }
         proof_decl! { let ghost given = all@; }
         let r = self.one_of(&why, all, at);
         proof! {
             assert forall|q: Asked, w: World, s: Scope| #[trigger] self.fits(q, w, s) implies true_when(w, r, s, column_within(q, name@, views(bounds@))) by {
-                let b = views(bounds@);
-                let first = seq![read_within(q, name@, b, Reading::Number), read_within(q, name@, b, Reading::AsItIs), read_within(q, name@, b, Reading::ByKind)];
-                assert(three =~= seq![as_number, numbers_only, by_kind]);
-                assert(given =~= three + more);
-                let hold = if q.surface is Search {
-                    first + seq![read_within(q, name@, b, Reading::AsText), false]
-                } else {
-                    first
-                };
+                let hold = faceted(q, name@, views(bounds@));
+                lemma_faceted(q, name@, views(bounds@));
                 assert(each_when(w, given, s, hold));
             }
         }
