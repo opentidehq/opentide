@@ -176,3 +176,10 @@ has the options, how to write a target, and the capabilities.
 step that starts to pass **fails** it until the entry is removed. Each target module lists its own
 (`known_failures` in `scripts/platform_e2e/targets/*_container.py`, each reason starting with its
 issue's URL); the tier opened #4010 to #4025 for the defects it found first.
+
+## MIR differential
+
+`evaluate` of opentide-mir against the specification's reference evaluator on generated modules and
+traces ([#4516](https://github.com/opentidehq/opentide/issues/4516),
+`crates/opentide-mir/tests/differential.rs`): a few hundred fixed cases in pull requests, without
+Python, and 20,000 of the day's seed in the nightly (`mir-differential`).

@@ -1,0 +1,29 @@
+{
+  "about": "a `where` names the steps listed before its own",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "sequence",
+        "steps": [
+          {
+            "name": "x",
+            "input": {"node": "source", "name": "events"},
+            "by": [],
+            "where": {"test": {"field": "u"}, "op": "eq", "values": [{"field": "u", "of": "y"}], "missing": false}
+          },
+          {"name": "y", "input": {"node": "source", "name": "events"}, "by": []}
+        ],
+        "order": [{"by": {"field": "$time"}, "dir": "asc", "missing": "first"}],
+        "ties": "pick",
+        "within": "1h",
+        "edge": "stays",
+        "pick": "every"
+      }
+    },
+    "alert": null
+  },
+  "says": "nothing gives of 'y'"
+}

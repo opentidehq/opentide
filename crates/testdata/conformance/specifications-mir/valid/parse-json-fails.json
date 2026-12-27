@@ -1,0 +1,18 @@
+{
+  "about": "a text that names a key twice is a failure of parse_json",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "filter",
+        "input": {"node": "source", "name": "events"},
+        "where": {"present": {"call": "parse_json", "args": [{"field": "t"}], "on_fail": "error"}}
+      }
+    },
+    "alert": {"schedule": {"every": "1h", "lookback": "2h"}, "unit": "row"}
+  },
+  "trace": {"now": "2026-01-01T12:00:00Z", "events": [{"id": "a", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"t": "{\"a\":1,\"a\":2}"}}]},
+  "expect": [{"rows": [], "alerts": []}]
+}

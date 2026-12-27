@@ -1,0 +1,24 @@
+{
+  "about": "`settled: true` waits until `within` has passed, so it requires one",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "sequence",
+        "steps": [
+          {"name": "x", "input": {"node": "source", "name": "events"}, "by": []},
+          {"name": "no", "input": {"node": "source", "name": "events"}, "by": [], "forbid": true}
+        ],
+        "order": [{"by": {"field": "$time"}, "dir": "asc", "missing": "first"}],
+        "ties": "pick",
+        "within": null,
+        "settled": true,
+        "pick": "every"
+      }
+    },
+    "alert": null
+  },
+  "says": "settled: true needs within"
+}

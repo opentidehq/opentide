@@ -1,0 +1,20 @@
+{
+  "about": "`lag` reads the row at a place, whatever is there: it takes no `skip_missing`",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "window",
+        "input": {"node": "source", "name": "events"},
+        "partition": [],
+        "order": [{"by": {"field": "$time"}, "dir": "asc", "missing": "first"}],
+        "frame": "all",
+        "aggs": [{"name": "r", "agg": "lag", "of": {"field": "a"}, "skip_missing": true}]
+      }
+    },
+    "alert": null
+  },
+  "says": "should not be valid under {'required': ['skip_missing']}"
+}
