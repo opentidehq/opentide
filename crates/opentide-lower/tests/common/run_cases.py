@@ -39,25 +39,42 @@ def without_order(rows, names):
     return [{name: sorted(v, key=key) if name in names and isinstance(v, list) else v for name, v in row.items()} for row in rows]
 
 
-def alike(gives, says):
-    """Whether two values are the same but for the last digits of their fractions."""
+def number(value):
+    """A number of a case as a module holds it: a whole one that no `int` holds is a `real`, and a key
+    of a group shows a whole `real` as the `int`."""
+    if isinstance(value, dict):
+        return {name: number(v) for name, v in value.items()}
+    if isinstance(value, list):
+        return [number(v) for v in value]
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return value
+    fits = -(2**63) <= value < 2**63
+    return int(value) if fits and value == int(value) else float(value)
+
+
+def alike(gives, says, close):
+    """Whether a value is the one that the case says. A case may write `5.0` where the module gives `5`,
+    and not the other way round. `close` lets the last digits of a fraction differ."""
     if isinstance(gives, dict) and isinstance(says, dict):
-        return gives.keys() == says.keys() and all(alike(gives[name], says[name]) for name in gives)
+        return gives.keys() == says.keys() and all(alike(gives[name], says[name], close) for name in gives)
     if isinstance(gives, list) and isinstance(says, list):
-        return len(gives) == len(says) and all(map(alike, gives, says))
-    if isinstance(gives, float) and isinstance(says, float):
+        return len(gives) == len(says) and all(alike(*pair, close) for pair in zip(gives, says))
+    if key(gives) == key(says):
+        return True
+    if isinstance(gives, float) and isinstance(says, int) and says == number(says):
+        return False
+    gives, says = number(gives), number(says)
+    if close and {type(gives), type(says)} <= {int, float}:
         return math.isclose(gives, says, rel_tol=1e-15)
     return key(gives) == key(says)
 
 
 def wrong(mir, case):
     module, trace, environment = case["module"], case["trace"], case["environment"]
-    # Each system's C library rounds the last digit of these its own way. The cases hold what Linux
-    # gives, which is compared digit for digit there.
-    rounded = mir.TRIGONOMETRY | {"log", "pow"}
-    by_library = sys.platform != "linux" and any(
-        part.get("call") in rounded for part in mir.nodes(module)
-    )
+    # The reference gives the double nearest to the exact value of these. A case holds what its vendor's
+    # library gives, which may be a few of the last digits away.
+    rounded = mir.TRIGONOMETRY | {"sqrt", "log", "exp", "pow"}
+    close = any(part.get("call") in rounded or part.get("agg") == "stdev" for part in mir.nodes(module))
     unknown = set(environment) - {"references", "boxes", "open", "pick"}
     ids = {part["id"] for part in mir.nodes(module) if "open" in part and "id" in part}
     unknown |= set(environment.get("open", {})) - ids
@@ -90,8 +107,8 @@ def wrong(mir, case):
             if idle:
                 yield f"it lets the order of {', '.join(idle)} go, where no row has a list"
             gives, says = without_order(gives, names), without_order(says, names)
-        gives, says = sorted(gives, key=key), sorted(says, key=key)
-        if key(gives) != key(says) and not (by_library and alike(gives, says)):
+        gives, says = (sorted(rows, key=lambda row: key(number(row))) for rows in (gives, says))
+        if not alike(gives, says, close):
             yield f"{said}gives {key(gives)}, and the case says {key(says)}"
     if not ran:
         yield "it ran in no environment: an open value has no candidate, so the case has to answer it"
