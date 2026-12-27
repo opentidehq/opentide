@@ -52,6 +52,11 @@ use common::{environment, trace};
 /// What [`engine`] says the engine lacks when it panics.
 const PANIC: &str = "a panic";
 
+/// How many shuffles of the reference look for a result that was not given.
+const SHUFFLES: u32 = 3000;
+/// And for one that no known difference takes.
+const MORE_SHUFFLES: u32 = 40_000;
+
 /// The picks the engine is run with.
 const PICKS: [Picks; 3] = [Picks::First, Picks::Last, Picks::Shuffled(3)];
 
@@ -83,12 +88,7 @@ const KNOWN: &[Known] = &[
         issue: "#4928",
         why: "\"a `group` shows a whole number that fits an `int` as that `int`\", and so does a \
               `payload`: `evaluate` shows the `real` that was read",
-        holds: |case, got| {
-            any_object(&case["module"], &|o| {
-                o.get("node").is_some_and(|n| n == "group") || o.contains_key("payload")
-            }) && whole(got) != *got
-                && agrees(case, got, &Json::clone)
-        },
+        holds: |case, got| shows_whole(case, got) && agrees(case, got, &Json::clone),
     },
     Known {
         name: "pattern-not-reached",
@@ -96,7 +96,8 @@ const KNOWN: &[Known] = &[
         why: "`evaluate` refuses a pattern it does not read only when it gets to it, where the \
               text has \"MUST refuse it by name\"",
         holds: |case, got| {
-            got.get("lacks").is_none()
+            // It gives a result, or first misses a box further on.
+            got["lacks"].as_str().is_none_or(|l| l.starts_with("box "))
                 && case["outcomes"]
                     .as_array()
                     .unwrap()
@@ -134,6 +135,30 @@ const KNOWN: &[Known] = &[
         },
     },
     Known {
+        name: "session-limit-of-the-other-kind",
+        issue: "#4928",
+        why: "a `max_gap` or `max_span` that is a number \"measures nothing\" on times: \
+              \"no row is beyond it\"; `evaluate` reads it as nanoseconds",
+        holds: |case, got| {
+            // Without such a limit the engine gives what the reference does.
+            runs_as(case, got, &|mut o| {
+                let timed =
+                    o.get("node").is_some_and(|n| n == "session") && o["time"]["field"] == "$time";
+                if let (true, Some(node)) = (timed, o.as_object_mut()) {
+                    for limit in ["max_gap", "max_span"] {
+                        if node
+                            .get(limit)
+                            .is_some_and(|l| answered(l, case).is_number())
+                        {
+                            node.remove(limit);
+                        }
+                    }
+                }
+                o
+            })
+        },
+    },
+    Known {
         name: "nothing-to-compare",
         issue: "#4928",
         why: "a test without `values` has nothing to compare, whatever the tested value is, an \
@@ -157,12 +182,31 @@ const KNOWN: &[Known] = &[
         why: "with `\"elements\": \"single\"` a tested list of several values counts as missing \
               \"on either side\", so `both_missing` applies; `evaluate` gives `missing`",
         holds: |case, got| {
-            runs_as(case, got, &|mut o| {
+            runs_as(case, got, &|o| {
                 if o.get("both_missing").is_some() && *answered(&o["elements"], case) == "single" {
-                    o["missing"] = o["both_missing"].clone();
+                    both_of_several(&o, answered(&o["both_missing"], case))
+                } else {
+                    o
                 }
-                o
             })
+        },
+    },
+    Known {
+        name: "both-missing-and-an-empty-list",
+        issue: "#4928",
+        why: "among what counts as missing on either side \"an empty list is not\": \
+              `evaluate` takes one among the `values` as missing for `both_missing`",
+        holds: |case, got| {
+            // Where no list can be empty, this is not the difference.
+            may_be_empty(case)
+                && runs_as(case, got, &|mut o| {
+                    if let Some(test) = o.as_object_mut()
+                        && test.contains_key("test")
+                    {
+                        test.remove("both_missing");
+                    }
+                    o
+                })
         },
     },
     Known {
@@ -198,7 +242,14 @@ const KNOWN: &[Known] = &[
                 || runs_as(case, got, &|o| {
                     let long = o.get("call").is_some_and(|c| c == "format_number")
                         && (o["base"] == 2 || o["base"] == 8);
-                    if long { json!({"const": "x"}) } else { o }
+                    let written = o["const"]
+                        .as_str()
+                        .is_some_and(|c| c.parse().is_ok_and(f64::is_infinite));
+                    if long || written {
+                        json!({"const": "x"})
+                    } else {
+                        o
+                    }
                 })
         },
     },
@@ -218,6 +269,26 @@ const KNOWN: &[Known] = &[
                         }
                         term
                     });
+                }
+                o
+            })
+        },
+    },
+    Known {
+        name: "get-by-a-real",
+        issue: "#4928",
+        why: "\"a number is a list's index\", a `real` that is whole too: `evaluate` finds \
+              nothing by one",
+        holds: |case, got| {
+            // The `real` cast to the `int` it is.
+            runs_as(case, got, &|mut o| {
+                if o.get("call").is_some_and(|c| c == "get") {
+                    let at = o["args"][1].clone();
+                    let real = json!({"test": {"call": "type_of", "args": [at]}, "op": "eq",
+                        "values": [{"const": "real"}], "missing": false});
+                    let int =
+                        json!({"call": "cast", "args": [at], "to": "int", "fraction": "missing"});
+                    o["args"][1] = json!({"choose": [[real, int]], "else": at});
                 }
                 o
             })
@@ -246,6 +317,50 @@ const KNOWN: &[Known] = &[
         },
     },
 ];
+
+/// Whether a case can show a whole `real` as its `int`, as a `group` and a
+/// `payload` do.
+fn shows_whole(case: &Json, got: &Json) -> bool {
+    any_object(&case["module"], &|o| {
+        o.get("node").is_some_and(|n| n == "group") || o.contains_key("payload")
+    }) && whole(got) != *got
+}
+
+/// A test with `"elements": "single"` as the text reads it: its `both_missing`
+/// where the tested value and one it is compared with are each missing or a list
+/// of several, and else the test.
+fn both_of_several(test: &Json, both: &Json) -> Json {
+    let counts = |of: &Json| {
+        json!({"any": [
+            {"not": {"present": of, "empty_list": true}},
+            {"test": {"call": "size", "args": [of]}, "op": "gt",
+                "values": [{"const": 1}], "missing": false},
+        ]})
+    };
+    let values: Vec<Json> = test["values"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(&counts)
+        .collect();
+    let sides = json!({"all": [counts(&test["test"]), {"any": values}]});
+    json!({"any": [
+        {"all": [sides, {"lit": both}]},
+        {"all": [{"not": sides}, test]},
+    ]})
+}
+
+/// Whether a list the case reads or makes can be empty.
+fn may_be_empty(case: &Json) -> bool {
+    says(&case["trace"], "[]")
+        || says(&case["environment"], "[]")
+        || any_object(&case["module"], &|o| {
+            o.get("const").is_some_and(|c| says(c, "[]"))
+        })
+        || ["list", "list_filter", "slice"]
+            .iter()
+            .any(|f| calls(&case["module"], f))
+}
 
 /// Whether some result of the reference is the engine's, both after [`whole`]
 /// and `change`.
@@ -605,12 +720,16 @@ fn renumber(rows: &mut [Json]) {
 fn normal(result: &Json) -> String {
     let parts = result.as_object().unwrap().iter().map(|(part, rows)| {
         let mut rows = rows.as_array().unwrap().clone();
+        for row in &mut rows {
+            for v in row["columns"].as_object_mut().unwrap().values_mut() {
+                *v = flattened(v.take());
+            }
+        }
         renumber(&mut rows);
         let mut said: Vec<String> = rows
             .into_iter()
             .map(|mut row| {
                 for (name, v) in row["columns"].as_object_mut().unwrap() {
-                    *v = flattened(v.take());
                     let unordered = part == "alerts" || last_name(name).starts_with("bag");
                     if let (true, Json::Array(all)) = (unordered, v) {
                         all.sort_by_key(text);
@@ -1111,10 +1230,10 @@ fn json_lines(of: impl IntoIterator<Item = Json>) -> String {
 }
 
 /// What `generate.py` says of these cases, given to it in a file.
-fn asked(option: &str, cases: impl IntoIterator<Item = Json>) -> String {
+fn asked(options: &[&str], cases: impl IntoIterator<Item = Json>) -> String {
     let file = std::env::temp_dir().join(format!("opentide-mir-{}.jsonl", std::process::id()));
     fs::write(&file, json_lines(cases)).unwrap();
-    let said = generator(&[option, file.to_str().unwrap()]);
+    let said = generator(&[options, &[file.to_str().unwrap()]].concat());
     fs::remove_file(&file).unwrap();
     said
 }
@@ -1130,7 +1249,7 @@ fn parsed(lines: &str) -> Vec<Json> {
 /// Cases with the reference's outcomes of today in place of theirs; those it
 /// takes too long for are left out.
 fn asked_again<'a>(cases: impl IntoIterator<Item = &'a Json>) -> Vec<Json> {
-    parsed(&asked("--outcomes", cases.into_iter().cloned()))
+    parsed(&asked(&["--outcomes"], cases.into_iter().cloned()))
 }
 
 /// A case with the engine's result beside the reference's.
@@ -1141,15 +1260,19 @@ fn with_result((case, got): &(Json, Json)) -> Json {
 }
 
 /// The names of the suspects whose result the reference gives after all, with
-/// thousands of shuffles, and of those it gives too many results to tell.
-fn confirmed(suspects: &[(Json, Json)]) -> (HashSet<String>, HashSet<String>) {
+/// `shuffles` of them, and of those it gives too many results to tell.
+fn confirmed(suspects: &[(Json, Json)], shuffles: u32) -> (HashSet<String>, HashSet<String>) {
     if suspects.is_empty() {
         return (HashSet::new(), HashSet::new());
     }
     let results = suspects
         .iter()
         .filter(|(_, got)| got.get("lacks").is_none());
-    let found = asked("--confirm", results.map(with_result));
+    let shuffles = shuffles.to_string();
+    let found = asked(
+        &["--shuffles", &shuffles, "--confirm"],
+        results.map(with_result),
+    );
     let named = |kind: &str| {
         found
             .lines()
@@ -1262,7 +1385,8 @@ struct Comparison {
 
 fn comparison(cases: &[Json]) -> Comparison {
     // Every result that is not given is looked for with more shuffles, each
-    // under a name of its own, before a known difference may take it.
+    // under a name of its own, before a known difference may take it. Where its
+    // whole `real`s may be shown as `int`s, it is looked for that way too.
     let missed: Vec<Vec<(Json, Json)>> = cases
         .iter()
         .map(|case| {
@@ -1277,26 +1401,45 @@ fn comparison(cases: &[Json]) -> Comparison {
             results.into_iter().enumerate().map(named).collect()
         })
         .collect();
-    let (found, wide) = confirmed(&missed.concat());
+    let shown: Vec<(Json, Json)> = missed
+        .concat()
+        .into_iter()
+        .filter(|(case, got)| shows_whole(case, got))
+        .map(|(mut case, got)| {
+            case["name"] = json!(format!("{}~", case["name"].as_str().unwrap()));
+            (case, whole(&got))
+        })
+        .collect();
+    let (found, wide) = confirmed(&[missed.concat(), shown].concat(), SHUFFLES);
+    let is = |names: &HashSet<String>, one: &Json, mark: &str| {
+        names.contains(&format!("{}{mark}", one["name"].as_str().unwrap()))
+    };
     let mut suspects: Vec<(Json, Json)> = Vec::new();
     let mut taken: BTreeMap<&'static str, usize> = BTreeMap::new();
     let mut too_wide = 0;
     for (case, results) in cases.iter().zip(&missed) {
-        let named =
-            |names: &HashSet<String>, one: &Json| names.contains(one["name"].as_str().unwrap());
         let left = || {
             results
                 .iter()
-                .filter(|(one, _)| !named(&found, one) && !named(&wide, one))
+                .filter(|(one, _)| !is(&found, one, "") && !is(&wide, one, ""))
         };
-        if let Some((_, got)) = left().find(|(_, got)| known(case, got).is_none()) {
+        // What the reference gives with each whole `real` as an `int`.
+        let whole_shown = |one: &Json| is(&found, one, "~").then_some("whole-number-shown");
+        let taken_by = |(one, got): &(Json, Json)| {
+            whole_shown(one).or_else(|| known(case, got).map(|k| k.name))
+        };
+        if let Some((_, got)) = left().find(|result| taken_by(result).is_none()) {
             suspects.push((case.clone(), got.clone()));
-        } else if results.iter().any(|(one, _)| named(&wide, one)) {
+        } else if results.iter().any(|(one, _)| is(&wide, one, "")) {
             too_wide += 1;
-        } else if let Some(k) = left().find_map(|(_, got)| known(case, got)) {
-            *taken.entry(k.name).or_default() += 1;
+        } else if let Some(name) = left().find_map(taken_by) {
+            *taken.entry(name).or_default() += 1;
         }
     }
+    // A few cases give a result so rarely that only many more shuffles find it.
+    let (found, wide) = confirmed(&suspects, MORE_SHUFFLES);
+    suspects.retain(|(case, _)| !is(&found, case, "") && !is(&wide, case, ""));
+    too_wide += wide.len();
     Comparison {
         suspects,
         known: taken,
@@ -1439,7 +1582,7 @@ fn smallest(case: &Json, got: &Json) -> (Json, Json) {
                 // With several outcomes, more shuffles may find the engine's.
                 let one = still.0["outcomes"].as_array().unwrap().len() == 1;
                 if one || {
-                    let (found, wide) = confirmed(std::slice::from_ref(&still));
+                    let (found, wide) = confirmed(std::slice::from_ref(&still), SHUFFLES);
                     found.is_empty() && wide.is_empty()
                 } {
                     best = still;
