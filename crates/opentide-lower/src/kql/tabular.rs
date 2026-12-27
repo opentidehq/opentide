@@ -2,13 +2,18 @@
 //!
 //! Verus: pending #5243
 
+use std::collections::BTreeSet;
 use std::rc::Rc;
 
 use opentide_core::ByteSpan;
 use opentide_kql::{Dialect, catalog};
 
 use super::aggregate::Found;
-use super::scalar::{Row, custom, elements_of, is_exact, text_of, whole_list, whole_of};
+use super::convert::{
+    as_text, custom, elements_of, given, is_exact, made, one_row, text_of, unset, whole_list,
+    whole_of,
+};
+use super::scalar::Row;
 use super::tree::{
     Argument, Body, Call, Column, Does, Expand, Expr, Gives, Join, Keeps, Name, Of, Parse, Piece,
     Primary, Says, Search, Sort, Source, Stage, Stands, Tabular, Union,
@@ -48,6 +53,63 @@ fn fresh(name: &str, taken: impl Fn(&str) -> bool) -> String {
     }
 }
 
+/// A column of a `union` that has one name and several types in its legs, for
+/// one of those types.
+struct Split {
+    of: String,
+    ty: Type,
+    /// Its name after the `union`.
+    now: String,
+}
+
+/// Those columns. A name that a leg has already, one of `before`, gets a number.
+fn by_type(all: &[(String, Vec<Type>)], before: &[String]) -> Vec<Split> {
+    let taken = |name: &str| before.iter().any(|n| n == name);
+    all.iter()
+        .filter(|(_, types)| types.len() > 1)
+        .flat_map(|(of, types)| types.iter().map(move |ty| (of, *ty)))
+        .map(|(of, ty)| Split {
+            of: of.clone(),
+            ty,
+            now: fresh(&format!("{of}_{}", ty.name()), taken),
+        })
+        .collect()
+}
+
+/// What a leg of a `union` sets, and what it then drops, for its columns to have
+/// the names they have after it. `all` are the columns the `union` keeps.
+fn renamed_by_type(
+    leg: &Table,
+    all: &[(String, Vec<Type>)],
+    split: &[Split],
+) -> (Vec<(String, Term)>, Vec<String>) {
+    let mut set = Vec::new();
+    let mut gone = Vec::new();
+    for (now, ty) in &leg.columns {
+        let was = leg.before(now);
+        if !all.iter().any(|(name, _)| name == was) {
+            // `kind=inner` leaves it out.
+            continue;
+        }
+        let mut named = split.iter().filter(|one| one.of == was).peekable();
+        let to = if named.peek().is_none() {
+            was
+        } else if let Some(one) = named.find(|one| one.ty == *ty) {
+            one.now.as_str()
+        } else {
+            // Of a type nobody knows, it is neither. Under its old name, a later
+            // stage would take it for a column of that name.
+            gone.push(now.clone());
+            continue;
+        };
+        if to != now {
+            set.push((to.to_owned(), Term::field(now, None)));
+            gone.push(now.clone());
+        }
+    }
+    (set, gone)
+}
+
 /// The column of a `search` that says which table a row is of.
 pub(super) const TABLE: &str = "$table";
 
@@ -85,16 +147,25 @@ impl Kql<'_> {
     pub(super) fn stages(&mut self, of: &[Stage], mut table: Table) -> Table {
         let wanted = Rc::new(copies::wanted(of));
         for stage in of {
+            if self.is_too_much() {
+                return table;
+            }
             let at = self.s.place(stage.at);
             table = Self::let_go(table, false);
             table.copies.want(&wanted);
             if let Does::As(name, number) = &stage.is {
                 table = self.named_as(stage.at, name, *number, table);
+                table.split.clear();
                 continue;
             }
             table = self.stage(stage, table);
+            // A function that ends in a `union` leaves one at the end as well.
+            if !matches!(stage.is, Does::Union(_) | Does::Invoke(_)) {
+                table.split.clear();
+            }
             table.plan = table.plan.at(at, self.s.via());
             table.plan = self.s.eased(table.plan);
+            self.takes_plans();
         }
         Self::let_go(table, true)
     }
@@ -113,6 +184,7 @@ impl Kql<'_> {
             columns: table.columns.clone(),
             open: table.open,
             order: table.order.clone(),
+            split: Vec::new(),
             copies: table.copies.clone(),
         });
         self.give(number, Held::Rows(rows.plan, rows.columns, rows.open));
@@ -148,7 +220,7 @@ impl Kql<'_> {
             Primary::Of(inner) => self.tabular(inner),
             Primary::Print(items) => self.printed(items),
             Primary::PrintsSeveral => {
-                let one = Table::new(super::scalar::one_row(), Vec::new(), false).sourced();
+                let one = Table::new(one_row(), Vec::new(), false).sourced();
                 self.unlowered("print", at, one, BoxRows::Any)
             }
             Primary::Union(union) => self.union(union, None, at),
@@ -163,6 +235,7 @@ impl Kql<'_> {
                 let mut table = self.tabular(body);
                 let name = format!("materialize::{}", self.number());
                 table.plan = self.s.plan(&name, table.plan, true);
+                table.split.clear();
                 table
             }
             Primary::Search(search) => self.search(search, at),
@@ -173,7 +246,7 @@ impl Kql<'_> {
 
     /// `print`: one row, of its items.
     fn printed(&mut self, of: &[tree::Item]) -> Table {
-        let one = Table::new(super::scalar::one_row(), Vec::new(), false).sourced();
+        let one = Table::new(one_row(), Vec::new(), false).sourced();
         let mut items = Vec::new();
         for (n, item) in of.iter().enumerate() {
             let mut row = Row::nothing();
@@ -220,7 +293,7 @@ impl Kql<'_> {
             return table;
         }
         let (term, ty) = self.term(value, &mut Row::nothing());
-        let one = Table::new(super::scalar::one_row(), Vec::new(), false).sourced();
+        let one = Table::new(one_row(), Vec::new(), false).sourced();
         let name = "print_0".to_owned();
         Self::projected(
             one,
@@ -347,7 +420,7 @@ impl Kql<'_> {
                     table
                 }
                 Of::Function(_) => self.table_function(name, at, &[], None, stands),
-                Of::Unset(_) => Self::not_a_table(name, super::scalar::unset(&one.name)),
+                Of::Unset(_) => Self::not_a_table(name, unset(&one.name)),
             },
             Stands::Nothing => self.of_workspace(name),
         }
@@ -360,6 +433,7 @@ impl Kql<'_> {
         if let Some(made) = self.made_of(one) {
             let mut table = Table::new(Plan::named(&made.plan), made.columns.clone(), made.open);
             table.order.clone_from(&made.order);
+            table.split.clone_from(&made.split);
             table.copies.clone_from(&made.copies);
             return table;
         }
@@ -380,6 +454,7 @@ impl Kql<'_> {
             columns: table.columns.clone(),
             open: table.open,
             order: table.order.clone(),
+            split: table.split.clone(),
             copies: table.copies.clone(),
         };
         self.made.push((one.at.start, made));
@@ -436,7 +511,7 @@ impl Kql<'_> {
             _ => "TimeGenerated",
         };
         let mut set = Vec::new();
-        let has = |columns: &Columns, name: &str| columns.iter().any(|(n, _)| n == name);
+        let has = |columns: &[(String, Type)], name: &str| columns.iter().any(|(n, _)| n == name);
         for (own, of, ty) in [(clock, "$time", Type::Time), ("Type", "$source", Type::Str)] {
             if self.names.contains(own) && (open || has(&columns, own)) {
                 set.push((own.to_owned(), Term::field(of, None)));
@@ -446,9 +521,12 @@ impl Kql<'_> {
             }
         }
         if open {
+            // The names differ from each other, so each is looked for only among
+            // the columns from before them, not among all that they add.
+            let before = columns.len();
             for name in &self.names {
                 let ty = custom(name);
-                if ty != Type::Unknown && !has(&columns, name) && name.contains('_') {
+                if ty != Type::Unknown && !has(&columns[..before], name) && name.contains('_') {
                     columns.push((name.clone(), ty));
                 }
             }
@@ -582,14 +660,19 @@ impl Kql<'_> {
         stands: &Stands,
     ) -> Table {
         let before: Vec<Plan> = piped.iter().map(|t| t.plan.again()).collect();
-        let Some(function) = self.entered(args, piped, stands, &Row::nothing()) else {
+        let entered = if self.is_too_much() {
+            None
+        } else {
+            self.entered(args, piped, stands, &Row::nothing())
+        };
+        let Some(function) = entered else {
             return self.too_many(name, at, before);
         };
         if !self.may_expand() {
             return self.too_many(name, at, before);
         }
         self.enter(name, at);
-        let table = match &function.body {
+        let mut table = match &function.body {
             Body::Table(body) => self.tabular(body),
             Body::Value(body) => match self.table_of(body) {
                 Some(table) => table,
@@ -597,7 +680,12 @@ impl Kql<'_> {
             },
             Body::Nothing => self.too_many(name, at, before),
         };
+        if function.is_view {
+            // To Kusto, a view's `union` is not one with the `union` around it.
+            table.split.clear();
+        }
         self.s.leave();
+        self.takes_all_of(table.plan.draft());
         table
     }
 
@@ -1003,9 +1091,8 @@ impl Kql<'_> {
         // It refuses the name of a column that stays too, but takes that
         // of one renamed beside it: `a=b, b=a`. A column that is here
         // only because the query names it may not be in the table.
-        let guessed = |name: &str| {
-            table.open && name.contains('_') && super::scalar::custom(name) != Type::Unknown
-        };
+        let guessed =
+            |name: &str| table.open && name.contains('_') && custom(name) != Type::Unknown;
         let taken = set
             .iter()
             .any(|(new, _)| !drop.contains(new) && !guessed(new) && table.find(new).is_some());
@@ -1372,7 +1459,7 @@ impl Kql<'_> {
             let name = fresh(&name, |n| columns.iter().any(|(c, _)| c == n));
             columns.push((name.clone(), ty));
             // A value that is one aggregate has its column's name from the start.
-            let hidden = under(term.draft(), "field").and_then(super::scalar::as_text);
+            let hidden = under(term.draft(), "field").and_then(as_text);
             match hidden.and_then(|h| found.iter().position(|a| named_as(a, h))) {
                 Some(n) => {
                     let agg = found.remove(n);
@@ -1543,7 +1630,7 @@ impl Kql<'_> {
             };
             match (
                 gone.is_empty(),
-                under(plan.draft(), "node").and_then(super::scalar::as_text),
+                under(plan.draft(), "node").and_then(as_text),
             ) {
                 (true, _) => plan,
                 (false, Some("map")) => plan.with("drop", list_of(&gone)),
@@ -1553,7 +1640,7 @@ impl Kql<'_> {
     }
 
     /// `union`: the rows of every leg. Columns of one name and two types become
-    /// two, `a_long` and `a_string`.
+    /// two, `a_long` and `a_string`, or `a_long1` where a leg has an `a_long`.
     fn union(&mut self, of: &Union, input: Option<Table>, at: ByteSpan) -> Table {
         let tag = of.tag.clone();
         if tag.as_deref() == Some("") {
@@ -1575,41 +1662,42 @@ impl Kql<'_> {
         let inner = of.inner;
         let open = legs.iter().any(|(_, t)| t.open);
         let mut all: Vec<(String, Vec<Type>)> = Vec::new();
-        for (name, ty) in legs.iter().flat_map(|(_, t)| &t.columns) {
-            match all.iter_mut().find(|(n, _)| n == name) {
-                Some((_, types)) if types.contains(ty) || *ty == Type::Unknown => {}
-                Some((_, types)) if *types == [Type::Unknown] => *types = vec![*ty],
-                Some((_, types)) => types.push(*ty),
-                None => all.push((name.clone(), vec![*ty])),
+        for (_, leg) in &legs {
+            self.takes_looked_up(leg.columns.len(), all.len());
+            if self.is_too_much() {
+                return Self::nowhere(Plan::values(Vec::new(), Vec::new()));
+            }
+            for (name, ty) in leg.named_before() {
+                match all.iter_mut().find(|(n, _)| n == name) {
+                    Some((_, types)) if types.contains(&ty) || ty == Type::Unknown => {}
+                    Some((_, types)) if *types == [Type::Unknown] => *types = vec![ty],
+                    Some((_, types)) => types.push(ty),
+                    None => all.push((name.to_owned(), vec![ty])),
+                }
             }
         }
+        let before: Vec<String> = all.iter().map(|(name, _)| name.clone()).collect();
         if inner && !open {
             all.retain(|(name, types)| {
-                types.len() == 1 && legs.iter().all(|(_, t)| t.find(name).is_some())
+                let has = |t: &Table| t.named_before().any(|(n, _)| n == name);
+                types.len() == 1 && legs.iter().all(|(_, t)| has(t))
             });
         }
-        // The two columns of a name that no text of the query reads by either
-        // are those of two products' tables: said for those it can read.
-        let split: Vec<String> = all
-            .iter()
-            .filter(|(_, types)| types.len() > 1)
-            .map(|(n, _)| n.clone())
-            .collect();
+        let split = by_type(&all, &before);
+        for one in &split {
+            // Who names `a` names the two that it becomes.
+            if self.names.contains(&one.of) {
+                self.names.insert(one.now.clone());
+            }
+        }
         let mut plans = Vec::new();
         for (name, leg) in legs {
             let leg = Self::unordered(leg);
-            let mut set = Vec::new();
-            let mut gone = Vec::new();
-            for column in &split {
-                if let Some(ty) = leg.find(column) {
-                    set.push((format!("{column}_{}", ty.name()), Term::field(column, None)));
-                    gone.push(column.clone());
-                }
-            }
+            let (mut set, gone) = renamed_by_type(&leg, &all, &split);
             if let Some(tag) = &tag {
                 set.push((tag.clone(), Term::text(&name)));
             }
-            plans.push(if set.is_empty() {
+            plans.push(if set.is_empty() && gone.is_empty() {
                 leg.plan
             } else {
                 let plan = leg.plan.map(set);
@@ -1627,8 +1715,9 @@ impl Kql<'_> {
         for (name, types) in all {
             match types.as_slice() {
                 [one] => columns.push((name, *one)),
-                many => {
-                    columns.extend(many.iter().map(|ty| (format!("{name}_{}", ty.name()), *ty)));
+                _ => {
+                    let named = split.iter().filter(|one| one.of == name);
+                    columns.extend(named.map(|one| (one.now.clone(), one.ty)));
                 }
             }
         }
@@ -1646,7 +1735,8 @@ impl Kql<'_> {
         } else {
             plan
         };
-        let table = Table::new(plan, columns, open);
+        let mut table = Table::new(plan, columns, open);
+        table.split = split.into_iter().map(|one| (one.now, one.of)).collect();
         if alone {
             table
         } else {
@@ -1715,6 +1805,11 @@ impl Kql<'_> {
             left =
                 left.with(|plan| plan.keep(one, Keys::by(per, MissingKey::Same), Order::default()));
         }
+        // Each of the right's columns is looked for among the left's.
+        self.takes(right.columns.len() * left.columns.len().div_ceil(64));
+        if self.is_too_much() {
+            return left;
+        }
         let on_left = |name: &str| left.find(name).is_some() || same.iter().any(|(l, _)| l == name);
         // The right's columns, those its keys name with them.
         let mut rights = right.columns.clone();
@@ -1729,6 +1824,9 @@ impl Kql<'_> {
                 columns.push((l.clone(), Type::Unknown));
             }
         }
+        // The names in use, as a set: `n` joins of one table try `n` names for
+        // each of its columns.
+        let mut taken: BTreeSet<String> = columns.iter().map(|(c, _)| c.clone()).collect();
         let mut names = Vec::new();
         let mut gone = Vec::new();
         for (name, ty) in rights {
@@ -1745,13 +1843,15 @@ impl Kql<'_> {
                 }
                 continue;
             }
-            if on_left(&name) {
-                let new = fresh(&name, |n| columns.iter().any(|(c, _)| c == n));
+            let new = if on_left(&name) {
+                let new = fresh(&name, |n| taken.contains(n));
                 names.push((name, new.clone()));
-                columns.push((new, ty));
+                new
             } else {
-                columns.push((name, ty));
-            }
+                name
+            };
+            taken.insert(new.clone());
+            columns.push((new, ty));
         }
         // A column of two tables nobody knows the columns of, by the name it has
         // after a join.
@@ -1932,6 +2032,10 @@ impl Kql<'_> {
                 self.events(name, &table.text)
             };
             let table = tag(Self::unordered(table), of);
+            self.takes_looked_up(table.columns.len(), columns.len());
+            if self.is_too_much() {
+                return Self::nowhere(Plan::values(Vec::new(), Vec::new()));
+            }
             for (name, ty) in table.columns {
                 if !columns.iter().any(|(n, _)| *n == name) {
                     columns.push((name, ty));
@@ -2075,7 +2179,7 @@ impl Kql<'_> {
             return self.converted(element, Type::Dyn, to);
         }
         let row = format!("typeof::{}", to.name());
-        self.made("conversion", &row, vec![(element, None)])
+        made(self.s.profile, "conversion", &row, vec![given(element)])
     }
 
     /// Whether what `mv-apply` does with each element depends on that element and
@@ -2377,7 +2481,7 @@ pub(super) fn field_of(term: &Term) -> Option<&str> {
     let of = term.draft();
     under(of, "field")
         .filter(|_| under(of, "of").is_none())
-        .and_then(super::scalar::as_text)
+        .and_then(as_text)
 }
 
 /// Whether a term is a column of the row, by this name.
@@ -2387,18 +2491,18 @@ pub(super) fn reads(term: &Term, name: &str) -> bool {
 
 fn agg_name(of: &Aggregate) -> Option<String> {
     under(of.draft(), "name")
-        .and_then(super::scalar::as_text)
+        .and_then(as_text)
         .map(str::to_owned)
 }
 
 /// Whether an aggregate gives the values it reads, as a list.
 fn collects(of: &Aggregate) -> bool {
-    let what = under(of.draft(), "agg").and_then(super::scalar::as_text);
+    let what = under(of.draft(), "agg").and_then(as_text);
     matches!(what, Some("list" | "set"))
 }
 
 fn named_as(of: &Aggregate, name: &str) -> bool {
-    under(of.draft(), "name").and_then(super::scalar::as_text) == Some(name)
+    under(of.draft(), "name").and_then(as_text) == Some(name)
 }
 
 /// Whether a condition asks something of every column: `* has "a"`. A `*` stands

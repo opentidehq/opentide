@@ -1554,6 +1554,32 @@ pub fn mapped(of: Term, name: &str, make: Term) -> Term {
     r
 }
 
+/// A value in a list, and the empty list where it is `missing`: a key that no row lacks.
+#[must_use]
+#[verus_spec(r =>
+    ensures
+        plainly(r.formal()),
+        forall|w: World, at: Scope, v: Value| #[trigger] worth(w, of, at, v) ==> worth(w, r, at, Value::List(present(seq![v]))),
+)]
+pub fn in_a_list(of: Term) -> Term {
+    proof! { names!(); }
+    let args = vec![of];
+    proof_decl! { let ghost given = args@; }
+    let r = plain_call("list", args);
+    proof! {
+        assert(given =~= seq![of]);
+        assert forall|w: World, at: Scope, v: Value| #[trigger] worth(w, of, at, v) implies worth(w, r, at, Value::List(present(seq![v]))) by {
+            let vs = seq![v];
+            let made = Value::List(present(vs));
+            assert forall|inner: spec_fn(int, Value) -> Fate<Value>| #[trigger] call(w.env, means::Function::List, vs, false, inner) == Ok::<Value, Stop>(made) by {
+                lemma_list(w.env, vs, inner);
+            }
+            lemma_call_worth(w, r, means::Function::List, given, at, vs, made);
+        }
+    }
+    r
+}
+
 /// How many of some values, those that are `missing` left out, a predicate
 /// holds for, which reads each under a name.
 #[must_use]

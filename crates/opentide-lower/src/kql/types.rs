@@ -30,17 +30,26 @@ pub(super) enum Type {
 impl Type {
     /// By its name in KQL.
     pub(super) fn named(name: &str) -> Self {
-        match name {
-            "string" => Self::Str,
-            "int" | "int32" => Self::Int,
-            "long" | "int64" => Self::Long,
-            "real" | "double" | "decimal" => Self::Real,
-            "bool" | "boolean" => Self::Bool,
-            "datetime" | "date" => Self::Time,
-            "timespan" | "time" => Self::Span,
-            "guid" | "uuid" | "uniqueid" => Self::Guid,
-            "dynamic" => Self::Dyn,
-            _ => Self::Unknown,
+        if name == "string" {
+            Self::Str
+        } else if name == "int" || name == "int32" {
+            Self::Int
+        } else if name == "long" || name == "int64" {
+            Self::Long
+        } else if name == "real" || name == "double" || name == "decimal" {
+            Self::Real
+        } else if name == "bool" || name == "boolean" {
+            Self::Bool
+        } else if name == "datetime" || name == "date" {
+            Self::Time
+        } else if name == "timespan" || name == "time" {
+            Self::Span
+        } else if name == "guid" || name == "uuid" || name == "uniqueid" {
+            Self::Guid
+        } else if name == "dynamic" {
+            Self::Dyn
+        } else {
+            Self::Unknown
         }
     }
 
@@ -60,6 +69,23 @@ impl Type {
         }
     }
 
+    /// Whether it is that type.
+    pub(super) const fn is(self, other: Self) -> bool {
+        matches!(
+            (self, other),
+            (Self::Str, Self::Str)
+                | (Self::Int, Self::Int)
+                | (Self::Long, Self::Long)
+                | (Self::Real, Self::Real)
+                | (Self::Bool, Self::Bool)
+                | (Self::Time, Self::Time)
+                | (Self::Span, Self::Span)
+                | (Self::Guid, Self::Guid)
+                | (Self::Dyn, Self::Dyn)
+                | (Self::Unknown, Self::Unknown)
+        )
+    }
+
     pub(super) const fn is_whole(self) -> bool {
         matches!(self, Self::Int | Self::Long)
     }
@@ -75,13 +101,31 @@ impl Type {
 
     /// The type of one of two values.
     pub(super) fn or(self, other: Self) -> Self {
-        match (self, other) {
-            (a, b) if a == b => a,
-            (a, b) if a.is_whole() && b.is_whole() => Self::Long,
-            (a, b) if a.is_number() && b.is_number() => Self::Real,
-            (Self::Dyn, _) | (_, Self::Dyn) => Self::Dyn,
-            _ => Self::Unknown,
+        if self.is(other) {
+            self
+        } else if self.is_whole() && other.is_whole() {
+            Self::Long
+        } else if self.is_number() && other.is_number() {
+            Self::Real
+        } else if matches!(self, Self::Dyn) || matches!(other, Self::Dyn) {
+            Self::Dyn
+        } else {
+            Self::Unknown
         }
+    }
+
+    /// The type of one of these values, `None` for none.
+    pub(super) fn one_of(types: &[Self]) -> Option<Self> {
+        if types.is_empty() {
+            return None;
+        }
+        let mut of = types[0];
+        let mut i = 1;
+        while i < types.len() {
+            of = of.or(types[i]);
+            i += 1;
+        }
+        Some(of)
     }
 }
 
@@ -97,6 +141,10 @@ pub(super) struct Table {
     /// What its rows are sorted by, as hidden columns, where something reads
     /// that. Empty when nothing sorted them.
     pub(super) order: Vec<(String, Dir, Place)>,
+    /// The columns that a `union` named by their types, `a_long` for `a`, each with
+    /// the name before. The next `union` reads the names before: to Kusto, two
+    /// with no stage between them are one.
+    pub(super) split: Vec<(String, String)>,
     /// Which of its columns have their lists, and which are copies of another.
     pub(super) copies: Copies,
 }
@@ -108,8 +156,15 @@ impl Table {
             columns,
             open,
             order: Vec::new(),
+            split: Vec::new(),
             copies: Copies::default(),
         }
+    }
+
+    /// The name a column had before a `union` named it by its type.
+    pub(super) fn before<'n>(&'n self, name: &'n str) -> &'n str {
+        let found = self.split.iter().find(|(now, _)| now == name);
+        found.map_or(name, |(_, before)| before)
     }
 
     /// The same, as a source gives it: each list is there as it came.
@@ -123,6 +178,11 @@ impl Table {
             .iter()
             .find(|(n, _)| n == name)
             .map(|(_, ty)| *ty)
+    }
+
+    /// Its columns by the names before.
+    pub(super) fn named_before(&self) -> impl Iterator<Item = (&str, Type)> {
+        self.columns.iter().map(|(n, ty)| (self.before(n), *ty))
     }
 
     /// Sets a column: in its place where it is there, else at the end.
