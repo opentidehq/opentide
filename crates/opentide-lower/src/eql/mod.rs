@@ -381,14 +381,8 @@ impl Work<'_, '_> {
         }
     }
 
-    /// The order of the events: their time, and the field that breaks ties. One
-    /// without a value is before the others.
-    fn order(&self) -> Order {
-        self.ordered(Place::First)
-    }
-
-    /// The same, with the events that lack the field that breaks ties first or last
-    /// among those of their time.
+    /// The order of the events: their time, and the field that breaks ties. The events
+    /// that lack that field are first or last among those of their time.
     // unproved(pending #5241)
     fn ordered(&self, untied: Place) -> Order {
         let mut keys = vec![(
@@ -576,8 +570,8 @@ impl Work<'_, '_> {
         // Only a missing event at each end rules out such a sequence together, which
         // no forbidden step says.
         let ends = sequence.terms.last().is_some_and(|t| t.missing);
-        // Of `until`, Elasticsearch forgets the events before the last one of the first
-        // step that finds one.
+        // After a missing event, Elasticsearch forgets each `until` event that comes before
+        // the last event of the first step that finds one.
         (first_missing && (ends || sequence.until.is_some()))
             // A forbidden step reads the last row of a step of several, and the time
             // of its first is what a missing event before it is told apart by.
@@ -810,7 +804,7 @@ impl Work<'_, '_> {
     /// The order of events, or the same from the latest.
     // unproved(pending #5241)
     fn towards(&self, latest: bool) -> Order {
-        let mut order = self.order();
+        let mut order = self.ordered(Place::First);
         for (_, dir, place) in &mut order.0 {
             *dir = towards(latest).into();
             *place = if latest { Place::Last } else { Place::First }.into();
@@ -895,6 +889,7 @@ fn conjuncts(events: Option<&Events>) -> Vec<&Expr> {
     all
 }
 
+/// Adds the parts of a condition that `and` joins, also those of a part.
 // unproved(pending #5241)
 fn gather_conjuncts<'e>(node: &'e Expr, all: &mut Vec<&'e Expr>) {
     let node = unwrapped(node);
