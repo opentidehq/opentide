@@ -30,7 +30,7 @@ use super::windows::drafted::{lemma_span, time_of};
 use super::{FIRST, LAST, Whole, by, missing_key};
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
-use crate::form::{Choice, Constant, Limit, Order, Plan, Sequence, Step, Term};
+use crate::form::{Choice, Constant, Duration, Limit, Order, Plan, Sequence, Step, Term};
 #[cfg(verus_keep_ghost)]
 use crate::made::{says_plan, says_term};
 use crate::words::{Dir, Edge, MissingKey, PickKind, Place, StepTies};
@@ -179,6 +179,17 @@ impl Whole<'_> {
         out
     }
 
+    /// The longest from the first row of an occurrence to the last: the `timespan`. A part of a
+    /// grid of months can be longer than the mean months of the `timespan` are, so where time frames
+    /// lie on a grid it is the longest time there is, and the key of the grid alone holds them in.
+    fn longest(&self) -> Limit<Duration> {
+        if self.months.is_none() {
+            return Limit::stated(self.within);
+        }
+        let why = unknown("time_frame");
+        Limit::open(&why, self.within, Duration(i64::MAX))
+    }
+
     /// The `sequence` of the steps.
     #[verus_spec(r =>
         ensures
@@ -221,7 +232,7 @@ impl Whole<'_> {
             Choice::of(Dir::Asc),
             Choice::of(Place::Last),
         )]);
-        let within = Limit::stated(self.within);
+        let within = self.longest();
         proof_decl! {
             let ghost order_is = order;
             let ghost written = seq![

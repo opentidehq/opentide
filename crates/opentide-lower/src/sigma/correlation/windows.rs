@@ -280,20 +280,8 @@ impl Whole<'_> {
             let ghost (first_keys, then_keys) = (by_keys@, binned@);
         }
         let of_bin = self.when();
-        proof_decl! { let ghost binned_j = of_bin.formal(); }
-        let length_json = self.within.json();
-        proof_decl! { let ghost w_json = length_json; }
-        let width = vec![("width", length_json)];
-        proof! { assert(width@ =~= seq![("width", w_json)]); }
-        let argument = vec![of_bin];
-        proof_decl! { let ghost arguments = argument@; }
-        let bin = Term::call_with("bin", argument, width);
+        let bin = self.grid_key(of_bin);
         proof_decl! { let ghost bin_j = bin.formal(); }
-        proof! {
-            assert(arguments.map_values(|t: Term| t.formal()) =~= seq![binned_j]);
-            let drafted_bin = drafted::bin_json(binned_j, duration_text(length));
-            assert(bin_j->Object_0 =~= drafted_bin->Object_0);
-        }
         binned.push(bin);
         proof! {
             assert(binned@.map_values(|t: Term| t.formal()) =~= again_j.push(bin_j));

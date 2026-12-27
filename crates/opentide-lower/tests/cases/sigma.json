@@ -9414,5 +9414,332 @@
    }
   },
   "ids": []
+ },
+ {
+  "name": "a grid of months is the calendar's",
+  "query": "title: c\ncorrelation:\n  type: event_count\n  rules:\n    - r\n  group-by:\n    - u\n  timespan: 1M\n  condition:\n    gte: 2\n---\ntitle: r\nname: r\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: a\n  condition: s\n",
+  "covers": [
+   "correlation type::event_count",
+   "correlation::correlation.timespan"
+  ],
+  "says": "hand",
+  "source": "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-correlation-rules-specification.md#time-selection",
+  "events": [
+   {
+    "source": "t::c::s",
+    "time": "2026-01-31T12:00:00Z",
+    "fields": {
+     "f": "a",
+     "u": "x"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-02-02T00:00:00Z",
+    "fields": {
+     "f": "a",
+     "u": "x"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-02-27T00:00:00Z",
+    "fields": {
+     "f": "a",
+     "u": "x"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-03-01T00:00:00Z",
+    "fields": {
+     "f": "a",
+     "u": "x"
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "sigma:time_frame": 1
+   }
+  },
+  "ids": [
+   "b",
+   "c"
+  ],
+  "now": "2026-03-01T00:00:00Z"
+ },
+ {
+  "name": "a grid of years is the calendar's",
+  "query": "title: c\ncorrelation:\n  type: event_count\n  rules:\n    - r\n  group-by:\n    - u\n  timespan: 1y\n  condition:\n    gte: 2\n---\ntitle: r\nname: r\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: a\n  condition: s\n",
+  "covers": [
+   "correlation type::event_count",
+   "correlation::correlation.timespan"
+  ],
+  "says": "hand",
+  "source": "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-correlation-rules-specification.md#time-selection",
+  "events": [
+   {
+    "source": "t::c::s",
+    "time": "2025-12-31T23:00:00Z",
+    "fields": {
+     "f": "a",
+     "u": "x"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:00Z",
+    "fields": {
+     "f": "a",
+     "u": "x"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-12-31T23:00:00Z",
+    "fields": {
+     "f": "a",
+     "u": "x"
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "sigma:time_frame": 1
+   }
+  },
+  "ids": [
+   "b",
+   "c"
+  ],
+  "now": "2026-12-31T23:00:00Z"
+ },
+ {
+  "name": "a grid of three months is the quarters",
+  "query": "title: c\ncorrelation:\n  type: event_count\n  rules:\n    - r\n  group-by:\n    - u\n  timespan: 3M\n  condition:\n    gte: 2\n---\ntitle: r\nname: r\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: a\n  condition: s\n",
+  "covers": [
+   "correlation type::event_count",
+   "correlation::correlation.timespan"
+  ],
+  "says": "hand",
+  "source": "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-correlation-rules-specification.md#time-selection",
+  "events": [
+   {
+    "source": "t::c::s",
+    "time": "2026-03-31T12:00:00Z",
+    "fields": {
+     "f": "a",
+     "u": "x"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-04-01T06:00:00Z",
+    "fields": {
+     "f": "a",
+     "u": "x"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-06-30T23:00:00Z",
+    "fields": {
+     "f": "a",
+     "u": "x"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-07-01T00:00:00Z",
+    "fields": {
+     "f": "a",
+     "u": "x"
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "sigma:time_frame": 1
+   }
+  },
+  "ids": [
+   "b",
+   "c"
+  ],
+  "now": "2026-07-01T00:00:00Z"
+ },
+ {
+  "name": "a grid of two years starts at the year 1",
+  "query": "title: c\ncorrelation:\n  type: event_count\n  rules:\n    - r\n  group-by:\n    - u\n  timespan: 2y\n  condition:\n    gte: 2\n---\ntitle: r\nname: r\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: a\n  condition: s\n",
+  "covers": [
+   "correlation type::event_count",
+   "correlation::correlation.timespan"
+  ],
+  "says": "hand",
+  "source": "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-correlation-rules-specification.md#time-selection",
+  "events": [
+   {
+    "source": "t::c::s",
+    "time": "2024-12-31T12:00:00Z",
+    "fields": {
+     "f": "a",
+     "u": "x"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2025-01-01T00:00:00Z",
+    "fields": {
+     "f": "a",
+     "u": "x"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-12-31T12:00:00Z",
+    "fields": {
+     "f": "a",
+     "u": "x"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2027-01-01T12:00:00Z",
+    "fields": {
+     "f": "a",
+     "u": "x"
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "sigma:time_frame": 1
+   }
+  },
+  "ids": [
+   "b",
+   "c"
+  ],
+  "now": "2027-01-01T12:00:00Z"
+ },
+ {
+  "name": "temporal, a grid of months, across a month's end and within a month longer than the mean",
+  "query": "title: c\ncorrelation:\n  type: temporal\n  rules:\n    - r1\n    - r2\n  group-by:\n    - u\n  timespan: 1M\n---\ntitle: r1\nname: r1\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: a\n  condition: s\n---\ntitle: r2\nname: r2\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: b\n  condition: s\n",
+  "covers": [
+   "correlation type::temporal",
+   "correlation::correlation.timespan"
+  ],
+  "says": "hand",
+  "source": "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-correlation-rules-specification.md#time-selection",
+  "events": [
+   {
+    "source": "t::c::s",
+    "time": "2026-01-01T00:00:00Z",
+    "fields": {
+     "f": "a",
+     "u": "x"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-31T23:00:00Z",
+    "fields": {
+     "f": "b",
+     "u": "x"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-01-31T23:30:00Z",
+    "fields": {
+     "f": "a",
+     "u": "y"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-02-01T00:30:00Z",
+    "fields": {
+     "f": "b",
+     "u": "y"
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "sigma:time_frame": 1
+   }
+  },
+  "rows": [
+   {
+    "1.f": "a",
+    "1.sigma::by::u": "x",
+    "1.sigma::rule": 0,
+    "1.u": "x",
+    "2.f": "b",
+    "2.sigma::by::u": "x",
+    "2.sigma::rule": 1,
+    "2.u": "x",
+    "first": "2026-01-01T00:00:00Z",
+    "last": "2026-01-31T23:00:00Z"
+   }
+  ],
+  "now": "2026-02-01T00:30:00Z"
+ },
+ {
+  "name": "a month that slides has the mean length",
+  "query": "title: c\ncorrelation:\n  type: event_count\n  rules:\n    - r\n  group-by:\n    - u\n  timespan: 1M\n  condition:\n    gte: 2\n---\ntitle: r\nname: r\nlogsource:\n  product: t\n  category: c\ndetection:\n  s:\n    f: a\n  condition: s\n",
+  "covers": [
+   "correlation type::event_count",
+   "correlation::correlation.timespan"
+  ],
+  "says": "hand",
+  "source": "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-correlation-rules-specification.md#time-selection",
+  "events": [
+   {
+    "source": "t::c::s",
+    "time": "2026-01-31T12:00:00Z",
+    "fields": {
+     "f": "a",
+     "u": "x"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-02-02T00:00:00Z",
+    "fields": {
+     "f": "a",
+     "u": "x"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-02-27T00:00:00Z",
+    "fields": {
+     "f": "a",
+     "u": "x"
+    }
+   },
+   {
+    "source": "t::c::s",
+    "time": "2026-03-01T00:00:00Z",
+    "fields": {
+     "f": "a",
+     "u": "x"
+    }
+   }
+  ],
+  "environment": {
+   "open": {
+    "sigma:time_frame": 0
+   }
+  },
+  "ids": [
+   "b",
+   "c",
+   "d"
+  ],
+  "now": "2026-03-01T00:00:00Z"
  }
 ]

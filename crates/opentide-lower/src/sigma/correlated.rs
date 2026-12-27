@@ -13,7 +13,7 @@ use opentide_semantics::aggregate::{mean, percentile, total};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::Env;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::function::{different, present, sorted};
+use opentide_semantics::function::{date_part, different, present, sorted};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::number::cast;
 #[cfg(verus_keep_ghost)]
@@ -23,7 +23,7 @@ use opentide_semantics::text::ascii_lower;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Order, Text, Value, key, keys, one};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::words::{Fraction, Kind, Method};
+use opentide_semantics::words::{DatePart, Fraction, Kind, Method};
 #[cfg(verus_keep_ghost)]
 use opentide_sigma::rule::{Alias, Correlation, Scalar, Threshold, Word};
 use vstd::prelude::*;
@@ -78,7 +78,8 @@ pub open spec fn choice(e: Env, name: Text, n: nat) -> int {
 }
 
 /// How many seconds a unit of a `timespan` is: "`Xs` seconds, `Xm` minutes, `Xh` hours, `Xd`
-/// days". pySigma also has a week, and a mean month and year of the Gregorian calendar.
+/// days". pySigma also has a week, and a mean month and year of the Gregorian calendar, which is how
+/// long `M` and `y` are where a time frame slides; a grid of them is the calendar's ([`months`]).
 pub open spec fn seconds(unit: char) -> Option<int> {
     if unit == 's' {
         Some(1)
@@ -110,6 +111,33 @@ pub open spec fn span(of: Correlation) -> Option<int> {
             _ => None,
         },
         None => None,
+    }
+}
+
+/// The months of a `timespan` in a unit of the calendar, `M` or `y`; none in one that has a length.
+pub open spec fn months(of: Correlation) -> Option<int> {
+    match (of.timespan, span(of)) {
+        (Some(t), Some(_)) => if t.unit == 'M' {
+            Some(t.count as int)
+        } else if t.unit == 'y' {
+            Some(12 * t.count)
+        } else {
+            None
+        },
+        _ => None,
+    }
+}
+
+/// Which part of the grid a time lies in: of months, those of the calendar in UTC, counted from
+/// January of the year 1 as Elasticsearch counts them; of another unit, `timespan`s from 1970.
+pub open spec fn place(of: Correlation, t: int) -> int {
+    match months(of) {
+        Some(n) => ((date_part(t, DatePart::Year, "UTC"@) - 1) * 12 + date_part(
+            t,
+            DatePart::Month,
+            "UTC"@,
+        ) - 1) / n,
+        None => t / span(of)->0,
     }
 }
 
@@ -423,12 +451,13 @@ pub open spec fn holds_both_ends(e: Env) -> bool {
     choice(e, "edge"@, 2) == 0
 }
 
-/// Whether an event at `b` is in the time frame of one at `a`: the one that ends at `a`, or the one
-/// of a grid that `a` lies in, whose first starts with 1970.
-pub open spec fn in_frame(e: Env, span: int, a: Value, b: Value) -> bool {
+/// Whether an event at `b` is in the time frame of one at `a`: the one that ends at `a`, a
+/// `timespan` long, or the part of a grid that `a` lies in ([`place`]).
+pub open spec fn in_frame(e: Env, of: Correlation, a: Value, b: Value) -> bool {
+    let span = span(of)->0;
     match (a, b) {
         (Value::Time(a), Value::Time(b)) => if on_a_grid(e) {
-            a / span == b / span
+            place(of, a) == place(of, b)
         } else {
             a - span < b <= a || (b == a - span && holds_both_ends(e))
         },
@@ -447,7 +476,7 @@ pub open spec fn counted_for(
 ) -> bool {
     &&& 0 <= j < hits.len()
     &&& together(e, rules, of, hits[i], hits[j])
-    &&& span(of) matches Some(span) && in_frame(e, span, when(e, hits[i]), when(e, hits[j]))
+    &&& span(of) is Some && in_frame(e, of, when(e, hits[i]), when(e, hits[j]))
 }
 
 /// All that are counted for one, in the order that a product reads them, whichever that is.
@@ -790,8 +819,8 @@ pub open spec fn in_order(e: Env, a: Hit, b: Hit) -> bool {
 /// is in that of the other. "The time frame should not be restricted to boundaries if this is not
 /// required by the given backend", so a product whose time frames lie on a grid finds no two on both
 /// sides of a boundary.
-pub open spec fn within(e: Env, span: int, a: Hit, b: Hit) -> bool {
-    in_frame(e, span, when(e, a), when(e, b)) || in_frame(e, span, when(e, b), when(e, a))
+pub open spec fn within(e: Env, of: Correlation, a: Hit, b: Hit) -> bool {
+    in_frame(e, of, when(e, a), when(e, b)) || in_frame(e, of, when(e, b), when(e, a))
 }
 
 /// Whether some hits, one for each rule, are what a `temporal` or a `temporal_ordered` looks for:
@@ -814,7 +843,7 @@ pub open spec fn occurs(
         0 <= m < n < one.len() ==> {
             let (a, b) = (hits[#[trigger] one[m]], hits[#[trigger] one[n]]);
             &&& together(e, rules, of, a, b)
-            &&& within(e, span(of)->0, a, b)
+            &&& within(e, of, a, b)
             &&& ordered && a.who == b.who ==> choice(e, "same_event"@, 2) == 1
         }
     &&& forall|n: int|
@@ -843,7 +872,7 @@ pub open spec fn one_frame(
     &&& together(e, rules, of, hits[a[0]], hits[b[0]])
     &&& exists|x: Value, y: Value| #[trigger]
         ends_at(e, hits, a, x) && #[trigger] ends_at(e, hits, b, y) && if on_a_grid(e) {
-            in_frame(e, span(of)->0, x, y)
+            in_frame(e, of, x, y)
         } else {
             x == y
         }
