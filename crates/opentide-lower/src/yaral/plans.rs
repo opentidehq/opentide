@@ -252,8 +252,8 @@ impl Lowering<'_, '_> {
     }
 
     /// Whether a search has several rows of one event or entity, one for each
-    /// element of a repeated field, of which it gives one. Known once all that
-    /// the query reads is read.
+    /// element of a repeated field, of which it gives one for each value that it
+    /// shows. Known once all that the query reads is read.
     // unproved(pending #5246)
     pub(super) fn copies(&self) -> bool {
         self.search && self.rows && self.inputs.iter().any(fields::Input::unnests)
