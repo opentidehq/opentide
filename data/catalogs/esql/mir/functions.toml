@@ -617,9 +617,9 @@ source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-o
 of = "function"
 names = ["mv_difference"]
 gives = "same[]"
-term = '{"choose": [[{"test": {"call": "size", "args": [{"call": "list_distinct", "args": [{"call": "list_filter", "args": [{"arg": 0}], "as": "v", "where": {"test": {"element": "v"}, "op": "eq", "values": [{"arg": 1}], "missing": true, "negated": true}}]}]}, "op": "gt", "values": [{"const": 0}], "elements": "single", "missing": false}, {"call": "list_distinct", "args": [{"call": "list_filter", "args": [{"arg": 0}], "as": "v", "where": {"test": {"element": "v"}, "op": "eq", "values": [{"arg": 1}], "missing": true, "negated": true}}]}]]}'
+term = '{"choose": [[{"test": {"call": "size", "args": [{"call": "list_filter", "args": [{"arg": 0}], "as": "v", "where": {"test": {"element": "v"}, "op": "eq", "values": [{"arg": 1}], "missing": true, "negated": true}}]}, "op": "gt", "values": [{"const": 0}], "elements": "single", "missing": false}, {"call": "list_filter", "args": [{"arg": 0}], "as": "v", "where": {"test": {"element": "v"}, "op": "eq", "values": [{"arg": 1}], "missing": true, "negated": true}}]]}'
 status = "measured"
-source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/mv-functions/mv_difference and Elasticsearch 9.5.6: without repeats, null when there is none; the first where the second is null"
+source = "https://www.elastic.co/docs/reference/query-languages/esql/functions-operators/mv-functions/mv_difference and Elasticsearch 9.5.6 (MvDifference.java): the first without the values of the second, its repeats kept; null when there is none; the first where the second is null"
 
 [[row]]
 of = "function"
