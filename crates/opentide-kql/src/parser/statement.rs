@@ -510,12 +510,26 @@ pub(super) fn type_(p: &mut P<'_>) {
         }
         p.expect(K::R_PAREN);
         p.done(table, K::TABLE_TYPE);
-    } else if matches!(p.current(), K::DYNAMIC_KW) {
+    } else {
+        scalar(p);
+    }
+    p.done(m, K::TYPE);
+}
+
+/// A scalar type, `dynamic` one of them.
+#[verus_spec(
+    requires
+        ready(*old(p)),
+    ensures
+        ready(*final(p)),
+        reads(final(p)@, old(p)@, g::scalar(old(p)@.toks, old(p)@.pos)),
+)]
+pub(super) fn scalar(p: &mut P<'_>) {
+    if matches!(p.current(), K::DYNAMIC_KW) {
         p.bump();
     } else {
         scalar_type_name(p, false);
     }
-    p.done(m, K::TYPE);
 }
 
 /// `col: type, ...`: at least one column.

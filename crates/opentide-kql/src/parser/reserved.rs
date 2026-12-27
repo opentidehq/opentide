@@ -208,6 +208,44 @@ pub(super) fn keyword_message(word: &str) -> String {
     format!("`{word}` is a keyword; to use it as a name, bracket it as ['{word}']")
 }
 
+/// What is wrong with a reserved `word` as an option's value, which names no
+/// column.
+#[verus_verify(external_body)]
+pub(super) fn value_message(word: &str) -> String {
+    format!("`{word}` is a keyword of KQL and no value of an option")
+}
+
+/// What is wrong with a reserved `word` before the star of a pattern: in
+/// brackets it is no part of one either.
+#[verus_verify(external_body)]
+pub(super) fn pattern_message(word: &str) -> String {
+    format!("`{word}` is a keyword of KQL and starts no pattern")
+}
+
+/// The options whose value names a column, which brackets may hold.
+const COLUMN_OPTIONS: &[&str] = &[
+    "hint.pass_filters_column",
+    "hint.shufflekey",
+    "with_component_id",
+    "with_itemindex",
+    "with_match_id",
+    "with_node_id",
+    "with_source",
+    "with_source_id",
+    "with_step_name",
+    "with_target_id",
+    "withsource",
+];
+
+/// Whether the value of the option `name` names a column. It chooses a message
+/// here, and the verdict in the analysis.
+// unproved(vendor): which options name a column is Kusto's to say; each has a
+// case in tests/operator_options.rs
+#[verus_verify(external_body)]
+pub(crate) fn names_column(name: &str) -> bool {
+    COLUMN_OPTIONS.binary_search(&name).is_ok()
+}
+
 /// What is wrong with calling a reserved `word`.
 #[verus_verify(external_body)]
 pub(super) fn called_message(word: &str) -> String {
@@ -220,7 +258,14 @@ mod tests {
 
     #[test]
     fn the_lists_are_sorted_for_the_binary_search() {
-        for list in [IN_EXPRESSIONS, CALLED, DECLARED, TYPES, FIND_TYPES] {
+        for list in [
+            IN_EXPRESSIONS,
+            CALLED,
+            DECLARED,
+            TYPES,
+            FIND_TYPES,
+            COLUMN_OPTIONS,
+        ] {
             assert!(list.windows(2).all(|w| w[0] < w[1]), "{list:?}");
         }
     }
