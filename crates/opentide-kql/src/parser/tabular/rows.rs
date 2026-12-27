@@ -2,8 +2,8 @@
 //! `summarize`, `sort`, `top` and their like.
 
 use super::shared::{
-    Item, assignment_or_expr, at_known_hint, at_named_option, column_types, hint_options, list,
-    named_options, option_after_name, sort_item,
+    Item, Values, assignment_or_expr, at_known_hint, at_named_option, column_types, hint_options,
+    list, named_options, option_after_name, sort_item,
 };
 #[cfg(verus_keep_ghost)]
 use crate::grammar as g;
@@ -192,7 +192,7 @@ pub(super) fn as_operator(p: &mut P<'_>) -> K {
         {
             break;
         }
-        option_after_name(p, K::HINT_OPTION);
+        option_after_name(p, K::HINT_OPTION, Values::Free);
     }
     p.expect_name_at(Place::Listed);
     K::AS_OPERATOR
@@ -448,7 +448,7 @@ pub(super) fn keyword_operator(p: &mut P<'_>) -> K {
             let names = ["kind"];
             proof! { assert(names@ =~= seq!["kind"]); }
             if at_named_option(p, &names) {
-                option_after_name(p, K::OPERATOR_OPTION);
+                option_after_name(p, K::OPERATOR_OPTION, Values::Free);
             }
         }
         K::SAMPLE_KW => {
@@ -495,9 +495,9 @@ fn consume_options(p: &mut P<'_>) {
     loop {
         proof! { reveal(g::consume_options); }
         if at_named_option(p, &names) {
-            option_after_name(p, K::OPERATOR_OPTION);
+            option_after_name(p, K::OPERATOR_OPTION, Values::Free);
         } else if at_known_hint(p) {
-            option_after_name(p, K::HINT_OPTION);
+            option_after_name(p, K::HINT_OPTION, Values::Free);
         } else {
             break;
         }

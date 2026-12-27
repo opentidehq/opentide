@@ -289,6 +289,8 @@ fn graph_to_table_repeats_and_mark_components_takes_no_comma() {
             "graph-to-table nodes N",
             "graph-to-table nodes kind=a as N",
             "graph-mark-components kind=weak, with_component_id=c",
+            "graph-mark-components kind=where",
+            "graph-mark-components with_component_id=where",
         ],
         false,
     );
@@ -297,16 +299,6 @@ fn graph_to_table_repeats_and_mark_components_takes_no_comma() {
         &[
             "graph-mark-components kind=['weak']",
             "graph-mark-components with_component_id=['x']",
-        ],
-        true,
-    );
-    // Open differences (#5513): Kusto refuses a keyword as
-    // `graph-mark-components`' option value.
-    all(
-        "T | ",
-        &[
-            "graph-mark-components kind=where",
-            "graph-mark-components with_component_id=where",
         ],
         true,
     );
