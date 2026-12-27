@@ -27,7 +27,7 @@ source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70d
 
 [[answer]]
 to = "lists"
-says = "A field with several values is not in the specification: the open value `lists`. The entries of a map are tests of their own, so nothing says that two of them see the same value."
+says = "A field with several values is not in the specification: the open value `lists`. The entries of a map are tests of their own, so nothing says that two of them see the same value. What a key of a correlation, or a value that it counts, is there is a value of its own (`key_lists`)."
 status = "open"
 source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-rules-specification.md#detection"
 
@@ -134,12 +134,20 @@ name = "missing_key"
 reason = "Sigma does not say whether events without a field of `group-by` are a group of their own, or in none."
 
 [[open]]
+name = "key_lists"
+reason = "Sigma does not say what a key of `group-by`, or a field that `value_count` counts, is where it holds several values: each different one, so that the event is in several groups or gives several values, or nothing."
+
+[[open]]
 name = "key_case"
 reason = "Sigma does not say whether two values of a key, or two counted values, that differ only in letter case are one."
 
 [[open]]
 name = "value_fields"
 reason = "The specification links several fields of a `value_count` by AND, and does not say whether that counts their combinations or each by itself."
+
+[[open]]
+name = "repeated_event"
+reason = "Sigma does not say whether an event that two rules match, or two conditions of one rule, gives its value once for each group and value, or each time, where `value_sum`, `value_avg`, `value_median` or `value_percentile` takes the values of the events together."
 
 [[open]]
 name = "same_event"
@@ -609,7 +617,7 @@ source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70d
 [[row]]
 of = "correlation"
 names = ["correlation.group-by"]
-code = "The keys, as texts. Without it all events are together. A key whose field has no name makes the correlation a box."
+code = "The keys, as texts. A list stands for each of its different elements, with a row for each, or for no key: `key_lists` is open. Splunk's `by` and `dc` and ES|QL's `BY` and `COUNT_DISTINCT` (https://www.elastic.co/docs/reference/query-languages/esql/commands/stats-by) take each element, and Loki's `json` leaves lists out. An element that a list repeats counts its event once, as the specification \"counts events\"; Splunk's `stats count by` counts it again. That a list is one value as a whole, as an array is in the queries that pySigma writes for Databricks and ClickHouse, is not among the answers. Without it all events are together. A key whose field has no name makes the correlation a box."
 status = "documented"
 source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-correlation-rules-specification.md#grouping"
 
@@ -686,28 +694,28 @@ source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70d
 [[row]]
 of = "correlation type"
 names = ["event_count"]
-code = "The number of different events (`distinct` of `$id`) of the rules in the time frame around each event, and a filter on it. The rows are the events at which it holds. Over a rule that is a correlation itself it is a box: nobody says what one event of it is."
+code = "The number of different events (`distinct` of `$id`) of the rules in the time frame around each event, and a filter on it. The rows are the events at which it holds. An event that two rules match counts once, as the specification \"counts events\"; the query that pySigma writes for Splunk counts it for each. Over a rule that is a correlation itself it is a box: nobody says what one event of it is."
 status = "documented"
 source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-correlation-rules-specification.md#event-count-event_count"
 
 [[row]]
 of = "correlation type"
 names = ["value_count"]
-code = "The same with `distinct` of the field."
+code = "The same with `distinct` of the field. A list is read as in `correlation.group-by`, each element counted; the event is found once, at the row of the first."
 status = "documented"
 source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-correlation-rules-specification.md#value-count-value_count"
 
 [[row]]
 of = "correlation type"
 names = ["value_sum"]
-code = "The same with `sum` of the field as a number. An event that two of the rules match gives a value for each, as an alias can give each rule a field of its own."
+code = "The same with `sum` of the field as a number. An event that two of the rules match, or a rule with two conditions matches twice, has a row for each. Sigma does not say whether it counts once, so `repeated_event` is open: `keep` leaves all rows, or one of each `$id` with its group and its value. A list is no number and adds nothing: of pySigma's backends for Splunk, Elasticsearch and Loki only Loki's converts a sum, and Loki never sees a list. None of the three converts such a sum over several rules or conditions. For an `event_count` they differ: Splunk's `multisearch` has the event twice, and Elasticsearch's `OR` once."
 status = "documented"
 source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-correlation-rules-specification.md#value-sum-value_sum"
 
 [[row]]
 of = "correlation type"
 names = ["value_avg"]
-code = "The same with `avg` of the field as a number, with a value for each rule that an event matches."
+code = "The same with `avg` of the field as a number."
 status = "documented"
 source = "https://github.com/SigmaHQ/sigma-specification/blob/ba9251aa834b11a70dbf80836b453dba99c5159e/specification/sigma-correlation-rules-specification.md#value-average-value_avg"
 

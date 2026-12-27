@@ -1,0 +1,26 @@
+{
+  "about": "a function of lists reads a made list of one as a list, a bool is no index, and a column that holds a list of one map is that map",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "map",
+        "input": {"node": "source", "name": "events"},
+        "keep": [],
+        "set": [
+          ["element", {"call": "index_of", "args": [{"call": "list", "args": [{"const": "abc"}]}, {"const": "b"}]}],
+          ["size", {"call": "size", "args": [{"call": "list", "args": [{"const": 5}]}]}],
+          ["first", {"call": "get", "args": [{"call": "list", "args": [{"const": 5}]}, {"const": 0}]}],
+          ["no_index", {"call": "get", "args": [{"call": "list", "args": [{"const": 5}, {"const": 6}]}, {"const": false}]}],
+          ["least", {"call": "least", "args": [{"call": "list", "args": [{"const": 1}, {"const": 2}]}, {"const": 3}]}],
+          ["of_a_column", {"call": "get", "args": [{"field": "u"}, {"const": 0}]}]
+        ]
+      }
+    },
+    "alert": null
+  },
+  "trace": {"now": "2026-01-01T12:00:00Z", "events": [{"id": "a", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"u": [{"k": 1}]}}]},
+  "expect": [{"rows": [{"events": ["a"], "columns": {"size": 1, "first": 5, "of_a_column": {"k": 1}}}]}]
+}

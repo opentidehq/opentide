@@ -1,0 +1,20 @@
+{
+  "about": "the origin of a bin is read also where the value is missing, so it can fail the run",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "filter",
+        "input": {"node": "source", "name": "events"},
+        "where": {
+          "present": {"call": "bin", "args": [{"field": "nope"}], "width": 5, "origin": {"call": "cast", "args": [{"field": "n"}], "to": "int", "on_fail": "error"}}
+        }
+      }
+    },
+    "alert": {"schedule": {"every": "1h", "lookback": "2h"}, "unit": "run", "trigger": {"op": "lt", "count": 1}}
+  },
+  "trace": {"now": "2026-01-01T12:00:00Z", "events": [{"id": "a", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"n": "x"}}]},
+  "expect": [{"rows": [], "alerts": []}]
+}

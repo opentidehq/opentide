@@ -83,6 +83,12 @@ pub struct Case {
     /// engine picks and promises nothing about: they are compared without it.
     #[serde(default)]
     any_order: Vec<String>,
+    /// Whether the fractions of its `rows` may differ in their last digits: the
+    /// specification gives the double nearest to the exact value of a root, a
+    /// logarithm, an angle or a `stdev`, and the vendor's library may be a few
+    /// digits away. A case that has it and does not need it fails.
+    #[serde(default)]
+    pub last_digits: bool,
     /// Whether its module is left out of the snapshot: where cases are many, a few
     /// show what the modules are like, and the rows hold the others.
     #[serde(default)]
@@ -215,6 +221,7 @@ fn run_part<'a>(cases: impl Iterator<Item = &'a (&'a Case, Value)>) -> Vec<Strin
                 "ids": case.ids,
                 "rows": case.rows,
                 "any_order": case.any_order,
+                "last_digits": case.last_digits,
                 "stops": case.stops,
             })
         })

@@ -18,8 +18,8 @@ use super::shape::{INPUTS, TALL, filtered, height, mapped, stages, too_tall};
 use super::tail::is_true;
 use super::{Ctx, Lowering, Placeholder};
 use crate::form::{
-    Aggregate, Argument, Boxed, Choice, Constant, Duration, From, Keys, Limit, Op, Order, Plan,
-    Predicate, Term, Why,
+    Agg, Aggregate, Argument, Boxed, Choice, Constant, Duration, Frame, From, Keys, Limit, Op,
+    Order, Plan, Predicate, Term, Why,
 };
 use crate::words::{BoxRows, JoinKind, MissingKey, OnEmpty, Truth};
 
@@ -251,6 +251,22 @@ impl Lowering<'_, '_> {
         .at(at, &[])
     }
 
+    /// Whether a search has several rows of one event or entity, one for each
+    /// element of a repeated field, of which it gives one for each value that it
+    /// shows. Known once all that the query reads is read.
+    // unproved(pending #5246)
+    pub(super) fn copies(&self) -> bool {
+        self.search && self.rows && self.inputs.iter().any(fields::Input::unnests)
+    }
+
+    /// What tells the event or the row of an input from every other one, also in
+    /// its copies.
+    // unproved(pending #5246)
+    pub(super) fn identity(&self, input: usize) -> Term {
+        let name = if self.has_no_id(input) { ROW } else { "$id" };
+        self.named(input, name, Ctx::Above)
+    }
+
     /// The plan of each input, below any join.
     pub(super) fn input_plan(
         &mut self,
@@ -280,6 +296,15 @@ impl Lowering<'_, '_> {
             Source::Stage(stage) => Plan::named(&format!("stage::{stage}")),
         }
         .at(at, &[]);
+        // Two rows of a table may be alike, so each has a number before it is
+        // copied. Whichever the engine gives it, no other row has it.
+        let base = if self.copies() && self.has_no_id(input) {
+            let number = Aggregate::new(ROW, Agg::RowNumber).at(at, &[]);
+            base.window(Keys::None, Order::default(), Frame::All, vec![number])
+                .at(at, &[])
+        } else {
+            base
+        };
         let mut plan = match &one.source {
             Source::Stage(_) => base,
             _ => one.plan(base, at),
@@ -347,7 +372,9 @@ impl Lowering<'_, '_> {
             .filter(|n| !n.starts_with("$ph."))
             .map(|n| (format!("{var}.{n}"), Term::field(n, None).at(at, &[])))
             .collect();
-        if marked && self.optional.contains(&input) {
+        if marked && self.copies() {
+            set.push((format!("{var}.{ROW}"), Term::field(ROW, None).at(at, &[])));
+        } else if marked && self.optional.contains(&input) {
             let there = Term::constant(Constant::Bool(true)).at(at, &[]);
             set.push((format!("{var}.{ROW}"), there));
         }
@@ -487,10 +514,18 @@ impl Lowering<'_, '_> {
         keys
     }
 
-    /// The variables `input` shares with what is already joined.
+    /// The variables `input` shares with what is already joined, but one that the
+    /// same condition makes of others on each of them: it is equal where those
+    /// are.
+    // unproved(pending #5246)
     fn placeholder_keys(&self, input: usize, taken: &[usize], at: ByteSpan) -> Vec<(Term, Term)> {
         let shared = |found: &Placeholder| {
-            found.inputs.contains(&input) && found.inputs.iter().any(|i| taken.contains(i))
+            let by = found.by.get(&input);
+            by.is_some()
+                && taken
+                    .iter()
+                    .filter_map(|other| found.by.get(other))
+                    .any(|other| Some(other) != by)
         };
         self.placeholders
             .iter()
