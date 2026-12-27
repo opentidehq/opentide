@@ -237,14 +237,7 @@ impl Stands for Sizes<'_> {
     }
 
     fn stands(&self, i: usize, j: usize) -> Ordering {
-        let (a, b) = (self.of[i], self.of[j]);
-        if a < b {
-            Ordering::Less
-        } else if b < a {
-            Ordering::Greater
-        } else {
-            Ordering::Equal
-        }
+        self.of[i].cmp(&self.of[j])
     }
 }
 

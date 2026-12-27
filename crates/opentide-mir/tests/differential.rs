@@ -223,11 +223,6 @@ const LISTS_MADE: [&str; 6] = [
     "split",
 ];
 
-/// Whether a JSON value's text holds these words.
-fn says(of: &Json, words: &str) -> bool {
-    of.to_string().contains(words)
-}
-
 /// A result with each `real` that is a whole number as an `int`.
 fn whole(of: &Json) -> Json {
     match of {
