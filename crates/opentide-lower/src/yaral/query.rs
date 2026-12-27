@@ -10,11 +10,11 @@ use opentide_core::ByteSpan;
 use opentide_yaral::reading::{Kind, Line, Part, Path, Query, Says, Sign};
 
 use super::clauses::written_of;
-use super::compare::Compare;
+use super::compare::{Compare, grouped_fields};
 use super::expr::{conjuncts_of, is_literal};
 use super::fields::{self, Raw, Source};
 use super::kinds::Typed;
-use super::{Ctx, Lowering, walk};
+use super::{Ctx, Lowering, Matched, walk};
 use crate::form::{Aggregate, Plan, Predicate, Term};
 
 /// Whether there is nothing that reads or says what to read.
@@ -390,14 +390,39 @@ pub(super) struct Conditions {
 
 impl Lowering<'_, '_> {
     /// The names `match` groups by, with the expression that reads each.
+    ///
+    /// A field has its path for a name, after its event variable where `match`
+    /// has the same path of another one too.
     // unproved(pending #5246)
     pub(super) fn match_names<'p>(&mut self, parts: &'p Query) -> Vec<(String, Option<&'p Part>)> {
+        let fields: BTreeSet<(&str, String)> = (parts.matched.iter())
+            .flat_map(|clause| &clause.by)
+            .filter_map(|field| match &field.is {
+                Kind::Field(path) => Some((path.of.as_str(), written_of(path))),
+                _ => None,
+            })
+            .collect();
+        for (of, path) in &fields {
+            let shared = fields.iter().filter(|(_, other)| other == path).count() > 1;
+            self.matched.push(Matched {
+                of: (*of).to_owned(),
+                path: path.clone(),
+                column: if shared && !of.is_empty() {
+                    format!("{of}.{path}")
+                } else {
+                    path.clone()
+                },
+            });
+        }
         let mut out: Vec<(String, Option<&Part>)> = Vec::new();
         for clause in &parts.matched {
             for field in &clause.by {
                 let (name, expr) = match &field.is {
                     Kind::Variable(name) => (name.clone(), None),
-                    Kind::Field(path) => (written_of(path), Some(field)),
+                    Kind::Field(path) => match self.grouped_by(path) {
+                        Some(column) => (column.to_owned(), Some(field)),
+                        None => continue,
+                    },
                     _ => continue,
                 };
                 if !out.iter().any(|(n, _)| *n == name) {
@@ -406,6 +431,17 @@ impl Lowering<'_, '_> {
             }
         }
         out
+    }
+
+    /// The column of the groups that has the value of a field, where `match`
+    /// groups by it.
+    // unproved(pending #5246)
+    pub(super) fn grouped_by(&self, path: &Path) -> Option<&str> {
+        let written = written_of(path);
+        let mut fields = self.matched.iter();
+        fields
+            .find(|field| field.of == path.of && field.path == written)
+            .map(|field| field.column.as_str())
     }
 
     /// The conditions of `events`, sorted into filters, keys and the rest.
@@ -442,7 +478,11 @@ impl Lowering<'_, '_> {
             if used {
                 continue;
             }
-            let reads = self.reads_of(expr);
+            let mut reads = self.reads_of(expr);
+            // `ip` and the like stand for fields without a variable.
+            if walk(expr).any(|p| matches!(&p.is, Kind::Word(w) if grouped_fields(w).is_some())) {
+                reads.extend(self.input_named(""));
+            }
             match reads.len() {
                 0 | 1 => {
                     let input = reads.first().copied().unwrap_or(0);
@@ -560,8 +600,9 @@ impl Lowering<'_, '_> {
             return None;
         }
         let at = self.session.place(expr.at);
-        let left = self.value(left, Ctx::Below(a), 0).at(at, &[]);
-        let right = self.value(right, Ctx::Below(b), 0).at(at, &[]);
+        // A key is read over the columns that each side of the join has.
+        let left = self.value(left, Ctx::Above, 0).at(at, &[]);
+        let right = self.value(right, Ctx::Above, 0).at(at, &[]);
         Some(Pair {
             left: a,
             right: b,
