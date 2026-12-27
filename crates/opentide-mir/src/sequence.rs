@@ -556,10 +556,7 @@ spec fn searched(
 spec fn looked(e: Env, x: Search, s: Sees) -> Fate<Seq<Found>> {
     if x.seq.pick is Pending {
         output_of(
-            formal::pending(
-                x,
-                sorted(formal::once_by_key(x.tables.flatten()), formal::in_turn(x)),
-            ),
+            formal::pending(x, sorted(formal::once_by_key(x.tables.flatten()), formal::in_turn(x))),
         )
     } else {
         match formal::every(x, Seq::empty()) {

@@ -131,7 +131,13 @@ impl Stands for Placed<'_> {
 }
 
 /// How places stand is an order.
-pub(crate) proof fn lemma_places_order(ways: Seq<Way>, a: Seq<Key>, b: Seq<Key>, c: Seq<Key>, n: nat)
+pub(crate) proof fn lemma_places_order(
+    ways: Seq<Way>,
+    a: Seq<Key>,
+    b: Seq<Key>,
+    c: Seq<Key>,
+    n: nat,
+)
     ensures
         chained(stands(ways, a, b, n), stands(ways, b, c, n), stands(ways, a, c, n)),
         stands(ways, b, a, n) == formal_turned(stands(ways, a, b, n)),

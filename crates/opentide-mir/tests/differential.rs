@@ -123,30 +123,6 @@ const KNOWN: &[Known] = &[
         },
     },
     Known {
-        name: "session-limit-of-the-other-kind",
-        issue: "#4928",
-        why: "a `max_gap` or `max_span` that is a number \"measures nothing\" on times: \
-              \"no row is beyond it\"; `evaluate` reads it as nanoseconds",
-        holds: |case, got| {
-            // Without such a limit the engine gives what the reference does.
-            runs_as(case, got, &|mut o| {
-                let timed =
-                    o.get("node").is_some_and(|n| n == "session") && o["time"]["field"] == "$time";
-                if let (true, Some(node)) = (timed, o.as_object_mut()) {
-                    for limit in ["max_gap", "max_span"] {
-                        if node
-                            .get(limit)
-                            .is_some_and(|l| answered(l, case).is_number())
-                        {
-                            node.remove(limit);
-                        }
-                    }
-                }
-                o
-            })
-        },
-    },
-    Known {
         name: "nothing-to-compare",
         issue: "#4928",
         why: "a test without `values` has nothing to compare, whatever the tested value is, an \
