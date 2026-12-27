@@ -110,7 +110,8 @@ impl Whole<'_> {
     /// The columns with the group and the values of a row.
     #[verus_spec(r =>
         ensures
-            are_set(*self.of, r@.map_values(|name: String| name@)),
+            forall|rules: Rules| #[trigger] is_whole(*self, rules)
+                ==> are_set(*self.of, r@.map_values(|name: String| name@)),
     )]
     fn set_columns(&self) -> Vec<String> {
         let keys = self.keys();
@@ -127,11 +128,7 @@ impl Whole<'_> {
             names.push(by(&keys[n].text));
             n += 1;
         }
-        let Some(condition) = &self.of.condition else {
-            proof! { lemma_set(*self.of, keys@, names@); }
-            return names;
-        };
-        let fields = &condition.fields;
+        let fields = self.fields();
         n = 0;
         #[cfg_attr(verus_keep_ghost, verus_spec(
             invariant
@@ -145,7 +142,14 @@ impl Whole<'_> {
             names.push(counted(&fields[n].text));
             n += 1;
         }
-        proof! { lemma_set(*self.of, keys@, names@); }
+        proof! {
+            assert forall|rules: Rules| #[trigger] is_whole(*self, rules) implies are_set(
+                *self.of,
+                names@.map_values(|name: String| name@),
+            ) by {
+                lemma_set(*self.of, keys@, names@);
+            }
+        }
         names
     }
 }
