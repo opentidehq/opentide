@@ -514,10 +514,18 @@ impl Lowering<'_, '_> {
         keys
     }
 
-    /// The variables `input` shares with what is already joined.
+    /// The variables `input` shares with what is already joined, but one that the
+    /// same condition makes of others on each of them: it is equal where those
+    /// are.
+    // unproved(pending #5246)
     fn placeholder_keys(&self, input: usize, taken: &[usize], at: ByteSpan) -> Vec<(Term, Term)> {
         let shared = |found: &Placeholder| {
-            found.inputs.contains(&input) && found.inputs.iter().any(|i| taken.contains(i))
+            let by = found.by.get(&input);
+            by.is_some()
+                && taken
+                    .iter()
+                    .filter_map(|other| found.by.get(other))
+                    .any(|other| Some(other) != by)
         };
         self.placeholders
             .iter()
