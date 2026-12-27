@@ -405,8 +405,16 @@ pub(crate) fn collect<'n>(
         let covered = until.is_some_and(|end| range.end() <= end);
         let kind = node.kind();
         operands.see(node, kind, range);
-        let checked = matches!(kind, K::WHERE_COMMAND | K::EVAL_COMMAND | K::HEAD_COMMAND)
-            || is_aggregate_eval(node)
+        let checked = matches!(
+            kind,
+            K::WHERE_COMMAND
+                | K::EVAL_COMMAND
+                | K::HEAD_COMMAND
+                // `fieldformat`'s: one of `eval` is in its command.
+                | K::ASSIGNMENT
+                | K::FORMAT_ASSIGNMENT
+        ) || is_aggregate_eval(node)
+            || is_filter_eval(node)
             || is_reset(node);
         if !covered && checked {
             until = Some(range.end());
@@ -563,8 +571,10 @@ impl Walk<'_, '_> {
                 Kind::Unknown
             }
             K::ASSIGNMENT => {
+                // `fieldformat` shows a condition as `True` or `False`.
                 if let [target, value] = parts
                     && value.kind == Kind::Condition
+                    && node.parent().is_none_or(|n| n.kind() == K::EVAL_COMMAND)
                 {
                     let message = format!(
                         "`eval` cannot give `{}` a condition's result (true or false): Splunk refuses the search; write `if({}, 1, 0)`",
@@ -583,6 +593,26 @@ impl Walk<'_, '_> {
             K::BIN_EXPR if !unread => self.binary(node, parts),
             // `count(eval(...))`: what the aggregate is over may be of any type.
             K::FUNCTION_CALL if is_aggregate_eval(node) => Kind::Unknown,
+            K::FUNCTION_CALL if is_filter_eval(node) => {
+                let arguments = parts.get(1..).unwrap_or_default();
+                let message = match arguments {
+                    _ if unread => None,
+                    [one] if matches!(one.kind, Kind::Condition | Kind::Unknown) => None,
+                    [one] => Some(format!("and {}", one.is())),
+                    [] => Some("and it is empty".to_owned()),
+                    _ => Some(format!("and it has {} arguments", arguments.len())),
+                };
+                if let Some(message) = message {
+                    self.report(
+                        codes::SPL_TYPE_MISMATCH,
+                        format!(
+                            "`eval(...)` in a filter of `transaction` needs one condition, {message}: Splunk refuses the search"
+                        ),
+                        node.text_range(),
+                    );
+                }
+                Kind::Unknown
+            }
             K::FUNCTION_CALL => self.joined_call(node, parts, unread),
             _ => Kind::Unknown,
         }
@@ -890,6 +920,26 @@ fn is_reset(node: &SyntaxNode) -> bool {
         && node.first_child().is_some_and(|name| {
             let name = name.green().to_string();
             name.eq_ignore_ascii_case("reset_before") || name.eq_ignore_ascii_case("reset_after")
+        })
+}
+
+/// Whether `node` is the `eval(...)` of a `startswith=` or an `endswith=` of `transaction`.
+fn is_filter_eval(node: &SyntaxNode) -> bool {
+    let named = |node: &SyntaxNode, words: &[&str]| {
+        node.first_child().is_some_and(|name| {
+            let name = name.green().to_string();
+            words.iter().any(|word| name.eq_ignore_ascii_case(word))
+        })
+    };
+    node.kind() == K::FUNCTION_CALL
+        && named(node, &["eval"])
+        && node.parent().is_some_and(|option| {
+            option.kind() == K::COMMAND_OPTION
+                && named(&option, &["startswith", "endswith"])
+                && option
+                    .ancestors()
+                    .nth(2)
+                    .is_some_and(|command| named(&command, &["transaction"]))
         })
 }
 

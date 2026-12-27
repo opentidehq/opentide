@@ -107,14 +107,14 @@ fn clause_of(
     if let Some((word_start, word_end)) = command_word(source, start, end) {
         let word = cut(source, word_start, word_end);
         if !is_field(source, word_end, end) {
-            if word.eq_ignore_ascii_case("search") {
+            if word.eq_ignore_ascii_case("search") || word.eq_ignore_ascii_case("metasearch") {
                 return Some((Clause::Search, word_end, end));
             }
             if word.eq_ignore_ascii_case("tstats") {
                 return where_clause(source, word_end, end, true)
                     .map(|(from, to)| (Clause::Tstats, from, to));
             }
-            if word.eq_ignore_ascii_case("inputlookup") {
+            if word.eq_ignore_ascii_case("inputlookup") || word.eq_ignore_ascii_case("inputcsv") {
                 return where_clause(source, word_end, end, false)
                     .map(|(from, to)| (Clause::Inputlookup, from, to));
             }

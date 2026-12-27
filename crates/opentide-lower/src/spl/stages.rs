@@ -995,9 +995,13 @@ impl Lowering<'_> {
                 _ => return Err(table),
             }
         }
+        if child(of, K::MACRO_CALL).is_some() {
+            return Err(table);
+        }
         let names: Vec<String> = of
             .children()
-            .filter(|n| matches!(n.kind(), K::IDENTIFIER | K::STR))
+            // `sum(x)` is a column's name.
+            .filter(|n| matches!(n.kind(), K::IDENTIFIER | K::STR | K::FUNCTION_CALL))
             .map(|n| tree::name(&n))
             .collect();
         if names.is_empty() || names.iter().any(|n| n.contains('*')) {
@@ -1083,8 +1087,11 @@ impl Lowering<'_> {
                     let Some(field) = part.children().next().map(|n| tree::name(&n)) else {
                         return Err(table);
                     };
-                    let alias = child(part, K::LOOKUP_ALIAS)
-                        .and_then(|a| a.children().next())
+                    let alias = child(part, K::LOOKUP_ALIAS).and_then(|a| a.children().next());
+                    if alias.as_ref().is_some_and(|n| n.kind() == K::MACRO_CALL) {
+                        return Err(table);
+                    }
+                    let alias = alias
                         .map_or_else(|| field.clone(), |n| tree::name(&n));
                     if after {
                         outputs.push((field, alias));
@@ -1095,7 +1102,7 @@ impl Lowering<'_> {
                 K::IDENTIFIER | K::STR if name.is_none() => {
                     name = part.as_node().map(tree::name);
                 }
-                K::MACRO_CALL => return Err(table),
+                K::MACRO_CALL | K::SUBSEARCH => return Err(table),
                 _ => {}
             }
         }
@@ -1222,11 +1229,15 @@ impl Lowering<'_> {
             let (K::FUNCTION_CALL, [how, field]) = (call.kind(), inner.as_slice()) else {
                 return Err(table);
             };
+            if field.kind() == K::MACRO_CALL {
+                return Err(table);
+            }
             let field = tree::name(field);
             let mut into = field.clone();
             if parts.peek().is_some_and(|p| tree::word(p) == "as") {
                 parts.next();
                 match parts.next() {
+                    Some(name) if name.kind() == K::MACRO_CALL => return Err(table),
                     Some(name) => into = tree::name(name),
                     None => return Err(table),
                 }

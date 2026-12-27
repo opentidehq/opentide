@@ -24,15 +24,14 @@ use crate::syntax::{SyntaxKind as K, SyntaxNode, SyntaxToken};
 /// inside those.
 // unproved(pending #5394)
 fn in_expression(source: &str, node: &SyntaxNode) -> bool {
-    // Whether a call, and a call of `eval`, is between `node` and the ancestor at hand.
-    let (mut in_call, mut in_eval) = (false, false);
+    // Whether a call of `eval` is between `node` and the ancestor at hand.
+    let mut in_eval = false;
     for around in node.ancestors() {
         match around.kind() {
             K::WHERE_COMMAND | K::EVAL_COMMAND | K::HEAD_COMMAND => return true,
             K::SUBSEARCH => return false,
             K::AGGREGATE_ITEM => return in_eval,
             K::FUNCTION_CALL => {
-                in_call = true;
                 in_eval |= is_eval(written_at(source, around.text_range()));
             }
             K::CATALOG_COMMAND => {
@@ -44,7 +43,7 @@ fn in_expression(source: &str, node: &SyntaxNode) -> bool {
                 };
                 let name = written_at(source, name.text_range());
                 return name.eq_ignore_ascii_case("transaction") && in_eval
-                    || name.eq_ignore_ascii_case("fieldformat") && in_call;
+                    || name.eq_ignore_ascii_case("fieldformat");
             }
             _ => {}
         }
