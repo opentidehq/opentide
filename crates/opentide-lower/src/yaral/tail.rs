@@ -3,6 +3,8 @@
 //!
 //! Verus: pending #5246
 
+use std::collections::{BTreeMap, BTreeSet};
+
 use opentide_core::ByteSpan;
 use opentide_yaral::reading::{Kind, Line, Part, Query, Says};
 
@@ -175,62 +177,79 @@ impl Lowering<'_, '_> {
             return;
         }
         for section in &parts.select {
+            let mut shown = BTreeSet::new();
             let mut set: Vec<(String, Term)> = Vec::new();
             for e in &section.of {
                 let (name, value) = self.shown(e, ctx);
                 // Two keys of one map show the map once.
-                if !set.iter().any(|(made, _)| *made == name) {
+                if shown.insert(name.clone()) {
                     set.push((name, value));
                 }
             }
             steps.push((After::Select(set), self.session.place(section.at)));
         }
         for section in &parts.unselect {
-            let mut names = Vec::new();
-            for e in &section.of {
-                let whole = self.container(e).or_else(|| self.locate(e));
-                match whole.filter(|_| ctx == Ctx::Above) {
-                    Some((input, path)) => names.extend(self.parts_of(input, &path)),
-                    None => names.push(self.column_name(e)),
-                }
-            }
+            let names = self.left_out(&section.of, ctx);
             steps.push((After::Unselect(names), self.session.place(section.at)));
         }
     }
 
-    /// The columns of a field: its own, and of a map or a repeated field those
-    /// that a query made of its keys and elements.
+    /// The columns that `unselect` names. Of a map or a repeated field they are
+    /// the whole and those that the query made of its keys and elements.
     // unproved(pending #5246)
-    fn parts_of(&self, input: usize, path: &fields::Path) -> Vec<String> {
-        let whole = fields::written(&path.steps);
-        let made = self.inputs.get(input).map(|one| one.columns());
-        let mut names: Vec<String> = made.unwrap_or_default();
-        names.retain(|name| *name != whole && fields::without_places(name) == whole);
-        names.push(whole);
-        names.iter().map(|name| self.carried(input, name)).collect()
+    fn left_out(&mut self, of: &[Part], ctx: Ctx) -> Vec<String> {
+        let mut names = Vec::new();
+        let mut fields = BTreeSet::new();
+        for e in of {
+            let whole = self.container(e).or_else(|| self.locate(e));
+            match (whole, &e.is) {
+                (Some((input, path)), _) if ctx == Ctx::Above => {
+                    fields.insert((input, fields::written(&path.steps)));
+                }
+                // A field that no group has is no column of theirs, and one of an
+                // event that nothing reads is none at all.
+                (_, Kind::Field(path)) => {
+                    names.extend(self.grouped_by(path).map(str::to_owned));
+                }
+                _ => names.push(self.column_name(e)),
+            }
+        }
+        for (input, one) in self.inputs.iter().enumerate() {
+            for name in one.columns() {
+                let whole = (input, fields::without_places(&name));
+                if name != whole.1 && fields.contains(&whole) {
+                    names.push(self.carried(input, &name));
+                }
+            }
+        }
+        names.extend(
+            fields
+                .iter()
+                .map(|(input, name)| self.carried(*input, name)),
+        );
+        names
     }
 
     /// Whether `select` has a column twice: one it writes twice, or one path of
     /// two events, which would have one name.
     // unproved(pending #5246)
     pub(super) fn selects_twice(&mut self, of: &[Part], grouped: bool) -> bool {
-        let mut seen: Vec<(String, String, &str)> = Vec::new();
+        let mut columns = BTreeSet::new();
+        let mut owners: BTreeMap<String, Option<&str>> = BTreeMap::new();
         for e in of {
             let written = self.column_name(e);
             let shown = match self.container(e).filter(|_| !grouped) {
                 Some((_, path)) => fields::written(&path.steps),
                 None => written.clone(),
             };
-            let event = match &e.is {
-                Kind::Field(path) => path.of.as_str(),
-                _ => "",
+            // What is no field, such as an outcome variable, is of no event.
+            let owner = match &e.is {
+                Kind::Field(path) => Some(path.of.as_str()),
+                _ => None,
             };
-            let same =
-                |(w, s, v): &(String, String, &str)| *w == written || (*s == shown && *v != event);
-            if seen.iter().any(same) {
+            if !columns.insert(written) || *owners.entry(shown).or_insert(owner) != owner {
                 return true;
             }
-            seen.push((written, shown, event));
         }
         false
     }
@@ -329,8 +348,9 @@ impl Lowering<'_, '_> {
     fn container(&mut self, e: &Part) -> Option<(usize, fields::Path)> {
         let (input, path) = self.locate(e)?;
         let source = &self.inputs.get(input)?.source;
-        // A stage's column is no list, whatever an event has by that name.
-        if matches!(source, Source::Stage(_)) {
+        // A column of a stage or a table is no list, whatever an event has by
+        // that name.
+        if matches!(source, Source::Stage(_) | Source::Table(_)) {
             return None;
         }
         let names: Vec<Raw> = path

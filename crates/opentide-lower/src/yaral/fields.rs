@@ -575,9 +575,10 @@ impl Input {
     /// The columns this input made, which a join has to carry.
     pub(super) fn columns(&self) -> Vec<String> {
         let mut out = Vec::new();
+        let mut seen = BTreeSet::new();
         for (set, _) in &self.depths {
             for (name, _) in set {
-                if !out.contains(name) {
+                if seen.insert(name) {
                     out.push(name.clone());
                 }
             }
