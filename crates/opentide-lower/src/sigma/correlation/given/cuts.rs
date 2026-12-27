@@ -306,6 +306,520 @@ proof fn lemma_kept_word(once: Seq<&Word>, of: Seq<Word>, i: int) -> (j: int)
         0 <= j < once.len() && (#[trigger] once[j]).text@ == (#[trigger] of[i]).text@
 }
 
+/// The element that a split takes at a place is the one of the key.
+proof fn lemma_taken(e: Env, v: Means, at: int)
+    requires
+        is_place(elements(e, v), at),
+    ensures
+        one(taken_at(elements(e, v), at)) == element(elements(e, v), at),
+{
+    lemma_spread(e, v);
+    opentide_semantics::value::lemma_one_is_settled(Means::Missing);
+    if at < elements(e, v).len() {
+        assert(one(elements(e, v)[at]) == elements(e, v)[at]);
+    }
+}
+
+/// The name at a place of the splits is a word of the correlation.
+proof fn lemma_name_at(of: Correlation, keys: Seq<&Word>, fields: Seq<&Word>, k: int)
+    requires
+        are_once(keys, of.group_by@),
+        are_once(fields, fields_of(of)),
+        0 <= k < keys.len() + fields.len(),
+    ensures
+        k < keys.len() ==> of.group_by@.contains(name_at(keys, fields, k)),
+        k >= keys.len() ==> fields_of(of).contains(name_at(keys, fields, k)),
+{
+    if k < keys.len() {
+        assert(of.group_by@.contains(*keys[k]));
+    } else {
+        assert(fields_of(of).contains(*fields[k - keys.len()]));
+    }
+}
+
+/// Some picks fit the row with the columns set where each is a place of its name's elements.
+proof fn lemma_fits(
+    e: Env,
+    rules: correlated::Rules,
+    of: Correlation,
+    keys: Seq<&Word>,
+    fields: Seq<&Word>,
+    n: int,
+    t: Tuple,
+    pick: Seq<int>,
+)
+    requires
+        of.kind is Some,
+        are_once(keys, of.group_by@),
+        are_once(fields, fields_of(of)),
+        in_order(t.row),
+        pick.len() == parts_of(keys, fields, counts_values(of)).len(),
+    ensures
+        fits(
+            parts_of(keys, fields, counts_values(of)),
+            set_row(e, rules, of, keys, fields, n, t.row),
+            pick,
+        ) <==> forall|k: int|
+            0 <= k < pick.len() ==> is_place(
+                elements(
+                    e,
+                    under(rules, of, #[trigger] name_at(keys, fields, k), hit_of(rules, of, n, t)),
+                ),
+                pick[k],
+            ),
+{
+    let parts = parts_of(keys, fields, counts_values(of));
+    let set = set_row(e, rules, of, keys, fields, n, t.row);
+    lemma_parts_apart(of, keys, fields, counts_values(of));
+    lemma_set(e, rules, of, keys, fields, n, t.row);
+    lemma_elements(e, rules, of, keys, fields, n, t);
+    lemma_split_row(parts, set, pick);
+    let hit = hit_of(rules, of, n, t);
+    if fits(parts, set, pick) {
+        assert forall|k: int| 0 <= k < pick.len() implies is_place(
+            elements(e, under(rules, of, #[trigger] name_at(keys, fields, k), hit)),
+            pick[k],
+        ) by {
+            let column = parts[k].column;
+            assert(is_place(spread(value_at(set, column)), pick[k]));
+        }
+    }
+    if forall|k: int|
+        0 <= k < pick.len() ==> is_place(
+            elements(e, under(rules, of, #[trigger] name_at(keys, fields, k), hit)),
+            pick[k],
+        ) {
+        assert forall|k: int| 0 <= k < parts.len() implies is_place(
+            spread(value_at(set, (#[trigger] parts[k]).column)),
+            pick[k],
+        ) by {
+            let name = name_at(keys, fields, k);
+            assert(is_place(elements(e, under(rules, of, name, hit)), pick[k]));
+        }
+    }
+}
+
+/// A column that a row has reads as it holds it.
+proof fn lemma_seen(row: Record, name: Text)
+    requires
+        holds(row, name),
+    ensures
+        seen(row, name) == one(value_at(row, name)),
+{
+    reveal(column);
+}
+
+/// The row with the columns set and then split.
+spec fn made_row(
+    e: Env,
+    rules: correlated::Rules,
+    of: Correlation,
+    keys: Seq<&Word>,
+    fields: Seq<&Word>,
+    n: int,
+    t: Tuple,
+    pick: Seq<int>,
+) -> Record {
+    split_row(
+        parts_of(keys, fields, counts_values(of)),
+        set_row(e, rules, of, keys, fields, n, t.row),
+        pick,
+    )
+}
+
+/// The column of a split holds the picked element of its name, and its index column the place.
+proof fn lemma_split_column(
+    e: Env,
+    rules: correlated::Rules,
+    of: Correlation,
+    keys: Seq<&Word>,
+    fields: Seq<&Word>,
+    n: int,
+    t: Tuple,
+    pick: Seq<int>,
+    k: int,
+)
+    requires
+        of.kind is Some,
+        are_once(keys, of.group_by@),
+        are_once(fields, fields_of(of)),
+        in_order(t.row),
+        pick.len() == parts_of(keys, fields, counts_values(of)).len(),
+        fits(
+            parts_of(keys, fields, counts_values(of)),
+            set_row(e, rules, of, keys, fields, n, t.row),
+            pick,
+        ),
+        0 <= k < pick.len(),
+    ensures
+        ({
+            let made = made_row(e, rules, of, keys, fields, n, t, pick);
+            let part = parts_of(keys, fields, counts_values(of))[k];
+            let v = under(rules, of, name_at(keys, fields, k), hit_of(rules, of, n, t));
+            &&& is_place(elements(e, v), pick[k])
+            &&& seen(made, part.column) == element(elements(e, v), pick[k])
+            &&& part.index matches Some(index) ==> seen(made, index) == Means::Int(pick[k])
+        }),
+{
+    let parts = parts_of(keys, fields, counts_values(of));
+    let set = set_row(e, rules, of, keys, fields, n, t.row);
+    let made = made_row(e, rules, of, keys, fields, n, t, pick);
+    let v = under(rules, of, name_at(keys, fields, k), hit_of(rules, of, n, t));
+    let column = parts[k].column;
+    assert(is_place(elements(e, v), pick[k])) by {
+        lemma_fits(e, rules, of, keys, fields, n, t, pick);
+    }
+    assert(holds(set, column) && spread(value_at(set, column)) == elements(e, v)) by {
+        lemma_elements(e, rules, of, keys, fields, n, t);
+    }
+    assert(holds(made, column) && value_at(made, column) == taken_at(
+        spread(value_at(set, column)),
+        pick[k],
+    ) && (parts[k].index matches Some(index) ==> holds(made, index) && value_at(made, index)
+        == Means::Int(pick[k]))) by {
+        lemma_parts_apart(of, keys, fields, counts_values(of));
+        lemma_set(e, rules, of, keys, fields, n, t.row);
+        lemma_elements(e, rules, of, keys, fields, n, t);
+        lemma_split_row(parts, set, pick);
+    }
+    lemma_taken(e, v, pick[k]);
+    lemma_seen(made, column);
+    if let Some(index) = parts[k].index {
+        lemma_seen(made, index);
+    }
+    opentide_semantics::value::lemma_one_is_settled(Means::Int(pick[k]));
+}
+
+/// A column that no split sets is as it was set, and a field as it was.
+proof fn lemma_split_other(
+    e: Env,
+    rules: correlated::Rules,
+    of: Correlation,
+    keys: Seq<&Word>,
+    fields: Seq<&Word>,
+    n: int,
+    t: Tuple,
+    pick: Seq<int>,
+    name: Text,
+)
+    requires
+        of.kind is Some,
+        are_once(keys, of.group_by@),
+        are_once(fields, fields_of(of)),
+        in_order(t.row),
+        pick.len() == parts_of(keys, fields, counts_values(of)).len(),
+    ensures
+        ({
+            let made = made_row(e, rules, of, keys, fields, n, t, pick);
+            let set = set_row(e, rules, of, keys, fields, n, t.row);
+            let parts = parts_of(keys, fields, counts_values(of));
+            &&& in_order(made)
+            &&& same_fields(t.row, made)
+            &&& (forall|m: int| 0 <= m < parts.len() ==> !sets(#[trigger] parts[m], name)) ==> holds(
+                made,
+                name,
+            ) == holds(set, name) && value_at(made, name) == value_at(set, name)
+        }),
+{
+    let parts = parts_of(keys, fields, counts_values(of));
+    let set = set_row(e, rules, of, keys, fields, n, t.row);
+    let made = made_row(e, rules, of, keys, fields, n, t, pick);
+    lemma_parts_apart(of, keys, fields, counts_values(of));
+    assert(in_order(set) && same_fields(t.row, set)) by {
+        lemma_set(e, rules, of, keys, fields, n, t.row);
+    }
+    assert forall|m: int| 0 <= m < parts.len() implies holds(set, (#[trigger] parts[m]).column) by {
+        lemma_elements(e, rules, of, keys, fields, n, t);
+    }
+    lemma_split_row(parts, set, pick);
+    assert forall|c: Text| !is_own(c) implies #[trigger] seen(t.row, c) == seen(made, c) by {
+        assert(seen(t.row, c) == seen(set, c));
+        assert(seen(set, c) == seen(made, c));
+    }
+}
+
+/// A split row has the element of a key under the column of the key.
+proof fn lemma_split_key(
+    e: Env,
+    rules: correlated::Rules,
+    of: Correlation,
+    keys: Seq<&Word>,
+    fields: Seq<&Word>,
+    n: int,
+    t: Tuple,
+    pick: Seq<int>,
+    i: int,
+)
+    requires
+        of.kind is Some,
+        are_once(keys, of.group_by@),
+        are_once(fields, fields_of(of)),
+        in_order(t.row),
+        pick.len() == parts_of(keys, fields, counts_values(of)).len(),
+        fits(
+            parts_of(keys, fields, counts_values(of)),
+            set_row(e, rules, of, keys, fields, n, t.row),
+            pick,
+        ),
+        0 <= i < of.group_by@.len(),
+    ensures
+        seen(
+            made_row(e, rules, of, keys, fields, n, t, pick),
+            by_column(of.group_by@[i].text@),
+        ) == as_key(
+            e,
+            rules,
+            of,
+            of.group_by@[i],
+            picked_hit(rules, of, keys, fields, n, t, pick),
+        ),
+{
+    let word = of.group_by@[i];
+    let hit = hit_of(rules, of, n, t);
+    let picked = picked_hit(rules, of, keys, fields, n, t, pick);
+    let j = lemma_kept_word(keys, of.group_by@, i);
+    lemma_key_pick(keys, of.group_by@, pick);
+    assert(parts_of(keys, fields, counts_values(of))[j].column == by_column(word.text@));
+    assert(under(rules, of, word, picked) == under(rules, of, name_at(keys, fields, j), hit));
+    assert((picked.key)(word.text@) == pick[j]) by {
+        assert(key_pick(keys, pick)(keys[j].text@) == pick[j]);
+    }
+    lemma_split_column(e, rules, of, keys, fields, n, t, pick, j);
+}
+
+/// And that of a value that is counted as one, with its number.
+proof fn lemma_split_counted(
+    e: Env,
+    rules: correlated::Rules,
+    of: Correlation,
+    keys: Seq<&Word>,
+    fields: Seq<&Word>,
+    n: int,
+    t: Tuple,
+    pick: Seq<int>,
+    i: int,
+)
+    requires
+        of.kind is Some,
+        are_once(keys, of.group_by@),
+        are_once(fields, fields_of(of)),
+        in_order(t.row),
+        pick.len() == parts_of(keys, fields, counts_values(of)).len(),
+        fits(
+            parts_of(keys, fields, counts_values(of)),
+            set_row(e, rules, of, keys, fields, n, t.row),
+            pick,
+        ),
+        counts_values(of),
+        0 <= i < fields_of(of).len(),
+    ensures
+        ({
+            let made = made_row(e, rules, of, keys, fields, n, t, pick);
+            let picked = picked_hit(rules, of, keys, fields, n, t, pick);
+            let word = fields_of(of)[i];
+            &&& seen(made, value_column(word.text@)) == as_counted(e, rules, of, word, picked)
+            &&& seen(made, nth_column(word.text@)) == Means::Int((picked.counted)(word.text@))
+        }),
+{
+    let word = fields_of(of)[i];
+    let hit = hit_of(rules, of, n, t);
+    let picked = picked_hit(rules, of, keys, fields, n, t, pick);
+    let j = lemma_kept_word(fields, fields_of(of), i);
+    let k = keys.len() + j;
+    lemma_value_pick(keys, fields, fields_of(of), pick);
+    let part = parts_of(keys, fields, counts_values(of))[k];
+    assert(part == value_parts(fields)[j]);
+    assert(part.column == value_column(word.text@));
+    assert(part.index == Some(nth_column(word.text@)));
+    assert(name_at(keys, fields, k) == *fields[j]);
+    assert(under(rules, of, word, picked) == under(rules, of, *fields[j], hit));
+    assert((picked.counted)(word.text@) == pick[k]) by {
+        assert(value_pick(keys, fields, true, pick)(fields[j].text@) == pick[keys.len() + j]);
+    }
+    lemma_split_column(e, rules, of, keys, fields, n, t, pick, k);
+}
+
+/// The column of a value that is not counted as one is not split: it has the number.
+proof fn lemma_split_number(
+    e: Env,
+    rules: correlated::Rules,
+    of: Correlation,
+    keys: Seq<&Word>,
+    fields: Seq<&Word>,
+    n: int,
+    t: Tuple,
+    pick: Seq<int>,
+    i: int,
+)
+    requires
+        of.kind is Some,
+        are_once(keys, of.group_by@),
+        are_once(fields, fields_of(of)),
+        in_order(t.row),
+        pick.len() == parts_of(keys, fields, counts_values(of)).len(),
+        !counts_values(of),
+        0 <= i < fields_of(of).len(),
+    ensures
+        seen(
+            made_row(e, rules, of, keys, fields, n, t, pick),
+            value_column(fields_of(of)[i].text@),
+        ) == as_a_number(
+            e,
+            under(rules, of, fields_of(of)[i], picked_hit(rules, of, keys, fields, n, t, pick)),
+        ),
+{
+    let word = fields_of(of)[i];
+    let hit = hit_of(rules, of, n, t);
+    let picked = picked_hit(rules, of, keys, fields, n, t, pick);
+    let j = lemma_kept_word(fields, fields_of(of), i);
+    let k = keys.len() + j;
+    let column = value_column(word.text@);
+    let set = set_row(e, rules, of, keys, fields, n, t.row);
+    let made = made_row(e, rules, of, keys, fields, n, t, pick);
+    let parts = parts_of(keys, fields, counts_values(of));
+    let v = under(rules, of, *fields[j], hit);
+    assert(under(rules, of, word, picked) == v);
+    assert(holds(set, column) && value_at(set, column) == as_a_number(e, v)) by {
+        let names = names_set(rules, of, keys, fields);
+        assert(k < names.len());
+        lemma_name(rules, of, keys, fields, k);
+        assert(names[k] == column);
+        assert(readings(e, rules, of, keys, fields, n)[k] == field_read(
+            e,
+            of,
+            under_row(rules, of, *fields[j], n),
+        ));
+        lemma_under_row(rules, of, *fields[j], word, n, t);
+        lemma_set(e, rules, of, keys, fields, n, t.row);
+    }
+    assert forall|m: int| 0 <= m < parts.len() implies !sets(#[trigger] parts[m], column) by {
+        letters!["sigma::by::" "sigma::value::"];
+        assert(parts[m] == key_parts(keys)[m]);
+        assert(by_column(keys[m].text@)[7] == 'b');
+        assert(column[7] == 'v');
+    }
+    lemma_split_other(e, rules, of, keys, fields, n, t, pick, column);
+    lemma_seen(made, column);
+    lemma_number_one(e, v);
+}
+
+/// No split sets the column of the rule's number or of the time.
+proof fn lemma_marks_apart(of: Correlation, keys: Seq<&Word>, fields: Seq<&Word>, name: Text)
+    requires
+        name == "sigma::rule"@ || name == "sigma::time"@,
+    ensures
+        forall|m: int|
+            0 <= m < parts_of(keys, fields, counts_values(of)).len() ==> !sets(
+                #[trigger] parts_of(keys, fields, counts_values(of))[m],
+                name,
+            ),
+{
+    letters!["sigma::by::" "sigma::value::" "sigma:nth::" "sigma::rule" "sigma::time"];
+    let parts = parts_of(keys, fields, counts_values(of));
+    assert forall|m: int| 0 <= m < parts.len() implies !sets(#[trigger] parts[m], name) by {
+        assert(name[6] == ':' && (name[7] == 'r' || name[7] == 't'));
+        if m < keys.len() {
+            assert(parts[m] == key_parts(keys)[m]);
+            assert(by_column(keys[m].text@)[7] == 'b');
+        } else {
+            let field = fields[m - keys.len()].text@;
+            assert(parts[m] == value_parts(fields)[m - keys.len()]);
+            assert(value_column(field)[7] == 'v');
+            assert(nth_column(field)[6] == 'n');
+        }
+    }
+}
+
+/// A split row has the number of its rule where events are near each other.
+proof fn lemma_split_rule(
+    e: Env,
+    rules: correlated::Rules,
+    of: Correlation,
+    keys: Seq<&Word>,
+    fields: Seq<&Word>,
+    n: int,
+    t: Tuple,
+    pick: Seq<int>,
+)
+    requires
+        of.kind is Some,
+        are_once(keys, of.group_by@),
+        are_once(fields, fields_of(of)),
+        in_order(t.row),
+        pick.len() == parts_of(keys, fields, counts_values(of)).len(),
+        near(of.kind->0.text@),
+    ensures
+        seen(made_row(e, rules, of, keys, fields, n, t, pick), "sigma::rule"@) == Means::Int(n),
+{
+    let name = "sigma::rule"@;
+    let set = set_row(e, rules, of, keys, fields, n, t.row);
+    assert(holds(set, name) && value_at(set, name) == Means::Int(n)) by {
+        let names = names_set(rules, of, keys, fields);
+        let at = keys.len() + fields.len() as int;
+        assert(names[at] == name);
+        assert(readings(e, rules, of, keys, fields, n)[at] == rule_read(n));
+        lemma_set(e, rules, of, keys, fields, n, t.row);
+    }
+    lemma_marks_apart(of, keys, fields, name);
+    lemma_split_other(e, rules, of, keys, fields, n, t, pick, name);
+    lemma_seen(made_row(e, rules, of, keys, fields, n, t, pick), name);
+    opentide_semantics::value::lemma_one_is_settled(Means::Int(n));
+}
+
+/// And when it was, where the nodes read that.
+proof fn lemma_split_time(
+    e: Env,
+    rules: correlated::Rules,
+    of: Correlation,
+    keys: Seq<&Word>,
+    fields: Seq<&Word>,
+    n: int,
+    t: Tuple,
+    pick: Seq<int>,
+)
+    requires
+        of.kind is Some,
+        are_once(keys, of.group_by@),
+        are_once(fields, fields_of(of)),
+        0 <= n < of.rules@.len(),
+        in_order(t.row),
+        pick.len() == parts_of(keys, fields, counts_values(of)).len(),
+    ensures
+        seen(made_row(e, rules, of, keys, fields, n, t, pick), time_column(rules, of)) == when(
+            e,
+            hit_of(rules, of, n, t),
+        ),
+{
+    let made = made_row(e, rules, of, keys, fields, n, t, pick);
+    let set = set_row(e, rules, of, keys, fields, n, t.row);
+    let hit = hit_of(rules, of, n, t);
+    if nests(rules, of) {
+        let name = "sigma::time"@;
+        assert(holds(set, name) && value_at(set, name) == when(e, hit)) by {
+            let names = names_set(rules, of, keys, fields);
+            let last = names.len() - 1;
+            assert(names[last] == name);
+            assert(readings(e, rules, of, keys, fields, n)[last] == time_read(e, rules, of, n));
+            lemma_set(e, rules, of, keys, fields, n, t.row);
+        }
+        lemma_marks_apart(of, keys, fields, name);
+        lemma_split_other(e, rules, of, keys, fields, n, t, pick, name);
+        lemma_seen(made, name);
+        opentide_semantics::value::lemma_one_is_settled(hit.last);
+        opentide_semantics::value::lemma_one_is_settled(hit.first);
+    } else {
+        let name = "$time"@;
+        assert(!is_own(name)) by {
+            letters!["sigma:" "$time"];
+            assert(name.len() == 5);
+        }
+        lemma_split_other(e, rules, of, keys, fields, n, t, pick, name);
+        assert(seen(t.row, name) == seen(made, name));
+        assert(inner(rules, of, n) is None);
+        opentide_semantics::value::lemma_one_is_settled(column(Means::Map(t.row), name));
+    }
+}
+
 /// A split row has, under the names that the nodes read, what they are of its hit.
 #[verifier::spinoff_prover]
 proof fn lemma_split_prepared(
@@ -341,7 +855,60 @@ proof fn lemma_split_prepared(
             &&& prepared(e, rules, of, picked_hit(rules, of, keys, fields, n, t, pick), made)
         }),
 {
-    admit();
+    let made = made_row(e, rules, of, keys, fields, n, t, pick);
+    let picked = picked_hit(rules, of, keys, fields, n, t, pick);
+    let id = "$id"@;
+    assert(in_order(made) && same_fields(t.row, made) && seen(made, id) == picked.id) by {
+        lemma_split_other(e, rules, of, keys, fields, n, t, pick, id);
+        assert(!is_own(id)) by {
+            letters!["sigma:" "$id"];
+            assert(id.len() == 3);
+        }
+        assert(seen(t.row, id) == seen(made, id));
+    }
+    assert forall|i: int| 0 <= i < of.group_by@.len() implies seen(
+        made,
+        by_column((#[trigger] of.group_by@[i]).text@),
+    ) == as_key(e, rules, of, of.group_by@[i], picked) by {
+        lemma_split_key(e, rules, of, keys, fields, n, t, pick, i);
+    }
+    assert(counts_values(of) == (of.kind->0.text@ == "value_count"@));
+    assert forall|i: int| 0 <= i < fields_of(of).len() implies seen(
+        made,
+        value_column((#[trigger] fields_of(of)[i]).text@),
+    ) == if of.kind->0.text@ == "value_count"@ {
+        as_counted(e, rules, of, fields_of(of)[i], picked)
+    } else {
+        as_a_number(e, under(rules, of, fields_of(of)[i], picked))
+    } by {
+        if counts_values(of) {
+            lemma_split_counted(e, rules, of, keys, fields, n, t, pick, i);
+        } else {
+            lemma_split_number(e, rules, of, keys, fields, n, t, pick, i);
+        }
+    }
+    assert(counts_values(of) ==> forall|i: int|
+        0 <= i < fields_of(of).len() ==> seen(
+            made,
+            nth_column((#[trigger] fields_of(of)[i]).text@),
+        ) == Means::Int((picked.counted)(fields_of(of)[i].text@))) by {
+        if counts_values(of) {
+            assert forall|i: int| 0 <= i < fields_of(of).len() implies seen(
+                made,
+                nth_column((#[trigger] fields_of(of)[i]).text@),
+            ) == Means::Int((picked.counted)(fields_of(of)[i].text@)) by {
+                lemma_split_counted(e, rules, of, keys, fields, n, t, pick, i);
+            }
+        }
+    }
+    assert(near(of.kind->0.text@) ==> seen(made, "sigma::rule"@) == Means::Int(picked.rule)) by {
+        if near(of.kind->0.text@) {
+            lemma_split_rule(e, rules, of, keys, fields, n, t, pick);
+        }
+    }
+    assert(seen(made, time_column(rules, of)) == when(e, picked)) by {
+        lemma_split_time(e, rules, of, keys, fields, n, t, pick);
+    }
 }
 
 /// The rows of a rule with the columns set and then split are those of its hits, cut.
