@@ -6,7 +6,8 @@
 //! unknown are the same to a filter, so a language whose conditions have two
 //! values says no more; one that has three states its own third.
 //!
-//! Only ghost code: a normal build has none of it.
+//! Only ghost code: a normal build has none of it, but for the check that a
+//! template is tidy (`filled`).
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::canonical::{get as canonical_get, member};
 #[cfg(verus_keep_ghost)]
@@ -79,6 +80,7 @@ pub mod applied;
 pub mod exact;
 #[cfg(verus_keep_ghost)]
 pub mod fields;
+pub mod filled;
 #[cfg(verus_keep_ghost)]
 pub mod groups;
 #[cfg(verus_keep_ghost)]
