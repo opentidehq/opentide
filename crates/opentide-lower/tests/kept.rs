@@ -657,7 +657,8 @@ fn an_eql_part_no_module_says_is_a_box() {
         format!("{either} and ?z != 1"),
         format!("{either} and not ?z == 1"),
         format!("{either} and ?z == null"),
-        format!("{either} and (a != 1 and n == 4) == false"),
+        "(a != 1 or b == 2) and not (a == 1 and n == 4)".to_owned(),
+        "(a != 1 or b == 2) and (a == 1 and n == 4) == false".to_owned(),
         format!("({either} and (a == 1 or n == 4) or m == 1) and (a == 1 or j == 1)"),
         format!("{either} and (?z != 1 or n == 4)"),
         format!("{either} and (1 == a or n == 4)"),
@@ -768,6 +769,7 @@ fn an_eql_step_that_keeps_its_or_is_no_box() {
         format!("{either} and n == 4"),
         format!("n == 4 and {either}"),
         format!("{either} and a == 1"),
+        "(j : (\"x\", \"y\") or n == 4) and (j not in~ (\"x\", \"z\") or m == 1)".to_owned(),
         format!("{either} and (n == 1 or m == 2)"),
         format!("{either} and (a == 3 or b == 4)"),
         format!("{either} and ?z == 1"),
@@ -832,4 +834,36 @@ fn an_eql_sample_in_a_box_shows_its_text() {
     let module = lower("eql", query).module.write();
     assert!(module.contains(r#""box":"sample""#), "{module}");
     assert!(module.contains(query), "{module}");
+}
+
+/// CQL is read to a depth. What is deeper is in a box, and the parts around it
+/// are lowered: a column that is set never loses its name to it.
+#[test]
+fn a_deep_cql_query_is_lowered_as_drafted() {
+    let nested = |s: &str| format!("{}{s}{}", "(".repeat(7), ")".repeat(7));
+    let mut stages = "{count() | y := 1}".to_owned();
+    for _ in 0..6 {
+        let function = nested(&stages);
+        stages = format!("{{count() | groupBy(_count, function={function})}}");
+    }
+    let query = format!("groupBy(x, function={})", nested(&stages));
+    let lowered = lower("cql", &query);
+    assert!(lowered.as_drafted, "{:?}", lowered.mended);
+    assert!(!lowered.module.write().contains("\"box\""));
+
+    for depth in [30, 31, 32, 33] {
+        let query = |inner: &str| {
+            (0..depth).fold(inner.to_owned(), |inner, _| {
+                format!("groupBy(x, function={{count() | {inner}}})")
+            })
+        };
+        for inner in [
+            "y := 1",
+            "case { a=1 | y := 1 ; * }",
+            "a match { * => y := 1 }",
+        ] {
+            let lowered = lower("cql", &query(inner));
+            assert!(lowered.as_drafted, "{depth} {inner}: {:?}", lowered.mended);
+        }
+    }
 }
