@@ -488,6 +488,47 @@ pub(in super::super) proof fn lemma_bin(row: Record, tc: Text, t: int, s: int)
     lemma_steps(t, t, s);
 }
 
+/// A time behind the keys compares with them, and makes no key miss a part.
+proof fn lemma_pushed_time(
+    vi: Seq<Value>,
+    vj: Seq<Value>,
+    x: Value,
+    y: Value,
+    missing: MissingKey,
+)
+    requires
+        x is Time,
+        y is Time,
+    ensures
+        as_keys(vi.push(x)) == as_keys(vj.push(y)) <==> as_keys(vi) == as_keys(vj) && key(x) == key(
+            y,
+        ),
+        has_key(missing, vj.push(y)) == has_key(missing, vj),
+{
+    assert(as_keys(vi.push(x)) =~= as_keys(vi).push(key(x)));
+    assert(as_keys(vj.push(y)) =~= as_keys(vj).push(key(y)));
+    let (ki, kj) = (as_keys(vi), as_keys(vj));
+    assert(ki.push(key(x)) == kj.push(key(y)) <==> ki == kj && key(x) == key(y)) by {
+        if ki.push(key(x)) == kj.push(key(y)) {
+            assert(ki =~= ki.push(key(x)).drop_last());
+            assert(kj =~= kj.push(key(y)).drop_last());
+            assert(ki.push(key(x)).last() == key(x));
+            assert(kj.push(key(y)).last() == key(y));
+        }
+    }
+    let before = ones(vj);
+    let after = ones(vj.push(y));
+    assert(after =~= before.push(y));
+    if opentide_semantics::keys::lacks(before) {
+        let k = choose|k: int| 0 <= k < before.len() && (#[trigger] before[k]) is Missing;
+        assert(after[k] is Missing);
+    }
+    if opentide_semantics::keys::lacks(after) {
+        let k = choose|k: int| 0 <= k < after.len() && (#[trigger] after[k]) is Missing;
+        assert(before[k] is Missing);
+    }
+}
+
 /// The part of a grid that a row lies in has those that are counted for it.
 proof fn lemma_gridded(
     e: Env,
@@ -534,32 +575,7 @@ proof fn lemma_gridded(
     let (x, y) = (Value::Time((a / s) * s), Value::Time((b / s) * s));
     assert(values_of(by, rows[i].row) =~= vi.push(x));
     assert(values_of(by, rows[j].row) =~= vj.push(y));
-    assert(as_keys(vi.push(x)) =~= as_keys(vi).push(key(x)));
-    assert(as_keys(vj.push(y)) =~= as_keys(vj).push(key(y)));
-    let (ki, kj) = (as_keys(vi), as_keys(vj));
-    assert(ki.push(key(x)) == kj.push(key(y)) <==> ki == kj && key(x) == key(y)) by {
-        if ki.push(key(x)) == kj.push(key(y)) {
-            assert(ki =~= ki.push(key(x)).drop_last());
-            assert(kj =~= kj.push(key(y)).drop_last());
-            assert(ki.push(key(x)).last() == key(x));
-            assert(kj.push(key(y)).last() == key(y));
-        }
-    }
-    // A time is never missing, so the bin makes no key miss a part.
-    let grouped = has_key(missing_keys(e), vj);
-    assert(has_key(missing_keys(e), vj.push(y)) == grouped) by {
-        let before = ones(vj);
-        let after = ones(vj.push(y));
-        assert(after =~= before.push(y));
-        if opentide_semantics::keys::lacks(before) {
-            let k = choose|k: int| 0 <= k < before.len() && (#[trigger] before[k]) is Missing;
-            assert(after[k] is Missing);
-        }
-        if opentide_semantics::keys::lacks(after) {
-            let k = choose|k: int| 0 <= k < after.len() && (#[trigger] after[k]) is Missing;
-            assert(before[k] is Missing);
-        }
-    }
+    lemma_pushed_time(vi, vj, x, y, missing_keys(e));
     if once.len() == 0 {
         if of.group_by@.len() > 0 {
             let k = choose|k: int|
