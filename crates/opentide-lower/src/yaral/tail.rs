@@ -105,7 +105,8 @@ impl Lowering<'_, '_> {
             let per = Keys::by(per, MissingKey::Same);
             steps.push((After::Keep(1, per, Order::default()), place));
         }
-        self.sorted(parts, ctx, &mut steps);
+        let deduplicated = steps.len();
+        let order = self.sorted(parts, ctx, &mut steps);
         // Before `select`, which may leave out what is sent to a table.
         for statement in &parts.export {
             self.session.stage(statement.at);
@@ -114,7 +115,50 @@ impl Lowering<'_, '_> {
         }
         self.columns(parts, ctx, &mut steps);
         self.options(parts, &mut steps);
+        // The page: the copies of an event are transient, and the event matches
+        // as a whole. `dedup` reads the copies, and `limit` counts what is left
+        // of them, each where the first sorts of those that `dedup` left.
+        if self.copies() {
+            let place = self.session.place(parts.at);
+            let mut per: Vec<Term> = (0..self.inputs.len())
+                .map(|input| self.identity(input).at(place, &[]))
+                .collect();
+            per.append(&mut self.shown_of_a_copy(parts, ctx, place));
+            let once = After::Keep(1, Keys::by(per, MissingKey::Same), order);
+            steps.insert(deduplicated, (once, place));
+        }
         steps
+    }
+
+    /// What a row shows or writes that its event does not decide alone: its
+    /// outcomes, what `export` sends, and what `select` shows, but for a list,
+    /// which it shows whole. A page has a search that "captures unique
+    /// combinations" of a repeated field's variable with others, so copies that
+    /// show different values are a row each. An outcome counts also where
+    /// `select` leaves it out, as `select` only changes what is displayed.
+    // unproved(pending #5246)
+    fn shown_of_a_copy(&mut self, parts: &Query, ctx: Ctx, place: ByteSpan) -> Vec<Term> {
+        let mut per: Vec<Term> = (self.defined.keys())
+            .map(|name| Term::field(name, None).at(place, &[]))
+            .collect();
+        // What a stage shows changes no row of it.
+        let staged = self.staged;
+        let selected = parts.select.iter().filter(|_| !staged);
+        let selected: Vec<&Part> = selected
+            .flat_map(|section| &section.of)
+            .filter(|part| self.container(part).is_none())
+            .collect();
+        let sent = parts.export.iter().filter_map(|line| match &line.says {
+            Says::Part(Part {
+                is: Kind::Write(call),
+                ..
+            }) => Some(call.args.iter().filter_map(|a| a.value.as_ref())),
+            _ => None,
+        });
+        for part in selected.into_iter().chain(sent.flatten()) {
+            per.push(self.value(part, ctx, 0));
+        }
+        per
     }
 
     /// `select` and `unselect`.
@@ -210,10 +254,11 @@ impl Lowering<'_, '_> {
         false
     }
 
-    /// `order` and `limit`.
+    /// `order` and `limit`. Gives the order that a `limit` cuts, or none.
     // unproved(pending #5246)
-    fn sorted(&mut self, parts: &Query, ctx: Ctx, steps: &mut Vec<(After, ByteSpan)>) {
+    fn sorted(&mut self, parts: &Query, ctx: Ctx, steps: &mut Vec<(After, ByteSpan)>) -> Order {
         let mut order = Vec::new();
+        let mut cut = Vec::new();
         for section in &parts.order {
             // Nothing is read for a sort that is left out: a repeated field
             // read here is a row for each of its values.
@@ -228,6 +273,7 @@ impl Lowering<'_, '_> {
             for (value, down) in &section.by {
                 let term = self.value(value, ctx, 0);
                 let dir = if *down { Dir::Desc } else { Dir::Asc };
+                cut.push((term.again(), Choice::of(dir), Choice::of(Place::Last)));
                 order.push((term, Choice::of(dir), Choice::of(Place::Last)));
             }
         }
@@ -238,6 +284,7 @@ impl Lowering<'_, '_> {
             let place = self.session.place(section.at);
             steps.push((After::Keep(section.most, Keys::None, sort), place));
         }
+        Order(cut)
     }
 
     /// The options that a module says something of.

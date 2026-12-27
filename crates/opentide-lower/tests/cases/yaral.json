@@ -9622,5 +9622,1049 @@
    }
   ],
   "quiet": true
+ },
+ {
+  "name": "a search gives an event once however many elements pass",
+  "query": "principal.ip != \"9\"",
+  "covers": [
+   "operator::!="
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/repeated-fields",
+  "events": [
+   {
+    "fields": {
+     "principal.ip": [
+      "1",
+      "2"
+     ]
+    }
+   },
+   {
+    "fields": {
+     "principal.ip": [
+      "9"
+     ]
+    }
+   },
+   {
+    "fields": {
+     "principal.ip": [
+      "9",
+      "3",
+      "4"
+     ]
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "c"
+  ],
+  "quiet": true
+ },
+ {
+  "name": "a search gives an event once for lists inside a list",
+  "query": "about.ip != \"9\"",
+  "covers": [
+   "operator::!="
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/repeated-fields",
+  "events": [
+   {
+    "fields": {
+     "about": [
+      {
+       "ip": [
+        "1",
+        "2"
+       ]
+      },
+      {
+       "ip": [
+        "3"
+       ]
+      }
+     ]
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ],
+  "quiet": true
+ },
+ {
+  "name": "a search gives an event once for the fields of a group",
+  "query": "group(principal.ip, target.ip) != \"9\"",
+  "covers": [
+   "function::group"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/repeated-fields",
+  "events": [
+   {
+    "fields": {
+     "principal.ip": [
+      "1",
+      "2"
+     ],
+     "target.ip": [
+      "3"
+     ]
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ],
+  "quiet": true
+ },
+ {
+  "name": "dedup by a repeated field gives each event once",
+  "query": "principal.hostname = \"h\"\ndedup:\n  principal.ip",
+  "covers": [
+   "section::dedup"
+  ],
+  "says": "hand",
+  "source": "By hand: the page has no search that is deduplicated by a repeated field; each address is kept once, and each event is there once.",
+  "events": [
+   {
+    "fields": {
+     "principal.ip": [
+      "1",
+      "2"
+     ],
+     "principal.hostname": "h"
+    }
+   },
+   {
+    "fields": {
+     "principal.ip": [
+      "3",
+      "4"
+     ],
+     "principal.hostname": "h"
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "b"
+  ],
+  "quiet": true
+ },
+ {
+  "name": "a limit counts events and not their elements",
+  "query": "principal.ip != \"9\"\nlimit:\n  2",
+  "covers": [
+   "section::limit"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/repeated-fields",
+  "events": [
+   {
+    "fields": {
+     "principal.ip": [
+      "1",
+      "2",
+      "3"
+     ]
+    }
+   },
+   {
+    "fields": {
+     "principal.ip": [
+      "4",
+      "5"
+     ]
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "b"
+  ],
+  "quiet": true
+ },
+ {
+  "name": "an event sorts where its last element does",
+  "query": "principal.ip != \"9\"\norder:\n  principal.ip desc\nlimit:\n  1",
+  "covers": [
+   "section::order",
+   "section::limit"
+  ],
+  "says": "hand",
+  "source": "By hand: no page says where an event with several elements sorts; its first copy in the order is taken.",
+  "events": [
+   {
+    "fields": {
+     "principal.ip": [
+      "1",
+      "5",
+      "2"
+     ]
+    }
+   },
+   {
+    "fields": {
+     "principal.ip": [
+      "3",
+      "4"
+     ]
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ],
+  "quiet": true
+ },
+ {
+  "name": "a sort of events with several elements reaches the second event",
+  "query": "principal.ip != \"9\"\norder:\n  principal.ip\nlimit:\n  2",
+  "covers": [
+   "section::order",
+   "section::limit"
+  ],
+  "says": "hand",
+  "source": "By hand: as above, and the event is counted once.",
+  "events": [
+   {
+    "fields": {
+     "principal.ip": [
+      "1",
+      "2"
+     ]
+    }
+   },
+   {
+    "fields": {
+     "principal.ip": [
+      "3"
+     ]
+    }
+   },
+   {
+    "fields": {
+     "principal.ip": [
+      "4"
+     ]
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "b"
+  ],
+  "quiet": true
+ },
+ {
+  "name": "a search gives a pair of events once",
+  "query": "$e.metadata.event_type = \"A\"\n$f.metadata.event_type = \"B\"\n$e.principal.hostname = $f.principal.hostname\n$e.principal.ip != \"9\"\n$f.target.ip != \"9\"\noutcome:\n  $e_port = $e.principal.port\n  $f_port = $f.principal.port\nselect:\n  $e_port, $f_port",
+  "covers": [
+   "operator::!="
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/investigation/joins-without-match-section",
+  "events": [
+   {
+    "fields": {
+     "metadata.event_type": "A",
+     "principal.hostname": "h",
+     "principal.port": 1,
+     "principal.ip": [
+      "1",
+      "2"
+     ]
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "B",
+     "principal.hostname": "h",
+     "principal.port": 2,
+     "target.ip": [
+      "3",
+      "4"
+     ]
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "B",
+     "principal.hostname": "h",
+     "principal.port": 3,
+     "target.ip": [
+      "5"
+     ]
+    }
+   }
+  ],
+  "rows": [
+   {
+    "e_port": 1,
+    "f_port": 2
+   },
+   {
+    "e_port": 1,
+    "f_port": 3
+   }
+  ],
+  "quiet": true
+ },
+ {
+  "name": "an event and an entity that share two addresses are one row",
+  "query": "$ip = $e.principal.ip\n$ip = $g.graph.entity.ip\noutcome:\n  $port = $e.principal.port\nselect:\n  $port",
+  "covers": [
+   "operator::placeholder"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/investigation/joins-without-match-section",
+  "events": [
+   {
+    "fields": {
+     "principal.ip": [
+      "1",
+      "2"
+     ],
+     "principal.port": 1
+    }
+   }
+  ],
+  "environment": {
+   "references": {
+    "graph": [
+     {
+      "entity.ip": [
+       "1",
+       "2"
+      ],
+      "metadata.interval.start_time": "2025-01-01T00:00:00Z",
+      "metadata.interval.end_time": "2027-01-01T00:00:00Z"
+     }
+    ]
+   }
+  },
+  "rows": [
+   {
+    "port": 1
+   }
+  ],
+  "quiet": true
+ },
+ {
+  "name": "two entities alike are a row each beside an event",
+  "query": "$ip = $e.principal.ip\n$ip = $g.graph.entity.ip\noutcome:\n  $port = $e.principal.port\nselect:\n  $port",
+  "covers": [
+   "operator::placeholder"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/investigation/joins-without-match-section",
+  "events": [
+   {
+    "fields": {
+     "principal.ip": [
+      "1",
+      "2"
+     ],
+     "principal.port": 1
+    }
+   }
+  ],
+  "environment": {
+   "references": {
+    "graph": [
+     {
+      "entity.ip": [
+       "1",
+       "2"
+      ],
+      "metadata.interval.start_time": "2025-01-01T00:00:00Z",
+      "metadata.interval.end_time": "2027-01-01T00:00:00Z"
+     },
+     {
+      "entity.ip": [
+       "1",
+       "2"
+      ],
+      "metadata.interval.start_time": "2025-01-01T00:00:00Z",
+      "metadata.interval.end_time": "2027-01-01T00:00:00Z"
+     }
+    ]
+   }
+  },
+  "rows": [
+   {
+    "port": 1
+   },
+   {
+    "port": 1
+   }
+  ],
+  "quiet": true
+ },
+ {
+  "name": "a search gives an entity once however many elements pass",
+  "query": "graph.entity.ip != \"9\"\nselect:\n  graph.entity.hostname",
+  "covers": [
+   "operator::!="
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/repeated-fields",
+  "events": [],
+  "environment": {
+   "references": {
+    "graph": [
+     {
+      "entity.hostname": "h",
+      "entity.ip": [
+       "1",
+       "2"
+      ]
+     },
+     {
+      "entity.hostname": "h",
+      "entity.ip": [
+       "1",
+       "2"
+      ]
+     },
+     {
+      "entity.hostname": "k",
+      "entity.ip": [
+       "9"
+      ]
+     }
+    ]
+   }
+  },
+  "rows": [
+   {
+    "entity.hostname": "h"
+   },
+   {
+    "entity.hostname": "h"
+   }
+  ],
+  "quiet": true
+ },
+ {
+  "name": "an event with several elements is one row for each row of a table",
+  "query": "$e.principal.hostname = %t.host\n$e.principal.ip != \"9\"\noutcome:\n  $port = $e.principal.port\nselect:\n  $port",
+  "covers": [
+   "operator::="
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/investigation/data-tables",
+  "events": [
+   {
+    "fields": {
+     "principal.ip": [
+      "1",
+      "2"
+     ],
+     "principal.hostname": "h",
+     "principal.port": 1
+    }
+   }
+  ],
+  "environment": {
+   "references": {
+    "t": [
+     {
+      "host": "h",
+      "note": "x"
+     },
+     {
+      "host": "h",
+      "note": "y"
+     },
+     {
+      "host": "k",
+      "note": "z"
+     }
+    ]
+   }
+  },
+  "rows": [
+   {
+    "port": 1
+   },
+   {
+    "port": 1
+   }
+  ],
+  "quiet": true
+ },
+ {
+  "name": "an event with several elements is one row for each row of a stage",
+  "query": "stage s {\n  $h = principal.hostname\n  $h != \"\"\n  $p = principal.port\n  match:\n    $h, $p\n}\n$s.h = target.hostname\nprincipal.ip != \"9\"\noutcome:\n  $port = $s.p\nselect:\n  $port",
+  "covers": [
+   "section::stage"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/investigation/multi-stage-yaral",
+  "events": [
+   {
+    "fields": {
+     "principal.hostname": "h",
+     "principal.port": 1
+    }
+   },
+   {
+    "fields": {
+     "principal.hostname": "h",
+     "principal.port": 2
+    }
+   },
+   {
+    "fields": {
+     "principal.ip": [
+      "1",
+      "2"
+     ],
+     "target.hostname": "h"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "port": 1
+   },
+   {
+    "port": 2
+   }
+  ],
+  "quiet": true
+ },
+ {
+  "name": "a stage without groups has an event once",
+  "query": "stage s {\n  principal.ip != \"9\"\n  outcome:\n    $b = network.sent_bytes\n}\noutcome:\n  $sum = sum($s.b)",
+  "covers": [
+   "section::stage"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/investigation/multi-stage-yaral",
+  "events": [
+   {
+    "fields": {
+     "principal.ip": [
+      "1",
+      "2"
+     ],
+     "network.sent_bytes": 5
+    }
+   },
+   {
+    "fields": {
+     "principal.ip": [
+      "3"
+     ],
+     "network.sent_bytes": 7
+    }
+   }
+  ],
+  "rows": [
+   {
+    "sum": 12
+   }
+  ],
+  "quiet": true
+ },
+ {
+  "name": "an event sorts by the second of two keys",
+  "query": "principal.ip != \"9\"\norder:\n  principal.hostname, principal.ip\nlimit:\n  1",
+  "covers": [
+   "section::order",
+   "section::limit"
+  ],
+  "says": "hand",
+  "source": "By hand: as above, over both keys.",
+  "events": [
+   {
+    "fields": {
+     "principal.ip": [
+      "5",
+      "1"
+     ],
+     "principal.hostname": "h"
+    }
+   },
+   {
+    "fields": {
+     "principal.ip": [
+      "3"
+     ],
+     "principal.hostname": "h"
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ],
+  "quiet": true
+ },
+ {
+  "name": "a variable of a repeated field that select shows has a row for each value",
+  "query": "$ip = principal.ip\n$user = principal.user.employee_id\nselect:\n  $ip, $user",
+  "covers": [
+   "section::select"
+  ],
+  "says": "hand",
+  "source": "By hand: the data table page has this search without `select`, and says that it captures unique combinations; its addresses are one each.",
+  "events": [
+   {
+    "fields": {
+     "principal.ip": [
+      "1",
+      "2"
+     ],
+     "principal.user.employee_id": "Dana",
+     "about": [
+      {
+       "ip": [
+        "7",
+        "8"
+       ]
+      }
+     ]
+    }
+   }
+  ],
+  "rows": [
+   {
+    "ip": "1",
+    "user": "Dana"
+   },
+   {
+    "ip": "2",
+    "user": "Dana"
+   }
+  ],
+  "quiet": true
+ },
+ {
+  "name": "an outcome of a repeated field in a stage has a row for each value",
+  "query": "stage s {\n  $ip = principal.ip\n  about.ip != \"9\"\n  outcome:\n    $o = $ip\n}\n$x = $s.o\nmatch:\n  $x\noutcome:\n  $n = count($s.o)",
+  "covers": [
+   "section::stage"
+  ],
+  "says": "hand",
+  "source": "By hand: the outcome page wants an aggregate here; no value is dropped, as in the search of the data table page.",
+  "events": [
+   {
+    "fields": {
+     "principal.ip": [
+      "1",
+      "2"
+     ],
+     "about": [
+      {
+       "ip": [
+        "7",
+        "8"
+       ]
+      }
+     ]
+    }
+   }
+  ],
+  "rows": [
+   {
+    "x": "1",
+    "n": 1
+   },
+   {
+    "x": "2",
+    "n": 1
+   }
+  ],
+  "quiet": true
+ },
+ {
+  "name": "a write of a variable of a repeated field is made for each value",
+  "query": "$ip = principal.ip\nabout.ip != \"9\"\nexport:\n  %t.write_row(ip: $ip)",
+  "covers": [
+   "section::export"
+  ],
+  "says": "hand",
+  "source": "By hand: the data table page has one write for each result, and a search that captures the unique combinations of such variables.",
+  "events": [
+   {
+    "fields": {
+     "principal.ip": [
+      "1",
+      "2"
+     ],
+     "about": [
+      {
+       "ip": [
+        "7",
+        "8"
+       ]
+      }
+     ]
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "a"
+  ],
+  "quiet": true
+ },
+ {
+  "name": "a write of a repeated field is made for each value",
+  "query": "principal.hostname = \"h\"\nexport:\n  %t.write_row(ip: principal.ip)",
+  "covers": [
+   "section::export"
+  ],
+  "says": "hand",
+  "source": "By hand: the data table page writes a field of one value; each of several is written, as none is said to be dropped.",
+  "events": [
+   {
+    "fields": {
+     "principal.ip": [
+      "1",
+      "2"
+     ],
+     "principal.hostname": "h",
+     "network.sent_bytes": 5,
+     "about": [
+      {
+       "ip": [
+        "7",
+        "8"
+       ]
+      }
+     ]
+    }
+   },
+   {
+    "fields": {
+     "principal.ip": [
+      "3"
+     ],
+     "principal.hostname": "h",
+     "network.sent_bytes": 7,
+     "about": [
+      {
+       "ip": [
+        "9"
+       ]
+      }
+     ]
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "a",
+   "b"
+  ],
+  "quiet": true
+ },
+ {
+  "name": "a write of a function of a repeated field is made for each value",
+  "query": "$ip = principal.ip\nexport:\n  %t.write_row(host: principal.hostname, ip: strings.concat($ip, \"x\"))",
+  "covers": [
+   "section::export"
+  ],
+  "says": "hand",
+  "source": "By hand: the data table page writes a field of one value; each of several is written, as none is said to be dropped.",
+  "events": [
+   {
+    "fields": {
+     "principal.ip": [
+      "1",
+      "2"
+     ],
+     "principal.hostname": "h",
+     "network.sent_bytes": 5,
+     "about": [
+      {
+       "ip": [
+        "7",
+        "8"
+       ]
+      }
+     ]
+    }
+   },
+   {
+    "fields": {
+     "principal.ip": [
+      "3"
+     ],
+     "principal.hostname": "h",
+     "network.sent_bytes": 7,
+     "about": [
+      {
+       "ip": [
+        "9"
+       ]
+      }
+     ]
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "a",
+   "b"
+  ],
+  "quiet": true
+ },
+ {
+  "name": "a write of two repeated fields is made for each pair",
+  "query": "$ip = principal.ip\nexport:\n  %t.write_row(ip: $ip, about: about.ip)",
+  "covers": [
+   "section::export"
+  ],
+  "says": "hand",
+  "source": "By hand: the data table page writes a field of one value; each of several is written, as none is said to be dropped.",
+  "events": [
+   {
+    "fields": {
+     "principal.ip": [
+      "1",
+      "2"
+     ],
+     "principal.hostname": "h",
+     "network.sent_bytes": 5,
+     "about": [
+      {
+       "ip": [
+        "7",
+        "8"
+       ]
+      }
+     ]
+    }
+   },
+   {
+    "fields": {
+     "principal.ip": [
+      "3"
+     ],
+     "principal.hostname": "h",
+     "network.sent_bytes": 7,
+     "about": [
+      {
+       "ip": [
+        "9"
+       ]
+      }
+     ]
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "a",
+   "a",
+   "a",
+   "b"
+  ],
+  "quiet": true
+ },
+ {
+  "name": "a function of a repeated field that select shows has a row for each value",
+  "query": "$ip = principal.ip\nabout.ip != \"0\"\nselect:\n  principal.hostname, strings.concat($ip, \"x\")",
+  "covers": [
+   "section::select"
+  ],
+  "says": "hand",
+  "source": "By hand: as for the variable itself.",
+  "events": [
+   {
+    "fields": {
+     "principal.ip": [
+      "1",
+      "2"
+     ],
+     "principal.hostname": "h",
+     "network.sent_bytes": 5,
+     "about": [
+      {
+       "ip": [
+        "7",
+        "8"
+       ]
+      }
+     ]
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "a"
+  ],
+  "quiet": true
+ },
+ {
+  "name": "a repeated field that select shows whole gives the event once",
+  "query": "principal.ip != \"9\"\nselect:\n  principal.ip",
+  "covers": [
+   "section::select"
+  ],
+  "says": "hand",
+  "source": "By hand: the list is shown whole, so its elements are no rows.",
+  "events": [
+   {
+    "fields": {
+     "principal.ip": [
+      "1",
+      "2"
+     ],
+     "principal.hostname": "h",
+     "network.sent_bytes": 5,
+     "about": [
+      {
+       "ip": [
+        "7",
+        "8"
+       ]
+      }
+     ]
+    }
+   }
+  ],
+  "rows": [
+   {
+    "principal.ip": [
+     "1",
+     "2"
+    ]
+   }
+  ],
+  "quiet": true
+ },
+ {
+  "name": "what a stage selects changes no row of it",
+  "query": "stage s {\n  $ip = principal.ip\n  outcome:\n    $b = network.sent_bytes\n  select:\n    $ip\n}\noutcome:\n  $sum = sum($s.b)",
+  "covers": [
+   "section::stage",
+   "section::select"
+  ],
+  "says": "hand",
+  "source": "By hand: the select page says that it only alters how data is displayed.",
+  "events": [
+   {
+    "fields": {
+     "principal.ip": [
+      "1",
+      "2"
+     ],
+     "principal.hostname": "h",
+     "network.sent_bytes": 5,
+     "about": [
+      {
+       "ip": [
+        "7",
+        "8"
+       ]
+      }
+     ]
+    }
+   },
+   {
+    "fields": {
+     "principal.ip": [
+      "3"
+     ],
+     "principal.hostname": "h",
+     "network.sent_bytes": 7,
+     "about": [
+      {
+       "ip": [
+        "9"
+       ]
+      }
+     ]
+    }
+   }
+  ],
+  "rows": [
+   {
+    "sum": 12
+   }
+  ],
+  "quiet": true
+ },
+ {
+  "name": "an outcome that select leaves out keeps its rows",
+  "query": "$ip = principal.ip\noutcome:\n  $o = $ip\n  $h = principal.hostname\nselect:\n  $h",
+  "covers": [
+   "section::outcome",
+   "section::select"
+  ],
+  "says": "hand",
+  "source": "By hand: the select page says that it only alters how data is displayed, so the rows are those without it.",
+  "events": [
+   {
+    "fields": {
+     "principal.ip": [
+      "1",
+      "2"
+     ],
+     "principal.hostname": "h",
+     "network.sent_bytes": 5,
+     "about": [
+      {
+       "ip": [
+        "7",
+        "8"
+       ]
+      }
+     ]
+    }
+   }
+  ],
+  "rows": [
+   {
+    "h": "h"
+   },
+   {
+    "h": "h"
+   }
+  ],
+  "quiet": true
+ },
+ {
+  "name": "a second write of a repeated field is made for each value",
+  "query": "principal.hostname = \"h\"\nexport:\n  %t.write_row(host: principal.hostname)\n  %u.write_row(ip: principal.ip)",
+  "covers": [
+   "section::export"
+  ],
+  "says": "hand",
+  "source": "By hand: the data table page writes a field of one value; each of several is written, as none is said to be dropped.",
+  "events": [
+   {
+    "fields": {
+     "principal.ip": [
+      "1",
+      "2"
+     ],
+     "principal.hostname": "h",
+     "network.sent_bytes": 5,
+     "about": [
+      {
+       "ip": [
+        "7",
+        "8"
+       ]
+      }
+     ]
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "a"
+  ],
+  "quiet": true
  }
 ]
