@@ -21,7 +21,7 @@ use opentide_semantics::number::cast;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Record, Text, Value, column, listed, one};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::words::{Fraction, Kind as Cast, Word};
+use opentide_semantics::words::{Fraction, Kind as Cast};
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
@@ -76,12 +76,14 @@ pub open spec fn open_name(name: Text) -> Text {
 }
 
 /// "The time zone of the user the search runs as, which is a setting of the user"
-/// (profile, `zone`).
+/// (profile, `zone`). An environment that opens it with no text is given UTC.
 pub open spec fn zone_of(on: On) -> Text {
     match on.zone {
         Some(zone) => zone,
-        None => choose|zone: Text| #[trigger]
-            zone.word() == (on.env.opened)(open_name("zone"@)).value,
+        None => match (on.env.opened)(open_name("zone"@)).value {
+            Value::Str(zone) => zone,
+            _ => "UTC"@,
+        },
     }
 }
 
