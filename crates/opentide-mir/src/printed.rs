@@ -7,13 +7,13 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::function as formal;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::json::as_text as formal_text;
+use opentide_semantics::json::{real_halves, zeros};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::number::{
     fraction as formal_fraction, number as formal_number, rounded, ten_to, towards_zero,
 };
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::text::{ascii_upper, decimal, find, last_digits, unsigned};
+use opentide_semantics::text::{ascii_upper, decimal, last_digits};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Text, Value as Means, two_to};
 use opentide_semantics::words::{Half, Negative, Whole};
@@ -28,11 +28,11 @@ use crate::read::characters;
 #[cfg(verus_keep_ghost)]
 use crate::sized::{lemma_even, lemma_tens};
 use crate::sized::{settled, tens};
-use crate::texts::{cut_out, first_of};
+use crate::texts::cut_out;
 use crate::value::Value;
 #[cfg(verus_keep_ghost)]
 use crate::value::value_of;
-use crate::wording::{cased, text, text_in};
+use crate::wording::{cased, text};
 use crate::write::hex;
 
 verus! {
@@ -774,53 +774,75 @@ pub open(crate) spec fn halves(v: Means, decimals: Option<u64>) -> (Text, Text) 
             (decimal((size / ten_to(many as nat) as int) as nat), last_digits(size, many as nat))
         },
         (Means::Int(n), None) => (decimal(size as nat), Seq::empty()),
-        _ => {
-            let body = unsigned(formal::group_text(formal_text(v)));
-            match find(body, seq!['.'], 0) {
-                Some(at) => (body.take(at as int), body.skip(at as int + 1)),
-                None => (body, Seq::empty()),
-            }
-        },
+        (Means::Real(bits), None) => real_halves(bits),
+        _ => (Seq::empty(), Seq::empty()),
     }
 }
 
 } // verus!
 
-/// The characters of an unsigned number before and after its point.
+/// Puts zeros behind some characters.
+#[verus_spec(
+    requires
+        many >= 0,
+    ensures
+        final(out)@ == old(out)@ + zeros(many as int),
+)]
+fn nothing(out: &mut Vec<char>, many: i32) {
+    let mut i: i32 = 0;
+    proof! { assert(out@ =~= old(out)@ + zeros(0)); }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            0 <= i <= many,
+            out@ == old(out)@ + zeros(i as int),
+        decreases many - i,
+    ))]
+    while i < many {
+        out.push('0');
+        i += 1;
+        proof! { assert(out@ =~= old(out)@ + zeros(i as int)); }
+    }
+}
+
+/// All digits of a `real` before its point and after it.
 #[verus_spec(r =>
     ensures
-        ({
-            let body = unsigned(all@);
-            match find(body, seq!['.'], 0) {
-                Some(at) => r.0@ == body.take(at as int) && r.1@ == body.skip(at as int + 1),
-                None => r.0@ == body && r.1@ == Seq::<char>::empty(),
-            }
-        }),
+        (r.0@, r.1@) == real_halves(bits),
 )]
-fn own_halves(all: &[char]) -> (Vec<char>, Vec<char>) {
-    let body = if !all.is_empty() && (all[0] == '+' || all[0] == '-') {
-        cut_out(all, 1, all.len())
-    } else {
-        cut_out(all, 0, all.len())
-    };
-    proof! {
-        assert(all@.skip(0) =~= all@);
-        assert(body@ =~= unsigned(all@));
-    }
-    let mut point: Vec<char> = Vec::new();
-    point.push('.');
-    proof! { assert(point@ =~= seq!['.']); }
-    match first_of(body.as_slice(), point.as_slice(), 0) {
-        Some(at) => {
-            let front = cut_out(body.as_slice(), 0, at);
-            let rest = cut_out(body.as_slice(), at + 1, body.len());
-            proof! {
-                assert(front@ =~= body@.take(at as int));
-                assert(rest@ =~= body@.skip(at as int + 1));
-            }
-            (front, rest)
+fn own_halves(bits: u64) -> (Vec<char>, Vec<char>) {
+    let (digits, point) = opentide_real::shortest(bits);
+    let digits = characters(digits.as_str());
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_possible_wrap,
+        reason = "800 at most"
+    )]
+    let many = digits.len() as i32;
+    if point <= 0 {
+        let mut front: Vec<char> = Vec::new();
+        front.push('0');
+        let mut rest: Vec<char> = Vec::new();
+        nothing(&mut rest, 0 - point);
+        all_of(&mut rest, digits.as_slice());
+        proof! {
+            assert(front@ =~= seq!['0']);
+            assert(rest@ =~= zeros(-point) + digits@);
         }
-        None => (body, Vec::new()),
+        (front, rest)
+    } else if point < many {
+        #[expect(clippy::cast_sign_loss, reason = "it is above 0")]
+        let at = point as usize;
+        let front = cut_out(digits.as_slice(), 0, at);
+        let rest = cut_out(digits.as_slice(), at, digits.len());
+        proof! {
+            assert(front@ =~= digits@.take(point as int));
+            assert(rest@ =~= digits@.skip(point as int));
+        }
+        (front, rest)
+    } else {
+        let mut front = digits;
+        nothing(&mut front, point - many);
+        (front, Vec::new())
     }
 }
 
@@ -851,7 +873,8 @@ pub fn format_number(v: &Value, how: &Layout<'_>) -> Value {
             }
             (front, Vec::new())
         }
-        _ => own_halves(text_in(&v).as_slice()),
+        (Value::Real(bits), None) => own_halves(*bits),
+        _ => (Vec::new(), Vec::new()),
     };
     proof! {
         assert(rest@.len() == 0 ==> rest@ =~= Seq::empty());

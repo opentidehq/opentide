@@ -24,9 +24,10 @@ use opentide_semantics::words::{DateCount, DatePart, DateUnit};
 use crate::arithmetic::{Operation, arithmetic, divide, int};
 use crate::as_text::as_text;
 use crate::budget::{self, Budget};
-use crate::captures::{Sought, capture_all, capture_named, capture_one, replace_matches};
+use crate::captures::{
+    Sought, capture_all, capture_all_named, capture_named, capture_one, replace_matches,
+};
 use crate::cast::cast;
-use crate::constant::plain;
 use crate::converted::{decoding, formatted};
 use crate::dates::{date_diff, date_part};
 use crate::given::{Ended, Environment, Given, Kernel, Lacks, alone};
@@ -42,8 +43,9 @@ use crate::members::{
 };
 use crate::module::{CaptureGroup, Choice, Function};
 use crate::option::{amount, limit, limit_if, name, word};
+use crate::parsed::parse;
 use crate::printed::{Layout, format_number};
-use crate::read::read_text;
+use crate::read::read_within;
 use crate::remains::{bin, modulo};
 use crate::sized::{Bits, absolute, bits, ceil, floor, power, round, whole};
 use crate::sums::list_sum;
@@ -426,13 +428,19 @@ fn captured(g: &Given<'_>, f: &Function, v: &Value, budget: &Budget) -> Result<V
         flags: flags.as_str(),
         case: word(g, case)?,
     };
+    let empty = matches!(word(g, no_match)?, NoMatch::Empty);
     let whole = CaptureGroup::Number(0);
     let group = match group {
-        Some(CaptureGroup::Named) => return capture_named(v, sought, budget),
+        Some(CaptureGroup::Named) => {
+            return if word(g, all)? {
+                capture_all_named(v, sought, empty, limit_if(g, max)?, budget)
+            } else {
+                capture_named(v, sought, empty, budget)
+            };
+        }
         Some(group) => group,
         None => &whole,
     };
-    let empty = matches!(word(g, no_match)?, NoMatch::Empty);
     if word(g, all)? {
         capture_all(v, sought, group, empty, limit_if(g, max)?, budget)
     } else {
@@ -532,9 +540,9 @@ fn of_text(
         | Function::Base64Decode { .. }
         | Function::HexDecode { .. }
         | Function::UrlDecode { .. } => decoding(g, f, args),
-        Function::ParseJson { .. } => match as_json(v) {
+        Function::ParseJson { on_fail } => match as_json(v)? {
             Some(v) => Ok(v),
-            None => Err(Ended::Lacks(Lacks::Depth)),
+            None => failed(word(g, on_fail)?),
         },
         Function::ToJson => Ok(Value::Str(to_json(v))),
         _ => Ok(Value::Missing),
@@ -573,25 +581,32 @@ fn index_of(v: &Value, what: &Value) -> Value {
     }
 }
 
-/// The value a text writes as JSON; `None` when it writes none, or one that
-/// nests too deep.
+/// The value a text writes as JSON; `None` when it writes none that
+/// `parse_json` gives. One that nests too deep is not read.
 #[verus_spec(r =>
     ensures
-        r matches Some(r) ==> opentide_semantics::grammar::read_json(read_of(*v)) matches Some(j)
-            && value_of(r) == opentide_semantics::json::value_of(j),
+        match r {
+            Ok(Some(r)) => opentide_semantics::grammar::read_json(read_of(*v)) matches Some(j)
+                && opentide_semantics::json::parses(j) && value_of(r)
+                == opentide_semantics::json::value_of(j),
+            Ok(None) => opentide_semantics::grammar::read_json(read_of(*v)) matches Some(j)
+                ==> !opentide_semantics::json::parses(j),
+            Err(why) => why == Ended::Lacks(Lacks::Depth),
+        },
 )]
-fn as_json(v: &Value) -> Option<Value> {
+fn as_json(v: &Value) -> Result<Option<Value>, Ended> {
     let read = match as_text(v) {
-        Some(text) => read_text(text.as_str()),
-        None => read_text(""),
+        Some(text) => read_within(text.as_str()),
+        None => read_within(""),
     };
     proof! {
         reveal_strlit("");
         assert(""@ =~= Seq::empty());
     }
     match read {
-        Ok(j) => Some(plain(&j)),
-        Err(_) => None,
+        Ok(j) => Ok(parse(&j)),
+        Err(wrong) if wrong.deep => Err(Ended::Lacks(Lacks::Depth)),
+        Err(_) => Ok(None),
     }
 }
 
@@ -1073,7 +1088,7 @@ pub open(crate) spec fn left_of(
     }
 }
 
-/// Whether that is what is left.
+/// Whether that is what is left, where the call has a value at all.
 pub open(crate) spec fn is_ready(
     e: Env,
     f: means::Function,
@@ -1082,7 +1097,8 @@ pub open(crate) spec fn is_ready(
     inner: spec_fn(int, Means) -> Fate<Means>,
     left: Ready,
 ) -> bool {
-    formal::call(e, f, args, each_element, inner) == left_of(left, e, f, inner)
+    formal::origin_stops(f, inner) is Some || formal::call(e, f, args, each_element, inner)
+        == left_of(left, e, f, inner)
 }
 
 /// Where one of the first `n` stops, all of them stop.
@@ -1332,7 +1348,9 @@ broadcast proof fn lemma_others(
                 ),
                 _ => args_read(f, args),
             };
-            if formal::some_missing(args) {
+            if let Some(stop) = formal::origin_stops(f, inner) {
+                Err(stop)
+            } else if formal::some_missing(args) {
                 Ok(Means::Missing)
             } else if formal::reads_lists(f) || !formal::some_list(args, 0) {
                 formal::function(e, f, args, inner)
@@ -1659,10 +1677,32 @@ pub(crate) fn call_within(
     if !takes(f, args.len()) {
         return Err(Ended::Lacks(Lacks::Module));
     }
+    // "`origin` is read like an argument, also where the value is `missing`."
+    if let (
+        Function::Bin {
+            origin: Some(_), ..
+        },
+        Some(Err(why)),
+    ) = (f, origin)
+    {
+        let why = why.again();
+        proof! {
+            broadcast use lemma_others;
+            assert forall|e: Env, inner: spec_fn(int, Means) -> Fate<Means>|
+                extends(e, given_by(*g)) && is_inner(*g, *f, option_ref(origin), inner) implies is_fate(
+                *g,
+                Err(why),
+                #[trigger] formal::call(e, function_of(*f), values_of(*args), each_element, inner),
+            ) by {
+                assert(is_fate(*g, Err(why), inner(0, Means::Missing)));
+            }
+        }
+        return Err(why);
+    }
     let left = ready(g, f, args, each_element)?;
     proof! {
         assert forall|e: Env, inner: spec_fn(int, Means) -> Fate<Means>|
-            extends(e, given_by(*g)) implies #[trigger] formal::call(
+            extends(e, given_by(*g)) && is_inner(*g, *f, option_ref(origin), inner) implies #[trigger] formal::call(
             e,
             function_of(*f),
             values_of(*args),
@@ -1670,6 +1710,9 @@ pub(crate) fn call_within(
             inner,
         ) == left_of(left, e, function_of(*f), inner) by {
             assert(is_ready(e, function_of(*f), values_of(*args), each_element, inner, left));
+            if *f matches Function::Bin { origin: Some(_), .. } {
+                assert(is_fate(*g, option_ref(origin)->0, inner(0, Means::Missing)));
+            }
         }
     }
     match left {

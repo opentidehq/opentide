@@ -6,7 +6,8 @@ use vstd::slice::slice_subrange;
 
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::function::{
-    self as formal, all_named, filled, group_text, named_group, numbered_group, rewritten,
+    self as formal, all_named, at_most, each_named, filled, group_text, named_group,
+    numbered_group, rewritten,
 };
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::module as means;
@@ -14,7 +15,9 @@ use opentide_semantics::module as means;
 use opentide_semantics::perl;
 use opentide_semantics::text::Asks;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::text::{Match, digits_value, find, leading, match_of, regex_matches};
+use opentide_semantics::text::{
+    Match, digits_value, find, leading, match_of, no_match_of, read_pattern, regex_matches,
+};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Text, Value as Means};
 use opentide_semantics::words::{Case, Dialect};
@@ -194,7 +197,9 @@ fn spans(x: &Found) -> Spans {
             Ok((of, x)) => matches_of(sought, asks, s@) matches Some(m) && match x {
                 Some(x) => m.len() > 0 && m[0] == match_with(x, s@, of) && stands_in(x, s@, of.groups),
                 None => m.len() == 0,
-            },
+            } && read_pattern(sought.dialect, sought.pattern@, sought.flags@, sought.case, asks) == Some(
+                pattern_of(of),
+            ),
             Err(why) => is_unanswered(why),
         },
 )]
@@ -619,29 +624,43 @@ fn as_value(of: &[char], budget: &Budget) -> Result<Value, Ended> {
     Ok(text(&out))
 }
 
-/// "A map of all named groups."
+verus! {
+
+/// What a pattern matched, or what stands for it where it matched nothing.
+spec fn match_or_none(x: Option<&Found>, s: Text, of: Pattern) -> Match {
+    match x {
+        Some(x) => match_with(*x, s, of),
+        None => Match { start: 0, end: 0, groups: Seq::empty(), names: names_of(of.names@) },
+    }
+}
+
+} // verus!
+
+/// "A map of all named groups", of a match or of none.
 #[verus_spec(r =>
+    requires
+        x matches Some(x) ==> stands_in(*x, s@, of.groups),
     ensures
         match r {
-            Ok(r) => matches_of(sought, Asks::First, read_of(*v)) matches Some(m) && value_of(r)
-                == if m.len() == 0 { Means::Missing } else { Means::Map(all_named(m[0], m[0].names)) },
+            Ok(r) => value_of(r) == Means::Map(
+                all_named(match_or_none(x, s@, *of), names_of(of.names@), empty),
+            ),
             Err(why) => is_unanswered(why),
         },
 )]
-pub(crate) fn capture_named(
-    v: &Value,
-    sought: Sought<'_>,
+fn named_groups(
+    s: &[char],
+    x: Option<&Found>,
+    of: &Pattern,
+    empty: bool,
     budget: &Budget,
 ) -> Result<Value, Ended> {
-    let s = text_in(v);
-    let (of, x) = first_match(sought, Asks::First, &s, budget)?;
-    let Some(x) = x else {
-        return Ok(Value::Missing);
-    };
+    // The map itself.
+    budget.hold(32)?;
     let mut out: Vec<(String, Value)> = Vec::new();
     let mut i: usize = 0;
     proof_decl! {
-        let ghost m = match_with(x, s@, of);
+        let ghost m = match_or_none(x, s@, *of);
         let ghost names = names_of(of.names@);
     }
     proof! {
@@ -651,10 +670,10 @@ pub(crate) fn capture_named(
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             i <= of.names@.len(),
-            stands_in(x, s@, of.groups),
-            m == match_with(x, s@, of),
+            x matches Some(x) ==> stands_in(*x, s@, of.groups),
+            m == match_or_none(x, s@, *of),
             names == names_of(of.names@),
-            record_of(out) == all_named(m, names.take(i as int)),
+            record_of(out) == all_named(m, names.take(i as int), empty),
         decreases of.names@.len() - i,
     ))]
     while i < of.names.len() {
@@ -662,15 +681,142 @@ pub(crate) fn capture_named(
             assert(names.take(i + 1).drop_last() =~= names.take(i as int));
             assert(names.take(i + 1).last() == names[i as int]);
         }
-        if let Some(held) = numbered(&s, &x, &of, of.names[i].1 as u64) {
+        let held = match x {
+            Some(x) => numbered(s, x, of, of.names[i].1 as u64),
+            None => None,
+        };
+        let held = match held {
+            Some(held) => Some(as_value(held, budget)?),
+            None => {
+                if empty {
+                    let none: Vec<char> = Vec::new();
+                    proof! { assert(none@ =~= Seq::empty()); }
+                    Some(as_value(none.as_slice(), budget)?)
+                } else {
+                    None
+                }
+            }
+        };
+        if let Some(held) = held {
             // It is put in its place among those that are there.
             budget.spend(out.len() as u64 / 16 + 1)?;
-            set(&mut out, string(&of.names[i].0), as_value(held, budget)?);
+            budget.hold(of.names[i].0.len() as u64)?;
+            set(&mut out, string(&of.names[i].0), held);
         }
         i += 1;
     }
     proof! { assert(names.take(i as int) =~= names); }
     Ok(Value::Map(out))
+}
+
+/// "A map of all named groups" of the first match. "With `empty` […], no match
+/// is a map of empty texts."
+#[verus_spec(r =>
+    ensures
+        match r {
+            Ok(r) => matches_of(sought, Asks::First, read_of(*v)) matches Some(m) && value_of(r)
+                == if m.len() > 0 {
+                    Means::Map(all_named(m[0], m[0].names, empty))
+                } else if empty {
+                    let none = no_match_of(
+                        sought.dialect,
+                        sought.pattern@,
+                        sought.flags@,
+                        sought.case,
+                        Asks::First,
+                    );
+                    Means::Map(all_named(none, none.names, empty))
+                } else {
+                    Means::Missing
+                },
+            Err(why) => is_unanswered(why),
+        },
+)]
+pub(crate) fn capture_named(
+    v: &Value,
+    sought: Sought<'_>,
+    empty: bool,
+    budget: &Budget,
+) -> Result<Value, Ended> {
+    let s = text_in(v);
+    let (of, x) = first_match(sought, Asks::First, &s, budget)?;
+    if x.is_none() && !empty {
+        return Ok(Value::Missing);
+    }
+    named_groups(&s, x.as_ref(), &of, empty, budget)
+}
+
+/// "With `"named"` and `all`, one map for each match."
+#[verus_spec(r =>
+    ensures
+        match r {
+            Ok(r) => matches_of(sought, Asks::First, read_of(*v)) matches Some(m) && value_of(r) == {
+                let values = at_most(each_named(m, empty), most_of(most));
+                if values.len() == 0 && !empty {
+                    Means::Missing
+                } else {
+                    Means::List(values)
+                }
+            },
+            Err(why) => is_unanswered(why),
+        },
+)]
+pub(crate) fn capture_all_named(
+    v: &Value,
+    sought: Sought<'_>,
+    empty: bool,
+    most: Option<u64>,
+    budget: &Budget,
+) -> Result<Value, Ended> {
+    let s = text_in(v);
+    let (of, all) = every_match(sought, Asks::First, &s, budget)?;
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "it is below how many there are"
+    )]
+    let many = match most {
+        Some(most) if most < all.len() as u64 => most as usize,
+        _ => all.len(),
+    };
+    let mut out: Vec<Value> = Vec::new();
+    let mut i: usize = 0;
+    proof_decl! {
+        let ghost m = matched(all@, s@, names_of(of.names@));
+        let ghost maps = each_named(m, empty);
+    }
+    proof! { assert(values_of(out) =~= maps.take(0)); }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= many <= all@.len(),
+            in_line(all@, s@, of.groups),
+            m == matched(all@, s@, names_of(of.names@)),
+            maps == each_named(m, empty),
+            maps.len() == all@.len(),
+            values_of(out) == maps.take(i as int),
+        decreases many - i,
+    ))]
+    while i < many {
+        proof! {
+            assert(stands_in(all@[i as int], s@, of.groups));
+            assert(m[i as int] == match_with(all@[i as int], s@, of));
+        }
+        proof_decl! { let ghost was = values_of(out); }
+        let made = named_groups(&s, Some(&all[i]), &of, empty, budget)?;
+        out.push(made);
+        i += 1;
+        proof! {
+            assert(values_of(out) =~= was.push(value_of(made)));
+            assert(values_of(out) =~= maps.take(i as int));
+        }
+    }
+    proof! {
+        assert(maps.take(many as int) =~= at_most(maps, most_of(most)));
+        assert(values_of(out).len() == out@.len());
+    }
+    if out.is_empty() && !empty {
+        return Ok(Value::Missing);
+    }
+    Ok(Value::List(out))
 }
 
 /// What a group of the first match holds.
@@ -709,23 +855,23 @@ pub(crate) fn capture_one(
 
 verus! {
 
-/// "The most matches given."
-pub(crate) open(crate) spec fn at_most(of: Seq<Means>, most: Option<u64>) -> Seq<Means> {
+/// The most matches given, as the definition counts them.
+pub(crate) open(crate) spec fn most_of(most: Option<u64>) -> Option<nat> {
     match most {
-        Some(most) if most < of.len() => of.take(most as int),
-        _ => of,
+        Some(most) => Some(most as nat),
+        None => None,
     }
 }
 
 /// One more, if there is room for it.
 proof fn lemma_at_most(of: Seq<Means>, last: Means, most: Option<u64>)
     ensures
-        at_most(of.push(last), most) == if most matches Some(n) && n <= of.len() {
-            at_most(of, most)
+        at_most(of.push(last), most_of(most)) == if most matches Some(n) && n <= of.len() {
+            at_most(of, most_of(most))
         } else {
-            at_most(of, most).push(last)
+            at_most(of, most_of(most)).push(last)
         },
-        at_most(of, most).len() == match most {
+        at_most(of, most_of(most)).len() == match most {
             Some(n) if n <= of.len() => n as nat,
             _ => of.len(),
         },
@@ -745,7 +891,7 @@ proof fn lemma_at_most(of: Seq<Means>, last: Means, most: Option<u64>)
     ensures
         match r {
             Ok(r) => matches_of(sought, Asks::Groups, read_of(*v)) matches Some(m) && value_of(r) == {
-                let values = at_most(formal::captured(m, capture_group_of(*group)), most);
+                let values = at_most(formal::captured(m, capture_group_of(*group)), most_of(most));
                 if values.len() == 0 && !empty {
                     Means::Missing
                 } else {
@@ -774,7 +920,7 @@ pub(crate) fn capture_all(
     proof! {
         assert(m.take(0) =~= Seq::empty());
         assert(values_of(out) =~= Seq::empty());
-        assert(at_most(Seq::empty(), most) =~= Seq::empty());
+        assert(at_most(Seq::empty(), most_of(most)) =~= Seq::empty());
     }
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
@@ -782,7 +928,7 @@ pub(crate) fn capture_all(
             in_line(all@, s@, of.groups),
             m == matched(all@, s@, names_of(of.names@)),
             which == capture_group_of(*group),
-            values_of(out) == at_most(formal::captured(m.take(i as int), which), most),
+            values_of(out) == at_most(formal::captured(m.take(i as int), which), most_of(most)),
         decreases all@.len() - i,
     ))]
     while i < all.len() {
