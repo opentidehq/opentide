@@ -584,6 +584,23 @@ proof fn lemma_agree(n: nat, m: nat, deep: nat)
     }
 }
 
+/// The canonical form of a part of a module is the same part: what the readers of
+/// any depth read in it, those that its own depth calls for read in its canonical
+/// form.
+pub proof fn theorem_same_part(j: Json, n: nat)
+    requires
+        is_plain(j),
+    ensures
+        ({
+            let (r, q) = (readers(n), readers(depth(canonical(j))));
+            &&& (r.plan)(j) is Some ==> (q.plan)(canonical(j)) == (r.plan)(j)
+            &&& (r.predicate)(j) is Some ==> (q.predicate)(canonical(j)) == (r.predicate)(j)
+            &&& (r.term)(j) is Some ==> (q.term)(canonical(j)) == (r.term)(j)
+        }),
+{
+    lemma_agree(n, depth(canonical(j)), depth(canonical(j)));
+}
+
 /// The whole module, read with the readers its depth calls for.
 proof fn lemma_plans(r: Readers, q: Readers, j: Json)
     requires

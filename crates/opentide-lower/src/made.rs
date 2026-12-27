@@ -47,7 +47,7 @@ pub mod nodes;
 #[cfg(verus_keep_ghost)]
 pub use dressed::{
     dressed, lemma_dress, lemma_dressed, lemma_dressed_plainly, lemma_dressed_plan,
-    lemma_dressed_term,
+    lemma_dressed_term, lemma_one_form, lemma_one_form_plan,
 };
 
 verus! {
@@ -1210,7 +1210,7 @@ pub proof fn lemma_plainly(j: formal::Json)
 }
 
 /// What is under a name is a member with that name.
-proof fn lemma_known_as(of: Seq<(Seq<char>, formal::Json)>, k: Seq<char>)
+pub proof fn lemma_known_as(of: Seq<(Seq<char>, formal::Json)>, k: Seq<char>)
     requires
         member(of, k) is Some,
     ensures
