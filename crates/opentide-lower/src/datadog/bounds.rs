@@ -510,7 +510,8 @@ pub enum Reads {
     Text,
     /// Both as their texts.
     AsText,
-    /// A number bound as its own kind, and all else as texts.
+    /// Each bound by its own kind: beside a number, a number as a number and all
+    /// else as a text with that number written out.
     ByKind,
 }
 
@@ -640,7 +641,7 @@ proof fn lemma_by_kind(q: Asked, name: Text, own: (Sign, Text), n: Value, v: Val
             own.0,
             Sides::Texts,
             v,
-            Value::Str(own.1),
+            n,
         ) && !so(opposite_of(own.0), Sides::AsTheyAre, v, n))),
 {
     hide(meaning::operand);
@@ -943,7 +944,7 @@ impl Lower<'_, '_> {
         let number = self.placed(bare, bound.at);
         let element = self.element(at);
         let as_number = self.stands(element, true, bound.sign, number, Sides::AsTheyAre, at);
-        let bare = text_term(&bound.text);
+        let bare = number_term(n);
         proof_decl! { let ghost written = bare; }
         let text = self.placed(bare, bound.at);
         let second = self.element(at);
@@ -970,9 +971,9 @@ impl Lower<'_, '_> {
             assert forall|q: Asked, w: World, s: Scope| #[trigger] self.fits(q, w, s) && s.elements.contains_key("e"@) implies
                 true_when(w, r, s, within(q, name@, own, Reading::ByKind, s.elements["e"@])) by {
                 let v = s.elements["e"@];
-                let (m, t) = (n.means(), Value::Str(bound.text@));
+                let m = n.means();
                 let x = so(own.0, Sides::AsTheyAre, v, m);
-                let y = so(own.0, Sides::Texts, v, t);
+                let y = so(own.0, Sides::Texts, v, m);
                 let z = so(opposite_of(own.0), Sides::AsTheyAre, v, m);
                 assert(worth(w, element, s, v));
                 assert(worth(w, second, s, v));
@@ -981,8 +982,8 @@ impl Lower<'_, '_> {
                 assert(worth(w, number, s, m));
                 assert(worth(w, last, s, m));
                 assert(worth(w, again, s, m));
-                assert(worth(w, written, s, t));
-                assert(worth(w, text, s, t));
+                assert(worth(w, written, s, m));
+                assert(worth(w, text, s, m));
                 assert(true_when(w, as_number, s, x));
                 assert(true_when(w, as_text, s, y));
                 assert(true_when(w, other_side, s, z));

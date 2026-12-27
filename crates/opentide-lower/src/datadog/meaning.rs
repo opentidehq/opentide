@@ -1324,8 +1324,11 @@ pub ghost enum Reading {
     Text,
     /// Both as their texts.
     AsText,
-    /// Each bound by its own kind: a number compares with a number bound as a
-    /// number, and with a time in a rule not at all. All else compares as texts.
+    /// Each bound by its own kind. A number compares with a number bound as a
+    /// number, and every other value as a text with the bound's number written
+    /// out: `>1.10` compares with `1.1`. A time is no number in a rule: a number
+    /// does not compare with it, and all else does as a text. In a search it is
+    /// one, in the unit of the measure. A text compares as a text.
     ByKind,
 }
 
@@ -1370,13 +1373,17 @@ pub open spec fn within(q: Asked, name: Text, bound: (Sign, Text), how: Reading,
             Reading::ByKind => if v is Int || v is Real {
                 stands(sign, v, n)
             } else {
-                stands_as_text(sign, v, text)
+                match as_text(n) {
+                    Some(written) => stands_as_text(sign, v, written),
+                    None => false,
+                }
             },
         },
         // "A search reads the unit" in that of the field's measure, which "nothing
         // in a query says", or the field has none. On a facet of texts it
-        // compares what is written. "A rule does not": there the bound is a text,
-        // and no number was found by one, neither above it nor below.
+        // compares what is written. "A rule does not": there the bound is a text.
+        // No number was found above one, nor within two. That none is found below
+        // one follows from the range: as texts, 2 is within `1s` and `5s`.
         Operand::Duration(n, unit) => match q.surface {
             Surface::Rule => match how {
                 Reading::Number | Reading::AsItIs => stands_as_number(sign, v, Value::Str(text)),

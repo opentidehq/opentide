@@ -66,7 +66,7 @@ source = 'https://docs.datadoghq.com/logs/explorer/search_syntax/'
 
 [[open]]
 name = 'facet_type'
-reason = 'In a detection rule a number compares as a number. Any other value may be read as a number, match nothing, or compare as a text, `true` as well, as in the open source of Datadog for Observability Pipelines (vectordotdev/vrl, src/stdlib/match_datadog_query.rs). So may a value that is no number beside a time such as `1s`, which a rule does not convert: only that it finds no number was measured. A log search compares numbers on a numerical facet, so there a number or a time may also compare as a text, which is assumed of a facet of texts, or the field have no facet and nothing be found. The facet decides, which the query does not say.'
+reason = 'In a detection rule a number compares as a number. Any other value may be read as a number, match nothing, or compare as a text, `true` as well, as in the open source of Datadog for Observability Pipelines (vectordotdev/vrl, src/stdlib/match_datadog_query.rs). So may a value that is no number beside a time such as `1s`, which a rule does not convert: only that a time finds no number was measured, above it and between two. A log search compares numbers on a numerical facet, so there a number or a time may also compare as a text, which is assumed of a facet of texts, or the field have no facet and nothing be found. On every other facet a search reads a time as a number of the measure, `facet_unit`. The facet decides, which the query does not say.'
 
 [[open]]
 name = 'facet_unit'
@@ -74,7 +74,7 @@ reason = 'A number written with a time unit is converted to the unit of the meas
 
 [[open]]
 name = 'range_of_text'
-reason = 'A comparison or a range with a bound that is not a number: nothing says how it compares. A value that is a text may compare as a text with the text of the bound, or the bound may be read as a number, which mostly it cannot be. The text of every value, that of a number too, may compare with both ends, as on a facet of texts. Or each bound may compare by its own kind, a number bound with a number as numbers and everything else as texts, as in the open source of Datadog for Observability Pipelines (vectordotdev/vrl, src/datadog/filter/filter.rs and src/stdlib/match_datadog_query.rs). A facet belongs to one field, so each field may answer in its own way. In a rule a test of Datadog speaks against the last two: `@elapsed:>100ms` did not find 250, which it would if the texts were compared.'
+reason = 'A comparison or a range with a bound that is not a number: nothing says how it compares. A value that is a text may compare as a text with the text of the bound, or the bound may be read as a number, which mostly it cannot be. The text of every value, that of a number too, may compare with both ends, as on a facet of texts. Or each bound may compare by its own kind, a number bound with a number as numbers and everything else as texts, as in the open source of Datadog for Observability Pipelines (vectordotdev/vrl, src/datadog/filter/filter.rs and src/stdlib/match_datadog_query.rs). A facet belongs to one field, so each field may answer in its own way. In a rule a test of Datadog speaks against the last two: `@duration:[1s TO 5s]` did not find 2, which it would if the texts were compared.'
 
 [[open]]
 name = 'message_search'

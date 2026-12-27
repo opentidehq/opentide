@@ -1639,13 +1639,127 @@
   }
  },
  {
+  "name": "a_text_beside_a_number_with_a_zero_at_its_end",
+  "query": "@v:>1.10",
+  "covers": [
+   "operator::>"
+  ],
+  "says": "hand",
+  "source": "vectordotdev/vrl, src/stdlib/match_datadog_query.rs, compare: a value that is no number is compared with the bound's number written out again, 1.1",
+  "events": [
+   {
+    "fields": {
+     "@v": "1.1.5"
+    }
+   },
+   {
+    "fields": {
+     "@v": "1.1"
+    }
+   },
+   {
+    "fields": {
+     "@v": 1.5
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a",
+   "c"
+  ],
+  "environment": {
+   "open": {
+    "datadog:facet_type:@v": 2
+   }
+  }
+ },
+ {
+  "name": "a_text_beside_a_number_with_a_zero_before_it",
+  "query": "@a:<0400",
+  "covers": [
+   "operator::<"
+  ],
+  "says": "hand",
+  "source": "vectordotdev/vrl, src/stdlib/match_datadog_query.rs, compare: a value that is no number is compared with the bound's number written out again, 400",
+  "events": [
+   {
+    "fields": {
+     "@a": "3x"
+    }
+   },
+   {
+    "fields": {
+     "@a": "4x"
+    }
+   },
+   {
+    "fields": {
+     "@a": 300
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a",
+   "c"
+  ],
+  "environment": {
+   "open": {
+    "datadog:facet_type:@a": 2
+   }
+  }
+ },
+ {
+  "name": "a_text_beside_a_number_with_an_exponent",
+  "query": "@a:>1E3",
+  "covers": [
+   "operator::>"
+  ],
+  "says": "hand",
+  "source": "vectordotdev/vrl, src/stdlib/match_datadog_query.rs, compare: a value that is no number is compared with the bound's number written out again, 1000",
+  "events": [
+   {
+    "fields": {
+     "@a": "10x"
+    }
+   },
+   {
+    "fields": {
+     "@a": "0x"
+    }
+   },
+   {
+    "fields": {
+     "@a": 1001
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a",
+   "c"
+  ],
+  "environment": {
+   "open": {
+    "datadog:facet_type:@a": 2
+   }
+  }
+ },
+ {
   "name": "a_text_with_a_time_unit_in_a_rule",
   "query": "@duration:>1s",
   "covers": [
    "value::duration"
   ],
   "says": "hand",
-  "source": "vectordotdev/vrl, src/stdlib/match_datadog_query.rs, compare: a bound that is no number is a text. That no number is found was measured: crates/testdata/oracles/datadog/expected.tsv, duration_unit_s",
+  "source": "vectordotdev/vrl, src/stdlib/match_datadog_query.rs, compare: a bound that is no number is a text, as the ends of a range are read (src/datadog/grammar.pest, RANGE_VALUE; its comparison would read 1 and a word s). That no number is found was measured: crates/testdata/oracles/datadog/expected.tsv, duration_unit_s and range_duration_units",
   "events": [
    {
     "fields": {
@@ -1794,7 +1908,7 @@
    "syntax::range"
   ],
   "says": "hand",
-  "source": "vectordotdev/vrl, src/stdlib/match_datadog_query.rs, compare: each bound is compared by its own kind. That no number is found by a time was measured: crates/testdata/oracles/datadog/expected.tsv, range_duration_units",
+  "source": "vectordotdev/vrl, src/stdlib/match_datadog_query.rs, compare: each end of a range is compared by its own kind, and `5s` is a text (src/datadog/grammar.pest, RANGE_VALUE). That no number is found by a time was measured: crates/testdata/oracles/datadog/expected.tsv, range_duration_units",
   "events": [
    {
     "fields": {
@@ -2000,6 +2114,115 @@
    "open": {
     "datadog:range_of_text:@a": 3
    }
+  }
+ },
+ {
+  "name": "a_time_below_finds_no_number_in_a_rule",
+  "query": "@a:<1s",
+  "covers": [
+   "value::duration",
+   "operator::<"
+  ],
+  "says": "hand",
+  "source": "crates/testdata/oracles/datadog/expected.tsv, range_duration_units: a time finds no number, neither as a number nor as a text",
+  "events": [
+   {
+    "fields": {
+     "@a": 0
+    }
+   },
+   {
+    "fields": {
+     "@a": -1
+    }
+   },
+   {
+    "fields": {
+     "@a": 2
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": []
+ },
+ {
+  "name": "a_time_and_a_text_in_one_range_of_a_search",
+  "query": "@a:[1s TO zzz]",
+  "covers": [
+   "value::duration",
+   "syntax::range"
+  ],
+  "says": "hand",
+  "source": "data/catalogs/datadog/mir/profile.toml, range_of_text and facet_unit: a time is a number of the measure's unit, and a text compares with a text; no value is both",
+  "events": [
+   {
+    "fields": {
+     "@a": "2s"
+    }
+   },
+   {
+    "fields": {
+     "@a": "5"
+    }
+   },
+   {
+    "fields": {
+     "@a": 2
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "b"
+  ],
+  "environment": {
+   "open": {
+    "datadog:range_of_text:@a": 0,
+    "datadog:facet_unit:@a": 3
+   }
+  },
+  "with": {
+   "surface": "search"
+  }
+ },
+ {
+  "name": "a_time_beside_the_kind_of_a_value_in_a_search",
+  "query": "@a:>5s",
+  "covers": [
+   "value::duration"
+  ],
+  "says": "hand",
+  "source": "data/catalogs/datadog/mir/profile.toml, facet_unit: a search reads a time as a number of the measure's unit",
+  "events": [
+   {
+    "fields": {
+     "@a": 10
+    }
+   },
+   {
+    "fields": {
+     "@a": 3
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a"
+  ],
+  "environment": {
+   "open": {
+    "datadog:facet_type:@a": 2,
+    "datadog:facet_unit:@a": 3
+   }
+  },
+  "with": {
+   "surface": "search"
   }
  },
  {
