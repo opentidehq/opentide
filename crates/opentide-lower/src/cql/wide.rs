@@ -5,7 +5,7 @@
 //! stage gives columns of its own, as an aggregate does, only those the stages
 //! between them read can matter. A first reading of the query collects them.
 //!
-//! Verus: out of scope (rule 4): it is driven from `rowan` trees
+//! Verus: pending #5245
 
 use std::collections::{BTreeMap, BTreeSet};
 
