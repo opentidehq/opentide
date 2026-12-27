@@ -8,7 +8,7 @@ use opentide_mir::{Tokenizer, all_words as cut_words};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::breaks::uax29;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::text::{Piece, pieces};
+use opentide_semantics::text::{Piece, cut as cut_at, pieces};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::Text;
 use vstd::prelude::*;
@@ -189,13 +189,75 @@ pub fn twice(of: &[Letter], c: char) -> bool {
     false
 }
 
-/// Whether it has `&&` and also `**` or `?`.
+/// Whether it has `&&` together with something that no page combines with it.
+/// `negated` says whether a negation stands before the term.
 #[verus_spec(r =>
     ensures
-        r == meaning::crossed(of@),
+        r == meaning::crossed(of@, negated),
 )]
-pub fn crossed(of: &[Letter]) -> bool {
-    twice(of, '&') && (twice(of, '*') || has(of, '?'))
+pub fn crossed(of: &[Letter], negated: bool) -> bool {
+    twice(of, '&')
+        && (twice(of, '*')
+            || has(of, '?')
+            || negated
+            || denied(of)
+            || touched(of)
+            || (has(of, '*') && !each_one_word(&sides(of))))
+}
+
+/// Whether a `&&` stands behind a `!`.
+#[verus_spec(r =>
+    ensures
+        r == meaning::denied(of@),
+)]
+fn denied(of: &[Letter]) -> bool {
+    let mut bang = false;
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= of.len(),
+            bang == exists|k: int| 0 <= k < i && #[trigger] of@[k] == Letter::Plain('!'),
+            forall|k: int, j: int| 0 <= k < j < i ==> !(#[trigger] of@[k] == Letter::Plain('!') && #[trigger] meaning::joins(of@, j)),
+        decreases of.len() - i
+    ))]
+    while i < of.len() {
+        if bang && joins(of, i) {
+            return true;
+        }
+        if is(of[i], '!') {
+            proof! { assert(of@[i as int] == Letter::Plain('!')); }
+            bang = true;
+        }
+        i += 1;
+    }
+    false
+}
+
+/// Whether a `&&` has a sign behind it, or an escaped space on either side.
+#[verus_spec(r =>
+    ensures
+        r == meaning::touched(of@),
+)]
+fn touched(of: &[Letter]) -> bool {
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= of.len(),
+            forall|k: int| 0 <= k < i ==> !(#[trigger] meaning::touched_at(of@, k)),
+        decreases of.len() - i
+    ))]
+    while i < of.len() {
+        let before = i > 0 && matches!(of[i - 1], Letter::Escaped(' '));
+        let behind = i + 1 < of.len()
+            && matches!(of[i + 1], Letter::Escaped(' ') | Letter::Plain('-' | '+'));
+        if joins(of, i) && (before || behind) {
+            proof! { assert(meaning::touched_at(of@, i as int)); }
+            return true;
+        }
+        proof! { assert(!meaning::touched_at(of@, i as int)); }
+        i += 1;
+    }
+    false
 }
 
 /// Whether it has a wildcard.
@@ -601,6 +663,15 @@ pub fn expression(of: &[Letter], any: &str, one: &str) -> String {
         r == uax29(text@).len(),
 )]
 pub fn count_words(text: &str) -> usize {
+    cut_words(Tokenizer::Uax29, &characters(text)).len()
+}
+
+/// The characters of a text.
+#[verus_spec(r =>
+    ensures
+        r@ == text@,
+)]
+fn characters(text: &str) -> Vec<char> {
     let mut chars: Vec<char> = Vec::new();
     #[cfg_attr(verus_keep_ghost, verus_spec(iter =>
         invariant
@@ -611,32 +682,78 @@ pub fn count_words(text: &str) -> usize {
         chars.push(c);
     }
     proof! { assert(text@.take(text@.len() as int) =~= text@); }
-    cut_words(Tokenizer::Uax29, &chars).len()
+    chars
 }
 
-/// A term as a text to cut into words, with one character for each wildcard.
+/// The words of a text, as that tokenizer cuts it.
 #[verus_spec(r =>
     ensures
-        r@ == meaning::stand_in(of@, wildcard),
+        r.len() == uax29(text@).len(),
+        forall|i: int| 0 <= i < r.len() ==> (#[trigger] r[i])@ == cut_at(text@, uax29(text@))[i],
 )]
-fn stand_in(of: &[Letter], wildcard: char) -> Vec<char> {
+pub fn own_words(text: &str) -> Vec<String> {
+    let chars = characters(text);
+    let at = cut_words(Tokenizer::Uax29, &chars);
+    let mut out: Vec<String> = Vec::new();
+    let mut i = 0;
+    proof! {
+        assert forall|k: int| 0 <= k < at@.len() implies uax29(text@)[k] == ((#[trigger] at@[k]).0 as nat, at@[k].1 as nat) by {}
+    }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= at.len(),
+            out.len() == i,
+            chars@ == text@,
+            at.len() == uax29(text@).len(),
+            forall|k: int| 0 <= k < at@.len() ==> uax29(text@)[k] == ((#[trigger] at@[k]).0 as nat, at@[k].1 as nat),
+            forall|k: int| 0 <= k < at@.len() ==> (#[trigger] at@[k]).0 <= at@[k].1 <= chars@.len(),
+            forall|k: int| 0 <= k < i ==> (#[trigger] out[k])@ == text@.subrange(at@[k].0 as int, at@[k].1 as int),
+        decreases at.len() - i
+    ))]
+    while i < at.len() {
+        let (from, to) = at[i];
+        let mut one = String::new();
+        let mut k = from;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                from <= k <= to <= chars.len(),
+                one@ =~= chars@.subrange(from as int, k as int),
+            decreases to - k
+        ))]
+        while k < to {
+            one.push(chars[k]);
+            k += 1;
+        }
+        out.push(one);
+        i += 1;
+    }
+    out
+}
+
+/// A term as a text to cut into words, with one of two characters for each
+/// wildcard.
+#[verus_spec(r =>
+    ensures
+        r@ == meaning::stand_in(of@, first, second),
+)]
+fn stand_in(of: &[Letter], first: char, second: char) -> Vec<char> {
     let mut out: Vec<char> = Vec::new();
     let mut i = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             i <= of.len(),
-            out@ =~= meaning::stand_in(of@.take(i as int), wildcard),
+            out@ =~= meaning::stand_in(of@, first, second).take(i as int),
         decreases of.len() - i
     ))]
     while i < of.len() {
         out.push(if is(of[i], '*') || is(of[i], '?') {
-            wildcard
+            if i % 4 < 2 { first } else { second }
         } else {
             shown(of[i]).unwrap_or('"')
         });
         i += 1;
     }
-    proof! { assert(of@.take(of@.len() as int) =~= of@); }
+    proof! { assert(out@ =~= meaning::stand_in(of@, first, second)); }
     out
 }
 
@@ -699,15 +816,15 @@ proof fn lemma_word_more(cut: Seq<(usize, usize)>, n: int)
 }
 
 } // verus!
-/// The same where a wildcard is one character.
+/// The same where a wildcard is one of two characters.
 #[verus_spec(r =>
     ensures
         r@.len() == of@.len(),
-        forall|i: int| 0 <= i < of@.len() ==> (#[trigger] r@[i]).inside == meaning::has_place(uax29(meaning::stand_in(of@, wildcard)), i),
-        forall|i: int| 0 <= i < of@.len() ==> (#[trigger] r@[i]).follows == meaning::goes_on(uax29(meaning::stand_in(of@, wildcard)), i),
+        forall|i: int| 0 <= i < of@.len() ==> (#[trigger] r@[i]).inside == meaning::has_place(uax29(meaning::stand_in(of@, first, second)), i),
+        forall|i: int| 0 <= i < of@.len() ==> (#[trigger] r@[i]).follows == meaning::goes_on(uax29(meaning::stand_in(of@, first, second)), i),
 )]
-fn stands_with(of: &[Letter], wildcard: char) -> Vec<Stands> {
-    let cut = cut_words(Tokenizer::Uax29, &stand_in(of, wildcard));
+fn stands_with(of: &[Letter], first: char, second: char) -> Vec<Stands> {
+    let cut = cut_words(Tokenizer::Uax29, &stand_in(of, first, second));
     let mut out: Vec<Stands> = Vec::new();
     let mut i = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
@@ -726,7 +843,7 @@ fn stands_with(of: &[Letter], wildcard: char) -> Vec<Stands> {
     }
     let mut n = 0;
     proof! {
-        assert(words_to(cut@, cut@.len() as int) =~= uax29(meaning::stand_in(of@, wildcard)));
+        assert(words_to(cut@, cut@.len() as int) =~= uax29(meaning::stand_in(of@, first, second)));
         assert(words_to(cut@, 0) =~= Seq::empty());
     }
     #[cfg_attr(verus_keep_ghost, verus_spec(
@@ -772,17 +889,21 @@ fn stands_with(of: &[Letter], wildcard: char) -> Vec<Stands> {
         forall|i: int| 0 < i < of@.len() ==> (#[trigger] r@[i]).follows == meaning::follows(of@, i),
 )]
 fn stands(of: &[Letter]) -> Vec<Stands> {
-    let (letter, digit) = (stands_with(of, 'a'), stands_with(of, '1'));
+    let letter = stands_with(of, 'a', 'a');
+    let digit = stands_with(of, '1', '1');
+    let mixed = stands_with(of, 'a', '1');
     let mut out: Vec<Stands> = Vec::new();
     let mut i = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
-            i <= of.len() == letter.len() == digit.len(),
+            i <= of.len() == letter.len() == digit.len() == mixed.len(),
             out@.len() == i,
-            forall|k: int| 0 <= k < of@.len() ==> (#[trigger] letter@[k]).inside == meaning::has_place(uax29(meaning::stand_in(of@, 'a')), k),
-            forall|k: int| 0 <= k < of@.len() ==> (#[trigger] letter@[k]).follows == meaning::goes_on(uax29(meaning::stand_in(of@, 'a')), k),
-            forall|k: int| 0 <= k < of@.len() ==> (#[trigger] digit@[k]).inside == meaning::has_place(uax29(meaning::stand_in(of@, '1')), k),
-            forall|k: int| 0 <= k < of@.len() ==> (#[trigger] digit@[k]).follows == meaning::goes_on(uax29(meaning::stand_in(of@, '1')), k),
+            forall|k: int| 0 <= k < of@.len() ==> (#[trigger] letter@[k]).inside == meaning::has_place(uax29(meaning::stand_in(of@, 'a', 'a')), k),
+            forall|k: int| 0 <= k < of@.len() ==> (#[trigger] letter@[k]).follows == meaning::goes_on(uax29(meaning::stand_in(of@, 'a', 'a')), k),
+            forall|k: int| 0 <= k < of@.len() ==> (#[trigger] digit@[k]).inside == meaning::has_place(uax29(meaning::stand_in(of@, '1', '1')), k),
+            forall|k: int| 0 <= k < of@.len() ==> (#[trigger] mixed@[k]).inside == meaning::has_place(uax29(meaning::stand_in(of@, 'a', '1')), k),
+            forall|k: int| 0 <= k < of@.len() ==> (#[trigger] digit@[k]).follows == meaning::goes_on(uax29(meaning::stand_in(of@, '1', '1')), k),
+            forall|k: int| 0 <= k < of@.len() ==> (#[trigger] mixed@[k]).follows == meaning::goes_on(uax29(meaning::stand_in(of@, 'a', '1')), k),
             forall|k: int| 0 <= k < i ==> (#[trigger] out@[k]).inside == meaning::inside(of@, k),
             forall|k: int| 0 < k < i ==> (#[trigger] out@[k]).follows == meaning::follows(of@, k),
         decreases of.len() - i
@@ -791,8 +912,8 @@ fn stands(of: &[Letter]) -> Vec<Stands> {
         // `*` stays in the word that it touches.
         let star = i > 0 && (is(of[i - 1], '*') || is(of[i], '*'));
         out.push(Stands {
-            inside: letter[i].inside && digit[i].inside,
-            follows: (letter[i].follows && digit[i].follows) || star,
+            inside: letter[i].inside && digit[i].inside && mixed[i].inside,
+            follows: (letter[i].follows && digit[i].follows && mixed[i].follows) || star,
         });
         i += 1;
     }
@@ -862,14 +983,14 @@ fn words(of: &[Letter]) -> Vec<Vec<Letter>> {
         r == meaning::wordless(of@),
 )]
 fn wordless(of: &[Letter]) -> bool {
-    if !cut_words(Tokenizer::Uax29, &stand_in(of, ' ')).is_empty() {
+    if !cut_words(Tokenizer::Uax29, &stand_in(of, ' ', ' ')).is_empty() {
         return false;
     }
     let mut i = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             i <= of.len(),
-            uax29(meaning::stand_in(of@, ' ')).len() == 0,
+            uax29(meaning::stand_in(of@, ' ', ' ')).len() == 0,
             forall|k: int| 0 <= k < i ==> (#[trigger] of@[k]) == Letter::Plain('*') || of@[k] == Letter::Plain('?'),
         decreases of.len() - i
     ))]
@@ -972,6 +1093,92 @@ pub fn segments(of: &[Letter]) -> Vec<Vec<Letter>> {
         i += 1;
     }
     out
+}
+
+/// Whether a character of a term is one of a `&&`.
+#[verus_spec(r =>
+    requires
+        i < of.len(),
+    ensures
+        r == meaning::joins(of@, i as int),
+)]
+fn joins(of: &[Letter], i: usize) -> bool {
+    is(of[i], '&') && ((i > 0 && is(of[i - 1], '&')) || (i + 1 < of.len() && is(of[i + 1], '&')))
+}
+
+/// What `&&` stands between in a term.
+#[verus_spec(r =>
+    ensures
+        terms(r@) == meaning::sides(of@, of@.len()),
+)]
+fn sides(of: &[Letter]) -> Vec<Vec<Letter>> {
+    let mut out: Vec<Vec<Letter>> = Vec::new();
+    let mut before = false;
+    let mut i = 0;
+    proof! { assert(terms(out@) =~= Seq::empty()); }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= of.len(),
+            before == (i > 0 && !meaning::joins(of@, i - 1)),
+            terms(out@) == meaning::sides(of@, i as nat),
+        decreases of.len() - i
+    ))]
+    while i < of.len() {
+        let here = !joins(of, i);
+        if here {
+            put(&mut out, of[i], before);
+        }
+        before = here;
+        i += 1;
+    }
+    out
+}
+
+/// The same where a term has `&&` and something for it to stand beside.
+#[verus_spec(r =>
+    ensures
+        r is Some == meaning::has_and(of@),
+        r matches Some(sides) ==> terms(sides@) == meaning::sides(of@, of@.len()),
+)]
+pub fn around_and(of: &[Letter]) -> Option<Vec<Vec<Letter>>> {
+    if !twice(of, '&') {
+        return None;
+    }
+    let sides = sides(of);
+    proof! { assert(terms(sides@).len() == sides@.len()); }
+    if sides.is_empty() { None } else { Some(sides) }
+}
+
+/// Whether a side is all between quotes.
+#[verus_spec(r =>
+    ensures
+        r == meaning::quoted(of@),
+)]
+pub fn quoted(of: &[Letter]) -> bool {
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= of.len(),
+            forall|k: int| 0 <= k < i ==> (#[trigger] of@[k]) is Quoted,
+        decreases of.len() - i
+    ))]
+    while i < of.len() {
+        if !matches!(of[i], Letter::Quoted(_)) {
+            proof! { assert(!(of@[i as int] is Quoted)); }
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+/// Whether the words of a term stand in a row for certain.
+#[verus_spec(r =>
+    ensures
+        r == meaning::settled(of@, phrase),
+)]
+pub fn settled(of: &[Letter], phrase: bool) -> bool {
+    phrase || in_row(of) || count_words(&text(of)) < 2
 }
 
 /// Whether a term is words that escaped spaces, or spaces in quotes that group,

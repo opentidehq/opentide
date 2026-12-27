@@ -11,11 +11,30 @@
 //! a few rare characters, and some rows of signs and numerals.
 use vstd::prelude::*;
 
-/// What belongs to the character before it (WB4): marks, and what is not seen,
-/// but for the zero width space, which ends a word.
+/// One character that belongs to the one before it (WB4): a mark, or one that is
+/// not seen, but for the zero width space, which ends a word.
+macro_rules! mark {
+    () => {
+        r"(?:[\p{M}\x{FF9E}\x{FF9F}]|[^\P{Cf}\x{200B}])"
+    };
+}
+
+/// All of them behind a character.
 macro_rules! marks {
     () => {
-        r"(?:[\p{M}\x{FF9E}\x{FF9F}]|[^\P{Cf}\x{200B}])*"
+        concat!(mark!(), "*")
+    };
+}
+
+/// A sign that counts as a letter (`ALetter`, `Hebrew_Letter`), as the members of
+/// a class.
+macro_rules! letter_sign {
+    () => {
+        concat!(
+            r"\x{B8}\x{2C2}-\x{2C5}\x{2D2}-\x{2D7}\x{2DE}\x{2DF}\x{2E5}-\x{2EB}\x{2ED}\x{2EF}-\x{2FF}",
+            r"\x{55A}-\x{55C}\x{55E}\x{58A}\x{5F3}\x{70F}\x{24B6}-\x{24E9}\x{A708}-\x{A716}\x{A720}\x{A721}",
+            r"\x{A789}\x{A78A}\x{AB5B}\x{1F130}-\x{1F149}\x{1F150}-\x{1F169}\x{1F170}-\x{1F189}"
+        )
     };
 }
 
@@ -40,9 +59,9 @@ macro_rules! letter {
             "(?:",
             plain_letter!(),
             r"|[^\P{Nl}\x{3007}-\x{303A}\x{16FF4}-\x{16FF6}]",
-            r"|[\x{B8}\x{2C2}-\x{2C5}\x{2D2}-\x{2D7}\x{2DE}\x{2DF}\x{2E5}-\x{2EB}\x{2ED}\x{2EF}-\x{2FF}",
-            r"\x{55A}-\x{55C}\x{55E}\x{58A}\x{5F3}\x{70F}\x{24B6}-\x{24E9}\x{A708}-\x{A716}\x{A720}\x{A721}",
-            r"\x{A789}\x{A78A}\x{AB5B}\x{1F130}-\x{1F149}\x{1F150}-\x{1F169}\x{1F170}-\x{1F189}])"
+            "|[",
+            letter_sign!(),
+            "])"
         )
     };
 }
@@ -105,20 +124,45 @@ macro_rules! between_digits {
     };
 }
 
+/// The signs of Katakana, which join no letter, as the members of a class.
+macro_rules! katakana_sign {
+    () => {
+        r"\x{309B}\x{309C}\x{30A0}\x{32D0}-\x{32FE}\x{3300}-\x{3357}"
+    };
+}
+
 /// A line, a numeral or a sign, which can begin a word and is none alone.
 macro_rules! sign {
     () => {
         concat!(
-            r"\p{Pc}\p{Nl}\x{202F}\x{24B6}-\x{24E9}\x{309B}\x{309C}\x{30A0}\x{32D0}-\x{32FE}",
-            r"\x{3300}-\x{3357}\x{1F130}-\x{1F189}"
+            r"\p{Pc}\p{Nl}\x{202F}\x{24B6}-\x{24E9}",
+            katakana_sign!(),
+            r"\x{1F130}-\x{1F189}"
         )
     };
 }
 
-/// Not where signs stand without a letter or a digit that they join. Behind a
-/// sign there is nothing to look for: a word that begins here would have begun
-/// there. Where the two do not join (`㌔Ⅷa`) that is not so, and is cut otherwise.
-/// So a long row of `_` is read once, and not from each of them.
+/// A sign or what belongs to it: what a row of signs is made of.
+macro_rules! in_row {
+    () => {
+        concat!(
+            "(?:[",
+            sign!(),
+            r"\p{M}\x{FF9E}\x{FF9F}]|[^\P{Cf}\x{200B}])"
+        )
+    };
+}
+
+/// Not where signs stand without a letter or a digit that they join.
+///
+/// Behind a sign there is nothing to look for: a word that begins here would have
+/// begun there. So a long row of `_` is read once, and not from each of them.
+/// Where the two do not join (`㌔Ⅷa`) that is not so, and is cut otherwise. Where
+/// signs have marks between them the row is read from each, but 64 characters far:
+/// a longer one counts as a word, as if a letter ended it.
+///
+/// A sign that counts as a letter and cannot stand in a row (`֊`) ends one as a
+/// letter does, but not behind a sign of Katakana, which it does not join.
 macro_rules! no_sign_alone {
     () => {
         concat!(
@@ -128,17 +172,27 @@ macro_rules! no_sign_alone {
             sign!(),
             "][",
             sign!(),
-            "])|[",
+            "])|(?>[",
             sign!(),
-            r"\p{M}\p{Cf}]*",
-            "(?![",
-            sign!(),
-            r"\p{M}\p{Cf}]|",
+            "]*",
+            in_row!(),
+            "{0,64})(?!",
+            in_row!(),
+            "|",
             digit!(),
             "|",
             katakana!(),
             "|",
             plain_letter!(),
+            "|[",
+            letter_sign!(),
+            "](?<![",
+            katakana_sign!(),
+            "].)(?<![",
+            katakana_sign!(),
+            "]",
+            mark!(),
+            ".)",
             ")))"
         )
     };
@@ -237,6 +291,16 @@ mod tests {
             ("登录_失败 _カ", "登|录|失|败|_カ"),
             ("a.\u{301}b 1.\u{301}1", "a.\u{301}b|1.\u{301}1"),
             ("צה\"ל מח' 5", "צה\"ל|מח'|5"),
+            ("日\u{301}_a", "日\u{301}|_a"),
+            ("_\u{301}_a _\u{AD}_\u{AD}1", "_\u{301}_a|_\u{AD}_\u{AD}1"),
+            ("_\u{200B}_a", "_a"),
+            ("_֊a _׳a _՛a", "_֊a|_׳a|_՛a"),
+            ("_¸a _˗x _꞉a", "_¸a|_˗x|_꞉a"),
+            ("_֊1 _\u{301}֊a Ⅷ֊a", "_֊1|_\u{301}֊a|Ⅷ֊a"),
+            (
+                "_\u{301}\u{301}\u{301}\u{301}_a",
+                "_\u{301}\u{301}\u{301}\u{301}_a",
+            ),
         ] {
             let text: Vec<char> = text.chars().collect();
             let of = |places: Places| {
@@ -347,21 +411,31 @@ mod tests {
             "日",
             "ab ",
             "192.168.1.1 ",
+            "_\u{AD}",
+            "_\u{301}\u{301}\u{301}",
+            "㌔\u{301}",
+            "_\u{200B}",
         ] {
             let text: Vec<char> = part.chars().cycle().take(20_000).collect();
-            assert_eq!(by_pattern(&text).len(), by_rules(&text).len(), "{part}");
+            assert_eq!(spoken(&text, by_pattern(&text)), by_rules(&text), "{part}");
         }
+        // Such a row behind a sign that no row can hold.
+        let row = "_\u{AD}".chars().cycle().take(20_000);
+        let text: Vec<char> = "-".chars().chain(row).collect();
+        assert_eq!(spoken(&text, by_pattern(&text)), by_rules(&text));
     }
 
     /// What is cut otherwise: an emoji joined to a letter, a numeral or a sign
-    /// that a separator joins to a letter, and a mark between a line and Katakana
-    /// or between a Hebrew letter and its quote.
+    /// that a separator joins to a letter or that stands behind a sign it does
+    /// not join, and a mark between a line and Katakana or between a Hebrew
+    /// letter and its quote.
     #[test]
     fn what_the_pattern_leaves_out() {
         for (text, rules, pattern) in [
             ("日\u{200D}❤", 1, 1),
             ("Ⅷ.a", 1, 1),
             ("㌔Ⅷa", 1, 2),
+            ("㌔\u{301}Ⅷa", 1, 2),
             ("a_\u{AD}カ", 1, 2),
             ("ב\u{5B8}\"ב", 1, 2),
         ] {

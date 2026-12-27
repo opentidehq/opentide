@@ -33,6 +33,8 @@ use super::rows::within;
 #[cfg(verus_keep_ghost)]
 use super::*;
 
+pub mod one;
+
 verus! {
 
 // ---- Keys
