@@ -329,7 +329,7 @@ fn year_of(s: &[char]) -> Option<u32> {
         r == month_days(year as int, month as int),
         r <= 31,
 )]
-fn days_of(year: u32, month: u32) -> u32 {
+pub fn days_of(year: u32, month: u32) -> u32 {
     let leap = match (year % 400, year % 100, year % 4) {
         (0, _, _) => true,
         (_, 0, _) => false,
@@ -371,7 +371,7 @@ proof fn lemma_cycle(y: int)
         r == day_number(year as int, month as int, day as int),
         -1_000_000 < r < 4_000_000,
 )]
-fn day_of(year: u32, month: u32, day: u32) -> i64 {
+pub fn day_of(year: u32, month: u32, day: u32) -> i64 {
     // 400 years more, so that no part is below 0: they are 146097 days.
     let y = i64::from(if month <= 2 { year + 399 } else { year + 400 });
     let since_march = i64::from((month + 9) % 12);

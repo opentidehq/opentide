@@ -769,6 +769,7 @@ impl Kql<'_> {
         self.enter(name, at);
         let made = self.body_of(name, &function.body);
         self.s.leave();
+        self.takes_value(&made);
         made
     }
 

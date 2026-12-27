@@ -298,7 +298,7 @@ What the probes settle:
   it negates (`! @pa:y` and `@a:(! x)` are 400s), works in a value group (`@a:(!x)`), and cannot
   start a value (`@a:!x` is a 400). Inside a term it is NOT of what follows: `@a:foo!bar` is
   `@a:foo` without `bar`.
-- `&&` and `||` touching terms are taken: `a&&b` is AND between free-text words, `@pa:y&&x`
+- `&&` and `||` touching terms are taken: `a&&b` finds both free-text words in any order, `@pa:y&&x`
   matches the value `y&&x`, `a||b` does not match `a`. Only a field clause glued after them
   (`@pa:y&&@pb:y`) is a 400, for the colon it leaves in a value.
 - Both APIs refuse a second unescaped `:` in a value, and `key:value` in a value group
