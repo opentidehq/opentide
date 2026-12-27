@@ -11164,5 +11164,40 @@
    }
   ],
   "quiet": true
+ },
+ {
+  "name": "an aggregate of a variable and a field reads only the event of the field",
+  "query": "rule r {\n  events:\n    $a.metadata.event_type = \"A\"\n    $b.metadata.event_type = \"B\"\n    $c.metadata.event_type = \"C\"\n    $x = $a.principal.hostname\n    $x = $b.principal.hostname\n    $b.src.hostname = $c.src.hostname\n  match:\n    $x by 5m\n  outcome:\n    $n = count(strings.concat($x, $b.target.hostname))\n  condition:\n    #a >= 0 and #b >= 0 and $c\n}",
+  "covers": [
+   "operator::event exists",
+   "operator::placeholder"
+  ],
+  "says": "hand",
+  "source": "By hand: the event of the field has the variable, so the value is there although there is no `$a`.",
+  "events": [
+   {
+    "fields": {
+     "metadata.event_type": "B",
+     "principal.hostname": "K",
+     "target.hostname": "t",
+     "src.hostname": "s"
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "C",
+     "src.hostname": "s"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "x": "K",
+    "n": 1,
+    "window_start": "2026-01-01T00:00:00Z",
+    "window_end": "2026-01-01T00:05:00Z"
+   }
+  ],
+  "quiet": true
  }
 ]
