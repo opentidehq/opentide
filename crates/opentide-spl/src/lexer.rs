@@ -1490,7 +1490,21 @@ impl Frame {
 
     /// Follows the `reset_after=` of a stats command past a token.
     // unproved(pending #5394)
+    #[inline]
     fn follow_reset(&mut self, kind: K, text: &str, start: usize) {
+        // Outside an option of these, only a name as long as theirs changes anything.
+        if self.reset != Reset::None
+            || (kind == K::IDENT
+                && (text.len() == "reset_before".len() || text.len() == "reset_after".len()))
+        {
+            self.step_reset(kind, text, start);
+        }
+    }
+
+    /// [`Self::follow_reset`], for a token that can move it.
+    // unproved(pending #5394)
+    #[cold]
+    fn step_reset(&mut self, kind: K, text: &str, start: usize) {
         let glued = self.prev.is_some_and(|(_, end)| end == start);
         self.reset = match (self.reset, kind) {
             (Reset::Named, K::EQ) => Reset::Due,
@@ -1730,10 +1744,11 @@ fn command_position(modes: &mut Modes<'_>) -> bool {
 // unproved(pending #5394)
 #[verus_verify(external_body)]
 fn context(modes: &mut Modes<'_>, pos: usize) -> (bool, Ctx) {
-    let quoted = modes.source.as_bytes().get(pos) == Some(&b'"');
+    let source = modes.source;
     let f = modes.frame();
     f.condition = match f.reset {
-        Reset::Due => !quoted,
+        // A value that starts with a quote is read as one string.
+        Reset::Due => source.as_bytes().get(pos) != Some(&b'"'),
         Reset::Value => f.prev.is_some_and(|(_, end)| end == pos),
         Reset::None | Reset::Named => false,
     };
