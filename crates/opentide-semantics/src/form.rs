@@ -352,7 +352,8 @@ pub open spec fn number_or_duration(j: Json) -> Option<Value> {
     }
 }
 
-/// "A length is never negative": a duration with no sign before it.
+/// A duration that is not negative. No sign stands before it, so `-0s` is none,
+/// as in the specification's schema.
 #[verifier::opaque]
 pub open spec fn a_length(j: Json) -> Option<int> {
     match j {
@@ -361,7 +362,7 @@ pub open spec fn a_length(j: Json) -> Option<int> {
     }
 }
 
-/// "The key takes a number or a duration", and neither is negative.
+/// A number or a duration, and neither is negative.
 #[verifier::opaque]
 pub open spec fn number_or_length(j: Json) -> Option<Value> {
     match a_length(j) {
