@@ -116,7 +116,10 @@ every key.
   A difference inside the noise floor (20 ms, 2 MiB) never fails.
 - **A second machine** decides when all that fails are times over those results: one machine can be
   slower than another of its model. The first passes and names the commands (`--over`). The second
-  checks in full, and fails each named command that three results on its CPU do not hold (`--decide`).
+  measures them at this commit and at the commit of the oldest of those results, and fails each that
+  is more than 10% slower than there (`--beside`). It measures both commits because results of
+  another day or CPU model cannot tell a slow machine from a slower commit. A peak RSS never goes to
+  a second machine.
 - **`--growth`** fails a command that takes much more than 10 times as long on 5,000 rules as on 500:
   the limit is 12 times for `validate` and `lint`, 40 for `generate docs`, whose pages grow faster
   than the workspace, and 15 for the rest (`slack` in `src/bench/growth.rs`). It compares two runs of

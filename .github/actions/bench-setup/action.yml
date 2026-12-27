@@ -1,7 +1,7 @@
-name: Run the benchmarks
+name: Set up the benchmarks
 description: >-
-  Build xtask and the console script and measure the heavy workspace into bench.json, on the
-  caller's checkout and with its env (bench.yml, both jobs that measure).
+  The toolchain, the compiler cache and uv that both measuring jobs of bench.yml need, on the
+  caller's checkout and with its env.
 
 runs:
   using: composite
@@ -40,18 +40,3 @@ runs:
       with:
         version: "0.11.32"
         enable-cache: false
-
-    - name: Build xtask
-      shell: bash
-      run: cargo build --locked --package xtask
-
-    # The rust engine measures startup (`opentide --version`) and `explain` through
-    # the console script, opentide._cli:main (UC-3.8b, #960): `uv sync` installs it
-    # in .venv, with the engine built in the develop profile (release without LTO).
-    - name: Install the console script
-      shell: bash
-      run: uv sync --locked --no-dev
-
-    - name: Run the benchmarks
-      shell: bash
-      run: cargo xtask bench --engine "$ENGINE" --scale 1 --json --out bench.json > /dev/null

@@ -6,6 +6,7 @@
 //!                   [--opentide PATH] [--lsp PATH] [--launcher PATH]
 //! cargo xtask bench --check BUDGETS BENCH.json [--previous LAST.json] [--summary FILE]
 //! cargo xtask bench --growth SMALL.json LARGE.json
+//! cargo xtask bench --beside BUDGETS BASE.json BENCH.json
 //! ```
 //!
 //! The run builds the heavy workspace (seed 20261107), runs every command of
@@ -22,6 +23,7 @@
 //! pure and tested without a process; [`measure`], [`lsp`], [`oracle`] and
 //! [`workspace`] spawn processes and touch files.
 
+pub mod beside;
 pub mod check;
 pub mod growth;
 pub mod lsp;
@@ -62,6 +64,11 @@ const INTERNAL_GENERATE: &str = "--internal-generate";
 /// at --scale 10: a command of LARGE.json that takes much more time than the
 /// workspaces' ratio (12 to 15 times the time for 10 times the objects, and 40
 /// for `generate docs`) fails. It needs no budget, and prints a Markdown table.
+///
+/// --beside compares two commits measured on one machine: a command of
+/// BENCH.json whose median is more than the budgets' tolerance (10%) and noise
+/// floor over BASE.json's fails. Times alone; both reports hold the same
+/// commands. It prints a Markdown table.
 #[derive(clap::Args, Debug)]
 #[command(
     after_help = "Exit status: 0 done or passed, 1 a budget or regression check \
@@ -82,6 +89,19 @@ pub struct BenchArgs {
         ]
     )]
     growth: Option<Vec<PathBuf>>,
+    /// Compare this commit's times with a base commit's, both measured on one
+    /// machine, by the tolerance of BUDGETS, instead of running the benchmarks
+    #[arg(
+        long,
+        num_args = 3,
+        value_names = ["BUDGETS", "BASE.json", "BENCH.json"],
+        conflicts_with_all = [
+            "check", "growth", "previous", "summary", "require_reference", "over", "engine",
+            "scale", "json", "out", "runs", "warmup", "only", "workspace", "opentide", "lsp",
+            "launcher",
+        ]
+    )]
+    beside: Option<Vec<PathBuf>>,
     /// With --check: also hold the report to the base branch's last results
     /// (one report, or a JSON array of them)
     #[arg(long, value_name = "LAST.json", requires = "check")]
@@ -96,16 +116,6 @@ pub struct BenchArgs {
     /// results, pass and write the commands' ids to FILE: a second machine decides
     #[arg(long, value_name = "FILE", requires = "check")]
     over: Option<PathBuf>,
-    /// With --check: this is the second machine for these commands: fail each one
-    /// that three last results on its CPU do not hold
-    #[arg(
-        long,
-        value_name = "ID",
-        value_delimiter = ',',
-        requires = "check",
-        conflicts_with = "over"
-    )]
-    decide: Vec<String>,
     /// The implementation to run: this workspace's, built --release: the
     /// opentide binary for every command, the language server, and `load`,
     /// with startup and explain through the console script, opentide._cli:main
@@ -187,13 +197,17 @@ impl BenchArgs {
                 summary: self.summary,
                 require_reference: self.require_reference,
                 over: self.over,
-                decide: self.decide,
             });
         }
         if let Some(files) = self.growth
             && let [small, large] = files.as_slice()
         {
             return Mode::Growth(small.clone(), large.clone());
+        }
+        if let Some(files) = self.beside
+            && let [budgets, base, head] = files.as_slice()
+        {
+            return Mode::Beside(budgets.clone(), base.clone(), head.clone());
         }
         Mode::Run(Options {
             engine: match self.engine {
@@ -559,8 +573,6 @@ pub struct CheckOptions {
     pub require_reference: bool,
     /// Where the ids of the commands left to a second machine go.
     pub over: Option<PathBuf>,
-    /// The commands a first machine left to this one.
-    pub decide: Vec<String>,
 }
 
 /// What the arguments ask for.
@@ -572,6 +584,9 @@ pub enum Mode {
     Check(CheckOptions),
     /// Compare a report of a small workspace with one of a large workspace.
     Growth(PathBuf, PathBuf),
+    /// Compare a base commit's report with this commit's, by the budgets'
+    /// policy: budgets, base, this commit.
+    Beside(PathBuf, PathBuf, PathBuf),
 }
 
 /// A path argument made absolute against the working directory: the
@@ -625,6 +640,14 @@ pub fn main(args: BenchArgs) -> ExitCode {
                 ExitCode::from(2)
             }
         },
+        Mode::Beside(budgets, base, head) => match run_beside(&budgets, &base, &head) {
+            Ok(true) => ExitCode::SUCCESS,
+            Ok(false) => ExitCode::FAILURE,
+            Err(err) => {
+                eprintln!("xtask bench --beside: {err:#}");
+                ExitCode::from(2)
+            }
+        },
         Mode::Run(options) => match run(&options) {
             Ok(()) => ExitCode::SUCCESS,
             Err(err) => {
@@ -642,7 +665,6 @@ fn run_check(options: &CheckOptions) -> Result<bool> {
         options.previous.as_deref(),
         options.require_reference,
     )?;
-    outcome.decide(&options.decide);
     let mut left = Vec::new();
     if let Some(path) = &options.over {
         left = outcome.leave_to_a_second_machine();
@@ -680,14 +702,31 @@ fn run_check(options: &CheckOptions) -> Result<bool> {
     Ok(outcome.passed())
 }
 
+fn read_report(path: &Path) -> Result<report::Report> {
+    std::fs::read_to_string(path)
+        .context("read it")
+        .and_then(|text| check::parse_report(&text))
+        .with_context(|| path.display().to_string())
+}
+
+fn run_beside(budgets: &Path, base: &Path, head: &Path) -> Result<bool> {
+    let text =
+        std::fs::read_to_string(budgets).with_context(|| format!("read {}", budgets.display()))?;
+    let policy = check::Budgets::parse(&text)?.policy;
+    let base = read_report(base)?;
+    let rows = beside::beside(&base, &read_report(head)?, &policy)?;
+    print!("{}", beside::table(&base, &rows));
+    for row in rows.iter().filter(|row| row.slower) {
+        eprintln!(
+            "error: {} took {:.3} s, {:.3} s at the base commit on the same machine",
+            row.id, row.head_s, row.base_s
+        );
+    }
+    Ok(rows.iter().all(|row| !row.slower))
+}
+
 fn run_growth(small: &Path, large: &Path) -> Result<bool> {
-    let read = |path: &Path| {
-        std::fs::read_to_string(path)
-            .context("read it")
-            .and_then(|text| check::parse_report(&text))
-            .with_context(|| path.display().to_string())
-    };
-    let growths = growth::growth(&read(small)?, &read(large)?)?;
+    let growths = growth::growth(&read_report(small)?, &read_report(large)?)?;
     print!("{}", growth::table(&growths));
     let failed: Vec<&growth::Growth> = growths.iter().filter(|growth| !growth.passed()).collect();
     for growth in &failed {
@@ -1724,6 +1763,11 @@ mod tests {
             "--growth a",
             "--growth a b --check a b",
             "--growth a b --scale 10",
+            "--beside a b",
+            "--beside a b c --check a b",
+            "--beside a b c --growth a b",
+            "--beside a b c --previous x",
+            "--beside a b c --scale 10",
             "--previous x",
             "--frobnicate",
         ] {

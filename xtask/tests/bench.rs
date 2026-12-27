@@ -425,10 +425,10 @@ fn a_regression_names_the_base_branch() {
     );
 }
 
-/// `--over` and `--decide`, as bench.yml's two jobs pass a slow time from one
-/// machine to another: the exit code, the file, and the refusal of both at once.
+/// `--over` and `--beside`, as bench.yml's two jobs pass a slow time from one
+/// machine to another: the exit codes and the file of the first.
 #[test]
-fn a_time_over_the_last_results_is_decided_by_a_second_machine() {
+fn a_time_over_the_last_results_is_compared_on_a_second_machine() {
     let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/cmd/bench.in");
     let dir = scratch("second-machine");
     let run: serde_json::Value =
@@ -445,46 +445,64 @@ fn a_time_over_the_last_results_is_decided_by_a_second_machine() {
     .unwrap();
     std::fs::write(&same, serde_json::json!([run, run, run]).to_string()).unwrap();
     let over = dir.join("over.txt");
-    let check = |previous: &Path, more: &[&str]| {
+    let bench = |args: &[&str]| {
         let output = Command::new(env!("CARGO_BIN_EXE_xtask"))
             .current_dir(&fixtures)
-            .args([
-                "bench",
-                "--check",
-                "budgets.toml",
-                "pass.json",
-                "--previous",
-            ])
-            .arg(previous)
-            .args(more)
+            .arg("bench")
+            .args(args)
             .output()
             .expect("run xtask");
-        let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
-        (output.status.code(), stderr)
+        let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
+        (
+            output.status.code(),
+            text(&output.stdout),
+            text(&output.stderr),
+        )
+    };
+    let check = |previous: &Path, more: &[&str]| {
+        let previous = previous.to_str().unwrap();
+        let args = [
+            "--check",
+            "budgets.toml",
+            "pass.json",
+            "--previous",
+            previous,
+        ];
+        bench(&[&args, more].concat())
     };
     let first = ["--over", over.to_str().unwrap()];
 
     assert_eq!(check(&fast, &[]).0, Some(1));
-    let (code, stderr) = check(&fast, &first);
+    let (code, _, stderr) = check(&fast, &first);
     assert_eq!(code, Some(0), "{stderr}");
     assert!(
         stderr.contains("a second machine decides: validate_clean"),
         "{stderr}"
     );
     assert_eq!(std::fs::read_to_string(&over).unwrap(), "validate_clean");
-
-    // Slower there too, as fast as the last results there, and no results there.
-    let second = ["--decide", "validate_clean"];
-    assert_eq!(check(&fast, &second).0, Some(1));
-    assert_eq!(check(&same, &second).0, Some(0));
-    let alone = fixtures.join("development.json");
-    let (code, stderr) = check(&alone, &second);
-    assert_eq!(code, Some(1), "{stderr}");
-    assert!(stderr.contains("fewer than 3 on its CPU"), "{stderr}");
-
     // Nothing over: the file says so.
     assert_eq!(check(&same, &first).0, Some(0));
     assert_eq!(std::fs::read_to_string(&over).unwrap(), "");
-    assert_eq!(check(&same, &[first, second].concat()).0, Some(2));
+
+    // The base commit was as slow there, was faster there, or has no such command.
+    let base = |name: &str, report: &serde_json::Value| {
+        let path = dir.join(name);
+        std::fs::write(&path, report.to_string()).unwrap();
+        path.to_str().unwrap().to_owned()
+    };
+    let beside = |base: &str| bench(&["--beside", "budgets.toml", base, "pass.json"]);
+    assert_eq!(beside(&base("as-slow.json", &run)).0, Some(0));
+    let (code, stdout, stderr) = beside(&base("faster.json", &faster));
+    assert_eq!(code, Some(1), "{stderr}");
+    assert!(
+        stdout.contains("| validate_clean | 2.500 s | 3.100 s |"),
+        "{stdout}"
+    );
+    assert!(stderr.contains("error: validate_clean took"), "{stderr}");
+    let mut fewer = run.clone();
+    fewer["results"].as_array_mut().unwrap().pop();
+    let (code, _, stderr) = beside(&base("fewer.json", &fewer));
+    assert_eq!(code, Some(2), "{stderr}");
+    assert!(stderr.contains("same commands"), "{stderr}");
     std::fs::remove_dir_all(dir).unwrap();
 }

@@ -32,9 +32,9 @@
 //! A whole machine can be slower than others of its CPU model by more than
 //! `policy.regression`, and more samples on it say the same. So a time over the
 //! last results, when nothing else fails, can be left to a second machine
-//! (`--over`, [`Outcome::leave_to_a_second_machine`]), which decides
-//! (`--decide`, [`Outcome::decide`]): bench.yml's two jobs. A peak RSS does not
-//! depend on the machine's speed, and is never left to another.
+//! (`--over`, [`Outcome::leave_to_a_second_machine`]), which measures this
+//! commit beside an older one ([`super::beside`]): bench.yml's two jobs. A peak
+//! RSS does not depend on the machine's speed, and is never left to another.
 //!
 //! A relative regression must also exceed the noise floor (`noise_floor_s`,
 //! `noise_floor_rss_mib`): a 20 ms difference on a 0.2 s command is the
@@ -752,30 +752,6 @@ impl Outcome {
             })
             .collect()
     }
-
-    /// Fails each command of `ids`, which a first machine left to this one,
-    /// that this one's results do not hold to the last [`REFERENCE_RESULTS`]
-    /// of its CPU model: such a run says nothing of the first one's time.
-    pub fn decide(&mut self, ids: &[String]) {
-        for id in ids {
-            let row = self.rows.iter_mut().find(|row| row.id == *id);
-            if row
-                .as_ref()
-                .is_some_and(|row| row.delta_previous.is_some() && !row.previous_advisory)
-            {
-                continue;
-            }
-            let why = format!(
-                "slower than the last results on a first machine, and this one has fewer than \
-                 {REFERENCE_RESULTS} on its CPU to decide by: run the benchmarks again"
-            );
-            self.failures.push(format!("{id}: {why}"));
-            if let Some(row) = row {
-                row.reasons.push(why);
-                row.verdict = Verdict::Fail;
-            }
-        }
-    }
 }
 
 /// Whether `value` exceeds `reference` by more than the fraction `regression`
@@ -789,7 +765,7 @@ fn fraction(value: f64, reference: f64) -> Option<f64> {
 }
 
 /// Why `previous` cannot be compared with `report`, if it cannot.
-fn incomparable(report: &Report, previous: &Report) -> Option<String> {
+pub(super) fn incomparable(report: &Report, previous: &Report) -> Option<String> {
     if previous.engine != report.engine {
         return Some(format!("engine {} != {}", previous.engine, report.engine));
     }
@@ -3377,40 +3353,18 @@ target_s = 0.03
         let mut outcome = check_with(&budgets(), &run, &three_faster(), true);
         assert!(outcome.leave_to_a_second_machine().is_empty());
         assert!(outcome.passed());
+        // Over the target, and slower than one earlier result only: that result is
+        // advice, so no second machine hears of the run.
+        let run = rust_at(0.80, 80.0, AFTER);
+        let mut outcome = check_with(&budgets(), &run, &three_faster()[..1], true);
+        assert_eq!(outcome.failures.len(), 1, "{:?}", outcome.failures);
+        assert!(outcome.leave_to_a_second_machine().is_empty());
+        assert!(!outcome.passed());
         // Slower than the last result alone, which is advice.
         let run = rust_at(0.60, 80.0, AFTER);
         let mut outcome = check_with(&budgets(), &run, &three_faster()[..1], true);
         assert!(outcome.leave_to_a_second_machine().is_empty());
         assert_eq!(outcome.rows[0].verdict, Verdict::Pass);
-    }
-
-    /// The second machine's check is a check like the first's. One without three
-    /// results on its CPU, or without the command, cannot clear it.
-    #[test]
-    fn a_second_machine_decides_only_by_three_results_of_its_own() {
-        let ids = ["validate_clean".to_owned()];
-        let decided = |seconds: f64, previous: &[Report]| {
-            let run = rust_at(seconds, 80.0, AFTER);
-            let mut outcome = check_with(&budgets(), &run, previous, true);
-            outcome.decide(&ids);
-            outcome
-        };
-        let previous = three_faster();
-        assert!(decided(0.49, &previous).passed());
-        let slow = decided(0.60, &previous);
-        assert_eq!(slow.failures.len(), 1, "{:?}", slow.failures);
-        assert!(slow.failures[0].contains("+25.0%"), "{:?}", slow.failures);
-        for fewer in [&previous[..2], &[]] {
-            let outcome = decided(0.49, fewer);
-            assert_eq!(outcome.failures.len(), 1, "{:?}", outcome.failures);
-            assert!(outcome.failures[0].contains("fewer than 3 on its CPU"));
-            assert_eq!(outcome.rows[0].verdict, Verdict::Fail);
-        }
-        let run = rust_at(0.49, 80.0, AFTER);
-        let mut outcome = check_with(&budgets(), &run, &previous, true);
-        outcome.decide(&["gone".to_owned()]);
-        assert_eq!(outcome.failures.len(), 1, "{:?}", outcome.failures);
-        assert!(outcome.failures[0].starts_with("gone: "));
     }
 
     /// `--require-reference` cannot be turned off by a thin history: where a

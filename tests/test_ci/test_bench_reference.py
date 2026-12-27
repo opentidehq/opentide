@@ -170,10 +170,10 @@ def test_a_failed_job_another_cpu_a_lost_artifact_this_run_or_a_pr_is_never_the_
         "2": ci_nightly("2026-11-11T00:00:00Z", conclusion="failure"),
         "3": ci_nightly("2026-11-12T00:00:00Z", cpu="Intel Xeon Platinum 8573C"),
         "4": bench_alone("2026-11-13T00:00:00Z", cpu=None),
-        # Its job passed and left a time to a second machine, which failed it.
+        # Its job passed and left a time to a second machine.
         "6": bench_alone("2026-11-14T00:00:00Z"),
     }
-    runs["6"]["artifacts"] = ["bench-rust-over", "bench-rust-again"]
+    runs["6"]["artifacts"] = ["bench-rust-no-reference", "bench-rust-again"]
     found, fake = find(tmp_path, runs)
     assert found == ["1"]
     assert fake.downloads == ["6", "4", "3", "1"]
@@ -271,9 +271,9 @@ def test_the_workflows_agree_with_the_names_it_looks_for() -> None:
     assert "schedule" in on and "schedule" in bench_reference.EVENTS
 
 
-def test_only_a_second_machine_turns_an_undecided_result_into_a_reference() -> None:
-    """Each of these, broken, leaves the workflow green: a time over the last results would
-    pass unchecked, or an undecided or failed result would become a reference."""
+def test_no_undecided_slow_time_passes_and_becomes_a_reference() -> None:
+    """Each of these, broken, leaves the workflow green: a slow time would pass with no
+    second machine, or a result nothing decided would become a reference."""
     import yaml
 
     path = Path(__file__).resolve().parents[2] / ".github" / "workflows" / "bench.yml"
@@ -281,26 +281,27 @@ def test_only_a_second_machine_turns_an_undecided_result_into_a_reference() -> N
     first, second = jobs["bench"], jobs["bench-again"]
     assert bench_reference.is_bench_job(first["name"], "rust")
     assert not bench_reference.is_bench_job(second["name"], "rust")
-    assert first["outputs"]["over"] == "${{ steps.check.outputs.over }}"
+    assert first["outputs"] == {
+        "over": "${{ steps.check.outputs.over }}",
+        "base": "${{ steps.check.outputs.base }}",
+    }
     assert second["needs"] == "bench"
     assert second["if"] == "needs.bench.outputs.over != ''"
+    for job in (first, second):
+        assert not any("continue-on-error" in part for part in [job, *job["steps"]])
 
-    def step(job: dict[str, Any], part: str) -> dict[str, Any]:
-        return next(s for s in job["steps"] if part in f"{s.get('name')} {s.get('uses')}")
+    runs = ["\n".join(str(s.get("run", "")) for s in job["steps"]) for job in (first, second)]
+    assert "--over over.txt" in runs[0]
+    assert "--beside " in runs[1] and "--previous" not in runs[1]
 
-    checks = [step(job, "Check against the budgets") for job in (first, second)]
-    for check in checks:
-        assert "--require-reference" in check["run"]
-        assert "--previous" in check["run"]
-    assert checks[0]["id"] == "check"
-    assert "--over over.txt" in checks[0]["run"] and "--decide" not in checks[0]["run"]
-    assert 'echo "over=$(cat over.txt)" >> "$GITHUB_OUTPUT"' in checks[0]["run"]
-    assert '--decide "$OVER"' in checks[1]["run"] and "--over " not in checks[1]["run"]
-    assert checks[1]["env"]["OVER"] == "${{ needs.bench.outputs.over }}"
-
-    uploads = [step(job, "actions/upload-artifact@") for job in (first, second)]
-    assert [upload["with"]["name"] for upload in uploads] == [
-        "${{ steps.check.outputs.over != '' && 'bench-rust-over' || 'bench-rust' }}",
-        "${{ job.status == 'success' && 'bench-rust' || 'bench-rust-again' }}",
+    names = [
+        step["with"]["name"]
+        for job in (first, second)
+        for step in job["steps"]
+        if "upload-artifact@" in str(step.get("uses"))
     ]
-    assert all(upload["if"] == "${{ !cancelled() }}" for upload in uploads)
+    assert names == [
+        "${{ job.status == 'success' && steps.check.outputs.over == ''"
+        " && 'bench-rust' || 'bench-rust-no-reference' }}",
+        "bench-rust-again",
+    ]

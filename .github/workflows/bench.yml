@@ -3,8 +3,9 @@
 # tests/bench/budgets.toml and to the last result of the comparison base.
 #
 # One machine can be slower than another of the same CPU model. When all that fails is a
-# time over the last results, the first job passes and names the commands (`over`), and a
-# second job measures on a second machine and decides.
+# time over the last results, the first job passes and names the commands (`over`) and the
+# commit of the oldest of those results (`base`). A second job measures those commands at
+# both commits on a second machine, and fails each that is slower than at `base`.
 #
 # When: in the nightly (nightly.yml's `benchmarks` job calls this workflow; the schedule
 # runs on the default branch, and Run workflow on nightly.yml runs it on another) and on
@@ -18,9 +19,9 @@
 # succeeded on the same CPU model (scripts/ci/bench_reference.py). A job that failed its
 # check is never the reference, so a regression stays red until it is fixed or the
 # budgets are re-recorded on purpose.
-# Each run keeps its results for 90 days as the bench-rust artifact, and what is never a
-# reference under another name: bench-rust-over is left to the second machine, and
-# bench-rust-again failed there.
+# Each run keeps its results for 90 days. Its bench-rust artifact is the first job's when
+# that job passed and left nothing to the second. Any other result of the first job is
+# bench-rust-no-reference, and the second job's two are bench-rust-again.
 #
 # Safety: no `pull_request_target`; a run has a read-only token and no secrets.
 # The benchmarks reach no tenant: `deploy` runs with --dry-run, and every measured
@@ -55,6 +56,7 @@ jobs:
     timeout-minutes: 90
     outputs:
       over: ${{ steps.check.outputs.over }}
+      base: ${{ steps.check.outputs.base }}
     permissions:
       contents: read
       actions: read # gh run list and gh run download: the base branch's last result
@@ -72,7 +74,19 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: ./.github/actions/bench-rust
+      - uses: ./.github/actions/bench-setup
+
+      - name: Build xtask
+        run: cargo build --locked --package xtask
+
+      # The rust engine measures startup (`opentide --version`) and `explain` through
+      # the console script, opentide._cli:main (UC-3.8b, #960): `uv sync` installs it
+      # in .venv, with the engine built in the develop profile (release without LTO).
+      - name: Install the console script
+        run: uv sync --locked --no-dev
+
+      - name: Run the benchmarks
+        run: cargo xtask bench --engine "$ENGINE" --scale 1 --json --out bench.json > /dev/null
 
       # `deploy --dry-run` and `generate docs` on the heavy workspace (which declares
       # tenants for five platforms) under strace, with the release binary the
@@ -130,9 +144,12 @@ jobs:
             --require-reference \
             --over over.txt \
             --summary "$GITHUB_STEP_SUMMARY"
-          # Not empty: only times over the last results failed; `bench-again` decides.
+          # Not empty: only times over the last results failed, so `bench-again`
+          # decides, beside the commit of the oldest of those results (the array
+          # is newest first).
           if [ -s over.txt ]; then
             echo "over=$(cat over.txt)" >> "$GITHUB_OUTPUT"
+            echo "base=$(jq -r '.[-1].git_sha' previous/bench.json)" >> "$GITHUB_OUTPUT"
           fi
 
       # The budgets above are for 500 rules, where a scan of every object for
@@ -151,14 +168,16 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}
         with:
-          # bench_reference.py downloads `bench-rust`: never an undecided result.
-          name: ${{ steps.check.outputs.over != '' && 'bench-rust-over' || 'bench-rust' }}
+          # bench_reference.py downloads `bench-rust`: only a result that passed for good.
+          # A failed job's keeps another name, as a re-run of the job may pass.
+          name: ${{ job.status == 'success' && steps.check.outputs.over == '' && 'bench-rust' || 'bench-rust-no-reference' }}
           path: bench.json
           if-no-files-found: ignore
           retention-days: 90
 
-  # The same measurement on a second machine, checked in full: its result stands. It
-  # also fails a command of `over` that this CPU model has too few results to decide.
+  # The first job's second opinion, on another machine: the slow commands at this
+  # commit beside the same ones at `base`, compared with each other alone. No result
+  # of this job is ever a reference.
   bench-again:
     name: Benchmarks (rust, second machine)
     needs: bench
@@ -167,10 +186,9 @@ jobs:
       group: bench-${{ github.run_id }}-rust-again
       cancel-in-progress: false
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 90
     permissions:
       contents: read
-      actions: read # gh run list and gh run download: the base branch's last result
     env:
       RUSTFLAGS: "-Dwarnings"
       CARGO_PROFILE_DEV_DEBUG: line-tables-only
@@ -185,32 +203,43 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: ./.github/actions/bench-rust
+      - uses: ./.github/actions/bench-setup
 
-      - name: Find the base branch's last result
+      # Each tree builds with its own toolchain, lock file, target directory and .venv.
+      # One unkept run of each builds what `bench` builds by itself, so that both
+      # trees are built before either is measured, and measured close in time.
+      - name: Measure both commits
         env:
-          GH_TOKEN: ${{ github.token }}
-        run: python3 scripts/ci/bench_reference.py bench.json previous
-
-      - name: Check against the budgets
-        env:
+          BASE: ${{ needs.bench.outputs.base }}
           OVER: ${{ needs.bench.outputs.over }}
         run: |
-          previous=()
-          if [ -f previous/bench.json ]; then
-            previous=(--previous previous/bench.json)
-          fi
-          cargo xtask bench --check tests/bench/budgets.toml bench.json "${previous[@]}" \
-            --require-reference \
-            --decide "$OVER" \
-            --summary "$GITHUB_STEP_SUMMARY"
+          [[ "$BASE" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::no base commit: '$BASE'"; exit 1; }
+          git fetch --no-tags --depth 1 origin "$BASE"
+          git worktree add --detach ../base "$BASE"
+          measure=(cargo xtask bench --engine "$ENGINE" --scale 1 --only "$OVER")
+          for tree in ../base .; do
+            (
+              cd "$tree"
+              rustup toolchain install --profile minimal --no-self-update
+              cargo build --locked --package xtask
+              uv sync --locked --no-dev
+              "${measure[@]}" --runs 1 --warmup 0 > /dev/null
+            )
+          done
+          (cd ../base && "${measure[@]}" --out "$GITHUB_WORKSPACE/base.json" > /dev/null)
+          "${measure[@]}" --out head.json > /dev/null
+
+      - name: Compare the two commits
+        shell: bash
+        run: cargo xtask bench --beside tests/bench/budgets.toml base.json head.json | tee -a "$GITHUB_STEP_SUMMARY"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}
         with:
-          # `bench-rust` is the reference of later runs: only a result that passed.
-          name: ${{ job.status == 'success' && 'bench-rust' || 'bench-rust-again' }}
-          path: bench.json
+          name: bench-rust-again
+          path: |
+            base.json
+            head.json
           if-no-files-found: ignore
           retention-days: 90
 
