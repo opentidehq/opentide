@@ -228,6 +228,15 @@ fn may_be_ored(node: &Expr, negated: bool) -> bool {
         .any(|part| may_be_ored(part, negated))
 }
 
+/// An expression without a `+` before it, which Elasticsearch drops.
+// unproved(pending #5241)
+fn without_plus(node: &Expr) -> &Expr {
+    match &node.says {
+        Says::Signed { minus: false, of } => without_plus(of),
+        _ => node,
+    }
+}
+
 /// Adds what a script computes and compares with a number, or looks for in a list.
 // unproved(pending #5241)
 fn gather_looked_for<'e>(node: &'e Expr, all: &mut Vec<&'e Expr>) {
@@ -235,14 +244,14 @@ fn gather_looked_for<'e>(node: &'e Expr, all: &mut Vec<&'e Expr>) {
     let computed = |e: &Expr| reads_a_field(e) && !is_field(e);
     match &node.says {
         Says::Compare(left, _, right) if computed(left) && number(right) => {
-            all.push(left);
+            all.push(without_plus(left));
         }
         Says::Compare(left, _, right) if computed(right) && number(left) => {
-            all.push(right);
+            all.push(without_plus(right));
         }
         Says::Among {
             of, how: How::In, ..
-        } if computed(of) => all.push(of),
+        } if computed(of) => all.push(without_plus(of)),
         _ => {
             for part in node.parts() {
                 gather_looked_for(part, all);
@@ -853,6 +862,13 @@ impl<'q> Lower<'q> {
         let nulls = nulls_in(left);
         if !matches!(nulls, Nulls::None) {
             return self.around_null(&nulls, left, right, sign);
+        }
+        // Another `==` may make a list of it.
+        if matches!(sign, Sign::Eq | Sign::Ne)
+            && (self.merged.twice.iter()).any(|one| one.same(without_plus(left)))
+            && self.is_another_in_a_list(left, right)
+        {
+            return self.not_followed(left, right, sign);
         }
         self.compared(left, right, sign, literal)
     }

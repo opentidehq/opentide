@@ -17,7 +17,8 @@ use std::cmp::Ordering;
 use super::script::{Number, signed, whole};
 use super::{
     Cond, Left, Lower, Nulls, calculation, constant, fields_in, has_null, is_arithmetic, is_field,
-    is_minus_zero, is_one_text, literal_of, mirrored, nulls_in, reads_a_field, real, written,
+    is_minus_zero, is_one_text, literal_of, mirrored, nulls_in, numbers_in_order, reads_a_field,
+    real, written,
 };
 
 /// What Elasticsearch compares instead, where it takes a factor over.
@@ -132,14 +133,6 @@ fn rounded(x: f64) -> Option<i64> {
     // `x + 0.5` may be rounded itself.
     let up = if x - below < 0.5 { 0.0 } else { 1.0 };
     (-bound < x && x < bound).then_some((below + up) as i64)
-}
-
-/// Whether a list with a literal finds another number than `==` does.
-// unproved(pending #5241)
-fn is_rounded(kind: Kind, literal: &Literal) -> bool {
-    let to = converted(kind, literal.clone());
-    kind == Kind::Unknown && (is_fraction(literal) || is_minus_zero(literal))
-        || super::numbers_in_order(literal, &to).is_some_and(Ordering::is_ne)
 }
 
 /// An expression without the signs before it.
@@ -277,13 +270,6 @@ impl Lower<'_> {
         if is_minus_zero(&literal) && is_field(left) && kind == Kind::Unknown {
             return self.not_followed(left, right, sign);
         }
-        // Another `==` may make a list of it.
-        if matches!(sign, Sign::Eq | Sign::Ne)
-            && is_rounded(kind, &literal)
-            && self.merged.twice.iter().any(|one| one.same(left))
-        {
-            return self.not_followed(left, right, sign);
-        }
         let literal = if is_field(left) {
             as_indexed(kind, literal)
         } else {
@@ -335,6 +321,30 @@ impl Lower<'_> {
         };
         let of = self.answered(holds, true);
         self.of_constants(of, &[left, right], false)
+    }
+
+    /// Whether a list with a literal finds another number of what a script computes than
+    /// `==` does, which rounds none and takes a sign and a factor over: `-x == 0.0` is
+    /// `x == -0.0`.
+    // unproved(pending #5241)
+    pub(super) fn is_another_in_a_list(&self, left: &Expr, value: &Expr) -> bool {
+        let Some(literal) = literal_of(value) else {
+            return false;
+        };
+        let turned = matches!(left.says, Says::Signed { minus: true, .. });
+        // A whole 0 has no sign, beside whole numbers.
+        let whole = matches!(literal, Literal::Int(_)) && self.kind(left) == Kind::Whole;
+        if turned && literal.is_zero() && !whole {
+            return true;
+        }
+        let over = self.taken_over(left, Sign::Eq, value, Some(&literal));
+        if over.is_some() {
+            return true;
+        }
+        let kind = self.kind(left);
+        let to = converted(kind, literal.clone());
+        kind == Kind::Unknown && (is_fraction(&literal) || is_minus_zero(&literal))
+            || numbers_in_order(&literal, &to).is_some_and(Ordering::is_ne)
     }
 
     /// Whether a value that is never minus zero is that.
@@ -773,7 +783,8 @@ impl Lower<'_> {
                 let one = each
                     .next()
                     .is_some_and(|first| each.all(|other| first == other));
-                if script && one && self.merged.ored && all.iter().any(|l| is_rounded(kind, l)) {
+                let other = |value: &Expr| self.is_another_in_a_list(left, value);
+                if script && one && self.merged.ored && values.iter().any(other) {
                     return self.boxed_lookup(how, values);
                 }
                 let all = all.into_iter().filter(|l| *l != Literal::Null);
