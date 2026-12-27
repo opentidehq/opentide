@@ -155,9 +155,9 @@ fn are_among(names: &[&str], others: &[&str]) -> bool {
         proof_decl! { let ghost before = held@; }
         let one = others[i].to_owned();
         proof_decl! { let ghost added = one; }
-        let new = held.insert(one);
+        held.insert(one);
         proof! {
-            if !new {
+            if held@ != before.insert(added) {
                 let k = choose|k: String| #[trigger] before.contains(k) && added.eq_spec(&k);
                 assert(before.contains(k) && k@ == added@);
                 assert(is_held(before, added@));
