@@ -50,10 +50,59 @@ pub enum Literal {
     Text(String),
     /// A whole number.
     Int(i64),
-    /// Any other number, and its text.
+    /// Any other number, and the text Java gives it.
     Real(f64, String),
     /// `true` or `false`.
     Bool(bool),
+}
+
+impl Literal {
+    /// Whether both are numbers, or both of another kind: Java puts no others in an order.
+    // unproved(pending #5241)
+    pub const fn is_like(&self, other: &Self) -> bool {
+        matches!(
+            (self, other),
+            (Self::Int(_) | Self::Real(..), Self::Int(_) | Self::Real(..))
+                | (Self::Text(_), Self::Text(_))
+                | (Self::Bool(_), Self::Bool(_))
+                | (Self::Null, Self::Null)
+        )
+    }
+
+    /// Whether it is the number 0, with either sign.
+    // unproved(pending #5241)
+    pub fn is_zero(&self) -> bool {
+        match self {
+            Self::Int(n) => *n == 0,
+            Self::Real(x, _) => *x == 0.0,
+            _ => false,
+        }
+    }
+
+    /// Whether it is a number above 0.
+    // unproved(pending #5241)
+    pub fn is_above_zero(&self) -> bool {
+        match self {
+            Self::Int(n) => *n > 0,
+            Self::Real(x, _) => *x > 0.0,
+            _ => false,
+        }
+    }
+
+    /// The number with the other sign, where there is one.
+    // unproved(pending #5241)
+    pub fn negative(&self) -> Option<Self> {
+        match self {
+            Self::Int(n) => n.checked_neg().map(Self::Int),
+            Self::Real(x, text) => {
+                let text = text
+                    .strip_prefix('-')
+                    .map_or_else(|| format!("-{text}"), str::to_owned);
+                Some(Self::Real(-x, text))
+            }
+            _ => None,
+        }
+    }
 }
 
 /// What a literal may stand for.
@@ -426,6 +475,31 @@ fn number(says: &str) -> Option<Reading> {
     Some(read(of))
 }
 
+/// A finite number as Java's `Double.toString` writes it, which is the text Elasticsearch
+/// compares a text field with: `1.50` is `1.5` and `1e10` is `1.0E10`.
+// unproved(pending #5241)
+pub fn java_double(x: f64) -> String {
+    let size = x.abs();
+    let plain = size == 0.0 || (1e-3..1e7).contains(&size);
+    // Rust finds how few digits are enough, but there Java has one behind the point always,
+    // and takes the even one of two that are as near.
+    let short = if plain {
+        format!("{x}")
+    } else {
+        format!("{x:E}")
+    };
+    let digits = short.split('E').next().and_then(|s| s.split_once('.'));
+    let behind = digits.map_or(1, |(_, behind)| behind.len());
+    let near = if plain {
+        format!("{x:.behind$}")
+    } else {
+        format!("{x:.behind$E}")
+    };
+    // Below a power of two the numbers are closer together: there the nearest of so many
+    // digits may be another number.
+    if near.parse() == Ok(x) { near } else { short }
+}
+
 /// The time a text stands for.
 #[verus_spec(r =>
     ensures
@@ -795,6 +869,36 @@ mod tests {
         }
         for not in ["", ".", "nan", "0x1", "1e", "1.2.3", "--1", "inf", "1e400"] {
             assert!(number(not).is_none(), "{not}");
+        }
+    }
+
+    #[test]
+    fn a_double_is_written_as_java_writes_it() {
+        for (x, java) in [
+            (1.5, "1.5"),
+            (-1.5, "-1.5"),
+            (2.0, "2.0"),
+            (0.0, "0.0"),
+            (-0.0, "-0.0"),
+            (0.001, "0.001"),
+            (0.000_999, "9.99E-4"),
+            (0.000_01, "1.0E-5"),
+            (9_999_999.0, "9999999.0"),
+            (9_999_999.5, "9999999.5"),
+            (1e7, "1.0E7"),
+            (12_345_678.9, "1.23456789E7"),
+            (-1e10, "-1.0E10"),
+            (1.0 / 49.0, "0.02040816326530612"),
+            (2e23, "2.0E23"),
+            (f64::MAX, "1.7976931348623157E308"),
+            (f64::MIN_POSITIVE, "2.2250738585072014E-308"),
+            (5e-324, "4.9E-324"),
+            (2.0_f64.powi(-24), "5.960464477539063E-8"),
+            (2.0_f64.powi(89), "6.189700196426902E26"),
+            (1_048_576.000_488_281_3, "1048576.0004882812"),
+            (2_213_626_658_825_571.2, "2.2136266588255712E15"),
+        ] {
+            assert_eq!(java_double(x), java);
         }
     }
 

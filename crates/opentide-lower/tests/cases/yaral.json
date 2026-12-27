@@ -12247,6 +12247,74 @@
   "quiet": true
  },
  {
+  "name": "export to a table that is joined changes no column of it",
+  "query": "$e.principal.hostname = %t.a\noutcome:\n  $p = $e.principal.port\nexport:\n  %t.write_row(a: $e.principal.hostname, c: $p)\nselect:\n  $p, %t.a, %t.c",
+  "covers": [
+   "section::export"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/investigation/data-tables",
+  "events": [
+   {
+    "fields": {
+     "principal.hostname": "h",
+     "principal.port": 1
+    }
+   }
+  ],
+  "rows": [
+   {
+    "p": 1,
+    "%t.a": "h",
+    "%t.c": "x"
+   }
+  ],
+  "environment": {
+   "references": {
+    "t": [
+     {
+      "a": "h",
+      "c": "x"
+     }
+    ]
+   }
+  },
+  "quiet": true
+ },
+ {
+  "name": "a second export reads the joined column and not the one written",
+  "query": "$e.principal.hostname = %t.a\noutcome:\n  $p = $e.principal.port\nexport:\n  %t.write_row(c: $p)\n  %u.write_row(d: %t.c)\nselect:\n  %t.c",
+  "covers": [
+   "section::export"
+  ],
+  "says": "hand",
+  "source": "The page lets only outcome variables be exported in a rule. Where a table's column is, it is the one of the join: a write changes no row.",
+  "events": [
+   {
+    "fields": {
+     "principal.hostname": "h",
+     "principal.port": 1
+    }
+   }
+  ],
+  "rows": [
+   {
+    "%t.c": "x"
+   }
+  ],
+  "environment": {
+   "references": {
+    "t": [
+     {
+      "a": "h",
+      "c": "x"
+     }
+    ]
+   }
+  },
+  "quiet": true
+ },
+ {
   "name": "an absent event says nothing of another absent one",
   "query": "rule r {\n  events:\n    $a.metadata.event_type = \"A\"\n    $b.metadata.event_type = \"B\"\n    $c.metadata.event_type = \"C\"\n    $x = $a.principal.hostname\n    $x = $b.principal.hostname\n    $x = $c.principal.hostname\n    $y = $a.target.hostname\n    $y = $b.target.hostname\n  match:\n    $x by 5m\n  condition:\n    $c and !$a and !$b\n}",
   "covers": [

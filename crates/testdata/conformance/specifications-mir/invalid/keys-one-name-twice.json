@@ -1,0 +1,20 @@
+{
+  "about": "two keys of one name",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "group",
+        "input": {"node": "source", "name": "events"},
+        "keys": [["a", {"field": "x"}], ["a", {"field": "y"}]],
+        "aggs": [],
+        "on_empty": "row",
+        "missing_key": "same"
+      }
+    },
+    "alert": null
+  },
+  "says": "a name twice in keys"
+}

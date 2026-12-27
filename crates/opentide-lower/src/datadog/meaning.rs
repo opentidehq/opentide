@@ -1324,8 +1324,11 @@ pub ghost enum Reading {
     Text,
     /// Both as their texts.
     AsText,
-    /// Each bound by its own kind: a number bound compares a number as a number,
-    /// and every other value as a text.
+    /// Each bound by its own kind. A number compares with a number bound as a
+    /// number, and every other value as a text with the bound's number written
+    /// out: `>1.10` compares with `1.1`. A time is no number in a rule: a number
+    /// does not compare with it, and all else does as a text. In a search it is
+    /// one, in the unit of the measure. A text compares as a text.
     ByKind,
 }
 
@@ -1370,15 +1373,24 @@ pub open spec fn within(q: Asked, name: Text, bound: (Sign, Text), how: Reading,
             Reading::ByKind => if v is Int || v is Real {
                 stands(sign, v, n)
             } else {
-                stands_as_text(sign, v, text)
+                match as_text(n) {
+                    Some(written) => stands_as_text(sign, v, written),
+                    None => false,
+                }
             },
         },
         // "A search reads the unit" in that of the field's measure, which "nothing
         // in a query says", or the field has none. On a facet of texts it
-        // compares what is written. "A rule does not": there the text is
-        // compared as a number, which it is not.
+        // compares what is written. "A rule does not": there the bound is a text.
+        // No number was found above one, nor within two. That none is found below
+        // one follows from the range: as texts, 2 is within `1s` and `5s`.
         Operand::Duration(n, unit) => match q.surface {
-            Surface::Rule => stands_as_number(sign, v, Value::Str(text)),
+            Surface::Rule => match how {
+                Reading::Number | Reading::AsItIs => stands_as_number(sign, v, Value::Str(text)),
+                Reading::Text => stands(sign, v, Value::Str(text)),
+                Reading::AsText => stands_as_text(sign, v, text),
+                Reading::ByKind => !(v is Int || v is Real) && stands_as_text(sign, v, text),
+            },
             Surface::Search => if how is AsText {
                 stands_as_text(sign, v, text)
             } else {
@@ -1405,42 +1417,39 @@ pub open spec fn facet_answers(q: Asked) -> int {
     }
 }
 
-/// How the bounds of a clause are read: one way, either of two, or none.
-pub open spec fn readings(q: Asked, name: Text, bounds: Seq<(Sign, Text)>) -> Seq<Reading> {
+/// How the bounds of a clause are read, or nothing where they find nothing.
+pub open spec fn reading(q: Asked, name: Text, bounds: Seq<(Sign, Text)>) -> Option<Reading> {
     if exists|i: int| 0 <= i < bounds.len() && operand((#[trigger] bounds[i]).1) is Other {
         // "Nothing says how a bound that is no number compares."
-        let nth = picks(q, open_name("range_of_text"@), 4);
+        let nth = picks(q, field_name("range_of_text"@, name), 4);
         if nth == 1 {
-            seq![Reading::Number]
+            Some(Reading::Number)
         } else if nth == 2 {
-            seq![Reading::AsText]
+            Some(Reading::AsText)
         } else if nth == 3 {
             // As the open source of Observability Pipelines has a range.
-            seq![Reading::ByKind]
+            Some(Reading::ByKind)
         } else {
-            seq![Reading::Text]
-        }
-    } else if exists|i: int|
-        0 <= i < bounds.len() && (operand((#[trigger] bounds[i]).1) is Number || (
-        q.surface is Search && operand(bounds[i].1) is Duration)) {
-        // "What becomes of a text is the facet's to say." In a search the facet
-        // says what a time unit is as well.
-        let nth = picks(q, field_name("facet_type"@, name), facet_answers(q));
-        if nth == 0 {
-            seq![Reading::Number]
-        } else if nth == 1 {
-            seq![Reading::AsItIs]
-        } else if nth == 2 {
-            seq![Reading::AsItIs, Reading::Text]
-        } else if nth == 3 {
-            // That a facet of texts compares texts is assumed: no page says it.
-            seq![Reading::AsText]
-        } else {
-            // Without a facet nothing is found.
-            Seq::empty()
+            Some(Reading::Text)
         }
     } else {
-        seq![Reading::Number]
+        // "What becomes of a text is the facet's to say", and in a search what a
+        // time unit is as well.
+        let nth = picks(q, field_name("facet_type"@, name), facet_answers(q));
+        if nth == 0 {
+            Some(Reading::Number)
+        } else if nth == 1 {
+            Some(Reading::AsItIs)
+        } else if nth == 2 {
+            // As the open source of Observability Pipelines has a comparison.
+            Some(Reading::ByKind)
+        } else if nth == 3 {
+            // That a facet of texts compares texts is assumed: no page says it.
+            Some(Reading::AsText)
+        } else {
+            // Without a facet nothing is found.
+            None
+        }
     }
 }
 
@@ -1449,15 +1458,11 @@ pub open spec fn readings(q: Asked, name: Text, bounds: Seq<(Sign, Text)>) -> Se
 pub open spec fn bounded(q: Asked, name: Text, bounds: Seq<(Sign, Text)>) -> bool {
     let name = key_of(q, name);
     let v = value_of(q, name);
-    let how = readings(q, name, bounds);
-    exists|i: int, r: int|
-        0 <= i < listed(v).len() && 0 <= r < how.len() && all_within(
-            q,
-            name,
-            bounds,
-            #[trigger] how[r],
-            #[trigger] listed(v)[i],
-        )
+    match reading(q, name, bounds) {
+        Some(how) => exists|i: int|
+            0 <= i < listed(v).len() && all_within(q, name, bounds, how, #[trigger] listed(v)[i]),
+        None => false,
+    }
 }
 
 /// Whether one value is within each of them.

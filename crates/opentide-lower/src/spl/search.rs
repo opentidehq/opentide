@@ -439,13 +439,15 @@ impl Lowering<'_> {
         let inner = self.pipeline(pipeline);
         let names: Vec<String> = inner
             .columns
-            .keys()
+            .names()
+            .iter()
             .filter(|n| !n.starts_with('_'))
             .cloned()
             .collect();
         let text = inner
             .columns
-            .keys()
+            .names()
+            .iter()
             .any(|n| matches!(n.as_str(), "search" | "query"));
         if !inner.closed || text || names.is_empty() {
             // Its fields are the condition's, and the search does not say them.
@@ -469,7 +471,7 @@ impl Lowering<'_> {
         for (i, name) in names.iter().enumerate() {
             let param = format!("p{i}");
             let there = self.field(name, table);
-            let column = inner.columns.get(name).copied();
+            let column = inner.columns.get(name);
             let mut here = Term::field(&own(name), None);
             if column.is_some_and(|c| c.kind == Kind::Time) {
                 here = super::table::seconds(here);
