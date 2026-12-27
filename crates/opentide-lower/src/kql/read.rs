@@ -389,8 +389,9 @@ impl Reader<'_> {
         Some(self.define(name_of(&name), span(of.syntax()), is))
     }
 
-    /// The call that a `let`'s table is only by the grammar. A value in brackets
-    /// parses as a value: no `let` is read as a table of one.
+    /// The call, or the name of a value, that a `let`'s table is only by the
+    /// grammar. A value in brackets parses as a value: no `let` is read as a
+    /// table of one.
     fn alone(&mut self, of: &ast::TabularExpression) -> Option<tree::Expr> {
         if of.tabular_operators().next().is_some() {
             return None;
@@ -398,18 +399,42 @@ impl Reader<'_> {
         match of.tabular_source()?.tabular_primary()? {
             TabularPrimary::FunctionCall(call) => {
                 let name = name_of(&call.name()?);
-                let kinds = Kinds {
-                    catalog: self.catalog,
-                    is_table_given: &|number| self.tables.contains(&number),
-                };
-                if kinds.may_be_table(&name, self.reach.find(&name)) {
+                if self.kinds(|kinds| kinds.may_be_table(&name, self.reach.find(&name))) {
                     return None;
                 }
                 Some(self.expr(&ast::Expr::from(call)))
             }
+            TabularPrimary::TableRef(of) => {
+                let at = span(of.syntax());
+                let name = self.name(&of.table()?, at);
+                if self.names_table(&name) {
+                    return None;
+                }
+                let says = Says::Name(name);
+                Some(tree::Expr {
+                    at,
+                    outer: at,
+                    says,
+                })
+            }
             TabularPrimary::ParenTabular(of) => self.alone(&of.tabular_expression()?),
             _ => None,
         }
+    }
+
+    /// Whether a name alone is of a table: one that the query does not define
+    /// is, and so is what it defines as one.
+    fn names_table(&self, name: &tree::Name) -> bool {
+        matches!(name.stands, Stands::Nothing)
+            || self.kinds(|kinds| kinds.is_table(&name.text, &name.stands))
+    }
+
+    /// What `ask` makes of the answers to whether a name or a call is of a table.
+    fn kinds<R>(&self, ask: impl FnOnce(Kinds<'_>) -> R) -> R {
+        ask(Kinds {
+            catalog: self.catalog,
+            is_table_given: &|number| self.tables.contains(&number),
+        })
     }
 
     /// `declare query_parameters`. A rule gives none, so each is its default.
