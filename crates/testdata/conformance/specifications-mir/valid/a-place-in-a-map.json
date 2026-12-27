@@ -1,0 +1,26 @@
+{
+  "about": "a whole number is a place also in a map, which stands for the list of it; only a text is a key of a map",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "map",
+        "input": {"node": "source", "name": "events"},
+        "keep": [],
+        "set": [
+          ["first", {"call": "get", "args": [{"field": "m"}, {"const": 0}]}],
+          ["last", {"call": "get", "args": [{"field": "m"}, {"const": -1.0}]}],
+          ["second", {"call": "get", "args": [{"field": "m"}, {"const": 1}]}],
+          ["keyed", {"call": "get", "args": [{"field": "m"}, {"const": "0"}]}],
+          ["by_a_bool", {"call": "get", "args": [{"field": "m"}, {"const": false}]}],
+          ["of_one", {"call": "get", "args": [{"field": "one"}, {"const": 0}]}]
+        ]
+      }
+    },
+    "alert": null
+  },
+  "trace": {"now": "2026-01-01T12:00:00Z", "events": [{"id": "a", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"m": {"0": "x"}, "one": [{"k": 1}]}}]},
+  "expect": [{"rows": [{"events": ["a"], "columns": {"first": {"0": "x"}, "last": {"0": "x"}, "keyed": "x", "of_one": {"k": 1}}}]}]
+}

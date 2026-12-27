@@ -1,0 +1,24 @@
+{
+  "about": "the bit functions take whole numbers that fit 64 bits, and no other",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "map",
+        "input": {"node": "source", "name": "events"},
+        "keep": [],
+        "set": [
+          ["great", {"call": "bit_and", "args": [{"const": 1e+21}, {"const": 3}]}],
+          ["past", {"call": "bit_or", "args": [{"const": 9.223372036854776e+18}, {"const": 1}]}],
+          ["least", {"call": "bit_and", "args": [{"const": -9223372036854775808}, {"const": -1}]}],
+          ["minus", {"call": "bit_xor", "args": [{"const": -1}, {"const": 5}]}]
+        ]
+      }
+    },
+    "alert": null
+  },
+  "trace": {"now": "2026-01-01T12:00:00Z", "events": [{"id": "a", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {}}]},
+  "expect": [{"rows": [{"events": ["a"], "columns": {"least": -9223372036854775808, "minus": -6}}]}]
+}

@@ -17,9 +17,9 @@ source = 'https://www.elastic.co/docs/reference/query-languages/eql/eql-syntax#e
 
 [[answer]]
 to = "missing"
-says = 'Every condition is true or false. A comparison with a missing value is false, and `!=`, `not in` and `not` turn that to true. `== null` asks whether there is no value, `!= null` whether there is one; `""` is a value. A function of a missing value gives null. An optional field (`?user.id`) that no index has is null when the query is planned: a comparison other than `==` and `!=` then has no answer, `and` with one has none, `or` leaves it out, `not` of one has none, and what has none selects nothing. A comparison that also reads a field that is not optional has an answer. `x < null` and its like ask of a field whether it has a value, also of one that whole numbers are added to or taken from or that a sign stands before, and are false of what else is computed. Elasticsearch takes such numbers to the other side of a comparison, `?user.id` among them: `?id + n > 1` asks whether `n` has a value.'
+says = 'Every condition is true or false. A comparison with a missing value is false, and `!=`, `not in` and `not` turn that to true. `== null` asks whether there is no value, `!= null` whether there is one; `""` is a value. A function of a missing value gives null. An optional field (`?user.id`) that no index has is null when the query is planned: a comparison other than `==` and `!=` then has no answer, `and` with one has none unless a part of it is false for every event, `or` leaves it out, and has none where no other part is left, `not` of one has none, and what has none selects nothing. So has a constant that is null (`null not in ("a")`, `not concat(null) : "a*"`), one that is in no list with `null` in it, and a comparison of a constant text with a constant number. A comparison that also reads a field that is not optional has an answer. `x < null` and its like ask of a field whether it has a value, also of one that whole numbers are added to or taken from or that a sign stands before, and are false of what else is computed. Elasticsearch takes such numbers to the other side of a comparison, `?user.id` among them: `?id + n > 1` asks whether `n` has a value.'
 status = "measured"
-source = 'https://www.elastic.co/docs/reference/query-languages/eql/eql-syntax#eql-syntax-optional-fields and Elasticsearch 9.5.6: `not s == "x"` and `s != "x"` keep an event with no s; `not ?nope : "a"` keeps none and `not ?nope == "a"` all'
+source = 'https://www.elastic.co/docs/reference/query-languages/eql/eql-syntax#eql-syntax-optional-fields and Elasticsearch 9.5.6: `not s == "x"` and `s != "x"` keep an event with no s; `not ?nope : "a"` keeps none and `not ?nope == "a"` all; `"a" not in ("b", null)` keeps none'
 
 [[answer]]
 to = "lists"
@@ -29,9 +29,9 @@ source = 'Elasticsearch 9.5.6: for s = [aa, bbbb], `s == "aa" and s == "bbbb"` a
 
 [[answer]]
 to = "conversion"
-says = "A literal is read as a value of the type of the field beside it, and beside a computed value as it is written: `n == \"7\"`, `b == \"true\"`, `k == 7` for a keyword of `7`, `a == \"10.0.0.0/8\"` for a network, and a date for all the time it names. An address is the same however it is written; an event has one of IPv4 as such, and not as the IPv6 address it maps to. `in` and `:` take texts for a text field alone. Two fields are not compared. Two whole numbers divide to a whole number, cut toward zero. Where a field's type is not known, a text is read as each type it is a value of, but as a time only where it has a month: of a year alone, and of a number, it is not said that a `date` field reads them as times."
+says = "A literal is read as a value of the type of the field beside it, and beside a computed value as it is written: `n == \"7\"`, `b == \"true\"`, `k == 7` for a keyword of `7`, `a == \"10.0.0.0/8\"` for a network, and a date for all the time it names. An address is the same however it is written; an event has one of IPv4 as such, and not as the IPv6 address it maps to. `in` and `:` take texts for a text field alone. Two fields are not compared. A `float` field holds the nearest number of that type, and so does an event of it here: 0.1 is 0.10000000149011612. A literal beside such a field is rounded too, and one beside what a script computes is not, but in a list: there it is rounded to a `float` or a whole number where the computed value is one. In an `or` Elasticsearch makes `==` of a list of one, and a list of two `==`, so where that rounds another number it is a box. A `float` field that is not in ECS is not known to be one, and a literal beside it is not rounded. A sign before a field goes over to the literal: `-f > 0.3` is `f < -0.3`. Constants are compared as doubles where one is no whole number, and minus zero is before zero. What a script computes may be minus zero too (`f * 0` of a number below 0), which is below 0 and not equal to it. A field is taken to hold no minus zero, and no product or quotient to be too small for a double. Two whole numbers divide to a whole number, cut toward zero. Elasticsearch makes one operator of a run of `*`, `+` and `?` in a regular expression, so `**` is the text `*`; it does so of what the index is asked, but not of a pattern that one text alone matches. Where a field's type is not known, a text is read as each type it is a value of, but as a time only where it has a month: of a year alone, and of a number, it is not said that a `date` field reads them as times."
 status = "measured"
-source = 'Elasticsearch 9.5.6: `ts == "2024-03-06"` finds each time of that day, `ts > "2024-03-06"` none; `n / 2 == 3` holds for 7'
+source = 'Elasticsearch 9.5.6: `ts == "2024-03-06"` finds each time of that day, `ts > "2024-03-06"` none; `n / 2 == 3` holds for 7; `event.risk_score * 0 == 0` does not hold for -1.5'
 
 [[answer]]
 to = "order"
@@ -83,7 +83,7 @@ reason = "Of two events of one time, of which one lacks the tiebreaker's field, 
 
 [[open]]
 name = "whole_numbers"
-reason = "Two whole numbers divide to a whole number and any others do not, and the index mapping says which a field holds."
+reason = "Two whole numbers divide to a whole number and any others do not, no whole number is minus zero, and the index mapping says which a field holds."
 
 [[open]]
 name = "version"
