@@ -298,6 +298,10 @@ fn a_box_of_a_call_says_what_it_reads() {
         ),
         ("KQL(\"a:1\", {\"o\": 1})", r#""args":[{"row":true}"#),
         ("TBUCKET(a)", r#""args":[{"row":true}"#),
+        // Each may read the time of the run: `now-1d`.
+        ("KQL(\"a:1\", {\"o\": 1})", r#""same_answer":"run""#),
+        ("QSTR(\"a:1\", {\"o\": 1})", r#""same_answer":"run""#),
+        ("TBUCKET(a)", r#""same_answer":"run""#),
     ] {
         let of = module(value);
         assert!(of.contains(says), "{value}: {of}");

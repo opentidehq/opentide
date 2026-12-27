@@ -13,7 +13,7 @@ use super::value::{Ty, Val, has_every_ipv4};
 use crate::fill::writes_again;
 use crate::form::{Argument, Boxed, Choice, Constant, Op, Predicate, Term, Why, under};
 use crate::profile::{Given, Lowers, Row, Signature, Template, asks};
-use crate::words::{Case, Dialect, Span, Truth};
+use crate::words::{Case, Dialect, Repeats, Span, Truth};
 
 impl Lower<'_> {
     /// A call of a function or an aggregate.
@@ -73,7 +73,14 @@ impl Lower<'_> {
         let args = self.arguments(args, stands, given);
         let of = match says {
             Some(says) => says.of(&name, args),
-            None => pure_of(&name, args),
+            None => {
+                let mut of = pure_of(&name, args);
+                // It reads the time of the run as well, as `now-1d` does.
+                if reads_the_event(function) {
+                    of.same_answer = Some(Repeats::Run);
+                }
+                of
+            }
         };
         boxed_value(of)
     }
@@ -289,7 +296,8 @@ fn has_options(args: &[Expr]) -> bool {
     false
 }
 
-/// Whether a function reads more of the event than its arguments.
+/// Whether a function reads more than its arguments: the event and the time of
+/// the run.
 // unproved(pending #5242)
 fn reads_the_event(function: &str) -> bool {
     function == "kql" || function == "qstr" || function == "tbucket"
