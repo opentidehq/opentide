@@ -1,9 +1,8 @@
 //! The commands that count: `stats`, `eventstats`, `streamstats`, `top`,
 //! `tstats` and `bin`.
 
-use std::collections::BTreeMap;
-
 use super::aggregates::Aggregates;
+use super::columns::Columns;
 use super::plain::{Does, Source, Stage, WordKind};
 use super::read::flag;
 use super::stages::{put, says};
@@ -38,7 +37,7 @@ fn key(of: &super::expression::Val) -> Term {
 
 /// The rows of a stats command by its keys, as texts.
 // unproved(pending #5244)
-fn sorted(keys: &[String], columns: &BTreeMap<String, Column>) -> Running {
+fn sorted(keys: &[String], columns: &Columns) -> Running {
     Running::By(
         keys.iter()
             .map(|name| {
@@ -96,12 +95,14 @@ impl Lowering<'_> {
 
     // unproved(pending #5244)
     fn grouped(&mut self, names: &[String], made: Aggregates, table: Table) -> Table {
-        let mut columns = BTreeMap::new();
+        let mut columns = Columns::new();
         for name in names {
             let of = table.column(name);
-            columns.insert(name.clone(), Column { list: false, ..of });
+            columns.insert(name, Column { list: false, ..of });
         }
-        columns.extend(made.columns.iter().cloned());
+        for (name, column) in &made.columns {
+            columns.insert(name, *column);
+        }
         // With nothing to read, a count still has a row, and another function
         // has not.
         let counts = made.all.iter().any(|a| {
@@ -298,10 +299,10 @@ impl Lowering<'_> {
             return Err(table);
         }
         let per: Vec<String> = names.split_off(split);
-        let mut columns = BTreeMap::new();
+        let mut columns = Columns::new();
         for name in names.iter().chain(&per) {
             let of = table.column(name);
-            columns.insert(name.clone(), Column { list: false, ..of });
+            columns.insert(name, Column { list: false, ..of });
         }
         let keys: Vec<String> = per.iter().chain(&names).cloned().collect();
         let read = |name: &String| Term::field(&own(name), None);
@@ -343,7 +344,7 @@ impl Lowering<'_> {
         let mut set = Vec::new();
         if show.0 {
             set.push((own(&count), hits()));
-            columns.insert(count, Column::one(Kind::Num));
+            columns.insert(&count, Column::one(Kind::Num));
         }
         if show.1 {
             let part = Term::call(
@@ -358,7 +359,7 @@ impl Lowering<'_> {
                 .with("digits", int(6))
                 .with("half", "up");
             set.push((own(&percent), part));
-            columns.insert(percent, Column::one(Kind::Num));
+            columns.insert(&percent, Column::one(Kind::Num));
         }
         let drop = crate::form::list(vec![crate::form::text("$count"), crate::form::text("$all")]);
         let plan = plan.map(set).with("drop", drop);
