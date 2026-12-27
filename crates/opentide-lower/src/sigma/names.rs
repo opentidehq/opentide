@@ -1107,11 +1107,58 @@ impl<'r> Names<'r> {
             r == correlated::one_rule(self.said(), one@, other@),
     )]
     pub(super) fn same(&self, one: &str, other: &str) -> bool {
-        if one == other {
-            return true;
+        self.who(one).is(&self.who(other))
+    }
+
+    /// Whom a name is of.
+    #[verus_spec(r =>
+        ensures
+            r.is_of(self.said(), name@),
+    )]
+    pub(super) fn who(&self, name: &str) -> Who {
+        match self.find(name) {
+            Some(n) => Who::Rule(n),
+            None => Who::Nobody(key(name)),
         }
-        match (self.find(one), self.find(other)) {
-            (Some(one), Some(other)) => one == other,
+    }
+}
+
+/// Whom a name is of.
+#[verus_verify]
+pub(super) enum Who {
+    /// The document with this number.
+    Rule(usize),
+    /// A rule that nobody supplied, by what it is looked up by.
+    Nobody(String),
+}
+
+verus! {
+
+impl Who {
+    /// Whether it is whom a name is of.
+    pub(super) open spec fn is_of(self, rules: correlated::Rules, name: Text) -> bool {
+        match self {
+            Who::Rule(n) => (rules.find)(name) == Some(n as int),
+            Who::Nobody(key) => (rules.find)(name) is None && key@ == key_of(name),
+        }
+    }
+}
+
+} // verus!
+
+#[verus_verify]
+impl Who {
+    /// Whether two are one rule.
+    #[verus_spec(r =>
+        ensures
+            forall|rules: correlated::Rules, a: Text, b: Text|
+                #[trigger] self.is_of(rules, a) && #[trigger] other.is_of(rules, b) ==> r
+                    == correlated::one_rule(rules, a, b),
+    )]
+    pub(super) fn is(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Rule(one), Self::Rule(other)) => *one == *other,
+            (Self::Nobody(one), Self::Nobody(other)) => one.as_str() == other.as_str(),
             _ => false,
         }
     }

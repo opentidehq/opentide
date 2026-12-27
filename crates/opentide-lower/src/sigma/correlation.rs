@@ -22,9 +22,12 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use super::book::{correlation_at, deep, is_of};
 #[cfg(verus_keep_ghost)]
-use super::correlated::{fields_of, has_meaning, looks_near, seconds, span};
+use super::correlated::{
+    asks_in_order, fields_of, has_meaning, is_unsure, looks_near, seconds, span, wants_all,
+};
 use super::detection::joined;
 use super::names::Names;
+use super::once::names_one_twice;
 #[cfg(verus_keep_ghost)]
 use super::rules::read::{
     lemma_boxed_is_of, lemma_found_is_of, lemma_named_here, lemma_none_is_of, lemma_one_more_input,
@@ -41,7 +44,7 @@ use crate::form::{Boxed, Choice, Duration, Plan, Term, Why};
 use crate::made::{says_plan, says_term};
 use crate::session::Session;
 use crate::words::{BoxRows, MissingKey};
-use meets::only_all;
+use meets::{in_order, only_all};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::form;
 #[cfg(verus_keep_ghost)]
@@ -412,6 +415,7 @@ pub(super) fn lower(
         Ok(plan) => {
             proof_decl! { let ghost bare = plan; }
             let r = plan.at(at, via);
+            rules.has_read();
             proof! {
                 lemma_found_is_of(docs, named, path, *of, inner, given, bare, r.formal());
             }
@@ -459,6 +463,9 @@ fn plan(
     }
     proof! { lemma_kinds(); }
     let whole = read(rules, of, inner)?;
+    if whole.is_unsure(rules) {
+        return Err(Not("correlation.condition", Why::Unresolved));
+    }
     let steps = whole.inputs(rules, inputs)?;
     proof_decl! { let ghost all = steps@; }
     if whole.looks_near() {
@@ -496,6 +503,26 @@ fn plan(
         }
     }
     Ok(r)
+}
+
+/// Whether a correlation asks for more than its condition does: for all of its rules, in order.
+#[verus_spec(r =>
+    ensures
+        r == {
+            &&& of.kind matches Some(kind) && kind.text@ == "temporal_ordered"@
+            &&& of.condition matches Some(c) && asks_in_order(c, of.rules@.len() as int)
+                && !wants_all(c, of.rules@.len() as int)
+            &&& !is_unsure(rules.said(), *of)
+        },
+)]
+pub(super) fn asks_for_more(rules: &Names<'_>, of: &Correlation) -> bool {
+    let (Some(kind), Some(condition)) = (&of.kind, &of.condition) else {
+        return false;
+    };
+    kind.text.as_str() == "temporal_ordered"
+        && in_order(condition, of.rules.len())
+        && !only_all(condition, of.rules.len())
+        && !names_one_twice(rules, &of.rules)
 }
 
 /// How many seconds a unit of a `timespan` is.
@@ -609,16 +636,50 @@ impl Whole<'_> {
     /// Whether it looks for events near each other rather than counts.
     #[verus_spec(r =>
         ensures
-            forall|rules: super::correlated::Rules| #[trigger] is_whole(*self, rules) ==> r == (
-                looks_near(*self.of) && fields_of(*self.of).len() == 0),
+            forall|rules: super::correlated::Rules| #[trigger] is_whole(*self, rules) ==> r
+                == looks_near(*self.of),
     )]
     fn looks_near(&self) -> bool {
-        if self.kind != "temporal" && self.kind != "temporal_ordered" {
+        let ordered = self.kind == "temporal_ordered";
+        if self.kind != "temporal" && !ordered {
             return false;
         }
         match &self.of.condition {
             None => true,
-            Some(of) => of.fields.is_empty() && only_all(of, self.of.rules.len()),
+            Some(of) if ordered => in_order(of, self.of.rules.len()),
+            Some(of) => only_all(of, self.of.rules.len()),
+        }
+    }
+
+    /// Whether nobody says what its condition counts, for its order names a rule twice.
+    #[verus_spec(r =>
+        requires
+            is_whole(*self, rules.said()),
+        ensures
+            r == is_unsure(rules.said(), *self.of),
+    )]
+    fn is_unsure(&self, rules: &Names<'_>) -> bool {
+        self.kind == "temporal_ordered"
+            && self.of.condition.is_some()
+            && names_one_twice(rules, &self.of.rules)
+    }
+
+    /// The fields that its condition is about, which not every type has.
+    #[verus_spec(r =>
+        ensures
+            forall|rules: super::correlated::Rules| #[trigger] is_whole(*self, rules) ==> r@
+                == fields_of(*self.of),
+    )]
+    fn fields(&self) -> &[Word] {
+        match &self.of.condition {
+            Some(of)
+                if self.kind != "event_count"
+                    && self.kind != "temporal"
+                    && self.kind != "temporal_ordered" =>
+            {
+                &of.fields
+            }
+            _ => &[],
         }
     }
 

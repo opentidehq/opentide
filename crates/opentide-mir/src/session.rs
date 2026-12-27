@@ -40,7 +40,7 @@ use crate::given::{given_by, lemma_open_both};
 use crate::grouping::Gathered;
 #[cfg(verus_keep_ghost)]
 use crate::grouping::{all_within, group_of, grouping_of, ints_of};
-use crate::keyed::again;
+use crate::keyed::{again, map_again};
 use crate::module::Plan;
 use crate::option::{amount_if, limit_if, word_if};
 use crate::ordered::rows_ordered;
@@ -63,7 +63,7 @@ use crate::some_groups::{all_groups, picked_groups};
 #[cfg(verus_keep_ghost)]
 use crate::some_groups::{every_group, plain_of};
 use crate::standing::Way;
-use crate::table::{Line, same_line};
+use crate::table::Line;
 #[cfg(verus_keep_ghost)]
 use crate::table::{line_of, lines_of, tag_of};
 #[cfg(verus_keep_ghost)]
@@ -453,17 +453,18 @@ fn tell(p: &Plan, table: &Vec<Line>, seats: &Vec<Seated>) -> Result<Vec<Line>, E
     ))]
     while i < seats.len() {
         let seat = &seats[i];
-        let mut line = same_line(&table[seat.row]);
+        let line = &table[seat.row];
+        let mut row = map_again(&line.row);
         let nth = how_many(seat.nth)?;
-        set(&mut line.row, name.clone(), nth);
+        set(&mut row, name.clone(), nth);
         if let Some(first) = first {
-            set(&mut line.row, first.clone(), again(&seat.first));
+            set(&mut row, first.clone(), again(&seat.first));
         }
         proof! {
             assert(lines_of(table@)[seat.row as int] == line_of(table@[seat.row as int]));
             assert(seats_of(seats@)[i as int] == seat_of(*seat));
         }
-        out.push(line);
+        out.push(Line::new(row, line.behind.again()));
         i += 1;
     }
     proof! { assert(lines_of(out@) =~= all); }

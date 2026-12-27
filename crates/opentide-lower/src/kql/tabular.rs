@@ -9,7 +9,11 @@ use opentide_core::ByteSpan;
 use opentide_kql::{Dialect, catalog};
 
 use super::aggregate::Found;
-use super::scalar::{Row, custom, elements_of, is_exact, text_of, whole_list, whole_of};
+use super::convert::{
+    as_text, custom, elements_of, given, is_exact, made, one_row, text_of, unset, whole_list,
+    whole_of,
+};
+use super::scalar::Row;
 use super::tree::{
     Argument, Body, Call, Column, Does, Expand, Expr, Gives, Join, Keeps, Name, Of, Parse, Piece,
     Primary, Says, Search, Sort, Source, Stage, Stands, Tabular, Union,
@@ -216,7 +220,7 @@ impl Kql<'_> {
             Primary::Of(inner) => self.tabular(inner),
             Primary::Print(items) => self.printed(items),
             Primary::PrintsSeveral => {
-                let one = Table::new(super::scalar::one_row(), Vec::new(), false).sourced();
+                let one = Table::new(one_row(), Vec::new(), false).sourced();
                 self.unlowered("print", at, one, BoxRows::Any)
             }
             Primary::Union(union) => self.union(union, None, at),
@@ -242,7 +246,7 @@ impl Kql<'_> {
 
     /// `print`: one row, of its items.
     fn printed(&mut self, of: &[tree::Item]) -> Table {
-        let one = Table::new(super::scalar::one_row(), Vec::new(), false).sourced();
+        let one = Table::new(one_row(), Vec::new(), false).sourced();
         let mut items = Vec::new();
         for (n, item) in of.iter().enumerate() {
             let mut row = Row::nothing();
@@ -289,7 +293,7 @@ impl Kql<'_> {
             return table;
         }
         let (term, ty) = self.term(value, &mut Row::nothing());
-        let one = Table::new(super::scalar::one_row(), Vec::new(), false).sourced();
+        let one = Table::new(one_row(), Vec::new(), false).sourced();
         let name = "print_0".to_owned();
         Self::projected(
             one,
@@ -416,7 +420,7 @@ impl Kql<'_> {
                     table
                 }
                 Of::Function(_) => self.table_function(name, at, &[], None, stands),
-                Of::Unset(_) => Self::not_a_table(name, super::scalar::unset(&one.name)),
+                Of::Unset(_) => Self::not_a_table(name, unset(&one.name)),
             },
             Stands::Nothing => self.of_workspace(name),
         }
@@ -1087,9 +1091,8 @@ impl Kql<'_> {
         // It refuses the name of a column that stays too, but takes that
         // of one renamed beside it: `a=b, b=a`. A column that is here
         // only because the query names it may not be in the table.
-        let guessed = |name: &str| {
-            table.open && name.contains('_') && super::scalar::custom(name) != Type::Unknown
-        };
+        let guessed =
+            |name: &str| table.open && name.contains('_') && custom(name) != Type::Unknown;
         let taken = set
             .iter()
             .any(|(new, _)| !drop.contains(new) && !guessed(new) && table.find(new).is_some());
@@ -1456,7 +1459,7 @@ impl Kql<'_> {
             let name = fresh(&name, |n| columns.iter().any(|(c, _)| c == n));
             columns.push((name.clone(), ty));
             // A value that is one aggregate has its column's name from the start.
-            let hidden = under(term.draft(), "field").and_then(super::scalar::as_text);
+            let hidden = under(term.draft(), "field").and_then(as_text);
             match hidden.and_then(|h| found.iter().position(|a| named_as(a, h))) {
                 Some(n) => {
                     let agg = found.remove(n);
@@ -1627,7 +1630,7 @@ impl Kql<'_> {
             };
             match (
                 gone.is_empty(),
-                under(plan.draft(), "node").and_then(super::scalar::as_text),
+                under(plan.draft(), "node").and_then(as_text),
             ) {
                 (true, _) => plan,
                 (false, Some("map")) => plan.with("drop", list_of(&gone)),
@@ -2176,7 +2179,7 @@ impl Kql<'_> {
             return self.converted(element, Type::Dyn, to);
         }
         let row = format!("typeof::{}", to.name());
-        self.made("conversion", &row, vec![(element, None)])
+        made(self.s.profile, "conversion", &row, vec![given(element)])
     }
 
     /// Whether what `mv-apply` does with each element depends on that element and
@@ -2478,7 +2481,7 @@ pub(super) fn field_of(term: &Term) -> Option<&str> {
     let of = term.draft();
     under(of, "field")
         .filter(|_| under(of, "of").is_none())
-        .and_then(super::scalar::as_text)
+        .and_then(as_text)
 }
 
 /// Whether a term is a column of the row, by this name.
@@ -2488,18 +2491,18 @@ pub(super) fn reads(term: &Term, name: &str) -> bool {
 
 fn agg_name(of: &Aggregate) -> Option<String> {
     under(of.draft(), "name")
-        .and_then(super::scalar::as_text)
+        .and_then(as_text)
         .map(str::to_owned)
 }
 
 /// Whether an aggregate gives the values it reads, as a list.
 fn collects(of: &Aggregate) -> bool {
-    let what = under(of.draft(), "agg").and_then(super::scalar::as_text);
+    let what = under(of.draft(), "agg").and_then(as_text);
     matches!(what, Some("list" | "set"))
 }
 
 fn named_as(of: &Aggregate, name: &str) -> bool {
-    under(of.draft(), "name").and_then(super::scalar::as_text) == Some(name)
+    under(of.draft(), "name").and_then(as_text) == Some(name)
 }
 
 /// Whether a condition asks something of every column: `* has "a"`. A `*` stands
