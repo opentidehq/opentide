@@ -948,8 +948,9 @@ pub open spec fn is_compared(condition: Threshold) -> bool {
 /// Whether a correlation has a meaning. What nobody says anything of is a question to the product:
 /// a type that Sigma does not have, no rules, no `timespan`, a field without a name or that what
 /// another correlation finds does not have, how many rows a correlation is (`event_count` of one,
-/// and the sum, average, median or percentile of its rows' values), a `temporal_ordered` whose condition does not hold where all rules match, holds where one
-/// does, or is there while `rules` names a rule twice, and a condition without what its type needs.
+/// and the sum, average, median or percentile of its rows' values), a `temporal_ordered` whose
+/// condition does not hold where all rules match, holds where one does, or is there while `rules`
+/// names a rule twice, and a condition without what its type needs.
 pub open spec fn has_meaning(rules: Rules, of: Correlation) -> bool {
     &&& of.unread is None
     &&& of.rules@.len() > 0
