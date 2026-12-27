@@ -1,1 +1,2 @@
 - **An explained KQL query gives `[n]` of a value that is no list as null** ([#5492](https://github.com/opentidehq/opentide/issues/5492)). `d.a[0]` of the number 5 was 5, where Kusto gives null.
+- **An explained KQL query no longer calls an empty list empty or null** ([#5492](https://github.com/opentidehq/opentide/issues/5492)). `isempty(dynamic([]))` and `isnull(dynamic([]))` were true, where Kusto gives false.
