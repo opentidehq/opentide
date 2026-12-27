@@ -12,6 +12,8 @@ use crate::words::{Case, Dialect, Span, Truth, Wildcards};
 use opentide_eql::reading::{Calc, Expr, How, Says, Sign};
 use opentide_lucene::regexp::collapse_quantifiers;
 
+use std::cmp::Ordering;
+
 use super::script::{Number, signed, whole};
 use super::{
     Cond, Left, Lower, Nulls, calculation, constant, fields_in, has_null, is_arithmetic, is_field,
@@ -126,7 +128,18 @@ fn real_of(x: f64) -> Literal {
 )]
 fn rounded(x: f64) -> Option<i64> {
     let bound = 4_503_599_627_370_496.0;
-    (-bound < x && x < bound).then(|| (x + 0.5).floor() as i64)
+    let below = x.floor();
+    // `x + 0.5` may be rounded itself.
+    let up = if x - below < 0.5 { 0.0 } else { 1.0 };
+    (-bound < x && x < bound).then(|| (below + up) as i64)
+}
+
+/// Whether a list with a literal finds another number than `==` does.
+// unproved(pending #5241)
+fn is_rounded(kind: Kind, literal: &Literal) -> bool {
+    let to = converted(kind, literal.clone());
+    kind == Kind::Unknown && (is_fraction(literal) || is_minus_zero(literal))
+        || super::numbers_in_order(literal, &to).is_some_and(Ordering::is_ne)
 }
 
 /// An expression without the signs before it.
@@ -261,8 +274,14 @@ impl Lower<'_> {
             return self.beside_constant(left, right, sign);
         };
         let kind = self.kind(left);
-        let minus = is_minus_zero(&literal);
-        if minus && is_field(left) && kind == Kind::Unknown {
+        if is_minus_zero(&literal) && is_field(left) && kind == Kind::Unknown {
+            return self.not_followed(left, right, sign);
+        }
+        // Another `==` may make a list of it.
+        if matches!(sign, Sign::Eq | Sign::Ne)
+            && is_rounded(kind, &literal)
+            && self.merged.twice.iter().any(|one| one.same(left))
+        {
             return self.not_followed(left, right, sign);
         }
         let literal = if is_field(left) {
@@ -270,8 +289,9 @@ impl Lower<'_> {
         } else {
             literal
         };
-        // Beside a whole number of the index it is 0.
-        let minus = minus && is_minus_zero(&literal);
+        // Beside a whole number of the index -0.0 is 0, and beside a `float` a number just
+        // below 0 is -0.0.
+        let minus = is_minus_zero(&literal);
         let literal = if minus {
             Literal::Real(0.0, "0.0".to_owned())
         } else {
@@ -330,7 +350,9 @@ impl Lower<'_> {
     fn beside_constant(&mut self, left: &Expr, right: &Expr, sign: Sign) -> Cond {
         // The index reads it as a `float`, and Elasticsearch takes a sign over.
         let rounded = is_field(unsigned(left)) && self.kind(left) == Kind::Float;
-        if rounded && self.kind(right) != Kind::Whole {
+        let turned = matches!(left.says, Says::Signed { minus: true, .. });
+        let turned = turned && !is_above_zero(right);
+        if (rounded || turned) && self.kind(right) != Kind::Whole {
             return self.not_followed(left, right, sign);
         }
         self.start(!is_field(left));
@@ -731,7 +753,12 @@ impl Lower<'_> {
     ) -> Predicate {
         let script = !is_field(left);
         let folded = matches!(how, How::InFold | How::Is | How::LikeFold | How::RegexFold);
-        self.reads.signs = how == How::In && values.iter().any(is_zero);
+        let kind = self.kind(left);
+        self.reads.signs = how == How::In
+            && values
+                .iter()
+                .filter_map(literal_of)
+                .any(|literal| literal.is_zero() || script && converted(kind, literal).is_zero());
         let Number {
             val: of,
             sign: zeros,
@@ -741,7 +768,14 @@ impl Lower<'_> {
         let case = if folded { self.folds() } else { Case::Exact };
         match (how, literals, texts) {
             (How::In, Some(all), _) => {
-                let kind = self.kind(left);
+                // In an `or` it makes `==` of one value.
+                let mut each = all.iter();
+                let one = each
+                    .next()
+                    .is_some_and(|first| each.all(|other| first == other));
+                if script && one && self.merged.ored && all.iter().any(|l| is_rounded(kind, l)) {
+                    return self.boxed_lookup(how, values);
+                }
                 let all = all.into_iter().filter(|l| *l != Literal::Null);
                 let mut all: Vec<_> = if script {
                     all.map(|l| converted(kind, l)).collect()
@@ -822,8 +856,12 @@ impl Lower<'_> {
             let one =
                 matches!(texts, [only] if opentide_lucene::regexp::the_one_text(only).is_some());
             // It makes one operator of a run of `*`, `+` and `?` before it reads
-            // the pattern, so that `**` is the text `*`.
-            let read: Vec<_> = texts.iter().map(|t| collapse_quantifiers(t)).collect();
+            // the pattern, so that `**` is the text `*`, but not where it asks for one text.
+            let read: Vec<_> = if one {
+                texts.to_vec()
+            } else {
+                texts.iter().map(|t| collapse_quantifiers(t)).collect()
+            };
             let (case, texts) = if matches!(case, Case::Exact) || one {
                 (case, read)
             } else {

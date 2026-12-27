@@ -731,10 +731,51 @@ fn an_eql_part_no_module_says_is_a_box() {
         ("a / 0 == 1".to_owned(), true),
         ("a / 0.0 == 1".to_owned(), true),
         ("a / 2 == 1".to_owned(), false),
+        ("length(s) in (1.5) or n == 2".to_owned(), true),
+        ("length(s) in (1.5) and n == 2".to_owned(), false),
+        ("length(s) in (1.5, 7) or n == 2".to_owned(), false),
+        ("length(s) in (1.5, 1.5) or n == 2".to_owned(), true),
+        ("length(s) in (2) or n == 2".to_owned(), false),
+        ("length(s) in (-0.0) or n == 2".to_owned(), true),
+        ("length(s) == 1.5 or length(s) == 9".to_owned(), true),
+        ("9 == length(s) or 1.5 == length(s)".to_owned(), true),
+        ("length(s) == 1.5 or length(s) in (9)".to_owned(), true),
+        ("length(s) == 1.5 or length(k) == 9".to_owned(), false),
+        ("length(s) == 1.5 and length(s) == 9".to_owned(), false),
+        ("length(s) == 2 or length(s) == 9".to_owned(), false),
+        ("not (length(s) != 1.5 and length(s) != 9)".to_owned(), true),
+        ("(length(s) != 1.5 and n == 9) == false or length(s) == 9".to_owned(), true),
+        ("(length(s) != 1.5 and length(s) != 9) == false".to_owned(), true),
+        ("n * 1 == 1.5 or n * 1 == 9".to_owned(), true),
+        ("-(length(s)) == 0 * 0.3".to_owned(), true),
+        ("-(length(s)) == 1 * 0.3".to_owned(), false),
+        ("-(length(s)) == 0 * 3".to_owned(), false),
         (sum(32), false),
         (sum(33), true),
     ] {
         let module = lower("eql", &format!("any where {condition}"))
+            .module
+            .write();
+        assert_eq!(module.contains(r#""box""#), boxed, "{condition}: {module}");
+    }
+}
+
+/// The index rounds a literal beside a `float`, and a sign before the field goes over to it.
+#[test]
+fn an_eql_float_beside_what_is_computed_is_a_box() {
+    let context = opentide_lower::eql::Context {
+        indices: &["logs-*"],
+        ..Default::default()
+    };
+    for (condition, boxed) in [
+        ("event.risk_score == 0.1 + 0.2", true),
+        ("-event.risk_score == 0.1 + 0.2", true),
+        ("event.risk_score == 1 + 2", false),
+        ("event.risk_score * 1 == 0.1 + 0.2", false),
+    ] {
+        let query = format!("any where {condition}");
+        let module = opentide_lower::eql::lower(&query, context)
+            .unwrap_or_else(|e| panic!("{e}"))
             .module
             .write();
         assert_eq!(module.contains(r#""box""#), boxed, "{condition}: {module}");

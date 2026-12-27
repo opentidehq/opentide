@@ -48,16 +48,15 @@ pub fn settled(node: &Expr) -> Settled {
         Says::And(parts) => joined(parts, false),
         Says::Or(parts) => joined(parts, true),
         _ if reads_a_sure_field(node) => Settled::No,
-        Says::Compare(left, Sign::Eq, right) => {
-            literal_of(left)
-                .zip(literal_of(right))
-                .map_or(Settled::Unsure, |(left, right)| {
-                    Settled::Is(match numbers_in_order(&left, &right) {
-                        Some(order) => order.is_eq(),
-                        None => left == right,
-                    })
-                })
-        }
+        Says::Compare(left, sign, right) => match (literal_of(left), literal_of(right)) {
+            (Some(left), Some(right)) => match (numbers_in_order(&left, &right), sign) {
+                (Some(order), _) => Settled::Is(holds_of(*sign, order)),
+                (None, Sign::Eq) if left.is_like(&right) => Settled::Is(left == right),
+                (None, Sign::Ne) if left.is_like(&right) => Settled::Is(left != right),
+                _ => Settled::Unsure,
+            },
+            _ => Settled::Unsure,
+        },
         _ => Settled::Unsure,
     }
 }
@@ -178,8 +177,77 @@ pub struct Lower<'q> {
     /// Whether every index holds documents of ECS.
     ecs: bool,
     reads: Reads,
+    /// Whether an `or` is in the condition, and what is compared in it more than once.
+    merged: Merged,
     /// The key of a step, and that of the step whose condition is asked of it too.
     pub renamed: Option<(String, String)>,
+}
+
+/// Where Elasticsearch makes `==` of `in` and the other way round: of `x in (1.5)` in an
+/// `or`, and of `x == 1.5 or x == 7`. What a script computes is rounded beside a list alone.
+#[derive(Default)]
+struct Merged {
+    /// Whether it has an `or`, also one that it makes of the negation of an `and`.
+    ored: bool,
+    /// What a script computes and is looked for more than once.
+    twice: Vec<Expr>,
+}
+
+impl Merged {
+    // unproved(pending #5241)
+    fn of(node: &Expr) -> Self {
+        if !may_be_ored(node, false) {
+            return Self::default();
+        }
+        let mut all = Vec::new();
+        gather_looked_for(node, &mut all);
+        let mut twice: Vec<Expr> = Vec::new();
+        for (n, one) in all.iter().enumerate() {
+            let again = all[..n].iter().any(|before| before.same(one));
+            if again && !twice.iter().any(|known| known.same(one)) {
+                twice.push((*one).clone());
+            }
+        }
+        Self { ored: true, twice }
+    }
+}
+
+/// Whether a condition has an `or`, or a negation of an `and`.
+// unproved(pending #5241)
+fn may_be_ored(node: &Expr, negated: bool) -> bool {
+    let negated = match &node.says {
+        Says::Or(_) => return true,
+        Says::And(_) if negated => return true,
+        // `(a and b) == false` is a negation too.
+        Says::Not(_) | Says::Compare(..) => true,
+        _ => negated,
+    };
+    node.parts()
+        .into_iter()
+        .any(|part| may_be_ored(part, negated))
+}
+
+/// Adds what a script computes and compares with a number, or looks for in a list.
+// unproved(pending #5241)
+fn gather_looked_for<'e>(node: &'e Expr, all: &mut Vec<&'e Expr>) {
+    let number = |e: &Expr| matches!(literal_of(e), Some(Literal::Real(..) | Literal::Int(_)));
+    let computed = |e: &Expr| reads_a_field(e) && !is_field(e);
+    match &node.says {
+        Says::Compare(left, _, right) if computed(left) && number(right) => {
+            all.push(left);
+        }
+        Says::Compare(left, _, right) if computed(right) && number(left) => {
+            all.push(right);
+        }
+        Says::Among {
+            of, how: How::In, ..
+        } if computed(of) => all.push(of),
+        _ => {
+            for part in node.parts() {
+                gather_looked_for(part, all);
+            }
+        }
+    }
 }
 
 /// The name of the value of the `n`th field a script goes through.
@@ -471,6 +539,7 @@ impl<'q> Lower<'q> {
             source,
             ecs,
             reads: Reads::default(),
+            merged: Merged::default(),
             renamed: None,
         }
     }
@@ -602,6 +671,7 @@ impl<'q> Lower<'q> {
 
     /// The condition of a `where`, as what it selects.
     pub fn filter(&mut self, node: &Expr) -> Predicate {
+        self.merged = Merged::of(node);
         self.condition(node).selects()
     }
 
@@ -643,6 +713,10 @@ impl<'q> Lower<'q> {
             holds.push(part.holds);
             has.extend(part.has);
         }
+        // Elasticsearch asks nothing where one is false for every event.
+        if parts.iter().any(|part| settled(part) == Settled::Is(false)) {
+            return Cond::sure(Predicate::all(holds));
+        }
         Cond {
             holds: Predicate::all(holds),
             has: (!has.is_empty()).then(|| Predicate::all(has)),
@@ -657,8 +731,15 @@ impl<'q> Lower<'q> {
         for part in parts {
             conds.push(self.condition(part));
         }
-        let has: Option<Vec<_>> = conds
+        // Elasticsearch leaves out what is false for every event.
+        let left = |part: &Expr| settled(part) != Settled::Is(false);
+        let some = parts.iter().any(left);
+        let asked = conds
             .iter()
+            .zip(parts)
+            .filter(|(_, part)| !some || left(part));
+        let has: Option<Vec<_>> = asked
+            .map(|(cond, _)| cond)
             .map(|p| p.has.as_ref().map(Predicate::again))
             .collect();
         let each = conds.into_iter().zip(parts);
@@ -741,6 +822,15 @@ impl<'q> Lower<'q> {
             && let Some(order) = numbers_in_order(&a, b)
         {
             return Cond::sure(Predicate::literal(truth(holds_of(sign, order))));
+        }
+        // A text and a number are in no order, and are not unequal either.
+        if let (Some(a), Some(b)) = (literal_of(left), &literal)
+            && !a.is_like(b)
+            && !matches!((&a, b), (Literal::Null, _) | (_, Literal::Null))
+        {
+            self.unasked(left);
+            self.unasked(right);
+            return Cond::none();
         }
         if let (Sign::Eq | Sign::Ne, Some(literal)) = (sign, &literal)
             && is_condition(left)

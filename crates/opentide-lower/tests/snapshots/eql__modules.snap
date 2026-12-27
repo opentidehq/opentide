@@ -3287,7 +3287,7 @@ any where concat(n) > 5
 
 ## "5" == 5
 any where "5" == 5
-{"alert":null,"language":"eql","mir":"1.0","plans":{"main":{"at":[0,18],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[10,18],"missing":false,"op":"eq","test":{"at":[10,13],"const":"5"},"values":[{"const":5}]}}},"profile":"eql/1"}
+{"alert":null,"language":"eql","mir":"1.0","plans":{"main":{"at":[0,18],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[10,18],"lit":false}}},"profile":"eql/1"}
 
 ## length(s) != "6"
 any where length(s) != "6"

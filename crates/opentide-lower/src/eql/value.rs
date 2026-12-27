@@ -57,6 +57,18 @@ pub enum Literal {
 }
 
 impl Literal {
+    /// Whether both are numbers, or both of another kind: Java puts no others in an order.
+    // unproved(pending #5241)
+    pub const fn is_like(&self, other: &Self) -> bool {
+        matches!(
+            (self, other),
+            (Self::Int(_) | Self::Real(..), Self::Int(_) | Self::Real(..))
+                | (Self::Text(_), Self::Text(_))
+                | (Self::Bool(_), Self::Bool(_))
+                | (Self::Null, Self::Null)
+        )
+    }
+
     /// Whether it is the number 0, with either sign.
     // unproved(pending #5241)
     pub fn is_zero(&self) -> bool {
