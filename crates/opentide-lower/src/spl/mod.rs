@@ -160,7 +160,7 @@ pub struct Lowering<'q> {
 
 verus! {
 
-impl<'q> Lowering<'q> {
+impl Lowering<'_> {
     /// The name in the search that stands for the element a list function looks at,
     /// with the element's own.
     pub closed spec fn elements(self) -> Map<Text, Text> {

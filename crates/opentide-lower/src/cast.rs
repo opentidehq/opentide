@@ -263,19 +263,19 @@ mod tests {
     #[test]
     fn a_cast_writes_its_options() {
         let field = || Term::field("a", None);
-        let real = [("call", "cast"), ("to", "real")];
-        assert_eq!(options(&number(field())), real);
+        let to_real = [("call", "cast"), ("to", "real")];
+        assert_eq!(options(&number(field())), to_real);
         assert_eq!(
             options(&seconds(field())),
-            [real[0], real[1], ("unit", "1s")]
+            [to_real[0], to_real[1], ("unit", "1s")]
         );
         assert_eq!(
             options(&moment(field())),
-            [real[0], ("to", "time"), ("unit", "1s")]
+            [to_real[0], ("to", "time"), ("unit", "1s")]
         );
         assert_eq!(
             options(&as_a(field(), Kind::Str, None)),
-            [real[0], ("to", "string")]
+            [to_real[0], ("to", "string")]
         );
     }
 }
