@@ -13,6 +13,8 @@ use opentide_semantics::meaning::World;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
+use opentide_semantics::text::{ascii_lower, fold};
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::value::Value;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::words::TextUnit as Unit;
@@ -23,7 +25,7 @@ use super::fits::{gives_call, keeps, textual};
 use super::once::{bound, held, held_one};
 #[cfg(verus_keep_ghost)]
 use super::texts_proof::{
-    begins, lemma_add_call, lemma_by_chars, lemma_from_the_end,
+    algorithm_of, lemma_hash, lemma_hash_made, begins, lemma_add_call, lemma_by_chars, lemma_from_the_end,
     lemma_greatest_call, lemma_held_nothing, lemma_substring,
 };
 use super::value::{Ty, Val};
@@ -206,8 +208,6 @@ impl Lower<'_> {
     }
 
     /// `HASH` by an algorithm the query writes.
-    // unproved(pending #5242)
-    #[verus_verify(external_body)]
     #[verus_spec(r =>
         ensures
             keeps(*old(self), *final(self)),
@@ -217,13 +217,33 @@ impl Lower<'_> {
         if args.len() != 2 {
             return None;
         }
-        let algorithm = algorithm_named(&self.string(&args[0])?);
+        let written = self.string(&args[0])?;
+        let algorithm = algorithm_named(&written);
         if !is_hash(&algorithm) {
             return None;
         }
-        let of = self.value(&args[1], stands).term;
-        let term = Term::call("hash", vec![of]).with("algorithm", algorithm.as_str());
-        Some(Val::one(term, Ty::Text))
+        proof_decl! {
+            let ghost before = *self;
+            let ghost name = written@;
+            let ghost word = algorithm@;
+            let ghost a = algorithm_of(word)->0;
+        }
+        let of = self.value(&args[1], stands);
+        proof_decl! { let ghost taken = of; }
+        let of = of.term;
+        let given = vec![of];
+        proof_decl! { let ghost all = given@; }
+        let call = Term::call("hash", given);
+        proof_decl! { let ghost first = call; }
+        let term = call.with("algorithm", algorithm.as_str());
+        proof_decl! { let ghost made = term; }
+        let r = Val::one(term, Ty::Text);
+        proof! {
+            lemma_hash_made(first, made, all, word, a);
+            assert(all =~= seq![taken.term]);
+            lemma_hash(before, args@, name, a, taken, made, r, stands);
+        }
+        Some(r)
     }
 
     /// `FIELD_EXTRACT`. The index holds each value of a `flattened` field as a
@@ -342,12 +362,56 @@ fn flagged(pattern: &str) -> (&str, Case) {
 }
 
 /// The name of an algorithm as a module has it, whatever its case and `-`.
+#[verus_spec(r =>
+    ensures
+        r@ == fold(Case::Ascii, written@).filter(|c: char| c != '-'),
+)]
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "a small letter is one byte, which is proved"
+)]
+#[expect(
+    clippy::manual_is_ascii_check,
+    reason = "`is_ascii_uppercase` has no specification"
+)]
 fn algorithm_named(written: &str) -> String {
-    lowercase(written).replace('-', "")
+    let mut name = String::new();
+    #[cfg_attr(verus_keep_ghost, verus_spec(iter =>
+        invariant
+            iter.seq() == written@,
+            name@ == written@.take(iter.index() as int).map_values(|c: char| ascii_lower(c))
+                .filter(|c: char| c != '-'),
+    ))]
+    for c in written.chars() {
+        proof! {
+            let at = iter.index() as int;
+            let lower = |c: char| ascii_lower(c);
+            let kept = |c: char| c != '-';
+            assert(written@.take(at + 1).map_values(lower).drop_last()
+                =~= written@.take(at).map_values(lower));
+            assert(written@.take(at + 1).map_values(lower).last() == ascii_lower(c));
+            reveal_with_fuel(Seq::filter, 1);
+        }
+        if c != '-' {
+            name.push(if matches!(c, 'A'..='Z') {
+                (c as u32 + 32) as u8 as char
+            } else {
+                c
+            });
+        }
+    }
+    proof! {
+        assert(written@.take(written@.len() as int) =~= written@);
+        assert(fold(Case::Ascii, written@) =~= written@.map_values(|c: char| ascii_lower(c)));
+    }
+    name
 }
 
 /// Whether a module has the algorithm.
-// unproved(pending #5242)
+#[verus_spec(r =>
+    ensures
+        r ==> algorithm_of(algorithm@) is Some,
+)]
 fn is_hash(algorithm: &str) -> bool {
     algorithm == "md5" || algorithm == "sha1" || algorithm == "sha256" || algorithm == "sha512"
 }

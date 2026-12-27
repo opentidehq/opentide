@@ -18,6 +18,10 @@ use opentide_semantics::meaning::World;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
+use opentide_semantics::alike::lemma_word;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::digest::hash;
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Text, Value, key, keys, one, two_to};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::words::{Algorithm, TextUnit as Unit};
@@ -27,7 +31,7 @@ use vstd::prelude::*;
 use super::expr::{Lower, Stands};
 #[cfg(verus_keep_ghost)]
 use super::fits::{
-    agrees_functions, calls, cols_of, column_in, const_of, covered, fits, fits_64, gives_expr, int_of, keeps, shaped,
+    agrees_functions, agrees_text_functions, calls, cols_of, has_code, column_in, const_of, covered, fits, fits_64, gives_expr, int_of, keeps, shaped,
     steady, textual, typed, whole_literal,
 };
 #[cfg(verus_keep_ghost)]
@@ -1099,6 +1103,262 @@ pub(super) proof fn lemma_substring_value(q: Asked, of: Expr, c: Call, start: in
     lemma_call_value(q, of, c);
     reveal(meaning::called);
     assert(meaning::is_value_argument(c.args@[1]));
+}
+
+// `HASH` -----------------------------------------------------------------------------
+/// The algorithm that a module writes so.
+pub(super) open spec fn algorithm_of(name: Text) -> Option<Algorithm> {
+    if name == "md5"@ {
+        Some(Algorithm::Md5)
+    } else if name == "sha1"@ {
+        Some(Algorithm::Sha1)
+    } else if name == "sha256"@ {
+        Some(Algorithm::Sha256)
+    } else if name == "sha512"@ {
+        Some(Algorithm::Sha512)
+    } else {
+        None
+    }
+}
+
+/// The word of an algorithm is read as that algorithm.
+pub(super) proof fn lemma_algorithm_word(name: Text, a: Algorithm)
+    requires
+        algorithm_of(name) == Some(a),
+    ensures
+        form::word_of::<Algorithm>(formal::Json::Str(name)) == Some(a),
+{
+    reveal_strlit("md5");
+    reveal_strlit("sha1");
+    reveal_strlit("sha256");
+    reveal_strlit("sha512");
+    lemma_word(a, formal::Json::Str(name));
+}
+
+/// What `HASH` gives of a value.
+pub(super) open spec fn digest(a: Algorithm, v: Value) -> Value {
+    match one(v) {
+        Value::Str(s) => Value::Str(hash(a, s)),
+        _ => Value::Missing,
+    }
+}
+
+/// `hash` of a module digests a text.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_hash_call(
+    e: Env,
+    a: Algorithm,
+    v: Value,
+    inner: spec_fn(int, Value) -> Fate<Value>,
+)
+    requires
+        textual(v),
+    ensures
+        call(e, means::Function::Hash { algorithm: a }, seq![v], false, inner) == Ok::<Value, Stop>(
+            digest(a, v),
+        ),
+{
+    reveal(call);
+    reveal(function);
+    let ones = seq![v].map_values(|x: Value| one(x));
+    assert(ones =~= seq![one(v)]);
+    assert(ones[0] == one(v));
+}
+
+/// A call of `hash` with its algorithm is read as such.
+pub(super) proof fn lemma_hash_made(
+    first: Term,
+    r: Term,
+    args: Seq<Term>,
+    word: Text,
+    a: Algorithm,
+)
+    requires
+        first.formal() == call_json("hash"@, each(args)),
+        plainly(first.formal()),
+        put_in(first.formal(), "algorithm"@, formal::Json::Str(word), r.formal()),
+        algorithm_of(word) == Some(a),
+    ensures
+        plainly(r.formal()),
+        opentide_semantics::canonical::get(r.formal(), "const"@) is None,
+        opentide_semantics::canonical::get(r.formal(), "field"@) is None,
+        made_call(r, means::Function::Hash { algorithm: a }, args),
+{
+    function_names!();
+    reveal_strlit("algorithm");
+    reveal_strlit("call");
+    reveal_strlit("args");
+    reveal_strlit("lists");
+    reveal_strlit("field");
+    reveal_strlit("const");
+    reveal_strlit("row");
+    lemma_one_option(
+        first.formal(),
+        "hash"@,
+        each(args),
+        "algorithm"@,
+        formal::Json::Str(word),
+        r.formal(),
+    );
+    lemma_algorithm_word(word, a);
+    assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies (
+    x matches means::Term::Call(g, xs, false) && g == (means::Function::Hash { algorithm: a })
+        && terms_say(each(args), xs)) by {
+        let deep = lemma_called(r.formal(), "hash"@, each(args), x);
+        reveal(form::function_form);
+        reveal(form::hash_form);
+    }
+}
+
+/// What holds of a covered call of a function that has code.
+pub(super) proof fn lemma_covered_call(q: Asked, choosing: bool, e: Expr, c: Call)
+    requires
+        e.says == Says::Call(c),
+        has_code(c.name@),
+        covered(q, choosing, e),
+    ensures
+        !(c.kind is Aggregate),
+        agrees_text_functions(q, c),
+{
+    hide(meaning::value);
+    assert(agrees_functions(q, e));
+}
+
+/// What `meaning` says of a `HASH` by an algorithm the query writes.
+pub(super) proof fn lemma_hash_value(q: Asked, of: Expr, c: Call, name: Text, a: Algorithm)
+    requires
+        of.says == Says::Call(c),
+        c.name@ == "hash"@,
+        c.args@.len() == 2,
+        !(c.kind is Aggregate),
+        meaning::text_literal(c.args@[0]) == Some(name),
+        meaning::algorithm(name) == Some(a),
+    ensures
+        meaning::value(q, of) == digest(a, meaning::value(q, c.args@[1])),
+        meaning::type_of(q.cols, of) == Ty::Text,
+        meaning::single(q.cols, of),
+{
+    function_names!();
+    lemma_call_value(q, of, c);
+    reveal(meaning::called);
+}
+
+/// The type of a `HASH`.
+pub(super) proof fn lemma_hash_typed(cols: meaning::Columns, of: Expr, c: Call)
+    requires
+        of.says == Says::Call(c),
+        c.name@ == "hash"@,
+    ensures
+        meaning::type_of(cols, of) == Ty::Text,
+        meaning::single(cols, of),
+{
+    function_names!();
+}
+
+/// `HASH` by an algorithm the query writes is the digest of the text.
+pub(super) proof fn lemma_hash(
+    l: Lower<'_>,
+    args: Seq<Expr>,
+    name: Text,
+    a: Algorithm,
+    of: Val,
+    made: Term,
+    r: Val,
+    stands: Stands,
+)
+    requires
+        args.len() == 2,
+        meaning::text_literal(args[0]) == Some(name),
+        meaning::algorithm(name) == Some(a),
+        gives_expr(l, of, args[1], stands),
+        made_call(made, means::Function::Hash { algorithm: a }, seq![of.term]),
+        r.term == made,
+        r.ty == Ty::Text,
+        r.one,
+        plainly(made.formal()),
+        const_of(made) is None,
+        column_in(made) is None,
+    ensures
+        forall|e: Expr| #[trigger] calls(e, "hash"@, args) ==> gives_expr(l, r, e, stands),
+{
+    let cols = cols_of(l.env);
+    assert forall|e: Expr| #[trigger] calls(e, "hash"@, args) implies gives_expr(
+        l,
+        r,
+        e,
+        stands,
+    ) by {
+        let c = match e.says {
+            Says::Call(c) => c,
+            _ => arbitrary(),
+        };
+        if typed(cols, e) {
+            lemma_hash_typed(cols, e, c);
+            lemma_shaped_call(cols, r, e, c);
+        }
+        assert forall|q: Asked, w: World, at: Scope|
+            #![trigger stays_worth(w, r.term, at, meaning::value(q, e))]
+            fits(l, q, w, at) && covered(q, stands.choosing, e) && steady(q, stands, e) implies {
+            &&& stays_worth(w, r.term, at, meaning::value(q, e))
+            &&& r.one ==> !(meaning::value(q, e) is List)
+        } by {
+            lemma_hash_at(l, args, name, a, of, made, stands, e, c, q, w, at);
+        }
+    }
+}
+
+/// [`lemma_hash`] where the call is asked.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_hash_at(
+    l: Lower<'_>,
+    args: Seq<Expr>,
+    name: Text,
+    a: Algorithm,
+    of: Val,
+    made: Term,
+    stands: Stands,
+    e: Expr,
+    c: Call,
+    q: Asked,
+    w: World,
+    at: Scope,
+)
+    requires
+        args.len() == 2,
+        meaning::text_literal(args[0]) == Some(name),
+        meaning::algorithm(name) == Some(a),
+        gives_expr(l, of, args[1], stands),
+        made_call(made, means::Function::Hash { algorithm: a }, seq![of.term]),
+        e.says == Says::Call(c),
+        calls(e, "hash"@, args),
+        fits(l, q, w, at),
+        covered(q, stands.choosing, e),
+        steady(q, stands, e),
+    ensures
+        stays_worth(w, made, at, meaning::value(q, e)),
+        !(meaning::value(q, e) is List),
+{
+    hide(covered);
+    hide(steady);
+    hide(typed);
+    hide(shaped);
+    hide(meaning::value);
+    function_names!();
+    lemma_argument(l, l, of, e, c, 1, stands, q, w, at);
+    let v = meaning::value(q, args[1]);
+    lemma_covered_call(q, stands.choosing, e, c);
+    assert(textual(v));
+    lemma_hash_value(q, e, c, name, a);
+    let out = digest(a, v);
+    assert forall|here: Scope| #[trigger] elsewhere(here, at) implies worth(w, made, here, out) by {
+        assert(worth(w, of.term, here, v));
+        let f = means::Function::Hash { algorithm: a };
+        assert forall|inner: spec_fn(int, Value) -> Fate<Value>| #[trigger]
+            call(w.env, f, seq![v], false, inner) == Ok::<Value, Stop>(out) by {
+            lemma_hash_call(w.env, a, v, inner);
+        }
+        lemma_call_worth(w, made, f, seq![of.term], here, seq![v], out);
+    }
 }
 
 } // verus!
