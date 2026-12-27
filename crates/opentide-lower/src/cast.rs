@@ -1,4 +1,5 @@
-//! Casts, which languages share: a value as a number, a text or a time.
+//! Casts that any language can use: a value as a number, a text or a time. SPL's
+//! translation does.
 //!
 //! What is proved: each has the value that `opentide_semantics::number::cast`
 //! gives, for every value, wherever it stands. What has none is `missing`.
