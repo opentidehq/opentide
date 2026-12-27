@@ -456,15 +456,18 @@ pub fn java_double(x: f64) -> String {
     let short = if plain {
         format!("{x}")
     } else {
-        format!("{x:e}")
+        format!("{x:E}")
     };
-    let digits = short.split('e').next().and_then(|s| s.split_once('.'));
+    let digits = short.split('E').next().and_then(|s| s.split_once('.'));
     let behind = digits.map_or(1, |(_, behind)| behind.len());
-    if plain {
+    let near = if plain {
         format!("{x:.behind$}")
     } else {
         format!("{x:.behind$E}")
-    }
+    };
+    // Below a power of two the numbers are closer together: there the nearest of so many
+    // digits may be another number.
+    if near.parse() == Ok(x) { near } else { short }
 }
 
 /// Whether a text is an address or a network of them.
@@ -1034,6 +1037,8 @@ mod tests {
             (f64::MAX, "1.7976931348623157E308"),
             (f64::MIN_POSITIVE, "2.2250738585072014E-308"),
             (5e-324, "4.9E-324"),
+            (2.0_f64.powi(-24), "5.960464477539063E-8"),
+            (2.0_f64.powi(89), "6.189700196426902E26"),
             (1_048_576.000_488_281_3, "1048576.0004882812"),
             (2_213_626_658_825_571.2, "2.2136266588255712E15"),
         ] {
