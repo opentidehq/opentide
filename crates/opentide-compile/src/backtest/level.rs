@@ -204,7 +204,6 @@ fn maybe(of: Option<&Setting<Duration>>) -> Duration {
 }
 
 /// The instant that a text names, if any.
-// unproved(library): `jiff` reads it
 #[verus_verify(external_body)]
 #[verus_spec(r =>
     ensures
@@ -215,7 +214,6 @@ fn read_instant(of: &str) -> Option<Timestamp> {
 }
 
 /// The time on a clock that a text names, if any.
-// unproved(library): `jiff` reads it
 #[verus_verify(external_body)]
 #[verus_spec(r =>
     ensures
