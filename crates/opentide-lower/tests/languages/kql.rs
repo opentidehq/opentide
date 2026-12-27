@@ -222,8 +222,13 @@ fn a_value_is_never_the_rows_that_an_as_names() {
         ("T_CL | as X | where X == 1", r#""field":"X""#),
         // The rows of `mv-apply` get the column from the row around them.
         (
-            "T_CL | as X | mv-apply l on (where X == 1)",
+            "T_CL | as X | mv-apply l on (summarize n = countif(X == 1))",
             r#"["param::row::X",{"field":"X"}]"#,
+        ),
+        // Those of one that reads an element at a time still have it.
+        (
+            "T_CL | as X | mv-apply l on (where X == 1)",
+            r#""field":"X""#,
         ),
     ] {
         let lowered = lower(query).unwrap();
@@ -338,6 +343,16 @@ fn a_rename_is_a_box_only_where_a_name_is_taken() {
     }
 }
 
+/// Of two lists of one name Kusto calls the second `x1`, which no lowering does yet.
+#[test]
+fn an_mv_apply_of_two_lists_of_one_name_is_a_box() {
+    for stages in ["extend n = 1", "summarize n = count()"] {
+        let query = format!("T | mv-apply x = a, x = b on ({stages})");
+        let module = lower(&query).unwrap().module.write();
+        assert!(module.contains(r#""box":"mv-apply""#), "{query}: {module}");
+    }
+}
+
 /// A table that is not read keeps its text in the box.
 #[test]
 fn a_datatable_that_is_a_box_keeps_its_text() {
@@ -389,4 +404,16 @@ fn a_typed_value_in_a_dynamic_is_no_null() {
     }
     let nested = written("[dynamic({'a': 1})]");
     assert!(nested.contains(r#""const":[{"a":1}]"#), "{nested}");
+}
+
+#[test]
+fn a_union_fills_the_texts_that_the_query_names() {
+    // `LogonType` is a number in one table and a text in the other.
+    let filled = |rest: &str| {
+        let query = format!("union SecurityEvent, DeviceLogonEvents | where {rest}");
+        let module = lower(&query).unwrap().module.write();
+        module.matches(r#"["LogonType_string",{"call""#).count()
+    };
+    assert_eq!(filled(r#"Computer == "x""#), 0);
+    assert_eq!(filled(r#"LogonType_string == "x""#), 1);
 }
