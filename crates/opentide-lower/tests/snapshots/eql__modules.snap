@@ -2307,7 +2307,7 @@ any where k in ("7", "abc")
 
 ## k == 1e1
 any where k == 1e1
-{"alert":null,"language":"eql","mir":"1.0","plans":{"main":{"at":[0,18],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[10,18],"missing":false,"op":"eq","test":{"at":[10,11],"field":"k"},"values":[{"const":"1e1"},{"const":10.0,"type":"real"}]}}},"profile":"eql/1"}
+{"alert":null,"language":"eql","mir":"1.0","plans":{"main":{"at":[0,18],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[10,18],"missing":false,"op":"eq","test":{"at":[10,11],"field":"k"},"values":[{"const":"10.0"},{"const":10.0,"type":"real"}]}}},"profile":"eql/1"}
 
 ## sequence by k [a where true] [b where true]
 sequence by k [a where true] [b where true]
@@ -3628,6 +3628,22 @@ any where s regex~ "\"<1\"-\"9>\"[a-c]"
 ## s regex~ "\"<ab>\"[a-c]"
 any where s regex~ "\"<ab>\"[a-c]"
 {"alert":null,"language":"eql","mir":"1.0","plans":{"main":{"at":[0,34],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[10,34],"case":"exact","dialect":"lucene","flags":"s","missing":false,"op":"regex","span":"whole","test":{"at":[10,11],"field":"s"},"values":[{"const":"\\<[aA][bB]\\>[a-c]"}]}}},"profile":"eql/1"}
+
+## a network written 08 beside a field of any type is asked
+any where f == "10.0.0.0/08"
+{"alert":null,"language":"eql","mir":"1.0","plans":{"main":{"at":[0,28],"input":{"name":"events","node":"source"},"node":"filter","where":{"any":[{"missing":false,"op":"eq","test":{"at":[10,11],"field":"f"},"values":[{"const":"10.0.0.0/08"}]},{"settle":{"as":"t","some":{"at":[10,11],"field":"f"},"where":{"all":[{"missing":false,"op":"eq","test":{"args":[{"element":"t"}],"call":"type_of"},"values":[{"const":"ip"}]},{"truth":{"args":[{"element":"t"},{"const":"10.0.0.0/08"}],"box":"==","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}]}}}],"at":[10,28]}}},"profile":"eql/1"}
+
+## an address with a zone beside a field of any type is asked
+any where f == "fe80::1%eth0"
+{"alert":null,"language":"eql","mir":"1.0","plans":{"main":{"at":[0,29],"input":{"name":"events","node":"source"},"node":"filter","where":{"any":[{"missing":false,"op":"eq","test":{"at":[10,11],"field":"f"},"values":[{"const":"fe80::1%eth0"}]},{"settle":{"as":"t","some":{"at":[10,11],"field":"f"},"where":{"all":[{"missing":false,"op":"eq","test":{"args":[{"element":"t"}],"call":"type_of"},"values":[{"const":"ip"}]},{"truth":{"args":[{"element":"t"},{"const":"fe80::1%eth0"}],"box":"==","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}]}}}],"at":[10,29]}}},"profile":"eql/1"}
+
+## an address with a zone is asked
+any where cidrMatch(source.ip, "fe80::1%eth0")
+{"alert":null,"language":"eql","mir":"1.0","plans":{"main":{"at":[0,46],"input":{"name":"events","node":"source"},"node":"filter","where":{"at":[10,46],"settle":{"truth":{"args":[{"row":true},{"const":"cidrMatch(source.ip, \"fe80::1%eth0\")"}],"at":[10,46],"box":"cidrMatch","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}}},"profile":"eql/1"}
+
+## a time from now past what a module reads is asked
+any where event.created < "now+100000d"
+{"alert":null,"language":"eql","mir":"1.0","plans":{"main":{"at":[0,39],"input":{"name":"events","node":"source"},"node":"filter","where":{"any":[{"missing":false,"op":"lt","test":{"at":[10,23],"field":"event.created"},"values":[{"const":"now+100000d"}]},{"settle":{"as":"t","some":{"at":[10,23],"field":"event.created"},"where":{"all":[{"missing":false,"op":"eq","test":{"args":[{"element":"t"}],"call":"type_of"},"values":[{"const":"time"}]},{"truth":{"args":[{"element":"t"},{"const":"now+100000d"}],"box":"<","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}]}}}],"at":[10,39]}}},"profile":"eql/1"}
 
 ## the host fails on a regular expression that is not read
 any where b regex "x{2000}y*" or a == "k"
