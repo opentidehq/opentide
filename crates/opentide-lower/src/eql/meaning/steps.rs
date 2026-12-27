@@ -45,15 +45,7 @@ pub ghost struct Log {
 
 /// What a condition is asked of, for one event; `renamed` as in `Asked`.
 pub open spec fn asked_at(log: Log, renamed: Seq<(Text, Text)>, row: Record) -> Asked {
-    Asked {
-        env: log.env,
-        own: log.own,
-        now: log.now,
-        ecs: log.ecs,
-        query: log.query,
-        renamed,
-        row,
-    }
+    Asked { env: log.env, own: log.own, now: log.now, ecs: log.ecs, query: log.query, renamed, row }
 }
 
 /// What a field of an event holds, by the name a query or a request gives it.
@@ -72,7 +64,6 @@ pub open spec fn time_of(log: Log, row: Record) -> Option<int> {
 }
 
 // Keys.
-
 /// The value(s) of one key for an event. A key that is no field has none:
 /// Elasticsearch refuses it ("Unsupported join key").
 pub open spec fn key_value(log: Log, key: Key, row: Record) -> Value {
@@ -111,8 +102,7 @@ pub open spec fn has_values(log: Log, by: Seq<Key>, row: Record, values: Seq<Val
 /// key, as the MIR compares keys. A sample joins by these (a `long` 1 and a `double`
 /// 1.0 are one key there); a sequence does not (see `sequences`).
 pub open spec fn has_key(log: Log, by: Seq<Key>, row: Record, key: Seq<Joined>) -> bool {
-    exists|values: Seq<Value>|
-        #[trigger] has_values(log, by, row, values) && as_keys(values) == key
+    exists|values: Seq<Value>| #[trigger] has_values(log, by, row, values) && as_keys(values) == key
 }
 
 /// The keys of a step: "`sequence by`" before the step's own.
@@ -310,13 +300,7 @@ pub open spec fn asks_of(log: Log, by: Seq<Key>, from: Term, to: Term, row: Reco
 /// Whether an event is one of step `n` of `terms`, the steps that are no `until`:
 /// its own brackets and keys, and, for a step that must be there, what every other
 /// such step asks of its keys. A sequence asks for a time beside this.
-pub open spec fn is_of_step(
-    log: Log,
-    by: Seq<Key>,
-    terms: Seq<Term>,
-    n: int,
-    row: Record,
-) -> bool {
+pub open spec fn is_of_step(log: Log, by: Seq<Key>, terms: Seq<Term>, n: int, row: Record) -> bool {
     &&& is_event_of(log, by, terms[n], row)
     &&& !terms[n].missing ==> forall|j: int|
         0 <= j < terms.len() && j != n && !terms[j].missing ==> asks_of(
@@ -334,8 +318,9 @@ pub open spec fn is_of_step(
 /// and then lose the `or`: with `sequence [any where n == 5 or s == "q"]
 /// [b where true]`, an event that meets neither is taken. Not modelled.
 pub open spec fn is_lost_or(term: Term) -> bool {
-    term.events matches Some(events) && events.category is None && (
-    events.condition matches Some(condition) && condition.says is Or)
+    term.events matches Some(events) && events.category is None && (events.condition matches Some(
+        condition,
+    ) && condition.says is Or)
 }
 
 /// A branch of an `or` that Elasticsearch may simplify away, or out of the `or`: an
@@ -364,9 +349,7 @@ pub open spec fn is_other_optional(e: Expr, keys: Seq<Text>) -> bool {
 /// Elasticsearch's optimizer makes of it is written nowhere.
 pub open spec fn is_rewritten(by: Seq<Key>, term: Term) -> bool {
     let keys = names_of(keys_at(by, term));
-    term.events matches Some(events) && (events.condition matches Some(condition) && exists|
-        i: int,
-    |
+    term.events matches Some(events) && (events.condition matches Some(condition) && exists|i: int|
         0 <= i < conjuncts(condition).len() && is_rewritten_part(
             #[trigger] conjuncts(condition)[i],
             keys,
