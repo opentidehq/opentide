@@ -532,10 +532,10 @@ fn all_renamed(right: &Vec<Line>, names: &Vec<(String, String)>) -> Vec<Line> {
     ))]
     while i < right.len() {
         proof! { assert(lines_of(right@)[i as int] == line_of(right@[i as int])); }
-        out.push(Line {
-            row: renamed(&right[i].row, names),
-            behind: right[i].behind.again(),
-        });
+        out.push(Line::new(
+            renamed(&right[i].row, names),
+            right[i].behind.again(),
+        ));
         i += 1;
     }
     proof! { assert(lines_of(out@) =~= all); }
@@ -551,10 +551,10 @@ fn all_renamed(right: &Vec<Line>, names: &Vec<(String, String)>) -> Vec<Line> {
         },
 )]
 fn one_pair(left: &Line, other: &Line, clash: Clash, budget: &Budget) -> Result<Line, Ended> {
-    Ok(Line {
-        row: both(&left.row, &other.row, clash),
-        behind: left.behind.with(&other.behind, budget)?,
-    })
+    Ok(Line::new(
+        both(&left.row, &other.row, clash),
+        left.behind.with(&other.behind, budget)?,
+    ))
 }
 
 /// Puts a left row with each right one it matches behind the others.
