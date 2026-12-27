@@ -8,7 +8,7 @@ use opentide_semantics::env::{Env, Site, came_at, picked, shuffled};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::formed::extends;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::function::sorted;
+use opentide_semantics::function::{placed, sorted};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::keys::{By, places};
 #[cfg(verus_keep_ghost)]
@@ -35,9 +35,9 @@ use crate::keyed::all_again;
 #[cfg(verus_keep_ghost)]
 use crate::picks::numbers_of;
 use crate::picks::order;
+use crate::sorting::sizes_in_order;
 #[cfg(verus_keep_ghost)]
 use crate::sorting::{below, by_size, first};
-use crate::sorting::sizes_in_order;
 use crate::standing::{Way, in_order};
 #[cfg(verus_keep_ghost)]
 use crate::standing::{by_place, lemma_sorted, lemma_stands, places_of, runs};
@@ -170,12 +170,18 @@ fn by_event<'a>(g: &Given<'_>, rows: &Vec<&'a Entered>) -> Vec<&'a Entered> {
         i += 1;
     }
     let found = sizes_in_order(&places);
+    proof! {
+        lemma_by_size(turns_of(rows@), formal::by_event(given_by(*g).came), places@);
+        lemma_sorted_len(turns_of(rows@), formal::by_event(given_by(*g).came));
+        assert(ints_of(found@).len() == found@.len());
+    }
     let mut out: Vec<&'a Entered> = Vec::with_capacity(found.len());
     let mut k: usize = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             k <= found@.len(),
             out@.len() == k,
+            found@.len() == rows@.len(),
             below(ints_of(found@), rows@.len() as int),
             forall|j: int| 0 <= j < k ==> #[trigger] out@[j] == rows@[found@[j] as int],
         decreases found@.len() - k,
@@ -188,7 +194,6 @@ fn by_event<'a>(g: &Given<'_>, rows: &Vec<&'a Entered>) -> Vec<&'a Entered> {
     proof! {
         let items = turns_of(rows@);
         let by = formal::by_event(given_by(*g).came);
-        lemma_by_size(items, by, places@);
         assert(turns_of(out@) =~= sorted(items, by)) by {
             assert forall|j: int| 0 <= j < out@.len() implies #[trigger] turns_of(out@)[j]
                 == items[found@[j] as int] by {
@@ -228,7 +233,7 @@ fn in_one_order<'a>(
     let picks = order(g, rows.len())?;
     proof_decl! { let ghost given = turns_of(rows@); }
     proof_with! { Ghost(ways@.len()) }
-    let rows = &by_event(g, rows);
+    let rows = by_event(g, rows);
     let mut places: Vec<Vec<Value>> = Vec::with_capacity(picks.len());
     let mut i: usize = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
@@ -844,6 +849,29 @@ fn has_met(h: &Hunt<'_>, all: &Vec<Met<'_>>, one: Met<'_>) -> bool {
 }
 
 verus! {
+
+/// Items in order are as many.
+proof fn lemma_sorted_len<T>(items: Seq<T>, by: spec_fn(T, T) -> Order)
+    ensures
+        sorted(items, by).len() == items.len(),
+    decreases items.len(),
+{
+    if items.len() > 0 {
+        lemma_sorted_len(items.drop_last(), by);
+        lemma_placed_len(sorted(items.drop_last(), by), items.last(), by);
+    }
+}
+
+/// One put in its place makes one more.
+proof fn lemma_placed_len<T>(items: Seq<T>, x: T, by: spec_fn(T, T) -> Order)
+    ensures
+        placed(items, x, by).len() == items.len() + 1,
+    decreases items.len(),
+{
+    if items.len() > 0 && by(items.last(), x) is After {
+        lemma_placed_len(items.drop_last(), x, by);
+    }
+}
 
 /// Items that stand as some numbers do are in their order.
 proof fn lemma_by_size<T>(items: Seq<T>, by: spec_fn(T, T) -> Order, sizes: Seq<usize>)

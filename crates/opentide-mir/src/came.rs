@@ -45,7 +45,7 @@ closed spec fn are_first(at: Map<Text, usize>, of: Seq<Text>) -> bool {
     &&& forall|k: int| 0 <= k < of.len() ==> at.contains_key(#[trigger] of[k])
 }
 
-impl Came<'_> {
+impl<'a> Came<'a> {
     /// Each identity is where it first stands.
     #[verifier::type_invariant]
     closed spec fn wf(self) -> bool {

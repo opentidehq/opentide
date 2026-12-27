@@ -10,7 +10,9 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::Crumb;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::env::{Env, Fate, Run, Scope as Sees, Site, Table, each, each_row, shuffled};
+use opentide_semantics::env::{
+    Env, Fate, Run, Scope as Sees, Site, Table, each, each_row, shuffled,
+};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::equation::{ending, sequence_is};
 #[cfg(verus_keep_ghost)]

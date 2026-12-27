@@ -118,7 +118,7 @@ proof fn lemma_unknown(g: Given, own: Map<Text, Text>, of: Choice<String>, taken
         ),
 {
     reveal(always_known);
-    let e = lemma_some_env(*g);
+    let e = lemma_some_env(g);
     assert(opentide_semantics::env::taken(e, option_of(of)) == taken@);
 }
 

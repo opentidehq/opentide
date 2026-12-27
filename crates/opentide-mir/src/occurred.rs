@@ -440,6 +440,54 @@ pub(crate) proof fn lemma_filtered_same<T>(of: Seq<T>, a: spec_fn(T) -> bool, b:
 
 } // verus!
 
+verus! {
+
+/// The row of one occurrence.
+spec fn one_row(x: formal::Search, f: Found, n: nat) -> opentide_semantics::env::Tuple {
+    formal::rows_of(x, seq![f], n)[0]
+}
+
+} // verus!
+
+/// The row of one occurrence.
+#[verus_verify(spinoff_prover)]
+#[verus_spec(r =>
+    with
+        Ghost(w): Ghost<Here<'_>>,
+    requires
+        is_ready(w, *h, *p),
+        found@.len() == h.wanted@.len(),
+        found@.len() > 0,
+        all_met(*h, found@),
+    ensures
+        match r {
+            Ok(r) => forall|f: World, s: Sees| suits(w, f) ==> line_of(r) == one_row(
+                #[trigger] search(*h, *p, f, s),
+                found_of(found@),
+                h.limits@.len(),
+            ),
+            Err(why) => why == Ended::Lacks(Lacks::Budget),
+        },
+)]
+fn row_of(h: &Hunt<'_>, p: &Plan, found: &Vec<Met<'_>>, budget: &Budget) -> Result<Line, Ended> {
+    proof_with! { Ghost(w) }
+    let made = output(h, p, found);
+    let mut row = made;
+    proof_with! { Ghost(w), Ghost(*p) }
+    let first = time_of(h, found, false);
+    proof_with! { Ghost(w), Ghost(*p) }
+    let last = time_of(h, found, true);
+    set(&mut row, "first".to_string(), first);
+    set(&mut row, "last".to_string(), last);
+    let behind = events(found, budget)?;
+    proof! {
+        reveal(is_hunt);
+        assert forall|f: World, s: Sees| suits(w, f) implies
+            (#[trigger] search(*h, *p, f, s)).seq.ties == h.ties by {}
+    }
+    Ok(Line::new(row, behind))
+}
+
 /// The rows of some occurrences.
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
@@ -473,28 +521,18 @@ pub(crate) fn rows_of(
             is_ready(w, *h, *p),
             all_whole(*h, all@),
             forall|f: World, s: Sees, k: int| #![trigger search(*h, *p, f, s), out@[k]]
-                suits(w, f) && 0 <= k < i ==> line_of(out@[k]) == formal::rows_of(
+                suits(w, f) && 0 <= k < i ==> line_of(out@[k]) == one_row(
                     search(*h, *p, f, s),
-                    founds_of(all@),
+                    founds_of(all@)[k],
                     h.limits@.len(),
-                )[k],
+                ),
         decreases all@.len() - i,
     ))]
     while i < all.len() {
-        let found = &all[i];
+        proof! { assert(founds_of(all@)[i as int] == found_of(all@[i as int]@)); }
         proof_with! { Ghost(w) }
-        let made = output(h, p, found);
-        let mut row = made;
-        proof_with! { Ghost(w), Ghost(*p) }
-        let first = time_of(h, found, false);
-        proof_with! { Ghost(w), Ghost(*p) }
-        let last = time_of(h, found, true);
-        set(&mut row, "first".to_string(), first);
-        set(&mut row, "last".to_string(), last);
-        proof! {
-            assert(founds_of(all@)[i as int] == found_of(found@));
-        }
-        out.push(Line::new(row, events(found, budget)?));
+        let made = row_of(h, p, &all[i], budget);
+        out.push(made?);
         i += 1;
     }
     proof! {
