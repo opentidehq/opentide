@@ -654,40 +654,17 @@ pub(super) fn spoken(written: &str) -> String {
     out
 }
 
-verus! {
-
-/// What `inside` takes off: the double quotes around the whole.
-pub open spec fn bare_of(t: Text) -> Text {
-    if t.len() >= 2 && t[0] == '"' && t.last() == '"' {
-        t.subrange(1, t.len() - 1)
-    } else {
-        t
-    }
+/// A word without the double quotes around the whole of it. Single quotes are characters of
+/// it (measured).
+#[verus_spec(r => ensures r@ == terms::unquoted(written@))]
+pub(super) fn unquote(written: &str) -> String {
+    let s = characters(written);
+    let both = s.len() >= 2 && s[0] == '"' && s[s.len() - 1] == '"';
+    let (from, to) = if both { (1, s.len() - 1) } else { (0, s.len()) };
+    let bare = piece(s.as_slice(), from, to);
+    proof! { assert(bare@ =~= terms::unquoted(written@)); }
+    bare
 }
-
-/// Where `TERM` or `CASE` holds no single quote, only double quotes are taken off and
-/// looked for, so this is what the meaning says.
-pub proof fn lemma_bare_is_unquoted(t: Text)
-    requires
-        !t.contains('\''),
-    ensures
-        bare_of(t) == terms::unquoted(t),
-        terms::has_quote(bare_of(t)) == (bare_of(t).contains('"') || bare_of(t).contains('`')),
-{
-    if t.len() >= 2 {
-        assert(t.contains(t[0]));
-    }
-    let b = bare_of(t);
-    if b.contains('\'') {
-        let i = choose|i: int| 0 <= i < b.len() && b[i] == '\'';
-        if t.len() >= 2 && t[0] == '"' && t.last() == '"' {
-            assert(t[i + 1] == '\'');
-        }
-        assert(t.contains('\''));
-    }
-}
-
-} // verus!
 
 #[verus_verify]
 impl Lowering<'_> {
@@ -696,47 +673,37 @@ impl Lowering<'_> {
     #[verus_spec(r =>
         ensures
             of.inside is None ==> r is None,
-            of.inside matches Some(w) ==> (r is None <==> bare_of(w@).contains('"')
-                || bare_of(w@).contains('`')),
+            of.inside matches Some(w) ==> (r is None <==> terms::has_quote(
+                terms::unquoted(w@),
+            )),
             of.inside matches Some(w) ==> (r matches Some(t) ==> t@ == terms::unescaped(
-                bare_of(w@),
+                terms::unquoted(w@),
             )),
     )]
     fn inside(of: &Directive) -> Option<String> {
         let Some(written) = &of.inside else {
             return None;
         };
-        let s = characters(written.as_str());
-        let both = s.len() >= 2 && s[0] == '"' && s[s.len() - 1] == '"';
-        let (from, to) = if both { (1, s.len() - 1) } else { (0, s.len()) };
-        proof_decl! { let ghost bare = s@.subrange(from as int, to as int); }
-        proof! { assert(bare =~= bare_of(written@)); }
-        let mut i = from;
+        let bare = unquote(written.as_str());
+        let s = characters(bare.as_str());
+        let mut i = 0;
         #[cfg_attr(verus_keep_ghost, verus_spec(
             invariant
-                from <= i <= to <= s@.len(),
-                s@ == written@,
+                i <= s@.len(),
+                s@ == bare@,
+                bare@ == terms::unquoted(written@),
                 of.inside matches Some(x) && x@ == written@,
-                bare == s@.subrange(from as int, to as int),
-                bare == bare_of(written@),
-                forall|k: int| from <= k < i ==> #[trigger] s@[k] != '"' && s@[k] != '`',
-            decreases to - i,
+                forall|k: int| 0 <= k < i ==> #[trigger] s@[k] != '"' && s@[k] != '`',
+            decreases s@.len() - i,
         ))]
-        while i < to {
+        while i < s.len() {
             if s[i] == '"' || s[i] == '`' {
-                proof! { assert(bare[i - from] == s@[i as int]); assert(bare.contains(bare[i - from])); }
+                proof! { assert(bare@.contains(bare@[i as int])); }
                 return None;
             }
             i += 1;
         }
-        proof! {
-            assert forall|k: int| 0 <= k < bare.len() implies #[trigger] bare[k] != '"'
-                && bare[k] != '`' by {
-                assert(bare[k] == s@[k + from]);
-            }
-        }
-        let text = piece(s.as_slice(), from, to);
-        Some(spoken(text.as_str()))
+        Some(spoken(bare.as_str()))
     }
 }
 
@@ -1475,8 +1442,6 @@ pub(super) open spec fn heard_directive(on: On, w: World, of: Directive) -> bool
     &&& !(known_of(on.cols, "_raw"@).kind is Time)
     &&& of.inside matches Some(inside) ==> {
         let held = terms::unescaped(terms::unquoted(inside@));
-        &&& !inside@.contains('\'')
-        &&& of.is_term && terms::has_minor(held) ==> !wild(terms::between_stars(held))
         &&& heard_words(
             on,
             w,
@@ -2526,8 +2491,9 @@ verus! {
 spec fn read_inside(of: Directive, read: Option<Text>) -> bool {
     match of.inside {
         None => read is None,
-        Some(w) => (read is None <==> bare_of(w@).contains('"') || bare_of(w@).contains('`')) && (
-        read matches Some(t) ==> t == terms::unescaped(bare_of(w@))),
+        Some(w) => (read is None <==> terms::has_quote(terms::unquoted(w@))) && (read matches Some(
+            t,
+        ) ==> t == terms::unescaped(terms::unquoted(w@))),
     }
 }
 
@@ -2569,19 +2535,6 @@ spec fn boxed_said(r: Predicate, written: Text) -> bool {
         )
 }
 
-/// What is read of a directive is what the meaning reads, where it holds no `'`.
-proof fn lemma_read_is_meant(on: On, w: World, of: Directive, read: Option<Text>)
-    requires
-        read_inside(of, read),
-        heard_directive(on, w, of),
-        of.inside is Some,
-    ensures
-        terms::has_quote(terms::unquoted(of.inside->0@)) == (read is None),
-        read matches Some(t) ==> t == terms::unescaped(terms::unquoted(of.inside->0@)),
-{
-    lemma_bare_is_unquoted(of.inside->0@);
-}
-
 proof fn lemma_said_boxed(
     me: Lowering,
     table: Table,
@@ -2592,7 +2545,9 @@ proof fn lemma_said_boxed(
     requires
         read_inside(of, read),
         boxed_said(r, of.text@),
-        read matches Some(t) ==> of.is_term && terms::has_major(t),
+        read matches Some(t) ==> of.is_term && (terms::has_major(t) || terms::has_minor(t) && wild(
+            terms::between_stars(t),
+        )),
     ensures
         said_as_meant(me, table, r, of),
 {
@@ -2601,6 +2556,12 @@ proof fn lemma_said_boxed(
     hide(terms::has_quote);
     hide(terms::has_major);
     hide(terms::splunk_says);
+    hide(terms::has_minor);
+    hide(terms::between_stars);
+    hide(terms::worded);
+    hide(terms::in_raw);
+    hide(clear_of_codes);
+    reveal(wild);
     assert forall|on: On, w: World, at: Scope|
         me.fits(table, on, w, at) && heard_directive(on, w, of) implies #[trigger] true_when(
         w,
@@ -2608,9 +2569,6 @@ proof fn lemma_said_boxed(
         at,
         directive_holds(on, of, me.loose),
     ) by {
-        if of.inside is Some {
-            lemma_read_is_meant(on, w, of, read);
-        }
         assert(directive_holds(on, of, me.loose) == terms::splunk_says(on, "search"@, of.text@));
         assert(true_when(w, r, at, terms::splunk_says(on, "search"@, of.text@)));
     }
@@ -2650,7 +2608,6 @@ proof fn lemma_said_word(
         at,
         directive_holds(on, of, me.loose),
     ) by {
-        lemma_read_is_meant(on, w, of, Some(held));
         assert(directive_holds(on, of, me.loose) == words_hold(on, held, false, case));
         assert(true_when(w, r, at, words_hold(on, held, false, case)));
     }
@@ -2670,6 +2627,7 @@ proof fn lemma_said_term(me: Lowering, table: Table, r: Predicate, of: Directive
         of.is_term,
         !terms::has_major(held),
         terms::has_minor(held),
+        !wild(terms::between_stars(held)),
         words_said(me, table, r, held, true, Case::Ascii),
         terms::star_before(held) && terms::star_behind(held) || !me.loose && !terms::star_before(
             held,
@@ -2693,7 +2651,6 @@ proof fn lemma_said_term(me: Lowering, table: Table, r: Predicate, of: Directive
         at,
         directive_holds(on, of, me.loose),
     ) by {
-        lemma_read_is_meant(on, w, of, Some(held));
         lemma_term_meaning(on, of, held, !me.loose);
         assert(true_when(w, r, at, words_hold(on, held, true, Case::Ascii)));
     }
@@ -2716,6 +2673,7 @@ proof fn lemma_said_either(
         of.is_term,
         !terms::has_major(held),
         terms::has_minor(held),
+        !wild(terms::between_stars(held)),
         !(terms::star_before(held) && terms::star_behind(held)),
         me.loose || terms::star_before(held) || terms::star_behind(held),
         forall|table: Table, on: On, w: World, at: Scope| #[trigger]
@@ -2752,7 +2710,6 @@ proof fn lemma_said_either(
         at,
         directive_holds(on, of, me.loose),
     ) by {
-        lemma_read_is_meant(on, w, of, Some(held));
         assert(second.fits(table, on, w, at));
         lemma_words_both(me, second, table, of, held, term, phrase, boxed, on, w, at);
         lemma_term_or_phrase(
@@ -2788,6 +2745,7 @@ proof fn lemma_words_both(
     requires
         of.is_term,
         terms::has_minor(held),
+        !wild(terms::between_stars(held)),
         of.inside matches Some(inside) && held == terms::unescaped(terms::unquoted(inside@)),
         heard_directive(on, w, of),
         me.fits(table, on, w, at),
@@ -2809,7 +2767,6 @@ proof fn lemma_words_both(
     hide(clear_of_codes);
     reveal(words_said);
     assert(heard_words(on, w, held, Case::Ascii));
-    assert(!wild(terms::between_stars(held)));
     assert(true_when(w, term, at, words_hold(on, held, true, Case::Ascii)));
     assert(true_when(w, phrase, at, words_hold(on, held, false, Case::Ascii)));
     assert(true_when(w, boxed, at, terms::splunk_says(on, "search"@, of.text@)));
@@ -3215,9 +3172,25 @@ impl Lowering<'_> {
             proof! { reveal(Lowering::same_but_cuts); lemma_said_word(me, *table, r, *of, held, case); }
             return r;
         }
+        // With a `*` inside it is Splunk's to say.
+        let parts = shape(inside.as_str());
+        proof! {
+            lemma_shape_facts(held, parts);
+            lemma_between_stars(held, parts.lo as int, parts.hi as int);
+        }
+        if parts.made.star {
+            let r = self.unread(&of.text, at);
+            proof! {
+                old(self).lemma_same_self();
+                reveal(Lowering::same_but_cuts);
+                lemma_said_boxed(me, *table, r, *of, read);
+            }
+            return r;
+        }
+        // With a `*` at an end it finds one or the other, by how the events were indexed
+        // (measured).
         let term = self.words(inside.as_str(), table, true, Case::Ascii);
         proof_decl! { let ghost first_part = term; }
-        // With a `*` it finds one or the other, by how the events were indexed (measured).
         let chars = characters(inside.as_str());
         proof! { lemma_not_empty(held); }
         let (start, end) = (chars[0] == '*', chars[chars.len() - 1] == '*');

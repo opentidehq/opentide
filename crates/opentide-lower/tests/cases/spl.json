@@ -5320,6 +5320,43 @@
     "ids": ["a"]
   },
   {
+    "name": "words: a phrase in single quotes",
+    "query": "index=main 'foo bar'",
+    "covers": ["command::search"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [
+      {"fields": {"index": "main", "id": "1", "_raw": "x 'foo bar' y"}},
+      {"fields": {"index": "main", "id": "2", "_raw": "x foo bar y"}}
+    ],
+    "ids": ["a"]
+  },
+  {
+    "name": "words: CASE keeps single quotes",
+    "query": "index=main CASE('Foo')",
+    "covers": ["command::search"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [
+      {"fields": {"index": "main", "id": "1", "_raw": "x 'Foo' y"}},
+      {"fields": {"index": "main", "id": "2", "_raw": "x Foo y"}},
+      {"fields": {"index": "main", "id": "3", "_raw": "x 'foo' y"}}
+    ],
+    "ids": ["a"]
+  },
+  {
+    "name": "words: single quotes are characters of the word",
+    "query": "index=main 'foo'",
+    "covers": ["command::search"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events",
+    "events": [
+      {"fields": {"index": "main", "id": "1", "_raw": "x 'Foo' y"}},
+      {"fields": {"index": "main", "id": "2", "_raw": "x Foo y"}}
+    ],
+    "ids": ["a"]
+  },
+  {
     "name": "words: a hard space is no blank",
     "query": "index=main \"*a\u00a0b*\"",
     "covers": ["command::search"],

@@ -6,7 +6,6 @@ use super::expression::{is, macro_box};
 #[cfg(verus_keep_ghost)]
 use super::meaning::{On, terms};
 use super::plain::{Among, Asked, Asks, At, Compare, Given, Pipeline, Search, When};
-use super::read::quoted;
 use super::settled;
 use super::stages::MOST_OF_A_SUBSEARCH;
 use super::table::{Kind, Table, own, whole};
@@ -14,7 +13,7 @@ use super::table::{Kind, Table, own, whole};
 use super::times::{
     asked_time, asked_word, is_start, is_text, lemma_asked_word, lemma_dressed_worth,
 };
-use super::words::spoken;
+use super::words::{spoken, unquote};
 use crate::form::{
     Agg, Aggregate, Argument, Boxed, Choice, From as Who, Keys, Limit, Op, Order, Predicate, Reach,
     Term, Why,
@@ -321,8 +320,8 @@ impl Lowering<'_> {
                 Predicate::literal(Truth::True)
             }
             Asks::Word(written) => {
-                let word = quoted(written).map_or(written.as_str(), |(inside, _)| inside);
-                self.words(&spoken(word), table, false, Case::Ascii)
+                let word = unquote(written);
+                self.words(&spoken(&word), table, false, Case::Ascii)
             }
         };
         made.at(of.at.span, &of.at.via)
