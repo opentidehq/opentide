@@ -18,6 +18,8 @@ mod calls;
 mod combine;
 mod compare;
 mod compared;
+#[cfg(verus_keep_ghost)]
+mod excluded;
 mod expr;
 mod filter;
 mod group;

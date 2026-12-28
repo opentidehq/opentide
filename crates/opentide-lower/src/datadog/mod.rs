@@ -14,6 +14,8 @@
 pub mod bounds;
 pub mod clause;
 pub mod compared;
+#[cfg(verus_keep_ghost)]
+mod excluded;
 pub mod fields;
 pub mod letters;
 #[cfg(verus_keep_ghost)]

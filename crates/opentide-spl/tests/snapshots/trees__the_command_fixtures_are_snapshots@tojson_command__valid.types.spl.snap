@@ -1,0 +1,75 @@
+---
+source: crates/opentide-spl/tests/trees.rs
+expression: render(&body(path))
+input_file: crates/testdata/corpus/spl/tojson_command__valid.types.spl
+---
+SOURCE_FILE@0..89
+  PIPELINE@0..89
+    BARE_SEARCH@0..10
+      FIELD_VALUE@0..10
+        FIELD_REF@0..5
+          IDENTIFIER@0..5
+            IDENT@0..5 "index"
+        EQ@5..6 "="
+        FIELD_VALUE_RHS@6..10
+          IDENTIFIER@6..10
+            IDENT@6..10 "main"
+    WHITESPACE@10..11 " "
+    PIPE@11..12 "|"
+    WHITESPACE@12..13 " "
+    TOJSON_COMMAND@13..89
+      TOJSON_KW@13..19 "tojson"
+      WHITESPACE@19..20 " "
+      FUNCTION_CALL@20..31
+        IDENTIFIER@20..24
+          IDENT@20..24 "auto"
+        L_PAREN@24..25 "("
+        GLOB@25..30
+          GLOB_TOKEN@25..30 "user*"
+        R_PAREN@30..31 ")"
+      WHITESPACE@31..32 " "
+      FUNCTION_CALL@32..42
+        IDENTIFIER@32..35
+          IDENT@32..35 "num"
+        L_PAREN@35..36 "("
+        IDENTIFIER@36..41
+          IDENT@36..41 "count"
+        R_PAREN@41..42 ")"
+      WHITESPACE@42..43 " "
+      FUNCTION_CALL@43..55
+        IDENTIFIER@43..47
+          IDENT@43..47 "auto"
+        L_PAREN@47..48 "("
+        FUNCTION_CALL@48..54
+          IDENTIFIER@48..51
+            IDENT@48..51 "sum"
+          L_PAREN@51..52 "("
+          IDENTIFIER@52..53
+            IDENT@52..53 "x"
+          R_PAREN@53..54 ")"
+        R_PAREN@54..55 ")"
+      WHITESPACE@55..56 " "
+      FUNCTION_CALL@56..65
+        IDENTIFIER@56..60
+          IDENT@56..60 "bool"
+        L_PAREN@60..61 "("
+        MACRO_CALL@61..64
+          MACRO_TOKEN@61..64 "`m`"
+        R_PAREN@64..65 ")"
+      WHITESPACE@65..66 " "
+      FUNCTION_CALL@66..72
+        IDENTIFIER@66..70
+          IDENT@66..70 "auto"
+        L_PAREN@70..71 "("
+        R_PAREN@71..72 ")"
+      WHITESPACE@72..73 " "
+      IDENTIFIER@73..77
+        IDENT@73..77 "true"
+      WHITESPACE@77..78 " "
+      COMMAND_OPTION@78..89
+        IDENTIFIER@78..87
+          IDENT@78..87 "fill_null"
+        EQ@87..88 "="
+        IDENTIFIER@88..89
+          IDENT@88..89 "t"
+--

@@ -32,6 +32,8 @@ pub mod correlated;
 mod correlation;
 mod detection;
 mod entry;
+#[cfg(verus_keep_ghost)]
+mod excluded;
 mod field;
 mod given;
 mod keywords;

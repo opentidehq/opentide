@@ -1,0 +1,66 @@
+---
+source: crates/opentide-spl/tests/trees.rs
+expression: render(&body(path))
+input_file: crates/testdata/corpus/spl/foreach_command__valid.calls.spl
+---
+SOURCE_FILE@0..85
+  PIPELINE@0..85
+    BARE_SEARCH@0..10
+      FIELD_VALUE@0..10
+        FIELD_REF@0..5
+          IDENTIFIER@0..5
+            IDENT@0..5 "index"
+        EQ@5..6 "="
+        FIELD_VALUE_RHS@6..10
+          IDENTIFIER@6..10
+            IDENT@6..10 "main"
+    WHITESPACE@10..11 " "
+    PIPE@11..12 "|"
+    WHITESPACE@12..13 " "
+    FOREACH_COMMAND@13..57
+      FOREACH_KW@13..20 "foreach"
+      WHITESPACE@20..21 " "
+      FUNCTION_CALL@21..27
+        IDENTIFIER@21..24
+          IDENT@21..24 "sum"
+        L_PAREN@24..25 "("
+        IDENTIFIER@25..26
+          IDENT@25..26 "a"
+        R_PAREN@26..27 ")"
+      COMMA@27..28 ","
+      WHITESPACE@28..29 " "
+      FUNCTION_CALL@29..35
+        IDENTIFIER@29..32
+          IDENT@29..32 "sum"
+        L_PAREN@32..33 "("
+        GLOB@33..34
+          GLOB_TOKEN@33..34 "*"
+        R_PAREN@34..35 ")"
+      WHITESPACE@35..36 " "
+      IDENTIFIER@36..40
+        IDENT@36..40 "true"
+      WHITESPACE@40..41 " "
+      SUBSEARCH@41..57
+        L_BRACKET@41..42 "["
+        WHITESPACE@42..43 " "
+        PIPELINE@43..55
+          EVAL_COMMAND@43..55
+            EVAL_KW@43..47 "eval"
+            WHITESPACE@47..48 " "
+            ASSIGNMENT@48..55
+              IDENTIFIER@48..53
+                IDENT@48..53 "total"
+              EQ@53..54 "="
+              NUMBER@54..55
+                NUMBER_TOKEN@54..55 "1"
+        WHITESPACE@55..56 " "
+        R_BRACKET@56..57 "]"
+    WHITESPACE@57..58 " "
+    PIPE@58..59 "|"
+    WHITESPACE@59..60 " "
+    FOREACH_COMMAND@60..85
+      FOREACH_KW@60..67 "foreach"
+      WHITESPACE@67..68 " "
+      MACRO_CALL@68..85
+        MACRO_TOKEN@68..85 "`fields_and_body`"
+--

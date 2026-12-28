@@ -1,0 +1,1 @@
+index=main | foreach mode=json_array [eval a=1]

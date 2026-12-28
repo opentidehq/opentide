@@ -4,7 +4,9 @@
 use opentide_semantics::env::{Ask, Env, Fate, Reply, Scope, Table, each, each_row};
 use opentide_semantics::formed::admits;
 use opentide_semantics::json::Json;
-use opentide_semantics::meaning::{World, added, present_rows, table};
+use opentide_semantics::meaning::{
+    World, added, columns_of, kept_of_answer, present_rows, some_row_has, table,
+};
 use opentide_semantics::module as means;
 use opentide_semantics::spelled::{lemma_arguments, lemma_const, lemma_field};
 use opentide_semantics::value::{Record, Text, Value, in_order};
@@ -20,7 +22,7 @@ use crate::form::{Argument, Boxed, Predicate, Term, Value as _};
 use crate::made::nodes::{is_node, lemma_ref_says};
 use crate::made::{lemma_there, plainly, says, says_plan, says_term};
 use crate::session::refers;
-use crate::told::applied::lemma_over_in_order;
+use crate::told::applied::{lemma_filter_in_order, lemma_over_in_order};
 use crate::told::rows::{lemma_filter_within, within};
 use crate::told::{kept, lemma_each, true_when};
 use crate::words::BoxRows;
@@ -321,6 +323,7 @@ pub(super) proof fn lemma_box_all(
         opentide_semantics::meaning::answered(w, call, inputs, rows, names, at)
             == opentide_semantics::meaning::said_of_all(
             opentide_semantics::meaning::reply(w.env, Ask { call, args, inputs, site: at.site }),
+            names,
             inputs,
         ),
 {
@@ -387,12 +390,21 @@ pub(super) proof fn lemma_box_answers(
                 assert(is_orderly(v));
                 let out = opentide_semantics::meaning::said_of_all(
                     opentide_semantics::meaning::reply(w.env, ask),
+                    names,
                     inputs,
                 )->Ok_0;
                 assert forall|n: int| 0 <= n < out.len() implies in_order(
                     (#[trigger] out[n]).row,
                 ) by {
-                    assert(out[n].row == added(present_rows(v)[n], None));
+                    let r = present_rows(v)[n];
+                    assert(out[n].row == kept_of_answer(r, names, inputs));
+                    assert(in_order(added(r, None)));
+                    if let Some(names) = names {
+                        lemma_filter_in_order(
+                            columns_of(r),
+                            |c: (Text, Value)| names.contains(c.0) || some_row_has(inputs, c.0),
+                        );
+                    }
                 }
             },
             Reply::Fails(_) => {},
@@ -428,7 +440,9 @@ pub(super) proof fn lemma_box_answers(
                     assert(is_orderly(v));
                     lemma_over_in_order(t.row, added(v, names));
                 },
-                Reply::Fails(_) => {},
+                Reply::Fails(_) => {
+                    lemma_over_in_order(t.row, added(Value::Missing, names));
+                },
             }
         }
         lemma_each_in_order(inputs[0].len(), f);

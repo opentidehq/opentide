@@ -216,15 +216,6 @@ fn escapes(pattern: &str) -> String {
 }
 
 impl Lower<'_> {
-    /// The key of another step and that of this one, where its condition is
-    /// asked of this step: a box reads the one for the other.
-    // unproved(pending #5241)
-    pub(super) fn renaming(&self) -> Vec<Term> {
-        let pair = self.renamed.iter();
-        pair.flat_map(|(from, to)| [Term::text(from), Term::text(to)])
-            .collect()
-    }
-
     /// A box of the part that is asked: it is given what the query writes of it too, so
     /// that no other question shares its answer.
     // unproved(pending #5241)

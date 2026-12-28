@@ -38,7 +38,9 @@ pub type Row = Vec<(String, Value)>;
 pub enum Answer {
     /// The candidate with this number, from 0.
     Nth(u64),
-    /// A value, for one of which no candidate is known.
+    /// A value, for one of which no candidate is known. It is given as what its
+    /// key takes: a duration as [`Value::Duration`], not as its text. An open
+    /// predicate or order takes no value: none can be given here.
     Is(Value),
 }
 
@@ -145,7 +147,9 @@ pub enum Lacks {
     Depth,
     /// Steps: it takes more than the budget allows.
     Budget,
-    /// A time or a number that 64 bits hold: this one is past them.
+    /// A time or a number that 64 bits hold: this one is past them. So is a
+    /// double of the trace or the environment that is a NaN or an infinity,
+    /// which no value is.
     Range,
     /// A module that [`check`](crate::check) accepts: this is none.
     /// [`evaluate`](crate::evaluate) takes only one that it accepts, so it never
@@ -822,9 +826,28 @@ impl Given<'_> {
     )]
     pub(crate) fn valued(&self, id: &String) -> Result<Value, Ended> {
         match self.answer(id.as_str()) {
-            Some(Answer::Nth(_)) => Ok(Value::Missing),
+            // The number of a candidate is no value.
+            Some(Answer::Nth(_)) => Err(Ended::Lacks(Lacks::Fit(id.clone()))),
             Some(Answer::Is(v)) => Ok(again(v)),
             None => Err(Ended::Lacks(Lacks::Open(id.clone()))),
+        }
+    }
+
+    /// Why an open predicate with no candidate has no value: what the module
+    /// would have there is a predicate, which no [`Answer`] holds.
+    #[verus_spec(r =>
+        requires
+            asks_open(*self, id@),
+        ensures
+            match r {
+                Ended::Lacks(what) => lacking(*self, what),
+                _ => false,
+            },
+    )]
+    pub(crate) fn no_predicate(&self, id: &String) -> Ended {
+        match self.answer(id.as_str()) {
+            Some(_) => Ended::Lacks(Lacks::Fit(id.clone())),
+            None => Ended::Lacks(Lacks::Open(id.clone())),
         }
     }
 }
