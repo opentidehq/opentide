@@ -3808,3 +3808,27 @@ any where substring("abc", n) == null
 ## a long run of arithmetic that comes to null on the way is null
 any where null+1+1+1+1+1+1+1+1+1 == null
 {"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,40],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,40],"settle":{"truth":{"args":[{"row":true},{"field":"$time"},{"const":"null+1+1+1+1+1+1+1+1+1 == null"}],"at":[10,40],"box":"==","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}}},"profile":"eql/1"}
+
+## a remainder of null is after nothing
+any where not (process.pid % null > 5)
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,38],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,38],"not":{"settle":{"at":[15,37],"settle":{"as":"v1","some":{"field":"process.pid"},"where":{"lit":false}}}}}}},"profile":"eql/1"}
+
+## a text is what a condition of literals is equal to
+any where process.name == (1 == 1)
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,34],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,34],"settle":{"truth":{"args":[{"row":true},{"field":"$time"},{"const":"process.name == (1 == 1)"}],"at":[10,34],"box":"==","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}}},"profile":"eql/1"}
+
+## a whole number field beside a computed text
+any where process.pid == concat("1")
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,36],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,36],"settle":{"truth":{"args":[{"row":true},{"field":"$time"},{"const":"process.pid == concat(\"1\")"}],"at":[10,36],"box":"==","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}}},"profile":"eql/1"}
+
+## a keyword field beside a computed number
+any where process.name == 1 + 1
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,31],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,31],"settle":{"truth":{"args":[{"row":true},{"field":"$time"},{"const":"process.name == 1 + 1"}],"at":[10,31],"box":"==","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}}},"profile":"eql/1"}
+
+## a computed text is not unequal to a number
+any where concat("a") != 1
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,26],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,26],"settle":{"truth":{"args":[{"row":true},{"field":"$time"},{"const":"concat(\"a\") != 1"}],"at":[10,26],"box":"!=","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}}},"profile":"eql/1"}
+
+## an and before an order with null has no answer
+any where not ((false and process.pid > 0) < null)
+{"alert":null,"context":["index"],"language":"eql","mir":"1.0","plans":{"main":{"at":[0,50],"input":{"name":"logs-*","node":"source"},"node":"filter","where":{"at":[10,50],"not":{"settle":{"at":[15,49],"settle":{"truth":{"args":[{"row":true},{"field":"$time"},{"const":"(false and process.pid > 0) < null"}],"at":[15,49],"box":"<","on_failure":"missing","reads":"args","same_answer":"always","why":"unsupported"}}}}}}},"profile":"eql/1"}

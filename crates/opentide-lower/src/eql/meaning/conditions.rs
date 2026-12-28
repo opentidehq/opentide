@@ -13,7 +13,7 @@ use super::values::{
     all_stars, are_picks, as_double, calc_of, computed, index_finds, index_holds, is_below,
     is_field, is_numeric, literal_in, matches_all, names_a_field, negated, number_written,
     one_text_in, reads, real_literal, run_from, run_reads, run_values, same_number, script_finds,
-    script_holds, signed, stops, to_float, too_long, type_in, worked, zero_signed,
+    script_holds, signed, stops, to_float, too_long, type_in, type_of_written, worked, zero_signed,
 };
 #[cfg(verus_keep_ghost)]
 use super::{Asked, asked, is_float, is_mapped, kind, open_name, read_as, unread, value_of};
@@ -110,6 +110,61 @@ pub open spec fn unmapped_in(q: Asked, of: Expr) -> bool {
 /// Whether the query writes `null` in it.
 pub open spec fn has_null(of: Expr) -> bool {
     anywhere(of, |x: Expr| x.says is Null)
+}
+
+/// Whether Elasticsearch plans it as `null`: the word, or arithmetic on it.
+/// `n == null + 1` finds what `n == null` finds.
+pub open spec fn planned_null(of: Expr) -> bool
+    decreases of,
+    via planned_null_ends
+{
+    match of.says {
+        Says::Null => true,
+        Says::Signed { .. } | Says::Math(..) => exists|i: int|
+            0 <= i < parts_of(of).len() && planned_null(#[trigger] parts_of(of)[i]),
+        Says::Call { name, .. } => is_arithmetic(name@) && exists|i: int|
+            0 <= i < parts_of(of).len() && planned_null(#[trigger] parts_of(of)[i]),
+        _ => false,
+    }
+}
+
+#[via_fn]
+proof fn planned_null_ends(of: Expr) {
+    lemma_parts_smaller(of);
+}
+
+/// Whether both types are known and only one is of numbers, of texts or of truth
+/// values.
+pub open spec fn of_other_kinds(a: Ty, b: Ty) -> bool {
+    let number = |ty: Ty| ty is Int || ty is Long || ty is Double;
+    &&& !(a is Unknown) && !(b is Unknown)
+    &&& !(number(a) && number(b) || a is Text && b is Text || a is Bool && b is Bool)
+}
+
+/// What is computed beside another side that a script compares otherwise than
+/// Elasticsearch, which makes a literal of what it has computed before it asks:
+/// `n == concat("1")` finds 1, and `concat("a") != 1` finds nothing. So it is a
+/// box where the two are of other kinds, and beside a `float`, which rounds a
+/// literal, unless a whole number is computed.
+pub open spec fn computed_beside(q: Asked, left: Expr, right: Expr) -> bool {
+    ||| literal_in(right) is None && !planned_null(right) && (of_other_kinds(
+        type_in(q, left),
+        type_in(q, right),
+    ) || signed_field(left) is Some && number_kind(q, left) is Float && !(number_kind(
+        q,
+        right,
+    ) is Whole))
+    ||| literal_in(left) is None && !names_a_field(left) && (literal_in(right) matches Some(w) && !(
+    w is Null) && of_other_kinds(type_in(q, left), type_of_written(w)))
+}
+
+/// Whether a field whose type nobody gave is beside minus zero, also after a sign
+/// has gone over to the number: its mapping says which number that is there, so
+/// it is a box.
+pub open spec fn minus_zero_unknown(q: Asked, left: Expr, right: Expr) -> bool {
+    signed_field(left) matches Some((field, turned)) && number_kind(q, field) is Unknown && (
+    literal_in(right) matches Some(w) && (gone_over(turned, w) matches Written::Real(bits, _)
+        && bits == 0x8000_0000_0000_0000u64))
 }
 
 /// Whether it is a run of arithmetic, or a function that is one.
@@ -864,7 +919,8 @@ pub open spec fn constants(q: Asked, a: Value, sign: Sign, b: Value) -> Option<b
 /// index has beside another field, that are boxes. `== null` and `!= null` are
 /// none; nor is an order where each such side is `null` or a remainder.
 pub open spec fn boxed_run(q: Asked, left: Expr, sign: Sign, right: Expr) -> bool {
-    let plainly_null = !is_order(sign) && (left.says is Null || right.says is Null);
+    let plainly_null = !is_order(sign) && (planned_null(left) && !names_a_field(left)
+        || planned_null(right) && !names_a_field(right));
     let excused = |side: Expr|
         run_with_null(side) ==> is_remainder(side) || (!mapped_in(q, side) && constant(
             q,
@@ -894,24 +950,44 @@ pub open spec fn named_beside_null(left: Expr, sign: Sign, right: Expr) -> bool 
     }
 }
 
-/// `a == b`, `a < b` and the like.
+/// `a == b`, `a < b` and the like. "`5 < n` is `n > 5`": where the right side
+/// alone names a field, the sides change places.
 pub open spec fn comparison(q: Asked, whole: Expr, c: Expr) -> Option<bool>
     decreases c, 1nat,
 {
     match c.says {
-        Says::Compare(left, sign, right) => {
-            let name = text_of_sign(sign);
-            if names_a_field(*left) && names_a_field(*right) {
-                Some(asked(q, name, c.at))
-            } else if is_condition(*left) {
-                of_condition(q, whole, c.at, *left, sign, *right)
-            } else if is_condition(*right) {
-                of_condition(q, whole, c.at, *right, mirrored(sign), *left)
-            } else {
-                of_values(q, whole, c.at, *left, sign, *right)
-            }
+        Says::Compare(a, s, b) => if names_a_field(*b) && !names_a_field(*a) {
+            sided(q, whole, c, *b, mirrored(s), *a)
+        } else {
+            sided(q, whole, c, *a, s, *b)
         },
         _ => None,
+    }
+}
+
+/// The same with a field on the left, where one side alone names one.
+pub open spec fn sided(
+    q: Asked,
+    whole: Expr,
+    c: Expr,
+    left: Expr,
+    sign: Sign,
+    right: Expr,
+) -> Option<bool>
+    decreases c, 0nat,
+    when c.says matches Says::Compare(a, _, b) && (left == *a && right == *b || left == *b && right
+    == *a)
+{
+    let name = text_of_sign(sign);
+    if names_a_field(left) && names_a_field(right) || has_null(right) && !planned_null(right) {
+        // Two fields, or a function of `null`, which may give `null` or a value.
+        Some(asked(q, name, c.at))
+    } else if is_condition(left) {
+        of_condition(q, whole, c.at, left, sign, right)
+    } else if is_condition(right) {
+        of_condition(q, whole, c.at, right, mirrored(sign), left)
+    } else {
+        of_values(q, whole, c.at, left, sign, right)
     }
 }
 
@@ -930,7 +1006,11 @@ pub open spec fn of_values(
         right,
         sign,
         left,
-    ) || named_beside_null(left, sign, right) {
+    ) || named_beside_null(left, sign, right) || computed_beside(q, left, right) || minus_zero_unknown(
+        q,
+        left,
+        right,
+    ) {
         Some(asked(q, text_of_sign(sign), at))
     } else if mapped_in(q, left) {
         Some(beside_constant(q, at, left, sign, right))
@@ -993,6 +1073,11 @@ pub open spec fn computes_null(q: Asked, c: Expr) -> bool {
     }
 }
 
+/// Whether it is `and`, `or` or `not`.
+pub open spec fn is_joined() -> spec_fn(Expr) -> bool {
+    |x: Expr| x.says is And || x.says is Or || x.says is Not
+}
+
 /// A condition compared with what is no field: "`(a == 1) == false`".
 pub open spec fn of_condition(
     q: Asked,
@@ -1009,15 +1094,19 @@ pub open spec fn of_condition(
         Some(asked(q, name, at))
     } else {
         match other.says {
-            Says::Null => if tangled(c) {
-                Some(asked(q, name, at))
-            } else if is_order(sign) {
-                // False of what is computed; no answer where it is planned.
-                if settled(q, whole, c) {
+            Says::Null => if is_order(sign) {
+                // False of what is computed; no answer where it is planned:
+                // `not ((false and n > 0) < null)` finds nothing. What a part
+                // of an `and` or an `or` decides so is a box.
+                if names_a_field(c) && anywhere(c, is_joined()) {
+                    Some(asked(q, name, at))
+                } else if settled(q, whole, c) {
                     None
                 } else {
                     Some(false)
                 }
+            } else if tangled(c) {
+                Some(asked(q, name, at))
             } else {
                 let null = answer(q, whole, c) is None || (!settled(q, whole, c) && computes_null(
                     q,
@@ -1025,22 +1114,21 @@ pub open spec fn of_condition(
                 ));
                 Some(null == (sign is Eq))
             },
-            Says::Bool(is) => match answer(q, whole, c) {
-                Some(holds) => if !is_order(sign) {
-                    Some((holds == is) == (sign is Eq))
-                } else if settled(q, whole, c) {
-                    Some(ordered(q, sign, Value::Bool(holds), Value::Bool(is)))
-                } else {
-                    // Booleans in order, one combination after another: a box.
-                    Some(asked(q, name, at))
-                },
-                // What is planned as `null` is not `true` and not `false`; what
-                // has no answer only because a part of it is, has none here.
-                None => if settled(q, whole, c) && !is_order(sign) {
-                    Some(sign is Ne)
-                } else {
-                    None
-                },
+            // Booleans in order, one combination after another: a box.
+            Says::Bool(is) => if is_order(sign) {
+                Some(asked(q, name, at))
+            } else {
+                match answer(q, whole, c) {
+                    Some(holds) => Some((holds == is) == (sign is Eq)),
+                    // What is planned as `null` is not `true` and not `false`;
+                    // what has no answer only because a part of it is, has none
+                    // here.
+                    None => if settled(q, whole, c) {
+                        Some(sign is Ne)
+                    } else {
+                        None
+                    },
+                }
             },
             _ => Some(asked(q, name, at)),
         }

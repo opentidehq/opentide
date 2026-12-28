@@ -4,7 +4,7 @@
 use super::asked::{compares, followable, followed};
 #[cfg(verus_keep_ghost)]
 use super::connected::answers;
-use super::kinds::{Kind, Over, as_indexed, is_above_zero, unsigned};
+use super::kinds::{Kind, Over, as_indexed, has_connective, is_above_zero, unsigned};
 use super::script::{Number, signed};
 use super::{
     Cond, Lower, Nulls, has_null, holds_of, is_condition, is_field, is_minus_zero, is_null,
@@ -18,10 +18,18 @@ use crate::eql::meaning::Asked;
 #[cfg(verus_keep_ghost)]
 use crate::eql::meaning::conditions::{has_null as nulls_within, is_condition as is_truth};
 #[cfg(verus_keep_ghost)]
+use crate::eql::meaning::conditions::{is_order, order_of};
+#[cfg(verus_keep_ghost)]
 use crate::eql::meaning::values::literal_in;
 use crate::eql::value::{Literal, Reading};
+use crate::esql::value::Ty;
+#[cfg(verus_keep_ghost)]
+use crate::form::Value as _;
 use crate::form::{Op, Predicate};
 use crate::index::{Order, Val, equal, ordered, test};
+#[cfg(verus_keep_ghost)]
+use crate::indexed::{Stands, all_stand, beside, itself, stands};
+use crate::words::Truth;
 use opentide_eql::reading::{Expr, Says, Sign};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::Scope;
@@ -29,7 +37,27 @@ use opentide_semantics::env::Scope;
 use opentide_semantics::meaning::World;
 use vstd::prelude::*;
 
+/// Whether both types are known and only one is of numbers, of texts or of
+/// truth values. A field whose type nobody gave may be of any.
 // unproved(pending #5241)
+const fn of_other_kinds(a: Ty, b: Ty) -> bool {
+    !matches!(a, Ty::Unknown)
+        && !matches!(b, Ty::Unknown)
+        && !matches!(
+            (a, b),
+            (
+                Ty::Int | Ty::Long | Ty::Double,
+                Ty::Int | Ty::Long | Ty::Double
+            ) | (Ty::Text, Ty::Text)
+                | (Ty::Bool, Ty::Bool)
+        )
+}
+
+/// The order of `<`, `<=`, `>` or `>=`.
+#[verus_spec(r =>
+    ensures
+        is_order(sign) ==> r == order_of(sign),
+)]
 const fn order(sign: Sign) -> Order {
     match sign {
         Sign::Lt => Order::Lt,
@@ -74,6 +102,12 @@ impl Lower<'_> {
         } else {
             literal_of(right)
         };
+        if is_condition(left) {
+            return self.condition_beside(left, sign, right);
+        }
+        if is_condition(right) {
+            return self.condition_beside(right, mirrored(sign), left);
+        }
         if let (Some(a), Some(b)) = (literal_of(left), &literal)
             && let Some(order) = numbers_in_order(&a, b)
         {
@@ -88,22 +122,21 @@ impl Lower<'_> {
             self.unasked(right);
             return Cond::none();
         }
-        if let (Sign::Eq | Sign::Ne, Some(literal)) = (sign, &literal)
-            && is_condition(left)
-        {
-            return self.against_truth(left, literal, sign == Sign::Ne);
-        }
         if literal == Some(Literal::Null) {
             return self.with_null(left, sign, right);
         }
         // Of a sum with `null` in it, the planner solves for the field, so it
         // is not before or after anything only where it reads none.
-        if is_null(left)
-            && (!reads_a_field(left) || is_remainder(left))
-            && !matches!(sign, Sign::Eq | Sign::Ne)
-        {
-            self.unasked(right);
-            return Cond::none();
+        if is_null(left) && !matches!(sign, Sign::Eq | Sign::Ne) {
+            if !reads_a_field(left) {
+                self.unasked(right);
+                return Cond::none();
+            }
+            // A remainder is not solved: it is false of a field an index has.
+            if is_remainder(left) {
+                self.unasked(right);
+                return self.never_ordered(left);
+            }
         }
         let nulls = nulls_in(left);
         if !matches!(nulls, Nulls::None) {
@@ -181,6 +214,12 @@ impl Lower<'_> {
             val: of,
             sign: zeros,
         } = self.number(left);
+        // Of what is computed and of a literal of another type, neither `==`
+        // nor `!=` is true.
+        if !reads_a_field(left) && literal_of(left).is_none() && of_other_kinds(of.ty, literal.ty())
+        {
+            return self.not_followed(left, right, sign);
+        }
         let readings = self.readings(&of, &literal);
         if matches!(sign, Sign::Eq | Sign::Ne) {
             let is = equal(&of, &literal, readings);
@@ -215,6 +254,31 @@ impl Lower<'_> {
         self.of_constants(of, &[left, right], false)
     }
 
+    /// A condition beside what is no field: a box, but beside `true`, `false`
+    /// and `null`.
+    // unproved(pending #5241)
+    fn condition_beside(&mut self, condition: &Expr, sign: Sign, other: &Expr) -> Cond {
+        let literal = literal_of(other).filter(|_| !is_condition(other));
+        let equality = matches!(sign, Sign::Eq | Sign::Ne);
+        match literal {
+            Some(literal) if equality => self.against_truth(condition, &literal, sign == Sign::Ne),
+            // An `and` or an `or` that Elasticsearch knows when it plans makes
+            // the whole one known.
+            Some(Literal::Null) if !(reads_a_field(condition) && has_connective(condition)) => {
+                self.with_null(condition, sign, other)
+            }
+            _ => self.not_followed(condition, other, sign),
+        }
+    }
+
+    /// False where an index has a field that it names, and no answer else.
+    // unproved(pending #5241)
+    fn never_ordered(&mut self, of: &Expr) -> Cond {
+        self.start(true);
+        self.value(of);
+        self.answered(Predicate::literal(Truth::False), true)
+    }
+
     /// A comparison with what the query computes from literals.
     // unproved(pending #5241)
     fn beside_constant(&mut self, left: &Expr, right: &Expr, sign: Sign) -> Cond {
@@ -229,6 +293,11 @@ impl Lower<'_> {
         self.reads.signs = true;
         let of = self.number(left);
         let to = self.number(right);
+        // Elasticsearch reads what it has computed as a literal of the other
+        // side's type, which a script does not.
+        if of_other_kinds(of.val.ty, to.val.ty) {
+            return self.not_followed(left, right, sign);
+        }
         // Which zero it is beside is not followed.
         if to.sign.is_some() || (of.sign.is_some() && !is_above_zero(right, false)) {
             return self.not_followed(left, right, sign);
@@ -242,12 +311,24 @@ impl Lower<'_> {
         let of = self.answered(holds, true);
         self.of_constants(of, &[left, right], false)
     }
+}
 
+#[verus_verify]
+impl Lower<'_> {
     /// What a literal stands for beside a value. Beside one that is computed it is
     /// only itself.
+    #[verus_spec(r =>
+        requires
+            !(literal.means() is Null),
+        ensures
+            self.reads.script is None ==> all_stand(r@, beside(literal.means(), of.ty)),
+            self.reads.script is Some ==> all_stand(r@, seq![Stands::Value(itself(literal.means()))]),
+    )]
     fn readings(&self, of: &Val, literal: &Literal) -> Vec<Reading> {
         if self.reads.script.is_some() {
-            vec![Reading::Value(literal.term())]
+            let r = vec![Reading::Value(literal.term())];
+            proof! { reveal(stands); }
+            r
         } else {
             literal.beside(of.ty)
         }
