@@ -1,0 +1,1 @@
+index=main | stats sum(a) sum(b) | foreach sum(a), sum(b) [eval <<FIELD>>=1]

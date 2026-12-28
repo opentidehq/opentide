@@ -24,7 +24,7 @@ use crate::given::{are_open, given_by, lacking, lemma_open_both, lemma_open_flat
 #[cfg(verus_keep_ghost)]
 use crate::held::lemma_rule_opens;
 use crate::module::{Choice, Module, Schedule, Timing};
-use crate::option::{span, word};
+use crate::option::{span, span_above, word};
 use crate::readers::{Reader, any_reads};
 #[cfg(verus_keep_ghost)]
 use crate::readers::{read_by, reads_for};
@@ -37,7 +37,7 @@ use crate::source::{are_shared, event_of, events_of, seen_of};
 #[cfg(verus_keep_ghost)]
 use crate::view::{module_of, schedule_of, span_of, spans_of};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::formed::{each_rerun, schedule_opens};
+use opentide_semantics::formed::{each_rerun, schedule_opens, timing_opens};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::part::open_in;
 
@@ -644,7 +644,7 @@ fn window(env: &Given<'_>, s: &Schedule) -> Result<Window, Ended> {
     };
     Ok(Window {
         delay: span(env, &s.delay)?,
-        snap: span(env, &s.snap)?,
+        snap: span_above(env, &s.snap)?,
         back,
         edges: word(env, &s.edges)?,
     })
@@ -706,6 +706,18 @@ fn of_rule(
     let s = &rule.schedule;
     proof! { lemma_rule_opens(*env, *rule); }
     let of = window(env, s)?;
+    // No run reads `every`, the trace giving the moments, but an answer that the
+    // key does not take is refused.
+    if let Timing::Every(every) = &s.timing {
+        proof! {
+            broadcast use lemma_open_both;
+            assert(are_open(*env, timing_opens(schedule_of(*s).timing)));
+        }
+        match span_above(env, every) {
+            Err(why) if !matches!(why, Ended::Lacks(Lacks::Open(_))) => return Err(why),
+            _ => {}
+        }
+    }
     let found = if matches!(s.timing, Timing::Stream) {
         proof_with! { Ghost(*m), Ghost(schedule_of(*s)) }
         let found = at_arrivals(readers, t);

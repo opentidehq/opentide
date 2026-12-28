@@ -163,6 +163,7 @@ proof fn answered_once(
             Err(stop) => Err(stop),
             Ok(args) => said_of_all(
                 reply(w.env, Ask { call: of, args, inputs, site: at.site }),
+                names,
                 inputs,
             ),
         },
