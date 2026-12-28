@@ -39,6 +39,7 @@ use crate::called::how_many;
 #[cfg(verus_keep_ghost)]
 use crate::called::made_call;
 use crate::called::size;
+use crate::cast::as_a;
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
 use crate::form::{Constant, Op, Predicate, Term};
@@ -48,7 +49,7 @@ use crate::made::{plainly, says};
 use crate::told::worth;
 #[cfg(verus_keep_ghost)]
 use crate::told::{lemma_present_tells, tells};
-use crate::words::{Case, Dialect, Truth};
+use crate::words::{Case, Dialect, Kind, Truth};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::listed;
 use vstd::prelude::*;
@@ -259,8 +260,8 @@ impl Lower<'_> {
         proof_decl! { let ghost parts = sides@; }
         let there = Predicate::all(sides);
         proof_decl! { let ghost asked = there; }
-        let a = of.term.again();
-        let b = what.term.again();
+        let a = read_as_text(of);
+        let b = read_as_text(what);
         proof_decl! {
             let ghost left = a;
             let ghost right = b;
@@ -528,6 +529,20 @@ fn single(of: &Val) -> Predicate {
 fn element_is(ty: &str) -> Predicate {
     let of = Term::call("type_of", vec![Term::element("v")]);
     Predicate::test(of, Op::Eq(None), vec![Term::text(ty)], Truth::False)
+}
+
+/// A value as `index_of` is to read it. The other functions of texts read a
+/// number and a truth value as their text by themselves; `index_of` looks for a
+/// place in a list there, so what may be either is written as a text first
+/// (`LOCATE(c, "5")` where an event has `5`). A text that the query writes is as
+/// it is, and so is what has another type, which Elasticsearch refuses.
+// unproved(pending #5242)
+fn read_as_text(of: &Val) -> Term {
+    if of.text().is_none() && matches!(of.ty, Ty::Text | Ty::Unknown) {
+        as_a(of.term.again(), Kind::Str, None)
+    } else {
+        of.term.again()
+    }
 }
 
 /// Whether a new text says its groups and nothing else: `$1` is a group, and any
