@@ -224,12 +224,16 @@ fn is_ascending(order: &str) -> bool {
 fn terms_of(of: &[Val]) -> Vec<Term> {
     let mut terms: Vec<Term> = Vec::with_capacity(of.len());
     let mut i = 0;
-    #[verus_spec(
-        invariant
-            i <= of@.len(),
-            terms@.len() == i,
-            forall|j: int| 0 <= j < i ==> (#[trigger] terms@[j]).formal() == of@[j].term.formal(),
-        decreases of@.len() - i,
+    #[cfg_attr(
+        verus_keep_ghost,
+        verus_spec(
+            invariant
+                i <= of@.len(),
+                terms@.len() == i,
+                forall|j: int|
+                    0 <= j < i ==> (#[trigger] terms@[j]).formal() == of@[j].term.formal(),
+            decreases of@.len() - i,
+        )
     )]
     while i < of.len() {
         terms.push(of[i].term.again());
