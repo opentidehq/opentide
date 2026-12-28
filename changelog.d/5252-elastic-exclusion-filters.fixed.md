@@ -1,0 +1,5 @@
+- **`explain query` corrects what Elastic exclusion filters take away** ([#5252](https://github.com/opentidehq/opentide/issues/5252)). `explain query --rule` and the MCP tool `explain_query` follow Elasticsearch more closely, and say not computed where only the index knows.
+  - fields cut into words, such as `message`
+  - fractions, large numbers and booleans
+  - patterns on `constant_keyword` fields
+  - empty lists and empty patterns
