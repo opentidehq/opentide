@@ -364,7 +364,7 @@ impl Lowering<'_> {
                     self.timed
                         .push((self.session.written(of.at.span).to_owned(), true));
                 }
-                self.among(among, table)
+                self.among(among, &of.at, table)
             }
             Asks::Macro(called) => self.unsure(macro_box(called, vec![Argument::Row])),
             Asks::Rows(pipeline, written) => {
@@ -499,13 +499,8 @@ impl Lowering<'_> {
 
     // unproved(pending #5237)
     fn compared(&mut self, of: &Compare, at: &At, table: &Table) -> Predicate {
-        let refused = |this: &Self| {
-            this.unsure(Boxed::new(
-                "search",
-                Why::Unsupported,
-                vec![Argument::Of(Term::text(&of.text)), Argument::Row],
-            ))
-        };
+        // A box at its place, so that a search nested in the value is kept.
+        let refused = |this: &mut Self| this.unread(&of.text, at);
         let field = of.field.as_deref();
         let (Some(field), Some(written)) = (
             field.and_then(|name| self.compared_field(name, table)),
@@ -556,7 +551,7 @@ impl Lowering<'_> {
 
     /// `field IN (a, b*)`.
     // unproved(pending #5237)
-    fn among(&mut self, of: &Among, table: &Table) -> Predicate {
+    fn among(&mut self, of: &Among, at: &At, table: &Table) -> Predicate {
         let field = of
             .field
             .as_deref()
@@ -565,7 +560,9 @@ impl Lowering<'_> {
             field.and_then(|name| self.compared_field(name, table)),
             &of.values,
         ) else {
-            return self.unsure(Boxed::new("IN", Why::Unresolved, vec![Argument::Row]));
+            // At its place, so that a search in the list is kept.
+            let boxed = Term::boxed(Boxed::new("IN", Why::Unresolved, vec![Argument::Row]));
+            return Predicate::truth(boxed.at(at.span, &at.via));
         };
         let mut texts = Vec::new();
         let mut numbers = Vec::new();
