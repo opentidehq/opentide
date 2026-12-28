@@ -119,9 +119,8 @@ pub proof fn lemma_ints_are_the_same_key(v: Value)
             }
         },
         Value::List(items) => {
-            assert forall|i: int| 0 <= i < items.len() implies key(
-                with_ints(#[trigger] items[i]),
-            ) == key(items[i]) by {
+            assert forall|i: int| 0 <= i < items.len() implies key(with_ints(#[trigger] items[i]))
+                == key(items[i]) by {
                 lemma_ints_are_the_same_key(items[i]);
             }
             let shown = with_ints(v)->List_0;

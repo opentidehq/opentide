@@ -736,8 +736,7 @@ pub open spec fn call(
         // "The first value that is not `missing`", `\"\"` being skipped too.
         Function::Coalesce { empty } => {
             let left = args.filter(
-                |v: Value|
-                    !(v is Missing) && !(taken(e, empty) && v == Value::Str(Seq::empty())),
+                |v: Value| !(v is Missing) && !(taken(e, empty) && v == Value::Str(Seq::empty())),
             );
             Ok(
                 if left.len() == 0 {

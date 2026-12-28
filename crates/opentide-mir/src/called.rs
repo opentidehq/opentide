@@ -1245,19 +1245,14 @@ broadcast proof fn lemma_coalesce(
 {
     reveal(formal::call);
     assert(args.filter(
-        |v: Means|
-            !(v is Missing) && !(taken(e, empty) && v == Means::Str(Seq::empty())),
+        |v: Means| !(v is Missing) && !(taken(e, empty) && v == Means::Str(Seq::empty())),
     ) == ({
         let empty = taken(e, empty);
-        args.filter(
-            |v: Means| !(v is Missing) && !(empty && v == Means::Str(Seq::empty())),
-        )
+        args.filter(|v: Means| !(v is Missing) && !(empty && v == Means::Str(Seq::empty())))
     })) by {
         let empty_of = taken(e, empty);
-        assert((|v: Means|
-            !(v is Missing) && !(taken(e, empty) && v == Means::Str(Seq::empty())))
-            =~= (|v: Means|
-            !(v is Missing) && !(empty_of && v == Means::Str(Seq::empty()))));
+        assert((|v: Means| !(v is Missing) && !(taken(e, empty) && v == Means::Str(Seq::empty())))
+            =~= (|v: Means| !(v is Missing) && !(empty_of && v == Means::Str(Seq::empty()))));
     }
 }
 

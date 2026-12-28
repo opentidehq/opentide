@@ -794,6 +794,7 @@ proof fn lemma_test_spelled(w: World, p: means::Test, v: Value, values: Seq<Valu
         assert(one(v)->List_0.map_values(says) =~= Seq::empty());
     }
     // With no values nothing is true, whatever is tested.
+
     if values.len() == 0 {
         reveal(any);
         assert forall|t: Value| #[trigger] says(t) is False by {

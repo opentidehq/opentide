@@ -21,7 +21,7 @@ use opentide_semantics::meaning::World;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::test::{compare, compared_with, lemma_compared_alone, test as tests_as};
+use opentide_semantics::test::{compare, compared_with, test as tests_as};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Text, Value, listed, one};
 #[cfg(verus_keep_ghost)]
@@ -2119,13 +2119,6 @@ proof fn lemma_nothing(e: Env, own: Map<Text, Text>, t: means::Test)
 {
 }
 
-/// Nothing meets what is missing.
-proof fn lemma_nothing_is_met(e: Env, own: Map<Text, Text>, t: means::Test)
-    ensures
-        forall|a: Value| !(#[trigger] compare(e, own, t, a, Value::Missing) is True),
-{
-}
-
 /// What `any` says of some.
 proof fn lemma_any_of(of: Seq<Truth>)
     ensures
@@ -2227,15 +2220,6 @@ proof fn lemma_passed(e: Env, own: Map<Text, Text>, t: means::Test, v: Value, x:
     }
 }
 
-/// A list of one compares as its value.
-proof fn lemma_compared_as_one(e: Env, own: Map<Text, Text>, t: means::Test, a: Value, b: Value)
-    ensures
-        compare(e, own, t, a, one(b)) == compare(e, own, t, a, b),
-{
-    lemma_one_is_settled(b);
-    reveal(compare);
-}
-
 /// What is compared with a list is its elements.
 proof fn lemma_one_list(e: Env, own: Map<Text, Text>, t: means::Test, items: Seq<Value>, of: Value)
     ensures
@@ -2258,43 +2242,42 @@ proof fn lemma_one_list(e: Env, own: Map<Text, Text>, t: means::Test, items: Seq
 {
     hide(compare);
     let against = compared_with(seq![of], Elements::Any);
-    lemma_compared_alone(of);
     let right = listed(one(of));
-    if one(of) is List && one(of)->List_0.len() == 0 {
-        assert(right.len() == 0);
-        assert(against =~= seq![one(of)]);
-        assert forall|a: Value| !(#[trigger] compare(e, own, t, a, one(of)) is True) by {
-            lemma_compared_as_one(e, own, t, a, of);
-            reveal(compare);
-            lemma_one_is_settled(of);
-        }
-    } else {
-        assert(against.len() == right.len());
-        assert forall|a: Value, j: int| 0 <= j < right.len() implies #[trigger] compare(
+    if exists|i: int, j: int|
+        0 <= i < items.len() && 0 <= j < against.len() && #[trigger] compare(
             e,
             own,
             t,
-            a,
+            items[i],
             against[j],
-        ) == compare(e, own, t, a, right[j]) by {
-            lemma_compared_as_one(e, own, t, a, right[j]);
-        }
-        assert forall|i: int, j: int|
-            0 <= i < items.len() && 0 <= j < right.len() implies #[trigger] compare(
+        ) is True {
+        let (i, j) = choose|i: int, j: int|
+            0 <= i < items.len() && 0 <= j < against.len() && #[trigger] compare(
+                e,
+                own,
+                t,
+                items[i],
+                against[j],
+            ) is True;
+        super::compared::lemma_meets_elements(e, own, t, items[i], of);
+    }
+    if exists|i: int, j: int|
+        0 <= i < items.len() && 0 <= j < right.len() && #[trigger] compare(
             e,
             own,
             t,
             items[i],
             right[j],
-        ) == compare(e, own, t, items[i], against[j]) by {
-            assert(compare(e, own, t, items[i], against[j]) == compare(
+        ) is True {
+        let (i, j) = choose|i: int, j: int|
+            0 <= i < items.len() && 0 <= j < right.len() && #[trigger] compare(
                 e,
                 own,
                 t,
                 items[i],
                 right[j],
-            ));
-        }
+            ) is True;
+        super::compared::lemma_meets_elements(e, own, t, items[i], of);
     }
 }
 

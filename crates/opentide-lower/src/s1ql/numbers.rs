@@ -469,8 +469,10 @@ proof fn lemma_two_asked(
     requires
         of_two(f),
     ensures
-        call(e, f, seq![a, b], false, inner) == (if some_missing(seq![one(a), one(b)])
-            || some_list(seq![one(a), one(b)], 0) {
+        call(e, f, seq![a, b], false, inner) == (if some_missing(seq![one(a), one(b)]) || some_list(
+            seq![one(a), one(b)],
+            0,
+        ) {
             Ok::<Value, Stop>(Value::Missing)
         } else {
             function(e, f, seq![one(a), one(b)], inner)
@@ -1080,7 +1082,8 @@ spec fn among(v: Value, values: Seq<Value>) -> bool {
 /// The types of the numbers are those of an `int` and a `real`.
 proof fn lemma_typed_number(v: Value)
     ensures
-        among(type_said(v), seq![Value::Str("int"@), Value::Str("real"@)]) == (v is Int || v is Real),
+        among(type_said(v), seq![Value::Str("int"@), Value::Str("real"@)]) == (v is Int
+            || v is Real),
 {
     letters!["missing" "bool" "int" "real" "string" "time" "duration" "ip" "list" "map"];
     assert("int"@[0] == 'i' && "map"@[0] == 'm' && "int"@.len() == 3 && "real"@.len() == 4);

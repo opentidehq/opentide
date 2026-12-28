@@ -663,7 +663,11 @@ pub proof fn lemma_passes(
     if values.len() == 0 {
         let none = given.map_values(|b: Value| compare(e, own, p, t, b));
         assert(none =~= Seq::empty());
-        assert(each_one(t) == if how.all { Said::True } else { Said::False });
+        assert(each_one(t) == if how.all {
+            Said::True
+        } else {
+            Said::False
+        });
     } else if of.len() > 0 {
         lemma_comes(e, own, p, how, v, given, true);
         lemma_comes(e, own, p, how, v, given, false);

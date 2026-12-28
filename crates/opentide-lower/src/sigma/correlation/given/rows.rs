@@ -1039,10 +1039,7 @@ pub(in super::super) proof fn lemma_under_settled(
         opentide_semantics::value::lemma_one_is_settled(Means::Missing);
         if let Some(field) = resolved(rules, of, name.text@, hit.rule) {
             let own = opentide_semantics::value::column(Means::Map(row), field);
-            let kept = opentide_semantics::value::column(
-                Means::Map(row),
-                by_column(field),
-            );
+            let kept = opentide_semantics::value::column(Means::Map(row), by_column(field));
             opentide_semantics::value::lemma_one_is_settled(own);
             opentide_semantics::value::lemma_one_is_settled(kept);
         }

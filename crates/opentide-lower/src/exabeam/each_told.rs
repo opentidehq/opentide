@@ -996,8 +996,7 @@ proof fn lemma_listing_of_groups(
         let q_asked = asked(s, k, before[i].row);
         assert(before[i].row == rows[i].row);
         let choose_from = choices(read_raw(s.env, of, rows[i].row), ListKey::Each);
-        let m = choose|m: int|
-            0 <= m < choose_from.len() && choose_from[m] == groups[n].values[0];
+        let m = choose|m: int| 0 <= m < choose_from.len() && choose_from[m] == groups[n].values[0];
         assert(key(choose_from[m]) == key(v));
         lemma_is_value(q_asked, of, v);
         assert(results::is_value_of(q_asked, field_of(q_asked, field), v));
@@ -1024,7 +1023,8 @@ proof fn lemma_listing_of_groups(
         lemma_is_value(q_asked, of, v);
         let raw = read_raw(s.env, of, rows[i].row);
         let choose_from = choices(raw, ListKey::Each);
-        let n = choose|n: int| 0 <= n < choose_from.len() && key(#[trigger] choose_from[n]) == key(v);
+        let n = choose|n: int|
+            0 <= n < choose_from.len() && key(#[trigger] choose_from[n]) == key(v);
         lemma_one_is_settled(v);
         assert(!(choose_from[n] is Missing));
         let keys_of_row = by_keys(rows[i].row);

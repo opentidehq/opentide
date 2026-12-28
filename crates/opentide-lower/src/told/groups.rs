@@ -1562,7 +1562,7 @@ proof fn lemma_group_row(
     lemma_aggregates(w, aggs, top, read, rows, g.rows, here);
     assert(key_columns(names, g.values) =~= Seq::new(
         names.len(),
-        |c: int| (names[c], g.values[c]),
+        |c: int| (names[c], with_ints(g.values[c])),
     ));
 }
 

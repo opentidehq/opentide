@@ -7,7 +7,9 @@ use opentide_semantics::env::{Env, taken};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::test::{self as formal, compared_with, lemma_compared_alone, lemma_compared_push, tested_as};
+use opentide_semantics::test::{
+    self as formal, compared_with, lemma_compared_alone, lemma_compared_push, tested_as,
+};
 use opentide_semantics::truth::Truth;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::truth::{all, any, not};

@@ -108,20 +108,11 @@ pub open spec fn has_row(
     of: Seq<Value>,
 ) -> bool {
     exists|i: int|
-        0 <= i < before.len() && results::belongs(
-            s,
-            k,
-            once,
-            (#[trigger] before[i]).row,
-            keys,
-            of,
-        )
+        0 <= i < before.len() && results::belongs(s, k, once, (#[trigger] before[i]).row, keys, of)
 }
 
 /// A group of the node with its key as the row of the group shows it.
-pub open spec fn as_shown(
-    of: opentide_semantics::keys::Group,
-) -> opentide_semantics::keys::Group {
+pub open spec fn as_shown(of: opentide_semantics::keys::Group) -> opentide_semantics::keys::Group {
     opentide_semantics::keys::Group {
         values: of.values.map_values(|v: Value| with_ints(v)),
         rows: of.rows,

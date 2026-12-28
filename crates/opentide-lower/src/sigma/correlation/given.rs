@@ -46,10 +46,10 @@ use cuts::{key_parts, lemma_given, parts_of, value_parts};
 #[cfg(verus_keep_ghost)]
 use rows::{
     alike_read, all_there, any_number_read, called, converted_read, field_read, given_right,
-    is_there, lemma_alike, lemma_all_there, lemma_as_number, lemma_cast, lemma_fields,
+    is_settled, is_there, lemma_alike, lemma_all_there, lemma_as_number, lemma_cast, lemma_fields,
     lemma_nested_field, lemma_nested_time, lemma_number, lemma_plain_time, lemma_reads_field,
-    lemma_rule_number, lemma_under_settled, is_settled, means_str, names_set, number_read, readings, reads_term, right_at,
-    rule_read, sets_right, time_read, under_row,
+    lemma_rule_number, lemma_under_settled, means_str, names_set, number_read, readings,
+    reads_term, right_at, rule_read, sets_right, time_read, under_row,
 };
 
 // The proof: what the columns read, and what the plan with them has.

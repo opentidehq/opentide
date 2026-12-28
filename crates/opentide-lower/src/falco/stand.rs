@@ -260,7 +260,7 @@ proof fn lemma_passes_so(q: Asked, way: Way, how: How, v: Value, vs: Seq<Value>)
     opentide_semantics::test::lemma_compared_some(vs, opentide_semantics::words::Elements::Any);
     if vs.len() == 0 {
         assert(others.len() == 0);
-        return ;
+        return;
     }
     assert(others.len() > 0);
     let of = listed(one(v));
