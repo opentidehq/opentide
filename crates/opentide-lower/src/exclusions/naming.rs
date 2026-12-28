@@ -23,9 +23,10 @@ use super::noted::{
     lemma_said, members_say, value_says,
 };
 #[cfg(verus_keep_ghost)]
-use super::related::{rest_stays, stays, 
+use super::related::{
     divides, gathers, is_a, lemma_divides_none, lemma_divides_one, lemma_gathers_said,
-    lemma_inside, plans_related, plans_say, related, same_said};
+    lemma_inside, plans_related, plans_say, related, rest_stays, same_said, stays,
+};
 use crate::form::{Json, copy, int, list, object, text, under};
 #[cfg(verus_keep_ghost)]
 use crate::made::{lemma_absent, lemma_json, lemma_under, listed, members_of};
