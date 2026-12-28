@@ -493,6 +493,24 @@ pub open spec fn first_type(answers: Seq<Made>) -> Ty
 }
 
 // ---- The meaning
+/// What a join or a call gives, by what is known of it. A column that is not known to
+/// be of times holds none, so there a time is its seconds: `_time+n` with x1 is a
+/// text, and what `coalesce(m,_time)` picks may be one of `m`. This is the one place
+/// where a time stops being one.
+pub(in crate::spl) open spec fn settled(cols: Layout, of: plain::Expr, made: Made) -> Made {
+    if typing::known(cols, of).kind is Time {
+        made
+    } else {
+        Made {
+            v: match made.v {
+                Value::List(items) => Value::List(items.map_values(|v: Value| as_splunk_has(v))),
+                _ => as_splunk_has(made.v),
+            },
+            ty: made.ty,
+        }
+    }
+}
+
 /// What an expression gives, with its type.
 #[verifier::spinoff_prover]
 #[verifier::rlimit(30)]
@@ -542,63 +560,71 @@ pub(in crate::spl) open spec fn made(on: On, of: plain::Expr) -> Made
                 None => boxed(on, "like"@, args.map_values(|m: Made| argument(m)), true),
             }
         },
-        plain::Says::Chain(first, rest) => if too_large(on.cols, of) {
-            unread_box(on, box_name(on, of), parts_read(of))
-        } else {
-            chained(
-                made(on, *first),
-                Seq::new(
-                    rest@.len(),
-                    |i: int|
-                        if 0 <= i < rest@.len() {
-                            (rest@[i].0, made(on, rest@[i].1))
-                        } else {
-                            (plain::Join::Point, nothing())
-                        },
-                ),
-                |join: plain::Join, a: Made, b: Made| joined_by(join, a, b),
-            )
-        },
+        plain::Says::Chain(first, rest) => settled(
+            on.cols,
+            of,
+            if too_large(on.cols, of) {
+                unread_box(on, box_name(on, of), parts_read(of))
+            } else {
+                chained(
+                    made(on, *first),
+                    Seq::new(
+                        rest@.len(),
+                        |i: int|
+                            if 0 <= i < rest@.len() {
+                                (rest@[i].0, made(on, rest@[i].1))
+                            } else {
+                                (plain::Join::Point, nothing())
+                            },
+                    ),
+                    |join: plain::Join, a: Made, b: Made| joined_by(join, a, b),
+                )
+            },
+        ),
         plain::Says::Minus(a) => negated(made(on, *a)),
         // Splunk: `+lower(n)` is the text itself, `+l` the list.
         plain::Says::Plus(a) => made(on, *a),
-        plain::Says::Call(name, parts) => if too_large(on.cols, of) {
-            unread_box(on, box_name(on, of), parts_read(of))
-        } else if name@ == "mvfilter"@ && parts@.len() == 1 && one_field(parts@[0]) is Some {
-            let list = one_field(parts@[0])->0;
-            let kept = values_of(on, list).filter(
-                |x: Value| holds(made(inside(on, list, as_splunk_has(x)), parts@[0])),
-            );
-            Made { v: gathered(kept), ty: Ty::Field }
-        } else if name@ == "mvmap"@ && parts@.len() == 2 && named(parts@[0]) is Some {
-            let list = named(parts@[0])->0;
-            let items = values_of(on, list);
-            let answers = Seq::new(
-                items.len(),
-                |i: int|
-                    if 0 <= i < items.len() && parts@.len() == 2 {
-                        made(inside(on, list, as_splunk_has(items[i])), parts@[1])
-                    } else {
-                        nothing()
-                    },
-            );
-            Made { v: gathered(flattened(answers)), ty: first_type(answers) }
-        } else {
-            call_made(
-                on,
-                name@,
-                Seq::new(
-                    parts@.len(),
+        plain::Says::Call(name, parts) => settled(
+            on.cols,
+            of,
+            if too_large(on.cols, of) {
+                unread_box(on, box_name(on, of), parts_read(of))
+            } else if name@ == "mvfilter"@ && parts@.len() == 1 && one_field(parts@[0]) is Some {
+                let list = one_field(parts@[0])->0;
+                let kept = values_of(on, list).filter(
+                    |x: Value| holds(made(inside(on, list, as_splunk_has(x)), parts@[0])),
+                );
+                Made { v: gathered(kept), ty: Ty::Field }
+            } else if name@ == "mvmap"@ && parts@.len() == 2 && named(parts@[0]) is Some {
+                let list = named(parts@[0])->0;
+                let items = values_of(on, list);
+                let answers = Seq::new(
+                    items.len(),
                     |i: int|
-                        if 0 <= i < parts@.len() {
-                            made(on, parts@[i])
+                        if 0 <= i < items.len() && parts@.len() == 2 {
+                            made(inside(on, list, as_splunk_has(items[i])), parts@[1])
                         } else {
                             nothing()
                         },
-                ),
-                parts@,
-            )
-        },
+                );
+                Made { v: gathered(flattened(answers)), ty: first_type(answers) }
+            } else {
+                call_made(
+                    on,
+                    name@,
+                    Seq::new(
+                        parts@.len(),
+                        |i: int|
+                            if 0 <= i < parts@.len() {
+                                made(on, parts@[i])
+                            } else {
+                                nothing()
+                            },
+                    ),
+                    parts@,
+                )
+            },
+        ),
         plain::Says::Name(name) => name_made(on, name@),
         plain::Says::Field(name) => Made { v: field(on, name@), ty: Ty::Field },
         // A number too large for a double is nothing.
@@ -615,8 +641,9 @@ pub(in crate::spl) open spec fn made(on: On, of: plain::Expr) -> Made
     }
 }
 
-/// What an expression gives. A time is a time where a field holds one, and as the sum
-/// of a time and seconds; `now()` and `relative_time` are [`calls`](super::calls)'.
+/// What an expression gives. A time is a time where a field holds one, and where
+/// [`known`] says the column is of times: `_time` plus or minus a number that is written
+/// or computed, `now()` and `relative_time` (those two are [`calls`](super::calls)').
 pub(in crate::spl) open spec fn value(on: On, of: plain::Expr) -> Value {
     made(on, of).v
 }

@@ -17,6 +17,8 @@ use super::operators::{binds, chained};
 #[cfg(verus_keep_ghost)]
 use super::{is_condition, named, one_field, too_large, written_text, written_whole};
 #[cfg(verus_keep_ghost)]
+use opentide_semantics::text::{read_number, split};
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::value::Text;
 use vstd::prelude::*;
 
@@ -37,6 +39,8 @@ pub ghost enum Checked {
     Bool,
     /// `null()`.
     Null,
+    /// The several texts of `split` and `mvzip`, which no sign, join or order takes.
+    Several,
 }
 
 /// The type of one of several: the one they share; `null()` counts for none.
@@ -66,10 +70,15 @@ pub open spec fn one_of(types: Seq<Checked>, from: int, step: int) -> Checked
     }
 }
 
-/// Where a condition is asked for. Splunk refuses a field, a number, a text and
-/// `null()` there.
+/// What `AND`, `OR`, `XOR` and `NOT` refuse. Splunk runs `null() AND 1=1`.
+pub open spec fn no_operand(t: Checked) -> bool {
+    t is Field || t is Str || t is Num || t is Several
+}
+
+/// Where `if`, `case`, `validate` and `mvfilter` ask for a condition. Splunk refuses
+/// `null()` there too.
 pub open spec fn no_condition(t: Checked) -> bool {
-    t is Field || t is Str || t is Num || t is Null
+    no_operand(t) || t is Null
 }
 
 /// Where a text is asked for.
@@ -79,7 +88,7 @@ pub open spec fn no_text(t: Checked) -> bool {
 
 /// Where a number is asked for.
 pub open spec fn no_number(t: Checked) -> bool {
-    t is Str || t is Bool || t is Null
+    t is Str || t is Bool || t is Null || t is Several
 }
 
 /// The type of two parts with a join between them, and whether that or a part is
@@ -93,11 +102,13 @@ pub(in crate::spl) open spec fn join_type(
     let before = a.1 || b.1;
     if join is Point {
         // "The '.' operator only takes strings and numbers."
-        (Checked::Str, before || x is Bool || x is Null || y is Bool || y is Null)
+        let refused = x is Bool || x is Null || x is Several || y is Bool || y is Null
+            || y is Several;
+        (Checked::Str, before || refused)
     } else if join is Plus {
         // "'+' only takes two strings or two numbers."
-        let refused = x is Bool || x is Null || y is Bool || y is Null || (x is Str && y is Num)
-            || (x is Num && y is Str);
+        let refused = x is Bool || x is Null || x is Several || y is Bool || y is Null
+            || y is Several || (x is Str && y is Num) || (x is Num && y is Str);
         let of = if x is Str || y is Str {
             Checked::Str
         } else if x is Num || y is Num {
@@ -122,7 +133,6 @@ pub open spec fn gives_text(name: Text) -> bool {
     ||| name == "substr"@
     ||| name == "replace"@
     ||| name == "urldecode"@
-    ||| name == "split"@
     ||| name == "mvjoin"@
     ||| name == "mvindex"@
     ||| name == "mvdedup"@
@@ -130,7 +140,6 @@ pub open spec fn gives_text(name: Text) -> bool {
     ||| name == "mvappend"@
     ||| name == "mvmap"@
     ||| name == "mvfilter"@
-    ||| name == "mvzip"@
     ||| name == "tostring"@
     ||| name == "printf"@
     ||| name == "md5"@
@@ -220,7 +229,14 @@ pub open spec fn call_type(name: Text, types: Seq<Checked>) -> Checked {
     } else if name == "coalesce"@ || name == "ifnull"@ || name == "min"@ || name == "max"@ {
         one_of(types, 0, 1)
     } else if name == "nullif"@ && types.len() == 2 {
-        types[0]
+        // Splunk runs `nullif(n=5,n=5)` where a condition's cannot be set.
+        if types[0] is Bool {
+            Checked::Any
+        } else {
+            types[0]
+        }
+    } else if name == "split"@ || name == "mvzip"@ {
+        Checked::Several
     } else if name == "null"@ {
         Checked::Null
     } else if is_condition(name) {
@@ -234,13 +250,93 @@ pub open spec fn call_type(name: Text, types: Seq<Checked>) -> Checked {
     }
 }
 
-/// Whether a function takes this many arguments, for those that look into them.
+/// The functions of one argument.
+pub open spec fn takes_one(name: Text) -> bool {
+    ||| name == "abs"@
+    ||| name == "ceil"@
+    ||| name == "floor"@
+    ||| name == "exact"@
+    ||| name == "exp"@
+    ||| name == "ln"@
+    ||| name == "sqrt"@
+    ||| name == "sigfig"@
+    ||| name == "len"@
+    ||| name == "lower"@
+    ||| name == "upper"@
+    ||| name == "urldecode"@
+    ||| name == "mvcount"@
+    ||| name == "mvdedup"@
+    ||| name == "mvsort"@
+    ||| name == "mvfilter"@
+    ||| name == "isnull"@
+    ||| name == "isnotnull"@
+    ||| name == "isnum"@
+    ||| name == "isint"@
+    ||| name == "isstr"@
+    ||| name == "isbool"@
+    ||| name == "isdouble"@
+    ||| name == "ismv"@
+    ||| name == "md5"@
+    ||| name == "sha1"@
+    ||| name == "sha256"@
+    ||| name == "sha512"@
+}
+
+/// The functions of two arguments.
+pub open spec fn takes_two(name: Text) -> bool {
+    ||| name == "pow"@
+    ||| name == "split"@
+    ||| name == "mvjoin"@
+    ||| name == "mvfind"@
+    ||| name == "mvmap"@
+    ||| name == "like"@
+    ||| name == "match"@
+    ||| name == "cidrmatch"@
+    ||| name == "strftime"@
+    ||| name == "strptime"@
+    ||| name == "relative_time"@
+    ||| name == "nullif"@
+}
+
+/// Whether Splunk takes this many arguments of a function (10.6.1 was asked from none
+/// to six). Another number is "The arguments to the '…' function are invalid".
 pub open spec fn takes(name: Text, n: nat) -> bool {
-    &&& name == "if"@ ==> n == 3
+    &&& takes_one(name) ==> n == 1
+    &&& takes_two(name) ==> n == 2
+    &&& (name == "if"@ || name == "replace"@) ==> n == 3
+    &&& (name == "now"@ || name == "time"@ || name == "pi"@ || name == "random"@ || name == "null"@
+        || name == "true"@ || name == "false"@) ==> n == 0
+    &&& (name == "log"@ || name == "round"@ || name == "trim"@ || name == "ltrim"@ || name
+        == "rtrim"@ || name == "tonumber"@ || name == "tostring"@) ==> 1 <= n <= 2
+    &&& (name == "substr"@ || name == "mvindex"@ || name == "mvzip"@) ==> 2 <= n <= 3
+    &&& (name == "mvappend"@ || name == "coalesce"@ || name == "ifnull"@) ==> n >= 2
+    &&& (name == "min"@ || name == "max"@) ==> n >= 1
     &&& (name == "case"@ || name == "validate"@) ==> n >= 2 && n % 2 == 0
-    &&& (name == "nullif"@ || name == "mvmap"@) ==> n == 2
-    &&& (name == "isnull"@ || name == "isnotnull"@ || name == "mvfilter"@) ==> n == 1
-    &&& (name == "null"@ || name == "true"@ || name == "false"@) ==> n == 0
+}
+
+/// What Splunk refuses by what is written: `mvindex(l,1,0)`, whose ends are on one side
+/// and the wrong way round; `log(n,0)`; `tonumber("0x1F")`, a written text that is no
+/// number; and `mvzip(n,"a")`.
+pub(in crate::spl) open spec fn written_refused(name: Text, parts: Seq<plain::Expr>) -> bool {
+    ||| name == "mvindex"@ && parts.len() == 3 && match (
+        written_whole(parts[1]),
+        written_whole(parts[2]),
+    ) {
+        (Some(a), Some(b)) => (a < 0) == (b < 0) && a > b,
+        _ => false,
+    }
+    ||| name == "log"@ && parts.len() == 2 && match written_whole(parts[1]) {
+        Some(base) => base <= 0,
+        None => false,
+    }
+    ||| name == "tonumber"@ && parts.len() == 1 && match parts[0].says {
+        plain::Says::Text(text) => read_number(text@) is None,
+        _ => false,
+    }
+    ||| name == "mvzip"@ && parts.len() >= 2 && (parts[0].says is Text
+        || parts[1].says is Text)
+    // What separates is no sum: `split(s,(n+1))`.
+    ||| (name == "split"@ || name == "mvjoin"@) && parts.len() == 2 && parts[1].says is Chain
 }
 
 /// Whether an argument of a type is refused at a place of a function.
@@ -252,6 +348,7 @@ pub open spec fn argument_refused(name: Text, at: int, n: nat, t: Checked) -> bo
     ||| takes_text(name) && at == 0 && no_text(t)
     ||| takes_texts(name) && no_text(t)
     ||| name == "mvzip"@ && at < 2 && no_text(t)
+    ||| (name == "split"@ || name == "mvjoin"@) && at == 1 && no_text(t)
     ||| takes_numbers(name) && no_number(t)
     ||| (name == "substr"@ || name == "mvindex"@) && at > 0 && no_number(
         t,
@@ -276,34 +373,37 @@ pub(in crate::spl) open spec fn checked(of: plain::Expr) -> (Checked, bool)
         plain::Says::All(parts) => (
             Checked::Bool,
             exists|i: int|
-                0 <= i < parts@.len() && (checked(#[trigger] parts@[i]).1 || no_condition(
+                0 <= i < parts@.len() && (checked(#[trigger] parts@[i]).1 || no_operand(
                     checked(parts@[i]).0,
                 )),
         ),
         plain::Says::Any(parts) => (
             Checked::Bool,
             exists|i: int|
-                0 <= i < parts@.len() && (checked(#[trigger] parts@[i]).1 || no_condition(
+                0 <= i < parts@.len() && (checked(#[trigger] parts@[i]).1 || no_operand(
                     checked(parts@[i]).0,
                 )),
         ),
         plain::Says::Xor(a, b) => {
             let (x, y) = (checked(*a), checked(*b));
-            (Checked::Bool, x.1 || y.1 || no_condition(x.0) || no_condition(y.0))
+            (Checked::Bool, x.1 || y.1 || no_operand(x.0) || no_operand(y.0))
         },
+        // Splunk refuses `NOT NOT n=5`, and runs `NOT (NOT n=5)`.
         plain::Says::Not(a) => {
             let x = checked(*a);
-            (Checked::Bool, x.1 || no_condition(x.0))
+            let twice = a.says is Not && a.at.span == a.outer.span;
+            (Checked::Bool, x.1 || no_operand(x.0) || twice)
         },
         // "The '==' operator received different types."
         plain::Says::Compare(sign, _, a, b) => {
             let (x, y) = (checked(*a), checked(*b));
             let (s, t) = (x.0, y.0);
-            let differ = s is Null || t is Null || (s is Str && t is Num) || (s is Num && t is Str)
-                || (s is Bool && (t is Str || t is Num || t is Field)) || (t is Bool && (s is Str
-                || s is Num || s is Field));
+            let differ = s is Null || t is Null || ((s is Str || s is Several) && t is Num) || (
+            s is Num && (t is Str || t is Several)) || (s is Bool && !(t is Bool || t is Any)) || (
+            t is Bool && !(s is Bool || s is Any));
             let ordered = !(sign is Eq || sign is Ne);
-            (Checked::Bool, x.1 || y.1 || differ || (ordered && (s is Bool || t is Bool)))
+            let unordered = s is Bool || t is Bool || s is Several || t is Several;
+            (Checked::Bool, x.1 || y.1 || differ || (ordered && unordered))
         },
         // Splunk runs `"5" IN (5)` and `true() IN (1)`: no types are compared here.
         plain::Says::Among(x, items) => (
@@ -353,11 +453,31 @@ pub(in crate::spl) open spec fn checked(of: plain::Expr) -> (Checked, bool)
                     n,
                     checked(parts@[i]).0,
                 ));
-            // Splunk refuses `mvfilter(true())`, `mvfilter(l=n)` and an `mvmap` of
-            // what is no name.
+            // Splunk refuses `mvfilter(true())`, `mvfilter(l=n)`, and `mvmap` over
+            // `5`, `n+1`, `len(s)` or `mvappend(n,s)`. It runs `mvmap(lower(s),…)`,
+            // which is a box.
+            let over_a_text = n == 2 && (checked(parts@[0]).0 is Str || checked(
+                parts@[0],
+            ).0 is Several) && match parts@[0].says {
+                plain::Says::Call(called, _) => !(called@ == "mvappend"@),
+                _ => false,
+            };
             let lists = (name@ == "mvfilter"@ && n == 1 && one_field(parts@[0]) is None) || (name@
-                == "mvmap"@ && n == 2 && named(parts@[0]) is None);
-            (call_type(name@, types), inner || lists || !takes(name@, n))
+                == "mvmap"@ && n == 2 && named(parts@[0]) is None && !over_a_text);
+            // A `split` of two written texts is worked out before the type check, so
+            // `split("5",",")+n` runs, and `split("5,a",",")+n` does not.
+            let folded = name@ == "split"@ && n == 2 && match (parts@[0].says, parts@[1].says) {
+                (plain::Says::Text(text), plain::Says::Text(by)) => split(text@, by@).len() == 1,
+                _ => false,
+            };
+            (
+                if folded {
+                    Checked::Str
+                } else {
+                    call_type(name@, types)
+                },
+                inner || lists || !takes(name@, n) || written_refused(name@, parts@),
+            )
         },
         plain::Says::Name(name) => (
             if name@.contains('.') {
@@ -378,6 +498,9 @@ pub(in crate::spl) open spec fn checked(of: plain::Expr) -> (Checked, bool)
 /// Whether Splunk's type check does not take an expression, so that nothing is said of
 /// it. What takes the value has to ask one thing more: `eval` sets no condition's
 /// ("Fields cannot be assigned a boolean result"), and `where` takes nothing else.
+///
+/// Splunk works out what is written before its check, and this does not: it refuses
+/// `if(1=0,n,"5")+1`, a text, which has a meaning here.
 pub(in crate::spl) open spec fn refused(cols: Layout, of: plain::Expr) -> bool {
     checked(of).1
 }
