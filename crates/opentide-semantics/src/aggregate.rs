@@ -487,7 +487,8 @@ pub open spec fn allows(
     given: Value,
 ) -> bool {
     let stands = keys(key(given), key(v));
-    &&& !(said.exact_up_to matches Some(n) && many <= n)
+    &&& !(said.exact_up_to matches Some(n) && many
+        <= n)
     // A side says which way a number, a time or a duration may be off.
     &&& said.low is Some ==> distance(given, v) is Some
     &&& !(said.low == Some(true) && stands is After)
