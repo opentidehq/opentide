@@ -83,7 +83,7 @@ pub struct Fixed {
 /// - take no tuning's copy (`copied_tunings`, `deploy_send/tenant.rs`);
 /// - join a tuning to the policies like a rule (`finish`, `sysdig.rs`);
 /// - list no unfinished rename (`list_unfinished`, `state/fold.rs`).
-pub const FIXED: [Fixed; 75] = [
+pub const FIXED: [Fixed; 76] = [
     Fixed {
         bug: "The daily cleanup deleted a merged rule whose production job had failed (#4643).",
         platforms: &[&ELASTIC, &SPLUNK],
@@ -964,5 +964,18 @@ pub const FIXED: [Fixed; 75] = [
                   merge 1
                   push 2: toggle field a
                   merge 2",
+    },
+    Fixed {
+        bug: "Not a bug of a deploy: production's job failed after the merge, and the cleanup left \
+              the copy to production, which the default branch deploys there (deployment-state, \
+              \"The RELEASE-tenant guard\"). The next production job finds it by its marker. The \
+              law on names excused that only where production had lost its shard (#5653).",
+        platforms: &[&SENTINEL_ONE, &GRAYLOG],
+        layout: Layout::TwoNames,
+        history: "push 1: new a
+                  push 1: edit live a
+                  next job: request 0 unanswered
+                  merge 1
+                  daily cleanup",
     },
 ];
