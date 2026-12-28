@@ -286,7 +286,7 @@ pub open spec fn each(q: Asked, of: Seq<Expr>, picks: Seq<Value>) -> Seq<Value>
 /// `length(substring("abc", ?gone)) == 3` holds (measured). One that names no
 /// field is computed when the query is planned: no script stops it.
 pub open spec fn constant(q: Asked, of: Expr) -> Value {
-    if planned_null(of) {
+    if of.says is Null {
         Value::Missing
     } else {
         let none = Seq::new(reads(of).len(), |i: int| Value::Missing);
@@ -305,6 +305,15 @@ pub open spec fn constant(q: Asked, of: Expr) -> Value {
                 }
             },
         }
+    }
+}
+
+/// The value of the other side: `n == null + 1` finds what `n == null` finds.
+pub open spec fn other_constant(q: Asked, of: Expr) -> Value {
+    if planned_null(of) {
+        Value::Missing
+    } else {
+        constant(q, of)
     }
 }
 
@@ -875,7 +884,7 @@ pub open spec fn beside_constant(
     sign: Sign,
     other: Expr,
 ) -> bool {
-    let v = constant(q, other);
+    let v = other_constant(q, other);
     if v is Missing {
         // `null`, also one that is computed when the query is planned.
         match sign {
@@ -1056,7 +1065,7 @@ pub open spec fn of_values(
     } else if mapped_in(q, right) {
         Some(beside_constant(q, at, right, mirrored(sign), left))
     } else {
-        constants(q, constant(q, left), sign, constant(q, right))
+        constants(q, constant(q, left), sign, other_constant(q, right))
     }
 }
 

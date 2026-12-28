@@ -964,6 +964,20 @@ pub(super) proof fn lemma_planned_null(of: Expr)
     }
 }
 
+/// The word `null` is planned as `null`, and no other literal is.
+pub(super) proof fn lemma_null_written(of: Expr)
+    ensures
+        literal_in(of) matches Some(w) ==> (meaning::conditions::planned_null(of) <==> w is Null),
+        literal_in(of) matches Some(w) ==> (w is Null <==> of.says is Null),
+    decreases of,
+{
+    lemma_parts_smaller(of);
+    if let Says::Signed { of: x, .. } = of.says {
+        assert(parts_of(of) =~= seq![*x]);
+        lemma_null_written(*x);
+    }
+}
+
 /// What names no field reads none that is mapped.
 pub(super) proof fn lemma_no_field(q: Asked, of: Expr)
     requires

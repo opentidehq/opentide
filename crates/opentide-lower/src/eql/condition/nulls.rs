@@ -15,7 +15,8 @@ use super::renamed;
 use super::script::{columns_of, comes_to, grew, runs_of};
 #[cfg(verus_keep_ghost)]
 use super::shape::{
-    lemma_names, lemma_no_field, lemma_planned_null, listed as listed_field, named, null_before,
+    lemma_names, lemma_no_field, lemma_null_written, lemma_planned_null, listed as listed_field,
+    named, null_before,
 };
 use super::{
     Cond, Left, Lower, Nulls, constant as reads_none, fields_in, has_null, is_field, is_one_text,
@@ -1748,17 +1749,34 @@ proof fn lemma_beside_null(q: Asked, whole: Expr, at: ByteSpan, of: Expr, sign: 
     ensures
         of_values(q, whole, at, of, sign, null) == Some(absent(q, of) == (sign is Eq)),
 {
-    assert(!names_a_field(null));
-    assert(!named_beside_null(of, sign, null));
-    assert(!twice_box(q, whole, null, sign, of)) by {
-        assert(!names_a_field(null));
-    }
+    hide(boxed_run);
+    hide(twice_box);
+    hide(named_beside_null);
+    hide(meaning::conditions::computed_beside);
+    hide(meaning::conditions::minus_zero_unknown);
     lemma_planned_null(null);
-    assert(constant(q, null) == Value::Missing);
+    lemma_beside_a_null(q, whole, of, sign, null);
+    assert(meaning::conditions::other_constant(q, null) == Value::Missing);
     if !mapped_in(q, of) {
         lemma_no_field(q, null);
         lemma_unmapped_absent(q, of);
     }
+}
+
+/// What has no field and is `null` makes no box beside a side.
+proof fn lemma_beside_a_null(q: Asked, whole: Expr, of: Expr, sign: Sign, null: Expr)
+    requires
+        meaning::conditions::planned_null(null),
+        !names_a_field(null),
+        !is_order(sign),
+        !names_on_the_way(of),
+    ensures
+        !named_beside_null(of, sign, null),
+        !twice_box(q, whole, null, sign, of),
+        !meaning::conditions::computed_beside(q, of, null),
+        !meaning::conditions::minus_zero_unknown(q, of, null),
+{
+    lemma_null_written(null);
 }
 
 /// A side that reads no mapped field is absent where its constant has no value.

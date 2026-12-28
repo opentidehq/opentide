@@ -1272,6 +1272,7 @@ pub(super) proof fn lemma_literals_values(
         lemma_literal_unnamed(right);
         lemma_plain_values(q, whole, at, left, sign, right);
     }
+    lemma_literal_null_word(right);
 }
 
 /// A literal that is planned as `null` is the word.
@@ -1396,7 +1397,7 @@ proof fn lemma_plain_values(q: Asked, whole: Expr, at: ByteSpan, left: Expr, sig
             q,
             constant_of(q, left),
             sign,
-            constant_of(q, right),
+            meaning::conditions::other_constant(q, right),
         ),
 {
     hide(meaning::conditions::boxed_run);

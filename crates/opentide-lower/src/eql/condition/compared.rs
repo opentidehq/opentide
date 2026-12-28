@@ -19,7 +19,7 @@ use super::script::{columns_of, keeps_sound};
 #[cfg(verus_keep_ghost)]
 use super::shape::{
     any_mapped, is_sure, lemma_anywhere_names, lemma_more, lemma_names, lemma_no_field,
-    lemma_planned_null, lemma_sure_mapped, lemma_unmapped, null_before,
+    lemma_null_written, lemma_planned_null, lemma_sure_mapped, lemma_unmapped, null_before,
 };
 use super::{
     Cond, Lower, Nulls, fields_in, has_null, holds_of, is_condition, is_field, is_minus_zero,
@@ -770,20 +770,6 @@ proof fn lemma_sided_values(old: Lower, r: Cond, left: Expr, sign: Sign, right: 
             sign,
             right,
         ));
-    }
-}
-
-/// The word `null` is planned as `null`, and no other literal is.
-proof fn lemma_null_written(of: Expr)
-    ensures
-        literal_in(of) matches Some(w) ==> (planned_null(of) <==> w is Null),
-        literal_in(of) matches Some(w) ==> (w is Null <==> of.says is Null),
-    decreases of,
-{
-    lemma_parts_smaller(of);
-    if let Says::Signed { of: x, .. } = of.says {
-        assert(parts_of(of) =~= seq![*x]);
-        lemma_null_written(*x);
     }
 }
 
