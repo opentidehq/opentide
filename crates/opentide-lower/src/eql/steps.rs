@@ -3,9 +3,9 @@
 //!
 //! Verus: pending #5241
 
-use opentide_eql::reading::{Expr, Key, Term as Written};
 #[cfg(verus_keep_ghost)]
 use opentide_eql::reading::Says;
+use opentide_eql::reading::{Expr, Key, Term as Written};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::Scope;
 #[cfg(verus_keep_ghost)]
@@ -21,6 +21,10 @@ use opentide_semantics::value::{Record, Value, listed, one};
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
+use super::category_field;
+#[cfg(verus_keep_ghost)]
+use super::condition::{asked_of, renamed};
+#[cfg(verus_keep_ghost)]
 use super::meaning::column_of;
 #[cfg(verus_keep_ghost)]
 use super::meaning::steps::{
@@ -30,33 +34,30 @@ use super::meaning::steps::{
     keys_at, meets_asked, meets_carried, names_of, parts_of, place, place_of, time_of,
 };
 #[cfg(verus_keep_ghost)]
-use super::written::is_written_as;
-#[cfg(verus_keep_ghost)]
-use super::parts::named;
+use super::meaning::{Asked, is_of, matches, selects, value_of};
 #[cfg(verus_keep_ghost)]
 use super::nodes::{
     apart_from, apart_from_one, held, is_apart_from, is_same_time, lemma_apart, lemma_order_said,
-    lemma_side_gives, name_of_step, order_said, row_at, tells_always, tie_column, time_column, time_field,
+    lemma_side_gives, name_of_step, order_said, row_at, tells_always, tie_column, time_column,
+    time_field,
 };
+#[cfg(verus_keep_ghost)]
+use super::parts::named;
 use super::parts::{asked_place, conjuncts, is_same};
-#[cfg(verus_keep_ghost)]
-use super::condition::{asked_of, renamed};
-#[cfg(verus_keep_ghost)]
-use super::meaning::{Asked, is_of, matches, selects, value_of};
 #[cfg(verus_keep_ghost)]
 use super::read::{
     Asks, both, drafts, events_of, every, lemma_filter, lemma_same, lemma_source, passes,
 };
 #[cfg(verus_keep_ghost)]
-use super::category_field;
+use super::written::is_written_as;
 use super::{Work, in_category};
+#[cfg(verus_keep_ghost)]
+use crate::esql::value::doubled;
 use crate::esql::value::stored;
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
 use crate::form::{Argument, Boxed, Choice, Op, Order, Plan, Predicate, Term, Why};
 use crate::index::test;
-#[cfg(verus_keep_ghost)]
-use crate::esql::value::doubled;
 #[cfg(verus_keep_ghost)]
 use crate::made::nodes::says_order;
 #[cfg(verus_keep_ghost)]
@@ -205,7 +206,10 @@ impl Work<'_, '_> {
         ensures
             drafts(r, self.names(), both(so_far, self.of_asked(shared, terms, step as int))),
     )]
-    #[expect(clippy::too_many_lines, reason = "most of it is the proof of the loops")]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "most of it is the proof of the loops"
+    )]
     pub(super) fn with_categories(
         &self,
         plan: Plan,
@@ -703,7 +707,6 @@ impl Work<'_, '_> {
             }
         }
     }
-
 }
 
 #[verus_verify]
@@ -832,7 +835,6 @@ impl Work<'_, '_> {
         }
         have
     }
-
 }
 
 #[verus_verify]
@@ -1007,7 +1009,10 @@ pub(super) fn step_name(n: usize) -> String {
                 j,
             ),
 )]
-#[expect(clippy::too_many_lines, reason = "most of it is the proof of the loops")]
+#[expect(
+    clippy::too_many_lines,
+    reason = "most of it is the proof of the loops"
+)]
 pub(super) fn need_alike(terms: &[Written], keys: &mut [By]) {
     // The keys that all steps have.
     let mut count = if keys.is_empty() {
@@ -1646,12 +1651,7 @@ proof fn lemma_presence(work: Work, r: Predicate, column: Term, name: Seq<char>)
 }
 
 /// `all` of the presences of some fields is true where the event has a value of each.
-proof fn lemma_all_present(
-    work: Work,
-    r: Predicate,
-    of: Seq<Predicate>,
-    names: Seq<Seq<char>>,
-)
+proof fn lemma_all_present(work: Work, r: Predicate, of: Seq<Predicate>, names: Seq<Seq<char>>)
     requires
         forall|p: means::Predicate| #[trigger]
             says(r.formal(), p) ==> (p matches means::Predicate::All(ps) && each_says(of, ps)),
@@ -1669,10 +1669,7 @@ proof fn lemma_all_present(
         work.has_all(names)(w, at.row),
     ) by {
         let ps = p->All_0;
-        let hold = Seq::new(
-            of.len(),
-            |i: int| there(field_of(work.log_of(w), names[i], at.row)),
-        );
+        let hold = Seq::new(of.len(), |i: int| there(field_of(work.log_of(w), names[i], at.row)));
         assert forall|i: int| 0 <= i < ps.len() implies tells(w, #[trigger] ps[i], at, hold[i]) by {
             assert(passes(of[i], work.has_value(names[i])));
             assert(says(of[i].formal(), ps[i]));
@@ -1708,11 +1705,7 @@ pub(super) open(super) spec fn are_fields(shared: Seq<Key>, terms: Seq<Written>)
 }
 
 /// Whether the field of the category is one of the keys of a step that names a category.
-pub(super) open(super) spec fn is_keyed(
-    field: Seq<char>,
-    shared: Seq<Key>,
-    term: Written,
-) -> bool {
+pub(super) open(super) spec fn is_keyed(field: Seq<char>, shared: Seq<Key>, term: Written) -> bool {
     &&& term.events matches Some(events) && events.category is Some
     &&& names_of(keys_at(shared, term)).contains(field)
 }
@@ -2438,7 +2431,10 @@ proof fn lemma_meets_each(
         0 <= j < terms.len(),
         !terms[j].missing,
         is_carried(shared, terms[j], i),
-        work.meets_others(names_of(keys_at(shared, terms[n])), asked, n, asked.len() as int)(w, row),
+        work.meets_others(names_of(keys_at(shared, terms[n])), asked, n, asked.len() as int)(
+            w,
+            row,
+        ),
     ensures
         meets_asked(work.log_of(w), shared, terms, n, j, i, row),
 {
@@ -2446,7 +2442,8 @@ proof fn lemma_meets_each(
     let k = choose|k: int|
         0 <= k < asked.len() && stands_for(#[trigger] asked[k], shared, terms, j, i);
     if asks_itself(asked, n, asked[k]) {
-        let m = choose|m: int| 0 <= m < asked.len() && is_asked_by(#[trigger] asked[m], n, asked[k]);
+        let m = choose|m: int|
+            0 <= m < asked.len() && is_asked_by(#[trigger] asked[m], n, asked[k]);
         assert(is_carried_as(asked[m], shared, terms));
         let own = choose|own: int|
             is_carried(shared, terms[n], own) && #[trigger] stands_for(
@@ -2487,8 +2484,13 @@ proof fn lemma_meets_all(
     let mine = names_of(keys_at(shared, terms[n]));
     let others = work.meets_others(mine, asked, n, asked.len() as int)(w, row);
     if work.meets_all(shared, terms, n)(w, row) {
-        assert forall|k: int| 0 <= k < asked.len() && !asks_itself(asked, n, asked[k]) implies selects(
-            asked_at(work.log_of(w), seq![((#[trigger] asked[k]).name@, mine[asked[k].place as int])], row),
+        assert forall|k: int|
+            0 <= k < asked.len() && !asks_itself(asked, n, asked[k]) implies selects(
+            asked_at(
+                work.log_of(w),
+                seq![((#[trigger] asked[k]).name@, mine[asked[k].place as int])],
+                row,
+            ),
             *asked[k].part,
         ) by {
             lemma_meets_others(work, w, row, asked, shared, terms, n, k);
@@ -2496,8 +2498,11 @@ proof fn lemma_meets_all(
     }
     if others {
         assert forall|j: int, i: int|
-            0 <= j < terms.len() && !terms[j].missing && is_carried(shared, terms[j], i)
-            implies #[trigger] meets_asked(work.log_of(w), shared, terms, n, j, i, row) by {
+            0 <= j < terms.len() && !terms[j].missing && is_carried(
+                shared,
+                terms[j],
+                i,
+            ) implies #[trigger] meets_asked(work.log_of(w), shared, terms, n, j, i, row) by {
             lemma_meets_each(work, w, row, asked, shared, terms, n, j, i);
         }
     }
@@ -2622,7 +2627,11 @@ proof fn lemma_held(log: Log, key: Key, row: Record)
         joined(log, key, row).len() > 0 ==> there(key_value(log, key, row)),
         forall|m: int|
             0 <= m < joined(log, key, row).len() ==> there(#[trigger] joined(log, key, row)[m]),
-        is_flat(key_value(log, key, row)) && there(key_value(log, key, row)) ==> joined(log, key, row).len() > 0,
+        is_flat(key_value(log, key, row)) && there(key_value(log, key, row)) ==> joined(
+            log,
+            key,
+            row,
+        ).len() > 0,
 {
     let value = key_value(log, key, row);
     let of = listed(one(value));
@@ -2756,13 +2765,7 @@ proof fn lemma_required_of(
 }
 
 /// Where no key may be missing, a value of every key is one of each that is required.
-proof fn lemma_required_all(
-    log: Log,
-    row: Record,
-    shared: Seq<Key>,
-    terms: Seq<Written>,
-    n: int,
-)
+proof fn lemma_required_all(log: Log, row: Record, shared: Seq<Key>, terms: Seq<Written>, n: int)
     requires
         0 <= n < terms.len(),
         are_fields(shared, terms),
@@ -2811,9 +2814,8 @@ proof fn lemma_every_of(
     let log = work.log_of(w);
     let keys = keys_at(shared, terms[n]);
     assert forall|k: int|
-        0 <= k < by.names@.len() && (#[trigger] by.names@[k]) is Some && by.needed@[k] implies there(
-        field_of(log, by.names@[k]->0@, row),
-    ) by {
+        0 <= k < by.names@.len() && (#[trigger] by.names@[k]) is Some
+            && by.needed@[k] implies there(field_of(log, by.names@[k]->0@, row)) by {
         assert(keys_at(shared, terms[n])[k].field is Some);
         assert(is_required(shared, terms, k));
         let v = choose|v: Value|
@@ -2852,9 +2854,8 @@ proof fn lemma_every_own(
     let log = work.log_of(w);
     let keys = keys_at(shared, terms[n]);
     assert forall|k: int|
-        0 <= k < by.names@.len() && (#[trigger] by.names@[k]) is Some && by.needed@[k] implies there(
-        field_of(log, by.names@[k]->0@, row),
-    ) by {
+        0 <= k < by.names@.len() && (#[trigger] by.names@[k]) is Some
+            && by.needed@[k] implies there(field_of(log, by.names@[k]->0@, row)) by {
         assert(keys_at(shared, terms[n])[k].field is Some);
         assert(by.needed@[k] == own_needed(keys)[k]);
         assert(key_values(log, keys[k], row).len() > 0);

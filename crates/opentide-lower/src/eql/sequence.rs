@@ -9,14 +9,18 @@ use opentide_semantics::env::Scope;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::formed::admits;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::value::Record;
-#[cfg(verus_keep_ghost)]
 use opentide_semantics::meaning::World;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::module as means;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::value::Record;
 use vstd::prelude::*;
 
 use super::Work;
+#[cfg(verus_keep_ghost)]
+use super::category_field;
+#[cfg(verus_keep_ghost)]
+use super::meaning::steps::{is_of_asked, is_of_step, keys_at, time_of};
 #[cfg(verus_keep_ghost)]
 use super::nodes::{
     Turned, apart_from, around, count_said, held, is_apart_from, is_asked, is_numbered,
@@ -26,6 +30,8 @@ use super::nodes::{
     present_from, row_at, tells_always, tie_column, time_column, until_said, where_of,
 };
 use super::parts::{conjuncts, is_shared, open_or, too_deep};
+#[cfg(verus_keep_ghost)]
+use super::read::{both, drafts, lemma_placed, lemma_same};
 use super::steps::{
     By, KeyAsked, KeyedCategory, any_optional, may_be_missing, missing_key, name_of, need_alike,
     of_keys, optional_key, step_name,
@@ -36,12 +42,6 @@ use super::steps::{
     have_brackets, is_named, lemma_asks_own, lemma_is_step, needed_of, none_optional,
     none_rewritten,
 };
-#[cfg(verus_keep_ghost)]
-use super::category_field;
-#[cfg(verus_keep_ghost)]
-use super::meaning::steps::{is_of_asked, is_of_step, keys_at, time_of};
-#[cfg(verus_keep_ghost)]
-use super::read::{both, drafts, lemma_placed, lemma_same};
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
 use crate::form::{
