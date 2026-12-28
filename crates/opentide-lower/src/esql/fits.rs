@@ -269,10 +269,15 @@ pub(super) open spec fn written_only(of: Expr) -> bool {
 
 /// What Elasticsearch refuses and the lowering asks the engine of: a query that
 /// does not parse, a text with an escape that is not read (`EVAL a = "\q"`),
-/// and `*` or a map as an operand (`EVAL a = -*`).
+/// and `*` or a map as an operand (`EVAL a = -*`, `WHERE NOT *`).
 pub(super) open spec fn agrees_read(of: Expr) -> bool {
     &&& !(of.says is Broken)
     &&& !(of.says matches Says::Text(None))
+    &&& of.says matches Says::Not(x) ==> !written_only(*x)
+    &&& of.says matches Says::All(parts) ==> forall|i: int|
+        0 <= i < parts@.len() ==> !written_only(#[trigger] parts@[i])
+    &&& of.says matches Says::Any(parts) ==> forall|i: int|
+        0 <= i < parts@.len() ==> !written_only(#[trigger] parts@[i])
     &&& of.says matches Says::Minus(x) ==> !written_only(*x)
     &&& of.says matches Says::Cast(x, _) ==> !written_only(*x)
     &&& of.says matches Says::IsNull(x, _) ==> !written_only(*x)
@@ -786,11 +791,13 @@ pub(super) open spec fn gives_expr(l: Lower<'_>, r: Val, of: Expr, stands: Stand
 }
 
 /// The contract of a function that gives the predicate of a condition.
+/// Elasticsearch refuses `*` and a map as a condition (`WHERE *`), and the
+/// lowering asks the engine of them.
 pub(super) open spec fn truth_of(l: Lower<'_>, r: Predicate, of: Expr, stands: Stands) -> bool {
     forall|q: Asked, w: World, at: Scope|
         #![trigger stays_truth(w, r, at, said_of(q, of, stands))]
         fits(l, q, w, at) && covered(q, stands.choosing, of) && steady_under(q, stands, of)
-            && agrees_condition(q, of) ==> stays_truth(w, r, at, said_of(q, of, stands))
+            && !written_only(of) ==> stays_truth(w, r, at, said_of(q, of, stands))
 }
 
 /// Whether an expression is the call of a function with these arguments.

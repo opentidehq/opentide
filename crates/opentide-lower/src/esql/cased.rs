@@ -48,6 +48,7 @@ impl Lower<'_> {
     /// text, which the engine writes as `==` before any other rule
     /// (`ReplaceRegexMatch.java`).
     // unproved(pending #5242)
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
     pub(super) fn tested<'e>(&self, part: &'e Expr) -> Option<(&'e Expr, Vec<String>)> {
         match &part.says {
             Says::Compare(Compare::Eq, left, right) => {
