@@ -4,6 +4,8 @@
 use opentide_mir::json;
 use opentide_mir::{Json, Kind as Is};
 #[cfg(verus_keep_ghost)]
+use opentide_semantics::canonical::get;
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::env::{Fate, Scope};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::meaning::{World, pred, term};
@@ -20,9 +22,12 @@ use super::convert::numbered;
 use super::meaning::Asked;
 #[cfg(verus_keep_ghost)]
 use super::meaning::values::{
-    Rowed, asks, by_box, by_row, either, expressed, filled, given_as, passed_on, row_for,
-    row_of as kql_row, row_outcome,
+    Rowed, asks, by_box, by_row, either, expressed, filled, given_as, own_constant, passed_on,
+    row_for, row_of as kql_row, row_outcome, rowed,
 };
+use super::own::is_kept;
+#[cfg(verus_keep_ghost)]
+use super::own::{is_own, lemma_comes_to_its_own};
 #[cfg(verus_keep_ghost)]
 use crate::fill::row_gives;
 #[cfg(verus_keep_ghost)]
@@ -45,31 +50,10 @@ use crate::told::outcomes::{Comes, as_value, comes, just, told_truth, told_value
 
 verus! {
 
-/// A row of a profile as KQL's meaning reads it.
-pub(super) open spec fn rowed(row: Row) -> Rowed {
-    Rowed {
-        template: match row.lowers {
-            Lowers::Term(t) | Lowers::Test(t) => Some(t),
-            _ => None,
-        },
-        test: row.lowers is Test,
-        takes: row.takes@.map_values(|name: String| name@),
-        gives: match row.gives {
-            Some(name) => Some(name@),
-            None => None,
-        },
-        absent: if row.lowers is Test {
-            None
-        } else {
-            row.absent
-        },
-    }
-}
-
-/// Whether what the profile was asked for is the row that KQL has.
+/// Whether what was looked up in a profile is this row of it.
 pub(super) open spec fn is_row(found: Option<&Row>, of: Option<Rowed>) -> bool {
     match (found, of) {
-        (Some(row), Some(rowed_as)) => rowed(*row) == rowed_as,
+        (Some(row), Some(rowed_as)) => rowed(row.says()) == rowed_as,
         (None, None) => true,
         _ => false,
     }
@@ -79,6 +63,11 @@ pub(super) open spec fn is_row(found: Option<&Row>, of: Option<Rowed>) -> bool {
 /// the query's part does wherever that is asked.
 pub(super) open spec fn suits_box(given: Seq<Given>) -> bool {
     forall|i: int| 0 <= i < given.len() ==> plainly((#[trigger] given[i]).term.formal())
+}
+
+/// Whether each of them that is a constant is read as that constant.
+pub(super) open spec fn all_own(given: Seq<Given>) -> bool {
+    forall|i: int| 0 <= i < given.len() ==> is_own((#[trigger] given[i]).term.formal())
 }
 
 /// Whether these come to what the query's arguments do.
@@ -94,13 +83,10 @@ pub(super) open spec fn all_given(
 
 } // verus!
 
-/// The row that KQL's profile has for a name. The one profile that a lowering
-/// of KQL is given is KQL's.
-// unproved(library): the profile is TOML that `serde` reads
-#[verus_verify(external_body)]
+/// The row that a profile has for a name.
 #[verus_spec(r =>
     ensures
-        is_row(r, kql_row(of@, name@)),
+        is_row(r, kql_row(profile.says().rows, of@, name@)),
 )]
 fn looked_up<'p>(profile: &'p Profile, of: &str, name: &str) -> Option<&'p Row> {
     profile.row(of, name)
@@ -189,7 +175,7 @@ fn as_term(test: Predicate) -> Term {
 /// The row for a name that takes a number of arguments, else the name's row.
 #[verus_spec(r =>
     ensures
-        is_row(r, row_for(of@, name@, count as nat)),
+        is_row(r, row_for(profile.says().rows, of@, name@, count as nat)),
 )]
 pub(super) fn row_of<'p>(
     profile: &'p Profile,
@@ -204,10 +190,34 @@ pub(super) fn row_of<'p>(
 }
 
 /// Whether the row of a function splices in all it is given.
-// It promises nothing: where it is wrong a box stands for the call.
+// unproved(no-promise): where it is wrong, a call of nothing is written for one
+// that KQL refuses, and it comes to what the row's expression gives of nothing.
 #[verus_verify]
 fn splices(name: &str) -> bool {
     name == "min_of" || name == "max_of" || name == "array_concat" || name == "set_union"
+}
+
+/// Whether those of the arguments that are constants are written as a module can
+/// hold them.
+#[verus_spec(r =>
+    ensures
+        r ==> all_own(given@),
+)]
+fn all_kept(given: &[Given]) -> bool {
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= given@.len(),
+            forall|k: int| 0 <= k < i ==> is_own((#[trigger] given@[k]).term.formal()),
+        decreases given@.len() - i,
+    ))]
+    while i < given.len() {
+        if !is_kept(&given[i].term) {
+            return false;
+        }
+        i += 1;
+    }
+    true
 }
 
 /// Whether the JSON of a row's expression has the shape of a term.
@@ -239,7 +249,7 @@ fn is_a_term(of: &Json) -> bool {
 pub(super) fn of_row(row: Option<&Row>, name: &str, given: Vec<Given>, why: Why) -> Term {
     // These would make a call of nothing.
     let empty = given.is_empty() && splices(name);
-    if let (Some(row), false) = (row, empty) {
+    if let (Some(row), false, true) = (row, empty, all_kept(&given)) {
         match (&row.lowers, row.fill(&given)) {
             (Lowers::Term(_), Some(made)) if is_a_term(&made) => {
                 let r = Term::from_json(made);
@@ -277,7 +287,7 @@ pub(super) fn of_row(row: Option<&Row>, name: &str, given: Vec<Given>, why: Why)
     ensures
         plainly(r.formal()),
         forall|q: Asked, w: World, at: Scope, args: Seq<Comes>|
-            #[trigger] asks(q, w, at) && #[trigger] all_given(w, at, given@, args)
+            q.rows == profile.says().rows && #[trigger] asks(q, w, at) && #[trigger] all_given(w, at, given@, args)
                 ==> worth_any(w, r, at, by_row(q, of@, name@, args)),
 )]
 pub(super) fn made(profile: &Profile, of: &str, name: &str, given: Vec<Given>) -> Term {
@@ -286,7 +296,7 @@ pub(super) fn made(profile: &Profile, of: &str, name: &str, given: Vec<Given>) -
     let r = of_row(row, name, given, Why::Unsupported);
     proof! {
         assert forall|q: Asked, w: World, at: Scope, args: Seq<Comes>|
-            #[trigger] asks(q, w, at) && #[trigger] all_given(w, at, all, args)
+            q.rows == profile.says().rows && #[trigger] asks(q, w, at) && #[trigger] all_given(w, at, all, args)
                 implies worth_any(w, r, at, by_row(q, of@, name@, args)) by {
             lemma_by_row(q, w, at, r, row, of@, name@, all, args);
         }
@@ -343,7 +353,7 @@ pub(super) open spec fn makes_row(
 /// A row that may be none, as KQL's meaning reads it.
 pub(super) open spec fn as_rowed(row: Option<&Row>) -> Option<Rowed> {
     match row {
-        Some(row) => Some(rowed(*row)),
+        Some(row) => Some(rowed(row.says())),
         None => None,
     }
 }
@@ -377,6 +387,29 @@ proof fn lemma_elsewhere(
         lemma_worth_here(w, given[i].term, at, here);
         if let Some(p) = given[i].test {
             lemma_may_here(w, p, at, here, told_truth(args[i]));
+        }
+    }
+}
+
+/// Of arguments that are constants, what they come to is those.
+proof fn lemma_all_own(w: World, at: Scope, given: Seq<Given>, args: Seq<Comes>)
+    requires
+        all_own(given),
+        all_given(w, at, given, args),
+    ensures
+        forall|i: int| 0 <= i < args.len() ==> own_constant(#[trigger] given[i], args[i]),
+{
+    assert forall|i: int| 0 <= i < args.len() implies own_constant(
+        #[trigger] given[i],
+        args[i],
+    ) by {
+        assert(given_as(w, at, given[i], args[i]));
+        if get(given[i].term.formal(), "const"@) is Some {
+            let may = match given[i].test {
+                Some(_) => just(Value::Missing),
+                None => args[i],
+            };
+            lemma_comes_to_its_own(w, given[i].term, at, may);
         }
     }
 }
@@ -438,6 +471,7 @@ pub(super) proof fn lemma_may_here(w: World, p: Predicate, at: Scope, here: Scop
 /// A term that is a row filled comes to what the row's expression does.
 proof fn lemma_filled_term(r: Term, row: Row, name: Text, given: Seq<Given>)
     requires
+        all_own(given),
         row.lowers matches Lowers::Term(t) && row_gives(t, row.absent, given, r.formal()),
     ensures
         makes_row(r, Some(&row), name, given),
@@ -447,9 +481,9 @@ proof fn lemma_filled_term(r: Term, row: Row, name: Text, given: Seq<Given>)
         w,
         r,
         at,
-        row_makes(q, Some(rowed(row)), name, args),
+        row_makes(q, Some(rowed(row.says())), name, args),
     ) by {
-        let of = rowed(row);
+        let of = rowed(row.says());
         let out = row_makes(q, Some(of), name, args);
         reveal(comes);
         assert forall|x: means::Term, here: Scope| #[trigger]
@@ -457,6 +491,7 @@ proof fn lemma_filled_term(r: Term, row: Row, name: Text, given: Seq<Given>)
             term(w, x, here),
         ) by {
             lemma_elsewhere(q, w, at, here, given, args);
+            lemma_all_own(w, here, given, args);
             assert(filled(q, of.template->0, of.absent, args, w, here, given, r.formal()));
             assert(row_outcome(of.test, w, here, r.formal(), term(w, x, here)));
         }
@@ -466,6 +501,7 @@ proof fn lemma_filled_term(r: Term, row: Row, name: Text, given: Seq<Given>)
 /// The same of a row that is a test, as a value.
 proof fn lemma_filled_test(r: Term, test: Predicate, row: Row, name: Text, given: Seq<Given>)
     requires
+        all_own(given),
         row.lowers matches Lowers::Test(t) && row_gives(t, None, given, test.formal()),
         forall|x: means::Term| #[trigger]
             says_term(r.formal(), x) ==> (x matches means::Term::Bool(p) && says(
@@ -480,9 +516,9 @@ proof fn lemma_filled_test(r: Term, test: Predicate, row: Row, name: Text, given
         w,
         r,
         at,
-        row_makes(q, Some(rowed(row)), name, args),
+        row_makes(q, Some(rowed(row.says())), name, args),
     ) by {
-        let of = rowed(row);
+        let of = rowed(row.says());
         let out = row_makes(q, Some(of), name, args);
         reveal(comes);
         assert forall|x: means::Term, here: Scope| #[trigger]
@@ -490,6 +526,7 @@ proof fn lemma_filled_test(r: Term, test: Predicate, row: Row, name: Text, given
             term(w, x, here),
         ) by {
             lemma_elsewhere(q, w, at, here, given, args);
+            lemma_all_own(w, here, given, args);
             assert(filled(q, of.template->0, of.absent, args, w, here, given, test.formal()));
             let p = x->Bool_0;
             lemma_bool(w, p, here);
@@ -565,7 +602,7 @@ pub(super) proof fn lemma_by_row(
     args: Seq<Comes>,
 )
     requires
-        is_row(row, row_for(kind, name, given.len())),
+        is_row(row, row_for(q.rows, kind, name, given.len())),
         makes_row(r, row, name, given),
         asks(q, w, at),
         all_given(w, at, given, args),

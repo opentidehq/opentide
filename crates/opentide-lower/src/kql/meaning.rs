@@ -46,6 +46,8 @@ use crate::esql::value::doubled;
 #[cfg(verus_keep_ghost)]
 use crate::form::Constant;
 #[cfg(verus_keep_ghost)]
+use crate::profile::RowsSay;
+#[cfg(verus_keep_ghost)]
 use crate::told::exact::{May, all_of, any_of, not_of, only};
 #[cfg(verus_keep_ghost)]
 use crate::told::outcomes::{Comes, just, told_truth, told_value};
@@ -77,6 +79,8 @@ verus! {
 pub(super) ghost struct Asked {
     /// What the environment answers where nobody else can say.
     pub(super) env: Env,
+    /// The rows of the profile that the query is lowered with.
+    pub(super) rows: RowsSay,
     /// The tokenizers a module declares by itself.
     pub(super) own: Map<Text, Text>,
     /// The time of the run, which `now()` is.
@@ -358,6 +362,7 @@ pub(super) open spec fn call_type(q: Asked, e: Expr) -> Type
                         },
                 );
                 calls::builtin_type(
+                    q.rows,
                     c.name@,
                     types,
                     if c.args@.len() > 0 {

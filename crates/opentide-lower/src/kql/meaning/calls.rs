@@ -17,6 +17,8 @@ use super::values::{
 #[cfg(verus_keep_ghost)]
 use super::{Asked, either_type, found, loose, number_type, read, type_named, whole_type};
 #[cfg(verus_keep_ghost)]
+use crate::profile::RowsSay;
+#[cfg(verus_keep_ghost)]
 use crate::told::outcomes::{Comes, just};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::function::{captured, group_text, numbered_group, rewritten, swapped};
@@ -157,6 +159,7 @@ pub(in crate::kql) open spec fn binned_type(types: Seq<Type>) -> Type {
 
 /// The type a function of KQL gives.
 pub(in crate::kql) open spec fn builtin_type(
+    rows: RowsSay,
     name: Text,
     types: Seq<Type>,
     first_constant: Option<Value>,
@@ -213,7 +216,7 @@ pub(in crate::kql) open spec fn builtin_type(
     } else if name == "datetime_diff"@ || name == "datetime_part"@ || name == "datepart"@ {
         Type::Long
     } else {
-        match row_for("function"@, name, types.len()) {
+        match row_for(rows, "function"@, name, types.len()) {
             Some(row) => match row.gives {
                 Some(gives) => if gives == "all"@ {
                     any_type(types)
@@ -943,14 +946,15 @@ pub(in crate::kql) open spec fn binned_back(v: Value, w: Value) -> Value {
 }
 
 // ------------------------------------------------------------------ the call
-/// A function by its row, its arguments converted to the row's types.
+/// A function by its row, its arguments converted to the row's types; the box
+/// of its name where the profile has none for it.
 pub(in crate::kql) open spec fn by_its_row(
     q: Asked,
     name: Text,
     args: Seq<Comes>,
     types: Seq<Type>,
 ) -> Comes {
-    match row_for("function"@, name, args.len()) {
+    match row_for(q.rows, "function"@, name, args.len()) {
         Some(of) => by_row(
             q,
             "function"@,
@@ -974,7 +978,7 @@ pub(in crate::kql) open spec fn by_its_row(
                     },
             ),
         ),
-        None => anything(),
+        None => by_box(q, name, args),
     }
 }
 
@@ -995,6 +999,7 @@ pub(in crate::kql) open spec fn builtin(
 ) -> Comes {
     let n = args.len();
     let to = builtin_type(
+        q.rows,
         name,
         types,
         if n > 0 {

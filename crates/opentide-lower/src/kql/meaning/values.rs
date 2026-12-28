@@ -7,11 +7,13 @@ use super::super::types::Type;
 #[cfg(verus_keep_ghost)]
 use super::{Asked, Tabled, kept_as, loose, number_type, type_named, whole_type};
 #[cfg(verus_keep_ghost)]
-use crate::fill::{Absent, Given, Template, row_gives};
+use crate::fill::{Absent, Given, expression_gives};
 #[cfg(verus_keep_ghost)]
-use crate::form::Constant;
+use crate::form::{Constant, Value as _};
 #[cfg(verus_keep_ghost)]
 use crate::made::{says, says_term};
+#[cfg(verus_keep_ghost)]
+use crate::profile::{EntrySays, LowersSays, RowsSay};
 #[cfg(verus_keep_ghost)]
 use crate::told::exact::{May, may_be, only};
 #[cfg(verus_keep_ghost)]
@@ -23,7 +25,11 @@ use crate::told::{plain, value_in};
 #[cfg(verus_keep_ghost)]
 use opentide_core::duration::decimal_text;
 #[cfg(verus_keep_ghost)]
+use opentide_semantics::canonical::get;
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::env::{Fate, Scope, Stop};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::form::constant;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::json as formal;
 #[cfg(verus_keep_ghost)]
@@ -193,7 +199,7 @@ pub(in crate::kql) open spec fn held_as(held: Value, ty: Type) -> Comes {
 pub(in crate::kql) ghost struct Rowed {
     /// Its expression, with holes; none for a row that says no more than a name
     /// for a box.
-    pub(in crate::kql) template: Option<Template>,
+    pub(in crate::kql) template: Option<formal::Json>,
     /// Whether it is a test.
     pub(in crate::kql) test: bool,
     /// The types its arguments are converted to; the last one stays.
@@ -204,12 +210,33 @@ pub(in crate::kql) ghost struct Rowed {
     pub(in crate::kql) absent: Option<Absent>,
 }
 
-/// Stands for the row that KQL's profile (`data/catalogs/kql/mir/*.toml`) has
-/// for an entry, by what it is of (`function`, `conversion`, `arithmetic`) and
-/// its name, or none where the profile has no row. It says nothing of any row:
-/// they are vendor data, held by the tests that read the profile. A proof takes
-/// from it only that the lowering fills the row this names (`rows::looked_up`).
-pub(in crate::kql) uninterp spec fn row_of(kind: Text, name: Text) -> Option<Rowed>;
+/// An entry of a profile, as its meaning reads it.
+pub(in crate::kql) open spec fn rowed(of: EntrySays) -> Rowed {
+    Rowed {
+        template: match of.lowers {
+            LowersSays::Term(t) | LowersSays::Test(t) => Some(t),
+            _ => None,
+        },
+        test: of.lowers is Test,
+        takes: of.takes,
+        gives: of.gives,
+        absent: if of.lowers is Test {
+            None
+        } else {
+            of.absent
+        },
+    }
+}
+
+/// The row that a profile has for an entry, by what it is of (`function`,
+/// `conversion`, `arithmetic`) and its name; none where it has no such row.
+pub(in crate::kql) open spec fn row_of(rows: RowsSay, kind: Text, name: Text) -> Option<Rowed> {
+    if rows.contains_key((kind, name)) {
+        Some(rowed(rows[(kind, name)]))
+    } else {
+        None
+    }
+}
 
 /// The name of the row that an entry has for this many arguments.
 pub(in crate::kql) open spec fn counted(name: Text, arguments: nat) -> Text {
@@ -218,10 +245,15 @@ pub(in crate::kql) open spec fn counted(name: Text, arguments: nat) -> Text {
 
 /// The row of an entry for this many arguments: that of their number, before
 /// the one for any.
-pub(in crate::kql) open spec fn row_for(kind: Text, name: Text, arguments: nat) -> Option<Rowed> {
-    match row_of(kind, counted(name, arguments)) {
+pub(in crate::kql) open spec fn row_for(
+    rows: RowsSay,
+    kind: Text,
+    name: Text,
+    arguments: nat,
+) -> Option<Rowed> {
+    match row_of(rows, kind, counted(name, arguments)) {
         Some(row) => Some(row),
-        None => row_of(kind, name),
+        None => row_of(rows, kind, name),
     }
 }
 
@@ -254,11 +286,22 @@ pub(in crate::kql) open spec fn given_as(w: World, at: Scope, given: Given, may:
     }
 }
 
+/// Whether an argument that is written as a constant is one that a module can
+/// hold, and what it comes to is that constant. A row may take the constant out
+/// of its term (`{"bare": n}`), so nothing else may be written there.
+pub(in crate::kql) open spec fn own_constant(given: Given, may: Comes) -> bool {
+    get(given.term.formal(), "const"@) is Some ==> (constant(given.term.formal()) matches Some(v)
+        && match given.test {
+        Some(_) => v is Missing,
+        None => may(Ok(v)),
+    })
+}
+
 /// Whether these terms, in a world of this environment, are arguments of a row
 /// that come to what the query's do, and `j` is the row filled with them.
 pub(in crate::kql) open spec fn filled(
     q: Asked,
-    template: Template,
+    template: formal::Json,
     absent: Option<Absent>,
     args: Seq<Comes>,
     w: World,
@@ -269,7 +312,8 @@ pub(in crate::kql) open spec fn filled(
     &&& asks(q, w, at)
     &&& given.len() == args.len()
     &&& forall|i: int| 0 <= i < args.len() ==> given_as(w, at, #[trigger] given[i], args[i])
-    &&& row_gives(template, absent, given, j)
+    &&& forall|i: int| 0 <= i < args.len() ==> own_constant(#[trigger] given[i], args[i])
+    &&& expression_gives(template, absent, given, j)
 }
 
 /// Whether the filled row, as a term or a predicate, may give this.
@@ -320,17 +364,17 @@ pub(in crate::kql) open spec fn by_box(q: Asked, name: Text, args: Seq<Comes>) -
 }
 
 /// What an entry of the profile gives: the outcomes of its row's own expression,
-/// or of the box that stands for it. A name without such an expression is
-/// unsaid.
+/// or of the box of its name. A name without such an expression gives only that
+/// box.
 pub(in crate::kql) open spec fn by_row(
     q: Asked,
     kind: Text,
     name: Text,
     args: Seq<Comes>,
 ) -> Comes {
-    match row_for(kind, name, args.len()) {
+    match row_for(q.rows, kind, name, args.len()) {
         Some(row) if row.template is Some => either(expressed(q, row, args), by_box(q, name, args)),
-        _ => anything(),
+        _ => by_box(q, name, args),
     }
 }
 
@@ -491,8 +535,8 @@ pub(in crate::kql) open spec fn converted(q: Asked, v: Comes, from: Type, to: Ty
         either(v, by_row(q, "conversion"@, name, seq![v]))
     } else {
         let long = type_name(Type::Long) + "::"@ + type_name(to);
-        if from == Type::Int && row_for("conversion"@, long, 1) is Some {
-            if row_for("conversion"@, name, 1) is Some {
+        if from == Type::Int && row_for(q.rows, "conversion"@, long, 1) is Some {
+            if row_for(q.rows, "conversion"@, name, 1) is Some {
                 either(
                     by_row(q, "conversion"@, name, seq![v]),
                     by_row(q, "conversion"@, long, seq![v]),
