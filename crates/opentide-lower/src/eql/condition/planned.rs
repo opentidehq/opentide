@@ -7,9 +7,9 @@ use super::connected::{
     lemma_three, one_of_them, turned_answer,
 };
 #[cfg(verus_keep_ghost)]
-use super::shape::lemma_more;
-#[cfg(verus_keep_ghost)]
 use super::listed::lemma_of_nothing;
+#[cfg(verus_keep_ghost)]
+use super::shape::lemma_more;
 #[cfg(verus_keep_ghost)]
 use super::shape::{any_mapped, is_condition, is_sure, lemma_sure_mapped, lemma_unmapped};
 use super::shape::{fields_in, literal_of, reads_a_sure_field};
