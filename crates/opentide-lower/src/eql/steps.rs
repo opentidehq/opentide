@@ -16,9 +16,11 @@ use vstd::prelude::*;
 
 use super::condition::fields_in;
 #[cfg(verus_keep_ghost)]
+use super::meaning::column_of;
+#[cfg(verus_keep_ghost)]
 use super::nodes::{
     apart_from, apart_from_one, held, is_apart_from, is_same_time, lemma_apart, lemma_order_said,
-    lemma_side_gives, name_of_step, order_said, row_at, tells_always, time_column,
+    lemma_side_gives, name_of_step, order_said, row_at, tells_always, tie_column, time_column,
 };
 use super::parts::{alternative, conjuncts};
 use super::{Work, in_category};
@@ -241,9 +243,21 @@ impl Work<'_, '_> {
             r@ == time_column(self.context),
     )]
     pub(super) fn time(&self) -> String {
-        match self.context.timestamp {
-            Some(other) if other != "@timestamp" => stored(other),
-            _ => "$time".to_owned(),
+        column_named(self.context.timestamp.unwrap_or("@timestamp"))
+    }
+
+    /// The column of the field that breaks ties, where the request names one.
+    #[verus_spec(r =>
+        ensures
+            match r {
+                Some(name) => Some(name@),
+                None => None,
+            } == tie_column(self.context),
+    )]
+    pub(super) fn breaker(&self) -> Option<String> {
+        match self.context.tiebreaker {
+            Some(name) => Some(column_named(name)),
+            None => None,
         }
     }
 
@@ -261,8 +275,8 @@ impl Work<'_, '_> {
             Choice::of(Place::First),
         )];
         proof_decl! { let ghost first = keys@[0]; }
-        if let Some(name) = self.context.tiebreaker {
-            let by = Term::field(&stored(name), None);
+        if let Some(name) = self.breaker() {
+            let by = Term::field(&name, None);
             keys.push((by, Choice::of(Dir::Asc), Choice::of(untied)));
         }
         let r = Order(keys);
@@ -474,5 +488,18 @@ pub(super) fn missing_key(optional: bool) -> Choice<MissingKey> {
         Choice::of(MissingKey::Same)
     } else {
         Choice::of(MissingKey::Drop)
+    }
+}
+
+/// The column of a field of the request.
+#[verus_spec(r =>
+    ensures
+        r@ == column_of(name@),
+)]
+fn column_named(name: &str) -> String {
+    if name == "@timestamp" {
+        "$time".to_owned()
+    } else {
+        stored(name)
     }
 }

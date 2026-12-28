@@ -25,7 +25,7 @@ use opentide_semantics::sequence::{
     none_forbidden, once_by_key, pending, rows_of, sequence, slots, turn, wanted_before, who,
 };
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::value::{Record, Value, one};
+use opentide_semantics::value::{Record, Text, Value, one};
 #[cfg(verus_keep_ghost)]
 use order::lemma_shuffled_multiset;
 #[cfg(verus_keep_ghost)]
@@ -85,17 +85,19 @@ pub open spec fn wanted_of(s: SequenceOf) -> Seq<int> {
     Seq::new(slots.len(), |i: int| i).filter(|i: int| !slots[i].forbid)
 }
 
-/// Whether the terms of a sequence read this.
-pub open spec fn reads(s: SequenceOf, r: Readings) -> bool {
+/// Whether the terms of a sequence read this, where the rows of other sides are `of`: what is
+/// asked of a row beside the rows before it names those by their steps.
+pub open spec fn reads(s: SequenceOf, r: Readings, of: Map<Text, Record>) -> bool {
     &&& r.keys.len() == s.steps.len()
     &&& forall|n: int| 0 <= n < s.steps.len() ==> read_as(#[trigger] s.steps[n].by, r.keys[n])
     &&& s.until matches Some((_, by, _)) ==> read_as(by, r.until)
     &&& read_as(s.order.map_values(|b: By| b.term), r.order)
     &&& forall|x: Search, step: int, row: Entry, found: Found|
-        x.seq == s && x.slots == slots(s, s.steps.len()) && x.wanted == wanted_of(s) && 0 <= step
-            < s.steps.len() ==> #[trigger] fits(x, step, row, found) == Ok::<bool, Stop>(
-            (r.passes)(step, row, found),
-        )
+        x.seq == s && x.slots == slots(s, s.steps.len()) && x.wanted == wanted_of(s) && x.at.of
+            == of && 0 <= step < s.steps.len() ==> #[trigger] fits(x, step, row, found) == Ok::<
+            bool,
+            Stop,
+        >((r.passes)(step, row, found))
 }
 
 /// A row as the sequence reads it, under one of its keys.
@@ -305,7 +307,7 @@ proof fn lemma_gathered_none<T>(n: nat, of: spec_fn(int) -> Seq<T>)
 proof fn lemma_none_forbidden(x: Search, s: SequenceOf, r: Readings, found: Found, n: nat)
     requires
         is_waiting(s),
-        reads(s, r),
+        reads(s, r, x.at.of),
         is_search(x, s, r),
         n <= x.slots.len(),
     ensures
@@ -441,7 +443,7 @@ proof fn lemma_last_slot(s: SequenceOf)
 proof fn lemma_allowed(x: Search, s: SequenceOf, r: Readings, found: Found)
     requires
         is_waiting(s),
-        reads(s, r),
+        reads(s, r, x.at.of),
         is_search(x, s, r),
     ensures
         allowed(x, found) == Ok::<bool, Stop>(stands_whole(x, r, found)),
@@ -534,7 +536,7 @@ proof fn lemma_fed(
 )
     requires
         is_waiting(s),
-        reads(s, r),
+        reads(s, r, x.at.of),
         is_search(x, s, r),
         n <= x.wanted.len(),
         waits_well(waiting),
@@ -794,7 +796,7 @@ proof fn lemma_filter_same_key(of: Seq<Found>, own: Shared, k: Shared)
 proof fn lemma_pending(x: Search, s: SequenceOf, r: Readings, rows: Seq<Entry>)
     requires
         is_waiting(s),
-        reads(s, r),
+        reads(s, r, x.at.of),
         is_search(x, s, r),
     ensures
         pending(x, rows) matches Ok((waiting, done)) && {
@@ -898,7 +900,7 @@ proof fn lemma_agrees_kept(before: Waiting, after: Waiting, own: Shared, k: Shar
 proof fn lemma_pending_turns(x: Search, s: SequenceOf, r: Readings, rows: Seq<Entry>)
     requires
         is_waiting(s),
-        reads(s, r),
+        reads(s, r, x.at.of),
         is_search(x, s, r),
         turns_go_up(x, rows),
     ensures
@@ -977,10 +979,11 @@ proof fn lemma_search(e: Env, s: SequenceOf, r: Readings, run: Run, at: Scope) -
 ))
     requires
         is_waiting(s),
-        reads(s, r),
+        reads(s, r, at.of),
     ensures
         ({
             let (x, tables) = res;
+            &&& x.at.of == at.of
             &&& is_search(x, s, r)
             &&& tables.len() == x.tables.len()
             &&& forall|n: int|
@@ -1085,11 +1088,12 @@ pub proof fn lemma_waiting_sequence(
 ) -> (res: (Search, Seq<Found>))
     requires
         is_waiting(s),
-        reads(s, r),
+        reads(s, r, at.of),
     ensures
         ({
             let (x, found) = res;
             &&& is_search(x, s, r)
+            &&& x.at.of == at.of
             &&& sequence(e, s, run, at) == Ok::<Table, Stop>(rows_of(x, found, s.steps.len()))
             &&& forall|k: Shared| #[trigger]
                 found_of(found, k) == gone_through(x, r, of_key(read_in_order(x), k)).1

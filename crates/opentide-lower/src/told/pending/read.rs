@@ -73,7 +73,7 @@ pub proof fn lemma_keyed_entries(
 )
     requires
         is_waiting(s),
-        reads(s, r),
+        reads(s, r, at.of),
         read_as(by, says),
     ensures
         entries(s, table, by, at) == Ok::<Seq<Entry>, Stop>(entries_in(s, r, table, says)),

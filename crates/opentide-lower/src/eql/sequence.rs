@@ -26,7 +26,6 @@ use super::steps::{
     By, KeyAsked, KeyedCategory, any_optional, may_be_missing, missing_key, name_of, need_alike,
     of_keys, optional_key, step_name,
 };
-use crate::esql::value::stored;
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
 use crate::form::{
@@ -310,13 +309,12 @@ impl Work<'_, '_> {
             ),
     )]
     fn follows(&self, before: Option<usize>) -> Option<Predicate> {
-        let (Some(name), Some(n)) = (self.context.tiebreaker, before) else {
+        let (Some(column), Some(n)) = (self.breaker(), before) else {
             return None;
         };
         let steps = [Some(n)];
         let other_time = self.at_other_times(&steps);
         let step = step_name(n + 1);
-        let column = stored(name);
         let own = Term::field(&column, None);
         let theirs = Term::field(&column, Some(&step));
         proof_decl! { let ghost (mine_of, their_of) = (own, theirs); }

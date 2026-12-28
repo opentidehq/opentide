@@ -84,7 +84,7 @@ use super::mirrors::{
     has_read, is_not_said, is_ordered_as, is_read_by, is_read_by_until, mirrors, passes_as, stages,
 };
 #[cfg(verus_keep_ghost)]
-use crate::told::pending::{Readings, is_waiting, read_as, wanted_of};
+use crate::told::pending::{Readings, is_waiting, read_as, reads, wanted_of};
 #[cfg(verus_keep_ghost)]
 use crate::told::worth;
 #[cfg(verus_keep_ghost)]
@@ -119,7 +119,7 @@ pub open spec fn time_column(context: Context<'_>) -> Text {
 /// The column of the field that breaks ties, where the request names one.
 pub open spec fn tie_column(context: Context<'_>) -> Option<Text> {
     match context.tiebreaker {
-        Some(name) => Some(doubled(name@)),
+        Some(name) => Some(column_of(name@)),
         None => None,
     }
 }
@@ -305,7 +305,8 @@ pub open spec fn is_turned(j: formal::Json, t: Turned) -> bool {
     &&& j is Object
     &&& get(j, "node"@) == Some(formal::Json::Str("sequence"@))
     &&& get(j, "steps"@) == Some(each_of(t.steps))
-    &&& get(j, "order"@) matches Some(v) && forall|o: means::Choice<Seq<means::OrderKey>>| #[trigger]
+    &&& get(j, "order"@) matches Some(v) && forall|o: means::Choice<Seq<means::OrderKey>>|
+     #[trigger]
         says_order(v, o) ==> o == means::Choice::Set(t.order)
     &&& get(j, "ties"@) matches Some(v) && forall|d: means::Choice<StepTies>| #[trigger]
         form::option::<StepTies>(v) == Some(d) ==> d == ties_said(t.language)
@@ -314,7 +315,8 @@ pub open spec fn is_turned(j: formal::Json, t: Turned) -> bool {
         None => get(j, "within"@) == Some(formal::Json::Null) && get(j, "edge"@) is None,
         Some(within) => {
             &&& get(j, "within"@) matches Some(v) && !(v is Null) && forall|c: means::Choice<int>|
-                #[trigger] form::lasting(v) == Some(c) ==> is_span(c, within, t.language)
+             #[trigger]
+                form::lasting(v) == Some(c) ==> is_span(c, within, t.language)
             &&& get(j, "edge"@) == Some(Edge::Stays.formal())
         },
     }
@@ -434,8 +436,10 @@ pub open spec fn is_numbered(
         _ => None,
     }
     &&& forall|k: Text|
-        k != "name"@ && k != "input"@ && k != "by"@ && k != "times"@ ==> #[trigger] get(j, k)
-            is None
+        k != "name"@ && k != "input"@ && k != "by"@ && k != "times"@ ==> #[trigger] get(
+            j,
+            k,
+        ) is None
 }
 
 /// Whether a step of the definition is step `n` of a sequence, `missing` or not.
@@ -592,11 +596,17 @@ pub open spec fn order_said(context: Context<'_>, untied: Place) -> Seq<means::O
 }
 
 /// What is read of the order that is written is that.
-pub proof fn lemma_order_said(of: Order, context: Context<'_>, untied: Place, o: means::Choice<Seq<means::OrderKey>>)
+pub proof fn lemma_order_said(
+    of: Order,
+    context: Context<'_>,
+    untied: Place,
+    o: means::Choice<Seq<means::OrderKey>>,
+)
     requires
         says_order(of.formal(), o),
         of.0@.len() == order_said(context, untied).len(),
-        forall|i: int| 0 <= i < of.0@.len() ==> is_key(#[trigger] of.0@[i], order_said(context, untied)[i]),
+        forall|i: int|
+            0 <= i < of.0@.len() ==> is_key(#[trigger] of.0@[i], order_said(context, untied)[i]),
     ensures
         o == means::Choice::Set(order_said(context, untied)),
 {
@@ -627,11 +637,14 @@ pub open spec fn is_key(k: (Term, Choice<Dir>, Choice<Place>), says: means::Orde
 pub proof fn lemma_side_gives(w: World, x: means::Term, at: Scope, name: Text, side: Text, v: Value)
     requires
         x == means::Term::Field(name, Some(side)),
-        v == held(if at.of.contains_key(side) {
-            at.of[side]
-        } else {
-            Seq::empty()
-        }, name),
+        v == held(
+            if at.of.contains_key(side) {
+                at.of[side]
+            } else {
+                Seq::empty()
+            },
+            name,
+        ),
     ensures
         gives(w, x, at, v),
 {
@@ -766,21 +779,28 @@ pub proof fn lemma_both_there(
             ps[0],
         ) && says(of[1].formal(), ps[1]),
         forall|q: means::Predicate| #[trigger]
-            says(of[0].formal(), q) ==> (q matches means::Predicate::Present(x, empty)
-                && says_term(own.formal(), x) && empty == means::Choice::Set(false)),
+            says(of[0].formal(), q) ==> (q matches means::Predicate::Present(x, empty) && says_term(
+                own.formal(),
+                x,
+            ) && empty == means::Choice::Set(false)),
         forall|q: means::Predicate| #[trigger]
-            says(of[1].formal(), q) ==> (q matches means::Predicate::Present(x, empty)
-                && says_term(theirs.formal(), x) && empty == means::Choice::Set(false)),
+            says(of[1].formal(), q) ==> (q matches means::Predicate::Present(x, empty) && says_term(
+                theirs.formal(),
+                x,
+            ) && empty == means::Choice::Set(false)),
         forall|x: means::Term| #[trigger]
             says_term(own.formal(), x) ==> x == means::Term::Field(name, None),
         forall|x: means::Term| #[trigger]
             says_term(theirs.formal(), x) ==> x == means::Term::Field(name, Some(side)),
         a == held(at.row, name),
-        b == held(if at.of.contains_key(side) {
-            at.of[side]
-        } else {
-            Seq::empty()
-        }, name),
+        b == held(
+            if at.of.contains_key(side) {
+                at.of[side]
+            } else {
+                Seq::empty()
+            },
+            name,
+        ),
     ensures
         tells(w, p, at, there(a) && there(b)),
 {
@@ -819,7 +839,12 @@ pub proof fn lemma_asked_only(from: formal::Json, meets: formal::Json, to: forma
 }
 
 /// A forbidden step with its own `ties` asks nothing yet.
-pub proof fn lemma_asked_forbidden(from: formal::Json, one: formal::Json, two: formal::Json, to: formal::Json)
+pub proof fn lemma_asked_forbidden(
+    from: formal::Json,
+    one: formal::Json,
+    two: formal::Json,
+    to: formal::Json,
+)
     requires
         put_in(from, "forbid"@, formal::Json::Bool(true), one),
         put_in(one, "ties"@, StepTies::Apart.formal(), two),
@@ -834,7 +859,13 @@ pub proof fn lemma_asked_forbidden(from: formal::Json, one: formal::Json, two: f
 }
 
 /// And with a condition after, it asks that.
-pub proof fn lemma_asked_only_after(from: formal::Json, two: formal::Json, meets: formal::Json, to: formal::Json, holds: Holds)
+pub proof fn lemma_asked_only_after(
+    from: formal::Json,
+    two: formal::Json,
+    meets: formal::Json,
+    to: formal::Json,
+    holds: Holds,
+)
     requires
         is_asked(from, two, true, None),
         put_in(two, "where"@, meets, to),
@@ -879,8 +910,11 @@ pub proof fn lemma_stated_span(j: formal::Json, within: Length, language: Text)
             form::lasting(j) == Some(c) ==> is_span(c, within, language),
 {
     let n = nanos_said(within)->0;
-    assert forall|c: means::Choice<int>| #[trigger]
-        form::lasting(j) == Some(c) implies is_span(c, within, language) by {
+    assert forall|c: means::Choice<int>| #[trigger] form::lasting(j) == Some(c) implies is_span(
+        c,
+        within,
+        language,
+    ) by {
         lemma_lasting(Duration(n as i64), c);
     }
 }
@@ -924,7 +958,8 @@ pub proof fn lemma_turned(
         is_node(
             first,
             "sequence"@,
-            seq![("steps"@, steps), ("order"@, order), ("ties"@, ties), ("pick"@, pick)] + match limits {
+            seq![("steps"@, steps), ("order"@, order), ("ties"@, ties), ("pick"@, pick)]
+                + match limits {
                 Some((within, edge)) => seq![("within"@, within), ("edge"@, edge)],
                 None => seq![("within"@, formal::Json::Null)],
             } + match missing {
@@ -981,10 +1016,13 @@ pub proof fn lemma_turned(
         ("order"@, order),
         ("ties"@, ties),
         ("pick"@, pick),
-        ("within"@, match limits {
-            Some((within, edge)) => within,
-            None => formal::Json::Null,
-        }),
+        (
+            "within"@,
+            match limits {
+                Some((within, edge)) => within,
+                None => formal::Json::Null,
+            },
+        ),
     ];
     let edged = match limits {
         Some((within, edge)) => base.push(("edge"@, edge)),
@@ -994,7 +1032,8 @@ pub proof fn lemma_turned(
         Some(missing) => edged.push(("missing_key"@, missing)),
         None => edged,
     };
-    let more = seq![("steps"@, steps), ("order"@, order), ("ties"@, ties), ("pick"@, pick)] + match limits {
+    let more = seq![("steps"@, steps), ("order"@, order), ("ties"@, ties), ("pick"@, pick)]
+        + match limits {
         Some((within, edge)) => seq![("within"@, within), ("edge"@, edge)],
         None => seq![("within"@, formal::Json::Null)],
     } + match missing {
@@ -1041,7 +1080,8 @@ proof fn lemma_names()
     letters!["node" "steps" "order" "ties" "pick" "within" "edge" "missing_key" "in_order" "reuse" "until" "settled" "list_key"];
     assert("node"@[0] == 'n' && "ties"@[0] == 't' && "pick"@[0] == 'p' && "edge"@[0] == 'e');
     assert("steps"@[0] == 's' && "order"@[0] == 'o' && "reuse"@[0] == 'r' && "until"@[0] == 'u');
-    assert("within"@[0] == 'w' && "settled"@[0] == 's' && "in_order"@[0] == 'i' && "list_key"@[0] == 'l');
+    assert("within"@[0] == 'w' && "settled"@[0] == 's' && "in_order"@[0] == 'i' && "list_key"@[0]
+        == 'l');
     assert("missing_key"@[0] == 'm' && "steps"@[1] == 't' && "settled"@[1] == 'e');
 }
 
@@ -1079,10 +1119,8 @@ pub proof fn lemma_sequence_said(
         "settled"@,
         "list_key"@,
     ];
-    assert forall|i: int| 0 <= i < names.len() && i != 10 implies #[trigger] get(j, names[i]) == get(
-        node,
-        names[i],
-    ) by {
+    assert forall|i: int| 0 <= i < names.len() && i != 10 implies #[trigger] get(j, names[i])
+        == get(node, names[i]) by {
         assert(names[i] != names[10]);
     }
     assert(get(j, names[0]) == get(node, names[0]));
@@ -1295,20 +1333,6 @@ pub open spec fn asked_scope(s: SequenceOf, row: Entry, found: Found) -> Scope {
     beside(x, Scope::empty(arbitrary()).on(row.nth, row.tuple.row), found)
 }
 
-/// `pending::reads`, but with its last clause only for a search that stands where no other
-/// side is named but `of`: a step's `where` reads the rows of the other steps from there.
-pub open spec fn reads_at(s: SequenceOf, r: Readings, of: Map<Text, Record>) -> bool {
-    &&& r.keys.len() == s.steps.len()
-    &&& forall|n: int| 0 <= n < s.steps.len() ==> read_as(#[trigger] s.steps[n].by, r.keys[n])
-    &&& s.until matches Some((_, by, _)) ==> read_as(by, r.until)
-    &&& read_as(s.order.map_values(|b: By| b.term), r.order)
-    &&& forall|x: Search, step: int, row: Entry, found: Found|
-        x.seq == s && x.slots == slots(s, s.steps.len()) && x.wanted == wanted_of(s) && x.at.of == of
-            && 0 <= step < s.steps.len() ==> #[trigger] fits(x, step, row, found) == Ok::<bool, Stop>(
-            (r.passes)(step, row, found),
-        )
-}
-
 /// The node of a sequence is the machine's sequence over the tables of its steps, and it
 /// mirrors the query where each table has the events its step reads.
 pub proof fn lemma_sequence_mirrors(
@@ -1328,7 +1352,8 @@ pub proof fn lemma_sequence_mirrors(
     until_keys: Seq<spec_fn(Record) -> Value>,
 ) -> (res: (SequenceOf, Readings))
     requires
-        // The plan.
+// The plan.
+
         is_sequence_said(p, node, until_of),
         node.order == order_said(context, Place::Last),
         node.within == q.within,
@@ -1375,7 +1400,6 @@ pub proof fn lemma_sequence_mirrors(
             Some(name) => Some(name@),
             None => None::<Text>,
         },
-        log.tiebreaker != Some("@timestamp"@),
         // Where the module stands.
         at.of == Map::<Text, Record>::empty(),
     ensures
@@ -1388,7 +1412,7 @@ pub proof fn lemma_sequence_mirrors(
                 at.part(9),
             )
             &&& is_waiting(s)
-            &&& reads_at(s, r, at.of)
+            &&& reads(s, r, at.of)
             // The steps.
             &&& s.steps.len() == stages(q).len()
             &&& s.times.len() == stages(q).len()
@@ -1406,7 +1430,7 @@ pub proof fn lemma_sequence_mirrors(
                     }
                     &&& s.times[n] == times(stages(q)[n])
                 }
-            // The order.
+                // The order.
             &&& s.order.len() == order_said(context, Place::Last).len()
             &&& r.order.len() == s.order.len()
             &&& forall|j: int|
@@ -1416,8 +1440,7 @@ pub proof fn lemma_sequence_mirrors(
                 } else {
                     Place::Last
                 }
-            &&& forall|row: Record| #[trigger]
-                (r.order[0])(row) == held(row, time_column(context))
+            &&& forall|row: Record| #[trigger] (r.order[0])(row) == held(row, time_column(context))
             &&& tie_column(context) matches Some(tie) ==> forall|row: Record| #[trigger]
                 (r.order[1])(row) == held(row, tie)
             // The options.
@@ -1461,7 +1484,7 @@ pub proof fn lemma_sequence_mirrors(
                     Some(holds) => holds(w, asked_scope(s, row, found)),
                     None => true,
                 }
-            // And so `mirrors`, but for what the steps' tables hold.
+                // And so `mirrors`, but for what the steps' tables hold.
             &&& is_ordered_as(log, s, r)
             &&& passes_as(log, q, s, r)
             &&& {

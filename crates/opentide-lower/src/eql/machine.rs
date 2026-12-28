@@ -65,7 +65,7 @@ pub open spec fn is_set(
 ) -> bool {
     &&& mirrors(log, q, s, r)
     &&& is_waiting(s)
-    &&& reads(s, r)
+    &&& reads(s, r, x.at.of)
     &&& is_told(log, q, s.ties)
     &&& is_search(x, s, r)
     &&& rows_agree(x)
@@ -88,7 +88,7 @@ pub proof fn lemma_mirrored(
     requires
         mirrors(log, q, s, r),
         is_waiting(s),
-        reads(s, r),
+        reads(s, r, at.of),
         is_told(log, q, s.ties),
     ensures
         ({

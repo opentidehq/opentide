@@ -622,7 +622,7 @@ proof fn lemma_last_end(x: Search, found: Found, ties: StepTies)
 pub proof fn lemma_ends(x: Search, s: SequenceOf, r: Readings, found: Found, ties: StepTies)
     requires
         is_waiting(s),
-        reads(s, r),
+        reads(s, r, x.at.of),
         is_search(x, s, r),
         found.len() > 0,
         each_before(x, found),
