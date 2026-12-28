@@ -1,8 +1,9 @@
 //! The naming itself: a module's JSON with each part of an exclusion by the exclusion's
 //! name, every place in the author's query, and two filters of one that asks tests of both.
 //!
-//! What is proved: a part keeps its canonical form ([`Added::renamed`]), but for the
-//! filters of a plan, and of these what `related` says.
+//! What is proved: a predicate, a term and a source keep their canonical form
+//! ([`Added::renamed`]), and of a chain of filters over a source or a lookup table is
+//! proved what `related` says. Of the other plans it says nothing.
 
 #[cfg(verus_keep_ghost)]
 use opentide_core::stitched::{Piece, holds};
@@ -107,6 +108,126 @@ pub(super) open(super) spec fn adds(
     exists|i: int|
         0 <= i < pieces.len() && holds(#[trigger] pieces[i], start, end) && pieces[i].of
             == Whose::Entry(n)
+}
+
+/// Whether a part has this place.
+spec fn stands(j: formal::Json, start: usize, end: usize) -> bool {
+    get(j, "at"@) == Some(place_json(start, end))
+}
+
+/// Whether a place goes from where the first of some parts starts to where the last one
+/// ends.
+spec fn bounds(parts: Seq<Json>, first: usize, last: usize) -> bool {
+    &&& forall|i: int, start: usize, end: usize|
+        0 <= i < parts.len() && !is_nowhere(parts[i]) && #[trigger] stands(json(parts[i]), start, end)
+            ==> first <= start && end <= last
+    &&& exists|i: int, end: usize|
+        0 <= i < parts.len() && #[trigger] stands(json(parts[i]), first, end)
+    &&& exists|i: int, start: usize|
+        0 <= i < parts.len() && #[trigger] stands(json(parts[i]), start, last)
+}
+
+/// Whether a part has no place, or one with a number that 64 bits do not hold, which no
+/// text has.
+spec fn is_nowhere(part: Json) -> bool {
+    ||| forall|start: usize, end: usize| !#[trigger] stands(json(part), start, end)
+    ||| exists|at: Json| #[trigger] has_huge(at) && get(json(part), "at"@) == Some(json(at))
+}
+
+/// Whether an end of a place is such a number.
+spec fn has_huge(at: Json) -> bool {
+    at.kind matches Is::List(ends) && exists|i: int|
+        0 <= i < ends@.len() && (#[trigger] ends@[i]).kind is Huge
+}
+
+/// A part has one place.
+proof fn lemma_one_place(j: formal::Json, a: usize, b: usize, c: usize, d: usize)
+    requires
+        stands(j, a, b),
+        stands(j, c, d),
+    ensures
+        a == c && b == d,
+{
+    assert(place_json(a, b)->List_0[0] == place_json(c, d)->List_0[0]);
+    assert(place_json(a, b)->List_0[1] == place_json(c, d)->List_0[1]);
+}
+
+/// One more part, with no place, changes nothing.
+proof fn lemma_bounds_none(parts: Seq<Json>, n: int, first: usize, last: usize)
+    requires
+        0 <= n < parts.len(),
+        bounds(parts.take(n), first, last),
+        is_nowhere(parts[n]),
+    ensures
+        bounds(parts.take(n + 1), first, last),
+{
+    let (x, y) = (parts.take(n), parts.take(n + 1));
+    assert forall|i: int, start: usize, end: usize|
+        0 <= i < y.len() && !is_nowhere(y[i]) && #[trigger] stands(json(y[i]), start, end) implies first <= start && end
+        <= last by {
+        if i < n {
+            assert(stands(json(x[i]), start, end));
+        }
+    }
+    let (i, end) = choose|i: int, end: usize| 0 <= i < x.len() && #[trigger] stands(json(x[i]), first, end);
+    assert(stands(json(y[i]), first, end));
+    let (k, start) = choose|k: int, start: usize|
+        0 <= k < x.len() && #[trigger] stands(json(x[k]), start, last);
+    assert(stands(json(y[k]), start, last));
+}
+
+/// One more part, with a place, widens the whole.
+proof fn lemma_bounds(
+    parts: Seq<Json>,
+    n: int,
+    was: Option<(usize, usize)>,
+    start: usize,
+    end: usize,
+)
+    requires
+        0 <= n < parts.len(),
+        stands(json(parts[n]), start, end),
+        match was {
+            None => forall|k: int| 0 <= k < n ==> #[trigger] is_nowhere(parts[k]),
+            Some((first, last)) => bounds(parts.take(n), first, last),
+        },
+    ensures
+        match was {
+            None => bounds(parts.take(n + 1), start, end),
+            Some((first, last)) => bounds(
+                parts.take(n + 1),
+                if start < first { start } else { first },
+                if end > last { end } else { last },
+            ),
+        },
+{
+    let (x, y) = (parts.take(n), parts.take(n + 1));
+    let (low, high) = match was {
+        None => (start, end),
+        Some((first, last)) => (
+            if start < first { start } else { first },
+            if end > last { end } else { last },
+        ),
+    };
+    assert(stands(json(y[n]), start, end));
+    assert forall|i: int, a: usize, b: usize| 0 <= i < y.len() && !is_nowhere(y[i]) && #[trigger] stands(json(y[i]), a, b) implies low
+        <= a && b <= high by {
+        if i < n {
+            assert(y[i] == parts[i]);
+            if was is Some {
+                assert(stands(json(x[i]), a, b));
+            }
+        } else {
+            lemma_one_place(json(y[n]), start, end, a, b);
+        }
+    }
+    if was is Some {
+        let (first, last) = was->0;
+        let (i, e) = choose|i: int, e: usize| 0 <= i < x.len() && #[trigger] stands(json(x[i]), first, e);
+        assert(stands(json(y[i]), first, e));
+        let (k, s) = choose|k: int, s: usize| 0 <= k < x.len() && #[trigger] stands(json(x[k]), s, last);
+        assert(stands(json(y[k]), s, last));
+    }
 }
 
 /// Whether a part has a place, and what stands there is all this exclusion's.
@@ -1010,7 +1131,8 @@ fn is_node(part: &Json, kind: &str) -> bool {
 /// The place of a part.
 #[verus_spec(r =>
     ensures
-        r matches Some((start, end)) ==> get(json(*part), "at"@) == Some(place_json(start, end)),
+        r matches Some((start, end)) ==> stands(json(*part), start, end) && start <= i64::MAX && end <= i64::MAX,
+        r is None ==> is_nowhere(*part),
 )]
 fn place_of(part: &Json) -> Option<(usize, usize)> {
     span(under(part, "at")?)
@@ -1041,17 +1163,35 @@ fn is_named(steps: &[Json], name: &str) -> bool {
 /// A place, when that is what this is.
 #[verus_spec(r =>
     ensures
-        r matches Some((start, end)) ==> json(*at) == place_json(start, end),
+        r matches Some((start, end)) ==> json(*at) == place_json(start, end) && start <= i64::MAX && end <= i64::MAX,
+        r is None ==> has_huge(*at) || forall|start: usize, end: usize| json(*at) != #[trigger] place_json(start, end),
 )]
 fn span(at: &Json) -> Option<(usize, usize)> {
-    proof! { lemma_json(*at); }
+    proof! {
+        lemma_json(*at);
+        assert forall|start: usize, end: usize| json(*at) == #[trigger] place_json(start, end) implies json(*at)
+            is List && json(*at)->List_0.len() == 2 && json(*at)->List_0[0] == formal::Json::Int(start as int) && json(*at)->List_0[1]
+            == formal::Json::Int(end as int) by {}
+    }
     let Is::List(ends) = &at.kind else {
         return None;
     };
+    proof! { assert(json(*at)->List_0.len() == ends@.len()); }
     if ends.len() != 2 {
         return None;
     }
-    let (Is::Int(start), Is::Int(end)) = (&ends[0].kind, &ends[1].kind) else {
+    proof! {
+        lemma_json(ends@[0]);
+        lemma_json(ends@[1]);
+        assert(json(*at)->List_0[0] == json(ends@[0]));
+        assert(json(*at)->List_0[1] == json(ends@[1]));
+    }
+    let Is::Int(start) = &ends[0].kind else {
+        proof! { assert(ends@[0].kind is Huge || !(json(ends@[0]) is Int)); }
+        return None;
+    };
+    let Is::Int(end) = &ends[1].kind else {
+        proof! { assert(ends@[1].kind is Huge || !(json(ends@[1]) is Int)); }
         return None;
     };
     let (Ok(start), Ok(end)) = (usize::try_from(*start), usize::try_from(*end)) else {
@@ -1085,19 +1225,31 @@ fn edge(at: usize) -> i64 {
     i64::try_from(at).unwrap_or(i64::MAX)
 }
 
-/// From where the first of some parts starts to where the last one ends.
-// unproved(no-promise): a place says nothing of what a part is
-#[verus_spec]
+/// From where the first of some parts starts to where the last one ends, where any of them
+/// has a place.
+#[verus_spec(r =>
+    ensures
+        match r {
+            None => forall|i: int| 0 <= i < parts@.len() ==> #[trigger] is_nowhere(parts@[i]),
+            Some(whole) => exists|start: usize, end: usize| json(whole) == #[trigger] place_json(start, end) && bounds(parts@, start, end),
+        },
+)]
 fn hull(parts: &[Json]) -> Option<Json> {
     let mut whole: Option<(usize, usize)> = None;
     let mut i = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             i <= parts@.len(),
+            match whole {
+                None => forall|k: int| 0 <= k < i ==> #[trigger] is_nowhere(parts@[k]),
+                Some((first, last)) => first <= i64::MAX && last <= i64::MAX && bounds(parts@.take(i as int), first, last),
+            },
         decreases parts@.len() - i,
     ))]
     while i < parts.len() {
+        proof_decl! { let ghost was = whole; }
         if let Some((start, end)) = place_of(&parts[i]) {
+            proof! { lemma_bounds(parts@, i as int, was, start, end); }
             whole = match whole {
                 None => Some((start, end)),
                 Some((first, last)) => Some((
@@ -1106,8 +1258,16 @@ fn hull(parts: &[Json]) -> Option<Json> {
                 )),
             };
         }
+        proof! {
+            if let Some((first, last)) = whole {
+                if is_nowhere(parts@[i as int]) && whole == was {
+                    lemma_bounds_none(parts@, i as int, first, last);
+                }
+            }
+        }
         i += 1;
     }
+    proof! { assert(parts@.take(i as int) =~= parts@); }
     let (start, end) = whole?;
     Some(spanned(start, end))
 }
@@ -1141,9 +1301,9 @@ fn over(mut tests: Vec<Json>) -> Json {
 
 /// Whether a test may fail the run or drop the row by itself: it has a box
 /// that may fail in a way other than to give nothing, or an option that says so
-/// (`on_fail: error`, `past: fail`), alone or as one that an open value may have.
-// unproved(no-promise): it only keeps a filter whole; of which module more is claimed,
-// `comes_apart` says
+/// (`on_fail: error`, `past: fail`, `past: off`), alone or as one that an open value may have.
+// unproved(pending #5662): that a test it lets through stops nothing; of a language of
+// expressions `comes_apart` says that, and a proof rests on it alone
 #[verus_spec(decreases json(*part))]
 fn may_stop(part: &Json) -> bool {
     proof! { lemma_json(*part); }
@@ -1197,9 +1357,12 @@ fn may_stop(part: &Json) -> bool {
 }
 
 /// Whether an option stops the run or the row.
-#[verus_spec(r => ensures r == (option@ == "error"@ || option@ == "fail"@ || option@ == "drop"@))]
+#[verus_spec(r =>
+    ensures
+        r == (option@ == "error"@ || option@ == "fail"@ || option@ == "drop"@ || option@ == "off"@),
+)]
 fn stops(option: &str) -> bool {
-    option == "error" || option == "fail" || option == "drop"
+    option == "error" || option == "fail" || option == "drop" || option == "off"
 }
 
 /// Whether what is under this key is a name or a text of the query, and no option.

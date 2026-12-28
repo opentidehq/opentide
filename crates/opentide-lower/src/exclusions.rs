@@ -128,7 +128,11 @@ proof fn lemma_rest(a: formal::Json, b: formal::Json, m: Module, n: Module)
 /// When the module does not check: a bug here, never the query's.
 #[verus_spec(r =>
     ensures
-        r matches Ok(it) ==> it.same_rows ==> same_rows(lowered.module@, it.lowered.module@),
+        r matches Ok(it) ==> {
+            let (m, n) = (lowered.module@, it.lowered.module@);
+            &&& n == Module { plans: n.plans, bounds: n.bounds, alert: n.alert, ..m }
+            &&& it.same_rows ==> same_rows(m, n)
+        },
 )]
 pub fn named(lowered: Lowered, added: &Added<'_>) -> Result<Named, String> {
     let same_rows = comes_apart(&lowered.module);
@@ -222,16 +226,25 @@ mod tests {
 
     /// The same of a plan with this name, beside others.
     fn named_module(on_fail: &str, plan: &str, others: &str) -> String {
-        let query = br#"{"mir":"1.0","language":"test","profile":"test/1","plans":{OTHERS"PLAN":{
+        let test = r#"{"test":{"call":"cast","args":[{"field":"b"}],"to":"int","on_fail":ON},
+            "op":"eq","values":[{"const":2}],"missing":false,"at":[10,11]}"#;
+        let named = without(&test.replace("ON", on_fail), plan, others);
+        assert_eq!(named.left_out, [("e".to_owned(), "the entry's")]);
+        assert_eq!(named.lowered.left_out.len(), 1);
+        assert_eq!(named.lowered.left_out[0].at, ByteSpan::new(0, 1));
+        named.lowered.module.write()
+    }
+
+    /// The module of `a AND NOT b`, `b` an entry's that asks `test`.
+    fn without(test: &str, plan: &str, others: &str) -> Named {
+        let query = r#"{"mir":"1.0","language":"test","profile":"test/1","plans":{OTHERS"PLAN":{
             "node":"filter","input":{"node":"source","name":"events"},"where":{"all":[
                 {"test":{"field":"a"},"op":"eq","values":[{"const":1}],"missing":false,"at":[1,2]},
-                {"not":{"test":{"call":"cast","args":[{"field":"b"}],"to":"int","on_fail":ON},
-                    "op":"eq","values":[{"const":2}],"missing":false,"at":[10,11]},"at":[5,12]}
-            ],"at":[0,12]}}},"alert":null}"#;
-        let query = String::from_utf8_lossy(query)
+                {"not":TEST,"at":[5,12]}
+            ],"at":[0,12]}}},"alert":null}"#
             .replace("OTHERS", others)
             .replace("PLAN", plan)
-            .replace("ON", on_fail);
+            .replace("TEST", test);
         let piece = |start, end, of| Piece { start, end, of };
         let added = Added {
             pieces: &[piece(1, 2, Whose::Query(0)), piece(10, 11, Whose::Entry(0))],
@@ -241,7 +254,7 @@ mod tests {
             }],
         };
         let lowered = Lowered {
-            module: opentide_mir::read(&query).unwrap(),
+            module: opentide_mir::read(&query).unwrap_or_else(|wrong| panic!("{wrong:?}: {query}")),
             left_out: vec![
                 LeftOut {
                     at: ByteSpan::new(1, 2),
@@ -257,11 +270,7 @@ mod tests {
             as_drafted: true,
             unread: Vec::new(),
         };
-        let named = named(lowered, &added).unwrap();
-        assert_eq!(named.left_out, [("e".to_owned(), "the entry's")]);
-        assert_eq!(named.lowered.left_out.len(), 1);
-        assert_eq!(named.lowered.left_out[0].at, ByteSpan::new(0, 1));
-        named.lowered.module.write()
+        named(lowered, &added).unwrap()
     }
 
     /// A test that can fail the run is not moved behind the query's, which would keep
@@ -280,6 +289,58 @@ mod tests {
             assert!(module.contains("exclusion::e"), "{module}");
             assert!(!module.contains("[10,11]"), "{module}");
         }
+    }
+
+    /// What may stop the run, or turn the rule off, wherever it stands in a test.
+    #[test]
+    fn a_test_that_may_stop_the_run_is_found_wherever_it_stands() {
+        let filters = |test: &str| {
+            let module = without(test, "main", "").lowered.module.write();
+            module.matches("\"where\"").count()
+        };
+        let kept = |past: &str| {
+            r#"{"test":{"scalar":{"node":"keep","input":{"node":"source","name":"t"},"n":5,
+                "per":[],"order":[],"ties":"pick","past":PAST},"column":"c"},"op":"eq",
+                "values":[{"const":2}],"missing":false,"at":[10,11]}"#
+                .replace("PAST", past)
+        };
+        assert_eq!(filters(&kept("\"cut\"")), 2);
+        assert_eq!(filters(&kept("\"off\"")), 1);
+        assert_eq!(filters(&kept("\"fail\"")), 1);
+
+        let asked = |more: &str| {
+            r#"{"test":{"box":"b","args":[{"field":"b"}],"why":"unresolved"MORE},"op":"eq",
+                "values":[{"const":2}],"missing":false,"at":[10,11]}"#
+                .replace("MORE", more)
+        };
+        assert_eq!(filters(&asked(r#","on_failure":"missing""#)), 2);
+        assert_eq!(filters(&asked("")), 1);
+
+        let cast = |on_fail: &str| {
+            r#"{"test":{"call":"cast","args":[{"field":"b"}],"to":"int","on_fail":"ON"},
+                "op":"eq","values":[{"const":2}],"missing":false,"at":[10,11]}"#
+                .replace("ON", on_fail)
+        };
+        let either = |on_fail: &str| {
+            format!(r#"{{"any":[{},{}]}}"#, cast("missing"), cast(on_fail))
+        };
+        assert_eq!(filters(&either("missing")), 2);
+        assert_eq!(filters(&either("error")), 1);
+    }
+
+    /// A part within one that has the exclusion's name does not have it again, and the
+    /// name stands before what `via` said already.
+    #[test]
+    fn a_name_stands_once_and_first() {
+        let test = r#"{"test":{"field":"b","via":[{"name":"macro::m","definition":"d"}]},"op":"eq",
+            "values":[{"const":2}],"missing":false,"at":[10,11],"via":[VIA]}"#;
+        let of = |via: &str| without(&test.replace("VIA", via), "main", "").lowered.module.write();
+        let ours = r#"{"name":"exclusion::e","definition":"rule"}"#;
+        let theirs = r#"{"name":"macro::n","definition":"d"}"#;
+        let module = of(theirs);
+        assert!(module.contains(&format!(r#""via":[{ours},{theirs}]"#)), "{module}");
+        let again = of(&format!("{ours},{theirs}"));
+        assert_eq!(again, module);
     }
 
     /// The names of plans are no keys of the module: one may be called as a key that holds
