@@ -314,6 +314,100 @@ fn what_would_be_ignored_is_a_box() {
     }
 }
 
+/// A filter or a value that no page gives a meaning is a box of the event and of its
+/// own text, so it has one answer for an event and no value where it fails.
+#[test]
+fn a_form_is_a_box_of_the_event_and_its_text() {
+    for (query, name, text) in [
+        (r"a=/(?<n>x)\k<n>/", "regex", r"a=/(?<n>x)\k<n>/"),
+        ("b := [1]", "expression", "[1]"),
+    ] {
+        let found = the_box(query, name);
+        assert_eq!(found["reads"], "args", "{found}");
+        assert_eq!(found["same_answer"], "always", "{found}");
+        assert_eq!(found["on_failure"], "missing", "{found}");
+        assert_eq!(found["args"][1]["const"], text, "{found}");
+    }
+}
+
+/// The row leaves out the module's own columns, so a box is told the event's time,
+/// arrival and id beside it, and the event as it was sent where a column keeps it.
+#[test]
+fn a_box_is_told_the_rest_of_the_event() {
+    for (query, told) in [
+        ("b := [1]", &["$time", "$arrived", "$id"][..]),
+        ("drop(@timestamp) | b := [1]", &["$arrived", "$id"]),
+        ("count() | b := [1]", &[]),
+        (
+            r#"lowercase(a) | b := [1] | "x""#,
+            &["$time", "$arrived", "$id", "$event"],
+        ),
+    ] {
+        let found = the_box(query, "expression");
+        let columns: Vec<&str> = found["args"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .skip(2)
+            .filter_map(|arg| arg["field"].as_str())
+            .collect();
+        assert_eq!(columns, told, "{query}: {found}");
+    }
+}
+
+/// The first box of that name in the module of a query.
+fn the_box(query: &str, name: &str) -> Value {
+    fn boxed<'a>(of: &'a Value, name: &str) -> Option<&'a Value> {
+        match of {
+            Value::Object(_) if of["box"] == name => Some(of),
+            Value::Object(members) => members.values().find_map(|v| boxed(v, name)),
+            Value::Array(all) => all.iter().find_map(|v| boxed(v, name)),
+            _ => None,
+        }
+    }
+    let made: Value = serde_json::from_str(&module(query)).unwrap_or_default();
+    boxed(&made, name).cloned().unwrap_or_default()
+}
+
+/// A column that a later stage writes is not one of a file's.
+#[test]
+fn a_column_written_after_a_file_is_not_read_from_it() {
+    let made = module(r#"match("m.csv", field=k, column=c) | x := 1 | groupBy([x, owner])"#);
+    assert!(made.contains(r#""columns":["c","owner"]"#), "{made}");
+}
+
+/// A number column that is dropped, renamed or left out of the rows is read as a field
+/// of an event again, which holds a text: as a key, 5 and "5" are one. So is a name
+/// that only some branches make a number.
+#[test]
+fn a_name_that_holds_no_number_any_more_is_a_key_as_text() {
+    for (query, name) in [
+        ("n := 1 | drop(n) | groupBy(n)", "n"),
+        ("n := 1 | rename(n, as=m) | groupBy(n)", "n"),
+        ("n := 1 | select([a]) | groupBy(n)", "n"),
+        (
+            r#""$run0" := 1 | session(count()) | groupBy("$run0")"#,
+            "$run0",
+        ),
+        // One branch of two makes a number of it, the other a text.
+        (
+            r#"case { x=a | n := 1 ; * | n := "1.0" } | groupBy(n)"#,
+            "n",
+        ),
+    ] {
+        let made = module(query);
+        let text = format!(r#""keys":[["{name}",{{"call":"cast""#);
+        assert!(made.contains(&text), "{query}: {made}");
+    }
+}
+
+/// A dropped `@timestamp` has no value. It is not read as a column of that name.
+#[test]
+fn a_dropped_timestamp_is_not_read_as_a_column() {
+    let made = module("drop(@timestamp) | x := @timestamp | table([x])");
+    assert!(!made.contains(r#""field":"@timestamp""#), "{made}");
+}
+
 /// The module of a query as text, which is lowered without giving up.
 #[expect(
     clippy::unwrap_used,
@@ -555,6 +649,8 @@ fn a_file_without_include_needs_all_its_columns_known() {
             (&format!("{file} | owner=x"), true),
             // A stage that is not read may read every column of a row.
             (&format!("{file} | head(bogus=1) | groupBy(k)"), true),
+            // So may a form that no page gives a meaning, which reads the whole row.
+            (&format!("{file} | b := [1] | groupBy(k)"), true),
         ],
     );
 }

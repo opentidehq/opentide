@@ -1187,6 +1187,7 @@ proof fn lemma_nought_real(d: int)
 }
 
 /// 0 times a value has the key of 0 just where the value is a number.
+#[verifier::spinoff_prover]
 proof fn lemma_times_zero(v: Value)
     ensures
         !(arithmetic(Operation::Multiply, v, Value::Int(0)) is List),

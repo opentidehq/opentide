@@ -72,69 +72,8 @@ struct Known {
     holds: fn(case: &Json, got: &Json) -> bool,
 }
 
-/// Keep this list short, and each predicate narrow. Where one says what the
-/// engine does instead, it runs the module written that way, or leaves out of
-/// both results what the difference is in, and wants the reference's result.
-const KNOWN: &[Known] = &[Known {
-    name: "order-of-no-value",
-    issue: "#4928",
-    why: "the text does not say whether the `order` of a `list` or a `set` is evaluated for \
-              a row that has no value: `evaluate` fails the run for an `on_fail: error` there",
-    holds: |case, got| {
-        runs_as(case, got, &|mut o| {
-            if o.get("agg").is_some_and(|a| a == "list" || a == "set")
-                && let Some(order) = o.get_mut("order")
-            {
-                *order = changed(order, &|mut term| {
-                    if term.get("on_fail").is_some() {
-                        term["on_fail"] = json!("missing");
-                    }
-                    term
-                });
-            }
-            o
-        })
-    },
-}];
-
-/// Whether some result of the reference is the engine's, both after `change`.
-fn agrees(case: &Json, got: &Json, change: &dyn Fn(&Json) -> Json) -> bool {
-    let got = change(got);
-    let outcomes = case["outcomes"].as_array().unwrap();
-    outcomes.iter().any(|o| gives(&change(o), &got))
-}
-
-/// Whether the engine, given the module with its objects changed, gives what
-/// the reference does. A change that changes nothing shows nothing.
-fn runs_as(case: &Json, got: &Json, change: &dyn Fn(Json) -> Json) -> bool {
-    // Of what the engine lacks, only a budget is one it can use up by reading
-    // something another way.
-    if got.get("lacks").is_some_and(|l| l != "budget") {
-        return false;
-    }
-    let mut other = case.clone();
-    other["module"] = changed(&case["module"], change);
-    other["module"] != case["module"]
-        && read(&other["module"].to_string()).is_ok_and(|module| {
-            PICKS
-                .into_iter()
-                .any(|pick| agrees(case, &engine(&module, &other, pick), &Json::clone))
-        })
-}
-
-/// A JSON value with `change` made of each object, the innermost first.
-fn changed(of: &Json, change: &dyn Fn(Json) -> Json) -> Json {
-    match of {
-        Json::Array(all) => all.iter().map(|v| changed(v, change)).collect(),
-        Json::Object(all) => change(
-            all.iter()
-                .map(|(k, v)| (k.clone(), changed(v, change)))
-                .collect::<Map<_, _>>()
-                .into(),
-        ),
-        other => other.clone(),
-    }
-}
+/// Keep this list short, and each predicate narrow.
+const KNOWN: &[Known] = &[];
 
 // Running the engine
 
@@ -484,7 +423,8 @@ fn still_there(cases: &[Json]) {
 /// What the nightly makes smaller stays a case that can be run.
 #[test]
 fn a_case_made_smaller_can_be_run() {
-    for case in recorded("known.jsonl") {
+    let some = recorded("fixed.jsonl").into_iter().take(20);
+    for case in recorded("known.jsonl").into_iter().chain(some) {
         let smaller = reductions(&case);
         assert!(!smaller.is_empty(), "nothing smaller than {case}");
         for less in smaller {

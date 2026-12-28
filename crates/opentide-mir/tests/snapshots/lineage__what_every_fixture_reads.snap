@@ -530,6 +530,18 @@ open-order
 open-value
   reads events: p
   decides events: p
+order-of-a-count
+  reads events: o v
+  decides events: o v
+order-of-a-missing-value
+  reads events: o v
+  decides events: o v
+order-of-a-row-not-read
+  reads events: o v
+  decides events: o v
+order-of-an-empty-list
+  reads events: o v
+  decides events: o v
 own-columns
   reads events: every column, the whole row
   decides events: every column, the whole row
