@@ -533,6 +533,26 @@ index=main | rename u as h | table id h
 index=main | stats count as a.c, dc(u) as a.u by h | rename a.* as *
 {"alert":null,"context":["zone::UTC"],"language":"spl","mir":"1.0","plans":{"main":{"at":[53,68],"drop":["a.u"],"input":{"drop":["a.c"],"input":{"aggs":[{"agg":"count","name":"a.c"},{"agg":"distinct","elements":"each","name":"a.u","of":{"at":[36,37],"field":"u"}}],"at":[13,50],"input":{"at":[0,10],"input":{"name":"events","node":"source"},"node":"filter","where":{"as":"string","at":[0,10],"case":"ascii","missing":false,"op":"eq","test":{"field":"index"},"values":[{"const":"main"}],"written":"="}},"keys":[["h",{"field":"h"}]],"list_key":"every","missing_key":"drop","node":"group"},"node":"map","set":[["c",{"field":"a.c"}]]},"node":"map","set":[["u",{"field":"a.u"}]]}},"profile":"spl/1"}
 
+## rename: the same with the greater name last
+| makeresults | eval a="1", b="2", c="3" | rename a as c, b as a | table a b c
+{"alert":null,"context":["zone::UTC"],"language":"spl","mir":"1.0","plans":{"main":{"at":[67,78],"input":{"at":[43,64],"drop":["b"],"input":{"drop":["a"],"input":{"at":[16,40],"input":{"at":[28,33],"input":{"at":[21,26],"input":{"at":[2,13],"columns":["_time"],"node":"values","rows":[[{"run":"now"}]]},"node":"map","set":[["a",{"at":[23,26],"const":"1"}]]},"node":"map","set":[["b",{"at":[30,33],"const":"2"}]]},"node":"map","set":[["c",{"at":[37,40],"const":"3"}]]},"node":"map","set":[["c",{"field":"a"}]]},"node":"map","set":[["a",{"field":"b"}]]},"keep":["a","c"],"node":"map","set":[]}},"profile":"spl/1"}
+
+## rename: a chain in the order it is written
+| makeresults | eval a="1", b="2", c="3" | rename a as b, b as c | table a b c
+{"alert":null,"context":["zone::UTC"],"language":"spl","mir":"1.0","plans":{"main":{"at":[67,78],"input":{"at":[43,64],"drop":["b"],"input":{"drop":["a"],"input":{"at":[16,40],"input":{"at":[28,33],"input":{"at":[21,26],"input":{"at":[2,13],"columns":["_time"],"node":"values","rows":[[{"run":"now"}]]},"node":"map","set":[["a",{"at":[23,26],"const":"1"}]]},"node":"map","set":[["b",{"at":[30,33],"const":"2"}]]},"node":"map","set":[["c",{"at":[37,40],"const":"3"}]]},"node":"map","set":[["b",{"field":"a"}]]},"node":"map","set":[["c",{"field":"b"}]]},"keep":["c"],"node":"map","set":[]}},"profile":"spl/1"}
+
+## rename: one name twice
+| makeresults | eval a="1", b="2" | rename a as x, a as y | table a b x y
+{"alert":null,"context":["zone::UTC"],"language":"spl","mir":"1.0","plans":{"main":{"at":[60,73],"input":{"at":[36,57],"drop":["a"],"input":{"at":[16,33],"input":{"at":[21,26],"input":{"at":[2,13],"columns":["_time"],"node":"values","rows":[[{"run":"now"}]]},"node":"map","set":[["a",{"at":[23,26],"const":"1"}]]},"node":"map","set":[["b",{"at":[30,33],"const":"2"}]]},"node":"map","set":[["y",{"field":"a"}]]},"keep":["b","y"],"node":"map","set":[]}},"profile":"spl/1"}
+
+## rename: a pair whose name no column has
+| makeresults | eval b="2", c="3" | rename b as c, a as b | table a b c
+{"alert":null,"context":["zone::UTC"],"language":"spl","mir":"1.0","plans":{"main":{"at":[60,71],"input":{"at":[36,57],"drop":["a"],"input":{"drop":["b"],"input":{"at":[16,33],"input":{"at":[21,26],"input":{"at":[2,13],"columns":["_time"],"node":"values","rows":[[{"run":"now"}]]},"node":"map","set":[["b",{"at":[23,26],"const":"2"}]]},"node":"map","set":[["c",{"at":[30,33],"const":"3"}]]},"node":"map","set":[["c",{"field":"b"}]]},"node":"map","set":[["b",{"field":"a"}]]},"keep":["c"],"node":"map","set":[]}},"profile":"spl/1"}
+
+## rename: a pair that moves a column that is not there
+| makeresults | eval a="1", c="3" | rename b as c, a as b | table a b c
+{"alert":null,"context":["zone::UTC"],"language":"spl","mir":"1.0","plans":{"main":{"at":[60,71],"input":{"at":[36,57],"drop":["a"],"input":{"drop":["b"],"input":{"at":[16,33],"input":{"at":[21,26],"input":{"at":[2,13],"columns":["_time"],"node":"values","rows":[[{"run":"now"}]]},"node":"map","set":[["a",{"at":[23,26],"const":"1"}]]},"node":"map","set":[["c",{"at":[30,33],"const":"3"}]]},"node":"map","set":[["c",{"field":"b"}]]},"node":"map","set":[["b",{"field":"a"}]]},"keep":["b"],"node":"map","set":[]}},"profile":"spl/1"}
+
 ## regex: a filter
 index=main | regex p="\.exe$"
 {"alert":null,"context":["zone::UTC"],"language":"spl","mir":"1.0","plans":{"main":{"at":[13,29],"input":{"at":[0,10],"input":{"name":"events","node":"source"},"node":"filter","where":{"as":"string","at":[0,10],"case":"ascii","missing":false,"op":"eq","test":{"field":"index"},"values":[{"const":"main"}],"written":"="}},"node":"filter","where":{"as":"string","case":"exact","dialect":"pcre","missing":false,"op":"regex","span":"part","test":{"field":"p"},"values":[{"const":"\\.exe$"}]}}},"profile":"spl/1"}
