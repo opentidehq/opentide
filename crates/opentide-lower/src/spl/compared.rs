@@ -3398,6 +3398,53 @@ pub(in crate::spl) proof fn lemma_compared_means(
     }
 }
 
+/// What `Lowering::compared` has to show, in one step: a test that is what the lowering
+/// makes of the word it reads is what the meaning says of the word that is written. No
+/// quote may stand bare inside the word: the parser ends it there.
+pub(in crate::spl) proof fn lemma_compared_holds(
+    w: World,
+    at: Scope,
+    on: On,
+    name: Text,
+    sign: plain::Sign,
+    of: Value,
+    written: Text,
+    negated: bool,
+    r: Predicate,
+)
+    requires
+        held::fits(on, w, at),
+        bare_free(inside(written)),
+        reads_as(of, code_said(written), terms::quoted(written)),
+        written_back(of, code_said(written)),
+        forall|i: int|
+            0 <= i < listed(one(field_of(on, name))).len() ==> alike_to_both(
+                as_splunk_has(#[trigger] listed(one(field_of(on, name)))[i]),
+                of,
+            ),
+        true_when(
+            w,
+            r,
+            at,
+            code_compares(sign, seen(on, name), of, code_said(written), negated),
+        ),
+    ensures
+        true_when(
+            w,
+            r,
+            at,
+            if negated && !(sign is Eq || sign is Ne) {
+                !(terms::compared(on, name, sign, written) is False)
+            } else {
+                terms::compared(on, name, sign, written) is True
+            },
+        ),
+{
+    lemma_settled(on, w, at, name);
+    lemma_said(written);
+    lemma_compared_means(on, name, sign, of, written, negated);
+}
+
 } // verus!
 
 #[cfg(test)]

@@ -7064,5 +7064,61 @@
       {"fields": {"index": "main", "v": "5x"}}
     ],
     "ids": ["a", "b", "c", "d"]
+  },
+  {
+    "name": "search: at most a number",
+    "query": "index=main v<=5",
+    "covers": ["command::search"],
+    "says": "documented",
+    "source": "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Search",
+    "events": [
+      {"fields": {"index": "main", "v": "4"}},
+      {"fields": {"index": "main", "v": "5"}},
+      {"fields": {"index": "main", "v": "5.0"}},
+      {"fields": {"index": "main", "v": "5.5"}},
+      {"fields": {"index": "main", "v": "6"}}
+    ],
+    "ids": ["a", "b", "c"]
+  },
+  {
+    "name": "search: at least a number",
+    "query": "index=main v>=5",
+    "covers": ["command::search"],
+    "says": "documented",
+    "source": "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/Search",
+    "events": [
+      {"fields": {"index": "main", "v": "4"}},
+      {"fields": {"index": "main", "v": "5"}},
+      {"fields": {"index": "main", "v": "5.0"}},
+      {"fields": {"index": "main", "v": "5.5"}},
+      {"fields": {"index": "main", "v": "6"}}
+    ],
+    "ids": ["b", "c", "d", "e"]
+  },
+  {
+    "name": "window: a week is seven days",
+    "query": "index=main earliest=-1w",
+    "covers": ["command::search"],
+    "says": "documented",
+    "source": "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/SearchTimeModifiers",
+    "now": "2026-12-25T10:30:00Z",
+    "events": [
+      {"fields": {"index": "main", "age": "1"}, "time": "2026-12-18T10:29:59Z"},
+      {"fields": {"index": "main", "age": "2"}, "time": "2026-12-18T10:30:00Z"}
+    ],
+    "ids": ["b"]
+  },
+  {
+    "name": "window: from the start of the month",
+    "query": "index=main earliest=@mon",
+    "covers": ["command::search"],
+    "says": "documented",
+    "source": "https://docs.splunk.com/Documentation/Splunk/latest/SearchReference/SearchTimeModifiers",
+    "now": "2026-12-25T10:30:00Z",
+    "events": [
+      {"fields": {"index": "main", "age": "1"}, "time": "2026-11-30T23:59:59Z"},
+      {"fields": {"index": "main", "age": "2"}, "time": "2026-12-01T00:00:00Z"}
+    ],
+    "ids": ["b"]
   }
 ]
