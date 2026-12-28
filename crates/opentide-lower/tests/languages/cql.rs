@@ -735,3 +735,57 @@ fn a_free_search_after_the_event_is_gone_asks_nothing_of_it_where_it_asks_nothin
     assert!(either.contains("cql:parameter_default"), "{either}");
     assert!(either.contains("\"box\":\"free text\""), "{either}");
 }
+
+#[test]
+fn a_function_of_fields_reads_names_and_nothing_else() {
+    boxes(
+        "lower",
+        &[
+            ("y := lower(x)", false),
+            ("y := lower(x + 1)", true),
+            ("y := lower(?p)", true),
+        ],
+    );
+    boxes(
+        "getField",
+        &[
+            ("y := getField(source=\"x\")", false),
+            ("y := getField(source=x)", true),
+        ],
+    );
+    boxes(
+        "crypto:md5",
+        &[
+            ("y := crypto:md5([a, b])", false),
+            ("y := crypto:md5([a, b + 1])", true),
+        ],
+    );
+    // A quoted item names a field, as any other does.
+    let quoted = module("y := concat([\"a.b[0]\", c])");
+    assert!(quoted.contains("\"field\":\"a.b[0]\""), "{quoted}");
+    assert!(!quoted.contains("\"const\":\"a.b[0]\""), "{quoted}");
+    // The default of a parameter is a field unless the vendor says `*`.
+    for query in [
+        "y := lower(?{p=x})",
+        "y := concat([?{p=x}, c])",
+        "y := crypto:sha1([?{p=x}])",
+    ] {
+        let either = module(query);
+        assert!(
+            either.contains("cql:parameter_default"),
+            "{query}: {either}"
+        );
+        assert!(either.contains("\"field\":\"x\""), "{query}: {either}");
+    }
+}
+
+#[test]
+fn a_flag_is_true_or_false_as_written() {
+    boxes(
+        "coalesce",
+        &[
+            ("y := coalesce([a, b], ignoreEmpty=false)", false),
+            ("y := coalesce([a, b], ignoreEmpty=FALSE)", true),
+        ],
+    );
+}

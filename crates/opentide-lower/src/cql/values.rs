@@ -8,12 +8,14 @@
 
 use opentide_core::ByteSpan;
 
-use crate::form::{Choice, Constant, Json, Op, Predicate, Term};
+use crate::form::{Choice, Constant, Json, Op, Predicate, Term, Why};
 use crate::profile::{Given, Lowers};
 use crate::words::{Case, Dialect, Span, Truth};
 
 use super::expr::Ty;
 use super::filter::{regexp, text_test};
+use super::given::{Named, listed, named};
+use super::texts::{chosen_if, coalesced};
 use super::{Columns, Lowerer};
 use opentide_cql::reading::{Arg, Call, Kind};
 
@@ -25,6 +27,22 @@ const ISO: &str = "yyyy-MM-dd'T'HH:mm:ss[.SSSSSSSSS]XXXXX";
 
 /// The texts it reads: up to nine digits of a second, and a zone.
 const ISO_TEXT: &str = r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,9})?(Z|[+-]\d{2}:\d{2})$";
+
+/// Whether only `field` and `as` are written.
+fn of_fields(call: &Call) -> bool {
+    call.args
+        .iter()
+        .all(|(name, _)| name == "field" || name == "as")
+}
+
+/// The type of a text made of the fields of `field`: of no known type where the
+/// call may be its box.
+fn listed_type(call: &Call) -> Ty {
+    match listed(call, "field") {
+        Some((_, false)) => Ty::Str,
+        _ => Ty::Any,
+    }
+}
 
 impl Lowerer<'_> {
     /// The value a call gives.
@@ -85,9 +103,29 @@ impl Lowerer<'_> {
                 if !call.only(&["source", "as"]) {
                     return None;
                 }
-                let name = call.literal("source")?;
-                let (term, numeric) = self.read(&name, cols, call.at);
+                let boxed = self.boxed_value(call, cols);
+                let (term, numeric) = self.get_field(call, cols, boxed);
                 (term, if numeric { Ty::Num } else { Ty::Any })
+            }
+            "lower" | "upper" => {
+                if !call.only(&["field", "as"]) {
+                    return None;
+                }
+                // The box is of no known type.
+                let ty = match named(call, "field") {
+                    Named::Field(_) => Ty::Str,
+                    Named::Default(_) | Named::Nothing => Ty::Any,
+                };
+                let boxed = self.boxed_value(call, cols);
+                (self.lower(call, call.name == "upper", cols, boxed), ty)
+            }
+            "crypto:md5" | "crypto:sha1" | "crypto:sha256" => {
+                if !of_fields(call) {
+                    return None;
+                }
+                let ty = listed_type(call);
+                let boxed = self.boxed_value(call, cols);
+                (self.digest(call, cols, boxed), ty)
             }
             "time:dayOfMonth" => self.date_part(call, cols, "day")?,
             "time:dayOfWeek" => self.date_part(call, cols, "weekday")?,
@@ -125,9 +163,7 @@ impl Lowerer<'_> {
         }
         let filled: Json = row.fill(&given)?;
         let ty = match call.name.as_str() {
-            "lower" | "upper" | "urlDecode" | "crypto:md5" | "crypto:sha1" | "crypto:sha256" => {
-                Ty::Str
-            }
+            "urlDecode" => Ty::Str,
             _ => Ty::Num,
         };
         Some((self.at(Term::from_json(filled), call.at), ty))
@@ -159,7 +195,7 @@ impl Lowerer<'_> {
         let (then, a) = self.arg_value(&then, cols);
         let (otherwise, b) = self.arg_value(&otherwise, cols);
         let ty = if a == b { a } else { Ty::Any };
-        Some((Term::choose(vec![(test, then)], Some(otherwise)), ty))
+        Some((chosen_if(test, then, otherwise), ty))
     }
 
     fn coalesce(&mut self, call: &Call, cols: &Columns) -> Option<(Term, Ty)> {
@@ -176,41 +212,22 @@ impl Lowerer<'_> {
             return None;
         }
         let terms = parts.iter().map(|p| self.arg_value(p, cols).0).collect();
-        let term = Term::call("coalesce", terms);
-        let term = if ignore {
-            term.with("empty", true)
-        } else {
-            term
-        };
-        Some((term, Ty::Any))
+        Some((coalesced(terms, ignore), Ty::Any))
     }
 
     fn concat(&mut self, call: &Call, cols: &Columns) -> Option<(Term, Ty)> {
-        if call
-            .args
-            .iter()
-            .any(|(name, _)| name != "field" && name != "as")
-        {
+        if !of_fields(call) {
             return None;
         }
-        let parts = call.all("field");
-        if parts.is_empty() || !parts.iter().all(simple) {
-            return None;
-        }
-        let terms: Vec<Term> = parts.iter().map(|p| self.arg_value(p, cols).0).collect();
-        // A missing part prints nothing, and with no part there is no field.
-        let there: Vec<Predicate> = terms
-            .iter()
-            .map(|t| self.at(Predicate::present(t.again()), call.at))
-            .collect();
-        let known = terms.iter().any(|t| t.as_constant().is_some());
-        let all = Term::call("concat", terms).with("missing", "");
-        if known {
-            return Some((all, Ty::Str));
-        }
-        let some = self.at(Predicate::some_of(there), call.at);
-        let all = self.at(all, call.at);
-        Some((Term::choose(vec![(some, all)], None), Ty::Str))
+        let ty = listed_type(call);
+        let boxed = self.boxed_value(call, cols);
+        Some((self.concatenated(call, cols, boxed), ty))
+    }
+
+    /// The box of a call, for where its value is not said.
+    fn boxed_value(&mut self, call: &Call, cols: &Columns) -> Term {
+        let of = self.signature_box(call, Why::Unsupported, cols);
+        self.at(Term::boxed(of), call.at)
     }
 
     fn replace(&mut self, call: &Call, cols: &Columns) -> Option<(Term, Ty)> {
