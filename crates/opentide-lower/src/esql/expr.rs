@@ -484,9 +484,7 @@ impl Lower<'_> {
     }
 
     /// The value of a string.
-    // unproved(pending #5242)
     #[expect(clippy::unused_self, reason = "one of the readers of an expression")]
-    #[verus_verify(external_body)]
     #[verus_spec(r =>
         ensures
             match r {
@@ -767,7 +765,7 @@ impl Lower<'_> {
             }
             return r;
         };
-        self.function(&function, alone(of), expr.at, stands)
+        self.function(&function, std::slice::from_ref(of), expr.at, stands)
     }
 
     /// Something whose value the query's text does not give: a parameter, a
@@ -886,9 +884,19 @@ impl Lower<'_> {
     }
 }
 
-/// The function that a conversion's type stands for.
+/// Whether a name after `::` is one of the conversions' types.
 // unproved(library): the catalog of the types.
 #[verus_verify(external_body)]
+#[verus_spec(r =>
+    ensures
+        r == cast_named(to@),
+)]
+fn is_cast_type(to: &str) -> bool {
+    Catalog::cached().cast_type(to).is_some()
+}
+
+/// The function that a conversion's type stands for, the name being in lower
+/// case as a query's is read.
 #[verus_spec(r =>
     ensures
         match r {
@@ -897,20 +905,35 @@ impl Lower<'_> {
         },
 )]
 fn cast_function(to: &str) -> Option<String> {
-    Catalog::cached()
-        .cast_type(to)
-        .map(|row| row.function.clone())
-}
-
-/// One expression as a call's arguments.
-// unproved(library): `std::slice::from_ref`.
-#[verus_verify(external_body)]
-#[verus_spec(r =>
-    ensures
-        r@ == seq![*of],
-)]
-fn alone(of: &Expr) -> &[Expr] {
-    std::slice::from_ref(of)
+    if !is_cast_type(to) {
+        return None;
+    }
+    let name = if to == "bool" || to == "boolean" {
+        "to_boolean"
+    } else if to == "int" || to == "integer" {
+        "to_integer"
+    } else if to == "keyword" || to == "string" {
+        "to_string"
+    } else if to == "date" || to == "datetime" {
+        "to_datetime"
+    } else if to == "date_period" {
+        "to_dateperiod"
+    } else if to == "time_duration" {
+        "to_timeduration"
+    } else if to == "geo_point" {
+        "to_geopoint"
+    } else if to == "geo_shape" {
+        "to_geoshape"
+    } else if to == "cartesian_point" {
+        "to_cartesianpoint"
+    } else if to == "cartesian_shape" {
+        "to_cartesianshape"
+    } else {
+        let mut name = "to_".to_owned();
+        name.push_str(to);
+        return Some(name);
+    };
+    Some(name.to_owned())
 }
 
 /// A list, or nothing where it is empty.
@@ -1047,19 +1070,19 @@ fn type_of_items(items: &[Json], ty: Ty) -> Ty {
 
 #[cfg(test)]
 mod tests {
-    use super::alone;
-    use opentide_core::ByteSpan;
-    use opentide_esql::reading::{Expr, Says};
+    use super::cast_function;
+    use opentide_esql::Catalog;
 
     #[test]
-    fn one_expression_is_a_list_of_it() {
-        let of = Expr {
-            at: ByteSpan::new(0, 1),
-            outer: ByteSpan::new(0, 1),
-            says: Says::Null,
-            has_name: false,
-            has_parameter: false,
-        };
-        assert_eq!(alone(&of), std::slice::from_ref(&of));
+    fn every_type_of_the_catalog_casts_by_its_function() {
+        for row in &Catalog::cached().types {
+            assert_eq!(
+                cast_function(&row.name).as_deref(),
+                Some(row.function.as_str()),
+                "{}",
+                row.name
+            );
+        }
+        assert_eq!(cast_function("nothing"), None);
     }
 }

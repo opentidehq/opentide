@@ -7,16 +7,18 @@
 
 use std::net::IpAddr;
 
-use opentide_mir::Kind as Is;
+use opentide_mir::spelled::characters;
+use opentide_mir::{Kind as Is, Value as Read, read_number};
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
-use super::fits::{int_of, number_says, refused, text_of, with_type};
+use super::fits::{int_of, number_says, refused, signed_digits, text_of, with_type};
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
 use crate::form::{Constant, Term, under};
+use crate::texts::number::{double, finite};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::text::read_number;
+use opentide_semantics::text::read_number as formal_read;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::Value;
 
@@ -275,31 +277,54 @@ pub fn stored(name: &str) -> String {
     out
 }
 
-/// The number a query writes.
-// unproved(library): `str::parse` reads the digits.
-#[verus_verify(external_body)]
+/// The number a query writes. An `unsigned_long` has none: a module has no
+/// number for it.
 #[verus_spec(r =>
     ensures
         match r {
             Some((of, ty)) => number_says(raw@, of, ty),
-            None => refused(raw@) && !(read_number(raw@) matches Some(Value::Int(_))),
+            None => refused(raw@) && !(formal_read(raw@) matches Some(Value::Int(_))),
         },
 )]
 pub fn number(raw: &str) -> Option<(Constant, Ty)> {
-    if let Ok(n) = raw.parse::<i64>() {
-        let ty = if i32::try_from(n).is_ok() {
-            Ty::Int
-        } else {
-            Ty::Long
-        };
-        return Some((Constant::Int(n), ty));
+    match read_number(raw)? {
+        Read::Int(n) => {
+            let ty = if -0x8000_0000 <= n && n <= 0x7fff_ffff {
+                Ty::Int
+            } else {
+                Ty::Long
+            };
+            Some((Constant::Int(n), ty))
+        }
+        Read::Real(bits) if !digits_and_signs(raw) && finite(bits) => {
+            Some((Constant::Real(double(bits)), Ty::Double))
+        }
+        _ => None,
     }
-    // An `unsigned_long`, which a module has no number for.
-    if raw.bytes().all(|b| b.is_ascii_digit() || b == b'-') {
-        return None;
+}
+
+/// Whether a text is digits, a `-` among them or not.
+#[verus_spec(r =>
+    ensures
+        r == signed_digits(raw@),
+)]
+fn digits_and_signs(raw: &str) -> bool {
+    let of = characters(raw);
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            of@ == raw@,
+            i <= of.len(),
+            forall|j: int| 0 <= j < i ==> of@[j] == '-' || '0' <= #[trigger] of@[j] <= '9',
+        decreases of.len() - i,
+    ))]
+    while i < of.len() {
+        if !matches!(of[i], '0'..='9' | '-') {
+            return false;
+        }
+        i += 1;
     }
-    let x: f64 = raw.parse().ok()?;
-    x.is_finite().then_some((Constant::Real(x), Ty::Double))
+    true
 }
 
 /// The nanoseconds of a day.

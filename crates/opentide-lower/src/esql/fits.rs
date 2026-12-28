@@ -20,7 +20,7 @@ use opentide_semantics::env::{Env, Scope};
 use opentide_semantics::formed::admits;
 use opentide_semantics::json as formal;
 use opentide_semantics::meaning::World;
-use opentide_semantics::number::{Operation, arithmetic, divide};
+use opentide_semantics::number::{Operation, arithmetic, divide, is_finite};
 use opentide_semantics::text::{Asks, digits_value, leading, read_number, regex_matches, starts};
 use opentide_semantics::truth::{Truth, not};
 use opentide_semantics::value::{Text, Value, column, one};
@@ -667,7 +667,13 @@ pub(super) proof fn lemma_first(list: Seq<(String, expr::Column)>, name: Text, i
 
 /// Whether the lowering has no number for the digits a query writes. No text
 /// that is read as a whole number of 64 bits is refused.
-pub uninterp spec fn refused(digits: Text) -> bool;
+pub open spec fn refused(digits: Text) -> bool {
+    match read_number(digits) {
+        Some(Value::Int(_)) => false,
+        Some(Value::Real(bits)) => signed_digits(digits) || !is_finite(bits),
+        _ => true,
+    }
+}
 
 /// What a number the query writes is read as, and of which type.
 pub open spec fn number_says(written: Text, of: Constant, ty: Ty) -> bool {

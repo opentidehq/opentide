@@ -12,11 +12,11 @@
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::canonical::{get, member};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::form::exactly;
-#[cfg(verus_keep_ghost)]
 use opentide_semantics::env::{Env, Fate, Scope, Stop, each};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::form;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::form::exactly;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::function::{call, function, get as item, present};
 #[cfg(verus_keep_ghost)]
@@ -48,9 +48,8 @@ use crate::form::Value as _;
 use crate::form::{Constant, Term, copy, put, under};
 #[cfg(verus_keep_ghost)]
 use crate::made::{
-    call_json, each as each_formal, lemma_call, lemma_json, lemma_read_term, lemma_there, lemma_under,
-    plainly,
-    put_in, says_term,
+    call_json, each as each_formal, lemma_call, lemma_json, lemma_read_term, lemma_there,
+    lemma_under, plainly, put_in, says_term,
 };
 #[cfg(verus_keep_ghost)]
 use crate::told::filled::{elsewhere, stays_worth};
@@ -1529,7 +1528,7 @@ proof fn lemma_zero(r: Term)
 #[cfg(test)]
 mod tests {
     use opentide_mir::Kind as Is;
-    use opentide_parse::ByteSpan;
+    use opentide_core::ByteSpan;
 
     use super::{first, mapped_one, name_of};
     use crate::form::{Constant, Term, under};

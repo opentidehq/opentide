@@ -246,4 +246,10 @@ pub assume_specification<T: ?Sized, A: Allocator>[ Arc::<T, A>::ptr_eq ](
         r ==> *a == *b,
 ;
 
+/// `slice::from_ref` is the slice of the one value.
+pub assume_specification<T>[ core::slice::from_ref::<T> ](s: &T) -> (r: &[T])
+    ensures
+        r@ == seq![*s],
+;
+
 } // verus!
