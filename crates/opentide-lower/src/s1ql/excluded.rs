@@ -111,8 +111,8 @@ pub(super) proof fn theorem_excluded(
             #![trigger table(w, n.plans["main"@], at)]
             admits(w.module, w.env) && steady(w.env) ==> table(w, n.plans["main"@], at) == without(
                 table(w, *m.plans["main"@]->Filter_input, at.part(0)),
-                |row: Record| found(asked_of(w, text, row), query),
-                |row: Record| described(asked_of(w, text, row), entries),
+                |row: Record| found(asked_of(w, text, at, row), query),
+                |row: Record| described(asked_of(w, text, at, row), entries),
             ),
 {
     let p = m.plans["main"@];
@@ -120,16 +120,16 @@ pub(super) proof fn theorem_excluded(
         #![trigger table(w, n.plans["main"@], at)]
         admits(w.module, w.env) && steady(w.env) implies table(w, n.plans["main"@], at) == without(
         table(w, *p->Filter_input, at.part(0)),
-        |row: Record| found(asked_of(w, text, row), query),
-        |row: Record| described(asked_of(w, text, row), entries),
+        |row: Record| found(asked_of(w, text, at, row), query),
+        |row: Record| described(asked_of(w, text, at, row), entries),
     ) by {
         lemma_named_gives(m, n, "main"@, w, at);
-        let whole_holds = |row: Record| holds(asked_of(w, text, row), whole, true);
-        let finds = |row: Record| found(asked_of(w, text, row), query);
-        let describes = |row: Record| described(asked_of(w, text, row), entries);
+        let whole_holds = |row: Record| holds(asked_of(w, text, at, row), whole, true);
+        let finds = |row: Record| found(asked_of(w, text, at, row), query);
+        let describes = |row: Record| described(asked_of(w, text, at, row), entries);
         assert forall|row: Record| #[trigger]
             whole_holds(row) == (finds(row) && !describes(row)) by {
-            theorem_excludes(asked_of(w, text, row), whole, query, entries);
+            theorem_excludes(asked_of(w, text, at, row), whole, query, entries);
         }
         let read = table(w, *p->Filter_input, at.part(0));
         assert(table(w, p, at) == match read {

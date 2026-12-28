@@ -5,12 +5,14 @@
 
 use opentide_core::duration::decimal_of;
 #[cfg(verus_keep_ghost)]
+use opentide_core::duration::decimal_text;
+#[cfg(verus_keep_ghost)]
 use opentide_mir::json;
-use opentide_mir::{Kind as Is, Value as Held, cast};
+use opentide_mir::{Kind as Is, Value as Held, cast, read_number as read_held};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::canonical::get;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::env::Scope;
+use opentide_semantics::env::{Fate, Scope};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::form;
 #[cfg(verus_keep_ghost)]
@@ -20,12 +22,14 @@ use opentide_semantics::meaning::World;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::text::fold;
+use opentide_semantics::text::{fold, read_number};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::Text;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::Value;
 use opentide_semantics::words::{Fraction, Kind};
+#[cfg(verus_keep_ghost)]
+use vstd::float::FloatBitsProperties;
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use vstd::string::*;
@@ -33,17 +37,24 @@ use vstd::string::*;
 use vstd::utf8::*;
 
 #[cfg(verus_keep_ghost)]
-use super::compared::{beside_of, conv, cut, real_constant, real_whole, written_real};
+use super::compared::{beside_of, conv, cut, has_const, real_constant, real_whole, written_real};
 use super::literal;
 #[cfg(verus_keep_ghost)]
 use super::meaning::Asked;
 #[cfg(verus_keep_ghost)]
-use super::meaning::values::{as_written, asks, converted as value_converted, counted};
+use super::meaning::values::{
+    as_written, asks, bool_text as written_bool, by_box, by_row, converted as value_converted,
+    counted, either, given_as, has_room, mapped, read_constant, real_of, row_for, text_read,
+    type_name, whole_text, written_text,
+};
 #[cfg(verus_keep_ghost)]
 use super::meaning::{loose, number_type, whole_type};
+use super::own::is_kept;
 #[cfg(verus_keep_ghost)]
-use super::own::{constant_in, constant_int, constant_text};
-use super::rows::{given, made, of_row};
+use super::own::{constant_in, constant_int, constant_text, is_own, lemma_comes_to_its_own};
+#[cfg(verus_keep_ghost)]
+use super::rows::{all_given, as_rowed, makes_row, row_makes};
+use super::rows::{given, made, of_row, row_of};
 use super::types::Type;
 use crate::exabeam::glyphs;
 #[cfg(verus_keep_ghost)]
@@ -53,10 +64,11 @@ use crate::form::{
 };
 #[cfg(verus_keep_ghost)]
 use crate::made::{plainly, says_term};
-use crate::profile::Profile;
+use crate::profile::{Given, Profile};
 #[cfg(verus_keep_ghost)]
 use crate::told::outcomes::drafts::{
-    argument_worth, lemma_boxed_worth_any, lemma_plain_worth_any, unknown_box,
+    argument_worth, lemma_boxed_worth_any, lemma_constant_worth_any, lemma_plain_worth_any,
+    lemma_wider_worth_any, unknown_box,
 };
 #[cfg(verus_keep_ghost)]
 use crate::told::outcomes::{Comes, just, worth_any};
@@ -124,18 +136,30 @@ pub(super) fn ends(text: &str, with: &str) -> bool {
 }
 
 /// A whole number as a text.
+#[expect(
+    clippy::cast_sign_loss,
+    reason = "the number is checked not to be negative"
+)]
+#[verus_spec(r =>
+    ensures
+        r@ == whole_text(of as int),
+)]
 fn written_whole(of: i64) -> String {
-    of.to_string()
-}
-
-/// The `int` that a text writes.
-fn parsed_int(text: &str) -> Option<i32> {
-    text.parse().ok()
-}
-
-/// The `long` that a text writes.
-fn parsed_long(text: &str) -> Option<i64> {
-    text.parse().ok()
+    if of < 0 {
+        let mut out = String::new();
+        out.push('-');
+        let digits = decimal_of((-(of + 1)) as u64 + 1);
+        out.push_str(&digits);
+        proof! {
+            reveal_strlit("-");
+            assert(out@ =~= whole_text(of as int));
+        }
+        out
+    } else {
+        let r = decimal_of(of as u64);
+        proof! { assert(r@ =~= whole_text(of as int)); }
+        r
+    }
 }
 
 /// A text with the letters of ASCII in lower case.
@@ -152,12 +176,219 @@ fn negated_bits(bits: u64) -> f64 {
     -f64::from_bits(bits)
 }
 
-/// The greatest number up to which a real holds every whole one.
-const EVERY_WHOLE: i64 = 1 << 53;
+verus! {
+
+/// A constant that a term writes with no type beside it is read as the value
+/// of what it holds.
+proof fn lemma_plain_constant(term: Term, v: formal::Json)
+    requires
+        is_own(term.formal()),
+        get(term.formal(), "const"@) == Some(v),
+        !(get(term.formal(), "type"@) matches Some(formal::Json::Str(_))),
+    ensures
+        constant_in(term) == Some(formal::value_of(v)),
+{
+    reveal(form::constant);
+    let j = term.formal();
+    assert(form::constant(j) is Some);
+    match get(j, "type"@) {
+        None => {},
+        Some(k) => {
+            assert(!(k is Str));
+            assert(form::constant(j) is None);
+        },
+    }
+}
+
+/// A term that writes a null with a type beside it is no constant that can
+/// be read, so one that is read has none.
+proof fn lemma_null_constant(term: Term)
+    requires
+        is_own(term.formal()),
+        get(term.formal(), "const"@) == Some(formal::Json::Null),
+    ensures
+        constant_in(term) == Some(Value::Missing),
+{
+    reveal(form::constant);
+    let j = term.formal();
+    assert(form::constant(j) is Some);
+    match get(j, "type"@) {
+        None => {},
+        Some(k) => {
+            assert(form::constant(j) is None);
+        },
+    }
+}
+
+/// A term that writes a double is read as one.
+proof fn lemma_real_constant(term: Term, bits: u64)
+    requires
+        is_own(term.formal()),
+        get(term.formal(), "const"@) == Some(formal::Json::Real(bits)),
+    ensures
+        constant_in(term) matches Some(Value::Real(_)),
+{
+    reveal(form::constant);
+    let j = term.formal();
+    assert(form::constant(j) is Some);
+}
+
+/// What a conversion makes of the outcomes is at least what it started from,
+/// and what the constant reads as.
+proof fn lemma_written_wider(outcomes: Comes, from: Type, to: Type, c: Option<Value>)
+    ensures
+        forall|f: Fate<Value>| outcomes(f) ==> #[trigger] as_written(outcomes, from, to, c)(f),
+{
+    match c {
+        Some(v) => {
+            match read_constant(from, to, v) {
+                Some(_) => {},
+                None => {},
+            }
+        },
+        None => {},
+    }
+}
+
+/// A value that stays as it is, as what its conversion comes to.
+proof fn lemma_stays(q: Asked, w: World, at: Scope, term: Term, may: Comes, from: Type, to: Type)
+    requires
+        worth_any(w, term, at, may),
+        from == to || loose(to) || (whole_type(from) && (to == Type::Long || to == Type::Real)),
+    ensures
+        worth_any(
+            w,
+            term,
+            at,
+            as_written(value_converted(q, may, from, to), from, to, constant_in(term)),
+        ),
+{
+    let converted = value_converted(q, may, from, to);
+    let target = as_written(converted, from, to, constant_in(term));
+    lemma_written_wider(converted, from, to, constant_in(term));
+    assert forall|f: Fate<Value>| #[trigger] may(f) implies target(f) by {
+        assert(converted(f));
+    }
+    lemma_wider_worth_any(w, term, at, may, target);
+}
+
+/// A constant that is written for what a conversion reads of a constant is that.
+proof fn lemma_folded(
+    q: Asked,
+    w: World,
+    at: Scope,
+    term: Term,
+    may: Comes,
+    from: Type,
+    to: Type,
+    made: Constant,
+    r: Term,
+)
+    requires
+        constant_in(term) matches Some(v) && read_constant(from, to, v) == value_in(made),
+        value_in(made) is Some,
+        forall|x: means::Term| #[trigger]
+            says_term(r.formal(), x) ==> (x matches means::Term::Const(v)
+                && crate::made::constant_says(made.says(), v)),
+    ensures
+        worth_any(
+            w,
+            r,
+            at,
+            as_written(value_converted(q, may, from, to), from, to, constant_in(term)),
+        ),
+{
+    lemma_constant_worth_any(w, made, r, at);
+    let x = value_in(made)->0;
+    let target = as_written(value_converted(q, may, from, to), from, to, constant_in(term));
+    assert forall|f: Fate<Value>| #[trigger] just(x)(f) implies target(f) by {}
+    lemma_wider_worth_any(w, r, at, just(x), target);
+}
+
+/// A whole constant that is written as the real it is.
+proof fn lemma_widened(
+    q: Asked,
+    w: World,
+    at: Scope,
+    term: Term,
+    may: Comes,
+    from: Type,
+    n: int,
+    bits: u64,
+    r: Term,
+)
+    requires
+        worth_any(w, term, at, may),
+        is_own(term.formal()),
+        whole_type(from),
+        constant_in(term) == Some(Value::Int(n)),
+        Value::Real(bits) == real_of(Value::Int(n)),
+        worth_any(w, r, at, just(Value::Real(bits))),
+    ensures
+        worth_any(
+            w,
+            r,
+            at,
+            as_written(
+                value_converted(q, may, from, Type::Real),
+                from,
+                Type::Real,
+                constant_in(term),
+            ),
+        ),
+{
+    let converted = value_converted(q, may, from, Type::Real);
+    let target = as_written(converted, from, Type::Real, constant_in(term));
+    assert(get(term.formal(), "const"@) is Some);
+    lemma_comes_to_its_own(w, term, at, may);
+    assert(may(Ok::<Value, _>(Value::Int(n))));
+    lemma_written_wider(converted, from, Type::Real, constant_in(term));
+    assert(converted(Ok::<Value, _>(Value::Real(bits))));
+    assert forall|f: Fate<Value>| #[trigger] just(Value::Real(bits))(f) implies target(f) by {}
+    lemma_wider_worth_any(w, r, at, just(Value::Real(bits)), target);
+}
+
+} // verus!
+
+/// A constant term, with no type beside it, and what it holds.
+#[verus_spec(r =>
+    requires
+        is_own(term.formal()),
+    ensures
+        r matches Some(v) ==> get(term.formal(), "const"@) == Some(json(*v))
+            && constant_in(*term) == Some(formal::value_of(json(*v))),
+)]
+fn plain_constant(term: &Term) -> Option<&Json> {
+    match term.as_constant() {
+        Some((value, None)) => {
+            proof! { lemma_plain_constant(*term, json(*value)); }
+            Some(value)
+        }
+        _ => None,
+    }
+}
+
+/// A list of one argument, a term.
+#[verus_spec(r =>
+    ensures
+        r@.len() == 1,
+        r@[0].term == term,
+        r@[0].test is None,
+)]
+#[expect(clippy::vec_init_then_push, reason = "`vec!` has no specification")]
+fn one_given(term: Term) -> Vec<Given> {
+    let mut all = Vec::new();
+    all.push(given(term));
+    all
+}
 
 /// A value as another type, as the profile's row of the pair says.
-// STUB: proved in convert.rs's own branch; this contract stands.
-#[verus_verify(external_body)]
+#[expect(
+    clippy::collapsible_if,
+    clippy::manual_range_contains,
+    clippy::too_many_lines,
+    reason = "Verus reads neither let chains nor ranges, and the proof stands beside each return"
+)]
 #[verus_spec(r =>
     requires
         plainly(term.formal()),
@@ -168,59 +399,503 @@ const EVERY_WHOLE: i64 = 1 << 53;
                 ==> worth_any(w, r, at, as_written(value_converted(q, may, from, to), from, to, constant_in(term))),
 )]
 pub(super) fn converted(profile: &Profile, term: Term, from: Type, to: Type) -> Term {
-    if from.is(to) || matches!(to, Type::Unknown | Type::Dyn) {
+    proof_decl! { let ghost original = term; }
+    if from.is(to) || to.is(Type::Unknown) || to.is(Type::Dyn) {
+        proof! {
+            assert forall|q: Asked, w: World, at: Scope, may: Comes|
+                q.rows == profile.says().rows && #[trigger] asks(q, w, at) && #[trigger] worth_any(w, original, at, may)
+                    implies worth_any(w, term, at, as_written(value_converted(q, may, from, to), from, to, constant_in(original))) by {
+                lemma_stays(q, w, at, term, may, from, to);
+            }
+        }
         return term;
     }
+    let kept = is_kept(&term);
     // A real that is a constant is written as one, `5.0`: its text says so. A
     // real does not hold every larger whole number, which stays as it is.
-    if from.is_whole()
-        && matches!(to, Type::Real)
-        && let Some(whole) = whole_of(&term)
-        && (-EVERY_WHOLE..=EVERY_WHOLE).contains(&whole)
-    {
-        return Term::constant(Constant::Real(real_from(whole)));
+    if kept && from.is_whole() && to.is(Type::Real) {
+        if let Some(value) = plain_constant(&term) {
+            if let Is::Int(whole) = &value.kind {
+                let whole = *whole;
+                if -9_007_199_254_740_992 <= whole && whole <= 9_007_199_254_740_992 {
+                    let bits = real_from(whole);
+                    let made = Constant::Real(bits);
+                    proof_decl! { let ghost written = made; }
+                    let r = Term::constant(made);
+                    proof! {
+                        let n = whole as int;
+                        assert(constant_in(original) == Some(Value::Int(n)));
+                        assert forall|q: Asked, w: World, at: Scope, may: Comes|
+                            q.rows == profile.says().rows && #[trigger] asks(q, w, at) && #[trigger] worth_any(w, original, at, may)
+                                implies worth_any(w, r, at, as_written(value_converted(q, may, from, to), from, to, constant_in(original))) by {
+                            lemma_constant_worth_any(w, written, r, at);
+                            lemma_widened(q, w, at, original, may, from, n, bits.to_bits_spec(), r);
+                        }
+                    }
+                    return r;
+                }
+            }
+        }
     }
     // A module's number is whole or not by itself.
-    if from.is_whole() && matches!(to, Type::Long | Type::Real) {
+    if from.is_whole() && (to.is(Type::Long) || to.is(Type::Real)) {
+        proof! {
+            assert forall|q: Asked, w: World, at: Scope, may: Comes|
+                q.rows == profile.says().rows && #[trigger] asks(q, w, at) && #[trigger] worth_any(w, original, at, may)
+                    implies worth_any(w, term, at, as_written(value_converted(q, may, from, to), from, to, constant_in(original))) by {
+                lemma_stays(q, w, at, term, may, from, to);
+            }
+        }
         return term;
     }
-    if let Some(made) = constant_as(&term, from, to) {
-        return Term::constant(made);
+    if kept {
+        if let Some(made) = constant_as(&term, from, to) {
+            proof_decl! { let ghost written = made; }
+            let r = Term::constant(made);
+            proof! {
+                assert forall|q: Asked, w: World, at: Scope, may: Comes|
+                    q.rows == profile.says().rows && #[trigger] asks(q, w, at) && #[trigger] worth_any(w, original, at, may)
+                        implies worth_any(w, r, at, as_written(value_converted(q, may, from, to), from, to, constant_in(original))) by {
+                    lemma_folded(q, w, at, original, may, from, to, written, r);
+                }
+            }
+            return r;
+        }
     }
-    let from = if from.is_loose() { Type::Dyn } else { from };
-    let name = joined_name(from.name(), to.name());
-    made(profile, "conversion", &name, vec![given(term)])
+    let named = if from.is_loose() { Type::Dyn } else { from };
+    let name = joined_name(named.name(), to.name());
+    proof! { assert(name@ == pair_name(from, to)); }
+    if from.is_whole() && (to.is(Type::Time) || to.is(Type::Span)) {
+        // A number of ticks has no row: the box of the pair's name.
+        let given = one_given(term);
+        proof_decl! { let ghost all = given@; }
+        let r = of_row(None, &name, given, Why::Unsupported);
+        proof! {
+            assert forall|q: Asked, w: World, at: Scope, may: Comes|
+                q.rows == profile.says().rows && #[trigger] asks(q, w, at) && #[trigger] worth_any(w, original, at, may)
+                    implies worth_any(w, r, at, as_written(value_converted(q, may, from, to), from, to, constant_in(original))) by {
+                lemma_by_box(q, w, at, original, may, from, to, r, all, name@);
+            }
+        }
+        return r;
+    }
+    // An `int` goes by the `long`'s row where it has none of its own.
+    let mut name = name;
+    proof_decl! { let ghost mut switched = false; }
+    if from.is(Type::Int) {
+        let long = joined_name(Type::Long.name(), to.name());
+        proof! { assert(long@ == long_name(to)); }
+        let own_none = row_of(profile, "conversion", &name, 1).is_none();
+        let long_some = row_of(profile, "conversion", &long, 1).is_some();
+        if own_none && long_some {
+            name = long;
+            proof! { switched = true; }
+        }
+        proof! {
+            assert(own_none == (row_for(profile.says().rows, "conversion"@, pair_name(from, to), 1) is None));
+            assert(long_some == (row_for(profile.says().rows, "conversion"@, long_name(to), 1) is Some));
+        }
+    }
+    let given = one_given(term);
+    proof_decl! { let ghost all = given@; }
+    let r = made(profile, "conversion", &name, given);
+    proof! {
+        assert forall|q: Asked, w: World, at: Scope, may: Comes|
+            q.rows == profile.says().rows && #[trigger] asks(q, w, at) && #[trigger] worth_any(w, original, at, may)
+                implies worth_any(w, r, at, as_written(value_converted(q, may, from, to), from, to, constant_in(original))) by {
+            lemma_one_given(w, at, all, original, may);
+            assert(all_given(w, at, all, seq![may]));
+            lemma_by_row(q, w, at, original, may, from, to, r, all, name@, switched);
+        }
+    }
+    r
 }
 
-// unproved(pending #5243)
-/// A constant as a constant of another type, where that can be told here.
-fn constant_as(term: &Term, from: Type, to: Type) -> Option<Constant> {
-    match term.as_constant() {
-        Some((value, None)) => match &value.kind {
-            Is::Null if matches!(to, Type::Str) => Some(Constant::Text(String::new())),
-            Is::Null => Some(Constant::Missing),
-            Is::Str(text) => text_as(text, to),
-            Is::Int(n) if matches!(to, Type::Str) => Some(Constant::Text(written_whole(*n))),
-            Is::Bool(b) if matches!(to, Type::Str) => Some(Constant::Text(bool_text(*b, from))),
-            _ => None,
+verus! {
+
+/// The name of a pair of types in the rows that convert values.
+spec fn pair_name(from: Type, to: Type) -> Text {
+    type_name(from) + "::"@ + type_name(to)
+}
+
+/// The name of the pair of a `long` and a type.
+spec fn long_name(to: Type) -> Text {
+    type_name(Type::Long) + "::"@ + type_name(to)
+}
+
+/// A conversion that is written as the row of a name comes to what the pair's
+/// conversion does, where it is not one that stays or counts ticks.
+proof fn lemma_row_wider(q: Asked, may: Comes, from: Type, to: Type, name: Text, switched: bool)
+    requires
+        !(from == to || loose(to) || (whole_type(from) && (to == Type::Long || to == Type::Real))),
+        !(whole_type(from) && (to == Type::Time || to == Type::Span)),
+        name == if switched {
+            long_name(to)
+        } else {
+            pair_name(from, to)
         },
+        switched ==> from == Type::Int && row_for(
+            q.rows,
+            "conversion"@,
+            pair_name(from, to),
+            1,
+        ) is None && row_for(q.rows, "conversion"@, long_name(to), 1) is Some,
+        !switched && from == Type::Int ==> !(row_for(
+            q.rows,
+            "conversion"@,
+            pair_name(from, to),
+            1,
+        ) is None && row_for(q.rows, "conversion"@, long_name(to), 1) is Some),
+    ensures
+        forall|f: Fate<Value>| #[trigger]
+            by_row(q, "conversion"@, name, seq![may])(f) ==> value_converted(q, may, from, to)(f),
+{
+    assert forall|f: Fate<Value>| #[trigger]
+        by_row(q, "conversion"@, name, seq![may])(f) implies value_converted(q, may, from, to)(
+        f,
+    ) by {
+        if switched {
+            assert(name == long_name(to));
+        } else {
+            assert(name == pair_name(from, to));
+        }
+    }
+}
+
+/// The same for a pair of a whole number and a time or a timespan, which has
+/// no row and is a box.
+proof fn lemma_boxed_wider(q: Asked, may: Comes, from: Type, to: Type, name: Text)
+    requires
+        whole_type(from) && (to == Type::Time || to == Type::Span),
+        name == pair_name(from, to),
+    ensures
+        forall|f: Fate<Value>| #[trigger]
+            by_box(q, name, seq![may])(f) ==> value_converted(q, may, from, to)(f),
+{
+}
+
+/// A list of one argument that is a term, and what it comes to.
+proof fn lemma_one_given(w: World, at: Scope, all: Seq<Given>, term: Term, may: Comes)
+    requires
+        all.len() == 1,
+        all[0].term == term,
+        all[0].test is None,
+        worth_any(w, term, at, may),
+    ensures
+        all_given(w, at, all, seq![may]),
+{
+    assert forall|i: int| 0 <= i < 1 implies given_as(w, at, #[trigger] all[i], seq![may][i]) by {
+        assert(i == 0);
+    }
+}
+
+/// A conversion that is the box of the pair's name.
+proof fn lemma_by_box(
+    q: Asked,
+    w: World,
+    at: Scope,
+    term: Term,
+    may: Comes,
+    from: Type,
+    to: Type,
+    r: Term,
+    all: Seq<Given>,
+    name: Text,
+)
+    requires
+        asks(q, w, at),
+        worth_any(w, term, at, may),
+        all.len() == 1,
+        all[0].term == term,
+        all[0].test is None,
+        makes_row(r, None, name, all),
+        whole_type(from) && (to == Type::Time || to == Type::Span),
+        name == pair_name(from, to),
+    ensures
+        worth_any(
+            w,
+            r,
+            at,
+            as_written(value_converted(q, may, from, to), from, to, constant_in(term)),
+        ),
+{
+    lemma_one_given(w, at, all, term, may);
+    let args = seq![may];
+    assert(all_given(w, at, all, args));
+    assert(worth_any(w, r, at, row_makes(q, as_rowed(None), name, args)));
+    assert(row_makes(q, None, name, args) == by_box(q, name, args));
+    lemma_boxed_wider(q, may, from, to, name);
+    let converted = value_converted(q, may, from, to);
+    let target = as_written(converted, from, to, constant_in(term));
+    lemma_written_wider(converted, from, to, constant_in(term));
+    lemma_wider_worth_any(w, r, at, by_box(q, name, args), target);
+}
+
+/// A conversion that is the row of a pair's name, or the box of it.
+proof fn lemma_by_row(
+    q: Asked,
+    w: World,
+    at: Scope,
+    term: Term,
+    may: Comes,
+    from: Type,
+    to: Type,
+    r: Term,
+    all: Seq<Given>,
+    name: Text,
+    switched: bool,
+)
+    requires
+        asks(q, w, at),
+        worth_any(w, term, at, may),
+        all.len() == 1,
+        all[0].term == term,
+        all[0].test is None,
+        worth_any(w, r, at, by_row(q, "conversion"@, name, seq![may])),
+        !(from == to || loose(to) || (whole_type(from) && (to == Type::Long || to == Type::Real))),
+        !(whole_type(from) && (to == Type::Time || to == Type::Span)),
+        name == if switched {
+            long_name(to)
+        } else {
+            pair_name(from, to)
+        },
+        switched ==> from == Type::Int && row_for(
+            q.rows,
+            "conversion"@,
+            pair_name(from, to),
+            1,
+        ) is None && row_for(q.rows, "conversion"@, long_name(to), 1) is Some,
+        !switched && from == Type::Int ==> !(row_for(
+            q.rows,
+            "conversion"@,
+            pair_name(from, to),
+            1,
+        ) is None && row_for(q.rows, "conversion"@, long_name(to), 1) is Some),
+    ensures
+        worth_any(
+            w,
+            r,
+            at,
+            as_written(value_converted(q, may, from, to), from, to, constant_in(term)),
+        ),
+{
+    lemma_row_wider(q, may, from, to, name, switched);
+    let converted = value_converted(q, may, from, to);
+    let target = as_written(converted, from, to, constant_in(term));
+    lemma_written_wider(converted, from, to, constant_in(term));
+    lemma_wider_worth_any(w, r, at, by_row(q, "conversion"@, name, seq![may]), target);
+}
+
+} // verus!
+
+/// The whole number that a text writes, in the meaning's words.
+#[verus_spec(r =>
+    ensures
+        r matches Some(n) ==> read_number(text@) == Some(Value::Int(n as int)),
+)]
+fn whole_read(text: &str) -> Option<i64> {
+    match read_held(text) {
+        Some(Held::Int(n)) => Some(n),
         _ => None,
     }
 }
 
-/// A constant text as a constant of another type.
-// unproved(pending #5243)
+/// Whether a text has fewer than 32 characters, of which Kusto reads no guid.
+#[verus_spec(r =>
+    ensures
+        r == (text@.len() < 32),
+)]
+fn is_short(text: &str) -> bool {
+    glyphs::characters(text).len() < 32
+}
+
+/// The `bool` that a text writes as `true` or `false`, in any letter case.
+#[verus_spec(r =>
+    ensures
+        match r {
+            Some(b) => fold(FoldCase::Ascii, text@) == if b {
+                "true"@
+            } else {
+                "false"@
+            },
+            None => true,
+        },
+)]
+fn bool_of(text: &str) -> Option<bool> {
+    let lower = lowercased(text);
+    proof! {
+        reveal_strlit("true");
+        reveal_strlit("false");
+    }
+    if lower.as_str() == "true" {
+        Some(true)
+    } else if lower.as_str() == "false" {
+        Some(false)
+    } else {
+        None
+    }
+}
+
+/// A `bool` as KQL writes it as a text: `True` of the type `bool`, `true` in
+/// a `dynamic`.
+#[verus_spec(r =>
+    ensures
+        r@ == if dynamic {
+            if of {
+                "true"@
+            } else {
+                "false"@
+            }
+        } else {
+            written_bool(of)
+        },
+)]
+fn bool_written(of: bool, dynamic: bool) -> String {
+    proof! {
+        reveal_strlit("true");
+        reveal_strlit("false");
+        reveal_strlit("True");
+        reveal_strlit("False");
+    }
+    let text = match (of, dynamic) {
+        (true, false) => "True",
+        (false, false) => "False",
+        (true, true) => "true",
+        (false, true) => "false",
+    };
+    text.to_owned()
+}
+
+/// A constant text as a constant of another type, where that can be told here.
+#[verus_spec(r =>
+    ensures
+        r matches Some(c) ==> {
+            &&& to != Type::Str
+            &&& !loose(to)
+            &&& value_in(c) is Some
+            &&& written_text(to, text@) == value_in(c)
+            &&& has_room(to, value_in(c)->0)
+        },
+)]
+#[expect(
+    clippy::manual_range_contains,
+    clippy::manual_map,
+    reason = "Verus reads neither ranges nor `Option::map` with a closure"
+)]
 fn text_as(text: &str, to: Type) -> Option<Constant> {
-    match to {
-        Type::Time => Some(Constant::Time(literal::datetime(text)?)),
-        Type::Span => Some(Constant::Duration(literal::timespan(text)?)),
-        Type::Int => Some(Constant::Int(i64::from(parsed_int(text)?))),
-        Type::Long => Some(Constant::Int(parsed_long(text)?)),
-        Type::Bool => Some(Constant::Bool(bool_of(text)?)),
-        Type::Guid if is_guid(text) => Some(Constant::Text(lowercased(text))),
-        Type::Guid if is_no_guid(text) => Some(Constant::Missing),
+    if to.is(Type::Time) {
+        read_time(text)
+    } else if to.is(Type::Span) {
+        read_span(text)
+    } else if to.is(Type::Int) {
+        match whole_read(text) {
+            Some(n) if -0x8000_0000 <= n && n <= 0x7fff_ffff => Some(Constant::Int(n)),
+            _ => None,
+        }
+    } else if to.is(Type::Long) {
+        match whole_read(text) {
+            Some(n) => Some(Constant::Int(n)),
+            None => None,
+        }
+    } else if to.is(Type::Bool) {
+        match bool_of(text) {
+            Some(b) => Some(Constant::Bool(b)),
+            None => None,
+        }
+    } else if to.is(Type::Guid) {
+        if is_short(text) {
+            Some(Constant::Missing)
+        } else {
+            read_guid(text)
+        }
+    } else {
+        None
+    }
+}
+
+/// A constant as a constant of another type, where that can be told here: what
+/// the meaning reads of it.
+#[verus_spec(r =>
+    requires
+        is_own(term.formal()),
+        !loose(to),
+    ensures
+        r matches Some(c) ==> {
+            &&& constant_in(*term) matches Some(v) && read_constant(from, to, v) == value_in(c)
+            &&& value_in(c) is Some
+        },
+)]
+fn constant_as(term: &Term, from: Type, to: Type) -> Option<Constant> {
+    let value = plain_constant(term)?;
+    let text_from = from.is(Type::Str) || from.is(Type::Dyn);
+    let dynamic = from.is(Type::Dyn);
+    match &value.kind {
+        Is::Null => {
+            if to.is(Type::Str) {
+                Some(Constant::Text(String::new()))
+            } else {
+                Some(Constant::Missing)
+            }
+        }
+        Is::Str(text) => {
+            if text_from {
+                text_as(text, to)
+            } else {
+                None
+            }
+        }
+        Is::Int(n) => {
+            if to.is(Type::Str) && (from.is_whole() || dynamic) {
+                Some(Constant::Text(written_whole(*n)))
+            } else {
+                None
+            }
+        }
+        Is::Bool(b) => {
+            if to.is(Type::Str) && (from.is(Type::Bool) || dynamic) {
+                Some(Constant::Text(bool_written(*b, dynamic)))
+            } else {
+                None
+            }
+        }
         _ => None,
     }
+}
+
+/// The time that a text writes, as the meaning's reader of KQL's texts says.
+// unproved(vendor): which texts Kusto reads as a `datetime` is its own.
+// Trusted: its answer is what `text_read` names.
+#[verus_verify(external_body)]
+#[verus_spec(r =>
+    ensures
+        r matches Some(c) ==> value_in(c) is Some && text_read(Type::Time, text@) == value_in(c),
+)]
+fn read_time(text: &str) -> Option<Constant> {
+    Some(Constant::Time(literal::datetime(text)?))
+}
+
+/// The same for a `timespan`.
+// unproved(vendor): which texts Kusto reads as a `timespan` is its own.
+// Trusted: its answer is what `text_read` names.
+#[verus_verify(external_body)]
+#[verus_spec(r =>
+    ensures
+        r matches Some(c) ==> value_in(c) is Some && text_read(Type::Span, text@) == value_in(c),
+)]
+fn read_span(text: &str) -> Option<Constant> {
+    Some(Constant::Duration(literal::timespan(text)?))
+}
+
+/// The same for a `guid`, of 32 characters or more.
+// unproved(vendor): which texts Kusto reads as a `guid` is its own.
+// Trusted: its answer is what `text_read` names.
+#[verus_verify(external_body)]
+#[verus_spec(r =>
+    ensures
+        r matches Some(c) ==> value_in(c) is Some && text_read(Type::Guid, text@) == value_in(c),
+)]
+fn read_guid(text: &str) -> Option<Constant> {
+    is_guid(text).then(|| Constant::Text(lowercased(text)))
 }
 
 /// Whether Kusto reads no guid from a text: every way of writing one that it
@@ -253,30 +928,6 @@ fn is_guid(text: &str) -> bool {
         count += 1;
     }
     count == 36
-}
-
-/// The `bool` that a text writes, in any letter case.
-fn bool_of(text: &str) -> Option<bool> {
-    let lower = lowercased(text);
-    if lower.as_str() == "true" {
-        Some(true)
-    } else if lower.as_str() == "false" {
-        Some(false)
-    } else {
-        None
-    }
-}
-
-/// A `bool` as KQL writes it as a text: `True` of the type `bool`, `true` in
-/// a `dynamic`.
-fn bool_text(of: bool, from: Type) -> String {
-    let text = match (of, from.is_loose()) {
-        (true, false) => "True",
-        (false, false) => "False",
-        (true, true) => "true",
-        (false, true) => "false",
-    };
-    text.to_owned()
 }
 
 /// Whether a value of one type has to be converted to stand beside one of
@@ -358,8 +1009,6 @@ fn element_as(profile: &Profile, of: &Json, to: Type) -> Option<Term> {
 }
 
 /// A value of a list as one of a type: a constant where that can be told here.
-// STUB: proved against the meaning when that has what Kusto answers.
-#[verus_verify(external_body)]
 #[verus_spec(r =>
     requires
         plainly(term.formal()),
@@ -378,24 +1027,124 @@ fn element_as(profile: &Profile, of: &Json, to: Type) -> Option<Term> {
                 conv(q, may, from, to, constant_in(term)),
             ),
 )]
+#[expect(clippy::collapsible_if, reason = "Verus reads no let chains")]
 pub(super) fn one_as(profile: &Profile, term: Term, from: Type, to: Type) -> Term {
+    proof_decl! { let ghost original = term; }
     // A whole constant typed as a real, `toreal(5)`, is written as one: `5.0`.
-    let term = match (from, to, whole_of(&term)) {
-        (Type::Real, Type::Str, Some(whole)) => Term::constant(Constant::Real(real_from(whole))),
-        _ => term,
-    };
-    let is_real = matches!((from, to), (Type::Real, Type::Str)) && term.as_constant().is_some();
-    match cast_constant(&term, to) {
-        Some(made) => Term::constant(made),
-        // Kusto writes an exponent where the row of the pair does not.
-        None if is_real => of_row(None, "tostring", vec![given(term)], Why::Unsupported),
-        None if matches!((from, to), (Type::Real, Type::Bool)) => {
-            let whole = converted(profile, term, from, Type::Long);
-            converted(profile, whole, Type::Long, to)
+    let mut term = term;
+    proof_decl! { let ghost mut replaced = false; }
+    if from.is(Type::Real) && to.is(Type::Str) {
+        if let Some(whole) = whole_of(&term) {
+            term = Term::constant(Constant::Real(real_from(whole)));
+            proof! { replaced = true; }
         }
-        None => converted(profile, term, from, to),
+    }
+    proof! {
+        if replaced {
+            assert(has_const(original));
+        } else {
+            assert(term == original);
+        }
+    }
+    let is_real = from.is(Type::Real) && to.is(Type::Str) && term.as_constant().is_some();
+    proof! {
+        if is_real && !replaced {
+            assert(has_const(original));
+        }
+        if is_real || replaced {
+            assert(from == Type::Real && has_const(original));
+        }
+    }
+    let kept = is_kept(&term);
+    if kept || !to.is(Type::Str) {
+        if let Some(made) = cast_constant(&term, to) {
+            proof_decl! { let ghost written = made; }
+            let r = Term::constant(made);
+            proof! {
+                assert forall|q: Asked, w: World, at: Scope, may: Comes|
+                    q.rows == profile.says().rows && #[trigger] asks(q, w, at) && #[trigger] worth_any(w, original, at, may)
+                        && to == Type::Str && !real_constant(original, from)
+                        implies worth_any(w, r, at, conv(q, may, from, to, constant_in(original))) by {
+                    assert(!replaced);
+                    lemma_cast_text(q, w, at, original, may, from, written, r);
+                }
+            }
+            return r;
+        }
+    }
+    // Kusto writes an exponent where the row of the pair does not.
+    if is_real {
+        let r = of_row(None, "tostring", one_given(term), Why::Unsupported);
+        proof! {
+            assert forall|q: Asked, w: World, at: Scope, may: Comes|
+                q.rows == profile.says().rows && #[trigger] asks(q, w, at) && #[trigger] worth_any(w, original, at, may)
+                    && to == Type::Str && !real_constant(original, from)
+                    implies worth_any(w, r, at, conv(q, may, from, to, constant_in(original))) by {
+                assert(real_constant(original, from));
+            }
+        }
+        return r;
+    }
+    if from.is(Type::Real) && to.is(Type::Bool) {
+        let whole = converted(profile, term, from, Type::Long);
+        return converted(profile, whole, Type::Long, to);
+    }
+    let r = converted(profile, term, from, to);
+    proof! {
+        assert forall|q: Asked, w: World, at: Scope, may: Comes|
+            q.rows == profile.says().rows && #[trigger] asks(q, w, at) && #[trigger] worth_any(w, original, at, may)
+                && to == Type::Str && !real_constant(original, from)
+                implies worth_any(w, r, at, conv(q, may, from, to, constant_in(original))) by {
+            assert(!replaced);
+        }
+    }
+    r
+}
+
+verus! {
+
+/// A constant that a null or a `string` text makes of a term, and what it comes to.
+proof fn lemma_cast_text(
+    q: Asked,
+    w: World,
+    at: Scope,
+    term: Term,
+    may: Comes,
+    from: Type,
+    made: Constant,
+    r: Term,
+)
+    requires
+        asks(q, w, at),
+        worth_any(w, term, at, may),
+        is_own(term.formal()),
+        !real_constant(term, from),
+        (get(term.formal(), "const"@) == Some(formal::Json::Null) && value_in(made) == Some(
+            Value::Str(Seq::empty()),
+        )) || get(term.formal(), "const"@) matches Some(formal::Json::Real(_)),
+        forall|x: means::Term| #[trigger]
+            says_term(r.formal(), x) ==> (x matches means::Term::Const(v)
+                && crate::made::constant_says(made.says(), v)),
+    ensures
+        worth_any(w, r, at, conv(q, may, from, Type::Str, constant_in(term))),
+{
+    match get(term.formal(), "const"@) {
+        Some(formal::Json::Real(bits)) => {
+            lemma_real_constant(term, bits);
+            assert(real_constant(term, from));
+        },
+        _ => {
+            lemma_null_constant(term);
+            assert(constant_in(term) == Some(Value::Missing));
+            assert(read_constant(from, Type::Str, Value::Missing) == Some(
+                Value::Str(Seq::empty()),
+            ));
+            lemma_folded(q, w, at, term, may, from, Type::Str, made, r);
+        },
     }
 }
+
+} // verus!
 
 /// The constant that a number or a `bool` is as another type, where the row of
 /// the pair would write an expression.
@@ -403,6 +1152,9 @@ pub(super) fn one_as(profile: &Profile, term: Term, from: Type, to: Type) -> Ter
     ensures
         to == Type::Long && written_real(*of) && real_whole(constant_in(*of)) ==> (r matches Some(c)
             && value_in(c) == Some(cut(constant_in(*of)->0))),
+        to == Type::Str ==> (r matches Some(c) ==> (get(of.formal(), "const"@) == Some(formal::Json::Null)
+            && value_in(c) == Some(Value::Str(Seq::empty())))
+            || get(of.formal(), "const"@) matches Some(formal::Json::Real(_))),
 )]
 pub(super) fn cast_constant(of: &Term, to: Type) -> Option<Constant> {
     proof! { reveal(form::constant); }
@@ -436,7 +1188,14 @@ const fn at_least_one(bits: u64) -> bool {
     clippy::cast_precision_loss,
     reason = "a real is what the value is typed as"
 )]
-// unproved(pending #5243)
+// unproved(library): `as f64` rounds to the nearest double, which Verus does not specify.
+// Trusted: for a whole number that a double holds, its answer is `real_of`'s.
+#[verus_verify(external_body)]
+#[verus_spec(r =>
+    ensures
+        -9_007_199_254_740_992 <= whole <= 9_007_199_254_740_992
+            ==> Value::Real(r.to_bits_spec()) == real_of(Value::Int(whole as int)),
+)]
 fn real_from(whole: i64) -> f64 {
     whole as f64
 }
@@ -1147,7 +1906,11 @@ pub(super) fn without_flag(pattern: &str) -> Option<&str> {
 
 #[cfg(test)]
 mod tests {
-    use super::{is_no_guid, long_part, real_text, whole_part};
+    use super::{
+        Constant, is_no_guid, long_part, read_guid, read_span, read_time, real_from, real_text,
+        text_as, whole_part, written_whole,
+    };
+    use crate::kql::types::Type;
 
     #[test]
     fn a_real_is_written_without_an_exponent_where_kql_writes_none() {
@@ -1203,5 +1966,58 @@ mod tests {
         ] {
             assert_eq!(is_no_guid(text), none, "{text}");
         }
+    }
+
+    #[test]
+    fn a_whole_number_that_a_real_holds_is_the_nearest_real() {
+        for whole in [0, 1, -1, 5, 9_007_199_254_740_992, -9_007_199_254_740_992] {
+            #[expect(clippy::cast_precision_loss, reason = "the nearest real is the answer")]
+            let nearest = whole as f64;
+            assert_eq!(real_from(whole).to_bits(), nearest.to_bits(), "{whole}");
+        }
+    }
+
+    #[test]
+    fn a_whole_number_is_written_with_its_digits_and_sign() {
+        for whole in [0, 7, -7, 10, 4_294_967_296, i64::MAX, i64::MIN] {
+            assert_eq!(written_whole(whole), whole.to_string(), "{whole}");
+        }
+    }
+
+    #[test]
+    fn a_text_is_read_as_a_time_a_timespan_or_a_guid_by_the_trusted_readers() {
+        assert!(
+            matches!(read_time("2024-01-01"), Some(Constant::Time(n)) if n == 1_704_067_200_000_000_000)
+        );
+        assert!(read_time("not a time").is_none());
+        assert!(matches!(read_span("1h"), Some(Constant::Duration(d)) if d.0 == 3_600_000_000_000));
+        assert!(read_span("nonsense").is_none());
+        let guid = "74BE27DE-1E4E-49D9-B579-FE0B331D3642";
+        assert!(matches!(read_guid(guid), Some(Constant::Text(t)) if t == guid.to_lowercase()));
+        assert!(read_guid("74be27de1e4e49d9b579fe0b331d3642").is_none());
+    }
+
+    #[test]
+    fn a_text_is_read_as_a_constant_of_the_type_it_is_converted_to() {
+        let read = |text: &str, to| text_as(text, to);
+        assert!(matches!(read("5", Type::Int), Some(Constant::Int(5))));
+        assert!(matches!(read("-5", Type::Long), Some(Constant::Int(-5))));
+        assert!(read("2147483648", Type::Int).is_none());
+        assert!(matches!(
+            read("2147483648", Type::Long),
+            Some(Constant::Int(2_147_483_648))
+        ));
+        assert!(matches!(
+            read("TRUE", Type::Bool),
+            Some(Constant::Bool(true))
+        ));
+        assert!(matches!(
+            read("False", Type::Bool),
+            Some(Constant::Bool(false))
+        ));
+        assert!(read("yes", Type::Bool).is_none());
+        assert!(matches!(read("short", Type::Guid), Some(Constant::Missing)));
+        assert!(read("x", Type::Str).is_none());
+        assert!(read("x", Type::Dyn).is_none());
     }
 }
