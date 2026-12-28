@@ -195,6 +195,9 @@ fn a_word_of_a_table_command_that_is_not_read_is_a_box() {
         "index=main | rex (?<n>x\"y\")",
         "index=main | head 2 limit=4",
         "index=main | head limit=4 2",
+        "index=main | dedup host user*",
+        "index=main | table sum(`m`) host",
+        "index=main | makemv delim=`m` host",
     ] {
         let lowered = lower(search, &Context::default()).unwrap();
         assert_eq!(lowered.gave_up, None, "{search}");

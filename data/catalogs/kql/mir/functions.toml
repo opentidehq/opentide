@@ -211,10 +211,17 @@ source = "Asked: 3000000000 wraps round to -1294967296"
 
 [[row]]
 of = "conversion"
-names = ["real::long", "real::int"]
+names = ["real::long"]
+term = '{"choose": [[{"all": [{"test": {"arg": 0}, "op": "ge", "values": [{"const": -9223372036854775808.0}], "missing": "unknown"}, {"test": {"arg": 0}, "op": "lt", "values": [{"const": 9223372036854775808.0}], "missing": "unknown"}]}, {"call": "cast", "args": [{"arg": 0}], "to": "int"}], [{"present": {"arg": 0}}, {"box": "tolong", "args": [{"arg": 0}], "why": "unsupported", "reads": "args", "same_answer": "always", "on_failure": "missing"}]]}'
+status = "measured"
+source = "Asked: 5.7 is 5, -5.7 is -5, 3000000000.5 is 3000000000; past a long it gives a bound"
+
+[[row]]
+of = "conversion"
+names = ["real::int"]
 term = '{"choose": [[{"all": [{"test": {"arg": 0}, "op": "gt", "values": [{"const": -2147483649}], "missing": "unknown"}, {"test": {"arg": 0}, "op": "lt", "values": [{"const": 2147483648}], "missing": "unknown"}]}, {"call": "cast", "args": [{"arg": 0}], "to": "int"}], [{"present": {"arg": 0}}, {"box": "tolong", "args": [{"arg": 0}], "why": "unsupported", "reads": "args", "same_answer": "always", "on_failure": "missing"}]]}'
 status = "measured"
-source = "Asked: 5.7 is 5, -5.7 is -5"
+source = "Asked: 5.7 is 5, -5.7 is -5; past an int it gives a bound"
 
 [[row]]
 of = "conversion"

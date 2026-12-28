@@ -474,6 +474,7 @@ fn a_type_of_a_sort_key_has_one_field_and_no_blank() {
         ("| sort num( a)", ARGUMENTS, one, "num( a)"),
         ("| sort str(a )", ARGUMENTS, one, "str(a )"),
         ("| sort ip(a, b)", ARGUMENTS, one, "ip(a, b)"),
+        ("| sort num(a,b)", ARGUMENTS, one, "num(a,b)"),
     ]);
     // `sum(` is no type: `sum()` is a field's name.
     assert_clean(&["| sort sum()"]);
@@ -481,7 +482,16 @@ fn a_type_of_a_sort_key_has_one_field_and_no_blank() {
 
 #[test]
 fn a_pattern_without_quotes_names_the_fields_too() {
-    assert_refused(&[("| rex abc", ARGUMENTS, "`rex` sets the fields", "abc")]);
+    assert_refused(&[
+        ("| rex abc", ARGUMENTS, "`rex` sets the fields", "abc"),
+        // The `=` in a pattern compares nothing.
+        (
+            "| rex (a=\"\")",
+            ARGUMENTS,
+            "`rex` sets the fields",
+            "(a=\"\")",
+        ),
+    ]);
 }
 
 #[test]
@@ -523,6 +533,29 @@ fn a_pattern_without_quotes_is_a_search_word() {
     assert_eq!(texts("| rex x(?<n>b)y", "SEARCH_WORD"), ["x(?<n>b)y"]);
     assert_eq!(texts("| rex \"(?<n>b)\"", "STR"), ["\"(?<n>b)\""]);
     assert_eq!(texts("| rex \"(?<n>b)\"", "SEARCH_WORD").len(), 0);
+    // A string with more glued to it is no string: the pattern is all of it.
+    let glued = "| rex \"(?<n>b)\"x";
+    assert_eq!(texts(glued, "SEARCH_WORD"), ["\"(?<n>b)\"x"]);
+    assert_eq!(texts(glued, "STR").len(), 0);
+}
+
+/// Splunk 10.6.1 takes all of these. The last is refused here: after `sortby` a key comes first.
+#[test]
+fn a_word_ends_where_splunk_ends_it() {
+    assert_clean(&[
+        "| rename a as`m`",
+        "| dedup KEEPEMPTY a",
+        "| sort -, a",
+        "| rex field=a* \"(?<x>.)\"",
+        "| dedup a\"a\"",
+        "| fillnull \"a\"a",
+    ]);
+    assert_refused(&[(
+        "| dedup a sortby keepempty=t b",
+        PARSE,
+        "unexpected '='",
+        "=",
+    )]);
 }
 
 #[test]

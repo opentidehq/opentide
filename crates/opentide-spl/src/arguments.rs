@@ -842,7 +842,8 @@ fn filtered(
             "write `top<n>` or `bottom<n>`, such as `top5`, not `{}`",
             quoted(value)
         )
-    } else if value.parse::<f64>().is_ok() {
+    // A plain name is no number, also when it is `inf` or `nan`.
+    } else if limit.kind() != K::IDENTIFIER && value.parse::<f64>().is_ok() {
         return None;
     } else {
         format!("`where` compares with a number, not `{}`", quoted(value))
@@ -1389,6 +1390,7 @@ fn unknown(spec: &SyntaxNode, written: &str, word: &str, is_call: bool) -> Findi
 }
 
 /// Checks the new name of an aggregate over a field with `from` wildcards.
+// unproved(pending #5394)
 fn alias_finding(
     alias: &SyntaxNode,
     new: &str,
@@ -1399,9 +1401,10 @@ fn alias_finding(
 ) -> Result<(), Finding> {
     let is_string = alias.kind() == K::STR;
     // `count as by host`: the name is missing. In quotes, only a chart takes the word for the clause.
-    if new.eq_ignore_ascii_case("by")
-        && (!is_string || matches!(family, Family::Chart | Family::Time))
-    {
+    // `groupby` is that word to `tstats`.
+    let clause_word = new.eq_ignore_ascii_case("by")
+        || family == Family::Tstats && new.eq_ignore_ascii_case("groupby");
+    if clause_word && (!is_string || matches!(family, Family::Chart | Family::Time)) {
         return Err(Finding::new(
             format!("`{}` has no name after `as`", plain(spec)),
             alias.text_range(),
@@ -1629,6 +1632,10 @@ fn own_options(node: &SyntaxNode) -> Vec<(String, TextRange, Vec<SyntaxElement>)
                     part.next_sibling_or_token()
                 }) {
                     let is_value = part.as_node().is_some();
+                    // Another word: this one has no value.
+                    if !is_value && part.kind() != K::EQ && !is_blank(&part) {
+                        break;
+                    }
                     end = part.text_range().end();
                     parts.push(part);
                     if is_value {
@@ -1649,7 +1656,7 @@ fn own_options(node: &SyntaxNode) -> Vec<(String, TextRange, Vec<SyntaxElement>)
 /// as several words.
 // unproved(pending #5394)
 fn wrong_option(node: &SyntaxNode, takes: &[&str]) -> Option<Finding> {
-    let mut seen = Vec::new();
+    let mut seen = BTreeSet::new();
     for (name, range, parts) in own_options(node) {
         if templated(&name) {
             continue;
@@ -1665,7 +1672,7 @@ fn wrong_option(node: &SyntaxNode, takes: &[&str]) -> Option<Finding> {
         } else if seen.contains(&name) {
             format!("write the option `{shown_name}` once")
         } else {
-            seen.push(name);
+            seen.insert(name);
             continue;
         };
         return Some(Finding::new(message, range));
@@ -1679,12 +1686,21 @@ fn is_blank(element: &SyntaxElement) -> bool {
     matches!(element.kind(), K::WHITESPACE | K::COMMENT)
 }
 
+/// Whether a node touches another one: `a"b"` is one name in two nodes.
+// unproved(pending #5394)
+fn is_part(node: &SyntaxNode) -> bool {
+    [node.prev_sibling_or_token(), node.next_sibling_or_token()]
+        .into_iter()
+        .flatten()
+        .any(|beside| beside.as_node().is_some())
+}
+
 /// `dedup a a` and `fillnull a a`: a field twice.
 // unproved(pending #5394)
 fn field_twice(node: &SyntaxNode) -> Option<Finding> {
     let mut seen = BTreeSet::new();
     for child in node.children() {
-        if !matches!(child.kind(), K::IDENTIFIER | K::STR | K::GLOB) {
+        if !matches!(child.kind(), K::IDENTIFIER | K::STR | K::GLOB) || is_part(&child) {
             continue;
         }
         let name = plain(&child).into_owned();
