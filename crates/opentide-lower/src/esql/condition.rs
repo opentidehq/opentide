@@ -155,6 +155,7 @@ impl Lower<'_> {
     /// an `OR`.
     #[cfg_attr(verus_keep_ghost, verifier::exec_allows_no_decreases_clause)]
     #[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
+    #[cfg_attr(verus_keep_ghost, verifier::rlimit(40))]
     #[verus_spec(r =>
         ensures
             keeps(*old(self), *final(self)),
