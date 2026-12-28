@@ -201,6 +201,12 @@ impl<'q> Session<'q> {
 
 #[verus_verify]
 impl Session<'_> {
+    /// The profile it follows.
+    #[verus_verify]
+    pub(crate) const fn profile(&self) -> &'static Profile {
+        self.profile
+    }
+
     /// What is made from here to [`Self::step_in`] is in the first `depth` of
     /// these expansions only: a definition that several places read is made at
     /// the first of them, and is not that place's.

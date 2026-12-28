@@ -1,0 +1,1862 @@
+//! The contracts of ES|QL's lowering: when a question of [`meaning`] belongs to
+//! a place of the lowering, and what a term or a predicate made there has to be.
+//!
+//! A function that gives a [`Val`] for an expression keeps [`gives_expr`]. One
+//! that gives a [`Predicate`] for a condition keeps [`truth_of`]. Both say
+//! [`keeps`] of the lowering's state. Each holds for every question, world and
+//! scope that [`fits`] the state, and for an expression that is [`covered`].
+//!
+//! The theorem holds of an expression that is `proved` (no part [`waits`]) and
+//! [`covered`]. Waiting are calls, comparisons, `LIKE` and `RLIKE`, `:`, the
+//! three `IN`s, lists, casts, chains of operators, and `-x` but before a number
+//! that the lowering reads. An expression beside the aggregates of a `STATS` is
+//! not covered, nor is `*` or a map of options.
+//!
+//! [`covered`] leaves out each part where the meaning and the lowering are known
+//! to differ. Each `agrees_…` here is one of those, and a proof that finds
+//! another adds it there. Of what does not wait, it leaves out:
+//!
+//! - every parameter (`opaque`);
+//! - a query that does not parse or has a text that does not read (`read`);
+//! - a number written with a sign, or too large for a `long` and a `double`
+//!   (`written_types`, `number`);
+//! - `-x` of `-2147483648`, of a span in a text, or of a number too large once
+//!   negated (`minus_types`, `minus`);
+//! - a span of months, years, no unit or a number that is not digits, or in a
+//!   text that ends in a blank (`interval`, `span_text`);
+//! - an `integer` column that holds a fraction (`range`);
+//! - an `AND`, `OR` or `NOT` where what `shares`, `contradict` and `lone` find is
+//!   not what the meaning does, or where the two see different parts that are
+//!   null or settled before a row is read (`joined`, `left`, `any`, `lone`,
+//!   `choosing`).
+//!
+//! The other `agrees_…` of [`covered`] are about what waits: chains (`chain`,
+//! `chain_types`), casts and conversions to a period (`cast`, `period`), calls
+//! and their functions (`call`, `case_types`, `substring`, `list_types`,
+//! `truncation`, `functions`) and casings in comparisons (`casing`).
+//!
+//! Some functions are proved by themselves, each for arguments none of which
+//! waits, a premise that no proof holds their callers to: `GREATEST` and
+//! `LEAST`, `SUBSTRING`, `LOCATE`, `REPLACE`, `HASH`, `MV_UNION`, `MV_SORT`,
+//! `MV_SLICE`, `DATE_DIFF`, `DATE_EXTRACT`, `DAY_NAME`, `MONTH_NAME`,
+//! `DATE_TRUNC`, `BUCKET`, `TBUCKET`, `TO_TIMEDURATION`, the comparisons of a
+//! text with `TO_LOWER` or `TO_UPPER` (`recased`, `equal_in_case`) and of two
+//! values (`equal`).
+//!
+//! Only ghost code: a normal build has none of it.
+//!
+//! [`meaning`]: super::meaning
+
+use opentide_esql::reading::{Call, Compare, Expr, Kind, Says, Sign};
+use opentide_semantics::canonical::get;
+use opentide_semantics::env::{Env, Scope};
+use opentide_semantics::formed::admits;
+use opentide_semantics::function::{date_diff, different, present, trimmed_end};
+use opentide_semantics::json::{self as formal, as_text};
+use opentide_semantics::meaning::World;
+use opentide_semantics::number::{Operation, arithmetic, divide, is_finite};
+use opentide_semantics::text::{
+    Asks, digits_value, fold, int_text, leading, read_number, regex_matches, starts,
+};
+use opentide_semantics::truth::{Truth, not};
+use opentide_semantics::unicode::unicode_space;
+use opentide_semantics::value::{Text, Value, column, key, listed, one};
+use opentide_semantics::words::{Case, DateCount, DateUnit, Dialect};
+use vstd::prelude::*;
+
+use super::cased_proof::{agrees_cased, casing_of};
+use super::compared_proof::plain_address;
+use super::expr;
+use super::expr::{Lower, Stands};
+use super::meaning::{self, Asked};
+use super::value::{Length, Ty, Val, address_of};
+use crate::form::{Constant, Predicate, Term, Value as _};
+use crate::made::plainly;
+use crate::texts::time::instant_in;
+use crate::told::filled::{stays_truth, stays_worth, tidy, tidy_test};
+use crate::told::{second, there, value_in};
+
+verus! {
+
+// The state -----------------------------------------------------------------------
+/// What is known of one column.
+pub(super) open spec fn column_of(c: expr::Column) -> meaning::Column {
+    meaning::Column { stored: c.stored@, ty: c.ty, single: c.one }
+}
+
+/// The columns of a list, the first of a name being the one that counts.
+pub(super) open spec fn known_of(list: Seq<(String, expr::Column)>) -> Map<Text, meaning::Column>
+    decreases list.len(),
+{
+    if list.len() == 0 {
+        Map::empty()
+    } else {
+        known_of(list.drop_first()).insert(list[0].0@, column_of(list[0].1))
+    }
+}
+
+/// The columns of the lowering as the meaning knows them.
+pub(super) open spec fn cols_of(env: expr::Env) -> meaning::Columns {
+    meaning::Columns {
+        known: known_of(env.columns.0@),
+        open: env.open,
+        ecs: env.open && env.ecs,
+        clock: env.clock,
+    }
+}
+
+/// What a lowering of a part leaves as it was: all that [`fits`] reads. Beside
+/// the aggregates of a `STATS`, an aggregate is added to those found.
+pub(super) open spec fn keeps(before: Lower<'_>, after: Lower<'_>) -> bool {
+    &&& after.env == before.env
+    &&& after.aggs is None <==> before.aggs is None
+    &&& after.text@ == before.text@
+}
+
+/// Whether a column is said to hold no list.
+pub(super) open spec fn said_single(cols: meaning::Columns, name: Text) -> bool {
+    if cols.known.contains_key(name) {
+        cols.known[name].single
+    } else {
+        name == "@timestamp"@ && cols.clock
+    }
+}
+
+/// A column that is said to hold no list holds none in the row.
+pub(super) open spec fn singles_hold(q: Asked) -> bool {
+    forall|name: Text| said_single(q.cols, name) ==> !(#[trigger] meaning::read(q, name) is List)
+}
+
+/// What the row of `-x` gives.
+pub(super) open spec fn negation_row(e: Env, own: Map<Text, Text>, now: int, v: Value) -> Value {
+    meaning::by_row(e, own, now, "operator"@, "neg"@, seq![v])
+}
+
+/// What the row of `a % b` gives.
+pub(super) open spec fn rest_row(
+    e: Env,
+    own: Map<Text, Text>,
+    now: int,
+    a: Value,
+    b: Value,
+) -> Value {
+    meaning::by_row(e, own, now, "operator"@, "mod"@, seq![a, b])
+}
+
+/// What the profile's data is taken to be: each row that is a term or a test is
+/// one that [`crate::told::filled`] covers, which a test of the profile reads of
+/// them all. The rows of `-x` and `%` are strict, give no list, and read a list
+/// of one value as that value, which no test reads.
+pub(super) open spec fn rows_hold() -> bool {
+    &&& meaning::row_written("operator"@, "neg"@)
+    &&& meaning::row_written("operator"@, "mod"@)
+    &&& forall|e: Env, own: Map<Text, Text>, now: int, v: Value|
+        {
+            let r = #[trigger] negation_row(e, own, now, v);
+            &&& !(r is List)
+            &&& r == negation_row(e, own, now, one(v))
+            &&& one(v) is Missing || one(v) is List ==> r is Missing
+        }
+    &&& forall|e: Env, own: Map<Text, Text>, now: int, a: Value, b: Value|
+        {
+            let r = #[trigger] rest_row(e, own, now, a, b);
+            &&& !(r is List)
+            &&& r == rest_row(e, own, now, one(a), one(b))
+            &&& one(a) is Missing || one(a) is List || one(b) is Missing || one(b) is List
+                ==> r is Missing
+        }
+    &&& forall|of: Text, name: Text|
+        if meaning::row_is_test(of, name) {
+            tidy_test(#[trigger] meaning::row_of(of, name))
+        } else {
+            tidy(meaning::row_of(of, name))
+        }
+}
+
+/// Whether a question, a world and a scope are those of the lowering's state. It
+/// reads nothing of the scope but its row, so it stays in the body of a
+/// `list_map`, where the elements differ.
+pub(super) open spec fn fits(l: Lower<'_>, q: Asked, w: World, at: Scope) -> bool {
+    &&& admits(
+        w.module,
+        w.env,
+    )
+    // Beside aggregates only the keys are columns, which `meaning` does not say.
+    &&& l.aggs is None
+    &&& q.env == w.env
+    &&& q.own == w.module.tokenizers
+    &&& q.now == w.run.now
+    &&& q.text == l.text@
+    &&& q.row == at.row
+    &&& q.cols == cols_of(l.env)
+    &&& singles_hold(q)
+    &&& rows_hold()
+}
+
+// Walking an expression -------------------------------------------------------------
+/// Whether something holds of an expression and of every part of it.
+pub(super) open spec fn everywhere(of: Expr, f: spec_fn(Expr) -> bool) -> bool
+    decreases of,
+{
+    &&& f(of)
+    &&& match of.says {
+        Says::List(items) => forall|i: int|
+            0 <= i < items@.len() ==> everywhere((#[trigger] items@[i]).1, f),
+        Says::Minus(x) => everywhere(*x, f),
+        Says::Cast(x, _) => everywhere(*x, f),
+        Says::Not(x) => everywhere(*x, f),
+        Says::IsNull(x, _) => everywhere(*x, f),
+        Says::Chain(first, rest) => everywhere(*first, f) && forall|i: int|
+            0 <= i < rest@.len() ==> everywhere((#[trigger] rest@[i]).1, f),
+        Says::Call(c) => forall|i: int|
+            0 <= i < c.args@.len() ==> everywhere(#[trigger] c.args@[i], f),
+        Says::All(parts) => forall|i: int|
+            0 <= i < parts@.len() ==> everywhere(#[trigger] parts@[i], f),
+        Says::Any(parts) => forall|i: int|
+            0 <= i < parts@.len() ==> everywhere(#[trigger] parts@[i], f),
+        Says::Compare(_, left, right) => everywhere(*left, f) && everywhere(*right, f),
+        Says::In(x, _, values) => everywhere(*x, f) && forall|i: int|
+            0 <= i < values@.len() ==> everywhere(#[trigger] values@[i], f),
+        Says::InQuery(x, _, _) => everywhere(*x, f),
+        Says::InTuples(operands, _) => forall|i: int|
+            0 <= i < operands@.len() ==> everywhere(#[trigger] operands@[i], f),
+        Says::Like(like) => everywhere(*like.of, f) && forall|i: int|
+            0 <= i < like.patterns@.len() ==> everywhere(#[trigger] like.patterns@[i], f),
+        Says::Match(field, asked) => everywhere(*field, f) && everywhere(*asked, f),
+        _ => true,
+    }
+}
+
+/// A step of a chain. What is said of each step is asked for under this name:
+/// the type of a chain reads the steps themselves, and a fact about each step
+/// that reads that type would else ask for itself without end.
+pub(super) open spec fn step_at(rest: Seq<(Sign, Expr)>, i: int) -> (Sign, Expr) {
+    rest[i]
+}
+
+// Where the two differ: types -----------------------------------------------------
+/// The type of a sum of two as the lowering has it, `Ty::with`.
+pub open spec fn with_type(a: Ty, b: Ty) -> Ty {
+    if a is Null {
+        b
+    } else if b is Null {
+        a
+    } else if a is Time || b is Time {
+        Ty::Time
+    } else if a is Span && b is Span {
+        Ty::Span
+    } else if a is Double || b is Double {
+        Ty::Double
+    } else if a is Unknown || b is Unknown {
+        Ty::Unknown
+    } else if a is Long || b is Long {
+        Ty::Long
+    } else {
+        Ty::Int
+    }
+}
+
+/// The type the lowering gives one step: a span beside what has no known type
+/// makes it a date.
+pub(super) open spec fn lowered_sum(before: Ty, next: Ty) -> Ty {
+    if next is Span && before is Unknown {
+        Ty::Time
+    } else {
+        with_type(before, next)
+    }
+}
+
+/// A chain: each step has the type here that the lowering gives it, and none is
+/// one that the lowering asks of the engine as a whole. So no operand is `null`
+/// beside another type, no span stands beside a number or a value of no known
+/// type, no `boolean` or `keyword` is added, no step adds months, and what
+/// stands before a step is no address, version or the like.
+pub(super) open spec fn agrees_chain_types(cols: meaning::Columns, of: Expr) -> bool {
+    of.says matches Says::Chain(first, rest) ==> forall|i: int|
+        0 <= i < rest@.len() ==> {
+            let next = (#[trigger] step_at(rest@, i)).1;
+            let before = meaning::chain_type(cols, of, i as nat);
+            let added = meaning::type_of(cols, next);
+            &&& lowered_sum(before, added) == meaning::joined_type(before, added)
+            &&& !uncomputed(before)
+            &&& !calendar(meaning::span_of(next))
+        }
+}
+
+/// `-x`: `-2147483648` is an `integer` to the lowering and a `long` here, and a
+/// text that writes a span is none here.
+pub(super) open spec fn agrees_minus_types(of: Expr) -> bool {
+    of.says matches Says::Minus(x) ==> !(x.says is Text) && (x.says matches Says::Number(s)
+        ==> digits_value(s@) != 0x8000_0000)
+}
+
+/// A number is written with no sign: the reader takes a `-` or a `+` apart.
+pub(super) open spec fn agrees_written_types(of: Expr) -> bool {
+    of.says matches Says::Number(s) ==> s@.len() > 0 ==> s@[0] != '-' && s@[0] != '+'
+}
+
+/// `CASE` of one argument: Elasticsearch takes none, and the lowering asks the
+/// engine (`EVAL a = CASE(x)`).
+pub(super) open spec fn agrees_case_types(of: Expr) -> bool {
+    of.says matches Says::Call(c) ==> (c.name@ == "case"@ ==> c.args@.len() > 1)
+}
+
+/// `*` and a map of options, which are written for a box as they are.
+pub(super) open spec fn written_only(of: Expr) -> bool {
+    of.says is Star || of.says is Options
+}
+
+/// What Elasticsearch refuses and the lowering asks the engine of: a query that
+/// does not parse, a text with an escape that is not read (`EVAL a = "\q"`),
+/// and `*` or a map as an operand (`EVAL a = -*`, `WHERE NOT *`).
+pub(super) open spec fn agrees_read(of: Expr) -> bool {
+    &&& !(of.says is Broken)
+    &&& !(of.says matches Says::Text(None))
+    &&& of.says matches Says::Not(x) ==> !written_only(*x)
+    &&& of.says matches Says::All(parts) ==> forall|i: int|
+        0 <= i < parts@.len() ==> !written_only(#[trigger] parts@[i])
+    &&& of.says matches Says::Any(parts) ==> forall|i: int|
+        0 <= i < parts@.len() ==> !written_only(#[trigger] parts@[i])
+    &&& of.says matches Says::Minus(x) ==> !written_only(*x)
+    &&& of.says matches Says::Cast(x, _) ==> !written_only(*x)
+    &&& of.says matches Says::IsNull(x, _) ==> !written_only(*x)
+    &&& of.says matches Says::Chain(first, rest) ==> rest@.len() > 0 && !written_only(*first)
+        && forall|i: int| 0 <= i < rest@.len() ==> !written_only((#[trigger] rest@[i]).1)
+}
+
+/// Whether a name after `::` is one of the conversions' types.
+pub uninterp spec fn cast_named(name: Text) -> bool;
+
+/// `::` before a name that is no type, which Elasticsearch refuses
+/// (`EVAL a = x::nothing`).
+pub(super) open spec fn agrees_cast(of: Expr) -> bool {
+    of.says matches Says::Cast(_, t) ==> cast_named(t@)
+}
+
+/// `SUBSTRING` of a negative length that the query writes: the lowering gives it
+/// as a `null` of no type, where Elasticsearch and `meaning` type it as text
+/// (`EVAL a = SUBSTRING(s, 1, -1)`). So it takes a length that is not `*` or a
+/// map of options, which Elasticsearch refuses there.
+pub(super) open spec fn agrees_substring(of: Expr) -> bool {
+    of.says matches Says::Call(c) ==> (c.name@ == "substring"@ && c.args@.len() == 3 ==> {
+        &&& !written_only(c.args@[2])
+        &&& !(whole_literal(c.args@[2]) matches Some(n) && n < 0)
+    })
+}
+
+/// Whether the lowering gives an expression the type that `meaning` does.
+pub(super) open spec fn typed(cols: meaning::Columns, of: Expr) -> bool {
+    everywhere(
+        of,
+        |e: Expr|
+            {
+                &&& agrees_chain_types(cols, e)
+                &&& agrees_minus_types(e)
+                &&& agrees_written_types(e)
+                &&& agrees_case_types(e)
+                &&& agrees_read(e)
+                &&& agrees_interval(e)
+                &&& agrees_span_text(e)
+                &&& agrees_period(e)
+                &&& agrees_truncation(cols, e)
+                &&& agrees_number(e)
+                &&& agrees_cast(e)
+                &&& agrees_substring(e)
+                &&& agrees_list_types(cols, e)
+            },
+    )
+}
+
+/// A span converted to a period: the lowering types it as a span and computes
+/// with it, as Elasticsearch does (`EVAL a = ts + TO_DATEPERIOD("3 days")`),
+/// and `meaning` types it as `Other` and computes nothing of it. So does
+/// `::date_period`.
+#[verifier::opaque]
+pub(super) open spec fn agrees_period(of: Expr) -> bool {
+    &&& of.says matches Says::Call(c) ==> c.name@ != "to_dateperiod"@
+    &&& of.says matches Says::Cast(_, t) ==> t@ != "date_period"@
+}
+
+/// Whether a span is written out, as an interval or a text, and is one of days
+/// or of the clock that 64 bits of nanoseconds hold.
+pub(super) open spec fn fixed_span(of: Expr) -> bool {
+    &&& of.says is Interval || of.says is Text
+    &&& of.says is Interval ==> agrees_interval(of)
+    &&& of.says is Text ==> agrees_span_text(of)
+    &&& representable(meaning::span_of(of))
+    &&& meaning::span_of(of) matches Some(meaning::Span::Days(_) | meaning::Span::Clock(_))
+}
+
+/// `DATE_TRUNC`, `BUCKET` and `TBUCKET` are proved for a span that the query
+/// writes out ([`fixed_span`]) and a date that is typed as one. Left out:
+///
+/// - Months and years in a text (`DATE_TRUNC("1 month", d)`): that the first
+///   instant written out reads back as itself is not shown (#5242).
+/// - A span that a conversion makes (`DATE_TRUNC("1 day"::time_duration, d)`),
+///   which the lowering asks the engine of.
+/// - `BUCKET` of numbers (`BUCKET(n, 5)`): the lowering gives a `double`, as
+///   `Bucket.java` of 9.5.6 does, where `meaning` gives a whole number for
+///   whole numbers. This differs, and is open (#5242).
+/// - A date of a type that only the mapping says: `meaning` types the call as
+///   its date, and the lowering as a date (`DATE_TRUNC(1 day, a.b)`).
+pub(super) open spec fn agrees_truncation(cols: meaning::Columns, of: Expr) -> bool {
+    of.says matches Says::Call(c) ==> {
+        &&& c.name@ == "date_trunc"@ && c.args@.len() == 2 ==> fixed_span(c.args@[0])
+            && meaning::type_of(cols, c.args@[1]) is Time
+        &&& c.name@ == "bucket"@ && c.args@.len() == 2 ==> fixed_span(c.args@[1])
+            && meaning::type_of(cols, c.args@[0]) is Time
+        &&& c.name@ == "tbucket"@ && c.args@.len() == 1 ==> fixed_span(c.args@[0])
+    }
+}
+
+// Where the two differ: values ----------------------------------------------------
+/// A type that arithmetic is the engine's to do with.
+pub(super) open spec fn uncomputed(t: Ty) -> bool {
+    t is Other || t is Ip || t is Version || t is Vector || t is Summary
+}
+
+/// A chain: no operand is of a type whose arithmetic the lowering asks of the
+/// engine, and two dates or two spans are not divided.
+pub(super) open spec fn agrees_chain(q: Asked, of: Expr) -> bool {
+    of.says matches Says::Chain(first, rest) ==> forall|i: int|
+        0 <= i < rest@.len() ==> {
+            let (sign, next) = #[trigger] step_at(rest@, i);
+            let added = meaning::type_of(q.cols, next);
+            let joined = meaning::joined_type(meaning::chain_type(q.cols, of, i as nat), added);
+            &&& !uncomputed(added)
+            &&& sign is Over ==> joined is Int || joined is Long || joined is Double
+                || joined is Unknown
+        }
+}
+
+/// `-x`: a duration is negated as a number only where the query writes the span.
+/// A number that is too large for a `long` once negated is asked of the engine.
+pub(super) open spec fn agrees_minus(q: Asked, of: Expr) -> bool {
+    of.says matches Says::Minus(x) ==> (one(meaning::value(q, *x)) is Duration
+        ==> x.says is Interval) && (x.says matches Says::Number(s) ==> !refused(seq!['-'] + s@))
+}
+
+/// Whether the lowering has a length for a span: its nanoseconds, or its months,
+/// fit 64 bits.
+pub(super) open spec fn representable(of: Option<meaning::Span>) -> bool {
+    match of {
+        Some(meaning::Span::Clock(n)) => fits_64(n),
+        Some(meaning::Span::Days(n)) => fits_64(n * 86_400_000_000_000),
+        Some(meaning::Span::Months(n)) => fits_64(n),
+        Some(meaning::Span::Years(n)) => fits_64(n * 12),
+        None => true,
+    }
+}
+
+/// Whether a number fits 64 bits with a sign.
+pub(super) open spec fn fits_64(n: int) -> bool {
+    -0x8000_0000_0000_0000 <= n <= 0x7fff_ffff_ffff_ffff
+}
+
+/// Whether a text is digits alone.
+pub(super) open spec fn digits_only(of: Text) -> bool {
+    forall|i: int| 0 <= i < of.len() ==> '0' <= #[trigger] of[i] <= '9'
+}
+
+/// A span in a text that ends in a blank. The lowering reads it as Elasticsearch
+/// does, without the blank, and `meaning` takes the blank for part of the unit
+/// (`EVAL a = d + "1 month "`).
+pub(super) open spec fn agrees_span_text(of: Expr) -> bool {
+    of.says matches Says::Text(Some(s)) ==> meaning::span_text(s@) == meaning::span_text(
+        trimmed_end(s@, |c: char| unicode_space(c)),
+    )
+}
+
+/// A span of months or years is a text here and a box to the lowering, one that
+/// is too long has no length there, and one of no unit is refused by the engine.
+/// So is one of a number that is not digits (`1.5 days`), of which `meaning`
+/// reads digits all the same.
+pub(super) open spec fn agrees_interval(of: Expr) -> bool {
+    &&& of.says matches Says::Interval(n, _) ==> n@.len() > 0 && digits_only(n@)
+    &&& of.says is Interval ==> {
+        &&& meaning::span_literal(of) is Some
+        &&& !calendar(meaning::span_literal(of))
+        &&& representable(meaning::span_literal(of))
+    }
+}
+
+// Where the two differ: the range of `integer` -------------------------------------
+/// What a step of a chain gives before `integer` cuts it to 32 bits.
+pub(super) open spec fn unnarrowed(
+    q: Asked,
+    sign: Sign,
+    a: Value,
+    ta: Ty,
+    name_a: Text,
+    b: Value,
+    tb: Ty,
+    name_b: Text,
+) -> Value {
+    let (a, b) = (one(a), one(b));
+    match sign {
+        Sign::Plus => arithmetic(Operation::Add, a, b),
+        Sign::Minus => arithmetic(Operation::Subtract, a, b),
+        Sign::Times => arithmetic(Operation::Multiply, a, b),
+        Sign::Over => divide(a, b, meaning::quotient(q.env, ta, tb, name_a, name_b)),
+        Sign::Modulo => meaning::of_row(q, "operator"@, "mod"@, seq![a, b]),
+    }
+}
+
+/// An `integer` part holds a whole number of `integer` or nothing, as a column of
+/// an index does. The module checks the range of a sum, a difference, a product
+/// and a negation, but takes its operands to be whole: of `a + 1` over an `a`
+/// that holds 1.5 it cuts the half. A quotient and a remainder of two such
+/// numbers have 32 bits, but for the one quotient that the module tells apart.
+pub(super) open spec fn agrees_range(q: Asked, of: Expr) -> bool {
+    &&& of.says matches Says::Chain(first, rest) ==> forall|i: int|
+        0 <= i < rest@.len() ==> {
+            let (sign, next) = #[trigger] step_at(rest@, i);
+            let ta = meaning::chain_type(q.cols, of, i as nat);
+            let tb = meaning::type_of(q.cols, next);
+            let t = meaning::joined_type(ta, tb);
+            let name_a = if i == 0 {
+                meaning::operand_name(q.cols, *first)
+            } else {
+                "?"@
+            };
+            let name_b = meaning::operand_name(q.cols, next);
+            let a = meaning::chain_value(q, of, i as nat);
+            let b = meaning::value(q, next);
+            let raw = unnarrowed(q, sign, a, ta, name_a, b, tb, name_b);
+            &&& t is Int && !(sign is Over) && !(sign is Modulo) ==> raw is Int || raw is Missing
+            &&& sign is Modulo ==> meaning::narrow(t, raw) == raw
+            &&& sign is Over && !(meaning::quotient(q.env, ta, tb, name_a, name_b) is Truncate
+                && meaning::wraps(t, one(a), one(b))) ==> meaning::narrow(t, raw) == raw
+        }
+    &&& of.says matches Says::Minus(x) ==> meaning::type_of(q.cols, *x) is Int && !(one(
+        meaning::value(q, *x),
+    ) is Duration) ==> {
+        let row = negation_row(q.env, q.own, q.now, one(meaning::value(q, *x)));
+        row is Int || row is Missing
+    }
+}
+
+/// A number that no `long` and no finite `double` holds is asked of the engine.
+pub(super) open spec fn agrees_number(of: Expr) -> bool {
+    of.says matches Says::Number(s) ==> !refused(s@)
+}
+
+/// Whether a function is one of some that give a whole argument as it is.
+pub(super) open spec fn rounds(name: Text) -> bool {
+    name == "ceil"@ || name == "floor"@ || name == "round"@
+}
+
+/// `MATCH` of two arguments takes no `*` and no map for either, which
+/// Elasticsearch refuses (`MATCH(title, {"a": 1})`). It is opaque, since a proof
+/// of another function has no use of it.
+#[verifier::opaque]
+pub(super) open spec fn agrees_match(c: Call) -> bool {
+    (c.name@ == "match"@ || c.name@ == "match_phrase"@) && c.args@.len() == 2 ==> !written_only(
+        c.args@[0],
+    ) && !written_only(c.args@[1])
+}
+
+/// `MV_MIN` and `MV_MAX` of what has no order of its own are the engine's, and
+/// the lowering gives a rounding of a whole literal as that literal, which the
+/// function around it then takes as written.
+pub(super) open spec fn agrees_call(q: Asked, of: Expr) -> bool {
+    of.says matches Says::Call(c) ==> {
+        &&& agrees_match(c)
+        &&& (c.name@ == "mv_min"@ || c.name@ == "mv_max"@) && c.args@.len() == 1 ==> {
+            let t = meaning::type_of(q.cols, c.args@[0]);
+            &&& !(t is Ip) && !(t is Version)
+            &&& t is Unknown ==> !second(q.env, meaning::mapping_id(q, c.args@[0]))
+        }
+        &&& forall|i: int|
+            0 <= i < c.args@.len() ==> ((#[trigger] c.args@[i]).says matches Says::Call(inner)
+                ==> !(rounds(inner.name@) && inner.args@.len() > 0 && meaning::row_free(
+                inner.args@[0],
+            )))
+    }
+}
+
+/// An `OR`: the lowering reads two comparisons of one operand as one `IN` where
+/// they are written `==`, whatever their texts, and no `IN` and no pattern. It
+/// computes an `IN` that says one text twice, where the engine makes `==` of it
+/// that ignores case: `WHERE TO_LOWER(s) IN ("k", "k") OR c == 1`.
+pub(super) open spec fn agrees_any(of: Expr) -> bool {
+    &&& of.says matches Says::Any(parts) ==> forall|i: int|
+        0 <= i < parts@.len() ==> !#[trigger] meaning::repeated(parts@, i)
+    &&& of.says matches Says::Any(parts) ==> forall|i: int, j: int|
+        0 <= i < parts@.len() && 0 <= j < parts@.len() && i != j && (#[trigger] meaning::cased_test(
+            parts@[i],
+        )) is Some && (#[trigger] meaning::cased_test(parts@[j])) is Some && (meaning::cased_test(
+            parts@[i],
+        )->0).0 == (meaning::cased_test(parts@[j])->0).0 ==> {
+            &&& parts@[i].says is Compare && parts@[j].says is Compare
+            &&& (meaning::cased_test(parts@[i])->0).1 != (meaning::cased_test(parts@[j])->0).1
+        }
+}
+
+/// What `contradict` finds in the parts of an `AND`: a function of the query's
+/// text, the columns and the parts.
+pub(super) uninterp spec fn seen_contradiction(
+    text: Text,
+    cols: meaning::Columns,
+    parts: Seq<Expr>,
+) -> bool;
+
+/// What `shares` says of a part of an `OR` with these parts: a function of the
+/// query's text, the part and the parts.
+pub(super) uninterp spec fn seen_shares(text: Text, part: Expr, parts: Seq<Expr>) -> bool;
+
+/// What `constant` reads of a condition of literals: a function of the query's
+/// text, the columns and the condition.
+pub(super) uninterp spec fn seen_constant(
+    text: Text,
+    cols: meaning::Columns,
+    of: Expr,
+    to: bool,
+) -> bool;
+
+/// Whether the lowering sees of a condition that it is worked out to `to`
+/// before a row is read (`settled`): of `true`, `false`, the connectives and
+/// what `constant` reads.
+pub(super) open spec fn seen_settled(text: Text, cols: meaning::Columns, of: Expr, to: bool) -> bool
+    decreases of,
+{
+    match of.says {
+        Says::Bool(b) => b == to,
+        Says::Not(x) => seen_settled(text, cols, *x, !to),
+        Says::All(parts) => if to {
+            forall|i: int|
+                0 <= i < parts@.len() ==> seen_settled(text, cols, #[trigger] parts@[i], true)
+        } else {
+            seen_contradiction(text, cols, parts@) || exists|i: int|
+                0 <= i < parts@.len() && seen_settled(text, cols, #[trigger] parts@[i], false)
+        },
+        Says::Any(parts) => if to {
+            exists|i: int|
+                0 <= i < parts@.len() && seen_settled(text, cols, #[trigger] parts@[i], true)
+        } else {
+            forall|i: int|
+                0 <= i < parts@.len() ==> seen_settled(text, cols, #[trigger] parts@[i], false)
+        },
+        _ => seen_constant(text, cols, of, to),
+    }
+}
+
+/// Whether the lowering sees of a condition that it is null before a row is
+/// read (`always_null`).
+pub(super) open spec fn seen_null(text: Text, cols: meaning::Columns, of: Expr) -> bool
+    decreases of,
+{
+    match of.says {
+        Says::Null => true,
+        Says::Name(Some(_)) => meaning::type_of(cols, of) is Null,
+        Says::Minus(x) => seen_null(text, cols, *x),
+        Says::Cast(x, _) => seen_null(text, cols, *x),
+        Says::Not(x) => seen_null(text, cols, *x),
+        Says::In(x, _, _) => seen_null(text, cols, *x),
+        Says::Like(like) => seen_null(text, cols, *like.of),
+        Says::Compare(_, left, right) => seen_null(text, cols, *left) || seen_null(
+            text,
+            cols,
+            *right,
+        ),
+        Says::Chain(first, rest) => seen_null(text, cols, *first) || exists|i: int|
+            0 <= i < rest@.len() && seen_null(text, cols, (#[trigger] rest@[i]).1),
+        Says::All(parts) => !(seen_contradiction(text, cols, parts@) || exists|i: int|
+            0 <= i < parts@.len() && seen_settled(text, cols, #[trigger] parts@[i], false))
+            && exists|i: int| 0 <= i < parts@.len() && seen_null(text, cols, #[trigger] parts@[i]),
+        Says::Any(parts) => (exists|i: int|
+            0 <= i < parts@.len() && seen_null(text, cols, #[trigger] parts@[i])) && forall|i: int|
+            0 <= i < parts@.len() ==> seen_null(text, cols, #[trigger] parts@[i]) || seen_settled(
+                text,
+                cols,
+                parts@[i],
+                false,
+            ),
+        _ => false,
+    }
+}
+
+/// The parts of an `AND` or `OR`.
+pub(super) open spec fn parts_of(of: Expr) -> Seq<Expr> {
+    match of.says {
+        Says::All(parts) => parts@,
+        Says::Any(parts) => parts@,
+        _ => Seq::empty(),
+    }
+}
+
+/// What `contradict` and `shares` find is what `meaning` does. `contradict`
+/// compares numbers and texts itself, and nothing of `!=`:
+/// `WHERE NOT (c == 1 AND c != 1)`. Where `shares` has a part computed, the
+/// comparisons in its operands read as they do elsewhere.
+pub(super) open spec fn agrees_joined(q: Asked, of: Expr) -> bool {
+    &&& of.says matches Says::All(parts) ==> seen_contradiction(q.text, q.cols, parts@)
+        == meaning::contradicted(q, meaning::facts(q, of))
+    &&& of.says matches Says::Any(parts) ==> forall|i: int|
+        0 <= i < parts@.len() ==> {
+            &&& seen_shares(q.text, #[trigger] parts@[i], parts@) == meaning::one_of_several(
+                parts@,
+                i,
+            )
+            &&& meaning::one_of_several(parts@, i) ==> forall|choosing: bool| #[trigger]
+                steady_under(q, Stands { choosing, several: false, under_not: false }, parts@[i])
+                    ==> steady_under(
+                    q,
+                    Stands { choosing, several: true, under_not: false },
+                    parts@[i],
+                )
+        }
+}
+
+/// Where rows are chosen: the lowering sees less than `meaning` of what is null
+/// or settled before a row is read, nothing of a call or a cast that reads no
+/// row. `WHERE NOT (TO_BOOLEAN(null) AND c == 1)` and
+/// `WHERE NOT (TO_BOOLEAN("false") OR null)` differ. Neither is a part both
+/// null and settled.
+pub(super) open spec fn agrees_choosing(q: Asked, of: Expr) -> bool {
+    let parts = parts_of(of);
+    &&& forall|i: int|
+        0 <= i < parts.len() ==> meaning::null_for_all(q, #[trigger] parts[i]) == seen_null(
+            q.text,
+            q.cols,
+            parts[i],
+        )
+    &&& forall|i: int|
+        0 <= i < parts.len() && meaning::null_for_all(q, #[trigger] parts[i]) ==> !meaning::decided(
+            q,
+            parts[i],
+            true,
+        ) && !meaning::decided(q, parts[i], false)
+    &&& (exists|j: int| 0 <= j < parts.len() && meaning::null_for_all(q, #[trigger] parts[j]))
+        ==> forall|i: int|
+        0 <= i < parts.len() ==> meaning::decided(q, #[trigger] parts[i], false) == seen_settled(
+            q.text,
+            q.cols,
+            parts[i],
+            false,
+        )
+}
+
+/// Whether the lowering gives this expression what `meaning` does, where it
+/// stands among the conditions that choose rows or not.
+pub(super) open spec fn covered(q: Asked, choosing: bool, of: Expr) -> bool {
+    &&& typed(q.cols, of)
+    &&& everywhere(
+        of,
+        |e: Expr|
+            {
+                &&& agrees_chain(q, e)
+                &&& agrees_minus(q, e)
+                &&& agrees_interval(e)
+                &&& agrees_opaque(e)
+                &&& agrees_range(q, e)
+                &&& agrees_number(e)
+                &&& agrees_call(q, e)
+                &&& agrees_any(e)
+                &&& agrees_joined(q, e)
+                &&& agrees_functions(q, e)
+                &&& agrees_left(q, choosing, e)
+                &&& agrees_casing(q, e)
+                &&& choosing ==> agrees_choosing(q, e)
+            },
+    )
+}
+
+/// `TO_LOWER(x) == y` and `!=`: what the lowering takes of it, on either side.
+pub(super) open spec fn agrees_casing(q: Asked, e: Expr) -> bool {
+    e.says matches Says::Compare(op, left, right) ==> (op is Eq || op is Ne) ==> {
+        &&& agrees_compared_casing(q, e, *left, *right)
+        &&& agrees_compared_casing(q, e, *right, *left)
+    }
+}
+
+/// The same of one side that is a casing, `other` being no casing or one that
+/// names no column.
+///
+/// - Where `other` is a text, what [`agrees_cased`] says of it.
+/// - Where `other` names no column and is no text, the lowering asks the engine
+///   the comparison as the query writes it, and the engine answers as `meaning`
+///   does, also under a `NOT` (`WHERE TO_LOWER(s) == CONCAT("", "k")`). The box
+///   takes the row, so the comparison has to name a column: it does not in
+///   `WHERE TO_LOWER("A") == CONCAT("a", "")`.
+pub(super) open spec fn agrees_compared_casing(
+    q: Asked,
+    e: Expr,
+    casing: Expr,
+    other: Expr,
+) -> bool {
+    meaning::is_casing(casing) && (!meaning::is_casing(other) || !other.has_name)
+        ==> match meaning::text_literal(other) {
+        Some(s) => agrees_cased(q, casing, meaning::uncased(q, casing), s, casing_of(casing, true)),
+        None => !(other.says is Null) && !other.has_name ==> {
+            &&& takes_row(e)
+            &&& meaning::as_truth(meaning::opaque(q, e)) == meaning::holds(q, e)
+            &&& not(meaning::negation_truth(q, e)) == meaning::holds(q, e)
+        },
+    }
+}
+
+// What is not proved yet --------------------------------------------------------------
+/// Whether a part of a query is of a kind whose translation is not proved. The
+/// contracts of [`Lower::value`] and [`Lower::condition`] say nothing of an
+/// expression that has such a part ([`proved`]).
+///
+/// - A call: `call`, `function`, `filled` and `boxed` are not proved.
+/// - A comparison: `comparison` is not proved.
+/// - `LIKE` and `RLIKE`: `like` is not proved.
+/// - `:`: `matches` is not proved.
+/// - `IN`, with values, a query or tuples: `one_of` is not proved.
+/// - A list: `array` is not proved.
+/// - A cast: it is lowered by `function`. One to a name that is no type is left
+///   out already ([`agrees_cast`]).
+/// - A chain of operators: `computed` is not proved.
+/// - `-x`: it is lowered by `filled`, but before a number that the query writes
+///   and the lowering reads.
+pub(super) open spec fn waits(of: Expr) -> bool {
+    match of.says {
+        Says::Call(_) => true,
+        Says::Compare(..) => true,
+        Says::Like(_) => true,
+        Says::Match(..) => true,
+        Says::In(..) | Says::InQuery(..) | Says::InTuples(..) => true,
+        Says::List(_) => true,
+        Says::Cast(..) => true,
+        Says::Chain(..) => true,
+        Says::Minus(x) => !(x.says matches Says::Number(s) && !refused(seq!['-'] + s@)),
+        _ => false,
+    }
+}
+
+/// Whether no part of an expression [`waits`].
+pub(super) open spec fn proved(of: Expr) -> bool {
+    everywhere(of, |e: Expr| !waits(e))
+}
+
+/// The same of each of some expressions.
+pub(super) open spec fn all_proved(of: Seq<Expr>) -> bool {
+    forall|i: int| 0 <= i < of.len() ==> proved(#[trigger] of[i])
+}
+
+/// The functions that [`Lower::coded`] hands to a function that is not proved.
+pub(super) open spec fn unproved_code(name: Text) -> bool {
+    name == "case"@ || name == "match"@ || name == "match_phrase"@ || name == "kql"@ || name
+        == "qstr"@ || name == "log"@ || name == "round"@ || name == "field_extract"@ || name
+        == "date_format"@ || name == "date_parse"@
+}
+
+/// What the term of a constant says as a condition.
+pub(super) open spec fn constant_truth(of: formal::Json) -> Truth {
+    if of == formal::Json::Bool(true) {
+        Truth::True
+    } else if of == formal::Json::Bool(false) {
+        Truth::False
+    } else {
+        Truth::Unknown
+    }
+}
+
+/// Whether a term that is a constant says of a condition what this value does.
+pub(super) open spec fn const_agrees(of: formal::Json, v: Value) -> bool {
+    get(of, "const"@) matches Some(c) ==> constant_truth(c) == meaning::as_truth(v)
+}
+
+/// What [`Lower::condition`] takes of the value of an expression that is no
+/// condition itself, where it reads the term and does not wrap it: the term is no
+/// predicate as a value, and a constant says what the value does.
+#[verifier::opaque]
+pub(super) open spec fn bare(l: Lower<'_>, r: Val, of: Expr, stands: Stands) -> bool {
+    !super::expr_proof::is_condition(of) ==> {
+        &&& get(r.term.formal(), "bool"@) is None
+        &&& forall|q: Asked, w: World, at: Scope|
+            #![trigger stays_worth(w, r.term, at, meaning::value(q, of))]
+            fits(l, q, w, at) && covered(q, stands.choosing, of) && steady(q, stands, of)
+                ==> const_agrees(r.term.formal(), meaning::value(q, of))
+    }
+}
+
+// Where a part stands ---------------------------------------------------------------
+/// Whether a value reads the same where it stands. A condition inside a value
+/// is read as one that stands there, and `meaning` gives a value what its parts
+/// hold.
+pub(super) open spec fn steady(q: Asked, stands: Stands, of: Expr) -> bool {
+    everywhere(
+        of,
+        |e: Expr|
+            {
+                &&& stands.choosing ==> meaning::filtered(q, e) == meaning::holds(q, e)
+                &&& stands.several && e.says is Compare ==> meaning::computed_equals(q, e)
+                    == meaning::holds(q, e)
+                &&& stands.several && (e.says is In || e.says is Like) && meaning::cased_test(
+                    e,
+                ) is Some ==> meaning::computed_equals(q, e) == meaning::holds(q, e)
+            },
+    )
+}
+
+/// The same for the values under a condition.
+pub(super) open spec fn steady_under(q: Asked, stands: Stands, of: Expr) -> bool
+    decreases of,
+{
+    match of.says {
+        Says::All(parts) => forall|i: int|
+            0 <= i < parts@.len() ==> steady_under(q, stands, #[trigger] parts@[i]),
+        Says::Any(parts) => forall|i: int|
+            0 <= i < parts@.len() ==> steady_under(q, stands, #[trigger] parts@[i]),
+        Says::Not(x) => steady_under(q, stands, *x),
+        Says::Compare(_, left, right) => steady(q, stands, *left) && steady(q, stands, *right),
+        Says::In(x, _, values) => steady(q, stands, *x) && forall|i: int|
+            0 <= i < values@.len() ==> steady(q, stands, #[trigger] values@[i]),
+        Says::InQuery(x, _, _) => steady(q, stands, *x),
+        Says::InTuples(operands, _) => forall|i: int|
+            0 <= i < operands@.len() ==> steady(q, stands, #[trigger] operands@[i]),
+        Says::IsNull(x, _) => steady(q, stands, *x),
+        Says::Like(like) => steady(q, stands, *like.of) && forall|i: int|
+            0 <= i < like.patterns@.len() ==> steady(q, stands, #[trigger] like.patterns@[i]),
+        Says::Match(field, asked) => steady(q, stands, *field) && steady(q, stands, *asked),
+        _ => steady(q, stands, of),
+    }
+}
+
+/// What the predicate of a condition says, by where it stands: the truth of a
+/// `WHERE`, of one comparison of several, or of the condition itself. One right
+/// under a `NOT` gives what the `not` of it gives back, which `AND`, `OR` and
+/// `NOT` do not heed.
+pub(super) open spec fn said_of(q: Asked, of: Expr, stands: Stands) -> Truth {
+    if stands.under_not && !(of.says is All || of.says is Any || of.says is Not) {
+        not(meaning::negation_truth(q, of))
+    } else if stands.several && (of.says is Compare || of.says is In || of.says is Like)
+        && meaning::cased_test(of) is Some {
+        meaning::computed_equals(q, of)
+    } else if stands.choosing {
+        meaning::filtered(q, of)
+    } else {
+        meaning::holds(q, of)
+    }
+}
+
+// What a lowering gives -------------------------------------------------------------
+/// The constant a term is.
+pub(super) open spec fn const_of(of: Term) -> Option<formal::Json> {
+    get(of.formal(), "const"@)
+}
+
+/// The text the query writes that a value is.
+pub(super) open spec fn text_of(of: Val) -> Option<Text> {
+    match const_of(of.term) {
+        Some(formal::Json::Str(s)) => if of.ty is Text {
+            Some(s)
+        } else {
+            None
+        },
+        _ => None,
+    }
+}
+
+/// The whole number the query writes that a value is.
+pub(super) open spec fn int_of(of: Val) -> Option<int> {
+    match const_of(of.term) {
+        Some(formal::Json::Int(n)) => Some(n),
+        _ => None,
+    }
+}
+
+/// The name of the column that a term reads and is nothing but.
+pub(super) open spec fn column_in(of: Term) -> Option<Text> {
+    match get(of.formal(), "field"@) {
+        Some(formal::Json::Str(name)) => Some(name),
+        _ => None,
+    }
+}
+
+/// The whole number that an expression writes, `-` before it or not.
+pub(super) open spec fn whole_literal(of: Expr) -> Option<int> {
+    match of.says {
+        Says::Number(s) => match meaning::written_number(s@, false) {
+            Value::Int(n) => Some(n),
+            _ => None,
+        },
+        Says::Minus(x) => match x.says {
+            Says::Number(s) => match meaning::written_number(s@, true) {
+                Value::Int(n) => Some(n),
+                _ => None,
+            },
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// The type of the column of a name.
+pub(super) open spec fn named_type(cols: meaning::Columns, name: Text) -> Ty {
+    if cols.known.contains_key(name) {
+        cols.known[name].ty
+    } else if name == "@timestamp"@ && cols.clock {
+        Ty::Time
+    } else if cols.ecs {
+        meaning::ecs_type(name)
+    } else {
+        Ty::Unknown
+    }
+}
+
+/// A name that no column of a list has is not known.
+pub(super) proof fn lemma_absent(list: Seq<(String, expr::Column)>, name: Text)
+    requires
+        forall|j: int| 0 <= j < list.len() ==> (#[trigger] list[j]).0@ != name,
+    ensures
+        !known_of(list).contains_key(name),
+    decreases list.len(),
+{
+    if list.len() > 0 {
+        let rest = list.drop_first();
+        assert forall|j: int| 0 <= j < rest.len() implies (#[trigger] rest[j]).0@ != name by {
+            assert(rest[j] == list[j + 1]);
+        }
+        lemma_absent(rest, name);
+        assert(list[0].0@ != name);
+    }
+}
+
+/// The first column of a name is the one that is known.
+pub(super) proof fn lemma_first(list: Seq<(String, expr::Column)>, name: Text, i: int)
+    requires
+        0 <= i < list.len(),
+        list[i].0@ == name,
+        forall|j: int| 0 <= j < i ==> (#[trigger] list[j]).0@ != name,
+    ensures
+        known_of(list).contains_key(name),
+        known_of(list)[name] == column_of(list[i].1),
+    decreases list.len(),
+{
+    if i > 0 {
+        let rest = list.drop_first();
+        assert(rest[i - 1] == list[i]);
+        assert forall|j: int| 0 <= j < i - 1 implies (#[trigger] rest[j]).0@ != name by {
+            assert(rest[j] == list[j + 1]);
+        }
+        lemma_first(rest, name, i - 1);
+        assert(list[0].0@ != name);
+    }
+}
+
+/// Whether the lowering has no number for the digits a query writes. No text
+/// that is read as a whole number of 64 bits is refused.
+pub open spec fn refused(digits: Text) -> bool {
+    match read_number(digits) {
+        Some(Value::Int(_)) => false,
+        Some(Value::Real(bits)) => signed_digits(digits) || !is_finite(bits),
+        _ => true,
+    }
+}
+
+/// What a number the query writes is read as, and of which type.
+pub open spec fn number_says(written: Text, of: Constant, ty: Ty) -> bool {
+    &&& value_in(of) is Some
+    &&& read_number(written) == value_in(of)
+    &&& match of {
+        Constant::Int(n) => ty == if -0x8000_0000 <= n <= 0x7fff_ffff {
+            Ty::Int
+        } else {
+            Ty::Long
+        },
+        // Digits alone are a whole number or none.
+        Constant::Real(_) => ty == Ty::Double && !signed_digits(written),
+        _ => false,
+    }
+}
+
+/// Whether a text is digits, a `-` among them or not.
+pub open spec fn signed_digits(written: Text) -> bool {
+    forall|i: int|
+        0 <= i < written.len() ==> written[i] == '-' || '0' <= #[trigger] written[i] <= '9'
+}
+
+/// Where the digits at the start of a text are all of it, it is digits.
+pub(super) proof fn lemma_leading(s: Text)
+    requires
+        leading(s) == s.len(),
+    ensures
+        forall|i: int| 0 <= i < s.len() ==> '0' <= #[trigger] s[i] <= '9',
+    decreases s.len(),
+{
+    if s.len() > 0 {
+        lemma_leading(s.skip(1));
+        assert forall|i: int| 0 <= i < s.len() implies '0' <= #[trigger] s[i] <= '9' by {
+            if i > 0 {
+                assert(s.skip(1)[i - 1] == s[i]);
+            }
+        }
+    }
+}
+
+/// What a constant gives.
+pub(super) open spec fn gives_constant(r: Val, of: Constant, ty: Ty) -> bool {
+    &&& r.ty == ty && r.one
+    &&& plainly(r.term.formal())
+    &&& const_of(r.term) == Some(of.says().0)
+    &&& column_in(r.term) is None
+    &&& get(r.term.formal(), "bool"@) is None
+    &&& value_in(of) matches Some(v) ==> forall|w: World, at: Scope|
+        #![trigger stays_worth(w, r.term, at, v)]
+        stays_worth(w, r.term, at, v)
+    &&& value_in(of) matches Some(v) ==> constant_truth(of.says().0) == meaning::as_truth(v)
+}
+
+/// What the lowering knows of a value beside its term, as far as `meaning` asks
+/// what the query writes: a text, a whole number, and the column of an operand
+/// whose type only the mapping says.
+pub(super) open spec fn shaped(cols: meaning::Columns, r: Val, of: Expr) -> bool {
+    &&& r.ty == meaning::type_of(cols, of)
+    &&& r.one ==> meaning::single(cols, of)
+    &&& text_of(r) == meaning::text_literal(of)
+    &&& int_of(r) == whole_literal(of)
+    &&& r.ty is Unknown ==> column_in(r.term) == match of.says {
+        Says::Name(Some(n)) => Some(meaning::stored(cols, n@)),
+        _ => None,
+    }
+}
+
+/// The value of an expression, at every place of the state that reads it the
+/// same.
+pub(super) open spec fn worth_of(l: Lower<'_>, r: Val, of: Expr, stands: Stands) -> bool {
+    forall|q: Asked, w: World, at: Scope|
+        #![trigger stays_worth(w, r.term, at, meaning::value(q, of))]
+        fits(l, q, w, at) && covered(q, stands.choosing, of) && steady(q, stands, of) ==> {
+            &&& stays_worth(w, r.term, at, meaning::value(q, of))
+            &&& r.one ==> !(meaning::value(q, of) is List)
+        }
+}
+
+/// The contract of a function that gives the value of an expression.
+pub(super) open spec fn gives_expr(l: Lower<'_>, r: Val, of: Expr, stands: Stands) -> bool {
+    // Beside aggregates a column that is no key is asked of the engine, and
+    // `*` and a map of options are no values.
+    &&& l.aggs is None && !written_only(of) && typed(cols_of(l.env), of) ==> shaped(
+        cols_of(l.env),
+        r,
+        of,
+    )
+    &&& plainly(r.term.formal())
+    &&& !written_only(of) ==> worth_of(l, r, of, stands)
+}
+
+/// The contract of a function that gives the predicate of a condition.
+/// Elasticsearch refuses `*` and a map as a condition (`WHERE *`), and the
+/// lowering asks the engine of them.
+pub(super) open spec fn truth_of(l: Lower<'_>, r: Predicate, of: Expr, stands: Stands) -> bool {
+    forall|q: Asked, w: World, at: Scope|
+        #![trigger stays_truth(w, r, at, said_of(q, of, stands))]
+        fits(l, q, w, at) && covered(q, stands.choosing, of) && steady_under(q, stands, of)
+            && !written_only(of) ==> stays_truth(w, r, at, said_of(q, of, stands))
+}
+
+/// Whether an expression is the call of a function with these arguments.
+pub(super) open spec fn calls(of: Expr, name: Text, args: Seq<Expr>) -> bool {
+    of.says matches Says::Call(c) && c.name@ == name && c.args@ == args
+}
+
+/// The contract of a function that gives the value of a call, told by its name
+/// and arguments.
+pub(super) open spec fn gives_call(
+    l: Lower<'_>,
+    r: Val,
+    name: Text,
+    args: Seq<Expr>,
+    stands: Stands,
+) -> bool {
+    forall|of: Expr| #[trigger] calls(of, name, args) ==> gives_expr(l, r, of, stands)
+}
+
+/// The same of each of some expressions, a value for each.
+pub(super) open spec fn gives_each(
+    l: Lower<'_>,
+    r: Seq<Val>,
+    of: Seq<Expr>,
+    stands: Stands,
+) -> bool {
+    &&& r.len() == of.len()
+    &&& forall|i: int| 0 <= i < r.len() ==> gives_expr(l, #[trigger] r[i], of[i], stands)
+}
+
+/// Whether a value is what a chain gives after its first `n` steps, with all
+/// [`gives_expr`] says of a value.
+pub(super) open spec fn gives_chain(
+    l: Lower<'_>,
+    r: Val,
+    of: Expr,
+    n: int,
+    stands: Stands,
+) -> bool {
+    let cols = cols_of(l.env);
+    &&& l.aggs is None && typed(cols, of) ==> {
+        &&& r.ty == meaning::chain_type(cols, of, n as nat)
+        &&& n > 0 ==> column_in(r.term) is None && const_of(r.term) is None
+    }
+    &&& l.aggs is None && typed(cols, of) && n == 0 ==> (of.says matches Says::Chain(first, _)
+        ==> shaped(cols, r, *first))
+    &&& plainly(r.term.formal())
+    &&& forall|q: Asked, w: World, at: Scope|
+        #![trigger stays_worth(w, r.term, at, meaning::chain_value(q, of, n as nat))]
+        fits(l, q, w, at) && covered(q, stands.choosing, of) && steady(q, stands, of) ==> {
+            &&& stays_worth(w, r.term, at, meaning::chain_value(q, of, n as nat))
+            &&& r.one ==> !(meaning::chain_value(q, of, n as nat) is List)
+        }
+}
+
+/// Whether the step `n` of a chain is this operator with this operand.
+pub(super) open spec fn chain_step(of: Expr, n: int, operator: Sign, right: Expr) -> bool {
+    of.says matches Says::Chain(_, rest) && 0 <= n < rest@.len() && rest@[n].0 == operator
+        && rest@[n].1 == right
+}
+
+/// Whether an expression is `-x` of this `x`.
+pub(super) open spec fn negates(of: Expr, operand: Expr) -> bool {
+    of.says matches Says::Minus(x) && *x == operand
+}
+
+/// Whether an expression is `x::type` of this `x` and this type.
+pub(super) open spec fn casts(of: Expr, operand: Expr, to: Text) -> bool {
+    of.says matches Says::Cast(x, t) && *x == operand && t@ == to
+}
+
+/// What [`super::meaning`] asks of the engine as the text of a part.
+pub(super) open spec fn gives_opaque(l: Lower<'_>, r: Val, of: Expr) -> bool {
+    &&& r.ty is Unknown && !r.one
+    &&& plainly(r.term.formal())
+    &&& const_of(r.term) is None && column_in(r.term) is None
+    &&& get(r.term.formal(), "bool"@) is None
+    &&& forall|q: Asked, w: World, at: Scope|
+        #![trigger stays_worth(w, r.term, at, meaning::opaque(q, of))]
+        fits(l, q, w, at) && takes_row(of) ==> stays_worth(w, r.term, at, meaning::opaque(q, of))
+}
+
+/// Whether the box of an expression's text takes the event's row: where the
+/// expression may read a column.
+pub(super) open spec fn takes_row(of: Expr) -> bool {
+    of.has_name || of.says is Name || of.says is Deep
+}
+
+/// A parameter reads no column, so its box takes no row, where `meaning` asks
+/// with the row (`FROM logs | WHERE ?on`). So an expression with a parameter is
+/// left out.
+pub(super) open spec fn agrees_opaque(of: Expr) -> bool {
+    of.says is Parameter ==> takes_row(of)
+}
+
+/// What a term that reads a column gives: the column of the row, a list of one
+/// being that value.
+pub(super) open spec fn gives_column(r: Val, c: expr::Column) -> bool {
+    &&& r.ty == c.ty && r.one == c.one
+    &&& plainly(r.term.formal())
+    &&& const_of(r.term) is None
+    &&& get(r.term.formal(), "bool"@) is None
+    &&& column_in(r.term) == Some(c.stored@)
+    &&& forall|w: World, at: Scope|
+        #![trigger stays_worth(w, r.term, at, one(column(Value::Map(at.row), c.stored@)))]
+        stays_worth(w, r.term, at, one(column(Value::Map(at.row), c.stored@)))
+}
+
+/// Whether a call of a function says `MATCH` or `MATCH_PHRASE` of these two.
+pub(super) open spec fn truth_match(
+    l: Lower<'_>,
+    r: Predicate,
+    field: Expr,
+    asked: Expr,
+    phrase: bool,
+    stands: Stands,
+) -> bool {
+    forall|q: Asked, w: World, at: Scope|
+        #![trigger stays_truth(w, r, at, meaning::said(meaning::matched(q, field, meaning::value(q, asked), phrase)))]
+        fits(l, q, w, at) && covered(q, stands.choosing, field) && covered(
+            q,
+            stands.choosing,
+            asked,
+        ) && steady(q, stands, field) && steady(q, stands, asked) ==> stays_truth(
+            w,
+            r,
+            at,
+            meaning::said(meaning::matched(q, field, meaning::value(q, asked), phrase)),
+        )
+}
+
+/// Whether an expression is `left op right` of these.
+pub(super) open spec fn compare_of(of: Expr, operator: Compare, left: Expr, right: Expr) -> bool {
+    of.says matches Says::Compare(op, a, b) && op == operator && *a == left && *b == right
+}
+
+/// Whether a span is one of months or of years.
+pub(super) open spec fn calendar(of: Option<meaning::Span>) -> bool {
+    match of {
+        Some(meaning::Span::Months(_) | meaning::Span::Years(_)) => true,
+        _ => false,
+    }
+}
+
+/// What the span a query writes is, by the length the lowering reads of it. It
+/// reads none of a span that is not [`representable`].
+pub(super) open spec fn spans(of: Expr, r: Option<Length>) -> bool {
+    &&& agrees_span_text(of) ==> (r matches Some(Length::Months(_)) ==> calendar(
+        meaning::span_of(of),
+    ))
+    &&& of.says is Interval || of.says is Text && agrees_span_text(of) ==> (r matches Some(
+        Length::Fixed(n),
+    ) ==> meaning::span_of(of) == Some(meaning::Span::Clock(n as int)))
+    &&& of.says is Interval || of.says is Text && agrees_span_text(of) ==> (r matches Some(
+        Length::Days(n),
+    ) ==> meaning::span_of(of) == Some(meaning::Span::Days(n as int)))
+    &&& !(of.says is Interval || of.says is Text) ==> r is None
+    &&& r is None && of.says is Interval && agrees_interval(of) && representable(
+        meaning::span_of(of),
+    ) ==> meaning::span_of(of) is None
+    &&& of.says is Text && agrees_span_text(of) && representable(meaning::span_of(of)) ==> (
+    calendar(meaning::span_of(of)) ==> r matches Some(Length::Months(_)))
+    &&& of.says is Text && agrees_span_text(of) && representable(meaning::span_of(of)) && r is None
+        ==> meaning::span_of(of) is None
+}
+
+/// A term of a list, as nothing where the list is empty. A list is no longer
+/// than a count says.
+pub(super) open spec fn gives_some(of: Term, r: Val) -> bool {
+    forall|w: World, at: Scope, items: Seq<Value>|
+        #![trigger stays_worth(w, of, at, Value::List(items))]
+        plainly(of.formal()) && stays_worth(w, of, at, Value::List(items)) && fits_64(
+            items.len() as int,
+        ) ==> stays_worth(
+            w,
+            r.term,
+            at,
+            if items.len() == 0 {
+                Value::Missing
+            } else {
+                Value::List(items)
+            },
+        )
+}
+
+/// A value read as the type of what stands beside it: a text the query writes
+/// is converted, and what is no text is left as it is. A text that writes no
+/// value of the type is left to the engine's refusal.
+pub(super) open spec fn gives_converted(of: Val, to: Ty, r: Val) -> bool {
+    &&& r.one == of.one || r.one
+    &&& plainly(of.term.formal()) ==> plainly(
+        r.term.formal(),
+    )
+    // Only a text that stands beside a date, an address or a boolean is read.
+    &&& text_of(of) is None || !(to is Time || to is Ip || to is Bool) ==> r.term.formal()
+        == of.term.formal() && r.ty == of.ty && r.one == of.one
+    &&& forall|w: World, at: Scope, v: Value|
+        #![trigger stays_worth(w, of.term, at, v), meaning::converted(to, v)]
+        stays_worth(w, of.term, at, v) && (match text_of(of) {
+            Some(text) => v == Value::Str(text) && (to is Time ==> meaning::dated(text) is Some
+                && read_as_meant(text)) && (to is Ip ==> meaning::addressed(text) is Some
+                && read_as_meant(text)),
+            None => !(v is Str),
+        }) ==> stays_worth(w, r.term, at, meaning::converted(to, v))
+}
+
+/// Whether the lowering reads a text as `meaning` does, as a date and as an
+/// address. It does not for these, each in `WHERE x == "…"`:
+///
+/// - a date in a form that is not read here, or before 1677, where 64 bits do
+///   not hold its milliseconds;
+/// - an IPv4 address written as IPv6, `"::ffff:1.2.3.4"`: the lowering writes
+///   the address that Elasticsearch holds, `1.2.3.4`;
+/// - `"FALSE"` in another letter case than `false`, which Elasticsearch reads
+///   as the boolean (`Booleans.parseBooleanLenient`).
+pub(super) open spec fn read_as_meant(text: Text) -> bool {
+    &&& instant_in(text) == meaning::dated(text)
+    &&& meaning::dated(text) matches Some(at) ==> i64::MIN <= meaning::millis(at)
+    &&& match address_of(text) {
+        Some(own) => meaning::addressed(text) is Some && meaning::addressed(own)
+            == meaning::addressed(text),
+        None => meaning::addressed(text) is None,
+    }
+    &&& meaning::addressed(text) matches Some(v) ==> plain_address(v)
+    &&& fold(Case::Ascii, text) == "false"@ ==> text == "false"@
+}
+
+/// The value of a call that is asked of the engine by the function's name.
+pub(super) open spec fn gives_box(
+    l: Lower<'_>,
+    r: Val,
+    name: Text,
+    args: Seq<Expr>,
+    stands: Stands,
+) -> bool {
+    &&& plainly(r.term.formal())
+    &&& forall|of: Expr, q: Asked, w: World, at: Scope|
+        #![trigger calls(of, name, args), stays_worth(w, r.term, at, meaning::value(q, of))]
+        calls(of, name, args) && fits(l, q, w, at) && covered(q, stands.choosing, of) && steady(
+            q,
+            stands,
+            of,
+        ) && (of.says matches Says::Call(c) && meaning::value(q, of) == meaning::call_box(
+            q,
+            c,
+            meaning::values_to(q, of, args.len()),
+        )) ==> stays_worth(w, r.term, at, meaning::value(q, of))
+}
+
+/// Values of terms, one for each, at every place of the scope.
+pub(super) open spec fn holds_values(
+    w: World,
+    at: Scope,
+    args: Seq<Val>,
+    values: Seq<Value>,
+) -> bool {
+    &&& values.len() == args.len()
+    &&& forall|i: int|
+        0 <= i < args.len() ==> {
+            &&& plainly((#[trigger] args[i]).term.formal())
+            &&& stays_worth(w, args[i].term, at, values[i])
+            &&& args[i].one ==> !(values[i] is List)
+        }
+}
+
+/// The open value that `rank` names for a value.
+pub(super) open spec fn mapping_of(of: Val) -> Text {
+    match column_in(of.term) {
+        Some(name) => "esql:mapping:"@ + name,
+        None => "esql:mapping"@,
+    }
+}
+
+/// What a row of the profile gives of these arguments. `MV_MIN` and `MV_MAX` of
+/// what has no order of its own are not the row's.
+pub(super) open spec fn filled_row(
+    l: Lower<'_>,
+    r: Val,
+    of: Text,
+    name: Text,
+    args: Seq<Val>,
+) -> bool {
+    &&& plainly(
+        r.term.formal(),
+    )
+    // The rows of `-x` and `%` are calls, so neither is a constant or a column.
+    &&& of == "operator"@ && (name == "neg"@ || name == "mod"@) ==> const_of(r.term) is None
+        && column_in(r.term) is None
+    &&& forall|q: Asked, w: World, at: Scope, values: Seq<Value>|
+        #![trigger stays_worth(w, r.term, at, meaning::of_row(q, of, name, values))]
+        fits(l, q, w, at) && meaning::row_written(of, name) && holds_values(w, at, args, values)
+            && ((name == "mv_min"@ || name == "mv_max"@) && args.len() == 1 ==> !(args[0].ty is Ip)
+            && !(args[0].ty is Version) && (args[0].ty is Unknown ==> !second(
+            q.env,
+            mapping_of(args[0]),
+        ))) ==> stays_worth(w, r.term, at, meaning::of_row(q, of, name, values))
+}
+
+// Where the two differ: the functions of texts, lists and dates ---------------------
+/// Whether a value is a text to a function of texts, a number or a truth value
+/// that is read as one, or none.
+pub(super) open spec fn textual(v: Value) -> bool {
+    match one(v) {
+        Value::Missing | Value::List(_) | Value::Bool(_) => true,
+        Value::Str(s) => fits_64(s.len() as int),
+        Value::Int(n) => fits_64(int_text(n).len() as int),
+        _ => false,
+    }
+}
+
+/// Whether the values of a call of these functions are read alike.
+pub(super) open spec fn agrees_functions(q: Asked, of: Expr) -> bool {
+    of.says matches Says::Call(c) ==> {
+        &&& has_code(c.name@) ==> !(
+        c.kind is Aggregate)
+        // Elasticsearch refuses `*` and a map of options there, which the
+        // lowering asks the engine of (`EVAL a = SUBSTRING(*, 1)`).
+        &&& has_code(c.name@) ==> forall|i: int|
+            0 <= i < c.args@.len() ==> !written_only(#[trigger] c.args@[i])
+        &&& agrees_text_functions(q, c)
+        &&& agrees_list_functions(q, c)
+        &&& agrees_date_functions(q, c)
+    }
+}
+
+/// The functions of one row that are lowered by code of their own. The reader
+/// takes the kind of a function from the catalogue by its name, so no query has
+/// one of them as an aggregate, of which `meaning` says nothing.
+pub(super) open spec fn has_code(name: Text) -> bool {
+    name == "substring"@ || name == "locate"@ || name == "replace"@ || name == "hash"@ || name
+        == "mv_union"@ || name == "mv_slice"@ || name == "mv_sort"@ || name == "greatest"@ || name
+        == "least"@ || name == "date_extract"@ || name == "day_name"@ || name == "month_name"@
+        || name == "to_dateperiod"@ || name == "to_timeduration"@ || name == "date_diff"@ || name
+        == "date_trunc"@ || name == "bucket"@ || name == "tbucket"@
+}
+
+/// The functions of texts are proved for texts, whole numbers and truth values,
+/// which `meaning` and the module both read as their text. Left out:
+///
+/// - A fraction. A document keeps its text (`1.50`), which the value does not
+///   say, so `meaning` asks the engine. The module reads the shortest text of the
+///   number: `SUBSTRING(c, -1)` where a `keyword` field holds `1.50`. This
+///   differs, and is open (#5242).
+/// - A time, an address or a span, which Elasticsearch refuses there
+///   (`LOCATE(TO_IP(a), "1")`), and an object, which is no value of a field.
+/// - A number or a truth value of a `LOCATE` argument whose type is another,
+///   which Elasticsearch refuses (`LOCATE(TO_INTEGER(a), "1")`).
+/// - `SUBSTRING(s, 1, n)` of an `n` that is no whole number is null here.
+/// - `REPLACE` of a pattern that is not read. The lowering's last step makes a
+///   box of it: `REPLACE(b, """\p{Greek}+""", "x")` asks `replace` of `b`, the
+///   pattern without its `(?i)`, `x`, `["dialect", "java"]` and `["case", …]`,
+///   where `meaning` asks `REPLACE` of `b`, the pattern and `x`.
+#[verifier::opaque]
+pub(super) open spec fn agrees_text_functions(q: Asked, c: Call) -> bool {
+    let arg = |i: int| meaning::value(q, c.args@[i]);
+    &&& c.name@ == "substring"@ && c.args@.len() >= 1 ==> textual(#[trigger] arg(0))
+    &&& c.name@ == "substring"@ && c.args@.len() == 3 ==> (match one(arg(2)) {
+        Value::Int(n) => fits_64(n),
+        v => v is Missing || v is List,
+    })
+    &&& c.name@ == "locate"@ && c.args@.len() == 2 ==> textual(arg(0)) && textual(arg(1))
+        && text_in_list(arg(0)) && text_in_list(arg(1)) && text_where_typed(
+        meaning::type_of(q.cols, c.args@[0]),
+        arg(0),
+    ) && text_where_typed(meaning::type_of(q.cols, c.args@[1]), arg(1))
+    &&& c.name@ == "hash"@ && c.args@.len() == 2 ==> textual(arg(1))
+    &&& c.name@ == "replace"@ && c.args@.len() == 3 ==> textual(arg(0)) && pattern_is_read(
+        q,
+        c,
+        arg(0),
+    )
+}
+
+/// A list of one value has a value in it: a column holds no `null` in its list,
+/// and no list in a list.
+pub(super) open spec fn text_in_list(v: Value) -> bool {
+    v matches Value::List(items) ==> (items.len() == 1 ==> !(items[0] is Missing) && !(
+    items[0] is List))
+}
+
+/// Only what may be a text has a number or a truth value that is read as one,
+/// or a list that `index_of` would look in for a place. Elasticsearch refuses
+/// `LOCATE` of any other type (`LOCATE(TO_IP(s), ".")`).
+pub(super) open spec fn text_where_typed(ty: Ty, v: Value) -> bool {
+    !(ty is Text || ty is Unknown) ==> !(v is List) && !(one(v) is Int) && !(one(v) is Bool)
+}
+
+/// Whether the pattern of a `REPLACE` is read, over this text.
+pub(super) open spec fn pattern_is_read(q: Asked, c: Call, of: Value) -> bool {
+    as_text(of) matches Some(s) ==> (meaning::written_text(c, 1) matches Some(written)
+        ==> regex_matches(
+        Dialect::Java,
+        if starts(written, "(?i)"@) {
+            written.skip(4)
+        } else {
+            written
+        },
+        Seq::empty(),
+        if starts(written, "(?i)"@) {
+            Case::Ascii
+        } else {
+            Case::Exact
+        },
+        Asks::Groups,
+        s,
+    ) is Some)
+}
+
+// Where the two differ: conditions ------------------------------------------------
+/// An `AND` or `OR` that is one test of a casing, the same test said again or
+/// `true` and `false` beside it. `NOT` of it is `!=` to the engine, which the
+/// lowering gives as the `not` of the test. The two differ for a text in the
+/// case that the casing does not put it in: `WHERE NOT (TO_LOWER(s) == "A" OR
+/// false)` keeps the rows without `s` too. They differ for an `IN` of one text
+/// said twice, which the lowering computes: `NOT (TO_LOWER(s) IN ("k", "k") OR
+/// false)`. The rest holds of every query: what is settled is what it is settled
+/// to.
+pub(super) open spec fn agrees_lone(q: Asked, of: Expr) -> bool {
+    forall|column: (Seq<Text>, Text), text: Text| #[trigger]
+        meaning::where_left_as(q, of, column, text) ==> {
+            &&& meaning::keeps_case(q, column.0[0], text)
+            &&& !meaning::decided(q, of, true)
+            &&& of.says matches Says::All(parts) ==> forall|i: int|
+                0 <= i < parts@.len() ==> !((#[trigger] parts@[i]).says matches Says::In(
+                    _,
+                    _,
+                    values,
+                ) && values@.len() > 1)
+            &&& of.says matches Says::Any(parts) ==> forall|i: int|
+                0 <= i < parts@.len() ==> {
+                    &&& !((#[trigger] parts@[i]).says matches Says::In(_, _, values)
+                        && values@.len() > 1)
+                    &&& meaning::decided(q, parts@[i], false) && !meaning::null_for_all(
+                        q,
+                        parts@[i],
+                    ) ==> meaning::filtered(q, parts@[i]) is False
+                }
+        }
+}
+
+/// What `lone` finds in what a `NOT` stands over: a function of the query's
+/// text, the columns, whether the condition chooses rows, and what stands there.
+pub(super) uninterp spec fn seen_lone(
+    text: Text,
+    cols: meaning::Columns,
+    choosing: bool,
+    of: Expr,
+) -> bool;
+
+/// The same of what a `NOT` stands over. A condition that `lone` finds is read
+/// by `beneath`, of which nothing is said.
+pub(super) open spec fn agrees_left(q: Asked, choosing: bool, of: Expr) -> bool {
+    of.says matches Says::Not(x) ==> !seen_lone(q.text, q.cols, choosing, *x) && agrees_lone(q, *x)
+}
+
+// Where the two differ: the functions of lists ---------------------------------------
+/// The arguments a function of lists takes, and the type the lowering gives it.
+///
+/// - `MV_UNION` takes two lists, which Elasticsearch refuses to do without, and
+///   neither is `*` or a map.
+/// - It has the type of the first list, and `meaning` that of the first which is
+///   not `null`: `EVAL a = MV_UNION(null, s)`.
+/// - `MV_SLICE` has the type of its list likewise:
+///   `EVAL a = MV_SLICE(null, 0, 1)`.
+/// - `MV_SORT` has the type of its list likewise, `EVAL a = MV_SORT(null, "ASC")`.
+///   Of a list of one value the lowering says that it is one value and gives a
+///   list: `EVAL a = MV_SORT(@timestamp)`.
+/// - `GREATEST` and `LEAST` take arguments of one type, which Elasticsearch
+///   refuses to do without: `EVAL a = GREATEST(1, x)`. The lowering types two
+///   texts or two booleans as whole numbers, so those are left out with the
+///   mixed ones: `EVAL a = GREATEST("a", "b")`.
+pub(super) open spec fn agrees_list_types(cols: meaning::Columns, of: Expr) -> bool {
+    of.says matches Says::Call(c) ==> {
+        &&& c.name@ == "mv_union"@ ==> {
+            &&& c.args@.len() == 2
+            &&& !written_only(c.args@[0]) && !written_only(c.args@[1])
+            &&& meaning::type_of(cols, c.args@[0]) is Null ==> meaning::type_of(
+                cols,
+                c.args@[1],
+            ) is Null
+        }
+        &&& c.name@ == "mv_slice"@ && c.args@.len() == 3 ==> {
+            &&& !written_only(c.args@[0])
+            &&& !(meaning::type_of(cols, c.args@[0]) is Null)
+        }
+        &&& c.name@ == "greatest"@ || c.name@ == "least"@ ==> {
+            &&& forall|i: int| 0 <= i < c.args@.len() ==> !written_only(#[trigger] c.args@[i])
+            &&& forall|i: int, j: int|
+                0 <= i < c.args@.len() && 0 <= j < c.args@.len() && !(meaning::type_of(
+                    cols,
+                    #[trigger] c.args@[i],
+                ) is Null) && !(meaning::type_of(cols, #[trigger] c.args@[j]) is Null)
+                    ==> meaning::type_of(cols, c.args@[i]) == meaning::type_of(cols, c.args@[j])
+            &&& forall|i: int|
+                0 <= i < c.args@.len() ==> of_one_type(
+                    meaning::type_of(cols, #[trigger] c.args@[i]),
+                )
+        }
+        &&& c.name@ == "mv_sort"@ && 1 <= c.args@.len() <= 2 ==> {
+            &&& !written_only(c.args@[0])
+            &&& !meaning::single(cols, c.args@[0])
+            &&& !(meaning::type_of(cols, c.args@[0]) is Null)
+        }
+    }
+}
+
+/// Whether the values of a call of a function of lists are read alike.
+pub(super) open spec fn agrees_list_functions(q: Asked, c: Call) -> bool {
+    &&& c.name@ == "mv_union"@ && c.args@.len() == 2 ==> agrees_union(
+        meaning::value(q, c.args@[0]),
+        meaning::value(q, c.args@[1]),
+    )
+    &&& c.name@ == "mv_slice"@ && c.args@.len() == 3 ==> agrees_slice(
+        meaning::value(q, c.args@[0]),
+        meaning::written_whole(c, 1),
+        meaning::written_whole(c, 2),
+    )
+    &&& c.name@ == "mv_sort"@ && 1 <= c.args@.len() <= 2 ==> agrees_sort(q, c)
+    &&& c.name@ == "greatest"@ || c.name@ == "least"@ ==> agrees_furthest(q, c)
+}
+
+/// A type that the lowering keeps where two of it stand together.
+pub(super) open spec fn of_one_type(t: Ty) -> bool {
+    !(t is Bool) && !(t is Text) && !(t is Ip) && !(t is Version) && !(t is Other) && !(t is Vector)
+        && !(t is Summary)
+}
+
+/// An argument of addresses or versions.
+pub(super) open spec fn fixed_order(q: Asked, c: Call, i: int) -> bool {
+    &&& 0 <= i < c.args@.len()
+    &&& meaning::type_of(q.cols, c.args@[i]) is Ip || meaning::type_of(
+        q.cols,
+        c.args@[i],
+    ) is Version
+}
+
+/// The first argument of unknown type, where the mapping takes the second answer.
+pub(super) open spec fn opened_order(q: Asked, c: Call, i: int) -> bool {
+    &&& 0 <= i < c.args@.len()
+    &&& meaning::type_of(q.cols, c.args@[i]) is Unknown
+    &&& forall|j: int| 0 <= j < i ==> !(meaning::type_of(q.cols, #[trigger] c.args@[j]) is Unknown)
+    &&& second(q.env, meaning::mapping_id(q, c.args@[i]))
+}
+
+/// Whether `meaning` asks the engine for a `GREATEST` or a `LEAST`.
+pub(super) open spec fn meaning_boxes(q: Asked, c: Call) -> bool {
+    (exists|i: int| #[trigger] fixed_order(q, c, i)) || (exists|i: int| #[trigger]
+        opened_order(q, c, i))
+}
+
+/// The lowering and `meaning` differ for a `GREATEST` or a `LEAST`:
+///
+/// - The lowering goes by the first argument whose order is not its own, and
+///   `meaning` asks the engine where any is an address or a version:
+///   `EVAL a = GREATEST(x, source.ip)`, where the mapping says nothing of `x`.
+/// - Where it asks the engine, it asks also where an argument is `null`, and a
+///   box may give a list: `EVAL a = GREATEST(source.ip, destination.ip)` over an
+///   event without one.
+/// - Of values that are tied and not one, the sort gives the last as the
+///   greatest and `meaning` the first: `EVAL a = GREATEST(x, y)` over
+///   `"x": 1, "y": 1.0`.
+/// - A `null` or a list within a list, which no column has.
+pub(super) open spec fn agrees_furthest(q: Asked, c: Call) -> bool {
+    let values = Seq::new(c.args@.len(), |i: int| meaning::value(q, c.args@[i]));
+    let items = meaning::all_values(values);
+    let present_all = forall|i: int| 0 <= i < values.len() ==> there(#[trigger] values[i]);
+    &&& forall|i: int, j: int|
+        0 <= i < j < c.args@.len() && meaning::type_of(q.cols, #[trigger] c.args@[i]) is Unknown
+            && #[trigger] fixed_order(q, c, j) ==> second(q.env, meaning::mapping_id(q, c.args@[i]))
+    &&& meaning_boxes(q, c) ==> present_all && !(meaning::call_box(q, c, values) is List)
+    &&& !meaning_boxes(q, c) && present_all ==> {
+        &&& forall|k: int|
+            0 <= k < items.len() ==> !((#[trigger] items[k]) is Missing) && !(items[k] is List)
+        &&& c.name@ == "greatest"@ ==> forall|a: int, b: int|
+            0 <= a < items.len() && 0 <= b < items.len() && key(#[trigger] items[a]) == key(
+                #[trigger] items[b],
+            ) ==> items[a] == items[b]
+    }
+}
+
+/// The lowering sorts a list, and gives a list of one for a value alone, which
+/// `meaning` gives as it stands: `EVAL a = MV_SORT(x)` over `"x": "one"`. Where
+/// it asks the engine, for addresses, versions and a mapping that says so, it
+/// asks with the list alone and also where there is none, and `meaning` asks
+/// with the order too and only of a list that is there:
+/// `EVAL a = MV_SORT(source.ip, "ASC")`, and `EVAL a = MV_SORT(source.ip)` over
+/// an event without one.
+pub(super) open spec fn agrees_sort(q: Asked, c: Call) -> bool {
+    let v = meaning::value(q, c.args@[0]);
+    let t = meaning::type_of(q.cols, c.args@[0]);
+    &&& v is Missing || (v is List && there(v))
+    &&& t is Ip || t is Version || (t is Unknown && second(
+        q.env,
+        meaning::mapping_id(q, c.args@[0]),
+    )) ==> c.args@.len() == 1 && there(v)
+}
+
+/// An `MV_SLICE` of one value is a list of one in the module, and the value
+/// itself in `meaning`: `EVAL a = MV_SLICE(x, 0, 0)` over `"x": ["one", "two"]`
+/// is `["one"]` and `"one"`. Further, a list of more values than can be counted
+/// is left out.
+pub(super) open spec fn agrees_slice(v: Value, start: Option<int>, end: Option<int>) -> bool {
+    (start matches Some(s) && end matches Some(e) && there(v)) ==> {
+        let n = listed(v).len() as int;
+        &&& fits_64(n)
+        &&& meaning::between_ends(end->0 + 1, n) - meaning::between_ends(start->0, n) != 1
+    }
+}
+
+/// A list with no value twice and no `null`.
+pub(super) open spec fn deduplicated(v: Value) -> bool {
+    v matches Value::List(items) && present(items) == items && different(items) == items
+}
+
+/// The lowering gives the different values of both, as a list, where one of
+/// them has values. `meaning` gives the other list as it stands where one is
+/// `null`: `EVAL a = MV_UNION(x, y)`, over an event with `"x": [1, 1]` or
+/// `"x": "one"` and no `y`, is `[1]` or `["one"]` in the module and `[1, 1]` or
+/// `"one"` in `meaning`. Elasticsearch drops the second `1`.
+///
+/// Further, the two differ for a list that has a `null` in it, which no column
+/// has, for two that are both nothing, the second an empty list, and for more
+/// values than a list can be counted to.
+pub(super) open spec fn agrees_union(a: Value, b: Value) -> bool {
+    &&& fits_64((listed(a).len() + listed(b).len()) as int)
+    &&& there(a) && there(b) ==> present(listed(a)) == listed(a) && present(listed(b)) == listed(b)
+    &&& !there(a) && !there(b) ==> b is Missing
+    &&& there(a) && !there(b) ==> deduplicated(a)
+    &&& !there(a) && there(b) ==> deduplicated(b)
+}
+
+// Where the two differ: the functions of dates ---------------------------------------
+/// Whether the date a function is given is read alike. A text that the query
+/// writes is one that writes a date: the lowering asks the engine of any other,
+/// where `meaning` has no value (`EVAL a = DAY_NAME("2024-03")`). And what the
+/// query does not write is no text: `meaning` reads a date in it, and the
+/// lowering converts a written text only, as in `DATE_EXTRACT("hour_of_day",
+/// event.created)` over an event that holds the time as a text.
+pub(super) open spec fn agrees_date_value(of: Expr, v: Value) -> bool {
+    match meaning::text_literal(of) {
+        Some(text) => meaning::dated(text) is Some && read_as_meant(text),
+        None => !(v is Str),
+    }
+}
+
+/// Whether what a function of dates is given is a time, or nothing to it.
+pub(super) open spec fn instant(v: Value) -> bool {
+    one(v) is Time || one(v) is Missing || one(v) is List
+}
+
+/// Whether an `integer` holds a number.
+pub(super) open spec fn of_32_bits(n: int) -> bool {
+    -0x8000_0000 <= n <= 0x7fff_ffff
+}
+
+/// Whether an `integer` holds how many minutes, hours, days, weeks, months and
+/// years pass from one time to another. It does between any two times that a
+/// module holds, which are of the years 1677 to 2262.
+pub(super) open spec fn counts_fit(a: int, b: int) -> bool {
+    let passed = |unit: DateUnit| of_32_bits(date_diff(a, b, unit, DateCount::Elapsed, "UTC"@));
+    &&& passed(DateUnit::Minute)
+    &&& passed(DateUnit::Hour)
+    &&& passed(DateUnit::Day)
+    &&& passed(DateUnit::Week)
+    &&& passed(DateUnit::Month)
+    &&& passed(DateUnit::Year)
+}
+
+/// Whether a date is read alike and is a time or nothing: what the query does
+/// not write is no other value, which Elasticsearch refuses.
+pub(super) open spec fn agrees_instant(q: Asked, of: Expr) -> bool {
+    &&& agrees_date_value(of, meaning::value(q, of))
+    &&& meaning::text_literal(of) is None ==> instant(meaning::value(q, of))
+}
+
+/// Whether a `DATE_DIFF` is counted alike: its dates are read alike, what the
+/// query does not write is a time (Elasticsearch refuses another, as
+/// `DATE_DIFF("ms", TO_LONG(a), b)`), and the count of a unit that the lowering
+/// does not cut to 32 bits is within them ([`counts_fit`]).
+pub(super) open spec fn agrees_difference(q: Asked, c: Call) -> bool {
+    let from = meaning::value(q, c.args@[1]);
+    let to = meaning::value(q, c.args@[2]);
+    &&& agrees_date_value(c.args@[1], from)
+    &&& agrees_date_value(c.args@[2], to)
+    &&& meaning::text_literal(c.args@[1]) is None ==> instant(from)
+    &&& meaning::text_literal(c.args@[2]) is None ==> instant(to)
+    &&& (one(meaning::converted(Ty::Time, from)), one(meaning::converted(Ty::Time, to))) matches (
+        Value::Time(a),
+        Value::Time(b),
+    ) ==> counts_fit(a, b)
+}
+
+/// Whether the values of a call of a function of dates are read alike.
+#[verifier::opaque]
+pub(super) open spec fn agrees_date_functions(q: Asked, c: Call) -> bool {
+    &&& c.name@ == "date_diff"@ && c.args@.len() == 3 ==> agrees_difference(q, c)
+    &&& c.name@ == "date_trunc"@ && c.args@.len() == 2 ==> agrees_instant(q, c.args@[1])
+    &&& c.name@ == "bucket"@ && c.args@.len() == 2 ==> agrees_instant(
+        q,
+        c.args@[0],
+    )
+    // `@timestamp` is a date in every index that has one.
+    &&& c.name@ == "tbucket"@ && c.args@.len() == 1 ==> instant(meaning::read(q, "@timestamp"@))
+    &&& c.name@ == "date_extract"@ && c.args@.len() == 2 ==> agrees_date_value(
+        c.args@[1],
+        meaning::value(q, c.args@[1]),
+    )
+    &&& (c.name@ == "day_name"@ || c.name@ == "month_name"@) && c.args@.len() == 1
+        ==> agrees_date_value(c.args@[0], meaning::value(q, c.args@[0]))
+}
+
+} // verus!
