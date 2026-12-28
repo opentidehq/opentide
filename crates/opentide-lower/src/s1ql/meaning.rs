@@ -796,9 +796,9 @@ pub open spec fn edge(q: Asked, f: Function, args: Seq<Part>) -> Option<Value> {
     }
 }
 
-/// Whether an element of a list is a number: a list of one number is that number.
+/// Whether an element of a list is a number.
 pub open spec fn is_number(v: Value) -> bool {
-    one(v) is Int || one(v) is Real
+    v is Int || v is Real
 }
 
 /// Whether every element of a list is a number, or, where that is allowed, null.

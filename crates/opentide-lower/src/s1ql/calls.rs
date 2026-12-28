@@ -812,7 +812,6 @@ impl Lower<'_, '_> {
         })
     }
 
-
     /// A test that a value passes too that is not there.
     #[verus_spec(r =>
         requires

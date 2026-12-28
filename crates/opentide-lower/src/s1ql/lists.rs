@@ -742,7 +742,7 @@ proof fn lemma_keeps(
     let g = |i: int| inner(i, listed(v)[i]);
     lemma_each(listed(v).len(), g);
     if let Ok(of) = each_fate(listed(v).len(), g) {
-        assert forall|i: int| 0 <= i < of.len() implies of[i] == Value::Bool(
+        assert forall|i: int| 0 <= i < of.len() implies #[trigger] of[i] == Value::Bool(
             hold(listed(v)[i]),
         ) by {
             assert(g(i) == Ok::<Value, Stop>(of[i]));
@@ -1290,7 +1290,7 @@ impl Lower<'_, '_> {
                             let there_ = at_.element(i as nat, "$element"@, e);
                             lemma_element_named(w, written, named, there_, e);
                             assert(worth(w, named_again, there_, e));
-                            assert(true_when(w, is_one, there_, one(e) is Int || one(e) is Real));
+                            assert(true_when(w, is_one, there_, e is Int || e is Real));
                             assert(true_when(w, is_other, there_, !meaning::is_number(e)));
                             assert(true_when(w, strays, there_, hold(e)));
                         }
