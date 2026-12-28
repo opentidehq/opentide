@@ -219,6 +219,20 @@ impl Lowering<'_> {
         &&& held::fits(on, w, at)
     }
 
+    /// The parts that the lowering has cut, because a module is too small for them.
+    pub closed spec fn cut_parts(self) -> Seq<Seq<char>> {
+        self.session.cut_parts()
+    }
+
+    /// Whether what a function of a value is asked of is what the lowering has at hand,
+    /// whatever columns the stages before have made: its answers, run, zone and text, and
+    /// a row that holds what the layout says.
+    pub open spec fn asked_as(self, on: meaning::On, w: World, at: Scope) -> bool {
+        &&& on.zone == self.whole().zone
+        &&& on.read == self.whole().read
+        &&& held::fits(on, w, at)
+    }
+
     /// Whether nothing but the tokenizers that the module declares has changed.
     #[verifier::opaque]
     pub closed spec fn same_but_cuts(self, of: Self) -> bool {
@@ -271,6 +285,55 @@ impl Lowering<'_> {
         &&& self.elements() == of.elements()
         &&& self.session.keeps(of.session)
         &&& self.spoken() == of.spoken()
+    }
+
+    /// [`Self::stays`], but for what the lowering leaves out of the module: a part of
+    /// an expression that its function does not read (`Session::leave_out`).
+    pub closed spec fn stays_but_aside(self, of: Self) -> bool {
+        &&& self.whole() == of.whole()
+        &&& self.elements() == of.elements()
+        &&& self.session.keeps_but_aside(of.session)
+        &&& self.spoken() == of.spoken()
+    }
+
+    /// What stays but for what is left out twice stays but for what is left out.
+    pub proof fn lemma_aside_trans(self, mid: Self, of: Self)
+        requires
+            self.stays_but_aside(mid),
+            mid.stays_but_aside(of),
+        ensures
+            self.stays_but_aside(of),
+    {
+    }
+
+    /// What stays but for what is left out only adds to the parts it has cut.
+    pub proof fn lemma_aside_cuts(self, of: Self)
+        requires
+            self.stays_but_aside(of),
+        ensures
+            self.cut_parts().len() >= of.cut_parts().len(),
+            forall|i: int|
+                0 <= i < of.cut_parts().len() ==> self.cut_parts()[i]
+                    == #[trigger] of.cut_parts()[i],
+    {
+    }
+
+    /// What stays but for what is left out keeps who may ask for a time and what
+    /// a place is asked of.
+    pub proof fn lemma_aside_fits(
+        self,
+        of: Self,
+        table: Table,
+        on: meaning::On,
+        w: World,
+        at: Scope,
+    )
+        requires
+            self.stays_but_aside(of),
+        ensures
+            self.fits(table, on, w, at) == of.fits(table, on, w, at),
+            self.timely(on, w) == of.timely(on, w),
+    {
     }
 
     /// What stays keeps who may ask for a time.

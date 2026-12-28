@@ -19,6 +19,14 @@ pub(super) use times::timed;
 use super::Lowering;
 #[cfg(verus_keep_ghost)]
 use super::meaning;
+#[cfg(verus_keep_ghost)]
+use super::meaning::calls::given;
+#[cfg(verus_keep_ghost)]
+use super::meaning::values::operators::holds;
+#[cfg(verus_keep_ghost)]
+use super::meaning::values::{
+    Made as Meant, Ty, argument, boxed as asked_box, known, made as meant, refused, truth,
+};
 use super::plain::{Called, Expr, Read, Says};
 use super::table::{Kind, Table, seconds, whole};
 use crate::form::{Argument, Boxed, Constant, Json, Op, Predicate, Term, Why};
@@ -52,7 +60,11 @@ use crate::form::Value as _;
 #[cfg(verus_keep_ghost)]
 use crate::made::{each, plainly, put_in, says_term};
 #[cfg(verus_keep_ghost)]
-use crate::told::{gives, lemma_constant_worth, lemma_plain_gives, lemma_text_worth, worth};
+use crate::spl::times::lemma_dressed_worth;
+#[cfg(verus_keep_ghost)]
+use crate::told::{
+    gives, lemma_constant_worth, lemma_plain_gives, lemma_text_worth, true_when, worth,
+};
 
 verus! {
 
@@ -101,7 +113,211 @@ pub open spec fn number_of(text: Seq<char>) -> Option<Value> {
     }
 }
 
+/// Whether the meaning's type of a value is one that these allow.
+pub(in crate::spl) open spec fn has(types: Types, ty: Ty) -> bool {
+    match ty {
+        Ty::Field => types.field,
+        Ty::Num => types.num,
+        Ty::Str => types.text,
+        Ty::Bool => false,
+    }
+}
+
+/// Whether a value has no time in it.
+pub(in crate::spl) open spec fn no_time(v: Value) -> bool {
+    match v {
+        Value::Time(_) => false,
+        Value::List(items) => forall|i: int|
+            0 <= i < items.len() ==> !(#[trigger] items[i] is Time),
+        _ => true,
+    }
+}
+
+/// Whether a value is what the meaning's `a` gives at a row: its term is worth the value,
+/// it may have the type, and it holds a time only where it is of times.
+pub(in crate::spl) open spec fn told_val(v: Val, w: World, at: Scope, a: Meant) -> bool {
+    &&& worth(w, v.term, at, a.v)
+    &&& has(v.types, a.ty)
+    &&& v.kind is Time || no_time(a.v)
+}
+
+/// What the meaning asks of a call in `of`, as `name` with `args`.
+pub(in crate::spl) open spec fn is_call(of: Expr, name: Seq<char>, args: Seq<Expr>) -> bool {
+    of.says matches Says::Call(n, a) && n@ == name && a@ == args
+}
+
+/// Whether the second lowering has cut what the first has not: a part too large for a
+/// module, which the meaning says nothing of.
+pub(in crate::spl) open spec fn cut_free(me: Lowering, was: Lowering) -> bool {
+    me.cut_parts() == was.cut_parts()
+}
+
+/// Whether `a like b` holds: Splunk's own answer, a condition's box where it has none.
+pub(in crate::spl) open spec fn like_holds(
+    on: meaning::On,
+    a: Meant,
+    b: Meant,
+    ea: Expr,
+    eb: Expr,
+) -> bool {
+    let args = seq![a, b];
+    holds(
+        match given(on, "like"@, args, seq![ea, eb]) {
+            Some(made) => made,
+            None => asked_box(on, "like"@, args.map_values(|m: Meant| argument(m)), true),
+        },
+    )
+}
+
+/// What [`Lowering::value`] ensures of its value `r`, where it cut no part. The
+/// kind and the number of values are what the search alone says of the column. Where
+/// the meaning's type is not a condition's (`eval` sets none, "Fields cannot be
+/// assigned a boolean result": a condition is asked of [`Lowering::made`]), the term is
+/// worth what the meaning gives and its type is one that the meaning gives.
+pub(in crate::spl) open spec fn value_said(me: Lowering, table: Table, of: Expr, r: Val) -> bool {
+    let cols = table.layout(me.elements());
+    &&& r.kind == known(cols, of).kind
+    &&& r.list == known(cols, of).list
+    &&& forall|on: meaning::On, w: World, at: Scope|
+        me.fits(table, on, w, at) && !refused(cols, of) && !(meant(on, of).ty is Bool) ==> {
+            &&& #[trigger] worth(w, r.term, at, meant(on, of).v)
+            &&& has(r.types, meant(on, of).ty)
+        }
+}
+
+/// What [`Lowering::test`] ensures of its condition `r`, where it cut no part.
+pub(in crate::spl) open spec fn test_said(
+    me: Lowering,
+    table: Table,
+    of: Expr,
+    r: Predicate,
+) -> bool {
+    let cols = table.layout(me.elements());
+    forall|on: meaning::On, w: World, at: Scope|
+        me.fits(table, on, w, at) && !refused(cols, of) ==> #[trigger] true_when(
+            w,
+            r,
+            at,
+            truth(on, of),
+        )
+}
+
+/// What [`Lowering::made`] ensures of what it makes, where it cut no part: a value as
+/// [`value_said`] says, or a condition as [`test_said`] says. Which one it is, is
+/// whether the meaning's type is a condition's.
+pub(in crate::spl) open spec fn made_said(me: Lowering, table: Table, of: Expr, r: Made) -> bool {
+    let cols = table.layout(me.elements());
+    match r {
+        Made::Value(v) => {
+            &&& v.kind == known(cols, of).kind
+            &&& v.list == known(cols, of).list
+            &&& forall|on: meaning::On, w: World, at: Scope|
+                me.fits(table, on, w, at) && !refused(cols, of) ==> {
+                    &&& !(meant(on, of).ty is Bool)
+                    &&& #[trigger] worth(w, v.term, at, meant(on, of).v)
+                    &&& has(v.types, meant(on, of).ty)
+                }
+        },
+        Made::Test(t) => {
+            &&& known(cols, of).kind is Text
+            &&& !known(cols, of).list
+            &&& forall|on: meaning::On, w: World, at: Scope|
+                me.fits(table, on, w, at) && !refused(cols, of) ==> {
+                    &&& meant(on, of).ty is Bool
+                    &&& #[trigger] true_when(w, t, at, holds(meant(on, of)))
+                }
+        },
+    }
+}
+
+/// What stays but for what is left out, twice, and cut nothing in all, cut nothing in
+/// either step.
+pub(in crate::spl) proof fn lemma_cut_free_chain(a: Lowering, b: Lowering, c: Lowering)
+    requires
+        b.stays_but_aside(a),
+        c.stays_but_aside(b),
+        cut_free(c, a),
+    ensures
+        cut_free(b, a),
+        cut_free(c, b),
+{
+    a.lemma_aside_cuts(a);
+    b.lemma_aside_cuts(a);
+    c.lemma_aside_cuts(b);
+    assert(b.cut_parts() =~= a.cut_parts());
+    assert(c.cut_parts() =~= b.cut_parts());
+}
+
 } // verus!
+
+/// The types that a value may have when the search runs: those of
+/// [`Ty`](super::meaning::values::Ty) but a condition's, which is [`Made::Test`].
+#[verus_verify]
+#[cfg_attr(verus_keep_ghost, verifier::external_derive)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct Types {
+    /// What a field holds: a number where its text reads as one.
+    pub field: bool,
+    /// A number that is written or computed.
+    pub num: bool,
+    /// A text that is written or made.
+    pub text: bool,
+}
+
+verus! {
+
+/// What nothing else is known of a value of this kind: a text that is made is a
+/// text, a number a number, and a field's text, which a function may pick, any.
+pub(in crate::spl) open spec fn types_of(kind: Kind) -> Types {
+    match kind {
+        Kind::Str => Types { field: false, num: false, text: true },
+        Kind::Num | Kind::Time => Types { field: false, num: true, text: false },
+        Kind::Text => Types { field: true, num: true, text: true },
+    }
+}
+
+} // verus!
+
+#[verus_verify]
+impl Types {
+    /// A field's.
+    #[verus_spec(r => ensures r == (Types { field: true, num: false, text: false }))]
+    pub(super) const fn field_only() -> Self {
+        Self {
+            field: true,
+            num: false,
+            text: false,
+        }
+    }
+
+    /// Whether it is a field's alone.
+    #[verus_spec(r => ensures r == (self.field && !self.num && !self.text))]
+    pub(super) const fn only_field(self) -> bool {
+        self.field && !self.num && !self.text
+    }
+
+    /// What nothing else is known of a value of this kind.
+    #[verus_spec(r => ensures r == types_of(kind))]
+    pub(super) const fn of(kind: Kind) -> Self {
+        match kind {
+            Kind::Str => Self {
+                field: false,
+                num: false,
+                text: true,
+            },
+            Kind::Num | Kind::Time => Self {
+                field: false,
+                num: true,
+                text: false,
+            },
+            Kind::Text => Self {
+                field: true,
+                num: true,
+                text: true,
+            },
+        }
+    }
+}
 
 /// A value.
 #[verus_verify]
@@ -110,13 +326,15 @@ pub(super) struct Val {
     pub kind: Kind,
     /// Whether it may have several values.
     pub list: bool,
-    /// Whether it is a field's, whose type nobody wrote.
-    pub field: bool,
+    /// The types it may have when the search runs: `coalesce(a,"5")` is a field's or a
+    /// text, by the row.
+    pub types: Types,
     /// A number with no digits after its point.
     pub whole: bool,
 }
 
 /// What an expression makes: Splunk keeps values and conditions apart.
+#[verus_verify]
 pub(super) enum Made {
     Value(Val),
     Test(Predicate),
@@ -126,14 +344,14 @@ pub(super) enum Made {
 impl Val {
     #[verus_spec(r =>
         ensures
-            r.term == term && r.kind == kind && !r.list && !r.field && !r.whole,
+            r.term == term && r.kind == kind && !r.list && !r.whole && r.types == types_of(kind),
     )]
     pub(super) fn made(term: Term, kind: Kind) -> Self {
         Self {
             term,
             kind,
             list: false,
-            field: false,
+            types: Types::of(kind),
             whole: false,
         }
     }
@@ -169,12 +387,12 @@ impl Val {
 impl Val {
     // unproved(pending #5244)
     fn wants_number(&self) -> bool {
-        self.kind == Kind::Num && !self.field
+        self.kind == Kind::Num && !self.types.field
     }
 
     // unproved(pending #5244)
     fn wants_text(&self) -> bool {
-        self.kind == Kind::Str && !self.field
+        self.kind == Kind::Str && !self.types.field
     }
 
     /// The text it is, where it is one the search writes.
@@ -263,7 +481,7 @@ impl Lowering<'_> {
     /// A field.
     #[verus_spec(r =>
         ensures
-            r.field && !r.whole,
+            r.types == (Types { field: true, num: false, text: false }) && !r.whole,
             r.kind == meaning::known_of(table.layout(self.elements()), name@).kind,
             r.list == meaning::known_of(table.layout(self.elements()), name@).list,
             forall|on: meaning::On, w: World, at: Scope| #[trigger]
@@ -286,7 +504,7 @@ impl Lowering<'_> {
                     }
                 }
                 return Val {
-                    field: true,
+                    types: Types::field_only(),
                     ..Val::made(term, Kind::Text)
                 };
             }
@@ -306,7 +524,7 @@ impl Lowering<'_> {
             term,
             kind: column.kind,
             list: column.list,
-            field: true,
+            types: Types::field_only(),
             whole: false,
         }
     }
@@ -366,9 +584,18 @@ impl Lowering<'_> {
         }
         args
     }
+}
 
+#[verus_verify]
+impl Lowering<'_> {
     /// An expression as a condition, with the shape it is written in.
-    // unproved(pending #5244)
+    // TEMP(spl): proved by T3
+    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            final(self).stays_but_aside(*old(self)),
+            cut_free(*final(self), *old(self)) ==> test_said(*old(self), *table, *of, r),
+    )]
     pub(super) fn test(&mut self, of: &Expr, table: &Table) -> Predicate {
         let made = match &of.says {
             Says::All(all) => Predicate::all(all.iter().map(|c| self.test(c, table)).collect()),
@@ -384,6 +611,8 @@ impl Lowering<'_> {
                 let b = Term::bool(Predicate::settle(self.test(b, table)));
                 let made = is(a, Op::Eq(None), b).negated();
                 if levels(made.draft()) > DEEP {
+                    self.session
+                        .cut(of.at.span, "an exclusive or too deep for a module");
                     let unknown = Boxed::new("xor", Why::Unsupported, vec![Argument::Row]);
                     Predicate::truth(Term::boxed(unknown).at(of.at.span, &of.at.via))
                 } else {
@@ -396,7 +625,13 @@ impl Lowering<'_> {
     }
 
     /// What is no connective, as a condition.
-    // unproved(pending #5244)
+    // TEMP(spl): proved by T3
+    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            final(self).stays_but_aside(*old(self)),
+            cut_free(*final(self), *old(self)) ==> test_said(*old(self), *table, *of, r),
+    )]
     fn expression_test(&mut self, of: &Expr, table: &Table) -> Predicate {
         match self.made(of, table) {
             Made::Test(test) => test,
@@ -407,21 +642,62 @@ impl Lowering<'_> {
     }
 
     /// An expression as a value.
-    // unproved(pending #5244)
+    #[verus_spec(r =>
+        ensures
+            final(self).stays_but_aside(*old(self)),
+            cut_free(*final(self), *old(self)) ==> value_said(*old(self), *table, *of, r),
+    )]
     pub(super) fn value(&mut self, of: &Expr, table: &Table) -> Val {
         let (span, via) = (of.outer.span, &of.outer.via);
         match self.made(of, table) {
-            Made::Value(value) => Val {
-                term: value.term.at(span, via),
-                ..value
-            },
+            Made::Value(value) => {
+                proof_decl! { let ghost bare = value.term; }
+                let r = Val {
+                    term: value.term.at(span, via),
+                    kind: value.kind,
+                    list: value.list,
+                    types: value.types,
+                    whole: value.whole,
+                };
+                proof! {
+                    let cols = table.layout(old(self).elements());
+                    if cut_free(*self, *old(self)) {
+                        assert forall|on: meaning::On, w: World, at: Scope|
+                            old(self).fits(*table, on, w, at) && !refused(cols, *of)
+                                && !(meant(on, *of).ty is Bool) implies worth(w, r.term, at, meant(on, *of).v)
+                                && has(r.types, meant(on, *of).ty) by {
+                            assert(worth(w, bare, at, meant(on, *of).v));
+                            lemma_dressed_worth(w, r.term, bare, at, meant(on, *of).v);
+                        }
+                    }
+                }
+                r
+            }
             // "Fields cannot be assigned a boolean result."
-            Made::Test(test) => Val::made(Term::bool(test).at(span, via), Kind::Text),
+            Made::Test(test) => {
+                proof_decl! { let ghost cols = table.layout(old(self).elements()); }
+                proof! {
+                    if cut_free(*self, *old(self)) {
+                        assert forall|on: meaning::On, w: World, at: Scope|
+                            old(self).fits(*table, on, w, at) && !refused(cols, *of)
+                                && !(meant(on, *of).ty is Bool) implies false by {
+                            assert(true_when(w, test, at, holds(meant(on, *of))));
+                        }
+                    }
+                }
+                Val::made(Term::bool(test).at(span, via), Kind::Text)
+            }
         }
     }
 
     /// An expression with a sign before it.
-    // unproved(pending #5244)
+    // TEMP(spl): proved by T3
+    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            final(self).stays_but_aside(*old(self)),
+            cut_free(*final(self), *old(self)) ==> made_said(*old(self), *table, *of, r),
+    )]
     fn unary(&mut self, of: &Expr, table: &Table) -> Made {
         match &of.says {
             Says::Minus(inner) => {
@@ -433,28 +709,34 @@ impl Lowering<'_> {
                     }
                     .into();
                 }
-                self.arithmetic("subtract", constant("0"), value).into()
+                self.negate(value).into()
             }
-            Says::Plus(inner) => {
-                let value = self.value(inner, table);
-                self.arithmetic("add", constant("0"), value).into()
-            }
+            // Splunk: `+lower(n)` is the text itself, `+l` the list.
+            Says::Plus(inner) => self.value(inner, table).into(),
             _ => Made::Test(self.test(of, table)),
         }
     }
 
     /// Operands with operators between them, and the comparisons. It and
     /// `unary` are apart from `made` to keep each frame of the descent small.
-    // unproved(pending #5244)
+    // TEMP(spl): proved by T3
+    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            final(self).stays_but_aside(*old(self)),
+            cut_free(*final(self), *old(self)) ==> made_said(*old(self), *table, *of, r),
+    )]
     fn binary(&mut self, of: &Expr, table: &Table) -> Made {
         match &of.says {
             Says::Chain(first, rest) => {
                 let mut value = self.value(first, table);
                 for (join, side) in rest {
                     let right = self.value(side, table);
-                    value = self.operate(*join, value, right);
+                    value = self.operate(of.at.span, *join, value, right);
                     let made = value.term.draft();
                     if parts(made) > 20_000 || levels(made) > DEEP {
+                        self.session
+                            .cut(of.at.span, "a chain too large for a module");
                         return self.unknown(of, table).into();
                     }
                 }
@@ -470,10 +752,10 @@ impl Lowering<'_> {
                 let args = vec![Argument::Of(tested.term), Argument::Row];
                 Made::Test(self.unsure(macro_box(called, args)))
             }
-            Says::Like(tested, pattern) => {
-                let tested = self.value(tested, table);
-                let pattern = self.value(pattern, table);
-                self.like(&tested, &pattern)
+            Says::Like(left, right) => {
+                let tested = self.value(left, table);
+                let pattern = self.value(right, table);
+                self.like(&tested, &pattern, left, right)
                     .map_or_else(|| self.unknown(of, table).into(), Made::Test)
             }
             Says::Compare(sign, written, left, right) => {
@@ -485,7 +767,13 @@ impl Lowering<'_> {
         }
     }
 
-    // unproved(pending #5244)
+    // TEMP(spl): proved by T3
+    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            final(self).stays_but_aside(*old(self)),
+            cut_free(*final(self), *old(self)) ==> made_said(*old(self), *table, *of, r),
+    )]
     pub(super) fn made(&mut self, of: &Expr, table: &Table) -> Made {
         match &of.says {
             Says::Name(name) => self.names(name, table).into(),
@@ -511,23 +799,53 @@ impl Lowering<'_> {
     }
 
     /// A name without quotes, in which a point puts two fields together.
-    // unproved(pending #5244)
+    // TEMP(spl): proved by T3
+    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            r.kind == if of@.contains('.') {
+                Kind::Str
+            } else {
+                meaning::known_of(table.layout(self.elements()), of@).kind
+            },
+            r.list == if of@.contains('.') {
+                false
+            } else {
+                meaning::known_of(table.layout(self.elements()), of@).list
+            },
+            forall|on: meaning::On, w: World, at: Scope| #[trigger]
+                self.fits(*table, on, w, at) ==> told_val(
+                    r,
+                    w,
+                    at,
+                    meaning::values::name_made(on, of@),
+                ),
+    )]
     fn names(&self, of: &str, table: &Table) -> Val {
-        let several = of.contains('.') && of.split('.').all(|p| !p.is_empty());
-        if !several {
+        // What follows a point is a number where the whole rest reads as one: Splunk
+        // puts `n` and `2.5` together for `n.2.5`, never `n`, `2` and `5`.
+        let Some((first, mut rest)) = of.split_once('.') else {
             return self.field(of, table);
-        }
-        let of = of
-            .split('.')
-            .map(|part| {
-                if part.bytes().all(|b| b.is_ascii_digit()) {
-                    Term::text(part)
-                } else {
-                    self.field(part, table).plain()
+        };
+        let mut terms = vec![self.field(first, table).plain()];
+        loop {
+            let number = constant(rest);
+            if number.kind == Kind::Num {
+                terms.push(number.plain());
+                break;
+            }
+            match rest.split_once('.') {
+                Some((part, after)) => {
+                    terms.push(self.field(part, table).plain());
+                    rest = after;
                 }
-            })
-            .collect();
-        Val::made(Term::call("concat", of), Kind::Str)
+                None => {
+                    terms.push(self.field(rest, table).plain());
+                    break;
+                }
+            }
+        }
+        Val::made(Term::call("concat", terms), Kind::Str)
     }
 }
 
@@ -542,7 +860,7 @@ const fn plain_kind(of: Kind) -> Kind {
 /// A number the search writes.
 #[verus_spec(r =>
     ensures
-        !r.field && !r.list,
+        !r.types.field && !r.list,
         match number_of(trimmed(of@)) {
             Some(v) => r.kind == Kind::Num && r.whole == (v is Int)
                 && forall|w: World, at: Scope| #[trigger] worth(w, r.term, at, v),

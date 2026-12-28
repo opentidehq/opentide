@@ -2,15 +2,37 @@
 //! and `mvzip`.
 
 use super::{Made, Val, is, matches};
+#[cfg(verus_keep_ghost)]
+use super::{cut_free, is_call, made_said};
 use crate::form::{Constant, Op, Term};
 use crate::spl::Lowering;
 use crate::spl::plain::Expr;
 use crate::spl::plain::Says;
 use crate::spl::table::{Kind, Table, element, full, whole};
+use vstd::prelude::*;
 
+#[verus_verify]
 impl Lowering<'_> {
-    // unproved(pending #5244)
-    pub(super) fn coded_lists(&mut self, name: &str, args: &[Expr], table: &Table) -> Option<Made> {
+    // TEMP(spl): proved by T4d
+    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        requires
+            is_call(*of, name@, args@),
+        ensures
+            final(self).stays_but_aside(*old(self)),
+            cut_free(*final(self), *old(self)) ==> (r matches Some(m) ==> made_said(*old(self), *table, *of, m)),
+    )]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        expect(unused_variables, reason = "the contract names the expression")
+    )]
+    pub(super) fn coded_lists(
+        &mut self,
+        of: &Expr,
+        name: &str,
+        args: &[Expr],
+        table: &Table,
+    ) -> Option<Made> {
         let list = |of: Term| Val::made(full(of), Kind::Text).listed(true);
         let made: Made = match (name, args) {
             ("split", [of, by]) => {
@@ -57,7 +79,7 @@ impl Lowering<'_> {
                     return None;
                 };
                 let of = self.value(field, table);
-                if !of.field {
+                if !of.types.only_field() {
                     return None;
                 }
                 let inner = self.element.replace((name.clone(), "it".to_owned()));

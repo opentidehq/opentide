@@ -1,18 +1,40 @@
 //! The functions of texts: `urldecode`, `trim`, `substr`, `replace` and `tostring`.
 
 use super::{Made, Val, is, matches, pattern};
+#[cfg(verus_keep_ghost)]
+use super::{cut_free, is_call, made_said};
 use crate::form::{Argument, Constant, Op, Term};
 use crate::spl::Lowering;
 use crate::spl::plain::Expr;
 use crate::spl::table::{Kind, Table, whole};
 use crate::words::Dialect;
+use vstd::prelude::*;
 
 /// A `%` that two hexadecimal digits do not follow.
 const BROKEN: &str = "%([^0-9A-Fa-f]|[0-9A-Fa-f][^0-9A-Fa-f]|[0-9A-Fa-f]?$)";
 
+#[verus_verify]
 impl Lowering<'_> {
-    // unproved(pending #5244)
-    pub(super) fn coded_texts(&mut self, name: &str, args: &[Expr], table: &Table) -> Option<Made> {
+    // TEMP(spl): proved by T4b
+    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        requires
+            is_call(*of, name@, args@),
+        ensures
+            final(self).stays_but_aside(*old(self)),
+            cut_free(*final(self), *old(self)) ==> (r matches Some(m) ==> made_said(*old(self), *table, *of, m)),
+    )]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        expect(unused_variables, reason = "the contract names the expression")
+    )]
+    pub(super) fn coded_texts(
+        &mut self,
+        of: &Expr,
+        name: &str,
+        args: &[Expr],
+        table: &Table,
+    ) -> Option<Made> {
         let made: Made = match (name, args) {
             ("urldecode", [of]) => {
                 // What is broken stays and the rest is decoded, which no

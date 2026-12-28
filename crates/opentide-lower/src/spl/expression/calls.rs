@@ -1,21 +1,35 @@
 //! A call of a function: the profile's row, or the code of a function that has one.
 
 use super::{DEEP, Made, Val, levels, plain_kind, reads};
+#[cfg(verus_keep_ghost)]
+use super::{cut_free, is_call, made_said, value_said};
 use crate::form::{Argument, Constant, Predicate, Term};
 use crate::profile::{Given, Lowers, Row};
 use crate::spl::Lowering;
+#[cfg(verus_keep_ghost)]
+use crate::spl::plain::Says;
 use crate::spl::plain::{Expr, Read};
 use crate::spl::table::{Kind, Table};
+use vstd::prelude::*;
 
+#[verus_verify]
 impl Lowering<'_> {
     /// A call of a function, `of` being the whole of it.
-    // unproved(pending #5244)
+    // TEMP(spl): proved by T4e
+    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        requires
+            is_call(*of, name@, args@),
+        ensures
+            final(self).stays_but_aside(*old(self)),
+            cut_free(*final(self), *old(self)) ==> made_said(*old(self), *table, *of, r),
+    )]
     pub(super) fn call(&mut self, name: &str, args: &[Expr], of: &Expr, table: &Table) -> Made {
         let profile = self.session.profile;
         let made = match profile.row("eval", name) {
             Some(row) => match &row.lowers {
-                Lowers::Code(_) => self.coded(name, args, table),
-                Lowers::Term(_) | Lowers::Test(_) => self.filled(name, row, args, table),
+                Lowers::Code(_) => self.coded(of, name, args, table),
+                Lowers::Term(_) | Lowers::Test(_) => self.filled(of, name, row, args, table),
                 Lowers::Box(_) | Lowers::Nothing(_) => None,
             },
             None => None,
@@ -23,6 +37,7 @@ impl Lowering<'_> {
         if let Some(made) = made {
             return match &made {
                 Made::Value(value) if levels(value.term.draft()) > DEEP => {
+                    self.session.cut(of.at.span, "a call too deep for a module");
                     self.unknown(of, table).into()
                 }
                 _ => made,
@@ -46,9 +61,22 @@ impl Lowering<'_> {
     }
 
     /// A row whose expression is in the profile.
-    // unproved(pending #5244)
+    // TEMP(spl): proved by T4e
+    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        requires
+            is_call(*of, name@, args@),
+        ensures
+            final(self).stays_but_aside(*old(self)),
+            cut_free(*final(self), *old(self)) ==> (r matches Some(m) ==> made_said(*old(self), *table, *of, m)),
+    )]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        expect(unused_variables, reason = "the contract names the expression")
+    )]
     pub(super) fn filled(
         &mut self,
+        of: &Expr,
         name: &str,
         row: &Row,
         args: &[Expr],
@@ -116,61 +144,69 @@ impl Lowering<'_> {
 
     /// The answer of a function does not depend on this argument. In a macro its
     /// place is that of the whole call, which has other parts: nothing is said.
-    // unproved(pending #5244)
+    // TEMP(spl): proved by T3
+    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            final(self).stays_but_aside(*old(self)),
+
+    )]
     pub(super) fn needless(&mut self, of: &Expr, because: &'static str) {
         if of.outer.via.is_empty() {
             self.session.leave_out(of.outer.span, because);
         }
     }
 
-    // unproved(pending #5244)
-    fn coded(&mut self, name: &str, args: &[Expr], table: &Table) -> Option<Made> {
+    // TEMP(spl): proved by T4e
+    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        requires
+            is_call(*of, name@, args@),
+        ensures
+            final(self).stays_but_aside(*old(self)),
+            cut_free(*final(self), *old(self)) ==> (r matches Some(m) ==> made_said(*old(self), *table, *of, m)),
+    )]
+    fn coded(&mut self, of: &Expr, name: &str, args: &[Expr], table: &Table) -> Option<Made> {
         match (name, args) {
             ("case", _) if args.len().is_multiple_of(2) && !args.is_empty() => {
-                Some(self.cases(args, table, false).into())
+                Some(self.cases(of, args, table, false).into())
             }
             ("validate", _) if args.len().is_multiple_of(2) && !args.is_empty() => {
-                Some(self.cases(args, table, true).into())
+                Some(self.cases(of, args, table, true).into())
             }
             ("nullif" | "cidrmatch" | "match" | "like" | "in" | "isnum" | "isstr" | "isint", _) => {
-                self.coded_conditions(name, args, table)
+                self.coded_conditions(of, name, args, table)
             }
             ("urldecode" | "trim" | "ltrim" | "rtrim" | "substr" | "replace" | "tostring", _) => {
-                self.coded_texts(name, args, table)
+                self.coded_texts(of, name, args, table)
             }
             ("split" | "mvindex" | "mvjoin" | "mvfilter" | "mvmap" | "mvfind" | "mvzip", _) => {
-                self.coded_lists(name, args, table)
+                self.coded_lists(of, name, args, table)
             }
             ("tonumber" | "round" | "log" | "min" | "max", _) => {
-                self.coded_numbers(name, args, table)
+                self.coded_numbers(of, name, args, table)
             }
-            ("strftime" | "relative_time", _) => self.coded_times(name, args, table),
+            ("strftime" | "relative_time", _) => self.coded_times(of, name, args, table),
             _ => None,
         }
     }
 
-    /// The one field that the condition of an `mvfilter` reads.
-    // unproved(pending #5244)
-    pub(super) fn only_field(&self, of: &Expr, table: &Table) -> Option<(String, Val)> {
-        let mut name: Option<String> = None;
-        for read in reads(of) {
-            let (Read::Name(here) | Read::Field(here)) = read else {
-                continue;
-            };
-            if name.as_ref().is_some_and(|n| *n != here) {
-                return None;
-            }
-            name = Some(here);
-        }
-        let name = name?;
-        let of = self.field(&name, table);
-        Some((name, of))
-    }
-
     /// `case`, and `validate`, which gives the value of the first condition that
     /// is not true.
-    // unproved(pending #5244)
-    pub(super) fn cases(&mut self, args: &[Expr], table: &Table, not: bool) -> Val {
+    // TEMP(spl): proved by T4e
+    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        requires
+            of.says matches Says::Call(_, a) && a@ == args@,
+        ensures
+            final(self).stays_but_aside(*old(self)),
+            cut_free(*final(self), *old(self)) ==> value_said(*old(self), *table, *of, r),
+    )]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        expect(unused_variables, reason = "the contract names the expression")
+    )]
+    pub(super) fn cases(&mut self, of: &Expr, args: &[Expr], table: &Table, not: bool) -> Val {
         let mut cases = Vec::new();
         let mut kinds = Vec::new();
         let mut list = false;
@@ -192,5 +228,25 @@ impl Lowering<'_> {
             .filter(|k| kinds.iter().all(|other| other == k))
             .unwrap_or(Kind::Text);
         Val::made(Term::choose(cases, None), kind).listed(list)
+    }
+}
+
+impl Lowering<'_> {
+    /// The one field that the condition of an `mvfilter` reads.
+    // unproved(pending #5244)
+    pub(super) fn only_field(&self, of: &Expr, table: &Table) -> Option<(String, Val)> {
+        let mut name: Option<String> = None;
+        for read in reads(of) {
+            let (Read::Name(here) | Read::Field(here)) = read else {
+                continue;
+            };
+            if name.as_ref().is_some_and(|n| *n != here) {
+                return None;
+            }
+            name = Some(here);
+        }
+        let name = name?;
+        let of = self.field(&name, table);
+        Some((name, of))
     }
 }

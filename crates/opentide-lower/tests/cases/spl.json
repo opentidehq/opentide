@@ -5685,6 +5685,33 @@
     "ids": ["a"]
   },
   {
+    "name": "name: a point and a number after a field is the number as one",
+    "query": "index=main | eval x=n.2.5 | where x=\"52.5\" OR x=\"102.5\"",
+    "covers": ["command::search", "command::where", "command::eval", "option::eval:assignment"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events, in the #5244 comparison of expressions",
+    "events": [
+      {"fields": {"index": "main", "n": "5"}},
+      {"fields": {"index": "main", "n": "10"}},
+      {"fields": {"index": "main", "n": "x1"}},
+      {"fields": {"index": "main"}}
+    ],
+    "ids": ["a", "b"]
+  },
+  {
+    "name": "operator: a plus sign before a text keeps the text",
+    "query": "index=main | eval x=+lower(s) | where x=\"abc\"",
+    "covers": ["command::search", "command::where", "command::eval", "option::eval:assignment"],
+    "says": "measured",
+    "source": "Splunk 10.6.1, asked over the same events, in the #5244 comparison of expressions",
+    "events": [
+      {"fields": {"index": "main", "s": "ABC"}},
+      {"fields": {"index": "main", "s": "5"}},
+      {"fields": {"index": "main"}}
+    ],
+    "ids": ["a"]
+  },
+  {
     "name": "the host fails on a regular expression that is not read",
     "query": "index=main | where match(b, \"\\p{Greek}+\") OR a=\"k\"",
     "covers": ["eval::match", "command::where"],

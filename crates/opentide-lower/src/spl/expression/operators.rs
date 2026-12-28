@@ -1,19 +1,52 @@
 //! The operators of an expression: `+`, `.`, arithmetic, comparisons, `IN` and `LIKE`.
 
-use super::{Val, is, parts};
+#[cfg(verus_keep_ghost)]
+use super::{Meant, cut_free, like_holds, told_val};
+use super::{Val, constant, is, parts};
 use crate::form::{Argument, Boxed, Choice, Op, Predicate, Term, Why};
 use crate::spl::Lowering;
-use crate::spl::plain::{Join, Sign};
+#[cfg(verus_keep_ghost)]
+use crate::spl::meaning;
+#[cfg(verus_keep_ghost)]
+use crate::spl::meaning::values::operators::{among, compared, joined_by, negated};
+#[cfg(verus_keep_ghost)]
+use crate::spl::meaning::values::typing::{column, join_column};
+use crate::spl::plain::{Expr, Join, Sign};
 use crate::spl::table::{Kind, seconds, whole};
 use crate::spl::time;
+#[cfg(verus_keep_ghost)]
+use crate::told::true_when;
 use crate::words::{As, Case, Elements, Truth, Wildcards};
+use opentide_core::ByteSpan;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::env::Scope;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::meaning::World;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::value::Value;
+use vstd::prelude::*;
 
 /// How large a term may be to be written twice.
 const TWICE: usize = 400;
 
+#[verus_verify]
 impl Lowering<'_> {
-    // unproved(pending #5244)
-    pub(super) fn operate(&mut self, join: Join, left: Val, right: Val) -> Val {
+    // TEMP(spl): proved by T4a
+    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            final(self).stays_but_aside(*old(self)),
+            r.kind == join_column(join, column(left.kind, left.list), column(right.kind, right.list)).kind,
+            r.list == join_column(join, column(left.kind, left.list), column(right.kind, right.list)).list,
+            cut_free(*final(self), *old(self)) ==> forall|w: World, at: Scope, a: Meant, b: Meant|
+                told_val(left, w, at, a) && told_val(right, w, at, b) ==> #[trigger] told_val(
+                    r,
+                    w,
+                    at,
+                    joined_by(join, a, b),
+                ),
+    )]
+    pub(super) fn operate(&mut self, at: ByteSpan, join: Join, left: Val, right: Val) -> Val {
         let concat =
             |left: &Val, right: &Val| Term::call("concat", vec![left.plain(), right.plain()]);
         match join {
@@ -28,6 +61,8 @@ impl Lowering<'_> {
                 } else if left.wants_text() || right.wants_text() {
                     Val::made(concat(&left, &right), Kind::Str)
                 } else if parts(left.term.draft()) + parts(right.term.draft()) > TWICE {
+                    // Each side is written twice below, and that is too large.
+                    self.session.cut(at, "a sum too large for a module");
                     Val::made(
                         Term::boxed(Boxed::new(
                             "+",
@@ -51,7 +86,13 @@ impl Lowering<'_> {
         }
     }
 
-    // unproved(pending #5244)
+    // TEMP(spl): proved by T4a
+    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            final(self).stays_but_aside(*old(self)),
+            r.kind is Num || r.kind is Time,
+    )]
     pub(super) fn arithmetic(&mut self, what: &str, left: Val, right: Val) -> Val {
         let add = matches!(what, "add" | "subtract");
         match (left.kind, right.kind) {
@@ -88,8 +129,34 @@ impl Lowering<'_> {
         }
     }
 
+    /// `-a`: the number that is `0` less than it.
+    // TEMP(spl): proved by T4a
+    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            final(self).stays_but_aside(*old(self)),
+            r.kind is Num && !r.list,
+            cut_free(*final(self), *old(self)) ==> forall|w: World, at: Scope, a: Meant|
+                told_val(value, w, at, a) ==> #[trigger] told_val(r, w, at, negated(a)),
+    )]
+    pub(super) fn negate(&mut self, value: Val) -> Val {
+        self.arithmetic("subtract", constant("0"), value)
+    }
+
     /// Two values compared.
-    // unproved(pending #5244)
+    // TEMP(spl): proved by T4a
+    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            final(self).stays_but_aside(*old(self)),
+            cut_free(*final(self), *old(self)) ==> forall|w: World, at: Scope, a: Meant, b: Meant|
+                told_val(*left, w, at, a) && told_val(right, w, at, b) ==> #[trigger] true_when(
+                    w,
+                    r,
+                    at,
+                    compared(sign, a, b) == Value::Bool(true),
+                ),
+    )]
     pub(super) fn compare(&mut self, sign: Sign, left: &Val, right: Val) -> Predicate {
         let not = sign == Sign::Ne;
         let equal = not || sign == Sign::Eq;
@@ -142,7 +209,21 @@ impl Lowering<'_> {
 
     /// `x IN (a, b)`, which is `x=a OR x=b`: one test where its values are of one
     /// type.
-    // unproved(pending #5244)
+    // TEMP(spl): proved by T4a
+    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            final(self).stays_but_aside(*old(self)),
+            cut_free(*final(self), *old(self)) ==> forall|
+                w: World,
+                at: Scope,
+                a: Meant,
+                bs: Seq<Meant>,
+            |
+                told_val(*tested, w, at, a) && bs.len() == values@.len() && (forall|i: int|
+                    0 <= i < bs.len() ==> told_val(values@[i], w, at, #[trigger] bs[i]))
+                    ==> #[trigger] true_when(w, r, at, among(a, bs) == Value::Bool(true)),
+    )]
     pub(super) fn one_of(&mut self, tested: &Val, values: Vec<Val>) -> Predicate {
         let texts = values.iter().all(Val::wants_text);
         let numbers = values.iter().all(|v| v.integer().is_some());
@@ -164,8 +245,35 @@ impl Lowering<'_> {
         Predicate::some_of(of)
     }
 
-    // unproved(pending #5244)
-    pub(super) fn like(&self, tested: &Val, pattern: &Val) -> Option<Predicate> {
+    // TEMP(spl): proved by T4a
+    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            r matches Some(p) ==> forall|
+                on: meaning::On,
+                w: World,
+                at: Scope,
+                a: Meant,
+                b: Meant,
+            |
+                self.asked_as(on, w, at) && told_val(*tested, w, at, a) && told_val(
+                    *pattern,
+                    w,
+                    at,
+                    b,
+                ) ==> #[trigger] true_when(w, p, at, like_holds(on, a, b, *tested_of, *pattern_of)),
+    )]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        expect(unused_variables, reason = "the contract names the expression")
+    )]
+    pub(super) fn like(
+        &self,
+        tested: &Val,
+        pattern: &Val,
+        tested_of: &Expr,
+        pattern_of: &Expr,
+    ) -> Option<Predicate> {
         // A backslash escapes nothing here, as it would in the module.
         let written = pattern.literal()?.replace('\\', "\\\\");
         Some(is(

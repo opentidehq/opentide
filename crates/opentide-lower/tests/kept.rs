@@ -1001,3 +1001,22 @@ fn a_deep_cql_query_is_lowered_as_drafted() {
         }
     }
 }
+
+/// A part that is too large for a module is a box, and the lowering says so: what is proved
+/// of it holds where it cut nothing (`Lowered::cut`).
+#[test]
+fn spl_says_which_part_was_too_large_for_a_module() {
+    let small = lower("spl", "index=main | eval x=a+b | where x=\"1\"");
+    assert!(small.cut.is_empty(), "{:?}", small.cut);
+
+    // Fields of no known type are added or put together, so each side is written twice.
+    let sum = "a+b+c+d+e+f+g+h+i+j+k+l";
+    let large = lower("spl", &format!("index=main | eval x={sum} | where x=\"1\""));
+    let said = format!("a sum too large for a module: {sum}");
+    assert!(!large.cut.is_empty(), "the chain is cut");
+    assert!(
+        large.cut.iter().all(|one| *one == said),
+        "each cut names what the query says there: {:?}",
+        large.cut
+    );
+}

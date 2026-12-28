@@ -1,15 +1,32 @@
 //! The functions of numbers: `tonumber`, `round`, `log`, `min` and `max`.
 
 use super::{Made, Val};
+#[cfg(verus_keep_ghost)]
+use super::{cut_free, is_call, made_said};
 use crate::form::Term;
 use crate::spl::Lowering;
 use crate::spl::plain::Expr;
 use crate::spl::table::{Kind, Table, element, number};
+use vstd::prelude::*;
 
+#[verus_verify]
 impl Lowering<'_> {
-    // unproved(pending #5244)
+    // TEMP(spl): proved by T4c
+    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        requires
+            is_call(*of, name@, args@),
+        ensures
+            final(self).stays_but_aside(*old(self)),
+            cut_free(*final(self), *old(self)) ==> (r matches Some(m) ==> made_said(*old(self), *table, *of, m)),
+    )]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        expect(unused_variables, reason = "the contract names the expression")
+    )]
     pub(super) fn coded_numbers(
         &mut self,
+        of: &Expr,
         name: &str,
         args: &[Expr],
         table: &Table,
