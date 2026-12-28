@@ -197,7 +197,7 @@ spec fn escaped(text: Text) -> Text
 }
 
 /// So many stars.
-spec fn stars(n: nat) -> Text {
+pub(super) open spec fn stars(n: nat) -> Text {
     Seq::new(n, |i: int| '*')
 }
 
@@ -293,7 +293,7 @@ proof fn lemma_letters(s: Text, x: Text, rest: Seq<Piece>)
 }
 
 /// A pattern with no star asks for the whole text.
-proof fn lemma_asks_whole(x: Text)
+pub(super) proof fn lemma_asks_whole(x: Text)
     requires
         forall|i: int| 0 <= i < x.len() ==> #[trigger] x[i] != '*',
     ensures
@@ -331,7 +331,7 @@ proof fn lemma_asks_any(n: nat)
 }
 
 /// A text between stars asks for a part.
-proof fn lemma_asks_part(before: nat, x: Text, behind: nat)
+pub(super) proof fn lemma_asks_part(before: nat, x: Text, behind: nat)
     requires
         before > 0,
         behind > 0,

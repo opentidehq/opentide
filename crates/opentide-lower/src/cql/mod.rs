@@ -17,6 +17,7 @@ mod buckets;
 mod call;
 #[cfg(verus_keep_ghost)]
 pub mod columns;
+mod compared;
 mod compute;
 mod correlate;
 mod expr;

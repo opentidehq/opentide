@@ -5,9 +5,10 @@
 use opentide_core::ByteSpan;
 use opentide_cql::reading::{self, Asks, Compared, Operand, Sign};
 
-use crate::form::{Choice, Constant, From, Op, Predicate, Term, Why};
+use crate::form::{Choice, From, Op, Predicate, Term, Why};
 use crate::words::{As, Case, Dialect, Span, Truth, Wildcards};
 
+pub(super) use super::compared::{number, text_test};
 use super::text::{self, Pattern};
 use super::{Columns, DEPTH, Event, Flow, KEPT, Lowerer};
 
@@ -27,12 +28,6 @@ impl Cond {
             extracts: Vec::new(),
         }
     }
-}
-
-/// A test of texts. A field of LogScale holds a text, also where the event was
-/// sent with a number, so a value of another type is read as its text.
-pub(super) fn text_test(of: Term, op: Op, values: Vec<Term>, missing: Truth) -> Predicate {
-    Predicate::test(of, op, values, missing).converted(As::Str)
 }
 
 /// A regular expression as the module writes it.
@@ -111,17 +106,6 @@ fn named_groups(source: &str) -> Option<(String, Vec<(String, u32)>)> {
 /// The pattern and flags of a regex literal.
 pub(super) fn literal_regexp(of: &reading::Regex) -> Option<Regexp> {
     regexp(&of.pattern, &of.flags)
-}
-
-/// A number as a constant, or the text where it is none.
-pub(super) fn number(of: &str) -> Term {
-    if let Ok(whole) = of.parse::<i64>() {
-        return Term::constant(Constant::Int(whole));
-    }
-    match of.parse::<f64>() {
-        Ok(real) if text::is_number(of) && real.is_finite() => Term::constant(Constant::Real(real)),
-        _ => Term::text(of),
-    }
 }
 
 impl Lowerer<'_> {
@@ -306,6 +290,7 @@ impl Lowerer<'_> {
     }
 
     /// `field op value`, the value being written.
+    // unproved(pending #5245)
     pub(super) fn compare(
         &mut self,
         name: &str,
@@ -316,8 +301,6 @@ impl Lowerer<'_> {
     ) -> Predicate {
         let negated = sign == Sign::Ne;
         let (read, numeric) = self.read(name, cols, name_at);
-        let missing = if negated { Truth::True } else { Truth::False };
-        let constant = |of: Term| self.at(of, value_at);
         let test = match sign {
             Sign::Eq | Sign::Ne => {
                 let pattern = text::pattern(value);
@@ -329,90 +312,17 @@ impl Lowerer<'_> {
                         there.written(sign.as_str())
                     };
                 }
-                self.equals(read, numeric, pattern, value_at, missing)
-            }
-            Sign::Like => {
-                if value.contains('*') {
-                    let glob = text::glob(&format!("*{value}*"));
-                    text_test(
-                        read,
-                        Op::Glob(Case::Exact.into(), Wildcards::Star),
-                        vec![constant(Term::text(&glob))],
-                        Truth::False,
-                    )
-                } else {
-                    text_test(
-                        read,
-                        Op::Contains(Case::Exact.into()),
-                        vec![constant(Term::text(value))],
-                        Truth::False,
-                    )
+                match pattern {
+                    Pattern::Exact(exact) => self.exact(read, numeric, &exact, negated, value_at),
+                    part => self.equals_part(read, &part, negated, value_at),
                 }
             }
+            Sign::Like => self.like(read, value, value_at),
             Sign::Lt | Sign::Le | Sign::Gt | Sign::Ge => {
-                let op = match sign {
-                    Sign::Lt => Op::Lt,
-                    Sign::Le => Op::Le,
-                    Sign::Gt => Op::Gt,
-                    _ => Op::Ge,
-                };
-                Predicate::test(read, op, vec![constant(number(value))], Truth::False)
-                    .converted(As::Number)
+                self.order_written(read, sign, value, value_at)
             }
         };
-        let test = if negated { test.negated() } else { test };
         test.written(sign.as_str())
-    }
-
-    /// A value against a pattern that asks more than that there is one.
-    fn equals(
-        &self,
-        read: Term,
-        numeric: bool,
-        pattern: Pattern,
-        at: ByteSpan,
-        missing: Truth,
-    ) -> Predicate {
-        let (op, value) = match pattern {
-            Pattern::Exact(exact) => return self.exact(read, numeric, &exact, at, missing),
-            Pattern::Prefix(part) => (Op::Prefix(Case::Exact.into()), part),
-            Pattern::Suffix(part) => (Op::Suffix(Case::Exact.into()), part),
-            Pattern::Contains(part) => (Op::Contains(Case::Exact.into()), part),
-            Pattern::Glob(glob) => (Op::Glob(Case::Exact.into(), Wildcards::Star), glob),
-            Pattern::Any => return Predicate::present(read),
-        };
-        let value = self.at(Term::text(&value), at);
-        text_test(read, op, vec![value], missing)
-    }
-
-    /// A value equal to a written one. Whether two writings of one number are
-    /// equal is not settled, so a number against a field of unknown type is a
-    /// comparison as text or as numbers.
-    fn exact(
-        &self,
-        read: Term,
-        numeric: bool,
-        exact: &str,
-        at: ByteSpan,
-        missing: Truth,
-    ) -> Predicate {
-        let as_number = text::is_number(exact);
-        let value = if as_number && numeric {
-            number(exact)
-        } else {
-            Term::text(exact)
-        };
-        let value = self.at(value, at);
-        let test = Predicate::test(read, Op::Eq(None), vec![value], missing);
-        match (as_number, numeric) {
-            (true, true) => test.converted(As::Number),
-            (true, false) => test.converted(Choice::open(
-                &self.unknown("number_equality"),
-                As::Str,
-                As::Number,
-            )),
-            (false, _) => test.converted(As::Str),
-        }
     }
 
     /// `field op ?name`.

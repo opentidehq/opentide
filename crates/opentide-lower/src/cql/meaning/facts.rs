@@ -31,9 +31,9 @@ proof fn fact_an_event_without_the_field(q: Asked)
 }
 
 /// No pattern equals a field that is not there.
-proof fn fact_nothing_equals_a_missing_value(q: Asked, p: Text)
+proof fn fact_nothing_equals_a_missing_value(q: Asked, p: Text, numeric: bool)
     ensures
-        !equals(q, Value::Missing, p),
+        !equals(q, Value::Missing, p, numeric),
 {
 }
 

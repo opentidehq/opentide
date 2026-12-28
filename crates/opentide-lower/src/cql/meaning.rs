@@ -467,10 +467,14 @@ pub open spec fn ordered(sign: Sign, a: Value, b: Value) -> Value {
 /// numbers as numbers, the grammar that it matches a text pattern, so a literal
 /// that reads as a number makes `=` and `!=` open" (profile, "conversion").
 /// Else the whole value matches, case and all.
-pub open spec fn equals(q: Asked, v: Value, p: Text) -> bool {
+///
+/// Where `numeric`, the module knows that the value is a number, and it is compared
+/// as one: how LogScale writes a number that it counted itself is on no page, and
+/// as numbers the two are the same however they are written.
+pub open spec fn equals(q: Asked, v: Value, p: Text, numeric: bool) -> bool {
     if p.len() > 0 && all_stars(p) {
         there(v)
-    } else if writes_number(p) && !other(q, "number_equality"@) {
+    } else if writes_number(p) && (numeric || !other(q, "number_equality"@)) {
         same_number(v, Value::Str(p))
     } else {
         text_matches(v, p, Case::Exact)
@@ -483,8 +487,8 @@ pub open spec fn equals(q: Asked, v: Value, p: Text) -> bool {
 pub open spec fn text_filter(q: Asked, name: Text, sign: Sign, p: Text) -> bool {
     let v = field(q, name);
     match sign {
-        Sign::Eq => equals(q, v, p),
-        Sign::Ne => !equals(q, v, p),
+        Sign::Eq => equals(q, v, p, is_number(q, name)),
+        Sign::Ne => !equals(q, v, p, is_number(q, name)),
         Sign::Like => text_matches(v, anywhere(p), Case::Exact),
         _ => ordered(sign, v, Value::Str(p)) == Value::Bool(true),
     }
