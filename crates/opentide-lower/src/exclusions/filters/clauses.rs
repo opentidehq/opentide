@@ -2,8 +2,7 @@
 //!
 //! What they mean is `meaning`. What is proved: a clause is made into a predicate
 //! exactly when it is one that deploy sends, and that predicate is true of the
-//! events that meet it, but where a whole number of it is past 64 bits
-//! (`short`): no module writes such a number.
+//! events that meet it.
 //!
 //! Verus: proved in #5252
 
@@ -17,7 +16,7 @@ use opentide_semantics::meaning::World;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::text::{Piece, fold, glob};
+use opentide_semantics::text::{Piece, fold, glob, int_text};
 use opentide_semantics::unicode::Mapping;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::unicode::{one_to_one, simple_fold, unicode_lower};
@@ -46,7 +45,9 @@ use crate::index::{Val, any_of, element, equal, some_is, test};
 #[cfg(verus_keep_ghost)]
 use crate::index::{each_is, lemma_either};
 #[cfg(verus_keep_ghost)]
-use crate::indexed::{Stands, all_stand, boolean_in, some_value, stands, text_of};
+use crate::indexed::{
+    Stands, Written, all_stand, beside, boolean_in, is_literal, itself, some_value, stands, text_of,
+};
 #[cfg(verus_keep_ghost)]
 use crate::kuery::meaning::{
     a_word, column_of, constant, kind, like_word, literal_of, never_in_a_word, odd_address,
@@ -58,9 +59,9 @@ use crate::lucene::meaning::of_wildcards;
 use crate::lucene::{self, is_wildcard, many_digits};
 #[cfg(verus_keep_ghost)]
 use crate::made::{Reads as _, case_says, op_says, plainly, says, says_term};
-#[cfg(verus_keep_ghost)]
-use crate::texts::number::lemma_past_is_written;
 use crate::texts::number::{Cutting, cut, is_past, past_whole};
+#[cfg(verus_keep_ghost)]
+use crate::texts::number::{lemma_past_bits_is_past, lemma_past_is_written};
 #[cfg(verus_keep_ghost)]
 use crate::told::{
     alike, each_worth, gives, lemma_all_tells, lemma_box_of, lemma_box_of_event,
@@ -87,7 +88,7 @@ impl Clauses {
             r is Some == meaning::sent_within(*of, depth as nat),
             r matches Some(p) ==> forall|w: World, at: Scope|
                 #![trigger asked_of(w, self.lucene, self.ecs, at.row)]
-                admits(w.module, w.env) && short(*of, depth as nat) ==> true_when(w, p, at, meaning::holds(asked_of(w, self.lucene, self.ecs, at.row), *of)),
+                admits(w.module, w.env) ==> true_when(w, p, at, meaning::holds(asked_of(w, self.lucene, self.ecs, at.row), *of)),
         decreases depth, 0nat,
     )]
     #[expect(
@@ -142,13 +143,10 @@ impl Clauses {
                 proof! {
                     assert forall|w: World, at: Scope|
                         #![trigger asked_of(w, self.lucene, self.ecs, at.row)]
-                        admits(w.module, w.env) && short(*of, depth as nat) implies true_when(w, r, at, meaning::holds(asked_of(w, self.lucene, self.ecs, at.row), *of)) by {
+                        admits(w.module, w.env) implies true_when(w, r, at, meaning::holds(asked_of(w, self.lucene, self.ecs, at.row), *of)) by {
                         let q = asked_of(w, self.lucene, self.ecs, at.row);
                         let hold = Seq::new(all@.len(), |i: int| meaning::holds(q, all@[i]));
                         assert forall|i: int| 0 <= i < given.len() implies true_when(w, #[trigger] given[i], at, hold[i]) by {
-                            assert(short(*of, depth as nat));
-                            assert(meaning::filter_of(*of) == Some(all@));
-                            assert(short(meaning::filter_of(*of)->0[i], (depth - 1) as nat));
                         }
                         meaning::lemma_filter(q, *of);
                         assert(meaning::holds(q, *of) == forall|i: int| 0 <= i < hold.len() ==> hold[i]) by {
@@ -213,13 +211,10 @@ impl Clauses {
                 proof! {
                     assert forall|w: World, at: Scope|
                         #![trigger asked_of(w, self.lucene, self.ecs, at.row)]
-                        admits(w.module, w.env) && short(*of, depth as nat) implies true_when(w, r, at, meaning::holds(asked_of(w, self.lucene, self.ecs, at.row), *of)) by {
+                        admits(w.module, w.env) implies true_when(w, r, at, meaning::holds(asked_of(w, self.lucene, self.ecs, at.row), *of)) by {
                         let q = asked_of(w, self.lucene, self.ecs, at.row);
                         let hold = Seq::new(any@.len(), |i: int| meaning::holds(q, any@[i]));
                         assert forall|i: int| 0 <= i < given.len() implies true_when(w, #[trigger] given[i], at, hold[i]) by {
-                            assert(short(*of, depth as nat));
-                            assert(meaning::should_of(*of) == Some(any@));
-                            assert(short(meaning::should_of(*of)->0[i], (depth - 1) as nat));
                         }
                         meaning::lemma_should(q, *of);
                         if any@.len() == 0 {
@@ -259,7 +254,7 @@ impl Clauses {
                     let p = r->0;
                     assert forall|w: World, at: Scope|
                         #![trigger asked_of(w, self.lucene, self.ecs, at.row)]
-                        admits(w.module, w.env) && short(*of, depth as nat) implies true_when(w, p, at, meaning::holds(asked_of(w, self.lucene, self.ecs, at.row), *of)) by {
+                        admits(w.module, w.env) implies true_when(w, p, at, meaning::holds(asked_of(w, self.lucene, self.ecs, at.row), *of)) by {
                         meaning::lemma_leaf(asked_of(w, self.lucene, self.ecs, at.row), *of);
                     }
                 }
@@ -276,7 +271,7 @@ impl Clauses {
                 &&& made@.len() == all@.len()
                 &&& forall|i: int, w: World, at: Scope|
                     #![trigger made@[i], asked_of(w, self.lucene, self.ecs, at.row)]
-                    0 <= i < made@.len() && admits(w.module, w.env) && short(all@[i], depth as nat) ==> true_when(w, made@[i], at, meaning::holds(asked_of(w, self.lucene, self.ecs, at.row), all@[i]))
+                    0 <= i < made@.len() && admits(w.module, w.env) ==> true_when(w, made@[i], at, meaning::holds(asked_of(w, self.lucene, self.ecs, at.row), all@[i]))
             },
         decreases depth, 1nat,
     )]
@@ -290,7 +285,7 @@ impl Clauses {
                 forall|k: int| 0 <= k < i ==> meaning::sent_within(#[trigger] all@[k], depth as nat),
                 forall|k: int, w: World, at: Scope|
                     #![trigger made@[k], asked_of(w, self.lucene, self.ecs, at.row)]
-                    0 <= k < i && admits(w.module, w.env) && short(all@[k], depth as nat) ==> true_when(w, made@[k], at, meaning::holds(asked_of(w, self.lucene, self.ecs, at.row), all@[k])),
+                    0 <= k < i && admits(w.module, w.env) ==> true_when(w, made@[k], at, meaning::holds(asked_of(w, self.lucene, self.ecs, at.row), all@[k])),
             decreases all.len() - i
         ))]
         while i < all.len() {
@@ -308,7 +303,7 @@ impl Clauses {
             r is Some == (leaf_named(name@, *body) matches Some(leaf) && meaning::value_sent(leaf)),
             r matches Some(p) ==> forall|w: World, at: Scope|
                 #![trigger asked_of(w, self.lucene, self.ecs, at.row)]
-                admits(w.module, w.env) && small(leaf_named(name@, *body)->0.value) ==> true_when(w, p, at, meaning::leaf_holds(asked_of(w, self.lucene, self.ecs, at.row), leaf_named(name@, *body)->0)),
+                admits(w.module, w.env) ==> true_when(w, p, at, meaning::leaf_holds(asked_of(w, self.lucene, self.ecs, at.row), leaf_named(name@, *body)->0)),
     )]
     fn leaf(&self, name: &str, body: &Filter) -> Option<Predicate> {
         let wild = kuery::same(name, "wildcard");
@@ -410,7 +405,7 @@ impl Clauses {
         ensures
             forall|w: World, at: Scope|
                 #![trigger asked_of(w, self.lucene, self.ecs, at.row)]
-                admits(w.module, w.env) && small(*value) ==> true_when(w, r, at, meaning::leaf_holds(asked_of(w, self.lucene, self.ecs, at.row), Leaf { wild: false, field: field@, value: *value, caseless })),
+                admits(w.module, w.env) ==> true_when(w, r, at, meaning::leaf_holds(asked_of(w, self.lucene, self.ecs, at.row), Leaf { wild: false, field: field@, value: *value, caseless })),
     )]
     fn term(&self, field: &str, value: &Filter, caseless: bool) -> Predicate {
         let (of, is) = self.field(field);
@@ -438,7 +433,7 @@ impl Clauses {
                 proof! {
                     assert forall|w: World, at: Scope|
                         #![trigger asked_of(w, self.lucene, self.ecs, at.row)]
-                        admits(w.module, w.env) && small(*value) implies true_when(w, r, at, meaning::leaf_holds(asked_of(w, self.lucene, self.ecs, at.row), leaf)) by {
+                        admits(w.module, w.env) implies true_when(w, r, at, meaning::leaf_holds(asked_of(w, self.lucene, self.ecs, at.row), leaf)) by {
                         let q = asked_of(w, self.lucene, self.ecs, at.row);
                         let v = value_of(at.row, field@);
                         assert(worth(w, of, at, v));
@@ -456,7 +451,7 @@ impl Clauses {
         proof! {
             assert forall|w: World, at: Scope|
                 #![trigger asked_of(w, self.lucene, self.ecs, at.row)]
-                admits(w.module, w.env) && small(*value) implies true_when(w, r, at, meaning::leaf_holds(asked_of(w, self.lucene, self.ecs, at.row), leaf)) by {
+                admits(w.module, w.env) implies true_when(w, r, at, meaning::leaf_holds(asked_of(w, self.lucene, self.ecs, at.row), leaf)) by {
                 let q = asked_of(w, self.lucene, self.ecs, at.row);
                 let v = value_of(at.row, field@);
                 let holds = meaning::leaf_holds(q, leaf);
@@ -915,6 +910,10 @@ fn past_exact(value: &Filter) -> bool {
         r == meaning::unsure_of(*value),
 )]
 fn unsure(value: &Filter, text: &str) -> bool {
+    // A module holds no number past 64 signed bits.
+    if let Filter::UInt(n) = value {
+        return *n > i64::MAX as u64;
+    }
     if !matches!(value, Filter::Str(_)) {
         return past_exact(value);
     }
@@ -979,7 +978,7 @@ fn any_case(of: &Term, text: &str) -> Predicate {
     ensures
         forall|w: World, at: Scope, v: Value, q: Asked|
             #![trigger worth(w, *of, at, v), meaning::any_term(q, v, *value, caseless)]
-            admits(w.module, w.env) && q.env == w.env && q.own == w.module.tokenizers && small(*value) && worth(w, *of, at, v) ==> true_when(w, r, at, meaning::any_term(q, v, *value, caseless)),
+            admits(w.module, w.env) && q.env == w.env && q.own == w.module.tokenizers && worth(w, *of, at, v) ==> true_when(w, r, at, meaning::any_term(q, v, *value, caseless)),
 )]
 fn any_term(of: &Term, value: &Filter, text: &str, caseless: bool) -> Predicate {
     if caseless {
@@ -1006,7 +1005,7 @@ fn any_term(of: &Term, value: &Filter, text: &str, caseless: bool) -> Predicate 
     proof! {
         assert forall|w: World, at: Scope, v: Value, q: Asked|
             #![trigger worth(w, *of, at, v), meaning::any_term(q, v, *value, caseless)]
-            admits(w.module, w.env) && q.env == w.env && q.own == w.module.tokenizers && small(*value) && worth(w, *of, at, v) implies true_when(w, r, at, meaning::any_term(q, v, *value, caseless)) by {
+            admits(w.module, w.env) && q.env == w.env && q.own == w.module.tokenizers && worth(w, *of, at, v) implies true_when(w, r, at, meaning::any_term(q, v, *value, caseless)) by {
             let ss = stands_for(is.means(), Ty::Unknown);
             assert(all_stand(given, ss));
             assert(worth(w, own.term, at, v));
@@ -1021,7 +1020,7 @@ fn any_term(of: &Term, value: &Filter, text: &str, caseless: bool) -> Predicate 
     requires
         is_scalar_spec(*value),
     ensures
-        r is None ==> !small(*value),
+        r is None ==> (*value matches Filter::UInt(n) && n > i64::MAX),
         r matches Some(both) ==> both.0.means() == meaning::read_as(*value, ty) && all_stand(both.1@, stands_for(both.0.means(), ty)),
 )]
 #[expect(clippy::cast_possible_wrap, reason = "it is not past the largest i64")]
@@ -1101,9 +1100,19 @@ fn only_the_index(all: &[Reading]) -> bool {
     ensures
         forall|w: World, at: Scope, v: Value, q: Asked|
             #![trigger worth(w, *of, at, v), meaning::typed_term(q, v, ty, *value, caseless)]
-            admits(w.module, w.env) && q.env == w.env && q.own == w.module.tokenizers && small(*value) && worth(w, *of, at, v) ==> true_when(w, r, at, meaning::typed_term(q, v, ty, *value, caseless)),
+            admits(w.module, w.env) && q.env == w.env && q.own == w.module.tokenizers && worth(w, *of, at, v) ==> true_when(w, r, at, meaning::typed_term(q, v, ty, *value, caseless)),
 )]
 fn typed_term(of: &Term, ty: Ty, value: &Filter, text: &str, caseless: bool) -> Predicate {
+    proof! {
+        match value {
+            Filter::UInt(n) => {
+                if *n > i64::MAX {
+                    lemma_past_bits_is_past(*n as nat);
+                }
+            }
+            _ => {}
+        }
+    }
     let read = matches!(
         ty,
         Ty::Int | Ty::Long | Ty::Double | Ty::Bool | Ty::Time | Ty::Ip | Ty::Version
@@ -1136,7 +1145,7 @@ fn typed_term(of: &Term, ty: Ty, value: &Filter, text: &str, caseless: bool) -> 
         return asked("term", of, text);
     }
     let Some((is, readings)) = literal_for(value, ty) else {
-        return asked("term", of, text);
+        return past_bits(of, ty, text);
     };
     if only_the_index(&readings) {
         proof! { assert(all_stand(readings@, stands_for(is.means(), ty))); }
@@ -1148,10 +1157,64 @@ fn typed_term(of: &Term, ty: Ty, value: &Filter, text: &str, caseless: bool) -> 
     proof! {
         assert forall|w: World, at: Scope, v: Value, q: Asked|
             #![trigger worth(w, *of, at, v), meaning::typed_term(q, v, ty, *value, caseless)]
-            admits(w.module, w.env) && q.env == w.env && q.own == w.module.tokenizers && small(*value) && worth(w, *of, at, v) implies true_when(w, r, at, meaning::typed_term(q, v, ty, *value, caseless)) by {
+            admits(w.module, w.env) && q.env == w.env && q.own == w.module.tokenizers && worth(w, *of, at, v) implies true_when(w, r, at, meaning::typed_term(q, v, ty, *value, caseless)) by {
             let ss = stands_for(is.means(), ty);
             assert(all_stand(given, ss));
             assert(worth(w, own.term, at, v));
+        }
+    }
+    r
+}
+
+/// The same of a whole number past 64 signed bits beside a boolean, a date or an
+/// address, which read it as they read its text: as no time at all.
+#[verus_spec(r =>
+    requires
+        plainly(of.formal()),
+        ty is Bool || ty is Time || ty is Ip,
+    ensures
+        forall|w: World, at: Scope, v: Value, n: int|
+            #![trigger worth(w, *of, at, v), int_text(n)]
+            admits(w.module, w.env) && worth(w, *of, at, v) && n > i64::MAX && text@ == int_text(n) ==> true_when(w, r, at, meaning_past_bits(w, v, ty, n)),
+)]
+fn past_bits(of: &Term, ty: Ty, text: &str) -> Predicate {
+    if matches!(ty, Ty::Time) {
+        let r = asked("term", of, text);
+        proof! {
+            assert forall|w: World, at: Scope, v: Value, n: int|
+                #![trigger worth(w, *of, at, v), int_text(n)]
+                admits(w.module, w.env) && worth(w, *of, at, v) && n > i64::MAX && text@ == int_text(n) implies true_when(w, r, at, meaning_past_bits(w, v, ty, n)) by {
+                assert(stands_for(Written::Int(n), ty)[0] is Unread);
+            }
+        }
+        return r;
+    }
+    let is = Literal::Text(text.to_owned());
+    let readings = is.beside(ty);
+    if only_the_index(&readings) {
+        let r = asked("term", of, text);
+        proof! {
+            assert forall|w: World, at: Scope, v: Value, n: int|
+                #![trigger worth(w, *of, at, v), int_text(n)]
+                admits(w.module, w.env) && worth(w, *of, at, v) && n > i64::MAX && text@ == int_text(n) implies true_when(w, r, at, meaning_past_bits(w, v, ty, n)) by {
+                assert(stands_for(Written::Int(n), ty) =~= beside(is.means(), ty));
+                assert(all_stand(readings@, beside(is.means(), ty)));
+            }
+        }
+        return r;
+    }
+    proof_decl! { let ghost given = readings@; }
+    let own = Val::new(of.again(), ty);
+    let r = equal(&own, &is, readings);
+    proof! {
+        assert forall|w: World, at: Scope, v: Value, n: int|
+            #![trigger worth(w, *of, at, v), int_text(n)]
+            admits(w.module, w.env) && worth(w, *of, at, v) && n > i64::MAX && text@ == int_text(n) implies true_when(w, r, at, meaning_past_bits(w, v, ty, n)) by {
+            let ss = beside(is.means(), ty);
+            assert(stands_for(Written::Int(n), ty) =~= ss);
+            assert(all_stand(given, ss));
+            assert(worth(w, own.term, at, v));
+            assert forall|i: int| 0 <= i < ss.len() implies !((#[trigger] ss[i]) is Unread) && !(ss[i] is Moment) by {}
         }
     }
     r
@@ -1576,27 +1639,6 @@ spec fn is_scalar_spec(value: Filter) -> bool {
     value is Str || value is Bool || value is Int || value is UInt || value is Float
 }
 
-/// Whether a value is no whole number past 64 bits, which no module can write.
-pub(super) open spec fn small(value: Filter) -> bool {
-    !(value matches Filter::UInt(n) && n > i64::MAX)
-}
-
-/// Whether no value of a clause, with no more `bool`s in one another than this, is
-/// a whole number past 64 bits.
-pub(super) open spec fn short(clause: Filter, depth: nat) -> bool
-    decreases depth,
-{
-    match meaning::filter_of(clause) {
-        Some(all) => depth > 0 ==> forall|i: int|
-            0 <= i < all.len() ==> short(#[trigger] all[i], (depth - 1) as nat),
-        None => match meaning::should_of(clause) {
-            Some(any) => depth > 0 ==> forall|i: int|
-                0 <= i < any.len() ==> short(#[trigger] any[i], (depth - 1) as nat),
-            None => meaning::leaf_of(clause) matches Some(leaf) ==> small(leaf.value),
-        },
-    }
-}
-
 /// A text in any case of A to Z, or the boolean that it writes.
 spec fn meaning_any_case(w: World, v: Value, text: Text) -> bool {
     meaning_same(w, v, text, true) || (boolean_in(text) matches Some(is) && one_meets(
@@ -1612,6 +1654,17 @@ spec fn meaning_any_case(w: World, v: Value, text: Text) -> bool {
 /// What the index says of an event, the name of a field and a text.
 spec fn says_of_event(w: World, name: Text, row: Record, field: Text, text: Text) -> bool {
     says_so(w.env, name, seq![kuery::meaning::event(row), Value::Str(field), Value::Str(text)])
+}
+
+/// What `meaning::typed_term` says of a whole number past 64 signed bits, beside a
+/// boolean, a date or an address.
+spec fn meaning_past_bits(w: World, v: Value, ty: Ty, n: int) -> bool {
+    let all = stands_for(Written::Int(n), ty);
+    if exists|i: int| 0 <= i < all.len() && ((#[trigger] all[i]) is Unread || all[i] is Moment) {
+        says_so(w.env, "term"@, seq![v, Value::Str(int_text(n))])
+    } else {
+        is_literal(w.env, w.module.tokenizers, v, ty, itself(Written::Int(n)), all)
+    }
 }
 
 /// `meaning::same_text` in a world.

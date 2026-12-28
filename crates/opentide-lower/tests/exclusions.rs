@@ -466,3 +466,22 @@ fn a_field_cut_into_words_has_no_token_past_255_characters() {
         assert_eq!(taken(ECS, &clause), not("false"), "{clause}");
     }
 }
+
+/// A module holds no whole number past 64 signed bits, so none is compared.
+#[test]
+fn a_whole_number_past_64_signed_bits_is_not_compared() {
+    let huge = r#""value":18446744073709551615"#;
+    let page = taken(OWN, &term("my.field", huge));
+    assert!(page.contains("<term(my.field, "), "{page}");
+    assert!(!page.contains("my.field = "), "{page}");
+    assert_eq!(taken(ECS, &term("process.pid", huge)), not("false"));
+    for field in [
+        "@timestamp",
+        "source.ip",
+        "event.risk_score",
+        "dll.code_signature.exists",
+    ] {
+        let page = taken(ECS, &term(field, huge));
+        assert!(page.contains("not computed"), "{page}");
+    }
+}
