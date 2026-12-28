@@ -183,7 +183,10 @@ fn a_macro_stage_is_the_box_of_its_macro() {
     for (search, stage) in [
         ("index=a | `m` by host", "`m` by host"),
         ("| `m` a=1", "`m` a=1"),
-        ("index=a | `m`(x) a=1 OR (b=2 NOT c)", "`m`(x) a=1 OR (b=2 NOT c)"),
+        (
+            "index=a | `m`(x) a=1 OR (b=2 NOT c)",
+            "`m`(x) a=1 OR (b=2 NOT c)",
+        ),
         (
             "| `m` earliest=-1d [ search b=1 | where c>1 ]",
             "`m` earliest=-1d [ search b=1 | where c>1 ]",
@@ -193,8 +196,7 @@ fn a_macro_stage_is_the_box_of_its_macro() {
         assert_eq!(lowered.gave_up, None, "{search}");
         assert_eq!(lowered.mended, [] as [&str; 0], "{search}");
         let module = lowered.module.write();
-        let found = format!(r#""box":"`m`","#);
-        assert!(module.contains(&found), "{search}: {module}");
+        assert!(module.contains(r#""box":"`m`","#), "{search}: {module}");
         let given = format!(r#""args":[{{"const":"{stage}"}}],"why":"unresolved""#);
         assert!(module.contains(&given), "{search}: {module}");
         // Nothing of the terms after the macro is asked of the events.

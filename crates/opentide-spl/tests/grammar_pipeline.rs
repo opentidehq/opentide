@@ -2,8 +2,6 @@
 //! macro that stands for a stage or for its start. Verdicts as Splunk 10.6.1 gives them, but for
 //! those said to be kept on purpose.
 
-#![expect(clippy::expect_used, reason = "a test: a query is small")]
-
 use opentide_spl::syntax::parse;
 
 /// The nodes of `query`, which parses clean: each kind and its text, without the blanks around it.
@@ -92,14 +90,25 @@ fn whatever_follows_the_macro_is_part_of_its_stage() {
         "`n`",
     ] {
         for query in [format!("x=1 | `m` {after}"), format!("| `m` {after}")] {
-            assert_eq!(texts(&query, "MACRO_STAGE"), [format!("`m` {after}")], "{query}");
+            assert_eq!(
+                texts(&query, "MACRO_STAGE"),
+                [format!("`m` {after}")],
+                "{query}"
+            );
         }
     }
 }
 
 #[test]
 fn a_macro_alone_is_a_call_and_one_that_starts_a_query_starts_its_search() {
-    for query in ["x=1 | `m`", "| `m`", "[ `m` ]", "`m`", "x=1 | `m` | head 5", "| `m` |"] {
+    for query in [
+        "x=1 | `m`",
+        "| `m`",
+        "[ `m` ]",
+        "`m`",
+        "x=1 | `m` | head 5",
+        "| `m` |",
+    ] {
         assert_eq!(texts(query, "MACRO_STAGE"), [] as [&str; 0], "{query}");
         assert!(kinds(query).contains(&"MACRO_CALL".to_owned()), "{query}");
     }
@@ -113,7 +122,11 @@ fn a_macro_alone_is_a_call_and_one_that_starts_a_query_starts_its_search() {
 #[test]
 fn a_field_called_search_at_the_head_is_a_term() {
     for query in ["search=5", "search!=5", "search IN (1, 2)", "search<5"] {
-        assert_eq!(stages(query), [("BARE_SEARCH".to_owned(), query.to_owned())], "{query}");
+        assert_eq!(
+            stages(query),
+            [("BARE_SEARCH".to_owned(), query.to_owned())],
+            "{query}"
+        );
     }
     for query in ["search", "search a", "SEARCH a", "search search=5"] {
         assert_eq!(kinds(query), ["SEARCH_COMMAND"], "{query}");
@@ -126,7 +139,10 @@ fn a_field_called_search_at_the_head_is_a_term() {
 fn pipes_part_the_stages_and_an_empty_one_ends_a_query_only() {
     assert_eq!(kinds("| head 5"), ["HEAD_COMMAND"]);
     assert_eq!(kinds("a | head 5 |"), ["BARE_SEARCH", "HEAD_COMMAND"]);
-    assert_eq!(kinds("x=1 [ search a ] |"), ["BARE_SEARCH", "SEARCH_COMMAND"]);
+    assert_eq!(
+        kinds("x=1 [ search a ] |"),
+        ["BARE_SEARCH", "SEARCH_COMMAND"]
+    );
     assert_refused(&[
         "|",
         "a | | head 5",
@@ -140,7 +156,10 @@ fn pipes_part_the_stages_and_an_empty_one_ends_a_query_only() {
         "a | = | head 5",
     ]);
     // What cannot go on a stage is skipped to the next pipe, and the stage after it is read.
-    for query in ["a | head 5 x | tail 1", "x=1 [ search a | head 5 x ] | tail 1"] {
+    for query in [
+        "a | head 5 x | tail 1",
+        "x=1 [ search a | head 5 x ] | tail 1",
+    ] {
         let (root, parsed) = parse(query);
         assert_eq!(parsed.errors.len(), 1, "{query}: {:?}", parsed.errors);
         assert!(
@@ -167,7 +186,11 @@ fn a_subsearch_starts_with_a_command_a_macro_or_terms() {
         ("search a", "SEARCH_COMMAND"),
     ] {
         let query = format!("x=1 [ {head} ]");
-        assert_eq!(stages(&query).get(1), Some(&(kind.to_owned(), head.to_owned())), "{query}");
+        assert_eq!(
+            stages(&query).get(1),
+            Some(&(kind.to_owned(), head.to_owned())),
+            "{query}"
+        );
     }
     // A command's name is the command, however it is compared.
     for query in ["x=1 [ head=1 ]", "x=1 [ eval IN (1) ]"] {
@@ -218,7 +241,11 @@ fn a_command_is_read_by_its_name_in_any_case_and_by_no_other() {
         for name in [name.to_owned(), name.to_ascii_uppercase()] {
             let written = format!("{name} {rest}");
             let query = format!("a | {written}");
-            assert_eq!(kinds(&query).get(1).map(String::as_str), Some(kind), "{query}");
+            assert_eq!(
+                kinds(&query).get(1).map(String::as_str),
+                Some(kind),
+                "{query}"
+            );
         }
     }
 }
@@ -245,7 +272,10 @@ fn a_macro_stage_is_a_command_nobody_knows() {
     ] {
         assert_eq!(codes(query), [] as [&str; 0], "{query}");
     }
-    for query in ["index=a | inputlookup t", "| `m` a=1 | head 5 | inputlookup t"] {
+    for query in [
+        "index=a | inputlookup t",
+        "| `m` a=1 | head 5 | inputlookup t",
+    ] {
         assert_eq!(codes(query), ["spl_command_arguments"], "{query}");
     }
 }
