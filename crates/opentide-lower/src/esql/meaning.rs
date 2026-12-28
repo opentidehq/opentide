@@ -41,6 +41,10 @@
 //!   tests itself and there reads `"TRUE"` as `true`
 //!   (`queryAsRuntimeSearchValue` of `Match.java`): for a text that is neither
 //!   `true` nor `false`.
+//! - An `unsigned_long` column, or a column the query made one, which this file
+//!   takes for a `long`: a difference below zero is not null here
+//!   (`NumericUtils.java`). And an `unsigned_long` past a `long`, which this file
+//!   has no value for.
 //! - An `integer` column whose type the query does not say ("`integer` has 32
 //!   bits"): past a type's range.
 //! - A null part of an `AND` or `OR` that a comparison or a function of a `WHERE`
@@ -1824,6 +1828,41 @@ pub open spec fn operator_sign(sign: Sign) -> Text {
     }
 }
 
+/// Whether the query writes an `unsigned_long`: a whole literal past a `long`, a
+/// conversion to one, or arithmetic with one. A column says no such thing.
+pub open spec fn written_unsigned(of: Expr) -> bool
+    decreases of,
+{
+    match of.says {
+        Says::Number(s) => number_literal_type(s@) is Long && digits_value(s@)
+            > 0x7fff_ffff_ffff_ffff,
+        Says::Cast(_, t) => t@ == "unsigned_long"@,
+        Says::Call(c) => c.name@ == "to_unsigned_long"@,
+        Says::Chain(first, rest) => written_unsigned(*first) || exists|i: int|
+            0 <= i < rest@.len() && written_unsigned((#[trigger] rest@[i]).1),
+        _ => false,
+    }
+}
+
+/// Whether the first `n` steps of a chain give an `unsigned_long`.
+pub open spec fn unsigned_after(first: Expr, rest: Seq<(Sign, Expr)>, n: nat) -> bool {
+    written_unsigned(first) || exists|i: int|
+        0 <= i < n && i < rest.len() && written_unsigned((#[trigger] rest[i]).1)
+}
+
+/// An `unsigned_long` has nothing below zero, so a difference there is null
+/// (`unsignedLongSubtractExact` of `NumericUtils.java`).
+pub open spec fn unsigned_floor(unsigned: bool, v: Value) -> Value {
+    match v {
+        Value::Int(n) => if unsigned && n < 0 {
+            Value::Missing
+        } else {
+            v
+        },
+        _ => v,
+    }
+}
+
 /// How two numbers divide: "Whole numbers divide to a whole number, cut toward
 /// zero", any others do not; where only the mapping says which they are, it is
 /// open, whole first.
@@ -3209,19 +3248,22 @@ pub open spec fn chain_value(q: Asked, of: Expr, n: nat) -> Value
         } else {
             let before = (n - 1) as nat;
             let (sign, next) = (rest@[n - 1].0, rest@[n - 1].1);
-            operate(
-                q,
-                sign,
-                chain_value(q, of, before),
-                chain_type(q.cols, of, before),
-                if before == 0 {
-                    operand_name(q.cols, *first)
-                } else {
-                    "?"@
-                },
-                value(q, next),
-                type_of(q.cols, next),
-                operand_name(q.cols, next),
+            unsigned_floor(
+                unsigned_after(*first, rest@, n),
+                operate(
+                    q,
+                    sign,
+                    chain_value(q, of, before),
+                    chain_type(q.cols, of, before),
+                    if before == 0 {
+                        operand_name(q.cols, *first)
+                    } else {
+                        "?"@
+                    },
+                    value(q, next),
+                    type_of(q.cols, next),
+                    operand_name(q.cols, next),
+                ),
             )
         },
         _ => Value::Missing,
@@ -3949,19 +3991,22 @@ pub proof fn lemma_chain_step(q: Asked, of: Expr, first: Expr, rest: Seq<(Sign, 
     ensures
         chain_value(q, of, 0) == value(q, first),
         chain_type(q.cols, of, 0) == type_of(q.cols, first),
-        chain_value(q, of, n + 1) == operate(
-            q,
-            rest[n as int].0,
-            chain_value(q, of, n),
-            chain_type(q.cols, of, n),
-            if n == 0 {
-                operand_name(q.cols, first)
-            } else {
-                "?"@
-            },
-            value(q, rest[n as int].1),
-            type_of(q.cols, rest[n as int].1),
-            operand_name(q.cols, rest[n as int].1),
+        chain_value(q, of, n + 1) == unsigned_floor(
+            unsigned_after(first, rest, n + 1),
+            operate(
+                q,
+                rest[n as int].0,
+                chain_value(q, of, n),
+                chain_type(q.cols, of, n),
+                if n == 0 {
+                    operand_name(q.cols, first)
+                } else {
+                    "?"@
+                },
+                value(q, rest[n as int].1),
+                type_of(q.cols, rest[n as int].1),
+                operand_name(q.cols, rest[n as int].1),
+            ),
         ),
         chain_type(q.cols, of, n + 1) == joined_type(
             chain_type(q.cols, of, n),
