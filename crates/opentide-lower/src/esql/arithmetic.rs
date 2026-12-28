@@ -114,6 +114,7 @@ impl Lower<'_> {
     pub(super) fn computed(
         &mut self,
         left: Val,
+        first: &Expr,
         operator: Sign,
         right: &Expr,
         stands: Stands,
@@ -140,7 +141,14 @@ impl Lower<'_> {
             let of = pure(sign, vec![left.term, right]);
             return Val::one(Term::boxed(of), if months { Ty::Time } else { Ty::Unknown });
         }
+        // Elasticsearch adds and subtracts an `unsigned_long` beside another alone,
+        // so one side that says it is one tells of both.
+        let unsigned =
+            matches!(operator, Sign::Minus) && (is_unsigned(first) || is_unsigned(right));
         let right = self.value(right, stands);
+        if unsigned {
+            return Val::one(unsigned_difference(left, right), Ty::Long);
+        }
         let ty = if matches!(right.ty, Ty::Span) && matches!(left.ty, Ty::Unknown) {
             Ty::Time
         } else {
@@ -938,6 +946,43 @@ fn whole_or_nearest(of: Term) -> Term {
     let none = Term::call("size", vec![other]);
     let none = Predicate::test(none, Op::Eq(None), vec![whole(0)], Truth::False);
     Term::choose(vec![(none, of.again())], Some(to_nearest(of)))
+}
+
+/// Whether an expression says that it is an `unsigned_long`. A column does not,
+/// and reads as a `long`.
+// unproved(pending #5242)
+#[cfg_attr(verus_keep_ghost, verifier::external)]
+fn is_unsigned(of: &Expr) -> bool {
+    match &of.says {
+        Says::Call(call) => {
+            matches!(
+                call.name.as_str(),
+                "to_unsigned_long" | "to_ulong" | "to_ul"
+            )
+        }
+        Says::Cast(_, to) => to == "unsigned_long",
+        Says::Chain(first, _) => is_unsigned(first),
+        _ => false,
+    }
+}
+
+/// One `unsigned_long` less another: null below zero
+/// (`unsignedLongSubtractExact` in `NumericUtils.java`).
+// unproved(pending #5242)
+#[cfg_attr(verus_keep_ghost, verifier::external)]
+fn unsigned_difference(left: Val, right: Val) -> Term {
+    let (sides, held) = held(vec![left, right]);
+    let not_below = Predicate::test(
+        sides[0].term.again(),
+        Op::Ge,
+        vec![sides[1].term.again()],
+        Truth::False,
+    );
+    let less = Term::call(
+        "subtract",
+        vec![sides[0].term.again(), sides[1].term.again()],
+    );
+    bound(Term::choose(vec![(not_below, less)], None), held)
 }
 
 /// The nearest whole number, halves away from zero.

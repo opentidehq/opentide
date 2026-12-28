@@ -780,7 +780,7 @@ impl Lower<'_> {
             )
         )]
         while i < rest.len() {
-            left = self.computed(left, rest[i].0, &rest[i].1, stands);
+            left = self.computed(left, first, rest[i].0, &rest[i].1, stands);
             i += 1;
         }
         left
