@@ -14,7 +14,19 @@
 //!   keep and a comparison does not;
 //! - a number of four digits in a `date` field, which the index reads as a year;
 //! - a value past `ignore_above`, which the index does not hold;
-//! - the one value of a `constant_keyword` field that the document leaves out.
+//! - the one value of a `constant_keyword` field that the document leaves out;
+//! - what the mapping adds to the document: a `normalizer`, a `null_value`, a
+//!   `copy_to`;
+//! - a list within a list, which the index holds as one list and a module does not,
+//!   and a field that the document writes both as `a.b` and as `b` within `a`.
+//!
+//! A field whose type nobody gave is taken for a keyword, a text, or what the kind
+//! of its value says. Where the index has another type for it, that decides: beside a
+//! date, a number or an address, a `wildcard` or a `term` with `case_insensitive`
+//! was measured to fail the search, so the rule finds nothing at all, where a text of
+//! the document that is alike is found here; a date is found by its day and an address
+//! by its network; and a `constant_keyword` reads the `*` of a `term` as a wildcard and
+//! lowers every letter.
 //!
 //! Four limits are of the functions that Kibana's meaning shares, in a field cut
 //! into words or of addresses:
