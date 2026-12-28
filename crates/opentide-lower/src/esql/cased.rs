@@ -5,27 +5,108 @@
 
 use opentide_esql::reading::{Compare, Expr, Like, Says};
 
+#[cfg(verus_keep_ghost)]
+use super::cased_proof::{
+    agrees_cased, argument, ascii_text, cased_said, casing_of, casing_side, in_case_of,
+    lemma_ascii_push, lemma_cased_test, lemma_reads_under, lemma_reads_under_step,
+    lemma_recased_asked, lemma_recased_dressed, lemma_recased_text, lemma_two_box, reads_proved,
+    reads_under,
+};
 use super::compared::test;
+#[cfg(verus_keep_ghost)]
+use super::compared_proof::{lemma_box_asks, single_test, terms_of, tests_these};
 use super::condition::negated_if;
+#[cfg(verus_keep_ghost)]
+use super::condition_proof::{
+    lemma_stays_dressed, lemma_stays_literal, lemma_stays_not, lemma_stays_present,
+    lemma_stays_truth_of,
+};
 use super::expr::{Lower, Stands, constant, pure};
+#[cfg(verus_keep_ghost)]
+use super::fits::{compare_of, covered, fits, keeps, proved, steady, truth_of, written_only};
+#[cfg(verus_keep_ghost)]
+use super::fits::{said_of, steady_under};
+#[cfg(verus_keep_ghost)]
+use super::meaning::{self, Asked};
 use super::value::{Ty, Val};
 use crate::eql::value::{Folded, folded};
+#[cfg(verus_keep_ghost)]
+use crate::form::Value as _;
 use crate::form::{Argument, Boxed, Choice, Constant, Op, Predicate, Term, Why};
+#[cfg(verus_keep_ghost)]
+use crate::made::{lemma_dressed_term, says_term};
+#[cfg(verus_keep_ghost)]
+use crate::told::exact::as_known;
+#[cfg(verus_keep_ghost)]
+use crate::told::filled::{stays_truth, stays_worth};
+#[cfg(verus_keep_ghost)]
+use crate::told::{asks, there, value_in};
 use crate::words::{Case, Dialect, Span, Truth, Wildcards};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::env::Scope;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::meaning::World;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::module as means;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::value::Value;
+use vstd::prelude::*;
 
 /// Why what `TO_LOWER` or `TO_UPPER` reads is left out.
+#[verus_verify]
 const IN_THE_OTHER_CASE: &str = "no text in one letter case is equal to one in the other";
 
+#[verus_verify]
 impl Lower<'_> {
-    /// What `TO_LOWER` or `TO_UPPER` reads, where an expression is a call of one,
-    /// and whether it is the first.
-    // unproved(pending #5242)
-    #[expect(clippy::unused_self, reason = "one of the conditions")]
+    /// What a call of `TO_LOWER` or `TO_UPPER` reads under every such call, and
+    /// whether the outer one is the first: the engine compares that
+    /// (`unwrapCase`).
+    #[verus_spec(r =>
+        ensures
+            match r {
+                Some((read, lower)) => meaning::is_casing(*of) && casing_of(*of, lower) && reads_under(*of, *read)
+                    && !meaning::is_casing(*read),
+                None => !meaning::is_casing(*of),
+            },
+    )]
+    #[expect(clippy::while_let_loop, reason = "the proof takes what ends the loop")]
     pub(super) fn cased<'e>(&self, of: &'e Expr) -> Option<(&'e Expr, bool)> {
+        let (mut read, lower) = self.casing(of)?;
+        proof! { lemma_reads_under(*of); }
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant_except_break
+                reads_under(*of, *read),
+            ensures
+                reads_under(*of, *read) && !meaning::is_casing(*read),
+            decreases *read,
+        ))]
+        loop {
+            let Some((inner, _)) = self.casing(read) else {
+                break;
+            };
+            proof! { lemma_reads_under_step(*of, *read); }
+            read = inner;
+        }
+        Some((read, lower))
+    }
+
+    /// The argument of a call of `TO_LOWER` or `TO_UPPER`, and whether it is the
+    /// first.
+    #[expect(clippy::unused_self, reason = "one of the conditions")]
+    #[verus_spec(r =>
+        ensures
+            match r {
+                Some((x, lower)) => meaning::is_casing(*of) && casing_of(*of, lower)
+                    && *x == argument(*of),
+                None => !meaning::is_casing(*of),
+            },
+    )]
+    fn casing<'e>(&self, of: &'e Expr) -> Option<(&'e Expr, bool)> {
+        proof! { reveal_strlit("to_lower"); reveal_strlit("to_upper"); assert("to_lower"@[3] != "to_upper"@[3]); }
         let Says::Call(call) = &of.says else {
             return None;
         };
-        if call.args.len() != 1 || call.is_quoted {
+        if call.args.len() != 1 || matches!(call.args[0].says, Says::Star | Says::Options) {
             return None;
         }
         let name = call.name.as_str();
@@ -38,11 +119,51 @@ impl Lower<'_> {
         }
     }
 
+    /// The call of `TO_LOWER` or `TO_UPPER` that a part of an `OR` tests for
+    /// equality, and the texts: `==`, `IN`, and patterns that are each one same
+    /// text, which the engine writes as `==` before any other rule
+    /// (`ReplaceRegexMatch.java`).
+    // unproved(pending #5242)
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    pub(super) fn tested<'e>(&self, part: &'e Expr) -> Option<(&'e Expr, Vec<String>)> {
+        match &part.says {
+            Says::Compare(Compare::Eq, left, right) => {
+                if self.cased(left).is_some()
+                    && let Some(text) = self.string(right)
+                {
+                    return Some((left, vec![text]));
+                }
+                if self.cased(right).is_some()
+                    && let Some(text) = self.string(left)
+                {
+                    return Some((right, vec![text]));
+                }
+                None
+            }
+            Says::In(of, false, values) => {
+                self.cased(of)?;
+                Some((of, self.strings(values)?))
+            }
+            Says::Like(like) if !like.is_not => {
+                self.cased(&like.of)?;
+                let text = one_plain(&self.strings(&like.patterns)?, like.is_regex)?;
+                Some((&like.of, vec![text]))
+            }
+            _ => None,
+        }
+    }
+
     /// `TO_LOWER(x) == "a"`, which the engine does not compute: it compares
     /// `x` and ignores the letter case of ASCII, and where the text is in the
     /// other case it answers without a comparison: `==` is false, and `!=`, which
     /// it makes of a `NOT` before that, asks whether `x` has a value.
-    // unproved(pending #5242)
+    #[verus_verify(spinoff_prover, rlimit(40))]
+    #[verus_spec(r =>
+        ensures
+            keeps(*old(self), *final(self)),
+            r matches Some(p) ==> (compare_of(*expr, operator, *left, *right) && reads_proved(casing_side(*left, *right))
+                ==> truth_of(*old(self), p, *expr, Stands { under_not, ..stands })),
+    )]
     pub(super) fn recased(
         &mut self,
         expr: &Expr,
@@ -55,28 +176,85 @@ impl Lower<'_> {
         if stands.several || !matches!(operator, Compare::Eq | Compare::Ne) {
             return None;
         }
+        // A side that names no column is what the other is compared with, also
+        // where it is a casing itself: `TO_LOWER(s) == TO_LOWER("K")`.
         let (read, lower, says) = match (self.cased(left), self.cased(right)) {
-            (Some((read, lower)), None) => (read, lower, right),
-            (None, Some((read, lower))) => (read, lower, left),
+            (Some((read, lower)), other) if other.is_none() || !right.has_name => {
+                (read, lower, right)
+            }
+            (other, Some((read, lower))) if other.is_none() || !left.has_name => {
+                (read, lower, left)
+            }
             _ => return None,
         };
+        proof_decl! {
+            let ghost before = *self;
+            let ghost whole = Stands { under_not, ..stands };
+            let ghost casing = casing_side(*left, *right);
+        }
         let differ = matches!(operator, Compare::Ne);
         let of = match self.string(says) {
-            Some(text) => self.equal_in_case(read, lower, &text, differ, under_not, stands),
-            // One it computes first, from no column.
+            Some(text) => {
+                let of = self.equal_in_case(read, lower, &text, differ, under_not, stands);
+                proof! {
+                    if reads_proved(casing) {
+                        assert(proved(*read));
+                        lemma_recased_text(before, of, *expr, operator, *left, *right, casing, *says, *read, lower, differ, text@, under_not, stands);
+                    }
+                }
+                of
+            }
+            // The engine compares with that too, and not with the computed
+            // casing, so it is asked the comparison as the query writes it.
+            // The box is at the comparison, so it holds every part of it.
             None if !matches!(says.says, Says::Null) && !says.has_name => {
-                let left = self.value(left, stands).term;
-                let right = self.value(right, stands).term;
-                let sign = if differ { "!=" } else { "==" };
-                Predicate::truth(Term::boxed(pure(sign, vec![left, right])))
+                let asked = self.opaque(expr);
+                proof_decl! { let ghost boxed = asked.term; }
+                let term = asked.term.at(self.s.place(expr.at), self.s.via());
+                proof_decl! { let ghost placed = term; }
+                let of = Predicate::truth(term);
+                proof! {
+                    assert forall|p: means::Predicate| #[trigger] crate::made::says(of.formal(), p) implies (p matches means::Predicate::Truth(x)
+                        && says_term(boxed.formal(), x)) by {
+                        if let means::Predicate::Truth(x) = p {
+                            lemma_dressed_term(placed.formal(), boxed.formal(), x);
+                        }
+                    }
+                    lemma_recased_asked(before, of, boxed, *expr, operator, *left, *right, casing, *says, under_not, stands);
+                }
+                of
             }
             None => return None,
         };
-        Some(of.at(self.s.place(expr.at), self.s.via()))
+        proof_decl! { let ghost made = of; }
+        let r = of.at(self.s.place(expr.at), self.s.via());
+        proof! {
+            assert forall|w: World, at: Scope, t: Truth|
+                #![trigger stays_truth(w, made, at, t)]
+                stays_truth(w, made, at, t) implies stays_truth(w, r, at, t) by {
+                lemma_stays_dressed(w, r, made, at, t);
+            }
+            if reads_proved(casing) {
+                lemma_recased_dressed(before, r, made, *expr, operator, *left, *right, under_not, stands);
+            }
+        }
+        Some(r)
     }
 
     /// Whether what `read` gives, in the case the call puts it in, is a text.
-    // unproved(pending #5242)
+    /// What `under_not` gives stands under a `not`.
+    #[expect(clippy::too_many_lines, reason = "much of it is the proof")]
+    #[verus_verify(spinoff_prover)]
+    #[verus_spec(r =>
+        ensures
+            keeps(*old(self), *final(self)),
+            proved(*read) ==> forall|q: Asked, w: World, at: Scope, casing: Expr|
+                #![trigger stays_truth(w, r, at, cased_said(q, casing, meaning::value(q, *read), says@, differ, under_not))]
+                fits(*old(self), q, w, at) && covered(q, stands.choosing, *read) && steady(q, stands, *read)
+                    && !written_only(*read) && casing_of(casing, lower)
+                    && agrees_cased(q, casing, meaning::value(q, *read), says@, lower)
+                    ==> stays_truth(w, r, at, cased_said(q, casing, meaning::value(q, *read), says@, differ, under_not)),
+    )]
     pub(super) fn equal_in_case(
         &mut self,
         read: &Expr,
@@ -86,36 +264,152 @@ impl Lower<'_> {
         under_not: bool,
         stands: Stands,
     ) -> Predicate {
+        proof_decl! {
+            let ghost before = *self;
+            let ghost of_read = *read;
+        }
         let place = read.outer;
         let read = self.value(read, stands);
+        proof_decl! { let ghost given = read; }
         if !in_case(says, lower) {
-            // What `under_not` gives stands under a `not`.
             return match (differ, under_not) {
-                (true, false) => Predicate::present(read.term),
-                (false, true) => Predicate::not(Predicate::present(read.term)),
+                (true, false) => {
+                    let r = Predicate::present(read.term);
+                    proof! {
+                        if proved(of_read) {
+                            assert forall|q: Asked, w: World, at: Scope, casing: Expr|
+                                #![trigger stays_truth(w, r, at, cased_said(q, casing, meaning::value(q, of_read), says@, differ, under_not))]
+                                fits(before, q, w, at) && covered(q, stands.choosing, of_read) && steady(q, stands, of_read)
+                                    && !written_only(of_read) && casing_of(casing, lower)
+                                    && agrees_cased(q, casing, meaning::value(q, of_read), says@, lower)
+                                    implies stays_truth(w, r, at, cased_said(q, casing, meaning::value(q, of_read), says@, differ, under_not)) by {
+                                let x = meaning::value(q, of_read);
+                                assert(stays_worth(w, given.term, at, x));
+                                lemma_stays_present(w, r, given.term, at, x);
+                            }
+                        }
+                    }
+                    r
+                }
+                (false, true) => {
+                    let there_is = Predicate::present(read.term);
+                    proof_decl! { let ghost present = there_is; }
+                    let r = Predicate::not(there_is);
+                    proof! {
+                        if proved(of_read) {
+                            assert forall|q: Asked, w: World, at: Scope, casing: Expr|
+                                #![trigger stays_truth(w, r, at, cased_said(q, casing, meaning::value(q, of_read), says@, differ, under_not))]
+                                fits(before, q, w, at) && covered(q, stands.choosing, of_read) && steady(q, stands, of_read)
+                                    && !written_only(of_read) && casing_of(casing, lower)
+                                    && agrees_cased(q, casing, meaning::value(q, of_read), says@, lower)
+                                    implies stays_truth(w, r, at, cased_said(q, casing, meaning::value(q, of_read), says@, differ, under_not)) by {
+                                let x = meaning::value(q, of_read);
+                                assert(stays_worth(w, given.term, at, x));
+                                lemma_stays_present(w, present, given.term, at, x);
+                                lemma_stays_not(w, r, present, at, as_known(there(x)));
+                            }
+                        }
+                    }
+                    r
+                }
                 (differ, _) => {
                     self.s.leave_out(place, IN_THE_OTHER_CASE);
-                    Predicate::literal(if differ { Truth::True } else { Truth::False })
+                    let r = Predicate::literal(if differ { Truth::True } else { Truth::False });
+                    proof! {
+                        if proved(of_read) {
+                            assert forall|q: Asked, w: World, at: Scope, casing: Expr|
+                                #![trigger stays_truth(w, r, at, cased_said(q, casing, meaning::value(q, of_read), says@, differ, under_not))]
+                                fits(before, q, w, at) && covered(q, stands.choosing, of_read) && steady(q, stands, of_read)
+                                    && !written_only(of_read) && casing_of(casing, lower)
+                                    && agrees_cased(q, casing, meaning::value(q, of_read), says@, lower)
+                                    implies stays_truth(w, r, at, cased_said(q, casing, meaning::value(q, of_read), says@, differ, under_not)) by {
+                                lemma_stays_literal(w, r, at, if differ { Truth::True } else { Truth::False });
+                            }
+                        }
+                    }
+                    r
                 }
             };
         }
-        let of = if says.is_ascii() {
-            let says = constant(Constant::Text(says.to_owned()), Ty::Text);
-            test(read, Op::Eq(Some(Choice::of(Case::Ascii))), vec![says])
-        } else {
-            let args = vec![read.term, Term::text(says)];
-            Predicate::truth(Term::boxed(pure("equal in any case", args)))
-        };
-        match (differ, says.is_ascii()) {
-            (false, _) => of,
-            (true, true) => of.negated(),
-            // Only a test has a flag for it.
-            (true, false) => Predicate::not(of),
+        if ascii_only(says) {
+            let text = constant(Constant::Text(says.to_owned()), Ty::Text);
+            proof_decl! { let ghost value = text; }
+            let values = vec![text];
+            proof! { assert(values@ =~= seq![value]); }
+            let folds = Op::Eq(Some(Choice::of(Case::Ascii)));
+            proof_decl! { let ghost op = folds; }
+            let of = test(read, folds, values);
+            proof_decl! { let ghost made = of; }
+            // Only a test has a flag for `!=`.
+            let r = if differ { of.negated() } else { of };
+            proof! {
+                assert(terms_of(seq![value]) =~= seq![value.term]);
+                assert(single_test(given, seq![value]) == !given.one) by {
+                    assert(seq![value][0] == value);
+                }
+                let single = !given.one;
+                let first = choose|first: Predicate| #[trigger] tests_these(made, first, given.term, op, seq![value.term], single);
+                assert(tests_these(made, first, given.term, op, seq![value.term], single));
+                if proved(of_read) {
+                    assert forall|q: Asked, w: World, at: Scope, casing: Expr|
+                        #![trigger stays_truth(w, r, at, cased_said(q, casing, meaning::value(q, of_read), says@, differ, under_not))]
+                        fits(before, q, w, at) && covered(q, stands.choosing, of_read) && steady(q, stands, of_read)
+                            && !written_only(of_read) && casing_of(casing, lower)
+                            && agrees_cased(q, casing, meaning::value(q, of_read), says@, lower)
+                            implies stays_truth(w, r, at, cased_said(q, casing, meaning::value(q, of_read), says@, differ, under_not)) by {
+                        let x = meaning::value(q, of_read);
+                        assert(stays_worth(w, given.term, at, x));
+                        assert(stays_worth(w, value.term, at, Value::Str(says@)));
+                        lemma_cased_test(w, q, r, given.term, value.term, !given.one, differ, first, made, op, at, x, says@);
+                    }
+                }
+            }
+            return r;
         }
+        let text = Term::text(says);
+        proof_decl! { let ghost word = text; }
+        let args = vec![read.term, text];
+        proof_decl! { let ghost written = args@; }
+        let asked = pure("equal in any case", args);
+        proof_decl! { let ghost call_of = asked; }
+        let boxed = Term::boxed(asked);
+        proof_decl! { let ghost asked_of = boxed; }
+        let of = Predicate::truth(boxed);
+        proof_decl! { let ghost made = of; }
+        let r = if differ { Predicate::not(of) } else { of };
+        proof! {
+            reveal_strlit("equal in any case");
+            assert forall|x: means::Term| #[trigger] says_term(asked_of.formal(), x) implies asks(x, "equal in any case"@, written) by {
+                lemma_box_asks(call_of, x, written);
+            }
+            if proved(of_read) {
+                assert forall|q: Asked, w: World, at: Scope, casing: Expr|
+                    #![trigger stays_truth(w, r, at, cased_said(q, casing, meaning::value(q, of_read), says@, differ, under_not))]
+                    fits(before, q, w, at) && covered(q, stands.choosing, of_read) && steady(q, stands, of_read)
+                        && !written_only(of_read) && casing_of(casing, lower)
+                        && agrees_cased(q, casing, meaning::value(q, of_read), says@, lower)
+                        implies stays_truth(w, r, at, cased_said(q, casing, meaning::value(q, of_read), says@, differ, under_not)) by {
+                    let x = meaning::value(q, of_read);
+                    assert(stays_worth(w, given.term, at, x));
+                    let b = meaning::boxed(q, "equal in any case"@, seq![x, Value::Str(says@)]);
+                    lemma_two_box(w, asked_of, "equal in any case"@, written, given.term, word, at, x, says@);
+                    lemma_stays_truth_of(w, made, asked_of, at, b);
+                    if differ {
+                        lemma_stays_not(w, r, made, at, meaning::as_truth(b));
+                    }
+                }
+            }
+        }
+        r
     }
 
     /// `LIKE` and `RLIKE`.
     // unproved(pending #5242)
+    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            keeps(*old(self), *final(self)),
+    )]
     pub(super) fn like(
         &mut self,
         expr: &Expr,
@@ -157,6 +451,7 @@ impl Lower<'_> {
 
     /// The texts that some expressions are, where each is one.
     // unproved(pending #5242)
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
     fn strings(&self, parts: &[Expr]) -> Option<Vec<String>> {
         let mut texts = Vec::new();
         let mut i = 0;
@@ -169,6 +464,7 @@ impl Lower<'_> {
 
     /// A `LIKE` of patterns that the engine cannot read: a box.
     // unproved(pending #5242)
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
     fn like_computed(&mut self, expr: &Expr, like: &Like, of: Val, stands: Stands) -> Predicate {
         let mut args = vec![of.term];
         let mut i = 0;
@@ -184,6 +480,7 @@ impl Lower<'_> {
 
     /// `LIKE` of a `TO_LOWER` or a `TO_UPPER` with patterns the query writes.
     // unproved(pending #5242)
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
     fn like_cased(
         &mut self,
         like: &Like,
@@ -192,6 +489,10 @@ impl Lower<'_> {
         stands: Stands,
     ) -> Option<Predicate> {
         let patterns = patterns?;
+        // An `IN` of several texts computes the call.
+        if stands.several && one_plain(patterns, like.is_regex).is_some() {
+            return None;
+        }
         let (read, lower) = self.cased(&like.of)?;
         self.like_in_case(read, lower, patterns, like, under_not, stands)
     }
@@ -199,6 +500,7 @@ impl Lower<'_> {
     /// `LIKE` and `RLIKE` of a `TO_LOWER` or a `TO_UPPER`. `None` where the
     /// engine computes the call.
     // unproved(pending #5242)
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
     fn like_in_case(
         &mut self,
         read: &Expr,
@@ -246,6 +548,23 @@ impl Lower<'_> {
         };
         Some(if negated { of.negated() } else { of })
     }
+}
+
+/// The one text that each of some patterns is, where each is that same text of
+/// itself.
+// unproved(pending #5242)
+fn one_plain(patterns: &[String], regex: bool) -> Option<String> {
+    if patterns.is_empty() || !is_plain(&patterns[0], regex) {
+        return None;
+    }
+    let mut i = 1;
+    while i < patterns.len() {
+        if patterns[i] != patterns[0] {
+            return None;
+        }
+        i += 1;
+    }
+    Some(patterns[0].clone())
 }
 
 /// The patterns that are in the case that the call puts a text in.
@@ -367,7 +686,7 @@ fn all_in_other_case(patterns: &[String], lower: bool) -> bool {
 
 /// Whether a pattern is a text of itself: no character of it has a meaning.
 // unproved(pending #5242)
-fn is_plain(pattern: &str, regex: bool) -> bool {
+pub(super) fn is_plain(pattern: &str, regex: bool) -> bool {
     if regex {
         !pattern.contains([
             '.', '?', '+', '*', '|', '{', '}', '[', ']', '(', ')', '"', '\\', '#', '@', '&', '<',
@@ -378,12 +697,58 @@ fn is_plain(pattern: &str, regex: bool) -> bool {
     }
 }
 
+/// Whether every character of a text is one of ASCII.
+#[verus_verify]
+#[verus_spec(r =>
+    ensures
+        r == ascii_text(says@),
+)]
+fn ascii_only(says: &str) -> bool {
+    let mut ascii = true;
+    #[cfg_attr(verus_keep_ghost, verus_spec(iter =>
+        invariant
+            iter.seq() == says@,
+            ascii == ascii_text(says@.take(iter.index() as int)),
+    ))]
+    for c in says.chars() {
+        if c > '\x7f' {
+            ascii = false;
+        }
+        proof! {
+            let n = iter.index() as int;
+            assert(says@.take(n + 1) =~= says@.take(n).push(c));
+            lemma_ascii_push(says@.take(n), c);
+        }
+    }
+    proof! { assert(says@.take(says@.len() as int) =~= says@); }
+    ascii
+}
+
 /// Whether a text is in lower case, or in upper case.
-// unproved(pending #5242)
+// unproved(library): std's change of the case of a text.
+#[verus_verify(external_body)]
+#[verus_spec(r =>
+    ensures
+        r == in_case_of(says@, lower),
+)]
 fn in_case(says: &str, lower: bool) -> bool {
     if lower {
         says.to_lowercase() == says
     } else {
         says.to_uppercase() == says
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::in_case;
+
+    /// What `in_case` is taken to tell (`in_case_of`).
+    #[test]
+    fn a_text_is_in_the_case_that_leaves_it_as_it_is() {
+        assert!(in_case("k-1", true) && !in_case("K", true));
+        assert!(in_case("K-1", false) && !in_case("k", false));
+        // The Kelvin sign is a capital, and no other text becomes it.
+        assert!(!in_case("\u{212a}", true) && in_case("\u{212a}", false));
     }
 }

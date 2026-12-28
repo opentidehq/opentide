@@ -6,18 +6,47 @@
 use opentide_core::ByteSpan;
 use opentide_esql::reading::{Expr, Says};
 
-use super::compared::{converted, readings};
+use super::compared::{boolean_written, converted, readings};
+#[cfg(verus_keep_ghost)]
+use super::compared_proof::{held, lemma_ordered_boxed};
 use super::expr::{Lower, Stands, ecs_type, is_bare, pure};
+#[cfg(verus_keep_ghost)]
+use super::fits::{gives_call, keeps, truth_match};
+#[cfg(verus_keep_ghost)]
+use super::matched_proof::{lemma_fraction_push, match_box, match_name};
+#[cfg(verus_keep_ghost)]
+use super::meaning;
 use super::value::{Ty, Val, address, network, number};
+#[cfg(verus_keep_ghost)]
+use crate::form::Value as _;
 use crate::form::{Choice, Op, Predicate, Term};
+#[cfg(verus_keep_ghost)]
+use crate::made::{compares, each};
 use crate::texts::time::instant;
+#[cfg(verus_keep_ghost)]
+use crate::told::filled::stays_truth;
 use crate::words::{Case, Truth, WordPart};
 use crate::{kuery, lucene};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::env::Scope;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::formed::admits;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::meaning::World;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::value::Value;
+use vstd::prelude::*;
 
+#[verus_verify]
 impl Lower<'_> {
     /// The operator `:`, `MATCH` and `MATCH_PHRASE`: whether any value of a field
     /// matches, by the field's mapping.
     // unproved(pending #5242)
+    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            keeps(*old(self), *final(self)),
+    )]
     pub(super) fn matches(
         &mut self,
         field: &Expr,
@@ -69,8 +98,15 @@ impl Lower<'_> {
     /// A match of a field whose mapping nobody gave: any of the values the text
     /// may stand for, or its words.
     // unproved(pending #5242)
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
     fn either(&self, of: &Val, query: &Val, says: &str, phrase: bool) -> Predicate {
         let mut values = readings(query);
+        // A boolean field takes `true` and `false` alone, in lower case
+        // (`indexedValueForSearch`), and a match is lenient: any other word for
+        // a boolean, the last reading, finds nothing.
+        if boolean_written(says).is_some() && !matches!(says, "true" | "false") {
+            values.pop();
+        }
         if let Some((n, _)) = number(says) {
             values.push(Term::constant(n));
         }
@@ -82,6 +118,11 @@ impl Lower<'_> {
     /// `KQL("…")` and `QSTR("…")`, whose query reads the fields of the index. The
     /// engine takes them only where nothing has changed those yet.
     // unproved(pending #5242)
+    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            keeps(*old(self), *final(self)),
+    )]
     pub(super) fn held(&mut self, function: &str, args: &[Expr], at: ByteSpan) -> Option<Val> {
         if args.len() != 1 {
             return None;
@@ -109,16 +150,49 @@ impl Lower<'_> {
 }
 
 /// Whether any value of a field passes a test: false where it has none.
+#[verus_verify]
+#[verus_spec(r =>
+    ensures
+        compares(r.formal(), of.term.formal(), op, each(values@), Truth::False.formal()),
+)]
 fn any(of: &Val, op: Op, values: Vec<Term>) -> Predicate {
     Predicate::test(of.term.again(), op, values, Truth::False)
 }
 
 /// A match no node says, as a box.
-// unproved(pending #5242)
+#[verus_verify]
+#[verus_spec(r =>
+    ensures
+        forall|w: World, at: Scope, a: Value, b: Value|
+            #![trigger stays_truth(w, r, at, match_box(w.env, phrase, a, b))]
+            admits(w.module, w.env) && held(w, at, *of, a) && held(w, at, *query, b)
+                ==> stays_truth(w, r, at, match_box(w.env, phrase, a, b)),
+)]
 fn boxed_match(of: &Val, query: &Val, phrase: bool) -> Predicate {
     let called = if phrase { "MATCH_PHRASE" } else { "MATCH" };
     let args = vec![of.term.again(), query.term.again()];
-    Predicate::truth(Term::boxed(pure(called, args)))
+    proof_decl! { let ghost written = args@; }
+    let asked = pure(called, args);
+    proof_decl! { let ghost call_of = asked; }
+    let boxed = Term::boxed(asked);
+    proof_decl! { let ghost asked_of = boxed; }
+    let r = Predicate::truth(boxed);
+    proof! {
+        reveal_strlit("MATCH");
+        reveal_strlit("MATCH_PHRASE");
+        assert forall|w: World, at: Scope, a: Value, b: Value|
+            #![trigger stays_truth(w, r, at, match_box(w.env, phrase, a, b))]
+            admits(w.module, w.env) && held(w, at, *of, a) && held(w, at, *query, b) implies stays_truth(
+            w,
+            r,
+            at,
+            match_box(w.env, phrase, a, b),
+        ) by {
+            assert(called@ =~= match_name(phrase));
+            lemma_ordered_boxed(w, r, call_of, asked_of, written, at, called@, a, b);
+        }
+    }
+    r
 }
 
 /// Whether a text field holds the words of a query, where those are plain
@@ -145,7 +219,11 @@ fn words(of: &Val, query: &Val, says: &str, phrase: bool) -> Predicate {
 }
 
 /// Whether a mapping is one whose values are read as words.
-// unproved(pending #5242)
+#[verus_verify]
+#[verus_spec(r =>
+    ensures
+        r == (mapped matches Some(m) && (m@ == "text"@ || m@ == "match_only_text"@)),
+)]
 fn is_text_mapping(mapped: Option<&str>) -> bool {
     match mapped {
         Some(mapped) => mapped == "text" || mapped == "match_only_text",
@@ -169,8 +247,30 @@ fn words_of(says: &str) -> Vec<String> {
 }
 
 /// Whether a text writes a part of a second.
+#[verus_verify]
+#[verus_spec(r =>
+    ensures
+        r == meaning::has_fraction(says@),
+)]
 fn has_fraction(says: &str) -> bool {
-    says.contains(['.', ','])
+    let mut found = false;
+    #[cfg_attr(verus_keep_ghost, verus_spec(iter =>
+        invariant
+            iter.seq() == says@,
+            found == meaning::has_fraction(says@.take(iter.index() as int)),
+    ))]
+    for c in says.chars() {
+        if c == '.' || c == ',' {
+            found = true;
+        }
+        proof! {
+            let n = iter.index() as int;
+            assert(says@.take(n + 1) =~= says@.take(n).push(c));
+            lemma_fraction_push(says@.take(n), c);
+        }
+    }
+    proof! { assert(says@.take(says@.len() as int) =~= says@); }
+    found
 }
 
 /// How many quotes a string opens with.
