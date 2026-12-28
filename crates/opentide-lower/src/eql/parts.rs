@@ -87,66 +87,135 @@ pub(super) fn is_shared(part: &Expr, keys: &[&str]) -> bool {
 // unproved(pending #5241)
 pub(super) fn alternative(node: &Expr) -> bool {
     match &node.says {
-        Says::Or(arms) => !is_one_in(arms),
+        Says::Or(arms) => !is_one(arms),
         Says::Among { how, values, .. } if several(*how, values) => true,
         _ => node.parts().into_iter().any(alternative),
     }
 }
 
 /// Whether a list is one that Elasticsearch writes as an `or`: of `:`, `in~` and
-/// `like~` any of two or more, of `like` one with a wildcard.
+/// `like~` any of two or more values, of `like` one with a wildcard too.
 // unproved(pending #5241)
 pub(super) fn several(how: How, values: &[Expr]) -> bool {
-    values.len() > 1
+    differ(values)
         && match how {
             How::Is | How::InFold | How::LikeFold => true,
-            How::Like => values
-                .iter()
-                .any(|v| matches!(&v.says, Says::Text(text) if wild(text))),
+            How::Like => !values.iter().all(|value| is_exact(how, value)),
             _ => false,
         }
 }
 
-/// Whether the arms of an `or` are one `in`: each is never true or an equality of
-/// one field.
+/// Whether some values are not one, written several times.
 // unproved(pending #5241)
-pub(super) fn is_one_in(arms: &[Expr]) -> bool {
-    let mut field = None;
-    for arm in arms {
-        if settled(arm) == Settled::Is(false) {
-            continue;
-        }
-        let Some(name) = equated(arm) else {
-            return false;
-        };
-        if *field.get_or_insert(name) != name {
-            return false;
-        }
-    }
-    true
+fn differ(values: &[Expr]) -> bool {
+    values.iter().any(|value| !value.same(&values[0]))
 }
 
-/// The field that `name == literal` or `name in (...)` compares, and whether it is `?name`:
-/// Elasticsearch takes `name` and `?name` for two.
+/// Whether an `or` is one condition for Elasticsearch: an `in`, or one written twice.
 // unproved(pending #5241)
-pub(super) fn equated(node: &Expr) -> Option<(&str, bool)> {
-    let literal = |e: &Expr| literal_of(e).is_some_and(|l| l != Literal::Null);
+pub(super) fn is_one(arms: &[Expr]) -> bool {
+    is_one_in(arms) || (arms.iter().all(|arm| is_alike(arm, &arms[0])) && !alternative(&arms[0]))
+}
+
+/// Whether two arms are the same, where `in~` and `like~` of one value are one operator.
+// unproved(pending #5241)
+fn is_alike(one: &Expr, other: &Expr) -> bool {
+    match (folded(one), folded(other)) {
+        (Some((of, value, not)), Some((other, same, neither))) => {
+            not == neither && of.same(other) && value.same(same)
+        }
+        _ => one.same(other),
+    }
+}
+
+/// What `of in~ (value)` or `of like~ value` compares, and whether it is negated.
+// unproved(pending #5241)
+fn folded(node: &Expr) -> Option<(&Expr, &Expr, bool)> {
     match &node.says {
-        Says::Compare(left, Sign::Eq, right) => match (&left.says, &right.says) {
-            (Says::Field { name, optional }, _) if literal(right) => Some((name, *optional)),
-            (_, Says::Field { name, optional }) if literal(left) => Some((name, *optional)),
-            _ => None,
-        },
         Says::Among {
             of,
-            negated: false,
-            how: How::In,
-            ..
-        } => match &of.says {
-            Says::Field { name, optional } => Some((name, *optional)),
-            _ => None,
-        },
+            negated,
+            how: How::InFold | How::LikeFold,
+            values,
+        } if !differ(values) => values.first().map(|value| (&**of, value, *negated)),
         _ => None,
+    }
+}
+
+/// Whether the arms of an `or` are one `in`: each is never true or asks for values of
+/// one expression, all of one kind.
+// unproved(pending #5241)
+pub(super) fn is_one_in(arms: &[Expr]) -> bool {
+    let mut one = None;
+    arms.iter().all(|arm| equates(arm, true, &mut one))
+}
+
+/// What an `in` is of, and a value it asks for.
+type OneIn<'e> = Option<(&'e Expr, Literal)>;
+
+/// Whether a condition, or where it is not to `hold` its negation, is never true or asks
+/// for values of the one expression: with `==`, `in`, or `like` and `regex` of what only one
+/// text matches.
+// unproved(pending #5241)
+fn equates<'e>(node: &'e Expr, hold: bool, one: &mut OneIn<'e>) -> bool {
+    if settled(node) == Settled::Is(!hold) {
+        return true;
+    }
+    match &node.says {
+        Says::Not(of) => equates(of, !hold, one),
+        Says::Or(arms) if hold => arms.iter().all(|arm| equates(arm, true, one)),
+        Says::Compare(left, sign, right) => {
+            if is_one_of(left, right, one) || is_one_of(right, left, one) {
+                return *sign == if hold { Sign::Eq } else { Sign::Ne };
+            }
+            beside_truth(left, *sign, right)
+                .is_some_and(|(of, truth)| equates(of, hold == truth, one))
+        }
+        Says::Among {
+            of,
+            negated,
+            how,
+            values,
+        } if *negated != hold => {
+            // Several patterns of `regex` are one pattern.
+            !(*how == How::Regex && differ(values))
+                && values
+                    .iter()
+                    // `null` in a list asks for nothing.
+                    .filter(|value| values.len() == 1 || !matches!(value.says, Says::Null))
+                    .all(|value| is_exact(*how, value) && is_one_of(of, value, one))
+        }
+        _ => false,
+    }
+}
+
+/// Whether these are the expression and a value of the kind it is compared with elsewhere.
+// unproved(pending #5241)
+fn is_one_of<'e>(asked: &'e Expr, value: &Expr, one: &mut OneIn<'e>) -> bool {
+    let (None, Some(value)) = (literal_of(asked), literal_of(value)) else {
+        return false;
+    };
+    // `== true` beside a condition is no value.
+    if matches!(value, Literal::Null | Literal::Bool(_))
+        && !matches!(asked.says, Says::Field { .. })
+    {
+        return false;
+    }
+    let (of, like) = one.get_or_insert_with(|| (asked, value.clone()));
+    of.same(asked) && value.is_like(like)
+}
+
+/// Whether an operator with this pattern asks for one text, as `==` does.
+// unproved(pending #5241)
+fn is_exact(how: How, pattern: &Expr) -> bool {
+    match (how, &pattern.says) {
+        (How::In, _) => true,
+        (How::Like, Says::Text(text)) => !wild(text),
+        (How::Regex, Says::Text(text)) => !text.contains([
+            '.', '?', '+', '*', '|', '(', ')', '[', ']', '{', '}', '"', '\\', '#', '@', '&', '<',
+            '>', '~',
+        ]),
+        _ => false,
     }
 }
 
@@ -172,7 +241,7 @@ pub(super) fn bare_or(node: &Expr, hold: bool) -> bool {
             match left.as_slice() {
                 [] => false,
                 [one] => bare_or(one, hold),
-                _ if or => !(hold && is_one_in(parts)),
+                _ if or => !(hold && is_one(parts)),
                 all => {
                     leaves_or(all, hold) || {
                         // An optional field without a mapping may make a part one that goes.

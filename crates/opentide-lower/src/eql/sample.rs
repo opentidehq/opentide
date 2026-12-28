@@ -8,7 +8,7 @@ use opentide_eql::reading::{Sample, Term as Written};
 
 use super::Work;
 use super::parts::too_deep;
-use super::steps::{may_be_missing, missing_key, name_of, of_keys};
+use super::steps::{may_be_missing, missing_key, name_of, need_alike, of_keys};
 use crate::form::{Argument, Boxed, Order, Plan, Sequence, Step, Term, Why};
 use crate::words::{BoxRows, Dir, ListKey, PickKind, Place, StepTies};
 
@@ -26,10 +26,11 @@ impl Work<'_, '_> {
         for term in terms {
             keys.push(self.keys(&sample.by, &term.by));
         }
+        need_alike(terms, &mut keys);
         let of_keys = of_keys(terms, &keys);
         let categories = self.category_keys(terms, &keys);
         let given = !categories.is_empty() || !of_keys.is_empty();
-        if given && keys.iter().all(|by| by.needed.is_empty()) {
+        if given && !keys.iter().any(|by| by.needed.contains(&true)) {
             // Where every key may be missing, how each step is written decides whether
             // Elasticsearch asks it what another asks of a key.
             return self.unread_sample(sample, at);

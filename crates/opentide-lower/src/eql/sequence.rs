@@ -7,8 +7,8 @@ use opentide_eql::reading::{Key, Length, Sequence as Matched, Term as Written};
 use super::Work;
 use super::parts::{conjuncts, is_shared, open_or, too_deep};
 use super::steps::{
-    By, KeyAsked, KeyedCategory, any_optional, may_be_missing, missing_key, name_of, of_keys,
-    optional_key,
+    By, KeyAsked, KeyedCategory, any_optional, may_be_missing, missing_key, name_of, need_alike,
+    of_keys, optional_key,
 };
 use crate::esql::value::{DAY, stored};
 use crate::form::{
@@ -43,6 +43,7 @@ impl Work<'_, '_> {
         if !pair_up(&keys, last.as_ref()) {
             return self.unread_sequence(sequence, at);
         }
+        need_alike(terms, &mut keys);
         let of_keys = of_keys(terms, &keys);
         let categories = self.category_keys(terms, &keys);
         let mut steps = Vec::new();
@@ -250,8 +251,8 @@ impl Work<'_, '_> {
     fn first_of(&mut self, events: Plan, by: &By) -> (Plan, Option<Plan>) {
         let events = self.lower.s.plan("first_step", events, false);
         let mut keyed = events.again();
-        for key in &by.needed {
-            keyed = keyed.filter(Predicate::present(key.again()));
+        for has in self.has_needed(by) {
+            keyed = keyed.filter(has);
         }
         let first = keyed.keep(Limit::stated(1), Keys::None, self.ordered(Place::Last));
         (events, Some(first))

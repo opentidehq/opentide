@@ -16,8 +16,8 @@ use crate::words::{Dir, MissingKey, Place, Truth};
 pub(super) struct By {
     /// What they are.
     pub(super) terms: Vec<Term>,
-    /// Those an event has to have.
-    pub(super) needed: Vec<Term>,
+    /// Whether an event has to have each.
+    pub(super) needed: Vec<bool>,
     /// The field of each.
     pub(super) names: Vec<Option<String>>,
 }
@@ -136,14 +136,13 @@ impl Work<'_, '_> {
             let term = match &key.field {
                 Some(field) => {
                     let term = self.lower.column(&field.name);
-                    if !field.optional {
-                        by.needed.push(term.again());
-                    }
+                    by.needed.push(!field.optional);
                     by.names.push(Some(field.name.clone()));
                     term
                 }
                 // Elasticsearch takes only fields.
                 None => {
+                    by.needed.push(false);
                     by.names.push(None);
                     Term::boxed(Boxed::new(
                         "by",
@@ -171,11 +170,23 @@ impl Work<'_, '_> {
             }
             _ => plan,
         };
-        if !optional || by.needed.is_empty() {
+        let have = self.has_needed(by);
+        if !optional || have.is_empty() {
             return plan;
         }
-        let have = by.needed.iter().map(|key| Predicate::present(key.again()));
-        plan.filter(Predicate::all(have.collect()))
+        plan.filter(Predicate::all(have))
+    }
+
+    /// Whether an event has each key it needs.
+    // unproved(pending #5241)
+    pub(super) fn has_needed(&self, by: &By) -> Vec<Predicate> {
+        let mut have = Vec::new();
+        for (name, needed) in by.names.iter().zip(&by.needed) {
+            if let (Some(name), true) = (name, *needed) {
+                have.push(Predicate::present(self.lower.column(name)));
+            }
+        }
+        have
     }
 
     /// The events of a step that meet what the others ask of their keys.
@@ -203,6 +214,23 @@ impl Work<'_, '_> {
             }
         }
         plan
+    }
+}
+
+/// Asks each step with an event for the keys that one of them needs: Elasticsearch takes the
+/// `?` of a key only where each of them has it.
+// unproved(pending #5241)
+pub(super) fn need_alike(terms: &[Written], keys: &mut [By]) {
+    let count = keys.iter().map(|by| by.needed.len()).min().unwrap_or(0);
+    for place in 0..count {
+        let mut steps = terms.iter().zip(keys.iter());
+        if steps.any(|(term, by)| !term.missing && by.needed[place]) {
+            for (term, by) in terms.iter().zip(keys.iter_mut()) {
+                if !term.missing {
+                    by.needed[place] = true;
+                }
+            }
+        }
     }
 }
 

@@ -15,8 +15,8 @@ use crate::eql::meaning::answer;
 use crate::eql::meaning::matches;
 #[cfg(verus_keep_ghost)]
 use crate::eql::meaning::steps::{
-    Log, asked_at, bare, bare_is_part, field_of, fields_of, has_values, is_event_of, is_lost_or, is_of_step, is_required, key_values,
-    is_rewritten, keys_at, time_of,
+    Log, asked_at, bare, bare_is_part, field_of, fields_of, has_values, is_event_of, is_lost_or,
+    is_of_step, is_required, is_rewritten, key_values, keys_at, time_of,
 };
 #[cfg(verus_keep_ghost)]
 use crate::told::there;
@@ -25,9 +25,9 @@ use opentide_eql::reading::{Expr, Length, Says, Sequence, Term};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::keys::as_keys;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::value::{Key, Order, Record, Value, key, keys};
-#[cfg(verus_keep_ghost)]
 use opentide_semantics::value::Text;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::value::{Key, Order, Record, Value, key, keys};
 use vstd::prelude::*;
 
 verus! {
