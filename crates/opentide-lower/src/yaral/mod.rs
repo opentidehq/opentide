@@ -29,6 +29,7 @@ mod lists;
 pub mod meaning;
 mod named;
 mod numbers;
+mod parts;
 mod patterns;
 mod plans;
 mod quantify;
@@ -46,11 +47,12 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::LazyLock;
 
 use opentide_core::ByteSpan;
-use opentide_yaral::reading::{self, Change, File, Kind, Part};
+use opentide_yaral::reading::{self, Change, File};
 use vstd::prelude::*;
 
 use kinds::Typed;
 use named::{Named, Names};
+use parts::walk;
 use query::Stage;
 
 #[cfg(verus_keep_ghost)]
@@ -224,73 +226,6 @@ impl Lowering<'_, '_> {
             i += 1;
         }
         None
-    }
-}
-
-/// A part and the parts in it: each before what is in it, in the query's order.
-///
-/// The names of arguments and the variables of fields' paths are no parts of
-/// their own, and a column right under `in` is left out: `in` reads the column,
-/// not a row of its table. A loop, as a chain of `and` may be of any length.
-// unproved(pending #5246)
-pub(super) fn walk(part: &Part) -> impl Iterator<Item = &Part> {
-    let mut todo = vec![part];
-    std::iter::from_fn(move || {
-        let one = todo.pop()?;
-        let from = todo.len();
-        under(one, &mut todo);
-        // The first of them is taken next.
-        if let Some(new) = todo.get_mut(from..) {
-            new.reverse();
-        }
-        Some(one)
-    })
-}
-
-/// Puts the parts right under a part at the end of `out`, in their order.
-// unproved(pending #5246)
-fn under<'p>(part: &'p Part, out: &mut Vec<&'p Part>) {
-    match &part.is {
-        Kind::And(of)
-        | Kind::Or(of)
-        | Kind::If(of)
-        | Kind::Of(_, of)
-        | Kind::Array(of)
-        | Kind::Broken(of)
-        | Kind::Deep(of, _) => out.extend(of),
-        Kind::Not(of) | Kind::Minus(of) | Kind::Each(_, of) => out.push(of),
-        Kind::Compare(left, _, right, _) => out.extend([left.as_ref(), right.as_ref()]),
-        Kind::In(left, _, right, _) => {
-            let column = |side: &Part| matches!(side.is, Kind::Column(..));
-            // `(%t.c) in %l`: a column in parentheses is not right under `in`.
-            // What is right under it begins where it does.
-            if !(column(left) && left.at.start == part.at.start) {
-                out.push(left);
-            }
-            // The parser takes no parentheses on the right.
-            if !column(right) {
-                out.push(right);
-            }
-        }
-        Kind::Math(first, rest) => {
-            out.push(first);
-            out.extend(rest.iter().map(|(_, part)| part));
-        }
-        Kind::Call(call) => out.extend(call.args.iter().filter_map(|a| a.value.as_ref())),
-        Kind::Write(write) => out.extend(write.args.iter().filter_map(|a| a.value.as_ref())),
-        Kind::Field(_)
-        | Kind::Column(..)
-        | Kind::Variable(_)
-        | Kind::Count(_)
-        | Kind::Bound(_)
-        | Kind::Word(_)
-        | Kind::List(_)
-        | Kind::Text(_)
-        | Kind::Regex(_)
-        | Kind::Int(_)
-        | Kind::Real(_)
-        | Kind::Duration(_)
-        | Kind::Bool(_) => {}
     }
 }
 
