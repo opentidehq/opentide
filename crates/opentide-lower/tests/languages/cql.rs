@@ -373,7 +373,11 @@ fn an_inline_flag_and_a_named_group_are_read_away() {
 /// LogScale does not read `(?P<name>`: the expression is a box.
 #[test]
 fn a_group_named_as_python_names_one_is_a_box() {
-    for query in ["a=/(?P<m>y)/", r#"regex("(?P<m>y)", field=a)"#, "/(?P<m>y)/"] {
+    for query in [
+        "a=/(?P<m>y)/",
+        r#"regex("(?P<m>y)", field=a)"#,
+        "/(?P<m>y)/",
+    ] {
         let module = module(query);
         assert!(module.contains("\"box\":"), "{query}: {module}");
         assert!(!module.contains("\"op\":\"regex\""), "{query}: {module}");
