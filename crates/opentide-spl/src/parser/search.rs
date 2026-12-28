@@ -151,7 +151,8 @@ fn compared_at(p: &Parser<'_>, n: usize) -> bool {
     compares(p, n) || loose(kind(p, n)) || (on(p, n, K::IDENT) && p.nth_text(n) == "IN")
 }
 
-/// `by`, which ends the `where` of a `tstats` (any case), and is no field: `by=1` is a term.
+/// `by` or `groupby`, which ends the `where` of a `tstats` (any case), and is no field: `by=1` is
+/// a term.
 #[verus_spec(r =>
     requires
         ready(*p),
@@ -159,8 +160,13 @@ fn compared_at(p: &Parser<'_>, n: usize) -> bool {
         r ==> p@.live(),
         p@.cut() || r == g::by(p@.toks, p@.pos),
 )]
+#[inline]
 fn at_by(p: &Parser<'_>) -> bool {
-    on(p, 0, K::IDENT) && is(p.current_text(), "by") && !compared_at(p, 1)
+    if !on(p, 0, K::IDENT) {
+        return false;
+    }
+    let word = p.current_text();
+    (is(word, "by") || is(word, "groupby")) && !compared_at(p, 1)
 }
 
 /// That `by` where a term or a value should be: `a OR by b`, `a= by b`.
@@ -1185,6 +1191,11 @@ fn listed(p: &mut Parser<'_>, search: bool) {
     ensures
         ready(*final(p)),
         tried(final(p)@, old(p)@, r, g::filter(old(p)@.toks, old(p)@.pos)),
+        r ==> final(p)@.left() < old(p)@.left(),
+        final(p)@.cut() || r == (g::on(old(p)@.toks, old(p)@.pos, K::L_PAREN) || g::filters(
+            old(p)@.toks,
+            old(p)@.pos,
+        )),
     decreases old(p)@.left(), 5nat,
 )]
 pub(super) fn filter_value(p: &mut Parser<'_>) -> bool {

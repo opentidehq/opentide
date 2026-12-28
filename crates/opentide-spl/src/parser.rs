@@ -8,7 +8,7 @@ pub(crate) mod expr;
 mod rest;
 mod search;
 mod stats;
-mod table;
+pub(crate) mod table;
 
 #[cfg(verus_keep_ghost)]
 use crate::grammar as g;

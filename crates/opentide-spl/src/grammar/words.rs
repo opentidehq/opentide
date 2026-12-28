@@ -53,13 +53,6 @@ pub open spec fn call(t: Seq<Tok>, i: int) -> bool {
     on(t, i, K::IDENT) && on(t, i + 1, K::L_PAREN)
 }
 
-/// Whether token `i` is `true` or `false`, in lower or upper case, with no `(` after it: there it
-/// names nothing, where a call may start.
-pub open spec fn bare_boolean(t: Seq<Tok>, i: int) -> bool {
-    on(t, i, K::IDENT) && (t[i].text == "true"@ || t[i].text == "false"@ || t[i].text == "TRUE"@
-        || t[i].text == "FALSE"@) && !on(t, i + 1, K::L_PAREN)
-}
-
 // ---- Names
 /// Whether token `i` is a word: a name, a number or any other.
 pub open spec fn word_token(t: Seq<Tok>, i: int) -> bool {

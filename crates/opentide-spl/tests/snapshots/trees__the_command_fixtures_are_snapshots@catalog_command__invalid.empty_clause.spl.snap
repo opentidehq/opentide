@@ -1,0 +1,21 @@
+---
+source: crates/opentide-spl/tests/trees.rs
+expression: render(&body(path))
+input_file: crates/testdata/corpus/spl/catalog_command__invalid.empty_clause.spl
+---
+SOURCE_FILE@0..18
+  PIPELINE@0..18
+    PIPE@0..1 "|"
+    WHITESPACE@1..2 " "
+    CATALOG_COMMAND@2..18
+      CATALOG_COMMAND_NAME@2..10
+        CATALOG_COMMAND_WORD@2..10 "inputcsv"
+      WHITESPACE@10..11 " "
+      ARGUMENT_LIST@11..18
+        IDENTIFIER@11..12
+          IDENT@11..12 "t"
+        WHITESPACE@12..13 " "
+        WHERE_KW@13..18 "where"
+        SEARCH_EXPRESSION@18..18
+--
+18..18: expected a search term

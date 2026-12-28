@@ -1,23 +1,15 @@
 //! The pipeline: stages between pipes, in a query and in a subsearch.
 
 use super::stats::{stats_command, tstats_command};
-use super::words::keyword;
 use super::{
-    assignments, condition, directive, exactly, compares, left, loose, on, onward, reserved, search,
-    spells, starts_term, word,
+    assignments, condition, directive, exactly, compares, left, loose, on, onward, reserved, rest, search,
+    spells, starts_term, table, word,
 };
 use crate::syntax::SyntaxKind as K;
 use opentide_parse::Tok;
 use vstd::prelude::*;
 
 verus! {
-
-pub uninterp spec fn table_named(text: Seq<char>) -> bool;
-pub uninterp spec fn table_command(t: Seq<Tok>, i: int) -> Option<int>;
-pub uninterp spec fn rest_named(text: Seq<char>) -> bool;
-pub uninterp spec fn rest_catalogued(text: Seq<char>) -> bool;
-pub uninterp spec fn rest_command(t: Seq<Tok>, i: int, first: bool) -> Option<int>;
-pub uninterp spec fn rest_catalog(t: Seq<Tok>, i: int) -> Option<int>;
 
 /// Whether `text` is a command of the chart family, whose series a `where` may cut.
 pub open spec fn charts(text: Seq<char>) -> bool {
@@ -40,8 +32,8 @@ pub open spec fn known(text: Seq<char>) -> bool {
     spells(text, "search"@) || spells(text, "where"@) || spells(text, "eval"@) || spells(
         text,
         "tstats"@,
-    ) || spells(text, "mstats"@) || aggregates(text) || table_named(text) || rest_named(text)
-        || rest_catalogued(text)
+    ) || spells(text, "mstats"@) || aggregates(text) || table::named(text) || rest::named(text)
+        || rest::catalogued(text)
 }
 
 /// Whether the body of a subsearch, or a query's, ends at token `i`.
@@ -57,7 +49,7 @@ pub open spec fn goes_on(t: Seq<Tok>, i: int) -> bool {
 /// `stage: MACRO | terms | name arguments`, where a command stands: a macro may be the whole stage,
 /// or its start. What follows a macro is read as terms, whatever it stands for.
 pub open spec fn command(t: Seq<Tok>, i: int, first: bool) -> Option<int>
-    decreases left(t, i), 30nat,
+    decreases left(t, i), 43nat,
 {
     if on(t, i, K::MACRO_TOKEN) {
         if goes_on(t, i) {
@@ -74,7 +66,7 @@ pub open spec fn command(t: Seq<Tok>, i: int, first: bool) -> Option<int>
 
 /// The command whose name is token `i`, in any case.
 pub open spec fn named(t: Seq<Tok>, i: int, first: bool) -> Option<int>
-    decreases left(t, i), 29nat,
+    decreases left(t, i), 42nat,
 {
     let name = t[i].text;
     if !on(t, i, K::IDENT) {
@@ -89,12 +81,12 @@ pub open spec fn named(t: Seq<Tok>, i: int, first: bool) -> Option<int>
         tstats_command(t, i)
     } else if aggregates(name) {
         stats_command(t, i, charts(name), spells(name, "geostats"@))
-    } else if table_named(name) {
-        table_command(t, i)
-    } else if rest_named(name) {
-        rest_command(t, i, first)
+    } else if table::named(name) {
+        table::command(t, i)
+    } else if rest::named(name) {
+        rest::command(t, i, first)
     } else {
-        rest_catalog(t, i)
+        rest::catalog(t, i)
     }
 }
 
@@ -117,7 +109,7 @@ pub open spec fn bare(t: Seq<Tok>, i: int) -> bool {
 /// The first stage, `piped` when a pipe is before it. A query that starts with none starts with
 /// terms, also after `search`; a field of that name is one: `search=5`.
 pub open spec fn first_stage(t: Seq<Tok>, i: int, sub: bool, piped: bool) -> Option<int>
-    decreases left(t, i), 31nat,
+    decreases left(t, i), 44nat,
 {
     if ends(t, i, sub) {
         None
@@ -156,7 +148,7 @@ pub open spec fn stages(t: Seq<Tok>, i: int, sub: bool) -> Option<int>
 
 /// `pipeline: "|"? first_stage ("|" stage)* "|"?`.
 pub open spec fn pipeline(t: Seq<Tok>, i: int, sub: bool) -> Option<int>
-    decreases left(t, i), 32nat,
+    decreases left(t, i), 45nat,
 {
     let start = if on(t, i, K::PIPE) {
         i + 1

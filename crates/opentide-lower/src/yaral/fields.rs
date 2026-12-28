@@ -30,7 +30,7 @@ pub(super) enum Step {
 }
 
 /// What a path reads when the event does not have it.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum Zero {
     Text,
     Int,
@@ -69,6 +69,14 @@ pub(super) struct Path {
     pub zero: Zero,
     /// Whether the last field is a repeated one, not yet indexed.
     pub list: bool,
+}
+
+impl Path {
+    /// Whether a field of it is a repeated one, of which no element is picked.
+    pub(super) fn repeats(&self) -> bool {
+        let repeated = |s: &Step| matches!(s, Step::Field { repeated: true, .. });
+        self.steps.iter().any(repeated)
+    }
 }
 
 /// The data source a path starts with, if it names one.
@@ -182,7 +190,8 @@ fn consume(steps: &mut [Step]) {
     }
 }
 
-/// The path as a column's name.
+/// The path as a column's name, a different one for each path: a key's `"` and
+/// `\` are escaped.
 pub(super) fn written(steps: &[Step]) -> String {
     let mut out = String::new();
     for step in steps {
@@ -200,10 +209,27 @@ pub(super) fn written(steps: &[Step]) -> String {
             }
             Step::Label(key) | Step::Key(key) => {
                 out.push_str("[\"");
-                out.push_str(key);
+                for c in key.chars() {
+                    if matches!(c, '"' | '\\') {
+                        out.push('\\');
+                    }
+                    out.push(c);
+                }
                 out.push_str("\"]");
             }
         }
+    }
+    out
+}
+
+/// A column's name up to its first key, without the places in it: the path of
+/// the map or the repeated field that it is a part of.
+pub(super) fn without_places(name: &str) -> String {
+    let path = name.split("[\"").next().unwrap_or_default();
+    let mut names = path.split('[');
+    let mut out = names.next().unwrap_or_default().to_owned();
+    for rest in names {
+        out.push_str(rest.split_once(']').map_or("", |(_, after)| after));
     }
     out
 }
@@ -221,8 +247,18 @@ fn step_into(base: Term, step: &Step, at: ByteSpan) -> Term {
     let got = |base: Term, key: Term| call("get", vec![base, key]).at(at, &[]);
     match step {
         Step::Field { name, .. } => got(base, Term::text(name)),
-        Step::Index(n) => got(base, Term::constant(Constant::Int(*n))),
-        Step::Key(key) => got(base, Term::text(key)),
+        // As a list: a column with one message is that message, of which `get`
+        // of a number would read a key.
+        Step::Index(n) => {
+            let all = call("list_concat", vec![base]).at(at, &[]);
+            got(all, Term::constant(Constant::Int(*n)))
+        }
+        // "Map access refers to multiple values" under a repeated field, and
+        // "will deterministic return the first value".
+        Step::Key(key) => {
+            let all = call("list_concat", vec![got(base, Term::text(key))]).at(at, &[]);
+            got(all, Term::constant(Constant::Int(0)))
+        }
         Step::Label(key) => {
             let entry = Term::element("$label");
             let is_key = Predicate::test(
@@ -412,6 +448,19 @@ impl Input {
         name
     }
 
+    /// The column of a map or a repeated field in the event itself, before
+    /// anything is unnested: of a field below a repeated one, all its values.
+    /// A map that is not there is left as it is.
+    pub(super) fn whole(&mut self, path: &Path, at: ByteSpan) -> String {
+        let name = format!("$whole.{}", written(&path.steps));
+        let mut value = value_of(None, &path.steps, at);
+        if path.repeats() {
+            value = call("coalesce", vec![value, empty_list()]).at(at, &[]);
+        }
+        self.set(0, &name, value);
+        name
+    }
+
     /// The column that has each value of several fields in a copy of the event
     /// of its own: `group(principal.ip, target.ip)`.
     pub(super) fn gathered(&mut self, profile: &Profile, of: &[Path], at: ByteSpan) -> String {
@@ -419,8 +468,7 @@ impl Input {
             .iter()
             .map(|path| {
                 let value = value_of(None, &path.steps, at);
-                let many = |s: &Step| matches!(s, Step::Field { repeated: true, .. });
-                if path.steps.iter().any(many) {
+                if path.repeats() {
                     return call("coalesce", vec![value, empty_list()]).at(at, &[]);
                 }
                 let value = match path.zero.term(profile) {
@@ -527,9 +575,10 @@ impl Input {
     /// The columns this input made, which a join has to carry.
     pub(super) fn columns(&self) -> Vec<String> {
         let mut out = Vec::new();
+        let mut seen = BTreeSet::new();
         for (set, _) in &self.depths {
             for (name, _) in set {
-                if !out.contains(name) {
+                if seen.insert(name) {
                     out.push(name.clone());
                 }
             }

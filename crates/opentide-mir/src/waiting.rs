@@ -12,7 +12,7 @@ use opentide_semantics::env::{Fate, Scope as Sees, Stop};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::meaning::World;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::sequence::{self as formal, Entry, Found, Shared, Waiting, last_of};
+use opentide_semantics::sequence::{self as formal, Entry, Found, Shared, Waiting, first_of};
 
 #[cfg(verus_keep_ghost)]
 use crate::every::{all_whole, founds_of, lemma_extending, to_founds};
@@ -210,33 +210,33 @@ fn no_longer(h: &Hunt<'_>, waiting: &mut Vec<Vec<Met<'_>>>, row: Met<'_>, many: 
         is_met(*h, row),
     ensures
         match r {
-            Some(one) => is_met(*h, one) && last_of(found_of(rows@), met_of(row)) == Some(met_of(one)),
-            None => last_of(found_of(rows@), met_of(row)) is None,
+            Some(one) => is_met(*h, one) && first_of(found_of(rows@), met_of(row)) == Some(met_of(one)),
+            None => first_of(found_of(rows@), met_of(row)) is None,
         },
 )]
 fn as_in<'a>(h: &Hunt<'a>, rows: &Vec<Met<'a>>, row: Met<'a>) -> Option<Met<'a>> {
-    let mut n = rows.len();
+    let mut n: usize = 0;
     proof_decl! { let ghost all = found_of(rows@); }
-    proof! { assert(all.take(n as int) =~= all); }
+    proof! { assert(all.skip(0) =~= all); }
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             n <= rows@.len(),
             all_met(*h, rows@),
             is_met(*h, row),
             all == found_of(rows@),
-            last_of(all.take(n as int), met_of(row)) == last_of(all, met_of(row)),
-        decreases n,
+            first_of(all.skip(n as int), met_of(row)) == first_of(all, met_of(row)),
+        decreases rows@.len() - n,
     ))]
-    while n > 0 {
-        let one = rows[n - 1];
+    while n < rows.len() {
+        let one = rows[n];
         proof! {
-            assert(all.take(n as int).last() == met_of(one));
-            assert(all.take(n as int).drop_last() =~= all.take(n - 1));
+            assert(all.skip(n as int)[0] == met_of(one));
+            assert(all.skip(n as int).skip(1) =~= all.skip(n + 1));
         }
         if one.turn == row.turn && one_key(h, one, row) {
             return Some(one);
         }
-        n -= 1;
+        n += 1;
     }
     None
 }
@@ -317,7 +317,7 @@ proof fn lemma_fed(h: Hunt, p: Plan, waiting: Waiting, row: Entry, n: nat, f: Wo
     reveal(at_one);
     let x = search(h, p, f, s);
     assert(x.wanted.len() == h.wanted@.len());
-    formal::lemma_last_of(x.tables[x.slots[x.wanted[n - 1]].step], row);
+    formal::lemma_first_of(x.tables[x.slots[x.wanted[n - 1]].step], row);
     assert forall|a: Seq<Found>| #[trigger] (Seq::<Found>::empty() + a) == a by {
         assert(Seq::<Found>::empty() + a =~= a);
     }
@@ -394,7 +394,7 @@ spec fn can_go(h: Hunt, waiting: Waiting, row: Entry, i: int) -> Option<(Entry, 
     } else {
         None
     };
-    match (last_of(found_of(h.tables@[step]@), row), found) {
+    match (first_of(found_of(h.tables@[step]@), row), found) {
         (Some(row), Some(found)) if formal::extends(plain(h), found, row) => Some((row, found)),
         _ => None,
     }
@@ -487,8 +487,8 @@ proof fn lemma_at_one(
     assert(x.wanted[i] == h.wanted@[i]);
     assert(x.slots[h.wanted@[i] as int].step == step);
     assert(x.tables[step] == found_of(rows));
-    formal::lemma_last_of(found_of(rows), met_of(row));
-    if let Some(there) = last_of(found_of(rows), met_of(row)) {
+    formal::lemma_first_of(found_of(rows), met_of(row));
+    if let Some(there) = first_of(found_of(rows), met_of(row)) {
         let k = choose|k: int|
             0 <= k < found_of(rows).len() && #[trigger] found_of(rows)[k] == there;
         assert(there == met_of(rows[k]));
@@ -688,7 +688,7 @@ fn goes<'a>(
         copied(&waiting[earlier?])
     };
     proof! {
-        formal::lemma_last_of(found_of(h.tables@[step as int]@), met_of(row));
+        formal::lemma_first_of(found_of(h.tables@[step as int]@), met_of(row));
         if i == 0 {
             assert(found_of(found@) =~= Seq::empty());
         }

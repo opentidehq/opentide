@@ -18,7 +18,7 @@ use crate::grammar::words as w;
 #[cfg(verus_keep_ghost)]
 use crate::parser::expr::OR;
 use crate::syntax::SyntaxKind as K;
-use opentide_parse::Parser;
+use opentide_parse::{CompletedMarker, Parser};
 #[cfg(verus_keep_ghost)]
 use opentide_parse::{Tok, group_follows};
 use vstd::prelude::*;
@@ -40,6 +40,23 @@ broadcast use group_follows;
 )]
 pub(super) fn kw(p: &Parser<'_>, word: &str) -> bool {
     (on(p, 0, K::IDENT) || on(p, 0, K::FIELD_WORD)) && is(p.current_text(), word)
+}
+
+/// Whether the clause of `tstats` starts here: `by`, or `groupby`.
+#[verus_spec(r =>
+    requires
+        ready(*p),
+    ensures
+        r ==> p@.live(),
+        p@.cut() || r == gs::tstats_grouping(p@.toks, p@.pos),
+)]
+#[inline]
+fn at_tstats_grouping(p: &Parser<'_>) -> bool {
+    if !(on(p, 0, K::IDENT) || on(p, 0, K::FIELD_WORD)) {
+        return false;
+    }
+    let word = p.current_text();
+    is(word, "by") || is(word, "groupby")
 }
 
 /// Whether the stage ends here.
@@ -68,24 +85,6 @@ pub(super) fn at_stage_end(p: &Parser<'_>) -> bool {
 pub(super) fn at_name(p: &Parser<'_>) -> bool {
     (on(p, 0, K::IDENT) || on(p, 0, K::FIELD_WORD) || on(p, 0, K::SEARCH_WORD_TOKEN))
         && !reserved(p)
-}
-
-/// `true`, `false`, `TRUE` or `FALSE` with no `(`: where a call can start,
-/// the boolean keyword is only the name of one, so it wants its `(`.
-#[verus_spec(r =>
-    requires
-        ready(*p),
-    ensures
-        r ==> p@.live(),
-        p@.cut() || r == w::bare_boolean(p@.toks, p@.pos),
-)]
-pub(super) fn at_bare_boolean(p: &Parser<'_>) -> bool {
-    if !on(p, 0, K::IDENT) {
-        return false;
-    }
-    let word = p.current_text();
-    (word == "true" || word == "false" || word == "TRUE" || word == "FALSE")
-        && !on(p, 1, K::L_PAREN)
 }
 
 /// A plain name (`identifier` in the grammar): no field word, no number.
@@ -120,7 +119,8 @@ pub(super) fn at_field(p: &Parser<'_>) -> bool {
         p@.cut() || r == w::option(p@.toks, p@.pos),
 )]
 pub(super) fn at_option(p: &Parser<'_>) -> bool {
-    at_field(p) && on(p, 1, K::EQ)
+    // The `=` first: most words have none after them.
+    on(p, 1, K::EQ) && at_field(p)
 }
 
 /// `"Display Name"`: a field name in double quotes. In single quotes a name with a space is two
@@ -196,27 +196,19 @@ pub(super) fn at_call(p: &Parser<'_>) -> bool {
 )]
 #[inline]
 fn at_prefix(p: &Parser<'_>) -> bool {
+    if !on(p, 0, K::IDENT) {
+        return false;
+    }
+    let word = p.current_text();
     proof! {
+        reveal(g::spells);
         if gs::prefix_at(p@.toks, p@.pos) {
             gs::lemma_prefix_is_a_field(p@.toks, p@.pos);
         }
     }
-    on(p, 0, K::IDENT) && (p.current_text() == "PREFIX" || at_prefix_in_another_case(p))
-}
-
-#[verus_spec(r =>
-    requires
-        ready(*p),
-    ensures
-        r ==> p@.live(),
-        p@.cut() || r == (w::call(p@.toks, p@.pos) && g::word(p@.toks, p@.pos, "PREFIX"@) && g::on(
-            p@.toks,
-            p@.pos + 2,
-            K::TERM_TEXT_TOKEN,
-        )),
-)]
-fn at_prefix_in_another_case(p: &Parser<'_>) -> bool {
-    at_call(p) && super::at_word(p, "PREFIX") && on(p, 2, K::TERM_TEXT_TOKEN)
+    // The length first, which rules out most names. In another case it wants its `(` and its text.
+    is(word, "PREFIX")
+        && (word == "PREFIX" || (on(p, 1, K::L_PAREN) && on(p, 2, K::TERM_TEXT_TOKEN)))
 }
 
 /// Every comma here.
@@ -309,7 +301,7 @@ pub(super) fn list_commas(p: &mut Parser<'_>, any: bool) {
             Some(w::name_end(old(p)@.toks, old(p)@.pos)),
         ),
 )]
-pub(super) fn name_leaf(p: &mut Parser<'_>) {
+pub(super) fn name_leaf(p: &mut Parser<'_>) -> CompletedMarker {
     proof_decl! {
         let ghost begun = p@;
         let ghost t = p@.toks;
@@ -345,7 +337,7 @@ pub(super) fn name_leaf(p: &mut Parser<'_>) {
         quoted = true;
         p.bump();
     }
-    m.complete(p, K::IDENTIFIER.raw());
+    m.complete(p, K::IDENTIFIER.raw())
 }
 
 /// Whether the current token is a word: a name, a number or any other.
@@ -373,7 +365,7 @@ fn at_word_token(p: &Parser<'_>) -> bool {
             kind.0
         },
 )]
-fn name_kind(kind: rowan::SyntaxKind) -> rowan::SyntaxKind {
+pub(super) fn name_kind(kind: rowan::SyntaxKind) -> rowan::SyntaxKind {
     if kind.0 == K::SEARCH_WORD_TOKEN.raw().0 {
         K::FIELD_WORD.raw()
     } else {
@@ -425,7 +417,9 @@ pub(super) fn option_value(p: &mut Parser<'_>) -> bool {
         K::IDENT => {
             expr::name_or_call(p);
         }
-        K::FIELD_WORD => name_leaf(p),
+        K::FIELD_WORD => {
+            name_leaf(p);
+        }
         K::NUMBER_TOKEN => {
             leaf(p, K::NUMBER, K::NUMBER_TOKEN);
         }
@@ -620,7 +614,7 @@ fn alias(p: &mut Parser<'_>) {
         ready(*final(p)),
         final(p)@.reads(old(p)@, gs::glued_rest(old(p)@.toks, old(p)@.pos + 1)),
 )]
-fn glued_alias(p: &mut Parser<'_>, name: opentide_parse::CompletedMarker) {
+fn glued_alias(p: &mut Parser<'_>, name: CompletedMarker) {
     proof! { reveal_with_fuel(gs::glued_rest, 2); }
     let call = name.precede(p);
     p.bump();
@@ -636,7 +630,7 @@ fn glued_alias(p: &mut Parser<'_>, name: opentide_parse::CompletedMarker) {
         ready(*final(p)),
         final(p)@.reads(old(p)@, gs::glued_rest(old(p)@.toks, old(p)@.pos)),
 )]
-fn glued_rest(p: &mut Parser<'_>) {
+pub(super) fn glued_rest(p: &mut Parser<'_>) {
     proof_decl! {
         let ghost begun = p@;
         let ghost t = p@.toks;
@@ -714,21 +708,21 @@ fn by_field(p: &mut Parser<'_>) -> bool {
         eats(final(p)@, old(p)@, gs::named_field(old(p)@.toks, old(p)@.pos)),
         final(p)@.left() < old(p)@.left(),
 )]
-fn named_field(p: &mut Parser<'_>) {
+pub(super) fn named_field(p: &mut Parser<'_>) {
     proof! {
         if p@.live() {
             w::lemma_name_end(p@.toks, p@.pos);
         }
     }
-    let prefix = super::at_word(p, "prefix");
-    let call = p.start();
-    name_leaf(p);
-    if !prefix && on(p, 0, K::L_PAREN) && p.touches_previous() {
+    // The first word, read before the name moves past it.
+    let ident = on(p, 0, K::IDENT);
+    let word = p.current_text();
+    let name = name_leaf(p);
+    if on(p, 0, K::L_PAREN) && p.touches_previous() && !(ident && is(word, "prefix")) {
+        let call = name.precede(p);
         p.bump();
         glued_rest(p);
         call.complete(p, K::FUNCTION_CALL.raw());
-    } else {
-        call.abandon(p);
     }
 }
 
@@ -879,19 +873,34 @@ fn by_next(p: &mut Parser<'_>, chart: bool) -> bool {
         stats_option(p);
         true
     } else if on(p, 0, K::COMMA) {
-        // The first comma by itself: the list goes on because it was read.
-        proof! {
-            w::lemma_comma_run(p@.toks, p@.pos + 1);
-        }
-        p.bump();
-        commas(p);
-        // In a chart a `where` ends the fields.
-        if !(chart && kw(p, "where")) {
-            by_field(p);
-        }
+        by_after_commas(p, chart);
         true
     } else {
         !(chart && kw(p, "where")) && by_field(p)
+    }
+}
+
+/// The commas here, and the field after them.
+#[verus_spec(
+    requires
+        ready(*old(p)),
+        old(p)@.live(),
+        old(p)@.cut() || g::on(old(p)@.toks, old(p)@.pos, K::COMMA),
+    ensures
+        ready(*final(p)),
+        final(p)@.left() < old(p)@.left(),
+        eats(final(p)@, old(p)@, gs::by_after_commas(old(p)@.toks, old(p)@.pos, chart)),
+)]
+fn by_after_commas(p: &mut Parser<'_>, chart: bool) {
+    // The first comma by itself: the list goes on because it was read.
+    proof! {
+        w::lemma_comma_run(p@.toks, p@.pos + 1);
+    }
+    p.bump();
+    commas(p);
+    // An option is no field, and in a chart a `where` ends them.
+    if !(at_stats_option(p) || chart && kw(p, "where")) {
+        by_field(p);
     }
 }
 
@@ -1121,27 +1130,24 @@ fn limit(p: &mut Parser<'_>) {
     }
 }
 
-/// What a chart's `where` compares with: `5`, `-5`, `1e5`, `"5"`. Which of
+/// What a chart's `where` compares with: `5`, `-5`, `1e5`, `"5"`, or a plain word. Which of
 /// them is a number, the arguments' check says.
 #[verus_spec(r =>
     requires
         ready(*old(p)),
     ensures
         ready(*final(p)),
-        r ==> old(p)@.live() && final(p)@.steps(old(p)@),
-        !r ==> final(p)@ == old(p)@,
-        final(p)@.cut() || r == (g::on(old(p)@.toks, old(p)@.pos, K::NUMBER_TOKEN) || g::on(
-            old(p)@.toks,
-            old(p)@.pos,
-            K::STRING_TOKEN,
-        ) || g::on(old(p)@.toks, old(p)@.pos, K::FIELD_WORD) || g::on(
-            old(p)@.toks,
-            old(p)@.pos,
-            K::SEARCH_WORD_TOKEN,
-        )),
+        tried(
+            final(p)@,
+            old(p)@,
+            r,
+            gs::threshold(old(p)@.toks, old(p)@.pos),
+        ),
 )]
 fn threshold(p: &mut Parser<'_>) -> bool {
-    if on(p, 0, K::NUMBER_TOKEN) {
+    if at_ident(p) {
+        name_leaf(p);
+    } else if on(p, 0, K::NUMBER_TOKEN) {
         leaf(p, K::NUMBER, K::NUMBER_TOKEN);
     } else if on(p, 0, K::STRING_TOKEN) {
         leaf(p, K::STR, K::STRING_TOKEN);
@@ -1164,7 +1170,11 @@ fn threshold(p: &mut Parser<'_>) -> bool {
         p@.cut() || r == gs::reset_at(p@.toks, p@.pos),
 )]
 fn at_reset_option(p: &Parser<'_>) -> bool {
-    super::at_word(p, "reset_before") || super::at_word(p, "reset_after")
+    if !on(p, 0, K::IDENT) {
+        return false;
+    }
+    let word = p.current_text();
+    is(word, "reset_before") || is(word, "reset_after")
 }
 
 /// An option of a stats command: `name=value`, or a `reset_...=` condition.
@@ -1579,8 +1589,8 @@ fn measures(p: &mut Parser<'_>) {
     ))]
     loop {
         let comma = any && eat(p, K::COMMA);
-        // `by` is never an aggregate here ("Missing aggregates to perform").
-        if kw(p, "by") {
+        // `by` and `groupby` are never aggregates here ("Missing aggregates to perform").
+        if at_tstats_grouping(p) {
             break;
         }
         if at_stage_end(p)
@@ -1653,7 +1663,7 @@ fn where_search(p: &mut Parser<'_>) {
     search::search_expression_before_by(p);
 }
 
-/// `tstats [options] aggregates [from datamodel=x] [where terms] [by ...]`.
+/// `tstats [options] aggregates [from datamodel=x] [where terms] [by|groupby ...]`.
 #[verus_spec(
     requires
         ready(*old(p)),
@@ -1695,7 +1705,7 @@ fn counted(p: &mut Parser<'_>) {
 fn narrowed(p: &mut Parser<'_>) {
     from_model(p);
     where_search(p);
-    if kw(p, "by") {
+    if at_tstats_grouping(p) {
         by_clause(p, false, true);
     }
 }

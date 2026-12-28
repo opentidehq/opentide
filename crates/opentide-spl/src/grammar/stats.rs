@@ -5,8 +5,8 @@
 //! the grammar does not say: `crate::arguments` and `crate::types` do.
 
 use super::words::{
-    bare_boolean, call, comma_run, command_option, field, identifier, keyword, name_end, option,
-    option_name_end, option_value, prefix_clause, stage_end,
+    call, comma_run, command_option, field, identifier, keyword, name_end, option, option_name_end,
+    option_value, prefix_clause, stage_end,
 };
 use super::{
     ahead, exactly, expr, left, name_or_call, on, onward, search, starts_search, subsearch, then, word,
@@ -257,19 +257,26 @@ pub open spec fn by_goes_on(t: Seq<Tok>, i: int, chart: bool) -> bool {
     stats_option_at(t, i) || on(t, i, K::COMMA) || more_field_at(t, i, chart)
 }
 
-/// `option | ","+ by_field? | by_field`.
+/// `","+ by_field?`, at the first comma. An option is one after a comma too: `by _time, span=1h`.
+pub open spec fn by_after_commas(t: Seq<Tok>, i: int, chart: bool) -> Option<int>
+    decreases left(t, i), 21nat,
+{
+    let c = comma_run(t, i);
+    if i <= c && more_field_at(t, c, chart) && !stats_option_at(t, c) {
+        by_field(t, c)
+    } else {
+        Some(c)
+    }
+}
+
+/// `option | by_after_commas | by_field`.
 pub open spec fn by_next(t: Seq<Tok>, i: int, chart: bool) -> Option<int>
     decreases left(t, i), 22nat,
 {
     if stats_option_at(t, i) {
         stats_option(t, i)
     } else if on(t, i, K::COMMA) {
-        let c = comma_run(t, i);
-        if i <= c && more_field_at(t, c, chart) {
-            by_field(t, c)
-        } else {
-            Some(c)
-        }
+        by_after_commas(t, i, chart)
     } else {
         by_field(t, i)
     }
@@ -407,7 +414,7 @@ pub open spec fn subject(t: Seq<Tok>, i: int) -> Option<int>
     }
 }
 
-/// `("in" | "notin") FIELD | ("<" | ">") (NUMBER | STRING | WORD)`.
+/// `("in" | "notin") FIELD | ("<" | ">") threshold`.
 pub open spec fn limit(t: Seq<Tok>, i: int) -> Option<int> {
     if keyword(t, i, "in"@) || keyword(t, i, "notin"@) {
         if field(t, i + 1) {
@@ -415,12 +422,21 @@ pub open spec fn limit(t: Seq<Tok>, i: int) -> Option<int> {
         } else {
             None
         }
-    } else if (on(t, i, K::LT) || on(t, i, K::GT)) && (on(t, i + 1, K::NUMBER_TOKEN) || on(
-        t,
-        i + 1,
-        K::STRING_TOKEN,
-    ) || on(t, i + 1, K::FIELD_WORD) || on(t, i + 1, K::SEARCH_WORD_TOKEN)) {
-        Some(i + 2)
+    } else if on(t, i, K::LT) || on(t, i, K::GT) {
+        threshold(t, i + 1)
+    } else {
+        None
+    }
+}
+
+/// `NUMBER | STRING | WORD | IDENT`, what a chart's `where` compares with. A plain name is read
+/// as a name is: with several aggregates Splunk does not read the `where`.
+pub open spec fn threshold(t: Seq<Tok>, i: int) -> Option<int> {
+    if identifier(t, i) {
+        Some(name_end(t, i))
+    } else if on(t, i, K::NUMBER_TOKEN) || on(t, i, K::STRING_TOKEN) || on(t, i, K::FIELD_WORD)
+        || on(t, i, K::SEARCH_WORD_TOKEN) {
+        Some(i + 1)
     } else {
         None
     }
@@ -546,6 +562,12 @@ pub open spec fn stats_command(t: Seq<Tok>, i: int, chart: bool, geo: bool) -> O
 }
 
 // ---- tstats
+/// Whether token `i` starts the clause of `tstats`: `by`, or `groupby`, which only `tstats` (and
+/// `mstats`) read so.
+pub open spec fn tstats_grouping(t: Seq<Tok>, i: int) -> bool {
+    keyword(t, i, "by"@) || keyword(t, i, "groupby"@)
+}
+
 /// Whether token `i` is one of the options that are keywords of `tstats`: in lower case, or in any
 /// with its `=`.
 pub open spec fn tstats_keyword_at(t: Seq<Tok>, i: int) -> bool {
@@ -601,7 +623,7 @@ pub open spec fn measures(t: Seq<Tok>, i: int, any: bool) -> Option<int>
     } else {
         i
     };
-    if keyword(t, j, "by"@) {
+    if tstats_grouping(t, j) {
         if any {
             Some(j)
         } else {
@@ -667,11 +689,11 @@ pub open spec fn filtered(t: Seq<Tok>, i: int) -> Option<int>
     }
 }
 
-/// `("by" ...)?`, with the options that may lead in `tstats`.
+/// `(("by" | "groupby") ...)?`, with the options that may lead in `tstats`.
 pub open spec fn tstats_by(t: Seq<Tok>, i: int) -> Option<int>
     decreases left(t, i), 26nat,
 {
-    if keyword(t, i, "by"@) {
+    if tstats_grouping(t, i) {
         by_clause(t, i, false, true)
     } else {
         Some(i)

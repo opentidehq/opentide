@@ -4,19 +4,18 @@
 //! caller makes its box. A function is lowered only where the core expression
 //! gives the vendor's answer for every input the documentation speaks of.
 //!
-//! Verus: out of scope (rule 4): it is driven from `rowan` trees
+//! Verus: pending #5245
 
 use opentide_core::ByteSpan;
-use opentide_cql::ast;
 
 use crate::form::{Choice, Constant, Json, Op, Predicate, Term};
 use crate::profile::{Given, Lowers};
 use crate::words::{Case, Dialect, Span, Truth};
 
-use super::args::{Arg, Call};
 use super::expr::Ty;
 use super::filter::{regexp, text_test};
 use super::{Columns, Lowerer};
+use opentide_cql::reading::{Arg, Call, Kind};
 
 /// The column an event's time is in, as the vendor names it.
 pub(super) const TIMESTAMP: &str = "@timestamp";
@@ -35,7 +34,7 @@ impl Lowerer<'_> {
         if call.stray
             || call
                 .get("as")
-                .is_some_and(|name| name.literal(self.query).is_none_or(|n| n.is_empty()))
+                .is_some_and(|name| name.literal().is_none_or(|n| n.is_empty()))
         {
             return None;
         }
@@ -74,7 +73,7 @@ impl Lowerer<'_> {
                 if !call.only(&["duration", "as"]) {
                     return None;
                 }
-                let of = call.literal(self.query, "duration")?;
+                let of = call.literal("duration")?;
                 (self.constant_millis(&of, call.at)?, Ty::Num)
             }
             "array:length" => self.array_length(call, cols)?,
@@ -86,7 +85,7 @@ impl Lowerer<'_> {
                 if !call.only(&["source", "as"]) {
                     return None;
                 }
-                let name = call.literal(self.query, "source")?;
+                let name = call.literal("source")?;
                 let (term, numeric) = self.read(&name, cols, call.at);
                 (term, if numeric { Ty::Num } else { Ty::Any })
             }
@@ -107,7 +106,7 @@ impl Lowerer<'_> {
     fn row_value(&mut self, call: &Call, cols: &Columns) -> Option<(Term, Ty)> {
         let row = self.profile.row("function", &call.name)?;
         let primary = call
-            .function
+            .function()
             .and_then(opentide_cql::catalog::Function::unnamed_parameter)
             .map(|p| p.name.clone())
             .filter(|name| name != "as");
@@ -137,8 +136,8 @@ impl Lowerer<'_> {
     /// An argument that names a field, or is an expression.
     fn field_or_value(&mut self, value: &Arg, cols: &Columns, parameter: &str) -> Term {
         let named = matches!(parameter, "field" | "string");
-        match (named, value.literal(self.query), &value.expr) {
-            (true, Some(name), _) => self.read(&name, cols, value.at()).0,
+        match (named, value.literal()) {
+            (true, Some(name)) => self.read(&name, cols, value.at).0,
             _ => self.arg_value(value, cols).0,
         }
     }
@@ -153,7 +152,7 @@ impl Lowerer<'_> {
         if !call.only(&["condition", "then", "else", "as"]) {
             return None;
         }
-        let condition = call.get("condition")?.expr.clone()?;
+        let condition = call.get("condition")?.expr()?.clone();
         let then = call.get("then")?.clone();
         let otherwise = call.get("else")?.clone();
         let test = self.predicate(&condition, cols);
@@ -171,7 +170,7 @@ impl Lowerer<'_> {
         {
             return None;
         }
-        let ignore = call.flag(self.query, "ignoreEmpty", true)?;
+        let ignore = call.flag("ignoreEmpty", true)?;
         let parts = call.all("expressions");
         if parts.is_empty() {
             return None;
@@ -218,21 +217,21 @@ impl Lowerer<'_> {
         if !call.only(&["field", "regex", "replacement", "with", "flags", "as"]) {
             return None;
         }
-        let pattern = call.literal(self.query, "regex")?;
+        let pattern = call.literal("regex")?;
         let flags = match call.get("flags") {
-            Some(flags) => flags.literal(self.query)?,
+            Some(flags) => flags.literal()?,
             None => "m".to_owned(),
         };
         let re = regexp(&pattern, &flags)?;
         let mut new = match call.get("replacement").or_else(|| call.get("with")) {
-            Some(with) => with.literal(self.query)?,
+            Some(with) => with.literal()?,
             None => String::new(),
         };
         for (name, number) in &re.groups {
             new = new.replace(&format!("${{{name}}}"), &format!("${number}"));
         }
         let field = match call.get("field") {
-            Some(field) => field.literal(self.query)?,
+            Some(field) => field.literal()?,
             None => super::filter::RAW.to_owned(),
         };
         let read = self.read(&field, cols, call.at).0;
@@ -250,16 +249,14 @@ impl Lowerer<'_> {
     }
 
     fn round(&mut self, call: &Call, cols: &Columns) -> Option<(Term, Ty)> {
-        let unnamed = call
-            .literal(self.query, "field")
-            .is_some_and(|field| field.is_empty());
+        let unnamed = call.literal("field").is_some_and(|field| field.is_empty());
         if !call.only(&["field", "how", "as"]) || unnamed {
             return None;
         }
         let value = self.input(call, cols, "field")?;
         let value = self.numeric(value, Ty::Any, call.at);
         let how = match call.get("how") {
-            Some(how) => how.literal(self.query)?.to_ascii_lowercase(),
+            Some(how) => how.literal()?.to_ascii_lowercase(),
             None => "round".to_owned(),
         };
         let term = match how.as_str() {
@@ -305,7 +302,7 @@ impl Lowerer<'_> {
         }
         let value = self.input(call, cols, "field")?;
         let charset = match call.get("charset") {
-            Some(charset) => charset.literal(self.query)?,
+            Some(charset) => charset.literal()?,
             None => "UTF-8".to_owned(),
         };
         // Those a module has: another is left to a box.
@@ -324,11 +321,11 @@ impl Lowerer<'_> {
     fn parse_int(&mut self, call: &Call, cols: &Columns) -> Option<(Term, Ty)> {
         let radix = match call.get("radix") {
             None => 16,
-            Some(radix) => radix.literal(self.query)?.parse::<u8>().ok()?,
+            Some(radix) => radix.literal()?.parse::<u8>().ok()?,
         };
         let little = match call.get("endian") {
             None => false,
-            Some(endian) => match endian.literal(self.query)?.as_str() {
+            Some(endian) => match endian.literal()?.as_str() {
                 "little" => true,
                 "big" => false,
                 _ => return None,
@@ -458,11 +455,7 @@ impl Lowerer<'_> {
             return None;
         }
         let place = |of: &str, or: i64| match call.get(of) {
-            Some(a) => a
-                .literal(self.query)?
-                .parse::<i64>()
-                .ok()
-                .filter(|n| *n >= 0),
+            Some(a) => a.literal()?.parse::<i64>().ok().filter(|n| *n >= 0),
             None => Some(or),
         };
         let begin = place("begin", 0)?;
@@ -494,7 +487,7 @@ impl Lowerer<'_> {
         }
         let value = self.input(call, cols, "field")?;
         let mode = match call.get("mode") {
-            Some(mode) => mode.literal(self.query)?.to_ascii_lowercase(),
+            Some(mode) => mode.literal()?.to_ascii_lowercase(),
             None => "both".to_owned(),
         };
         let side = match mode.as_str() {
@@ -510,14 +503,14 @@ impl Lowerer<'_> {
     pub(super) fn zone(&self, call: &Call) -> Option<Choice<String>> {
         match call.get("timezone") {
             None => Some(Choice::any(&self.profile.unknown("time_zone"))),
-            Some(zone) => Some(zone_of(&zone.literal(self.query)?)?.into()),
+            Some(zone) => Some(zone_of(&zone.literal()?)?.into()),
         }
     }
 
     /// The time in a field: the event's, or the milliseconds another holds.
     pub(super) fn time_of(&mut self, call: &Call, cols: &Columns) -> Option<Term> {
         let name = match call.get("field") {
-            Some(field) => field.literal(self.query)?,
+            Some(field) => field.literal()?,
             None => TIMESTAMP.to_owned(),
         };
         if name == TIMESTAMP && !cols.made.contains(&name) && !cols.no_time {
@@ -549,12 +542,12 @@ impl Lowerer<'_> {
         // leaves out: a query that names one of them gets the box.
         if !call.only(&["field", "format", "timezone", "as", "caseSensitive"])
             || ["@timezone", "@error"].iter().any(|n| self.mentions(n))
-            || !call.flag(self.query, "caseSensitive", true)?
+            || !call.flag("caseSensitive", true)?
         {
             return None;
         }
         let format = match call.get("format") {
-            Some(format) => format.literal(self.query)?,
+            Some(format) => format.literal()?,
             None => ISO.to_owned(),
         };
         let value = self.input(call, cols, "field")?;
@@ -584,7 +577,7 @@ impl Lowerer<'_> {
             }
             _ => {
                 // Without a zone in the text or the call there is no time.
-                let zone = zone_of(&call.literal(self.query, "timezone")?)?;
+                let zone = zone_of(&call.literal("timezone")?)?;
                 let zone = zone.as_str();
                 match strftime(&format) {
                     Some(format) => Term::call("parse_time", vec![value])
@@ -606,10 +599,10 @@ impl Lowerer<'_> {
         if !call.only(&["field", "by", "index", "as"]) {
             return None;
         }
-        let by = plain_pattern(&call.literal(self.query, "by")?)?;
-        let index: i64 = call.literal(self.query, "index")?.parse().ok()?;
+        let by = plain_pattern(&call.literal("by")?)?;
+        let index: i64 = call.literal("index")?.parse().ok()?;
         let field = match call.get("field") {
-            Some(field) => field.literal(self.query)?,
+            Some(field) => field.literal()?,
             None => super::filter::RAW.to_owned(),
         };
         let read = self.read(&field, cols, call.at).0;
@@ -682,15 +675,8 @@ pub(super) fn zone_of(written: &str) -> Option<String> {
 /// a call in a call would double with each level.
 pub(super) fn simple(arg: &Arg) -> bool {
     matches!(
-        arg.expr,
-        Some(
-            ast::Expr::String(_)
-                | ast::Expr::Number(_)
-                | ast::Expr::Boolean(_)
-                | ast::Expr::FieldName(_)
-                | ast::Expr::Tag(_)
-                | ast::Expr::UnquotedPattern(_)
-        )
+        arg.expr().map(|e| &e.is),
+        Some(Kind::Text(_) | Kind::Number(_) | Kind::Bool(..) | Kind::Name(_))
     )
 }
 

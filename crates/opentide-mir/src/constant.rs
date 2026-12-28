@@ -132,6 +132,8 @@ pub(crate) fn set(all: &mut Vec<(String, Value)>, name: String, v: Value) {
             }
         }
     }
+    // One place more and no spare ones: rows are counted by their columns.
+    let _ = all.try_reserve_exact(1);
     all.insert(i, (name, v));
     proof! {
         if i > 0 {
@@ -145,7 +147,7 @@ pub(crate) fn set(all: &mut Vec<(String, Value)>, name: String, v: Value) {
 verus! {
 
 /// The first members of an object as values with names.
-spec fn pairs_of(of: Seq<(String, Json)>) -> Record {
+pub(crate) open(crate) spec fn pairs_of(of: Seq<(String, Json)>) -> Record {
     Seq::new(of.len(), |i: int| (of[i].0@, meant(json(of[i].1))))
 }
 

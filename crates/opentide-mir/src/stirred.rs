@@ -223,12 +223,13 @@ pub open(crate) spec fn emitted(
     let row = over(t.row, state);
     match formal_pred(f, of.emit, s.part(2).on(i as nat, row)) {
         Ok(Truth::True) => Ok(seq![Tuple { row, behind: t.behind.union(from) }]),
-        Ok(_) | Err(Stop::Row) => Ok(Seq::empty()),
+        Ok(_) => Ok(Seq::empty()),
         Err(stop) => Err(stop),
     }
 }
 
-/// The state, the events behind it and the rows output, after one row more.
+/// The state, the events behind it and the rows output, after one row more. A
+/// row that a box drops, in a step or in `emit`, changes none of them.
 #[verifier::opaque]
 pub open(crate) spec fn stirred(
     f: World,
@@ -242,9 +243,10 @@ pub open(crate) spec fn stirred(
     match stepped(f, of, t, state, from, s.on(i as nat, over(t.row, state))) {
         Err(Stop::Row) => Ok((state, from, out)),
         Err(stop) => Err(stop),
-        Ok((state, from)) => match emitted(f, of, t, i, state, from, s) {
+        Ok((new, since)) => match emitted(f, of, t, i, new, since, s) {
+            Err(Stop::Row) => Ok((state, from, out)),
             Err(stop) => Err(stop),
-            Ok(more) => Ok((state, from, out + more)),
+            Ok(more) => Ok((new, since, out + more)),
         },
     }
 }
@@ -577,11 +579,11 @@ fn output(
     match said {
         Ok(Truth::True) => {
             let behind = line.behind.with(from, w.budget)?;
-            out.push(Line { row, behind });
+            out.push(Line::new(row, behind));
             proof! { assert(lines_of(out@) =~= seq![line_of(out@[0])]); }
             Ok(out)
         }
-        Ok(_) | Err(Ended::Row) => Ok(out),
+        Ok(_) => Ok(out),
         Err(why) => Err(why),
     }
 }
@@ -638,9 +640,15 @@ fn stir(w: &Here<'_>, p: &Plan, line: &Line, was: Stirs, at: Scope<'_>) -> Resul
         }
         Err(why) => return Err(why),
     };
-    let more = output(w, p, line, &state, &from, at);
+    let mut more = match output(w, p, line, &state, &from, at) {
+        Ok(more) => more,
+        Err(Ended::Row) => {
+            w.budget.leave(before_it)?;
+            return Ok(was);
+        }
+        Err(why) => return Err(why),
+    };
     let Stirs { mut out, .. } = was;
-    let mut more = more?;
     proof! { assert(lines_of(out@ + more@) =~= lines_of(out@) + lines_of(more@)); }
     // The new state takes the place of the old one, and the rows stay.
     let new = state_bytes(&state)?;

@@ -104,11 +104,12 @@ impl Lowering<'_, '_> {
                 return self.boxed_truth(expr, ctx);
             }
             let other = self.value(other, ctx, depth + 1);
-            let test = self.pattern(other, slice::from_ref(pattern), nocase, at);
+            // `!=` is `not =`: it holds where the value is missing.
             return if op == Compare::Ne {
-                test.negated()
+                self.pattern(other, slice::from_ref(pattern), nocase, at, Truth::True)
+                    .negated()
             } else {
-                test
+                self.pattern(other, slice::from_ref(pattern), nocase, at, Truth::False)
             };
         }
         if let Some(found) = self.grouped(left, right, op, nocase, ctx, at) {
@@ -151,13 +152,15 @@ impl Lowering<'_, '_> {
         if negated { made.negated() } else { made }
     }
 
-    /// A regular expression test. A leading `(?i)` is its case.
+    /// A regular expression test. A leading `(?i)` is its case. `missing` is
+    /// what it gives of a missing value, negated or not.
     pub(super) fn pattern(
         &mut self,
         of: Term,
         readings: &[String],
         nocase: bool,
         at: ByteSpan,
+        missing: Truth,
     ) -> Predicate {
         // The readings of a text have the same letters.
         let first = readings.first().map_or("", String::as_str);
@@ -171,7 +174,7 @@ impl Lowering<'_, '_> {
             of,
             Op::Regex(case, Dialect::Re2, "", Span::Part),
             vec![pattern],
-            Truth::False,
+            missing,
         )
     }
 
@@ -188,7 +191,8 @@ impl Lowering<'_, '_> {
         }
     }
 
-    /// A grouped field of Search (`ip = "1.2.3.4"`): any of its fields.
+    /// A grouped field of Search (`ip = "1.2.3.4"`): any of its fields. Only
+    /// `=` and `!=` with a text that is not empty, the group on the left.
     // unproved(pending #5246)
     pub(super) fn grouped(
         &mut self,
@@ -199,14 +203,16 @@ impl Lowering<'_, '_> {
         ctx: Ctx,
         at: ByteSpan,
     ) -> Option<Predicate> {
-        if !self.search {
+        if !self.search || ctx == Ctx::Grouped {
             return None;
         }
         let Kind::Word(name) = &left.is else {
             return None;
         };
         let fields = grouped_fields(name)?;
-        let value = string_of(right)?;
+        // What an empty text finds in a group is on no page, so it is compared
+        // as any word that stands alone is: with a box.
+        let value = string_of(right).filter(|text| !text.is_empty())?;
         let negated = match op {
             Compare::Eq => false,
             Compare::Ne => true,
@@ -218,12 +224,8 @@ impl Lowering<'_, '_> {
         for field in fields {
             let raw: Vec<Raw> = field.split('.').map(|n| Raw::Name(n.to_owned())).collect();
             let path = fields::walk(fields::Root::Event, &raw);
-            let column = if path
-                .steps
-                .iter()
-                .any(|s| matches!(s, fields::Step::Field { repeated: true, .. }))
-            {
-                let made = self.inputs[input].quantified(self.profile, &path, place);
+            let column = if path.repeats() {
+                let made = self.levels(input, &path, place, ctx)?;
                 let mut body = Predicate::test(
                     made.leaf,
                     Op::Eq(self.case_of(nocase, Some(&value))),

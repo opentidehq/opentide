@@ -8,14 +8,18 @@ use opentide_yaral::reading::{Call, Kind, Part};
 use super::aggs::AGGREGATES;
 use super::expr::{is_literal, regex_literal};
 use super::fields::Source;
-use super::kinds::{Typed, put_case};
+use super::kinds::put_case;
 use super::{Ctx, Lowering, NEST};
 use crate::form::{Argument, Boxed, Choice, Constant, Duration, Predicate, Term, Value, Why};
 use crate::profile::{Given, Lowers, asks};
 use crate::words::Truth;
 
+/// The most arguments of a call that is lowered. One with more is a box as a
+/// whole, with its text: never a call of the first of them.
+pub(super) const ARGUMENTS: usize = 32;
+
 /// Whether the first argument of a function is a whole list.
-fn takes_list(name: &str) -> bool {
+pub(super) fn takes_list(name: &str) -> bool {
     name.starts_with("arrays.")
 }
 
@@ -30,7 +34,7 @@ pub(super) fn arguments(call: &Call) -> Vec<(Option<&str>, &Part)> {
 
 /// Whether a call names an argument, which only a metric's does.
 // unproved(pending #5246)
-fn names_arguments(call: &Call) -> bool {
+pub(super) fn names_arguments(call: &Call) -> bool {
     call.args.iter().any(|a| a.name.is_some())
 }
 
@@ -125,6 +129,9 @@ impl Lowering<'_, '_> {
     pub(super) fn call_value(&mut self, expr: &Part, call: &Call, ctx: Ctx, depth: u32) -> Term {
         let name = call.name.as_str();
         let at = expr.at;
+        if call.args.len() > ARGUMENTS {
+            return self.boxed_term(expr, "yaral", Why::Unsupported, ctx);
+        }
         if AGGREGATES.contains(&name) && !names_arguments(call) {
             return self.aggregate(expr, name, call, depth);
         }
@@ -192,7 +199,7 @@ impl Lowering<'_, '_> {
         let Lowers::Test(template) = &row.lowers else {
             return None;
         };
-        if names_arguments(call) {
+        if names_arguments(call) || call.args.len() > ARGUMENTS {
             return None;
         }
         let at = expr.at;
@@ -203,7 +210,7 @@ impl Lowering<'_, '_> {
             && let Some(patterns) = patterns_of(pattern)
         {
             let of = self.value(of, ctx, depth + 1);
-            let made = self.pattern(of, &patterns, nocase, at);
+            let made = self.pattern(of, &patterns, nocase, at, Truth::False);
             return Some(made.at(self.session.place(at), self.session.via()));
         }
         let given = self.givens(call, name, &asks(template).tests, ctx, depth);
@@ -228,7 +235,6 @@ impl Lowering<'_, '_> {
     ) -> Vec<Given> {
         arguments(call)
             .iter()
-            .take(32)
             .enumerate()
             .map(|(n, (_, arg))| {
                 // Both sides of `arrays.concat` are lists; of the others
@@ -260,7 +266,6 @@ impl Lowering<'_, '_> {
         let low = depth.max(NEST - 2) + 1;
         call.args
             .iter()
-            .take(32)
             .map(|argument| {
                 let value = argument.value.as_ref();
                 let (name, arg) = match (&argument.name, value) {
@@ -326,7 +331,6 @@ impl Lowering<'_, '_> {
         let place = self.session.place(at);
         let values = |this: &mut Self| -> Vec<Term> {
             args.iter()
-                .take(32)
                 .map(|(_, a)| this.value(a, ctx, depth + 1))
                 .collect()
         };
@@ -401,7 +405,7 @@ impl Lowering<'_, '_> {
                     }
                     paths.push(path);
                 }
-                let input = of.filter(|_| self.search)?;
+                let input = of.filter(|_| self.search && ctx != Ctx::Grouped)?;
                 let read = self
                     .inputs
                     .get(input)
@@ -468,14 +472,15 @@ impl Lowering<'_, '_> {
             "strings.concat" => {
                 let parts = args
                     .iter()
-                    .take(32)
                     .map(|(_, a)| {
-                        let number = self.typed(a) == Typed::Plain;
+                        // What is no string literal is made a text: its type
+                        // is not sure to be one.
+                        let text = matches!(a.is, Kind::Text(_));
                         let value = self.value(a, ctx, depth + 1);
-                        if number {
-                            call_of("cast", vec![value]).with("to", "string")
-                        } else {
+                        if text {
                             value
+                        } else {
+                            call_of("cast", vec![value]).with("to", "string")
                         }
                     })
                     .collect();

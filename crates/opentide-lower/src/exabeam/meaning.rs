@@ -72,6 +72,9 @@ pub ghost struct Asked {
     pub shown: Seq<(Text, Named)>,
     /// Whether that result has only the columns that its `SELECT` lists.
     pub closed: bool,
+    /// The names of the rows that this `SELECT` read, where the rows at hand have them
+    /// under [`before_name`].
+    pub before: Option<Seq<(Text, Named)>>,
 }
 
 /// A field as a column of the rows at hand.
@@ -82,6 +85,9 @@ pub ghost struct Named {
     pub holds: Holds,
     /// Where no page says what a read of the field gives: the name of that answer.
     pub unsaid: Option<Text>,
+    /// Where no page says which of two columns it is: what the profile leaves open, and
+    /// the other column.
+    pub other: Option<(Text, Text)>,
 }
 
 /// What a query's text has at a place.
@@ -130,7 +136,7 @@ pub uninterp spec fn catalogued(name: Text) -> Option<(Text, Holds)>;
 /// is $arrived. `time` and `raw_log_time` are columns of their own"; "a custom
 /// field, `c_`, is text".
 pub open spec fn field_of_event(name: Text) -> Named {
-    let is = |name: Text, holds: Holds| Named { name, holds, unsaid: None };
+    let is = |name: Text, holds: Holds| Named { name, holds, unsaid: None, other: None };
     let small = lower(name);
     if small == "approxlogtime"@ {
         is("$time"@, Holds::Time)
@@ -168,12 +174,41 @@ pub open spec fn last_named(shown: Seq<(Text, Named)>, small: Text) -> Option<Na
     }
 }
 
-/// The column a name is in the rows at hand. "A later statement that reads a field
-/// SELECT left out is open": each such field has an answer of its own.
-pub open spec fn field_of(q: Asked, name: Text) -> Named {
-    match last_named(q.shown, lower(name)) {
+/// The column that a name is where these names were given.
+pub open spec fn field_among(shown: Seq<(Text, Named)>, name: Text) -> Named {
+    match last_named(shown, lower(name)) {
         Some(of) => of,
-        None => {
+        None => field_of_event(name),
+    }
+}
+
+/// Where the rows of a `SELECT` have a column of the rows that it read, whether or not
+/// it shows it.
+pub open spec fn before_name(name: Text) -> Text {
+    if starts(name, "$"@) {
+        "$before"@ + name
+    } else {
+        "$before."@ + name
+    }
+}
+
+/// The column a name is in the rows at hand. A field that the SELECT before left out:
+/// the guide writes `SELECT vendor WHERE product:"Exabeam"` as `SELECT vendor |
+/// product:"Exabeam"` too, which reads it as it was, and says of a pipe that it hands on
+/// a result, which has no such field. Which of the two is open. Of a result that groups
+/// rows, or of a SELECT behind another, each such field has an answer of its own.
+pub open spec fn field_of(q: Asked, name: Text) -> Named {
+    match (last_named(q.shown, lower(name)), q.before) {
+        (Some(of), _) => of,
+        (None, Some(before)) if q.closed => {
+            let of = field_among(before, name);
+            Named {
+                name: before_name(of.name),
+                other: Some((open_name("not_selected"@), of.name)),
+                ..of
+            }
+        },
+        (None, _) => {
             let of = field_of_event(name);
             if q.closed {
                 Named { unsaid: Some(open_name("not_selected"@) + ":"@ + lower(name)), ..of }
@@ -186,9 +221,12 @@ pub open spec fn field_of(q: Asked, name: Text) -> Named {
 
 /// What an event has there.
 pub open spec fn value_of(q: Asked, of: Named) -> Value {
-    match of.unsaid {
-        Some(id) => one((q.env.opened)(id).value),
-        None => one(column(Value::Map(q.row), of.name)),
+    match (of.unsaid, of.other) {
+        (Some(id), _) => one((q.env.opened)(id).value),
+        (None, Some((id, name))) if (q.env.opened)(id).nth == 1 => one(
+            column(Value::Map(q.row), name),
+        ),
+        _ => one(column(Value::Map(q.row), of.name)),
     }
 }
 

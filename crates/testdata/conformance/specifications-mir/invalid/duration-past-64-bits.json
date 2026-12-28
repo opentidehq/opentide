@@ -1,0 +1,18 @@
+{
+  "about": "a duration that does not fit 64 bits of nanoseconds",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "map",
+        "input": {"node": "source", "name": "events"},
+        "keep": [],
+        "set": [["x", {"call": "cast", "args": [{"field": "n"}], "to": "time", "unit": "200000d"}]]
+      }
+    },
+    "alert": null
+  },
+  "says": "'200000d' is not a 'duration-of-64-bits'"
+}

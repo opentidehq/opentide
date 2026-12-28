@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::parser::reserved::Place;
-use crate::parser::tabular::Item;
+use crate::parser::tabular::{Item, Values};
 
 verus! {
 
@@ -368,7 +368,7 @@ pub open spec fn materialized_hints(t: Seq<Tok>, i: int) -> Option<int>
     decreases left(t, i),
 {
     if on(t, i, K::HINT_NAME) && text(t, i) == "hint.materialized"@ && on(t, i + 1, K::EQ) {
-        match option_after_name(t, i) {
+        match option_after_name(t, i, Values::Free) {
             Some(e) => if ahead(t, i, e) {
                 materialized_hints(t, e)
             } else {
@@ -515,7 +515,7 @@ pub open spec fn getschema_(t: Seq<Tok>, i: int) -> Option<int>
     if !on(t, i, K::GETSCHEMA_KW) {
         None
     } else if named_option(t, i + 1, seq!["kind"]) {
-        option_after_name(t, i + 1)
+        option_after_name(t, i + 1, Values::Free)
     } else {
         Some(i + 1)
     }
@@ -546,7 +546,7 @@ pub open spec fn consume_options(t: Seq<Tok>, i: int) -> Option<int>
     decreases left(t, i),
 {
     if named_option(t, i, seq!["decodeblocks"]) || known_hint(t, i) {
-        match option_after_name(t, i) {
+        match option_after_name(t, i, Values::Free) {
             Some(e) => if ahead(t, i, e) {
                 consume_options(t, e)
             } else {
