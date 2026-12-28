@@ -25,6 +25,7 @@ mod dates_proof;
 mod expr;
 #[cfg(verus_keep_ghost)]
 mod expr_proof;
+mod filtered;
 #[cfg(verus_keep_ghost)]
 mod fits;
 mod lists;
@@ -43,6 +44,8 @@ mod outline;
 mod same;
 mod sorted;
 mod sources;
+#[cfg(verus_keep_ghost)]
+mod staged;
 #[cfg(verus_keep_ghost)]
 mod stages;
 mod stats;
@@ -186,17 +189,9 @@ impl Lower<'_> {
     }
 
     // unproved(pending #5242)
-    #[expect(clippy::too_many_lines, reason = "one arm for each command")]
     fn command(&mut self, plan: Plan, step: &Step, rest: &[Step], pipe: &mut Pipe) -> Plan {
         match &step.does {
-            Does::Where(condition) => {
-                let chooses = Stands {
-                    choosing: true,
-                    ..Stands::default()
-                };
-                let condition = self.condition(condition, chooses);
-                plan.filter(condition)
-            }
+            Does::Where(condition) => self.where_stage(plan, condition),
             Does::Eval(fields) => self.eval(plan, step.at, fields, "eval"),
             Does::Keep(patterns) => self.keep_columns(plan, step.at, patterns),
             Does::Drop(patterns) => self.drop_columns(plan, step.at, patterns),
