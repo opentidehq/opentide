@@ -2119,13 +2119,6 @@ proof fn lemma_nothing(e: Env, own: Map<Text, Text>, t: means::Test)
 {
 }
 
-/// Nothing meets what is missing.
-proof fn lemma_nothing_is_met(e: Env, own: Map<Text, Text>, t: means::Test)
-    ensures
-        forall|a: Value| !(#[trigger] compare(e, own, t, a, Value::Missing) is True),
-{
-}
-
 /// What `any` says of some.
 proof fn lemma_any_of(of: Seq<Truth>)
     ensures
@@ -2249,30 +2242,42 @@ proof fn lemma_one_list(e: Env, own: Map<Text, Text>, t: means::Test, items: Seq
 {
     hide(compare);
     let against = compared_with(seq![of], Elements::Any);
-    let each = |v: Value|
-        match one(v) {
-            Value::List(items) => if items.len() == 0 {
-                seq![Value::Missing]
-            } else {
-                items
-            },
-            v => seq![v],
-        };
-    let whole = seq![of].map_values(each);
-    assert(whole =~= seq![each(of)]);
-    assert(whole.drop_first() =~= Seq::empty());
-    assert(against =~= each(of)) by {
-        reveal_with_fuel(Seq::flatten, 2);
-        assert(whole.first() == each(of));
-        assert(each(of) + Seq::<Value>::empty() =~= each(of));
-    }
     let right = listed(one(of));
-    if one(of) is List && one(of)->List_0.len() == 0 {
-        assert(right.len() == 0);
-        assert(against =~= seq![Value::Missing]);
-        lemma_nothing_is_met(e, own, t);
-    } else {
-        assert(against =~= right);
+    if exists|i: int, j: int|
+        0 <= i < items.len() && 0 <= j < against.len() && #[trigger] compare(
+            e,
+            own,
+            t,
+            items[i],
+            against[j],
+        ) is True {
+        let (i, j) = choose|i: int, j: int|
+            0 <= i < items.len() && 0 <= j < against.len() && #[trigger] compare(
+                e,
+                own,
+                t,
+                items[i],
+                against[j],
+            ) is True;
+        super::compared::lemma_meets_elements(e, own, t, items[i], of);
+    }
+    if exists|i: int, j: int|
+        0 <= i < items.len() && 0 <= j < right.len() && #[trigger] compare(
+            e,
+            own,
+            t,
+            items[i],
+            right[j],
+        ) is True {
+        let (i, j) = choose|i: int, j: int|
+            0 <= i < items.len() && 0 <= j < right.len() && #[trigger] compare(
+                e,
+                own,
+                t,
+                items[i],
+                right[j],
+            ) is True;
+        super::compared::lemma_meets_elements(e, own, t, items[i], of);
     }
 }
 
