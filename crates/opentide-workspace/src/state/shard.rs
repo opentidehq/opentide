@@ -1038,15 +1038,6 @@ pub struct ExExternalId(ExternalId);
 #[verifier::external_body]
 pub struct ExStateError(StateError);
 
-/// `indexmap::IndexMap`, opaque.
-#[cfg(verus_keep_ghost)]
-#[verifier::external_type_specification]
-#[verifier::external_body]
-#[verifier::reject_recursive_types(K)]
-#[verifier::reject_recursive_types(V)]
-#[verifier::reject_recursive_types(S)]
-pub struct ExIndexMap<K, V, S>(IndexMap<K, V, S>);
-
 /// `serde_json::Map`, opaque.
 #[cfg(verus_keep_ghost)]
 #[verifier::external_type_specification]
