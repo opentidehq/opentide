@@ -24,7 +24,13 @@ use crate::told::{answer, says_so, there};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::address::read_network;
 #[cfg(verus_keep_ghost)]
+use opentide_semantics::env::Run;
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::json::as_text;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::keys::{first_in, last_in};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::meaning::time_or_missing;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::meaning::visible;
 #[cfg(verus_keep_ghost)]
@@ -39,12 +45,6 @@ use opentide_semantics::text::{
 use opentide_semantics::truth::{Truth, not};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Order, Record, Text, Value, key, keys, listed, one, texts};
-#[cfg(verus_keep_ghost)]
-use opentide_semantics::env::Run;
-#[cfg(verus_keep_ghost)]
-use opentide_semantics::keys::{first_in, last_in};
-#[cfg(verus_keep_ghost)]
-use opentide_semantics::meaning::time_or_missing;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::words::{Case, Edges, WordPart};
 #[cfg(verus_keep_ghost)]
@@ -818,9 +818,9 @@ pub(in crate::spl) open spec fn later_holds(on: On, of: plain::Asked) -> bool {
 
 // ---- The window
 // The window of `_time` is two values, `window_from` and `window_to`: each a time,
-// `Missing` where it is not set, or what Splunk answers. An event is in it when its
-// time is at `from` or after and before `to`. Both are `Missing` only where the search
-// sets no window: then the run's own window holds.
+// `Missing` where it is no bound, or what Splunk answers, and `None` where the search sets
+// no such end. An event is in it when its time is at `from` or after and before `to`.
+// Where the search sets neither, the run's own window holds (`time_ends`).
 /// A second in nanoseconds.
 pub open spec fn nanos() -> int {
     1_000_000_000
@@ -1039,14 +1039,15 @@ pub open spec fn without_white_behind(s: Text) -> Text
 /// a whole number of seconds since the epoch, seconds with a sign, or offsets and a
 /// snap. None for every other value, which is Splunk's to say (exact times, fractions,
 /// `@w`, `@q`, months in an offset), also where it was measured. White space behind the
-/// value is left out (`"-1d "` is `-1d`); with white space in front it is an error, and
+/// value is left out (`"-1d "` is `-1d`), but not behind a whole number: `"1 "` and `"0 "`
+/// are an error ("Invalid value"); with white space in front it is an error too, and
 /// stays unread. `now` is in small letters only (#5244, measured).
 pub open spec fn moment(on: On, value: Text) -> Option<int> {
     let s = without_white_behind(value);
     if s == "now"@ || s == "now()"@ {
         Some(to_second(on.now))
-    } else if s.len() > 0 && leading(s) == s.len() {
-        Some(digits_value(s) * nanos())
+    } else if value.len() > 0 && leading(value) == value.len() {
+        Some(digits_value(value) * nanos())
     } else if seconds_off(s) is Some {
         Some(to_second(on.now) + seconds_off(s)->0 * nanos())
     } else if s.len() > 0 && (s[0] == '+' || s[0] == '-' || s[0] == '@') {
@@ -1141,49 +1142,53 @@ pub(in crate::spl) open spec fn may_set(of: plain::Asked) -> bool {
     }
 }
 
-/// Whether a term of the window is written outside the condition: a window that is written
-/// beside a subsearch that may set one is Splunk's, whichever word it is. That the window
-/// holds as written beside `_index_earliest` or `_index_latest` alone is not measured (#5244).
-pub(in crate::spl) open spec fn window_written(of: plain::Search) -> bool {
-    of.times@.len() > 0
+/// Whether the value of an `earliest` is `0`: "earliest=0 in the search string indicates that
+/// time is not used in the search" (Search Manual, "Specify time modifiers in your search").
+/// `0`, `00` and `"0"` alike; `"0 "` fails the search, so it is not one (#5244, measured).
+pub(in crate::spl) open spec fn all_time(value: Text) -> bool {
+    value.len() > 0 && leading(value) == value.len() && digits_value(value) == 0
 }
 
-/// Whether the value of an `earliest` is the start of time, `0`: "All time" in Splunk, where
-/// `earliest=0` alone leaves the end open (review of #5642). What it leaves open is not
-/// measured here, so the window is Splunk's to say.
-pub(in crate::spl) open spec fn all_time(value: Text) -> bool {
-    let s = without_white_behind(value);
-    s.len() > 0 && leading(s) == s.len() && digits_value(s) == 0
+/// Whether a word selects by `_indextime` and sets no window of `_time`: "Similar to
+/// `earliest` and `latest` for the `_time` field, you can use ... `_index_earliest` and
+/// `_index_latest` to search for events based on `_indextime`", and "your search must also
+/// have an event-time window" (page "Time modifiers"). Beside one the window of the run, or
+/// the one a subsearch gives, holds as it would without it (#5244, measured).
+pub(in crate::spl) open spec fn by_index(word: Text) -> bool {
+    word == "_index_earliest"@ || word == "_index_latest"@
 }
 
 /// Whether the window is replaced, so that both its ends are Splunk's: by an older
-/// word, a sign that is not `=`, an `earliest` that is the start of time, a word of the
-/// window inside the condition, a subsearch that surely gives one, or one that may, where
-/// a window is written beside it (#5530, #5244). What such a word asks of an event is its
-/// own box, at its place in the condition.
+/// word, a sign that is not `=`, or a term inside the condition that sets the window
+/// (#5530, #5244). What such a word asks of an event is its own box, at its place in the
+/// condition.
 pub(in crate::spl) open spec fn window_replaced(of: plain::Search) -> bool {
     ||| exists|i: int| 0 <= i < of.times@.len() && !known_word((#[trigger] of.times@[i]).word@)
-    ||| exists|i: int|
-        0 <= i < of.times@.len() && (#[trigger] of.times@[i]).word@ == "earliest"@ && all_time(
-            of.times@[i].value@,
-        )
-    ||| of.terms matches Some(terms) && {
-        ||| somewhere(terms, |part: plain::Asked| has_time_word(part))
-        ||| somewhere(terms, |part: plain::Asked| surely_sets(part))
-        ||| window_written(of) && somewhere(terms, |part: plain::Asked| may_set(part))
-    }
+    ||| of.terms matches Some(terms) && somewhere(terms, |part: plain::Asked| sets_window(part))
 }
 
-/// The terms that are written outside the condition, in the order written, as the values
-/// their boxes are asked: each text as it is written, those of `_index_earliest` and
-/// `_index_latest` too, since what a subsearch does beside them is not measured. A name is
-/// no part of a value (a box is asked its arguments, not what they are called), so the
-/// one end and the other are asked the same of them.
+/// Whether `tstats` has a window that is not measured: a `latest` of `0` beside an
+/// `earliest`. Alone, `latest=0` is no end there and leaves no start, also under a run of
+/// three hours; in `search` it is the epoch, and finds nothing (#5244, measured).
+pub(in crate::spl) open spec fn tstats_unmeasured(of: plain::Search, last: bool) -> bool {
+    &&& last
+    &&& counting(of.times@, "latest"@, last, of.times@.len() as int) matches Some(value)
+    &&& all_time(value)
+    &&& counting(of.times@, "earliest"@, last, of.times@.len() as int) is Some
+}
+
+/// The terms that are written outside the condition and set the window, in the order
+/// written, as the values their boxes are asked: each text as it is written. Those of
+/// `_index_earliest` and `_index_latest` set none (`by_index`). A name is no part of a value
+/// (a box is asked its arguments, not what they are called), so the one end and the other
+/// are asked the same of them.
 pub(in crate::spl) open spec fn written_setters(times: Seq<plain::When>, n: int) -> Seq<Value>
     decreases n,
 {
     if n <= 0 || n > times.len() {
         Seq::empty()
+    } else if by_index(times[n - 1].word@) {
+        written_setters(times, n - 1)
     } else {
         written_setters(times, n - 1).push(Value::Str(times[n - 1].value@))
     }
@@ -1210,45 +1215,47 @@ pub(in crate::spl) open spec fn count_inside(of: plain::Asked) -> int {
 }
 
 /// Whether a term of a condition sets the window from within: one with a word of the
-/// window, a subsearch that surely gives one, or one that only may where `beside` says
-/// that a window is written beside the condition.
-pub(in crate::spl) open spec fn sets_window(of: plain::Asked, beside: bool) -> bool {
-    has_time_word(of) || surely_sets(of) || (beside && may_set(of))
+/// window, a subsearch that surely gives one, or one that only may. A subsearch's window
+/// replaces the run's as a written one does, also where nothing is written beside it: under
+/// a run of the last three hours, `[| makeresults | eval search="earliest=-4h" | fields
+/// search]` finds an event of three hours and twenty minutes ago (#5244, measured).
+pub(in crate::spl) open spec fn sets_window(of: plain::Asked) -> bool {
+    has_time_word(of) || surely_sets(of) || may_set(of)
 }
 
 /// What the terms inside a condition set, as texts and in the order they are written:
 /// the term itself, then what is in it.
-pub(in crate::spl) open spec fn inside_setters(of: plain::Asked, beside: bool) -> Seq<Value>
+pub(in crate::spl) open spec fn inside_setters(of: plain::Asked) -> Seq<Value>
     decreases of, count_inside(of) + 1,
 {
-    let own = if sets_window(of, beside) {
+    let own = if sets_window(of) {
         seq![Value::Str(term_text(of))]
     } else {
         Seq::empty()
     };
-    own + inside_first(of, beside, count_inside(of))
+    own + inside_first(of, count_inside(of))
 }
 
 /// The same of the first `n` terms that stand directly in a condition.
-pub(in crate::spl) open spec fn inside_first(of: plain::Asked, beside: bool, n: int) -> Seq<Value>
+pub(in crate::spl) open spec fn inside_first(of: plain::Asked, n: int) -> Seq<Value>
     decreases of, n,
 {
     if n <= 0 {
         Seq::empty()
     } else {
-        inside_first(of, beside, n - 1) + match of.asks {
+        inside_first(of, n - 1) + match of.asks {
             plain::Asks::All(parts) => if n <= parts@.len() {
-                inside_setters(parts@[n - 1], beside)
+                inside_setters(parts@[n - 1])
             } else {
                 Seq::empty()
             },
             plain::Asks::Any(parts) => if n <= parts@.len() {
-                inside_setters(parts@[n - 1], beside)
+                inside_setters(parts@[n - 1])
             } else {
                 Seq::empty()
             },
             plain::Asks::Not(part) => if n == 1 {
-                inside_setters(*part, beside)
+                inside_setters(*part)
             } else {
                 Seq::empty()
             },
@@ -1262,50 +1269,74 @@ pub(in crate::spl) open spec fn inside_first(of: plain::Asked, beside: bool, n: 
 /// those inside it (#5244; measured).
 pub(in crate::spl) open spec fn window_setters(of: plain::Search) -> Seq<Value> {
     written_setters(of.times@, of.times@.len() as int) + match of.terms {
-        Some(terms) => inside_setters(terms, window_written(of)),
+        Some(terms) => inside_setters(terms),
         None => Seq::empty(),
     }
 }
 
-/// Where the window that the search sets starts, where it sets one. `last` is for
-/// `tstats`. Without an `earliest` the search sets no start: the run's own holds, which is
-/// from the start of time where the run has none. That the start of the run holds beside a
-/// `latest` written alone is not measured on a run that has one (#5244).
+/// Where the window that the search sets starts, where it sets a start: `Missing` for the
+/// start of time. `last` is for `tstats`. A written window replaces the run's, "A time range
+/// that you specify in the Search bar ... overrides the time range that is selected in the
+/// Time Range Picker" (Search Manual, "Specify time modifiers in your search"). `earliest=0`
+/// is the start of time in `search` (under a run of three hours it finds older events too);
+/// in `tstats` it is no start, as if it were not written (#5244, measured).
 pub(in crate::spl) open spec fn window_from(on: On, of: plain::Search, last: bool) -> Option<
     Value,
 > {
-    if window_replaced(of) {
+    if window_replaced(of) || tstats_unmeasured(of, last) {
         Some(answer(on.env, "earliest"@, window_setters(of).push(Value::Time(on.now))))
     } else {
         match counting(of.times@, "earliest"@, last, of.times@.len() as int) {
-            Some(value) => Some(end_of(on, "earliest"@, value)),
+            Some(value) => if !all_time(value) {
+                Some(end_of(on, "earliest"@, value))
+            } else if last {
+                None
+            } else {
+                Some(Value::Missing)
+            },
             None => None,
         }
     }
 }
 
-/// Where it ends, where the search sets one. With only `earliest` it ends at the start of
-/// the run, with its fraction of a second (#5244, measured; SPL2's page "Time modifiers":
-/// "If you omit latest, the current time (now) is used").
+/// Where it ends, where the search sets an end: `Missing` for none. With only `earliest`,
+/// `search` ends at the start of the run, with its fraction of a second (#5244, measured;
+/// "If you specify only the earliest time modifier, latest is set to the current time now by
+/// default", Search Manual), and `tstats` has no end: it finds events of the future (#5244,
+/// measured). `earliest=0` alone sets no end: "time is not used", and the run's end holds
+/// (#5244, measured: it finds events of the future only where the run has them). In
+/// `tstats` a `latest` of `0` is no end (`tstats_unmeasured`).
 pub(in crate::spl) open spec fn window_to(on: On, of: plain::Search, last: bool) -> Option<Value> {
-    if window_replaced(of) {
+    if window_replaced(of) || tstats_unmeasured(of, last) {
         Some(answer(on.env, "latest"@, window_setters(of).push(Value::Time(on.now))))
     } else {
         match counting(of.times@, "latest"@, last, of.times@.len() as int) {
-            Some(value) => Some(end_of(on, "latest"@, value)),
-            None => if counting(of.times@, "earliest"@, last, of.times@.len() as int) is Some {
-                Some(Value::Time(on.now))
+            Some(value) => if last && all_time(value) {
+                Some(Value::Missing)
             } else {
-                None
+                Some(end_of(on, "latest"@, value))
+            },
+            None => match counting(of.times@, "earliest"@, last, of.times@.len() as int) {
+                Some(value) => if all_time(value) {
+                    None
+                } else if last {
+                    Some(Value::Missing)
+                } else {
+                    Some(Value::Time(on.now))
+                },
+                None => None,
             },
         }
     }
 }
 
 /// The two ends of the window that the events are read in, and whether each belongs to
-/// it: where the search sets neither, the run's own window and its edges; where it sets
-/// one, that one, and the run's start for a start it leaves out. "From included, to
-/// excluded" (profile, "time"). A `Missing` end is no bound.
+/// it. Where the search sets neither, the run's own window and its edges: also beside
+/// `_index_earliest` and `_index_latest` (#5244, measured). Where it sets an end, the run's
+/// start no longer holds: `latest=-1h` alone is from the start of time, also under a run of
+/// three hours, in `search` and in `tstats` (#5244, measured). Where it sets only a start,
+/// the run's end and its edge. Else "from included, to excluded" (profile, "time"). A
+/// `Missing` end is no bound.
 pub(in crate::spl) open spec fn time_ends(on: On, run: Run, of: plain::Search, last: bool) -> (
     Value,
     Value,
@@ -1313,15 +1344,21 @@ pub(in crate::spl) open spec fn time_ends(on: On, run: Run, of: plain::Search, l
 ) {
     match (window_from(on, of, last), window_to(on, of, last)) {
         (None, None) => (time_or_missing(run.start), time_or_missing(run.end), run.edges),
-        (from, to) => (
+        (Some(from), None) => (
+            from,
+            time_or_missing(run.end),
+            if last_in(run.edges) {
+                Edges::Closed
+            } else {
+                Edges::RightOpen
+            },
+        ),
+        (from, Some(to)) => (
             match from {
                 Some(v) => v,
-                None => time_or_missing(run.start),
+                None => Value::Missing,
             },
-            match to {
-                Some(v) => v,
-                None => Value::Time(on.now),
-            },
+            to,
             Edges::RightOpen,
         ),
     }
