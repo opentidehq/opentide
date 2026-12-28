@@ -392,18 +392,130 @@ pub open spec fn module_flags(flags: Text) -> Text {
     })
 }
 
+/// Whether a regular expression begins with `(?i)`, which is the flag `i`.
+pub open spec fn starts_insensitive(p: Text) -> bool {
+    p.len() >= 4 && p[0] == '(' && p[1] == '?' && p[2] == 'i' && p[3] == ')'
+}
+
+/// The flags of a regular expression, with the `i` that it begins with.
+pub open spec fn all_flags(p: Text, flags: Text) -> Text {
+    if starts_insensitive(p) {
+        flags.push('i')
+    } else {
+        flags
+    }
+}
+
+/// Where the first `>` stands, from a place on.
+pub open spec fn closing(s: Text, from: nat) -> Option<nat>
+    decreases s.len() - from,
+{
+    if from >= s.len() {
+        None
+    } else if s[from as int] == '>' {
+        Some(from)
+    } else {
+        closing(s, from + 1)
+    }
+}
+
+/// How many characters after a `(` give the group a name: `?<name>` or
+/// `?P<name>`, and no look behind (`?<=`, `?<!`).
+pub open spec fn name_length(r: Text) -> Option<nat> {
+    let head: nat = if r.len() >= 3 && r[0] == '?' && r[1] == 'P' && r[2] == '<' {
+        3
+    } else if r.len() >= 2 && r[0] == '?' && r[1] == '<' {
+        2
+    } else {
+        0
+    };
+    if head == 0 || (r.len() > head && (r[head as int] == '=' || r[head as int] == '!')) {
+        None
+    } else {
+        match closing(r, head) {
+            Some(at) => Some(at + 1),
+            None => None,
+        }
+    }
+}
+
+/// A text before what may be none.
+pub open spec fn behind(head: Text, rest: Option<Text>) -> Option<Text> {
+    match rest {
+        Some(rest) => Some(head + rest),
+        None => None,
+    }
+}
+
+/// A regular expression with its named groups as plain ones, read in so many
+/// classes. None for one that refers back to a group by its name (`\k`), which
+/// plain groups cannot say. A character after a `\` is itself, and a `(` in a
+/// class is no group.
+pub open spec fn plain_groups(s: Text, classes: nat) -> Option<Text>
+    decreases s.len(),
+{
+    if s.len() == 0 {
+        Some(Seq::empty())
+    } else if s[0] == '\\' {
+        if s.len() == 1 {
+            Some(s)
+        } else if s[1] == 'k' && classes == 0 {
+            None
+        } else {
+            behind(s.take(2), plain_groups(s.skip(2), classes))
+        }
+    } else {
+        let rest = s.skip(1);
+        let inside: nat = if s[0] == '[' {
+            classes + 1
+        } else if s[0] == ']' && classes > 0 {
+            (classes - 1) as nat
+        } else {
+            classes
+        };
+        let name: nat = if s[0] == '(' && classes == 0 {
+            match name_length(rest) {
+                Some(n) => n,
+                None => 0,
+            }
+        } else {
+            0
+        };
+        let left = if name <= rest.len() {
+            rest.skip(name as int)
+        } else {
+            rest
+        };
+        behind(seq![s[0]], plain_groups(left, inside))
+    }
+}
+
+/// The pattern that is searched for: without a `(?i)` at its start, its named
+/// groups plain ones.
+pub open spec fn read_pattern(p: Text) -> Option<Text> {
+    plain_groups(
+        if starts_insensitive(p) {
+            p.skip(4)
+        } else {
+            p
+        },
+        0,
+    )
+}
+
 /// Whether a regular expression has a match anywhere in the text of a value:
-/// "Regular expressions are not anchored by default" (syntax-operators). One that
-/// a module does not read finds nothing here; it is a box in the end.
+/// "Regular expressions are not anchored by default" (syntax-operators). One whose
+/// pattern a module's dialect does not read finds nothing here; it is a box when
+/// the module is finished (`unread.rs`).
 pub open spec fn found(q: Asked, v: Value, pattern: Text, flags: Text) -> bool {
-    as_text(v) matches Some(s) && (regex_matches(
+    as_text(v) matches Some(s) && (read_pattern(pattern) matches Some(plain) && (regex_matches(
         dialect(),
-        pattern,
+        plain,
         module_flags(flags),
-        regex_case(q, flags),
+        regex_case(q, all_flags(pattern, flags)),
         Matches::Part,
         s,
-    ) matches Some(of) && of.len() > 0)
+    ) matches Some(of) && of.len() > 0))
 }
 
 // ---- Parameters
@@ -496,11 +608,11 @@ pub open spec fn text_filter(q: Asked, name: Text, sign: Sign, p: Text) -> bool 
 
 /// `field = /regex/`: "the only specified field" (syntax-filters).
 pub open spec fn regex_filter(q: Asked, name: Text, sign: Sign, r: Regex, at: ByteSpan) -> bool {
-    if !known_flags(r.flags@) {
+    if !known_flags(r.flags@) || read_pattern(r.pattern@) is None {
         unsaid(q, "regex"@, at)
     } else {
         match sign {
-            Sign::Eq | Sign::Like => found(q, field(q, name), r.pattern@, r.flags@),
+            Sign::Eq => found(q, field(q, name), r.pattern@, r.flags@),
             Sign::Ne => !found(q, field(q, name), r.pattern@, r.flags@),
             _ => unsaid(q, "regex"@, at),
         }
@@ -570,7 +682,7 @@ pub open spec fn free(q: Asked, of: Operand, at: ByteSpan) -> bool {
         Operand::Text(p) => free_text(q, p@, Case::Exact, at),
         Operand::Parameter(p) => free_text(q, parameter_text(q, p), Case::Exact, at),
         // "A free regex looks in any field".
-        Operand::Regex(r) => if !known_flags(r.flags@) {
+        Operand::Regex(r) => if !known_flags(r.flags@) || read_pattern(r.pattern@) is None {
             unsaid(q, "regex"@, at)
         } else {
             match sent(q) {

@@ -33,6 +33,7 @@ mod matches;
 #[cfg(verus_keep_ghost)]
 pub mod meaning;
 mod names;
+mod patterns;
 mod place;
 mod read;
 mod reshape;

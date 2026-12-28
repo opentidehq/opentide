@@ -5,10 +5,11 @@
 use opentide_core::ByteSpan;
 use opentide_cql::reading::{self, Asks, Compared, Operand, Sign};
 
-use crate::form::{Choice, From, Op, Predicate, Term, Why};
-use crate::words::{As, Case, Dialect, Span, Truth, Wildcards};
+use crate::form::{From, Op, Predicate, Term, Why};
+use crate::words::{As, Case, Truth, Wildcards};
 
 pub(super) use super::compared::{number, text_test};
+pub(super) use super::patterns::{Regexp, literal_regexp, regexp};
 use super::text::{self, Pattern};
 use super::{Columns, DEPTH, Event, Flow, KEPT, Lowerer};
 
@@ -28,84 +29,6 @@ impl Cond {
             extracts: Vec::new(),
         }
     }
-}
-
-/// A regular expression as the module writes it.
-pub(super) struct Regexp {
-    /// With its named groups as plain ones.
-    pub pattern: String,
-    pub insensitive: bool,
-    pub flags: &'static str,
-    /// The named groups, by their numbers.
-    pub groups: Vec<(String, u32)>,
-}
-
-/// Reads a pattern and its flags; `None` for one that refers back to a named
-/// group, which plain groups cannot say.
-pub(super) fn regexp(source: &str, flags: &str) -> Option<Regexp> {
-    let (source, inline) = match source.strip_prefix("(?i)") {
-        Some(rest) => (rest, true),
-        None => (source, false),
-    };
-    let (pattern, groups) = named_groups(source)?;
-    Some(Regexp {
-        pattern,
-        insensitive: inline || flags.contains('i'),
-        flags: match (flags.contains('m'), flags.contains('d')) {
-            (true, true) => "ms",
-            (true, false) => "m",
-            (false, true) => "s",
-            (false, false) => "",
-        },
-        groups,
-    })
-}
-
-/// The pattern with `(?<name>` written `(`, and the number of each name.
-fn named_groups(source: &str) -> Option<(String, Vec<(String, u32)>)> {
-    let mut out = String::with_capacity(source.len());
-    let mut groups = Vec::new();
-    let mut count = 0_u32;
-    let mut classes = 0_usize;
-    let mut rest = source;
-    while let Some(c) = rest.chars().next() {
-        rest = rest.get(c.len_utf8()..).unwrap_or_default();
-        out.push(c);
-        match c {
-            '\\' => {
-                let Some(next) = rest.chars().next() else {
-                    break;
-                };
-                if next == 'k' && classes == 0 {
-                    return None;
-                }
-                out.push(next);
-                rest = rest.get(next.len_utf8()..).unwrap_or_default();
-            }
-            '[' => classes += 1,
-            ']' => classes = classes.saturating_sub(1),
-            '(' if classes == 0 => {
-                let named = rest
-                    .strip_prefix("?P<")
-                    .or_else(|| rest.strip_prefix("?<"))
-                    .filter(|r| !r.starts_with(['=', '!']));
-                if let Some((name, after)) = named.and_then(|r| r.split_once('>')) {
-                    count = count.saturating_add(1);
-                    groups.push((name.to_owned(), count));
-                    rest = after;
-                } else if !rest.starts_with('?') {
-                    count = count.saturating_add(1);
-                }
-            }
-            _ => {}
-        }
-    }
-    Some((out, groups))
-}
-
-/// The pattern and flags of a regex literal.
-pub(super) fn literal_regexp(of: &reading::Regex) -> Option<Regexp> {
-    regexp(&of.pattern, &of.flags)
 }
 
 impl Lowerer<'_> {
@@ -196,31 +119,6 @@ impl Lowerer<'_> {
         }
     }
 
-    /// Whether ignoring case folds A to Z or all of Unicode.
-    pub(super) fn case(&self, insensitive: bool, unknown: &str) -> Choice<Case> {
-        if insensitive {
-            Choice::open(&self.unknown(unknown), Case::Ascii, Case::Simple)
-        } else {
-            Case::Exact.into()
-        }
-    }
-
-    /// A test by a regular expression, anywhere in the value.
-    pub(super) fn regex_test(&self, of: Term, re: &Regexp, missing: Truth) -> Predicate {
-        let flags: &'static str = re.flags;
-        text_test(
-            of,
-            Op::Regex(
-                self.case(re.insensitive, "regex_case"),
-                Dialect::Java,
-                flags,
-                Span::Part,
-            ),
-            vec![Term::text(&re.pattern)],
-            missing,
-        )
-    }
-
     /// What a named group of an expression takes from a value.
     pub(super) fn capture(&self, of: Term, re: &Regexp, group: u32) -> Term {
         let term = Term::call("capture", vec![of])
@@ -266,11 +164,7 @@ impl Lowerer<'_> {
                     return Cond::of(self.boxed_test(at, "regex", Why::Unsupported, cols));
                 };
                 let read = self.read(name, cols, name_at).0;
-                let missing = if negated { Truth::True } else { Truth::False };
-                let mut test = self.regex_test(read, &re, missing);
-                if negated {
-                    test = test.negated();
-                }
+                let test = self.found_by(read, &re, negated, cols);
                 let extracts = if negated {
                     Vec::new()
                 } else {
@@ -424,7 +318,7 @@ impl Lowerer<'_> {
                 let Some(re) = literal_regexp(of) else {
                     return Cond::of(self.boxed_test(at, "regex", Why::Unsupported, cols));
                 };
-                let test = self.regex_test(row, &re, Truth::False);
+                let test = self.found_by(row, &re, false, cols);
                 let extracts = self.free_captures(&re, at);
                 Cond { test, extracts }
             }

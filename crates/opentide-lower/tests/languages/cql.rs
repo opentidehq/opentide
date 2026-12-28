@@ -330,6 +330,26 @@ fn a_form_is_a_box_of_the_event_and_its_text() {
     }
 }
 
+/// An expression with a flag that LogScale has not is its box, in a filter, in a
+/// search of the whole event and in a function.
+#[test]
+fn an_unknown_flag_of_a_regular_expression_is_a_box() {
+    for query in [
+        "a=/x/z",
+        "a!=/x/z",
+        "/x/z",
+        r#"regex("x", field=a, flags=z)"#,
+    ] {
+        let module = module(query);
+        assert!(module.contains("\"box\":"), "{query}: {module}");
+        assert!(!module.contains("\"pattern\""), "{query}: {module}");
+        assert!(!module.contains("\"op\":\"regex\""), "{query}: {module}");
+    }
+    for query in ["a=/x/imdgF", r#"regex("x", field=a, flags=i)"#] {
+        assert!(!module(query).contains("\"box\":"), "{query}");
+    }
+}
+
 /// The row leaves out the module's own columns, so a box is told the event's time,
 /// arrival and id beside it, and the event as it was sent where a column keeps it.
 #[test]

@@ -484,7 +484,7 @@ proof fn lemma_as_it_is(v: Value)
 
 /// One value beside one other: the test passes when they are decided to meet, and
 /// a negated one when they are not.
-proof fn lemma_one_passes(
+pub(super) proof fn lemma_one_passes(
     e: Env,
     own: Map<Text, Text>,
     op: means::Op,
