@@ -61,6 +61,7 @@ fn places(of: &Value) -> Option<(u64, u64)> {
 
 /// The steps that one call takes, at the dearest of its arguments; `None` for
 /// every other function.
+// unproved(no-promise): measured times, which no answer depends on
 #[verus_spec]
 pub(crate) fn price(of: &Function, args: &Vec<Value>) -> Option<u64> {
     if !matches!(
