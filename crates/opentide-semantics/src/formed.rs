@@ -615,13 +615,11 @@ pub open spec fn lengths_well(rule: Alert) -> bool {
         0 <= i < rule.guardrails.len() ==> positive((#[trigger] rule.guardrails[i]).1)
 }
 
-/// The rules of the alert level.
+/// The rules of the alert level. Of a `suppression`, "`missing_key` is required
+/// where `by` has a term."
 pub open spec fn alert_well(m: Module, rule: Alert) -> bool {
     &&& rule.unit is Group <==> rule.group_by.len() > 0
-    &&& lengths_well(
-        rule,
-    )
-    // "`missing_key` is required where `by` has a term."
+    &&& lengths_well(rule)
     &&& rule.suppression matches Some(of) ==> keyed_well(of.1)
     &&& !(rule.schedule.timing is Stream) ==> rule.schedule.lookback is Some
     &&& rule.active matches Some(hours) ==> hours_well(hours)
