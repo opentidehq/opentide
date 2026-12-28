@@ -14681,5 +14681,37 @@
   },
   "rows": [],
   "quiet": true
+ },
+ {
+  "name": "an entity that shares something only with an event that is absent",
+  "query": "rule r {\n  events:\n    $c.metadata.event_type = \"C\"\n    $d.metadata.event_type = \"D\"\n    $x = $c.principal.hostname\n    $x = $d.principal.hostname\n    $z = $d.target.hostname\n    $z = $g.graph.entity.hostname\n  match:\n    $x by 5m\n  condition:\n    $c and $g and #d >= 0\n}",
+  "covers": [
+   "operator::event absent",
+   "operator::placeholder"
+  ],
+  "says": "hand",
+  "source": "By hand: there is no `$d`, so the entity is held to the `$c`, and it had ended by then.",
+  "events": [
+   {
+    "fields": {
+     "metadata.event_type": "C",
+     "principal.hostname": "h"
+    }
+   }
+  ],
+  "environment": {
+   "references": {
+    "graph": [
+     {
+      "metadata.entity_type": "ASSET",
+      "entity.hostname": "s",
+      "metadata.interval.start_time": "2025-01-01T00:00:00Z",
+      "metadata.interval.end_time": "2025-12-31T00:00:00Z"
+     }
+    ]
+   }
+  },
+  "rows": [],
+  "quiet": true
  }
 ]

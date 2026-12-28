@@ -597,8 +597,9 @@ impl Lowering<'_, '_> {
     }
 
     /// When an entity has to hold at the time of an event of the row. Where the
-    /// two share nothing, and the entity shares something with another input
-    /// that has a time, no page says whether it has to.
+    /// two share nothing, and the entity shares something with another that has
+    /// a time and has to be there, no page says whether it has to. An entity that
+    /// shares nothing with any such event is held to each.
     // unproved(pending #5246)
     pub(super) fn held(
         &mut self,
@@ -608,8 +609,9 @@ impl Lowering<'_, '_> {
         right: usize,
     ) -> Predicate {
         let holds = self.interval(graph, event, right);
-        let meets_another =
-            (0..self.inputs.len()).any(|i| self.has_time(i) && self.meets(events, graph, i));
+        let meets_another = (0..self.inputs.len()).any(|i| {
+            self.has_time(i) && !self.optional.contains(&i) && self.meets(events, graph, i)
+        });
         if self.meets(events, graph, event) || !meets_another {
             return holds;
         }
