@@ -154,11 +154,13 @@ struct Word<'a> {
 
 impl Word<'_> {
     /// The word without its double quotes.
+    // unproved(pending #5394)
     fn unquoted(&self) -> Cow<'_, str> {
         unquoted(&self.text)
     }
 
     /// The name and the value of a word with a `=` outside of its quotes.
+    // unproved(pending #5394)
     fn option(&self) -> Option<(Cow<'_, str>, Cow<'_, str>)> {
         let mut quoted = false;
         let at = self.text.bytes().position(|b| {
@@ -170,6 +172,7 @@ impl Word<'_> {
     }
 }
 
+// unproved(pending #5394)
 fn unquoted(text: &str) -> Cow<'_, str> {
     if text.contains('"') {
         Cow::Owned(text.chars().filter(|c| *c != '"').collect())
@@ -258,6 +261,7 @@ fn words(node: &SyntaxNode) -> Vec<Word<'_>> {
 struct Seen(u32);
 
 /// Where `name` stands in `options`, in any case.
+// unproved(pending #5394)
 fn known(options: Options, name: &str) -> Option<usize> {
     options
         .iter()
@@ -319,6 +323,7 @@ impl Seen {
 }
 
 /// Reports a word with a `=` apart from its name or value.
+// unproved(pending #5394)
 fn blank_at_equals(word: &Word<'_>) -> Finding {
     Finding::new(
         "write an option with no space beside its `=`: `name=value`".to_owned(),
@@ -327,6 +332,7 @@ fn blank_at_equals(word: &Word<'_>) -> Finding {
 }
 
 /// An option the command does not have.
+// unproved(pending #5394)
 fn no_option(command: &str, name: &str, word: &Word<'_>) -> Finding {
     let message = format!("`{command}` takes no option `{}`", quoted(name));
     Finding::new(message, word.range)
@@ -384,6 +390,7 @@ fn comparison(
 }
 
 /// Whether Splunk reads `value` as true.
+// unproved(pending #5394)
 fn is_true(value: &str) -> bool {
     ["t", "true", "1", "yes"]
         .iter()
@@ -893,6 +900,7 @@ fn convert(node: &SyntaxNode) -> Option<Finding> {
 }
 
 /// What Splunk refuses of one of this module's commands.
+// unproved(pending #5394)
 pub(super) fn check(node: &SyntaxNode) -> Option<Finding> {
     match node.kind() {
         K::JOIN_COMMAND => join(node),
