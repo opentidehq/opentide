@@ -20,6 +20,8 @@ mod sequence;
 mod steps;
 pub(crate) mod value;
 #[cfg(verus_keep_ghost)]
+mod whole;
+#[cfg(verus_keep_ghost)]
 mod written;
 
 use std::sync::LazyLock;

@@ -137,6 +137,7 @@ proof fn lemma_times(
 /// A row of a forbidden step is in the way of an occurrence, and passes, just where its event
 /// is where the missing event is looked for.
 #[verifier::spinoff_prover]
+#[verifier::rlimit(40)]
 proof fn lemma_in_the_way(
     log: Log,
     q: Sequence,
