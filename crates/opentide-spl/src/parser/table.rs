@@ -35,19 +35,19 @@ broadcast use group_follows;
 
 // How far a token may be glued into a word (see [`glue`]): each takes what the ones before it take.
 /// What no word goes on with.
-pub(crate) const NO: u8 = 0;
+pub const NO: u8 = 0;
 
 /// In a name.
-pub(crate) const NAME: u8 = 1;
+pub const NAME: u8 = 1;
 
 /// In a name of `rename`.
-pub(crate) const RENAMED: u8 = 2;
+pub const RENAMED: u8 = 2;
 
 /// In a pattern without quotes.
-pub(crate) const PATTERN: u8 = 3;
+pub const PATTERN: u8 = 3;
 
 /// In parentheses.
-pub(crate) const INSIDE: u8 = 4;
+pub const INSIDE: u8 = 4;
 
 } // verus!
 
@@ -201,6 +201,7 @@ fn goes_on(p: &Parser<'_>, inside: bool, most: u8) -> bool {
 }
 
 /// What a word that runs on is made of, for its node.
+#[verus_verify]
 #[derive(Clone, Copy)]
 struct Word {
     /// It is one token.
