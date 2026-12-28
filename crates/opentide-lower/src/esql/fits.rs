@@ -18,12 +18,13 @@ use opentide_esql::reading::{Call, Compare, Expr, Kind, Says, Sign};
 use opentide_semantics::canonical::get;
 use opentide_semantics::env::{Env, Scope};
 use opentide_semantics::formed::admits;
+use opentide_semantics::function::{different, present};
 use opentide_semantics::json as formal;
 use opentide_semantics::meaning::World;
 use opentide_semantics::number::{Operation, arithmetic, divide};
 use opentide_semantics::text::{Asks, digits_value, leading, read_number, regex_matches, starts};
 use opentide_semantics::truth::{Truth, not};
-use opentide_semantics::value::{Text, Value, column, one};
+use opentide_semantics::value::{Text, Value, column, listed, one};
 use opentide_semantics::words::{Case, Dialect};
 use vstd::prelude::*;
 
@@ -34,7 +35,7 @@ use super::value::{Length, Ty, Val};
 use crate::form::{Constant, Predicate, Term, Value as _};
 use crate::made::plainly;
 use crate::told::filled::{stays_truth, stays_worth, tidy, tidy_test};
-use crate::told::{second, value_in};
+use crate::told::{second, there, value_in};
 
 verus! {
 
@@ -313,6 +314,7 @@ pub(super) open spec fn typed(cols: meaning::Columns, of: Expr) -> bool {
                 &&& agrees_number(e)
                 &&& agrees_cast(e)
                 &&& agrees_substring(e)
+                &&& agrees_list_types(cols, e)
             },
     )
 }
@@ -1028,6 +1030,7 @@ pub(super) open spec fn agrees_functions(q: Asked, of: Expr) -> bool {
         &&& has_code(c.name@) ==> forall|i: int|
             0 <= i < c.args@.len() ==> !written_only(#[trigger] c.args@[i])
         &&& agrees_text_functions(q, c)
+        &&& agrees_list_functions(q, c)
     }
 }
 
@@ -1035,7 +1038,8 @@ pub(super) open spec fn agrees_functions(q: Asked, of: Expr) -> bool {
 /// takes the kind of a function from the catalogue by its name, so no query has
 /// one of them as an aggregate, of which `meaning` says nothing.
 pub(super) open spec fn has_code(name: Text) -> bool {
-    name == "substring"@ || name == "locate"@ || name == "replace"@ || name == "hash"@
+    name == "substring"@ || name == "locate"@ || name == "replace"@ || name == "hash"@ || name
+        == "mv_union"@
 }
 
 /// The lowering's functions of texts read a number, a truth value or a time as
@@ -1117,6 +1121,54 @@ pub(super) open spec fn agrees_twice(q: Asked, choosing: bool, of: Expr) -> bool
         &&& not(meaning::holds(q, *x)) == meaning::holds(q, *y)
         &&& choosing ==> meaning::filtered(q, *x) == meaning::holds(q, *x)
     })
+}
+
+// Where the two differ: the functions of lists ---------------------------------------
+/// The arguments a function of lists takes, and the type the lowering gives it.
+///
+/// - `MV_UNION` takes two lists, which Elasticsearch refuses to do without, and
+///   neither is `*` or a map.
+/// - It has the type of the first list, and `meaning` that of the first which is
+///   not `null`: `EVAL a = MV_UNION(null, s)`.
+pub(super) open spec fn agrees_list_types(cols: meaning::Columns, of: Expr) -> bool {
+    of.says matches Says::Call(c) ==> (c.name@ == "mv_union"@ ==> {
+        &&& c.args@.len() == 2
+        &&& !written_only(c.args@[0]) && !written_only(c.args@[1])
+        &&& meaning::type_of(cols, c.args@[0]) is Null ==> meaning::type_of(
+            cols,
+            c.args@[1],
+        ) is Null
+    })
+}
+
+/// Whether the values of a call of a function of lists are read alike.
+pub(super) open spec fn agrees_list_functions(q: Asked, c: Call) -> bool {
+    c.name@ == "mv_union"@ && c.args@.len() == 2 ==> agrees_union(
+        meaning::value(q, c.args@[0]),
+        meaning::value(q, c.args@[1]),
+    )
+}
+
+/// A list with no value twice and no `null`.
+pub(super) open spec fn deduplicated(v: Value) -> bool {
+    v matches Value::List(items) && present(items) == items && different(items) == items
+}
+
+/// The lowering gives the different values of both, as a list, where one of
+/// them has values. `meaning` gives the other list as it stands where one is
+/// `null`: `EVAL a = MV_UNION(x, y)`, over an event with `"x": [1, 1]` or
+/// `"x": "one"` and no `y`, is `[1]` or `["one"]` in the module and `[1, 1]` or
+/// `"one"` in `meaning`. Elasticsearch drops the second `1`.
+///
+/// Further, the two differ for a list that has a `null` in it, which no column
+/// has, for two that are both nothing, the second an empty list, and for more
+/// values than a list can be counted to.
+pub(super) open spec fn agrees_union(a: Value, b: Value) -> bool {
+    &&& fits_64((listed(a).len() + listed(b).len()) as int)
+    &&& there(a) && there(b) ==> present(listed(a)) == listed(a) && present(listed(b)) == listed(b)
+    &&& !there(a) && !there(b) ==> b is Missing
+    &&& there(a) && !there(b) ==> deduplicated(a)
+    &&& !there(a) && there(b) ==> deduplicated(b)
 }
 
 } // verus!

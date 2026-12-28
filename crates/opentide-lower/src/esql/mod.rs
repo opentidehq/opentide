@@ -21,6 +21,8 @@ mod expr_proof;
 #[cfg(verus_keep_ghost)]
 mod fits;
 mod lists;
+#[cfg(verus_keep_ghost)]
+mod lists_proof;
 mod matched;
 #[cfg(verus_keep_ghost)]
 mod meaning;
