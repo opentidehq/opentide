@@ -48,15 +48,19 @@ impl Object {
     }
 }
 
+#[verus_verify]
 impl Deref for Object {
     type Target = IndexMap<String, Json>;
 
+    #[verus_verify(external_body)]
     fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 
+#[verus_verify]
 impl DerefMut for Object {
+    #[verus_verify(external_body)]
     fn deref_mut(&mut self) -> &mut Self::Target {
         &mut self.0
     }
@@ -300,7 +304,7 @@ impl Object {
     /// How many members. Trusted adapter: `IndexMap::len`.
     #[verus_verify(external_body)]
     #[verus_spec(r => ensures r == self@.len())]
-    pub(crate) fn count(&self) -> usize {
+    pub fn count(&self) -> usize {
         self.0.len()
     }
 
@@ -363,7 +367,7 @@ impl Object {
                 && *member.1 == self@[index as int].1,
             r is None ==> index >= self@.len(),
     )]
-    pub(crate) fn member_at(&self, index: usize) -> Option<(&String, &Json)> {
+    pub fn member_at(&self, index: usize) -> Option<(&String, &Json)> {
         self.0.get_index(index)
     }
 
@@ -566,6 +570,14 @@ pub struct Object(Box<IndexMap<String, Json>>);
 
 // The contract: what the code above is proved against. Ghost only, erased from a normal build.
 verus! {
+
+/// The map an object holds, which Verus reads as opaque.
+#[verifier::external_type_specification]
+#[verifier::external_body]
+#[verifier::reject_recursive_types(K)]
+#[verifier::reject_recursive_types(V)]
+#[verifier::reject_recursive_types(S)]
+pub struct ExIndexMap<K, V, S>(IndexMap<K, V, S>);
 
 /// The whole number a value holds: an [`Json::Int`]'s or a [`Json::UInt`]'s.
 pub open spec fn whole(json: Json) -> Option<int> {
@@ -1474,6 +1486,24 @@ mod tests {
         assert_eq!(object.take("b"), None);
         let keys: Vec<&str> = object.0.keys().map(String::as_str).collect();
         assert_eq!(keys, ["a", "c"]);
+    }
+
+    /// `member_at` gives the members in order, by name and value, and nothing past
+    /// the last.
+    #[test]
+    fn member_at_gives_the_member_at_a_place() {
+        let mut object = Object::new();
+        object.put("b".to_owned(), Json::Int(2));
+        object.put("a".to_owned(), Json::Int(1));
+        let at = |i| {
+            object
+                .member_at(i)
+                .map(|(name, one)| (name.as_str(), one.clone()))
+        };
+        assert_eq!(at(0), Some(("b", Json::Int(2))));
+        assert_eq!(at(1), Some(("a", Json::Int(1))));
+        assert_eq!(at(2), None);
+        assert_eq!(object.count(), 2);
     }
 
     /// A typed read of the value is the typed read of its text.
