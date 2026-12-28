@@ -1,7 +1,9 @@
 //! `WHERE`: the rows for which the condition is true.
 //!
-//! Verus: [`Lower::where_stage`] is proved against [`stages::where_command`], in the frame
-//! of [`staged`].
+//! Verus: proved in #5242
+//!
+//! [`Lower::where_stage`] is proved against `stages::where_command`, in the frame of
+//! `staged`.
 use opentide_esql::reading::Expr;
 use vstd::prelude::*;
 
