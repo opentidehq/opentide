@@ -267,6 +267,13 @@ source = "Asked: `1.02:03:04.5000000`, which no core function writes"
 
 [[row]]
 of = "conversion"
+names = ["dynamic::element"]
+term = '{"call": "get", "args": [{"call": "list_map", "args": [{"arg": 0}], "as": "it", "do": {"choose": [[{"test": {"call": "to_json", "args": [{"element": "it"}]}, "op": "prefix", "values": [{"const": "["}], "case": "exact", "missing": false}, {"call": "get", "args": [{"element": "it"}, {"arg": 1}]}]]}}, {"const": 0}]}'
+status = "measured"
+source = "Asked: `[n]` of a number, a text or a bag is null, the first and the last too"
+
+[[row]]
+of = "conversion"
 names = ["isempty::string"]
 test = '{"test": {"arg": 0}, "op": "eq", "values": [{"const": ""}], "missing": true}'
 status = "measured"
@@ -275,9 +282,16 @@ source = "Asked: \"\" and an absent string"
 [[row]]
 of = "conversion"
 names = ["isempty::dynamic"]
-test = '{"test": {"arg": 0}, "op": "eq", "values": [{"const": ""}], "elements": "whole", "missing": true}'
+test = '{"test": {"call": "to_json", "args": [{"arg": 0}]}, "op": "eq", "values": [{"const": "\"\""}], "missing": true}'
 status = "measured"
-source = "Asked: null and \"\" are empty, [] and {} are not"
+source = "Asked: null and \"\" are empty; [], [\"\"] and {} are not"
+
+[[row]]
+of = "conversion"
+names = ["isnull::dynamic"]
+test = '{"not": {"present": {"call": "to_json", "args": [{"arg": 0}]}}}'
+status = "measured"
+source = "Asked: null is null, [] is not"
 
 [[row]]
 of = "conversion"
@@ -296,7 +310,7 @@ source = "Asked: a string is never null"
 [[row]]
 of = "conversion"
 names = ["isnull::unknown"]
-test = '{"open": [{"not": {"present": {"arg": 0}}}, {"lit": false}], "id": "kql:column-type", "reason": "The column\u0027s table is not known, and a string is never null where any other value can be."}'
+test = '{"open": [{"not": {"present": {"call": "to_json", "args": [{"arg": 0}]}}}, {"lit": false}], "id": "kql:column-type", "reason": "The column\u0027s table is not known, and a string is never null where any other value can be."}'
 status = "open"
 source = "https://learn.microsoft.com/kusto/query/isnull-function"
 

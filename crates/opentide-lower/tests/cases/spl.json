@@ -5194,5 +5194,327 @@
     ],
     "environment": {"boxes": {"regex": "fails"}},
     "ids": ["a"]
+  },
+  {
+    "name": "words: %20 is one breaker",
+    "query": "index=main b",
+    "covers": ["command::search"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "events": [
+      {"fields": {"index": "main", "_raw": "q a%20b"}},
+      {"fields": {"index": "main", "_raw": "q a%2520b"}},
+      {"fields": {"index": "main", "_raw": "q a%2Db"}},
+      {"fields": {"index": "main", "_raw": "q a%3ab"}},
+      {"fields": {"index": "main", "_raw": "q a%3Ab"}},
+      {"fields": {"index": "main", "_raw": "q a---b"}},
+      {"fields": {"index": "main", "_raw": "q a--b"}},
+      {"fields": {"index": "main", "_raw": "q a-b"}},
+      {"fields": {"index": "main", "_raw": "q a-"}},
+      {"fields": {"index": "main", "_raw": "q é-b"}},
+      {"fields": {"index": "main", "_raw": "q a%20-b"}}
+    ],
+    "ids": ["a", "b", "d", "e", "f", "g", "h", "j", "k"]
+  },
+  {
+    "name": "words: no word is inside %20",
+    "query": "index=main 20b",
+    "covers": ["command::search"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "events": [
+      {"fields": {"index": "main", "_raw": "q a%20b"}},
+      {"fields": {"index": "main", "_raw": "q a%2520b"}},
+      {"fields": {"index": "main", "_raw": "q a%2Db"}},
+      {"fields": {"index": "main", "_raw": "q a%3ab"}},
+      {"fields": {"index": "main", "_raw": "q a%3Ab"}},
+      {"fields": {"index": "main", "_raw": "q a---b"}},
+      {"fields": {"index": "main", "_raw": "q a--b"}},
+      {"fields": {"index": "main", "_raw": "q a-b"}},
+      {"fields": {"index": "main", "_raw": "q a-"}},
+      {"fields": {"index": "main", "_raw": "q é-b"}},
+      {"fields": {"index": "main", "_raw": "q a%20-b"}}
+    ],
+    "ids": []
+  },
+  {
+    "name": "words: %3D is one breaker",
+    "query": "index=main foo",
+    "covers": ["command::search"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "events": [
+      {"fields": {"index": "main", "_raw": "cmd --encoded x"}},
+      {"fields": {"index": "main", "_raw": "cmd -encoded x"}},
+      {"fields": {"index": "main", "_raw": "cmd%20encoded%3Dfoo x"}},
+      {"fields": {"index": "main", "_raw": "cmd encoded"}},
+      {"fields": {"index": "main", "_raw": "cmd a%zencoded"}}
+    ],
+    "ids": ["c"]
+  },
+  {
+    "name": "words: no word is inside %3D",
+    "query": "index=main 3Dfoo",
+    "covers": ["command::search"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "events": [
+      {"fields": {"index": "main", "_raw": "cmd --encoded x"}},
+      {"fields": {"index": "main", "_raw": "cmd -encoded x"}},
+      {"fields": {"index": "main", "_raw": "cmd%20encoded%3Dfoo x"}},
+      {"fields": {"index": "main", "_raw": "cmd encoded"}},
+      {"fields": {"index": "main", "_raw": "cmd a%zencoded"}}
+    ],
+    "ids": []
+  },
+  {
+    "name": "words: TERM is cut at two hyphens",
+    "query": "index=main TERM(-b)",
+    "covers": ["command::search"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "events": [
+      {"fields": {"index": "main", "_raw": "q a%20b"}},
+      {"fields": {"index": "main", "_raw": "q a%2520b"}},
+      {"fields": {"index": "main", "_raw": "q a%2Db"}},
+      {"fields": {"index": "main", "_raw": "q a%3ab"}},
+      {"fields": {"index": "main", "_raw": "q a%3Ab"}},
+      {"fields": {"index": "main", "_raw": "q a---b"}},
+      {"fields": {"index": "main", "_raw": "q a--b"}},
+      {"fields": {"index": "main", "_raw": "q a-b"}},
+      {"fields": {"index": "main", "_raw": "q a-"}},
+      {"fields": {"index": "main", "_raw": "q é-b"}},
+      {"fields": {"index": "main", "_raw": "q a%20-b"}}
+    ],
+    "ids": ["f", "j", "k"]
+  },
+  {
+    "name": "words: a letter beyond ASCII parts words",
+    "query": "index=main cole",
+    "covers": ["command::search"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "events": [
+      {"fields": {"index": "main", "_raw": "q école x"}},
+      {"fields": {"index": "main", "_raw": "q cole x"}},
+      {"fields": {"index": "main", "_raw": "q aéb x"}}
+    ],
+    "ids": ["a", "b"]
+  },
+  {
+    "name": "words: TERM is cut at a letter beyond ASCII",
+    "query": "index=main TERM(b)",
+    "covers": ["command::search"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "events": [
+      {"fields": {"index": "main", "_raw": "q école x"}},
+      {"fields": {"index": "main", "_raw": "q cole x"}},
+      {"fields": {"index": "main", "_raw": "q aéb x"}}
+    ],
+    "ids": ["c"]
+  },
+  {
+    "name": "words: a backslash is dropped from a word",
+    "query": "index=main a\\sb",
+    "covers": ["command::search"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "events": [
+      {"fields": {"index": "main", "_raw": "q asb"}},
+      {"fields": {"index": "main", "_raw": "q a\\sb"}}
+    ],
+    "ids": ["a"]
+  },
+  {
+    "name": "words: a term beside %20 and two hyphens",
+    "query": "index=main TERM(b.c)",
+    "covers": ["command::search"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "events": [
+      {"fields": {"index": "main", "_raw": "q b.c%20x"}},
+      {"fields": {"index": "main", "_raw": "q b.c%20 d"}},
+      {"fields": {"index": "main", "_raw": "q x%20-b.c"}},
+      {"fields": {"index": "main", "_raw": "q x%20b.c"}},
+      {"fields": {"index": "main", "_raw": "q b.c--x"}},
+      {"fields": {"index": "main", "_raw": "q x--b.c"}},
+      {"fields": {"index": "main", "_raw": "q b.c-x"}},
+      {"fields": {"index": "main", "_raw": "q B.C"}}
+    ],
+    "ids": ["a", "b", "e", "f", "h"]
+  },
+  {
+    "name": "words: a term that begins with a breaker, after %20",
+    "query": "index=main TERM(-b.c)",
+    "covers": ["command::search"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "events": [
+      {"fields": {"index": "main", "_raw": "q b.c%20x"}},
+      {"fields": {"index": "main", "_raw": "q b.c%20 d"}},
+      {"fields": {"index": "main", "_raw": "q x%20-b.c"}},
+      {"fields": {"index": "main", "_raw": "q x%20b.c"}},
+      {"fields": {"index": "main", "_raw": "q b.c--x"}},
+      {"fields": {"index": "main", "_raw": "q x--b.c"}},
+      {"fields": {"index": "main", "_raw": "q b.c-x"}},
+      {"fields": {"index": "main", "_raw": "q B.C"}}
+    ],
+    "ids": ["c"]
+  },
+  {
+    "name": "words: a phrase is compared with the text, %20 and all",
+    "query": "index=main b.c",
+    "covers": ["command::search"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "events": [
+      {"fields": {"index": "main", "_raw": "q b.c%20x"}},
+      {"fields": {"index": "main", "_raw": "q b.c%20 d"}},
+      {"fields": {"index": "main", "_raw": "q x%20-b.c"}},
+      {"fields": {"index": "main", "_raw": "q x%20b.c"}},
+      {"fields": {"index": "main", "_raw": "q b.c--x"}},
+      {"fields": {"index": "main", "_raw": "q x--b.c"}},
+      {"fields": {"index": "main", "_raw": "q b.c-x"}},
+      {"fields": {"index": "main", "_raw": "q B.C"}}
+    ],
+    "ids": ["a", "b", "c", "e", "f", "g", "h"]
+  },
+  {
+    "name": "words: a CASE further down is a phrase",
+    "query": "index=main | search CASE(b.c)",
+    "covers": ["command::search"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "events": [
+      {"fields": {"index": "main", "_raw": "q b.c%20x"}},
+      {"fields": {"index": "main", "_raw": "q b.c%20 d"}},
+      {"fields": {"index": "main", "_raw": "q x%20-b.c"}},
+      {"fields": {"index": "main", "_raw": "q x%20b.c"}},
+      {"fields": {"index": "main", "_raw": "q b.c--x"}},
+      {"fields": {"index": "main", "_raw": "q x--b.c"}},
+      {"fields": {"index": "main", "_raw": "q b.c-x"}},
+      {"fields": {"index": "main", "_raw": "q B.C"}}
+    ],
+    "ids": ["a", "b", "c", "e", "f", "g"]
+  },
+  {
+    "name": "words: a phrase begins after one of two hyphens",
+    "query": "index=main -enc",
+    "covers": ["command::search"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "events": [
+      {"fields": {"index": "main", "_raw": "cmd --enc x"}},
+      {"fields": {"index": "main", "_raw": "cmd -enc x"}},
+      {"fields": {"index": "main", "_raw": "cmd%20--enc x"}},
+      {"fields": {"index": "main", "_raw": "cmd enc x"}},
+      {"fields": {"index": "main", "_raw": "cmd -encoded"}}
+    ],
+    "ids": ["a", "b", "c"]
+  },
+  {
+    "name": "words: a phrase that ends with %20",
+    "query": "index=main \"a%20\"",
+    "covers": ["command::search"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "events": [
+      {"fields": {"index": "main", "_raw": "q a%20b"}},
+      {"fields": {"index": "main", "_raw": "q a%20-b"}},
+      {"fields": {"index": "main", "_raw": "q a%2520"}}
+    ],
+    "ids": ["b"]
+  },
+  {
+    "name": "words: any control character parts words",
+    "query": "index=main b",
+    "covers": ["command::search"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "events": [
+      {"fields": {"index": "main", "_raw": "q a\u0001b"}},
+      {"fields": {"index": "main", "_raw": "q ab"}},
+      {"fields": {"index": "main", "_raw": "q a^b"}},
+      {"fields": {"index": "main", "_raw": "q a`b"}},
+      {"fields": {"index": "main", "_raw": "q a~b"}}
+    ],
+    "ids": ["a", "b"]
+  },
+  {
+    "name": "words: a TERM drops a backslash",
+    "query": "index=main TERM(a\\\\sb)",
+    "covers": ["command::search"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "events": [
+      {"fields": {"index": "main", "_raw": "q a\\sb"}},
+      {"fields": {"index": "main", "_raw": "q asb"}}
+    ],
+    "ids": ["a"]
+  },
+  {
+    "name": "words: a CASE drops a backslash",
+    "query": "index=main CASE(a\\sb)",
+    "covers": ["command::search"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "events": [
+      {"fields": {"index": "main", "_raw": "q a\\sb"}},
+      {"fields": {"index": "main", "_raw": "q asb"}},
+      {"fields": {"index": "main", "_raw": "q aSb"}}
+    ],
+    "ids": ["b"]
+  },
+  {
+    "name": "search: an order takes a pattern as a text",
+    "query": "index=main n<a\\\\b*",
+    "covers": ["command::search"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "events": [
+      {"fields": {"index": "main", "n": "a\\]"}},
+      {"fields": {"index": "main", "n": "a\\c"}},
+      {"fields": {"index": "main", "n": "a\\b!x"}}
+    ],
+    "ids": ["a", "c"]
+  },
+  {
+    "name": "words: a wildcard before a word does not reach into %20",
+    "query": "index=main *20",
+    "covers": ["command::search"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "events": [
+      {"fields": {"index": "main", "_raw": "q %20b.c"}},
+      {"fields": {"index": "main", "_raw": "q x20 y"}},
+      {"fields": {"index": "main", "_raw": "q sha256=ab%20cd%7Cef"}}
+    ],
+    "ids": ["b"]
+  },
+  {
+    "name": "words: a wildcard before a word does not reach into %2B",
+    "query": "index=main *b",
+    "covers": ["command::search"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "events": [
+      {"fields": {"index": "main", "_raw": "q x%2Bfoo"}},
+      {"fields": {"index": "main", "_raw": "q xb y"}}
+    ],
+    "ids": ["b"]
+  },
+  {
+    "name": "words: a tilde and a caret are part of a word",
+    "query": "index=main a~b^c",
+    "covers": ["command::search"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "events": [
+      {"fields": {"index": "main", "_raw": "q x%20a~b^c"}},
+      {"fields": {"index": "main", "_raw": "q a~b c"}},
+      {"fields": {"index": "main", "_raw": "q xa~b^c"}}
+    ],
+    "ids": ["a"]
   }
 ]

@@ -704,7 +704,7 @@ pub proof fn lemma_key_text(e: Env, rules: Rules, of: Correlation, name: Word, h
         as_key(e, rules, of, name, hit) is Str || as_key(e, rules, of, name, hit) is Missing,
         one(as_key(e, rules, of, name, hit)) == as_key(e, rules, of, name, hit),
 {
-    lemma_element_text(e, under(rules, of, name, hit), (hit.key)(name.text@));
+    lemma_element_text(e, under(e, rules, of, name, hit), (hit.key)(name.text@));
 }
 
 /// And as a value that is counted.
@@ -719,7 +719,7 @@ pub proof fn lemma_counted_text(e: Env, rules: Rules, of: Correlation, name: Wor
         ) is Missing,
         one(as_counted(e, rules, of, name, hit)) == as_counted(e, rules, of, name, hit),
 {
-    lemma_element_text(e, under(rules, of, name, hit), (hit.counted)(name.text@));
+    lemma_element_text(e, under(e, rules, of, name, hit), (hit.counted)(name.text@));
 }
 
 } // verus!

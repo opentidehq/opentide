@@ -1396,8 +1396,10 @@ proof fn lemma_counted_at(
         match #[trigger] table(w, joined, under) {
             Err(stop) => left_over == Err::<Table, Stop>(stop),
             Ok(rows) => left_over matches Ok(out) && exists|left: Seq<int>| #[trigger]
-                are_read(once(e, rules, of), rows.len(), same_rows_of(of, rows), left) && out
-                    == rows_of(rows, left),
+                are_read(once(e, of), rows.len(), same_rows_of(of, rows), left) && out == rows_of(
+                    rows,
+                    left,
+                ),
         };
     match table(w, joined, under) {
         Err(stop) => lemma_stops(rules, of, qs, ps, w, stop),
@@ -1411,8 +1413,8 @@ proof fn lemma_counted_at(
                 lemma_together(e, rules, of, mid, by, to);
                 let every = by.flatten();
                 let left = choose|left: Seq<int>| #[trigger]
-                    are_read(once(e, rules, of), all.len(), same_rows_of(of, all), left)
-                        && left_over->Ok_0 == rows_of(all, left);
+                    are_read(once(e, of), all.len(), same_rows_of(of, all), left) && left_over->Ok_0
+                        == rows_of(all, left);
                 lemma_some_together(e, rules, of, mid.flatten(), all, every, left);
                 let (a, b, h) = (
                     rows_of(mid.flatten(), left),
@@ -1488,14 +1490,14 @@ proof fn lemma_same_pair(
         x,
         y,
     ) == one_value(
-        as_a_number(e, under(rules, of, fields_of(of)[k], a)),
-        as_a_number(e, under(rules, of, fields_of(of)[k], b)),
+        as_a_number(e, under(e, rules, of, fields_of(of)[k], a)),
+        as_a_number(e, under(e, rules, of, fields_of(of)[k], b)),
     ) by {
-        lemma_as_a_number(e, under(rules, of, fields_of(of)[k], a));
-        lemma_as_a_number(e, under(rules, of, fields_of(of)[k], b));
+        lemma_as_a_number(e, under(e, rules, of, fields_of(of)[k], a));
+        lemma_as_a_number(e, under(e, rules, of, fields_of(of)[k], b));
         lemma_held(
-            as_a_number(e, under(rules, of, fields_of(of)[k], a)),
-            as_a_number(e, under(rules, of, fields_of(of)[k], b)),
+            as_a_number(e, under(e, rules, of, fields_of(of)[k], a)),
+            as_a_number(e, under(e, rules, of, fields_of(of)[k], b)),
         );
     }
 }
@@ -1504,7 +1506,7 @@ proof fn lemma_same_pair(
 proof fn lemma_same_hits(e: Env, rules: Rules, of: Correlation, b: Table, h: Seq<Hit>)
     requires
         all_prepared(e, rules, of, h, b),
-        once(e, rules, of),
+        once(e, of),
     ensures
         forall|i: int, j: int|
             0 <= i < h.len() && 0 <= j < h.len() ==> #[trigger] same_rows_of(of, b)(i, j)
@@ -1553,13 +1555,13 @@ proof fn lemma_some_together(
     requires
         same_rows(a, b),
         all_prepared(e, rules, of, h, b),
-        are_read(once(e, rules, of), b.len(), same_rows_of(of, b), left),
+        are_read(once(e, of), b.len(), same_rows_of(of, b), left),
     ensures
-        are_read(once(e, rules, of), h.len(), same_hits(e, rules, of, h), left),
+        are_read(once(e, of), h.len(), same_hits(e, rules, of, h), left),
         same_rows(rows_of(a, left), rows_of(b, left)),
         all_prepared(e, rules, of, some_of(h, left), rows_of(b, left)),
 {
-    if once(e, rules, of) {
+    if once(e, of) {
         lemma_same_hits(e, rules, of, b, h);
         let (rows, hits) = (same_rows_of(of, b), same_hits(e, rules, of, h));
         assert forall|i: int| 0 <= i < h.len() implies #[trigger] left.contains(i) || has_same(

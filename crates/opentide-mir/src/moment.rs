@@ -227,6 +227,16 @@ fn sum(s: &[char], from: usize) -> Option<u128> {
     }
 }
 
+/// Whether a text starts with a minus.
+#[verus_spec(r =>
+    ensures
+        r == (text@.len() > 0 && text@[0] == '-'),
+)]
+pub(crate) fn is_negative(text: &str) -> bool {
+    let s = characters(text);
+    is_first(s.as_slice(), '-')
+}
+
 /// The nanoseconds of a duration such as `1h30m`; `None` when the text writes
 /// none, or one that 64 bits do not hold.
 #[verus_spec(r =>
