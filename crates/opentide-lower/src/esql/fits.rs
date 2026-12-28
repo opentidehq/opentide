@@ -1039,7 +1039,7 @@ pub(super) open spec fn agrees_functions(q: Asked, of: Expr) -> bool {
 /// one of them as an aggregate, of which `meaning` says nothing.
 pub(super) open spec fn has_code(name: Text) -> bool {
     name == "substring"@ || name == "locate"@ || name == "replace"@ || name == "hash"@ || name
-        == "mv_union"@ || name == "mv_slice"@
+        == "mv_union"@ || name == "mv_slice"@ || name == "mv_sort"@
 }
 
 /// The lowering's functions of texts read a number, a truth value or a time as
@@ -1132,6 +1132,9 @@ pub(super) open spec fn agrees_twice(q: Asked, choosing: bool, of: Expr) -> bool
 ///   not `null`: `EVAL a = MV_UNION(null, s)`.
 /// - `MV_SLICE` has the type of its list likewise:
 ///   `EVAL a = MV_SLICE(null, 0, 1)`.
+/// - `MV_SORT` has the type of its list likewise, `EVAL a = MV_SORT(null, "ASC")`.
+///   Of a list of one value the lowering says that it is one value and gives a
+///   list: `EVAL a = MV_SORT(@timestamp)`.
 pub(super) open spec fn agrees_list_types(cols: meaning::Columns, of: Expr) -> bool {
     of.says matches Says::Call(c) ==> {
         &&& c.name@ == "mv_union"@ ==> {
@@ -1144,6 +1147,11 @@ pub(super) open spec fn agrees_list_types(cols: meaning::Columns, of: Expr) -> b
         }
         &&& c.name@ == "mv_slice"@ && c.args@.len() == 3 ==> {
             &&& !written_only(c.args@[0])
+            &&& !(meaning::type_of(cols, c.args@[0]) is Null)
+        }
+        &&& c.name@ == "mv_sort"@ && 1 <= c.args@.len() <= 2 ==> {
+            &&& !written_only(c.args@[0])
+            &&& !meaning::single(cols, c.args@[0])
             &&& !(meaning::type_of(cols, c.args@[0]) is Null)
         }
     }
@@ -1160,6 +1168,22 @@ pub(super) open spec fn agrees_list_functions(q: Asked, c: Call) -> bool {
         meaning::written_whole(c, 1),
         meaning::written_whole(c, 2),
     )
+    &&& c.name@ == "mv_sort"@ && 1 <= c.args@.len() <= 2 ==> agrees_sort(q, c)
+}
+
+/// The lowering sorts a list, and gives a list of one for a value alone, which
+/// `meaning` gives as it stands: `EVAL a = MV_SORT(x)` over `"x": "one"`. Where
+/// it asks the engine, for addresses, versions and a mapping that says so, it
+/// asks with the list alone and also where there is none, and `meaning` asks
+/// with the order too and only of a list that is there:
+/// `EVAL a = MV_SORT(source.ip, "ASC")`, and `EVAL a = MV_SORT(source.ip)` over
+/// an event without one.
+pub(super) open spec fn agrees_sort(q: Asked, c: Call) -> bool {
+    let v = meaning::value(q, c.args@[0]);
+    let t = meaning::type_of(q.cols, c.args@[0]);
+    &&& v is Missing || (v is List && there(v))
+    &&& t is Ip || t is Version || (t is Unknown && second(q.env, meaning::mapping_id(q, c.args@[0])))
+        ==> c.args@.len() == 1 && there(v)
 }
 
 /// An `MV_SLICE` of one value is a list of one in the module, and the value

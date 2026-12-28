@@ -6,11 +6,15 @@
 //! exactly when `indexed` says so.
 
 #[cfg(verus_keep_ghost)]
+use opentide_semantics::canonical::get;
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::env::{Env, Scope};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::formed::admits;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::function::type_name;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::json as formal;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::meaning::World;
 #[cfg(verus_keep_ghost)]
@@ -120,10 +124,32 @@ impl Order {
     }
 }
 
+verus! {
+
+/// A box is no constant and no column.
+proof fn lemma_box_is_no_value(of: Boxed)
+    ensures
+        get(formal::Json::Object(of.says()), "const"@) is None,
+        get(formal::Json::Object(of.says()), "field"@) is None,
+{
+    reveal_strlit("const");
+    reveal_strlit("field");
+    reveal_strlit("box");
+    reveal_strlit("args");
+    reveal_strlit("why");
+    reveal_strlit("reads");
+    reveal_strlit("same_answer");
+    reveal_strlit("on_failure");
+    reveal_with_fuel(opentide_semantics::canonical::member, 7);
+}
+
+} // verus!
 /// A box of a call that nothing but its arguments decides.
 #[verus_spec(r =>
     ensures
         plainly(r.formal()),
+        get(r.formal(), "const"@) is None,
+        get(r.formal(), "field"@) is None,
         forall|x: means::Term| #[trigger] says_term(r.formal(), x) ==> asks(x, name@, args@),
 )]
 pub fn pure(name: &str, args: Vec<Term>) -> Term {
@@ -149,6 +175,7 @@ pub fn pure(name: &str, args: Vec<Term>) -> Term {
     proof_decl! { let ghost asked = of; }
     let r = Term::boxed(of);
     proof! {
+        lemma_box_is_no_value(asked);
         assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies asks(x, name@, given) by {
             let call = x->Opaque_0;
             assert(box_says(asked, call));

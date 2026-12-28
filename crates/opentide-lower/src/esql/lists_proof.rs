@@ -8,26 +8,35 @@ use opentide_semantics::env::{Env, Fate, Scope, Stop};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::form;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::function::{call, different, function, present, slice};
+use opentide_semantics::function::{call, different, function, present, slice, sorted};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::json as formal;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::meaning::World;
 #[cfg(verus_keep_ghost)]
+use opentide_semantics::meaning::term;
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::module as means;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::spelled::lemma_open_term;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::text::fold;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::truth::Truth;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::value::{Text, Value, listed, two_to};
+use opentide_semantics::value::{Text, Value, key, keys, listed, two_to};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::words::Case;
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
 use super::expr::{Lower, Stands};
 #[cfg(verus_keep_ghost)]
 use super::fits::{
-    agrees_list_functions, agrees_list_types, agrees_slice, agrees_union, calls, cols_of,
-    column_in, const_of, covered, deduplicated, fits, fits_64, gives_call, gives_each, gives_expr,
-    has_code, int_of, keeps, shaped, steady, text_of, typed, whole_literal, written_only,
+    agrees_list_functions, agrees_list_types, agrees_slice, agrees_sort, agrees_union, calls,
+    cols_of, column_in, const_of, covered, deduplicated, fits, fits_64, gives_call, gives_each,
+    gives_expr, has_code, int_of, keeps, mapping_of, shaped, steady, text_of, typed, whole_literal,
+    written_only,
 };
 #[cfg(verus_keep_ghost)]
 use super::meaning::{self, Asked};
@@ -42,15 +51,19 @@ use super::value::{Ty, Val};
 #[cfg(verus_keep_ghost)]
 use crate::called::{lemma_call_worth, lemma_calls, made_call};
 #[cfg(verus_keep_ghost)]
-use crate::form::{Op, Predicate, Term, Value as _};
+use crate::form::{Op, Predicate, Term, Unknown, Value as _};
 #[cfg(verus_keep_ghost)]
 use crate::made::{
-    Reads as _, call_json, compares, each, lemma_usual, plainly, says, says_function, says_term, terms_say,
+    Reads as _, call_json, compares, each, lemma_usual, plainly, says, says_function, says_term,
+    term_opens, terms_say,
 };
 #[cfg(verus_keep_ghost)]
 use crate::told::filled::{elsewhere, stays_worth};
 #[cfg(verus_keep_ghost)]
-use crate::told::{lemma_tests_tell, one_meets, plain, tells, tests, there, worth};
+use crate::told::{
+    alike, answer, asks, gives, lemma_asks_worth, lemma_tests_tell, one_meets, plain, second,
+    tells, tests, there, worth,
+};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::test::compare;
 
@@ -1034,6 +1047,443 @@ proof fn lemma_whole_int(n: int)
     ensures
         opentide_semantics::number::whole(Value::Int(n)) == Some(n),
 {
+}
+
+// MV_SORT ---------------------------------------------------------------------------
+/// What `meaning` says of an `MV_SORT` that goes up, of a list.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_sort_meant(q: Asked, of: Expr, c: Call)
+    requires
+        of.says == Says::Call(c),
+        c.name@ == "mv_sort"@,
+        1 <= c.args@.len() <= 2,
+        !(c.kind is Aggregate),
+        c.args@.len() == 2 ==> (meaning::written_text(c, 1) matches Some(order) && fold(
+            Case::Ascii,
+            order,
+        ) == "asc"@),
+        !written_only(c.args@[0]),
+    ensures
+        ({
+            let v = meaning::value(q, c.args@[0]);
+            let t = meaning::type_of(q.cols, c.args@[0]);
+            let id = meaning::mapping_id(q, c.args@[0]);
+            let args = meaning::values_to(q, of, c.args@.len());
+            &&& args.len() == c.args@.len() && args[0] == v
+            &&& !(t is Null) ==> meaning::value(q, of) == if !there(v) {
+                Value::Missing
+            } else if t is Ip || t is Version || (t is Unknown && second(q.env, id)) {
+                meaning::call_box(q, c, args)
+            } else {
+                match v {
+                    Value::List(items) => Value::List(
+                        sorted(items, |a: Value, b: Value| keys(key(a), key(b))),
+                    ),
+                    v => v,
+                }
+            }
+        }),
+        meaning::text_literal(of) is None,
+        whole_literal(of) is None,
+{
+    function_names!();
+    lemma_call_value(q, of, c);
+    reveal(meaning::called);
+    lemma_first_typed(q.cols, of, c);
+    lemma_written_at(c, 0);
+}
+
+/// The type of a call of one value's list is the type of the list.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_first_typed(cols: meaning::Columns, of: Expr, c: Call)
+    requires
+        of.says == Says::Call(c),
+        c.name@ == "mv_sort"@,
+        c.args@.len() >= 1,
+    ensures
+        !(meaning::type_of(cols, c.args@[0]) is Null) ==> meaning::type_of(cols, of)
+            == meaning::type_of(cols, c.args@[0]) && meaning::call_of(
+            c.name@,
+            meaning::argument_types(Asked { cols, ..arbitrary() }, c),
+        ) == meaning::type_of(cols, c.args@[0]) || written_only(c.args@[0]),
+        !meaning::single(cols, of),
+{
+    function_names!();
+    let n = c.args@.len();
+    let t = meaning::type_of(cols, c.args@[0]);
+    let types = meaning::types_to(cols, of, n);
+    lemma_types_to(cols, of, c, n);
+    let written_types = meaning::argument_types(Asked { cols, ..arbitrary() }, c);
+    if !(t is Null) && !written_only(c.args@[0]) {
+        lemma_written_at(c, 0);
+        assert(written_types[0] == t);
+        lemma_first_kept(types, |t: Ty| !(t is Null));
+        lemma_first_kept(written_types, |t: Ty| !(t is Null));
+    }
+}
+
+/// The types of the arguments of a call, one for each.
+proof fn lemma_types_to(cols: meaning::Columns, of: Expr, c: Call, n: nat)
+    requires
+        of.says == Says::Call(c),
+        n <= c.args@.len(),
+    ensures
+        meaning::types_to(cols, of, n).len() == n,
+        forall|i: int|
+            0 <= i < n ==> #[trigger] meaning::types_to(cols, of, n)[i] == meaning::type_of(
+                cols,
+                c.args@[i],
+            ),
+    decreases n,
+{
+    reveal_with_fuel(meaning::types_to, 2);
+    reveal_with_fuel(meaning::type_at, 2);
+    if n > 0 {
+        lemma_types_to(cols, of, c, (n - 1) as nat);
+    }
+}
+
+/// What the lowering writes of an `MV_SORT`.
+pub(super) struct Ordered {
+    pub list: Val,
+    pub now: Val,
+    pub held: Seq<(String, Term)>,
+    pub sorted: Term,
+    pub boxed: Term,
+    pub why: Option<Unknown>,
+    pub body: Term,
+}
+
+pub(super) open spec fn ordered(
+    l: Lower<'_>,
+    args: Seq<Expr>,
+    stands: Stands,
+    t: Ordered,
+    taken: Seq<Term>,
+    asked: Seq<Term>,
+) -> bool {
+    &&& 1 <= args.len() <= 2
+    &&& args.len() == 2 ==> (meaning::text_literal(args[1]) matches Some(order) && fold(
+        Case::Ascii,
+        order,
+    ) == "asc"@)
+    &&& gives_expr(l, t.list, args[0], stands)
+    &&& held_as(seq![t.list], seq![t.now], t.held)
+    &&& taken.len() == 1 && taken[0].formal() == t.now.term.formal()
+    &&& asked.len() == 1 && asked[0].formal() == t.now.term.formal()
+    &&& made_call(t.sorted, means::Function::ListSort, taken)
+    &&& plainly(t.sorted.formal()) && const_of(t.sorted) is None && column_in(t.sorted) is None
+    &&& plainly(t.boxed.formal()) && const_of(t.boxed) is None && column_in(t.boxed) is None
+    &&& forall|x: means::Term| #[trigger]
+        says_term(t.boxed.formal(), x) ==> asks(x, "MV_SORT"@, asked)
+    &&& match t.why {
+        Some(why) => {
+            &&& t.now.ty is Unknown && why.name() == mapping_of(t.list)
+            &&& plainly(t.body.formal()) && const_of(t.body) is None && column_in(t.body) is None
+            &&& forall|x: means::Term| #[trigger]
+                says_term(t.body.formal(), x) ==> (x matches means::Term::Open(of) && term_opens(
+                    of,
+                    why,
+                    t.sorted.formal(),
+                    t.boxed.formal(),
+                ))
+        },
+        None => {
+            &&& !(t.now.ty is Unknown)
+            &&& t.body == if t.now.ty is Ip || t.now.ty is Version {
+                t.boxed
+            } else {
+                t.sorted
+            }
+        },
+    }
+}
+
+/// `MV_SORT` gives what `meaning` does.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_mv_sort(
+    l: Lower<'_>,
+    args: Seq<Expr>,
+    stands: Stands,
+    t: Ordered,
+    taken: Seq<Term>,
+    asked: Seq<Term>,
+    r: Val,
+)
+    requires
+        ordered(l, args, stands, t, taken, asked),
+        r.ty == t.now.ty,
+        r.one == t.now.one,
+        plainly(t.body.formal()) ==> plainly(r.term.formal()),
+        const_of(t.body) is None && column_in(t.body) is None ==> const_of(r.term) is None
+            && column_in(r.term) is None,
+        forall|w: World, at: Scope, kept: Seq<Value>, v: Value| #[trigger]
+            premises(w, t.body, t.held, at, kept, v) ==> stays_worth(w, r.term, at, v),
+    ensures
+        gives_call(l, r, "mv_sort"@, args, stands),
+{
+    hide(meaning::value);
+    hide(meaning::type_of);
+    let cols = cols_of(l.env);
+    assert(seq![t.now][0].ty == seq![t.list][0].ty && seq![t.now][0].one == seq![t.list][0].one);
+    assert forall|e: Expr| #[trigger] calls(e, "mv_sort"@, args) implies gives_expr(
+        l,
+        r,
+        e,
+        stands,
+    ) by {
+        let c = match e.says {
+            Says::Call(c) => c,
+            _ => arbitrary(),
+        };
+        if l.aggs is None && !written_only(e) && typed(cols, e) {
+            function_names!();
+            assert(agrees_list_types(cols, e));
+            assert(typed(cols, args[0])) by {
+                assert(c.args@[0] == args[0]);
+            }
+            assert(!written_only(args[0]));
+            lemma_first_typed(cols, e, c);
+            lemma_slice_plain(cols, e, c);
+            assert(!r.one);
+            assert(shaped(cols, r, e));
+        }
+        assert forall|q: Asked, w: World, at: Scope|
+            #![trigger stays_worth(w, r.term, at, meaning::value(q, e))]
+            fits(l, q, w, at) && covered(q, stands.choosing, e) && steady(q, stands, e) ==> {
+                &&& stays_worth(w, r.term, at, meaning::value(q, e))
+                &&& r.one ==> !(meaning::value(q, e) is List)
+            } by {
+            if fits(l, q, w, at) && covered(q, stands.choosing, e) && steady(q, stands, e) {
+                lemma_mv_sort_at(l, args, stands, t, taken, asked, r, e, c, q, w, at);
+            }
+        }
+    }
+}
+
+/// [`lemma_mv_sort`] where the call is asked.
+#[verifier::spinoff_prover]
+proof fn lemma_mv_sort_at(
+    l: Lower<'_>,
+    args: Seq<Expr>,
+    stands: Stands,
+    t: Ordered,
+    taken: Seq<Term>,
+    asked: Seq<Term>,
+    r: Val,
+    e: Expr,
+    c: Call,
+    q: Asked,
+    w: World,
+    at: Scope,
+)
+    requires
+        ordered(l, args, stands, t, taken, asked),
+        r.one == t.now.one,
+        e.says == Says::Call(c),
+        calls(e, "mv_sort"@, args),
+        fits(l, q, w, at),
+        covered(q, stands.choosing, e),
+        steady(q, stands, e),
+        forall|w: World, at: Scope, kept: Seq<Value>, v: Value| #[trigger]
+            premises(w, t.body, t.held, at, kept, v) ==> stays_worth(w, r.term, at, v),
+    ensures
+        stays_worth(w, r.term, at, meaning::value(q, e)),
+        r.one ==> !(meaning::value(q, e) is List),
+{
+    hide(meaning::value);
+    hide(meaning::type_of);
+    function_names!();
+    reveal_strlit("MV_SORT");
+    assert(has_code(c.name@));
+    lemma_listed_call(q, stands.choosing, e, c);
+    let v = meaning::value(q, c.args@[0]);
+    let ty = meaning::type_of(q.cols, c.args@[0]);
+    lemma_argument(l, l, t.list, e, c, 0, stands, q, w, at);
+    assert(args[0] == c.args@[0]);
+    assert(t.now.ty == ty && t.now.one == t.list.one);
+    lemma_upper_sort();
+    lemma_written_at_text(c, args);
+    lemma_sort_meant(q, e, c);
+    let got = meaning::value(q, e);
+    assert(agrees_sort(q, c));
+    assert(!(ty is Null));
+    let listed_values = seq![v];
+    assert forall|here: Scope|
+        #![trigger elsewhere(here, at)]
+        elsewhere(here, at) && (forall|i: int|
+            0 <= i < seq![t.list].len() ==> worth(
+                w,
+                (#[trigger] seq![t.now][i]).term,
+                here,
+                seq![v][i],
+            )) implies worth(w, t.body, here, got) by {
+        assert(worth(w, seq![t.now][0].term, here, seq![v][0]));
+        assert(worth(w, taken[0], here, v));
+        assert(worth(w, asked[0], here, v));
+        let own = if v is Missing {
+            Value::Missing
+        } else {
+            Value::List(sorted(listed(v), |a: Value, b: Value| keys(key(a), key(b))))
+        };
+        assert forall|inner: spec_fn(int, Value) -> Fate<Value>| #[trigger]
+            call(w.env, means::Function::ListSort, listed_values, false, inner) == Ok::<
+                Value,
+                Stop,
+            >(own) by {
+            lemma_sort_call(w.env, v, inner);
+        }
+        assert forall|i: int| 0 <= i < taken.len() implies worth(
+            w,
+            #[trigger] taken[i],
+            here,
+            listed_values[i],
+        ) by {}
+        lemma_call_worth(w, t.sorted, means::Function::ListSort, taken, here, listed_values, own);
+        let other = answer(w.env, "MV_SORT"@, listed_values);
+        assert forall|x: means::Term| #[trigger] says_term(t.boxed.formal(), x) implies gives(
+            w,
+            x,
+            here,
+            other,
+        ) by {
+            assert(plainly(asked[0].formal())) by {
+                assert(asked[0].formal() == t.now.term.formal());
+            }
+            lemma_asks_worth(w, x, "MV_SORT"@, asked, here, listed_values);
+        }
+        assert(worth(w, t.boxed, here, other));
+        let boxes = ty is Ip || ty is Version || (ty is Unknown && second(
+            q.env,
+            meaning::mapping_id(q, c.args@[0]),
+        ));
+        if boxes {
+            assert(there(v));
+            assert(c.args@.len() == 1);
+            assert(meaning::values_to(q, e, 1) =~= listed_values);
+            assert(got == other);
+        } else {
+            assert(got == own);
+        }
+        if let Some(why) = t.why {
+            assert(why.name() == meaning::mapping_id(q, c.args@[0]));
+            lemma_open_worth(w, t.body, why, t.sorted, t.boxed, here, got);
+        }
+    }
+    assert forall|i: int| 0 <= i < seq![t.list].len() implies plainly(
+        (#[trigger] seq![t.list][i]).term.formal(),
+    ) && stays_worth(w, seq![t.list][i].term, at, seq![v][i]) by {}
+    lemma_bound_worth(w, at, seq![t.list], seq![t.now], t.held, seq![v], t.body, r.term, got);
+    if r.one {
+        assert(!(v is List));
+    }
+}
+
+proof fn lemma_upper_sort()
+    ensures
+        meaning::upper("mv_sort"@) == "MV_SORT"@,
+{
+    reveal_strlit("mv_sort");
+    reveal_strlit("MV_SORT");
+    assert(meaning::upper("mv_sort"@) =~= "MV_SORT"@);
+}
+
+/// The order an `MV_SORT` writes is the text it writes.
+proof fn lemma_written_at_text(c: Call, args: Seq<Expr>)
+    requires
+        c.args@ == args,
+        args.len() == 2 ==> meaning::text_literal(args[1]) is Some,
+    ensures
+        args.len() == 2 ==> meaning::written_text(c, 1) == meaning::text_literal(args[1]),
+{
+}
+
+/// A term that is open between two is worth what the one that is taken is.
+#[verifier::spinoff_prover]
+proof fn lemma_open_worth(
+    w: World,
+    r: Term,
+    why: Unknown,
+    first: Term,
+    other: Term,
+    at: Scope,
+    v: Value,
+)
+    requires
+        forall|x: means::Term| #[trigger]
+            says_term(r.formal(), x) ==> (x matches means::Term::Open(of) && term_opens(
+                of,
+                why,
+                first.formal(),
+                other.formal(),
+            )),
+        if second(w.env, why.name()) {
+            worth(w, other, at, v)
+        } else {
+            worth(w, first, at, v)
+        },
+    ensures
+        worth(w, r, at, v),
+{
+    broadcast use lemma_open_term;
+
+    assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies gives(
+        w,
+        x,
+        at,
+        v,
+    ) by {
+        let open = x->Open_0;
+        let all = open.candidates->0;
+        reveal(gives);
+        assert forall|here: Scope| #[trigger] alike(here, at) implies (term(w, x, here) matches Ok(
+            u,
+        ) && u == v) by {
+            let nth = (w.env.opened)(why.name()).nth;
+            if second(w.env, why.name()) {
+                assert(gives(w, all[1], at, v));
+                assert(term(w, x, here) == term(w, all[1], here));
+            } else {
+                assert(gives(w, all[0], at, v));
+                assert(term(w, x, here) == term(w, all[0], here));
+            }
+        }
+    }
+}
+
+/// `list_sort`.
+#[verifier::spinoff_prover]
+proof fn lemma_sort_call(e: Env, v: Value, inner: spec_fn(int, Value) -> Fate<Value>)
+    ensures
+        call(e, means::Function::ListSort, seq![v], false, inner) == Ok::<Value, Stop>(
+            if v is Missing {
+                Value::Missing
+            } else {
+                Value::List(sorted(listed(v), |a: Value, b: Value| keys(key(a), key(b))))
+            },
+        ),
+{
+    reveal(call);
+    let args = seq![v];
+    assert(args[0] == v);
+    if v is Missing {
+        assert(opentide_semantics::function::some_missing(args));
+    } else {
+        assert(!opentide_semantics::function::some_missing(args));
+        lemma_sort_own(e, v, inner);
+    }
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_sort_own(e: Env, v: Value, inner: spec_fn(int, Value) -> Fate<Value>)
+    ensures
+        function(e, means::Function::ListSort, seq![v], inner) == Ok::<Value, Stop>(
+            Value::List(sorted(listed(v), |a: Value, b: Value| keys(key(a), key(b)))),
+        ),
+{
+    hide(sorted);
+    assert(seq![v][0] == v);
+    reveal(function);
 }
 
 } // verus!

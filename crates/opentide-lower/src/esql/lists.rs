@@ -5,29 +5,35 @@
 
 use opentide_esql::reading::Expr;
 
-use super::expr::{Lower, Rank, Stands, pure, some_of_it, terms, uppercase, whole};
+use super::expr::{Lower, Rank, Stands, pure, terms, uppercase, whole};
 #[cfg(verus_keep_ghost)]
-use super::fits::{fits_64, gives_call, keeps};
+use super::fits::{fits_64, gives_call, keeps, mapping_of};
 #[cfg(verus_keep_ghost)]
 use super::lists_proof::{
-    Sliced, United, kept_if_some, lemma_above_none, lemma_listing, lemma_mv_slice, lemma_mv_union,
-    lemma_no_count, nothing_if_empty,
+    Ordered, Sliced, United, kept_if_some, lemma_above_none, lemma_listing, lemma_mv_slice,
+    lemma_mv_sort, lemma_mv_union, lemma_no_count, nothing_if_empty,
 };
-use super::once::{Held, bound, held, held_one};
+use super::once::{bound, held, held_one};
 #[cfg(verus_keep_ghost)]
-use super::texts_proof::lemma_choose_one;
+use super::texts_proof::{lemma_choose_one, lemma_no_column};
 use super::value::{Ty, Val};
-use crate::called::size;
 #[cfg(verus_keep_ghost)]
 use crate::called::how_many;
+use crate::called::size;
+#[cfg(verus_keep_ghost)]
+use crate::form::Unknown;
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
+use crate::form::under;
 use crate::form::{Op, Predicate, Term};
-use crate::words::Truth;
+#[cfg(verus_keep_ghost)]
+use crate::made::each;
 #[cfg(verus_keep_ghost)]
 use crate::made::says;
 #[cfg(verus_keep_ghost)]
 use crate::told::{tells, worth};
+use crate::words::Truth;
+use opentide_mir::{Json, Kind as Is};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::Scope;
 #[cfg(verus_keep_ghost)]
@@ -35,7 +41,11 @@ use opentide_semantics::meaning::World;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
+use opentide_semantics::text::fold;
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::value::Value;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::words::Case;
 use vstd::prelude::*;
 
 #[verus_verify]
@@ -142,9 +152,40 @@ impl Lower<'_> {
         Some(r)
     }
 
+    /// How the values of a column are ranked, as [`Lower::rank`] has it.
+    #[verus_spec(r =>
+        ensures
+            match r {
+                Rank::Own => !(of.ty is Ip) && !(of.ty is Version) && !(of.ty is Unknown),
+                Rank::Other => of.ty is Ip || of.ty is Version,
+                Rank::Open(why) => of.ty is Unknown && why.name() == mapping_of(*of),
+            },
+    )]
+    fn ranked(&self, of: &Val) -> Rank {
+        match of.ty {
+            Ty::Ip | Ty::Version => Rank::Other,
+            Ty::Unknown => {
+                let mut why = self.s.profile().unknown("mapping");
+                let mut id = String::new();
+                id.append("esql:mapping");
+                if let Some(Json {
+                    kind: Is::Str(column),
+                    ..
+                }) = under(of.term.draft(), "field")
+                {
+                    proof! { reveal_strlit("esql:mapping:"); reveal_strlit("esql:mapping"); reveal_strlit(":"); }
+                    id.append(":");
+                    id.append(column.as_str());
+                    proof! { assert(id@ =~= "esql:mapping:"@ + column@); }
+                }
+                why.id = id;
+                Rank::Open(why)
+            }
+            _ => Rank::Own,
+        }
+    }
+
     /// `MV_SORT`, up or, where the query says nothing else, not at all.
-    // unproved(pending #5242)
-    #[verus_verify(external_body)]
     #[verus_spec(r =>
         ensures
             keeps(*old(self), *final(self)),
@@ -160,17 +201,59 @@ impl Lower<'_> {
                 _ => return None,
             }
         }
+        proof_decl! { let ghost before = *self; }
         let of = self.value(&args[0], stands);
-        let rank = self.rank(&of);
+        let rank = self.ranked(&of);
+        proof_decl! { let ghost list = of; }
         let (of, held) = held_one(&of);
-        let sorted = Term::call("list_sort", vec![of.term.again()]);
-        let boxed = Term::boxed(pure("MV_SORT", vec![of.term.again()]));
-        let term = bound(rank.choose(sorted, boxed), held);
-        Some(Val {
+        proof_decl! { let ghost now = of; }
+        let parts = vec![of.term.again()];
+        proof_decl! { let ghost taken = parts@; }
+        let sorted = Term::call("list_sort", parts);
+        proof! {
+            lemma_listing(sorted, "list_sort"@, taken);
+            lemma_no_column(sorted.formal(), "list_sort"@, each(taken));
+        }
+        let given = vec![of.term.again()];
+        proof_decl! { let ghost asked = given@; }
+        let boxed = crate::index::pure("MV_SORT", given);
+        proof_decl! {
+            let ghost own = sorted;
+            let ghost other = boxed;
+            let ghost why_open: Option<Unknown> = None;
+        }
+        let chosen = match rank {
+            Rank::Own => sorted,
+            Rank::Other => boxed,
+            Rank::Open(why) => {
+                proof! { why_open = Some(why); }
+                Term::open(&why, sorted, boxed)
+            }
+        };
+        proof_decl! {
+            let ghost made = chosen;
+            let ghost kept = held@;
+        }
+        let term = bound(chosen, held);
+        let r = Val {
             term,
             ty: of.ty,
             one: of.one,
-        })
+        };
+        proof! {
+            let t = Ordered {
+                list,
+                now,
+                held: kept,
+                sorted: own,
+                boxed: other,
+                why: why_open,
+                body: made,
+            };
+            assert(seq![now][0].ty == seq![list][0].ty);
+            lemma_mv_sort(before, args@, stands, t, taken, asked, r);
+        }
+        Some(r)
     }
 
     /// `MV_SLICE` between two places the query writes, from the start.
@@ -248,18 +331,26 @@ impl Lower<'_> {
     }
 }
 
-/// A value, with what was held written around it.
-fn rebound(of: Val, held: Held) -> Val {
-    Val {
-        term: bound(of.term, held),
-        ty: of.ty,
-        one: of.one,
-    }
-}
-
 /// Whether an order is `ASC`.
+#[verus_verify]
+#[verus_spec(r =>
+    ensures
+        r ==> fold(Case::Ascii, order@) == "asc"@,
+)]
 fn is_ascending(order: &str) -> bool {
-    order.eq_ignore_ascii_case("asc")
+    if order.unicode_len() != 3 {
+        return false;
+    }
+    let is = matches!(order.get_char(0), 'a' | 'A')
+        && matches!(order.get_char(1), 's' | 'S')
+        && matches!(order.get_char(2), 'c' | 'C');
+    proof! {
+        reveal_strlit("asc");
+        if is {
+            assert(fold(Case::Ascii, order@) =~= "asc"@);
+        }
+    }
+    is
 }
 
 /// The terms of some values, each in turn.
