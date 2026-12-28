@@ -148,6 +148,11 @@ exclude_globs = [
 # - `analyze` (opentide-kuery, check.rs): the place is a backslash inside a quoted string, which is
 #   one token, and the parser reports its errors at tokens.
 #
+# `add` (opentide-core, node/accounts.rs:16), `a > u64::MAX - b` -> `>=`: at `a == u64::MAX - b`
+# the sum is `u64::MAX`, the value the saturating branch gives, so the result is the same for
+# every input and no contract or test can tell them apart (#5628; the spec-gap run verifies it and
+# passes the tests). Pinned by line, so the exclusion lapses when the line changes.
+#
 # The guard of `re2_refusal` (opentide-exabeam, check.rs) set to `false` gives the same answer: it only
 # saves the copy of a pattern that names no property, which the throughput budgets count.
 exclude_re = [
@@ -169,4 +174,5 @@ exclude_re = [
     "opentide-kuery/src/check\\.rs:147:\\d+: replace < with <= in analyze$",
     "opentide-exabeam/src/check\\.rs:\\d+:\\d+: replace match guard .* with false in re2_refusal$",
     "opentide-connectors/src/tls\\.rs:277:\\d+: replace \\| with \\^ in der_element$",
+    "opentide-core/src/node/accounts\\.rs:16:\\d+: replace > with >= in add$",
 ]
