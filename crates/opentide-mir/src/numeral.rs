@@ -14,7 +14,7 @@ use opentide_semantics::text::{
 use opentide_semantics::value::Value as Means;
 
 use crate::keyed::one;
-use crate::read::{characters, digits, whole};
+use crate::read::{characters, digits, finite, whole};
 use crate::value::Value;
 #[cfg(verus_keep_ghost)]
 use crate::value::value_of;
@@ -62,7 +62,7 @@ fn ends_well(s: &[char], at: usize) -> bool {
     ensures
         r == is_number(s@),
 )]
-fn writes_number(s: &[char]) -> bool {
+pub fn writes_number(s: &[char]) -> bool {
     proof! { assert(s@.skip(0) =~= s@); }
     let from = after_sign(s, 0);
     let end = digits(s, from);
@@ -92,7 +92,8 @@ fn with_sign(minus: bool, n: u64) -> Option<i64> {
     i64::try_from(if minus { -n } else { n }).ok()
 }
 
-/// The number a text writes; `None` when it writes none.
+/// The number a text writes; `None` when it writes none, or one beyond the
+/// greatest double.
 #[verus_spec(r =>
     ensures
         match r {
@@ -117,7 +118,12 @@ pub fn read_number(text: &str) -> Option<Value> {
             }
         }
     }
-    Some(Value::Real(opentide_real::read(text)))
+    let bits = opentide_real::read(text);
+    if finite(bits) {
+        Some(Value::Real(bits))
+    } else {
+        None
+    }
 }
 
 /// A value read as a number; `None` when it is none.
