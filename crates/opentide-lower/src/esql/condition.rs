@@ -9,7 +9,7 @@ use std::net::{IpAddr, Ipv6Addr};
 use opentide_esql::reading::{Compare, Expr, Says, Sign};
 use opentide_mir::Kind as Is;
 
-use super::compared::equal;
+use super::compared::{boolean_written, equal};
 #[cfg(verus_keep_ghost)]
 use super::condition_proof::{
     joins, lemma_core, lemma_core_dressed, lemma_false_beside, lemma_joined_core, lemma_part_gone,
@@ -31,6 +31,7 @@ use super::value::{Ty, Val};
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
 use crate::form::{Argument, Boxed, Predicate, Term, Why, copy, under};
+use crate::texts::time::instant;
 #[cfg(verus_keep_ghost)]
 use crate::told::filled::{stays_truth, stays_worth};
 use crate::words::Truth;
@@ -48,6 +49,8 @@ use vstd::prelude::*;
 #[derive(PartialEq, PartialOrd)]
 enum Written {
     Text(String),
+    /// A text beside a column of no known type.
+    Open(String),
     Number(f64),
     /// An address, an IPv4 one as the IPv6 one it maps to.
     Address(Ipv6Addr),
@@ -543,9 +546,9 @@ impl Lower<'_> {
     #[cfg_attr(verus_keep_ghost, verifier::external)]
     fn asks<'a>(&self, part: &'a Expr) -> Option<(&'a Expr, Compare, Written)> {
         let (of, operator, literal) = against(part)?;
-        let ty = match &of.says {
-            Says::Name(Some(name)) => self.env.column(name).ty,
-            _ => Ty::Unknown,
+        let (ty, column) = match &of.says {
+            Says::Name(Some(name)) => (self.env.column(name).ty, true),
+            _ => (Ty::Unknown, false),
         };
         if matches!(ty, Ty::Time) {
             return None;
@@ -554,6 +557,10 @@ impl Lower<'_> {
             (Some(text), _) => read_as(text, ty)?,
             (None, Says::Bool(of)) => Written::Text(truth_written(*of)),
             _ => Written::Number(number_of(literal)?),
+        };
+        let written = match written {
+            Written::Text(text) if column && matches!(ty, Ty::Unknown) => Written::Open(text),
+            other => other,
         };
         Some((of, operator, written))
     }
@@ -864,12 +871,39 @@ fn ruled_out(
         if same(text, asked_for.0, all[i].0)
             && let Some(order) = order_of(&asked_for.2, &all[i].2)
             && fails(all[i].1, order)
+            && !(matches!(all[i].1, Compare::Eq) && may_be_one(&asked_for.2, &all[i].2))
         {
             return true;
         }
         i += 1;
     }
     false
+}
+
+/// Whether some type that a column may have makes two texts beside it one value:
+/// an address or an instant written two ways, or two words for one boolean. The
+/// engine finds no contradiction between those.
+// unproved(library): std's reading of an address.
+#[cfg_attr(verus_keep_ghost, verifier::external)]
+fn may_be_one(a: &Written, b: &Written) -> bool {
+    let (Written::Open(a), Written::Open(b)) = (a, b) else {
+        return false;
+    };
+    let address = |text: &str| {
+        text.parse::<IpAddr>().ok().map(|at| match at {
+            IpAddr::V4(at) => at.to_ipv6_mapped(),
+            IpAddr::V6(at) => at,
+        })
+    };
+    one_of_both(address(a), address(b))
+        || one_of_both(instant(a), instant(b))
+        || one_of_both(boolean_written(a), boolean_written(b))
+}
+
+/// Whether two texts read as something, and as the same.
+#[cfg_attr(verus_keep_ghost, verifier::external)]
+fn one_of_both<T: PartialEq>(a: Option<T>, b: Option<T>) -> bool {
+    a.is_some() && a == b
 }
 
 /// The predicate a term is, where it is one.

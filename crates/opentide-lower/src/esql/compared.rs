@@ -742,7 +742,7 @@ fn says_true(says: &str) -> bool {
             None::<bool>
         },
 )]
-fn boolean_written(says: &str) -> Option<bool> {
+pub(super) fn boolean_written(says: &str) -> Option<bool> {
     let small = lowered(says);
     let small = small.as_str();
     if small == "true" {
