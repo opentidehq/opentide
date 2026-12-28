@@ -3,7 +3,7 @@
 //!
 //! Verus: pending #5241
 
-use crate::eql::value::{Folded, Literal, Reading, expression, folded, glob, java_double, wild};
+use crate::eql::value::{Folded, Literal, Reading, expression, folded, glob, wild};
 use crate::esql::value::Ty;
 use crate::form::{Op, Predicate, Term};
 use crate::index::{Order, Val, any_of, equal, in_networks, negated, ordered, test};
@@ -12,160 +12,15 @@ use crate::words::{Case, Dialect, Span, Truth, Wildcards};
 use opentide_eql::reading::{Calc, Expr, How, Says, Sign};
 use opentide_lucene::regexp::collapse_quantifiers;
 
-use std::cmp::Ordering;
-
+use super::kinds::{
+    Kind, Over, as_indexed, converted, factor, has_comparison, has_connective, is_above_zero,
+    is_fraction, is_zero, unsigned,
+};
 use super::script::{Number, signed, whole};
 use super::{
-    Cond, Left, Lower, Nulls, calculation, constant, fields_in, has_null, is_arithmetic, is_field,
-    is_minus_zero, is_one_text, literal_of, mirrored, nulls_in, numbers_in_order, reads_a_field,
-    real, written,
+    Cond, Left, Lower, Nulls, constant, fields_in, has_null, is_field, is_minus_zero, is_one_text,
+    literal_of, mirrored, nulls_in, reads_a_field,
 };
-
-/// What Elasticsearch compares instead, where it takes a factor over.
-enum Over<'e> {
-    /// An expression, in an order to a literal.
-    Compared(&'e Expr, Sign, Literal),
-    /// What this lowering does not say.
-    Unsaid,
-}
-
-/// Whether an expression is the number 0.
-// unproved(pending #5241)
-fn is_zero(node: &Expr) -> bool {
-    literal_of(node).is_some_and(|literal| literal.is_zero())
-}
-
-/// Whether what a query writes comes to a number above 0: one, or a sum or a
-/// product of some.
-// unproved(pending #5241)
-fn is_above_zero(node: &Expr) -> bool {
-    match &node.says {
-        Says::Math(first, rest) => {
-            is_above_zero(first)
-                && rest.iter().all(|(calc, next)| {
-                    matches!(calc, Calc::Add | Calc::Multiply) && is_above_zero(next)
-                })
-        }
-        _ => literal_of(node).is_some_and(|literal| literal.is_above_zero()),
-    }
-}
-
-/// Whether a literal is a number that is not whole.
-// unproved(pending #5241)
-fn is_fraction(literal: &Literal) -> bool {
-    matches!(literal, Literal::Real(x, _) if x.fract() != 0.0)
-}
-
-/// What kind of number an expression gives.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Kind {
-    Whole,
-    Float,
-    Double,
-    /// The mapping of a field would say.
-    Unknown,
-}
-
-/// The operator of a function that multiplies or divides.
-// unproved(pending #5241)
-fn factor(name: &str) -> Option<Calc> {
-    calculation(name).filter(|calc| matches!(calc, Calc::Multiply | Calc::Divide))
-}
-
-/// The kind of what is computed from two numbers.
-// unproved(pending #5241)
-fn common(a: Kind, b: Kind) -> Kind {
-    [Kind::Double, Kind::Unknown, Kind::Float]
-        .into_iter()
-        .find(|kind| a == *kind || b == *kind)
-        .unwrap_or(Kind::Whole)
-}
-
-/// A literal as the index has it beside a field: a `float` field holds the nearest
-/// of that type, and one of whole numbers has no minus zero.
-// unproved(pending #5241)
-fn as_indexed(kind: Kind, literal: Literal) -> Literal {
-    match (kind, &literal) {
-        (Kind::Whole, Literal::Real(x, _)) if *x == 0.0 => Literal::Int(0),
-        (Kind::Float, Literal::Text(text)) => match text.parse::<f32>() {
-            Ok(x) if x.is_finite() => real_of(f64::from(x)),
-            _ => literal,
-        },
-        (Kind::Float | Kind::Double, _) => converted(kind, literal),
-        _ => literal,
-    }
-}
-
-/// A literal in a list, as the kind of number that is looked up there.
-// unproved(pending #5241)
-fn converted(kind: Kind, literal: Literal) -> Literal {
-    let x = match &literal {
-        Literal::Int(n) => real(*n),
-        Literal::Real(x, _) => *x,
-        _ => return literal,
-    };
-    match kind {
-        Kind::Whole => rounded(x).map_or(literal, Literal::Int),
-        // No value is as large as one that is none of the type.
-        Kind::Float if nearest(x).is_finite() && nearest(x).total_cmp(&x).is_ne() => {
-            real_of(nearest(x))
-        }
-        // One past 2^53 may be none of the doubles.
-        Kind::Double if x.abs() >= 9_007_199_254_740_992.0 => real_of(x),
-        _ => literal,
-    }
-}
-
-fn real_of(x: f64) -> Literal {
-    Literal::Real(x, x.to_string())
-}
-
-/// The nearest whole number, and the larger of two. `None` for one so large that
-/// it is whole.
-// unproved(pending #5241)
-#[expect(
-    clippy::cast_possible_truncation,
-    reason = "every number between the bounds is an `i64`"
-)]
-fn rounded(x: f64) -> Option<i64> {
-    let bound = 4_503_599_627_370_496.0;
-    let below = x.floor();
-    // `x + 0.5` may be rounded itself.
-    let up = if x - below < 0.5 { 0.0 } else { 1.0 };
-    (-bound < x && x < bound).then_some((below + up) as i64)
-}
-
-/// An expression without the signs before it.
-// unproved(pending #5241)
-fn unsigned(node: &Expr) -> &Expr {
-    match &node.says {
-        Says::Signed { of, .. } => unsigned(of),
-        _ => node,
-    }
-}
-
-/// The nearest `float`.
-// unproved(pending #5241)
-#[expect(
-    clippy::cast_possible_truncation,
-    reason = "the index rounds in the same way"
-)]
-fn nearest(x: f64) -> f64 {
-    f64::from(x as f32)
-}
-
-/// Whether it compares.
-// unproved(pending #5241)
-fn has_comparison(node: &Expr) -> bool {
-    matches!(node.says, Says::Compare(..)) || node.parts().into_iter().any(has_comparison)
-}
-
-/// Whether it has `and`, `or` or `not`.
-// unproved(pending #5241)
-fn has_connective(node: &Expr) -> bool {
-    matches!(node.says, Says::And(_) | Says::Or(_) | Says::Not(_))
-        || node.parts().into_iter().any(has_connective)
-}
 
 // unproved(pending #5241)
 const fn order(sign: Sign) -> Order {
@@ -312,30 +167,6 @@ impl Lower<'_> {
         self.of_constants(of, &[left, right], false)
     }
 
-    /// Whether a list with a literal finds another number of what a script computes than
-    /// `==` does, which rounds none and takes a sign and a factor over: `-x == 0.0` is
-    /// `x == -0.0`.
-    // unproved(pending #5241)
-    pub(super) fn is_another_in_a_list(&self, left: &Expr, value: &Expr) -> bool {
-        let Some(literal) = literal_of(value) else {
-            return false;
-        };
-        let turned = matches!(left.says, Says::Signed { minus: true, .. });
-        // A whole 0 has no sign, beside whole numbers.
-        let whole = matches!(literal, Literal::Int(_)) && self.kind(left) == Kind::Whole;
-        if turned && literal.is_zero() && !whole {
-            return true;
-        }
-        let over = self.taken_over(left, Sign::Eq, value, Some(&literal));
-        if over.is_some() {
-            return true;
-        }
-        let kind = self.kind(left);
-        let to = converted(kind, literal.clone());
-        kind == Kind::Unknown && (is_fraction(&literal) || is_minus_zero(&literal))
-            || numbers_in_order(&literal, &to).is_some_and(Ordering::is_ne)
-    }
-
     /// Whether a value that is never minus zero is that.
     // unproved(pending #5241)
     fn never(&mut self, of: &Expr) -> Predicate {
@@ -350,7 +181,7 @@ impl Lower<'_> {
         // The index reads it as a `float`, and Elasticsearch takes a sign over.
         let rounded = is_field(unsigned(left)) && self.kind(left) == Kind::Float;
         let turned = matches!(left.says, Says::Signed { minus: true, .. });
-        let turned = turned && !is_above_zero(right);
+        let turned = turned && !is_above_zero(right, false);
         if (rounded || turned) && self.kind(right) != Kind::Whole {
             return self.not_followed(left, right, sign);
         }
@@ -359,7 +190,7 @@ impl Lower<'_> {
         let of = self.number(left);
         let to = self.number(right);
         // Which zero it is beside is not followed.
-        if to.sign.is_some() || (of.sign.is_some() && !is_above_zero(right)) {
+        if to.sign.is_some() || (of.sign.is_some() && !is_above_zero(right, false)) {
             return self.not_followed(left, right, sign);
         }
         if matches!(sign, Sign::Eq | Sign::Ne) {
@@ -370,124 +201,6 @@ impl Lower<'_> {
         let holds = test(of.val.term, order(sign).op(), vec![to.val.term]);
         let of = self.answered(holds, true);
         self.of_constants(of, &[left, right], false)
-    }
-
-    /// Elasticsearch takes a whole number that multiplies or divides a `double`
-    /// to the other side of a comparison with a whole number: `d * 49 == 1` is
-    /// `d == 1.0 / 49`, which holds where the product is not 1.
-    // unproved(pending #5241)
-    fn taken_over<'e>(
-        &self,
-        left: &'e Expr,
-        sign: Sign,
-        right: &Expr,
-        literal: Option<&Literal>,
-    ) -> Option<Over<'e>> {
-        match &left.says {
-            Says::Math(first, rest) => match rest.as_slice() {
-                [(calc, next)] => self.scaled(*calc, first, next, sign, right, literal),
-                _ => None,
-            },
-            Says::Call { name, args, .. } => match (factor(name), args.as_slice()) {
-                (Some(calc), [first, next]) => self.scaled(calc, first, next, sign, right, literal),
-                _ => None,
-            },
-            _ => None,
-        }
-    }
-
-    /// The same of one `*` or `/`.
-    // unproved(pending #5241)
-    fn scaled<'e>(
-        &self,
-        calc: Calc,
-        first: &'e Expr,
-        next: &'e Expr,
-        sign: Sign,
-        right: &Expr,
-        literal: Option<&Literal>,
-    ) -> Option<Over<'e>> {
-        if !matches!(calc, Calc::Multiply | Calc::Divide) {
-            return None;
-        }
-        // A number that is not whole is not taken over.
-        if self.double_typed(right) {
-            return None;
-        }
-        let (of, by) = if !reads_a_field(next) {
-            (first, next)
-        } else if !reads_a_field(first) {
-            (next, first)
-        } else {
-            return None;
-        };
-        if !self.double_typed(of) || self.double_typed(by) {
-            return None;
-        }
-        // `2 / d < 4` is taken for `2 < 4 * d`, whatever the sign of `d`.
-        if calc == Calc::Divide && !reads_a_field(first) {
-            return Some(Over::Unsaid);
-        }
-        if is_zero(by) {
-            return None;
-        }
-        let (Some(Literal::Int(k)), Some(Literal::Int(n))) = (literal_of(by), literal) else {
-            // Elasticsearch works out what reads no field before it does this.
-            return Some(Over::Unsaid);
-        };
-        let sign = if k < 0 { mirrored(sign) } else { sign };
-        let to = if calc == Calc::Multiply {
-            real(*n) / real(k)
-        } else {
-            real(*n) * real(k)
-        };
-        Some(Over::Compared(of, sign, Literal::Real(to, java_double(to))))
-    }
-
-    /// The kind of number an expression gives.
-    // unproved(pending #5241)
-    fn kind(&self, node: &Expr) -> Kind {
-        let of = |ty| match ty {
-            Ty::Int | Ty::Long => Kind::Whole,
-            Ty::Double => Kind::Double,
-            _ => Kind::Unknown,
-        };
-        match &node.says {
-            Says::Number(raw) => written(raw).map_or(Kind::Unknown, |n| of(n.ty())),
-            Says::Field { name, .. } if self.is_float(name) => Kind::Float,
-            Says::Field { name, .. } => of(self.ty(name)),
-            Says::Signed { of, .. } => self.kind(of),
-            Says::Math(first, rest) => {
-                let rest = rest.iter().map(|(_, next)| self.kind(next));
-                rest.fold(self.kind(first), common)
-            }
-            Says::Call { name, args, .. } if is_arithmetic(name) => {
-                let kinds = args.iter().map(|arg| self.kind(arg));
-                kinds.reduce(common).unwrap_or(Kind::Unknown)
-            }
-            Says::Call { name, .. } => of(self.gives(name)),
-            _ => Kind::Unknown,
-        }
-    }
-
-    /// Whether the mapping or the writing of a number says it is no whole one.
-    // unproved(pending #5241)
-    fn double_typed(&self, node: &Expr) -> bool {
-        match &node.says {
-            Says::Number(raw) => matches!(written(raw), Some(Literal::Real(..))),
-            Says::Field { name, .. } => self.ty(name) == Ty::Double,
-            Says::Signed { of, .. } => self.double_typed(of),
-            Says::Math(first, rest) => self.double_run(first, rest),
-            Says::Call { name, args, .. } => {
-                is_arithmetic(name) && args.iter().any(|arg| self.double_typed(arg))
-            }
-            _ => false,
-        }
-    }
-
-    // unproved(pending #5241)
-    fn double_run(&self, first: &Expr, rest: &[(Calc, Expr)]) -> bool {
-        self.double_typed(first) || rest.iter().any(|(_, next)| self.double_typed(next))
     }
 
     /// `x == null` asks whether `x` has no value and `x != null` whether it has one.
