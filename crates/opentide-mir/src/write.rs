@@ -277,7 +277,7 @@ fn pointed(out: &mut String, digits: &Vec<char>, point: i32) {
         r == n,
 )]
 #[expect(clippy::cast_sign_loss, reason = "it is not below 0")]
-fn before(n: i32) -> usize {
+pub(crate) fn before(n: i32) -> usize {
     n as usize
 }
 

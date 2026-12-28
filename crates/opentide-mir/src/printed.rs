@@ -7,7 +7,7 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::function as formal;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::json::{real_halves, zeros};
+use opentide_semantics::json::{real_halves, zeros as zeros_of};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::number::{
     fraction as formal_fraction, number as formal_number, rounded, ten_to, towards_zero,
@@ -33,7 +33,7 @@ use crate::value::Value;
 #[cfg(verus_keep_ghost)]
 use crate::value::value_of;
 use crate::wording::{cased, text};
-use crate::write::hex;
+use crate::write::{before, hex};
 
 verus! {
 
@@ -781,29 +781,6 @@ pub open(crate) spec fn halves(v: Means, decimals: Option<u64>) -> (Text, Text) 
 
 } // verus!
 
-/// Puts zeros behind some characters.
-#[verus_spec(
-    requires
-        many >= 0,
-    ensures
-        final(out)@ == old(out)@ + zeros(many as int),
-)]
-fn nothing(out: &mut Vec<char>, many: i32) {
-    let mut i: i32 = 0;
-    proof! { assert(out@ =~= old(out)@ + zeros(0)); }
-    #[cfg_attr(verus_keep_ghost, verus_spec(
-        invariant
-            0 <= i <= many,
-            out@ == old(out)@ + zeros(i as int),
-        decreases many - i,
-    ))]
-    while i < many {
-        out.push('0');
-        i += 1;
-        proof! { assert(out@ =~= old(out)@ + zeros(i as int)); }
-    }
-}
-
 /// All digits of a `real` before its point and after it.
 #[verus_spec(r =>
     ensures
@@ -819,14 +796,13 @@ fn own_halves(bits: u64) -> (Vec<char>, Vec<char>) {
     )]
     let many = digits.len() as i32;
     if point <= 0 {
-        let mut front: Vec<char> = Vec::new();
-        front.push('0');
+        let front = vec!['0'];
         let mut rest: Vec<char> = Vec::new();
-        nothing(&mut rest, 0 - point);
+        zeros(&mut rest, before(0 - point) as u64);
         all_of(&mut rest, digits.as_slice());
         proof! {
             assert(front@ =~= seq!['0']);
-            assert(rest@ =~= zeros(-point) + digits@);
+            assert(rest@ =~= zeros_of(-point) + digits@);
         }
         (front, rest)
     } else if point < many {
@@ -841,7 +817,7 @@ fn own_halves(bits: u64) -> (Vec<char>, Vec<char>) {
         (front, rest)
     } else {
         let mut front = digits;
-        nothing(&mut front, point - many);
+        zeros(&mut front, before(point - many) as u64);
         (front, Vec::new())
     }
 }

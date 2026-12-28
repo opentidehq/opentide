@@ -573,12 +573,14 @@ def _format_number(g: Gen, scope: Scope, a: Callable, depth: int) -> tuple[list,
         out["width"] = g.pick([1, 5, 20])
     if g.chance(0.4):
         out["decimals"] = g.pick([0, 1, 2, 10])
-    if g.chance(0.3):
+    if "width" not in out and g.chance(0.4):
         out["separator"] = g.pick([",", " ", "'"])
     if g.chance(0.3):
         out["case"] = g.pick(["upper", "lower"])
     if g.chance(0.4):
-        out["negative"] = g.pick(["sign", "complement_32", "complement_64"])
+        # Base 10 has no digits for a complement.
+        based = out.get("base", 10) != 10
+        out["negative"] = g.pick(["sign", "complement_32", "complement_64"] if based else ["sign"])
     return [a("num")], out
 
 
@@ -635,8 +637,7 @@ def _get(g: Gen, scope: Scope, a: Callable, depth: int) -> tuple[list, dict]:
     at = (
         {"const": g.pick(["a", "b", "k", "v", "z", "a.b", 0, 1, -1, -3, 9])}
         if g.chance(0.85)
-        # A `bool` is no list's index, and the reference takes it for one.
-        else made(a("key"), g.pick(["string", "int"]))
+        else a("key")
     )
     return [of, at], {}
 

@@ -52,6 +52,11 @@ use common::{environment, trace};
 /// What [`engine`] says the engine lacks when it panics.
 const PANIC: &str = "a panic";
 
+/// How many shuffles of the reference look for a result that was not given.
+const SHUFFLES: u32 = 3000;
+/// And for one that no known difference takes.
+const MORE_SHUFFLES: u32 = 40_000;
+
 /// The picks the engine is run with.
 const PICKS: [Picks; 3] = [Picks::First, Picks::Last, Picks::Shuffled(3)];
 
@@ -67,7 +72,9 @@ struct Known {
     holds: fn(case: &Json, got: &Json) -> bool,
 }
 
-/// Keep this list short, and each predicate narrow.
+/// Keep this list short, and each predicate narrow. Where one says what the
+/// engine does instead, it runs the module written that way, or leaves out of
+/// both results what the difference is in, and wants the reference's result.
 const KNOWN: &[Known] = &[
     Known {
         name: "parse-json-not-json",
@@ -81,11 +88,7 @@ const KNOWN: &[Known] = &[
         issue: "#4928",
         why: "\"a `group` shows a whole number that fits an `int` as that `int`\", and so does a \
               `payload`: `evaluate` shows the `real` that was read",
-        holds: |case, got| {
-            any_object(&case["module"], &|o| {
-                o.get("node").is_some_and(|n| n == "group") || o.contains_key("payload")
-            }) && whole(got) != *got
-        },
+        holds: |case, got| shows_whole(case, got) && agrees(case, got, &Json::clone),
     },
     Known {
         name: "pattern-not-reached",
@@ -93,7 +96,8 @@ const KNOWN: &[Known] = &[
         why: "`evaluate` refuses a pattern it does not read only when it gets to it, where the \
               text has \"MUST refuse it by name\"",
         holds: |case, got| {
-            got.get("lacks").is_none()
+            // It gives a result, or first misses a box further on.
+            got["lacks"].as_str().is_none_or(|l| l.starts_with("box "))
                 && case["outcomes"]
                     .as_array()
                     .unwrap()
@@ -106,11 +110,11 @@ const KNOWN: &[Known] = &[
         issue: "#4928",
         why: "the first and the last row of an occurrence \"are those in `order`\", and \
               `evaluate` takes the earliest and the latest time",
-        holds: |case, _| {
+        holds: |case, got| {
             any_object(&case["module"], &|o| {
                 o.get("node").is_some_and(|n| n == "sequence")
                     && says(&answered(&o["order"], case)[0]["dir"], "desc")
-            })
+            }) && runs_with_ends_exchanged(case, got)
         },
     },
     Known {
@@ -118,13 +122,39 @@ const KNOWN: &[Known] = &[
         issue: "#4928",
         why: "a `step` that is no distance between `from` and `to` \"measures nothing\", so a \
               `fill` adds no row; `evaluate` reads it as nanoseconds",
-        holds: |case, _| {
-            any_object(&case["module"], &|o| {
-                o.get("node").is_some_and(|n| n == "fill")
+        holds: |case, got| {
+            // Without such a `fill` the engine gives what the reference does.
+            runs_as(case, got, &|o| {
+                let other = o.get("node").is_some_and(|n| n == "fill")
                     && ["time", "duration"].iter().any(|kind| {
                         (o["from"]["type"] == *kind || o["to"]["type"] == *kind)
                             && answered(&o["step"], case).is_number()
-                    })
+                    });
+                if other { o["input"].clone() } else { o }
+            })
+        },
+    },
+    Known {
+        name: "session-limit-of-the-other-kind",
+        issue: "#4928",
+        why: "a `max_gap` or `max_span` that is a number \"measures nothing\" on times: \
+              \"no row is beyond it\"; `evaluate` reads it as nanoseconds",
+        holds: |case, got| {
+            // Without such a limit the engine gives what the reference does.
+            runs_as(case, got, &|mut o| {
+                let timed =
+                    o.get("node").is_some_and(|n| n == "session") && o["time"]["field"] == "$time";
+                if let (true, Some(node)) = (timed, o.as_object_mut()) {
+                    for limit in ["max_gap", "max_span"] {
+                        if node
+                            .get(limit)
+                            .is_some_and(|l| answered(l, case).is_number())
+                        {
+                            node.remove(limit);
+                        }
+                    }
+                }
+                o
             })
         },
     },
@@ -133,14 +163,50 @@ const KNOWN: &[Known] = &[
         issue: "#4928",
         why: "a test without `values` has nothing to compare, whatever the tested value is, an \
               empty list included, which `evaluate` takes as undecided",
-        holds: |case, _| {
-            any_object(&case["module"], &|o| {
-                o.contains_key("test")
-                    && o["values"].as_array().is_some_and(Vec::is_empty)
-                    && (calls(&o["test"], "list")
-                        || calls(&o["test"], "slice")
-                        || a_value(case, &empty_list))
+        holds: |case, got| {
+            // Such a test is what `match` and `negated` make of no comparison.
+            runs_as(case, got, &|o| {
+                if o.get("test").is_some() && o["values"].as_array().is_some_and(Vec::is_empty) {
+                    let all = *answered(&o["match"], case) == "all";
+                    let negated = *answered(&o["negated"], case) == true;
+                    json!({"lit": all != negated})
+                } else {
+                    o
+                }
             })
+        },
+    },
+    Known {
+        name: "both-missing-of-a-list",
+        issue: "#4928",
+        why: "with `\"elements\": \"single\"` a tested list of several values counts as missing \
+              \"on either side\", so `both_missing` applies; `evaluate` gives `missing`",
+        holds: |case, got| {
+            runs_as(case, got, &|o| {
+                if o.get("both_missing").is_some() && *answered(&o["elements"], case) == "single" {
+                    both_of_several(&o, answered(&o["both_missing"], case))
+                } else {
+                    o
+                }
+            })
+        },
+    },
+    Known {
+        name: "both-missing-and-an-empty-list",
+        issue: "#4928",
+        why: "among what counts as missing on either side \"an empty list is not\": \
+              `evaluate` takes one among the `values` as missing for `both_missing`",
+        holds: |case, got| {
+            // Where no list can be empty, this is not the difference.
+            may_be_empty(case)
+                && runs_as(case, got, &|mut o| {
+                    if let Some(test) = o.as_object_mut()
+                        && test.contains_key("test")
+                    {
+                        test.remove("both_missing");
+                    }
+                    o
+                })
         },
     },
     Known {
@@ -148,36 +214,310 @@ const KNOWN: &[Known] = &[
         issue: "#4928",
         why: "`group: named` gives a map of empty texts for no match with `no_match: empty`, and \
               one map for each match with `all`: `evaluate` reads neither option there",
-        holds: |case, _| {
-            any_object(&case["module"], &|o| {
+        holds: |case, got| {
+            let columns = named_by(&case["module"], &|o| {
                 o.get("call").is_some_and(|c| c == "capture")
                     && o.get("group").is_some_and(|g| g == "named")
                     && (o.contains_key("no_match") || o.contains_key("all"))
+            });
+            !columns.is_empty() && agrees(case, got, &|result| without(result, &columns))
+        },
+    },
+    Known {
+        name: "format-number-exponent",
+        issue: "#4928",
+        why: "`format_number` writes all the digits of a number, and `evaluate` writes an \
+              exponent",
+        holds: |case, got| calls(&case["module"], "format_number") && any_text(got, &exponent),
+    },
+    Known {
+        name: "text-past-doubles",
+        issue: "#4928",
+        why: "a text that writes a number beyond the greatest double \"does not convert. No \
+              value is an infinity\": `evaluate` reads it as one",
+        holds: |case, got| {
+            any_object(got, &infinite)
+                // The digits `format_number` writes in base 2 or 8 are such a
+                // text; `x` is another that is no number.
+                || runs_as(case, got, &|o| {
+                    let long = o.get("call").is_some_and(|c| c == "format_number")
+                        && (o["base"] == 2 || o["base"] == 8);
+                    let written = o["const"]
+                        .as_str()
+                        .is_some_and(|c| c.parse().is_ok_and(f64::is_infinite));
+                    if long || written {
+                        json!({"const": "x"})
+                    } else {
+                        o
+                    }
+                })
+        },
+    },
+    Known {
+        name: "order-of-no-value",
+        issue: "#4928",
+        why: "the text does not say whether the `order` of a `list` or a `set` is evaluated for \
+              a row that has no value: `evaluate` fails the run for an `on_fail: error` there",
+        holds: |case, got| {
+            runs_as(case, got, &|mut o| {
+                if o.get("agg").is_some_and(|a| a == "list" || a == "set")
+                    && let Some(order) = o.get_mut("order")
+                {
+                    *order = changed(order, &|mut term| {
+                        if term.get("on_fail").is_some() {
+                            term["on_fail"] = json!("missing");
+                        }
+                        term
+                    });
+                }
+                o
             })
         },
     },
     Known {
-        name: "column-of-one",
+        name: "get-by-a-real",
         issue: "#4928",
-        why: "\"a column whose value is a list of one reads as that value before anything sees \
-              it\", so `expand` and the functions of lists see no list there; to `evaluate` it is \
-              the list. And a map stands for the list of it, so `get(map, 0)` is that map",
-        holds: |case, _| {
-            let module = &case["module"];
-            calls(module, "get")
-                || (a_value(case, &list_of_one)
-                    || LISTS_MADE.iter().any(|f| calls(module, f))
-                    || any_object(module, &|o| {
-                        o.get("agg").is_some_and(|a| a == "list" || a == "set")
-                    }))
-                    && (any_object(module, &|o| {
-                        o.get("node").is_some_and(|n| n == "expand") || o.contains_key("agg")
-                    }) || ["size", "slice", "type_of", "index_of"]
-                        .iter()
-                        .any(|f| calls(module, f)))
+        why: "\"a number is a list's index\", a `real` that is whole too: `evaluate` finds \
+              nothing by one",
+        holds: |case, got| {
+            // The `real` cast to the `int` it is.
+            runs_as(case, got, &|mut o| {
+                if o.get("call").is_some_and(|c| c == "get") {
+                    let at = o["args"][1].clone();
+                    let real = json!({"test": {"call": "type_of", "args": [at]}, "op": "eq",
+                        "values": [{"const": "real"}], "missing": false});
+                    let int =
+                        json!({"call": "cast", "args": [at], "to": "int", "fraction": "missing"});
+                    o["args"][1] = json!({"choose": [[real, int]], "else": at});
+                }
+                o
+            })
+        },
+    },
+    Known {
+        name: "get-of-a-map",
+        issue: "#4928",
+        why: "a map stands for the list of it, so \"`get(u, 0)` of a column that holds a map \
+              […] is that map\"; `evaluate` looks for the key `0`",
+        holds: |case, got| {
+            // As `get` of the list the value stands for, by a whole number
+            // that is written or one that a term gives.
+            [false, true].into_iter().any(|any_term| {
+                runs_as(case, got, &|mut o| {
+                    let get = o.get("call").is_some_and(|c| c == "get");
+                    if get
+                        && (o["args"][1]["const"].is_number()
+                            || any_term && !o["args"][1]["const"].is_string())
+                    {
+                        o["args"][0] = json!({"call": "list_concat", "args": [o["args"][0]]});
+                    }
+                    o
+                })
+            })
         },
     },
 ];
+
+/// Whether a case can show a whole `real` as its `int`, as a `group` and a
+/// `payload` do.
+fn shows_whole(case: &Json, got: &Json) -> bool {
+    any_object(&case["module"], &|o| {
+        o.get("node").is_some_and(|n| n == "group") || o.contains_key("payload")
+    }) && whole(got) != *got
+}
+
+/// A test with `"elements": "single"` as the text reads it: its `both_missing`
+/// where the tested value and one it is compared with are each missing or a list
+/// of several, and else the test.
+fn both_of_several(test: &Json, both: &Json) -> Json {
+    let counts = |of: &Json| {
+        json!({"any": [
+            {"not": {"present": of, "empty_list": true}},
+            {"test": {"call": "size", "args": [of]}, "op": "gt",
+                "values": [{"const": 1}], "missing": false},
+        ]})
+    };
+    let values: Vec<Json> = test["values"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(&counts)
+        .collect();
+    let sides = json!({"all": [counts(&test["test"]), {"any": values}]});
+    json!({"any": [
+        {"all": [sides, {"lit": both}]},
+        {"all": [{"not": sides}, test]},
+    ]})
+}
+
+/// Whether a list the case reads or makes can be empty.
+fn may_be_empty(case: &Json) -> bool {
+    says(&case["trace"], "[]")
+        || says(&case["environment"], "[]")
+        || any_object(&case["module"], &|o| {
+            o.get("const").is_some_and(|c| says(c, "[]"))
+        })
+        || ["list", "list_filter", "slice"]
+            .iter()
+            .any(|f| calls(&case["module"], f))
+}
+
+/// Whether some result of the reference is the engine's, both after [`whole`]
+/// and `change`.
+fn agrees(case: &Json, got: &Json, change: &dyn Fn(&Json) -> Json) -> bool {
+    let got = change(&whole(got));
+    let outcomes = case["outcomes"].as_array().unwrap();
+    outcomes.iter().any(|o| gives(&change(&whole(o)), &got))
+}
+
+/// Whether the engine, given the module with its objects changed, gives what
+/// the reference does. A change that changes nothing shows nothing.
+fn runs_as(case: &Json, got: &Json, change: &dyn Fn(Json) -> Json) -> bool {
+    // Of what the engine lacks, only a budget is one it can use up by reading
+    // something another way.
+    if got.get("lacks").is_some_and(|l| l != "budget") {
+        return false;
+    }
+    let mut other = case.clone();
+    other["module"] = changed(&case["module"], change);
+    other["module"] != case["module"]
+        && read(&other["module"].to_string()).is_ok_and(|module| {
+            PICKS
+                .into_iter()
+                .any(|pick| agrees(case, &engine(&module, &other, pick), &Json::clone))
+        })
+}
+
+/// Whether the engine gives what the reference does when the module and the
+/// engine's results say `last` for `first` and `first` for `last`: a column
+/// that is read, one that `keep` or `drop` lists and one of a result.
+fn runs_with_ends_exchanged(case: &Json, got: &Json) -> bool {
+    let exchange = |name: &mut Json| {
+        if let Json::String(of) = name {
+            *of = other_end(of);
+        }
+    };
+    let mut other = case.clone();
+    other["module"] = changed(&case["module"], &|mut o| {
+        if let Some(name) = o.get_mut("field") {
+            exchange(name);
+        }
+        for list in ["keep", "drop"] {
+            if let Some(names) = o.get_mut(list).and_then(Json::as_array_mut) {
+                names.iter_mut().for_each(exchange);
+            }
+        }
+        o
+    });
+    let exchanged = |mut result: Json| {
+        for row in rows_of(&mut result) {
+            let columns = std::mem::take(row);
+            row.extend(columns.into_iter().map(|(k, v)| (other_end(&k), v)));
+        }
+        result
+    };
+    got.get("lacks").is_none()
+        && read(&other["module"].to_string()).is_ok_and(|module| {
+            PICKS.into_iter().any(|pick| {
+                let theirs = exchanged(engine(&module, &other, pick));
+                agrees(case, &theirs, &Json::clone)
+            })
+        })
+}
+
+/// `first` for `last` and `last` for `first`, under any prefix.
+fn other_end(name: &str) -> String {
+    let last = last_name(name);
+    let other = match last {
+        "first" => "last",
+        "last" => "first",
+        _ => last,
+    };
+    let prefix = name.strip_suffix(last).unwrap_or_default();
+    format!("{prefix}{other}")
+}
+
+/// A JSON value with `change` made of each object, the innermost first.
+fn changed(of: &Json, change: &dyn Fn(Json) -> Json) -> Json {
+    match of {
+        Json::Array(all) => all.iter().map(|v| changed(v, change)).collect(),
+        Json::Object(all) => change(
+            all.iter()
+                .map(|(k, v)| (k.clone(), changed(v, change)))
+                .collect::<Map<_, _>>()
+                .into(),
+        ),
+        other => other.clone(),
+    }
+}
+
+/// The columns of each row and alert of a result.
+fn rows_of(result: &mut Json) -> impl Iterator<Item = &mut Map<String, Json>> {
+    result
+        .as_object_mut()
+        .into_iter()
+        .flat_map(|parts| parts.values_mut())
+        .filter_map(Json::as_array_mut)
+        .flatten()
+        .filter_map(|row| row["columns"].as_object_mut())
+}
+
+/// A result without the columns of these names, under any prefix.
+fn without(result: &Json, columns: &BTreeSet<String>) -> Json {
+    let mut result = result.clone();
+    for row in rows_of(&mut result) {
+        row.retain(|name, _| !columns.contains(last_name(name)));
+    }
+    result
+}
+
+/// The names that a module gives to what holds such an object.
+fn named_by(of: &Json, such: &dyn Fn(&Map<String, Json>) -> bool) -> BTreeSet<String> {
+    let mut all = BTreeSet::new();
+    match of {
+        Json::Array(parts) => {
+            if let [Json::String(name), term] = parts.as_slice()
+                && any_object(term, such)
+            {
+                all.insert(name.clone());
+            }
+            all.extend(parts.iter().flat_map(|p| named_by(p, such)));
+        }
+        Json::Object(members) => {
+            if let (Some(name), Some(term)) = (members.get("name"), members.get("of"))
+                && any_object(term, such)
+            {
+                all.extend(name.as_str().map(str::to_owned));
+            }
+            all.extend(members.values().flat_map(|v| named_by(v, such)));
+        }
+        _ => {}
+    }
+    all
+}
+
+/// Whether a JSON value holds such a text.
+fn any_text(of: &Json, such: &dyn Fn(&str) -> bool) -> bool {
+    match of {
+        Json::String(text) => such(text),
+        Json::Array(all) => all.iter().any(|v| any_text(v, such)),
+        Json::Object(all) => all.values().any(|v| any_text(v, such)),
+        _ => false,
+    }
+}
+
+/// Whether a text writes an exponent: `e-7`.
+fn exponent(text: &str) -> bool {
+    text.as_bytes()
+        .windows(3)
+        .any(|w| w[0] == b'e' && matches!(w[1], b'+' | b'-') && w[2].is_ascii_digit())
+}
+
+/// Whether a value of a result is a `real` that is an infinity.
+fn infinite(of: &Map<String, Json>) -> bool {
+    of.get("$real")
+        .is_some_and(|bits| bits == "7ff0000000000000" || bits == "fff0000000000000")
+}
 
 /// A part of a module as the case's environment answers it, where it is open.
 fn answered<'a>(of: &'a Json, case: &'a Json) -> &'a Json {
@@ -194,48 +534,6 @@ fn answered<'a>(of: &'a Json, case: &'a Json) -> &'a Json {
     }
 }
 
-/// Whether such is a value the case runs on: a constant of the module, the
-/// fields of an event, a row of a reference or an answer for an open value or a
-/// box. What a module or a trace is itself made of is no such value.
-fn a_value(case: &Json, such: &dyn Fn(&Json) -> bool) -> bool {
-    let env = &case["environment"];
-    let of = |part: &str| env[part].as_object().into_iter().flatten().map(|(_, v)| v);
-    any_object(&case["module"], &|o| o.get("const").is_some_and(such))
-        || case["trace"]["events"]
-            .as_array()
-            .is_some_and(|all| all.iter().any(|event| such(&event["fields"])))
-        || of("references").any(|rows| rows.as_array().is_some_and(|r| r.iter().any(such)))
-        || of("open").chain(of("boxes")).any(such)
-}
-
-/// Whether a value is or holds an empty list.
-fn empty_list(of: &Json) -> bool {
-    match of {
-        Json::Array(all) => all.is_empty() || all.iter().any(empty_list),
-        Json::Object(all) => all.values().any(empty_list),
-        _ => false,
-    }
-}
-
-/// Whether a value is or holds a list of one.
-fn list_of_one(of: &Json) -> bool {
-    match of {
-        Json::Array(all) => all.len() == 1 || all.iter().any(list_of_one),
-        Json::Object(all) => all.values().any(list_of_one),
-        _ => false,
-    }
-}
-
-/// The functions that make a list.
-const LISTS_MADE: [&str; 6] = [
-    "list",
-    "list_map",
-    "list_filter",
-    "list_concat",
-    "list_distinct",
-    "split",
-];
-
 /// Whether a JSON value's text holds these words.
 fn says(of: &Json, words: &str) -> bool {
     of.to_string().contains(words)
@@ -247,9 +545,11 @@ fn whole(of: &Json) -> Json {
         Json::Object(all) if all.len() == 1 && all.contains_key("$real") => {
             let bits = all["$real"].as_str().unwrap_or_default();
             let real = f64::from_bits(u64::from_str_radix(bits, 16).unwrap_or_default());
-            #[expect(clippy::cast_possible_truncation, reason = "it is whole and small")]
-            if real.fract() == 0.0 && real.abs() < 9.2e18 {
-                json!(real as i64)
+            let ints = -9_223_372_036_854_775_808.0..9_223_372_036_854_775_808.0;
+            if real.fract() == 0.0 && ints.contains(&real) {
+                #[expect(clippy::cast_possible_truncation, reason = "it is whole and fits")]
+                let shown = real as i64;
+                json!(shown)
             } else {
                 of.clone()
             }
@@ -422,12 +722,16 @@ fn renumber(rows: &mut [Json]) {
 fn normal(result: &Json) -> String {
     let parts = result.as_object().unwrap().iter().map(|(part, rows)| {
         let mut rows = rows.as_array().unwrap().clone();
+        for row in &mut rows {
+            for v in row["columns"].as_object_mut().unwrap().values_mut() {
+                *v = flattened(v.take());
+            }
+        }
         renumber(&mut rows);
         let mut said: Vec<String> = rows
             .into_iter()
             .map(|mut row| {
                 for (name, v) in row["columns"].as_object_mut().unwrap() {
-                    *v = flattened(v.take());
                     let unordered = part == "alerts" || last_name(name).starts_with("bag");
                     if let (true, Json::Array(all)) = (unordered, v) {
                         all.sort_by_key(text);
@@ -446,7 +750,15 @@ fn normal(result: &Json) -> String {
 fn gives(outcome: &Json, got: &Json) -> bool {
     let lacks = got["lacks"].as_str();
     if outcome.get("noanswer").is_some() {
-        lacks.is_some_and(|l| l.starts_with("box") || l.starts_with("reference"))
+        // What is not answered is named in quotes, where it has a name.
+        let name = outcome["noanswer"]
+            .as_str()
+            .and_then(|why| why.split('\'').nth(1));
+        lacks.is_some_and(|l| {
+            l.split_once(' ').is_some_and(|(kind, of)| {
+                matches!(kind, "box" | "reference") && name.is_none_or(|name| name == of)
+            })
+        })
     } else if outcome.get("unread").is_some() {
         lacks.is_some_and(|l| l.starts_with("pattern"))
     } else if outcome.get("crash").is_some() || lacks.is_some() {
@@ -920,10 +1232,10 @@ fn json_lines(of: impl IntoIterator<Item = Json>) -> String {
 }
 
 /// What `generate.py` says of these cases, given to it in a file.
-fn asked(option: &str, cases: impl IntoIterator<Item = Json>) -> String {
+fn asked(options: &[&str], cases: impl IntoIterator<Item = Json>) -> String {
     let file = std::env::temp_dir().join(format!("opentide-mir-{}.jsonl", std::process::id()));
     fs::write(&file, json_lines(cases)).unwrap();
-    let said = generator(&[option, file.to_str().unwrap()]);
+    let said = generator(&[options, &[file.to_str().unwrap()]].concat());
     fs::remove_file(&file).unwrap();
     said
 }
@@ -939,7 +1251,7 @@ fn parsed(lines: &str) -> Vec<Json> {
 /// Cases with the reference's outcomes of today in place of theirs; those it
 /// takes too long for are left out.
 fn asked_again<'a>(cases: impl IntoIterator<Item = &'a Json>) -> Vec<Json> {
-    parsed(&asked("--outcomes", cases.into_iter().cloned()))
+    parsed(&asked(&["--outcomes"], cases.into_iter().cloned()))
 }
 
 /// A case with the engine's result beside the reference's.
@@ -950,15 +1262,19 @@ fn with_result((case, got): &(Json, Json)) -> Json {
 }
 
 /// The names of the suspects whose result the reference gives after all, with
-/// thousands of shuffles, and of those it gives too many results to tell.
-fn confirmed(suspects: &[(Json, Json)]) -> (HashSet<String>, HashSet<String>) {
+/// `shuffles` of them, and of those it gives too many results to tell.
+fn confirmed(suspects: &[(Json, Json)], shuffles: u32) -> (HashSet<String>, HashSet<String>) {
     if suspects.is_empty() {
         return (HashSet::new(), HashSet::new());
     }
     let results = suspects
         .iter()
         .filter(|(_, got)| got.get("lacks").is_none());
-    let found = asked("--confirm", results.map(with_result));
+    let shuffles = shuffles.to_string();
+    let found = asked(
+        &["--shuffles", &shuffles, "--confirm"],
+        results.map(with_result),
+    );
     let named = |kind: &str| {
         found
             .lines()
@@ -977,14 +1293,30 @@ fn selected(cases: &[Json], many: usize) -> Vec<&Json> {
         .filter(|c| c["outcomes"].as_array().unwrap().len() <= 8 && c.to_string().len() <= 6000)
         .map(|c| (c, censused(c)))
         .collect();
+    let full = |case: &Json| {
+        let first = &case["outcomes"][0];
+        let found = first.get("rows").or_else(|| first.get("alerts"));
+        found
+            .and_then(Json::as_array)
+            .is_some_and(|r| !r.is_empty())
+    };
     let mut open: BTreeSet<String> = wanted(cases);
     let mut taken: Vec<usize> = Vec::new();
     while let Some((at, adds)) = small
         .iter()
         .enumerate()
         .map(|(at, (_, has))| (at, has.intersection(&open).count()))
-        // The first of the best, and the shortest of those that add one name.
-        .max_by_key(|(at, adds)| (*adds, std::cmp::Reverse(small[*at].0.to_string().len())))
+        // A case that finds nothing shows little of what it names: one is taken
+        // only for a name that no other has. Then the first of the best, and
+        // the shortest of those that add one name.
+        .max_by_key(|&(at, adds)| {
+            let shows = adds > 0 && full(small[at].0);
+            (
+                shows,
+                adds,
+                std::cmp::Reverse(small[at].0.to_string().len()),
+            )
+        })
     {
         if adds == 0 {
             break;
@@ -994,15 +1326,9 @@ fn selected(cases: &[Json], many: usize) -> Vec<&Json> {
     }
     assert!(open.is_empty(), "no case has {open:?}");
     // The rest evenly from all of them, those with results before the others.
-    let full = |at: &usize| {
-        let first = &small[*at].0["outcomes"][0];
-        let found = first.get("rows").or_else(|| first.get("alerts"));
-        found
-            .and_then(Json::as_array)
-            .is_some_and(|r| !r.is_empty())
-    };
     let rest: Vec<usize> = (0..small.len()).filter(|at| !taken.contains(at)).collect();
-    let (with, without): (Vec<usize>, Vec<usize>) = rest.into_iter().partition(full);
+    let (with, without): (Vec<usize>, Vec<usize>) =
+        rest.into_iter().partition(|&at| full(small[at].0));
     let left = many.saturating_sub(taken.len());
     for (from, share) in [(with, left * 5 / 6), (without, left - left * 5 / 6)] {
         let every = (from.len() / share.max(1)).max(1);
@@ -1067,23 +1393,66 @@ struct Comparison {
 }
 
 fn comparison(cases: &[Json]) -> Comparison {
+    // Every result that is not given is looked for with more shuffles, each
+    // under a name of its own, before a known difference may take it. Where its
+    // whole `real`s may be shown as `int`s, it is looked for that way too.
+    let missed: Vec<Vec<(Json, Json)>> = cases
+        .iter()
+        .map(|case| {
+            let mut results: Vec<Json> = not_given(case).collect();
+            results.dedup();
+            let name = case["name"].as_str().unwrap();
+            let named = |(at, got)| {
+                let mut one = case.clone();
+                one["name"] = json!(format!("{name}#{at}"));
+                (one, got)
+            };
+            results.into_iter().enumerate().map(named).collect()
+        })
+        .collect();
+    let shown: Vec<(Json, Json)> = missed
+        .concat()
+        .into_iter()
+        .filter(|(case, got)| shows_whole(case, got))
+        .map(|(mut case, got)| {
+            case["name"] = json!(format!("{}~", case["name"].as_str().unwrap()));
+            (case, whole(&got))
+        })
+        .collect();
+    let (found, wide) = confirmed(&[missed.concat(), shown].concat(), SHUFFLES);
+    let is = |names: &HashSet<String>, one: &Json, mark: &str| {
+        names.contains(&format!("{}{mark}", one["name"].as_str().unwrap()))
+    };
     let mut suspects: Vec<(Json, Json)> = Vec::new();
     let mut taken: BTreeMap<&'static str, usize> = BTreeMap::new();
-    for case in cases {
-        let results: Vec<Json> = not_given(case).collect();
-        if let Some(got) = results.iter().find(|got| known(case, got).is_none()) {
+    let mut too_wide = 0;
+    for (case, results) in cases.iter().zip(&missed) {
+        let left = || {
+            results
+                .iter()
+                .filter(|(one, _)| !is(&found, one, "") && !is(&wide, one, ""))
+        };
+        // What the reference gives with each whole `real` as an `int`.
+        let whole_shown = |one: &Json| is(&found, one, "~").then_some("whole-number-shown");
+        let taken_by = |(one, got): &(Json, Json)| {
+            whole_shown(one).or_else(|| known(case, got).map(|k| k.name))
+        };
+        if let Some((_, got)) = left().find(|result| taken_by(result).is_none()) {
             suspects.push((case.clone(), got.clone()));
-        } else if let Some(k) = results.iter().find_map(|got| known(case, got)) {
-            *taken.entry(k.name).or_default() += 1;
+        } else if results.iter().any(|(one, _)| is(&wide, one, "")) {
+            too_wide += 1;
+        } else if let Some(name) = left().find_map(taken_by) {
+            *taken.entry(name).or_default() += 1;
         }
     }
-    let (found, wide) = confirmed(&suspects);
-    let name = |c: &Json| c["name"].as_str().unwrap().to_owned();
-    suspects.retain(|(c, _)| !found.contains(&name(c)) && !wide.contains(&name(c)));
+    // A few cases give a result so rarely that only many more shuffles find it.
+    let (found, wide) = confirmed(&suspects, MORE_SHUFFLES);
+    suspects.retain(|(case, _)| !is(&found, case, "") && !is(&wide, case, ""));
+    too_wide += wide.len();
     Comparison {
         suspects,
         known: taken,
-        wide: wide.len(),
+        wide: too_wide,
     }
 }
 
@@ -1222,7 +1591,7 @@ fn smallest(case: &Json, got: &Json) -> (Json, Json) {
                 // With several outcomes, more shuffles may find the engine's.
                 let one = still.0["outcomes"].as_array().unwrap().len() == 1;
                 if one || {
-                    let (found, wide) = confirmed(std::slice::from_ref(&still));
+                    let (found, wide) = confirmed(std::slice::from_ref(&still), SHUFFLES);
                     found.is_empty() && wide.is_empty()
                 } {
                     best = still;
@@ -1305,7 +1674,7 @@ fn generated_modules_give_what_the_reference_does() {
     // Most cases must have been compared: else the known differences are too
     // wide, or the generator's cases are.
     assert!(
-        compared * 100 >= cases.len() * 90,
+        compared * 100 >= cases.len() * 97,
         "compared {compared} of {} cases",
         cases.len()
     );

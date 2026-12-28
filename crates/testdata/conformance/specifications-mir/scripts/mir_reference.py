@@ -802,6 +802,10 @@ class Run:
             return options[0]
         return options[-1] if self.pick_by == "last" else self.random.choice(options)
 
+    def one_of(self, values: list, like: Any) -> Any:
+        """The engine's pick among the values that are the same key as this one, such as `0` and `0.0`."""
+        return self.choose([v for v in values if key(v) == key(like)])
+
     def option(self, value: Any, default: Any = None) -> Any:
         """An option or limit without its wrapping: a set value, or the candidate chosen."""
         if value is None:
@@ -1399,7 +1403,7 @@ class Run:
     def node_expand(self, node: dict, outer: Scope | None) -> list[Tuple]:
         out, entries = [], self.option(node.get("maps"), "one") == "entries"
         for row, behind in self.plan(node["input"], outer):
-            lists = [one_value(column(row, name)) for name, _ in node["columns"]]
+            lists = [column(row, name) for name, _ in node["columns"]]
             lists = [[{k: v} for k, v in x.items()] if isinstance(x, dict) and entries else x for x in lists]
             missing = all(x is MISSING for x in lists)
             lists = [[] if x is MISSING else listed(x) for x in lists]
@@ -1518,15 +1522,16 @@ class Run:
         if kind in ("first", "last"):
             rows = sorted(rows, key=lambda x: turn[id(x[0])]) if turn else rows
             rows = sorted(rows, key=lambda x: self.sort_key(agg["order"], Scope(x[0], outer)))
-            values = [one_value(self.term(agg["of"], Scope(r, outer))) for r, _ in rows]
-            if agg.get("elements") == "each":
-                values = [one_value(x) for v in values for x in listed(v)]
+            values = [self.term(agg["of"], Scope(r, outer)) for r, _ in rows]
+            if agg.get("elements") == "each":  # a made list as it is, as a function of lists reads it
+                values = [x for v in values for x in listed(v)]
+            values = [one_value(v) for v in values]
             values = [v for v in values if v is not MISSING] if agg.get("skip_missing", True) else values
             return values[0 if kind == "first" else -1] if values else MISSING
-        pairs = [(one_value(self.term(agg["of"], Scope(r, outer))), r) for r, _ in rows]
+        pairs = [(self.term(agg["of"], Scope(r, outer)), r) for r, _ in rows]
         if agg.get("elements") == "each":
-            pairs = [(one_value(v), r) for value, r in pairs for v in listed(value)]
-        pairs = [(v, r) for v, r in pairs if v is not MISSING]
+            pairs = [(v, r) for value, r in pairs for v in listed(value)]
+        pairs = [(v, r) for v, r in ((one_value(v), r) for v, r in pairs) if v is not MISSING]
         if kind in ("list", "set"):
             place = lambda pair: self.sort_key(agg.get("order", []), Scope(pair[1], outer, elements={"value": pair[0]}))  # noqa: E731
             pairs = sorted(self.in_turn(pairs), key=place)
@@ -1549,7 +1554,7 @@ class Run:
         if kind == "any":
             return self.choose(values)
         if kind in ("min", "max"):
-            return (min if kind == "min" else max)(values, key=key)
+            return self.one_of(values, (min if kind == "min" else max)(values, key=key))
         clock, mixed = type(values[0]) if isinstance(values[0], (Time, Duration)) else None, sort_of(values) is MISSING
         if kind == "sum":
             return total(values)
@@ -1560,7 +1565,7 @@ class Run:
             values.sort(key=key)
             part = Fraction(agg["p"]) / 100
             if self.option(agg["method"]) == "nearest":
-                return values[max(0, math.ceil(part * len(values)) - 1)]
+                return self.one_of(values, values[max(0, math.ceil(part * len(values)) - 1)])
             low = math.floor(at := part * (len(values) - 1))
             below, above = Fraction(values[low]), Fraction(values[min(low + 1, len(values) - 1)])
             between = below + (above - below) * (at - low)

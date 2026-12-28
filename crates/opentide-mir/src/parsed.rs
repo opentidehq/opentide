@@ -63,8 +63,7 @@ proof fn lemma_grows(r: Record, name: Text, v: Means)
         } else {
             1
         },
-        forall|n: Text| #[trigger]
-            named(with(r, name, v), n) <==> named(r, n) || n == name,
+        forall|n: Text| #[trigger] named(with(r, name, v), n) <==> named(r, n) || n == name,
     decreases r.len(),
 {
     let out = with(r, name, v);
@@ -81,7 +80,10 @@ proof fn lemma_grows(r: Record, name: Text, v: Means)
         lemma_texts(last.0, name);
         assert(in_order(less));
         if texts(last.0, name) is Before {
-            assert forall|i: int| 0 <= i < r.len() implies texts((#[trigger] r[i]).0, name) is Before by {
+            assert forall|i: int| 0 <= i < r.len() implies texts(
+                (#[trigger] r[i]).0,
+                name,
+            ) is Before by {
                 if i < r.len() - 1 {
                     assert(texts(r[i].0, r[r.len() - 1].0) is Before);
                     lemma_texts_go_on(r[i].0, last.0, name);
@@ -162,13 +164,11 @@ pub(crate) fn parse(j: &Json) -> Option<Value> {
                 decreases of@.len() - i,
             ))]
             while i < of.len() {
-                let Some(v) = parse(&of[i]) else {
-                    proof! {
-                        reveal(parses);
-                        assert(!parses(jsons(of@)[i as int]));
-                    }
-                    return None;
-                };
+                proof! {
+                    reveal(parses);
+                    assert(parses(json(*j)) ==> parses(jsons(of@)[i as int]));
+                }
+                let v = parse(&of[i])?;
                 all.push(v);
                 i += 1;
             }
@@ -218,13 +218,11 @@ fn object(j: &Json, of: &Vec<(String, Json)>) -> Option<Value> {
         decreases of@.len() - i,
     ))]
     while i < of.len() {
-        let Some(v) = parse(&of[i].1) else {
-            proof! {
-                reveal(parses);
-                assert(!parses(members(of@)[i as int].1));
-            }
-            return None;
-        };
+        proof! {
+            reveal(parses);
+            assert(parses(json(*j)) ==> parses(members(of@)[i as int].1));
+        }
+        let v = parse(&of[i].1)?;
         let many = all.len();
         proof! { lemma_grows(record_of(all), of@[i as int].0@, value_of(v)); }
         set(&mut all, of[i].0.clone(), v);

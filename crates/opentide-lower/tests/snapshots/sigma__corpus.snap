@@ -1,5 +1,5 @@
 ---
-source: crates/opentide-lower/tests/common/mod.rs
+source: crates/opentide-lower/tests/languages/../common/mod.rs
 ---
 77 queries: 0 with neither, 30 with a box, 64 with an open value
     60  open sigma:lists
@@ -17,6 +17,7 @@ source: crates/opentide-lower/tests/common/mod.rs
      2  box expand (unresolved)
      2  open sigma:edge
      2  open sigma:key_case
+     2  open sigma:key_lists
      2  open sigma:missing_key
      2  open sigma:time_frame
      1  box aggregation (unsupported)

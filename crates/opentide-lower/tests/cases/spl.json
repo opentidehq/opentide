@@ -1850,6 +1850,7 @@
       {"fields": {"index": "main", "id": "7"}},
       {"fields": {"index": "main", "id": "8"}}
     ],
+    "last_digits": true,
     "rows": [
       {"a": 0.0, "b": 0.0, "c": 0.0, "d": 1.0, "id": "1", "index": "main"},
       {"a": 0.6931471805599453, "b": 0.30102999566398114, "c": 1.0, "d": 1.4142135623730951, "id": "2", "index": "main"},
@@ -5178,6 +5179,20 @@
       {"fields": {"index": "main", "n": "7"}},
       {"fields": {"index": "main", "n": "8"}}
     ],
+    "ids": ["a"]
+  },
+  {
+    "name": "the host fails on a regular expression that is not read",
+    "query": "index=main | where match(b, \"\\p{Greek}+\") OR a=\"k\"",
+    "covers": ["eval::match", "command::where"],
+    "says": "hand",
+    "source": "where the host has no answer the part beside it still finds the event: https://github.com/opentidehq/specifications/blob/main/specs/mir.md",
+    "events": [
+      {"fields": {"index": "main", "a": "k", "b": "v"}},
+      {"fields": {"index": "main", "b": "v"}},
+      {"fields": {"index": "main", "a": "z"}}
+    ],
+    "environment": {"boxes": {"regex": "fails"}},
     "ids": ["a"]
   }
 ]

@@ -194,10 +194,10 @@ fn spans(x: &Found) -> Spans {
         !(asks is Whole),
     ensures
         match r {
-            Ok((of, x)) => matches_of(sought, asks, s@) matches Some(m) && match x {
+            Ok((of, x)) => matches_of(sought, asks, s@) matches Some(m) && (match x {
                 Some(x) => m.len() > 0 && m[0] == match_with(x, s@, of) && stands_in(x, s@, of.groups),
                 None => m.len() == 0,
-            } && read_pattern(sought.dialect, sought.pattern@, sought.flags@, sought.case, asks) == Some(
+            }) && read_pattern(sought.dialect, sought.pattern@, sought.flags@, sought.case, asks) == Some(
                 pattern_of(of),
             ),
             Err(why) => is_unanswered(why),

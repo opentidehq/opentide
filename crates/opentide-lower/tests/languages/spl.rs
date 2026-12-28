@@ -202,6 +202,57 @@ fn a_word_that_is_not_known_is_a_box() {
     }
 }
 
+/// The last node of a search's module.
+fn last_node(search: &str) -> serde_json::Value {
+    let lowered = lower(search, &Context::default()).unwrap_or_else(|e| panic!("{search}: {e}"));
+    let mut module: serde_json::Value =
+        serde_json::from_str(&lowered.module.write()).unwrap_or_else(|e| panic!("{search}: {e}"));
+    module["plans"]["main"].take()
+}
+
+/// The columns a node sets, as written.
+fn set_by(node: &serde_json::Value) -> Vec<&str> {
+    let set = node["set"].as_array().into_iter().flatten();
+    set.filter_map(|one| one[0].as_str()).collect()
+}
+
+/// A join keeps what is known of the left rows' columns, so `_time` is still
+/// compared as a time, by its seconds.
+#[test]
+fn a_join_keeps_the_time_a_time() {
+    let search = "index=a | table _time host | join a [ search index=b ] | where _time>0";
+    let last = last_node(search);
+    let compared = &last["where"]["test"];
+    assert_eq!(compared["call"], "cast", "{last}");
+    assert_eq!(compared["args"][0]["field"], "_time", "{last}");
+    assert_eq!(compared["unit"], "1s", "{last}");
+}
+
+/// The rows of two searches have the columns of both, so `fillnull` fills
+/// each of them.
+#[test]
+fn an_append_has_every_column_of_both_searches() {
+    let search = "index=a | rare user | append [ | makeresults | eval c=2 ] | fillnull";
+    let last = last_node(search);
+    assert_eq!(set_by(&last), ["_time", "c", "count", "percent", "user"]);
+}
+
+/// `count` is a column of what `top` gives, so `fillnull` fills it too.
+#[test]
+fn a_fillnull_after_top_fills_the_count() {
+    let last = last_node("index=a | top host | fillnull");
+    assert_eq!(set_by(&last), ["count", "host", "percent"]);
+}
+
+/// `table` keeps `_time` a time, so `fillnull` writes it as its seconds.
+#[test]
+fn a_table_keeps_the_time_a_time() {
+    let last = last_node("index=a | table _time host | fillnull");
+    let time = &last["set"][0];
+    assert_eq!(time[0], "_time", "{last}");
+    assert_eq!(time[1]["args"][0]["unit"], "1s", "{last}");
+}
+
 fn levels(of: &serde_json::Value) -> usize {
     match of {
         serde_json::Value::Array(all) => 1 + all.iter().map(levels).max().unwrap_or(0),

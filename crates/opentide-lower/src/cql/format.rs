@@ -2,17 +2,17 @@
 //!
 //! `None` is a call this crate does not lower as written, as in `values`.
 //!
-//! Verus: out of scope (rule 4): it is driven from `rowan` trees
+//! Verus: pending #5245
 
 use opentide_core::ByteSpan;
 
 use crate::form::{Constant, Op, Predicate, Term, Value as _, list, object, text};
 use crate::words::Truth;
 
-use super::args::Call;
 use super::expr::Ty;
 use super::values::{TIMESTAMP, simple};
 use super::{Columns, Lowerer};
+use opentide_cql::reading::Call;
 
 /// The greatest number that `formatTime()` takes for seconds.
 const LAST_SECONDS: i64 = 100_000_000_000;
@@ -93,7 +93,7 @@ impl Lowerer<'_> {
         if !call.only(&["format", "field", "as"]) || !call.all("field").iter().all(simple) {
             return None;
         }
-        let format = call.literal(self.query, "format")?;
+        let format = call.literal("format")?;
         let fields = call.all("field");
         let mut next = 0;
         let mut read = vec![false; fields.len()];
@@ -124,8 +124,8 @@ impl Lowerer<'_> {
                     }
                     let field = fields.get(index)?;
                     *read.get_mut(index)? = true;
-                    let name = field.literal(self.query)?;
-                    let (value, numeric) = self.read(&name, cols, field.at());
+                    let name = field.literal()?;
+                    let (value, numeric) = self.read(&name, cols, field.at);
                     parts.push(self.formatted(&of, value, numeric, call.at)?);
                 }
             }
@@ -241,12 +241,12 @@ impl Lowerer<'_> {
     /// `unit` or by how great the number is.
     fn moment(&mut self, call: &Call, cols: &Columns) -> Option<Term> {
         let name = match call.get("field") {
-            Some(field) => field.literal(self.query)?,
+            Some(field) => field.literal()?,
             None => TIMESTAMP.to_owned(),
         };
         let event = name == TIMESTAMP && !cols.made.contains(&name) && !cols.no_time;
         let unit = match call.get("unit") {
-            Some(unit) => unit.literal(self.query)?.to_ascii_lowercase(),
+            Some(unit) => unit.literal()?.to_ascii_lowercase(),
             None => "auto".to_owned(),
         };
         if event && unit != "seconds" {
@@ -282,13 +282,13 @@ impl Lowerer<'_> {
         if !call.only(&["format", "field", "timezone", "locale", "as", "unit"])
             || call
                 .get("locale")
-                .is_some_and(|l| !l.literal(self.query).is_some_and(|l| english(&l)))
+                .is_some_and(|l| !l.literal().is_some_and(|l| english(&l)))
         {
             return None;
         }
-        let format = call.literal(self.query, "format")?;
+        let format = call.literal("format")?;
         // The function's time zone is UTC unless it names one.
-        let written = call.literal(self.query, "timezone");
+        let written = call.literal("timezone");
         if written.is_none() && call.get("timezone").is_some() {
             return None;
         }

@@ -651,7 +651,7 @@ fn string(s: &[char], at: usize) -> Result<(String, usize), usize> {
         leading(s@.skip(at as int)) == r - at,
         forall|i: int| at <= i < r ==> '0' <= #[trigger] s@[i] && s@[i] <= '9',
 )]
-pub(crate) fn digits(s: &[char], at: usize) -> usize {
+pub fn digits(s: &[char], at: usize) -> usize {
     let mut i = at;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
@@ -697,7 +697,7 @@ fn power(s: &[char], at: usize) -> usize {
     ensures
         r@ == s@.subrange(from as int, to as int),
 )]
-pub(crate) fn part(s: &[char], from: usize, to: usize) -> String {
+pub fn part(s: &[char], from: usize, to: usize) -> String {
     let mut out = String::new();
     let mut i = from;
     #[cfg_attr(verus_keep_ghost, verus_spec(
@@ -725,7 +725,7 @@ pub(crate) fn part(s: &[char], from: usize, to: usize) -> String {
             None => digits_value(s@.subrange(from as int, to as int)) > u64::MAX,
         },
 )]
-pub(crate) fn whole(s: &[char], from: usize, to: usize) -> Option<u64> {
+pub fn whole(s: &[char], from: usize, to: usize) -> Option<u64> {
     let mut n: Option<u64> = Some(0);
     let mut i = from;
     #[cfg_attr(verus_keep_ghost, verus_spec(
@@ -1273,7 +1273,7 @@ pub(crate) fn read_within(text: &str) -> Result<Json, Wrong> {
     ensures
         r@ == text@,
 )]
-pub(crate) fn characters(text: &str) -> Vec<char> {
+pub fn characters(text: &str) -> Vec<char> {
     let mut out = Vec::new();
     #[cfg_attr(verus_keep_ghost, verus_spec(it =>
         invariant

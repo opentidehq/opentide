@@ -52,7 +52,8 @@ REAL_FUNCTIONS = False
 SHARED = random.Random()
 FIRST_SHUFFLES = 6
 SHUFFLES = 80
-CONFIRM_SHUFFLES = 3000
+# A case with one result after the first runs rarely has another.
+ONE_RESULT_SHUFFLES = 200
 # A case with more results than this leaves the engine's picks more orders than shuffles find:
 # 6! orders are 720.
 WIDE = 750
@@ -153,13 +154,17 @@ def normal(result: dict) -> str:
     """A result as one text in which what has no order is sorted: rows, alerts, a payload's
     values and the lists named ``bag…``."""
     out = {}
-    result = {part: renumbered(rows) for part, rows in result.items()}
+    result = {
+        part: renumbered(
+            [{**row, "columns": {k: flattened(v) for k, v in row["columns"].items()}} for row in rows]
+        )
+        for part, rows in result.items()
+    }
     for part, rows in result.items():
         said = []
         for row in rows:
             columns = {}
             for name, value in row["columns"].items():
-                value = flattened(value)
                 unordered = part == "alerts" or name.rsplit(".", 1)[-1].startswith("bag")
                 columns[name] = (
                     sorted(value, key=text) if isinstance(value, list) and unordered else value
@@ -331,7 +336,7 @@ def write(case: dict) -> None:
     sys.stdout.write(json.dumps(case, separators=(",", ":")) + "\n")
 
 
-def confirm(mir: Any, path: str) -> None:
+def confirm(mir: Any, path: str, shuffles: int) -> None:
     """For each line of *path*, a case and the engine's ``result``: ``found`` and its name when the
     reference gives the result for some shuffle, ``wide`` and its name when it gives so many
     results that the engine's cannot be looked for."""
@@ -340,7 +345,8 @@ def confirm(mir: Any, path: str) -> None:
             case = json.loads(line)
             wanted = normal(case["result"])
             seen = set()
-            for pick in range(1, CONFIRM_SHUFFLES + 1):
+            several = len(case["outcomes"]) > 1
+            for pick in range(1, (shuffles if several else ONE_RESULT_SHUFFLES) + 1):
                 result = run(mir, case, pick)[0]
                 if result == wanted:
                     print("found", case["name"])  # noqa: T201
@@ -366,7 +372,7 @@ def main() -> int:
     terms.index_kinds(REAL_FUNCTIONS)
     mir = load(args.reference)
     if args.confirm:
-        confirm(mir, args.confirm)
+        confirm(mir, args.confirm, args.shuffles)
         return 0
     if args.outcomes:
         outcomes(mir, args.outcomes, args.shuffles)

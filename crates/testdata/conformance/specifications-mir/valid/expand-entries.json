@@ -1,5 +1,5 @@
 {
-  "about": "a map gives one row per key, also one that stands in a list of one; a list of several maps gives one row per map",
+  "about": "a map gives one row per key; a list of maps gives one row per map, also a list of one; a list that holds one list gives one row",
   "module": {
     "mir": "1.0",
     "language": "test",
@@ -27,7 +27,8 @@
     "events": [
       {"id": "a", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"bag": {"x": 1, "y": 2}}},
       {"id": "b", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"bag": [{"x": 1, "y": 2}]}},
-      {"id": "c", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"bag": [{"x": 1, "y": 2}, {"z": 3}]}}
+      {"id": "c", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"bag": [{"x": 1, "y": 2}, {"z": 3}]}},
+      {"id": "d", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"bag": [[2, 1, 2]]}}
     ]
   },
   "expect": [
@@ -35,10 +36,10 @@
       "rows": [
         {"events": ["a"], "columns": {"b": {"x": 1}, "n": 0}},
         {"events": ["a"], "columns": {"b": {"y": 2}, "n": 1}},
-        {"events": ["b"], "columns": {"b": {"x": 1}, "n": 0}},
-        {"events": ["b"], "columns": {"b": {"y": 2}, "n": 1}},
+        {"events": ["b"], "columns": {"b": {"x": 1, "y": 2}, "n": 0}},
         {"events": ["c"], "columns": {"b": {"x": 1, "y": 2}, "n": 0}},
-        {"events": ["c"], "columns": {"b": {"z": 3}, "n": 1}}
+        {"events": ["c"], "columns": {"b": {"z": 3}, "n": 1}},
+        {"events": ["d"], "columns": {"b": [2, 1, 2], "n": 0}}
       ]
     }
   ]
