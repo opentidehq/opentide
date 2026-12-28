@@ -214,14 +214,17 @@ pub(super) open spec fn readings_of(s: Text) -> Seq<Value> {
         Some(address) => seq![address],
         None => Seq::empty(),
     };
-    let truth = if fold(Case::Ascii, s) == "true"@ {
-        seq![Value::Bool(true)]
-    } else if fold(Case::Ascii, s) == "false"@ {
-        seq![Value::Bool(false)]
+    let truth = if boolean_word(fold(Case::Ascii, s)) {
+        seq![Value::Bool(fold(Case::Ascii, s) == "true"@)]
     } else {
         Seq::empty()
     };
     seq![Value::Str(s)] + time + ip + truth
+}
+
+/// Whether a text, in lower case, is one that people write for a boolean.
+pub(super) open spec fn boolean_word(s: Text) -> bool {
+    s == "true"@ || s == "false"@ || s == "yes"@ || s == "no"@ || s == "on"@ || s == "off"@
 }
 
 /// Whether a value is a text that is a date with more than milliseconds, as the
@@ -272,7 +275,7 @@ pub(super) proof fn lemma_readings_worth(
                 Constant::Ip(own).says(),
                 v,
             )),
-        truth.len() == (if fold(Case::Ascii, s) == "true"@ || fold(Case::Ascii, s) == "false"@ {
+        truth.len() == (if boolean_word(fold(Case::Ascii, s)) {
             1nat
         } else {
             0
@@ -337,6 +340,10 @@ pub(super) open spec fn agrees_pair(
     &&& a_text matches Some(s) ==> a == Value::Str(s) && read_as_meant(s)
     &&& b_text matches Some(s) ==> b == Value::Str(s) && read_as_meant(s) && (ta is Time
         ==> meaning::dated(s) is Some) && (ta is Ip ==> meaning::addressed(s) is Some)
+    // Beside a boolean in a column of no known type the theorem reads `true` and
+    // `false` alone.
+    &&& b_text matches Some(s) ==> (ta is Unknown && one(a) is Bool ==> fold(Case::Ascii, s)
+        == "true"@ || fold(Case::Ascii, s) == "false"@)
     &&& a_text is Some && b_text is None ==> (tb is Text || tb is Unknown || tb is Null) && (one(
         b,
     ) is Str || one(b) is Missing || one(b) is List) && (meaning::finer(a_text->0) ==> !(
@@ -502,6 +509,7 @@ pub(super) proof fn lemma_readings(q: Asked, w: World, v: Value, s: Text)
         asked(q, w),
         plain_address(v),
         read_as_meant(s),
+        one(v) is Bool ==> fold(Case::Ascii, s) == "true"@ || fold(Case::Ascii, s) == "false"@,
         one(v) is Time ==> !meaning::finer(s),
     ensures
         compared_any(w.env, w.module.tokenizers, means::Op::Eq, v, readings_of(s)) == meaning::meet(
@@ -590,6 +598,7 @@ proof fn lemma_reading_there(s: Text, v: Value)
     requires
         !(meaning::beside_unknown(v, s) is Str),
         read_as_meant(s),
+        one(v) is Bool ==> fold(Case::Ascii, s) == "true"@ || fold(Case::Ascii, s) == "false"@,
         one(v) is Time ==> !meaning::finer(s),
     ensures
         readings_of(s).contains(meaning::beside_unknown(v, s)),
@@ -637,6 +646,7 @@ proof fn lemma_same_key(x: Value, r: Value)
 proof fn lemma_reading_taken(s: Text, v: Value, i: int)
     requires
         read_as_meant(s),
+        one(v) is Bool ==> fold(Case::Ascii, s) == "true"@ || fold(Case::Ascii, s) == "false"@,
         one(v) is Time ==> !meaning::finer(s),
         0 <= i < readings_of(s).len(),
         key(one(v)) == key(readings_of(s)[i]),

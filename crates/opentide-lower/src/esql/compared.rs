@@ -10,8 +10,8 @@ use opentide_mir::Kind as Is;
 
 #[cfg(verus_keep_ghost)]
 use super::compared_proof::{
-    all_tested_as, asked, compared_any, equal_premise, equal_truth, held, held_each, is_finer,
-    lemma_all_pairs, lemma_box_asks, lemma_equal_boxed, lemma_held_one, lemma_held_read,
+    all_tested_as, asked, boolean_word, compared_any, equal_premise, equal_truth, held, held_each,
+    is_finer, lemma_all_pairs, lemma_box_asks, lemma_equal_boxed, lemma_held_one, lemma_held_read,
     lemma_ip_worth, lemma_ordered_boxed, lemma_outright, lemma_read_beside, lemma_read_constant,
     lemma_readings_worth, lemma_same_held, lemma_same_worth, lemma_tests_say, ordered_box,
     readings_of, single_test, terms_of, tests_these, texts_read, usual_op,
@@ -726,13 +726,17 @@ fn says_true(says: &str) -> bool {
     lowered(says).as_str() == "true"
 }
 
-/// The boolean a text writes, in any letter case.
+/// The boolean a text writes where people write it for one, in any letter case:
+/// `true`, `false`, `yes`, `no`, `on` and `off`. Beside a boolean the engine reads
+/// every text but `true` as `false` (`stringToBoolean`); beside a column of no
+/// known type only these get that reading, so that a usual comparison of texts
+/// stays as it is written.
 #[verus_verify]
 #[verus_spec(r =>
     ensures
         r == if fold(Case::Ascii, says@) == "true"@ {
             Some(true)
-        } else if fold(Case::Ascii, says@) == "false"@ {
+        } else if boolean_word(fold(Case::Ascii, says@)) {
             Some(false)
         } else {
             None::<bool>
@@ -740,9 +744,11 @@ fn says_true(says: &str) -> bool {
 )]
 fn boolean_written(says: &str) -> Option<bool> {
     let small = lowered(says);
-    if small.as_str() == "true" {
+    let small = small.as_str();
+    if small == "true" {
         Some(true)
-    } else if small.as_str() == "false" {
+    } else if small == "false" || small == "yes" || small == "no" || small == "on" || small == "off"
+    {
         Some(false)
     } else {
         None

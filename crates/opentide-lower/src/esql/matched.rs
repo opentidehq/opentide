@@ -101,6 +101,14 @@ impl Lower<'_> {
     #[cfg_attr(verus_keep_ghost, verifier::external)]
     fn either(&self, of: &Val, query: &Val, says: &str, phrase: bool) -> Predicate {
         let mut values = readings(query);
+        // A match reads no `yes`, `no`, `on` or `off` as a boolean, which is the
+        // last reading.
+        if ["yes", "no", "on", "off"]
+            .iter()
+            .any(|word| says.eq_ignore_ascii_case(word))
+        {
+            values.pop();
+        }
         if let Some((n, _)) = number(says) {
             values.push(Term::constant(n));
         }
