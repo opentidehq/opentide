@@ -1,0 +1,31 @@
+{
+  "about": "a fill over numbers with a duration step adds no row, and neither does one over times with a number step",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "union",
+        "tag": "from",
+        "inputs": [
+          {"node": "fill", "input": {"node": "source", "name": "events"}, "keys": [], "axis": "v", "from": {"const": 0}, "to": {"const": 3}, "step": "1s", "set": [], "on_empty": "row"},
+          {
+            "node": "fill",
+            "input": {"node": "source", "name": "events"},
+            "keys": [],
+            "axis": "v",
+            "from": {"run": "now"},
+            "to": {"const": "2026-01-01T13:00:00Z", "type": "time"},
+            "step": 3600000000000,
+            "set": [],
+            "on_empty": "row"
+          }
+        ]
+      }
+    },
+    "alert": null
+  },
+  "trace": {"now": "2026-01-01T12:00:00Z", "events": [{"id": "a", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"v": 1}}]},
+  "expect": [{"rows": [{"events": ["a"], "columns": {"from": 0, "v": 1}}, {"events": ["a"], "columns": {"from": 1, "v": 1}}]}]
+}

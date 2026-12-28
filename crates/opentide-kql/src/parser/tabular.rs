@@ -33,6 +33,8 @@ use shapes::{
     reduce, render_operator, scan,
 };
 pub(crate) use shared::Item;
+#[cfg(verus_keep_ghost)]
+pub(crate) use shared::Values;
 use shared::list;
 pub(super) use sources::after_qualified_table;
 use sources::{
@@ -222,8 +224,25 @@ fn subquery(p: &mut P<'_>) {
     p.done(m, K::SUBQUERY);
 }
 
+/// Whether the `range` at the front starts a table. `range` alone is a name to
+/// Kusto: `range | take 1`.
+#[verus_spec(r =>
+    requires
+        ready(*p),
+    ensures
+        p@.cut() || r == g::range_starts(p@.toks, p@.pos),
+)]
+fn range_starts(p: &P<'_>) -> bool {
+    proof! { p.0.lemma_length(); }
+    let next = p.nth(1);
+    !matches!(
+        next,
+        K::L_PAREN | K::PIPE | K::SEMICOLON | K::R_PAREN | K::R_BRACE | K::WHERE_KW | K::EOF
+    ) && (!matches!(next, K::ON_KW) || matches!(p.nth(2), K::FROM_KW))
+}
+
 /// A table, a call, a parenthesised pipeline, or a source operator.
-/// Also what a `join` or `lookup` reads on its right.
+/// Also what a `join` or `lookup` reads on its right, but the operator.
 #[verus_spec(
     requires
         ready(*old(p)),
@@ -250,15 +269,7 @@ fn source(p: &mut P<'_>) {
         K::UNION_KW => union_operator(p),
         K::DATATABLE_KW => datatable(p),
         K::EXTERNALDATA_KW | K::EXTERNAL_DATA_KW => externaldata(p),
-        // `range` alone is a table to Kusto: `range | take 1`.
-        K::RANGE_KW
-            if !matches!(
-                next,
-                K::L_PAREN | K::PIPE | K::SEMICOLON | K::R_PAREN | K::R_BRACE | K::EOF
-            ) && (!matches!(next, K::ON_KW) || matches!(p.nth(2), K::FROM_KW)) =>
-        {
-            range_operator(p);
-        }
+        K::RANGE_KW if range_starts(p) => range_operator(p),
         K::MATERIALIZE_KW => {
             p.error(MATERIALIZE_OUTSIDE_LET);
             materialize_call(p);

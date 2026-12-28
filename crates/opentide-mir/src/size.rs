@@ -17,7 +17,7 @@ use crate::hunt::Met;
 use crate::module::{Agg, Choice, Function};
 use crate::past::{Known, Opened, Past};
 use crate::quick::{is_far, is_quick};
-use crate::read::characters;
+use crate::read::{characters, finite};
 use crate::schedule::Trace;
 use crate::table::Line;
 use crate::value::Value;
@@ -25,6 +25,10 @@ use crate::work::read_json;
 
 /// The bytes a value takes, its texts and what is inside it included. `None`
 /// when it nests deeper than `room`.
+///
+/// A value stands in 32 bytes of its list or row. A list and a map also have a
+/// block of their own, and each column of a row or a map takes 64 bytes and a
+/// block for its name, 96 together for a short one.
 #[verus_spec(decreases room, 1nat)]
 fn bytes(of: &Value, room: usize) -> Option<u64> {
     match of {
@@ -37,13 +41,13 @@ fn bytes(of: &Value, room: usize) -> Option<u64> {
             if room == 0 {
                 return None;
             }
-            Some(bytes_of_all(all, room - 1)?.saturating_add(32))
+            Some(bytes_of_all(all, room - 1)?.saturating_add(48))
         }
         Value::Map(all) => {
             if room == 0 {
                 return None;
             }
-            Some(bytes_of_row(all, room - 1)?.saturating_add(32))
+            Some(bytes_of_row(all, room - 1)?.saturating_add(48))
         }
         _ => Some(32),
     }
@@ -77,7 +81,7 @@ fn bytes_of_row(of: &Vec<(String, Value)>, room: usize) -> Option<u64> {
         decreases of@.len() - i,
     ))]
     while i < of.len() {
-        let name = (of[i].0.as_str().len() as u64).saturating_add(48);
+        let name = (of[i].0.as_str().len() as u64).saturating_add(64);
         sum = sum
             .saturating_add(name)
             .saturating_add(bytes(&of[i].1, room)?);
@@ -186,12 +190,39 @@ pub(crate) fn find_groups(
     budget.spend((sum / 64).saturating_add(moved))
 }
 
-/// Whether nothing nests too deep in what the caller gives.
+/// Whether what the caller gives in a value can stand: it nests no deeper than
+/// `room`, and no double in it is a NaN or an infinity, which no value is.
 #[verus_spec(r =>
     ensures
-        r matches Err(why) ==> why == Ended::Lacks(Lacks::Budget) || why == Ended::Lacks(Lacks::Depth),
+        r matches Err(why) ==> why == Ended::Lacks(Lacks::Range) || why == Ended::Lacks(Lacks::Depth),
+    decreases room, 1nat,
 )]
-pub(crate) fn check_rows(of: &Vec<Row>) -> Result<(), Ended> {
+fn sound(of: &Value, room: usize) -> Result<(), Ended> {
+    match of {
+        Value::Real(bits) if !finite(*bits) => Err(Ended::Lacks(Lacks::Range)),
+        Value::List(all) => {
+            if room == 0 {
+                return Err(Ended::Lacks(Lacks::Depth));
+            }
+            sound_all(all, room - 1)
+        }
+        Value::Map(all) => {
+            if room == 0 {
+                return Err(Ended::Lacks(Lacks::Depth));
+            }
+            sound_row(all, room - 1)
+        }
+        _ => Ok(()),
+    }
+}
+
+/// The same of some values.
+#[verus_spec(r =>
+    ensures
+        r matches Err(why) ==> why == Ended::Lacks(Lacks::Range) || why == Ended::Lacks(Lacks::Depth),
+    decreases room, 2nat,
+)]
+fn sound_all(of: &Vec<Value>, room: usize) -> Result<(), Ended> {
     let mut i: usize = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
@@ -199,9 +230,46 @@ pub(crate) fn check_rows(of: &Vec<Row>) -> Result<(), Ended> {
         decreases of@.len() - i,
     ))]
     while i < of.len() {
-        if bytes_of_row(&of[i], MOST_NESTED).is_none() {
-            return Err(Ended::Lacks(Lacks::Depth));
-        }
+        sound(&of[i], room)?;
+        i += 1;
+    }
+    Ok(())
+}
+
+/// The same of a map or a row.
+#[verus_spec(r =>
+    ensures
+        r matches Err(why) ==> why == Ended::Lacks(Lacks::Range) || why == Ended::Lacks(Lacks::Depth),
+    decreases room, 2nat,
+)]
+fn sound_row(of: &Vec<(String, Value)>, room: usize) -> Result<(), Ended> {
+    let mut i: usize = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= of@.len(),
+        decreases of@.len() - i,
+    ))]
+    while i < of.len() {
+        sound(&of[i].1, room)?;
+        i += 1;
+    }
+    Ok(())
+}
+
+/// The same of some rows.
+#[verus_spec(r =>
+    ensures
+        r matches Err(why) ==> why == Ended::Lacks(Lacks::Range) || why == Ended::Lacks(Lacks::Depth),
+)]
+fn check_rows(of: &Vec<Row>) -> Result<(), Ended> {
+    let mut i: usize = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= of@.len(),
+        decreases of@.len() - i,
+    ))]
+    while i < of.len() {
+        sound_row(&of[i], MOST_NESTED)?;
         i += 1;
     }
     Ok(())
@@ -210,7 +278,7 @@ pub(crate) fn check_rows(of: &Vec<Row>) -> Result<(), Ended> {
 /// The same, of the events, the tables and the answers.
 #[verus_spec(r =>
     ensures
-        r matches Err(why) ==> why == Ended::Lacks(Lacks::Budget) || why == Ended::Lacks(Lacks::Depth),
+        r matches Err(why) ==> why == Ended::Lacks(Lacks::Range) || why == Ended::Lacks(Lacks::Depth),
 )]
 pub(crate) fn check_given(t: &Trace, env: &Environment) -> Result<(), Ended> {
     let mut i: usize = 0;
@@ -220,9 +288,7 @@ pub(crate) fn check_given(t: &Trace, env: &Environment) -> Result<(), Ended> {
         decreases t.events@.len() - i,
     ))]
     while i < t.events.len() {
-        if bytes_of_row(&t.events[i].fields, MOST_NESTED).is_none() {
-            return Err(Ended::Lacks(Lacks::Depth));
-        }
+        sound_row(&t.events[i].fields, MOST_NESTED)?;
         i += 1;
     }
     let mut k: usize = 0;
@@ -242,7 +308,7 @@ pub(crate) fn check_given(t: &Trace, env: &Environment) -> Result<(), Ended> {
 /// The same, of the boxes.
 #[verus_spec(r =>
     ensures
-        r matches Err(why) ==> why == Ended::Lacks(Lacks::Budget) || why == Ended::Lacks(Lacks::Depth),
+        r matches Err(why) ==> why == Ended::Lacks(Lacks::Range) || why == Ended::Lacks(Lacks::Depth),
 )]
 fn check_boxes(of: &Vec<(String, Answers)>) -> Result<(), Ended> {
     let mut i: usize = 0;
@@ -261,7 +327,7 @@ fn check_boxes(of: &Vec<(String, Answers)>) -> Result<(), Ended> {
 /// The same, of the answers to open values.
 #[verus_spec(r =>
     ensures
-        r matches Err(why) ==> why == Ended::Lacks(Lacks::Budget) || why == Ended::Lacks(Lacks::Depth),
+        r matches Err(why) ==> why == Ended::Lacks(Lacks::Range) || why == Ended::Lacks(Lacks::Depth),
 )]
 fn check_open(of: &Vec<(String, Answer)>) -> Result<(), Ended> {
     let mut i: usize = 0;
@@ -272,7 +338,7 @@ fn check_open(of: &Vec<(String, Answer)>) -> Result<(), Ended> {
     ))]
     while i < of.len() {
         match &of[i].1 {
-            Answer::Is(v) => check_value(v)?,
+            Answer::Is(v) => sound(v, MOST_NESTED)?,
             Answer::Nth(_) => {}
         }
         i += 1;
@@ -280,26 +346,14 @@ fn check_open(of: &Vec<(String, Answer)>) -> Result<(), Ended> {
     Ok(())
 }
 
-/// The same, of a value.
-#[verus_spec(r =>
-    ensures
-        r matches Err(why) ==> why == Ended::Lacks(Lacks::Budget) || why == Ended::Lacks(Lacks::Depth),
-)]
-fn check_value(of: &Value) -> Result<(), Ended> {
-    match bytes(of, MOST_NESTED) {
-        Some(_) => Ok(()),
-        None => Err(Ended::Lacks(Lacks::Depth)),
-    }
-}
-
 /// The same, of a box's answers.
 #[verus_spec(r =>
     ensures
-        r matches Err(why) ==> why == Ended::Lacks(Lacks::Budget) || why == Ended::Lacks(Lacks::Depth),
+        r matches Err(why) ==> why == Ended::Lacks(Lacks::Range) || why == Ended::Lacks(Lacks::Depth),
 )]
 fn check_answers(of: &Answers) -> Result<(), Ended> {
     match &of.otherwise {
-        Some(v) => check_value(v)?,
+        Some(v) => sound(v, MOST_NESTED)?,
         None => {}
     }
     let mut i: usize = 0;
@@ -310,12 +364,23 @@ fn check_answers(of: &Answers) -> Result<(), Ended> {
     ))]
     while i < of.cases.len() {
         let (args, v) = &of.cases[i];
-        if bytes_of_all(args, MOST_NESTED).is_none() || bytes(v, MOST_NESTED).is_none() {
-            return Err(Ended::Lacks(Lacks::Depth));
-        }
+        sound_all(args, MOST_NESTED)?;
+        sound(v, MOST_NESTED)?;
         i += 1;
     }
     Ok(())
+}
+
+/// The bytes of a row and its block.
+#[verus_spec(r =>
+    ensures
+        r matches Err(why) ==> why == Ended::Lacks(Lacks::Budget) || why == Ended::Lacks(Lacks::Depth),
+)]
+pub(crate) fn row_bytes(of: &Row) -> Result<u64, Ended> {
+    match bytes_of_row(of, MOST_NESTED) {
+        Some(bytes) => Ok(bytes.saturating_add(40)),
+        None => Err(Ended::Lacks(Lacks::Depth)),
+    }
 }
 
 /// Holds a row this many times more.
@@ -342,6 +407,19 @@ pub(crate) fn hold_read(budget: &Budget, of: &Vec<Value>, places: usize) -> Resu
     let rest = (of.len() as u64).saturating_mul(each);
     match bytes_of_all(of, MOST_NESTED) {
         Some(bytes) => budget.hold(bytes.saturating_mul(2).saturating_add(rest)),
+        None => Err(Ended::Lacks(Lacks::Depth)),
+    }
+}
+
+/// The same of one value, which stands in no list yet.
+#[verus_spec(r =>
+    ensures
+        r matches Err(why) ==> why == Ended::Lacks(Lacks::Budget) || why == Ended::Lacks(Lacks::Depth),
+)]
+pub(crate) fn hold_one(budget: &Budget, of: &Value, places: usize) -> Result<(), Ended> {
+    let each = (places as u64).saturating_mul(64).saturating_add(160);
+    match bytes(of, MOST_NESTED) {
+        Some(bytes) => budget.hold(bytes.saturating_mul(2).saturating_add(each)),
         None => Err(Ended::Lacks(Lacks::Depth)),
     }
 }
@@ -488,7 +566,11 @@ pub(crate) fn hold_tables(budget: &Budget, of: &Vec<Vec<Line>>) -> Result<(), En
 /// Takes the steps of comparing a value with each of these. A pattern may start
 /// at every character; the others read both sides once, and look each character
 /// up in Unicode's tables where they fold it or cut words. What converts them
-/// reads each as a number first.
+/// reads each as a number first. All are added before they are divided, so that
+/// short texts are not free.
+///
+/// `contains` takes some 2 ns for a character and value, a step for 200. A plain
+/// comparison of two values takes some 30 ns, a step for 16.
 #[verus_spec(r =>
     ensures
         r matches Err(why) ==> why == Ended::Lacks(Lacks::Budget) || why == Ended::Lacks(Lacks::Depth),
@@ -516,7 +598,9 @@ pub(crate) fn hold_test(
             Operator::Contains | Operator::Glob(_) | Operator::Prefix | Operator::Suffix
         );
     let copied = if looks_up { 16 } else { 128 };
-    let mut sum: u64 = if once { whole / copied } else { 0 };
+    let mut compared: u64 = 0;
+    let mut reads: u64 = if once { whole } else { 0 };
+    let mut all_tried: u64 = 0;
     let mut i: usize = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
@@ -540,17 +624,26 @@ pub(crate) fn hold_test(
         };
         let tried = match by.op {
             Operator::Glob(_) | Operator::Word(..) => whole.saturating_mul(looked),
-            // It makes at most twice as many comparisons as there are characters.
-            Operator::Contains => whole.saturating_mul(many(&values[i])).saturating_mul(4),
+            Operator::Contains => whole.saturating_mul(many(&values[i])).saturating_mul(10),
             _ => 0,
         };
-        sum = sum
-            .saturating_add(pairs / if converts { 2 } else { 4 })
-            .saturating_add(read / copied)
-            .saturating_add(tried / 2048);
+        compared = compared.saturating_add(pairs);
+        reads = reads.saturating_add(read);
+        all_tried = all_tried.saturating_add(tried);
         i += 1;
     }
-    budget.spend(sum)
+    let each = if converts {
+        2
+    } else if plain {
+        16
+    } else {
+        4
+    };
+    budget.spend(
+        (compared / each)
+            .saturating_add(reads / copied)
+            .saturating_add(all_tried / 2048),
+    )
 }
 
 /// Holds some rows more.
@@ -651,13 +744,38 @@ pub(crate) fn many(of: &Value) -> u64 {
     }
 }
 
-/// Takes the steps of an aggregate that adds up these values: whole numbers of any
-/// size take the most.
+/// The steps of finding which of these texts are the same: each is compared with
+/// some of those before it, a step for each and one more for 64 characters.
+#[verus_spec]
+fn told_apart(of: &Vec<Value>) -> u64 {
+    let mut sum: u64 = 0;
+    let mut i: usize = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= of@.len(),
+        decreases of@.len() - i,
+    ))]
+    while i < of.len() {
+        if let Value::Str(s) = &of[i] {
+            sum = sum
+                .saturating_add(s.as_str().len() as u64 / 64)
+                .saturating_add(1);
+        }
+        i += 1;
+    }
+    sum
+}
+
+/// Takes the steps of an aggregate that adds up these values, where whole numbers
+/// of any size take the most, or that tells them apart.
 #[verus_spec(r =>
     ensures
         r matches Err(why) ==> why == Ended::Lacks(Lacks::Budget) || why == Ended::Lacks(Lacks::Depth),
 )]
 pub(crate) fn add_up(budget: &Budget, by: &Agg, of: &Vec<Value>) -> Result<(), Ended> {
+    if matches!(by, Agg::Distinct | Agg::Distincts) {
+        return budget.spend(told_apart(of));
+    }
     let each = match by {
         Agg::Variance(..) | Agg::Stdev(..) => 24,
         Agg::Sum | Agg::Avg => {

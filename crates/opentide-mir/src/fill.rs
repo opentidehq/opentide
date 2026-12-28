@@ -8,7 +8,9 @@ use opentide_semantics::part::{Part, plan};
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::env::{Fate, Scope as Sees, Stop, Table, Tuple, each_row, taken, taken_if};
+use opentide_semantics::env::{
+    Fate, Scope as Sees, Stop, Table, Tuple, both as formal_both, each_row, taken, taken_if,
+};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::equation::fill_is;
 #[cfg(verus_keep_ghost)]
@@ -32,8 +34,9 @@ use opentide_semantics::words::OnEmpty;
 use crate::behind::Behind;
 use crate::columns::own_value;
 use crate::constant::set;
+use crate::family;
 #[cfg(verus_keep_ghost)]
-use crate::family::{Family, agrees, gives, is_here};
+use crate::family::{Family, agrees, gives, is_here, lemma_joined};
 use crate::given::{Ended, Lacks, Row};
 #[cfg(verus_keep_ghost)]
 use crate::given::{given_by, lemma_open_both};
@@ -42,10 +45,10 @@ use crate::grid::{count, point};
 use crate::keyed::lists_of;
 use crate::keyed::{again, once_each, one, same_keys};
 use crate::module::Plan;
-use crate::option::{amount, word_if};
+use crate::option::{amount_above, word_if};
 use crate::plans::table;
 #[cfg(verus_keep_ghost)]
-use crate::plans::{Node, is_node, is_table, lemma_node, makes};
+use crate::plans::{Node, after_dropped, is_beside, is_table, lemma_beside, makes};
 use crate::rows;
 #[cfg(verus_keep_ghost)]
 use crate::rows::{lemma_no_rows, rows_give, to_table};
@@ -201,18 +204,26 @@ spec fn between(p: Plan, table: Table, f: World, from: Means, to: Means, s: Sees
     }
 }
 
+/// What stands beside the input of a `fill`: the values it goes from and to.
+spec fn fill_beside(p: Plan) -> spec_fn(World, Sees) -> Fate<(Means, Means)> {
+    |f: World, s: Sees|
+        match p {
+            Plan::Fill { from, to, .. } => formal_both(
+                formal_term(f, term_of(from), s.part(9).part(0)),
+                formal_term(f, term_of(to), s.part(9).part(1)),
+            ),
+            _ => arbitrary(),
+        }
+}
+
 /// `fill`.
 spec fn fill_node(p: Plan) -> Node {
     |rows: Table|
         |f: World, s: Sees|
             match p {
-                Plan::Fill { from, to, .. } => match (
-                    formal_term(f, term_of(from), s.part(9).part(0)),
-                    formal_term(f, term_of(to), s.part(9).part(1)),
-                ) {
-                    (Err(stop), _) => Err(stop),
-                    (_, Err(stop)) => Err(stop),
-                    (Ok(from), Ok(to)) => between(p, rows, f, from, to, s),
+                Plan::Fill { .. } => match fill_beside(p)(f, s) {
+                    Err(stop) => Err(stop),
+                    Ok((from, to)) => between(p, rows, f, from, to, s),
                 },
                 _ => arbitrary(),
             }
@@ -222,11 +233,12 @@ spec fn fill_node(p: Plan) -> Node {
 #[verifier::spinoff_prover]
 proof fn lemma_fill_node(w: Here, at: Scope, p: Plan)
     ensures
-        p matches Plan::Fill { input, .. } ==> is_node(
+        p matches Plan::Fill { input, .. } ==> is_beside(
             w,
             at,
             plan_of(p),
             plan_of(*input),
+            fill_beside(p),
             fill_node(p),
         ),
 {
@@ -236,6 +248,7 @@ proof fn lemma_fill_node(w: Here, at: Scope, p: Plan)
             plan_of(p),
             s,
         ) == match formal_table(f, plan_of(*input), s.part(0)) {
+            Err(Stop::Row) => after_dropped(fill_beside(p)(f, s)),
             Err(stop) => Err(stop),
             Ok(rows) => fill_node(p)(rows)(f, s),
         } by {
@@ -474,7 +487,7 @@ fn all_combined(names: &Vec<String>, table: &Vec<Line>) -> Vec<Vec<Value>> {
             out@.len() == i,
             forall|k: int| 0 <= k < i ==> values_of(#[trigger] out@[k]) == combination(
                 names_of(*names),
-                record_of(table@[k].row),
+                record_of(*table@[k].row),
             ),
         decreases table@.len() - i,
     ))]
@@ -648,10 +661,7 @@ fn add_point(
     }
     let row = made?;
     let mut out: Vec<Line> = Vec::with_capacity(1);
-    out.push(Line {
-        row,
-        behind: Behind::none(),
-    });
+    out.push(Line::new(row, Behind::none()));
     proof! { assert(lines_of(out@) =~= seq![line_of(out@[0])]); }
     Ok(out)
 }
@@ -898,7 +908,7 @@ fn added_rows(
         lemma_opens(*w, Part::Plan(plan_of(*p)), Seq::empty());
         broadcast use lemma_open_both;
     }
-    let step = amount(w.env, step)?;
+    let step = amount_above(w.env, step)?;
     let on_empty = word_if(w.env, on_empty)?;
     let found = all_combined(keys, rows);
     proof_decl! {
@@ -940,6 +950,114 @@ fn added_rows(
     r
 }
 
+/// The values `fill` goes from and to. The second is computed also where the
+/// first drops the row, since it may fail the run.
+#[verus_verify(spinoff_prover)]
+#[verus_spec(r =>
+    requires
+        all_held(*w, plan(plan_of(*p))),
+        p is Fill,
+    ensures
+        forall|f: World, s: Sees| is_here(*w, at, f, s) ==> agrees(
+            *w,
+            to_ends(r),
+            #[trigger] fill_beside(*p)(f, s),
+        ),
+    decreases w.left, *p, 4nat,
+)]
+fn fill_ends(w: &Here<'_>, p: &Plan, at: Scope<'_>) -> Result<(Value, Value), Ended> {
+    let Plan::Fill { from, to, .. } = p else {
+        return Err(Ended::Lacks(Lacks::Module));
+    };
+    proof! { lemma_plan(module_of(*w.module), *p); }
+    let first = term(w, from, at);
+    proof_decl! { let ghost a = to_value(first); }
+    proof! {
+        assert forall|f: World, s: Sees| #[trigger] is_here(*w, at, f, s) implies agrees(
+            *w,
+            a,
+            formal_term(f, term_of(*from), s.part(9).part(0)),
+        ) by {
+            assert(is_here(*w, at, f, s.part(9).part(0)));
+        }
+    }
+    let first = match first {
+        Ok(v) => Ok(v),
+        Err(Ended::Row) => Err(Ended::Row),
+        Err(why) => {
+            proof! {
+                assert forall|f: World, s: Sees| is_here(*w, at, f, s) implies agrees(
+                    *w,
+                    to_ends(Err(why)),
+                    #[trigger] fill_beside(*p)(f, s),
+                ) by {
+                    assert(agrees(*w, a, formal_term(f, term_of(*from), s.part(9).part(0))));
+                }
+            }
+            return Err(why);
+        }
+    };
+    let last = term(w, to, at);
+    proof_decl! { let ghost (a, b) = (to_value(first), to_value(last)); }
+    let r = family::both(first, last);
+    proof! {
+        assert forall|f: World, s: Sees| is_here(*w, at, f, s) implies agrees(
+            *w,
+            to_ends(r),
+            #[trigger] fill_beside(*p)(f, s),
+        ) by {
+            let x = formal_term(f, term_of(*from), s.part(9).part(0));
+            let y = formal_term(f, term_of(*to), s.part(9).part(1));
+            assert(is_here(*w, at, f, s.part(9).part(1)));
+            assert(agrees(*w, a, x));
+            assert(agrees(*w, b, y));
+            lemma_joined(*w, a, b, x, y);
+        }
+    }
+    r
+}
+
+verus! {
+
+/// The two values, to the definition.
+spec fn to_ends(r: Result<(Value, Value), Ended>) -> Result<(Means, Means), Ended> {
+    match r {
+        Ok((from, to)) => Ok((value_of(from), value_of(to))),
+        Err(why) => Err(why),
+    }
+}
+
+} // verus!
+
+/// Why a `fill` whose input drops the row ends.
+#[verus_spec(r =>
+    requires
+        all_held(*w, plan(plan_of(*p))),
+        p is Fill,
+    ensures
+        forall|f: World, s: Sees| is_here(*w, at, f, s) ==> agrees(
+            *w,
+            Err::<Table, Ended>(r),
+            #[trigger] after_dropped(fill_beside(*p)(f, s)),
+        ),
+    decreases w.left, *p, 5nat,
+)]
+fn fill_dropped(w: &Here<'_>, p: &Plan, at: Scope<'_>) -> Ended {
+    let ends = fill_ends(w, p, at);
+    proof_decl! { let ghost given = to_ends(ends); }
+    proof! {
+        assert forall|f: World, s: Sees| #[trigger] is_here(*w, at, f, s) implies agrees(
+            *w,
+            given,
+            fill_beside(*p)(f, s),
+        ) by {}
+    }
+    match ends {
+        Ok(_) => Ended::Row,
+        Err(why) => why,
+    }
+}
+
 /// The same, over the rows of the input.
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
@@ -951,27 +1069,9 @@ fn added_rows(
     decreases w.left, *p, 5nat,
 )]
 fn fill_made(w: &Here<'_>, p: &Plan, rows: Vec<Line>, at: Scope<'_>) -> Result<Vec<Line>, Ended> {
-    let Plan::Fill { from, to, .. } = p else {
-        return Err(Ended::Lacks(Lacks::Module));
-    };
     proof! { lemma_plan(module_of(*w.module), *p); }
     proof_decl! { let ghost table = lines_of(rows@); }
-    let (first, last) = (term(w, from, at), term(w, to, at));
-    proof_decl! { let ghost (a, b) = (to_value(first), to_value(last)); }
-    proof! {
-        assert forall|f: World, s: Sees| #[trigger] is_here(*w, at, f, s) implies agrees(
-            *w,
-            a,
-            formal_term(f, term_of(*from), s.part(9).part(0)),
-        ) && agrees(*w, b, formal_term(f, term_of(*to), s.part(9).part(1))) by {
-            assert(is_here(*w, at, f, s.part(9).part(0)));
-            assert(is_here(*w, at, f, s.part(9).part(1)));
-        }
-    }
-    let (first, last) = match (first, last) {
-        (Ok(first), Ok(last)) => (first, last),
-        (Err(why), _) | (_, Err(why)) => return Err(why),
-    };
+    let (first, last) = fill_ends(w, p, at)?;
     let more = added_rows(w, p, &rows, (&first, &last), at);
     proof_decl! { let ghost given = to_table(more); }
     proof! {
@@ -1016,10 +1116,17 @@ pub(crate) fn fill(w: &Here<'_>, p: &Plan, at: Scope<'_>) -> Result<Vec<Line>, E
     proof! { lemma_fill_node(*w, at, *p); }
     let rows = match table(w, input, at) {
         Ok(rows) => rows,
-        Err(why) => {
+        Err(dropped) => {
+            proof_decl! { let ghost found = Err::<Vec<Line>, Ended>(dropped); }
+            let why = if matches!(dropped, Ended::Row) {
+                fill_dropped(w, p, at)
+            } else {
+                dropped
+            };
             proof! {
-                lemma_node(
-                    *w, at, plan_of(*p), plan_of(**input), fill_node(*p), Err(why), Err(why));
+                lemma_beside(
+                    *w, at, plan_of(*p), plan_of(**input), fill_beside(*p), fill_node(*p),
+                    found, Err(why));
             }
             return Err(why);
         }
@@ -1027,7 +1134,8 @@ pub(crate) fn fill(w: &Here<'_>, p: &Plan, at: Scope<'_>) -> Result<Vec<Line>, E
     proof_decl! { let ghost found = rows; }
     let r = fill_made(w, p, rows, at);
     proof! {
-        lemma_node(*w, at, plan_of(*p), plan_of(**input), fill_node(*p), Ok(found), r);
+        lemma_beside(
+            *w, at, plan_of(*p), plan_of(**input), fill_beside(*p), fill_node(*p), Ok(found), r);
     }
     r
 }

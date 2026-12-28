@@ -1,0 +1,13 @@
+{
+  "about": "a length is never negative",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {"node": "source", "name": "events"}
+    },
+    "alert": {"schedule": {"every": "1h", "lookback": "-1h"}, "unit": "row"}
+  },
+  "says": "'lookback': '-1h'}, 'unit': 'row'} is not valid"
+}

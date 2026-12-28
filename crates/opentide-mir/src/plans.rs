@@ -12,7 +12,9 @@ use opentide_semantics::part::{
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::env::{Fate, Scope as Sees, Table, Tuple, each, each_row, taken};
+use opentide_semantics::env::{
+    Fate, Scope as Sees, Stop, Table, Tuple, both as formal_both, each, each_row, taken,
+};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::equation::*;
 #[cfg(verus_keep_ghost)]
@@ -42,9 +44,11 @@ use crate::behind::Behind;
 use crate::boxed::boxed;
 use crate::budget::{Budget, deeper};
 use crate::constant::set;
+use crate::family;
 #[cfg(verus_keep_ghost)]
 use crate::family::{
-    Family, agrees, all_give, gives, is_here, lemma_next, lemma_none, lemma_stops,
+    Family, agrees, all_give, gives, is_here, joined, lemma_joined, lemma_next, lemma_none,
+    lemma_stops,
 };
 use crate::fill::fill;
 use crate::given::{Ended, Lacks, Row, place_of};
@@ -53,9 +57,9 @@ use crate::given::{given_by, lemma_open_both, lemma_place};
 use crate::group::group;
 use crate::join::join;
 use crate::keep::keep;
-use crate::keyed::one;
+use crate::keyed::{map_again, one};
 use crate::module::{Module, Naming, Plan, Predicate, Reach, Term};
-use crate::option::{span, word};
+use crate::option::{span_above, word};
 use crate::path::path;
 use crate::rows;
 #[cfg(verus_keep_ghost)]
@@ -273,6 +277,85 @@ pub(crate) proof fn lemma_node(
         assert(agrees(w, to_table(found), formal::table(f, input, s.part(0))));
         if let Ok(rows) = found {
             assert(agrees(w, to_table(r), node(lines_of(rows@))(f, s)));
+        }
+    }
+}
+
+/// A table that drops the row, beside a part of its node: that part may still
+/// fail the run.
+pub open(crate) spec fn after_dropped<X>(beside: Fate<X>) -> Fate<Table> {
+    match beside {
+        Err(stop) => Err(stop),
+        Ok(_) => Err(Stop::Row),
+    }
+}
+
+/// The same as [`is_node`], for a node with a part that stands beside its
+/// input.
+pub open(crate) spec fn is_beside<X>(
+    w: Here,
+    at: Scope,
+    p: means::Plan,
+    input: means::Plan,
+    beside: spec_fn(World, Sees) -> Fate<X>,
+    node: Node,
+) -> bool {
+    forall|f: World, s: Sees|
+        is_here(w, at, f, s) ==> #[trigger] formal::table(f, p, s) == match formal::table(
+            f,
+            input,
+            s.part(0),
+        ) {
+            Err(Stop::Row) => after_dropped(beside(f, s)),
+            Err(stop) => Err(stop),
+            Ok(rows) => node(rows)(f, s),
+        }
+}
+
+/// The table of such a node. Where the input drops the row, `r` is what is left
+/// once the part beside it is computed.
+#[verifier::spinoff_prover]
+pub(crate) proof fn lemma_beside<X>(
+    w: Here,
+    at: Scope,
+    p: means::Plan,
+    input: means::Plan,
+    beside: spec_fn(World, Sees) -> Fate<X>,
+    node: Node,
+    found: Result<Vec<Line>, Ended>,
+    r: Result<Vec<Line>, Ended>,
+)
+    requires
+        is_beside(w, at, p, input, beside, node),
+        is_table(w, at, input, found),
+        match found {
+            Ok(rows) => makes(w, at, node, lines_of(rows@), r),
+            Err(Ended::Row) => forall|f: World, s: Sees|
+                is_here(w, at, f, s) ==> agrees(
+                    w,
+                    to_table(r),
+                    #[trigger] after_dropped(beside(f, s)),
+                ),
+            Err(why) => r == Err::<Vec<Line>, Ended>(why),
+        },
+    ensures
+        is_table(w, at, p, r),
+{
+    assert forall|f: World, s: Sees| is_here(w, at, f, s) implies agrees(
+        w,
+        to_table(r),
+        #[trigger] formal::table(f, p, s),
+    ) by {
+        assert(is_here(w, at, f, s.part(0)));
+        assert(agrees(w, to_table(found), formal::table(f, input, s.part(0))));
+        match found {
+            Ok(rows) => {
+                assert(agrees(w, to_table(r), node(lines_of(rows@))(f, s)));
+            },
+            Err(Ended::Row) => {
+                assert(agrees(w, to_table(r), after_dropped(beside(f, s))));
+            },
+            _ => {},
         }
     }
 }
@@ -525,13 +608,12 @@ pub open(crate) spec fn bounds(f: World, reach: means::Reach, own: Sees) -> Fate
             (time_or_missing(f.run.start), time_or_missing(f.run.end), f.run.edges),
         ),
         means::Reach::All => Ok((Means::Missing, Means::Missing, Edges::RightOpen)),
-        means::Reach::Between(from, to) => match (
+        means::Reach::Between(from, to) => match formal_both(
             formal::term(f, from, own.part(0)),
             formal::term(f, to, own.part(1)),
         ) {
-            (Err(stop), _) => Err(stop),
-            (_, Err(stop)) => Err(stop),
-            (Ok(from), Ok(to)) => Ok((from, to, Edges::RightOpen)),
+            Err(stop) => Err(stop),
+            Ok((from, to)) => Ok((from, to, Edges::RightOpen)),
         },
     }
 }
@@ -588,8 +670,60 @@ fn window_of(w: &Here<'_>, window: &Reach, at: Scope<'_>) -> Result<(Value, Valu
             proof! {
                 lemma_both(module_of(*w.module), one_term(term_of(*from)), one_term(term_of(*to)));
             }
-            let from = term(w, from, at)?;
-            let to = term(w, to, at)?;
+            let found = term(w, from, at);
+            proof_decl! { let ghost a = to_value(found); }
+            proof! {
+                assert forall|f: World, s: Sees| is_here(*w, at, f, s) implies agrees(
+                    *w,
+                    a,
+                    #[trigger] formal::term(f, term_of(*from), s.part(0)),
+                ) by {
+                    assert(is_here(*w, at, f, s.part(0)));
+                }
+            }
+            // After a dropped row the other bound may still fail the run.
+            let first = match found {
+                Ok(v) => Ok(v),
+                Err(Ended::Row) => Err(Ended::Row),
+                Err(why) => {
+                    proof! {
+                        assert forall|f: World, s: Sees| is_here(*w, at, f, s) implies agrees(
+                            *w,
+                            Err(why),
+                            #[trigger] formal_both(
+                                formal::term(f, term_of(*from), s.part(0)),
+                                formal::term(f, term_of(*to), s.part(1)),
+                            ),
+                        ) by {
+                            assert(agrees(*w, a, formal::term(f, term_of(*from), s.part(0))));
+                        }
+                    }
+                    return Err(why);
+                }
+            };
+            let second = term(w, to, at);
+            proof_decl! { let ghost b = to_value(second); }
+            proof! {
+                assert forall|f: World, s: Sees| is_here(*w, at, f, s) implies agrees(
+                    *w,
+                    joined(to_value(first), b),
+                    #[trigger] formal_both(
+                        formal::term(f, term_of(*from), s.part(0)),
+                        formal::term(f, term_of(*to), s.part(1)),
+                    ),
+                ) by {
+                    assert(is_here(*w, at, f, s.part(0)));
+                    assert(is_here(*w, at, f, s.part(1)));
+                    lemma_joined(
+                        *w,
+                        to_value(first),
+                        b,
+                        formal::term(f, term_of(*from), s.part(0)),
+                        formal::term(f, term_of(*to), s.part(1)),
+                    );
+                }
+            }
+            let (from, to) = family::both(first, second)?;
             Ok((from, to, Edges::RightOpen))
         }
     }
@@ -718,10 +852,7 @@ fn read_reference(rows: &Vec<Row>) -> Vec<Line> {
     while i < rows.len() {
         let behind = Behind::none();
         proof! { assert(behind.ids() == Set::<Text>::empty()); }
-        out.push(Line {
-            row: kept_fields(&rows[i]),
-            behind,
-        });
+        out.push(Line::new(kept_fields(&rows[i]), behind));
         i += 1;
     }
     proof! {
@@ -981,6 +1112,11 @@ pub open(crate) spec fn of_hopped(of: Hops, origin: int, rows: Table) -> Family<
         )
 }
 
+/// What stands beside the input of a `hop`.
+pub open(crate) spec fn hop_beside(of: Hops) -> spec_fn(World, Sees) -> Fate<Means> {
+    |f: World, s: Sees| origin_of(f, of.origin, s.part(9))
+}
+
 /// `hop`.
 pub open(crate) spec fn hop_node(of: Hops) -> Node {
     |rows: Table|
@@ -999,11 +1135,12 @@ pub open(crate) spec fn hop_node(of: Hops) -> Node {
 proof fn lemma_hop_node(w: Here, at: Scope, p: means::Plan)
     ensures
         p matches means::Plan::Hop { input, time, size, step, origin, partial, start, end }
-            ==> is_node(
+            ==> is_beside(
             w,
             at,
             p,
             *input,
+            hop_beside(Hops { time, size, step, origin, partial, names: (start, end) }),
             hop_node(Hops { time, size, step, origin, partial, names: (start, end) }),
         ),
 {
@@ -1014,6 +1151,7 @@ proof fn lemma_hop_node(w: Here, at: Scope, p: means::Plan)
             p,
             s,
         ) == match formal::table(f, *input, s.part(0)) {
+            Err(Stop::Row) => after_dropped(hop_beside(of)(f, s)),
             Err(stop) => Err(stop),
             Ok(rows) => hop_node(of)(rows)(f, s),
         } by {
@@ -1151,6 +1289,42 @@ fn expand_rows(
     Ok(out)
 }
 
+/// Why a `hop` whose input drops the row ends: the point its grid is held at
+/// stands beside the input.
+#[verus_spec(r =>
+    with
+        Ghost(of): Ghost<Hops>,
+    requires
+        of.origin == term_if(*origin),
+        *origin matches Some(origin) ==> all_held(*w, one_term(term_of(origin))),
+    ensures
+        forall|f: World, s: Sees| is_here(*w, at, f, s) ==> agrees(
+            *w,
+            Err::<Table, Ended>(r),
+            #[trigger] after_dropped(hop_beside(of)(f, s)),
+        ),
+    decreases w.left, *origin,
+)]
+fn hop_dropped(w: &Here<'_>, origin: &Option<Term>, at: Scope<'_>) -> Ended {
+    let Some(origin) = origin else {
+        return Ended::Row;
+    };
+    let held = term(w, origin, at);
+    proof! {
+        assert forall|f: World, s: Sees| is_here(*w, at, f, s) implies agrees(
+            *w,
+            to_value(held),
+            #[trigger] formal::term(f, term_of(*origin), s.part(9).part(0)),
+        ) by {
+            assert(is_here(*w, at, f, s.part(9).part(0)));
+        }
+    }
+    match held {
+        Ok(_) => Ended::Row,
+        Err(why) => why,
+    }
+}
+
 /// "One row per window […] that holds the row's time."
 #[verus_verify(spinoff_prover)]
 #[verus_spec(r =>
@@ -1192,15 +1366,24 @@ fn hop(w: &Here<'_>, p: &Plan, at: Scope<'_>) -> Result<Vec<Line>, Ended> {
         };
     }
     let (size, step, partial) = (
-        span(w.env, size)?,
-        span(w.env, step)?,
+        span_above(w.env, size)?,
+        span_above(w.env, step)?,
         word(w.env, partial)?,
     );
     let rows = match table(w, input, at) {
         Ok(rows) => rows,
-        Err(why) => {
+        Err(dropped) => {
+            proof_decl! { let ghost found = Err::<Vec<Line>, Ended>(dropped); }
+            let why = if matches!(dropped, Ended::Row) {
+                proof_with! { Ghost(of) }
+                hop_dropped(w, origin, at)
+            } else {
+                dropped
+            };
             proof! {
-                lemma_node(*w, at, plan_of(*p), plan_of(**input), hop_node(of), Err(why), Err(why));
+                lemma_beside(
+                    *w, at, plan_of(*p), plan_of(**input), hop_beside(of), hop_node(of),
+                    found, Err(why));
             }
             return Err(why);
         }
@@ -1238,7 +1421,8 @@ fn hop(w: &Here<'_>, p: &Plan, at: Scope<'_>) -> Result<Vec<Line>, Ended> {
             assert(is_here(*w, at, f, s.part(9).part(0)));
             assert(agrees(*w, to_value(held), origin_of(f, of.origin, s.part(9))));
         }
-        lemma_node(*w, at, plan_of(*p), plan_of(**input), hop_node(of), Ok(rows), r);
+        lemma_beside(
+            *w, at, plan_of(*p), plan_of(**input), hop_beside(of), hop_node(of), Ok(rows), r);
     }
     r
 }
@@ -1310,7 +1494,7 @@ fn hop_rows(
                 to_table(made),
                 #[trigger] each_one(f, s)(i as int),
             ) by {
-                let own = s.part(9).part(1).on(i as nat, record_of(rows@[i as int].row));
+                let own = s.part(9).part(1).on(i as nat, record_of(*rows@[i as int].row));
                 assert(is_here(*w, on, f, own));
                 assert(agrees(*w, given, formal::term(f, term_of(*time), own)));
             }
@@ -1375,7 +1559,7 @@ fn filter(
                 to_table(made),
                 #[trigger] each_one(f, s)(i as int),
             ) by {
-                let own = s.part(9).on(i as nat, record_of(rows@[i as int].row));
+                let own = s.part(9).on(i as nat, record_of(*rows@[i as int].row));
                 assert(is_here(*w, on, f, own));
                 assert(agrees(*w, said, formal::pred(f, predicate_of(*p), own)));
             }
@@ -1402,6 +1586,7 @@ pub(crate) fn set_values(
     at: Scope<'_>,
 ) -> Result<Vec<Value>, Ended> {
     let mut out: Vec<Value> = Vec::with_capacity(set.len());
+    let mut gone = false;
     let mut i: usize = 0;
     proof_decl! { let ghost each_one = of_sets(columns_of(*set)); }
     proof! {
@@ -1412,9 +1597,9 @@ pub(crate) fn set_values(
         invariant
             all_held(*w, set_terms(columns_of(*set))),
             i <= set@.len(),
-            out@.len() == i,
+            !gone ==> out@.len() == i,
             each_one == of_sets(columns_of(*set)),
-            all_give(*w, at, each_one, i as nat, Ok(values_of(out))),
+            all_give(*w, at, each_one, i as nat, if gone { Err(Ended::Row) } else { Ok(values_of(out)) }),
         decreases set@.len() - i,
     ))]
     while i < set.len() {
@@ -1433,17 +1618,26 @@ pub(crate) fn set_values(
         }
         match made {
             Ok(v) => {
-                proof! { lemma_next(*w, at, each_one, i as nat, values_of(out), value_of(v)); }
+                proof! { lemma_next(*w, at, each_one, i as nat, if gone { Err(Ended::Row) } else { Ok(values_of(out)) }, Ok(value_of(v))); }
                 proof_decl! { let ghost before = values_of(out); }
                 out.push(v);
                 proof! { assert(values_of(out) =~= before.push(value_of(v))); }
             }
+            Err(Ended::Row) => {
+                proof! {
+                    lemma_next(*w, at, each_one, i as nat, if gone { Err(Ended::Row) } else { Ok(values_of(out)) }, Err(Ended::Row));
+                }
+                gone = true;
+            }
             Err(why) => {
-                proof! { lemma_stops(*w, at, each_one, i as nat, set@.len(), values_of(out), why); }
+                proof! { lemma_stops(*w, at, each_one, i as nat, set@.len(), if gone { Err(Ended::Row) } else { Ok(values_of(out)) }, why); }
                 return Err(why);
             }
         }
         i += 1;
+    }
+    if gone {
+        return Err(Ended::Row);
     }
     Ok(out)
 }
@@ -1530,7 +1724,7 @@ fn map(
                 lay(&mut row, &names, &values);
                 let mut some: Vec<Line> = Vec::new();
                 let behind = rows[i].behind.again();
-                some.push(Line { row, behind });
+                some.push(Line::new(row, behind));
                 proof! { assert(lines_of(some@) =~= seq![line_of(some@[0])]); }
                 Ok(some)
             }
@@ -1543,7 +1737,7 @@ fn map(
                 to_table(made),
                 #[trigger] each_one(f, s)(i as int),
             ) by {
-                let own = s.part(9).on(i as nat, record_of(rows@[i as int].row));
+                let own = s.part(9).on(i as nat, record_of(*rows@[i as int].row));
                 assert(is_here(*w, on, f, own));
                 assert(of_sets(of)(f, own) == nth_set(f, of, own));
                 assert(agrees(*w, given, each(set@.len(), of_sets(of)(f, own))));
@@ -1621,7 +1815,7 @@ fn values(w: &Here<'_>, p: &Plan, at: Scope<'_>) -> Result<Vec<Line>, Ended> {
                 let mut some: Vec<Line> = Vec::new();
                 let behind = Behind::none();
                 proof! { assert(behind.ids() == Set::<Text>::empty()); }
-                some.push(Line { row, behind });
+                some.push(Line::new(row, behind));
                 proof! { assert(lines_of(some@) =~= seq![line_of(some@[0])]); }
                 Ok(some)
             }
@@ -1660,6 +1854,7 @@ fn values(w: &Here<'_>, p: &Plan, at: Scope<'_>) -> Result<Vec<Line>, Ended> {
 )]
 pub(crate) fn tables(w: &Here<'_>, xs: &Vec<Plan>, at: Scope<'_>) -> Result<Vec<Vec<Line>>, Ended> {
     let mut out: Vec<Vec<Line>> = Vec::with_capacity(xs.len());
+    let mut gone = false;
     let mut i: usize = 0;
     proof_decl! { let ghost each_one = of_plans(plans_of(*xs)); }
     proof! {
@@ -1671,7 +1866,7 @@ pub(crate) fn tables(w: &Here<'_>, xs: &Vec<Plan>, at: Scope<'_>) -> Result<Vec<
             all_held(*w, plans_under(plans_of(*xs), Seq::empty())),
             i <= xs@.len(),
             each_one == of_plans(plans_of(*xs)),
-            all_give(*w, at, each_one, i as nat, Ok(tables_of(out@))),
+            all_give(*w, at, each_one, i as nat, if gone { Err(Ended::Row) } else { Ok(tables_of(out@)) }),
         decreases xs@.len() - i,
     ))]
     while i < xs.len() {
@@ -1690,17 +1885,26 @@ pub(crate) fn tables(w: &Here<'_>, xs: &Vec<Plan>, at: Scope<'_>) -> Result<Vec<
         }
         match made {
             Ok(v) => {
-                proof! { lemma_next(*w, at, each_one, i as nat, tables_of(out@), lines_of(v@)); }
+                proof! { lemma_next(*w, at, each_one, i as nat, if gone { Err(Ended::Row) } else { Ok(tables_of(out@)) }, Ok(lines_of(v@))); }
                 proof_decl! { let ghost before = out@; }
                 out.push(v);
                 proof! { assert(tables_of(out@) =~= tables_of(before).push(lines_of(v@))); }
             }
+            Err(Ended::Row) => {
+                proof! {
+                    lemma_next(*w, at, each_one, i as nat, if gone { Err(Ended::Row) } else { Ok(tables_of(out@)) }, Err(Ended::Row));
+                }
+                gone = true;
+            }
             Err(why) => {
-                proof! { lemma_stops(*w, at, each_one, i as nat, xs@.len(), tables_of(out@), why); }
+                proof! { lemma_stops(*w, at, each_one, i as nat, xs@.len(), if gone { Err(Ended::Row) } else { Ok(tables_of(out@)) }, why); }
                 return Err(why);
             }
         }
         i += 1;
+    }
+    if gone {
+        return Err(Ended::Row);
     }
     Ok(out)
 }
@@ -1827,11 +2031,15 @@ fn tag_rows(rows: &Vec<Line>, nth: i64, tag: &Option<String>) -> Vec<Line> {
         decreases rows@.len() - i,
     ))]
     while i < rows.len() {
-        let mut one = same_line(&rows[i]);
-        if let Some(name) = tag {
-            set(&mut one.row, name.clone(), Value::Int(nth));
-        }
-        out.push(one);
+        let one = &rows[i];
+        out.push(match tag {
+            Some(name) => {
+                let mut row = map_again(&one.row);
+                set(&mut row, name.clone(), Value::Int(nth));
+                Line::new(row, one.behind.again())
+            }
+            None => same_line(one),
+        });
         i += 1;
     }
     proof! { assert(lines_of(out@) =~= tagged(lines_of(rows@), nth as int, tag_of(*tag))); }

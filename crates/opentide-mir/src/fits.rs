@@ -227,7 +227,7 @@ spec fn is_beside(
     s: Sees,
 ) -> bool {
     &&& suits(w, f)
-    &&& s.row == record_of(row.of.line.row)
+    &&& s.row == record_of(*row.of.line.row)
     &&& s.of == besides(h, p, sides_of(*at.of), found, found.len())
     &&& s.params == bound_of(*at.params)
     &&& s.elements == bound_of(*at.elements)
@@ -505,7 +505,8 @@ proof fn lemma_blocking(h: Hunt, p: Plan, found: Found, slot: int, f: World, s: 
         slot < h.slots@.len(),
         0 < found@.len() <= h.wanted@.len(),
         all_met(*h, found@),
-        formal::wanted_before(plain(*h), slot as int, h.wanted@.len()) < found@.len(),
+        formal::wanted_before(plain(*h), slot as int, h.wanted@.len()) + 1 < found@.len()
+            || found@.len() == h.wanted@.len(),
     ensures
         ({
             let step = h.slots@[slot as int].step as int;
@@ -553,7 +554,8 @@ fn none_blocking(
             0 < found@.len() <= h.wanted@.len(),
             all_met(*h, found@),
             all_met(*h, rows@),
-            formal::wanted_before(plain(*h), slot as int, h.wanted@.len()) < found@.len(),
+            formal::wanted_before(plain(*h), slot as int, h.wanted@.len()) + 1 < found@.len()
+                || found@.len() == h.wanted@.len(),
             all == found_of(found@),
             each_one == of_blocking(*h, *p, all, slot as int),
             rows_give(*w, at, each_one, i as nat, Ok(there)),

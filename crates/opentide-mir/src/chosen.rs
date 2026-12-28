@@ -150,7 +150,7 @@ pub(crate) fn passing(
                 made,
                 #[trigger] each_one(f, s)(i as int),
             ) by {
-                let own = s.on(n as nat, record_of(table@[n as int].row));
+                let own = s.on(n as nat, record_of(*table@[n as int].row));
                 assert(is_here(*w, on, f, own));
                 assert(agrees(*w, given, formal_pred(f, predicate_of(*p), own)));
             }

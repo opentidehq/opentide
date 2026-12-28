@@ -9,7 +9,7 @@ use opentide_semantics::value::Text;
 use opentide_sigma::rule::{Correlation, Document, File, Filter, What, Word};
 use vstd::prelude::*;
 
-use super::correlated::{Rules, has_meaning};
+use super::correlated::{Rules, has_meaning, one_rule};
 use super::correlation::says::correlates;
 use super::detection::{is_rule, joins};
 use super::meaning::uuid_of;
@@ -35,7 +35,7 @@ pub(super) open spec fn filters_among(all: Seq<Document>) -> Seq<Filter> {
 }
 
 /// What a name is looked up by: a UUID however it is written, any other text as it is.
-pub(super) open spec fn key_of(name: Text) -> Text {
+pub open spec fn key_of(name: Text) -> Text {
     match uuid_of(name) {
         Some(digits) => digits,
         None => name,
@@ -351,7 +351,8 @@ pub(super) open spec fn is_part(
     }
 }
 
-/// Whether a module is what a file finds, with the files beside it.
+/// Whether a module is what a file finds, with the files beside it, where each correlation names a
+/// rule once.
 pub(super) open spec fn is_book(
     m: means::Module,
     dialect: Dialect,
@@ -371,6 +372,93 @@ pub(super) open spec fn is_book(
                 mains.len() + raised.len() + without_a_rule(all, mains, all.len()),
                 |i: int, one: means::Plan| is_part(all, dialect, named, mains, raised, i, one),
             )
+        }
+}
+
+// ---- a rule that a correlation names twice ----
+//
+// "It specified the count of different event types (Sigma rules matching)", and the schema of the
+// specification has the items of `rules` unique. An id and a name can be of one rule, though.
+/// Whether one of some words names the rule that a text names.
+pub(super) open spec fn is_among(rules: Rules, words: Seq<Word>, name: Text) -> bool {
+    exists|i: int| 0 <= i < words.len() && one_rule(rules, (#[trigger] words[i]).text@, name)
+}
+
+/// Some words but for each that names a rule which one before it names.
+pub(super) open spec fn first_of_each(rules: Rules, words: Seq<Word>) -> Seq<Word>
+    decreases words.len(),
+{
+    if words.len() == 0 {
+        Seq::empty()
+    } else {
+        let before = first_of_each(rules, words.drop_last());
+        if is_among(rules, before, words.last().text@) {
+            before
+        } else {
+            before.push(words.last())
+        }
+    }
+}
+
+/// Whether the order of `rules` says something: "the events appear in the order provided in the
+/// rule attribute". There a rule that comes again asks for an event of it again.
+pub(super) open spec fn is_ordered(of: Correlation) -> bool {
+    of.kind matches Some(kind) && kind.text@ == "temporal_ordered"@
+}
+
+/// Whether a correlation is another one that names each rule once.
+pub(super) open spec fn is_once(rules: Rules, of: Correlation, once: Correlation) -> bool {
+    &&& once == Correlation { rules: once.rules, ..of }
+    &&& once.rules@ == if is_ordered(of) {
+        of.rules@
+    } else {
+        first_of_each(rules, of.rules@)
+    }
+}
+
+/// Whether a document is another one, but that a correlation names each rule once.
+pub(super) open spec fn is_document_once(rules: Rules, of: Document, once: Document) -> bool {
+    match of.what {
+        What::Correlation(correlation) => {
+            &&& once == Document { what: once.what, ..of }
+            &&& once.what matches What::Correlation(names) && is_once(rules, correlation, names)
+        },
+        _ => once == of,
+    }
+}
+
+/// Whether a file has the documents of another one, so changed.
+pub(super) open spec fn is_file_once(rules: Rules, of: File, once: File) -> bool {
+    &&& once.replaced == of.replaced
+    &&& once.documents@.len() == of.documents@.len()
+    &&& forall|n: int|
+        0 <= n < of.documents@.len() ==> is_document_once(
+            rules,
+            of.documents@[n],
+            #[trigger] once.documents@[n],
+        )
+}
+
+/// Whether some files are others, each so changed.
+pub(super) open spec fn are_files_once(rules: Rules, of: Seq<File>, once: Seq<File>) -> bool {
+    &&& once.len() == of.len()
+    &&& forall|n: int| 0 <= n < of.len() ==> is_file_once(rules, of[n], #[trigger] once[n])
+}
+
+/// Whether a module is what a file finds, with the files beside it, whichever rules its
+/// correlations name twice.
+pub(super) open spec fn finds_what_it_says(
+    m: means::Module,
+    dialect: Dialect,
+    own: File,
+    others: Seq<File>,
+) -> bool {
+    let rules = rules_of(all_documents(own, others));
+    exists|once: File, beside: Seq<File>|
+        {
+            &&& #[trigger] is_file_once(rules, own, once)
+            &&& #[trigger] are_files_once(rules, others, beside)
+            &&& is_book(m, dialect, once, beside)
         }
 }
 

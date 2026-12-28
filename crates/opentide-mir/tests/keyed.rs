@@ -2,8 +2,7 @@
 //!
 //! Verus: out of scope (rule 1): tests
 
-use opentide_mir::{Value, keys_of, same_key};
-use opentide_semantics::words::{ListKey, MissingKey};
+use opentide_mir::{ListKey, MissingKey, Value, keys_of, same_key};
 
 /// Keys written short: numbers, `-` for a missing one, `*` for a row alone.
 fn keys(values: &[&[i64]], missing: MissingKey, list: ListKey) -> Vec<String> {

@@ -276,13 +276,14 @@ pub proof fn lemma_group_count(w: World, p: means::Plan, at: Scope, n: nat)
         assert(group.rows.len() == n);
         let value = Value::Int(n as int);
         let column = seq![("n"@, value)];
-        let here = sc.part(3);
+        let turn = sc.part(3).site;
+        let here = sc.part(3).part(0);
         let f = |i: int|
-            opentide_semantics::aggregate::aggregate(w.env, made[i], rows, group.rows, here);
+            opentide_semantics::aggregate::aggregate(w.env, made[i], rows, group.rows, turn, here);
         assert(f(0) == Ok::<Value, Stop>(value));
         reveal_with_fuel(each, 2);
         assert(each(1, f) matches Ok(of) && of =~= seq![value]);
-        assert(nodes::aggregates(w.env, made, rows, group.rows, here) matches Ok(of) && of
+        assert(nodes::aggregates(w.env, made, rows, group.rows, turn, here) matches Ok(of) && of
             =~= column);
         reveal_with_fuel(over, 2);
         let none = over(Seq::empty(), Seq::new(0, |c: int| (names[c], Value::Missing)));

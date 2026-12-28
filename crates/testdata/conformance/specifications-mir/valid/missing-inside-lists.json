@@ -1,0 +1,25 @@
+{
+  "about": "list_concat keeps missing out, and a function of one value on each element gives nothing for a null and one flat list",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "map",
+        "input": {"node": "source", "name": "events"},
+        "keep": [],
+        "set": [
+          ["joined", {"call": "list_concat", "args": [{"const": [null, 1]}, {"const": null}, {"const": [2, null]}]}],
+          ["lengths", {"call": "length", "args": [{"const": [null, "a"]}], "unit": "char", "lists": "each"}],
+          ["one_null", {"call": "length", "args": [{"const": [null]}], "unit": "char"}],
+          ["rounded", {"call": "round", "args": [{"const": [[1.5], [2, 3], null, 4.5]}], "half": "up", "lists": "each"}],
+          ["parts", {"call": "split", "args": [{"const": ["a b", "c"]}, {"const": " "}], "lists": "each"}]
+        ]
+      }
+    },
+    "alert": null
+  },
+  "trace": {"now": "2026-01-01T12:00:00Z", "events": [{"id": "a", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {}}]},
+  "expect": [{"rows": [{"events": ["a"], "columns": {"joined": [1, 2], "lengths": 1, "rounded": [2, 5], "parts": ["a", "b", "c"]}}]}]
+}

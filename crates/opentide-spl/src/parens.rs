@@ -11,17 +11,22 @@ use opentide_core::{ByteSpan, Diagnostic, LineIndex, Range, codes};
 use crate::scan::{NoClose, quote_scan};
 
 /// Rewrite the syntax error that a stray `)` or an unclosed `(` caused.
+// unproved(pending #5394)
 pub(crate) fn refine(source: &str, lines: &LineIndex<'_>, diagnostics: &mut [Diagnostic]) {
-    let Some((span, message)) = unbalanced(source) else {
-        return;
-    };
-    let range = lines.range(span);
     let parse_errors = || {
         diagnostics
             .iter()
             .enumerate()
             .filter(|(_, d)| d.code == codes::SPL_PARSE_ERROR)
     };
+    // Most queries have none, and nothing to rewrite: their text is not read.
+    if parse_errors().next().is_none() {
+        return;
+    }
+    let Some((span, message)) = unbalanced(source) else {
+        return;
+    };
+    let range = lines.range(span);
     // The error reported at the parenthesis itself, else the one around it.
     let target = parse_errors()
         .find(|(_, d)| d.range.start == range.start)

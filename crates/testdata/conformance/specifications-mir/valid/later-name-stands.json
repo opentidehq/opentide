@@ -1,0 +1,34 @@
+{
+  "about": "an aggregate replaces a key of its name, and `first` of a `session` its `as`",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "session",
+        "input": {
+          "node": "group",
+          "input": {"node": "source", "name": "events"},
+          "keys": [["a", {"field": "a"}]],
+          "aggs": [{"name": "a", "agg": "count"}],
+          "missing_key": "same"
+        },
+        "partition": [],
+        "order": [],
+        "time": {"const": 0},
+        "as": "s",
+        "first": "s"
+      }
+    },
+    "alert": null
+  },
+  "trace": {
+    "now": "2026-01-01T12:00:00Z",
+    "events": [
+      {"id": "e1", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"a": "x"}},
+      {"id": "e2", "source": "events", "time": "2026-01-01T11:01:00Z", "fields": {"a": "x"}}
+    ]
+  },
+  "expect": [{"rows": [{"events": ["e1", "e2"], "columns": {"a": 2, "s": 0}}]}]
+}

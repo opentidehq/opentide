@@ -1,15 +1,54 @@
 //! Splunk's words for times: `-1d@d`, `now`, `1h`.
-//!
-//! Verus: out of scope (rule 5): Splunk's words for times, which move with Splunk
 
 use super::Lowering;
+#[cfg(verus_keep_ghost)]
+use super::meaning::terms;
+#[cfg(verus_keep_ghost)]
+use super::meaning::{On, zone_of};
+#[cfg(verus_keep_ghost)]
+use super::times::{
+    a_unit, after_part, along, asked, asked_time, carries, counted, first_part, gives_up, is_mark,
+    lemma_along_end, lemma_along_given_up, lemma_along_start, lemma_along_step, lemma_along_unread,
+    lemma_bin_carries, lemma_cut_once, lemma_dates, lemma_day_carries, lemma_digits_word,
+    lemma_fold_small, lemma_format_worth, lemma_from_now, lemma_gives_up, lemma_leading_is,
+    lemma_move_carries, lemma_now_worth, lemma_one_digit, lemma_parse_worth, lemma_past,
+    lemma_read_value, lemma_seconds_off, lemma_step_parses, lemma_unmarked_is, no_step, parses,
+    reachable, says_step, small, start_in, step_of, takes,
+};
+#[cfg(verus_keep_ghost)]
+use crate::form::Value as _;
 use crate::form::{Constant, Duration, Term};
+#[cfg(verus_keep_ghost)]
+use crate::made::{put_in, says_term};
+#[cfg(verus_keep_ghost)]
+use crate::told::{lemma_constant_worth, worth};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::dated::format_time;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::env::Scope;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::json as formal;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::meaning::World;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::text::{digits_value, fits, fold, leading};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::value::{Text, Value as Held};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::words::Case;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::zone::within_a_day;
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+use vstd::std_specs::char::is_white_space;
 
+#[verus_verify]
 const DAY: i64 = 86_400;
 
 /// A unit, as a length where it always has one.
+#[verus_verify]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Unit {
+pub(super) enum Unit {
     Seconds(i64),
     /// A day of the calendar, or seven.
     Days(i64),
@@ -17,33 +56,140 @@ enum Unit {
     Year,
 }
 
+#[verus_spec(r =>
+    requires
+        fold(Case::Ascii, of@) == of@,
+    ensures
+        match r {
+            Some(by) => terms::unit(of@) == Some(step_of(by)) && a_unit(by),
+            None => terms::unit(of@) is None,
+        },
+)]
 fn unit(of: &str) -> Option<Unit> {
-    Some(match of {
-        "s" | "sec" | "secs" | "second" | "seconds" => Unit::Seconds(1),
-        "m" | "min" | "mins" | "minute" | "minutes" => Unit::Seconds(60),
-        "h" | "hr" | "hrs" | "hour" | "hours" => Unit::Seconds(3600),
-        "d" | "day" | "days" => Unit::Days(1),
-        "w" | "week" | "weeks" => Unit::Days(7),
-        "mon" | "month" | "months" => Unit::Month,
-        "y" | "yr" | "yrs" | "year" | "years" => Unit::Year,
-        _ => return None,
-    })
+    if of == "s" || of == "sec" || of == "secs" || of == "second" || of == "seconds" {
+        Some(Unit::Seconds(1))
+    } else if of == "m" || of == "min" || of == "mins" || of == "minute" || of == "minutes" {
+        Some(Unit::Seconds(60))
+    } else if of == "h" || of == "hr" || of == "hrs" || of == "hour" || of == "hours" {
+        Some(Unit::Seconds(3600))
+    } else if of == "d" || of == "day" || of == "days" {
+        Some(Unit::Days(1))
+    } else if of == "w" || of == "week" || of == "weeks" {
+        Some(Unit::Days(7))
+    } else if of == "mon" || of == "month" || of == "months" {
+        Some(Unit::Month)
+    } else if of == "y" || of == "yr" || of == "yrs" || of == "year" || of == "years" {
+        Some(Unit::Year)
+    } else {
+        None
+    }
+}
+
+/// The characters of a text.
+#[verus_spec(r =>
+    ensures
+        r@ == of@,
+)]
+fn characters(of: &str) -> Vec<char> {
+    let mut out = Vec::new();
+    #[cfg_attr(verus_keep_ghost, verus_spec(iter =>
+        invariant
+            iter.seq() == of@,
+            out@ == of@.take(iter.index() as int),
+    ))]
+    for c in of.chars() {
+        out.push(c);
+        proof! { assert(out@ =~= of@.take(iter.index() as int + 1)); }
+    }
+    proof! { assert(of@.take(of@.len() as int) =~= of@); }
+    out
+}
+
+/// Some characters as a text, with `A` to `Z` small. That finds the same units as Unicode's
+/// small letters: beyond ASCII only the Kelvin sign and `İ` become ASCII letters, and no unit
+/// has either.
+#[verus_spec(r =>
+    requires
+        from <= to <= of@.len(),
+    ensures
+        r@ == small(of@.subrange(from as int, to as int)),
+)]
+fn lowered(of: &[char], from: usize, to: usize) -> String {
+    let mut out = String::new();
+    let mut i = from;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            from <= i <= to <= of@.len(),
+            out@ == small(of@.subrange(from as int, i as int)),
+        decreases to - i,
+    ))]
+    while i < to {
+        out.push(of[i].to_ascii_lowercase());
+        i += 1;
+        proof! { assert(out@ =~= small(of@.subrange(from as int, i as int))); }
+    }
+    out
 }
 
 /// `15m`: how many, and of what.
+#[verus_spec(r =>
+    ensures
+        match r {
+            Some((many, by)) => {
+                &&& many == counted(of@)
+                &&& terms::unit(of@.skip(leading(of@) as int)) == Some(step_of(by))
+                &&& a_unit(by)
+            },
+            None => counted(of@) > i64::MAX || terms::unit(of@.skip(leading(of@) as int)) is None,
+        },
+)]
+#[expect(
+    clippy::question_mark,
+    reason = "a proof stands between the test and the return"
+)]
 fn amount(of: &str) -> Option<(i64, Unit)> {
-    let digits = of.len() - of.trim_start_matches(|c: char| c.is_ascii_digit()).len();
-    let (many, rest) = of.split_at(digits);
-    let many = if many.is_empty() {
-        1
-    } else {
-        many.parse().ok()?
-    };
-    Some((many, unit(&rest.to_lowercase())?))
+    let of_chars = characters(of);
+    let mut digits = 0;
+    let mut many: i64 = 0;
+    proof! { assert(of@.take(0) =~= Seq::empty()); }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            of_chars@ == of@,
+            digits <= of@.len(),
+            forall|i: int| 0 <= i < digits ==>
+                vstd::std_specs::char::is_ascii_digit(#[trigger] of@[i]),
+            many == digits_value(of@.take(digits as int)),
+        decreases of@.len() - digits,
+    ))]
+    while digits < of_chars.len() && of_chars[digits].is_ascii_digit() {
+        proof! { lemma_one_digit(of@, digits as int); }
+        let digit = i64::from(of_chars[digits] as u32 - 48);
+        let Some(shifted) = many.checked_mul(10) else {
+            proof! { lemma_past(of@, digits as int); }
+            return None;
+        };
+        let Some(next) = shifted.checked_add(digit) else {
+            proof! { lemma_past(of@, digits as int); }
+            return None;
+        };
+        many = next;
+        digits += 1;
+    }
+    proof! { lemma_leading_is(of@, digits as int); }
+    if digits == 0 {
+        many = 1;
+    }
+    let rest = lowered(&of_chars, digits, of_chars.len());
+    proof! {
+        assert(of@.subrange(digits as int, of@.len() as int) =~= of@.skip(digits as int));
+        lemma_fold_small(of@.skip(digits as int));
+    }
+    Some((many, unit(&rest)?))
 }
 
 /// A length of time: `15m`, `1d`, or a number of seconds. A day is of the
 /// calendar, which the second value says.
+// unproved(pending #5244)
 pub(super) fn span(of: &str) -> Option<(Duration, bool)> {
     if let Ok(seconds) = of.parse::<i64>() {
         return (seconds > 0).then(|| (Duration::seconds(seconds), false));
@@ -61,58 +207,420 @@ pub(super) fn span(of: &str) -> Option<(Duration, bool)> {
     }
 }
 
+/// One part of a modifier: a snap to a unit, or so many of one away.
+#[verus_verify]
+#[derive(Clone, Copy)]
+pub(super) enum Step {
+    Snap(Unit),
+    Move { minus: bool, many: i64, by: Unit },
+}
+
+/// Some characters as a text.
+#[verus_spec(r =>
+    requires
+        from <= to <= of@.len(),
+    ensures
+        r@ == of@.subrange(from as int, to as int),
+)]
+fn between(of: &[char], from: usize, to: usize) -> String {
+    let mut out = String::new();
+    let mut i = from;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            from <= i <= to <= of@.len(),
+            out@ == of@.subrange(from as int, i as int),
+        decreases to - i,
+    ))]
+    while i < to {
+        out.push(of[i]);
+        i += 1;
+        proof! { assert(out@ =~= of@.subrange(from as int, i as int)); }
+    }
+    out
+}
+
+/// The part of a modifier that starts at `at`, before `to`: what it says, and where the next
+/// one starts.
+#[verus_spec(r =>
+    requires
+        at < to <= of@.len(),
+    ensures
+        ({
+            let s = of@.subrange(at as int, to as int);
+            match r {
+                Some((step, next)) => {
+                    &&& at < next <= to
+                    &&& of@.subrange(next as int, to as int) == after_part(s)
+                    &&& says_step(step, s[0], first_part(s))
+                },
+                None => no_step(s[0], first_part(s)),
+            }
+        }),
+)]
+fn step(of: &[char], at: usize, to: usize) -> Option<(Step, usize)> {
+    let sign = of[at];
+    let mut end = at + 1;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            at < end <= to <= of@.len(),
+            forall|i: int| at < i < end ==> !is_mark(#[trigger] of@[i]),
+        decreases to - end,
+    ))]
+    while end < to && !(of[end] == '+' || of[end] == '-' || of[end] == '@') {
+        end += 1;
+    }
+    proof! {
+        let s = of@.subrange(at as int, to as int);
+        let body = s.skip(1);
+        assert forall|i: int| 0 <= i < end - at - 1 implies !is_mark(#[trigger] body[i]) by {
+            assert(body[i] == of@[at + 1 + i]);
+        }
+        lemma_unmarked_is(body, end - at - 1);
+        assert(first_part(s) =~= of@.subrange(at + 1, end as int));
+        assert(after_part(s) =~= of@.subrange(end as int, to as int));
+    }
+    let part = between(of, at + 1, end);
+    let step = if sign == '@' {
+        let name = lowered(of, at + 1, end);
+        proof! { lemma_fold_small(of@.subrange(at + 1, end as int)); }
+        let by = unit(&name)?;
+        Step::Snap(by)
+    } else if sign == '+' || sign == '-' {
+        let (many, by) = amount(&part)?;
+        Step::Move {
+            minus: sign == '-',
+            many,
+            by,
+        }
+    } else {
+        return None;
+    };
+    Some((step, end))
+}
+
+/// A text without the white space behind it: Splunk reads `"-1d "` as `-1d`, and says
+/// that white space in front is an error.
+#[verus_spec(r =>
+    ensures
+        r@ == terms::without_white_behind(of@),
+)]
+fn cut_behind(of: &str) -> String {
+    let all = characters(of);
+    let mut to = all.len();
+    proof! { assert(of@.take(to as int) =~= of@); }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            all@ == of@,
+            to <= of@.len(),
+            terms::without_white_behind(of@.take(to as int)) == terms::without_white_behind(of@),
+        decreases to,
+    ))]
+    while to > 0 && all[to - 1].is_whitespace() {
+        proof! { assert(of@.take(to as int).drop_last() =~= of@.take(to - 1)); }
+        to -= 1;
+    }
+    let r = between(&all, 0, to);
+    proof! { assert(of@.subrange(0, to as int) =~= of@.take(to as int)); }
+    r
+}
+
+#[verus_verify]
 impl Lowering<'_> {
     /// The start of the day, the month or the year a time is in, where the user
     /// is.
+    #[verus_spec(r =>
+        requires
+            format@ == "%Y-%m-%d"@ || format@ == "%Y-%m-01"@ || format@ == "%Y-01-01"@,
+        ensures
+            forall|on: On, w: World, sc: Scope, t: int|
+                #![trigger self.timely(on, w), worth(w, of, sc, Held::Time(t))]
+                self.timely(on, w) && worth(w, of, sc, Held::Time(t)) && fits(t) && within_a_day(
+                    terms::ahead_at(on, t),
+                ) && fits(start_in(zone_of(on), format@, t)) ==> worth(
+                    w,
+                    r,
+                    sc,
+                    Held::Time(start_in(zone_of(on), format@, t)),
+                ),
+    )]
     pub(super) fn day(&self, of: Term, format: &str) -> Term {
-        let text = self.zoned(Term::call("format_time", vec![of]).with("format", format));
-        self.zoned(Term::call("parse_time", vec![text]).with("format", "%Y-%m-%d"))
+        proof_decl! { let ghost given = of; }
+        let args = vec![of];
+        proof! { assert(args@ =~= seq![given]); }
+        let call = Term::call("format_time", args);
+        proof_decl! { let ghost c1 = call.formal(); }
+        let first = call.with("format", format);
+        proof_decl! { let ghost f1 = first.formal(); }
+        let text = self.zoned(first);
+        proof_decl! { let ghost t1 = text.formal(); }
+        proof_decl! { let ghost read = text; }
+        let args = vec![text];
+        proof! { assert(args@ =~= seq![read]); }
+        let call = Term::call("parse_time", args);
+        proof_decl! { let ghost c2 = call.formal(); }
+        let second = call.with("format", "%Y-%m-%d");
+        proof_decl! { let ghost f2 = second.formal(); }
+        let r = self.zoned(second);
+        proof! {
+            let zj1 = choose|j: formal::Json|
+                #[trigger] self.writes_zone(j) && put_in(f1, "zone"@, j, t1);
+            let zj2 = choose|j: formal::Json|
+                #[trigger] self.writes_zone(j) && put_in(f2, "zone"@, j, r.formal());
+            assert forall|on: On, w: World, sc: Scope, t: int|
+                #![trigger self.timely(on, w), worth(w, given, sc, Held::Time(t))]
+                self.timely(on, w) && worth(w, given, sc, Held::Time(t)) && fits(t) && within_a_day(
+                    terms::ahead_at(on, t),
+                ) && fits(start_in(zone_of(on), format@, t)) implies worth(
+                w,
+                r,
+                sc,
+                Held::Time(start_in(zone_of(on), format@, t)),
+            ) by {
+                let zone = zone_of(on);
+                let shown = format_time(format@, zone, t);
+                lemma_format_worth(*self, on, w, sc, given, c1, f1, zj1, read, format@, t);
+                lemma_dates(zone, format@, t);
+                lemma_parse_worth(
+                    *self,
+                    on,
+                    w,
+                    sc,
+                    read,
+                    c2,
+                    f2,
+                    zj2,
+                    r,
+                    shown,
+                    start_in(zone, format@, t),
+                );
+            }
+        }
+        r
     }
 
     /// A time so many away, and cut down: `-1d@d`. `None` for what this does
     /// not read.
+    #[expect(
+        clippy::question_mark,
+        reason = "a proof stands between the test and the return"
+    )]
+    #[verus_spec(r =>
+        ensures
+            final(self).stays(*old(self)),
+            r is Some ==> modifier@.len() > 0 && is_mark(modifier@[0]) && parses(modifier@),
+            forall|on: On, w: World, sc: Scope, start: int|
+                #[trigger] asked(*old(self), on, w, sc, from, modifier@, start) ==> (r matches Some(
+                    term,
+                ) && worth(
+                    w,
+                    term,
+                    sc,
+                    Held::Time(terms::relative(on, modifier@, start)->0),
+                )),
+    )]
     pub(super) fn relative(&mut self, from: Term, modifier: &str) -> Option<Term> {
+        proof_decl! {
+            let ghost me = *self;
+            let ghost origin = from;
+        }
         let mut at = from;
-        let mut rest = modifier.trim();
-        if rest.is_empty() {
+        let of = characters(modifier);
+        let mut next = 0;
+        if of.is_empty() {
             return None;
         }
-        while !rest.is_empty() {
-            let (sign, after) = rest.split_at_checked(1)?;
-            let end = after.find(['+', '-', '@']).unwrap_or(after.len());
-            let (part, next) = after.split_at(end);
-            rest = next;
-            at = match sign {
-                "@" => match unit(&part.to_lowercase())? {
-                    Unit::Seconds(each) => {
-                        Term::call("bin", vec![at]).with("width", Duration::seconds(each))
-                    }
-                    Unit::Days(1) => self.day(at, "%Y-%m-%d"),
-                    Unit::Month => self.day(at, "%Y-%m-01"),
-                    Unit::Year => self.day(at, "%Y-01-01"),
-                    Unit::Days(_) => return None,
-                },
-                "+" | "-" => {
-                    let length = match amount(part)? {
-                        (n, Unit::Seconds(each)) => n.checked_mul(each)?,
-                        (n, Unit::Days(each)) => {
-                            if self.zone.as_deref() != Some("UTC") {
-                                self.clocks();
-                            }
-                            n.checked_mul(each)?.checked_mul(DAY)?
-                        }
-                        _ => return None,
-                    };
-                    let length = Term::constant(Constant::Duration(Duration::seconds(length)));
-                    let way = if sign == "-" { "subtract" } else { "add" };
-                    Term::call(way, vec![at, length])
-                }
-                _ => return None,
+        proof! {
+            lemma_along_start(me, origin, modifier@);
+            assert(of@.skip(0) =~= modifier@);
+        }
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                me == *old(self),
+                origin == from,
+                self.stays(me),
+                next <= of@.len(),
+                of@ == modifier@,
+                of@.len() > 0,
+                next > 0 ==> is_mark(modifier@[0]),
+                parses(of@.skip(next as int)) ==> parses(modifier@),
+                along(me, origin, modifier@, at, of@.skip(next as int)),
+            decreases of@.len() - next,
+        ))]
+        while next < of.len() {
+            proof_decl! {
+                let ghost rest = of@.skip(next as int);
+                let ghost before = at;
+                let ghost now = *self;
+            }
+            proof! {
+                assert(rest[0] == of@[next as int]);
+                assert(of@.subrange(next as int, of@.len() as int) =~= rest);
+            }
+            let Some((part, after)) = step(&of, next, of.len()) else {
+                proof! { lemma_along_unread(me, origin, modifier@, before, rest); }
+                return None;
             };
+            proof! {
+                assert(of@.subrange(after as int, of@.len() as int) =~= of@.skip(after as int));
+            }
+            next = after;
+            let Some(made) = self.one_step(at, part) else {
+                proof! {
+                    lemma_along_given_up(me, *self, origin, modifier@, before, rest, part);
+                }
+                return None;
+            };
+            at = made;
+            proof! {
+                lemma_along_step(me, now, origin, modifier@, before, rest, part, at);
+                if parses(after_part(rest)) {
+                    lemma_step_parses(rest, part);
+                }
+            }
+        }
+        proof! {
+            assert(of@.skip(next as int) =~= Seq::empty());
+            lemma_along_end(me, origin, modifier@, at);
         }
         Some(at)
     }
 
+    /// The term after one part of a modifier. `None` for what this does not read.
+    #[verus_spec(r =>
+        ensures
+            final(self).stays(*old(self)),
+            match r {
+                Some(term) => takes(part) && carries(*old(self), at, part, term),
+                None => gives_up(*final(self), at, part),
+            },
+    )]
+    fn one_step(&mut self, at: Term, part: Step) -> Option<Term> {
+        proof_decl! { let ghost before = at; }
+        match part {
+            Step::Snap(Unit::Seconds(each)) => {
+                let width = Duration::seconds(each);
+                let args = vec![at];
+                proof! { assert(args@ =~= seq![before]); }
+                let call = Term::call("bin", args);
+                proof_decl! { let ghost c = call.formal(); }
+                let made = call.with("width", width);
+                proof! { lemma_bin_carries(*self, before, c, made, each, width); }
+                Some(made)
+            }
+            Step::Snap(Unit::Days(each)) => {
+                if each != 1 {
+                    proof! { lemma_gives_up(*self, before, part); }
+                    return None;
+                }
+                let made = self.day(at, "%Y-%m-%d");
+                proof! { lemma_day_carries(*self, before, made, Unit::Days(1), "%Y-%m-%d"@); }
+                Some(made)
+            }
+            Step::Snap(Unit::Month) => {
+                let made = self.day(at, "%Y-%m-01");
+                proof! { lemma_day_carries(*self, before, made, Unit::Month, "%Y-%m-01"@); }
+                Some(made)
+            }
+            Step::Snap(Unit::Year) => {
+                let made = self.day(at, "%Y-01-01");
+                proof! { lemma_day_carries(*self, before, made, Unit::Year, "%Y-01-01"@); }
+                Some(made)
+            }
+            Step::Move { minus, many, by } => self.offset(at, minus, many, by),
+        }
+    }
+
+    /// The term so many of a unit later, or earlier. `None` for months, and for a length
+    /// that 64 bits of nanoseconds do not hold.
+    #[expect(
+        clippy::question_mark,
+        reason = "a proof stands between the test and the return"
+    )]
+    #[verus_spec(r =>
+        ensures
+            final(self).stays(*old(self)),
+            match r {
+                Some(term) => takes(Step::Move { minus, many, by }) && carries(
+                    *old(self),
+                    at,
+                    Step::Move { minus, many, by },
+                    term,
+                ),
+                None => gives_up(*final(self), at, Step::Move { minus, many, by }),
+            },
+    )]
+    fn offset(&mut self, at: Term, minus: bool, many: i64, by: Unit) -> Option<Term> {
+        proof_decl! {
+            let ghost before = at;
+            let ghost part = Step::Move { minus, many, by };
+        }
+        let seconds = match by {
+            Unit::Seconds(each) => many.checked_mul(each),
+            Unit::Days(each) => {
+                let utc = match &self.zone {
+                    Some(zone) => zone.as_str() == "UTC",
+                    None => false,
+                };
+                if !utc {
+                    self.clocks();
+                }
+                match many.checked_mul(each) {
+                    Some(days) => days.checked_mul(DAY),
+                    None => None,
+                }
+            }
+            _ => None,
+        };
+        // A length is kept in nanoseconds.
+        let length = match seconds {
+            Some(seconds) if seconds.checked_mul(1_000_000_000).is_some() => Some(seconds),
+            _ => None,
+        };
+        let Some(length) = length else {
+            proof! {
+                if a_unit(by) && many >= 0 {
+                    match by {
+                        Unit::Seconds(each) => {
+                            assert(many * each >= 0) by (nonlinear_arith)
+                                requires
+                                    many >= 0,
+                                    each >= 0,
+                            ;
+                        }
+                        Unit::Days(each) => {
+                            assert(0 <= many * each <= many * each * 86400) by (nonlinear_arith)
+                                requires
+                                    many >= 0,
+                                    each >= 0,
+                            ;
+                        }
+                        _ => {}
+                    }
+                }
+                lemma_gives_up(*self, before, part);
+            }
+            return None;
+        };
+        proof_decl! { let ghost count = length; }
+        let length = Duration::seconds(length);
+        let constant = Constant::Duration(length);
+        proof_decl! { let ghost written = constant; }
+        let span = Term::constant(constant);
+        proof_decl! { let ghost given = span; }
+        let way = if minus { "subtract" } else { "add" };
+        let args = vec![at, span];
+        proof! { assert(args@ =~= seq![before, given]); }
+        let made = Term::call(way, args);
+        proof! {
+            lemma_move_carries(*old(self), before, given, made, written, minus, many, by, length);
+        }
+        Some(made)
+    }
+
+    #[verus_spec(
+        ensures
+            final(self).stays(*old(self)),
+    )]
     fn clocks(&mut self) {
         self.note(
             "clock changes",
@@ -122,18 +630,219 @@ impl Lowering<'_> {
              has 24.",
         );
     }
+}
 
-    /// The time `earliest=` or `latest=` gives.
-    pub(super) fn moment(&mut self, of: &str) -> Option<Term> {
-        if let Ok(seconds) = of.parse::<i64>() {
-            // `earliest=1` is the usual way to write "from the start".
-            return seconds
-                .checked_mul(1_000_000_000)
-                .map(|at| Term::constant(Constant::Time(at)));
+/// Whether every character from `from` on is a digit `0` to `9`.
+#[verus_spec(r =>
+    requires
+        from <= of@.len(),
+    ensures
+        r <==> forall|i: int|
+            from <= i < of@.len() ==> vstd::std_specs::char::is_ascii_digit(#[trigger] of@[i]),
+)]
+fn digits_from(of: &[char], from: usize) -> bool {
+    let mut i = from;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            from <= i <= of@.len(),
+            forall|k: int|
+                from <= k < i ==> vstd::std_specs::char::is_ascii_digit(#[trigger] of@[k]),
+        decreases of@.len() - i,
+    ))]
+    while i < of.len() {
+        if !of[i].is_ascii_digit() {
+            return false;
         }
-        match of {
-            "now" | "now()" => Some(Term::now()),
-            _ => self.relative(Term::now(), of),
+        i += 1;
+    }
+    true
+}
+
+/// The number that some digits write, where 64 bits hold it.
+#[verus_spec(r =>
+    requires
+        forall|i: int|
+            0 <= i < of@.len() ==> vstd::std_specs::char::is_ascii_digit(#[trigger] of@[i]),
+    ensures
+        match r {
+            Some(n) => n == digits_value(of@) && n >= 0,
+            None => digits_value(of@) > i64::MAX,
+        },
+)]
+#[expect(
+    clippy::question_mark,
+    reason = "a proof stands between the test and the return"
+)]
+fn number(of: &[char]) -> Option<i64> {
+    let mut i = 0;
+    let mut n: i64 = 0;
+    proof! {
+        assert(of@.take(0) =~= Seq::empty());
+        lemma_leading_is(of@, of@.len() as int);
+        assert(of@.take(of@.len() as int) =~= of@);
+    }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= of@.len(),
+            leading(of@) == of@.len(),
+            of@.take(of@.len() as int) == of@,
+            forall|k: int|
+                0 <= k < of@.len() ==> vstd::std_specs::char::is_ascii_digit(#[trigger] of@[k]),
+            n == digits_value(of@.take(i as int)),
+            n >= 0,
+        decreases of@.len() - i,
+    ))]
+    while i < of.len() {
+        proof! { lemma_one_digit(of@, i as int); }
+        let digit = i64::from(of[i] as u32 - 48);
+        let Some(shifted) = n.checked_mul(10) else {
+            proof! { lemma_past(of@, i as int); }
+            return None;
+        };
+        let Some(next) = shifted.checked_add(digit) else {
+            proof! { lemma_past(of@, i as int); }
+            return None;
+        };
+        n = next;
+        i += 1;
+    }
+    Some(n)
+}
+
+#[verus_verify]
+impl Lowering<'_> {
+    /// The time `earliest=` or `latest=` gives: `None` for every value that the meaning
+    /// does not read.
+    #[expect(
+        clippy::question_mark,
+        reason = "a proof stands between the test and the return"
+    )]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "most of it is the proof of each branch"
+    )]
+    #[verus_spec(r =>
+        ensures
+            final(self).stays(*old(self)),
+            forall|on: On| #[trigger] terms::moment(on, of@) is None ==> r is None,
+            forall|on: On, w: World, sc: Scope|
+                #[trigger] asked_time(*old(self), on, w, sc, of@) && terms::moment(on, of@) is Some
+                    ==> (r matches Some(term) && worth(
+                    w,
+                    term,
+                    sc,
+                    Held::Time(terms::moment(on, of@)->0),
+                )),
+    )]
+    pub(super) fn moment(&mut self, of: &str) -> Option<Term> {
+        proof_decl! {
+            let ghost me = *self;
+            let ghost raw = of@;
+        }
+        let cut = cut_behind(of);
+        let of = cut.as_str();
+        proof! {
+            lemma_cut_once(raw);
+            assert forall|on: On| #[trigger] terms::moment(on, raw) == terms::moment(on, of@) by {}
+            assert forall|on: On| #[trigger] reachable(on, raw) == reachable(on, of@) by {}
+        }
+        let written = characters(of);
+        let signed = !written.is_empty() && (written[0] == '+' || written[0] == '-');
+        // With a sign and no unit, it is so many seconds from now.
+        if signed && written.len() > 1 && digits_from(&written, 1) {
+            let mut seconds = String::new();
+            seconds.push_str(of);
+            seconds.push('s');
+            let now = Term::now();
+            proof_decl! { let ghost from = now; }
+            proof! { assert(seconds@ =~= of@.push('s')); }
+            let r = self.relative(now, &seconds);
+            proof! {
+                lemma_read_value(of@);
+                assert forall|on: On, w: World, sc: Scope|
+                    #[trigger] asked_time(me, on, w, sc, raw) && terms::moment(on, raw) is Some
+                        implies (r matches Some(term) && worth(
+                    w,
+                    term,
+                    sc,
+                    Held::Time(terms::moment(on, raw)->0),
+                )) by {
+                    lemma_now_worth(w, from, sc);
+                    lemma_seconds_off(me, on, w, sc, from, of@);
+                }
+            }
+            return r;
+        }
+        if !signed && !written.is_empty() && digits_from(&written, 0) {
+            proof! { lemma_leading_is(of@, of@.len() as int); }
+            // `earliest=1` is the usual way to write "from the start".
+            if let Some(seconds) = number(&written) {
+                let Some(at) = seconds.checked_mul(1_000_000_000) else {
+                    proof! {
+                        assert forall|on: On, w: World, sc: Scope|
+                            !#[trigger] asked_time(me, on, w, sc, raw) by {
+                            lemma_digits_word(of@);
+                        }
+                        lemma_read_value(of@);
+                    }
+                    return None;
+                };
+                let constant = Constant::Time(at);
+                proof_decl! { let ghost said = constant; }
+                let term = Term::constant(constant);
+                proof! {
+                    lemma_read_value(of@);
+                    assert forall|on: On, w: World, sc: Scope|
+                        #[trigger] asked_time(me, on, w, sc, raw) implies worth(
+                        w,
+                        term,
+                        sc,
+                        Held::Time(terms::moment(on, raw)->0),
+                    ) by {
+                        lemma_digits_word(of@);
+                        lemma_constant_worth(w, said, term, sc);
+                    }
+                }
+                return Some(term);
+            }
+        }
+        if of == "now" || of == "now()" {
+            let now = Term::now();
+            proof! {
+                lemma_read_value(of@);
+                assert forall|on: On, w: World, sc: Scope|
+                    #[trigger] asked_time(me, on, w, sc, raw) implies worth(
+                    w,
+                    now,
+                    sc,
+                    Held::Time(terms::moment(on, raw)->0),
+                ) by {
+                    lemma_now_worth(w, now, sc);
+                    terms::lemma_whole_run(on);
+                }
+            }
+            Some(now)
+        } else {
+            let now = Term::now();
+            proof_decl! { let ghost from = now; }
+            let r = self.relative(now, of);
+            proof! {
+                if r is Some {
+                    lemma_read_value(of@);
+                }
+                assert forall|on: On, w: World, sc: Scope|
+                    #[trigger] asked_time(me, on, w, sc, raw) && terms::moment(on, raw) is Some
+                        implies (r matches Some(term) && worth(
+                    w,
+                    term,
+                    sc,
+                    Held::Time(terms::moment(on, raw)->0),
+                )) by {
+                    lemma_now_worth(w, from, sc);
+                    lemma_from_now(me, on, w, sc, from, of@);
+                }
+            }
+            r
         }
     }
 }
@@ -152,6 +861,7 @@ pub(super) fn lasting(of: Term) -> Term {
 
 /// `strftime`'s format in the module's letters: `None` where it has a letter
 /// the module does not, or one Splunk was not asked about.
+// unproved(pending #5244)
 pub(super) fn format(of: &str) -> Option<String> {
     let mut out = String::new();
     let mut rest = of;

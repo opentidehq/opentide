@@ -1,0 +1,29 @@
+{
+  "about": "with `ties: apart` tied rows fill no two of the steps alike, also when `in_order` is false",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "sequence",
+        "steps": [{"name": "x", "input": {"node": "source", "name": "events"}, "by": [], "times": 2}],
+        "order": [{"by": {"field": "$time"}, "dir": "asc", "missing": "first"}],
+        "ties": "apart",
+        "within": "1h",
+        "edge": "stays",
+        "pick": "every",
+        "in_order": false
+      }
+    },
+    "alert": null
+  },
+  "trace": {
+    "now": "2026-01-01T12:00:00Z",
+    "events": [
+      {"id": "e1", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {}},
+      {"id": "e2", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {}}
+    ]
+  },
+  "expect": [{"rows": []}]
+}

@@ -1,0 +1,93 @@
+{
+  "about": "named groups give a map for each match, and with no_match: empty an empty text for a group that holds nothing or finds no match",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "map",
+        "input": {"node": "source", "name": "events"},
+        "keep": [],
+        "set": [
+          [
+            "first",
+            {"call": "capture", "args": [{"const": "a=1 b="}], "pattern": "(?<k>[a-z])=(?<v>[0-9])?", "dialect": "re2", "case": "exact", "group": "named"}
+          ],
+          [
+            "all",
+            {
+              "call": "capture",
+              "args": [{"const": "a=1 b="}],
+              "pattern": "(?<k>[a-z])=(?<v>[0-9])?",
+              "dialect": "re2",
+              "case": "exact",
+              "group": "named",
+              "all": true
+            }
+          ],
+          [
+            "all_empty",
+            {
+              "call": "capture",
+              "args": [{"const": "a=1 b="}],
+              "pattern": "(?<k>[a-z])=(?<v>[0-9])?",
+              "dialect": "re2",
+              "case": "exact",
+              "group": "named",
+              "all": true,
+              "no_match": "empty"
+            }
+          ],
+          [
+            "no_match",
+            {"call": "capture", "args": [{"const": "?"}], "pattern": "(?<k>[a-z])=(?<v>[0-9])?", "dialect": "re2", "case": "exact", "group": "named"}
+          ],
+          [
+            "no_match_empty",
+            {
+              "call": "capture",
+              "args": [{"const": "?"}],
+              "pattern": "(?<k>[a-z])=(?<v>[0-9])?",
+              "dialect": "re2",
+              "case": "exact",
+              "group": "named",
+              "no_match": "empty"
+            }
+          ],
+          [
+            "no_matches",
+            {
+              "call": "capture",
+              "args": [{"const": "?"}],
+              "pattern": "(?<k>[a-z])=(?<v>[0-9])?",
+              "dialect": "re2",
+              "case": "exact",
+              "group": "named",
+              "all": true,
+              "no_match": "empty"
+            }
+          ]
+        ]
+      }
+    },
+    "alert": null
+  },
+  "trace": {"now": "2026-01-01T12:00:00Z", "events": [{"id": "a", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {}}]},
+  "expect": [
+    {
+      "rows": [
+        {
+          "events": ["a"],
+          "columns": {
+            "first": {"k": "a", "v": "1"},
+            "all": [{"k": "a", "v": "1"}, {"k": "b"}],
+            "all_empty": [{"k": "a", "v": "1"}, {"k": "b", "v": ""}],
+            "no_match_empty": {"k": "", "v": ""},
+            "no_matches": []
+          }
+        }
+      ]
+    }
+  ]
+}

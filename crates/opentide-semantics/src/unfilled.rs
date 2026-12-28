@@ -4,6 +4,8 @@
 use vstd::prelude::*;
 
 use crate::env::*;
+#[cfg(verus_keep_ghost)]
+use crate::filled::are_rows;
 use crate::keys::*;
 use crate::sequence::*;
 #[cfg(verus_keep_ghost)]
@@ -134,6 +136,17 @@ proof fn lemma_wanted(of: Seq<Slot>, at: int) -> (c: int)
     choose|c: int| 0 <= c < all.filter(p).len() && all.filter(p)[c] == at
 }
 
+/// An order of no rows has none.
+proof fn lemma_no_rows(e: Env, x: Search, tables: Seq<Seq<Entry>>, k: int)
+    requires
+        are_rows(e, x, tables),
+        0 <= k < tables.len(),
+        tables[k].len() == 0,
+    ensures
+        x.tables[k].len() == 0,
+{
+}
+
 /// Without rows of a wanted step, a sequence gives none.
 #[verifier::spinoff_prover]
 pub proof fn nothing_in_sequence(e: Env, s: SequenceOf, run: Run, at: Scope, k: int)
@@ -152,6 +165,7 @@ pub proof fn nothing_in_sequence(e: Env, s: SequenceOf, run: Run, at: Scope, k: 
     hide(output);
     hide(once_each);
     hide(once_by_key);
+    hide(copies);
     reveal(sequence);
     broadcast use each_is_there;
 
@@ -163,19 +177,21 @@ pub proof fn nothing_in_sequence(e: Env, s: SequenceOf, run: Run, at: Scope, k: 
         let slot = lemma_slot(s, s.steps.len(), k);
         let c = lemma_wanted(of, slot);
         assert forall|x: Search|
-            x.slots == of && x.tables == tables && x.wanted == Seq::new(
+            x.slots == of && are_rows(e, x, tables) && x.wanted == Seq::new(
                 of.len(),
                 |i: int| i,
             ).filter(|i: int| !of[i].forbid) implies none(#[trigger] every(x, Seq::empty())) by {
+            lemma_no_rows(e, x, tables, k);
             lemma_every(x, Seq::empty(), c);
         }
         assert forall|x: Search, rows: Seq<Entry>|
-            x.slots == of && x.tables == tables && x.wanted == Seq::new(
+            x.slots == of && are_rows(e, x, tables) && x.wanted == Seq::new(
                 of.len(),
                 |i: int| i,
             ).filter(|i: int| !of[i].forbid) implies (#[trigger] pending(x, rows) matches Ok(
             (_, done),
         ) ==> done.len() == 0) by {
+            lemma_no_rows(e, x, tables, k);
             lemma_pending(x, rows, c);
         }
     }

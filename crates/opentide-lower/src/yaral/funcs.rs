@@ -405,7 +405,7 @@ impl Lowering<'_, '_> {
                     }
                     paths.push(path);
                 }
-                let input = of.filter(|_| self.search)?;
+                let input = of.filter(|_| self.search && ctx != Ctx::Grouped)?;
                 let read = self
                     .inputs
                     .get(input)
