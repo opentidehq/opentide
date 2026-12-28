@@ -10,6 +10,7 @@ use opentide_semantics::value::Text;
 use vstd::prelude::*;
 
 mod alike;
+mod stays;
 
 use super::condition::{Settled, fields_in, literal_of, settled};
 #[cfg(verus_keep_ghost)]
