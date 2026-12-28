@@ -105,6 +105,8 @@ fn what_a_call_or_a_stage_does_not_read_is_in_its_box() {
             r#"rule r { meta: a = "b" events: $e.metadata.event_type = "X" $e.principal.hostname = $h match: $h over 5m outcome: $a = max($e.principal.port, $e.target.port) condition: $e }"#,
             vec![r#""box":"max""#, r#""field":"target.port""#],
         ),
+        // A parameter, whose box is called what the query writes.
+        ("esql", "FROM l | WHERE x == ?who", vec![r#""box":"?who""#]),
     ];
     for (language, query, says) in queries {
         let lowered = lower(language, query);
