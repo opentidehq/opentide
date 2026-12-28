@@ -72,8 +72,8 @@ pub(super) fn is_table_command(word: &str) -> bool {
     requires
         ready(*old(p)),
         old(p)@.live(),
-        g::on(old(p)@.toks, old(p)@.pos, K::IDENT),
-        name@ == old(p)@.toks[old(p)@.pos].text,
+        old(p)@.cut() || g::on(old(p)@.toks, old(p)@.pos, K::IDENT) && name@
+            == old(p)@.toks[old(p)@.pos].text,
         gt::named(name@),
     ensures
         ready(*final(p)),
@@ -112,8 +112,6 @@ pub(super) fn command(p: &mut Parser<'_>, name: &str) {
     requires
         ready(*old(p)),
         old(p)@.live(),
-        g::on(old(p)@.toks, old(p)@.pos, K::IDENT),
-        g::word(old(p)@.toks, old(p)@.pos, "table"@),
     ensures
         ready(*final(p)),
         eats(final(p)@, old(p)@, gt::table(old(p)@.toks, old(p)@.pos)),
@@ -133,8 +131,6 @@ fn table_command(p: &mut Parser<'_>) {
     requires
         ready(*old(p)),
         old(p)@.live(),
-        g::on(old(p)@.toks, old(p)@.pos, K::IDENT),
-        g::word(old(p)@.toks, old(p)@.pos, "fields"@),
     ensures
         ready(*final(p)),
         eats(final(p)@, old(p)@, gt::fields_command(old(p)@.toks, old(p)@.pos)),
@@ -155,8 +151,6 @@ fn fields_command(p: &mut Parser<'_>) {
     requires
         ready(*old(p)),
         old(p)@.live(),
-        g::on(old(p)@.toks, old(p)@.pos, K::IDENT),
-        g::word(old(p)@.toks, old(p)@.pos, "rename"@),
     ensures
         ready(*final(p)),
         eats(final(p)@, old(p)@, gt::renamings(old(p)@.toks, old(p)@.pos + 1, false)),
@@ -174,8 +168,6 @@ fn rename_command(p: &mut Parser<'_>) {
     requires
         ready(*old(p)),
         old(p)@.live(),
-        g::on(old(p)@.toks, old(p)@.pos, K::IDENT),
-        g::word(old(p)@.toks, old(p)@.pos, "dedup"@),
     ensures
         ready(*final(p)),
         eats(final(p)@, old(p)@, gt::dedup(old(p)@.toks, old(p)@.pos)),
@@ -193,8 +185,6 @@ fn dedup_command(p: &mut Parser<'_>) {
     requires
         ready(*old(p)),
         old(p)@.live(),
-        g::on(old(p)@.toks, old(p)@.pos, K::IDENT),
-        g::word(old(p)@.toks, old(p)@.pos, "sort"@),
     ensures
         ready(*final(p)),
         eats(final(p)@, old(p)@, gt::sort(old(p)@.toks, old(p)@.pos + 1, false, false)),
@@ -212,8 +202,6 @@ fn sort_command(p: &mut Parser<'_>) {
     requires
         ready(*old(p)),
         old(p)@.live(),
-        g::on(old(p)@.toks, old(p)@.pos, K::IDENT),
-        g::word(old(p)@.toks, old(p)@.pos, "head"@),
     ensures
         ready(*final(p)),
         eats(final(p)@, old(p)@, gt::head(old(p)@.toks, old(p)@.pos + 1, false)),
@@ -231,8 +219,6 @@ fn head_command(p: &mut Parser<'_>) {
     requires
         ready(*old(p)),
         old(p)@.live(),
-        g::on(old(p)@.toks, old(p)@.pos, K::IDENT),
-        g::word(old(p)@.toks, old(p)@.pos, "tail"@),
     ensures
         ready(*final(p)),
         eats(final(p)@, old(p)@, gt::tail(old(p)@.toks, old(p)@.pos)),
@@ -250,8 +236,6 @@ fn tail_command(p: &mut Parser<'_>) {
     requires
         ready(*old(p)),
         old(p)@.live(),
-        g::on(old(p)@.toks, old(p)@.pos, K::IDENT),
-        g::word(old(p)@.toks, old(p)@.pos, "rex"@),
     ensures
         ready(*final(p)),
         eats(final(p)@, old(p)@, gt::rex(old(p)@.toks, old(p)@.pos + 1, false)),
@@ -269,8 +253,6 @@ fn rex_command(p: &mut Parser<'_>) {
     requires
         ready(*old(p)),
         old(p)@.live(),
-        g::on(old(p)@.toks, old(p)@.pos, K::IDENT),
-        g::word(old(p)@.toks, old(p)@.pos, "fillnull"@),
     ensures
         ready(*final(p)),
         eats(final(p)@, old(p)@, gt::fillnull(old(p)@.toks, old(p)@.pos + 1)),
@@ -288,8 +270,6 @@ fn fillnull_command(p: &mut Parser<'_>) {
     requires
         ready(*old(p)),
         old(p)@.live(),
-        g::on(old(p)@.toks, old(p)@.pos, K::IDENT),
-        g::word(old(p)@.toks, old(p)@.pos, "mvexpand"@),
     ensures
         ready(*final(p)),
         eats(final(p)@, old(p)@, gt::mvexpand(old(p)@.toks, old(p)@.pos)),
@@ -307,8 +287,6 @@ fn mvexpand_command(p: &mut Parser<'_>) {
     requires
         ready(*old(p)),
         old(p)@.live(),
-        g::on(old(p)@.toks, old(p)@.pos, K::IDENT),
-        g::word(old(p)@.toks, old(p)@.pos, "makemv"@),
     ensures
         ready(*final(p)),
         eats(final(p)@, old(p)@, gt::makemv(old(p)@.toks, old(p)@.pos)),

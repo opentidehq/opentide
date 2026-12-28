@@ -226,7 +226,7 @@ pub(super) fn on(p: &Parser<'_>, n: usize, kind: K) -> bool {
             old(p)@.pos,
             kind,
         ),
-        !r ==> final(p)@.quiet(old(p)@) && (final(p)@.cut() || !g::on(
+        !r ==> final(p)@.quiet(old(p)@) && (final(p)@.halted || !g::on(
             old(p)@.toks,
             old(p)@.pos,
             kind,
@@ -278,9 +278,13 @@ pub(super) fn close(p: &mut Parser<'_>, kind: K, missing: &str) {
 }
 
 /// The kinds a stage that cannot be read is skipped to: in a query, and in a subsearch.
-#[verus_spec(ensures true)]
+#[verus_spec(ensures forall|k: u16| #[trigger] PIPES@.contains(k) <==> k == K::PIPE.code())]
 const PIPES: TokenSet = K::set(&[K::PIPE]);
-#[verus_spec(ensures true)]
+#[verus_spec(
+    ensures
+        forall|k: u16| #[trigger] PIPE_OR_BRACKET@.contains(k) <==> k == K::PIPE.code() || k
+            == K::R_BRACKET.code(),
+)]
 const PIPE_OR_BRACKET: TokenSet = K::set(&[K::PIPE, K::R_BRACKET]);
 
 /// Whether the pipeline ends here: at the end of the query, and at the `]` of a subsearch.
@@ -288,14 +292,15 @@ const PIPE_OR_BRACKET: TokenSet = K::set(&[K::PIPE, K::R_BRACKET]);
     requires
         ready(*p),
     ensures
-        !r ==> p@.live(),
+        !r ==> p@.live() && !gp::ends(p@.toks, p@.pos, ctx is Subsearch),
         p@.cut() || r == gp::ends(p@.toks, p@.pos, ctx is Subsearch),
 )]
 fn at_end(p: &Parser<'_>, ctx: Context) -> bool {
     proof! {
         reveal(lexed);
     }
-    p.at_eof() || matches!(ctx, Context::Subsearch) && on(p, 0, K::R_BRACKET)
+    let kind = p.current();
+    kind.0 == K::EOF.raw().0 || matches!(ctx, Context::Subsearch) && kind.0 == K::R_BRACKET.raw().0
 }
 
 /// A pipeline: stages between pipes. A leading pipe is allowed; so is a
@@ -361,7 +366,7 @@ fn stages(p: &mut Parser<'_>, ctx: Context) {
     requires
         ready(*old(p)),
         old(p)@.live(),
-        old(p)@.cut() || !gp::ends(old(p)@.toks, old(p)@.pos, ctx is Subsearch),
+        !gp::ends(old(p)@.toks, old(p)@.pos, ctx is Subsearch),
     ensures
         ready(*final(p)),
         final(p)@.left() < old(p)@.left(),
@@ -370,19 +375,37 @@ fn stages(p: &mut Parser<'_>, ctx: Context) {
 )]
 fn stage(p: &mut Parser<'_>, ctx: Context) {
     if !eat(p, K::PIPE) {
-        // Something a stage cannot go on with: a stray `)` or `]`, a term after a command that
-        // takes none.
-        p.err_until(
-            "unexpected token",
-            match ctx {
-                Context::Query => PIPES,
-                Context::Subsearch => PIPE_OR_BRACKET,
-            },
-        );
+        unread(p, ctx);
     } else if !at_end(p, ctx) {
         command_stage(p, false);
     } else if matches!(ctx, Context::Subsearch) {
         p.error("missing a command after `|`");
+    }
+}
+
+/// Something a stage cannot go on with: a stray `)` or `]`, a term after a command that takes none.
+#[verus_spec(
+    requires
+        ready(*old(p)),
+        old(p)@.halted || !g::on(old(p)@.toks, old(p)@.pos, K::PIPE) && !gp::ends(
+            old(p)@.toks,
+            old(p)@.pos,
+            ctx is Subsearch,
+        ),
+    ensures
+        ready(*final(p)),
+        final(p)@.fails(old(p)@),
+        old(p)@.halted || final(p)@.left() < old(p)@.left(),
+)]
+fn unread(p: &mut Parser<'_>, ctx: Context) {
+    proof! {
+        reveal(lexed);
+        lemma_kinds();
+    }
+    if matches!(ctx, Context::Subsearch) {
+        p.err_until("unexpected token", PIPE_OR_BRACKET);
+    } else {
+        p.err_until("unexpected token", PIPES);
     }
 }
 
@@ -425,7 +448,7 @@ fn first_stage(p: &mut Parser<'_>, ctx: Context, piped: bool) {
         old(p)@.live(),
     ensures
         ready(*final(p)),
-        eats(final(p)@, old(p)@, gp::command(old(p)@.toks, old(p)@.pos, first)),
+        final(p)@.reads(old(p)@, gp::command(old(p)@.toks, old(p)@.pos, first)),
     decreases old(p)@.left(), 43nat,
 )]
 fn command_stage(p: &mut Parser<'_>, first: bool) {
@@ -454,26 +477,62 @@ fn command_stage(p: &mut Parser<'_>, first: bool) {
         old(p)@.cut() || g::on(old(p)@.toks, old(p)@.pos, K::IDENT) && name@ == old(p)@.toks[old(p)@.pos].text,
     ensures
         ready(*final(p)),
-        eats(final(p)@, old(p)@, gp::named(old(p)@.toks, old(p)@.pos, first)),
+        final(p)@.reads(old(p)@, gp::named(old(p)@.toks, old(p)@.pos, first)),
     decreases old(p)@.left(), 42nat,
 )]
 fn named_command(p: &mut Parser<'_>, name: &str, first: bool) {
+    // Which words these are makes no difference here.
+    verus_exec_expr! {{
+        hide(crate::grammar::table::named);
+        hide(crate::grammar::rest::named);
+        hide(gp::filters);
+        hide(gp::aggregates);
+        hide(gp::charts);
+        hide(gp::geo);
+    }};
+    if table::is_table_command(name) {
+        table::command(p, name);
+    } else if rest::is_rest_command(name) {
+        rest::command(p, name, first);
+    } else if is_filter_command(name) {
+        filter_command(p, name);
+    } else if is_stats_command(name) {
+        stats::stats_command(p, name);
+    } else {
+        rest::catalog_or_unknown(p, name);
+    }
+}
+
+/// Whether `word` is `search`, `where`, `eval`, `tstats` or `mstats`.
+#[verus_spec(r => ensures r == gp::filters(word@))]
+fn is_filter_command(word: &str) -> bool {
+    is(word, "search")
+        || is(word, "where")
+        || is(word, "eval")
+        || is(word, "tstats")
+        || is(word, "mstats")
+}
+
+/// The command `name` of [`is_filter_command`], which is the current token.
+#[verus_spec(
+    requires
+        ready(*old(p)),
+        old(p)@.live(),
+        old(p)@.cut() || name@ == old(p)@.toks[old(p)@.pos].text,
+    ensures
+        ready(*final(p)),
+        eats(final(p)@, old(p)@, gp::filter(old(p)@.toks, old(p)@.pos)),
+    decreases old(p)@.left(), 41nat,
+)]
+fn filter_command(p: &mut Parser<'_>, name: &str) {
     if is(name, "search") {
         search::search_command(p);
     } else if is(name, "where") {
         expr::where_command(p);
     } else if is(name, "eval") {
         expr::eval_command(p);
-    } else if is(name, "tstats") || is(name, "mstats") {
-        stats::tstats_command(p);
-    } else if is_stats_command(name) {
-        stats::stats_command(p, name);
-    } else if table::is_table_command(name) {
-        table::command(p, name);
-    } else if rest::is_rest_command(name) {
-        rest::command(p, name, first);
     } else {
-        rest::catalog_or_unknown(p, name);
+        stats::tstats_command(p);
     }
 }
 
@@ -495,11 +554,7 @@ fn is_stats_command(word: &str) -> bool {
 /// knows. Such a word starts a command, not a field, where both could.
 #[verus_spec(r => ensures r == gp::known(word@))]
 fn is_known_command(word: &str) -> bool {
-    is(word, "search")
-        || is(word, "where")
-        || is(word, "eval")
-        || is(word, "tstats")
-        || is(word, "mstats")
+    is_filter_command(word)
         || is_stats_command(word)
         || table::is_table_command(word)
         || rest::is_rest_command(word)

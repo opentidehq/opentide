@@ -34,10 +34,7 @@ pub open spec fn aggregates(text: Seq<char>) -> bool {
 
 /// Whether `text` is a command that has a rule, or one of the catalogue's.
 pub open spec fn known(text: Seq<char>) -> bool {
-    spells(text, "search"@) || spells(text, "where"@) || spells(text, "eval"@) || spells(
-        text,
-        "tstats"@,
-    ) || spells(text, "mstats"@) || aggregates(text) || table::named(text) || rest::named(text)
+    filters(text) || aggregates(text) || table::named(text) || rest::named(text)
         || rest::catalogued(text)
 }
 
@@ -76,22 +73,40 @@ pub open spec fn named(t: Seq<Tok>, i: int, first: bool) -> Option<int>
     let name = t[i].text;
     if !on(t, i, K::IDENT) {
         None
-    } else if spells(name, "search"@) {
+    } else if table::named(name) {
+        table::command(t, i)
+    } else if rest::named(name) {
+        rest::command(t, i, first)
+    } else if filters(name) {
+        filter(t, i)
+    } else if aggregates(name) {
+        stats_command(t, i, charts(name), geo(name))
+    } else {
+        rest::catalog(t, i)
+    }
+}
+
+/// `search`, `where`, `eval`, `tstats` or `mstats`.
+pub open spec fn filters(text: Seq<char>) -> bool {
+    spells(text, "search"@) || spells(text, "where"@) || spells(text, "eval"@) || spells(
+        text,
+        "tstats"@,
+    ) || spells(text, "mstats"@)
+}
+
+/// One of the commands that `filters` names.
+pub open spec fn filter(t: Seq<Tok>, i: int) -> Option<int>
+    decreases left(t, i), 41nat,
+{
+    let name = t[i].text;
+    if spells(name, "search"@) {
         search(t, i + 1, false, false)
     } else if spells(name, "where"@) {
         condition(t, i + 1)
     } else if spells(name, "eval"@) {
         assignments(t, i + 1)
-    } else if spells(name, "tstats"@) || spells(name, "mstats"@) {
-        tstats_command(t, i)
-    } else if aggregates(name) {
-        stats_command(t, i, charts(name), geo(name))
-    } else if table::named(name) {
-        table::command(t, i)
-    } else if rest::named(name) {
-        rest::command(t, i, first)
     } else {
-        rest::catalog(t, i)
+        tstats_command(t, i)
     }
 }
 
