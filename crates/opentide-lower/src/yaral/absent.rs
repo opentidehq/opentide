@@ -92,7 +92,8 @@ impl Lowering<'_, '_> {
                     || pair.right == input && needed(&pair.left)
             })
             || events.wheres.iter().any(|conjunct| {
-                conjunct.reads.iter().any(needed)
+                let with = |set: &BTreeSet<usize>| !set.contains(&input) && set.iter().any(needed);
+                conjunct.needs.iter().any(with)
                     && conjunct
                         .open(&self.optional)
                         .any(|set| set.contains(&input))

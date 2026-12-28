@@ -13130,5 +13130,38 @@
    }
   ],
   "quiet": true
+ },
+ {
+  "name": "an absent event that a condition on variables ties to one that has to be there",
+  "query": "rule r {\n  events:\n    $a.metadata.event_type = \"A\"\n    $b.metadata.event_type = \"B\"\n    $c.metadata.event_type = \"C\"\n    $x = $b.principal.hostname\n    $x = $a.principal.hostname\n    $y = $a.target.hostname\n    $y = $c.target.hostname\n    $y != $x\n  match:\n    $x by 5m\n  condition:\n    $b and !$a and !$c\n}",
+  "covers": [
+   "operator::event absent",
+   "operator::placeholder"
+  ],
+  "says": "hand",
+  "source": "By hand: `$c` is tested against `$x`, which `$b` has too, so it needs no `$a`. The one event of `$c` has that host as its target, so it does not fit.",
+  "events": [
+   {
+    "fields": {
+     "metadata.event_type": "B",
+     "principal.hostname": "h"
+    }
+   },
+   {
+    "fields": {
+     "metadata.event_type": "C",
+     "target.hostname": "h",
+     "principal.hostname": "z"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "x": "h",
+    "window_start": "2026-01-01T00:00:00Z",
+    "window_end": "2026-01-01T00:05:00Z"
+   }
+  ],
+  "quiet": true
  }
 ]
