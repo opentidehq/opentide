@@ -267,10 +267,19 @@ pub open spec fn dedup_option(t: Seq<Tok>, i: int) -> Option<int>
 {
     if !on(t, i + 1, K::EQ) {
         None
-    } else if on(t, i + 2, K::IDENT) {
-        name_or_call(t, i + 2)
-    } else if on(t, i + 2, K::NUMBER_TOKEN) || quoted_name(t, i + 2) {
-        Some(i + 3)
+    } else {
+        dedup_value(t, i + 2)
+    }
+}
+
+/// The value after that `=`.
+pub open spec fn dedup_value(t: Seq<Tok>, i: int) -> Option<int>
+    decreases left(t, i), 1nat,
+{
+    if on(t, i, K::IDENT) {
+        name_or_call(t, i)
+    } else if on(t, i, K::NUMBER_TOKEN) || quoted_name(t, i) {
+        Some(i + 1)
     } else {
         None
     }
@@ -699,16 +708,21 @@ pub open spec fn enclosed(t: Seq<Tok>, i: int) -> Option<int> {
     }
 }
 
+/// `expanded | enclosed`.
+pub open spec fn expansion(t: Seq<Tok>, i: int) -> Option<int> {
+    if on(t, i, K::L_PAREN) {
+        enclosed(t, i)
+    } else {
+        expanded(t, i)
+    }
+}
+
 /// `"mvexpand" options (expanded | enclosed) options`.
 pub open spec fn mvexpand(t: Seq<Tok>, i: int) -> Option<int>
     decreases left(t, i), 9nat,
 {
     match options(t, i + 1) {
-        Some(j) => match if on(t, j, K::L_PAREN) {
-            enclosed(t, j)
-        } else {
-            expanded(t, j)
-        } {
+        Some(j) => match expansion(t, j) {
             Some(e) => if ahead(t, i, e) {
                 options(t, e)
             } else {

@@ -844,21 +844,34 @@ fn dedup_keyword(p: &Parser<'_>) -> Option<K> {
 fn dedup_option(p: &mut Parser<'_>, keyword: K) {
     let m = begin(p, keyword);
     if eat(p, K::EQ) {
-        // A boolean, which Splunk also takes as `1`, `0` and in quotes. Which name is one is the
-        // analysis's business.
-        if on(p, 0, K::IDENT) {
-            expr::name_or_call(p);
-        } else if on(p, 0, K::NUMBER_TOKEN) {
-            leaf(p, K::NUMBER, K::NUMBER_TOKEN);
-        } else if at_quoted_name(p) {
-            leaf(p, K::STR, K::STRING_TOKEN);
-        } else {
-            p.error("expected a value");
-        }
+        dedup_value(p);
     } else {
         p.error("expected `=`");
     }
     end(p, m, K::DEDUP_OPTION);
+}
+
+/// The value of an option of `dedup`.
+#[verus_spec(
+    requires
+        ready(*old(p)),
+    ensures
+        ready(*final(p)),
+        final(p)@.reads(old(p)@, gt::dedup_value(old(p)@.toks, old(p)@.pos)),
+    decreases old(p)@.left(), 1nat,
+)]
+fn dedup_value(p: &mut Parser<'_>) {
+    // A boolean, which Splunk also takes as `1`, `0` and in quotes. Which name is one is the
+    // analysis's business.
+    if on(p, 0, K::IDENT) {
+        expr::name_or_call(p);
+    } else if on(p, 0, K::NUMBER_TOKEN) {
+        leaf(p, K::NUMBER, K::NUMBER_TOKEN);
+    } else if at_quoted_name(p) {
+        leaf(p, K::STR, K::STRING_TOKEN);
+    } else {
+        p.error("expected a value");
+    }
 }
 
 /// `dedup [n] fields [sortby keys]`, with options anywhere.
@@ -894,6 +907,7 @@ fn sorted_by(p: &mut Parser<'_>) {
 }
 
 /// The count, the options and the fields of `dedup`.
+#[cfg_attr(verus_keep_ghost, verus_verify(spinoff_prover))]
 #[verus_spec(
     requires
         ready(*old(p)),
@@ -956,6 +970,7 @@ fn dedup_fields(p: &mut Parser<'_>) {
 }
 
 /// The keys of `sortby`, and the options after the first.
+#[cfg_attr(verus_keep_ghost, verus_verify(spinoff_prover))]
 #[verus_spec(
     requires
         ready(*old(p)),
@@ -1562,12 +1577,24 @@ fn enclosed(p: &mut Parser<'_>) {
 )]
 fn mvexpand(p: &mut Parser<'_>) {
     options(p);
+    expansion(p);
+    options(p);
+}
+
+/// The field of `mvexpand`, in parentheses or not.
+#[verus_spec(
+    requires
+        ready(*old(p)),
+    ensures
+        ready(*final(p)),
+        final(p)@.reads(old(p)@, gt::expansion(old(p)@.toks, old(p)@.pos)),
+)]
+fn expansion(p: &mut Parser<'_>) {
     if on(p, 0, K::L_PAREN) {
         enclosed(p);
     } else {
         expanded(p);
     }
-    options(p);
 }
 
 /// `makemv [delim="x"] [options] field`; `delim` is a keyword.
