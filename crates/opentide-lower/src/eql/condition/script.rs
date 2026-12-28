@@ -1325,7 +1325,7 @@ fn printed(of: &Val) -> Option<Term> {
     ensures
         forall|w: World, at: Scope, v: Value|
             #![trigger worth(w, of.term, at, v)]
-            worth(w, of.term, at, v) ==> true_when(w, r, at, one(v) is Real || one(v) is Time),
+            worth(w, of.term, at, v) ==> true_when(w, r, at, v is Real || v is Time),
 )]
 fn own_form(of: &Val) -> Predicate {
     let args = vec![of.term.again()];
@@ -1345,7 +1345,7 @@ fn own_form(of: &Val) -> Predicate {
         reveal_strlit("missing");
         assert forall|w: World, at: Scope, v: Value|
             #![trigger worth(w, of.term, at, v)]
-            worth(w, of.term, at, v) implies true_when(w, r, at, one(v) is Real || one(v) is Time) by {
+            worth(w, of.term, at, v) implies true_when(w, r, at, v is Real || v is Time) by {
             assert(given[0].formal() == of.term.formal());
             lemma_type_of(w, said, given[0], at, v);
             lemma_text_worth(w, words[0], at, "real"@);
@@ -1355,7 +1355,7 @@ fn own_form(of: &Val) -> Predicate {
                 w,
                 p,
                 at,
-                one(v) is Real || one(v) is Time,
+                v is Real || v is Time,
             ) by {
                 lemma_tests_tell(w, p, said, Op::Eq(None), words, at, type_said(v), values);
                 lemma_own_form(w.env, w.module.tokenizers, v);
@@ -1396,12 +1396,12 @@ proof fn lemma_type_of(w: World, kind: Term, of: Term, at: Scope, v: Value)
 /// `real` and `time` name the types of those values and of no other.
 proof fn lemma_own_names(v: Value)
     ensures
-        (type_name(v) == "real"@) == (one(v) is Real),
-        (type_name(v) == "time"@) == (one(v) is Time),
+        (type_name(v) == "real"@) == (v is Real),
+        (type_name(v) == "time"@) == (v is Time),
 {
     reveal_strlit("real");
     reveal_strlit("time");
-    match one(v) {
+    match v {
         Value::Missing => {
             reveal_strlit("missing");
             assert("missing"@.len() != 4);
@@ -1501,7 +1501,7 @@ proof fn lemma_own_form(e: Env, own: Map<Seq<char>, Seq<char>>, v: Value)
             LetterCase::Exact,
             type_said(v),
             seq![Value::Str("real"@), Value::Str("time"@)],
-        ) == (one(v) is Real || one(v) is Time),
+        ) == (v is Real || v is Time),
 {
     hide(compare);
     lemma_own_names(v);
@@ -1642,7 +1642,7 @@ proof fn lemma_printed_unknown(
             ) && (other matches Some(o) && says_term(text.formal(), *o))),
         forall|w: World, at: Scope, v: Value|
             #![trigger worth(w, of.term, at, v)]
-            worth(w, of.term, at, v) ==> true_when(w, own, at, one(v) is Real || one(v) is Time),
+            worth(w, of.term, at, v) ==> true_when(w, own, at, v is Real || v is Time),
         asks_prefix(of.term, six),
         asks_java(of.term, first),
         asks_java(of.term, second),
@@ -1659,7 +1659,7 @@ proof fn lemma_printed_unknown(
         string_of(q, of.ty, v),
     ) by {
         let u = string_of(q, of.ty, v);
-        let java = one(v) is Real || one(v) is Time;
+        let java = v is Real || v is Time;
         let is = ipv6_written(v);
         let said = answer(q.env, "string"@, seq![v]);
         let plain = match as_text(v) {
@@ -2177,31 +2177,199 @@ spec fn operated(e: Env, f: means::Function, a: Value, b: Value) -> Value {
     }
 }
 
-#[verifier::spinoff_prover]
+/// Such a call passes its two arguments on, each as the one value it is, and
+/// gives `missing` where one is `missing` or a list.
+proof fn lemma_operator_passed(
+    e: Env,
+    f: means::Function,
+    a: Value,
+    b: Value,
+    inner: spec_fn(int, Value) -> Fate<Value>,
+)
+    requires
+        f is Add || f is Subtract || f is Multiply || f is Divide || f is Modulo,
+    ensures
+        opentide_semantics::function::call(e, f, seq![a, b], false, inner) == if one(a) is Missing
+            || one(b) is Missing || one(a) is List || one(b) is List {
+            Ok::<Value, Stop>(Value::Missing)
+        } else {
+            opentide_semantics::function::function(e, f, seq![one(a), one(b)], inner)
+        },
+{
+    hide(opentide_semantics::function::function);
+    hide(one);
+    reveal(opentide_semantics::function::call);
+    let args = seq![a, b].map_values(|v: Value| one(v));
+    assert(args =~= seq![one(a), one(b)]);
+    assert(args[0] == one(a) && args[1] == one(b));
+    if some_missing(args) {
+        let i = choose|i: int| 0 <= i < args.len() && (#[trigger] args[i]) is Missing;
+        assert(i == 0 || i == 1);
+    } else if some_list(args, 0) {
+        let i = choose|i: int| 0 <= i < args.len() && (#[trigger] args[i]) is List;
+        assert(i == 0 || i == 1);
+    }
+}
+
+proof fn lemma_add_function(
+    e: Env,
+    f: means::Function,
+    a: Value,
+    b: Value,
+    inner: spec_fn(int, Value) -> Fate<Value>,
+)
+    requires
+        f is Add,
+    ensures
+        opentide_semantics::function::function(e, f, seq![a, b], inner) == Ok::<Value, Stop>(
+            operated(e, f, a, b),
+        ),
+{
+    hide(arithmetic);
+    hide(divide);
+    hide(modulo);
+    reveal(opentide_semantics::function::function);
+}
+
+proof fn lemma_subtract_function(
+    e: Env,
+    f: means::Function,
+    a: Value,
+    b: Value,
+    inner: spec_fn(int, Value) -> Fate<Value>,
+)
+    requires
+        f is Subtract,
+    ensures
+        opentide_semantics::function::function(e, f, seq![a, b], inner) == Ok::<Value, Stop>(
+            operated(e, f, a, b),
+        ),
+{
+    hide(arithmetic);
+    hide(divide);
+    hide(modulo);
+    reveal(opentide_semantics::function::function);
+}
+
+proof fn lemma_multiply_function(
+    e: Env,
+    f: means::Function,
+    a: Value,
+    b: Value,
+    inner: spec_fn(int, Value) -> Fate<Value>,
+)
+    requires
+        f is Multiply,
+    ensures
+        opentide_semantics::function::function(e, f, seq![a, b], inner) == Ok::<Value, Stop>(
+            operated(e, f, a, b),
+        ),
+{
+    hide(arithmetic);
+    hide(divide);
+    hide(modulo);
+    reveal(opentide_semantics::function::function);
+}
+
+proof fn lemma_divide_function(
+    e: Env,
+    f: means::Function,
+    a: Value,
+    b: Value,
+    inner: spec_fn(int, Value) -> Fate<Value>,
+)
+    requires
+        f is Divide,
+    ensures
+        opentide_semantics::function::function(e, f, seq![a, b], inner) == Ok::<Value, Stop>(
+            operated(e, f, a, b),
+        ),
+{
+    hide(arithmetic);
+    hide(divide);
+    hide(modulo);
+    reveal(opentide_semantics::function::function);
+}
+
+proof fn lemma_modulo_function(
+    e: Env,
+    f: means::Function,
+    a: Value,
+    b: Value,
+    inner: spec_fn(int, Value) -> Fate<Value>,
+)
+    requires
+        f is Modulo,
+    ensures
+        opentide_semantics::function::function(e, f, seq![a, b], inner) == Ok::<Value, Stop>(
+            operated(e, f, a, b),
+        ),
+{
+    hide(arithmetic);
+    hide(divide);
+    hide(modulo);
+    reveal(opentide_semantics::function::function);
+}
+
+/// An operator's own value is what it gives.
+proof fn lemma_operator_function(
+    e: Env,
+    f: means::Function,
+    a: Value,
+    b: Value,
+    inner: spec_fn(int, Value) -> Fate<Value>,
+)
+    requires
+        f is Add || f is Subtract || f is Multiply || f is Divide || f is Modulo,
+    ensures
+        opentide_semantics::function::function(e, f, seq![a, b], inner) == Ok::<Value, Stop>(
+            operated(e, f, a, b),
+        ),
+{
+    hide(operated);
+    match f {
+        means::Function::Add => lemma_add_function(e, f, a, b, inner),
+        means::Function::Subtract => lemma_subtract_function(e, f, a, b, inner),
+        means::Function::Multiply => lemma_multiply_function(e, f, a, b, inner),
+        means::Function::Divide { .. } => lemma_divide_function(e, f, a, b, inner),
+        _ => lemma_modulo_function(e, f, a, b, inner),
+    }
+}
+
+/// An operator takes each side as the one value it is, and gives `missing`
+/// where one is `missing` or a list.
+proof fn lemma_operator_sides(e: Env, f: means::Function, a: Value, b: Value)
+    requires
+        f is Add || f is Subtract || f is Multiply || f is Divide || f is Modulo,
+    ensures
+        operated(e, f, a, b) == if one(a) is Missing || one(b) is Missing || one(a) is List || one(
+            b,
+        ) is List {
+            Value::Missing
+        } else {
+            operated(e, f, one(a), one(b))
+        },
+{
+    lemma_one_is_settled(a);
+    lemma_one_is_settled(b);
+}
+
 proof fn lemma_operator_out(e: Env, f: means::Function, a: Value, b: Value)
     requires
         f is Add || f is Subtract || f is Multiply || f is Divide || f is Modulo,
     ensures
         comes_out(e, f, seq![a, b], operated(e, f, a, b)),
 {
-    lemma_one_is_settled(a);
-    lemma_one_is_settled(b);
+    hide(operated);
+    hide(one);
+    lemma_operator_sides(e, f, a, b);
     let given = seq![a, b];
-    let args = given.map_values(|v: Value| one(v));
-    assert(args =~= seq![one(a), one(b)]);
     assert forall|inner: spec_fn(int, Value) -> Fate<Value>| #[trigger]
         opentide_semantics::function::call(e, f, given, false, inner) == Ok::<Value, Stop>(
             operated(e, f, a, b),
         ) by {
-        reveal(opentide_semantics::function::call);
-        reveal(opentide_semantics::function::function);
-        if some_missing(args) {
-            let i = choose|i: int| 0 <= i < args.len() && (#[trigger] args[i]) is Missing;
-            assert(i == 0 || i == 1);
-        } else if some_list(args, 0) {
-            let i = choose|i: int| 0 <= i < args.len() && (#[trigger] args[i]) is List;
-            assert(i == 0 || i == 1);
-        }
+        lemma_operator_passed(e, f, a, b, inner);
+        lemma_operator_function(e, f, one(a), one(b), inner);
     }
 }
 
@@ -4476,6 +4644,7 @@ proof fn lemma_number_field(a: Lower, b: Lower, of: Expr, name: Seq<char>, optio
 // A run of operators -----------------------------------------------------------
 /// What a run has come to after `n` of its operators, given the picks of its
 /// operands so far.
+#[verifier::opaque]
 pub(super) open spec fn run_at(
     q: Asked,
     first: Expr,
@@ -4495,6 +4664,7 @@ pub(super) open spec fn run_at(
 }
 
 /// The sign of it.
+#[verifier::opaque]
 pub(super) open spec fn sign_at(
     q: Asked,
     first: Expr,
@@ -4617,6 +4787,7 @@ pub(super) open spec fn run_came(
 }
 
 /// Whether a run carries a sign after `n` of its operators.
+#[verifier::opaque]
 pub(super) open spec fn run_carries(
     q: Asked,
     first: Expr,
@@ -4742,6 +4913,18 @@ proof fn lemma_no_all_reads(of: Seq<Expr>)
         lemma_no_reads(of.last());
         assert(all_reads(of.drop_last()) + reads(of.last()) =~= Seq::<(Seq<char>, bool)>::empty());
     }
+}
+
+/// Before its first operator a run is its first operand.
+proof fn lemma_run_zero(q: Asked, first: Expr, rest: Seq<(Calc, Expr)>, p: Seq<Value>)
+    ensures
+        run_at(q, first, rest, 0, p) == worked(q, first, p.take(reads(first).len() as int)),
+        sign_at(q, first, rest, 0, p) == minus(q, first, p.take(reads(first).len() as int)),
+        run_carries(q, first, rest, 0) == may(q, first),
+{
+    reveal(run_at);
+    reveal(sign_at);
+    reveal(run_carries);
 }
 
 /// What one operand more adds to the lists of a run.
@@ -4885,6 +5068,178 @@ proof fn lemma_minus_prefix(
     }
 }
 
+/// What one operand more adds to the lists of a run, from the picks of them all.
+proof fn lemma_run_picks_more(q: Asked, first: Expr, rest: Seq<(Calc, Expr)>, n: nat, p: Seq<Value>)
+    requires
+        n < rest.len(),
+        p.len() == run_fields(first, rest, n).len() + reads(rest[n as int].1).len(),
+    ensures
+        ({
+            let k = reads(first).len() as int;
+            let fields = run_fields(first, rest, n).len() as int;
+            let (one, two) = (p.take(fields), p.skip(fields));
+            let next = rest[n as int].1;
+            let all = rest.take(n + 1 as int);
+            let so_far = rest.take(n as int);
+            &&& p.take(k) == one.take(k)
+            &&& worked_each(q, all, p.skip(k)) == worked_each(q, so_far, one.skip(k)).push(
+                worked(q, next, two),
+            )
+            &&& minus_each(q, all, p.skip(k)) == minus_each(q, so_far, one.skip(k)).push(
+                minus(q, next, two),
+            )
+            &&& may_each(q, all) == may_each(q, so_far).push(may(q, next))
+            &&& worked_each(q, so_far, one.skip(k)).len() == n
+            &&& minus_each(q, so_far, one.skip(k)).len() == n
+            &&& may_each(q, so_far).len() == n
+        }),
+{
+    hide(worked);
+    hide(minus);
+    hide(may);
+    hide(stops);
+    hide(type_in);
+    hide(reads);
+    hide(run_reads);
+    hide(worked_each);
+    hide(minus_each);
+    hide(may_each);
+    hide(run_types);
+    let k = reads(first).len() as int;
+    let kn = run_reads(rest.take(n as int)).len() as int;
+    let fields = run_fields(first, rest, n).len() as int;
+    assert(fields == k + kn);
+    let (one, two) = (p.take(fields), p.skip(fields));
+    let inner = p.skip(k);
+    assert(one.take(k) =~= p.take(k));
+    assert(one.skip(k) =~= inner.take(kn));
+    assert(two =~= inner.skip(kn));
+    lemma_each_more(q, rest, n as int, inner);
+    lemma_run_lens(q, rest.take(n as int), inner.take(kn));
+}
+
+/// What a run has come to one operator later.
+proof fn lemma_run_made_more(q: Asked, first: Expr, rest: Seq<(Calc, Expr)>, n: nat, p: Seq<Value>)
+    requires
+        n < rest.len(),
+        p.len() == run_fields(first, rest, n).len() + reads(rest[n as int].1).len(),
+    ensures
+        ({
+            let fields = run_fields(first, rest, n).len() as int;
+            let next = rest[n as int].1;
+            run_at(q, first, rest, n + 1, p) == combined(
+                q,
+                rest[n as int].0,
+                run_at(q, first, rest, n, p.take(fields)),
+                worked(q, next, p.skip(fields)),
+                run_type(type_in(q, first), run_types(q, rest.take(n as int))),
+                type_in(q, next),
+                next,
+            )
+        }),
+{
+    hide(worked);
+    hide(type_in);
+    hide(combined);
+    hide(reads);
+    hide(run_reads);
+    hide(worked_each);
+    hide(minus_each);
+    hide(may_each);
+    hide(run_types);
+    reveal(run_at);
+    let k = reads(first).len() as int;
+    let fields = run_fields(first, rest, n).len() as int;
+    let (one, two) = (p.take(fields), p.skip(fields));
+    lemma_run_picks_more(q, first, rest, n, p);
+    let start = worked(q, first, p.take(k));
+    let ty = type_in(q, first);
+    let values = worked_each(q, rest.take(n as int), one.skip(k));
+    let more = values.push(worked(q, rest[n as int].1, two));
+    assert(more.take(values.len() as int) =~= values);
+    lemma_run_prefix(q, start, ty, rest, values, more, n);
+    assert(more[n as int] == worked(q, rest[n as int].1, two));
+}
+
+/// The sign of a run one operator later.
+proof fn lemma_run_sign_more(q: Asked, first: Expr, rest: Seq<(Calc, Expr)>, n: nat, p: Seq<Value>)
+    requires
+        n < rest.len(),
+        p.len() == run_fields(first, rest, n).len() + reads(rest[n as int].1).len(),
+    ensures
+        ({
+            let fields = run_fields(first, rest, n).len() as int;
+            let next = rest[n as int].1;
+            let op = rest[n as int].0;
+            sign_at(q, first, rest, n + 1, p) == minus_after(
+                q,
+                op,
+                sign_at(q, first, rest, n, p.take(fields)),
+                minus(q, next, p.skip(fields)),
+                may_write(
+                    op,
+                    run_carries(q, first, rest, n),
+                    may(q, next),
+                    if n == 0 {
+                        literal_in(first)
+                    } else {
+                        None
+                    },
+                    literal_in(next),
+                ),
+                run_type(type_in(q, first), run_types(q, rest.take(n + 1 as int))),
+                run_at(q, first, rest, n + 1, p),
+            )
+        }),
+{
+    hide(worked);
+    hide(minus);
+    hide(may);
+    hide(type_in);
+    hide(literal_in);
+    hide(run_made);
+    hide(minus_after);
+    hide(may_write);
+    hide(reads);
+    hide(run_reads);
+    hide(worked_each);
+    hide(minus_each);
+    hide(may_each);
+    hide(run_types);
+    reveal(run_at);
+    reveal(sign_at);
+    reveal(run_carries);
+    let k = reads(first).len() as int;
+    let fields = run_fields(first, rest, n).len() as int;
+    let (one, two) = (p.take(fields), p.skip(fields));
+    let next = rest[n as int].1;
+    lemma_run_picks_more(q, first, rest, n, p);
+    let start = worked(q, first, p.take(k));
+    let ty = type_in(q, first);
+    let values = worked_each(q, rest.take(n as int), one.skip(k));
+    let signs = minus_each(q, rest.take(n as int), one.skip(k));
+    let carries = may_each(q, rest.take(n as int));
+    lemma_may_prefix(q, may(q, first), literal_in(first), ty, rest, carries, may(q, next), n);
+    lemma_minus_prefix(
+        q,
+        minus(q, first, p.take(k)),
+        start,
+        may(q, first),
+        literal_in(first),
+        ty,
+        rest,
+        signs,
+        values,
+        carries,
+        minus(q, next, two),
+        worked(q, next, two),
+        may(q, next),
+        n,
+    );
+    assert(signs.push(minus(q, next, two))[n as int] == minus(q, next, two));
+    assert(carries.push(may(q, next))[n as int] == may(q, next));
+}
+
 /// One operator more, as the meaning has it.
 proof fn lemma_run_one_more(q: Asked, first: Expr, rest: Seq<(Calc, Expr)>, n: nat, p: Seq<Value>)
     requires
@@ -4943,59 +5298,9 @@ proof fn lemma_run_one_more(q: Asked, first: Expr, rest: Seq<(Calc, Expr)>, n: n
             )
         }),
 {
-    hide(worked);
-    hide(minus);
-    hide(may);
-    hide(stops);
-    hide(type_in);
-    hide(combined);
-    hide(minus_after);
-    hide(may_after);
-    hide(may_write);
-    hide(numeric);
-    let k = reads(first).len() as int;
-    let kn = run_reads(rest.take(n as int)).len() as int;
-    let fields = run_fields(first, rest, n).len() as int;
-    assert(fields == k + kn);
-    let (one, two) = (p.take(fields), p.skip(fields));
-    let next = rest[n as int].1;
-    let inner = p.skip(k);
-    assert(k + kn <= p.len()) by {
-        assert(p.len() == fields + reads(next).len());
-    }
-    assert(one.take(k) =~= p.take(k));
-    assert(one.skip(k) =~= inner.take(kn));
-    assert(two =~= inner.skip(kn));
-    lemma_each_more(q, rest, n as int, inner);
-    lemma_run_lens(q, rest.take(n as int), inner.take(kn));
-    let start = worked(q, first, p.take(k));
-    let ty = type_in(q, first);
-    let values = worked_each(q, rest.take(n as int), inner.take(kn));
-    let signs = minus_each(q, rest.take(n as int), inner.take(kn));
-    let carries = may_each(q, rest.take(n as int));
-    assert(values.push(worked(q, next, two)).take(values.len() as int) =~= values);
-    lemma_run_prefix(q, start, ty, rest, values, values.push(worked(q, next, two)), n);
-    lemma_may_prefix(q, may(q, first), literal_in(first), ty, rest, carries, may(q, next), n);
-    lemma_minus_prefix(
-        q,
-        minus(q, first, p.take(k)),
-        start,
-        may(q, first),
-        literal_in(first),
-        ty,
-        rest,
-        signs,
-        values,
-        carries,
-        minus(q, next, two),
-        worked(q, next, two),
-        may(q, next),
-        n,
-    );
-    assert(values.push(worked(q, next, two))[n as int] == worked(q, next, two));
-    assert(signs.push(minus(q, next, two))[n as int] == minus(q, next, two));
-    assert(carries.push(may(q, next))[n as int] == may(q, next));
-    assert(run_types(q, rest.take(n + 1 as int)).drop_last() =~= run_types(q, rest.take(n as int)));
+    lemma_run_typed_more(q, first, rest, n);
+    lemma_run_made_more(q, first, rest, n, p);
+    lemma_run_sign_more(q, first, rest, n, p);
 }
 
 /// The type of a run and whether it carries a sign, one operator later.
@@ -5024,6 +5329,7 @@ proof fn lemma_run_typed_more(q: Asked, first: Expr, rest: Seq<(Calc, Expr)>, n:
             )
         }),
 {
+    reveal(run_carries);
     let next = rest[n as int].1;
     let ty = type_in(q, first);
     let carries = may_each(q, rest.take(n as int));
@@ -5032,6 +5338,133 @@ proof fn lemma_run_typed_more(q: Asked, first: Expr, rest: Seq<(Calc, Expr)>, n:
     lemma_may_prefix(q, may(q, first), literal_in(first), ty, rest, carries, may(q, next), n);
     assert(carries.push(may(q, next))[n as int] == may(q, next));
     assert(run_types(q, rest.take(n + 1 as int)).drop_last() =~= run_types(q, rest.take(n as int)));
+}
+
+/// Whether everything a run names on the way has a value.
+#[verifier::opaque]
+spec fn run_named(
+    q: Asked,
+    start: Value,
+    ty: Ty,
+    rest: Seq<(Calc, Expr)>,
+    values: Seq<Value>,
+    n: nat,
+) -> bool {
+    forall|m: nat|
+        0 < m <= n && named_after(rest.len(), m) ==> !(#[trigger] run_made(
+            q,
+            start,
+            ty,
+            rest,
+            values,
+            m,
+        ) is Missing)
+}
+
+/// One operator more names what it gives.
+proof fn lemma_named_more(
+    q: Asked,
+    start: Value,
+    ty: Ty,
+    rest: Seq<(Calc, Expr)>,
+    values: Seq<Value>,
+    last: Value,
+    n: nat,
+)
+    requires
+        0 < n <= rest.len(),
+        values.len() == n - 1,
+    ensures
+        run_named(q, start, ty, rest, values.push(last), n) == (run_named(
+            q,
+            start,
+            ty,
+            rest,
+            values,
+            (n - 1) as nat,
+        ) && (named_after(rest.len(), n) ==> !(run_made(q, start, ty, rest, values.push(last), n)
+            is Missing))),
+{
+    hide(combined);
+    hide(type_in);
+    hide(run_types);
+    reveal(run_named);
+    let more = values.push(last);
+    let before = (n - 1) as nat;
+    assert(more.take(values.len() as int) =~= values);
+    assert forall|m: nat| m <= before implies #[trigger] run_made(q, start, ty, rest, more, m)
+        == run_made(q, start, ty, rest, values, m) by {
+        lemma_run_prefix(q, start, ty, rest, values, more, m);
+    }
+    if run_named(q, start, ty, rest, more, n) {
+        assert forall|m: nat| 0 < m <= before && named_after(rest.len(), m) implies !(
+        #[trigger] run_made(q, start, ty, rest, values, m) is Missing) by {
+            assert(run_made(q, start, ty, rest, more, m) == run_made(
+                q,
+                start,
+                ty,
+                rest,
+                values,
+                m,
+            ));
+        }
+    }
+    if run_named(q, start, ty, rest, values, before) && (named_after(rest.len(), n) ==> !(run_made(
+        q,
+        start,
+        ty,
+        rest,
+        more,
+        n,
+    ) is Missing)) {
+        assert forall|m: nat| 0 < m <= n && named_after(rest.len(), m) implies !(
+        #[trigger] run_made(q, start, ty, rest, more, m) is Missing) by {
+            if m <= before {
+                assert(run_made(q, start, ty, rest, more, m) == run_made(
+                    q,
+                    start,
+                    ty,
+                    rest,
+                    values,
+                    m,
+                ));
+            }
+        }
+    }
+}
+
+/// What is named, said of each.
+proof fn lemma_goes_so_is(
+    q: Asked,
+    first: Expr,
+    rest: Seq<(Calc, Expr)>,
+    n: nat,
+    p: Seq<Value>,
+    place: bool,
+)
+    ensures
+        ({
+            let k = reads(first).len() as int;
+            goes_so(q, first, rest, n, p, place) == (!stops(q, first, p.take(k), place)
+                && !some_operand_stops(q, rest.take(n as int), p.skip(k), place) && forall|m: nat|
+                0 < m <= n && named_after(rest.len(), m) ==> !(#[trigger] run_made(
+                    q,
+                    worked(q, first, p.take(k)),
+                    type_in(q, first),
+                    rest,
+                    worked_each(q, rest.take(n as int), p.skip(k)),
+                    m,
+                ) is Missing))
+        }),
+{
+    hide(worked);
+    hide(stops);
+    hide(type_in);
+    hide(reads);
+    hide(worked_each);
+    hide(some_operand_stops);
+    hide(run_made);
+    reveal(run_named);
 }
 
 /// A run runs where no operand stops it and what it names has a value.
@@ -5061,92 +5494,168 @@ proof fn lemma_run_goes(
                     m,
                 ) is Missing))
         }),
-    decreases n,
+{
+    hide(run_goes);
+    hide(goes_so);
+    lemma_run_goes_named(q, first, rest, n, p, place);
+    lemma_goes_so_is(q, first, rest, n, p, place);
+}
+
+/// What a run has come to is what its operators make of the values so far.
+proof fn lemma_run_at_made(q: Asked, first: Expr, rest: Seq<(Calc, Expr)>, n: nat, p: Seq<Value>)
+    ensures
+        ({
+            let k = reads(first).len() as int;
+            run_at(q, first, rest, n, p) == run_made(
+                q,
+                worked(q, first, p.take(k)),
+                type_in(q, first),
+                rest,
+                worked_each(q, rest.take(n as int), p.skip(k)),
+                n,
+            )
+        }),
+{
+    reveal(run_at);
+}
+
+/// Whether a run goes, what is named said in one word.
+spec fn goes_so(
+    q: Asked,
+    first: Expr,
+    rest: Seq<(Calc, Expr)>,
+    n: nat,
+    p: Seq<Value>,
+    place: bool,
+) -> bool {
+    let k = reads(first).len() as int;
+    &&& !stops(q, first, p.take(k), place)
+    &&& !some_operand_stops(q, rest.take(n as int), p.skip(k), place)
+    &&& run_named(
+        q,
+        worked(q, first, p.take(k)),
+        type_in(q, first),
+        rest,
+        worked_each(q, rest.take(n as int), p.skip(k)),
+        n,
+    )
+}
+
+/// A run before its first operator goes where its first operand does.
+proof fn lemma_goes_zero(q: Asked, first: Expr, rest: Seq<(Calc, Expr)>, p: Seq<Value>, place: bool)
+    requires
+        p.len() == run_fields(first, rest, 0).len(),
+    ensures
+        run_goes(q, first, rest, 0, p, place) == goes_so(q, first, rest, 0, p, place),
 {
     hide(worked);
-    hide(minus);
-    hide(may);
     hide(stops);
     hide(type_in);
-    hide(combined);
     hide(reads);
     let k = reads(first).len() as int;
+    assert(rest.take(0) =~= Seq::<(Calc, Expr)>::empty());
+    assert(run_reads(rest.take(0)).len() == 0);
+    assert(p.take(k) =~= p);
+    assert(!some_operand_stops(q, rest.take(0), p.skip(k), place));
+    assert(run_named(
+        q,
+        worked(q, first, p),
+        type_in(q, first),
+        rest,
+        worked_each(q, rest.take(0), p.skip(k)),
+        0,
+    )) by {
+        reveal(run_named);
+    }
+}
+
+/// And one operator later.
+proof fn lemma_goes_step(
+    q: Asked,
+    first: Expr,
+    rest: Seq<(Calc, Expr)>,
+    before: nat,
+    p: Seq<Value>,
+    place: bool,
+)
+    requires
+        before < rest.len(),
+        p.len() == run_fields(first, rest, before + 1).len(),
+        ({
+            let one = p.take(run_fields(first, rest, before).len() as int);
+            run_goes(q, first, rest, before, one, place) == goes_so(
+                q,
+                first,
+                rest,
+                before,
+                one,
+                place,
+            )
+        }),
+    ensures
+        run_goes(q, first, rest, before + 1, p, place) == goes_so(
+            q,
+            first,
+            rest,
+            before + 1,
+            p,
+            place,
+        ),
+{
+    hide(worked);
+    hide(stops);
+    hide(type_in);
+    hide(reads);
+    hide(run_reads);
+    hide(worked_each);
+    hide(some_operand_stops);
+    let n = before + 1;
+    let k = reads(first).len() as int;
+    let kn = run_reads(rest.take(before as int)).len() as int;
+    let inner = p.skip(k);
+    lemma_each_more(q, rest, before as int, inner);
+    let one = p.take(k + kn);
+    assert(run_fields(first, rest, before).len() == k + kn);
+    assert(one.take(k) =~= p.take(k));
+    assert(one.skip(k) =~= inner.take(kn));
+    assert(p.skip(k + kn) =~= inner.skip(kn));
+    lemma_run_lens(q, rest.take(before as int), inner.take(kn));
+    let start = worked(q, first, p.take(k));
+    let ty = type_in(q, first);
+    let values = worked_each(q, rest.take(before as int), inner.take(kn));
+    let last = worked(q, rest[before as int].1, inner.skip(kn));
+    lemma_named_more(q, start, ty, rest, values, last, n);
+    lemma_run_at_made(q, first, rest, n, p);
+}
+
+/// The same after any number of operators.
+proof fn lemma_run_goes_named(
+    q: Asked,
+    first: Expr,
+    rest: Seq<(Calc, Expr)>,
+    n: nat,
+    p: Seq<Value>,
+    place: bool,
+)
+    requires
+        n <= rest.len(),
+        p.len() == run_fields(first, rest, n).len(),
+    ensures
+        run_goes(q, first, rest, n, p, place) == goes_so(q, first, rest, n, p, place),
+    decreases n,
+{
+    hide(run_goes);
+    hide(goes_so);
     if n == 0 {
-        assert(rest.take(0) =~= Seq::<(Calc, Expr)>::empty());
-        assert(p.take(k) =~= p);
+        lemma_goes_zero(q, first, rest, p, place);
     } else {
         let before = (n - 1) as nat;
-        let kn = run_reads(rest.take(before as int)).len() as int;
-        let inner = p.skip(k);
-        lemma_each_more(q, rest, before as int, inner);
-        let one = p.take(k + kn);
-        assert(one.take(k) =~= p.take(k));
-        assert(one.skip(k) =~= inner.take(kn));
-        assert(p.skip(k + kn) =~= inner.skip(kn));
-        lemma_run_goes(q, first, rest, before, one, place);
-        lemma_run_lens(q, rest.take(before as int), inner.take(kn));
-        let start = worked(q, first, p.take(k));
-        let ty = type_in(q, first);
-        let values = worked_each(q, rest.take(before as int), inner.take(kn));
-        let last = worked(q, rest[before as int].1, inner.skip(kn));
-        assert(worked_each(q, rest.take(n as int), inner) == values.push(last));
-        assert forall|m: nat| m <= before implies #[trigger] run_made(
-            q,
-            start,
-            ty,
-            rest,
-            values.push(last),
-            m,
-        ) == run_made(q, start, ty, rest, values, m) by {
-            assert(values.push(last).take(values.len() as int) =~= values);
-            lemma_run_prefix(q, start, ty, rest, values, values.push(last), m);
+        let one = p.take(run_fields(first, rest, before).len() as int);
+        assert(run_fields(first, rest, before).len() <= p.len()) by {
+            lemma_each_more(q, rest, before as int, p);
         }
-        assert(run_at(q, first, rest, n, p) == run_made(q, start, ty, rest, values.push(last), n));
-        let more = values.push(last);
-        let goes = !stops(q, first, p.take(k), place) && !some_operand_stops(
-            q,
-            rest.take(n as int),
-            inner,
-            place,
-        );
-        if run_goes(q, first, rest, n, p, place) {
-            assert forall|m: nat| 0 < m <= n && named_after(rest.len(), m) implies !(
-            #[trigger] run_made(q, start, ty, rest, more, m) is Missing) by {
-                if m <= before {
-                    assert(run_made(q, start, ty, rest, more, m) == run_made(
-                        q,
-                        start,
-                        ty,
-                        rest,
-                        values,
-                        m,
-                    ));
-                }
-            }
-            assert(goes);
-        }
-        if goes && forall|m: nat|
-            0 < m <= n && named_after(rest.len(), m) ==> !(#[trigger] run_made(
-                q,
-                start,
-                ty,
-                rest,
-                more,
-                m,
-            ) is Missing) {
-            assert forall|m: nat| 0 < m <= before && named_after(rest.len(), m) implies !(
-            #[trigger] run_made(q, start, ty, rest, values, m) is Missing) by {
-                assert(run_made(q, start, ty, rest, more, m) == run_made(
-                    q,
-                    start,
-                    ty,
-                    rest,
-                    values,
-                    m,
-                ));
-            }
-            assert(run_goes(q, first, rest, before, one, place));
-        }
+        lemma_run_goes_named(q, first, rest, before, one, place);
+        lemma_goes_step(q, first, rest, before, p, place);
     }
 }
 
@@ -5174,6 +5683,9 @@ proof fn lemma_run_meaning(
             &&& stops(q, of, p, place) == !run_goes(q, first, rest, rest.len(), p, place)
         },
 {
+    reveal(run_at);
+    reveal(sign_at);
+    reveal(run_carries);
     assert(rest.take(rest.len() as int) =~= rest);
     if p.len() == reads(of).len() {
         lemma_run_goes(q, first, rest, rest.len(), p, place);
@@ -5285,17 +5797,6 @@ proof fn lemma_run_unsigned_later(
     ensures
         sign_at(q, first, rest, n, p) == under_zero(q, run_at(q, first, rest, n, p)),
 {
-    hide(run_at);
-    hide(sign_at);
-    hide(run_carries);
-    hide(may_after);
-    hide(may_write);
-    hide(minus_after);
-    hide(under_zero);
-    hide(minus);
-    hide(may);
-    hide(worked);
-    hide(reads);
     let before = (n - 1) as nat;
     lemma_each_more(q, rest, before as int, Seq::empty());
     assert(run_fields(first, rest, n) =~= run_fields(first, rest, before) + reads(
@@ -5328,13 +5829,12 @@ proof fn lemma_run_unsigned_first(q: Asked, first: Expr, rest: Seq<(Calc, Expr)>
     ensures
         sign_at(q, first, rest, 0, p) == under_zero(q, run_at(q, first, rest, 0, p)),
 {
-    hide(under_zero);
-    hide(may);
-    hide(worked);
-    hide(minus);
     let k = reads(first).len() as int;
-    assert(rest.take(0) =~= Seq::<(Calc, Expr)>::empty());
+    assert(run_reads(rest.take(0)).len() == 0) by {
+        reveal(run_reads);
+    }
     assert(p.take(k) =~= p);
+    lemma_run_zero(q, first, rest, p);
     lemma_unsigned(q, first, p);
 }
 
@@ -5666,7 +6166,7 @@ proof fn lemma_run_step_values(
         lemma_unsigned(q, next, two);
     }
     if let Some(l) = literals[0] {
-        assert(rest.take(0) =~= Seq::<(Calc, Expr)>::empty());
+        lemma_run_zero(q, first, rest, one);
         assert(x == worked(q, first, one.take(k)));
         assert(x == itself(l.means()));
         assert(may(q, first) == (x == Value::Real(0x8000_0000_0000_0000u64)));
@@ -5873,6 +6373,7 @@ proof fn lemma_run_start(a: Lower, b: Lower, first: Expr, rest: Seq<(Calc, Expr)
             p,
         ) implies run_comes(first, rest, 0, r.val.term, r.sign, places)(q, w, here, p) by {
         assert(p.take(k) =~= p);
+        lemma_run_zero(q, first, rest, p);
     }
     lemma_grew_so(
         a,
@@ -5883,9 +6384,32 @@ proof fn lemma_run_start(a: Lower, b: Lower, first: Expr, rest: Seq<(Calc, Expr)
         run_runs(first, rest, 0, places),
         run_comes(first, rest, 0, r.val.term, r.sign, places),
     );
+    assert forall|q: Asked, w: World, at: Scope|
+        #![trigger a.fits(q, w, at)]
+        a.fits(q, w, at) implies r.val.ty == run_type(
+        type_in(q, first),
+        run_types(q, rest.take(0)),
+    ) && (r.sign is Some) == (a.reads.signs && run_carries(q, first, rest, 0)) by {
+        lemma_run_zero(q, first, rest, Seq::empty());
+    }
     if a.reads.script is None && !names_a_field(first) {
         lemma_no_reads(first);
         assert(Seq::<Value>::empty().take(0) =~= Seq::<Value>::empty());
+        assert forall|q: Asked, w: World, at: Scope|
+            #![trigger a.fits(q, w, at)]
+            a.fits(q, w, at) implies worth(
+            w,
+            r.val.term,
+            at,
+            run_at(q, first, rest, 0, Seq::empty()),
+        ) && (r.sign matches Some(s) ==> worth(
+            w,
+            s,
+            at,
+            sign_value(sign_at(q, first, rest, 0, Seq::empty())),
+        )) by {
+            lemma_run_zero(q, first, rest, Seq::empty());
+        }
     }
 }
 

@@ -512,11 +512,12 @@ pub open spec fn written_as_ipv6(v: Value) -> bool {
 
 /// How `string` writes one value of such a type. A text is itself. Elasticsearch
 /// says how such an address is written, and where the type is not known also a
-/// real number and a time.
+/// real number and a time. A list is neither of these two, also a list of one
+/// that a function made: `type_of` calls it a `list`, and no field reads as one.
 pub open spec fn string_of(q: Asked, ty: Ty, v: Value) -> Value {
     if ty is Text || ty is Null {
         v
-    } else if ty is Ip && written_as_ipv6(v) || ty is Unknown && (one(v) is Real || one(v) is Time
+    } else if ty is Ip && written_as_ipv6(v) || ty is Unknown && (v is Real || v is Time
         || written_as_ipv6(v)) {
         told::answer(q.env, "string"@, seq![v])
     } else {
