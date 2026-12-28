@@ -26,7 +26,7 @@ use crate::form::{Choice, Constant, Order, Plan, Term};
 use crate::made::{plainly, says_term};
 use crate::profile::Profile;
 #[cfg(verus_keep_ghost)]
-use crate::told::{gives, lemma_plain_gives, worth};
+use crate::told::{gives, lemma_constant_worth, lemma_plain_gives, worth};
 use crate::words::{Dir, Place};
 
 /// What a value is, as far as the search's text says.
@@ -422,8 +422,18 @@ pub(super) fn ordered(keys: impl Iterator<Item = (Term, bool)>) -> Order {
 }
 
 /// A whole number.
+#[verus_spec(r =>
+    ensures
+        forall|w: World, at: Scope| #[trigger] worth(w, r, at, Value::Int(of as int)),
+)]
 pub(super) fn whole(of: i64) -> Term {
-    Term::constant(Constant::Int(of))
+    let r = Term::constant(Constant::Int(of));
+    proof! {
+        assert forall|w: World, at: Scope| #[trigger] worth(w, r, at, Value::Int(of as int)) by {
+            lemma_constant_worth(w, Constant::Int(of), r, at);
+        }
+    }
+    r
 }
 
 /// A list, or nothing where it has no element: Splunk has no empty list.
