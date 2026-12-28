@@ -114,6 +114,25 @@ const TOJSON: Options = &[
 /// The types `tojson` writes a field as: `auto(a)`.
 const CASTS: &[&str] = &["auto", "bool", "json", "none", "num", "str"];
 
+const APPEND: Options = &[
+    ("extendtimerange", Value::Boolean),
+    ("maxtime", Value::Whole),
+    ("maxout", Value::Whole),
+    ("timeout", Value::Whole),
+    ("run_in_preview", Value::Boolean),
+];
+
+const APPENDCOLS: Options = &[
+    ("override", Value::Boolean),
+    ("extendtimerange", Value::Boolean),
+    ("maxtime", Value::Whole),
+    ("maxout", Value::Whole),
+    ("timeout", Value::Whole),
+    ("run_in_preview", Value::Boolean),
+];
+
+const APPENDPIPE: Options = &[("run_in_preview", Value::Boolean)];
+
 /// One word of a command.
 struct Word<'a> {
     /// As written.
@@ -278,10 +297,14 @@ impl Seen {
                 .then(|| format!("be one of {}, in small letters", one_of(values))),
             Value::Any => None,
         }?;
-        let message = format!(
-            "`{name}` of `{command}` must {takes}, not `{}`",
-            quoted(value)
-        );
+        let message = if value.is_empty() {
+            format!("`{name}` of `{command}` must {takes}: write the value right after the `=`")
+        } else {
+            format!(
+                "`{name}` of `{command}` must {takes}, not `{}`",
+                quoted(value)
+            )
+        };
         Some(Finding::new(message, word.range))
     }
 }
@@ -719,6 +742,48 @@ fn tojson(node: &SyntaxNode) -> Option<Finding> {
     })
 }
 
+/// `append`, `appendcols` and `appendpipe`: their options, then a subsearch, which is last.
+// unproved(pending #5394)
+fn appended(node: &SyntaxNode, command: &str, options: Options) -> Option<Finding> {
+    let words = words(node);
+    let mut seen = Seen::default();
+    for (index, word) in words.iter().enumerate().filter(|(_, w)| !w.subsearch) {
+        let option = word.option();
+        if let Some((name, value)) = &option
+            && let Some(at) = known(options, name)
+        {
+            if let Some(found) = seen.check(command, options, at, value, word) {
+                return Some(found);
+            }
+            continue;
+        }
+        // It may stand for anything, a `[` too.
+        if word.open {
+            return None;
+        }
+        let apart = word.text.starts_with('=')
+            || words
+                .get(index + 1)
+                .is_some_and(|next| next.text.starts_with('='));
+        if apart {
+            return Some(blank_at_equals(word));
+        }
+        if let Some((name, _)) = option {
+            return Some(no_option(command, &name, word));
+        }
+        let message = format!(
+            "`{command}` takes its options and then a subsearch, not `{}`",
+            quoted(&word.text)
+        );
+        return Some(Finding::new(message, word.range));
+    }
+    let last = words.last()?;
+    (!last.subsearch && !words.iter().any(|w| w.open)).then(|| {
+        let message = format!("write the subsearch of `{command}` last: `{command} [search ...]`");
+        Finding::new(message, last.range)
+    })
+}
+
 /// What Splunk refuses of one of this module's commands.
 pub(super) fn check(node: &SyntaxNode) -> Option<Finding> {
     match node.kind() {
@@ -730,6 +795,9 @@ pub(super) fn check(node: &SyntaxNode) -> Option<Finding> {
         K::SPATH_COMMAND => spath(node),
         K::TOJSON_COMMAND => tojson(node),
         K::CATALOG_COMMAND => match &*command_word(node) {
+            "append" => appended(node, "append", APPEND),
+            "appendcols" => appended(node, "appendcols", APPENDCOLS),
+            "appendpipe" => appended(node, "appendpipe", APPENDPIPE),
             "inputcsv" => table(node, "inputcsv", INPUTCSV),
             _ => None,
         },
