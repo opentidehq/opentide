@@ -22,12 +22,12 @@ use super::{Cond, Left, Lower, fields_in, is_field, literal_of, names_of, reads_
 use crate::eql::meaning::Asked;
 #[cfg(verus_keep_ghost)]
 use crate::eql::meaning::conditions::{
-    Nulled, absent, anywhere, bare, boxed_run, computed_beside, constant, double_typed, unordered,
+    Nulled, absent, anywhere, bare, boxed_run, computed_beside, constant, double_typed,
     has_null as nulls_within, has_run, is_condition as is_truth, is_order,
     is_remainder as remainder, is_run, is_zero_written, mapped_in, minus_zero_unknown,
     moves_dividend, moves_factor, named_beside_null, names_on_the_way, nulled, nulled_run,
-    of_values, plain_numbers, planned, planned_null, text_of_sign,
-    twice_box, unknown_under_string, unsure_order, unsure_sum, whole,
+    of_values, plain_numbers, planned, planned_null, text_of_sign, twice_box, unknown_under_string,
+    unordered, unsure_order, unsure_sum, whole,
 };
 #[cfg(verus_keep_ghost)]
 use crate::eql::meaning::values::{
