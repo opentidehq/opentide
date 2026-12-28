@@ -25,6 +25,8 @@ use opentide_semantics::text::{digits_value, leading, read_number, unsigned};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Value, one};
 #[cfg(verus_keep_ghost)]
+use opentide_semantics::value::Text;
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::words::Quotient;
 
 use super::expr::{Lower, Stands, constant, pure, whole};
@@ -450,6 +452,27 @@ proof fn lemma_negated_premises(q: Asked, choosing: bool, stands: Stands, e: Exp
     assert(covered(q, choosing, x));
 }
 
+/// What names a side of no known type: its column, or `?`.
+pub(super) open spec fn side_name(of: Val) -> Text {
+    match column_in(of.term) {
+        Some(name) => name,
+        None => "?"@,
+    }
+}
+
+/// The names of the sides of no known type, between `/`.
+pub(super) open spec fn undecided_names(left: Val, right: Val) -> Text {
+    if left.ty is Unknown && right.ty is Unknown {
+        side_name(left).push('/') + side_name(right)
+    } else if left.ty is Unknown {
+        side_name(left)
+    } else if right.ty is Unknown {
+        side_name(right)
+    } else {
+        Seq::empty()
+    }
+}
+
 /// `r` is `of` kept to the 32 bits of an `integer`: of a whole number or nothing
 /// it has that number where it has 32, and nothing else.
 pub(super) open spec fn narrowed(r: Term, of: Term) -> bool {
@@ -860,7 +883,10 @@ fn divided(left: &Val, right: &Val, result: &str) -> Term {
 }
 
 /// The names of the sides of no known type, between `/`.
-// unproved(pending #5242)
+#[verus_spec(r =>
+    ensures
+        r@ == undecided_names(*left, *right),
+)]
 fn undecided(left: &Val, right: &Val) -> String {
     let mut of = String::new();
     let first = matches!(left.ty, Ty::Unknown);
@@ -873,11 +899,12 @@ fn undecided(left: &Val, right: &Val) -> String {
         }
         of.push_str(right.column().unwrap_or("?"));
     }
+    proof! { assert(of@ =~= undecided_names(*left, *right)); }
     of
 }
 
 /// Whether a number can be the base of a logarithm.
-// unproved(pending #5242)
+// unproved(library): `f64::abs`, which vstd does not specify.
 fn is_base(n: f64) -> bool {
     n > 0.0 && (n - 1.0).abs() > 0.0
 }
