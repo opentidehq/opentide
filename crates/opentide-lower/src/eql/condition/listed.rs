@@ -9,7 +9,12 @@ use super::{
     literals_of, reads_a_field, reads_a_sure_field, texts_but_null,
 };
 #[cfg(verus_keep_ghost)]
+use crate::eql::meaning::conditions::bare;
+#[cfg(verus_keep_ghost)]
+use crate::eql::meaning::values::type_in;
+#[cfg(verus_keep_ghost)]
 use crate::eql::meaning::{self, Asked};
+use crate::esql::value::Ty;
 use crate::eql::value::{Folded, Literal, expression, folded, glob, wild};
 use crate::form::{Op, Predicate, Term};
 use crate::index::{any_of, negated, test};
@@ -64,12 +69,9 @@ impl Lower<'_> {
         how: How,
         values: &[Expr],
     ) -> Cond {
-        // Elasticsearch drops a `+` before a field.
-        if let Says::Signed { minus: false, of } = &left.says
-            && reads_a_field(of)
-        {
-            return self.predicate(of, negate, how, values);
-        }
+        // The index is asked about a field, also where the query writes `+f` or
+        // `string(f)` of text.
+        let left = self.listed_field(left).unwrap_or(left);
         let script = !is_field(left);
         let literals = literals_of(values);
         let texts = literals.as_deref().and_then(texts_but_null);
@@ -130,6 +132,38 @@ impl Lower<'_> {
             of = self.of_constants(of, &[left], null);
         }
         Self::turned(of, negate)
+    }
+
+    /// The field a value is, where the index is asked about one: also `+f`, and
+    /// `string(f)` of a field of text.
+    #[verus_spec(r =>
+        ensures
+            forall|q: Asked, w: World, at: Scope|
+                #![trigger self.fits(q, w, at)]
+                self.fits(q, w, at) ==> match r {
+                    Some(f) => *f == bare(q, *node) && f.says is Field
+                        && (type_in(q, *node) is Text <==> type_in(q, *f) is Text),
+                    None => !(bare(q, *node).says is Field),
+                },
+        decreases node,
+    )]
+    fn listed_field<'e>(&self, node: &'e Expr) -> Option<&'e Expr> {
+        match &node.says {
+            Says::Field { .. } => Some(node),
+            Says::Signed { minus: false, of } => self.listed_field(of),
+            Says::Call { name, args, .. } if name.as_str() == "string" && args.len() == 1 => {
+                let field = self.listed_field(&args[0])?;
+                match &field.says {
+                    Says::Field { name, .. }
+                        if matches!(self.ty(self.stands_for(name)), Ty::Text) =>
+                    {
+                        Some(field)
+                    }
+                    _ => None,
+                }
+            }
+            _ => None,
+        }
     }
 
     /// Whether a value is among some, by an operator.

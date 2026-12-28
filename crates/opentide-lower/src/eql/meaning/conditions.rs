@@ -1556,21 +1556,15 @@ pub open spec fn all_rounded(q: Asked, of: Expr, among: Seq<Written>) -> Seq<Wri
     among.map_values(|w: Written| rounded_to(number_kind(q, of), w))
 }
 
-/// A list asked of a field: a sign before the field goes over to each literal,
-/// "a literal beside such a field is rounded", and minus zero is found as by `==`.
-pub open spec fn finds_in_field(
-    q: Asked,
-    how: How,
-    field: Expr,
-    turned: bool,
-    among: Seq<Written>,
-) -> bool {
+/// A list asked of a field: "a literal beside such a field is rounded", and minus
+/// zero is found as by `==`.
+pub open spec fn finds_in_field(q: Asked, how: How, field: Expr, among: Seq<Written>) -> bool {
     match field.says {
         Says::Field { name, .. } => {
             let v = value_of(q, name@);
             let doubles = type_in(q, field) is Double;
             let kind = field_kind(q, name@, type_in(q, field));
-            let own = among.map_values(|w: Written| indexed_as(kind, gone_over(turned, w)));
+            let own = among.map_values(|w: Written| indexed_as(kind, w));
             let minus = |w: Written|
                 doubles && (w matches Written::Real(bits, _) && bits == 0x8000_0000_0000_0000u64);
             index_finds(q, how, v, own.filter(|w: Written| !minus(w))) || (exists|i: int|
@@ -1584,18 +1578,22 @@ pub open spec fn finds_in_field(
 }
 
 /// Whether what is looked for, which reads a mapped field, is among the
-/// literals.
+/// literals. A field is asked of the index, also as `+f` and as `string(f)` of
+/// text. With a `-` before it a script computes it, for a list takes no sign
+/// over to its literals as `==` does: of `d` = 0.0 and -2.0, `(-d) == 0` finds
+/// the first, and `(-d) in (0)` and `(-d) in (0, 2)` do not.
 pub open spec fn finds(q: Asked, how: How, of: Expr, among: Seq<Written>) -> bool {
-    match signed_field(bare(q, of)) {
-        Some((field, turned)) => finds_in_field(q, how, field, turned, among),
-        None => exists|picks: Seq<Value>| #[trigger]
+    if bare(q, of).says is Field {
+        finds_in_field(q, how, bare(q, of), among)
+    } else {
+        exists|picks: Seq<Value>| #[trigger]
             are_picks(q, reads(of), picks) && !(computed(q, of, picks) is Missing) && script_finds(
                 q,
                 how,
                 computed(q, of, picks),
                 all_rounded(q, of, among),
                 false,
-            ),
+            )
     }
 }
 
