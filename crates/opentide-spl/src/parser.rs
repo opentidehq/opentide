@@ -1,8 +1,10 @@
-//! SPL's grammar as functions over [`opentide_parse::Parser`]: the entry
-//! point, the pipeline and its stages. The search terms are in `search`;
-//! the commands that have a rule of their own come in later PRs of the
-//! series, and until then every command but `search` is read as a command
-//! with arguments no rule models yet.
+//! SPL's grammar as functions over [`opentide_parse::Parser`]: the entry point, the pipeline and
+//! its stages, and which rule a command's name leads to. The terms of a search and subsearches are
+//! in `search`, expressions in `expr`, the stats family in `stats`, the commands of fields and rows
+//! in `table`, and the others in `rest`.
+//!
+//! Proved (docs/internal/proofs.md): `read` reports no error exactly for the queries that
+//! `crate::grammar` accepts, unless it says which limit it hit.
 
 pub(crate) mod expr;
 mod rest;
@@ -689,6 +691,30 @@ pub(super) mod tests {
             )
         }));
         out
+    }
+
+    /// `lexemes_of` and `escapes_nothing` are functions of the text: what is asked twice is
+    /// answered the same, and the end of a text is read as `ends_in_an_escape` says.
+    #[test]
+    fn the_trusted_reads_of_a_query_are_as_stated() {
+        for (source, nothing) in [
+            ("", false),
+            ("a", false),
+            ("\\", true),
+            (r"path=C:\dir\", true),
+            ("path=C:\\dir\\ \n\t", true),
+            (r"path=C:\dir\\", false),
+            (r"a\\\", true),
+            (r#"a="b\\""#, false),
+            (r"search a ```x\```", false),
+            (r"a \b", false),
+        ] {
+            let read = lexemes(source);
+            assert_eq!(read, lex(source), "{source}");
+            assert_eq!(read, lexemes(source), "{source}");
+            let input = Input::new(source, read, GRAMMAR);
+            assert_eq!(ends_in_an_escape(source, &input), nothing, "{source}");
+        }
     }
 
     #[test]

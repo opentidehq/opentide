@@ -386,18 +386,18 @@ pub open spec fn grouped(t: Seq<Tok>, i: int, chart: bool) -> Option<int>
 pub open spec fn over_clause(t: Seq<Tok>, i: int) -> Option<int>
     decreases left(t, i), 25nat,
 {
-        let j = comma_run(t, i + 1);
-        if keyword(t, j, "by"@) || j < i {
-            None
-        } else {
-            match onward(i, by_field(t, j)) {
-                Some(e) => match options(t, e, false) {
-                    Some((o, _)) => Some(o),
-                    None => None,
-                },
+    let j = comma_run(t, i + 1);
+    if keyword(t, j, "by"@) || j < i {
+        None
+    } else {
+        match onward(i, by_field(t, j)) {
+            Some(e) => match options(t, e, false) {
+                Some((o, _)) => Some(o),
                 None => None,
-            }
+            },
+            None => None,
         }
+    }
 }
 
 /// `over_clause? ("by" ...)?`.
@@ -532,8 +532,11 @@ pub open spec fn aggregates(
     let j = comma_run(t, i);
     if j < i {
         None
-    } else if stage_end(t, j) || any && keyword(t, j, "over"@) || (any || groups) && keyword(t, j, "by"@)
-        || any && chart && keyword(t, j, "where"@) {
+    } else if stage_end(t, j) || any && keyword(t, j, "over"@) || (any || groups) && keyword(
+        t,
+        j,
+        "by"@,
+    ) || any && chart && keyword(t, j, "where"@) {
         Some((j, any, some))
     } else if aggregate_at(t, j) {
         match aggregate(t, j) {
@@ -556,7 +559,8 @@ pub open spec fn stats_arguments(t: Seq<Tok>, i: int, chart: bool, geo: bool) ->
 {
     let groups = !chart && !geo;
     match aggregates(t, i, chart, groups, false, false) {
-        Some((a, any, some)) => if a < i || !(any || groups && keyword(t, a, "by"@) || geo && some) {
+        Some((a, any, some)) => if a < i || !(any || groups && keyword(t, a, "by"@) || geo
+            && some) {
             None
         } else {
             arguments_end(t, a, chart)
