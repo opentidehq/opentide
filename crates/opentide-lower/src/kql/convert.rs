@@ -18,6 +18,8 @@ use opentide_semantics::json as formal;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::meaning::World;
 #[cfg(verus_keep_ghost)]
+use opentide_semantics::module as means;
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::text::fold;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::Text;
@@ -38,6 +40,8 @@ use super::meaning::Asked;
 #[cfg(verus_keep_ghost)]
 use super::meaning::values::{as_written, asks, converted as value_converted, counted};
 #[cfg(verus_keep_ghost)]
+use super::meaning::{loose, number_type, whole_type};
+#[cfg(verus_keep_ghost)]
 use super::own::{constant_in, constant_int, constant_text};
 use super::rows::{given, made, of_row};
 use super::types::Type;
@@ -48,10 +52,14 @@ use crate::form::{
     Agg, Aggregate, Argument, Boxed, Constant, Json, Op, Plan, Predicate, Term, Why, list, under,
 };
 #[cfg(verus_keep_ghost)]
-use crate::made::plainly;
+use crate::made::{plainly, says_term};
 use crate::profile::Profile;
 #[cfg(verus_keep_ghost)]
-use crate::told::outcomes::{Comes, worth_any};
+use crate::told::outcomes::drafts::{
+    argument_worth, lemma_boxed_worth_any, lemma_plain_worth_any, unknown_box,
+};
+#[cfg(verus_keep_ghost)]
+use crate::told::outcomes::{Comes, just, worth_any};
 #[cfg(verus_keep_ghost)]
 use crate::told::value_in;
 use crate::words::{Case, Truth};
@@ -184,6 +192,7 @@ pub(super) fn converted(profile: &Profile, term: Term, from: Type, to: Type) -> 
     made(profile, "conversion", &name, vec![given(term)])
 }
 
+// unproved(pending #5243)
 /// A constant as a constant of another type, where that can be told here.
 fn constant_as(term: &Term, from: Type, to: Type) -> Option<Constant> {
     match term.as_constant() {
@@ -273,6 +282,10 @@ fn bool_text(of: bool, from: Type) -> String {
 /// Whether a value of one type has to be converted to stand beside one of
 /// another: one of several types stays, and a whole number is a number of
 /// either kind.
+#[verus_spec(r =>
+    ensures
+        r == !(loose(from) || from == to || whole_type(from) && number_type(to)),
+)]
 pub(super) fn converts(from: Type, to: Type) -> bool {
     !(from.is_loose() || from.is(to) || from.is_whole() && to.is_number())
 }
@@ -328,6 +341,7 @@ fn elements_of_list(profile: &Profile, of: &Term, to: Type) -> Option<Vec<Term>>
     changed.then_some(elements)
 }
 
+// unproved(pending #5243)
 /// An element of a constant list as a value of a type; `None` where it stays.
 fn element_as(profile: &Profile, of: &Json, to: Type) -> Option<Term> {
     let (term, from) = match &of.kind {
@@ -460,6 +474,7 @@ fn real_text(bits: u64) -> Option<String> {
     plain.then(|| format!("{of:?}"))
 }
 
+// unproved(pending #5243)
 /// Adds the converted elements of a list: one constant list where they all are
 /// constants, else each a value.
 fn put_list(elements: Vec<Term>, to: Type, out: &mut Vec<(Term, Type)>) {
@@ -482,10 +497,10 @@ fn put_list(elements: Vec<Term>, to: Type, out: &mut Vec<(Term, Type)>) {
     }
 }
 
+// unproved(pending #5243)
 /// Whether a value of a list matches nothing and is left out: a null beside a
 /// text, and beside a guid a text that is none. A null written beside a guid
 /// stays: it leaves `!in` unknown.
-// unproved(pending #5243)
 fn is_left_out(of: &Json, to: Type) -> bool {
     match &of.kind {
         Is::Null => matches!(to, Type::Str),
@@ -504,27 +519,104 @@ fn is_dropped(of: &Term, to: Type) -> bool {
 }
 
 /// [`has_null`] of values with their types.
+#[verus_spec(r =>
+    ensures
+        r == exists|i: int| 0 <= i < values@.len() && null_in((#[trigger] values@[i]).0),
+)]
 pub(super) fn has_null_among(values: &[(Term, Type)]) -> bool {
-    values.iter().any(|(value, _)| holds_null(value))
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= values@.len(),
+            forall|k: int| 0 <= k < i ==> !null_in((#[trigger] values@[k]).0),
+        decreases values@.len() - i,
+    ))]
+    while i < values.len() {
+        if holds_null(&values[i].0) {
+            return true;
+        }
+        i += 1;
+    }
+    false
 }
 
 /// Whether a value of a list, or an element of a constant one, is null.
+#[verus_spec(r =>
+    ensures
+        r == exists|i: int| 0 <= i < values@.len() && null_in(#[trigger] values@[i]),
+)]
 pub(super) fn has_null(values: &[Term]) -> bool {
-    values.iter().any(holds_null)
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= values@.len(),
+            forall|k: int| 0 <= k < i ==> !null_in(#[trigger] values@[k]),
+        decreases values@.len() - i,
+    ))]
+    while i < values.len() {
+        if holds_null(&values[i]) {
+            return true;
+        }
+        i += 1;
+    }
+    false
 }
 
+verus! {
+
+/// Whether a term is written as the constant null, or as a constant list with
+/// one in it.
+pub(super) open spec fn null_in(of: Term) -> bool {
+    &&& !(get(of.formal(), "type"@) matches Some(formal::Json::Str(_)))
+    &&& get(of.formal(), "const"@) matches Some(j) && (j is Null || (j matches formal::Json::List(
+        all,
+    ) && exists|k: int| 0 <= k < all.len() && (#[trigger] all[k]) is Null))
+}
+
+} // verus!
+
 /// Whether a term is the constant null or a constant list with one in it.
+#[verus_spec(r =>
+    ensures
+        r == null_in(*of),
+)]
 fn holds_null(of: &Term) -> bool {
     let Some((value, None)) = of.as_constant() else {
         return false;
     };
+    proof! { crate::made::lemma_json(*value); }
     match &value.kind {
         Is::Null => true,
-        Is::List(all) => all.iter().any(|one| matches!(one.kind, Is::Null)),
+        Is::List(all) => {
+            proof_decl! { let ghost written = json(*value)->List_0; }
+            let mut i = 0;
+            #[cfg_attr(verus_keep_ghost, verus_spec(
+                invariant
+                    i <= all@.len(),
+                    written.len() == all@.len(),
+                    json(*value) == formal::Json::List(written),
+                    get(of.formal(), "const"@) == Some(json(*value)),
+                    !(get(of.formal(), "type"@) matches Some(formal::Json::Str(_))),
+                    forall|k: int| 0 <= k < all@.len() ==> #[trigger] written[k] == json(all@[k]),
+                    forall|k: int| 0 <= k < i ==> !((#[trigger] written[k]) is Null),
+                decreases all@.len() - i,
+            ))]
+            while i < all.len() {
+                if matches!(all[i].kind, Is::Null) {
+                    proof! { assert(written[i as int] is Null); }
+                    return true;
+                }
+                proof! { assert(written[i as int] == json(all@[i as int])); }
+                i += 1;
+            }
+            false
+        }
         _ => false,
     }
 }
 
+// unproved(pending #5243): the meaning gives `-i` of an `int` column its
+// own type, and Kusto a `long`
 /// `-x`.
 pub(super) fn negative(profile: &Profile, term: Term, ty: Type) -> (Term, Type) {
     if let Some(minus) = minus_of(&term) {
@@ -542,6 +634,7 @@ pub(super) fn negative(profile: &Profile, term: Term, ty: Type) -> (Term, Type) 
     (Term::call("multiply", vec![term, minus_one]), ty)
 }
 
+// unproved(pending #5243)
 /// A constant number with the other sign, where there is one.
 fn minus_of(term: &Term) -> Option<Constant> {
     match term.as_constant() {
@@ -554,6 +647,7 @@ fn minus_of(term: &Term) -> Option<Constant> {
     }
 }
 
+// unproved(pending #5243)
 /// The test that a term of a `bool` is, negated where asked.
 pub(super) fn negated_test(made: Term, negated: bool) -> Predicate {
     let test = match under(made.draft(), "bool") {
@@ -663,6 +757,8 @@ pub(super) fn member(of: Term, name: Term) -> Term {
     Term::call("get", vec![Term::call("least", vec![of]), name])
 }
 
+// unproved(pending #5243): a row of the profile reads it, which the
+// meaning of `a[b]` does not allow
 /// The element of a list with a number. A column that has a list of one reads as
 /// its element, so a call that is of a list makes it one again; no module can tell
 /// the two, and an array is what a query means that asks for its first element.
@@ -680,6 +776,7 @@ pub(super) fn nth(profile: &Profile, of: Term, number: Term) -> Term {
     }
 }
 
+// unproved(pending #5243)
 /// The list of one value. What a row wrote once is already the first of a list of
 /// one ([`crate::fill::once`]), and that list is taken as it is.
 fn in_a_list(of: Term) -> Term {
@@ -747,6 +844,7 @@ pub(super) fn element(profile: &Profile, object: Term, index: (Term, Type)) -> T
     }
 }
 
+// unproved(pending #5243)
 /// A column as the values of a list: converted where its type is another than
 /// the tested value's. A null stays none, also as a text.
 pub(super) fn column(profile: &Profile, name: &str, ty: Type, to: Option<Type>) -> (Term, Type) {
@@ -774,6 +872,7 @@ pub(super) fn whole_list(of: Term) -> Term {
     Term::call("slice", vec![of, Term::constant(Constant::Int(0))])
 }
 
+// unproved(pending #5243)
 /// The elements that `mv-apply` makes rows of: a list's, and of a bag one for each
 /// of its keys, none for an empty one. A column's bag may be a list of one that
 /// holds it, which is what a query of an event's arrays means: it is one element.
@@ -801,6 +900,7 @@ pub(super) fn elements_of(of: Term) -> Term {
     Term::choose(vec![(is_list, of), (empty, none)], Some(entries))
 }
 
+// unproved(pending #5243)
 /// Whether a list of one is told from its element: what makes a list or takes a
 /// part of a value gives it as it is, and a column does not.
 pub(super) fn is_exact(of: &Json) -> bool {
@@ -888,14 +988,57 @@ fn calls(of: &Json, name: &str) -> bool {
     }
 }
 
+verus! {
+
+/// A term that is read as a text comes to it.
+proof fn lemma_plain_text(w: World, of: Term, at: Scope, text: Text)
+    requires
+        forall|x: means::Term| #[trigger]
+            says_term(of.formal(), x) ==> x == means::Term::Const(Value::Str(text)),
+    ensures
+        worth_any(w, of, at, just(Value::Str(text))),
+{
+    lemma_plain_worth_any(w, of, means::Term::Const(Value::Str(text)), at);
+}
+
+} // verus!
+
 /// What reads a parameter of the query that has no value.
+#[verus_spec(r =>
+    ensures
+        plainly(r.formal()),
+        forall|w: World, at: Scope| #[trigger]
+            worth_any(
+                w,
+                r,
+                at,
+                unknown_box(w.env, "a parameter of the query"@, seq![just(Value::Str(name@))]),
+            ),
+)]
 pub(super) fn unset(name: &str) -> Term {
-    let name = vec![Argument::Of(Term::text(name))];
-    Term::boxed(Boxed::new(
+    let text = Term::text(name);
+    proof_decl! { let ghost written = text; }
+    let of = Boxed::new(
         "a parameter of the query",
         Why::Unresolved,
-        name,
-    ))
+        vec![Argument::Of(text)],
+    );
+    let r = Term::boxed(of);
+    proof! {
+        assert forall|w: World, at: Scope| #[trigger]
+            worth_any(
+                w,
+                r,
+                at,
+                unknown_box(w.env, "a parameter of the query"@, seq![just(Value::Str(name@))]),
+            ) by {
+            let args = seq![just(Value::Str(name@))];
+            lemma_plain_text(w, written, at, name@);
+            assert(argument_worth(w, of.args@[0], at, args[0]));
+            lemma_boxed_worth_any(w, r, of, at, args);
+        }
+    }
+    r
 }
 
 /// What a dynamic value is converted to beside a value of a type.
@@ -919,6 +1062,7 @@ fn suffix_of(name: &str) -> Option<&str> {
     }
 }
 
+// unproved(pending #5243)
 /// A custom table's column says its type in its name.
 pub(super) fn custom(name: &str) -> Type {
     if let Some(suffix) = suffix_of(name) {
