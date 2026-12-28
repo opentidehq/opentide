@@ -46,8 +46,6 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use super::expr::{Lower, Stands};
 #[cfg(verus_keep_ghost)]
-use super::texts_proof::{lemma_call_as_read, lemma_function_get};
-#[cfg(verus_keep_ghost)]
 use super::fits::{
     agrees_furthest, agrees_list_functions, agrees_list_types, agrees_slice, agrees_sort,
     agrees_union, calls, cols_of, column_in, const_of, covered, deduplicated, fits, fits_64,
@@ -62,6 +60,8 @@ use super::once::{held_as, lemma_held, once_name, premises};
 use super::texts_proof::{
     function_names, lemma_argument, lemma_call_value, lemma_choose_one, lemma_two_to,
 };
+#[cfg(verus_keep_ghost)]
+use super::texts_proof::{lemma_call_as_read, lemma_function_get};
 #[cfg(verus_keep_ghost)]
 use super::value::{Ty, Val};
 #[cfg(verus_keep_ghost)]
