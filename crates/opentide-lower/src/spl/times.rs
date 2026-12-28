@@ -40,7 +40,8 @@ use crate::made::{
 };
 #[cfg(verus_keep_ghost)]
 use crate::told::{
-    alike, gives, lemma_constant_worth, lemma_known, lemma_moved_gives, mover, moves, worth,
+    alike, answer, argument_gives, gives, lemma_box_gives, lemma_constant_worth, lemma_known,
+    lemma_moved_gives, lemma_plain_gives, mover, moves, worth,
 };
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::canonical::{get, has_key};
@@ -54,6 +55,8 @@ use opentide_semantics::env::{Env, Fate, Scope, taken};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::form;
 #[cfg(verus_keep_ghost)]
+use opentide_semantics::formed::admits;
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::function::call;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::json as formal;
@@ -66,7 +69,7 @@ use opentide_semantics::number::{Operation, arithmetic, bin, down, operand};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::spelled::inner_of;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::words::{Case, OnFail, Repeats, Word as _};
+use opentide_semantics::words::{Case, Depends, OnFail, OnFailure, Repeats, Word as _};
 
 /// The letters of the names that a proof compares.
 #[cfg(verus_keep_ghost)]
@@ -2477,56 +2480,54 @@ pub(super) open spec fn is_text(of: Argument, value: Text) -> bool {
         says_term(a.formal(), x) ==> x == means::Term::Const(Held::Str(value))
 }
 
-/// Whether a term asks Splunk a word of the window, with the value as it is written. Its
-/// answer may depend on the run, so it is not `answer(env, word, [value])`.
-pub(super) open spec fn asks_word(r: Term, word: Text, value: Text) -> bool {
-    forall|x: means::Term| #[trigger]
-        says_term(r.formal(), x) ==> (x matches means::Term::Opaque(call) && call.name == word
-            && call.args == seq![means::Argument::Term(None, means::Term::Const(Held::Str(value)))]
-            && call.reads is Outside && call.repeats is Run)
+/// Whether an argument is the start of the run.
+pub(super) open spec fn is_start(of: Argument) -> bool {
+    of matches Argument::Of(a) && plainly(a.formal()) && forall|x: means::Term| #[trigger]
+        says_term(a.formal(), x) ==> x == means::Term::Now
 }
 
-/// The box of one text is such a term.
-pub(super) proof fn lemma_asks_word(r: Term, of: Boxed, word: Text, value: Text)
+/// What Splunk makes of a value of a word of the window, for a run that starts then.
+pub(super) open spec fn asked_word(w: World, word: Text, value: Text) -> Held {
+    answer(w.env, word, seq![Held::Str(value), Held::Time(w.run.now)])
+}
+
+/// The box of a value and the start of the run has Splunk's answer for them.
+pub(super) proof fn lemma_asked_word(w: World, r: Term, of: Boxed, sc: Scope, word: Text, value: Text)
     requires
+        admits(w.module, w.env),
         of.name@ == word,
-        of.args@.len() == 1,
+        of.args@.len() == 2,
         is_text(of.args@[0], value),
-        of.reads is None,
-        of.same_answer == Some(Repeats::Run),
+        is_start(of.args@[1]),
+        of.reads == Some(Depends::Args),
+        of.same_answer == Some(Repeats::Always),
+        of.on_failure == Some(OnFailure::Missing),
         forall|x: means::Term| #[trigger]
             says_term(r.formal(), x) ==> (x matches means::Term::Opaque(call) && box_says(
                 of,
                 call,
             )),
     ensures
-        asks_word(r, word, value),
+        worth(w, r, sc, asked_word(w, word, value)),
 {
-    assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies (
-    x matches means::Term::Opaque(call) && call.name == word && call.args == seq![
-        means::Argument::Term(None, means::Term::Const(Held::Str(value))),
-    ] && call.reads is Outside && call.repeats is Run) by {
+    let args = seq![Held::Str(value), Held::Time(w.run.now)];
+    assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies gives(
+        w,
+        x,
+        sc,
+        asked_word(w, word, value),
+    ) by {
         let call = x->Opaque_0;
         assert(argument_says(of.args@[0], call.args[0]));
-        assert(call.args =~= seq![
-            means::Argument::Term(None, means::Term::Const(Held::Str(value))),
-        ]);
-    }
-}
-
-/// And at its place in the query it still is.
-pub(super) proof fn lemma_dressed_asks(r: Term, of: Term, word: Text, value: Text)
-    requires
-        dressed(r.formal(), of.formal()),
-        asks_word(of, word, value),
-    ensures
-        asks_word(r, word, value),
-{
-    assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies says_term(
-        of.formal(),
-        x,
-    ) by {
-        lemma_dressed_term(r.formal(), of.formal(), x);
+        assert(argument_says(of.args@[1], call.args[1]));
+        assert(argument_gives(w, call.args[0], sc, args[0])) by {
+            lemma_plain_gives(w, means::Term::Const(args[0]), sc, args[0]);
+        }
+        assert(argument_gives(w, call.args[1], sc, args[1])) by {
+            reveal(gives);
+            reveal(opentide_semantics::meaning::term);
+        }
+        lemma_box_gives(w, call, sc, args);
     }
 }
 

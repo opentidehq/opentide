@@ -1046,7 +1046,7 @@ pub open spec fn moment(on: On, value: Text) -> Option<int> {
 pub open spec fn end_of(on: On, word: Text, value: Text) -> Value {
     match moment(on, value) {
         Some(at) => Value::Time(at),
-        None => answer(on.env, word, seq![Value::Str(value)]),
+        None => answer(on.env, word, seq![Value::Str(value), Value::Time(on.now)]),
     }
 }
 
@@ -1155,7 +1155,7 @@ pub(in crate::spl) uninterp spec fn window_setters(of: plain::Search) -> Seq<Val
 /// no time: with only `latest` it is from the start of time.
 pub(in crate::spl) open spec fn window_from(on: On, of: plain::Search, last: bool) -> Value {
     if window_replaced(of) {
-        answer(on.env, "earliest"@, window_setters(of))
+        answer(on.env, "earliest"@, window_setters(of).push(Value::Time(on.now)))
     } else {
         match counting(of.times@, "earliest"@, last, of.times@.len() as int) {
             Some(value) => end_of(on, "earliest"@, value),
@@ -1169,7 +1169,7 @@ pub(in crate::spl) open spec fn window_from(on: On, of: plain::Search, last: boo
 /// the current time (now) is used").
 pub(in crate::spl) open spec fn window_to(on: On, of: plain::Search, last: bool) -> Value {
     if window_replaced(of) {
-        answer(on.env, "latest"@, window_setters(of))
+        answer(on.env, "latest"@, window_setters(of).push(Value::Time(on.now)))
     } else {
         match counting(of.times@, "latest"@, last, of.times@.len() as int) {
             Some(value) => end_of(on, "latest"@, value),

@@ -43,6 +43,8 @@ use opentide_core::splunk_macros::{Catalogue, Expanded, MacroWorkspace, Tenant, 
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::Scope;
 #[cfg(verus_keep_ghost)]
+use opentide_semantics::formed::admits;
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::json as formal;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::meaning::World;
@@ -269,6 +271,7 @@ impl Lowering<'_> {
     /// answers, run and zone. An unknown zone is opened with a text, as the meaning's
     /// `zone_of` has it.
     pub open spec fn timely(self, on: meaning::On, w: World) -> bool {
+        &&& admits(w.module, w.env)
         &&& on.env == w.env
         &&& on.now == w.run.now
         &&& on.zone == self.whole().zone

@@ -12,7 +12,7 @@ use super::stages::MOST_OF_A_SUBSEARCH;
 use super::table::{Kind, Table, own, whole};
 #[cfg(verus_keep_ghost)]
 use super::times::{
-    asked_time, asks_word, is_text, lemma_asks_word, lemma_dressed_asks, lemma_dressed_worth,
+    asked_time, asked_word, is_start, is_text, lemma_asked_word, lemma_dressed_worth,
 };
 use crate::form::{
     Agg, Aggregate, Argument, Boxed, Choice, From as Who, Keys, Limit, Op, Order, Predicate, Reach,
@@ -20,9 +20,11 @@ use crate::form::{
 };
 #[cfg(verus_keep_ghost)]
 use crate::told::worth;
-use crate::words::{As, Case, OnEmpty, Truth, Wildcards, WordPart};
+use crate::words::{As, Case, Depends, OnEmpty, OnFailure, Repeats, Truth, Wildcards, WordPart};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::Scope;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::formed::admits;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::meaning::World;
 use vstd::prelude::*;
@@ -212,15 +214,11 @@ impl Lowering<'_> {
         ensures
             final(self).stays(*old(self)),
             forall|on: On, w: World, sc: Scope|
-                #[trigger] asked_time(*old(self), on, w, sc, of.value@) && terms::moment(
-                    on,
-                    of.value@,
-                ) is Some ==> worth(w, r, sc, terms::end_of(on, of.word@, of.value@)),
-            forall|on: On|
-                #[trigger] terms::moment(on, of.value@) is None ==> asks_word(
+                #[trigger] asked_time(*old(self), on, w, sc, of.value@) ==> worth(
+                    w,
                     r,
-                    of.word@,
-                    of.value@,
+                    sc,
+                    terms::end_of(on, of.word@, of.value@),
                 ),
     )]
     fn end(&mut self, of: &When) -> Term {
@@ -240,20 +238,16 @@ impl Lowering<'_> {
         let r = time.at(of.at.span, &of.at.via);
         proof! {
             assert forall|on: On, w: World, sc: Scope|
-                #[trigger] asked_time(me, on, w, sc, of.value@) && terms::moment(
-                    on,
-                    of.value@,
-                ) is Some implies worth(w, r, sc, terms::end_of(on, of.word@, of.value@)) by {
-                assert(moved == Some(bare));
-                lemma_dressed_worth(w, r, bare, sc, terms::end_of(on, of.word@, of.value@));
-            }
-            assert forall|on: On| #[trigger] terms::moment(on, of.value@) is None implies asks_word(
+                #[trigger] asked_time(me, on, w, sc, of.value@) implies worth(
+                w,
                 r,
-                of.word@,
-                of.value@,
+                sc,
+                terms::end_of(on, of.word@, of.value@),
             ) by {
-                assert(moved is None);
-                lemma_dressed_asks(r, bare, of.word@, of.value@);
+                if moved is None {
+                    assert(worth(w, bare, sc, asked_word(w, of.word@, of.value@)));
+                }
+                lemma_dressed_worth(w, r, bare, sc, terms::end_of(on, of.word@, of.value@));
             }
         }
         r
@@ -263,11 +257,16 @@ impl Lowering<'_> {
     /// from within the condition. It is where those terms are, so that a nested search is kept.
     #[verus_spec(r =>
         ensures
-            by@.len() == 1 && by@[0].word@ == name@ && inside@.len() == 0 ==> asks_word(
-                r,
-                name@,
-                by@[0].value@,
-            ),
+            by@.len() == 1 && by@[0].word@ == name@ && inside@.len() == 0 ==> forall|
+                w: World,
+                sc: Scope,
+            |
+                admits(w.module, w.env) ==> #[trigger] worth(
+                    w,
+                    r,
+                    sc,
+                    asked_word(w, name@, by@[0].value@),
+                ),
     )]
     fn unsaid(name: &str, by: &[&When], inside: &[String]) -> Term {
         let mut args: Vec<Argument> = Vec::new();
@@ -301,13 +300,24 @@ impl Lowering<'_> {
             args.push(Argument::Of(Term::text(&inside[j])));
             j += 1;
         }
+        // `@w` is another time in another run, so the start of the run is asked with it.
+        args.push(Argument::Of(Term::now()));
         let mut of = Boxed::new(name, Why::Unsupported, args);
-        of.same_answer = Some(crate::words::Repeats::Run);
+        of.reads = Some(Depends::Args);
+        of.same_answer = Some(Repeats::Always);
+        of.on_failure = Some(OnFailure::Missing);
         proof_decl! { let ghost made = of; }
         let of = Term::boxed(of);
         proof! {
             if by@.len() == 1 && by@[0].word@ == name@ && inside@.len() == 0 {
-                lemma_asks_word(of, made, name@, by@[0].value@);
+                assert forall|w: World, sc: Scope| admits(w.module, w.env) implies #[trigger] worth(
+                    w,
+                    of,
+                    sc,
+                    asked_word(w, name@, by@[0].value@),
+                ) by {
+                    lemma_asked_word(w, of, made, sc, name@, by@[0].value@);
+                }
             }
         }
         if by.is_empty() {
@@ -322,7 +332,16 @@ impl Lowering<'_> {
         let r = of.at(span, &first.at.via);
         proof! {
             if by@.len() == 1 && by@[0].word@ == name@ && inside@.len() == 0 {
-                lemma_dressed_asks(r, bare, name@, by@[0].value@);
+                assert forall|w: World, sc: Scope| admits(w.module, w.env) implies #[trigger] worth(
+                    w,
+                    r,
+                    sc,
+                    asked_word(w, name@, by@[0].value@),
+                ) by {
+                    let v = asked_word(w, name@, by@[0].value@);
+                    assert(worth(w, bare, sc, v));
+                    lemma_dressed_worth(w, r, bare, sc, v);
+                }
             }
         }
         r
@@ -448,8 +467,8 @@ impl Lowering<'_> {
                 args.push(Argument::Of(Term::text("CASE")));
             }
             let mut name = Boxed::new("search", Why::Unsupported, args);
-            name.reads = Some(crate::words::Depends::Args);
-            name.same_answer = Some(crate::words::Repeats::Always);
+            name.reads = Some(Depends::Args);
+            name.same_answer = Some(Repeats::Always);
             return self.unsure(name);
         }
         // White space alone is no word, and is looked for as it is (measured).
@@ -628,7 +647,7 @@ impl Lowering<'_> {
                 Why::Dynamic,
                 vec![Argument::Of(Term::text(written)), Argument::Row],
             );
-            unknown.same_answer = Some(crate::words::Repeats::Run);
+            unknown.same_answer = Some(Repeats::Run);
             return Predicate::truth(Term::boxed(unknown).at(at.span, &at.via));
         }
         let limit = Limit::by(Who::Default, MOST_OF_A_SUBSEARCH);
