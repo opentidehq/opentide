@@ -12,10 +12,11 @@
 //! Splunk, which `scripts/engine/oracles/short.py` finds
 
 use std::borrow::Cow;
+use std::collections::BTreeSet;
 
 use opentide_parse::rowan::{Language as _, NodeOrToken, TextRange, TextSize};
 
-use super::{Finding, command_word, is_count, templated};
+use super::{Finding, command_word, is_count, stars, templated};
 use crate::check::quoted;
 use crate::syntax::{Lang, SyntaxKind as K, SyntaxNode};
 
@@ -132,6 +133,13 @@ const APPENDCOLS: Options = &[
 ];
 
 const APPENDPIPE: Options = &[("run_in_preview", Value::Boolean)];
+
+const CONVERT: Options = &[("timeformat", Value::Any)];
+
+/// The conversions of `convert`.
+const CONVERSIONS: &[&str] = &[
+    "auto", "ctime", "dur2sec", "memk", "mktime", "mstime", "none", "num", "rmcomma", "rmunit",
+];
 
 /// One word of a command.
 struct Word<'a> {
@@ -693,7 +701,7 @@ fn spath(node: &SyntaxNode) -> Option<Finding> {
 fn tojson(node: &SyntaxNode) -> Option<Finding> {
     let words = words(node);
     let mut seen = Seen::default();
-    let mut fields: Vec<Cow<'_, str>> = Vec::new();
+    let mut fields: BTreeSet<Cow<'_, str>> = BTreeSet::new();
     let mut unknown = None;
     for word in words.iter().filter(|w| !w.subsearch) {
         if let Some((name, value)) = word.option()
@@ -727,11 +735,10 @@ fn tojson(node: &SyntaxNode) -> Option<Finding> {
             Some((_, of)) => Cow::Owned(of.strip_suffix(')').unwrap_or(of).to_owned()),
             None => text,
         };
-        if fields.contains(&field) {
+        if let Some(field) = fields.replace(field) {
             let message = format!("`tojson` has the field `{}` twice", quoted(&field));
             return Some(Finding::new(message, word.range));
         }
-        fields.push(field);
     }
     let word = unknown.filter(|_| !fields.is_empty())?;
     let (name, value) = word.option()?;
@@ -784,6 +791,110 @@ fn appended(node: &SyntaxNode, command: &str, options: Options) -> Option<Findin
     })
 }
 
+/// `convert`: conversions, each a word `type(field)`, with `as` and a name after any of them. A type
+/// alone is of every field (`*`).
+// unproved(pending #5394)
+fn convert(node: &SyntaxNode) -> Option<Finding> {
+    let words = words(node);
+    let mut seen = Seen::default();
+    let mut fields: BTreeSet<String> = BTreeSet::new();
+    // The wildcards of the conversion just read, and of the one whose `as` waits for its name;
+    // none where a macro or a `$token$` gives the field.
+    let (mut read, mut wanted) = (None, None);
+    for (index, word) in words.iter().enumerate() {
+        if word.subsearch {
+            return None;
+        }
+        let text = word.unquoted();
+        if let Some((as_word, from)) = wanted.take() {
+            if !word.open
+                && let Some(from) = from
+                && from != stars(&text)
+            {
+                let message = format!(
+                    "the new name after `as` needs as many wildcards (`*`) as its field, which `{}` has not",
+                    quoted(&text)
+                );
+                return Some(Finding::new(message, word.range.cover(as_word)));
+            }
+            continue;
+        }
+        let kind_of = |kind: &str| CONVERSIONS.iter().any(|c| kind.eq_ignore_ascii_case(c));
+        if text.eq_ignore_ascii_case("as") {
+            let Some(from) = read.take() else {
+                let message = "write `as` right after a conversion: `ctime(field) as name`";
+                return Some(Finding::new(message.to_owned(), word.range));
+            };
+            wanted = Some((word.range, from));
+            continue;
+        }
+        if let Some((name, value)) = word.option()
+            && !name.contains('(')
+        {
+            if let Some(at) = known(CONVERT, &name) {
+                if let Some(found) = seen.check("convert", CONVERT, at, &value, word) {
+                    return Some(found);
+                }
+            } else if templated(&name) {
+                return None;
+            } else if name.is_empty() || value.is_empty() {
+                return Some(blank_at_equals(word));
+            } else {
+                return Some(no_option("convert", &name, word));
+            }
+            read = None;
+            continue;
+        }
+        if word.open {
+            // `ctime($field$)`: the conversion is written, its field is not.
+            let written = text
+                .split_once('(')
+                .is_some_and(|(kind, rest)| kind_of(kind) && rest.ends_with(')'));
+            if !written {
+                return None;
+            }
+            read = Some(None);
+            continue;
+        }
+        let (kind, field) = match text.split_once('(') {
+            Some((kind, rest)) => (kind, rest.strip_suffix(')')),
+            None => (&*text, Some("*")),
+        };
+        let Some(field) = field.filter(|_| kind_of(kind)) else {
+            let apart = words
+                .get(index + 1)
+                .is_some_and(|next| next.text.starts_with('='));
+            if apart || word.text.starts_with('=') {
+                return Some(blank_at_equals(word));
+            }
+            let message = if text.starts_with('(') {
+                "write the conversion with no space before the `(`: `ctime(field)`".to_owned()
+            } else if kind_of(kind) {
+                format!(
+                    "write `type(field)` with no space or comma inside the parentheses and nothing after them, not `{}`",
+                    quoted(&word.text)
+                )
+            } else {
+                format!(
+                    "`convert` takes conversions such as `ctime(field)` or `num(field)`, not `{}`",
+                    quoted(&word.text)
+                )
+            };
+            return Some(Finding::new(message, word.range));
+        };
+        let field = if field.is_empty() { "*" } else { field };
+        if !fields.insert(field.to_owned()) {
+            let message = format!("`convert` converts `{}` twice", quoted(field));
+            return Some(Finding::new(message, word.range));
+        }
+        read = Some(Some(stars(field)));
+    }
+    wanted.map(|(range, _)| {
+        let message = "`convert` has no name after `as`".to_owned();
+        Finding::new(message, range)
+    })
+}
+
 /// What Splunk refuses of one of this module's commands.
 pub(super) fn check(node: &SyntaxNode) -> Option<Finding> {
     match node.kind() {
@@ -798,6 +909,7 @@ pub(super) fn check(node: &SyntaxNode) -> Option<Finding> {
             "append" => appended(node, "append", APPEND),
             "appendcols" => appended(node, "appendcols", APPENDCOLS),
             "appendpipe" => appended(node, "appendpipe", APPENDPIPE),
+            "convert" => convert(node),
             "inputcsv" => table(node, "inputcsv", INPUTCSV),
             _ => None,
         },
