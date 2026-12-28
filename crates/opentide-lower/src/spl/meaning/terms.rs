@@ -557,9 +557,11 @@ pub open spec fn worded(on: On, w: Text, case: Case) -> bool {
     }
 }
 
-/// A text without the quotes around the whole of it, `"` or `'`.
+/// A text without the double quotes around the whole of it. Single quotes are
+/// characters like any other, a major breaker: `'foo'` and `CASE('Foo')` find
+/// `x 'Foo' y` and not `x Foo y` (#5244, measured).
 pub open spec fn unquoted(s: Text) -> Text {
-    if s.len() >= 2 && (s[0] == '"' || s[0] == '\'') && s.last() == s[0] {
+    if s.len() >= 2 && s[0] == '"' && s.last() == '"' {
         s.subrange(1, s.len() - 1)
     } else {
         s
@@ -634,9 +636,9 @@ pub open spec fn term_has(s: Text, w: Text) -> bool {
     }
 }
 
-/// Whether what `TERM` or `CASE` holds still has a quote or a backtick.
+/// Whether what `TERM` or `CASE` holds still has a double quote or a backtick.
 pub open spec fn has_quote(t: Text) -> bool {
-    t.contains('"') || t.contains('\'') || t.contains('`')
+    t.contains('"') || t.contains('`')
 }
 
 /// `TERM(x)` and `CASE(x)`: "`TERM()` and `CASE()` ask nothing" (profile, "words");
@@ -658,6 +660,8 @@ pub(in crate::spl) open spec fn directive(on: On, of: plain::Directive, first: b
                 // Measured and not said: `CASE(cmd.exe)` finds `%7Ccmd.exe` (#5632).
                 worded(on, w, Case::Exact)
             } else if has_major(w) {
+                // So is `TERM('a.b')`: it finds nothing in the first search and `x 'a.b' y`
+                // in a later one (#5244, measured).
                 boxed
             } else if !has_minor(w) {
                 worded(on, w, Case::Ascii)
