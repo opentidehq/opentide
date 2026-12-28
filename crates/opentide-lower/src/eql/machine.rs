@@ -31,7 +31,7 @@ mod step;
 mod waits;
 
 pub(super) use rank::lemma_held_key;
-pub(super) use slots::{is_alike, lemma_first_step, lemma_head};
+pub(super) use slots::{lemma_first_step, lemma_head, lemma_some_present};
 
 verus! {
 
@@ -100,6 +100,7 @@ pub proof fn lemma_mirrored(
     ensures
         ({
             let (x, found, occurrences) = res;
+            &&& x.seq == s
             &&& sequence(e, s, run, at) == Ok::<Table, Stop>(rows_of(x, found, s.steps.len()))
             &&& are_occurrences(log, found, occurrences)
             &&& finds(log, q, occurrences)

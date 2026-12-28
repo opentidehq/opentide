@@ -24,50 +24,61 @@ use opentide_semantics::meaning::{term, time_or_missing};
 use opentide_semantics::module as means;
 use opentide_semantics::nodes::{event_row, named};
 use opentide_semantics::nodes::{share, side_keys};
+use opentide_semantics::sequence::{SequenceOf, rows_of};
 use opentide_semantics::truth::Truth;
 use opentide_semantics::value::{
     Key, Order, Value, column, holds, key, key as joined_key, keys, listed, numbers, one, value_at,
     with,
 };
-use opentide_semantics::value::{Record, Text};
+use opentide_semantics::value::{Key as Joined, Record, Text};
 use opentide_semantics::words::{Clock, Dir, KeepTies, ListKey, PastKeep};
 use vstd::prelude::*;
 
 use super::super::Context;
 use super::super::Work;
-use super::super::machine::{lemma_first_step, lemma_head, lemma_held_key};
+use super::super::machine::{
+    lemma_first_step, lemma_head, lemma_held_key, lemma_mirrored, lemma_some_present,
+};
 use super::super::meaning::column_of;
 use super::super::meaning::read_as as renamed_as;
 use super::super::meaning::sequences::{
     all_terms, comes_before, has_leading, is_one_moment, is_optimized, is_start, is_timed,
-    is_until_keyless, is_without_tiebreaker, positives_before, row_of, steps,
+    is_until_keyless, is_without_tiebreaker, positive, positives_before, row_of, steps,
 };
 use super::super::meaning::steps::{
-    Log, field_of, is_event_of, is_of_step, is_required, key_value, key_values, keys_at, time_of,
+    Log, field_of, has_key, is_event_of, is_of_step, is_required, key_value, key_values, keys_at,
+    time_of,
 };
 use super::super::mirrors::{
-    are_apart, has_tied_starts, is_first_start, is_not_said, picked, stages,
+    are_apart, has_read, has_tied_starts, is_first_start, is_not_said, is_read_by,
+    is_read_by_until, is_under, mirrors, picked, stages,
 };
-use super::super::nodes::tables::{are_all_taken_apart, are_timed, lemma_picked};
+use super::super::nodes::mirrored::{are_worth, has_table, lemma_sequence_mirrors};
+use super::super::nodes::tables::{
+    are_all_taken_apart, are_timed, lemma_has_keys, lemma_picked, lemma_table_read,
+    lemma_under_keys,
+};
 use super::super::nodes::time_field;
 use super::super::nodes::{
     Turned, held, is_asked, is_numbered, is_turned, open_named, order_said, tie_column,
     time_column, until_said, where_of,
 };
+use super::super::nodes::{is_step_said, lemma_sequence_said, lemma_step_said};
 use super::super::read::{Asks, both, drafts, events_of, finds, lemma_alike, passes};
 use super::super::steps::{
     By, are_fields, are_taken_apart, has_keys, have_brackets, is_flat, is_key_term, is_named,
     needed_of, none_optional,
 };
-use super::{all_stages, finds_sequence, has_plans, is_claimed, is_regular, ties_in};
+use super::{all_stages, finds_sequence, has_plans, is_claimed, is_found, is_regular, ties_in};
 use crate::form::Predicate;
 use crate::form::{Choice, Plan, Step, Term, Value as _};
 use crate::made::nodes::{
     each_equal, equal, is_node, lemma_count, lemma_join_says, lemma_keep_says, lemma_ref_says,
-    lemma_set, says_order,
+    lemma_set, says_order, says_step,
 };
 use crate::made::{
-    Reads as _, dressed, lemma_absent, lemma_there, put_in, says, says_plan, says_term,
+    Reads as _, dressed, lemma_absent, lemma_dressed_plan, lemma_there, put_in, says, says_plan,
+    says_term,
 };
 use crate::session::refers;
 use crate::told::rows::{
@@ -75,7 +86,7 @@ use crate::told::rows::{
 };
 use crate::told::{
     alike, first_in, gives, kept, lemma_each, lemma_filter_tells, lemma_kept_twice,
-    lemma_plain_gives, tells, there,
+    lemma_plain_gives, tells, there, worth,
 };
 use crate::words::{JoinKind, MissingKey, Place};
 
@@ -940,7 +951,34 @@ pub(in crate::eql) proof fn lemma_joined(
     ensures
         finds_sequence(work, named, r, q),
 {
-    assume(false);
+    assert forall|p: means::Plan, w: World, at: Scope|
+        says_plan(r.formal(), p) && admits(w.module, w.env) && has_plans(w, named) && at.of
+            == Map::<Text, Record>::empty() && is_claimed(
+            work.log_of(w),
+            q,
+            ties_in(work, w),
+        ) implies is_found(#[trigger] table(w, p, at), work.log_of(w), q) by {
+        lemma_joined_run(
+            work,
+            named,
+            q,
+            optional,
+            keys,
+            asks,
+            inputs,
+            numbered,
+            steps,
+            missing,
+            last_missing,
+            node,
+            until,
+            plan,
+            r,
+            p,
+            w,
+            at,
+        );
+    }
 }
 
 /// What `but_for` writes is read as that.
@@ -1582,6 +1620,478 @@ proof fn lemma_start_tied(log: Log, q: Matched, i: int)
         let first = all_terms(q)[0];
         assert(keys_at(q.by@, first) == keys_at(q.by@, stages(q)[0]));
         assert(is_event_of(log, q.by@, all_terms(q)[0], row));
+    }
+}
+
+/// The same in one run.
+proof fn lemma_joined_run(
+    work: Work,
+    named: Seq<(Text, formal::Json)>,
+    q: Matched,
+    optional: bool,
+    keys: Seq<By>,
+    asks: Seq<Asks>,
+    inputs: Seq<Plan>,
+    numbered: Seq<Step>,
+    steps: Seq<Step>,
+    missing: Option<Choice<MissingKey>>,
+    last_missing: bool,
+    node: Plan,
+    until: Option<(By, Asks, Plan)>,
+    plan: Plan,
+    r: Plan,
+    p: means::Plan,
+    w: World,
+    at: Scope,
+)
+    requires
+// The query.
+
+        is_regular(work, q),
+        !optional ==> none_optional(q.by@, all_stages(q)),
+        // Its steps.
+        stages(q).len() <= usize::MAX,
+        keys.len() == stages(q).len(),
+        asks.len() == stages(q).len(),
+        inputs.len() == stages(q).len(),
+        numbered.len() == stages(q).len(),
+        steps.len() == stages(q).len(),
+        forall|n: int|
+            0 <= n < stages(q).len() ==> is_step_of(
+                work,
+                q,
+                named,
+                optional,
+                n,
+                #[trigger] keys[n],
+                asks[n],
+                inputs[n],
+                numbered[n],
+                steps[n],
+            ),
+        // The node.
+        missing is Some <==> exists|n: int|
+            0 <= n < stages(q).len() && (#[trigger] keys[n]).terms@.len() > 0,
+        missing matches Some(c) ==> c.formal() == if optional {
+            MissingKey::Same.formal()
+        } else {
+            MissingKey::Drop.formal()
+        },
+        is_turned(
+            node.formal(),
+            Turned {
+                steps,
+                order: order_said(work.context, Place::Last),
+                language: work.lower.s.follows().says().language,
+                within: q.within,
+                missing,
+                last_missing,
+            },
+        ),
+        // `until`.
+        q.until is Some <==> until is Some,
+        until matches Some((by, asks, events)) ==> is_until_of(
+            work,
+            q,
+            named,
+            optional,
+            by,
+            asks,
+            events,
+        ) && put_in(node.formal(), "until"@, until_said(events.formal(), by.terms@), plan.formal()),
+        until is None ==> plan.formal() == node.formal(),
+        dressed(r.formal(), plan.formal()),
+        // The run.
+        says_plan(r.formal(), p),
+        admits(w.module, w.env),
+        has_plans(w, named),
+        at.of == Map::<Text, Record>::empty(),
+        is_claimed(work.log_of(w), q, ties_in(work, w)),
+    ensures
+        is_found(table(w, p, at), work.log_of(w), q),
+{
+    let log = work.log_of(w);
+    let context = work.context;
+    let st = stages(q);
+    let all = all_stages(q);
+    assert(forall|n: int| 0 <= n < st.len() ==> #[trigger] all[n] == st[n]);
+    assert(have_brackets(st)) by {
+        assert forall|j: int| 0 <= j < st.len() implies (#[trigger] st[j]).events is Some by {
+            assert(all[j] == st[j]);
+        }
+    }
+    assert(are_fields(q.by@, st)) by {
+        assert forall|j: int, i: int|
+            0 <= j < st.len() && 0 <= i < keys_at(q.by@, st[j]).len() implies (#[trigger] keys_at(
+            q.by@,
+            st[j],
+        )[i]).field is Some by {
+            assert(keys_at(q.by@, all[j])[i].field is Some);
+        }
+    }
+    assert(!optional ==> none_optional(q.by@, st)) by {
+        if !optional {
+            assert forall|j: int, i: int|
+                0 <= j < st.len() && 0 <= i < keys_at(q.by@, st[j]).len() implies ((
+            #[trigger] keys_at(q.by@, st[j])[i]).field matches Some(field) ==> !field.optional) by {
+                assert(all[j] == st[j]);
+                assert(keys_at(q.by@, all[j])[i] == keys_at(q.by@, st[j])[i]);
+            }
+        }
+    }
+    let language = work.lower.s.follows().says().language;
+    let turned = Turned {
+        steps,
+        order: order_said(context, Place::Last),
+        language,
+        within: q.within,
+        missing,
+        last_missing,
+    };
+    let until_of = match until {
+        Some((by, _, events)) => Some((events.formal(), by.terms@)),
+        None => None,
+    };
+    lemma_dressed_plan(r.formal(), plan.formal(), p);
+    lemma_sequence_said(node.formal(), plan.formal(), turned, until_of, p);
+    let inputs_of = Seq::new(st.len(), |n: int| inputs[n].formal());
+    let bys = Seq::new(st.len(), |n: int| keys[n].terms@);
+    let tables = Seq::new(st.len(), |n: int| kept(log.events, |row: Record| asks[n](w, row)));
+    let says_of_keys = Seq::new(st.len(), |n: int| key_says(log, keys_at(q.by@, st[n])));
+    let until_table = match until {
+        Some((_, ask, _)) => picked(
+            log.events,
+            |i: int| ask(w, log.events[i].row) && !is_first_start(log, q, i),
+        ),
+        None => Seq::empty(),
+    };
+    let until_says = match q.until {
+        Some(last) => key_says(log, keys_at(q.by@, last)),
+        None => Seq::empty(),
+    };
+    assert forall|n: int, x: means::Step|
+        0 <= n < st.len() && #[trigger] says_step(turned.steps[n].formal(), x) implies is_step_said(
+        x,
+        n,
+        inputs_of[n],
+        bys[n],
+        st[n].runs,
+        st[n].missing,
+        where_of(
+            time_column(context),
+            tie_column(context),
+            open_named(turned.language, "tiebreaker"@),
+            st,
+            n,
+        ),
+    ) by {
+        assert(is_step_of(
+            work,
+            q,
+            named,
+            optional,
+            n,
+            keys[n],
+            asks[n],
+            inputs[n],
+            numbered[n],
+            steps[n],
+        ));
+        lemma_step_said(
+            numbered[n].formal(),
+            steps[n].formal(),
+            n,
+            inputs[n].formal(),
+            keys[n].terms@,
+            st[n].runs,
+            st[n].missing,
+            where_of(
+                time_column(context),
+                tie_column(context),
+                open_named(language, "tiebreaker"@),
+                st,
+                n,
+            ),
+            x,
+        );
+    }
+    assert forall|n: int| 0 <= n < st.len() implies has_table(w, inputs_of[n], #[trigger] tables[n])
+        && are_worth(w, bys[n], says_of_keys[n]) by {
+        assert(is_step_of(
+            work,
+            q,
+            named,
+            optional,
+            n,
+            keys[n],
+            asks[n],
+            inputs[n],
+            numbered[n],
+            steps[n],
+        ));
+        assert forall|x: means::Plan, below: Scope|
+            says_plan(inputs_of[n], x) implies #[trigger] table(w, x, below) == Ok::<Table, Stop>(
+            tables[n],
+        ) by {}
+        lemma_worth(work, w, keys[n].terms@, keys_at(q.by@, st[n]));
+        assert(are_fields(q.by@, st));
+    }
+    assert forall|n: int| 0 <= n < st.len() implies are_worth(
+        w,
+        #[trigger] bys[n],
+        says_of_keys[n],
+    ) by {
+        assert(tables[n] == tables[n]);
+    }
+    if let Some((by, ask, events)) = until {
+        let last = q.until->0;
+        assert(is_until_of(work, q, named, optional, by, ask, events));
+        assert(all[st.len() as int] == last);
+        assert forall|i: int| 0 <= i < keys_at(q.by@, last).len() implies (#[trigger] keys_at(
+            q.by@,
+            last,
+        )[i]).field is Some by {
+            assert(keys_at(q.by@, all[st.len() as int])[i].field is Some);
+        }
+        lemma_worth(work, w, by.terms@, keys_at(q.by@, last));
+        assert forall|x: means::Plan, below: Scope|
+            says_plan(events.formal(), x) implies #[trigger] table(w, x, below) == Ok::<
+            Table,
+            Stop,
+        >(until_table) by {}
+    }
+    assert(exists|n: int| 0 <= n < st.len() && !(#[trigger] st[n]).missing) by {
+        assert(positive(q).len() > 0);
+        lemma_some_present(q);
+    }
+    let (s, rd) = lemma_sequence_mirrors(
+        w,
+        p,
+        at,
+        turned,
+        until_of,
+        context,
+        log,
+        q,
+        inputs_of,
+        bys,
+        tables,
+        says_of_keys,
+        until_table,
+        until_says,
+    );
+    // What a key that is missing does.
+    let lacks_as = if optional {
+        MissingKey::Same
+    } else {
+        MissingKey::Drop
+    };
+    assert(missing is Some ==> s.list is Each && s.missing == lacks_as) by {
+        if let Some(c) = missing {
+            assert(c.formal() == lacks_as.formal());
+        }
+    }
+    assert forall|n: int| 0 <= n < st.len() implies has_read(
+        log,
+        s,
+        (#[trigger] s.steps[n]).table,
+        rd.keys[n],
+        |i: int, key: Seq<Joined>| is_read_by(log, q, n, i, key),
+    ) by {
+        assert(is_step_of(
+            work,
+            q,
+            named,
+            optional,
+            n,
+            keys[n],
+            asks[n],
+            inputs[n],
+            numbered[n],
+            steps[n],
+        ));
+        let ks = keys_at(q.by@, st[n]);
+        if ks.len() > 0 {
+            assert(keys[n].terms@.len() > 0);
+        }
+        assert(all[n] == st[n]);
+        assert(are_all_taken_apart(log, ks));
+        let ask = asks[n];
+        assert forall|i: int| 0 <= i < log.events.len() && is_timed(log, i) implies (ask(
+            w,
+            #[trigger] row_of(log, i),
+        ) && has_keys(log, ks, row_of(log, i))) == is_of_step(
+            log,
+            q.by@,
+            st,
+            n,
+            row_of(log, i),
+        ) by {
+            assert(are_taken_apart(log, ks, row_of(log, i)));
+        }
+        lemma_table_read(work, w, q, n, keys[n], optional, s, says_of_keys[n], tables[n], ask);
+    }
+    if let Some((by, ask, events)) = until {
+        let last = q.until->0;
+        let ks = keys_at(q.by@, last);
+        assert(all[st.len() as int] == last);
+        assert(are_all_taken_apart(log, ks));
+        if ks.len() > 0 {
+            assert(keys_at(q.by@, all[0]).len() == ks.len());
+            assert(is_step_of(
+                work,
+                q,
+                named,
+                optional,
+                0,
+                keys[0],
+                asks[0],
+                inputs[0],
+                numbered[0],
+                steps[0],
+            ));
+            assert(keys[0].terms@.len() > 0);
+        }
+        assert(!optional ==> forall|k: int|
+            0 <= k < ks.len() ==> !(#[trigger] ks[k]).field->0.optional) by {
+            if !optional {
+                assert forall|k: int| 0 <= k < ks.len() implies !(
+                #[trigger] ks[k]).field->0.optional by {
+                    assert(keys_at(q.by@, all[st.len() as int])[k].field is Some);
+                }
+            }
+        }
+        assert forall|k: int| 0 <= k < ks.len() implies (#[trigger] ks[k]).field is Some by {
+            assert(keys_at(q.by@, all[st.len() as int])[k].field is Some);
+        }
+        lemma_until_read(work, w, q, optional, by, ask, events, named, s, until_says, until_table);
+    }
+    assert(mirrors(log, q, s, rd));
+    let (x, found, occurrences) = lemma_mirrored(log, q, s, rd, w.env, w.run.times(), at.part(9));
+    assert(table(w, p, at) == Ok::<Table, Stop>(rows_of(x, found, st.len())));
+}
+
+/// What each key of an event holds, as a function of the row.
+spec fn key_says(log: Log, keys: Seq<opentide_eql::reading::Key>) -> Seq<spec_fn(Record) -> Value> {
+    Seq::new(keys.len(), |k: int| |row: Record| key_value(log, keys[k], row))
+}
+
+/// The terms of a key that reads fields have the values of those fields.
+proof fn lemma_worth(work: Work, w: World, terms: Seq<Term>, keys: Seq<opentide_eql::reading::Key>)
+    requires
+        admits(w.module, w.env),
+        are_read(work, terms, keys),
+        forall|i: int| 0 <= i < keys.len() ==> (#[trigger] keys[i]).field is Some,
+    ensures
+        are_worth(w, terms, key_says(work.log_of(w), keys)),
+{
+    let says = key_says(work.log_of(w), keys);
+    assert forall|j: int, at: Scope| 0 <= j < terms.len() implies #[trigger] worth(
+        w,
+        terms[j],
+        at,
+        (says[j])(at.row),
+    ) by {
+        assert(keys[j].field is Some);
+        assert(is_key_term(work, terms[j], keys[j]));
+        assert(worth(w, terms[j], at, key_value(work.log_of(w), keys[j], at.row)));
+    }
+}
+
+/// The table of `until` has just the events that `until` reads.
+proof fn lemma_until_read(
+    work: Work,
+    w: World,
+    q: Matched,
+    optional: bool,
+    by: By,
+    asks: Asks,
+    events: Plan,
+    named: Seq<(Text, formal::Json)>,
+    s: SequenceOf,
+    says: Seq<spec_fn(Record) -> Value>,
+    table: Table,
+)
+    requires
+        q.until is Some,
+        admits(w.module, w.env),
+        is_until_of(work, q, named, optional, by, asks, events),
+        says == key_says(work.log_of(w), keys_at(q.by@, q.until->0)),
+        forall|k: int|
+            0 <= k < keys_at(q.by@, q.until->0).len() ==> (#[trigger] keys_at(
+                q.by@,
+                q.until->0,
+            )[k]).field is Some,
+        !optional ==> forall|k: int|
+            0 <= k < keys_at(q.by@, q.until->0).len() ==> !(#[trigger] keys_at(
+                q.by@,
+                q.until->0,
+            )[k]).field->0.optional,
+        !is_until_keyless(work.log_of(w), q),
+        are_timed(work.log_of(w)),
+        are_all_taken_apart(work.log_of(w), keys_at(q.by@, q.until->0)),
+        says.len() > 0 ==> s.list is Each && s.missing == if optional {
+            MissingKey::Same
+        } else {
+            MissingKey::Drop
+        },
+        table == picked(
+            work.log_of(w).events,
+            |i: int| asks(w, work.log_of(w).events[i].row) && !is_first_start(work.log_of(w), q, i),
+        ),
+    ensures
+        has_read(
+            work.log_of(w),
+            s,
+            table,
+            says,
+            |i: int, key: Seq<Joined>| is_read_by_until(work.log_of(w), q, q.until->0, i, key),
+        ),
+{
+    let log = work.log_of(w);
+    let last = q.until->0;
+    let ks = keys_at(q.by@, last);
+    let holds = |i: int| asks(w, log.events[i].row) && !is_first_start(log, q, i);
+    let reads = |i: int, key: Seq<Joined>| is_read_by_until(log, q, last, i, key);
+    assert forall|i: int, key: Seq<Joined>| 0 <= i < log.events.len() implies (#[trigger] reads(
+        i,
+        key,
+    ) <==> holds(i) && is_under(s, says, row_of(log, i), key)) by {
+        let row = row_of(log, i);
+        assert(log.events[i].row == row);
+        assert(are_taken_apart(log, ks, row));
+        if asks(w, row) {
+            assert(work.step_asks(last, by, false, true)(w, row));
+            assert(is_timed(log, i));
+        }
+        // An event of `until` has a value of each key that is not `?`.
+
+        assert(is_event_of(log, q.by@, last, row) ==> forall|k: int|
+            0 <= k < ks.len() && !(#[trigger] ks[k]).field->0.optional ==> there(
+                key_value(log, ks[k], row),
+            )) by {
+            if is_event_of(log, q.by@, last, row) {
+                assert forall|k: int|
+                    0 <= k < ks.len() && !(#[trigger] ks[k]).field->0.optional implies there(
+                    key_value(log, ks[k], row),
+                ) by {
+                    assert(key_values(log, keys_at(q.by@, last)[k], row).len() > 0);
+                }
+            }
+        }
+        if has_key(log, ks, row, key) {
+            lemma_has_keys(log, ks, row, key);
+        }
+        if reads(i, key) || holds(i) && is_under(s, says, row, key) {
+            assert(is_timed(log, i));
+            assert(is_event_of(log, q.by@, last, row) ==> asks(w, row));
+            assert(optional && asks(w, row) ==> is_event_of(log, q.by@, last, row));
+            lemma_under_keys(log, ks, optional, s, says, row, key);
+            if holds(i) && is_under(s, says, row, key) {
+                assert(has_keys(log, ks, row));
+                assert(is_event_of(log, q.by@, last, row));
+            }
+        }
     }
 }
 

@@ -1027,6 +1027,26 @@ proof fn lemma_node_covered(q: Sequence, j: int)
     assert(is_alike(all[j], positive(q)[k]));
 }
 
+/// Where the meaning has a step with an event, so has the node.
+pub(in crate::eql) proof fn lemma_some_present(q: Sequence)
+    requires
+        positive(q).len() > 0,
+    ensures
+        exists|n: int| 0 <= n < stages(q).len() && !(#[trigger] stages(q)[n]).missing,
+{
+    let all = stages(q);
+    lemma_steps_are(q);
+    let one = positive(q)[0];
+    assert(positive(q) == steps(q).filter(with_event()));
+    steps(q).lemma_filter_pred(with_event(), 0);
+    steps(q).lemma_filter_contains_rev(with_event(), one);
+    assert(positive(q).contains(one));
+    let m = choose|m: int| 0 <= m < steps(q).len() && steps(q)[m] == one;
+    assert(is_alike(steps(q)[m], expanded(all)[m]));
+    let n = lemma_expanded_at(all, m);
+    assert(!all[n].missing);
+}
+
 /// The first step of the meaning is the first of the node's.
 pub(in crate::eql) proof fn lemma_head(q: Sequence)
     requires
