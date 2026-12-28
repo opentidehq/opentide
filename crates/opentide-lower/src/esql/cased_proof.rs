@@ -28,11 +28,11 @@ use opentide_semantics::meaning::World;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::test::{compare, said};
+use opentide_semantics::test::{compare, said, tested_as};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::text::fold;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::truth::{Truth, not};
+use opentide_semantics::truth::{Truth, any, not};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Text, Value, one};
 #[cfg(verus_keep_ghost)]
@@ -277,6 +277,12 @@ proof fn lemma_folded_says(
         opentide_semantics::test::test(w.env, w.module.tokenizers, p, v, seq![Value::Str(s)])
             == meaning::negate_if(negated, meaning::alike(q, v, s)),
 {
+    hide(opentide_semantics::test::converted);
+    hide(opentide_semantics::test::folded);
+    hide(opentide_semantics::test::conversion);
+    hide(opentide_semantics::value::key);
+    hide(opentide_semantics::test::in_network);
+    hide(meaning::alike);
     reveal(opentide_semantics::test::test);
     let e = w.env;
     let own = w.module.tokenizers;
@@ -307,21 +313,64 @@ proof fn lemma_folded_says(
         assert(parts.drop_first() =~= Seq::<Seq<Value>>::empty());
         assert(against =~= given);
     }
-    let x = one(v);
-    let tested = if single && x is List {
-        Value::Missing
-    } else {
-        x
-    };
-    let theirs = against.map_values(|y: Value| compare(e, own, p, tested, y));
+    let tested = tested_as(v, how);
     let out = compare(e, own, p, tested, Value::Str(s));
-    assert(theirs =~= seq![out]);
-    lemma_any_one(out);
+    assert forall|f: spec_fn(Value) -> Truth| f(Value::Str(s)) == out implies any(
+        #[trigger] against.map_values(f),
+    ) == out by {
+        assert(against.map_values(f) =~= seq![out]);
+        lemma_any_one(out);
+    }
+    lemma_folded_one(w, q, p, single, v, s);
+    lemma_one_twice(v);
+    assert(one(Value::Str(s)) == Value::Str(s));
+}
+
+/// What the one comparison of that test says.
+#[verifier::spinoff_prover]
+proof fn lemma_folded_one(
+    w: World,
+    q: Asked,
+    p: means::Test,
+    single: bool,
+    v: Value,
+    s: Text,
+)
+    requires
+        q.env == w.env,
+        p.op is Eq,
+        p.case == means::Choice::Set(Case::Ascii),
+        p.convert is None,
+        !single ==> !(one(v) is List),
+        ascii_text(s),
+        one(v) matches Value::Str(t) ==> (meaning::foreign(t) ==> meaning::as_truth(
+            meaning::boxed(q, "equal in any case"@, seq![one(v), Value::Str(s)]),
+        ) == said(fold(Case::Ascii, t) == fold(Case::Ascii, s))),
+    ensures
+        compare(
+            w.env,
+            w.module.tokenizers,
+            p,
+            tested_as(v, if single {
+                Elements::Single
+            } else {
+                Elements::Any
+            }),
+            Value::Str(s),
+        ) == meaning::alike(q, v, s),
+{
     assert(!meaning::foreign(s)) by {
         assert forall|i: int| 0 <= i < s.len() implies !((#[trigger] s[i]) as u32 > 127) by {}
     }
     lemma_one_twice(v);
-    assert(out == meaning::alike(q, v, s));
+    assert(one(Value::Str(s)) == Value::Str(s));
+    // A list of nothing is compared with nothing.
+    match one(v) {
+        Value::List(items) => if items.len() == 0 {
+            assert(items =~= Seq::<Value>::empty());
+        },
+        _ => {},
+    }
 }
 
 /// What is under one side of a comparison reads as that side does.
