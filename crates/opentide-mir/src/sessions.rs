@@ -8,7 +8,7 @@ use opentide_semantics::part::plan;
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::env::{Fate, Scope as Sees, Table, taken_if};
+use opentide_semantics::env::{Fate, Scope as Sees, Stop, Table, both as formal_both, taken_if};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::equation::reading;
 #[cfg(verus_keep_ghost)]
@@ -26,8 +26,11 @@ use opentide_semantics::words::Edge;
 #[cfg(verus_keep_ghost)]
 use crate::apart::end_of;
 use crate::apart::far;
+use crate::family::both;
 #[cfg(verus_keep_ghost)]
 use crate::family::{agrees, is_here};
+#[cfg(verus_keep_ghost)]
+use crate::family::{joined, lemma_joined};
 use crate::given::{Ended, Lacks};
 use crate::keyed::again;
 use crate::module::Plan;
@@ -220,24 +223,23 @@ spec fn after(was: Session, starts: bool, ends: bool, time: Means, of: Breaks) -
 
 /// What a node reads of a row: whether it opens a session, whether it ends
 /// one, and its time.
-spec fn row_told(f: World, p: Plan, table: Table, row: int, s: Sees) -> Fate<(bool, bool, Means)> {
+spec fn row_told(f: World, p: Plan, table: Table, row: int, s: Sees) -> Fate<
+    ((bool, bool), Means),
+> {
     let of = sessions_of(f, p);
-    match (
-        holds_on(of.starts, table, row, s.part(0)),
-        holds_on(of.ends, table, row, s.part(1)),
+    formal_both(
+        formal_both(
+            holds_on(of.starts, table, row, s.part(0)),
+            holds_on(of.ends, table, row, s.part(1)),
+        ),
         (of.time)(s.part(2).on(row as nat, table[row].row)),
-    ) {
-        (Err(stop), _, _) => Err(stop),
-        (_, Err(stop), _) => Err(stop),
-        (_, _, Err(stop)) => Err(stop),
-        (Ok(starts), Ok(ends), Ok(time)) => Ok((starts, ends, time)),
-    }
+    )
 }
 
 /// The same, of what was read.
-spec fn to_told(r: Result<(bool, bool, Value), Ended>) -> Result<(bool, bool, Means), Ended> {
+spec fn to_told(r: Result<((bool, bool), Value), Ended>) -> Result<((bool, bool), Means), Ended> {
     match r {
-        Ok((starts, ends, time)) => Ok((starts, ends, value_of(time))),
+        Ok((tests, time)) => Ok((tests, value_of(time))),
         Err(why) => Err(why),
     }
 }
@@ -295,8 +297,9 @@ proof fn lemma_one_more(
             row_told(f, p, table, rows[k].row, s),
         ) {
             (Err(stop), _) => Err(stop),
+            (Ok(so_far), Err(Stop::Row)) => Ok(so_far),
             (_, Err(stop)) => Err(stop),
-            (Ok((was, done)), Ok((starts, ends, time))) => {
+            (Ok((was, done)), Ok(((starts, ends), time))) => {
                 let now = after(was, starts, ends, time, of);
                 Ok((now, done.push((rows[k].row, now.nth, now.first))))
             },
@@ -330,7 +333,7 @@ fn read_row(
     table: &Vec<Line>,
     row: usize,
     at: Scope<'_>,
-) -> Result<(bool, bool, Value), Ended> {
+) -> Result<((bool, bool), Value), Ended> {
     let Plan::Session {
         time, starts, ends, ..
     } = p
@@ -352,12 +355,10 @@ fn read_row(
     let ends = holds(w, ends, table, row, at);
     let time = term(w, time, on);
     proof_decl! { let ghost given = to_value(time); }
-    let r = match (starts, ends, time) {
-        (Err(why), _, _) => Err(why),
-        (Ok(_), Err(why), _) => Err(why),
-        (Ok(_), Ok(_), Err(why)) => Err(why),
-        (Ok(starts), Ok(ends), Ok(time)) => Ok((starts, ends, time)),
-    };
+    proof_decl! {
+        let ghost (first, second) = (starts, ends);
+    }
+    let r = both(both(starts, ends), time);
     proof! {
         assert(lines_of(table@)[row as int] == line_of(table@[row as int]));
         assert forall|f: World, s: Sees| #[trigger] is_here(*w, at, f, s) implies agrees(
@@ -369,6 +370,11 @@ fn read_row(
             assert(is_here(*w, at, f, s.part(1)));
             let own = s.part(2).on(row as nat, record_of(*table@[row as int].row));
             assert(is_here(*w, on, f, own));
+            let of = sessions_of(f, *p);
+            let x = holds_on(of.starts, lines_of(table@), row as int, s.part(0));
+            let y = holds_on(of.ends, lines_of(table@), row as int, s.part(1));
+            lemma_joined(*w, first, second, x, y);
+            lemma_joined(*w, joined(first, second), given, formal_both(x, y), (of.time)(own));
         }
     }
     r
@@ -481,8 +487,43 @@ pub(crate) fn sessions(
         let found = read_row(w, p, table, row, at);
         proof_decl! { let ghost given = to_told(found); }
         proof! { assert(all[i as int] == stood_of(rows@[i as int])); }
-        let (starts, ends, time) = match found {
-            Ok(found) => found,
+        match found {
+            Ok(((starts, ends), time)) => {
+                let now = step(&stands, (starts, ends, &time), of)?;
+                proof_decl! { let ghost was = seats_of(out@); }
+                out.push(Seated {
+                    row,
+                    nth: now.nth,
+                    first: again(&now.first),
+                });
+                proof! {
+                    assert(seats_of(out@) =~= was.push(
+                        (row as int, now.nth as nat, value_of(now.first)),
+                    ));
+                    assert forall|f: World, s: Sees| #[trigger] is_here(*w, at, f, s) implies agrees(
+                        *w,
+                        Ok((reading_of(now), seats_of(out@))),
+                        formal_sessions(
+                            sessions_of(f, *p), lines, all.take(i + 1), start as nat, s),
+                    ) by {
+                        lemma_one_more(*w, f, *p, *of, lines, all, start as nat, s, i as int);
+                    }
+                }
+                stands = now;
+            }
+            Err(Ended::Row) => {
+                proof! {
+                    assert forall|f: World, s: Sees| #[trigger] is_here(*w, at, f, s) implies agrees(
+                        *w,
+                        Ok((reading_of(stands), seats_of(out@))),
+                        formal_sessions(
+                            sessions_of(f, *p), lines, all.take(i + 1), start as nat, s),
+                    ) by {
+                        lemma_one_more(*w, f, *p, *of, lines, all, start as nat, s, i as int);
+                        assert(agrees(*w, given, row_told(f, *p, lines, row as int, s)));
+                    }
+                }
+            }
             Err(why) => {
                 proof! {
                     assert forall|f: World, s: Sees| is_here(*w, at, f, s) implies agrees(
@@ -491,7 +532,9 @@ pub(crate) fn sessions(
                         #[trigger] seated(sessions_of(f, *p), lines, all, start as nat, s),
                     ) by {
                         lemma_one_more(*w, f, *p, *of, lines, all, start as nat, s, i as int);
-                        if row_told(f, *p, lines, row as int, s) is Err {
+                        assert(agrees(*w, given, row_told(f, *p, lines, row as int, s)));
+                        if formal_sessions(
+                            sessions_of(f, *p), lines, all.take(i + 1), start as nat, s) is Err {
                             lemma_sessions_stop(
                                 sessions_of(f, *p), lines, all, start as nat, s, i + 1);
                         }
@@ -499,27 +542,7 @@ pub(crate) fn sessions(
                 }
                 return Err(why);
             }
-        };
-        let now = step(&stands, (starts, ends, &time), of)?;
-        proof_decl! { let ghost was = seats_of(out@); }
-        out.push(Seated {
-            row,
-            nth: now.nth,
-            first: again(&now.first),
-        });
-        proof! {
-            assert(seats_of(out@) =~= was.push(
-                (row as int, now.nth as nat, value_of(now.first)),
-            ));
-            assert forall|f: World, s: Sees| #[trigger] is_here(*w, at, f, s) implies agrees(
-                *w,
-                Ok((reading_of(now), seats_of(out@))),
-                formal_sessions(sessions_of(f, *p), lines, all.take(i + 1), start as nat, s),
-            ) by {
-                lemma_one_more(*w, f, *p, *of, lines, all, start as nat, s, i as int);
-            }
         }
-        stands = now;
         i += 1;
     }
     proof! { assert(all.take(i as int) =~= all); }

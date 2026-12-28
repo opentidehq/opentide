@@ -12,7 +12,6 @@ box-answer-lacks-a-column rows: gives ["[\"e1\"] {\"a\":1,\"n\":2,\"risk\":9}"],
 box-each-row-answers-null rows: gives ["[\"e1\"] {\"a\":1,\"n\":2}"], not ["[\"e1\"] {\"a\":1}"]
 box-table-answer-columns rows: gives ["[\"e1\"] {\"a\":2,\"other\":3,\"risk\":9}"], not ["[\"e1\"] {\"a\":2,\"risk\":9}"]
 capture-named-all rows: gives ["[\"a\"] {\"all\":{\"k\":\"a\",\"v\":\"1\"},\"all_empty\":{\"k\":\"a\",\"v\":\"1\"},\"first\":{\"k\":\"a\",\"v\":\"1\"}}"], not ["[\"a\"] {\"all\":[{\"k\":\"a\",\"v\":\"1\"},{\"k\":\"b\"}],\"all_empty\":[{\"k\":\"a\",\"v\":\"1\"},{\"k\":\"b\",\"v\":\"\"}],\"first\":{\"k\":\"a\",\"v\":\"1\"},\"no_match_empty\":{\"k\":\"\",\"v\":\"\"},\"no_matches\":[]}"]
-fill-step-of-the-other-kind rows: gives ["[\"a\"] {\"from\":0,\"v\":1}", "[\"a\"] {\"from\":1,\"v\":1}", "[] {\"from\":0,\"v\":0}", "[] {\"from\":1,\"v\":\"2026-01-01T12:00:00Z\"}"], not ["[\"a\"] {\"from\":0,\"v\":1}", "[\"a\"] {\"from\":1,\"v\":1}"]
 format-number-edges rows: gives ["[\"a\"] {\"below\":\"-0.0\",\"great\":7,\"padded\":\"000000000000000000001e+21\",\"small\":\"1.5e-7\",\"zero\":\"0.0\"}"], not ["[\"a\"] {\"below\":\"-0.0\",\"great\":401,\"padded\":\"0001000000000000000000000\",\"small\":\"0.00000015\",\"zero\":\"0.0\"}"]
 functions-bits-and-lists rows: lacks RealFunction
 group-shows-a-whole-number rows: gives ["[\"e1\", \"e2\"] {\"inner\":\"real\",\"kind\":\"real\"}"], not ["[\"e1\", \"e2\"] {\"inner\":\"int\",\"kind\":\"int\"}"]
@@ -30,4 +29,3 @@ roots-and-logarithms rows: lacks RealFunction
 stdev-rounded-once rows: lacks RealFunction
 type-of-a-made-list rows: gives ["[\"e\"] {\"column\":\"string\",\"real\":\"real\",\"text\":\"string\"}"], not ["[\"e\"] {\"column\":\"string\",\"real\":\"list\",\"text\":\"list\"}"]
 whole-number-past-an-int-in-an-answer rows: gives [], not ["[\"a\"] {}"]
-window-span-of-the-other-kind rows: gives ["[\"a\"] {\"from\":0,\"n\":1}", "[\"a\"] {\"from\":1,\"n\":1}", "[\"a\"] {\"from\":2,\"n\":1}"], not ["[\"a\"] {\"from\":0,\"n\":0}", "[\"a\"] {\"from\":1,\"n\":0}", "[\"a\"] {\"from\":2,\"n\":0}"]

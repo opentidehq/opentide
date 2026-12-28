@@ -6,9 +6,9 @@ use std::cmp::Ordering;
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::keys::{self as formal, first_in, last_in};
+use opentide_semantics::keys as formal;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::nodes::far as formal_far;
+use opentide_semantics::nodes::{far as formal_far, near_by as formal_near};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Order, Value as Means, numbers};
 use opentide_semantics::words::{Edge, Edges};
@@ -39,30 +39,6 @@ pub open(crate) spec fn end_of(of: Option<Value>) -> Option<Means> {
     match of {
         Some(of) => Some(value_of(of)),
         None => None,
-    }
-}
-
-/// Whether a distance is between two limits.
-pub open(crate) spec fn is_between(
-    away: (int, int),
-    low: Option<Means>,
-    high: Option<Means>,
-    edges: Edges,
-) -> bool {
-    (match low {
-        None => true,
-        Some(low) => match formal::against(away, low) {
-            Order::Before => false,
-            Order::Tied => first_in(edges),
-            Order::After => true,
-        },
-    }) && match high {
-        None => true,
-        Some(high) => match formal::against(away, high) {
-            Order::Before => true,
-            Order::Tied => last_in(edges),
-            Order::After => false,
-        },
     }
 }
 
@@ -120,36 +96,6 @@ pub(crate) fn against(away: &Ratio, limit: &Value) -> Ordering {
     stand(&away.top.by(&end.under), &end.top.by(&away.under))
 }
 
-/// Whether a distance is between two limits.
-#[verus_spec(r =>
-    ensures
-        r == is_between(ratio_of(*away), end_of(*low), end_of(*high), edges),
-)]
-pub(crate) fn between(
-    away: &Ratio,
-    low: &Option<Value>,
-    high: &Option<Value>,
-    edges: Edges,
-) -> bool {
-    let after = match low {
-        None => true,
-        Some(low) => match against(away, low) {
-            Ordering::Less => false,
-            Ordering::Equal => matches!(edges, Edges::Closed | Edges::RightOpen),
-            Ordering::Greater => true,
-        },
-    };
-    let early = match high {
-        None => true,
-        Some(high) => match against(away, high) {
-            Ordering::Less => true,
-            Ordering::Equal => matches!(edges, Edges::Closed | Edges::LeftOpen),
-            Ordering::Greater => false,
-        },
-    };
-    after && early
-}
-
 /// Whether a distance is past a limit, whichever way it goes.
 #[verus_spec(r =>
     ensures
@@ -197,6 +143,47 @@ pub(crate) fn measured(a: &Value, b: &Value, limit: &Value) -> Option<Ratio> {
     } else {
         None
     }
+}
+
+/// Whether a value is from `low` to `high` away from another. A limit of the
+/// other kind measures nothing, so then the row is not near.
+#[verus_spec(r =>
+    ensures
+        r == formal_near(value_of(*from), value_of(*to), end_of(*low), end_of(*high), edges),
+)]
+pub(crate) fn near_by(
+    from: &Value,
+    to: &Value,
+    low: &Option<Value>,
+    high: &Option<Value>,
+    edges: Edges,
+) -> bool {
+    let Some(away) = distance(from, to) else {
+        return false;
+    };
+    let after = match low {
+        None => true,
+        Some(low) => {
+            measures(low, from)
+                && match against(&away, low) {
+                    Ordering::Less => false,
+                    Ordering::Equal => matches!(edges, Edges::Closed | Edges::RightOpen),
+                    Ordering::Greater => true,
+                }
+        }
+    };
+    let early = match high {
+        None => true,
+        Some(high) => {
+            measures(high, from)
+                && match against(&away, high) {
+                    Ordering::Less => true,
+                    Ordering::Equal => matches!(edges, Edges::Closed | Edges::LeftOpen),
+                    Ordering::Greater => false,
+                }
+        }
+    };
+    after && early
 }
 
 /// Whether two times or two durations are further apart than a duration: what
