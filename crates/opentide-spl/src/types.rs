@@ -19,7 +19,7 @@ use std::borrow::Cow;
 use opentide_core::{Diagnostic, LineIndex, Range, codes, suggest};
 use opentide_parse::rowan::{GreenNodeData, Language as _, NodeOrToken, TextRange};
 
-use crate::arguments::is_aggregate_eval;
+use crate::arguments::{calls_eval, command_word, is_aggregate_eval};
 use crate::catalog::one_typo;
 use crate::check::{quoted, shown};
 use crate::operands::{Operands, is_number};
@@ -611,7 +611,6 @@ impl Walk<'_, '_> {
         let fault = match arguments {
             [one] if matches!(one.kind, Kind::Condition | Kind::Unknown) => return,
             [one] => format!("and {}", one.is()),
-            [] => "and it is empty".to_owned(),
             _ => format!("and it has {} arguments", arguments.len()),
         };
         self.report(
@@ -936,23 +935,25 @@ fn is_reset(node: &SyntaxNode) -> bool {
             })
 }
 
-/// Whether `node` is the `eval(...)` of a `startswith=` or an `endswith=` of `transaction`.
+/// Whether `node` is the `eval(...)` of a `startswith=` or an `endswith=` of `transaction`. In
+/// capitals, or with a blank before its parenthesis, it is a text to Splunk.
 fn is_filter_eval(node: &SyntaxNode) -> bool {
-    let named = |node: &SyntaxNode, words: &[&str]| {
-        node.first_child().is_some_and(|name| {
-            let name = name.green().to_string();
-            words.iter().any(|word| name.eq_ignore_ascii_case(word))
-        })
-    };
-    node.kind() == K::FUNCTION_CALL
-        && named(node, &["eval"])
+    // The first two are read from the green tree: this is asked of every call.
+    calls_eval(node)
+        && matches!(
+            node.green().children().nth(1),
+            Some(NodeOrToken::Token(token)) if token.text() == "("
+        )
         && node.parent().is_some_and(|option| {
             option.kind() == K::COMMAND_OPTION
-                && named(&option, &["startswith", "endswith"])
+                && option.first_child().is_some_and(|name| {
+                    let name = name.text().to_string();
+                    name.eq_ignore_ascii_case("startswith") || name.eq_ignore_ascii_case("endswith")
+                })
                 && option
                     .ancestors()
-                    .nth(2)
-                    .is_some_and(|command| named(&command, &["transaction"]))
+                    .find(|a| a.kind() == K::CATALOG_COMMAND)
+                    .is_some_and(|command| command_word(&command) == "transaction")
         })
 }
 

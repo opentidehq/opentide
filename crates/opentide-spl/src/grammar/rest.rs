@@ -24,7 +24,10 @@ verus! {
 // ---- The names
 /// Whether `text` is a command with a rule of its own here, in any case.
 pub open spec fn named(text: Seq<char>) -> bool {
-    spells(text, "join"@) || spells(text, "lookup"@) || spells(text, "inputlookup"@) || spells(text, "outputlookup"@) || spells(text, "foreach"@) || spells(text, "spath"@) || spells(text, "tojson"@)
+    spells(text, "join"@) || spells(text, "lookup"@) || spells(text, "inputlookup"@) || spells(
+        text,
+        "outputlookup"@,
+    ) || spells(text, "foreach"@) || spells(text, "spath"@) || spells(text, "tojson"@)
 }
 
 /// Whether `text` is a command of the catalog that has no rule of its own, in any case.
@@ -34,12 +37,73 @@ pub open spec fn catalogued(text: Seq<char>) -> bool {
 
 /// Whether `text` is one of those commands that run with no argument.
 pub open spec fn optional(text: Seq<char>) -> bool {
-    spells(text, "makeresults"@) || spells(text, "datamodel"@) || spells(text, "loadjob"@) || spells(text, "metasearch"@) || spells(text, "mpreview"@) || spells(text, "pivot"@) || spells(text, "eventcount"@) || spells(text, "dbinspect"@) || spells(text, "walklex"@) || spells(text, "searchtxn"@) || spells(text, "addtotals"@) || spells(text, "anomalydetection"@) || spells(text, "filldown"@) || spells(text, "convert"@) || spells(text, "reltime"@) || spells(text, "addinfo"@) || spells(text, "xmlkv"@) || spells(text, "extract"@) || spells(text, "kv"@) || spells(text, "erex"@) || spells(text, "kvform"@) || spells(text, "multikv"@) || spells(text, "untable"@) || spells(text, "tags"@) || spells(text, "xpath"@) || spells(text, "xmlunescape"@) || spells(text, "format"@) || spells(text, "union"@) || spells(text, "reverse"@) || spells(text, "cluster"@) || spells(text, "outlier"@) || spells(text, "fieldsummary"@) || spells(text, "transpose"@) || spells(text, "uniq"@) || spells(text, "localop"@) || spells(text, "noop"@) || spells(text, "redistribute"@) || spells(text, "require"@) || spells(text, "collect"@) || spells(text, "delete"@) || spells(text, "sendemail"@) || spells(text, "outputcsv"@) || spells(text, "kmeans"@) || spells(text, "highlight"@) || spells(text, "history"@) || spells(text, "geom"@) || spells(text, "makecontinuous"@) || spells(text, "localize"@) || spells(text, "scrub"@) || spells(text, "abstract"@) || spells(text, "addcoltotals"@) || spells(text, "anomalies"@) || spells(text, "anomalousvalue"@) || spells(text, "associate"@) || spells(text, "bucketdir"@) || spells(text, "correlate"@) || spells(text, "diff"@) || spells(text, "findtypes"@) || spells(text, "folderize"@) || spells(text, "geomfilter"@) || spells(text, "iconify"@) || spells(text, "meventcollect"@) || spells(text, "msearch"@) || spells(text, "outputtext"@) || spells(text, "overlap"@) || spells(text, "predict"@) || spells(text, "rtorder"@) || spells(text, "sendalert"@) || spells(text, "tscollect"@) || spells(text, "typelearner"@) || spells(text, "typer"@)
+    spells(text, "makeresults"@) || spells(text, "datamodel"@) || spells(text, "loadjob"@)
+        || spells(text, "metasearch"@) || spells(text, "mpreview"@) || spells(text, "pivot"@)
+        || spells(text, "eventcount"@) || spells(text, "dbinspect"@) || spells(text, "walklex"@)
+        || spells(text, "searchtxn"@) || spells(text, "addtotals"@) || spells(
+        text,
+        "anomalydetection"@,
+    ) || spells(text, "filldown"@) || spells(text, "convert"@) || spells(text, "reltime"@)
+        || spells(text, "addinfo"@) || spells(text, "xmlkv"@) || spells(text, "extract"@) || spells(
+        text,
+        "kv"@,
+    ) || spells(text, "erex"@) || spells(text, "kvform"@) || spells(text, "multikv"@) || spells(
+        text,
+        "untable"@,
+    ) || spells(text, "tags"@) || spells(text, "xpath"@) || spells(text, "xmlunescape"@) || spells(
+        text,
+        "format"@,
+    ) || spells(text, "union"@) || spells(text, "reverse"@) || spells(text, "cluster"@) || spells(
+        text,
+        "outlier"@,
+    ) || spells(text, "fieldsummary"@) || spells(text, "transpose"@) || spells(text, "uniq"@)
+        || spells(text, "localop"@) || spells(text, "noop"@) || spells(text, "redistribute"@)
+        || spells(text, "require"@) || spells(text, "collect"@) || spells(text, "delete"@)
+        || spells(text, "sendemail"@) || spells(text, "outputcsv"@) || spells(text, "kmeans"@)
+        || spells(text, "highlight"@) || spells(text, "history"@) || spells(text, "geom"@)
+        || spells(text, "makecontinuous"@) || spells(text, "localize"@) || spells(text, "scrub"@)
+        || spells(text, "abstract"@) || spells(text, "addcoltotals"@) || spells(text, "anomalies"@)
+        || spells(text, "anomalousvalue"@) || spells(text, "associate"@) || spells(
+        text,
+        "bucketdir"@,
+    ) || spells(text, "correlate"@) || spells(text, "diff"@) || spells(text, "findtypes"@)
+        || spells(text, "folderize"@) || spells(text, "geomfilter"@) || spells(text, "iconify"@)
+        || spells(text, "meventcollect"@) || spells(text, "msearch"@) || spells(text, "outputtext"@)
+        || spells(text, "overlap"@) || spells(text, "predict"@) || spells(text, "rtorder"@)
+        || spells(text, "sendalert"@) || spells(text, "tscollect"@) || spells(text, "typelearner"@)
+        || spells(text, "typer"@)
 }
 
 /// Whether `text` is one of those that need an argument.
 pub open spec fn needy(text: Seq<char>) -> bool {
-    spells(text, "metadata"@) || spells(text, "from"@) || spells(text, "rest"@) || spells(text, "inputcsv"@) || spells(text, "gentimes"@) || spells(text, "savedsearch"@) || spells(text, "multisearch"@) || spells(text, "set"@) || spells(text, "top"@) || spells(text, "rare"@) || spells(text, "transaction"@) || spells(text, "xyseries"@) || spells(text, "contingency"@) || spells(text, "mvcombine"@) || spells(text, "sitop"@) || spells(text, "sirare"@) || spells(text, "timewrap"@) || spells(text, "regex"@) || spells(text, "replace"@) || spells(text, "setfields"@) || spells(text, "fieldformat"@) || spells(text, "nomv"@) || spells(text, "strcat"@) || spells(text, "bin"@) || spells(text, "bucket"@) || spells(text, "rangemap"@) || spells(text, "iplocation"@) || spells(text, "fromjson"@) || spells(text, "append"@) || spells(text, "appendcols"@) || spells(text, "appendpipe"@) || spells(text, "selfjoin"@) || spells(text, "return"@) || spells(text, "map"@) || spells(text, "concurrency"@) || spells(text, "script"@) || spells(text, "mcollect"@) || spells(text, "accum"@) || spells(text, "analyzefields"@) || spells(text, "arules"@) || spells(text, "autoregress"@) || spells(text, "cofilter"@) || spells(text, "delta"@) || spells(text, "gauge"@) || spells(text, "trendline"@) || spells(text, "typeahead"@)
+    spells(text, "metadata"@) || spells(text, "from"@) || spells(text, "rest"@) || spells(
+        text,
+        "inputcsv"@,
+    ) || spells(text, "gentimes"@) || spells(text, "savedsearch"@) || spells(text, "multisearch"@)
+        || spells(text, "set"@) || spells(text, "top"@) || spells(text, "rare"@) || spells(
+        text,
+        "transaction"@,
+    ) || spells(text, "xyseries"@) || spells(text, "contingency"@) || spells(text, "mvcombine"@)
+        || spells(text, "sitop"@) || spells(text, "sirare"@) || spells(text, "timewrap"@) || spells(
+        text,
+        "regex"@,
+    ) || spells(text, "replace"@) || spells(text, "setfields"@) || spells(text, "fieldformat"@)
+        || spells(text, "nomv"@) || spells(text, "strcat"@) || spells(text, "bin"@) || spells(
+        text,
+        "bucket"@,
+    ) || spells(text, "rangemap"@) || spells(text, "iplocation"@) || spells(text, "fromjson"@)
+        || spells(text, "append"@) || spells(text, "appendcols"@) || spells(text, "appendpipe"@)
+        || spells(text, "selfjoin"@) || spells(text, "return"@) || spells(text, "map"@) || spells(
+        text,
+        "concurrency"@,
+    ) || spells(text, "script"@) || spells(text, "mcollect"@) || spells(text, "accum"@) || spells(
+        text,
+        "analyzefields"@,
+    ) || spells(text, "arules"@) || spells(text, "autoregress"@) || spells(text, "cofilter"@)
+        || spells(text, "delta"@) || spells(text, "gauge"@) || spells(text, "trendline"@) || spells(
+        text,
+        "typeahead"@,
+    )
 }
 
 /// Whether `text` is one whose arguments are fields, which may have a wildcard in a call's name:
@@ -119,9 +183,8 @@ pub open spec fn names_dataset(text: Seq<char>) -> bool {
     } else {
         text
     };
-    "datamodel:"@.is_prefix_of(name) || "lookup:"@.is_prefix_of(name) || "inputlookup:"@.is_prefix_of(
-        name,
-    ) || "savedsearch:"@.is_prefix_of(name)
+    "datamodel:"@.is_prefix_of(name) || "lookup:"@.is_prefix_of(name)
+        || "inputlookup:"@.is_prefix_of(name) || "savedsearch:"@.is_prefix_of(name)
 }
 
 /// Whether the dataset of a `join` starts at token `i`: `lookup:users`, `datamodel:"A.B"`,

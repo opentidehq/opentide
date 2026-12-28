@@ -107,7 +107,7 @@ fn lowercase(text: &str) -> Cow<'_, str> {
 }
 
 /// The command's own word, in lower case.
-fn command_word(node: &SyntaxNode) -> Cow<'_, str> {
+pub(crate) fn command_word(node: &SyntaxNode) -> Cow<'_, str> {
     let green = node.green();
     let mut first = green.children().next();
     // A command the grammar has no rule of its own for has its word in a node.
@@ -281,7 +281,7 @@ fn eval_argument(call: &SyntaxNode) -> Option<SyntaxNode> {
 }
 
 /// Whether `node` is a call of `eval`.
-fn calls_eval(node: &SyntaxNode) -> bool {
+pub(crate) fn calls_eval(node: &SyntaxNode) -> bool {
     node.kind() == K::FUNCTION_CALL
         && node
             .green()

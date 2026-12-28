@@ -676,6 +676,9 @@ fn a_filter_of_a_transaction_has_one_condition() {
         "index=a | transaction x startswith=eval(NOT (a=1))",
         "index=a | transaction x startswith=eval(isnull(a))",
         "index=a | transaction x startswith=eval(true())",
+        // A text to Splunk, and no `eval`.
+        "index=a | transaction x startswith=EVAL(1)",
+        "index=a | transaction x startswith=eval (\"x\")",
         "index=a | transaction x startswith=(a=1)",
         "index=a | transaction x startswith=\"a\" endswith=event=\"x\"",
         "index=a | transaction x startswith=status!=1",
