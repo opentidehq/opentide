@@ -403,7 +403,13 @@ proof fn lemma_maps_chain(a: Key, b: Key, c: Key, i: nat)
 }
 
 /// How the places of rows stand is an order, which a sort can go by.
-pub(super) proof fn lemma_places_order(order: Seq<By>, a: Seq<Key>, b: Seq<Key>, c: Seq<Key>, n: nat)
+pub(super) proof fn lemma_places_order(
+    order: Seq<By>,
+    a: Seq<Key>,
+    b: Seq<Key>,
+    c: Seq<Key>,
+    n: nat,
+)
     ensures
         chained(places(order, a, b, n), places(order, b, c, n), places(order, a, c, n)),
         places(order, b, a, n) == turned(places(order, a, b, n)),
@@ -476,7 +482,11 @@ proof fn lemma_placed_slot<T>(items: Seq<T>, x: T, by: spec_fn(T, T) -> Order)
 
 /// Sorting by an order gives the same items, each once by what `of` tells them
 /// apart by, and none after a later one.
-pub(super) proof fn lemma_sorted_order<T>(items: Seq<T>, by: spec_fn(T, T) -> Order, of: spec_fn(T) -> int)
+pub(super) proof fn lemma_sorted_order<T>(
+    items: Seq<T>,
+    by: spec_fn(T, T) -> Order,
+    of: spec_fn(T) -> int,
+)
     requires
         forall|a: T, b: T| #[trigger] by(b, a) == turned(by(a, b)),
         forall|a: T, b: T, c: T|

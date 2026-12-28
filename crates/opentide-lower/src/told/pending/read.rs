@@ -1,0 +1,933 @@
+//! The rows of a waiting sequence: how they are read, which of them the step of
+//! a slot takes, and the order in which the machine reads them.
+//!
+//! Only ghost code: a normal build has none of it.
+#[cfg(verus_keep_ghost)]
+use crate::told::lemma_each;
+#[cfg(verus_keep_ghost)]
+use crate::told::pending::{
+    Readings, all_of, entries_in, entry, is_ranked, is_search, is_waiting, keys_at, of_key,
+    read_as, read_in_order, reads, rearranged, rows_agree, wanted_of,
+};
+#[cfg(verus_keep_ghost)]
+use crate::told::rows::{chained, lemma_places_order, lemma_sorted_order};
+#[cfg(verus_keep_ghost)]
+use crate::told::sequences::lemma_each_row_is;
+#[cfg(verus_keep_ghost)]
+use crate::told::windowed::{gathered, values_of};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::env::{Scope, Stop, Table, each, each_row};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::function::sorted;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::keys::{
+    By, KeyedBy, Reads, RowKey, as_keys, place_of, places, read_all, row_keys,
+};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::sequence::{
+    Entry, Search, SequenceOf, Shared, Slot, at_slot, before, entries, first_of, in_turn,
+    lemma_first_of, once_by_key, slots, turn, who,
+};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::value::{Key, Order, Record, Value, one, turned};
+use vstd::prelude::*;
+
+verus! {
+
+// ---- the rows of a table ----
+/// Terms that are read together give what is read of the row.
+proof fn lemma_read_as(terms: Seq<Reads>, says: Seq<spec_fn(Record) -> Value>, at: Scope)
+    requires
+        read_as(terms, says),
+    ensures
+        read_all(terms, at) == Ok::<Seq<Value>, Stop>(values_of(says, at.row)),
+{
+    let f = |i: int| (terms[i])(at.part(i as nat));
+    lemma_each(terms.len(), f);
+    assert forall|i: int| 0 <= i < terms.len() implies #[trigger] f(i) == Ok::<Value, Stop>(
+        (says[i])(at.row),
+    ) by {
+        let here = at.part(i as nat);
+        assert((terms[i])(here) == Ok::<Value, Stop>((says[i])(here.row)));
+    }
+    assert forall|i: int| 0 <= i < terms.len() implies (#[trigger] f(i)) is Ok by {}
+    let read = each(terms.len(), f)->Ok_0;
+    assert(read =~= values_of(says, at.row)) by {
+        assert forall|i: int| 0 <= i < terms.len() implies #[trigger] read[i] == values_of(
+            says,
+            at.row,
+        )[i] by {
+            assert(f(i) == Ok::<Value, Stop>(read[i]));
+        }
+    }
+}
+
+/// The rows of a table under their keys, as the machine reads them.
+pub proof fn lemma_keyed_entries(
+    s: SequenceOf,
+    r: Readings,
+    table: Table,
+    by: Seq<Reads>,
+    says: Seq<spec_fn(Record) -> Value>,
+    at: Scope,
+)
+    requires
+        is_waiting(s),
+        reads(s, r),
+        read_as(by, says),
+    ensures
+        entries(s, table, by, at) == Ok::<Seq<Entry>, Stop>(entries_in(s, r, table, says)),
+{
+    let of = |i: int|
+        keys_at(s, says, table[i].row).map_values(|k: RowKey| entry(r, table, i, k->0));
+    let keyed = KeyedBy { terms: by, missing: s.missing, list: s.list };
+    let order = s.order.map_values(|b: By| b.term);
+    let f = |i: int|
+        {
+            let t = table[i];
+            let here = |n: nat| at.part(n).on(i as nat, t.row);
+            match (
+                row_keys(keyed, here(0)),
+                place_of(s.order, here(1)),
+                if s.order.len() > 0 {
+                    (s.order[0].term)(here(2))
+                } else {
+                    Ok(Value::Missing)
+                },
+            ) {
+                (Err(stop), _, _) => Err(stop),
+                (_, Err(stop), _) => Err(stop),
+                (_, _, Err(stop)) => Err(stop),
+                (Ok(keys), Ok(place), Ok(time)) => Ok(
+                    keys.map_values(
+                        |k: RowKey|
+                            Entry {
+                                tuple: t,
+                                nth: i as nat,
+                                who: who(t),
+                                key: match k {
+                                    Some(values) => Shared::Is(as_keys(values)),
+                                    None => Shared::Alone(who(t)),
+                                },
+                                at: one(time),
+                                place,
+                            },
+                    ),
+                ),
+            }
+        };
+    assert forall|i: int| 0 <= i < table.len() implies (#[trigger] f(i) matches Ok(x) && x =~= of(
+        i,
+    )) by {
+        let t = table[i];
+        let here = |n: nat| at.part(n).on(i as nat, t.row);
+        lemma_read_as(by, says, here(0));
+        lemma_read_as(order, r.order, here(1));
+        assert(r.order.len() == s.order.len());
+        assert((order[0])(here(2)) == Ok::<Value, Stop>((r.order[0])(here(2).row)));
+        let keys = keys_at(s, says, t.row);
+        assert(row_keys(keyed, here(0)) == Ok::<Seq<RowKey>, Stop>(keys));
+        lemma_keys_are_values(s, says, t.row);
+    }
+    lemma_each_row_is(table.len(), f, of);
+    assert(entries(s, table, by, at) == each_row(table.len(), f));
+}
+
+/// Where a missing key does not stand alone, every key is one of values.
+proof fn lemma_keys_are_values(s: SequenceOf, says: Seq<spec_fn(Record) -> Value>, row: Record)
+    requires
+        is_waiting(s),
+    ensures
+        forall|j: int|
+            0 <= j < keys_at(s, says, row).len() ==> (#[trigger] keys_at(s, says, row)[j]) is Some,
+{
+}
+
+// ---- the slots and the rows of a search ----
+/// Each slot is of one of the steps, and forbidden as its step is.
+pub(super) proof fn lemma_slot_steps(s: SequenceOf, n: nat)
+    requires
+        n <= s.steps.len(),
+        s.times.len() == s.steps.len(),
+    ensures
+        forall|i: int|
+            0 <= i < slots(s, n).len() ==> 0 <= (#[trigger] slots(s, n)[i]).step < n && slots(
+                s,
+                n,
+            )[i].forbid == s.steps[slots(s, n)[i].step].forbid,
+    decreases n,
+{
+    if n > 0 {
+        lemma_slot_steps(s, (n - 1) as nat);
+    }
+}
+
+/// Some slot is wanted, and each wanted one is a slot that is not forbidden.
+pub(super) proof fn lemma_wanted(s: SequenceOf)
+    requires
+        is_waiting(s),
+    ensures
+        wanted_of(s).len() > 0,
+        forall|n: int|
+            0 <= n < wanted_of(s).len() ==> {
+                let slot = #[trigger] wanted_of(s)[n];
+                &&& 0 <= slot < slots(s, s.steps.len()).len()
+                &&& !slots(s, s.steps.len())[slot].forbid
+                &&& 0 <= slots(s, s.steps.len())[slot].step < s.steps.len()
+            },
+{
+    let all = slots(s, s.steps.len());
+    let numbers = Seq::new(all.len(), |i: int| i);
+    let p = |i: int| !all[i].forbid;
+    lemma_slot_steps(s, s.steps.len());
+    assert(wanted_of(s) == numbers.filter(p));
+    assert forall|n: int| 0 <= n < wanted_of(s).len() implies {
+        let slot = #[trigger] wanted_of(s)[n];
+        &&& 0 <= slot < all.len()
+        &&& !all[slot].forbid
+        &&& 0 <= all[slot].step < s.steps.len()
+    } by {
+        let slot = wanted_of(s)[n];
+        numbers.lemma_filter_pred(p, n);
+        assert(numbers.filter(p).contains(slot));
+        numbers.lemma_filter_contains_rev(p, slot);
+        let i = choose|i: int| 0 <= i < numbers.len() && numbers[i] == slot;
+        assert(numbers[i] == i);
+    }
+    let step = choose|n: int| 0 <= n < s.steps.len() && !(#[trigger] s.steps[n]).forbid;
+    lemma_slot_of(s, s.steps.len(), step);
+    let slot = choose|i: int| 0 <= i < all.len() && (#[trigger] all[i]).step == step;
+    assert(numbers[slot] == slot && p(slot));
+    numbers.lemma_filter_contains(p, slot);
+}
+
+/// A step that stands at least once has a slot.
+proof fn lemma_slot_of(s: SequenceOf, n: nat, step: int)
+    requires
+        is_waiting(s),
+        0 <= step < n <= s.steps.len(),
+    ensures
+        exists|i: int| 0 <= i < slots(s, n).len() && (#[trigger] slots(s, n)[i]).step == step,
+    decreases n,
+{
+    let m = (n - 1) as nat;
+    let count = if s.steps[n - 1].forbid {
+        1
+    } else {
+        s.times[n - 1]
+    };
+    let last = Seq::new(count, |k: int| Slot { step: n - 1, forbid: s.steps[n - 1].forbid });
+    assert(slots(s, n) == slots(s, m) + last);
+    assert(s.times[n - 1] >= 1);
+    if step == n - 1 {
+        assert(slots(s, n)[slots(s, m).len() as int].step == step);
+    } else {
+        lemma_slot_of(s, m, step);
+        let i = choose|i: int|
+            0 <= i < slots(s, m).len() && (#[trigger] slots(s, m)[i]).step == step;
+        assert(slots(s, n)[i] == slots(s, m)[i]);
+    }
+}
+
+/// What is gathered is what some number has.
+proof fn lemma_gathered_has<T>(n: nat, of: spec_fn(int) -> Seq<T>, x: T)
+    ensures
+        gathered(n, of).contains(x) <==> exists|g: int| 0 <= g < n && #[trigger] of(g).contains(x),
+    decreases n,
+{
+    if n > 0 {
+        let m = (n - 1) as nat;
+        lemma_gathered_has(m, of, x);
+        let (before, last) = (gathered(m, of), of(n - 1));
+        assert(gathered(n, of) == before + last);
+        lemma_in_either(before, last, x);
+        if gathered(n, of).contains(x) && !last.contains(x) {
+            let g = choose|g: int| 0 <= g < m && #[trigger] of(g).contains(x);
+            assert(of(g).contains(x));
+        }
+        if exists|g: int| 0 <= g < n && #[trigger] of(g).contains(x) {
+            let g = choose|g: int| 0 <= g < n && #[trigger] of(g).contains(x);
+            if g < m {
+                assert(of(g).contains(x));
+            }
+        }
+    }
+}
+
+/// What two sequences have after each other is what one of them has.
+pub(super) proof fn lemma_in_either<T>(a: Seq<T>, b: Seq<T>, x: T)
+    ensures
+        (a + b).contains(x) <==> a.contains(x) || b.contains(x),
+{
+    if a.contains(x) {
+        let i = choose|i: int| 0 <= i < a.len() && a[i] == x;
+        assert((a + b)[i] == x);
+    }
+    if b.contains(x) {
+        let i = choose|i: int| 0 <= i < b.len() && b[i] == x;
+        assert((a + b)[a.len() + i] == x);
+    }
+}
+
+/// What the tables have together is what one of them has.
+pub(super) proof fn lemma_flatten_has<T>(tables: Seq<Seq<T>>, x: T)
+    ensures
+        tables.flatten().contains(x) <==> exists|n: int|
+            0 <= n < tables.len() && (#[trigger] tables[n]).contains(x),
+    decreases tables.len(),
+{
+    if tables.len() > 0 {
+        let rest = tables.drop_first();
+        lemma_flatten_has(rest, x);
+        assert(tables.flatten() == tables.first() + rest.flatten());
+        lemma_in_either(tables.first(), rest.flatten(), x);
+        if rest.flatten().contains(x) {
+            let n = choose|n: int| 0 <= n < rest.len() && (#[trigger] rest[n]).contains(x);
+            assert(tables[n + 1] == rest[n]);
+        }
+        if exists|n: int| 0 <= n < tables.len() && (#[trigger] tables[n]).contains(x) {
+            let n = choose|n: int| 0 <= n < tables.len() && (#[trigger] tables[n]).contains(x);
+            if n > 0 {
+                assert(rest[n - 1] == tables[n]);
+            }
+        }
+    }
+}
+
+/// Rows in an order of their own are the same rows.
+pub(super) proof fn lemma_rearranged_has(rows: Seq<Entry>, of: Seq<Entry>, x: Entry)
+    requires
+        rearranged(rows, of),
+    ensures
+        rows.contains(x) <==> of.contains(x),
+{
+    vstd::seq_lib::to_multiset_contains(rows, x);
+    vstd::seq_lib::to_multiset_contains(of, x);
+}
+
+/// Whether a row has the time and the place that its values give it.
+pub open spec fn read_of(r: Readings, e: Entry) -> bool {
+    &&& e.at == one(values_of(r.order, e.tuple.row)[0])
+    &&& e.place == as_keys(values_of(r.order, e.tuple.row))
+}
+
+/// A row of a table that is read is one that its values make.
+proof fn lemma_entry_read(
+    s: SequenceOf,
+    r: Readings,
+    table: Table,
+    says: Seq<spec_fn(Record) -> Value>,
+    x: Entry,
+)
+    requires
+        entries_in(s, r, table, says).contains(x),
+    ensures
+        read_of(r, x),
+{
+    let of = |i: int|
+        keys_at(s, says, table[i].row).map_values(|k: RowKey| entry(r, table, i, k->0));
+    assert(entries_in(s, r, table, says) == gathered(table.len(), of));
+    lemma_gathered_has(table.len(), of, x);
+    let i = choose|i: int| 0 <= i < table.len() && #[trigger] of(i).contains(x);
+    let k = choose|k: int| 0 <= k < of(i).len() && #[trigger] of(i)[k] == x;
+}
+
+/// So is each row of a search.
+pub(super) proof fn lemma_all_read(x: Search, s: SequenceOf, r: Readings, row: Entry)
+    requires
+        is_search(x, s, r),
+        all_of(x).contains(row),
+    ensures
+        read_of(r, row),
+{
+    lemma_in_either(x.tables.flatten(), x.until, row);
+    if x.tables.flatten().contains(row) {
+        lemma_flatten_has(x.tables, row);
+        let n = choose|n: int| 0 <= n < x.tables.len() && (#[trigger] x.tables[n]).contains(row);
+        let of = entries_in(s, r, s.steps[n].table, r.keys[n]);
+        assert(rearranged(x.tables[n], of));
+        lemma_rearranged_has(x.tables[n], of, row);
+        lemma_entry_read(s, r, s.steps[n].table, r.keys[n], row);
+    } else {
+        let (table, _, _) = s.until->0;
+        lemma_entry_read(s, r, table, r.until, row);
+    }
+}
+
+/// Rows that are the same row have the same values, time and place.
+pub(super) proof fn lemma_same_row(x: Search, s: SequenceOf, r: Readings, a: Entry, b: Entry)
+    requires
+        is_search(x, s, r),
+        rows_agree(x),
+        all_of(x).contains(a),
+        all_of(x).contains(b),
+        a.who == b.who,
+    ensures
+        a.tuple == b.tuple,
+        a.at == b.at,
+        a.place == b.place,
+{
+    let all = all_of(x);
+    let i = choose|i: int| 0 <= i < all.len() && all[i] == a;
+    let j = choose|j: int| 0 <= j < all.len() && all[j] == b;
+    assert(all[i].who == all[j].who);
+    lemma_all_read(x, s, r, a);
+    lemma_all_read(x, s, r, b);
+}
+
+/// A row that some rows have under its key is the first such of them.
+proof fn lemma_first_found(rows: Seq<Entry>, row: Entry, k: int)
+    requires
+        0 <= k < rows.len(),
+        rows[k].who == row.who,
+        rows[k].key == row.key,
+    ensures
+        first_of(rows, row) is Some,
+    decreases rows.len(),
+{
+    if rows[0].who != row.who || rows[0].key != row.key {
+        assert(rows.skip(1)[k - 1] == rows[k]);
+        lemma_first_found(rows.skip(1), row, k - 1);
+    }
+}
+
+/// The step of a wanted slot has a row under a key exactly when its table has
+/// one, and it is that row.
+pub proof fn lemma_at_slot(x: Search, s: SequenceOf, r: Readings, row: Entry, n: int)
+    requires
+        is_waiting(s),
+        is_search(x, s, r),
+        0 <= n < x.wanted.len(),
+    ensures
+        0 <= x.slots[x.wanted[n]].step < x.tables.len(),
+        ({
+            let table = x.tables[x.slots[x.wanted[n]].step];
+            &&& at_slot(x, row, n) is Some <==> exists|k: int|
+                0 <= k < table.len() && (#[trigger] table[k]).who == row.who && table[k].key
+                    == row.key
+            &&& at_slot(x, row, n) matches Some(own) ==> {
+                &&& own.who == row.who
+                &&& own.key == row.key
+                &&& table.contains(own)
+                &&& all_of(x).contains(own)
+                &&& rows_agree(x) && all_of(x).contains(row) ==> own.tuple == row.tuple && own.at
+                    == row.at && own.place == row.place
+            }
+        }),
+{
+    lemma_wanted(s);
+    let step = x.slots[x.wanted[n]].step;
+    let table = x.tables[step];
+    lemma_first_of(table, row);
+    if exists|k: int|
+        0 <= k < table.len() && (#[trigger] table[k]).who == row.who && table[k].key == row.key {
+        let k = choose|k: int|
+            0 <= k < table.len() && (#[trigger] table[k]).who == row.who && table[k].key == row.key;
+        lemma_first_found(table, row, k);
+    }
+    if let Some(own) = at_slot(x, row, n) {
+        assert(table.contains(own));
+        lemma_flatten_has(x.tables, own);
+        lemma_in_either(x.tables.flatten(), x.until, own);
+        if rows_agree(x) && all_of(x).contains(row) {
+            lemma_same_row(x, s, r, own, row);
+        }
+    }
+}
+
+// ---- the rows in the order in which they are read ----
+/// Sorting rows that differ, by an order, gives the same rows with none after a
+/// later one.
+pub(super) proof fn lemma_sorted_apart<T>(items: Seq<T>, by: spec_fn(T, T) -> Order)
+    requires
+        forall|a: T, b: T| #[trigger] by(b, a) == turned(by(a, b)),
+        forall|a: T, b: T, c: T|
+            !(#[trigger] by(a, b) is After) && !(#[trigger] by(b, c) is After) ==> !(by(
+                a,
+                c,
+            ) is After),
+        items.no_duplicates(),
+    ensures
+        sorted(items, by).len() == items.len(),
+        sorted(items, by).no_duplicates(),
+        forall|x: T| #[trigger] sorted(items, by).contains(x) <==> items.contains(x),
+        forall|i: int, j: int|
+            0 <= i < j < items.len() ==> !(by(
+                #[trigger] sorted(items, by)[i],
+                #[trigger] sorted(items, by)[j],
+            ) is After),
+{
+    let of = |t: T| items.index_of(t);
+    assert forall|i: int| 0 <= i < items.len() implies of(#[trigger] items[i]) == i by {
+        assert(items.contains(items[i]));
+    }
+    assert forall|i: int, j: int| 0 <= i < j < items.len() implies of(#[trigger] items[i]) != of(
+        #[trigger] items[j],
+    ) by {}
+    lemma_sorted_order(items, by, of);
+    let out = sorted(items, by);
+    assert forall|i: int, j: int| 0 <= i < out.len() && 0 <= j < out.len() && i != j implies out[i]
+        != out[j] by {
+        if i < j {
+            assert(of(out[i]) != of(out[j]));
+        } else {
+            assert(of(out[j]) != of(out[i]));
+        }
+    }
+    out.unique_seq_to_set();
+    items.unique_seq_to_set();
+    assert(out.to_set().subset_of(items.to_set())) by {
+        assert forall|x: T| #[trigger] out.to_set().contains(x) implies items.to_set().contains(
+            x,
+        ) by {
+            let i = choose|i: int| 0 <= i < out.len() && out[i] == x;
+            assert(items.contains(out[i]));
+        }
+    }
+    vstd::set_lib::lemma_subset_equality(out.to_set(), items.to_set());
+    assert forall|x: T| #[trigger] out.contains(x) <==> items.contains(x) by {
+        assert(out.to_set().contains(x) <==> items.to_set().contains(x));
+    }
+}
+
+/// How places stand is an order.
+pub(super) proof fn lemma_places_turn(x: Search)
+    ensures
+        forall|a: Seq<Key>, b: Seq<Key>| #[trigger]
+            places(x.seq.order, b, a, x.seq.order.len()) == turned(
+                places(x.seq.order, a, b, x.seq.order.len()),
+            ),
+        forall|a: Seq<Key>, b: Seq<Key>, c: Seq<Key>|
+            chained(
+                #[trigger] places(x.seq.order, a, b, x.seq.order.len()),
+                #[trigger] places(x.seq.order, b, c, x.seq.order.len()),
+                places(x.seq.order, a, c, x.seq.order.len()),
+            ),
+{
+    let order = x.seq.order;
+    assert forall|a: Seq<Key>, b: Seq<Key>| #[trigger]
+        places(order, b, a, order.len()) == turned(places(order, a, b, order.len())) by {
+        lemma_places_order(order, a, b, b, order.len());
+    }
+    assert forall|a: Seq<Key>, b: Seq<Key>, c: Seq<Key>|
+        chained(
+            #[trigger] places(order, a, b, order.len()),
+            #[trigger] places(order, b, c, order.len()),
+            places(order, a, c, order.len()),
+        ) by {
+        lemma_places_order(order, a, b, c, order.len());
+    }
+}
+
+/// The order in which the rows are read is one a sort can go by.
+proof fn lemma_in_turn(x: Search)
+    ensures
+        forall|a: Entry, b: Entry| #[trigger] in_turn(x)(b, a) == turned(in_turn(x)(a, b)),
+        forall|a: Entry, b: Entry, c: Entry|
+            !(#[trigger] in_turn(x)(a, b) is After) && !(#[trigger] in_turn(x)(b, c) is After)
+                ==> !(in_turn(x)(a, c) is After),
+{
+    lemma_places_turn(x);
+    let (order, n) = (x.seq.order, x.seq.order.len());
+    assert forall|a: Entry, b: Entry| #[trigger] in_turn(x)(b, a) == turned(in_turn(x)(a, b)) by {
+        assert(places(order, b.place, a.place, n) == turned(places(order, a.place, b.place, n)));
+    }
+    assert forall|a: Entry, b: Entry, c: Entry|
+        !(#[trigger] in_turn(x)(a, b) is After) && !(#[trigger] in_turn(x)(
+            b,
+            c,
+        ) is After) implies !(in_turn(x)(a, c) is After) by {
+        assert(chained(
+            places(order, a.place, b.place, n),
+            places(order, b.place, c.place, n),
+            places(order, a.place, c.place, n),
+        ));
+    }
+}
+
+/// What `once_by_key` keeps is of the rows, no two alike.
+proof fn lemma_once_from(rows: Seq<Entry>)
+    ensures
+        forall|i: int|
+            0 <= i < once_by_key(rows).len() ==> rows.contains(#[trigger] once_by_key(rows)[i]),
+        forall|i: int, j: int|
+            0 <= i < j < once_by_key(rows).len() ==> !((#[trigger] once_by_key(rows)[i]).who == (
+            #[trigger] once_by_key(rows)[j]).who && once_by_key(rows)[i].key == once_by_key(
+                rows,
+            )[j].key),
+    decreases rows.len(),
+{
+    if rows.len() > 0 {
+        let (front, last) = (rows.drop_last(), rows.last());
+        lemma_once_from(front);
+        let before = once_by_key(front);
+        let out = once_by_key(rows);
+        let known = exists|i: int|
+            0 <= i < before.len() && (#[trigger] before[i]).who == last.who && before[i].key
+                == last.key;
+        assert(out == if known {
+            before
+        } else {
+            before.push(last)
+        });
+        assert forall|i: int| 0 <= i < out.len() implies rows.contains(#[trigger] out[i]) by {
+            if i < before.len() {
+                assert(front.contains(before[i]));
+                let g = choose|g: int| 0 <= g < front.len() && front[g] == before[i];
+                assert(rows[g] == out[i]);
+            } else {
+                assert(rows[rows.len() - 1] == out[i]);
+            }
+        }
+        assert forall|i: int, j: int| 0 <= i < j < out.len() implies !((#[trigger] out[i]).who == (
+        #[trigger] out[j]).who && out[i].key == out[j].key) by {
+            if j < before.len() {
+                assert(out[i] == before[i] && out[j] == before[j]);
+            } else {
+                assert(out[i] == before[i] && out[j] == last);
+            }
+        }
+    }
+}
+
+/// Each row has one alike that is kept.
+proof fn lemma_once_has(rows: Seq<Entry>, g: int)
+    requires
+        0 <= g < rows.len(),
+    ensures
+        exists|i: int|
+            0 <= i < once_by_key(rows).len() && (#[trigger] once_by_key(rows)[i]).who == rows[g].who
+                && once_by_key(rows)[i].key == rows[g].key,
+    decreases rows.len(),
+{
+    let (front, last) = (rows.drop_last(), rows.last());
+    let before = once_by_key(front);
+    let out = once_by_key(rows);
+    let known = exists|i: int|
+        0 <= i < before.len() && (#[trigger] before[i]).who == last.who && before[i].key
+            == last.key;
+    assert(out == if known {
+        before
+    } else {
+        before.push(last)
+    });
+    if g < front.len() {
+        assert(front[g] == rows[g]);
+        lemma_once_has(front, g);
+        let i = choose|i: int|
+            0 <= i < before.len() && (#[trigger] before[i]).who == front[g].who && before[i].key
+                == front[g].key;
+        assert(out[i] == before[i]);
+    } else if known {
+        let i = choose|i: int|
+            0 <= i < before.len() && (#[trigger] before[i]).who == last.who && before[i].key
+                == last.key;
+        assert(out[i] == before[i]);
+    } else {
+        assert(out[before.len() as int] == last);
+    }
+}
+
+/// What `once_by_key` keeps stands nowhere twice.
+proof fn lemma_once_apart(rows: Seq<Entry>)
+    ensures
+        once_by_key(rows).no_duplicates(),
+{
+    lemma_once_from(rows);
+    let once = once_by_key(rows);
+    assert forall|i: int, j: int|
+        0 <= i < once.len() && 0 <= j < once.len() && i != j implies once[i] != once[j] by {
+        if i < j {
+            assert(!(once[i].who == once[j].who && once[i].key == once[j].key));
+        } else {
+            assert(!(once[j].who == once[i].who && once[j].key == once[i].key));
+        }
+    }
+}
+
+/// The rows the machine reads are those kept, sorted.
+proof fn lemma_read_sorted(x: Search)
+    ensures
+        read_in_order(x).no_duplicates(),
+        forall|e: Entry| #[trigger]
+            read_in_order(x).contains(e) <==> once_by_key(x.tables.flatten()).contains(e),
+        forall|i: int, j: int|
+            0 <= i < j < read_in_order(x).len() ==> !(in_turn(x)(
+                #[trigger] read_in_order(x)[i],
+                #[trigger] read_in_order(x)[j],
+            ) is After),
+{
+    let once = once_by_key(x.tables.flatten());
+    lemma_once_apart(x.tables.flatten());
+    lemma_in_turn(x);
+    lemma_sorted_apart(once, in_turn(x));
+}
+
+/// Each row that the machine reads is one of the tables'.
+proof fn lemma_read_from(x: Search)
+    ensures
+        forall|i: int|
+            0 <= i < read_in_order(x).len() ==> x.tables.flatten().contains(
+                #[trigger] read_in_order(x)[i],
+            ),
+{
+    let flat = x.tables.flatten();
+    let once = once_by_key(flat);
+    let read = read_in_order(x);
+    lemma_read_sorted(x);
+    lemma_once_from(flat);
+    assert forall|i: int| 0 <= i < read.len() implies flat.contains(#[trigger] read[i]) by {
+        assert(read.contains(read[i]));
+        let g = choose|g: int| 0 <= g < once.len() && once[g] == read[i];
+        assert(flat.contains(once[g]));
+    }
+}
+
+/// Each row of the tables is read under its key.
+proof fn lemma_read_has(x: Search, e: Entry)
+    requires
+        x.tables.flatten().contains(e),
+    ensures
+        exists|i: int|
+            0 <= i < read_in_order(x).len() && (#[trigger] read_in_order(x)[i]).who == e.who
+                && read_in_order(x)[i].key == e.key,
+{
+    let flat = x.tables.flatten();
+    let once = once_by_key(flat);
+    let read = read_in_order(x);
+    let g = choose|g: int| 0 <= g < flat.len() && flat[g] == e;
+    lemma_once_has(flat, g);
+    let h = choose|h: int|
+        0 <= h < once.len() && (#[trigger] once[h]).who == flat[g].who && once[h].key
+            == flat[g].key;
+    lemma_read_sorted(x);
+    assert(once.contains(once[h]));
+    assert(read.contains(once[h]));
+    let i = choose|i: int| 0 <= i < read.len() && read[i] == once[h];
+    assert(read[i].who == e.who);
+}
+
+/// No two that are read are alike.
+proof fn lemma_read_once(x: Search)
+    ensures
+        forall|i: int, j: int|
+            0 <= i < j < read_in_order(x).len() ==> !((#[trigger] read_in_order(x)[i]).who == (
+            #[trigger] read_in_order(x)[j]).who && read_in_order(x)[i].key == read_in_order(
+                x,
+            )[j].key),
+{
+    let flat = x.tables.flatten();
+    let once = once_by_key(flat);
+    let read = read_in_order(x);
+    lemma_read_sorted(x);
+    lemma_once_from(flat);
+    assert forall|i: int, j: int| 0 <= i < j < read.len() implies !((#[trigger] read[i]).who == (
+    #[trigger] read[j]).who && read[i].key == read[j].key) by {
+        assert(read.contains(read[i]) && read.contains(read[j]));
+        let g = choose|g: int| 0 <= g < once.len() && once[g] == read[i];
+        let h = choose|h: int| 0 <= h < once.len() && once[h] == read[j];
+        assert(read[i] != read[j]);
+        if g < h {
+            assert(!(once[g].who == once[h].who && once[g].key == once[h].key));
+        } else {
+            assert(!(once[h].who == once[g].who && once[h].key == once[g].key));
+        }
+    }
+}
+
+/// Where the rows are ranked, one that is read no later than another has no
+/// higher turn, and only the same row has the same.
+proof fn lemma_ranked_pair(x: Search, a: Entry, b: Entry)
+    requires
+        is_ranked(x),
+        x.tables.flatten().contains(a),
+        x.tables.flatten().contains(b),
+        !(in_turn(x)(a, b) is After),
+    ensures
+        turn(x.broken, a.who) <= turn(x.broken, b.who),
+        turn(x.broken, a.who) == turn(x.broken, b.who) ==> a.who == b.who,
+{
+    lemma_in_either(x.tables.flatten(), x.until, a);
+    lemma_in_either(x.tables.flatten(), x.until, b);
+    let all = all_of(x);
+    let i = choose|i: int| 0 <= i < all.len() && all[i] == a;
+    let j = choose|j: int| 0 <= j < all.len() && all[j] == b;
+    assert(turn(x.broken, all[i].who) == turn(x.broken, all[j].who) ==> all[i].who == all[j].who);
+    assert(places(x.seq.order, all[i].place, all[j].place, x.seq.order.len()) is Before ==> turn(
+        x.broken,
+        all[i].who,
+    ) < turn(x.broken, all[j].who));
+}
+
+/// The turns of the rows that are read do not go down.
+pub(super) proof fn lemma_read_turns(x: Search)
+    requires
+        is_ranked(x),
+    ensures
+        forall|i: int, j: int|
+            0 <= i < j < read_in_order(x).len() ==> turn(
+                x.broken,
+                (#[trigger] read_in_order(x)[i]).who,
+            ) <= turn(x.broken, (#[trigger] read_in_order(x)[j]).who),
+{
+    let read = read_in_order(x);
+    lemma_read_from(x);
+    lemma_read_sorted(x);
+    assert forall|i: int, j: int| 0 <= i < j < read.len() implies turn(
+        x.broken,
+        (#[trigger] read[i]).who,
+    ) <= turn(x.broken, (#[trigger] read[j]).who) by {
+        lemma_ranked_pair(x, read[i], read[j]);
+    }
+}
+
+/// Those of one key go up.
+proof fn lemma_key_turns(x: Search, k: Shared)
+    requires
+        is_ranked(x),
+    ensures
+        forall|i: int, j: int|
+            0 <= i < j < of_key(read_in_order(x), k).len() ==> turn(
+                x.broken,
+                (#[trigger] of_key(read_in_order(x), k)[i]).who,
+            ) < turn(x.broken, (#[trigger] of_key(read_in_order(x), k)[j]).who),
+{
+    let read = read_in_order(x);
+    lemma_read_from(x);
+    lemma_read_once(x);
+    lemma_read_sorted(x);
+    let apart = |a: Entry, b: Entry| turn(x.broken, a.who) < turn(x.broken, b.who);
+    let of_k = |e: Entry| e.key == k;
+    assert forall|g: int, h: int|
+        0 <= g < h < read.len() && of_k(#[trigger] read[g]) && of_k(
+            #[trigger] read[h],
+        ) implies apart(read[g], read[h]) by {
+        lemma_ranked_pair(x, read[g], read[h]);
+        assert(!(read[g].who == read[h].who && read[g].key == read[h].key));
+    }
+    lemma_filter_pairs(read, of_k, apart);
+    let one = of_key(read, k);
+    assert(one == read.filter(of_k));
+    assert forall|i: int, j: int| 0 <= i < j < one.len() implies turn(
+        x.broken,
+        (#[trigger] one[i]).who,
+    ) < turn(x.broken, (#[trigger] one[j]).who) by {
+        assert(apart(one[i], one[j]));
+    }
+}
+
+/// The rows the machine reads: each is one of the tables', each row has its own
+/// there under each of its keys, once, and their turns do not go down; those of
+/// one key go up.
+pub proof fn lemma_read_in_order(x: Search)
+    ensures
+        forall|i: int|
+            0 <= i < read_in_order(x).len() ==> x.tables.flatten().contains(
+                #[trigger] read_in_order(x)[i],
+            ),
+        forall|e: Entry| #[trigger]
+            x.tables.flatten().contains(e) ==> exists|i: int|
+                0 <= i < read_in_order(x).len() && (#[trigger] read_in_order(x)[i]).who == e.who
+                    && read_in_order(x)[i].key == e.key,
+        forall|i: int, j: int|
+            0 <= i < j < read_in_order(x).len() ==> !((#[trigger] read_in_order(x)[i]).who == (
+            #[trigger] read_in_order(x)[j]).who && read_in_order(x)[i].key == read_in_order(
+                x,
+            )[j].key),
+        is_ranked(x) ==> forall|i: int, j: int|
+            0 <= i < j < read_in_order(x).len() ==> turn(
+                x.broken,
+                (#[trigger] read_in_order(x)[i]).who,
+            ) <= turn(x.broken, (#[trigger] read_in_order(x)[j]).who),
+        is_ranked(x) ==> forall|k: Shared, i: int, j: int|
+            0 <= i < j < of_key(read_in_order(x), k).len() ==> turn(
+                x.broken,
+                (#[trigger] of_key(read_in_order(x), k)[i]).who,
+            ) < turn(x.broken, (#[trigger] of_key(read_in_order(x), k)[j]).who),
+{
+    lemma_read_from(x);
+    lemma_read_once(x);
+    assert forall|e: Entry| #[trigger] x.tables.flatten().contains(e) implies exists|i: int|
+        0 <= i < read_in_order(x).len() && (#[trigger] read_in_order(x)[i]).who == e.who
+            && read_in_order(x)[i].key == e.key by {
+        lemma_read_has(x, e);
+    }
+    if is_ranked(x) {
+        lemma_read_turns(x);
+        assert forall|k: Shared, i: int, j: int|
+            0 <= i < j < of_key(read_in_order(x), k).len() implies turn(
+            x.broken,
+            (#[trigger] of_key(read_in_order(x), k)[i]).who,
+        ) < turn(x.broken, (#[trigger] of_key(read_in_order(x), k)[j]).who) by {
+            lemma_key_turns(x, k);
+        }
+    }
+}
+
+/// What holds between any two that pass, in their order, holds between any two
+/// of those that pass.
+proof fn lemma_filter_pairs<T>(of: Seq<T>, p: spec_fn(T) -> bool, holds: spec_fn(T, T) -> bool)
+    requires
+        forall|g: int, h: int|
+            0 <= g < h < of.len() && p(#[trigger] of[g]) && p(#[trigger] of[h]) ==> holds(
+                of[g],
+                of[h],
+            ),
+    ensures
+        forall|i: int, j: int|
+            0 <= i < j < of.filter(p).len() ==> holds(
+                #[trigger] of.filter(p)[i],
+                #[trigger] of.filter(p)[j],
+            ),
+        forall|i: int|
+            0 <= i < of.filter(p).len() ==> of.contains(#[trigger] of.filter(p)[i]) && p(
+                of.filter(p)[i],
+            ),
+    decreases of.len(),
+{
+    reveal(Seq::filter);
+    if of.len() > 0 {
+        let (front, last) = (of.drop_last(), of.last());
+        assert forall|g: int, h: int|
+            0 <= g < h < front.len() && p(#[trigger] front[g]) && p(
+                #[trigger] front[h],
+            ) implies holds(front[g], front[h]) by {
+            assert(front[g] == of[g] && front[h] == of[h]);
+        }
+        lemma_filter_pairs(front, p, holds);
+        let before = front.filter(p);
+        let out = of.filter(p);
+        assert(out == if p(last) {
+            before.push(last)
+        } else {
+            before
+        });
+        assert forall|i: int| 0 <= i < out.len() implies of.contains(#[trigger] out[i]) && p(
+            out[i],
+        ) by {
+            if i < before.len() {
+                assert(out[i] == before[i]);
+                assert(front.contains(before[i]));
+                let g = choose|g: int| 0 <= g < front.len() && front[g] == before[i];
+                assert(of[g] == out[i]);
+            } else {
+                assert(of[of.len() - 1] == out[i]);
+            }
+        }
+        assert forall|i: int, j: int| 0 <= i < j < out.len() implies holds(
+            #[trigger] out[i],
+            #[trigger] out[j],
+        ) by {
+            if j < before.len() {
+                assert(out[i] == before[i] && out[j] == before[j]);
+            } else {
+                assert(out[i] == before[i] && out[j] == last);
+                assert(front.contains(before[i]) && p(before[i]));
+                let g = choose|g: int| 0 <= g < front.len() && front[g] == before[i];
+                assert(of[g] == before[i] && of[of.len() - 1] == last);
+            }
+        }
+    }
+}
+
+} // verus!
