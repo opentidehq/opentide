@@ -32,7 +32,8 @@ use super::values::{
 #[cfg(verus_keep_ghost)]
 use super::{
     Asked, call, chain, chain_type, constant, either_type, found, guessed, kept, kept_as, members,
-    outside, plain, read, result_type, shaped, test, type_of, value, without_point_zero,
+    outside, plain, read, refused_member, result_type, shaped, test, type_of, value,
+    without_point_zero,
 };
 #[cfg(verus_keep_ghost)]
 use crate::form::Constant;
@@ -2855,6 +2856,28 @@ proof fn lemma_null_has_the_empty_text(q: Asked)
     assert(just(Value::Missing)(Ok::<Value, Stop>(Value::Missing)));
     assert(just(Value::Str(Seq::empty()))(Ok::<Value, Stop>(Value::Str(Seq::empty()))));
     assert(one(Value::Missing) is Missing);
+}
+
+/// `d in ("a", 1)` is one Kusto answers, as `d in (1, "a")` is not.
+proof fn lemma_first_member_decides(q: Asked, one_: Expr)
+    requires
+        writes(one_, Constant::Int(1), Type::Long),
+    ensures
+        !refused_member(q, Type::Dyn, one_, false),
+        refused_member(q, Type::Dyn, one_, true),
+{
+    reveal_with_fuel(type_of, 2);
+}
+
+/// `l in (dynamic(null))` is one Kusto answers.
+proof fn lemma_in_a_dynamic_null(q: Asked, m: Expr, c: Constant)
+    requires
+        m.says == Says::Dynamic(c),
+        written(c) == Some(Value::Missing),
+    ensures
+        !refused_member(q, Type::Long, m, true),
+{
+    reveal_with_fuel(type_of, 2);
 }
 
 } // verus!

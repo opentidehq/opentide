@@ -595,22 +595,31 @@ pub(super) open spec fn kept(may: May) -> spec_fn(Fate<bool>) -> bool {
             }
 }
 
-/// Whether a member of a list is one that Kusto refuses beside a left side of
-/// this type: a whole number or a `guid` beside a `dynamic`, and a `dynamic`
-/// that is no list literal beside a whole number.
-pub(super) open spec fn refused_member(q: Asked, left: Type, m: Expr) -> bool {
+/// Whether a member of a list is a column of the row.
+pub(super) open spec fn names_column(q: Asked, m: Expr) -> bool {
+    m.says matches Says::Name(n) && found(q.columns, n.text@) is Some
+}
+
+/// Whether a member of a list, `first` of it or not, makes Kusto refuse `in`
+/// beside a left side of this type, as far as is sure from the member. Beside a
+/// `dynamic`: a column of whole numbers or `guid`s, and such a literal as the
+/// first member, which decides for the constants after it. Beside a whole
+/// number: a `dynamic` column, and a `dynamic` literal that is neither a list
+/// nor null. What a call gives may be a list, so it is not said.
+pub(super) open spec fn refused_member(q: Asked, left: Type, m: Expr, first: bool) -> bool {
     let ty = type_of(q, m);
-    ||| left == Type::Dyn && (whole_type(ty) || ty == Type::Guid)
-    ||| whole_type(left) && ty == Type::Dyn && !(m.says matches Says::Dynamic(c) && values::written(
+    ||| left == Type::Dyn && (whole_type(ty) || ty == Type::Guid) && (names_column(q, m) || (first
+        && m.says is Literal))
+    ||| whole_type(left) && ty == Type::Dyn && (names_column(q, m) || (m.says matches Says::Dynamic(
         c,
-    ) matches Some(Value::List(_)))
+    ) && values::written(c) matches Some(v) && !(v is List) && !(v is Missing)))
 }
 
 /// Whether `in` over a spelt-out list is one Kusto refuses.
 pub(super) open spec fn refused_among(q: Asked, op: Text, left: Type, set: Set) -> bool {
     (op == "in"@ || op == "!in"@ || op == "in~"@ || op == "!in~"@) && match set {
         Set::Listed(of) => exists|i: int|
-            0 <= i < of@.len() && refused_member(q, left, #[trigger] of@[i]),
+            0 <= i < of@.len() && refused_member(q, left, #[trigger] of@[i], i == 0),
         _ => false,
     }
 }
