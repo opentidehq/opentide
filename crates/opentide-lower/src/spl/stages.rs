@@ -541,6 +541,9 @@ impl Lowering<'_> {
             }
         }
         all.retain(|(old, new)| old != new);
+        let Some(all) = renamed(all, &table) else {
+            return Err(table);
+        };
         if all.is_empty() {
             // No column has the name: nothing is renamed.
             return Ok(table.with(|plan| plan.map(Vec::new())));
@@ -1365,6 +1368,40 @@ fn moved(table: Table, old: &str, new: &str, read: Term, column: Column) -> Tabl
     let set = vec![(own(new), read)];
     let drop = crate::form::list(vec![crate::form::text(&own(old))]);
     table.with(|plan| plan.map(set).with("drop", drop))
+}
+
+/// The pairs of a `rename`, each of which works on what those before it left. None where Splunk's
+/// answer is not known.
+///
+/// Of two pairs with one old name the last counts. The rest keep the order they are written in,
+/// unless a pair writes a name that an earlier one moves. Then the names decide (measured, for every
+/// two pairs over four names): `b as c, a as b` works as `a as b, b as c` does, since `a` is less than
+/// `b`, and `a as b, c as a` works as written. The first holds only where some row of the results has
+/// a value in each of `a` and `b`, and a search does not say so: the answer is not known. No such rule
+/// holds for more pairs that meet this way.
+// unproved(pending #5244)
+fn renamed(pairs: Vec<(String, String)>, table: &Table) -> Option<Vec<(String, String)>> {
+    let mut all: Vec<(String, String)> = Vec::new();
+    for (old, new) in pairs {
+        all.retain(|(before, _)| *before != old);
+        all.push((old, new));
+    }
+    let mut rest = all.as_slice();
+    while let Some(((x, t), after)) = rest.split_first() {
+        rest = after;
+        let Some((y, _)) = after.iter().find(|(_, new)| new == x) else {
+            continue;
+        };
+        // Whether a third pair shares a name with the two.
+        let names = [x, y, t];
+        let shares = |(old, new): &&(String, String)| names.contains(&old) || names.contains(&new);
+        let more = all.iter().filter(shares).count() > 2;
+        let as_written = t == y || x < y || !table.may_have(x) || !table.may_have(y);
+        if more || !as_written {
+            return None;
+        }
+    }
+    Some(all)
 }
 
 /// The columns a term reads.

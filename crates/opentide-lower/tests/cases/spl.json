@@ -3004,6 +3004,61 @@
     ]
   },
   {
+    "name": "rename: the same with the greater name last",
+    "query": "| makeresults | eval a=\"1\", b=\"2\", c=\"3\" | rename a as c, b as a | table a b c",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "command::rename", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "events": [],
+    "rows": [
+      {"a": "2", "c": "1"}
+    ]
+  },
+  {
+    "name": "rename: a chain in the order it is written",
+    "query": "| makeresults | eval a=\"1\", b=\"2\", c=\"3\" | rename a as b, b as c | table a b c",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "command::rename", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "events": [],
+    "rows": [
+      {"c": "1"}
+    ]
+  },
+  {
+    "name": "rename: one name twice",
+    "query": "| makeresults | eval a=\"1\", b=\"2\" | rename a as x, a as y | table a b x y",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "command::rename", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "events": [],
+    "rows": [
+      {"b": "2", "y": "1"}
+    ]
+  },
+  {
+    "name": "rename: a pair whose name no column has",
+    "query": "| makeresults | eval b=\"2\", c=\"3\" | rename b as c, a as b | table a b c",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "command::rename", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "events": [],
+    "rows": [
+      {"c": "2"}
+    ]
+  },
+  {
+    "name": "rename: a pair that moves a column that is not there",
+    "query": "| makeresults | eval a=\"1\", c=\"3\" | rename b as c, a as b | table a b c",
+    "covers": ["command::makeresults", "command::eval", "option::eval:assignment", "command::rename", "command::table"],
+    "says": "measured",
+    "source": "Splunk 10.6.1",
+    "events": [],
+    "rows": [
+      {"b": "1"}
+    ]
+  },
+  {
     "name": "regex: a filter",
     "query": "index=main | regex p=\"\\.exe$\"",
     "covers": ["command::search", "command::regex"],

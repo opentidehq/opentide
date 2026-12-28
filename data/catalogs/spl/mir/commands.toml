@@ -114,7 +114,7 @@ source = "Splunk 10.6.1: `fields id` keeps `_time` and `_raw`"
 [[row]]
 of = "command"
 names = ["rename"]
-code = "a column by another name. One of that name is replaced, also by nothing. Each item reads the one before"
+code = "a column by another name. One of that name is replaced, also by nothing. Each item reads the one before; where two items meet, the names decide which goes first, and what follows no known order is a box"
 status = "measured"
 source = "Splunk 10.6.1: `rename s as t, t as v` → v alone; `rename m as u` with no `m` → no u"
 
