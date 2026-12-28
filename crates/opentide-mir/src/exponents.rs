@@ -36,7 +36,8 @@ use opentide_semantics::value::two_to;
 use crate::big::Big;
 #[cfg(verus_keep_ghost)]
 use crate::bounds::real_of;
-use crate::bounds::{Bounds, FIRST_BITS, MOST_BITS, Unsettled, settled, whole_part};
+use crate::bounds::{Bounds, FIRST_BITS, MOST_BITS, Unsettled, closer, settled, whole_part};
+use crate::budget::Budget;
 #[cfg(verus_keep_ghost)]
 use crate::limit::{between_powers, lemma_opposite, lemma_powers, lemma_whole};
 use crate::limit::{e_to, long};
@@ -63,7 +64,7 @@ const MOST_EXACT: u32 = 2300;
         r matches Ok(r) ==> forall|y: (int, int)| r == #[trigger] real_function(
             RealFunction::Exp, ratio_of(*x), y),
 )]
-pub(crate) fn exponential(x: &Ratio) -> Result<Option<u64>, Unsettled> {
+pub(crate) fn exponential(x: &Ratio, budget: &Budget) -> Result<Option<u64>, Unsettled> {
     proof! {
         lemma_exp_apart(real_of(*x));
     }
@@ -83,6 +84,7 @@ pub(crate) fn exponential(x: &Ratio) -> Result<Option<u64>, Unsettled> {
             return Ok(r);
         }
         bits *= 2;
+        closer(budget, bits)?;
     }
     Err(Unsettled)
 }
@@ -95,7 +97,7 @@ pub(crate) fn exponential(x: &Ratio) -> Result<Option<u64>, Unsettled> {
         r matches Ok(r) ==> forall|y: (int, int)| r == #[trigger] real_function(
             RealFunction::Ln, ratio_of(*x), y),
 )]
-pub(crate) fn natural(x: &Ratio) -> Result<Option<u64>, Unsettled> {
+pub(crate) fn natural(x: &Ratio, budget: &Budget) -> Result<Option<u64>, Unsettled> {
     proof! {
         lemma_sign(ratio_of(*x).0, ratio_of(*x).1);
         lemma_natural_apart(real_of(*x));
@@ -122,6 +124,7 @@ pub(crate) fn natural(x: &Ratio) -> Result<Option<u64>, Unsettled> {
             }
         }
         bits *= 2;
+        closer(budget, bits)?;
     }
     Err(Unsettled)
 }
@@ -321,7 +324,11 @@ proof fn lemma_log_of_one(base: real)
     ensures
         r matches Ok(r) ==> r == real_function(RealFunction::Log, ratio_of(*x), ratio_of(*base)),
 )]
-pub(crate) fn logarithm(x: &Ratio, base: &Ratio) -> Result<Option<u64>, Unsettled> {
+pub(crate) fn logarithm(
+    x: &Ratio,
+    base: &Ratio,
+    budget: &Budget,
+) -> Result<Option<u64>, Unsettled> {
     proof! {
         lemma_sign(ratio_of(*x).0, ratio_of(*x).1);
         lemma_sign(ratio_of(*base).0, ratio_of(*base).1);
@@ -383,6 +390,7 @@ pub(crate) fn logarithm(x: &Ratio, base: &Ratio) -> Result<Option<u64>, Unsettle
             }
         }
         bits *= 2;
+        closer(budget, bits)?;
     }
     Err(Unsettled)
 }
@@ -523,7 +531,7 @@ proof fn lemma_whole_exponent(p: int, size: nat, q: int, w: int)
     ensures
         r matches Ok(r) ==> r == real_function(RealFunction::Pow, ratio_of(*x), ratio_of(*y)),
 )]
-pub(crate) fn raised(x: &Ratio, y: &Ratio) -> Result<Option<u64>, Unsettled> {
+pub(crate) fn raised(x: &Ratio, y: &Ratio, budget: &Budget) -> Result<Option<u64>, Unsettled> {
     proof! {
         reveal(real_function);
         lemma_sign(ratio_of(*x).0, ratio_of(*x).1);
@@ -555,9 +563,9 @@ pub(crate) fn raised(x: &Ratio, y: &Ratio) -> Result<Option<u64>, Unsettled> {
         lemma_power_turned(over(n, d), y.top.size.is(), y.under.is());
     }
     let r = if y.top.is_below() {
-        power(&x.under, &x.top.size, &y.top.size, &y.under)?
+        power(&x.under, &x.top.size, &y.top.size, &y.under, budget)?
     } else {
-        power(&x.top.size, &x.under, &y.top.size, &y.under)?
+        power(&x.top.size, &x.under, &y.top.size, &y.under, budget)?
     };
     Ok(if odd { opposite(r) } else { r })
 }
@@ -671,7 +679,7 @@ proof fn lemma_one(x: real, p: nat, q: nat)
         r matches Ok(r) ==> r == formal::rounded_once(
             power_of(over(n.is() as int, d.is() as int), p.is() as int, q.is())),
 )]
-fn power(n: &Big, d: &Big, p: &Big, q: &Big) -> Result<Option<u64>, Unsettled> {
+fn power(n: &Big, d: &Big, p: &Big, q: &Big, budget: &Budget) -> Result<Option<u64>, Unsettled> {
     proof_decl! { let ghost x = over(n.is() as int, d.is() as int); }
     proof! {
         lemma_over_turned(n.is() as int, d.is() as int);
@@ -711,6 +719,7 @@ fn power(n: &Big, d: &Big, p: &Big, q: &Big) -> Result<Option<u64>, Unsettled> {
             }
         }
         bits *= 2;
+        closer(budget, bits)?;
     }
     Err(Unsettled)
 }

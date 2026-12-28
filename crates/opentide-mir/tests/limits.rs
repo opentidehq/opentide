@@ -9,7 +9,7 @@
 )]
 
 use opentide_mir::{
-    Environment, Event, Lacks, Picks, RaisedAlert, Row, Trace, Value, evaluate, read,
+    Environment, Event, Lacks, Picks, RaisedAlert, Row, Trace, Value, evaluate, read, to_json,
 };
 use serde_json::{Value as Json, json};
 
@@ -282,6 +282,71 @@ fn sines_of_huge_numbers_lack_budget() {
     };
     assert_eq!(sine(1.0), 100);
     assert_eq!(sine(1e308), 0);
+}
+
+/// Twenty rows that each compute one number take what it costs twenty times, and
+/// little else. A value that lies beside half way between two doubles is paid
+/// again for each try.
+#[test]
+fn a_number_costs_what_it_takes() {
+    let two = f64::from(2_u8);
+    let real = |of: f64| Value::Real(of.to_bits());
+    let one = |name: &str| call(name, &json!([field("a")]));
+    let both = |name: &str| call(name, &json!([field("a"), field("b")]));
+    let mut to_ten = one("log");
+    to_ten["base"] = json!(10);
+    let mut each = one("exp");
+    each["lists"] = json!("each");
+    let list = Value::List(vec![real(1.0), real(1.0), real(1.0)]);
+    for (of, a, b, steps) in [
+        (one("sqrt"), real(2.0), Value::Missing, 302),
+        (one("sin"), real(1.0), Value::Missing, 900),
+        (one("cos"), real(two.powi(300)), Value::Missing, 60_900),
+        (one("tan"), Value::Int(1), Value::Missing, 900),
+        // 0 is written with no exponent, and is not far away for that.
+        (one("asin"), real(0.0), Value::Missing, 4_000),
+        (one("acos"), real(two.powi(-10)), Value::Missing, 4_300),
+        (one("atan"), Value::Int(1024), Value::Missing, 4_300),
+        (both("atan2"), real(0.0), real(1.0), 4_500),
+        (both("atan2"), real(1.0), real(two.powi(-10)), 4_800),
+        (one("exp"), real(1.0), Value::Missing, 600),
+        (
+            one("exp"),
+            real(0.937_500_000_523_676_5),
+            Value::Missing,
+            600 + 144 * 144,
+        ),
+        (each, list, Value::Missing, 3 * 600),
+        (one("log"), real(two.powi(100)), Value::Missing, 600),
+        (to_ten, real(two.powi(-100)), Value::Missing, 1_550),
+        (both("pow"), real(2.5), real(3.5), 1_202),
+        (both("pow"), Value::Int(3), Value::Int(-5), 1_202),
+        (both("pow"), Value::Int(3), Value::Int(5), 0),
+        (one("sin"), Value::Missing, Value::Missing, 0),
+    ] {
+        let name = format!("{of} of {}, {}", to_json(&a), to_json(&b));
+        let trace = events(20, |_| {
+            [("a", &a), ("b", &b)]
+                .into_iter()
+                .filter(|(_, v)| !matches!(v, Value::Missing))
+                .map(|(k, v)| (k.to_owned(), again(v)))
+                .collect()
+        });
+        let plans = json!({"main": with(&source(), "s", &of)});
+        let is_enough = |budget| given(&plans, &trace, Some(budget)).is_ok();
+        assert!(steps == 0 || !is_enough(20 * steps), "{name} costs less");
+        assert!(is_enough(20 * steps + 1_000), "{name} costs more");
+    }
+}
+
+/// The same value once more.
+fn again(of: &Value) -> Value {
+    match of {
+        Value::Int(n) => Value::Int(*n),
+        Value::Real(bits) => Value::Real(*bits),
+        Value::List(all) => Value::List(all.iter().map(again).collect()),
+        _ => Value::Missing,
+    }
 }
 
 /// One more column.

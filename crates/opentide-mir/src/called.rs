@@ -153,8 +153,8 @@ pub open spec fn is_call(
             Err(why) => why == Ended::Lacks(Lacks::Budget),
         },
 )]
-fn real(f: Real, x: &Value, y: &Value) -> Result<Value, Ended> {
-    match real_call(f, x, y) {
+fn real(f: Real, x: &Value, y: &Value, budget: &Budget) -> Result<Value, Ended> {
+    match real_call(f, x, y, budget) {
         Ok(v) => Ok(v),
         Err(Unsettled) => Err(Ended::Lacks(Lacks::Budget)),
     }
@@ -693,6 +693,7 @@ fn of_real(
     g: &Given<'_>,
     f: &Function,
     args: &Vec<Value>,
+    budget: &Budget,
 ) -> Result<Value, Ended> {
     let v = &args[0];
     proof! {
@@ -704,19 +705,19 @@ fn of_real(
     match f {
         Function::Pow => match power(v, &args[1]) {
             Some(v) => Ok(v),
-            None => real(Real::Pow, v, &args[1]),
+            None => real(Real::Pow, v, &args[1], budget),
         },
-        Function::Sqrt => real(Real::Sqrt, v, v),
-        Function::Log { base: None } => real(Real::Ln, v, v),
-        Function::Log { base: Some(base) } => real(Real::Log, v, base),
-        Function::Exp => real(Real::Exp, v, v),
-        Function::Sin => real(Real::Sin, v, v),
-        Function::Cos => real(Real::Cos, v, v),
-        Function::Tan => real(Real::Tan, v, v),
-        Function::Asin => real(Real::Asin, v, v),
-        Function::Acos => real(Real::Acos, v, v),
-        Function::Atan => real(Real::Atan, v, v),
-        Function::Atan2 => real(Real::Atan2, v, &args[1]),
+        Function::Sqrt => real(Real::Sqrt, v, v, budget),
+        Function::Log { base: None } => real(Real::Ln, v, v, budget),
+        Function::Log { base: Some(base) } => real(Real::Log, v, base, budget),
+        Function::Exp => real(Real::Exp, v, v, budget),
+        Function::Sin => real(Real::Sin, v, v, budget),
+        Function::Cos => real(Real::Cos, v, v, budget),
+        Function::Tan => real(Real::Tan, v, v, budget),
+        Function::Asin => real(Real::Asin, v, v, budget),
+        Function::Acos => real(Real::Acos, v, v, budget),
+        Function::Atan => real(Real::Atan, v, v, budget),
+        Function::Atan2 => real(Real::Atan2, v, &args[1], budget),
         // `is_real` has no other.
         _ => Err(Ended::Lacks(Lacks::Module)),
     }
@@ -734,7 +735,12 @@ fn of_real(
     ensures
         is_function(*g, *f, values_of(*args), None, r),
 )]
-fn of_number(g: &Given<'_>, f: &Function, args: &Vec<Value>) -> Result<Value, Ended> {
+fn of_number(
+    g: &Given<'_>,
+    f: &Function,
+    args: &Vec<Value>,
+    budget: &Budget,
+) -> Result<Value, Ended> {
     let v = &args[0];
     proof! {
         reveal(formal::function);
@@ -782,7 +788,7 @@ fn of_number(g: &Given<'_>, f: &Function, args: &Vec<Value>) -> Result<Value, En
             };
             Ok(format_number(v, &how))
         }
-        _ => of_real(g, f, args),
+        _ => of_real(g, f, args, budget),
     }
 }
 
@@ -1136,7 +1142,7 @@ fn function(
         | Function::BitAnd
         | Function::BitOr
         | Function::BitXor
-        | Function::FormatNumber { .. } => of_number(g, f, args),
+        | Function::FormatNumber { .. } => of_number(g, f, args, budget),
         _ => of_other(g, f, args),
     }
 }

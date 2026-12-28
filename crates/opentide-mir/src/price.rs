@@ -15,8 +15,8 @@ use crate::value::Value;
 #[verus_verify]
 const ONE: u64 = 1023;
 
-/// The place of a number's first binary digit, as a double writes it; `None`
-/// for what is no number.
+/// The place of a number's first binary digit, as a double writes it, or of 1
+/// for 0, which needs no digits; `None` for what is no number.
 #[verus_spec]
 fn place(of: &Value) -> Option<u64> {
     match &number(of) {
@@ -27,6 +27,7 @@ fn place(of: &Value) -> Option<u64> {
             // 63 for 1, and the last digit is the place of 1.
             Some((ONE + 63).saturating_sub(free.min(63)))
         }
+        Some(Value::Real(0)) => Some(ONE),
         Some(Value::Real(bits)) => Some((bits >> 52) & 0x7ff),
         _ => None,
     }
@@ -59,7 +60,44 @@ fn places(of: &Value) -> Option<(u64, u64)> {
     found
 }
 
-/// The steps that one call takes, at the dearest of its arguments; `None` for
+/// Whether a power is one of whole numbers alone, for one number or for each of
+/// a list.
+#[verus_spec]
+fn is_whole(args: &Vec<Value>) -> bool {
+    let mut i: usize = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= args@.len(),
+        decreases args@.len() - i,
+    ))]
+    while i < args.len() {
+        match &args[i] {
+            Value::Int(n) if i == 0 || *n >= 0 => {}
+            Value::List(all) => {
+                let mut k: usize = 0;
+                #[cfg_attr(verus_keep_ghost, verus_spec(
+                    invariant
+                        k <= all@.len(),
+                    decreases all@.len() - k,
+                ))]
+                while k < all.len() {
+                    match &all[k] {
+                        Value::Real(_) => return false,
+                        Value::Int(n) if i > 0 && *n < 0 => return false,
+                        _ => {}
+                    }
+                    k += 1;
+                }
+            }
+            _ => return false,
+        }
+        i += 1;
+    }
+    true
+}
+
+/// The steps that one call takes, at the dearest of its arguments, when the
+/// first bits settle it; `bounds::closer` adds what more bits take. `None` for
 /// every other function.
 // unproved(no-promise): measured times, which no answer depends on
 #[verus_spec]
@@ -92,6 +130,7 @@ pub(crate) fn price(of: &Function, args: &Vec<Value>) -> Option<u64> {
         Function::Exp => 600,
         Function::Log { base: None } => (far / 2).saturating_add(550),
         Function::Log { base: Some(_) } => (far / 2).saturating_add(1500),
+        Function::Pow if is_whole(args) => 1,
         Function::Pow => far.saturating_mul(2).saturating_add(1200),
         Function::Sqrt => above.saturating_mul(2).saturating_add(300),
         // As many squarings as digits, of numbers as long.

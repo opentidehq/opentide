@@ -23,9 +23,10 @@ use opentide_semantics::turns::lemma_enough_steps;
 use opentide_semantics::value::two_to;
 
 use crate::big::Big;
-use crate::bounds::{Bounds, FIRST_BITS, MOST_BITS, Unsettled, settled, whole_part};
+use crate::bounds::{Bounds, FIRST_BITS, MOST_BITS, Unsettled, closer, settled, whole_part};
 #[cfg(verus_keep_ghost)]
 use crate::bounds::{around, real_of};
+use crate::budget::Budget;
 use crate::circle::{Spot, binary_digits, spot};
 #[cfg(verus_keep_ghost)]
 use crate::circle::{lemma_spots, lies_in, spots};
@@ -197,7 +198,7 @@ pub(crate) proof fn lemma_steep_scaled(times: real, u: real, v: real, by: real)
     ensures
         r matches Ok(r) ==> r == formal::rounded_once(told_of(*of)),
 )]
-pub(crate) fn sought(of: &Sought) -> Result<Option<u64>, Unsettled> {
+pub(crate) fn sought(of: &Sought, budget: &Budget) -> Result<Option<u64>, Unsettled> {
     proof! {
         match of {
             Sought::Point { x, y } => lemma_angle_apart(signed_of(*x) as real, y.is() as real),
@@ -216,6 +217,7 @@ pub(crate) fn sought(of: &Sought) -> Result<Option<u64>, Unsettled> {
             return Ok(r);
         }
         bits *= 2;
+        closer(budget, bits)?;
     }
     Err(Unsettled)
 }

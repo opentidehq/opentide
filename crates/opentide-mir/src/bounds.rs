@@ -21,6 +21,7 @@ use opentide_semantics::one_double::{is_apart, lemma_rounds_once};
 use opentide_semantics::value::two_to;
 
 use crate::big::Big;
+use crate::budget::Budget;
 use crate::nearest::{divided, nearest};
 use crate::ratio::Ratio;
 #[cfg(verus_keep_ghost)]
@@ -33,14 +34,26 @@ use crate::rules::lemma_cuts;
 #[verus_verify]
 pub(crate) const FIRST_BITS: u32 = 72;
 
-/// The bits after which a function gives up. No double is known to need more
-/// than some 1,200, for a result as small as a double can be.
+/// The bits after which a function gives up. The most that a test needs is some
+/// 2,150: `atan2` of the least doubles, half way between two of them but for
+/// the cube of the angle.
 #[verus_verify]
 pub(crate) const MOST_BITS: u32 = 72 * 64;
 
 /// That `MOST_BITS` do not tell which double is the nearest to a value.
 #[verus_verify]
 pub(crate) struct Unsettled;
+
+/// Pays for computing a value again to so many bits. The first time is paid for
+/// before the call (`price`). Most values are settled then; one that lies next
+/// to the middle of two doubles can take thousands of bits, and seconds.
+#[verus_spec]
+pub(crate) fn closer(budget: &Budget, bits: u32) -> Result<(), Unsettled> {
+    match budget.spend(u64::from(bits).saturating_mul(u64::from(bits))) {
+        Ok(()) => Ok(()),
+        Err(_) => Err(Unsettled),
+    }
+}
 
 /// Two fractions, one at most a value and one at least it.
 #[verus_verify]

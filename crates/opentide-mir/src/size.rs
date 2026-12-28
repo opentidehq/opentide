@@ -678,7 +678,6 @@ fn is_arithmetic(of: &Function) -> bool {
             | Function::Modulo { .. }
             | Function::Round { .. }
             | Function::Bin { .. }
-            | Function::Pow
             | Function::ListSum
     )
 }

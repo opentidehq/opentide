@@ -11,6 +11,7 @@ use opentide_semantics::number as formal;
 
 use crate::angles::{angle, arccosine, arcsine, arctangent, cosine, sine, tangent};
 use crate::bounds::Unsettled;
+use crate::budget::Budget;
 use crate::exponents::{exponential, logarithm, natural, raised};
 use crate::numeral::number;
 use crate::ratio::fraction;
@@ -77,24 +78,29 @@ pub open(crate) spec fn function_of(of: Real) -> RealFunction {
     ensures
         r matches Ok(r) ==> value_of(r) == formal::real_call(function_of(f), value_of(*x), value_of(*y)),
 )]
-pub(crate) fn real_call(f: Real, x: &Value, y: &Value) -> Result<Value, Unsettled> {
+pub(crate) fn real_call(
+    f: Real,
+    x: &Value,
+    y: &Value,
+    budget: &Budget,
+) -> Result<Value, Unsettled> {
     let (Some(first), Some(second)) = (number(x), number(y)) else {
         return Ok(Value::Missing);
     };
     let (first, second) = (fraction(&first), fraction(&second));
     let r = match f {
         Real::Sqrt => root(&first)?,
-        Real::Ln => natural(&first)?,
-        Real::Log => logarithm(&first, &second)?,
-        Real::Pow => raised(&first, &second)?,
-        Real::Exp => exponential(&first)?,
-        Real::Sin => sine(&first)?,
-        Real::Cos => cosine(&first)?,
-        Real::Tan => tangent(&first)?,
-        Real::Asin => arcsine(&first)?,
-        Real::Acos => arccosine(&first)?,
-        Real::Atan => arctangent(&first)?,
-        Real::Atan2 => angle(&first, &second)?,
+        Real::Ln => natural(&first, budget)?,
+        Real::Log => logarithm(&first, &second, budget)?,
+        Real::Pow => raised(&first, &second, budget)?,
+        Real::Exp => exponential(&first, budget)?,
+        Real::Sin => sine(&first, budget)?,
+        Real::Cos => cosine(&first, budget)?,
+        Real::Tan => tangent(&first, budget)?,
+        Real::Asin => arcsine(&first, budget)?,
+        Real::Acos => arccosine(&first, budget)?,
+        Real::Atan => arctangent(&first, budget)?,
+        Real::Atan2 => angle(&first, &second, budget)?,
     };
     Ok(match r {
         Some(bits) => Value::Real(bits),

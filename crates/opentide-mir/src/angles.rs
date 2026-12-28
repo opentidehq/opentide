@@ -24,9 +24,10 @@ use crate::arcs::{Sought, sought};
 #[cfg(verus_keep_ghost)]
 use crate::arcs::{lemma_angle_scaled, lemma_steep_scaled};
 use crate::big::Big;
-use crate::bounds::{Bounds, FIRST_BITS, MOST_BITS, Unsettled, settled};
+use crate::bounds::{Bounds, FIRST_BITS, MOST_BITS, Unsettled, closer, settled};
 #[cfg(verus_keep_ghost)]
 use crate::bounds::{around, real_of};
+use crate::budget::Budget;
 use crate::circle::{Spot, spot};
 #[cfg(verus_keep_ghost)]
 use crate::circle::{lemma_spots, lies_in, nears, spots};
@@ -343,7 +344,7 @@ proof fn lemma_at_most(t: real, x: real, y: real, r: real, a: real, m: real)
     ensures
         r matches Ok(r) ==> r == formal::rounded_once(part_of(part, real_of(*x))),
 )]
-fn turned(part: Part, x: &Ratio) -> Result<Option<u64>, Unsettled> {
+fn turned(part: Part, x: &Ratio, budget: &Budget) -> Result<Option<u64>, Unsettled> {
     proof! { lemma_circle_apart(real_of(*x)); }
     let mut bits = FIRST_BITS;
     #[cfg_attr(verus_keep_ghost, verus_spec(
@@ -360,6 +361,7 @@ fn turned(part: Part, x: &Ratio) -> Result<Option<u64>, Unsettled> {
             return Ok(r);
         }
         bits *= 2;
+        closer(budget, bits)?;
     }
     Err(Unsettled)
 }
@@ -386,9 +388,9 @@ fn opposite(of: Option<u64>) -> Option<u64> {
         r matches Ok(r) ==> forall|y: (int, int)| r == #[trigger] real_function(
             RealFunction::Sin, ratio_of(*x), y),
 )]
-pub(crate) fn sine(x: &Ratio) -> Result<Option<u64>, Unsettled> {
+pub(crate) fn sine(x: &Ratio, budget: &Budget) -> Result<Option<u64>, Unsettled> {
     proof! { reveal(real_function); }
-    turned(Part::Sine, x)
+    turned(Part::Sine, x, budget)
 }
 
 /// The cosine of an angle.
@@ -399,9 +401,9 @@ pub(crate) fn sine(x: &Ratio) -> Result<Option<u64>, Unsettled> {
         r matches Ok(r) ==> forall|y: (int, int)| r == #[trigger] real_function(
             RealFunction::Cos, ratio_of(*x), y),
 )]
-pub(crate) fn cosine(x: &Ratio) -> Result<Option<u64>, Unsettled> {
+pub(crate) fn cosine(x: &Ratio, budget: &Budget) -> Result<Option<u64>, Unsettled> {
     proof! { reveal(real_function); }
-    turned(Part::Cosine, x)
+    turned(Part::Cosine, x, budget)
 }
 
 /// The tangent of an angle.
@@ -412,9 +414,9 @@ pub(crate) fn cosine(x: &Ratio) -> Result<Option<u64>, Unsettled> {
         r matches Ok(r) ==> forall|y: (int, int)| r == #[trigger] real_function(
             RealFunction::Tan, ratio_of(*x), y),
 )]
-pub(crate) fn tangent(x: &Ratio) -> Result<Option<u64>, Unsettled> {
+pub(crate) fn tangent(x: &Ratio, budget: &Budget) -> Result<Option<u64>, Unsettled> {
     proof! { reveal(real_function); }
-    turned(Part::Tangent, x)
+    turned(Part::Tangent, x, budget)
 }
 
 /// The angle from -pi/2 to pi/2 with this sine.
@@ -425,7 +427,7 @@ pub(crate) fn tangent(x: &Ratio) -> Result<Option<u64>, Unsettled> {
         r matches Ok(r) ==> forall|y: (int, int)| r == #[trigger] real_function(
             RealFunction::Asin, ratio_of(*x), y),
 )]
-pub(crate) fn arcsine(x: &Ratio) -> Result<Option<u64>, Unsettled> {
+pub(crate) fn arcsine(x: &Ratio, budget: &Budget) -> Result<Option<u64>, Unsettled> {
     proof! {
         reveal(real_function);
         lemma_unit_sides(signed_of(x.top), x.under.is() as int);
@@ -436,11 +438,14 @@ pub(crate) fn arcsine(x: &Ratio) -> Result<Option<u64>, Unsettled> {
     }
     let (nn, dd) = (n.times(n), d.times(d));
     proof! { lemma_sine_square(signed_of(x.top), n.is() as int, d.is() as int); }
-    let r = sought(&Sought::Slope {
-        twice: false,
-        v: dd.minus(&nn),
-        u: nn,
-    })?;
+    let r = sought(
+        &Sought::Slope {
+            twice: false,
+            v: dd.minus(&nn),
+            u: nn,
+        },
+        budget,
+    )?;
     Ok(if x.top.is_below() { opposite(r) } else { r })
 }
 
@@ -452,7 +457,7 @@ pub(crate) fn arcsine(x: &Ratio) -> Result<Option<u64>, Unsettled> {
         r matches Ok(r) ==> forall|y: (int, int)| r == #[trigger] real_function(
             RealFunction::Acos, ratio_of(*x), y),
 )]
-pub(crate) fn arccosine(x: &Ratio) -> Result<Option<u64>, Unsettled> {
+pub(crate) fn arccosine(x: &Ratio, budget: &Budget) -> Result<Option<u64>, Unsettled> {
     proof! {
         reveal(real_function);
         lemma_unit_sides(signed_of(x.top), x.under.is() as int);
@@ -468,7 +473,7 @@ pub(crate) fn arccosine(x: &Ratio) -> Result<Option<u64>, Unsettled> {
     } else {
         (less, more)
     };
-    sought(&Sought::Slope { twice: true, u, v })
+    sought(&Sought::Slope { twice: true, u, v }, budget)
 }
 
 /// The angle between -pi/2 and pi/2 with this tangent.
@@ -479,7 +484,7 @@ pub(crate) fn arccosine(x: &Ratio) -> Result<Option<u64>, Unsettled> {
         r matches Ok(r) ==> forall|y: (int, int)| r == #[trigger] real_function(
             RealFunction::Atan, ratio_of(*x), y),
 )]
-pub(crate) fn arctangent(x: &Ratio) -> Result<Option<u64>, Unsettled> {
+pub(crate) fn arctangent(x: &Ratio, budget: &Budget) -> Result<Option<u64>, Unsettled> {
     proof! {
         reveal(real_function);
         lemma_over(1, 1, 0, 1);
@@ -494,6 +499,7 @@ pub(crate) fn arctangent(x: &Ratio) -> Result<Option<u64>, Unsettled> {
             },
             under: Big::of(1),
         },
+        budget,
     )
 }
 
@@ -643,7 +649,7 @@ proof fn lemma_point(x: (int, int), y: (int, int))
     ensures
         r matches Ok(r) ==> r == real_function(RealFunction::Atan2, ratio_of(*y), ratio_of(*x)),
 )]
-pub(crate) fn angle(y: &Ratio, x: &Ratio) -> Result<Option<u64>, Unsettled> {
+pub(crate) fn angle(y: &Ratio, x: &Ratio, budget: &Budget) -> Result<Option<u64>, Unsettled> {
     proof! { reveal(real_function); }
     let to_x = x.top.by(&y.under);
     let to_y = y.top.size.times(&x.under);
@@ -658,6 +664,6 @@ pub(crate) fn angle(y: &Ratio, x: &Ratio) -> Result<Option<u64>, Unsettled> {
     if y.top.is_zero() && !to_x.is_below() {
         return Ok(Some(0));
     }
-    let r = sought(&Sought::Point { x: to_x, y: to_y })?;
+    let r = sought(&Sought::Point { x: to_x, y: to_y }, budget)?;
     Ok(if y.top.is_below() { opposite(r) } else { r })
 }

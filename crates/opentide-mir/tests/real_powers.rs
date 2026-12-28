@@ -1204,6 +1204,24 @@ fn answers_that_take_a_second_try() {
             vec![real(2.0), real(1.312_500_002_309_380_7)],
             Some(0x4003_dea6_4c9a_cf81),
         ),
+        // Beside 1 these take a third.
+        (
+            "log to a base 1",
+            Function::Log {
+                base: Some(Value::Real(0x3ff0_0000_0000_0004)),
+            },
+            vec![Value::Real(0x3fef_ffff_ffff_fffe)],
+            Some(0xbfd0_0000_0000_0003),
+        ),
+        (
+            "pow 3",
+            Function::Pow,
+            vec![
+                Value::Real(0x3fef_ffff_ffff_fffd),
+                Value::Real(0xbfd5_5555_5555_5554),
+            ],
+            Some(0x3ff0_0000_0000_0000),
+        ),
     ]);
 }
 
