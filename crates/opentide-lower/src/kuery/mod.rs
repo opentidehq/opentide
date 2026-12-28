@@ -75,6 +75,8 @@ use crate::words::Truth;
 use crate::words::{Case, Clock};
 
 #[cfg(verus_keep_ghost)]
+mod excluded;
+#[cfg(verus_keep_ghost)]
 pub mod meaning;
 pub(crate) mod words;
 #[cfg(verus_keep_ghost)]
@@ -504,6 +506,18 @@ pub closed spec fn asked_of(w: World, reader: Reader, ecs: bool, row: Record) ->
     }
 }
 
+/// Whether a condition tells at a place whether the query holds for the event there.
+pub closed spec fn told(
+    w: World,
+    condition: means::Predicate,
+    here: Scope,
+    context: Context<'_>,
+    part: Part,
+) -> bool {
+    let ecs = context.indices@.len() > 0 && meaning::hold_ecs(context.indices@);
+    tells(w, condition, here, holds(asked_of(w, context.reader, ecs, here.row), part))
+}
+
 /// Whether a plan gives, in every run, the events of a query's indices that the
 /// query holds for, in their order: all of them where it is empty. It stops only
 /// where the reading of the indices does.
@@ -514,7 +528,9 @@ pub closed spec fn keeps(p: means::Plan, context: Context<'_>, part: Option<&Par
         Some(part) => p matches means::Plan::Filter { input, .. } && reads_all(
             *input,
             meaning::sources(context.indices@),
-        ) && forall|w: World, at: Scope|
+        ) && (p matches means::Plan::Filter { condition, .. } && forall|w: World, here: Scope|
+            admits(w.module, w.env) ==> #[trigger] told(w, condition, here, context, *part))
+            && forall|w: World, at: Scope|
             admits(w.module, w.env) ==> #[trigger] table(w, p, at) == match table(
                 w,
                 *input,
@@ -1531,6 +1547,9 @@ impl Lower<'_, '_> {
                 says_plan(r.formal(), p) && self.within(context, names@) implies keeps(p, context, Some(part)) by {
                 let condition = p->Filter_condition;
                 assert(says(meets.formal(), condition));
+                assert forall|w: World, here: Scope| admits(w.module, w.env) implies #[trigger] told(w, condition, here, context, *part) by {
+                    assert(self.fits(None, asked_of(w, self.reader, self.ecs, here.row), w, here));
+                }
                 assert forall|w: World, at: Scope| admits(w.module, w.env) implies #[trigger] table(w, p, at) == match table(w, *p->Filter_input, at.part(0)) {
                     Err(stop) => Err(stop),
                     Ok(rows) => Ok::<Table, Stop>(kept(rows, |row: Record| holds(asked_of(w, self.reader, self.ecs, row), *part))),
