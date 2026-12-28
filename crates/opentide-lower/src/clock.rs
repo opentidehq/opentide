@@ -325,6 +325,26 @@ proof fn lemma_civil(at: int)
     lemma_of_day(wall % 86400);
 }
 
+/// What the calendar in UTC says of a time that 64 bits of nanoseconds hold.
+pub(crate) proof fn lemma_calendar(at: int)
+    requires
+        fits(at),
+    ensures
+        ({
+            let c = civil("UTC"@, at);
+            &&& 0 <= c.year < 10000
+            &&& 1 <= c.month <= 12
+            &&& 1 <= c.day <= 31
+            &&& 0 <= c.second < 86400
+            &&& 0 <= c.nano < 1_000_000_000
+            &&& (day_number(c.year, c.month, c.day) * 86400 + c.second) * second() + c.nano == at
+        }),
+{
+    lemma_civil(at);
+    let c = civil("UTC"@, at);
+    lemma_of_day(c.second);
+}
+
 /// The digits before the fraction, and what stands between them.
 proof fn lemma_front(c: Civil, fraction: Text)
     requires

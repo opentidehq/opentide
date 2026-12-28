@@ -241,7 +241,7 @@ pub fn under<'j>(of: &'j Json, key: &str) -> Option<&'j Json> {
     ensures
         put_in(json(*old(of)), key@, json(value), json(*final(of))),
 )]
-fn put(of: &mut Json, key: &str, value: Json) {
+pub(crate) fn put(of: &mut Json, key: &str, value: Json) {
     proof! { lemma_json(*of); }
     if let Is::Object(members) = &mut of.kind {
         proof_decl! { let ghost before = members@; }
@@ -658,6 +658,21 @@ pub struct Limit<T> {
 
 #[verus_verify]
 impl<T: Value> Limit<T> {
+    /// One of two, which the product decides.
+    #[must_use]
+    #[verus_spec(r =>
+        ensures
+            r.formal() == open_json(*why, formal::Json::List(seq![one.formal(), other.formal()])),
+    )]
+    pub fn open(why: &Unknown, one: T, other: T) -> Self {
+        let of = vec![one.json(), other.json()];
+        proof! { assert(listed(of@)->List_0 =~= seq![one.formal(), other.formal()]); }
+        Self {
+            json: open(why, Some(of)),
+            of: PhantomData,
+        }
+    }
+
     /// The query states it.
     #[must_use]
     #[verus_spec(r =>

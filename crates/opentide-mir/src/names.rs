@@ -94,26 +94,37 @@ fn is_passed(params: &Vec<(String, Term)>, n: Name<'_>) -> bool {
     false
 }
 
-/// Whether a name is one of a step's.
+/// Whether the `where` of the step with this number may name a step so.
 #[verus_spec(r =>
+    requires
+        nth < steps@.len(),
     ensures
-        r == names_step(steps_of(*steps), name_of(n)),
+        r == names_step(steps_of(*steps), nth as int, name_of(n)),
 )]
-fn is_step(steps: &Vec<Step>, n: Name<'_>) -> bool {
+fn is_step(steps: &Vec<Step>, nth: usize, n: Name<'_>) -> bool {
     let Name::Side(name) = n else {
         return false;
     };
+    let every = steps[nth].forbid;
+    proof! { assert(steps_of(*steps)[nth as int].forbid == every); }
     let mut i: usize = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             i <= steps@.len(),
+            nth < steps@.len(),
             n == Name::Side(name),
-            forall|k: int| 0 <= k < i ==> (#[trigger] steps_of(*steps)[k]).name != name@,
+            every == steps_of(*steps)[nth as int].forbid,
+            forall|k: int| 0 <= k < i ==> (#[trigger] steps_of(*steps)[k]).name != name@
+                || steps_of(*steps)[k].forbid || !(k < nth || k > nth && every),
         decreases steps@.len() - i,
     ))]
     while i < steps.len() {
-        if steps[i].name.as_str() == name.as_str() {
-            proof! { assert(steps_of(*steps)[i as int].name == name@); }
+        let step = &steps[i];
+        if (i < nth || i > nth && every) && !step.forbid && step.name.as_str() == name.as_str() {
+            proof! {
+                assert(steps_of(*steps)[i as int].name == name@);
+                assert(!steps_of(*steps)[i as int].forbid);
+            }
             return true;
         }
         i += 1;
@@ -279,7 +290,7 @@ fn plan_gives(of: &Plan, many: usize, nth: usize, then: Option<usize>, n: Name<'
                 assert(steps_of(*steps)[nth as int].by.len() == steps@[nth as int].by.len());
             }
             match then {
-                Some(then) => then > 0 && then - 1 == steps[nth].by.len() && is_step(steps, n),
+                Some(then) => then > 0 && then - 1 == steps[nth].by.len() && is_step(steps, nth, n),
                 None => false,
             }
         }

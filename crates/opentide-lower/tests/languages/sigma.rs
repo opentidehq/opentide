@@ -408,6 +408,25 @@ fn boxes(module: &str) -> Vec<&str> {
     named.filter_map(|rest| rest.split('"').next()).collect()
 }
 
+/// Nobody says how many rows a correlation is, so not what the values of its rows add up to. The
+/// different values of them are as many, whatever the number of rows.
+#[test]
+fn what_adds_up_the_rows_of_a_correlation_is_a_box() {
+    let of = |kind: &str, rules: &str| {
+        let source = format!(
+            "title: c\ncorrelation:\n  type: {kind}\n  rules: [{rules}]\n  group-by: [u]\n  timespan: 1m\n  condition: {{gte: 1, field: n, percentile: 50}}\n---\ntitle: many\nname: many\ncorrelation:\n  type: event_count\n  rules: [r]\n  group-by: [u]\n  timespan: 1m\n  condition: {{gte: 2}}\n---\ntitle: r\nname: r\nlogsource:\n  product: t\ndetection:\n  s:\n    f: a\n  condition: s\n"
+        );
+        let lowered = alone(&source).unwrap();
+        assert_eq!(lowered.gave_up, None, "{kind}");
+        lowered.module.write()
+    };
+    for kind in ["value_sum", "value_avg", "value_median", "value_percentile"] {
+        assert_eq!(boxes(&of(kind, "many")), [kind], "{kind}");
+        assert_eq!(boxes(&of(kind, "r, many")), [kind], "{kind}");
+    }
+    assert_eq!(boxes(&of("value_count", "many")), Vec::<&str>::new());
+}
+
 /// A correlation of these entries, and a rule for each of these names, of which `a` has an id too.
 fn correlated(entries: &str, rules: &[&str]) -> String {
     let mut source = format!("title: c\ncorrelation:\n  timespan: 1m\n  {entries}\n");
