@@ -44,7 +44,7 @@ use super::read::{both, drafts, lemma_placed, lemma_same};
 use super::steps::needed_names;
 use super::steps::{
     By, KeyAsked, KeyedCategory, any_optional, may_be_missing, missing_key, need_alike, of_keys,
-    optional_key, position_of, step_name,
+    optional_key, position_of, step_name, until_needs,
 };
 #[cfg(verus_keep_ghost)]
 use super::steps::{
@@ -259,7 +259,6 @@ pub(super) proof fn lemma_taken(q: Matched)
 }
 
 } // verus!
-
 impl Work<'_, '_> {
     // unproved(pending #5241)
     pub(super) fn sequence(&mut self, sequence: &Matched, at: ByteSpan) -> Plan {
@@ -283,6 +282,14 @@ impl Work<'_, '_> {
             return self.unread_sequence(sequence, at);
         }
         need_alike(terms, &mut keys);
+        let last = match last {
+            Some(by) => {
+                proof_with! { Ghost(sequence.by@), Ghost(taken_stages(*sequence)) }
+                let by = until_needs(terms, &keys, by);
+                Some(by)
+            }
+            None => None,
+        };
         let of_keys = of_keys(terms, &keys);
         let categories = self.category_keys(terms, &keys);
         let mut steps = Vec::new();
@@ -304,8 +311,7 @@ impl Work<'_, '_> {
         let missing = keyed.then(|| missing_key(optional));
         let mut plan = self.in_turn(steps, within, missing, last_missing);
         if let (Some(term), Some(by)) = (&sequence.until, last) {
-            // `until` is read without a value of a key too.
-            let events = self.step(term, &by, false, true);
+            let events = self.step(term, &by, optional, true);
             let events = self.placed(events, term.at);
             let events = match first {
                 Some(first) => but_for(events, first),

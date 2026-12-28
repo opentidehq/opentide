@@ -2,7 +2,6 @@
 //! steps ask of those.
 //!
 //! Verus: pending #5241
-
 #[cfg(verus_keep_ghost)]
 use opentide_eql::reading::Says;
 use opentide_eql::reading::{Expr, Key, Term as Written};
@@ -1406,6 +1405,91 @@ pub(super) fn need_alike(all: &[&Written], keys: &mut [By]) {
             }
         }
     }
+}
+
+/// The keys of `until`, of which it needs a value where it names them without `?` and a
+/// step with an event needs one. An event without such a value ends nothing (measured on
+/// Elasticsearch 9.5.6).
+#[verus_spec(r =>
+    with
+        Ghost(shared): Ghost<Seq<Key>>,
+        Ghost(terms): Ghost<Seq<Written>>,
+    requires
+        reads(all@, terms),
+        keys@.len() == terms.len(),
+        forall|k: int|
+            0 <= k < terms.len() ==> (#[trigger] keys@[k]).needed@ == needed_of(shared, terms, k),
+        forall|k: int|
+            0 <= k < terms.len() ==> (#[trigger] keys_at(shared, terms[k])).len()
+                == until.needed@.len(),
+    ensures
+        r.names == until.names,
+        r.terms == until.terms,
+        r.needed@ == Seq::new(
+            until.needed@.len(),
+            |p: int| until.needed@[p] && is_required(shared, terms, p),
+        ),
+)]
+pub(super) fn until_needs(all: &[&Written], keys: &[By], until: By) -> By {
+    proof_decl! { let ghost (was, before) = (until.needed@, until); }
+    let mut until = until;
+    let count = until.needed.len();
+    let mut place = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            place <= count,
+            count == was.len(),
+            reads(all@, terms),
+            keys@.len() == terms.len(),
+            forall|k: int|
+                0 <= k < terms.len() ==> (#[trigger] keys@[k]).needed@ == needed_of(shared, terms, k),
+            forall|k: int|
+                0 <= k < terms.len() ==> (#[trigger] keys_at(shared, terms[k])).len() == count,
+            until.names == before.names,
+            until.terms == before.terms,
+            until.needed@.len() == count,
+            forall|p: int|
+                0 <= p < count ==> #[trigger] until.needed@[p] == if p < place {
+                    was[p] && is_required(shared, terms, p)
+                } else {
+                    was[p]
+                },
+        decreases count - place,
+    ))]
+    while place < count {
+        proof! {
+            assert forall|k: int| 0 <= k < keys@.len() implies place < (#[trigger] keys@[k]).needed@.len() by {
+                assert(keys_at(shared, terms[k]).len() == count);
+            }
+        }
+        proof_with! { Ghost(terms) }
+        let any = needed_by_one(all, keys, place);
+        proof! {
+            assert(any == is_required(shared, terms, place as int)) by {
+                if any {
+                    let k = choose|k: int| 0 <= k < terms.len() && !(#[trigger] terms[k]).missing && keys@[k].needed@[place as int];
+                    assert(keys_at(shared, terms[k]).len() == count);
+                }
+                if is_required(shared, terms, place as int) {
+                    let k = choose|k: int|
+                        0 <= k < terms.len() && !(#[trigger] terms[k]).missing && 0 <= place < keys_at(shared, terms[k]).len()
+                            && (keys_at(shared, terms[k])[place as int].field matches Some(field) && !field.optional);
+                    assert(keys@[k].needed@[place as int]);
+                }
+            }
+        }
+        if until.needed[place] && !any {
+            until.needed[place] = false;
+        }
+        place += 1;
+    }
+    proof! {
+        assert(until.needed@ =~= Seq::new(
+            was.len(),
+            |p: int| was[p] && is_required(shared, terms, p),
+        ));
+    }
+    until
 }
 
 /// Whether a step with an event needs the key in this place.
