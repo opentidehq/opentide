@@ -22,6 +22,8 @@ use opentide_semantics::words::DatePart;
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
+use super::compared_proof::lemma_text_value;
+#[cfg(verus_keep_ghost)]
 use super::expr::{Lower, Stands};
 #[cfg(verus_keep_ghost)]
 use super::fits::{
@@ -251,6 +253,8 @@ pub(super) proof fn lemma_dated_argument(
     hide(meaning::value);
     hide(meaning::type_of);
     hide(meaning::converted);
+    // `gives_converted` asks for the text of a text.
+    lemma_text_value(q, c.args@[i]);
     lemma_argument(l, l, of, e, c, i, stands, q, w, at);
 }
 

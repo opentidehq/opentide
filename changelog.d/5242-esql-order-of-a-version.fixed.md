@@ -1,0 +1,1 @@
+- **ES|QL leaves an order with a text such as `"10.0.0.0"` to the mapping** ([#5242](https://github.com/opentidehq/opentide/issues/5242)). Such a text is also a version, and `v < "10.0.0.0"` on a field of unknown type ordered a version as a text where it is no address.

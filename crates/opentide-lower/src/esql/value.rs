@@ -15,8 +15,8 @@ use vstd::prelude::*;
 use super::expr_proof::{lemma_read_digits, lemma_span_text};
 #[cfg(verus_keep_ghost)]
 use super::fits::{
-    calendar, digits_only, fits_64, int_of, number_says, refused, representable, signed_digits,
-    text_of, with_type,
+    calendar, const_of, digits_only, fits_64, int_of, number_says, refused, representable,
+    signed_digits, text_of, with_type,
 };
 #[cfg(verus_keep_ghost)]
 use super::meaning;
@@ -247,8 +247,12 @@ impl Val {
     }
 
     /// Whether the query writes it out.
-    #[cfg_attr(verus_keep_ghost, verifier::external)]
-    pub fn literal(&self) -> bool {
+    #[verus_verify]
+    #[verus_spec(r =>
+        ensures
+            r == (const_of(self.term) is Some),
+    )]
+    pub(super) fn literal(&self) -> bool {
         self.term.as_constant().is_some()
     }
 
@@ -586,7 +590,25 @@ pub(super) fn length_of(text: &str) -> Option<Length> {
     length(&count, &unit_text)
 }
 
+#[cfg(verus_keep_ghost)]
+verus! {
+
+/// The address that [`address`] makes of a text.
+pub uninterp spec fn address_of(text: opentide_semantics::value::Text) -> Option<
+    opentide_semantics::value::Text,
+>;
+
+} // verus!
 /// The address a text is.
+// unproved(library): std's parser and writer of addresses.
+#[verus_verify(external_body)]
+#[verus_spec(r =>
+    ensures
+        match r {
+            Some(own) => address_of(text@) == Some(own@),
+            None => address_of(text@) is None,
+        },
+)]
 pub fn address(text: &str) -> Option<String> {
     let found = text.parse::<IpAddr>().ok()?;
     Some(match found.to_canonical() {
