@@ -4,7 +4,11 @@
 use super::asked::followed;
 #[cfg(verus_keep_ghost)]
 use super::connected::answers;
+#[cfg(verus_keep_ghost)]
+use super::connected::{every, lemma_every_of, lemma_negated};
 use super::kinds::{Kind, as_indexed, converted, is_fraction};
+#[cfg(verus_keep_ghost)]
+use super::script::sign_value;
 use super::script::{Number, signed, whole};
 use super::{
     Cond, Lower, any_text, is_condition, is_field, is_minus_zero, is_one_text, literal_of,
@@ -18,6 +22,8 @@ use crate::eql::meaning::values::type_in;
 use crate::eql::meaning::values::{java_differs, matches_all, one_text_in, squashed};
 #[cfg(verus_keep_ghost)]
 use crate::eql::meaning::{self, Asked, asked};
+#[cfg(verus_keep_ghost)]
+use crate::eql::value::is_nought;
 use crate::eql::value::{Folded, Literal, expression, folded, glob, wild};
 use crate::esql::value::Ty;
 #[cfg(verus_keep_ghost)]
@@ -25,7 +31,9 @@ use crate::form::Value as _;
 use crate::form::{Choice, Op, Predicate, Term};
 use crate::index::{any_of, negated, test};
 #[cfg(verus_keep_ghost)]
-use crate::made::{Reads as _, says};
+use crate::indexed::{Written, itself};
+#[cfg(verus_keep_ghost)]
+use crate::made::{Reads as _, each_says, says};
 #[cfg(verus_keep_ghost)]
 use crate::told::{lemma_tests_tell, lemma_text_worth, one_meets, tells, true_when, worth};
 use crate::words::{Case, Dialect, Span, Truth, Wildcards};
@@ -110,6 +118,74 @@ spec fn among(w: World, case: Option<Case>, v: Value, texts: Seq<String>) -> boo
         v,
         texts.map_values(|t: String| Value::Str(t@)),
     )
+}
+
+/// Whether some value of `v` is one of these.
+#[verifier::opaque]
+spec fn meets(w: World, v: Value, values: Seq<Value>) -> bool {
+    one_meets(w.env, w.module.tokenizers, means::Op::Eq, Case::Exact, v, values)
+}
+
+/// Whether a literal is the number -0.0.
+spec fn is_minus_nought(of: Literal) -> bool {
+    of.means() matches Written::Real(bits, _) && bits == 0x8000_0000_0000_0000u64
+}
+
+/// Whether a literal is the number 0 and not -0.0.
+spec fn is_plain_nought(of: Literal) -> bool {
+    is_nought(of.means()) && !is_minus_nought(of)
+}
+
+#[verifier::opaque]
+spec fn has_minus_nought(of: Seq<Literal>) -> bool {
+    exists|i: int| 0 <= i < of.len() && is_minus_nought(#[trigger] of[i])
+}
+
+#[verifier::opaque]
+spec fn has_nought(of: Seq<Literal>) -> bool {
+    exists|i: int| 0 <= i < of.len() && is_plain_nought(#[trigger] of[i])
+}
+
+/// The values some literals are.
+spec fn meant_values(of: Seq<Literal>) -> Seq<Value> {
+    of.map_values(|l: Literal| itself(l.means()))
+}
+
+proof fn lemma_both_hold(a: bool, b: bool)
+    ensures
+        every(seq![a, b]) == (a && b),
+{
+    let both = seq![a, b];
+    if every(both) {
+        assert(both[0]);
+        assert(both[1]);
+    }
+}
+
+/// What two predicates that are both asked hold.
+proof fn lemma_pair(w: World, r: Predicate, of: Seq<Predicate>, at: Scope, a: bool, b: bool)
+    requires
+        forall|p: means::Predicate| #[trigger]
+            says(r.formal(), p) ==> (p matches means::Predicate::All(ps) && each_says(of, ps)),
+        of.len() == 2,
+        true_when(w, of[0], at, a),
+        true_when(w, of[1], at, b),
+    ensures
+        true_when(w, r, at, a && b),
+{
+    let hold = seq![a, b];
+    assert forall|i: int| 0 <= i < of.len() implies true_when(w, #[trigger] of[i], at, hold[i]) by {}
+    lemma_every_of(w, r, of, at, hold);
+    lemma_both_hold(a, b);
+}
+
+/// What a script or the index finds of a number `v` in a list: it is equal to
+/// one, and it is not the zero that the list does not have. `signed` says that
+/// the module knows the sign of `v`, `below`.
+spec fn is_listed(w: World, v: Value, below: bool, signed: bool, all: Seq<Literal>) -> bool {
+    &&& meets(w, v, meant_values(all))
+    &&& !(signed && has_minus_nought(all) != has_nought(all) && meets(w, v, seq![Value::Int(0)]) && below
+        == has_nought(all))
 }
 
 /// Whether a character is an operator of Lucene that Java reads otherwise.
@@ -216,6 +292,216 @@ fn among_texts(of: Term, case: Option<Case>, texts: &[String]) -> Predicate {
         }
     }
     r
+}
+
+/// Each literal as a module writes it.
+#[verus_spec(r =>
+    ensures
+        r@.len() == all@.len(),
+        forall|w: World, at: Scope, i: int|
+            #![trigger worth(w, r@[i], at, itself(all@[i].means()))]
+            0 <= i < all@.len() ==> worth(w, r@[i], at, itself(all@[i].means())),
+)]
+fn literal_terms(all: &[Literal]) -> Vec<Term> {
+    let mut values: Vec<Term> = Vec::new();
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= all@.len(),
+            values@.len() == i,
+            forall|w: World, at: Scope, j: int|
+                #![trigger worth(w, values@[j], at, itself(all@[j].means()))]
+                0 <= j < i ==> worth(w, values@[j], at, itself(all@[j].means())),
+        decreases all@.len() - i,
+    ))]
+    while i < all.len() {
+        proof_decl! { let ghost before = values@; }
+        let term = all[i].term();
+        proof_decl! { let ghost one = term; }
+        values.push(term);
+        proof! {
+            assert forall|w: World, at: Scope, j: int|
+                #![trigger worth(w, values@[j], at, itself(all@[j].means()))]
+                0 <= j < i + 1 implies worth(w, values@[j], at, itself(all@[j].means())) by {
+                if j < i {
+                    assert(values@[j] == before[j]);
+                } else {
+                    assert(worth(w, one, at, itself(all@[i as int].means())));
+                }
+            }
+        }
+        i += 1;
+    }
+    values
+}
+
+/// Which zeros are among some literals: -0.0, and another one.
+#[verus_spec(r => ensures r.0 == has_minus_nought(all@), r.1 == has_nought(all@))]
+fn noughts(all: &[Literal]) -> (bool, bool) {
+    let (mut minus, mut plus) = (false, false);
+    let mut i = 0;
+    proof! {
+        reveal(has_minus_nought);
+        reveal(has_nought);
+    }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= all@.len(),
+            minus == exists|j: int| 0 <= j < i && is_minus_nought(#[trigger] all@[j]),
+            plus == exists|j: int| 0 <= j < i && is_plain_nought(#[trigger] all@[j]),
+        decreases all@.len() - i,
+    ))]
+    while i < all.len() {
+        let literal = &all[i];
+        if is_minus_zero(literal) {
+            minus = true;
+        } else if literal.is_zero() {
+            plus = true;
+        }
+        i += 1;
+    }
+    (minus, plus)
+}
+
+/// Whether a value is equal to one of some literals.
+#[verus_spec(r =>
+    ensures
+        forall|w: World, at: Scope, v: Value|
+            #![trigger worth(w, of, at, v)]
+            worth(w, of, at, v) ==> true_when(w, r, at, meets(w, v, meant_values(all@))),
+)]
+fn among_literals(of: Term, all: &[Literal]) -> Predicate {
+    proof_decl! { let ghost (tested, listed) = (of, meant_values(all@)); }
+    let values = literal_terms(all);
+    proof_decl! { let ghost given = values@; }
+    let r = test(of, Op::Eq(None), values);
+    proof! {
+        assert forall|w: World, at: Scope, v: Value|
+            #![trigger worth(w, tested, at, v)]
+            worth(w, tested, at, v) implies true_when(w, r, at, meets(w, v, listed)) by {
+            reveal(meets);
+            assert forall|p: means::Predicate| #[trigger] says(r.formal(), p) implies
+                tells(w, p, at, meets(w, v, listed)) by {
+                assert forall|j: int| 0 <= j < given.len() implies worth(w, #[trigger] given[j], at, listed[j]) && !(listed[j] is List) by {
+                    assert(worth(w, given[j], at, itself(all@[j].means())));
+                }
+                lemma_tests_tell(w, p, tested, Op::Eq(None), given, at, v, listed);
+            }
+        }
+    }
+    r
+}
+
+/// Whether a value is not the zero with this sign.
+#[verus_spec(r =>
+    ensures
+        forall|w: World, at: Scope, v: Value, below: bool|
+            #![trigger worth(w, of, at, v), sign_value(below)]
+            worth(w, of, at, v) && worth(w, sign, at, sign_value(below)) ==> true_when(
+                w,
+                r,
+                at,
+                !(meets(w, v, seq![Value::Int(0)]) && below == minus),
+            ),
+)]
+fn not_that_zero(of: Term, sign: Term, minus: bool) -> Predicate {
+    proof_decl! { let ghost (tested, carried) = (of, sign); }
+    let nought = vec![whole(0)];
+    proof_decl! { let ghost noughts = nought@; }
+    let zero = test(of, Op::Eq(None), nought);
+    let signed = signed(sign, minus);
+    proof_decl! { let ghost (is_zero, is_signed) = (zero, signed); }
+    let both = vec![zero, signed];
+    proof_decl! { let ghost parts = both@; }
+    let that = Predicate::all(both);
+    proof_decl! { let ghost excluded = that; }
+    let r = negated(that);
+    proof! {
+        assert forall|w: World, at: Scope, v: Value, below: bool|
+            #![trigger worth(w, tested, at, v), sign_value(below)]
+            worth(w, tested, at, v) && worth(w, carried, at, sign_value(below)) implies true_when(
+                w,
+                r,
+                at,
+                !(meets(w, v, seq![Value::Int(0)]) && below == minus),
+            ) by {
+            reveal(meets);
+            let nil = meets(w, v, seq![Value::Int(0)]);
+            assert(true_when(w, is_zero, at, nil)) by {
+                assert forall|p: means::Predicate| #[trigger] says(is_zero.formal(), p) implies
+                    tells(w, p, at, nil) by {
+                    assert(worth(w, noughts[0], at, Value::Int(0)));
+                    lemma_tests_tell(w, p, tested, Op::Eq(None), noughts, at, v, seq![Value::Int(0)]);
+                }
+            }
+            assert(true_when(w, is_signed, at, below == minus));
+            lemma_pair(w, excluded, parts, at, nil, below == minus);
+            lemma_negated(w, r, excluded, at, nil && below == minus);
+        }
+    }
+    r
+}
+
+/// Whether a number is one of some literals. Where a zero may be minus zero, a
+/// list with one of the two zeros and not the other does not find the other.
+#[verus_spec(r =>
+    ensures
+        forall|w: World, at: Scope, v: Value, below: bool|
+            #![trigger worth(w, of, at, v), sign_value(below)]
+            worth(w, of, at, v) && (zeros matches Some(sign) ==> worth(
+                w,
+                sign,
+                at,
+                sign_value(below),
+            )) ==> true_when(w, r, at, is_listed(w, v, below, zeros is Some, all@)),
+)]
+fn one_of_literals(of: Term, zeros: Option<Term>, all: &[Literal]) -> Predicate {
+    let (minus, plus) = noughts(all);
+    proof_decl! { let ghost (tested, carried) = (of, zeros); }
+    let same = of.again();
+    proof_decl! { let ghost copy = same; }
+    let is = among_literals(same, all);
+    proof_decl! { let ghost among = is; }
+    match zeros {
+        Some(zeros) if minus != plus => {
+            proof_decl! { let ghost sign = zeros; }
+            let out = not_that_zero(of, zeros, plus);
+            proof_decl! { let ghost left = out; }
+            let pair = vec![is, out];
+            proof_decl! { let ghost ends = pair@; }
+            let r = Predicate::all(pair);
+            proof! {
+                assert forall|w: World, at: Scope, v: Value, below: bool|
+                    #![trigger worth(w, tested, at, v), sign_value(below)]
+                    worth(w, tested, at, v) && worth(w, sign, at, sign_value(below))
+                        implies true_when(w, r, at, is_listed(w, v, below, true, all@)) by {
+                    let found = meets(w, v, meant_values(all@));
+                    let other = !(meets(w, v, seq![Value::Int(0)]) && below == plus);
+                    assert(worth(w, copy, at, v));
+                    assert(true_when(w, among, at, found));
+                    assert(true_when(w, left, at, other));
+                    lemma_pair(w, r, ends, at, found, other);
+                }
+            }
+            r
+        }
+        _ => {
+            proof! {
+                assert forall|w: World, at: Scope, v: Value, below: bool|
+                    #![trigger worth(w, tested, at, v), sign_value(below)]
+                    worth(w, tested, at, v) && (carried matches Some(sign) ==> worth(
+                        w,
+                        sign,
+                        at,
+                        sign_value(below),
+                    )) implies true_when(w, among, at, is_listed(w, v, below, carried is Some, all@)) by {
+                    assert(worth(w, copy, at, v));
+                    assert(true_when(w, among, at, meets(w, v, meant_values(all@))));
+                }
+            }
+            is
+        }
+    }
 }
 
 /// The text a regular expression alone matches, where one does.
@@ -421,17 +707,7 @@ impl Lower<'_> {
                 if all.is_empty() {
                     return self.never(left);
                 }
-                let plus = all.iter().any(|l| l.is_zero() && !is_minus_zero(l));
-                let all = all.iter().map(Literal::term).collect();
-                let is = test(of.term.again(), Op::Eq(None), all);
-                match zeros {
-                    Some(zeros) if minus != plus => {
-                        let zero = test(of.term, Op::Eq(None), vec![whole(0)]);
-                        let other = Predicate::all(vec![zero, signed(zeros, plus)]);
-                        Predicate::all(vec![is, negated(other)])
-                    }
-                    _ => is,
-                }
+                one_of_literals(of.term, zeros, &all)
             }
             (How::InFold, _, Some(texts)) => among_texts(of.term, Some(case), &texts),
             (How::Is | How::Like | How::LikeFold, _, Some(texts)) => {
