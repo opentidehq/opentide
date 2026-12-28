@@ -29,7 +29,7 @@ use super::shape::{HIGH, height};
 use super::{Ctx, Lowering, NEST};
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
-use crate::form::{Constant, Duration, Predicate, Term, Why};
+use crate::form::{Constant, Predicate, Term, Why};
 #[cfg(verus_keep_ghost)]
 use crate::made::{dressed, lemma_dressed_term, plainly, says_term, term_opens};
 use crate::seal::Connective;
@@ -296,8 +296,8 @@ impl Lowering<'_, '_> {
 
 #[verus_verify]
 impl Lowering<'_, '_> {
-    /// A literal. A duration is written as one, where the meaning of a value
-    /// has its seconds as a number.
+    /// A literal. No page has a duration in an expression, so one here is a
+    /// box.
     #[verus_spec(r =>
         ensures
             forall|q: Asked, w: World, s: Scope, depth: nat, bound: Option<Value>|
@@ -332,7 +332,6 @@ impl Lowering<'_, '_> {
             Kind::Int(n) => Some(Constant::Int(*n)),
             Kind::Real(x) => Some(Constant::Real(*x)),
             Kind::Regex(pattern) => Some(Constant::Text(pattern.as_str().to_owned())),
-            Kind::Duration(s) => Some(Constant::Duration(Duration::seconds(*s))),
             Kind::Bool(b) => Some(Constant::Bool(*b)),
             _ => None,
         };

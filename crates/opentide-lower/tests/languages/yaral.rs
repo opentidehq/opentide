@@ -104,6 +104,24 @@ fn an_outer_join_is_a_box_in_every_section() {
     }
 }
 
+/// No page has a duration in an expression, so one there is a box, never a
+/// duration beside a number. A window's is read.
+#[test]
+fn a_duration_in_an_expression_is_a_box() {
+    for events in [
+        "$e.principal.port < 5m",
+        "$e.principal.port = $f.principal.port\n$e.metadata.event_timestamp.seconds - $f.metadata.event_timestamp.seconds < 5m",
+    ] {
+        let query = format!("rule r {{ events:\n{events}\n condition: $e }}");
+        let module = lower(&query).unwrap().module.write();
+        assert!(!module.contains(r#""type":"duration""#), "{query}\n{module}");
+        assert!(module.contains(r#""box":"yaral""#), "{query}\n{module}");
+    }
+    let query = "rule r { events: $h = $e.principal.hostname match: $h over 5m condition: $e }";
+    let module = lower(query).unwrap().module.write();
+    assert!(module.contains(r#""5m""#), "{query}\n{module}");
+}
+
 #[test]
 fn corpus() {
     let mut queries = Vec::new();
