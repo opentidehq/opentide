@@ -2092,30 +2092,92 @@ proof fn lemma_greater_names()
     }
 }
 
-/// `coalesce` of two `long`s is the first value that is there.
+/// The type of `coalesce` of two `long`s, whatever its first constant.
+#[verifier::spinoff_prover]
+proof fn lemma_coalesce_type_of(q: Asked, first: Option<Value>, typed: Option<Type>)
+    ensures
+        super::calls::builtin_type(
+            q.rows,
+            "coalesce"@,
+            seq![Type::Long, Type::Long],
+            first,
+            typed,
+            q.columns,
+        ) == Type::Long,
+{
+    lemma_names();
+    let types = seq![Type::Long, Type::Long];
+    assert(types.drop_last() =~= seq![Type::Long]);
+    reveal_with_fuel(super::calls::any_type, 3);
+    assert(super::calls::any_type(types) == Type::Long);
+}
+
+/// What the name `coalesce` is not.
+proof fn lemma_name_of_coalesce()
+    ensures
+        !super::calls::is_parse_json("coalesce"@),
+        "coalesce"@ != "tostring"@,
+{
+    reveal_strlit("coalesce");
+    reveal_strlit("tostring");
+    lemma_names();
+    assert("coalesce"@[0] != "tostring"@[0]);
+}
+
+/// The function `coalesce` of two `long`s is the first value that is there.
+#[verifier::spinoff_prover]
+proof fn lemma_coalesce_builtin(
+    q: Asked,
+    values: Seq<Comes>,
+    consts: Seq<Option<Value>>,
+    written: Seq<bool>,
+    typed: Option<Type>,
+)
+    requires
+        values.len() == 2,
+        consts.len() == 2,
+    ensures
+        builtin(q, "coalesce"@, values, seq![Type::Long, Type::Long], consts, written, typed)
+            == super::values::of_all(values, |v: Seq<Value>| super::calls::first_present(v)),
+{
+    let types = seq![Type::Long, Type::Long];
+    lemma_names();
+    lemma_coalesce_type_of(q, consts[0], typed);
+    let taken = Seq::new(2, |i: int| super::calls::taken(q, values[i], types[i], Type::Long));
+    assert(taken =~= values);
+}
+
+/// The same of a call in the query.
 #[verifier::spinoff_prover]
 proof fn lemma_coalesce_of_longs(q: Asked, e: Expr, x: Expr, y: Expr, a: Value, b: Value)
     requires
         calls_of(e, "coalesce"@, seq![x, y]),
         value(q, x) == just(a),
         type_of(q, x) == Type::Long,
-        value(q, y) == just(b),
+        value(q, y) == just(Value::Int(1)),
         type_of(q, y) == Type::Long,
+        b == Value::Int(1),
     ensures
         value(q, e) == super::values::of_all(
             seq![just(a), just(b)],
             |v: Seq<Value>| super::calls::first_present(v),
         ),
 {
-    lemma_names();
+    lemma_name_of_coalesce();
     let values = seq![just(a), just(b)];
     let types = seq![Type::Long, Type::Long];
-    lemma_builtin(q, e, "coalesce"@, seq![x, y], values, types);
-    assert(types.drop_last() =~= seq![Type::Long]);
-    reveal_with_fuel(super::calls::any_type, 3);
-    assert(super::calls::any_type(types) == Type::Long);
-    let taken = Seq::new(2, |i: int| super::calls::taken(q, values[i], types[i], Type::Long));
-    assert(taken =~= values);
+    let of = seq![x, y];
+    assert(of[0] == x && of[1] == y);
+    assert forall|i: int| 0 <= i < of.len() implies #[trigger] value(q, of[i]) == values[i] by {}
+    assert forall|i: int| 0 <= i < of.len() implies #[trigger] type_of(q, of[i]) == types[i] by {}
+    lemma_builtin(q, e, "coalesce"@, of, values, types);
+    lemma_coalesce_builtin(
+        q,
+        values,
+        Seq::new(2, |i: int| constant(q, of[i])),
+        Seq::new(2, |i: int| super::written_here(q, of[i])),
+        typed_by(args_of(e)),
+    );
 }
 
 /// `D | project i, x=coalesce(n,1)`: 1 where `n` is null, else `n`.
