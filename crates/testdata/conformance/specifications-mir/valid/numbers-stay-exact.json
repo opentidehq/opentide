@@ -1,0 +1,29 @@
+{
+  "about": "a number is compared, converted and printed without going through a double, and a text past the greatest double is no number",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "map",
+        "input": {"node": "source", "name": "events"},
+        "keep": [],
+        "set": [
+          [
+            "as_number",
+            {"bool": {"test": {"const": "9007199254740993"}, "op": "eq", "values": [{"const": 9007199254740992}], "missing": "unknown", "as": "number"}}
+          ],
+          ["same", {"bool": {"test": {"const": "9007199254740993"}, "op": "eq", "values": [{"const": 9007199254740993}], "missing": "unknown", "as": "number"}}],
+          ["great", {"call": "cast", "args": [{"const": "1e999"}], "to": "real"}],
+          ["great_compared", {"bool": {"test": {"const": "1e999"}, "op": "gt", "values": [{"const": 1}], "missing": "unknown", "as": "number"}}],
+          ["long", {"call": "type_of", "args": [{"call": "cast", "args": [{"const": "9223372036854775808"}], "to": "real"}]}],
+          ["printed", {"call": "format_number", "args": [{"const": 9007199254740993}], "decimals": 0}]
+        ]
+      }
+    },
+    "alert": null
+  },
+  "trace": {"now": "2026-01-01T12:00:00Z", "events": [{"id": "a", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {}}]},
+  "expect": [{"rows": [{"events": ["a"], "columns": {"as_number": false, "same": true, "long": "real", "printed": "9007199254740993"}}]}]
+}

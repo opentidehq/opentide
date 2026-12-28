@@ -48,7 +48,7 @@ proof fn lemma_placed_has<T>(items: Seq<T>, x: T, by: spec_fn(T, T) -> Order, on
 }
 
 /// Items in order are all there.
-proof fn lemma_sorted_has<T>(items: Seq<T>, by: spec_fn(T, T) -> Order, one: T)
+pub(crate) proof fn lemma_sorted_has<T>(items: Seq<T>, by: spec_fn(T, T) -> Order, one: T)
     requires
         items.contains(one),
     ensures
@@ -127,17 +127,18 @@ pub(crate) proof fn lemma_all_among(
     e: Env,
     site: Site,
     rows: Seq<Entry>,
+    from: spec_fn(Entry, Entry) -> Order,
     by: spec_fn(Entry, Entry) -> Order,
 )
     ensures
         forall|i: int|
             0 <= i < rows.len() ==> is_among(
-                sorted(shuffled(e, site, once_each(rows)), by),
+                sorted(shuffled(e, site, sorted(once_each(rows), from)), by),
                 #[trigger] rows[i],
             ),
 {
     let once = once_each(rows);
-    let mixed = shuffled(e, site, once);
+    let mixed = shuffled(e, site, sorted(once, from));
     assert forall|i: int| 0 <= i < rows.len() implies is_among(
         sorted(mixed, by),
         #[trigger] rows[i],
@@ -145,7 +146,8 @@ pub(crate) proof fn lemma_all_among(
         lemma_once_has(rows, i);
         let k = choose|k: int| 0 <= k < once.len() && (#[trigger] once[k]).who == rows[i].who;
         assert(once.contains(once[k]));
-        lemma_shuffled_has(e, site, once, once[k]);
+        lemma_sorted_has(once, from, once[k]);
+        lemma_shuffled_has(e, site, sorted(once, from), once[k]);
         lemma_sorted_has(mixed, by, once[k]);
         let all = sorted(mixed, by);
         let j = choose|j: int| 0 <= j < all.len() && all[j] == once[k];

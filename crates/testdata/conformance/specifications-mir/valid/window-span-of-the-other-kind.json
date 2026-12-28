@@ -1,0 +1,58 @@
+{
+  "about": "a span of durations has no number in its frame, and a span of numbers no time, also where one edge alone is of the other kind",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "union",
+        "tag": "from",
+        "inputs": [
+          {
+            "node": "map",
+            "keep": ["n"],
+            "set": [],
+            "input": {
+              "node": "window",
+              "input": {"node": "source", "name": "events"},
+              "partition": [],
+              "order": [{"by": {"field": "$time"}, "dir": "asc", "missing": "first"}],
+              "frame": {"span": ["-10m", "0s"], "of": {"field": "v"}, "edges": "[]"},
+              "aggs": [{"name": "n", "agg": "count"}]
+            }
+          },
+          {
+            "node": "map",
+            "keep": ["n"],
+            "set": [],
+            "input": {
+              "node": "window",
+              "input": {"node": "source", "name": "events"},
+              "partition": [],
+              "order": [{"by": {"field": "$time"}, "dir": "asc", "missing": "first"}],
+              "frame": {"span": [-10, 0], "of": {"field": "$time"}, "edges": "[]"},
+              "aggs": [{"name": "n", "agg": "count"}]
+            }
+          },
+          {
+            "node": "map",
+            "keep": ["n"],
+            "set": [],
+            "input": {
+              "node": "window",
+              "input": {"node": "source", "name": "events"},
+              "partition": [],
+              "order": [{"by": {"field": "$time"}, "dir": "asc", "missing": "first"}],
+              "frame": {"span": [null, "0s"], "of": {"field": "v"}, "edges": "[]"},
+              "aggs": [{"name": "n", "agg": "count"}]
+            }
+          }
+        ]
+      }
+    },
+    "alert": null
+  },
+  "trace": {"now": "2026-01-01T12:00:00Z", "events": [{"id": "a", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"v": 1}}]},
+  "expect": [{"rows": [{"events": ["a"], "columns": {"from": 0, "n": 0}}, {"events": ["a"], "columns": {"from": 1, "n": 0}}, {"events": ["a"], "columns": {"from": 2, "n": 0}}]}]
+}

@@ -9,536 +9,948 @@
 //! An optional field (`?user.id`) that no index has is `null` when the query is
 //! planned, and most comparisons of it leave neither true nor false: [`Cond`].
 //!
-//! Verus: out of scope (rule 4): it reads `rowan` trees; `crate::seal` checks what
-//! comes out
+//! Verus: pending #5241
 
-use opentide_core::ByteSpan;
-use opentide_eql::reading::{field, span, string_value};
-use opentide_eql::{Catalog, SyntaxKind as K, SyntaxNode};
+mod asked;
+#[cfg(verus_keep_ghost)]
+pub(super) mod chain;
+mod columns;
+mod connected;
+mod merged;
+mod planned;
+mod script;
+mod shape;
 
-use super::value::{
-    Literal, Reading, expression, glob, in_both_cases, letters_folded, literally, wild,
+#[cfg(test)]
+use self::merged::copy_of;
+pub(super) use self::planned::{Settled, settled};
+pub(super) use self::shape::{fields_in, literal_of};
+#[cfg(test)]
+use crate::esql::value::Ty;
+
+use self::connected::{Cond, all};
+#[cfg(verus_keep_ghost)]
+use self::connected::{answers, lemma_is, lemma_placed, lemma_settled};
+use self::merged::Merged;
+use self::planned::{Part, Planned, holds_of, numbers_in_order, real};
+#[cfg(verus_keep_ghost)]
+use self::planned::{
+    answers_of, knows, lemma_and_planned, lemma_lowered_parts, lemma_not_planned, lemma_or_planned,
+    lemma_planned, lowered_as, planned, plans_of, settles,
 };
-use crate::esql::value::{Ty, number, stored};
-use crate::form::{Argument, Boxed, Constant, Op, Predicate, Term, Unknown, Why};
-use crate::index::{Order, Val, any_of, equal, in_networks, negated, ordered, pure, test};
-use crate::profile::{Given, Lowers};
-use crate::seal::Connective;
+#[cfg(verus_keep_ghost)]
+use self::shape::any_mapped;
+use self::shape::{
+    Nulls, all_texts, any_text, calculation, constant, has_null, is_arithmetic, is_condition,
+    is_field, is_minus_zero, is_null, is_one_text, is_remainder, literals_of, nulls_in,
+    reads_a_field, reads_a_sure_field, texts_but_null, without_plus, written,
+};
+use crate::called::plain_call;
+#[cfg(verus_keep_ghost)]
+use crate::eql::meaning;
+#[cfg(verus_keep_ghost)]
+use crate::eql::meaning::{Asked, selects, source_at};
+use crate::eql::value::{Literal, decimal};
+use crate::form::{Constant, Op, Predicate, Term};
+use crate::index::{any_of, pure_of_event, test};
+#[cfg(verus_keep_ghost)]
+use crate::made::{dressed, lemma_dressed_term, plainly, says, says_term};
 use crate::session::Session;
-use crate::words::{Case, Dialect, Span, Truth, Wildcards};
+#[cfg(verus_keep_ghost)]
+use crate::told::{
+    argument_gives, asks_of_event, each_worth, gives, lemma_box_gives, lemma_plain_gives,
+    lemma_truth_tells, of_event, tells, true_when, worth,
+};
+use crate::words::{Case, Truth};
+#[cfg(verus_keep_ghost)]
+use crate::{made, told};
+use opentide_core::ByteSpan;
+use opentide_eql::reading::{Calc, Expr, How, Says, Sign};
+#[cfg(verus_keep_ghost)]
+use opentide_eql::reading::{lemma_parts_smaller, parts_of};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::env::Scope;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::formed::admits;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::meaning::World;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::module as means;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::value::{Record, Value as MeansValue, column, one};
+use vstd::prelude::*;
 
-/// The nodes in a node.
-pub fn inside(node: &SyntaxNode) -> Vec<SyntaxNode> {
-    node.children().collect()
-}
-
-/// Whether a node has a token of a kind.
-pub fn has(node: &SyntaxNode, kind: K) -> bool {
-    node.children_with_tokens().any(|c| c.kind() == kind)
-}
-
-/// The most terms of a run of `+` or `*`: each is a level in the module, which
-/// nests no deeper than 64.
-const LONGEST: usize = 32;
-
-/// What parentheses hold.
-pub fn bare(node: &SyntaxNode) -> SyntaxNode {
-    let mut node = node.clone();
-    while node.kind() == K::PARENTHESIZED_EXPRESSION {
-        match node.children().next() {
-            Some(inner) => node = inner,
-            None => break,
-        }
-    }
-    node
-}
-
-/// What a condition is without an event to read.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum Settled {
-    /// It reads a field.
-    No,
-    /// It is this for every event.
-    Is(bool),
-    /// It reads none, or one that may have no mapping, and this lowering does not
-    /// say what it is.
-    Unsure,
-}
-
-/// Whether a condition is the same for every event.
-pub fn settled(node: &SyntaxNode, source: &str) -> Settled {
-    let node = bare(node);
-    match node.kind() {
-        K::BOOLEAN => Settled::Is(node.text() == "true"),
-        K::NOT_EXPRESSION => match inside(&node).first().map(|n| settled(n, source)) {
-            Some(Settled::Is(is)) => Settled::Is(!is),
-            Some(other) => other,
-            None => Settled::Unsure,
-        },
-        K::AND_EXPRESSION | K::OR_EXPRESSION => {
-            let decides = Settled::Is(node.kind() == K::OR_EXPRESSION);
-            let parts: Vec<_> = inside(&node).iter().map(|n| settled(n, source)).collect();
-            [decides, Settled::Unsure, Settled::No]
-                .into_iter()
-                .find(|one| parts.contains(one))
-                .unwrap_or(Settled::Is(node.kind() == K::AND_EXPRESSION))
-        }
-        _ => {
-            let mut fields = node.descendants().filter(|n| n.kind() == K::FIELD);
-            let sure = |n: SyntaxNode| field(&n, source).is_some_and(|(_, optional)| !optional);
-            if fields.any(sure) {
-                return Settled::No;
-            }
-            let parts: Vec<_> = inside(&node).iter().map(bare).collect();
-            match (node.kind(), parts.as_slice()) {
-                (K::COMPARISON, [left, right]) if has(&node, K::EQ_EQ) => {
-                    let of = |n: &SyntaxNode| literal_of(n, source);
-                    of(left)
-                        .zip(of(right))
-                        .map_or(Settled::Unsure, |(left, right)| {
-                            Settled::Is(match (&left, &right) {
-                                (Literal::Int(n), Literal::Real(x, _))
-                                | (Literal::Real(x, _), Literal::Int(n)) => {
-                                    n.to_string() == x.to_string()
-                                }
-                                _ => left == right,
-                            })
-                        })
-                }
-                _ => Settled::Unsure,
-            }
-        }
-    }
-}
-
-/// The parts of a chain of one connective, whatever its parentheses.
-pub fn chain(node: &SyntaxNode, kind: K) -> Vec<SyntaxNode> {
-    let mut out = Vec::new();
-    let mut stack: Vec<SyntaxNode> = inside(node);
-    stack.reverse();
-    while let Some(part) = stack.pop() {
-        let part = bare(&part);
-        if part.kind() == kind {
-            stack.extend(inside(&part).into_iter().rev());
-        } else {
-            out.push(part);
-        }
-    }
-    out
-}
-
-/// Tells the session of every connective in a tree.
-pub fn connectives(s: &mut Session<'_>, root: &SyntaxNode) {
-    for node in root.descendants() {
-        let what = match node.kind() {
-            K::AND_EXPRESSION => Connective::All,
-            K::OR_EXPRESSION => Connective::Any,
-            K::NOT_EXPRESSION => Connective::Not,
-            _ => continue,
-        };
-        if node.ancestors().any(|n| n.kind() == K::JOIN) {
-            // The whole query is one box.
-            continue;
-        }
-        if what == Connective::Not {
-            let of: Vec<_> = inside(&node).iter().map(|n| span(&bare(n))).collect();
-            s.connective(span(&node), what, &of);
-            continue;
-        }
-        let mut above = node.parent();
-        while let Some(parent) = &above {
-            if parent.kind() != K::PARENTHESIZED_EXPRESSION {
-                break;
-            }
-            above = parent.parent();
-        }
-        if above.is_some_and(|parent| parent.kind() == node.kind()) {
-            continue;
-        }
-        let of: Vec<_> = chain(&node, node.kind()).iter().map(span).collect();
-        s.connective(span(&node), what, &of);
-    }
-}
-
-/// A condition, and whether it has an answer.
-///
-/// `null` in the query, or an optional field no index has, leaves a condition
-/// with none before any event is read: `and` with one has none, `or` leaves it
-/// out, `not` of one has none, and what has none selects nothing.
-pub struct Cond {
-    /// Whether it holds, where it has an answer. Never unknown.
-    holds: Predicate,
-    /// Whether it has one; it always does where this is `None`.
-    has: Option<Predicate>,
-    /// Whether what has no answer does not hold either.
-    safe: bool,
-}
-
-impl Cond {
-    const fn sure(holds: Predicate) -> Self {
-        Self {
-            holds,
-            has: None,
-            safe: true,
-        }
-    }
-
-    /// One that never has an answer.
-    fn none() -> Self {
-        Self {
-            holds: Predicate::literal(Truth::False),
-            has: Some(Predicate::literal(Truth::False)),
-            safe: true,
-        }
-    }
-
-    /// Whether it selects an event.
-    fn selects(self) -> Predicate {
-        match self.has {
-            Some(has) if !self.safe => Predicate::all(vec![self.holds, has]),
-            _ => self.holds,
-        }
-    }
-}
+#[cfg(verus_keep_ghost)]
+use crate::form::Value as _;
+#[cfg(verus_keep_ghost)]
+use vstd::float::FloatBitsProperties;
 
 /// What a condition computes with, gathered while it is read.
+#[verus_verify]
 #[derive(Default)]
-struct Reads {
-    /// The columns whose values a script goes through, one for each time it names
-    /// one: `n - n` takes two values of `n`. `None` where the index is asked
-    /// instead.
-    script: Option<Vec<String>>,
+pub(super) struct Reads {
+    /// What a script goes through: the column of each field, one for each time
+    /// it names one (`n - n` takes two values of `n`), and what it has come to
+    /// in a long run. `None` where the index is asked instead.
+    pub(super) script: Option<Vec<Bound>>,
     /// The optional fields.
-    optional: Vec<String>,
+    pub(super) optional: Vec<String>,
     /// Whether it reads another field.
-    sure: bool,
+    pub(super) sure: bool,
+    /// Whether which of the two zeros a number is matters.
+    pub(super) signs: bool,
+    /// Whether what is read now is a place of `substring` or `indexOf`.
+    pub(super) places: bool,
+}
+
+/// What a script gives a name of its own.
+#[verus_verify]
+pub(super) enum Bound {
+    /// Each value of a column.
+    Value(String),
+    /// The same, and once without one where the column has none.
+    OrNull(String),
+    /// What a run has come to.
+    SoFar(Term),
+}
+
+/// A side of a comparison: an expression, or the first steps of a run.
+#[verus_verify]
+#[derive(Clone, Copy)]
+pub(super) enum Left<'e> {
+    One(&'e Expr),
+    Run(&'e Expr, &'e [(Calc, Expr)]),
 }
 
 /// One query's conditions at work.
-pub struct Lower<'q> {
+#[verus_verify]
+pub(super) struct Lower<'q> {
+    /// What the query writes of the part that is asked.
+    pub(super) asking: ByteSpan,
     /// The draft.
-    pub s: Session<'q>,
+    pub(super) s: Session<'q>,
     /// The query.
-    pub source: &'q str,
+    pub(super) source: &'q str,
     /// Whether every index holds documents of ECS.
-    ecs: bool,
-    reads: Reads,
+    pub(super) ecs: bool,
+    pub(super) reads: Reads,
+    /// Whether an `or` is in the condition, and what is compared in it more than once.
+    pub(super) merged: Merged,
     /// The key of a step, and that of the step whose condition is asked of it too.
-    pub renamed: Option<(String, String)>,
+    pub(super) renamed: Option<(String, String)>,
 }
 
-fn utf16(of: Term) -> Term {
-    Term::call("length", vec![of]).with("unit", "utf16")
+/// The name of the value of the `n`th field a script goes through.
+#[verus_spec(r =>
+    requires
+        n < usize::MAX,
+    ensures
+        r@ == chain::name_of(n as int),
+)]
+pub(super) fn element(n: usize) -> String {
+    let mut name = "v".to_owned();
+    decimal(n as u64 + 1, &mut name);
+    proof! {
+        reveal_strlit("v");
+        assert(name@ =~= chain::name_of(n as int));
+    }
+    name
 }
 
-fn whole(n: i64) -> Term {
-    Term::constant(Constant::Int(n))
+/// What a script answers: a `some` over each thing it goes through, the first of
+/// them outermost, and settled.
+#[verus_spec(r => ensures chain::ended(bounds@, r, holds))]
+fn through(bounds: &[Bound], holds: Predicate) -> Predicate {
+    proof_decl! { let ghost last = holds; }
+    let mut holds = holds;
+    let mut n = bounds.len();
+    proof! { chain::lemma_answered_last(bounds@, last); }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            n <= bounds@.len(),
+            chain::carried(bounds@, n as int, holds, last),
+        decreases n,
+    ))]
+    while n > 0 {
+        n -= 1;
+        let of = list_of(&bounds[n]);
+        let name = element(n);
+        proof_decl! { let ghost (rest, list) = (holds, of); }
+        holds = Predicate::some(of, &name, holds);
+        proof! { chain::lemma_carried_step(bounds@, n as int, list, name@, rest, holds, last); }
+    }
+    proof_decl! { let ghost all = holds; }
+    if !bounds.is_empty() {
+        holds = Predicate::settle(holds);
+    }
+    proof! {
+        chain::lemma_ended(bounds@, all, holds, last);
+    }
+    holds
 }
 
+/// What a script goes through for one name.
+#[verus_spec(r =>
+    ensures
+        chain::goes_through(*bound, r),
+)]
+fn list_of(bound: &Bound) -> Term {
+    match bound {
+        Bound::Value(column) => {
+            let r = Term::field(column, None);
+            proof! { assert(chain::goes_through(*bound, r)); }
+            r
+        }
+        Bound::OrNull(column) => {
+            let field = Term::field(column, None);
+            let there = Predicate::present(Term::field(column, None));
+            let one = Term::constant(Constant::Bool(true));
+            proof_decl! { let ghost (when, then, otherwise) = (there, field, one); }
+            let r = Term::choose(vec![(there, field)], Some(one));
+            proof! {
+                assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies chain::or_true(x, column@) by {
+                    let cases = x->Choose_0;
+                    assert(says(when.formal(), cases[0].0) && says_term(then.formal(), cases[0].1));
+                    assert(cases[0].1 == means::Term::Field(column@, None));
+                }
+                assert(chain::goes_through(*bound, r));
+            }
+            r
+        }
+        Bound::SoFar(term) => {
+            let args = vec![term.again()];
+            proof_decl! { let ghost given = args@; }
+            let r = plain_call("list", args);
+            proof! {
+                reveal_strlit("list");
+                reveal_strlit("join");
+                reveal_strlit("size");
+                reveal_strlit("split");
+                assert("list"@ != "join"@) by { assert("list"@[0] != "join"@[0]); }
+                assert("list"@ != "size"@) by { assert("list"@[0] != "size"@[0]); }
+                assert(given =~= seq![given[0]]);
+                assert(made::each(given)->List_0 =~= made::each(seq![*term])->List_0);
+                assert(crate::called::made_call(r, means::Function::List, given));
+                assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies (x matches means::Term::Call(g, xs, false) && g == means::Function::List && made::terms_say(made::each(seq![*term]), xs)) by {}
+                assert(chain::goes_through(*bound, r));
+            }
+            r
+        }
+    }
+}
+
+/// The sign that says the same with the sides turned around.
+#[verus_spec(r => ensures r == meaning::conditions::mirrored(sign))]
+pub(super) const fn mirrored(sign: Sign) -> Sign {
+    match sign {
+        Sign::Lt => Sign::Gt,
+        Sign::Le => Sign::Ge,
+        Sign::Gt => Sign::Lt,
+        Sign::Ge => Sign::Le,
+        same => same,
+    }
+}
+
+#[verus_spec(r => ensures r == truth_of(is))]
+const fn truth(is: bool) -> Truth {
+    if is { Truth::True } else { Truth::False }
+}
+
+/// An operator as the query writes it, for a box.
+#[verus_spec(r => ensures r@ == meaning::conditions::text_of_sign(sign))]
+const fn sign_text(sign: Sign) -> &'static str {
+    match sign {
+        Sign::Eq => "==",
+        Sign::Ne => "!=",
+        Sign::Lt => "<",
+        Sign::Le => "<=",
+        Sign::Gt => ">",
+        Sign::Ge => ">=",
+    }
+}
+
+verus! {
+
+/// The keys that stand in another's place, as the meaning has them.
+pub(super) open(super) spec fn renamed(of: Option<(String, String)>) -> Seq<
+    (Seq<char>, Seq<char>),
+> {
+    match of {
+        Some((from, to)) => seq![(from@, to@)],
+        None => Seq::empty(),
+    }
+}
+
+/// What a condition is asked of where a module reads this row.
+pub(super) open(super) spec fn asked_of(
+    w: World,
+    ecs: bool,
+    query: Seq<char>,
+    renamed: Seq<(Seq<char>, Seq<char>)>,
+    row: Record,
+) -> Asked {
+    Asked { env: w.env, own: w.module.tokenizers, now: w.run.now, ecs, query, renamed, row }
+}
+
+impl Lower<'_> {
+    /// Whether every index holds documents of ECS.
+    pub(super) open(super) spec fn of_ecs(self) -> bool {
+        self.ecs
+    }
+
+    /// Whether a condition is asked of what the module reads in a place of it.
+    pub(super) open(super) spec fn fits(self, q: Asked, w: World, at: Scope) -> bool {
+        &&& admits(w.module, w.env)
+        &&& q == asked_of(w, self.of_ecs(), self.source@, renamed(self.renamed), at.row)
+    }
+
+    /// Whether it lowers the same query as another, in the same way.
+    pub(super) open(super) spec fn goes_on(self, of: Self) -> bool {
+        &&& self.of_ecs() == of.of_ecs()
+        &&& self.source == of.source
+        &&& self.renamed == of.renamed
+        &&& self.s.named() == of.s.named()
+        &&& self.s.alone() == of.s.alone()
+        &&& self.s.cuts() == of.s.cuts()
+        &&& self.s.call() == of.s.call()
+    }
+}
+
+} // verus!
+
+#[verus_verify]
 impl<'q> Lower<'q> {
     /// One for a query.
-    pub fn new(s: Session<'q>, source: &'q str, ecs: bool) -> Self {
+    #[verus_spec(r =>
+        ensures
+            r.of_ecs() == ecs,
+            r.source == source,
+            r.renamed is None,
+            r.s == s,
+    )]
+    pub(super) fn new(s: Session<'q>, source: &'q str, ecs: bool) -> Self {
         Self {
+            asking: ByteSpan { start: 0, end: 0 },
             s,
             source,
             ecs,
             reads: Reads::default(),
+            merged: Merged::default(),
             renamed: None,
         }
     }
 
-    /// The text of a node.
-    pub fn text(&self, node: &SyntaxNode) -> &'q str {
-        let at = span(node);
+    /// The text of an expression.
+    // unproved(library): it cuts the text at bytes, which the parser gave
+    #[verus_verify(external_body)]
+    #[verus_spec(r => ensures r@ == source_at(self.source@, node.at))]
+    pub(super) fn text(&self, node: &Expr) -> &'q str {
+        let at = node.at;
         self.source.get(at.start..at.end).unwrap_or_default()
     }
+}
 
-    /// Why a value is open, for one field where the answer goes by it.
-    pub fn unknown(&self, name: &str, field: Option<&str>) -> Unknown {
-        let mut of = self.s.profile.unknown(name);
-        if let Some(field) = field {
-            of.id = format!("{}:{field}", of.id);
-        }
-        of
-    }
-
-    /// A field as a column of the event.
-    pub fn column(&self, name: &str) -> Term {
-        Term::field(&self.stored(name), None)
-    }
-
-    fn stored(&self, name: &str) -> String {
-        let name = match &self.renamed {
-            Some((from, to)) if from == name => to,
-            _ => name,
-        };
-        if name == "@timestamp" {
-            "$time".to_owned()
-        } else {
-            stored(name)
-        }
-    }
-
-    fn ty(&self, name: &str) -> Ty {
-        if name == "@timestamp" {
-            return Ty::Time;
-        }
-        let known = self.ecs.then(|| opentide_ecs::field(name)).flatten();
-        known.map_or(Ty::Unknown, |field| Ty::mapped(&field.type_name))
-    }
-
-    /// The condition of a `where`, as what it selects.
-    pub fn filter(&mut self, node: &SyntaxNode) -> Predicate {
-        self.condition(node).selects()
-    }
-
-    fn placed(&self, of: Predicate, at: ByteSpan) -> Predicate {
-        of.at(self.s.place(at), self.s.via())
-    }
-
-    fn condition(&mut self, node: &SyntaxNode) -> Cond {
-        let node = bare(node);
-        let at = span(&node);
-        let cond = match node.kind() {
-            K::AND_EXPRESSION => {
-                let parts: Vec<_> = chain(&node, K::AND_EXPRESSION)
-                    .iter()
-                    .map(|n| self.condition(n))
-                    .collect();
-                let safe = parts.iter().all(|p| p.safe);
-                let mut holds = Vec::new();
-                let mut has = Vec::new();
-                for part in parts {
-                    holds.push(part.holds);
-                    has.extend(part.has);
-                }
-                Cond {
-                    holds: Predicate::all(holds),
-                    has: (!has.is_empty()).then(|| Predicate::all(has)),
-                    safe,
-                }
-            }
-            K::OR_EXPRESSION => {
-                let nodes = chain(&node, K::OR_EXPRESSION);
-                let parts: Vec<_> = nodes.iter().map(|n| self.condition(n)).collect();
-                let has: Option<Vec<_>> = parts
-                    .iter()
-                    .map(|p| p.has.as_ref().map(Predicate::again))
-                    .collect();
-                let parts = parts.into_iter().zip(&nodes);
-                let parts = parts.map(|(part, n)| self.placed(part.selects(), span(n)));
-                Cond {
-                    holds: Predicate::some_of(parts.collect()),
-                    has: has.map(any_of),
-                    safe: true,
-                }
-            }
-            K::NOT_EXPRESSION => match inside(&node).first() {
-                Some(of) => {
-                    let of = self.condition(of);
-                    let safe = of.has.is_none();
-                    Cond {
-                        holds: negated(of.holds),
-                        has: of.has,
-                        safe,
-                    }
-                }
-                None => Cond::sure(Predicate::truth(pure("not", Vec::new()))),
-            },
-            _ => self.leaf(&node),
-        };
-        Cond {
-            holds: self.placed(cond.holds, at),
-            ..cond
-        }
-    }
-
-    /// A condition without connectives.
-    fn leaf(&mut self, node: &SyntaxNode) -> Cond {
-        match node.kind() {
-            K::COMPARISON => self.comparison(node),
-            K::PREDICATE_EXPRESSION => self.predicate(node),
-            K::FUNCTION_CALL => self.called(node),
-            K::BOOLEAN => {
-                let is = self.text(node) == "true";
-                Cond::sure(Predicate::literal(if is {
-                    Truth::True
-                } else {
-                    Truth::False
-                }))
-            }
-            K::NULL => Cond::none(),
-            K::FIELD => self.asked(false, true, |lower| {
-                let of = lower.value(node).term;
-                test(of, Op::Eq(None), vec![Literal::Bool(true).term()])
-            }),
-            _ => Cond::sure(self.unread(node)),
-        }
-    }
-
-    /// A condition that is not read, as a box where it is written: what is in
-    /// it is in the box.
-    fn unread(&self, node: &SyntaxNode) -> Predicate {
-        let of = self.unread_value(node);
-        let of = of.at(self.s.place(span(node)), self.s.via());
-        Predicate::settle(Predicate::truth(of))
-    }
-
-    /// A part that is not read. Its text names fields, so its answer is another
-    /// for each event.
-    fn unread_value(&self, node: &SyntaxNode) -> Term {
-        let row = vec![Argument::Row];
-        Term::boxed(Boxed::new(self.text(node), Why::Unsupported, row))
-    }
-
-    /// A condition the index is asked, or one a script computes from each
-    /// combination of the values its fields have. `nothing` says that it has no
-    /// answer where every field it reads is optional and without a mapping.
-    fn asked(
-        &mut self,
-        script: bool,
-        nothing: bool,
-        make: impl FnOnce(&mut Self) -> Predicate,
-    ) -> Cond {
+#[verus_verify]
+impl Lower<'_> {
+    /// Begins a condition the index is asked, or one a script computes from each
+    /// combination of the values its fields have.
+    #[verus_spec(
+        ensures
+            final(self).goes_on(*old(self)),
+            final(self).asking == old(self).asking,
+            final(self).s == old(self).s,
+            final(self).merged == old(self).merged,
+            final(self).reads.script is Some == script,
+            script ==> final(self).reads.script->0@.len() == 0,
+            final(self).reads.optional@.len() == 0,
+            !final(self).reads.sure,
+            !final(self).reads.signs,
+            !final(self).reads.places,
+    )]
+    pub(super) fn start(&mut self, script: bool) {
         self.reads = Reads {
-            script: script.then(Vec::new),
-            ..Reads::default()
+            script: if script { Some(Vec::new()) } else { None },
+            optional: Vec::new(),
+            sure: false,
+            signs: false,
+            places: false,
         };
-        let mut holds = make(self);
-        let reads = std::mem::take(&mut self.reads);
-        for (n, column) in reads.script.unwrap_or_default().iter().enumerate().rev() {
-            holds = Predicate::some(Term::field(column, None), &element(n), holds);
-            if n == 0 {
-                holds = Predicate::settle(holds);
-            }
+    }
+
+    /// Ends it, as what `holds` of what it read. `nothing` says that it has no
+    /// answer where every field it reads is optional and without a mapping.
+    ///
+    /// With a script, `holds` is said of the names it goes through, and the
+    /// answer is that some values of its fields are so ([`chain::answers`]).
+    #[verus_spec(r =>
+        ensures
+            final(self).goes_on(*old(self)),
+            final(self).asking == old(self).asking,
+            final(self).s == old(self).s,
+            final(self).merged == old(self).merged,
+            r.safe,
+            r.has is Some <==> nothing && !old(self).reads.sure && old(self).reads.optional@.len()
+                > 0,
+            r.has matches Some(has) ==> forall|q: Asked, w: World, at: Scope|
+                #![trigger old(self).fits(q, w, at)]
+                old(self).fits(q, w, at) ==> true_when(
+                    w,
+                    has,
+                    at,
+                    any_mapped(q, old(self).reads.optional@),
+                ),
+            old(self).reads.script is None ==> r.holds == holds,
+            old(self).reads.script matches Some(bounds) ==> chain::ended(bounds@, r.holds, holds),
+    )]
+    fn answered(&mut self, holds: Predicate, nothing: bool) -> Cond {
+        let mut reads = Reads {
+            script: None,
+            optional: Vec::new(),
+            sure: false,
+            signs: false,
+            places: false,
+        };
+        std::mem::swap(&mut self.reads, &mut reads);
+        let holds = match reads.script {
+            Some(bounds) => through(&bounds, holds),
+            None => holds,
+        };
+        let has = if nothing && !reads.sure && !reads.optional.is_empty() {
+            Some(self.mapped(reads.optional.as_slice()))
+        } else {
+            None
+        };
+        proof! {
+            assert forall|q: Asked, w: World, at: Scope| #[trigger] old(self).fits(q, w, at)
+                implies self.fits(q, w, at) by {}
         }
-        let has = (nothing && !reads.sure && !reads.optional.is_empty())
-            .then(|| self.mapped(&reads.optional));
         Cond {
             holds,
             has,
             safe: true,
         }
     }
+}
 
-    /// Whether an index has one of these fields. One an event has is in an index.
-    fn mapped(&self, fields: &[String]) -> Predicate {
-        let mut each = Vec::new();
-        for name in fields {
-            each.push(Predicate::present(self.column(name)));
-            each.push(self.by_mapping(
-                name,
-                Predicate::literal(Truth::True),
-                Predicate::literal(Truth::False),
-            ));
-        }
-        Predicate::some_of(each)
-    }
-
-    /// One predicate where an index has a field, and another where none has.
-    fn by_mapping(&self, name: &str, mapped: Predicate, not: Predicate) -> Predicate {
-        Predicate::open(&self.unknown("unmapped", Some(name)), mapped, not)
-    }
-
-    /// What `!=` and `not in` give: the answer turned around.
-    fn turned(of: Cond, negate: bool) -> Cond {
-        if !negate {
-            return of;
-        }
-        Cond {
-            holds: negated(of.holds),
-            safe: of.has.is_none(),
-            has: of.has,
-        }
-    }
-
+impl Lower<'_> {
     /// The letter case of a text beside an operator that ignores it. The index
     /// folds ASCII only, a script every letter; a pattern folds ASCII in both.
-    fn folds(&self) -> Case {
+    // unproved(pending #5241)
+    pub(super) fn folds(&self) -> Case {
         if self.reads.script.is_some() {
             Case::Simple
         } else {
             Case::Ascii
         }
     }
+}
+
+#[verus_verify]
+impl Lower<'_> {
+    /// The condition of a `where`, as what it selects.
+    #[verus_spec(r =>
+        ensures
+            final(self).goes_on(*old(self)),
+            forall|q: Asked, w: World, at: Scope, p: means::Predicate|
+                #![trigger old(self).fits(q, w, at), says(r.formal(), p)]
+                old(self).fits(q, w, at) && says(r.formal(), p) ==> tells(w, p, at, selects(q, *node)),
+    )]
+    pub(super) fn filter(&mut self, node: &Expr) -> Predicate {
+        self.merged = Merged::of(node);
+        let cond = self.condition(node);
+        proof_decl! { let ghost was = cond; }
+        let r = cond.selects();
+        proof! {
+            assert forall|q: Asked, w: World, at: Scope, p: means::Predicate|
+                #![trigger old(self).fits(q, w, at), says(r.formal(), p)]
+                old(self).fits(q, w, at) && says(r.formal(), p) implies tells(w, p, at, selects(q, *node)) by {
+                assert(answers(w, was, at, meaning::conditions::answer(q, *node, *node)));
+                assert(true_when(w, r, at, selects(q, *node)));
+            }
+        }
+        r
+    }
+
+    #[verus_spec(r => ensures dressed(r.formal(), of.formal()))]
+    pub(super) fn placed(&self, of: Predicate, at: ByteSpan) -> Predicate {
+        of.at(self.s.place(at), self.s.via())
+    }
+
+    /// A condition, as it stands in the whole one.
+    #[verus_spec(r =>
+        ensures
+            final(self).goes_on(*old(self)),
+            final(self).merged == old(self).merged,
+            forall|q: Asked, w: World, at: Scope, whole: Expr|
+                #![trigger answers(w, r, at, meaning::conditions::answer(q, whole, *node))]
+                old(self).fits(q, w, at) && old(self).merged.is_of(whole)
+                    ==> answers(w, r, at, meaning::conditions::answer(q, whole, *node)),
+    )]
+    pub(super) fn condition(&mut self, node: &Expr) -> Cond {
+        let part = self.part(node);
+        proof! {
+            assert forall|q: Asked, w: World, at: Scope, whole: Expr|
+                #![trigger answers(w, part.cond, at, meaning::conditions::answer(q, whole, *node))]
+                old(self).fits(q, w, at) && old(self).merged.is_of(whole)
+                    implies answers(w, part.cond, at, meaning::conditions::answer(q, whole, *node)) by {
+                assert(lowered_as(w, part, at, q, whole, *node));
+            }
+        }
+        part.cond
+    }
+
+    /// A condition, what is known of it when the query is planned, and whether it
+    /// is the same for every event.
+    #[verus_spec(r =>
+        ensures
+            final(self).goes_on(*old(self)),
+            final(self).merged == old(self).merged,
+            settles(*node, r.mark),
+            forall|q: Asked, w: World, at: Scope, whole: Expr|
+                #![trigger lowered_as(w, r, at, q, whole, *node)]
+                old(self).fits(q, w, at) && old(self).merged.is_of(whole)
+                    ==> lowered_as(w, r, at, q, whole, *node),
+        decreases node, 1nat,
+    )]
+    fn part(&mut self, node: &Expr) -> Part {
+        let mark = settled(node);
+        let (cond, known) = match &node.says {
+            Says::And(parts) => {
+                proof! { assert(parts_of(*node) == parts@); }
+                proof_with! { Ghost(*node) }
+                let lowered = self.parts(parts);
+                let both = all(&lowered);
+                proof! {
+                    assert forall|q: Asked, w: World, at: Scope, whole: Expr|
+                        old(self).fits(q, w, at) && old(self).merged.is_of(whole) implies {
+                            &&& #[trigger] answers(w, both.0, at, meaning::conditions::answer(q, whole, *node))
+                            &&& knows(w, both.1, at, planned(q, whole, *node, true), planned(q, whole, *node, false))
+                        } by {
+                        let a = answers_of(q, whole, parts@);
+                        let yes = plans_of(q, whole, parts@, true);
+                        let no = plans_of(q, whole, parts@, false);
+                        lemma_lowered_parts(w, lowered@, at, q, whole, parts@);
+                        lemma_and_planned(q, whole, *node);
+                    }
+                }
+                both
+            }
+            Says::Or(parts) => {
+                proof! { assert(parts_of(*node) == parts@); }
+                proof_with! { Ghost(*node) }
+                let lowered = self.parts(parts);
+                let both = self.either(&lowered, parts);
+                proof! {
+                    assert forall|q: Asked, w: World, at: Scope, whole: Expr|
+                        old(self).fits(q, w, at) && old(self).merged.is_of(whole) implies {
+                            &&& #[trigger] answers(w, both.0, at, meaning::conditions::answer(q, whole, *node))
+                            &&& knows(w, both.1, at, planned(q, whole, *node, true), planned(q, whole, *node, false))
+                        } by {
+                        let a = answers_of(q, whole, parts@);
+                        let yes = plans_of(q, whole, parts@, true);
+                        let no = plans_of(q, whole, parts@, false);
+                        lemma_lowered_parts(w, lowered@, at, q, whole, parts@);
+                        lemma_or_planned(q, whole, *node);
+                    }
+                }
+                both
+            }
+            Says::Not(of) => {
+                proof! { assert(is_smaller_than(*of, *node)); }
+                let under = self.part(of);
+                proof_decl! { let ghost was = under; }
+                let cond = Self::turned(under.cond, true);
+                let known = Planned {
+                    holds: under.known.fails,
+                    fails: under.known.holds,
+                };
+                proof! {
+                    assert forall|q: Asked, w: World, at: Scope, whole: Expr|
+                        old(self).fits(q, w, at) && old(self).merged.is_of(whole) implies {
+                            &&& #[trigger] answers(w, cond, at, meaning::conditions::answer(q, whole, *node))
+                            &&& knows(w, known, at, planned(q, whole, *node, true), planned(q, whole, *node, false))
+                        } by {
+                        assert(lowered_as(w, was, at, q, whole, **of));
+                        lemma_not_planned(q, whole, *node, **of);
+                        assert(answers(w, was.cond, at, meaning::conditions::answer(q, whole, **of)));
+                    }
+                }
+                (cond, known)
+            }
+            _ => {
+                let cond = self.leaf(node);
+                let known = self.known(node, &cond, mark);
+                proof! {
+                    assert forall|q: Asked, w: World, at: Scope, whole: Expr|
+                        old(self).fits(q, w, at) && old(self).merged.is_of(whole) implies {
+                            &&& #[trigger] answers(w, cond, at, meaning::conditions::answer(q, whole, *node))
+                            &&& knows(w, known, at, planned(q, whole, *node, true), planned(q, whole, *node, false))
+                        } by {
+                        assert(self.fits(q, w, at));
+                    }
+                }
+                (cond, known)
+            }
+        };
+        proof_decl! { let ghost unplaced = cond; }
+        let cond = Cond {
+            holds: self.placed(cond.holds, node.at),
+            ..cond
+        };
+        let r = Part { cond, known, mark };
+        proof! {
+            assert forall|q: Asked, w: World, at: Scope, whole: Expr|
+                #![trigger lowered_as(w, r, at, q, whole, *node)]
+                old(self).fits(q, w, at) && old(self).merged.is_of(whole)
+                    implies lowered_as(w, r, at, q, whole, *node) by {
+                let a = meaning::conditions::answer(q, whole, *node);
+                assert(answers(w, unplaced, at, a));
+                lemma_placed(w, unplaced, r.cond, at, a);
+                lemma_planned(q, whole, *node, mark);
+            }
+        }
+        r
+    }
+
+    /// The parts of a connective, each lowered.
+    #[verus_spec(r =>
+        with Ghost(node): Ghost<Expr>
+        requires
+            parts@ == parts_of(node),
+        ensures
+            final(self).goes_on(*old(self)),
+            final(self).merged == old(self).merged,
+            r@.len() == parts@.len(),
+            forall|i: int| 0 <= i < r@.len() ==> settles(parts@[i], (#[trigger] r@[i]).mark),
+            forall|q: Asked, w: World, at: Scope, whole: Expr, i: int|
+                #![trigger lowered_as(w, r@[i], at, q, whole, parts@[i])]
+                old(self).fits(q, w, at) && old(self).merged.is_of(whole) && 0 <= i < r@.len()
+                    ==> lowered_as(w, r@[i], at, q, whole, parts@[i]),
+        decreases node, 0nat,
+    )]
+    fn parts(&mut self, parts: &[Expr]) -> Vec<Part> {
+        let mut all: Vec<Part> = Vec::new();
+        proof! { lemma_parts_smaller(node); }
+        let mut n = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                n <= parts@.len(),
+                parts@ == parts_of(node),
+                forall|i: int| 0 <= i < parts_of(node).len() ==> is_smaller_than(#[trigger] parts_of(node)[i], node),
+                self.goes_on(*old(self)),
+                self.merged == old(self).merged,
+                all@.len() == n,
+                forall|i: int| 0 <= i < n ==> settles(parts@[i], (#[trigger] all@[i]).mark),
+                forall|q: Asked, w: World, at: Scope, whole: Expr, i: int|
+                    #![trigger lowered_as(w, all@[i], at, q, whole, parts@[i])]
+                    old(self).fits(q, w, at) && old(self).merged.is_of(whole) && 0 <= i < n
+                        ==> lowered_as(w, all@[i], at, q, whole, parts@[i]),
+            decreases parts@.len() - n,
+        ))]
+        while n < parts.len() {
+            proof! { assert(is_smaller_than(parts_of(node)[n as int], node)); }
+            proof_decl! { let ghost (before, mid) = (all@, *self); }
+            let part = self.part(&parts[n]);
+            all.push(part);
+            proof! {
+                assert forall|q: Asked, w: World, at: Scope, whole: Expr, i: int|
+                    #![trigger lowered_as(w, all@[i], at, q, whole, parts@[i])]
+                    old(self).fits(q, w, at) && old(self).merged.is_of(whole) && 0 <= i < n + 1
+                        implies lowered_as(w, all@[i], at, q, whole, parts@[i]) by {
+                    if i < n {
+                        assert(all@[i] == before[i]);
+                        assert(lowered_as(w, before[i], at, q, whole, parts@[i]));
+                    } else {
+                        assert(mid.fits(q, w, at));
+                        assert(all@[i] == part);
+                    }
+                }
+            }
+            n += 1;
+        }
+        all
+    }
+
+    /// A condition without connectives.
+    #[verus_spec(r =>
+        requires
+            !(node.says is And || node.says is Or || node.says is Not),
+        ensures
+            final(self).goes_on(*old(self)),
+            final(self).merged == old(self).merged,
+            forall|q: Asked, w: World, at: Scope, whole: Expr|
+                #![trigger answers(w, r, at, meaning::conditions::answer(q, whole, *node))]
+                old(self).fits(q, w, at) && old(self).merged.is_of(whole)
+                    ==> answers(w, r, at, meaning::conditions::answer(q, whole, *node)),
+    )]
+    fn leaf(&mut self, node: &Expr) -> Cond {
+        self.asking = node.at;
+        match &node.says {
+            Says::Compare(left, sign, right) => self.comparison(left, *sign, right),
+            Says::Among {
+                of,
+                negated,
+                how,
+                values,
+            } => self.predicate(of, *negated, *how, values),
+            Says::Call { name, folded, args } => self.called(name, *folded, args),
+            Says::Bool(is) => {
+                let r = Cond::sure(Predicate::literal(truth(*is)));
+                proof! {
+                    assert forall|q: Asked, w: World, at: Scope, whole: Expr|
+                        #![trigger answers(w, r, at, meaning::conditions::answer(q, whole, *node))]
+                        old(self).fits(q, w, at) && old(self).merged.is_of(whole)
+                            implies answers(w, r, at, meaning::conditions::answer(q, whole, *node)) by {
+                        lemma_is(w, r.holds, at, *is);
+                    }
+                }
+                r
+            }
+            Says::Null => Cond::none(),
+            Says::Field { .. } => self.field_holds(node),
+            _ => {
+                let r = Cond::sure(self.unread(node));
+                proof! {
+                    assert forall|q: Asked, w: World, at: Scope, whole: Expr|
+                        #![trigger answers(w, r, at, meaning::conditions::answer(q, whole, *node))]
+                        old(self).fits(q, w, at) && old(self).merged.is_of(whole)
+                            implies answers(w, r, at, meaning::conditions::answer(q, whole, *node)) by {
+                        assert(self.fits(q, w, at));
+                        assert(true_when(w, r.holds, at, one(meaning::unread(q, node.at)) == MeansValue::Bool(true)));
+                    }
+                }
+                r
+            }
+        }
+    }
+
+    /// A field as a condition.
+    // unproved(pending #5241)
+    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        requires
+            node.says is Field,
+            old(self).asking == node.at,
+        ensures
+            final(self).goes_on(*old(self)),
+            final(self).merged == old(self).merged,
+            forall|q: Asked, w: World, at: Scope, whole: Expr|
+                #![trigger answers(w, r, at, meaning::conditions::answer(q, whole, *node))]
+                old(self).fits(q, w, at) && old(self).merged.is_of(whole)
+                    ==> answers(w, r, at, meaning::conditions::answer(q, whole, *node)),
+    )]
+    fn field_holds(&mut self, node: &Expr) -> Cond {
+        self.start(false);
+        let of = self.value(node).term;
+        let holds = test(of, Op::Eq(None), vec![Literal::Bool(true).term()]);
+        self.answered(holds, true)
+    }
+
+    /// A condition that is not read, as a box where it is written: what is in
+    /// it is in the box.
+    #[verus_spec(r =>
+        ensures
+            forall|q: Asked, w: World, at: Scope|
+                #![trigger self.fits(q, w, at)]
+                self.fits(q, w, at) ==> true_when(w, r, at, one(meaning::unread(q, node.at)) == MeansValue::Bool(true)),
+    )]
+    fn unread(&self, node: &Expr) -> Predicate {
+        let value = self.unread_value(node);
+        proof_decl! { let ghost bare = value; }
+        let of = value.at(self.s.place(node.at), self.s.via());
+        proof_decl! { let ghost placed = of; }
+        let truth = Predicate::truth(of);
+        proof_decl! { let ghost truth_is = truth; }
+        let r = Predicate::settle(truth);
+        proof! {
+            assert forall|q: Asked, w: World, at: Scope|
+                #![trigger self.fits(q, w, at)]
+                self.fits(q, w, at) implies true_when(w, r, at, one(meaning::unread(q, node.at)) == MeansValue::Bool(true)) by {
+                let v = meaning::unread(q, node.at);
+                assert(worth(w, bare, at, v));
+                lemma_placed_worth(w, placed, bare, at, v);
+                lemma_truth_of(w, truth_is, placed, at, v);
+                lemma_settled(w, r, truth_is, at, one(v) == MeansValue::Bool(true));
+            }
+        }
+        r
+    }
+
+    /// What only Elasticsearch says of an event: a box of that name, given the event, its
+    /// time, which is no column of it by its name, what the query writes, and each key that
+    /// stands in another's place. The same of these is the same answer.
+    #[verus_spec(r =>
+        ensures
+            plainly(r.formal()),
+            forall|q: Asked, w: World, at: Scope|
+                #![trigger self.fits(q, w, at)]
+                self.fits(q, w, at) ==> worth(w, r, at, told::answer(q.env, name@, meaning::given(q, written_as_values(written)))),
+    )]
+    pub(super) fn asked_of_event(&self, name: &str, written: Option<&str>) -> Term {
+        let time = Term::field("$time", None);
+        proof_decl! { let ghost time_is = time; }
+        let mut args = vec![time];
+        if let Some(written) = written {
+            args.push(Term::text(written));
+        }
+        proof_decl! { let ghost first = args@.len() as int; }
+        // The key of another step and that of this one, where its condition is
+        // asked of this step: a box reads the one for the other.
+        if let Some((from, to)) = &self.renamed {
+            args.push(Term::text(from));
+            args.push(Term::text(to));
+        }
+        proof_decl! { let ghost given = args@; }
+        let r = pure_of_event(name, args);
+        proof! {
+            assert forall|q: Asked, w: World, at: Scope|
+                #![trigger self.fits(q, w, at)]
+                self.fits(q, w, at) implies worth(w, r, at, told::answer(q.env, name@, meaning::given(q, written_as_values(written)))) by {
+                let time = one(column(MeansValue::Map(q.row), "$time"@));
+                let values = seq![time] + written_as_values(written) + meaning::pairs(renamed(self.renamed));
+                lemma_pairs(self.renamed);
+                assert forall|i: int| 0 <= i < given.len() implies plainly((#[trigger] given[i]).formal())
+                    && worth(w, given[i], at, values[i]) by {
+                    assert forall|x: means::Term| #[trigger] says_term(given[i].formal(), x) implies gives(w, x, at, values[i]) by {
+                        lemma_plain_gives(w, x, at, values[i]);
+                    }
+                }
+                assert(meaning::given(q, written_as_values(written)) =~= of_event(at.row, values));
+                assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies
+                    gives(w, x, at, told::answer(q.env, name@, meaning::given(q, written_as_values(written)))) by {
+                    lemma_event_worth(w, x, at, name@, given, values);
+                }
+            }
+        }
+        r
+    }
+
+    /// A part that is not read. Its text names fields, so its answer is another
+    /// for each event.
+    #[verus_spec(r =>
+        ensures
+            plainly(r.formal()),
+            forall|q: Asked, w: World, at: Scope|
+                #![trigger self.fits(q, w, at)]
+                self.fits(q, w, at) ==> worth(w, r, at, meaning::unread(q, node.at)),
+    )]
+    pub(super) fn unread_value(&self, node: &Expr) -> Term {
+        let r = self.asked_of_event(self.text(node), None);
+        proof! {
+            assert forall|q: Asked, w: World, at: Scope|
+                #![trigger self.fits(q, w, at)]
+                self.fits(q, w, at) implies worth(w, r, at, meaning::unread(q, node.at)) by {
+                assert(written_as_values(None) =~= Seq::empty());
+            }
+        }
+        r
+    }
 
     // Comparisons ------------------------------------------------------------
 
-    fn comparison(&mut self, node: &SyntaxNode) -> Cond {
-        let parts: Vec<_> = inside(node).iter().map(bare).collect();
-        let [left, right] = parts.as_slice() else {
-            return Cond::sure(self.unread(node));
-        };
-        let operator = node
-            .children_with_tokens()
-            .map(|c| c.kind())
-            .find(|k| {
-                matches!(
-                    k,
-                    K::EQ_EQ | K::NOT_EQ | K::LT | K::LT_EQ | K::GT | K::GT_EQ
-                )
-            })
-            .unwrap_or(K::EQ_EQ);
+    // unproved(pending #5241)
+    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            final(self).goes_on(*old(self)),
+            final(self).merged == old(self).merged,
+            forall|node: Expr, q: Asked, w: World, at: Scope, whole: Expr|
+                #![trigger answers(w, r, at, meaning::conditions::answer(q, whole, node))]
+                node.says matches Says::Compare(l, s, o) && *l == *left && s == sign && *o == *right
+                    && node.at == old(self).asking && old(self).fits(q, w, at)
+                    && old(self).merged.is_of(whole)
+                    ==> answers(w, r, at, meaning::conditions::answer(q, whole, node)),
+    )]
+    fn comparison(&mut self, left: &Expr, sign: Sign, right: &Expr) -> Cond {
         // `5 < n` is `n > 5`.
-        let (left, right, operator) = if reads_a_field(right) && !reads_a_field(left) {
-            let turned = match operator {
-                K::LT => K::GT,
-                K::LT_EQ => K::GT_EQ,
-                K::GT => K::LT,
-                K::GT_EQ => K::LT_EQ,
-                same => same,
-            };
-            (right, left, turned)
+        let (left, right, sign) = if reads_a_field(right) && !reads_a_field(left) {
+            (right, left, mirrored(sign))
         } else {
-            (left, right, operator)
+            (left, right, sign)
         };
         if reads_a_field(right) {
             // Elasticsearch refuses a comparison of two fields.
-            return self.asked(false, false, |lower| {
-                let args = vec![lower.value(left).term, lower.value(right).term];
-                Predicate::settle(Predicate::truth(pure(node_operator(operator), args)))
-            });
+            return self.not_followed(left, right, sign);
         }
-        let literal = self.literal(right);
-        if let (K::EQ_EQ | K::NOT_EQ, Some(literal)) = (operator, &literal)
-            && self.is_condition(left)
+        // A function of `null` may give `null` or a value: a box says which.
+        let null = is_null(right);
+        if !null && has_null(right) {
+            return self.not_followed(left, right, sign);
+        }
+        let literal = if null {
+            Some(Literal::Null)
+        } else {
+            literal_of(right)
+        };
+        if let (Some(a), Some(b)) = (literal_of(left), &literal)
+            && let Some(order) = numbers_in_order(&a, b)
         {
-            return self.against_truth(left, literal, operator == K::NOT_EQ);
+            return Cond::sure(Predicate::literal(truth(holds_of(sign, order))));
         }
-        let script = left.kind() != K::FIELD;
-        if literal == Some(Literal::Null) {
-            return self.with_null(left, operator, script);
-        }
-        if left.kind() == K::NULL && !matches!(operator, K::EQ_EQ | K::NOT_EQ) {
+        // A text and a number are in no order, and are not unequal either.
+        if let (Some(a), Some(b)) = (literal_of(left), &literal)
+            && !a.is_like(b)
+            && !matches!((&a, b), (Literal::Null, _) | (_, Literal::Null))
+        {
+            self.unasked(left);
             self.unasked(right);
             return Cond::none();
         }
-        let nulls = nulls_in(left, self.source);
-        if !matches!(nulls, Nulls::None) {
-            return self.around_null(&nulls, left, right, operator);
+        if let (Sign::Eq | Sign::Ne, Some(literal)) = (sign, &literal)
+            && is_condition(left)
+        {
+            return self.against_truth(left, literal, sign == Sign::Ne);
         }
-        self.compared(left, right, operator, literal)
+        if literal == Some(Literal::Null) {
+            return self.with_null(left, sign, right);
+        }
+        // Of a sum with `null` in it, the planner solves for the field, so it
+        // is not before or after anything only where it reads none.
+        if is_null(left)
+            && (!reads_a_field(left) || is_remainder(left))
+            && !matches!(sign, Sign::Eq | Sign::Ne)
+        {
+            self.unasked(right);
+            return Cond::none();
+        }
+        let nulls = nulls_in(left);
+        if !matches!(nulls, Nulls::None) {
+            return self.around_null(&nulls, left, right, sign);
+        }
+        // Another `==` may make a list of it.
+        if matches!(sign, Sign::Eq | Sign::Ne)
+            && (self.merged.twice.iter()).any(|one| one.same(without_plus(left)))
+            && self.is_another_in_a_list(left, right)
+        {
+            return self.not_followed(left, right, sign);
+        }
+        self.compared(left, right, sign, literal)
+    }
+
+    /// A comparison that a box says.
+    // unproved(pending #5241)
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    pub(super) fn not_followed(&mut self, left: &Expr, right: &Expr, sign: Sign) -> Cond {
+        self.start(false);
+        // What they read decides whether the condition is sure.
+        self.value(left);
+        self.value(right);
+        let holds = self.boxed_part(sign_text(sign));
+        self.answered(holds, false)
     }
 
     /// A sum with `null` in it, or with an optional field beside another. The
     /// planner solves it for the other field, and what comes of that is not
     /// followed.
-    fn around_null(
-        &mut self,
-        nulls: &Nulls,
-        left: &SyntaxNode,
-        right: &SyntaxNode,
-        operator: K,
-    ) -> Cond {
-        let boxed = self.asked(false, false, |lower| {
-            let args = vec![lower.value(left).term, lower.value(right).term];
-            Predicate::settle(Predicate::truth(pure(node_operator(operator), args)))
-        });
+    // unproved(pending #5241)
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    fn around_null(&mut self, nulls: &Nulls, left: &Expr, right: &Expr, sign: Sign) -> Cond {
+        let boxed = self.not_followed(left, right, sign);
         let Nulls::Field(name) = nulls else {
             return boxed;
         };
-        let literal = self.literal(right);
-        let of = self.compared(left, right, operator, literal);
+        let literal = literal_of(right);
+        let of = self.compared(left, right, sign, literal);
         let there = Predicate::all(vec![
             Predicate::present(self.column(name)),
             of.holds.again(),
@@ -548,911 +960,364 @@ impl<'q> Lower<'q> {
         Cond::sure(any_of(vec![there, holds]))
     }
 
-    fn compared(
-        &mut self,
-        left: &SyntaxNode,
-        right: &SyntaxNode,
-        operator: K,
-        literal: Option<Literal>,
-    ) -> Cond {
-        let script = left.kind() != K::FIELD;
-        match operator {
-            K::EQ_EQ | K::NOT_EQ => {
-                let is = self.asked(script, false, |lower| {
-                    let of = lower.value(left);
-                    match literal {
-                        Some(literal) => equal(&of, &literal, lower.readings(&of, &literal)),
-                        None => {
-                            let value = lower.value(right).term;
-                            test(of.term, Op::Eq(None), vec![value])
-                        }
-                    }
-                });
-                Self::turned(is, operator == K::NOT_EQ)
-            }
-            _ => self.asked(script, true, |lower| {
-                let of = lower.value(left);
-                match literal {
-                    Some(literal) => {
-                        let readings = lower.readings(&of, &literal);
-                        let version = lower.unknown("version", None);
-                        ordered(&of, order(operator), &literal, readings, &version)
-                    }
-                    None => {
-                        let value = lower.value(right).term;
-                        test(of.term, order(operator).op(), vec![value])
-                    }
-                }
-            }),
-        }
-    }
-
     /// A part that no event is asked about, whatever it says.
-    fn unasked(&mut self, of: &SyntaxNode) {
-        self.s.leave_out(
-            span(of),
-            "a comparison with `null` is neither true nor false",
-        );
-    }
-
-    /// `x == null` asks whether `x` has no value and `x != null` whether it has one.
-    /// So does `x < null` of a field, for the index is asked for a range without an
-    /// end; a computed value is not before or after `null`.
-    fn with_null(&mut self, of: &SyntaxNode, operator: K, script: bool) -> Cond {
-        if !matches!(operator, K::EQ_EQ | K::NOT_EQ) {
-            if !reads_a_field(of) {
-                self.unasked(of);
-                return Cond::none();
-            }
-            // Nor is a computed value, which is not asked about either.
-            if script {
-                self.unasked(of);
-            }
-            return self.asked(script, true, |lower| {
-                let of = lower.value(of).term;
-                if script {
-                    Predicate::literal(Truth::False)
-                } else {
-                    Predicate::present(of)
-                }
-            });
-        }
-        let negate = operator == K::NOT_EQ;
-        if !script {
-            let has = Predicate::present(self.value(of).term);
-            return Cond::sure(if negate { has } else { Predicate::not(has) });
-        }
-        // A script gives null for a missing field, and where it computes none.
-        let mut none = Vec::new();
-        for (name, _) in fields_in(of, self.source) {
-            none.push(Predicate::not(Predicate::present(self.column(&name))));
-        }
-        let computed = self.asked(true, false, |lower| {
-            Predicate::not(Predicate::present(lower.value(of).term))
-        });
-        none.push(computed.holds);
-        let is = any_of(none);
-        Cond::sure(if negate { negated(is) } else { is })
-    }
-
-    /// A condition compared with a literal.
-    fn against_truth(&mut self, node: &SyntaxNode, literal: &Literal, negate: bool) -> Cond {
-        let at = span(node);
-        let whether = match literal {
-            Literal::Bool(whether) => *whether,
-            Literal::Null
-                if matches!(
-                    node.kind(),
-                    K::FUNCTION_CALL | K::COMPARISON | K::PREDICATE_EXPRESSION
-                ) && !has(node, K::NOT_EQ)
-                    && !has(node, K::NOT_KW)
-                    && inside(node).iter().all(|n| {
-                        !n.descendants().any(|n| {
-                            matches!(
-                                n.kind(),
-                                K::NULL
-                                    | K::COMPARISON
-                                    | K::NOT_EXPRESSION
-                                    | K::AND_EXPRESSION
-                                    | K::OR_EXPRESSION
-                            )
-                        })
-                    }) =>
-            {
-                // It is null where a field it reads has no value; but `==` is
-                // false, not null, where no index has the field.
-                let definite = has(node, K::EQ_EQ) || self.is_one_text(node);
-                let mut each = Vec::new();
-                for (name, optional) in fields_in(node, self.source) {
-                    let lacks = Predicate::not(Predicate::present(self.column(&name)));
-                    each.push(if definite && optional {
-                        Predicate::all(vec![lacks, self.mapped(&[name])])
-                    } else {
-                        lacks
-                    });
-                }
-                let is = any_of(each);
-                return Cond::sure(if negate { negated(is) } else { is });
-            }
-            _ => {
-                let of = Term::bool(self.condition(node).holds);
-                let operator = if negate { "!=" } else { "==" };
-                let of = Predicate::truth(pure(operator, vec![of, literal.term()]));
-                return Cond::sure(Predicate::settle(of));
-            }
-        };
-        let of = self.condition(node);
-        // A node of its own, since the comparison has another place.
-        let holds = Predicate::settle(self.placed(of.holds, at));
-        if node.kind() == K::AND_EXPRESSION {
-            // Without an answer to one of its parts there is none to the whole.
-            return Cond {
-                holds: if whether == negate {
-                    negated(holds)
-                } else {
-                    holds
-                },
-                has: of.has,
-                safe: false,
-            };
-        }
-        // Without an answer it is neither, so `== false` does not hold.
-        let is = if whether {
-            Cond {
-                holds,
-                has: of.has,
-                safe: of.safe,
-            }
-            .selects()
-        } else {
-            Cond {
-                holds: negated(holds),
-                safe: of.has.is_none(),
-                has: of.has,
-            }
-            .selects()
-        };
-        Cond::sure(if negate { negated(is) } else { is })
-    }
-
-    /// Whether a node is a condition and not a value.
-    fn is_condition(&self, node: &SyntaxNode) -> bool {
-        match node.kind() {
-            K::AND_EXPRESSION
-            | K::OR_EXPRESSION
-            | K::NOT_EXPRESSION
-            | K::COMPARISON
-            | K::PREDICATE_EXPRESSION => true,
-            K::FUNCTION_CALL => {
-                let (name, _) = self.function(node);
-                matches!(
-                    name.as_str(),
-                    "startsWith" | "endsWith" | "stringContains" | "cidrMatch"
-                )
-            }
-            _ => false,
-        }
-    }
-
-    /// What a literal stands for beside a value. Beside one that is computed it is
-    /// only itself.
-    fn readings(&self, of: &Val, literal: &Literal) -> Vec<Reading> {
-        if self.reads.script.is_some() {
-            vec![Reading::Value(literal.term())]
-        } else {
-            literal.beside(of.ty)
-        }
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    pub(super) fn unasked(&mut self, of: &Expr) {
+        self.s
+            .leave_out(of.at, "a comparison with `null` is neither true nor false");
     }
 
     // `in`, `:`, `like` and `regex` ------------------------------------------
 
-    fn predicate(&mut self, node: &SyntaxNode) -> Cond {
-        let parts: Vec<_> = inside(node).iter().map(bare).collect();
-        let Some((left, values)) = parts.split_first() else {
-            return Cond::sure(self.unread(node));
-        };
-        let negate = has(node, K::NOT_KW);
-        let operator = [
-            K::IN_KW,
-            K::IN_TILDE,
-            K::COLON,
-            K::LIKE_KW,
-            K::LIKE_TILDE,
-            K::REGEX_KW,
-            K::REGEX_TILDE,
-        ]
-        .into_iter()
-        .find(|kind| has(node, *kind))
-        .unwrap_or(K::COLON);
-        let script = left.kind() != K::FIELD;
-        let literals: Option<Vec<Literal>> = values.iter().map(|n| self.literal(n)).collect();
-        let texts: Option<Vec<String>> = literals.as_ref().and_then(|all| {
-            all.iter()
-                .filter(|l| **l != Literal::Null)
-                .map(|l| match l {
-                    Literal::Text(text) => Some(text.clone()),
-                    _ => None,
-                })
-                .collect()
-        });
-        let folded = matches!(
-            operator,
-            K::IN_TILDE | K::COLON | K::LIKE_TILDE | K::REGEX_TILDE
-        );
-        if texts.as_ref().is_some_and(Vec::is_empty) && values.iter().any(|n| n.kind() == K::NULL) {
-            // Only `null`: neither `in` nor `not in`.
-            return Cond::none();
+    // unproved(pending #5241)
+    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            final(self).goes_on(*old(self)),
+            final(self).merged == old(self).merged,
+            forall|node: Expr, q: Asked, w: World, at: Scope, whole: Expr|
+                #![trigger answers(w, r, at, meaning::conditions::answer(q, whole, node))]
+                (node.says matches Says::Among { of, negated, how: h, values: v } && *of == *left
+                    && negated == negate && h == how && v@ == values@)
+                    && node.at == old(self).asking && old(self).fits(q, w, at)
+                    && old(self).merged.is_of(whole)
+                    ==> answers(w, r, at, meaning::conditions::answer(q, whole, node)),
+    )]
+    fn predicate(&mut self, left: &Expr, negate: bool, how: How, values: &[Expr]) -> Cond {
+        // Elasticsearch drops a `+` before a field.
+        if let Says::Signed { minus: false, of } = &left.says
+            && reads_a_field(of)
+        {
+            return self.predicate(of, negate, how, values);
         }
-        let pattern = matches!(operator, K::COLON | K::LIKE_KW | K::LIKE_TILDE);
-        let regex = matches!(operator, K::REGEX_KW | K::REGEX_TILDE);
+        let script = !is_field(left);
+        let literals = literals_of(values);
+        let texts = literals.as_deref().and_then(texts_but_null);
+        if values.iter().any(|n| matches!(n.says, Says::Null)) {
+            let only = values.iter().all(|n| matches!(n.says, Says::Null));
+            // Elasticsearch takes `null` among the values of `in`, and among
+            // those of `:` and `in~` beside a computed text. Else the query fails.
+            let text = matches!(how, How::Is | How::InFold) && script && !is_condition(left);
+            if how != How::In && !text {
+                self.start(script);
+                self.value(left);
+                let holds = self.boxed_lookup(how, values);
+                let of = self.answered(holds, false);
+                return Self::turned(of, negate);
+            }
+            if only {
+                self.s.leave_out(left.at, "nothing is equal to `null`");
+                // `in` is neither true nor false of `null` alone, and `not in` too, and so
+                // is each of what reads no field.
+                return if how == How::In || !reads_a_field(left) {
+                    Cond::none()
+                } else if !reads_a_sure_field(left) {
+                    self.start(true);
+                    self.value(left);
+                    let of = self.answered(Predicate::literal(Truth::False), true);
+                    Self::turned(of, negate)
+                } else {
+                    Self::turned(Cond::sure(Predicate::literal(Truth::False)), negate)
+                };
+            }
+        }
+        let pattern = matches!(how, How::Is | How::Like | How::LikeFold);
+        let regex = matches!(how, How::Regex | How::RegexFold);
         let every = texts.as_ref().is_some_and(|texts| {
             if regex {
                 opentide_lucene::regexp::matches_everything(&texts.join("|")) == Some(true)
             } else {
-                // The index is asked for each pattern of a list.
-                pattern && (script || texts.len() == 1) && texts.iter().any(|t| any_text(t))
+                // The index is asked for each pattern of a list, and so is a constant
+                // but by `like`.
+                let joined = script && (reads_a_field(left) || how == How::Like);
+                let any = joined || texts.len() == 1;
+                pattern && any && texts.iter().any(|t| any_text(t))
             }
         });
         if every {
             // It has a value, whichever.
-            let has = self.asked(script, false, |lower| {
-                Predicate::present(lower.value(left).term)
-            });
+            self.start(script);
+            let holds = Predicate::present(self.value(left).term);
+            let has = self.answered(holds, false);
             return Self::turned(has, negate);
         }
-        let equals = self.is_one_text(node);
-        let of = self.asked(script, !equals, |lower| {
-            let of = lower.value(left);
-            // What reads no field is compared as it is, but with a plain text.
-            let constant = !reads_a_field(left);
-            let case = if folded { lower.folds() } else { Case::Exact };
-            let boxed = |lower: &mut Self| {
-                let mut args = vec![of.term.again()];
-                args.extend(values.iter().map(|n| lower.value(n).term));
-                Predicate::settle(Predicate::truth(pure(node_operator(operator), args)))
-            };
-            match (operator, literals, texts) {
-                (K::IN_KW, Some(all), _) => {
-                    let all = all.iter().filter(|l| **l != Literal::Null);
-                    let all = all.map(Literal::term).collect();
-                    test(of.term, Op::Eq(None), all)
-                }
-                (K::IN_TILDE, _, Some(texts)) => {
-                    let texts = texts.iter().map(|t| Term::text(t)).collect();
-                    test(of.term, Op::Eq(Some(case.into())), texts)
-                }
-                (K::COLON | K::LIKE_KW | K::LIKE_TILDE, _, Some(texts)) => {
-                    // `like` finds no empty text in the index.
-                    let empty = script || operator == K::COLON;
-                    let texts: Vec<_> = texts
-                        .into_iter()
-                        .filter(|t| empty || !t.is_empty())
-                        .collect();
-                    lower.patterns(&of.term, folded, constant, &texts)
-                }
-                // An empty pattern among others is read in its own way.
-                (K::REGEX_KW | K::REGEX_TILDE, _, Some(texts))
-                    if texts.len() == 1 || texts.iter().all(|t| !t.is_empty()) =>
-                {
-                    let case = if folded && !constant {
-                        Case::Ascii
-                    } else {
-                        Case::Exact
-                    };
-                    lower
-                        .expressions(&of.term, case, &texts)
-                        .unwrap_or_else(|| boxed(lower))
-                }
-                _ => boxed(lower),
-            }
-        });
+        let equals = is_one_text(how, values);
+        self.start(script);
+        let holds = self.looked_up(left, how, values, literals, texts);
+        let mut of = self.answered(holds, !equals);
+        if !equals {
+            let null = values.iter().any(|n| matches!(n.says, Says::Null));
+            of = self.of_constants(of, &[left], null);
+        }
         Self::turned(of, negate)
     }
 
-    /// Whether an operator with a pattern is `==`: `like "a"`, and a `regex` that
-    /// one text alone matches.
-    fn is_one_text(&self, node: &SyntaxNode) -> bool {
-        let texts: Option<Vec<String>> = inside(node)
-            .iter()
-            .skip(1)
-            .map(|n| match self.literal(&bare(n)) {
-                Some(Literal::Text(text)) => Some(text),
-                _ => None,
-            })
-            .collect();
-        let texts = texts.filter(|texts| !texts.is_empty()).unwrap_or_default();
-        if has(node, K::LIKE_KW) {
-            !texts.is_empty() && texts.iter().all(|t| !wild(t) && !t.is_empty())
-        } else if let (true, [only]) = (has(node, K::REGEX_KW), texts.as_slice()) {
-            opentide_lucene::regexp::the_one_text(only).is_some()
-        } else {
-            false
+    /// The same condition where what it asks reads no field: it has no answer
+    /// where one of these is null, nor where it does not hold and is asked of a
+    /// list with `null` in it.
+    // unproved(pending #5241)
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    pub(super) fn of_constants(&mut self, cond: Cond, of: &[&Expr], null: bool) -> Cond {
+        if of.iter().any(|node| reads_a_field(node)) {
+            return cond;
         }
-    }
-
-    /// Whether a value matches one of some regular expressions. `None` where no
-    /// node says it.
-    fn expressions(&self, of: &Term, case: Case, texts: &[String]) -> Option<Predicate> {
-        let terms = |texts: &[String]| texts.iter().map(|t| Term::text(t)).collect();
-        if self.reads.script.is_none() {
-            let as_written =
-                matches!(case, Case::Exact) || texts.iter().all(|t| letters_folded(t).is_none());
-            let (case, texts) = if as_written {
-                (case, texts.to_vec())
-            } else {
-                let each = texts
-                    .iter()
-                    .map(|t| letters_folded(t).unwrap_or_else(|| in_both_cases(t)));
-                (Case::Exact, each.collect())
-            };
-            let op = Op::Regex(case.into(), Dialect::Lucene, "s", Span::Whole);
-            return Some(test(of.again(), op, terms(&texts)));
+        let mut has = Vec::new();
+        for node in of {
+            match literal_of(node) {
+                Some(Literal::Null) => return Cond::none(),
+                Some(_) => {}
+                None => has.push(Predicate::settle(Predicate::present(self.value(node).term))),
+            }
         }
-        // A script compares with a text where only that one matches, and else has
-        // Java read the pattern.
-        if let [only] = texts
-            && let Some(text) = opentide_lucene::regexp::the_one_text(only)
-        {
-            let case = (!matches!(case, Case::Exact)).then(|| Case::Simple.into());
-            return Some(test(of.again(), Op::Eq(case), vec![Term::text(&text)]));
+        let holds = Predicate::settle(cond.holds);
+        if null {
+            has.push(holds.again());
         }
-        texts.iter().all(|t| in_java(t)).then(|| {
-            let op = Op::Regex(case.into(), Dialect::Java, "", Span::Whole);
-            test(of.again(), op, terms(texts))
-        })
-    }
-
-    /// Whether a value matches one of some patterns, or is one of the texts among
-    /// them. A wildcard beside a constant minds the letter case, whatever the
-    /// operator.
-    fn patterns(&self, of: &Term, folded: bool, constant: bool, texts: &[String]) -> Predicate {
-        let (wild, plain): (Vec<_>, Vec<_>) = texts.iter().partition(|t| wild(t));
-        let mut found = Vec::new();
-        if !plain.is_empty() {
-            let op = Op::Eq(folded.then(|| self.folds().into()));
-            let plain = plain.iter().map(|t| Term::text(t)).collect();
-            found.push(test(of.again(), op, plain));
+        Cond {
+            holds,
+            has: (!has.is_empty()).then(|| Predicate::all(has)),
+            safe: true,
         }
-        if !wild.is_empty() {
-            let case = if folded && !constant {
-                Case::Ascii
-            } else {
-                Case::Exact
-            };
-            // A script makes a regular expression of the pattern.
-            let script = self.reads.script.is_some();
-            let (op, says): (_, fn(&str) -> String) = if script {
-                let op = Op::Regex(case.into(), Dialect::Re2, "", Span::Whole);
-                (op, expression)
-            } else {
-                (Op::Glob(case.into(), Wildcards::StarMark), glob)
-            };
-            let wild = wild.iter().map(|t| Term::text(&says(t))).collect();
-            found.push(test(of.again(), op, wild));
-        }
-        any_of(found)
     }
 
     // Functions --------------------------------------------------------------
 
-    /// The name of a function as the catalogue has it, and whether the call
-    /// ignores letter case (`endsWith~`).
-    fn function(&self, node: &SyntaxNode) -> (String, bool) {
-        let name = inside(node)
-            .into_iter()
-            .find(|n| matches!(n.kind(), K::IDENTIFIER | K::CASE_INSENSITIVE_NAME));
-        let raw = name.map(|n| self.text(&n)).unwrap_or_default();
-        let bare = raw.trim_end_matches('~');
-        let known = Catalog::cached().function(bare);
-        let name = known.map_or_else(|| bare.to_owned(), |f| f.name.clone());
-        (name, raw.ends_with('~'))
-    }
-
-    fn arguments(node: &SyntaxNode) -> Vec<SyntaxNode> {
-        let args = inside(node).into_iter();
-        let args =
-            args.skip_while(|n| !matches!(n.kind(), K::IDENTIFIER | K::CASE_INSENSITIVE_NAME));
-        args.skip(1).map(|n| bare(&n)).collect()
-    }
-
     /// A function as a condition.
-    fn called(&mut self, node: &SyntaxNode) -> Cond {
-        let (name, folded) = self.function(node);
-        let args = Self::arguments(node);
-        let first_is_field = args.first().is_some_and(|n| n.kind() == K::FIELD);
-        let literals: Option<Vec<Literal>> = args.iter().skip(1).map(|n| self.literal(n)).collect();
-        let texts: Option<Vec<String>> = literals.and_then(|all| {
-            let texts = all.into_iter().map(|l| match l {
-                Literal::Text(text) => Some(text),
-                _ => None,
-            });
-            texts.collect()
-        });
+    // unproved(pending #5241)
+    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        ensures
+            final(self).goes_on(*old(self)),
+            final(self).merged == old(self).merged,
+            forall|node: Expr, q: Asked, w: World, at: Scope, whole: Expr|
+                #![trigger answers(w, r, at, meaning::conditions::answer(q, whole, node))]
+                (node.says matches Says::Call { name: n, folded: f, args: a } && n@ == name@
+                    && f == folded && a@ == args@)
+                    && node.at == old(self).asking && old(self).fits(q, w, at)
+                    && old(self).merged.is_of(whole)
+                    ==> answers(w, r, at, meaning::conditions::answer(q, whole, node)),
+    )]
+    fn called(&mut self, name: &str, folded: bool, args: &[Expr]) -> Cond {
+        let first_is_field = args.first().is_some_and(is_field);
+        let literals = literals_of(args.get(1..).unwrap_or_default());
+        let texts = literals.and_then(all_texts);
         let script = !(first_is_field && args.iter().skip(1).all(|n| !reads_a_field(n)));
-        self.asked(script, true, |lower| {
-            let case = if folded { lower.folds() } else { Case::Exact };
-            let boxed = |lower: &mut Self| {
-                let args = args.iter().map(|n| lower.value(n).term).collect();
-                Predicate::settle(Predicate::truth(pure(&name, args)))
-            };
-            match (name.as_str(), args.as_slice(), &texts) {
-                // The index reads the text that comes of a call, as a pattern too.
-                (_, _, None) if !script => boxed(lower),
-                // A script finds an empty text in none.
-                ("stringContains", [of, ..], Some(texts))
-                    if script && !texts.is_empty() && texts.iter().all(String::is_empty) =>
-                {
-                    lower
-                        .s
-                        .leave_out(span(of), "a script finds an empty text in none");
-                    Predicate::literal(Truth::False)
-                }
-                ("cidrMatch", [of, ..], Some(networks)) if !networks.is_empty() => {
-                    let of = lower.value(of).term;
-                    in_networks(&of, networks.clone(), true)
-                }
-                ("startsWith" | "endsWith" | "stringContains", [of, what], _) => {
-                    let of = lower.value(of).term;
-                    // The index is asked for a pattern with the text in it, whose
-                    // wildcards it reads.
-                    if let ("endsWith" | "stringContains", false, Some([text])) =
-                        (name.as_str(), script, texts.as_deref())
-                        && text.contains(['*', '?', '\\'])
-                    {
-                        let end = if name == "endsWith" { "" } else { "*" };
-                        let pattern = escapes(&format!("*{text}{end}"));
-                        let op = Op::Glob(case.into(), Wildcards::StarMark);
-                        return test(of, op, vec![Term::text(&pattern)]);
-                    }
-                    let op = match name.as_str() {
-                        "startsWith" => Op::Prefix(case.into()),
-                        "endsWith" => Op::Suffix(case.into()),
-                        _ => Op::Contains(case.into()),
-                    };
-                    let what = lower.value(what).term;
-                    test(of, op, vec![what])
-                }
-                _ => boxed(lower),
-            }
-        })
-    }
-
-    /// The literal a node is.
-    fn literal(&self, node: &SyntaxNode) -> Option<Literal> {
-        literal_of(node, self.source)
-    }
-
-    /// An expression as a value.
-    fn value(&mut self, node: &SyntaxNode) -> Val {
-        let node = bare(node);
-        let val = self.value_of(&node);
-        let at = self.s.place(span(&node));
-        Val::new(val.term.at(at, self.s.via()), val.ty)
-    }
-
-    fn value_of(&mut self, node: &SyntaxNode) -> Val {
-        if let Some(literal) = self.literal(node) {
-            return Val::new(literal.term(), literal.ty());
-        }
-        match node.kind() {
-            K::FIELD => match field(node, self.source) {
-                Some((name, optional)) => self.read(&name, optional),
-                None => Val::new(self.unread_value(node), Ty::Unknown),
-            },
-            K::UNARY_EXPRESSION => {
-                let of = inside(node).first().map(|n| self.value(n));
-                match of {
-                    Some(of) if has(node, K::MINUS) => {
-                        let term = Term::call("multiply", vec![of.term, whole(-1)]);
-                        Val::new(term, of.ty)
-                    }
-                    Some(of) => of,
-                    None => Val::new(pure("-", Vec::new()), Ty::Unknown),
-                }
-            }
-            K::BINARY_EXPRESSION => self.computed(node),
-            K::FUNCTION_CALL => {
-                let (name, folded) = self.function(node);
-                self.call(&name, folded, &Self::arguments(node))
-            }
-            _ => Val::new(self.unread_value(node), Ty::Unknown),
-        }
-    }
-
-    /// A field, or in a script the value of it that is read.
-    fn read(&mut self, name: &str, optional: bool) -> Val {
-        if !optional {
-            self.reads.sure = true;
-        } else if !self.reads.optional.iter().any(|n| n == name) {
-            self.reads.optional.push(name.to_owned());
-        }
-        let ty = self.ty(name);
-        let column = self.stored(name);
-        let term = match &mut self.reads.script {
-            Some(columns) => {
-                columns.push(column);
-                Term::element(&element(columns.len() - 1))
-            }
-            None => Term::field(&column, None),
-        };
-        Val::new(term, ty)
-    }
-
-    /// A run of `+` and `-`, or of `*`, `/` and `%`, from the left.
-    fn computed(&mut self, node: &SyntaxNode) -> Val {
-        if inside(node).len() > LONGEST {
-            let text = Term::text(self.text(node));
-            return Val::new(pure("+", vec![text]), Ty::Unknown);
-        }
-        let mut so_far: Option<Val> = None;
-        let mut operator = "add";
-        for part in node.children_with_tokens() {
-            match part.kind() {
-                K::PLUS => operator = "add",
-                K::MINUS => operator = "subtract",
-                K::STAR => operator = "multiply",
-                K::SLASH => operator = "divide",
-                K::PERCENT => operator = "modulo",
-                _ => {
-                    let Some(next) = part.as_node() else { continue };
-                    so_far = Some(match so_far.take() {
-                        Some(left) => {
-                            let divisor = self.literal(&bare(next));
-                            let right = self.value(next);
-                            self.arithmetic(operator, left, right, divisor.as_ref())
-                        }
-                        None => self.value(next),
-                    });
-                }
-            }
-        }
-        so_far.unwrap_or_else(|| Val::new(pure("+", Vec::new()), Ty::Unknown))
-    }
-
-    fn arithmetic(&mut self, name: &str, left: Val, right: Val, divisor: Option<&Literal>) -> Val {
-        let ty = match (left.ty, right.ty) {
-            (Ty::Double, _) | (_, Ty::Double) => Ty::Double,
-            (Ty::Int | Ty::Long, Ty::Int | Ty::Long) => Ty::Long,
-            _ => Ty::Unknown,
-        };
-        let args = || vec![left.term.again(), right.term.again()];
-        if matches!(name, "divide" | "modulo") {
-            // The query fails where it divides by zero.
-            let zero = match divisor {
-                Some(Literal::Int(n)) => *n == 0,
-                Some(Literal::Real(x, _)) => *x == 0.0,
-                _ => true,
-            };
-            if zero {
-                return Val::new(pure(name, args()), ty);
-            }
-            let cut = || Term::call(name, args()).with("result", "truncate");
-            let term = match (name, ty) {
-                ("modulo", _) | (_, Ty::Long) => cut(),
-                (_, Ty::Double) => Term::call(name, args()).with("result", "real"),
-                _ => {
-                    let why = self.unknown("whole_numbers", None);
-                    let real = Term::call(name, args()).with("result", "real");
-                    Term::open(&why, cut(), real)
-                }
-            };
-            return Val::new(term, ty);
-        }
-        Val::new(self.by_row(name, vec![left, right]).term, ty)
-    }
-
-    /// A function whose row is an expression, or a box.
-    fn by_row(&self, name: &str, args: Vec<Val>) -> Val {
-        let row = self.s.profile.row("function", name);
-        let given: Vec<Given> = args
-            .iter()
-            .map(|arg| Given {
-                term: arg.term.again(),
-                test: None,
-            })
-            .collect();
-        let made = row
-            .filter(|row| matches!(row.lowers, Lowers::Term(_)))
-            .and_then(|row| row.fill(&given));
-        let ty = row
-            .and_then(|row| row.gives.as_deref())
-            .map_or(Ty::Unknown, Ty::read);
-        let term = made.map_or_else(
-            || pure(name, args.into_iter().map(|a| a.term).collect()),
-            Term::from_json,
-        );
-        Val::new(term, ty)
-    }
-
-    fn call(&mut self, name: &str, folded: bool, args: &[SyntaxNode]) -> Val {
-        let literals: Vec<_> = args.iter().map(|n| self.literal(n)).collect();
-        let mut given: Vec<_> = args.iter().map(|n| self.value(n)).collect();
-        let case = if folded { Case::Simple } else { Case::Exact };
-        if matches!(name, "add" | "subtract" | "multiply" | "divide" | "modulo")
-            && let ([_, divisor], [_, _]) = (literals.as_slice(), given.as_slice())
-            && let (Some(right), Some(left)) = (given.pop(), given.pop())
-        {
-            return self.arithmetic(name, left, right, divisor.as_ref());
-        }
-        let made = match (name, given.as_slice(), literals.as_slice()) {
-            ("string", [of], _) => printed(of),
-            ("concat", [_, ..], _) => {
-                let all: Option<Vec<_>> = given.iter().map(printed).collect();
-                all.map(|all| Term::call("concat", all))
-            }
-            ("concat", [], _) => Some(Term::text("")),
-            ("substring", [of, ..], [_, Some(Literal::Int(from))]) => {
-                Some(cut(&of.term, *from, None))
-            }
-            ("substring", [of, ..], [_, Some(Literal::Int(from)), Some(Literal::Int(to))]) => {
-                Some(cut(&of.term, *from, Some(*to)))
-            }
-            ("indexOf", [of, ..], [_, Some(Literal::Text(what)), rest @ ..])
-                if !what.is_empty() =>
-            {
-                match rest {
-                    [] => Some(place_of(of.term.again(), what, case)),
-                    [Some(Literal::Int(from))] if *from <= 0 => {
-                        Some(place_of(of.term.again(), what, case))
-                    }
-                    [Some(Literal::Int(from))] => {
-                        let rest = cut(&of.term, *from, None);
-                        let place = place_of(rest, what, case);
-                        Some(Term::call("add", vec![place, whole(*from)]))
-                    }
-                    _ => None,
-                }
-            }
-            (
-                "between",
-                [of, ..],
-                [
-                    _,
-                    Some(Literal::Text(left)),
-                    Some(Literal::Text(right)),
-                    rest @ ..,
-                ],
-            ) if !left.is_empty() && !right.is_empty() => {
-                let greedy = match rest {
-                    [] => Some(false),
-                    [Some(Literal::Bool(greedy))] => Some(*greedy),
-                    _ => None,
-                };
-                greedy.map(|greedy| {
-                    let run = if greedy { ".*" } else { ".*?" };
-                    let (left, right) = (literally(left), literally(right));
-                    captured(of.term.again(), &format!("{left}({run}){right}"), case)
-                        .with("no_match", "empty")
-                })
-            }
-            _ => None,
-        };
-        match made {
-            Some(term) => Val::new(term, self.gives(name)),
-            None => self.by_row(name, given),
-        }
-    }
-
-    fn gives(&self, name: &str) -> Ty {
-        let row = self.s.profile.row("function", name);
-        row.and_then(|row| row.gives.as_deref())
-            .map_or(Ty::Unknown, Ty::read)
+        self.start(script);
+        let holds = self.call_holds(name, folded, args, texts.as_deref());
+        let of = self.answered(holds, true);
+        self.of_constants(of, &args.iter().collect::<Vec<_>>(), false)
     }
 }
 
-/// The name of the value of the `n`th field a script goes through.
-fn element(n: usize) -> String {
-    format!("v{}", n + 1)
+verus! {
+
+pub(super) closed spec fn truth_of(b: bool) -> Truth {
+    if b {
+        Truth::True
+    } else {
+        Truth::False
+    }
 }
 
-/// The literal a node is.
-fn literal_of(node: &SyntaxNode, source: &str) -> Option<Literal> {
-    let at = span(node);
-    let raw = source.get(at.start..at.end).unwrap_or_default();
-    match node.kind() {
-        K::NULL => Some(Literal::Null),
-        K::BOOLEAN => Some(Literal::Bool(raw == "true")),
-        K::STRING => string_value(raw).map(Literal::Text),
-        K::NUMBER => written(raw),
-        K::UNARY_EXPRESSION => {
-            let of = inside(node);
-            let [of] = of.as_slice() else { return None };
-            let minus = if has(node, K::MINUS) { "-" } else { "" };
-            let of = span(&bare(of));
-            let digits = source.get(of.start..of.end)?;
-            let digits = digits.starts_with(|c: char| c.is_ascii_digit() || c == '.');
-            let raw = source.get(of.start..of.end)?;
-            digits.then(|| written(&format!("{minus}{raw}"))).flatten()
+/// What the query writes, as a box is given it.
+pub(super) closed spec fn written_as_values(written: Option<&str>) -> Seq<MeansValue> {
+    match written {
+        Some(text) => seq![MeansValue::Str(text@)],
+        None => Seq::empty(),
+    }
+}
+
+proof fn lemma_placed_worth(w: World, r: Term, of: Term, at: Scope, v: MeansValue)
+    requires
+        dressed(r.formal(), of.formal()),
+        worth(w, of, at, v),
+    ensures
+        worth(w, r, at, v),
+{
+    assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies gives(
+        w,
+        x,
+        at,
+        v,
+    ) by {
+        lemma_dressed_term(r.formal(), of.formal(), x);
+    }
+}
+
+proof fn lemma_truth_of(w: World, r: Predicate, of: Term, at: Scope, v: MeansValue)
+    requires
+        forall|p: means::Predicate| #[trigger]
+            says(r.formal(), p) ==> (p matches means::Predicate::Truth(x) && says_term(
+                of.formal(),
+                x,
+            )),
+        worth(w, of, at, v),
+    ensures
+        true_when(w, r, at, one(v) == MeansValue::Bool(true)),
+{
+    assert forall|p: means::Predicate| #[trigger] says(r.formal(), p) implies tells(
+        w,
+        p,
+        at,
+        one(v) == MeansValue::Bool(true),
+    ) by {
+        lemma_truth_tells(w, p->Truth_0, at, v);
+    }
+}
+
+proof fn lemma_event_worth(
+    w: World,
+    x: means::Term,
+    at: Scope,
+    name: Seq<char>,
+    args: Seq<Term>,
+    values: Seq<MeansValue>,
+)
+    requires
+        admits(w.module, w.env),
+        asks_of_event(x, name, args),
+        each_worth(w, args, at, values),
+    ensures
+        gives(w, x, at, told::answer(w.env, name, of_event(at.row, values))),
+{
+    let call = x->Opaque_0;
+    let all = of_event(at.row, values);
+    assert forall|i: int| 0 <= i < all.len() implies argument_gives(
+        w,
+        #[trigger] call.args[i],
+        at,
+        all[i],
+    ) by {
+        if i > 0 {
+            let k = i - 1;
+            assert(plainly(args[k].formal()));
+            assert(worth(w, args[k], at, values[k]));
+            assert(call.args[k + 1] == call.args[i]);
         }
-        _ => None,
     }
+    lemma_box_gives(w, call, at, all);
 }
 
-/// What of a sum is null before any event is read.
-enum Nulls {
-    None,
-    /// The literal.
-    Literal,
-    /// An optional field beside another one, where no index has it.
-    Field(String),
+proof fn lemma_pairs(of: Option<(String, String)>)
+    ensures
+        meaning::pairs(renamed(of)) =~= match of {
+            Some((from, to)) => seq![MeansValue::Str(from@), MeansValue::Str(to@)],
+            None => Seq::empty(),
+        },
+{
+    reveal_with_fuel(meaning::pairs, 3);
 }
 
-/// The `null` in a computation of numbers.
-fn nulls_in(node: &SyntaxNode, source: &str) -> Nulls {
-    let sum = |n: &SyntaxNode| n.kind() == K::BINARY_EXPRESSION;
-    if !node.descendants().any(|n| sum(&n)) {
-        return Nulls::None;
-    }
-    if node.descendants().any(|n| n.kind() == K::NULL) {
-        return Nulls::Literal;
-    }
-    let fields = fields_in(node, source);
-    match fields.iter().find(|(_, optional)| *optional) {
-        Some((name, _)) if fields.len() > 1 => Nulls::Field(name.clone()),
-        _ => Nulls::None,
-    }
-}
+} // verus!
 
-/// Whether a pattern is nothing but `*`.
-fn any_text(pattern: &str) -> bool {
-    !pattern.is_empty() && pattern.bytes().all(|b| b == b'*')
-}
-
-fn written(raw: &str) -> Option<Literal> {
-    Some(match number(raw)?.0 {
-        Constant::Int(n) => Literal::Int(n),
-        Constant::Real(x) => Literal::Real(x, raw.to_owned()),
-        _ => return None,
-    })
-}
-
-/// Whether an expression reads a field.
-fn reads_a_field(node: &SyntaxNode) -> bool {
-    node.descendants().any(|n| n.kind() == K::FIELD)
-}
-
-/// The fields an expression reads, once each, and whether each is optional.
-pub fn fields_in(node: &SyntaxNode, source: &str) -> Vec<(String, bool)> {
-    let mut all: Vec<(String, bool)> = Vec::new();
-    for node in node.descendants().filter(|n| n.kind() == K::FIELD) {
-        if let Some((name, optional)) = field(&node, source)
-            && !all.iter().any(|(known, _)| *known == name)
-        {
-            all.push((name, optional));
-        }
+/// The names of some fields.
+#[verus_spec(r =>
+    ensures
+        r@.len() == fields@.len(),
+        forall|i: int| 0 <= i < r@.len() ==> (#[trigger] r@[i])@ == fields@[i].0@,
+)]
+fn names_of(fields: &[(String, bool)]) -> Vec<String> {
+    let mut all: Vec<String> = Vec::new();
+    let mut n = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            n <= fields@.len(),
+            all@.len() == n,
+            forall|i: int| 0 <= i < n ==> (#[trigger] all@[i])@ == fields@[i].0@,
+        decreases fields@.len() - n,
+    ))]
+    while n < fields.len() {
+        all.push(fields[n].0.clone());
+        n += 1;
     }
     all
 }
 
-const fn order(operator: K) -> Order {
-    match operator {
-        K::LT => Order::Lt,
-        K::LT_EQ => Order::Le,
-        K::GT => Order::Gt,
-        _ => Order::Ge,
-    }
-}
-
-const fn node_operator(operator: K) -> &'static str {
-    match operator {
-        K::EQ_EQ => "==",
-        K::NOT_EQ => "!=",
-        K::LT => "<",
-        K::LT_EQ => "<=",
-        K::GT => ">",
-        K::GT_EQ => ">=",
-        K::IN_KW => "in",
-        K::IN_TILDE => "in~",
-        K::LIKE_KW => "like",
-        K::LIKE_TILDE => "like~",
-        K::REGEX_KW => "regex",
-        K::REGEX_TILDE => "regex~",
-        _ => ":",
-    }
-}
-
-/// A value as `string` writes it. `None` where how it does is not one of the
-/// module's own ways.
-fn printed(of: &Val) -> Option<Term> {
-    let text = || Term::call("cast", vec![of.term.again()]).with("to", "string");
-    match of.ty {
-        Ty::Text | Ty::Null => Some(of.term.again()),
-        Ty::Int | Ty::Long | Ty::Bool | Ty::Ip => Some(text()),
-        // A `double` and a date are written in Java's form.
-        Ty::Unknown => {
-            let kind = Term::call("type_of", vec![of.term.again()]);
-            let own = vec![Term::text("real"), Term::text("time")];
-            let java = pure("string", vec![of.term.again()]);
-            let own = test(kind, Op::Eq(None), own);
-            Some(Term::choose(vec![(own, java)], Some(text())))
-        }
-        _ => None,
-    }
-}
-
-/// `substring`: a place before 0 counts from the end, and both are cut at the
-/// ends.
-fn cut(of: &Term, from: i64, to: Option<i64>) -> Term {
-    let part = |from: Term, count: Term| {
-        Term::call("substring", vec![of.again(), from, count]).with("unit", "utf16")
-    };
-    let length = || utf16(of.again());
-    if from >= 0 {
-        match to {
-            None => return part(whole(from), length()),
-            Some(to) if to >= 0 => return part(whole(from), whole((to - from).max(0))),
-            Some(_) => {}
-        }
-    }
-    let place = |n: i64| {
-        if n >= 0 {
-            whole(n)
-        } else {
-            let from_end = Term::call("add", vec![length(), whole(n)]);
-            Term::call("greatest", vec![from_end, whole(0)])
-        }
-    };
-    let end = to.map_or_else(length, place);
-    let count = Term::call("subtract", vec![end, place(from)]);
-    part(place(from), Term::call("greatest", vec![count, whole(0)]))
-}
-
-fn captured(of: Term, pattern: &str, case: Case) -> Term {
-    Term::call("capture", vec![of])
-        .with("pattern", pattern)
-        .with("dialect", Dialect::Re2)
-        .with("flags", "s")
-        .with("case", case)
-        .with("group", crate::form::int(1))
-}
-
-/// Where a text is in another, from 0; missing where it is not.
-fn place_of(of: Term, what: &str, case: Case) -> Term {
-    let pattern = format!("^(.*?){}", literally(what));
-    utf16(captured(of, &pattern, case))
-}
-
-/// Whether a script's regular expression is one of Java's. The operators only
-/// Lucene has mean something else there, and flags in the pattern have no place
-/// in a node.
-fn in_java(pattern: &str) -> bool {
-    !pattern.contains(['@', '~', '&', '<', '>', '#', '"']) && !pattern.contains("(?")
-}
-
-/// A pattern of the index as the module writes one: `\` before any character is
-/// that character, and at the end itself.
-fn escapes(pattern: &str) -> String {
-    let mut out = String::new();
-    let mut chars = pattern.chars();
-    while let Some(c) = chars.next() {
-        match c {
-            '\\' => match chars.next() {
-                Some(c @ ('*' | '?' | '\\')) => out.extend(['\\', c]),
-                Some(c) => out.push(c),
-                None => out.push_str(r"\\"),
-            },
-            c => out.push(c),
-        }
-    }
-    out
-}
-
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{Expr, Lower, Ty};
+    use crate::session::Session;
+    use opentide_eql::reading::{Asks, Says};
 
-    #[test]
-    fn a_backslash_in_a_pattern_takes_the_next_character() {
-        assert_eq!(escapes(r"*y\z"), "*yz");
-        assert_eq!(escapes(r"*y\\z\*"), r"*y\\z\*");
-        assert_eq!(escapes(r"*y\"), r"*y\\");
+    fn over(query: &str, ecs: bool) -> Lower<'_> {
+        Lower::new(Session::new(crate::eql::profile(), query), query, ecs)
     }
 
     #[test]
-    fn a_pattern_with_an_operator_of_lucene_is_not_javas() {
-        assert!(in_java(r"foo\s.*[0-9]"));
-        for not in ["@", "~x", "a&b", "<1-5>", "a#", "\"a\"", "(?i)a"] {
-            assert!(!in_java(not), "{not}");
-        }
+    fn an_open_value_has_the_name_and_the_reason_of_the_profile() {
+        let lower = over("any where a == 1", false);
+        let unknown = lower.unknown("unmapped", Some("user.id"));
+        let profile = crate::eql::profile().unknown("unmapped");
+        assert_eq!(unknown.id, format!("{}:user.id", profile.id));
+        assert_eq!(unknown.reason, profile.reason);
+        assert!(!unknown.reason.is_empty());
+    }
+
+    #[test]
+    fn the_text_of_a_part_is_what_the_query_writes_there() {
+        let query = "any where s == \"é\" and n > 5";
+        let read = opentide_eql::reading::read(query).ok().flatten().unwrap();
+        let Asks::Events(events) = read.asks else {
+            panic!("an event query");
+        };
+        let of = over(query, false);
+        let all: Expr = events.condition.unwrap();
+        assert_eq!(of.text(&all), "s == \"é\" and n > 5");
+        let Says::And(parts) = &all.says else {
+            panic!("an `and`");
+        };
+        assert_eq!(of.text(&parts[0]), "s == \"é\"");
+        assert_eq!(of.text(&parts[1]), "n > 5");
+    }
+
+    #[test]
+    fn a_type_is_that_of_ecs_where_the_indices_hold_it() {
+        let (known, not) = (over("", true), over("", false));
+        assert_eq!(known.ty("process.pid"), Ty::mapped("long"));
+        assert_eq!(known.ty("source.ip"), Ty::mapped("ip"));
+        assert_eq!(known.ty("process.name"), Ty::Text);
+        assert_eq!(known.ty("event.created"), Ty::Time);
+        assert_eq!(known.ty("host.cpu.usage"), Ty::Double);
+        assert_eq!(known.ty("no.such.field"), Ty::Unknown);
+        assert_eq!(not.ty("process.pid"), Ty::Unknown);
+        assert_eq!(known.ty("@timestamp"), Ty::Time);
+        assert_eq!(not.ty("@timestamp"), Ty::Time);
+    }
+
+    #[test]
+    fn a_whole_number_is_the_nearest_double() {
+        assert_eq!(super::real(-3).to_bits(), (-3.0_f64).to_bits());
+        // One that a `float` does not hold.
+        assert_eq!(
+            super::real(16_777_217).to_bits(),
+            16_777_217.0_f64.to_bits()
+        );
+        // Halfway between two doubles: the even one.
+        let near = 9_007_199_254_740_992.0_f64;
+        assert_eq!(super::real((1 << 53) + 1).to_bits(), near.to_bits());
+        let most = 9_223_372_036_854_775_808.0_f64;
+        assert_eq!(super::real(i64::MAX).to_bits(), most.to_bits());
+    }
+
+    #[test]
+    fn a_copy_of_an_expression_says_the_same() {
+        let query = "any where not (a == 1 and b in (\"x\")) or length(c) > d + 1";
+        let read = opentide_eql::reading::read(query).ok().flatten().unwrap();
+        let Asks::Events(events) = read.asks else {
+            panic!("an event query");
+        };
+        let all: Expr = events.condition.unwrap();
+        assert!(super::copy_of(&all).same(&all));
+    }
+
+    #[test]
+    fn a_float_is_one_that_ecs_holds_as_a_float() {
+        let float = "host.risk.calculated_score_norm";
+        assert!(over("", true).is_float(float));
+        assert!(!over("", false).is_float(float));
+        assert!(!over("", true).is_float("process.pid"));
+        // A `scaled_float` is another type.
+        assert!(!over("", true).is_float("host.cpu.usage"));
+        assert!(!over("", true).is_float("no.such.field"));
     }
 }

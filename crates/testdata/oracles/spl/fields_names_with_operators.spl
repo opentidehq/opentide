@@ -1,0 +1,1 @@
+index=i | fields - sum(a), a>b, b*

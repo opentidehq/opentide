@@ -21,7 +21,7 @@ source = "https://library.humio.com/crowdstrike-query-language/syntax-operators.
 to = "lists"
 says = "A field holds one string. An array is several fields named `a[0]`, `a[1]` and so on, so no field test reads a list."
 status = "documented"
-source = "https://library.humio.com/crowdstrike-query-language/syntax-expressions.html"
+source = "https://library.humio.com/crowdstrike-query-language/syntax-array.html"
 
 [[answer]]
 to = "conversion"

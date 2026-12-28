@@ -1,0 +1,25 @@
+{
+  "about": "a zero of either sign has no sign, a number that its decimals round to 0 keeps it, and a real of any size is written in all its digits",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "map",
+        "input": {"node": "source", "name": "events"},
+        "keep": [],
+        "set": [
+          ["zero", {"call": "format_number", "args": [{"const": -0.0, "type": "real"}], "decimals": 1}],
+          ["great", {"call": "length", "args": [{"call": "format_number", "args": [{"const": 1e+300}], "separator": ","}], "unit": "char"}],
+          ["small", {"call": "format_number", "args": [{"const": 1.5e-07}]}],
+          ["padded", {"call": "format_number", "args": [{"const": 1e+21}], "width": 25}],
+          ["below", {"call": "format_number", "args": [{"const": -0.001}], "decimals": 1}]
+        ]
+      }
+    },
+    "alert": null
+  },
+  "trace": {"now": "2026-01-01T12:00:00Z", "events": [{"id": "a", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {}}]},
+  "expect": [{"rows": [{"events": ["a"], "columns": {"zero": "0.0", "great": 401, "small": "0.00000015", "padded": "0001000000000000000000000", "below": "-0.0"}}]}]
+}

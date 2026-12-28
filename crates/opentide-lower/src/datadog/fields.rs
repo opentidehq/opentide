@@ -24,8 +24,7 @@ pub fn a_tag(name: &str) -> bool {
         r == meaning::reserved(name@),
 )]
 fn reserved(name: &str) -> bool {
-    same(name, "device")
-        || same(name, "host")
+    same(name, "host")
         || same(name, "message")
         || same(name, "service")
         || same(name, "source")

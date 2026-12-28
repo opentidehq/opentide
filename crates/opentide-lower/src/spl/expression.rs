@@ -3,23 +3,98 @@
 //! Splunk's fields hold texts, and what a comparison compares is said by how
 //! its sides are written: a number asks for numbers, a quoted text for texts,
 //! and two fields are numbers when both read as one.
-//!
-//! Verus: out of scope (rule 4): it reads a `rowan` tree; `crate::seal` checks what it
-//! makes
-
-use opentide_spl::SyntaxKind as K;
-use opentide_spl::SyntaxNode as Node;
 
 use super::Lowering;
+#[cfg(verus_keep_ghost)]
+use super::meaning;
+use super::plain::{Called, Expr, Join, Read, Says, Sign};
 use super::table::{Kind, Table, element, full, number, seconds, whole};
 use super::time;
-use super::tree::{self, Cond, nodes, quoted, text, unescaped};
 use crate::form::{Argument, Boxed, Choice, Constant, Json, Op, Predicate, Term, Why, under};
 use crate::profile::{Given, Lowers, Row};
+use crate::texts::number as numbers;
 use crate::words::{As, Case, Dialect, Elements, Span, Truth, Wildcards};
 use opentide_mir::Kind as Is;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::env::Scope;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::json as formal;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::meaning::World;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::module as means;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::number::is_finite;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::text::read_number;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::value::{Value, column as column_at, one as alone};
+#[cfg(verus_keep_ghost)]
+use opentide_spec::std_specs::trimmed;
+#[cfg(verus_keep_ghost)]
+use vstd::float::FloatBitsProperties;
+use vstd::prelude::*;
+
+#[cfg(verus_keep_ghost)]
+use crate::cast::as_kind;
+#[cfg(verus_keep_ghost)]
+use crate::form::Value as _;
+#[cfg(verus_keep_ghost)]
+use crate::made::{each, put_in, says_term};
+#[cfg(verus_keep_ghost)]
+use crate::told::{gives, lemma_constant_worth, lemma_plain_gives, lemma_text_worth, worth};
+
+verus! {
+
+/// The one value a test is given, as a list.
+pub open spec fn one_value(value: formal::Json) -> formal::Json {
+    formal::Json::List(seq![value])
+}
+
+/// The test of a term against one other, before anything is added: what is
+/// undecided is false.
+pub open spec fn base_test(of: formal::Json, op: Op, value: formal::Json) -> formal::Json {
+    formal::Json::Object(
+        seq![("test"@, of), ("op"@, formal::Json::Str(op.name())), ("values"@, one_value(value))]
+            + op.says() + seq![("missing"@, Truth::False.formal())],
+    )
+}
+
+/// Whether an operator reads texts.
+pub open spec fn on_text(op: Op) -> bool {
+    op is Prefix || op is Suffix || op is Contains || op is Glob || op is Regex || op is Word
+}
+
+/// What [`is`] makes: the test, converted to texts for an operator on texts.
+pub open spec fn asks(j: formal::Json, of: formal::Json, op: Op, value: formal::Json) -> bool {
+    if on_text(op) {
+        put_in(base_test(of, op, value), "as"@, As::Str.formal(), j)
+    } else {
+        j == base_test(of, op, value)
+    }
+}
+
+/// The value the module tests: the seconds of a column that is a time.
+pub open spec fn as_tested(kind: Kind, v: Value) -> Value {
+    if kind is Time {
+        as_kind(v, crate::words::Kind::Real, Some(1_000_000_000int))
+    } else {
+        v
+    }
+}
+
+/// The number that a text is to [`constant`]: one past every double is none.
+pub open spec fn number_of(text: Seq<char>) -> Option<Value> {
+    match read_number(text) {
+        Some(Value::Real(bits)) if !is_finite(bits) => None,
+        of => of,
+    }
+}
+
+} // verus!
 
 /// A value.
+#[verus_verify]
 pub(super) struct Val {
     pub term: Term,
     pub kind: Kind,
@@ -37,7 +112,12 @@ pub(super) enum Made {
     Test(Predicate),
 }
 
+#[verus_verify]
 impl Val {
+    #[verus_spec(r =>
+        ensures
+            r.term == term && r.kind == kind && !r.list && !r.field && !r.whole,
+    )]
     pub(super) fn made(term: Term, kind: Kind) -> Self {
         Self {
             term,
@@ -51,25 +131,44 @@ impl Val {
     fn listed(self, list: bool) -> Self {
         Self { list, ..self }
     }
+}
 
+#[verus_verify]
+impl Val {
     /// It as Splunk's number or text: a time is its seconds.
+    #[verus_spec(r =>
+        ensures
+            forall|w: World, at: Scope, v: Value| #[trigger]
+                worth(w, self.term, at, v) ==> worth(w, r, at, as_tested(self.kind, v)),
+    )]
     pub(super) fn plain(&self) -> Term {
-        if self.kind == Kind::Time {
-            seconds(self.term.again())
-        } else {
-            self.term.again()
+        let term = self.term.again();
+        proof_decl! { let ghost read = term; }
+        let timed = matches!(self.kind, Kind::Time);
+        let r = if timed { seconds(term) } else { term };
+        proof! {
+            assert forall|w: World, at: Scope, v: Value| #[trigger]
+                worth(w, self.term, at, v) implies worth(w, r, at, as_tested(self.kind, v)) by {
+                assert(worth(w, read, at, v));
+            }
         }
+        r
     }
+}
 
+impl Val {
+    // unproved(pending #5244)
     fn wants_number(&self) -> bool {
         self.kind == Kind::Num && !self.field
     }
 
+    // unproved(pending #5244)
     fn wants_text(&self) -> bool {
         self.kind == Kind::Str && !self.field
     }
 
     /// The text it is, where it is one the search writes.
+    // unproved(pending #5244)
     pub(super) fn literal(&self) -> Option<&str> {
         match self.term.as_constant() {
             Some((value, None)) => match &value.kind {
@@ -80,6 +179,7 @@ impl Val {
         }
     }
 
+    // unproved(pending #5244)
     pub(super) fn integer(&self) -> Option<i64> {
         match self.term.as_constant() {
             Some((value, None)) => match value.kind {
@@ -97,16 +197,13 @@ impl From<Val> for Made {
     }
 }
 
-/// The two languages of Splunk's conditions.
-#[derive(Clone, Copy)]
-pub(super) enum Grammar {
-    Search,
-    Expression,
-}
-
 /// An undecided comparison is false, in both grammars, but for an order that
 /// `search` negates. A pattern reads a number as its text, which every field
 /// of Splunk is.
+#[verus_spec(r =>
+    ensures
+        asks(r.formal(), of.formal(), op, value.formal()),
+)]
 pub(super) fn is(of: Term, op: Op, value: Term) -> Predicate {
     let on_text = matches!(
         op,
@@ -117,7 +214,11 @@ pub(super) fn is(of: Term, op: Op, value: Term) -> Predicate {
             | Op::Regex(..)
             | Op::Word(..)
     );
-    let test = Predicate::test(of, op, vec![value], Truth::False);
+    proof_decl! { let ghost (tested, given) = (of.formal(), value.formal()); }
+    let values = vec![value];
+    proof! { assert(each(values@)->List_0 =~= seq![given]); }
+    let test = Predicate::test(of, op, values, Truth::False);
+    proof! { assert(each(values@) == one_value(given)); }
     if on_text {
         test.converted(As::Str)
     } else {
@@ -126,6 +227,7 @@ pub(super) fn is(of: Term, op: Op, value: Term) -> Predicate {
 }
 
 /// A pattern without a leading `(?i)`, and the letter case that says.
+// unproved(pending #5244)
 pub(super) fn pattern(of: &str) -> (&str, Case) {
     of.strip_prefix("(?i)")
         .map_or((of, Case::Exact), |rest| (rest, Case::Simple))
@@ -133,6 +235,7 @@ pub(super) fn pattern(of: &str) -> (&str, Case) {
 
 /// Whether a text matches a regular expression somewhere, as `match` and
 /// `regex` ask.
+// unproved(pending #5244)
 pub(super) fn matches(of: Term, regex: &str) -> Predicate {
     let (regex, case) = pattern(regex);
     is(
@@ -143,6 +246,7 @@ pub(super) fn matches(of: Term, regex: &str) -> Predicate {
 }
 
 /// `\1` as the module writes a group, and a dollar sign as it writes one.
+// unproved(pending #5244)
 pub(super) fn groups(of: &str) -> String {
     let mut out = String::new();
     let mut rest = of.chars().peekable();
@@ -171,6 +275,7 @@ const TWICE: usize = 400;
 /// around the expression some of them.
 const DEEP: usize = 36;
 
+// unproved(pending #5244)
 fn levels(of: &Json) -> usize {
     match &of.kind {
         Is::List(items) => 1 + items.iter().map(levels).max().unwrap_or(0),
@@ -179,6 +284,7 @@ fn levels(of: &Json) -> usize {
     }
 }
 
+// unproved(pending #5244)
 fn parts(of: &Json) -> usize {
     match &of.kind {
         Is::List(items) => 1 + items.iter().map(parts).sum::<usize>(),
@@ -187,11 +293,78 @@ fn parts(of: &Json) -> usize {
     }
 }
 
+#[verus_verify]
+impl Lowering<'_> {
+    /// A field.
+    #[verus_spec(r =>
+        ensures
+            r.field && !r.whole,
+            r.kind == meaning::known_of(table.layout(self.elements()), name@).kind,
+            r.list == meaning::known_of(table.layout(self.elements()), name@).list,
+            forall|on: meaning::On, w: World, at: Scope| #[trigger]
+                self.fits(*table, on, w, at) ==> worth(w, r.term, at, meaning::field(on, name@)),
+    )]
+    pub(super) fn field(&self, name: &str, table: &Table) -> Val {
+        #[expect(clippy::collapsible_if, reason = "Verus takes no `let` in a condition")]
+        if let Some((list, element)) = &self.element {
+            if list.as_str() == name {
+                let term = Term::element(element);
+                proof! {
+                    assert forall|on: meaning::On, w: World, at: Scope| #[trigger]
+                        self.fits(*table, on, w, at) implies worth(w, term, at, meaning::field(on, name@)) by {
+                        assert(on.cols.elements.contains_key(name@));
+                        let v = meaning::field(on, name@);
+                        assert(v == at.elements[element@]);
+                        assert forall|x: means::Term| #[trigger] says_term(term.formal(), x) implies gives(w, x, at, v) by {
+                            lemma_plain_gives(w, x, at, v);
+                        }
+                    }
+                }
+                return Val {
+                    field: true,
+                    ..Val::made(term, Kind::Text)
+                };
+            }
+        }
+        let column = table.column(name);
+        let term = table.read(name);
+        proof! {
+            assert forall|on: meaning::On, w: World, at: Scope| #[trigger]
+                self.fits(*table, on, w, at) implies worth(w, term, at, meaning::field(on, name@)) by {
+                assert(!on.cols.elements.contains_key(name@));
+                let place = meaning::place_of(table.layout(Map::empty()), name@);
+                assert(meaning::place_of(on.cols, name@) == place);
+                assert(worth(w, term, at, alone(column_at(Value::Map(at.row), place))));
+            }
+        }
+        Val {
+            term,
+            kind: column.kind,
+            list: column.list,
+            field: true,
+            whole: false,
+        }
+    }
+}
+
 impl Lowering<'_> {
     /// The box of a part this does not lower.
-    fn unknown(&self, of: &Node, table: &Table) -> Val {
-        let name = tree::command(of);
-        let args = self.read_by(of, table);
+    // unproved(pending #5244)
+    fn unknown(&self, of: &Expr, table: &Table) -> Val {
+        let (name, args) = match &of.says {
+            Says::Unread(name, reads) => (name.clone(), self.read_by(reads, table)),
+            says => {
+                // A box is called by what its part begins with.
+                let name = match says {
+                    Says::Chain(first, _) | Says::Like(first, _) => {
+                        self.written(first).to_lowercase()
+                    }
+                    Says::Call(name, _) => name.clone(),
+                    _ => self.written(of).to_lowercase(),
+                };
+                (name, self.read_by(&reads(of), table))
+            }
+        };
         Val::made(
             Term::boxed(Boxed::new(&name, Why::Unsupported, args)),
             Kind::Text,
@@ -199,24 +372,28 @@ impl Lowering<'_> {
         .listed(true)
     }
 
+    /// A part as the text that was read writes it, parentheses and all.
+    // unproved(pending #5244)
+    fn written(&self, of: &Expr) -> &str {
+        let written = self.read.get(of.read.0..of.read.1);
+        written.unwrap_or_default().trim()
+    }
+
     /// The fields a part reads, for the arguments of its box.
-    fn read_by(&self, of: &Node, table: &Table) -> Vec<Argument> {
+    // unproved(pending #5244)
+    fn read_by(&self, reads: &[Read], table: &Table) -> Vec<Argument> {
         let mut args = Vec::new();
-        let mut names: Vec<String> = Vec::new();
-        for node in of.descendants() {
-            let called = node.parent().is_some_and(|p| {
-                p.kind() == K::FUNCTION_CALL && p.children().next().as_ref() == Some(&node)
-            });
-            match node.kind() {
-                K::IDENTIFIER if !called => {
-                    let name = text(&node);
-                    if !names.contains(&name) {
-                        args.push(Argument::Of(self.field(&name, table).term));
-                        names.push(name);
-                    }
+        let mut names: Vec<&str> = Vec::new();
+        for read in reads {
+            match read {
+                Read::Name(name) if !names.contains(&name.as_str()) => {
+                    args.push(Argument::Of(self.field(name, table).term));
+                    names.push(name);
                 }
-                K::STR | K::NUMBER => args.push(Argument::Of(Term::text(&tree::name(&node)))),
-                _ => {}
+                Read::Name(_) => {}
+                // A name in single quotes is a text in a box, quotes and all.
+                Read::Field(name) => args.push(Argument::Of(Term::text(&format!("'{name}'")))),
+                Read::Text(text) => args.push(Argument::Of(Term::text(text))),
             }
         }
         if args.len() > 200 {
@@ -225,128 +402,151 @@ impl Lowering<'_> {
         args
     }
 
-    /// A field.
-    pub(super) fn field(&self, name: &str, table: &Table) -> Val {
-        if let Some((list, element)) = &self.element
-            && list == name
-        {
-            return Val {
-                field: true,
-                ..Val::made(Term::element(element), Kind::Text)
-            };
-        }
-        let column = table.column(name);
-        Val {
-            term: table.read(name),
-            kind: column.kind,
-            list: column.list,
-            field: true,
-            whole: false,
-        }
-    }
-
-    /// An expression as a condition.
-    pub(super) fn test(&mut self, of: &Node, table: &Table) -> Predicate {
-        self.cond(&tree::condition(of), table, Grammar::Expression)
-    }
-
-    /// A condition, with the shape it is written in.
-    pub(super) fn cond(&mut self, of: &Cond, table: &Table, grammar: Grammar) -> Predicate {
-        let made = match of {
-            Cond::All(all) => {
-                Predicate::all(all.iter().map(|c| self.cond(c, table, grammar)).collect())
-            }
-            Cond::Any(any) => {
-                Predicate::some_of(any.iter().map(|c| self.cond(c, table, grammar)).collect())
-            }
-            Cond::Not(one, _) => {
+    /// An expression as a condition, with the shape it is written in.
+    // unproved(pending #5244)
+    pub(super) fn test(&mut self, of: &Expr, table: &Table) -> Predicate {
+        let made = match &of.says {
+            Says::All(all) => Predicate::all(all.iter().map(|c| self.test(c, table)).collect()),
+            Says::Any(any) => Predicate::some_of(any.iter().map(|c| self.test(c, table)).collect()),
+            Says::Not(one) => {
                 self.negated = !self.negated;
-                let one = self.cond(one, table, grammar);
+                let one = self.test(one, table);
                 self.negated = !self.negated;
                 Predicate::not(Predicate::settle(one))
             }
-            Cond::Xor(a, b) => {
-                let a = Term::bool(Predicate::settle(self.cond(a, table, grammar)));
-                let b = Term::bool(Predicate::settle(self.cond(b, table, grammar)));
+            Says::Xor(a, b) => {
+                let a = Term::bool(Predicate::settle(self.test(a, table)));
+                let b = Term::bool(Predicate::settle(self.test(b, table)));
                 let made = is(a, Op::Eq(None), b).negated();
                 if levels(made.draft()) > DEEP {
-                    let (span, via) = self.at(of.range());
                     let unknown = Boxed::new("xor", Why::Unsupported, vec![Argument::Row]);
-                    Predicate::truth(Term::boxed(unknown).at(span, &via))
+                    Predicate::truth(Term::boxed(unknown).at(of.at.span, &of.at.via))
                 } else {
                     made
                 }
             }
-            Cond::One(node) => match grammar {
-                Grammar::Search => self.search_test(node, table),
-                Grammar::Expression => self.expression_test(node, table),
-            },
+            _ => self.expression_test(of, table),
         };
-        let (span, via) = self.at(of.range());
-        made.at(span, &via)
+        made.at(of.at.span, &of.at.via)
     }
 
-    fn expression_test(&mut self, of: &Node, table: &Table) -> Predicate {
+    /// What is no connective, as a condition.
+    // unproved(pending #5244)
+    fn expression_test(&mut self, of: &Expr, table: &Table) -> Predicate {
         match self.made(of, table) {
             Made::Test(test) => test,
             // `where x` is an error in Splunk, unless what it calls is not
             // known here.
-            Made::Value(value) => {
-                let (span, via) = self.place(of);
-                Predicate::truth(value.term.at(span, &via))
-            }
+            Made::Value(value) => Predicate::truth(value.term.at(of.at.span, &of.at.via)),
         }
     }
 
     /// An expression as a value.
-    pub(super) fn value(&mut self, of: &Node, table: &Table) -> Val {
+    // unproved(pending #5244)
+    pub(super) fn value(&mut self, of: &Expr, table: &Table) -> Val {
+        let (span, via) = (of.outer.span, &of.outer.via);
         match self.made(of, table) {
-            Made::Value(value) => {
-                let (span, via) = self.place(of);
-                Val {
-                    term: value.term.at(span, &via),
-                    ..value
-                }
-            }
+            Made::Value(value) => Val {
+                term: value.term.at(span, via),
+                ..value
+            },
             // "Fields cannot be assigned a boolean result."
-            Made::Test(test) => {
-                let (span, via) = self.place(of);
-                Val::made(Term::bool(test).at(span, &via), Kind::Text)
-            }
+            Made::Test(test) => Val::made(Term::bool(test).at(span, via), Kind::Text),
         }
     }
 
-    pub(super) fn made(&mut self, of: &Node, table: &Table) -> Made {
-        match of.kind() {
-            K::IDENTIFIER => self.names(&text(of), table).into(),
-            K::NUMBER => constant(&text(of)).into(),
-            K::STR => {
-                let written = text(of);
-                match quoted(&written) {
-                    Some((inside, '\'')) => self.field(inside, table).into(),
-                    Some((inside, _)) => {
-                        Val::made(Term::text(&unescaped(inside)), Kind::Str).into()
+    /// An expression with a sign before it.
+    // unproved(pending #5244)
+    fn unary(&mut self, of: &Expr, table: &Table) -> Made {
+        match &of.says {
+            Says::Minus(inner) => {
+                let value = self.value(inner, table);
+                if let Some(n) = value.integer() {
+                    return Val {
+                        whole: true,
+                        ..Val::made(whole(n.saturating_neg()), Kind::Num)
                     }
-                    None => Val::made(Term::text(&written), Kind::Str).into(),
+                    .into();
                 }
+                self.arithmetic("subtract", constant("0"), value).into()
             }
-            K::BOOLEAN => self.field(&text(of), table).into(),
-            K::PAREN_EXPR => match of.children().next() {
-                Some(inner) => self.made(&inner, table),
-                None => self.unknown(of, table).into(),
-            },
-            K::UNARY_EXPR => self.unary(of, table),
-            K::BIN_EXPR => self.binary(of, table),
-            K::FUNCTION_CALL => self.call(of, table),
-            K::MACRO_CALL => {
-                let of = macro_box(of, vec![Argument::Row]);
-                Val::made(Term::boxed(of), Kind::Text).listed(true).into()
+            Says::Plus(inner) => {
+                let value = self.value(inner, table);
+                self.arithmetic("add", constant("0"), value).into()
+            }
+            _ => Made::Test(self.test(of, table)),
+        }
+    }
+
+    /// Operands with operators between them, and the comparisons. It and
+    /// `unary` are apart from `made` to keep each frame of the descent small.
+    // unproved(pending #5244)
+    fn binary(&mut self, of: &Expr, table: &Table) -> Made {
+        match &of.says {
+            Says::Chain(first, rest) => {
+                let mut value = self.value(first, table);
+                for (join, side) in rest {
+                    let right = self.value(side, table);
+                    value = self.operate(*join, value, right);
+                    let made = value.term.draft();
+                    if parts(made) > 20_000 || levels(made) > DEEP {
+                        return self.unknown(of, table).into();
+                    }
+                }
+                value.into()
+            }
+            Says::Among(tested, values) => {
+                let tested = self.value(tested, table);
+                let values = values.iter().map(|v| self.value(v, table)).collect();
+                Made::Test(self.one_of(&tested, values))
+            }
+            Says::AmongMacro(tested, called) => {
+                let tested = self.value(tested, table);
+                let args = vec![Argument::Of(tested.term), Argument::Row];
+                Made::Test(self.unsure(macro_box(called, args)))
+            }
+            Says::Like(tested, pattern) => {
+                let tested = self.value(tested, table);
+                let pattern = self.value(pattern, table);
+                self.like(&tested, &pattern)
+                    .map_or_else(|| self.unknown(of, table).into(), Made::Test)
+            }
+            Says::Compare(sign, written, left, right) => {
+                let tested = self.value(left, table);
+                let value = self.value(right, table);
+                Made::Test(self.compare(*sign, &tested, value).written(written))
             }
             _ => self.unknown(of, table).into(),
         }
     }
 
+    // unproved(pending #5244)
+    pub(super) fn made(&mut self, of: &Expr, table: &Table) -> Made {
+        match &of.says {
+            Says::Name(name) => self.names(name, table).into(),
+            Says::Number(number) => constant(number).into(),
+            Says::Field(name) => self.field(name, table).into(),
+            Says::Text(text) => Val::made(Term::text(text), Kind::Str).into(),
+            Says::All(_) | Says::Any(_) | Says::Xor(..) | Says::Not(_) => {
+                Made::Test(self.test(of, table))
+            }
+            Says::Minus(_) | Says::Plus(_) => self.unary(of, table),
+            Says::Chain(..)
+            | Says::Among(..)
+            | Says::AmongMacro(..)
+            | Says::Like(..)
+            | Says::Compare(..) => self.binary(of, table),
+            Says::Call(name, args) => self.call(name, args, of, table),
+            Says::Macro(called) => {
+                let of = macro_box(called, vec![Argument::Row]);
+                Val::made(Term::boxed(of), Kind::Text).listed(true).into()
+            }
+            Says::Unread(..) => self.unknown(of, table).into(),
+        }
+    }
+
     /// A name without quotes, in which a point puts two fields together.
+    // unproved(pending #5244)
     fn names(&self, of: &str, table: &Table) -> Val {
         let several = of.contains('.') && of.split('.').all(|p| !p.is_empty());
         if !several {
@@ -365,91 +565,13 @@ impl Lowering<'_> {
         Val::made(Term::call("concat", of), Kind::Str)
     }
 
-    fn unary(&mut self, of: &Node, table: &Table) -> Made {
-        let Some(inner) = of.children().next() else {
-            return self.unknown(of, table).into();
-        };
-        match tree::tokens(of).first() {
-            Some(K::MINUS) => {
-                let value = self.value(&inner, table);
-                if let Some(n) = value.integer() {
-                    return Val {
-                        whole: true,
-                        ..Val::made(whole(n.saturating_neg()), Kind::Num)
-                    }
-                    .into();
-                }
-                self.arithmetic("subtract", constant("0"), value).into()
-            }
-            Some(K::PLUS) => {
-                let value = self.value(&inner, table);
-                self.arithmetic("add", constant("0"), value).into()
-            }
-            _ => Made::Test(self.test(of, table)),
-        }
-    }
-
-    fn binary(&mut self, of: &Node, table: &Table) -> Made {
-        let joins = tree::tokens(of);
-        let sides = nodes(of);
-        let Some(first) = joins.first().copied() else {
-            return self.unknown(of, table).into();
-        };
-        if sides.len() != joins.len() + 1 {
-            return self.unknown(of, table).into();
-        }
-        match first {
-            K::AND_KW | K::AND_LOWER_KW | K::OR_KW | K::OR_LOWER_KW | K::XOR_KW => {
-                Made::Test(self.test(of, table))
-            }
-            K::PLUS | K::MINUS | K::DOT | K::STAR | K::SLASH | K::PERCENT => {
-                let mut sides = sides.iter();
-                let mut value = match sides.next() {
-                    Some(side) => self.value(side, table),
-                    None => return self.unknown(of, table).into(),
-                };
-                for (join, side) in joins.iter().zip(sides) {
-                    let right = self.value(side, table);
-                    value = self.operate(*join, value, right);
-                    let made = value.term.draft();
-                    if parts(made) > 20_000 || levels(made) > DEEP {
-                        return self.unknown(of, table).into();
-                    }
-                }
-                value.into()
-            }
-            _ => {
-                // `a < b < c` is an error in Splunk.
-                let [left, right] = sides.as_slice() else {
-                    return self.unknown(of, table).into();
-                };
-                let tested = self.value(left, table);
-                match first {
-                    K::IN_KW | K::IN_LOWER_KW => {
-                        let values = nodes(right).iter().map(|v| self.value(v, table)).collect();
-                        Made::Test(self.one_of(&tested, values))
-                    }
-                    K::LIKE_KW | K::LIKE_LOWER_KW => {
-                        let pattern = self.value(right, table);
-                        self.like(&tested, &pattern)
-                            .map_or_else(|| self.unknown(of, table).into(), Made::Test)
-                    }
-                    _ => {
-                        let value = self.value(right, table);
-                        let written = joined(first);
-                        Made::Test(self.compare(first, &tested, value).written(written))
-                    }
-                }
-            }
-        }
-    }
-
-    fn operate(&mut self, join: K, left: Val, right: Val) -> Val {
+    // unproved(pending #5244)
+    fn operate(&mut self, join: Join, left: Val, right: Val) -> Val {
         let concat =
             |left: &Val, right: &Val| Term::call("concat", vec![left.plain(), right.plain()]);
         match join {
-            K::DOT => Val::made(concat(&left, &right), Kind::Str),
-            K::PLUS => {
+            Join::Point => Val::made(concat(&left, &right), Kind::Str),
+            Join::Plus => {
                 let numeric = |v: &Val| matches!(v.kind, Kind::Num | Kind::Time);
                 if numeric(&left) && numeric(&right) {
                     self.arithmetic("add", left, right)
@@ -475,13 +597,14 @@ impl Lowering<'_> {
                     Val::made(either, Kind::Text)
                 }
             }
-            K::MINUS => self.arithmetic("subtract", left, right),
-            K::STAR => self.arithmetic("multiply", left, right),
-            K::SLASH => self.arithmetic("divide", left, right),
-            _ => self.arithmetic("modulo", left, right),
+            Join::Minus => self.arithmetic("subtract", left, right),
+            Join::Times => self.arithmetic("multiply", left, right),
+            Join::Over => self.arithmetic("divide", left, right),
+            Join::Modulo => self.arithmetic("modulo", left, right),
         }
     }
 
+    // unproved(pending #5244)
     fn arithmetic(&mut self, what: &str, left: Val, right: Val) -> Val {
         let add = matches!(what, "add" | "subtract");
         match (left.kind, right.kind) {
@@ -519,15 +642,16 @@ impl Lowering<'_> {
     }
 
     /// Two values compared.
-    pub(super) fn compare(&mut self, join: K, left: &Val, right: Val) -> Predicate {
-        let not = matches!(join, K::NE | K::LT_GT);
-        let equal = not || matches!(join, K::EQ | K::EQ2);
-        let op = || match join {
-            K::LT => Op::Lt,
-            K::LE => Op::Le,
-            K::GT => Op::Gt,
-            K::GE => Op::Ge,
-            _ => Op::Eq(None),
+    // unproved(pending #5244)
+    pub(super) fn compare(&mut self, sign: Sign, left: &Val, right: Val) -> Predicate {
+        let not = sign == Sign::Ne;
+        let equal = not || sign == Sign::Eq;
+        let op = || match sign {
+            Sign::Lt => Op::Lt,
+            Sign::Le => Op::Le,
+            Sign::Gt => Op::Gt,
+            Sign::Ge => Op::Ge,
+            Sign::Eq | Sign::Ne => Op::Eq(None),
         };
         let negated = |p: Predicate| if not { p.negated() } else { p };
         if left.kind == Kind::Time && right.kind == Kind::Time {
@@ -571,6 +695,7 @@ impl Lowering<'_> {
 
     /// `x IN (a, b)`, which is `x=a OR x=b`: one test where its values are of one
     /// type.
+    // unproved(pending #5244)
     fn one_of(&mut self, tested: &Val, values: Vec<Val>) -> Predicate {
         let texts = values.iter().all(Val::wants_text);
         let numbers = values.iter().all(|v| v.integer().is_some());
@@ -587,11 +712,12 @@ impl Lowering<'_> {
         }
         let of = values
             .into_iter()
-            .map(|v| self.compare(K::EQ, tested, v))
+            .map(|v| self.compare(Sign::Eq, tested, v))
             .collect();
         Predicate::some_of(of)
     }
 
+    // unproved(pending #5244)
     fn like(&self, tested: &Val, pattern: &Val) -> Option<Predicate> {
         // A backslash escapes nothing here, as it would in the module.
         let written = pattern.literal()?.replace('\\', "\\\\");
@@ -602,21 +728,14 @@ impl Lowering<'_> {
         ))
     }
 
-    fn arguments(of: &Node) -> Vec<Node> {
-        of.children().skip(1).collect()
-    }
-
-    /// A call of a function.
-    fn call(&mut self, of: &Node, table: &Table) -> Made {
-        let Some(name) = of.children().next().map(|n| tree::word(&n)) else {
-            return self.unknown(of, table).into();
-        };
-        let args = Self::arguments(of);
+    /// A call of a function, `of` being the whole of it.
+    // unproved(pending #5244)
+    fn call(&mut self, name: &str, args: &[Expr], of: &Expr, table: &Table) -> Made {
         let profile = self.session.profile;
-        let made = match profile.row("eval", &name) {
+        let made = match profile.row("eval", name) {
             Some(row) => match &row.lowers {
-                Lowers::Code(_) => self.coded(&name, &args, table),
-                Lowers::Term(_) | Lowers::Test(_) => self.filled(&name, row, &args, table),
+                Lowers::Code(_) => self.coded(name, args, table),
+                Lowers::Term(_) | Lowers::Test(_) => self.filled(name, row, args, table),
                 Lowers::Box(_) | Lowers::Nothing(_) => None,
             },
             None => None,
@@ -636,8 +755,8 @@ impl Lowering<'_> {
                 Made::Test(t) => Argument::Of(Term::bool(t)),
             })
             .collect();
-        let boxed = self.boxed("eval", &name, args);
-        let row = profile.row("eval", &name);
+        let boxed = self.boxed("eval", name, args);
+        let row = profile.row("eval", name);
         if row.is_some_and(|r| r.gives.as_deref() == Some("bool")) {
             return Made::Test(self.unsure(boxed));
         }
@@ -647,7 +766,8 @@ impl Lowering<'_> {
     }
 
     /// A row whose expression is in the profile.
-    fn filled(&mut self, name: &str, row: &Row, args: &[Node], table: &Table) -> Option<Made> {
+    // unproved(pending #5244)
+    fn filled(&mut self, name: &str, row: &Row, args: &[Expr], table: &Table) -> Option<Made> {
         // A row that splices in all it is given would make a call of nothing.
         if args.is_empty() && matches!(name, "coalesce" | "mvappend") {
             return None;
@@ -710,15 +830,16 @@ impl Lowering<'_> {
 
     /// The answer of a function does not depend on this argument. In a macro its
     /// place is that of the whole call, which has other parts: nothing is said.
-    fn needless(&mut self, of: &Node, because: &'static str) {
-        let (at, via) = self.place(of);
-        if via.is_empty() {
-            self.session.leave_out(at, because);
+    // unproved(pending #5244)
+    fn needless(&mut self, of: &Expr, because: &'static str) {
+        if of.outer.via.is_empty() {
+            self.session.leave_out(of.outer.span, because);
         }
     }
 
+    // unproved(pending #5244)
     #[expect(clippy::too_many_lines, reason = "one arm for each function")]
-    fn coded(&mut self, name: &str, args: &[Node], table: &Table) -> Option<Made> {
+    fn coded(&mut self, name: &str, args: &[Expr], table: &Table) -> Option<Made> {
         let list = |of: Term| Val::made(full(of), Kind::Text).listed(true);
         let made: Made = match (name, args) {
             ("case", _) if args.len().is_multiple_of(2) && !args.is_empty() => {
@@ -730,7 +851,7 @@ impl Lowering<'_> {
             ("nullif", [a, b]) => {
                 let a = self.value(a, table);
                 let b = self.value(b, table);
-                let same = self.compare(K::EQ, &a, b);
+                let same = self.compare(Sign::Eq, &a, b);
                 let none = Term::constant(Constant::Missing);
                 let of = Term::choose(vec![(same, none)], Some(a.plain()));
                 Val::made(of, plain_kind(a.kind)).listed(a.list).into()
@@ -855,12 +976,15 @@ impl Lowering<'_> {
                 list(of).into()
             }
             ("mvmap", [field, each]) => {
-                let name = tree::name(field);
+                // The element is read by the name, with quotes or without.
+                let (Says::Name(name) | Says::Field(name)) = &field.says else {
+                    return None;
+                };
                 let of = self.value(field, table);
                 if !of.field {
                     return None;
                 }
-                let inner = self.element.replace((name, "it".to_owned()));
+                let inner = self.element.replace((name.clone(), "it".to_owned()));
                 let each = self.value(each, table);
                 self.element = inner;
                 let of = Term::call("list_map", vec![of.plain()])
@@ -931,7 +1055,7 @@ impl Lowering<'_> {
                 } else {
                     Term::call("bin", vec![at]).with("width", "1s")
                 };
-                let at = self.relative(at, modifier.literal()?)?;
+                let at = self.relative(at, modifier.literal()?.trim())?;
                 Val::made(at, Kind::Time).into()
             }
             ("round", [of, rest @ ..]) if rest.len() < 2 => {
@@ -980,19 +1104,12 @@ impl Lowering<'_> {
     }
 
     /// The one field that the condition of an `mvfilter` reads.
-    fn only_field(&self, of: &Node, table: &Table) -> Option<(String, Val)> {
+    // unproved(pending #5244)
+    fn only_field(&self, of: &Expr, table: &Table) -> Option<(String, Val)> {
         let mut name: Option<String> = None;
-        for node in of.descendants() {
-            let called = node.parent().is_some_and(|p| {
-                p.kind() == K::FUNCTION_CALL && p.children().next().as_ref() == Some(&node)
-            });
-            let here = match node.kind() {
-                K::IDENTIFIER if !called => text(&node),
-                K::STR => match quoted(&text(&node)) {
-                    Some((inside, '\'')) => inside.to_owned(),
-                    _ => continue,
-                },
-                _ => continue,
+        for read in reads(of) {
+            let (Read::Name(here) | Read::Field(here)) = read else {
+                continue;
             };
             if name.as_ref().is_some_and(|n| *n != here) {
                 return None;
@@ -1006,7 +1123,8 @@ impl Lowering<'_> {
 
     /// `case`, and `validate`, which gives the value of the first condition that
     /// is not true.
-    fn cases(&mut self, args: &[Node], table: &Table, not: bool) -> Val {
+    // unproved(pending #5244)
+    fn cases(&mut self, args: &[Expr], table: &Table, not: bool) -> Val {
         let mut cases = Vec::new();
         let mut kinds = Vec::new();
         let mut list = false;
@@ -1032,6 +1150,7 @@ impl Lowering<'_> {
 }
 
 impl Val {
+    // unproved(pending #5244)
     fn kind_of_one(&self) -> Kind {
         if self.kind == Kind::Num {
             Kind::Num
@@ -1041,6 +1160,7 @@ impl Val {
     }
 }
 
+// unproved(pending #5244)
 const fn plain_kind(of: Kind) -> Kind {
     match of {
         Kind::Time => Kind::Num,
@@ -1049,6 +1169,7 @@ const fn plain_kind(of: Kind) -> Kind {
 }
 
 /// A value as a time of the module's.
+// unproved(pending #5244)
 pub(super) fn timed(of: Val) -> Term {
     if of.kind == Kind::Time {
         of.term
@@ -1059,6 +1180,7 @@ pub(super) fn timed(of: Val) -> Term {
 
 /// `isnum`, `isstr` and `isint`: a field's text is a number when it reads as
 /// one, and what a function made is what the function makes.
+// unproved(pending #5244)
 fn typed(name: &str, of: &Val) -> Option<Predicate> {
     let there = Predicate::present(Term::call("cast", vec![of.plain()]).with("to", "string"));
     Some(match (name, of.kind) {
@@ -1076,6 +1198,7 @@ fn typed(name: &str, of: &Val) -> Option<Predicate> {
 }
 
 /// `substr`, from 1, or from the end.
+// unproved(pending #5244)
 fn cut(of: &Term, start: i64, many: Option<i64>) -> Term {
     let none = || Term::constant(Constant::Missing);
     if many.is_some_and(|n| n < 0) {
@@ -1099,6 +1222,7 @@ fn cut(of: &Term, start: i64, many: Option<i64>) -> Term {
 }
 
 /// The values from one place of a list to another, both included.
+// unproved(pending #5244)
 fn piece(of: &Term, from: i64, to: i64) -> Option<Term> {
     let slice = |of: Term, from: Term, many: Option<Term>| {
         let mut args = vec![of, from];
@@ -1128,6 +1252,7 @@ fn piece(of: &Term, from: i64, to: i64) -> Option<Term> {
 
 /// A text with what a pattern matches replaced. An empty text stays, also where
 /// the pattern would match it.
+// unproved(pending #5244)
 pub(super) fn swapped(of: Term, regex: &str, new: &str, first: bool) -> Term {
     let (what, case) = pattern(regex);
     let swap = Term::call(
@@ -1149,49 +1274,100 @@ pub(super) fn swapped(of: Term, regex: &str, new: &str, first: bool) -> Term {
 }
 
 /// A number the search writes.
+#[verus_spec(r =>
+    ensures
+        !r.field && !r.list,
+        match number_of(trimmed(of@)) {
+            Some(v) => r.kind == Kind::Num && r.whole == (v is Int)
+                && forall|w: World, at: Scope| #[trigger] worth(w, r.term, at, v),
+            None => r.kind == Kind::Str && !r.whole
+                && forall|w: World, at: Scope| #[trigger] worth(w, r.term, at, Value::Str(trimmed(of@))),
+        },
+)]
 pub(super) fn constant(of: &str) -> Val {
     let of = of.trim();
-    if let Ok(n) = of.parse::<i64>() {
-        return Val {
-            whole: true,
-            ..Val::made(whole(n), Kind::Num)
-        };
+    match numbers::number(of) {
+        Some(numbers::Number::Whole(n)) => {
+            let term = whole(n);
+            Val {
+                whole: true,
+                ..Val::made(term, Kind::Num)
+            }
+        }
+        Some(numbers::Number::Real(bits)) => {
+            let double = Constant::Real(numbers::double(bits));
+            proof_decl! { let ghost says = double; }
+            let term = Term::constant(double);
+            proof! {
+                assert forall|w: World, at: Scope| #[trigger] worth(w, term, at, Value::Real(bits)) by {
+                    lemma_constant_worth(w, says, term, at);
+                }
+            }
+            Val::made(term, Kind::Num)
+        }
+        None => {
+            let term = Term::text(of);
+            proof! {
+                assert forall|w: World, at: Scope| #[trigger] worth(w, term, at, Value::Str(of@)) by {
+                    lemma_text_worth(w, term, at, of@);
+                }
+            }
+            Val::made(term, Kind::Str)
+        }
     }
-    match of.parse::<f64>() {
-        Ok(n) if n.is_finite() => Val::made(Term::constant(Constant::Real(n)), Kind::Num),
-        _ => Val::made(Term::text(of), Kind::Str),
+}
+
+/// The names and literals of an expression, in the order they are written. A
+/// function's own name is none, and nor are `true` and `false`.
+// unproved(pending #5244)
+fn reads(of: &Expr) -> Vec<Read> {
+    let mut found = Vec::new();
+    let mut todo = vec![of];
+    while let Some(one) = todo.pop() {
+        match &one.says {
+            Says::All(all) | Says::Any(all) | Says::Call(_, all) => todo.extend(all.iter().rev()),
+            Says::Xor(a, b) | Says::Compare(_, _, a, b) | Says::Like(a, b) => {
+                todo.extend([&**b, &**a]);
+            }
+            Says::Not(a) | Says::Minus(a) | Says::Plus(a) | Says::AmongMacro(a, _) => todo.push(a),
+            Says::Among(tested, values) => {
+                todo.extend(values.iter().rev());
+                todo.push(tested);
+            }
+            Says::Chain(first, rest) => {
+                todo.extend(rest.iter().rev().map(|(_, side)| side));
+                todo.push(first);
+            }
+            Says::Name(name) => {
+                if !matches!(name.as_str(), "true" | "false" | "TRUE" | "FALSE") {
+                    found.push(Read::Name(name.clone()));
+                }
+            }
+            Says::Field(name) => found.push(Read::Field(name.clone())),
+            Says::Number(written) | Says::Text(written) => {
+                found.push(Read::Text(written.clone()));
+            }
+            Says::Macro(_) => {}
+            Says::Unread(_, reads) => found.extend(reads.iter().map(again)),
+        }
+    }
+    found
+}
+
+// unproved(pending #5244)
+fn again(of: &Read) -> Read {
+    match of {
+        Read::Name(name) => Read::Name(name.clone()),
+        Read::Field(name) => Read::Field(name.clone()),
+        Read::Text(text) => Read::Text(text.clone()),
     }
 }
 
 /// A macro nobody gave: a box over `args`, and what the call gives it.
-pub(super) fn macro_box(of: &Node, mut args: Vec<Argument>) -> Boxed {
-    let written = text(of);
-    if let Some((_, given)) = written.trim_matches('`').split_once('(') {
-        let given = given.trim_end();
-        args.push(Argument::Of(Term::text(
-            given.strip_suffix(')').unwrap_or(given),
-        )));
+// unproved(pending #5244)
+pub(super) fn macro_box(of: &Called, mut args: Vec<Argument>) -> Boxed {
+    if let Some(given) = &of.given {
+        args.push(Argument::Of(Term::text(given)));
     }
-    Boxed::new(&macro_name(of), Why::Unresolved, args)
-}
-
-/// A macro's name as it is called, without its arguments.
-fn macro_name(of: &Node) -> String {
-    let written = text(of);
-    let inside = written.trim_matches('`');
-    let name = inside.split('(').next().unwrap_or(inside).trim();
-    format!("`{name}`")
-}
-
-const fn joined(of: K) -> &'static str {
-    match of {
-        K::EQ => "=",
-        K::EQ2 => "==",
-        K::NE => "!=",
-        K::LT_GT => "<>",
-        K::LT => "<",
-        K::LE => "<=",
-        K::GT => ">",
-        _ => ">=",
-    }
+    Boxed::new(&format!("`{}`", of.name), Why::Unresolved, args)
 }

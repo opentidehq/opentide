@@ -4,18 +4,16 @@
 //! `sequence=true`. A link is a condition of the later of its two steps, and a
 //! `keep` says how many matches an event of the root query has.
 //!
-//! Verus: out of scope (rule 4): it is driven from `rowan` trees
+//! Verus: pending #5245
 
 use opentide_core::ByteSpan;
-use opentide_cql::ast;
-use opentide_parse::ast::AstNode;
+use opentide_cql::reading::{self, Arg, Call, Given, Kind, Stage};
 
 use crate::form::{Duration, From, Keys, Limit, Op, Order, Plan, Predicate, Sequence, Step, Term};
 use crate::words::{Dir, Edge, MissingKey, PickKind, Place, StepTies, Truth};
 
 mod aggregation;
 
-use super::args::{Arg, Call};
 use super::text;
 use super::{Columns, DEPTH, Event, Flow, Lowerer, Written};
 
@@ -38,7 +36,7 @@ type Ends = ((usize, String), (usize, String), ByteSpan);
 /// One named query.
 struct Query {
     name: String,
-    steps: Vec<ast::Step>,
+    steps: Vec<reading::Step>,
     links: Vec<Link>,
     include: Vec<String>,
     /// `include: *`.
@@ -69,16 +67,14 @@ struct Pattern {
 
 /// Whether a saved search only picks events and changes their fields, as a
 /// query of `correlate()` does: it has no link and no aggregate function.
-fn picks_only(written: Written<'_>, call: &ast::SavedQuery) -> bool {
-    let Some((one, inner)) = written.called(text::span(call.syntax()).start) else {
+fn picks_only(written: Written<'_>, at: usize) -> bool {
+    let Some((one, inner)) = written.called(at) else {
         return false;
     };
-    one.steps.iter().all(|step| match step {
-        ast::Step::StatsShorthand(_) | ast::Step::LinkConstraint(_) => false,
-        ast::Step::FunctionCall(of) => Call::read(inner.text, of)
-            .function
-            .is_some_and(|f| !f.aggregate),
-        ast::Step::SavedQuery(of) => picks_only(inner, of),
+    one.steps.iter().all(|step| match &step.is {
+        Stage::Stats(_) | Stage::Link(..) => false,
+        Stage::Call(of) => of.function().is_some_and(|f| !f.aggregate),
+        Stage::Saved => picks_only(inner, step.at.start),
         _ => true,
     })
 }
@@ -96,59 +92,54 @@ impl Lowerer<'_> {
     fn correlate_query(&self, of: &Arg) -> Option<Query> {
         let mut include = Vec::new();
         let mut all = false;
-        let expr = match ast::AttributedExpr::cast(of.node.clone())? {
-            ast::AttributedExpr::Expr(expr) => expr,
-            ast::AttributedExpr::AttributedExpression(with) => {
-                for attribute in with.expression_attributes() {
-                    let name = text::text(self.query, attribute.name()?.syntax());
+        let expr = match &of.is {
+            Given::Expr(expr) => expr,
+            Given::With(expr, attributes) => {
+                for (name, value) in attributes {
                     if !name.eq_ignore_ascii_case("include") {
                         return None;
                     }
-                    for one in Arg::new(attribute.value()?.syntax().clone()).elements() {
-                        match one.literal(self.query)? {
+                    for one in Arg::of(value.clone()).elements() {
+                        match one.literal()? {
                             name if name == "*" => all = true,
                             name if name.contains('*') => return None,
                             name => include.push(name),
                         }
                     }
                 }
-                with.expression()?
+                expr
             }
+            Given::Word(..) | Given::Assign(_) => return None,
         };
-        let ast::Expr::NamedSubquery(named) = expr else {
+        let Kind::Named(name, Some(pipeline)) = &expr.is else {
             return None;
         };
-        let pipeline = named.query()?.pipeline()?;
         let mut steps = Vec::new();
         let mut links = Vec::new();
-        for step in pipeline.steps() {
-            match step {
-                ast::Step::LinkConstraint(link) => links.push(Link {
-                    field: text::field_name(self.query, link.left()?.syntax()),
-                    other: text::field_name(self.query, link.right()?.syntax()),
-                    at: text::span(link.syntax()),
+        for step in &pipeline.steps {
+            match &step.is {
+                Stage::Link(field, other) => links.push(Link {
+                    field: field.clone(),
+                    other: other.clone(),
+                    at: step.at,
                 }),
                 // A saved search can hold a link, which is not read here.
-                ast::Step::SavedQuery(ref of) if !picks_only(self.as_written(), of) => return None,
+                Stage::Saved if !picks_only(self.as_written(), step.at.start) => return None,
                 // A query only picks events and changes their fields.
-                ast::Step::StatsShorthand(_) => return None,
-                ast::Step::FunctionCall(ref of)
-                    if Call::read(self.query, of)
-                        .function
-                        .is_none_or(|f| f.aggregate) =>
-                {
+                Stage::Stats(_) => return None,
+                Stage::Call(of) if of.function().is_none_or(|f| f.aggregate) => {
                     return None;
                 }
-                step => steps.push(step),
+                _ => steps.push(step.clone()),
             }
         }
         Some(Query {
-            name: text::text(self.query, named.name()?.syntax()).to_owned(),
+            name: name.clone(),
             steps,
             links,
             include,
             all,
-            at: text::span(named.syntax()),
+            at: expr.at,
         })
     }
 
@@ -187,7 +178,7 @@ impl Lowerer<'_> {
     /// other than a time.
     fn correlate_order(&self, call: &Call, at: ByteSpan) -> Option<Order> {
         let by = call.all("sequenceBy");
-        let mut names = by.iter().map(|a| a.literal(self.query));
+        let mut names = by.iter().map(|a| a.literal());
         let time = match names.next() {
             None => "$time",
             Some(first) => match first?.as_str() {
@@ -241,16 +232,15 @@ impl Lowerer<'_> {
             .collect::<Option<_>>()?;
         // An argument that names a field of another query is a link too.
         let names: Vec<String> = queries.iter().map(|q| format!("{}.", q.name)).collect();
-        let refers = |step: &ast::Step| {
-            let ast::Step::SavedQuery(of) = step else {
+        let refers = |step: &reading::Step| {
+            let Stage::Saved = step.is else {
                 return false;
             };
-            of.saved_query_arguments()
-                .filter_map(|a| a.value())
-                .any(|v| {
-                    let value = text::unquote(text::text(self.query, v.syntax()));
-                    names.iter().any(|n| value.starts_with(n.as_str()))
-                })
+            let given = self.saved.given.get(&self.stage_key(step.at));
+            given
+                .into_iter()
+                .flatten()
+                .any(|value| names.iter().any(|n| value.starts_with(n.as_str())))
         };
         if queries.iter().any(|q| q.steps.iter().any(refers)) {
             return None;
@@ -258,10 +248,10 @@ impl Lowerer<'_> {
         let shared: Vec<String> = call
             .all("globalConstraints")
             .iter()
-            .map(|a| a.literal(self.query))
+            .map(|a| a.literal())
             .collect::<Option<_>>()?;
-        let ordered = call.flag(self.query, "sequence", false)?;
-        let constraints = call.flag(self.query, "includeConstraintValues", true)?;
+        let ordered = call.flag("sequence", false)?;
+        let constraints = call.flag("includeConstraintValues", true)?;
         let alike = |(i, q): (usize, &Query)| queries.iter().skip(i + 1).any(|p| p.name == q.name);
         if !(2..=QUERIES).contains(&queries.len())
             || queries.iter().enumerate().any(alike)
@@ -272,20 +262,20 @@ impl Lowerer<'_> {
         let root = match call.get("root") {
             None => 0,
             Some(root) => {
-                let root = root.literal(self.query)?;
+                let root = root.literal()?;
                 queries.iter().position(|q| q.name == root)?
             }
         };
         let (per_root, most) = match call.get("maxPerRoot") {
             None => (1, Limit::by(From::Default, 1)),
             Some(most) => {
-                let most: u32 = most.literal(self.query)?.parse().ok()?;
+                let most: u32 = most.literal()?.parse().ok()?;
                 (most, Limit::stated(most))
             }
         };
         let seconds = match call.get("within") {
             None => None,
-            Some(within) => Some(text::seconds(&within.literal(self.query)?)?),
+            Some(within) => Some(text::seconds(&within.literal()?)?),
         };
         let within = seconds.map(|s| Limit::stated(Duration::seconds(s)));
         let more = self.more(call, cols, &queries, (ordered, seconds))?;

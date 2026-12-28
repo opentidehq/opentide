@@ -141,14 +141,16 @@ StatsCommand =
 // so that `stats_items()` keeps their order.
 StatsItem = AggregateItem | MacroCall
 
-OverClause = 'over' (Identifier | Glob | Str | PrefixClause | MacroCall | Subsearch) CommandOption*
+OverClause = 'over' ','* (Identifier | FunctionCall | Glob | Str | PrefixClause | MacroCall | Subsearch) (CommandOption | ',')*
 
-// where count in top5, where count > 10: a name or call, the operator, a name or number.
-ChartWhere = 'where' (FunctionCall | Identifier | Number | 'in' | 'notin' | '=' | '!=' | '<' | '>' | '<=' | '>=')*
+// where count in top5, where count > 10: a name or call, the operator, a name or number, with the
+// chart's options anywhere among them.
+ChartWhere = 'where' (FunctionCall | Identifier | Number | Str | SearchWord | CommandOption | 'in' | 'notin' | '<' | '>' | ',')*
 
 ChartValue = Identifier | Number
 
-ByClause = 'by' (Identifier | Glob | Str | PrefixClause | MacroCall | Subsearch | CommandOption | ',')*
+// In `tstats` the word may be `groupby`.
+ByClause = 'by' (Identifier | FunctionCall | Glob | Str | PrefixClause | MacroCall | Subsearch | CommandOption | ',')*
 
 // `count`, `dc(src) as c`, `values(*) as *`: the function or name, then the
 // alias after `as`.
@@ -161,46 +163,55 @@ AliasName = Identifier | Glob | Str
 // The first child is the name; the rest are the arguments.
 FunctionCall = (Expr | PrefixClause | Glob | '(' | ')' | ',')*
 
-RexCommand = 'rex' (CommandOption | 'field' | ',' | Str)*
+// The pattern is a string, or a word of nearly any characters: `rex (?<user>\w+)`.
+RexCommand = 'rex' (CommandOption | 'field' | ',' | Str | SearchWord)*
 
 TableCommand = 'table' (FieldName | ',')*
 
 FieldName = Identifier | Glob | Str | MacroCall
 
-RenameCommand = 'rename' (RenameItem | ',')*
+RenameCommand = 'rename' (RenameItem | MacroCall | ',')*
 
-RenameItem = (Identifier | Glob | Str | FunctionCall | ',' | 'as')*
+// `a as b`, `a to b` and `a -> b`: `to` and both tokens of the arrow are the keyword `as`.
+RenameItem = (Identifier | Glob | Str | MacroCall | ',' | 'as')*
 
-RenameOld = Identifier | Glob | Str | FunctionCall
+RenameOld = Identifier | Glob | Str | MacroCall
 
 FieldsCommand = 'fields' ('-' | '+')? (FieldName | ',')*
 
-DedupCommand = 'dedup' Number? (DedupOption | FieldName | ',')* ('sortby' (SortItem | DedupOption | ',')*)?
+DedupCommand = 'dedup' (Number | DedupOption | FieldName | ',')* ('sortby' (SortItem | DedupOption | ',')*)?
 
 DedupOption = ('keepevents' | 'keepempty' | 'consecutive') '=' (Boolean | Identifier | Number | Str)
 
-SortCommand = 'sort' Number? (CommandOption | SortItem | ',')* ('desc' | 'd')?
+SortCommand = 'sort' (Number | CommandOption | SortItem | ',' | 'desc' | 'd')*
 
-SortItem = ('+' | '-')? (Identifier | Str | FunctionCall)
+SortItem = ('+' | '-')? ','* (Identifier | Glob | Str | FunctionCall)
 
 HeadCommand = 'head' (Expr | CommandOption | ',')*
 
-TailCommand = 'tail' (Number | CommandOption)?
+TailCommand = 'tail' (Number | CommandOption | ',')*
 
-JoinCommand = 'join' (CommandOption | Identifier | Str | ',')* Subsearch
+// With a macro among the fields, the macro may stand for the dataset too.
+JoinCommand = 'join' (CommandOption | FieldName | FunctionCall | ',')* (JoinDataset | Subsearch)?
+
+// `lookup:users`, `datamodel:"A.B"`, `"savedsearch:x"`: what is joined, by its type and name.
+JoinDataset = (Identifier | Str)*
 
 LookupCommand = 'lookup' (CommandOption | LookupWord | LookupField | 'output' | 'outputnew' | ',')*
 
-// A table, a field or a macro of `lookup` and `inputlookup`, in order.
-LookupWord = Identifier | Str | MacroCall
+// The table of a lookup, or what stands for its fields, in order.
+LookupWord = Identifier | Str | MacroCall | Subsearch
 
-LookupField = field:NameOrString LookupAlias?
+// A parenthesis that touches a name is part of it: `sum(x) as total`.
+LookupField = field:LookupName LookupAlias?
 
-LookupAlias = 'as' NameOrString
+LookupAlias = 'as' (LookupName | MacroCall)
 
-MakemvCommand = 'makemv' (CommandOption | 'delim' | '=' | Str | Identifier | ',')*
+LookupName = Identifier | Str | FunctionCall
 
-MvexpandCommand = 'mvexpand' (CommandOption | Identifier | Str | '(' | ')' | ',')*
+MakemvCommand = 'makemv' (CommandOption | 'delim' | '=' | OptionValue | ',')*
+
+MvexpandCommand = 'mvexpand' (CommandOption | Identifier | Glob | Str | '(' | ')' | ',')*
 
 // `tstats`, and `mstats`, which has its shape (`'tstats'` is either word).
 TstatsCommand =
@@ -214,17 +225,18 @@ TstatsOption = name:('summariesonly' | 'prestats' | 'allow_old_summaries' | 'fil
 
 FillnullCommand = 'fillnull' (CommandOption | FieldName | ',')*
 
-ForeachCommand = 'foreach' (CommandOption | FieldName | ',')* body:Subsearch
+// With a macro among the fields, the macro may stand for the body too.
+ForeachCommand = 'foreach' (CommandOption | FieldName | FunctionCall | ',')* body:Subsearch?
 
 SpathCommand = 'spath' (CommandOption | Identifier | Str | MacroCall | Subsearch | ',')*
 
 TojsonCommand = 'tojson' (CommandOption | FieldName | FunctionCall | ',')*
 
 InputlookupCommand =
-  'inputlookup' (CommandOption | LookupWord | Subsearch)*
+  'inputlookup' (CommandOption | LookupWord | ',')*
   ('where' SearchExpression)?
 
-OutputlookupCommand = 'outputlookup' (CommandOption | Identifier | Str | MacroCall)*
+OutputlookupCommand = 'outputlookup' (CommandOption | LookupWord | ',')*
 
 // A command the catalog knows and the grammar has no rule for: any
 // arguments.
@@ -236,16 +248,23 @@ CatalogCommandName = 'catalog_command_word'
 // analysis.
 UnknownCommand = name:Identifier ArgumentList?
 
+// Of `fieldformat`, an assignment; of `metasearch`, a search; of `inputcsv`, arguments and a
+// `where` with a search.
 ArgumentList =
-  (MacroCall | Subsearch | SearchBoolean | CommandOption | Comparison | FunctionCall | Str
-  | Identifier | Number | Glob | SearchWord | ',')*
+  (Assignment | FormatAssignment | Expr | 'where' | SearchExpression
+  | SearchBoolean | CommandOption | Comparison | Glob | SearchWord | ',')*
+
+// `fieldformat sum(bytes)=...`: all that is before the `=` is one name.
+FormatAssignment = FormatName? '=' value:Expr
+
+FormatName = 'ident'*
 
 // `limit=0`, `span=1h`, `timeformat="%Y"`.
 CommandOption = name:NameOrString '=' value:OptionValue
 
 // `transaction`'s `startswith=` and `endswith=` also take a search filter:
 // `(EventCode=4781)`, `event="post_request"`.
-OptionValue = FunctionCall | Str | Number | Boolean | Identifier | Glob | SearchWord | MacroCall | ValueList | SearchGroup | FieldValue
+OptionValue = FunctionCall | Str | Number | Boolean | Identifier | Glob | SearchWord | MacroCall | ValueList | SearchGroup | FieldValue | BinExpr | UnaryExpr | ParenExpr
 
 // `x!=y`, `x>5` in a command with no rule of its own.
 Comparison = field:NameOrString operator:('!=' | '<' | '>' | '<=' | '>=') value:OptionValue
@@ -267,8 +286,12 @@ ParenExpr = '(' Expr ')'
 
 // ---- Leaves --------------------------------------------------------------
 
-// A name may end in a stray `'` (`fields - count'`), which Splunk keeps in the name.
-Identifier = ('ident' | 'number' | 'bool' | 'field_word' | 'dynamic_name' | 'token_name' | 'template_name' | 'prefix_field') 'search_word'?
+// A name is one token, or several: a stray `'` belongs to it (`fields - count'`), and `table`,
+// `fields`, `rename` and their like take every token up to a blank or a comma (`sum(b)`, `a>b`).
+Identifier =
+  ('ident' | 'number' | 'bool' | 'field_word' | 'dynamic_name' | 'token_name' | 'template_name' | 'prefix_field'
+  | 'search_word' | 'call_word' | 'string' | 'macro' | 'term_text' | '(' | ')' | '.'
+  | operator:('<' | '>' | '<>' | '!' | '!~' | '+' | '-' | '/' | '%' | '=' | '==' | '!=' | '<=' | '>=' | '=>' | '=<'))*
 
 // `.25` is the dot and the number, glued, where an expression wants an operand; so is `1.`,
 // where no operand follows the dot.
@@ -278,11 +301,20 @@ Str = 'string'
 
 Boolean = 'bool'
 
-// `*GetCurrent()*`: empty parentheses glued to a wildcard, and the word after them.
-// A `convert` key is one too: `ctime(*ttime)`, its pieces glued.
-Glob = ('glob' | '*' | '.' | 'ident' | 'number' | 'field_word' | 'search_word' | '(' | ')')*
+// A name with a wildcard, one token or several: `*GetCurrent()*`, `sum(*)`. A `convert` key is one
+// too: `ctime(*ttime)`, its pieces glued.
+Glob =
+  ('glob' | '*'
+  | 'ident' | 'number' | 'bool' | 'field_word' | 'dynamic_name' | 'token_name' | 'template_name' | 'prefix_field'
+  | 'search_word' | 'call_word' | 'string' | 'macro' | 'term_text' | '(' | ')' | '.'
+  | operator:('<' | '>' | '<>' | '!' | '!~' | '+' | '-' | '/' | '%' | '=' | '==' | '!=' | '<=' | '>=' | '=>' | '=<'))*
 
-// `f()`, `a.b()`, `"a"()`: a word and the empty parentheses glued to it.
-SearchWord = ('search_word' | 'call_word' | 'field_word' | 'ident' | 'number' | 'string' | 'glob' | '(' | ')')*
+// `f()`, `a.b()`, `"a"()`: a word and the empty parentheses glued to it. A pattern of `rex` without
+// quotes is one: `x(?<n>b)y`.
+SearchWord =
+  ('glob' | '*'
+  | 'ident' | 'number' | 'bool' | 'field_word' | 'dynamic_name' | 'token_name' | 'template_name' | 'prefix_field'
+  | 'search_word' | 'call_word' | 'string' | 'macro' | 'term_text' | '(' | ')' | '.'
+  | operator:('<' | '>' | '<>' | '!' | '!~' | '+' | '-' | '/' | '%' | '=' | '==' | '!=' | '<=' | '>=' | '=>' | '=<'))*
 
 MacroCall = 'macro'

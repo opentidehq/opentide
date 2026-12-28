@@ -30,7 +30,7 @@ pub(super) enum Step {
 }
 
 /// What a path reads when the event does not have it.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum Zero {
     Text,
     Int,
@@ -69,6 +69,14 @@ pub(super) struct Path {
     pub zero: Zero,
     /// Whether the last field is a repeated one, not yet indexed.
     pub list: bool,
+}
+
+impl Path {
+    /// Whether a field of it is a repeated one, of which no element is picked.
+    pub(super) fn repeats(&self) -> bool {
+        let repeated = |s: &Step| matches!(s, Step::Field { repeated: true, .. });
+        self.steps.iter().any(repeated)
+    }
 }
 
 /// The data source a path starts with, if it names one.
@@ -210,6 +218,18 @@ pub(super) fn written(steps: &[Step]) -> String {
                 out.push_str("\"]");
             }
         }
+    }
+    out
+}
+
+/// A column's name up to its first key, without the places in it: the path of
+/// the map or the repeated field that it is a part of.
+pub(super) fn without_places(name: &str) -> String {
+    let path = name.split("[\"").next().unwrap_or_default();
+    let mut names = path.split('[');
+    let mut out = names.next().unwrap_or_default().to_owned();
+    for rest in names {
+        out.push_str(rest.split_once(']').map_or("", |(_, after)| after));
     }
     out
 }
@@ -428,6 +448,19 @@ impl Input {
         name
     }
 
+    /// The column of a map or a repeated field in the event itself, before
+    /// anything is unnested: of a field below a repeated one, all its values.
+    /// A map that is not there is left as it is.
+    pub(super) fn whole(&mut self, path: &Path, at: ByteSpan) -> String {
+        let name = format!("$whole.{}", written(&path.steps));
+        let mut value = value_of(None, &path.steps, at);
+        if path.repeats() {
+            value = call("coalesce", vec![value, empty_list()]).at(at, &[]);
+        }
+        self.set(0, &name, value);
+        name
+    }
+
     /// The column that has each value of several fields in a copy of the event
     /// of its own: `group(principal.ip, target.ip)`.
     pub(super) fn gathered(&mut self, profile: &Profile, of: &[Path], at: ByteSpan) -> String {
@@ -435,8 +468,7 @@ impl Input {
             .iter()
             .map(|path| {
                 let value = value_of(None, &path.steps, at);
-                let many = |s: &Step| matches!(s, Step::Field { repeated: true, .. });
-                if path.steps.iter().any(many) {
+                if path.repeats() {
                     return call("coalesce", vec![value, empty_list()]).at(at, &[]);
                 }
                 let value = match path.zero.term(profile) {
@@ -543,9 +575,10 @@ impl Input {
     /// The columns this input made, which a join has to carry.
     pub(super) fn columns(&self) -> Vec<String> {
         let mut out = Vec::new();
+        let mut seen = BTreeSet::new();
         for (set, _) in &self.depths {
             for (name, _) in set {
-                if !out.contains(name) {
+                if seen.insert(name) {
                     out.push(name.clone());
                 }
             }

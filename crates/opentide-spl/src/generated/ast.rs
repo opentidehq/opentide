@@ -722,7 +722,7 @@ impl StatsCommand {
     }
 }
 
-/// `RexCommand = 'rex' (CommandOption | 'field' | ',' | Str)*`
+/// `RexCommand = 'rex' (CommandOption | 'field' | ',' | Str | SearchWord)*`
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct RexCommand {
     syntax: SyntaxNode,
@@ -752,6 +752,11 @@ impl RexCommand {
         probe.token("field_token", self.field_token(), &[T![field] as u16]);
         probe.token("comma_token", self.comma_token(), &[T![,] as u16]);
         probe.nodes("strs", self.strs(), &[SyntaxKind::STR as u16]);
+        probe.nodes(
+            "search_words",
+            self.search_words(),
+            &[SyntaxKind::SEARCH_WORD as u16],
+        );
     }
     /// The token child.
     pub fn rex_token(&self) -> Option<SyntaxToken> {
@@ -771,6 +776,10 @@ impl RexCommand {
     }
     /// The `Str` children.
     pub fn strs(&self) -> AstChildren<Str> {
+        support::children(&self.syntax)
+    }
+    /// The `SearchWord` children.
+    pub fn search_words(&self) -> AstChildren<SearchWord> {
         support::children(&self.syntax)
     }
 }
@@ -823,7 +832,7 @@ impl TableCommand {
     }
 }
 
-/// `RenameCommand = 'rename' (RenameItem | ',')*`
+/// `RenameCommand = 'rename' (RenameItem | MacroCall | ',')*`
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct RenameCommand {
     syntax: SyntaxNode,
@@ -850,6 +859,11 @@ impl RenameCommand {
             self.rename_items(),
             &[SyntaxKind::RENAME_ITEM as u16],
         );
+        probe.nodes(
+            "macro_calls",
+            self.macro_calls(),
+            &[SyntaxKind::MACRO_CALL as u16],
+        );
         probe.token("comma_token", self.comma_token(), &[T![,] as u16]);
     }
     /// The token child.
@@ -858,6 +872,10 @@ impl RenameCommand {
     }
     /// The `RenameItem` children.
     pub fn rename_items(&self) -> AstChildren<RenameItem> {
+        support::children(&self.syntax)
+    }
+    /// The `MacroCall` children.
+    pub fn macro_calls(&self) -> AstChildren<MacroCall> {
         support::children(&self.syntax)
     }
     /// The token child.
@@ -924,7 +942,7 @@ impl FieldsCommand {
     }
 }
 
-/// `DedupCommand = 'dedup' Number? (DedupOption | FieldName | ',')* ('sortby' (SortItem | DedupOption | ',')*)?`
+/// `DedupCommand = 'dedup' (Number | DedupOption | FieldName | ',')* ('sortby' (SortItem | DedupOption | ',')*)?`
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct DedupCommand {
     syntax: SyntaxNode,
@@ -946,7 +964,7 @@ impl AstNode for DedupCommand {
 impl DedupCommand {
     fn probe(&self, probe: &mut Probe<Lang>) {
         probe.token("dedup_token", self.dedup_token(), &[T![dedup] as u16]);
-        probe.node("number", self.number(), &[SyntaxKind::NUMBER as u16]);
+        probe.nodes("numbers", self.numbers(), &[SyntaxKind::NUMBER as u16]);
         probe.nodes(
             "dedup_options",
             self.dedup_options(),
@@ -974,9 +992,9 @@ impl DedupCommand {
     pub fn dedup_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, T![dedup])
     }
-    /// The `Number` child.
-    pub fn number(&self) -> Option<Number> {
-        support::child(&self.syntax)
+    /// The `Number` children.
+    pub fn numbers(&self) -> AstChildren<Number> {
+        support::children(&self.syntax)
     }
     /// The `DedupOption` children.
     pub fn dedup_options(&self) -> AstChildren<DedupOption> {
@@ -1000,7 +1018,7 @@ impl DedupCommand {
     }
 }
 
-/// `SortCommand = 'sort' Number? (CommandOption | SortItem | ',')* ('desc' | 'd')?`
+/// `SortCommand = 'sort' (Number | CommandOption | SortItem | ',' | 'desc' | 'd')*`
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct SortCommand {
     syntax: SyntaxNode,
@@ -1022,7 +1040,7 @@ impl AstNode for SortCommand {
 impl SortCommand {
     fn probe(&self, probe: &mut Probe<Lang>) {
         probe.token("sort_token", self.sort_token(), &[T![sort] as u16]);
-        probe.node("number", self.number(), &[SyntaxKind::NUMBER as u16]);
+        probe.nodes("numbers", self.numbers(), &[SyntaxKind::NUMBER as u16]);
         probe.nodes(
             "command_options",
             self.command_options(),
@@ -1041,9 +1059,9 @@ impl SortCommand {
     pub fn sort_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, T![sort])
     }
-    /// The `Number` child.
-    pub fn number(&self) -> Option<Number> {
-        support::child(&self.syntax)
+    /// The `Number` children.
+    pub fn numbers(&self) -> AstChildren<Number> {
+        support::children(&self.syntax)
     }
     /// The `CommandOption` children.
     pub fn command_options(&self) -> AstChildren<CommandOption> {
@@ -1130,7 +1148,7 @@ impl HeadCommand {
     }
 }
 
-/// `TailCommand = 'tail' (Number | CommandOption)?`
+/// `TailCommand = 'tail' (Number | CommandOption | ',')*`
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct TailCommand {
     syntax: SyntaxNode,
@@ -1152,28 +1170,33 @@ impl AstNode for TailCommand {
 impl TailCommand {
     fn probe(&self, probe: &mut Probe<Lang>) {
         probe.token("tail_token", self.tail_token(), &[T![tail] as u16]);
-        probe.node("number", self.number(), &[SyntaxKind::NUMBER as u16]);
-        probe.node(
-            "command_option",
-            self.command_option(),
+        probe.nodes("numbers", self.numbers(), &[SyntaxKind::NUMBER as u16]);
+        probe.nodes(
+            "command_options",
+            self.command_options(),
             &[SyntaxKind::COMMAND_OPTION as u16],
         );
+        probe.token("comma_token", self.comma_token(), &[T![,] as u16]);
     }
     /// The token child.
     pub fn tail_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, T![tail])
     }
-    /// The `Number` child.
-    pub fn number(&self) -> Option<Number> {
-        support::child(&self.syntax)
+    /// The `Number` children.
+    pub fn numbers(&self) -> AstChildren<Number> {
+        support::children(&self.syntax)
     }
-    /// The `CommandOption` child.
-    pub fn command_option(&self) -> Option<CommandOption> {
-        support::child(&self.syntax)
+    /// The `CommandOption` children.
+    pub fn command_options(&self) -> AstChildren<CommandOption> {
+        support::children(&self.syntax)
+    }
+    /// The token child.
+    pub fn comma_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![,])
     }
 }
 
-/// `JoinCommand = 'join' (CommandOption | Identifier | Str | ',')* Subsearch`
+/// `JoinCommand = 'join' (CommandOption | FieldName | FunctionCall | ',')* (JoinDataset | Subsearch)?`
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct JoinCommand {
     syntax: SyntaxNode,
@@ -1201,12 +1224,26 @@ impl JoinCommand {
             &[SyntaxKind::COMMAND_OPTION as u16],
         );
         probe.nodes(
-            "identifiers",
-            self.identifiers(),
-            &[SyntaxKind::IDENTIFIER as u16],
+            "field_names",
+            self.field_names(),
+            &[
+                SyntaxKind::MACRO_CALL as u16,
+                SyntaxKind::STR as u16,
+                SyntaxKind::GLOB as u16,
+                SyntaxKind::IDENTIFIER as u16,
+            ],
         );
-        probe.nodes("strs", self.strs(), &[SyntaxKind::STR as u16]);
+        probe.nodes(
+            "function_calls",
+            self.function_calls(),
+            &[SyntaxKind::FUNCTION_CALL as u16],
+        );
         probe.token("comma_token", self.comma_token(), &[T![,] as u16]);
+        probe.node(
+            "join_dataset",
+            self.join_dataset(),
+            &[SyntaxKind::JOIN_DATASET as u16],
+        );
         probe.node(
             "subsearch",
             self.subsearch(),
@@ -1221,17 +1258,21 @@ impl JoinCommand {
     pub fn command_options(&self) -> AstChildren<CommandOption> {
         support::children(&self.syntax)
     }
-    /// The `Identifier` children.
-    pub fn identifiers(&self) -> AstChildren<Identifier> {
+    /// The `FieldName` children.
+    pub fn field_names(&self) -> AstChildren<FieldName> {
         support::children(&self.syntax)
     }
-    /// The `Str` children.
-    pub fn strs(&self) -> AstChildren<Str> {
+    /// The `FunctionCall` children.
+    pub fn function_calls(&self) -> AstChildren<FunctionCall> {
         support::children(&self.syntax)
     }
     /// The token child.
     pub fn comma_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, T![,])
+    }
+    /// The `JoinDataset` child.
+    pub fn join_dataset(&self) -> Option<JoinDataset> {
+        support::child(&self.syntax)
     }
     /// The `Subsearch` child.
     pub fn subsearch(&self) -> Option<Subsearch> {
@@ -1271,6 +1312,7 @@ impl LookupCommand {
             self.lookup_words(),
             &[
                 SyntaxKind::MACRO_CALL as u16,
+                SyntaxKind::SUBSEARCH as u16,
                 SyntaxKind::STR as u16,
                 SyntaxKind::IDENTIFIER as u16,
             ],
@@ -1318,7 +1360,7 @@ impl LookupCommand {
     }
 }
 
-/// `MakemvCommand = 'makemv' (CommandOption | 'delim' | '=' | Str | Identifier | ',')*`
+/// `MakemvCommand = 'makemv' (CommandOption | 'delim' | '=' | OptionValue | ',')*`
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct MakemvCommand {
     syntax: SyntaxNode,
@@ -1347,11 +1389,25 @@ impl MakemvCommand {
         );
         probe.token("delim_token", self.delim_token(), &[T![delim] as u16]);
         probe.token("eq_token", self.eq_token(), &[T![=] as u16]);
-        probe.nodes("strs", self.strs(), &[SyntaxKind::STR as u16]);
         probe.nodes(
-            "identifiers",
-            self.identifiers(),
-            &[SyntaxKind::IDENTIFIER as u16],
+            "option_values",
+            self.option_values(),
+            &[
+                SyntaxKind::MACRO_CALL as u16,
+                SyntaxKind::SEARCH_GROUP as u16,
+                SyntaxKind::FIELD_VALUE as u16,
+                SyntaxKind::STR as u16,
+                SyntaxKind::GLOB as u16,
+                SyntaxKind::IDENTIFIER as u16,
+                SyntaxKind::NUMBER as u16,
+                SyntaxKind::SEARCH_WORD as u16,
+                SyntaxKind::VALUE_LIST as u16,
+                SyntaxKind::FUNCTION_CALL as u16,
+                SyntaxKind::BOOLEAN as u16,
+                SyntaxKind::BIN_EXPR as u16,
+                SyntaxKind::UNARY_EXPR as u16,
+                SyntaxKind::PAREN_EXPR as u16,
+            ],
         );
         probe.token("comma_token", self.comma_token(), &[T![,] as u16]);
     }
@@ -1371,12 +1427,8 @@ impl MakemvCommand {
     pub fn eq_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, T![=])
     }
-    /// The `Str` children.
-    pub fn strs(&self) -> AstChildren<Str> {
-        support::children(&self.syntax)
-    }
-    /// The `Identifier` children.
-    pub fn identifiers(&self) -> AstChildren<Identifier> {
+    /// The `OptionValue` children.
+    pub fn option_values(&self) -> AstChildren<OptionValue> {
         support::children(&self.syntax)
     }
     /// The token child.
@@ -1385,7 +1437,7 @@ impl MakemvCommand {
     }
 }
 
-/// `MvexpandCommand = 'mvexpand' (CommandOption | Identifier | Str | '(' | ')' | ',')*`
+/// `MvexpandCommand = 'mvexpand' (CommandOption | Identifier | Glob | Str | '(' | ')' | ',')*`
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct MvexpandCommand {
     syntax: SyntaxNode,
@@ -1421,6 +1473,7 @@ impl MvexpandCommand {
             self.identifiers(),
             &[SyntaxKind::IDENTIFIER as u16],
         );
+        probe.nodes("globs", self.globs(), &[SyntaxKind::GLOB as u16]);
         probe.nodes("strs", self.strs(), &[SyntaxKind::STR as u16]);
         probe.token("l_paren_token", self.l_paren_token(), &[T!['('] as u16]);
         probe.token("r_paren_token", self.r_paren_token(), &[T![')'] as u16]);
@@ -1436,6 +1489,10 @@ impl MvexpandCommand {
     }
     /// The `Identifier` children.
     pub fn identifiers(&self) -> AstChildren<Identifier> {
+        support::children(&self.syntax)
+    }
+    /// The `Glob` children.
+    pub fn globs(&self) -> AstChildren<Glob> {
         support::children(&self.syntax)
     }
     /// The `Str` children.
@@ -1629,7 +1686,7 @@ impl FillnullCommand {
     }
 }
 
-/// `ForeachCommand = 'foreach' (CommandOption | FieldName | ',')* body:Subsearch`
+/// `ForeachCommand = 'foreach' (CommandOption | FieldName | FunctionCall | ',')* body:Subsearch?`
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct ForeachCommand {
     syntax: SyntaxNode,
@@ -1666,6 +1723,11 @@ impl ForeachCommand {
                 SyntaxKind::IDENTIFIER as u16,
             ],
         );
+        probe.nodes(
+            "function_calls",
+            self.function_calls(),
+            &[SyntaxKind::FUNCTION_CALL as u16],
+        );
         probe.token("comma_token", self.comma_token(), &[T![,] as u16]);
         probe.node("body", self.body(), &[SyntaxKind::SUBSEARCH as u16]);
     }
@@ -1679,6 +1741,10 @@ impl ForeachCommand {
     }
     /// The `FieldName` children.
     pub fn field_names(&self) -> AstChildren<FieldName> {
+        support::children(&self.syntax)
+    }
+    /// The `FunctionCall` children.
+    pub fn function_calls(&self) -> AstChildren<FunctionCall> {
         support::children(&self.syntax)
     }
     /// The token child.
@@ -1832,7 +1898,7 @@ impl TojsonCommand {
     }
 }
 
-/// `InputlookupCommand = 'inputlookup' (CommandOption | LookupWord | Subsearch)* ('where' SearchExpression)?`
+/// `InputlookupCommand = 'inputlookup' (CommandOption | LookupWord | ',')* ('where' SearchExpression)?`
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct InputlookupCommand {
     syntax: SyntaxNode,
@@ -1868,15 +1934,12 @@ impl InputlookupCommand {
             self.lookup_words(),
             &[
                 SyntaxKind::MACRO_CALL as u16,
+                SyntaxKind::SUBSEARCH as u16,
                 SyntaxKind::STR as u16,
                 SyntaxKind::IDENTIFIER as u16,
             ],
         );
-        probe.nodes(
-            "subsearches",
-            self.subsearches(),
-            &[SyntaxKind::SUBSEARCH as u16],
-        );
+        probe.token("comma_token", self.comma_token(), &[T![,] as u16]);
         probe.token("where_token", self.where_token(), &[T![where] as u16]);
         probe.node(
             "search_expression",
@@ -1896,9 +1959,9 @@ impl InputlookupCommand {
     pub fn lookup_words(&self) -> AstChildren<LookupWord> {
         support::children(&self.syntax)
     }
-    /// The `Subsearch` children.
-    pub fn subsearches(&self) -> AstChildren<Subsearch> {
-        support::children(&self.syntax)
+    /// The token child.
+    pub fn comma_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![,])
     }
     /// The token child.
     pub fn where_token(&self) -> Option<SyntaxToken> {
@@ -1910,7 +1973,7 @@ impl InputlookupCommand {
     }
 }
 
-/// `OutputlookupCommand = 'outputlookup' (CommandOption | Identifier | Str | MacroCall)*`
+/// `OutputlookupCommand = 'outputlookup' (CommandOption | LookupWord | ',')*`
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct OutputlookupCommand {
     syntax: SyntaxNode,
@@ -1942,16 +2005,16 @@ impl OutputlookupCommand {
             &[SyntaxKind::COMMAND_OPTION as u16],
         );
         probe.nodes(
-            "identifiers",
-            self.identifiers(),
-            &[SyntaxKind::IDENTIFIER as u16],
+            "lookup_words",
+            self.lookup_words(),
+            &[
+                SyntaxKind::MACRO_CALL as u16,
+                SyntaxKind::SUBSEARCH as u16,
+                SyntaxKind::STR as u16,
+                SyntaxKind::IDENTIFIER as u16,
+            ],
         );
-        probe.nodes("strs", self.strs(), &[SyntaxKind::STR as u16]);
-        probe.nodes(
-            "macro_calls",
-            self.macro_calls(),
-            &[SyntaxKind::MACRO_CALL as u16],
-        );
+        probe.token("comma_token", self.comma_token(), &[T![,] as u16]);
     }
     /// The token child.
     pub fn outputlookup_token(&self) -> Option<SyntaxToken> {
@@ -1961,17 +2024,13 @@ impl OutputlookupCommand {
     pub fn command_options(&self) -> AstChildren<CommandOption> {
         support::children(&self.syntax)
     }
-    /// The `Identifier` children.
-    pub fn identifiers(&self) -> AstChildren<Identifier> {
+    /// The `LookupWord` children.
+    pub fn lookup_words(&self) -> AstChildren<LookupWord> {
         support::children(&self.syntax)
     }
-    /// The `Str` children.
-    pub fn strs(&self) -> AstChildren<Str> {
-        support::children(&self.syntax)
-    }
-    /// The `MacroCall` children.
-    pub fn macro_calls(&self) -> AstChildren<MacroCall> {
-        support::children(&self.syntax)
+    /// The token child.
+    pub fn comma_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![,])
     }
 }
 
@@ -2704,7 +2763,7 @@ impl Str {
     }
 }
 
-/// `Glob = ('glob' | '*' | '.' | 'ident' | 'number' | 'field_word' | 'search_word' | '(' | ')')*`
+/// `Glob = ('glob' | '*' | 'ident' | 'number' | 'bool' | 'field_word' | 'dynamic_name' | 'token_name' | 'template_name' | 'prefix_field' | 'search_word' | 'call_word' | 'string' | 'macro' | 'term_text' | '(' | ')' | '.' | operator:('<' | '>' | '<>' | '!' | '!~' | '+' | '-' | '/' | '%' | '=' | '==' | '!=' | '<=' | '>=' | '=>' | '=<'))*`
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Glob {
     syntax: SyntaxNode,
@@ -2727,21 +2786,76 @@ impl Glob {
     fn probe(&self, probe: &mut Probe<Lang>) {
         probe.token("glob_token", self.glob_token(), &[T![glob] as u16]);
         probe.token("star_token", self.star_token(), &[T![*] as u16]);
-        probe.token("dot_token", self.dot_token(), &[T![.] as u16]);
         probe.token("ident_token", self.ident_token(), &[T![ident] as u16]);
         probe.token("number_token", self.number_token(), &[T![number] as u16]);
+        probe.token("bool_token", self.bool_token(), &[T![bool] as u16]);
         probe.token(
             "field_word_token",
             self.field_word_token(),
             &[T![field_word] as u16],
         );
         probe.token(
+            "dynamic_name_token",
+            self.dynamic_name_token(),
+            &[T![dynamic_name] as u16],
+        );
+        probe.token(
+            "token_name_token",
+            self.token_name_token(),
+            &[T![token_name] as u16],
+        );
+        probe.token(
+            "template_name_token",
+            self.template_name_token(),
+            &[T![template_name] as u16],
+        );
+        probe.token(
+            "prefix_field_token",
+            self.prefix_field_token(),
+            &[T![prefix_field] as u16],
+        );
+        probe.token(
             "search_word_token",
             self.search_word_token(),
             &[T![search_word] as u16],
         );
+        probe.token(
+            "call_word_token",
+            self.call_word_token(),
+            &[T![call_word] as u16],
+        );
+        probe.token("string_token", self.string_token(), &[T![string] as u16]);
+        probe.token("macro_token", self.macro_token(), &[T![macro] as u16]);
+        probe.token(
+            "term_text_token",
+            self.term_text_token(),
+            &[T![term_text] as u16],
+        );
         probe.token("l_paren_token", self.l_paren_token(), &[T!['('] as u16]);
         probe.token("r_paren_token", self.r_paren_token(), &[T![')'] as u16]);
+        probe.token("dot_token", self.dot_token(), &[T![.] as u16]);
+        probe.tokens(
+            "operator",
+            self.operator(),
+            &[
+                T![<] as u16,
+                T![>] as u16,
+                T![<>] as u16,
+                T![!] as u16,
+                T![!~] as u16,
+                T![+] as u16,
+                T![-] as u16,
+                T![/] as u16,
+                T![%] as u16,
+                T![=] as u16,
+                T![==] as u16,
+                T![!=] as u16,
+                T![<=] as u16,
+                T![>=] as u16,
+                T![=>] as u16,
+                T![=<] as u16,
+            ],
+        );
     }
     /// The token child.
     pub fn glob_token(&self) -> Option<SyntaxToken> {
@@ -2752,10 +2866,6 @@ impl Glob {
         support::token(&self.syntax, T![*])
     }
     /// The token child.
-    pub fn dot_token(&self) -> Option<SyntaxToken> {
-        support::token(&self.syntax, T![.])
-    }
-    /// The token child.
     pub fn ident_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, T![ident])
     }
@@ -2764,12 +2874,48 @@ impl Glob {
         support::token(&self.syntax, T![number])
     }
     /// The token child.
+    pub fn bool_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![bool])
+    }
+    /// The token child.
     pub fn field_word_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, T![field_word])
     }
     /// The token child.
+    pub fn dynamic_name_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![dynamic_name])
+    }
+    /// The token child.
+    pub fn token_name_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![token_name])
+    }
+    /// The token child.
+    pub fn template_name_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![template_name])
+    }
+    /// The token child.
+    pub fn prefix_field_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![prefix_field])
+    }
+    /// The token child.
     pub fn search_word_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, T![search_word])
+    }
+    /// The token child.
+    pub fn call_word_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![call_word])
+    }
+    /// The token child.
+    pub fn string_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![string])
+    }
+    /// The token child.
+    pub fn macro_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![macro])
+    }
+    /// The token child.
+    pub fn term_text_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![term_text])
     }
     /// The token child.
     pub fn l_paren_token(&self) -> Option<SyntaxToken> {
@@ -2779,9 +2925,37 @@ impl Glob {
     pub fn r_paren_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, T![')'])
     }
+    /// The token child.
+    pub fn dot_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![.])
+    }
+    /// The token children, in order.
+    pub fn operator(&self) -> Vec<SyntaxToken> {
+        support::tokens_in(
+            &self.syntax,
+            &[
+                T![<],
+                T![>],
+                T![<>],
+                T![!],
+                T![!~],
+                T![+],
+                T![-],
+                T![/],
+                T![%],
+                T![=],
+                T![==],
+                T![!=],
+                T![<=],
+                T![>=],
+                T![=>],
+                T![=<],
+            ],
+        )
+    }
 }
 
-/// `Identifier = ('ident' | 'number' | 'bool' | 'field_word' | 'dynamic_name' | 'token_name' | 'template_name' | 'prefix_field') 'search_word'?`
+/// `Identifier = ('ident' | 'number' | 'bool' | 'field_word' | 'dynamic_name' | 'token_name' | 'template_name' | 'prefix_field' | 'search_word' | 'call_word' | 'string' | 'macro' | 'term_text' | '(' | ')' | '.' | operator:('<' | '>' | '<>' | '!' | '!~' | '+' | '-' | '/' | '%' | '=' | '==' | '!=' | '<=' | '>=' | '=>' | '=<'))*`
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Identifier {
     syntax: SyntaxNode,
@@ -2835,6 +3009,43 @@ impl Identifier {
             self.search_word_token(),
             &[T![search_word] as u16],
         );
+        probe.token(
+            "call_word_token",
+            self.call_word_token(),
+            &[T![call_word] as u16],
+        );
+        probe.token("string_token", self.string_token(), &[T![string] as u16]);
+        probe.token("macro_token", self.macro_token(), &[T![macro] as u16]);
+        probe.token(
+            "term_text_token",
+            self.term_text_token(),
+            &[T![term_text] as u16],
+        );
+        probe.token("l_paren_token", self.l_paren_token(), &[T!['('] as u16]);
+        probe.token("r_paren_token", self.r_paren_token(), &[T![')'] as u16]);
+        probe.token("dot_token", self.dot_token(), &[T![.] as u16]);
+        probe.tokens(
+            "operator",
+            self.operator(),
+            &[
+                T![<] as u16,
+                T![>] as u16,
+                T![<>] as u16,
+                T![!] as u16,
+                T![!~] as u16,
+                T![+] as u16,
+                T![-] as u16,
+                T![/] as u16,
+                T![%] as u16,
+                T![=] as u16,
+                T![==] as u16,
+                T![!=] as u16,
+                T![<=] as u16,
+                T![>=] as u16,
+                T![=>] as u16,
+                T![=<] as u16,
+            ],
+        );
     }
     /// The token child.
     pub fn ident_token(&self) -> Option<SyntaxToken> {
@@ -2872,6 +3083,58 @@ impl Identifier {
     pub fn search_word_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, T![search_word])
     }
+    /// The token child.
+    pub fn call_word_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![call_word])
+    }
+    /// The token child.
+    pub fn string_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![string])
+    }
+    /// The token child.
+    pub fn macro_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![macro])
+    }
+    /// The token child.
+    pub fn term_text_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![term_text])
+    }
+    /// The token child.
+    pub fn l_paren_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T!['('])
+    }
+    /// The token child.
+    pub fn r_paren_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![')'])
+    }
+    /// The token child.
+    pub fn dot_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![.])
+    }
+    /// The token children, in order.
+    pub fn operator(&self) -> Vec<SyntaxToken> {
+        support::tokens_in(
+            &self.syntax,
+            &[
+                T![<],
+                T![>],
+                T![<>],
+                T![!],
+                T![!~],
+                T![+],
+                T![-],
+                T![/],
+                T![%],
+                T![=],
+                T![==],
+                T![!=],
+                T![<=],
+                T![>=],
+                T![=>],
+                T![=<],
+            ],
+        )
+    }
 }
 
 /// `Number = '.'? 'number' '.'?`
@@ -2908,7 +3171,7 @@ impl Number {
     }
 }
 
-/// `SearchWord = ('search_word' | 'call_word' | 'field_word' | 'ident' | 'number' | 'string' | 'glob' | '(' | ')')*`
+/// `SearchWord = ('glob' | '*' | 'ident' | 'number' | 'bool' | 'field_word' | 'dynamic_name' | 'token_name' | 'template_name' | 'prefix_field' | 'search_word' | 'call_word' | 'string' | 'macro' | 'term_text' | '(' | ')' | '.' | operator:('<' | '>' | '<>' | '!' | '!~' | '+' | '-' | '/' | '%' | '=' | '==' | '!=' | '<=' | '>=' | '=>' | '=<'))*`
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct SearchWord {
     syntax: SyntaxNode,
@@ -2929,6 +3192,36 @@ impl AstNode for SearchWord {
 
 impl SearchWord {
     fn probe(&self, probe: &mut Probe<Lang>) {
+        probe.token("glob_token", self.glob_token(), &[T![glob] as u16]);
+        probe.token("star_token", self.star_token(), &[T![*] as u16]);
+        probe.token("ident_token", self.ident_token(), &[T![ident] as u16]);
+        probe.token("number_token", self.number_token(), &[T![number] as u16]);
+        probe.token("bool_token", self.bool_token(), &[T![bool] as u16]);
+        probe.token(
+            "field_word_token",
+            self.field_word_token(),
+            &[T![field_word] as u16],
+        );
+        probe.token(
+            "dynamic_name_token",
+            self.dynamic_name_token(),
+            &[T![dynamic_name] as u16],
+        );
+        probe.token(
+            "token_name_token",
+            self.token_name_token(),
+            &[T![token_name] as u16],
+        );
+        probe.token(
+            "template_name_token",
+            self.template_name_token(),
+            &[T![template_name] as u16],
+        );
+        probe.token(
+            "prefix_field_token",
+            self.prefix_field_token(),
+            &[T![prefix_field] as u16],
+        );
         probe.token(
             "search_word_token",
             self.search_word_token(),
@@ -2939,29 +3232,46 @@ impl SearchWord {
             self.call_word_token(),
             &[T![call_word] as u16],
         );
-        probe.token(
-            "field_word_token",
-            self.field_word_token(),
-            &[T![field_word] as u16],
-        );
-        probe.token("ident_token", self.ident_token(), &[T![ident] as u16]);
-        probe.token("number_token", self.number_token(), &[T![number] as u16]);
         probe.token("string_token", self.string_token(), &[T![string] as u16]);
-        probe.token("glob_token", self.glob_token(), &[T![glob] as u16]);
+        probe.token("macro_token", self.macro_token(), &[T![macro] as u16]);
+        probe.token(
+            "term_text_token",
+            self.term_text_token(),
+            &[T![term_text] as u16],
+        );
         probe.token("l_paren_token", self.l_paren_token(), &[T!['('] as u16]);
         probe.token("r_paren_token", self.r_paren_token(), &[T![')'] as u16]);
+        probe.token("dot_token", self.dot_token(), &[T![.] as u16]);
+        probe.tokens(
+            "operator",
+            self.operator(),
+            &[
+                T![<] as u16,
+                T![>] as u16,
+                T![<>] as u16,
+                T![!] as u16,
+                T![!~] as u16,
+                T![+] as u16,
+                T![-] as u16,
+                T![/] as u16,
+                T![%] as u16,
+                T![=] as u16,
+                T![==] as u16,
+                T![!=] as u16,
+                T![<=] as u16,
+                T![>=] as u16,
+                T![=>] as u16,
+                T![=<] as u16,
+            ],
+        );
     }
     /// The token child.
-    pub fn search_word_token(&self) -> Option<SyntaxToken> {
-        support::token(&self.syntax, T![search_word])
+    pub fn glob_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![glob])
     }
     /// The token child.
-    pub fn call_word_token(&self) -> Option<SyntaxToken> {
-        support::token(&self.syntax, T![call_word])
-    }
-    /// The token child.
-    pub fn field_word_token(&self) -> Option<SyntaxToken> {
-        support::token(&self.syntax, T![field_word])
+    pub fn star_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![*])
     }
     /// The token child.
     pub fn ident_token(&self) -> Option<SyntaxToken> {
@@ -2972,12 +3282,48 @@ impl SearchWord {
         support::token(&self.syntax, T![number])
     }
     /// The token child.
+    pub fn bool_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![bool])
+    }
+    /// The token child.
+    pub fn field_word_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![field_word])
+    }
+    /// The token child.
+    pub fn dynamic_name_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![dynamic_name])
+    }
+    /// The token child.
+    pub fn token_name_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![token_name])
+    }
+    /// The token child.
+    pub fn template_name_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![template_name])
+    }
+    /// The token child.
+    pub fn prefix_field_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![prefix_field])
+    }
+    /// The token child.
+    pub fn search_word_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![search_word])
+    }
+    /// The token child.
+    pub fn call_word_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![call_word])
+    }
+    /// The token child.
     pub fn string_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, T![string])
     }
     /// The token child.
-    pub fn glob_token(&self) -> Option<SyntaxToken> {
-        support::token(&self.syntax, T![glob])
+    pub fn macro_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![macro])
+    }
+    /// The token child.
+    pub fn term_text_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![term_text])
     }
     /// The token child.
     pub fn l_paren_token(&self) -> Option<SyntaxToken> {
@@ -2986,6 +3332,34 @@ impl SearchWord {
     /// The token child.
     pub fn r_paren_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, T![')'])
+    }
+    /// The token child.
+    pub fn dot_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![.])
+    }
+    /// The token children, in order.
+    pub fn operator(&self) -> Vec<SyntaxToken> {
+        support::tokens_in(
+            &self.syntax,
+            &[
+                T![<],
+                T![>],
+                T![<>],
+                T![!],
+                T![!~],
+                T![+],
+                T![-],
+                T![/],
+                T![%],
+                T![=],
+                T![==],
+                T![!=],
+                T![<=],
+                T![>=],
+                T![=>],
+                T![=<],
+            ],
+        )
     }
 }
 
@@ -3749,6 +4123,9 @@ impl CommandOption {
                 SyntaxKind::VALUE_LIST as u16,
                 SyntaxKind::FUNCTION_CALL as u16,
                 SyntaxKind::BOOLEAN as u16,
+                SyntaxKind::BIN_EXPR as u16,
+                SyntaxKind::UNARY_EXPR as u16,
+                SyntaxKind::PAREN_EXPR as u16,
             ],
         );
     }
@@ -3808,7 +4185,7 @@ impl From<MacroCall> for StatsItem {
     }
 }
 
-/// `OverClause = 'over' (Identifier | Glob | Str | PrefixClause | MacroCall | Subsearch) CommandOption*`
+/// `OverClause = 'over' ','* (Identifier | FunctionCall | Glob | Str | PrefixClause | MacroCall | Subsearch) (CommandOption | ',')*`
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct OverClause {
     syntax: SyntaxNode,
@@ -3830,10 +4207,16 @@ impl AstNode for OverClause {
 impl OverClause {
     fn probe(&self, probe: &mut Probe<Lang>) {
         probe.token("over_token", self.over_token(), &[T![over] as u16]);
+        probe.token("comma_token", self.comma_token(), &[T![,] as u16]);
         probe.node(
             "identifier",
             self.identifier(),
             &[SyntaxKind::IDENTIFIER as u16],
+        );
+        probe.node(
+            "function_call",
+            self.function_call(),
+            &[SyntaxKind::FUNCTION_CALL as u16],
         );
         probe.node("glob", self.glob(), &[SyntaxKind::GLOB as u16]);
         probe.node("str", self.str(), &[SyntaxKind::STR as u16]);
@@ -3862,8 +4245,16 @@ impl OverClause {
     pub fn over_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, T![over])
     }
+    /// The token child.
+    pub fn comma_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![,])
+    }
     /// The `Identifier` child.
     pub fn identifier(&self) -> Option<Identifier> {
+        support::child(&self.syntax)
+    }
+    /// The `FunctionCall` child.
+    pub fn function_call(&self) -> Option<FunctionCall> {
         support::child(&self.syntax)
     }
     /// The `Glob` child.
@@ -3892,7 +4283,7 @@ impl OverClause {
     }
 }
 
-/// `ByClause = 'by' (Identifier | Glob | Str | PrefixClause | MacroCall | Subsearch | CommandOption | ',')*`
+/// `ByClause = 'by' (Identifier | FunctionCall | Glob | Str | PrefixClause | MacroCall | Subsearch | CommandOption | ',')*`
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct ByClause {
     syntax: SyntaxNode,
@@ -3918,6 +4309,11 @@ impl ByClause {
             "identifiers",
             self.identifiers(),
             &[SyntaxKind::IDENTIFIER as u16],
+        );
+        probe.nodes(
+            "function_calls",
+            self.function_calls(),
+            &[SyntaxKind::FUNCTION_CALL as u16],
         );
         probe.nodes("globs", self.globs(), &[SyntaxKind::GLOB as u16]);
         probe.nodes("strs", self.strs(), &[SyntaxKind::STR as u16]);
@@ -3951,6 +4347,10 @@ impl ByClause {
     pub fn identifiers(&self) -> AstChildren<Identifier> {
         support::children(&self.syntax)
     }
+    /// The `FunctionCall` children.
+    pub fn function_calls(&self) -> AstChildren<FunctionCall> {
+        support::children(&self.syntax)
+    }
     /// The `Glob` children.
     pub fn globs(&self) -> AstChildren<Glob> {
         support::children(&self.syntax)
@@ -3981,7 +4381,7 @@ impl ByClause {
     }
 }
 
-/// `ChartWhere = 'where' (FunctionCall | Identifier | Number | 'in' | 'notin' | '=' | '!=' | '<' | '>' | '<=' | '>=')*`
+/// `ChartWhere = 'where' (FunctionCall | Identifier | Number | Str | SearchWord | CommandOption | 'in' | 'notin' | '<' | '>' | ',')*`
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct ChartWhere {
     syntax: SyntaxNode,
@@ -4014,14 +4414,22 @@ impl ChartWhere {
             &[SyntaxKind::IDENTIFIER as u16],
         );
         probe.nodes("numbers", self.numbers(), &[SyntaxKind::NUMBER as u16]);
+        probe.nodes("strs", self.strs(), &[SyntaxKind::STR as u16]);
+        probe.nodes(
+            "search_words",
+            self.search_words(),
+            &[SyntaxKind::SEARCH_WORD as u16],
+        );
+        probe.nodes(
+            "command_options",
+            self.command_options(),
+            &[SyntaxKind::COMMAND_OPTION as u16],
+        );
         probe.token("in_token", self.in_token(), &[T![in] as u16]);
         probe.token("notin_token", self.notin_token(), &[T![notin] as u16]);
-        probe.token("eq_token", self.eq_token(), &[T![=] as u16]);
-        probe.token("neq_token", self.neq_token(), &[T![!=] as u16]);
         probe.token("l_angle_token", self.l_angle_token(), &[T![<] as u16]);
         probe.token("r_angle_token", self.r_angle_token(), &[T![>] as u16]);
-        probe.token("lteq_token", self.lteq_token(), &[T![<=] as u16]);
-        probe.token("gteq_token", self.gteq_token(), &[T![>=] as u16]);
+        probe.token("comma_token", self.comma_token(), &[T![,] as u16]);
     }
     /// The token child.
     pub fn where_token(&self) -> Option<SyntaxToken> {
@@ -4039,6 +4447,18 @@ impl ChartWhere {
     pub fn numbers(&self) -> AstChildren<Number> {
         support::children(&self.syntax)
     }
+    /// The `Str` children.
+    pub fn strs(&self) -> AstChildren<Str> {
+        support::children(&self.syntax)
+    }
+    /// The `SearchWord` children.
+    pub fn search_words(&self) -> AstChildren<SearchWord> {
+        support::children(&self.syntax)
+    }
+    /// The `CommandOption` children.
+    pub fn command_options(&self) -> AstChildren<CommandOption> {
+        support::children(&self.syntax)
+    }
     /// The token child.
     pub fn in_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, T![in])
@@ -4046,14 +4466,6 @@ impl ChartWhere {
     /// The token child.
     pub fn notin_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, T![notin])
-    }
-    /// The token child.
-    pub fn eq_token(&self) -> Option<SyntaxToken> {
-        support::token(&self.syntax, T![=])
-    }
-    /// The token child.
-    pub fn neq_token(&self) -> Option<SyntaxToken> {
-        support::token(&self.syntax, T![!=])
     }
     /// The token child.
     pub fn l_angle_token(&self) -> Option<SyntaxToken> {
@@ -4064,12 +4476,8 @@ impl ChartWhere {
         support::token(&self.syntax, T![>])
     }
     /// The token child.
-    pub fn lteq_token(&self) -> Option<SyntaxToken> {
-        support::token(&self.syntax, T![<=])
-    }
-    /// The token child.
-    pub fn gteq_token(&self) -> Option<SyntaxToken> {
-        support::token(&self.syntax, T![>=])
+    pub fn comma_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![,])
     }
 }
 
@@ -4404,7 +4812,7 @@ impl From<MacroCall> for FieldName {
     }
 }
 
-/// `RenameItem = (Identifier | Glob | Str | FunctionCall | ',' | 'as')*`
+/// `RenameItem = (Identifier | Glob | Str | MacroCall | ',' | 'as')*`
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct RenameItem {
     syntax: SyntaxNode,
@@ -4433,9 +4841,9 @@ impl RenameItem {
         probe.nodes("globs", self.globs(), &[SyntaxKind::GLOB as u16]);
         probe.nodes("strs", self.strs(), &[SyntaxKind::STR as u16]);
         probe.nodes(
-            "function_calls",
-            self.function_calls(),
-            &[SyntaxKind::FUNCTION_CALL as u16],
+            "macro_calls",
+            self.macro_calls(),
+            &[SyntaxKind::MACRO_CALL as u16],
         );
         probe.token("comma_token", self.comma_token(), &[T![,] as u16]);
         probe.token("as_token", self.as_token(), &[T![as] as u16]);
@@ -4452,8 +4860,8 @@ impl RenameItem {
     pub fn strs(&self) -> AstChildren<Str> {
         support::children(&self.syntax)
     }
-    /// The `FunctionCall` children.
-    pub fn function_calls(&self) -> AstChildren<FunctionCall> {
+    /// The `MacroCall` children.
+    pub fn macro_calls(&self) -> AstChildren<MacroCall> {
         support::children(&self.syntax)
     }
     /// The token child.
@@ -4466,7 +4874,7 @@ impl RenameItem {
     }
 }
 
-/// `RenameOld = Identifier | Glob | Str | FunctionCall`
+/// `RenameOld = Identifier | Glob | Str | MacroCall`
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum RenameOld {
     /// A `Identifier`.
@@ -4475,8 +4883,8 @@ pub enum RenameOld {
     Glob(Glob),
     /// A `Str`.
     Str(Str),
-    /// A `FunctionCall`.
-    FunctionCall(FunctionCall),
+    /// A `MacroCall`.
+    MacroCall(MacroCall),
 }
 
 impl AstNode for RenameOld {
@@ -4485,14 +4893,14 @@ impl AstNode for RenameOld {
         Identifier::can_cast(kind)
             || Glob::can_cast(kind)
             || Str::can_cast(kind)
-            || FunctionCall::can_cast(kind)
+            || MacroCall::can_cast(kind)
     }
     fn cast(syntax: SyntaxNode) -> Option<Self> {
         let node = match syntax.kind() {
             SyntaxKind::IDENTIFIER => Self::Identifier(Identifier { syntax }),
             SyntaxKind::GLOB => Self::Glob(Glob { syntax }),
             SyntaxKind::STR => Self::Str(Str { syntax }),
-            SyntaxKind::FUNCTION_CALL => Self::FunctionCall(FunctionCall { syntax }),
+            SyntaxKind::MACRO_CALL => Self::MacroCall(MacroCall { syntax }),
             _ => return None,
         };
         Some(node)
@@ -4502,7 +4910,7 @@ impl AstNode for RenameOld {
             Self::Identifier(it) => it.syntax(),
             Self::Glob(it) => it.syntax(),
             Self::Str(it) => it.syntax(),
-            Self::FunctionCall(it) => it.syntax(),
+            Self::MacroCall(it) => it.syntax(),
         }
     }
 }
@@ -4525,9 +4933,9 @@ impl From<Str> for RenameOld {
     }
 }
 
-impl From<FunctionCall> for RenameOld {
-    fn from(node: FunctionCall) -> Self {
-        Self::FunctionCall(node)
+impl From<MacroCall> for RenameOld {
+    fn from(node: MacroCall) -> Self {
+        Self::MacroCall(node)
     }
 }
 
@@ -4611,7 +5019,7 @@ impl DedupOption {
     }
 }
 
-/// `SortItem = ('+' | '-')? (Identifier | Str | FunctionCall)`
+/// `SortItem = ('+' | '-')? ','* (Identifier | Glob | Str | FunctionCall)`
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct SortItem {
     syntax: SyntaxNode,
@@ -4634,11 +5042,13 @@ impl SortItem {
     fn probe(&self, probe: &mut Probe<Lang>) {
         probe.token("plus_token", self.plus_token(), &[T![+] as u16]);
         probe.token("minus_token", self.minus_token(), &[T![-] as u16]);
+        probe.token("comma_token", self.comma_token(), &[T![,] as u16]);
         probe.node(
             "identifier",
             self.identifier(),
             &[SyntaxKind::IDENTIFIER as u16],
         );
+        probe.node("glob", self.glob(), &[SyntaxKind::GLOB as u16]);
         probe.node("str", self.str(), &[SyntaxKind::STR as u16]);
         probe.node(
             "function_call",
@@ -4654,8 +5064,16 @@ impl SortItem {
     pub fn minus_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, T![-])
     }
+    /// The token child.
+    pub fn comma_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![,])
+    }
     /// The `Identifier` child.
     pub fn identifier(&self) -> Option<Identifier> {
+        support::child(&self.syntax)
+    }
+    /// The `Glob` child.
+    pub fn glob(&self) -> Option<Glob> {
         support::child(&self.syntax)
     }
     /// The `Str` child.
@@ -4697,7 +5115,45 @@ impl Boolean {
     }
 }
 
-/// `LookupWord = Identifier | Str | MacroCall`
+/// `JoinDataset = (Identifier | Str)*`
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct JoinDataset {
+    syntax: SyntaxNode,
+}
+
+impl AstNode for JoinDataset {
+    type Language = Lang;
+    fn can_cast(kind: SyntaxKind) -> bool {
+        kind == SyntaxKind::JOIN_DATASET
+    }
+    fn cast(syntax: SyntaxNode) -> Option<Self> {
+        Self::can_cast(syntax.kind()).then_some(Self { syntax })
+    }
+    fn syntax(&self) -> &SyntaxNode {
+        &self.syntax
+    }
+}
+
+impl JoinDataset {
+    fn probe(&self, probe: &mut Probe<Lang>) {
+        probe.nodes(
+            "identifiers",
+            self.identifiers(),
+            &[SyntaxKind::IDENTIFIER as u16],
+        );
+        probe.nodes("strs", self.strs(), &[SyntaxKind::STR as u16]);
+    }
+    /// The `Identifier` children.
+    pub fn identifiers(&self) -> AstChildren<Identifier> {
+        support::children(&self.syntax)
+    }
+    /// The `Str` children.
+    pub fn strs(&self) -> AstChildren<Str> {
+        support::children(&self.syntax)
+    }
+}
+
+/// `LookupWord = Identifier | Str | MacroCall | Subsearch`
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum LookupWord {
     /// A `Identifier`.
@@ -4706,18 +5162,24 @@ pub enum LookupWord {
     Str(Str),
     /// A `MacroCall`.
     MacroCall(MacroCall),
+    /// A `Subsearch`.
+    Subsearch(Subsearch),
 }
 
 impl AstNode for LookupWord {
     type Language = Lang;
     fn can_cast(kind: SyntaxKind) -> bool {
-        Identifier::can_cast(kind) || Str::can_cast(kind) || MacroCall::can_cast(kind)
+        Identifier::can_cast(kind)
+            || Str::can_cast(kind)
+            || MacroCall::can_cast(kind)
+            || Subsearch::can_cast(kind)
     }
     fn cast(syntax: SyntaxNode) -> Option<Self> {
         let node = match syntax.kind() {
             SyntaxKind::IDENTIFIER => Self::Identifier(Identifier { syntax }),
             SyntaxKind::STR => Self::Str(Str { syntax }),
             SyntaxKind::MACRO_CALL => Self::MacroCall(MacroCall { syntax }),
+            SyntaxKind::SUBSEARCH => Self::Subsearch(Subsearch { syntax }),
             _ => return None,
         };
         Some(node)
@@ -4727,6 +5189,7 @@ impl AstNode for LookupWord {
             Self::Identifier(it) => it.syntax(),
             Self::Str(it) => it.syntax(),
             Self::MacroCall(it) => it.syntax(),
+            Self::Subsearch(it) => it.syntax(),
         }
     }
 }
@@ -4749,7 +5212,13 @@ impl From<MacroCall> for LookupWord {
     }
 }
 
-/// `LookupField = field:NameOrString LookupAlias?`
+impl From<Subsearch> for LookupWord {
+    fn from(node: Subsearch) -> Self {
+        Self::Subsearch(node)
+    }
+}
+
+/// `LookupField = field:LookupName LookupAlias?`
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct LookupField {
     syntax: SyntaxNode,
@@ -4773,7 +5242,11 @@ impl LookupField {
         probe.node(
             "field",
             self.field(),
-            &[SyntaxKind::STR as u16, SyntaxKind::IDENTIFIER as u16],
+            &[
+                SyntaxKind::STR as u16,
+                SyntaxKind::IDENTIFIER as u16,
+                SyntaxKind::FUNCTION_CALL as u16,
+            ],
         );
         probe.node(
             "lookup_alias",
@@ -4781,8 +5254,8 @@ impl LookupField {
             &[SyntaxKind::LOOKUP_ALIAS as u16],
         );
     }
-    /// The `NameOrString` child.
-    pub fn field(&self) -> Option<NameOrString> {
+    /// The `LookupName` child.
+    pub fn field(&self) -> Option<LookupName> {
         support::child(&self.syntax)
     }
     /// The `LookupAlias` child.
@@ -4791,7 +5264,59 @@ impl LookupField {
     }
 }
 
-/// `LookupAlias = 'as' NameOrString`
+/// `LookupName = Identifier | Str | FunctionCall`
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum LookupName {
+    /// A `Identifier`.
+    Identifier(Identifier),
+    /// A `Str`.
+    Str(Str),
+    /// A `FunctionCall`.
+    FunctionCall(FunctionCall),
+}
+
+impl AstNode for LookupName {
+    type Language = Lang;
+    fn can_cast(kind: SyntaxKind) -> bool {
+        Identifier::can_cast(kind) || Str::can_cast(kind) || FunctionCall::can_cast(kind)
+    }
+    fn cast(syntax: SyntaxNode) -> Option<Self> {
+        let node = match syntax.kind() {
+            SyntaxKind::IDENTIFIER => Self::Identifier(Identifier { syntax }),
+            SyntaxKind::STR => Self::Str(Str { syntax }),
+            SyntaxKind::FUNCTION_CALL => Self::FunctionCall(FunctionCall { syntax }),
+            _ => return None,
+        };
+        Some(node)
+    }
+    fn syntax(&self) -> &SyntaxNode {
+        match self {
+            Self::Identifier(it) => it.syntax(),
+            Self::Str(it) => it.syntax(),
+            Self::FunctionCall(it) => it.syntax(),
+        }
+    }
+}
+
+impl From<Identifier> for LookupName {
+    fn from(node: Identifier) -> Self {
+        Self::Identifier(node)
+    }
+}
+
+impl From<Str> for LookupName {
+    fn from(node: Str) -> Self {
+        Self::Str(node)
+    }
+}
+
+impl From<FunctionCall> for LookupName {
+    fn from(node: FunctionCall) -> Self {
+        Self::FunctionCall(node)
+    }
+}
+
+/// `LookupAlias = 'as' (LookupName | MacroCall)`
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct LookupAlias {
     syntax: SyntaxNode,
@@ -4814,18 +5339,206 @@ impl LookupAlias {
     fn probe(&self, probe: &mut Probe<Lang>) {
         probe.token("as_token", self.as_token(), &[T![as] as u16]);
         probe.node(
-            "name_or_string",
-            self.name_or_string(),
-            &[SyntaxKind::STR as u16, SyntaxKind::IDENTIFIER as u16],
+            "lookup_name",
+            self.lookup_name(),
+            &[
+                SyntaxKind::STR as u16,
+                SyntaxKind::IDENTIFIER as u16,
+                SyntaxKind::FUNCTION_CALL as u16,
+            ],
+        );
+        probe.node(
+            "macro_call",
+            self.macro_call(),
+            &[SyntaxKind::MACRO_CALL as u16],
         );
     }
     /// The token child.
     pub fn as_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, T![as])
     }
-    /// The `NameOrString` child.
-    pub fn name_or_string(&self) -> Option<NameOrString> {
+    /// The `LookupName` child.
+    pub fn lookup_name(&self) -> Option<LookupName> {
         support::child(&self.syntax)
+    }
+    /// The `MacroCall` child.
+    pub fn macro_call(&self) -> Option<MacroCall> {
+        support::child(&self.syntax)
+    }
+}
+
+/// `OptionValue = FunctionCall | Str | Number | Boolean | Identifier | Glob | SearchWord | MacroCall | ValueList | SearchGroup | FieldValue | BinExpr | UnaryExpr | ParenExpr`
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum OptionValue {
+    /// A `FunctionCall`.
+    FunctionCall(FunctionCall),
+    /// A `Str`.
+    Str(Str),
+    /// A `Number`.
+    Number(Number),
+    /// A `Boolean`.
+    Boolean(Boolean),
+    /// A `Identifier`.
+    Identifier(Identifier),
+    /// A `Glob`.
+    Glob(Glob),
+    /// A `SearchWord`.
+    SearchWord(SearchWord),
+    /// A `MacroCall`.
+    MacroCall(MacroCall),
+    /// A `ValueList`.
+    ValueList(ValueList),
+    /// A `SearchGroup`.
+    SearchGroup(SearchGroup),
+    /// A `FieldValue`.
+    FieldValue(FieldValue),
+    /// A `BinExpr`.
+    BinExpr(BinExpr),
+    /// A `UnaryExpr`.
+    UnaryExpr(UnaryExpr),
+    /// A `ParenExpr`.
+    ParenExpr(ParenExpr),
+}
+
+impl AstNode for OptionValue {
+    type Language = Lang;
+    fn can_cast(kind: SyntaxKind) -> bool {
+        FunctionCall::can_cast(kind)
+            || Str::can_cast(kind)
+            || Number::can_cast(kind)
+            || Boolean::can_cast(kind)
+            || Identifier::can_cast(kind)
+            || Glob::can_cast(kind)
+            || SearchWord::can_cast(kind)
+            || MacroCall::can_cast(kind)
+            || ValueList::can_cast(kind)
+            || SearchGroup::can_cast(kind)
+            || FieldValue::can_cast(kind)
+            || BinExpr::can_cast(kind)
+            || UnaryExpr::can_cast(kind)
+            || ParenExpr::can_cast(kind)
+    }
+    fn cast(syntax: SyntaxNode) -> Option<Self> {
+        let node = match syntax.kind() {
+            SyntaxKind::FUNCTION_CALL => Self::FunctionCall(FunctionCall { syntax }),
+            SyntaxKind::STR => Self::Str(Str { syntax }),
+            SyntaxKind::NUMBER => Self::Number(Number { syntax }),
+            SyntaxKind::BOOLEAN => Self::Boolean(Boolean { syntax }),
+            SyntaxKind::IDENTIFIER => Self::Identifier(Identifier { syntax }),
+            SyntaxKind::GLOB => Self::Glob(Glob { syntax }),
+            SyntaxKind::SEARCH_WORD => Self::SearchWord(SearchWord { syntax }),
+            SyntaxKind::MACRO_CALL => Self::MacroCall(MacroCall { syntax }),
+            SyntaxKind::VALUE_LIST => Self::ValueList(ValueList { syntax }),
+            SyntaxKind::SEARCH_GROUP => Self::SearchGroup(SearchGroup { syntax }),
+            SyntaxKind::FIELD_VALUE => Self::FieldValue(FieldValue { syntax }),
+            SyntaxKind::BIN_EXPR => Self::BinExpr(BinExpr { syntax }),
+            SyntaxKind::UNARY_EXPR => Self::UnaryExpr(UnaryExpr { syntax }),
+            SyntaxKind::PAREN_EXPR => Self::ParenExpr(ParenExpr { syntax }),
+            _ => return None,
+        };
+        Some(node)
+    }
+    fn syntax(&self) -> &SyntaxNode {
+        match self {
+            Self::FunctionCall(it) => it.syntax(),
+            Self::Str(it) => it.syntax(),
+            Self::Number(it) => it.syntax(),
+            Self::Boolean(it) => it.syntax(),
+            Self::Identifier(it) => it.syntax(),
+            Self::Glob(it) => it.syntax(),
+            Self::SearchWord(it) => it.syntax(),
+            Self::MacroCall(it) => it.syntax(),
+            Self::ValueList(it) => it.syntax(),
+            Self::SearchGroup(it) => it.syntax(),
+            Self::FieldValue(it) => it.syntax(),
+            Self::BinExpr(it) => it.syntax(),
+            Self::UnaryExpr(it) => it.syntax(),
+            Self::ParenExpr(it) => it.syntax(),
+        }
+    }
+}
+
+impl From<FunctionCall> for OptionValue {
+    fn from(node: FunctionCall) -> Self {
+        Self::FunctionCall(node)
+    }
+}
+
+impl From<Str> for OptionValue {
+    fn from(node: Str) -> Self {
+        Self::Str(node)
+    }
+}
+
+impl From<Number> for OptionValue {
+    fn from(node: Number) -> Self {
+        Self::Number(node)
+    }
+}
+
+impl From<Boolean> for OptionValue {
+    fn from(node: Boolean) -> Self {
+        Self::Boolean(node)
+    }
+}
+
+impl From<Identifier> for OptionValue {
+    fn from(node: Identifier) -> Self {
+        Self::Identifier(node)
+    }
+}
+
+impl From<Glob> for OptionValue {
+    fn from(node: Glob) -> Self {
+        Self::Glob(node)
+    }
+}
+
+impl From<SearchWord> for OptionValue {
+    fn from(node: SearchWord) -> Self {
+        Self::SearchWord(node)
+    }
+}
+
+impl From<MacroCall> for OptionValue {
+    fn from(node: MacroCall) -> Self {
+        Self::MacroCall(node)
+    }
+}
+
+impl From<ValueList> for OptionValue {
+    fn from(node: ValueList) -> Self {
+        Self::ValueList(node)
+    }
+}
+
+impl From<SearchGroup> for OptionValue {
+    fn from(node: SearchGroup) -> Self {
+        Self::SearchGroup(node)
+    }
+}
+
+impl From<FieldValue> for OptionValue {
+    fn from(node: FieldValue) -> Self {
+        Self::FieldValue(node)
+    }
+}
+
+impl From<BinExpr> for OptionValue {
+    fn from(node: BinExpr) -> Self {
+        Self::BinExpr(node)
+    }
+}
+
+impl From<UnaryExpr> for OptionValue {
+    fn from(node: UnaryExpr) -> Self {
+        Self::UnaryExpr(node)
+    }
+}
+
+impl From<ParenExpr> for OptionValue {
+    fn from(node: ParenExpr) -> Self {
+        Self::ParenExpr(node)
     }
 }
 
@@ -4928,6 +5641,9 @@ impl TstatsOption {
                 SyntaxKind::VALUE_LIST as u16,
                 SyntaxKind::FUNCTION_CALL as u16,
                 SyntaxKind::BOOLEAN as u16,
+                SyntaxKind::BIN_EXPR as u16,
+                SyntaxKind::UNARY_EXPR as u16,
+                SyntaxKind::PAREN_EXPR as u16,
             ],
         );
     }
@@ -4950,148 +5666,6 @@ impl TstatsOption {
     /// The `OptionValue` child.
     pub fn value(&self) -> Option<OptionValue> {
         support::child(&self.syntax)
-    }
-}
-
-/// `OptionValue = FunctionCall | Str | Number | Boolean | Identifier | Glob | SearchWord | MacroCall | ValueList | SearchGroup | FieldValue`
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub enum OptionValue {
-    /// A `FunctionCall`.
-    FunctionCall(FunctionCall),
-    /// A `Str`.
-    Str(Str),
-    /// A `Number`.
-    Number(Number),
-    /// A `Boolean`.
-    Boolean(Boolean),
-    /// A `Identifier`.
-    Identifier(Identifier),
-    /// A `Glob`.
-    Glob(Glob),
-    /// A `SearchWord`.
-    SearchWord(SearchWord),
-    /// A `MacroCall`.
-    MacroCall(MacroCall),
-    /// A `ValueList`.
-    ValueList(ValueList),
-    /// A `SearchGroup`.
-    SearchGroup(SearchGroup),
-    /// A `FieldValue`.
-    FieldValue(FieldValue),
-}
-
-impl AstNode for OptionValue {
-    type Language = Lang;
-    fn can_cast(kind: SyntaxKind) -> bool {
-        FunctionCall::can_cast(kind)
-            || Str::can_cast(kind)
-            || Number::can_cast(kind)
-            || Boolean::can_cast(kind)
-            || Identifier::can_cast(kind)
-            || Glob::can_cast(kind)
-            || SearchWord::can_cast(kind)
-            || MacroCall::can_cast(kind)
-            || ValueList::can_cast(kind)
-            || SearchGroup::can_cast(kind)
-            || FieldValue::can_cast(kind)
-    }
-    fn cast(syntax: SyntaxNode) -> Option<Self> {
-        let node = match syntax.kind() {
-            SyntaxKind::FUNCTION_CALL => Self::FunctionCall(FunctionCall { syntax }),
-            SyntaxKind::STR => Self::Str(Str { syntax }),
-            SyntaxKind::NUMBER => Self::Number(Number { syntax }),
-            SyntaxKind::BOOLEAN => Self::Boolean(Boolean { syntax }),
-            SyntaxKind::IDENTIFIER => Self::Identifier(Identifier { syntax }),
-            SyntaxKind::GLOB => Self::Glob(Glob { syntax }),
-            SyntaxKind::SEARCH_WORD => Self::SearchWord(SearchWord { syntax }),
-            SyntaxKind::MACRO_CALL => Self::MacroCall(MacroCall { syntax }),
-            SyntaxKind::VALUE_LIST => Self::ValueList(ValueList { syntax }),
-            SyntaxKind::SEARCH_GROUP => Self::SearchGroup(SearchGroup { syntax }),
-            SyntaxKind::FIELD_VALUE => Self::FieldValue(FieldValue { syntax }),
-            _ => return None,
-        };
-        Some(node)
-    }
-    fn syntax(&self) -> &SyntaxNode {
-        match self {
-            Self::FunctionCall(it) => it.syntax(),
-            Self::Str(it) => it.syntax(),
-            Self::Number(it) => it.syntax(),
-            Self::Boolean(it) => it.syntax(),
-            Self::Identifier(it) => it.syntax(),
-            Self::Glob(it) => it.syntax(),
-            Self::SearchWord(it) => it.syntax(),
-            Self::MacroCall(it) => it.syntax(),
-            Self::ValueList(it) => it.syntax(),
-            Self::SearchGroup(it) => it.syntax(),
-            Self::FieldValue(it) => it.syntax(),
-        }
-    }
-}
-
-impl From<FunctionCall> for OptionValue {
-    fn from(node: FunctionCall) -> Self {
-        Self::FunctionCall(node)
-    }
-}
-
-impl From<Str> for OptionValue {
-    fn from(node: Str) -> Self {
-        Self::Str(node)
-    }
-}
-
-impl From<Number> for OptionValue {
-    fn from(node: Number) -> Self {
-        Self::Number(node)
-    }
-}
-
-impl From<Boolean> for OptionValue {
-    fn from(node: Boolean) -> Self {
-        Self::Boolean(node)
-    }
-}
-
-impl From<Identifier> for OptionValue {
-    fn from(node: Identifier) -> Self {
-        Self::Identifier(node)
-    }
-}
-
-impl From<Glob> for OptionValue {
-    fn from(node: Glob) -> Self {
-        Self::Glob(node)
-    }
-}
-
-impl From<SearchWord> for OptionValue {
-    fn from(node: SearchWord) -> Self {
-        Self::SearchWord(node)
-    }
-}
-
-impl From<MacroCall> for OptionValue {
-    fn from(node: MacroCall) -> Self {
-        Self::MacroCall(node)
-    }
-}
-
-impl From<ValueList> for OptionValue {
-    fn from(node: ValueList) -> Self {
-        Self::ValueList(node)
-    }
-}
-
-impl From<SearchGroup> for OptionValue {
-    fn from(node: SearchGroup) -> Self {
-        Self::SearchGroup(node)
-    }
-}
-
-impl From<FieldValue> for OptionValue {
-    fn from(node: FieldValue) -> Self {
-        Self::FieldValue(node)
     }
 }
 
@@ -5128,7 +5702,7 @@ impl CatalogCommandName {
     }
 }
 
-/// `ArgumentList = (MacroCall | Subsearch | SearchBoolean | CommandOption | Comparison | FunctionCall | Str | Identifier | Number | Glob | SearchWord | ',')*`
+/// `ArgumentList = (Assignment | FormatAssignment | Expr | 'where' | SearchExpression | SearchBoolean | CommandOption | Comparison | Glob | SearchWord | ',')*`
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct ArgumentList {
     syntax: SyntaxNode,
@@ -5150,14 +5724,36 @@ impl AstNode for ArgumentList {
 impl ArgumentList {
     fn probe(&self, probe: &mut Probe<Lang>) {
         probe.nodes(
-            "macro_calls",
-            self.macro_calls(),
-            &[SyntaxKind::MACRO_CALL as u16],
+            "assignments",
+            self.assignments(),
+            &[SyntaxKind::ASSIGNMENT as u16],
         );
         probe.nodes(
-            "subsearches",
-            self.subsearches(),
-            &[SyntaxKind::SUBSEARCH as u16],
+            "format_assignments",
+            self.format_assignments(),
+            &[SyntaxKind::FORMAT_ASSIGNMENT as u16],
+        );
+        probe.nodes(
+            "exprs",
+            self.exprs(),
+            &[
+                SyntaxKind::MACRO_CALL as u16,
+                SyntaxKind::SUBSEARCH as u16,
+                SyntaxKind::STR as u16,
+                SyntaxKind::IDENTIFIER as u16,
+                SyntaxKind::NUMBER as u16,
+                SyntaxKind::FUNCTION_CALL as u16,
+                SyntaxKind::BOOLEAN as u16,
+                SyntaxKind::BIN_EXPR as u16,
+                SyntaxKind::UNARY_EXPR as u16,
+                SyntaxKind::PAREN_EXPR as u16,
+            ],
+        );
+        probe.token("where_token", self.where_token(), &[T![where] as u16]);
+        probe.nodes(
+            "search_expressions",
+            self.search_expressions(),
+            &[SyntaxKind::SEARCH_EXPRESSION as u16],
         );
         probe.nodes(
             "search_booleans",
@@ -5174,18 +5770,6 @@ impl ArgumentList {
             self.comparisons(),
             &[SyntaxKind::COMPARISON as u16],
         );
-        probe.nodes(
-            "function_calls",
-            self.function_calls(),
-            &[SyntaxKind::FUNCTION_CALL as u16],
-        );
-        probe.nodes("strs", self.strs(), &[SyntaxKind::STR as u16]);
-        probe.nodes(
-            "identifiers",
-            self.identifiers(),
-            &[SyntaxKind::IDENTIFIER as u16],
-        );
-        probe.nodes("numbers", self.numbers(), &[SyntaxKind::NUMBER as u16]);
         probe.nodes("globs", self.globs(), &[SyntaxKind::GLOB as u16]);
         probe.nodes(
             "search_words",
@@ -5194,12 +5778,24 @@ impl ArgumentList {
         );
         probe.token("comma_token", self.comma_token(), &[T![,] as u16]);
     }
-    /// The `MacroCall` children.
-    pub fn macro_calls(&self) -> AstChildren<MacroCall> {
+    /// The `Assignment` children.
+    pub fn assignments(&self) -> AstChildren<Assignment> {
         support::children(&self.syntax)
     }
-    /// The `Subsearch` children.
-    pub fn subsearches(&self) -> AstChildren<Subsearch> {
+    /// The `FormatAssignment` children.
+    pub fn format_assignments(&self) -> AstChildren<FormatAssignment> {
+        support::children(&self.syntax)
+    }
+    /// The `Expr` children.
+    pub fn exprs(&self) -> AstChildren<Expr> {
+        support::children(&self.syntax)
+    }
+    /// The token child.
+    pub fn where_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![where])
+    }
+    /// The `SearchExpression` children.
+    pub fn search_expressions(&self) -> AstChildren<SearchExpression> {
         support::children(&self.syntax)
     }
     /// The `SearchBoolean` children.
@@ -5214,22 +5810,6 @@ impl ArgumentList {
     pub fn comparisons(&self) -> AstChildren<Comparison> {
         support::children(&self.syntax)
     }
-    /// The `FunctionCall` children.
-    pub fn function_calls(&self) -> AstChildren<FunctionCall> {
-        support::children(&self.syntax)
-    }
-    /// The `Str` children.
-    pub fn strs(&self) -> AstChildren<Str> {
-        support::children(&self.syntax)
-    }
-    /// The `Identifier` children.
-    pub fn identifiers(&self) -> AstChildren<Identifier> {
-        support::children(&self.syntax)
-    }
-    /// The `Number` children.
-    pub fn numbers(&self) -> AstChildren<Number> {
-        support::children(&self.syntax)
-    }
     /// The `Glob` children.
     pub fn globs(&self) -> AstChildren<Glob> {
         support::children(&self.syntax)
@@ -5241,6 +5821,64 @@ impl ArgumentList {
     /// The token child.
     pub fn comma_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, T![,])
+    }
+}
+
+/// `FormatAssignment = FormatName? '=' value:Expr`
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct FormatAssignment {
+    syntax: SyntaxNode,
+}
+
+impl AstNode for FormatAssignment {
+    type Language = Lang;
+    fn can_cast(kind: SyntaxKind) -> bool {
+        kind == SyntaxKind::FORMAT_ASSIGNMENT
+    }
+    fn cast(syntax: SyntaxNode) -> Option<Self> {
+        Self::can_cast(syntax.kind()).then_some(Self { syntax })
+    }
+    fn syntax(&self) -> &SyntaxNode {
+        &self.syntax
+    }
+}
+
+impl FormatAssignment {
+    fn probe(&self, probe: &mut Probe<Lang>) {
+        probe.node(
+            "format_name",
+            self.format_name(),
+            &[SyntaxKind::FORMAT_NAME as u16],
+        );
+        probe.token("eq_token", self.eq_token(), &[T![=] as u16]);
+        probe.node(
+            "value",
+            self.value(),
+            &[
+                SyntaxKind::MACRO_CALL as u16,
+                SyntaxKind::SUBSEARCH as u16,
+                SyntaxKind::STR as u16,
+                SyntaxKind::IDENTIFIER as u16,
+                SyntaxKind::NUMBER as u16,
+                SyntaxKind::FUNCTION_CALL as u16,
+                SyntaxKind::BOOLEAN as u16,
+                SyntaxKind::BIN_EXPR as u16,
+                SyntaxKind::UNARY_EXPR as u16,
+                SyntaxKind::PAREN_EXPR as u16,
+            ],
+        );
+    }
+    /// The `FormatName` child.
+    pub fn format_name(&self) -> Option<FormatName> {
+        support::child(&self.syntax)
+    }
+    /// The token child.
+    pub fn eq_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![=])
+    }
+    /// The `Expr` child.
+    pub fn value(&self) -> Option<Expr> {
+        support::child(&self.syntax)
     }
 }
 
@@ -5296,6 +5934,9 @@ impl Comparison {
                 SyntaxKind::VALUE_LIST as u16,
                 SyntaxKind::FUNCTION_CALL as u16,
                 SyntaxKind::BOOLEAN as u16,
+                SyntaxKind::BIN_EXPR as u16,
+                SyntaxKind::UNARY_EXPR as u16,
+                SyntaxKind::PAREN_EXPR as u16,
             ],
         );
     }
@@ -5310,6 +5951,35 @@ impl Comparison {
     /// The `OptionValue` child, number 1 from 0 among the `OptionValue` children.
     pub fn value(&self) -> Option<OptionValue> {
         support::nth_child(&self.syntax, 1)
+    }
+}
+
+/// `FormatName = 'ident'*`
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct FormatName {
+    syntax: SyntaxNode,
+}
+
+impl AstNode for FormatName {
+    type Language = Lang;
+    fn can_cast(kind: SyntaxKind) -> bool {
+        kind == SyntaxKind::FORMAT_NAME
+    }
+    fn cast(syntax: SyntaxNode) -> Option<Self> {
+        Self::can_cast(syntax.kind()).then_some(Self { syntax })
+    }
+    fn syntax(&self) -> &SyntaxNode {
+        &self.syntax
+    }
+}
+
+impl FormatName {
+    fn probe(&self, probe: &mut Probe<Lang>) {
+        probe.token("ident_token", self.ident_token(), &[T![ident] as u16]);
+    }
+    /// The token child.
+    pub fn ident_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, T![ident])
     }
 }
 
@@ -6212,6 +6882,16 @@ impl Boolean {
     }
 }
 
+impl JoinDataset {
+    fn exercise_node(node: &SyntaxNode, grammar: Grammar, visits: &mut Visits) {
+        if let Some(it) = Self::cast(node.clone()) {
+            let mut probe = Probe::new(node, "JoinDataset", grammar);
+            it.probe(&mut probe);
+            probe.finish(visits);
+        }
+    }
+}
+
 impl LookupField {
     fn exercise_node(node: &SyntaxNode, grammar: Grammar, visits: &mut Visits) {
         if let Some(it) = Self::cast(node.clone()) {
@@ -6262,10 +6942,30 @@ impl ArgumentList {
     }
 }
 
+impl FormatAssignment {
+    fn exercise_node(node: &SyntaxNode, grammar: Grammar, visits: &mut Visits) {
+        if let Some(it) = Self::cast(node.clone()) {
+            let mut probe = Probe::new(node, "FormatAssignment", grammar);
+            it.probe(&mut probe);
+            probe.finish(visits);
+        }
+    }
+}
+
 impl Comparison {
     fn exercise_node(node: &SyntaxNode, grammar: Grammar, visits: &mut Visits) {
         if let Some(it) = Self::cast(node.clone()) {
             let mut probe = Probe::new(node, "Comparison", grammar);
+            it.probe(&mut probe);
+            probe.finish(visits);
+        }
+    }
+}
+
+impl FormatName {
+    fn exercise_node(node: &SyntaxNode, grammar: Grammar, visits: &mut Visits) {
+        if let Some(it) = Self::cast(node.clone()) {
+            let mut probe = Probe::new(node, "FormatName", grammar);
             it.probe(&mut probe);
             probe.finish(visits);
         }
@@ -6372,12 +7072,15 @@ static EXERCISE: &[fn(&SyntaxNode, Grammar, &mut Visits)] = &[
     DedupOption::exercise_node,
     SortItem::exercise_node,
     Boolean::exercise_node,
+    JoinDataset::exercise_node,
     LookupField::exercise_node,
     LookupAlias::exercise_node,
     TstatsOption::exercise_node,
     CatalogCommandName::exercise_node,
     ArgumentList::exercise_node,
+    FormatAssignment::exercise_node,
     Comparison::exercise_node,
+    FormatName::exercise_node,
     BinExpr::exercise_node,
     UnaryExpr::exercise_node,
     ParenExpr::exercise_node,
@@ -6545,7 +7248,7 @@ pub static RULES: &[NodeRule] = &[
     NodeRule {
         kind: SyntaxKind::REX_COMMAND as u16,
         name: "RexCommand",
-        text: "'rex' (CommandOption | 'field' | ',' | Str)*",
+        text: "'rex' (CommandOption | 'field' | ',' | Str | SearchWord)*",
         rule: Rule::Seq(&[
             Rule::Kind(T![rex] as u16),
             Rule::Rep(&Rule::Alt(&[
@@ -6553,6 +7256,7 @@ pub static RULES: &[NodeRule] = &[
                 Rule::Kind(T![field] as u16),
                 Rule::Kind(T![,] as u16),
                 Rule::Kind(SyntaxKind::STR as u16),
+                Rule::Kind(SyntaxKind::SEARCH_WORD as u16),
             ])),
         ]),
     },
@@ -6576,11 +7280,12 @@ pub static RULES: &[NodeRule] = &[
     NodeRule {
         kind: SyntaxKind::RENAME_COMMAND as u16,
         name: "RenameCommand",
-        text: "'rename' (RenameItem | ',')*",
+        text: "'rename' (RenameItem | MacroCall | ',')*",
         rule: Rule::Seq(&[
             Rule::Kind(T![rename] as u16),
             Rule::Rep(&Rule::Alt(&[
                 Rule::Kind(SyntaxKind::RENAME_ITEM as u16),
+                Rule::Kind(SyntaxKind::MACRO_CALL as u16),
                 Rule::Kind(T![,] as u16),
             ])),
         ]),
@@ -6609,11 +7314,11 @@ pub static RULES: &[NodeRule] = &[
     NodeRule {
         kind: SyntaxKind::DEDUP_COMMAND as u16,
         name: "DedupCommand",
-        text: "'dedup' Number? (DedupOption | FieldName | ',')* ('sortby' (SortItem | DedupOption | ',')*)?",
+        text: "'dedup' (Number | DedupOption | FieldName | ',')* ('sortby' (SortItem | DedupOption | ',')*)?",
         rule: Rule::Seq(&[
             Rule::Kind(T![dedup] as u16),
-            Rule::Opt(&Rule::Kind(SyntaxKind::NUMBER as u16)),
             Rule::Rep(&Rule::Alt(&[
+                Rule::Kind(SyntaxKind::NUMBER as u16),
                 Rule::Kind(SyntaxKind::DEDUP_OPTION as u16),
                 Rule::Alt(&[
                     Rule::Kind(SyntaxKind::IDENTIFIER as u16),
@@ -6636,16 +7341,14 @@ pub static RULES: &[NodeRule] = &[
     NodeRule {
         kind: SyntaxKind::SORT_COMMAND as u16,
         name: "SortCommand",
-        text: "'sort' Number? (CommandOption | SortItem | ',')* ('desc' | 'd')?",
+        text: "'sort' (Number | CommandOption | SortItem | ',' | 'desc' | 'd')*",
         rule: Rule::Seq(&[
             Rule::Kind(T![sort] as u16),
-            Rule::Opt(&Rule::Kind(SyntaxKind::NUMBER as u16)),
             Rule::Rep(&Rule::Alt(&[
+                Rule::Kind(SyntaxKind::NUMBER as u16),
                 Rule::Kind(SyntaxKind::COMMAND_OPTION as u16),
                 Rule::Kind(SyntaxKind::SORT_ITEM as u16),
                 Rule::Kind(T![,] as u16),
-            ])),
-            Rule::Opt(&Rule::Alt(&[
                 Rule::Kind(T![desc] as u16),
                 Rule::Kind(T![d] as u16),
             ])),
@@ -6678,28 +7381,37 @@ pub static RULES: &[NodeRule] = &[
     NodeRule {
         kind: SyntaxKind::TAIL_COMMAND as u16,
         name: "TailCommand",
-        text: "'tail' (Number | CommandOption)?",
+        text: "'tail' (Number | CommandOption | ',')*",
         rule: Rule::Seq(&[
             Rule::Kind(T![tail] as u16),
-            Rule::Opt(&Rule::Alt(&[
+            Rule::Rep(&Rule::Alt(&[
                 Rule::Kind(SyntaxKind::NUMBER as u16),
                 Rule::Kind(SyntaxKind::COMMAND_OPTION as u16),
+                Rule::Kind(T![,] as u16),
             ])),
         ]),
     },
     NodeRule {
         kind: SyntaxKind::JOIN_COMMAND as u16,
         name: "JoinCommand",
-        text: "'join' (CommandOption | Identifier | Str | ',')* Subsearch",
+        text: "'join' (CommandOption | FieldName | FunctionCall | ',')* (JoinDataset | Subsearch)?",
         rule: Rule::Seq(&[
             Rule::Kind(T![join] as u16),
             Rule::Rep(&Rule::Alt(&[
                 Rule::Kind(SyntaxKind::COMMAND_OPTION as u16),
-                Rule::Kind(SyntaxKind::IDENTIFIER as u16),
-                Rule::Kind(SyntaxKind::STR as u16),
+                Rule::Alt(&[
+                    Rule::Kind(SyntaxKind::IDENTIFIER as u16),
+                    Rule::Kind(SyntaxKind::GLOB as u16),
+                    Rule::Kind(SyntaxKind::STR as u16),
+                    Rule::Kind(SyntaxKind::MACRO_CALL as u16),
+                ]),
+                Rule::Kind(SyntaxKind::FUNCTION_CALL as u16),
                 Rule::Kind(T![,] as u16),
             ])),
-            Rule::Kind(SyntaxKind::SUBSEARCH as u16),
+            Rule::Opt(&Rule::Alt(&[
+                Rule::Kind(SyntaxKind::JOIN_DATASET as u16),
+                Rule::Kind(SyntaxKind::SUBSEARCH as u16),
+            ])),
         ]),
     },
     NodeRule {
@@ -6714,6 +7426,7 @@ pub static RULES: &[NodeRule] = &[
                     Rule::Kind(SyntaxKind::IDENTIFIER as u16),
                     Rule::Kind(SyntaxKind::STR as u16),
                     Rule::Kind(SyntaxKind::MACRO_CALL as u16),
+                    Rule::Kind(SyntaxKind::SUBSEARCH as u16),
                 ]),
                 Rule::Kind(SyntaxKind::LOOKUP_FIELD as u16),
                 Rule::Kind(T![output] as u16),
@@ -6725,15 +7438,29 @@ pub static RULES: &[NodeRule] = &[
     NodeRule {
         kind: SyntaxKind::MAKEMV_COMMAND as u16,
         name: "MakemvCommand",
-        text: "'makemv' (CommandOption | 'delim' | '=' | Str | Identifier | ',')*",
+        text: "'makemv' (CommandOption | 'delim' | '=' | OptionValue | ',')*",
         rule: Rule::Seq(&[
             Rule::Kind(T![makemv] as u16),
             Rule::Rep(&Rule::Alt(&[
                 Rule::Kind(SyntaxKind::COMMAND_OPTION as u16),
                 Rule::Kind(T![delim] as u16),
                 Rule::Kind(T![=] as u16),
-                Rule::Kind(SyntaxKind::STR as u16),
-                Rule::Kind(SyntaxKind::IDENTIFIER as u16),
+                Rule::Alt(&[
+                    Rule::Kind(SyntaxKind::FUNCTION_CALL as u16),
+                    Rule::Kind(SyntaxKind::STR as u16),
+                    Rule::Kind(SyntaxKind::NUMBER as u16),
+                    Rule::Kind(SyntaxKind::BOOLEAN as u16),
+                    Rule::Kind(SyntaxKind::IDENTIFIER as u16),
+                    Rule::Kind(SyntaxKind::GLOB as u16),
+                    Rule::Kind(SyntaxKind::SEARCH_WORD as u16),
+                    Rule::Kind(SyntaxKind::MACRO_CALL as u16),
+                    Rule::Kind(SyntaxKind::VALUE_LIST as u16),
+                    Rule::Kind(SyntaxKind::SEARCH_GROUP as u16),
+                    Rule::Kind(SyntaxKind::FIELD_VALUE as u16),
+                    Rule::Kind(SyntaxKind::BIN_EXPR as u16),
+                    Rule::Kind(SyntaxKind::UNARY_EXPR as u16),
+                    Rule::Kind(SyntaxKind::PAREN_EXPR as u16),
+                ]),
                 Rule::Kind(T![,] as u16),
             ])),
         ]),
@@ -6741,12 +7468,13 @@ pub static RULES: &[NodeRule] = &[
     NodeRule {
         kind: SyntaxKind::MVEXPAND_COMMAND as u16,
         name: "MvexpandCommand",
-        text: "'mvexpand' (CommandOption | Identifier | Str | '(' | ')' | ',')*",
+        text: "'mvexpand' (CommandOption | Identifier | Glob | Str | '(' | ')' | ',')*",
         rule: Rule::Seq(&[
             Rule::Kind(T![mvexpand] as u16),
             Rule::Rep(&Rule::Alt(&[
                 Rule::Kind(SyntaxKind::COMMAND_OPTION as u16),
                 Rule::Kind(SyntaxKind::IDENTIFIER as u16),
+                Rule::Kind(SyntaxKind::GLOB as u16),
                 Rule::Kind(SyntaxKind::STR as u16),
                 Rule::Kind(T!['('] as u16),
                 Rule::Kind(T![')'] as u16),
@@ -6806,7 +7534,7 @@ pub static RULES: &[NodeRule] = &[
     NodeRule {
         kind: SyntaxKind::FOREACH_COMMAND as u16,
         name: "ForeachCommand",
-        text: "'foreach' (CommandOption | FieldName | ',')* body:Subsearch",
+        text: "'foreach' (CommandOption | FieldName | FunctionCall | ',')* body:Subsearch?",
         rule: Rule::Seq(&[
             Rule::Kind(T![foreach] as u16),
             Rule::Rep(&Rule::Alt(&[
@@ -6817,9 +7545,10 @@ pub static RULES: &[NodeRule] = &[
                     Rule::Kind(SyntaxKind::STR as u16),
                     Rule::Kind(SyntaxKind::MACRO_CALL as u16),
                 ]),
+                Rule::Kind(SyntaxKind::FUNCTION_CALL as u16),
                 Rule::Kind(T![,] as u16),
             ])),
-            Rule::Kind(SyntaxKind::SUBSEARCH as u16),
+            Rule::Opt(&Rule::Kind(SyntaxKind::SUBSEARCH as u16)),
         ]),
     },
     NodeRule {
@@ -6860,7 +7589,7 @@ pub static RULES: &[NodeRule] = &[
     NodeRule {
         kind: SyntaxKind::INPUTLOOKUP_COMMAND as u16,
         name: "InputlookupCommand",
-        text: "'inputlookup' (CommandOption | LookupWord | Subsearch)* ('where' SearchExpression)?",
+        text: "'inputlookup' (CommandOption | LookupWord | ',')* ('where' SearchExpression)?",
         rule: Rule::Seq(&[
             Rule::Kind(T![inputlookup] as u16),
             Rule::Rep(&Rule::Alt(&[
@@ -6869,8 +7598,9 @@ pub static RULES: &[NodeRule] = &[
                     Rule::Kind(SyntaxKind::IDENTIFIER as u16),
                     Rule::Kind(SyntaxKind::STR as u16),
                     Rule::Kind(SyntaxKind::MACRO_CALL as u16),
+                    Rule::Kind(SyntaxKind::SUBSEARCH as u16),
                 ]),
-                Rule::Kind(SyntaxKind::SUBSEARCH as u16),
+                Rule::Kind(T![,] as u16),
             ])),
             Rule::Opt(&Rule::Seq(&[
                 Rule::Kind(T![where] as u16),
@@ -6881,14 +7611,18 @@ pub static RULES: &[NodeRule] = &[
     NodeRule {
         kind: SyntaxKind::OUTPUTLOOKUP_COMMAND as u16,
         name: "OutputlookupCommand",
-        text: "'outputlookup' (CommandOption | Identifier | Str | MacroCall)*",
+        text: "'outputlookup' (CommandOption | LookupWord | ',')*",
         rule: Rule::Seq(&[
             Rule::Kind(T![outputlookup] as u16),
             Rule::Rep(&Rule::Alt(&[
                 Rule::Kind(SyntaxKind::COMMAND_OPTION as u16),
-                Rule::Kind(SyntaxKind::IDENTIFIER as u16),
-                Rule::Kind(SyntaxKind::STR as u16),
-                Rule::Kind(SyntaxKind::MACRO_CALL as u16),
+                Rule::Alt(&[
+                    Rule::Kind(SyntaxKind::IDENTIFIER as u16),
+                    Rule::Kind(SyntaxKind::STR as u16),
+                    Rule::Kind(SyntaxKind::MACRO_CALL as u16),
+                    Rule::Kind(SyntaxKind::SUBSEARCH as u16),
+                ]),
+                Rule::Kind(T![,] as u16),
             ])),
         ]),
     },
@@ -7043,36 +7777,86 @@ pub static RULES: &[NodeRule] = &[
     NodeRule {
         kind: SyntaxKind::GLOB as u16,
         name: "Glob",
-        text: "('glob' | '*' | '.' | 'ident' | 'number' | 'field_word' | 'search_word' | '(' | ')')*",
+        text: "('glob' | '*' | 'ident' | 'number' | 'bool' | 'field_word' | 'dynamic_name' | 'token_name' | 'template_name' | 'prefix_field' | 'search_word' | 'call_word' | 'string' | 'macro' | 'term_text' | '(' | ')' | '.' | operator:('<' | '>' | '<>' | '!' | '!~' | '+' | '-' | '/' | '%' | '=' | '==' | '!=' | '<=' | '>=' | '=>' | '=<'))*",
         rule: Rule::Rep(&Rule::Alt(&[
             Rule::Kind(T![glob] as u16),
             Rule::Kind(T![*] as u16),
-            Rule::Kind(T![.] as u16),
             Rule::Kind(T![ident] as u16),
             Rule::Kind(T![number] as u16),
+            Rule::Kind(T![bool] as u16),
             Rule::Kind(T![field_word] as u16),
+            Rule::Kind(T![dynamic_name] as u16),
+            Rule::Kind(T![token_name] as u16),
+            Rule::Kind(T![template_name] as u16),
+            Rule::Kind(T![prefix_field] as u16),
             Rule::Kind(T![search_word] as u16),
+            Rule::Kind(T![call_word] as u16),
+            Rule::Kind(T![string] as u16),
+            Rule::Kind(T![macro] as u16),
+            Rule::Kind(T![term_text] as u16),
             Rule::Kind(T!['('] as u16),
             Rule::Kind(T![')'] as u16),
+            Rule::Kind(T![.] as u16),
+            Rule::Alt(&[
+                Rule::Kind(T![<] as u16),
+                Rule::Kind(T![>] as u16),
+                Rule::Kind(T![<>] as u16),
+                Rule::Kind(T![!] as u16),
+                Rule::Kind(T![!~] as u16),
+                Rule::Kind(T![+] as u16),
+                Rule::Kind(T![-] as u16),
+                Rule::Kind(T![/] as u16),
+                Rule::Kind(T![%] as u16),
+                Rule::Kind(T![=] as u16),
+                Rule::Kind(T![==] as u16),
+                Rule::Kind(T![!=] as u16),
+                Rule::Kind(T![<=] as u16),
+                Rule::Kind(T![>=] as u16),
+                Rule::Kind(T![=>] as u16),
+                Rule::Kind(T![=<] as u16),
+            ]),
         ])),
     },
     NodeRule {
         kind: SyntaxKind::IDENTIFIER as u16,
         name: "Identifier",
-        text: "('ident' | 'number' | 'bool' | 'field_word' | 'dynamic_name' | 'token_name' | 'template_name' | 'prefix_field') 'search_word'?",
-        rule: Rule::Seq(&[
+        text: "('ident' | 'number' | 'bool' | 'field_word' | 'dynamic_name' | 'token_name' | 'template_name' | 'prefix_field' | 'search_word' | 'call_word' | 'string' | 'macro' | 'term_text' | '(' | ')' | '.' | operator:('<' | '>' | '<>' | '!' | '!~' | '+' | '-' | '/' | '%' | '=' | '==' | '!=' | '<=' | '>=' | '=>' | '=<'))*",
+        rule: Rule::Rep(&Rule::Alt(&[
+            Rule::Kind(T![ident] as u16),
+            Rule::Kind(T![number] as u16),
+            Rule::Kind(T![bool] as u16),
+            Rule::Kind(T![field_word] as u16),
+            Rule::Kind(T![dynamic_name] as u16),
+            Rule::Kind(T![token_name] as u16),
+            Rule::Kind(T![template_name] as u16),
+            Rule::Kind(T![prefix_field] as u16),
+            Rule::Kind(T![search_word] as u16),
+            Rule::Kind(T![call_word] as u16),
+            Rule::Kind(T![string] as u16),
+            Rule::Kind(T![macro] as u16),
+            Rule::Kind(T![term_text] as u16),
+            Rule::Kind(T!['('] as u16),
+            Rule::Kind(T![')'] as u16),
+            Rule::Kind(T![.] as u16),
             Rule::Alt(&[
-                Rule::Kind(T![ident] as u16),
-                Rule::Kind(T![number] as u16),
-                Rule::Kind(T![bool] as u16),
-                Rule::Kind(T![field_word] as u16),
-                Rule::Kind(T![dynamic_name] as u16),
-                Rule::Kind(T![token_name] as u16),
-                Rule::Kind(T![template_name] as u16),
-                Rule::Kind(T![prefix_field] as u16),
+                Rule::Kind(T![<] as u16),
+                Rule::Kind(T![>] as u16),
+                Rule::Kind(T![<>] as u16),
+                Rule::Kind(T![!] as u16),
+                Rule::Kind(T![!~] as u16),
+                Rule::Kind(T![+] as u16),
+                Rule::Kind(T![-] as u16),
+                Rule::Kind(T![/] as u16),
+                Rule::Kind(T![%] as u16),
+                Rule::Kind(T![=] as u16),
+                Rule::Kind(T![==] as u16),
+                Rule::Kind(T![!=] as u16),
+                Rule::Kind(T![<=] as u16),
+                Rule::Kind(T![>=] as u16),
+                Rule::Kind(T![=>] as u16),
+                Rule::Kind(T![=<] as u16),
             ]),
-            Rule::Opt(&Rule::Kind(T![search_word] as u16)),
-        ]),
+        ])),
     },
     NodeRule {
         kind: SyntaxKind::NUMBER as u16,
@@ -7087,17 +7871,44 @@ pub static RULES: &[NodeRule] = &[
     NodeRule {
         kind: SyntaxKind::SEARCH_WORD as u16,
         name: "SearchWord",
-        text: "('search_word' | 'call_word' | 'field_word' | 'ident' | 'number' | 'string' | 'glob' | '(' | ')')*",
+        text: "('glob' | '*' | 'ident' | 'number' | 'bool' | 'field_word' | 'dynamic_name' | 'token_name' | 'template_name' | 'prefix_field' | 'search_word' | 'call_word' | 'string' | 'macro' | 'term_text' | '(' | ')' | '.' | operator:('<' | '>' | '<>' | '!' | '!~' | '+' | '-' | '/' | '%' | '=' | '==' | '!=' | '<=' | '>=' | '=>' | '=<'))*",
         rule: Rule::Rep(&Rule::Alt(&[
-            Rule::Kind(T![search_word] as u16),
-            Rule::Kind(T![call_word] as u16),
-            Rule::Kind(T![field_word] as u16),
+            Rule::Kind(T![glob] as u16),
+            Rule::Kind(T![*] as u16),
             Rule::Kind(T![ident] as u16),
             Rule::Kind(T![number] as u16),
+            Rule::Kind(T![bool] as u16),
+            Rule::Kind(T![field_word] as u16),
+            Rule::Kind(T![dynamic_name] as u16),
+            Rule::Kind(T![token_name] as u16),
+            Rule::Kind(T![template_name] as u16),
+            Rule::Kind(T![prefix_field] as u16),
+            Rule::Kind(T![search_word] as u16),
+            Rule::Kind(T![call_word] as u16),
             Rule::Kind(T![string] as u16),
-            Rule::Kind(T![glob] as u16),
+            Rule::Kind(T![macro] as u16),
+            Rule::Kind(T![term_text] as u16),
             Rule::Kind(T!['('] as u16),
             Rule::Kind(T![')'] as u16),
+            Rule::Kind(T![.] as u16),
+            Rule::Alt(&[
+                Rule::Kind(T![<] as u16),
+                Rule::Kind(T![>] as u16),
+                Rule::Kind(T![<>] as u16),
+                Rule::Kind(T![!] as u16),
+                Rule::Kind(T![!~] as u16),
+                Rule::Kind(T![+] as u16),
+                Rule::Kind(T![-] as u16),
+                Rule::Kind(T![/] as u16),
+                Rule::Kind(T![%] as u16),
+                Rule::Kind(T![=] as u16),
+                Rule::Kind(T![==] as u16),
+                Rule::Kind(T![!=] as u16),
+                Rule::Kind(T![<=] as u16),
+                Rule::Kind(T![>=] as u16),
+                Rule::Kind(T![=>] as u16),
+                Rule::Kind(T![=<] as u16),
+            ]),
         ])),
     },
     NodeRule {
@@ -7225,34 +8036,43 @@ pub static RULES: &[NodeRule] = &[
                 Rule::Kind(SyntaxKind::VALUE_LIST as u16),
                 Rule::Kind(SyntaxKind::SEARCH_GROUP as u16),
                 Rule::Kind(SyntaxKind::FIELD_VALUE as u16),
+                Rule::Kind(SyntaxKind::BIN_EXPR as u16),
+                Rule::Kind(SyntaxKind::UNARY_EXPR as u16),
+                Rule::Kind(SyntaxKind::PAREN_EXPR as u16),
             ]),
         ]),
     },
     NodeRule {
         kind: SyntaxKind::OVER_CLAUSE as u16,
         name: "OverClause",
-        text: "'over' (Identifier | Glob | Str | PrefixClause | MacroCall | Subsearch) CommandOption*",
+        text: "'over' ','* (Identifier | FunctionCall | Glob | Str | PrefixClause | MacroCall | Subsearch) (CommandOption | ',')*",
         rule: Rule::Seq(&[
             Rule::Kind(T![over] as u16),
+            Rule::Rep(&Rule::Kind(T![,] as u16)),
             Rule::Alt(&[
                 Rule::Kind(SyntaxKind::IDENTIFIER as u16),
+                Rule::Kind(SyntaxKind::FUNCTION_CALL as u16),
                 Rule::Kind(SyntaxKind::GLOB as u16),
                 Rule::Kind(SyntaxKind::STR as u16),
                 Rule::Kind(SyntaxKind::PREFIX_CLAUSE as u16),
                 Rule::Kind(SyntaxKind::MACRO_CALL as u16),
                 Rule::Kind(SyntaxKind::SUBSEARCH as u16),
             ]),
-            Rule::Rep(&Rule::Kind(SyntaxKind::COMMAND_OPTION as u16)),
+            Rule::Rep(&Rule::Alt(&[
+                Rule::Kind(SyntaxKind::COMMAND_OPTION as u16),
+                Rule::Kind(T![,] as u16),
+            ])),
         ]),
     },
     NodeRule {
         kind: SyntaxKind::BY_CLAUSE as u16,
         name: "ByClause",
-        text: "'by' (Identifier | Glob | Str | PrefixClause | MacroCall | Subsearch | CommandOption | ',')*",
+        text: "'by' (Identifier | FunctionCall | Glob | Str | PrefixClause | MacroCall | Subsearch | CommandOption | ',')*",
         rule: Rule::Seq(&[
             Rule::Kind(T![by] as u16),
             Rule::Rep(&Rule::Alt(&[
                 Rule::Kind(SyntaxKind::IDENTIFIER as u16),
+                Rule::Kind(SyntaxKind::FUNCTION_CALL as u16),
                 Rule::Kind(SyntaxKind::GLOB as u16),
                 Rule::Kind(SyntaxKind::STR as u16),
                 Rule::Kind(SyntaxKind::PREFIX_CLAUSE as u16),
@@ -7266,21 +8086,21 @@ pub static RULES: &[NodeRule] = &[
     NodeRule {
         kind: SyntaxKind::CHART_WHERE as u16,
         name: "ChartWhere",
-        text: "'where' (FunctionCall | Identifier | Number | 'in' | 'notin' | '=' | '!=' | '<' | '>' | '<=' | '>=')*",
+        text: "'where' (FunctionCall | Identifier | Number | Str | SearchWord | CommandOption | 'in' | 'notin' | '<' | '>' | ',')*",
         rule: Rule::Seq(&[
             Rule::Kind(T![where] as u16),
             Rule::Rep(&Rule::Alt(&[
                 Rule::Kind(SyntaxKind::FUNCTION_CALL as u16),
                 Rule::Kind(SyntaxKind::IDENTIFIER as u16),
                 Rule::Kind(SyntaxKind::NUMBER as u16),
+                Rule::Kind(SyntaxKind::STR as u16),
+                Rule::Kind(SyntaxKind::SEARCH_WORD as u16),
+                Rule::Kind(SyntaxKind::COMMAND_OPTION as u16),
                 Rule::Kind(T![in] as u16),
                 Rule::Kind(T![notin] as u16),
-                Rule::Kind(T![=] as u16),
-                Rule::Kind(T![!=] as u16),
                 Rule::Kind(T![<] as u16),
                 Rule::Kind(T![>] as u16),
-                Rule::Kind(T![<=] as u16),
-                Rule::Kind(T![>=] as u16),
+                Rule::Kind(T![,] as u16),
             ])),
         ]),
     },
@@ -7323,12 +8143,12 @@ pub static RULES: &[NodeRule] = &[
     NodeRule {
         kind: SyntaxKind::RENAME_ITEM as u16,
         name: "RenameItem",
-        text: "(Identifier | Glob | Str | FunctionCall | ',' | 'as')*",
+        text: "(Identifier | Glob | Str | MacroCall | ',' | 'as')*",
         rule: Rule::Rep(&Rule::Alt(&[
             Rule::Kind(SyntaxKind::IDENTIFIER as u16),
             Rule::Kind(SyntaxKind::GLOB as u16),
             Rule::Kind(SyntaxKind::STR as u16),
-            Rule::Kind(SyntaxKind::FUNCTION_CALL as u16),
+            Rule::Kind(SyntaxKind::MACRO_CALL as u16),
             Rule::Kind(T![,] as u16),
             Rule::Kind(T![as] as u16),
         ])),
@@ -7355,14 +8175,16 @@ pub static RULES: &[NodeRule] = &[
     NodeRule {
         kind: SyntaxKind::SORT_ITEM as u16,
         name: "SortItem",
-        text: "('+' | '-')? (Identifier | Str | FunctionCall)",
+        text: "('+' | '-')? ','* (Identifier | Glob | Str | FunctionCall)",
         rule: Rule::Seq(&[
             Rule::Opt(&Rule::Alt(&[
                 Rule::Kind(T![+] as u16),
                 Rule::Kind(T![-] as u16),
             ])),
+            Rule::Rep(&Rule::Kind(T![,] as u16)),
             Rule::Alt(&[
                 Rule::Kind(SyntaxKind::IDENTIFIER as u16),
+                Rule::Kind(SyntaxKind::GLOB as u16),
                 Rule::Kind(SyntaxKind::STR as u16),
                 Rule::Kind(SyntaxKind::FUNCTION_CALL as u16),
             ]),
@@ -7375,13 +8197,23 @@ pub static RULES: &[NodeRule] = &[
         rule: Rule::Kind(T![bool] as u16),
     },
     NodeRule {
+        kind: SyntaxKind::JOIN_DATASET as u16,
+        name: "JoinDataset",
+        text: "(Identifier | Str)*",
+        rule: Rule::Rep(&Rule::Alt(&[
+            Rule::Kind(SyntaxKind::IDENTIFIER as u16),
+            Rule::Kind(SyntaxKind::STR as u16),
+        ])),
+    },
+    NodeRule {
         kind: SyntaxKind::LOOKUP_FIELD as u16,
         name: "LookupField",
-        text: "field:NameOrString LookupAlias?",
+        text: "field:LookupName LookupAlias?",
         rule: Rule::Seq(&[
             Rule::Alt(&[
                 Rule::Kind(SyntaxKind::IDENTIFIER as u16),
                 Rule::Kind(SyntaxKind::STR as u16),
+                Rule::Kind(SyntaxKind::FUNCTION_CALL as u16),
             ]),
             Rule::Opt(&Rule::Kind(SyntaxKind::LOOKUP_ALIAS as u16)),
         ]),
@@ -7389,12 +8221,16 @@ pub static RULES: &[NodeRule] = &[
     NodeRule {
         kind: SyntaxKind::LOOKUP_ALIAS as u16,
         name: "LookupAlias",
-        text: "'as' NameOrString",
+        text: "'as' (LookupName | MacroCall)",
         rule: Rule::Seq(&[
             Rule::Kind(T![as] as u16),
             Rule::Alt(&[
-                Rule::Kind(SyntaxKind::IDENTIFIER as u16),
-                Rule::Kind(SyntaxKind::STR as u16),
+                Rule::Alt(&[
+                    Rule::Kind(SyntaxKind::IDENTIFIER as u16),
+                    Rule::Kind(SyntaxKind::STR as u16),
+                    Rule::Kind(SyntaxKind::FUNCTION_CALL as u16),
+                ]),
+                Rule::Kind(SyntaxKind::MACRO_CALL as u16),
             ]),
         ]),
     },
@@ -7422,6 +8258,9 @@ pub static RULES: &[NodeRule] = &[
                 Rule::Kind(SyntaxKind::VALUE_LIST as u16),
                 Rule::Kind(SyntaxKind::SEARCH_GROUP as u16),
                 Rule::Kind(SyntaxKind::FIELD_VALUE as u16),
+                Rule::Kind(SyntaxKind::BIN_EXPR as u16),
+                Rule::Kind(SyntaxKind::UNARY_EXPR as u16),
+                Rule::Kind(SyntaxKind::PAREN_EXPR as u16),
             ]),
         ]),
     },
@@ -7434,21 +8273,52 @@ pub static RULES: &[NodeRule] = &[
     NodeRule {
         kind: SyntaxKind::ARGUMENT_LIST as u16,
         name: "ArgumentList",
-        text: "(MacroCall | Subsearch | SearchBoolean | CommandOption | Comparison | FunctionCall | Str | Identifier | Number | Glob | SearchWord | ',')*",
+        text: "(Assignment | FormatAssignment | Expr | 'where' | SearchExpression | SearchBoolean | CommandOption | Comparison | Glob | SearchWord | ',')*",
         rule: Rule::Rep(&Rule::Alt(&[
-            Rule::Kind(SyntaxKind::MACRO_CALL as u16),
-            Rule::Kind(SyntaxKind::SUBSEARCH as u16),
+            Rule::Kind(SyntaxKind::ASSIGNMENT as u16),
+            Rule::Kind(SyntaxKind::FORMAT_ASSIGNMENT as u16),
+            Rule::Alt(&[
+                Rule::Kind(SyntaxKind::BIN_EXPR as u16),
+                Rule::Kind(SyntaxKind::UNARY_EXPR as u16),
+                Rule::Kind(SyntaxKind::PAREN_EXPR as u16),
+                Rule::Kind(SyntaxKind::FUNCTION_CALL as u16),
+                Rule::Kind(SyntaxKind::MACRO_CALL as u16),
+                Rule::Kind(SyntaxKind::SUBSEARCH as u16),
+                Rule::Kind(SyntaxKind::IDENTIFIER as u16),
+                Rule::Kind(SyntaxKind::STR as u16),
+                Rule::Kind(SyntaxKind::NUMBER as u16),
+                Rule::Kind(SyntaxKind::BOOLEAN as u16),
+            ]),
+            Rule::Kind(T![where] as u16),
+            Rule::Kind(SyntaxKind::SEARCH_EXPRESSION as u16),
             Rule::Kind(SyntaxKind::SEARCH_BOOLEAN as u16),
             Rule::Kind(SyntaxKind::COMMAND_OPTION as u16),
             Rule::Kind(SyntaxKind::COMPARISON as u16),
-            Rule::Kind(SyntaxKind::FUNCTION_CALL as u16),
-            Rule::Kind(SyntaxKind::STR as u16),
-            Rule::Kind(SyntaxKind::IDENTIFIER as u16),
-            Rule::Kind(SyntaxKind::NUMBER as u16),
             Rule::Kind(SyntaxKind::GLOB as u16),
             Rule::Kind(SyntaxKind::SEARCH_WORD as u16),
             Rule::Kind(T![,] as u16),
         ])),
+    },
+    NodeRule {
+        kind: SyntaxKind::FORMAT_ASSIGNMENT as u16,
+        name: "FormatAssignment",
+        text: "FormatName? '=' value:Expr",
+        rule: Rule::Seq(&[
+            Rule::Opt(&Rule::Kind(SyntaxKind::FORMAT_NAME as u16)),
+            Rule::Kind(T![=] as u16),
+            Rule::Alt(&[
+                Rule::Kind(SyntaxKind::BIN_EXPR as u16),
+                Rule::Kind(SyntaxKind::UNARY_EXPR as u16),
+                Rule::Kind(SyntaxKind::PAREN_EXPR as u16),
+                Rule::Kind(SyntaxKind::FUNCTION_CALL as u16),
+                Rule::Kind(SyntaxKind::MACRO_CALL as u16),
+                Rule::Kind(SyntaxKind::SUBSEARCH as u16),
+                Rule::Kind(SyntaxKind::IDENTIFIER as u16),
+                Rule::Kind(SyntaxKind::STR as u16),
+                Rule::Kind(SyntaxKind::NUMBER as u16),
+                Rule::Kind(SyntaxKind::BOOLEAN as u16),
+            ]),
+        ]),
     },
     NodeRule {
         kind: SyntaxKind::COMPARISON as u16,
@@ -7478,8 +8348,17 @@ pub static RULES: &[NodeRule] = &[
                 Rule::Kind(SyntaxKind::VALUE_LIST as u16),
                 Rule::Kind(SyntaxKind::SEARCH_GROUP as u16),
                 Rule::Kind(SyntaxKind::FIELD_VALUE as u16),
+                Rule::Kind(SyntaxKind::BIN_EXPR as u16),
+                Rule::Kind(SyntaxKind::UNARY_EXPR as u16),
+                Rule::Kind(SyntaxKind::PAREN_EXPR as u16),
             ]),
         ]),
+    },
+    NodeRule {
+        kind: SyntaxKind::FORMAT_NAME as u16,
+        name: "FormatName",
+        text: "'ident'*",
+        rule: Rule::Rep(&Rule::Kind(T![ident] as u16)),
     },
     NodeRule {
         kind: SyntaxKind::BIN_EXPR as u16,

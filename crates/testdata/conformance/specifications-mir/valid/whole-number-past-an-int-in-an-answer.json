@@ -1,0 +1,15 @@
+{
+  "about": "an answer is written in the environment, so digits that do not fit an `int` write a `real` also inside a predicate it gives",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {"node": "filter", "input": {"node": "source", "name": "events"}, "where": {"open": "any", "id": "which", "reason": "no vendor says"}}
+    },
+    "alert": null
+  },
+  "trace": {"now": "2026-01-01T12:00:00Z", "events": [{"id": "a", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"v": 9223372036854775808}}]},
+  "environment": {"open": {"which": {"value": {"test": {"field": "v"}, "op": "eq", "values": [{"const": 9223372036854775808}], "missing": false}}}},
+  "expect": [{"rows": [{"events": ["a"]}]}]
+}

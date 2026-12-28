@@ -2,37 +2,57 @@
 //!
 //! What Splunk means is in the profile, `data/catalogs/spl/mir/*.toml`: a row
 //! for each command, function, option and macro of the catalogue, with the page
-//! or the question to Splunk 10.6.1 that it rests on. This code reads the tree
-//! and puts the parts together.
+//! or the question to Splunk 10.6.1 that it rests on. `read` makes the search a
+//! tree of plain data, `plain`, and this code reads that and puts the parts
+//! together.
 //!
 //! `search` and `where` are two grammars. Both have connectives of two values,
 //! so every `NOT` settles what it negates; and every test here gives `false`
 //! where it is undecided.
-//!
-//! Verus: out of scope (rule 4): it walks a `rowan` tree; `crate::seal` checks
-//! what it makes
 
 mod aggregates;
+mod columns;
+mod compared;
+mod cuts;
 mod expression;
+#[cfg(verus_keep_ghost)]
+mod held;
+#[cfg(verus_keep_ghost)]
+pub mod meaning;
 mod place;
+mod plain;
+mod read;
 mod search;
 mod stages;
 mod statistics;
 mod table;
 mod time;
-mod tree;
+#[cfg(verus_keep_ghost)]
+mod times;
 
 use std::sync::LazyLock;
 
-use opentide_core::ByteSpan;
-use opentide_core::splunk_macros::{Catalogue, Expanded, MacroWorkspace, Tenant, expand};
-use opentide_spl::SyntaxNode as Node;
-
-use crate::form::{Argument, Boxed, Choice, Limit, Plan, Predicate, Term, Via, Why};
+use crate::form::{Argument, Boxed, Choice, Limit, Plan, Predicate, Term, Why};
+#[cfg(verus_keep_ghost)]
+use crate::form::{Unknown, Value as _};
+#[cfg(verus_keep_ghost)]
+use crate::made::{open_json, put_in};
 use crate::profile::{Lowers, Profile};
 use crate::session::{Lowered, Refused, Session};
-use place::Places;
+use opentide_core::splunk_macros::{Catalogue, Expanded, MacroWorkspace, Tenant, expand};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::env::Scope;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::formed::admits;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::json as formal;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::meaning::World;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::value::Text;
+use plain::Pipeline;
 use table::Table;
+use vstd::prelude::*;
 
 #[expect(
     clippy::expect_used,
@@ -84,6 +104,7 @@ pub struct Context<'c> {
 /// # Errors
 ///
 /// When the text is no search.
+// unproved(pending #5244)
 pub fn lower(source: &str, context: &Context<'_>) -> Result<Lowered, Refused> {
     let written = opentide_spl::syntax_tree(source)
         .ok_or_else(|| Refused::Syntax(None, "Splunk does not read this search".to_owned()))?;
@@ -99,18 +120,18 @@ pub fn lower(source: &str, context: &Context<'_>) -> Result<Lowered, Refused> {
     }
 }
 
-fn whole(
-    source: &str,
-    tree: &Node,
-    expanded: Option<&Expanded>,
+// unproved(pending #5244)
+fn whole<'q>(
+    source: &'q str,
+    tree: &opentide_spl::SyntaxNode,
+    expanded: Option<&'q Expanded>,
     context: &Context<'_>,
 ) -> Result<Lowered, Refused> {
-    let places = Places(expanded);
     let mut session = Session::new(&PROFILE, source);
-    let Some(pipeline) = tree.children().find(|n| n.children().next().is_some()) else {
+    let Some(pipeline) = read::query(tree, expanded) else {
         return Err(Refused::Empty);
     };
-    tree::outline(tree, &places, &mut session);
+    read::outline(tree, expanded, &mut session);
     for piece in expanded.iter().flat_map(|e| &e.pieces) {
         if let Some(name) = piece.chain.last() {
             session.used(format!("macro::{name}"));
@@ -122,21 +143,25 @@ fn whole(
     }
     let mut lowering = Lowering {
         session,
-        places,
+        read: expanded.map_or(source, |e| &e.text),
         zone: zone.map(str::to_owned),
         plans: 0,
         element: None,
         noted: Vec::new(),
         negated: false,
+        loose: false,
+        timed: Vec::new(),
     };
     let table = lowering.pipeline(&pipeline);
     lowering.session.finish_boxing(table.plan)
 }
 
 /// One search at work.
-struct Lowering<'q> {
+#[verus_verify]
+pub struct Lowering<'q> {
     session: Session<'q>,
-    places: Places<'q>,
+    /// The text that was read: the search with its macros expanded.
+    read: &'q str,
     zone: Option<String>,
     plans: usize,
     /// The list field that `mvfilter` or `mvmap` goes through, and what its
@@ -145,45 +170,140 @@ struct Lowering<'q> {
     noted: Vec<&'static str>,
     /// Whether an odd number of `NOT` stand around the terms being read.
     negated: bool,
+    /// Whether a `TERM` read here may find what the phrase does: one of a stage after the
+    /// first, or under a `NOT` or an `OR`.
+    loose: bool,
+    /// What sets the window from within the condition being read, as it is written: a term in a
+    /// group or a branch, or a subsearch that gives one. Whether it surely does: a subsearch
+    /// whose columns are not all known only may, which matters beside a window that is written.
+    timed: Vec<(String, bool)>,
 }
 
-type At = (ByteSpan, Vec<Via>);
+verus! {
 
 impl Lowering<'_> {
-    fn at(&self, range: (usize, usize)) -> At {
-        (self.places.span(range), self.places.via(range))
+    /// The name in the search that stands for the element a list function looks at,
+    /// with the element's own.
+    pub closed spec fn elements(self) -> Map<Text, Text> {
+        match self.element {
+            Some((field, element)) => Map::empty().insert(field@, element@),
+            None => Map::empty(),
+        }
     }
 
-    fn place(&self, of: &Node) -> At {
-        self.at(tree::at(of))
+    /// What does not change in the whole search.
+    pub closed spec fn whole(self) -> held::Whole {
+        held::Whole {
+            zone: match self.zone {
+                Some(zone) => Some(zone@),
+                None => None,
+            },
+            read: self.read@,
+        }
     }
 
+    /// Whether what a condition or a value is asked of is what the lowering has at
+    /// hand: these columns, the element it looks at, and a row that holds them.
+    pub open spec fn fits(self, table: Table, on: meaning::On, w: World, at: Scope) -> bool {
+        &&& on.cols == table.layout(self.elements())
+        &&& on.zone == self.whole().zone
+        &&& on.read == self.whole().read
+        &&& held::fits(on, w, at)
+    }
+
+    /// Whether a part of the lowering leaves what a search is read with as it was.
+    pub closed spec fn stays(self, of: Self) -> bool {
+        &&& self.whole() == of.whole()
+        &&& self.elements() == of.elements()
+        &&& self.session.keeps(of.session)
+        &&& self.spoken() == of.spoken()
+    }
+
+    /// What stays keeps who may ask for a time.
+    pub proof fn lemma_stays_timely(self, of: Self, on: meaning::On, w: World)
+        requires
+            self.stays(of),
+            of.timely(on, w),
+        ensures
+            self.timely(on, w),
+    {
+    }
+
+    /// Whether a JSON is what says the user's zone: the zone where it is known, and else
+    /// the open value that the profile names.
+    pub closed spec fn writes_zone(self, j: formal::Json) -> bool {
+        match self.zone {
+            Some(zone) => j == formal::Json::Str(zone@),
+            None => exists|why: Unknown|
+                why.name() == self.spoken() + seq![':'] + "zone"@ && j == #[trigger] open_json(
+                    why,
+                    formal::Json::Str("any"@),
+                ),
+        }
+    }
+
+    /// What says the zone, opened up for a proof.
+    pub proof fn lemma_writes(self, j: formal::Json)
+        requires
+            self.writes_zone(j),
+        ensures
+            self.whole().zone matches Some(zone) ==> j == formal::Json::Str(zone),
+            self.whole().zone is None ==> exists|why: Unknown|
+                why.name() == self.spoken() + seq![':'] + "zone"@ && j == #[trigger] open_json(
+                    why,
+                    formal::Json::Str("any"@),
+                ),
+            self.speaks_spl() ==> self.spoken() == "spl"@,
+    {
+    }
+
+    /// The language of the profile the lowering reads.
+    pub closed spec fn spoken(self) -> Text {
+        self.session.speaks()
+    }
+
+    /// Whether the lowering reads SPL's profile.
+    pub closed spec fn speaks_spl(self) -> bool {
+        self.spoken() == "spl"@
+    }
+
+    /// Whether the time of a search is asked with what the lowering has at hand: its
+    /// answers, run and zone. An unknown zone is opened with a text, as the meaning's
+    /// `zone_of` has it.
+    pub open spec fn timely(self, on: meaning::On, w: World) -> bool {
+        &&& admits(w.module, w.env)
+        &&& on.env == w.env
+        &&& on.now == w.run.now
+        &&& on.zone == self.whole().zone
+        &&& on.zone is None ==> self.speaks_spl() && (on.env.opened)(
+            meaning::open_name("zone"@),
+        ).value is Str
+    }
+}
+
+} // verus!
+impl Lowering<'_> {
     /// Every stage, one after the other.
-    fn pipeline(&mut self, of: &Node) -> Table {
+    // unproved(pending #5244)
+    fn pipeline(&mut self, of: &Pipeline) -> Table {
         let negated = std::mem::take(&mut self.negated);
+        let loose = std::mem::take(&mut self.loose);
+        let timed = std::mem::take(&mut self.timed);
         let mut table = Table::nothing();
-        for (i, stage) in of.children().enumerate() {
-            let (span, via) = self.place(&stage);
-            let made = self.stage(&stage, table, i == 0);
+        for (i, stage) in of.stages.iter().enumerate() {
+            let made = self.stage(stage, table, i == 0);
             table = made.table;
             if let Some(why) = made.left_out {
-                self.session.leave_out(span, why);
+                self.session.leave_out(stage.at.span, why);
             } else {
-                table.plan = table.plan.at(span, &via);
+                table.plan = table.plan.at(stage.at.span, &stage.at.via);
             }
             table.plan = self.session.eased(table.plan);
         }
         self.negated = negated;
+        self.loose = loose;
+        self.timed = timed;
         table
-    }
-
-    /// What is told once of a whole module.
-    fn note(&mut self, name: &'static str, max: u32, reason: &str) {
-        if !self.noted.contains(&name) {
-            self.noted.push(name);
-            self.session
-                .bound(name, Limit::by(crate::form::From::Engine, max), reason);
-        }
     }
 
     /// The significant digits Splunk keeps, where a number may have some.
@@ -198,6 +318,7 @@ impl Lowering<'_> {
     }
 
     /// The box a row of the profile asks for, or one that says nothing more.
+    // unproved(pending #5244)
     fn boxed(&self, of: &str, name: &str, args: Vec<Argument>) -> Boxed {
         match self.session.profile.row(of, name).map(|r| &r.lowers) {
             Some(Lowers::Box(signature)) => signature.of(name, args),
@@ -209,21 +330,85 @@ impl Lowering<'_> {
         Predicate::truth(Term::boxed(of))
     }
 
-    fn zone(&self) -> Choice<&'static str> {
-        Choice::any(&self.session.profile.unknown("zone"))
-    }
-
-    /// A call of a format function with the user's zone.
-    fn zoned(&self, term: Term) -> Term {
-        match &self.zone {
-            Some(zone) => term.with("zone", zone.as_str()),
-            None => term.with("zone", self.zone()),
-        }
-    }
-
+    // unproved(pending #5244)
     fn fresh(&mut self, what: &str) -> String {
         self.plans += 1;
         format!("{what}::{}", self.plans)
+    }
+}
+
+#[verus_verify]
+impl Lowering<'_> {
+    /// What is told once of a whole module.
+    #[verus_spec(
+        ensures
+            final(self).stays(*old(self)),
+    )]
+    fn note(&mut self, name: &'static str, max: u32, reason: &str) {
+        let mut told = false;
+        for one in &self.noted {
+            if *one == name {
+                told = true;
+            }
+        }
+        if !told {
+            self.noted.push(name);
+            self.session
+                .bound(name, Limit::by(crate::form::From::Engine, max), reason);
+        }
+    }
+
+    #[verus_spec(r =>
+        ensures
+            exists|why: Unknown| {
+                &&& why.name() == self.spoken() + seq![':'] + "zone"@
+                &&& r.formal() == #[trigger] open_json(why, formal::Json::Str("any"@))
+            },
+    )]
+    fn zone(&self) -> Choice<&'static str> {
+        let why = self.session.unknown("zone");
+        let r = Choice::any(&why);
+        proof! { assert(r.formal() == open_json(why, formal::Json::Str("any"@))); }
+        r
+    }
+
+    /// A call of a format function with the user's zone.
+    #[verus_spec(r =>
+        ensures
+            exists|j: formal::Json|
+                #[trigger] self.writes_zone(j) && put_in(term.formal(), "zone"@, j, r.formal()),
+    )]
+    fn zoned(&self, term: Term) -> Term {
+        let r = match &self.zone {
+            Some(zone) => term.with("zone", zone.as_str()),
+            None => term.with("zone", self.zone()),
+        };
+        proof! {
+            let j = choose|j: formal::Json| {
+                &&& #[trigger] put_in(term.formal(), "zone"@, j, r.formal())
+                &&& self.writes_zone(j)
+            };
+            match &self.zone {
+                Some(zone) => {
+                    assert(put_in(term.formal(), "zone"@, formal::Json::Str(zone@), r.formal()));
+                    assert(self.writes_zone(formal::Json::Str(zone@)));
+                },
+                None => {
+                    let why = choose|why: Unknown| {
+                        &&& why.name() == self.spoken() + seq![':']
+                            + "zone"@
+                        &&& put_in(
+                            term.formal(),
+                            "zone"@,
+                            #[trigger] open_json(why, formal::Json::Str("any"@)),
+                            r.formal(),
+                        )
+                    };
+                    assert(self.writes_zone(open_json(why, formal::Json::Str("any"@))));
+                },
+            }
+        }
+        r
     }
 }
 

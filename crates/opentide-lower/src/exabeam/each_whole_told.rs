@@ -9,6 +9,7 @@ use super::each_told::{
 };
 use super::given::{May, then};
 use super::results::{self, Known, Row, Setting};
+use crate::told::applied::is_run_for;
 use crate::told::groups::is_some_of;
 use opentide_semantics::env::{as_map, is_order};
 use opentide_semantics::value::{Text, Value, key, one};
@@ -58,6 +59,65 @@ pub open spec fn eaching(k: Known, field: Text, own: May, marks: bool) -> spec_f
                 == marked.flatten()
 }
 
+/// The values that the plan inside ran for are those that the statement runs for.
+proof fn lemma_values_run(
+    s: Setting,
+    k: Known,
+    field: Text,
+    before: Seq<Row>,
+    listed: Seq<Row>,
+    runs: Seq<int>,
+)
+    requires
+        is_listing(s, k, field, before, listed),
+        is_run_for(runs, listed.len(), Some(results::most_values())),
+    ensures
+        results::are_values(
+            s,
+            k,
+            field,
+            before,
+            Seq::new(runs.len(), |n: int| values_of(listed)[runs[n]]),
+        ),
+{
+    hide(results::is_value_among);
+    hide(key);
+    hide(one);
+    let all = values_of(listed);
+    lemma_in_range(runs, listed.len(), Some(results::most_values()));
+    let values = Seq::new(runs.len(), |n: int| all[runs[n]]);
+    assert forall|n: int, m: int| 0 <= n < m < values.len() implies key(#[trigger] values[n])
+        != key(#[trigger] values[m]) by {
+        let (a, b) = (runs[n], runs[m]);
+        assert(a != b);
+        if a < b {
+            assert(key(all[a]) != key(all[b]));
+        } else {
+            assert(key(all[b]) != key(all[a]));
+        }
+    }
+    assert forall|n: int| 0 <= n < values.len() implies results::is_value_among(
+        s,
+        k,
+        field,
+        before,
+        #[trigger] values[n],
+    ) by {
+        let r = runs[n];
+        assert(listed[r].row == alone(all[r]));
+    }
+    if values.len() < results::most_values() {
+        assert(runs =~= Seq::new(listed.len(), |i: int| i));
+        assert(values =~= all);
+        assert forall|v: Value| #[trigger]
+            results::is_value_among(s, k, field, before, v) implies exists|n: int|
+            0 <= n < values.len() && key(#[trigger] values[n]) == key(v) by {
+            let n = choose|n: int| 0 <= n < all.len() && key(#[trigger] all[n]) == key(v);
+            assert(values[n] == all[n]);
+        }
+    }
+}
+
 /// Running the plan inside for each value listed is running the statement for each
 /// value of the field.
 pub proof fn lemma_each_run(
@@ -79,6 +139,9 @@ pub proof fn lemma_each_run(
     ensures
         eaching(k, field, own, marks)(s, before, out),
 {
+    hide(results::are_values);
+    hide(results::is_value_among);
+    hide(key);
     let (runs, ran, marked) = choose|runs: Seq<int>, ran: Seq<Seq<Row>>, marked: Seq<Seq<Row>>|
         #![trigger is_run(s, field, inner, listed, runs, ran, marked)]
         is_run(s, field, inner, listed, runs, ran, marked) && out == marked.flatten();
@@ -126,36 +189,7 @@ pub proof fn lemma_each_run(
             }
         }
     }
-    assert forall|n: int, m: int| 0 <= n < m < values.len() implies key(#[trigger] values[n])
-        != key(#[trigger] values[m]) by {
-        let (a, b) = (runs[n], runs[m]);
-        assert(a != b);
-        if a < b {
-            assert(key(all[a]) != key(all[b]));
-        } else {
-            assert(key(all[b]) != key(all[a]));
-        }
-    }
-    assert forall|n: int| 0 <= n < values.len() implies results::is_value_among(
-        s,
-        k,
-        field,
-        before,
-        #[trigger] values[n],
-    ) by {
-        let r = runs[n];
-        assert(listed[r].row == alone(all[r]));
-    }
-    if values.len() < results::most_values() {
-        assert(runs =~= Seq::new(listed.len(), |i: int| i));
-        assert(values =~= all);
-        assert forall|v: Value| #[trigger]
-            results::is_value_among(s, k, field, before, v) implies exists|n: int|
-            0 <= n < values.len() && key(#[trigger] values[n]) == key(v) by {
-            let n = choose|n: int| 0 <= n < all.len() && key(#[trigger] all[n]) == key(v);
-            assert(values[n] == all[n]);
-        }
-    }
+    lemma_values_run(s, k, field, before, listed, runs);
     assert(results::are_values(s, k, field, before, values));
     assert forall|n: int| 0 <= n < values.len() implies own(
         Setting { each: Some((field, values[n])), ..s },
@@ -697,6 +731,8 @@ proof fn lemma_values_reordered(
     ensures
         results::are_values(s, k, field, before, Seq::new(values.len(), |m: int| values[sigma[m]])),
 {
+    hide(results::is_value_among);
+    hide(key);
     let then = Seq::new(values.len(), |m: int| values[sigma[m]]);
     assert forall|a: int, b: int| 0 <= a < b < then.len() implies key(#[trigger] then[a]) != key(
         #[trigger] then[b],

@@ -1,0 +1,28 @@
+{
+  "about": "`type_of` of a list that a function made is `list`, also of one; of a column that holds a list of one, the value's type",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "map",
+        "input": {"node": "source", "name": "events"},
+        "keep": [],
+        "set": [
+          ["real", {"call": "type_of", "args": [{"call": "list", "args": [{"const": 1.5, "type": "real"}]}]}],
+          ["text", {"call": "type_of", "args": [{"call": "list", "args": [{"const": "a"}]}]}],
+          ["column", {"call": "type_of", "args": [{"field": "one"}]}]
+        ]
+      }
+    },
+    "alert": null
+  },
+  "trace": {
+    "now": "2026-01-01T12:00:00Z",
+    "events": [
+      {"id": "e", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"one": ["a"]}}
+    ]
+  },
+  "expect": [{"rows": [{"events": ["e"], "columns": {"real": "list", "text": "list", "column": "string"}}]}]
+}

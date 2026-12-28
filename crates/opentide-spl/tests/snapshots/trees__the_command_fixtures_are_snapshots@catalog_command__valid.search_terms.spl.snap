@@ -1,0 +1,105 @@
+---
+source: crates/opentide-spl/tests/trees.rs
+expression: render(&body(path))
+input_file: crates/testdata/corpus/spl/catalog_command__valid.search_terms.spl
+---
+SOURCE_FILE@0..111
+  PIPELINE@0..111
+    PIPE@0..1 "|"
+    WHITESPACE@1..2 " "
+    CATALOG_COMMAND@2..63
+      CATALOG_COMMAND_NAME@2..12
+        CATALOG_COMMAND_WORD@2..12 "metasearch"
+      WHITESPACE@12..13 " "
+      ARGUMENT_LIST@13..63
+        SEARCH_EXPRESSION@13..63
+          FIELD_VALUE@13..23
+            FIELD_REF@13..18
+              IDENTIFIER@13..18
+                IDENT@13..18 "index"
+            EQ@18..19 "="
+            FIELD_VALUE_RHS@19..23
+              IDENTIFIER@19..23
+                IDENT@19..23 "main"
+          WHITESPACE@23..24 " "
+          SEARCH_GROUP@24..42
+            L_PAREN@24..25 "("
+            SEARCH_EXPRESSION@25..41
+              FIELD_VALUE@25..31
+                FIELD_REF@25..29
+                  IDENTIFIER@25..29
+                    IDENT@25..29 "host"
+                EQ@29..30 "="
+                FIELD_VALUE_RHS@30..31
+                  IDENTIFIER@30..31
+                    IDENT@30..31 "a"
+              WHITESPACE@31..32 " "
+              SEARCH_BOOLEAN@32..34
+                OR_KW@32..34 "OR"
+              WHITESPACE@34..35 " "
+              FIELD_VALUE@35..41
+                FIELD_REF@35..39
+                  IDENTIFIER@35..39
+                    IDENT@35..39 "host"
+                EQ@39..40 "="
+                FIELD_VALUE_RHS@40..41
+                  IDENTIFIER@40..41
+                    IDENT@40..41 "b"
+            R_PAREN@41..42 ")"
+          WHITESPACE@42..43 " "
+          IN_CLAUSE@43..63
+            FIELD_REF@43..53
+              IDENTIFIER@43..53
+                IDENT@43..53 "sourcetype"
+            WHITESPACE@53..54 " "
+            IN_KW@54..56 "IN"
+            WHITESPACE@56..57 " "
+            VALUE_LIST@57..63
+              L_PAREN@57..58 "("
+              IDENTIFIER@58..59
+                IDENT@58..59 "x"
+              COMMA@59..60 ","
+              WHITESPACE@60..61 " "
+              IDENTIFIER@61..62
+                IDENT@61..62 "y"
+              R_PAREN@62..63 ")"
+    WHITESPACE@63..64 " "
+    PIPE@64..65 "|"
+    WHITESPACE@65..66 " "
+    CATALOG_COMMAND@66..111
+      CATALOG_COMMAND_NAME@66..74
+        CATALOG_COMMAND_WORD@66..74 "inputcsv"
+      WHITESPACE@74..75 " "
+      ARGUMENT_LIST@75..111
+        COMMAND_OPTION@75..83
+          IDENTIFIER@75..81
+            IDENT@75..81 "append"
+          EQ@81..82 "="
+          IDENTIFIER@82..83
+            IDENT@82..83 "t"
+        WHITESPACE@83..84 " "
+        IDENTIFIER@84..89
+          IDENT@84..89 "hosts"
+        WHITESPACE@89..90 " "
+        WHERE_KW@90..95 "where"
+        WHITESPACE@95..96 " "
+        SEARCH_EXPRESSION@96..111
+          FIELD_VALUE@96..102
+            FIELD_REF@96..100
+              IDENTIFIER@96..100
+                IDENT@96..100 "host"
+            EQ@100..101 "="
+            FIELD_VALUE_RHS@101..102
+              IDENTIFIER@101..102
+                IDENT@101..102 "a"
+          COMMA@102..103 ","
+          WHITESPACE@103..104 " "
+          FIELD_VALUE@104..111
+            FIELD_REF@104..109
+              IDENTIFIER@104..109
+                IDENT@104..109 "owner"
+            EQ@109..110 "="
+            FIELD_VALUE_RHS@110..111
+              IDENTIFIER@110..111
+                IDENT@110..111 "b"
+--

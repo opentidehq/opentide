@@ -1,6 +1,6 @@
 //! `bucket()` and `timeChart()`: a grouping by spans of time.
 //!
-//! Verus: out of scope (rule 4): it is driven from `rowan` trees
+//! Verus: pending #5245
 
 use opentide_core::ByteSpan;
 
@@ -10,10 +10,10 @@ use crate::form::{
 };
 use crate::words::{OnEmpty, Truth};
 
-use super::args::Call;
 use super::stats::{Folds, GROUPS};
 use super::text;
 use super::{Flow, Lowerer};
+use opentide_cql::reading::Call;
 
 /// The series there are unless told.
 const SERIES: u32 = 10;
@@ -63,7 +63,7 @@ impl Lowerer<'_> {
     fn spans(&mut self, call: &Call, at: ByteSpan) -> Option<Spans> {
         let written = match call.get("span") {
             None => None,
-            Some(span) => Some(span.literal(self.query)?),
+            Some(span) => Some(span.literal()?),
         };
         let width = match written.as_deref() {
             // How the time searched is cut then is not said, nor are the
@@ -80,7 +80,7 @@ impl Lowerer<'_> {
         let zone = match call.get("timezone") {
             None => None,
             Some(zone) => {
-                let zone = super::values::zone_of(&zone.literal(self.query)?)?;
+                let zone = super::values::zone_of(&zone.literal()?)?;
                 Some(crate::zone::ahead(&zone))
             }
         };
@@ -119,16 +119,13 @@ impl Lowerer<'_> {
         }
         let series = match call.get("limit") {
             None => Limit::by(From::Default, SERIES),
-            Some(limit) => match limit.literal(self.query).and_then(|n| n.parse().ok()) {
+            Some(limit) => match limit.literal().and_then(|n| n.parse().ok()) {
                 Some(n) => Limit::stated(n),
                 None => return false,
             },
         };
         let fields = call.all("field").into_iter().chain(call.all("series"));
-        let Some(fields) = fields
-            .map(|a| a.literal(self.query))
-            .collect::<Option<Vec<String>>>()
-        else {
+        let Some(fields) = fields.map(|a| a.literal()).collect::<Option<Vec<String>>>() else {
             return false;
         };
         let Some(spans) = self.spans(call, at) else {

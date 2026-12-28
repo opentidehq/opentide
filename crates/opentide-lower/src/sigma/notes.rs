@@ -4,7 +4,7 @@
 //! Verus: out of scope (rule 4): sentences for a person, and places that `seal` checks
 
 use opentide_core::ByteSpan;
-use opentide_sigma::rule::{Condition, Document, Expr, Of, Search, What};
+use opentide_sigma::rule::{Condition, Correlation, Document, Expr, Of, Search, What};
 use vstd::prelude::*;
 
 use super::detection::{Added, for_rule, is_for, too_many};
@@ -195,6 +195,32 @@ pub(super) fn left_out(own: &[Document], rules: &[&Document], filters: &[Added<'
         } else {
             notes.push(Note::Left(added.at, "a filter for none of these rules"));
         }
+    }
+    notes
+}
+
+/// What the plan of a correlation does not read of its condition, and why. `more` says that it asks
+/// for more than the condition does.
+// unproved(pending #5454)
+pub(super) fn unread_of(of: &Correlation, more: bool) -> Vec<Note> {
+    let (Some(kind), Some(condition)) = (&of.kind, &of.condition) else {
+        return Vec::new();
+    };
+    let mut notes = Vec::new();
+    if more {
+        let why = "`temporal_ordered` asks for all of its rules, in their order";
+        notes.push(Note::Left(condition.at, why));
+    } else if matches!(
+        kind.text.as_str(),
+        "event_count" | "temporal" | "temporal_ordered"
+    ) {
+        let why = "a type that counts events or rules reads no field";
+        notes.extend(
+            condition
+                .fields
+                .iter()
+                .map(|field| Note::Left(field.at, why)),
+        );
     }
     notes
 }
