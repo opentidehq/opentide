@@ -119,8 +119,11 @@ spec fn stands(j: formal::Json, start: usize, end: usize) -> bool {
 /// ends.
 spec fn bounds(parts: Seq<Json>, first: usize, last: usize) -> bool {
     &&& forall|i: int, start: usize, end: usize|
-        0 <= i < parts.len() && !is_nowhere(parts[i]) && #[trigger] stands(json(parts[i]), start, end)
-            ==> first <= start && end <= last
+        0 <= i < parts.len() && !is_nowhere(parts[i]) && #[trigger] stands(
+            json(parts[i]),
+            start,
+            end,
+        ) ==> first <= start && end <= last
     &&& exists|i: int, end: usize|
         0 <= i < parts.len() && #[trigger] stands(json(parts[i]), first, end)
     &&& exists|i: int, start: usize|
@@ -163,13 +166,17 @@ proof fn lemma_bounds_none(parts: Seq<Json>, n: int, first: usize, last: usize)
 {
     let (x, y) = (parts.take(n), parts.take(n + 1));
     assert forall|i: int, start: usize, end: usize|
-        0 <= i < y.len() && !is_nowhere(y[i]) && #[trigger] stands(json(y[i]), start, end) implies first <= start && end
-        <= last by {
+        0 <= i < y.len() && !is_nowhere(y[i]) && #[trigger] stands(
+            json(y[i]),
+            start,
+            end,
+        ) implies first <= start && end <= last by {
         if i < n {
             assert(stands(json(x[i]), start, end));
         }
     }
-    let (i, end) = choose|i: int, end: usize| 0 <= i < x.len() && #[trigger] stands(json(x[i]), first, end);
+    let (i, end) = choose|i: int, end: usize|
+        0 <= i < x.len() && #[trigger] stands(json(x[i]), first, end);
     assert(stands(json(y[i]), first, end));
     let (k, start) = choose|k: int, start: usize|
         0 <= k < x.len() && #[trigger] stands(json(x[k]), start, last);
@@ -196,8 +203,16 @@ proof fn lemma_bounds(
             None => bounds(parts.take(n + 1), start, end),
             Some((first, last)) => bounds(
                 parts.take(n + 1),
-                if start < first { start } else { first },
-                if end > last { end } else { last },
+                if start < first {
+                    start
+                } else {
+                    first
+                },
+                if end > last {
+                    end
+                } else {
+                    last
+                },
             ),
         },
 {
@@ -205,12 +220,21 @@ proof fn lemma_bounds(
     let (low, high) = match was {
         None => (start, end),
         Some((first, last)) => (
-            if start < first { start } else { first },
-            if end > last { end } else { last },
+            if start < first {
+                start
+            } else {
+                first
+            },
+            if end > last {
+                end
+            } else {
+                last
+            },
         ),
     };
     assert(stands(json(y[n]), start, end));
-    assert forall|i: int, a: usize, b: usize| 0 <= i < y.len() && !is_nowhere(y[i]) && #[trigger] stands(json(y[i]), a, b) implies low
+    assert forall|i: int, a: usize, b: usize|
+        0 <= i < y.len() && !is_nowhere(y[i]) && #[trigger] stands(json(y[i]), a, b) implies low
         <= a && b <= high by {
         if i < n {
             assert(y[i] == parts[i]);
@@ -223,9 +247,11 @@ proof fn lemma_bounds(
     }
     if was is Some {
         let (first, last) = was->0;
-        let (i, e) = choose|i: int, e: usize| 0 <= i < x.len() && #[trigger] stands(json(x[i]), first, e);
+        let (i, e) = choose|i: int, e: usize|
+            0 <= i < x.len() && #[trigger] stands(json(x[i]), first, e);
         assert(stands(json(y[i]), first, e));
-        let (k, s) = choose|k: int, s: usize| 0 <= k < x.len() && #[trigger] stands(json(x[k]), s, last);
+        let (k, s) = choose|k: int, s: usize|
+            0 <= k < x.len() && #[trigger] stands(json(x[k]), s, last);
         assert(stands(json(y[k]), s, last));
     }
 }
