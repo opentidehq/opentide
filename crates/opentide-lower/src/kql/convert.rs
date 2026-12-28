@@ -4,7 +4,22 @@
 //! Verus: pending #5243
 
 use opentide_core::duration::decimal_of;
-use opentide_mir::Kind as Is;
+#[cfg(verus_keep_ghost)]
+use opentide_mir::json;
+use opentide_mir::{Kind as Is, Value as Held, cast};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::canonical::get;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::form;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::json as formal;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::value::Value;
+use opentide_semantics::words::{Fraction, Kind};
+#[cfg(verus_keep_ghost)]
+use vstd::string::*;
+#[cfg(verus_keep_ghost)]
+use vstd::utf8::*;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::Scope;
 #[cfg(verus_keep_ghost)]
@@ -15,17 +30,18 @@ use opentide_semantics::text::fold;
 use opentide_semantics::value::Text;
 use vstd::prelude::*;
 
+#[cfg(verus_keep_ghost)]
+use super::compared::{beside_of, conv, cut, real_constant, real_whole, written_real};
 use super::literal;
 #[cfg(verus_keep_ghost)]
 use super::meaning::Asked;
 #[cfg(verus_keep_ghost)]
 use super::meaning::values::{as_written, asks, converted as value_converted, counted};
 #[cfg(verus_keep_ghost)]
-use super::own::constant_in;
+use super::own::{constant_in, constant_int, constant_text};
 use super::rows::{given, made, of_row};
-#[cfg(verus_keep_ghost)]
-use super::texts::reads::{constant_int, constant_text};
 use super::types::Type;
+use crate::exabeam::glyphs;
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
 use crate::form::{
@@ -36,6 +52,8 @@ use crate::made::plainly;
 use crate::profile::Profile;
 #[cfg(verus_keep_ghost)]
 use crate::told::outcomes::{Comes, worth_any};
+#[cfg(verus_keep_ghost)]
+use crate::told::value_in;
 use crate::words::{Case, Truth};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::words::Case as FoldCase;
@@ -63,13 +81,38 @@ pub(super) fn numbered(of: &str, number: usize) -> String {
 }
 
 /// Whether a text begins with another.
+#[verus_spec(r =>
+    ensures
+        r == (with@.len() <= text@.len() && text@.take(with@.len() as int) == with@),
+)]
 pub(super) fn begins(text: &str, with: &str) -> bool {
-    text.starts_with(with)
+    glyphs::starts(text, with)
 }
 
 /// Whether a text ends with another.
+// unproved(no-promise): a sign of where to look, which no contract reads
+#[verus_verify]
 pub(super) fn ends(text: &str, with: &str) -> bool {
-    text.ends_with(with)
+    let (all, own) = (glyphs::characters(text), glyphs::characters(with));
+    if all.len() < own.len() {
+        return false;
+    }
+    let from = all.len() - own.len();
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            from + own@.len() == all@.len(),
+            all@.len() <= usize::MAX,
+            i <= own@.len(),
+        decreases own@.len() - i,
+    ))]
+    while i < own.len() {
+        if all[from + i] != own[i] {
+            return false;
+        }
+        i += 1;
+    }
+    true
 }
 
 /// A whole number as a text.
@@ -88,14 +131,12 @@ fn parsed_long(text: &str) -> Option<i64> {
 }
 
 /// A text with the letters of ASCII in lower case.
-// STUB: for the steps' proof (kql/calls.rs, kql/texts.rs); proved with convert.rs.
-#[verus_verify(external_body)]
 #[verus_spec(r =>
     ensures
         r@ == fold(FoldCase::Ascii, text@),
 )]
 pub(super) fn lowercased(text: &str) -> String {
-    text.to_ascii_lowercase()
+    glyphs::lower(text)
 }
 
 /// The bits of a real number with the other sign.
@@ -293,14 +334,36 @@ fn element_as(profile: &Profile, of: &Json, to: Type) -> Option<Term> {
         Is::Str(text) => (Term::text(text), Type::Str),
         Is::Int(n) => (Term::constant(Constant::Int(*n)), Type::Long),
         Is::Bool(b) => (Term::constant(Constant::Bool(*b)), Type::Bool),
-        Is::Real(bits) => (Term::constant(Constant::Real(real_of(*bits))), Type::Real),
+        Is::Real(bits) => (
+            Term::constant(Constant::Real(f64::from_bits(*bits))),
+            Type::Real,
+        ),
         _ => return None,
     };
     converts(from, to).then(|| one_as(profile, term, from, to))
 }
 
 /// A value of a list as one of a type: a constant where that can be told here.
-// unproved(pending #5243)
+// STUB: proved against the meaning when that has what Kusto answers.
+#[verus_verify(external_body)]
+#[verus_spec(r =>
+    requires
+        plainly(term.formal()),
+    ensures
+        plainly(r.formal()),
+        forall|q: Asked, w: World, at: Scope, may: Comes|
+            q.rows == profile.says().rows && #[trigger] asks(q, w, at) && #[trigger] worth_any(
+                w,
+                term,
+                at,
+                may,
+            ) && to == Type::Str && !real_constant(term, from) ==> worth_any(
+                w,
+                r,
+                at,
+                conv(q, may, from, to, constant_in(term)),
+            ),
+)]
 pub(super) fn one_as(profile: &Profile, term: Term, from: Type, to: Type) -> Term {
     // A whole constant typed as a real, `toreal(5)`, is written as one: `5.0`.
     let term = match (from, to, whole_of(&term)) {
@@ -322,8 +385,13 @@ pub(super) fn one_as(profile: &Profile, term: Term, from: Type, to: Type) -> Ter
 
 /// The constant that a number or a `bool` is as another type, where the row of
 /// the pair would write an expression.
-// unproved(pending #5243)
+#[verus_spec(r =>
+    ensures
+        to == Type::Long && written_real(*of) && real_whole(constant_in(*of)) ==> (r matches Some(c)
+            && value_in(c) == Some(cut(constant_in(*of)->0))),
+)]
 pub(super) fn cast_constant(of: &Term, to: Type) -> Option<Constant> {
+    proof! { reveal(form::constant); }
     // A time and a duration are texts in a constant, which nothing here casts.
     let (value, _) = of.as_constant()?;
     match (&value.kind, to) {
@@ -332,16 +400,23 @@ pub(super) fn cast_constant(of: &Term, to: Type) -> Option<Constant> {
         (Is::Real(bits), Type::Int) => Some(Constant::Int(whole_part(*bits)?)),
         (Is::Real(bits), Type::Long) => Some(Constant::Int(long_part(*bits)?)),
         // The fraction is cut first, which `tobool` does not do.
-        (Is::Real(bits), Type::Bool) => Some(Constant::Bool(real_of(*bits).abs() >= 1.0)),
-        (Is::Bool(b), Type::Int | Type::Long | Type::Real) => Some(Constant::Int(i64::from(*b))),
+        (Is::Real(bits), Type::Bool) => Some(Constant::Bool(at_least_one(*bits))),
+        (Is::Bool(b), Type::Int | Type::Long | Type::Real) => {
+            Some(Constant::Int(if *b { 1 } else { 0 }))
+        }
         (Is::Int(n), Type::Bool) => Some(Constant::Bool(*n != 0)),
         _ => None,
     }
 }
 
-/// The number that bits are.
-fn real_of(bits: u64) -> f64 {
-    f64::from_bits(bits)
+/// Whether a real number is 1 or more, or -1 or less.
+// unproved(no-promise): which constant it is, no contract says
+#[verus_verify]
+const fn at_least_one(bits: u64) -> bool {
+    // Without its sign a double's bits are in the order of its size, and those
+    // above infinity's are no number.
+    let size = bits & 0x7fff_ffff_ffff_ffff;
+    0x3ff0_0000_0000_0000 <= size && size <= 0x7ff0_0000_0000_0000
 }
 
 /// A whole number as the nearest real.
@@ -355,32 +430,33 @@ fn real_from(whole: i64) -> f64 {
 }
 
 /// A real number without its fraction, as far as the row `real::long` casts one.
-#[expect(
-    clippy::cast_possible_truncation,
-    reason = "cutting the fraction is the conversion, and the bounds hold the rest"
+#[verus_spec(r =>
+    ensures
+        r matches Some(n) ==> cut(Value::Real(bits)) == Value::Int(n as int),
+        r is None ==> !(cut(Value::Real(bits)) is Int),
 )]
-// unproved(pending #5243)
 fn long_part(bits: u64) -> Option<i64> {
-    let of = real_of(bits);
-    let fits = (-9_223_372_036_854_775_808.0..9_223_372_036_854_775_808.0).contains(&of);
-    fits.then_some(of as i64)
+    match cast(&Held::Real(bits), Kind::Int, None, Fraction::Cut) {
+        Held::Int(n) => Some(n),
+        _ => None,
+    }
 }
 
 /// A real number without its fraction, as far as the row `real::int` casts one.
-#[expect(
-    clippy::cast_possible_truncation,
-    reason = "cutting the fraction is the conversion, and the bounds hold the rest"
-)]
+#[verus_verify]
 fn whole_part(bits: u64) -> Option<i64> {
-    let of = real_of(bits);
-    let fits = of > -2_147_483_649.0 && of < 2_147_483_648.0;
-    fits.then_some(of as i64)
+    match long_part(bits) {
+        Some(n) if -2_147_483_648 <= n && n <= 2_147_483_647 => Some(n),
+        _ => None,
+    }
 }
 
 /// A real number as KQL writes it as a text, where Rust is known to write it the
 /// same: a smaller one has an exponent in KQL, and of a larger one it is not known.
+// unproved(library): `format!` writes the digits
+#[verus_verify(external_body)]
 fn real_text(bits: u64) -> Option<String> {
-    let of = real_of(bits);
+    let of = f64::from_bits(bits);
     let plain = of == 0.0 || (1e-4..1e15).contains(&of.abs());
     plain.then(|| format!("{of:?}"))
 }
@@ -486,6 +562,11 @@ pub(super) fn negated_test(made: Term, negated: bool) -> Predicate {
 }
 
 /// The text a value is, where it is one.
+#[verus_spec(r =>
+    ensures
+        r matches Some(t) ==> json(*of) == formal::Json::Str(t@),
+        r is None ==> !(of.kind is Str),
+)]
 pub(super) fn as_text(of: &Json) -> Option<&str> {
     match &of.kind {
         Is::Str(text) => Some(text),
@@ -494,8 +575,6 @@ pub(super) fn as_text(of: &Json) -> Option<&str> {
 }
 
 /// The constant text of a term, where it is one.
-// STUB: for the steps' proof (kql/calls.rs, kql/texts.rs); proved with convert.rs.
-#[verus_verify(external_body)]
 #[verus_spec(r =>
     ensures
         r matches Some(t) ==> constant_text(*term) == Some(t@),
@@ -509,8 +588,6 @@ pub(super) fn text_of(term: &Term) -> Option<&str> {
 }
 
 /// The whole number a term is, where it is one.
-// STUB: for the steps' proof (kql/calls.rs, kql/texts.rs); proved with convert.rs.
-#[verus_verify(external_body)]
 #[verus_spec(r =>
     ensures
         r matches Some(n) ==> constant_int(*term) == Some(n as int),
@@ -527,15 +604,28 @@ pub(super) fn whole_of(term: &Term) -> Option<i64> {
 }
 
 /// The texts of a constant that is a text or a list of texts alone.
+#[verus_spec(r =>
+    ensures
+        constant_in(*term) matches Some(Value::Str(s)) ==> (r matches Some(all) && all@.len() == 1
+            && all@[0]@ == s),
+)]
 pub(super) fn texts_of(term: &Term) -> Option<Vec<&str>> {
+    proof! { reveal(form::constant); }
     let (value, None) = term.as_constant()? else {
         return None;
     };
     match &value.kind {
-        Is::Str(text) => Some(vec![text]),
+        Is::Str(text) => Some(vec![text.as_str()]),
         Is::List(all) => {
+            proof! { crate::made::lemma_json(*value); }
             let mut texts = Vec::with_capacity(all.len());
             let mut i = 0;
+            #[cfg_attr(verus_keep_ghost, verus_spec(
+                invariant
+                    i <= all@.len(),
+                    !(constant_in(*term) matches Some(Value::Str(_))),
+                decreases all@.len() - i,
+            ))]
             while i < all.len() {
                 texts.push(as_text(&all[i])?);
                 i += 1;
@@ -548,6 +638,7 @@ pub(super) fn texts_of(term: &Term) -> Option<Vec<&str>> {
 
 /// Whether a term is a column, a constant or the whole row, and so holds
 /// nothing else of the query.
+#[verus_verify]
 pub(super) fn is_plain_value(term: &Term) -> bool {
     under(term.draft(), "field").is_some()
         || under(term.draft(), "const").is_some()
@@ -555,6 +646,10 @@ pub(super) fn is_plain_value(term: &Term) -> bool {
 }
 
 /// Whether a term is the whole row, `*`.
+#[verus_spec(r =>
+    ensures
+        r == (get(term.formal(), "row"@) is Some),
+)]
 pub(super) fn on_row(term: &Term) -> bool {
     under(term.draft(), "row").is_some()
 }
@@ -802,6 +897,10 @@ pub(super) fn unset(name: &str) -> Term {
 }
 
 /// What a dynamic value is converted to beside a value of a type.
+#[verus_spec(r =>
+    returns
+        beside_of(ty),
+)]
 pub(super) const fn beside(ty: Type) -> Type {
     match ty {
         Type::Int => Type::Long,
@@ -853,15 +952,51 @@ pub(super) fn one_row() -> Plan {
 }
 
 /// A pattern without the `(?i)` before it.
-// STUB: for the steps' proof (kql/calls.rs, kql/texts.rs); proved with convert.rs.
-#[verus_verify(external_body)]
 #[verus_spec(r =>
     ensures
         r matches Some(rest) ==> pattern@ == "(?i)"@ + rest@,
         r is None ==> !(exists|rest: Text| pattern@ == #[trigger] ("(?i)"@ + rest)),
 )]
 pub(super) fn without_flag(pattern: &str) -> Option<&str> {
-    pattern.strip_prefix("(?i)")
+    proof! { reveal_strlit("(?i)"); }
+    if !begins(pattern, "(?i)") {
+        proof! {
+            assert forall|rest: Text| pattern@ != #[trigger] ("(?i)"@ + rest) by {
+                assert(("(?i)"@ + rest).take(4) =~= "(?i)"@);
+            }
+        }
+        return None;
+    }
+    proof_decl! {
+        let ghost flag = "(?i)"@;
+        let ghost tail = pattern@.skip(4);
+    }
+    proof! {
+        assert(pattern@ =~= flag + tail);
+        encode_utf8_concat(flag, tail);
+        assert(is_ascii_chars(flag));
+        is_ascii_chars_encode_utf8(flag);
+        assert(encode_utf8(flag).len() == 4);
+        encode_utf8_valid_utf8(pattern@);
+        encode_utf8_valid_utf8(tail);
+        if tail.len() == 0 {
+            assert(encode_utf8(tail).len() == 0) by { reveal_with_fuel(encode_utf8, 2); }
+            is_char_boundary_start_end_of_seq(pattern.spec_bytes());
+        } else {
+            is_char_boundary_start_end_of_seq(encode_utf8(tail));
+            is_char_boundary_iff_not_is_continuation_byte(encode_utf8(tail), 0);
+            assert(encode_utf8(tail).len() > 0) by { reveal_with_fuel(encode_utf8, 2); }
+            assert(pattern.spec_bytes()[4] == encode_utf8(tail)[0]);
+            is_char_boundary_iff_not_is_continuation_byte(pattern.spec_bytes(), 4);
+        }
+    }
+    let (_, rest) = pattern.split_at(4);
+    proof! {
+        assert(rest.spec_bytes() =~= encode_utf8(tail));
+        encode_utf8_decode_utf8(rest@);
+        encode_utf8_decode_utf8(tail);
+    }
+    Some(rest)
 }
 
 #[cfg(test)]

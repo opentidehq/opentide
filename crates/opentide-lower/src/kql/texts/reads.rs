@@ -34,26 +34,9 @@ macro_rules! each_reveal {
 
 pub(in crate::kql) use each_reveal;
 
+pub(in crate::kql) use crate::kql::own::{constant_int, constant_text};
+
 verus! {
-
-// ------------------------------------------------------------------ constants
-/// The text that a term writes as a constant, without a type.
-pub(in crate::kql) open spec fn constant_text(of: Term) -> Option<Text> {
-    match (get(of.formal(), "const"@), get(of.formal(), "type"@)) {
-        (Some(formal::Json::Str(s)), Some(formal::Json::Str(_))) => None,
-        (Some(formal::Json::Str(s)), _) => Some(s),
-        _ => None,
-    }
-}
-
-/// The whole number that a term writes as a constant.
-pub(in crate::kql) open spec fn constant_int(of: Term) -> Option<int> {
-    match (get(of.formal(), "const"@), get(of.formal(), "type"@)) {
-        (Some(formal::Json::Int(n)), Some(formal::Json::Str(_))) => None,
-        (Some(formal::Json::Int(n)), _) => Some(n),
-        _ => None,
-    }
-}
 
 /// Whether each value that may come is a text. A module's functions of texts
 /// give nothing for nothing, where KQL takes it for "".
