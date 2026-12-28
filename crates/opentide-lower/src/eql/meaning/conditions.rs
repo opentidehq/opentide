@@ -142,12 +142,37 @@ pub open spec fn of_other_kinds(a: Ty, b: Ty) -> bool {
     &&& !(number(a) && number(b) || a is Text && b is Text || a is Bool && b is Bool)
 }
 
+/// Where a computed constant may be no value, or another one than a script
+/// computes: at `indexOf`, which gives `null` for a text that is not there
+/// (`n == indexOf("abc", "z")` finds where `n` has no value, measured), and at a
+/// number of 2^24 or more, which a `float` rounds (`f == 16777216 + 1` finds
+/// 16777216) and past which a `double` may be infinite (`d < 1e308 * 10` finds
+/// each `d`).
+pub open spec fn unsure_constant() -> spec_fn(Expr) -> bool {
+    |x: Expr|
+        match x.says {
+            Says::Call { name, .. } => name@ == "indexOf"@,
+            Says::Number(text) => is_large(number_written(text@)),
+            _ => false,
+        }
+}
+
+/// Whether it is a number of 2^24 or more, or of -2^24 or less.
+pub open spec fn is_large(of: Option<Written>) -> bool {
+    match of {
+        Some(Written::Int(n)) => n >= 16_777_216 || n <= -16_777_216,
+        Some(Written::Real(bits, _)) => bits % 0x8000_0000_0000_0000u64 >= 0x4170_0000_0000_0000u64,
+        _ => false,
+    }
+}
+
 /// What is computed beside another side that a script compares otherwise than
 /// Elasticsearch, which makes a literal of what it has computed before it asks:
 /// `n == concat("1")` finds 1, and `concat("a") != 1` finds nothing. So it is a
 /// box where the two are of other kinds, and beside a `float`, which rounds a
-/// literal, unless a whole number is computed.
+/// literal, unless a whole number is computed. And where the constant is unsure.
 pub open spec fn computed_beside(q: Asked, left: Expr, right: Expr) -> bool {
+    ||| literal_in(right) is None && !planned_null(right) && anywhere(right, unsure_constant())
     ||| literal_in(right) is None && !planned_null(right) && (of_other_kinds(
         type_in(q, left),
         type_in(q, right),
@@ -1050,17 +1075,9 @@ pub open spec fn of_values(
         } else {
             None
         }
-    } else if boxed_run(q, left, sign, right) || twice_box(q, whole, left, sign, right) || twice_box(
-        q,
-        whole,
-        right,
-        sign,
-        left,
-    ) || named_beside_null(left, sign, right) || computed_beside(q, left, right) || minus_zero_unknown(
-        q,
-        left,
-        right,
-    ) {
+    } else if boxed_run(q, left, sign, right) || twice_box(q, whole, left, sign, right)
+        || twice_box(q, whole, right, sign, left) || named_beside_null(left, sign, right)
+        || computed_beside(q, left, right) || minus_zero_unknown(q, left, right) {
         Some(asked(q, text_of_sign(sign), at))
     } else if mapped_in(q, left) {
         Some(beside_constant(q, at, left, sign, right))
@@ -1943,14 +1960,20 @@ pub open spec fn runs_and_holds(
     args: Seq<Expr>,
     picks: Seq<Value>,
 ) -> bool {
-    script_runs(q, args, picks) && script_says(q, at, name, folded, args, all_worked(q, args, picks))
+    script_runs(q, args, picks) && script_says(
+        q,
+        at,
+        name,
+        folded,
+        args,
+        all_worked(q, args, picks),
+    )
 }
 
 /// Whether a script runs for these picks and computes a value of each argument.
 pub open spec fn runs_with_values(q: Asked, args: Seq<Expr>, picks: Seq<Value>) -> bool {
     &&& script_runs(q, args, picks)
-    &&& forall|i: int|
-        0 <= i < args.len() ==> there(#[trigger] all_worked(q, args, picks)[i])
+    &&& forall|i: int| 0 <= i < args.len() ==> there(#[trigger] all_worked(q, args, picks)[i])
 }
 
 /// Whether every field read is optional and no index has it.

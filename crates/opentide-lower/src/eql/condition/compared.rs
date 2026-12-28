@@ -8,7 +8,7 @@ use super::chain;
 use super::connected::{answers, lemma_is};
 #[cfg(verus_keep_ghost)]
 use super::kinds::is_sound;
-use super::kinds::{Kind, Over, as_indexed, has_connective, is_above_zero, unsigned};
+use super::kinds::{Kind, Over, as_indexed, is_above_zero, unsigned};
 #[cfg(verus_keep_ghost)]
 use super::nulls::{field_name, one_names, sign_of};
 #[cfg(verus_keep_ghost)]
@@ -20,6 +20,7 @@ use super::script::went_on;
 use super::script::{Number, signed};
 #[cfg(verus_keep_ghost)]
 use super::script::{columns_of, keeps_sound};
+use super::shape::written;
 #[cfg(verus_keep_ghost)]
 use super::shape::{
     any_mapped, is_sure, lemma_anywhere_names, lemma_more, lemma_names, lemma_no_field,
@@ -38,7 +39,7 @@ use crate::eql::meaning;
 use crate::eql::meaning::conditions::{
     another_in_a_list, anywhere, boxed_run, field_kind, indexed_as, is_order, is_twice, mapped_in,
     named_beside_null, number_kind, of_condition, of_index, of_values, order_of, past_whole,
-    planned_null, text_of_sign, twice_box, unordered, unplussed,
+    planned_null, text_of_sign, twice_box, unordered, unplussed, unsure_constant,
 };
 #[cfg(verus_keep_ghost)]
 use crate::eql::meaning::conditions::{has_null as nulls_within, is_condition as is_truth};
@@ -68,7 +69,7 @@ use crate::words::Truth;
 use opentide_core::ByteSpan;
 use opentide_eql::reading::{Expr, Says, Sign};
 #[cfg(verus_keep_ghost)]
-use opentide_eql::reading::{lemma_parts_smaller, parts_of};
+use opentide_eql::reading::{is_smaller_than, lemma_parts_smaller, parts_of};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::Scope;
 #[cfg(verus_keep_ghost)]
@@ -95,6 +96,58 @@ const fn of_other_kinds(a: Ty, b: Ty) -> bool {
             ) | (Ty::Text, Ty::Text)
                 | (Ty::Bool, Ty::Bool)
         )
+}
+
+/// Whether a computed constant may be no value, or another one than a script
+/// computes: at `indexOf`, and at a number of 2^24 or more.
+#[verus_spec(r =>
+    ensures
+        r == anywhere(*node, unsure_constant()),
+    decreases node,
+)]
+fn is_unsure(node: &Expr) -> bool {
+    match &node.says {
+        Says::Call { name, .. } => {
+            if name.as_str() == "indexOf" {
+                return true;
+            }
+        }
+        Says::Number(raw) => {
+            let large = match written(raw) {
+                Some(Literal::Int(n)) => n >= 16_777_216 || n <= -16_777_216,
+                Some(Literal::Real(x, _)) => {
+                    x.to_bits() % 0x8000_0000_0000_0000 >= 0x4170_0000_0000_0000
+                }
+                _ => false,
+            };
+            if large {
+                return true;
+            }
+        }
+        _ => {}
+    }
+    let parts = node.parts();
+    proof! { lemma_parts_smaller(*node); }
+    let mut n = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            n <= parts@.len(),
+            parts@.len() == parts_of(*node).len(),
+            !unsure_constant()(*node),
+            forall|i: int| 0 <= i < parts@.len() ==> *#[trigger] parts@[i] == parts_of(*node)[i],
+            forall|i: int| 0 <= i < parts_of(*node).len() ==> is_smaller_than(#[trigger] parts_of(*node)[i], *node),
+            forall|i: int| 0 <= i < n ==> !anywhere(#[trigger] parts_of(*node)[i], unsure_constant()),
+        decreases parts@.len() - n,
+    ))]
+    while n < parts.len() {
+        proof! { assert(is_smaller_than(parts_of(*node)[n as int], *node)); }
+        if is_unsure(parts[n]) {
+            proof! { assert(anywhere(parts_of(*node)[n as int], unsure_constant())); }
+            return true;
+        }
+        n += 1;
+    }
+    false
 }
 
 /// The order of `<`, `<=`, `>` or `>=`.
@@ -696,6 +749,10 @@ impl Lower<'_> {
     /// A comparison with what the query computes from literals.
     // unproved(pending #5241)
     fn beside_constant(&mut self, left: &Expr, right: &Expr, sign: Sign) -> Cond {
+        // Elasticsearch may plan another constant than the script computes.
+        if is_unsure(right) {
+            return self.not_followed(left, right, sign);
+        }
         // The index reads it as a `float`, and Elasticsearch takes a sign over.
         let rounded = is_field(unsigned(left)) && self.kind(left) == Kind::Float;
         let turned = matches!(left.says, Says::Signed { minus: true, .. });
