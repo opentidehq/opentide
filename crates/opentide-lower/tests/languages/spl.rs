@@ -176,6 +176,34 @@ fn a_field_named_by_a_value_is_a_box() {
     }
 }
 
+/// A macro that more follows stands for a command, or for its start: what it makes of the rest
+/// only the tenant knows, so the stage is the box of the macro, given the whole of it as written.
+#[test]
+fn a_macro_stage_is_the_box_of_its_macro() {
+    for (search, stage) in [
+        ("index=a | `m` by host", "`m` by host"),
+        ("| `m` a=1", "`m` a=1"),
+        ("index=a | `m`(x) a=1 OR (b=2 NOT c)", "`m`(x) a=1 OR (b=2 NOT c)"),
+        (
+            "| `m` earliest=-1d [ search b=1 | where c>1 ]",
+            "`m` earliest=-1d [ search b=1 | where c>1 ]",
+        ),
+    ] {
+        let lowered = lower(search, &Context::default()).unwrap();
+        assert_eq!(lowered.gave_up, None, "{search}");
+        assert_eq!(lowered.mended, [] as [&str; 0], "{search}");
+        let module = lowered.module.write();
+        let found = format!(r#""box":"`m`","#);
+        assert!(module.contains(&found), "{search}: {module}");
+        let given = format!(r#""args":[{{"const":"{stage}"}}],"why":"unresolved""#);
+        assert!(module.contains(&given), "{search}: {module}");
+        // Nothing of the terms after the macro is asked of the events.
+        for term in [r#""field":"a""#, r#""field":"b""#, r#""field":"c""#] {
+            assert!(!module.contains(term), "{search}: {module}");
+        }
+    }
+}
+
 /// A command whose words no module says is a box as a whole: a macro nobody
 /// gave that stands for names, a word of several parts that is not all name, a
 /// wildcard to sort by, and `head` with a number beside `limit`, which Splunk
