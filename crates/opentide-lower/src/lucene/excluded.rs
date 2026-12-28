@@ -1,0 +1,158 @@
+//! What a query with its exclusions gives, `(Q) AND NOT (E)`: the events that `Q` finds
+//! and `E` does not describe.
+#[cfg(verus_keep_ghost)]
+use opentide_lucene::Dialect;
+#[cfg(verus_keep_ghost)]
+use opentide_lucene::reading::{Clause, Part, Role, Says};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::env::{Scope, Table};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::formed::admits;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::meaning::{World, table};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::module::{self as means, Module};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::value::Record;
+use vstd::prelude::*;
+
+#[cfg(verus_keep_ghost)]
+use super::meaning::{Asked, crowded, gone, holds, said, unstated};
+#[cfg(verus_keep_ghost)]
+use super::{Context, asked_of, keeps, lemma_same_said, same_says};
+#[cfg(verus_keep_ghost)]
+use crate::exclusions::apart::{lemma_named_gives, lemma_without, less, without};
+#[cfg(verus_keep_ghost)]
+use crate::exclusions::related::same_rows;
+#[cfg(verus_keep_ghost)]
+use crate::kuery::{meaning as kibana, reads_all};
+
+verus! {
+
+/// Whether a tree is that of `(Q) AND NOT (E)`, wherever its parts stand.
+pub open(super) spec fn excludes(whole: Part, query: Part, entries: Part) -> bool {
+    whole.says matches Says::List { of, mixed } && !mixed && of@.len() == 2 && of@[0].role is Must
+        && of@[1].role is Not && same_says(of@[0].part, query) && same_says(of@[1].part, entries)
+}
+
+/// Whether a query means the same within a list as by itself: it is a clause ("a query of
+/// nothing else finds nothing", but beside an exclusion it asks nothing), and for Carbon
+/// Black no list of nothing but `NOT`, which is a box within another.
+pub open(super) spec fn stands_within(dialect: Dialect, part: Part) -> bool {
+    !gone(dialect, part) && !only_denies(dialect, part)
+}
+
+/// Whether Carbon Black reads this only by itself.
+pub open(super) spec fn only_denies(dialect: Dialect, part: Part) -> bool {
+    dialect is CarbonBlack && (part.says matches Says::List { of, .. } && forall|i: int|
+        0 <= i < of@.len() ==> (#[trigger] of@[i]).role is Not)
+}
+
+/// A part that is not gone is a clause of every document.
+proof fn lemma_is_a_clause(q: Asked, part: Part, top: bool)
+    requires
+        !gone(q.dialect, part),
+    ensures
+        said(q, part, top) is Some,
+    decreases part,
+{
+    if let Says::List { of, .. } = part.says {
+        let i = choose|i: int| 0 <= i < of@.len() && !gone(q.dialect, (#[trigger] of@[i]).part);
+        lemma_is_a_clause(q, of@[i].part, false);
+    }
+}
+
+/// What Carbon Black does not read only by itself means the same there as within a list.
+proof fn lemma_reads_alike(q: Asked, part: Part)
+    requires
+        !only_denies(q.dialect, part),
+    ensures
+        said(q, part, true) == said(q, part, false),
+{
+}
+
+/// **A document meets `(Q) AND NOT (E)` just when it meets `Q` and not `E`**, each as it is
+/// read by itself.
+proof fn theorem_excludes(q: Asked, whole: Part, query: Part, entries: Part)
+    requires
+        excludes(whole, query, entries),
+        stands_within(q.dialect, query),
+        !only_denies(q.dialect, entries),
+        whole.says matches Says::List { of, .. } && !crowded(q.dialect, of@),
+    ensures
+        holds(q, whole) == (holds(q, query) && !holds(q, entries)),
+{
+    let of = match whole.says {
+        Says::List { of, .. } => of,
+        _ => arbitrary(),
+    };
+    lemma_is_a_clause(q, query, false);
+    lemma_reads_alike(q, query);
+    lemma_reads_alike(q, entries);
+    lemma_same_said(of@[0].part, query);
+    lemma_same_said(of@[1].part, entries);
+    assert(!unstated(q.dialect, of@, false, true));
+    assert(said(q, of@[0].part, false) == said(q, query, true));
+    assert(said(q, of@[1].part, false) == said(q, entries, true));
+}
+
+/// **The module of a query with its exclusions, each by its name, gives the events that the
+/// query's own module gives and no exclusion describes, and no others.**
+///
+/// `alone` is the plan that the query by itself is lowered to, `m` the module of the compiled
+/// query, `n` the same with the exclusions named.
+pub proof fn theorem_excluded(
+    m: Module,
+    n: Module,
+    alone: means::Plan,
+    context: Context<'_>,
+    whole: Part,
+    query: Part,
+    entries: Part,
+)
+    requires
+        same_rows(m, n),
+        m.plans.dom().contains("main"@),
+        keeps(m.plans["main"@], context, whole),
+        keeps(alone, context, query),
+        excludes(whole, query, entries),
+        stands_within(context.dialect, query),
+        !only_denies(context.dialect, entries),
+        whole.says matches Says::List { of, .. } && !crowded(context.dialect, of@),
+    ensures
+        n.plans.dom().contains("main"@),
+        forall|w: World, at: Scope|
+            admits(w.module, w.env) ==> {
+                let ecs = context.indices@.len() > 0 && kibana::hold_ecs(context.indices@);
+                #[trigger] table(w, n.plans["main"@], at) == less(
+                    table(w, alone, at),
+                    |row: Record| holds(asked_of(w, context.dialect, ecs, row), entries),
+                )
+            },
+{
+    let ecs = context.indices@.len() > 0 && kibana::hold_ecs(context.indices@);
+    let named = m.plans["main"@];
+    let input = *named->Filter_input;
+    assert(*alone->Filter_input == input);
+    assert forall|w: World, at: Scope| admits(w.module, w.env) implies #[trigger] table(
+        w,
+        n.plans["main"@],
+        at,
+    ) == less(
+        table(w, alone, at),
+        |row: Record| holds(asked_of(w, context.dialect, ecs, row), entries),
+    ) by {
+        lemma_named_gives(m, n, "main"@, w, at);
+        let hold = |row: Record| holds(asked_of(w, context.dialect, ecs, row), whole);
+        let found = |row: Record| holds(asked_of(w, context.dialect, ecs, row), query);
+        let described = |row: Record| holds(asked_of(w, context.dialect, ecs, row), entries);
+        assert forall|row: Record| #[trigger] hold(row) == (found(row) && !described(row)) by {
+            theorem_excludes(asked_of(w, context.dialect, ecs, row), whole, query, entries);
+        }
+        if let Ok(rows) = table(w, input, at.part(0)) {
+            lemma_without(rows, hold, found, described);
+        }
+    }
+}
+
+} // verus!

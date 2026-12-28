@@ -1134,3 +1134,516 @@ fn evaluate(cases: &[Value]) -> Vec<String> {
     assert_eq!(lines.pop(), Some(ran), "the evaluator stopped early");
     lines
 }
+
+// The trees that the proofs of what a query with its exclusions gives are about
+// (`opentide-lower`, `excluded.rs` of each language). The parsers are not proved, so what
+// those proofs take of a tree is held here on real compiled queries.
+
+/// The platforms whose compiled queries are held to a shape.
+const SHAPED: [PlatformId; 6] = [
+    PlatformId::Graylog,
+    PlatformId::CarbonBlackCloud,
+    PlatformId::Datadog,
+    PlatformId::SentinelOne,
+    PlatformId::Exabeam,
+    PlatformId::Harfanglab,
+];
+
+/// An Exabeam query whose lookup is negated by itself, after the `NOT` of the other
+/// entries: `(Q) AND NOT (E) AND NOT (L)`. It ends in two `NOT`s, not one.
+const TWO_NEGATIONS: &str = "exabeam/\"raw-context-table-beside-another\"";
+
+/// Carbon Black queries that are nothing but `NOT`: it reads those only by themselves, so
+/// within `(Q) AND NOT (E)` they are a box, and the proof's condition on `Q` fails.
+const ONLY_DENIALS: [&str; 2] = [
+    "carbon_black_cloud/NOT process_name:cmd.exe with 1",
+    "carbon_black_cloud/NOT process_name:cmd.exe with 2",
+];
+
+/// Carbon Black exclusions that are nothing but `NOT` together, as a `raw` can be: `E` is
+/// then read only by itself, and the proof's condition on it fails.
+const DENYING_ENTRIES: [&str; 3] = [
+    "carbon_black_cloud/process_name:a without NOT process_name:b",
+    "carbon_black_cloud/process_name:a without -process_name:b",
+    "carbon_black_cloud/process_name:a without NOT process_name:b AND NOT process_name:c",
+];
+
+/// Graylog queries of nothing but a text without a word, which may be no clause: the
+/// proof's condition on `Q` fails.
+const WORDLESS: [&str; 2] = ["graylog/\"-\" with 1", "graylog/\"-\" with 2"];
+
+/// A tree as text, without the places of its parts.
+fn placeless(tree: &impl std::fmt::Debug) -> String {
+    let text = format!("{tree:?}");
+    let mut parts = text.split("ByteSpan {");
+    let mut made = parts.next().unwrap_or_default().to_owned();
+    for part in parts {
+        let (_, rest) = part.split_once('}').unwrap_or_default();
+        made.push('_');
+        made.push_str(rest);
+    }
+    made
+}
+
+/// What stands between the last parentheses of `compiled`, which is the author's query in
+/// parentheses, then `negation`, then that and a `)`.
+fn negated<'q>(at: &str, base: &str, negation: &str, compiled: &'q str) -> &'q str {
+    let before = format!("({}{negation}", base.trim());
+    compiled
+        .strip_prefix(&before)
+        .and_then(|rest| rest.strip_suffix(')'))
+        .unwrap_or_else(|| panic!("{at}\nnot {before:?}, the exclusions and \")\""))
+}
+
+/// Whether a part of a Lucene query surely is a clause: a text without an ASCII letter or
+/// digit may have no word.
+fn sure_clause(part: &opentide_lucene::reading::Part) -> bool {
+    use opentide_lucene::reading::{Query, Says};
+    match &part.says {
+        Says::List { of, .. } => of.iter().any(|clause| sure_clause(&clause.part)),
+        Says::Asks(_, Query::Text { text, .. }) => text.chars().any(|c| c.is_ascii_alphanumeric()),
+        Says::Asks(..) => true,
+    }
+}
+
+/// Whether two Lucene trees differ in the places of their parts alone.
+fn same_says(one: &opentide_lucene::reading::Part, other: &opentide_lucene::reading::Part) -> bool {
+    use opentide_lucene::reading::Says;
+    match (&one.says, &other.says) {
+        (
+            Says::List { of, mixed },
+            Says::List {
+                of: others,
+                mixed: other_mixed,
+            },
+        ) => {
+            mixed == other_mixed
+                && of.len() == others.len()
+                && of.iter().zip(others).all(|(clause, other)| {
+                    clause.role == other.role && same_says(&clause.part, &other.part)
+                })
+        }
+        (Says::Asks(..), _) => one.says == other.says,
+        _ => false,
+    }
+}
+
+/// The fields a Lucene tree names.
+fn fields(part: &opentide_lucene::reading::Part, into: &mut std::collections::BTreeSet<String>) {
+    use opentide_lucene::reading::Says;
+    match &part.says {
+        Says::List { of, .. } => of.iter().for_each(|clause| fields(&clause.part, into)),
+        Says::Asks(name, _) => into.extend(name.iter().map(|name| name.text.clone())),
+    }
+}
+
+/// `lucene::excluded`: `excludes`, `stands_within` of `Q`, no `only_denies` of `E`, and a
+/// list that is not `crowded`. The names in [`ONLY_DENIALS`], [`DENYING_ENTRIES`] and
+/// [`WORDLESS`] are those that fail a condition.
+fn lucene_shape(platform: PlatformId, name: &str, base: &str, compiled: &str) {
+    use opentide_lucene::Dialect;
+    use opentide_lucene::reading::{Part, Role, Says, read};
+    let at = format!("{name}\n{compiled}");
+    let dialect = Dialect::for_platform(platform.as_str());
+    let tree = |query: &str| -> Part {
+        read(query, dialect)
+            .unwrap_or_else(|unread| panic!("{at}\n{query}: {}", unread.says))
+            .unwrap_or_else(|| panic!("{at}\n{query}: no clause"))
+    };
+    let whole = tree(compiled);
+    let query = tree(base);
+    let entries = tree(negated(&at, base, ") AND NOT (", compiled));
+    let Says::List { of, mixed: false } = &whole.says else {
+        panic!("{at}\nnot a list that is not mixed: {:?}", whole.says);
+    };
+    let roles: Vec<Role> = of.iter().map(|clause| clause.role).collect();
+    assert_eq!(roles, [Role::Must, Role::Not], "{at}");
+    assert!(
+        same_says(&of[0].part, &query),
+        "{at}\nQ: {:?}\n{query:?}",
+        of[0].part
+    );
+    assert!(
+        same_says(&of[1].part, &entries),
+        "{at}\nE: {:?}\n{entries:?}",
+        of[1].part
+    );
+    let only_denies = |part: &Part| {
+        dialect == Dialect::CarbonBlack
+            && matches!(&part.says, Says::List { of, .. } if of.iter().all(|c| c.role == Role::Not))
+    };
+    assert_eq!(sure_clause(&query), !WORDLESS.contains(&name), "{at}");
+    assert_eq!(only_denies(&query), ONLY_DENIALS.contains(&name), "{at}");
+    assert_eq!(
+        only_denies(&entries),
+        DENYING_ENTRIES.contains(&name),
+        "{at}"
+    );
+    // More than eight fields could make the list crowded.
+    let mut named = std::collections::BTreeSet::new();
+    fields(&whole, &mut named);
+    assert!(named.len() <= 8, "{at}\n{named:?}");
+}
+
+/// `datadog::excluded`'s `excludes`: the parts of `Q`, and then `NOT (E)`.
+fn datadog_shape(name: &str, base: &str, compiled: &str) {
+    use opentide_datadog::reading::{Part, Says, read};
+    let at = format!("{name}\n{compiled}");
+    let tree = |query: &str| -> Part {
+        read(query)
+            .unwrap_or_else(|(_, says)| panic!("{at}\n{query}: {says}"))
+            .unwrap_or_else(|| panic!("{at}\n{query}: no clause"))
+    };
+    let whole = tree(compiled);
+    let entries = tree(negated(&at, base, ") -(", compiled));
+    let query = tree(base);
+    let query = match &query.says {
+        Says::And(parts) => parts.clone(),
+        _ => vec![query],
+    };
+    let Says::And(parts) = &whole.says else {
+        panic!("{at}\nnot an AND: {:?}", whole.says);
+    };
+    let (last, front) = parts
+        .split_last()
+        .unwrap_or_else(|| panic!("{at}\nno part"));
+    let Says::Not(denied) = &last.says else {
+        panic!("{at}\nthe last part is not a NOT: {last:?}");
+    };
+    assert_eq!(placeless(&front), placeless(&query), "{at}");
+    assert_eq!(placeless(&**denied), placeless(&entries), "{at}");
+}
+
+/// `s1ql::excluded`'s `excludes`: the parts of `Q`, then the `NOT` of `E`.
+fn s1ql_shape(name: &str, base: &str, compiled: &str) {
+    use opentide_parse::ast::AstNode;
+    use opentide_s1ql::ast;
+    use opentide_s1ql::reading::{Part, Says, read};
+    let at = format!("{name}\n{compiled}");
+    let tree = |query: &str| -> Part {
+        let (root, error) = opentide_s1ql::tree(query, false);
+        assert!(error.is_none(), "{at}\n{query}: {error:?}");
+        let filter = ast::Query::cast(root).and_then(|query| query.expr());
+        read(&filter.unwrap_or_else(|| panic!("{at}\n{query}: no filter")))
+    };
+    let whole = tree(compiled);
+    let entries = tree(negated(&at, base, "\n) AND !(", compiled));
+    let query = tree(base);
+    let query = match &query.says {
+        Says::All(parts) => parts.clone(),
+        _ => vec![query],
+    };
+    let Says::All(parts) = &whole.says else {
+        panic!("{at}\nnot an AND: {:?}", whole.says);
+    };
+    let (last, front) = parts
+        .split_last()
+        .unwrap_or_else(|| panic!("{at}\nno part"));
+    let Says::Not(denied) = &last.says else {
+        panic!("{at}\nthe last part is not a NOT: {last:?}");
+    };
+    assert_eq!(placeless(&front), placeless(&query), "{at}");
+    assert_eq!(placeless(&**denied), placeless(&entries), "{at}");
+}
+
+/// The tree of an Exabeam query that is one filter, as its lowering finds it.
+fn exabeam_tree(at: &str, query: &str) -> opentide_exabeam::reading::Part {
+    use opentide_exabeam::ast::{self, Part, Query};
+    use opentide_parse::ast::AstNode;
+    let file = opentide_exabeam::syntax_tree(query).and_then(ast::SourceFile::cast);
+    let file = file.unwrap_or_else(|| panic!("{at}\n{query}: does not parse"));
+    let mut queries = file.queries();
+    let filter = match (file.filter(), queries.next(), queries.next()) {
+        (filter, None, _) => filter,
+        (None, Some(Query::Statement(statement)), None) => {
+            let mut parts = statement.parts();
+            match (parts.next(), parts.next()) {
+                (Some(Part::Filter(filter)), None) => Some(filter),
+                _ => None,
+            }
+        }
+        _ => None,
+    };
+    let expr = filter.and_then(|filter| filter.expr());
+    let expr = expr.unwrap_or_else(|| panic!("{at}\n{query}: not one filter"));
+    opentide_exabeam::reading::part(expr)
+}
+
+/// Whether an Exabeam tree looks in a context table.
+fn looks_in_a_table(part: &opentide_exabeam::reading::Part) -> bool {
+    use opentide_exabeam::reading::Says;
+    match &part.says {
+        Says::Or(parts) => parts.iter().any(looks_in_a_table),
+        Says::And(links) => links.iter().any(|link| looks_in_a_table(&link.part)),
+        Says::Not(part) => looks_in_a_table(part),
+        Says::In(..) => true,
+        _ => false,
+    }
+}
+
+/// `exabeam::excluded`: `excludes`, `joined_through`, and nothing that `looks_in` a table
+/// but in [`LOOKUPS`].
+fn exabeam_shape(name: &str, base: &str, compiled: &str) {
+    use opentide_exabeam::reading::{Link, Part, Says};
+    let at = format!("{name}\n{compiled}");
+    let whole = exabeam_tree(&at, compiled);
+    let query = exabeam_tree(&at, base);
+    // A chain in parentheses is part of the list only where `AND` stands between all of
+    // its terms: any other is one part.
+    let query: Vec<Part> = match query.says {
+        Says::And(links) if links.iter().skip(1).all(|link| link.joined) => {
+            links.into_iter().map(|link| link.part).collect()
+        }
+        _ => vec![query],
+    };
+    let Says::And(links) = &whole.says else {
+        panic!("{at}\nnot an AND: {:?}", whole.says);
+    };
+    let free = |link: &Link| link.bare && matches!(link.part.says, Says::Free(_));
+    let unjoined = links
+        .windows(2)
+        .any(|pair| !(pair[1].joined || free(&pair[0]) && free(&pair[1])));
+    assert!(!unjoined, "{at}\nterms side by side: {links:?}");
+    assert_eq!(looks_in_a_table(&whole), LOOKUPS.contains(&name), "{at}");
+    let parts: Vec<&Part> = links.iter().map(|link| &link.part).collect();
+    let negations = if name == TWO_NEGATIONS { 2 } else { 1 };
+    assert_eq!(parts.len(), query.len() + negations, "{at}\n{parts:?}");
+    let (front, last) = parts.split_at(query.len());
+    assert_eq!(
+        placeless(&front),
+        placeless(&query.iter().collect::<Vec<_>>()),
+        "{at}"
+    );
+    let denied: Vec<&Part> = last
+        .iter()
+        .map(|part| match &part.says {
+            Says::Not(denied) => &**denied,
+            _ => panic!("{at}\nnot a NOT: {part:?}"),
+        })
+        .collect();
+    if name != TWO_NEGATIONS {
+        let entries = exabeam_tree(&at, negated(&at, base, ") AND NOT (", compiled));
+        assert_eq!(placeless(&denied[0]), placeless(&&entries), "{at}");
+    }
+}
+
+/// HarfangLab: one condition, `(C) and not 1 of opentide_exclusion_*`, `C` the author's,
+/// and the searches that the pattern reaches are the exclusions', one each.
+fn harfanglab_shape(name: &str, base: &str, written: &Written) {
+    use opentide_sigma::rule::{Detection, Expr, Search, What, read};
+    const PREFIX: &str = "opentide_exclusion_";
+    let compiled = &written.query;
+    let at = format!("{name}\n{compiled}");
+    let detection = |document: &str| -> (Detection, Expr) {
+        let file = read(document, opentide_sigma::Dialect::HarfangLab)
+            .unwrap_or_else(|(_, says)| panic!("{at}\n{document}: {says}"));
+        assert_eq!(file.replaced, [], "{at}");
+        let [one] = file.documents.as_slice() else {
+            panic!("{at}\nnot one document");
+        };
+        let What::Detection(detection) = one.what.clone() else {
+            panic!("{at}\nno detection rule");
+        };
+        let [condition] = detection.conditions.of.as_slice() else {
+            panic!("{at}\nnot one condition");
+        };
+        assert_eq!(condition.aggregation, None, "{at}");
+        let expr = condition.expr.clone();
+        (detection, expr)
+    };
+    let (found, whole) = detection(compiled);
+    let (author, query) = detection(base);
+    let query = match &query {
+        Expr::And(_, parts) => parts.clone(),
+        _ => vec![query],
+    };
+    let Expr::And(_, parts) = &whole else {
+        panic!("{at}\nnot an and: {whole:?}");
+    };
+    let (last, front) = parts
+        .split_last()
+        .unwrap_or_else(|| panic!("{at}\nno part"));
+    let pattern = format!("{PREFIX}*");
+    assert!(
+        matches!(last, Expr::Not(_, of) if matches!(&**of, Expr::Selector {
+            every: false, pattern: Some(found), ..
+        } if *found == pattern)),
+        "{at}\nthe last part is not `not 1 of {pattern}`: {last:?}"
+    );
+    assert_eq!(placeless(&front), placeless(&query), "{at}");
+    let (added, own): (Vec<&Search>, Vec<&Search>) = found
+        .searches
+        .iter()
+        .partition(|search| search.name.text.starts_with(PREFIX));
+    let mut added: Vec<&str> = added
+        .iter()
+        .map(|search| search.name.text.as_str())
+        .collect();
+    added.sort_unstable();
+    let mut expected: Vec<String> = written
+        .entries
+        .iter()
+        .map(|(_, entry)| format!("{PREFIX}{}", entry.replace('-', "_")))
+        .collect();
+    expected.sort_unstable();
+    assert_eq!(added, expected, "{at}");
+    let searches: Vec<&Search> = author.searches.iter().collect();
+    assert_eq!(placeless(&own), placeless(&searches), "{at}");
+}
+
+/// Holds one compiled query to the shape of its language.
+fn shape(platform: PlatformId, name: &str, base: &str, written: &Written) {
+    let compiled = &written.query;
+    match platform {
+        PlatformId::Graylog | PlatformId::CarbonBlackCloud => {
+            lucene_shape(platform, name, base, compiled);
+        }
+        PlatformId::Datadog => datadog_shape(name, base, compiled),
+        PlatformId::SentinelOne => s1ql_shape(name, base, compiled),
+        PlatformId::Exabeam => exabeam_shape(name, base, compiled),
+        PlatformId::Harfanglab => harfanglab_shape(name, base, written),
+        other => panic!("{name}: no shape for {}", other.as_str()),
+    }
+}
+
+/// Every golden of these languages compiles to the tree that its proof is about.
+#[test]
+fn a_compiled_query_has_the_proved_shape() {
+    let mut seen = Vec::new();
+    for case in cases() {
+        if SHAPED.contains(&case.platform) {
+            shape(case.platform, &case.name, &case.base, &case.written);
+            seen.push(case.name);
+        }
+    }
+    for named in LOOKUPS.into_iter().chain([TWO_NEGATIONS]) {
+        assert!(seen.iter().any(|name| name == named), "no case {named}");
+    }
+}
+
+/// Author's queries that the goldens lack, by language, and two exclusions for them: among
+/// them a chain of `AND`, an `OR` and one that starts with `NOT`.
+fn authored() -> [(PlatformId, Vec<Value>, [Value; 2]); 6] {
+    let entry = |name: &str, field: &str, value: Value| json!({ "name": name, "match": [{ "field": field, "is": value }] });
+    let detection = |condition: &str| {
+        json!({
+            "a": { "Image|endswith": "\\cmd.exe" },
+            "b": { "CommandLine|contains": "whoami" },
+            "condition": condition,
+        })
+    };
+    [
+        (
+            PlatformId::Graylog,
+            vec![
+                json!("source:a AND process_name:b AND destination_port:1"),
+                json!("source:a OR process_name:b"),
+                json!("\"-\""),
+                json!("NOT process_name:cmd.exe"),
+                json!("NOT process_name:cmd.exe AND source:a"),
+            ],
+            [
+                entry("x", "source", json!("BUILD-01")),
+                entry("y", "destination_port", json!(443)),
+            ],
+        ),
+        (
+            PlatformId::CarbonBlackCloud,
+            vec![
+                json!("process_name:a AND netconn_count:1 AND netconn_port:2"),
+                json!("process_name:a OR netconn_count:1"),
+                json!("NOT process_name:cmd.exe"),
+                json!("NOT process_name:cmd.exe AND netconn_count:1"),
+            ],
+            [
+                entry("x", "netconn_port", json!(443)),
+                entry("y", "netconn_count", json!(0)),
+            ],
+        ),
+        (
+            PlatformId::Datadog,
+            vec![
+                json!("source:a AND @k:b AND @p:1"),
+                json!("source:a OR @k:b"),
+                json!("NOT source:a"),
+                json!("-source:a @k:b"),
+            ],
+            [entry("x", "@p", json!(443)), entry("y", "@q", json!(80))],
+        ),
+        (
+            PlatformId::SentinelOne,
+            vec![
+                json!("a.b = 'x' AND c.d = 'y' AND e.f = 'z'"),
+                json!("a.b = 'x' OR c.d = 'y'"),
+                json!("not a.b = 'x'"),
+                json!("!(a.b = 'x') AND c.d = 'y'"),
+            ],
+            [
+                entry("x", "src.process.name", json!("a.exe")),
+                entry("y", "dst.port.number", json!(443)),
+            ],
+        ),
+        (
+            PlatformId::Exabeam,
+            vec![
+                json!("src_host:\"a\" AND user:\"b\" AND dest_host:\"c\""),
+                json!("src_host:\"a\" OR user:\"b\""),
+                json!("NOT user:\"b\""),
+                json!("NOT user:\"b\" AND src_host:\"a\""),
+                // Terms side by side, which stay one part of the compiled query's chain.
+                json!("src_host:\"a\" user:\"b\""),
+                json!("\"abc\" \"def\""),
+                json!("src_host:\"a\" AND user:\"b\" user:\"c\""),
+            ],
+            [
+                entry("x", "src_host", json!("BUILD-01")),
+                entry("y", "dest_port", json!(443)),
+            ],
+        ),
+        (
+            PlatformId::Harfanglab,
+            vec![
+                detection("a and b"),
+                detection("a or b"),
+                detection("not a and b"),
+                detection("not (a or b)"),
+                detection("1 of them"),
+            ],
+            [
+                entry("x", "AgentHostname", json!("BUILD-01")),
+                entry("y", "DestinationPort", json!(443)),
+            ],
+        ),
+    ]
+}
+
+/// [`authored`]'s queries, each with one exclusion and with two, and Carbon Black exclusions
+/// that are nothing but `NOT`.
+#[test]
+fn an_authors_query_keeps_the_proved_shape() {
+    for (platform, queries, entries) in authored() {
+        for query in queries {
+            let base = base_text(platform, &query);
+            // The query, or the condition of HarfangLab's detection.
+            let shown = query.get("condition").unwrap_or(&query);
+            let shown = shown.as_str().unwrap_or_default();
+            for count in 1..=entries.len() {
+                let name = format!("{}/{shown} with {count}", platform.as_str());
+                let entries = Value::Array(entries[..count].to_vec());
+                let written = written(platform, &base, &entries, false);
+                let written = written.unwrap_or_else(|| panic!("{name}: does not compile"));
+                assert_eq!(written.entries.len(), count, "{name}");
+                shape(platform, &name, &base, &written);
+            }
+        }
+    }
+    for name in DENYING_ENTRIES {
+        let (query, raw) = name.split_once(" without ").unwrap_or_default();
+        let base = query.trim_start_matches("carbon_black_cloud/");
+        let entries = json!([{ "name": "x", "raw": raw }]);
+        let platform = PlatformId::CarbonBlackCloud;
+        let written = written(platform, base, &entries, false);
+        let written = written.unwrap_or_else(|| panic!("{name}: does not compile"));
+        shape(platform, name, base, &written);
+    }
+}
