@@ -13,11 +13,14 @@ use opentide_semantics::value::{Key as Joined, Value};
 use vstd::prelude::*;
 
 use super::keys::is_key_of;
-use super::{at_of, events_of, is_set};
+use super::rank::lemma_place_of;
+use super::rows::{lemma_in_both, lemma_search_row};
+use super::{at_of, event_of, events_of, is_set};
 use crate::eql::meaning::sequences::{is_until, positive, run};
 use crate::eql::meaning::steps::Log;
 use crate::told::pending::{
-    Held, Readings, all_of, each_before, gone_through, none_there, of_key, read_in_order,
+    Held, Readings, all_of, each_before, gone_through, lemma_read_in_order, none_there, of_key,
+    read_in_order,
 };
 
 verus! {
@@ -189,7 +192,65 @@ pub proof fn lemma_rows_to_all(
     ensures
         rows_to(log, x, rank, k, rank.len() as int) == of_key(read_in_order(x), k),
 {
-    admit();
+    let rows = of_key(read_in_order(x), k);
+    assert forall|i: int| 0 <= i < rows.len() implies at_of(log, rank, #[trigger] rows[i])
+        < rank.len() by {
+        lemma_read_row(log, q, s, r, x, rank, k, rows[i]);
+    }
+    lemma_keeps_all(rows, |row: Entry| at_of(log, rank, row) < rank.len() as int);
+}
+
+/// A row that is read for a key is a row of the search, of an event that has its place.
+proof fn lemma_read_row(
+    log: Log,
+    q: Sequence,
+    s: SequenceOf,
+    r: Readings,
+    x: Search,
+    rank: Seq<int>,
+    k: Shared,
+    row: Entry,
+)
+    requires
+        is_set(log, q, s, r, x, rank),
+        of_key(read_in_order(x), k).contains(row),
+    ensures
+        all_of(x).contains(row),
+        row.key == k,
+        0 <= at_of(log, rank, row) < rank.len(),
+        rank[at_of(log, rank, row)] == event_of(log, row),
+        0 <= event_of(log, row) < log.events.len(),
+        row.tuple == log.events[event_of(log, row)],
+{
+    let all = read_in_order(x);
+    all.lemma_filter_contains_rev(|e: Entry| e.key == k, row);
+    let i = choose|i: int| 0 <= i < all.len() && all[i] == row;
+    lemma_read_in_order(x);
+    assert(x.tables.flatten().contains(all[i]));
+    lemma_in_both(x.tables.flatten(), x.until, row);
+    lemma_search_row(log, q, s, r, x, row);
+    lemma_place_of(log, rank, event_of(log, row));
+}
+
+/// A filter that every one passes keeps them all.
+proof fn lemma_keeps_all<T>(of: Seq<T>, keep: spec_fn(T) -> bool)
+    requires
+        forall|i: int| 0 <= i < of.len() ==> keep(#[trigger] of[i]),
+    ensures
+        of.filter(keep) == of,
+    decreases of.len(),
+{
+    reveal(Seq::filter);
+    if of.len() > 0 {
+        assert forall|i: int| 0 <= i < of.drop_last().len() implies keep(
+            #[trigger] of.drop_last()[i],
+        ) by {
+            assert(of.drop_last()[i] == of[i]);
+        }
+        lemma_keeps_all(of.drop_last(), keep);
+        assert(keep(of[of.len() - 1]));
+        assert(of.drop_last().push(of.last()) == of);
+    }
 }
 
 } // verus!
