@@ -529,6 +529,9 @@ fn is_space(c: char) -> bool {
         ({
             let of = meaning::span_text(trimmed_end(text@, |c: char| unicode_space(c)));
             &&& r matches Some(Length::Months(_)) ==> calendar(of)
+            &&& r matches Some(Length::Fixed(n)) ==> of == Some(meaning::Span::Clock(n as int))
+            &&& r matches Some(Length::Days(n)) ==> of == Some(meaning::Span::Days(n as int))
+            &&& representable(of) && r is None ==> of is None
             &&& representable(of) && calendar(of) ==> r matches Some(Length::Months(_))
         }),
 )]

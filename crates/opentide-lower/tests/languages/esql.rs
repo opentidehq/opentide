@@ -342,7 +342,8 @@ fn calls_inside_each_other_do_not_double() {
         ("EXP(", ")", 9),
         ("GREATEST(", ", b)", 7),
         ("LEAST(b, ", ")", 7),
-        ("LOCATE(", ", \"a\")", 8),
+        // The innermost column is written as a text, which is a level of its own.
+        ("LOCATE(", ", \"a\")", 7),
         ("MV_SORT(", ")", 12),
         ("MV_UNION(", ", b)", 7),
         ("MV_SLICE(", ", 0, 1)", 9),

@@ -8,22 +8,50 @@ use opentide_esql::reading::Expr;
 
 use super::compared::converted;
 #[cfg(verus_keep_ghost)]
-use super::dates_proof::{lemma_date_extract, lemma_format_call, lemma_named, lemma_part_call};
-use super::expr::{Lower, Stands, constant, in_32_bits, lowercase, whole};
+use super::dates_proof::{
+    apart, countable_way, counted_right, counting, counts, cut_to, date_unit, elapsed,
+    lemma_apart_value, lemma_counted_right, lemma_counts, lemma_cut, lemma_cut_is_bin,
+    lemma_from_1970, lemma_from_monday, lemma_tbucket, lemma_truncation, truncating, lemma_date_diff,
+    lemma_date_extract, lemma_diff_call, lemma_diff_value, lemma_divide_call, lemma_format_call,
+    lemma_named, lemma_part_call, lemma_quarters, lemma_quotient_value, lemma_span_constant,
+    lemma_span_made, lemma_subtract_call, lemma_units, may_overflow, quotient,
+};
+use super::expr::{Lower, Stands, constant, whole};
 #[cfg(verus_keep_ghost)]
-use super::fits::{gives_call, keeps};
+use super::fits::{column_in, const_of, fixed_span, gives_call, instant, keeps};
 #[cfg(verus_keep_ghost)]
 use super::meaning;
 use super::once::{bound, held, held_one};
 use super::value::{DAY, Length, Ty, Val, digits_of, java_format};
+#[cfg(verus_keep_ghost)]
+use crate::called::lemma_calls;
+#[cfg(verus_keep_ghost)]
+use crate::form::Value as _;
 use crate::form::{Choice, Constant, Duration, Op, Predicate, Term, copy};
+#[cfg(verus_keep_ghost)]
+use crate::made::{constant_says, each, plainly, says_term};
+#[cfg(verus_keep_ghost)]
+use crate::told::{gives, lemma_plain_gives, worth};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::module as means;
 use crate::words::{Case, DatePart, Dialect, Span, Truth};
 #[cfg(verus_keep_ghost)]
+use opentide_semantics::canonical::get;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::env::Scope;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::meaning::World;
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::text::{ascii_lower, fold};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::value::{Value, column, one};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::words::DateUnit;
 use vstd::prelude::*;
 
 /// How `DATE_DIFF` counts a unit.
-enum Counted {
+#[verus_verify]
+pub(super) enum Counted {
     /// Whole spans of so many nanoseconds in the difference.
     Shorter(i64),
     /// Whole units of the calendar passed, and whether there may be more than
@@ -33,9 +61,13 @@ enum Counted {
     Quarters,
 }
 
+#[verus_verify]
 impl Counted {
     /// Whether there may be more than an `integer` holds.
-    // unproved(pending #5242)
+    #[verus_spec(r =>
+        ensures
+            r == may_overflow(*self),
+    )]
     fn may_not_fit(&self) -> bool {
         matches!(self, Self::Shorter(_) | Self::Passed(_, true))
     }
@@ -44,8 +76,6 @@ impl Counted {
 #[verus_verify]
 impl Lower<'_> {
     /// `DATE_DIFF` of a unit the query writes.
-    // unproved(pending #5242)
-    #[verus_verify(external_body)]
     #[verus_spec(r =>
         ensures
             keeps(*old(self), *final(self)),
@@ -55,34 +85,44 @@ impl Lower<'_> {
         if args.len() != 3 {
             return None;
         }
-        let unit = lowercase(&self.string(&args[0])?);
-        let from = converted(&self.value(&args[1], stands), Ty::Time);
-        let to = converted(&self.value(&args[2], stands), Ty::Time);
+        proof_decl! { let ghost before = *self; }
+        let unit = lowered(&self.string(&args[0])?);
+        let first = self.value(&args[1], stands);
+        proof_decl! { let ghost second_state = *self; }
+        let second = self.value(&args[2], stands);
+        let from = converted(&first, Ty::Time);
+        let to = converted(&second, Ty::Time);
+        proof_decl! {
+            let ghost read_from = from;
+            let ghost read_to = to;
+        }
         let counted = counted(&unit)?;
+        proof_decl! { let ghost way = counted; }
         // The range that a large count fits writes both times again.
+        proof_decl! { let ghost mut placed: Seq<Val> = Seq::empty(); }
         let (from, to, held) = if counted.may_not_fit() {
-            let (values, held) = held(vec![from, to]);
+            let given = vec![from, to];
+            proof! { assert(given@ =~= seq![read_from, read_to]); }
+            let (values, held) = held(given);
+            proof! { placed = values@; }
             (values[0].term.again(), values[1].term.again(), held)
         } else {
             (from.term, to.term, Vec::new())
         };
-        let (term, large) = match counted {
-            Counted::Shorter(of) => (spans_between(of, from, to), true),
-            Counted::Passed(unit, large) => (passed(unit, from, to), large),
-            Counted::Quarters => {
-                let months = passed("month", from, to);
-                let of = Term::call("divide", vec![months, whole(3)]);
-                (of.with("result", "truncate"), false)
-            }
-        };
-        // It gives an `integer`, and nothing where that has no room.
-        let term = if large {
-            let fits = in_32_bits(&term);
-            Term::choose(vec![(fits, term)], None)
-        } else {
-            term
-        };
-        Some(Val::one(bound(term, held), Ty::Int))
+        proof_decl! {
+            let ghost taken = (from, to);
+            let ghost kept = held@;
+        }
+        let term = difference(counted, from, to);
+        proof_decl! { let ghost made = term; }
+        let r = Val::one(bound(term, held), Ty::Int);
+        proof! {
+            lemma_date_diff(
+                before, second_state, args@, stands, first, second, read_from, read_to, way,
+                placed, kept, taken.0, taken.1, made, r,
+            );
+        }
+        Some(r)
     }
 
     /// `DATE_EXTRACT` of a part the query writes.
@@ -220,8 +260,6 @@ impl Lower<'_> {
     }
 
     /// `DATE_TRUNC(span, date)`.
-    // unproved(pending #5242)
-    #[verus_verify(external_body)]
     #[verus_spec(r =>
         ensures
             keeps(*old(self), *final(self)),
@@ -231,12 +269,11 @@ impl Lower<'_> {
         if args.len() != 2 {
             return None;
         }
+        proof! { assert(args@ =~= seq![args@[0], args@[1]]); }
         self.truncated(&args[0], &args[1], stands)
     }
 
     /// `BUCKET(date, span)`, or of a number.
-    // unproved(pending #5242)
-    #[verus_verify(external_body)]
     #[verus_spec(r =>
         ensures
             keeps(*old(self), *final(self)),
@@ -246,12 +283,11 @@ impl Lower<'_> {
         if args.len() != 2 {
             return None;
         }
+        proof! { assert(args@ =~= seq![args@[0], args@[1]]); }
         self.truncated(&args[1], &args[0], stands)
     }
 
     /// `TBUCKET(span)`, of the event's time.
-    // unproved(pending #5242)
-    #[verus_verify(external_body)]
     #[verus_spec(r =>
         ensures
             keeps(*old(self), *final(self)),
@@ -261,14 +297,33 @@ impl Lower<'_> {
         if args.len() != 1 {
             return None;
         }
+        proof_decl! { let ghost before = *self; }
+        proof! { reveal_strlit("@timestamp"); }
         let of = self.env.column("@timestamp");
-        let time = Val::one(Term::field(&of.stored, None), Ty::Time);
-        self.binned(&args[0], time, stands)
+        let field = Term::field(&of.stored, None);
+        proof_decl! { let ghost time = field; }
+        proof! {
+            let name = of.stored@;
+            assert forall|w: World, at: Scope|
+                #![trigger worth(w, time, at, one(column(Value::Map(at.row), name)))]
+                worth(w, time, at, one(column(Value::Map(at.row), name))) by {
+                let v = one(column(Value::Map(at.row), name));
+                assert forall|x: means::Term| #[trigger] says_term(time.formal(), x) implies gives(
+                    w,
+                    x,
+                    at,
+                    v,
+                ) by {
+                    lemma_plain_gives(w, x, at, v);
+                }
+            }
+        }
+        let r = self.binned(&args[0], Val::one(field, Ty::Time), stands)?;
+        proof! { lemma_tbucket(before, args@, of.stored@, time, r, stands); }
+        Some(r)
     }
 
     /// `TO_DATEPERIOD` and `TO_TIMEDURATION` of a span the query writes.
-    // unproved(pending #5242)
-    #[verus_verify(external_body)]
     #[verus_spec(r =>
         ensures
             r matches Some(v) ==> forall|stands: Stands|
@@ -281,19 +336,58 @@ impl Lower<'_> {
             return None;
         }
         let of = self.span(&args[0])?.fixed()?;
-        Some(constant(Constant::Duration(Duration(of)), Ty::Span))
+        let r = constant(Constant::Duration(Duration(of)), Ty::Span);
+        proof! {
+            assert(args@.len() == 1);
+            assert forall|stands: Stands|
+                #[trigger] gives_call(*self, r, "to_dateperiod"@, args@, stands) by {
+                lemma_span_made(*self, "to_dateperiod"@, args@, of, r, stands);
+            }
+            assert forall|stands: Stands|
+                #[trigger] gives_call(*self, r, "to_timeduration"@, args@, stands) by {
+                lemma_span_made(*self, "to_timeduration"@, args@, of, r, stands);
+            }
+        }
+        Some(r)
     }
 
-    // unproved(pending #5242)
-    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    /// A date of the query cut to a span, as `DATE_TRUNC` and `BUCKET` do.
+    #[verus_spec(r =>
+        ensures
+            keeps(*old(self), *final(self)),
+            r matches Some(v) ==> gives_call(*old(self), v, "date_trunc"@, seq![*span, *of], stands),
+            r matches Some(v) ==> gives_call(*old(self), v, "bucket"@, seq![*of, *span], stands),
+    )]
     fn truncated(&mut self, span: &Expr, of: &Expr, stands: Stands) -> Option<Val> {
-        let of = converted(&self.value(of, stands), Ty::Time);
-        self.binned(span, of, stands)
+        proof_decl! { let ghost before = *self; }
+        let value = self.value(of, stands);
+        let read = converted(&value, Ty::Time);
+        proof_decl! { let ghost date = read; }
+        let r = self.binned(span, read, stands)?;
+        proof! {
+            lemma_truncation(
+                before, "date_trunc"@, seq![*span, *of], *span, *of, value, date, r, stands,
+            );
+            lemma_truncation(
+                before, "bucket"@, seq![*of, *span], *span, *of, value, date, r, stands,
+            );
+        }
+        Some(r)
     }
 
-    /// The start of the span a value is in.
-    // unproved(pending #5242)
-    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    /// The start of the span a value is in. For a span of days or of the clock
+    /// it is the `bin` that `meaning` cuts a time with.
+    #[verus_spec(r =>
+        ensures
+            keeps(*old(self), *final(self)),
+            r matches Some(v) ==> (plainly(of.term.formal()) ==> plainly(v.term.formal())),
+            r matches Some(v) ==> (fixed_span(*span) ==> {
+                &&& v.ty == Ty::Time && v.one
+                &&& const_of(v.term) is None && column_in(v.term) is None
+                &&& meaning::truncates(meaning::span_of(*span)->0)
+                &&& truncating(of.term, v.term, *span)
+            }),
+    )]
     fn binned(&mut self, span: &Expr, of: Val, stands: Stands) -> Option<Val> {
         let Some(length) = self.span(span) else {
             let width = self.value(span, stands);
@@ -306,19 +400,58 @@ impl Lower<'_> {
         if width <= 0 {
             return None;
         }
-        let term = Term::call("bin", vec![of.term]).with("width", Duration(width));
-        let term = if matches!(length, Length::Days(7)) {
+        proof_decl! { let ghost date = of.term; }
+        let parts = vec![of.term];
+        proof_decl! { let ghost taken = parts@; }
+        let first = Term::call("bin", parts);
+        proof_decl! { let ghost bare = first; }
+        let length_of_time = Duration(width);
+        let by = first.with("width", length_of_time);
+        proof_decl! { let ghost wide = by; }
+        let monday = matches!(length, Length::Days(7));
+        proof_decl! { let ghost mut origin_term: Option<Term> = None; }
+        let term = if monday {
             // 1970-01-05 was a Monday.
-            term.with("origin", Term::constant(Constant::Time(4 * DAY)))
+            let origin = Term::constant(Constant::Time(4 * DAY));
+            proof! { origin_term = Some(origin); }
+            by.with("origin", origin)
         } else {
-            term
+            by
         };
+        proof! {
+            assert(taken =~= seq![date]);
+            reveal_strlit("width");
+            reveal_strlit("origin");
+            reveal_strlit("row");
+            reveal_strlit("const");
+            reveal_strlit("field");
+            reveal_strlit("call");
+            reveal_strlit("args");
+            lemma_calls("bin"@, each(taken));
+            assert(plainly(date.formal()) ==> plainly(term.formal()));
+            assert(const_of(term) is None && column_in(term) is None);
+            if fixed_span(*span) {
+                lemma_cut_is_bin(*span, length, width);
+                if monday {
+                    let origin = origin_term->0;
+                    lemma_from_monday(bare, wide, term, date, length_of_time, origin, *span);
+                } else {
+                    lemma_from_1970(bare, term, date, length_of_time, *span);
+                }
+            }
+        }
         Some(Val::one(term, Ty::Time))
     }
 }
 
-/// The bins of a number, of a width the query writes.
+/// The bins of a number, of a width the query writes. What they are is not
+/// stated: [`super::fits::agrees_truncation`] leaves them out.
 // unproved(pending #5242)
+#[verus_verify(external_body)]
+#[verus_spec(r =>
+    ensures
+        r matches Some(v) ==> (plainly(of.term.formal()) ==> plainly(v.term.formal())),
+)]
 fn binned_by_number(width: &Val, of: Val) -> Option<Val> {
     if !is_above_zero(width.number()?) {
         return None;
@@ -330,14 +463,19 @@ fn binned_by_number(width: &Val, of: Val) -> Option<Val> {
 }
 
 /// Whether a number is more than zero.
-// unproved(pending #5242)
+// unproved(library): a comparison of floating point numbers.
 fn is_above_zero(n: f64) -> bool {
     n > 0.0
 }
 
 /// The first instant of the month or the year a time is in; none for a span of
 /// other months.
-// unproved(pending #5242)
+// unproved(pending #5242): that the instant it writes out reads back as itself.
+#[verus_verify(external_body)]
+#[verus_spec(r =>
+    ensures
+        r matches Some(t) ==> (plainly(of.term.formal()) ==> plainly(t.formal())),
+)]
 fn first_instant(months: i64, of: Val) -> Option<Term> {
     let format = if months == 1 {
         "%Y-%m-01T00:00:00Z"
@@ -356,9 +494,14 @@ fn has_year(format: &str) -> bool {
 }
 
 /// How `DATE_DIFF` counts a unit, by each of its spellings in lower case.
-// unproved(pending #5242)
+#[verus_verify]
+#[verus_spec(r =>
+    ensures
+        r matches Some(way) ==> counts(way, unit@),
+)]
 fn counted(unit: &str) -> Option<Counted> {
-    Some(
+    proof! { lemma_units(); }
+    let r = Some(
         if unit == "nanosecond" || unit == "nanoseconds" || unit == "ns" {
             Counted::Shorter(1)
         } else if unit == "microsecond" || unit == "microseconds" || unit == "mcs" {
@@ -384,7 +527,9 @@ fn counted(unit: &str) -> Option<Counted> {
         } else {
             return None;
         },
-    )
+    );
+    proof! { lemma_counts(r->0, unit@); }
+    r
 }
 
 /// The part of a date that `DATE_EXTRACT` names, as a module does.
@@ -470,17 +615,214 @@ fn lowered(written: &str) -> String {
     low
 }
 
+/// What the two times of a `DATE_DIFF` differ by, in a unit: an `integer`, and
+/// nothing where that has no room.
+#[verus_spec(r =>
+    requires
+        countable_way(counted),
+    ensures
+        plainly(from.formal()) && plainly(to.formal()) ==> plainly(r.formal()),
+        get(r.formal(), "const"@) is None,
+        get(r.formal(), "field"@) is None,
+        counted_right(counted, from, to, r),
+)]
+fn difference(counted: Counted, from: Term, to: Term) -> Term {
+    proof_decl! {
+        let ghost way = counted;
+        let ghost taken = (from, to);
+    }
+    let (term, large) = match counted {
+        Counted::Shorter(of) => (spans_between(of, from, to), true),
+        Counted::Passed(unit, large) => (passed(unit, from, to), large),
+        Counted::Quarters => (quarters(from, to), false),
+    };
+    proof_decl! { let ghost count = term; }
+    proof! { assert(counting(way, taken.0, taken.1, count)); }
+    // It gives an `integer`, and nothing where that has no room.
+    let r = if large { of_an_integer(term) } else { term };
+    proof! { lemma_counted_right(way, large, taken.0, taken.1, count, r); }
+    r
+}
+
+/// The months passed between two times, three to a quarter.
+#[verus_spec(r =>
+    ensures
+        plainly(from.formal()) && plainly(to.formal()) ==> plainly(r.formal()),
+        get(r.formal(), "const"@) is None,
+        get(r.formal(), "field"@) is None,
+        counting(Counted::Quarters, from, to, r),
+)]
+fn quarters(from: Term, to: Term) -> Term {
+    proof_decl! { let ghost taken = (from, to); }
+    proof! { lemma_units(); }
+    let months = passed("month", from, to);
+    proof_decl! { let ghost counted_months = months; }
+    proof! {
+        assert(counting(Counted::Passed("month", false), taken.0, taken.1, counted_months));
+    }
+    let three = whole(3);
+    proof_decl! { let ghost under = three; }
+    let parts = vec![months, three];
+    proof_decl! { let ghost divided = parts@; }
+    let of = Term::call("divide", parts);
+    proof_decl! { let ghost bare = of; }
+    let r = of.with("result", "truncate");
+    proof! {
+        assert(divided =~= seq![counted_months, under]);
+        lemma_divide_call(bare, r, divided);
+        lemma_quarters(taken.0, taken.1, counted_months, under, r);
+    }
+    r
+}
+
+/// A number that a term is where an `integer` holds it, and nothing where it
+/// does not.
+#[verus_spec(r =>
+    ensures
+        plainly(r.formal()),
+        get(r.formal(), "const"@) is None,
+        get(r.formal(), "field"@) is None,
+        cut_to(of, r),
+)]
+fn of_an_integer(of: Term) -> Term {
+    let least = whole(-0x8000_0000);
+    let most = whole(0x7fff_ffff);
+    proof_decl! {
+        let ghost first = least;
+        let ghost last = most;
+        let ghost written = of;
+    }
+    let low = vec![least];
+    proof! { assert(low@ =~= seq![first]); }
+    let low = Predicate::test(of.again(), Op::Ge, low, Truth::False);
+    let high = vec![most];
+    proof! { assert(high@ =~= seq![last]); }
+    let high = Predicate::test(of.again(), Op::Le, high, Truth::False);
+    proof_decl! {
+        let ghost above = low;
+        let ghost below = high;
+    }
+    let sides = vec![low, high];
+    proof! { assert(sides@ =~= seq![above, below]); }
+    let within = Predicate::all(sides);
+    proof_decl! { let ghost both = within; }
+    let cases = vec![(within, of)];
+    proof! { assert(cases@ =~= seq![(both, written)]); }
+    let r = Term::choose(cases, None);
+    proof! {
+        assert forall|w: World, at: Scope, v: Value|
+            #![trigger worth(w, written, at, v)]
+            worth(w, written, at, v) && (v is Int || v is Missing) implies worth(
+            w,
+            r,
+            at,
+            meaning::narrow(Ty::Int, v),
+        ) by {
+            lemma_cut(w, at, r, written, above, below, both, first, last, v);
+        }
+    }
+    r
+}
+
 /// Whole units passed between two times.
+#[verus_spec(r =>
+    ensures
+        plainly(from.formal()) && plainly(to.formal()) ==> plainly(r.formal()),
+        get(r.formal(), "const"@) is None,
+        get(r.formal(), "field"@) is None,
+        date_unit(unit@) is Some ==> forall|w: World, at: Scope, x: Value, y: Value|
+            #![trigger worth(w, from, at, x), worth(w, to, at, y)]
+            worth(w, from, at, x) && worth(w, to, at, y) && instant(x) && instant(y) ==> worth(
+                w,
+                r,
+                at,
+                elapsed(date_unit(unit@)->0, x, y),
+            ),
+)]
 fn passed(unit: &str, from: Term, to: Term) -> Term {
-    Term::call("date_diff", vec![from, to])
-        .with("unit", unit)
-        .with("count", "elapsed")
+    proof_decl! {
+        let ghost first = from;
+        let ghost second = to;
+    }
+    let parts = vec![from, to];
+    proof_decl! { let ghost taken = parts@; }
+    let call = Term::call("date_diff", parts);
+    proof_decl! { let ghost bare = call; }
+    let named = call.with("unit", unit);
+    proof_decl! { let ghost half = named; }
+    let r = named.with("count", "elapsed");
+    proof! {
+        assert(taken =~= seq![first, second]);
+        reveal_strlit("unit");
+        reveal_strlit("count");
+        reveal_strlit("const");
+        reveal_strlit("field");
+        reveal_strlit("call");
+        reveal_strlit("args");
+        lemma_calls("date_diff"@, each(taken));
+        if date_unit(unit@) is Some {
+            let of = date_unit(unit@)->0;
+            lemma_diff_call(bare, half, r, unit@, of, taken);
+            assert forall|w: World, at: Scope, x: Value, y: Value|
+                #![trigger worth(w, first, at, x), worth(w, second, at, y)]
+                worth(w, first, at, x) && worth(w, second, at, y) && instant(x) && instant(y)
+                    implies worth(w, r, at, elapsed(of, x, y)) by {
+                lemma_diff_value(w, r, of, first, second, at, x, y);
+            }
+        }
+    }
+    r
 }
 
 /// Whole spans of so many nanoseconds between two times.
-// unproved(pending #5242)
+#[verus_spec(r =>
+    ensures
+        plainly(from.formal()) && plainly(to.formal()) ==> plainly(r.formal()),
+        get(r.formal(), "const"@) is None,
+        get(r.formal(), "field"@) is None,
+        0 < of ==> forall|w: World, at: Scope, x: Value, y: Value|
+            #![trigger worth(w, from, at, x), worth(w, to, at, y)]
+            worth(w, from, at, x) && worth(w, to, at, y) && instant(x) && instant(y) ==> worth(
+                w,
+                r,
+                at,
+                quotient(apart(x, y), of as int),
+            ),
+)]
 fn spans_between(of: i64, from: Term, to: Term) -> Term {
-    let between = Term::call("subtract", vec![to, from]);
+    proof_decl! {
+        let ghost first = from;
+        let ghost second = to;
+    }
+    let parts = vec![to, from];
+    proof_decl! { let ghost taken = parts@; }
+    let between = Term::call("subtract", parts);
+    proof_decl! { let ghost gap = between; }
     let one = Term::constant(Constant::Duration(Duration(of)));
-    Term::call("divide", vec![between, one]).with("result", "truncate")
+    proof_decl! { let ghost under = one; }
+    let parts = vec![between, one];
+    proof_decl! { let ghost divided = parts@; }
+    let call = Term::call("divide", parts);
+    proof_decl! { let ghost bare = call; }
+    let r = call.with("result", "truncate");
+    proof! {
+        assert(taken =~= seq![second, first]);
+        assert(divided =~= seq![gap, under]);
+        lemma_subtract_call(gap, taken);
+        lemma_divide_call(bare, r, divided);
+        if 0 < of {
+            assert forall|w: World, at: Scope, x: Value, y: Value|
+                #![trigger worth(w, first, at, x), worth(w, second, at, y)]
+                worth(w, first, at, x) && worth(w, second, at, y) && instant(x) && instant(y)
+                    implies worth(w, r, at, quotient(apart(x, y), of as int)) by {
+                lemma_apart_value(w, gap, first, second, at, x, y);
+                lemma_span_constant(w, under, of, at);
+                lemma_quotient_value(
+                    w, r, gap, under, at, apart(x, y),
+                    Value::Duration(of as int),
+                );
+            }
+        }
+    }
+    r
 }

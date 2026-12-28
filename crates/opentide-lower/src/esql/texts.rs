@@ -27,11 +27,11 @@ use super::fits::{gives_call, int_of, keeps, textual};
 use super::once::{bound, held};
 #[cfg(verus_keep_ghost)]
 use super::texts_proof::{
-    Located, Replaced, algorithm_of, begins, cut_args, flag_of, is_one, lemma_add_call,
+    Located, Replaced, algorithm_of, begins, converts, cut_args, flag_of, is_one, lemma_add_call,
     lemma_by_chars, lemma_coalesce_call, lemma_from_the_end, lemma_greatest_call, lemma_hash,
     lemma_hash_made, lemma_held_nothing, lemma_index_call, lemma_locate, lemma_replace,
     lemma_replace_made, lemma_sized_one, lemma_substring, lemma_substring_guarded,
-    lemma_substring_plain, lemma_substring_refused, located, unflagged,
+    lemma_substring_plain, lemma_substring_refused, located, taken_as, unflagged,
 };
 use super::value::{Ty, Val};
 #[cfg(verus_keep_ghost)]
@@ -39,6 +39,7 @@ use crate::called::how_many;
 #[cfg(verus_keep_ghost)]
 use crate::called::made_call;
 use crate::called::size;
+use crate::cast::as_a;
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
 use crate::form::{Constant, Op, Predicate, Term};
@@ -48,7 +49,7 @@ use crate::made::{plainly, says};
 use crate::told::worth;
 #[cfg(verus_keep_ghost)]
 use crate::told::{lemma_present_tells, tells};
-use crate::words::{Case, Dialect, Truth};
+use crate::words::{Case, Dialect, Kind, Truth};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::listed;
 use vstd::prelude::*;
@@ -245,6 +246,7 @@ impl Lower<'_> {
             let ghost first_value = of;
             let ghost second_value = what;
         }
+        let converted = (is_to_convert(&of), is_to_convert(&what));
         let given = vec![of, what];
         proof_decl! { let ghost both = given@; }
         let (values, held) = held(given);
@@ -259,8 +261,8 @@ impl Lower<'_> {
         proof_decl! { let ghost parts = sides@; }
         let there = Predicate::all(sides);
         proof_decl! { let ghost asked = there; }
-        let a = of.term.again();
-        let b = what.term.again();
+        let a = read_as_text(of, converted.0);
+        let b = read_as_text(what, converted.1);
         proof_decl! {
             let ghost left = a;
             let ghost right = b;
@@ -309,7 +311,7 @@ impl Lower<'_> {
             lemma_index_call(index_term, index_of);
             lemma_add_call(next_term, added);
             lemma_coalesce_call(found_term, kept_of);
-            assert(located(t, values@[0], values@[1], left, right));
+            assert(located(t, values@[0], values@[1], left, right, converted.0, converted.1));
             lemma_locate(
                 before, second_state, args@, first_value, second_value, values@, kept, t, left,
                 right, r, stands,
@@ -528,6 +530,44 @@ fn single(of: &Val) -> Predicate {
 fn element_is(ty: &str) -> Predicate {
     let of = Term::call("type_of", vec![Term::element("v")]);
     Predicate::test(of, Op::Eq(None), vec![Term::text(ty)], Truth::False)
+}
+
+/// Whether `index_of` is to read a value as a text. The other functions of
+/// texts read a number and a truth value as their text by themselves, where
+/// `index_of` would look for a place in a list of them (`LOCATE(c, "5")` where an
+/// event has `5`). A text that the query writes is one, and so is what has
+/// another type, which Elasticsearch refuses there.
+#[verus_spec(r =>
+    ensures
+        r == converts(*of),
+)]
+fn is_to_convert(of: &Val) -> bool {
+    of.text().is_none() && matches!(of.ty, Ty::Text | Ty::Unknown)
+}
+
+/// A value as `index_of` is to read it.
+#[verus_spec(r =>
+    ensures
+        forall|w: World, at: Scope, v: Value|
+            #![trigger worth(w, of.term, at, v)]
+            worth(w, of.term, at, v) ==> worth(w, r, at, taken_as(convert, v)),
+)]
+fn read_as_text(of: &Val, convert: bool) -> Term {
+    let same = of.term.again();
+    proof_decl! { let ghost copy = same; }
+    let r = if convert {
+        as_a(same, Kind::Str, None)
+    } else {
+        same
+    };
+    proof! {
+        assert forall|w: World, at: Scope, v: Value|
+            #![trigger worth(w, of.term, at, v)]
+            worth(w, of.term, at, v) implies worth(w, r, at, taken_as(convert, v)) by {
+            assert(worth(w, copy, at, v));
+        }
+    }
+    r
 }
 
 /// Whether a new text says its groups and nothing else: `$1` is a group, and any

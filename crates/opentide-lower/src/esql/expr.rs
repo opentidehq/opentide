@@ -455,11 +455,6 @@ pub fn terms(of: Vec<Val>) -> Vec<Term> {
     terms
 }
 
-/// A text with its ASCII letters in lower case.
-pub fn lowercase(of: &str) -> String {
-    of.to_ascii_lowercase()
-}
-
 /// A text with its ASCII letters in upper case, as a box is called.
 pub fn uppercase(of: &str) -> String {
     of.to_ascii_uppercase()
