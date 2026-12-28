@@ -330,6 +330,60 @@ fn a_form_is_a_box_of_the_event_and_its_text() {
     }
 }
 
+/// An expression with a flag that LogScale has not is its box, in a filter, in a
+/// search of the whole event and in a function.
+#[test]
+fn an_unknown_flag_of_a_regular_expression_is_a_box() {
+    for query in [
+        "a=/x/z",
+        "a!=/x/z",
+        "/x/z",
+        r#"regex("x", field=a, flags=z)"#,
+    ] {
+        let module = module(query);
+        assert!(module.contains("\"box\":"), "{query}: {module}");
+        assert!(!module.contains("\"pattern\""), "{query}: {module}");
+        assert!(!module.contains("\"op\":\"regex\""), "{query}: {module}");
+    }
+    for query in ["a=/x/imdgF", r#"regex("x", field=a, flags=i)"#] {
+        assert!(!module(query).contains("\"box\":"), "{query}");
+    }
+}
+
+/// `like` takes a text: with a regular expression it is a box.
+#[test]
+fn like_with_a_regular_expression_is_a_box() {
+    let module = module("a like /x/");
+    assert!(module.contains("\"box\":\"regex\""), "{module}");
+    assert!(!module.contains("\"op\":\"regex\""), "{module}");
+}
+
+/// `(?i)` at the start is the flag `i`, and a named group is searched as a plain one.
+#[test]
+fn an_inline_flag_and_a_named_group_are_read_away() {
+    let inline = placeless("a=/(?i)x/");
+    assert!(
+        inline.is_some() && inline == placeless("a=/x/i"),
+        "{inline:?}"
+    );
+    let module = module("a=/(?<n>x)(?<m>y)/");
+    assert!(module.contains("\"(x)(y)\""), "{module}");
+}
+
+/// LogScale does not read `(?P<name>`: the expression is a box.
+#[test]
+fn a_group_named_as_python_names_one_is_a_box() {
+    for query in [
+        "a=/(?P<m>y)/",
+        r#"regex("(?P<m>y)", field=a)"#,
+        "/(?P<m>y)/",
+    ] {
+        let module = module(query);
+        assert!(module.contains("\"box\":"), "{query}: {module}");
+        assert!(!module.contains("\"op\":\"regex\""), "{query}: {module}");
+    }
+}
+
 /// The row leaves out the module's own columns, so a box is told the event's time,
 /// arrival and id beside it, and the event as it was sent where a column keeps it.
 #[test]
@@ -653,4 +707,31 @@ fn a_file_without_include_needs_all_its_columns_known() {
             (&format!("{file} | b := [1] | groupBy(k)"), true),
         ],
     );
+}
+
+#[test]
+fn a_number_is_one_with_a_bare_point_too() {
+    let made = module("x = .5");
+    assert!(made.contains("cql:number_equality"), "{made}");
+}
+
+#[test]
+fn a_default_that_is_a_number_bounds_an_order() {
+    let made = module("x > ?{p=5}");
+    assert!(made.contains("cql:parameter_default"), "{made}");
+    assert!(made.contains("cql:parameter_value"), "{made}");
+    // A default that is no number leaves the number open.
+    let open = module("x > ?{p=a}");
+    assert!(!open.contains("cql:parameter_default"), "{open}");
+}
+
+#[test]
+fn a_free_search_after_the_event_is_gone_asks_nothing_of_it_where_it_asks_nothing() {
+    let after = |search: &str| module(&format!("count() | {search}"));
+    // An empty text is in every row.
+    assert!(!after("\"\"").contains("\"box\":\"free text\""));
+    // A parameter with a default is the default, or `*`.
+    let either = after("?{p=a}");
+    assert!(either.contains("cql:parameter_default"), "{either}");
+    assert!(either.contains("\"box\":\"free text\""), "{either}");
 }

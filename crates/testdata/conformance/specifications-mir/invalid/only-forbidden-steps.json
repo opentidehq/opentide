@@ -1,0 +1,21 @@
+{
+  "about": "a sequence of forbidden steps alone has no row to give",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "sequence",
+        "steps": [{"name": "no", "input": {"node": "source", "name": "events"}, "by": [], "forbid": true}],
+        "order": [{"by": {"field": "$time"}, "dir": "asc", "missing": "first"}],
+        "ties": "pick",
+        "within": null,
+        "pick": "every",
+        "settled": false
+      }
+    },
+    "alert": null
+  },
+  "says": "steps"
+}

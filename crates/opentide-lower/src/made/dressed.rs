@@ -48,6 +48,31 @@ pub proof fn lemma_dressed(j: formal::Json, of: formal::Json, p: means::Predicat
     assert((readers(deep + 1).predicate)(of) == Some(p));
 }
 
+/// Nor does who wrote it say anything of it: a predicate read with that is read
+/// without.
+pub proof fn lemma_marked(j: formal::Json, of: formal::Json, who: formal::Json, p: means::Predicate)
+    requires
+        put_in(of, "from"@, who, j),
+        get(of, "from"@) is None,
+        says(j, p),
+    ensures
+        says(of, p),
+{
+    letters!["at" "via" "written" "all" "any" "not" "settle" "lit" "present" "empty_list" "truth" "some" "every" "as" "where"
+     "test" "op" "values" "match" "case" "elements" "negated" "missing" "both_missing" "dialect" "flags" "span" "wildcards"
+     "tokenizer" "part" "from" "open" "id" "reason" "example"];
+    let deep = lemma_read(j, p);
+    reveal(form::predicate_form);
+    reveal(form::test_form);
+    reveal(form::op_form);
+    reveal(form::only);
+    assert forall|keys: Seq<Seq<char>>| #[trigger] only(j, keys) implies only(of, keys) by {}
+    assert(predicate_form(readers(deep), of) == Some(p));
+    reveal(says);
+    reveal(form::readers);
+    assert((readers(deep + 1).predicate)(of) == Some(p));
+}
+
 /// What has the shape of a term keeps it.
 pub proof fn lemma_dressed_plainly(j: formal::Json, of: formal::Json)
     requires

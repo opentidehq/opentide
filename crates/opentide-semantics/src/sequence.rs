@@ -115,19 +115,19 @@ pub open spec fn entries(s: SequenceOf, table: Table, by: Seq<Reads>, at: Scope)
             {
                 let t = table[i];
                 let here = |n: nat| at.part(n).on(i as nat, t.row);
-                match (
-                    row_keys(KeyedBy { terms: by, missing: s.missing, list: s.list }, here(0)),
-                    place_of(s.order, here(1)),
+                match both(
+                    both(
+                        row_keys(KeyedBy { terms: by, missing: s.missing, list: s.list }, here(0)),
+                        place_of(s.order, here(1)),
+                    ),
                     if s.order.len() > 0 {
                         (s.order[0].term)(here(2))
                     } else {
                         Ok(Value::Missing)
                     },
                 ) {
-                    (Err(stop), _, _) => Err(stop),
-                    (_, Err(stop), _) => Err(stop),
-                    (_, _, Err(stop)) => Err(stop),
-                    (Ok(keys), Ok(place), Ok(time)) => Ok(
+                    Err(stop) => Err(stop),
+                    Ok(((keys, place), time)) => Ok(
                         keys.map_values(
                             |k: RowKey|
                                 Entry {

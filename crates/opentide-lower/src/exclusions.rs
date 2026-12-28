@@ -19,7 +19,7 @@
 //! whether a module is one.
 //!
 //! What deploy writes beside a query and not in it is added to the module by
-//! [`filters`], whose head says what is proved of that.
+//! `filters`, whose head says what is proved of that.
 
 use opentide_core::ByteSpan;
 use opentide_core::stitched::Piece;
