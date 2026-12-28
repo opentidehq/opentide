@@ -205,6 +205,24 @@ fn boxes(query: &str) -> usize {
     lowered.module.write().matches(r#""why":"#).count()
 }
 
+/// A text that is no guid in any way of writing one is read as the null guid
+/// here, so that the module asks no box of it (#5243).
+#[test]
+fn a_text_that_is_no_guid_is_no_box_beside_one() {
+    for of in [
+        r#"g == """#,
+        r#"g != """#,
+        r#"g == "a""#,
+        r#"g in ("", "x")"#,
+        r#"g !in ("a")"#,
+        r#"g !in (dynamic(["a", null]))"#,
+    ] {
+        let query =
+            format!("datatable(g:guid)[guid(74be27de-1e4e-49d9-b579-fe0b331d3642)] | where {of}");
+        assert_eq!(boxes(&query), 0, "{of}");
+    }
+}
+
 #[test]
 fn the_two_thousandth_use_of_a_let_is_a_box() {
     let uses = |n: usize| {

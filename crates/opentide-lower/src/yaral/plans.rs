@@ -8,6 +8,7 @@ use std::collections::HashSet;
 use opentide_core::ByteSpan;
 use opentide_yaral::reading::{Line, Query, Says, Sign};
 
+use super::absent::Chain;
 use super::exists::ROW;
 use super::fields::{self, Source};
 use super::funcs::duration;
@@ -221,8 +222,8 @@ impl Lowering<'_, '_> {
         .at(at, &[])
     }
 
-    /// An entity applies at the time of the event it is joined with.
-    pub(super) fn interval(&mut self, graph: usize, event: usize, right: usize) -> Predicate {
+    /// An entity applies at the time of an event.
+    fn interval(&mut self, graph: usize, event: usize, right: usize) -> Predicate {
         let at = self.inputs.get(graph).map_or(ByteSpan::new(0, 0), |i| i.at);
         let at = self.session.place(at);
         let ctx = Ctx::Where { right };
@@ -384,25 +385,6 @@ impl Lowering<'_, '_> {
         plan.project(set, Vec::new()).at(at, &[])
     }
 
-    /// The conditions on several inputs, each in the join that has the last of
-    /// those it reads: for each input of `order`, those of the join that adds it.
-    // unproved(pending #5246)
-    fn wheres(&mut self, events: &Events, order: &[usize]) -> Vec<Vec<Predicate>> {
-        let mut out = Vec::new();
-        for (n, &input) in order.iter().enumerate() {
-            let there = order.get(..=n).unwrap_or_default();
-            let mut wheres = Vec::new();
-            for conjunct in &events.wheres {
-                let reads = &conjunct.reads;
-                if reads.contains(&input) && reads.iter().all(|i| there.contains(i)) {
-                    wheres.push(self.truth(conjunct.part, Ctx::Where { right: input }, 0));
-                }
-            }
-            out.push(wheres);
-        }
-        out
-    }
-
     /// The inputs joined, in order, each with the conditions of its join. An
     /// input's columns are those that something read before this.
     // unproved(pending #5246)
@@ -411,20 +393,65 @@ impl Lowering<'_, '_> {
         events: &Events,
         window: Option<&Window>,
         order: &[usize],
-        wheres: Vec<Vec<Predicate>>,
+        joins: Vec<Vec<Chain>>,
     ) -> Plan {
         let at = self
             .session
             .place(self.inputs.first().map_or(ByteSpan::new(0, 0), |i| i.at));
-        let mut plans: Vec<Option<Plan>> = Vec::new();
+        let mut plans: Vec<Plan> = Vec::new();
         for input in 0..self.inputs.len() {
             let plan = self.input_plan(input, events, window);
-            plans.push(Some(self.projected(input, plan, events, at)));
+            plans.push(self.projected(input, plan, events, at));
         }
         let mut taken: Vec<usize> = Vec::new();
         let mut result: Option<Plan> = None;
-        for (&input, mut wheres) in order.iter().zip(wheres) {
-            let Some(plan) = plans.get_mut(input).and_then(Option::take) else {
+        for chains in joins {
+            let mut made: Vec<Plan> = Vec::new();
+            let inputs: Vec<usize> = chains.iter().flatten().map(|(input, _)| *input).collect();
+            let several = chains.len() > 1;
+            for (n, chain) in chains.into_iter().enumerate() {
+                let keeps = several.then(|| self.keeps(n, &chain, at));
+                let start = result.as_ref().map(Plan::again);
+                let plan = self.chained(start, chain, &taken, &plans, events, window);
+                made.extend(plan.map(|plan| match keeps {
+                    Some(keeps) => plan.filter(keeps).at(at, &[]),
+                    None => plan,
+                }));
+            }
+            taken.extend(inputs);
+            result = if made.len() > 1 {
+                Some(Plan::union(made).at(at, &[]))
+            } else {
+                made.pop().or(result)
+            };
+        }
+        if self.all_optional() {
+            result = result.map(|joined| {
+                order
+                    .iter()
+                    .fold(joined, |plan, input| self.zeros_above(plan, *input, at))
+            });
+        }
+        result.unwrap_or_else(|| Plan::source(&["events".to_owned()]).at(at, &[]))
+    }
+
+    /// The rows so far with each input of a chain joined to them.
+    // unproved(pending #5246)
+    fn chained(
+        &mut self,
+        mut result: Option<Plan>,
+        chain: Chain,
+        taken: &[usize],
+        plans: &[Plan],
+        events: &Events,
+        window: Option<&Window>,
+    ) -> Option<Plan> {
+        let at = self
+            .session
+            .place(self.inputs.first().map_or(ByteSpan::new(0, 0), |i| i.at));
+        let mut taken = taken.to_vec();
+        for (input, mut wheres) in chain {
+            let Some(plan) = plans.get(input).map(Plan::again) else {
                 continue;
             };
             let Some(left) = result.take() else {
@@ -452,7 +479,7 @@ impl Lowering<'_, '_> {
             {
                 wheres.push(self.sliding(window, pivot, input, input));
             }
-            wheres.append(&mut self.intervals(input, &taken));
+            wheres.append(&mut self.intervals(events, input, &taken));
             let absent = self.optional.contains(&input);
             let kind = if self.all_optional() {
                 JoinKind::Full
@@ -487,14 +514,7 @@ impl Lowering<'_, '_> {
             taken.push(input);
             result = Some(joined);
         }
-        if self.all_optional() {
-            result = result.map(|joined| {
-                order
-                    .iter()
-                    .fold(joined, |plan, input| self.zeros_above(plan, *input, at))
-            });
-        }
-        result.unwrap_or_else(|| Plan::source(&["events".to_owned()]).at(at, &[]))
+        result
     }
 
     /// The equalities between `input` and what is already joined.
@@ -516,7 +536,8 @@ impl Lowering<'_, '_> {
 
     /// The variables `input` shares with what is already joined, but one that the
     /// same condition makes of others on each of them: it is equal where those
-    /// are.
+    /// are. One that only events have that may be absent is no key: see
+    /// [`Self::chains`].
     // unproved(pending #5246)
     fn placeholder_keys(&self, input: usize, taken: &[usize], at: ByteSpan) -> Vec<(Term, Term)> {
         let shared = |found: &Placeholder| {
@@ -529,7 +550,7 @@ impl Lowering<'_, '_> {
         };
         self.placeholders
             .iter()
-            .filter(|(_, found)| shared(found))
+            .filter(|(_, found)| shared(found) && (self.all_optional() || !self.is_open(found)))
             .map(|(name, _)| {
                 let key = Term::field(&format!("$ph.{name}"), None).at(at, &[]);
                 let key = self.search_key(key, self.typed_placeholder(name), at);
@@ -538,25 +559,66 @@ impl Lowering<'_, '_> {
             .collect()
     }
 
-    /// When the entity of a graph input has to hold, against the events joined
-    /// with it.
-    fn intervals(&mut self, input: usize, taken: &[usize]) -> Vec<Predicate> {
-        let graph = |l: &Self, i: usize| l.inputs.get(i).is_some_and(|x| x.source == Source::Graph);
-        if graph(self, input) {
-            let event = taken.iter().copied().find(|i| self.has_time(*i));
-            return event
-                .map(|e| self.interval(input, e, input))
-                .into_iter()
-                .collect();
+    /// The times in which entities have to hold, as far as the join of `input`
+    /// with those `taken` can test them. Two that may both be absent are tested
+    /// with their group: see [`Self::chains`].
+    // unproved(pending #5246)
+    fn intervals(&mut self, events: &Events, input: usize, taken: &[usize]) -> Vec<Predicate> {
+        let mut out = Vec::new();
+        for &other in taken {
+            let both_absent = self.optional.contains(&input) && self.optional.contains(&other);
+            if let Some((entity, event)) = self.timed_pair(input, other)
+                && !both_absent
+            {
+                out.push(self.held(events, entity, event, input));
+            }
         }
-        if !self.has_time(input) {
-            return Vec::new();
+        out
+    }
+
+    /// Whether an input is an entity, which holds for an interval.
+    // unproved(pending #5246)
+    fn is_entity(&self, input: usize) -> bool {
+        self.inputs
+            .get(input)
+            .is_some_and(|i| i.source == Source::Graph)
+    }
+
+    /// Of two inputs, the entity and the event, where one is each and the event
+    /// has a time.
+    // unproved(pending #5246)
+    pub(super) fn timed_pair(&self, one: usize, other: usize) -> Option<(usize, usize)> {
+        let (entity, event) = if self.is_entity(one) {
+            (one, other)
+        } else {
+            (other, one)
+        };
+        (self.is_entity(entity) && self.has_time(event)).then_some((entity, event))
+    }
+
+    /// When an entity has to hold at the time of an event of the row. Where the
+    /// two share nothing, and the entity shares something with another that has
+    /// a time and has to be there, no page says whether it has to. An entity that
+    /// shares nothing with any such event is held to each.
+    // unproved(pending #5246)
+    pub(super) fn held(
+        &mut self,
+        events: &Events,
+        graph: usize,
+        event: usize,
+        right: usize,
+    ) -> Predicate {
+        let holds = self.interval(graph, event, right);
+        let meets_another = (0..self.inputs.len()).any(|i| {
+            self.has_time(i) && !self.optional.contains(&i) && self.meets(events, graph, i)
+        });
+        if self.meets(events, graph, event) || !meets_another {
+            return holds;
         }
-        let graphs: Vec<usize> = taken.iter().copied().filter(|i| graph(self, *i)).collect();
-        graphs
-            .into_iter()
-            .map(|g| self.interval(g, input, input))
-            .collect()
+        let at = self.inputs.get(graph).map_or(ByteSpan::new(0, 0), |i| i.at);
+        let at = self.session.place(at);
+        let nothing = Predicate::literal(Truth::True).at(at, &[]);
+        Predicate::open(&self.profile.unknown("interval_events"), holds, nothing).at(at, &[])
     }
 
     pub(super) fn has_time(&self, input: usize) -> bool {
@@ -682,6 +744,8 @@ impl Lowering<'_, '_> {
             || (self.all_optional() && !self.joins_either(events, window))
         {
             ("yaral.condition", "an event absent in one branch")
+        } else if let Some(what) = self.unjoined(events, &self.join_order(events, window)) {
+            ("yaral.condition", what)
         } else if self.inputs.iter().filter(of_events).count() > 1 && read.any(|i| i.var.is_empty())
         {
             // No page says whether a bare field is of the event a variable
@@ -750,12 +814,12 @@ impl Lowering<'_, '_> {
         // All that the query reads is read before the plan of an input is made,
         // which has the columns that were read and no other.
         let order = self.join_order(&events, window.as_ref());
-        let wheres = self.wheres(&events, &order);
+        let joins = self.chains(&events, &order);
         let tail = self.tail(parts, grouped);
         let mut plan = if self.inputs.len() == 1 {
             self.input_plan(0, &events, window.as_ref())
         } else {
-            self.joined(&events, window.as_ref(), &order, wheres)
+            self.joined(&events, window.as_ref(), &order, joins)
         };
         let (counted, mut counts): (Vec<String>, Vec<Aggregate>) = std::mem::take(&mut self.counts)
             .into_iter()

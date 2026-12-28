@@ -6,9 +6,9 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::alert::{self as formal, as_alert, meaning, rows_of, shown_rows, world};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::env::{Env, Site, Table, Tuple};
+use opentide_semantics::env::{Env, Event, Site, Table, Tuple};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::formed::{extends, well_formed};
+use opentide_semantics::formed::{extends, over, well_formed};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::meaning::World;
 #[cfg(verus_keep_ghost)]
@@ -20,6 +20,7 @@ use vstd::multiset::Multiset;
 
 use crate::behind::Behind;
 use crate::budget;
+use crate::came::Came;
 #[cfg(verus_keep_ghost)]
 use crate::check::named_once;
 use crate::checked::Checked;
@@ -277,7 +278,7 @@ fn of_query(
     let rows = match rows {
         Ok(rows) => rows,
         Err(Ended::Lacks(what)) => {
-            proof! { let _e = lemma_some_env(*env.env); }
+            proof! { let _e = lemma_some_env(*env); }
             return Err(Ended::Lacks(what));
         }
         Err(_) => return Ok(out),
@@ -378,7 +379,7 @@ fn of_rule(
 ) -> Result<Vec<RaisedAlert>, Ended> {
     let past = history(m, rule, env, readers, t, turns);
     proof! {
-        let e = lemma_some_env(*env.env);
+        let e = lemma_some_env(*env);
         let f = world(module_of(*m), e, arbitrary());
         assert(extends(f.env, given_by(*env)));
     }
@@ -405,7 +406,8 @@ fn of_rule(
 
 /// The alerts of a module on a trace, in an environment: what
 /// `opentide_semantics::alert::meaning` defines, for every way to answer what
-/// `given` leaves out. When that is not enough to say, it names what it lacks.
+/// `given` leaves out, whom the engine picks going by the order of the trace.
+/// When that is not enough to say, it names what it lacks.
 ///
 /// # Errors
 ///
@@ -413,7 +415,10 @@ fn of_rule(
 #[verus_spec(r =>
     ensures
         match r {
-            Ok(alerts) => forall|e: Env| #[trigger] extends(e, given_of(*given)) ==> meaning(
+            Ok(alerts) => forall|e: Env| #[trigger] extends(
+                e,
+                over(given_of(*given), trace_of(*t)),
+            ) ==> meaning(
                 m@, trace_of(*t), e) == alerts_of(alerts@).to_multiset(),
             Err(what) => asked(m@, *given, what),
         },
@@ -425,10 +430,16 @@ pub fn evaluate(m: &Checked, t: &Trace, given: &Environment) -> Result<Vec<Raise
         lemma_named(named_plans_of(module.plans));
         reveal(is_form);
     }
+    let came = Came::of(&t.events);
     let of = Given {
         env: given,
         module: Some(module),
+        came: Some(&came),
     };
+    proof! {
+        assert(came.ids() =~= trace_of(*t).events.map_values(|v: Event| v.id));
+        assert(given_by(of) == over(given_of(*given), trace_of(*t)));
+    }
     let r = match all_runs(module, &of, &reads, t) {
         Err(why) => Err(why),
         Ok(turns) => match &module.alert {

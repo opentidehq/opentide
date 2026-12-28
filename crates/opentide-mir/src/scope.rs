@@ -162,7 +162,7 @@ pub(crate) proof fn lemma_some_world(w: Here) -> (f: World)
 {
     World {
         module: module_of(*w.module),
-        env: crate::given::lemma_some_env(*w.env.env),
+        env: crate::given::lemma_some_env(*w.env),
         run: formal::Run {
             id: arbitrary(),
             now: w.times.now as int,

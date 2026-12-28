@@ -8,9 +8,10 @@
 //!
 //! The order of the lines has no meaning. So a definition made of variables
 //! alone is said of every event that has them all: it gives the variable where
-//! the event has it not, and is a test where it has. Where that is only an event
-//! that may be absent, and others have its variables too, it is also a test of
-//! those together.
+//! the event has it not, and is a test where it has. Where such an event may be
+//! absent and others have the variables together, it is also a test of those.
+//! A variable that only absent events have, and that others can make without
+//! them, has a value that no join carries, so the query is a box.
 //!
 //! Verus: pending #5246
 
@@ -19,8 +20,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use opentide_yaral::reading::{Kind, Part, Query, Sign};
 
 use super::expr::is_literal;
-use super::query::{Events, bare_variable, placeholder_names, variables_of};
-use super::{Ctx, Lowering, Placeholder};
+use super::query::{Events, bare_variable, counted, placeholder_names, said, variables_of};
+use super::{Ctx, Lowering, Placeholder, walk};
 
 /// A condition read as the definition of a variable: `$name = other`.
 struct Side<'p> {
@@ -69,6 +70,7 @@ impl Lowering<'_, '_> {
         for found in self.placeholders.values_mut() {
             found.inputs.sort_by_key(|input| optional.contains(input));
         }
+        self.find_apart(parts, &sides);
         let mut used = vec![false; conditions.len()];
         for step in &steps {
             let Some(side) = sides.get(step.side) else {
@@ -168,16 +170,56 @@ impl Lowering<'_, '_> {
         steps
     }
 
-    /// Whether a condition on variables that is said of `input` needs no other:
-    /// the input has to be there, or one of the variables is only of events that
-    /// may be absent.
+    /// Marks a variable that only events have that may be absent, where one of
+    /// its definitions can have a value without any of them. It has that value
+    /// there, and no event gives it. That is seen only where something else
+    /// reads the variable, or two such definitions have to agree.
     // unproved(pending #5246)
-    fn settles(&self, input: usize, condition: &Part) -> bool {
-        !self.optional.contains(&input)
-            || placeholder_names(condition)
-                .iter()
-                .filter_map(|name| self.placeholders.get(name))
-                .any(|found| found.inputs.iter().all(|of| self.optional.contains(of)))
+    fn find_apart(&mut self, parts: &Query, sides: &[Side]) {
+        let mut without: BTreeMap<&str, BTreeSet<usize>> = BTreeMap::new();
+        let mut defined: BTreeMap<&str, BTreeSet<usize>> = BTreeMap::new();
+        for side in sides {
+            let name = side.name.as_str();
+            // `$q = $r` also reads `$q`, for `$r`.
+            if bare_variable(side.other).is_none() {
+                defined.entry(name).or_default().insert(side.condition);
+            }
+            let needs = self.needs_of(side.other);
+            let apart = self.placeholders.get(name).is_some_and(|found| {
+                let own = |set: &BTreeSet<usize>| set.iter().all(|i| found.inputs.contains(i));
+                self.is_open(found) && !needs.is_empty() && !needs.iter().any(own)
+            });
+            if apart {
+                without.entry(name).or_default().insert(side.condition);
+            }
+        }
+        for (name, without) in without {
+            let read = parts_of(parts)
+                .flat_map(walk)
+                .filter(|part| counted(part).is_some_and(|(of, _)| of == name))
+                .count();
+            let defined = defined.get(name).map_or(0, BTreeSet::len);
+            if (read > defined || without.len() > 1)
+                && let Some(found) = self.placeholders.get_mut(name)
+            {
+                found.apart = true;
+            }
+        }
+    }
+
+    /// Whether a condition on variables that is said of `input`, and of the others
+    /// that have them all, needs no other: the input has to be there, or where
+    /// none of those is there, one of the variables has no value.
+    // unproved(pending #5246)
+    pub(super) fn settles(&self, input: usize, condition: &Part) -> bool {
+        if !self.optional.contains(&input) {
+            return true;
+        }
+        let on = self.having_all(condition);
+        placeholder_names(condition)
+            .iter()
+            .filter_map(|name| self.placeholders.get(name))
+            .any(|found| found.inputs.iter().all(|of| on.contains(of)))
     }
 
     /// What the variables hold: their type, their zero value and whether a
@@ -320,6 +362,23 @@ impl Placeholder {
         self.typed = typed;
         changes
     }
+}
+
+/// Every expression of a query, but those of `options`, `setup` and `unselect`,
+/// which read no variable.
+// unproved(pending #5246)
+fn parts_of(parts: &Query) -> impl Iterator<Item = &Part> {
+    let lines = [
+        &parts.events,
+        &parts.outcome,
+        &parts.condition,
+        &parts.export,
+    ];
+    let lists = parts.dedup.iter().chain(&parts.select);
+    (lines.into_iter().flatten().filter_map(said))
+        .chain(parts.matched.iter().flat_map(|section| &section.by))
+        .chain(lists.flat_map(|section| &section.of))
+        .chain((parts.order.iter().flat_map(|section| &section.by)).map(|(part, _)| part))
 }
 
 /// The lesser of two, or the one that there is.
