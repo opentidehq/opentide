@@ -119,6 +119,7 @@ impl Lowerer<'_> {
 
     /// Gives a deep plan a name, after each stage. The session does this too,
     /// but later, where a debug build no longer checks it on 1 MiB.
+    #[cfg_attr(verus_keep_ghost, verifier::spinoff_prover)]
     #[verus_spec(
         requires
             old(flow).told(old(self).query@, old(self).plans()),

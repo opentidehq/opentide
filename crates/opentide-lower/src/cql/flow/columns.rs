@@ -8,8 +8,8 @@ use opentide_semantics::function::get;
 use opentide_semantics::kept_columns::{lemma_over, lemma_with};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{
-    Record, Text, Value, below, column, columns as each_column, gathered, holds, listed, one, over,
-    own, place, value_at,
+    Record, Text, Value, below, column, columns as each_column, gathered, holds,
+    lemma_one_is_settled, listed, one, over, own, place, value_at,
 };
 use vstd::prelude::*;
 
@@ -255,6 +255,36 @@ proof fn for_column(g: Ground, query: Text, cols: Layout, row: Record, c: Text)
 {
     lemma_reads(g, query, cols, row, c);
     lemma_flat_one(value_at(row, c));
+}
+
+/// What a field holds is no list of one: [`one`] of it is itself.
+pub proof fn lemma_field_one(q: Asked, name: Text)
+    ensures
+        one(field(q, name)) == field(q, name),
+{
+    if q.cols.elements.contains_key(name) {
+        lemma_one_is_settled(q.held[q.cols.elements[name]]);
+    } else if list_of(q, name) is Some {
+        if index_of(name) is Some {
+            lemma_one_is_settled(
+                get(
+                    column(Value::Map(q.row), column_of(list_of(q, name)->0)),
+                    Value::Int(index_of(name)->0 as int),
+                ),
+            );
+        }
+    } else if q.cols.lists.contains(column_of(name)) {
+    } else if q.cols.made.contains(column_of(name)) {
+        lemma_one_is_settled(column(Value::Map(q.row), column_of(name)));
+    } else if name == "@timestamp"@ {
+        lemma_whole(read(q, "$time"@));
+    } else if name == "@ingesttimestamp"@ && !q.cols.changed {
+        lemma_whole(read(q, "$arrived"@));
+    } else if name == "@id"@ && !q.cols.changed {
+        lemma_one_is_settled(column(Value::Map(q.row), "$id"@));
+    } else {
+        lemma_one_is_settled(column(Value::Map(q.row), column_of(name)));
+    }
 }
 
 /// A time in milliseconds is a whole number, or none.

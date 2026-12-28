@@ -28,7 +28,7 @@ use super::super::flow::ways::{columns, lemma_by_keys};
 #[cfg(verus_keep_ghost)]
 use super::super::flow::{self, Shape, a_row, answers_rows, fit};
 #[cfg(verus_keep_ghost)]
-use super::super::meaning::{Layout, column_of, last_open};
+use super::super::meaning::{Layout, column_of};
 #[cfg(verus_keep_ghost)]
 use super::super::stages::read::boxes::{any_events, left_open};
 #[cfg(verus_keep_ghost)]
@@ -55,17 +55,6 @@ pub open spec fn after_any(cols: Layout) -> Layout {
     }
 }
 
-/// The last `[` of a name is one of its characters.
-proof fn lemma_last_open(name: Text)
-    ensures
-        last_open(name) >= 0 ==> last_open(name) < name.len() && name[last_open(name)] == '[',
-    decreases name.len(),
-{
-    if name.len() > 0 && name.last() != '[' {
-        lemma_last_open(name.drop_last());
-    }
-}
-
 /// A name that can be written is one that a field can be set under.
 pub proof fn lemma_writable_set(cols: Layout, name: Text)
     requires
@@ -73,13 +62,6 @@ pub proof fn lemma_writable_set(cols: Layout, name: Text)
     ensures
         can_set(cols, name),
 {
-    lemma_last_open(name);
-    assert(name.take(name.len() as int) =~= name);
-    assert(!cols.lists.contains(column_of(name.take(name.len() as int))));
-    let at = last_open(name);
-    if at >= 0 {
-        assert(!cols.lists.contains(column_of(name.take(at))));
-    }
 }
 
 /// Some names as the meaning writes them.

@@ -2818,6 +2818,7 @@ mod sane {
     }
 
     /// `top(u, limit=1)` keeps the value of two events, not that of one.
+    #[verifier::spinoff_prover]
     proof fn example_top(q: Asked, u: Text, c: Text, a: Text, b: Text)
         requires
             read(),

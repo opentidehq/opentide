@@ -2123,7 +2123,7 @@ proof fn lemma_row_where_all(
                 values[k],
                 #[trigger] said[k],
             )) && t.row == over(
-            over(Seq::empty(), Seq::new(names.len(), |c: int| (names[c], of.values[c]))),
+            over(Seq::empty(), Seq::new(names.len(), |c: int| (names[c], with_ints(of.values[c])))),
             Seq::new(aggs.len(), |k: int| (aggs[k].name, said[k])),
         );
     assert forall|k: int| 0 <= k < aggs.len() implies is_said(

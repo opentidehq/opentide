@@ -22,8 +22,8 @@ use opentide_semantics::json::value_of;
 use opentide_semantics::kept_columns::lemma_over;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::meaning::{
-    World, added, answered, arguments, present_rows, reply, said_of_all, said_of_one, table,
-    tables, term,
+    World, added, answered, arguments, columns_of, kept_of_answer, present_rows, reply,
+    said_of_all, said_of_one, some_row_has, table, tables, term,
 };
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::module as means;
@@ -587,6 +587,7 @@ proof fn lemma_part_then_each(may: May, does: Does, g: Ground, after: Events)
 proof fn lemma_added(v: Value, names: Option<Seq<Text>>, c: Text)
     requires
         answers_rows(v),
+        names matches Some(of) ==> forall|i: int| 0 <= i < of.len() ==> !own(#[trigger] of[i]),
     ensures
         holds(added(v, names), c) ==> !own(c) && flat(value_at(added(v, names), c)) && (
         names matches Some(of) ==> of.contains(c)),
@@ -597,15 +598,36 @@ proof fn lemma_added(v: Value, names: Option<Seq<Text>>, c: Text)
         let at = place(found, c);
         let x = found[at];
         assert(found.contains(x));
-        if let Value::Map(r) = one(v) {
-            if let Some(of) = names {
-                let is = |c: (Text, Value)| of.contains(c.0);
-                r.lemma_filter_contains_rev(is, x);
-                r.lemma_filter_pred(is, at);
-            }
-            assert(r.contains(x));
-            let i = choose|i: int| 0 <= i < r.len() && r[i] == x;
-            assert(!own(r[i].0) && flat(r[i].1));
+        match names {
+            Some(of) => {
+                assert(x.0 == of[at]);
+                assert(of.contains(c));
+                lemma_value_flat(v, of[at]);
+                assert(value_at(found, c) == x.1);
+            },
+            None => {
+                if let Value::Map(r) = one(v) {
+                    assert(r.contains(x));
+                    let i = choose|i: int| 0 <= i < r.len() && r[i] == x;
+                    assert(!own(r[i].0) && flat(r[i].1));
+                }
+            },
+        }
+    }
+}
+
+/// What a column of an answer holds is what a field of a row may.
+proof fn lemma_value_flat(v: Value, name: Text)
+    requires
+        answers_rows(v),
+    ensures
+        flat(value_at(columns_of(v), name)),
+{
+    if let Value::Map(r) = one(v) {
+        if holds(r, name) {
+            lemma_place_of(r, name);
+            let k = place(r, name);
+            assert(flat(r[k].1));
         }
     }
 }
@@ -718,6 +740,11 @@ pub proof fn lemma_answered_row(
     assert forall|c: Text| #[trigger] stored_as(fields).contains(c) implies !own(c) by {
         let i = choose|i: int| 0 <= i < fields.len() && stored_as(fields)[i] == c;
         lemma_columns_apart(fields[i], fields[i]);
+    }
+    assert forall|i: int| 0 <= i < stored_as(fields).len() implies !own(
+        #[trigger] stored_as(fields)[i],
+    ) by {
+        assert(stored_as(fields).contains(stored_as(fields)[i]));
     }
     assert forall|c: Text| own(c) || !stored_as(fields).contains(c) implies #[trigger] value_at(
         new,
@@ -928,14 +955,31 @@ proof fn lemma_places(n: nat, stay: spec_fn(int) -> bool)
 }
 
 /// The rows that a box answers all at once.
-spec fn all_at_once(v: Value, found: Table) -> Table {
+spec fn all_at_once(v: Value, found: Table, sets: Option<Seq<Text>>) -> Table {
     present_rows(v).map_values(
         |r: Value|
             Tuple {
-                row: added(r, None),
+                row: kept_of_answer(r, sets, seq![found]),
                 behind: opentide_semantics::env::behind(seq![found].flatten()),
             },
     )
+}
+
+/// What some columns of a row of LogScale's leave of it is a row of LogScale's.
+proof fn lemma_a_row_filter(r: Record, p: spec_fn((Text, Value)) -> bool)
+    requires
+        a_row(r),
+    ensures
+        a_row(r.filter(p)),
+{
+    let f = r.filter(p);
+    assert forall|i: int| 0 <= i < f.len() implies !own((#[trigger] f[i]).0) && flat(f[i].1) by {
+        r.lemma_filter_pred(p, i);
+        assert(f.contains(f[i]));
+        r.lemma_filter_contains_rev(p, f[i]);
+        let k = choose|k: int| 0 <= k < r.len() && r[k] == f[i];
+        assert(!own(r[k].0) && flat(r[k].1));
+    }
 }
 
 /// The one table of a box of one input.
@@ -998,7 +1042,7 @@ proof fn lemma_answered_all(
         ) == Reply::Gives(v),
     ensures
         answered(w, call, seq![found], BoxRows::Any, sets, at) matches Ok(rows) && rows
-            =~= all_at_once(v, found),
+            =~= all_at_once(v, found, sets),
 {
     reveal(answered);
     reveal(said_of_all);
@@ -1140,7 +1184,7 @@ pub proof fn lemma_box_any(
             assert(answers_rows(v));
             lemma_answered_all(w, call, found, named, own_at, v);
             let out = table(w, p, at)->Ok_0;
-            assert(out =~= all_at_once(v, found));
+            assert(out =~= all_at_once(v, found, named));
             assert forall|i: int| 0 <= i < out.len() implies fit(g, t, (#[trigger] out[i]).row) by {
                 let is = |r: Value| one(r) is Map;
                 let r = present_rows(v)[i];
@@ -1149,7 +1193,17 @@ pub proof fn lemma_box_any(
                 listed(v).lemma_filter_contains_rev(is, r);
                 let k = choose|k: int| 0 <= k < listed(v).len() && listed(v)[k] == r;
                 assert(one(listed(v)[k]) is Map);
-                assert(a_row(added(r, None)));
+                assert(a_row(columns_of(r)));
+                match named {
+                    Some(of) => {
+                        lemma_a_row_filter(
+                            columns_of(r),
+                            |c: (Text, Value)| of.contains(c.0) || some_row_has(seq![found], c.0),
+                        );
+                    },
+                    None => {},
+                }
+                assert(out[i].row == kept_of_answer(r, named, seq![found]));
             }
             lemma_sits_any(g, s, t, may, found, out);
         }

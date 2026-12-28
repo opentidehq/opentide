@@ -4,7 +4,7 @@
 #[cfg(verus_keep_ghost)]
 use super::super::flow::{Says, asked, sound, worth_there};
 #[cfg(verus_keep_ghost)]
-use super::super::meaning::Layout;
+use super::super::meaning::{Layout, field, read};
 #[cfg(verus_keep_ghost)]
 use super::sort_terms::*;
 #[cfg(verus_keep_ghost)]
@@ -30,7 +30,7 @@ use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::number::cast;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::value::{Text, Value, one};
+use opentide_semantics::value::{Text, Value, lemma_one_is_settled, one};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::words::{Fraction, Kind};
 use vstd::prelude::*;
@@ -54,6 +54,57 @@ pub open spec fn reads_as(
             here,
             f(w.env, says(asked(ground(w), query, cols, here.row))),
         )
+}
+
+/// Whether what is said of each row that fits the columns is no list of one.
+pub open spec fn settled_says(names: Names, query: Text, cols: Layout, says: Says) -> bool {
+    forall|w: World, here: Scope|
+        has_plans(w, names) && #[trigger] sound(ground(w), query, cols, here.row) ==> {
+            let v = says(asked(ground(w), query, cols, here.row));
+            one(v) == v
+        }
+}
+
+/// What stands in a column is no list of one.
+pub proof fn lemma_settled_column(
+    names: Names,
+    query: Text,
+    cols: Layout,
+    column: Text,
+    says: Says,
+)
+    requires
+        forall|q: crate::cql::meaning::Asked| #[trigger] says(q) == read(q, column),
+    ensures
+        settled_says(names, query, cols, says),
+{
+    assert forall|w: World, here: Scope|
+        has_plans(w, names) && #[trigger] sound(ground(w), query, cols, here.row) implies {
+            let v = says(asked(ground(w), query, cols, here.row));
+            one(v) == v
+        } by {
+        let q = asked(ground(w), query, cols, here.row);
+        assert(says(q) == read(q, column));
+        lemma_one_is_settled(opentide_semantics::value::column(Value::Map(q.row), column));
+    }
+}
+
+/// What a field holds is no list of one.
+pub proof fn lemma_settled_field(names: Names, query: Text, cols: Layout, name: Text, says: Says)
+    requires
+        forall|q: crate::cql::meaning::Asked| #[trigger] says(q) == field(q, name),
+    ensures
+        settled_says(names, query, cols, says),
+{
+    assert forall|w: World, here: Scope|
+        has_plans(w, names) && #[trigger] sound(ground(w), query, cols, here.row) implies {
+            let v = says(asked(ground(w), query, cols, here.row));
+            one(v) == v
+        } by {
+        let q = asked(ground(w), query, cols, here.row);
+        assert(says(q) == field(q, name));
+        super::columns::lemma_field_one(q, name);
+    }
 }
 
 /// The text of a column in the letters a sort takes for the same.

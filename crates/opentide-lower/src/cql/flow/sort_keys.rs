@@ -60,6 +60,38 @@ pub(in crate::cql) open spec fn source_of(cols: Layout, by: Named, last: bool) -
     }
 }
 
+/// What a key is ordered by is no list of one.
+pub(in crate::cql) proof fn lemma_settled_next(
+    names: Names,
+    query: Text,
+    cols: Layout,
+    by: Named,
+    last: bool,
+    time: bool,
+    kept: bool,
+    column: Text,
+    says: super::super::flow::Says,
+)
+    requires
+        says == (if time || !kept {
+            source_of(cols, by, last)
+        } else {
+            column_says(column)
+        }),
+    ensures
+        super::sort_reads::settled_says(names, query, cols, says),
+{
+    if time || !kept {
+        if timed_key(cols, by, last) {
+            super::sort_reads::lemma_settled_column(names, query, cols, "$time"@, says);
+        } else {
+            super::sort_reads::lemma_settled_field(names, query, cols, by.field@, says);
+        }
+    } else {
+        super::sort_reads::lemma_settled_column(names, query, cols, column, says);
+    }
+}
+
 /// The column of the time is one of the module's own that reads what stands in it.
 pub(in crate::cql) proof fn lemma_time_column()
     ensures

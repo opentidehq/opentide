@@ -125,6 +125,7 @@ pub proof fn lemma_puts(of: Seq<(String, Term)>, to: Seq<(Text, bool)>, keys: Se
 }
 
 /// A `map` that sets some fields is the stage that sets them.
+#[verifier::spinoff_prover]
 pub proof fn lemma_puts_flows(
     j: formal::Json,
     input: formal::Json,

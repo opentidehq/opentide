@@ -30,7 +30,7 @@ use crate::made::{
 #[cfg(verus_keep_ghost)]
 use crate::told::either::lemma_first_there;
 #[cfg(verus_keep_ghost)]
-use crate::told::parts::lemma_all_stay;
+use crate::told::lemma_all_stay;
 #[cfg(verus_keep_ghost)]
 use crate::told::plans::{Names, ground, has_plans, lemma_node, table_of};
 #[cfg(verus_keep_ghost)]

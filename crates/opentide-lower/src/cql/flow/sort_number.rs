@@ -185,6 +185,8 @@ pub proof fn lemma_type_worth(w: World, made: Term, of: Term, at: Scope, v: Valu
 
 /// The names of the types that are not `bool`.
 proof fn lemma_no_other_bool(v: Value)
+    requires
+        one(v) == v,
     ensures
         type_name(v) == "bool"@ <==> one(v) is Bool,
 {
@@ -219,6 +221,7 @@ pub proof fn lemma_is_bool(
             says(made.formal(), p) ==> tests(p, kind, op, seq![name]),
         worth(w, kind, at, type_said(v)),
         worth(w, name, at, Value::Str("bool"@)),
+        one(v) == v,
     ensures
         true_when(w, made, at, one(v) is Bool),
 {
@@ -250,6 +253,7 @@ pub proof fn lemma_is_bool(
 proof fn lemma_type_meets(e: Env, own: Map<Text, Text>, op: means::Op, v: Value)
     requires
         op is Eq,
+        one(v) == v,
     ensures
         one_meets(e, own, op, Case::Exact, type_said(v), seq![Value::Str("bool"@)]) == (one(
             v,

@@ -3,7 +3,7 @@
 //!
 //! Only ghost code: a normal build has none of it.
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::aggregate::{AggregateOf, aggregate, aggregated, items_of};
+use opentide_semantics::aggregate::{AggregateOf, aggregate, aggregated, items_of, own_scope};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::{
     Table, behind, each, each_row, is_order, picked, shuffled, taken_if,
@@ -475,7 +475,7 @@ pub proof fn lemma_exact_of_all(
                 rows,
                 every(rows.len()),
                 group_at(at).site,
-                group_own(at),
+                own_scope(a, group_own(at)),
             ) matches Ok((v, many)) && v == said_of(w.env, a, rows, turn, value)
         }),
 {
@@ -483,7 +483,7 @@ pub proof fn lemma_exact_of_all(
     reveal(opentide_semantics::meaning::says);
     let made = opentide_semantics::meaning::agg(w, a);
     let here = group_at(at);
-    let own = group_own(at);
+    let own = own_scope(a, group_own(at));
     let all = every(rows.len());
     assert(made.agg == a && made.order is None && made.condition is None);
     assert(made.of is None <==> a.of is None);

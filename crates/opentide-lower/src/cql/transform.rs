@@ -300,6 +300,7 @@ impl Lowerer<'_> {
             }
             proof! {
                 sorts::lemma_column_worth(plans, query, cols, read, column);
+                sort_reads::lemma_settled_column(plans, query, cols, column, says);
             }
             proof_with! { Ghost(cols), Ghost(says) }
             self.sort_key(key, read, at, reverse, &mut order);
@@ -643,6 +644,7 @@ impl Lowerer<'_> {
             }
         }
         proof_decl! { let ghost before = order@; }
+        proof! { sort_keys::lemma_settled_next(plans, query, layout, asked, final_key, time, kept, column, says); }
         proof_with! { Ghost(layout), Ghost(says) }
         self.sort_key(&key, term, at, reverse, order);
         proof_decl! { let ghost mut given = None::<(String, Term)>; }
@@ -666,6 +668,7 @@ impl Lowerer<'_> {
         with Ghost(cols): Ghost<meaning::Layout>, Ghost(says): Ghost<flow::Says>
         requires
             flow::worth_there(self.plans(), self.query@, cols, read, says),
+            sort_reads::settled_says(self.plans(), self.query@, cols, says),
         ensures
             final(order)@.len() >= old(order)@.len(),
             final(order)@.take(old(order)@.len() as int) == old(order)@,
@@ -819,6 +822,7 @@ impl Lowerer<'_> {
         with Ghost(cols): Ghost<meaning::Layout>, Ghost(says): Ghost<flow::Says>
         requires
             flow::worth_there(self.plans(), self.query@, cols, *read, says),
+            sort_reads::settled_says(self.plans(), self.query@, cols, says),
         ensures
             final(order)@.len() == old(order)@.len() + 2,
             final(order)@.take(old(order)@.len() as int) =~= old(order)@,
@@ -900,6 +904,7 @@ impl Lowerer<'_> {
         with Ghost(cols): Ghost<meaning::Layout>, Ghost(says): Ghost<flow::Says>
         requires
             flow::worth_there(self.plans(), self.query@, cols, *read, says),
+            sort_reads::settled_says(self.plans(), self.query@, cols, says),
             sort_reads::reads_as(self.plans(), self.query@, cols, last, says,
                 |e: Env, v: Value| ways::in_letters(e, v)),
         ensures
@@ -944,6 +949,7 @@ impl Lowerer<'_> {
         with Ghost(cols): Ghost<meaning::Layout>, Ghost(says): Ghost<flow::Says>
         requires
             flow::worth_there(self.plans(), self.query@, cols, *read, says),
+            sort_reads::settled_says(self.plans(), self.query@, cols, says),
         ensures
             sort_reads::reads_as(self.plans(), self.query@, cols, r, says,
                 |e: Env, v: Value| ways::number_key(v)),
@@ -1031,6 +1037,7 @@ impl Lowerer<'_> {
                         lemma_plain_gives(w, x, here, Value::Str("bool"@));
                     }
                 }
+                assert(one(v) == v);
                 sort_number::lemma_is_bool(w, boolean_of, kind_of, name_of, Op::Eq(None), here, v);
             }
             assert forall|w: World, here: Scope|
