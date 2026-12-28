@@ -27,6 +27,7 @@ mod planned;
 mod script;
 mod scripted;
 mod shape;
+mod texts;
 mod truth;
 
 #[cfg(test)]
