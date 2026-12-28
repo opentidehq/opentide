@@ -45,7 +45,8 @@ dependency: a crate that is not proved would be a hole in this one.
 | `big`, `nearest`, `ratio` | whole numbers of any size; the double nearest to a fraction of them, computed and proved, not taken from the processor; numbers as exact fractions, and how those round |
 | `real`, `bounds`, `root`, `exponents`, `angles` | roots, logarithms, powers and angles: two fractions around the exact value, `Bounds`, computed to more and more bits until both round to one double, `settled` |
 | `circle`, `arcs` | the point at an angle, `spot`, by squaring one near 1; an angle from its point or its slope, `sought`, guessed and then checked with `spot` |
-| `price` | the steps such a call takes, measured |
+| `limit`, `logs` | e to a power, `e_to`, between two powers of numbers near 1; a logarithm, `log_of`, guessed and then checked with `e_to` |
+| `price` | the steps such a call takes, measured; `bounds::closer` adds those of each further try |
 | `arithmetic` | `arithmetic` (add, subtract, multiply) and `divide`, of numbers, times and durations |
 | `leftover`, `remains` | what a division leaves, of numbers of any size; `modulo` and `bin` |
 | `cast` | a value as another type |

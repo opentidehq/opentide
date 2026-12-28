@@ -339,6 +339,26 @@ fn a_number_costs_what_it_takes() {
     }
 }
 
+/// The root of a variance costs more when doubles are in it, and most when they are
+/// far from each other.
+#[test]
+fn a_deviation_costs_what_it_takes() {
+    let plan = json!({"node": "group", "input": source(), "keys": [], "on_empty": "none",
+        "aggs": [{"name": "d", "agg": "stdev", "of": field("a"), "over": "sample"}]});
+    for (one, other, steps) in [
+        (Value::Int(1), Value::Int(4), 400),
+        (Value::Real(0x3ff0 << 48), Value::Real(0x4010 << 48), 1_000),
+        (Value::Real(1), Value::Real(0x7fe0 << 48), 6_000),
+    ] {
+        let trace = events(2, |i| {
+            vec![("a".to_owned(), again(if i == 0 { &one } else { &other }))]
+        });
+        let is_enough = |budget| given(&json!({"main": plan}), &trace, Some(budget)).is_ok();
+        assert!(!is_enough(steps), "{} costs less", to_json(&other));
+        assert!(is_enough(steps + 300), "{} costs more", to_json(&other));
+    }
+}
+
 /// The same value once more.
 fn again(of: &Value) -> Value {
     match of {
