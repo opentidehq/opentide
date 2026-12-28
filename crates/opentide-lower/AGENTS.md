@@ -23,7 +23,7 @@ schemas and definitions are given to it, never fetched.
 | `told::fields` | ghost only: a test whose options a language leaves open, every match of a pattern, and the words of a row as one text |
 | `told::lookup` | ghost only: a scalar that counts the rows of a reference, or those a predicate passes |
 | `called` | calls of the functions that languages share (letter case, length, last part, join, a list's elements), each with the value it has, proved |
-| `cast` | a value as a number, a text or a time, each with the value it has, proved |
+| `cast` | a value as a number, a text or a time, and the whole units of a time or a duration, each with the value it has, proved |
 | `placed` | predicates and terms each at its place, and the connectives of two truth values, proved |
 | `clock` | ghost only: a time or a duration that a module writes is read back as the same |
 | `texts` | what the texts of a query are read as, proved, one definition for every language of Elasticsearch: numbers, dates and moves of `now`, addresses and networks, versions, words, and Lucene's lenient reading |
@@ -36,7 +36,7 @@ schemas and definitions are given to it, never fetched.
 | `fill` | the holes of a row's expression, filled, proved: each argument stands where the row asks for it (`filling`), or a large one is written once (`once`) |
 | `alert` | the alert level a rule's block says, and its columns: `meaning` (ghost) is what a module's has to be for it, `written` writes the JSON, proved |
 | `session` | one lowering at work: named plans, places, expansions, and what the query's tree says must be kept |
-| `unread` | a part whose regular expression a module does not read becomes a box, and nothing else changes, proved |
+| `unread` | a part whose regular expression a module does not read becomes a box, and nothing else changes: which parts, and what each box says, proved |
 | `seal` | the last step, proved: no module leaves the crate unless it keeps the query |
 
 A language is a module of its own on these (`kql` is the first, #4518; `spl`, #4519), with its data

@@ -1,0 +1,1 @@
+index=i | rex field=a "(?<x>.)" "(?<y>.)"

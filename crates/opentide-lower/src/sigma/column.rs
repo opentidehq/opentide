@@ -749,9 +749,7 @@ pub(super) fn part_in(of: Term, part: DatePart) -> Term {
     let r = each_of("date_part", args, more);
     proof! {
         assert(options =~= seq![("part"@, part.formal()), ("zone"@, zone.formal())]);
-        assert forall|q: Asked, w: World, at: Scope, v: Value| w.env == q.env && #[trigger] as_one(w, of, at, v) implies as_one(w, r, at, #[trigger] each_read(v, part_read(q, part))) by {
-            lemma_part_worth(q, w, of, all, part, zone, at, v, r);
-        }
+        lemma_part_call(of, all, part, zone, r);
     }
     r
 }
@@ -886,6 +884,40 @@ proof fn lemma_part_worth(
         }
     }
     lemma_part_of(q, part, v, u);
+}
+
+/// The same for every value of the field, however the query is read.
+proof fn lemma_part_call(of: Term, all: Seq<Term>, part: DatePart, zone: Choice<&str>, r: Term)
+    requires
+        all.len() == 1,
+        forall|w: World, at: Scope, u: Value| #[trigger]
+            worth(w, of, at, u) ==> worth(w, all[0], at, each_read(u, to_time())),
+        exists|why: crate::form::Unknown|
+            zone.formal() == #[trigger] made::open_json(why, formal::Json::Str("any"@))
+                && why.name() == "sigma:"@ + "time_zone"@,
+        r.formal() == each_json(
+            "date_part"@,
+            made::each(all),
+            seq![("part"@, part.formal()), ("zone"@, zone.formal())],
+        ),
+    ensures
+        forall|q: Asked, w: World, at: Scope, v: Value|
+            w.env == q.env && #[trigger] as_one(w, of, at, v) ==> as_one(
+                w,
+                r,
+                at,
+                #[trigger] each_read(v, part_read(q, part)),
+            ),
+{
+    assert forall|q: Asked, w: World, at: Scope, v: Value|
+        w.env == q.env && #[trigger] as_one(w, of, at, v) implies as_one(
+        w,
+        r,
+        at,
+        #[trigger] each_read(v, part_read(q, part)),
+    ) by {
+        lemma_part_worth(q, w, of, all, part, zone, at, v, r);
+    }
 }
 
 /// What `cast` gives.

@@ -1,0 +1,402 @@
+//! Whether a term that is a constant is written as a module can hold it. A row
+//! of the profile may take the constant out of its term, so that has to be what
+//! the term is.
+#[cfg(verus_keep_ghost)]
+use opentide_mir::json;
+use opentide_mir::{Json, Kind as Is, duration, time};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::canonical::get;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::env::Scope;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::form::{self, constant, exactly, is_span, is_via, only, readers};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::json as formal;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::kept::lemma_lacks;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::meaning::{World, term};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::module as means;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::value::{Text, Value};
+use vstd::prelude::*;
+
+#[cfg(verus_keep_ghost)]
+use crate::form::Value as _;
+use crate::form::{Term, under};
+#[cfg(verus_keep_ghost)]
+use crate::made::says_term;
+#[cfg(verus_keep_ghost)]
+use crate::told::alike;
+#[cfg(verus_keep_ghost)]
+use crate::told::outcomes::{Comes, comes, worth_any};
+
+/// Shows what a literal is, letter by letter.
+#[cfg(verus_keep_ghost)]
+macro_rules! letters {
+    ($($name:literal)*) => { verus_proof_expr! {{ $( reveal_strlit($name); )* }} };
+}
+
+verus! {
+
+/// Whether a value with a constant is read as that constant.
+pub(super) open spec fn is_own(j: formal::Json) -> bool {
+    get(j, "const"@) is Some ==> (constant(j) matches Some(v) && says_term(
+        j,
+        means::Term::Const(v),
+    ))
+}
+
+/// The keys of a constant.
+spec fn keys_of() -> Seq<Text> {
+    seq!["const"@, "type"@, "from"@]
+}
+
+/// A value of these keys, whose constant can be read, is read as it.
+proof fn lemma_own(j: formal::Json)
+    requires
+        only(j, keys_of()),
+        get(j, "from"@) is None,
+        constant(j) is Some,
+    ensures
+        is_own(j),
+{
+    let v = constant(j)->0;
+    assert(get(j, "field"@) is None) by {
+        letters!["field" "const" "type" "from" "at" "via" "written"];
+        let keys = keys_of();
+        assert(keys[0] == "const"@ && keys[1] == "type"@ && keys[2] == "from"@);
+        assert forall|i: int| 0 <= i < keys.len() implies #[trigger] keys[i] != "field"@ by {
+            assert(keys[i].len() != 5 || keys[i][0] != 'f');
+        }
+        assert("field"@.len() == 5 && "at"@.len() == 2 && "via"@.len() == 3 && "written"@.len()
+            == 7);
+        lemma_lacks(j, keys, "field"@);
+    }
+    if get(j, "const"@) is Some {
+        reveal(says_term);
+        reveal(form::readers);
+        reveal(form::term_form);
+        assert(form::term_form(readers(0), j) == Some(means::Term::Const(v)));
+        assert((readers(1).term)(j) == Some(means::Term::Const(v)));
+    }
+}
+
+/// What a constant that is its own comes to is that constant.
+pub(super) proof fn lemma_comes_to_its_own(w: World, of: Term, at: Scope, may: Comes)
+    requires
+        is_own(of.formal()),
+        worth_any(w, of, at, may),
+        get(of.formal(), "const"@) is Some,
+    ensures
+        constant(of.formal()) matches Some(v) && may(Ok::<Value, _>(v)),
+{
+    let v = constant(of.formal())->0;
+    let x = means::Term::Const(v);
+    reveal(comes);
+    reveal(term);
+    assert(comes(w, x, at, may));
+    assert(alike(at, at));
+    assert(term(w, x, at) == Ok::<Value, opentide_semantics::env::Stop>(v));
+}
+
+} // verus!
+
+/// Whether a term that is a constant is written as a module can hold it. Every
+/// constant that a lowering writes is; a box stands for a call of another.
+#[verus_spec(r =>
+    ensures
+        r ==> is_own(of.formal()),
+)]
+pub(super) fn is_kept(of: &Term) -> bool {
+    let of = of.draft();
+    let Some(value) = under(of, "const") else {
+        return true;
+    };
+    if !has_only_these(of) || !has_its_place(of) {
+        return false;
+    }
+    let read = match under(of, "type") {
+        None => true,
+        Some(kind) => is_read(value, kind),
+    };
+    proof! {
+        if read {
+            let j = json(*of);
+            let keys = keys_of();
+            reveal(only);
+            reveal(form::constant);
+            assert(keys + seq!["at"@, "via"@, "written"@] =~= seq![
+                "const"@,
+                "type"@,
+                "from"@,
+                "at"@,
+                "via"@,
+                "written"@,
+            ]);
+            lemma_own(j);
+        }
+    }
+    read
+}
+
+/// Whether the keys of a value are those of a constant and its place.
+#[verus_spec(r =>
+    ensures
+        r ==> exactly(json(*of), keys_of() + seq!["at"@, "via"@, "written"@]),
+        r ==> get(json(*of), "from"@) is None,
+)]
+fn has_only_these(of: &Json) -> bool {
+    let Is::Object(members) = &of.kind else {
+        return false;
+    };
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= members@.len(),
+            forall|k: int| 0 <= k < i ==> is_key((#[trigger] members@[k]).0@),
+        decreases members@.len() - i,
+    ))]
+    while i < members.len() {
+        let name = members[i].0.as_str();
+        if name != "const" && name != "type" && name != "at" && name != "via" && name != "written" {
+            return false;
+        }
+        i += 1;
+    }
+    let without = under(of, "from").is_none();
+    proof! {
+        reveal(exactly);
+        let all = keys_of() + seq!["at"@, "via"@, "written"@];
+        assert(all[0] == "const"@ && all[1] == "type"@ && all[3] == "at"@ && all[4] == "via"@
+            && all[5] == "written"@);
+        let j = json(*of);
+        assert forall|k: int| 0 <= k < j->Object_0.len() implies all.contains(
+            (#[trigger] j->Object_0[k]).0,
+        ) by {
+            assert(is_key(members@[k].0@));
+        }
+    }
+    without
+}
+
+verus! {
+
+/// Whether a key is one that a constant with its place has.
+spec fn is_key(name: Text) -> bool {
+    name == "const"@ || name == "type"@ || name == "at"@ || name == "via"@ || name == "written"@
+}
+
+} // verus!
+
+/// Whether what says where a part is, is written as a module has it.
+#[verus_spec(r =>
+    ensures
+        r ==> (get(json(*of), "at"@) matches Some(at) ==> is_span(at)),
+        r ==> (get(json(*of), "via"@) matches Some(via) ==> is_via(via)),
+        r ==> (get(json(*of), "written"@) matches Some(written) ==> written is Str),
+)]
+fn has_its_place(of: &Json) -> bool {
+    let at = match under(of, "at") {
+        None => true,
+        Some(at) => is_place(at),
+    };
+    let via = match under(of, "via") {
+        None => true,
+        Some(via) => are_steps(via),
+    };
+    let written = match under(of, "written") {
+        None => true,
+        Some(written) => matches!(written.kind, Is::Str(_)),
+    };
+    at && via && written
+}
+
+/// Whether a value is two whole numbers from 0.
+#[verus_spec(r =>
+    ensures
+        r ==> is_span(json(*of)),
+)]
+fn is_place(of: &Json) -> bool {
+    match &of.kind {
+        Is::List(ends) => ends.len() == 2 && is_natural(&ends[0]) && is_natural(&ends[1]),
+        _ => false,
+    }
+}
+
+/// Whether a value is a whole number from 0.
+#[verus_spec(r =>
+    ensures
+        r ==> form::natural(json(*of)) is Some,
+)]
+fn is_natural(of: &Json) -> bool {
+    match of.kind {
+        Is::Int(n) => n >= 0,
+        _ => false,
+    }
+}
+
+/// Whether a value is a list of expansions, each with its name.
+#[verus_spec(r =>
+    ensures
+        r ==> is_via(json(*of)),
+)]
+fn are_steps(of: &Json) -> bool {
+    let Is::List(steps) = &of.kind else {
+        return false;
+    };
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= steps@.len(),
+            forall|k: int| 0 <= k < i ==> is_a_step(json(#[trigger] steps@[k])),
+        decreases steps@.len() - i,
+    ))]
+    while i < steps.len() {
+        if !is_step(&steps[i]) {
+            return false;
+        }
+        i += 1;
+    }
+    proof! {
+        let all = json(*of)->List_0;
+        assert forall|k: int| 0 <= k < all.len() implies is_a_step(#[trigger] all[k]) by {
+            assert(all[k] == json(steps@[k]));
+        }
+    }
+    true
+}
+
+verus! {
+
+/// Whether a value is one expansion.
+spec fn is_a_step(j: formal::Json) -> bool {
+    exactly(j, seq!["name"@, "at"@, "definition"@]) && form::need(
+        j,
+        "name"@,
+        |v: formal::Json| form::a_name(v),
+    ) is Some
+}
+
+} // verus!
+
+/// Whether a value is one expansion.
+#[verus_spec(r =>
+    ensures
+        r ==> is_a_step(json(*of)),
+)]
+fn is_step(of: &Json) -> bool {
+    let Is::Object(members) = &of.kind else {
+        return false;
+    };
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= members@.len(),
+            forall|k: int| 0 <= k < i ==> {
+                let name = (#[trigger] members@[k]).0@;
+                name == "name"@ || name == "at"@ || name == "definition"@
+            },
+        decreases members@.len() - i,
+    ))]
+    while i < members.len() {
+        let name = members[i].0.as_str();
+        if name != "name" && name != "at" && name != "definition" {
+            return false;
+        }
+        i += 1;
+    }
+    proof! {
+        reveal(exactly);
+        let all = seq!["name"@, "at"@, "definition"@];
+        assert(all[0] == "name"@ && all[1] == "at"@ && all[2] == "definition"@);
+        let j = json(*of);
+        assert forall|k: int| 0 <= k < j->Object_0.len() implies all.contains(
+            (#[trigger] j->Object_0[k]).0,
+        ) by {
+            assert(j->Object_0[k].0 == members@[k].0@);
+        }
+    }
+    match under(of, "name") {
+        Some(Json {
+            kind: Is::Str(name),
+            ..
+        }) => !name.is_empty(),
+        _ => false,
+    }
+}
+
+/// Whether a constant can be read as the type that is written beside it. No
+/// address is: KQL has none.
+#[verus_spec(r =>
+    ensures
+        r ==> forall|j: formal::Json|
+            get(j, "const"@) == Some(json(*value)) && get(j, "type"@) == Some(json(*kind))
+                ==> #[trigger] constant(j) is Some,
+)]
+fn is_read(value: &Json, kind: &Json) -> bool {
+    proof! {
+        reveal(form::constant);
+        letters!["time" "duration" "ip" "real"];
+        assert("time"@[0] != "real"@[0] && "time"@[0] != "duration"@[0]);
+        assert("duration"@[0] != "real"@[0] && "ip"@[0] != "real"@[0]);
+    }
+    let Is::Str(kind) = &kind.kind else {
+        return false;
+    };
+    let kind = kind.as_str();
+    match &value.kind {
+        Is::Str(text) => {
+            (kind == "time" && time(text).is_some())
+                || (kind == "duration" && duration(text).is_some())
+        }
+        Is::Real(_) => kind == "real",
+        _ => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use opentide_mir::read_text;
+
+    use super::is_kept;
+    use crate::form::Term;
+
+    #[test]
+    fn a_constant_is_written_as_a_module_can_hold_it() {
+        for (text, kept) in [
+            (r#"{"field": "a"}"#, true),
+            (r#"{"const": 5}"#, true),
+            (
+                r#"{"const": [1, null], "at": [0, 3], "written": "x"}"#,
+                true,
+            ),
+            (r#"{"const": "PT1H", "type": "duration"}"#, false),
+            (r#"{"const": "1h", "type": "duration"}"#, true),
+            (r#"{"const": "2024-01-01T00:00:00Z", "type": "time"}"#, true),
+            (r#"{"const": 1.5, "type": "real"}"#, true),
+            (r#"{"const": "1h", "type": "span"}"#, false),
+            (r#"{"const": 5, "type": 6}"#, false),
+            (r#"{"const": 5, "of": 6}"#, false),
+            (r#"{"const": 5, "from": 6}"#, false),
+            (r#"{"const": 5, "at": [0, -1]}"#, false),
+            (r#"{"const": 5, "at": [0]}"#, false),
+            (r#"{"const": 5, "at": 0}"#, false),
+            (r#"{"const": 5, "at": ["a", 1]}"#, false),
+            (r#"{"const": 5, "written": 1}"#, false),
+            (
+                r#"{"const": 5, "via": [{"name": "f", "at": [0, 1]}]}"#,
+                true,
+            ),
+            (r#"{"const": 5, "via": [{"name": "f", "to": 1}]}"#, false),
+            (r#"{"const": 5, "via": [{"name": ""}]}"#, false),
+            (r#"{"const": 5, "via": [{"at": [0, 1]}]}"#, false),
+            (r#"{"const": 5, "via": [1]}"#, false),
+            (r#"{"const": 5, "via": 1}"#, false),
+        ] {
+            let term = Term::from_json(read_text(text).expect(text));
+            assert_eq!(is_kept(&term), kept, "{text}");
+        }
+    }
+}

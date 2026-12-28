@@ -1012,3 +1012,84 @@ join = ""
 frames = ["index=i | where a={}"]
 tokens = ["1", ".", "e", "e5", "+", "b", "\"x\"", " ", ":", "="]
 length = 4
+
+# The stats family: what groups, what names a result, and where an option may stand.
+[[spl]]
+name = "clauses of stats"
+frames = ["index=i | stats {}", "index=i | chart {}", "index=i | streamstats {}"]
+tokens = ["count", "sum(a)", "by", "over", "a", ",", "limit=5", "where", "as"]
+length = 3
+
+[[spl]]
+name = "a chart's where"
+frames = ["index=i | chart count by a where {}"]
+tokens = ["count", "sum(a)", "in", "notin", "top5", "<", ">", "5", "useother=f"]
+length = 3
+
+# The condition of a reset is `eval`'s, to the next blank.
+[[spl]]
+name = "resets"
+join = ""
+frames = ["index=i | streamstats count reset_after={}"]
+tokens = ["a", "=", "1", "(", ")", " ", "\"x\"", "true()", "-", "AND"]
+length = 3
+
+[[spl]]
+name = "tstats"
+frames = ["| tstats {}"]
+tokens = ["count", "sum(a)", "by", "_time", "a", ",", "span=1h", "where", "prestats=t", "as"]
+length = 3
+
+# The commands of fields and rows cut their arguments at blanks and commas (#5186): what runs on.
+[[spl]]
+name = "names that run on"
+join = ""
+frames = ["index=i | table {}", "index=i | rename {}", "index=i | sort {}"]
+tokens = ["a", "(", ")", "=", ">", "-", "*", "\"b\"", " ", ","]
+length = 3
+
+[[spl]]
+name = "words of rename"
+frames = ["index=i | rename {}"]
+tokens = ["a", "as", "To", "->", "\"b\"", ",", "-", "x*"]
+length = 4
+
+# The count, the options and the keys, in any order.
+[[spl]]
+name = "options of dedup and sort"
+frames = ["index=i | dedup {}", "index=i | sort {}"]
+tokens = [
+  "a", "2", "0", ",", "limit=3", "keepevents=t", "keepevents", "=", "-", "desc", "num(a)", "sortby",
+]
+length = 3
+
+[[spl]]
+name = "head and tail"
+frames = ["index=i | head {}", "index=i | tail {}"]
+tokens = ["2", "0", "limit=2", "limit", "=", ",", "null=t", "a>1"]
+length = 3
+
+[[spl]]
+name = "rex"
+frames = ["index=i | rex {}"]
+tokens = [
+  "field=a", "a", "(?<n>.)", "\"(?<x>.)\"", ",", "max_match=1", "mode=sed", "offset_field=o", "=",
+  "(", ")",
+]
+length = 3
+
+[[spl]]
+name = "patterns without quotes"
+join = ""
+frames = ["index=i | rex {}"]
+tokens = ["x", "(", ")", "?<n>", " ", "=", "\"y\"", "|"]
+length = 4
+
+[[spl]]
+name = "fillnull, mvexpand and makemv"
+frames = ["index=i | fillnull {}", "index=i | mvexpand {}", "index=i | makemv {}"]
+tokens = [
+  "a", "value=0", "limit=2", "delim=\",\"", "tokenizer=\"(.)\"", "allowempty=t", "=", "(", ")",
+  ",", "x*",
+]
+length = 3

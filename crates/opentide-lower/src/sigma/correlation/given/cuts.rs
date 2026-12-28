@@ -590,7 +590,71 @@ proof fn lemma_split_key(
     lemma_split_column(e, rules, of, keys, fields, n, t, pick, j);
 }
 
+/// Where the split of a value that is counted as one is: its place among the splits.
+proof fn lemma_counted_place(
+    e: Env,
+    rules: correlated::Rules,
+    of: Correlation,
+    keys: Seq<&Word>,
+    fields: Seq<&Word>,
+    n: int,
+    t: Tuple,
+    pick: Seq<int>,
+    i: int,
+) -> (k: int)
+    requires
+        of.kind is Some,
+        are_once(keys, of.group_by@),
+        are_once(fields, fields_of(of)),
+        in_order(t.row),
+        pick.len() == parts_of(keys, fields, counts_values(of)).len(),
+        fits(
+            parts_of(keys, fields, counts_values(of)),
+            set_row(e, rules, of, keys, fields, n, t.row),
+            pick,
+        ),
+        counts_values(of),
+        0 <= i < fields_of(of).len(),
+    ensures
+        ({
+            let parts = parts_of(keys, fields, counts_values(of));
+            let picked = picked_hit(rules, of, keys, fields, n, t, pick);
+            let word = fields_of(of)[i];
+            &&& 0 <= k < pick.len()
+            &&& parts[k].column == value_column(word.text@)
+            &&& parts[k].index == Some(nth_column(word.text@))
+            &&& under(e, rules, of, word, picked) == under(
+                e,
+                rules,
+                of,
+                name_at(keys, fields, k),
+                hit_of(rules, of, n, t),
+            )
+            &&& (picked.counted)(word.text@) == pick[k]
+        }),
+{
+    hide(set_row);
+    hide(fits);
+    let word = fields_of(of)[i];
+    let hit = hit_of(rules, of, n, t);
+    let picked = picked_hit(rules, of, keys, fields, n, t, pick);
+    let j = lemma_kept_word(fields, fields_of(of), i);
+    let k = keys.len() + j;
+    lemma_value_pick(keys, fields, fields_of(of), pick);
+    let part = parts_of(keys, fields, counts_values(of))[k];
+    assert(part == value_parts(fields)[j]);
+    assert(part.column == value_column(word.text@));
+    assert(part.index == Some(nth_column(word.text@)));
+    assert(name_at(keys, fields, k) == *fields[j]);
+    assert(under(e, rules, of, word, picked) == under(e, rules, of, *fields[j], hit));
+    assert((picked.counted)(word.text@) == pick[k]) by {
+        assert(value_pick(keys, fields, true, pick)(fields[j].text@) == pick[keys.len() + j]);
+    }
+    k
+}
+
 /// And that of a value that is counted as one, with its number.
+#[verifier::spinoff_prover]
 proof fn lemma_split_counted(
     e: Env,
     rules: correlated::Rules,
@@ -624,21 +688,11 @@ proof fn lemma_split_counted(
             &&& seen(made, nth_column(word.text@)) == Means::Int((picked.counted)(word.text@))
         }),
 {
-    let word = fields_of(of)[i];
-    let hit = hit_of(rules, of, n, t);
-    let picked = picked_hit(rules, of, keys, fields, n, t, pick);
-    let j = lemma_kept_word(fields, fields_of(of), i);
-    let k = keys.len() + j;
-    lemma_value_pick(keys, fields, fields_of(of), pick);
-    let part = parts_of(keys, fields, counts_values(of))[k];
-    assert(part == value_parts(fields)[j]);
-    assert(part.column == value_column(word.text@));
-    assert(part.index == Some(nth_column(word.text@)));
-    assert(name_at(keys, fields, k) == *fields[j]);
-    assert(under(e, rules, of, word, picked) == under(e, rules, of, *fields[j], hit));
-    assert((picked.counted)(word.text@) == pick[k]) by {
-        assert(value_pick(keys, fields, true, pick)(fields[j].text@) == pick[keys.len() + j]);
-    }
+    hide(set_row);
+    hide(made_row);
+    hide(fits);
+    hide(under);
+    let k = lemma_counted_place(e, rules, of, keys, fields, n, t, pick, i);
     lemma_split_column(e, rules, of, keys, fields, n, t, pick, k);
 }
 

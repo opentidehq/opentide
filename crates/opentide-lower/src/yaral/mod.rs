@@ -10,6 +10,7 @@
 //!
 //! Verus: pending #5246
 
+mod absent;
 mod aggs;
 mod boxes;
 mod clauses;
@@ -88,6 +89,9 @@ pub(super) struct Placeholder {
     /// Its type. Of several, the first of [`Typed`]: the order of the lines has
     /// no meaning.
     typed: Option<Typed>,
+    /// Whether only events that may be absent have it, and a definition of it can
+    /// have a value without them, which something reads.
+    apart: bool,
 }
 
 /// A field that `match` groups by.

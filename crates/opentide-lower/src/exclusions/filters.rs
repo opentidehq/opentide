@@ -21,10 +21,9 @@ use crate::falco;
 use crate::form::{From, Json, Op, Plan, Predicate, Term, Unknown, Value as _};
 use crate::form::{copy, list, object, text};
 use crate::index::{Val, any_of, equal, negated, pure, test};
-use crate::kuery::{self, Mapped, literal, mapped, words};
+use crate::kuery::{self, Mapped, is_left_to_index, is_no_whole, literal, mapped, words};
 use crate::lucene;
 use crate::session::Lowered;
-use crate::texts::number::is_past;
 use crate::words::{Case, Truth, Wildcards};
 
 /// The module `lowered` of an Elastic rule's query with its exclusions: each entry, and
@@ -251,14 +250,19 @@ impl Clauses {
     }
 
     /// `term`: the field has the value.
+    // unproved(pending #5252)
     fn term(&self, field: &str, value: &Filter, caseless: bool) -> Predicate {
         let (of, is) = self.field(field);
         let says = value.to_text();
         let quoted = value.as_str().is_some();
         let typed = |ty: Ty| {
-            if matches!(ty, Ty::Int | Ty::Long) && is_past(&says) {
+            if matches!(ty, Ty::Int | Ty::Long) && is_no_whole(&says) {
                 // No whole number is.
                 return Predicate::literal(Truth::False);
+            }
+            // A `long` and a `double` field may read it as two numbers.
+            if ty == Ty::Unknown && is_left_to_index(&says) {
+                return boxed("term", &of, &says);
             }
             let (literal, readings) = literal(&says, quoted, ty);
             equal(&Val::new(of.again(), ty), &literal, readings)

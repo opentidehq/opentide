@@ -1,13 +1,15 @@
 //! Where a part stands and how the query writes it (`at`, `via`, `written`) say
 //! nothing of what the part is: read with them or without, it is the same.
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::canonical::get;
+use opentide_semantics::canonical::{canonical, get};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::form::{self, only, predicate_form, readers};
+use opentide_semantics::form::{self, is_plain, only, predicate_form, readers};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::json as formal;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::module as means;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::same_module::theorem_same_part;
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
@@ -303,6 +305,52 @@ pub proof fn lemma_dressed_plan(j: formal::Json, of: formal::Json, p: means::Pla
     reveal(says_plan);
     reveal(form::readers);
     assert((readers(deep + 1).plan)(of) == Some(p));
+}
+
+} // verus!
+
+verus! {
+
+/// Two values with one canonical form are one predicate: they differ in what says
+/// nothing of a module (`at`, `via`, `written`, `reason`) and in defaults alone.
+pub proof fn lemma_one_form(
+    a: formal::Json,
+    b: formal::Json,
+    p: means::Predicate,
+    q: means::Predicate,
+)
+    requires
+        canonical(a) == canonical(b),
+        is_plain(a),
+        is_plain(b),
+        says(a, p),
+        says(b, q),
+    ensures
+        p == q,
+{
+    reveal(says);
+    let n = choose|deep: nat| (#[trigger] readers(deep).predicate)(a) == Some(p);
+    let m = choose|deep: nat| (#[trigger] readers(deep).predicate)(b) == Some(q);
+    theorem_same_part(a, n);
+    theorem_same_part(b, m);
+}
+
+/// The same of two plans.
+pub proof fn lemma_one_form_plan(a: formal::Json, b: formal::Json, p: means::Plan, q: means::Plan)
+    requires
+        canonical(a) == canonical(b),
+        is_plain(a),
+        is_plain(b),
+        says_plan(a, p),
+        says_plan(b, q),
+    ensures
+        p == q,
+{
+    reveal(says_plan);
+    let n = choose|deep: nat| (#[trigger] readers(deep).plan)(a) == Some(p);
+    let m = choose|deep: nat| (#[trigger] readers(deep).plan)(b) == Some(q);
+    theorem_same_part(a, n);
+    theorem_same_part(b, m);
 }
 
 } // verus!

@@ -201,8 +201,13 @@ impl Lowering<'_> {
         self.loose = !first;
         let test = search.terms.as_ref().map(|t| self.search_test(t, &table));
         let test = test.unwrap_or_else(|| Predicate::literal(Truth::True));
-        let plan = self.window(table.plan, &search.times).filter(test);
-        Table { plan, ..table }
+        let table = if first {
+            self.window(table, &search.times, false)
+        } else {
+            table
+        };
+        self.timed.clear();
+        table.with(|plan| plan.filter(test))
     }
 
     // unproved(pending #5244)
@@ -271,7 +276,9 @@ impl Lowering<'_> {
                 let kept = Term::call("list_filter", vec![cut])
                     .with("as", "it")
                     .with("where", some);
-                put(table, field, full(kept), Column::TEXT)
+                // Where none is left the field stays, with no value: `mvexpand` drops such a row, and
+                // keeps one without the field (measured).
+                put(table, field, kept, Column::TEXT)
             }
             "nomv" => {
                 let Does::Nomv(Some(field)) = &of.does else {
@@ -292,6 +299,9 @@ impl Lowering<'_> {
                 self.mvexpand(field, &of.at, table)
             }
             "append" | "join" => self.with_subsearch(of, table)?,
+            // Splunk refuses it after some stages, such as `head`, and adds its
+            // rows to those before it after others, such as `eval` (measured).
+            "multisearch" if !first => return Err(table),
             "multisearch" => {
                 let Does::Multisearch(Some(parts)) = &of.does else {
                     return Err(table);
@@ -421,7 +431,7 @@ impl Lowering<'_> {
                 if !table.closed {
                     // What `_*` hides is Splunk's own, and no result has it.
                     if drops && name == "_*" {
-                        chosen.extend(["_raw".to_owned(), "_time".to_owned()]);
+                        chosen.extend(["_raw", "_time", "_indextime"].map(str::to_owned));
                         continue;
                     }
                     return Err(table);
@@ -533,6 +543,9 @@ impl Lowering<'_> {
             }
         }
         all.retain(|(old, new)| old != new);
+        let Some(all) = renamed(all, &table) else {
+            return Err(table);
+        };
         if all.is_empty() {
             // No column has the name: nothing is renamed.
             return Ok(table.with(|plan| plan.map(Vec::new())));
@@ -594,18 +607,24 @@ impl Lowering<'_> {
             if mode != "sed" || option("max_match").is_some() {
                 return Err(table);
             }
-            let Some((regex, new, first)) = sed(inside) else {
+            // Splunk reads its backslashes before `sed` does.
+            let Some((regex, new, first)) = sed(&unescaped(inside)) else {
                 return Err(table);
             };
+            if !first && !goes_on(&regex, &new) {
+                return Err(table);
+            }
             let column = Column {
                 kind: Kind::Text,
                 ..table.column(&field)
             };
             let term = if column.list {
                 let one = swapped(Term::element("it"), &regex, &new, first);
-                Term::call("list_map", vec![read])
-                    .with("as", "it")
-                    .with("do", one)
+                full(
+                    Term::call("list_map", vec![read])
+                        .with("as", "it")
+                        .with("do", one),
+                )
             } else {
                 swapped(read, &regex, &new, first)
             };
@@ -624,23 +643,49 @@ impl Lowering<'_> {
             return Err(table);
         }
         let (pattern, case) = super::expression::pattern(&regex);
-        let mut set = Vec::new();
-        for name in &names {
-            let mut found = Term::call("capture", vec![read.again()])
+        let capture = |name: &str| {
+            Term::call("capture", vec![read.again()])
                 .with("pattern", pattern)
                 .with("dialect", Dialect::Pcre)
                 .with("case", case)
-                .with("group", name.as_str())
-                .with("lists", "each");
-            if all {
-                found = found.with("all", true);
+                .with("group", name)
+                .with("lists", "each")
+        };
+        let table = pinned(table, |read| names.iter().any(|name| own(name) == read));
+        // An event has one `_raw`, until a stage sets it.
+        let one_raw = field == "_raw" && !table.columns.contains_key(&field);
+        let lists = table.column(&field).list && !one_raw;
+        let mut set = Vec::new();
+        for name in &names {
+            let first = capture(name);
+            let found = if all {
+                capture(name).with("all", true)
+            } else {
+                first.again()
+            };
+            if !table.may_have(name) {
+                set.push((own(name), if lists { full(found) } else { found }));
+                continue;
             }
-            if table.may_have(name) {
-                // What a field has already stays, with the new values after it.
-                let old = self.field(name, &table).plain();
-                found = full(Term::call("list_concat", vec![old, found]));
+            let old = self.field(name, &table).plain();
+            if !all && !lists {
+                set.push((own(name), Term::call("coalesce", vec![found, old])));
+                continue;
             }
-            set.push((own(name), found));
+            // The first match writes over what a field has already, and the matches after it add
+            // to it. Those in a field of several values all add to it (measured).
+            let mut over = vec![Predicate::present(first)];
+            if lists {
+                let several = Term::call("size", vec![read.again()]);
+                over.push(is(several, Op::Gt, whole(1)).negated());
+            }
+            let joined = Term::call("list_concat", vec![old.again(), found.again()]);
+            let some = Predicate::present(found.again());
+            let made = Term::choose(
+                vec![(Predicate::all(over), found), (some, joined)],
+                Some(old),
+            );
+            set.push((own(name), made));
         }
         let mut table = table.with(|plan| plan.map(set));
         for name in &names {
@@ -656,7 +701,8 @@ impl Lowering<'_> {
             return Err(table);
         };
         let mut names = names.clone();
-        if names.is_empty() && table.closed {
+        let every = names.is_empty() && table.closed;
+        if every {
             names = table.columns.names().to_vec();
         }
         if names.is_empty() || names.iter().any(|n| n.is_empty() || n.contains('*')) {
@@ -669,10 +715,14 @@ impl Lowering<'_> {
         let mut set = Vec::new();
         for name in &names {
             let of = self.field(name, &table).plain();
-            set.push((
-                own(name),
-                Term::call("coalesce", vec![of, Term::text(&with)]),
-            ));
+            let mut filled = Term::text(&with);
+            if every {
+                // A column that no row has a value in is none to Splunk, and is not filled.
+                let mut why = self.session.profile.unknown("fillnull");
+                why.id = format!("{}:{name}", why.id);
+                filled = Term::open(&why, Term::constant(Constant::Missing), filled);
+            }
+            set.push((own(name), Term::call("coalesce", vec![of, filled])));
         }
         for name in &names {
             let column = Column {
@@ -698,7 +748,12 @@ impl Lowering<'_> {
         if *other {
             return Err(table);
         }
-        let number = number.as_deref().or_else(|| option(of, "limit"));
+        // Splunk refuses a number beside `limit`.
+        let stated = option(of, "limit");
+        if number.is_some() && stated.is_some() {
+            return Err(table);
+        }
+        let number = number.as_deref().or(stated);
         let limit = match number.map(str::parse::<u32>) {
             None if *parts => return Err(table),
             None => Limit::by(Who::Default, 10),
@@ -772,8 +827,12 @@ impl Lowering<'_> {
         let Does::Sort(sort) = &of.does else {
             return Err(table);
         };
-        let number = sort.number.as_deref();
-        let number = number.or_else(|| of.options.first().map(|o| o.value.as_str()));
+        // `limit` wins over a number that stands by itself, wherever they are.
+        let number = match of.options.as_slice() {
+            [] => sort.number.as_deref(),
+            [one] if one.name == "limit" => Some(one.value.as_str()),
+            _ => return Err(table),
+        };
         let limit = match number.map(str::parse::<u32>) {
             None => Some(Limit::by(Who::Default, MOST_SORTED)),
             Some(Ok(0)) => None,
@@ -882,7 +941,7 @@ impl Lowering<'_> {
             plan.expand(
                 vec![(field.clone(), field.clone())],
                 DropKeep::Keep,
-                DropKeep::Keep,
+                DropKeep::Drop,
                 Maps::One,
             )
             .with("index", index.as_str())
@@ -1000,6 +1059,7 @@ impl Lowering<'_> {
             columns,
             closed: table.closed && inner.closed,
             clock: table.clock,
+            arrival: table.arrival,
             order: Running::Unknown,
         })
     }
@@ -1181,12 +1241,20 @@ fn union(tables: Vec<Table>) -> Table {
     // Rows with the event's own time beside rows with a column of that name have
     // the column alone.
     let own_time = clocks.iter().all(|c| *c == Clock::Own);
+    // So with the time of indexing, beside rows that lost it or have a column of that name.
+    let arrival = tables
+        .iter()
+        .all(|t| t.is_arrival("_indextime") || t.closed && !t.columns.contains_key("_indextime"));
     let mut plans = Vec::new();
     let mut times = Vec::new();
     for mut table in tables {
         if !own_time && table.clock == Clock::Own {
             let time = table.read("_time");
             table = put(table, "_time", time, Column::one(Kind::Time));
+        }
+        if !arrival && table.is_arrival("_indextime") {
+            let time = table.read("_indextime");
+            table = put(table, "_indextime", time, Column::one(Kind::Time));
         }
         if table.clock == Clock::Column {
             times.push(table.column("_time").kind);
@@ -1227,6 +1295,7 @@ fn union(tables: Vec<Table>) -> Table {
         columns,
         closed,
         clock,
+        arrival,
         order: Running::Unknown,
     }
 }
@@ -1311,6 +1380,40 @@ fn moved(table: Table, old: &str, new: &str, read: Term, column: Column) -> Tabl
     table.with(|plan| plan.map(set).with("drop", drop))
 }
 
+/// The pairs of a `rename`, each of which works on what those before it left. None where Splunk's
+/// answer is not known.
+///
+/// Of two pairs with one old name the last counts. The rest keep the order they are written in,
+/// unless a pair writes a name that an earlier one moves. Then the names decide (measured, for every
+/// two pairs over four names): `b as c, a as b` works as `a as b, b as c` does, since `a` is less than
+/// `b`, and `a as b, c as a` works as written. The first holds only where some row of the results has
+/// a value in each of `a` and `b`, and a search does not say so: the answer is not known. No such rule
+/// holds for more pairs that meet this way.
+// unproved(pending #5244)
+fn renamed(pairs: Vec<(String, String)>, table: &Table) -> Option<Vec<(String, String)>> {
+    let mut all: Vec<(String, String)> = Vec::new();
+    for (old, new) in pairs {
+        all.retain(|(before, _)| *before != old);
+        all.push((old, new));
+    }
+    let mut rest = all.as_slice();
+    while let Some(((x, t), after)) = rest.split_first() {
+        rest = after;
+        let Some((y, _)) = after.iter().find(|(_, new)| new == x) else {
+            continue;
+        };
+        // Whether a third pair shares a name with the two.
+        let names = [x, y, t];
+        let shares = |(old, new): &&(String, String)| names.contains(&old) || names.contains(&new);
+        let more = all.iter().filter(shares).count() > 2;
+        let as_written = t == y || x < y || !table.may_have(x) || !table.may_have(y);
+        if more || !as_written {
+            return None;
+        }
+    }
+    Some(all)
+}
+
 /// The columns a term reads.
 // unproved(pending #5244)
 pub(super) fn fields_of(of: &Json, into: &mut Vec<String>) {
@@ -1361,6 +1464,86 @@ fn sed(of: &str) -> Option<(String, String, bool)> {
     let new = groups(&new.replace("\\\\", "\u{0}")).replace('\u{0}', "\\");
     // `&` is the whole match in some seds, and was not asked of this one.
     (!new.contains('&')).then(|| (regex.clone(), new, first))
+}
+
+/// Whether `s/…/…/g` changes what every engine changes. Splunk cuts the text after each match and
+/// starts again on the rest, so what looks back finds nothing there, and after a match of nothing it
+/// goes on one character later, where others first ask for a longer match at the same place
+/// (measured: `s/\\b\\d/N/g` of `12` is `NN`, and `s/x*/-/g` of `abc` is `-a-b-c`).
+// unproved(pending #5244)
+fn goes_on(regex: &str, new: &str) -> bool {
+    use regex_syntax::hir::Look;
+    // `\A` holds at the start of each rest, and `^` only at the start of the text.
+    if regex.contains("\\A") || regex.len() > LONG || !simple_classes(regex) {
+        return false;
+    }
+    // What looks ahead is not read there: it is written as what may be nothing. `\<` is the edge of
+    // a word there.
+    let written = regex.replace("(?=", "(?:|").replace("(?!", "(?:|");
+    let written = written.replace("\\<", "<").replace("\\>", ">");
+    let Ok(of) = regex_syntax::parse(&written) else {
+        return false;
+    };
+    let says = of.properties();
+    if says
+        .look_set()
+        .iter()
+        .any(|look| !matches!(look, Look::Start | Look::End))
+    {
+        return false;
+    }
+    let once = says.look_set_prefix().contains(Look::Start);
+    takes_some(&of) || ((once || new.is_empty()) && nothing_last(&of))
+}
+
+/// How long a pattern of `sed` is read.
+const LONG: usize = 2000;
+
+/// Whether every match has a character. A part that never matches is not said to.
+// unproved(pending #5244)
+fn takes_some(of: &regex_syntax::hir::Hir) -> bool {
+    of.properties().minimum_len().is_some_and(|least| least > 0)
+}
+
+/// Whether the classes of a pattern are read as PCRE reads them, which has no class in a class and no
+/// `&&`, `--` or `~~`.
+// unproved(pending #5244)
+fn simple_classes(regex: &str) -> bool {
+    let mut inside = false;
+    let mut rest = regex.chars().peekable();
+    while let Some(c) = rest.next() {
+        match (c, rest.peek().copied()) {
+            ('\\', _) => {
+                rest.next();
+            }
+            ('[', Some(':')) if inside => {
+                // `[:space:]`
+                while rest.next().is_some_and(|c| c != ']') {}
+            }
+            ('[', _) if inside => return false,
+            ('&' | '-' | '~', Some(next)) if inside && next == c => return false,
+            ('[', _) => inside = true,
+            (']', _) => inside = false,
+            _ => {}
+        }
+    }
+    true
+}
+
+/// Whether a pattern matches nothing at a place only where it matches nothing longer there.
+// unproved(pending #5244)
+fn nothing_last(of: &regex_syntax::hir::Hir) -> bool {
+    use regex_syntax::hir::HirKind;
+    match of.kind() {
+        HirKind::Empty | HirKind::Literal(_) | HirKind::Class(_) | HirKind::Look(_) => true,
+        HirKind::Repetition(of) => of.greedy && nothing_last(&of.sub),
+        HirKind::Capture(of) => nothing_last(&of.sub),
+        HirKind::Concat(all) => all.iter().all(nothing_last),
+        HirKind::Alternation(all) => {
+            let before = all.split_last().map_or(&[][..], |(_, before)| before);
+            before.iter().all(takes_some) && all.iter().all(nothing_last)
+        }
+    }
 }
 
 /// The names of a pattern's groups.

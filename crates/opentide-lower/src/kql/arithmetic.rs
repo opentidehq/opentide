@@ -2,7 +2,8 @@
 //!
 //! Verus: pending #5243
 
-use super::convert::{converted, given, made, whole_of};
+use super::convert::{converted, whole_of};
+use super::rows::{given, made};
 use super::tree::Sign;
 use super::types::Type;
 use crate::form::{Argument, Boxed, Constant, Term, Why};

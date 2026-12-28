@@ -551,6 +551,150 @@ fn assert_boxed_whole(query: &str, name: &str, why: &str) {
     assert_eq!(main["args"][0]["const"], why, "{query}");
 }
 
+/// Events that may be absent are joined in each order where they are tested
+/// against each other, and once where an event that has to be there has all that
+/// they share.
+#[test]
+fn absent_events_are_joined_in_each_order_where_they_are_tested() {
+    // Each group is the names of events that share a variable no other has.
+    let rule = |groups: &[&str], tied: bool| {
+        let mut events = "$x = $z.principal.hostname\n".to_owned();
+        let mut condition = "$z".to_owned();
+        for (n, group) in groups.iter().enumerate() {
+            for (m, name) in group.chars().enumerate() {
+                if tied || m == 0 {
+                    events += &format!("$x = ${name}.principal.hostname\n");
+                }
+                events += &format!("$y{n} = ${name}.target.hostname\n");
+                condition += &format!(" and !${name}");
+            }
+        }
+        format!("rule r {{ events: {events} match: $x by 5m condition: {condition} }}")
+    };
+    let joins = |groups: &[&str]| {
+        let module = module_of(&rule(groups, true));
+        assert_eq!(boxes(&module), [""; 0], "{groups:?}");
+        let nodes = having(&module, "node");
+        nodes.iter().filter(|o| o["node"] == "join").count()
+    };
+    assert_eq!(joins(&["a", "b", "c"]), 3);
+    assert_eq!(joins(&["ab"]), 4);
+    assert_eq!(joins(&["ab", "c"]), 5);
+    assert_eq!(joins(&["abc"]), 9);
+    // What the second group is joined to is there once in each of its orders.
+    assert_eq!(joins(&["ab", "cd"]), 12);
+    assert_eq!(joins(&["ab", "cde"]), 21);
+    let many = "many absent events joined with each other";
+    for groups in [&["abcd"][..], &["abc", "def"], &["ab", "cd", "ef"]] {
+        assert_boxed_whole(&rule(groups, true), "yaral.condition", many);
+    }
+    let apart = "an absent event joined only with one that may be absent";
+    assert_boxed_whole(&rule(&["ab"], false), "yaral.condition", apart);
+    // `$d` is joined with `$c` alone, though `$c` is tested against `$a`.
+    let rule = "rule r { events: $x = $a.principal.hostname $x = $c.principal.hostname \
+                $d.principal.hostname = $c.target.hostname \
+                $a.src.hostname != $c.src.hostname match: $x by 5m \
+                condition: $a and #c >= 0 and #d >= 0 }";
+    assert_boxed_whole(rule, "yaral.condition", apart);
+    // The time of an entity is no such condition.
+    let time = "rule r { events: $x = $c.principal.hostname $x = $b.principal.hostname \
+                $g.graph.metadata.entity_type = \"ASSET\" match: $x by 5m \
+                condition: $c and #g >= 0 and #b >= 0 }";
+    assert_eq!(boxes(&module_of(time)), [""; 0]);
+}
+
+/// A variable of absent events only that is made of two others has a value where
+/// events that are there have one each, which the joins do not give it.
+#[test]
+fn a_variable_that_only_an_absent_event_can_make_is_a_box() {
+    let rule = |lines: &[&str], condition: &str| {
+        let events = lines.join(" ");
+        format!("rule r {{ events: {events} match: $x by 5m condition: {condition} }}")
+    };
+    let x = [
+        "$x = $a.principal.hostname",
+        "$x = $b.principal.hostname",
+        "$x = $c.principal.hostname",
+    ];
+    let y = ["$y = $a.target.hostname", "$y = $b.target.hostname"];
+    let z = ["$z = $b.src.hostname", "$z = $c.src.hostname"];
+    let q = ["$q = strings.concat($y, $z)", "$q != \"rr\""];
+    let apart = "a variable of absent events that others can make without them";
+    let mut lines = [&x[..], &y, &z, &q].concat();
+    let condition = "$c and !$a and #b >= 0";
+    assert_boxed_whole(&rule(&lines, condition), "yaral.condition", apart);
+    lines.reverse();
+    assert_boxed_whole(&rule(&lines, condition), "yaral.condition", apart);
+    // `$q` is also a field of an absent event, so one of the two lines gives it
+    // there and the other tests it.
+    let field = ["$q = $b.principal.userid"];
+    let mut lines = [&x[..], &y, &z, &q, &field].concat();
+    assert_boxed_whole(&rule(&lines, condition), "yaral.condition", apart);
+    lines.reverse();
+    assert_boxed_whole(&rule(&lines, condition), "yaral.condition", apart);
+    // Other events that have to be there have `$x` and `$y`, one each.
+    let apiece = [
+        "$x = $a.principal.hostname",
+        "$x = $c.principal.hostname",
+        "$y = $a.target.hostname",
+        "$y = $d.target.hostname",
+        "$q = strings.concat($x, $y)",
+        "$q != $c.src.hostname",
+    ];
+    let two = rule(&apiece, "$c and $d and !$a");
+    assert_boxed_whole(&two, "yaral.condition", apart);
+    // Two events that have to be there make `$q` of their fields.
+    let made = "$q = strings.concat($c.target.hostname, $d.src.hostname)";
+    let lines = [apiece[0], apiece[1], made, "$q = $a.target.hostname", q[1]];
+    let two = rule(&lines, "$c and $d and !$a");
+    assert_boxed_whole(&two, "yaral.condition", apart);
+    // Two such definitions have to agree, though nothing else reads `$q`.
+    let lines = [apiece[0], apiece[1], made, "$q = $a.target.hostname"];
+    let twice = [&lines[..], &["$q = strings.concat($d.src.hostname, $x)"]].concat();
+    let two = rule(&twice, "$c and $d and !$a");
+    assert_boxed_whole(&two, "yaral.condition", apart);
+    // A copy of `$q` reads it.
+    let copy = ["$q = $r", "$r = $a.target.hostname", "$r != \"rr\""];
+    let copied = [&lines[..3], &copy].concat();
+    let two = rule(&copied, "$c and $d and !$a");
+    assert_boxed_whole(&two, "yaral.condition", apart);
+    // Each section that can read it.
+    let events = lines.join(" ");
+    for (matched, rest) in [
+        ("$x, $q by 5m", "condition: $c and $d and !$a"),
+        (
+            "$x by 5m",
+            "outcome: $n = count($q) condition: $c and $d and !$a",
+        ),
+        ("$x by 5m", "condition: $c and $d and !$a and #q >= 0"),
+    ] {
+        let read = format!("rule r {{ events: {events} match: {matched} {rest} }}");
+        assert_boxed_whole(&read, "yaral.condition", apart);
+    }
+    // Every event may be absent: the rule is a box already.
+    let any = rule(&[&x[..], &y, &z, &q].concat(), "$a or $b or $c");
+    assert_boxed_whole(&any, "yaral.condition", "an event absent in one branch");
+
+    let joined = |lines: &[&str], condition: &str| {
+        let module = module_of(&rule(lines, condition));
+        assert_eq!(boxes(&module), [""; 0], "{lines:?}");
+    };
+    // Nothing reads `$q` but its definitions.
+    joined(&lines, "$c and $d and !$a");
+    // One of the two that make `$q` has it too.
+    let lines = [apiece[0], apiece[1], made, "$q = $c.src.hostname", q[1]];
+    joined(&lines, "$c and $d and !$a");
+    // An event that has to be there has `$q`.
+    let field = ["$q = $c.principal.userid"];
+    joined(&[&x[..], &y, &z, &q, &field].concat(), condition);
+    // No other event has `$y` or `$z`.
+    let own = ["$y = $b.target.hostname", "$z = $b.src.hostname"];
+    joined(&[&x[..], &own, &q].concat(), condition);
+    // One variable, and every event may be absent.
+    let one = ["$q = strings.to_lower($x)"];
+    joined(&[&x[..2], &one].concat(), "$a or $b");
+}
+
 /// `$a.x` would be a column of either stage.
 #[test]
 fn two_stages_of_one_name_make_the_query_a_box() {

@@ -83,6 +83,7 @@ mod built;
 mod by_key;
 mod by_order;
 mod called;
+mod came;
 mod canonical;
 mod cap;
 mod captures;
@@ -159,6 +160,7 @@ mod opening;
 mod option;
 mod order;
 mod ordered;
+mod parsed;
 mod part;
 mod parted;
 mod past;
@@ -172,6 +174,7 @@ mod position;
 mod printed;
 mod provenance;
 mod quick;
+mod quiet;
 mod raising;
 mod ranked;
 mod ratio;
@@ -235,6 +238,7 @@ mod zone;
 /// characters of a text, the digits in them, and the days of the calendar.
 pub mod spelled {
     pub use crate::moment::{day_of, days_of};
+    pub use crate::numeral::writes_number;
     pub use crate::read::{characters, digits, part, whole};
 }
 
@@ -276,6 +280,7 @@ pub use pattern::is_pattern_read;
 pub use position::{MOST_POSITIONS, TooMany, position};
 pub use printed::{Layout, format_number};
 pub use provenance::{Origin, provenance};
+pub use quiet::comes_apart;
 pub use read::{DEEPEST, read_text};
 pub use reads::{decides, lineage, reads};
 pub use remains::{bin, modulo};

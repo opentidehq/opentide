@@ -42,7 +42,7 @@ pub(super) struct Search {
 pub(super) struct When {
     /// Where it is.
     pub(super) at: At,
-    /// Its word, in small letters.
+    /// Its word, and its sign where that is no `=`: `earliest`, `earliest!=`.
     pub(super) word: String,
     /// Its value, without double quotes.
     pub(super) value: String,
@@ -195,6 +195,8 @@ pub(super) enum Says {
     Compare(Sign, String, Box<Expr>, Box<Expr>),
     /// `a IN (b, c)`.
     Among(Box<Expr>, Vec<Expr>),
+    /// `a IN `m``: a macro nobody gave stands for the list.
+    AmongMacro(Box<Expr>, Called),
     /// `a LIKE b`.
     Like(Box<Expr>, Box<Expr>),
     /// `a + b . c`: the first, and each other with the join before it.
@@ -307,8 +309,8 @@ pub(super) enum Does {
     /// `regex`: its one part; none where it has not one, or one of another
     /// shape.
     Regex(Option<Tested>),
-    /// `rex` and `erex`: what the one pattern holds between its quotes, as it
-    /// is written; none where there is not one.
+    /// `rex` and `erex`: what the one pattern holds between its quotes, or all
+    /// of one without quotes, as it is written; none where there is not one.
     Rex(Option<String>),
     /// `fillnull`: the fields it names; none where one is no name.
     Fill(Option<Vec<String>>),

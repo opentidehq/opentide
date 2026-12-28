@@ -69,6 +69,7 @@ pub mod part;
 pub mod pattern;
 pub mod perl;
 pub mod provenance;
+pub mod quiet;
 pub mod reading;
 pub mod records;
 pub mod same;
