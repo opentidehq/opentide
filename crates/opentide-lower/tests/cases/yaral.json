@@ -14230,7 +14230,7 @@
   "quiet": true
  },
  {
-  "name": "an absent event that comes first and is outside the time of a needed entity, candidate 0",
+  "name": "an absent event that comes first and is outside the time of a needed entity, held to each",
   "query": "rule r {\n  events:\n    $b.metadata.event_type = \"B\"\n    $c.metadata.event_type = \"C\"\n    $d.metadata.event_type = \"D\"\n    $x = $b.principal.hostname\n    $x = $c.principal.hostname\n    $x = $d.principal.hostname\n    $x = $g.graph.entity.hostname\n  match:\n    $x by 5m\n  outcome:\n    $n = count($c.metadata.event_type)\n    $nb = sum(if($b.metadata.event_type = \"B\", 1, 0))\n  condition:\n    $c and $d and $g and #b >= 0\n}",
   "covers": [
    "operator::event absent",
@@ -14290,7 +14290,7 @@
   "quiet": true
  },
  {
-  "name": "an absent event that comes first and is outside the time of a needed entity, candidate 1",
+  "name": "an absent event that comes first and is outside the time of a needed entity, held to one",
   "query": "rule r {\n  events:\n    $b.metadata.event_type = \"B\"\n    $c.metadata.event_type = \"C\"\n    $d.metadata.event_type = \"D\"\n    $x = $b.principal.hostname\n    $x = $c.principal.hostname\n    $x = $d.principal.hostname\n    $x = $g.graph.entity.hostname\n  match:\n    $x by 5m\n  outcome:\n    $n = count($c.metadata.event_type)\n    $nb = sum(if($b.metadata.event_type = \"B\", 1, 0))\n  condition:\n    $c and $d and $g and #b >= 0\n}",
   "covers": [
    "operator::event absent",

@@ -596,6 +596,11 @@ fn absent_events_are_joined_in_each_order_where_they_are_tested() {
                 $a.src.hostname != $c.src.hostname match: $x by 5m \
                 condition: $a and #c >= 0 and #d >= 0 }";
     assert_boxed_whole(rule, "yaral.condition", apart);
+    // The time of an entity is no such condition.
+    let time = "rule r { events: $x = $c.principal.hostname $x = $b.principal.hostname \
+                $g.graph.metadata.entity_type = \"ASSET\" match: $x by 5m \
+                condition: $c and #g >= 0 and #b >= 0 }";
+    assert_eq!(boxes(&module_of(time)), [""; 0]);
 }
 
 /// `$a.x` would be a column of either stage.

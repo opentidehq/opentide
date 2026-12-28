@@ -63,16 +63,20 @@ impl Lowering<'_, '_> {
     }
 
     /// Whether two inputs that may be absent are tested against each other, and
-    /// not only against those that have to be there. An entity and an event
-    /// with a time always are.
+    /// not only against those that have to be there: by a condition, or as an
+    /// entity and an event with a time.
     // unproved(pending #5246)
     fn linked(&self, events: &Events, one: usize, other: usize) -> bool {
         let timed = |entity, event| self.is_entity(entity) && self.has_time(event);
-        timed(one, other)
-            || timed(other, one)
-            || self
-                .shared(one, other)
-                .any(|(_, found)| self.is_open(found))
+        timed(one, other) || timed(other, one) || self.asked(events, one, other)
+    }
+
+    /// Whether a condition that needs two inputs that may be absent is tested of
+    /// them, and of none that has to be there in place of one.
+    // unproved(pending #5246)
+    fn asked(&self, events: &Events, one: usize, other: usize) -> bool {
+        self.shared(one, other)
+            .any(|(_, found)| self.is_open(found))
             || events.wheres.iter().any(|conjunct| {
                 let with = |input: usize| {
                     conjunct
@@ -138,11 +142,14 @@ impl Lowering<'_, '_> {
         // Where the other is absent, no page says which events this one is. For an
         // entity or a variable the condition page asks for an event that has to
         // be there.
-        if several
-            .clone()
-            .flatten()
-            .any(|input| !self.tied(events, *input))
-        {
+        if several.clone().any(|group| {
+            group.iter().any(|input| {
+                !self.tied(events, *input)
+                    && group
+                        .iter()
+                        .any(|of| of != input && self.asked(events, *input, *of))
+            })
+        }) {
             return Some("an absent event joined only with one that may be absent");
         }
         let copies: usize = several.clone().map(Vec::len).product();
