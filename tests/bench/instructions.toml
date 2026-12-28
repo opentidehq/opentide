@@ -171,13 +171,13 @@ parse_external = 17149960
 parse_external_allocations = 12055
 
 [spl]
-analyze_corpus = 8855230
+analyze_corpus = 8870192
 analyze_corpus_allocations = 19802
-analyze_external = 6872367
+analyze_external = 6882323
 analyze_external_allocations = 9069
-parse_corpus = 3691052
+parse_corpus = 3702460
 parse_corpus_allocations = 6031
-parse_external = 2486619
+parse_external = 2496377
 parse_external_allocations = 1878
 
 [yara]
