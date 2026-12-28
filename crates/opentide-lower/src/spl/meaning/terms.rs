@@ -26,7 +26,7 @@ use opentide_semantics::number::{number, real_times};
 use opentide_semantics::test::in_network;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::text::{
-    civil, day_number, digits_value, fold, is_number, leading, month_days, read_fraction,
+    civil, day_number, digits_value, fold, leading, month_days, read_fraction,
     read_number,
 };
 #[cfg(verus_keep_ghost)]
@@ -237,11 +237,11 @@ pub open spec fn is_network(t: Text) -> bool {
 
 /// Whether one value of a field is the value of the search, which is no `*` alone.
 pub open spec fn one_is(x: Value, t: Text, in_quotes: bool) -> bool {
-    // not measured: `u=""`.
+    // not measured: `u=""`, and a number past every double, `u=1e400`.
     if is_network(t) {
         // Page of `search`, "CIDR matching": `ip="10.10.10.0/24"`, also in quotes.
         in_network(as_splunk_has(x), Value::Str(t)) is True
-    } else if !in_quotes && is_number(t) && number(as_splunk_has(x)) is Some {
+    } else if !in_quotes && read_number(t) is Some && number(as_splunk_has(x)) is Some {
         // "`search u=10` keeps 10, 010, 10.0 and 1e1, `search u="10"` keeps 10".
         key(number(as_splunk_has(x))->0) == key(read_number(t)->0)
     } else {
@@ -340,7 +340,7 @@ pub(in crate::spl) open spec fn ordered(
         Truth::False
     } else {
         let x = as_splunk_has(listed(one(v))[0]);
-        if !in_quotes && is_number(t) && number(x) is Some {
+        if !in_quotes && read_number(t) is Some && number(x) is Some {
             said(stands(sign, keys(key(number(x)->0), key(read_number(t)->0))))
         } else {
             match as_text(x) {

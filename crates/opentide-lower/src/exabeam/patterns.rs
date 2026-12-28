@@ -143,6 +143,7 @@ spec fn matching() -> means::Op {
 }
 
 /// It says whether the text of a value has a match.
+#[verifier::spinoff_prover]
 proof fn lemma_regex_value(w: World, case: means::Choice<Case>, v: Value, pattern: Text)
     ensures
         compare(
