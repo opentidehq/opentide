@@ -6501,8 +6501,8 @@ impl Lower<'_> {
             let (calc, next) = &rest[n];
             proof! {
                 assert(rest@[n as int].1 == *next);
-                assert(decreases_to!(*node => rest@));
-                assert(decreases_to!(rest@ => rest@[n as int]));
+                assert(is_smaller_than(rest@, *node));
+                assert(is_smaller_than(rest@[n as int], rest@));
             }
             let name = long && n % NAMED == NAMED - 1 && n + 1 < rest.len();
             proof_with! { Ghost(start), Ghost(*first), Ghost(rest@), Ghost(n as nat) }
@@ -6964,12 +6964,12 @@ impl Lower<'_> {
     ) -> Number {
         proof_decl! { let ghost start = *self; }
         proof! {
-            assert(decreases_to!(*node => args@));
+            assert(is_smaller_than(args@, *node));
         }
         if let (Some(calc), true) = (calculation(name), args.len() == 2) {
             proof! {
-                assert(decreases_to!(args@ => args@[0]));
-                assert(decreases_to!(args@ => args@[1]));
+                assert(is_smaller_than(args@[0], args@));
+                assert(is_smaller_than(args@[1], args@));
             }
             let literals = [literal_of(&args[0]), literal_of(&args[1])];
             let left = self.number(&args[0]);
@@ -7023,8 +7023,8 @@ impl Lower<'_> {
         ))]
         while n < args.len() {
             proof! {
-                assert(decreases_to!(*node => args@));
-                assert(decreases_to!(args@ => args@[n as int]));
+                assert(is_smaller_than(args@, *node));
+                assert(is_smaller_than(args@[n as int], args@));
             }
             proof_decl! { let ghost before = *self; }
             let outer = self.reads.places;
