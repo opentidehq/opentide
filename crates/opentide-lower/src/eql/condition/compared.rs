@@ -6,13 +6,17 @@ use super::asked::{compares, followable, followed};
 use super::chain;
 #[cfg(verus_keep_ghost)]
 use super::connected::{answers, lemma_is};
+#[cfg(verus_keep_ghost)]
+use super::kinds::is_sound;
 use super::kinds::{Kind, Over, as_indexed, has_connective, is_above_zero, unsigned};
 #[cfg(verus_keep_ghost)]
-use super::nulls::sign_of;
+use super::nulls::{field_name, one_names, sign_of};
 #[cfg(verus_keep_ghost)]
 use super::planned::{
     holds_in, lemma_compare_answer, lemma_literals_values, lemma_numbers, order_of_numbers,
 };
+#[cfg(verus_keep_ghost)]
+use super::script::went_on;
 use super::script::{Number, signed};
 #[cfg(verus_keep_ghost)]
 use super::script::{columns_of, keeps_sound};
@@ -32,15 +36,16 @@ use super::{asked_of, renamed, truth_of};
 use crate::eql::meaning;
 #[cfg(verus_keep_ghost)]
 use crate::eql::meaning::conditions::{
-    another_in_a_list, anywhere, boxed_run, is_order, is_twice, mapped_in, of_condition, of_values,
-    order_of, planned_null, text_of_sign, twice_box, unordered, unplussed,
+    another_in_a_list, anywhere, boxed_run, field_kind, indexed_as, is_order, is_twice, mapped_in,
+    named_beside_null, number_kind, of_condition, of_index, of_values, order_of, past_whole,
+    planned_null, text_of_sign, twice_box, unordered, unplussed,
 };
 #[cfg(verus_keep_ghost)]
 use crate::eql::meaning::conditions::{has_null as nulls_within, is_condition as is_truth};
 #[cfg(verus_keep_ghost)]
-use crate::eql::meaning::values::{are_picks, literal_in, names_a_field, reads};
+use crate::eql::meaning::values::{are_picks, literal_in, names_a_field, reads, type_in};
 #[cfg(verus_keep_ghost)]
-use crate::eql::meaning::{Asked, asked, column_of, is_mapped, read_as};
+use crate::eql::meaning::{Asked, asked, column_of, is_mapped, open_name, read_as, value_of};
 #[cfg(verus_keep_ghost)]
 use crate::eql::value::of_a_kind;
 use crate::eql::value::{Literal, Reading};
@@ -50,10 +55,17 @@ use crate::form::Value as _;
 use crate::form::{Op, Predicate};
 use crate::index::{Order, Val, equal, ordered, test};
 #[cfg(verus_keep_ghost)]
-use crate::indexed::{Stands, all_stand, beside, itself, stands};
+use crate::indexed::{
+    Stands, Written, all_stand, beside, compared, is_beside, is_literal, is_one, is_ranged, itself,
+    op_of, stands,
+};
 #[cfg(verus_keep_ghost)]
 use crate::told::{lemma_literal_tells, true_when};
+#[cfg(verus_keep_ghost)]
+use crate::told::{second, worth};
 use crate::words::Truth;
+#[cfg(verus_keep_ghost)]
+use opentide_core::ByteSpan;
 use opentide_eql::reading::{Expr, Says, Sign};
 #[cfg(verus_keep_ghost)]
 use opentide_eql::reading::{lemma_parts_smaller, parts_of};
@@ -61,6 +73,8 @@ use opentide_eql::reading::{lemma_parts_smaller, parts_of};
 use opentide_semantics::env::Scope;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::meaning::World;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::Value as MeansValue;
 #[cfg(verus_keep_ghost)]
@@ -279,14 +293,12 @@ impl Lower<'_> {
         self.compared(left, right, sign, literal)
     }
 
-    // unproved(pending #5241)
-    #[verus_verify(external_body)]
     #[verus_spec(r =>
         requires
             !is_truth(*left),
             !nulls_within(*right),
             literal is Some <==> literal_in(*right) is Some,
-            literal matches Some(l) ==> literal_in(*right) == Some(l.means()),
+            literal matches Some(l) ==> literal_in(*right) == Some(l.means()) && is_sound(l),
             followable(*old(self), *left, sign, *right),
             !unordered(*left, sign),
         ensures
@@ -294,6 +306,189 @@ impl Lower<'_> {
             compares(*old(self), r, *left, sign, *right),
     )]
     pub(super) fn compared(
+        &mut self,
+        left: &Expr,
+        right: &Expr,
+        sign: Sign,
+        literal: Option<Literal>,
+    ) -> Cond {
+        match literal {
+            Some(literal) if self.asks_index(left, &literal) => {
+                proof_decl! { let ghost written = literal.means(); }
+                let r = self.of_field(left, right, sign, literal);
+                proof! { lemma_field_values_answer(*old(self), r, *left, sign, *right, written); }
+                r
+            }
+            literal => self.beside_value(left, right, sign, literal),
+        }
+    }
+
+    /// Whether the index is asked of a field that every event's index has, and
+    /// of a literal that is not rounded, nor a text read as a `double`.
+    #[verus_spec(r =>
+        ensures
+            r ==> asked_field(*left) && !(literal.means() is Null) && !is_minus_zero_written(
+                literal.means(),
+            ),
+            forall|q: Asked, w: World, at: Scope|
+                #![trigger self.fits(q, w, at)]
+                r && self.fits(q, w, at) ==> read_plainly(number_kind(q, *left), literal.means()),
+    )]
+    fn asks_index(&self, left: &Expr, literal: &Literal) -> bool {
+        matches!(
+            left.says,
+            Says::Field {
+                optional: false,
+                ..
+            }
+        ) && !matches!(literal, Literal::Null)
+            && !is_minus_zero(literal)
+            && match self.kind(left) {
+                Kind::Float => false,
+                Kind::Double => !matches!(literal, Literal::Text(_)),
+                _ => true,
+            }
+    }
+
+    /// Some value of the field meets the literal, and `!=` when none is equal.
+    #[verus_spec(r =>
+        requires
+            asked_field(*left),
+            !(literal.means() is Null),
+            !is_minus_zero_written(literal.means()),
+            is_sound(literal),
+            forall|q: Asked, w: World, at: Scope|
+                #![trigger old(self).fits(q, w, at)]
+                old(self).fits(q, w, at) ==> read_plainly(number_kind(q, *left), literal.means()),
+        ensures
+            followed(*old(self), *final(self)),
+            forall|q: Asked, w: World, at: Scope|
+                #![trigger old(self).fits(q, w, at)]
+                old(self).fits(q, w, at) ==> answers(
+                    w,
+                    r,
+                    at,
+                    Some(found(q, *left, sign, literal.means())),
+                ),
+    )]
+    fn of_field(&mut self, left: &Expr, right: &Expr, sign: Sign, literal: Literal) -> Cond {
+        let kind = self.kind(left);
+        proof_decl! { let ghost written = literal.means(); }
+        let literal = as_indexed(kind, literal);
+        proof_decl! { let ghost held = literal.means(); }
+        proof! {
+            assert forall|q: Asked, w: World, at: Scope| #![trigger old(self).fits(q, w, at)]
+                old(self).fits(q, w, at) implies kind.means() == field_kind(
+                    q,
+                    field_name(*left),
+                    type_in(q, *left),
+                ) && !(held is Null) && !is_minus_zero_written(held) && read_plainly(
+                    kind.means(),
+                    written,
+                ) by {
+                lemma_field_kind(q, *left);
+                lemma_indexed(kind.means(), written, type_in(q, *left));
+            }
+        }
+        self.start(false);
+        proof_decl! { let ghost start = *self; }
+        let of = self.value(left);
+        let readings = self.readings(&of, &literal);
+        proof_decl! { let ghost read = *self; }
+        proof! { lemma_field_read(start, read, *left); }
+        if matches!(sign, Sign::Eq | Sign::Ne) {
+            let is = equal(&of, &literal, readings);
+            proof_decl! { let ghost last = is; }
+            let is = self.answered(is, false);
+            proof_decl! { let ghost was = is; }
+            let r = Self::turned(is, matches!(sign, Sign::Ne));
+            proof! {
+                assert forall|q: Asked, w: World, at: Scope| #![trigger old(self).fits(q, w, at)]
+                    old(self).fits(q, w, at) implies answers(
+                        w,
+                        r,
+                        at,
+                        Some(found(q, *left, sign, written)),
+                    ) by {
+                    assert(start.fits(q, w, at));
+                    let (name, ty) = (field_name(*left), type_in(q, *left));
+                    let v = value_of(q, name);
+                    assert(worth(w, of.term, at, v));
+                    lemma_converted(q, name, ty, v, sign, written);
+                    let is_so = is_literal(
+                        q.env,
+                        q.own,
+                        v,
+                        ty,
+                        itself(written),
+                        meaning::conditions::readings(q, name, ty, written),
+                    );
+                    assert(all_stand(readings@, meaning::conditions::readings(q, name, ty, written)));
+                    assert(true_when(w, last, at, is_so));
+                    assert(answers(w, was, at, Some(is_so)));
+                    lemma_of_index(q, name, ty, sign, written);
+                }
+            }
+            return r;
+        }
+        let version = self.unknown("version", None);
+        let is = ordered(&of, order(sign), &literal, readings, &version);
+        proof_decl! { let ghost last = is; }
+        let found_one = self.answered(is, true);
+        proof_decl! { let ghost was = found_one; }
+        proof! { assert(one_names(seq![left, right])); }
+        let r = self.of_constants(found_one, &[left, right], false);
+        proof! {
+            assert forall|q: Asked, w: World, at: Scope| #![trigger old(self).fits(q, w, at)]
+                old(self).fits(q, w, at) implies answers(
+                    w,
+                    r,
+                    at,
+                    Some(found(q, *left, sign, written)),
+                ) by {
+                assert(start.fits(q, w, at));
+                assert(read.fits(q, w, at));
+                let (name, ty) = (field_name(*left), type_in(q, *left));
+                let v = value_of(q, name);
+                assert(worth(w, of.term, at, v));
+                lemma_converted(q, name, ty, v, sign, written);
+                let is_so = is_ranged(
+                    q.env,
+                    q.own,
+                    MeansValue::Time(q.now),
+                    v,
+                    ty,
+                    order_of(sign),
+                    itself(written),
+                    meaning::conditions::readings(q, name, ty, written),
+                    second(q.env, open_name("version"@)),
+                );
+                assert(all_stand(readings@, meaning::conditions::readings(q, name, ty, written)));
+                assert(true_when(w, last, at, is_so));
+                assert(answers(w, was, at, Some(is_so)));
+                lemma_of_index(q, name, ty, sign, written);
+            }
+        }
+        r
+    }
+
+    /// The same of any other side, and of a computed constant: the index is
+    /// asked of a field, else a script computes each value.
+    // unproved(pending #5241)
+    #[verus_verify(external_body)]
+    #[verus_spec(r =>
+        requires
+            !is_truth(*left),
+            !nulls_within(*right),
+            literal is Some <==> literal_in(*right) is Some,
+            literal matches Some(l) ==> literal_in(*right) == Some(l.means()) && is_sound(l),
+            followable(*old(self), *left, sign, *right),
+            !unordered(*left, sign),
+        ensures
+            followed(*old(self), *final(self)),
+            compares(*old(self), r, *left, sign, *right),
+    )]
+    fn beside_value(
         &mut self,
         left: &Expr,
         right: &Expr,
@@ -654,7 +849,9 @@ proof fn lemma_comparison_sides(q: Asked, whole: Expr, node: Expr, a: Expr, s: S
     requires
         node.says matches Says::Compare(l, t, o) && *l == a && t == s && *o == b,
     ensures
-        meaning::conditions::comparison(q, whole, node) == if names_a_field(b) && !names_a_field(a) {
+        meaning::conditions::comparison(q, whole, node) == if names_a_field(b) && !names_a_field(
+            a,
+        ) {
             meaning::conditions::sided(q, whole, node, b, meaning::conditions::mirrored(s), a)
         } else {
             meaning::conditions::sided(q, whole, node, a, s, b)
@@ -680,7 +877,12 @@ proof fn lemma_sided_box(old: Lower, r: Cond, left: Expr, sign: Sign, right: Exp
             && !planned_null(right),
         forall|q: Asked, w: World, at: Scope|
             #![trigger old.fits(q, w, at)]
-            old.fits(q, w, at) ==> answers(w, r, at, Some(asked(q, text_of_sign(sign), old.asking))),
+            old.fits(q, w, at) ==> answers(
+                w,
+                r,
+                at,
+                Some(asked(q, text_of_sign(sign), old.asking)),
+            ),
     ensures
         sides(old, r, left, sign, right),
 {
@@ -688,7 +890,12 @@ proof fn lemma_sided_box(old: Lower, r: Cond, left: Expr, sign: Sign, right: Exp
         #![trigger answers(w, r, at, meaning::conditions::sided(q, whole, node, left, sign, right))]
         joins(node, left, right) && node.at == old.asking && old.fits(q, w, at) && old.merged.is_of(
             whole,
-        ) implies answers(w, r, at, meaning::conditions::sided(q, whole, node, left, sign, right)) by {
+        ) implies answers(
+        w,
+        r,
+        at,
+        meaning::conditions::sided(q, whole, node, left, sign, right),
+    ) by {
         assert(meaning::conditions::sided(q, whole, node, left, sign, right) == Some(
             asked(q, text_of_sign(sign), node.at),
         ));
@@ -709,7 +916,12 @@ proof fn lemma_sided_condition(old: Lower, r: Cond, left: Expr, sign: Sign, righ
         #![trigger answers(w, r, at, meaning::conditions::sided(q, whole, node, left, sign, right))]
         joins(node, left, right) && node.at == old.asking && old.fits(q, w, at) && old.merged.is_of(
             whole,
-        ) implies answers(w, r, at, meaning::conditions::sided(q, whole, node, left, sign, right)) by {
+        ) implies answers(
+        w,
+        r,
+        at,
+        meaning::conditions::sided(q, whole, node, left, sign, right),
+    ) by {
         assert(meaning::conditions::sided(q, whole, node, left, sign, right) == of_condition(
             q,
             whole,
@@ -735,7 +947,12 @@ proof fn lemma_sided_turned(old: Lower, r: Cond, left: Expr, sign: Sign, right: 
         #![trigger answers(w, r, at, meaning::conditions::sided(q, whole, node, left, sign, right))]
         joins(node, left, right) && node.at == old.asking && old.fits(q, w, at) && old.merged.is_of(
             whole,
-        ) implies answers(w, r, at, meaning::conditions::sided(q, whole, node, left, sign, right)) by {
+        ) implies answers(
+        w,
+        r,
+        at,
+        meaning::conditions::sided(q, whole, node, left, sign, right),
+    ) by {
         assert(meaning::conditions::sided(q, whole, node, left, sign, right) == of_condition(
             q,
             whole,
@@ -761,7 +978,12 @@ proof fn lemma_sided_values(old: Lower, r: Cond, left: Expr, sign: Sign, right: 
         #![trigger answers(w, r, at, meaning::conditions::sided(q, whole, node, left, sign, right))]
         joins(node, left, right) && node.at == old.asking && old.fits(q, w, at) && old.merged.is_of(
             whole,
-        ) implies answers(w, r, at, meaning::conditions::sided(q, whole, node, left, sign, right)) by {
+        ) implies answers(
+        w,
+        r,
+        at,
+        meaning::conditions::sided(q, whole, node, left, sign, right),
+    ) by {
         assert(meaning::conditions::sided(q, whole, node, left, sign, right) == of_values(
             q,
             whole,
@@ -945,7 +1167,12 @@ proof fn lemma_values_box(old: Lower, r: Cond, left: Expr, sign: Sign, right: Ex
             || meaning::conditions::optional_among(left) && is_order(sign) && planned_null(right),
         forall|q: Asked, w: World, at: Scope|
             #![trigger old.fits(q, w, at)]
-            old.fits(q, w, at) ==> answers(w, r, at, Some(asked(q, text_of_sign(sign), old.asking))),
+            old.fits(q, w, at) ==> answers(
+                w,
+                r,
+                at,
+                Some(asked(q, text_of_sign(sign), old.asking)),
+            ),
     ensures
         compares(old, r, left, sign, right),
 {
@@ -998,7 +1225,13 @@ proof fn lemma_followable(old: Lower, left: Expr, sign: Sign, right: Expr)
         !meaning::conditions::optional_among(left),
         forall|q: Asked, w: World, at: Scope, whole: Expr|
             #![trigger old.fits(q, w, at), old.merged.is_of(whole)]
-            old.fits(q, w, at) && old.merged.is_of(whole) ==> !twice_box(q, whole, left, sign, right),
+            old.fits(q, w, at) && old.merged.is_of(whole) ==> !twice_box(
+                q,
+                whole,
+                left,
+                sign,
+                right,
+            ),
     ensures
         followable(old, left, sign, right),
 {
@@ -1026,7 +1259,12 @@ proof fn lemma_twice_answer(old: Lower, r: Cond, left: Expr, sign: Sign, right: 
             old.fits(q, w, at) ==> another_in_a_list(q, left, right),
         forall|q: Asked, w: World, at: Scope|
             #![trigger old.fits(q, w, at)]
-            old.fits(q, w, at) ==> answers(w, r, at, Some(asked(q, text_of_sign(sign), old.asking))),
+            old.fits(q, w, at) ==> answers(
+                w,
+                r,
+                at,
+                Some(asked(q, text_of_sign(sign), old.asking)),
+            ),
     ensures
         compares(old, r, left, sign, right),
 {
@@ -1052,7 +1290,12 @@ proof fn lemma_condition_boxed(old: Lower, r: Cond, condition: Expr, sign: Sign,
         !is_order(sign) ==> literal_in(other) is None,
         forall|q: Asked, w: World, at: Scope|
             #![trigger old.fits(q, w, at)]
-            old.fits(q, w, at) ==> answers(w, r, at, Some(asked(q, text_of_sign(sign), old.asking))),
+            old.fits(q, w, at) ==> answers(
+                w,
+                r,
+                at,
+                Some(asked(q, text_of_sign(sign), old.asking)),
+            ),
     ensures
         beside_condition(old, r, condition, sign, other),
 {
@@ -1091,6 +1334,332 @@ proof fn lemma_condition_unread(old: Lower, r: Cond, condition: Expr, sign: Sign
         assert(!meaning::conditions::is_condition(other));
         assert(of_condition(q, whole, old.asking, condition, sign, other) is None);
     }
+}
+
+/// A field that is not optional.
+spec fn asked_field(of: Expr) -> bool {
+    of.says matches Says::Field { optional, .. } && !optional
+}
+
+/// What the index finds of a field beside a literal.
+spec fn found(q: Asked, of: Expr, sign: Sign, literal: Written) -> bool {
+    of_index(q, field_name(of), type_in(q, of), sign, literal)
+}
+
+/// Whether it is the number -0.0.
+spec fn is_minus_zero_written(of: Written) -> bool {
+    of matches Written::Real(bits, _) && bits == 0x8000_0000_0000_0000u64
+}
+
+/// Whether a field of a kind reads a literal as it is: no `float` rounds it, and
+/// no `double` reads a text.
+spec fn read_plainly(kind: meaning::conditions::Kind, of: Written) -> bool {
+    !(kind is Float) && !(kind is Double && of is Text)
+}
+
+/// The kind of a field is that of its type, or `float`.
+proof fn lemma_field_kind(q: Asked, of: Expr)
+    requires
+        of.says is Field,
+    ensures
+        number_kind(q, of) == field_kind(q, field_name(of), type_in(q, of)),
+{
+    reveal_with_fuel(number_kind, 2);
+    reveal_with_fuel(type_in, 2);
+}
+
+/// Beside what is no `float`, a literal as the index has it is still a number
+/// that is not -0.0, and is not `null`.
+proof fn lemma_indexed(kind: meaning::conditions::Kind, of: Written, ty: Ty)
+    requires
+        !(kind is Float),
+        !(of is Null),
+        !is_minus_zero_written(of),
+    ensures
+        !(indexed_as(kind, of) is Null),
+        !is_minus_zero_written(indexed_as(kind, of)),
+{
+    assert(!past_whole(0x8000_0000_0000_0000u64)) by {
+        assert(0x8000_0000_0000_0000u64 % 0x8000_0000_0000_0000u64 == 0);
+    }
+}
+
+/// What the index makes of a literal does not change what it finds.
+proof fn lemma_converted(q: Asked, name: Seq<char>, ty: Ty, v: MeansValue, sign: Sign, of: Written)
+    requires
+        !(of is Null),
+    ensures
+        ({
+            let held = indexed_as(field_kind(q, name, ty), of);
+            let all = meaning::conditions::readings(q, name, ty, of);
+            &&& is_literal(q.env, q.own, v, ty, itself(held), all) == is_literal(
+                q.env,
+                q.own,
+                v,
+                ty,
+                itself(of),
+                all,
+            )
+            &&& is_ranged(
+                q.env,
+                q.own,
+                MeansValue::Time(q.now),
+                v,
+                ty,
+                order_of(sign),
+                itself(held),
+                all,
+                second(q.env, open_name("version"@)),
+            ) == is_ranged(
+                q.env,
+                q.own,
+                MeansValue::Time(q.now),
+                v,
+                ty,
+                order_of(sign),
+                itself(of),
+                all,
+                second(q.env, open_name("version"@)),
+            )
+        }),
+{
+    let kind = field_kind(q, name, ty);
+    let held = indexed_as(kind, of);
+    let all = meaning::conditions::readings(q, name, ty, of);
+    if held != of {
+        assert(ty is Int || ty is Long || ty is Double);
+        assert(!(held is Text) && !(held is Null));
+        assert(all =~= seq![Stands::Value(itself(held))]);
+        assert forall|one: MeansValue|
+            #![trigger is_one(q.env, q.own, v, ty, one, all[0])]
+            is_one(q.env, q.own, v, ty, one, all[0]) == compared(
+                q.env,
+                q.own,
+                means::Op::Eq,
+                v,
+                itself(held),
+            ) by {}
+        assert forall|one: MeansValue|
+            #![trigger is_beside(q.env, q.own, MeansValue::Time(q.now), v, ty, order_of(sign), one, all[0])]
+            is_beside(q.env, q.own, MeansValue::Time(q.now), v, ty, order_of(sign), one, all[0])
+                == compared(q.env, q.own, op_of(order_of(sign)), v, itself(held)) by {}
+    }
+}
+
+/// What `of_index` is, where the literal is no minus zero and the field no `float`.
+proof fn lemma_of_index(q: Asked, name: Seq<char>, ty: Ty, sign: Sign, of: Written)
+    requires
+        !(of is Null),
+        !is_minus_zero_written(of),
+        read_plainly(field_kind(q, name, ty), of),
+    ensures
+        of_index(q, name, ty, sign, of) == ({
+            let v = value_of(q, name);
+            let all = meaning::conditions::readings(q, name, ty, of);
+            match sign {
+                Sign::Eq => is_literal(q.env, q.own, v, ty, itself(of), all),
+                Sign::Ne => !is_literal(q.env, q.own, v, ty, itself(of), all),
+                _ => is_ranged(
+                    q.env,
+                    q.own,
+                    MeansValue::Time(q.now),
+                    v,
+                    ty,
+                    order_of(sign),
+                    itself(of),
+                    all,
+                    second(q.env, open_name("version"@)),
+                ),
+            }
+        }),
+{
+    let all = meaning::conditions::readings(q, name, ty, of);
+    let held = indexed_as(field_kind(q, name, ty), of);
+    lemma_indexed(field_kind(q, name, ty), of, ty);
+    if ty is Double && all == seq![Stands::Value(meaning::conditions::minus_zero())] {
+        assert(all[0] == Stands::Value(meaning::conditions::minus_zero()));
+        assert(field_kind(q, name, ty) is Double);
+        assert(!(held is Text));
+        assert(all[0] == Stands::Value(itself(held)));
+        assert(false);
+    }
+}
+
+/// A field that is not optional is read and makes the script sure.
+proof fn lemma_field_read(start: Lower, read: Lower, of: Expr)
+    requires
+        asked_field(of),
+        went_on(start, read, reads(of)),
+    ensures
+        read.reads.sure,
+{
+    assert(reads(of) =~= seq![(field_name(of), false)]);
+    assert(!reads(of)[0].1);
+}
+
+/// A field beside a literal is what the index finds of it.
+proof fn lemma_field_values_answer(
+    old: Lower,
+    r: Cond,
+    left: Expr,
+    sign: Sign,
+    right: Expr,
+    of: Written,
+)
+    requires
+        asked_field(left),
+        !(of is Null),
+        !is_minus_zero_written(of),
+        literal_in(right) == Some(of),
+        followable(old, left, sign, right),
+        forall|q: Asked, w: World, at: Scope|
+            #![trigger old.fits(q, w, at)]
+            old.fits(q, w, at) ==> answers(w, r, at, Some(found(q, left, sign, of))),
+    ensures
+        compares(old, r, left, sign, right),
+{
+    assert forall|q: Asked, w: World, at: Scope, whole: Expr|
+        #![trigger answers(w, r, at, of_values(q, whole, old.asking, left, sign, right))]
+        old.fits(q, w, at) && old.merged.is_of(whole) implies answers(
+        w,
+        r,
+        at,
+        of_values(q, whole, old.asking, left, sign, right),
+    ) by {
+        assert(old.merged.is_of(whole));
+        assert(!boxed_run(q, left, sign, right) && !twice_box(q, whole, left, sign, right));
+        lemma_field_values(q, whole, old.asking, left, sign, right, of);
+        assert(old.fits(q, w, at));
+    }
+}
+
+/// Nothing else boxes a field beside such a literal.
+proof fn lemma_field_values(
+    q: Asked,
+    whole: Expr,
+    at: ByteSpan,
+    left: Expr,
+    sign: Sign,
+    right: Expr,
+    of: Written,
+)
+    requires
+        asked_field(left),
+        !(of is Null),
+        !is_minus_zero_written(of),
+        literal_in(right) == Some(of),
+        !boxed_run(q, left, sign, right),
+        !twice_box(q, whole, left, sign, right),
+    ensures
+        of_values(q, whole, at, left, sign, right) == Some(found(q, left, sign, of)),
+{
+    hide(boxed_run);
+    hide(twice_box);
+    hide(named_beside_null);
+    hide(meaning::conditions::computed_beside);
+    hide(meaning::conditions::minus_zero_unknown);
+    hide(meaning::conditions::beside_constant);
+    hide(meaning::conditions::constants);
+    hide(unordered);
+    hide(mapped_in);
+    hide(found);
+    lemma_field_unboxed(q, whole, left, sign, right, of);
+    assert(mapped_in(q, left)) by {
+        lemma_field_bare(q, left);
+    }
+    lemma_field_beside(q, at, left, sign, right, of);
+}
+
+/// No other box is made of it.
+proof fn lemma_field_unboxed(
+    q: Asked,
+    whole: Expr,
+    left: Expr,
+    sign: Sign,
+    right: Expr,
+    of: Written,
+)
+    requires
+        asked_field(left),
+        !(of is Null),
+        !is_minus_zero_written(of),
+        literal_in(right) == Some(of),
+    ensures
+        !unordered(left, sign),
+        !twice_box(q, whole, right, sign, left),
+        !named_beside_null(left, sign, right),
+        !meaning::conditions::computed_beside(q, left, right),
+        !meaning::conditions::minus_zero_unknown(q, left, right),
+{
+    lemma_field_bare(q, left);
+    lemma_null_written(right);
+    assert(!planned_null(left)) by {
+        lemma_planned_null(left);
+    }
+    assert(!planned_null(right));
+    assert(!names_a_field(right)) by {
+        lemma_planned_null(right);
+        lemma_literal_no_name(right);
+    }
+}
+
+/// A literal names no field.
+proof fn lemma_literal_no_name(of: Expr)
+    requires
+        literal_in(of) is Some,
+    ensures
+        !names_a_field(of),
+    decreases of,
+{
+    lemma_names(of);
+    lemma_parts_smaller(of);
+    if let Says::Signed { of: x, .. } = of.says {
+        assert(parts_of(of) =~= seq![*x]);
+        lemma_literal_no_name(*x);
+    }
+}
+
+/// What a field is by its signs and its names.
+proof fn lemma_field_bare(q: Asked, of: Expr)
+    requires
+        asked_field(of),
+    ensures
+        literal_in(of) is None,
+        names_a_field(of),
+        mapped_in(q, of),
+        !meaning::conditions::is_product(of),
+        meaning::conditions::bare(q, of) == of,
+        meaning::conditions::signed_field(of) == Some((of, false)),
+{
+    lemma_parts_smaller(of);
+    assert(parts_of(of) =~= Seq::<Expr>::empty());
+    lemma_names(of);
+}
+
+/// The index is what such a field is asked of.
+proof fn lemma_field_beside(
+    q: Asked,
+    at: ByteSpan,
+    left: Expr,
+    sign: Sign,
+    right: Expr,
+    of: Written,
+)
+    requires
+        asked_field(left),
+        !(of is Null),
+        literal_in(right) == Some(of),
+    ensures
+        meaning::conditions::beside_constant(q, at, left, sign, right) == found(q, left, sign, of),
+{
+    hide(of_index);
+    lemma_field_bare(q, left);
+    lemma_null_written(right);
+    assert(!planned_null(right));
+    assert(!(right.says is Null));
+    assert(meaning::conditions::planned(q, right) == itself(of));
+    assert(!(itself(of) is Missing));
+    assert(meaning::conditions::gone_over(false, of) == of);
 }
 
 /// A script that is false of all it goes through is false.
