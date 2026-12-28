@@ -49,7 +49,7 @@ use opentide_semantics::dated::{
     written,
 };
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::env::{Fate, Scope, taken};
+use opentide_semantics::env::{Env, Fate, Scope, taken};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::form;
 #[cfg(verus_keep_ghost)]
@@ -61,7 +61,7 @@ use opentide_semantics::meaning::World;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::module::{self as means, Open};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::number::{Operation, arithmetic, operand};
+use opentide_semantics::number::{Operation, arithmetic, bin, down, operand};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::spelled::inner_of;
 #[cfg(verus_keep_ghost)]
@@ -281,8 +281,8 @@ pub(super) open spec fn offset_held(on: On, at: int, by: terms::Unit, signed: in
 /// A snap to a day, a month or a year reads the calendar, on clocks that are within a
 /// day of UTC.
 pub(super) open spec fn snap_held(on: On, at: int, by: Option<terms::Unit>) -> bool {
-    by matches Some(terms::Unit::Fixed(_))
-    |  | within_a_day(terms::ahead_at(on, at))
+    ||| by is Some && by->0 is Fixed
+    ||| within_a_day(terms::ahead_at(on, at))
 }
 
 /// What the offsets and snaps of a modifier are assumed to stay within, from an
@@ -895,7 +895,55 @@ pub(super) proof fn lemma_bin_step(
     assert(stands(on, w, sc, r, after_part(s), next, true, goal));
 }
 
+/// The bin of a time by a duration, from the epoch.
+proof fn lemma_cut(at: int, size: int, next: int)
+    requires
+        size > 0,
+        next == (at / size) * size,
+        fits(next),
+    ensures
+        bin(Held::Time(at), Held::Duration(size), Held::Time(0)) == Held::Time(next),
+{
+    assert(one(Held::Time(at)) == Held::Time(at));
+    assert(one(Held::Time(0)) == Held::Time(0));
+    assert(one(Held::Duration(size)) == Held::Duration(size));
+    assert(at - 0 == at);
+    assert(down(at, size) == at / size);
+}
+
+/// `bin` of a time and a duration cuts from the epoch.
+proof fn lemma_bin_gives(
+    e: Env,
+    at: int,
+    size: int,
+    next: int,
+    inner: spec_fn(int, Held) -> Fate<Held>,
+)
+    requires
+        size > 0,
+        next == (at / size) * size,
+        fits(next),
+    ensures
+        call(
+            e,
+            means::Function::Bin { width: means::Choice::Set(Held::Duration(size)), origin: None },
+            seq![Held::Time(at)],
+            false,
+            inner,
+        ) == Fate::<Held>::Ok(Held::Time(next)),
+{
+    hide(opentide_semantics::number::bin);
+    lemma_cut(at, size, next);
+    reveal(call);
+    reveal(opentide_semantics::function::function);
+    let values = seq![Held::Time(at)];
+    let own = values.map_values(|v: Held| one(v));
+    assert(own =~= values);
+    assert(own[0] == values[0]);
+}
+
 /// `bin` of a time with a width cuts from the epoch.
+#[verifier::spinoff_prover]
 proof fn lemma_bin_worth(
     w: World,
     sc: Scope,
@@ -957,11 +1005,7 @@ proof fn lemma_bin_worth(
             false,
             inner_of(w, f, here),
         ) == Fate::<Held>::Ok(v) by {
-            reveal(call);
-            reveal(opentide_semantics::function::function);
-            let own = values.map_values(|v: Held| one(v));
-            assert(own =~= values);
-            assert(own[0] == values[0]);
+            lemma_bin_gives(w.env, at, size, next, inner_of(w, f, here));
         }
         lemma_call_gives(w, f, x->Call_1, sc, values, v);
     }
@@ -1132,6 +1176,24 @@ pub(super) proof fn lemma_move_step(
     assert(stands(on, w, sc, r, after_part(s), next, snapped, goal));
 }
 
+/// The time a length before or after another, where 64 bits hold it.
+#[verifier::spinoff_prover]
+proof fn lemma_time_moves(minus: bool, at: int, long: int, next: int)
+    requires
+        next == if minus {
+            at - long
+        } else {
+            at + long
+        },
+        fits(next),
+    ensures
+        moves(!minus, Held::Time(at), Held::Duration(long)) == Held::Time(next),
+{
+    assert(1int * long == long && (-1int) * long == -long) by (nonlinear_arith);
+    assert(operand(Held::Time(at)) == Some(Held::Time(at)));
+    assert(operand(Held::Duration(long)) == Some(Held::Duration(long)));
+}
+
 /// `add` and `subtract` of a time and a length.
 proof fn lemma_sum_worth(
     w: World,
@@ -1194,17 +1256,7 @@ proof fn lemma_sum_worth(
         lemma_moved_gives(w, !minus, xs, sc, values[0], values[1]);
         assert(operand(values[0]) == Some(values[0]));
         assert(operand(values[1]) == Some(values[1]));
-        assert(moves(!minus, values[0], values[1]) == v) by {
-            assert(arithmetic(
-                if minus {
-                    Operation::Subtract
-                } else {
-                    Operation::Add
-                },
-                values[0],
-                values[1],
-            ) == v);
-        }
+        lemma_time_moves(minus, at, long, next);
     }
 }
 
@@ -1904,6 +1956,180 @@ pub(super) proof fn lemma_parse_worth(
             assert(own[0] == values[0]);
         }
         lemma_call_gives(w, f, x->Call_1, sc, values, v);
+    }
+}
+
+// ---- A word of the window
+/// Whether the number of seconds a signed number moves by, and where it lands, fit 64
+/// bits of nanoseconds.
+pub(super) open spec fn seconds_held(now: int, seconds: int) -> bool {
+    let length = if seconds < 0 {
+        -seconds
+    } else {
+        seconds
+    };
+    &&& fits(now)
+    &&& length * nanos() <= i64::MAX
+    &&& fits(now + seconds * nanos())
+}
+
+/// What the value of a word of the window is assumed to stay within, by what it is.
+pub(super) open spec fn reachable(on: On, s: Text) -> bool {
+    if s == "now"@ || s == "now()"@ {
+        true
+    } else if s.len() > 0 && leading(s) == s.len() {
+        fits(digits_value(s) * nanos())
+    } else if terms::seconds_off(s) is Some {
+        seconds_held(on.now, terms::seconds_off(s)->0)
+    } else {
+        held(on, s, on.now, false)
+    }
+}
+
+/// What the theorem of [`Lowering::moment`](super::Lowering) asks: the time of a search
+/// whose run starts at a whole second, and a value that the meaning reads, with what it
+/// assumes of it.
+pub(super) open spec fn asked_time(of: Lowering, on: On, w: World, sc: Scope, value: Text) -> bool {
+    &&& of.timely(on, w)
+    &&& terms::whole_run(on)
+    &&& terms::moment(on, value) is Some
+    &&& reachable(on, value)
+}
+
+/// The run's time.
+pub(super) proof fn lemma_now_worth(w: World, now: Term, sc: Scope)
+    requires
+        forall|x: means::Term| #[trigger] says_term(now.formal(), x) ==> x == means::Term::Now,
+    ensures
+        worth(w, now, sc, Held::Time(w.run.now)),
+{
+    assert forall|x: means::Term| #[trigger] says_term(now.formal(), x) implies gives(
+        w,
+        x,
+        sc,
+        Held::Time(w.run.now),
+    ) by {
+        reveal(gives);
+        reveal(opentide_semantics::meaning::term);
+    }
+}
+
+/// Neither `now` nor `now()` is a number.
+pub(super) proof fn lemma_digits_word(s: Text)
+    requires
+        s.len() > 0,
+        forall|i: int| 0 <= i < s.len() ==> is_ascii_digit(#[trigger] s[i]),
+    ensures
+        leading(s) == s.len(),
+        s != "now"@,
+        s != "now()"@,
+{
+    reveal_strlit("now");
+    reveal_strlit("now()");
+    lemma_leading_is(s, s.len() as int);
+    assert(is_ascii_digit(s[0]));
+}
+
+/// A sign and digits alone are so many seconds, which is what they are with an `s`.
+pub(super) proof fn lemma_seconds_off(
+    of: Lowering,
+    on: On,
+    w: World,
+    sc: Scope,
+    from: Term,
+    value: Text,
+)
+    requires
+        asked_time(of, on, w, sc, value),
+        value.len() > 1,
+        value[0] == '+' || value[0] == '-',
+        forall|i: int| 1 <= i < value.len() ==> is_ascii_digit(#[trigger] value[i]),
+        worth(w, from, sc, Held::Time(w.run.now)),
+    ensures
+        asked(of, on, w, sc, from, value.push('s'), on.now),
+        terms::relative(on, value.push('s'), on.now, false) == terms::moment(on, value),
+{
+    reveal_strlit("now");
+    reveal_strlit("now()");
+    reveal_strlit("s");
+    terms::lemma_whole_run(on);
+    let many = value.len() - 1;
+    let tail = value.skip(1);
+    assert forall|i: int| 0 <= i < many implies is_ascii_digit(#[trigger] tail[i]) by {
+        assert(tail[i] == value[i + 1]);
+    }
+    lemma_leading_is(tail, many);
+    assert(value != "now"@ && value != "now()"@) by {
+        assert(value[0] != 'n');
+    }
+    assert(leading(value) == 0);
+    let seconds = terms::seconds_off(value)->0;
+    assert(terms::seconds_off(value) is Some);
+
+    let text = value.push('s');
+    let body = text.skip(1);
+    assert(body =~= tail.push('s'));
+    assert forall|i: int| 0 <= i < many implies is_ascii_digit(#[trigger] body[i]) by {
+        assert(body[i] == value[i + 1]);
+    }
+    assert(!is_ascii_digit(body[many]));
+    lemma_leading_is(body, many);
+    assert(body.take(many) =~= tail);
+    let left = body.skip(many);
+    assert(left =~= seq!['s']);
+    assert(left.skip(1) =~= Seq::empty());
+    assert(terms::run(left) == 1) by {
+        assert(terms::run(left.skip(1)) == 0);
+    }
+    assert(left.take(1) =~= "s"@);
+    assert(body.skip(many + 1) =~= Seq::empty());
+    let next = on.now + seconds * nanos();
+    assert(terms::moved(on, on.now, terms::Unit::Fixed(nanos()), seconds) == Some(next));
+    assert(terms::unit("s"@) == Some(terms::Unit::Fixed(nanos())));
+    assert(terms::relative(on, Seq::empty(), next, false) == Some(next));
+    assert(terms::relative(on, text, on.now, false) == Some(next));
+    assert(held(on, Seq::empty(), next, false));
+    assert(held(on, text, on.now, false));
+}
+
+/// Another value that the meaning reads is offsets and a snap from now.
+pub(super) proof fn lemma_from_now(
+    of: Lowering,
+    on: On,
+    w: World,
+    sc: Scope,
+    from: Term,
+    value: Text,
+)
+    requires
+        asked_time(of, on, w, sc, value),
+        value != "now"@,
+        value != "now()"@,
+        !(value.len() > 1 && (value[0] == '+' || value[0] == '-') && forall|i: int|
+            1 <= i < value.len() ==> is_ascii_digit(#[trigger] value[i])),
+        !(value.len() > 0 && !(value[0] == '+' || value[0] == '-') && (forall|i: int|
+            0 <= i < value.len() ==> is_ascii_digit(#[trigger] value[i])) && digits_value(value)
+            <= i64::MAX),
+        worth(w, from, sc, Held::Time(w.run.now)),
+    ensures
+        asked(of, on, w, sc, from, value, on.now),
+        terms::relative(on, value, on.now, false) == terms::moment(on, value),
+{
+    terms::lemma_whole_run(on);
+    // Digits alone are a number, which fits where the meaning's time of it does.
+    if value.len() > 0 && leading(value) == value.len() {
+        lemma_leading(value);
+        assert(is_ascii_digit(value[0]));
+        assert(digits_value(value) * nanos() >= digits_value(value));
+    }
+    // So is a sign with them.
+
+    if terms::seconds_off(value) is Some {
+        let tail = value.skip(1);
+        lemma_leading(tail);
+        assert forall|i: int| 1 <= i < value.len() implies is_ascii_digit(#[trigger] value[i]) by {
+            assert(tail[i - 1] == value[i]);
+        }
     }
 }
 

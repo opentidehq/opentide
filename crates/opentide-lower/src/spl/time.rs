@@ -7,12 +7,12 @@ use super::meaning::terms;
 use super::meaning::{On, zone_of};
 #[cfg(verus_keep_ghost)]
 use super::times::{
-    a_unit, after_part, along, asked, carries, counted, first_part, gives_up, is_mark,
+    a_unit, after_part, along, asked, asked_time, carries, counted, first_part, gives_up, is_mark,
     lemma_along_end, lemma_along_given_up, lemma_along_start, lemma_along_step, lemma_along_unread,
-    lemma_bin_step, lemma_dates, lemma_day_step, lemma_format_worth, lemma_leading_is,
-    lemma_move_step, lemma_no_space, lemma_one_digit, lemma_parse_worth, lemma_past,
-    lemma_step_read, lemma_unmarked_is, no_step, on_way, says_step, small, stands, start_in,
-    step_of,
+    lemma_bin_step, lemma_dates, lemma_day_step, lemma_digits_word, lemma_format_worth,
+    lemma_from_now, lemma_leading_is, lemma_move_step, lemma_no_space, lemma_now_worth,
+    lemma_one_digit, lemma_parse_worth, lemma_past, lemma_seconds_off, lemma_step_read,
+    lemma_unmarked_is, no_step, on_way, says_step, small, stands, start_in, step_of,
 };
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
@@ -20,7 +20,7 @@ use crate::form::{Constant, Duration, Term};
 #[cfg(verus_keep_ghost)]
 use crate::made::{put_in, says_term};
 #[cfg(verus_keep_ghost)]
-use crate::told::worth;
+use crate::told::{lemma_constant_worth, worth};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::dated::format_time;
 #[cfg(verus_keep_ghost)]
@@ -723,24 +723,191 @@ impl Lowering<'_> {
     }
 }
 
+/// Whether every character from `from` on is a digit `0` to `9`.
+#[verus_spec(r =>
+    requires
+        from <= of@.len(),
+    ensures
+        r <==> forall|i: int|
+            from <= i < of@.len() ==> vstd::std_specs::char::is_ascii_digit(#[trigger] of@[i]),
+)]
+fn digits_from(of: &[char], from: usize) -> bool {
+    let mut i = from;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            from <= i <= of@.len(),
+            forall|k: int|
+                from <= k < i ==> vstd::std_specs::char::is_ascii_digit(#[trigger] of@[k]),
+        decreases of@.len() - i,
+    ))]
+    while i < of.len() {
+        if !of[i].is_ascii_digit() {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+/// The number that some digits write, where 64 bits hold it.
+#[verus_spec(r =>
+    requires
+        forall|i: int|
+            0 <= i < of@.len() ==> vstd::std_specs::char::is_ascii_digit(#[trigger] of@[i]),
+    ensures
+        match r {
+            Some(n) => n == digits_value(of@) && n >= 0,
+            None => digits_value(of@) > i64::MAX,
+        },
+)]
+#[expect(
+    clippy::question_mark,
+    reason = "a proof stands between the test and the return"
+)]
+fn number(of: &[char]) -> Option<i64> {
+    let mut i = 0;
+    let mut n: i64 = 0;
+    proof! {
+        assert(of@.take(0) =~= Seq::empty());
+        lemma_leading_is(of@, of@.len() as int);
+        assert(of@.take(of@.len() as int) =~= of@);
+    }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= of@.len(),
+            leading(of@) == of@.len(),
+            of@.take(of@.len() as int) == of@,
+            forall|k: int|
+                0 <= k < of@.len() ==> vstd::std_specs::char::is_ascii_digit(#[trigger] of@[k]),
+            n == digits_value(of@.take(i as int)),
+            n >= 0,
+        decreases of@.len() - i,
+    ))]
+    while i < of.len() {
+        proof! { lemma_one_digit(of@, i as int); }
+        let digit = i64::from(of[i] as u32 - 48);
+        let Some(shifted) = n.checked_mul(10) else {
+            proof! { lemma_past(of@, i as int); }
+            return None;
+        };
+        let Some(next) = shifted.checked_add(digit) else {
+            proof! { lemma_past(of@, i as int); }
+            return None;
+        };
+        n = next;
+        i += 1;
+    }
+    Some(n)
+}
+
+#[verus_verify]
 impl Lowering<'_> {
     /// The time `earliest=` or `latest=` gives.
-    // unproved(pending #5244)
+    #[expect(
+        clippy::question_mark,
+        reason = "a proof stands between the test and the return"
+    )]
+    #[verus_spec(r =>
+        ensures
+            final(self).stays(*old(self)),
+            forall|on: On, w: World, sc: Scope|
+                #[trigger] asked_time(*old(self), on, w, sc, of@) ==> (r matches Some(term) && worth(
+                    w,
+                    term,
+                    sc,
+                    Held::Time(terms::moment(on, of@)->0),
+                )),
+    )]
     pub(super) fn moment(&mut self, of: &str) -> Option<Term> {
+        proof_decl! { let ghost me = *self; }
+        let written = characters(of);
+        let signed = !written.is_empty() && (written[0] == '+' || written[0] == '-');
         // With a sign and no unit, it is so many seconds from now.
-        let signed = of.strip_prefix(['+', '-']);
-        if signed.is_some_and(|n| !n.is_empty() && n.bytes().all(|c| c.is_ascii_digit())) {
-            return self.relative(Term::now(), &format!("{of}s"));
+        if signed && written.len() > 1 && digits_from(&written, 1) {
+            let mut seconds = String::new();
+            seconds.push_str(of);
+            seconds.push('s');
+            let now = Term::now();
+            proof_decl! { let ghost from = now; }
+            proof! { assert(seconds@ =~= of@.push('s')); }
+            let r = self.relative(now, &seconds);
+            proof! {
+                assert forall|on: On, w: World, sc: Scope|
+                    #[trigger] asked_time(me, on, w, sc, of@) implies (r matches Some(term) && worth(
+                    w,
+                    term,
+                    sc,
+                    Held::Time(terms::moment(on, of@)->0),
+                )) by {
+                    lemma_now_worth(w, from, sc);
+                    lemma_seconds_off(me, on, w, sc, from, of@);
+                }
+            }
+            return r;
         }
-        if let Ok(seconds) = of.parse::<i64>() {
+        if !signed && !written.is_empty() && digits_from(&written, 0) {
+            proof! { lemma_leading_is(of@, of@.len() as int); }
             // `earliest=1` is the usual way to write "from the start".
-            return seconds
-                .checked_mul(1_000_000_000)
-                .map(|at| Term::constant(Constant::Time(at)));
+            if let Some(seconds) = number(&written) {
+                let Some(at) = seconds.checked_mul(1_000_000_000) else {
+                    proof! {
+                        assert forall|on: On, w: World, sc: Scope|
+                            !#[trigger] asked_time(me, on, w, sc, of@) by {
+                            lemma_digits_word(of@);
+                        }
+                    }
+                    return None;
+                };
+                let constant = Constant::Time(at);
+                proof_decl! { let ghost said = constant; }
+                let term = Term::constant(constant);
+                proof! {
+                    assert forall|on: On, w: World, sc: Scope|
+                        #[trigger] asked_time(me, on, w, sc, of@) implies worth(
+                        w,
+                        term,
+                        sc,
+                        Held::Time(terms::moment(on, of@)->0),
+                    ) by {
+                        lemma_digits_word(of@);
+                        lemma_constant_worth(w, said, term, sc);
+                    }
+                }
+                return Some(term);
+            }
         }
-        match of {
-            "now" | "now()" => Some(Term::now()),
-            _ => self.relative(Term::now(), of),
+        if of == "now" || of == "now()" {
+            let now = Term::now();
+            proof! {
+                assert forall|on: On, w: World, sc: Scope|
+                    #[trigger] asked_time(me, on, w, sc, of@) implies worth(
+                    w,
+                    now,
+                    sc,
+                    Held::Time(terms::moment(on, of@)->0),
+                ) by {
+                    lemma_now_worth(w, now, sc);
+                    terms::lemma_whole_run(on);
+                }
+            }
+            Some(now)
+        } else {
+            let now = Term::now();
+            proof_decl! { let ghost from = now; }
+            let r = self.relative(now, of);
+            proof! {
+                assert forall|on: On, w: World, sc: Scope|
+                    #[trigger] asked_time(me, on, w, sc, of@) implies (r matches Some(term) && worth(
+                    w,
+                    term,
+                    sc,
+                    Held::Time(terms::moment(on, of@)->0),
+                )) by {
+                    lemma_now_worth(w, from, sc);
+                    lemma_from_now(me, on, w, sc, from, of@);
+                }
+            }
+            r
         }
     }
 }
