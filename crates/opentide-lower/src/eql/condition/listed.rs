@@ -18,8 +18,14 @@ use crate::eql::meaning::values::{java_differs, matches_all, one_text_in, squash
 use crate::eql::meaning::{self, Asked};
 use crate::eql::value::{Folded, Literal, expression, folded, glob, wild};
 use crate::esql::value::Ty;
-use crate::form::{Op, Predicate, Term};
+#[cfg(verus_keep_ghost)]
+use crate::form::Value as _;
+use crate::form::{Choice, Op, Predicate, Term};
 use crate::index::{any_of, negated, test};
+#[cfg(verus_keep_ghost)]
+use crate::made::{Reads as _, says};
+#[cfg(verus_keep_ghost)]
+use crate::told::{lemma_tests_tell, lemma_text_worth, one_meets, tells, true_when, worth};
 use crate::words::{Case, Dialect, Span, Truth, Wildcards};
 use opentide_eql::reading::{Expr, How, Says};
 use opentide_lucene::regexp::collapse_quantifiers;
@@ -28,6 +34,10 @@ use opentide_mir::spelled::characters;
 use opentide_semantics::env::Scope;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::meaning::World;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::module as means;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::value::Value;
 use vstd::prelude::*;
 
 #[verus_spec(r => ensures r@ == text_of_how(how, false))]
@@ -85,6 +95,21 @@ fn in_java(pattern: &str) -> bool {
 
 verus! {
 
+/// Whether some value of `v` is one of these texts.
+spec fn among(w: World, case: Option<Case>, v: Value, texts: Seq<String>) -> bool {
+    one_meets(
+        w.env,
+        w.module.tokenizers,
+        means::Op::Eq,
+        match case {
+            Some(case) => case,
+            None => Case::Exact,
+        },
+        v,
+        texts.map_values(|t: String| Value::Str(t@)),
+    )
+}
+
 /// Whether a character is an operator of Lucene that Java reads otherwise.
 spec fn lucenes(c: char) -> bool {
     c == '@' || c == '~' || c == '&' || c == '<' || c == '>' || c == '#' || c == '"'
@@ -110,6 +135,85 @@ proof fn lemma_same(p: Seq<char>)
 }
 
 } // verus!
+
+/// Each text as a module writes it.
+#[verus_spec(r =>
+    ensures
+        r@.len() == texts@.len(),
+        forall|w: World, at: Scope, i: int|
+            #![trigger worth(w, r@[i], at, Value::Str(texts@[i]@))]
+            0 <= i < texts@.len() ==> worth(w, r@[i], at, Value::Str(texts@[i]@)),
+)]
+fn text_terms(texts: &[String]) -> Vec<Term> {
+    let mut all: Vec<Term> = Vec::new();
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= texts@.len(),
+            all@.len() == i,
+            forall|w: World, at: Scope, j: int|
+                #![trigger worth(w, all@[j], at, Value::Str(texts@[j]@))]
+                0 <= j < i ==> worth(w, all@[j], at, Value::Str(texts@[j]@)),
+        decreases texts@.len() - i,
+    ))]
+    while i < texts.len() {
+        proof_decl! { let ghost before = all@; }
+        let term = Term::text(&texts[i]);
+        proof_decl! { let ghost one = term; }
+        all.push(term);
+        proof! {
+            assert forall|w: World, at: Scope, j: int|
+                #![trigger worth(w, all@[j], at, Value::Str(texts@[j]@))]
+                0 <= j < i + 1 implies worth(w, all@[j], at, Value::Str(texts@[j]@)) by {
+                if j < i {
+                    assert(all@[j] == before[j]);
+                } else {
+                    lemma_text_worth(w, one, at, texts@[i as int]@);
+                }
+            }
+        }
+        i += 1;
+    }
+    all
+}
+
+/// Whether a value is one of some texts, in the letter case given; exact where
+/// none is.
+#[verus_spec(r =>
+    ensures
+        forall|w: World, at: Scope, v: Value|
+            #![trigger worth(w, of, at, v)]
+            worth(w, of, at, v) ==> true_when(w, r, at, among(w, case, v, texts@)),
+)]
+fn among_texts(of: Term, case: Option<Case>, texts: &[String]) -> Predicate {
+    proof_decl! { let ghost tested = of; }
+    let values = text_terms(texts);
+    proof_decl! { let ghost given = values@; }
+    let op = Op::Eq(match case {
+        Some(case) => {
+            proof! { case.lemma_reads(); }
+            Some(Choice::of(case))
+        }
+        None => None,
+    });
+    proof_decl! { let ghost asked = op; }
+    let r = test(of, op, values);
+    proof! {
+        let said = texts@.map_values(|t: String| Value::Str(t@));
+        assert forall|w: World, at: Scope, v: Value|
+            #![trigger worth(w, tested, at, v)]
+            worth(w, tested, at, v) implies true_when(w, r, at, among(w, case, v, texts@)) by {
+            assert forall|p: means::Predicate| #[trigger] says(r.formal(), p) implies
+                tells(w, p, at, among(w, case, v, texts@)) by {
+                assert forall|i: int| 0 <= i < given.len() implies worth(w, #[trigger] given[i], at, said[i]) && !(said[i] is List) by {
+                    assert(worth(w, given[i], at, Value::Str(texts@[i]@)));
+                }
+                lemma_tests_tell(w, p, tested, asked, given, at, v, said);
+            }
+        }
+    }
+    r
+}
 
 /// The text a regular expression alone matches, where one does.
 // unproved(library): Lucene's automaton tells it
@@ -326,10 +430,7 @@ impl Lower<'_> {
                     _ => is,
                 }
             }
-            (How::InFold, _, Some(texts)) => {
-                let texts = texts.iter().map(|t| Term::text(t)).collect();
-                test(of.term, Op::Eq(Some(case.into())), texts)
-            }
+            (How::InFold, _, Some(texts)) => among_texts(of.term, Some(case), &texts),
             (How::Is | How::Like | How::LikeFold, _, Some(texts)) => {
                 // `like` finds no empty text in the index.
                 let empty = script || how == How::Is;
@@ -370,7 +471,6 @@ impl Lower<'_> {
     /// node says it.
     // unproved(pending #5241)
     fn expressions(&self, of: &Term, case: Case, texts: &[String]) -> Option<Predicate> {
-        let terms = |texts: &[String]| texts.iter().map(|t| Term::text(t)).collect();
         if self.reads.script.is_none() {
             // One text alone is compared with it, in either case of ASCII.
             let one = matches!(texts, [only] if one_text(only).is_some());
@@ -390,7 +490,7 @@ impl Lower<'_> {
                 }
             };
             let op = Op::Regex(case.into(), Dialect::Lucene, "s", Span::Whole);
-            return Some(test(of.again(), op, terms(&texts)));
+            return Some(test(of.again(), op, text_terms(&texts)));
         }
         // A script compares with a text where only that one matches, and else has
         // Java read the pattern.
@@ -402,7 +502,7 @@ impl Lower<'_> {
         }
         texts.iter().all(|t| in_java(t)).then(|| {
             let op = Op::Regex(case.into(), Dialect::Java, "", Span::Whole);
-            test(of.again(), op, terms(texts))
+            test(of.again(), op, text_terms(texts))
         })
     }
 
@@ -411,12 +511,11 @@ impl Lower<'_> {
     /// operator.
     // unproved(pending #5241)
     fn patterns(&self, of: &Term, folded: bool, constant: bool, texts: &[String]) -> Predicate {
-        let (wild, plain): (Vec<_>, Vec<_>) = texts.iter().partition(|t| wild(t));
+        let (wild, plain): (Vec<_>, Vec<_>) = texts.iter().cloned().partition(|t| wild(t));
         let mut found = Vec::new();
         if !plain.is_empty() {
-            let op = Op::Eq(folded.then(|| self.folds().into()));
-            let plain = plain.iter().map(|t| Term::text(t)).collect();
-            found.push(test(of.again(), op, plain));
+            let case = folded.then(|| self.folds());
+            found.push(among_texts(of.again(), case, &plain));
         }
         if !wild.is_empty() {
             let case = if folded && !constant {
