@@ -176,17 +176,17 @@ pub open spec fn bare(e: Expr) -> (Expr, bool)
     }
 }
 
-/// The parts a condition is an `and` of, each with whether it is the opposite that is
-/// asked. An `and` under one `not` is one part: Elasticsearch does not turn it into an
+/// The parts a condition is an `and` of, each as `bare` reads it, with whether it is
+/// the opposite that is said, and as the query writes it, wrappers included. An `and` under one `not` is one part: Elasticsearch does not turn it into an
 /// `or` (measured).
-pub open spec fn conjuncts(e: Expr) -> Seq<(Expr, bool)>
+pub open spec fn conjuncts(e: Expr) -> Seq<(Expr, bool, Expr)>
     decreases e, 0nat,
     via conjuncts_ends
 {
     let (core, negated) = bare(e);
     match core.says {
         Says::And(of) if !negated => conjuncts_in(of, of@.len()),
-        _ => seq![(core, negated)],
+        _ => seq![(core, negated, e)],
     }
 }
 
@@ -214,7 +214,7 @@ pub(crate) proof fn bare_is_part(e: Expr)
 }
 
 /// The conjuncts of the first `n` of some parts.
-pub open spec fn conjuncts_in(of: Vec<Expr>, n: nat) -> Seq<(Expr, bool)>
+pub open spec fn conjuncts_in(of: Vec<Expr>, n: nat) -> Seq<(Expr, bool, Expr)>
     decreases of, n,
 {
     if n == 0 || n > of@.len() {
@@ -281,10 +281,15 @@ pub open spec fn is_field(e: Expr, name: Text) -> bool {
     e.says matches Says::Field { name: of, .. } && of@ == name
 }
 
-/// A literal of one sort: 0 a text, 1 a number, 2 a truth value.
+/// A constant of one sort: 0 a text, 1 a number, 2 a truth value. Elasticsearch works
+/// out what names no field before anything else (`ConstantFolding`): `-1`, `+1` and
+/// `1 + 0` are numbers to it (measured). A function of constants is left out
+/// (`is_computed`), since what sort it gives is not said here.
 pub open spec fn is_sort(e: Expr, sort: int) -> bool {
     ||| sort == 0 && e.says is Text
-    ||| sort == 1 && e.says is Number
+    ||| sort == 1 && (e.says is Number || ((e.says is Signed || e.says is Math) && fields_of(
+        e,
+    ).len() == 0))
     ||| sort == 2 && e.says is Bool
 }
 
@@ -304,7 +309,8 @@ pub open spec fn is_exact(e: Expr, how: How) -> bool {
 /// Whether a branch of an `or` says, once Elasticsearch has simplified it, that the
 /// field is one of some literals: `==` either way round, `in`, `like` and `regex` of
 /// exact patterns, an `or` of these, and these under `not`, `== true` and the like.
-/// Not `:`, `like~`, `regex~` or a pattern with a wildcard (measured).
+/// Not `:`, `like~`, `regex~`, a pattern with a wildcard, or `regex` of two patterns
+/// that differ, which is one pattern to it (measured).
 pub open spec fn equates(e: Expr, negated: bool, field: Text, sort: int) -> bool
     decreases e, 0nat,
 {
@@ -329,8 +335,9 @@ pub open spec fn equates(e: Expr, negated: bool, field: Text, sort: int) -> bool
             &&& not_in == negated
             &&& is_field(*of, field)
             &&& forall|i: int| 0 <= i < values@.len() ==> is_sort(#[trigger] values@[i], sort)
-            &&& how is In || ((how is Like || how is Regex) && forall|i: int|
-                0 <= i < values@.len() ==> is_exact(#[trigger] values@[i], how))
+            &&& how is In || ((how is Like || (how is Regex && (values@.len() == 1 || all_same(
+                values@,
+            )))) && forall|i: int| 0 <= i < values@.len() ==> is_exact(#[trigger] values@[i], how))
         },
         _ => false,
     }
@@ -355,6 +362,28 @@ pub open spec fn is_one_in(part: Expr) -> bool {
         equate_in(of, of@.len(), field, sort)
 }
 
+/// Whether two values are the one text.
+pub open spec fn is_same_text(a: Expr, b: Expr) -> bool {
+    a.says matches Says::Text(one) && (b.says matches Says::Text(other) && one@ == other@)
+}
+
+/// Whether all of some values are the one text.
+pub open spec fn all_same(values: Seq<Expr>) -> bool {
+    forall|i: int|
+        0 <= i < values.len() ==> is_same_text(#[trigger] values[i], values[0])
+}
+
+/// A list that Elasticsearch writes as an `or`, one branch for each value, and leaves
+/// one: `:`, `in~` and `like~` of two values that differ (`("x", "X")` too), and `like`
+/// with a wildcard among them. Not one value said again and again, `like` of exact
+/// patterns (that is an `in`), `in`, or `regex` and `regex~` (one pattern of all).
+/// From the parser of 9.5.6 and measured.
+pub open spec fn is_list_or(e: Expr) -> bool {
+    e.says matches Says::Among { how, values, .. } && !all_same(values@) && (how is Is
+        || how is InFold || how is LikeFold || (how is Like && exists|i: int|
+        0 <= i < values@.len() && !is_exact(#[trigger] values@[i], how)))
+}
+
 /// Whether there is an `or`, other than such an `in`, where a condition can stand.
 pub open spec fn holds_or(e: Expr) -> bool
     decreases e, 0nat,
@@ -364,6 +393,7 @@ pub open spec fn holds_or(e: Expr) -> bool
         Says::And(of) => holds_or_in(of, of@.len()),
         Says::Not(x) => holds_or(*x),
         Says::Compare(left, _, right) => holds_or(*left) || holds_or(*right),
+        Says::Among { .. } => is_list_or(e),
         _ => false,
     }
 }
@@ -403,18 +433,13 @@ pub open spec fn place(names: Seq<Text>, name: Text) -> int
 pub open spec fn meets_part(
     log: Log,
     part: Expr,
-    negated: bool,
+    written: Expr,
     from: Seq<Text>,
     to: Seq<Text>,
     row: Record,
 ) -> bool {
     let first = fields_of(part)[0];
-    let asked = if negated {
-        Expr { at: part.at, says: Says::Not(Box::new(part)) }
-    } else {
-        part
-    };
-    selects(asked_at(log, seq![(first, to[place(from, first)])], row), asked)
+    selects(asked_at(log, seq![(first, to[place(from, first)])], row), written)
 }
 
 /// Whether an event of the step `to` meets all that the step `from` asks of its keys.
@@ -434,7 +459,7 @@ pub open spec fn asks_of(log: Log, by: Seq<Key>, from: Term, to: Term, row: Reco
             ) ==> meets_part(
                 log,
                 conjuncts(condition)[i].0,
-                conjuncts(condition)[i].1,
+                conjuncts(condition)[i].2,
                 theirs,
                 mine,
                 row,
@@ -516,10 +541,42 @@ pub open spec fn is_other_optional(e: Expr, keys: Seq<Text>) -> bool {
     e.says matches Says::Field { name, optional } && optional && !keys.contains(name@)
 }
 
-/// A step with an `or` that names a key, is no `in`, and that Elasticsearch may
-/// simplify into something it does ask of the other steps: one with a branch it folds,
-/// or with the same branch twice (`k like "x*" or k like "x*"` is asked, measured).
-/// Not modelled.
+/// A function, a comparison or another condition that names no field:
+/// Elasticsearch works it out first, to a value that is not said here.
+pub open spec fn is_computed(e: Expr) -> bool {
+    is_function(e) && !(e.says is Signed || e.says is Math) && fields_of(e).len() == 0
+}
+
+/// Whether a comparison with such a value stands in a condition: `k == concat("x")`,
+/// `x == (1 == 1)`.
+pub open spec fn holds_computed(e: Expr) -> bool
+    decreases e, 0nat,
+{
+    match e.says {
+        Says::And(of) => holds_computed_in(of, of@.len()),
+        Says::Or(of) => holds_computed_in(of, of@.len()),
+        Says::Not(x) => holds_computed(*x),
+        Says::Compare(left, sign, right) => ((sign is Eq || sign is Ne) && (is_computed(*left)
+            || is_computed(*right))) || holds_computed(*left) || holds_computed(*right),
+        _ => false,
+    }
+}
+
+/// Whether one of the first `n` of some parts holds such a comparison.
+pub open spec fn holds_computed_in(of: Vec<Expr>, n: nat) -> bool
+    decreases of, n,
+{
+    if n == 0 || n > of@.len() {
+        false
+    } else {
+        holds_computed_in(of, (n - 1) as nat) || holds_computed(of@[n - 1])
+    }
+}
+
+/// A step with a part that names a key and that Elasticsearch may read otherwise than
+/// `is_asked` says: a comparison of a condition with a computed truth value, or an
+/// `or`, no `in`, that has such a comparison, a branch Elasticsearch folds, or the
+/// same branch twice (`k like "x*" or k like "x*"` is asked, measured). Not modelled.
 pub open spec fn is_rewritten(query: Text, by: Seq<Key>, term: Term) -> bool {
     let keys = names_of(keys_at(by, term));
     term.events matches Some(events) && (events.condition matches Some(condition) && exists|i: int|
@@ -532,15 +589,20 @@ pub open spec fn is_rewritten(query: Text, by: Seq<Key>, term: Term) -> bool {
 
 /// Such a part.
 pub open spec fn is_rewritten_part(query: Text, part: Expr, keys: Seq<Text>) -> bool {
-    part.says matches Says::Or(of) && !is_one_in(part) && (exists|i: int|
-        0 <= i < fields_of(part).len() && keys.contains(#[trigger] fields_of(part)[i])) && ((exists|
-        i: int,
-    |
-        0 <= i < of@.len() && is_folded(#[trigger] of@[i], keys)) || exists|i: int, j: int|
-        0 <= i < j < of@.len() && source_at(query, (#[trigger] of@[i]).at) == source_at(
-            query,
-            (#[trigger] of@[j]).at,
-        ))
+    &&& exists|i: int|
+        0 <= i < fields_of(part).len() && keys.contains(#[trigger] fields_of(part)[i])
+    &&& {
+        ||| part.says matches Says::Compare(left, sign, right) && (sign is Eq || sign is Ne) && ((
+        is_computed(*left) && is_function(*right)) || (is_computed(*right) && is_function(*left)))
+        ||| part.says matches Says::Or(of) && !is_one_in(part) && (holds_computed(part) || (exists|
+            i: int,
+        |
+            0 <= i < of@.len() && is_folded(#[trigger] of@[i], keys)) || exists|i: int, j: int|
+            0 <= i < j < of@.len() && source_at(query, (#[trigger] of@[i]).at) == source_at(
+                query,
+                (#[trigger] of@[j]).at,
+            ))
+    }
 }
 
 } // verus!
