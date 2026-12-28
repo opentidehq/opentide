@@ -503,3 +503,82 @@ fn a_star_alone_of_a_field_cut_into_words_is_left_to_the_index() {
         assert_eq!(taken(ECS, &clause), not(&asked), "{clause}");
     }
 }
+
+/// Each `via` of a module, as the names and definitions in it, and what it stands on.
+fn named(of: &Json, into: &mut Vec<(Vec<String>, String)>) {
+    match of {
+        Json::Object(members) => {
+            if let Some(Json::Array(steps)) = members.get("via") {
+                let steps = steps.iter().map(Json::to_compact).collect();
+                into.push((steps, of.to_compact()));
+            }
+            for (_, one) in members.iter() {
+                named(one, into);
+            }
+        }
+        Json::Array(all) => all.iter().for_each(|one| named(one, into)),
+        _ => {}
+    }
+}
+
+/// Of two exclusions, each test names its own, with its home, and the filter both.
+fn holds_the_names_of_two(module: &str) {
+    let step =
+        |name: &str, home: &str| format!(r#"{{"name":"exclusion::{name}","definition":"{home}"}}"#);
+    let (one, other) = (step("one", "rule"), step("other", "shared.toml"));
+    let mut found = Vec::new();
+    named(&Json::parse(module).unwrap(), &mut found);
+    let on = |via: &[&String]| -> Vec<&str> {
+        let is = |steps: &Vec<String>| steps.iter().eq(via.iter().copied());
+        let found = found.iter().filter(|(steps, _)| is(steps));
+        found.map(|(_, of)| of.as_str()).collect()
+    };
+    assert_eq!(on(&[&one, &other]).len(), 1, "{module}");
+    for (step, value, not) in [(&one, "\"aa\"", "\"bb\""), (&other, "\"bb\"", "\"aa\"")] {
+        let [test] = on(&[step])[..] else {
+            panic!("{step} is not on one test: {module}");
+        };
+        assert!(test.contains(value) && !test.contains(not), "{test}");
+    }
+}
+
+#[test]
+fn each_of_two_exclusions_is_named_by_its_own_test() {
+    let entries = || {
+        let shared = Entry {
+            name: "other".to_owned(),
+            home: "shared.toml".to_owned(),
+        };
+        [entry("one"), shared]
+    };
+
+    let context = kuery::Context {
+        indices: ECS,
+        ..Default::default()
+    };
+    let lowered = kuery::lower("event.code: 1", context).unwrap();
+    let clause =
+        |value: &str| Json::parse(&term("user.name", &format!(r#""value":"{value}""#))).unwrap();
+    let [one, other] = entries();
+    let beside = [(one, clause("aa")), (other, clause("bb"))];
+    holds_the_names_of_two(&filtered(lowered, &beside, ECS).unwrap().module.write());
+
+    let definitions = Definitions::default();
+    let lowered = falco::lower("evt.type = open", &definitions).unwrap();
+    let exception = |values: Vec<Item>| Exception {
+        name: "known".to_owned(),
+        fields: Some(Strs::Many(vec!["proc.name".into()])),
+        comps: None,
+        values,
+    };
+    let of = |value: &str| exception(vec![Item::List(vec![Item::Scalar(value.into())])]);
+    let [one, other] = entries();
+    // The first has no values, so it excludes nothing and is named nowhere.
+    let beside = [
+        (entry("none"), exception(Vec::new())),
+        (one, of("aa")),
+        (other, of("bb")),
+    ];
+    let made = excepted(lowered, &beside, &definitions).unwrap();
+    holds_the_names_of_two(&made.module.write());
+}
