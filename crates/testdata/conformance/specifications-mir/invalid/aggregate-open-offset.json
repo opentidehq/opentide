@@ -1,0 +1,20 @@
+{
+  "about": "the `offset` of a `lag` is part of what the query asks, and never open",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "window",
+        "input": {"node": "source", "name": "events"},
+        "partition": [],
+        "order": [{"by": {"field": "$time"}, "dir": "asc", "missing": "first"}],
+        "frame": "all",
+        "aggs": [{"name": "n", "agg": "lag", "of": {"field": "x"}, "offset": {"open": [1, 2], "id": "test:x", "reason": "the page does not say"}}]
+      }
+    },
+    "alert": null
+  },
+  "says": "offset"
+}

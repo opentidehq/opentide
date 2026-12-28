@@ -294,6 +294,21 @@ id = "spl-parse-only-subsearch"
 reason = "Splunk's search/parser answers \"This search cannot be parsed when parse_only is set to true\" for a subsearch it would have to run first (`where NOT [| makeresults ...]`). It is a limit of parse_only, not a syntax error: a deployed detection uses the form."
 paths = ["crates/testdata/oracles/spl/where_not_subsearch.spl"]
 
+[[spl]]
+id = "spl-parse-only-lookup-subsearch"
+reason = "The same answer, for `lookup [ search index=other ] host`. Whether Splunk takes it once the subsearch has run is not known. It takes the query's other lookups."
+paths = ["crates/testdata/corpus/spl/lookup_command__valid.loose.spl"]
+
+# Queries that name what the oracle's Splunk does not hold.
+
+[[spl]]
+id = "spl-instance-state"
+reason = "Splunk refuses these for what it holds, not for how they are written: the lookup table `owners`, the data model `Network` and the saved search `users` do not exist. It takes both queries with `owners.csv` and `Endpoint.Processes`, and without the saved search."
+paths = [
+  "crates/testdata/corpus/spl/inputlookup_command__valid.commas.spl",
+  "crates/testdata/corpus/spl/join_command__valid.dataset.spl",
+]
+
 # Names: data/catalogs/spl/commands.toml against Splunk searchbnf.conf.
 
 [[spl]]
@@ -800,6 +815,24 @@ short = [
   '^([^"\\`]|\\.|"[^"]*"|```[^`]*```)*(?<!=)===(?!=)',
   '^index=i *,,+(a|\\)',
 ]
+
+[[spl]]
+id = "spl-short-empty-pipeline"
+reason = "Kept on purpose. Splunk takes a lone `|` and a subsearch with no search in it (`[]`, `[|]`), which ask for nothing."
+ours = "rejects"
+short = ['^\|$', '\[ (\| )?\]']
+
+[[spl]]
+id = "spl-short-search-comma"
+reason = "Kept on purpose. Splunk skips a comma right after `search`, where a term should be."
+ours = "rejects"
+short = ['(^|[|\[] )search ,']
+
+[[spl]]
+id = "spl-short-macro-field"
+reason = "A gap (#5722). Splunk expands a macro before it parses, so a comparison may follow one that holds a field's name; ours reads the macro as a term."
+ours = "rejects"
+short = ['`probe_search` =']
 
 [[spl]]
 id = "spl-short-glued-directive"

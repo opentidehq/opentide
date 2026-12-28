@@ -750,7 +750,7 @@ pub(crate) fn capture_named(
 #[verus_spec(r =>
     ensures
         match r {
-            Ok(r) => matches_of(sought, Asks::First, read_of(*v)) matches Some(m) && value_of(r) == {
+            Ok(r) => matches_of(sought, Asks::Groups, read_of(*v)) matches Some(m) && value_of(r) == {
                 let values = at_most(each_named(m, empty), most_of(most));
                 if values.len() == 0 && !empty {
                     Means::Missing
@@ -769,7 +769,7 @@ pub(crate) fn capture_all_named(
     budget: &Budget,
 ) -> Result<Value, Ended> {
     let s = text_in(v);
-    let (of, all) = every_match(sought, Asks::First, &s, budget)?;
+    let (of, all) = every_match(sought, Asks::Groups, &s, budget)?;
     #[expect(
         clippy::cast_possible_truncation,
         reason = "it is below how many there are"

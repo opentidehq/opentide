@@ -8,7 +8,7 @@
 //! Only ghost code: a normal build has none of it. `drafts` says the same of what
 //! the constructors of [`crate::form`] make.
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::env::{Ask, Env, Fate, Reply, Scope, Stop, each};
+use opentide_semantics::env::{Ask, Env, Fate, Reply, Scope, Stop, both, each};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::function::call;
 #[cfg(verus_keep_ghost)]
@@ -737,10 +737,9 @@ pub open spec fn compared(
     f: Fate<Value>,
     values: Fate<Seq<Value>>,
 ) -> Fate<Truth> {
-    match (f, values) {
-        (Err(stop), _) => Err(stop),
-        (_, Err(stop)) => Err(stop),
-        (Ok(v), Ok(values)) => Ok(test(e, tokenizers, p, v, values)),
+    match both(f, values) {
+        Err(stop) => Err(stop),
+        Ok((v, values)) => Ok(test(e, tokenizers, p, v, values)),
     }
 }
 

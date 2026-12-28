@@ -1,0 +1,11 @@
+{
+  "about": "a suppression by a key says what an alert without one is",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {"main": {"node": "source", "name": "events"}},
+    "alert": {"schedule": {"every": "1h", "lookback": "1h"}, "unit": "row", "suppression": {"for": "1h", "by": [{"field": "u"}], "what": "alert"}}
+  },
+  "says": "suppression"
+}

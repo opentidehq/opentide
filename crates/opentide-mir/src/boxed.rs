@@ -29,7 +29,7 @@ use crate::budget::Budget;
 use crate::columns::{find, own_value};
 use crate::constant::set;
 #[cfg(verus_keep_ghost)]
-use crate::family::{Family, agrees, gives, is_here};
+use crate::family::{Family, agrees, all_give, gives, is_here};
 use crate::given::{Ended, Lacks, Row};
 #[cfg(verus_keep_ghost)]
 use crate::given::{asks_box, given_by};
@@ -40,7 +40,7 @@ use crate::module::{Opaque, Plan};
 use crate::occurred::lemma_filtered_same;
 use crate::plans::tables;
 #[cfg(verus_keep_ghost)]
-use crate::plans::{is_table, lemma_tables, tables_of, to_tables};
+use crate::plans::{after_dropped, is_table, lemma_tables, tables_of, to_tables};
 use crate::read::characters;
 use crate::rows;
 #[cfg(verus_keep_ghost)]
@@ -832,6 +832,103 @@ fn answers(
     Ok(out)
 }
 
+verus! {
+
+/// Where its inputs end, so does a box.
+#[verifier::spinoff_prover]
+proof fn lemma_no_box(
+    w: Here,
+    at: Scope,
+    p: means::Plan,
+    given: Result<Seq<Table>, Ended>,
+    why: Ended,
+)
+    requires
+        given is Err,
+        p matches means::Plan::Opaque { call, inputs, rows, .. } && all_give(
+            w,
+            at,
+            crate::plans::of_plans(inputs),
+            inputs.len(),
+            given,
+        ) && if given->Err_0 is Row && rows is Any {
+            forall|f: World, s: Sees|
+                is_here(w, at, f, s) ==> agrees(
+                    w,
+                    Err::<Table, Ended>(why),
+                    #[trigger] after_dropped(formal_arguments(f, call.args, s.part(9))),
+                )
+        } else {
+            given->Err_0 == why
+        },
+    ensures
+        is_table(w, at, p, Err(why)),
+{
+    assert forall|f: World, s: Sees| is_here(w, at, f, s) implies agrees(
+        w,
+        to_table(Err(why)),
+        #[trigger] formal_table(f, p, s),
+    ) by {
+        box_is(f, p, s);
+        if let means::Plan::Opaque { call, inputs, rows, .. } = p {
+            lemma_tables(f, inputs, s);
+            assert(agrees(w, given, each(inputs.len(), crate::plans::of_plans(inputs)(f, s))));
+            if given->Err_0 is Row && rows is Any {
+                assert(agrees(
+                    w,
+                    Err::<Table, Ended>(why),
+                    after_dropped(formal_arguments(f, call.args, s.part(9))),
+                ));
+            }
+        }
+    }
+}
+
+} // verus!
+
+/// Why a box ends whose inputs drop the row and that is asked once.
+#[verus_spec(r =>
+    requires
+        all_held(*w, call_parts(opaque_of(*call))),
+    ensures
+        forall|f: World, s: Sees| is_here(*w, at, f, s) ==> agrees(
+            *w,
+            Err::<Table, Ended>(r),
+            #[trigger] after_dropped(formal_arguments(f, opaque_of(*call).args, s.part(9))),
+        ),
+    decreases w.left, *call,
+)]
+fn box_dropped(w: &Here<'_>, call: &Opaque, at: Scope<'_>) -> Ended {
+    proof! {
+        lemma_both(
+            module_of(*w.module),
+            each_argument(arguments_of(call.args)).flatten(),
+            match opaque_of(*call).holds { Some(p) => one_predicate(*p), None => Seq::empty() },
+        );
+    }
+    let args = crate::terms::arguments(w, &call.args, at);
+    proof_decl! { let ghost given = to_values(args); }
+    proof! {
+        assert forall|f: World, s: Sees| #[trigger] is_here(*w, at, f, s) implies agrees(
+            *w,
+            given,
+            formal_arguments(f, opaque_of(*call).args, s.part(9)),
+        ) by {
+            assert(is_here(*w, at, f, s.part(9)));
+            lemma_arguments(f, opaque_of(*call).args, s.part(9));
+            assert(agrees(
+                *w,
+                given,
+                each(call.args@.len(), of_arguments(arguments_of(call.args))(f, s.part(9))),
+            ));
+        }
+    }
+    match args {
+        Ok(_) => Ended::Row,
+        Err(why) => why,
+    }
+}
+
 /// "A part whose answer nobody can compute from the query": what the
 /// environment says it answers.
 #[verus_verify(spinoff_prover)]
@@ -855,12 +952,21 @@ pub(crate) fn boxed(w: &Here<'_>, p: &Plan, at: Scope<'_>) -> Result<Vec<Line>, 
     };
     proof! { lemma_plan(module_of(*w.module), *p); }
     proof! { lemma_box_asked(*w, Part::Plan(plan_of(*p)), Seq::empty()); }
-    let found = tables(w, inputs, at);
-    proof_decl! { let ghost given = to_tables(found); }
-    let r = match found {
-        Ok(found) => answers(w, call, &found, *rows, sets, at),
-        Err(why) => Err(why),
+    let found = match tables(w, inputs, at) {
+        Ok(found) => found,
+        Err(first) => {
+            proof_decl! { let ghost given = Err::<Seq<Table>, Ended>(first); }
+            // What a box over a table is asked once stands beside its inputs.
+            let why = if matches!(first, Ended::Row) && matches!(rows, BoxRows::Any) {
+                box_dropped(w, call, at)
+            } else {
+                first
+            };
+            proof! { lemma_no_box(*w, at, plan_of(*p), given, why); }
+            return Err(why);
+        }
     };
+    let r = answers(w, call, &found, *rows, sets, at);
     proof! {
         assert forall|f: World, s: Sees| is_here(*w, at, f, s) implies agrees(
             *w,
@@ -871,7 +977,7 @@ pub(crate) fn boxed(w: &Here<'_>, p: &Plan, at: Scope<'_>) -> Result<Vec<Line>, 
             lemma_tables(f, plans_of(*inputs), s);
             assert(agrees(
                 *w,
-                given,
+                Ok(tables_of(found@)),
                 each(inputs@.len(), crate::plans::of_plans(plans_of(*inputs))(f, s)),
             ));
         }

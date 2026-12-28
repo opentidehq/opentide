@@ -176,6 +176,36 @@ fn a_field_named_by_a_value_is_a_box() {
     }
 }
 
+/// A macro that more follows stands for a command, or for its start: what it makes of the rest
+/// only the tenant knows, so the stage is the box of the macro, given the whole of it as written.
+#[test]
+fn a_macro_stage_is_the_box_of_its_macro() {
+    for (search, stage) in [
+        ("index=a | `m` by host", "`m` by host"),
+        ("| `m` a=1", "`m` a=1"),
+        (
+            "index=a | `m`(x) a=1 OR (b=2 NOT c)",
+            "`m`(x) a=1 OR (b=2 NOT c)",
+        ),
+        (
+            "| `m` earliest=-1d [ search b=1 | where c>1 ]",
+            "`m` earliest=-1d [ search b=1 | where c>1 ]",
+        ),
+    ] {
+        let lowered = lower(search, &Context::default()).unwrap();
+        assert_eq!(lowered.gave_up, None, "{search}");
+        assert_eq!(lowered.mended, [] as [&str; 0], "{search}");
+        let module = lowered.module.write();
+        assert!(module.contains(r#""box":"`m`","#), "{search}: {module}");
+        let given = format!(r#""args":[{{"const":"{stage}"}}],"why":"unresolved""#);
+        assert!(module.contains(&given), "{search}: {module}");
+        // Nothing of the terms after the macro is asked of the events.
+        for term in [r#""field":"a""#, r#""field":"b""#, r#""field":"c""#] {
+            assert!(!module.contains(term), "{search}: {module}");
+        }
+    }
+}
+
 /// A command whose words no module says is a box as a whole: a macro nobody
 /// gave that stands for names, a word of several parts that is not all name, a
 /// wildcard to sort by, and `head` with a number beside `limit`, which Splunk
@@ -275,6 +305,39 @@ fn a_term_that_may_be_a_phrase_is_a_box_where_it_is_none() {
     // The subsearch does not say what the search around it is.
     let after = module("index=a | search [ search index=c d | table y ] TERM(b.c)");
     assert!(after.contains("\"unsupported\""), "{after}");
+}
+
+/// What only Splunk can say is asked by what is written, so two different parts never share an answer:
+/// `tag::a IN (x) NOT tag::b IN (x)` would find nothing.
+#[test]
+fn two_boxes_of_different_parts_are_asked_apart() {
+    let module = |query: &str| {
+        let lowered = lower(query, &Context::default()).unwrap();
+        lowered.module.write()
+    };
+    let lists = module("index=a a* IN (x) NOT b* IN (x)");
+    for part in ["a* IN (x)", "b* IN (x)"] {
+        assert!(
+            lists.contains(&format!("{{\"const\":\"{part}\"}}")),
+            "{lists}"
+        );
+    }
+    let macros = module("index=a a IN (`m`) NOT b IN (`m`)");
+    for field in ["a", "b"] {
+        assert!(
+            macros.contains(&format!("{{\"const\":\"{field}\"}}")),
+            "{macros}"
+        );
+    }
+    let searches = module("index=a a IN ([ search index=b ]) NOT b IN ([ search index=b ])");
+    for field in ["a", "b"] {
+        assert!(
+            searches.contains(&format!("{{\"const\":\"{field}\"}}")),
+            "{searches}"
+        );
+    }
+    let words = module("index=a CASE(x*y) NOT x*y");
+    assert!(words.contains("{\"const\":\"CASE\"}"), "{words}");
 }
 
 /// The older words, a sign that is not `=`, `IN`, a group and a subsearch set the window: nothing of it

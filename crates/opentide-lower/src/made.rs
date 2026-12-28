@@ -47,7 +47,7 @@ pub mod nodes;
 #[cfg(verus_keep_ghost)]
 pub use dressed::{
     dressed, lemma_dress, lemma_dressed, lemma_dressed_plainly, lemma_dressed_plan,
-    lemma_dressed_term, lemma_one_form, lemma_one_form_plan,
+    lemma_dressed_term, lemma_marked, lemma_one_form, lemma_one_form_plan,
 };
 
 verus! {
@@ -890,6 +890,66 @@ pub proof fn lemma_test(
     reveal(says_term);
 }
 
+/// The same where a letter case is put in it too.
+pub proof fn lemma_test_cased(
+    first: formal::Json,
+    j: formal::Json,
+    of: formal::Json,
+    op: Op,
+    values: formal::Json,
+    missing: formal::Json,
+    case: formal::Json,
+    p: means::Predicate,
+)
+    requires
+        compares(first, of, op, values, missing),
+        forall|k: Seq<char>|
+            !put_later(k) && k != "case"@ ==> #[trigger] get(j, k) == get(first, k),
+        get(j, "case"@) == Some(case),
+        says(j, p),
+    ensures
+        p is Test,
+        says_term(of, p->Test_0.test),
+        terms_say(values, p->Test_0.values),
+        op_says(op, p->Test_0.op),
+        form::option::<Case>(case) == Some(p->Test_0.case),
+        form::option::<Truth>(missing) == Some(p->Test_0.missing),
+        form::unless(
+            j,
+            "match"@,
+            |v: formal::Json| form::option::<Quantor>(v),
+            means::Choice::Set(Quantor::Any),
+        ) == Some(p->Test_0.matches),
+        form::maybe(j, "as"@, |v: formal::Json| form::option::<As>(v)) == Some(p->Test_0.convert),
+        form::unless(
+            j,
+            "elements"@,
+            |v: formal::Json| form::option::<Elements>(v),
+            means::Choice::Set(Elements::Any),
+        ) == Some(p->Test_0.elements),
+        form::unless(
+            j,
+            "negated"@,
+            |v: formal::Json| form::option::<bool>(v),
+            means::Choice::Set(false),
+        ) == Some(p->Test_0.negated),
+        match get(j, "both_missing"@) {
+            Some(both) => form::option::<Truth>(both) == Some(p->Test_0.both_missing),
+            None => p->Test_0.both_missing == p->Test_0.missing,
+        },
+{
+    letters!["all" "any" "not" "settle" "lit" "present" "empty_list" "truth" "some" "every" "test" "op"
+        "values" "match" "case" "elements" "negated" "missing" "both_missing" "dialect" "flags" "span"
+        "wildcards" "tokenizer" "part" "as" "from" "where" "at" "via" "written"];
+    let deep = lemma_read(j, p);
+    let r = readers(deep);
+    lemma_compares(first, of, op, values, missing);
+    lemma_test_is(j, r);
+    lemma_op(j, op);
+    reveal(form::test_form);
+    reveal(says_term);
+}
+
 /// A test to which nothing was added has the defaults: one of the values, and
 /// one of the elements of a list, with no conversion.
 pub proof fn lemma_usual(
@@ -943,8 +1003,9 @@ pub proof fn lemma_plain_options(
         get(j, "elements"@) is None,
         get(j, "negated"@) is None,
         get(j, "both_missing"@) is None,
+        get(j, "from"@) is None,
 {
-    letters!["match" "as" "elements" "negated" "both_missing" "test" "op" "values" "missing" "case"
+    letters!["match" "as" "elements" "negated" "both_missing" "from" "test" "op" "values" "missing" "case"
         "wildcards" "dialect" "flags" "span" "tokenizer" "part"];
     lemma_compares(j, of, op, values, missing);
     lemma_own_options(op, "match"@);
@@ -952,6 +1013,7 @@ pub proof fn lemma_plain_options(
     lemma_own_options(op, "elements"@);
     lemma_own_options(op, "negated"@);
     lemma_own_options(op, "both_missing"@);
+    lemma_own_options(op, "from"@);
 }
 
 /// An operator has no options but its own.
@@ -1009,16 +1071,16 @@ proof fn lemma_op(j: formal::Json, op: Op)
     requires
         get(j, "op"@) == Some(formal::Json::Str(op.name())),
         forall|k: Seq<char>|
-            !put_later(k) && k != "test"@ && k != "op"@ && k != "values"@ && k != "missing"@
-                ==> #[trigger] get(j, k) == member(op.says(), k),
+            !put_later(k) && k != "test"@ && k != "op"@ && k != "values"@ && k != "missing"@ && k
+                != "case"@ ==> #[trigger] get(j, k) == member(op.says(), k),
     ensures
         form::op_form(j) matches Some(o) ==> op_says(op, o),
-        form::unless(
+        get(j, "case"@) == member(op.says(), "case"@) ==> (form::unless(
             j,
             "case"@,
             |v: formal::Json| form::option::<Case>(v),
             means::Choice::Set(Case::Exact),
-        ) matches Some(case) ==> case_says(op, case),
+        ) matches Some(case) ==> case_says(op, case)),
 {
     letters!["test" "op" "values" "match" "case" "elements" "negated" "missing" "both_missing" "dialect" "flags" "span"
         "wildcards" "tokenizer" "part" "as" "from" "at" "via" "written"

@@ -1,0 +1,51 @@
+{
+  "about": "a key that an escape makes equal to another, one named twice in a nested object, and half of a surrogate pair are failures of parse_json; a whole pair is a character",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "map",
+        "input": {"node": "source", "name": "events"},
+        "keep": [],
+        "set": [
+          ["escaped", {"call": "coalesce", "args": [{"call": "parse_json", "args": [{"field": "escaped"}]}, {"const": "failed"}]}],
+          ["nested", {"call": "coalesce", "args": [{"call": "parse_json", "args": [{"field": "nested"}]}, {"const": "failed"}]}],
+          ["high", {"call": "coalesce", "args": [{"call": "parse_json", "args": [{"field": "high"}]}, {"const": "failed"}]}],
+          ["low", {"call": "coalesce", "args": [{"call": "parse_json", "args": [{"field": "low"}]}, {"const": "failed"}]}],
+          ["in_a_key", {"call": "coalesce", "args": [{"call": "parse_json", "args": [{"field": "in_a_key"}]}, {"const": "failed"}]}],
+          ["swapped", {"call": "coalesce", "args": [{"call": "parse_json", "args": [{"field": "swapped"}]}, {"const": "failed"}]}],
+          ["pair", {"call": "coalesce", "args": [{"call": "parse_json", "args": [{"field": "pair"}]}, {"const": "failed"}]}]
+        ]
+      }
+    },
+    "alert": null
+  },
+  "trace": {
+    "now": "2026-01-01T12:00:00Z",
+    "events": [
+      {
+        "id": "a",
+        "source": "events",
+        "time": "2026-01-01T11:00:00Z",
+        "fields": {
+          "escaped": "{\"a\":1,\"\\u0061\":2}",
+          "nested": "[{\"x\":{\"b\":1,\"b\":1}}]",
+          "high": "\"\\ud800\"",
+          "low": "\"x\\udc00\"",
+          "in_a_key": "{\"\\ud83d\":1}",
+          "swapped": "\"\\ude00\\ud83d\"",
+          "pair": "\"\\ud83d\\ude00\""
+        }
+      }
+    ]
+  },
+  "expect": [
+    {
+      "rows": [
+        {"events": ["a"], "columns": {"escaped": "failed", "high": "failed", "in_a_key": "failed", "low": "failed", "nested": "failed", "pair": "😀", "swapped": "failed"}}
+      ]
+    }
+  ]
+}
