@@ -16,7 +16,7 @@ use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::part::{self as at_part, At, Way};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::test::compared_with;
+use opentide_semantics::test::{compared_with, stands_for};
 use opentide_semantics::truth::Truth;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::truth::{all, any};
@@ -373,14 +373,12 @@ proof fn lemma_elements(
 
 /// Whether a value a test compares with is missing to it.
 spec fn misses(v: values::Value, how: Elements) -> bool {
-    match how {
-        Elements::Whole => v is Missing,
-        Elements::Single => v is Missing || one(v) is List,
-        _ => match one(v) {
-            values::Value::List(items) => items.len() == 0 || exists|i: int|
-                0 <= i < items.len() && (#[trigger] items[i]) is Missing,
-            v => v is Missing,
-        },
+    match (one(v), how) {
+        (values::Value::List(_), Elements::Whole) => false,
+        (values::Value::List(items), Elements::Single) => items.len() > 0,
+        (values::Value::List(items), _) => exists|i: int|
+            0 <= i < items.len() && one(#[trigger] items[i]) is Missing,
+        (v, _) => v is Missing,
     }
 }
 
@@ -414,18 +412,6 @@ proof fn lemma_misses(of: Seq<values::Value>, how: Elements)
     }
 }
 
-/// The values a value stands for.
-spec fn stands_for(v: values::Value) -> Seq<values::Value> {
-    match one(v) {
-        values::Value::List(items) => if items.len() == 0 {
-            seq![values::Value::Missing]
-        } else {
-            items
-        },
-        v => seq![v],
-    }
-}
-
 /// Where a list stands for its elements.
 proof fn lemma_flat_misses(of: Seq<values::Value>, how: Elements)
     requires
@@ -435,24 +421,7 @@ proof fn lemma_flat_misses(of: Seq<values::Value>, how: Elements)
     decreases of.len(),
 {
     let each = |of: Seq<values::Value>| of.map_values(|v: values::Value| stands_for(v));
-    assert(forall|of: Seq<values::Value>| #[trigger] compared_with(of, how) =~= each(of).flatten())
-        by {
-        assert forall|of: Seq<values::Value>| #[trigger]
-            compared_with(of, how) =~= each(of).flatten() by {
-            let own = of.map_values(
-                |v: values::Value|
-                    match one(v) {
-                        values::Value::List(items) => if items.len() == 0 {
-                            seq![values::Value::Missing]
-                        } else {
-                            items
-                        },
-                        v => seq![v],
-                    },
-            );
-            assert(own =~= each(of));
-        }
-    }
+    assert(forall|of: Seq<values::Value>| #[trigger] compared_with(of, how) =~= each(of).flatten());
     if of.len() == 0 {
         assert(each(of) =~= Seq::empty());
     } else {
@@ -470,7 +439,7 @@ proof fn lemma_flat_misses(of: Seq<values::Value>, how: Elements)
                 match one(last) {
                     values::Value::List(items) if items.len() > 0 => {
                         let i = choose|i: int|
-                            0 <= i < items.len() && (#[trigger] items[i]) is Missing;
+                            0 <= i < items.len() && one(#[trigger] items[i]) is Missing;
                         assert(b[i] is Missing);
                     },
                     _ => {
@@ -777,32 +746,30 @@ impl<'a> Hit<'a> {
         r == misses(value_of(*v), how),
 )]
 fn is_missing(v: &Value, how: Elements) -> bool {
-    match how {
-        Elements::Whole => matches!(v, Value::Missing),
-        Elements::Single => matches!(v, Value::Missing) || matches!(alone(v), Value::List(_)),
-        Elements::Any | Elements::All => match alone(v) {
-            Value::List(items) => items.is_empty() || any_missing(items),
-            v => matches!(v, Value::Missing),
-        },
+    match (alone(v), how) {
+        (Value::List(_), Elements::Whole) => false,
+        (Value::List(items), Elements::Single) => !items.is_empty(),
+        (Value::List(items), Elements::Any | Elements::All) => any_missing(items),
+        (v, _) => matches!(v, Value::Missing),
     }
 }
 
 /// Whether one of some values is.
 #[verus_spec(r =>
     ensures
-        r == exists|i: int| 0 <= i < of@.len() && (#[trigger] crate::value::values_of(*of)[i]) is Missing,
+        r == exists|i: int| 0 <= i < of@.len() && one(#[trigger] crate::value::values_of(*of)[i]) is Missing,
 )]
 fn any_missing(of: &Vec<Value>) -> bool {
     let mut i: usize = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             i <= of@.len(),
-            forall|k: int| 0 <= k < i ==> !((#[trigger] crate::value::values_of(*of)[k]) is Missing),
+            forall|k: int| 0 <= k < i ==> !(one(#[trigger] crate::value::values_of(*of)[k]) is Missing),
         decreases of@.len() - i,
     ))]
     while i < of.len() {
         proof! { assert(crate::value::values_of(*of)[i as int] == value_of(of@[i as int])); }
-        if matches!(of[i], Value::Missing) {
+        if matches!(alone(&of[i]), Value::Missing) {
             return true;
         }
         i += 1;

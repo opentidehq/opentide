@@ -653,3 +653,280 @@ fn a_chart_where_keeps_what_it_ranks_by_and_what_it_compares_with() {
         assert_eq!(last.as_deref(), Some(kind), "{query}");
     }
 }
+
+/// Each token of `query`, which parses clean, but for the blanks: its kind and text.
+fn tokens(query: &str) -> Vec<(String, String)> {
+    let (root, parsed) = parse(query);
+    assert!(parsed.errors.is_empty(), "{query}: {:?}", parsed.errors);
+    root.descendants_with_tokens()
+        .filter_map(|e| e.into_token())
+        .map(|t| (format!("{:?}", t.kind()), t.text().to_owned()))
+        .filter(|(kind, _)| kind != "WHITESPACE")
+        .collect()
+}
+
+#[test]
+fn a_quoted_value_ends_before_a_comma_in_the_stats_family() {
+    assert_clean(&[
+        "index=a | timechart limit=\"5\",count by a",
+        "index=a | chart sep=\":\",avg(a) as x,sum(b) by c",
+        "index=a | streamstats current=f,window=\"5\",sum(a)",
+        "index=a | stats allnum=f,sum(\"a b\")",
+        "index=a | stats delim=\",\",values(a)",
+        "index=a | stats delim=\"a,b\",values(a)",
+        "index=a | timechart count by a usenull=\"f\",useother=\"f\"",
+        "index=a | timechart limit=\"5\",,count by a",
+        // A comma that comes before any quote ends a value too.
+        "index=a | streamstats current=f,window=\"5\" sum(a)",
+        // A value that starts with no quote is one value with what is glued to it.
+        "index=a | chart sep=a\"b c\"d count by a",
+    ]);
+    for (query, value) in [
+        ("index=a | timechart limit=\"5\",count by a", "\"5\""),
+        ("index=a | stats delim=\"a,b\",values(a)", "\"a,b\""),
+        // A backslash takes the quote after it, as in any string.
+        ("index=a | stats delim=\"a\\\",b\",values(a)", "\"a\\\",b\""),
+    ] {
+        let found = tokens(query);
+        let at = found
+            .iter()
+            .position(|(kind, text)| kind == "STRING_TOKEN" && text == value);
+        let next = at.and_then(|at| found.get(at + 1..at + 3));
+        assert!(
+            next.is_some_and(|n| n[0].1 == "," && n[1].0 == "IDENT"),
+            "{query}: {found:?}"
+        );
+    }
+    let found = tokens("index=a | stats allnum=f,sum(\"a b\")");
+    let texts: Vec<&str> = found.iter().map(|(_, text)| text.as_str()).collect();
+    assert_eq!(
+        texts[texts.len() - 8..],
+        ["allnum", "=", "f", ",", "sum", "(", "\"a b\"", ")"]
+    );
+    let query = "index=a | timechart count by a usenull=\"f\",useother=\"f\"";
+    assert_eq!(count(query, "COMMAND_OPTION"), 2);
+    let query = "index=a | streamstats current=f,window=\"5\",sum(a)";
+    assert_eq!(count(query, "COMMAND_OPTION"), 2);
+    assert_eq!(count(query, "AGGREGATE_ITEM"), 1);
+}
+
+#[test]
+fn a_quoted_value_that_no_comma_follows_at_once_stays_one_value() {
+    assert_refused(&[(
+        "index=a | timechart limit=\"5\"count by a",
+        ARGUMENTS,
+        "needs an aggregate before `by`",
+        "by",
+    )]);
+    for (query, value) in [
+        ("index=a | timechart limit=\"5\"count by a", "\"5\"count"),
+        // Another command than the stats family's.
+        ("index=a | top limit=\"5\",a", "\"5\",a"),
+        // A quote before the first comma.
+        ("index=a | chart sep=a\"b\",c count", "a\"b\",c"),
+    ] {
+        let (root, _) = parse(query);
+        assert!(
+            root.descendants_with_tokens()
+                .filter_map(|e| e.into_token())
+                .any(|t| t.text() == value),
+            "{query}: {root:#?}"
+        );
+    }
+}
+
+/// Splunk takes it as an empty delimiter and joins the values with nothing, and its author means a
+/// comma, which is `delim=","`.
+#[test]
+fn a_bare_comma_is_no_delimiter() {
+    assert_refused(&[(
+        "index=a | stats delim=, values(a)",
+        PARSE,
+        "missing the value of the option",
+        ",",
+    )]);
+}
+
+#[test]
+fn groupby_is_by_in_tstats_and_mstats() {
+    let queries = [
+        "| tstats count groupby host",
+        "| tstats count GROUPBY host",
+        "| tstats count GroupBy host",
+        "| tstats prestats=t count groupby host",
+        "| tstats count as c groupby host",
+        "| tstats count from x groupby host",
+        "| tstats count groupby _time span=1h",
+        "| tstats count where index=a groupby host, x",
+        "| tstats count where index=a groupby PREFIX(dst=)",
+        "| mstats avg(x) groupby b",
+        "| mstats avg(x) where index=m groupby b",
+    ];
+    assert_clean(&queries);
+    for query in queries {
+        assert_eq!(count(query, "BY_CLAUSE"), 1, "{query}");
+        assert!(
+            tokens(query)
+                .iter()
+                .any(|(kind, text)| kind == "BY_KW" && text.eq_ignore_ascii_case("groupby")),
+            "{query}"
+        );
+    }
+    // The `where` ends at it.
+    let (root, _) = parse("| tstats count where index=a groupby host");
+    let search: Vec<String> = root
+        .descendants()
+        .filter(|n| format!("{:?}", n.kind()) == "SEARCH_EXPRESSION")
+        .map(|n| n.text().to_string().trim_end().to_owned())
+        .collect();
+    assert_eq!(search, ["index=a"]);
+    assert_clean(&[
+        // After `by` it is a field, and before an operator a term of the `where`.
+        "| tstats count by host groupby x",
+        "| tstats count where groupby=1 by host",
+    ]);
+}
+
+#[test]
+fn groupby_is_refused_where_splunk_refuses_it() {
+    assert_refused(&[
+        (
+            "| tstats count groupby",
+            PARSE,
+            "expected a field after `by`",
+            "",
+        ),
+        (
+            "| tstats groupby host",
+            PARSE,
+            "expected an aggregate",
+            "groupby",
+        ),
+        (
+            "| tstats count groupby host span=1h",
+            ARGUMENTS,
+            "`_time`",
+            "span=1h",
+        ),
+        ("| tstats count groupby(host)", PARSE, "unexpected '('", "("),
+        (
+            "| tstats count groupby host where index=a",
+            ARGUMENTS,
+            "index",
+            "index=a",
+        ),
+        (
+            "| tstats count as groupby host",
+            ARGUMENTS,
+            "has no name after `as`",
+            "groupby",
+        ),
+        (
+            "| tstats count, groupby=x",
+            ARGUMENTS,
+            "groupby",
+            "groupby=x",
+        ),
+    ]);
+    for command in [
+        "stats",
+        "eventstats",
+        "streamstats",
+        "sistats",
+        "chart",
+        "timechart",
+    ] {
+        let query = format!("index=a | {command} count groupby a");
+        assert_refused(&[(query.as_str(), ARGUMENTS, "`groupby` is none", "groupby")]);
+    }
+}
+
+#[test]
+fn a_chart_where_compares_with_a_word_where_splunk_does_not_read_it() {
+    assert_clean(&[
+        "index=a | timechart count sum(a) by b where sum > x",
+        "index=a | timechart count sum(a) by b where sum > a.b",
+        "index=a | timechart count sum(a) by b where sum < x limit=3",
+        "index=a | chart count sum(a) over c by b where sum > x",
+    ]);
+    let query = "index=a | timechart count sum(a) by b where sum > x";
+    let (root, _) = parse(query);
+    let last = root
+        .descendants()
+        .filter(|n| n.text() == "x")
+        .map(|n| format!("{:?}", n.kind()))
+        .last();
+    assert_eq!(last.as_deref(), Some("IDENTIFIER"), "{query}");
+}
+
+#[test]
+fn a_chart_where_with_one_aggregate_still_wants_a_number() {
+    let form = |word: &str| format!("`where` compares with a number, not `{word}`");
+    for word in ["x", "a.b", "inf", "nan"] {
+        let query = format!("index=a | timechart count by b where sum > {word}");
+        assert_refused(&[(query.as_str(), ARGUMENTS, &form(word), word)]);
+    }
+    for tail in [
+        "where sum",
+        "where",
+        "where sum > (x)",
+        "where sum > sum(a)",
+        "where sum > AND",
+    ] {
+        let query = format!("index=a | timechart count sum(a) by b {tail}");
+        let found = errors(&query);
+        assert!(
+            found.first().is_some_and(|(code, _, _)| code == PARSE),
+            "{query}: {found:#?}"
+        );
+    }
+    // `sum = x` is read as an option, which the command does not have.
+    assert_refused(&[(
+        "index=a | timechart count sum(a) by b where sum = x",
+        ARGUMENTS,
+        "takes no option `sum`",
+        "sum = x",
+    )]);
+}
+
+#[test]
+fn an_option_after_a_comma_among_the_fields_of_by_is_an_option() {
+    let queries = [
+        ("| tstats count by _time, span=1h", 1),
+        ("| tstats count by _time, span=1h, host", 1),
+        ("| tstats count by host, prestats=t", 1),
+        ("| mstats avg(x) where index=m by b, span=1h", 1),
+        ("index=a | stats count by a, limit=5", 1),
+        ("index=a | stats count by a, , limit=5", 1),
+        ("index=a | stats count by a, allnum=f, b", 1),
+        ("index=a | streamstats count by a, window=2, b", 1),
+        ("index=a | geostats count by a, globallimit=5", 1),
+        ("index=a | chart count by a, limit=5", 1),
+        ("index=a | timechart count by a usenull=f, useother=f", 2),
+    ];
+    for (query, options) in queries {
+        assert_clean(&[query]);
+        assert_eq!(count(query, "COMMAND_OPTION"), options, "{query}");
+    }
+    assert_clean(&["index=a | streamstats count by a, reset_after=(a=1)"]);
+    assert_refused(&[
+        (
+            "index=a | stats count by a, foo=5",
+            ARGUMENTS,
+            "takes no option `foo`",
+            "foo=5",
+        ),
+        (
+            "| tstats count by host, span=1h",
+            ARGUMENTS,
+            "`_time`",
+            "span=1h",
+        ),
+        (
+            "index=a | stats count by a, by=5",
+            PARSE,
+            "unexpected '='",
+            "=",
+        ),
+    ]);
+}

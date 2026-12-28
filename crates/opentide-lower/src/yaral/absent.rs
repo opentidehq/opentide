@@ -150,6 +150,9 @@ impl Lowering<'_, '_> {
     /// What of the events that may be absent has no translation.
     // unproved(pending #5246)
     pub(super) fn unjoined(&self, events: &Events, order: &[usize]) -> Option<&'static str> {
+        if self.placeholders.values().any(|found| found.apart) {
+            return Some("a variable of absent events that others can make without them");
+        }
         if self.all_optional() {
             return None;
         }

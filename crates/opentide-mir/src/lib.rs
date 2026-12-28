@@ -160,6 +160,7 @@ mod opening;
 mod option;
 mod order;
 mod ordered;
+mod parsed;
 mod part;
 mod parted;
 mod past;
@@ -236,6 +237,7 @@ mod zone;
 /// characters of a text, the digits in them, and the days of the calendar.
 pub mod spelled {
     pub use crate::moment::{day_of, days_of};
+    pub use crate::numeral::writes_number;
     pub use crate::read::{characters, digits, part, whole};
 }
 

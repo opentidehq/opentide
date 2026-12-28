@@ -192,7 +192,9 @@ pub open spec fn items_of(a: AggregateOf, table: Table, rows: Seq<int>, at: Scop
                         Ok(v) => {
                             // "A list counts as one value unless `\"elements\": \"each\"`."
                             let values = if a.agg.each {
-                                listed(v)
+                                // "Reads a list that a function made as it is"; a
+                                // list of one is its value "also as an element".
+                                listed(v).map_values(|v: Value| one(v))
                             } else {
                                 seq![one(v)]
                             };
@@ -355,8 +357,8 @@ pub open spec fn aggregated(e: Env, a: Aggregate, every: Seq<Value>, read: Seq<V
         } else {
             percentile(sorted(sums, |x: Value, y: Value| keys(key(x), key(y))), p, taken(e, method))
         },
-        // "Rows where `of` is `missing` are skipped, except by `first`, `last`,
-        // `lag` and `lead` with `\"skip_missing\": false`."
+        // "Rows where `of` is `missing` are skipped, except by `first` and `last`
+        // with `\"skip_missing\": false`, which no other aggregate takes."
         Agg::First | Agg::Last => {
             let from = if taken(e, a.skip_missing) {
                 read

@@ -42,6 +42,23 @@ pub(super) fn kw(p: &Parser<'_>, word: &str) -> bool {
     (on(p, 0, K::IDENT) || on(p, 0, K::FIELD_WORD)) && is(p.current_text(), word)
 }
 
+/// Whether the clause of `tstats` starts here: `by`, or `groupby`.
+#[verus_spec(r =>
+    requires
+        ready(*p),
+    ensures
+        r ==> p@.live(),
+        p@.cut() || r == gs::tstats_grouping(p@.toks, p@.pos),
+)]
+#[inline]
+fn at_tstats_grouping(p: &Parser<'_>) -> bool {
+    if !(on(p, 0, K::IDENT) || on(p, 0, K::FIELD_WORD)) {
+        return false;
+    }
+    let word = p.current_text();
+    is(word, "by") || is(word, "groupby")
+}
+
 /// Whether the stage ends here.
 #[verus_spec(r =>
     requires
@@ -851,8 +868,8 @@ fn by_rest(p: &mut Parser<'_>, chart: bool) {
             }
             p.bump();
             commas(p);
-            // In a chart a `where` ends the fields.
-            if !(chart && kw(p, "where")) {
+            // An option is no field, and in a chart a `where` ends them.
+            if !(at_stats_option(p) || chart && kw(p, "where")) {
                 by_field(p);
             }
         } else if (chart && kw(p, "where")) || !by_field(p) {
@@ -1045,27 +1062,24 @@ fn limit(p: &mut Parser<'_>) {
     }
 }
 
-/// What a chart's `where` compares with: `5`, `-5`, `1e5`, `"5"`. Which of
+/// What a chart's `where` compares with: `5`, `-5`, `1e5`, `"5"`, or a plain word. Which of
 /// them is a number, the arguments' check says.
 #[verus_spec(r =>
     requires
         ready(*old(p)),
     ensures
         ready(*final(p)),
-        r ==> old(p)@.live() && final(p)@.steps(old(p)@),
-        !r ==> final(p)@ == old(p)@,
-        final(p)@.cut() || r == (g::on(old(p)@.toks, old(p)@.pos, K::NUMBER_TOKEN) || g::on(
-            old(p)@.toks,
-            old(p)@.pos,
-            K::STRING_TOKEN,
-        ) || g::on(old(p)@.toks, old(p)@.pos, K::FIELD_WORD) || g::on(
-            old(p)@.toks,
-            old(p)@.pos,
-            K::SEARCH_WORD_TOKEN,
-        )),
+        tried(
+            final(p)@,
+            old(p)@,
+            r,
+            gs::threshold(old(p)@.toks, old(p)@.pos),
+        ),
 )]
 fn threshold(p: &mut Parser<'_>) -> bool {
-    if on(p, 0, K::NUMBER_TOKEN) {
+    if at_ident(p) {
+        name_leaf(p);
+    } else if on(p, 0, K::NUMBER_TOKEN) {
         leaf(p, K::NUMBER, K::NUMBER_TOKEN);
     } else if on(p, 0, K::STRING_TOKEN) {
         leaf(p, K::STR, K::STRING_TOKEN);
@@ -1517,8 +1531,8 @@ fn measures(p: &mut Parser<'_>) {
     ))]
     loop {
         let comma = any && eat(p, K::COMMA);
-        // `by` is never an aggregate here ("Missing aggregates to perform").
-        if kw(p, "by") {
+        // `by` and `groupby` are never aggregates here ("Missing aggregates to perform").
+        if at_tstats_grouping(p) {
             break;
         }
         if at_stage_end(p)
@@ -1591,7 +1605,7 @@ fn where_search(p: &mut Parser<'_>) {
     search::search_expression_before_by(p);
 }
 
-/// `tstats [options] aggregates [from datamodel=x] [where terms] [by ...]`.
+/// `tstats [options] aggregates [from datamodel=x] [where terms] [by|groupby ...]`.
 #[verus_spec(
     requires
         ready(*old(p)),
@@ -1609,7 +1623,7 @@ pub(super) fn tstats_command(p: &mut Parser<'_>) {
     tstats_preamble(p);
     from_model(p);
     where_search(p);
-    if kw(p, "by") {
+    if at_tstats_grouping(p) {
         by_clause(p, false, true);
     }
     m.complete(p, K::TSTATS_COMMAND.raw());
