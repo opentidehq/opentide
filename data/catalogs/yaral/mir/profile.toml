@@ -134,7 +134,7 @@ reason = "An entity applies within its interval, and no page says whether the en
 
 [[open]]
 name = "interval_events"
-reason = "An entity applies to an event within its interval, and no page says whether one of several events in it is enough."
+reason = "An entity applies to an event within its interval, and no page says whether it also has to apply to an event of the row that it shares no condition with."
 
 [[open]]
 name = "log_domain"

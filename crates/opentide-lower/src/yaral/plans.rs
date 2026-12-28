@@ -479,7 +479,7 @@ impl Lowering<'_, '_> {
             {
                 wheres.push(self.sliding(window, pivot, input, input));
             }
-            wheres.append(&mut self.intervals(input, &taken));
+            wheres.append(&mut self.intervals(events, input, &taken));
             let absent = self.optional.contains(&input);
             let kind = if self.all_optional() {
                 JoinKind::Full
@@ -560,34 +560,17 @@ impl Lowering<'_, '_> {
     }
 
     /// The times in which entities have to hold, as far as the join of `input`
-    /// with those `taken` can test them.
+    /// with those `taken` can test them. Two that may both be absent are tested
+    /// with their group: see [`Self::chains`].
     // unproved(pending #5246)
-    fn intervals(&mut self, input: usize, taken: &[usize]) -> Vec<Predicate> {
-        let needed = self.timed_needed();
-        let there = |i: &usize| *i == input || taken.contains(i);
-        let entities: Vec<usize> = taken
-            .iter()
-            .copied()
-            .chain([input])
-            .filter(|i| self.is_entity(*i))
-            .collect();
+    fn intervals(&mut self, events: &Events, input: usize, taken: &[usize]) -> Vec<Predicate> {
         let mut out = Vec::new();
-        // Against those that have to be there, all at once: where the last of
-        // them and the entity is joined, so that their order has no part.
-        if !needed.is_empty() && needed.iter().all(there) {
-            for &graph in &entities {
-                let last =
-                    graph == input || needed.contains(&input) && !self.optional.contains(&graph);
-                if last {
-                    out.push(self.held_by_needed(graph, &needed, input));
-                }
-            }
-        }
-        if self.has_time(input) && self.optional.contains(&input) {
-            for graph in entities {
-                if !self.optional.contains(&graph) {
-                    out.push(self.held_by_absent(graph, input, input));
-                }
+        for &other in taken {
+            let both_absent = self.optional.contains(&input) && self.optional.contains(&other);
+            if let Some((entity, event)) = self.timed_pair(input, other)
+                && !both_absent
+            {
+                out.push(self.held(events, entity, event, input));
             }
         }
         out
@@ -595,66 +578,45 @@ impl Lowering<'_, '_> {
 
     /// Whether an input is an entity, which holds for an interval.
     // unproved(pending #5246)
-    pub(super) fn is_entity(&self, input: usize) -> bool {
+    fn is_entity(&self, input: usize) -> bool {
         self.inputs
             .get(input)
             .is_some_and(|i| i.source == Source::Graph)
     }
 
-    /// The inputs that have to be there and have a time.
+    /// Of two inputs, the entity and the event, where one is each and the event
+    /// has a time.
     // unproved(pending #5246)
-    fn timed_needed(&self) -> Vec<usize> {
-        (0..self.inputs.len())
-            .filter(|i| self.has_time(*i) && !self.optional.contains(i))
-            .collect()
+    pub(super) fn timed_pair(&self, one: usize, other: usize) -> Option<(usize, usize)> {
+        let (entity, event) = if self.is_entity(one) {
+            (one, other)
+        } else {
+            (other, one)
+        };
+        (self.is_entity(entity) && self.has_time(event)).then_some((entity, event))
     }
 
-    /// When an entity has to hold against the events that have to be there: at
-    /// the time of each, or of one.
+    /// When an entity has to hold at the time of an event of the row. Where the
+    /// two share nothing, and the entity shares something with another input
+    /// that has a time, no page says whether it has to.
     // unproved(pending #5246)
-    fn held_by_needed(&mut self, graph: usize, needed: &[usize], right: usize) -> Predicate {
-        let mut each: Vec<Predicate> = needed
-            .iter()
-            .map(|event| self.interval(graph, *event, right))
-            .collect();
-        if each.len() == 1
-            && let Some(only) = each.pop()
-        {
-            return only;
-        }
-        let at = self.inputs.get(graph).map_or(ByteSpan::new(0, 0), |i| i.at);
-        let at = self.session.place(at);
-        let one = needed
-            .iter()
-            .map(|event| self.interval(graph, *event, right))
-            .collect();
-        self.interval_events(
-            Predicate::all(each).at(at, &[]),
-            Predicate::some_of(one).at(at, &[]),
-            graph,
-        )
-    }
-
-    /// The same against an event that may be absent. Where one event of a row is
-    /// enough, one that has to be there is it, if there is one with a time.
-    // unproved(pending #5246)
-    pub(super) fn held_by_absent(&mut self, graph: usize, event: usize, right: usize) -> Predicate {
+    pub(super) fn held(
+        &mut self,
+        events: &Events,
+        graph: usize,
+        event: usize,
+        right: usize,
+    ) -> Predicate {
         let holds = self.interval(graph, event, right);
-        if self.timed_needed().is_empty() {
+        let meets_another =
+            (0..self.inputs.len()).any(|i| self.has_time(i) && self.meets(events, graph, i));
+        if self.meets(events, graph, event) || !meets_another {
             return holds;
         }
         let at = self.inputs.get(graph).map_or(ByteSpan::new(0, 0), |i| i.at);
         let at = self.session.place(at);
         let nothing = Predicate::literal(Truth::True).at(at, &[]);
-        self.interval_events(holds, nothing, graph)
-    }
-
-    /// An entity held to each event of a row, or to one of them: no page says.
-    // unproved(pending #5246)
-    fn interval_events(&mut self, each: Predicate, one: Predicate, graph: usize) -> Predicate {
-        let at = self.inputs.get(graph).map_or(ByteSpan::new(0, 0), |i| i.at);
-        let at = self.session.place(at);
-        Predicate::open(&self.profile.unknown("interval_events"), each, one).at(at, &[])
+        Predicate::open(&self.profile.unknown("interval_events"), holds, nothing).at(at, &[])
     }
 
     pub(super) fn has_time(&self, input: usize) -> bool {

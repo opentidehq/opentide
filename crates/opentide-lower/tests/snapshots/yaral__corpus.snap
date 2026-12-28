@@ -13,7 +13,6 @@ source: crates/opentide-lower/tests/languages/../common/mod.rs
      2  box yaral (unsupported)
      2  open yaral:empty_list
      2  open yaral:empty_search
-     2  open yaral:interval_events
      1  box graph_override (unsupported)
      1  box metrics.auth_attempts_fail (closed)
      1  box metrics.auth_attempts_success (closed)
@@ -21,6 +20,7 @@ source: crates/opentide-lower/tests/languages/../common/mod.rs
      1  box yaral (unresolved)
      1  box yaral.count (unsupported)
      1  box yaral.outer_join (unsupported)
+     1  open yaral:interval_events
      1  open yaral:median_pick
      1  open yaral:round_digits
      1  open yaral:round_half

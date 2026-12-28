@@ -62,13 +62,29 @@ impl Lowering<'_, '_> {
         })
     }
 
+    /// Whether a condition says something of both inputs: a variable that both
+    /// have by conditions of their own, a key of their join, or a condition that
+    /// needs one and the other.
+    // unproved(pending #5246)
+    pub(super) fn meets(&self, events: &Events, one: usize, other: usize) -> bool {
+        self.shared(one, other).next().is_some()
+            || events.pairs.iter().any(|pair| {
+                (pair.left, pair.right) == (one, other) || (pair.left, pair.right) == (other, one)
+            })
+            || events.wheres.iter().any(|conjunct| {
+                let needs = &conjunct.needs;
+                needs.iter().any(|set| {
+                    set.contains(&one) && needs.iter().any(|of| of != set && of.contains(&other))
+                })
+            })
+    }
+
     /// Whether two inputs that may be absent are tested against each other, and
     /// not only against those that have to be there: by a condition, or as an
     /// entity and an event with a time.
     // unproved(pending #5246)
     fn linked(&self, events: &Events, one: usize, other: usize) -> bool {
-        let timed = |entity, event| self.is_entity(entity) && self.has_time(event);
-        timed(one, other) || timed(other, one) || self.asked(events, one, other)
+        self.timed_pair(one, other).is_some() || self.asked(events, one, other)
     }
 
     /// Whether a condition that needs two inputs that may be absent is tested of
@@ -186,7 +202,7 @@ impl Lowering<'_, '_> {
                     let mut there = taken.clone();
                     there.extend(around.get(..=n).unwrap_or_default());
                     let mut wheres = self.wheres(events, *input, &there);
-                    wheres.extend(self.wheres_near(*input, near));
+                    wheres.extend(self.wheres_near(events, *input, near));
                     chain.push((*input, wheres));
                 }
                 chains.push(chain);
@@ -230,7 +246,7 @@ impl Lowering<'_, '_> {
     /// it: a variable that none has that must be there, and the time in which an
     /// entity holds.
     // unproved(pending #5246)
-    fn wheres_near(&mut self, input: usize, near: &[usize]) -> Vec<Predicate> {
+    fn wheres_near(&mut self, events: &Events, input: usize, near: &[usize]) -> Vec<Predicate> {
         let at = self.inputs.get(input).map_or(ByteSpan::new(0, 0), |i| i.at);
         let at = self.session.place(at);
         let mut wheres = Vec::new();
@@ -257,13 +273,8 @@ impl Lowering<'_, '_> {
             wheres.push(self.unless_absent(&[have], input, same));
         }
         for other in near {
-            let (entity, event) = if self.is_entity(input) {
-                (input, *other)
-            } else {
-                (*other, input)
-            };
-            if self.is_entity(entity) && self.has_time(event) {
-                let holds = self.held_by_absent(entity, event, input);
+            if let Some((entity, event)) = self.timed_pair(input, *other) {
+                let holds = self.held(events, entity, event, input);
                 wheres.push(self.unless_absent(&[BTreeSet::from([*other])], input, holds));
             }
         }
