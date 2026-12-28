@@ -1652,6 +1652,7 @@ mod tests {
             ("-9223372036854775808e0", Nearest),
             // Below 2^52 a double may have a fraction.
             ("4503599627370495.5", Nearest),
+            ("-4503599627370495.5", Nearest),
             // No fraction and no exponent, past every whole number, or no number.
             ("9007199254740993", Nearest),
             ("9223372036854775807", Nearest),
