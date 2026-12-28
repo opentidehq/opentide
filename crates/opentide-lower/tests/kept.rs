@@ -62,8 +62,8 @@ fn what_a_call_or_a_stage_does_not_read_is_in_its_box() {
         ("kql", "T | union not(a or b)", vec![r#""box":"not""#]),
         (
             "spl",
-            "index=a | rename f(b or c) AS d",
-            vec!["f(b or c) AS d"],
+            "index=a | rename `f(b or c)` AS d",
+            vec!["`f(b or c)` AS d"],
         ),
         // What is divided by zero: the quotient depends on it.
         (
