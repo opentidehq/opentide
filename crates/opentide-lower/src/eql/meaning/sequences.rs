@@ -13,7 +13,7 @@
 use crate::eql::meaning::answer;
 #[cfg(verus_keep_ghost)]
 use crate::eql::meaning::steps::{
-    Log, asked_at, field_of, fields_of, has_values, is_event_of, is_lost_or, is_of_step,
+    Log, asked_at, bare, bare_is_part, field_of, fields_of, has_values, is_event_of, is_lost_or, is_of_step,
     is_rewritten, keys_at, time_of,
 };
 #[cfg(verus_keep_ghost)]
@@ -24,6 +24,8 @@ use opentide_eql::reading::{Expr, Length, Says, Sequence, Term};
 use opentide_semantics::keys::as_keys;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Key, Order, Record, Value, key, keys};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::value::Text;
 use vstd::prelude::*;
 
 verus! {
@@ -570,27 +572,35 @@ pub open spec fn finds(log: Log, sequence: Sequence, found: Seq<Occurrence>) -> 
 
 // What Elasticsearch refuses.
 /// Whether a condition is settled as `truth` before an event is read: what names no
-/// field, and what `and`, `or` and `not` make of that.
+/// field, and what `and`, `or`, `not`, `== true` and the like (`steps::bare`) make of
+/// that.
 pub open spec fn is_settled(log: Log, e: Expr, truth: bool) -> bool
     decreases e, 0nat,
+    via is_settled_ends
 {
-    match e.says {
-        Says::And(of) => if truth {
+    let (core, negated) = bare(e);
+    let want = truth != negated;
+    match core.says {
+        Says::And(of) => if want {
             all_settled(log, of, true, of@.len())
         } else {
             one_settled(log, of, false, of@.len())
         },
-        Says::Or(of) => if truth {
+        Says::Or(of) => if want {
             one_settled(log, of, true, of@.len())
         } else {
             all_settled(log, of, false, of@.len())
         },
-        Says::Not(inner) => is_settled(log, *inner, !truth),
-        _ => fields_of(e).len() == 0 && (answer(
+        _ => fields_of(core).len() == 0 && (answer(
             asked_at(log, Seq::empty(), Seq::empty()),
-            e,
-        ) == Some(true)) == truth,
+            core,
+        ) == Some(true)) == want,
     }
+}
+
+#[via_fn]
+proof fn is_settled_ends(log: Log, e: Expr, truth: bool) {
+    bare_is_part(e);
 }
 
 /// Whether each of the first `n` parts is settled so.
@@ -674,11 +684,12 @@ pub open spec fn is_refused_keyless(log: Log, sequence: Sequence) -> bool {
 
 // What is left out, by name.
 /// A step whose condition Elasticsearch's optimizer may change (`steps`).
-pub open spec fn is_optimized(sequence: Sequence) -> bool {
+pub open spec fn is_optimized(query: Text, sequence: Sequence) -> bool {
     ||| exists|n: int|
         0 <= n < all_terms(sequence).len() && is_lost_or(#[trigger] all_terms(sequence)[n])
     ||| exists|n: int|
         0 <= n < positive(sequence).len() && is_rewritten(
+            query,
             sequence.by@,
             #[trigger] positive(sequence)[n],
         )
