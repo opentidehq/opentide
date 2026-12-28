@@ -126,7 +126,7 @@ pub proof fn lemma_arguments_by(w: World, v: World, of: Seq<Argument>, a: Scope,
 /// A call is the same where its arguments are and what it asks of an element
 /// is.
 #[verifier::spinoff_prover]
-proof fn lemma_call_by(
+pub(crate) proof fn lemma_call_by(
     w: World,
     v: World,
     f: Function,
@@ -199,7 +199,14 @@ broadcast proof fn elements_same(x: Fate<Value>, name: Text, p: Says, q: Says, a
 }
 
 /// Whether a predicate is the same for every element.
-spec fn alike_for_each(w: World, v: World, name: Text, p: Predicate, a: Scope, b: Scope) -> bool {
+pub open(crate) spec fn alike_for_each(
+    w: World,
+    v: World,
+    name: Text,
+    p: Predicate,
+    a: Scope,
+    b: Scope,
+) -> bool {
     forall|n: nat, y: Value|
         pred(w, p, #[trigger] a.part(1).element(n, name, y)) == pred(
             v,
@@ -232,7 +239,7 @@ proof fn lemma_over(
 }
 
 /// Whether what a predicate is made of is the same.
-spec fn made_same(w: World, v: World, p: Predicate, a: Scope, b: Scope) -> bool {
+pub open(crate) spec fn made_same(w: World, v: World, p: Predicate, a: Scope, b: Scope) -> bool {
     &&& w.env == v.env
     &&& w.module == v.module
     &&& match p {
@@ -261,7 +268,7 @@ spec fn made_same(w: World, v: World, p: Predicate, a: Scope, b: Scope) -> bool 
 /// A predicate of elements is the same where what it is made of is.
 #[verifier::spinoff_prover]
 #[verifier::rlimit(20)]
-proof fn lemma_pred_elements(w: World, v: World, p: Predicate, a: Scope, b: Scope)
+pub(crate) proof fn lemma_pred_elements(w: World, v: World, p: Predicate, a: Scope, b: Scope)
     requires
         made_same(w, v, p, a, b),
         p is Some || p is Every,
@@ -289,7 +296,7 @@ proof fn lemma_pred_elements(w: World, v: World, p: Predicate, a: Scope, b: Scop
 /// So is one of many.
 #[verifier::spinoff_prover]
 #[verifier::rlimit(20)]
-proof fn lemma_pred_many(w: World, v: World, p: Predicate, a: Scope, b: Scope)
+pub(crate) proof fn lemma_pred_many(w: World, v: World, p: Predicate, a: Scope, b: Scope)
     requires
         made_same(w, v, p, a, b),
         p is All || p is Any,
@@ -304,7 +311,7 @@ proof fn lemma_pred_many(w: World, v: World, p: Predicate, a: Scope, b: Scope)
 /// So is one of terms.
 #[verifier::spinoff_prover]
 #[verifier::rlimit(20)]
-proof fn lemma_pred_terms(w: World, v: World, p: Predicate, a: Scope, b: Scope)
+pub(crate) proof fn lemma_pred_terms(w: World, v: World, p: Predicate, a: Scope, b: Scope)
     requires
         made_same(w, v, p, a, b),
         p is Present || p is Truth || p is Test,
@@ -320,7 +327,7 @@ proof fn lemma_pred_terms(w: World, v: World, p: Predicate, a: Scope, b: Scope)
 /// So is one of another, or of nothing.
 #[verifier::spinoff_prover]
 #[verifier::rlimit(20)]
-proof fn lemma_pred_one(w: World, v: World, p: Predicate, a: Scope, b: Scope)
+pub(crate) proof fn lemma_pred_one(w: World, v: World, p: Predicate, a: Scope, b: Scope)
     requires
         made_same(w, v, p, a, b),
         p is Not || p is Settle || p is Lit || p is Open,
