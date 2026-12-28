@@ -196,6 +196,7 @@ fn negates(written: &str) -> bool {
             r,
         ),
 )]
+#[expect(clippy::too_many_lines, reason = "most of the lines are its proof")]
 pub(super) fn on_text(
     profile: &Profile,
     op: TextOp,
@@ -266,7 +267,11 @@ pub(super) fn on_text(
     let second = first.matching(matching);
     // A list made at run time has the elements of any type: each is read as a
     // text, as the tested value is.
-    let second = if run_time { second.converted(As::Str) } else { second };
+    let second = if run_time {
+        second.converted(As::Str)
+    } else {
+        second
+    };
     proof_decl! { let ghost a2 = second.formal(); }
     let test = second.written(written);
     proof_decl! { let ghost a3 = test.formal(); }

@@ -767,7 +767,8 @@ pub(super) fn among(
         Some(ty) => beside(ty),
         None => lt,
     };
-    let (left, left_ty) = if lt.is_loose() || (matches!(lt, Type::Str) && !matches!(to, Type::Str)) {
+    let (left, left_ty) = if lt.is_loose() || (matches!(lt, Type::Str) && !matches!(to, Type::Str))
+    {
         (converted(profile, left, lt, to), to)
     } else {
         (left, lt)
