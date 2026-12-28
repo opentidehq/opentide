@@ -19,6 +19,8 @@ with it.
 | `alert` | the entry: `meaning`, `rows`, `runs`, `eval_term`, `eval_pred`, and the alert level |
 | `meaning`, `nodes`, `sequence`, `aggregate`, `keys` | what a plan, predicate and term give |
 | `function`, `test`, `number`, `text`, `value`, `truth` | the functions, tests and values |
+| `exact` | roots, logarithms, powers and angles: which fractions are below a number and above it (`Told`), and the double that one of each round to, `real_function` |
+| `powers`, `turns`, `one_double`, `apart` | the theorem that no fraction below such a number is above it, so that two doubles never come of one (`lemma_rounds_once`): powers of real and of complex numbers near 1, and how rounding keeps order |
 | `unicode`, `breaks` | what characters are to Unicode, named and not defined, since its tables are data; letter case by them; and the word boundaries of UAX #29, rule by rule |
 | `digest`, `coded`, `zone`, `dated` | digests (RFC 1321, FIPS 180-4); coded texts and charsets; the clocks of a zone, from its TZif file (RFC 9636); dates in a format |
 | `env` | traces, environments, runs, scopes, and what stops a row or a run |
@@ -48,8 +50,8 @@ with it.
   one it opens. Don't leave them open and `hide(..)` them instead: each `hide` of a proof makes it
   dearer, and the lists of 30 this crate had cost a proof 10 to 30 s. A proof about a plan node
   starts from its equation in `equation`, not from `table`.
-- A function whose definition nobody has written yet (a root, a logarithm, an
-  angle) is `uninterp`, and its doc comment says what it stands for.
+- What is data or belongs to another crate (Unicode's tables, a zone's file, how a double is read) is
+  `uninterp`, and its doc comment says what it stands for. Everything else is defined.
 
 ## Test
 
