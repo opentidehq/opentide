@@ -1755,26 +1755,53 @@ pub open spec fn script_call(q: Asked, c: Expr) -> Option<bool> {
     }
 }
 
+/// Whether an argument after the first names a field.
+pub open spec fn later_named(args: Seq<Expr>) -> bool {
+    exists|i: int| 1 <= i < args.len() && names_a_field(#[trigger] args[i])
+}
+
 /// A call as a condition: `startsWith`, `endsWith`, `stringContains` or
-/// `cidrMatch`; any other is no condition. A field beside texts is asked of the
-/// index.
+/// `cidrMatch`; any other name, and another count of arguments, are refused and
+/// a box. A field beside texts is asked of the index.
+///
+/// An optional first argument that no index has gives no answer only where no
+/// other argument reads a mapped field. Elasticsearch 9.5.6, over `{s:"a"}` and
+/// `{}`: `not startsWith(?gone, s)` finds both, `not startsWith(?gone, "a")`
+/// finds nothing.
 pub open spec fn call(q: Asked, c: Expr) -> Option<bool> {
     match c.says {
-        Says::Call { name, folded, args } => if !is_predicate(name@) {
-            Some(one(unread(q, c.at)) == Value::Bool(true))
-        } else if !allowed(q, name@, args@) || name@ == "cidrMatch"@ && odd_network(args@) {
-            Some(asked(q, text_of_call(name@, folded), c.at))
-        } else {
-            match bare(q, args@[0]).says {
-                Says::Field { name: field, optional } => if optional && !is_mapped(q, field@) {
-                    None
-                } else if texts_follow(args@) {
-                    Some(index_holds(q, name@, folded, value_of(q, field@), texts_after(args@)))
-                } else {
-                    script_call(q, c)
-                },
-                Says::Unnamed(_) => Some(asked(q, text_of_call(name@, folded), c.at)),
-                _ => script_call(q, c),
+        Says::Call { name, folded, args } => {
+            let boxed = Some(asked(q, text_of_call(name@, folded), c.at));
+            let odd = name@ == "cidrMatch"@ && odd_network(args@);
+            if !is_predicate(name@) || !allowed(q, name@, args@) {
+                boxed
+            } else {
+                match bare(q, args@[0]).says {
+                    Says::Field { name: field, optional } => if optional && !is_mapped(q, field@)
+                        && !mapped_in(q, c) {
+                        None
+                    } else if odd || !texts_follow(args@) && !later_named(args@) {
+                        boxed
+                    } else if texts_follow(args@) {
+                        Some(
+                            index_holds(
+                                q,
+                                name@,
+                                folded,
+                                value_of(q, field@),
+                                texts_after(args@),
+                            ),
+                        )
+                    } else {
+                        script_call(q, c)
+                    },
+                    Says::Unnamed(_) => boxed,
+                    _ => if odd {
+                        boxed
+                    } else {
+                        script_call(q, c)
+                    },
+                }
             }
         },
         _ => None,

@@ -48,9 +48,9 @@ use self::planned::{
 #[cfg(verus_keep_ghost)]
 use self::shape::any_mapped;
 use self::shape::{
-    Nulls, all_texts, any_text, calculation, constant, has_null, is_condition, is_field,
-    is_minus_zero, is_null, is_one_text, is_remainder, literals_of, nulls_in, reads_a_field,
-    reads_a_sure_field, texts_but_null, without_plus,
+    Nulls, any_text, calculation, constant, has_null, is_condition, is_field, is_minus_zero,
+    is_null, is_one_text, is_remainder, literals_of, nulls_in, reads_a_field, reads_a_sure_field,
+    texts_but_null, without_plus,
 };
 use crate::called::plain_call;
 #[cfg(verus_keep_ghost)]
