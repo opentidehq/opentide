@@ -18,11 +18,17 @@ use crate::eql::meaning::Asked;
 #[cfg(verus_keep_ghost)]
 use crate::eql::meaning::conditions::{has_null as nulls_within, is_condition as is_truth};
 #[cfg(verus_keep_ghost)]
+use crate::eql::meaning::conditions::{is_order, order_of};
+#[cfg(verus_keep_ghost)]
 use crate::eql::meaning::values::literal_in;
 use crate::eql::value::{Literal, Reading};
 use crate::esql::value::Ty;
+#[cfg(verus_keep_ghost)]
+use crate::form::Value as _;
 use crate::form::{Op, Predicate};
 use crate::index::{Order, Val, equal, ordered, test};
+#[cfg(verus_keep_ghost)]
+use crate::indexed::{Stands, all_stand, beside, itself, stands};
 use crate::words::Truth;
 use opentide_eql::reading::{Expr, Says, Sign};
 #[cfg(verus_keep_ghost)]
@@ -47,7 +53,11 @@ const fn of_other_kinds(a: Ty, b: Ty) -> bool {
         )
 }
 
-// unproved(pending #5241)
+/// The order of `<`, `<=`, `>` or `>=`.
+#[verus_spec(r =>
+    ensures
+        is_order(sign) ==> r == order_of(sign),
+)]
 const fn order(sign: Sign) -> Order {
     match sign {
         Sign::Lt => Order::Lt,
@@ -301,12 +311,24 @@ impl Lower<'_> {
         let of = self.answered(holds, true);
         self.of_constants(of, &[left, right], false)
     }
+}
 
+#[verus_verify]
+impl Lower<'_> {
     /// What a literal stands for beside a value. Beside one that is computed it is
     /// only itself.
+    #[verus_spec(r =>
+        requires
+            !(literal.means() is Null),
+        ensures
+            self.reads.script is None ==> all_stand(r@, beside(literal.means(), of.ty)),
+            self.reads.script is Some ==> all_stand(r@, seq![Stands::Value(itself(literal.means()))]),
+    )]
     fn readings(&self, of: &Val, literal: &Literal) -> Vec<Reading> {
         if self.reads.script.is_some() {
-            vec![Reading::Value(literal.term())]
+            let r = vec![Reading::Value(literal.term())];
+            proof! { reveal(stands); }
+            r
         } else {
             literal.beside(of.ty)
         }
