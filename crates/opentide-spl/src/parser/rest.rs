@@ -1358,3 +1358,81 @@ fn is_needy(word: &str) -> bool {
         || is(word, "trendline")
         || is(word, "typeahead")
 }
+
+#[cfg(test)]
+mod tests {
+    use super::names_dataset;
+
+    /// [`names_dataset`] is trusted by the proof: it is `grammar::rest::names_dataset`, which
+    /// takes one `"` off the start and then one of the four types and its `:`, as written, over
+    /// every text of up to five of the pieces that could make or break one.
+    #[test]
+    fn the_trusted_read_of_a_dataset_is_as_stated() {
+        fn stated(text: &str) -> bool {
+            let chars: Vec<char> = text.chars().collect();
+            let name = match chars.split_first() {
+                Some(('"', rest)) => rest,
+                _ => &chars[..],
+            };
+            ["datamodel:", "lookup:", "inputlookup:", "savedsearch:"]
+                .iter()
+                .any(|of| {
+                    let of: Vec<char> = of.chars().collect();
+                    name.len() >= of.len() && name[..of.len()] == of[..]
+                })
+        }
+        let pieces = [
+            "\"",
+            "'",
+            ":",
+            "x",
+            " ",
+            "é",
+            "data",
+            "model",
+            "input",
+            "lookup",
+            "savedsearch",
+            "Lookup",
+        ];
+        let mut texts = vec![String::new()];
+        let mut last = texts.clone();
+        for _ in 0..5 {
+            last = last
+                .iter()
+                .flat_map(|head| pieces.iter().map(move |piece| format!("{head}{piece}")))
+                .collect();
+            texts.extend_from_slice(&last);
+        }
+        let mut named = 0;
+        for text in &texts {
+            assert_eq!(names_dataset(text), stated(text), "{text:?}");
+            named += usize::from(stated(text));
+        }
+        assert!(named > 1000, "{named} of {} name a dataset", texts.len());
+
+        for text in [
+            "lookup:users",
+            "\"savedsearch:x\"",
+            "datamodel:",
+            "\"inputlookup:t.csv",
+            "datamodel:\"A.B\"",
+        ] {
+            assert!(names_dataset(text), "{text}");
+        }
+        for text in [
+            "",
+            "\"",
+            "lookup",
+            "lookups:users",
+            "Lookup:users",
+            "DATAMODEL:A",
+            "\"\"lookup:users",
+            "'lookup:users'",
+            " lookup:users",
+            "from:lookup:users",
+        ] {
+            assert!(!names_dataset(text), "{text}");
+        }
+    }
+}
