@@ -584,6 +584,49 @@ proof fn lemma_null_is_in_nothing(q: Asked, e: Expr, x: Expr, five: Expr, null: 
 }
 
 // ------------------------------------------------------------------ `in`, `between`
+/// What `(a, b)` holds, where each is a constant that is no list: the two.
+#[verifier::spinoff_prover]
+proof fn lemma_two_members(q: Asked, e: Expr, x: Expr, a: Expr, b: Expr, list: Seq<Member>)
+    requires
+        e.says matches Says::Among(op, of_x, Set::Listed(of)) && op@ == "in"@ && *of_x == x
+            && of@.len() == 2 && of@[0] == a && of@[1] == b,
+        list.len() == 2,
+        !list[0].tabled && !list[1].tabled,
+        value(q, a) == just(list[0].value),
+        value(q, b) == just(list[1].value),
+        type_of(q, a) == list[0].ty,
+        type_of(q, b) == list[1].ty,
+        list[0].written && constant(q, a) is Some,
+        list[1].written && constant(q, b) is Some,
+        !(list[0].value is List),
+        !(list[1].value is List),
+        !(a.says is Dynamic),
+        !(b.says is Dynamic),
+    ensures
+        members(q, e) == (|m: Fate<Seq<Member>>| m == Ok::<Seq<Member>, Stop>(list)),
+{
+    reveal_with_fuel(members, 2);
+    reveal_with_fuel(super::member_values, 2);
+    reveal(super::member_kinds);
+    let kinds = super::member_kinds(q, e);
+    let values = super::member_values(q, e);
+    let fates = seq![Ok::<Value, Stop>(list[0].value), Ok::<Value, Stop>(list[1].value)];
+    assert(kinds =~= seq![(list[0].ty, true), (list[1].ty, true)]);
+    assert(values =~= seq![just(list[0].value), just(list[1].value)]);
+    assert(spread_all(fates, kinds, false) matches Ok(all) && all =~= list) by {
+        reveal_with_fuel(spread_all, 3);
+        assert(fates.drop_last() =~= seq![fates[0]]);
+        assert(kinds.drop_last() =~= seq![kinds[0]]);
+        assert(fates.drop_last().drop_last() =~= Seq::<Fate<Value>>::empty());
+        assert(kinds.drop_last().drop_last() =~= Seq::<(Type, bool)>::empty());
+    }
+    let said = members(q, e);
+    let exactly = |m: Fate<Seq<Member>>| m == Ok::<Seq<Member>, Stop>(list);
+    assert(said == super::texts::listed_members(values, kinds));
+    lemma_listed_members(values, kinds, fates);
+    assert(said =~= exactly);
+}
+
 /// `x in (a, b)` of two members of one outcome each, neither a list: any of
 /// the two comparisons.
 #[verifier::spinoff_prover]
@@ -615,29 +658,8 @@ proof fn lemma_among_two(q: Asked, e: Expr, x: Expr, a: Expr, b: Expr, list: Seq
             ],
         ),
 {
-    reveal_with_fuel(test, 2);
-    reveal_with_fuel(shaped, 2);
-    reveal_with_fuel(members, 2);
-    reveal_with_fuel(super::member_values, 2);
-    reveal(super::member_kinds);
-    reveal_with_fuel(spread_all, 3);
-    reveal_strlit("in");
-    let kinds = super::member_kinds(q, e);
-    let values = super::member_values(q, e);
-    let fates = seq![Ok::<Value, Stop>(list[0].value), Ok::<Value, Stop>(list[1].value)];
-    assert(kinds =~= seq![(list[0].ty, true), (list[1].ty, true)]);
-    assert(values =~= seq![just(list[0].value), just(list[1].value)]);
-    assert(spread_all(fates, kinds, false) matches Ok(all) && all =~= list) by {
-        assert(fates.drop_last() =~= seq![fates[0]]);
-        assert(kinds.drop_last() =~= seq![kinds[0]]);
-        assert(fates.drop_last().drop_last() =~= Seq::<Fate<Value>>::empty());
-        assert(kinds.drop_last().drop_last() =~= Seq::<(Type, bool)>::empty());
-    }
+    lemma_two_members(q, e, x, a, b, list);
     let said = members(q, e);
-    let exactly = |m: Fate<Seq<Member>>| m == Ok::<Seq<Member>, Stop>(list);
-    assert(said == super::texts::listed_members(values, kinds));
-    lemma_listed_members(values, kinds, fates);
-    assert(said =~= exactly);
     let (left, tl, lc) = (value(q, x), type_of(q, x), constant(q, x));
     let equal = |of: Seq<Member>|
         any_of(of.map_values(|m: Member| equals_member(q, left, tl, lc, m)));
@@ -653,7 +675,11 @@ proof fn lemma_among_two(q: Asked, e: Expr, x: Expr, a: Expr, b: Expr, list: Seq
             assert(some == list);
         }
     }
-    assert(test(q, e) =~= of_members(said, equal));
+    assert(test(q, e) =~= of_members(said, equal)) by {
+        reveal_with_fuel(test, 2);
+        reveal_with_fuel(shaped, 2);
+        reveal_strlit("in");
+    }
 }
 
 /// Where each member comes to one thing, a spelt-out list is one list.
@@ -1800,6 +1826,7 @@ proof fn lemma_isempty_of_dynamic(q: Asked, e: Expr, of: Expr, held: Value, v: V
 /// `D | project i, x=iff(n>1,"a","b")`, `D | project i, x=iff(isnull(b),1,2)`
 /// and `z=iff(true,1,2)`: the second argument where the first is true, else the
 /// third, so also where it is null.
+#[verifier::spinoff_prover]
 proof fn lemma_iff(
     q: Asked,
     e: Expr,
