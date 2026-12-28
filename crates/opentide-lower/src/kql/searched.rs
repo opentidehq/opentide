@@ -44,7 +44,7 @@ use super::meaning::values::{as_written, asks, converted as value_converted, rea
 #[cfg(verus_keep_ghost)]
 use super::meaning::{Asked, loose};
 #[cfg(verus_keep_ghost)]
-use super::own::constant_in;
+use super::own::{constant_in, constant_text};
 use super::rows::{given, made};
 use super::types::Type;
 #[cfg(verus_keep_ghost)]
@@ -456,8 +456,10 @@ fn has_empty(of: &Term) -> Option<bool> {
 }
 
 /// Whether a value's texts are known, and each is empty.
-// unproved(pending #5243): needed for what `has_all` of several values gives.
-#[verus_verify]
+#[verus_spec(r =>
+    ensures
+        constant_in(*of) matches Some(Value::Str(s)) ==> r == (s.len() == 0),
+)]
 fn only_empty(of: &Term) -> bool {
     let Some(texts) = texts_of(of) else {
         return false;
@@ -466,6 +468,8 @@ fn only_empty(of: &Term) -> bool {
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             i <= texts@.len(),
+            constant_in(*of) matches Some(Value::Str(s)) ==> texts@.len() == 1 && texts@[0]@ == s,
+            forall|k: int| 0 <= k < i ==> (#[trigger] texts@[k])@.len() == 0,
         decreases texts@.len() - i,
     ))]
     while i < texts.len() {
@@ -757,14 +761,18 @@ fn in_row(row: Term, op: Op, values: Vec<Term>, negated: bool) -> Predicate {
 }
 
 /// The numbers that the texts read as; `None` where a value is no constant text.
-// unproved(pending #5243): part of a search of the row.
-#[verus_verify]
+#[verus_spec(r =>
+    ensures
+        r is None ==> exists|i: int| 0 <= i < values@.len() && constant_text((#[trigger] values@[i])) is None,
+        (forall|i: int| 0 <= i < values@.len() ==> constant_text((#[trigger] values@[i])) is Some) ==> r is Some,
+)]
 fn numbers_in(values: &[Term]) -> Option<Vec<Term>> {
     let mut numbers = Vec::new();
     let mut i = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             i <= values@.len(),
+            forall|k: int| 0 <= k < i ==> constant_text((#[trigger] values@[k])) is Some,
         decreases values@.len() - i,
     ))]
     while i < values.len() {

@@ -34,9 +34,9 @@ use super::meaning::values::{
 #[cfg(verus_keep_ghost)]
 use super::meaning::{Asked, loose, number_type, whole_type};
 #[cfg(verus_keep_ghost)]
-use super::own::constant_in;
-#[cfg(verus_keep_ghost)]
 use super::own::constant_text;
+#[cfg(verus_keep_ghost)]
+use super::own::{constant_in, constant_int};
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
 #[cfg(verus_keep_ghost)]
@@ -269,8 +269,10 @@ fn ticks_of(of: &Term, from: Type) -> Term {
 }
 
 /// The whole number that a constant is: an integer, or a real without a fraction.
-// unproved(pending #5243): the meaning is being updated
-#[verus_verify]
+#[verus_spec(r =>
+    ensures
+        constant_int(*number) matches Some(n) ==> r == Some(n as i64),
+)]
 fn whole_ticks(number: &Term) -> Option<i64> {
     if let Some(whole) = whole_of(number) {
         return Some(whole);
