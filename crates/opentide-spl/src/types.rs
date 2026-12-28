@@ -594,28 +594,33 @@ impl Walk<'_, '_> {
             // `count(eval(...))`: what the aggregate is over may be of any type.
             K::FUNCTION_CALL if is_aggregate_eval(node) => Kind::Unknown,
             K::FUNCTION_CALL if is_filter_eval(node) => {
-                let arguments = parts.get(1..).unwrap_or_default();
-                let message = match arguments {
-                    _ if unread => None,
-                    [one] if matches!(one.kind, Kind::Condition | Kind::Unknown) => None,
-                    [one] => Some(format!("and {}", one.is())),
-                    [] => Some("and it is empty".to_owned()),
-                    _ => Some(format!("and it has {} arguments", arguments.len())),
-                };
-                if let Some(message) = message {
-                    self.report(
-                        codes::SPL_TYPE_MISMATCH,
-                        format!(
-                            "`eval(...)` in a filter of `transaction` needs one condition, {message}: Splunk refuses the search"
-                        ),
-                        node.text_range(),
-                    );
+                if !unread {
+                    self.filter_eval(node, parts);
                 }
                 Kind::Unknown
             }
             K::FUNCTION_CALL => self.joined_call(node, parts, unread),
             _ => Kind::Unknown,
         }
+    }
+
+    /// The `eval(...)` of a filter of `transaction`: it needs one condition.
+    // unproved(pending #5394)
+    fn filter_eval(&mut self, node: &SyntaxNode, parts: &[Made<'_>]) {
+        let arguments = parts.get(1..).unwrap_or_default();
+        let fault = match arguments {
+            [one] if matches!(one.kind, Kind::Condition | Kind::Unknown) => return,
+            [one] => format!("and {}", one.is()),
+            [] => "and it is empty".to_owned(),
+            _ => format!("and it has {} arguments", arguments.len()),
+        };
+        self.report(
+            codes::SPL_TYPE_MISMATCH,
+            format!(
+                "`eval(...)` in a filter of `transaction` needs one condition, {fault}: Splunk refuses the search"
+            ),
+            node.text_range(),
+        );
     }
 
     fn unary(&mut self, node: &SyntaxNode, parts: &[Made<'_>]) -> Kind {
