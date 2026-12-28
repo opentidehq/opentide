@@ -140,6 +140,10 @@ fn lowered(of: &[char], from: usize, to: usize) -> String {
             ) is None,
         },
 )]
+#[expect(
+    clippy::question_mark,
+    reason = "a proof stands between the test and the return"
+)]
 fn amount(of: &str) -> Option<(i64, Unit)> {
     let of_chars = characters(of);
     let mut digits = 0;
@@ -271,14 +275,10 @@ fn step(of: &[char], at: usize, to: usize) -> Option<(Step, usize)> {
     let part = between(of, at + 1, end);
     let step = if sign == '@' {
         let name = lowered(of, at + 1, end);
-        let Some(by) = unit(&name) else {
-            return None;
-        };
+        let by = unit(&name)?;
         Step::Snap(by)
     } else if sign == '+' || sign == '-' {
-        let Some((many, by)) = amount(&part) else {
-            return None;
-        };
+        let (many, by) = amount(&part)?;
         Step::Move {
             minus: sign == '-',
             many,
@@ -399,6 +399,10 @@ impl Lowering<'_> {
 
     /// A time so many away, and cut down: `-1d@d`. `None` for what this does
     /// not read.
+    #[expect(
+        clippy::question_mark,
+        reason = "a proof stands between the test and the return"
+    )]
     #[verus_spec(r =>
         ensures
             final(self).stays(*old(self)),
@@ -498,6 +502,7 @@ impl Lowering<'_> {
     }
 
     /// The term after one part of a modifier. `None` for what this does not read.
+    #[expect(clippy::too_many_lines, reason = "most of it is the proof of each arm")]
     #[verus_spec(r =>
         ensures
             final(self).stays(*old(self)),
@@ -625,6 +630,10 @@ impl Lowering<'_> {
 
     /// The term so many of a unit later, or earlier. `None` for months, and for what
     /// does not fit 64 bits.
+    #[expect(
+        clippy::question_mark,
+        reason = "a proof stands between the test and the return"
+    )]
     #[verus_spec(r =>
         ensures
             final(self).stays(*old(self)),
