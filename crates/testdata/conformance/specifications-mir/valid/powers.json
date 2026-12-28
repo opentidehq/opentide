@@ -1,0 +1,46 @@
+{
+  "about": "a power of two ints is an int; else the nearest real, a tie to even; anything to the power 0 is 1",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "map",
+        "input": {"node": "source", "name": "events"},
+        "keep": [],
+        "set": [
+          ["zero_to_zero", {"call": "pow", "args": [{"const": 0}, {"const": 0}]}],
+          ["int_type", {"call": "type_of", "args": [{"call": "pow", "args": [{"const": 2}, {"const": 10}]}]}],
+          ["least_int", {"call": "pow", "args": [{"const": -2}, {"const": 63}]}],
+          ["past_an_int", {"call": "pow", "args": [{"const": 2}, {"const": 63}]}],
+          ["far_past_an_int", {"call": "pow", "args": [{"const": 3}, {"const": 9223372036854775807}]}],
+          ["inverse", {"call": "pow", "args": [{"const": 2}, {"const": -1}]}],
+          ["root", {"call": "pow", "args": [{"const": 4}, {"const": 0.5}]}],
+          ["tie", {"call": "pow", "args": [{"const": 3.0}, {"const": 34.0}]}],
+          ["of_an_int", {"call": "pow", "args": [{"const": 9007199254740993}, {"const": 1.5}]}],
+          ["negative_base", {"call": "pow", "args": [{"const": -8}, {"const": 2.0}]}],
+          ["negative_base_no_whole", {"call": "pow", "args": [{"const": -8}, {"const": 0.5}]}],
+          ["zero_base", {"call": "pow", "args": [{"const": 0}, {"const": -1}]}],
+          ["too_great", {"call": "pow", "args": [{"const": 1.0000001}, {"const": 1e+300}]}],
+          ["too_small", {"call": "pow", "args": [{"const": 1.0000001}, {"const": -1e+300}]}]
+        ]
+      }
+    },
+    "alert": null
+  },
+  "trace": {"now": "2026-01-01T12:00:00Z", "events": [{"id": "a", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {}}]},
+  "expect": [
+    {"rows": [{"events": ["a"], "columns": {
+      "zero_to_zero": 1,
+      "int_type": "int",
+      "least_int": -9223372036854775808,
+      "inverse": 0.5,
+      "root": 2.0,
+      "tie": 16677181699666568.0,
+      "of_an_int": 8.548396450010094e+23,
+      "negative_base": 64.0,
+      "too_small": 0.0
+    }}]}
+  ]
+}

@@ -1,0 +1,82 @@
+{
+  "about": "what a sum of nothing gives is open, and a sum that does not fit is missing whichever it is",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "map",
+        "input": {
+          "node": "group",
+          "input": {"node": "source", "name": "events"},
+          "keys": [["u", {"field": "u"}]],
+          "missing_key": "same",
+          "aggs": [
+            {"name": "$sum", "agg": "sum", "of": {"field": "n"}, "empty": "nothing"},
+            {"name": "$max", "agg": "max", "of": {"field": "n"}},
+            {"name": "$read", "agg": "count", "of": {"field": "n"}},
+            {"name": "zero", "agg": "sum", "of": {"field": "n"}, "empty": 0}
+          ]
+        },
+        "set": [
+          [
+            "sum",
+            {
+              "choose": [
+                [
+                  {"test": {"field": "$sum"}, "op": "eq", "values": [{"const": "nothing"}], "missing": false},
+                  {"open": [{"const": null}, {"const": 0}], "id": "test:sum_empty", "reason": "the vendor does not say"}
+                ]
+              ],
+              "else": {"field": "$sum"}
+            }
+          ],
+          [
+            "max",
+            {
+              "choose": [
+                [
+                  {"test": {"field": "$read"}, "op": "eq", "values": [{"const": 0}], "missing": false},
+                  {"open": [{"const": null}, {"const": 0}], "id": "test:sum_empty", "reason": "the vendor does not say"}
+                ]
+              ],
+              "else": {"field": "$max"}
+            }
+          ]
+        ]
+      }
+    },
+    "alert": null
+  },
+  "trace": {
+    "now": "2026-01-01T12:00:00Z",
+    "events": [
+      {"id": "a", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"u": "x", "n": 2}},
+      {"id": "b", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"u": "y"}},
+      {"id": "c", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"u": "z", "n": 9223372036854775807}},
+      {"id": "d", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"u": "z", "n": 1}},
+      {"id": "e", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"u": "w", "n": "no number"}}
+    ]
+  },
+  "expect": [
+    {
+      "open": {"test:sum_empty": 0},
+      "rows": [
+        {"events": ["a"], "columns": {"u": "x", "sum": 2, "max": 2, "zero": 2}},
+        {"events": ["b"], "columns": {"u": "y", "zero": 0}},
+        {"events": ["c", "d"], "columns": {"u": "z", "max": 9223372036854775807}},
+        {"events": ["e"], "columns": {"u": "w", "max": "no number", "zero": 0}}
+      ]
+    },
+    {
+      "open": {"test:sum_empty": 1},
+      "rows": [
+        {"events": ["a"], "columns": {"u": "x", "sum": 2, "max": 2, "zero": 2}},
+        {"events": ["b"], "columns": {"u": "y", "sum": 0, "max": 0, "zero": 0}},
+        {"events": ["c", "d"], "columns": {"u": "z", "max": 9223372036854775807}},
+        {"events": ["e"], "columns": {"u": "w", "sum": 0, "max": "no number", "zero": 0}}
+      ]
+    }
+  ]
+}

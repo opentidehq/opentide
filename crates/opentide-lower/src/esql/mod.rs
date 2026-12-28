@@ -6,9 +6,43 @@
 //!
 //! Verus: pending #5242
 
+mod arithmetic;
+mod call;
+mod cased;
+#[cfg(verus_keep_ghost)]
+mod cased_proof;
+mod coded;
+mod compared;
+#[cfg(verus_keep_ghost)]
+mod compared_proof;
+mod condition;
+#[cfg(verus_keep_ghost)]
+mod condition_proof;
+mod dates;
+#[cfg(verus_keep_ghost)]
+mod dates_proof;
 mod expr;
+#[cfg(verus_keep_ghost)]
+mod expr_proof;
+#[cfg(verus_keep_ghost)]
+mod fits;
+mod lists;
+#[cfg(verus_keep_ghost)]
+mod lists_proof;
+mod matched;
+#[cfg(verus_keep_ghost)]
+mod matched_proof;
+#[cfg(verus_keep_ghost)]
+mod meaning;
+mod once;
+#[cfg(verus_keep_ghost)]
+mod once_proof;
 mod outline;
+mod same;
 mod stats;
+mod texts;
+#[cfg(verus_keep_ghost)]
+mod texts_proof;
 pub(crate) mod value;
 
 use std::sync::LazyLock;
@@ -19,7 +53,7 @@ use opentide_esql::reading::{
     Says, Source, Step,
 };
 
-use self::expr::{Column, Env, Lower, Rank, in_32_bits, pure, read_by};
+use self::expr::{Column, Columns, Env, Lower, Rank, Stands, in_32_bits, pure, read_by};
 use self::stats::end;
 use self::value::{Ty, Val, grok, stored};
 use crate::form::{
@@ -140,16 +174,13 @@ pub fn lower(source: &str, context: Context) -> Result<Lowered, Refused> {
         narrow: false,
         carried: Vec::new(),
         last_cut: context.limit.unwrap_or(DEFAULT_ROWS),
-        choosing: false,
-        several: false,
-        under_not: false,
     };
     let mut pipe = Pipe::default();
     let main = lower.pipeline(&query.main, None, &mut pipe);
     let main = lower.cut(main, &query, &mut pipe, context);
     // The result has these under the query's own names.
     let mut shown: Vec<(String, Term)> = Vec::new();
-    for (name, column) in &lower.env.columns {
+    for (name, column) in lower.env.columns.list() {
         if column.stored != stored(name) {
             shown.push((stored(name), Term::field(&column.stored, None)));
         }
@@ -306,16 +337,15 @@ impl Lower<'_> {
     fn united(&mut self, inputs: Vec<(Plan, Env)>) -> Plan {
         let mut names: Vec<String> = Vec::new();
         for (_, env) in &inputs {
-            names.extend(env.columns.keys().cloned());
+            names.extend(env.columns.list().iter().map(|(name, _)| name.clone()));
             if env.clock {
                 names.push("@timestamp".to_owned());
             }
         }
         names.sort_unstable();
         names.dedup();
-        let known = |env: &Env, name: &str| {
-            env.columns.contains_key(name) || (env.clock && name == "@timestamp")
-        };
+        let known =
+            |env: &Env, name: &str| env.columns.has(name) || (env.clock && name == "@timestamp");
         let mut env = Env {
             open: inputs.iter().any(|(_, env)| env.open),
             clock: false,
@@ -376,9 +406,11 @@ impl Lower<'_> {
     fn command(&mut self, plan: Plan, step: &Step, rest: &[Step], pipe: &mut Pipe) -> Plan {
         match &step.does {
             Does::Where(condition) => {
-                self.choosing = true;
-                let condition = self.condition(condition);
-                self.choosing = false;
+                let chooses = Stands {
+                    choosing: true,
+                    ..Stands::default()
+                };
+                let condition = self.condition(condition, chooses);
                 plan.filter(condition)
             }
             Does::Eval(fields) => self.eval(plan, step.at, fields, "eval"),
@@ -418,7 +450,7 @@ impl Lower<'_> {
             Does::Expand(of) => {
                 pipe.most = None;
                 let Says::Name(Some(column)) = &of.says else {
-                    let args = vec![Argument::Of(self.value(of).term)];
+                    let args = vec![Argument::Of(self.value(of, Stands::default()).term)];
                     let inputs = vec![plan];
                     return self.boxed_stage(
                         step.at,
@@ -449,7 +481,7 @@ impl Lower<'_> {
                 self.lookup(plan, step.at, of, rest)
             }
             Does::Dedup if !self.env.open => {
-                let mut columns: Vec<_> = self.env.columns.values().collect();
+                let mut columns: Vec<_> = self.env.columns.list().iter().map(|(_, c)| c).collect();
                 columns.sort_unstable_by(|a, b| a.stored.cmp(&b.stored));
                 let keys = columns
                     .iter()
@@ -541,7 +573,7 @@ impl Lower<'_> {
             .iter()
             .map(|part| {
                 Argument::Of(match part {
-                    reading::Given::Value(of) => self.value(of).term,
+                    reading::Given::Value(of) => self.value(of, Stands::default()).term,
                     reading::Given::Text(at) => Term::text(&self.of(*at)),
                 })
             })
@@ -593,7 +625,7 @@ impl Lower<'_> {
         let mut plan = plan;
         let mut batch: Vec<(String, Term)> = Vec::new();
         for (name, value) in assigned {
-            let value = self.value(value);
+            let value = self.value(value, Stands::default());
             let mut read = Vec::new();
             read_by(value.term.draft(), &mut read);
             let own = stored(&name);
@@ -656,8 +688,10 @@ impl Lower<'_> {
             let args = self.texts(of.iter().map(|one| one.at));
             return self.boxed_stage(at, "keep", args, BoxRows::Each, vec![plan], None);
         };
-        let seen: Vec<String> = self.env.columns.keys().cloned().collect();
-        let clock = (self.env.clock && !self.env.columns.contains_key("@timestamp"))
+        let seen: Vec<String> = (self.env.columns.list().iter())
+            .map(|(name, _)| name.clone())
+            .collect();
+        let clock = (self.env.clock && !self.env.columns.has("@timestamp"))
             .then(|| "@timestamp".to_owned());
         for name in seen.into_iter().chain(clock) {
             if patterns.iter().any(|p| Self::fits(&name, p)) {
@@ -686,13 +720,12 @@ impl Lower<'_> {
         let open = self.env.open && !patterns.is_empty();
         self.env.open = open;
         self.env.clock = false;
-        self.env.columns = columns
-            .into_iter()
-            .map(|(name, column)| {
-                let made = Column::made(&name, column.ty, column.one);
-                (name, made)
-            })
-            .collect();
+        let mut shown = Columns::default();
+        for (name, column) in columns {
+            let made = Column::made(&name, column.ty, column.one);
+            shown.insert(name, made);
+        }
+        self.env.columns = shown;
         if every && open {
             let plan = if set.is_empty() { plan } else { plan.map(set) };
             return if plan_is_at(&plan) {
@@ -723,13 +756,15 @@ impl Lower<'_> {
             self.env.clock = false;
         }
         let mut drop: Vec<String> = names.iter().map(|n| stored(n)).collect();
-        self.env.columns.retain(|name, column| {
-            let gone = gone(name);
-            if gone && column.stored == stored(name) && !drop.contains(&column.stored) {
+        let mut left = Columns::default();
+        for (name, column) in self.env.columns.list() {
+            if !gone(name) {
+                left.insert(name.clone(), column.clone());
+            } else if column.stored == stored(name) && !drop.contains(&column.stored) {
                 drop.push(column.stored.clone());
             }
-            !gone
-        });
+        }
+        self.env.columns = left;
         drop.sort_unstable();
         let plan = plan.without(drop);
         if self.env.open && !patterns.is_empty() {
@@ -820,7 +855,7 @@ impl Lower<'_> {
             let place = key
                 .nulls_first
                 .map(|first| if first { Place::First } else { Place::Last });
-            let by = self.value(&key.by);
+            let by = self.value(&key.by, Stands::default());
             let place = place.unwrap_or(if matches!(dir, Dir::Asc) {
                 Place::Last
             } else {
@@ -859,13 +894,15 @@ impl Lower<'_> {
 
     // unproved(pending #5242)
     fn limit(&mut self, plan: Plan, count: &Expr, keys: &[Expr], pipe: &mut Pipe) -> Plan {
-        let count = self.value(count);
+        let count = self.value(count, Stands::default());
         let Some(count) = count.int().and_then(|n| u32::try_from(n).ok()) else {
             let args = vec![Argument::Of(count.term)];
             let of = Boxed::new("LIMIT", Why::Unresolved, args);
             return Plan::boxed(of, vec![plan], BoxRows::Some).sets(Vec::new());
         };
-        let keys: Vec<Val> = keys.iter().map(|n| self.value(n)).collect();
+        let keys: Vec<Val> = (keys.iter())
+            .map(|n| self.value(n, Stands::default()))
+            .collect();
         if keys.is_empty() {
             pipe.at_most(count);
         }
@@ -893,16 +930,16 @@ impl Lower<'_> {
         let pattern = self.string(&command.pattern).unwrap_or_default();
         let Some(read) = grok(&pattern) else {
             let first = if command.is_value {
-                self.value(&command.of).term
+                self.value(&command.of, Stands::default()).term
             } else {
                 Term::text(&self.of(command.of.outer))
             };
-            let pattern = self.value(&command.pattern).term;
+            let pattern = self.value(&command.pattern, Stands::default()).term;
             let args = vec![Argument::Of(first), Argument::Of(pattern)];
             let sets = command.sets.clone();
             return self.boxed_stage(at, "grok", args, BoxRows::Each, vec![plan], sets);
         };
-        let of = self.value(&command.of);
+        let of = self.value(&command.of, Stands::default());
         let mut set = Vec::new();
         for group in read.groups {
             let found = Term::call("capture", vec![of.term.again()])
@@ -983,10 +1020,7 @@ impl Lower<'_> {
         let (Some(lookup), true) = (&join.lookup, shown) else {
             self.env.open = true;
             self.env.ecs = false;
-            for column in self.env.columns.values_mut() {
-                column.ty = Ty::Unknown;
-                column.one = false;
-            }
+            self.env.columns.forget();
             let args = self.given(&join.parts);
             return self.boxed_stage(at, &join.name, args, BoxRows::Any, vec![plan], None);
         };
@@ -1070,4 +1104,70 @@ fn plan_is_at(plan: &Plan) -> bool {
 
 fn stats_list(of: Term, ty: Ty) -> Term {
     expr::some_of_it(of, ty).term
+}
+
+#[cfg(test)]
+mod tests {
+    use super::expr::ecs_ty;
+    use super::value::{Ty, address, number};
+    use super::{Lowers, profile};
+    use crate::form::Constant;
+    use crate::told::filled::{is_tidy, is_tidy_test};
+
+    /// What the proof takes of the profile's data (`fits::rows_hold`).
+    #[test]
+    fn each_row_that_is_a_term_or_a_test_is_tidy_and_takes_nothing() {
+        for (of, name, row) in profile().rows() {
+            let tidy = match &row.lowers {
+                Lowers::Term(template) => is_tidy(template),
+                Lowers::Test(template) => is_tidy_test(template),
+                _ => continue,
+            };
+            assert!(tidy, "{of} {name}");
+            assert!(row.takes.is_empty() && row.absent.is_none(), "{of} {name}");
+        }
+        for operator in ["neg", "mod"] {
+            let written = profile()
+                .rows()
+                .any(|(of, name, _)| of == "operator" && name == operator);
+            assert!(written, "operator {operator}");
+        }
+    }
+
+    /// What `value::address` is taken to give of a text (`address_of`).
+    #[test]
+    fn an_address_is_the_one_elasticsearch_holds() {
+        assert_eq!(address("10.0.0.1").as_deref(), Some("10.0.0.1"));
+        assert_eq!(address("2001:DB8::1").as_deref(), Some("2001:DB8::1"));
+        assert_eq!(address("::ffff:1.2.3.4").as_deref(), Some("1.2.3.4"));
+        assert_eq!(address("10.0.0.0/8"), None);
+        assert_eq!(address("host"), None);
+    }
+
+    /// What `value::number` is taken to read.
+    #[test]
+    fn a_number_is_an_int_a_long_a_double_or_none() {
+        assert!(matches!(number("5"), Some((Constant::Int(5), Ty::Int))));
+        assert!(matches!(
+            number("3000000000"),
+            Some((Constant::Int(3_000_000_000), Ty::Long))
+        ));
+        assert!(matches!(
+            number("-2147483648"),
+            Some((Constant::Int(-2_147_483_648), Ty::Int))
+        ));
+        assert!(
+            matches!(number("1.5"), Some((Constant::Real(x), Ty::Double)) if x.to_bits() == 1.5_f64.to_bits())
+        );
+        assert!(number("9223372036854775808").is_none());
+        assert!(number("1e999").is_none());
+    }
+
+    /// What `expr::ecs_ty` is taken to say of a name.
+    #[test]
+    fn a_name_has_the_type_that_ecs_gives_it() {
+        assert_eq!(ecs_ty("process.pid"), Ty::Long);
+        assert_eq!(ecs_ty("process.name"), Ty::Text);
+        assert_eq!(ecs_ty("no.such.field"), Ty::Unknown);
+    }
 }

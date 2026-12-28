@@ -1053,13 +1053,23 @@ pub open spec fn within() -> Says {
 pub open spec fn values_of(q: Asked, name: Text) -> Seq<Value> {
     let how = answer(q, "lists"@, 4);
     match field_of(q, name) {
-        Value::List(items) if how < 2 => if items.len() == 0 {
-            seq![Value::Missing]
-        } else {
-            items
-        },
+        // There is nothing in it to compare with. No text of Sigma's says whether it equals a
+        // field that is absent; read here as the module's specification reads it, which is no.
+        Value::List(items) if items.len() == 0 => seq![Value::List(items)],
+        Value::List(items) if how < 2 => items.map_values(|v: Value| one(v)),
         Value::List(_) if how == 2 => seq![Value::Missing],
         v => seq![v],
+    }
+}
+
+/// Whether a field counts as absent beside another one: it has no value, or several where the
+/// product can compare none of them (`lists`), as in [`values_of`]. Sigma does not say so of the
+/// field that is tested; both sides are read alike here.
+pub open spec fn counts_absent(q: Asked, v: Value) -> bool {
+    match one(v) {
+        Value::Missing => true,
+        Value::List(items) => items.len() > 0 && answer(q, "lists"@, 4) == 2,
+        _ => false,
     }
 }
 
@@ -1115,7 +1125,7 @@ pub open spec fn as_other(
     } else {
         any_case(q)
     };
-    if one(v) is Missing && theirs(q, of)(Value::Missing) && answer(q, "fieldref"@, 2) == 1 {
+    if counts_absent(q, v) && theirs(q, of)(Value::Missing) && answer(q, "fieldref"@, 2) == 1 {
         Truth::True
     } else {
         undecided(q, over_values(q, v, one_of_theirs(q, of, case, before, after)))
@@ -1237,8 +1247,8 @@ pub open spec fn stands(a: Value, b: Value, size: Option<Size>) -> Truth {
     }
 }
 
-/// Whether one value is less than a number, or more. "Sigma compares sizes of numbers and does not
-/// say what a field does that holds a number as a text" (`conversion`): it is read as one, only
+/// Whether one value is less than a number, or more. "Sigma compares sizes of numbers […] and does
+/// not say what a field does that holds a number as a text" (`conversion`): it is read as one, only
 /// where both sides are, or not at all.
 pub open spec fn sized(v: Value, n: Value, size: Option<Size>, how: int) -> Truth {
     let to = if how == 0 {

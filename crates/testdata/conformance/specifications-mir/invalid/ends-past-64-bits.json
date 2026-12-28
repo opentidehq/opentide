@@ -1,0 +1,13 @@
+{
+  "about": "`ends` is a time as every other",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {"node": "source", "name": "events"}
+    },
+    "alert": {"schedule": {"every": "1h", "lookback": "1h", "ends": "2500-01-01T00:00:00Z"}, "unit": "row"}
+  },
+  "says": "not a time: '2500-01-01T00:00:00Z'"
+}

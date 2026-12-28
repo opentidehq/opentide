@@ -20,4 +20,4 @@ SOURCE_FILE@0..16
     REX_COMMAND@13..16
       REX_KW@13..16 "rex"
 --
-16..16: expected a regular expression (expected COMMA)
+16..16: expected a regular expression

@@ -517,6 +517,7 @@ pub(crate) fn with_ast<N: AstNode<Language = Lang>, T>(
 
 /// What an argumentless command does, or `None` when it has arguments or
 /// none are needed.
+// unproved(pending #5394)
 fn empty_command(node: &SyntaxNode) -> Option<(String, &'static str, bool)> {
     // The command's keyword, and whether it has no arguments.
     let (token, empty) = match node.kind() {
@@ -540,6 +541,7 @@ fn empty_command(node: &SyntaxNode) -> Option<(String, &'static str, bool)> {
         K::STATS_COMMAND => with_ast(node, |c: ast::StatsCommand| {
             let token = c.stats_token();
             let empty = c.stats_items().next().is_none()
+                && c.by_clause().is_none()
                 && matches!(
                     folded(token_text(token.as_ref())).as_ref(),
                     "stats" | "eventstats" | "streamstats" | "sistats"
@@ -798,7 +800,7 @@ fn subsearch_without_command(
     let Some(first) = search.search_items().next() else {
         return;
     };
-    if matches!(first, ast::SearchItem::MacroCall(_)) || broken.has_error(node) {
+    if broken.has_error(node) {
         return;
     }
     let Some(token) = first
@@ -853,8 +855,14 @@ fn glued_comparison(comparison: &SyntaxNode) -> Option<SyntaxToken> {
 /// Whether `expression` is the `where` of a command, which has a comma for a blank unless the command
 /// is in a subsearch.
 fn is_clause(expression: &SyntaxNode) -> bool {
-    let command = expression.parent();
-    command.is_some_and(|n| matches!(n.kind(), K::TSTATS_COMMAND | K::INPUTLOOKUP_COMMAND))
+    expression.parent().is_some_and(|n| match n.kind() {
+        K::TSTATS_COMMAND | K::INPUTLOOKUP_COMMAND => true,
+        // `inputcsv t where a=b`: `metasearch` has terms, and no `where`.
+        K::ARGUMENT_LIST => n
+            .children_with_tokens()
+            .any(|part| part.kind() == K::WHERE_KW),
+        _ => false,
+    })
 }
 
 /// `a='x',b='y'`: a single quote is a character like another to Splunk's search, so that the comma is
@@ -989,6 +997,12 @@ fn rejects(index: &TreeIndex, sound: bool, lines: &LineIndex<'_>, out: &mut Vec<
                 }
                 if sound && nested() {
                     nested_clause(node, lines, out);
+                }
+            }
+            // The `where` of an `inputcsv`.
+            K::SEARCH_EXPRESSION if sound && nested() && is_clause(node) => {
+                if let Some(list) = node.parent().filter(|n| n.kind() == K::ARGUMENT_LIST) {
+                    nested_clause(&list, lines, out);
                 }
             }
             K::STR if sound => quoted_list(node, &nested, lines, out),

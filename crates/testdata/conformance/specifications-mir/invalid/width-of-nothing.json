@@ -1,0 +1,13 @@
+{
+  "about": "at least one digit stands before the point",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {"node": "map", "input": {"node": "source", "name": "events"}, "keep": [], "set": [["n", {"call": "format_number", "args": [{"field": "x"}], "width": 0}]]}
+    },
+    "alert": null
+  },
+  "says": "width"
+}

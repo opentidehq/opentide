@@ -8,6 +8,7 @@ use std::collections::HashSet;
 use opentide_core::ByteSpan;
 use opentide_yaral::reading::{Line, Query, Says, Sign};
 
+use super::absent::Chain;
 use super::exists::ROW;
 use super::fields::{self, Source};
 use super::funcs::duration;
@@ -15,11 +16,11 @@ use super::query::{
     Blocks, Conditions, Events, Outcomes, Rest, Window, WindowKind, assignment, bare_variable,
 };
 use super::shape::{INPUTS, TALL, filtered, height, mapped, stages, too_tall};
-use super::tail::{column_name, is_true};
+use super::tail::is_true;
 use super::{Ctx, Lowering, Placeholder};
 use crate::form::{
-    Aggregate, Argument, Boxed, Choice, Constant, Duration, From, Keys, Limit, Op, Order, Plan,
-    Predicate, Term, Why,
+    Agg, Aggregate, Argument, Boxed, Choice, Constant, Duration, Frame, From, Keys, Limit, Op,
+    Order, Plan, Predicate, Term, Why,
 };
 use crate::words::{BoxRows, JoinKind, MissingKey, OnEmpty, Truth};
 
@@ -87,8 +88,8 @@ impl Lowering<'_, '_> {
         }
         let connected = |a: usize, order: &[usize]| {
             self.placeholders
-                .values()
-                .any(|p| p.inputs.contains(&a) && p.inputs.iter().any(|i| order.contains(i)))
+                .iter()
+                .any(|(_, p)| p.inputs.contains(&a) && p.inputs.iter().any(|i| order.contains(i)))
                 || events.pairs.iter().any(|p| {
                     (p.left == a && order.contains(&p.right))
                         || (p.right == a && order.contains(&p.left))
@@ -221,8 +222,8 @@ impl Lowering<'_, '_> {
         .at(at, &[])
     }
 
-    /// An entity applies at the time of the event it is joined with.
-    pub(super) fn interval(&mut self, graph: usize, event: usize, right: usize) -> Predicate {
+    /// An entity applies at the time of an event.
+    fn interval(&mut self, graph: usize, event: usize, right: usize) -> Predicate {
         let at = self.inputs.get(graph).map_or(ByteSpan::new(0, 0), |i| i.at);
         let at = self.session.place(at);
         let ctx = Ctx::Where { right };
@@ -249,6 +250,22 @@ impl Lowering<'_, '_> {
             bounds(false),
         )
         .at(at, &[])
+    }
+
+    /// Whether a search has several rows of one event or entity, one for each
+    /// element of a repeated field, of which it gives one for each value that it
+    /// shows. Known once all that the query reads is read.
+    // unproved(pending #5246)
+    pub(super) fn copies(&self) -> bool {
+        self.search && self.rows && self.inputs.iter().any(fields::Input::unnests)
+    }
+
+    /// What tells the event or the row of an input from every other one, also in
+    /// its copies.
+    // unproved(pending #5246)
+    pub(super) fn identity(&self, input: usize) -> Term {
+        let name = if self.has_no_id(input) { ROW } else { "$id" };
+        self.named(input, name, Ctx::Above)
     }
 
     /// The plan of each input, below any join.
@@ -280,6 +297,15 @@ impl Lowering<'_, '_> {
             Source::Stage(stage) => Plan::named(&format!("stage::{stage}")),
         }
         .at(at, &[]);
+        // Two rows of a table may be alike, so each has a number before it is
+        // copied. Whichever the engine gives it, no other row has it.
+        let base = if self.copies() && self.has_no_id(input) {
+            let number = Aggregate::new(ROW, Agg::RowNumber).at(at, &[]);
+            base.window(Keys::None, Order::default(), Frame::All, vec![number])
+                .at(at, &[])
+        } else {
+            base
+        };
         let mut plan = match &one.source {
             Source::Stage(_) => base,
             _ => one.plan(base, at),
@@ -347,7 +373,9 @@ impl Lowering<'_, '_> {
             .filter(|n| !n.starts_with("$ph."))
             .map(|n| (format!("{var}.{n}"), Term::field(n, None).at(at, &[])))
             .collect();
-        if marked && self.optional.contains(&input) {
+        if marked && self.copies() {
+            set.push((format!("{var}.{ROW}"), Term::field(ROW, None).at(at, &[])));
+        } else if marked && self.optional.contains(&input) {
             let there = Term::constant(Constant::Bool(true)).at(at, &[]);
             set.push((format!("{var}.{ROW}"), there));
         }
@@ -357,27 +385,73 @@ impl Lowering<'_, '_> {
         plan.project(set, Vec::new()).at(at, &[])
     }
 
-    /// The inputs joined, in order.
+    /// The inputs joined, in order, each with the conditions of its join. An
+    /// input's columns are those that something read before this.
     // unproved(pending #5246)
     pub(super) fn joined(
         &mut self,
         events: &Events,
         window: Option<&Window>,
         order: &[usize],
+        joins: Vec<Vec<Chain>>,
     ) -> Plan {
         let at = self
             .session
             .place(self.inputs.first().map_or(ByteSpan::new(0, 0), |i| i.at));
-        let mut plans: Vec<Option<Plan>> = Vec::new();
+        let mut plans: Vec<Plan> = Vec::new();
         for input in 0..self.inputs.len() {
             let plan = self.input_plan(input, events, window);
-            plans.push(Some(self.projected(input, plan, events, at)));
+            plans.push(self.projected(input, plan, events, at));
         }
         let mut taken: Vec<usize> = Vec::new();
-        let mut done_where = vec![false; events.wheres.len()];
         let mut result: Option<Plan> = None;
-        for &input in order {
-            let Some(plan) = plans.get_mut(input).and_then(Option::take) else {
+        for chains in joins {
+            let mut made: Vec<Plan> = Vec::new();
+            let inputs: Vec<usize> = chains.iter().flatten().map(|(input, _)| *input).collect();
+            let several = chains.len() > 1;
+            for (n, chain) in chains.into_iter().enumerate() {
+                let keeps = several.then(|| self.keeps(n, &chain, at));
+                let start = result.as_ref().map(Plan::again);
+                let plan = self.chained(start, chain, &taken, &plans, events, window);
+                made.extend(plan.map(|plan| match keeps {
+                    Some(keeps) => plan.filter(keeps).at(at, &[]),
+                    None => plan,
+                }));
+            }
+            taken.extend(inputs);
+            result = if made.len() > 1 {
+                Some(Plan::union(made).at(at, &[]))
+            } else {
+                made.pop().or(result)
+            };
+        }
+        if self.all_optional() {
+            result = result.map(|joined| {
+                order
+                    .iter()
+                    .fold(joined, |plan, input| self.zeros_above(plan, *input, at))
+            });
+        }
+        result.unwrap_or_else(|| Plan::source(&["events".to_owned()]).at(at, &[]))
+    }
+
+    /// The rows so far with each input of a chain joined to them.
+    // unproved(pending #5246)
+    fn chained(
+        &mut self,
+        mut result: Option<Plan>,
+        chain: Chain,
+        taken: &[usize],
+        plans: &[Plan],
+        events: &Events,
+        window: Option<&Window>,
+    ) -> Option<Plan> {
+        let at = self
+            .session
+            .place(self.inputs.first().map_or(ByteSpan::new(0, 0), |i| i.at));
+        let mut taken = taken.to_vec();
+        for (input, mut wheres) in chain {
+            let Some(plan) = plans.get(input).map(Plan::again) else {
                 continue;
             };
             let Some(left) = result.take() else {
@@ -386,7 +460,7 @@ impl Lowering<'_, '_> {
                 continue;
             };
             let mut keys = self.placeholder_keys(input, &taken, at);
-            keys.extend(self.pair_keys(events, input, &taken));
+            keys.extend(Self::pair_keys(events, input, &taken));
             if let Some(window) = window
                 && matches!(window.kind, WindowKind::Tumbling | WindowKind::Hop)
                 && let (Some(&first), true) = (
@@ -398,19 +472,6 @@ impl Lowering<'_, '_> {
                 let r = self.named(input, "$ws", Ctx::Above).at(at, &[]);
                 keys.push((l, r));
             }
-            let mut wheres: Vec<Predicate> = Vec::new();
-            for (n, conjunct) in events.wheres.iter().enumerate() {
-                if !done_where[n]
-                    && conjunct
-                        .reads
-                        .iter()
-                        .all(|i| taken.contains(i) || *i == input)
-                {
-                    let made = self.truth(conjunct.part, Ctx::Where { right: input }, 0);
-                    wheres.push(made);
-                    done_where[n] = true;
-                }
-            }
             if let Some(window) = window
                 && let WindowKind::After(pivot) | WindowKind::Before(pivot) = window.kind
                 && input != pivot
@@ -418,7 +479,7 @@ impl Lowering<'_, '_> {
             {
                 wheres.push(self.sliding(window, pivot, input, input));
             }
-            wheres.append(&mut self.intervals(input, &taken));
+            wheres.append(&mut self.intervals(events, input, &taken));
             let absent = self.optional.contains(&input);
             let kind = if self.all_optional() {
                 JoinKind::Full
@@ -453,44 +514,43 @@ impl Lowering<'_, '_> {
             taken.push(input);
             result = Some(joined);
         }
-        if self.all_optional() {
-            result = result.map(|joined| {
-                order
-                    .iter()
-                    .fold(joined, |plan, input| self.zeros_above(plan, *input, at))
-            });
-        }
-        result.unwrap_or_else(|| Plan::source(&["events".to_owned()]).at(at, &[]))
+        result
     }
 
     /// The equalities between `input` and what is already joined.
-    fn pair_keys(&self, events: &Events, input: usize, taken: &[usize]) -> Vec<(Term, Term)> {
+    fn pair_keys(events: &Events, input: usize, taken: &[usize]) -> Vec<(Term, Term)> {
         let mut keys = Vec::new();
         for pair in &events.pairs {
             let (a, b) = (pair.left, pair.right);
-            let (l, r, from) = if b == input && taken.contains(&a) {
-                (&pair.terms.0, &pair.terms.1, a)
+            let (l, r) = if b == input && taken.contains(&a) {
+                (&pair.terms.0, &pair.terms.1)
             } else if a == input && taken.contains(&b) {
-                (&pair.terms.1, &pair.terms.0, b)
+                (&pair.terms.1, &pair.terms.0)
             } else {
                 continue;
             };
-            keys.push((
-                self.renamed_for_join(from, l.again()),
-                self.renamed_for_join(input, r.again()),
-            ));
+            keys.push((l.again(), r.again()));
         }
         keys
     }
 
-    /// The variables `input` shares with what is already joined.
+    /// The variables `input` shares with what is already joined, but one that the
+    /// same condition makes of others on each of them: it is equal where those
+    /// are. One that only events have that may be absent is no key: see
+    /// [`Self::chains`].
+    // unproved(pending #5246)
     fn placeholder_keys(&self, input: usize, taken: &[usize], at: ByteSpan) -> Vec<(Term, Term)> {
         let shared = |found: &Placeholder| {
-            found.inputs.contains(&input) && found.inputs.iter().any(|i| taken.contains(i))
+            let by = found.by.get(&input);
+            by.is_some()
+                && taken
+                    .iter()
+                    .filter_map(|other| found.by.get(other))
+                    .any(|other| Some(other) != by)
         };
         self.placeholders
             .iter()
-            .filter(|(_, found)| shared(found))
+            .filter(|(_, found)| shared(found) && (self.all_optional() || !self.is_open(found)))
             .map(|(name, _)| {
                 let key = Term::field(&format!("$ph.{name}"), None).at(at, &[]);
                 let key = self.search_key(key, self.typed_placeholder(name), at);
@@ -499,25 +559,66 @@ impl Lowering<'_, '_> {
             .collect()
     }
 
-    /// When the entity of a graph input has to hold, against the events joined
-    /// with it.
-    fn intervals(&mut self, input: usize, taken: &[usize]) -> Vec<Predicate> {
-        let graph = |l: &Self, i: usize| l.inputs.get(i).is_some_and(|x| x.source == Source::Graph);
-        if graph(self, input) {
-            let event = taken.iter().copied().find(|i| self.has_time(*i));
-            return event
-                .map(|e| self.interval(input, e, input))
-                .into_iter()
-                .collect();
+    /// The times in which entities have to hold, as far as the join of `input`
+    /// with those `taken` can test them. Two that may both be absent are tested
+    /// with their group: see [`Self::chains`].
+    // unproved(pending #5246)
+    fn intervals(&mut self, events: &Events, input: usize, taken: &[usize]) -> Vec<Predicate> {
+        let mut out = Vec::new();
+        for &other in taken {
+            let both_absent = self.optional.contains(&input) && self.optional.contains(&other);
+            if let Some((entity, event)) = self.timed_pair(input, other)
+                && !both_absent
+            {
+                out.push(self.held(events, entity, event, input));
+            }
         }
-        if !self.has_time(input) {
-            return Vec::new();
+        out
+    }
+
+    /// Whether an input is an entity, which holds for an interval.
+    // unproved(pending #5246)
+    fn is_entity(&self, input: usize) -> bool {
+        self.inputs
+            .get(input)
+            .is_some_and(|i| i.source == Source::Graph)
+    }
+
+    /// Of two inputs, the entity and the event, where one is each and the event
+    /// has a time.
+    // unproved(pending #5246)
+    pub(super) fn timed_pair(&self, one: usize, other: usize) -> Option<(usize, usize)> {
+        let (entity, event) = if self.is_entity(one) {
+            (one, other)
+        } else {
+            (other, one)
+        };
+        (self.is_entity(entity) && self.has_time(event)).then_some((entity, event))
+    }
+
+    /// When an entity has to hold at the time of an event of the row. Where the
+    /// two share nothing, and the entity shares something with another that has
+    /// a time and has to be there, no page says whether it has to. An entity that
+    /// shares nothing with any such event is held to each.
+    // unproved(pending #5246)
+    pub(super) fn held(
+        &mut self,
+        events: &Events,
+        graph: usize,
+        event: usize,
+        right: usize,
+    ) -> Predicate {
+        let holds = self.interval(graph, event, right);
+        let meets_another = (0..self.inputs.len()).any(|i| {
+            self.has_time(i) && !self.optional.contains(&i) && self.meets(events, graph, i)
+        });
+        if self.meets(events, graph, event) || !meets_another {
+            return holds;
         }
-        let graphs: Vec<usize> = taken.iter().copied().filter(|i| graph(self, *i)).collect();
-        graphs
-            .into_iter()
-            .map(|g| self.interval(g, input, input))
-            .collect()
+        let at = self.inputs.get(graph).map_or(ByteSpan::new(0, 0), |i| i.at);
+        let at = self.session.place(at);
+        let nothing = Predicate::literal(Truth::True).at(at, &[]);
+        Predicate::open(&self.profile.unknown("interval_events"), holds, nothing).at(at, &[])
     }
 
     pub(super) fn has_time(&self, input: usize) -> bool {
@@ -532,19 +633,6 @@ impl Lowering<'_, '_> {
         match &input.source {
             Source::Stage(name) => self.stages.get(name)?.window,
             _ => None,
-        }
-    }
-
-    /// A key read over an input's own columns, under the variable's name.
-    pub(super) fn renamed_for_join(&self, input: usize, term: Term) -> Term {
-        let name = crate::form::under(term.draft(), "field").and_then(|f| match &f.kind {
-            opentide_mir::Kind::Str(name) => Some(name.clone()),
-            _ => None,
-        });
-        let at = crate::form::under(term.draft(), "at").and_then(places);
-        match (name, at) {
-            (Some(name), Some(at)) => self.named(input, &name, Ctx::Above).at(at, &[]),
-            _ => term,
         }
     }
 
@@ -631,7 +719,13 @@ impl Lowering<'_, '_> {
 
     /// The box a whole query is, where a part of it says what nothing here has.
     // unproved(pending #5246)
-    fn refused(&self, parts: &Query, events: &Events, window: Option<&Window>) -> Option<Plan> {
+    fn refused(
+        &mut self,
+        parts: &Query,
+        events: &Events,
+        window: Option<&Window>,
+        grouped: bool,
+    ) -> Option<Plan> {
         let pivot = match window.map(|w| &w.kind) {
             Some(WindowKind::After(p) | WindowKind::Before(p)) => Some(*p),
             _ => None,
@@ -650,6 +744,8 @@ impl Lowering<'_, '_> {
             || (self.all_optional() && !self.joins_either(events, window))
         {
             ("yaral.condition", "an event absent in one branch")
+        } else if let Some(what) = self.unjoined(events, &self.join_order(events, window)) {
+            ("yaral.condition", what)
         } else if self.inputs.iter().filter(of_events).count() > 1 && read.any(|i| i.var.is_empty())
         {
             // No page says whether a bare field is of the event a variable
@@ -657,14 +753,25 @@ impl Lowering<'_, '_> {
             ("yaral.bare_field", "fields with and without a variable")
         } else if parts.matched.len() > 1 {
             ("yaral.match", "several `match` sections")
-        } else if parts
-            .select
-            .iter()
-            .any(|section| twice(section.of.iter().map(|e| column_name(self.session, e))))
+        } else if !self.staged && parts.select.len() + parts.unselect.len() > 1 {
+            ("yaral.select", "several `select` or `unselect` sections")
+        } else if !self.staged
+            && (parts.select.iter()).any(|section| self.selects_twice(&section.of, grouped))
         {
             ("yaral.select", "a column selected twice")
         } else if twice(parts.outcome.iter().filter_map(assigned)) {
             ("yaral.outcome", "an outcome variable assigned twice")
+        } else if parts
+            .outcome
+            .iter()
+            .filter_map(assigned)
+            .any(|name| self.keys.contains(&name) || window.is_some() && is_bound(&name))
+        {
+            // The result would have two columns of one name.
+            (
+                "yaral.outcome",
+                "an outcome variable named as another column",
+            )
         } else {
             return None;
         };
@@ -697,18 +804,22 @@ impl Lowering<'_, '_> {
     ) -> Plan {
         let at = self.session.place(parts.at);
         let window = rest.window.clone();
-        if let Some(whole) = self.refused(parts, &events, window.as_ref()) {
+        if let Some(whole) = self.refused(parts, &events, window.as_ref(), grouped) {
             return whole.at(at, &[]);
         }
         if self.inputs.len() > INPUTS {
             return too_tall(at);
         }
         self.zero_filters(parts, &mut events);
+        // All that the query reads is read before the plan of an input is made,
+        // which has the columns that were read and no other.
+        let order = self.join_order(&events, window.as_ref());
+        let joins = self.chains(&events, &order);
+        let tail = self.tail(parts, grouped);
         let mut plan = if self.inputs.len() == 1 {
             self.input_plan(0, &events, window.as_ref())
         } else {
-            let order = self.join_order(&events, window.as_ref());
-            self.joined(&events, window.as_ref(), &order)
+            self.joined(&events, window.as_ref(), &order, joins)
         };
         let (counted, mut counts): (Vec<String>, Vec<Aggregate>) = std::mem::take(&mut self.counts)
             .into_iter()
@@ -766,10 +877,6 @@ impl Lowering<'_, '_> {
         plan = mapped(plan, after);
         let conditions = self.above(condition.filters);
         plan = filtered(plan, conditions);
-        // What only `condition` counted is not a column of the result.
-        if grouped && !counted.is_empty() {
-            plan = plan.without(counted).at(at, &[]);
-        }
         // Copies of an event, or several rows of a table that match it, are
         // one detection of the event.
         if !grouped
@@ -788,7 +895,13 @@ impl Lowering<'_, '_> {
                 )
                 .at(at, &[]);
         }
-        let plan = self.tail(parts, plan, grouped);
+        for (step, at) in tail {
+            plan = step.over(plan, at);
+        }
+        // A count that is no outcome is not a column of the result.
+        if grouped && !counted.is_empty() {
+            plan = plan.without(counted).at(at, &[]);
+        }
         if height(plan.draft()) > TALL {
             return too_tall(at);
         }
@@ -861,8 +974,15 @@ pub(super) fn places(of: &crate::form::Json) -> Option<ByteSpan> {
     }
 }
 
+/// Whether a name is that of a column a window adds.
+// unproved(pending #5246)
+fn is_bound(name: &str) -> bool {
+    name == "window_start" || name == "window_end"
+}
+
 /// Whether a name stands twice.
-fn twice(mut names: impl Iterator<Item = String>) -> bool {
+// unproved(pending #5246)
+pub(super) fn twice(mut names: impl Iterator<Item = String>) -> bool {
     let mut seen = HashSet::new();
     !names.all(|name| seen.insert(name))
 }

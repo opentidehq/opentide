@@ -1,0 +1,36 @@
+{
+  "about": "a session over numbers: its gap is a number, and `first` the number of its first row",
+  "module": {
+    "mir": "1.0",
+    "language": "test",
+    "profile": "test/1",
+    "plans": {
+      "main": {
+        "node": "map",
+        "keep": ["n", "low"],
+        "set": [],
+        "input": {
+          "node": "session",
+          "input": {"node": "source", "name": "events"},
+          "partition": [],
+          "order": [{"by": {"field": "$time"}, "dir": "asc", "missing": "first"}],
+          "time": {"field": "v"},
+          "max_gap": 5,
+          "edge": "stays",
+          "as": "n",
+          "first": "low"
+        }
+      }
+    },
+    "alert": null
+  },
+  "trace": {
+    "now": "2026-01-01T12:00:00Z",
+    "events": [
+      {"id": "a", "source": "events", "time": "2026-01-01T11:00:00Z", "fields": {"v": 1}},
+      {"id": "b", "source": "events", "time": "2026-01-01T11:01:00Z", "fields": {"v": 6}},
+      {"id": "c", "source": "events", "time": "2026-01-01T11:02:00Z", "fields": {"v": 11.5}}
+    ]
+  },
+  "expect": [{"rows": [{"events": ["a"], "columns": {"n": 1, "low": 1}}, {"events": ["b"], "columns": {"n": 1, "low": 1}}, {"events": ["c"], "columns": {"n": 2, "low": 11.5}}]}]
+}

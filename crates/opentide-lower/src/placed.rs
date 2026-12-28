@@ -6,6 +6,8 @@
 //! whose tests have two values needs no other.
 use opentide_core::ByteSpan;
 #[cfg(verus_keep_ghost)]
+use opentide_semantics::canonical::get;
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::env::Scope;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::meaning::World;
@@ -60,10 +62,16 @@ pub proof fn lemma_each_when(
 #[verus_spec(r =>
     ensures
         forall|p: means::Predicate| #[trigger] says(r.formal(), p) ==> says(of.formal(), p),
+        get(r.formal(), "from"@) == get(of.formal(), "from"@),
 )]
 pub fn put(s: &Session<'_>, of: Predicate, at: ByteSpan) -> Predicate {
     let r = of.at(s.place(at), s.via());
     proof! {
+        reveal_strlit("from");
+        reveal_strlit("at");
+        reveal_strlit("via");
+        reveal_strlit("written");
+        assert("from"@.len() == 4 && "at"@.len() == 2 && "via"@.len() == 3 && "written"@.len() == 7);
         assert forall|p: means::Predicate| #[trigger] says(r.formal(), p) implies says(of.formal(), p) by {
             lemma_dressed(r.formal(), of.formal(), p);
         }

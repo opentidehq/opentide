@@ -17,17 +17,18 @@ use super::Work;
 use super::parts::too_deep;
 #[cfg(verus_keep_ghost)]
 use super::steps::name_is;
-use super::steps::{may_be_missing, missing_key, name_of, of_keys};
+use super::steps::{may_be_missing, missing_key, name_of, need_alike, of_keys};
 use crate::form::{Argument, Boxed, Order, Plan, Sequence, Step, Term, Why};
 use crate::words::{BoxRows, Dir, ListKey, PickKind, Place, StepTies};
 
 impl Work<'_, '_> {
     // unproved(pending #5241)
     pub(super) fn sample(&mut self, sample: &Sample, at: ByteSpan) -> Plan {
-        let terms = sample.terms.as_slice();
+        let terms: Vec<&Written> = sample.terms.iter().collect();
+        let terms = terms.as_slice();
         let optional = may_be_missing(&sample.by, terms);
         let same = same_keys(sample);
-        let deep = terms.iter().any(too_deep);
+        let deep = terms.iter().any(|term| too_deep(term));
         if deep || (!same && (optional || !unlike_keys(sample))) {
             return self.unread_sample(sample, at);
         }
@@ -35,10 +36,11 @@ impl Work<'_, '_> {
         for term in terms {
             keys.push(self.keys(&sample.by, &term.by));
         }
+        need_alike(terms, &mut keys);
         let of_keys = of_keys(terms, &keys);
         let categories = self.category_keys(terms, &keys);
         let given = !categories.is_empty() || !of_keys.is_empty();
-        if given && keys.iter().all(|by| by.needed.is_empty()) {
+        if given && !keys.iter().any(|by| by.needed.contains(&true)) {
             // Where every key may be missing, how each step is written decides whether
             // Elasticsearch asks it what another asks of a key.
             return self.unread_sample(sample, at);

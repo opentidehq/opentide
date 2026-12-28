@@ -10,9 +10,13 @@ use opentide_semantics::form::is_plain;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::formed::extends;
 #[cfg(verus_keep_ghost)]
+use opentide_semantics::formed::leads_on as formal_leads_on;
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::json as formal;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::module as means;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::number::fraction;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::part::{open_if, open_in};
 #[cfg(verus_keep_ghost)]
@@ -28,6 +32,8 @@ use crate::json::{Json, Kind};
 use crate::json::{json, sized};
 use crate::keyed::again;
 use crate::module::Choice;
+use crate::read::finite;
+use crate::rules::{from_nothing, leads_on};
 #[cfg(verus_keep_ghost)]
 use crate::shape::lemma_sound;
 use crate::value::Value;
@@ -43,6 +49,7 @@ use crate::words::Worded;
         are_open(*of, open_in(chosen(*c))),
     ensures
         is_taken(*of, chosen(*c), r),
+        match r { Ok(_) => is_answered(*of, *c), Err(_) => true },
 )]
 pub(crate) fn word<T: Worded>(of: &Given<'_>, c: &Choice<T>) -> Result<T, Ended> {
     let open = match c {
@@ -113,6 +120,52 @@ pub open(crate) spec fn is_answered<T>(of: Given, c: Choice<T>) -> bool {
     }
 }
 
+/// Whether an option is open with no candidate known: every value its key takes
+/// is one.
+pub open(crate) spec fn is_any<T>(c: Choice<T>) -> bool {
+    c matches Choice::Open(open) && open.candidates is None
+}
+
+/// What a count that an open one is answered may be: any.
+pub open(crate) spec fn is_count(n: u64) -> bool {
+    true
+}
+
+/// Of a key that takes 1 at least.
+pub open(crate) spec fn is_one_at_least(n: u64) -> bool {
+    n > 0
+}
+
+/// Of one that takes a number or a duration.
+pub open(crate) spec fn is_a_distance(v: Value) -> bool {
+    v is Int || v is Real || v is Duration
+}
+
+/// And none below 0.
+pub open(crate) spec fn is_a_length(v: Value) -> bool {
+    is_a_distance(v) && fraction(value_of(v)).0 >= 0
+}
+
+/// And above 0.
+pub open(crate) spec fn is_a_step(v: Value) -> bool {
+    formal_leads_on(value_of(v))
+}
+
+/// Of one that takes a name: any text.
+pub open(crate) spec fn is_a_name(s: String) -> bool {
+    true
+}
+
+/// Of one that takes a duration: none below 0.
+pub open(crate) spec fn is_no_less(n: i64) -> bool {
+    n >= 0
+}
+
+/// And above 0.
+pub open(crate) spec fn is_above(n: i64) -> bool {
+    n > 0
+}
+
 /// Only one word is written this way.
 proof fn lemma_only<T: Word>(v: T, x: Means)
     requires
@@ -137,16 +190,59 @@ fn size(n: i64) -> u64 {
     n as u64
 }
 
+/// Whether a value is a number or a duration. No text writes an infinity or a
+/// NaN.
+#[verus_spec(r =>
+    ensures
+        r ==> *of is Int || *of is Real || *of is Duration,
+)]
+fn is_amount(of: &Value) -> bool {
+    match of {
+        Value::Int(_) | Value::Duration(_) => true,
+        Value::Real(bits) => finite(*bits),
+        _ => false,
+    }
+}
+
+/// Whether a value is a number or a duration, and not negative.
+#[verus_spec(r =>
+    ensures
+        r ==> *of is Int || *of is Real || *of is Duration,
+        r ==> fraction(value_of(*of)).0 >= 0,
+)]
+fn is_extent(of: &Value) -> bool {
+    match of {
+        Value::Duration(n) => *n >= 0,
+        Value::Int(_) => from_nothing(of),
+        Value::Real(bits) => finite(*bits) && from_nothing(of),
+        _ => false,
+    }
+}
+
+/// Whether a value leads on to a next point: a number or a duration above 0.
+#[verus_spec(r =>
+    ensures
+        r ==> formal_leads_on(value_of(*of)),
+)]
+fn is_step(of: &Value) -> bool {
+    is_amount(of) && leads_on(of)
+}
+
 /// An option whose values are no words: numbers, durations, values and texts.
+/// What an open one with no candidate is answered has to be one that its key
+/// takes, which `$fits` says of it.
 macro_rules! valued {
-    ($(#[$doc:meta])+ $name:ident($of:ty) -> $formal:ty, $view:ident, $c:ident => $copy:expr, $is:ident, $pat:pat $(if $only:expr)? => $out:expr) => {
+    ($(#[$doc:meta])+ $name:ident($of:ty) -> $formal:ty, $view:ident, $c:ident => $copy:expr, $is:ident, $pat:pat $(if $only:expr)? => $out:expr, $fits:ident) => {
         $(#[$doc])+
         #[verus_spec(r =>
             requires
                 are_open(*of, open_in($view(*c))),
             ensures
                 is_as(*of, $view(*c), r, |v: $of| $is(v)),
-                match r { Ok(_) => is_answered(*of, *c), Err(_) => true },
+                match r {
+                    Ok(v) => is_answered(*of, *c) && (!is_any(*c) || $fits(v)),
+                    Err(_) => true,
+                },
         )]
         pub(crate) fn $name(of: &Given<'_>, c: &Choice<$of>) -> Result<$of, Ended> {
             let open = match c {
@@ -177,22 +273,50 @@ macro_rules! valued {
 
 valued! {
     /// A limit.
-    limit(u64) -> nat, limit_of, v => *v, as_nat, Value::Int(v) if v >= 0 => size(v)
+    limit(u64) -> nat, limit_of, v => *v, as_nat,
+    Value::Int(v) if v >= 0 => size(v), is_count
 }
 
 valued! {
-    /// A value.
-    amount(Value) -> Means, amount_of, v => again(v), value_of, v => v
+    /// A limit that is 1 at least.
+    limit_above(u64) -> nat, limit_of, v => *v, as_nat,
+    Value::Int(v) if v > 0 => size(v), is_one_at_least
+}
+
+valued! {
+    /// A number or a duration, of either sign.
+    amount(Value) -> Means, amount_of, v => again(v), value_of,
+    v if is_amount(&v) => v, is_a_distance
+}
+
+valued! {
+    /// A number or a duration that is not negative.
+    extent(Value) -> Means, amount_of, v => again(v), value_of,
+    v if is_extent(&v) => v, is_a_length
+}
+
+valued! {
+    /// A number or a duration above 0.
+    amount_above(Value) -> Means, amount_of, v => again(v), value_of,
+    v if is_step(&v) => v, is_a_step
 }
 
 valued! {
     /// A name.
-    name(String) -> Text, option_of, v => v.clone(), as_name, Value::Str(v) => v
+    name(String) -> Text, option_of, v => v.clone(), as_name,
+    Value::Str(v) => v, is_a_name
 }
 
 valued! {
-    /// A duration, in nanoseconds.
-    span(i64) -> int, span_of, v => *v, as_whole, Value::Duration(v) => v
+    /// A duration, in nanoseconds: none is negative.
+    span(i64) -> int, span_of, v => *v, as_whole,
+    Value::Duration(v) if v >= 0 => v, is_no_less
+}
+
+valued! {
+    /// A duration above 0, in nanoseconds.
+    span_above(i64) -> int, span_of, v => *v, as_whole,
+    Value::Duration(v) if v > 0 => v, is_above
 }
 
 verus! {
@@ -273,16 +397,16 @@ pub(crate) fn limit_if(of: &Given<'_>, c: &Option<Choice<u64>>) -> Result<Option
     }
 }
 
-/// A value, where it is not left out.
+/// A number or a duration that is not negative, where it is not left out.
 #[verus_spec(r =>
     requires
         are_open(*of, open_if(amount_of_if(*c))),
     ensures
         is_if(*of, amount_of_if(*c), r, |v: Value| value_of(v)),
 )]
-pub(crate) fn amount_if(of: &Given<'_>, c: &Option<Choice<Value>>) -> Result<Option<Value>, Ended> {
+pub(crate) fn extent_if(of: &Given<'_>, c: &Option<Choice<Value>>) -> Result<Option<Value>, Ended> {
     match c {
-        Some(c) => Ok(Some(amount(of, c)?)),
+        Some(c) => Ok(Some(extent(of, c)?)),
         None => Ok(None),
     }
 }

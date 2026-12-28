@@ -169,6 +169,8 @@ sessions held 32 of the 47 open issues, and none had an assignee.
   release: the nightly then books its survivors and other findings on the release after it
   (`scripts/ci/run_report.py`). Other repositories: the specifications' milestones are named for the
   opentide release that implements them (`opentide 2.0.0`), the rest use their own versions.
+- **Type and status** are fields of the issue, set as you file, claim and finish it:
+  [`issues`](../issues/SKILL.md).
 - **Check** after claiming. Assigning is not a lock: if another session holds an older **live**
   claim (not "Released") on the same work, that session keeps it. Delete your comment and leave the
   assignee, which is the same account for both.

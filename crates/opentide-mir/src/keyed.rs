@@ -8,11 +8,16 @@ use opentide_semantics::keys::{
     self as formal, KeyedBy, RowKey, as_keys, choices, different_keys, lacks, product,
 };
 #[cfg(verus_keep_ghost)]
+use opentide_semantics::value::two_to;
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Value as Means, key};
 use opentide_semantics::words::{ListKey, MissingKey};
 
 #[cfg(verus_keep_ghost)]
 use crate::key_order::{lemma_whole, whole};
+#[cfg(verus_keep_ghost)]
+use crate::rules::lemma_two_to;
+use crate::sized::whole as whole_number;
 use crate::sorted_keys::place_of;
 #[cfg(verus_keep_ghost)]
 use crate::sorted_keys::{Keys, lemma_alone, lemma_more_sorted, sorts};
@@ -86,6 +91,83 @@ pub(crate) fn all_again(of: &Vec<Value>) -> Vec<Value> {
         i += 1;
     }
     proof! { assert(values_of(all) =~= values_of(*of)); }
+    all
+}
+
+/// A value as a `group` or a `payload` shows it: "a whole number that fits an
+/// `int` as that `int`, also inside a list or a map".
+#[verus_spec(r =>
+    ensures
+        value_of(r) == formal::with_ints(value_of(*of)),
+    decreases *of,
+)]
+pub(crate) fn with_ints(of: &Value) -> Value {
+    match of {
+        Value::Real(_) => match whole_number(of) {
+            Some(n) => Value::Int(n),
+            None => again(of),
+        },
+        Value::List(all) => Value::List(all_with_ints(all)),
+        Value::Map(all) => Value::Map(map_with_ints(all)),
+        _ => again(of),
+    }
+}
+
+/// The same of each of several.
+#[verus_spec(r =>
+    ensures
+        values_of(r) == values_of(*of).map_values(|v: Means| formal::with_ints(v)),
+        Means::List(values_of(r)) == formal::with_ints(Means::List(values_of(*of))),
+        r@.len() == of@.len(),
+    decreases *of,
+)]
+pub(crate) fn all_with_ints(of: &Vec<Value>) -> Vec<Value> {
+    let mut all: Vec<Value> = Vec::with_capacity(of.len());
+    let mut i: usize = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= of@.len(),
+            all@.len() == i,
+            forall|k: int| 0 <= k < i ==> value_of(#[trigger] all@[k]) == formal::with_ints(
+                value_of(of@[k]),
+            ),
+        decreases of@.len() - i,
+    ))]
+    while i < of.len() {
+        all.push(with_ints(&of[i]));
+        i += 1;
+    }
+    proof! {
+        assert(values_of(all) =~= values_of(*of).map_values(|v: Means| formal::with_ints(v)));
+        assert(values_of(all) =~= formal::with_ints(Means::List(values_of(*of)))->List_0);
+    }
+    all
+}
+
+/// The same of each value of a map.
+#[verus_spec(r =>
+    ensures
+        Means::Map(record_of(r)) == formal::with_ints(Means::Map(record_of(*of))),
+    decreases *of,
+)]
+fn map_with_ints(of: &Vec<(String, Value)>) -> Vec<(String, Value)> {
+    let mut all: Vec<(String, Value)> = Vec::with_capacity(of.len());
+    let mut i: usize = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= of@.len(),
+            all@.len() == i,
+            forall|k: int| 0 <= k < i ==> (#[trigger] all@[k]).0@ == of@[k].0@
+                && value_of(all@[k].1) == formal::with_ints(value_of(of@[k].1)),
+        decreases of@.len() - i,
+    ))]
+    while i < of.len() {
+        all.push((of[i].0.clone(), with_ints(&of[i].1)));
+        i += 1;
+    }
+    proof! {
+        assert(record_of(all) =~= formal::with_ints(Means::Map(record_of(*of)))->Map_0);
+    }
     all
 }
 
@@ -316,6 +398,24 @@ pub(crate) fn same_keys(a: &Vec<Value>, b: &Vec<Value>) -> bool {
     if a.len() != b.len() {
         proof! { assert(x.len() != y.len()); }
         return false;
+    }
+    // One whole number each is what a key mostly is, and a `sequence` asks
+    // this of every pair of rows.
+    if a.len() == 1 {
+        if let (Value::Int(m), Value::Int(n)) = (&a[0], &b[0]) {
+            proof! {
+                assert(x[0] == key(value_of(a@[0])));
+                assert(y[0] == key(value_of(b@[0])));
+                lemma_two_to(1074, 0);
+                let unit = two_to(1074) as int;
+                assert((*m as int) * unit == (*n as int) * unit <==> m == n) by (nonlinear_arith)
+                    requires unit > 0;
+                if m == n {
+                    assert(x =~= y);
+                }
+            }
+            return *m == *n;
+        }
     }
     let mut i: usize = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(

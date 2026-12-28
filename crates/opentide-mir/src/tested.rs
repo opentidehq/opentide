@@ -7,7 +7,9 @@ use opentide_semantics::env::{Env, taken};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::test::{self as formal, compared_with};
+use opentide_semantics::test::{
+    self as formal, compared_with, lemma_compared_alone, lemma_compared_push, tested_as,
+};
 use opentide_semantics::truth::Truth;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::truth::{all, any, not};
@@ -18,11 +20,12 @@ use opentide_semantics::words::{Elements, Quantor};
 use crate::budget::{Budget, DEFAULT_BUDGET};
 use crate::compared::{Comparison, compare_ready, ready};
 #[cfg(verus_keep_ghost)]
-use crate::compared::{is_of, is_ready};
+use crate::compared::{is_of, is_ready, searches};
 use crate::given::Ended;
 #[cfg(verus_keep_ghost)]
 use crate::given::is_unanswered;
-use crate::keyed::{again, all_again, one};
+use crate::keyed::{again, one};
+use crate::members::ones;
 use crate::value::Value;
 #[cfg(verus_keep_ghost)]
 use crate::value::{value_of, values_of};
@@ -181,7 +184,7 @@ proof fn lemma_one_more(
             Ok(r) => forall|e: Env, own: Map<Text, Text>, p: means::Test|
                 #[trigger] is_of(by, e, own, p) ==> r == together(how, #[trigger] each(
                     e, own, p, value_of(*tested), values_of(*against))),
-            Err(why) => is_unanswered(why),
+            Err(why) => searches(by.op) && is_unanswered(why),
         },
 )]
 fn matching(
@@ -234,54 +237,6 @@ fn matching(
     Ok(out)
 }
 
-verus! {
-
-/// What one of a test's values stands for.
-pub open spec fn stands_for(v: Means, how: Elements) -> Seq<Means> {
-    match (formal_one(v), how) {
-        (_, Elements::Whole) => seq![v],
-        (Means::List(_), Elements::Single) => seq![Means::Missing],
-        (_, Elements::Single) => seq![v],
-        (Means::List(items), _) => if items.len() == 0 {
-            seq![Means::Missing]
-        } else {
-            items
-        },
-        (v, _) => seq![v],
-    }
-}
-
-/// With one more of them.
-proof fn lemma_compared_with(of: Seq<Means>, last: Means, how: Elements)
-    ensures
-        compared_with(of.push(last), how) == compared_with(of, how) + stands_for(last, how),
-        compared_with(Seq::empty(), how) == Seq::<Means>::empty(),
-{
-    let single = |v: Means|
-        if formal_one(v) is List {
-            Means::Missing
-        } else {
-            v
-        };
-    let spread = |v: Means|
-        match formal_one(v) {
-            Means::List(items) => if items.len() == 0 {
-                seq![Means::Missing]
-            } else {
-                items
-            },
-            v => seq![v],
-        };
-    assert(of.push(last).map_values(single) =~= of.map_values(single).push(single(last)));
-    assert(of.push(last).map_values(spread) =~= of.map_values(spread).push(spread(last)));
-    of.map_values(spread).lemma_flatten_push(spread(last));
-    assert(Seq::<Means>::empty().map_values(spread) =~= Seq::empty());
-    assert(compared_with(Seq::empty(), how) =~= Seq::<Means>::empty());
-    assert(compared_with(of.push(last), how) =~= compared_with(of, how) + stands_for(last, how));
-}
-
-} // verus!
-
 /// Puts several values behind others.
 #[verus_spec(
     ensures
@@ -318,20 +273,20 @@ fn push(all: &mut Vec<Value>, last: Value) {
 
 /// What a test compares with: "a list among `values` stands for its elements,
 /// except that it too is `missing` under `single` and one value under
-/// `whole`".
+/// `whole`". An empty list stays one.
 #[verus_spec(r =>
     ensures
         values_of(r) == compared_with(values_of(*of), how),
 )]
 fn spread(of: &Vec<Value>, how: Elements) -> Vec<Value> {
     if matches!(how, Elements::Whole) {
-        return all_again(of);
+        return ones(of);
     }
     let mut all: Vec<Value> = Vec::new();
     let mut i: usize = 0;
     proof_decl! { let ghost given = values_of(*of); }
     proof! {
-        lemma_compared_with(Seq::empty(), Means::Missing, how);
+        lemma_compared_push(Seq::empty(), Means::Missing, how);
         assert(given.take(0) =~= Seq::empty());
         assert(values_of(all) =~= Seq::empty());
     }
@@ -346,22 +301,26 @@ fn spread(of: &Vec<Value>, how: Elements) -> Vec<Value> {
     while i < of.len() {
         proof! {
             assert(given.take(i + 1) =~= given.take(i as int).push(given[i as int]));
-            lemma_compared_with(given.take(i as int), given[i as int], how);
+            lemma_compared_push(given.take(i as int), given[i as int], how);
+            lemma_compared_alone(given[i as int]);
         }
         proof_decl! { let ghost was = values_of(all); }
         match (one(&of[i]), how) {
-            (Value::List(_), Elements::Single) => push(&mut all, Value::Missing),
-            (_, Elements::Single) => push(&mut all, again(&of[i])),
             (Value::List(items), _) => {
+                proof! { assert(values_of(*items).len() == items@.len()); }
                 if items.is_empty() {
+                    let empty: Vec<Value> = Vec::new();
+                    proof! { assert(values_of(empty) =~= values_of(*items)); }
+                    push(&mut all, Value::List(empty));
+                } else if matches!(how, Elements::Single) {
                     push(&mut all, Value::Missing);
                 } else {
-                    append(&mut all, items);
+                    append(&mut all, &ones(items));
                 }
             }
             (v, _) => push(&mut all, again(v)),
         }
-        proof! { assert(values_of(all) =~= was + stands_for(given[i as int], how)); }
+        proof! { assert(values_of(all) =~= was + compared_with(seq![given[i as int]], how)); }
         i += 1;
     }
     proof! { assert(given.take(i as int) =~= given); }
@@ -417,7 +376,7 @@ pub open spec fn by_element(
             Ok(r) => forall|e: Env, own: Map<Text, Text>, p: means::Test|
                 #[trigger] is_of(by, e, own, p) ==> r == together(over, #[trigger] by_element(
                     e, own, p, how, values_of(*items), values_of(*against))),
-            Err(why) => is_unanswered(why),
+            Err(why) => searches(by.op) && is_unanswered(why),
         },
 )]
 fn elements(
@@ -485,6 +444,7 @@ pub open spec fn compared(
 ) -> Truth {
     let (how, matches) = (taken(e, p.elements), taken(e, p.matches));
     match (tested, how) {
+        _ if against.len() == 0 => together(matches, each(e, own, p, tested, against)),
         (Means::List(items), Elements::Any) if items.len() > 0 => any(
             by_element(e, own, p, matches, items, against),
         ),
@@ -492,10 +452,6 @@ pub open spec fn compared(
             by_element(e, own, p, matches, items, against),
         ),
         (Means::List(_), Elements::Any | Elements::All) => Truth::Unknown,
-        (Means::List(_), Elements::Single) => together(
-            matches,
-            each(e, own, p, Means::Missing, against),
-        ),
         _ => together(matches, each(e, own, p, tested, against)),
     }
 }
@@ -505,8 +461,9 @@ proof fn lemma_test(e: Env, own: Map<Text, Text>, p: means::Test, tested: Means,
     ensures
         formal::test(e, own, p, tested, values) == {
             let against = compared_with(values, taken(e, p.elements));
-            let out = compared(e, own, p, formal_one(tested), against);
-            if formal_one(tested) is Missing && exists|i: int|
+            let tested = tested_as(tested, taken(e, p.elements));
+            let out = compared(e, own, p, tested, against);
+            if tested is Missing && exists|i: int|
                 0 <= i < against.len() && (#[trigger] against[i]) is Missing {
                 taken(e, p.both_missing)
             } else if out is Unknown {
@@ -534,7 +491,7 @@ proof fn lemma_test(e: Env, own: Map<Text, Text>, p: means::Test, tested: Means,
         };
     assert forall|t: Means| #[trigger]
         matching(t) == together(taken(e, p.matches), each(e, own, p, t, against)) by {}
-    if let Means::List(items) = formal_one(tested) {
+    if let Means::List(items) = tested_as(tested, taken(e, p.elements)) {
         assert(items.map_values(matching) =~= by_element(
             e,
             own,
@@ -555,7 +512,7 @@ proof fn lemma_test(e: Env, own: Map<Text, Text>, p: means::Test, tested: Means,
             Ok(r) => forall|e: Env, own: Map<Text, Text>, p: means::Test|
                 #[trigger] is_test(of, e, own, p) ==> r == #[trigger] compared(
                     e, own, p, value_of(*tested), values_of(*against)),
-            Err(why) => is_unanswered(why),
+            Err(why) => searches(of.by.op) && is_unanswered(why),
         },
 )]
 fn outcome(
@@ -564,7 +521,14 @@ fn outcome(
     against: &Vec<Value>,
     budget: &Budget,
 ) -> Result<Truth, Ended> {
-    proof! { reveal(compared); }
+    proof! {
+        reveal(compared);
+        assert(values_of(*against).len() == against@.len());
+    }
+    // "With none, there is nothing to compare."
+    if against.is_empty() {
+        return matching(of.by, of.matches, tested, against, budget);
+    }
     match (tested, of.elements) {
         (Value::List(items), Elements::Any | Elements::All) => {
             proof! { assert(values_of(*items).len() == items@.len()); }
@@ -578,9 +542,6 @@ fn outcome(
             };
             elements(of.by, of.matches, over, items, against, budget)
         }
-        (Value::List(_), Elements::Single) => {
-            matching(of.by, of.matches, &Value::Missing, against, budget)
-        }
         _ => matching(of.by, of.matches, tested, against, budget),
     }
 }
@@ -592,7 +553,7 @@ fn outcome(
             Ok(r) => forall|e: Env, own: Map<Text, Text>, p: means::Test|
                 #[trigger] is_test(of, e, own, p) ==> r == #[trigger] formal::test(
                     e, own, p, value_of(*tested), values_of(*values)),
-            Err(why) => is_unanswered(why),
+            Err(why) => searches(of.by.op) && is_unanswered(why),
         },
 )]
 pub(crate) fn test_within(
@@ -605,8 +566,9 @@ pub(crate) fn test_within(
         assert forall|e: Env, own: Map<Text, Text>, p: means::Test| true implies
             #[trigger] formal::test(e, own, p, value_of(*tested), values_of(*values)) == {
                 let against = compared_with(values_of(*values), taken(e, p.elements));
-                let out = compared(e, own, p, formal_one(value_of(*tested)), against);
-                if formal_one(value_of(*tested)) is Missing && exists|i: int|
+                let tested = tested_as(value_of(*tested), taken(e, p.elements));
+                let out = compared(e, own, p, tested, against);
+                if tested is Missing && exists|i: int|
                     0 <= i < against.len() && (#[trigger] against[i]) is Missing {
                     taken(e, p.both_missing)
                 } else if out is Unknown {
@@ -620,7 +582,15 @@ pub(crate) fn test_within(
             lemma_test(e, own, p, value_of(*tested), values_of(*values));
         }
     }
-    let tested = one(tested);
+    let none = Value::Missing;
+    let tested = match (one(tested), of.elements) {
+        (Value::List(items), Elements::Single) => {
+            proof! { assert(values_of(*items).len() == items@.len()); }
+            // "A list of several that counts as `missing` under `single` is."
+            if items.is_empty() { one(tested) } else { &none }
+        }
+        (tested, _) => tested,
+    };
     let against = spread(values, of.elements);
     if matches!(tested, Value::Missing) && has_missing(&against) {
         return Ok(of.both_missing);
@@ -634,15 +604,18 @@ pub(crate) fn test_within(
     })
 }
 
-/// The same, with the steps of one evaluation. It fails for a regular
-/// expression that is not read, or that takes more steps.
+/// The same, with the steps of one evaluation.
+///
+/// # Errors
+///
+/// Those of [`compare`](crate::compare).
 #[verus_spec(r =>
     ensures
         match r {
             Ok(r) => forall|e: Env, own: Map<Text, Text>, p: means::Test|
                 #[trigger] is_test(of, e, own, p) ==> r == #[trigger] formal::test(
                     e, own, p, value_of(*tested), values_of(*values)),
-            Err(why) => is_unanswered(why),
+            Err(why) => searches(of.by.op) && is_unanswered(why),
         },
 )]
 pub fn test(of: Testing<'_>, tested: &Value, values: &Vec<Value>) -> Result<Truth, Ended> {

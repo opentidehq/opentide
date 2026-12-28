@@ -25,8 +25,8 @@ use opentide_semantics::truth::Truth;
 use opentide_semantics::value::Value as Means;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::words::{
-    As, Case, Clock, Depends, Dialect, Elements, KeepTies, OnFailure, PastKeep, Quantor, Repeats,
-    Span, Wildcards, Word, WordPart,
+    As, Case, Clock, Depends, Dialect, Elements, KeepTies, ListKey, MissingKey, OnFailure,
+    PastKeep, Quantor, Repeats, Span, Wildcards, Word, WordPart,
 };
 use vstd::prelude::*;
 
@@ -47,7 +47,7 @@ pub mod nodes;
 #[cfg(verus_keep_ghost)]
 pub use dressed::{
     dressed, lemma_dress, lemma_dressed, lemma_dressed_plainly, lemma_dressed_plan,
-    lemma_dressed_term,
+    lemma_dressed_term, lemma_marked, lemma_one_form, lemma_one_form_plan,
 };
 
 verus! {
@@ -890,6 +890,66 @@ pub proof fn lemma_test(
     reveal(says_term);
 }
 
+/// The same where a letter case is put in it too.
+pub proof fn lemma_test_cased(
+    first: formal::Json,
+    j: formal::Json,
+    of: formal::Json,
+    op: Op,
+    values: formal::Json,
+    missing: formal::Json,
+    case: formal::Json,
+    p: means::Predicate,
+)
+    requires
+        compares(first, of, op, values, missing),
+        forall|k: Seq<char>|
+            !put_later(k) && k != "case"@ ==> #[trigger] get(j, k) == get(first, k),
+        get(j, "case"@) == Some(case),
+        says(j, p),
+    ensures
+        p is Test,
+        says_term(of, p->Test_0.test),
+        terms_say(values, p->Test_0.values),
+        op_says(op, p->Test_0.op),
+        form::option::<Case>(case) == Some(p->Test_0.case),
+        form::option::<Truth>(missing) == Some(p->Test_0.missing),
+        form::unless(
+            j,
+            "match"@,
+            |v: formal::Json| form::option::<Quantor>(v),
+            means::Choice::Set(Quantor::Any),
+        ) == Some(p->Test_0.matches),
+        form::maybe(j, "as"@, |v: formal::Json| form::option::<As>(v)) == Some(p->Test_0.convert),
+        form::unless(
+            j,
+            "elements"@,
+            |v: formal::Json| form::option::<Elements>(v),
+            means::Choice::Set(Elements::Any),
+        ) == Some(p->Test_0.elements),
+        form::unless(
+            j,
+            "negated"@,
+            |v: formal::Json| form::option::<bool>(v),
+            means::Choice::Set(false),
+        ) == Some(p->Test_0.negated),
+        match get(j, "both_missing"@) {
+            Some(both) => form::option::<Truth>(both) == Some(p->Test_0.both_missing),
+            None => p->Test_0.both_missing == p->Test_0.missing,
+        },
+{
+    letters!["all" "any" "not" "settle" "lit" "present" "empty_list" "truth" "some" "every" "test" "op"
+        "values" "match" "case" "elements" "negated" "missing" "both_missing" "dialect" "flags" "span"
+        "wildcards" "tokenizer" "part" "as" "from" "where" "at" "via" "written"];
+    let deep = lemma_read(j, p);
+    let r = readers(deep);
+    lemma_compares(first, of, op, values, missing);
+    lemma_test_is(j, r);
+    lemma_op(j, op);
+    reveal(form::test_form);
+    reveal(says_term);
+}
+
 /// A test to which nothing was added has the defaults: one of the values, and
 /// one of the elements of a list, with no conversion.
 pub proof fn lemma_usual(
@@ -943,8 +1003,9 @@ pub proof fn lemma_plain_options(
         get(j, "elements"@) is None,
         get(j, "negated"@) is None,
         get(j, "both_missing"@) is None,
+        get(j, "from"@) is None,
 {
-    letters!["match" "as" "elements" "negated" "both_missing" "test" "op" "values" "missing" "case"
+    letters!["match" "as" "elements" "negated" "both_missing" "from" "test" "op" "values" "missing" "case"
         "wildcards" "dialect" "flags" "span" "tokenizer" "part"];
     lemma_compares(j, of, op, values, missing);
     lemma_own_options(op, "match"@);
@@ -952,6 +1013,7 @@ pub proof fn lemma_plain_options(
     lemma_own_options(op, "elements"@);
     lemma_own_options(op, "negated"@);
     lemma_own_options(op, "both_missing"@);
+    lemma_own_options(op, "from"@);
 }
 
 /// An operator has no options but its own.
@@ -1009,16 +1071,16 @@ proof fn lemma_op(j: formal::Json, op: Op)
     requires
         get(j, "op"@) == Some(formal::Json::Str(op.name())),
         forall|k: Seq<char>|
-            !put_later(k) && k != "test"@ && k != "op"@ && k != "values"@ && k != "missing"@
-                ==> #[trigger] get(j, k) == member(op.says(), k),
+            !put_later(k) && k != "test"@ && k != "op"@ && k != "values"@ && k != "missing"@ && k
+                != "case"@ ==> #[trigger] get(j, k) == member(op.says(), k),
     ensures
         form::op_form(j) matches Some(o) ==> op_says(op, o),
-        form::unless(
+        get(j, "case"@) == member(op.says(), "case"@) ==> (form::unless(
             j,
             "case"@,
             |v: formal::Json| form::option::<Case>(v),
             means::Choice::Set(Case::Exact),
-        ) matches Some(case) ==> case_says(op, case),
+        ) matches Some(case) ==> case_says(op, case)),
 {
     letters!["test" "op" "values" "match" "case" "elements" "negated" "missing" "both_missing" "dialect" "flags" "span"
         "wildcards" "tokenizer" "part" "as" "from" "at" "via" "written"
@@ -1210,7 +1272,7 @@ pub proof fn lemma_plainly(j: formal::Json)
 }
 
 /// What is under a name is a member with that name.
-proof fn lemma_known_as(of: Seq<(Seq<char>, formal::Json)>, k: Seq<char>)
+pub proof fn lemma_known_as(of: Seq<(Seq<char>, formal::Json)>, k: Seq<char>)
     requires
         member(of, k) is Some,
     ensures
@@ -1604,6 +1666,69 @@ pub proof fn lemma_keep_first(
     assert(order->Set_0 =~= Seq::<means::OrderKey>::empty());
 }
 
+/// The first row of each key that some terms are, where a row without one stands alone.
+pub proof fn lemma_keep_one(j: formal::Json, input: formal::Json, per: Seq<Term>, p: means::Plan)
+    requires
+        says_plan(j, p),
+        nodes::is_node(
+            j,
+            "keep"@,
+            seq![
+                ("input"@, input),
+                ("n"@, 1u32.formal()),
+                ("per"@, each(per)),
+                ("missing_key"@, MissingKey::Alone.formal()),
+                ("order"@, formal::Json::List(Seq::empty())),
+            ],
+        ),
+    ensures
+        p matches means::Plan::Keep { input: q, n, per: by, order, ties, past } && says_plan(
+            input,
+            *q,
+        ) && n == means::Choice::Set(1nat) && terms_say(each(per), by.terms) && by.list
+            == means::Choice::Set(ListKey::Whole) && by.missing == Some(
+            means::Choice::Set(MissingKey::Alone),
+        ) && order == means::Choice::Set(Seq::<means::OrderKey>::empty()) && ties
+            == means::Choice::Set(KeepTies::Pick) && past == means::Choice::Set(PastKeep::Cut),
+{
+    letters!["node" "input" "n" "per" "order" "past" "ties" "keep" "missing_key" "list_key" "open"];
+    let of = seq![
+        ("input"@, input),
+        ("n"@, 1u32.formal()),
+        ("per"@, each(per)),
+        ("missing_key"@, MissingKey::Alone.formal()),
+        ("order"@, formal::Json::List(Seq::empty())),
+    ];
+    let all = seq![("node"@, formal::Json::Str("keep"@))] + of;
+    lemma_there(all, 0);
+    lemma_there(all, 1);
+    lemma_there(all, 2);
+    lemma_there(all, 3);
+    lemma_there(all, 4);
+    lemma_there(all, 5);
+    lemma_absent(all);
+    assert(get(j, "node"@) == member(all, "node"@));
+    assert(get(j, "input"@) == member(all, "input"@));
+    assert(get(j, "n"@) == member(all, "n"@));
+    assert(get(j, "per"@) == member(all, "per"@));
+    assert(get(j, "order"@) == member(all, "order"@));
+    assert(get(j, "past"@) == member(all, "past"@));
+    assert(get(j, "ties"@) == member(all, "ties"@));
+    assert(get(j, "missing_key"@) == member(all, "missing_key"@));
+    assert(get(j, "list_key"@) == member(all, "list_key"@));
+    nodes::lemma_keep_says(j, p);
+    nodes::lemma_count(1, p->Keep_n);
+    let by = p->Keep_per;
+    nodes::lemma_set::<MissingKey>(MissingKey::Alone, by.missing->0);
+    let order = p->Keep_order;
+    let empty = formal::Json::List(Seq::empty());
+    reveal(nodes::says_order);
+    let deep = choose|deep: nat| #[trigger] form::order(readers(deep), empty) == Some(order);
+    reveal(form::order);
+    assert(!has_key(empty, "open"@));
+    assert(order->Set_0 =~= Seq::<means::OrderKey>::empty());
+}
+
 /// Whether a module has just these plans, each read from what is written
 /// under its name.
 pub open spec fn module_says(m: means::Module, plans: Seq<(Seq<char>, formal::Json)>) -> bool {
@@ -1800,6 +1925,29 @@ pub proof fn lemma_module_once(j: formal::Json, of: Seq<String>, m: means::Modul
             }
         }
     }
+}
+
+/// The form of a module is an object.
+pub proof fn lemma_form_is_object(j: formal::Json, m: means::Module)
+    requires
+        is_form(j, m),
+    ensures
+        j is Object,
+{
+    reveal(is_form);
+    reveal(form::module_of);
+}
+
+/// A module whose form says `null` for its alert level has none.
+pub proof fn lemma_module_alert(j: formal::Json, m: means::Module)
+    requires
+        is_form(j, m),
+        get(j, "alert"@) == Some(formal::Json::Null),
+    ensures
+        m.alert is None,
+{
+    reveal(is_form);
+    reveal(form::module_of);
 }
 
 /// A name that none of the first members has is found among those after them.

@@ -15,7 +15,17 @@ use crate::form::{Term, Unknown};
 #[cfg(verus_keep_ghost)]
 use crate::made::says_term;
 #[cfg(verus_keep_ghost)]
+use crate::told::fields::{lemma_any_value, lemma_open_term_taken};
+#[cfg(verus_keep_ghost)]
+use crate::told::{gives, lemma_plain_gives, second, worth};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::env::{Env, Scope};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::meaning::World;
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::module as means;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::value::{Record, Value, column, lemma_one_is_settled, one};
 
 /// What a field holds, as far as a test cares.
 #[verus_verify]
@@ -49,6 +59,8 @@ pub struct Column {
     pub holds: Holds,
     /// Why no page says what a read of it gives, where that is so.
     pub unsaid: Option<Unknown>,
+    /// Why no page says which of two columns it is, and the other one, where that is so.
+    pub other: Option<(Unknown, String)>,
 }
 
 /// The names that a statement gave its result.
@@ -60,6 +72,8 @@ pub struct Shown {
     pub names: Vec<(String, Column)>,
     /// Whether the result has only the columns that a `SELECT` lists.
     pub closed: bool,
+    /// The names of the rows that this `SELECT` read, where the rows have those too.
+    pub before: Option<Vec<(String, Column)>>,
 }
 
 verus! {
@@ -74,7 +88,44 @@ impl Column {
                 Some(why) => Some(why.name()),
                 None => None,
             },
+            other: match self.other {
+                Some((why, name)) => Some((why.name(), name@)),
+                None => None,
+            },
         }
+    }
+}
+
+/// What a term that reads a column has of a row, before a list of one is that value.
+pub open spec fn raw(e: Env, of: Named, row: Record) -> Value {
+    match (of.unsaid, of.other) {
+        (Some(id), _) => (e.opened)(id).value,
+        (None, Some((id, name))) if second(e, id) => one(column(Value::Map(row), name)),
+        _ => one(column(Value::Map(row), of.name)),
+    }
+}
+
+/// A list of one is its value once: what `value_of` says of a column is that of `raw`.
+pub proof fn lemma_raw(q: meaning::Asked, of: Named)
+    ensures
+        one(raw(q.env, of, q.row)) == meaning::value_of(q, of),
+        of.unsaid is None ==> raw(q.env, of, q.row) == meaning::value_of(q, of),
+        one(meaning::value_of(q, of)) == meaning::value_of(q, of),
+{
+    lemma_one_is_settled(column(Value::Map(q.row), of.name));
+    if let Some((_, name)) = of.other {
+        lemma_one_is_settled(column(Value::Map(q.row), name));
+    }
+    if let Some(id) = of.unsaid {
+        lemma_one_is_settled((q.env.opened)(id).value);
+    }
+}
+
+/// The names of the rows before, as the meaning has them.
+pub open spec fn before_of(of: Option<Vec<(String, Column)>>) -> Option<Seq<(Seq<char>, Named)>> {
+    match of {
+        Some(names) => Some(names_of(names@)),
+        None => None,
     }
 }
 
@@ -120,12 +171,13 @@ fn catalogued(name: &str) -> Option<(String, Holds)> {
 #[verus_verify]
 impl Column {
     /// A column that the rows at hand have.
-    #[verus_spec(r => ensures r.means() == (Named { name: name@, holds, unsaid: None }))]
+    #[verus_spec(r => ensures r.means() == (Named { name: name@, holds, unsaid: None, other: None }))]
     pub fn new(name: String, holds: Holds) -> Self {
         Self {
             name,
             holds,
             unsaid: None,
+            other: None,
         }
     }
 
@@ -135,30 +187,69 @@ impl Column {
         clippy::manual_map,
         reason = "a proof reads a match, and `map` takes a closure with no contract"
     )]
-    fn again(&self) -> Self {
+    pub fn again(&self) -> Self {
         let unsaid = match &self.unsaid {
             Some(why) => Some(Unknown::new(&why.id, &why.reason)),
+            None => None,
+        };
+        let other = match &self.other {
+            Some((why, name)) => Some((Unknown::new(&why.id, &why.reason), name.clone())),
             None => None,
         };
         Self {
             name: self.name.clone(),
             holds: self.holds,
             unsaid,
+            other,
         }
     }
 
     /// A read of it.
     #[verus_spec(r =>
         ensures
-            forall|x: means::Term| #[trigger] says_term(r.formal(), x) ==> match self.unsaid {
-                Some(why) => x matches means::Term::Open(of) && of.id == why.name() && of.candidates is None,
-                None => x == means::Term::Field(self.name@, None),
-            },
+            forall|w: World, at: Scope| #[trigger] worth(w, r, at, raw(w.env, self.means(), at.row)),
     )]
     pub fn term(&self) -> Term {
-        match &self.unsaid {
-            Some(why) => Term::any(why),
-            None => Term::field(&self.name, None),
+        if let Some(why) = &self.unsaid {
+            let r = Term::any(why);
+            proof! {
+                assert forall|w: World, at: Scope| #[trigger] worth(w, r, at, raw(w.env, self.means(), at.row)) by {
+                    assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies gives(w, x, at, raw(w.env, self.means(), at.row)) by {
+                        lemma_any_value(w, x->Open_0, at);
+                    }
+                }
+            }
+            return r;
+        }
+        let first = Term::field(&self.name, None);
+        proof! {
+            assert forall|w: World, at: Scope| #[trigger] worth(w, first, at, one(column(Value::Map(at.row), self.name@))) by {
+                assert forall|x: means::Term| #[trigger] says_term(first.formal(), x) implies gives(w, x, at, one(column(Value::Map(at.row), self.name@))) by {
+                    lemma_plain_gives(w, x, at, one(column(Value::Map(at.row), self.name@)));
+                }
+            }
+        }
+        match &self.other {
+            Some((why, name)) => {
+                proof_decl! { let ghost one_of = first; }
+                let second_one = Term::field(name, None);
+                proof_decl! { let ghost other_of = second_one; }
+                let r = Term::open(why, first, second_one);
+                proof! {
+                    assert forall|w: World, at: Scope| #[trigger] worth(w, r, at, raw(w.env, self.means(), at.row)) by {
+                        let v = raw(w.env, self.means(), at.row);
+                        assert forall|x: means::Term| #[trigger] says_term(r.formal(), x) implies gives(w, x, at, v) by {
+                            let of = x->Open_0.candidates->0;
+                            assert(worth(w, one_of, at, one(column(Value::Map(at.row), self.name@))));
+                            assert(says_term(other_of.formal(), of[1]));
+                            lemma_plain_gives(w, of[1], at, one(column(Value::Map(at.row), name@)));
+                            lemma_open_term_taken(w, x->Open_0, at, v);
+                        }
+                    }
+                }
+                r
+            }
+            None => first,
         }
     }
 
@@ -199,10 +290,101 @@ impl Column {
         of.unsaid = Some(Unknown::new(&id, &because(why)));
         of
     }
+
+    /// A column of which `why`, one of the profile's open values, says whether it is this
+    /// one or the one of another name.
+    #[verus_spec(r =>
+        ensures
+            r.means() == (Named { other: Some((meaning::open_name(why@), name@)), ..self.means() }),
+    )]
+    pub fn or(self, why: &str, name: &str) -> Self {
+        let mut id = "exabeam:".to_owned();
+        id.push_str(why);
+        proof! { assert(id@ =~= meaning::open_name(why@)); }
+        Self {
+            other: Some((Unknown::new(&id, &because(why)), name.to_owned())),
+            ..self
+        }
+    }
+}
+
+/// Where the rows of a `SELECT` have a column of the rows that it read.
+#[verus_spec(r => ensures r@ == meaning::before_name(name@))]
+pub(super) fn before_name(name: &str) -> String {
+    let mut r = if starts(name, "$") {
+        "$before".to_owned()
+    } else {
+        "$before.".to_owned()
+    };
+    r.push_str(name);
+    r
+}
+
+/// The column that a name is among those that were given: the last of the name.
+#[verus_spec(r =>
+    ensures
+        match r {
+            Some(of) => meaning::last_named(names_of(names@), meaning::lower(written@)) == Some(of.means()),
+            None => meaning::last_named(names_of(names@), meaning::lower(written@)) is None,
+        },
+)]
+pub(super) fn last_named(names: &[(String, Column)], written: &str) -> Option<Column> {
+    let small = lower(written);
+    let mut i = names.len();
+    proof_decl! { let ghost all = names_of(names@); }
+    proof! { assert(all.take(i as int) =~= all); }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= names@.len(),
+            all == names_of(names@),
+            small@ == meaning::lower(written@),
+            meaning::last_named(all, small@) == meaning::last_named(all.take(i as int), small@),
+        decreases i
+    ))]
+    while i > 0 {
+        proof! {
+            assert(all.take(i as int).last() == all[i - 1]);
+            assert(all.take(i as int).drop_last() =~= all.take(i - 1));
+        }
+        i -= 1;
+        if same(&names[i].0, &small) {
+            return Some(names[i].1.again());
+        }
+    }
+    proof! { assert(all.take(0) =~= Seq::empty()); }
+    None
+}
+
+/// The column that a name is where these names were given.
+#[verus_spec(r => ensures r.means() == meaning::field_among(names_of(names@), written@))]
+pub(super) fn field_among(names: &[(String, Column)], written: &str) -> Column {
+    match last_named(names, written) {
+        Some(of) => of,
+        None => Column::of_event(written),
+    }
 }
 
 #[verus_verify]
 impl Shown {
+    /// What no statement named: any result has the names of the events' rows.
+    #[must_use]
+    #[verus_spec(r =>
+        ensures
+            r.names@.len() == 0,
+            !r.closed,
+            r.before is None,
+            names_of(r.names@) == Seq::<(Seq<char>, Named)>::empty(),
+    )]
+    pub(super) fn of_events() -> Self {
+        let r = Self {
+            names: Vec::new(),
+            closed: false,
+            before: None,
+        };
+        proof! { assert(names_of(r.names@) =~= Seq::<(Seq<char>, Named)>::empty()); }
+        r
+    }
+
     /// Whether a statement gave a column this name.
     #[verus_spec(r =>
         ensures
@@ -231,36 +413,27 @@ impl Shown {
     /// The column that a name is.
     #[verus_spec(r =>
         ensures
-            forall|q: meaning::Asked| q.shown == names_of(self.names@) && q.closed == self.closed ==> r.means() == #[trigger] meaning::field_of(q, written@),
+            forall|q: meaning::Asked| q.shown == names_of(self.names@) && q.closed == self.closed && q.before == before_of(self.before)
+                ==> r.means() == #[trigger] meaning::field_of(q, written@),
     )]
     pub fn column(&self, written: &str) -> Column {
-        let small = lower(written);
-        let mut i = self.names.len();
-        proof_decl! { let ghost all = names_of(self.names@); }
-        proof! { assert(all.take(i as int) =~= all); }
-        #[cfg_attr(verus_keep_ghost, verus_spec(
-            invariant
-                i <= self.names@.len(),
-                all == names_of(self.names@),
-                small@ == meaning::lower(written@),
-                meaning::last_named(all, small@) == meaning::last_named(all.take(i as int), small@),
-            decreases i
-        ))]
-        while i > 0 {
-            proof! {
-                assert(all.take(i as int).last() == all[i - 1]);
-                assert(all.take(i as int).drop_last() =~= all.take(i - 1));
-            }
-            i -= 1;
-            if same(&self.names[i].0, &small) {
-                return self.names[i].1.again();
-            }
+        if let Some(of) = last_named(&self.names, written) {
+            return of;
         }
-        proof! { assert(all.take(0) =~= Seq::empty()); }
-        if self.closed {
-            Column::unsaid(written, "not_selected")
-        } else {
-            Column::of_event(written)
+        if !self.closed {
+            return Column::of_event(written);
+        }
+        match &self.before {
+            Some(before) => {
+                let of = field_among(before, written);
+                let now = of.name.clone();
+                let was = Column {
+                    name: before_name(&of.name),
+                    ..of
+                };
+                was.or("not_selected", &now)
+            }
+            None => Column::unsaid(written, "not_selected"),
         }
     }
 }

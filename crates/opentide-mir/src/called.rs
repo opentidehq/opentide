@@ -12,6 +12,8 @@ use opentide_semantics::function as formal;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::module as means;
 #[cfg(verus_keep_ghost)]
+use opentide_semantics::number;
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::unicode::unicode_space;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::Text;
@@ -23,13 +25,15 @@ use opentide_semantics::words::{DateCount, DatePart, DateUnit};
 
 use crate::arithmetic::{Operation, arithmetic, divide, int};
 use crate::as_text::as_text;
+use crate::bounds::Unsettled;
 use crate::budget::{self, Budget};
-use crate::captures::{Sought, capture_all, capture_named, capture_one, replace_matches};
+use crate::captures::{
+    Sought, capture_all, capture_all_named, capture_named, capture_one, replace_matches,
+};
 use crate::cast::cast;
-use crate::constant::plain;
 use crate::converted::{decoding, formatted};
 use crate::dates::{date_diff, date_part};
-use crate::given::{Ended, Environment, Given, Kernel, Lacks, alone};
+use crate::given::{Ended, Environment, Given, Lacks, alone};
 #[cfg(verus_keep_ghost)]
 use crate::given::{are_open, given_by, is_fate, lemma_open_both};
 use crate::keyed::{again, all_again, one};
@@ -42,8 +46,12 @@ use crate::members::{
 };
 use crate::module::{CaptureGroup, Choice, Function};
 use crate::option::{amount, limit, limit_if, name, word};
+use crate::parsed::parse;
 use crate::printed::{Layout, format_number};
-use crate::read::read_text;
+use crate::read::{Why, read_text};
+#[cfg(verus_keep_ghost)]
+use crate::real;
+use crate::real::{Real, real_call};
 use crate::remains::{bin, modulo};
 use crate::sized::{Bits, absolute, bits, ceil, floor, power, round, whole};
 use crate::sums::list_sum;
@@ -62,6 +70,8 @@ use crate::wording::{
 #[cfg(verus_keep_ghost)]
 use crate::zone::is_clock;
 use crate::zone::{Clocks, clock_of};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::exact::RealFunction;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::part::{function_opens, open_in};
 
@@ -135,13 +145,19 @@ pub open spec fn is_call(
 }
 
 } // verus!
-/// A function that has no proved kernel.
+/// A root, a logarithm or an angle.
 #[verus_spec(r =>
     ensures
-        r == Err::<Value, Ended>(Ended::Lacks(Lacks::Function(kernel))),
+        match r {
+            Ok(r) => value_of(r) == number::real_call(real::function_of(f), value_of(*x), value_of(*y)),
+            Err(why) => why == Ended::Lacks(Lacks::Budget),
+        },
 )]
-fn without(kernel: Kernel) -> Result<Value, Ended> {
-    Err(Ended::Lacks(Lacks::Function(kernel)))
+fn real(f: Real, x: &Value, y: &Value, budget: &Budget) -> Result<Value, Ended> {
+    match real_call(f, x, y, budget) {
+        Ok(v) => Ok(v),
+        Err(Unsettled) => Err(Ended::Lacks(Lacks::Budget)),
+    }
 }
 
 /// What a conversion that failed gives.
@@ -426,13 +442,19 @@ fn captured(g: &Given<'_>, f: &Function, v: &Value, budget: &Budget) -> Result<V
         flags: flags.as_str(),
         case: word(g, case)?,
     };
+    let empty = matches!(word(g, no_match)?, NoMatch::Empty);
     let whole = CaptureGroup::Number(0);
     let group = match group {
-        Some(CaptureGroup::Named) => return capture_named(v, sought, budget),
+        Some(CaptureGroup::Named) => {
+            return if word(g, all)? {
+                capture_all_named(v, sought, empty, limit_if(g, max)?, budget)
+            } else {
+                capture_named(v, sought, empty, budget)
+            };
+        }
         Some(group) => group,
         None => &whole,
     };
-    let empty = matches!(word(g, no_match)?, NoMatch::Empty);
     if word(g, all)? {
         capture_all(v, sought, group, empty, limit_if(g, max)?, budget)
     } else {
@@ -532,9 +554,9 @@ fn of_text(
         | Function::Base64Decode { .. }
         | Function::HexDecode { .. }
         | Function::UrlDecode { .. } => decoding(g, f, args),
-        Function::ParseJson { .. } => match as_json(v) {
+        Function::ParseJson { on_fail } => match as_json(v)? {
             Some(v) => Ok(v),
-            None => Err(Ended::Lacks(Lacks::Depth)),
+            None => failed(word(g, on_fail)?),
         },
         Function::ToJson => Ok(Value::Str(to_json(v))),
         _ => Ok(Value::Missing),
@@ -544,7 +566,7 @@ fn of_text(
 /// "From 0; `missing` when the value is not there."
 #[verus_spec(r =>
     ensures
-        value_of(r) == match formal_one(value_of(*v)) {
+        value_of(r) == match value_of(*v) {
             Means::Str(s) => match opentide_semantics::json::as_text(value_of(*what)) {
                 Some(what) => match opentide_semantics::text::find(s, what, 0) {
                     Some(at) => opentide_semantics::number::int_value(at as int),
@@ -560,7 +582,7 @@ fn of_text(
         },
 )]
 fn index_of(v: &Value, what: &Value) -> Value {
-    if let Value::Str(s) = one(v) {
+    if let Value::Str(s) = v {
         return if as_text(what).is_some() {
             position_in_text(s.as_str(), what)
         } else {
@@ -573,14 +595,20 @@ fn index_of(v: &Value, what: &Value) -> Value {
     }
 }
 
-/// The value a text writes as JSON; `None` when it writes none, or one that
-/// nests too deep.
+/// The value a text writes as JSON; `None` when it writes none that
+/// `parse_json` gives. One that nests too deep is not read.
 #[verus_spec(r =>
     ensures
-        r matches Some(r) ==> opentide_semantics::grammar::read_json(read_of(*v)) matches Some(j)
-            && value_of(r) == opentide_semantics::json::value_of(j),
+        match r {
+            Ok(Some(r)) => opentide_semantics::grammar::read_json(read_of(*v)) matches Some(j)
+                && opentide_semantics::json::parses(j) && value_of(r)
+                == opentide_semantics::json::value_of(j),
+            Ok(None) => opentide_semantics::grammar::read_json(read_of(*v)) matches Some(j)
+                ==> !opentide_semantics::json::parses(j),
+            Err(why) => why == Ended::Lacks(Lacks::Depth),
+        },
 )]
-fn as_json(v: &Value) -> Option<Value> {
+fn as_json(v: &Value) -> Result<Option<Value>, Ended> {
     let read = match as_text(v) {
         Some(text) => read_text(text.as_str()),
         None => read_text(""),
@@ -590,8 +618,108 @@ fn as_json(v: &Value) -> Option<Value> {
         assert(""@ =~= Seq::empty());
     }
     match read {
-        Ok(j) => Some(plain(&j)),
-        Err(_) => None,
+        Ok(j) => Ok(parse(&j)),
+        Err(wrong) if matches!(wrong.why, Why::TooDeep) => Err(Ended::Lacks(Lacks::Depth)),
+        Err(_) => Ok(None),
+    }
+}
+
+verus! {
+
+/// The functions whose value often no fraction writes.
+pub open(crate) spec fn is_real(f: Function) -> bool {
+    f is Pow || f is Sqrt || f is Log || f is Exp || f is Sin || f is Cos || f is Tan || f is Asin
+        || f is Acos || f is Atan || f is Atan2
+}
+
+/// What each of them gives.
+spec fn real_given(f: means::Function, args: Seq<Means>) -> Means {
+    match f {
+        means::Function::Pow => number::power(args[0], args[1]),
+        means::Function::Sqrt => number::real_call(RealFunction::Sqrt, args[0], args[0]),
+        means::Function::Log { base: None } => number::real_call(
+            RealFunction::Ln,
+            args[0],
+            args[0],
+        ),
+        means::Function::Log { base: Some(base) } => number::real_call(
+            RealFunction::Log,
+            args[0],
+            base,
+        ),
+        means::Function::Exp => number::real_call(RealFunction::Exp, args[0], args[0]),
+        means::Function::Sin => number::real_call(RealFunction::Sin, args[0], args[0]),
+        means::Function::Cos => number::real_call(RealFunction::Cos, args[0], args[0]),
+        means::Function::Tan => number::real_call(RealFunction::Tan, args[0], args[0]),
+        means::Function::Asin => number::real_call(RealFunction::Asin, args[0], args[0]),
+        means::Function::Acos => number::real_call(RealFunction::Acos, args[0], args[0]),
+        means::Function::Atan => number::real_call(RealFunction::Atan, args[0], args[0]),
+        _ => number::real_call(RealFunction::Atan2, args[0], args[1]),
+    }
+}
+
+/// It is what the definition gives.
+broadcast proof fn lemma_real_given(
+    e: Env,
+    f: means::Function,
+    args: Seq<Means>,
+    inner: spec_fn(int, Means) -> Fate<Means>,
+)
+    requires
+        f is Pow || f is Sqrt || f is Log || f is Exp || f is Sin || f is Cos || f is Tan
+            || f is Asin || f is Acos || f is Atan || f is Atan2,
+    ensures
+        #[trigger] formal::function(e, f, args, inner) == Ok::<Means, Stop>(real_given(f, args)),
+{
+    reveal(formal::function);
+}
+
+} // verus!
+/// Roots, logarithms, powers and angles.
+#[verus_verify(spinoff_prover)]
+#[verus_spec(r =>
+    requires
+        is_real(*f),
+        fits_arity(*f, args@.len()),
+        args@.len() > 0,
+    ensures
+        is_function(*g, *f, values_of(*args), None, r),
+)]
+fn of_real(
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        expect(unused_variables, reason = "only the proof reads it")
+    )]
+    g: &Given<'_>,
+    f: &Function,
+    args: &Vec<Value>,
+    budget: &Budget,
+) -> Result<Value, Ended> {
+    let v = &args[0];
+    proof! {
+        broadcast use lemma_real_given;
+        assert(values_of(*args).len() == args@.len());
+        assert(values_of(*args)[0] == value_of(args@[0]));
+        assert(args@.len() > 1 ==> values_of(*args)[1] == value_of(args@[1]));
+    }
+    match f {
+        Function::Pow => match power(v, &args[1]) {
+            Some(v) => Ok(v),
+            None => real(Real::Pow, v, &args[1], budget),
+        },
+        Function::Sqrt => real(Real::Sqrt, v, v, budget),
+        Function::Log { base: None } => real(Real::Ln, v, v, budget),
+        Function::Log { base: Some(base) } => real(Real::Log, v, base, budget),
+        Function::Exp => real(Real::Exp, v, v, budget),
+        Function::Sin => real(Real::Sin, v, v, budget),
+        Function::Cos => real(Real::Cos, v, v, budget),
+        Function::Tan => real(Real::Tan, v, v, budget),
+        Function::Asin => real(Real::Asin, v, v, budget),
+        Function::Acos => real(Real::Acos, v, v, budget),
+        Function::Atan => real(Real::Atan, v, v, budget),
+        Function::Atan2 => real(Real::Atan2, v, &args[1], budget),
+        // `is_real` has no other.
+        _ => Err(Ended::Lacks(Lacks::Module)),
     }
 }
 
@@ -607,7 +735,12 @@ fn as_json(v: &Value) -> Option<Value> {
     ensures
         is_function(*g, *f, values_of(*args), None, r),
 )]
-fn of_number(g: &Given<'_>, f: &Function, args: &Vec<Value>) -> Result<Value, Ended> {
+fn of_number(
+    g: &Given<'_>,
+    f: &Function,
+    args: &Vec<Value>,
+    budget: &Budget,
+) -> Result<Value, Ended> {
     let v = &args[0];
     proof! {
         reveal(formal::function);
@@ -624,10 +757,6 @@ fn of_number(g: &Given<'_>, f: &Function, args: &Vec<Value>) -> Result<Value, En
         Function::Abs => Ok(absolute(v)),
         Function::Floor => Ok(floor(v)),
         Function::Ceil => Ok(ceil(v)),
-        Function::Pow => match power(v, &args[1]) {
-            Some(v) => Ok(v),
-            None => without(Kernel::RealFunction),
-        },
         Function::Round { half, digits } => Ok(round(v, word(g, half)?, *digits)),
         Function::BitAnd => Ok(bits(Bits::And, v, &args[1])),
         Function::BitOr => Ok(bits(Bits::Or, v, &args[1])),
@@ -659,7 +788,7 @@ fn of_number(g: &Given<'_>, f: &Function, args: &Vec<Value>) -> Result<Value, En
             };
             Ok(format_number(v, &how))
         }
-        _ => without(Kernel::RealFunction),
+        _ => of_real(g, f, args, budget),
     }
 }
 
@@ -1013,7 +1142,7 @@ fn function(
         | Function::BitAnd
         | Function::BitOr
         | Function::BitXor
-        | Function::FormatNumber { .. } => of_number(g, f, args),
+        | Function::FormatNumber { .. } => of_number(g, f, args, budget),
         _ => of_other(g, f, args),
     }
 }
@@ -1073,7 +1202,7 @@ pub open(crate) spec fn left_of(
     }
 }
 
-/// Whether that is what is left.
+/// Whether that is what is left, where the call has a value at all.
 pub open(crate) spec fn is_ready(
     e: Env,
     f: means::Function,
@@ -1082,14 +1211,16 @@ pub open(crate) spec fn is_ready(
     inner: spec_fn(int, Means) -> Fate<Means>,
     left: Ready,
 ) -> bool {
-    formal::call(e, f, args, each_element, inner) == left_of(left, e, f, inner)
+    formal::origin_given(f, inner) is Some || formal::call(e, f, args, each_element, inner)
+        == left_of(left, e, f, inner)
 }
 
-/// Where one of the first `n` stops, all of them stop.
+/// Where one of the first `k` fails the run, all of them fail it the same way.
 pub proof fn lemma_each_stops<T>(n: nat, f: spec_fn(int) -> Fate<T>, k: nat)
     requires
         k <= n,
         each(k, f) is Err,
+        !(each(k, f)->Err_0 is Row),
     ensures
         each(n, f) == each(k, f),
     decreases n,
@@ -1232,7 +1363,7 @@ broadcast proof fn lemma_coalesce(
             == ({
             let empty = taken(e, empty);
             let left = args.filter(
-                |v: Means| !(v is Missing) && !(empty && formal_one(v) == Means::Str(Seq::empty())),
+                |v: Means| !(v is Missing) && !(empty && v == Means::Str(Seq::empty())),
             );
             Ok::<Means, Stop>(
                 if left.len() == 0 {
@@ -1245,19 +1376,14 @@ broadcast proof fn lemma_coalesce(
 {
     reveal(formal::call);
     assert(args.filter(
-        |v: Means|
-            !(v is Missing) && !(taken(e, empty) && formal_one(v) == Means::Str(Seq::empty())),
+        |v: Means| !(v is Missing) && !(taken(e, empty) && v == Means::Str(Seq::empty())),
     ) == ({
         let empty = taken(e, empty);
-        args.filter(
-            |v: Means| !(v is Missing) && !(empty && formal_one(v) == Means::Str(Seq::empty())),
-        )
+        args.filter(|v: Means| !(v is Missing) && !(empty && v == Means::Str(Seq::empty())))
     })) by {
         let empty_of = taken(e, empty);
-        assert((|v: Means|
-            !(v is Missing) && !(taken(e, empty) && formal_one(v) == Means::Str(Seq::empty())))
-            =~= (|v: Means|
-            !(v is Missing) && !(empty_of && formal_one(v) == Means::Str(Seq::empty()))));
+        assert((|v: Means| !(v is Missing) && !(taken(e, empty) && v == Means::Str(Seq::empty())))
+            =~= (|v: Means| !(v is Missing) && !(empty_of && v == Means::Str(Seq::empty()))));
     }
 }
 
@@ -1332,7 +1458,9 @@ broadcast proof fn lemma_others(
                 ),
                 _ => args_read(f, args),
             };
-            if formal::some_missing(args) {
+            if let Some(given) = formal::origin_given(f, inner) {
+                given
+            } else if formal::some_missing(args) {
                 Ok(Means::Missing)
             } else if formal::reads_lists(f) || !formal::some_list(args, 0) {
                 formal::function(e, f, args, inner)
@@ -1471,6 +1599,10 @@ fn args_of(f: &Function, args: &Vec<Value>) -> Vec<Value> {
 }
 
 /// What a function gives for each element of its first argument.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one loop, and what each way out of it proves"
+)]
 #[verus_spec(r =>
     requires
         are_open(*g, function_opens(function_of(*f))),
@@ -1509,6 +1641,7 @@ fn on_elements(
         assert(whole[0]->List_0 == values_of(items));
     }
     let mut found: Vec<Value> = Vec::new();
+    let mut gone = false;
     let mut i = 0;
     proof! {
         assert(values_of(found) =~= Seq::empty());
@@ -1532,10 +1665,14 @@ fn on_elements(
             has_base(*f),
             i <= items@.len(),
             forall|e: Env, inner: spec_fn(int, Means) -> Fate<Means>|
-                extends(e, given_by(*g)) && is_inner(*g, *f, option_ref(origin), inner) ==> #[trigger] each(
-                    i as nat,
-                    element(e, of, whole, inner),
-                ) == Ok::<Seq<Means>, Stop>(values_of(found)),
+                extends(e, given_by(*g)) && is_inner(*g, *f, option_ref(origin), inner) ==> {
+                    let before = #[trigger] each(i as nat, element(e, of, whole, inner));
+                    if gone {
+                        before is Err && before->Err_0 is Row
+                    } else {
+                        before == Ok::<Seq<Means>, Stop>(values_of(found))
+                    }
+                },
         decreases items@.len() - i,
     ))]
     while i < items.len() {
@@ -1565,12 +1702,33 @@ fn on_elements(
                     assert(values_of(found) =~= before.push(value_of(v)));
                     assert forall|e: Env, inner: spec_fn(int, Means) -> Fate<Means>|
                         extends(e, given_by(*g)) && is_inner(*g, *f, option_ref(origin), inner)
-                        implies #[trigger] each((i + 1) as nat, element(e, of, whole, inner))
-                        == Ok::<Seq<Means>, Stop>(values_of(found)) by {
-                        assert(each(i as nat, element(e, of, whole, inner)) == Ok::<Seq<Means>, Stop>(before));
+                        implies {
+                            let after = #[trigger] each((i + 1) as nat, element(e, of, whole, inner));
+                            if gone {
+                                after is Err && after->Err_0 is Row
+                            } else {
+                                after == Ok::<Seq<Means>, Stop>(values_of(found))
+                            }
+                        } by {
+                        assert(each(i as nat, element(e, of, whole, inner)) is Err <==> gone);
                         assert(is_fate(*g, made, element(e, of, whole, inner)(i as int)));
                     }
                 }
+            }
+            // The element's row goes, and a later one may still fail the run.
+            Err(Ended::Row) => {
+                proof! {
+                    assert forall|e: Env, inner: spec_fn(int, Means) -> Fate<Means>|
+                        extends(e, given_by(*g)) && is_inner(*g, *f, option_ref(origin), inner)
+                        implies {
+                            let after = #[trigger] each((i + 1) as nat, element(e, of, whole, inner));
+                            after is Err && after->Err_0 is Row
+                        } by {
+                        assert(each(i as nat, element(e, of, whole, inner)) is Err <==> gone);
+                        assert(is_fate(*g, made, element(e, of, whole, inner)(i as int)));
+                    }
+                }
+                gone = true;
             }
             Err(why) => {
                 proof! {
@@ -1578,7 +1736,7 @@ fn on_elements(
                         extends(e, given_by(*g)) && is_inner(*g, *f, option_ref(origin), inner)
                         implies is_fate(*g, Err(why), #[trigger] by_element(e, of, whole, inner)) by {
                         let at = element(e, of, whole, inner);
-                        assert(each(i as nat, at) == Ok::<Seq<Means>, Stop>(values_of(found)));
+                        assert(each(i as nat, at) is Err <==> gone);
                         assert(is_fate(*g, made, at(i as int)));
                         if !(why is Lacks) {
                             assert(each((i + 1) as nat, at) is Err);
@@ -1590,6 +1748,9 @@ fn on_elements(
             }
         }
         i += 1;
+    }
+    if gone {
+        return Err(Ended::Row);
     }
     Ok(Value::List(list_concat(&found)))
 }
@@ -1623,7 +1784,7 @@ fn nothing(_g: &Given<'_>, f: &Function, args: &Vec<Value>) -> Result<Value, End
         has_base(*f),
         fits_arity(*f, args@.len()),
     ensures
-        is_call(Given { env: g, module: None }, *f, values_of(*args), each_element, option_ref(origin), r),
+        is_call(Given { env: g, module: None, came: None }, *f, values_of(*args), each_element, option_ref(origin), r),
 )]
 pub fn call(
     g: &Environment,
@@ -1659,10 +1820,40 @@ pub(crate) fn call_within(
     if !takes(f, args.len()) {
         return Err(Ended::Lacks(Lacks::Module));
     }
+    // "`origin` is read like an argument, also where the value is `missing`."
+    if let (
+        Function::Bin {
+            origin: Some(_), ..
+        },
+        Some(start),
+    ) = (f, origin)
+    {
+        let given = match start {
+            Ok(at) if matches!(one(at), Value::Missing | Value::List(_)) => {
+                Some(Ok(Value::Missing))
+            }
+            Ok(_) => None,
+            Err(why) => Some(Err(why.again())),
+        };
+        if let Some(given) = given {
+            proof! {
+                broadcast use lemma_others;
+                assert forall|e: Env, inner: spec_fn(int, Means) -> Fate<Means>|
+                    extends(e, given_by(*g)) && is_inner(*g, *f, option_ref(origin), inner) implies is_fate(
+                    *g,
+                    given,
+                    #[trigger] formal::call(e, function_of(*f), values_of(*args), each_element, inner),
+                ) by {
+                    assert(is_fate(*g, *start, inner(0, Means::Missing)));
+                }
+            }
+            return given;
+        }
+    }
     let left = ready(g, f, args, each_element)?;
     proof! {
         assert forall|e: Env, inner: spec_fn(int, Means) -> Fate<Means>|
-            extends(e, given_by(*g)) implies #[trigger] formal::call(
+            extends(e, given_by(*g)) && is_inner(*g, *f, option_ref(origin), inner) implies #[trigger] formal::call(
             e,
             function_of(*f),
             values_of(*args),
@@ -1670,6 +1861,9 @@ pub(crate) fn call_within(
             inner,
         ) == left_of(left, e, function_of(*f), inner) by {
             assert(is_ready(e, function_of(*f), values_of(*args), each_element, inner, left));
+            if *f matches Function::Bin { origin: Some(_), .. } {
+                assert(is_fate(*g, option_ref(origin)->0, inner(0, Means::Missing)));
+            }
         }
     }
     match left {

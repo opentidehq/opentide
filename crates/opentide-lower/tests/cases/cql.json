@@ -16129,5 +16129,583 @@
     "cql:csv_quoted": 0
    }
   }
+ },
+ {
+  "name": "the host fails on a regular expression that is not read",
+  "query": "b=/\\p{Greek}+/ or a=k",
+  "covers": [
+   "operator::regex",
+   "operator::or"
+  ],
+  "says": "hand",
+  "source": "where the host has no answer the part beside it still finds the event: https://github.com/opentidehq/specifications/blob/main/specs/mir.md",
+  "events": [
+   {
+    "fields": {
+     "a": "k",
+     "b": "v"
+    }
+   },
+   {
+    "fields": {
+     "b": "v"
+    }
+   },
+   {
+    "fields": {
+     "a": "z"
+    }
+   }
+  ],
+  "environment": {
+   "boxes": {
+    "regex": "fails"
+   }
+  },
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "a time before 1970 is cut down to the millisecond",
+  "query": "test(@timestamp < 0)",
+  "covers": [
+   "function::test"
+  ],
+  "says": "hand",
+  "source": "rounding a time in milliseconds down is our reading: no page of LogScale's says how the fraction goes, https://library.humio.com/crowdstrike-query-language/functions-time-millisecond.html included",
+  "events": [
+   {
+    "fields": {},
+    "time": "1969-12-31T23:59:59.9995Z"
+   },
+   {
+    "fields": {},
+    "time": "1970-01-01T00:00:00.0005Z"
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "a dropped @timestamp gives no value",
+  "query": "drop(@timestamp) | @timestamp=* or k=1",
+  "covers": [
+   "function::drop"
+  ],
+  "says": "hand",
+  "source": "a dropped field has no value: https://library.humio.com/crowdstrike-query-language/functions-drop.html",
+  "events": [
+   {
+    "fields": {
+     "@timestamp": "x"
+    }
+   },
+   {
+    "fields": {
+     "k": "1"
+    }
+   }
+  ],
+  "ids": [
+   "b"
+  ]
+ },
+ {
+  "name": "an index is digits alone",
+  "query": "p := splitString(field=a, by=\",\") | \"p[-1]\"=* or \"p[+1]\"=* or p[1]=d",
+  "covers": [
+   "function::splitString"
+  ],
+  "says": "hand",
+  "source": "the elements of an array are numbered from 0: https://library.humio.com/crowdstrike-query-language/syntax-array.html",
+  "events": [
+   {
+    "fields": {
+     "a": "a,b"
+    }
+   },
+   {
+    "fields": {
+     "a": "c,d"
+    }
+   }
+  ],
+  "ids": [
+   "b"
+  ]
+ },
+ {
+  "name": "a name that only begins like an element is a field of its own",
+  "query": "p := splitString(field=s, by=\",\") | p[0].x := \"1\" | \"p[0].x\"=1",
+  "covers": [
+   "function::splitString"
+  ],
+  "says": "hand",
+  "source": "an element is named name[index], and no more: https://library.humio.com/crowdstrike-query-language/syntax-array.html",
+  "events": [
+   {
+    "fields": {
+     "s": "a,b"
+    }
+   },
+   {
+    "fields": {
+     "s": "c,d"
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "b"
+  ]
+ },
+ {
+  "name": "an element of an array whose name has a bracket",
+  "query": "splitString(field=s, by=\",\", as=\"x[y\") | select([\"x[y[0]\"]) | \"x[y[0]\"=a",
+  "covers": [
+   "function::select"
+  ],
+  "says": "hand",
+  "source": "the index stands in the last brackets: https://library.humio.com/crowdstrike-query-language/syntax-array.html",
+  "events": [
+   {
+    "fields": {
+     "s": "a,b"
+    }
+   },
+   {
+    "fields": {
+     "s": "c,d"
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "a filter takes the stated default of a parameter",
+  "query": "x=?{p=abc}",
+  "covers": [
+   "statement::parameter"
+  ],
+  "says": "hand",
+  "source": "the default that the parameter states is taken first: https://library.humio.com/crowdstrike-query-language/syntax-fields-user-input.html",
+  "events": [
+   {
+    "fields": {
+     "x": "abc"
+    }
+   },
+   {
+    "fields": {
+     "x": "zzz"
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ],
+  "environment": {
+   "open": {
+    "cql:parameter_default": 0
+   }
+  }
+ },
+ {
+  "name": "free text takes the stated default of a parameter",
+  "query": "?{p=abc}",
+  "covers": [
+   "statement::parameter"
+  ],
+  "says": "hand",
+  "source": "the default that the parameter states is taken first: https://library.humio.com/crowdstrike-query-language/syntax-fields-user-input.html",
+  "events": [
+   {
+    "fields": {
+     "x": "abc"
+    }
+   },
+   {
+    "fields": {
+     "x": "zzz"
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ],
+  "environment": {
+   "open": {
+    "cql:parameter_default": 0
+   }
+  }
+ },
+ {
+  "name": "a value takes the stated default of a parameter",
+  "query": "y := ?{p=abc} | test(x == y)",
+  "covers": [
+   "statement::parameter"
+  ],
+  "says": "hand",
+  "source": "the default that the parameter states is taken first: https://library.humio.com/crowdstrike-query-language/syntax-fields-user-input.html",
+  "events": [
+   {
+    "fields": {
+     "x": "abc"
+    }
+   },
+   {
+    "fields": {
+     "x": "zzz"
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ],
+  "environment": {
+   "open": {
+    "cql:parameter_default": 0
+   }
+  }
+ },
+ {
+  "name": "an array that every branch writes over is a field again",
+  "query": "p := splitString(field=x, by=\",\") | case { x=abc | p := 1 ; * | p := 2 } | p=1",
+  "covers": [
+   "statement::case"
+  ],
+  "says": "hand",
+  "source": "a field that is written has what was written: https://library.humio.com/crowdstrike-query-language/syntax-conditional-case.html",
+  "events": [
+   {
+    "fields": {
+     "x": "abc"
+    }
+   },
+   {
+    "fields": {
+     "x": "zzz"
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "join compares the text of a key with the text of the other rows",
+  "query": "n := 5.0 | join({v=*}, field=n, key=k, include=v)",
+  "covers": [
+   "function::join"
+  ],
+  "says": "hand",
+  "source": "a field holds a string: https://library.humio.com/crowdstrike-query-language/functions-join.html",
+  "events": [
+   {
+    "fields": {
+     "k": "5",
+     "v": "q"
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "@ingesttimestamp cannot be removed",
+  "query": "drop(@ingesttimestamp) | @ingesttimestamp=*",
+  "covers": [
+   "function::drop"
+  ],
+  "says": "hand",
+  "source": "@id and @ingesttimestamp fields cannot be removed: https://library.humio.com/logscale-gdo/automated-actions-message-template.html",
+  "events": [
+   {
+    "fields": {
+     "x": "abc"
+    }
+   },
+   {
+    "fields": {
+     "x": "zzz"
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "b"
+  ]
+ },
+ {
+  "name": "a not under a not has two values where it is read",
+  "query": "a=1 or (b=1 (c=1 or not not not not not not not not x=1))",
+  "covers": [
+   "operator::not"
+  ],
+  "says": "hand",
+  "source": "our depth limit: the eighth `not` is past it and is a box, and seven `not`s above a box that gives nothing hold",
+  "events": [
+   {
+    "fields": {
+     "b": "1"
+    }
+   },
+   {
+    "fields": {
+     "b": "1",
+     "x": "1"
+    }
+   },
+   {
+    "fields": {
+     "x": "1"
+    }
+   },
+   {
+    "fields": {
+     "a": "1"
+    }
+   }
+  ],
+  "ids": [
+   "a",
+   "b",
+   "d"
+  ],
+  "environment": {
+   "boxes": {
+    "filter": {
+     "else": null
+    }
+   }
+  }
+ },
+ {
+  "name": "a number with a bare point is matched as a text",
+  "query": "x = .5",
+  "covers": [
+   "operator::="
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/syntax-filters.html",
+  "events": [
+   {
+    "fields": {
+     "x": "0.5"
+    }
+   },
+   {
+    "fields": {
+     "x": ".5"
+    }
+   },
+   {
+    "fields": {
+     "x": "5"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "environment": {
+   "open": {
+    "cql:number_equality": 0
+   }
+  },
+  "ids": [
+   "b"
+  ]
+ },
+ {
+  "name": "a number with a bare point is compared as a number",
+  "query": "x = .5",
+  "covers": [
+   "operator::="
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/syntax-filters.html",
+  "events": [
+   {
+    "fields": {
+     "x": "0.5"
+    }
+   },
+   {
+    "fields": {
+     "x": ".5"
+    }
+   },
+   {
+    "fields": {
+     "x": "5"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "environment": {
+   "open": {
+    "cql:number_equality": 1
+   }
+  },
+  "ids": [
+   "a",
+   "b"
+  ]
+ },
+ {
+  "name": "what a regular expression quotes opens no group",
+  "query": "x=/\\Q(?<a>)\\E/",
+  "covers": [
+   "operator::="
+  ],
+  "says": "documented",
+  "source": "https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/regex/Pattern.html",
+  "events": [
+   {
+    "fields": {
+     "x": "(?<a>)"
+    }
+   },
+   {
+    "fields": {
+     "x": "()"
+    }
+   },
+   {
+    "fields": {
+     "x": "a"
+    }
+   },
+   {
+    "fields": {}
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "a quoted bracket is no group before a named one",
+  "query": "x=/\\Q(\\E(?<g>\\d)/ | g=1",
+  "covers": [
+   "operator::="
+  ],
+  "says": "documented",
+  "source": "https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/regex/Pattern.html",
+  "events": [
+   {
+    "fields": {
+     "x": "(1"
+    }
+   },
+   {
+    "fields": {
+     "x": "(2"
+    }
+   },
+   {
+    "fields": {
+     "x": "1"
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "a group that captures nothing has no number",
+  "query": "x=/(?:a)(?<g>\\d)/ | g=1",
+  "covers": [
+   "operator::="
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/syntax-regex-syntax.html",
+  "events": [
+   {
+    "fields": {
+     "x": "a1"
+    }
+   },
+   {
+    "fields": {
+     "x": "a2"
+    }
+   },
+   {
+    "fields": {
+     "x": "b1"
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "a plain group is counted before a named one",
+  "query": "x=/(a)(?<g>\\d)/ | g=1",
+  "covers": [
+   "operator::="
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/syntax-regex-syntax.html",
+  "events": [
+   {
+    "fields": {
+     "x": "a1"
+    }
+   },
+   {
+    "fields": {
+     "x": "a2"
+    }
+   },
+   {
+    "fields": {
+     "x": "1"
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ]
+ },
+ {
+  "name": "the named groups of a free search come from the event as it was sent",
+  "query": "/(?<a>x)(?<b>y)/ | b=y",
+  "covers": [
+   "operator::="
+  ],
+  "says": "documented",
+  "source": "https://library.humio.com/crowdstrike-query-language/syntax-regex-syntax.html",
+  "events": [
+   {
+    "fields": {
+     "@rawstring": "xy"
+    }
+   },
+   {
+    "fields": {
+     "@rawstring": "xz"
+    }
+   },
+   {
+    "fields": {
+     "@rawstring": "yx"
+    }
+   }
+  ],
+  "ids": [
+   "a"
+  ]
  }
 ]

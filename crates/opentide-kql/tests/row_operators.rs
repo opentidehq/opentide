@@ -259,6 +259,7 @@ fn getschema_takes_one_option_and_consume_any_number() {
         &[
             "T | getschema",
             "T | getschema kind=csl",
+            "T | getschema kind=['a']",
             "T | consume",
             "T | consume decodeblocks=true",
             "T | consume decodeblocks=true hint.strategy=shuffle",
@@ -372,7 +373,6 @@ fn where_we_and_kusto_still_differ_on_rows() {
         &[
             "T | count as matches",
             "T | count as not",
-            "T | getschema kind=['a']",
             "T | serialize hint.strategy=shuffle",
             "T | print x=1",
         ],

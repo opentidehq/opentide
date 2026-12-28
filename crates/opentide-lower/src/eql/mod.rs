@@ -5,7 +5,13 @@
 //! Verus: pending #5241
 mod condition;
 #[cfg(verus_keep_ghost)]
+mod machine;
+#[cfg(verus_keep_ghost)]
 pub mod meaning;
+#[cfg(verus_keep_ghost)]
+mod mirrors;
+#[cfg(verus_keep_ghost)]
+mod nodes;
 mod parts;
 #[cfg(verus_keep_ghost)]
 mod read;
@@ -13,6 +19,10 @@ mod sample;
 mod sequence;
 mod steps;
 pub(crate) mod value;
+#[cfg(verus_keep_ghost)]
+mod whole;
+#[cfg(verus_keep_ghost)]
+mod written;
 
 use std::sync::LazyLock;
 
@@ -514,7 +524,7 @@ impl Work<'_, '_> {
     /// The order of events, or the same from the latest.
     // unproved(pending #5241)
     fn towards(&self, latest: bool) -> Order {
-        let mut order = self.order();
+        let mut order = self.ordered(Place::First);
         for (_, dir, place) in &mut order.0 {
             *dir = towards(latest).into();
             *place = if latest { Place::Last } else { Place::First }.into();

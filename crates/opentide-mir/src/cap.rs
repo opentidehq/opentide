@@ -30,7 +30,7 @@ use crate::given::{are_open, lacking, lemma_open_both, lemma_open_none};
 #[cfg(verus_keep_ghost)]
 use crate::grouping::{are_rows, ints_of};
 use crate::module::{Cap, OrderKey};
-use crate::option::{limit, span_if, word};
+use crate::option::{limit, span_above, word};
 use crate::ordered::Stood;
 #[cfg(verus_keep_ghost)]
 use crate::ordered::{all_stand, all_stood, stood_of, to_stood};
@@ -503,7 +503,10 @@ proof fn lemma_capped(
 fn left_of(w: &Here<'_>, cap: &Cap, past: &Past) -> Result<u64, Ended> {
     proof! { broadcast use lemma_open_both; }
     let n = limit(w.env, &cap.n)?;
-    let per = span_if(w.env, &cap.per)?;
+    let per = match &cap.per {
+        Some(per) => Some(span_above(w.env, per)?),
+        None => None,
+    };
     let had = match per {
         Some(per) if per > 0 => {
             proof_with! { Ghost(*w), Ghost(rule) }

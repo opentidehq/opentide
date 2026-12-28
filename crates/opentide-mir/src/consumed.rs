@@ -4,6 +4,8 @@
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
+use crate::called::lemma_each_stops;
+#[cfg(verus_keep_ghost)]
 use crate::held::all_held;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::alert::{self as formal, History, alert_key, event_key, found_in};
@@ -90,20 +92,20 @@ proof fn lemma_passing(all: Seq<Means>, is: spec_fn(Means) -> bool, i: int)
     reveal(Seq::filter);
 }
 
-/// Where all before one go on and it stops, all of them stop there.
+/// Where all before one go on or drop the row and it fails the run, all of them
+/// stop there.
 pub(crate) proof fn lemma_first_stop<T>(n: nat, f: spec_fn(int) -> Fate<T>, k: nat)
     requires
         k < n,
-        each(k, f) is Ok,
+        each(k, f) is Ok || each(k, f)->Err_0 is Row,
         f(k as int) is Err,
+        !(f(k as int)->Err_0 is Row),
     ensures
         each(n, f) is Err,
         each(n, f)->Err_0 == f(k as int)->Err_0,
-    decreases n,
 {
-    if n > k + 1 {
-        lemma_first_stop((n - 1) as nat, f, k);
-    }
+    assert(each(k + 1, f) is Err && each(k + 1, f)->Err_0 == f(k as int)->Err_0);
+    lemma_each_stops(n, f, k + 1);
 }
 
 /// Whether these are the keys of the first events, `None` for one that is not
@@ -174,6 +176,7 @@ fn event_keys(
     readers: &Vec<Reader>,
 ) -> Result<Vec<Option<Vec<Value>>>, Ended> {
     let mut out: Vec<Option<Vec<Value>>> = Vec::with_capacity(w.events.len());
+    let mut gone = false;
     let mut i: usize = 0;
     proof_decl! {
         let ghost all = seen_of(w.events@);
@@ -195,9 +198,14 @@ fn event_keys(
             all.len() == w.events@.len(),
             is == is_seen(module_of(*w.module)),
             terms == terms_of(*per),
-            forall|f: World| #[trigger] suits(*w, f) ==> each(
-                all.take(i as int).filter(is).len(), nth_key(f, terms)) is Ok && keys_for(
-                out@, f, terms),
+            forall|f: World| #[trigger] suits(*w, f) ==> ({
+                let before = each(all.take(i as int).filter(is).len(), nth_key(f, terms));
+                if gone {
+                    before is Err && before->Err_0 is Row
+                } else {
+                    before is Ok && keys_for(out@, f, terms)
+                }
+            }),
         decreases w.events@.len() - i,
     ))]
     while i < w.events.len() {
@@ -216,23 +224,34 @@ fn event_keys(
                     assert(f.run.events == all);
                 }
                 if let Err(why) = to_place(k) {
-                    assert forall|f: World| #[trigger] suits(*w, f) implies (!(why is Lacks) ==> each(
+                    assert forall|f: World| #[trigger] suits(*w, f) implies (!(why is Lacks || why is Row) ==> each(
                         f.run.events.filter(is_seen(f.module)).len(), nth_key(f, terms)) is Err && ends(
                         *w.env, why, each(f.run.events.filter(is_seen(f.module)).len(), nth_key(f, terms))->Err_0)) by {
-                        if !(why is Lacks) {
+                        if !(why is Lacks || why is Row) {
                             assert(f.run.events == all);
                             lemma_first_stop(all.filter(is).len(), nth_key(f, terms), n);
                         }
                     }
                 }
             }
-            out.push(Some(k?));
+            match k {
+                Ok(k) => out.push(Some(k)),
+                // Its row goes, and a later one may still fail the run.
+                Err(Ended::Row) => {
+                    gone = true;
+                    out.push(None);
+                }
+                Err(why) => return Err(why),
+            }
         } else {
             out.push(None);
         }
         i += 1;
     }
     proof! { assert(all.take(i as int) =~= all); }
+    if gone {
+        return Err(Ended::Row);
+    }
     Ok(out)
 }
 
