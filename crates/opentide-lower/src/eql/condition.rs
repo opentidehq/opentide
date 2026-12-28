@@ -24,6 +24,7 @@ mod merged;
 mod nulls;
 mod planned;
 mod script;
+mod scripted;
 mod shape;
 
 #[cfg(test)]

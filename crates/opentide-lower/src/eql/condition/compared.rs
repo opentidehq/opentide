@@ -160,7 +160,7 @@ impl Lower<'_> {
             proof! { lemma_sided_turned(*old(self), r, *left, sign, *right); }
             return r;
         }
-        let r = self.values(left, sign, right, null);
+        let r = self.two_values(left, sign, right, null);
         proof! { lemma_sided_values(*old(self), r, *left, sign, *right); }
         r
     }
@@ -177,7 +177,7 @@ impl Lower<'_> {
             followed(*old(self), *final(self)),
             compares(*old(self), r, *left, sign, *right),
     )]
-    fn values(&mut self, left: &Expr, sign: Sign, right: &Expr, null: bool) -> Cond {
+    fn two_values(&mut self, left: &Expr, sign: Sign, right: &Expr, null: bool) -> Cond {
         proof! {
             lemma_planned_null(*left);
             lemma_planned_null(*right);

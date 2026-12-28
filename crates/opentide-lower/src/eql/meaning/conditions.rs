@@ -10,10 +10,11 @@
 //! Only ghost code: a normal build has none of it.
 #[cfg(verus_keep_ghost)]
 use super::values::{
-    all_stars, are_picks, as_double, calc_of, computed, index_finds, index_holds, is_below,
+    all_reads, all_stars, all_worked, are_picks, some_argument_stops, some_names, as_double, calc_of, computed, index_finds, index_holds, is_below,
     is_field, is_numeric, literal_in, matches_all, names_a_field, negated, number_written,
-    one_text_in, reads, real_literal, run_from, run_reads, run_values, same_number, script_finds,
-    script_holds, signed, stops, to_float, too_long, type_in, type_of_written, worked, zero_signed,
+    one_text_in, patterns_in, reads, real_literal, run_from, run_reads, run_values, same_number,
+    script_finds, script_holds, signed, stops, to_float, too_long, type_in, type_of_written,
+    union_of, unsaid_regex, worked, zero_signed,
 };
 #[cfg(verus_keep_ghost)]
 use super::{Asked, asked, is_float, is_mapped, kind, open_name, read_as, unread, value_of};
@@ -305,15 +306,6 @@ pub open spec fn constant(q: Asked, of: Expr) -> Value {
                 }
             },
         }
-    }
-}
-
-/// The value of the other side: `n == null + 1` finds what `n == null` finds.
-pub open spec fn other_constant(q: Asked, of: Expr) -> Value {
-    if planned_null(of) {
-        Value::Missing
-    } else {
-        constant(q, of)
     }
 }
 
@@ -876,6 +868,16 @@ pub proof fn lemma_step_smaller(q: Asked, side: Expr, double: bool, n: Option<in
 }
 
 // Comparisons.
+/// What a comparison takes a side for: one that is planned as `null` and names no
+/// field is it, `n == null + 1` as `n == null`.
+pub open spec fn planned(q: Asked, of: Expr) -> Value {
+    if planned_null(of) && !names_a_field(of) {
+        Value::Missing
+    } else {
+        constant(q, of)
+    }
+}
+
 /// A side that reads a mapped field, beside one that names none.
 pub open spec fn beside_constant(
     q: Asked,
@@ -884,7 +886,7 @@ pub open spec fn beside_constant(
     sign: Sign,
     other: Expr,
 ) -> bool {
-    let v = other_constant(q, other);
+    let v = planned(q, other);
     if v is Missing {
         // `null`, also one that is computed when the query is planned.
         match sign {
@@ -986,7 +988,7 @@ pub open spec fn names_on_the_way(of: Expr) -> bool {
 /// `null+1+1+1+1+1+1+1+1+1 == null` (measured).
 pub open spec fn named_beside_null(left: Expr, sign: Sign, right: Expr) -> bool {
     !is_order(sign) && {
-        ||| planned_null(right) && names_on_the_way(left)
+        ||| planned_null(right) && !names_a_field(right) && names_on_the_way(left)
         ||| left.says is Null && names_a_field(right) && names_on_the_way(right)
     }
 }
@@ -1065,7 +1067,7 @@ pub open spec fn of_values(
     } else if mapped_in(q, right) {
         Some(beside_constant(q, at, right, mirrored(sign), left))
     } else {
-        constants(q, constant(q, left), sign, other_constant(q, right))
+        constants(q, constant(q, left), sign, planned(q, right))
     }
 }
 
@@ -1609,7 +1611,7 @@ pub open spec fn one_value(values: Seq<Expr>) -> bool {
 
 /// Whether a list is a box in an `or`: `in` of one value makes `==` of it there.
 pub open spec fn ored_box(q: Asked, whole: Expr, how: How, of: Expr, values: Seq<Expr>) -> bool {
-    &&& how is In && !is_field(unplussed(of))
+    &&& how is In && !is_field(bare(q, of))
     &&& is_ored(whole) && one_value(values)
     &&& exists|i: int|
         0 <= i < values.len() && another_in_a_list(q, unplussed(of), #[trigger] values[i])
@@ -1641,17 +1643,25 @@ pub open spec fn listed_literals(values: Seq<Expr>) -> Seq<Written> {
     )
 }
 
+/// Whether a value of a list is `null`: the word, or an optional field.
+/// Elasticsearch refuses a list with a field that an index has, so `?name` there
+/// is one that none has: `not 5 in (?gone)` finds nothing, as `not 5 in (null)`
+/// does, and `1 in (?gone, 1)` every event.
+pub open spec fn listed_null(x: Expr) -> bool {
+    x.says is Null || x.says matches Says::Field { optional: true, .. }
+}
+
 /// Whether all values are "literals of the kind the operator takes": `in` takes
 /// any, the others texts. `null` is a box of its own.
 pub open spec fn takes(how: How, values: Seq<Expr>) -> bool {
     forall|i: int|
         0 <= i < values.len() ==> (literal_in(#[trigger] values[i]) matches Some(w) && (how is In
-            || w is Text || w is Null)) || values[i].says is Null
+            || w is Text || w is Null)) || listed_null(values[i])
 }
 
-/// Whether the query writes `null` among the values.
+/// Whether there is a `null` among the values.
 pub open spec fn lists_null(values: Seq<Expr>) -> bool {
-    exists|i: int| 0 <= i < values.len() && (#[trigger] values[i]).says is Null
+    exists|i: int| 0 <= i < values.len() && listed_null(#[trigger] values[i])
 }
 
 /// A `like` pattern that is one text: not empty, with no wildcard.
@@ -1665,19 +1675,14 @@ pub open spec fn false_of_null(how: How, among: Seq<Written>) -> bool {
     let all = |is: spec_fn(Text) -> bool|
         forall|i: int|
             0 <= i < among.len() ==> (#[trigger] among[i] matches Written::Text(p) && is(p));
-    let some = |is: spec_fn(Text) -> bool|
-        exists|i: int|
-            0 <= i < among.len() && (#[trigger] among[i] matches Written::Text(p) && is(p));
     match how {
         How::In | How::InFold => false,
         How::Is | How::LikeFold => all(|p: Text| all_stars(p)),
         How::Like => all(|p: Text| all_stars(p) || exact(p)),
         // The expressions of a list are one expression.
-        How::Regex => some(|p: Text| matches_all(p)) || (among.len() > 0 && (
-        among[0] matches Written::Text(first) && one_text_in(first) is Some && all(
-            |p: Text| one_text_in(p) == one_text_in(first),
-        ))),
-        How::RegexFold => some(|p: Text| matches_all(p)),
+        How::Regex => matches_all(union_of(patterns_in(among))) || among.len() == 1 && (
+        among[0] matches Written::Text(p) && one_text_in(p) is Some),
+        How::RegexFold => matches_all(union_of(patterns_in(among))),
     }
 }
 
@@ -1708,25 +1713,28 @@ pub open spec fn all_rounded(q: Asked, of: Expr, among: Seq<Written>) -> Seq<Wri
     among.map_values(|w: Written| rounded_to(number_kind(q, of), w))
 }
 
-/// A list asked of a field: "a literal beside such a field is rounded", and minus
-/// zero is found as by `==`.
+/// A list asked of a field: "a literal beside such a field is rounded". No field
+/// holds a minus zero, so the one in a list finds nothing.
 pub open spec fn finds_in_field(q: Asked, how: How, field: Expr, among: Seq<Written>) -> bool {
     match field.says {
         Says::Field { name, .. } => {
             let v = value_of(q, name@);
-            let doubles = type_in(q, field) is Double;
             let kind = field_kind(q, name@, type_in(q, field));
-            let own = among.map_values(|w: Written| indexed_as(kind, w));
-            let minus = |w: Written|
-                doubles && (w matches Written::Real(bits, _) && bits == 0x8000_0000_0000_0000u64);
-            index_finds(q, how, v, own.filter(|w: Written| !minus(w))) || (exists|i: int|
-                0 <= i < own.len() && minus(#[trigger] own[i])) && some_value(
-                v,
-                beside_minus_zero(Sign::Eq),
-            )
+            // Only `in` reads a literal as the field's type: the others take texts.
+            let own = if how is In {
+                among.map_values(|w: Written| indexed_as(kind, w))
+            } else {
+                among
+            };
+            index_finds(q, how, v, own.filter(|w: Written| !written_minus(w)))
         },
         _ => false,
     }
+}
+
+/// Whether a literal is minus zero.
+pub open spec fn written_minus(of: Written) -> bool {
+    of matches Written::Real(bits, _) && bits == 0x8000_0000_0000_0000u64
 }
 
 /// Whether what is looked for, which reads a mapped field, is among the
@@ -1761,6 +1769,37 @@ pub open spec fn boxed_list(q: Asked, whole: Expr, how: How, of: Expr, values: S
     ) && !is_condition(of))
 }
 
+/// What a list asks about: the field it is, or what a script computes.
+pub open spec fn listed_side(q: Asked, of: Expr) -> Expr {
+    if bare(q, of).says is Field {
+        bare(q, of)
+    } else {
+        of
+    }
+}
+
+/// Whether no node says `in` of a number: of a kind nobody gave, a field's mapping
+/// says which number minus zero is, and a script may round a fraction.
+pub open spec fn unsaid_number(kind: Kind, field: bool, of: Written) -> bool {
+    kind is Unknown && if field {
+        written_minus(of)
+    } else {
+        of matches Written::Real(bits, _) && scaled(bits) % (two_to(1074) as int) != 0
+    }
+}
+
+/// Whether a list that a page gives an answer to is a box, but for one in an `or`
+/// ([`ored_box`]).
+pub open spec fn listed_box(q: Asked, how: How, of: Expr, values: Seq<Expr>) -> bool {
+    let side = listed_side(q, of);
+    let field = side.says is Field;
+    let among = listed_literals(values);
+    ||| how is In && exists|i: int|
+        0 <= i < among.len() && unsaid_number(number_kind(q, side), field, #[trigger] among[i])
+    ||| (how is Regex || how is RegexFold) && !matches_all(union_of(patterns_in(among)))
+        && unsaid_regex(how is RegexFold, field, patterns_in(among))
+}
+
 /// A list beside what is known when the query is planned: `v`.
 pub open spec fn listed_constant(
     q: Asked,
@@ -1793,10 +1832,11 @@ pub open spec fn listing(q: Asked, whole: Expr, c: Expr) -> Option<bool>
 {
     match c.says {
         Says::Among { of, negated, how, values } => {
-            if boxed_list(q, whole, how, *of, values@) {
+            if boxed_list(q, whole, how, *of, values@) || listed_box(q, how, *of, values@)
+                && !ored_box(q, whole, how, *of, values@) {
                 Some(asked(q, text_of_how(how), c.at) != negated)
             } else if how is In && forall|i: int|
-                0 <= i < values@.len() ==> (#[trigger] values@[i]).says is Null {
+                0 <= i < values@.len() ==> listed_null(#[trigger] values@[i]) {
                 // "With nothing else in it `not in` does not either."
                 None
             } else if !mapped_in(q, *of) {
@@ -1871,27 +1911,76 @@ pub open spec fn constant_args(q: Asked, args: Seq<Expr>) -> Seq<Value> {
     args.map_values(|x: Expr| constant(q, x))
 }
 
-/// A predicate that a script computes: of values known when the query is
-/// planned, where null gives no answer, and else of what each event has.
+/// What a script asks of the values it computed for a call written at `at`.
+/// Networks that are not written as texts are left to Elasticsearch.
+pub open spec fn script_says(
+    q: Asked,
+    at: ByteSpan,
+    name: Text,
+    folded: bool,
+    args: Seq<Expr>,
+    given: Seq<Value>,
+) -> bool {
+    if name == "cidrMatch"@ && !texts_follow(args) {
+        asked(q, text_of_call(name, folded), at)
+    } else {
+        script_holds(q, name, folded, given)
+    }
+}
+
+/// Whether a script runs for these picks of the fields its arguments read.
+pub open spec fn script_runs(q: Asked, args: Seq<Expr>, picks: Seq<Value>) -> bool {
+    &&& are_picks(q, all_reads(args), picks)
+    &&& !some_argument_stops(q, args, picks, false, args.len())
+}
+
+/// Whether a script runs for these picks and holds.
+pub open spec fn runs_and_holds(
+    q: Asked,
+    at: ByteSpan,
+    name: Text,
+    folded: bool,
+    args: Seq<Expr>,
+    picks: Seq<Value>,
+) -> bool {
+    script_runs(q, args, picks) && script_says(q, at, name, folded, args, all_worked(q, args, picks))
+}
+
+/// Whether a script runs for these picks and computes a value of each argument.
+pub open spec fn runs_with_values(q: Asked, args: Seq<Expr>, picks: Seq<Value>) -> bool {
+    &&& script_runs(q, args, picks)
+    &&& forall|i: int|
+        0 <= i < args.len() ==> there(#[trigger] all_worked(q, args, picks)[i])
+}
+
+/// Whether every field read is optional and no index has it.
+pub open spec fn none_mapped(q: Asked, read: Seq<(Text, bool)>) -> bool {
+    &&& read.len() > 0
+    &&& forall|i: int| 0 <= i < read.len() ==> (#[trigger] read[i]).1 && !is_mapped(q, read[i].0)
+}
+
+/// A predicate that a script computes. Of values known when the query is planned,
+/// null gives no answer. Else it is computed of what each event has, and where no
+/// index has a field it reads there is an answer only if every argument has a
+/// value nonetheless: over `{s:"a"}`, Elasticsearch 9.5.6 finds it with
+/// `startsWith(substring("abc", ?gone), "a")` and `not startsWith(substring("abc",
+/// ?gone), "b")`, and not with `startsWith(?gone, "a")`.
 pub open spec fn script_call(q: Asked, c: Expr) -> Option<bool> {
     match c.says {
-        Says::Call { name, folded, args } => if !mapped_in(q, c) {
-            let given = constant_args(q, args@);
-            if exists|i: int| 0 <= i < given.len() && #[trigger] given[i] is Missing {
+        Says::Call { name, folded, args } => {
+            let holds = exists|picks: Seq<Value>| #[trigger]
+                runs_and_holds(q, c.at, name@, folded, args@, picks);
+            let unanswered = if !some_names(args@) {
+                exists|i: int| 0 <= i < args@.len() && !there(#[trigger] constant(q, args@[i]))
+            } else {
+                none_mapped(q, all_reads(args@)) && !exists|picks: Seq<Value>| #[trigger]
+                    runs_with_values(q, args@, picks)
+            };
+            if unanswered {
                 None
             } else {
-                Some(script_holds(q, name@, folded, given))
+                Some(holds)
             }
-        } else {
-            Some(
-                exists|picks: Seq<Value>| #[trigger]
-                    are_picks(q, reads_all(args@), picks) && script_holds(
-                        q,
-                        name@,
-                        folded,
-                        each(q, args@, picks),
-                    ),
-            )
         },
         _ => None,
     }
@@ -1977,7 +2066,7 @@ pub open spec fn settled(q: Asked, whole: Expr, c: Expr) -> bool
         Says::Among { of, how, values, .. } => {
             ||| !mapped_in(q, c)
             ||| how is In && !is_condition(*of) && forall|i: int|
-                0 <= i < values@.len() ==> (#[trigger] values@[i]).says is Null
+                0 <= i < values@.len() ==> listed_null(#[trigger] values@[i])
         },
         _ => !mapped_in(q, c),
     }

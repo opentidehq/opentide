@@ -1054,7 +1054,7 @@ proof fn lemma_anywhere_more(of: Expr, test: spec_fn(Expr) -> bool, more: spec_f
     }
 }
 
-proof fn lemma_some_names(of: Seq<Expr>)
+pub(super) proof fn lemma_some_names(of: Seq<Expr>)
     ensures
         some_names(of) <==> exists|i: int| 0 <= i < of.len() && names_a_field(#[trigger] of[i]),
     decreases of.len(),

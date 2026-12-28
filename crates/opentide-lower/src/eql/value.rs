@@ -24,7 +24,11 @@ use vstd::float::FloatBitsProperties;
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
-use crate::eql::meaning::values::has_wildcard;
+use crate::eql::meaning::values::{globbed_in_lines, has_wildcard, like_shape, not_folded};
+#[cfg(verus_keep_ghost)]
+use crate::words::{Case, Dialect};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::text::{Asks, fold, regex_matches};
 use crate::esql::value::Ty;
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
@@ -764,9 +768,71 @@ proof fn lemma_moved_worth(
 } // verus!
 
 /// A pattern of `:` or `like`, where every `\` is one of the text.
+#[verus_verify]
+#[verus_spec(r => ensures r@ == doubled(pattern@))]
 pub fn glob(pattern: &str) -> String {
-    pattern.replace('\\', r"\\")
+    let all = characters(pattern);
+    let mut out = String::new();
+    let mut i = 0;
+    proof! { assert(all@.skip(0) =~= pattern@); }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= all@.len(),
+            all@ == pattern@,
+            out@ + doubled(all@.skip(i as int)) =~= doubled(pattern@),
+        decreases all@.len() - i,
+    ))]
+    while i < all.len() {
+        proof_decl! { let ghost (before, rest) = (out@, all@.skip(i as int)); }
+        let c = all[i];
+        if c == '\\' {
+            out.push('\\');
+        }
+        out.push(c);
+        proof! {
+            assert(rest[0] == c);
+            assert(rest.skip(1) =~= all@.skip(i + 1));
+            assert(out@ + doubled(rest.skip(1)) =~= before + doubled(rest));
+        }
+        i += 1;
+    }
+    proof! { assert(out@ + doubled(all@.skip(all@.len() as int)) =~= out@); }
+    out
 }
+
+verus! {
+
+/// A text with a `\` before each `\`.
+pub open spec fn doubled(text: Seq<char>) -> Seq<char>
+    decreases text.len(),
+{
+    if text.len() == 0 {
+        Seq::empty()
+    } else if text[0] == '\\' {
+        seq!['\\', '\\'] + doubled(text.skip(1))
+    } else {
+        seq![text[0]] + doubled(text.skip(1))
+    }
+}
+
+/// Whether the regular expression `made`, as a script's module reads it, has the
+/// whole of the texts that a pattern of `:` and `like` has there.
+pub open spec fn expresses(made: Seq<char>, pattern: Seq<char>) -> bool {
+    forall|case: Case, s: Seq<char>|
+        case is Exact || case is Ascii ==> (#[trigger] regex_matches(
+            Dialect::Re2,
+            made,
+            Seq::empty(),
+            case,
+            Asks::Whole,
+            s,
+        ) matches Some(found) && (found.len() > 0) == globbed_in_lines(
+            fold(case, s),
+            like_shape(fold(case, pattern)),
+        ))
+}
+
+} // verus!
 
 /// Whether a pattern has a wildcard.
 #[verus_verify]
@@ -793,6 +859,10 @@ pub fn wild(pattern: &str) -> bool {
 
 /// A pattern as the regular expression a script makes of it. Its wildcards take
 /// no end of a line.
+// unproved(vendor): that RE2 reads what is written here as the pattern. It takes
+// RE2's parser and matcher over every pattern; a unit test holds what is written
+#[verus_verify(external_body)]
+#[verus_spec(r => ensures expresses(r@, pattern@))]
 pub fn expression(pattern: &str) -> String {
     const ANY: &str = "[^\\n\\r\u{85}\u{2028}\u{2029}]";
     let mut out = String::new();
@@ -838,7 +908,11 @@ pub enum Folded {
 // query of any letter case reads it, is Lucene's: no spec of patterns says that both
 // readings have the same. A unit test holds what it writes
 #[verus_verify(external_body)]
-#[verus_spec(r => ensures folds_as(patterns@, r))]
+#[verus_spec(r =>
+    ensures
+        folds_as(patterns@, r),
+        r is None == not_folded(patterns@.map_values(|p: String| p@)),
+)]
 pub fn folded(patterns: &[String]) -> Option<Folded> {
     let each: Vec<Spelled> = patterns.iter().map(|p| spelled(p)).collect();
     if each.iter().any(|one| one.dotted) {
