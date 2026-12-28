@@ -16,6 +16,8 @@ use opentide_mir::Kind as Is;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::env::{Env, Fate, Scope, Stop, each, taken};
 #[cfg(verus_keep_ghost)]
+use opentide_semantics::function::filled;
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::function::{
     between, call, captured as captured_of, function, group_text, numbered_group, swapped,
 };
@@ -32,15 +34,13 @@ use opentide_semantics::module::CaptureGroup;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::number::whole;
 #[cfg(verus_keep_ghost)]
+use opentide_semantics::text as means_text;
+#[cfg(verus_keep_ghost)]
 use opentide_semantics::text::fits;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::text::{
     Asks, digits_value, find, leading, read_pattern, regex_matches, split as split_at_each, starts,
 };
-#[cfg(verus_keep_ghost)]
-use opentide_semantics::text as means_text;
-#[cfg(verus_keep_ghost)]
-use opentide_semantics::function::filled;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Text, Value, one};
 #[cfg(verus_keep_ghost)]
@@ -58,6 +58,8 @@ use super::meaning::calls::{
 #[cfg(verus_keep_ghost)]
 use super::meaning::texts::text_of as meant;
 #[cfg(verus_keep_ghost)]
+use super::meaning::times::delimiter;
+#[cfg(verus_keep_ghost)]
 use super::meaning::values::{anything, bind, mapped, of_all};
 use super::rows::{given, made};
 use super::tree::{Argument, Expr, Says};
@@ -69,9 +71,9 @@ use crate::form::Value as _;
 use crate::form::{Constant, Op, Predicate, Term, int, list, under};
 #[cfg(verus_keep_ghost)]
 use crate::made::{constant_says, plainly, says_term};
-use crate::profile::Profile;
 #[cfg(verus_keep_ghost)]
 use crate::pattern::views;
+use crate::profile::Profile;
 use crate::session::is_among;
 #[cfg(verus_keep_ghost)]
 use crate::told::lemma_each;
@@ -125,9 +127,11 @@ pub(super) fn or_empty(of: Term) -> Term {
 }
 
 /// `substring(of, start, count)`; `None` for a start below 0.
-// unproved(pending #5243): a start or a count that is no constant: a start that
-// may be below 0 is boxed where `cut_text` counts from the end, and what
-// `greatest` makes of a count is not shown.
+// For a start that is no constant (below), `unproved(pending #5243)`: the guard
+// `start >= 0` and the cut both read `start`, and `worth_any` draws each reading
+// of a term apart, so a start that may have several values gives a cut for one
+// and a guard for another. The contract below holds of a start that is one value;
+// the walk's proof (K7) brings a term's one value to it.
 #[verus_spec(r =>
     requires
         plainly(of.formal()),
@@ -267,7 +271,9 @@ fn not_below_0(count: Term) -> Term {
 
 /// `array_slice(of, from, to)`: the end is in the slice, -1 is the last, and of
 /// a value that is no list there is none, where that can be told.
-// unproved(pending #5243): the meaning is being updated
+// unproved(pending #5243): `of` is read by the test of a list and by the slice,
+// which `worth_any` draws apart (as for `substring`); and the meaning's `sliced`
+// reads `of` through `readings`, which is K2's to settle.
 pub(super) fn array_slice(of: Term, from: Term, to: &Term) -> Option<Term> {
     let (first, last) = (whole_of(&from)?, whole_of(to)?);
     let count = slice_length(first, last)?;
@@ -303,7 +309,7 @@ pub(super) fn array_slice(of: Term, from: Term, to: &Term) -> Option<Term> {
 
 /// Whether a term is a list whatever the data: a constant one, or what `split`
 /// gives.
-// unproved(pending #5243): part of [`array_slice`].
+// unproved(pending #5243): proved with `array_slice`.
 fn surely_list(of: &Term) -> bool {
     if let Some((value, None)) = of.as_constant() {
         return matches!(value.kind, Is::List(_));
@@ -315,7 +321,14 @@ fn surely_list(of: &Term) -> bool {
 }
 
 /// How many elements a slice has, where both its ends count from one side.
-// unproved(pending #5243): proved with `array_slice`.
+#[verus_spec(r =>
+    ensures
+        to == -1 ==> r == Some(i32::MAX as i64),
+        r matches Some(n) ==> (to == -1 && n == i32::MAX) || (to != -1 && (from < 0) == (to < 0)
+            && n == to - from + 1),
+        to != -1 && (from < 0) == (to < 0) && i64::MIN <= to - from <= i64::MAX
+            && i64::MIN <= to - from + 1 <= i64::MAX ==> r == Some((to - from + 1) as i64),
+)]
 fn slice_length(from: i64, to: i64) -> Option<i64> {
     if to == -1 {
         Some(i64::from(i32::MAX))
@@ -358,8 +371,8 @@ pub(super) fn split(of: Term, by: Term) -> Option<Term> {
 }
 
 /// `split(of, by, which)`: one of the parts, as a list.
-// unproved(pending #5243): that the part is read from the same parts that are
-// tested is not shown.
+// unproved(pending #5243): the parts are read by the test of the place and by the
+// list of it, which `worth_any` draws apart (as for `substring`).
 pub(super) fn split_part(parts: Term, which: Term) -> Option<Term> {
     if whole_of(&which)? < 0 {
         // All parts, as in rows. (Of a `print` below -1, Kusto gives null.)
@@ -415,8 +428,10 @@ pub(super) fn replace_string(of: Term, what: Term, by: Term) -> Term {
 }
 
 /// `replace_regex(of, what, new)` and `replace(what, new, of)`.
-// unproved(pending #5243): the rewrite is written as `${1}` where the meaning has
-// `$1`, and a pattern's `(?i)` is read as a letter case.
+// unproved(pending #5243): the rewrite is proved (`rewritten`: `${1}` fills as
+// `$1` does). A pattern's `(?i)` is read as a letter case, which the meaning reads
+// as the pattern's own text under `exact`; that these read alike is a fact of
+// `opentide-semantics`' reader of RE2 that no lemma there states.
 pub(super) fn replace_regex(of: Term, what: &Term, new: &Term) -> Option<Term> {
     let new = rewritten(text_of(new)?)?;
     Some(replaced(of, text_of(what)?, &new))
@@ -425,7 +440,10 @@ pub(super) fn replace_regex(of: Term, what: &Term, new: &Term) -> Option<Term> {
 /// `trim`, `trim_start` and `trim_end`: one match at each end, not as many as
 /// there are.
 // unproved(pending #5243): the patterns are written with `\A(?:…)` and `(?:…)$`
-// and replace every match, the meaning's with `^(?:…)` and takes the first.
+// and replace every match, the meaning's are `^(?:…)` and `(?:…)$` and take the
+// first. Equal needs: a match of `^(?:p)` starts at 0, one of `(?:p)$` ends at the
+// text's end, and `\A` reads as `^`. `opentide-semantics` has no lemma of the
+// matcher that says it.
 pub(super) fn trim(what: &Term, mut of: Term, start: bool, end: bool) -> Option<Term> {
     let what = text_of(what)?;
     let (flags, what) = match without_flag(what) {
@@ -641,7 +659,8 @@ fn may_skip_the_group(pattern: &str) -> bool {
 }
 
 /// `extract_json(path, of)`.
-// unproved(pending #5243): `at_path` over `member` and `nth` is not shown.
+// unproved(pending #5243): the path's steps are proved (`steps`); `at_path` over
+// `member` and `nth` needs their contracts, which are `convert.rs`'s (K5a).
 pub(super) fn extract_json(profile: &Profile, path: &Term, of: Term) -> Option<Term> {
     let steps = steps(text_of(path)?)?;
     // Each step is one call inside the next: a longer path is deeper than a module
@@ -661,8 +680,9 @@ pub(super) fn extract_json(profile: &Profile, path: &Term, of: Term) -> Option<T
 }
 
 /// `format_datetime(of, format)`.
-// unproved(pending #5243): that the letters of `strftime` give what `stamp`
-// does is not shown.
+// unproved(pending #5243): that `format_time` of `strftime`'s letters gives what
+// the meaning's `stamp` does needs `dated::pieces` over the written format and the
+// UTC calendar of `civil` against `date_of`; not shown.
 pub(super) fn format_datetime(of: Term, format: &Term) -> Option<Term> {
     let format = strftime(text_of(format)?)?;
     Some(Term::call("format_time", vec![of]).with("format", format.as_str()))
@@ -704,7 +724,9 @@ pub(super) fn bag_key(names: &mut Vec<String>, key: &Term) -> Option<Term> {
 }
 
 /// A value as the JSON a bag has of it: a time is a text.
-// unproved(pending #5243): proved with `bag_key`.
+// unproved(pending #5243): `to_json` of the converted value is `json_text(shown(v))`
+// of the text a time or a span is converted to, which is the profile's row; the
+// walk's proof of `bag_pack` (K7) needs it with `parse_json` of the parts.
 pub(super) fn as_json(profile: &Profile, value: Term, ty: Type) -> Term {
     let value = if matches!(ty, Type::Time | Type::Span) {
         let there = Predicate::present(value.again());
@@ -720,7 +742,9 @@ pub(super) fn as_json(profile: &Profile, value: Term, ty: Type) -> Term {
 }
 
 /// The value that the parts of a JSON text write.
-// unproved(pending #5243): proved with `bag_key`.
+// unproved(pending #5243): that `parse_json` of the parts is the bag is the walk's
+// (K7): it reads the grammar of `opentide_semantics::grammar` over parts that
+// `bag_key` and `as_json` write.
 pub(super) fn from_parts(parts: Vec<Term>) -> Term {
     Term::call("parse_json", vec![Term::call("concat", parts)])
 }
@@ -1414,9 +1438,8 @@ proof fn lemma_braced_digit(rewrite: Text, m: means_text::Match)
         rewrite[0] == '\\',
         '0' <= rewrite[1] <= '9',
     ensures
-        filled(braced(rewrite), m) == group_text(
-            numbered_group(m, (rewrite[1] as int - 48) as nat),
-        ) + filled(braced(rewrite.skip(2)), m),
+        filled(braced(rewrite), m) == group_text(numbered_group(m, (rewrite[1] as int - 48) as nat))
+            + filled(braced(rewrite.skip(2)), m),
         filled(dollars(rewrite), m) == group_text(
             numbered_group(m, (rewrite[1] as int - 48) as nat),
         ) + filled(dollars(rewrite.skip(2)), m),
@@ -1500,8 +1523,9 @@ proof fn lemma_braced_filled(rewrite: Text, m: means_text::Match)
 /// The characters of a string, each as JSON writes it, one more.
 proof fn lemma_escaped_push(s: Text, c: char)
     ensures
-        s.push(c).map_values(|c: char| formal::escaped(c)).flatten()
-            =~= s.map_values(|c: char| formal::escaped(c)).flatten() + formal::escaped(c),
+        s.push(c).map_values(|c: char| formal::escaped(c)).flatten() =~= s.map_values(
+            |c: char| formal::escaped(c),
+        ).flatten() + formal::escaped(c),
 {
     s.lemma_push_map_commute(|c: char| formal::escaped(c), c);
     s.map_values(|c: char| formal::escaped(c)).lemma_flatten_push(formal::escaped(c));
@@ -1519,8 +1543,10 @@ pub(in crate::kql) open spec fn step_value(c: Constant) -> Value {
 /// Whether a step is what stands between the brackets `from` and `to` (the `]`):
 /// a name in `'`, or digits.
 pub(in crate::kql) open spec fn is_bracketed(c: Constant, s: Text, from: int, to: int) -> bool {
-    (from + 1 < to && s[from] == '\'' && s[to - 1] == '\'' && is_name(c, s.subrange(from + 1, to - 1)))
-        || (from < to && (forall|k: int| from <= k < to ==> '0' <= #[trigger] s[k] <= '9')
+    (from + 1 < to && s[from] == '\'' && s[to - 1] == '\'' && is_name(
+        c,
+        s.subrange(from + 1, to - 1),
+    )) || (from < to && (forall|k: int| from <= k < to ==> '0' <= #[trigger] s[k] <= '9')
         && is_number(c, digits_value(s.subrange(from, to)) as int))
 }
 
@@ -1632,8 +1658,10 @@ proof fn lemma_bracket_step(s: Text, i: nat, close: nat, c: Constant)
     assert(p[0] == '[');
     let end = close as int - i as int + 1;
     assert(p.skip(end) =~= s.skip(close as int + 1));
-    if i + 2 < close && s[i as int + 1] == '\'' && s[close as int - 1] == '\''
-        && is_name(c, s.subrange(i as int + 2, close as int - 1)) {
+    if i + 2 < close && s[i as int + 1] == '\'' && s[close as int - 1] == '\'' && is_name(
+        c,
+        s.subrange(i as int + 2, close as int - 1),
+    ) {
         assert(p.len() > 2);
         assert(p[1] == '\'');
         let at = (close - 1 - i) as nat;
@@ -2059,7 +2087,8 @@ fn digits_of(of: &[char], from: usize, to: usize) -> Option<i64> {
 
 /// A format of `format_datetime` in strftime's letters; `None` for one with a
 /// specifier those do not have.
-// unproved(pending #5243): proved with `format_datetime`.
+// unproved(pending #5243): proved with `format_datetime`, as the letters of its
+// specifiers.
 fn strftime(format: &str) -> Option<String> {
     let chars = characters(format);
     let mut out = String::new();
@@ -2102,9 +2131,20 @@ fn specifier(letter: char, run: usize) -> Option<&'static str> {
 }
 
 /// Whether a format gives a character as it is.
-// unproved(pending #5243): proved with `format_datetime`.
+#[verus_spec(r =>
+    ensures
+        r == delimiter(c),
+)]
 fn stands_for_itself(c: char) -> bool {
-    matches!(c, ' ' | '/' | '-' | ':' | ',' | '.' | '_' | '[' | ']')
+    c == ' '
+        || c == '/'
+        || c == '-'
+        || c == ':'
+        || c == ','
+        || c == '.'
+        || c == '_'
+        || c == '['
+        || c == ']'
 }
 
 /// A text as JSON writes it.
@@ -2189,7 +2229,11 @@ fn escape_into(out: &mut String, c: char) {
         r == formal::hex(n as int),
 )]
 fn hex_digit(n: u32) -> char {
-    if n < 10 { (48 + n) as u8 as char } else { (87 + n) as u8 as char }
+    if n < 10 {
+        (48 + n) as u8 as char
+    } else {
+        (87 + n) as u8 as char
+    }
 }
 
 #[cfg(test)]
@@ -2198,7 +2242,10 @@ mod tests {
 
     #[test]
     fn a_bag_name_is_written_as_json_writes_it() {
-        assert_eq!(quoted("a\u{8}\t\n\u{c}\r\"\\\u{1}\u{1f}é"), "\"a\\b\\t\\n\\f\\r\\\"\\\\\\u0001\\u001fé\"");
+        assert_eq!(
+            quoted("a\u{8}\t\n\u{c}\r\"\\\u{1}\u{1f}é"),
+            "\"a\\b\\t\\n\\f\\r\\\"\\\\\\u0001\\u001fé\""
+        );
     }
 
     #[test]
