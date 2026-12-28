@@ -137,6 +137,10 @@ name = "interval_events"
 reason = "An entity applies to an event within its interval, and no page says whether it also has to apply to an event of the row that it shares no condition with."
 
 [[open]]
+name = "same_event"
+reason = "No page says whether one event can be the event of two variables of a row; the known issues page counts the combinations of three events for two variables, and none of them has one event twice."
+
+[[open]]
 name = "log_domain"
 reason = "No page says what `math.log` gives for zero or a negative number."
 

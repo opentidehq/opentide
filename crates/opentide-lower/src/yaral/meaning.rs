@@ -41,6 +41,7 @@ pub mod asked;
 pub mod facts;
 pub mod fields;
 pub mod functions;
+pub mod stages;
 
 verus! {
 

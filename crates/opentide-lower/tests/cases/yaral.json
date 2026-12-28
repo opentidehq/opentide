@@ -15284,5 +15284,62 @@
     }
    }
   }
+ },
+ {
+  "name": "a tumbling window gives one detection for each user and block",
+  "quiet": true,
+  "query": "rule r {\n  events:\n    $e.metadata.event_type = \"USER_LOGIN\"\n    $e.principal.user.userid = $userid\n  match:\n    $userid by 1h\n  condition:\n    $e\n}",
+  "covers": [
+   "window::by"
+  ],
+  "says": "documented",
+  "source": "https://docs.cloud.google.com/chronicle/docs/yara-l/windowing-logic",
+  "events": [
+   {
+    "time": "2026-01-01T00:30:00Z",
+    "fields": {
+     "metadata.event_type": "USER_LOGIN",
+     "principal.user.userid": "Alex"
+    }
+   },
+   {
+    "time": "2026-01-01T00:45:00Z",
+    "fields": {
+     "metadata.event_type": "USER_LOGIN",
+     "principal.user.userid": "Taylor"
+    }
+   },
+   {
+    "time": "2026-01-01T00:40:00Z",
+    "fields": {
+     "metadata.event_type": "USER_LOGIN",
+     "principal.user.userid": "Alex"
+    }
+   },
+   {
+    "time": "2026-01-01T01:20:00Z",
+    "fields": {
+     "metadata.event_type": "USER_LOGIN",
+     "principal.user.userid": "Alex"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "userid": "Alex",
+    "window_start": "2026-01-01T00:00:00Z",
+    "window_end": "2026-01-01T01:00:00Z"
+   },
+   {
+    "userid": "Taylor",
+    "window_start": "2026-01-01T00:00:00Z",
+    "window_end": "2026-01-01T01:00:00Z"
+   },
+   {
+    "userid": "Alex",
+    "window_start": "2026-01-01T01:00:00Z",
+    "window_end": "2026-01-01T02:00:00Z"
+   }
+  ]
  }
 ]
