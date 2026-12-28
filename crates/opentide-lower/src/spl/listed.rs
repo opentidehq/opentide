@@ -55,7 +55,6 @@ pub(in crate::spl) open spec fn value_says(on: On, written: Text, name: Text) ->
     says_so(on.env, "search"@, seq![Held::Str(written), whole_row(on), Held::Str(name)])
 }
 
-/// Whether the lowering takes a name for a word of the window.
 /// What is taken for granted of an `IN`: of each value that is written, what is taken for
 /// granted of a value beside its field.
 pub(in crate::spl) open spec fn heard_among(on: On, of: Among) -> bool {

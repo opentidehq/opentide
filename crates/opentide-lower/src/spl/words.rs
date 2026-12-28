@@ -1545,9 +1545,8 @@ proof fn lemma_words_meaning(
 
 verus! {
 
-/// What [`Lowering::directive`] takes for granted of the event and the module. The meaning
-/// takes a `'` off and looks for one, where the lowering does neither; and a `TERM` with a
-/// minor breaker and a `*` inside is a box of other arguments.
+/// What [`Lowering::directive`] takes for granted of the event and the module: what a test
+/// of words does, of what the directive holds.
 pub(super) open spec fn heard_directive(
     cuts: Map<Text, Text>,
     on: On,
