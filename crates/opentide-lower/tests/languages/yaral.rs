@@ -114,7 +114,10 @@ fn a_duration_in_an_expression_is_a_box() {
     ] {
         let query = format!("rule r {{ events:\n{events}\n condition: $e }}");
         let module = lower(&query).unwrap().module.write();
-        assert!(!module.contains(r#""type":"duration""#), "{query}\n{module}");
+        assert!(
+            !module.contains(r#""type":"duration""#),
+            "{query}\n{module}"
+        );
         assert!(module.contains(r#""box":"yaral""#), "{query}\n{module}");
     }
     let query = "rule r { events: $h = $e.principal.hostname match: $h over 5m condition: $e }";

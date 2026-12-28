@@ -33,8 +33,7 @@ use super::meaning::fields::{
 use super::meaning::held;
 #[cfg(verus_keep_ghost)]
 use super::spelled::{
-    Said, below_root, ends_repeated, own_name, read_name, walked, without_graph,
-    written_as,
+    Said, below_root, ends_repeated, own_name, read_name, walked, without_graph, written_as,
 };
 #[cfg(verus_keep_ghost)]
 use super::{Ctx, Lowering, Placeholder};
@@ -478,8 +477,8 @@ pub(super) proof fn lemma_fits_fewer(
     assert(fits_own(was, ctx, q, w, at)) by {
         assert forall|i: int, name: Text|
             #![trigger read_term(was, i, name, ctx)]
-            0 <= i < was.inputs@.len() && has_own(was.inputs@[i].source) && (name == "$id"@
-                || name == "$time"@) implies gives(
+            0 <= i < was.inputs@.len() && has_own(was.inputs@[i].source) && (name == "$id"@ || name
+                == "$time"@) implies gives(
             w,
             read_term(was, i, name, ctx),
             at,
