@@ -95,7 +95,7 @@ pub open spec fn field_typing(message: Text, field: Text) -> (Typing, bool) {
 
 /// The type behind one more step, and whether that step is a repeated field. A
 /// key of a message of `key` and `value` has the type of `value`; any other key
-/// gives text: "Map syntax can only return a string value" (repeated fields).
+/// gives text: "Map syntax can only return a string value" (expressions).
 pub open spec fn stepped(of: Typing, step: Step) -> (Typing, bool) {
     match step {
         Step::Name(name) => match of {
@@ -193,7 +193,7 @@ pub open spec fn labelled(items: Seq<Value>, key: Text, from: nat) -> nat
 
 /// What a key has: a map's value under it, or the `value` of the first entry of
 /// a list of labels whose `key` it is. "If a label has a duplicate key ... the
-/// map access will deterministic return the first value" (repeated fields). A
+/// map access will deterministic return the first value" (expressions). A
 /// key is read as written (profile, "letter case").
 pub open spec fn keyed(of: Value, key: Text) -> Value {
     match of {
@@ -534,9 +534,8 @@ pub open spec fn list_at(q: Asked, of: Seen, root: Root, under: Seq<Step>) -> Se
 }
 
 /// The list that a path has in the original event, which `any`, `all` and the
-/// functions of arrays take: "They also operate on the repeated field list in
-/// the original event, not the repeated field list" of a copy (repeated
-/// fields).
+/// functions of arrays take: "Expressions on repeated fields which use any or
+/// all operate on the list in event_original" (repeated fields), not on a copy.
 pub open spec fn whole(q: Asked, path: Path) -> Seq<Value> {
     let of = seen(q, path.of@);
     let steps = steps_of(path);

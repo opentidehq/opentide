@@ -772,8 +772,8 @@ pub open spec fn chain(q: Asked, part: Part, depth: nat, bound: Option<Value>) -
 }
 
 /// `if(a, b)` and `if(a, b, c)`. "You can omit the ELSE_CLAUSE if the data type
-/// is integer or a float. If omitted, the ELSE_CLAUSE evaluates to 0" (nested
-/// if).
+/// is integer or a float. If omitted, the ELSE_CLAUSE evaluates to 0" (outcome
+/// syntax).
 pub open spec fn chosen(q: Asked, part: Part, depth: nat, bound: Option<Value>) -> Value
     decreases part, 1nat,
 {
