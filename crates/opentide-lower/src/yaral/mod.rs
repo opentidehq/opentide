@@ -89,6 +89,9 @@ pub(super) struct Placeholder {
     /// Its type. Of several, the first of [`Typed`]: the order of the lines has
     /// no meaning.
     typed: Option<Typed>,
+    /// Whether only absent events have it, and it is made of others that such an
+    /// event alone has together.
+    apart: bool,
 }
 
 /// A field that `match` groups by.

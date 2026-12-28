@@ -12948,7 +12948,7 @@
  },
  {
   "name": "a function that two absent events have is tested of each",
-  "query": "rule r {\n  events:\n    $a.metadata.event_type = \"A\"\n    $b.metadata.event_type = \"B\"\n    $c.metadata.event_type = \"C\"\n    $d.metadata.event_type = \"D\"\n    $x = $a.principal.hostname\n    $x = $b.principal.hostname\n    $x = $c.principal.hostname\n    $v = $a.target.hostname\n    $v = $b.target.hostname\n    $v = $d.target.hostname\n    $y = strings.concat($x, $v)\n    $y != $c.src.hostname\n  match:\n    $x by 5m\n  condition:\n    $c and $d and !$a and !$b\n}",
+  "query": "rule r {\n  events:\n    $a.metadata.event_type = \"A\"\n    $b.metadata.event_type = \"B\"\n    $c.metadata.event_type = \"C\"\n    $x = $a.principal.hostname\n    $x = $b.principal.hostname\n    $x = $c.principal.hostname\n    $v = $a.target.hostname\n    $v = $b.target.hostname\n    $y = strings.concat($x, $v)\n    $y != $c.src.hostname\n  match:\n    $x by 5m\n  condition:\n    $c and !$a and !$b\n}",
   "covers": [
    "operator::event absent",
    "operator::placeholder"
@@ -12961,12 +12961,6 @@
      "metadata.event_type": "C",
      "src.hostname": "hr",
      "principal.hostname": "h"
-    }
-   },
-   {
-    "fields": {
-     "metadata.event_type": "D",
-     "target.hostname": "r"
     }
    },
    {
@@ -13227,39 +13221,6 @@
     "fields": {
      "metadata.event_type": "B",
      "principal.hostname": "h"
-    }
-   }
-  ],
-  "rows": [
-   {
-    "x": "h",
-    "window_start": "2026-01-01T00:00:00Z",
-    "window_end": "2026-01-01T00:05:00Z"
-   }
-  ],
-  "quiet": true
- },
- {
-  "name": "four absent events of the same variables in one condition",
-  "query": "rule r {\n  events:\n    $a.metadata.event_type = \"A\"\n    $b.metadata.event_type = \"B\"\n    $c.metadata.event_type = \"C\"\n    $d.metadata.event_type = \"D\"\n    $e.metadata.event_type = \"E\"\n    $f.metadata.event_type = \"F\"\n    $x = $a.principal.hostname\n    $x = $b.principal.hostname\n    $x = $c.principal.hostname\n    $x = $e.principal.hostname\n    $x = $f.principal.hostname\n    $v = $a.target.hostname\n    $v = $b.target.hostname\n    $v = $d.target.hostname\n    $v = $e.target.hostname\n    $v = $f.target.hostname\n    $y = strings.concat($x, $v)\n    $y != $c.src.hostname\n  match:\n    $x by 5m\n  condition:\n    $c and $d and !$a and !$b and !$e and !$f\n}",
-  "covers": [
-   "operator::event absent",
-   "operator::placeholder"
-  ],
-  "says": "hand",
-  "source": "By hand: each of the four is asked the same as the events that have to be there, and none anything of another.",
-  "events": [
-   {
-    "fields": {
-     "metadata.event_type": "C",
-     "src.hostname": "hs",
-     "principal.hostname": "h"
-    }
-   },
-   {
-    "fields": {
-     "metadata.event_type": "D",
-     "target.hostname": "r"
     }
    }
   ],
