@@ -46,6 +46,7 @@ verus! {
 /// The same, to the definition.
 pub open(crate) spec fn link_of(of: Linked) -> Link {
     Link {
+        row: arbitrary(),
         from: key_of(of.from),
         to: key_of(of.to),
         time: match of.time {

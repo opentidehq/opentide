@@ -10,7 +10,7 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::aggregate::AggregateOf;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::env::{Fate, Scope as Sees, Table, Tuple, each, each_row};
+use opentide_semantics::env::{Fate, Scope as Sees, Site, Table, Tuple, each, each_row};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::equation::window_is;
 #[cfg(verus_keep_ghost)]
@@ -105,6 +105,7 @@ pub open(crate) spec fn of_window(p: Plan, table: Table, part: Seq<Placed>, i: i
                     table,
                     part,
                     i,
+                    s.part(1).site,
                     s.part(3).part(part[i].row as nat),
                 ),
                 _ => arbitrary(),
@@ -265,6 +266,7 @@ spec fn direct_row(
                 table,
                 part,
                 i,
+                s.part(1).site,
                 s.part(3).part(part[i].row as nat),
             ),
     ) {
@@ -326,6 +328,7 @@ proof fn lemma_direct_row(f: World, p: Plan, table: Table, part: Seq<Placed>, i:
                 table,
                 part,
                 i,
+                s.part(1).site,
                 s.part(3).part(part[i].row as nat),
             );
         let ours = of_window(p, table, part, i)(f, s);
@@ -371,6 +374,7 @@ proof fn lemma_partition(f: World, p: Plan, table: Table, rows: Seq<int>, s: See
                                                 table,
                                                 parts[k],
                                                 i,
+                                                s.part(1).site,
                                                 s.part(3).part(parts[k][i].row as nat),
                                             ),
                                     ) {
@@ -423,6 +427,7 @@ proof fn lemma_partition(f: World, p: Plan, table: Table, rows: Seq<int>, s: See
                                 table,
                                 part,
                                 i,
+                                s.part(1).site,
                                 s.part(3).part(part[i].row as nat),
                             ),
                     ) {
@@ -458,6 +463,7 @@ proof fn lemma_partition(f: World, p: Plan, table: Table, rows: Seq<int>, s: See
                             table,
                             part,
                             i,
+                            s.part(1).site,
                             s.part(3).part(part[i].row as nat),
                         ),
                 ) {
@@ -558,6 +564,7 @@ proof fn lemma_window(f: World, p: Plan, table: Table, s0: Sees)
                                                     table,
                                                     parts[k],
                                                     i,
+                                                    s.part(1).site,
                                                     s.part(3).part(parts[k][i].row as nat),
                                                 ),
                                         ) {
@@ -616,10 +623,10 @@ proof fn lemma_nth(
 )
     requires
         p matches Plan::Window { aggs, .. } && forall|f: World, s: Sees|
-            is_here(w, at, f, s) ==> agrees(
+            forall|turn: Site| is_here(w, at, f, s) ==> agrees(
                 w,
                 r,
-                #[trigger] window_value(f, aggs@[k], p, table, part, i, s),
+                #[trigger] window_value(f, aggs@[k], p, table, part, i, turn, s),
             ),
     ensures
         gives(w, at, of_window(p, table, part, i), k, r),
@@ -630,7 +637,14 @@ proof fn lemma_nth(
         r,
         #[trigger] of_window(p, table, part, i)(f, s)(k),
     ) by {
-        assert(is_here(w, at, f, s.part(3).part(part[i].row as nat)));
+        let own = s.part(3).part(part[i].row as nat);
+        assert(is_here(w, at, f, own));
+        let turn = s.part(1).site;
+        let one = match p {
+            Plan::Window { aggs, .. } => aggs@[k],
+            _ => arbitrary(),
+        };
+        assert(agrees(w, r, window_value(f, one, p, table, part, i, turn, own)));
     }
 }
 

@@ -92,6 +92,7 @@ spec fn link_at(f: World, p: Plan, table: Table, i: int, s: Sees) -> Fate<Link> 
             ) {
                 (Ok(from), Ok(to), Ok(when), Ok(starts), Ok(ends)) => Ok(
                     Link {
+                        row: i,
                         from: key(from),
                         to: key(to),
                         time: match time {
@@ -272,6 +273,7 @@ proof fn lemma_path(f: World, p: Plan, table: Table, s: Sees)
                 ) {
                     (Ok(f), Ok(t), Ok(when), Ok(starts), Ok(ends)) => Ok(
                         Link {
+                            row: i,
                             from: key(f),
                             to: key(t),
                             time: match time {

@@ -690,7 +690,7 @@ fn estimate(j: &Json) -> Result<Estimate, Problem> {
     }
     let exact_up_to = may!(j, "exact_up_to", v => natural(v)?);
     let _ = may!(j, "close_up_to", v => natural(v)?);
-    let _ = may!(j, "rank_within", v => number(v)?);
+    let rank_within = may!(j, "rank_within", v => number(v)?);
     let _ = may!(j, "typical", v => number(v)?);
     proof! {
         reveal_strlit("low");
@@ -704,7 +704,11 @@ fn estimate(j: &Json) -> Result<Estimate, Problem> {
             _ => return Err(wrong(v, "a side is low or high")),
         },
     };
-    Ok(Estimate { exact_up_to, low })
+    Ok(Estimate {
+        exact_up_to,
+        rank_within,
+        low,
+    })
 }
 
 part! {

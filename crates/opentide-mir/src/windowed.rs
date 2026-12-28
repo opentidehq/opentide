@@ -14,7 +14,7 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::aggregate::aggregate;
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::env::{Fate, Scope as Sees, Table, each};
+use opentide_semantics::env::{Fate, Scope as Sees, Site, Table, each};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::keys::{By, Placed, places};
 #[cfg(verus_keep_ghost)]
@@ -105,6 +105,7 @@ proof fn lemma_windowed(
     table: Table,
     part: Seq<Placed>,
     i: int,
+    turn: Site,
     s: Sees,
 )
     requires
@@ -120,6 +121,7 @@ proof fn lemma_windowed(
                 table,
                 part,
                 i,
+                turn,
                 s,
             );
             &&& agg(f, a).agg == a
@@ -255,6 +257,7 @@ pub open(crate) spec fn window_value(
     table: Table,
     part: Seq<Placed>,
     i: int,
+    turn: Site,
     s: Sees,
 ) -> Fate<Means> {
     match p {
@@ -266,6 +269,7 @@ pub open(crate) spec fn window_value(
             table,
             part,
             i,
+            turn,
             s,
         ),
         _ => arbitrary(),
@@ -289,15 +293,16 @@ proof fn lemma_over_frame(
     table: Table,
     part: Seq<Placed>,
     i: int,
+    turn: Site,
     s: Sees,
 )
     requires
         reads_frame(a.agg),
     ensures
-        p matches Plan::Window { frame: of, .. } ==> window_value(f, a, p, table, part, i, s)
+        p matches Plan::Window { frame: of, .. } ==> window_value(f, a, p, table, part, i, turn, s)
             == match formal_framed(frame(f, frame_of(of)), table, part, i, s.part(0)) {
             Err(stop) => Err(stop),
-            Ok(rows) => aggregate(f.env, agg(f, aggregate_of(a)), table, rows, s.part(1)),
+            Ok(rows) => aggregate(f.env, agg(f, aggregate_of(a)), table, rows, turn, s.part(1)),
         },
 {
     reveal(agg);
@@ -317,8 +322,8 @@ proof fn lemma_over_frame(
         i < part@.len(),
         all_stand(part@, table@.len() as int, many),
     ensures
-        p matches Plan::Window { aggs, .. } ==> forall|f: World, s: Sees| is_here(*w, at, f, s)
-            ==> agrees(
+        p matches Plan::Window { aggs, .. } ==> forall|f: World, s: Sees, turn: Site|
+            is_here(*w, at, f, s) ==> agrees(
             *w,
             to_value(r),
             #[trigger] window_value(
@@ -328,6 +333,7 @@ proof fn lemma_over_frame(
                 lines_of(table@),
                 all_stood(part@),
                 i as int,
+                turn,
                 s,
             ),
         ),
@@ -376,12 +382,12 @@ fn over_frame(
         Ok(rows) => rows,
         Err(why) => {
             proof! {
-                assert forall|f: World, s: Sees| is_here(*w, at, f, s) implies agrees(
+                assert forall|f: World, s: Sees, turn: Site| is_here(*w, at, f, s) implies agrees(
                     *w,
                     Err::<Means, Ended>(why),
-                    #[trigger] window_value(f, *one, *p, lines, stand, i as int, s),
+                    #[trigger] window_value(f, *one, *p, lines, stand, i as int, turn, s),
                 ) by {
-                    lemma_over_frame(f, *one, *p, lines, stand, i as int, s);
+                    lemma_over_frame(f, *one, *p, lines, stand, i as int, turn, s);
                 }
             }
             return Err(why);
@@ -389,13 +395,13 @@ fn over_frame(
     };
     let r = over_rows(w, one, table, &rows, at);
     proof! {
-        assert forall|f: World, s: Sees| is_here(*w, at, f, s) implies agrees(
+        assert forall|f: World, s: Sees, turn: Site| is_here(*w, at, f, s) implies agrees(
             *w,
             to_value(r),
-            #[trigger] window_value(f, *one, *p, lines, stand, i as int, s),
+            #[trigger] window_value(f, *one, *p, lines, stand, i as int, turn, s),
         ) by {
             assert(is_here(*w, at, f, s.part(1)));
-            lemma_over_frame(f, *one, *p, lines, stand, i as int, s);
+            lemma_over_frame(f, *one, *p, lines, stand, i as int, turn, s);
         }
     }
     r
@@ -448,18 +454,18 @@ proof fn lemma_plain(
                 #[trigger] plain_value(f, a, ways, table, part, i, s),
             ),
     ensures
-        forall|f: World, s: Sees|
+        forall|f: World, s: Sees, turn: Site|
             is_here(w, at, f, s) ==> agrees(
                 w,
                 r,
-                #[trigger] window_value(f, a, p, table, part, i, s),
+                #[trigger] window_value(f, a, p, table, part, i, turn, s),
             ),
 {
     if let Plan::Window { frame: of, order, .. } = p {
-        assert forall|f: World, s: Sees| is_here(w, at, f, s) implies agrees(
+        assert forall|f: World, s: Sees, turn: Site| is_here(w, at, f, s) implies agrees(
             w,
             r,
-            #[trigger] window_value(f, a, p, table, part, i, s),
+            #[trigger] window_value(f, a, p, table, part, i, turn, s),
         ) by {
             assert(suits(w, f));
             lemma_windowed(
@@ -471,6 +477,7 @@ proof fn lemma_plain(
                 table,
                 part,
                 i,
+                turn,
                 s,
             );
             assert(agrees(w, r, plain_value(f, a, ways, table, part, i, s)));
@@ -489,8 +496,8 @@ proof fn lemma_plain(
         i < part@.len(),
         all_stand(part@, table@.len() as int, ways@.len()),
     ensures
-        p matches Plan::Window { aggs, .. } ==> forall|f: World, s: Sees| is_here(*w, at, f, s)
-            ==> agrees(
+        p matches Plan::Window { aggs, .. } ==> forall|f: World, s: Sees, turn: Site|
+            is_here(*w, at, f, s) ==> agrees(
             *w,
             to_value(r),
             #[trigger] window_value(
@@ -500,6 +507,7 @@ proof fn lemma_plain(
                 lines_of(table@),
                 all_stood(part@),
                 i as int,
+                turn,
                 s,
             ),
         ),

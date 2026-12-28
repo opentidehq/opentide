@@ -819,12 +819,14 @@ pub enum Dedup {
 }
 
 /// What a vendor says of an aggregate its engine estimates: "the value is any
-/// that a guarantee allows, and any at all without one". `close_up_to`,
-/// `rank_within` and `typical` guarantee nothing that can be used.
+/// that a guarantee allows, and any at all without one". `close_up_to` and
+/// `typical` guarantee nothing that can be used.
 #[verus_verify]
 pub struct Estimate {
     /// "`exact_up_to`": up to so many values.
     pub exact_up_to: Option<u64>,
+    /// "`rank_within`": so many points of a percentile below and above.
+    pub rank_within: Option<Value>,
     /// "When it can only be too low" (`true`), "or too high".
     pub low: Option<bool>,
 }
