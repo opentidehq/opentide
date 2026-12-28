@@ -261,13 +261,8 @@ impl Added<'_> {
     // unproved(no-promise): it reads a place and asks `owner`
     #[verus_spec]
     fn of(&self, part: &Json) -> Option<Of> {
-        match under(part, "at") {
-            Some(at) => match span(at) {
-                Some((start, end)) => Some(self.owner(start, end)),
-                None => None,
-            },
-            None => None,
-        }
+        let (start, end) = place_of(part)?;
+        Some(self.owner(start, end))
     }
 
     /// The same; a filter without a place is where its test is.
@@ -302,9 +297,7 @@ impl Added<'_> {
                 && divides(all, values(asked@), values(excluded@)) && asked@.len() > 0 && excluded@.len() > 0,
     )]
     fn parts(&self, test: &Json) -> Option<(Vec<Json>, Vec<Json>)> {
-        let Some(all) = under(test, "all") else {
-            return None;
-        };
+        let all = under(test, "all")?;
         let Is::List(tests) = &all.kind else {
             return None;
         };
@@ -510,18 +503,16 @@ impl Added<'_> {
             }
         }
         proof! { assert(before.take(before.len() as int) =~= before); }
-        if !has_via {
-            if let Some(via) = self.via(named) {
-                proof_decl! { let ghost was = all@; }
-                proof! {
-                    letters();
-                    if still {
-                        lemma_note(before, members_of(was), (via.0@, json(via.1)));
-                    }
+        if let Some(via) = self.via(named, has_via) {
+            proof_decl! { let ghost was = all@; }
+            proof! {
+                letters();
+                if still {
+                    lemma_note(before, members_of(was), (via.0@, json(via.1)));
                 }
-                all.push(via);
-                proof! { assert(members_of(all@) =~= members_of(was).push((via.0@, json(via.1)))); }
             }
+            all.push(via);
+            proof! { assert(members_of(all@) =~= members_of(was).push((via.0@, json(via.1)))); }
         }
         all
     }
@@ -621,11 +612,14 @@ impl Added<'_> {
             decreases rest@.len() - i,
         ))]
         while i < rest.len() {
-            if rest[i].0.as_str() == "at" {
-                if let Some((start, end)) = span(&rest[i].1) {
-                    of = Some(self.owner(start, end));
-                    has_place = true;
-                }
+            let place = if rest[i].0.as_str() == "at" {
+                span(&rest[i].1)
+            } else {
+                None
+            };
+            if let Some((start, end)) = place {
+                of = Some(self.owner(start, end));
+                has_place = true;
             }
             i += 1;
         }
@@ -674,14 +668,12 @@ impl Added<'_> {
                 assert(all@.skip(3) =~= was.skip(3).push(from));
             }
         }
-        if !has_via {
-            if let Some(via) = self.via(&named) {
-                proof_decl! { let ghost was = all@; }
-                all.push(via);
-                proof! {
-                    assert(all@.take(3) =~= was.take(3));
-                    assert(all@.skip(3) =~= was.skip(3).push(via));
-                }
+        if let Some(via) = self.via(&named, has_via) {
+            proof_decl! { let ghost was = all@; }
+            all.push(via);
+            proof! {
+                assert(all@.take(3) =~= was.take(3));
+                assert(all@.skip(3) =~= was.skip(3).push(via));
             }
         }
         proof! {
@@ -726,12 +718,15 @@ impl Added<'_> {
         Some((name, one))
     }
 
-    /// The `via` of a part that had none, which these exclusions are.
+    /// The `via` of a part that had none (`has_via`), which these exclusions are.
     #[verus_spec(r =>
         ensures
             r matches Some(it) ==> it.0@ == "via"@,
     )]
-    fn via(&self, named: &[usize]) -> Option<(String, Json)> {
+    fn via(&self, named: &[usize], has_via: bool) -> Option<(String, Json)> {
+        if has_via {
+            return None;
+        }
         let steps = self.put_first(Vec::new(), named);
         if steps.is_empty() {
             None
@@ -926,16 +921,31 @@ fn is_name_or_data(name: &str) -> bool {
         || name == "empty"
 }
 
-/// Whether a part is a node of this kind.
-#[verus_spec(r => ensures r == is_a(json(*part), kind@))]
-fn is_node(part: &Json, kind: &str) -> bool {
-    match under(part, "node") {
-        Some(node) => match &node.kind {
-            Is::Str(is) => is.as_str() == kind,
+/// Whether a part has this text under a key.
+#[verus_spec(r => ensures r == (get(json(*part), key@) == Some(formal::Json::Str(text@))))]
+fn is_under(part: &Json, key: &str, text: &str) -> bool {
+    match under(part, key) {
+        Some(of) => match &of.kind {
+            Is::Str(is) => is.as_str() == text,
             _ => false,
         },
         None => false,
     }
+}
+
+/// Whether a part is a node of this kind.
+#[verus_spec(r => ensures r == is_a(json(*part), kind@))]
+fn is_node(part: &Json, kind: &str) -> bool {
+    is_under(part, "node", kind)
+}
+
+/// The place of a part.
+#[verus_spec(r =>
+    ensures
+        r matches Some((start, end)) ==> get(json(*part), "at"@) == Some(formal::Json::List(seq![formal::Json::Int(start as int), formal::Json::Int(end as int)])),
+)]
+fn place_of(part: &Json) -> Option<(usize, usize)> {
+    span(under(part, "at")?)
 }
 
 /// Whether one of some expansions has this name.
@@ -949,12 +959,8 @@ fn is_named(steps: &[Json], name: &str) -> bool {
         decreases steps@.len() - i,
     ))]
     while i < steps.len() {
-        if let Some(of) = under(&steps[i], "name") {
-            if let Is::Str(of) = &of.kind {
-                if of.as_str() == name {
-                    return true;
-                }
-            }
+        if is_under(&steps[i], "name", name) {
+            return true;
         }
         i += 1;
     }
@@ -1005,10 +1011,7 @@ fn spanned(start: usize, end: usize) -> Json {
 /// An end of a place, as a number of the module's.
 #[verus_spec(r => ensures at <= i64::MAX ==> r == at)]
 fn edge(at: usize) -> i64 {
-    match i64::try_from(at) {
-        Ok(at) => at,
-        Err(_) => i64::MAX,
-    }
+    i64::try_from(at).unwrap_or(i64::MAX)
 }
 
 /// From where the first of some parts starts to where the last one ends.
@@ -1023,23 +1026,19 @@ fn hull(parts: &[Json]) -> Option<Json> {
         decreases parts@.len() - i,
     ))]
     while i < parts.len() {
-        if let Some(at) = under(&parts[i], "at") {
-            if let Some((start, end)) = span(at) {
-                whole = match whole {
-                    None => Some((start, end)),
-                    Some((first, last)) => Some((
-                        if start < first { start } else { first },
-                        if end > last { end } else { last },
-                    )),
-                };
-            }
+        if let Some((start, end)) = place_of(&parts[i]) {
+            whole = match whole {
+                None => Some((start, end)),
+                Some((first, last)) => Some((
+                    if start < first { start } else { first },
+                    if end > last { end } else { last },
+                )),
+            };
         }
         i += 1;
     }
-    match whole {
-        Some((start, end)) => Some(spanned(start, end)),
-        None => None,
-    }
+    let (start, end) = whole?;
+    Some(spanned(start, end))
 }
 
 /// A test that asks all of some.
@@ -1072,20 +1071,78 @@ fn over(mut tests: Vec<Json>) -> Json {
 /// Whether a test may fail the run or drop the row by itself: it has a box
 /// that may fail in a way other than to give nothing, or an option that says so
 /// (`on_fail: error`, `past: fail`), alone or as one that an open value may have.
-// unproved(no-promise): it only keeps a filter whole, and `comes_apart` says of which
-// module more is claimed
-#[verus_verify(external_body)]
-#[verus_spec]
+// unproved(no-promise): it only keeps a filter whole; of which module more is claimed,
+// `comes_apart` says
+#[verus_spec(decreases json(*part))]
 fn may_stop(part: &Json) -> bool {
+    proof! { lemma_json(*part); }
     match &part.kind {
-        Is::Str(option) => matches!(option.as_str(), "error" | "fail" | "drop"),
-        Is::List(all) => all.iter().any(may_stop),
-        Is::Object(members) => members.iter().any(|(name, of)| match name.as_str() {
-            "box" => under(part, "on_failure").is_none(),
-            // Names and texts of the query, not options.
-            "field" | "param" | "name" | "written" | "reason" | "id" | "via" => false,
-            name => !is_name_or_data(name) && may_stop(of),
-        }),
+        Is::Str(option) => stops(option),
+        Is::List(all) => {
+            let mut i = 0;
+            #[cfg_attr(verus_keep_ghost, verus_spec(
+                invariant
+                    i <= all@.len(),
+                    json(*part) == listed(all@),
+                decreases all@.len() - i,
+            ))]
+            while i < all.len() {
+                proof! { assert(json(*part)->List_0[i as int] == json(all@[i as int])); }
+                if may_stop(&all[i]) {
+                    return true;
+                }
+                i += 1;
+            }
+            false
+        }
+        Is::Object(members) => {
+            let mut i = 0;
+            #[cfg_attr(verus_keep_ghost, verus_spec(
+                invariant
+                    i <= members@.len(),
+                    json(*part) == formal::Json::Object(members_of(members@)),
+                decreases members@.len() - i,
+            ))]
+            while i < members.len() {
+                let (name, of) = (members[i].0.as_str(), &members[i].1);
+                proof! { assert(json(*part)->Object_0[i as int].1 == json(members@[i as int].1)); }
+                i += 1;
+                if name == "box" {
+                    if under(part, "on_failure").is_none() {
+                        return true;
+                    }
+                } else if name == "on_fail" || name == "past" {
+                    if is_under(of, "open", "any") || may_stop(of) {
+                        return true;
+                    }
+                } else if !is_name_or_data(name) && !is_words(name) && may_stop(of) {
+                    return true;
+                }
+            }
+            false
+        }
         _ => false,
     }
+}
+
+/// Whether an option stops the run or the row.
+#[verus_spec(r => ensures r == (option@ == "error"@ || option@ == "fail"@ || option@ == "drop"@))]
+fn stops(option: &str) -> bool {
+    option == "error" || option == "fail" || option == "drop"
+}
+
+/// Whether what is under this key is a name or a text of the query, and no option.
+#[verus_spec(r =>
+    ensures
+        r == (name@ == "field"@ || name@ == "param"@ || name@ == "name"@ || name@ == "written"@
+            || name@ == "reason"@ || name@ == "id"@ || name@ == "via"@),
+)]
+fn is_words(name: &str) -> bool {
+    name == "field"
+        || name == "param"
+        || name == "name"
+        || name == "written"
+        || name == "reason"
+        || name == "id"
+        || name == "via"
 }

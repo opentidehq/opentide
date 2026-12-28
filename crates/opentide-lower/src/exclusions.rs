@@ -161,13 +161,17 @@ pub fn named(lowered: Lowered, added: &Added<'_>) -> Result<Named, String> {
 
 /// What a module that does not check says.
 // unproved(no-promise): the words of a bug
-#[verus_verify(external_body)]
 #[verus_spec]
 fn unchecked(problems: &[Problem]) -> String {
-    problems.first().map_or_else(
-        || "it is not well formed".to_owned(),
-        |one| format!("{} {}", one.says, one.name.as_deref().unwrap_or_default()),
-    )
+    let Some(one) = problems.first() else {
+        return "it is not well formed".to_owned();
+    };
+    let mut words = one.says.to_owned();
+    if let Some(name) = &one.name {
+        words.push(' ');
+        words.push_str(name);
+    }
+    words
 }
 
 /// Whether what is under this key is data, in which `at` is no place.
