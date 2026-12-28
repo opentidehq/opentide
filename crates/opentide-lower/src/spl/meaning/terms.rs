@@ -40,7 +40,13 @@ use opentide_semantics::truth::{Truth, not};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::value::{Order, Record, Text, Value, key, keys, listed, one, texts};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::words::{Case, WordPart};
+use opentide_semantics::env::Run;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::keys::{first_in, last_in};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::meaning::time_or_missing;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::words::{Case, Edges, WordPart};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::zone::{ahead, shown_at};
 use vstd::prelude::*;
@@ -1156,38 +1162,166 @@ pub(in crate::spl) open spec fn window_replaced(of: plain::Search) -> bool {
     }
 }
 
-/// What sets a replaced window, as its box is given it. Left open: the proof of the
-/// lowering has to say what that is, the same for every event.
-pub(in crate::spl) uninterp spec fn window_setters(of: plain::Search) -> Seq<Value>;
+/// Whether a word of the window is one of the two that select by the time an event was
+/// indexed: they set `_indextime` and never `_time`, so a box of the window is not
+/// asked of them.
+pub open spec fn indexed_word(word: Text) -> bool {
+    word == "_index_earliest"@ || word == "_index_latest"@
+}
 
-/// Where the window starts. `last` is for `tstats`. Without an `earliest` it starts at
-/// no time: with only `latest` it is from the start of time.
-pub(in crate::spl) open spec fn window_from(on: On, of: plain::Search, last: bool) -> Value {
-    if window_replaced(of) {
-        answer(on.env, "earliest"@, window_setters(of).push(Value::Time(on.now)))
+/// The terms that are written outside the condition and set `_time`, in the order
+/// written, as the values their boxes are asked: each text as it is written. A name
+/// is no part of a value (a box is asked its arguments, not what they are called), so
+/// the one end and the other are asked the same of them.
+pub(in crate::spl) open spec fn written_setters(times: Seq<plain::When>, n: int) -> Seq<Value>
+    decreases n,
+{
+    if n <= 0 || n > times.len() {
+        Seq::empty()
     } else {
-        match counting(of.times@, "earliest"@, last, of.times@.len() as int) {
-            Some(value) => end_of(on, "earliest"@, value),
-            None => Value::Missing,
+        let before = written_setters(times, n - 1);
+        if indexed_word(times[n - 1].word@) {
+            before
+        } else {
+            before.push(Value::Str(times[n - 1].value@))
         }
     }
 }
 
-/// Where it ends. With only `earliest` it ends at the start of the run, with its
-/// fraction of a second (#5244, measured; SPL2's page "Time modifiers": "If you omit latest,
-/// the current time (now) is used").
-pub(in crate::spl) open spec fn window_to(on: On, of: plain::Search, last: bool) -> Value {
+/// The text of a term as it is written, for a term that has one of its own.
+pub(in crate::spl) open spec fn term_text(of: plain::Asked) -> Text {
+    match of.asks {
+        plain::Asks::Compare(c) => c.text@,
+        plain::Asks::Among(a) => a.text@,
+        plain::Asks::Rows(_, written) => written@,
+        _ => Seq::empty(),
+    }
+}
+
+/// How many terms stand directly in a condition.
+pub(in crate::spl) open spec fn count_inside(of: plain::Asked) -> int {
+    match of.asks {
+        plain::Asks::All(parts) => parts@.len() as int,
+        plain::Asks::Any(parts) => parts@.len() as int,
+        plain::Asks::Not(_) => 1,
+        _ => 0,
+    }
+}
+
+/// Whether a term of a condition sets the window from within: one with a word of the
+/// window, a subsearch that surely gives one, or one that only may where `beside` says
+/// that a window is written beside the condition.
+pub(in crate::spl) open spec fn sets_window(of: plain::Asked, beside: bool) -> bool {
+    has_time_word(of) || surely_sets(of) || (beside && may_set(of))
+}
+
+/// What the terms inside a condition set, as texts and in the order they are written:
+/// the term itself, then what is in it.
+pub(in crate::spl) open spec fn inside_setters(of: plain::Asked, beside: bool) -> Seq<Value>
+    decreases of, count_inside(of) + 1,
+{
+    let own = if sets_window(of, beside) {
+        seq![Value::Str(term_text(of))]
+    } else {
+        Seq::empty()
+    };
+    own + inside_first(of, beside, count_inside(of))
+}
+
+/// The same of the first `n` terms that stand directly in a condition.
+pub(in crate::spl) open spec fn inside_first(of: plain::Asked, beside: bool, n: int) -> Seq<Value>
+    decreases of, n,
+{
+    if n <= 0 {
+        Seq::empty()
+    } else {
+        inside_first(of, beside, n - 1) + match of.asks {
+            plain::Asks::All(parts) => if n <= parts@.len() {
+                inside_setters(parts@[n - 1], beside)
+            } else {
+                Seq::empty()
+            },
+            plain::Asks::Any(parts) => if n <= parts@.len() {
+                inside_setters(parts@[n - 1], beside)
+            } else {
+                Seq::empty()
+            },
+            plain::Asks::Not(part) => if n == 1 {
+                inside_setters(*part, beside)
+            } else {
+                Seq::empty()
+            },
+            _ => Seq::empty(),
+        }
+    }
+}
+
+/// What sets a replaced window, as the box of each end of it is asked, before the
+/// start of the run: first the terms written outside the condition, then the texts of
+/// those inside it (#5244; measured).
+pub(in crate::spl) open spec fn window_setters(of: plain::Search) -> Seq<Value> {
+    written_setters(of.times@, of.times@.len() as int) + match of.terms {
+        Some(terms) => inside_setters(terms, window_written(of)),
+        None => Seq::empty(),
+    }
+}
+
+/// Where the window that the search sets starts, where it sets one. `last` is for
+/// `tstats`. Without an `earliest` the search sets no start: the run's own holds, which is
+/// from the start of time where the run has none.
+pub(in crate::spl) open spec fn window_from(on: On, of: plain::Search, last: bool) -> Option<
+    Value,
+> {
     if window_replaced(of) {
-        answer(on.env, "latest"@, window_setters(of).push(Value::Time(on.now)))
+        Some(answer(on.env, "earliest"@, window_setters(of).push(Value::Time(on.now))))
+    } else {
+        match counting(of.times@, "earliest"@, last, of.times@.len() as int) {
+            Some(value) => Some(end_of(on, "earliest"@, value)),
+            None => None,
+        }
+    }
+}
+
+/// Where it ends, where the search sets one. With only `earliest` it ends at the start of
+/// the run, with its fraction of a second (#5244, measured; SPL2's page "Time modifiers":
+/// "If you omit latest, the current time (now) is used").
+pub(in crate::spl) open spec fn window_to(on: On, of: plain::Search, last: bool) -> Option<Value> {
+    if window_replaced(of) {
+        Some(answer(on.env, "latest"@, window_setters(of).push(Value::Time(on.now))))
     } else {
         match counting(of.times@, "latest"@, last, of.times@.len() as int) {
-            Some(value) => end_of(on, "latest"@, value),
+            Some(value) => Some(end_of(on, "latest"@, value)),
             None => if counting(of.times@, "earliest"@, last, of.times@.len() as int) is Some {
-                Value::Time(on.now)
+                Some(Value::Time(on.now))
             } else {
-                Value::Missing
+                None
             },
         }
+    }
+}
+
+/// The two ends of the window that the events are read in, and whether each belongs to
+/// it: where the search sets neither, the run's own window and its edges; where it sets
+/// one, that one, and the run's start for a start it leaves out. "From included, to
+/// excluded" (profile, "time"). A `Missing` end is no bound.
+pub(in crate::spl) open spec fn time_ends(on: On, run: Run, of: plain::Search, last: bool) -> (
+    Value,
+    Value,
+    Edges,
+) {
+    match (window_from(on, of, last), window_to(on, of, last)) {
+        (None, None) => (time_or_missing(run.start), time_or_missing(run.end), run.edges),
+        (from, to) => (
+            match from {
+                Some(v) => v,
+                None => time_or_missing(run.start),
+            },
+            match to {
+                Some(v) => v,
+                None => Value::Time(on.now),
+            },
+            Edges::RightOpen,
+        ),
     }
 }
 
@@ -1234,18 +1368,39 @@ pub(in crate::spl) open spec fn indexed_within(on: On, times: Seq<plain::When>) 
         )
 }
 
+/// Whether an event time is inside two ends, as a source reads them: an end that is no time
+/// is no bound, and an event with no time is in none that is.
+pub(in crate::spl) open spec fn between_ends(
+    at: Option<int>,
+    from: Value,
+    to: Value,
+    edges: Edges,
+) -> bool {
+    &&& match one(from) {
+        Value::Time(t) => at matches Some(a) && (t < a || t == a && first_in(edges)),
+        _ => true,
+    }
+    &&& match one(to) {
+        Value::Time(t) => at matches Some(a) && (a < t || a == t && last_in(edges)),
+        _ => true,
+    }
+}
+
 /// Whether the event is in the window of a search: "A run selects by `_time`, from
-/// included to excluded" (profile, "time").
-pub(in crate::spl) open spec fn in_window(on: On, of: plain::Search) -> bool {
-    &&& at_or_after(on, "_time"@, window_from(on, of, false))
-    &&& before(on, "_time"@, window_to(on, of, false))
+/// included to excluded" (profile, "time"), and by `_indextime` where `_index_earliest`
+/// or `_index_latest` say so.
+pub(in crate::spl) open spec fn in_window(on: On, run: Run, of: plain::Search, last: bool) -> bool {
+    &&& ({
+        let (from, to, edges) = time_ends(on, run, of, last);
+        between_ends(instant(field(on, "_time"@)), from, to, edges)
+    })
     &&& indexed_within(on, of.times@)
 }
 
 /// What the whole command `search` asks of an event, where it reads the index: its
 /// window and its terms.
-pub(in crate::spl) open spec fn search_holds(on: On, of: plain::Search) -> bool {
-    in_window(on, of) && (of.terms matches Some(terms) ==> holds(on, terms))
+pub(in crate::spl) open spec fn search_holds(on: On, run: Run, of: plain::Search) -> bool {
+    in_window(on, run, of, false) && (of.terms matches Some(terms) ==> holds(on, terms))
 }
 
 /// The same of a `search` further down, which sets no window: "a later
