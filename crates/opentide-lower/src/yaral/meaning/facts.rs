@@ -9,15 +9,25 @@
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::number::{Operation, arithmetic, divide};
 #[cfg(verus_keep_ghost)]
-use opentide_semantics::value::{Value, column, key, one};
+use opentide_semantics::json as formal;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::test::in_network;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::truth::Truth;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::value::{Value, column, key, one, value_at};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::words::Quotient;
 #[cfg(verus_keep_ghost)]
-use opentide_yaral::reading::{Kind, Least, Operator, Part, Path, Sign};
+use opentide_yaral::reading::{Call, Kind, Least, Operator, Part, Path, Sign, Within};
+#[cfg(verus_keep_ghost)]
+use vstd::string::*;
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
-use crate::yaral::meaning::asked::{Asked, From, Root, Step, Typing, root_message};
+use crate::told::filled::row_value;
+#[cfg(verus_keep_ghost)]
+use crate::yaral::meaning::asked::{Asked, Defined, From, Root, Step, Typing, defined, root_message};
 #[cfg(verus_keep_ghost)]
 use crate::yaral::meaning::fields::*;
 #[cfg(verus_keep_ghost)]
@@ -664,6 +674,221 @@ proof fn an_unknown_escape_has_two_readings(q: Asked, part: Part)
             },
         ),
 {
+}
+
+// ----- Regular expressions, `in`, connectives and calls -----
+/// "a regex matches a part and keeps the case", and "a negated regex holds of an
+/// absent field": `=` is whether the pattern is found, and `!=` is `not =`.
+proof fn a_regex_and_its_negation(
+    q: Asked,
+    part: Part,
+    differ: Part,
+    field: Part,
+    path: Path,
+    other: Part,
+)
+    requires
+        rule_event(q),
+        compares(part, field, Sign::Eq, other, false),
+        compares(differ, field, Sign::Ne, other, false),
+        of_e(field, path),
+        other.is is Regex,
+        path_type(q, path) == Typing::Text,
+    ensures
+        other.is matches Kind::Regex(pattern) && holds(q, part, 0) == found_in(
+            q,
+            pattern@,
+            field_value(q, path),
+            false,
+        ),
+        holds(q, differ, 0) == !holds(q, part, 0),
+{
+    reveal_with_fuel(holds, 3);
+    reveal_with_fuel(tested, 3);
+    reveal_with_fuel(atom, 3);
+    reveal_with_fuel(value_in, 3);
+    reveal_with_fuel(leaf, 3);
+    assert(eaches(field) =~= Seq::<Part>::empty());
+    assert(eaches(other) =~= Seq::<Part>::empty());
+    assert(eaches_of(part) =~= Seq::<Part>::empty());
+    assert(eaches_of(differ) =~= Seq::<Part>::empty());
+    assert(holds(q, part, 0) == atom(q, part, 0, None));
+    assert(holds(q, differ, 0) == atom(q, differ, 0, None));
+    assert(value_in(q, field, 1, None) == leaf(q, field, 1, None));
+    assert(value_in(q, other, 1, None) == leaf(q, other, 1, None));
+}
+
+/// A field of `$e` beside `in`: it holds where a value of the list is met.
+proof fn lemma_in(q: Asked, part: Part, field: Part, path: Path, within: Within, list: Part)
+    requires
+        rule_event(q),
+        part.is matches Kind::In(a, w, b, nocase) && *a == field && w == within && *b == list
+            && !nocase,
+        of_e(field, path),
+        path_type(q, path) == Typing::Text,
+        list.is is List,
+    ensures
+        found_among(q, within, one(field_value(q, path)), list.is, false) matches Some(found)
+            && holds(q, part, 0) == found,
+{
+    reveal_with_fuel(holds, 3);
+    reveal_with_fuel(tested, 3);
+    reveal_with_fuel(atom, 3);
+    reveal_with_fuel(value_in, 3);
+    reveal_with_fuel(leaf, 3);
+    assert(eaches(field) =~= Seq::<Part>::empty());
+    assert(eaches_of(part) =~= Seq::<Part>::empty());
+    assert(holds(q, part, 0) == atom(q, part, 0, None));
+    assert(value_in(q, field, 1, None) == leaf(q, field, 1, None));
+}
+
+/// "in a list, with the case", "in a list of patterns" and "in a list of
+/// networks": each compares with the `value` of a row of the list.
+proof fn in_a_list_by_its_kind(
+    q: Asked,
+    plain: Part,
+    pattern: Part,
+    network: Part,
+    field: Part,
+    path: Path,
+    list: Part,
+    text: Seq<char>,
+)
+    requires
+        rule_event(q),
+        plain.is matches Kind::In(a, w, b, n) && *a == field && w == Within::Plain && *b == list
+            && !n,
+        pattern.is matches Kind::In(a, w, b, n) && *a == field && w == Within::Regex && *b == list
+            && !n,
+        network.is matches Kind::In(a, w, b, n) && *a == field && w == Within::Cidr && *b == list
+            && !n,
+        of_e(field, path),
+        path_type(q, path) == Typing::Text,
+        field_value(q, path) == Value::Str(text),
+        list.is matches Kind::List(name) && (q.env.references)(name@).len() == 1,
+    ensures
+        list.is matches Kind::List(name) && {
+            let row = value_at((q.env.references)(name@)[0], "value"@);
+            &&& row == Value::Str(text) ==> holds(q, plain, 0)
+            &&& holds(q, pattern, 0) == found_in(q, text_of(row), Value::Str(text), false)
+            &&& holds(q, network, 0) == (in_network(Value::Str(text), row) == Truth::True)
+        },
+{
+    lemma_in(q, plain, field, path, Within::Plain, list);
+    lemma_in(q, pattern, field, path, Within::Regex, list);
+    lemma_in(q, network, field, path, Within::Cidr, list);
+}
+
+/// "not in a list holds of an absent field": its empty text is no other text.
+proof fn an_absent_field_is_not_in_a_list(
+    q: Asked,
+    part: Part,
+    field: Part,
+    path: Path,
+    list: Part,
+)
+    requires
+        rule_event(q),
+        part.is matches Kind::In(a, w, b, n) && *a == field && w == Within::Plain && *b == list
+            && !n,
+        of_e(field, path),
+        path_type(q, path) == Typing::Text,
+        field_value(q, path) == zero(q, Typing::Text),
+        list.is matches Kind::List(name) && (q.env.references)(name@).len() == 1 && value_at(
+            (q.env.references)(name@)[0],
+            "value"@,
+        ) == Value::Str(seq!['a']),
+    ensures
+        !holds(q, part, 0),
+{
+    lemma_in(q, part, field, path, Within::Plain, list);
+    assert(seq!['a'].len() != Seq::<char>::empty().len());
+}
+
+/// "or inside one line, and between lines": `and` takes every part, `or` one.
+proof fn and_takes_all_and_or_takes_one(q: Asked, both: Part, either: Part, a: Part, b: Part)
+    requires
+        both.is matches Kind::And(parts) && parts@ == seq![a, b],
+        either.is matches Kind::Or(parts) && parts@ == seq![a, b],
+        holds(q, a, 1),
+        !holds(q, b, 1),
+    ensures
+        !holds(q, both, 0),
+        holds(q, either, 0),
+{
+    reveal_with_fuel(holds, 2);
+    if let Kind::And(parts) = both.is {
+        assert(parts@[1] == b);
+    }
+    if let Kind::Or(parts) = either.is {
+        assert(parts@[0] == a);
+    }
+}
+
+/// `2 of` three tests holds where two of them do ("N of", condition syntax).
+proof fn two_of_three(q: Asked, part: Part, a: Part, b: Part, c: Part)
+    requires
+        part.is matches Kind::Of(least, parts) && least == Least::Number(2) && parts@ == seq![
+            a,
+            b,
+            c,
+        ],
+        holds(q, a, 1),
+        !holds(q, b, 1),
+        holds(q, c, 1),
+    ensures
+        holds(q, part, 0),
+{
+    reveal_with_fuel(holds, 2);
+    reveal_with_fuel(tally, 4);
+    if let Kind::Of(_, parts) = part.is {
+        let answers = Seq::new(
+            parts@.len(),
+            |i: int| 0 <= i < parts@.len() && holds(q, parts@[i], 1),
+        );
+        assert(answers =~= seq![true, false, true]);
+        assert(answers.drop_last() =~= seq![true, false]);
+        assert(answers.drop_last().drop_last() =~= seq![true]);
+        assert(answers.drop_last().drop_last().drop_last() =~= Seq::<bool>::empty());
+        assert(tally(answers) == 2);
+    }
+}
+
+/// A function whose row is an expression is that expression of its arguments.
+proof fn a_row_is_the_function(
+    q: Asked,
+    call: Call,
+    args: Seq<Value>,
+    unknown: Value,
+    row: formal::Json,
+)
+    requires
+        call.name@ == "math.abs"@,
+        !call.nocase,
+        defined(call.name@) == Some(Defined::Value(row)),
+    ensures
+        call_value(q, call, args, unknown) == row_value(q.env, q.own, q.now, row, args),
+{
+    reveal_strlit("math.abs");
+    reveal_strlit("re.regex");
+    assert("math.abs"@[0] != "re.regex"@[0]);
+}
+
+/// "arrays length of a list": it counts the elements.
+proof fn arrays_length_counts(q: Asked, call: Call, x: Value, y: Value, unknown: Value)
+    requires
+        call.name@ == "arrays.length"@,
+        !call.nocase,
+        defined(call.name@) == Some(Defined::Here),
+    ensures
+        call_value(q, call, seq![Value::List(seq![x, y])], unknown) == Value::Int(2),
+{
+    reveal_strlit("arrays.length");
+    reveal_strlit("re.regex");
+    reveal_strlit("re.capture");
+    reveal_strlit("re.capture_all");
+    reveal_strlit("re.replace");
+    reveal_strlit("group");
 }
 
 // ----- Search, grouped fields, functions, limits -----
