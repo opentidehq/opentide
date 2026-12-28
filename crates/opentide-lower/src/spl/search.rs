@@ -513,7 +513,7 @@ impl Lowering<'_> {
                 proof! { lemma_unread_part(*old(self), *table, r, *of, written@); }
                 r
             }
-            // As `TERM( )` and `""`, it asks nothing (measured).
+            // `TERM()` and `CASE()` ask nothing, as `TERM( )` and `""` do (measured).
             Asks::Word(written) if written.as_str() == "TERM()" || written.as_str() == "CASE()" => {
                 let r = Predicate::literal(Truth::True);
                 proof! { lemma_empty_part(*old(self), *table, r, *of, written@); }

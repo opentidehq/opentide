@@ -58,12 +58,12 @@ pub(in crate::spl) open spec fn heard_asked(on: On, w: World, of: Asked, loose: 
         Asks::Not(part) => heard_asked(on, w, *part, true),
         Asks::Compare(c) => heard_compare(on, c),
         Asks::Among(among) => heard_among(on, among),
-        Asks::Word(written) => {
-            // The meaning does not say that `TERM()` and `CASE()` ask nothing.
-            &&& written@ != "TERM()"@
-            &&& written@ != "CASE()"@
-            &&& heard_words(on, w, terms::unescaped(terms::unquoted(written@)), Case::Ascii)
-        },
+        Asks::Word(written) => written@ == "TERM()"@ || written@ == "CASE()"@ || heard_words(
+            on,
+            w,
+            terms::unescaped(terms::unquoted(written@)),
+            Case::Ascii,
+        ),
         Asks::Directive(d) => heard_directive(on, w, d),
         // Subsearches follow: nothing is claimed of a condition that holds one.
         Asks::Rows(..) => false,
@@ -728,9 +728,17 @@ pub(in crate::spl) proof fn lemma_empty_part(
     requires
         of.asks matches Asks::Word(t) && t@ == written,
         written == "TERM()"@ || written == "CASE()"@,
+        forall|p: means::Predicate| #[trigger]
+            says(r.formal(), p) ==> p == means::Predicate::Lit(Truth::True),
     ensures
         part_said(me, table, r, of),
 {
+    let so = |on: On| true;
+    lemma_nothing_asked(r);
+    assert forall|on: On| #[trigger] truth_at(on, of, me.loose) == terms::said(so(on)) by {
+        assert(terms::word(on, written));
+    }
+    lemma_said_of(me, table, r, of, so);
 }
 
 pub(in crate::spl) proof fn lemma_word_part(
@@ -743,6 +751,8 @@ pub(in crate::spl) proof fn lemma_word_part(
 )
     requires
         of.asks matches Asks::Word(t) && t@ == written,
+        written != "TERM()"@,
+        written != "CASE()"@,
         word == terms::unescaped(terms::unquoted(written)),
         words_said(me, table, r, word, false, Case::Ascii),
     ensures
