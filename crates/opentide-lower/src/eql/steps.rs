@@ -361,6 +361,287 @@ impl Work<'_, '_> {
     }
 }
 
+#[verus_verify]
+impl Work<'_, '_> {
+    /// Whether a sequence has a step or `until` without brackets, a key that is no field, keys
+    /// that do not pair up, or a category asked of a key that is `@timestamp`. Elasticsearch
+    /// refuses each.
+    #[verus_spec(r =>
+        with
+            Ghost(shared): Ghost<Seq<Key>>,
+            Ghost(terms): Ghost<Seq<Written>>,
+        requires
+            reads(all@, terms),
+            keys@.len() == terms.len(),
+            forall|j: int|
+                0 <= j < terms.len() ==> is_named(
+                    (#[trigger] keys@[j]).names@,
+                    keys_at(shared, terms[j]),
+                ),
+            until is Some <==> last is Some,
+            until matches Some(until) ==> is_named(last->0.names@, keys_at(shared, *until)),
+        ensures
+            r == !is_regular_over(
+                category_field(self.context),
+                shared,
+                terms,
+                and_until(
+                    terms,
+                    match until {
+                        Some(until) => Some(*until),
+                        None => None,
+                    },
+                ),
+            ),
+    )]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "most of it is the proof of the loops"
+    )]
+    pub(super) fn is_irregular(
+        &self,
+        all: &[&Written],
+        keys: &[By],
+        until: Option<&Written>,
+        last: Option<&By>,
+    ) -> bool {
+        proof_decl! {
+            let ghost wanted = category_field(self.context);
+            let ghost every = and_until(
+                terms,
+                match until {
+                    Some(until) => Some(*until),
+                    None => None,
+                },
+            );
+        }
+        let count = if !keys.is_empty() {
+            keys[0].names.len()
+        } else if let Some(last) = last {
+            last.names.len()
+        } else {
+            proof! { assert(every =~= Seq::empty()); }
+            return false;
+        };
+        proof! {
+            assert(count == keys_at(shared, every[0]).len()) by {
+                if terms.len() > 0 {
+                    assert(every[0] == terms[0]);
+                    assert(is_named(keys@[0].names@, keys_at(shared, terms[0])));
+                }
+            }
+        }
+        let mut n = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                n <= terms.len(),
+                reads(all@, terms),
+                keys@.len() == terms.len(),
+                wanted == category_field(self.context),
+                every == and_until(
+                    terms,
+                    match until {
+                        Some(until) => Some(*until),
+                        None => None,
+                    },
+                ),
+                forall|j: int|
+                    0 <= j < terms.len() ==> is_named(
+                        (#[trigger] keys@[j]).names@,
+                        keys_at(shared, terms[j]),
+                    ),
+                terms.len() <= every.len(),
+                forall|j: int| 0 <= j < terms.len() ==> #[trigger] every[j] == terms[j],
+                count == keys_at(shared, every[0]).len(),
+                forall|j: int| 0 <= j < n ==> is_sound(shared, #[trigger] every[j], count as int),
+            decreases terms.len() - n,
+        ))]
+        while n < all.len() && n < keys.len() {
+            proof! { assert(every[n as int] == terms[n as int]); }
+            if is_odd(all[n], &keys[n], count) {
+                proof! {
+                    lemma_odd(shared, *all@[n as int], terms[n as int], keys@[n as int].names@, count as int);
+                    lemma_not_regular(wanted, shared, terms, every, n as int, count as int);
+                }
+                return true;
+            }
+            proof! { lemma_odd(shared, *all@[n as int], terms[n as int], keys@[n as int].names@, count as int); }
+            n += 1;
+        }
+        if let (Some(until), Some(last)) = (until, last) {
+            let odd = is_odd(until, last, count);
+            proof! {
+                assert(every[terms.len() as int] == *until);
+                lemma_odd(shared, *until, *until, last.names@, count as int);
+            }
+            if odd {
+                proof! { lemma_not_regular(wanted, shared, terms, every, terms.len() as int, count as int); }
+                return true;
+            }
+        }
+        proof! {
+            assert forall|j: int| 0 <= j < every.len() implies is_sound(shared, #[trigger] every[j], count as int) by {
+                if j >= terms.len() {
+                    assert(until is Some && every[j] == *until->0);
+                }
+            }
+            lemma_sound(shared, every, count as int);
+            assert forall|j: int, i: int|
+                0 <= j < terms.len() && 0 <= i < keys_at(shared, terms[j]).len() implies (#[trigger] keys_at(
+                shared,
+                terms[j],
+            )[i]).field is Some by {
+                assert(every[j] == terms[j]);
+                assert(keys_at(shared, every[j])[i].field is Some);
+            }
+        }
+        let field = self.category();
+        let mut j = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                j <= terms.len(),
+                field@ == wanted,
+                wanted == category_field(self.context),
+                every == and_until(
+                    terms,
+                    match until {
+                        Some(until) => Some(*until),
+                        None => None,
+                    },
+                ),
+                reads(all@, terms),
+                keys@.len() == terms.len(),
+                forall|k: int|
+                    0 <= k < terms.len() ==> is_named(
+                        (#[trigger] keys@[k]).names@,
+                        keys_at(shared, terms[k]),
+                    ),
+                terms.len() <= every.len(),
+                forall|k: int| 0 <= k < terms.len() ==> #[trigger] every[k] == terms[k],
+                have_brackets(every),
+                are_fields(shared, every),
+                are_fields(shared, terms),
+                are_paired(shared, every),
+                forall|k: int, n: int|
+                    0 <= k < j && 0 <= n < terms.len() && !terms[k].missing && is_keyed(wanted, shared, terms[k])
+                        ==> #[trigger] names_of(keys_at(shared, terms[n]))[place(
+                        names_of(keys_at(shared, #[trigger] terms[k])),
+                        wanted,
+                    )] != "@timestamp"@,
+            decreases terms.len() - j,
+        ))]
+        while j < all.len() && j < keys.len() {
+            let term = all[j];
+            let categorised = match &term.events {
+                Some(events) => events.category.is_some(),
+                None => false,
+            };
+            proof! {
+                assert(every[j as int] == terms[j as int]);
+                lemma_names(shared, terms[j as int], keys@[j as int].names@);
+            }
+            if !term.missing && categorised {
+                let at = position_of(&keys[j].names, field);
+                proof! {
+                    lemma_keyed(wanted, shared, terms, j as int, keys@[j as int].names@, at);
+                }
+                if let Some(at) = at {
+                    let mut m = 0;
+                    #[cfg_attr(verus_keep_ghost, verus_spec(
+                        invariant
+                            m <= terms.len(),
+                            j < terms.len(),
+                            wanted == category_field(self.context),
+                every == and_until(
+                    terms,
+                    match until {
+                        Some(until) => Some(*until),
+                        None => None,
+                    },
+                ),
+                            reads(all@, terms),
+                            !terms[j as int].missing,
+                            is_keyed(wanted, shared, terms[j as int]),
+                            at == place(names_of(keys_at(shared, terms[j as int])), wanted),
+                            keys@.len() == terms.len(),
+                            forall|k: int|
+                                0 <= k < terms.len() ==> is_named(
+                                    (#[trigger] keys@[k]).names@,
+                                    keys_at(shared, terms[k]),
+                                ),
+                            terms.len() <= every.len(),
+                            forall|k: int| 0 <= k < terms.len() ==> #[trigger] every[k] == terms[k],
+                            are_fields(shared, every),
+                            are_paired(shared, every),
+                            at < keys_at(shared, terms[j as int]).len(),
+                            forall|n: int|
+                                0 <= n < m ==> #[trigger] names_of(keys_at(shared, terms[n]))[at as int]
+                                    != "@timestamp"@,
+                        decreases terms.len() - m,
+                    ))]
+                    while m < keys.len() {
+                        proof! {
+                            assert(every[m as int] == terms[m as int]);
+                            assert(every[j as int] == terms[j as int]);
+                            assert(keys_at(shared, every[m as int]).len() == keys_at(shared, every[j as int]).len());
+                            lemma_names(shared, terms[m as int], keys@[m as int].names@);
+                        }
+                        if at < keys[m].names.len() && named_as(&keys[m].names[at], "@timestamp") {
+                            proof! {
+                                assert(names_of(keys_at(shared, terms[m as int]))[at as int] == "@timestamp"@);
+                                assert(!asks_no_time(wanted, shared, terms, m as int));
+                            }
+                            return true;
+                        }
+                        m += 1;
+                    }
+                }
+            }
+            j += 1;
+        }
+        proof! {
+            assert forall|n: int| 0 <= n < terms.len() implies #[trigger] asks_no_time(wanted, shared, terms, n) by {}
+        }
+        false
+    }
+}
+
+/// Whether a step has no brackets, another number of keys of its own, or a key that is no field.
+#[verus_spec(r =>
+    ensures
+        r == !(term.events is Some && by.names@.len() == count && forall|i: int|
+            0 <= i < by.names@.len() ==> (#[trigger] by.names@[i]) is Some),
+)]
+fn is_odd(term: &Written, by: &By, count: usize) -> bool {
+    if term.events.is_none() || by.names.len() != count {
+        return true;
+    }
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= by.names@.len(),
+            forall|k: int| 0 <= k < i ==> (#[trigger] by.names@[k]) is Some,
+        decreases by.names@.len() - i,
+    ))]
+    while i < by.names.len() {
+        if by.names[i].is_none() {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+/// Whether a name is this one.
+#[verus_spec(r => ensures r == is_name(*name, field@))]
+#[expect(clippy::ref_option, reason = "`is_name` reads the option itself")]
+fn named_as(name: &Option<String>, field: &str) -> bool {
+    match name {
+        Some(name) => name.as_str() == field,
+        None => false,
+    }
+}
+
 /// The place of the first name that is this one.
 #[verus_spec(r =>
     ensures
@@ -2772,6 +3053,138 @@ pub(super) open(super) spec fn reads(all: Seq<&Written>, terms: Seq<Written>) ->
         #![trigger all[j]]
         #![trigger terms[j]]
         0 <= j < terms.len() ==> same_step(*all[j], terms[j])
+}
+
+// What Elasticsearch takes.
+/// The steps and, after them, `until`.
+pub(super) open(super) spec fn and_until(terms: Seq<Written>, until: Option<Written>) -> Seq<
+    Written,
+> {
+    match until {
+        Some(until) => terms.push(until),
+        None => terms,
+    }
+}
+
+/// `whole::is_regular` of these steps, and of the same with `until`.
+pub(super) open(super) spec fn is_regular_over(
+    field: Seq<char>,
+    shared: Seq<Key>,
+    terms: Seq<Written>,
+    every: Seq<Written>,
+) -> bool {
+    &&& have_brackets(every)
+    &&& are_fields(shared, every)
+    &&& are_paired(shared, every)
+    &&& forall|n: int| 0 <= n < terms.len() ==> #[trigger] asks_no_time(field, shared, terms, n)
+}
+
+/// A step with its brackets, this many keys of its own, and no key but fields.
+spec fn is_sound(shared: Seq<Key>, term: Written, count: int) -> bool {
+    &&& term.events is Some
+    &&& keys_at(shared, term).len() == count
+    &&& forall|i: int|
+        0 <= i < keys_at(shared, term).len() ==> (#[trigger] keys_at(shared, term)[i]).field is Some
+}
+
+/// What `is_odd` finds of the names of a step's keys is what its keys are.
+proof fn lemma_odd(
+    shared: Seq<Key>,
+    read: Written,
+    term: Written,
+    names: Seq<Option<String>>,
+    count: int,
+)
+    requires
+        same_step(read, term),
+        is_named(names, keys_at(shared, term)),
+    ensures
+        (read.events is Some && names.len() == count && forall|i: int|
+            0 <= i < names.len() ==> (#[trigger] names[i]) is Some) == is_sound(
+            shared,
+            term,
+            count,
+        ),
+{
+    let keys = keys_at(shared, term);
+    if forall|i: int| 0 <= i < names.len() ==> (#[trigger] names[i]) is Some {
+        assert forall|i: int| 0 <= i < keys.len() implies (#[trigger] keys[i]).field is Some by {
+            assert(names[i] is Some);
+        }
+    }
+    if forall|i: int| 0 <= i < keys.len() ==> (#[trigger] keys[i]).field is Some {
+        assert forall|i: int| 0 <= i < names.len() implies (#[trigger] names[i]) is Some by {
+            assert(keys[i].field is Some);
+        }
+    }
+}
+
+/// A step that is not sound, where another has that many keys, is not as Elasticsearch takes.
+proof fn lemma_not_regular(
+    field: Seq<char>,
+    shared: Seq<Key>,
+    terms: Seq<Written>,
+    every: Seq<Written>,
+    n: int,
+    count: int,
+)
+    requires
+        0 <= n < every.len(),
+        count == keys_at(shared, every[0]).len(),
+        !is_sound(shared, every[n], count),
+    ensures
+        !is_regular_over(field, shared, terms, every),
+{
+    if is_regular_over(field, shared, terms, every) {
+        assert(every[n].events is Some);
+        assert(keys_at(shared, every[n]).len() == keys_at(shared, every[0]).len());
+        assert forall|i: int| 0 <= i < keys_at(shared, every[n]).len() implies (#[trigger] keys_at(
+            shared,
+            every[n],
+        )[i]).field is Some by {}
+    }
+}
+
+proof fn lemma_sound(shared: Seq<Key>, every: Seq<Written>, count: int)
+    requires
+        forall|j: int| 0 <= j < every.len() ==> is_sound(shared, #[trigger] every[j], count),
+    ensures
+        have_brackets(every),
+        are_fields(shared, every),
+        are_paired(shared, every),
+{
+    assert forall|j: int| 0 <= j < every.len() implies (#[trigger] every[j]).events is Some by {
+        assert(is_sound(shared, every[j], count));
+    }
+    assert forall|j: int, i: int|
+        0 <= j < every.len() && 0 <= i < keys_at(shared, every[j]).len() implies (
+    #[trigger] keys_at(shared, every[j])[i]).field is Some by {
+        assert(is_sound(shared, every[j], count));
+    }
+    assert forall|j: int, k: int| 0 <= j < every.len() && 0 <= k < every.len() implies (
+    #[trigger] keys_at(shared, every[j])).len() == (#[trigger] keys_at(shared, every[k])).len() by {
+        assert(is_sound(shared, every[j], count));
+        assert(is_sound(shared, every[k], count));
+    }
+}
+
+/// The names of keys that are fields are those fields.
+proof fn lemma_names(shared: Seq<Key>, term: Written, names: Seq<Option<String>>)
+    requires
+        is_named(names, keys_at(shared, term)),
+    ensures
+        names_of(keys_at(shared, term)).len() == names.len(),
+        forall|i: int|
+            0 <= i < names.len() && (#[trigger] names[i]) is Some ==> names_of(
+                keys_at(shared, term),
+            )[i] == names[i]->0@,
+{
+    let keys = keys_at(shared, term);
+    assert forall|i: int| 0 <= i < names.len() && (#[trigger] names[i]) is Some implies names_of(
+        keys,
+    )[i] == names[i]->0@ by {
+        assert(names[i] == names[i]);
+    }
 }
 
 // What the events of a step are.

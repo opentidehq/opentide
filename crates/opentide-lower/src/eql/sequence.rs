@@ -22,7 +22,7 @@ use super::category_field;
 #[cfg(verus_keep_ghost)]
 use super::meaning::sequences::times;
 #[cfg(verus_keep_ghost)]
-use super::meaning::steps::{is_of_asked, is_of_step, keys_at, time_of};
+use super::meaning::steps::{is_of_asked, is_of_step, keys_at, names_of, place, time_of};
 #[cfg(verus_keep_ghost)]
 use super::mirrors::stages;
 #[cfg(verus_keep_ghost)]
@@ -42,10 +42,12 @@ use super::steps::{
 };
 #[cfg(verus_keep_ghost)]
 use super::steps::{
-    are_asked, are_categories, are_fields, are_paired, are_parts, are_taken_apart, asks_no_time,
-    has_keys, have_brackets, is_named, lemma_asks_own, lemma_is_step, lemma_meets_all,
-    lemma_same_entries, needed_of, none_optional, reads, same_step,
+    and_until, are_asked, are_categories, are_fields, are_paired, are_parts, are_taken_apart,
+    asks_no_time, has_keys, have_brackets, is_keyed, is_named, is_regular_over, lemma_asks_own,
+    lemma_is_step, lemma_meets_all, lemma_same_entries, needed_of, none_optional, reads, same_step,
 };
+#[cfg(verus_keep_ghost)]
+use super::whole::{all_stages, is_regular};
 #[cfg(verus_keep_ghost)]
 use crate::form::Value as _;
 use crate::form::{
@@ -89,6 +91,75 @@ pub(super) open(super) spec fn is_runs_after_missing(terms: Seq<Written>, n: int
     0 < n < terms.len() && terms[n - 1].missing && !terms[n].missing && times(terms[n]) > 1
 }
 
+/// What is irregular of the steps as they are taken is so of all of them.
+pub(super) proof fn lemma_irregular(work: Work, q: Matched)
+    requires
+        !is_regular_over(
+            category_field(work.context),
+            q.by@,
+            taken_stages(q),
+            and_until(taken_stages(q), q.until),
+        ),
+    ensures
+        !is_regular(work, q),
+{
+    let field = category_field(work.context);
+    let (taken, all) = (taken_stages(q), stages(q));
+    let every = and_until(taken, q.until);
+    let whole = all_stages(q);
+    if is_regular(work, q) {
+        assert(taken.len() <= all.len());
+        assert forall|j: int| 0 <= j < taken.len() implies #[trigger] taken[j] == all[j] by {}
+        let at = |j: int|
+            if j < taken.len() {
+                j
+            } else {
+                all.len() as int
+            };
+        assert forall|j: int| 0 <= j < every.len() implies 0 <= at(j) < whole.len()
+            && #[trigger] every[j] == whole[at(j)] by {
+            if j < taken.len() {
+                assert(taken[j] == all[j]);
+            }
+        }
+        assert forall|j: int| 0 <= j < every.len() implies (#[trigger] every[j]).events is Some by {
+            assert(whole[at(j)].events is Some);
+        }
+        assert forall|j: int, i: int|
+            0 <= j < every.len() && 0 <= i < keys_at(q.by@, every[j]).len() implies (
+        #[trigger] keys_at(q.by@, every[j])[i]).field is Some by {
+            assert(keys_at(q.by@, whole[at(j)])[i].field is Some);
+        }
+        assert forall|j: int, k: int| 0 <= j < every.len() && 0 <= k < every.len() implies (
+        #[trigger] keys_at(q.by@, every[j])).len() == (#[trigger] keys_at(
+            q.by@,
+            every[k],
+        )).len() by {
+            assert(keys_at(q.by@, whole[at(j)]).len() == keys_at(q.by@, whole[at(k)]).len());
+        }
+        assert forall|n: int| 0 <= n < taken.len() implies #[trigger] asks_no_time(
+            field,
+            q.by@,
+            taken,
+            n,
+        ) by {
+            assert(asks_no_time(field, q.by@, all, n));
+            assert(taken[n] == all[n]);
+            assert forall|j: int|
+                0 <= j < taken.len() && !taken[j].missing && is_keyed(
+                    field,
+                    q.by@,
+                    #[trigger] taken[j],
+                ) implies names_of(keys_at(q.by@, taken[n]))[place(
+                names_of(keys_at(q.by@, taken[j])),
+                field,
+            )] != "@timestamp"@ by {
+                assert(taken[j] == all[j]);
+            }
+        }
+    }
+}
+
 /// Where `until` has no more runs than that, they are the stages.
 pub(super) proof fn lemma_taken(q: Matched)
     requires
@@ -109,9 +180,6 @@ impl Work<'_, '_> {
         let written = sequence.terms.len();
         let optional = may_be_missing(&sequence.by, terms)
             || sequence.until.iter().any(|term| any_optional(&term.by));
-        if self.not_said(sequence, terms, written) {
-            return self.unread_sequence(sequence, at);
-        }
         let mut keys = Vec::new();
         for term in terms {
             keys.push(self.keys(&sequence.by, &term.by));
@@ -120,7 +188,10 @@ impl Work<'_, '_> {
             .until
             .as_ref()
             .map(|term| self.keys(&sequence.by, &term.by));
-        if !pair_up(&keys, last.as_ref()) {
+        // Elasticsearch refuses what is irregular.
+        if self.is_irregular(terms, &keys, sequence.until.as_ref(), last.as_ref())
+            || self.not_said(sequence, terms, written)
+        {
             return self.unread_sequence(sequence, at);
         }
         need_alike(terms, &mut keys);
@@ -431,10 +502,9 @@ impl Work<'_, '_> {
     }
 
     /// A sequence that is not lowered, whole: one that only both ends rule out,
-    /// one with `until` after a missing event, one whose steps have keys that do not
-    /// pair up, which Elasticsearch refuses, one with a step that nests too deep or
-    /// loses its `or`, or one with a tiebreaker and a missing event before several
-    /// runs.
+    /// one with `until` after a missing event, one that is irregular, which
+    /// Elasticsearch refuses, one with a step that nests too deep or loses its `or`,
+    /// or one with a tiebreaker and a missing event before several runs.
     // unproved(pending #5241)
     fn unread_sequence(&mut self, sequence: &Matched, at: ByteSpan) -> Plan {
         let of = Argument::Of(Term::text(&sequence.text));
@@ -792,15 +862,6 @@ fn missing_before_runs(all: &[&Written], written: usize) -> bool {
         n += 1;
     }
     false
-}
-
-/// Whether every step has as many keys as every other, the one after `until`
-/// too.
-// unproved(pending #5241)
-fn pair_up(steps: &[By], until: Option<&By>) -> bool {
-    let count = steps.first().or(until).map(|by| by.terms.len());
-    let mut steps = steps.iter().chain(until);
-    steps.all(|by| Some(by.terms.len()) == count)
 }
 
 /// The nanoseconds of a `maxspan`.
