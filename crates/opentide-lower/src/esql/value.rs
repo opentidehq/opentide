@@ -635,10 +635,25 @@ pub fn network(text: &str) -> bool {
     })
 }
 
-/// Whether a text could be a version: `10`, `1.2.3`.
+/// Whether a text could be a version: `10`, `1.2.3`, `1.0.0-beta`, `2.1+build`.
 pub fn versioned(text: &str) -> bool {
-    text.split('.')
-        .all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()))
+    let numbers = |of: &str| {
+        of.split('.')
+            .all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()))
+    };
+    match text.split_once(['-', '+']) {
+        // A pre-release or a build stands after numbers with a dot, which no
+        // date has.
+        Some((first, rest)) => {
+            first.contains('.')
+                && numbers(first)
+                && !rest.is_empty()
+                && rest
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'+'))
+        }
+        None => numbers(text),
+    }
 }
 
 /// A Java date format as the MIR writes one, where every letter has one.

@@ -432,6 +432,9 @@ fn the_order_of_an_address_that_is_also_a_version_goes_by_the_mapping() {
     for (query, open) in [
         (r#"v < "10.0.0.0""#, true),
         (r#""10.0.0.0" >= v"#, true),
+        (r#"v < "10""#, true),
+        (r#"v < "1.0.0-beta""#, true),
+        (r#"v < "2.1+build.5""#, true),
         (r#"v < "fe80::1""#, false),
         (r#"v < "2024-01-01""#, false),
     ] {
