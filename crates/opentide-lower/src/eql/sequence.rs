@@ -3,18 +3,36 @@
 //! Verus: pending #5241
 use opentide_core::ByteSpan;
 use opentide_eql::reading::{Key, Length, Sequence as Matched, Term as Written};
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::env::Scope;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::meaning::World;
+#[cfg(verus_keep_ghost)]
+use opentide_semantics::module as means;
+use vstd::prelude::*;
 
 use super::Work;
+#[cfg(verus_keep_ghost)]
+use super::nodes::{
+    apart_from, held, is_apart_from, is_same_time, lemma_both_there, may_follow, name_of_step,
+    open_named, row_at, tells_always, tie_column, time_column,
+};
 use super::parts::{conjuncts, is_shared, open_or, too_deep};
 use super::steps::{
     By, KeyAsked, KeyedCategory, any_optional, may_be_missing, missing_key, name_of, need_alike,
-    of_keys, optional_key,
+    of_keys, optional_key, step_name,
 };
 use crate::esql::value::{DAY, stored};
+#[cfg(verus_keep_ghost)]
+use crate::form::Value as _;
 use crate::form::{
     Argument, Boxed, Choice, Duration, Keys, Limit, Plan, Predicate, Sequence, Step, Term, Value,
     Why, int, list, object,
 };
+#[cfg(verus_keep_ghost)]
+use crate::made::says;
+#[cfg(verus_keep_ghost)]
+use crate::told::{lemma_any_tells, lemma_literal_tells, lemma_open_tells, second, tells, there};
 use crate::words::{
     BoxRows, Edge, Edges, JoinKind, ListKey, MissingKey, PickKind, Place, StepTies, Truth,
 };
@@ -210,24 +228,92 @@ impl Work<'_, '_> {
         let plan = Plan::boxed(of, vec![self.source()], BoxRows::Any);
         self.placed(plan, at)
     }
+}
 
+#[verus_verify]
+impl Work<'_, '_> {
     /// Whether a row can follow that of the step before it: of two events of one
     /// time of which one lacks the field that breaks ties, Elasticsearch may miss
     /// the second. `None` where no field breaks ties, or no step is before it.
-    // unproved(pending #5241)
+    #[verus_spec(r =>
+        requires
+            before matches Some(n) ==> n < usize::MAX,
+        ensures
+            r is Some <==> self.context.tiebreaker is Some && before is Some,
+            r matches Some(p) ==> tells_always(
+                p.formal(),
+                may_follow(
+                    time_column(self.context),
+                    tie_column(self.context)->0,
+                    before->0 as int,
+                    open_named(self.lower.s.follows().says().language, "tiebreaker"@),
+                ),
+            ),
+    )]
     fn follows(&self, before: Option<usize>) -> Option<Predicate> {
-        let (name, n) = (self.context.tiebreaker?, before?);
-        let step = (n + 1).to_string();
-        let has = |side| Predicate::present(Term::field(&stored(name), side));
+        let (Some(name), Some(n)) = (self.context.tiebreaker, before) else {
+            return None;
+        };
+        let steps = [Some(n)];
+        let other_time = self.at_other_times(&steps);
+        let step = step_name(n + 1);
+        let column = stored(name);
+        let own = Term::field(&column, None);
+        let theirs = Term::field(&column, Some(&step));
+        proof_decl! { let ghost (mine_of, their_of) = (own, theirs); }
+        let has = vec![Predicate::present(own), Predicate::present(theirs)];
+        proof_decl! { let ghost both = has@; }
+        let both_have = Predicate::all(has);
         let found = Predicate::literal(Truth::True);
         let missed = Predicate::literal(Truth::False);
-        Some(Predicate::some_of(vec![
-            self.at_other_times(&[before]),
-            Predicate::all(vec![has(None), has(Some(&step))]),
-            Predicate::open(&self.lower.unknown("tiebreaker", None), found, missed),
-        ]))
+        proof_decl! { let ghost (yes, no) = (found, missed); }
+        let unknown = self.lower.s.followed().unknown("tiebreaker");
+        let either = Predicate::open(&unknown, found, missed);
+        let of = vec![other_time, both_have, either];
+        proof_decl! { let ghost parts = of@; }
+        let r = Predicate::some_of(of);
+        proof! {
+            let time = time_column(self.context);
+            let tie = tie_column(self.context)->0;
+            let open = open_named(self.lower.s.follows().says().language, "tiebreaker"@);
+            let holds = may_follow(time, tie, n as int, open);
+            assert forall|p: means::Predicate, w: World, at: Scope|
+                #![trigger says(r.formal(), p), tells(w, p, at, holds(w, at))]
+                says(r.formal(), p) implies tells(w, p, at, holds(w, at)) by {
+                let ps = p->Any_0;
+                assert(says(parts[0].formal(), ps[0]));
+                assert(says(parts[1].formal(), ps[1]));
+                assert(says(parts[2].formal(), ps[2]));
+                let apart = is_apart_from(w, at, time, steps@);
+                assert(apart == !is_same_time(w, held(at.row, time), held(row_at(at, n as int), time))) by {
+                    assert(steps@ =~= seq![Some(n)]);
+                    assert(steps@[0] is Some);
+                }
+                assert(tells(w, ps[0], at, apart_from(time, steps@)(w, at)));
+                let (a, b) = (held(at.row, tie), held(row_at(at, n as int), tie));
+                lemma_both_there(w, ps[1], at, both, mine_of, their_of, tie, name_of_step(n as int), a, b);
+                let q = ps[2]->Open_0;
+                let of = q.candidates->0;
+                assert(says(yes.formal(), of[0]));
+                assert(says(no.formal(), of[1]));
+                lemma_literal_tells(w, Truth::True, at);
+                lemma_literal_tells(w, Truth::False, at);
+                lemma_open_tells(w, q, at, true, false);
+                let hold = seq![apart, there(a) && there(b), !second(w.env, open)];
+                assert(tells(w, ps[2], at, hold[2]));
+                lemma_any_tells(w, ps, at, hold);
+                assert((exists|i: int| 0 <= i < hold.len() && hold[i]) == holds(w, at)) by {
+                    if holds(w, at) {
+                        assert(hold[0] || hold[1] || hold[2]);
+                    }
+                }
+            }
+        }
+        Some(r)
     }
+}
 
+impl Work<'_, '_> {
     /// The step of a missing event. It is looked for by time alone, so one at
     /// the time of an event beside it is not between them.
     // unproved(pending #5241)

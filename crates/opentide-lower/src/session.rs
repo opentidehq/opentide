@@ -397,6 +397,16 @@ impl<'q> Session<'q> {
         }
     }
 
+    /// The profile it follows.
+    #[must_use]
+    #[verus_spec(r =>
+        ensures
+            r == self.follows(),
+    )]
+    pub(crate) const fn followed(&self) -> &'static Profile {
+        self.profile
+    }
+
     /// What is made from here to [`Self::leave`] is what a name stands for.
     /// `definition` is `query`, or the name the context gives where the
     /// definition is from.
@@ -529,6 +539,11 @@ impl Session<'_> {
 impl Session<'_> {
     #[rustfmt::skip]
     verus! {
+
+/// The profile it follows, which a proof of another module cannot read off the field.
+pub closed spec fn follows(self) -> &'static Profile {
+    self.profile
+}
 
 /// What it left out so far.
 pub closed spec fn set_aside(self) -> Seq<LeftOut> {

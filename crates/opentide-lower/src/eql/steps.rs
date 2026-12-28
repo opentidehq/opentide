@@ -17,7 +17,7 @@ use vstd::prelude::*;
 use super::condition::fields_in;
 #[cfg(verus_keep_ghost)]
 use super::nodes::{
-    apart_from_one, held, is_apart_from, is_same_time, lemma_apart, lemma_order_said,
+    apart_from, apart_from_one, held, is_apart_from, is_same_time, lemma_apart, lemma_order_said,
     lemma_side_gives, name_of_step, order_said, row_at, tells_always, time_column,
 };
 use super::parts::{alternative, conjuncts};
@@ -117,7 +117,7 @@ impl Work<'_, '_> {
         requires
             forall|i: int| 0 <= i < steps@.len() ==> (#[trigger] steps@[i] matches Some(n) ==> n < usize::MAX),
         ensures
-            tells_always(r.formal(), |w: World, at: Scope| is_apart_from(w, at, time_column(self.context), steps@)),
+            tells_always(r.formal(), apart_from(time_column(self.context), steps@)),
     )]
     pub(super) fn at_other_times(&self, steps: &[Option<usize>]) -> Predicate {
         let time = self.time();
@@ -204,8 +204,8 @@ impl Work<'_, '_> {
         proof! {
             let time = time_column(self.context);
             assert forall|p: means::Predicate, w: World, at: Scope|
-                #![trigger says(r.formal(), p), tells(w, p, at, is_apart_from(w, at, time, steps@))]
-                says(r.formal(), p) implies tells(w, p, at, is_apart_from(w, at, time, steps@)) by {
+                #![trigger says(r.formal(), p), tells(w, p, at, apart_from(time, steps@)(w, at))]
+                says(r.formal(), p) implies tells(w, p, at, apart_from(time, steps@)(w, at)) by {
                 let ps = p->All_0;
                 let hold = Seq::new(parts.len(), |k: int| !is_same_time(w, held(at.row, time), held(row_at(at, seen[k] as int), time)));
                 assert forall|k: int| 0 <= k < ps.len() implies tells(w, #[trigger] ps[k], at, hold[k]) by {

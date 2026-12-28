@@ -31,13 +31,16 @@ use super::meaning::column_of;
 #[cfg(verus_keep_ghost)]
 use crate::esql::value::doubled;
 #[cfg(verus_keep_ghost)]
-use crate::form::{Choice, Order, Term, Value as _};
+use crate::form::{Choice, Order, Predicate, Term, Value as _};
 #[cfg(verus_keep_ghost)]
 use crate::made::nodes::{lemma_order, lemma_order_key, says_order};
 #[cfg(verus_keep_ghost)]
 use crate::made::{Reads as _, says, says_term};
 #[cfg(verus_keep_ghost)]
-use crate::told::{alike, gives, lemma_each, plain, tells, usual};
+use crate::told::{
+    alike, gives, lemma_all_tells, lemma_each, lemma_plain_gives, lemma_present_tells, plain,
+    second, tells, there, usual,
+};
 
 verus! {
 
@@ -109,9 +112,30 @@ pub open spec fn is_apart_from(w: World, at: Scope, time: Text, steps: Seq<Optio
         )
 }
 
+/// That a row is at another time than the rows of some steps.
+pub open spec fn apart_from(time: Text, steps: Seq<Option<usize>>) -> Holds {
+    |w: World, at: Scope| is_apart_from(w, at, time, steps)
+}
+
 /// That a row is at another time than the row of one step.
 pub open spec fn apart_from_one(time: Text, n: int) -> Holds {
     |w: World, at: Scope| !is_same_time(w, held(at.row, time), held(row_at(at, n), time))
+}
+
+/// An open value by its name in a profile: `eql:ties`.
+pub open spec fn open_named(language: Text, name: Text) -> Text {
+    language + seq![':'] + name
+}
+
+/// Whether a row can follow that of step `before`: it is at another time, both rows have the
+/// column that breaks ties, or the answer to the open value `tiebreaker` says so.
+pub open spec fn may_follow(time: Text, tie: Text, before: int, open: Text) -> Holds {
+    |w: World, at: Scope|
+        {
+            ||| !is_same_time(w, held(at.row, time), held(row_at(at, before), time))
+            ||| there(held(at.row, tie)) && there(held(row_at(at, before), tie))
+            ||| !second(w.env, open)
+        }
 }
 
 // The order.
@@ -287,6 +311,63 @@ proof fn lemma_same_compare(w: World, p: means::Test, q: means::Test, t: Value, 
 {
     assert(against.map_values(|b: Value| compare(w.env, w.module.tokenizers, p, t, b))
         =~= against.map_values(|b: Value| compare(w.env, w.module.tokenizers, q, t, b)));
+}
+
+/// That both a column of the row and the same column of another step's row have a value.
+pub proof fn lemma_both_there(
+    w: World,
+    p: means::Predicate,
+    at: Scope,
+    of: Seq<Predicate>,
+    own: Term,
+    theirs: Term,
+    name: Text,
+    side: Text,
+    a: Value,
+    b: Value,
+)
+    requires
+        p matches means::Predicate::All(ps) && ps.len() == 2 && of.len() == 2 && says(
+            of[0].formal(),
+            ps[0],
+        ) && says(of[1].formal(), ps[1]),
+        forall|q: means::Predicate| #[trigger]
+            says(of[0].formal(), q) ==> (q matches means::Predicate::Present(x, empty)
+                && says_term(own.formal(), x) && empty == means::Choice::Set(false)),
+        forall|q: means::Predicate| #[trigger]
+            says(of[1].formal(), q) ==> (q matches means::Predicate::Present(x, empty)
+                && says_term(theirs.formal(), x) && empty == means::Choice::Set(false)),
+        forall|x: means::Term| #[trigger]
+            says_term(own.formal(), x) ==> x == means::Term::Field(name, None),
+        forall|x: means::Term| #[trigger]
+            says_term(theirs.formal(), x) ==> x == means::Term::Field(name, Some(side)),
+        a == held(at.row, name),
+        b == held(if at.of.contains_key(side) {
+            at.of[side]
+        } else {
+            Seq::empty()
+        }, name),
+    ensures
+        tells(w, p, at, there(a) && there(b)),
+{
+    let ps = p->All_0;
+    let x = ps[0]->Present_0;
+    let y = ps[1]->Present_0;
+    assert(says(of[0].formal(), ps[0]));
+    assert(says(of[1].formal(), ps[1]));
+    lemma_plain_gives(w, x, at, a);
+    lemma_side_gives(w, y, at, name, side, b);
+    lemma_present_tells(w, x, at, a);
+    lemma_present_tells(w, y, at, b);
+    let hold = seq![there(a), there(b)];
+    assert(tells(w, ps[0], at, hold[0]));
+    assert(tells(w, ps[1], at, hold[1]));
+    lemma_all_tells(w, ps, at, hold);
+    assert((forall|i: int| 0 <= i < hold.len() ==> hold[i]) == (there(a) && there(b))) by {
+        if forall|i: int| 0 <= i < hold.len() ==> hold[i] {
+            assert(hold[0] && hold[1]);
+        }
+    }
 }
 
 } // verus!
