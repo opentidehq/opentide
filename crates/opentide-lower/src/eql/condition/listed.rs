@@ -1,9 +1,9 @@
 //! `in`, `:`, `like` and `regex`.
 
 #[cfg(verus_keep_ghost)]
-use super::connected::answers;
-#[cfg(verus_keep_ghost)]
 use super::asked::followed;
+#[cfg(verus_keep_ghost)]
+use super::connected::answers;
 use super::kinds::{Kind, as_indexed, converted, is_fraction};
 use super::script::{Number, signed, whole};
 use super::{
@@ -187,6 +187,7 @@ fn text_terms(texts: &[String]) -> Vec<Term> {
             #![trigger worth(w, of, at, v)]
             worth(w, of, at, v) ==> true_when(w, r, at, among(w, case, v, texts@)),
 )]
+#[expect(clippy::manual_map, reason = "Verus reads a match, not a closure")]
 fn among_texts(of: Term, case: Option<Case>, texts: &[String]) -> Predicate {
     proof_decl! { let ghost tested = of; }
     let values = text_terms(texts);
