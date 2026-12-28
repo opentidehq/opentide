@@ -1239,6 +1239,20 @@ proof fn lemma_comparison_planned(
     lemma_leaf_planned(q, whole, node);
 }
 
+/// No field stands under the signs of a literal.
+proof fn lemma_literal_no_field(of: Expr)
+    requires
+        literal_in(of) is Some,
+    ensures
+        meaning::conditions::signed_field(of) is None,
+    decreases of,
+{
+    if let Says::Signed { of: x, .. } = of.says {
+        assert(is_smaller_than(*x, of));
+        lemma_literal_no_field(*x);
+    }
+}
+
 /// Nothing boxes a comparison of two literals.
 proof fn lemma_literals_unboxed(q: Asked, whole: Expr, left: Expr, sign: Sign, right: Expr)
     requires
@@ -1249,8 +1263,10 @@ proof fn lemma_literals_unboxed(q: Asked, whole: Expr, left: Expr, sign: Sign, r
         !meaning::conditions::twice_box(q, whole, left, sign, right),
         !meaning::conditions::twice_box(q, whole, right, sign, left),
         !meaning::conditions::computed_beside(q, left, right),
+        !meaning::conditions::minus_zero_unknown(q, left, right),
 {
     hide(literal_in);
+    lemma_literal_no_field(left);
     lemma_literal_shape(q, left);
     lemma_literal_shape(q, right);
 }
@@ -1262,6 +1278,7 @@ proof fn lemma_plain_values(q: Asked, whole: Expr, node: Expr, left: Expr, sign:
         !meaning::conditions::twice_box(q, whole, left, sign, right),
         !meaning::conditions::twice_box(q, whole, right, sign, left),
         !meaning::conditions::computed_beside(q, left, right),
+        !meaning::conditions::minus_zero_unknown(q, left, right),
         !mapped_in(q, left),
         !mapped_in(q, right),
     ensures
@@ -1275,6 +1292,7 @@ proof fn lemma_plain_values(q: Asked, whole: Expr, node: Expr, left: Expr, sign:
     hide(meaning::conditions::boxed_run);
     hide(meaning::conditions::twice_box);
     hide(meaning::conditions::computed_beside);
+    hide(meaning::conditions::minus_zero_unknown);
     hide(meaning::conditions::beside_constant);
     hide(meaning::conditions::constants);
 }

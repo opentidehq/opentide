@@ -158,6 +158,15 @@ pub open spec fn computed_beside(q: Asked, left: Expr, right: Expr) -> bool {
     w is Null) && of_other_kinds(type_in(q, left), type_of_written(w)))
 }
 
+/// Whether a field whose type nobody gave is beside minus zero, also after a sign
+/// has gone over to the number: its mapping says which number that is there, so
+/// it is a box.
+pub open spec fn minus_zero_unknown(q: Asked, left: Expr, right: Expr) -> bool {
+    signed_field(left) matches Some((field, turned)) && number_kind(q, field) is Unknown && (
+    literal_in(right) matches Some(w) && (gone_over(turned, w) matches Written::Real(bits, _)
+        && bits == 0x8000_0000_0000_0000u64))
+}
+
 /// Whether it is a run of arithmetic, or a function that is one.
 pub open spec fn is_run(of: Expr) -> bool {
     match of.says {
@@ -974,7 +983,7 @@ pub open spec fn of_values(
         right,
         sign,
         left,
-    ) || computed_beside(q, left, right) {
+    ) || computed_beside(q, left, right) || minus_zero_unknown(q, left, right) {
         Some(asked(q, text_of_sign(sign), at))
     } else if mapped_in(q, left) {
         Some(beside_constant(q, at, left, sign, right))
