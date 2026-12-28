@@ -622,7 +622,7 @@ impl Lowerer<'_> {
         };
         let read = self.read(&field, cols, call.at).0;
         let test = if strict {
-            self.regex_test(read, &re, Truth::False)
+            self.regex_test(read, &re, false)
         } else {
             Predicate::literal(Truth::True)
         };

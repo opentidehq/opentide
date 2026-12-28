@@ -43,6 +43,7 @@ use crate::words::{As, Case, Dialect, Span, Truth};
 #[cfg(verus_keep_ghost)]
 use opentide_semantics::json as formal;
 
+use super::Lowerer;
 #[cfg(verus_keep_ghost)]
 use super::compared::lemma_one_passes;
 #[cfg(verus_keep_ghost)]
@@ -51,8 +52,7 @@ use super::meaning::{
     open_name, plain_groups, read_pattern, starts_insensitive,
 };
 #[cfg(verus_keep_ghost)]
-use super::seen::{lemma_seen, one_string};
-use super::{Columns, Lowerer};
+use super::seen::one_string;
 
 /// A regular expression as the module writes it.
 #[verus_verify]
@@ -352,21 +352,11 @@ impl Lowerer<'_> {
     #[verus_spec(r =>
         ensures
             forall|q: Asked, w: World, s: Scope, v: Value, pattern: Text, flags: Text|
-                #![trigger self.place(*cols).sees(q, w, s), worth(w, of, s, v), found(q, v, pattern, flags)]
-                self.place(*cols).sees(q, w, s) && worth(w, of, s, v) && one_string(v) && reads(*re, pattern, flags) ==>
+                #![trigger q.env, worth(w, of, s, v), found(q, v, pattern, flags)]
+                q.env == w.env && worth(w, of, s, v) && one_string(v) && reads(*re, pattern, flags) ==>
                     true_when(w, r, s, found(q, v, pattern, flags) != negated),
     )]
-    #[cfg_attr(
-        not(verus_keep_ghost),
-        expect(unused_variables, reason = "the columns are what the proof speaks of")
-    )]
-    pub(super) fn found_by(
-        &self,
-        of: Term,
-        re: &Regexp,
-        negated: bool,
-        cols: &Columns,
-    ) -> Predicate {
+    pub(super) fn regex_test(&self, of: Term, re: &Regexp, negated: bool) -> Predicate {
         let written = Term::text(&re.pattern);
         proof_decl! { let ghost first = written; }
         let how = How {
@@ -385,10 +375,9 @@ impl Lowerer<'_> {
         proof! {
             assert(all =~= seq![first]);
             assert forall|q: Asked, w: World, s: Scope, v: Value, pattern: Text, flags: Text|
-                #![trigger self.place(*cols).sees(q, w, s), worth(w, tested_term, s, v), found(q, v, pattern, flags)]
-                self.place(*cols).sees(q, w, s) && worth(w, tested_term, s, v) && one_string(v) && reads(*re, pattern, flags) implies
+                #![trigger q.env, worth(w, tested_term, s, v), found(q, v, pattern, flags)]
+                q.env == w.env && worth(w, tested_term, s, v) && one_string(v) && reads(*re, pattern, flags) implies
                     true_when(w, r, s, found(q, v, pattern, flags) != negated) by {
-                lemma_seen(self.place(*cols), q, w, s);
                 lemma_text_worth(w, first, s, re.pattern@);
                 let u = Value::Str(re.pattern@);
                 let values = seq![u];
@@ -412,23 +401,6 @@ impl Lowerer<'_> {
             }
         }
         r
-    }
-
-    /// A test by a regular expression, anywhere in the value.
-    // unproved(pending #5245)
-    pub(super) fn regex_test(&self, of: Term, re: &Regexp, missing: Truth) -> Predicate {
-        let flags: &'static str = re.flags;
-        super::compared::text_test(
-            of,
-            Op::Regex(
-                self.case(re.insensitive, "regex_case"),
-                Dialect::Java,
-                flags,
-                Span::Part,
-            ),
-            vec![Term::text(&re.pattern)],
-            missing,
-        )
     }
 }
 

@@ -164,7 +164,7 @@ impl Lowerer<'_> {
                     return Cond::of(self.boxed_test(at, "regex", Why::Unsupported, cols));
                 };
                 let read = self.read(name, cols, name_at).0;
-                let test = self.found_by(read, &re, negated, cols);
+                let test = self.regex_test(read, &re, negated);
                 let extracts = if negated {
                     Vec::new()
                 } else {
@@ -308,7 +308,7 @@ impl Lowerer<'_> {
                 let Some(re) = literal_regexp(of) else {
                     return Cond::of(self.boxed_test(at, "regex", Why::Unsupported, cols));
                 };
-                let test = self.found_by(row, &re, false, cols);
+                let test = self.regex_test(row, &re, false);
                 let extracts = self.free_captures(&re, at);
                 Cond { test, extracts }
             }
@@ -334,7 +334,7 @@ impl Lowerer<'_> {
         self.captures(&raw, re, at)
             .into_iter()
             .map(|(name, captured)| {
-                let test = self.regex_test(self.at(raw(), at), re, Truth::False);
+                let test = self.regex_test(self.at(raw(), at), re, false);
                 let test = self.at(test, at);
                 let elsewhere = self.at(Term::any(&self.unknown("free_text_capture")), at);
                 let term = Term::choose(vec![(test, captured)], Some(elsewhere));

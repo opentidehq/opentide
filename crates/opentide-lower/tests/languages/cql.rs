@@ -350,6 +350,26 @@ fn an_unknown_flag_of_a_regular_expression_is_a_box() {
     }
 }
 
+/// `like` takes a text: with a regular expression it is a box.
+#[test]
+fn like_with_a_regular_expression_is_a_box() {
+    let module = module("a like /x/");
+    assert!(module.contains("\"box\":\"regex\""), "{module}");
+    assert!(!module.contains("\"op\":\"regex\""), "{module}");
+}
+
+/// `(?i)` at the start is the flag `i`, and a named group is searched as a plain one.
+#[test]
+fn an_inline_flag_and_a_named_group_are_read_away() {
+    let inline = placeless("a=/(?i)x/");
+    assert!(
+        inline.is_some() && inline == placeless("a=/x/i"),
+        "{inline:?}"
+    );
+    let module = module("a=/(?<n>x)(?P<m>y)/");
+    assert!(module.contains("\"(x)(y)\""), "{module}");
+}
+
 /// The row leaves out the module's own columns, so a box is told the event's time,
 /// arrival and id beside it, and the event as it was sent where a column keeps it.
 #[test]

@@ -239,7 +239,7 @@ impl Lowerer<'_> {
             Guard::Regex(regex) => {
                 let re = literal_regexp(regex)?;
                 let read = self.read(&name, cols, name_at).0;
-                let test = self.regex_test(read, &re, Truth::False);
+                let test = self.regex_test(read, &re, false);
                 let source = |of: &Self| of.read(&name, cols, name_at).0;
                 let extracts = self.captures(&|| source(self), &re, guard_at);
                 Cond { test, extracts }
