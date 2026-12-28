@@ -32,6 +32,11 @@
 //!   (`ReplaceStringCasingWithInsensitiveRegexMatch.java`): under a `NOT`.
 //! - A `$2` in `REPLACE` where the pattern has one group (`Replace.java`): the
 //!   engine gives no value and this file a text, also without a `NOT`.
+//! - Two contradicting texts of a column whose type only the mapping says, where
+//!   the mapping gives it a type that compares them as neither texts, addresses,
+//!   `true` and `false`, instants nor versions: `b == "yes" AND b == "no"` of a
+//!   boolean, `d == "2020-01-01" AND d == "2021-01-01"` of a date, which is not
+//!   folded (`PropagateEquals.java`): under a `NOT`.
 //! - An `integer` column whose type the query does not say ("`integer` has 32
 //!   bits"): past a type's range.
 //! - A null part of an `AND` or `OR` that a comparison or a function of a `WHERE`
@@ -601,6 +606,19 @@ pub open spec fn call_type(name: Text, types: Seq<Ty>, first: Ty) -> Ty {
     }
 }
 
+/// What the engine knows of the type of a column.
+pub open spec fn column_type(cols: Columns, name: Text) -> Ty {
+    if cols.known.contains_key(name) {
+        cols.known[name].ty
+    } else if name == "@timestamp"@ && cols.clock {
+        Ty::Time
+    } else if cols.ecs {
+        ecs_type(name)
+    } else {
+        Ty::Unknown
+    }
+}
+
 /// What the engine knows of the type of an expression; `Unknown` where only the
 /// mapping does.
 pub open spec fn type_of(cols: Columns, of: Expr) -> Ty
@@ -620,15 +638,7 @@ pub open spec fn type_of(cols: Columns, of: Expr) -> Ty
         } else {
             Ty::Unknown
         },
-        Says::Name(Some(n)) => if cols.known.contains_key(n@) {
-            cols.known[n@].ty
-        } else if n@ == "@timestamp"@ && cols.clock {
-            Ty::Time
-        } else if cols.ecs {
-            ecs_type(n@)
-        } else {
-            Ty::Unknown
-        },
+        Says::Name(Some(n)) => column_type(cols, n@),
         Says::Minus(x) => type_of(cols, *x),
         Says::Chain(first, rest) => chain_type(cols, of, rest@.len()),
         Says::Cast(x, t) => cast_type(t@, type_of(cols, *x)),
@@ -3283,14 +3293,72 @@ pub open spec fn fact(q: Asked, column: Expr, op: Compare, constant: Value) -> S
     }
 }
 
+/// Whether two texts can both stand as `op` says for one type that the mapping
+/// may give a column: as two addresses (`"::1"` and `"0::1"` are one), as two
+/// words of a boolean, or as two instants.
+pub open spec fn one_in_a_type(q: Asked, op: Compare, a: Text, b: Text) -> bool {
+    let (x, y) = (fold(Case::Ascii, a), fold(Case::Ascii, b));
+    ||| addressed(a) is Some && addressed(b) is Some && meet(
+        q,
+        op,
+        addressed(a)->0,
+        addressed(b)->0,
+    ) is True
+    ||| op is Eq && x == y && (x == "true"@ || x == "false"@)
+    ||| dated(a) is Some && dated(b) is Some && meet(
+        q,
+        op,
+        Value::Time(millis(dated(a)->0)),
+        Value::Time(millis(dated(b)->0)),
+    ) is True
+}
+
+/// What `c op d` is for two constants of the column `name`, as the engine
+/// compares them for the column's type (`BinaryComparison.compare` in
+/// `PropagateEquals.java`); `False` is a contradiction. A casing is a text. Where
+/// only the mapping says the type, two texts contradict each other only where no
+/// type lets both stand, and the order of two that could be versions is open.
+pub open spec fn both_stand(
+    q: Asked,
+    name: (Seq<Text>, Text),
+    op: Compare,
+    c: Value,
+    d: Value,
+) -> Truth {
+    let t = if name.0.len() > 0 {
+        Ty::Text
+    } else {
+        column_type(q.cols, name.1)
+    };
+    let ordered = !(op is Eq || op is Ne);
+    if ordered && t is Version {
+        as_truth(boxed(q, sign_of(op), seq![c, d]))
+    } else {
+        match (c, d) {
+            (Value::Str(a), Value::Str(b)) if t is Unknown => if one_in_a_type(q, op, a, b) {
+                Truth::True
+            } else if ordered && (version_like(a) || version_like(b)) && second(
+                q.env,
+                "esql:mapping:"@ + stored(q.cols, name.1),
+            ) {
+                as_truth(boxed(q, sign_of(op), seq![c, d]))
+            } else {
+                meet(q, op, c, d)
+            },
+            _ => meet(q, op, c, d),
+        }
+    }
+}
+
 /// Whether two facts cannot both hold: `x == c` beside `x op d` where `c op d`
-/// is false.
+/// is false for the column's type ([`both_stand`]).
 #[verifier::opaque]
 pub open spec fn contradicted(q: Asked, facts: Seq<Fact>) -> bool {
     exists|i: int, j: int|
         0 <= i < facts.len() && 0 <= j < facts.len() && (#[trigger] facts[i]).op is Eq
-            && facts[i].name == (#[trigger] facts[j]).name && meet(
+            && facts[i].name == (#[trigger] facts[j]).name && both_stand(
             q,
+            facts[i].name,
             facts[j].op,
             facts[i].constant,
             facts[j].constant,
